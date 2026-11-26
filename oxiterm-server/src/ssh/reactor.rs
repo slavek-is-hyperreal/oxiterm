@@ -43,7 +43,11 @@ impl ReactorThread {
                         }
                     }
                     ReactorMessage::Resize(cols, rows) => {
-                        let _ = tx.try_send(InputEvent::Resize { cols, rows });
+                        if tx.try_send(InputEvent::Resize { cols, rows })
+                            != crate::backpressure::SendResult::Sent
+                        {
+                            tx.wake();
+                        }
                     }
                 }
             }

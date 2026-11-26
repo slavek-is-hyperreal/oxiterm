@@ -510,9 +510,13 @@ fn start_page_must_exist_and_stays_inside_the_index() {
 fn next_delay_follows_the_core_deadline() {
     let mut l = Local::new("counter.thtml", 80, 24, false);
     l.pump(1000);
-    let d = l.s.next_delay_ms(1000.0);
-    assert!((0.0..=1000.0).contains(&d), "{d}");
-    // a resize pending in the debouncer pulls the deadline in
+    // Idle after first frame: no timer should be scheduled.
+    assert_eq!(l.s.next_delay_ms(1000.0), None);
+    // A resize pending in the debouncer pulls the deadline in.
     l.s.input(&resize_msg(90, 30), 1010.0);
-    assert!(l.s.next_delay_ms(1010.0) <= 101.0);
+    let d = l.s.next_delay_ms(1010.0).expect("resize deadline");
+    assert!(d <= 101.0, "{d}");
+    // Once the resize debounce expires and is pumped, back to None (zero idle timers).
+    l.pump(1200);
+    assert_eq!(l.s.next_delay_ms(1200.0), None);
 }

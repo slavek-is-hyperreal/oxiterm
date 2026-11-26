@@ -23,6 +23,9 @@ struct ChannelInner<T> {
     queue: VecDeque<T>,
     capacity: usize,
     closed: bool,
+    /// Out-of-band wake flag so a caller whose `try_send` was dropped on a full queue (or that
+    /// mutated side-channel state like `resize_debouncer`) can still wake a sleeping receiver.
+    woken: bool,
 }
 
 /// A multi-sender, single-receiver channel enforcing real backpressure by dropping the oldest frame on overflow.
@@ -44,11 +47,13 @@ pub struct Receiver<T> {
 impl<T: Send + 'static> BoundedFrameChannel<T> {
     /// Creates a new bounded frame channel with the specified capacity.
     pub fn new(capacity: usize) -> (Self, Receiver<T>) {
+        let capacity = capacity.max(1);
         let inner = Arc::new((
             Mutex::new(ChannelInner {
                 queue: VecDeque::with_capacity(capacity),
                 capacity,
                 closed: false,
+                woken: false,
             }),
             Condvar::new()
         ));
@@ -81,6 +86,38 @@ impl<T: Send + 'static> BoundedFrameChannel<T> {
         self.notify.notify_one();
         cvar.notify_one();
         res
+    }
+
+    /// Wakes a sleeping receiver even when no new item is enqueued (or after a drop on a full
+    /// queue). A sticky flag ensures the wake is not lost if the receiver has not entered
+    /// `recv_timeout` yet.
+    pub fn wake(&self) {
+        let (lock, cvar) = &*self.inner;
+        let mut inner = lock.lock();
+        if !inner.closed {
+            inner.woken = true;
+            self.notify.notify_one();
+            cvar.notify_one();
+        }
+    }
+
+    /// Closes the channel from the sender side, waking any receiver parked in `recv_timeout`
+    /// immediately without requiring a lock on the `Receiver` handle.
+    pub fn close(&self) {
+        let (lock, cvar) = &*self.inner;
+        let mut inner = lock.lock();
+        inner.closed = true;
+        self.notify.notify_waiters();
+        cvar.notify_all();
+    }
+
+    /// Reopens the channel from the sender side and clears buffered messages.
+    pub fn reopen(&self) {
+        let (lock, _) = &*self.inner;
+        let mut inner = lock.lock();
+        inner.closed = false;
+        inner.woken = false;
+        inner.queue.clear();
     }
 
     /// Returns `true` if the channel is open and has space for new elements.
@@ -132,12 +169,17 @@ impl<T> Receiver<T> {
         let (lock, cvar) = &*self.inner;
         let mut inner = lock.lock();
         
-        if inner.queue.is_empty() && !inner.closed {
+        if inner.queue.is_empty() && !inner.closed && !inner.woken {
             let _ = cvar.wait_for(&mut inner, timeout);
         }
         
         if let Some(item) = inner.queue.pop_front() {
+            inner.woken = false;
             return Ok(item);
+        }
+        if inner.woken {
+            inner.woken = false;
+            return Err(std::sync::mpsc::RecvTimeoutError::Timeout);
         }
         if inner.closed {
             return Err(std::sync::mpsc::RecvTimeoutError::Disconnected);
@@ -167,6 +209,7 @@ impl<T> Receiver<T> {
         let (lock, _) = &*self.inner;
         let mut inner = lock.lock();
         inner.closed = false;
+        inner.woken = false;
         inner.queue.clear();
     }
 }
@@ -212,5 +255,28 @@ mod tests {
         let (_tx, mut rx) = BoundedFrameChannel::<i32>::new(1);
         let res = rx.recv_timeout(Duration::from_millis(10));
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_wake_unblocks_sleeping_receiver_and_is_sticky() {
+        let (tx, mut rx) = BoundedFrameChannel::<i32>::new(1);
+        // Sticky wake before wait returns immediately even with a long timeout.
+        tx.wake();
+        let start = std::time::Instant::now();
+        let res = rx.recv_timeout(Duration::from_secs(10));
+        assert_eq!(res, Err(std::sync::mpsc::RecvTimeoutError::Timeout));
+        assert!(start.elapsed() < Duration::from_millis(200), "sticky wake must not block");
+
+        // Wake from another thread unblocks an already-sleeping recv_timeout.
+        let tx2 = tx.clone();
+        let start = std::time::Instant::now();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(25));
+            tx2.wake();
+        });
+        let res = rx.recv_timeout(Duration::from_secs(10));
+        t.join().unwrap();
+        assert_eq!(res, Err(std::sync::mpsc::RecvTimeoutError::Timeout));
+        assert!(start.elapsed() < Duration::from_millis(500), "wake must interrupt long sleep");
     }
 }

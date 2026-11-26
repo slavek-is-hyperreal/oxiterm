@@ -80,8 +80,8 @@ impl LocalApp {
         }
     }
 
-    /// Milliseconds until `pump` is next due.
-    pub fn next_delay_ms(&self, now_ms: f64) -> f64 {
+    /// Milliseconds until `pump` is next due, or `None` (`undefined` in JS) when idle.
+    pub fn next_delay_ms(&self, now_ms: f64) -> Option<f64> {
         self.s.next_delay_ms(now_ms)
     }
 

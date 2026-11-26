@@ -1,4 +1,4 @@
-//! Boundary guard for `oxiterm-core` (OxiUI Phase 4 done-criteria scanner).
+//! Boundary guard for `oxiterm-core` (`OxiUI` Phase 4 done-criteria scanner).
 //!
 //! Scans every `.rs` file under `src/` (production part only: cut at the trailing
 //! `#[cfg(test)]\nmod `, `//` comments stripped) and fails when it names a transport, a thread, a
@@ -62,7 +62,7 @@ fn src_files() -> Vec<(String, String)> {
             let p = e.unwrap().path();
             if p.is_dir() {
                 walk(&p, out);
-            } else if p.extension().map_or(false, |x| x == "rs") {
+            } else if p.extension().is_some_and(|x| x == "rs") {
                 out.push((p.display().to_string(), std::fs::read_to_string(&p).unwrap()));
             }
         }

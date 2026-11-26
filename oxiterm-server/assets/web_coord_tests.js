@@ -94,6 +94,10 @@
       "bad 0x03 layout: " + (m ? Array.from(m).join(",") : "nothing sent"));
     assert(onMouseDown.toString().includes("sendPointer(") && onWheel.toString().includes("sendPointer("),
       "GUI pointer handlers go through sendPointer", "a handler still sends 0x02 directly");
+    assert(onMouseMove.toString().includes("sendPointer(") && !onMouseMove.toString().startsWith("function onMouseMove(e) {\n            if (!isMouseDown"),
+      "onMouseMove sends hover moves even when no button is pressed", "onMouseMove still gates on isMouseDown");
+    assert(typeof onMouseLeave === "function",
+      "onMouseLeave handler exists to clear hover on canvas exit", "missing onMouseLeave");
     assert(activateA11yNode.toString().includes("sendPointerEvent") && !activateA11yNode.toString().includes("sendMouseEvent"),
       "the ARIA-mirror click sends the exact centre as a 0x03 pointer", "activateA11yNode still uses 0x02");
   }

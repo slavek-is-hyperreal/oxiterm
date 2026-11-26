@@ -210,6 +210,26 @@
             image-rendering: pixelated;
             cursor: text;
             outline: none;
+            touch-action: none;
+        }
+
+        /* Off-screen IME / virtual-keyboard input bridge (Stage 7.4).
+           Must stay rendered (never display:none/visibility:hidden) with 16px font so
+           iOS/Android WebViews open the soft keyboard without auto-zooming. */
+        .ime-input {
+            position: absolute;
+            left: 0; top: 0;
+            width: 1px; height: 1px;
+            opacity: 0;
+            pointer-events: none;
+            border: 0; padding: 0; margin: 0;
+            background: transparent;
+            color: transparent;
+            caret-color: transparent;
+            font-size: 16px;
+            line-height: 1;
+            resize: none;
+            overflow: hidden;
         }
 
         /* Native image/animation overlay — no pixelation */
@@ -299,9 +319,8 @@
         @media (max-width: 799px) {
             body { align-items: stretch; justify-content: stretch; }
             .window {
-                width: 100vw !important;
-                height: 100vh !important;
-                height: 100dvh !important;
+                width: var(--vv-width, 100vw) !important;
+                height: var(--vv-height, 100dvh) !important;
                 max-width: none !important;
                 max-height: none !important;
                 border: none !important;
@@ -343,6 +362,7 @@
             </div>
             <div class="canvas-wrap" id="canvas-wrap">
                 <canvas id="terminal-canvas" tabindex="0"></canvas>
+                <textarea id="ime-input" class="ime-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" aria-hidden="true" tabindex="-1"></textarea>
                 <div id="media-layer"></div>
                 <div id="a11y-layer"></div>
                 <div id="a11y-live" class="sr-live" aria-live="polite" aria-atomic="true"></div>
@@ -379,6 +399,7 @@
 
         // ── DOM refs ───────────────────────────────────────────────────────────
         const canvas       = document.getElementById("terminal-canvas");
+        const imeInput     = document.getElementById("ime-input");
         const canvasWrap   = document.getElementById("canvas-wrap");
         const mediaLayer   = document.getElementById("media-layer");
         const a11yLayer    = document.getElementById("a11y-layer");
@@ -409,8 +430,31 @@
         // for display-list (GUI) sessions (0x03). clientXToCol(x) === floor(clientXToCell(x)) + 1.
         function clientXToCell(clientX, rectLeft, cw) { return (clientX - rectLeft) / cw; }
         function clientYToCell(clientY, rectTop,  ch) { return (clientY - rectTop)  / ch; }
+        // Maps a Touch point to both fractional (0x03) and 1-based cell (0x02) coordinates using
+        // the exact rendered cell metrics (Stage 7.4).
+        function touchToCoords(touch, rect, cw, ch) {
+            return {
+                x: clientXToCell(touch.clientX, rect.left, cw),
+                y: clientYToCell(touch.clientY, rect.top,  ch),
+                col: clientXToCol(touch.clientX, rect.left, cw),
+                row: clientYToRow(touch.clientY, rect.top,  ch),
+            };
+        }
+        // Returns the visible viewport CSS dimensions, preferring window.visualViewport when
+        // available so mobile virtual keyboards and browser chrome resize the canvas cleanly.
+        function effectiveViewportSize(winW, winH, vv) {
+            if (vv && Number.isFinite(vv.width) && vv.width > 0 && Number.isFinite(vv.height) && vv.height > 0) {
+                return {
+                    width: Math.round(vv.width),
+                    height: Math.round(vv.height),
+                    offsetTop: Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0,
+                    offsetLeft: Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0,
+                };
+            }
+            return { width: winW, height: winH, offsetTop: 0, offsetLeft: 0 };
+        }
         let currentCols = 0, currentRows = 0;
-        let isMobile = window.innerWidth < 800;
+        let isMobile = effectiveViewportSize(window.innerWidth, window.innerHeight, window.visualViewport).width < 800;
         let dpr = window.devicePixelRatio || 1;
 
         // Media are keyed by a 64-bit hash of the file's path relative to the app base (the server
@@ -703,6 +747,14 @@
             }
             lastA11yFocus = focus == null ? null : focus;
             lastA11y = doc;
+            if (lastInteractionWasTouch) {
+                const fn = focus == null ? null : findA11yNode(roots, focus);
+                if (fn && fn.role === 'textbox') {
+                    focusImeAt(fn.x * cellW, fn.y * cellH);
+                } else if (document.activeElement === imeInput) {
+                    imeInput.blur();
+                }
+            }
         }
 
         function spawnMediaElement(cached, col, row, w, h) {
@@ -854,9 +906,11 @@
             if (!localApp) return;
             localApp.pump(term, performance.now());
             drainLocal();
-            if (localTimer) clearTimeout(localTimer);
-            const d = Math.max(4, localApp.next_delay_ms(performance.now()));
-            localTimer = setTimeout(() => { localTimer = null; localPump(); }, d);
+            if (localTimer) { clearTimeout(localTimer); localTimer = null; }
+            const d = localApp.next_delay_ms(performance.now());
+            if (d !== undefined && d !== null && Number.isFinite(d) && d >= 0) {
+                localTimer = setTimeout(() => { localTimer = null; localPump(); }, Math.max(4, d));
+            }
         }
 
         function drainLocal() {
@@ -899,7 +953,7 @@
                     // A diagram is drawn by the in-page core (into cells), not by the browser:
                     // the text goes into the core's virtual file system, which re-renders.
                     app.mount_asset(rel, bytes);
-                    drainLocal();
+                    localPump();
                     return;
                 }
                 const msg = new Uint8Array(9 + bytes.length);
@@ -1395,6 +1449,14 @@
         let currentMouseButton = 0;
         let lastDragCol = -1;
         let lastDragRow = -1;
+        let lastDragX = NaN;
+        let lastDragY = NaN;
+        let lastHoverCol = -1;
+        let lastHoverRow = -1;
+        let lastHoverX = NaN;
+        let lastHoverY = NaN;
+        let lastMoveSentAt = 0;
+        const MOVE_THROTTLE_MS = 16;
 
         function onMouseDown(e) {
             if (!currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
@@ -1409,20 +1471,64 @@
             currentMouseButton = button;
             lastDragCol = col;
             lastDragRow = row;
+            lastDragX = clientXToCell(e.clientX, rect.left, cellW);
+            lastDragY = clientYToCell(e.clientY, rect.top, cellH);
             e.preventDefault();
             canvas.focus();
             sendPointer(e, rect, col, row, button, 0);
         }
 
         function onMouseMove(e) {
-            if (!isMouseDown || !currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
+            if (!currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
             const rect = canvas.getBoundingClientRect();
             const col = clientXToCol(e.clientX, rect.left, cellW);
             const row = clientYToRow(e.clientY, rect.top, cellH);
-            if (col !== lastDragCol || row !== lastDragRow) {
-                lastDragCol = col;
-                lastDragRow = row;
-                sendPointer(e, rect, col, row, currentMouseButton, 2);
+            const now = performance.now();
+            if (isMouseDown) {
+                if (guiMode) {
+                    const cx = clientXToCell(e.clientX, rect.left, cellW);
+                    const cy = clientYToCell(e.clientY, rect.top, cellH);
+                    if ((Math.abs(cx - lastDragX) >= 0.05 || Math.abs(cy - lastDragY) >= 0.05) &&
+                        (now - lastMoveSentAt >= MOVE_THROTTLE_MS || col !== lastDragCol || row !== lastDragRow)) {
+                        lastDragCol = col; lastDragRow = row;
+                        lastDragX = cx; lastDragY = cy;
+                        lastMoveSentAt = now;
+                        sendPointer(e, rect, col, row, currentMouseButton, 2);
+                    }
+                } else if (col !== lastDragCol || row !== lastDragRow) {
+                    lastDragCol = col;
+                    lastDragRow = row;
+                    sendPointer(e, rect, col, row, currentMouseButton, 2);
+                }
+                return;
+            }
+            // Hover move without a button pressed (Stage U.Hover), throttled.
+            if (now - lastMoveSentAt < MOVE_THROTTLE_MS) return;
+            if (guiMode) {
+                const cx = clientXToCell(e.clientX, rect.left, cellW);
+                const cy = clientYToCell(e.clientY, rect.top, cellH);
+                if (!Number.isFinite(lastHoverX) || Math.abs(cx - lastHoverX) >= 0.05 || Math.abs(cy - lastHoverY) >= 0.05) {
+                    lastHoverCol = col; lastHoverRow = row;
+                    lastHoverX = cx; lastHoverY = cy;
+                    lastMoveSentAt = now;
+                    sendPointer(e, rect, col, row, 5, 2);
+                }
+            } else if (col !== lastHoverCol || row !== lastHoverRow) {
+                lastHoverCol = col;
+                lastHoverRow = row;
+                lastMoveSentAt = now;
+                sendPointer(e, rect, col, row, 5, 2);
+            }
+        }
+
+        function onMouseLeave() {
+            lastHoverCol = -1; lastHoverRow = -1;
+            lastHoverX = NaN; lastHoverY = NaN;
+            if (isMouseDown || !currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
+            if (guiMode) {
+                sendPointerEvent(-1, -1, 5, 2, false, false, false);
+            } else {
+                sendMouseEvent(65535, 65535, 5, 2, false, false, false);
             }
         }
 
@@ -1478,9 +1584,10 @@
             // 2.5/R2: Register ALL event listeners here, exactly once.
             // canvas has tabindex="0" (attested in HTML) — required for keydown.
             canvas.addEventListener('keydown',   onKeyDown);
-            canvas.addEventListener('mousedown', onMouseDown);
-            canvas.addEventListener('mousemove', onMouseMove);
-            canvas.addEventListener('mouseup',   onMouseUp);
+            canvas.addEventListener('mousedown',  onMouseDown);
+            canvas.addEventListener('mousemove',  onMouseMove);
+            canvas.addEventListener('mouseleave', onMouseLeave);
+            canvas.addEventListener('mouseup',    onMouseUp);
             window.addEventListener('mouseup',   () => { isMouseDown = false; });
             // passive:false so preventDefault() can stop the page from scrolling.
             canvas.addEventListener('wheel',     onWheel, { passive: false });

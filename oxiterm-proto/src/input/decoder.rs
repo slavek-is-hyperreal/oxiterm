@@ -448,4 +448,35 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0], InputEvent::SetAppToken("my_secret_app_token_123".to_string()));
     }
+
+    #[test]
+    fn test_sgr_1003h_hover_motion_decodes_button_none_move() {
+        let mut sm = InputStateMachine::new();
+        // SGR any-event (1003h + 1006h) motion with no button: Cb = 32 (motion) + 3 (no button) = 35.
+        let events = sm.feed_slice(b"\x1b[<35;12;5M");
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0],
+            InputEvent::MouseEvent(MouseInput {
+                col: 12,
+                row: 5,
+                button: MouseButton::None,
+                action: MouseAction::Move,
+                modifiers: KeyModifiers::default(),
+            })
+        );
+        // With Shift (4) + Ctrl (16) => Cb = 35 + 20 = 55.
+        let events_mod = sm.feed_slice(b"\x1b[<55;20;8M");
+        assert_eq!(events_mod.len(), 1);
+        assert_eq!(
+            events_mod[0],
+            InputEvent::MouseEvent(MouseInput {
+                col: 20,
+                row: 8,
+                button: MouseButton::None,
+                action: MouseAction::Move,
+                modifiers: KeyModifiers { shift: true, ctrl: true, ..KeyModifiers::default() },
+            })
+        );
+    }
 }
