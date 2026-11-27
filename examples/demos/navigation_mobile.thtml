@@ -18,7 +18,7 @@
     flex-direction: column;
     flex: 1;
 }
-.muted { fg: #64748b; height: 1; }
+.muted { fg: #64748b; wrap: word; }
 
 /* GUI: proportional text for the whole page; .mono keeps column-aligned content monospace. */
 @media (render: gui) {
@@ -27,7 +27,7 @@
 .mono { font-family: monospace; }
 </style>
 
-<box class="page-sans" style="flex-direction: column; width: 48; height: 30; bg: #0f172a;">
+<box class="page-sans" style="flex-direction: column; width: 36; height: 30; bg: #0f172a;">
 
     <!-- Header -->
     <box style="height: 3; bg: #1e293b; align-items: center;
@@ -111,7 +111,7 @@
 
     <!-- Footer -->
     <box style="height: 1; bg: #1e293b; align-items: center; padding-left: 2;">
-        <text class="muted mono">[Q] Exit  [Tab] Nav  [Enter] Change Tab</text>
+        <text class="muted mono">[Q] Exit [Tab] Nav [Enter] Tab</text>
     </box>
 
 </box>

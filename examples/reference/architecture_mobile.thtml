@@ -11,7 +11,7 @@ text { fg: #e2e8f0; }
 .mono { font-family: monospace; }
 </style>
 
-<box class="page-sans" style="flex-direction: column; width: 40; height: 24; bg: #080f1a;">
+<box class="page-sans" style="flex-direction: column; width: 36; height: 24; bg: #080f1a;">
     <box style="height: 3; bg: #0f172a; align-items: center; justify-content: space-between; padding-left: 1; padding-right: 1; border-style: single; border-color: #1e293b;">
         <text style="fg: #fbbf24; height: 1;">🏗 Architecture</text>
         <text class="muted" event-htmx="../index.thtml">&lt; Back</text>
@@ -27,6 +27,6 @@ text { fg: #e2e8f0; }
     </box>
 
     <box style="height: 1; bg: #0f172a; align-items: center; padding-left: 1;">
-        <text class="muted">Mobile View | docs/ARCHITECTURE.md</text>
+        <text class="muted">docs/ARCHITECTURE.md</text>
     </box>
 </box>

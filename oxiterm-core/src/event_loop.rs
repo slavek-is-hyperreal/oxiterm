@@ -17,6 +17,23 @@ use oxiterm_proto::input::InputEvent;
 use oxiterm_renderer::document::THTMLDocument;
 use oxiterm_renderer::layout::engine::LayoutEngine;
 use oxiterm_renderer::render::buffer::DoubleBuffer;
+
+/// The on-screen text fields (ARIA `textbox` nodes) of `nodes`, clipped to the `cols` x `rows` grid
+/// (wire tag `0x38`). Rects are already screen cells (centering and scroll applied).
+fn collect_text_fields(nodes: &[oxiterm_a11y::AriaNode], focus: Option<u32>, cols: u16, rows: u16, out: &mut Vec<oxiterm_renderer::TextFieldRect>) {
+    for n in nodes {
+        if n.role == "textbox" && n.w >= 1.0 && n.h >= 1.0 && n.x >= 0.0 && n.y >= 0.0 && n.x < f32::from(cols) && n.y < f32::from(rows) {
+            out.push(oxiterm_renderer::TextFieldRect {
+                x: n.x as u16,
+                y: n.y as u16,
+                w: (n.w as u16).min(cols - n.x as u16),
+                h: (n.h as u16).min(rows - n.y as u16),
+                focus: focus == Some(n.id),
+            });
+        }
+        collect_text_fields(&n.children, focus, cols, rows, out);
+    }
+}
 use oxiterm_renderer::render::renderer::Renderer;
 
 /// Where a state patch came from; selects the transport policy in `EventLoop::apply_app_patch`.
@@ -1707,7 +1724,16 @@ impl EventLoop {
                             .and_then(|id| self.doc.get_node(id))
                             .and_then(|n| n.attrs.input_type.as_deref().map(|t| t == "password"))
                             .unwrap_or(false);
-                        if !is_password_focused {
+                        // Only text typed into a focused <input> is echoed. With nothing focused (or a
+                        // button focused) a key is a page key, never text: it used to be drawn at the
+                        // page's top-left corner (the stray "q"). Control and private-use codes (arrows,
+                        // Enter, Backspace, F-keys) are never text either.
+                        let input_focused = self.focused_node
+                            .and_then(|id| self.doc.get_node(id))
+                            .is_some_and(|n| n.tag == oxiterm_proto::dom::NodeTag::Input);
+                        let printable = !key.codepoint.is_control()
+                            && !matches!(key.codepoint as u32, 0xE000..=0xF8FF);
+                        if !is_password_focused && input_focused && printable {
                             let mut echo = self.session.predictive_echo.write();
                             echo.buffer.push(key.codepoint);
                         }
@@ -2105,6 +2131,14 @@ impl EventLoop {
             let _ = self.frame_sink.send_a11y(json.as_bytes());
             r
         } else {
+            if self.session.is_web_client.load(std::sync::atomic::Ordering::SeqCst) {
+                let (ax, ay) = layout.get_centering_offset(&self.doc, dims.cols, dims.rows);
+                let nodes = oxiterm_a11y::build_aria_tree(&self.doc, &layout, (ax as i32, ay as i32 - self.scroll_offset as i32), (ax, ay));
+                let focus = self.focused_node.map(|f| f.0 as u32);
+                let mut fields = Vec::new();
+                collect_text_fields(&nodes, focus, dims.cols, dims.rows, &mut fields);
+                let _ = self.frame_sink.send_text_fields(&fields);
+            }
             self.frame_sink.send_frame(&self.buffer.front, &self.buffer.back)
         };
         if let Ok(true) = sent {
@@ -4942,6 +4976,34 @@ mod tests {
         }), MonoTime::from_millis(1070));
         assert_eq!(session.state.read().get("name"), Some(&crate::state::StateValue::Str("acde".into())));
         assert_eq!(el.input_caret, Some(1));
+    }
+
+    /// Bug 6 (phone fixes): a key with no focused input is not text and is drawn nowhere (it used
+    /// to appear at the page's top-left through the predictive-echo overlay), in cell and GUI mode.
+    #[test]
+    fn test_key_without_focused_input_renders_nothing() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{KeyEvent, KeyModifiers, KeyKind};
+        for gui in [false, true] {
+            let thtml = r#"<box style="width: 30; height: 6; flex-direction: column;"><text style="height: 1;">Title</text><button event-htmx="inc:c" style="height: 1;">Btn</button></box>"#;
+            let mode = if gui { oxiterm_proto::style::RenderMode::Gui } else { oxiterm_proto::style::RenderMode::Tui };
+            let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse_with_mode(thtml, mode).unwrap();
+            let session = test_session();
+            *session.dims.write() = PtyDimensions { cols: 40, rows: 10 };
+            session.display_list_client.store(gui, std::sync::atomic::Ordering::SeqCst);
+            let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+            el.prepare_session();
+            el.tick(MonoTime::from_millis(1000));
+            el.focused_node = None;
+            for (i, c) in ['q', 'x', '\u{F700}', '\u{8}'].into_iter().enumerate() {
+                el.handle_event(InputEvent::KeyPress(KeyEvent {
+                    codepoint: c, modifiers: KeyModifiers::default(), kind: KeyKind::Press,
+                }), MonoTime::from_millis(1100 + 50 * i as u64));
+            }
+            assert_eq!(session.predictive_echo.read().buffer, "", "gui={gui}: keys with no focus must not be echoed");
+            el.tick(MonoTime::from_millis(2000));
+            assert!(!el.buffer.back.cells.iter().any(|c| c.ch == 'q' || c.ch == 'x'), "gui={gui}: a stray key was drawn");
+        }
     }
 
     #[test]

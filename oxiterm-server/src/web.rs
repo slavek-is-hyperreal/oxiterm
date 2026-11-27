@@ -157,13 +157,28 @@ pub mod web_impl {
     /// segment, so an *encoded* traversal is refused after decoding, like a plain one. The caller
     /// still applies `is_within_base` (symlinks).
     pub fn decode_page_param(raw: &str) -> Option<String> {
-        let page = crate::local_mode::percent_decode(raw)?;
-        let bad = page.is_empty()
-            || page.starts_with('/')
-            || page.contains('\\')
-            || page.contains('\0')
-            || page.split('/').any(|seg| seg == "..");
-        (!bad).then_some(page)
+        normalize_page_path(&crate::local_mode::percent_decode(raw)?)
+    }
+
+    /// A page path as a clean root-relative path: `.` and empty segments dropped, `..` resolved
+    /// against the segment before it. `None` for an empty or absolute path, a backslash, a NUL, or a
+    /// `..` that would climb above the root (never clamped to the root), so `a/../b` is `b` but
+    /// `../b` and `a/../../b` are refused. The caller still applies `is_within_base` (symlinks).
+    pub fn normalize_page_path(page: &str) -> Option<String> {
+        if page.is_empty() || page.starts_with('/') || page.contains('\\') || page.contains('\0') {
+            return None;
+        }
+        let mut out: Vec<&str> = Vec::new();
+        for seg in page.split('/') {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    out.pop()?;
+                }
+                s => out.push(s),
+            }
+        }
+        (!out.is_empty()).then(|| out.join("/"))
     }
 
     /// Wire key of a media file: 64-bit FNV-1a of its path relative to the app base
@@ -216,6 +231,23 @@ pub mod web_impl {
     /// Server -> client tag of an ARIA-mirror frame: `0x37` + UTF-8 JSON (OxiUI phase 3c).
     /// Sent only to display-list sessions, right after the display list of the same frame.
     pub const WS_TAG_A11Y: u8 = 0x37;
+    /// Server -> client tag of a text-field frame (cell sessions, which get no 0x37): `0x38`, u16le
+    /// count, then per field `x, y, w, h` (u16le, screen cells) and a focus byte (1 = focused).
+    pub const WS_TAG_TEXT_FIELDS: u8 = 0x38;
+
+    /// The `0x38` frame for `fields`.
+    pub fn encode_text_fields(fields: &[oxiterm_renderer::TextFieldRect]) -> Vec<u8> {
+        let mut m = Vec::with_capacity(3 + fields.len() * 9);
+        m.push(WS_TAG_TEXT_FIELDS);
+        m.extend_from_slice(&(fields.len() as u16).to_le_bytes());
+        for f in fields {
+            for v in [f.x, f.y, f.w, f.h] {
+                m.extend_from_slice(&v.to_le_bytes());
+            }
+            m.push(u8::from(f.focus));
+        }
+        m
+    }
 
     /// WebSocket Frame Sink for delivering binary cell buffers to browser clients.
     pub struct WsFrameSink {
@@ -233,6 +265,8 @@ pub mod web_impl {
         last_list: Option<Vec<u8>>,
         /// Last ARIA-mirror JSON sent (0x37); reset together with `last_list`.
         last_a11y: Option<Vec<u8>>,
+        /// Last text-field frame sent (0x38); reset with `last_a11y`. Starts as "none known".
+        last_text_fields: Option<Vec<u8>>,
     }
 
     impl WsFrameSink {
@@ -251,6 +285,7 @@ pub mod web_impl {
                 last_warned_epoch: 0,
                 last_list: None,
                 last_a11y: None,
+                last_text_fields: None,
             }
         }
 
@@ -278,6 +313,7 @@ pub mod web_impl {
                 self.sent_page = None;
                 self.last_list = None;
                 self.last_a11y = None;
+                self.last_text_fields = None;
                 self.last_seen_epoch = current_epoch;
             }
 
@@ -296,8 +332,11 @@ pub mod web_impl {
             let current_page = self.session.current_page.read().clone();
             if current_page != self.sent_page {
                 if let Some(ref page) = current_page {
+                    // Announce the clean id: the session keeps `demos/../features.thtml` (relative
+                    // navigation resolves against it), but it must never reach the address bar.
+                    let announced = normalize_page_path(page).unwrap_or_else(|| page.clone());
                     let mut msg = vec![0x30];
-                    msg.extend_from_slice(page.as_bytes());
+                    msg.extend_from_slice(announced.as_bytes());
                     if self.send_bytes(msg).is_ok() {
                         self.sent_page = current_page;
                     }
@@ -399,6 +438,32 @@ pub mod web_impl {
                 return Ok(false);
             }
             Ok(self.send_bytes(super::encode_notice(&notice)).is_ok())
+        }
+
+        fn send_text_fields(&mut self, fields: &[oxiterm_renderer::TextFieldRect]) -> anyhow::Result<bool> {
+            // Cell web sessions only (display-list sessions have the ARIA mirror). An empty list is
+            // not sent before the first non-empty one: a page without fields costs nothing.
+            if !self.session.is_web_client.load(std::sync::atomic::Ordering::SeqCst)
+                || self.session.display_list_client.load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return Ok(false);
+            }
+            if self.session.connection_epoch.load(std::sync::atomic::Ordering::SeqCst) != self.last_seen_epoch {
+                self.last_text_fields = None;
+            }
+            let msg = encode_text_fields(fields);
+            let unchanged = match &self.last_text_fields {
+                Some(prev) => *prev == msg,
+                None => fields.is_empty(),
+            };
+            if unchanged {
+                return Ok(false);
+            }
+            if self.send_bytes(msg.clone()).is_err() {
+                return Ok(false);
+            }
+            self.last_text_fields = Some(msg);
+            Ok(true)
         }
 
         fn update_document(&mut self, _doc: &oxiterm_renderer::document::THTMLDocument) -> anyhow::Result<()> {
@@ -1329,10 +1394,12 @@ pub mod web_impl {
         if let Some(page) = page_param.clone().filter(|_| client_session.event_loop_running.load(std::sync::atomic::Ordering::SeqCst)) {
             let target_path = app_base_dir.join(&page);
             if crate::pathsafe::is_within_base(&app_base_dir, &target_path) {
+                // `page=` is app-root relative (and already normalized by `decode_page_param`);
+                // the current id may carry `..` segments, so compare normalized.
                 let current_p = client_session.current_page.read().clone();
-                if Some(page.clone()) != current_p {
+                if Some(page.clone()) != current_p.as_deref().and_then(normalize_page_path) {
                     info!("Honoring new page param on attach: {} (current: {:?})", page, current_p);
-                    let _ = client_session.event_tx.try_send(InputEvent::NavigateTo(page.clone()));
+                    let _ = client_session.event_tx.try_send(InputEvent::NavigateToAppPath(page.clone()));
                 }
             } else {
                 warn!("Attach page parameter blocked (path traversal): {:?}", target_path);
@@ -1492,8 +1559,14 @@ pub mod web_impl {
                             // server already honoured it (decoded `page=`, F-11) the session is on that
                             // page and a base-relative navigate would only fail ("demos/demos/x") and flash
                             // an error chip.
-                            if client_session.current_page.read().as_deref() != Some(rel_path.as_str()) {
-                                let _ = client_session.event_tx.try_send(InputEvent::NavigateTo(rel_path));
+                            // The id is root-relative (the address bar's `page=`): normalize it, compare
+                            // with the (normalized) current page and navigate from the app root, not
+                            // from the current page's directory (back from `demos/x` to `features`).
+                            if let Some(page) = normalize_page_path(&rel_path) {
+                                let current = client_session.current_page.read().as_deref().and_then(normalize_page_path);
+                                if current.as_deref() != Some(page.as_str()) {
+                                    let _ = client_session.event_tx.try_send(InputEvent::NavigateToAppPath(page));
+                                }
                             }
                         }
                     }
@@ -1567,9 +1640,43 @@ pub mod web_impl {
             assert_eq!(decode_page_param("a%20b.thtml").as_deref(), Some("a b.thtml"));
             // double encoding is decoded once only: the result is a literal name
             assert_eq!(decode_page_param("%252e%252e%252fx").as_deref(), Some("%2e%2e%2fx"));
-            for bad in ["..%2fx.thtml", "%2e%2e/x", "%2E%2E%2Fx", "a%2f..%2f..%2fx", "..", "%2fetc%2fpasswd", "/etc/passwd", "a%5cb", "a\\b", "a%00b", "%zz", "%2", "", "a/../b"] {
+            for bad in ["..%2fx.thtml", "%2e%2e/x", "%2E%2E%2Fx", "a%2f..%2f..%2fx", "..", "%2fetc%2fpasswd", "/etc/passwd", "a%5cb", "a\\b", "a%00b", "%zz", "%2", "", "a/../../b", "a/b/../../../c", "../", "./..", "a/.."] {
                 assert_eq!(decode_page_param(bad), None, "{bad:?}");
             }
+        }
+
+        /// Page paths are normalized lexically (phone fix 4): the address bar never grows `x/../x`,
+        /// and an escape above the root is refused, never clamped.
+        #[test]
+        fn test_normalize_page_path() {
+            for (raw, want) in [
+                ("demos/media.thtml", "demos/media.thtml"),
+                ("demos/../features.thtml", "features.thtml"),
+                ("reference/../reference/../demos/../demos/counter.thtml", "demos/counter.thtml"),
+                ("./a//b/./c.thtml", "a/b/c.thtml"),
+                ("a/../b.thtml", "b.thtml"),
+                ("a/b/../../c.thtml", "c.thtml"),
+            ] {
+                assert_eq!(normalize_page_path(raw).as_deref(), Some(want), "{raw:?}");
+            }
+            for bad in ["", "/", "/etc/passwd", "..", "../x", "a/../../x", "a/b/../../../x", "a\\b", "a\0b", "a/..", ".", "./"] {
+                assert_eq!(normalize_page_path(bad), None, "{bad:?}");
+            }
+            // a grown query value from the field report decodes to a clean page
+            let grown = "reference%2F..%2Freference%2F..%2Fdemos%2F..%2Fdemos%2Finput.thtml";
+            assert_eq!(decode_page_param(grown).as_deref(), Some("demos/input.thtml"));
+            // %2e%2e and %2E%2E decode to `..` and are resolved or refused the same way
+            assert_eq!(decode_page_param("a%2F%2e%2e%2Fb.thtml").as_deref(), Some("b.thtml"));
+            assert_eq!(decode_page_param("%2e%2e%2Fb.thtml"), None);
+        }
+
+        /// The 0x38 text-field frame: tag, u16le count, 9 bytes per field.
+        #[test]
+        fn test_encode_text_fields() {
+            use oxiterm_renderer::TextFieldRect;
+            assert_eq!(encode_text_fields(&[]), vec![0x38, 0, 0]);
+            let m = encode_text_fields(&[TextFieldRect { x: 3, y: 5, w: 300, h: 3, focus: true }]);
+            assert_eq!(m, vec![0x38, 1, 0, 3, 0, 5, 0, 44, 1, 3, 0, 1]);
         }
 
         /// F-14: `/` and the vendor script carry nosniff, a referrer policy, framing limits and a CSP

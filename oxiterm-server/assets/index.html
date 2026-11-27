@@ -28,6 +28,9 @@
             user-select: none;
         }
 
+        /* The glow pseudo-element scales past the viewport; the page itself must never scroll or
+           report horizontal overflow (phone fix 3). */
+        html { overflow: hidden; }
         body {
             font-family: 'Inter', sans-serif;
             background: var(--bg-gradient);
@@ -222,6 +225,7 @@
             width: 1px; height: 1px;
             opacity: 0;
             pointer-events: none;
+            z-index: -1;
             border: 0; padding: 0; margin: 0;
             background: transparent;
             color: transparent;
@@ -362,7 +366,7 @@
             </div>
             <div class="canvas-wrap" id="canvas-wrap">
                 <canvas id="terminal-canvas" tabindex="0"></canvas>
-                <textarea id="ime-input" class="ime-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" aria-hidden="true" tabindex="-1"></textarea>
+                <textarea id="ime-input" class="ime-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" inputmode="text" aria-label="Text input" tabindex="-1"></textarea>
                 <div id="media-layer"></div>
                 <div id="a11y-layer"></div>
                 <div id="a11y-live" class="sr-live" aria-live="polite" aria-atomic="true"></div>
@@ -483,6 +487,39 @@
             const v = effectiveViewportSize(winW, winH, vv);
             if (!vv || (v.width === winW && v.height === winH && v.offsetTop === 0 && v.offsetLeft === 0)) return null;
             return { width: v.width + 'px', height: v.height + 'px', top: v.offsetTop, left: v.offsetLeft };
+        }
+        // A `page=` value as a clean root-relative path: `.`/empty segments dropped, `..` resolved
+        // against the preceding segment. `null` when it would climb above the root (never clamped),
+        // is absolute or empty. The server announces and resolves pages relative to the *current*
+        // page, so an un-normalized id grew a `x/../x/../` tail on every navigation.
+        function normalizePagePath(p) {
+            if (typeof p !== 'string' || p === '' || p.startsWith('/') || p.includes('\\')) return null;
+            const out = [];
+            for (const seg of p.split('/')) {
+                if (seg === '' || seg === '.') continue;
+                if (seg === '..') { if (!out.length) return null; out.pop(); continue; }
+                out.push(seg);
+            }
+            return out.length ? out.join('/') : null;
+        }
+        // Text fields on screen (cells): {x, y, w, h, focus}. From the ARIA mirror (GUI sessions)
+        // or the 0x38 frame (cell sessions). A tap is hit-tested against ALL of them inside the
+        // gesture, because the server's reply that focuses the tapped field arrives too late for
+        // Chrome/Android to open the soft keyboard.
+        let textFields = [];
+        // Pure: the text field (or null) under a point in cells.
+        function textFieldAt(fields, x, y) {
+            for (const f of fields) if (x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h) return f;
+            return null;
+        }
+        // Pure: touch scroll. `acc` is the finger travel (px, positive = finger moved up) not yet
+        // turned into notches; one notch (the server scrolls 3 rows) per `stepPx` of travel,
+        // at most `cap` per call. Returns {notches (signed: >0 = wheel down), acc}.
+        function touchScrollNotches(acc, stepPx, cap) {
+            if (!(stepPx > 0)) return { notches: 0, acc: 0 };
+            let n = Math.trunc(acc / stepPx);
+            if (n > cap) n = cap; else if (n < -cap) n = -cap;
+            return { notches: n, acc: acc - n * stepPx };
         }
         // A touch that is not a mouse: remembered so a focused text field opens the soft keyboard
         // (a mouse user never gets one).
@@ -677,7 +714,7 @@
             a11yLayer.textContent = '';
             lastA11y = null;
             lastA11yFocus = null;
-            lastA11yTextbox = null;
+            textFields = [];
             if (guiMode) {
                 canvas.removeAttribute('aria-activedescendant');
                 canvas.removeAttribute('aria-owns');
@@ -754,6 +791,22 @@
             return null;
         }
 
+        function collectA11yTextboxes(nodes, focus, out) {
+            for (const n of nodes) {
+                if (n.role === 'textbox') out.push({ x: n.x, y: n.y, w: n.w, h: n.h, focus: n.id === focus });
+                collectA11yTextboxes(n.children || [], focus, out);
+            }
+        }
+        // New text-field geometry (ARIA mirror or 0x38). After a touch the focused field gets the
+        // IME bridge (outside a gesture the browser may not open the keyboard, but a keyboard that is
+        // already up follows the focus); no focused field closes it.
+        function setTextFields(list) {
+            textFields = list;
+            if (!lastInteractionWasTouch) return;
+            const f = list.find((q) => q.focus);
+            if (f) focusImeAt(f.x * cellW, f.y * cellH, f.w * cellW, f.h * cellH);
+            else if (document.activeElement === imeInput) imeInput.blur();
+        }
         function renderA11y(doc, announce) {
             a11yLayer.textContent = '';
             const roots = doc.nodes || [];
@@ -782,17 +835,9 @@
             }
             lastA11yFocus = focus == null ? null : focus;
             lastA11y = doc;
-            {
-                const fn = focus == null ? null : findA11yNode(roots, focus);
-                lastA11yTextbox = fn && fn.role === 'textbox' ? fn : null;
-            }
-            if (lastInteractionWasTouch) {
-                if (lastA11yTextbox) {
-                    focusImeAt(lastA11yTextbox.x * cellW, lastA11yTextbox.y * cellH);
-                } else if (document.activeElement === imeInput) {
-                    imeInput.blur();
-                }
-            }
+            const tf = [];
+            collectA11yTextboxes(roots, focus, tf);
+            setTextFields(tf);
         }
 
         function spawnMediaElement(cached, col, row, w, h) {
@@ -1030,7 +1075,13 @@
 
             const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
             const urlParams = new URLSearchParams(window.location.search);
-            const pageParam = urlParams.get('page');
+            const rawPage = urlParams.get('page');
+            const pageParam = rawPage === null ? null : (normalizePagePath(rawPage) || rawPage);
+            if (rawPage !== null && pageParam !== rawPage && normalizePagePath(rawPage)) {
+                // a bookmarked / grown `x/../x/..` value: clean the address bar once
+                urlParams.set('page', pageParam);
+                window.history.replaceState({}, '', `${window.location.pathname}?${urlParams.toString()}`);
+            }
             const sessionToken = sessionStorage.getItem('oxiterm_session_token');
 
             let queryParts = [];
@@ -1227,9 +1278,24 @@
                 return;
             }
 
+            // ── 0x38 text fields (cell sessions): u16le count, then per field x,y,w,h (u16le, screen
+            // cells) and a focus byte. The ARIA mirror (0x37) carries the same for GUI sessions.
+            if (bytes[0] === 0x38) {
+                const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+                const n = bytes.length >= 3 ? dv.getUint16(1, true) : 0;
+                const list = [];
+                for (let i = 0, o = 3; i < n && o + 9 <= bytes.length; i++, o += 9) {
+                    list.push({ x: dv.getUint16(o, true), y: dv.getUint16(o + 2, true),
+                                w: dv.getUint16(o + 4, true), h: dv.getUint16(o + 6, true), focus: bytes[o + 8] === 1 });
+                }
+                setTextFields(list);
+                return;
+            }
+
             // ── 0x30 page announce ─────────────────────────────────────────────
             if (bytes[0] === 0x30) {
-                const pagePath = new TextDecoder().decode(bytes.subarray(1));
+                const pagePath = normalizePagePath(new TextDecoder().decode(bytes.subarray(1)))
+                    || new TextDecoder().decode(bytes.subarray(1));
                 const url = new URL(window.location);
                 if (url.searchParams.get('page') !== pagePath) {
                     const newUrl = `${window.location.protocol}//${window.location.host}${window.location.pathname}?page=${encodeURIComponent(pagePath)}${localMode ? '&local=1' : guiMode ? '&gui=1' : ''}`;
@@ -1573,20 +1639,35 @@
             }
         }
 
-        // ── Touch (Stage 7.4): one finger = the primary button. The synthesized mouse events that
-        // follow a touch are suppressed by preventDefault, so a tap is exactly one press + release.
+        // ── Touch (Stage 7.4, scroll added in the phone fixes). One finger, decided on movement:
+        //   tap        little movement, released quickly: press + release + off-grid move (a click);
+        //   scroll     moved past TOUCH_SLOP_PX: wheel notches (the same 0x02/0x03 buttons 3/4 the
+        //              desktop wheel sends), one per 3 rows of travel, never a press;
+        //   long press held LONG_PRESS_MS without moving: press now, then the finger drags (for
+        //              draggable targets); release on lift.
+        // Nothing is sent on touchstart, so a scroll never activates what is under the finger.
+        // The synthesized mouse events that follow a touch are suppressed by preventDefault.
+        const TOUCH_SLOP_PX = 10;
+        const LONG_PRESS_MS = 350;
+        const TOUCH_WHEEL_ROWS = 3;     // rows per server notch (WHEEL_LINE_STEP)
+        const TOUCH_NOTCH_CAP = 6;      // per touchmove, so a flick cannot flood the input bucket
         let activeTouchId = null;
+        let touchMode = 'none';         // 'pending' | 'scroll' | 'drag'
+        let touchStart = null;          // {clientX, clientY} at touchstart
+        let touchLastY = 0, touchAcc = 0, touchLongTimer = null;
         function findTouch(list, id) {
             for (let i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i];
             return null;
         }
-        function sendTouchPointer(t, action) {
+        function sendTouchPointer(t, action, button = 0) {
             const rect = canvas.getBoundingClientRect();
             const c = touchToCoords(t, rect, cellW, cellH);
-            if (guiMode) sendPointerEvent(c.x, c.y, 0, action, false, false, false);
-            else sendMouseEvent(c.col, c.row, 0, action, false, false, false);
+            if (guiMode) sendPointerEvent(c.x, c.y, button, action, false, false, false);
+            else sendMouseEvent(c.col, c.row, button, action, false, false, false);
             return c;
         }
+        function touchSocketOpen() { return !!currentSocket && currentSocket.readyState === WebSocket.OPEN; }
+        function clearTouchLong() { if (touchLongTimer !== null) { clearTimeout(touchLongTimer); touchLongTimer = null; } }
         function onTouchStart(e) {
             lastInteractionWasTouch = true;
             if (activeTouchId !== null) { e.preventDefault(); return; } // extra fingers are ignored
@@ -1594,17 +1675,48 @@
             if (!t) return;
             e.preventDefault();
             activeTouchId = t.identifier;
+            touchMode = 'pending';
+            touchStart = { clientX: t.clientX, clientY: t.clientY };
+            touchLastY = t.clientY; touchAcc = 0;
             canvas.focus({ preventScroll: true });
-            if (!currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
-            const c = sendTouchPointer(t, 0);
-            isMouseDown = true; currentMouseButton = 0;
-            lastDragCol = c.col; lastDragRow = c.row; lastDragX = c.x; lastDragY = c.y;
+            clearTouchLong();
+            touchLongTimer = setTimeout(() => {
+                touchLongTimer = null;
+                if (touchMode !== 'pending' || !touchSocketOpen()) return;
+                touchMode = 'drag';
+                const c = sendTouchPointer(touchStart, 0);
+                isMouseDown = true; currentMouseButton = 0;
+                lastDragCol = c.col; lastDragRow = c.row; lastDragX = c.x; lastDragY = c.y;
+            }, LONG_PRESS_MS);
         }
         function onTouchMove(e) {
             if (activeTouchId === null) return;
             e.preventDefault();
             const t = findTouch(e.changedTouches, activeTouchId);
-            if (!t || !currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
+            if (!t) return;
+            if (touchMode === 'pending') {
+                if (Math.hypot(t.clientX - touchStart.clientX, t.clientY - touchStart.clientY) <= TOUCH_SLOP_PX) return;
+                clearTouchLong();
+                touchMode = 'scroll';
+                touchLastY = touchStart.clientY;   // travel counts from where the finger came down
+            }
+            if (touchMode === 'scroll') {
+                touchAcc += touchLastY - t.clientY;
+                touchLastY = t.clientY;
+                const r = touchScrollNotches(touchAcc, TOUCH_WHEEL_ROWS * cellH, TOUCH_NOTCH_CAP);
+                touchAcc = r.acc;
+                if (!r.notches || !touchSocketOpen()) return;
+                // Wheel events carry the position of the touch start (the server ignores it for scrolling).
+                const rect = canvas.getBoundingClientRect();
+                const c = touchToCoords(touchStart, rect, cellW, cellH);
+                const button = r.notches > 0 ? 4 : 3;     // finger up = content up = WheelDown
+                for (let i = 0; i < Math.abs(r.notches); i++) {
+                    if (guiMode) sendPointerEvent(c.x, c.y, button, 0, false, false, false);
+                    else sendMouseEvent(c.col, c.row, button, 0, false, false, false);
+                }
+                return;
+            }
+            if (touchMode !== 'drag' || !touchSocketOpen()) return;
             const rect = canvas.getBoundingClientRect();
             const c = touchToCoords(t, rect, cellW, cellH);
             const now = performance.now();
@@ -1625,39 +1737,56 @@
             const t = findTouch(e.changedTouches, activeTouchId);
             if (!t) return;
             e.preventDefault();
-            activeTouchId = null;
+            const mode = touchMode;
+            activeTouchId = null; touchMode = 'none';
+            clearTouchLong();
             isMouseDown = false;
-            if (currentSocket && currentSocket.readyState === WebSocket.OPEN) {
-                const c = sendTouchPointer(t, 1);
+            if (mode === 'scroll') return;                 // a scroll is not a click
+            const open = touchSocketOpen();
+            // A tap: the press happens now (the touch start sent nothing). Same coordinates the
+            // finger came down on (within the slop), which is what the user aimed at.
+            const pt = mode === 'pending' ? touchStart : t;
+            let c;
+            if (open) {
+                if (mode === 'pending') sendTouchPointer(pt, 0);
+                c = sendTouchPointer(pt, 1);
                 // A finger has no hover: leave the element after the tap so `:hover` does not stick.
                 if (guiMode) sendPointerEvent(-1, -1, 5, 2, false, false, false);
                 else sendMouseEvent(65535, 65535, 5, 2, false, false, false);
-                // iOS opens the soft keyboard only from inside a gesture, and the server's reply that
-                // focuses the field arrives later: a tap inside the already-focused text field
-                // focuses the IME bridge right here.
-                const n = lastA11yTextbox;
-                if (n && c.x >= n.x && c.x < n.x + n.w && c.y >= n.y && c.y < n.y + n.h) {
-                    focusImeAt(n.x * cellW, n.y * cellH);
-                }
+            } else {
+                c = touchToCoords(pt, canvas.getBoundingClientRect(), cellW, cellH);
             }
+            if (mode === 'pending') tapImeFocus(c);
         }
         function onTouchCancel(e) {
             if (activeTouchId === null || !findTouch(e.changedTouches, activeTouchId)) return;
-            activeTouchId = null;
+            const mode = touchMode;
+            activeTouchId = null; touchMode = 'none';
+            clearTouchLong();
             isMouseDown = false;
+            if (mode !== 'drag') return;                   // nothing was pressed
             // Release outside the grid so a drag ends and hover clears (a press already activated).
-            if (!currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
+            if (!touchSocketOpen()) return;
             if (guiMode) sendPointerEvent(-1, -1, 0, 1, false, false, false);
             else sendMouseEvent(65535, 65535, 0, 1, false, false, false);
+        }
+        // Inside the tap's gesture: a tap on any text field focuses the IME bridge right here (the
+        // keyboard opens only from a user gesture), a tap elsewhere closes it.
+        function tapImeFocus(c) {
+            const f = textFieldAt(textFields, c.x, c.y);
+            if (f) focusImeAt(f.x * cellW, f.y * cellH, f.w * cellW, f.h * cellH);
+            else if (document.activeElement === imeInput) imeInput.blur();
         }
 
         // ── Virtual keyboard / IME bridge (Stage 7.4). The canvas cannot receive text from a soft
         // keyboard, so a 1px transparent <textarea> is focused at the text field; committed text
         // goes out as 0x01 key presses, never as raw DOM events.
-        let lastA11yTextbox = null;
-        function focusImeAt(x, y) {
+        function focusImeAt(x, y, w, h) {
             imeInput.style.left = Math.max(0, Math.round(x)) + 'px';
             imeInput.style.top = Math.max(0, Math.round(y)) + 'px';
+            // Sized to the field (transparent), so the browser scrolls/keeps THAT rect in view.
+            imeInput.style.width = Math.max(1, Math.round(w || 1)) + 'px';
+            imeInput.style.height = Math.max(1, Math.round(h || 1)) + 'px';
             if (document.activeElement !== imeInput) {
                 resetImeValue();
                 imeInput.focus({ preventScroll: true });
@@ -1748,7 +1877,8 @@
         }
 
         function onPopState() {
-            const pageParam = new URLSearchParams(window.location.search).get('page');
+            const raw = new URLSearchParams(window.location.search).get('page');
+            const pageParam = raw && (normalizePagePath(raw) || raw);
             if (pageParam && currentSocket && currentSocket.readyState === WebSocket.OPEN) {
                 const pageBytes = new TextEncoder().encode(pageParam);
                 const buf = new Uint8Array(1 + pageBytes.length);

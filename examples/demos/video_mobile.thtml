@@ -11,7 +11,7 @@
 .mono { font-family: monospace; }
 </style>
 
-<box class="page-sans" style="flex-direction: column; width: 48; height: 30; bg: #0f172a;">
+<box class="page-sans" style="flex-direction: column; width: 36; height: 30; bg: #0f172a;">
 
     <!-- Header -->
     <box style="height: 3; bg: #1e293b; align-items: center;
@@ -25,14 +25,14 @@
     <box style="flex-direction: column; padding: 1; flex: 1; align-items: center;">
 
         <!-- Player -->
-        <box style="width: 44; height: 13; border-style: rounded; border-color: #fb923c;
+        <box style="width: 32; height: 13; border-style: rounded; border-color: #fb923c;
                     justify-content: center; align-items: center;
                     bg: #000000; margin-bottom: 1;">
-            <video src="../assets/clip.mp4" alt="Video demo" style="width: 38; height: 9;" />
+            <video src="../assets/clip.mp4" alt="Video demo" style="width: 32; height: 9;" />
         </box>
 
         <!-- Information panel -->
-        <box style="width: 44; height: 12; border-style: rounded; border-color: #38bdf8;
+        <box style="width: 32; height: 12; border-style: rounded; border-color: #38bdf8;
                     padding: 1; flex-direction: column;">
             <text style="fg: #38bdf8; height: 1; margin-bottom: 1;">Pipeline Details</text>
             <box class="stat-row">
