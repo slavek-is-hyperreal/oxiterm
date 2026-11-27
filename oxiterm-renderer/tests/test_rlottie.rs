@@ -14,7 +14,7 @@ mod tests {
         let bell_path = manifest_dir.parent().unwrap().join("examples").join("assets").join("bell.json");
         let contents = std::fs::read_to_string(bell_path).unwrap();
         
-        let anim = rlottie::Animation::from_data(contents, "bell".to_string(), "/unused".to_string());
+        let anim = rlottie::Animation::from_data(contents, "bell".to_string(), "/unused");
         assert!(anim.is_some());
         let anim = anim.unwrap();
         assert!(anim.totalframe() > 0);
@@ -27,7 +27,7 @@ mod tests {
         let bell_path = manifest_dir.parent().unwrap().join("examples").join("assets").join("bell.json");
         let contents = std::fs::read_to_string(bell_path).unwrap();
         
-        let mut anim = rlottie::Animation::from_data(contents, "bell".to_string(), "/unused".to_string()).unwrap();
+        let mut anim = rlottie::Animation::from_data(contents, "bell".to_string(), "/unused").unwrap();
         let mut surface = rlottie::Surface::new(rlottie::Size { width: 64, height: 64 });
         anim.render(0, &mut surface);
         
@@ -80,8 +80,7 @@ mod tests {
         let layout = engine.compute(&mut doc, 15, 5, None).unwrap();
 
         let mut buffer = CellBuffer::new(15, 5);
-        let mut profile = TerminalProfile::default();
-        profile.supports_kitty_gfx = true;
+        let profile = TerminalProfile { supports_kitty_gfx: true, ..Default::default() };
         
         let app_base = manifest_dir.parent().unwrap();
         Renderer::render_node(&doc, &layout, &mut buffer, &profile, Some(app_base), Some(app_base), 0);

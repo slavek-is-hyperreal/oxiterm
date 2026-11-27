@@ -6,6 +6,7 @@
 //! If this fails, replace the flagged glyph in the clickable label with an unambiguous
 //! one (e.g. `<` for `←`, `x` for `×`).
 
+#![allow(clippy::pedantic)]
 use oxiterm_renderer::parser::THTMLParser;
 
 fn thtml_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

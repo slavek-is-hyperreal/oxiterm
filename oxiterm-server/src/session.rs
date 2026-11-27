@@ -122,13 +122,27 @@ impl ClientSession {
     }
 
     /// Closes input receiver streams, initiating shutdown.
+    /// Closes through `event_tx` so a loop parked inside `wait_event` wakes immediately
+    /// without contending on `event_rx`'s mutex.
     pub fn close(&self) {
-        self.event_rx.lock().close();
+        self.event_tx.close();
     }
 
     /// Reopens the input receiver stream for reconnects.
     pub fn reopen(&self) {
-        self.event_rx.lock().reopen();
+        self.event_tx.reopen();
+    }
+
+    /// Records a debounced resize and wakes the event loop even if the input queue is full.
+    pub fn push_resize(&self, cols: u16, rows: u16) {
+        let dims = PtyDimensions::clamped(cols, rows);
+        let now = self.clock.now();
+        self.resize_debouncer.write().push(dims, now);
+        if self.event_tx.try_send(InputEvent::Resize { cols: dims.cols, rows: dims.rows })
+            != crate::backpressure::SendResult::Sent
+        {
+            self.event_tx.wake();
+        }
     }
 
 }
@@ -1329,6 +1343,173 @@ mod tests {
         eprintln!("second change on screen after {:?}", latency);
         assert_eq!(value_at(frames.lock().last().unwrap()), "2");
         assert!(latency < Duration::from_millis(300), "second change on screen after {:?}", latency);
+
+        session.close();
+        handle.join().unwrap();
+    }
+
+    /// U.Idle: a resize pushed while the input queue is full (or even when `InputEvent::Resize`
+    /// is never delivered to `EventLoop::handle_event` and only `wake()` fires) still wakes the
+    /// sleeping driver and applies the new dimensions once the 100 ms debounce window expires.
+    #[test]
+    fn test_dropped_resize_on_full_queue_still_wakes_and_applies() {
+        let reg = SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20);
+        let session = reg.create_session().unwrap();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        let (output_tx, _rx) = crate::backpressure::BoundedFrameChannel::new(10);
+        let mut el = session.new_event_loop(Arc::new(crate::events::EventBus::new()), output_tx, empty_screen_doc(), false);
+        let frames = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        el.frame_sink = Box::new(RowsSink(frames.clone()));
+        let handle = std::thread::spawn(move || el.run());
+
+        let wait_for = |pred: &dyn Fn() -> bool| {
+            let start = std::time::Instant::now();
+            while !pred() && start.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        wait_for(&|| !frames.lock().is_empty());
+        // Let the loop settle into its long idle sleep (600 s timeout).
+        std::thread::sleep(Duration::from_millis(50));
+
+        // Part 1: Simulate a dropped `try_send(Resize)` (debouncer updated + wake(), no Resize
+        // event in the queue at all) while the driver is sleeping with next_deadline == None.
+        let started = std::time::Instant::now();
+        {
+            let now = session.clock.now();
+            session.resize_debouncer.write().push(PtyDimensions { cols: 105, rows: 32 }, now);
+        }
+        session.event_tx.wake();
+        wait_for(&|| dims_of(&session) == (105, 32));
+        assert_eq!(dims_of(&session), (105, 32));
+        assert!(started.elapsed() < Duration::from_millis(500), "wake-only resize took {:?}", started.elapsed());
+
+        // Part 2: Flood the bounded queue past capacity (128) around `push_resize` so Resize is
+        // sent on a full queue and then evicted by subsequent events.
+        let started2 = std::time::Instant::now();
+        for _ in 0..130 {
+            let _ = session.event_tx.try_send(InputEvent::Refresh);
+        }
+        session.push_resize(92, 26);
+        for _ in 0..140 {
+            let _ = session.event_tx.try_send(InputEvent::Refresh);
+        }
+        wait_for(&|| dims_of(&session) == (92, 26));
+        assert_eq!(dims_of(&session), (92, 26));
+        assert!(started2.elapsed() < Duration::from_millis(1000), "full-queue resize took {:?}", started2.elapsed());
+
+        session.close();
+        handle.join().unwrap();
+    }
+
+    /// U.Idle: the real `EventLoop::run()` driver has zero timer wake-ups while idle (previously
+    /// it woke once every 1000 ms).
+    #[test]
+    fn test_idle_driver_has_zero_timer_wakeups() {
+        struct CountingSource {
+            inner: Arc<parking_lot::Mutex<crate::backpressure::Receiver<InputEvent>>>,
+            timeouts: Arc<std::sync::atomic::AtomicUsize>,
+            waits: Arc<std::sync::atomic::AtomicUsize>,
+        }
+        impl EventSource for CountingSource {
+            fn wait_event(&mut self, timeout: Duration) -> WaitResult {
+                self.waits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let res = self.inner.lock().wait_event(timeout);
+                if res == WaitResult::Timeout {
+                    self.timeouts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                res
+            }
+            fn try_recv(&mut self) -> Option<InputEvent> {
+                self.inner.lock().try_recv()
+            }
+        }
+
+        let reg = SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20);
+        let session = reg.create_session().unwrap();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        let timeouts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let waits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let src = Arc::new(parking_lot::Mutex::new(CountingSource {
+            inner: session.event_rx.clone(),
+            timeouts: timeouts.clone(),
+            waits: waits.clone(),
+        }));
+        let mut handles = session.loop_handles();
+        handles.events_in = src;
+        let frames = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let mut el = EventLoop::new(
+            handles,
+            Arc::new(crate::events::EventBus::new()),
+            Box::new(RowsSink(frames.clone())),
+            fs_page_source_for(&session.state_half),
+            empty_screen_doc(),
+        );
+        let handle = std::thread::spawn(move || el.run());
+
+        // Wait for the initial frame to render and the loop to enter its idle sleep.
+        let start = std::time::Instant::now();
+        while frames.lock().is_empty() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(frames.lock().len(), 1);
+        std::thread::sleep(Duration::from_millis(50));
+        let timeouts_after_first = timeouts.load(std::sync::atomic::Ordering::SeqCst);
+        let waits_after_first = waits.load(std::sync::atomic::Ordering::SeqCst);
+
+        // Sleep longer than the old 1000 ms idle cadence: zero timer wake-ups must occur.
+        std::thread::sleep(Duration::from_millis(1200));
+        assert_eq!(
+            timeouts.load(std::sync::atomic::Ordering::SeqCst),
+            timeouts_after_first,
+            "idle session must have zero timer timeouts over 1.2 s"
+        );
+        assert_eq!(
+            waits.load(std::sync::atomic::Ordering::SeqCst),
+            waits_after_first,
+            "idle session must stay parked in its single wait call"
+        );
+        assert_eq!(frames.lock().len(), 1);
+
+        session.close();
+        handle.join().unwrap();
+    }
+    /// U.Idle: a parked (timer-less) driver still applies an App Server push the moment it is
+    /// queued by the real `/sessions/{id}/patch` path (`event_tx.try_send(PushPatch)`), which used to
+    /// be picked up by the 1 s idle tick at the latest.
+    #[test]
+    fn test_idle_driver_wakes_for_pushed_patch() {
+        let reg = SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20);
+        let session = reg.create_session().unwrap();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        let frames = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let mut el = EventLoop::new(
+            session.loop_handles(),
+            Arc::new(crate::events::EventBus::new()),
+            Box::new(RowsSink(frames.clone())),
+            fs_page_source_for(&session.state_half),
+            empty_screen_doc(),
+        );
+        let handle = std::thread::spawn(move || el.run());
+        let start = std::time::Instant::now();
+        while frames.lock().is_empty() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        std::thread::sleep(Duration::from_millis(100)); // parked in its untimed wait
+
+        let sent = session.event_tx.try_send(InputEvent::PushPatch(oxiterm_proto::input::AppPatch(
+            serde_json::json!({ "pushed_key": "pushed_value" }),
+        )));
+        assert_eq!(sent, crate::backpressure::SendResult::Sent);
+        let pushed_at = std::time::Instant::now();
+        while session.state.read().get("pushed_key").is_none() && pushed_at.elapsed() < Duration::from_millis(800) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(
+            session.state.read().get("pushed_key"),
+            Some(&crate::state::StateValue::Str("pushed_value".into())),
+            "an idle driver must apply a pushed patch well inside the old 1 s tick"
+        );
 
         session.close();
         handle.join().unwrap();

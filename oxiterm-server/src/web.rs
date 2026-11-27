@@ -1464,8 +1464,7 @@ pub mod web_impl {
                     0x10 => {
                         // Clamped by the decoder: an unclamped 65535x65535 resize aborts the process.
                         if let Some((cols, rows)) = oxiterm_proto::input::wire::decode_resize(&bytes) {
-                            { let now = client_session.clock.now(); client_session.resize_debouncer.write().push(PtyDimensions { cols, rows }, now); }
-                            let _ = client_session.event_tx.try_send(InputEvent::Resize { cols, rows });
+                            client_session.push_resize(cols, rows);
                         }
                     }
                     0x11 => {

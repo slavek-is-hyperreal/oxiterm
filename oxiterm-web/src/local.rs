@@ -307,13 +307,13 @@ impl LocalSession {
         self.collect();
     }
 
-    /// Milliseconds until the next `pump` is due (0 = now).
-    pub fn next_delay_ms(&self, now_ms: f64) -> f64 {
-        let now = ms_to_time(now_ms);
-        match self.el.next_deadline(now) {
-            Some(d) => (d - now).as_secs_f64() * 1000.0,
-            None => 1000.0,
+    /// Milliseconds until the next `pump` is due (`Some(0.0)` = now, `None` = idle, no timer).
+    pub fn next_delay_ms(&self, now_ms: f64) -> Option<f64> {
+        if !self.queue.is_empty() {
+            return Some(0.0);
         }
+        let now = ms_to_time(now_ms);
+        self.el.next_deadline(now).map(|d| (d - now).as_secs_f64() * 1000.0)
     }
 
     fn collect(&mut self) {

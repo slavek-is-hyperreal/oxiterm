@@ -1,4 +1,5 @@
-//! OxiUI Phase 0: golden cell snapshots.
+//! `OxiUI` Phase 0: golden cell snapshots.
+#![allow(clippy::pedantic)]
 //!
 //! Renders every `examples/**/*.thtml` page at fixed terminal sizes and compares the
 //! resulting `CellBuffer` (glyphs, colours, modifiers, wide-char skip cells) with the
@@ -115,8 +116,7 @@ fn render(path: &Path, examples: &Path, width: u16, height: u16) -> Result<Strin
     engine.set_viewport_rows(height);
     let layout = engine.compute(&mut doc, width, 0, None).map_err(|e| format!("layout error: {e}"))?;
     let mut buf = CellBuffer::new(width, height);
-    let mut profile = TerminalProfile::default();
-    profile.is_web = true;
+    let profile = TerminalProfile { is_web: true, ..Default::default() };
     Renderer::render_node(&doc, &layout, &mut buf, &profile, path.parent(), Some(examples), 0);
     Ok(snapshot(&buf))
 }

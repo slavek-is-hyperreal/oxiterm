@@ -1,6 +1,6 @@
 //! Stage 6.0 determinism table for the shaping spike. The expected table is `f32::to_bits` of
 //! every line width / glyph x / advance, baked in `text_shaping_expected.txt`. The same file must
-//! pass on x86_64 and on wasm32 (wasmtime), which is what makes shaped layout portable.
+//! pass on `x86_64` and on wasm32 (wasmtime), which is what makes shaped layout portable.
 //! Regenerate (only on a deliberate change): `cargo test -p oxiterm-renderer --no-default-features
 //! --features text-shaping --test text_shaping dump_expected -- --ignored --nocapture`.
 #![cfg(feature = "text-shaping")]

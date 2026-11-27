@@ -106,6 +106,10 @@ pub struct Node {
     pub text: Option<String>,
     /// Computed styling properties after resolving the TCSS cascade.
     pub style: ComputedStyle,
+    /// Computed styling applied when this node (or a descendant) is hovered (`:hover`).
+    /// `None` when no `:hover` rule matched this node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hover_style: Option<Box<ComputedStyle>>,
 }
 
 impl Node {
@@ -117,6 +121,7 @@ impl Node {
             children: Vec::new(),
             text: None,
             style: ComputedStyle::default(),
+            hover_style: None,
         }
     }
 }

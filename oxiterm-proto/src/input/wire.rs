@@ -141,7 +141,7 @@ mod tests {
         assert_eq!(decode_navigate(&[0x31, 0xff]), None);
         assert_eq!(decode_navigate(&[0x31]), None);
         let mut long = vec![0x31];
-        long.extend(std::iter::repeat(b'a').take(MAX_NAV_BYTES + 1));
+        long.extend(std::iter::repeat_n(b'a', MAX_NAV_BYTES + 1));
         assert_eq!(decode_navigate(&long), None);
     }
 

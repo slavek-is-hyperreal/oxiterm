@@ -1,4 +1,5 @@
-//! OxiUI Phase 6.6: local mode and thin-client mode agree.
+//! `OxiUI` Phase 6.6: local mode and thin-client mode agree.
+#![allow(clippy::many_single_char_names)]
 //!
 //! Local mode = the core event loop in-process (a `MemPageSource`, a `FakeClock`, no server, no
 //! transport) whose sink keeps the `DisplayList` it is given. Thin-client mode = what a browser

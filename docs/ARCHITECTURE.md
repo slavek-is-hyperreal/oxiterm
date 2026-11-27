@@ -65,7 +65,7 @@ OxiTerm supports two independent TUI image distribution channels:
 
 OxiTerm's performance and stability in a network environment rely on several key mechanisms:
 * **Resilient Reactor Thread (RRT):** A dedicated, non-blocking OS thread used to read user input from SSH. The RRT parses the raw byte stream into keyboard and mouse events (Kitty/SGR) using the `InputStateMachine`, preventing the event loop from blocking and mitigating DoS attacks (e.g., excessively long escape sequences are rejected in `sanitize_frame`).
-* **Dynamic Ticking Loop:** The core's step API reports when `tick` must run next (`EventLoop::next_deadline`): every 16 ms (about 60 FPS) while an animation, a drag or media is active, otherwise every 1000 ms. A pending debounced resize or a frame deferred by the frame limiter pulls the deadline earlier. An idle session still wakes once a second; removing that wake-up is stage U.Idle in [roadmap/oxiui.md](roadmap/oxiui.md).
+* **Dynamic Ticking Loop:** The core's step API reports when `tick` must run next (`EventLoop::next_deadline`): every 16 ms (about 60 FPS) while an animation, a drag or SSH media is active, at a pending debounced resize expiry (`ResizeDebouncer::due_at`), or at the frame-limiter slot when a render is owed; otherwise `None` so an idle session sleeps with zero periodic timer wake-ups (the server driver sleeps until the 600 s SA-10 idle expiry; browser local mode schedules no `setTimeout`).
 * **Dual-Tier Graphic Cache:**
   - `SvgCache`: Stores once-parsed `usvg::Tree` vector structures to avoid repeating expensive XML parsing.
   - `AssetCache`: Stores pre-compressed Sixel/Kitty graphic byte streams matching the current frame resolution, bypassing the entire rasterization process when there are no changes.

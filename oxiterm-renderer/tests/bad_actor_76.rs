@@ -1,5 +1,6 @@
 //! BAD ACTOR 7.6: hostile media content and sizes against the renderer. `#[ignore]`d tests assert
 //! the desired behaviour and fail today (`--ignored`); the others pin what held.
+#![allow(clippy::pedantic)]
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 

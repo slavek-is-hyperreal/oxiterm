@@ -12,11 +12,20 @@ use nom::{
     IResult,
     branch::alt,
     combinator::{map, opt},
-    multi::many0,
+    multi::{many0, separated_list1},
 };
 
+/// Pseudo-class attached to a TCSS selector.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PseudoClass {
+    /// Matches while the pointer hovers over the element or a descendant (`:hover`).
+    Hover,
+    /// Unrecognized pseudo-class (parsed and silently ignored so subsequent rules still parse).
+    Unknown(String),
+}
+
 /// Represents a TCSS selector used to match DOM elements.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selector {
     /// Selects elements by class name (e.g., `.btn`).
     Class(String),
@@ -24,6 +33,8 @@ pub enum Selector {
     Id(String),
     /// Selects elements by their tag name (e.g., `button`).
     Tag(String),
+    /// A base selector qualified by a pseudo-class (e.g., `.btn:hover`, `button:hover`, `#ok:hover`).
+    Pseudo(Box<Selector>, PseudoClass),
 }
 
 /// Represents a single TCSS style declaration property.
@@ -330,11 +341,20 @@ pub fn apply_declaration(style: &mut oxiterm_proto::style::ComputedStyle, decl: 
 fn parse_rules(input: &str) -> IResult<&str, Vec<(Selector, Vec<Declaration>)>> {
     many0(tuple((
         multispace0,
-        parse_selector,
+        parse_selector_list,
         multispace0,
         delimited(nom_char('{'), parse_declarations, nom_char('}')),
         multispace0,
-    )))(input).map(|(i, v)| (i, v.into_iter().map(|(_, s, _, d, _)| (s, d)).collect()))
+    )))(input)
+    .map(|(i, v)| {
+        let mut out = Vec::new();
+        for (_, selectors, _, decls, _) in v {
+            for sel in selectors {
+                out.push((sel, decls.clone()));
+            }
+        }
+        (i, out)
+    })
 }
 
 type ConditionalRule = (Selector, Vec<Declaration>, Option<RenderMode>);
@@ -362,12 +382,14 @@ fn parse_rules_with_media(input: &str) -> IResult<&str, Vec<ConditionalRule>> {
             continue;
         }
         match tuple((
-            parse_selector,
+            parse_selector_list,
             multispace0,
             delimited(nom_char('{'), parse_declarations, nom_char('}')),
         ))(rest) {
-            Ok((r, (s, _, d))) => {
-                out.push((s, d, None));
+            Ok((r, (selectors, _, d))) => {
+                for s in selectors {
+                    out.push((s, d.clone(), None));
+                }
                 rest = r;
             }
             Err(_) => break,
@@ -452,12 +474,40 @@ fn declaration_end(input: &str) -> usize {
     input.find(|c| c == ';' || c == '}').unwrap_or(input.len())
 }
 
-fn parse_selector(input: &str) -> IResult<&str, Selector> {
+fn parse_simple_selector(input: &str) -> IResult<&str, Selector> {
     alt((
         map(preceded(nom_char('.'), take_while1(|c: char| c.is_alphanumeric() || c == '-' || c == '_')), |s: &str| Selector::Class(s.to_string())),
         map(preceded(nom_char('#'), take_while1(|c: char| c.is_alphanumeric() || c == '-' || c == '_')), |s: &str| Selector::Id(s.to_string())),
         map(take_while1(|c: char| c.is_alphanumeric()), |s: &str| Selector::Tag(s.to_string())),
     ))(input)
+}
+
+fn parse_pseudo_class(input: &str) -> IResult<&str, PseudoClass> {
+    let (input, _) = nom_char(':')(input)?;
+    let (input, name) = take_while1(|c: char| c.is_alphanumeric() || c == '-' || c == '_')(input)?;
+    let pseudo = if name.eq_ignore_ascii_case("hover") {
+        PseudoClass::Hover
+    } else {
+        PseudoClass::Unknown(name.to_string())
+    };
+    Ok((input, pseudo))
+}
+
+fn parse_selector(input: &str) -> IResult<&str, Selector> {
+    let (input, base) = parse_simple_selector(input)?;
+    let (input, pseudo) = opt(parse_pseudo_class)(input)?;
+    let sel = match pseudo {
+        Some(p) => Selector::Pseudo(Box::new(base), p),
+        None => base,
+    };
+    Ok((input, sel))
+}
+
+fn parse_selector_list(input: &str) -> IResult<&str, Vec<Selector>> {
+    separated_list1(
+        tuple((multispace0, nom_char(','), multispace0)),
+        parse_selector,
+    )(input)
 }
 
 fn parse_declarations(input: &str) -> IResult<&str, Vec<Declaration>> {
@@ -1002,49 +1052,102 @@ pub fn apply_styles_for_mode(doc: &mut crate::document::THTMLDocument, styleshee
 
         let mut new_style = oxiterm_proto::style::ComputedStyle::default();
 
-        // 1. Tag rules
-        for (selector, decls) in active.iter().map(|r| (&r.0, &r.1)) {
-            if let Selector::Tag(ref t) = selector {
-                if t.to_lowercase() == tag_name {
-                    for decl in decls {
-                        apply_declaration(&mut new_style, decl);
-                    }
-                }
-            }
-        }
+        let matches_tag = |sel: &Selector| matches!(sel, Selector::Tag(t) if t.eq_ignore_ascii_case(tag_name));
+        let matches_class = |sel: &Selector| matches!(sel, Selector::Class(c) if node.attrs.class.contains(c));
+        let matches_id = |sel: &Selector| matches!(sel, Selector::Id(id) if node.attrs.id.as_deref() == Some(id.as_str()));
 
-        // 2. Class rules
-        for (selector, decls) in active.iter().map(|r| (&r.0, &r.1)) {
-            if let Selector::Class(ref c) = selector {
-                if node.attrs.class.contains(c) {
-                    for decl in decls {
-                        apply_declaration(&mut new_style, decl);
-                    }
-                }
-            }
-        }
+        let matches_tag_hover = |sel: &Selector| {
+            matches!(sel, Selector::Pseudo(inner, PseudoClass::Hover) if matches_tag(inner))
+        };
+        let matches_class_hover = |sel: &Selector| {
+            matches!(sel, Selector::Pseudo(inner, PseudoClass::Hover) if matches_class(inner))
+        };
+        let matches_id_hover = |sel: &Selector| {
+            matches!(sel, Selector::Pseudo(inner, PseudoClass::Hover) if matches_id(inner))
+        };
 
-        // 3. Id rules
-        for (selector, decls) in active.iter().map(|r| (&r.0, &r.1)) {
-            if let Selector::Id(ref id) = selector {
-                if node.attrs.id.as_deref() == Some(id) {
-                    for decl in decls {
-                        apply_declaration(&mut new_style, decl);
-                    }
-                }
-            }
-        }
+        let inline_decls = node
+            .attrs
+            .style_raw
+            .as_deref()
+            .and_then(|s| parse_inline_tcss(s).ok());
 
-        // 4. Inline styles
-        if let Some(ref style_str) = node.attrs.style_raw {
-            if let Ok(decls) = parse_inline_tcss(style_str) {
+        // Base style cascade: Tag < Class < Id < Inline
+        for (selector, decls) in active.iter().map(|r| (&r.0, &r.1)) {
+            if matches_tag(selector) {
                 for decl in decls {
-                    apply_declaration(&mut new_style, &decl);
+                    apply_declaration(&mut new_style, decl);
                 }
             }
         }
+        for (selector, decls) in active.iter().map(|r| (&r.0, &r.1)) {
+            if matches_class(selector) {
+                for decl in decls {
+                    apply_declaration(&mut new_style, decl);
+                }
+            }
+        }
+        for (selector, decls) in active.iter().map(|r| (&r.0, &r.1)) {
+            if matches_id(selector) {
+                for decl in decls {
+                    apply_declaration(&mut new_style, decl);
+                }
+            }
+        }
+        if let Some(ref decls) = inline_decls {
+            for decl in decls {
+                apply_declaration(&mut new_style, decl);
+            }
+        }
+
+        // Hover style cascade (computed only when at least one `:hover` rule matches this node):
+        // Tag (0,0,1) < Class (0,1,0) < Tag:hover (0,1,1) < Class:hover (0,2,0)
+        //   < Id (1,0,0) < Id:hover (1,1,0) < Inline (1,0,0,0)
+        let has_hover = active.iter().any(|(sel, _)| {
+            matches_tag_hover(sel) || matches_class_hover(sel) || matches_id_hover(sel)
+        });
+        let hover_style = if has_hover {
+            let mut h = oxiterm_proto::style::ComputedStyle::default();
+            for (selector, decls) in active.iter().map(|r| (&r.0, &r.1)) {
+                if matches_tag(selector) {
+                    for decl in decls { apply_declaration(&mut h, decl); }
+                }
+            }
+            for (selector, decls) in active.iter().map(|r| (&r.0, &r.1)) {
+                if matches_class(selector) {
+                    for decl in decls { apply_declaration(&mut h, decl); }
+                }
+            }
+            for (selector, decls) in active.iter().map(|r| (&r.0, &r.1)) {
+                if matches_tag_hover(selector) {
+                    for decl in decls { apply_declaration(&mut h, decl); }
+                }
+            }
+            for (selector, decls) in active.iter().map(|r| (&r.0, &r.1)) {
+                if matches_class_hover(selector) {
+                    for decl in decls { apply_declaration(&mut h, decl); }
+                }
+            }
+            for (selector, decls) in active.iter().map(|r| (&r.0, &r.1)) {
+                if matches_id(selector) {
+                    for decl in decls { apply_declaration(&mut h, decl); }
+                }
+            }
+            for (selector, decls) in active.iter().map(|r| (&r.0, &r.1)) {
+                if matches_id_hover(selector) {
+                    for decl in decls { apply_declaration(&mut h, decl); }
+                }
+            }
+            if let Some(ref decls) = inline_decls {
+                for decl in decls { apply_declaration(&mut h, decl); }
+            }
+            Some(Box::new(h))
+        } else {
+            None
+        };
 
         node.style = new_style;
+        node.hover_style = hover_style;
     }
 }
 
@@ -1414,5 +1517,79 @@ mod tests {
             let d = parse_inline_tcss(src).unwrap();
             assert!(matches!(d.first(), Some(Declaration::Unknown(_))), "{src}");
         }
+    }
+
+    #[test]
+    fn test_hover_selector_parsing_and_specificity() {
+        let css = r#"
+            button { fg: white; bg: black; }
+            .btn { bg: blue; }
+            button:hover { bg: yellow; }
+            .btn:HOVER { bg: green; fg: black; }
+            #primary { bg: magenta; }
+            #primary:hover { border-color: cyan; }
+            .btn:focus { bg: red; }
+            .a:hover, .b:hover { fg: cyan; }
+            @media (render: gui) {
+                .btn:hover { border-radius: 4px; }
+            }
+        "#;
+        let sheet = parse_tcss(css).unwrap();
+        // Unknown :focus rule parses without aborting subsequent rules.
+        assert!(sheet.rules.iter().any(|(s, _)| matches!(s, Selector::Pseudo(inner, PseudoClass::Unknown(u)) if **inner == Selector::Class("btn".into()) && u == "focus")));
+        assert!(sheet.rules.iter().any(|(s, _)| matches!(s, Selector::Pseudo(inner, PseudoClass::Hover) if **inner == Selector::Class("b".into()))));
+
+        let mut doc = crate::document::THTMLDocument::new();
+        let mut plain = oxiterm_proto::dom::Node::new(oxiterm_proto::dom::NodeTag::Text);
+        plain.text = Some("hi".into());
+        let plain_id = doc.arena.alloc(plain);
+
+        let mut btn = oxiterm_proto::dom::Node::new(oxiterm_proto::dom::NodeTag::Button);
+        btn.attrs.class.push("btn".into());
+        btn.attrs.style_raw = Some("padding-left: 2".into());
+        let btn_id = doc.arena.alloc(btn);
+
+        let mut primary = oxiterm_proto::dom::Node::new(oxiterm_proto::dom::NodeTag::Button);
+        primary.attrs.class.push("btn".into());
+        primary.attrs.id = Some("primary".into());
+        let primary_id = doc.arena.alloc(primary);
+
+        let mut b_node = oxiterm_proto::dom::Node::new(oxiterm_proto::dom::NodeTag::Box);
+        b_node.attrs.class.push("b".into());
+        let b_id = doc.arena.alloc(b_node);
+
+        doc.append_child(doc.root, plain_id).unwrap();
+        doc.append_child(doc.root, btn_id).unwrap();
+        doc.append_child(doc.root, primary_id).unwrap();
+        doc.append_child(doc.root, b_id).unwrap();
+
+        apply_styles_for_mode(&mut doc, &sheet, RenderMode::Gui);
+
+        // Node with no matching :hover rules has hover_style == None.
+        assert!(doc.get_node(plain_id).unwrap().hover_style.is_none());
+
+        // .btn:hover beats button:hover and .btn; inline padding preserved; @media (render: gui) applied.
+        let btn_n = doc.get_node(btn_id).unwrap();
+        assert_eq!(btn_n.style.bg, AnsiColor::TrueColor(0, 0, 255)); // blue
+        assert_eq!(btn_n.style.fg, AnsiColor::TrueColor(255, 255, 255)); // white
+        assert_eq!(btn_n.style.padding.left, 2.0);
+        let btn_h = btn_n.hover_style.as_ref().expect(".btn must have hover_style");
+        assert_eq!(btn_h.bg, AnsiColor::TrueColor(0, 255, 0)); // green
+        assert_eq!(btn_h.fg, AnsiColor::TrueColor(0, 0, 0)); // black
+        assert_eq!(btn_h.padding.left, 2.0);
+        assert!(btn_h.border_radius.is_some(), "GUI @media :hover rule must apply in Gui mode");
+
+        // #primary (1,0,0) beats .btn:hover (0,2,0) for bg, while #primary:hover (1,1,0) sets border-color.
+        let pri_h = doc.get_node(primary_id).unwrap().hover_style.as_ref().unwrap();
+        assert_eq!(pri_h.bg, AnsiColor::TrueColor(255, 0, 255)); // magenta from #primary
+        assert_eq!(pri_h.border.as_ref().unwrap().fg, AnsiColor::TrueColor(0, 255, 255)); // cyan from #primary:hover
+
+        // Comma-separated selector list applied to .b:hover.
+        let b_h = doc.get_node(b_id).unwrap().hover_style.as_ref().unwrap();
+        assert_eq!(b_h.fg, AnsiColor::TrueColor(0, 255, 255));
+
+        // In Tui mode, @media (render: gui) :hover rule does not apply.
+        apply_styles_for_mode(&mut doc, &sheet, RenderMode::Tui);
+        assert!(doc.get_node(btn_id).unwrap().hover_style.as_ref().unwrap().border_radius.is_none());
     }
 }
