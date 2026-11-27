@@ -525,10 +525,11 @@
         // (a mouse user never gets one).
         let lastInteractionWasTouch = false;
         // A tap outside every text field dismisses the soft keyboard. The server keeps its focus on
-        // the field, so the next text-field frame still marks it focused: remember which field was
-        // dismissed and do not refocus it until the user taps a field again (owner phone test
-        // 2026-11-27: the keyboard came back after a tap beside the field, depending on timing).
-        let imeDismissedField = null;
+        // the field, and closing the keyboard resizes the viewport, so the server re-lays the page and
+        // the next text-field frame marks the same field focused at a NEW position: once dismissed,
+        // frames never reopen the keyboard; only the user's next tap on a field does (owner phone
+        // tests 2026-11-27: the keyboard hid and then came back).
+        let imeDismissed = false;
         let currentCols = 0, currentRows = 0;
         let isMobile = window.innerWidth < 800;
         let dpr = window.devicePixelRatio || 1;
@@ -809,8 +810,7 @@
             textFields = list;
             if (!lastInteractionWasTouch) return;
             const f = list.find((q) => q.focus);
-            if (f && imeDismissedField !== null && imeFieldKey(f) === imeDismissedField) return;
-            if (!f) imeDismissedField = null;
+            if (f && imeDismissed) return;
             if (f) focusImeAt(f.x * cellW, f.y * cellH, f.w * cellW, f.h * cellH);
             else hideSoftKeyboard();
         }
@@ -1789,11 +1789,10 @@
         function tapImeFocus(c) {
             const f = textFieldAt(textFields, c.x, c.y);
             if (f) {
-                imeDismissedField = null;
+                imeDismissed = false;
                 focusImeAt(f.x * cellW, f.y * cellH, f.w * cellW, f.h * cellH);
             } else {
-                const focused = textFields.find((q) => q.focus);
-                imeDismissedField = focused ? imeFieldKey(focused) : null;
+                if (document.activeElement === imeInput) imeDismissed = true;
                 hideSoftKeyboard();
             }
         }
@@ -1805,7 +1804,6 @@
             imeInput.blur();
             canvas.focus({ preventScroll: true });
         }
-        function imeFieldKey(f) { return f.x + ',' + f.y + ',' + f.w + ',' + f.h; }
 
         // ── Virtual keyboard / IME bridge (Stage 7.4). The canvas cannot receive text from a soft
         // keyboard, so a 1px transparent <textarea> is focused at the text field; committed text

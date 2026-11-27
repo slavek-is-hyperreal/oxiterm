@@ -21,7 +21,15 @@ const i0 = await info(page);
 ok(i0.sw <= i0.iw, `no horizontal page overflow (scrollWidth ${i0.sw} <= innerWidth ${i0.iw})`);
 ok(i0.cw <= i0.iw + 0.5, `canvas fits (${i0.cw.toFixed(1)} <= ${i0.iw})`);
 // navigate back and forth twice by taps
-await page.touchscreen.tap(202, 508); await settle();
+// the mobile front page is taller than the phone (owner 2026-11-27): swipe to its end first
+{ const cdp = await page.context().newCDPSession(page);
+  for (let k = 0; k < 3; k++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 200, y: 750 }] });
+    for (let i = 1; i <= 20; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 200, y: 750 - 25 * i }] }); await page.waitForTimeout(16); }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await settle(400);
+  } }
+const FEATURES_Y = 512;   // "Features & Demos" button after scrolling to the end (412x915)
+await page.touchscreen.tap(202, FEATURES_Y); await settle();
 ok((await pageParam()) === 'features.thtml', 'tap Features & Demos -> ' + await pageParam());
 const demos = await page.evaluate(() => 0);
 
@@ -47,7 +55,10 @@ const act2 = await page.evaluate(() => window.__act);
 ok(act2[act2.length - 1] !== 'ime-input', 'tap outside any field blurs the IME (activeElement: ' + act2[act2.length - 1] + ')');
 // ...and it stays closed: later frames still mark the field focused on the server, they must not refocus it
 // (owner phone test 2026-11-27: the keyboard came back after a tap beside the field, depending on timing)
-await page.keyboard.press('Shift'); await settle(1500);
+// closing the keyboard resizes the viewport: the server re-lays the page and the focused field moves
+const vp0 = page.viewportSize();
+await page.setViewportSize({ width: vp0.width, height: Math.round(vp0.height * 0.6) }); await settle(800);
+await page.setViewportSize(vp0); await settle(1500);
 const act3 = await page.evaluate(() => document.activeElement?.id);
 ok(act3 !== 'ime-input', 'the IME stays closed after later frames (activeElement: ' + act3 + ')');
 // a tap on the field again opens the keyboard again (inputmode back to "text")
