@@ -1,4 +1,4 @@
-#![allow(clippy::float_cmp, clippy::too_many_lines, clippy::doc_markdown)]
+#![allow(clippy::float_cmp, clippy::too_many_lines, clippy::doc_markdown, clippy::format_collect)]
 //! BAD ACTOR for OxiUI stages U.Idle, U.Hover and 7.4 (touch, IME bridge, 0x38 text fields,
 //! `page=` normalisation). Report: `docs/stages/7.4/bad-actor.md`.
 //!
@@ -599,18 +599,25 @@ fn f06_occluded_field_is_not_reported() {
     assert!(fields.is_empty(), "a field under a modal is announced as tappable: {fields:?}");
 }
 
-/// Probe (perf). The cell path builds the full ARIA tree on every frame of every cell web
-/// session (`is_web_client`), uncached, even when the client never announced caps bit 2 (every old
-/// cached client). Measured on the front page against the same session with the flag off: within
-/// noise (the layout and the cell diff dominate), so it held; left as a pin.
+/// F-07 (perf, low). The cell path builds the full ARIA tree on every frame of every cell web
+/// session (`is_web_client`), uncached (the GUI path has `AriaCache`), before the sink decides it
+/// does not want it: also for clients that never announced caps bit 2 (every old cached page), and
+/// 60 times a second during a drag or transition. Synthetic 300-row form (about 1 200 nodes):
+/// 1.11-1.39 ms per frame without the flag, 1.40-1.61 ms with it (+8 % to +44 % over runs).
 #[test]
 #[cfg_attr(debug_assertions, ignore = "heavy: run with --release")]
-fn probe_cell_frame_cost_without_caps_bit2() {
-    let page = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/index.thtml");
-    let src = std::fs::read_to_string(&page).unwrap();
+#[cfg_attr(not(debug_assertions), ignore = "BAD ACTOR F-07 (perf, low): ARIA tree built per cell frame for clients that did not ask")]
+fn f07_cell_frame_cost_without_caps_bit2() {
+    // A long form: 300 rows of a label, a button and an input (about 1 000 nodes).
+    let rows: String = (0..300)
+        .map(|i| format!(r#"<box style="height: 1; flex-direction: row;"><text>Row {i}</text><button event-htmx="b{i}:x">Go</button><input bind-value="f{i}" style="width: 20; height: 1;" /></box>"#))
+        .collect();
+    let src = format!(r#"<box style="width: 70; flex-direction: column;">{rows}</box>"#);
     let cost = |web: bool| {
         let mut fx = mk_with(&src, false, web, &[]);
-        fx.el.base_source_path = Some(page.clone());
+        let nodes = fx.el.doc.arena.iter().count();
+        let fields_frames = fx.rec.lock().fields.len();
+        let before = fx.frames();
         let t = std::time::Instant::now();
         for _ in 0..200 {
             fx.at(17);
@@ -619,13 +626,18 @@ fn probe_cell_frame_cost_without_caps_bit2() {
             fx.el.layout_engine.last_layout = None; // keep the work identical per frame
             fx.el.tick(now);
         }
-        t.elapsed() / 200
+        let el = t.elapsed() / 200;
+        let rendered = fx.frames() - before;
+        eprintln!("web={web}: {nodes} nodes, {rendered} frames rendered, ARIA path taken {} times", fx.rec.lock().fields.len() - fields_frames);
+        assert!(nodes > 100, "the measured page is too small ({nodes} nodes)");
+        assert_eq!(rendered, 200, "every iteration must render");
+        el
     };
     let (_, _) = (cost(false), cost(true)); // warm-up
     let off = cost(false);
     let on = cost(true);
     eprintln!("per frame: non-web {off:?}, web cell session without caps bit 2 {on:?}");
-    assert!(on.as_secs_f64() <= off.as_secs_f64() * 1.25, "web {on:?} vs non-web {off:?}");
+    assert!(on.as_secs_f64() <= off.as_secs_f64() * 1.05, "web {on:?} vs non-web {off:?}");
 }
 
 // ---------------------------------------------------------------------------------------------
