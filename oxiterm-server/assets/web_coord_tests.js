@@ -102,6 +102,86 @@
       "the ARIA-mirror click sends the exact centre as a 0x03 pointer", "activateA11yNode still uses 0x02");
   }
 
+  // 5. Touch, virtual keyboard and visualViewport (Stage 7.4).
+  {
+    // A touch maps through the same helpers as a mouse: fractional (0x03) and 1-based cell (0x02).
+    let good = true;
+    for (const cw of cells) {
+      for (const origin of origins) {
+        for (let c = 0; c <= 120; c++) {
+          for (const f of fracs) {
+            const px = origin + (c + f) * cw, py = origin + (c + f) * 18;
+            const r = touchToCoords({ clientX: px, clientY: py }, { left: origin, top: origin }, cw, 18);
+            if (Math.abs(r.x - (c + f)) > 1e-9 || Math.abs(r.y - (c + f)) > 1e-9 || r.col !== c + 1 || r.row !== c + 1) good = false;
+          }
+        }
+      }
+    }
+    assert(good, "touchToCoords equals the mouse mapping (fractional and 1-based cell)", "touch coordinates drift from the mouse mapping");
+    const tsrc = onTouchStart.toString() + onTouchMove.toString() + onTouchEnd.toString() + sendTouchPointer.toString();
+    assert(tsrc.includes("touchToCoords") && tsrc.includes("cellW") && !/charWidth|charHeight/.test(tsrc),
+      "touch handlers map via touchToCoords and the rendered cell size", "a touch handler uses a raw metric");
+    assert(onTouchStart.toString().includes("preventDefault") && onTouchEnd.toString().includes("preventDefault"),
+      "touchstart/touchend suppress the synthesized mouse events", "a tap would also arrive as a mouse click");
+
+    // Wire: a tap = press then release of button 0 at the touched cell; a cancel releases off-grid.
+    const saved = currentSocket, savedCw = cellW, savedCh = cellH, savedRect = canvas.getBoundingClientRect;
+    const sent = [];
+    currentSocket = { readyState: WebSocket.OPEN, send: (b) => sent.push(new Uint8Array(b)) };
+    cellW = 10; cellH = 20;
+    canvas.getBoundingClientRect = () => ({ left: 100, top: 50 });
+    const savedGui = typeof guiMode !== "undefined" ? guiMode : null;
+    try {
+      const tap = (id, x, y) => ({ preventDefault() {}, changedTouches: [{ identifier: id, clientX: x, clientY: y }] });
+      onTouchStart(tap(7, 135, 110));   // col 4, row 4 (1-based), cell (3.5, 3.0)
+      onTouchStart(tap(8, 500, 500));   // a second finger is ignored
+      onTouchEnd(tap(8, 500, 500));     // ... including its release
+      onTouchEnd(tap(7, 135, 110));
+      onTouchStart(tap(9, 100, 50));
+      onTouchCancel({ changedTouches: [{ identifier: 9 }] });
+    } finally {
+      currentSocket = saved; cellW = savedCw; cellH = savedCh; canvas.getBoundingClientRect = savedRect;
+    }
+    const gui = typeof guiMode !== "undefined" && guiMode;
+    const dec = (m) => gui
+      ? { x: new DataView(m.buffer, m.byteOffset).getFloat32(1, true), y: new DataView(m.buffer, m.byteOffset).getFloat32(5, true), b: m[9], a: m[10] }
+      : { x: m[1] | (m[2] << 8), y: m[3] | (m[4] << 8), b: m[5], a: m[6] };
+    const ev = sent.map(dec);
+    assert(ev.length === 5 && ev[0].a === 0 && ev[1].a === 1 && ev[0].b === 0 && ev[1].b === 0 &&
+      (gui ? ev[0].x === 3.5 && ev[0].y === 3 : ev[0].x === 4 && ev[0].y === 4) &&
+      ev[2].a === 2 && ev[2].b === 5 && (gui ? ev[2].x === -1 : ev[2].x === 65535) &&
+      ev[3].a === 0 && ev[4].a === 1 && (gui ? ev[4].x === -1 : ev[4].x === 65535),
+      "a tap sends press, release, then an off-grid move (no sticky hover); a second finger is ignored; a cancel releases off-grid",
+      "touch wire events: " + JSON.stringify(ev));
+
+    // Virtual keyboard: committed text becomes one key press per code point.
+    assert(JSON.stringify(imeTextToCodepoints("aż")) === JSON.stringify([97, 0x17c]), "IME text maps to code points", "bad code points");
+    assert(JSON.stringify(imeTextToCodepoints("a😀")) === JSON.stringify([97, 0x1f600]), "astral characters arrive whole", "astral split");
+    assert(JSON.stringify(imeTextToCodepoints("x\ny\r\u0007\u007f")) === JSON.stringify([120, 13, 121, 13]),
+      "line breaks become Enter, control characters are dropped", "bad control handling");
+    // The sentinel makes Backspace on an empty field visible (GBoard reports nothing otherwise).
+    const S = IME_SENTINEL;
+    const dj = (v) => JSON.stringify(imeDiff(v));
+    assert(dj(S) === '{"backspaces":0,"text":""}' && dj(S + "ab") === '{"backspaces":0,"text":"ab"}' &&
+      dj("") === '{"backspaces":1,"text":""}' && dj("x") === '{"backspaces":1,"text":"x"}',
+      "imeDiff: typed text, Backspace by sentinel removal", "bad imeDiff: " + [dj(S), dj(S + "ab"), dj(""), dj("x")].join(" "));
+    assert(onImeInput.toString().includes("Composition") && onImeInput.toString().includes("resetImeValue"),
+      "composition-typed inputs are skipped and the sentinel is restored", "onImeInput lost its composition guard");
+    assert(isImeComposingKey({ isComposing: true }) && isImeComposingKey({ keyCode: 229 }) && !isImeComposingKey({ keyCode: 65 }),
+      "composition keydowns are left to compositionend", "composition key detection");
+
+    // visualViewport: the keyboard shrinks the visual viewport only; no change = no override.
+    assert(visualViewportVars(400, 800, null) === null && visualViewportVars(400, 800, { width: 400, height: 800, offsetTop: 0, offsetLeft: 0 }) === null,
+      "no visualViewport override while it equals the window", "spurious override");
+    const kb = visualViewportVars(400, 800, { width: 400, height: 480.4, offsetTop: 12, offsetLeft: 0 });
+    assert(kb && kb.width === "400px" && kb.height === "480px" && kb.top === 12,
+      "an open virtual keyboard pins the window to the visual viewport", "bad keyboard viewport: " + JSON.stringify(kb));
+    assert(effectiveViewportSize(400, 800, { width: 0, height: 0 }).height === 800 && effectiveViewportSize(400, 800, undefined).width === 400,
+      "an invalid visualViewport falls back to the window size", "bad fallback");
+    assert(typeof focusImeAt === "function" && typeof onVisualViewportChange === "function",
+      "IME bridge and visualViewport handlers are defined", "missing handler");
+  }
+
   // Report: console, a page banner, and a global for any automated harness.
   const failed = results.filter((r) => !r.pass);
   window.__OXITERM_WEB_TEST_RESULT__ = { passed: results.length - failed.length, failed: failed.length, results };

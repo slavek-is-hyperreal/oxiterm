@@ -453,8 +453,42 @@
             }
             return { width: winW, height: winH, offsetTop: 0, offsetLeft: 0 };
         }
+        // Text committed by a virtual keyboard / IME as the code points to send as 0x01 key presses
+        // (one per code point, so astral characters and emoji arrive whole). Pure, for tests.
+        function imeTextToCodepoints(text) {
+            const out = [];
+            for (const ch of String(text || '')) {
+                const cp = ch.codePointAt(0);
+                if (cp === 10 || cp === 13) out.push(13);        // line break from the keyboard = Enter
+                else if (cp >= 32 && cp !== 127) out.push(cp);   // drop other control characters
+            }
+            return out;
+        }
+        // The IME bridge textarea always holds one zero-width sentinel: keyboards (GBoard) report
+        // Backspace on an EMPTY field as nothing at all, but removing the sentinel is visible.
+        const IME_SENTINEL = '\u200b';
+        // What a virtual keyboard changed in the bridge: `value` is the textarea content after an
+        // input event. Returns {backspaces, text}. Pure, for tests.
+        function imeDiff(value) {
+            const v = String(value || '');
+            if (v.startsWith(IME_SENTINEL)) return { backspaces: 0, text: v.slice(IME_SENTINEL.length) };
+            return { backspaces: 1, text: v.split(IME_SENTINEL).join('') };
+        }
+        // True when a keydown on the IME bridge is part of an IME composition (keyCode 229 on
+        // Android/iOS): the text arrives through compositionend / input instead.
+        function isImeComposingKey(e) { return !!(e && (e.isComposing || e.keyCode === 229)); }
+        // The `--vv-width` / `--vv-height` CSS values (px) that keep `.window` inside the visible
+        // viewport while a virtual keyboard is open; null when the viewport is the full window.
+        function visualViewportVars(winW, winH, vv) {
+            const v = effectiveViewportSize(winW, winH, vv);
+            if (!vv || (v.width === winW && v.height === winH && v.offsetTop === 0 && v.offsetLeft === 0)) return null;
+            return { width: v.width + 'px', height: v.height + 'px', top: v.offsetTop, left: v.offsetLeft };
+        }
+        // A touch that is not a mouse: remembered so a focused text field opens the soft keyboard
+        // (a mouse user never gets one).
+        let lastInteractionWasTouch = false;
         let currentCols = 0, currentRows = 0;
-        let isMobile = effectiveViewportSize(window.innerWidth, window.innerHeight, window.visualViewport).width < 800;
+        let isMobile = window.innerWidth < 800;
         let dpr = window.devicePixelRatio || 1;
 
         // Media are keyed by a 64-bit hash of the file's path relative to the app base (the server
@@ -643,6 +677,7 @@
             a11yLayer.textContent = '';
             lastA11y = null;
             lastA11yFocus = null;
+            lastA11yTextbox = null;
             if (guiMode) {
                 canvas.removeAttribute('aria-activedescendant');
                 canvas.removeAttribute('aria-owns');
@@ -747,10 +782,13 @@
             }
             lastA11yFocus = focus == null ? null : focus;
             lastA11y = doc;
-            if (lastInteractionWasTouch) {
+            {
                 const fn = focus == null ? null : findA11yNode(roots, focus);
-                if (fn && fn.role === 'textbox') {
-                    focusImeAt(fn.x * cellW, fn.y * cellH);
+                lastA11yTextbox = fn && fn.role === 'textbox' ? fn : null;
+            }
+            if (lastInteractionWasTouch) {
+                if (lastA11yTextbox) {
+                    focusImeAt(lastA11yTextbox.x * cellW, lastA11yTextbox.y * cellH);
                 } else if (document.activeElement === imeInput) {
                     imeInput.blur();
                 }
@@ -962,7 +1000,7 @@
                 msg.set(bytes, 9);
                 onMessage({ data: msg.buffer });   // cache it like a 0x20 blob
                 app.media_refresh();               // and re-emit the coordinates
-                drainLocal();
+                localPump();                       // idle sessions have no tick: pump and re-arm the timer
             } catch (e) { /* the media slot stays empty */ }
         }
 
@@ -1296,6 +1334,8 @@
             const cols = Math.max(1, Math.floor((width  * dpr) / cellWDevice));
             const rows = Math.max(1, Math.floor((height * dpr) / cellHDevice));
 
+            // The layout flag follows the layout viewport: a pinch-zoom shrinks the visual viewport
+            // only and must not flip the page between mobile and desktop.
             const newIsMobile = window.innerWidth < 800;
             if (newIsMobile !== isMobile) {
                 isMobile = newIsMobile;
@@ -1459,6 +1499,7 @@
         const MOVE_THROTTLE_MS = 16;
 
         function onMouseDown(e) {
+            lastInteractionWasTouch = false;
             if (!currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
             const rect = canvas.getBoundingClientRect();
             const col = clientXToCol(e.clientX, rect.left, cellW);
@@ -1532,6 +1573,144 @@
             }
         }
 
+        // ── Touch (Stage 7.4): one finger = the primary button. The synthesized mouse events that
+        // follow a touch are suppressed by preventDefault, so a tap is exactly one press + release.
+        let activeTouchId = null;
+        function findTouch(list, id) {
+            for (let i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i];
+            return null;
+        }
+        function sendTouchPointer(t, action) {
+            const rect = canvas.getBoundingClientRect();
+            const c = touchToCoords(t, rect, cellW, cellH);
+            if (guiMode) sendPointerEvent(c.x, c.y, 0, action, false, false, false);
+            else sendMouseEvent(c.col, c.row, 0, action, false, false, false);
+            return c;
+        }
+        function onTouchStart(e) {
+            lastInteractionWasTouch = true;
+            if (activeTouchId !== null) { e.preventDefault(); return; } // extra fingers are ignored
+            const t = e.changedTouches[0];
+            if (!t) return;
+            e.preventDefault();
+            activeTouchId = t.identifier;
+            canvas.focus({ preventScroll: true });
+            if (!currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
+            const c = sendTouchPointer(t, 0);
+            isMouseDown = true; currentMouseButton = 0;
+            lastDragCol = c.col; lastDragRow = c.row; lastDragX = c.x; lastDragY = c.y;
+        }
+        function onTouchMove(e) {
+            if (activeTouchId === null) return;
+            e.preventDefault();
+            const t = findTouch(e.changedTouches, activeTouchId);
+            if (!t || !currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
+            const rect = canvas.getBoundingClientRect();
+            const c = touchToCoords(t, rect, cellW, cellH);
+            const now = performance.now();
+            if (guiMode) {
+                if ((Math.abs(c.x - lastDragX) >= 0.05 || Math.abs(c.y - lastDragY) >= 0.05) &&
+                    (now - lastMoveSentAt >= MOVE_THROTTLE_MS || c.col !== lastDragCol || c.row !== lastDragRow)) {
+                    lastDragCol = c.col; lastDragRow = c.row; lastDragX = c.x; lastDragY = c.y;
+                    lastMoveSentAt = now;
+                    sendPointerEvent(c.x, c.y, 0, 2, false, false, false);
+                }
+            } else if (c.col !== lastDragCol || c.row !== lastDragRow) {
+                lastDragCol = c.col; lastDragRow = c.row;
+                sendMouseEvent(c.col, c.row, 0, 2, false, false, false);
+            }
+        }
+        function onTouchEnd(e) {
+            if (activeTouchId === null) return;
+            const t = findTouch(e.changedTouches, activeTouchId);
+            if (!t) return;
+            e.preventDefault();
+            activeTouchId = null;
+            isMouseDown = false;
+            if (currentSocket && currentSocket.readyState === WebSocket.OPEN) {
+                const c = sendTouchPointer(t, 1);
+                // A finger has no hover: leave the element after the tap so `:hover` does not stick.
+                if (guiMode) sendPointerEvent(-1, -1, 5, 2, false, false, false);
+                else sendMouseEvent(65535, 65535, 5, 2, false, false, false);
+                // iOS opens the soft keyboard only from inside a gesture, and the server's reply that
+                // focuses the field arrives later: a tap inside the already-focused text field
+                // focuses the IME bridge right here.
+                const n = lastA11yTextbox;
+                if (n && c.x >= n.x && c.x < n.x + n.w && c.y >= n.y && c.y < n.y + n.h) {
+                    focusImeAt(n.x * cellW, n.y * cellH);
+                }
+            }
+        }
+        function onTouchCancel(e) {
+            if (activeTouchId === null || !findTouch(e.changedTouches, activeTouchId)) return;
+            activeTouchId = null;
+            isMouseDown = false;
+            // Release outside the grid so a drag ends and hover clears (a press already activated).
+            if (!currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
+            if (guiMode) sendPointerEvent(-1, -1, 0, 1, false, false, false);
+            else sendMouseEvent(65535, 65535, 0, 1, false, false, false);
+        }
+
+        // ── Virtual keyboard / IME bridge (Stage 7.4). The canvas cannot receive text from a soft
+        // keyboard, so a 1px transparent <textarea> is focused at the text field; committed text
+        // goes out as 0x01 key presses, never as raw DOM events.
+        let lastA11yTextbox = null;
+        function focusImeAt(x, y) {
+            imeInput.style.left = Math.max(0, Math.round(x)) + 'px';
+            imeInput.style.top = Math.max(0, Math.round(y)) + 'px';
+            if (document.activeElement !== imeInput) {
+                resetImeValue();
+                imeInput.focus({ preventScroll: true });
+            }
+        }
+        function resetImeValue() {
+            imeInput.value = IME_SENTINEL;
+            try { imeInput.setSelectionRange(IME_SENTINEL.length, IME_SENTINEL.length); } catch (e) { /* not focusable yet */ }
+        }
+        function sendImeText(text) {
+            for (const cp of imeTextToCodepoints(text)) sendKeyPress(cp, false, false, false);
+        }
+        function onImeKeyDown(e) {
+            if (isImeComposingKey(e)) return;
+            onKeyDown(e);
+        }
+        function onImeInput(e) {
+            // A composition commits through compositionend (engines also fire a final
+            // insertCompositionText / insertFromComposition / deleteCompositionText input): never
+            // send composed text twice, and leave the value alone while composing.
+            if (e.isComposing || /Composition/.test(e.inputType || '')) return;
+            if (e.inputType === 'insertLineBreak') {
+                sendKeyPress(13, false, false, false);
+            } else {
+                const d = imeDiff(imeInput.value);
+                for (let i = 0; i < d.backspaces; i++) sendKeyPress(8, false, false, false);
+                sendImeText(d.text);
+            }
+            resetImeValue();
+        }
+        function onImeCompositionEnd(e) {
+            sendImeText(e.data);
+            resetImeValue();
+        }
+
+        // ── visualViewport (Stage 7.4): a virtual keyboard shrinks the visual viewport only. Pin
+        // `.window` to it (CSS `--vv-width/--vv-height`) so the grid resizes above the keyboard.
+        function onVisualViewportChange() {
+            const vv = window.visualViewport;
+            const root = document.documentElement.style;
+            const vars = visualViewportVars(window.innerWidth, window.innerHeight, vv);
+            if (vars) {
+                root.setProperty('--vv-width', vars.width);
+                root.setProperty('--vv-height', vars.height);
+                // The browser may pan the layout viewport to the field; keep the page itself still.
+                if (vars.top || vars.left) window.scrollTo(0, 0);
+            } else {
+                root.removeProperty('--vv-width');
+                root.removeProperty('--vv-height');
+            }
+            resizeTerminal();
+        }
+
         function onMouseUp(e) {
             isMouseDown = false;
             if (!currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
@@ -1591,6 +1770,18 @@
             window.addEventListener('mouseup',   () => { isMouseDown = false; });
             // passive:false so preventDefault() can stop the page from scrolling.
             canvas.addEventListener('wheel',     onWheel, { passive: false });
+            // Touch (7.4): passive:false so preventDefault() stops scrolling and synthesized mouse events.
+            canvas.addEventListener('touchstart',  onTouchStart,  { passive: false });
+            canvas.addEventListener('touchmove',   onTouchMove,   { passive: false });
+            canvas.addEventListener('touchend',    onTouchEnd,    { passive: false });
+            canvas.addEventListener('touchcancel', onTouchCancel, { passive: false });
+            imeInput.addEventListener('keydown',        onImeKeyDown);
+            imeInput.addEventListener('input',          onImeInput);
+            imeInput.addEventListener('compositionend', onImeCompositionEnd);
+            if (window.visualViewport) {
+                window.visualViewport.addEventListener('resize', onVisualViewportChange);
+                window.visualViewport.addEventListener('scroll', onVisualViewportChange);
+            }
 
             // NOTE: resize is intentionally NOT debounced. The canvas grid must stay in
             // lock-step with the size the server renders for — debouncing lets server frames

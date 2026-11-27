@@ -1474,4 +1474,44 @@ mod tests {
         session.close();
         handle.join().unwrap();
     }
+    /// U.Idle: a parked (timer-less) driver still applies an App Server push the moment it is
+    /// queued by the real `/sessions/{id}/patch` path (`event_tx.try_send(PushPatch)`), which used to
+    /// be picked up by the 1 s idle tick at the latest.
+    #[test]
+    fn test_idle_driver_wakes_for_pushed_patch() {
+        let reg = SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20);
+        let session = reg.create_session().unwrap();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        let frames = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let mut el = EventLoop::new(
+            session.loop_handles(),
+            Arc::new(crate::events::EventBus::new()),
+            Box::new(RowsSink(frames.clone())),
+            fs_page_source_for(&session.state_half),
+            empty_screen_doc(),
+        );
+        let handle = std::thread::spawn(move || el.run());
+        let start = std::time::Instant::now();
+        while frames.lock().is_empty() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        std::thread::sleep(Duration::from_millis(100)); // parked in its untimed wait
+
+        let sent = session.event_tx.try_send(InputEvent::PushPatch(oxiterm_proto::input::AppPatch(
+            serde_json::json!({ "pushed_key": "pushed_value" }),
+        )));
+        assert_eq!(sent, crate::backpressure::SendResult::Sent);
+        let pushed_at = std::time::Instant::now();
+        while session.state.read().get("pushed_key").is_none() && pushed_at.elapsed() < Duration::from_millis(800) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(
+            session.state.read().get("pushed_key"),
+            Some(&crate::state::StateValue::Str("pushed_value".into())),
+            "an idle driver must apply a pushed patch well inside the old 1 s tick"
+        );
+
+        session.close();
+        handle.join().unwrap();
+    }
 }

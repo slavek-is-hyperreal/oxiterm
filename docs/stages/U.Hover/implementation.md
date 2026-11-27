@@ -30,6 +30,21 @@ Implemented the `:hover` pseudo-class across the TCSS parser/cascade, `oxiterm-c
 5. **Clippy cleanups in test targets:**
    - Fixed pre-existing Rust 1.98 clippy lints in `oxiterm-proto/src/input/wire.rs` and `oxiterm-renderer/tests/{text_shaping,clickable_ambiguous_width,test_rlottie,display_list_equivalence,font_tui_identity,bad_actor_76,golden_cells}.rs`.
 
+## Review additions (Claude, after the Gemini snapshot)
+
+- Bug fixed: a drag (and state-bound `left/top/width/height/opacity/z-index`) wrote only `node.style`,
+  which is the `:hover` copy while hovered, so the node snapped home when the pointer left. Writes are
+  now mirrored into `node.hover_style` (`oxiterm-core/src/event_loop.rs`). Test
+  `test_drag_on_hover_node_keeps_offset_after_leave` (fails without the fix).
+- Verified: the cascade only runs at parse time and `update_doc` clears `hovered_chain`, so a page
+  swap / mobile flip cannot leave a node listed as swapped; `<for>` expansion never frees arena slots.
+- Verified: the GUI off-grid point `(-1, -1)` hits nothing (negative layout point) and the cell sentinel
+  `(65535, 65535)` with any scroll offset saturates, no overflow. Test
+  `test_off_grid_pointer_sentinels_clear_hover`.
+- Known limit: SSH (1003h) has no pointer-leave report, so `:hover` stays on the last cell the pointer
+  crossed until it re-enters the window (the web client sends the off-grid move on `mouseleave`).
+- Touch (7.4) sends the same off-grid move after a tap so `:hover` never sticks to a finger.
+
 ## Files touched
 
 - `oxiterm-proto/src/dom.rs`
@@ -59,16 +74,18 @@ Implemented the `:hover` pseudo-class across the TCSS parser/cascade, `oxiterm-c
 
 ## Gate counts (at stage completion)
 
-- `oxiterm-proto`: 29 passed (21 unit + 8 `bad_actor_76`), 0 failed; clippy clean.
-- `oxiterm-renderer`: 186 passed (168 unit + 18 integration including all 72 TUI goldens), 0 failed; clippy clean.
-- `oxiterm-core`: 104 passed (97 unit + 4 `core_boundary` + 3 `local_vs_thin`), 0 failed; clippy clean.
-- `oxiterm-web`: 48 passed (31 unit + 7 `bad_actor_local` + 7 `local_vs_thin` + 3 `media_local`), 0 failed; clippy clean.
-- `oxiterm-server --lib --no-default-features`: 115 passed (all 18 committed trace baselines + 2 new hover trace tests), 0 failed; clippy clean.
+Final run after the Claude review (default features, `cargo test -p <crate> --no-fail-fast`):
+
+- `oxiterm-proto`: 29 passed (21 + 8), clippy clean.
+- `oxiterm-renderer`: 191 passed (168 unit + 23 integration incl. the 72 TUI goldens), clippy clean.
+- `oxiterm-core`: 106 passed (99 unit + 4 `core_boundary` + 3 `local_vs_thin`), clippy clean.
+- `oxiterm-web`: 48 passed (31 + 7 + 7 + 3), clippy clean.
+- `oxiterm-server` (default features): 195 passed (167 lib + 10 + 9 + 3 + 4 + 2 integration), clippy `--all-targets` clean.
 
 ## Not done / Deferred
 
 - Native `winit` client `:hover` wiring waits for stage 5.4 (explicitly out of scope for this stage).
-- `oxiterm-server` default `web` feature tests require the generated WASM bundle (`oxiterm-server/assets/pkg/*`), which is not present in this worktree (`wasm-pack` is not permitted here).
+- Server tests ran against main's prebuilt wasm bundle (see U.Idle notes).
 
 ## Baselines that would change
 

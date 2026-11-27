@@ -32,6 +32,19 @@ Eliminated the periodic 1000 ms idle timer wake-up in `oxiterm-core` so an idle 
    - Fixed pre-existing `manual_let_else` lints in `oxiterm-proto/src/pathsafe.rs` and Rust 1.98 clippy lints in `oxiterm-core/tests/{local_vs_thin,core_boundary}.rs` and `oxiterm-web/tests/bad_actor_local.rs` so `--all-targets -- -D warnings` passes cleanly.
    - Updated `docs/ARCHITECTURE.md` §5 Dynamic Ticking Loop description.
 
+## Review additions (Claude, after the Gemini snapshot)
+
+- Audited every producer that used to be caught by the 1 s tick: `/sessions/{id}/patch`, action
+  replies (`events_out.push`), key/mouse/resize/navigate/viewport/display-list messages all enqueue an
+  `InputEvent` through `try_send` (an enqueue wakes the receiver); the resize path additionally wakes
+  on a dropped send. The sleep in `run()` already uses `saturating_sub` (no panic past 600 s).
+- Browser-local: the image/asset completion in `fetchLocalAsset` ended in `drainLocal()` only; it now
+  ends in `localPump()` so an idle page re-arms its timer (the `.mmd` path already did).
+- New test `session::tests::test_idle_driver_wakes_for_pushed_patch`: parked real `run()` thread, a patch
+  queued through the push path is applied inside 800 ms.
+- `next_delay_ms` now returns `Option<f64>` in the wasm API: the lead must rebuild the wasm bundle
+  (`oxiterm-server/assets/pkg`) before the local-mode pages run with the new `index.html`.
+
 ## Files touched
 
 - `oxiterm-core/src/event_loop.rs`
@@ -64,13 +77,17 @@ Eliminated the periodic 1000 ms idle timer wake-up in `oxiterm-core` so an idle 
 
 ## Gate counts (at stage completion)
 
-- `oxiterm-core`: 100 passed (93 unit + 4 `core_boundary` + 3 `local_vs_thin`), 0 failed; `cargo clippy -p oxiterm-core --all-targets -- -D warnings` clean.
-- `oxiterm-web`: 48 passed (31 unit + 7 `bad_actor_local` + 7 `local_vs_thin` + 3 `media_local`), 0 failed; `cargo clippy -p oxiterm-web --all-targets -- -D warnings` clean.
-- `oxiterm-server --lib --no-default-features`: 113 passed (including all 18 `event_loop_trace` baselines unchanged), 0 failed; `cargo clippy -p oxiterm-server --lib --no-default-features -- -D warnings` clean.
+Final run after the Claude review (default features, `cargo test -p <crate> --no-fail-fast`):
+
+- `oxiterm-proto`: 29 passed (21 + 8), clippy clean.
+- `oxiterm-renderer`: 191 passed (168 unit + 23 integration incl. the 72 TUI goldens), clippy clean.
+- `oxiterm-core`: 106 passed (99 unit + 4 `core_boundary` + 3 `local_vs_thin`), clippy clean.
+- `oxiterm-web`: 48 passed (31 + 7 + 7 + 3), clippy clean.
+- `oxiterm-server` (default features): 195 passed (167 lib + 10 + 9 + 3 + 4 + 2 integration), clippy `--all-targets` clean.
 
 ## Not done / Environment notes
 
-- `oxiterm-server` default `web` feature embeds `oxiterm-server/assets/pkg/{oxiterm_web,oxiterm_local}*.{js,wasm}`, which are absent in a fresh worktree and `wasm-pack` is not permitted in this environment. The `web` feature tests (`web::web_impl::tests`, `tests/bad_actor_76.rs`) therefore require the web bundle built by the lead.
+- The server tests ran with default features against main's prebuilt `oxiterm-server/assets/pkg` copied into the worktree (git-ignored, not committed), NOT a bundle built from this branch's `oxiterm-web`: the lead must rebuild it.
 
 ## Baselines that would change
 

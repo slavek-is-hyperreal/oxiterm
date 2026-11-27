@@ -1,4 +1,5 @@
-//! OxiUI Phase 6.5: hit-testing at fractional pointer coordinates.
+#![allow(clippy::float_cmp)] // exact layout values are asserted on purpose
+//! `OxiUI` Phase 6.5: hit-testing at fractional pointer coordinates.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ fn thtml_files(dir: &Path, out: &mut Vec<PathBuf>) {
         let p = e.unwrap().path();
         if p.is_dir() {
             thtml_files(&p, out);
-        } else if p.extension().map_or(false, |x| x == "thtml") {
+        } else if p.extension().is_some_and(|x| x == "thtml") {
             out.push(p);
         }
     }
@@ -79,7 +80,7 @@ fn cell_centres_equal_the_cell_hit_test_on_every_example_page() {
             for col in 0..COLS + 4 {
                 // Reference: integer containment on the snapped rects, last painted wins.
                 let reference = layout.paint_order.iter().rev().copied().find(|id| {
-                    layout.nodes.get(id).map_or(false, |r| {
+                    layout.nodes.get(id).is_some_and(|r| {
                         let c = r.cells();
                         col >= c.x && col < c.x + c.width && row >= c.y && row < c.y + c.height
                     })
@@ -145,16 +146,13 @@ fn sweeping_across_adjacent_proportional_buttons_hits_the_right_one() {
         }
         let got = engine.hit_test_point(x, y).and_then(|h| interactive_of(&doc, &par, h));
         let expect = buttons.iter().position(|(_, r)| r.contains(x, y));
-        match expect {
-            Some(k) => {
-                assert_eq!(got, Some(buttons[k].0), "x={x} must hit button {k} {:?}", buttons[k].1);
-                per_button[k] += 1;
-            }
-            None => {
-                assert_eq!(got, None, "x={x} is in no button (gap or outside) and must hit nothing interactive");
-                if x > buttons[2].1.x + buttons[2].1.width && x < buttons[3].1.x {
-                    gap_points += 1;
-                }
+        if let Some(k) = expect {
+            assert_eq!(got, Some(buttons[k].0), "x={x} must hit button {k} {:?}", buttons[k].1);
+            per_button[k] += 1;
+        } else {
+            assert_eq!(got, None, "x={x} is in no button (gap or outside) and must hit nothing interactive");
+            if x > buttons[2].1.x + buttons[2].1.width && x < buttons[3].1.x {
+                gap_points += 1;
             }
         }
     }

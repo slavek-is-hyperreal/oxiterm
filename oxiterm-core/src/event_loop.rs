@@ -511,6 +511,7 @@ impl EventLoop {
                         if let Ok(v) = val.to_string().parse::<u16>() {
                             if node.style.width != Some(f32::from(v)) {
                                 node.style.width = Some(f32::from(v));
+                                if let Some(h) = node.hover_style.as_mut() { h.width = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                                 changed = true;
                             }
                         }
@@ -521,6 +522,7 @@ impl EventLoop {
                         if let Ok(v) = val.to_string().parse::<u16>() {
                             if node.style.height != Some(f32::from(v)) {
                                 node.style.height = Some(f32::from(v));
+                                if let Some(h) = node.hover_style.as_mut() { h.height = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                                 changed = true;
                             }
                         }
@@ -531,6 +533,7 @@ impl EventLoop {
                         if let Ok(v) = val.to_string().parse::<i16>() {
                             if node.style.top != Some(f32::from(v)) {
                                 node.style.top = Some(f32::from(v));
+                                if let Some(h) = node.hover_style.as_mut() { h.top = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                                 changed = true;
                             }
                         }
@@ -541,6 +544,7 @@ impl EventLoop {
                         if let Ok(v) = val.to_string().parse::<i16>() {
                             if node.style.left != Some(f32::from(v)) {
                                 node.style.left = Some(f32::from(v));
+                                if let Some(h) = node.hover_style.as_mut() { h.left = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                                 changed = true;
                             }
                         }
@@ -552,6 +556,7 @@ impl EventLoop {
                             let clamped = Some(v.clamp(0.0, 1.0));
                             if node.style.opacity != clamped {
                                 node.style.opacity = clamped;
+                                if let Some(h) = node.hover_style.as_mut() { h.opacity = clamped; } // keep the `:hover` copy in step (see `update_hover`)
                                 changed = true;
                             }
                         }
@@ -563,6 +568,7 @@ impl EventLoop {
                             let z = Some(v as i32);
                             if node.style.z_index != z {
                                 node.style.z_index = z;
+                                if let Some(h) = node.hover_style.as_mut() { h.z_index = z; } // keep the `:hover` copy in step (see `update_hover`)
                                 changed = true;
                             }
                         }
@@ -595,6 +601,7 @@ impl EventLoop {
                 if let Some(val) = state.get(key) {
                     if let Ok(v) = val.to_string().parse::<u16>() {
                         node.style.width = Some(f32::from(v));
+                        if let Some(h) = node.hover_style.as_mut() { h.width = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                         changed = true;
                     }
                 }
@@ -603,6 +610,7 @@ impl EventLoop {
                 if let Some(val) = state.get(key) {
                     if let Ok(v) = val.to_string().parse::<u16>() {
                         node.style.height = Some(f32::from(v));
+                        if let Some(h) = node.hover_style.as_mut() { h.height = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                         changed = true;
                     }
                 }
@@ -611,6 +619,7 @@ impl EventLoop {
                 if let Some(val) = state.get(key) {
                     if let Ok(v) = val.to_string().parse::<i16>() {
                         node.style.top = Some(f32::from(v));
+                        if let Some(h) = node.hover_style.as_mut() { h.top = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                         changed = true;
                     }
                 }
@@ -619,6 +628,7 @@ impl EventLoop {
                 if let Some(val) = state.get(key) {
                     if let Ok(v) = val.to_string().parse::<i16>() {
                         node.style.left = Some(f32::from(v));
+                        if let Some(h) = node.hover_style.as_mut() { h.left = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                         changed = true;
                     }
                 }
@@ -627,6 +637,7 @@ impl EventLoop {
                 if let Some(val) = state.get(key) {
                     if let Ok(v) = val.to_string().parse::<f32>() {
                         node.style.opacity = Some(v.clamp(0.0, 1.0));
+                        if let Some(h) = node.hover_style.as_mut() { h.opacity = Some(v.clamp(0.0, 1.0)); } // keep the `:hover` copy in step (see `update_hover`)
                         changed = true;
                     }
                 }
@@ -635,6 +646,7 @@ impl EventLoop {
                 if let Some(val) = state.get(key) {
                     if let Ok(v) = val.to_string().parse::<i16>() {
                         node.style.z_index = Some(v as i32);
+                        if let Some(h) = node.hover_style.as_mut() { h.z_index = Some(v as i32); } // keep the `:hover` copy in step (see `update_hover`)
                         changed = true;
                     }
                 }
@@ -1242,6 +1254,12 @@ impl EventLoop {
                     node.style.position = oxiterm_proto::style::Position::Absolute;
                     node.style.left = Some(new_left_f);
                     node.style.top = Some(new_top_f);
+                    // The `:hover` copy gets the same offset, or the node snaps home when the pointer leaves.
+                    if let Some(h) = node.hover_style.as_mut() {
+                        h.position = oxiterm_proto::style::Position::Absolute;
+                        h.left = Some(new_left_f);
+                        h.top = Some(new_top_f);
+                    }
                     self.doc.mark_dirty(target_node);
                 }
                 if let Some(kx) = state_x {
@@ -4726,6 +4744,106 @@ mod tests {
         assert_eq!(el.hovered_node, None);
         assert_eq!(el.doc.get_node(card_id).unwrap().style.bg, AnsiColor::TrueColor(0x1e, 0x29, 0x3b));
         assert_eq!(el.doc.get_node(label_id).unwrap().style.fg, AnsiColor::TrueColor(0xe2, 0xe8, 0xf0));
+    }
+
+    #[test]
+    fn test_drag_on_hover_node_keeps_offset_after_leave() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{MouseAction, MouseButton, PointerInput};
+        use oxiterm_proto::style::{AnsiColor, RenderMode};
+
+        let thtml = r#"
+            <style>
+                .win { bg: #1e293b; }
+                .win:hover { bg: #38bdf8; }
+            </style>
+            <box style="width: 60; height: 20;">
+                <box class="win" draggable="true"
+                     style="position: absolute; left: 10; top: 4; width: 12; height: 4;">
+                    <text>Drag</text>
+                </box>
+            </box>
+        "#;
+        let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse_with_mode(thtml, RenderMode::Gui).unwrap();
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.prepare_session();
+        el.tick(MonoTime::from_millis(1000));
+
+        let win_id = el.doc.arena.iter().find(|(_, n)| n.attrs.draggable == Some(true)).unwrap().0;
+        let layout = el.layout_engine.last_layout.clone().unwrap();
+        let (ox, oy) = layout.get_centering_offset(&el.doc, 80, 24);
+        let r = layout.nodes[&win_id];
+        let sx = f32::from(ox) + r.x + 1.25;
+        let sy = f32::from(oy) + r.y + 0.5;
+        let ptr = |x: f32, y: f32, button, action| InputEvent::PointerEvent(PointerInput {
+            x, y, button, action, modifiers: Default::default(),
+        });
+        el.handle_event(ptr(sx, sy, MouseButton::Left, MouseAction::Press), MonoTime::from_millis(1020));
+        el.handle_event(ptr(sx + 2.5, sy + 1.25, MouseButton::Left, MouseAction::Move), MonoTime::from_millis(1040));
+        el.handle_event(ptr(sx + 2.5, sy + 1.25, MouseButton::Left, MouseAction::Release), MonoTime::from_millis(1060));
+        assert_eq!(el.doc.get_node(win_id).unwrap().style.bg, AnsiColor::TrueColor(0x38, 0xbd, 0xf8), "hovered while dragging");
+
+        // The pointer leaves: the base style swaps back and must carry the dragged offset.
+        el.handle_event(ptr(-1.0, -1.0, MouseButton::None, MouseAction::Move), MonoTime::from_millis(1080));
+        assert_eq!(el.hovered_node, None);
+        let win = el.doc.get_node(win_id).unwrap();
+        assert_eq!(win.style.bg, AnsiColor::TrueColor(0x1e, 0x29, 0x3b));
+        assert!((win.style.left.unwrap() - 12.5).abs() < 1e-4, "left snapped home: {:?}", win.style.left);
+        assert!((win.style.top.unwrap() - 5.25).abs() < 1e-4, "top snapped home: {:?}", win.style.top);
+        assert!((win.hover_style.as_ref().unwrap().left.unwrap() - 12.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_off_grid_pointer_sentinels_clear_hover() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{MouseAction, MouseButton, MouseInput, PointerInput};
+        use oxiterm_proto::style::{AnsiColor, RenderMode};
+
+        let thtml = r#"
+            <style>
+                .card { bg: #1e293b; width: 20; height: 3; }
+                .card:hover { bg: #38bdf8; }
+            </style>
+            <box class="card"><text>Hover</text></box>
+        "#;
+        let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse_with_mode(thtml, RenderMode::Gui).unwrap();
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.prepare_session();
+        el.tick(MonoTime::from_millis(1000));
+        let card_id = el.doc.arena.iter().find(|(_, n)| n.attrs.class.iter().any(|c| c == "card")).unwrap().0;
+        let r = el.layout_engine.last_layout.clone().unwrap().nodes[&card_id];
+        let (ox, oy) = el.layout_engine.last_layout.clone().unwrap().get_centering_offset(&el.doc, 80, 24);
+        let inside = (f32::from(ox) + r.x + 0.5, f32::from(oy) + r.y + 0.5);
+        let hover_bg = AnsiColor::TrueColor(0x38, 0xbd, 0xf8);
+        let move_to = |el: &mut EventLoop, x: f32, y: f32, ms: u64| {
+            el.handle_event(InputEvent::PointerEvent(PointerInput {
+                x, y, button: MouseButton::None, action: MouseAction::Move, modifiers: Default::default(),
+            }), MonoTime::from_millis(ms));
+        };
+
+        // GUI sentinel (-1, -1): a negative point hits nothing (it must not saturate to cell 0,0).
+        move_to(&mut el, inside.0, inside.1, 1020);
+        assert_eq!(el.doc.get_node(card_id).unwrap().style.bg, hover_bg);
+        move_to(&mut el, -1.0, -1.0, 1040);
+        assert_eq!(el.hovered_node, None, "(-1,-1) must hit nothing");
+        assert_ne!(el.doc.get_node(card_id).unwrap().style.bg, hover_bg);
+
+        // Cell sentinel (65535, 65535) with a scroll offset: no overflow, hits nothing.
+        el.handle_event(InputEvent::MouseEvent(MouseInput {
+            col: ox + 1, row: oy + 1, button: MouseButton::None, action: MouseAction::Move, modifiers: Default::default(),
+        }), MonoTime::from_millis(1060));
+        assert_eq!(el.doc.get_node(card_id).unwrap().style.bg, hover_bg, "hover again before the sentinel");
+        el.scroll_offset = u16::MAX;
+        el.handle_event(InputEvent::MouseEvent(MouseInput {
+            col: 65535, row: 65535, button: MouseButton::None, action: MouseAction::Move, modifiers: Default::default(),
+        }), MonoTime::from_millis(1080));
+        assert_eq!(el.hovered_node, None);
     }
 
     #[test]
