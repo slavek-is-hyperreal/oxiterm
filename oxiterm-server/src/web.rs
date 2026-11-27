@@ -445,6 +445,7 @@ pub mod web_impl {
             // not sent before the first non-empty one: a page without fields costs nothing.
             if !self.session.is_web_client.load(std::sync::atomic::Ordering::SeqCst)
                 || self.session.display_list_client.load(std::sync::atomic::Ordering::SeqCst)
+                || !self.session.text_fields_client.load(std::sync::atomic::Ordering::SeqCst)
             {
                 return Ok(false);
             }
@@ -1283,6 +1284,7 @@ pub mod web_impl {
         // display-list frame can reach it; the event is sent only if the flag was set, so the
         // doc is re-parsed in TUI mode.
         client_session.display_list_v3.store(false, std::sync::atomic::Ordering::SeqCst);
+        client_session.text_fields_client.store(false, std::sync::atomic::Ordering::SeqCst);
         if client_session.display_list_client.swap(false, std::sync::atomic::Ordering::SeqCst) {
             let _ = client_session.event_tx.try_send(InputEvent::SetDisplayList(false));
         }
@@ -1363,6 +1365,7 @@ pub mod web_impl {
                 if bytes.len() >= 2 && bytes[0] == 0x12 {
                     let on = bytes[1] & 1 != 0;
                     client_session.display_list_v3.store(on && bytes[1] & 2 != 0, std::sync::atomic::Ordering::SeqCst);
+                    client_session.text_fields_client.store(bytes[1] & 4 != 0, std::sync::atomic::Ordering::SeqCst);
                     let prev = client_session.display_list_client.swap(on, std::sync::atomic::Ordering::SeqCst);
                     // A running event loop (reattach) must re-parse; a loop that is not
                     // running yet reads the flag when it loads the page.
@@ -1545,6 +1548,7 @@ pub mod web_impl {
                         if bytes.len() >= 2 && client_session.connection_epoch.load(std::sync::atomic::Ordering::SeqCst) == new_epoch {
                             let on = bytes[1] & 1 != 0;
                             client_session.display_list_v3.store(on && bytes[1] & 2 != 0, std::sync::atomic::Ordering::SeqCst);
+                            client_session.text_fields_client.store(bytes[1] & 4 != 0, std::sync::atomic::Ordering::SeqCst);
                             // Only act on a change: clients resend caps on every reconnect and a
                             // reload would reset the scroll position.
                             let prev = client_session.display_list_client.swap(on, std::sync::atomic::Ordering::SeqCst);

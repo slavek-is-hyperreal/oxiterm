@@ -76,6 +76,14 @@ impl WebTerminal {
     #[wasm_bindgen]
     pub fn draw_commands(&mut self, bytes: &[u8]) -> Result<(), String> {
         let commands = DiffEngine::decode_binary(bytes).map_err(|e| e.to_string())?;
+        // Every frame diff is encoded as if the terminal started from reset colours and modifiers
+        // (`DiffEngine::diff` only emits `SetColor`/`SetModifiers` when they differ from Reset).
+        // The previous frame's last colour must not leak into the cells of this one.
+        self.fg = AnsiColor::Reset;
+        self.bg = AnsiColor::Reset;
+        self.bold = false;
+        self.underline = false;
+        self.italic = false;
         for cmd in commands {
             match cmd {
                 AnsiCommand::MoveCursor(x, y) => {

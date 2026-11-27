@@ -175,6 +175,9 @@ pub struct SessionState {
     /// glyph runs). Per connection like `display_list_client`; only read by the frame sink when
     /// it picks the wire version (`wire::encode_for`).
     pub display_list_v3: std::sync::atomic::AtomicBool,
+    /// `0x12` caps bit 2: the client understands the `0x38` text-field frame (cell sessions). Per
+    /// connection; an older cached page never sets it and so never receives the frame.
+    pub text_fields_client: std::sync::atomic::AtomicBool,
     /// Indicates if the session is a web (WebSocket) session with DOM media overlay.
     pub is_web_client: std::sync::atomic::AtomicBool,
     /// The current relative page path for WebSocket announce.
@@ -205,6 +208,7 @@ impl SessionState {
             is_mobile: std::sync::atomic::AtomicBool::new(false),
             display_list_client: std::sync::atomic::AtomicBool::new(false),
             display_list_v3: std::sync::atomic::AtomicBool::new(false),
+            text_fields_client: std::sync::atomic::AtomicBool::new(false),
             is_web_client: std::sync::atomic::AtomicBool::new(false),
             current_page: RwLock::new(None),
             app_base_dir: RwLock::new(None),

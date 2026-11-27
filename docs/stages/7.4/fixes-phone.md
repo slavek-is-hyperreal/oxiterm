@@ -31,7 +31,7 @@ fields and focuses `#ime-input` synchronously (`tapImeFocus`); a tap elsewhere b
 field, `inputmode="text"`, no `aria-hidden`, not readonly, `z-index:-1`, opacity 0.
 Proof (`e2e.mjs`): a window `touchend` listener (bubbles after the canvas handler) records
 `document.activeElement.id === "ime-input"` after a `touchscreen.tap` on the field; the textarea rect is non-zero and
-inside the viewport; `keyboard.insertText` changes the page; a tap outside blurs it. Not provable here: that the
+inside the viewport; `keyboard.insertText` changes the page; a tap outside blurs it; a slow tap (500 ms, no movement; it is a long press by then) also focuses it (`press.mjs`). Not provable here: that the
 Android keyboard actually opens (headless Chromium has none).
 
 ## 3. Input Demo wider than the portrait viewport
@@ -60,28 +60,66 @@ Related bug found on the way: the popstate `0x31` and the reattach `page=` were 
 Tests: `web::tests::test_normalize_page_path`, updated `test_decode_page_param_*`; e2e back/forward twice plus
 `history.back()`: `page=` is always `features.thtml` / `demos/input.thtml`.
 
-## 5. Wide-glyph window icon garbled, stale cells after a fast drag (cell mode)
+## 5. Wide-glyph window icon garbled / stale half glyph after a fast drag (cell mode)
 
 Cause: `DiffEngine::diff` skips a cell that equals the previous frame's. A wide glyph's continuation cell is a styled
-space, so when the glyph's own cell changed (the window moved) the continuation cell often equalled the old one and was
-not rewritten, but the web canvas paints a wide glyph as one image over two cells and keeps the right/left half until
-that cell is painted again. Fix: cells covered by a previous-frame wide glyph whose own cell changed are rewritten
-(`forced`). Test `diff::tests::test_wide_glyph_moves_leave_no_stale_cells` (200 random 1..3 cell moves of a box with
-U+1FA9F against a canvas model, equal to a full repaint; fails without the fix at step 5). GUI mode repaints whole
-display lists and is not affected.
+space, so when the glyph moved (its own cell changed) the continuation cell often equalled the old one and was not
+rewritten, but the web canvas paints a wide glyph as one image over two cells and keeps the half until that cell is
+painted again. Fix: cells covered by a previous-frame wide glyph whose own cell changed are rewritten (`forced`).
+Proof: unit test `diff::tests::test_wide_glyph_moves_leave_no_stale_cells` (200 random 1..3 cell moves against a
+canvas model, equal to a full repaint; fails without the fix at step 5), and in a real browser
+(`tests/browser/drag.mjs cell go 440 148`, 60 mouse moves of 1..3 cells, last move 1 cell left, then a forced full
+repaint by a viewport round trip): worst 40x20 block of differing pixels around the title icon 155 without the fix,
+40 (anti-aliasing noise floor) with it. GUI mode repaints whole display lists: live and fresh frames are identical
+(0 differing pixels).
+Also (found while reading, not reproduced visually): the web client kept SetColor/SetModifiers state between frames
+while the diff engine encodes each frame as if starting from reset colours; `WebTerminal::draw_commands` now resets
+that state at the start of every frame (`oxiterm-web/src/lib.rs`).
 
 ## 6. Typing with no focused input drew text at the page's top-left (the stray "q")
 
 Cause: in the `KeyPress` arm, any key the focused input did not take went into the predictive-echo buffer, which is
 drawn at the page origin when no node is active: with nothing focused (or a button) every key, even Enter (`\r`) and
-arrows, was painted top-left, in both modes. The old trace baselines even contain that `\u{d}`. Fix: echo only a
-printable key typed into a focused `<input>`. Test `event_loop::tests::test_key_without_focused_input_renders_nothing`
-(cell and GUI; fails without the fix). The IME textarea only forwards its text as 0x01 key presses, so it goes through
-the same path.
+arrows, was painted top-left, in both modes (the old trace baselines even contain that `\u{d}`; in `counter-*` it
+overwrote the `┌` corner). Fix: echo only a printable key typed into a focused `<input>`. Test
+`event_loop::tests::test_key_without_focused_input_renders_nothing` (cell and GUI; fails without the fix). The IME
+textarea only forwards its text as 0x01 key presses, so it goes through the same path.
 
-## Baselines that must change (not blessed; lead decides)
+## Compatibility note (cached page)
 
-* `oxiterm-server/tests/traces/{input,counter}-{cell,gui}.txt` (4 files): the only expected difference is the `\u{d}`
-  that bug 6 drew at the page's top-left on the "Enter" steps (bless with `OXI_TRACE_BLESS=1` after reviewing `git diff`).
-* `oxiterm-renderer/tests/golden_cells.rs` snapshots of the edited `*_mobile` pages (36 files, `demos__*_mobile@80x24/120x40`,
-  `features/index/quickstart/reference/* _mobile`): the pages themselves changed (bug 3), so the cell snapshots change.
+`0x38` is only sent to a client that announced it: the cell client now sends `0x12 0x04` (caps bit 2) before the first
+`0x10`; an old cached `index.html` never does, so it never receives a frame it would misread as cell commands.
+The page/wasm are embedded at compile time (`include_bytes!`): after pulling, `cargo build --release -p oxiterm-cli`
+and restart; `/` is served without `Cache-Control`, so a phone may need a reload.
+
+## Baselines that must change (not blessed; the lead decides)
+
+* `oxiterm-server/tests/traces/{input-cell,input-gui,counter-cell,counter-gui}.txt` (4 failing tests
+  `event_loop_trace::trace_{input,counter}_{cell,gui}`): full diff checked (traces dumped to a scratch dir, baselines
+  untouched): 4 changed lines per cell trace and 6 per gui trace, all the `\u{d}` echo glyph, its style line and its
+  `CellGrid` item (in `counter-*` the `┌` corner returns). `OXI_TRACE_BLESS=1` after review.
+* `oxiterm-renderer/tests/golden_cells.rs`: 36 snapshots, `{demos__counter,diagram,input,media,navigation,showcase,state,
+  styles,todo,video}_mobile, features_mobile, index_mobile, quickstart_mobile, reference__{appserver,architecture,tcss,
+  thtml}_mobile, spotify__panel_mobile}@80x24.txt` and `@120x40.txt` (18 pages x 2): the pages themselves changed (bug 3).
+* Test updated, not a baseline: `layout::engine::tests::test_examples_video_mobile_t19` (video width 38 -> 32).
+
+## Choice for the lead's bug 3 question
+
+(a) fix the pages, because the engine neither clamps fixed widths nor shrinks text, and a page that fits the narrowest
+phone grid (36 columns) fits every wider one; (b) font scaling would make the grid narrower still and change every
+click mapping, (c) a renderer clamp would change desktop layouts and the baselines of every page. The lint is a cargo
+test (`tests/mobile_pages_fit.rs`), not an `oxiterm check` warning (that command has no layout/width warning path).
+`10 of 20 demos have a mobile variant` is 10 demos + their 10 variants: every demo has one; a page without one would
+fall back to the desktop page (80 columns) on a phone.
+
+## Browser checks (Playwright, Chromium headless, scripts in `oxiterm-server/tests/browser/`)
+
+`e2e.mjs` (cell and gui), `scroll.mjs` (cell, gui), `press.mjs` (cell, gui), `fit.mjs` (gui, 360x800 DPR 2, 18 pages:
+all ARIA elements inside the canvas), `drag.mjs`. The one `scroll.mjs` failure at 360x640 is the script's tap
+coordinates for the features page, not a bug.
+
+## Needs the owner's phone
+
+The Android keyboard actually opening (headless Chromium has none; iOS Safari too), the feel of the swipe step
+(3 rows per `3*cellH` px, no momentum), long-press drag of a draggable target, and a phone that still has the old page
+cached. The server on 192.168.1.155 is `target/release`: rebuild with `cargo build --release -p oxiterm-cli` and restart.

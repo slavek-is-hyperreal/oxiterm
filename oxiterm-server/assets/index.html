@@ -1118,6 +1118,7 @@
                 // server's handshake already knows the mode: the first frame is a display
                 // list and no cell frame is painted first.
                 if (guiMode) ws.send(new Uint8Array([0x12, 0x03]));  // bit 0 display list, bit 1 wire v3 (proportional glyph runs)
+                else ws.send(new Uint8Array([0x12, 0x04]));          // bit 2: understands the 0x38 text-field frame
 
                 // Send initial resize (0x10) to complete the handshake
                 resizeTerminal(true);
@@ -1756,7 +1757,9 @@
             } else {
                 c = touchToCoords(pt, canvas.getBoundingClientRect(), cellW, cellH);
             }
-            if (mode === 'pending') tapImeFocus(c);
+            // A slow tap (held past LONG_PRESS_MS, finger never left the slop) is still a tap on a field.
+            const stayed = Math.hypot(t.clientX - touchStart.clientX, t.clientY - touchStart.clientY) <= TOUCH_SLOP_PX;
+            if (mode === 'pending' || (mode === 'drag' && stayed)) tapImeFocus(c);
         }
         function onTouchCancel(e) {
             if (activeTouchId === null || !findTouch(e.changedTouches, activeTouchId)) return;
