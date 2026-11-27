@@ -47,6 +47,11 @@
                     <text style="height: 1;">Reset</text>
                 </box>
             </box>
+
+            <text class="mono" style="fg: #94a3b8; height: 1; margin-bottom: 1;" bind-state="step_label">Step: +1</text>
+            <box class="btn btn-gray" event-htmx="inc:step">
+                <text style="height: 1;">Step +1</text>
+            </box>
         </box>
 
         <box class="panel" style="border-color: #38bdf8; flex: 1; align-items: center; justify-content: center;">
@@ -63,6 +68,6 @@
     </box>
 
     <box style="height: 2; padding-left: 2; bg: #1e293b; align-items: center;">
-        <text class="mono" style="fg: #64748b; height: 1;">on_action(inc/dec/toggle) + @host reset + host:ui timer</text>
+        <text class="mono" style="fg: #64748b; height: 1;">on_action + @host reset + on_change(step) + timer</text>
     </box>
 </box>

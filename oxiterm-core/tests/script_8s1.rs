@@ -121,6 +121,8 @@ fn demo_oxs_counter_works_end_to_end() {
         let s = session.state.read();
         assert_eq!(s.get("count"), Some(&StateValue::Int(0)));
         assert_eq!(s.get("ticks"), Some(&StateValue::Int(0)));
+        assert_eq!(s.get("step"), Some(&StateValue::Int(1)));
+        assert_eq!(s.get("step_label"), Some(&StateValue::Str("Step: +1".to_string())));
         assert_eq!(s.get("running"), Some(&StateValue::Bool(true)));
         assert_eq!(s.get("status"), Some(&StateValue::Str("Timer: running".to_string())));
     }
@@ -130,6 +132,18 @@ fn demo_oxs_counter_works_end_to_end() {
     el.handle_htmx_target(NodeId(0), "inc");
     el.handle_htmx_target(NodeId(0), "dec");
     assert_eq!(session.state.read().get("count"), Some(&StateValue::Int(1)));
+
+    // Built-in `event-htmx="inc:step"` mutates `step` in StateManager; script reacts via `on_change`.
+    el.handle_htmx_target(NodeId(0), "inc:step");
+    // `on_change` is queued for between-turns delivery on the next tick.
+    assert_eq!(session.state.read().get("step"), Some(&StateValue::Int(2)));
+    assert_eq!(session.state.read().get("step_label"), Some(&StateValue::Str("Step: +1".to_string())));
+    advance(&mut el, &clock, 10);
+    assert_eq!(session.state.read().get("step_label"), Some(&StateValue::Str("Step: +2".to_string())));
+
+    // Subsequent `inc` now uses step=2.
+    el.handle_htmx_target(NodeId(0), "inc");
+    assert_eq!(session.state.read().get("count"), Some(&StateValue::Int(3)));
 
     // Timer deadline should be 500ms.
     assert!(el.next_deadline(MonoTime::ZERO).is_some());
@@ -148,12 +162,14 @@ fn demo_oxs_counter_works_end_to_end() {
     advance(&mut el, &clock, 2000);
     assert_eq!(session.state.read().get("ticks"), Some(&StateValue::Int(2)));
 
-    // @host export `reset` resets count and ticks.
+    // @host export `reset` resets count, ticks, and step.
     el.handle_htmx_target(NodeId(0), "reset");
     {
         let s = session.state.read();
         assert_eq!(s.get("count"), Some(&StateValue::Int(0)));
         assert_eq!(s.get("ticks"), Some(&StateValue::Int(0)));
+        assert_eq!(s.get("step"), Some(&StateValue::Int(1)));
+        assert_eq!(s.get("step_label"), Some(&StateValue::Str("Step: +1".to_string())));
     }
 }
 
@@ -503,4 +519,292 @@ fn cycle_collection_runs_between_events_and_reload_during_events_is_safe() {
     assert!(el.script.last_error().is_none());
     assert!(el.script.has_live_instance());
     assert_eq!(session.state.read().get("done"), Some(&StateValue::Int(25)));
+}
+
+#[test]
+fn on_change_fires_between_turns_for_external_mutations_only() {
+    use oxiterm_proto::input::{AppPatch, KeyEvent, KeyKind, KeyModifiers};
+    let page = r#"
+<screen>
+  <script lang="oxs">
+    import { Ui } from "host:ui";
+    let changes: i64 = 0i64;
+    export function main(ui: Ui): void {
+      ui.set_str("mode", "init");
+      ui.set_i64("changes", 0i64);
+      ui.on_change("mode", (_k: string) => {
+        changes = changes + 1i64;
+        ui.set_i64("changes", changes);
+        const v = ui.get_str("mode");
+        if (v.kind === "ok") {
+          ui.set_str("seen_mode", v.value);
+        }
+      });
+      ui.on_change("query", (_k: string) => {
+        changes = changes + 1i64;
+        ui.set_i64("changes", changes);
+        const q = ui.get_str("query");
+        if (q.kind === "ok") {
+          ui.set_str("seen_query", q.value);
+        }
+      });
+      ui.on_action("self_write", (_a: string) => {
+        ui.set_str("mode", "from_script");
+      });
+    }
+  </script>
+  <input bind-value="query" />
+  <text bind-state="seen_mode">none</text>
+  <text bind-state="seen_query">none</text>
+  <text bind-state="changes">0</text>
+</screen>
+"#;
+    let src = Arc::new(MutablePageSource::new(&[("index.thtml", page)], &[]));
+    let (mut el, session, clock) = make_loop(src, "index.thtml");
+    assert!(el.script.last_error().is_none(), "{:?}", el.script.last_error());
+    assert_eq!(session.state.read().get("changes"), Some(&StateValue::Int(0)));
+    advance(&mut el, &clock, 0);
+    assert_eq!(el.next_deadline(MonoTime::ZERO), None);
+
+    // 1. Script writing `mode` itself must NOT trigger `on_change`.
+    el.handle_htmx_target(NodeId(0), "self_write");
+    advance(&mut el, &clock, 10);
+    assert_eq!(session.state.read().get("mode"), Some(&StateValue::Str("from_script".into())));
+    assert_eq!(session.state.read().get("changes"), Some(&StateValue::Int(0)));
+
+    // 2. App Server PushPatch changes `mode`: queued during `handle_event`, delivered on `tick`.
+    let t20 = MonoTime::from_duration(Duration::from_millis(20));
+    clock.set(t20);
+    el.handle_event(
+        InputEvent::PushPatch(AppPatch(serde_json::json!({ "mode": "server_v1" }))),
+        t20,
+    );
+    assert_eq!(
+        session.state.read().get("changes"),
+        Some(&StateValue::Int(0)),
+        "on_change must be delivered between turns (on tick), not mid-handle_event"
+    );
+    assert!(el.next_deadline(t20).is_some(), "pending on_change pulls deadline");
+    el.tick(t20);
+    assert_eq!(session.state.read().get("changes"), Some(&StateValue::Int(1)));
+    assert_eq!(session.state.read().get("seen_mode"), Some(&StateValue::Str("server_v1".into())));
+
+    // 3. Built-in `event-htmx` action `set:mode=htmx_v2` triggers `on_change` on next tick.
+    let t30 = MonoTime::from_duration(Duration::from_millis(30));
+    clock.set(t30);
+    el.handle_htmx_target(NodeId(0), "set:mode=htmx_v2");
+    assert_eq!(session.state.read().get("changes"), Some(&StateValue::Int(1)));
+    el.tick(t30);
+    assert_eq!(session.state.read().get("changes"), Some(&StateValue::Int(2)));
+    assert_eq!(session.state.read().get("seen_mode"), Some(&StateValue::Str("htmx_v2".into())));
+
+    // 4. DOM `<input bind-value="query">` keystroke triggers `on_change("query")` on next tick.
+    let t40 = MonoTime::from_duration(Duration::from_millis(40));
+    clock.set(t40);
+    el.handle_event(
+        InputEvent::KeyPress(KeyEvent {
+            codepoint: 'x',
+            modifiers: KeyModifiers::default(),
+            kind: KeyKind::Press,
+        }),
+        t40,
+    );
+    assert_eq!(session.state.read().get("changes"), Some(&StateValue::Int(2)));
+    el.tick(t40);
+    assert_eq!(session.state.read().get("changes"), Some(&StateValue::Int(3)));
+    assert_eq!(session.state.read().get("seen_query"), Some(&StateValue::Str("x".into())));
+
+    // 5. AppResponse patch changes `mode` too.
+    let t50 = MonoTime::from_duration(Duration::from_millis(50));
+    clock.set(t50);
+    el.handle_event(
+        InputEvent::AppResponse(AppPatch(serde_json::json!({ "mode": "resp_v3" }))),
+        t50,
+    );
+    el.tick(t50);
+    assert_eq!(session.state.read().get("changes"), Some(&StateValue::Int(4)));
+    assert_eq!(session.state.read().get("seen_mode"), Some(&StateValue::Str("resp_v3".into())));
+}
+
+#[test]
+fn concurrent_write_ordering_last_write_wins() {
+    use oxiterm_proto::input::AppPatch;
+    let page = r#"
+<screen>
+  <script lang="oxs" state-keys="shared">
+    import { Ui, Timer } from "host:ui";
+    export function main(ui: Ui): void {
+      ui.set_str("shared", "init");
+      ui.set_i64("ticks", 0i64);
+      ui.on_action("write_script", (_a: string) => {
+        ui.set_str("shared", "from_action");
+      });
+      ui.set_interval(100u32, (_t: Timer, _now: i64) => {
+        const cur = ui.get_i64("ticks");
+        let next: i64 = 1i64;
+        if (cur.kind === "ok") {
+          next = cur.value + 1i64;
+        }
+        ui.set_i64("ticks", next);
+      });
+    }
+  </script>
+  <text bind-state="shared">init</text>
+  <text bind-state="ticks">0</text>
+</screen>
+"#;
+    let src = Arc::new(MutablePageSource::new(&[("index.thtml", page)], &[]));
+    let (mut el, session, clock) = make_loop(src, "index.thtml");
+
+    // A: Script writes `shared`, then App Server PushPatch writes `shared` -> App Server wins.
+    // Subsequent timer tick writes `ticks` only and must NOT clobber App Server's `shared`.
+    el.handle_htmx_target(NodeId(0), "write_script");
+    assert_eq!(session.state.read().get("shared"), Some(&StateValue::Str("from_action".into())));
+    let t50 = MonoTime::from_duration(Duration::from_millis(50));
+    clock.set(t50);
+    el.handle_event(
+        InputEvent::PushPatch(AppPatch(serde_json::json!({ "shared": "from_server" }))),
+        t50,
+    );
+    el.tick(t50);
+    assert_eq!(session.state.read().get("shared"), Some(&StateValue::Str("from_server".into())));
+
+    advance(&mut el, &clock, 100);
+    assert_eq!(session.state.read().get("ticks"), Some(&StateValue::Int(1)));
+    assert_eq!(
+        session.state.read().get("shared"),
+        Some(&StateValue::Str("from_server".into())),
+        "unrelated timer turn must not clobber App Server value"
+    );
+
+    // B: App Server writes `shared` first, then script `on_action` writes `shared` -> script wins.
+    let t120 = MonoTime::from_duration(Duration::from_millis(120));
+    clock.set(t120);
+    el.handle_event(
+        InputEvent::PushPatch(AppPatch(serde_json::json!({ "shared": "server_first" }))),
+        t120,
+    );
+    el.handle_htmx_target(NodeId(0), "write_script");
+    el.tick(t120);
+    assert_eq!(session.state.read().get("shared"), Some(&StateValue::Str("from_action".into())));
+}
+
+#[test]
+fn explicit_key_visibility_and_page_state_keys_attribute() {
+    use oxiterm_proto::input::{AppPatch, KeyEvent, KeyKind, KeyModifiers};
+    let page_declared = r#"
+<screen>
+  <script lang="oxs">
+    import { Ui } from "host:ui";
+    export function main(ui: Ui): void {
+      ui.set_str("priv", "mine");
+      ui.watch("watched_ext");
+      const under_w = ui.watch("_username");
+      if (under_w.kind === "err") {
+        ui.set_i64("under_watch_err", under_w.error as i64);
+      }
+      const under_c = ui.on_change("_is_web", (_k: string) => {});
+      if (under_c.kind === "err") {
+        ui.set_i64("under_change_err", under_c.error as i64);
+      }
+      ui.on_action("probe", (_a: string) => {
+        const sec = ui.get_str("secret_ext");
+        ui.set_i64("sec_err", sec.kind === "err" ? (sec.error as i64) : 0i64);
+        const inp = ui.get_str("hidden_input");
+        ui.set_i64("inp_err", inp.kind === "err" ? (inp.error as i64) : 0i64);
+        const priv = ui.get_str("priv");
+        if (priv.kind === "ok") {
+          ui.set_str("seen_priv", priv.value);
+        }
+        const wat = ui.get_str("watched_ext");
+        if (wat.kind === "ok") {
+          ui.set_str("seen_wat", wat.value);
+        }
+      });
+    }
+  </script>
+  <input bind-value="hidden_input" />
+  <text bind-state="seen_wat">none</text>
+</screen>
+"#;
+    let page_granted = r#"
+<screen>
+  <script lang="oxs" state-keys="granted_a, _username">
+    import { Ui } from "host:ui";
+    export function main(ui: Ui): void {
+      const a = ui.get_str("granted_a");
+      if (a.kind === "ok") {
+        ui.set_str("seen_granted", a.value);
+      }
+      const denied_watch = ui.watch("other_ext");
+      if (denied_watch.kind === "err") {
+        ui.set_i64("unlisted_watch_err", denied_watch.error as i64);
+      }
+      const denied_under = ui.get_str("_username");
+      if (denied_under.kind === "err") {
+        ui.set_i64("under_get_err", denied_under.error as i64);
+      }
+    }
+  </script>
+  <text bind-state="seen_granted">none</text>
+</screen>
+"#;
+    let src = Arc::new(MutablePageSource::new(
+        &[("declared.thtml", page_declared), ("granted.thtml", page_granted)],
+        &[],
+    ));
+    let (mut el, session, clock) = make_loop(src, "declared.thtml");
+    assert!(el.script.last_error().is_none(), "{:?}", el.script.last_error());
+    {
+        let s = session.state.read();
+        assert_eq!(s.get("under_watch_err"), Some(&StateValue::Int(i64::from(STATUS_DENIED))));
+        assert_eq!(s.get("under_change_err"), Some(&StateValue::Int(i64::from(STATUS_DENIED))));
+    }
+
+    // Type into <input bind-value="hidden_input"> and push external patches.
+    let t10 = MonoTime::from_duration(Duration::from_millis(10));
+    clock.set(t10);
+    el.handle_event(
+        InputEvent::KeyPress(KeyEvent {
+            codepoint: 'z',
+            modifiers: KeyModifiers::default(),
+            kind: KeyKind::Press,
+        }),
+        t10,
+    );
+    el.handle_event(
+        InputEvent::PushPatch(AppPatch(serde_json::json!({
+            "secret_ext": "top_secret",
+            "watched_ext": "visible_val",
+            "priv": "external_overwrite",
+            "granted_a": "hello_grant",
+            "other_ext": "forbidden"
+        }))),
+        t10,
+    );
+    el.tick(t10);
+
+    el.handle_htmx_target(NodeId(0), "probe");
+    {
+        let s = session.state.read();
+        assert_eq!(s.get("sec_err"), Some(&StateValue::Int(i64::from(STATUS_NOT_SET))));
+        assert_eq!(s.get("inp_err"), Some(&StateValue::Int(i64::from(STATUS_NOT_SET))));
+        assert_eq!(
+            s.get("seen_priv"),
+            Some(&StateValue::Str("mine".into())),
+            "touching `priv` must not implicitly mirror external writes to `priv`"
+        );
+        assert_eq!(s.get("seen_wat"), Some(&StateValue::Str("visible_val".into())));
+    }
+
+    // Navigate to `granted.thtml` which specifies `state-keys="granted_a, _username"`.
+    session.state.write().set("_username".into(), StateValue::Str("alice".into()));
+    el.handle_htmx_target(NodeId(0), "granted.thtml");
+    {
+        let s = session.state.read();
+        assert_eq!(s.get("seen_granted"), Some(&StateValue::Str("hello_grant".into())));
+        assert_eq!(s.get("unlisted_watch_err"), Some(&StateValue::Int(i64::from(STATUS_DENIED))));
+        assert_eq!(s.get("under_get_err"), Some(&StateValue::Int(i64::from(STATUS_DENIED))));
+        assert_eq!(s.get("_username"), Some(&StateValue::Str("alice".into())));
+    }
 }

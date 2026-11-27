@@ -206,6 +206,7 @@ interface Ui "host:ui" @1 {
     handle Timer;
     callback OnAction(action: str);
     callback OnTimer(timer: Timer, now_ms: i64);
+    callback OnChange(key: str);
 
     fn get_i64(key: str) -> result<i64>;
     fn set_i64(key: str, value: i64) -> result<void>;
@@ -215,17 +216,24 @@ interface Ui "host:ui" @1 {
     fn set_str(key: str, value: str) -> result<void>;
     fn request_render();
     fn on_action(action: str, cb: OnAction) -> result<void>;
+    fn watch(key: str) -> result<void>;
+    fn on_change(key: str, cb: OnChange) -> result<void>;
     fn set_timeout(ms: u32, cb: OnTimer) -> result<Timer>;
     fn set_interval(ms: u32, cb: OnTimer) -> result<Timer>;
     fn cancel_timer(timer: Timer) -> result<void>;
 }
 ```
 
-* **Page-scoped state (`get_*` / `set_*`)**: Keys are isolated per logical page (never shared across pages; `_`-prefixed session metadata keys are forbidden and return status `2` / `STATUS_DENIED`). Page state is reflected into active THTML `bind-state` / `bind-show` / `<for>` bindings and survives hot reload of the script.
-* **Host-defined status codes**: `16` = key not set, `17` = type mismatch (stored as a different scalar type), `18` = host limit reached (too many keys, timers, or actions, or string payload too large).
+* **Page-scoped state (`get_*` / `set_*`) and explicit visibility (`state-keys` / `watch` / `on_change`)**: Keys are isolated per logical page; `_`-prefixed session metadata keys (`_username`, `_is_web`, `_app_token`, etc.) are always forbidden and return status `2` (`STATUS_DENIED`) on `get_*`, `set_*`, `watch`, and `on_change` (and are ignored if listed in `<script state-keys="...">`). External `StateManager` keys (written by App Server patches, built-in `event-htmx` actions, or DOM `<input bind-value>` elements) are **not** implicitly mirrored to the script; a script may only see external keys that are either:
+  1. **Granted by the page** via `<script lang="oxs" state-keys="k1, k2">` (alias `keys="..."`), which also caps `watch` / `on_change` to at most those keys (`STATUS_DENIED` outside the list); or
+  2. **Declared by the script** via `ui.watch(key)` or `ui.on_change(key, cb)` when the page omits `state-keys`.
+  Script-written keys (`ui.set_*`) are flushed outbound to `StateManager` for THTML `bind-state` / `bind-show` / `<for>` rendering and survive hot reload, without granting inbound visibility into external keys the script did not declare or receive.
+* **Host-defined status codes**: `16` = key not set, `17` = type mismatch (stored as a different scalar type), `18` = host limit reached (too many keys, timers, actions, or watchers, or string payload too large).
 * **Actions (`on_action` and `@host export`)**: A THTML element's `event-htmx="<name>"` dispatches to any registered `ui.on_action(name, cb)` callback and/or matching `@host export function <name>(...)` on the page script (`()` or `(arg: str)`).
+* **External change notifications (`on_change`)**: `ui.on_change(key, cb)` subscribes `cb` to external mutations of `key` from App Server patches (`AppResponse` / `PushPatch`), `event-htmx` actions (`set:` / `inc:` / `dec:` / `toggle:` / `clear:`), DOM `<input>` typing, or `drag-state-x`/`y` updates. It never fires when the script itself writes `key` via `ui.set_*`. Pending `OnChange` callbacks are delivered deterministically between turns in `EventLoop::tick` / `LocalSession::pump` (alongside timers, before due timers at the same timestamp). Re-registering `on_change` for the same key replaces the previous closure and queues it for `oxi_release`.
+* **Concurrent write ordering rule**: **Last write in the defined event order wins.** Within each driver step (`EventLoop::run` or `LocalSession::pump`), queued input events (`KeyPress`, `PointerEvent`, `MouseEvent`, `AppResponse`, `PushPatch`) run first in queue order via `handle_event`, followed by `tick(now)` which delivers queued `OnChange` callbacks and due timers. Script turns flush only keys written during that turn (`dirty_keys`) to `StateManager`, never clobbering untouched keys, and external mutations mirror only changed visible keys into `PageStateStore` without marking them script-dirty. Both server-driven and browser-local modes execute the exact same sequence.
 * **Timers (`set_timeout`, `set_interval`, `cancel_timer`)**: Driven monotonically by the host clock (`EventLoop::tick` / `oxi_tick(now_ms)`), using bounded opaque generational `Timer` handles.
-* **Hot reload**: On page/script reload the runtime compiles the new script, swaps the Wasm `Instance` atomically (dropping old closures and timers via `oxi_release` / handle invalidation) while keeping host-managed page state. If compilation or instantiation fails, the previous instance keeps running and a diagnostic block is rendered on the page.
+* **Hot reload**: On page/script reload the runtime compiles the new script, swaps the Wasm `Instance` atomically (dropping old closures, watchers, and timers via `oxi_release` / handle invalidation) while keeping host-managed page state. If compilation or instantiation fails, the previous instance keeps running and a diagnostic block is rendered on the page.
 
 ## 6. Reason codes
 

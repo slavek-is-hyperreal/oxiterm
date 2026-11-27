@@ -20,6 +20,8 @@ pub struct ScriptTag {
     pub inline: Option<String>,
     /// Optional explicit allowlist of capabilities from `caps="..."` / `allow="..."`.
     pub caps: Option<Vec<String>>,
+    /// Optional explicit allowlist of shared page-state keys from `state-keys="..."` / `keys="..."`.
+    pub state_keys: Option<Vec<String>>,
 }
 
 #[derive(Clone)]

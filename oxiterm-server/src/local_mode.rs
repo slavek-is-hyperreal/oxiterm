@@ -320,7 +320,7 @@ impl LocalIndex {
         let mut scripts = BTreeMap::new();
         let mut script_total = 0u64;
         for rel in script_paths {
-            let Some(resolved) = oxiterm_proto::pathsafe::resolve_media(None, Some(&canon_base), &rel) else {
+            let Some(resolved) = oxiterm_proto::pathsafe::resolve_media(Some(&canon_base), Some(&canon_base), &rel) else {
                 continue;
             };
             let Ok(meta) = std::fs::symlink_metadata(&resolved) else { continue };

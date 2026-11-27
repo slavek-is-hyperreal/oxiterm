@@ -9,7 +9,7 @@
 //!   the old instance alive if a new revision fails,
 //! - injects clear diagnostic banner nodes onto the page on compile errors or runtime traps.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, OnceLock};
 
 use oxiscript_abi::idl::{self, IdlFn, Interface, STATUS_DENIED};
@@ -41,6 +41,7 @@ const MAX_STR_LEN: usize = 16 * 1024;
 const MAX_PAGE_STATE_BYTES: usize = 64 * 1024;
 const MAX_TIMERS: usize = 64;
 const MAX_ACTIONS: usize = 64;
+const MAX_CHANGE_WATCHERS: usize = 64;
 const MAX_ACTION_LEN: usize = 128;
 const MAX_PENDING_RELEASES: usize = 256;
 
@@ -78,11 +79,12 @@ impl PageKvVal {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct PageKv {
     values: BTreeMap<String, PageKvVal>,
     bytes: usize,
-    dirty: bool,
+    dirty_keys: BTreeSet<String>,
+    script_written: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -129,21 +131,78 @@ impl PageStateStore {
         }
         page.bytes = new_bytes;
         page.values.insert(key.to_string(), val);
-        page.dirty = true;
+        page.dirty_keys.insert(key.to_string());
+        page.script_written.insert(key.to_string());
         Ok(())
     }
 
-    /// Syncs scalar non-`_` keys present on the active page into the store (from DOM inputs or
-    /// built-in actions) without marking them script-dirty.
-    pub fn mirror_from_state_manager(&self, page_id: &str, mgr: &StateManager, keys: &HashSet<String>) {
+    fn snapshot_page(&self, page_id: &str) -> Option<PageKv> {
+        self.inner.lock().pages.get(page_id).cloned()
+    }
+
+    fn restore_page_snapshot(&self, page_id: &str, snap: Option<PageKv>) {
+        let mut g = self.inner.lock();
+        match snap {
+            Some(kv) => {
+                g.pages.insert(page_id.to_string(), kv);
+            }
+            None => {
+                g.pages.remove(page_id);
+            }
+        }
+    }
+
+    fn seed_from_external_if_not_dirty(&self, page_id: &str, key: &str, val: &PageKvVal) {
+        if !is_valid_script_key(key) {
+            return;
+        }
         let mut g = self.inner.lock();
         let page = g.pages.entry(page_id.to_string()).or_default();
-        for key in keys {
+        if page.dirty_keys.contains(key) || page.values.get(key) == Some(val) {
+            return;
+        }
+        if let PageKvVal::Str(s) = val {
+            if s.len() > MAX_STR_LEN {
+                return;
+            }
+        }
+        let old = page.values.get(key).map(|v| v.byte_len() + key.len()).unwrap_or(0);
+        let new_b = page
+            .bytes
+            .saturating_sub(old)
+            .saturating_add(val.byte_len() + key.len());
+        if (page.values.contains_key(key) || page.values.len() < MAX_KEYS_PER_PAGE)
+            && new_b <= MAX_PAGE_STATE_BYTES
+        {
+            page.bytes = new_b;
+            page.values.insert(key.to_string(), val.clone());
+            page.script_written.remove(key);
+        }
+    }
+
+    /// Mirrors ONLY the explicit `visible_keys` from `mgr` into the page's store without marking
+    /// them script-dirty. Returns the sorted list of keys whose value changed relative to the
+    /// script's store.
+    pub fn mirror_visible_from_state_manager(
+        &self,
+        page_id: &str,
+        mgr: &StateManager,
+        visible_keys: &BTreeSet<String>,
+    ) -> Vec<String> {
+        let mut g = self.inner.lock();
+        let page = g.pages.entry(page_id.to_string()).or_default();
+        let mut changed = Vec::new();
+        for key in visible_keys {
             if !is_valid_script_key(key) {
                 continue;
             }
             if let Some(sv) = mgr.get(key) {
                 if let Some(kv) = PageKvVal::from_state_value(sv) {
+                    if let PageKvVal::Str(s) = &kv {
+                        if s.len() > MAX_STR_LEN {
+                            continue;
+                        }
+                    }
                     if page.values.get(key) != Some(&kv) {
                         let old = page.values.get(key).map(|v| v.byte_len() + key.len()).unwrap_or(0);
                         let new_b = page
@@ -155,41 +214,20 @@ impl PageStateStore {
                         {
                             page.bytes = new_b;
                             page.values.insert(key.clone(), kv);
+                            page.dirty_keys.remove(key);
+                            page.script_written.remove(key);
+                            changed.push(key.clone());
                         }
                     }
                 }
             }
         }
+        changed
     }
 
-    pub fn mirror_doc_inputs(
-        &self,
-        page_id: &str,
-        doc: &THTMLDocument,
-        mgr: &StateManager,
-        active_keys: &mut HashSet<String>,
-    ) {
-        let mut keys = Vec::new();
-        for (_, node) in doc.arena.iter() {
-            if node.tag == NodeTag::Input {
-                if let Some(k) = &node.attrs.bind_value {
-                    if is_valid_script_key(k) {
-                        keys.push(k.clone());
-                    }
-                }
-            }
-        }
-        for k in &keys {
-            active_keys.insert(k.clone());
-        }
-        if !keys.is_empty() {
-            let set: HashSet<String> = keys.into_iter().collect();
-            self.mirror_from_state_manager(page_id, mgr, &set);
-        }
-    }
-
-    /// Pushes all keys stored for `page_id` into `mgr` and returns whether anything changed.
-    pub fn sync_to_state_manager(
+    /// Flushes only keys dirtied by the script during the current turn into `mgr`, avoiding
+    /// clobbering untouched keys updated by the App Server or `event-htmx`.
+    pub fn sync_dirty_to_state_manager(
         &self,
         page_id: &str,
         mgr: &mut StateManager,
@@ -199,14 +237,43 @@ impl PageStateStore {
         let Some(page) = g.pages.get_mut(page_id) else {
             return false;
         };
-        let mut changed = std::mem::take(&mut page.dirty);
-        for (k, v) in &page.values {
-            let sv = v.to_state_value();
-            if mgr.get(k) != Some(&sv) {
-                mgr.set(k.clone(), sv);
-                changed = true;
+        let dirty = std::mem::take(&mut page.dirty_keys);
+        let mut changed = !dirty.is_empty();
+        for k in dirty {
+            if let Some(v) = page.values.get(&k) {
+                let sv = v.to_state_value();
+                if mgr.get(&k) != Some(&sv) {
+                    mgr.set(k.clone(), sv);
+                    changed = true;
+                }
+                active_keys.insert(k);
             }
-            active_keys.insert(k.clone());
+        }
+        changed
+    }
+
+    /// Restores script-owned keys for `page_id` into `mgr` on page navigation.
+    pub fn restore_page_to_state_manager(
+        &self,
+        page_id: &str,
+        mgr: &mut StateManager,
+        active_keys: &mut HashSet<String>,
+    ) -> bool {
+        let mut g = self.inner.lock();
+        let Some(page) = g.pages.get_mut(page_id) else {
+            return false;
+        };
+        page.dirty_keys.clear();
+        let mut changed = false;
+        for k in &page.script_written {
+            if let Some(v) = page.values.get(k) {
+                let sv = v.to_state_value();
+                if mgr.get(k) != Some(&sv) {
+                    mgr.set(k.clone(), sv);
+                    changed = true;
+                }
+                active_keys.insert(k.clone());
+            }
         }
         changed
     }
@@ -215,7 +282,7 @@ impl PageStateStore {
         let mut g = self.inner.lock();
         g.pages
             .get_mut(page_id)
-            .map(|p| std::mem::take(&mut p.dirty))
+            .map(|p| !std::mem::take(&mut p.dirty_keys).is_empty())
             .unwrap_or(false)
     }
 }
@@ -242,6 +309,10 @@ pub struct UiInstanceState {
     now_ms: i64,
     next_seq: u64,
     actions: BTreeMap<String, u32>,
+    change_watchers: BTreeMap<String, u32>,
+    declared_keys: BTreeSet<String>,
+    page_allowed_keys: Option<BTreeSet<String>>,
+    host_snapshot: BTreeMap<String, PageKvVal>,
     timers: HandleTable<TimerEntry>,
     pending_events: VecDeque<QueuedUiEvent>,
     releases: VecDeque<u32>,
@@ -250,17 +321,42 @@ pub struct UiInstanceState {
 }
 
 impl UiInstanceState {
-    fn new(now_ms: i64, seed: u64) -> Self {
+    fn new(
+        now_ms: i64,
+        seed: u64,
+        page_allowed_keys: Option<BTreeSet<String>>,
+        host_snapshot: BTreeMap<String, PageKvVal>,
+    ) -> Self {
         Self {
             now_ms,
             next_seq: 0,
             actions: BTreeMap::new(),
+            change_watchers: BTreeMap::new(),
+            declared_keys: BTreeSet::new(),
+            page_allowed_keys,
+            host_snapshot,
             timers: HandleTable::new(MAX_TIMERS, seed),
             pending_events: VecDeque::new(),
             releases: VecDeque::new(),
             render_requested: false,
             dropped_callbacks: 0,
         }
+    }
+
+    fn visible_keys(&self) -> BTreeSet<String> {
+        let mut keys = self.declared_keys.clone();
+        if let Some(allowed) = &self.page_allowed_keys {
+            keys.extend(allowed.iter().cloned());
+        }
+        keys
+    }
+
+    fn key_is_allowed(&self, key: &str) -> bool {
+        is_valid_script_key(key)
+            && self
+                .page_allowed_keys
+                .as_ref()
+                .is_none_or(|allowed| allowed.contains(key))
     }
 
     fn queue_action(&mut self, action: &str) -> bool {
@@ -276,6 +372,32 @@ impl UiInstanceState {
                 callback: "OnAction".to_string(),
                 closure,
                 args: vec![Value::Str(action.to_string())],
+            },
+            release_after_take: None,
+        });
+        true
+    }
+
+    fn queue_change(&mut self, key: &str) -> bool {
+        let Some(&closure) = self.change_watchers.get(key) else {
+            return false;
+        };
+        let already_pending = self.pending_events.iter().any(|q| {
+            q.ev.callback == "OnChange"
+                && q.ev.args.first().is_some_and(|v| matches!(v, Value::Str(k) if k == key))
+        });
+        if already_pending {
+            return true;
+        }
+        if self.pending_events.len() >= MAX_TIMERS * 4 {
+            self.dropped_callbacks += 1;
+            return true;
+        }
+        self.pending_events.push_back(QueuedUiEvent {
+            ev: CallbackEvent {
+                callback: "OnChange".to_string(),
+                closure,
+                args: vec![Value::Str(key.to_string())],
             },
             release_after_take: None,
         });
@@ -340,12 +462,18 @@ impl UiInstanceState {
     fn has_pending_releases(&self) -> bool {
         !self.releases.is_empty()
     }
+
+    fn has_pending_work(&self) -> bool {
+        !self.pending_events.is_empty() || !self.releases.is_empty()
+    }
 }
 
 struct UiProvider {
     interface: Interface,
     store: Arc<PageStateStore>,
     current_now_ms: Arc<Mutex<i64>>,
+    next_allowed_keys: Mutex<Option<BTreeSet<String>>>,
+    next_snapshot: Mutex<BTreeMap<String, PageKvVal>>,
     pending_instance: Mutex<Option<Arc<Mutex<UiInstanceState>>>>,
 }
 
@@ -355,8 +483,19 @@ impl UiProvider {
             interface,
             store,
             current_now_ms: Arc::new(Mutex::new(now_ms)),
+            next_allowed_keys: Mutex::new(None),
+            next_snapshot: Mutex::new(BTreeMap::new()),
             pending_instance: Mutex::new(None),
         })
+    }
+
+    fn prepare_next(
+        &self,
+        allowed_keys: Option<BTreeSet<String>>,
+        snapshot: BTreeMap<String, PageKvVal>,
+    ) {
+        *self.next_allowed_keys.lock() = allowed_keys;
+        *self.next_snapshot.lock() = snapshot;
     }
 
     fn clear_pending(&self) {
@@ -379,7 +518,14 @@ impl CapabilityProvider for UiProvider {
 
     fn instantiate(&self, ctx: &oxiscript_runtime::capability::InstanceCtx) -> Box<dyn Capability> {
         let now_ms = *self.current_now_ms.lock();
-        let inst = Arc::new(Mutex::new(UiInstanceState::new(now_ms, ctx.seed)));
+        let allowed = self.next_allowed_keys.lock().clone();
+        let snapshot = self.next_snapshot.lock().clone();
+        let inst = Arc::new(Mutex::new(UiInstanceState::new(
+            now_ms,
+            ctx.seed,
+            allowed,
+            snapshot,
+        )));
         *self.pending_instance.lock() = Some(Arc::clone(&inst));
         Box::new(UiCap {
             ns: ctx.namespace.clone(),
@@ -486,6 +632,52 @@ impl Capability for UiCap {
                     return Err(HostError::Status(STATUS_LIMIT));
                 }
                 inst.actions.insert(action, closure);
+                Ok(None)
+            }
+            "watch" => {
+                let key = Self::str_arg(args, 0)?;
+                let mut inst = self.inst.lock();
+                if !inst.key_is_allowed(&key) {
+                    return Err(HostError::Denied);
+                }
+                if !inst.declared_keys.contains(&key)
+                    && inst.declared_keys.len() >= MAX_KEYS_PER_PAGE
+                {
+                    return Err(HostError::Status(STATUS_LIMIT));
+                }
+                inst.declared_keys.insert(key.clone());
+                if let Some(val) = inst.host_snapshot.get(&key) {
+                    self.store.seed_from_external_if_not_dirty(&self.ns, &key, val);
+                }
+                Ok(None)
+            }
+            "on_change" => {
+                let key = Self::str_arg(args, 0)?;
+                let closure = Self::i32_arg(args, 1)? as u32;
+                let mut inst = self.inst.lock();
+                if !inst.key_is_allowed(&key) {
+                    Self::push_release(&mut inst, closure)?;
+                    return Err(HostError::Denied);
+                }
+                if let Some(old) = inst.change_watchers.get(&key).copied() {
+                    Self::push_release(&mut inst, old)?;
+                    inst.change_watchers.insert(key.clone(), closure);
+                } else if inst.change_watchers.len() >= MAX_CHANGE_WATCHERS {
+                    Self::push_release(&mut inst, closure)?;
+                    return Err(HostError::Status(STATUS_LIMIT));
+                } else {
+                    if !inst.declared_keys.contains(&key)
+                        && inst.declared_keys.len() >= MAX_KEYS_PER_PAGE
+                    {
+                        Self::push_release(&mut inst, closure)?;
+                        return Err(HostError::Status(STATUS_LIMIT));
+                    }
+                    inst.change_watchers.insert(key.clone(), closure);
+                }
+                inst.declared_keys.insert(key.clone());
+                if let Some(val) = inst.host_snapshot.get(&key) {
+                    self.store.seed_from_external_if_not_dirty(&self.ns, &key, val);
+                }
                 Ok(None)
             }
             "set_timeout" | "set_interval" => {
@@ -778,6 +970,62 @@ impl PageScriptController {
         &self.store
     }
 
+    fn extract_snapshot(state_mgr: &StateManager) -> BTreeMap<String, PageKvVal> {
+        let mut snap = BTreeMap::new();
+        for (k, v) in state_mgr.iter() {
+            if !is_valid_script_key(k) {
+                continue;
+            }
+            if let Some(kv) = PageKvVal::from_state_value(v) {
+                if let PageKvVal::Str(s) = &kv {
+                    if s.len() > MAX_STR_LEN {
+                        continue;
+                    }
+                }
+                snap.insert(k.clone(), kv);
+            }
+        }
+        snap
+    }
+
+    fn page_allowed_keys(tag: &ScriptTag) -> Option<BTreeSet<String>> {
+        tag.state_keys.as_ref().map(|list| {
+            list.iter()
+                .filter(|k| is_valid_script_key(k))
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// Mirrors any externally modified visible keys from `state_mgr` into `PageStateStore` and
+    /// enqueues `OnChange` callbacks for subscribed keys (delivered on the next `tick` / `pump`).
+    pub fn observe_external_state(&mut self, state_mgr: &StateManager) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        if live.runtime.is_poisoned() {
+            return;
+        }
+        let Some(u) = &live.ui_inst else {
+            return;
+        };
+        let snap = Self::extract_snapshot(state_mgr);
+        let mut inst = u.lock();
+        inst.host_snapshot = snap;
+        let visible = inst.visible_keys();
+        if visible.is_empty() {
+            return;
+        }
+        let changed = self.store.mirror_visible_from_state_manager(
+            &self.active_page_id,
+            state_mgr,
+            &visible,
+        );
+        for k in changed {
+            inst.queue_change(&k);
+        }
+    }
+
     /// Switches logical page scope on navigation: drops non-`_` keys written by the outgoing
     /// page's script from `state_mgr`, restores incoming page's saved script keys, and clears
     /// outgoing instance if navigating to a different page.
@@ -788,11 +1036,6 @@ impl PageScriptController {
     ) -> bool {
         let page_changed = self.active_page_id != new_page_id;
         if page_changed {
-            self.store.mirror_from_state_manager(
-                &self.active_page_id,
-                state_mgr,
-                &self.active_script_keys,
-            );
             for k in self.active_script_keys.drain() {
                 state_mgr.remove(&k);
             }
@@ -800,7 +1043,7 @@ impl PageScriptController {
             self.live = None;
             self.last_error = None;
             self.banner_node = None;
-            self.store.sync_to_state_manager(
+            self.store.restore_page_to_state_manager(
                 new_page_id,
                 state_mgr,
                 &mut self.active_script_keys,
@@ -828,11 +1071,7 @@ impl PageScriptController {
         if self.active_page_id != page_id {
             self.switch_page(page_id, state_mgr);
         } else {
-            self.store.mirror_from_state_manager(
-                page_id,
-                state_mgr,
-                &self.active_script_keys,
-            );
+            self.observe_external_state(state_mgr);
         }
 
         let scripts = doc.scripts().to_vec();
@@ -880,6 +1119,14 @@ impl PageScriptController {
             }
         };
 
+        let allowed_keys = Self::page_allowed_keys(tag);
+        if let Some(ref granted) = allowed_keys {
+            self.store
+                .mirror_visible_from_state_manager(page_id, state_mgr, granted);
+        }
+        self.ui_provider
+            .prepare_next(allowed_keys, Self::extract_snapshot(state_mgr));
+
         let same_page_reload = self
             .live
             .as_ref()
@@ -890,6 +1137,7 @@ impl PageScriptController {
                 .live
                 .as_ref()
                 .is_some_and(|l| l.needs == cached.needs);
+            let page_snap = self.store.snapshot_page(page_id);
             self.ui_provider.clear_pending();
             if same_needs {
                 let res = self
@@ -910,6 +1158,7 @@ impl PageScriptController {
                         self.post_guest_step(state_mgr, now_ms);
                     }
                     Err(e) => {
+                        self.store.restore_page_snapshot(page_id, page_snap);
                         self.ui_provider.clear_pending();
                         self.last_error = Some(format_runtime_error(&e));
                     }
@@ -930,6 +1179,7 @@ impl PageScriptController {
                         self.post_guest_step(state_mgr, now_ms);
                     }
                     Err(e) => {
+                        self.store.restore_page_snapshot(page_id, page_snap);
                         self.ui_provider.clear_pending();
                         self.last_error = Some(format_runtime_error(&e));
                     }
@@ -981,7 +1231,7 @@ impl PageScriptController {
     }
 
     /// Runs `rt.pump()` (delivering queued callbacks + `oxi_release` + between-event GC),
-    /// advances initial `oxi_tick(now_ms)`, and mirrors page state changes to `state_mgr`.
+    /// advances initial `oxi_tick(now_ms)`, and mirrors script dirty keys to `state_mgr`.
     fn post_guest_step(&mut self, state_mgr: &mut StateManager, now_ms: i64) -> bool {
         let mut error_msg: Option<String> = None;
         let mut render_wanted = false;
@@ -1018,7 +1268,7 @@ impl PageScriptController {
             render_wanted = true;
         }
 
-        let state_changed = self.store.sync_to_state_manager(
+        let state_changed = self.store.sync_dirty_to_state_manager(
             &self.active_page_id,
             state_mgr,
             &mut self.active_script_keys,
@@ -1038,22 +1288,15 @@ impl PageScriptController {
         state_mgr: &mut StateManager,
         now_ms: i64,
     ) -> Option<bool> {
-        let Some(live) = self.live.as_mut() else {
-            return None;
-        };
-        if live.runtime.is_poisoned() {
+        let has_live = self.live.as_ref().is_some_and(|l| !l.runtime.is_poisoned());
+        if !has_live {
             return None;
         }
 
         self.ui_provider.set_now_ms(now_ms);
-        self.store
-            .mirror_from_state_manager(&self.active_page_id, state_mgr, &self.active_script_keys);
-        self.store.mirror_doc_inputs(
-            &self.active_page_id,
-            doc,
-            state_mgr,
-            &mut self.active_script_keys,
-        );
+        self.observe_external_state(state_mgr);
+
+        let live = self.live.as_mut()?;
 
         let clean = target.strip_prefix("oxs:").unwrap_or(target);
         let (fn_name, arg_str) = match clean.split_once('=') {
@@ -1111,30 +1354,23 @@ impl PageScriptController {
         Some(render_wanted)
     }
 
-    /// Drives due `host:ui` timers and `oxi_tick(now_ms)` on [`EventLoop::tick`].
-    /// Returns `true` when the page should re-render.
+    /// Drives queued `OnChange` callbacks, due `host:ui` timers, and `oxi_tick(now_ms)` on
+    /// [`EventLoop::tick`]. Returns `true` when the page should re-render.
     pub fn tick(
         &mut self,
         doc: &mut THTMLDocument,
         state_mgr: &mut StateManager,
         now_ms: i64,
     ) -> bool {
-        let Some(live) = self.live.as_mut() else {
-            return false;
-        };
-        if live.runtime.is_poisoned() {
+        let has_live = self.live.as_ref().is_some_and(|l| !l.runtime.is_poisoned());
+        if !has_live {
             return false;
         }
 
         self.ui_provider.set_now_ms(now_ms);
-        self.store
-            .mirror_from_state_manager(&self.active_page_id, state_mgr, &self.active_script_keys);
-        self.store.mirror_doc_inputs(
-            &self.active_page_id,
-            doc,
-            state_mgr,
-            &mut self.active_script_keys,
-        );
+        self.observe_external_state(state_mgr);
+
+        let live = self.live.as_mut().expect("checked");
 
         let fired = live
             .ui_inst
@@ -1146,14 +1382,13 @@ impl PageScriptController {
             .next_oxi_tick_ms
             .is_some_and(|due| due <= now_ms);
 
-        if fired == 0 && !tick_due {
-            let has_rel = live
-                .ui_inst
-                .as_ref()
-                .is_some_and(|u| u.lock().has_pending_releases());
-            if !has_rel {
-                return false;
-            }
+        let has_pending = live
+            .ui_inst
+            .as_ref()
+            .is_some_and(|u| u.lock().has_pending_work());
+
+        if fired == 0 && !tick_due && !has_pending {
+            return false;
         }
 
         let mut error_msg: Option<String> = None;
@@ -1185,7 +1420,7 @@ impl PageScriptController {
             self.update_diagnostic_banner(doc);
             render_wanted = true;
         }
-        let state_changed = self.store.sync_to_state_manager(
+        let state_changed = self.store.sync_dirty_to_state_manager(
             &self.active_page_id,
             state_mgr,
             &mut self.active_script_keys,
@@ -1193,16 +1428,21 @@ impl PageScriptController {
         render_wanted || state_changed
     }
 
-    /// Returns the earliest deadline (in host ms) of any armed timer or `oxi_tick`, or `None` when idle.
+    /// Returns the earliest deadline (in host ms) of any pending event, armed timer, or `oxi_tick`,
+    /// or `None` when idle.
     pub fn next_deadline_ms(&self) -> Option<i64> {
         let live = self.live.as_ref()?;
         if live.runtime.is_poisoned() {
             return None;
         }
-        let timer_due = live
-            .ui_inst
-            .as_ref()
-            .and_then(|u| u.lock().next_deadline_ms());
+        let timer_due = live.ui_inst.as_ref().and_then(|u| {
+            let g = u.lock();
+            if g.has_pending_work() {
+                Some(g.now_ms)
+            } else {
+                g.next_deadline_ms()
+            }
+        });
         match (timer_due, live.next_oxi_tick_ms) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (Some(a), None) => Some(a),

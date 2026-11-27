@@ -801,11 +801,18 @@ mod tests {
         assert_eq!(by("request_render").params, vec![I32]);
         assert_eq!(by("request_render").results, vec![]);
         assert_eq!(by("on_action").params, vec![I32, I32, I32, I32]);
+        assert_eq!(by("on_action").results, vec![I32]);
+        assert_eq!(by("watch").params, vec![I32, I32, I32]);
+        assert_eq!(by("watch").results, vec![I32]);
+        assert_eq!(by("on_change").params, vec![I32, I32, I32, I32]);
+        assert_eq!(by("on_change").results, vec![I32]);
         assert_eq!(by("set_interval").results, vec![I32, I32]);
         let cbs = ui.wasm_callback_exports();
         assert_eq!(cbs[0].name, "cb:host:ui@1.Ui.OnAction");
         assert_eq!(cbs[0].params, vec![I32, I32, I32]);
         assert_eq!(cbs[1].name, "cb:host:ui@1.Ui.OnTimer");
         assert_eq!(cbs[1].params, vec![I32, I32, I64]);
+        assert_eq!(cbs[2].name, "cb:host:ui@1.Ui.OnChange");
+        assert_eq!(cbs[2].params, vec![I32, I32, I32]);
     }
 }

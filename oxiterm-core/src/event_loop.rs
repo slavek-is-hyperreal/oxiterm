@@ -793,6 +793,7 @@ impl EventLoop {
             } else {
                 self.session.state.write().apply_action(target);
                 self.try_dispatch(target);
+                self.script.observe_external_state(&*self.session.state.read());
             }
         }
     }
@@ -1079,6 +1080,7 @@ impl EventLoop {
             value.push(cp);
         }
         self.session.state.write().set(state_key, crate::state::StateValue::Str(value));
+        self.script.observe_external_state(&*self.session.state.read());
         true
     }
 
@@ -1307,6 +1309,7 @@ impl EventLoop {
                 if let Some(ky) = state_y {
                     self.session.state.write().set(ky, crate::state::StateValue::Str(new_top_i.to_string()));
                 }
+                self.script.observe_external_state(&*self.session.state.read());
                 return true;
             }
         }
@@ -1630,6 +1633,7 @@ impl EventLoop {
                 // Same sequence as the render prelude: syncing the patch alone
                 // would consume the dirty keys, and the render's
                 // restore_baselines would then revert animated properties.
+                self.script.observe_external_state(&*self.session.state.read());
                 self.apply_state_to_doc(self.now);
                 self.expand_all_for_nodes();
                 needs_render = true;
@@ -2310,6 +2314,8 @@ impl EventLoop {
             }
             if let Some(path) = navigate {
                 self.navigate_app_path(&path);
+            } else {
+                self.script.observe_external_state(&*self.session.state.read());
             }
         }
         // Same sequence as the render prelude: syncing the patch alone would consume the dirty

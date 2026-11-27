@@ -187,6 +187,7 @@ fn parse_script_tag(attr_slice: &str, body: Option<&str>) -> Result<ScriptTag> {
     let mut lang: Option<String> = None;
     let mut src: Option<String> = None;
     let mut caps: Option<Vec<String>> = None;
+    let mut state_keys: Option<Vec<String>> = None;
 
     for (k, v) in attrs {
         match k.as_str() {
@@ -199,6 +200,14 @@ fn parse_script_tag(attr_slice: &str, body: Option<&str>) -> Result<ScriptTag> {
                     .filter(|p| !p.is_empty())
                     .collect();
                 caps = Some(list);
+            }
+            "state-keys" | "keys" => {
+                let list = v
+                    .split(',')
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| !p.is_empty())
+                    .collect();
+                state_keys = Some(list);
             }
             other => {
                 return Err(anyhow!("unknown attribute `{other}` on <script> tag"));
@@ -234,6 +243,7 @@ fn parse_script_tag(attr_slice: &str, body: Option<&str>) -> Result<ScriptTag> {
         src,
         inline,
         caps,
+        state_keys,
     })
 }
 
@@ -1001,17 +1011,28 @@ mod tests {
   <script lang="oxs">
     export function main(): void { if (1 < 2 && 3 > 1) {} }
   </script>
-  <script lang="oxs" src="counter.oxs" caps="ui" />
+  <script lang="oxs" src="counter.oxs" caps="ui" state-keys="step, mode" />
   <text>Hello</text>
 </screen>
 "#;
         let doc = THTMLParser::parse(input).unwrap();
         assert_eq!(doc.scripts().len(), 2);
         assert_eq!(doc.scripts()[0].src, None);
+        assert_eq!(doc.scripts()[0].state_keys, None);
         assert!(doc.scripts()[0].inline.as_deref().unwrap().contains("1 < 2 && 3 > 1"));
         assert_eq!(doc.scripts()[1].src.as_deref(), Some("counter.oxs"));
         assert_eq!(doc.scripts()[1].caps.as_deref(), Some(&["ui".to_string()][..]));
+        assert_eq!(
+            doc.scripts()[1].state_keys.as_deref(),
+            Some(&["step".to_string(), "mode".to_string()][..])
+        );
         assert_eq!(doc.scripts()[1].inline, None);
+
+        let keys_alias = THTMLParser::parse(r#"<screen><script lang="oxs" src="a.oxs" keys="k1, k2" /><text>ok</text></screen>"#).unwrap();
+        assert_eq!(
+            keys_alias.scripts()[0].state_keys.as_deref(),
+            Some(&["k1".to_string(), "k2".to_string()][..])
+        );
     }
 
     #[test]

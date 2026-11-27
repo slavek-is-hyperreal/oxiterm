@@ -4,6 +4,7 @@ class CounterApp {
   ui: Ui;
   timer: Timer | null = null;
   running: bool = true;
+  step: i64 = 1i64;
 
   constructor(ui: Ui) {
     this.ui = ui;
@@ -18,6 +19,14 @@ class CounterApp {
     if (t.kind === "err") {
       this.ui.set_i64("ticks", 0i64);
     }
+    const s = this.ui.get_i64("step");
+    switch (s.kind) {
+      case "ok":
+        this.step = s.value;
+      case "err":
+        this.step = 1i64;
+        this.ui.set_i64("step", 1i64);
+    }
     const r = this.ui.get_bool("running");
     switch (r.kind) {
       case "ok":
@@ -26,10 +35,15 @@ class CounterApp {
         this.running = true;
         this.ui.set_bool("running", true);
     }
+    this.syncStepLabel();
     this.syncStatus();
     if (this.running) {
       this.startTimer();
     }
+  }
+
+  syncStepLabel(): void {
+    this.ui.set_str("step_label", `Step: +${this.step}`);
   }
 
   syncStatus(): void {
@@ -37,6 +51,15 @@ class CounterApp {
       this.ui.set_str("status", "Timer: running");
     } else {
       this.ui.set_str("status", "Timer: paused");
+    }
+  }
+
+  onStepChanged(): void {
+    const s = this.ui.get_i64("step");
+    if (s.kind === "ok") {
+      this.step = s.value;
+      this.syncStepLabel();
+      this.ui.request_render();
     }
   }
 
@@ -66,7 +89,8 @@ class CounterApp {
     }
   }
 
-  bump(delta: i64): void {
+  bump(sign: i64): void {
+    const delta = this.step * sign;
     const cur = this.ui.get_i64("count");
     let next: i64 = delta;
     if (cur.kind === "ok") {
@@ -89,8 +113,11 @@ class CounterApp {
   }
 
   reset(): void {
+    this.step = 1i64;
     this.ui.set_i64("count", 0i64);
     this.ui.set_i64("ticks", 0i64);
+    this.ui.set_i64("step", 1i64);
+    this.syncStepLabel();
     this.ui.request_render();
   }
 }
@@ -116,5 +143,8 @@ export function main(ui: Ui): void {
   });
   ui.on_action("toggle", (_act: string) => {
     instance.toggle();
+  });
+  ui.on_change("step", (_key: string) => {
+    instance.onStepChanged();
   });
 }
