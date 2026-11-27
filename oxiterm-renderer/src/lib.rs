@@ -16,7 +16,7 @@ pub mod text;
 pub mod font;
 
 pub use arena::NodeArena;
-pub use document::THTMLDocument;
+pub use document::{ScriptTag, THTMLDocument};
 pub use render::buffer::{CellBuffer, DoubleBuffer};
 pub use render::diff::{DiffEngine, AnsiCommand};
 pub use render::emitter::{ClientNotice, FrameSink};

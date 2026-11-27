@@ -197,6 +197,36 @@ For each IDL `callback C(params)` the module exports `cb:<module>@<version>.<Int
 
 **Passing a callback to the host.** The IR passes an owned closure as a `fn(...)` argument of the import; that argument is consumed and the Wasm argument is the closure pointer (an `i32` the module itself never forges: it only ever comes from a consumed `fn` value). The host later drops its registration by queueing `oxi_release(closure)` for its next quiescent point (5.3); the balance rule is: one `fn` argument consumed = one reference owned by the host = one `oxi_release` by the host. The closure was passed to the host by a previous call (`watch(slot, cb)`); the trampoline performs the `call_indirect` through the closure's table index.
 
+### 5.5 Built-in `host:ui@1` interface
+
+OxiUI pages (`<script lang="oxs">`) expose `interface Ui "host:ui" @1` (`oxiscript-abi/idl/ui.idl`) as the page script capability:
+
+```
+interface Ui "host:ui" @1 {
+    handle Timer;
+    callback OnAction(action: str);
+    callback OnTimer(timer: Timer, now_ms: i64);
+
+    fn get_i64(key: str) -> result<i64>;
+    fn set_i64(key: str, value: i64) -> result<void>;
+    fn get_bool(key: str) -> result<bool>;
+    fn set_bool(key: str, value: bool) -> result<void>;
+    fn get_str(key: str) -> result<str>;
+    fn set_str(key: str, value: str) -> result<void>;
+    fn request_render();
+    fn on_action(action: str, cb: OnAction) -> result<void>;
+    fn set_timeout(ms: u32, cb: OnTimer) -> result<Timer>;
+    fn set_interval(ms: u32, cb: OnTimer) -> result<Timer>;
+    fn cancel_timer(timer: Timer) -> result<void>;
+}
+```
+
+* **Page-scoped state (`get_*` / `set_*`)**: Keys are isolated per logical page (never shared across pages; `_`-prefixed session metadata keys are forbidden and return status `2` / `STATUS_DENIED`). Page state is reflected into active THTML `bind-state` / `bind-show` / `<for>` bindings and survives hot reload of the script.
+* **Host-defined status codes**: `16` = key not set, `17` = type mismatch (stored as a different scalar type), `18` = host limit reached (too many keys, timers, or actions, or string payload too large).
+* **Actions (`on_action` and `@host export`)**: A THTML element's `event-htmx="<name>"` dispatches to any registered `ui.on_action(name, cb)` callback and/or matching `@host export function <name>(...)` on the page script (`()` or `(arg: str)`).
+* **Timers (`set_timeout`, `set_interval`, `cancel_timer`)**: Driven monotonically by the host clock (`EventLoop::tick` / `oxi_tick(now_ms)`), using bounded opaque generational `Timer` handles.
+* **Hot reload**: On page/script reload the runtime compiles the new script, swaps the Wasm `Instance` atomically (dropping old closures and timers via `oxi_release` / handle invalidation) while keeping host-managed page state. If compilation or instantiation fails, the previous instance keeps running and a diagnostic block is rendered on the page.
+
 ## 6. Reason codes
 
 Every diagnostic, placement report entry and law outcome has a stable code `OXS-<class><4 digits>`: `E` error, `W` warning, `P` placement/performance note, `L` law outcome, `I` internal error (class/severity pairing is enforced). The registry is the text file `oxiscript-abi/registry/codes.txt` (parsed by `codes::parse_registry`; format and number ranges in `codes.rs` docs):

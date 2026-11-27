@@ -29,6 +29,7 @@ pub const MAX_SOURCE_BYTES: usize = 256 * 1024;
 pub(crate) fn host_interfaces() -> Vec<Interface> {
     let mut v = idl::parse(idl::EXAMPLE_LOG_IDL).unwrap_or_default();
     v.extend(idl::parse(idl::EXAMPLE_STATE_IDL).unwrap_or_default());
+    v.extend(idl::parse(idl::UI_IDL).unwrap_or_default());
     v
 }
 

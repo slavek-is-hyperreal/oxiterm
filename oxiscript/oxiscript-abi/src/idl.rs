@@ -69,6 +69,8 @@ use std::fmt;
 pub const EXAMPLE_LOG_IDL: &str = include_str!("../idl/log.idl");
 /// Example interface: the `state` capability (also a test fixture).
 pub const EXAMPLE_STATE_IDL: &str = include_str!("../idl/state.idl");
+/// Built-in OxiUI capability interface (`host:ui@1`).
+pub const UI_IDL: &str = include_str!("../idl/ui.idl");
 
 /// Host call succeeded.
 pub const STATUS_OK: i32 = 0;
@@ -781,5 +783,29 @@ mod tests {
     #[test]
     fn empty_and_comments() {
         assert_eq!(parse("// nothing\n").unwrap(), vec![]);
+    }
+
+    #[test]
+    fn ui_idl_parses_with_expected_signatures() {
+        let ifs = parse(UI_IDL).unwrap();
+        assert_eq!(ifs.len(), 1);
+        let ui = &ifs[0];
+        assert_eq!(ui.import_module(), "host:ui@1");
+        let by = |n: &str| ui.wasm_imports().into_iter().find(|i| i.name == n).unwrap();
+        assert_eq!(by("get_i64").params, vec![I32, I32, I32]);
+        assert_eq!(by("get_i64").results, vec![I32, I64]);
+        assert_eq!(by("set_bool").params, vec![I32, I32, I32, I32]);
+        assert_eq!(by("set_bool").results, vec![I32]);
+        assert_eq!(by("get_str").params, vec![I32, I32, I32, I32, I32]);
+        assert_eq!(by("get_str").results, vec![I32, I32]);
+        assert_eq!(by("request_render").params, vec![I32]);
+        assert_eq!(by("request_render").results, vec![]);
+        assert_eq!(by("on_action").params, vec![I32, I32, I32, I32]);
+        assert_eq!(by("set_interval").results, vec![I32, I32]);
+        let cbs = ui.wasm_callback_exports();
+        assert_eq!(cbs[0].name, "cb:host:ui@1.Ui.OnAction");
+        assert_eq!(cbs[0].params, vec![I32, I32, I32]);
+        assert_eq!(cbs[1].name, "cb:host:ui@1.Ui.OnTimer");
+        assert_eq!(cbs[1].params, vec![I32, I32, I64]);
     }
 }

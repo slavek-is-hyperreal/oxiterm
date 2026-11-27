@@ -59,6 +59,11 @@ impl StateManager {
         self.store.get(key)
     }
 
+    /// Iterates over all `(key, value)` pairs currently stored.
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &StateValue)> {
+        self.store.iter()
+    }
+
     /// Sets the value of a key, marking the key dirty if it differs from the previous value.
     pub fn set(&mut self, key: String, value: StateValue) {
         if self.store.get(&key) != Some(&value) {

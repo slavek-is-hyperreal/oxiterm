@@ -121,6 +121,21 @@ async fn main() -> Result<()> {
                     if let Err(e) = debouncer.watcher().watch(&file_path, RecursiveMode::NonRecursive) {
                         warn!("Failed to watch file for hot reload (OS limit reached?): {}", e);
                     } else {
+                        for s in doc.scripts() {
+                            if let Some(src) = s.src.as_deref() {
+                                if let Some(base_dir) = file_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                                    let script_path = base_dir.join(src);
+                                    if script_path.is_file() {
+                                        let _ = debouncer.watcher().watch(&script_path, RecursiveMode::NonRecursive);
+                                    }
+                                } else {
+                                    let script_path = PathBuf::from(src);
+                                    if script_path.is_file() {
+                                        let _ = debouncer.watcher().watch(&script_path, RecursiveMode::NonRecursive);
+                                    }
+                                }
+                            }
+                        }
                         info!("Hot Reload active for {}", file);
                         tokio::spawn(async move {
                             while let Ok(events) = rx.recv() {

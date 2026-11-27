@@ -9,6 +9,19 @@ use oxiterm_proto::dom::{Node, NodeId, NodeTag};
 use anyhow::{Result, anyhow};
 
 /// Represents a THTML DOM document wrapping a node arena and dirty node registry.
+/// A parsed `<script lang="oxs">` tag extracted from a THTML document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptTag {
+    /// Script language (always `"oxs"`).
+    pub lang: String,
+    /// Optional external source path (`src="..."`), relative to the page directory.
+    pub src: Option<String>,
+    /// Optional inline OxiScript source text.
+    pub inline: Option<String>,
+    /// Optional explicit allowlist of capabilities from `caps="..."` / `allow="..."`.
+    pub caps: Option<Vec<String>>,
+}
+
 #[derive(Clone)]
 pub struct THTMLDocument {
     /// The flat arena storing all document nodes.
@@ -29,6 +42,16 @@ impl THTMLDocument {
             root,
             dirty_nodes: Vec::new(),
         }
+    }
+
+    /// Returns all `<script>` entries declared on this document.
+    pub fn scripts(&self) -> &[ScriptTag] {
+        self.arena.scripts()
+    }
+
+    /// Appends a `<script>` entry to this document.
+    pub fn push_script(&mut self, script: ScriptTag) {
+        self.arena.scripts_mut().push(script);
     }
 }
 

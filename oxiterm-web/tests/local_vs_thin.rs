@@ -37,6 +37,8 @@ const COUNTER: &str = include_str!("../../examples/demos/counter.thtml");
 const COUNTER_MOBILE: &str = include_str!("../../examples/demos/counter_mobile.thtml");
 const STATE_DEMO: &str = include_str!("../../examples/demos/state.thtml");
 const SANS: &str = include_str!("../../oxiterm-server/benches/pages/sans.thtml");
+const OXS_COUNTER: &str = include_str!("../../examples/oxs-counter.thtml");
+const OXS_COUNTER_SCRIPT: &str = include_str!("../../examples/oxs-counter.oxs");
 /// A proportional page whose text is bound to state an App Server answers.
 const APP_PAGE: &str = r#"<style>
 .p { font-family: sans-serif; wrap: word; width: 36; fg: #e2e8f0; bg: #102030 }
@@ -519,4 +521,109 @@ fn next_delay_follows_the_core_deadline() {
     // Once the resize debounce expires and is pumped, back to None (zero idle timers).
     l.pump(1200);
     assert_eq!(l.s.next_delay_ms(1200.0), None);
+}
+
+#[test]
+fn oxs_counter_demo_local_equals_server_driven_and_runs_offline() {
+    let page_list = vec![("oxs-counter.thtml".to_string(), OXS_COUNTER.to_string())];
+    let script_list = vec![("oxs-counter.oxs".to_string(), OXS_COUNTER_SCRIPT.to_string())];
+
+    let cfg = LocalConfig {
+        start_page: "oxs-counter.thtml".into(),
+        cols: 80,
+        rows: 24,
+        mobile: false,
+        actions: false, // server stopped / no network actions
+        app_token: String::new(),
+    };
+    let mut l = Local {
+        s: LocalSession::new_with_assets(&cfg, page_list.clone(), vec![], script_list.clone(), 1000.0).unwrap(),
+        frames: vec![],
+        a11y_msgs: vec![],
+        other_msgs: vec![],
+        parked: vec![],
+    };
+
+    // Build an independent server-driven Reference loop with MemPageSource::with_dirs_and_assets.
+    let clock = Arc::new(FakeClock::new());
+    clock.set(MonoTime::from_millis(1000));
+    let session = Arc::new(SessionState::new(0, clock.clone()));
+    let on = std::sync::atomic::Ordering::SeqCst;
+    *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+    session.display_list_client.store(true, on);
+    session.display_list_v3.store(true, on);
+    session.is_web_client.store(true, on);
+    session.attach_identity(oxiterm_core::identity::UserIdentity::guest());
+    let src = Arc::new(MemPageSource::with_dirs_and_assets(page_list, std::iter::empty::<String>(), script_list));
+    let page = src.resolve(None, "oxs-counter.thtml", false).unwrap();
+    let doc = src.load(&page, RenderMode::Gui).unwrap();
+    let queue = MemoryQueue::new(256);
+    let handles = LoopHandles {
+        state: session.clone(),
+        events_in: Arc::new(Mutex::new(queue.clone())),
+        events_out: Arc::new(queue.clone()),
+        host: Arc::new(Host),
+    };
+    let out = Arc::new(Mutex::new(RefOut::default()));
+    let mut el = EventLoop::new(
+        handles,
+        Arc::new(oxiterm_core::events::EventBus::new()),
+        Box::new(RefSink(out.clone())),
+        src,
+        doc,
+    );
+    el.clock = clock;
+    el.source_path = Some(page.actual.clone());
+    el.base_source_path = Some(page.base.clone());
+    el.prepare_session();
+    let mut r = Reference { el, session, queue, out, actions: Arc::new(Mutex::new(Vec::new())) };
+
+    l.pump(1000);
+    r.step(1000, None);
+    assert_agree(&l, &r, "initial oxs-counter frame");
+
+    // Helper closure to click an action identically on both sides.
+    let click = |l: &mut Local, r: &mut Reference, action: &str, t: u64| {
+        let (x, y) = button_point(l.s.event_loop(), l.frames.last().unwrap(), action);
+        l.step(t, Some(pointer_msg(x, y, 0, 0)));
+        r.step(t, Some(pointer_event(x, y, MouseButton::Left, MouseAction::Press)));
+        l.step(t + 40, Some(pointer_msg(x, y, 0, 1)));
+        r.step(t + 40, Some(pointer_event(x, y, MouseButton::Left, MouseAction::Release)));
+        assert_agree(l, r, action);
+    };
+
+    click(&mut l, &mut r, "inc", 1100);
+    click(&mut l, &mut r, "inc", 1200);
+    click(&mut l, &mut r, "dec", 1300);
+
+    // Timer interval armed at 1000 + 500 = 1500ms -> ticks = 1.
+    let delay = l.s.next_delay_ms(1400.0).expect("timer deadline active");
+    assert!(delay <= 100.0 && delay > 0.0, "{delay}");
+    l.pump(1500);
+    r.step(1500, None);
+    assert_agree(&l, &r, "first timer tick at 1500ms");
+
+    // Second timer tick at 2000ms -> ticks = 2.
+    l.pump(2000);
+    r.step(2000, None);
+    assert_agree(&l, &r, "second timer tick at 2000ms");
+
+    // Toggle pauses the timer; advancing past 2500ms must stay identical and idle.
+    click(&mut l, &mut r, "toggle", 2100);
+    assert_eq!(l.s.next_delay_ms(2200.0), None);
+    l.pump(3000);
+    r.step(3000, None);
+    assert_agree(&l, &r, "paused timer does not advance");
+
+    // Reset via @host export clears count & ticks.
+    click(&mut l, &mut r, "reset", 3100);
+    assert!(l.parked.is_empty(), "script actions must work locally with no server actions parked");
+
+    for k in ["count", "ticks", "running", "status"] {
+        assert_eq!(
+            l.s.event_loop().session.state.read().get(k),
+            r.session.state.read().get(k),
+            "state mismatch for key {k}"
+        );
+    }
 }

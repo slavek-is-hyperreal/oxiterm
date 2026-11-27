@@ -83,6 +83,27 @@ impl PageSource for FsPageSource {
             actual: location.to_path_buf(),
         }
     }
+
+    fn load_text_asset(&self, page: &PageRef, target: &str) -> Result<String, PageError> {
+        const MAX_SCRIPT_BYTES: u64 = 512 * 1024;
+        if !oxiterm_proto::pathsafe::media_src_is_plain(target) || !target.ends_with(".oxs") {
+            return Err(PageError::Unavailable);
+        }
+        let root = self.root();
+        let resolved = crate::pathsafe::resolve_media(page.actual.parent(), Some(&root), target)
+            .ok_or(PageError::Unavailable)?;
+        if resolved
+            .components()
+            .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+        {
+            return Err(PageError::Unavailable);
+        }
+        let meta = std::fs::symlink_metadata(&resolved).map_err(|_| PageError::Unavailable)?;
+        if !meta.is_file() || meta.len() > MAX_SCRIPT_BYTES || crate::pathsafe::meta_multi_linked(&meta) {
+            return Err(PageError::Unavailable);
+        }
+        std::fs::read_to_string(&resolved).map_err(|e| PageError::Load(e.to_string()))
+    }
 }
 
 #[cfg(test)]
