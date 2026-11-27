@@ -45,6 +45,16 @@ ok(afterType !== beforeType, 'text typed through the IME bridge reaches the page
 await page.touchscreen.tap(60, 130); await settle(300);
 const act2 = await page.evaluate(() => window.__act);
 ok(act2[act2.length - 1] !== 'ime-input', 'tap outside any field blurs the IME (activeElement: ' + act2[act2.length - 1] + ')');
+// ...and it stays closed: later frames still mark the field focused on the server, they must not refocus it
+// (owner phone test 2026-11-27: the keyboard came back after a tap beside the field, depending on timing)
+await page.keyboard.press('Shift'); await settle(1500);
+const act3 = await page.evaluate(() => document.activeElement?.id);
+ok(act3 !== 'ime-input', 'the IME stays closed after later frames (activeElement: ' + act3 + ')');
+// a tap on the field again opens the keyboard again (inputmode back to "text")
+await page.touchscreen.tap(200, 335); await settle(500);
+const re = await page.evaluate(() => [document.activeElement?.id, document.getElementById('ime-input').inputMode]);
+ok(re[0] === 'ime-input' && re[1] === 'text', 'a second tap on the field refocuses the IME with inputmode text (' + JSON.stringify(re) + ')');
+await page.touchscreen.tap(60, 130); await settle(300);
 // tap Back, then forward, twice
 const seen = [];
 for (let k = 0; k < 2; k++) {

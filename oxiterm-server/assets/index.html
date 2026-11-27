@@ -524,6 +524,11 @@
         // A touch that is not a mouse: remembered so a focused text field opens the soft keyboard
         // (a mouse user never gets one).
         let lastInteractionWasTouch = false;
+        // A tap outside every text field dismisses the soft keyboard. The server keeps its focus on
+        // the field, so the next text-field frame still marks it focused: remember which field was
+        // dismissed and do not refocus it until the user taps a field again (owner phone test
+        // 2026-11-27: the keyboard came back after a tap beside the field, depending on timing).
+        let imeDismissedField = null;
         let currentCols = 0, currentRows = 0;
         let isMobile = window.innerWidth < 800;
         let dpr = window.devicePixelRatio || 1;
@@ -804,8 +809,10 @@
             textFields = list;
             if (!lastInteractionWasTouch) return;
             const f = list.find((q) => q.focus);
+            if (f && imeDismissedField !== null && imeFieldKey(f) === imeDismissedField) return;
+            if (!f) imeDismissedField = null;
             if (f) focusImeAt(f.x * cellW, f.y * cellH, f.w * cellW, f.h * cellH);
-            else if (document.activeElement === imeInput) imeInput.blur();
+            else hideSoftKeyboard();
         }
         function renderA11y(doc, announce) {
             a11yLayer.textContent = '';
@@ -1679,7 +1686,11 @@
             touchMode = 'pending';
             touchStart = { clientX: t.clientX, clientY: t.clientY };
             touchLastY = t.clientY; touchAcc = 0;
-            canvas.focus({ preventScroll: true });
+            // Keep the IME bridge focused while the finger is down: whether the keyboard stays or
+            // closes is decided at touchend (tapImeFocus). Moving the focus here made the "tap outside
+            // closes the keyboard" path see no focused bridge and rely on Android's own reaction to
+            // a focus change, which closed the keyboard only sometimes (owner phone test 2026-11-27).
+            if (document.activeElement !== imeInput) canvas.focus({ preventScroll: true });
             clearTouchLong();
             touchLongTimer = setTimeout(() => {
                 touchLongTimer = null;
@@ -1777,9 +1788,24 @@
         // keyboard opens only from a user gesture), a tap elsewhere closes it.
         function tapImeFocus(c) {
             const f = textFieldAt(textFields, c.x, c.y);
-            if (f) focusImeAt(f.x * cellW, f.y * cellH, f.w * cellW, f.h * cellH);
-            else if (document.activeElement === imeInput) imeInput.blur();
+            if (f) {
+                imeDismissedField = null;
+                focusImeAt(f.x * cellW, f.y * cellH, f.w * cellW, f.h * cellH);
+            } else {
+                const focused = textFields.find((q) => q.focus);
+                imeDismissedField = focused ? imeFieldKey(focused) : null;
+                hideSoftKeyboard();
+            }
         }
+        // blur() alone does not always close the Android keyboard: switch the bridge to
+        // inputmode="none" first (no keyboard for it), then move the focus to the canvas.
+        function hideSoftKeyboard() {
+            if (document.activeElement !== imeInput) return;
+            imeInput.setAttribute('inputmode', 'none');
+            imeInput.blur();
+            canvas.focus({ preventScroll: true });
+        }
+        function imeFieldKey(f) { return f.x + ',' + f.y + ',' + f.w + ',' + f.h; }
 
         // ── Virtual keyboard / IME bridge (Stage 7.4). The canvas cannot receive text from a soft
         // keyboard, so a 1px transparent <textarea> is focused at the text field; committed text
@@ -1790,6 +1816,7 @@
             // Sized to the field (transparent), so the browser scrolls/keeps THAT rect in view.
             imeInput.style.width = Math.max(1, Math.round(w || 1)) + 'px';
             imeInput.style.height = Math.max(1, Math.round(h || 1)) + 'px';
+            if (imeInput.getAttribute('inputmode') !== 'text') imeInput.setAttribute('inputmode', 'text');
             if (document.activeElement !== imeInput) {
                 resetImeValue();
                 imeInput.focus({ preventScroll: true });
