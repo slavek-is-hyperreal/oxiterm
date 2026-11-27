@@ -200,7 +200,6 @@ const HOVER_BG: AnsiColor = AnsiColor::TrueColor(0x38, 0xbd, 0xf8);
 /// bucket is 200 tokens (100/s); an IME paste or GBoard voice commit of 200+ characters (7.4
 /// sends one 0x01 per code point) empties it, and the tap that follows leaves `:hover` stuck.
 #[test]
-#[ignore = "BAD ACTOR F-01: a throttled :hover leave is never painted (stale picture, loop asleep)"]
 fn f01_throttled_hover_leave_is_eventually_painted() {
     let mut fx = mk(HOVER_PAGE, false);
     let (cx, cy, _) = fx.cell_of(|n| has_class(n, "card"));
@@ -305,7 +304,6 @@ fn probe_wheel_flood_is_bounded() {
 /// cadence predates U.Idle), but now reachable by an honest client through F-03 (release
 /// outside the canvas) and a phone dropping mid long-press drag.
 #[test]
-#[ignore = "BAD ACTOR F-02: a held drag with no motion renders at 60 fps forever"]
 fn f02_held_drag_without_motion_does_not_render_at_60fps() {
     let mut fx = mk(DRAG_PAGE, false);
     let (x, y, _) = fx.cell_of(|n| n.attrs.draggable == Some(true));
@@ -323,7 +321,6 @@ fn f02_held_drag_without_motion_does_not_render_at_60fps() {
 /// ignores the button, so the dragged window follows the bare pointer after it comes back,
 /// until the next click. Same with SSH now that `1003h` reports motion without a button.
 #[test]
-#[ignore = "BAD ACTOR F-03: a button-less hover move keeps dragging after a lost release"]
 fn f03_hover_move_without_button_does_not_move_a_lost_drag() {
     let mut moved = Vec::new();
     for gui in [false, true] {
@@ -356,7 +353,6 @@ fn f03_hover_move_without_button_does_not_move_a_lost_drag() {
 /// A hostile client only moves its own window off-screen; listed for the cast, which also
 /// reaches the App Server through `drag-state-x`.
 #[test]
-#[ignore = "BAD ACTOR F-04 (pre-existing): a far 0x02 drag wraps left/drag-state-x negative"]
 fn f04_cell_drag_far_right_does_not_wrap_negative() {
     let mut fx = mk(DRAG_PAGE, false);
     let (x, y, id) = fx.cell_of(|n| n.attrs.draggable == Some(true));
@@ -377,7 +373,6 @@ fn f04_cell_drag_far_right_does_not_wrap_negative() {
 /// servers (the owner's dev runs, the test harnesses) are affected; the unbounded `left` itself is
 /// the bug: `drag-state-x` reports 32767 to the App Server.
 #[test]
-#[cfg_attr(debug_assertions, ignore = "BAD ACTOR F-09 (low): debug-build overflow panic on a drag to f32::MAX")]
 fn f09_gui_drag_to_extreme_finite_coordinates() {
     let mut fx = mk(DRAG_PAGE, true);
     let (x, y, id) = fx.cell_of(|n| n.attrs.draggable == Some(true));
@@ -435,7 +430,6 @@ fn probe_touch_tap_sequence_keeps_drag_result() {
 /// of the text are silently lost. Here the real `run()` thread and the real queue, fed as fast
 /// as the WS reader would.
 #[test]
-#[ignore = "BAD ACTOR F-05: a 1000-character IME commit loses characters (drop-oldest queue)"]
 fn f05_ime_commit_of_1000_chars_arrives_whole() {
     let s = session();
     s.is_web_client.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -606,7 +600,6 @@ fn f06_occluded_field_is_not_reported() {
 /// 1.11-1.39 ms per frame without the flag, 1.40-1.61 ms with it (+8 % to +44 % over runs).
 #[test]
 #[cfg_attr(debug_assertions, ignore = "heavy: run with --release")]
-#[cfg_attr(not(debug_assertions), ignore = "BAD ACTOR F-07 (perf, low): ARIA tree built per cell frame for clients that did not ask")]
 fn f07_cell_frame_cost_without_caps_bit2() {
     // A long form: 300 rows of a label, a button and an input (about 1 000 nodes).
     let rows: String = (0..300)

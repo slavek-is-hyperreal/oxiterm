@@ -184,11 +184,23 @@
         "a tap focuses the IME bridge synchronously inside the touchend handler", "touchend does not focus the IME");
     }
 
-    // Virtual keyboard: committed text becomes one key press per code point.
+    // Virtual keyboard: committed text goes through imeTextToCodepoints (drops PUA/non-chars) and 0x04.
     assert(JSON.stringify(imeTextToCodepoints("aż")) === JSON.stringify([97, 0x17c]), "IME text maps to code points", "bad code points");
     assert(JSON.stringify(imeTextToCodepoints("a😀")) === JSON.stringify([97, 0x1f600]), "astral characters arrive whole", "astral split");
-    assert(JSON.stringify(imeTextToCodepoints("x\ny\r\u0007\u007f")) === JSON.stringify([120, 13, 121, 13]),
-      "line breaks become Enter, control characters are dropped", "bad control handling");
+    assert(JSON.stringify(imeTextToCodepoints("x\ny\r\u0007\u007f\uf701\uf72e")) === JSON.stringify([120, 13, 121, 13]),
+      "line breaks become Enter, control and PUA characters are dropped", "bad control/PUA handling");
+    {
+      const saved = currentSocket;
+      const sent = [];
+      currentSocket = { readyState: WebSocket.OPEN, send: (b) => sent.push(new Uint8Array(b)) };
+      try {
+        sendImeText("hello");
+      } finally {
+        currentSocket = saved;
+      }
+      assert(sent.length === 1 && sent[0][0] === 0x04 && new TextDecoder().decode(sent[0].subarray(1)) === "hello",
+        "sendImeText sends committed text as one 0x04 UTF-8 frame", "bad 0x04 frame");
+    }
     // The sentinel makes Backspace on an empty field visible (GBoard reports nothing otherwise).
     const S = IME_SENTINEL;
     const dj = (v) => JSON.stringify(imeDiff(v));

@@ -53,8 +53,9 @@ const textboxes = (page) => page.evaluate(() => Array.from(document.querySelecto
     await page.evaluate(() => { window.__sent.length = 0; });
     await page.keyboard.insertText(text);
     await page.waitForTimeout(2500);
+    const sentCommits = await page.evaluate(() => window.__sent.filter((m) => m[0] === 4).length);
     const sentKeys = await page.evaluate(() => window.__sent.filter((m) => m[0] === 1).length);
-    ok(sentKeys === N, `client sent one 0x01 per code point (${sentKeys} of ${N})`);
+    ok(sentCommits === 1 && sentKeys === 0, `client sent one 0x04 commit frame instead of per-char 0x01 (commits=${sentCommits}, keys=${sentKeys})`);
     const after = await textboxes(page);
     const html = after[0]?.html || '';
     const m = html.match(/[a-z]{20,}/g) || [];

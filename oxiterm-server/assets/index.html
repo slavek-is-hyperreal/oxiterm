@@ -457,14 +457,20 @@
             }
             return { width: winW, height: winH, offsetTop: 0, offsetLeft: 0 };
         }
-        // Text committed by a virtual keyboard / IME as the code points to send as 0x01 key presses
-        // (one per code point, so astral characters and emoji arrive whole). Pure, for tests.
+        // Text committed by a virtual keyboard / IME as the code points to send (drops C0/C1
+        // controls, private-use U+E000..U+F8FF which carry synthetic nav keys, and BMP
+        // non-characters). Pure, for tests.
         function imeTextToCodepoints(text) {
             const out = [];
             for (const ch of String(text || '')) {
                 const cp = ch.codePointAt(0);
                 if (cp === 10 || cp === 13) out.push(13);        // line break from the keyboard = Enter
-                else if (cp >= 32 && cp !== 127) out.push(cp);   // drop other control characters
+                else if (cp >= 32 && cp !== 127 && !(cp >= 0x80 && cp <= 0x9f)
+                    && !(cp >= 0xe000 && cp <= 0xf8ff)
+                    && !(cp >= 0xfdd0 && cp <= 0xfdef)
+                    && cp !== 0xfffe && cp !== 0xffff) {
+                    out.push(cp);   // drop control characters, PUA, and BMP non-characters
+                }
             }
             return out;
         }
@@ -1124,8 +1130,8 @@
                 // resets the opt-in per connection). Sent BEFORE the first 0x10 so the
                 // server's handshake already knows the mode: the first frame is a display
                 // list and no cell frame is painted first.
-                if (guiMode) ws.send(new Uint8Array([0x12, 0x03]));  // bit 0 display list, bit 1 wire v3 (proportional glyph runs)
-                else ws.send(new Uint8Array([0x12, 0x04]));          // bit 2: understands the 0x38 text-field frame
+                if (guiMode) ws.send(new Uint8Array([0x12, 0x0b]));  // bit 0 display list, bit 1 wire v3, bit 3 text commit (0x04)
+                else ws.send(new Uint8Array([0x12, 0x0c]));          // bit 2 0x38 text fields, bit 3 text commit (0x04)
 
                 // Send initial resize (0x10) to complete the handshake
                 resizeTerminal(true);
@@ -1191,6 +1197,21 @@
             }, reconnectDelay);
         }
 
+        function showTransientNotice(msg) {
+            if (errorTimer) clearTimeout(errorTimer);
+            if (uiState !== 'ERROR') {
+                prevUiState = uiState;
+                prevLabel = statusText.textContent;
+            }
+            uiState = 'ERROR';
+            statusText.textContent = msg;
+            updateChipVisuals();
+            errorTimer = setTimeout(() => {
+                errorTimer = null;
+                if (uiState === 'ERROR') setUiState(prevUiState, prevLabel);
+            }, 2500);
+        }
+
         // ── onMessage — frame dispatcher ──
         function onMessage(event) {
             if (!(event.data instanceof ArrayBuffer)) return;
@@ -1240,12 +1261,7 @@
             // ── 0x34 transient error chip ──────────────────────────────────────
             if (bytes[0] === 0x34) {
                 const msg = new TextDecoder().decode(bytes.subarray(1));
-                if (errorTimer) clearTimeout(errorTimer);
-                setUiState('ERROR', msg);
-                errorTimer = setTimeout(() => {
-                    errorTimer = null;
-                    if (uiState === 'ERROR') setUiState(prevUiState, prevLabel);
-                }, 2500);
+                showTransientNotice(msg);
                 return;
             }
 
@@ -1824,8 +1840,40 @@
             imeInput.value = IME_SENTINEL;
             try { imeInput.setSelectionRange(IME_SENTINEL.length, IME_SENTINEL.length); } catch (e) { /* not focusable yet */ }
         }
+        const MAX_TEXT_COMMIT_BYTES = 65536;
+        function sendTextCommit(text) {
+            if (!currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
+            let bytes = new TextEncoder().encode(text);
+            if (bytes.length > MAX_TEXT_COMMIT_BYTES) {
+                let end = MAX_TEXT_COMMIT_BYTES;
+                while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+                bytes = bytes.subarray(0, end);
+                showTransientNotice('Text truncated (max 64 KiB)');
+            }
+            if (bytes.length === 0) return;
+            const buf = new Uint8Array(1 + bytes.length);
+            buf[0] = 0x04;
+            buf.set(bytes, 1);
+            currentSocket.send(buf);
+        }
         function sendImeText(text) {
-            for (const cp of imeTextToCodepoints(text)) sendKeyPress(cp, false, false, false);
+            const cps = imeTextToCodepoints(text);
+            if (!cps.length) return;
+            let chunk = '';
+            const flush = () => {
+                if (!chunk) return;
+                sendTextCommit(chunk);
+                chunk = '';
+            };
+            for (const cp of cps) {
+                if (cp === 13) {
+                    flush();
+                    sendKeyPress(13, false, false, false);
+                } else {
+                    chunk += String.fromCodePoint(cp);
+                }
+            }
+            flush();
         }
         function onImeKeyDown(e) {
             if (isImeComposingKey(e)) return;
@@ -1866,6 +1914,15 @@
                 root.removeProperty('--vv-height');
             }
             resizeTerminal();
+        }
+
+        function releaseHeldButton() {
+            if (!isMouseDown) return;
+            const btn = currentMouseButton;
+            isMouseDown = false;
+            if (!currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
+            if (guiMode) sendPointerEvent(-1, -1, btn, 1, false, false, false);
+            else sendMouseEvent(65535, 65535, btn, 1, false, false, false);
         }
 
         function onMouseUp(e) {
@@ -1925,7 +1982,27 @@
             canvas.addEventListener('mousemove',  onMouseMove);
             canvas.addEventListener('mouseleave', onMouseLeave);
             canvas.addEventListener('mouseup',    onMouseUp);
-            window.addEventListener('mouseup',   () => { isMouseDown = false; });
+            window.addEventListener('mouseup',   () => { releaseHeldButton(); });
+            window.addEventListener('pointerup', (e) => {
+                if (e.target !== canvas && activeTouchId === null) releaseHeldButton();
+            });
+            window.addEventListener('pointercancel', () => {
+                if (activeTouchId === null) releaseHeldButton();
+            });
+            window.addEventListener('blur', () => {
+                if (touchMode === 'drag') {
+                    activeTouchId = null; touchMode = 'none'; clearTouchLong();
+                }
+                releaseHeldButton();
+            });
+            document.addEventListener('visibilitychange', () => {
+                if (document.hidden) {
+                    if (touchMode === 'drag') {
+                        activeTouchId = null; touchMode = 'none'; clearTouchLong();
+                    }
+                    releaseHeldButton();
+                }
+            });
             // passive:false so preventDefault() can stop the page from scrolling.
             canvas.addEventListener('wheel',     onWheel, { passive: false });
             // Touch (7.4): passive:false so preventDefault() stops scrolling and synthesized mouse events.

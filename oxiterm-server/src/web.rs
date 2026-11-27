@@ -13,6 +13,7 @@ pub fn encode_notice(notice: &oxiterm_renderer::ClientNotice) -> Vec<u8> {
         N::NavThrottle => (0x34, "Zwolnij ;)"),
         N::OpenUrl(url) => (0x33, url),
         N::AppToken(token) => (0x35, token),
+        N::TextTruncated => (0x34, "Text truncated (max 64 KiB)"),
     };
     let mut frame = Vec::with_capacity(1 + text.len());
     frame.push(tag);
@@ -1126,7 +1127,7 @@ pub mod web_impl {
                         let io = hyper_util::rt::TokioIo::new(upgraded);
                         let ws_config = WebSocketConfig {
                             max_message_size: Some(128 * 1024),
-                            max_frame_size: Some(64 * 1024),
+                            max_frame_size: Some(128 * 1024),
                             ..Default::default()
                         };
                         let ws_stream = tokio_tungstenite::WebSocketStream::from_raw_socket(
@@ -1285,6 +1286,7 @@ pub mod web_impl {
         // doc is re-parsed in TUI mode.
         client_session.display_list_v3.store(false, std::sync::atomic::Ordering::SeqCst);
         client_session.text_fields_client.store(false, std::sync::atomic::Ordering::SeqCst);
+        client_session.text_commit_client.store(false, std::sync::atomic::Ordering::SeqCst);
         if client_session.display_list_client.swap(false, std::sync::atomic::Ordering::SeqCst) {
             let _ = client_session.event_tx.try_send(InputEvent::SetDisplayList(false));
         }
@@ -1366,6 +1368,7 @@ pub mod web_impl {
                     let on = bytes[1] & 1 != 0;
                     client_session.display_list_v3.store(on && bytes[1] & 2 != 0, std::sync::atomic::Ordering::SeqCst);
                     client_session.text_fields_client.store(bytes[1] & 4 != 0, std::sync::atomic::Ordering::SeqCst);
+                    client_session.text_commit_client.store(bytes[1] & 8 != 0, std::sync::atomic::Ordering::SeqCst);
                     let prev = client_session.display_list_client.swap(on, std::sync::atomic::Ordering::SeqCst);
                     // A running event loop (reattach) must re-parse; a loop that is not
                     // running yet reads the flag when it loads the page.
@@ -1510,7 +1513,13 @@ pub mod web_impl {
                 match tag {
                     0x01 => {
                         if let Some(key_event) = oxiterm_proto::input::wire::decode_key(&bytes) {
-                            let _ = client_session.event_tx.try_send(InputEvent::KeyPress(key_event));
+                            if client_session.event_tx.try_send(InputEvent::KeyPress(key_event))
+                                == crate::backpressure::SendResult::Dropped
+                            {
+                                if let Some((_, ref tx)) = *client_session.web_frame_tx.read() {
+                                    let _ = tx.try_send(super::encode_notice(&oxiterm_renderer::ClientNotice::TextTruncated));
+                                }
+                            }
                         }
                     }
                     0x02 => {
@@ -1531,6 +1540,25 @@ pub mod web_impl {
                             let _ = client_session.event_tx.try_send(ev);
                         }
                     }
+                    0x04 => {
+                        // UTF-8 text commit (F-05), gated on caps bit 3 and capped at 64 KiB.
+                        if client_session.text_commit_client.load(std::sync::atomic::Ordering::SeqCst) {
+                            if let Some((text, truncated)) = oxiterm_proto::input::wire::decode_text_commit(&bytes) {
+                                let mut notice = truncated;
+                                if !text.is_empty()
+                                    && client_session.event_tx.try_send(InputEvent::TextInput(text))
+                                        == crate::backpressure::SendResult::Dropped
+                                {
+                                    notice = true;
+                                }
+                                if notice {
+                                    if let Some((_, ref tx)) = *client_session.web_frame_tx.read() {
+                                        let _ = tx.try_send(super::encode_notice(&oxiterm_renderer::ClientNotice::TextTruncated));
+                                    }
+                                }
+                            }
+                        }
+                    }
                     0x10 => {
                         // Clamped by the decoder: an unclamped 65535x65535 resize aborts the process.
                         if let Some((cols, rows)) = oxiterm_proto::input::wire::decode_resize(&bytes) {
@@ -1549,6 +1577,7 @@ pub mod web_impl {
                             let on = bytes[1] & 1 != 0;
                             client_session.display_list_v3.store(on && bytes[1] & 2 != 0, std::sync::atomic::Ordering::SeqCst);
                             client_session.text_fields_client.store(bytes[1] & 4 != 0, std::sync::atomic::Ordering::SeqCst);
+                            client_session.text_commit_client.store(bytes[1] & 8 != 0, std::sync::atomic::Ordering::SeqCst);
                             // Only act on a change: clients resend caps on every reconnect and a
                             // reload would reset the scroll position.
                             let prev = client_session.display_list_client.swap(on, std::sync::atomic::Ordering::SeqCst);
@@ -3611,6 +3640,46 @@ pub mod web_impl {
             // No preamble frames (0x30/0x20/0x21) are interleaved.
             assert!(rx.try_recv().is_err());
         }
+
+        #[tokio::test]
+        async fn test_0x04_text_commit_is_gated_by_caps_bit3_and_notices_truncation() {
+            let _env = EnvGuard::lock_and_set(&[]);
+            let reg = Arc::new(SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20));
+            let local_addr = boot_test_server(reg.clone()).await;
+
+            // 1. Without caps bit 3: 0x04 is ignored.
+            let url = format!("ws://{}/ws", local_addr);
+            let (ws_stream, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+            let (mut ws_write, mut ws_read) = ws_stream.split();
+            ws_write.send(Message::Binary(vec![0x12, 0x04])).await.unwrap();
+            ws_write.send(Message::Binary(vec![0x10, 80, 0, 24, 0])).await.unwrap();
+            let tok_msg = ws_read.next().await.unwrap().unwrap().into_data();
+            assert_eq!(tok_msg[0], 0x32);
+            let tok = std::str::from_utf8(&tok_msg[1..]).unwrap().to_string();
+            let sess = reg.reattach(&tok).unwrap();
+            assert!(!sess.text_commit_client.load(std::sync::atomic::Ordering::SeqCst));
+            ws_write.send(Message::Binary(b"\x04ignored".to_vec())).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+            // 2. Announce caps bit 3 (0x08): oversized 0x04 emits 0x34 truncation notice.
+            ws_write.send(Message::Binary(vec![0x12, 0x0c])).await.unwrap();
+            let mut over = vec![0x04];
+            over.extend(std::iter::repeat_n(b'x', oxiterm_proto::input::wire::MAX_TEXT_COMMIT_BYTES + 10));
+            ws_write.send(Message::Binary(over)).await.unwrap();
+
+            let mut saw_notice = false;
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+            while tokio::time::Instant::now() < deadline {
+                let Ok(Some(Ok(m))) = tokio::time::timeout(std::time::Duration::from_millis(200), ws_read.next()).await else { continue };
+                let d = m.into_data();
+                if d.first() == Some(&0x34) {
+                    saw_notice = true;
+                    break;
+                }
+            }
+            assert!(sess.text_commit_client.load(std::sync::atomic::Ordering::SeqCst));
+            assert!(saw_notice, "oversized 0x04 must emit a visible 0x34 notice");
+        }
     }
 }
 
@@ -3627,6 +3696,7 @@ mod notice_encoding_tests {
         assert_eq!(encode_notice(&N::AppToken("tok-\u{142}".into())), [&[0x35u8][..], "tok-\u{142}".as_bytes()].concat());
         // Empty token (cleared) is a bare tag.
         assert_eq!(encode_notice(&N::AppToken(String::new())), vec![0x35]);
+        assert_eq!(encode_notice(&N::TextTruncated), [&[0x34u8][..], b"Text truncated (max 64 KiB)"].concat());
     }
 }
 
