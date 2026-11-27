@@ -49,6 +49,9 @@ enum Commands {
         /// visitor and proxies their actions to the App Server.
         #[arg(long)]
         local_mode: bool,
+        /// Show detailed script diagnostics in the page banner (also `OXITERM_DEV=1`).
+        #[arg(long)]
+        dev: bool,
     },
     /// Run the built-in weather dashboard demo
     Demo {
@@ -80,10 +83,13 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Serve { file, port, host, no_auth, web_port, a11y, local_mode } => {
+        Commands::Serve { file, port, host, no_auth, web_port, a11y, local_mode, dev } => {
             if local_mode {
                 // The web routes read the switch from the environment (like OXITERM_APP_SERVER).
                 std::env::set_var("OXITERM_LOCAL_MODE", "1");
+            }
+            if dev {
+                std::env::set_var("OXITERM_DEV", "1");
             }
             info!("Serving {} on {}:{} (web on port {}){}", file, host, port, web_port, if a11y { " [a11y mode]" } else { "" });
             
@@ -102,6 +108,9 @@ async fn main() -> Result<()> {
             }
             if no_auth {
                 config.server.no_auth = true;
+            }
+            if dev || std::env::var("OXITERM_DEV").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) {
+                config.server.dev_mode = true;
             }
             if config.server.no_auth {
                 warn!("⚠️ SECURITY WARNING: SSH authentication is disabled! Anyone can connect without a password.");

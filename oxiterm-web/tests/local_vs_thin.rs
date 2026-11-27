@@ -638,7 +638,7 @@ fn oxs_on_change_and_concurrent_write_ordering_local_equals_server_driven() {
 .b { font-family: sans-serif; height: 3; border-style: single; padding-left: 1; padding-right: 1; }
 .r { font-family: sans-serif; height: 1; }
 </style>
-<script lang="oxs" state-keys="shared, mode">
+<script lang="oxs" state-keys="shared, mode, mode_seen, ticks">
 import { Ui, Timer } from "host:ui";
 export function main(ui: Ui): void {
   ui.set_str("shared", "init");

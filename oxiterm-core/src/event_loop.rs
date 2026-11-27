@@ -273,6 +273,8 @@ impl EventLoop {
     }
 
     fn init_doc_state_and_scripts(&mut self, page_ref: Option<&crate::page_source::PageRef>) {
+        self.script
+            .set_dev_diagnostics(self.session.dev_mode.load(std::sync::atomic::Ordering::SeqCst));
         let page_id = page_ref
             .map(|p| p.page.clone())
             .or_else(|| self.current_page_ref().map(|p| p.page))

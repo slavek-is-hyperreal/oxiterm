@@ -1395,6 +1395,9 @@ pub mod web_impl {
                 crate::placeholder::build_placeholder_doc(dims.cols, dims.rows)
             };
 
+            let dev_mode = std::env::var("OXITERM_DEV")
+                .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+            client_session.dev_mode.store(dev_mode, std::sync::atomic::Ordering::SeqCst);
             let mut event_loop = client_session.new_event_loop(event_bus, crate::backpressure::BoundedFrameChannel::new(1).0, doc, false);
             event_loop.frame_sink = frame_sink;
             event_loop.source_path = resolved_source_path;

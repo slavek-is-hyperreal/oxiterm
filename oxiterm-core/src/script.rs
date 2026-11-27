@@ -28,7 +28,7 @@ use oxiterm_renderer::document::{ScriptTag, THTMLDocument};
 use parking_lot::Mutex;
 
 use crate::page_source::{PageRef, PageSource};
-use crate::state::{StateManager, StateValue};
+use crate::state::{KeyWriter, StateManager, StateValue};
 
 pub const STATUS_NOT_SET: i32 = 16;
 pub const STATUS_TYPE_MISMATCH: i32 = 17;
@@ -44,6 +44,13 @@ const MAX_ACTIONS: usize = 64;
 const MAX_CHANGE_WATCHERS: usize = 64;
 const MAX_ACTION_LEN: usize = 128;
 const MAX_PENDING_RELEASES: usize = 256;
+const MAX_PENDING_ACTIONS: usize = 256;
+const MAX_CLOSURE_HANDLES: usize = 512;
+/// Browser-style minimum delay (ms) enforced on nested `set_timeout` re-arms and `oxi_tick`
+/// returns so a zero/tiny self-re-arming timer cannot pin the session event loop.
+const MIN_NESTED_TIMEOUT_MS: i64 = 4;
+const MAX_PUMP_FUEL_PER_TURN: u64 = 30_000_000;
+const MAX_CALLBACKS_PER_TURN: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageKvVal {
@@ -243,16 +250,26 @@ impl PageStateStore {
             if let Some(v) = page.values.get(&k) {
                 let sv = v.to_state_value();
                 if mgr.get(&k) != Some(&sv) {
-                    mgr.set(k.clone(), sv);
                     changed = true;
                 }
+                mgr.set_from_script(k.clone(), sv);
                 active_keys.insert(k);
             }
         }
         changed
     }
 
-    /// Restores script-owned keys for `page_id` into `mgr` on page navigation.
+    /// Drops script ownership of `key` for `page_id` when an external writer takes over `key`.
+    pub fn disown_script_key(&self, page_id: &str, key: &str) {
+        let mut g = self.inner.lock();
+        if let Some(page) = g.pages.get_mut(page_id) {
+            page.script_written.remove(key);
+            page.dirty_keys.remove(key);
+        }
+    }
+
+    /// Restores script-owned keys for `page_id` into `mgr` on page navigation, skipping any key
+    /// whose current value in `mgr` was written externally (e.g. by the App Server).
     pub fn restore_page_to_state_manager(
         &self,
         page_id: &str,
@@ -265,15 +282,23 @@ impl PageStateStore {
         };
         page.dirty_keys.clear();
         let mut changed = false;
+        let mut disown = Vec::new();
         for k in &page.script_written {
+            if mgr.last_writer(k) == Some(KeyWriter::External) && mgr.get(k).is_some() {
+                disown.push(k.clone());
+                continue;
+            }
             if let Some(v) = page.values.get(k) {
                 let sv = v.to_state_value();
                 if mgr.get(k) != Some(&sv) {
-                    mgr.set(k.clone(), sv);
                     changed = true;
                 }
+                mgr.set_from_script(k.clone(), sv);
                 active_keys.insert(k.clone());
             }
+        }
+        for k in disown {
+            page.script_written.remove(&k);
         }
         changed
     }
@@ -295,29 +320,46 @@ fn is_valid_script_key(key: &str) -> bool {
 struct TimerEntry {
     due_ms: i64,
     interval_ms: Option<i64>,
-    closure: u32,
+    closure_handle: u32,
     seq: u64,
+    nesting: u32,
+    enqueued: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum EventOrigin {
+    Action,
+    Change(String),
+    Timer { timer_handle: u32, one_shot: bool },
 }
 
 struct QueuedUiEvent {
-    ev: CallbackEvent,
-    release_after_take: Option<u32>,
+    callback: &'static str,
+    closure_handle: u32,
+    args: Vec<Value>,
+    origin: EventOrigin,
 }
 
 /// Live `host:ui@1` instance state, dropped atomically on reload or instance teardown.
 pub struct UiInstanceState {
     now_ms: i64,
     next_seq: u64,
+    closures: HandleTable<u32>,
     actions: BTreeMap<String, u32>,
     change_watchers: BTreeMap<String, u32>,
     declared_keys: BTreeSet<String>,
     page_allowed_keys: Option<BTreeSet<String>>,
     host_snapshot: BTreeMap<String, PageKvVal>,
     timers: HandleTable<TimerEntry>,
-    pending_events: VecDeque<QueuedUiEvent>,
+    pending_actions: VecDeque<QueuedUiEvent>,
+    pending_changes: VecDeque<QueuedUiEvent>,
+    pending_timers: VecDeque<QueuedUiEvent>,
     releases: VecDeque<u32>,
+    allow_tick_events: bool,
+    current_timer_nesting: u32,
     render_requested: bool,
     dropped_callbacks: u64,
+    action_queue_error: Option<String>,
 }
 
 impl UiInstanceState {
@@ -330,16 +372,22 @@ impl UiInstanceState {
         Self {
             now_ms,
             next_seq: 0,
+            closures: HandleTable::new(MAX_CLOSURE_HANDLES, seed ^ 0x9E37_79B9_7F4A_7C15),
             actions: BTreeMap::new(),
             change_watchers: BTreeMap::new(),
             declared_keys: BTreeSet::new(),
             page_allowed_keys,
             host_snapshot,
             timers: HandleTable::new(MAX_TIMERS, seed),
-            pending_events: VecDeque::new(),
+            pending_actions: VecDeque::new(),
+            pending_changes: VecDeque::new(),
+            pending_timers: VecDeque::new(),
             releases: VecDeque::new(),
+            allow_tick_events: false,
+            current_timer_nesting: 0,
             render_requested: false,
             dropped_callbacks: 0,
+            action_queue_error: None,
         }
     }
 
@@ -359,47 +407,67 @@ impl UiInstanceState {
                 .is_none_or(|allowed| allowed.contains(key))
     }
 
+    /// Purges all queued events referencing `closure_handle` and invalidates the generation-tagged
+    /// closure handle before queuing its guest pointer for `oxi_release`.
+    fn invalidate_and_release_closure(&mut self, closure_handle: u32) -> Result<(), HostError> {
+        self.pending_actions
+            .retain(|q| q.closure_handle != closure_handle);
+        self.pending_changes
+            .retain(|q| q.closure_handle != closure_handle);
+        self.pending_timers
+            .retain(|q| q.closure_handle != closure_handle);
+        if let Some(ptr) = self.closures.remove(closure_handle) {
+            UiCap::push_release(self, ptr)?;
+        }
+        Ok(())
+    }
+
     fn queue_action(&mut self, action: &str) -> bool {
-        let Some(&closure) = self.actions.get(action) else {
+        let Some(&closure_handle) = self.actions.get(action) else {
             return false;
         };
-        if self.pending_events.len() >= MAX_TIMERS * 4 {
+        if self.pending_actions.len() >= MAX_PENDING_ACTIONS {
             self.dropped_callbacks += 1;
+            tracing::warn!(
+                action = %action,
+                dropped = self.dropped_callbacks,
+                "host:ui: action queue full; action refused"
+            );
+            self.action_queue_error = Some(format!(
+                "action `{action}` refused: action queue full ({MAX_PENDING_ACTIONS} pending)"
+            ));
             return true;
         }
-        self.pending_events.push_back(QueuedUiEvent {
-            ev: CallbackEvent {
-                callback: "OnAction".to_string(),
-                closure,
-                args: vec![Value::Str(action.to_string())],
-            },
-            release_after_take: None,
+        self.pending_actions.push_back(QueuedUiEvent {
+            callback: "OnAction",
+            closure_handle,
+            args: vec![Value::Str(action.to_string())],
+            origin: EventOrigin::Action,
         });
         true
     }
 
     fn queue_change(&mut self, key: &str) -> bool {
-        let Some(&closure) = self.change_watchers.get(key) else {
+        let Some(&closure_handle) = self.change_watchers.get(key) else {
             return false;
         };
-        let already_pending = self.pending_events.iter().any(|q| {
-            q.ev.callback == "OnChange"
-                && q.ev.args.first().is_some_and(|v| matches!(v, Value::Str(k) if k == key))
-        });
+        let already_pending = self
+            .pending_changes
+            .iter()
+            .any(|q| matches!(&q.origin, EventOrigin::Change(k) if k == key));
         if already_pending {
             return true;
         }
-        if self.pending_events.len() >= MAX_TIMERS * 4 {
+        if self.pending_changes.len() >= MAX_CHANGE_WATCHERS {
             self.dropped_callbacks += 1;
+            tracing::warn!(key = %key, "host:ui: change watcher queue full");
             return true;
         }
-        self.pending_events.push_back(QueuedUiEvent {
-            ev: CallbackEvent {
-                callback: "OnChange".to_string(),
-                closure,
-                args: vec![Value::Str(key.to_string())],
-            },
-            release_after_take: None,
+        self.pending_changes.push_back(QueuedUiEvent {
+            callback: "OnChange",
+            closure_handle,
+            args: vec![Value::Str(key.to_string())],
+            origin: EventOrigin::Change(key.to_string()),
         });
         true
     }
@@ -419,34 +487,51 @@ impl UiInstanceState {
                 continue;
             };
             if let Some(period) = entry.interval_ms {
-                let mut next = entry.due_ms.saturating_add(period);
-                if next <= now_ms {
-                    next = now_ms.saturating_add(period);
-                }
+                let period = period.max(1);
+                let skipped = now_ms.saturating_sub(entry.due_ms) / period + 1;
+                let next = entry.due_ms.saturating_add(skipped.saturating_mul(period));
                 if let Some(e) = self.timers.get_mut(h) {
                     e.due_ms = next;
+                    e.enqueued = true;
                 }
-                self.pending_events.push_back(QueuedUiEvent {
-                    ev: CallbackEvent {
-                        callback: "OnTimer".to_string(),
-                        closure: entry.closure,
+                if entry.enqueued {
+                    // Coalesce overdue interval ticks: update the pending event's timestamp.
+                    if let Some(q) = self.pending_timers.iter_mut().find(|q| {
+                        matches!(q.origin, EventOrigin::Timer { timer_handle, .. } if timer_handle == h)
+                    }) {
+                        if let Some(arg) = q.args.get_mut(1) {
+                            *arg = Value::I64(now_ms);
+                        }
+                    }
+                } else {
+                    self.pending_timers.push_back(QueuedUiEvent {
+                        callback: "OnTimer",
+                        closure_handle: entry.closure_handle,
                         args: vec![Value::I32(h as i32), Value::I64(now_ms)],
+                        origin: EventOrigin::Timer {
+                            timer_handle: h,
+                            one_shot: false,
+                        },
+                    });
+                }
+                fired += 1;
+            } else if !entry.enqueued {
+                if let Some(e) = self.timers.get_mut(h) {
+                    e.enqueued = true;
+                }
+                // Keep one-shot timer in `self.timers` until `take_events` pops it so an earlier
+                // callback in the same tick can still `cancel_timer(h)`.
+                self.pending_timers.push_back(QueuedUiEvent {
+                    callback: "OnTimer",
+                    closure_handle: entry.closure_handle,
+                    args: vec![Value::I32(h as i32), Value::I64(now_ms)],
+                    origin: EventOrigin::Timer {
+                        timer_handle: h,
+                        one_shot: true,
                     },
-                    release_after_take: None,
                 });
-            } else {
-                self.timers.remove(h);
-                self.pending_events.push_back(QueuedUiEvent {
-                    ev: CallbackEvent {
-                        callback: "OnTimer".to_string(),
-                        closure: entry.closure,
-                        args: vec![Value::I32(h as i32), Value::I64(now_ms)],
-                    },
-                    // Keep closure retained during `deliver`; enqueue `oxi_release` only after `take_events`.
-                    release_after_take: Some(entry.closure),
-                });
+                fired += 1;
             }
-            fired += 1;
         }
         fired
     }
@@ -463,8 +548,15 @@ impl UiInstanceState {
         !self.releases.is_empty()
     }
 
+    fn has_pending_action_or_release(&self) -> bool {
+        !self.pending_actions.is_empty() || !self.releases.is_empty()
+    }
+
     fn has_pending_work(&self) -> bool {
-        !self.pending_events.is_empty() || !self.releases.is_empty()
+        !self.pending_actions.is_empty()
+            || !self.pending_changes.is_empty()
+            || !self.pending_timers.is_empty()
+            || !self.releases.is_empty()
     }
 }
 
@@ -579,7 +671,8 @@ impl Capability for UiCap {
         match func.name.as_str() {
             "get_i64" | "get_bool" | "get_str" => {
                 let key = Self::str_arg(args, 0)?;
-                if !is_valid_script_key(&key) {
+                if !self.inst.lock().key_is_allowed(&key) {
+                    tracing::warn!(page = %self.ns, key = %key, "host:ui: denied script read outside state-keys");
                     return Err(HostError::Denied);
                 }
                 match (func.name.as_str(), self.store.get(&self.ns, &key)) {
@@ -592,7 +685,8 @@ impl Capability for UiCap {
             }
             "set_i64" | "set_bool" | "set_str" => {
                 let key = Self::str_arg(args, 0)?;
-                if !is_valid_script_key(&key) {
+                if !self.inst.lock().key_is_allowed(&key) {
+                    tracing::warn!(page = %self.ns, key = %key, "host:ui: denied script write outside state-keys");
                     return Err(HostError::Denied);
                 }
                 let val = match func.name.as_str() {
@@ -622,16 +716,17 @@ impl Capability for UiCap {
                     Self::push_release(&mut inst, closure)?;
                     return Err(HostError::Denied);
                 }
-                if let Some(old) = inst.actions.get(&action).copied() {
-                    Self::push_release(&mut inst, old)?;
-                    inst.actions.insert(action, closure);
-                    return Ok(None);
-                }
-                if inst.actions.len() >= MAX_ACTIONS {
+                if !inst.actions.contains_key(&action) && inst.actions.len() >= MAX_ACTIONS {
                     Self::push_release(&mut inst, closure)?;
                     return Err(HostError::Status(STATUS_LIMIT));
                 }
-                inst.actions.insert(action, closure);
+                let Some(handle) = inst.closures.insert(closure) else {
+                    Self::push_release(&mut inst, closure)?;
+                    return Err(HostError::Status(STATUS_LIMIT));
+                };
+                if let Some(old_handle) = inst.actions.insert(action, handle) {
+                    inst.invalidate_and_release_closure(old_handle)?;
+                }
                 Ok(None)
             }
             "watch" => {
@@ -659,20 +754,22 @@ impl Capability for UiCap {
                     Self::push_release(&mut inst, closure)?;
                     return Err(HostError::Denied);
                 }
-                if let Some(old) = inst.change_watchers.get(&key).copied() {
-                    Self::push_release(&mut inst, old)?;
-                    inst.change_watchers.insert(key.clone(), closure);
-                } else if inst.change_watchers.len() >= MAX_CHANGE_WATCHERS {
-                    Self::push_release(&mut inst, closure)?;
-                    return Err(HostError::Status(STATUS_LIMIT));
-                } else {
-                    if !inst.declared_keys.contains(&key)
-                        && inst.declared_keys.len() >= MAX_KEYS_PER_PAGE
+                let replacing = inst.change_watchers.contains_key(&key);
+                if !replacing {
+                    if inst.change_watchers.len() >= MAX_CHANGE_WATCHERS
+                        || (!inst.declared_keys.contains(&key)
+                            && inst.declared_keys.len() >= MAX_KEYS_PER_PAGE)
                     {
                         Self::push_release(&mut inst, closure)?;
                         return Err(HostError::Status(STATUS_LIMIT));
                     }
-                    inst.change_watchers.insert(key.clone(), closure);
+                }
+                let Some(handle) = inst.closures.insert(closure) else {
+                    Self::push_release(&mut inst, closure)?;
+                    return Err(HostError::Status(STATUS_LIMIT));
+                };
+                if let Some(old_handle) = inst.change_watchers.insert(key.clone(), handle) {
+                    inst.invalidate_and_release_closure(old_handle)?;
                 }
                 inst.declared_keys.insert(key.clone());
                 if let Some(val) = inst.host_snapshot.get(&key) {
@@ -693,19 +790,33 @@ impl Capability for UiCap {
                     Self::push_release(&mut inst, closure)?;
                     return Err(HostError::Status(STATUS_LIMIT));
                 }
+                let Some(closure_handle) = inst.closures.insert(closure) else {
+                    Self::push_release(&mut inst, closure)?;
+                    return Err(HostError::Status(STATUS_LIMIT));
+                };
                 inst.next_seq = inst.next_seq.wrapping_add(1);
                 let seq = inst.next_seq;
-                let due_ms = inst.now_ms.saturating_add(i64::from(ms_raw));
+                let nesting = inst.current_timer_nesting;
+                let delay_ms = if !repeating && nesting >= 1 {
+                    i64::from(ms_raw).max(MIN_NESTED_TIMEOUT_MS)
+                } else if repeating {
+                    i64::from(ms_raw).max(1)
+                } else {
+                    i64::from(ms_raw)
+                };
+                let due_ms = inst.now_ms.saturating_add(delay_ms);
                 let entry = TimerEntry {
                     due_ms,
-                    interval_ms: repeating.then_some(i64::from(ms_raw)),
-                    closure,
+                    interval_ms: repeating.then_some(delay_ms),
+                    closure_handle,
                     seq,
+                    nesting,
+                    enqueued: false,
                 };
                 match inst.timers.insert(entry) {
                     Some(handle) => Ok(Some(Value::I32(handle as i32))),
                     None => {
-                        Self::push_release(&mut inst, closure)?;
+                        inst.invalidate_and_release_closure(closure_handle)?;
                         Err(HostError::Status(STATUS_LIMIT))
                     }
                 }
@@ -715,7 +826,7 @@ impl Capability for UiCap {
                 let mut inst = self.inst.lock();
                 match inst.timers.remove(handle) {
                     Some(entry) => {
-                        Self::push_release(&mut inst, entry.closure)?;
+                        inst.invalidate_and_release_closure(entry.closure_handle)?;
                         Ok(None)
                     }
                     None => Err(HostError::Denied),
@@ -727,19 +838,67 @@ impl Capability for UiCap {
 
     fn take_events(&mut self, max: usize) -> Vec<CallbackEvent> {
         let mut inst = self.inst.lock();
-        let mut out = Vec::new();
-        while out.len() < max {
-            let Some(q) = inst.pending_events.pop_front() else {
-                break;
+        // Drain pending releases in their own Runtime::pump() turn before taking new events, and
+        // take at most one event per pump so cancellations / re-registrations during a callback
+        // immediately suppress subsequent events in the same tick (BA-S1-02 / BA-S1-08).
+        if max == 0 || !inst.releases.is_empty() {
+            return Vec::new();
+        }
+        loop {
+            let next_ev = if let Some(ev) = inst.pending_actions.pop_front() {
+                Some(ev)
+            } else if inst.allow_tick_events {
+                if let Some(ev) = inst.pending_changes.pop_front() {
+                    Some(ev)
+                } else {
+                    inst.pending_timers.pop_front()
+                }
+            } else {
+                None
             };
-            if let Some(rel) = q.release_after_take {
-                if inst.releases.len() < MAX_PENDING_RELEASES {
-                    inst.releases.push_back(rel);
+            let Some(q) = next_ev else {
+                return Vec::new();
+            };
+            let Some(&closure_ptr) = inst.closures.get(q.closure_handle) else {
+                continue;
+            };
+            match q.origin {
+                EventOrigin::Action | EventOrigin::Change(_) => {
+                    inst.current_timer_nesting = 0;
+                }
+                EventOrigin::Timer {
+                    timer_handle,
+                    one_shot,
+                } => {
+                    let (matched, nesting) = match inst.timers.get_mut(timer_handle) {
+                        Some(entry) if entry.closure_handle == q.closure_handle => {
+                            let nesting = entry.nesting;
+                            if !one_shot {
+                                entry.enqueued = false;
+                            }
+                            (true, nesting)
+                        }
+                        _ => (false, 0),
+                    };
+                    if !matched {
+                        continue;
+                    }
+                    inst.current_timer_nesting = nesting.saturating_add(1);
+                    if one_shot {
+                        inst.timers.remove(timer_handle);
+                        if let Some(ptr) = inst.closures.remove(q.closure_handle) {
+                            // Runs in the NEXT pump after `deliver` finishes.
+                            let _ = Self::push_release(&mut inst, ptr);
+                        }
+                    }
                 }
             }
-            out.push(q.ev);
+            return vec![CallbackEvent {
+                callback: q.callback.to_string(),
+                closure: closure_ptr,
+                args: q.args,
+            }];
         }
-        out
     }
 
     fn take_releases(&mut self, max: usize) -> Vec<u32> {
@@ -868,6 +1027,27 @@ fn compute_grants(needs: &[String], allowed: &[&'static str]) -> Result<Grants, 
     Ok(Grants::only(granted))
 }
 
+fn sanitize_diagnostic_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if ch == '\n' {
+            out.push('\n');
+        } else if ch == '\t' {
+            out.push(' ');
+        } else if ch.is_control() {
+            let code = ch as u32;
+            if code <= 0xff {
+                out.push_str(&format!("\\x{code:02x}"));
+            } else {
+                out.push_str(&format!("\\u{{{code:x}}}"));
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 fn format_runtime_error(err: &oxiscript_runtime::Error) -> String {
     match err {
         oxiscript_runtime::Error::Trap(info) => {
@@ -901,6 +1081,7 @@ pub struct PageScriptController {
     live: Option<LiveScript>,
     last_error: Option<String>,
     banner_node: Option<NodeId>,
+    dev_diagnostics: bool,
 }
 
 impl PageScriptController {
@@ -943,7 +1124,22 @@ impl PageScriptController {
             live: None,
             last_error: None,
             banner_node: None,
+            dev_diagnostics: false,
         }
+    }
+
+    pub fn set_dev_diagnostics(&mut self, enabled: bool) {
+        self.dev_diagnostics = enabled;
+    }
+
+    pub fn dev_diagnostics(&self) -> bool {
+        self.dev_diagnostics
+    }
+
+    fn set_error(&mut self, msg: String) {
+        let clean = sanitize_diagnostic_text(&msg);
+        tracing::warn!(page = %self.active_page_id, error = %clean, "OxiScript diagnostic");
+        self.last_error = Some(clean);
     }
 
     pub fn active_page_id(&self) -> &str {
@@ -999,7 +1195,19 @@ impl PageScriptController {
 
     /// Mirrors any externally modified visible keys from `state_mgr` into `PageStateStore` and
     /// enqueues `OnChange` callbacks for subscribed keys (delivered on the next `tick` / `pump`).
+    /// Also disowns any key whose last writer in `state_mgr` is no longer the script.
     pub fn observe_external_state(&mut self, state_mgr: &StateManager) {
+        let mut disowned = Vec::new();
+        for k in &self.active_script_keys {
+            if state_mgr.last_writer(k) != Some(KeyWriter::Script) {
+                disowned.push(k.clone());
+            }
+        }
+        for k in disowned {
+            self.active_script_keys.remove(&k);
+            self.store.disown_script_key(&self.active_page_id, &k);
+        }
+
         let Some(live) = self.live.as_mut() else {
             return;
         };
@@ -1026,9 +1234,9 @@ impl PageScriptController {
         }
     }
 
-    /// Switches logical page scope on navigation: drops non-`_` keys written by the outgoing
-    /// page's script from `state_mgr`, restores incoming page's saved script keys, and clears
-    /// outgoing instance if navigating to a different page.
+    /// Switches logical page scope on navigation: drops non-`_` keys whose last writer was the
+    /// outgoing page's script from `state_mgr`, restores incoming page's script-owned keys, and
+    /// clears outgoing instance if navigating to a different page.
     pub fn switch_page(
         &mut self,
         new_page_id: &str,
@@ -1036,10 +1244,12 @@ impl PageScriptController {
     ) -> bool {
         let page_changed = self.active_page_id != new_page_id;
         if page_changed {
+            let prev_page_id = std::mem::replace(&mut self.active_page_id, new_page_id.to_string());
             for k in self.active_script_keys.drain() {
-                state_mgr.remove(&k);
+                if !state_mgr.remove_if_script_owned(&k) {
+                    self.store.disown_script_key(&prev_page_id, &k);
+                }
             }
-            self.active_page_id = new_page_id.to_string();
             self.live = None;
             self.last_error = None;
             self.banner_node = None;
@@ -1082,7 +1292,7 @@ impl PageScriptController {
             return;
         }
         if scripts.len() > 1 {
-            self.last_error = Some(
+            self.set_error(
                 "OXS-E0000: at most one <script lang=\"oxs\"> tag per page is supported in 8.S1"
                     .to_string(),
             );
@@ -1094,7 +1304,7 @@ impl PageScriptController {
         let src_text = match Self::resolve_script_source(tag, page_ref, page_source) {
             Ok(s) => s,
             Err(e) => {
-                self.last_error = Some(e);
+                self.set_error(e);
                 self.update_diagnostic_banner(doc);
                 return;
             }
@@ -1103,7 +1313,7 @@ impl PageScriptController {
         let cached = match compile_cached(&src_text) {
             Ok(c) => c,
             Err(e) => {
-                self.last_error = Some(e);
+                self.set_error(e);
                 self.update_diagnostic_banner(doc);
                 return;
             }
@@ -1113,7 +1323,7 @@ impl PageScriptController {
         let grants = match compute_grants(&cached.needs, &allowed) {
             Ok(g) => g,
             Err(e) => {
-                self.last_error = Some(e);
+                self.set_error(e);
                 self.update_diagnostic_banner(doc);
                 return;
             }
@@ -1160,7 +1370,7 @@ impl PageScriptController {
                     Err(e) => {
                         self.store.restore_page_snapshot(page_id, page_snap);
                         self.ui_provider.clear_pending();
-                        self.last_error = Some(format_runtime_error(&e));
+                        self.set_error(format_runtime_error(&e));
                     }
                 }
             } else {
@@ -1181,7 +1391,7 @@ impl PageScriptController {
                     Err(e) => {
                         self.store.restore_page_snapshot(page_id, page_snap);
                         self.ui_provider.clear_pending();
-                        self.last_error = Some(format_runtime_error(&e));
+                        self.set_error(format_runtime_error(&e));
                     }
                 }
             }
@@ -1206,7 +1416,7 @@ impl PageScriptController {
             }
             Err(e) => {
                 self.ui_provider.clear_pending();
-                self.last_error = Some(format_runtime_error(&e));
+                self.set_error(format_runtime_error(&e));
             }
         }
         self.update_diagnostic_banner(doc);
@@ -1230,41 +1440,102 @@ impl PageScriptController {
             .map_err(|e| format!("failed to load script `{rel}`: {e}"))
     }
 
-    /// Runs `rt.pump()` (delivering queued callbacks + `oxi_release` + between-event GC),
+    /// Pumps queued callbacks + releases up to the per-turn fuel and callback budgets.
+    fn pump_live_bounded(live: &mut LiveScript, include_tick_events: bool) -> Result<(), String> {
+        if live.runtime.is_poisoned() {
+            return Ok(());
+        }
+        if let Some(u) = &live.ui_inst {
+            u.lock().allow_tick_events = include_tick_events;
+        }
+        let mut total_fuel = 0u64;
+        let mut callbacks_run = 0usize;
+        let mut result = Ok(());
+        for _ in 0..(MAX_CALLBACKS_PER_TURN * 4) {
+            let has_work = live.ui_inst.as_ref().is_some_and(|u| {
+                let g = u.lock();
+                if include_tick_events {
+                    g.has_pending_work()
+                } else {
+                    g.has_pending_action_or_release()
+                }
+            });
+            if !has_work {
+                break;
+            }
+            match live.runtime.pump() {
+                Ok(stats) => {
+                    if let Some(u) = &live.ui_inst {
+                        u.lock().current_timer_nesting = 0;
+                    }
+                    if stats.delivered > 0 {
+                        callbacks_run += stats.delivered;
+                        total_fuel = total_fuel.saturating_add(live.runtime.last_fuel_used());
+                    }
+                    if total_fuel >= MAX_PUMP_FUEL_PER_TURN || callbacks_run >= MAX_CALLBACKS_PER_TURN {
+                        // Drain any releases queued by the last callback (`take_events` returns []
+                        // while releases are pending).
+                        for _ in 0..8 {
+                            let more_rel = live
+                                .ui_inst
+                                .as_ref()
+                                .is_some_and(|u| u.lock().has_pending_releases());
+                            if !more_rel {
+                                break;
+                            }
+                            if let Err(e) = live.runtime.pump() {
+                                result = Err(format_runtime_error(&e));
+                                break;
+                            }
+                        }
+                        break;
+                    }
+                }
+                Err(e) => {
+                    if let Some(u) = &live.ui_inst {
+                        u.lock().current_timer_nesting = 0;
+                    }
+                    result = Err(format_runtime_error(&e));
+                    break;
+                }
+            }
+        }
+        if let Some(u) = &live.ui_inst {
+            u.lock().allow_tick_events = false;
+        }
+        result
+    }
+
+    /// Runs `rt.pump()` (delivering queued actions + `oxi_release` + between-event GC),
     /// advances initial `oxi_tick(now_ms)`, and mirrors script dirty keys to `state_mgr`.
     fn post_guest_step(&mut self, state_mgr: &mut StateManager, now_ms: i64) -> bool {
         let mut error_msg: Option<String> = None;
         let mut render_wanted = false;
 
         if let Some(live) = self.live.as_mut() {
-            if !live.runtime.is_poisoned() {
-                if let Err(e) = live.runtime.pump() {
-                    error_msg = Some(format_runtime_error(&e));
-                } else {
-                    let more_releases = live
-                        .ui_inst
-                        .as_ref()
-                        .is_some_and(|u| u.lock().has_pending_releases());
-                    if more_releases {
-                        if let Err(e) = live.runtime.pump() {
-                            error_msg = Some(format_runtime_error(&e));
-                        }
-                    }
-                }
+            if let Err(err) = Self::pump_live_bounded(live, false) {
+                error_msg = Some(err);
             }
             if error_msg.is_none() && !live.runtime.is_poisoned() {
                 match live.runtime.tick(now_ms) {
-                    Ok(next) => live.next_oxi_tick_ms = (next >= 0).then_some(next),
+                    Ok(next) => {
+                        live.next_oxi_tick_ms = (next >= 0)
+                            .then(|| next.max(now_ms.saturating_add(MIN_NESTED_TIMEOUT_MS)));
+                    }
                     Err(e) => error_msg = Some(format_runtime_error(&e)),
                 }
             }
             if let Some(u) = &live.ui_inst {
-                render_wanted |= u.lock().take_render_requested();
+                let mut g = u.lock();
+                render_wanted |= g.take_render_requested();
+                if error_msg.is_none() {
+                    error_msg = g.action_queue_error.take();
+                }
             }
         }
 
         if let Some(err) = error_msg {
-            self.last_error = Some(err);
+            self.set_error(err);
             render_wanted = true;
         }
 
@@ -1320,8 +1591,8 @@ impl PageScriptController {
             if let Some(u) = &live.ui_inst {
                 u.lock().queue_action(clean);
             }
-            if let Err(e) = live.runtime.pump() {
-                error_msg = Some(format_runtime_error(&e));
+            if let Err(err) = Self::pump_live_bounded(live, false) {
+                error_msg = Some(err);
             }
         }
 
@@ -1345,11 +1616,15 @@ impl PageScriptController {
         }
 
         let render_wanted = if let Some(err) = error_msg {
-            self.last_error = Some(err);
+            self.set_error(err);
             self.update_diagnostic_banner(doc);
             true
         } else {
-            self.post_guest_step(state_mgr, now_ms)
+            let rendered = self.post_guest_step(state_mgr, now_ms);
+            if self.last_error.is_some() {
+                self.update_diagnostic_banner(doc);
+            }
+            rendered
         };
         Some(render_wanted)
     }
@@ -1391,32 +1666,28 @@ impl PageScriptController {
             return false;
         }
 
-        let mut error_msg: Option<String> = None;
-        if let Err(e) = live.runtime.pump() {
-            error_msg = Some(format_runtime_error(&e));
-        } else if live
-            .ui_inst
-            .as_ref()
-            .is_some_and(|u| u.lock().has_pending_releases())
-        {
-            if let Err(e) = live.runtime.pump() {
-                error_msg = Some(format_runtime_error(&e));
-            }
-        }
+        let mut error_msg = Self::pump_live_bounded(live, true).err();
 
         if error_msg.is_none() && !live.runtime.is_poisoned() {
             match live.runtime.tick(now_ms) {
-                Ok(next) => live.next_oxi_tick_ms = (next >= 0).then_some(next),
+                Ok(next) => {
+                    live.next_oxi_tick_ms = (next >= 0)
+                        .then(|| next.max(now_ms.saturating_add(MIN_NESTED_TIMEOUT_MS)));
+                }
                 Err(e) => error_msg = Some(format_runtime_error(&e)),
             }
         }
 
         let mut render_wanted = false;
         if let Some(u) = &live.ui_inst {
-            render_wanted |= u.lock().take_render_requested();
+            let mut g = u.lock();
+            render_wanted |= g.take_render_requested();
+            if error_msg.is_none() {
+                error_msg = g.action_queue_error.take();
+            }
         }
         if let Some(err) = error_msg {
-            self.last_error = Some(err);
+            self.set_error(err);
             self.update_diagnostic_banner(doc);
             render_wanted = true;
         }
@@ -1487,7 +1758,12 @@ impl PageScriptController {
         title.style.fg = AnsiColor::TrueColor(255, 210, 120);
 
         let mut body = Node::new(NodeTag::Text);
-        body.text = Some(msg.clone());
+        let display_msg = if self.dev_diagnostics {
+            sanitize_diagnostic_text(msg)
+        } else {
+            "Script error".to_string()
+        };
+        body.text = Some(display_msg);
         body.style.wrap = WrapMode::Word;
         body.style.fg = AnsiColor::TrueColor(255, 240, 240);
 

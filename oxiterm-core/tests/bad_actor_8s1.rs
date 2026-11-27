@@ -3,7 +3,7 @@
 //! `ba_s1_*` tests are findings (they FAIL on f9b8d66 and describe the expected behaviour);
 //! `probe_*` tests are attacks that held and stay as regression tests.
 //! Report: docs/stages/8.S1/bad-actor.md.
-#![allow(clippy::too_many_lines)]
+#![allow(clippy::too_many_lines, clippy::doc_markdown, clippy::cast_possible_wrap)]
 
 use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -435,7 +435,7 @@ fn probe_two_sessions_same_page_are_isolated() {
 #[test]
 fn probe_reserved_keys_denied_even_if_listed() {
     let page = r#"<screen>
-  <script lang="oxs" state-keys="_app_token, _username, ok">
+  <script lang="oxs" state-keys="_app_token, _username, ok, w1, w2, w3, w4, w5">
     import { Ui } from "host:ui";
     function st(r: Result<void, i32>): i64 {
       switch (r.kind) {

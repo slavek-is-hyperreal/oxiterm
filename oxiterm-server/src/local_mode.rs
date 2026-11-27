@@ -323,18 +323,14 @@ impl LocalIndex {
             let Some(resolved) = oxiterm_proto::pathsafe::resolve_media(Some(&canon_base), Some(&canon_base), &rel) else {
                 continue;
             };
-            let Ok(meta) = std::fs::symlink_metadata(&resolved) else { continue };
-            if !meta.is_file()
-                || meta.len() > MAX_PAGE_BYTES
-                || script_total + meta.len() > MAX_TOTAL_BYTES
-                || crate::pathsafe::meta_multi_linked(&meta)
-            {
+            let Ok(src_text) = oxiterm_proto::pathsafe::read_plain_text_checked(&canon_base, &resolved, MAX_PAGE_BYTES) else {
+                continue;
+            };
+            if script_total + src_text.len() as u64 > MAX_TOTAL_BYTES {
                 continue;
             }
-            if let Ok(src_text) = std::fs::read_to_string(&resolved) {
-                script_total += src_text.len() as u64;
-                scripts.insert(rel, src_text);
-            }
+            script_total += src_text.len() as u64;
+            scripts.insert(rel, src_text);
         }
         Some(Self {
             pages_json: serde_json::to_vec(&idx.pages).ok()?,

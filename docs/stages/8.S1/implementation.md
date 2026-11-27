@@ -112,3 +112,17 @@ Defined in `oxiscript/oxiscript-abi/idl/ui.idl` (`oxiscript_abi::idl::UI_IDL`), 
 - **Multiple `<script lang="oxs">` tags per page**: Currently constrained to at most one `<script lang="oxs">` per `.thtml` page (a clear diagnostic banner is shown if > 1 is present); composing multiple modules or multiple script tags per page is deferred to follow-up slices.
 - **Script reload without `.thtml` edit during standalone `FsPageSource` file-watch**: `oxiterm-cli` watches referenced `.oxs` files alongside `.thtml`, whereas raw `MemPageSource` tests reload on `InputEvent::Reload` after updating page/script content.
 - **Open question**: Should `oxiscript/oxiscript-cli/templates/oxiui-page` (and `bad_actor_8t` corpus examples if any) be migrated off the widget-creating placeholder `idl/ui.idl` (`ui.page`, `ui.button`, `ui.text`) to `host:ui@1` in a follow-up UI-widget slice, or kept scoped as a separate template until Stage 8.G?
+
+## 8. Deferred BAD ACTOR Design Notes (N-2, N-4, N-5)
+
+Recorded from `docs/stages/8.S1/bad-actor.md` (no code changes in this pass; kept for owner/follow-up stages):
+
+- **N-2 — Local mode ships every page and script (`OXITERM_LOCAL_MODE=1`)**:
+  - *Issue*: `LocalIndex::build` bundles every `.thtml` page (including inline scripts) and every referenced `.oxs` under the app root into `pages.json`, with no per-page "server-only" opt-out.
+  - *Status & Recommendation*: Now tracked as stage **U.Mix** (`docs/roadmap/oxiui.md`, owner decision **D-40** in `docs/roadmap/oxiscript.md`; not implemented in 8.S1). Add a per-page opt-out (e.g., `<screen local="false">` or `<script lang="oxs" server-only="true">`) or an app manifest allowlist/denylist checked by `LocalIndex::build` so sensitive pages and scripts stay strictly server-streamed even when local mode is enabled for the rest of the app.
+- **N-4 — Scripts can shadow actions / reserved exports / `@host` `(i32, i32)` arity matching**:
+  - *Issue*: A script `on_action(name)` or `@host export name` silently shadows built-in or App Server actions of the same name (`try_dispatch` skipped); `export_type` does not filter reserved ABI exports (`oxi_init`, etc.); and a `@host export` with two `i32` parameters is treated as `(ptr, len)` string-taking, which passes string pointers/lengths to unrelated `(i32, i32)` functions.
+  - *Recommendation*: (1) Filter out reserved ABI export names (`oxiscript_abi::exports::is_reserved_export_name`) in `try_handle_action` so reserved names fall through rather than showing an error banner; (2) require an explicit `oxs:` prefix or page opt-in before shadowing App Server / built-in actions (or log a warning); (3) add explicit export type metadata in a future ABI minor bump or restrict `event-htmx` string arguments to `ui.on_action(name, cb)` so `(i32, i32)` `@host` exports are never misbound.
+- **N-5 — Guest compilation and execution hold `session.state.write()`**:
+  - *Issue*: `load_for_doc`, `try_handle_action`, and `tick` acquire `session.state.write()` across script compilation and Wasm execution, blocking App Server push updates for ~4–25 ms per turn (or compile time on load/reload).
+  - *Recommendation*: Snapshot visible keys under a brief `session.state.read()` lock, release `session.state` while compiling (`compile_cached`) and executing Wasm (`pump` / `call_export` / `tick`), and re-acquire `session.state.write()` briefly afterward to flush `dirty_keys` (respecting `KeyWriter` so concurrent external pushes win). Track this for `U.Cpu`.

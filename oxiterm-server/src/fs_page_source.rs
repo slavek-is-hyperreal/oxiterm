@@ -92,17 +92,8 @@ impl PageSource for FsPageSource {
         let root = self.root();
         let resolved = crate::pathsafe::resolve_media(page.actual.parent(), Some(&root), target)
             .ok_or(PageError::Unavailable)?;
-        if resolved
-            .components()
-            .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
-        {
-            return Err(PageError::Unavailable);
-        }
-        let meta = std::fs::symlink_metadata(&resolved).map_err(|_| PageError::Unavailable)?;
-        if !meta.is_file() || meta.len() > MAX_SCRIPT_BYTES || crate::pathsafe::meta_multi_linked(&meta) {
-            return Err(PageError::Unavailable);
-        }
-        std::fs::read_to_string(&resolved).map_err(|e| PageError::Load(e.to_string()))
+        oxiterm_proto::pathsafe::read_plain_text_checked(&root, &resolved, MAX_SCRIPT_BYTES)
+            .map_err(|_| PageError::Unavailable)
     }
 }
 

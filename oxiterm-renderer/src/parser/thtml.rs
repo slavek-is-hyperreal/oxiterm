@@ -76,6 +76,9 @@ pub fn extract_style_block(html: &str) -> (String, String) {
 ///
 /// Supports self-closing `<script lang="oxs" src="..." />` and paired
 /// `<script lang="oxs">...</script>` blocks while ignoring HTML comments.
+/// The body of an inline `<script>` is scanned using OxiScript string/comment/template rules so
+/// `"</script>"` inside a string literal or comment does not terminate the tag early and script
+/// source can never spill into the THTML node tree.
 pub fn extract_script_blocks(html: &str) -> Result<(String, Vec<ScriptTag>)> {
     let mut cleaned = String::with_capacity(html.len());
     let mut scripts = Vec::new();
@@ -103,16 +106,11 @@ pub fn extract_script_blocks(html: &str) -> Result<(String, Vec<ScriptTag>)> {
                 let parsed = if self_closing {
                     parse_script_tag(attr_slice, None)?
                 } else {
-                    let close_rel = lower[tag_end..]
-                        .find("</script")
+                    let (body_end, after_close) = find_script_close(html, tag_end)
                         .ok_or_else(|| anyhow!("unclosed <script> block (missing </script>)"))?;
-                    let body_end = tag_end + close_rel;
-                    let close_gt = html[body_end..]
-                        .find('>')
-                        .ok_or_else(|| anyhow!("malformed </script> closing tag"))?;
                     let body = &html[tag_end..body_end];
                     let script = parse_script_tag(attr_slice, Some(body))?;
-                    i = body_end + close_gt + 1;
+                    i = after_close;
                     scripts.push(script);
                     continue;
                 };
@@ -127,6 +125,114 @@ pub fn extract_script_blocks(html: &str) -> Result<(String, Vec<ScriptTag>)> {
     }
 
     Ok((cleaned, scripts))
+}
+
+/// Scans an inline `<script>` body starting at `start` using OxiScript's lexical rules for
+/// strings, template literals (`${...}`), line comments, and block comments so `</script>` inside
+/// a literal or comment cannot terminate the script early. Returns `(body_end, after_close_gt)`.
+fn find_script_close(html: &str, start: usize) -> Option<(usize, usize)> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Brace {
+        Plain,
+        Template,
+    }
+    fn scan_quoted(b: &[u8], mut i: usize, quote: u8) -> usize {
+        i += 1;
+        while i < b.len() {
+            if b[i] == b'\\' && i + 1 < b.len() {
+                i += 2;
+                continue;
+            }
+            if b[i] == quote {
+                return i + 1;
+            }
+            i += 1;
+        }
+        b.len()
+    }
+    fn scan_template_text(b: &[u8], mut i: usize, braces: &mut Vec<Brace>) -> usize {
+        while i < b.len() {
+            if b[i] == b'\\' && i + 1 < b.len() {
+                i += 2;
+                continue;
+            }
+            if b[i] == b'`' {
+                return i + 1;
+            }
+            if b[i] == b'$' && i + 1 < b.len() && b[i + 1] == b'{' {
+                braces.push(Brace::Template);
+                return i + 2;
+            }
+            i += 1;
+        }
+        b.len()
+    }
+
+    let b = html.as_bytes();
+    let n = b.len();
+    let mut i = start;
+    let mut braces: Vec<Brace> = Vec::new();
+    while i < n {
+        match b[i] {
+            b'"' | b'\'' => {
+                i = scan_quoted(b, i, b[i]);
+            }
+            b'`' => {
+                i = scan_template_text(b, i + 1, &mut braces);
+            }
+            b'/' if i + 1 < n && b[i + 1] == b'/' => {
+                i += 2;
+                while i < n && b[i] != b'\n' && b[i] != b'\r' {
+                    i += 1;
+                }
+            }
+            b'/' if i + 1 < n && b[i + 1] == b'*' => {
+                i += 2;
+                let mut closed = false;
+                while i + 1 < n {
+                    if b[i] == b'*' && b[i + 1] == b'/' {
+                        i += 2;
+                        closed = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                if !closed {
+                    return None;
+                }
+            }
+            b'{' if !braces.is_empty() => {
+                braces.push(Brace::Plain);
+                i += 1;
+            }
+            b'}' if !braces.is_empty() => {
+                if braces.pop() == Some(Brace::Template) {
+                    i = scan_template_text(b, i + 1, &mut braces);
+                } else {
+                    i += 1;
+                }
+            }
+            b'<' if i + 8 <= n && b[i..i + 8].eq_ignore_ascii_case(b"</script") => {
+                let after = i + 8;
+                let boundary = b.get(after).is_some_and(|c| c.is_ascii_whitespace() || *c == b'>');
+                if boundary {
+                    let mut gt = after;
+                    while gt < n && b[gt].is_ascii_whitespace() {
+                        gt += 1;
+                    }
+                    if b.get(gt) == Some(&b'>') {
+                        return Some((i, gt + 1));
+                    }
+                    return None;
+                }
+                i += 1;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    None
 }
 
 fn find_tag_close(html: &str, start: usize) -> Option<(usize, bool)> {
@@ -1041,5 +1147,27 @@ mod tests {
         assert!(THTMLParser::parse(r#"<screen><script lang="js">1</script></screen>"#).is_err());
         assert!(THTMLParser::parse(r#"<screen><script lang="oxs" src="a.oxs">code()</script></screen>"#).is_err());
         assert!(THTMLParser::parse(r#"<screen><script lang="oxs"></script></screen>"#).is_err());
+        assert!(THTMLParser::parse(r#"<screen><script lang="oxs">const s = "unterminated </script>"#).is_err());
+    }
+
+    #[test]
+    fn test_inline_script_close_tag_inside_literals_and_comments() {
+        let input = r#"<screen>
+  <script lang="oxs">
+    // </script> in line comment
+    /* </script> in block comment */
+    const A: string = "</script>";
+    const B: string = `</script> ${"nested </script>"} </script>`;
+    export function main(): void {}
+  </script>
+  <text>visible</text>
+</screen>"#;
+        let doc = THTMLParser::parse(input).unwrap();
+        assert_eq!(doc.scripts().len(), 1);
+        let inline = doc.scripts()[0].inline.as_deref().unwrap();
+        assert!(inline.contains("const A: string = \"</script>\";"));
+        assert!(inline.contains("const B: string"));
+        let texts: Vec<&str> = doc.arena.iter().filter_map(|(_, n)| n.text.as_deref()).collect();
+        assert_eq!(texts, vec!["visible"]);
     }
 }

@@ -631,7 +631,7 @@ fn concurrent_write_ordering_last_write_wins() {
     use oxiterm_proto::input::AppPatch;
     let page = r#"
 <screen>
-  <script lang="oxs" state-keys="shared">
+  <script lang="oxs" state-keys="shared, ticks">
     import { Ui, Timer } from "host:ui";
     export function main(ui: Ui): void {
       ui.set_str("shared", "init");
@@ -729,7 +729,7 @@ fn explicit_key_visibility_and_page_state_keys_attribute() {
 "#;
     let page_granted = r#"
 <screen>
-  <script lang="oxs" state-keys="granted_a, _username">
+  <script lang="oxs" state-keys="granted_a, _username, seen_granted, unlisted_watch_err, under_get_err, unlisted_set_err">
     import { Ui } from "host:ui";
     export function main(ui: Ui): void {
       const a = ui.get_str("granted_a");
@@ -739,6 +739,10 @@ fn explicit_key_visibility_and_page_state_keys_attribute() {
       const denied_watch = ui.watch("other_ext");
       if (denied_watch.kind === "err") {
         ui.set_i64("unlisted_watch_err", denied_watch.error as i64);
+      }
+      const denied_set = ui.set_str("other_ext", "nope");
+      if (denied_set.kind === "err") {
+        ui.set_i64("unlisted_set_err", denied_set.error as i64);
       }
       const denied_under = ui.get_str("_username");
       if (denied_under.kind === "err") {
@@ -804,7 +808,221 @@ fn explicit_key_visibility_and_page_state_keys_attribute() {
         let s = session.state.read();
         assert_eq!(s.get("seen_granted"), Some(&StateValue::Str("hello_grant".into())));
         assert_eq!(s.get("unlisted_watch_err"), Some(&StateValue::Int(i64::from(STATUS_DENIED))));
+        assert_eq!(s.get("unlisted_set_err"), Some(&StateValue::Int(i64::from(STATUS_DENIED))));
         assert_eq!(s.get("under_get_err"), Some(&StateValue::Int(i64::from(STATUS_DENIED))));
         assert_eq!(s.get("_username"), Some(&StateValue::Str("alice".into())));
+    }
+}
+
+#[test]
+fn serialized_frames_never_contain_inline_script_with_closing_tag_literal() {
+    use oxiterm_renderer::render::display_list::DisplayList;
+    use oxiterm_renderer::render::wire;
+
+    #[derive(Clone, Default)]
+    struct WireCaptureSink {
+        frames: Arc<StdMutex<Vec<Vec<u8>>>>,
+        cells: Arc<StdMutex<String>>,
+    }
+    impl FrameSink for WireCaptureSink {
+        fn send_frame(&mut self, _f: &CellBuffer, back: &CellBuffer) -> anyhow::Result<bool> {
+            let txt: String = back.cells.iter().map(|c| c.ch).collect();
+            *self.cells.lock().unwrap() = txt;
+            Ok(true)
+        }
+        fn send_display_list(&mut self, list: &DisplayList) -> anyhow::Result<bool> {
+            self.frames.lock().unwrap().push(wire::encode_for(list, 3));
+            Ok(true)
+        }
+    }
+
+    let page = r#"<screen>
+  <script lang="oxs">
+    import { Ui } from "host:ui";
+    const CLOSE: string = "</script>";
+    const SECRET: string = "hunter2-inline-secret";
+    export function main(ui: Ui): void {
+      ui.set_str("tag_len", `${CLOSE.byteLength}`);
+    }
+  </script>
+  <text>public-ui-only</text>
+</screen>"#;
+
+    for gui in [false, true] {
+        let sink = WireCaptureSink::default();
+        let src = Arc::new(MutablePageSource::new(&[("index.thtml", page)], &[]));
+        let clock = FakeClock::new();
+        let session = Arc::new(SessionState::new(1, Arc::new(clock.clone())));
+        session.display_list_client.store(gui, std::sync::atomic::Ordering::SeqCst);
+        *session.dims.write() = PtyDimensions::clamped(80, 24);
+        let pr = src.resolve(None, "index.thtml", false).unwrap();
+        let doc = src.load(&pr, if gui { RenderMode::Gui } else { RenderMode::Tui }).unwrap();
+        let q = MemoryQueue::new(64);
+        let handles = LoopHandles {
+            state: Arc::clone(&session),
+            events_in: Arc::new(Mutex::new(q.clone())),
+            events_out: Arc::new(q),
+            host: Arc::new(NoopHost),
+        };
+        let mut el = EventLoop::new(handles, Arc::new(EventBus::new()), Box::new(sink.clone()), src, doc);
+        el.clock = Arc::new(clock.clone());
+        el.source_path = Some(pr.actual);
+        el.base_source_path = Some(pr.base);
+        el.prepare_session();
+        assert!(el.script.last_error().is_none(), "{:?}", el.script.last_error());
+        assert_eq!(session.state.read().get("tag_len"), Some(&StateValue::Str("9".into())));
+        advance(&mut el, &clock, 10);
+
+        let cell_text = sink.cells.lock().unwrap().clone();
+        assert!(!cell_text.contains("hunter2") && !cell_text.contains("SECRET"));
+        for frame in sink.frames.lock().unwrap().iter() {
+            let lossy = String::from_utf8_lossy(frame);
+            assert!(!lossy.contains("hunter2"), "display list frame leaked script source");
+            assert!(!lossy.contains("SECRET"), "display list frame leaked script source");
+        }
+    }
+}
+
+#[test]
+fn navigation_state_ownership_both_orders_and_htmx_overwrite() {
+    use oxiterm_proto::input::AppPatch;
+    let a = r#"<screen>
+  <script lang="oxs">
+    import { Ui } from "host:ui";
+    export function main(ui: Ui): void {
+      if (ui.get_str("msg").kind === "err") {
+        ui.set_str("msg", "from script");
+      }
+      ui.on_action("write_again", (_a: string) => {
+        ui.set_str("msg", "from script 2");
+      });
+    }
+  </script>
+  <text bind-state="msg">-</text>
+</screen>"#;
+    let b = r#"<screen><text bind-state="msg">-</text></screen>"#;
+    let src = Arc::new(MutablePageSource::new(&[("a.thtml", a), ("b.thtml", b)], &[]));
+
+    // Order 1: script writes `msg`, App Server writes `msg`, navigate to B, then back to A.
+    let (mut el, session, clock) = make_loop(src.clone(), "a.thtml");
+    assert_eq!(session.state.read().get("msg"), Some(&StateValue::Str("from script".into())));
+    let t = MonoTime::from_duration(Duration::from_millis(5));
+    clock.set(t);
+    el.handle_event(InputEvent::PushPatch(AppPatch(serde_json::json!({ "msg": "from server" }))), t);
+    el.tick(t);
+    el.handle_htmx_target(NodeId(0), "b.thtml");
+    assert_eq!(session.state.read().get("msg"), Some(&StateValue::Str("from server".into())));
+    el.handle_htmx_target(NodeId(0), "a.thtml");
+    assert_eq!(
+        session.state.read().get("msg"),
+        Some(&StateValue::Str("from server".into())),
+        "returning to A must not restore stale script value over App Server's value"
+    );
+
+    // Order 2: App Server writes `msg`, then script writes `msg`, then navigate to B -> cleared.
+    el.handle_htmx_target(NodeId(0), "write_again");
+    assert_eq!(session.state.read().get("msg"), Some(&StateValue::Str("from script 2".into())));
+    el.handle_htmx_target(NodeId(0), "b.thtml");
+    assert_eq!(session.state.read().get("msg"), None);
+
+    // Order 3: script writes `msg`, built-in `event-htmx` overwrites `msg`, navigate to B -> kept.
+    el.handle_htmx_target(NodeId(0), "a.thtml");
+    el.handle_htmx_target(NodeId(0), "write_again");
+    el.handle_htmx_target(NodeId(0), "set:msg=from_htmx");
+    el.handle_htmx_target(NodeId(0), "b.thtml");
+    assert_eq!(session.state.read().get("msg"), Some(&StateValue::Str("from_htmx".into())));
+}
+
+#[test]
+fn on_change_reregister_and_on_action_reregister_purge_stale_closures() {
+    use oxiterm_proto::input::AppPatch;
+    let page = r#"<screen>
+  <script lang="oxs">
+    import { Ui } from "host:ui";
+    export function main(ui: Ui): void {
+      ui.on_change("k", (_k: string) => {
+        ui.set_i64("old_change_ran", 1i64);
+      });
+      ui.on_action("swap", (_a: string) => {
+        // Replace on_change("k") while an OnChange("k") event for the old closure is already queued.
+        ui.on_change("k", (_k2: string) => {
+          ui.set_i64("new_change_ran", 1i64);
+        });
+      });
+      ui.on_action("act", (_a: string) => {
+        ui.set_i64("old_act", 1i64);
+      });
+      ui.on_action("act", (_a: string) => {
+        ui.set_i64("new_act", 1i64);
+      });
+    }
+  </script>
+  <text>x</text>
+</screen>"#;
+    let src = Arc::new(MutablePageSource::new(&[("index.thtml", page)], &[]));
+    let (mut el, session, clock) = make_loop(src, "index.thtml");
+    assert!(el.script.last_error().is_none(), "{:?}", el.script.last_error());
+
+    // Queue OnChange("k") for the old closure, then trigger `swap` before `tick`.
+    let t = MonoTime::from_duration(Duration::from_millis(10));
+    clock.set(t);
+    el.handle_event(InputEvent::PushPatch(AppPatch(serde_json::json!({ "k": "v1" }))), t);
+    el.handle_htmx_target(NodeId(0), "swap");
+    el.tick(t);
+    assert!(!el.script.is_poisoned(), "{:?}", el.script.last_error());
+    assert_eq!(session.state.read().get("old_change_ran"), None);
+
+    el.handle_htmx_target(NodeId(0), "act");
+    assert_eq!(session.state.read().get("old_act"), None);
+    assert_eq!(session.state.read().get("new_act"), Some(&StateValue::Int(1)));
+}
+
+#[test]
+fn diagnostic_banner_hides_details_in_production_and_sanitizes_in_dev_mode() {
+    let bad_page = "<screen><script lang=\"oxs\" src=\"\u{1b}]0;evil\u{7}\u{1b}[2J\u{009b}bad.oxs\" /><text>ok</text></screen>";
+    let src = Arc::new(MutablePageSource::new(&[("index.thtml", bad_page)], &[]));
+
+    // Production default (`dev_mode = false`): generic "Script error" banner, details only in last_error/log.
+    let (el_prod, _s_prod, _c_prod) = make_loop(src.clone(), "index.thtml");
+    let prod_texts: Vec<String> = el_prod
+        .doc
+        .arena
+        .iter()
+        .filter_map(|(_, n)| n.text.clone())
+        .collect();
+    assert!(prod_texts.iter().any(|t| t == "Script error"), "{prod_texts:?}");
+    assert!(!prod_texts.iter().any(|t| t.contains("evil") || t.contains("bad.oxs")), "{prod_texts:?}");
+    assert!(el_prod.script.last_error().unwrap_or("").contains("bad.oxs"));
+
+    // Dev mode (`dev_mode = true`): detailed banner with control characters escaped.
+    let clock = FakeClock::new();
+    let session = Arc::new(SessionState::new(2, Arc::new(clock.clone())));
+    session.dev_mode.store(true, std::sync::atomic::Ordering::SeqCst);
+    *session.dims.write() = PtyDimensions::clamped(80, 24);
+    let pr = src.resolve(None, "index.thtml", false).unwrap();
+    let doc = src.load(&pr, RenderMode::Tui).unwrap();
+    let q = MemoryQueue::new(64);
+    let handles = LoopHandles {
+        state: Arc::clone(&session),
+        events_in: Arc::new(Mutex::new(q.clone())),
+        events_out: Arc::new(q),
+        host: Arc::new(NoopHost),
+    };
+    let mut el_dev = EventLoop::new(handles, Arc::new(EventBus::new()), Box::new(NullSink), src, doc);
+    el_dev.clock = Arc::new(clock);
+    el_dev.source_path = Some(pr.actual);
+    el_dev.base_source_path = Some(pr.base);
+    el_dev.prepare_session();
+
+    let dev_texts: Vec<String> = el_dev
+        .doc
+        .arena
+        .iter()
+        .filter_map(|(_, n)| n.text.clone())
+        .collect();
+    assert!(dev_texts.iter().any(|t| t.contains("bad.oxs")), "{dev_texts:?}");
+    assert!(dev_texts.iter().any(|t| t.contains("\\x1b")), "{dev_texts:?}");
+    for t in &dev_texts {
+        assert!(!t.chars().any(|c| c.is_control() && c != '\n'), "raw control char in {t:?}");
     }
 }
