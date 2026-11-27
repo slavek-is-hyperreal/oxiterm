@@ -1,0 +1,53 @@
+size 80x24
+== glyphs
+|┌──────────────────────────────────────────────────────────────────────────────┐|
+|│  # OxiTerm|  Build TUI apps like websites * livessh ssh.slavekm.pl -p 20236  │|
+|└──────────────────────────────────────────────────────────────────────────────┘|
+||
+| Server-side Rendered TUI Engine|
+||
+| Write declarative THTML & TCSS|
+| templates. Render identical reactive|
+| interfaces over SSH and Web.                        -::::::::::::::-|
+|                                                     :..............:|
+| ┌──────────────────────────────────────┐            :::-+=::.......:|
+| │                                      │            ::-++==--------:|
+| │ 1. Zero Client Install               │            :.:+++=::-::-:::|
+| │ Works in standard terminal emulators │            :..-==:..:::::.:|
+| │ over SSH.                            │            :..............:|
+| │                                      │            -::::::::::::::-|
+| └──────────────────────────────────────┘      Select a section to explore:|
+||
+| ┌──────────────────────────────────────┐   ┌───────────────┐ ┌───────────────┐|
+| │                                      │   │               │ │               │|
+| │ 2. 1 Application, 3 Projections      │   │               │ │               │|
+| │ Seamless rendering across SSH, Web,  │   │ Live Demos    │ │ 3 Step Guide  │|
+| │ and Mobile TUI.                      │   └───────────────┘ └───────────────┘|
+| │                                      │|
+== skip
+== styles
+0: 0-79 fg=reset bg=reset
+1: 0-0 fg=reset bg=reset | 1-11 fg=reset bg=reset bold | 12-42 fg=reset bg=reset | 43-78 fg=reset bg=reset bold | 79-79 fg=reset bg=reset
+2: 0-79 fg=reset bg=reset
+3: 0-79 fg=reset bg=reset bold
+4: 0-79 fg=reset bg=reset bold
+5: 0-79 fg=reset bg=reset bold
+6: 0-0 fg=reset bg=reset bold | 1-40 fg=reset bg=reset | 41-79 fg=reset bg=reset bold
+7: 0-0 fg=reset bg=reset bold | 1-40 fg=reset bg=reset | 41-79 fg=reset bg=reset bold
+8: 0-0 fg=reset bg=reset bold | 1-40 fg=reset bg=reset | 41-52 fg=reset bg=reset bold | 53-68 fg=reset bg=reset | 69-79 fg=reset bg=reset bold
+9: 0-52 fg=reset bg=reset bold | 53-68 fg=reset bg=reset | 69-79 fg=reset bg=reset bold
+10: 0-0 fg=reset bg=reset bold | 1-40 fg=reset bg=reset | 41-52 fg=reset bg=reset bold | 53-68 fg=reset bg=reset | 69-79 fg=reset bg=reset bold
+11: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-39 fg=reset bg=reset bold | 40-40 fg=reset bg=reset | 41-52 fg=reset bg=reset bold | 53-68 fg=reset bg=reset | 69-79 fg=reset bg=reset bold
+12: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-39 fg=reset bg=reset bold | 40-40 fg=reset bg=reset | 41-52 fg=reset bg=reset bold | 53-68 fg=reset bg=reset | 69-79 fg=reset bg=reset bold
+13: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-2 fg=reset bg=reset bold | 3-38 fg=reset bg=reset | 39-39 fg=reset bg=reset bold | 40-40 fg=reset bg=reset | 41-52 fg=reset bg=reset bold | 53-68 fg=reset bg=reset | 69-79 fg=reset bg=reset bold
+14: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-2 fg=reset bg=reset bold | 3-38 fg=reset bg=reset | 39-39 fg=reset bg=reset bold | 40-40 fg=reset bg=reset | 41-52 fg=reset bg=reset bold | 53-68 fg=reset bg=reset | 69-79 fg=reset bg=reset bold
+15: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-39 fg=reset bg=reset bold | 40-40 fg=reset bg=reset | 41-52 fg=reset bg=reset bold | 53-68 fg=reset bg=reset | 69-79 fg=reset bg=reset bold
+16: 0-0 fg=reset bg=reset bold | 1-40 fg=reset bg=reset | 41-46 fg=reset bg=reset bold | 47-74 fg=reset bg=reset | 75-79 fg=reset bg=reset bold
+17: 0-79 fg=reset bg=reset bold
+18: 0-0 fg=reset bg=reset bold | 1-40 fg=reset bg=reset | 41-79 fg=reset bg=reset bold
+19: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-39 fg=reset bg=reset bold | 40-40 fg=reset bg=reset | 41-79 fg=reset bg=reset bold
+20: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-39 fg=reset bg=reset bold | 40-40 fg=reset bg=reset | 41-79 fg=reset bg=reset bold
+21: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-2 fg=reset bg=reset bold | 3-38 fg=reset bg=reset | 39-39 fg=reset bg=reset bold | 40-40 fg=reset bg=reset | 41-45 fg=reset bg=reset bold | 46-55 fg=reset bg=reset | 56-63 fg=reset bg=reset bold | 64-75 fg=reset bg=reset | 76-79 fg=reset bg=reset bold
+22: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-2 fg=reset bg=reset bold | 3-38 fg=reset bg=reset | 39-39 fg=reset bg=reset bold | 40-40 fg=reset bg=reset | 41-79 fg=reset bg=reset bold
+23: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-39 fg=reset bg=reset bold | 40-40 fg=reset bg=reset | 41-79 fg=reset bg=reset bold
+== graphics 0

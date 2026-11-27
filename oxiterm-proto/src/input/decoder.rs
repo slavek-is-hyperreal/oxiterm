@@ -16,6 +16,10 @@ pub enum State {
     Escaped,
     /// Parsing a Control Sequence Introducer (CSI) parameter string.
     Csi,
+    /// Parsing a Single Shift 3 (ESC O) sequence (VT100/VT220 application cursor keys).
+    Ss3,
+    /// Parsing a VT52 DECID response prefix (`ESC /`).
+    Vt52Id,
     /// Reading Application Program Command (APC) blocks.
     Apc,
     /// Encountered an ESC while reading APC blocks, awaiting string terminator backslash.
@@ -201,12 +205,56 @@ impl InputStateMachine {
                 if byte == b'[' {
                     self.state = State::Csi;
                     None
+                } else if byte == b'O' {
+                    self.state = State::Ss3;
+                    None
+                } else if byte == b'/' {
+                    self.state = State::Vt52Id;
+                    None
                 } else if byte == b'_' {
                     self.state = State::Apc;
                     None
+                } else if let Some(cp) = Self::arrow_char(byte) {
+                    // VT52 cursor keys: ESC A / ESC B / ESC C / ESC D
+                    self.reset();
+                    Some(InputEvent::KeyPress(KeyEvent {
+                        codepoint: cp,
+                        modifiers: KeyModifiers::default(),
+                        kind: KeyKind::Press,
+                    }))
                 } else {
                     let data = self.buffer.as_slice().to_vec();
                     self.reset();
+                    Some(InputEvent::Unknown(data))
+                }
+            }
+            State::Ss3 => {
+                if self.buffer.push(byte).is_err() {
+                    self.reset();
+                    return None;
+                }
+                let data = self.buffer.as_slice().to_vec();
+                self.reset();
+                if let Some(cp) = Self::arrow_char(byte) {
+                    Some(InputEvent::KeyPress(KeyEvent {
+                        codepoint: cp,
+                        modifiers: KeyModifiers::default(),
+                        kind: KeyKind::Press,
+                    }))
+                } else {
+                    Some(InputEvent::Unknown(data))
+                }
+            }
+            State::Vt52Id => {
+                if self.buffer.push(byte).is_err() {
+                    self.reset();
+                    return None;
+                }
+                let data = self.buffer.as_slice().to_vec();
+                self.reset();
+                if byte == b'Z' || byte == b'K' {
+                    Some(InputEvent::CapabilityResponse(data))
+                } else {
                     Some(InputEvent::Unknown(data))
                 }
             }
@@ -222,6 +270,22 @@ impl InputStateMachine {
                     
                     let term = byte;
                     let seq_len = data.len();
+                    if seq_len == 3 {
+                        if let Some(cp) = Self::arrow_char(term) {
+                            return Some(InputEvent::KeyPress(KeyEvent {
+                                codepoint: cp,
+                                modifiers: KeyModifiers::default(),
+                                kind: KeyKind::Press,
+                            }));
+                        }
+                        if term == b'Z' {
+                            return Some(InputEvent::KeyPress(KeyEvent {
+                                codepoint: '\t',
+                                modifiers: KeyModifiers { shift: true, ..KeyModifiers::default() },
+                                kind: KeyKind::Press,
+                            }));
+                        }
+                    }
                     if seq_len > 3 {
                         let seq = &data[2..seq_len - 1];
                         match term {
@@ -285,6 +349,16 @@ impl InputStateMachine {
                     None
                 }
             }
+        }
+    }
+
+    const fn arrow_char(byte: u8) -> Option<char> {
+        match byte {
+            b'A' => Some('\u{F700}'), // Up
+            b'B' => Some('\u{F701}'), // Down
+            b'C' => Some('\u{F702}'), // Right
+            b'D' => Some('\u{F703}'), // Left
+            _ => None,
         }
     }
 
@@ -478,5 +552,27 @@ mod tests {
                 modifiers: KeyModifiers { shift: true, ctrl: true, ..KeyModifiers::default() },
             })
         );
+    }
+
+    #[test]
+    fn test_archaic_cursor_keys_and_vt52_id() {
+        let mut sm = InputStateMachine::new();
+        // CSI arrows + Shift-Tab
+        let evs = sm.feed_slice(b"\x1b[A\x1b[B\x1b[C\x1b[D\x1b[Z");
+        assert_eq!(evs.len(), 5);
+        assert!(matches!(evs[0], InputEvent::KeyPress(KeyEvent { codepoint: '\u{F700}', .. })));
+        assert!(matches!(evs[1], InputEvent::KeyPress(KeyEvent { codepoint: '\u{F701}', .. })));
+        assert!(matches!(evs[2], InputEvent::KeyPress(KeyEvent { codepoint: '\u{F702}', .. })));
+        assert!(matches!(evs[3], InputEvent::KeyPress(KeyEvent { codepoint: '\u{F703}', .. })));
+        assert!(matches!(evs[4], InputEvent::KeyPress(KeyEvent { codepoint: '\t', modifiers: KeyModifiers { shift: true, .. }, .. })));
+
+        // VT100 SS3 arrows + VT52 arrows + VT52 DECID
+        let evs2 = sm.feed_slice(b"\x1bOA\x1bOD\x1bB\x1bC\x1b/Z");
+        assert_eq!(evs2.len(), 5);
+        assert!(matches!(evs2[0], InputEvent::KeyPress(KeyEvent { codepoint: '\u{F700}', .. })));
+        assert!(matches!(evs2[1], InputEvent::KeyPress(KeyEvent { codepoint: '\u{F703}', .. })));
+        assert!(matches!(evs2[2], InputEvent::KeyPress(KeyEvent { codepoint: '\u{F701}', .. })));
+        assert!(matches!(evs2[3], InputEvent::KeyPress(KeyEvent { codepoint: '\u{F702}', .. })));
+        assert_eq!(evs2[4], InputEvent::CapabilityResponse(b"\x1b/Z".to_vec()));
     }
 }

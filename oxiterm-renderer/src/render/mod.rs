@@ -3,6 +3,7 @@
 //! Includes buffer allocation, character cell manipulation, terminal drawing diffs,
 //! and kitty/sixel graphics protocol emitters.
 
+pub mod archaic;
 pub mod buffer;
 pub mod build;
 pub mod cell_sink;

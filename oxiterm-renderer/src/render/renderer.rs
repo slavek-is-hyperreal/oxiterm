@@ -198,7 +198,8 @@ impl Renderer {
 
         let colors = precompute_inherited_colors(doc);
         let fonts = crate::font::resolve_fonts(doc, mode);
-        let built = build_display_list(doc, layout, &colors, &fonts, (start_x, start_y), (offset_x, offset_y), mode);
+        let static_draggable = !profile.archaic_level.allows_mouse();
+        let built = build_display_list(doc, layout, &colors, &fonts, (start_x, start_y), (offset_x, offset_y), mode, static_draggable);
 
         // 2. Completely clear the buffer to spaces (prevents artifacts/ghosting from previous
         //    frames). Expressed as a leading Fill so the list is self-contained.
@@ -319,19 +320,52 @@ impl Renderer {
         }
     }
 
-    fn unicode_block_fallback(
+    fn image_cell_fallback(
         img: &image::RgbaImage,
         abs_x: i32,
         abs_y: i32,
         width: u16,
         height: u16,
         buf: &mut CellBuffer,
+        level: oxiterm_proto::style::ArchaicLevel,
     ) {
-        let target_w = width as u32;
-        let target_h = (height as u32) * 2;
-        if target_w == 0 || target_h == 0 {
+        use oxiterm_proto::style::ArchaicLevel;
+        if width == 0 || height == 0 {
             return;
         }
+        if matches!(level, ArchaicLevel::A3 | ArchaicLevel::A4) {
+            let resized = image::imageops::resize(
+                img,
+                width as u32,
+                height as u32,
+                image::imageops::FilterType::Triangle,
+            );
+            for y in 0..height {
+                for x in 0..width {
+                    let px = resized.get_pixel(x as u32, y as u32);
+                    let ch = if px[3] >= 128 {
+                        crate::render::archaic::luminance_char(px[0], px[1], px[2])
+                    } else {
+                        ' '
+                    };
+                    Self::safe_set(
+                        buf,
+                        abs_x + x as i32,
+                        abs_y + y as i32,
+                        Cell {
+                            ch,
+                            fg: oxiterm_proto::style::AnsiColor::Reset,
+                            bg: oxiterm_proto::style::AnsiColor::Reset,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            return;
+        }
+
+        let target_w = width as u32;
+        let target_h = (height as u32) * 2;
         let resized = image::imageops::resize(
             img,
             target_w,
@@ -344,17 +378,19 @@ impl Renderer {
                 let top_px = resized.get_pixel(x as u32, 2 * y as u32);
                 let bot_px = resized.get_pixel(x as u32, 2 * y as u32 + 1);
 
-                let top_color = if top_px[3] >= 128 {
+                let top_raw = if top_px[3] >= 128 {
                     oxiterm_proto::style::AnsiColor::TrueColor(top_px[0], top_px[1], top_px[2])
                 } else {
                     oxiterm_proto::style::AnsiColor::Reset
                 };
-
-                let bot_color = if bot_px[3] >= 128 {
+                let bot_raw = if bot_px[3] >= 128 {
                     oxiterm_proto::style::AnsiColor::TrueColor(bot_px[0], bot_px[1], bot_px[2])
                 } else {
                     oxiterm_proto::style::AnsiColor::Reset
                 };
+
+                let top_color = crate::render::archaic::downgrade_color(top_raw, level);
+                let bot_color = crate::render::archaic::downgrade_color(bot_raw, level);
 
                 let (ch, fg, bg) = match (top_color, bot_color) {
                     (oxiterm_proto::style::AnsiColor::Reset, oxiterm_proto::style::AnsiColor::Reset) => {
@@ -549,22 +585,26 @@ impl Renderer {
 
             let cached = AssetCache::get().lookup(&cache_key);
 
-            let render_bytes = if let Some(cv) = cached {
-                match cv.format {
-                    GraphicFormat::Sixel(bytes) => {
-                        if profile.supports_sixel {
-                            Some(bytes)
-                        } else {
-                            None
+            let render_bytes = if profile.archaic_level.allows_graphics() {
+                if let Some(cv) = cached {
+                    match cv.format {
+                        GraphicFormat::Sixel(bytes) => {
+                            if profile.supports_sixel {
+                                Some(bytes)
+                            } else {
+                                None
+                            }
+                        }
+                        GraphicFormat::Kitty(bytes) => {
+                            if profile.supports_kitty_gfx {
+                                Some(bytes)
+                            } else {
+                                None
+                            }
                         }
                     }
-                    GraphicFormat::Kitty(bytes) => {
-                        if profile.supports_kitty_gfx {
-                            Some(bytes)
-                        } else {
-                            None
-                        }
-                    }
+                } else {
+                    None
                 }
             } else {
                 None
@@ -674,8 +714,8 @@ impl Renderer {
             match img_result {
                 Ok(img) => {
                     if profile.is_web {
-                        Self::unicode_block_fallback(&img, abs_x, abs_y, width, height, buffer);
-                    } else if profile.supports_kitty_gfx {
+                        Self::image_cell_fallback(&img, abs_x, abs_y, width, height, buffer, profile.archaic_level);
+                    } else if profile.archaic_level.allows_graphics() && profile.supports_kitty_gfx {
                         let payload = super::kitty::KittyImageManager::transmit_image(
                             pixel_w,
                             pixel_h,
@@ -710,7 +750,7 @@ impl Renderer {
                                 }
                             }
                         }
-                    } else if profile.supports_sixel {
+                    } else if profile.archaic_level.allows_graphics() && profile.supports_sixel {
                         let sixel_payload = super::sixel::SixelCodec::encode_sixel_static(&img);
                         
                         // Insert into cache
@@ -740,7 +780,7 @@ impl Renderer {
                             }
                         }
                     } else {
-                        Self::unicode_block_fallback(&img, abs_x, abs_y, width, height, buffer);
+                        Self::image_cell_fallback(&img, abs_x, abs_y, width, height, buffer, profile.archaic_level);
                     }
                 }
                 Err(e) => {
@@ -799,7 +839,7 @@ impl Renderer {
 
             #[cfg(feature = "native-media")]
             if let Some(raw_rgba) = frame {
-                if profile.supports_kitty_gfx {
+                if profile.archaic_level.allows_graphics() && profile.supports_kitty_gfx {
                     // Zero-copy transmit path. Pass Arc slice reference directly to transmit_image to avoid allocation.
                     let payload = super::kitty::KittyImageManager::transmit_image(
                         pixel_w,
@@ -830,7 +870,7 @@ impl Renderer {
                 } else {
                     // For fallback formats, construct the ImageBuffer by cloning raw_rgba.
                     if let Some(img) = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(pixel_w, pixel_h, (*raw_rgba).clone()) {
-                        if profile.supports_sixel {
+                        if profile.archaic_level.allows_graphics() && profile.supports_sixel {
                             let sixel_payload = super::sixel::SixelCodec::encode_sixel_static(&img);
                             if abs_x >= 0 && abs_y >= 0 {
                                 let mut cmd = Vec::new();
@@ -851,7 +891,7 @@ impl Renderer {
                                 }
                             }
                         } else {
-                            Self::unicode_block_fallback(&img, abs_x, abs_y, width, height, buffer);
+                            Self::image_cell_fallback(&img, abs_x, abs_y, width, height, buffer, profile.archaic_level);
                         }
                         return;
                     }

@@ -1,0 +1,53 @@
+size 80x24
+== glyphs
+|┌──────────────────────────────────────────────────────────────────────────────┐|
+|│  * OxiTerm Features & Live Demos                             < Back to Home  │|
+|└──────────────────────────────────────────────────────────────────────────────┘|
+||
+|                                                           ┌──────────────────┐|
+| 1. Reactive State (Int/Bool/Str/Li                        │ > Try State Demo │|
+|                                                           └──────────────────┘|
+||
+|                                                         ┌────────────────────┐|
+| 2. HTMX Actions (inc/dec/set/clear                      │ > Try Counter Demo │|
+|                                                         └────────────────────┘|
+||
+|                                                           ┌──────────────────┐|
+| 3. Input Fields & Password Masking                        │ > Try Input Demo │|
+|                                                           └──────────────────┘|
+||
+|                                                          ┌───────────────────┐|
+| 4. TCSS Styling (Classes, #ID, Cas                       │ > Try Styles Demo │|
+|                                                          └───────────────────┘|
+||
+|                                                            ┌─────────────────┐|
+| 5. Tabs & Conditional Views (bind-                         │ > Try Tabs Demo │|
+|                                                            └─────────────────┘|
+||
+== skip
+== styles
+0: 0-79 fg=c8 bg=c0
+1: 0-0 fg=c8 bg=c0 | 1-2 fg=c15 bg=c0 | 3-33 fg=c14 bg=c0 | 34-62 fg=c15 bg=c0 | 63-76 fg=c8 bg=c0 | 77-78 fg=c15 bg=c0 | 79-79 fg=c8 bg=c0
+2: 0-79 fg=c8 bg=c0
+3: 0-79 fg=c15 bg=c0
+4: 0-58 fg=c15 bg=c0 | 59-78 fg=c14 bg=c0 | 79-79 fg=c15 bg=c0
+5: 0-58 fg=c15 bg=c0 | 59-59 fg=c14 bg=c0 | 60-60 fg=c15 bg=c0 | 61-76 fg=c14 bg=c0 | 77-77 fg=c15 bg=c0 | 78-78 fg=c14 bg=c0 | 79-79 fg=c15 bg=c0
+6: 0-58 fg=c15 bg=c0 | 59-78 fg=c14 bg=c0 | 79-79 fg=c15 bg=c0
+7: 0-79 fg=c15 bg=c0
+8: 0-56 fg=c15 bg=c0 | 57-78 fg=c2 bg=c0 | 79-79 fg=c15 bg=c0
+9: 0-56 fg=c15 bg=c0 | 57-57 fg=c2 bg=c0 | 58-58 fg=c15 bg=c0 | 59-76 fg=c2 bg=c0 | 77-77 fg=c15 bg=c0 | 78-78 fg=c2 bg=c0 | 79-79 fg=c15 bg=c0
+10: 0-56 fg=c15 bg=c0 | 57-78 fg=c2 bg=c0 | 79-79 fg=c15 bg=c0
+11: 0-79 fg=c15 bg=c0
+12: 0-58 fg=c15 bg=c0 | 59-78 fg=c3 bg=c0 | 79-79 fg=c15 bg=c0
+13: 0-58 fg=c15 bg=c0 | 59-59 fg=c3 bg=c0 | 60-60 fg=c15 bg=c0 | 61-76 fg=c3 bg=c0 | 77-77 fg=c15 bg=c0 | 78-78 fg=c3 bg=c0 | 79-79 fg=c15 bg=c0
+14: 0-58 fg=c15 bg=c0 | 59-78 fg=c3 bg=c0 | 79-79 fg=c15 bg=c0
+15: 0-79 fg=c15 bg=c0
+16: 0-57 fg=c15 bg=c0 | 58-78 fg=c5 bg=c0 | 79-79 fg=c15 bg=c0
+17: 0-57 fg=c15 bg=c0 | 58-58 fg=c5 bg=c0 | 59-59 fg=c15 bg=c0 | 60-76 fg=c5 bg=c0 | 77-77 fg=c15 bg=c0 | 78-78 fg=c5 bg=c0 | 79-79 fg=c15 bg=c0
+18: 0-57 fg=c15 bg=c0 | 58-78 fg=c5 bg=c0 | 79-79 fg=c15 bg=c0
+19: 0-79 fg=c15 bg=c0
+20: 0-59 fg=c15 bg=c0 | 60-78 fg=c14 bg=c0 | 79-79 fg=c15 bg=c0
+21: 0-59 fg=c15 bg=c0 | 60-60 fg=c14 bg=c0 | 61-61 fg=c15 bg=c0 | 62-76 fg=c14 bg=c0 | 77-77 fg=c15 bg=c0 | 78-78 fg=c14 bg=c0 | 79-79 fg=c15 bg=c0
+22: 0-59 fg=c15 bg=c0 | 60-78 fg=c14 bg=c0 | 79-79 fg=c15 bg=c0
+23: 0-79 fg=c15 bg=c0
+== graphics 0

@@ -1,0 +1,53 @@
+size 80x24
+== glyphs
+|+------------------------------------------------------------------------------+|
+||  ** Showcase - all engine features                                   < Back  ||
+|+------------------------------------------------------------------------------+|
+||
+| +-----------------------+ +-----------------------+ +--------------------------|
+| |                       | |                       | ||
+| | Wide chars & emoji    | | Border styles         | | State & bind-show|
+| |                       | |                       | ||
+| | >> = 2 columns        | | +-----++-----++-----+ | |             +-----++-----|
+| | ?????? = 6 cols       | | | sin || dbl || rnd | | | cnt:    0   | [+] || [-]|
+| | >>A = [>>][A]         | | +-----++-----++-----+ | |             +-----++-----|
+| | UnicodeWidthCache     | | custom border colors  | ||
+| |                       | |                       | | sc=0 (show=sc=0)|
+| +-----------------------+ +-----------------------+ | sc!=0 (show=sc=false)|
+|                                                     ||
+| +-----------------------+ +-----------------------+ +--------------------------|
+| |                       | |                       ||
+| | Color palette         | |                       | +--------------------------|
+| |                       | | +-------------------+ | ||
+| | TrueColor #38bdf8     | | |                   | | | Flexbox layout|
+| | TrueColor #4ade80     | | +-------------------+ | ||
+| | Color256(226)         | |                       | |          [center]|
+| | inherited by children | | +-----++-----++------+| ||
+| |                       | | | 25% || 50% || 100% || |                 [flex-end|
+== skip
+== styles
+0: 0-79 fg=reset bg=reset
+1: 0-79 fg=reset bg=reset
+2: 0-79 fg=reset bg=reset
+3: 0-79 fg=reset bg=reset
+4: 0-79 fg=reset bg=reset
+5: 0-79 fg=reset bg=reset
+6: 0-79 fg=reset bg=reset
+7: 0-79 fg=reset bg=reset
+8: 0-79 fg=reset bg=reset
+9: 0-79 fg=reset bg=reset
+10: 0-79 fg=reset bg=reset
+11: 0-79 fg=reset bg=reset
+12: 0-79 fg=reset bg=reset
+13: 0-79 fg=reset bg=reset
+14: 0-79 fg=reset bg=reset
+15: 0-79 fg=reset bg=reset
+16: 0-79 fg=reset bg=reset
+17: 0-79 fg=reset bg=reset
+18: 0-79 fg=reset bg=reset
+19: 0-79 fg=reset bg=reset
+20: 0-79 fg=reset bg=reset
+21: 0-79 fg=reset bg=reset
+22: 0-79 fg=reset bg=reset
+23: 0-79 fg=reset bg=reset
+== graphics 0

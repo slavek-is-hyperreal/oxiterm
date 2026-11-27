@@ -1,0 +1,53 @@
+size 80x24
+== glyphs
+|┌──────────────────────────────────────────────────────────────────────────────┐|
+|│  ** Showcase - all engine features                                   < Back  │|
+|└──────────────────────────────────────────────────────────────────────────────┘|
+||
+| ┌───────────────────────┐ ┌───────────────────────┐ ┌──────────────────────────|
+| │                       │ │                       │ │|
+| │ Wide chars & emoji    │ │ Border styles         │ │ State & bind-show|
+| │                       │ │                       │ │|
+| │ >> = 2 columns        │ │ ┌─────┐┌─────┐┌─────┐ │ │             ┌─────┐┌─────|
+| │ ?????? = 6 cols       │ │ │ sin ││ dbl ││ rnd │ │ │ cnt:    0   │ [+] ││ [-]|
+| │ >>A = [>>][A]         │ │ └─────┘└─────┘└─────┘ │ │             └─────┘└─────|
+| │ UnicodeWidthCache     │ │ custom border colors  │ │|
+| │                       │ │                       │ │ sc=0 (show=sc=0)|
+| └───────────────────────┘ └───────────────────────┘ │ sc!=0 (show=sc=false)|
+|                                                     │|
+| ┌───────────────────────┐ ┌───────────────────────┐ └──────────────────────────|
+| │                       │ │                       │|
+| │ Color palette         │ │                       │ ┌──────────────────────────|
+| │                       │ │ ┌───────────────────┐ │ │|
+| │ TrueColor #38bdf8     │ │ │                   │ │ │ Flexbox layout|
+| │ TrueColor #4ade80     │ │ └───────────────────┘ │ │|
+| │ Color256(226)         │ │                       │ │          [center]|
+| │ inherited by children │ │ ┌─────┐┌─────┐┌──────┐│ │|
+| │                       │ │ │ 25% ││ 50% ││ 100% ││ │                 [flex-end|
+== skip
+== styles
+0: 0-79 fg=reset bg=reset
+1: 0-0 fg=reset bg=reset | 1-70 fg=reset bg=reset bold | 71-76 fg=reset bg=reset | 77-78 fg=reset bg=reset bold | 79-79 fg=reset bg=reset
+2: 0-79 fg=reset bg=reset
+3: 0-79 fg=reset bg=reset bold
+4: 0-79 fg=reset bg=reset bold
+5: 0-79 fg=reset bg=reset bold
+6: 0-2 fg=reset bg=reset bold | 3-20 fg=reset bg=reset | 21-28 fg=reset bg=reset bold | 29-41 fg=reset bg=reset | 42-54 fg=reset bg=reset bold | 55-71 fg=reset bg=reset | 72-79 fg=reset bg=reset bold
+7: 0-79 fg=reset bg=reset bold
+8: 0-79 fg=reset bg=reset bold
+9: 0-54 fg=reset bg=reset bold | 55-62 fg=reset bg=reset | 63-79 fg=reset bg=reset bold
+10: 0-79 fg=reset bg=reset bold
+11: 0-2 fg=reset bg=reset bold | 3-19 fg=reset bg=reset | 20-28 fg=reset bg=reset bold | 29-48 fg=reset bg=reset | 49-79 fg=reset bg=reset bold
+12: 0-54 fg=reset bg=reset bold | 55-70 fg=reset bg=reset | 71-79 fg=reset bg=reset bold
+13: 0-79 fg=reset bg=reset bold
+14: 0-79 fg=reset bg=reset bold
+15: 0-0 fg=reset bg=reset bold | 1-25 fg=reset bg=reset | 26-79 fg=reset bg=reset bold
+16: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-24 fg=reset bg=reset bold | 25-25 fg=reset bg=reset | 26-79 fg=reset bg=reset bold
+17: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-2 fg=reset bg=reset bold | 3-15 fg=reset bg=reset | 16-24 fg=reset bg=reset bold | 25-25 fg=reset bg=reset | 26-79 fg=reset bg=reset bold
+18: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-24 fg=reset bg=reset bold | 25-25 fg=reset bg=reset | 26-28 fg=reset bg=reset bold | 29-49 fg=reset bg=reset | 50-79 fg=reset bg=reset bold
+19: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-24 fg=reset bg=reset bold | 25-25 fg=reset bg=reset | 26-28 fg=reset bg=reset bold | 29-29 fg=reset bg=reset | 30-34 fg=reset bg=reset bold reverse | 35-48 fg=reset bg=reset bold | 49-49 fg=reset bg=reset | 50-54 fg=reset bg=reset bold | 55-68 fg=reset bg=reset | 69-79 fg=reset bg=reset bold
+20: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-24 fg=reset bg=reset bold | 25-25 fg=reset bg=reset | 26-28 fg=reset bg=reset bold | 29-49 fg=reset bg=reset | 50-79 fg=reset bg=reset bold
+21: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-24 fg=reset bg=reset bold | 25-25 fg=reset bg=reset | 26-79 fg=reset bg=reset bold
+22: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-2 fg=reset bg=reset bold | 3-23 fg=reset bg=reset | 24-24 fg=reset bg=reset bold | 25-25 fg=reset bg=reset | 26-79 fg=reset bg=reset bold
+23: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-24 fg=reset bg=reset bold | 25-25 fg=reset bg=reset | 26-79 fg=reset bg=reset bold
+== graphics 0

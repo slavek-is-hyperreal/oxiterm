@@ -1,0 +1,53 @@
+size 80x24
+== glyphs
+|+------------------------------------------------------------------------------+|
+||  # OxiTerm|  Build TUI apps like websites * livessh ssh.slavekm.pl -p 20236  ||
+|+------------------------------------------------------------------------------+|
+||
+| Server-side Rendered TUI Engine|
+||
+| Write declarative THTML & TCSS|
+| templates. Render identical reactive|
+| interfaces over SSH and Web.                        -::::::::::::::-|
+|                                                     :..............:|
+| +--------------------------------------+            :::-+=::.......:|
+| |                                      |            ::-++==--------:|
+| | 1. Zero Client Install               |            :.:+++=::-::-:::|
+| | Works in standard terminal emulators |            :..-==:..:::::.:|
+| | over SSH.                            |            :..............:|
+| |                                      |            -::::::::::::::-|
+| +--------------------------------------+      Select a section to explore:|
+||
+| +--------------------------------------+   +---------------+ +---------------+|
+| |                                      |   |               | |               ||
+| | 2. 1 Application, 3 Projections      |   |               | |               ||
+| | Seamless rendering across SSH, Web,  |   | Live Demos    | | 3 Step Guide  ||
+| | and Mobile TUI.                      |   +---------------+ +---------------+|
+| |                                      ||
+== skip
+== styles
+0: 0-79 fg=reset bg=reset
+1: 0-79 fg=reset bg=reset
+2: 0-79 fg=reset bg=reset
+3: 0-79 fg=reset bg=reset
+4: 0-79 fg=reset bg=reset
+5: 0-79 fg=reset bg=reset
+6: 0-79 fg=reset bg=reset
+7: 0-79 fg=reset bg=reset
+8: 0-79 fg=reset bg=reset
+9: 0-79 fg=reset bg=reset
+10: 0-79 fg=reset bg=reset
+11: 0-79 fg=reset bg=reset
+12: 0-79 fg=reset bg=reset
+13: 0-79 fg=reset bg=reset
+14: 0-79 fg=reset bg=reset
+15: 0-79 fg=reset bg=reset
+16: 0-79 fg=reset bg=reset
+17: 0-79 fg=reset bg=reset
+18: 0-79 fg=reset bg=reset
+19: 0-79 fg=reset bg=reset
+20: 0-79 fg=reset bg=reset
+21: 0-79 fg=reset bg=reset
+22: 0-79 fg=reset bg=reset
+23: 0-79 fg=reset bg=reset
+== graphics 0

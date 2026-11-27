@@ -114,7 +114,7 @@ impl ClientSession {
         doc: THTMLDocument,
         a11y_mode: bool,
     ) -> EventLoop {
-        let (frame_sink, dbus_bridge) = build_frame_sink(output_tx, a11y_mode);
+        let (frame_sink, dbus_bridge) = build_frame_sink_with_state(output_tx, a11y_mode, Some(self.state_half.clone()));
         let page_source = fs_page_source_for(&self.state_half);
         let mut event_loop = EventLoop::new(self.loop_handles(), event_bus, frame_sink, page_source, doc);
         event_loop.dbus_bridge = dbus_bridge;
@@ -267,79 +267,184 @@ impl SessionRegistry {
     }
 }
 
-/// ANSI compatible frame writer.
+/// ANSI compatible frame writer with archaic terminal degradation support (`A0`..`A4`).
 pub struct AnsiFrameSink {
     output_tx: crate::backpressure::BoundedFrameChannel<Vec<u8>>,
+    session_state: Option<Arc<SessionState>>,
+    fixed_level: Option<oxiterm_proto::style::ArchaicLevel>,
+    last_level: oxiterm_proto::style::ArchaicLevel,
 }
 
 impl AnsiFrameSink {
-    /// Creates a new `AnsiFrameSink`.
+    /// Creates a new `AnsiFrameSink` defaulting to `A0` (modern terminal output).
     pub fn new(output_tx: crate::backpressure::BoundedFrameChannel<Vec<u8>>) -> Self {
-        Self { output_tx }
+        Self {
+            output_tx,
+            session_state: None,
+            fixed_level: None,
+            last_level: oxiterm_proto::style::ArchaicLevel::A0,
+        }
+    }
+
+    /// Creates a new `AnsiFrameSink` bound to a live [`SessionState`] so its
+    /// [`oxiterm_proto::style::ArchaicLevel`] updates dynamically with client negotiation.
+    pub fn with_session(
+        output_tx: crate::backpressure::BoundedFrameChannel<Vec<u8>>,
+        session_state: Arc<SessionState>,
+    ) -> Self {
+        let initial = session_state.terminal_profile.read().archaic_level;
+        Self {
+            output_tx,
+            session_state: Some(session_state),
+            fixed_level: None,
+            last_level: initial,
+        }
+    }
+
+    /// Creates an `AnsiFrameSink` pinned to an explicit [`oxiterm_proto::style::ArchaicLevel`]
+    /// (primarily for deterministic rendering and tests).
+    pub fn with_level(
+        output_tx: crate::backpressure::BoundedFrameChannel<Vec<u8>>,
+        level: oxiterm_proto::style::ArchaicLevel,
+    ) -> Self {
+        Self {
+            output_tx,
+            session_state: None,
+            fixed_level: Some(level),
+            last_level: level,
+        }
+    }
+
+    fn archaic_level(&self) -> oxiterm_proto::style::ArchaicLevel {
+        if let Some(lvl) = self.fixed_level {
+            return lvl;
+        }
+        self.session_state
+            .as_ref()
+            .map(|s| s.terminal_profile.read().archaic_level)
+            .unwrap_or(oxiterm_proto::style::ArchaicLevel::A0)
     }
 }
 
 impl oxiterm_renderer::FrameSink for AnsiFrameSink {
     fn send_frame(&mut self, front: &oxiterm_renderer::CellBuffer, back: &oxiterm_renderer::CellBuffer) -> anyhow::Result<bool> {
-        let commands = oxiterm_renderer::DiffEngine::diff(front, back);
-        let transitioning_graphics_cleanup = !front.graphics.is_empty() && back.graphics.is_empty();
-        
-        debug!("send_frame: commands count = {}, graphics count = {}, transitioning_graphics_cleanup = {}", commands.len(), back.graphics.len(), transitioning_graphics_cleanup);
-        
-        if commands.is_empty() && back.graphics.is_empty() && !transitioning_graphics_cleanup {
+        use oxiterm_proto::style::ArchaicLevel;
+        let level = self.archaic_level();
+
+        if level == ArchaicLevel::A0 && self.last_level == ArchaicLevel::A0 {
+            let commands = oxiterm_renderer::DiffEngine::diff(front, back);
+            let transitioning_graphics_cleanup = !front.graphics.is_empty() && back.graphics.is_empty();
+            
+            debug!("send_frame: commands count = {}, graphics count = {}, transitioning_graphics_cleanup = {}", commands.len(), back.graphics.len(), transitioning_graphics_cleanup);
+            
+            if commands.is_empty() && back.graphics.is_empty() && !transitioning_graphics_cleanup {
+                return Ok(false);
+            }
+
+            let mut out = Vec::new();
+            // BSU: CSI ? 2026 h
+            out.extend_from_slice(b"\x1b[?2026h");
+
+            // When transitioning from graphics to no graphics, delete active placement handles.
+            if !front.graphics.is_empty() && back.graphics.is_empty() {
+                out.extend_from_slice(&oxiterm_renderer::render::kitty::KittyImageManager::delete_all_placements());
+            }
+            
+            let bytes = oxiterm_renderer::DiffEngine::encode_ansi(&commands);
+            debug!("send_frame: encoded ANSI size = {} bytes", bytes.len());
+            out.extend_from_slice(&bytes);
+            
+            for g in &back.graphics {
+                out.extend_from_slice(g);
+            }
+            
+            // ESU: CSI ? 2026 l
+            out.extend_from_slice(b"\x1b[?2026l");
+            
+            let sent_len = out.len();
+            return match self.output_tx.try_send(out) {
+                crate::backpressure::SendResult::Sent => {
+                    debug!("send_frame: successfully sent frame ({} bytes) to output_tx", sent_len);
+                    Ok(true)
+                }
+                crate::backpressure::SendResult::Dropped => {
+                    warn!("send_frame: frame dropped due to backpressure");
+                    Ok(false)
+                }
+                crate::backpressure::SendResult::Closed => {
+                    warn!("send_frame: frame closed");
+                    Ok(false)
+                }
+            };
+        }
+
+        let level_changed = level != self.last_level;
+        self.last_level = level;
+        let bytes = if level_changed || front.width != back.width || front.height != back.height {
+            let mut dirty = oxiterm_renderer::CellBuffer::new(back.width, back.height);
+            dirty.force_dirty();
+            oxiterm_renderer::DiffEngine::encode_frame_for(&dirty, back, level)
+        } else {
+            oxiterm_renderer::DiffEngine::encode_frame_for(front, back, level)
+        };
+
+        if bytes.is_empty() {
             return Ok(false);
         }
 
         let mut out = Vec::new();
-        // BSU: CSI ? 2026 h
-        out.extend_from_slice(b"\x1b[?2026h");
+        if level.allows_bsu_esu() {
+            out.extend_from_slice(b"\x1b[?2026h");
+            out.extend_from_slice(&bytes);
+            out.extend_from_slice(b"\x1b[?2026l");
+        } else {
+            if level_changed {
+                out.extend_from_slice(b"\x1b(B\x1b[0m\x1b[2J\x1b[H");
+            }
+            out.extend_from_slice(&bytes);
+        }
 
-        // When transitioning from graphics to no graphics, delete active placement handles.
-        if !front.graphics.is_empty() && back.graphics.is_empty() {
-            out.extend_from_slice(&oxiterm_renderer::render::kitty::KittyImageManager::delete_all_placements());
-        }
-        
-        let bytes = oxiterm_renderer::DiffEngine::encode_ansi(&commands);
-        debug!("send_frame: encoded ANSI size = {} bytes", bytes.len());
-        out.extend_from_slice(&bytes);
-        
-        for g in &back.graphics {
-            out.extend_from_slice(g);
-        }
-        
-        // ESU: CSI ? 2026 l
-        out.extend_from_slice(b"\x1b[?2026l");
-        
-        let sent_len = out.len();
         match self.output_tx.try_send(out) {
-            crate::backpressure::SendResult::Sent => {
-                debug!("send_frame: successfully sent frame ({} bytes) to output_tx", sent_len);
-                Ok(true)
-            }
-            crate::backpressure::SendResult::Dropped => {
-                warn!("send_frame: frame dropped due to backpressure");
-                Ok(false)
-            }
-            crate::backpressure::SendResult::Closed => {
-                warn!("send_frame: frame closed");
-                Ok(false)
-            }
+            crate::backpressure::SendResult::Sent => Ok(true),
+            crate::backpressure::SendResult::Dropped | crate::backpressure::SendResult::Closed => Ok(false),
         }
     }
 
     fn setup(&mut self) -> anyhow::Result<()> {
-        debug!("AnsiFrameSink::setup called");
+        use oxiterm_proto::style::ArchaicLevel;
+        let level = self.archaic_level();
+        debug!("AnsiFrameSink::setup called (level={})", level);
         let mut initial_clear = Vec::new();
-        // Enable Alt Buffer, Clear screen (with scrollback history), Hide cursor.
-        initial_clear.extend_from_slice(b"\x1b[?1049h\x1b[2J\x1b[3J\x1b[H\x1b[?25l");
+        match level {
+            ArchaicLevel::A0 | ArchaicLevel::A1 => {
+                // Enable Alt Buffer, Clear screen (with scrollback history), Hide cursor.
+                initial_clear.extend_from_slice(b"\x1b[?1049h\x1b[2J\x1b[3J\x1b[H\x1b[?25l");
+            }
+            ArchaicLevel::A2 => {
+                initial_clear.extend_from_slice(b"\x1b[?1049h\x1b[2J\x1b[H\x1b[?25l");
+            }
+            ArchaicLevel::A3 => {
+                initial_clear.extend_from_slice(b"\x1b(B\x1b[0m\x1b[2J\x1b[H");
+            }
+            ArchaicLevel::A4 => {
+                initial_clear.extend_from_slice(b"\x1b[2J\x1b[H");
+            }
+        }
         let _ = self.output_tx.try_send(initial_clear);
         Ok(())
     }
 
     fn clear_screen(&mut self) -> anyhow::Result<()> {
+        use oxiterm_proto::style::ArchaicLevel;
+        let level = self.archaic_level();
         let mut clear_seq = Vec::new();
-        clear_seq.extend_from_slice(&oxiterm_renderer::render::kitty::KittyImageManager::delete_all_placements());
-        clear_seq.extend_from_slice(b"\x1b[2J\x1b[H");
+        if level.allows_graphics() {
+            clear_seq.extend_from_slice(&oxiterm_renderer::render::kitty::KittyImageManager::delete_all_placements());
+        }
+        match level {
+            ArchaicLevel::A3 => clear_seq.extend_from_slice(b"\x1b(B\x1b[0m\x1b[2J\x1b[H"),
+            _ => clear_seq.extend_from_slice(b"\x1b[2J\x1b[H"),
+        }
         let _ = self.output_tx.try_send(clear_seq);
         Ok(())
     }
@@ -347,14 +452,29 @@ impl oxiterm_renderer::FrameSink for AnsiFrameSink {
 
 impl Drop for AnsiFrameSink {
     fn drop(&mut self) {
+        use oxiterm_proto::style::ArchaicLevel;
+        let level = self.archaic_level();
         let mut cleanup = Vec::new();
-        cleanup.extend_from_slice(b"\x1b[?2026l"); // ESU
-        cleanup.extend_from_slice(b"\x1b[?25h");   // Show Cursor
-        cleanup.extend_from_slice(b"\x1b[?1000l"); // Disable Standard Mouse Tracking
-        cleanup.extend_from_slice(b"\x1b[?1003l"); // Disable Any-event Mouse Tracking
-        cleanup.extend_from_slice(b"\x1b[?1006l"); // Disable SGR Mouse Mode
-        cleanup.extend_from_slice(b"\x1b[=0u");     // Disable Kitty Keyboard Protocol
-        cleanup.extend_from_slice(b"\x1b[?1049l"); // Disable Alt Buffer
+        match level {
+            ArchaicLevel::A0 | ArchaicLevel::A1 => {
+                cleanup.extend_from_slice(b"\x1b[?2026l"); // ESU
+                cleanup.extend_from_slice(b"\x1b[?25h");   // Show Cursor
+                cleanup.extend_from_slice(b"\x1b[?1000l"); // Disable Standard Mouse Tracking
+                cleanup.extend_from_slice(b"\x1b[?1003l"); // Disable Any-event Mouse Tracking
+                cleanup.extend_from_slice(b"\x1b[?1006l"); // Disable SGR Mouse Mode
+                cleanup.extend_from_slice(b"\x1b[=0u");     // Disable Kitty Keyboard Protocol
+                cleanup.extend_from_slice(b"\x1b[?1049l"); // Disable Alt Buffer
+            }
+            ArchaicLevel::A2 => {
+                cleanup.extend_from_slice(b"\x1b[0m\x1b[?25h\x1b[?1000l\x1b[?1003l\x1b[?1006l\x1b[?1049l");
+            }
+            ArchaicLevel::A3 => {
+                cleanup.extend_from_slice(b"\x1b(B\x1b[0m\x1b[2J\x1b[H");
+            }
+            ArchaicLevel::A4 => {
+                cleanup.extend_from_slice(b"\x1b[2J\x1b[H");
+            }
+        }
         let _ = self.output_tx.try_send(cleanup);
     }
 }
@@ -383,6 +503,15 @@ pub fn build_frame_sink(
     output_tx: crate::backpressure::BoundedFrameChannel<Vec<u8>>,
     a11y_mode: bool,
 ) -> (Box<dyn oxiterm_renderer::FrameSink>, Option<oxiterm_a11y::DBusBridge>) {
+    build_frame_sink_with_state(output_tx, a11y_mode, None)
+}
+
+/// Like [`build_frame_sink`], binding the ANSI sink to `session_state` for archaic mode.
+pub fn build_frame_sink_with_state(
+    output_tx: crate::backpressure::BoundedFrameChannel<Vec<u8>>,
+    a11y_mode: bool,
+    session_state: Option<Arc<SessionState>>,
+) -> (Box<dyn oxiterm_renderer::FrameSink>, Option<oxiterm_a11y::DBusBridge>) {
     if a11y_mode {
         let writer = ChannelWriter(output_tx.clone());
         let mut bridge = oxiterm_a11y::DBusBridge::new();
@@ -391,7 +520,11 @@ pub fn build_frame_sink(
         }
         (Box::new(oxiterm_a11y::LinearFrameSink::new(writer)), Some(bridge))
     } else {
-        (Box::new(AnsiFrameSink::new(output_tx.clone())), None)
+        let sink = match session_state {
+            Some(state) => AnsiFrameSink::with_session(output_tx.clone(), state),
+            None => AnsiFrameSink::new(output_tx.clone()),
+        };
+        (Box::new(sink), None)
     }
 }
 
@@ -1513,5 +1646,48 @@ mod tests {
 
         session.close();
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn test_ansi_frame_sink_a0_and_archaic_levels() {
+        use oxiterm_proto::style::ArchaicLevel;
+        use oxiterm_renderer::render::buffer::Cell;
+
+        let mut front = CellBuffer::new(6, 2);
+        front.force_dirty();
+        let mut back = CellBuffer::new(6, 2);
+        back.set(0, 0, Cell { ch: '╭', fg: oxiterm_proto::style::AnsiColor::TrueColor(56, 189, 248), ..Default::default() });
+        back.set(1, 0, Cell { ch: '─', fg: oxiterm_proto::style::AnsiColor::TrueColor(56, 189, 248), ..Default::default() });
+
+        // A0 byte-identical between ::new and ::with_level(..., A0)
+        let (tx0, mut rx0) = crate::backpressure::BoundedFrameChannel::new(4);
+        let (tx0b, mut rx0b) = crate::backpressure::BoundedFrameChannel::new(4);
+        let mut sink_default = AnsiFrameSink::new(tx0);
+        let mut sink_a0 = AnsiFrameSink::with_level(tx0b, ArchaicLevel::A0);
+        assert!(sink_default.send_frame(&front, &back).unwrap());
+        assert!(sink_a0.send_frame(&front, &back).unwrap());
+        assert_eq!(rx0.try_recv().unwrap(), rx0b.try_recv().unwrap());
+
+        // A3: no BSU/ESU, uses DEC Special Graphics, no color SGR
+        let (tx3, mut rx3) = crate::backpressure::BoundedFrameChannel::new(4);
+        let mut sink_a3 = AnsiFrameSink::with_level(tx3, ArchaicLevel::A3);
+        sink_a3.setup().unwrap();
+        let setup3 = rx3.try_recv().unwrap();
+        assert!(!setup3.windows(7).any(|w| w == b"\x1b[?1049"));
+        assert!(sink_a3.send_frame(&front, &back).unwrap());
+        let frame3 = rx3.try_recv().unwrap();
+        let s3 = String::from_utf8_lossy(&frame3);
+        assert!(!s3.contains("2026h"));
+        assert!(s3.contains("\x1b(0lq\x1b(B"));
+        assert!(!s3.contains("38;"));
+
+        // A4: plain ASCII, no SGR at all
+        let (tx4, mut rx4) = crate::backpressure::BoundedFrameChannel::new(4);
+        let mut sink_a4 = AnsiFrameSink::with_level(tx4, ArchaicLevel::A4);
+        assert!(sink_a4.send_frame(&front, &back).unwrap());
+        let frame4 = rx4.try_recv().unwrap();
+        let s4 = String::from_utf8_lossy(&frame4);
+        assert!(!s4.contains("\x1b[0m") && !s4.contains("\x1b[1m"));
+        assert!(s4.contains("+-"));
     }
 }

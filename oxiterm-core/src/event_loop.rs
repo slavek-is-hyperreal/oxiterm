@@ -1061,6 +1061,9 @@ impl EventLoop {
     }
 
     pub fn handle_mouse_event(&mut self, mut mouse: oxiterm_proto::input::MouseInput) -> bool {
+        if !self.session.terminal_profile.read().archaic_level.allows_mouse() {
+            return false;
+        }
         let dims = *self.session.dims.read();
         tracing::trace!("Received MouseEvent: col={}, row={}, action={:?}", mouse.col, mouse.row, mouse.action);
 
@@ -1117,6 +1120,9 @@ impl EventLoop {
     /// `.riv` hover/click) get its floor, clamped at zero. A point left of or above the page
     /// is negative in layout space and hits nothing (the cell path clamps it to cell 0).
     pub fn handle_pointer_event(&mut self, pointer: oxiterm_proto::input::PointerInput) -> bool {
+        if !self.session.terminal_profile.read().archaic_level.allows_mouse() {
+            return false;
+        }
         let dims = *self.session.dims.read();
         tracing::trace!("Received PointerEvent: x={}, y={}, action={:?}", pointer.x, pointer.y, pointer.action);
         match pointer.button {
@@ -1676,10 +1682,12 @@ impl EventLoop {
             // check_input() is moved inside the character-input else-branch only.
             InputEvent::KeyPress(key) => {
 
+                let is_shift_tab = key.codepoint == '\t' && key.modifiers.shift;
                 let is_nav_forward = key.codepoint == '\u{F701}'
                     || key.codepoint == '\u{F702}'
-                    || key.codepoint == '\t';
-                let is_nav_backward = key.codepoint == '\u{F700}'
+                    || (key.codepoint == '\t' && !key.modifiers.shift);
+                let is_nav_backward = is_shift_tab
+                    || key.codepoint == '\u{F700}'
                     || key.codepoint == '\u{F703}';
 
                 if is_nav_forward || is_nav_backward {
@@ -1762,7 +1770,12 @@ impl EventLoop {
             }
             InputEvent::CapabilityResponse(raw) => {
                 info!("Received DA1 response: {}", String::from_utf8_lossy(&raw));
-                self.session.terminal_profile.write().parse_da1_response(&raw);
+                let mut profile = self.session.terminal_profile.write();
+                let before = profile.archaic_level;
+                profile.parse_da1_response(&raw);
+                if profile.archaic_level != before {
+                    needs_render = true;
+                }
             }
             InputEvent::Xoff => { self.output_paused = true; }
             InputEvent::Xon => { self.output_paused = false; needs_render = true; }
@@ -1843,6 +1856,8 @@ impl EventLoop {
         if self.layout_engine.mode() != want_mode {
             self.layout_engine = LayoutEngine::with_mode(want_mode);
         }
+        let archaic_level = self.session.terminal_profile.read().archaic_level;
+        self.layout_engine.set_static_draggable(!archaic_level.allows_mouse());
         // The viewport is the root's minimum height; content can grow past it.
         self.layout_engine.set_viewport_rows(dims.rows);
         let state_guard = self.session.state.read();
@@ -5066,5 +5081,65 @@ mod tests {
         });
         assert_ne!(reg.get_or_create(scope, &resolved).toggled, before);
         reg.drop_scope(scope);
+    }
+
+    #[test]
+    fn test_archaic_a3_a4_mouseless_static_draggable_and_tab_enter() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{KeyEvent, KeyKind, KeyModifiers, MouseAction, MouseButton, MouseInput};
+        use oxiterm_proto::style::ArchaicLevel;
+
+        let src = r#"
+<box style="flex-direction: column; width: 80; height: 24;">
+    <box style="height: 5;">
+        <button event-htmx="inc:main_clicks">MainBtn</button>
+    </box>
+    <box draggable="true" style="position: absolute; top: 0; left: 0; width: 30; height: 4;">
+        <button event-htmx="inc:win_clicks">WinBtn</button>
+    </box>
+</box>"#;
+
+        for level in [ArchaicLevel::A3, ArchaicLevel::A4] {
+            let session = test_session();
+            *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+            session.terminal_profile.write().apply_archaic_level(level);
+            let doc = oxiterm_renderer::parser::THTMLParser::parse(src).unwrap();
+            let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+            el.prepare_session();
+            el.tick(MonoTime::from_millis(100));
+
+            let layout = el.layout_engine.last_layout.as_ref().expect("layout computed");
+            let win_id = el.doc.arena.iter().find(|(_, n)| n.attrs.draggable == Some(true)).unwrap().0;
+            let win_rect = layout.nodes[&win_id];
+            // Placed statically after the 5-row main box, NOT overlapping at (0, 0).
+            assert!(win_rect.y >= 5.0, "{level}: draggable window should be in-flow static, got y={}", win_rect.y);
+
+            // Mouse clicks and drags are ignored at A3/A4.
+            assert!(!el.handle_mouse_event(MouseInput {
+                col: 2, row: 1, button: MouseButton::Left, action: MouseAction::Press, modifiers: Default::default(),
+            }));
+            assert!(el.active_drag.is_none());
+
+            // Everything is reachable via Tab/Shift+Tab/Enter.
+            assert_eq!(el.focused_node, Some(el.focusable_nodes[0]));
+            el.handle_event(InputEvent::KeyPress(KeyEvent {
+                codepoint: '\r', modifiers: KeyModifiers::default(), kind: KeyKind::Press,
+            }), MonoTime::from_millis(200));
+            assert_eq!(session.state.read().get("main_clicks").map(|v| v.to_string()), Some("1".to_string()));
+
+            el.handle_event(InputEvent::KeyPress(KeyEvent {
+                codepoint: '\t', modifiers: KeyModifiers::default(), kind: KeyKind::Press,
+            }), MonoTime::from_millis(250));
+            el.handle_event(InputEvent::KeyPress(KeyEvent {
+                codepoint: '\r', modifiers: KeyModifiers::default(), kind: KeyKind::Press,
+            }), MonoTime::from_millis(300));
+            assert_eq!(session.state.read().get("win_clicks").map(|v| v.to_string()), Some("1".to_string()));
+
+            // Shift+Tab cycles backward back to MainBtn.
+            el.handle_event(InputEvent::KeyPress(KeyEvent {
+                codepoint: '\t', modifiers: KeyModifiers { shift: true, ..Default::default() }, kind: KeyKind::Press,
+            }), MonoTime::from_millis(350));
+            assert_eq!(el.focused_node, Some(el.focusable_nodes[0]));
+        }
     }
 }

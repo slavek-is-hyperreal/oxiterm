@@ -1,0 +1,53 @@
+size 80x24
+== glyphs
+|┌──────────────────────────────────────────────────────────────────────────────┐|
+|│  * OxiTerm Features & Live Demos                             < Back to Home  │|
+|└──────────────────────────────────────────────────────────────────────────────┘|
+||
+|                                                           ┌──────────────────┐|
+| 1. Reactive State (Int/Bool/Str/Li                        │ > Try State Demo │|
+|                                                           └──────────────────┘|
+||
+|                                                         ┌────────────────────┐|
+| 2. HTMX Actions (inc/dec/set/clear                      │ > Try Counter Demo │|
+|                                                         └────────────────────┘|
+||
+|                                                           ┌──────────────────┐|
+| 3. Input Fields & Password Masking                        │ > Try Input Demo │|
+|                                                           └──────────────────┘|
+||
+|                                                          ┌───────────────────┐|
+| 4. TCSS Styling (Classes, #ID, Cas                       │ > Try Styles Demo │|
+|                                                          └───────────────────┘|
+||
+|                                                            ┌─────────────────┐|
+| 5. Tabs & Conditional Views (bind-                         │ > Try Tabs Demo │|
+|                                                            └─────────────────┘|
+||
+== skip
+== styles
+0: 0-79 fg=reset bg=reset
+1: 0-0 fg=reset bg=reset | 1-62 fg=reset bg=reset bold | 63-76 fg=reset bg=reset | 77-78 fg=reset bg=reset bold | 79-79 fg=reset bg=reset
+2: 0-79 fg=reset bg=reset
+3: 0-79 fg=reset bg=reset bold
+4: 0-79 fg=reset bg=reset bold
+5: 0-79 fg=reset bg=reset bold
+6: 0-79 fg=reset bg=reset bold
+7: 0-79 fg=reset bg=reset bold
+8: 0-79 fg=reset bg=reset bold
+9: 0-79 fg=reset bg=reset bold
+10: 0-79 fg=reset bg=reset bold
+11: 0-79 fg=reset bg=reset bold
+12: 0-79 fg=reset bg=reset bold
+13: 0-79 fg=reset bg=reset bold
+14: 0-79 fg=reset bg=reset bold
+15: 0-79 fg=reset bg=reset bold
+16: 0-79 fg=reset bg=reset bold
+17: 0-79 fg=reset bg=reset bold
+18: 0-79 fg=reset bg=reset bold
+19: 0-79 fg=reset bg=reset bold
+20: 0-79 fg=reset bg=reset bold
+21: 0-79 fg=reset bg=reset bold
+22: 0-79 fg=reset bg=reset bold
+23: 0-79 fg=reset bg=reset bold
+== graphics 0
