@@ -599,7 +599,10 @@ fn f06_occluded_field_is_not_reported() {
 /// 60 times a second during a drag or transition. Synthetic 300-row form (about 1 200 nodes):
 /// 1.11-1.39 ms per frame without the flag, 1.40-1.61 ms with it (+8 % to +44 % over runs).
 #[test]
-#[cfg_attr(debug_assertions, ignore = "heavy: run with --release")]
+// Timing comparison with a 5 % margin: passes on an idle machine (fixed in 791572b), flaky under load
+// (2 of 3 runs at load 8.5, lead 2026-11-29). Run by hand on an idle machine:
+// `cargo test --release -p oxiterm-server --test bad_actor_74 f07 -- --ignored`.
+#[ignore = "perf timing: run on an idle machine (flaky under load)"]
 fn f07_cell_frame_cost_without_caps_bit2() {
     // A long form: 300 rows of a label, a button and an input (about 1 000 nodes).
     let rows: String = (0..300)
