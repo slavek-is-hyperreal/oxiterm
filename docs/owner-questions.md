@@ -16,5 +16,4 @@ Stan: 2026-11-26 wieczór. Otwarte zostały:
 
 - **Dedykacja in memoriam** na stronie domowej: tekst i imię nauczycielki (dziś puste miejsca; strona pokaże dedykację dopiero, gdy je wpiszesz).
 - **Raspberry Pi:** czyszczenie, karta z Raspberry Pi OS Lite 32-bit (potrzebny adapter microSD), SSH, adres w sieci, zgoda.
-- **Model do dema czatu z AI** ([U.ChatDemo](roadmap/oxiui.md#s-u-chatdemo)): który wariant wybierasz: (1) mały model lokalny na CPU (np. ~1–3B parametrów przez llama.cpp lub Ollama — **sugerowane**, zero kosztów, dane zostają lokalnie, pasuje do niszy „GUI dla MB, nie GB”), (2) darmowy poziom Gemini API (wymaga klucza, obowiązują limity, a na darmowym planie dane mogą być używane do trenowania), (3) płatne API (poza obecnym budżetem, D-32). Uwaga: ewentualne użycie karty graficznej R7 260X do przyspieszenia modelu lokalnego wymaga Twojej zgody.
 

@@ -103,7 +103,7 @@ Stages: U.CI, U.Sites, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 | U.Rive | Real Rive animations | Play real Rive animation files in the browser and local mode, using the official player. |
 | U.Mix | Mixed server and browser pages | Each page can be drawn by the server or in the browser, and navigation switches between them smoothly. |
 | U.Scroll | Scrolling boxes | A box can scroll on its own, and a chat-like view can stay at the bottom while new text arrives, unless the reader scrolled up. |
-| U.ChatDemo | AI chat demo | A demo chat with a fast AI model: the answer streams in word by word, in the terminal, the browser and on a phone. |
+| U.ChatDemo | AI chat demo | A chat with Gemini using your own API key: the key stays in your browser and the browser talks to Google directly. |
 | U.Quirks | Settle odd behaviours | Decide, one by one, about small behaviours that tests currently pin down, instead of changing them silently. |
 | U.Cpu | Remaining processor savings | A few more speed-ups on the processor side, each only after it is measured. |
 | U.Damage | Redraw only what changed | Work out which rectangles of the screen changed, so slow displays and framebuffers redraw less. |
