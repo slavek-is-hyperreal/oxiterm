@@ -1,6 +1,7 @@
 //! Decoders of the web client's binary input messages (`0x01` key, `0x02` cell mouse, `0x03`
-//! fractional pointer). The WebSocket server and the in-browser local mode (OxiUI 7.1) both
-//! decode the same bytes with these functions, so the two modes cannot drift apart.
+//! fractional pointer, `0x04` UTF-8 text commit). The WebSocket server and the in-browser local
+//! mode (OxiUI 7.1) both decode the same bytes with these functions, so the two modes cannot
+//! drift apart.
 
 use super::{KeyEvent, KeyKind, KeyModifiers, MouseAction, MouseButton, MouseInput, PointerInput};
 
@@ -23,6 +24,10 @@ pub fn clamp_dims_u32(cols: u32, rows: u32) -> (u16, u16) {
 
 /// Longest navigation target (`0x31`) the decoder passes on.
 pub const MAX_NAV_BYTES: usize = 1024;
+
+/// Maximum UTF-8 byte length of a single text-commit (`0x04`) frame. Payloads larger than this
+/// are truncated on a valid UTF-8 character boundary and trigger a visible notice.
+pub const MAX_TEXT_COMMIT_BYTES: usize = 64 * 1024;
 
 fn modifiers(flags: u8) -> KeyModifiers {
     KeyModifiers { shift: flags & 1 != 0, ctrl: flags & 2 != 0, alt: flags & 4 != 0, ..Default::default() }
@@ -94,6 +99,30 @@ pub fn decode_navigate(bytes: &[u8]) -> Option<String> {
     String::from_utf8(bytes[1..].to_vec()).ok()
 }
 
+/// `[0x04, utf8...]`: committed text from the IME bridge or paste (F-05).
+///
+/// Returns `(text, truncated)`. If the UTF-8 payload exceeds [`MAX_TEXT_COMMIT_BYTES`], it is
+/// truncated at the last complete UTF-8 scalar boundary within the limit and `truncated` is `true`
+/// so the caller can emit a visible notice (never silently truncated). Returns `None` for wrong
+/// tag, empty payload, or invalid UTF-8 inside the accepted prefix.
+pub fn decode_text_commit(bytes: &[u8]) -> Option<(String, bool)> {
+    if bytes.len() < 2 || bytes[0] != 0x04 {
+        return None;
+    }
+    let payload = &bytes[1..];
+    if payload.len() > MAX_TEXT_COMMIT_BYTES {
+        let capped = &payload[..MAX_TEXT_COMMIT_BYTES];
+        let valid_prefix = match std::str::from_utf8(capped) {
+            Ok(s) => s,
+            Err(e) if e.error_len().is_none() => std::str::from_utf8(&capped[..e.valid_up_to()]).ok()?,
+            Err(_) => return None,
+        };
+        Some((valid_prefix.to_string(), true))
+    } else {
+        std::str::from_utf8(payload).ok().map(|s| (s.to_string(), false))
+    }
+}
+
 /// Fractional pointer `[0x03, x:f32le, y:f32le, button, action, flags]` (OxiUI Phase 6.5, 12
 /// bytes). `x`/`y` are 0-based canvas cells (`px / on-screen cell size`), fractional. Anything
 /// shorter than 12 bytes or with a non-finite coordinate is dropped; trailing bytes are ignored.
@@ -141,7 +170,7 @@ mod tests {
         assert_eq!(decode_navigate(&[0x31, 0xff]), None);
         assert_eq!(decode_navigate(&[0x31]), None);
         let mut long = vec![0x31];
-        long.extend(std::iter::repeat(b'a').take(MAX_NAV_BYTES + 1));
+        long.extend(std::iter::repeat_n(b'a', MAX_NAV_BYTES + 1));
         assert_eq!(decode_navigate(&long), None);
     }
 
@@ -158,5 +187,29 @@ mod tests {
         assert_eq!((d.x, d.y, d.action), (1.5, 2.25, MouseAction::Move));
         p[1..5].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(decode_pointer(&p).is_none());
+    }
+
+    #[test]
+    fn text_commit_decodes_and_truncates_at_char_boundary() {
+        assert_eq!(decode_text_commit(b"\x04hello"), Some(("hello".to_string(), false)));
+        assert_eq!(decode_text_commit(b"\x04"), None);
+        assert_eq!(decode_text_commit(b"\x01hello"), None);
+        assert_eq!(decode_text_commit(&[0x04, 0xff]), None);
+
+        // Exactly at limit: not truncated.
+        let mut exact = vec![0x04];
+        exact.extend(std::iter::repeat_n(b'a', MAX_TEXT_COMMIT_BYTES));
+        let (s, trunc) = decode_text_commit(&exact).unwrap();
+        assert_eq!(s.len(), MAX_TEXT_COMMIT_BYTES);
+        assert!(!trunc);
+
+        // Over limit, splitting a 4-byte emoji right across MAX_TEXT_COMMIT_BYTES.
+        let mut over = vec![0x04];
+        over.extend(std::iter::repeat_n(b'a', MAX_TEXT_COMMIT_BYTES - 2));
+        over.extend_from_slice("😀".as_bytes());
+        let (s, trunc) = decode_text_commit(&over).unwrap();
+        assert!(trunc);
+        assert_eq!(s.len(), MAX_TEXT_COMMIT_BYTES - 2);
+        assert!(s.chars().all(|c| c == 'a'));
     }
 }

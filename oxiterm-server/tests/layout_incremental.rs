@@ -1,4 +1,5 @@
-//! OxiUI stage 5.1b: incremental layout equals a full rebuild.
+#![allow(clippy::float_cmp)] // exact layout values are asserted on purpose
+//! `OxiUI` stage 5.1b: incremental layout equals a full rebuild.
 //!
 //! One `LayoutEngine` is kept per page and mode while a deterministic pseudo-random sequence
 //! of edits (text, every layout-relevant style field, `bind-show` flips, structural changes,
@@ -52,7 +53,7 @@ fn collect_pages(dir: &Path, out: &mut Vec<PathBuf>) {
     for p in es {
         if p.is_dir() {
             collect_pages(&p, out);
-        } else if p.extension().map_or(false, |e| e == "thtml") {
+        } else if p.extension().is_some_and(|e| e == "thtml") {
             out.push(p);
         }
     }
@@ -160,7 +161,7 @@ fn edit_font(doc: &mut THTMLDocument, rng: &mut Rng) {
         2 => n.style.font.line_height = [None, Some(LineHeight::Px(30.0)), Some(LineHeight::Multiplier(1.25)), Some(LineHeight::Multiplier(2.0))][rng.below(4) as usize],
         3 => n.style.font.weight = [None, Some(FontWeight::Absolute(700)), Some(FontWeight::Absolute(400))][rng.below(3) as usize],
         4 => n.style.font.italic = [None, Some(true), Some(false)][rng.below(3) as usize],
-        5 => n.style.font = Default::default(),
+        5 => n.style.font = oxiterm_proto::style::FontDecl::default(),
         6 => {
             // parent-only family change
             if !parents.is_empty() {
@@ -261,7 +262,7 @@ fn run_seed(seed: u64) {
 /// panics otherwise, naming the node).
 #[test]
 fn parent_only_font_changes_re_measure_descendants() {
-    let mut doc = load_thtml_file_mode(&sans_fixture(), RenderMode::Gui).unwrap();
+    let mut doc = load_thtml_file_mode(sans_fixture(), RenderMode::Gui).unwrap();
     let mut engine = LayoutEngine::with_mode(RenderMode::Gui);
     engine.set_cross_check(true);
     engine.set_viewport_rows(24);
@@ -287,7 +288,7 @@ fn parent_only_font_changes_re_measure_descendants() {
     doc.arena.get_mut(root_kid).unwrap().style.font.size = Some(FontSize::Px(22.0));
     let r2 = engine.compute(&mut doc, 80, 0, None).unwrap();
     assert!(engine.shaped_count() >= shaped0 - 1);
-    assert!(engine.shaped_text(paragraph).unwrap().font.size_px == 22.0);
+    assert_eq!(engine.shaped_text(paragraph).unwrap().font.size_px, 22.0);
     assert_ne!(total(&r2), total(&r1), "and again under the new size");
 
     // back to the original declaration: bit-identical to the first frame
@@ -314,7 +315,7 @@ fn incremental_layout_handles_evaluator_presence_and_dirty_marks() {
     engine.set_viewport_rows(24);
     let eval = Eval { epoch: Cell::new(0) };
     for i in 0..30u64 {
-        for (id, n) in doc.arena.iter_mut().map(|(i, n)| (i, n)).collect::<Vec<_>>() {
+        for (id, n) in doc.arena.iter_mut().collect::<Vec<_>>() {
             if n.attrs.bind_state.is_some() {
                 n.text = Some((i * 7919).to_string());
                 let _ = id;

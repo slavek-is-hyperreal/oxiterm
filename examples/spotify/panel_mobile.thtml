@@ -14,7 +14,7 @@
 .mono { font-family: monospace; }
 </style>
 
-<box class="page-sans" style="flex-direction: column; width: 48; height: 30; bg: #121212;">
+<box class="page-sans" style="flex-direction: column; width: 36; height: 30; bg: #121212;">
 
     <!-- Hidden State Bindings for URI Resolution & Controls -->
     <box bind-show="never_true">

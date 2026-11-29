@@ -131,16 +131,16 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | 5.5 | todo | — |
 | 5.6 | todo | — |
 | 5.7 | todo | — |
-| U.Hover | todo | — |
+| U.Hover | done | 2026-11-29, 1dc6529 |
 | U.WebGPU | todo, measure first | — |
 | U.KernelDraw | idea | — |
 | 7.2b | todo | — |
 | 7.3 | todo | — |
-| 7.4 | todo | — |
+| 7.4 | done | 2026-11-29, 1dc6529 |
 | 7.5 | todo | — |
 | U.OxiDE | idea | — |
 | U.IPC | idea | — |
-| U.Idle | todo | — |
+| U.Idle | done | 2026-11-29, 1dc6529 |
 | U.S1 | todo, blocked on 8.S1 and 8.M-link | — |
 | U.Rive | todo, after the Gemini weekly quota renews (2026-12-03); prepared in branch gemini-rive | — |
 | U.Mix | todo | — |

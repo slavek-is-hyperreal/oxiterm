@@ -1,5 +1,6 @@
 //! BAD ACTOR 7.1 (client glue). Failing tests = findings.
 #![cfg(feature = "local")]
+#![allow(clippy::pedantic)]
 use oxiterm_web::local::{LocalConfig, LocalSession};
 
 const PAGE: &str = "<screen><text>hi</text><button event-htmx=\"inc:c\">go</button></screen>";
@@ -52,7 +53,7 @@ fn held_input_fuzz_no_panic() {
     for i in 0..30_000 {
         let n = (rng(&mut x) % 20) as usize;
         let mut b: Vec<u8> = (0..n).map(|_| rng(&mut x) as u8).collect();
-        if !b.is_empty() && rng(&mut x) % 4 != 0 { b[0] = [1, 2, 3, 0x11, 0x31, 0x10][(rng(&mut x) % 6) as usize]; }
+        if !b.is_empty() && !rng(&mut x).is_multiple_of(4) { b[0] = [1, 2, 3, 0x11, 0x31, 0x10][(rng(&mut x) % 6) as usize]; }
         // keep resize small here: see f1
         if b.first() == Some(&0x10) { b.truncate(1); }
         let t = i as f64;
@@ -135,7 +136,7 @@ fn held_extreme_pointer_and_navigate() {
         s.pump(2.0);
     }
     let mut nav = vec![0x31];
-    nav.extend(std::iter::repeat(b'a').take(1 << 20));
+    nav.extend(std::iter::repeat_n(b'a', 1 << 20));
     s.input(&nav, 3.0);
     let mut nav = vec![0x31];
     nav.extend_from_slice(b"../../etc/passwd");

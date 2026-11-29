@@ -6,6 +6,16 @@
 use anyhow::Result;
 use crate::render::buffer::CellBuffer;
 
+/// A text field on screen, in whole screen cells (see [`FrameSink::send_text_fields`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextFieldRect {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+    pub focus: bool,
+}
+
 /// A semantic out-of-band notice for the client, raised by the event loop (not a picture).
 ///
 /// Lives next to [`FrameSink`] (which names it in a signature) so it moves to the core with
@@ -22,6 +32,8 @@ pub enum ClientNotice {
     OpenUrl(String),
     /// Permanent app token changed (empty string = cleared).
     AppToken(String),
+    /// Committed text exceeded the wire cap and was truncated.
+    TextTruncated,
 }
 
 /// A sink representing an output channel for rendering frames (e.g. SSH session, raw terminal).
@@ -42,6 +54,13 @@ pub trait FrameSink: Send {
     ///
     /// Returns `Ok(true)` if a message was actually transmitted (it is skipped when unchanged).
     fn send_a11y(&mut self, _json: &[u8]) -> Result<bool> { Ok(false) }
+
+    /// Reports the text fields on screen (screen cells) to a web client that has no ARIA mirror
+    /// (cell sessions, wire tag `0x38`), so a tap on a field can open the soft keyboard inside
+    /// the gesture. Only the web transport implements it; the default drops it.
+    ///
+    /// Returns `Ok(true)` if a message was actually transmitted (skipped when unchanged).
+    fn send_text_fields(&mut self, _fields: &[TextFieldRect]) -> Result<bool> { Ok(false) }
 
     /// Delivers a [`ClientNotice`]. Only the web transport has a notice channel; SSH and
     /// accessibility sinks keep the default and return `Ok(false)` (notice dropped).
