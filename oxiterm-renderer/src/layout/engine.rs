@@ -1524,7 +1524,7 @@ mod tests {
 
     #[test]
     fn test_examples_video_mobile_t19() {
-        // T-19: examples/demos/video_mobile.thtml (width 48) -> <video> rect has width 38 and height 9
+        // T-19: examples/demos/video_mobile.thtml (root width 36, fits a 37-column phone grid) -> <video> rect has width 32 and height 9
         let path = if std::path::Path::new("examples/demos/video_mobile.thtml").exists() {
             "examples/demos/video_mobile.thtml"
         } else {
@@ -1536,7 +1536,7 @@ mod tests {
         crate::parser::tcss::apply_styles(&mut doc, &stylesheet);
 
         let mut engine = LayoutEngine::new();
-        let result = engine.compute(&mut doc, 48, 0, None).unwrap();
+        let result = engine.compute(&mut doc, 36, 0, None).unwrap();
 
         let mut found_video = None;
         for (&id, rect) in &result.nodes {
@@ -1548,7 +1548,7 @@ mod tests {
             }
         }
         let video_rect = found_video.expect("video node must be in layout");
-        assert_eq!(video_rect.width, 38.0);
+        assert_eq!(video_rect.width, 32.0);
         assert_eq!(video_rect.height, 9.0);
     }
 

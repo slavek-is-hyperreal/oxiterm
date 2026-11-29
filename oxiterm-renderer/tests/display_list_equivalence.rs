@@ -1,4 +1,4 @@
-//! OxiUI phase 3a: `Renderer::render_frame` must return a self-contained display list.
+//! `OxiUI` phase 3a: `Renderer::render_frame` must return a self-contained display list.
 //!
 //! Painting that list with `CellSink` onto an EMPTY buffer must reproduce exactly the buffer
 //! `render_node` paints, for every example page. (The page walk mirrors `golden_cells.rs`.)
@@ -44,8 +44,7 @@ fn render_frame_list_reproduces_render_node_buffer() {
             let mut engine = LayoutEngine::new();
             engine.set_viewport_rows(h);
             let Ok(layout) = engine.compute(&mut doc, w, 0, None) else { continue };
-            let mut profile = TerminalProfile::default();
-            profile.is_web = true;
+            let profile = TerminalProfile { is_web: true, ..Default::default() };
 
             let mut expected = CellBuffer::new(w, h);
             Renderer::render_node(&doc, &layout, &mut expected, &profile, file.parent(), Some(&examples), 0);

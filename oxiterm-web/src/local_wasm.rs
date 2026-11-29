@@ -55,11 +55,19 @@ impl LocalApp {
             .filter_map(|(k, t)| t.as_str().map(|t| (k.clone(), t.to_string())))
             .collect();
         let dirs: Vec<String> = v["dirs"].as_array().map(|a| a.iter().filter_map(|d| d.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        let scripts: Vec<(String, String)> = v["scripts"]
+            .as_object()
+            .map(|o| {
+                o.iter()
+                    .filter_map(|(k, s)| s.as_str().map(|s| (k.clone(), s.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default();
         let cfg = LocalConfig { start_page: start_page.to_string(), cols, rows, mobile, actions, app_token: app_token.to_string() };
-        Ok(LocalApp { s: LocalSession::new_with_dirs(&cfg, pages, dirs, now_ms)? })
+        Ok(LocalApp { s: LocalSession::new_with_assets(&cfg, pages, dirs, scripts, now_ms)? })
     }
 
-    /// Feeds one web-protocol input message (0x01/0x02/0x03/0x10/0x11/0x31).
+    /// Feeds one web-protocol input message (0x01/0x02/0x03/0x04/0x10/0x11/0x31).
     pub fn input(&mut self, bytes: &[u8], now_ms: f64) {
         self.s.input(bytes, now_ms);
     }
@@ -80,8 +88,8 @@ impl LocalApp {
         }
     }
 
-    /// Milliseconds until `pump` is next due.
-    pub fn next_delay_ms(&self, now_ms: f64) -> f64 {
+    /// Milliseconds until `pump` is next due, or `None` (`undefined` in JS) when idle.
+    pub fn next_delay_ms(&self, now_ms: f64) -> Option<f64> {
         self.s.next_delay_ms(now_ms)
     }
 

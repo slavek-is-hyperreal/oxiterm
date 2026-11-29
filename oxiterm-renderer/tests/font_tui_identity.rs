@@ -16,8 +16,7 @@ fn render(style: &str, mode: RenderMode) -> (Vec<oxiterm_renderer::render::buffe
     engine.set_viewport_rows(12);
     let layout = engine.compute(&mut doc, 40, 0, None).unwrap();
     let mut buf = CellBuffer::new(40, 12);
-    let mut profile = TerminalProfile::default();
-    profile.is_web = mode == RenderMode::Gui;
+    let profile = TerminalProfile { is_web: mode == RenderMode::Gui, ..Default::default() };
     Renderer::render_node(&doc, &layout, &mut buf, &profile, None, None, 0);
     let nbold = buf.cells.iter().filter(|c| c.bold).count();
     (buf.cells.clone(), nbold)

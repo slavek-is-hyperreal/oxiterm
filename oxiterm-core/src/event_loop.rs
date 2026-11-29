@@ -17,6 +17,23 @@ use oxiterm_proto::input::InputEvent;
 use oxiterm_renderer::document::THTMLDocument;
 use oxiterm_renderer::layout::engine::LayoutEngine;
 use oxiterm_renderer::render::buffer::DoubleBuffer;
+
+/// The on-screen text fields (ARIA `textbox` nodes) of `nodes`, clipped to the `cols` x `rows` grid
+/// (wire tag `0x38`). Rects are already screen cells (centering and scroll applied).
+fn collect_text_fields(nodes: &[oxiterm_a11y::AriaNode], focus: Option<u32>, cols: u16, rows: u16, out: &mut Vec<oxiterm_renderer::TextFieldRect>) {
+    for n in nodes {
+        if n.role == "textbox" && n.w >= 1.0 && n.h >= 1.0 && n.x >= 0.0 && n.y >= 0.0 && n.x < f32::from(cols) && n.y < f32::from(rows) {
+            out.push(oxiterm_renderer::TextFieldRect {
+                x: n.x as u16,
+                y: n.y as u16,
+                w: (n.w as u16).min(cols - n.x as u16),
+                h: (n.h as u16).min(rows - n.y as u16),
+                focus: focus == Some(n.id),
+            });
+        }
+        collect_text_fields(&n.children, focus, cols, rows, out);
+    }
+}
 use oxiterm_renderer::render::renderer::Renderer;
 
 /// Where a state patch came from; selects the transport policy in `EventLoop::apply_app_patch`.
@@ -74,6 +91,13 @@ pub struct EventLoop {
     pub focusable_nodes: Vec<NodeId>,
     /// Focused input node identifier.
     pub focused_node: Option<NodeId>,
+    /// Character index of the editing caret inside the focused `<input>` (`None` = end of text).
+    /// Placed by a pointer press inside an `<input>` (Stage U.Hover) and reset on focus change.
+    pub input_caret: Option<usize>,
+    /// Deepest node currently under the pointer (Stage U.Hover).
+    pub hovered_node: Option<NodeId>,
+    /// Nodes whose `hover_style` is currently swapped into `node.style` (target + matching ancestors).
+    hovered_chain: Vec<NodeId>,
     /// The focused node the viewport was last auto-scrolled to. Auto-scroll-to-focused
     /// fires only when `focused_node` differs from this, so it reveals a newly focused
     /// (e.g. Tab-selected) node exactly once without fighting subsequent manual scrolling.
@@ -109,9 +133,14 @@ pub struct EventLoop {
     /// A render owed to the next `tick`: the frame limiter deferred one, or the driver hit its
     /// per-batch event cap (`schedule_render`).
     render_carry: bool,
+    /// A state-changing input (e.g. `:hover` toggle or text edit) was refused by the INPUT token
+    /// bucket and must be painted once the bucket refills (F-01).
+    input_render_pending: bool,
     /// At least one event was handled since the last `tick`. Without one, an active 16 ms
     /// cadence renders on its own (the old "timeout while active" rule).
     event_since_tick: bool,
+    /// Per-page `<script lang="oxs">` controller (Stage 8.S1 / U.S1).
+    pub script: crate::script::PageScriptController,
 }
 
 /// Active pointer drag operation state machine tracking element relocation.
@@ -123,10 +152,16 @@ pub struct DragState {
     pub start_mouse_col: u16,
     /// Screen row where the drag started.
     pub start_mouse_row: u16,
+    /// Exact fractional layout-space point where a GUI (`0x03`) drag started (`None` for whole-cell).
+    pub start_point: Option<(f32, f32)>,
     /// Element initial style left offset when drag started.
     pub initial_left: i16,
     /// Element initial style top offset when drag started.
     pub initial_top: i16,
+    /// Exact fractional initial left offset for sub-cell GUI drags.
+    pub initial_left_f: f32,
+    /// Exact fractional initial top offset for sub-cell GUI drags.
+    pub initial_top_f: f32,
     /// Bound state variable to synchronize with X position changes.
     pub state_x_key: Option<String>,
     /// Bound state variable to synchronize with Y position changes.
@@ -242,13 +277,11 @@ impl EventLoop {
     fn reload_current_source(&mut self) -> bool {
         let Some(path) = self.source_path.clone() else { return false };
         let page = self.page_source.page_at(&path);
-        match self.page_source.load(&page, self.render_mode()) {
-            Ok(mut new_doc) => {
-                let mut state = self.session.state.write();
-                Self::setup_state_subscriptions(&new_doc, &mut *state);
-                Self::inject_initial_state(&mut new_doc, &*state);
-                drop(state);
+        let page_ref = self.current_page_ref().unwrap_or(page);
+        match self.page_source.load(&page_ref, self.render_mode()) {
+            Ok(new_doc) => {
                 self.update_doc(new_doc);
+                self.init_doc_state_and_scripts(Some(&page_ref));
                 self.reset_layout_and_scroll();
                 true
             }
@@ -257,6 +290,33 @@ impl EventLoop {
                 false
             }
         }
+    }
+
+    fn init_doc_state_and_scripts(&mut self, page_ref: Option<&crate::page_source::PageRef>) {
+        self.script
+            .set_dev_diagnostics(self.session.dev_mode.load(std::sync::atomic::Ordering::SeqCst));
+        let page_id = page_ref
+            .map(|p| p.page.clone())
+            .or_else(|| self.current_page_ref().map(|p| p.page))
+            .unwrap_or_else(|| "__inline__".to_string());
+        let now_ms = self.now.as_duration().as_millis() as i64;
+        {
+            let mut state = self.session.state.write();
+            Self::setup_state_subscriptions(&self.doc, &mut *state);
+            self.script.load_for_doc(
+                &page_id,
+                page_ref,
+                &*self.page_source,
+                &mut self.doc,
+                &mut *state,
+                now_ms,
+            );
+            Self::setup_state_subscriptions(&self.doc, &mut *state);
+            Self::inject_initial_state(&mut self.doc, &*state);
+        }
+        self.expand_all_for_nodes();
+        self.rebuild_parent_map();
+        self.rebuild_focusable_nodes();
     }
 
     /// Navigates to `target_filename`, relative to the current page's directory (`.thtml` is
@@ -276,20 +336,18 @@ impl EventLoop {
         let is_mobile = self.session.is_mobile.load(std::sync::atomic::Ordering::SeqCst);
         // Containment and variant selection live in the page source (one generic error).
         let page = self.page_source.resolve(base, target, is_mobile)?;
-        let mut new_doc = self.page_source.load(&page, self.render_mode())?;
-        let mut state = self.session.state.write();
-        Self::setup_state_subscriptions(&new_doc, &mut *state);
-        Self::inject_initial_state(&mut new_doc, &*state);
-        drop(state);
+        let new_doc = self.page_source.load(&page, self.render_mode())?;
 
         // update_doc clears for_template_cache (NodeIds are arena-local)
         self.update_doc(new_doc);
-        self.reset_layout_and_scroll();
 
         // The renderer still reads media relative to these paths.
-        self.source_path = Some(page.actual);
-        self.base_source_path = Some(page.base);
-        *self.session.current_page.write() = Some(page.page);
+        self.source_path = Some(page.actual.clone());
+        self.base_source_path = Some(page.base.clone());
+        *self.session.current_page.write() = Some(page.page.clone());
+
+        self.init_doc_state_and_scripts(Some(&page));
+        self.reset_layout_and_scroll();
         Ok(())
     }
 
@@ -338,6 +396,9 @@ impl EventLoop {
             parent_map: HashMap::new(),
             focusable_nodes: Vec::new(),
             focused_node: None,
+            input_caret: None,
+            hovered_node: None,
+            hovered_chain: Vec::new(),
             autoscroll_anchor: None,
             scroll_offset: 0,
             total_height: 0,
@@ -349,7 +410,9 @@ impl EventLoop {
             first_frame: true,
             needs_render: false,
             render_carry: false,
+            input_render_pending: false,
             event_since_tick: false,
+            script: crate::script::PageScriptController::new(now.as_duration().as_millis() as i64),
         };
         event_loop.rebuild_parent_map();
         event_loop.rebuild_focusable_nodes();
@@ -389,6 +452,9 @@ impl EventLoop {
         self.doc = new_doc;
         self.for_template_cache.clear();
         self.active_drag = None;
+        self.input_caret = None;
+        self.hovered_node = None;
+        self.hovered_chain.clear();
         self.animation_controller.clear();
         self.rebuild_parent_map();
         self.rebuild_focusable_nodes();
@@ -492,6 +558,7 @@ impl EventLoop {
                         if let Ok(v) = val.to_string().parse::<u16>() {
                             if node.style.width != Some(f32::from(v)) {
                                 node.style.width = Some(f32::from(v));
+                                if let Some(h) = node.hover_style.as_mut() { h.width = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                                 changed = true;
                             }
                         }
@@ -502,6 +569,7 @@ impl EventLoop {
                         if let Ok(v) = val.to_string().parse::<u16>() {
                             if node.style.height != Some(f32::from(v)) {
                                 node.style.height = Some(f32::from(v));
+                                if let Some(h) = node.hover_style.as_mut() { h.height = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                                 changed = true;
                             }
                         }
@@ -512,6 +580,7 @@ impl EventLoop {
                         if let Ok(v) = val.to_string().parse::<i16>() {
                             if node.style.top != Some(f32::from(v)) {
                                 node.style.top = Some(f32::from(v));
+                                if let Some(h) = node.hover_style.as_mut() { h.top = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                                 changed = true;
                             }
                         }
@@ -522,6 +591,7 @@ impl EventLoop {
                         if let Ok(v) = val.to_string().parse::<i16>() {
                             if node.style.left != Some(f32::from(v)) {
                                 node.style.left = Some(f32::from(v));
+                                if let Some(h) = node.hover_style.as_mut() { h.left = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                                 changed = true;
                             }
                         }
@@ -533,6 +603,7 @@ impl EventLoop {
                             let clamped = Some(v.clamp(0.0, 1.0));
                             if node.style.opacity != clamped {
                                 node.style.opacity = clamped;
+                                if let Some(h) = node.hover_style.as_mut() { h.opacity = clamped; } // keep the `:hover` copy in step (see `update_hover`)
                                 changed = true;
                             }
                         }
@@ -544,6 +615,7 @@ impl EventLoop {
                             let z = Some(v as i32);
                             if node.style.z_index != z {
                                 node.style.z_index = z;
+                                if let Some(h) = node.hover_style.as_mut() { h.z_index = z; } // keep the `:hover` copy in step (see `update_hover`)
                                 changed = true;
                             }
                         }
@@ -576,6 +648,7 @@ impl EventLoop {
                 if let Some(val) = state.get(key) {
                     if let Ok(v) = val.to_string().parse::<u16>() {
                         node.style.width = Some(f32::from(v));
+                        if let Some(h) = node.hover_style.as_mut() { h.width = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                         changed = true;
                     }
                 }
@@ -584,6 +657,7 @@ impl EventLoop {
                 if let Some(val) = state.get(key) {
                     if let Ok(v) = val.to_string().parse::<u16>() {
                         node.style.height = Some(f32::from(v));
+                        if let Some(h) = node.hover_style.as_mut() { h.height = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                         changed = true;
                     }
                 }
@@ -592,6 +666,7 @@ impl EventLoop {
                 if let Some(val) = state.get(key) {
                     if let Ok(v) = val.to_string().parse::<i16>() {
                         node.style.top = Some(f32::from(v));
+                        if let Some(h) = node.hover_style.as_mut() { h.top = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                         changed = true;
                     }
                 }
@@ -600,6 +675,7 @@ impl EventLoop {
                 if let Some(val) = state.get(key) {
                     if let Ok(v) = val.to_string().parse::<i16>() {
                         node.style.left = Some(f32::from(v));
+                        if let Some(h) = node.hover_style.as_mut() { h.left = Some(f32::from(v)); } // keep the `:hover` copy in step (see `update_hover`)
                         changed = true;
                     }
                 }
@@ -608,6 +684,7 @@ impl EventLoop {
                 if let Some(val) = state.get(key) {
                     if let Ok(v) = val.to_string().parse::<f32>() {
                         node.style.opacity = Some(v.clamp(0.0, 1.0));
+                        if let Some(h) = node.hover_style.as_mut() { h.opacity = Some(v.clamp(0.0, 1.0)); } // keep the `:hover` copy in step (see `update_hover`)
                         changed = true;
                     }
                 }
@@ -616,6 +693,7 @@ impl EventLoop {
                 if let Some(val) = state.get(key) {
                     if let Ok(v) = val.to_string().parse::<i16>() {
                         node.style.z_index = Some(v as i32);
+                        if let Some(h) = node.hover_style.as_mut() { h.z_index = Some(v as i32); } // keep the `:hover` copy in step (see `update_hover`)
                         changed = true;
                     }
                 }
@@ -722,8 +800,24 @@ impl EventLoop {
                 self.send_nav_throttle_notice();
             }
         } else {
-            self.session.state.write().apply_action(target);
-            self.try_dispatch(target);
+            let now_ms = self.now.as_duration().as_millis() as i64;
+            let script_res = {
+                let mut state = self.session.state.write();
+                self.script.try_handle_action(target, &mut self.doc, &mut *state, now_ms)
+            };
+            if let Some(script_render) = script_res {
+                if script_render {
+                    self.needs_render = true;
+                }
+                self.apply_state_to_doc(self.now);
+                self.expand_all_for_nodes();
+                self.rebuild_parent_map();
+                self.rebuild_focusable_nodes();
+            } else {
+                self.session.state.write().apply_action(target);
+                self.try_dispatch(target);
+                self.script.observe_external_state(&*self.session.state.read());
+            }
         }
     }
 
@@ -978,10 +1072,95 @@ impl EventLoop {
             Some(crate::state::StateValue::Str(s)) => s.clone(),
             _ => String::new(),
         };
-        if is_backspace {
+        if let Some(pos) = self.input_caret {
+            let char_len = value.chars().count();
+            let pos = pos.min(char_len);
+            if is_backspace {
+                if pos > 0 {
+                    let remove_idx = pos - 1;
+                    let byte_start = value
+                        .char_indices()
+                        .nth(remove_idx)
+                        .map_or(value.len(), |(b, _)| b);
+                    let byte_end = value
+                        .char_indices()
+                        .nth(pos)
+                        .map_or(value.len(), |(b, _)| b);
+                    value.replace_range(byte_start..byte_end, "");
+                    self.input_caret = Some(remove_idx);
+                }
+            } else {
+                let byte_idx = value
+                    .char_indices()
+                    .nth(pos)
+                    .map_or(value.len(), |(b, _)| b);
+                value.insert(byte_idx, cp);
+                self.input_caret = Some(pos + 1);
+            }
+        } else if is_backspace {
             value.pop();
         } else {
             value.push(cp);
+        }
+        self.session.state.write().set(state_key, crate::state::StateValue::Str(value));
+        self.script.observe_external_state(&*self.session.state.read());
+        true
+    }
+
+    /// Applies committed text (`0x04` / `InputEvent::TextInput`) to the focused `<input>` as a
+    /// single state edit, filtering out control, private-use (`U+E000..=U+F8FF`), and BMP
+    /// non-character code points, and enforcing the 64 KiB cap with a visible notice if exceeded.
+    pub fn apply_text_to_focused_input(&mut self, text: &str) -> bool {
+        let max_bytes = oxiterm_proto::input::wire::MAX_TEXT_COMMIT_BYTES;
+        let capped = if text.len() > max_bytes {
+            let mut end = max_bytes;
+            while end > 0 && !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            let _ = self.frame_sink.send_notice(oxiterm_renderer::ClientNotice::TextTruncated);
+            &text[..end]
+        } else {
+            text
+        };
+
+        let Some(focused_id) = self.focused_node else { return false };
+        let state_key = match self.doc.get_node(focused_id) {
+            Some(node) if node.tag == oxiterm_proto::dom::NodeTag::Input => {
+                match node.attrs.bind_value.clone() {
+                    Some(k) => k,
+                    None => return false,
+                }
+            }
+            _ => return false,
+        };
+
+        let filtered: String = capped
+            .chars()
+            .filter(|&c| {
+                let cp = c as u32;
+                !c.is_control()
+                    && !matches!(cp, 0xE000..=0xF8FF | 0xFDD0..=0xFDEF)
+                    && cp != 0xFFFE
+                    && cp != 0xFFFF
+            })
+            .collect();
+        if filtered.is_empty() {
+            return false;
+        }
+
+        let mut value = match self.session.state.read().get(&state_key) {
+            Some(crate::state::StateValue::Str(s)) => s.clone(),
+            _ => String::new(),
+        };
+        let added_chars = filtered.chars().count();
+        if let Some(pos) = self.input_caret {
+            let char_len = value.chars().count();
+            let pos = pos.min(char_len);
+            let byte_idx = value.char_indices().nth(pos).map_or(value.len(), |(b, _)| b);
+            value.insert_str(byte_idx, &filtered);
+            self.input_caret = Some(pos + added_chars);
+        } else {
+            value.push_str(&filtered);
         }
         self.session.state.write().set(state_key, crate::state::StateValue::Str(value));
         true
@@ -1071,38 +1250,185 @@ impl EventLoop {
         self.handle_adjusted_pointer(mouse, Some((lx, ly)))
     }
 
+    /// Updates `:hover` state for `hit` and its ancestor chain.
+    ///
+    /// Only nodes with a parsed `hover_style` participate in style swapping, so pages that do not
+    /// use `:hover` incur zero style mutations and zero extra renders. Returns `true` when at least
+    /// one node's active style toggled.
+    fn update_hover(&mut self, hit: Option<NodeId>) -> bool {
+        self.hovered_node = hit;
+        let mut new_chain = Vec::new();
+        let mut curr = hit;
+        while let Some(id) = curr {
+            if self.doc.get_node(id).and_then(|n| n.hover_style.as_ref()).is_some() {
+                new_chain.push(id);
+            }
+            if id == self.doc.root {
+                break;
+            }
+            curr = self.parent_map.get(&id).copied();
+        }
+
+        if new_chain == self.hovered_chain {
+            return false;
+        }
+
+        // Restore any in-flight animation baselines before swapping so base/hover styles stay exact.
+        self.animation_controller.restore_baselines(&mut self.doc);
+
+        let old_chain = std::mem::replace(&mut self.hovered_chain, new_chain);
+        for &id in &old_chain {
+            if !self.hovered_chain.contains(&id) {
+                if let Some(node) = self.doc.arena.get_mut(id) {
+                    if let Some(ref mut hover) = node.hover_style {
+                        std::mem::swap(&mut node.style, hover);
+                    }
+                    self.doc.mark_dirty(id);
+                }
+            }
+        }
+        for &id in &self.hovered_chain {
+            if !old_chain.contains(&id) {
+                if let Some(node) = self.doc.arena.get_mut(id) {
+                    if let Some(ref mut hover) = node.hover_style {
+                        std::mem::swap(&mut node.style, hover);
+                    }
+                    self.doc.mark_dirty(id);
+                }
+            }
+        }
+
+        self.animation_controller.sync_transitions(&mut self.doc, self.now);
+        true
+    }
+
+    /// Focuses a clicked `<input>` node and computes its character caret offset from `hit_point`.
+    fn focus_input_at_point(&mut self, node_id: NodeId, hit_point: (f32, f32), is_fractional: bool) {
+        let Some((state_key, has_border)) = self.doc.get_node(node_id).and_then(|n| {
+            if n.tag == oxiterm_proto::dom::NodeTag::Input {
+                n.attrs.bind_value.clone().map(|k| (k, n.style.border.is_some()))
+            } else {
+                None
+            }
+        }) else {
+            return;
+        };
+        self.focused_node = Some(node_id);
+        let char_len = match self.session.state.read().get(&state_key) {
+            Some(crate::state::StateValue::Str(s)) => s.chars().count(),
+            _ => 0,
+        };
+        let caret = if let Some(rect) = self
+            .layout_engine
+            .last_layout
+            .as_ref()
+            .and_then(|l| l.nodes.get(&node_id))
+        {
+            let content_x = if has_border { rect.x + 1.0 } else { rect.x };
+            let rel_x = (hit_point.0 - content_x).max(0.0);
+            let idx = if is_fractional {
+                rel_x.round() as usize
+            } else {
+                rel_x.floor() as usize
+            };
+            idx.min(char_len)
+        } else {
+            char_len
+        };
+        self.input_caret = Some(caret);
+    }
+
     /// Shared tail of the cell and the fractional path. `mouse` holds layout-space cells;
     /// `point` is the exact layout-space point, or `None` to probe the centre of the cell.
     fn handle_adjusted_pointer(&mut self, mouse: oxiterm_proto::input::MouseInput, point: Option<(f32, f32)>) -> bool {
         let hit_point = point.unwrap_or((f32::from(mouse.col) + 0.5, f32::from(mouse.row) + 0.5));
-        self.update_interactive_animations(&mouse);
+        let riv_changed = self.update_interactive_animations(&mouse, hit_point);
         self.pending_mouse = Some(mouse.clone());
         self.pending_point = point;
 
-        // Pointer Drag Move (pointer capture)
+        // Pointer Drag Move (pointer capture). Only moves when a mouse button is held; a
+        // button-less move (web button 5 / SSH 1003h) while a drag is active ends it as a lost
+        // release (F-03) and lets hover update below.
+        let mut drag_ended = false;
         if mouse.action == oxiterm_proto::input::MouseAction::Move {
-            if let Some(ref drag) = self.active_drag {
-                let delta_x = mouse.col as i32 - drag.start_mouse_col as i32;
-                let delta_y = mouse.row as i32 - drag.start_mouse_row as i32;
-                let new_left = (drag.initial_left as i32 + delta_x).max(0) as i16;
-                let new_top = (drag.initial_top as i32 + delta_y).max(0) as i16;
-                let target_node = drag.target_node;
-                let state_x = drag.state_x_key.clone();
-                let state_y = drag.state_y_key.clone();
+            let button_held = matches!(
+                mouse.button,
+                oxiterm_proto::input::MouseButton::Left
+                    | oxiterm_proto::input::MouseButton::Middle
+                    | oxiterm_proto::input::MouseButton::Right
+            );
+            if button_held {
+                if let Some(ref drag) = self.active_drag {
+                    let target_node = drag.target_node;
+                    let state_x = drag.state_x_key.clone();
+                    let state_y = drag.state_y_key.clone();
+                    let (new_left_f, new_top_f, new_left_i, new_top_i) =
+                        if let (Some((px, py)), Some((sx, sy))) = (point, drag.start_point) {
+                            if self.render_mode() == oxiterm_proto::style::RenderMode::Gui {
+                                let dims = *self.session.dims.read();
+                                let max_x = f32::from(if dims.cols == 0 {
+                                    oxiterm_proto::input::wire::MAX_COLS
+                                } else {
+                                    dims.cols.min(oxiterm_proto::input::wire::MAX_COLS)
+                                });
+                                let max_y = f32::from(
+                                    self.total_height
+                                        .max(if dims.rows == 0 {
+                                            oxiterm_proto::input::wire::MAX_ROWS
+                                        } else {
+                                            dims.rows
+                                        })
+                                        .min(i16::MAX as u16),
+                                );
+                                let cpx = px.clamp(0.0, max_x);
+                                let cpy = py.clamp(0.0, max_y);
+                                let csx = sx.clamp(0.0, max_x);
+                                let csy = sy.clamp(0.0, max_y);
+                                let lf = (drag.initial_left_f + (cpx - csx)).clamp(0.0, max_x);
+                                let tf = (drag.initial_top_f + (cpy - csy)).clamp(0.0, max_y);
+                                (lf, tf, lf.round() as i16, tf.round() as i16)
+                            } else {
+                                let dx = mouse.col as i32 - drag.start_mouse_col as i32;
+                                let dy = mouse.row as i32 - drag.start_mouse_row as i32;
+                                let li = (drag.initial_left as i32 + dx).clamp(0, i16::MAX as i32) as i16;
+                                let ti = (drag.initial_top as i32 + dy).clamp(0, i16::MAX as i32) as i16;
+                                (f32::from(li), f32::from(ti), li, ti)
+                            }
+                        } else {
+                            let dx = mouse.col as i32 - drag.start_mouse_col as i32;
+                            let dy = mouse.row as i32 - drag.start_mouse_row as i32;
+                            let li = (drag.initial_left as i32 + dx).clamp(0, i16::MAX as i32) as i16;
+                            let ti = (drag.initial_top as i32 + dy).clamp(0, i16::MAX as i32) as i16;
+                            (f32::from(li), f32::from(ti), li, ti)
+                        };
 
-                if let Some(node) = self.doc.arena.get_mut(target_node) {
-                    node.style.position = oxiterm_proto::style::Position::Absolute;
-                    node.style.left = Some(f32::from(new_left));
-                    node.style.top = Some(f32::from(new_top));
-                    self.doc.mark_dirty(target_node);
+                    if let Some(node) = self.doc.arena.get_mut(target_node) {
+                        node.style.position = oxiterm_proto::style::Position::Absolute;
+                        node.style.left = Some(new_left_f);
+                        node.style.top = Some(new_top_f);
+                        // The `:hover` copy gets the same offset, or the node snaps home when the pointer leaves.
+                        if let Some(h) = node.hover_style.as_mut() {
+                            h.position = oxiterm_proto::style::Position::Absolute;
+                            h.left = Some(new_left_f);
+                            h.top = Some(new_top_f);
+                        }
+                        self.doc.mark_dirty(target_node);
+                    }
+                    if let Some(kx) = state_x {
+                        self.session.state.write().set(kx, crate::state::StateValue::Str(new_left_i.to_string()));
+                    }
+                    if let Some(ky) = state_y {
+                        self.session.state.write().set(ky, crate::state::StateValue::Str(new_top_i.to_string()));
+                    }
+                    // 8.S1: the drag wrote page state outside the script (ownership tracking, BA-S1-04).
+                    self.script.observe_external_state(&*self.session.state.read());
+                    return true;
                 }
-                if let Some(kx) = state_x {
-                    self.session.state.write().set(kx, crate::state::StateValue::Str(new_left.to_string()));
+            } else if let Some(drag) = self.active_drag.take() {
+                if let Some(action) = drag.on_drag_end {
+                    self.handle_htmx_target(drag.target_node, &action);
                 }
-                if let Some(ky) = state_y {
-                    self.session.state.write().set(ky, crate::state::StateValue::Str(new_top.to_string()));
-                }
-                return true;
+                drag_ended = true;
             }
         }
 
@@ -1116,32 +1442,51 @@ impl EventLoop {
             }
         }
 
+        let hit_node = self.layout_engine.hit_test_point(hit_point.0, hit_point.1);
+        let hover_changed = self.update_hover(hit_node);
+
         // Anchored by spec [SC-05]. Handle interactive navigation or state updates based on htmx event targets.
         if mouse.action == oxiterm_proto::input::MouseAction::Press {
             // Press = activation: unconditional. hit_test + handle_htmx_target always run.
             // NAV bucket inside handle_htmx_target caps the actual page-load rate.
-            if let Some(node_id) = self.layout_engine.hit_test_point(hit_point.0, hit_point.1) {
+            if let Some(node_id) = hit_node {
                 tracing::trace!("Hit test found node: {:?}", node_id);
-                if let Some((drag_target, state_x, state_y, on_drag_end)) = self.find_draggable_target(node_id) {
-                    let initial_left = self.doc.get_node(drag_target)
-                        .and_then(|n| n.style.left.map(|v| v.round() as i16))
-                        .or_else(|| self.layout_engine.last_layout.as_ref().and_then(|l| l.nodes.get(&drag_target).map(|r| r.x.round() as i16)))
-                        .unwrap_or(0);
-                    let initial_top = self.doc.get_node(drag_target)
-                        .and_then(|n| n.style.top.map(|v| v.round() as i16))
-                        .or_else(|| self.layout_engine.last_layout.as_ref().and_then(|l| l.nodes.get(&drag_target).map(|r| r.y.round() as i16)))
-                        .unwrap_or(0);
+                self.focus_input_at_point(node_id, hit_point, point.is_some());
+                let drag_button = matches!(
+                    mouse.button,
+                    oxiterm_proto::input::MouseButton::Left
+                        | oxiterm_proto::input::MouseButton::Middle
+                        | oxiterm_proto::input::MouseButton::Right
+                );
+                if drag_button {
+                    if let Some((drag_target, state_x, state_y, on_drag_end)) = self.find_draggable_target(node_id) {
+                        let initial_left_f = self.doc.get_node(drag_target)
+                            .and_then(|n| n.style.left)
+                            .or_else(|| self.layout_engine.last_layout.as_ref().and_then(|l| l.nodes.get(&drag_target).map(|r| r.x)))
+                            .unwrap_or(0.0)
+                            .clamp(0.0, f32::from(i16::MAX));
+                        let initial_top_f = self.doc.get_node(drag_target)
+                            .and_then(|n| n.style.top)
+                            .or_else(|| self.layout_engine.last_layout.as_ref().and_then(|l| l.nodes.get(&drag_target).map(|r| r.y)))
+                            .unwrap_or(0.0)
+                            .clamp(0.0, f32::from(i16::MAX));
+                        let initial_left = initial_left_f.round() as i16;
+                        let initial_top = initial_top_f.round() as i16;
 
-                    self.active_drag = Some(DragState {
-                        target_node: drag_target,
-                        start_mouse_col: mouse.col,
-                        start_mouse_row: mouse.row,
-                        initial_left,
-                        initial_top,
-                        state_x_key: state_x,
-                        state_y_key: state_y,
-                        on_drag_end,
-                    });
+                        self.active_drag = Some(DragState {
+                            target_node: drag_target,
+                            start_mouse_col: mouse.col,
+                            start_mouse_row: mouse.row,
+                            start_point: point,
+                            initial_left,
+                            initial_top,
+                            initial_left_f,
+                            initial_top_f,
+                            state_x_key: state_x,
+                            state_y_key: state_y,
+                            on_drag_end,
+                        });
+                    }
                 }
 
                 if let Some((target_node_id, htmx_target)) = self.get_htmx_node_and_target(node_id) {
@@ -1154,9 +1499,24 @@ impl EventLoop {
                 info!("Hit test returned None");
             }
             true // Press always triggers a render
+        } else if mouse.action == oxiterm_proto::input::MouseAction::Move {
+            // Hover move — render only when a `:hover` style or `.riv` hover state actually changed,
+            // gated by the INPUT throttle so high-rate motion cannot flood renders. If the bucket
+            // refuses, record `input_render_pending` so `next_deadline` paints on bucket refill (F-01).
+            if drag_ended {
+                true
+            } else if hover_changed || riv_changed {
+                if self.throttle.check_input(self.now) {
+                    true
+                } else {
+                    self.input_render_pending = true;
+                    false
+                }
+            } else {
+                false
+            }
         } else {
-            // Release / Move / hover — flood surface.
-            // Gate only the render trigger; skipping a hover render is safe.
+            // Release — flood surface. Gate only the render trigger.
             self.throttle.check_input(self.now)
         }
     }
@@ -1173,6 +1533,7 @@ impl EventLoop {
         self.prepare_session();
         self.first_frame = true;
         self.render_carry = false;
+        self.input_render_pending = false;
         self.needs_render = false;
         self.event_since_tick = false;
 
@@ -1181,11 +1542,17 @@ impl EventLoop {
                 return;
             }
 
-            // Based on the previous iteration's `now`, so the wait is exactly the planned 16 or
-            // 1000 ms and the clock is read once per iteration (after the wait).
-            let timeout = self
-                .next_deadline(self.now)
-                .map_or(std::time::Duration::from_millis(1000), |d| d - self.now);
+            // Based on the previous iteration's `now`, so the wait is exact and the clock is
+            // read once per iteration (after the wait). When nothing is pending in the core
+            // (`next_deadline` is `None`), sleep until the session's SA-10 idle expiry (600 s)
+            // so an idle session has zero periodic timer wake-ups.
+            const IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+            let timeout = match self.next_deadline(self.now) {
+                Some(d) => d - self.now,
+                None => IDLE_TIMEOUT
+                    .saturating_sub(self.host.idle_for())
+                    .saturating_add(std::time::Duration::from_millis(1)),
+            };
 
             let (batch, now) = self.receive_batch(timeout);
             if batch.disconnected {
@@ -1208,13 +1575,8 @@ impl EventLoop {
     /// One-time setup before the first `handle_event` / `tick`: state subscriptions, initial
     /// state injection, `<for>` expansion, the web client's `current_page`, sink setup.
     pub fn prepare_session(&mut self) {
-        {
-            let mut state = self.session.state.write();
-            Self::setup_state_subscriptions(&self.doc, &mut *state);
-            Self::inject_initial_state(&mut self.doc, &*state);
-        }
-        // Expand For-template nodes after initial state injection.
-        self.expand_all_for_nodes();
+        let page_ref = self.current_page_ref();
+        self.init_doc_state_and_scripts(page_ref.as_ref());
 
         if self.session.is_web_client.load(std::sync::atomic::Ordering::SeqCst) {
             let rel_path = self.base_source_path.as_ref().map(|bp| self.page_source.page_at(bp).page);
@@ -1238,38 +1600,55 @@ impl EventLoop {
         false
     }
 
-    /// Media animations, transitions or a drag are active: the loop runs at the 16 ms cadence.
+    /// Media animations or CSS transitions are active: the loop runs at the 16 ms cadence.
+    /// Drags are input-driven and do not wake at 60 fps without motion (F-02).
     /// Returns `(cadence_active, transitions_active)`.
     fn activity(&self) -> (bool, bool) {
         let has_active_transitions = self.animation_controller.has_active();
         let has_media_animations = self.has_active_animations();
-        let is_dragging = self.active_drag.is_some();
-        (has_media_animations || has_active_transitions || is_dragging, has_active_transitions)
+        (has_media_animations || has_active_transitions, has_active_transitions)
     }
 
-    /// When `tick` must run next if no event arrives: 16 ms from `now` while animations, a drag
-    /// or media are active, else 1000 ms; earlier when a debounced resize is pending (its
-    /// expiry, see `ResizeDebouncer::due_at`) and, while a render is owed (deferred by the frame
-    /// limiter, or wanted by an event not yet ticked), at the limiter's next allowed instant
-    /// (`FrameRateLimiter::next_allowed`; `now` when a frame is allowed already), so a deferred
-    /// frame no longer waits for the idle cadence. The result may be at or before `now`; the
-    /// wait computed from it saturates to zero. Never `None` yet; a later step may return `None`
-    /// when idle so the host can wait for events indefinitely.
+    /// When `tick` must run next if no event arrives, or `None` when the session is completely
+    /// idle so the driver can sleep until the next input event.
+    ///
+    /// Returns the earliest of:
+    /// - `now + 16 ms` while transitions or SSH media animations are running;
+    /// - a pending debounced resize expiry (`ResizeDebouncer::due_at`);
+    /// - the frame limiter's next allowed instant (`FrameRateLimiter::next_allowed`, or `now`
+    ///   before the first frame) while a render is owed (`first_frame`, `render_carry`, or
+    ///   `needs_render`) and output is not paused;
+    /// - the later of the INPUT bucket refill instant (`TokenBucket::next_available`) and
+    ///   `frame_limiter.next_allowed()` while `input_render_pending` is set and output is not paused.
+    ///
+    /// The result may be at or before `now`; the wait computed from it saturates to zero.
     pub fn next_deadline(&self, now: crate::clock::MonoTime) -> Option<crate::clock::MonoTime> {
-        let (active, _) = self.activity();
-        let wait = if active {
-            std::time::Duration::from_millis(16)
-        } else {
-            std::time::Duration::from_millis(1000)
+        let mut deadline: Option<crate::clock::MonoTime> = None;
+        let mut pull = |candidate: crate::clock::MonoTime| {
+            deadline = Some(match deadline {
+                Some(cur) => cur.min(candidate),
+                None => candidate,
+            });
         };
-        let mut deadline = now + wait;
+        let (active, _) = self.activity();
+        if active {
+            pull(now + std::time::Duration::from_millis(16));
+        }
         if let Some(d) = self.session.resize_debouncer.read().due_at() {
-            deadline = deadline.min(d);
+            pull(d);
         }
-        if (self.render_carry || self.needs_render) && !self.output_paused {
-            deadline = deadline.min(self.frame_limiter.next_allowed().unwrap_or(now));
+        if let Some(ms) = self.script.next_deadline_ms() {
+            pull(crate::clock::MonoTime::from_duration(std::time::Duration::from_millis(ms.max(0) as u64)));
         }
-        Some(deadline)
+        if (self.first_frame || self.render_carry || self.needs_render) && !self.output_paused {
+            pull(self.frame_limiter.next_allowed().unwrap_or(now));
+        }
+        if self.input_render_pending && !self.output_paused {
+            let bucket_at = self.throttle.input.next_available(now).unwrap_or(now);
+            let limiter_at = self.frame_limiter.next_allowed().unwrap_or(now);
+            pull(bucket_at.max(limiter_at));
+        }
+        deadline
     }
 
     /// Driver only: the blocking wait plus draining up to 100 queued events, each fed to
@@ -1341,6 +1720,17 @@ impl EventLoop {
     /// of a batch and whenever `next_deadline` passes.
     pub fn tick(&mut self, now: crate::clock::MonoTime) {
         self.now = now;
+        let now_ms = now.as_duration().as_millis() as i64;
+        let script_rendered = {
+            let mut state = self.session.state.write();
+            self.script.tick(&mut self.doc, &mut *state, now_ms)
+        };
+        if script_rendered {
+            self.apply_state_to_doc(self.now);
+            self.expand_all_for_nodes();
+            self.rebuild_parent_map();
+            self.rebuild_focusable_nodes();
+        }
         let (cadence_active, transitions_active) = self.activity();
         // Unconditional clears: a render skipped because output is paused is dropped, not kept.
         let first = std::mem::take(&mut self.first_frame);
@@ -1350,11 +1740,22 @@ impl EventLoop {
         let mut needs_render = first
             || carry
             || from_events
+            || script_rendered
             || transitions_active
             // No event in this step: the active cadence's own timeout wants a frame.
             || (cadence_active && !had_event);
 
         if self.poll_resize() {
+            needs_render = true;
+        }
+
+        if !needs_render
+            && self.input_render_pending
+            && !self.output_paused
+            && self.frame_limiter.should_render(now)
+            && self.throttle.check_input(now)
+        {
+            self.input_render_pending = false;
             needs_render = true;
         }
 
@@ -1386,6 +1787,7 @@ impl EventLoop {
                 // Same sequence as the render prelude: syncing the patch alone
                 // would consume the dirty keys, and the render's
                 // restore_baselines would then revert animated properties.
+                self.script.observe_external_state(&*self.session.state.read());
                 self.apply_state_to_doc(self.now);
                 self.expand_all_for_nodes();
                 needs_render = true;
@@ -1483,6 +1885,7 @@ impl EventLoop {
                             (cur + n - 1) % n
                         };
                         self.focused_node = Some(self.focusable_nodes[next]);
+                        self.input_caret = None;
                         info!("Focus moved to node {:?}", self.focused_node);
                         needs_render = true;
                     }
@@ -1504,6 +1907,7 @@ impl EventLoop {
                     // a comment or password field.
                     // check_input() gates only needs_render (render-flood surface).
                     let handled_by_input = self.apply_key_to_focused_input(key.codepoint);
+                    let mut echo_pushed = false;
 
                     if !handled_by_input {
                         // D7: suppress predictive echo for password inputs
@@ -1511,14 +1915,26 @@ impl EventLoop {
                             .and_then(|id| self.doc.get_node(id))
                             .and_then(|n| n.attrs.input_type.as_deref().map(|t| t == "password"))
                             .unwrap_or(false);
-                        if !is_password_focused {
+                        // Only text typed into a focused <input> is echoed. With nothing focused (or a
+                        // button focused) a key is a page key, never text: it used to be drawn at the
+                        // page's top-left corner (the stray "q"). Control and private-use codes (arrows,
+                        // Enter, Backspace, F-keys) are never text either.
+                        let input_focused = self.focused_node
+                            .and_then(|id| self.doc.get_node(id))
+                            .is_some_and(|n| n.tag == oxiterm_proto::dom::NodeTag::Input);
+                        let printable = !key.codepoint.is_control()
+                            && !matches!(key.codepoint as u32, 0xE000..=0xF8FF);
+                        if !is_password_focused && input_focused && printable {
                             let mut echo = self.session.predictive_echo.write();
                             echo.buffer.push(key.codepoint);
+                            echo_pushed = true;
                         }
                     }
                     // Render is gated: skipping a frame is safe; losing a char is not.
                     if self.throttle.check_input(self.now) {
                         needs_render = true;
+                    } else if handled_by_input || echo_pushed {
+                        self.input_render_pending = true;
                     }
                 }
             }
@@ -1569,7 +1985,13 @@ impl EventLoop {
                 needs_render = true;
             }
             InputEvent::TextInput(text) => {
-                info!("TextInput received (len={}): {:?}", text.len(), text);
+                if self.apply_text_to_focused_input(&text) {
+                    if self.throttle.check_input(self.now) {
+                        needs_render = true;
+                    } else {
+                        self.input_render_pending = true;
+                    }
+                }
             }
             _ => {}
                 }
@@ -1608,6 +2030,7 @@ impl EventLoop {
     /// Computes layout and draws, overlays and sends one frame. The `state` and predictive-echo
     /// read guards below are held until the end of the function, through the sink sends.
     fn render_frame(&mut self) {
+        self.input_render_pending = false;
         let now = self.now;
         self.apply_state_to_doc(now);
         self.animation_controller.tick(&mut self.doc, now);
@@ -1909,6 +2332,16 @@ impl EventLoop {
             let _ = self.frame_sink.send_a11y(json.as_bytes());
             r
         } else {
+            if self.session.is_web_client.load(std::sync::atomic::Ordering::SeqCst)
+                && self.session.text_fields_client.load(std::sync::atomic::Ordering::SeqCst)
+            {
+                let (ax, ay) = layout.get_centering_offset(&self.doc, dims.cols, dims.rows);
+                let nodes = oxiterm_a11y::build_aria_tree(&self.doc, &layout, (ax as i32, ay as i32 - self.scroll_offset as i32), (ax, ay));
+                let focus = self.focused_node.map(|f| f.0 as u32);
+                let mut fields = Vec::new();
+                collect_text_fields(&nodes, focus, dims.cols, dims.rows, &mut fields);
+                let _ = self.frame_sink.send_text_fields(&fields);
+            }
             self.frame_sink.send_frame(&self.buffer.front, &self.buffer.back)
         };
         if let Ok(true) = sent {
@@ -1952,18 +2385,22 @@ impl EventLoop {
         false
     }
 
-    fn update_interactive_animations(&self, mouse: &oxiterm_proto::input::MouseInput) {
+    fn update_interactive_animations(&self, mouse: &oxiterm_proto::input::MouseInput, hit_point: (f32, f32)) -> bool {
+        let mut changed = false;
         if let Some(ref layout) = self.layout_engine.last_layout {
-            for (node_id, rect) in layout.nodes.iter().map(|(id, r)| (id, r.cells())) {
+            for (node_id, rect) in &layout.nodes {
                 if let Some(node) = self.doc.get_node(*node_id) {
                     if node.tag == oxiterm_proto::dom::NodeTag::Img {
                         if let Some(ref src) = node.attrs.src {
                             if src.ends_with(".riv") {
-                                let is_inside = mouse.col >= rect.x
-                                    && mouse.col < rect.x + rect.width
-                                    && mouse.row >= rect.y
-                                    && mouse.row < rect.y + rect.height;
-                                
+                                // Fractional rect half-open hit test [x, x+w) x [y, y+h).
+                                // On whole-number TUI rects with cell-centre hit_point (col+0.5, row+0.5),
+                                // this is identical to integer cell inclusion.
+                                let is_inside = hit_point.0 >= rect.x
+                                    && hit_point.0 < rect.x + rect.width
+                                    && hit_point.1 >= rect.y
+                                    && hit_point.1 < rect.y + rect.height;
+
                                 // The same resolution the renderer keys the playback state by.
                                 let app_base = self.session.app_base_dir.read().clone();
                                 let Some(resolved_path) = oxiterm_proto::pathsafe::resolve_media(self.source_path.as_ref().and_then(|p| p.parent()), app_base.as_deref(), src) else {
@@ -1972,9 +2409,14 @@ impl EventLoop {
 
                                 let registry = oxiterm_renderer::render::cache::PlaybackRegistry::get();
                                 let scope = self.session.id as u64;
-                                registry.set_hover(scope, &resolved_path, is_inside);
+                                if registry.set_hover(scope, &resolved_path, is_inside) {
+                                    changed = true;
+                                }
                                 if is_inside && mouse.action == oxiterm_proto::input::MouseAction::Press {
-                                    registry.set_click(scope, &resolved_path, true, Some((mouse.col - rect.x, mouse.row - rect.y)));
+                                    let rel_x = (hit_point.0 - rect.x).floor().max(0.0) as u16;
+                                    let rel_y = (hit_point.1 - rect.y).floor().max(0.0) as u16;
+                                    registry.set_click(scope, &resolved_path, true, Some((rel_x, rel_y)));
+                                    changed = true;
                                 } else if mouse.action == oxiterm_proto::input::MouseAction::Release {
                                     registry.set_click(scope, &resolved_path, false, None);
                                 }
@@ -1984,6 +2426,7 @@ impl EventLoop {
                 }
             }
         }
+        changed
     }
 
     /// Server-initiated navigation (`navigate` in a patch): same containment check and NAV
@@ -2055,6 +2498,8 @@ impl EventLoop {
             }
             if let Some(path) = navigate {
                 self.navigate_app_path(&path);
+            } else {
+                self.script.observe_external_state(&*self.session.state.read());
             }
         }
         // Same sequence as the render prelude: syncing the patch alone would consume the dirty
@@ -3988,15 +4433,15 @@ mod tests {
         assert!(queue.is_empty());
         assert_eq!(calls.load(Ordering::SeqCst), 1, "inc:counter is also dispatched to the in-process handler");
 
-        // Nothing pending: a later tick renders nothing.
+        // Nothing pending: a later tick renders nothing and next_deadline is None (idle).
         el.tick(MonoTime::from_millis(3000));
         assert_eq!(frames.lock().len(), 2);
-        assert_eq!(el.next_deadline(MonoTime::from_millis(3000)), Some(MonoTime::from_millis(4000)));
+        assert_eq!(el.next_deadline(MonoTime::from_millis(3000)), None);
     }
 
 
     #[test]
-    fn test_next_deadline_16ms_active_1000ms_idle() {
+    fn test_next_deadline_16ms_active_none_idle() {
         use crate::clock::MonoTime;
         use oxiterm_proto::dom::{Node, NodeTag};
         use oxiterm_proto::style::{AnimatableProperty, Easing, TransitionSpec};
@@ -4016,13 +4461,210 @@ mod tests {
         let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
 
         let t = MonoTime::from_millis(1000);
+        // Before the first frame is rendered, next_deadline wakes immediately.
+        assert_eq!(el.next_deadline(t), Some(t), "first frame owed");
+        el.tick(t);
         el.animation_controller.sync_transitions(&mut el.doc, t);
-        assert_eq!(el.next_deadline(t), Some(t + Duration::from_millis(1000)), "idle");
+        assert_eq!(el.next_deadline(t), None, "idle");
         el.doc.arena.get_mut(box_id).unwrap().style.width = Some(60.0);
         el.animation_controller.sync_transitions(&mut el.doc, t);
         assert_eq!(el.next_deadline(t), Some(t + Duration::from_millis(16)), "transition active");
         el.animation_controller.tick(&mut el.doc, t + Duration::from_millis(200));
-        assert_eq!(el.next_deadline(t), Some(t + Duration::from_millis(1000)), "idle again");
+        assert_eq!(el.next_deadline(t), None, "idle again");
+    }
+
+
+    #[test]
+    fn test_idle_session_zero_timer_wakeups_over_simulated_period() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::dom::{Node, NodeTag};
+        // Includes a focused <input> (OxiTerm has no blinking-caret timer) to prove even
+        // interactive pages produce zero timer wake-ups while idle.
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        let mut arena = oxiterm_renderer::arena::NodeArena::new();
+        let mut input = Node::new(NodeTag::Input);
+        input.attrs.bind_value = Some("msg".into());
+        input.style.width = Some(20.0);
+        input.style.height = Some(1.0);
+        let input_id = arena.alloc(input);
+        let mut root = Node::new(NodeTag::Screen);
+        root.children = vec![input_id];
+        let root_id = arena.alloc(root);
+        let doc = THTMLDocument { arena, root: root_id, dirty_nodes: Vec::new() };
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        let frames = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        el.frame_sink = Box::new(RowsSink(frames.clone()));
+        el.prepare_session();
+
+        let t0 = MonoTime::from_millis(1_000);
+        el.tick(t0);
+        assert_eq!(frames.lock().len(), 1, "initial frame rendered");
+        assert_eq!(el.focused_node, Some(input_id), "input is focused");
+
+        // Simulate a host timer scheduler over 10 minutes (600_000 ms): if next_deadline
+        // returns Some(d), advance to d and fire tick(). An idle session must schedule 0 timers.
+        let mut now = t0;
+        let end = t0 + Duration::from_secs(600);
+        let mut timer_wakeups = 0usize;
+        while let Some(d) = el.next_deadline(now) {
+            if d > end {
+                break;
+            }
+            now = d.max(now);
+            timer_wakeups += 1;
+            el.tick(now);
+            assert!(timer_wakeups < 1000, "idle session spun");
+        }
+        assert_eq!(timer_wakeups, 0, "idle session must have zero timer wake-ups");
+        assert_eq!(el.next_deadline(end), None);
+        assert_eq!(frames.lock().len(), 1, "no extra frames while idle");
+    }
+
+
+    #[test]
+    fn test_wake_sources_media_and_drag_return_16ms_then_none() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::dom::{Node, NodeTag};
+
+        // 1. SSH media animations (.json Lottie, .riv Rive, <video>) wake at 16 ms;
+        //    web clients let the browser animate overlays so next_deadline stays None.
+        for (tag, src) in [
+            (NodeTag::Img, "anim.json"),
+            (NodeTag::Img, "toggle.riv"),
+            (NodeTag::Video, "clip.mp4"),
+        ] {
+            let session = test_session();
+            *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+            let mut arena = oxiterm_renderer::arena::NodeArena::new();
+            let mut m = Node::new(tag);
+            m.attrs.src = Some(src.to_string());
+            m.style.width = Some(10.0);
+            m.style.height = Some(5.0);
+            let m_id = arena.alloc(m);
+            let mut root = Node::new(NodeTag::Screen);
+            root.children = vec![m_id];
+            let root_id = arena.alloc(root);
+            let doc = THTMLDocument { arena, root: root_id, dirty_nodes: Vec::new() };
+            let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+            let t = MonoTime::from_millis(1000);
+            el.prepare_session();
+            el.tick(t);
+            assert_eq!(
+                el.next_deadline(t),
+                Some(t + Duration::from_millis(16)),
+                "SSH media {src} must wake at 16 ms"
+            );
+            session.is_web_client.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(
+                el.next_deadline(t),
+                None,
+                "web client offloads {src} animation to browser, so core sleeps"
+            );
+        }
+
+        // 2. Active pointer drag does NOT wake at 16 ms when motionless (F-02).
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), empty_screen_doc());
+        let t = MonoTime::from_millis(2000);
+        el.tick(t);
+        assert_eq!(el.next_deadline(t), None);
+        el.active_drag = Some(DragState {
+            target_node: el.doc.root,
+            start_mouse_col: 0,
+            start_mouse_row: 0,
+            start_point: None,
+            initial_left: 0,
+            initial_top: 0,
+            initial_left_f: 0.0,
+            initial_top_f: 0.0,
+            state_x_key: None,
+            state_y_key: None,
+            on_drag_end: None,
+        });
+        assert_eq!(el.next_deadline(t), None, "held drag without motion stays idle");
+        el.active_drag = None;
+        assert_eq!(el.next_deadline(t), None, "drag ended -> idle");
+    }
+
+    #[test]
+    fn test_throttled_hover_deadline_is_bucket_refill_and_paints() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{MouseAction, MouseButton, MouseInput};
+        use oxiterm_proto::style::AnsiColor;
+
+        let thtml = r#"
+            <style>
+                .card { bg: #1e293b; width: 20; height: 3; }
+                .card:hover { bg: #38bdf8; }
+            </style>
+            <box class="card"><text>Hover</text></box>
+        "#;
+        let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse(thtml).unwrap();
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.prepare_session();
+        let t0 = MonoTime::from_millis(1000);
+        el.tick(t0);
+
+        let card_id = el.doc.arena.iter().find(|(_, n)| n.attrs.class.iter().any(|c| c == "card")).unwrap().0;
+        let layout = el.layout_engine.last_layout.clone().unwrap();
+        let (ox, oy) = layout.get_centering_offset(&el.doc, 80, 24);
+
+        // Drain the bucket at t1, well past the 60fps frame limiter so ONLY the bucket blocks.
+        let t1 = t0 + Duration::from_millis(50);
+        let _ = el.throttle.input.try_consume(t1);
+        el.throttle.input.set_tokens(0.0);
+        let enter = MouseInput {
+            col: ox + 2, row: oy + 2, button: MouseButton::None, action: MouseAction::Move, modifiers: Default::default(),
+        };
+        el.now = t1;
+        assert!(!el.handle_mouse_event(enter));
+        assert_eq!(el.doc.get_node(card_id).unwrap().style.bg, AnsiColor::TrueColor(0x38, 0xbd, 0xf8));
+
+        let d = el.next_deadline(t1).expect("throttled hover change must schedule bucket refill");
+        assert!(d > t1, "deadline {d:?} must wait for bucket refill after {t1:?}");
+        el.tick(t1);
+        assert_eq!(el.next_deadline(t1), Some(d), "tick before refill keeps deadline");
+        el.tick(d);
+        assert_eq!(el.next_deadline(d), None, "painted at refill -> idle");
+    }
+
+    #[test]
+    fn test_text_input_applies_as_one_edit_and_truncates_with_notice() {
+        use oxiterm_proto::dom::{Node, NodeTag};
+        let session = test_session();
+        let mut arena = oxiterm_renderer::arena::NodeArena::new();
+        let mut input = Node::new(NodeTag::Input);
+        input.attrs.bind_value = Some("msg".into());
+        let input_id = arena.alloc(input);
+        let mut root = Node::new(NodeTag::Screen);
+        root.children = vec![input_id];
+        let root_id = arena.alloc(root);
+        let doc = THTMLDocument { arena, root: root_id, dirty_nodes: Vec::new() };
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        let seen = capture_notices(&mut el);
+        el.focused_node = Some(input_id);
+
+        el.handle_event(InputEvent::TextInput("he\u{F701}\u{0007}llo".into()), crate::clock::MonoTime::from_millis(10));
+        el.input_caret = Some(2);
+        el.handle_event(InputEvent::TextInput("XYZ".into()), crate::clock::MonoTime::from_millis(20));
+        assert_eq!(
+            session.state.read().get("msg"),
+            Some(&crate::state::StateValue::Str("heXYZllo".into()))
+        );
+        assert_eq!(el.input_caret, Some(5));
+
+        let huge = "a".repeat(oxiterm_proto::input::wire::MAX_TEXT_COMMIT_BYTES + 10);
+        el.handle_event(InputEvent::TextInput(huge), crate::clock::MonoTime::from_millis(30));
+        assert_eq!(*seen.lock(), vec![oxiterm_renderer::ClientNotice::TextTruncated]);
+        let val = match session.state.read().get("msg") {
+            Some(crate::state::StateValue::Str(s)) => s.clone(),
+            _ => unreachable!(),
+        };
+        assert_eq!(val.len(), "heXYZllo".len() + oxiterm_proto::input::wire::MAX_TEXT_COMMIT_BYTES);
     }
 
 
@@ -4057,7 +4699,7 @@ mod tests {
         let t = ms(1000);
         el.tick(t);
         assert_eq!(frames.lock().len(), 1, "first frame");
-        assert_eq!(el.next_deadline(t), Some(t + Duration::from_millis(1000)), "nothing pending: unchanged");
+        assert_eq!(el.next_deadline(t), None, "nothing pending: idle");
 
         // A transport pushes the dims, then queues the Resize event (explicit fake timestamps).
         let new_dims = PtyDimensions { cols: 100, rows: 30 };
@@ -4096,7 +4738,7 @@ mod tests {
         assert_eq!(fs.len(), frames_before + 1);
         assert_eq!(fs.last().unwrap().len(), 20, "frame has the new row count");
         drop(fs);
-        assert_eq!(el.next_deadline(due2), Some(due2 + Duration::from_millis(1000)), "debouncer drained");
+        assert_eq!(el.next_deadline(due2), None, "debouncer drained: idle");
     }
 
 
@@ -4155,7 +4797,7 @@ mod tests {
         let t = ms(1000);
         el.tick(t);
         assert_eq!(frames.lock().len(), 1, "first frame at t");
-        assert_eq!(el.next_deadline(t), Some(t + Duration::from_millis(1000)), "(b) nothing owed: idle cadence");
+        assert_eq!(el.next_deadline(t), None, "(b) nothing owed: idle");
 
         // An event needing a render 5 ms later: the limiter refuses, the render is carried.
         let t5 = t + Duration::from_millis(5);
@@ -4176,7 +4818,7 @@ mod tests {
         assert_eq!(fs.len(), 2, "tick at the slot renders");
         assert_eq!(value_at(&fs[1]), "1");
         drop(fs);
-        assert_eq!(el.next_deadline(slot), Some(slot + Duration::from_millis(1000)), "no spin: back to the idle cadence");
+        assert_eq!(el.next_deadline(slot), None, "no spin: back to idle");
     }
 
 
@@ -4346,5 +4988,367 @@ mod tests {
             }
         }
         assert!(seen.contains(&Some("a".to_string())) && seen.contains(&Some("b".to_string())));
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // Stage U.Hover — :hover, sub-cell drag, pointer caret, fractional .riv
+    // ────────────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn test_hover_enter_leave_ancestor_and_throttle() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{MouseAction, MouseButton, MouseInput};
+        use oxiterm_proto::style::AnsiColor;
+
+        let thtml = r#"
+            <style>
+                .card { bg: #1e293b; width: 20; height: 3; }
+                .card:hover { bg: #38bdf8; }
+                .label { fg: #e2e8f0; }
+                .label:hover { fg: #0f172a; }
+            </style>
+            <box style="width: 40; height: 10; flex-direction: column;">
+                <box class="card">
+                    <text class="label">Hover me</text>
+                </box>
+            </box>
+        "#;
+        let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse(thtml).unwrap();
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.prepare_session();
+        let t0 = MonoTime::from_millis(1000);
+        el.tick(t0);
+
+        let card_id = el.doc.arena.iter().find(|(_, n)| n.attrs.class.iter().any(|c| c == "card")).unwrap().0;
+        let label_id = el.doc.arena.iter().find(|(_, n)| n.attrs.class.iter().any(|c| c == "label")).unwrap().0;
+        let layout = el.layout_engine.last_layout.clone().unwrap();
+        let (ox, oy) = layout.get_centering_offset(&el.doc, 80, 24);
+        let lr = layout.nodes[&label_id].cells();
+
+        // Base styles initially.
+        assert_eq!(el.doc.get_node(card_id).unwrap().style.bg, AnsiColor::TrueColor(0x1e, 0x29, 0x3b));
+        assert_eq!(el.doc.get_node(label_id).unwrap().style.fg, AnsiColor::TrueColor(0xe2, 0xe8, 0xf0));
+
+        // Moving over empty space (outside .card, inside the outer box) does not change hover and requests no render.
+        let empty_move = MouseInput {
+            col: ox + 30, row: oy + 6, button: MouseButton::None, action: MouseAction::Move, modifiers: Default::default(),
+        };
+        assert!(!el.handle_mouse_event(empty_move), "no-op move over empty space must not render");
+
+        // Moving onto the inner <text class="label"> hovers BOTH .label AND its ancestor .card.
+        let enter = MouseInput {
+            col: ox + lr.x + 1 + 1,
+            row: oy + lr.y + 1,
+            button: MouseButton::None,
+            action: MouseAction::Move,
+            modifiers: Default::default(),
+        };
+        assert!(el.handle_mouse_event(enter.clone()), "hover enter must request render");
+        assert_eq!(el.hovered_node, Some(label_id));
+        assert_eq!(el.doc.get_node(card_id).unwrap().style.bg, AnsiColor::TrueColor(0x38, 0xbd, 0xf8));
+        assert_eq!(el.doc.get_node(label_id).unwrap().style.fg, AnsiColor::TrueColor(0x0f, 0x17, 0x2a));
+
+        // Moving again inside the same hovered node does not re-trigger render.
+        assert!(!el.handle_mouse_event(enter), "redundant move inside same hovered node must not render");
+
+        // Exhaust INPUT throttle: hover state still updates, but render trigger is gated.
+        el.throttle.input.set_tokens(0.0);
+        let leave = MouseInput {
+            col: 65535, row: 65535, button: MouseButton::None, action: MouseAction::Move, modifiers: Default::default(),
+        };
+        assert!(!el.handle_mouse_event(leave), "throttled hover leave suppresses render");
+        assert_eq!(el.hovered_node, None);
+        assert_eq!(el.doc.get_node(card_id).unwrap().style.bg, AnsiColor::TrueColor(0x1e, 0x29, 0x3b));
+        assert_eq!(el.doc.get_node(label_id).unwrap().style.fg, AnsiColor::TrueColor(0xe2, 0xe8, 0xf0));
+    }
+
+    #[test]
+    fn test_drag_on_hover_node_keeps_offset_after_leave() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{MouseAction, MouseButton, PointerInput};
+        use oxiterm_proto::style::{AnsiColor, RenderMode};
+
+        let thtml = r#"
+            <style>
+                .win { bg: #1e293b; }
+                .win:hover { bg: #38bdf8; }
+            </style>
+            <box style="width: 60; height: 20;">
+                <box class="win" draggable="true"
+                     style="position: absolute; left: 10; top: 4; width: 12; height: 4;">
+                    <text>Drag</text>
+                </box>
+            </box>
+        "#;
+        let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse_with_mode(thtml, RenderMode::Gui).unwrap();
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.prepare_session();
+        el.tick(MonoTime::from_millis(1000));
+
+        let win_id = el.doc.arena.iter().find(|(_, n)| n.attrs.draggable == Some(true)).unwrap().0;
+        let layout = el.layout_engine.last_layout.clone().unwrap();
+        let (ox, oy) = layout.get_centering_offset(&el.doc, 80, 24);
+        let r = layout.nodes[&win_id];
+        let sx = f32::from(ox) + r.x + 1.25;
+        let sy = f32::from(oy) + r.y + 0.5;
+        let ptr = |x: f32, y: f32, button, action| InputEvent::PointerEvent(PointerInput {
+            x, y, button, action, modifiers: Default::default(),
+        });
+        el.handle_event(ptr(sx, sy, MouseButton::Left, MouseAction::Press), MonoTime::from_millis(1020));
+        el.handle_event(ptr(sx + 2.5, sy + 1.25, MouseButton::Left, MouseAction::Move), MonoTime::from_millis(1040));
+        el.handle_event(ptr(sx + 2.5, sy + 1.25, MouseButton::Left, MouseAction::Release), MonoTime::from_millis(1060));
+        assert_eq!(el.doc.get_node(win_id).unwrap().style.bg, AnsiColor::TrueColor(0x38, 0xbd, 0xf8), "hovered while dragging");
+
+        // The pointer leaves: the base style swaps back and must carry the dragged offset.
+        el.handle_event(ptr(-1.0, -1.0, MouseButton::None, MouseAction::Move), MonoTime::from_millis(1080));
+        assert_eq!(el.hovered_node, None);
+        let win = el.doc.get_node(win_id).unwrap();
+        assert_eq!(win.style.bg, AnsiColor::TrueColor(0x1e, 0x29, 0x3b));
+        assert!((win.style.left.unwrap() - 12.5).abs() < 1e-4, "left snapped home: {:?}", win.style.left);
+        assert!((win.style.top.unwrap() - 5.25).abs() < 1e-4, "top snapped home: {:?}", win.style.top);
+        assert!((win.hover_style.as_ref().unwrap().left.unwrap() - 12.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_off_grid_pointer_sentinels_clear_hover() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{MouseAction, MouseButton, MouseInput, PointerInput};
+        use oxiterm_proto::style::{AnsiColor, RenderMode};
+
+        let thtml = r#"
+            <style>
+                .card { bg: #1e293b; width: 20; height: 3; }
+                .card:hover { bg: #38bdf8; }
+            </style>
+            <box class="card"><text>Hover</text></box>
+        "#;
+        let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse_with_mode(thtml, RenderMode::Gui).unwrap();
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.prepare_session();
+        el.tick(MonoTime::from_millis(1000));
+        let card_id = el.doc.arena.iter().find(|(_, n)| n.attrs.class.iter().any(|c| c == "card")).unwrap().0;
+        let r = el.layout_engine.last_layout.clone().unwrap().nodes[&card_id];
+        let (ox, oy) = el.layout_engine.last_layout.clone().unwrap().get_centering_offset(&el.doc, 80, 24);
+        let inside = (f32::from(ox) + r.x + 0.5, f32::from(oy) + r.y + 0.5);
+        let hover_bg = AnsiColor::TrueColor(0x38, 0xbd, 0xf8);
+        let move_to = |el: &mut EventLoop, x: f32, y: f32, ms: u64| {
+            el.handle_event(InputEvent::PointerEvent(PointerInput {
+                x, y, button: MouseButton::None, action: MouseAction::Move, modifiers: Default::default(),
+            }), MonoTime::from_millis(ms));
+        };
+
+        // GUI sentinel (-1, -1): a negative point hits nothing (it must not saturate to cell 0,0).
+        move_to(&mut el, inside.0, inside.1, 1020);
+        assert_eq!(el.doc.get_node(card_id).unwrap().style.bg, hover_bg);
+        move_to(&mut el, -1.0, -1.0, 1040);
+        assert_eq!(el.hovered_node, None, "(-1,-1) must hit nothing");
+        assert_ne!(el.doc.get_node(card_id).unwrap().style.bg, hover_bg);
+
+        // Cell sentinel (65535, 65535) with a scroll offset: no overflow, hits nothing.
+        el.handle_event(InputEvent::MouseEvent(MouseInput {
+            col: ox + 1, row: oy + 1, button: MouseButton::None, action: MouseAction::Move, modifiers: Default::default(),
+        }), MonoTime::from_millis(1060));
+        assert_eq!(el.doc.get_node(card_id).unwrap().style.bg, hover_bg, "hover again before the sentinel");
+        el.scroll_offset = u16::MAX;
+        el.handle_event(InputEvent::MouseEvent(MouseInput {
+            col: 65535, row: 65535, button: MouseButton::None, action: MouseAction::Move, modifiers: Default::default(),
+        }), MonoTime::from_millis(1080));
+        assert_eq!(el.hovered_node, None);
+    }
+
+    #[test]
+    fn test_gui_sub_cell_drag_deltas() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{MouseAction, MouseButton, PointerInput};
+        use oxiterm_proto::style::RenderMode;
+
+        let thtml = r#"
+            <box style="width: 60; height: 20;">
+                <box draggable="true" drag-state-x="wx" drag-state-y="wy"
+                     style="position: absolute; left: 10; top: 4; width: 12; height: 4;">
+                    <text>Drag</text>
+                </box>
+            </box>
+        "#;
+        let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse_with_mode(thtml, RenderMode::Gui).unwrap();
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.prepare_session();
+        el.tick(MonoTime::from_millis(1000));
+
+        let win_id = el.doc.arena.iter().find(|(_, n)| n.attrs.draggable == Some(true)).unwrap().0;
+        let layout = el.layout_engine.last_layout.clone().unwrap();
+        let (ox, oy) = layout.get_centering_offset(&el.doc, 80, 24);
+        let r = layout.nodes[&win_id];
+
+        let sx = f32::from(ox) + r.x + 1.25;
+        let sy = f32::from(oy) + r.y + 0.5;
+        el.handle_event(InputEvent::PointerEvent(PointerInput {
+            x: sx, y: sy, button: MouseButton::Left, action: MouseAction::Press, modifiers: Default::default(),
+        }), MonoTime::from_millis(1020));
+        assert!(el.active_drag.is_some());
+
+        // Move by fractional delta (+2.5, +1.25) cells.
+        el.handle_event(InputEvent::PointerEvent(PointerInput {
+            x: sx + 2.5, y: sy + 1.25, button: MouseButton::Left, action: MouseAction::Move, modifiers: Default::default(),
+        }), MonoTime::from_millis(1040));
+
+        let win = el.doc.get_node(win_id).unwrap();
+        assert!((win.style.left.unwrap() - 12.5).abs() < 1e-4, "left={:?}", win.style.left);
+        assert!((win.style.top.unwrap() - 5.25).abs() < 1e-4, "top={:?}", win.style.top);
+        assert_eq!(session.state.read().get("wx"), Some(&crate::state::StateValue::Str("13".into())));
+        assert_eq!(session.state.read().get("wy"), Some(&crate::state::StateValue::Str("5".into())));
+    }
+
+    #[test]
+    fn test_pointer_press_places_input_caret_for_insert_and_backspace() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{KeyEvent, KeyKind, KeyModifiers, MouseAction, MouseButton, PointerInput};
+        use oxiterm_proto::style::RenderMode;
+
+        let thtml = r#"
+            <box style="width: 40; height: 10; flex-direction: column;">
+                <button event-htmx="inc:c" style="height: 1;">Btn</button>
+                <input bind-value="name" style="width: 20; height: 1;" />
+            </box>
+        "#;
+        let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse_with_mode(thtml, RenderMode::Gui).unwrap();
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        session.state.write().set("name".into(), crate::state::StateValue::Str("acde".into()));
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.prepare_session();
+        el.tick(MonoTime::from_millis(1000));
+
+        let input_id = el.doc.arena.iter().find(|(_, n)| n.tag == oxiterm_proto::dom::NodeTag::Input).unwrap().0;
+        let layout = el.layout_engine.last_layout.clone().unwrap();
+        let (ox, oy) = layout.get_centering_offset(&el.doc, 80, 24);
+        let ir = layout.nodes[&input_id];
+
+        // Click between 'a' (cell 0) and 'c' (cell 1): rel_x = 1.0 -> caret = 1.
+        el.handle_event(InputEvent::PointerEvent(PointerInput {
+            x: f32::from(ox) + ir.x + 1.0,
+            y: f32::from(oy) + ir.y + 0.5,
+            button: MouseButton::Left,
+            action: MouseAction::Press,
+            modifiers: Default::default(),
+        }), MonoTime::from_millis(1050));
+        assert_eq!(el.focused_node, Some(input_id));
+        assert_eq!(el.input_caret, Some(1));
+
+        // Typing 'b' inserts at index 1 -> "abcde", caret advances to 2.
+        el.handle_event(InputEvent::KeyPress(KeyEvent {
+            codepoint: 'b', modifiers: KeyModifiers::default(), kind: KeyKind::Press,
+        }), MonoTime::from_millis(1060));
+        assert_eq!(session.state.read().get("name"), Some(&crate::state::StateValue::Str("abcde".into())));
+        assert_eq!(el.input_caret, Some(2));
+
+        // Backspace deletes index 1 ('b') -> "acde", caret moves back to 1.
+        el.handle_event(InputEvent::KeyPress(KeyEvent {
+            codepoint: '\u{7f}', modifiers: KeyModifiers::default(), kind: KeyKind::Press,
+        }), MonoTime::from_millis(1070));
+        assert_eq!(session.state.read().get("name"), Some(&crate::state::StateValue::Str("acde".into())));
+        assert_eq!(el.input_caret, Some(1));
+    }
+
+    /// Bug 6 (phone fixes): a key with no focused input is not text and is drawn nowhere (it used
+    /// to appear at the page's top-left through the predictive-echo overlay), in cell and GUI mode.
+    #[test]
+    fn test_key_without_focused_input_renders_nothing() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{KeyEvent, KeyModifiers, KeyKind};
+        for gui in [false, true] {
+            let thtml = r#"<box style="width: 30; height: 6; flex-direction: column;"><text style="height: 1;">Title</text><button event-htmx="inc:c" style="height: 1;">Btn</button></box>"#;
+            let mode = if gui { oxiterm_proto::style::RenderMode::Gui } else { oxiterm_proto::style::RenderMode::Tui };
+            let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse_with_mode(thtml, mode).unwrap();
+            let session = test_session();
+            *session.dims.write() = PtyDimensions { cols: 40, rows: 10 };
+            session.display_list_client.store(gui, std::sync::atomic::Ordering::SeqCst);
+            let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+            el.prepare_session();
+            el.tick(MonoTime::from_millis(1000));
+            el.focused_node = None;
+            for (i, c) in ['q', 'x', '\u{F700}', '\u{8}'].into_iter().enumerate() {
+                el.handle_event(InputEvent::KeyPress(KeyEvent {
+                    codepoint: c, modifiers: KeyModifiers::default(), kind: KeyKind::Press,
+                }), MonoTime::from_millis(1100 + 50 * i as u64));
+            }
+            assert_eq!(session.predictive_echo.read().buffer, "", "gui={gui}: keys with no focus must not be echoed");
+            el.tick(MonoTime::from_millis(2000));
+            assert!(!el.buffer.back.cells.iter().any(|c| c.ch == 'q' || c.ch == 'x'), "gui={gui}: a stray key was drawn");
+        }
+    }
+
+    #[test]
+    fn test_riv_hover_and_click_on_fractional_rect() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::dom::{Node, NodeTag};
+        use oxiterm_proto::input::{MouseAction, MouseButton, PointerInput};
+
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        *session.app_base_dir.write() = Some(std::path::PathBuf::new());
+
+        let mut arena = oxiterm_renderer::arena::NodeArena::new();
+        let mut riv = Node::new(NodeTag::Img);
+        riv.attrs.src = Some("toggle.riv".into());
+        riv.style.width = Some(4.5);
+        riv.style.height = Some(2.5);
+        let riv_id = arena.alloc(riv);
+        let mut root = Node::new(NodeTag::Screen);
+        root.children = vec![riv_id];
+        let root_id = arena.alloc(root);
+        let doc = THTMLDocument { arena, root: root_id, dirty_nodes: Vec::new() };
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.source_path = Some(std::path::PathBuf::from("index.thtml"));
+
+        let mut nodes = std::collections::HashMap::new();
+        nodes.insert(root_id, oxiterm_renderer::layout::types::Rect { x: 0.0, y: 0.0, width: 80.0, height: 24.0 });
+        // Fractional rect [10.25, 14.75) x [3.5, 6.0)
+        nodes.insert(riv_id, oxiterm_renderer::layout::types::Rect { x: 10.25, y: 3.5, width: 4.5, height: 2.5 });
+        el.layout_engine.last_layout = Some(oxiterm_renderer::layout::types::LayoutResult {
+            nodes,
+            total_height: 24,
+            paint_order: vec![root_id, riv_id],
+            ..Default::default()
+        });
+
+        let scope = session.id as u64;
+        let resolved = oxiterm_proto::pathsafe::resolve_media(Some(std::path::Path::new("")), Some(std::path::Path::new("")), "toggle.riv").unwrap();
+        let reg = oxiterm_renderer::render::cache::PlaybackRegistry::get();
+        let _ = reg.get_or_create(scope, &resolved);
+        let (ox, oy) = el.layout_engine.last_layout.as_ref().unwrap().get_centering_offset(&el.doc, 80, 24);
+
+        // Just left of the fractional left edge (10.1 < 10.25): NOT hovered.
+        el.handle_event(InputEvent::PointerEvent(PointerInput {
+            x: f32::from(ox) + 10.1, y: f32::from(oy) + 4.0, button: MouseButton::None, action: MouseAction::Move, modifiers: Default::default(),
+        }), MonoTime::from_millis(1000));
+        assert!(!reg.get_or_create(scope, &resolved).hover);
+
+        // Just inside the fractional right edge (14.6 < 14.75): hovered!
+        assert!(el.handle_pointer_event(PointerInput {
+            x: f32::from(ox) + 14.6, y: f32::from(oy) + 5.75, button: MouseButton::None, action: MouseAction::Move, modifiers: Default::default(),
+        }));
+        assert!(reg.get_or_create(scope, &resolved).hover);
+
+        // Press inside fractional rect toggles the .riv playback state.
+        let before = reg.get_or_create(scope, &resolved).toggled;
+        el.handle_pointer_event(PointerInput {
+            x: f32::from(ox) + 14.6, y: f32::from(oy) + 5.75, button: MouseButton::Left, action: MouseAction::Press, modifiers: Default::default(),
+        });
+        assert_ne!(reg.get_or_create(scope, &resolved).toggled, before);
+        reg.drop_scope(scope);
     }
 }

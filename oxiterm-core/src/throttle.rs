@@ -52,6 +52,23 @@ impl TokenBucket {
         self.last_refill = now;
     }
 
+    /// Earliest instant at which at least one token is available (`None` when a token is already
+    /// available at `now`). Guaranteed that `try_consume(deadline)` succeeds at the returned time.
+    pub fn next_available(&self, now: MonoTime) -> Option<MonoTime> {
+        let base = if now >= self.last_refill { now } else { self.last_refill };
+        let elapsed = base.saturating_duration_since(self.last_refill).as_secs_f64();
+        let current = (self.tokens + elapsed * self.refill_per_sec).min(self.capacity as f64);
+        if current >= 1.0 {
+            return None;
+        }
+        let needed_secs = (1.0 - current) / self.refill_per_sec;
+        let mut nanos = (needed_secs * 1e9).ceil().max(1.0) as u64;
+        if (current + std::time::Duration::from_nanos(nanos).as_secs_f64() * self.refill_per_sec) < 1.0 {
+            nanos = nanos.saturating_add(1);
+        }
+        Some(base + std::time::Duration::from_nanos(nanos))
+    }
+
     /// Force-sets token count (for testing only; used by oxiterm-server's tests, hence not
     /// `cfg(test)`).
     #[doc(hidden)]

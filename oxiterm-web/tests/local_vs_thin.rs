@@ -37,6 +37,8 @@ const COUNTER: &str = include_str!("../../examples/demos/counter.thtml");
 const COUNTER_MOBILE: &str = include_str!("../../examples/demos/counter_mobile.thtml");
 const STATE_DEMO: &str = include_str!("../../examples/demos/state.thtml");
 const SANS: &str = include_str!("../../oxiterm-server/benches/pages/sans.thtml");
+const OXS_COUNTER: &str = include_str!("../../examples/oxs-counter.thtml");
+const OXS_COUNTER_SCRIPT: &str = include_str!("../../examples/oxs-counter.oxs");
 /// A proportional page whose text is bound to state an App Server answers.
 const APP_PAGE: &str = r#"<style>
 .p { font-family: sans-serif; wrap: word; width: 36; fg: #e2e8f0; bg: #102030 }
@@ -510,9 +512,261 @@ fn start_page_must_exist_and_stays_inside_the_index() {
 fn next_delay_follows_the_core_deadline() {
     let mut l = Local::new("counter.thtml", 80, 24, false);
     l.pump(1000);
-    let d = l.s.next_delay_ms(1000.0);
-    assert!((0.0..=1000.0).contains(&d), "{d}");
-    // a resize pending in the debouncer pulls the deadline in
+    // Idle after first frame: no timer should be scheduled.
+    assert_eq!(l.s.next_delay_ms(1000.0), None);
+    // A resize pending in the debouncer pulls the deadline in.
     l.s.input(&resize_msg(90, 30), 1010.0);
-    assert!(l.s.next_delay_ms(1010.0) <= 101.0);
+    let d = l.s.next_delay_ms(1010.0).expect("resize deadline");
+    assert!(d <= 101.0, "{d}");
+    // Once the resize debounce expires and is pumped, back to None (zero idle timers).
+    l.pump(1200);
+    assert_eq!(l.s.next_delay_ms(1200.0), None);
+}
+
+#[test]
+fn oxs_counter_demo_local_equals_server_driven_and_runs_offline() {
+    let page_list = vec![("oxs-counter.thtml".to_string(), OXS_COUNTER.to_string())];
+    let script_list = vec![("oxs-counter.oxs".to_string(), OXS_COUNTER_SCRIPT.to_string())];
+
+    let cfg = LocalConfig {
+        start_page: "oxs-counter.thtml".into(),
+        cols: 80,
+        rows: 24,
+        mobile: false,
+        actions: false, // server stopped / no network actions
+        app_token: String::new(),
+    };
+    let mut l = Local {
+        s: LocalSession::new_with_assets(&cfg, page_list.clone(), vec![], script_list.clone(), 1000.0).unwrap(),
+        frames: vec![],
+        a11y_msgs: vec![],
+        other_msgs: vec![],
+        parked: vec![],
+    };
+
+    // Build an independent server-driven Reference loop with MemPageSource::with_dirs_and_assets.
+    let clock = Arc::new(FakeClock::new());
+    clock.set(MonoTime::from_millis(1000));
+    let session = Arc::new(SessionState::new(0, clock.clone()));
+    let on = std::sync::atomic::Ordering::SeqCst;
+    *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+    session.display_list_client.store(true, on);
+    session.display_list_v3.store(true, on);
+    session.is_web_client.store(true, on);
+    session.attach_identity(oxiterm_core::identity::UserIdentity::guest());
+    let src = Arc::new(MemPageSource::with_dirs_and_assets(page_list, std::iter::empty::<String>(), script_list));
+    let page = src.resolve(None, "oxs-counter.thtml", false).unwrap();
+    let doc = src.load(&page, RenderMode::Gui).unwrap();
+    let queue = MemoryQueue::new(256);
+    let handles = LoopHandles {
+        state: session.clone(),
+        events_in: Arc::new(Mutex::new(queue.clone())),
+        events_out: Arc::new(queue.clone()),
+        host: Arc::new(Host),
+    };
+    let out = Arc::new(Mutex::new(RefOut::default()));
+    let mut el = EventLoop::new(
+        handles,
+        Arc::new(oxiterm_core::events::EventBus::new()),
+        Box::new(RefSink(out.clone())),
+        src,
+        doc,
+    );
+    el.clock = clock;
+    el.source_path = Some(page.actual.clone());
+    el.base_source_path = Some(page.base.clone());
+    el.prepare_session();
+    let mut r = Reference { el, session, queue, out, actions: Arc::new(Mutex::new(Vec::new())) };
+
+    l.pump(1000);
+    r.step(1000, None);
+    assert_agree(&l, &r, "initial oxs-counter frame");
+
+    // Helper closure to click an action identically on both sides.
+    let click = |l: &mut Local, r: &mut Reference, action: &str, t: u64| {
+        let (x, y) = button_point(l.s.event_loop(), l.frames.last().unwrap(), action);
+        l.step(t, Some(pointer_msg(x, y, 0, 0)));
+        r.step(t, Some(pointer_event(x, y, MouseButton::Left, MouseAction::Press)));
+        l.step(t + 40, Some(pointer_msg(x, y, 0, 1)));
+        r.step(t + 40, Some(pointer_event(x, y, MouseButton::Left, MouseAction::Release)));
+        assert_agree(l, r, action);
+    };
+
+    click(&mut l, &mut r, "inc", 1100);
+    click(&mut l, &mut r, "inc", 1200);
+    click(&mut l, &mut r, "dec", 1300);
+
+    // Built-in `event-htmx="inc:step"` mutates `step`; script reacts via `on_change("step")` identically in both modes.
+    click(&mut l, &mut r, "inc:step", 1350);
+    click(&mut l, &mut r, "inc", 1380);
+
+    // Timer interval armed at 1000 + 500 = 1500ms -> ticks = 1.
+    let delay = l.s.next_delay_ms(1400.0).expect("timer deadline active");
+    assert!(delay <= 100.0 && delay > 0.0, "{delay}");
+    l.pump(1500);
+    r.step(1500, None);
+    assert_agree(&l, &r, "first timer tick at 1500ms");
+
+    // Second timer tick at 2000ms -> ticks = 2.
+    l.pump(2000);
+    r.step(2000, None);
+    assert_agree(&l, &r, "second timer tick at 2000ms");
+
+    // Toggle pauses the timer; advancing past 2500ms must stay identical and idle.
+    click(&mut l, &mut r, "toggle", 2100);
+    assert_eq!(l.s.next_delay_ms(2200.0), None);
+    l.pump(3000);
+    r.step(3000, None);
+    assert_agree(&l, &r, "paused timer does not advance");
+
+    // Reset via @host export clears count, ticks & step.
+    click(&mut l, &mut r, "reset", 3100);
+    assert!(l.parked.is_empty(), "script actions must work locally with no server actions parked");
+
+    for k in ["count", "ticks", "step", "step_label", "running", "status"] {
+        assert_eq!(
+            l.s.event_loop().session.state.read().get(k),
+            r.session.state.read().get(k),
+            "state mismatch for key {k}"
+        );
+    }
+}
+
+#[test]
+fn oxs_on_change_and_concurrent_write_ordering_local_equals_server_driven() {
+    let page_src = r#"<style>
+.b { font-family: sans-serif; height: 3; border-style: single; padding-left: 1; padding-right: 1; }
+.r { font-family: sans-serif; height: 1; }
+</style>
+<script lang="oxs" state-keys="shared, mode, mode_seen, ticks">
+import { Ui, Timer } from "host:ui";
+export function main(ui: Ui): void {
+  ui.set_str("shared", "init");
+  ui.set_str("mode_seen", "none");
+  ui.set_i64("ticks", 0i64);
+  ui.on_change("mode", (_k: string) => {
+    const m = ui.get_str("mode");
+    if (m.kind === "ok") {
+      ui.set_str("mode_seen", m.value);
+    }
+  });
+  ui.on_action("write_script", (_a: string) => {
+    ui.set_str("shared", "from_script");
+  });
+  ui.set_interval(500u32, (_t: Timer, _now: i64) => {
+    const c = ui.get_i64("ticks");
+    ui.set_i64("ticks", c.kind === "ok" ? c.value + 1i64 : 1i64);
+  });
+}
+</script>
+<box style="flex-direction: column; width: 48; height: 16; padding: 1;">
+  <text class="r" bind-state="shared">init</text>
+  <text class="r" bind-state="mode_seen">none</text>
+  <text class="r" bind-state="ticks">0</text>
+  <button class="b" event-htmx="set:mode=turbo">Mode</button>
+  <button class="b" event-htmx="write_script">ScriptWrite</button>
+  <button class="b" event-htmx="server_write">ServerWrite</button>
+</box>"#;
+
+    let pages = vec![("index.thtml".to_string(), page_src.to_string())];
+    let cfg = LocalConfig {
+        start_page: "index.thtml".into(),
+        cols: 48,
+        rows: 16,
+        mobile: false,
+        actions: true,
+        app_token: String::new(),
+    };
+    let mut l = Local {
+        s: LocalSession::new_with_assets(&cfg, pages.clone(), vec![], vec![], 1000.0).unwrap(),
+        frames: vec![],
+        a11y_msgs: vec![],
+        other_msgs: vec![],
+        parked: vec![],
+    };
+
+    let clock = Arc::new(FakeClock::new());
+    clock.set(MonoTime::from_millis(1000));
+    let session = Arc::new(SessionState::new(0, clock.clone()));
+    let on = std::sync::atomic::Ordering::SeqCst;
+    *session.dims.write() = PtyDimensions { cols: 48, rows: 16 };
+    session.display_list_client.store(true, on);
+    session.display_list_v3.store(true, on);
+    session.is_web_client.store(true, on);
+    session.attach_identity(oxiterm_core::identity::UserIdentity::guest());
+    let src = Arc::new(MemPageSource::new(pages));
+    let page = src.resolve(None, "index.thtml", false).unwrap();
+    let doc = src.load(&page, RenderMode::Gui).unwrap();
+    let queue = MemoryQueue::new(256);
+    let handles = LoopHandles {
+        state: session.clone(),
+        events_in: Arc::new(Mutex::new(queue.clone())),
+        events_out: Arc::new(queue.clone()),
+        host: Arc::new(Host),
+    };
+    let out = Arc::new(Mutex::new(RefOut::default()));
+    let mut el = EventLoop::new(
+        handles,
+        Arc::new(oxiterm_core::events::EventBus::new()),
+        Box::new(RefSink(out.clone())),
+        src,
+        doc,
+    );
+    el.clock = clock;
+    el.source_path = Some(page.actual.clone());
+    el.base_source_path = Some(page.base.clone());
+    el.action_handler = Some(Arc::new(FnActionHandler(|p: &DispatchPayload| {
+        if p.action == "server_write" {
+            Some(serde_json::json!({ "shared": "from_server" }))
+        } else {
+            None
+        }
+    })));
+    el.prepare_session();
+    let mut r = Reference { el, session, queue, out, actions: Arc::new(Mutex::new(Vec::new())) };
+
+    l.pump(1000);
+    r.step(1000, None);
+    assert_agree(&l, &r, "initial shared page");
+
+    let click = |l: &mut Local, r: &mut Reference, action: &str, t: u64| {
+        let (x, y) = button_point(l.s.event_loop(), l.frames.last().unwrap(), action);
+        l.step(t, Some(pointer_msg(x, y, 0, 0)));
+        r.step(t, Some(pointer_event(x, y, MouseButton::Left, MouseAction::Press)));
+        l.step(t + 40, Some(pointer_msg(x, y, 0, 1)));
+        r.step(t + 40, Some(pointer_event(x, y, MouseButton::Left, MouseAction::Release)));
+    };
+
+    // 1. `event-htmx="set:mode=turbo"` triggers `on_change("mode")` identically in both modes.
+    click(&mut l, &mut r, "set:mode=turbo", 1100);
+    assert_agree(&l, &r, "after set:mode=turbo");
+    assert_eq!(l.s.event_loop().session.state.read().get("mode_seen"), Some(&oxiterm_core::state::StateValue::Str("turbo".into())));
+    // Note: `set:mode=turbo` also dispatched to App Server (parked on local); clear it cleanly.
+    let id = l.parked.remove(0).id;
+    l.s.action_failed(id);
+
+    // 2. Concurrent write ordering: script writes first, then App Server replies -> App Server wins.
+    click(&mut l, &mut r, "write_script", 1200);
+    assert_agree(&l, &r, "after script write");
+    click(&mut l, &mut r, "server_write", 1300);
+    let sid = l.parked.remove(0).id;
+    l.s.action_reply(sid, serde_json::json!({ "shared": "from_server" }));
+    l.pump(1400);
+    r.step(1400, None);
+    assert_eq!(l.frames.last(), r.out.lock().frames.last(), "converged after server reply");
+    assert_eq!(l.s.event_loop().session.state.read().get("shared"), Some(&oxiterm_core::state::StateValue::Str("from_server".into())));
+    assert_eq!(r.session.state.read().get("shared"), Some(&oxiterm_core::state::StateValue::Str("from_server".into())));
+
+    // 3. Timer tick writes `ticks` at 1500ms without clobbering App Server's `shared`.
+    l.pump(1500);
+    r.step(1500, None);
+    assert_eq!(l.frames.last(), r.out.lock().frames.last(), "converged after timer tick");
+    assert_eq!(l.s.event_loop().session.state.read().get("shared"), Some(&oxiterm_core::state::StateValue::Str("from_server".into())));
+    assert_eq!(r.session.state.read().get("shared"), Some(&oxiterm_core::state::StateValue::Str("from_server".into())));
+
+    // 4. Script writes after App Server -> script wins.
+    click(&mut l, &mut r, "write_script", 1600);
+    assert_eq!(l.frames.last(), r.out.lock().frames.last(), "converged after second script write");
+    assert_eq!(l.s.event_loop().session.state.read().get("shared"), Some(&oxiterm_core::state::StateValue::Str("from_script".into())));
+    assert_eq!(r.session.state.read().get("shared"), Some(&oxiterm_core::state::StateValue::Str("from_script".into())));
 }

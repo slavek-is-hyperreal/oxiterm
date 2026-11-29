@@ -1,14 +1,8 @@
 size 120x40
 == glyphs
-||
-||
-||
-||
-||
-||
-|                                        ┌──────────────────────────────────────┐|
-|                                        │ ⬡ OxiTerm                     v0.5.0 │|
-|                                        └──────────────────────────────────────┘|
+|                                          ┌──────────────────────────────────┐|
+|                                          │ ⬡ OxiTerm                 ● live │|
+|                                          └──────────────────────────────────┘|
 ||
 ||
 ||
@@ -18,68 +12,74 @@ size 120x40
 ||
 ||
 |                                              Build TUI apps like websites|
-|                                         ssh ssh.slavekm.pl -p 20236|
+|                                             Server-side Rendered TUI Engine|
+|                                               ssh ssh.slavekm.pl -p 20236|
 ||
-|                                          ╭──────────────────────────────────╮|
-|                                          │        ✦ Features & Demos        │|
-|                                          ╰──────────────────────────────────╯|
+|                                           Write declarative THTML & TCSS|
+|                                           templates. Render identical|
+|                                           reactive interfaces over SSH and|
+|                                           Web.|
 ||
-|                                          ╭──────────────────────────────────╮|
-|                                          │        ⚡  Quickstart Guide       │|
-|                                          ╰──────────────────────────────────╯|
+|                                           ┌────────────────────────────────┐|
+|                                           │ 1. Zero Client Install         │|
+|                                           │ Works in standard terminal     │|
+|                                           │ emulators over SSH.            │|
+|                                           └────────────────────────────────┘|
 ||
-|                                          ╭──────────────────────────────────╮|
-|                                          │         📄  Specifications        │|
-|                                          ╰──────────────────────────────────╯|
+|                                           ┌────────────────────────────────┐|
+|                                           │ 2. 1 Application, 3 Projections│|
+|                                           │ Seamless rendering across SSH, │|
+|                                           │ Web, and Mobile TUI.           │|
+|                                           └────────────────────────────────┘|
 ||
+|                                           ┌────────────────────────────────┐|
+|                                           │ 3. Declarative & Reactive      │|
+|                                           │ HTML-like tags, TCSS cascade & │|
+|                                           │ event-htmx.                    │|
+|                                           └────────────────────────────────┘|
 ||
-|                                         Mobile View | OxiTerm v0.5.0|
-||
-||
-||
-||
-||
-||
+|                                           Select a section to explore:|
+|                                           ╭────────────────────────────────╮|
 == skip
 == styles
-0: 0-119 fg=c15 bg=c0
-1: 0-119 fg=c15 bg=c0
-2: 0-119 fg=c15 bg=c0
-3: 0-119 fg=c15 bg=c0
-4: 0-119 fg=c15 bg=c0
-5: 0-119 fg=c15 bg=c0
-6: 0-39 fg=c15 bg=c0 | 40-79 fg=#1e293b bg=#0f172a | 80-119 fg=c15 bg=c0
-7: 0-39 fg=c15 bg=c0 | 40-40 fg=#1e293b bg=#0f172a | 41-41 fg=c15 bg=#0f172a | 42-50 fg=#38bdf8 bg=#0f172a | 51-71 fg=c15 bg=#0f172a | 72-77 fg=#4ade80 bg=#0f172a | 78-78 fg=c15 bg=#0f172a | 79-79 fg=#1e293b bg=#0f172a | 80-119 fg=c15 bg=c0
-8: 0-39 fg=c15 bg=c0 | 40-79 fg=#1e293b bg=#0f172a | 80-119 fg=c15 bg=c0
-9: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-10: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-11: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-12: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-13: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-14: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-15: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-16: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-17: 0-39 fg=c15 bg=c0 | 40-45 fg=c15 bg=#080f1a | 46-73 fg=#f8fafc bg=#080f1a | 74-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-18: 0-39 fg=c15 bg=c0 | 40-40 fg=c15 bg=#080f1a | 41-67 fg=#475569 bg=#080f1a | 68-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-19: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-20: 0-39 fg=c15 bg=c0 | 40-41 fg=c15 bg=#080f1a | 42-77 fg=#38bdf8 bg=#080f1a | 78-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-21: 0-39 fg=c15 bg=c0 | 40-41 fg=c15 bg=#080f1a | 42-42 fg=#38bdf8 bg=#080f1a | 43-50 fg=c15 bg=#080f1a | 51-68 fg=#38bdf8 bg=#080f1a | 69-76 fg=c15 bg=#080f1a | 77-77 fg=#38bdf8 bg=#080f1a | 78-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-22: 0-39 fg=c15 bg=c0 | 40-41 fg=c15 bg=#080f1a | 42-77 fg=#38bdf8 bg=#080f1a | 78-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-23: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-24: 0-39 fg=c15 bg=c0 | 40-41 fg=c15 bg=#080f1a | 42-77 fg=#4ade80 bg=#080f1a | 78-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-25: 0-39 fg=c15 bg=c0 | 40-41 fg=c15 bg=#080f1a | 42-42 fg=#4ade80 bg=#080f1a | 43-50 fg=c15 bg=#080f1a | 51-69 fg=#4ade80 bg=#080f1a | 70-76 fg=c15 bg=#080f1a | 77-77 fg=#4ade80 bg=#080f1a | 78-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-26: 0-39 fg=c15 bg=c0 | 40-41 fg=c15 bg=#080f1a | 42-77 fg=#4ade80 bg=#080f1a | 78-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-27: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-28: 0-39 fg=c15 bg=c0 | 40-41 fg=c15 bg=#080f1a | 42-77 fg=#c084fc bg=#080f1a | 78-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-29: 0-39 fg=c15 bg=c0 | 40-41 fg=c15 bg=#080f1a | 42-42 fg=#c084fc bg=#080f1a | 43-51 fg=c15 bg=#080f1a | 52-68 fg=#c084fc bg=#080f1a | 69-76 fg=c15 bg=#080f1a | 77-77 fg=#c084fc bg=#080f1a | 78-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-30: 0-39 fg=c15 bg=c0 | 40-41 fg=c15 bg=#080f1a | 42-77 fg=#c084fc bg=#080f1a | 78-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-31: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-32: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-33: 0-39 fg=c15 bg=c0 | 40-40 fg=c15 bg=#0f172a | 41-68 fg=#475569 bg=#0f172a | 69-79 fg=c15 bg=#0f172a | 80-119 fg=c15 bg=c0
-34: 0-119 fg=c15 bg=c0
-35: 0-119 fg=c15 bg=c0
-36: 0-119 fg=c15 bg=c0
-37: 0-119 fg=c15 bg=c0
-38: 0-119 fg=c15 bg=c0
-39: 0-119 fg=c15 bg=c0
+0: 0-41 fg=c15 bg=c0 | 42-77 fg=#1e293b bg=#0f172a | 78-119 fg=c15 bg=c0
+1: 0-41 fg=c15 bg=c0 | 42-42 fg=#1e293b bg=#0f172a | 43-43 fg=c15 bg=#0f172a | 44-52 fg=#38bdf8 bg=#0f172a | 53-69 fg=c15 bg=#0f172a | 70-75 fg=#4ade80 bg=#0f172a | 76-76 fg=c15 bg=#0f172a | 77-77 fg=#1e293b bg=#0f172a | 78-119 fg=c15 bg=c0
+2: 0-41 fg=c15 bg=c0 | 42-77 fg=#1e293b bg=#0f172a | 78-119 fg=c15 bg=c0
+3: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+4: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+5: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+6: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+7: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+8: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+9: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+10: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+11: 0-41 fg=c15 bg=c0 | 42-45 fg=c15 bg=#080f1a | 46-73 fg=#f8fafc bg=#080f1a | 74-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+12: 0-41 fg=c15 bg=c0 | 42-44 fg=c15 bg=#080f1a | 45-75 fg=#94a3b8 bg=#080f1a | 76-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+13: 0-41 fg=c15 bg=c0 | 42-46 fg=c15 bg=#080f1a | 47-73 fg=#38bdf8 bg=#080f1a | 74-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+14: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+15: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-76 fg=#cbd5e1 bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+16: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-76 fg=#cbd5e1 bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+17: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-76 fg=#cbd5e1 bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+18: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-76 fg=#cbd5e1 bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+19: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+20: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-76 fg=#1e293b bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+21: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-43 fg=#1e293b bg=#080f1a | 44-44 fg=c15 bg=#080f1a | 45-66 fg=#38bdf8 bg=#080f1a | 67-75 fg=c15 bg=#080f1a | 76-76 fg=#1e293b bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+22: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-43 fg=#1e293b bg=#080f1a | 44-44 fg=c15 bg=#080f1a | 45-74 fg=#475569 bg=#080f1a | 75-75 fg=c15 bg=#080f1a | 76-76 fg=#1e293b bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+23: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-43 fg=#1e293b bg=#080f1a | 44-44 fg=c15 bg=#080f1a | 45-74 fg=#475569 bg=#080f1a | 75-75 fg=c15 bg=#080f1a | 76-76 fg=#1e293b bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+24: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-76 fg=#1e293b bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+25: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+26: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-76 fg=#1e293b bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+27: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-43 fg=#1e293b bg=#080f1a | 44-44 fg=c15 bg=#080f1a | 45-75 fg=#4ade80 bg=#080f1a | 76-76 fg=#1e293b bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+28: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-43 fg=#1e293b bg=#080f1a | 44-44 fg=c15 bg=#080f1a | 45-74 fg=#475569 bg=#080f1a | 75-75 fg=c15 bg=#080f1a | 76-76 fg=#1e293b bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+29: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-43 fg=#1e293b bg=#080f1a | 44-44 fg=c15 bg=#080f1a | 45-74 fg=#475569 bg=#080f1a | 75-75 fg=c15 bg=#080f1a | 76-76 fg=#1e293b bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+30: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-76 fg=#1e293b bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+31: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+32: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-76 fg=#1e293b bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+33: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-43 fg=#1e293b bg=#080f1a | 44-44 fg=c15 bg=#080f1a | 45-69 fg=#fbbf24 bg=#080f1a | 70-75 fg=c15 bg=#080f1a | 76-76 fg=#1e293b bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+34: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-43 fg=#1e293b bg=#080f1a | 44-44 fg=c15 bg=#080f1a | 45-74 fg=#475569 bg=#080f1a | 75-75 fg=c15 bg=#080f1a | 76-76 fg=#1e293b bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+35: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-43 fg=#1e293b bg=#080f1a | 44-44 fg=c15 bg=#080f1a | 45-74 fg=#475569 bg=#080f1a | 75-75 fg=c15 bg=#080f1a | 76-76 fg=#1e293b bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+36: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-76 fg=#1e293b bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+37: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+38: 0-41 fg=c15 bg=c0 | 42-70 fg=#64748b bg=#080f1a | 71-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+39: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-76 fg=#38bdf8 bg=#080f1a | 77-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
 == graphics 0

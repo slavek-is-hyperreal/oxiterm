@@ -86,3 +86,6 @@ Dopisuj tu każde nowe pojęcie wyjaśnione w rozmowie, jednym-dwoma zdaniami.
 - **Tree-sitter:** biblioteka do szybkiego rozbioru kodu na drzewo, używana przez edytory (podświetlanie, nawigacja) i narzędzia (wyszukiwanie wzorców).
 - **Kolumnowe tablice (Fortran):** Fortran trzyma macierz kolumnami i liczy indeksy od 1; dowiązanie z innego języka musi to przetłumaczyć.
 - **Tryb archaic:** ta sama strona wyświetlana na coraz starszych terminalach (256 kolorów → 16 → VT100 mono → VT52 → dalekopis), z coraz mniejszą liczbą funkcji.
+- **Liczenie referencji (RC) zamiast garbage collectora:** każdy obiekt ma licznik właścicieli i jest zwalniany od razu, gdy licznik spada do zera: bez pauz na sprzątanie i ze stałym, małym zużyciem pamięci. Cykle (A→B→A) sprząta osobny kolektor cykli (Bacon–Rajan), małymi krokami między zdarzeniami. Tak robią Swift, Python, Lean 4.
+- **Eliminacja retain/release (8.Perf, Perceus):** kompilator usuwa zbędne „+1/−1” na licznikach (np. przy parametrach, które funkcja tylko czyta). Błąd tej analizy to użycie pamięci po zwolnieniu, dlatego BAD ACTOR atakuje ją szczególnie.
+- **w2c2:** narzędzie, które tłumaczy WebAssembly na C; zwykły kompilator C robi z tego szybki program natywny, także na małe płytki (ESP32, Raspberry Pi 1).

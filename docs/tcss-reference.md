@@ -10,15 +10,45 @@ Styling can be defined in two ways:
 1. In a `<style>` block placed inside the THTML document.
 2. Directly on nodes using the `style` attribute (inline styles).
 
+### Selector Grammar
+
+TCSS supports simple selectors (tag, class, ID), an optional `:hover` pseudo-class, and comma-separated selector lists:
+
+```ebnf
+selector-list   := selector ( ',' selector )*
+selector        := simple-selector ( ':' pseudo-class )?
+simple-selector := '.' ident          (* class selector *)
+                 | '#' ident          (* ID selector *)
+                 | tag                (* tag selector: box, text, button, input, img, video, diagram, screen *)
+pseudo-class    := 'hover'            (* case-insensitive; unrecognized pseudo-classes are parsed and ignored *)
+ident           := [A-Za-z0-9_-]+
+tag             := [A-Za-z0-9]+
+```
+
+Example:
+
+```css
+.btn, button { bg: #1e293b; fg: #e2e8f0; }
+.btn:hover, button:hover { bg: #38bdf8; fg: #0f172a; }
+#submit:hover { border-color: #4ade80; }
+```
+
+* **`:hover` matching:** `:hover` matches the deepest hit-tested node under the pointer **and all of its ancestors** up to `<screen>` (so hovering text inside a `.card` triggers `.card:hover`). It works in both backends: terminals enable SGR any-event mouse tracking (`1003h` + `1006h`) behind the session's input throttle, and the web client sends throttled pointer move events even with no button pressed (clearing hover on `mouseleave`).
+* **Unrecognized pseudo-classes** (e.g. `:focus`, `:active`) are parsed and silently ignored without stopping the rest of the stylesheet.
+* **No combinators or compound selectors:** descendant (`a b`), child (`a > b`), attribute (`[type=...]`), and compound (`button.btn`) selectors are not supported.
+
 ### Selectors and Specificity (Cascade Priority)
 
-Styles are applied in a single unified phase according to the following ascending priority (from weakest to strongest):
-1. **Tag Selector:** e.g., `text { fg: green; }` (applies to all tags of this type).
-2. **Class Selector:** e.g., `.btn { bg: blue; }` (applies to nodes with a `class="btn"` attribute).
-3. **ID Selector:** e.g., `#main { width: 80; }` (applies to the node with `id="main"`).
-4. **Inline Styles:** e.g., `<box style="height: 3;">` (defined directly in the node's `style` attribute).
+Styles are applied in ascending specificity order (from weakest to strongest):
+1. **Tag Selector** `(0, 0, 1)`: e.g., `text { fg: green; }`
+2. **Class Selector** `(0, 1, 0)`: e.g., `.btn { bg: blue; }`
+3. **Tag + `:hover`** `(0, 1, 1)`: e.g., `button:hover { bg: cyan; }`
+4. **Class + `:hover`** `(0, 2, 0)`: e.g., `.btn:hover { bg: cyan; }`
+5. **ID Selector** `(1, 0, 0)`: e.g., `#main { width: 80; }`
+6. **ID + `:hover`** `(1, 1, 0)`: e.g., `#main:hover { border-color: cyan; }`
+7. **Inline Styles** `(1, 0, 0, 0)`: e.g., `<box style="height: 3;">` (defined directly in the node's `style` attribute).
 
-Subsequent rules with the same priority overwrite previous ones (determined by the order of appearance in the file).
+Subsequent rules with the same priority overwrite previous ones (determined by the order of appearance in the file). `:hover` rules inside `@media (render: tui)` or `@media (render: gui)` apply only in that render mode.
 
 ### Render-Mode Conditions (`@media (render: ...)`)
 

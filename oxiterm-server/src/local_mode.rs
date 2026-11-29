@@ -243,11 +243,27 @@ pub fn build_page_index(base: &Path) -> Option<PageIndex> {
     Some(w.out)
 }
 
-fn scan_page(name: &str, text: &str, actions: &mut HashSet<String>, bound: &mut HashSet<String>, files: &mut HashSet<String>) {
+fn scan_page(
+    name: &str,
+    text: &str,
+    actions: &mut HashSet<String>,
+    bound: &mut HashSet<String>,
+    files: &mut HashSet<String>,
+    scripts: &mut BTreeSet<String>,
+) {
     let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         oxiterm_renderer::parser::THTMLParser::parse_with_mode(text, oxiterm_proto::style::RenderMode::Gui)
     }));
     let Ok(Ok(doc)) = parsed else { return };
+    for s in doc.scripts() {
+        if let Some(src) = s.src.as_deref().filter(|src| src.ends_with(".oxs")) {
+            if let Some(rel) = oxiterm_proto::pathsafe::media_rel_path(name, src) {
+                if !rel.split('/').any(|seg| seg.starts_with('.')) {
+                    scripts.insert(rel);
+                }
+            }
+        }
+    }
     for (_, n) in doc.arena.iter() {
         let a = &n.attrs;
         // Files a page itself points at (`img`/`video`/`diagram` `src`), as paths relative to the
@@ -274,6 +290,8 @@ fn scan_page(name: &str, text: &str, actions: &mut HashSet<String>, bound: &mut 
 pub struct LocalIndex {
     /// `pages` as serialised JSON (so a request does not re-serialise megabytes).
     pages_json: Vec<u8>,
+    /// Referenced `.oxs` scripts as serialised JSON (`{rel_path: source}`).
+    scripts_json: Vec<u8>,
     page_names: BTreeSet<String>,
     dirs: Vec<String>,
     truncated: bool,
@@ -293,12 +311,30 @@ impl LocalIndex {
         let mut actions = HashSet::new();
         let mut bound = HashSet::new();
         let mut files = HashSet::new();
+        let mut script_paths = BTreeSet::new();
         actions.insert("app_token_sync".to_string());
         for (name, text) in &idx.pages {
-            scan_page(name, text, &mut actions, &mut bound, &mut files);
+            scan_page(name, text, &mut actions, &mut bound, &mut files, &mut script_paths);
+        }
+        let canon_base = base.canonicalize().ok()?;
+        let mut scripts = BTreeMap::new();
+        let mut script_total = 0u64;
+        for rel in script_paths {
+            let Some(resolved) = oxiterm_proto::pathsafe::resolve_media(Some(&canon_base), Some(&canon_base), &rel) else {
+                continue;
+            };
+            let Ok(src_text) = oxiterm_proto::pathsafe::read_plain_text_checked(&canon_base, &resolved, MAX_PAGE_BYTES) else {
+                continue;
+            };
+            if script_total + src_text.len() as u64 > MAX_TOTAL_BYTES {
+                continue;
+            }
+            script_total += src_text.len() as u64;
+            scripts.insert(rel, src_text);
         }
         Some(Self {
             pages_json: serde_json::to_vec(&idx.pages).ok()?,
+            scripts_json: serde_json::to_vec(&scripts).ok()?,
             page_names: idx.pages.keys().cloned().collect(),
             dirs: idx.dirs.into_iter().collect(),
             truncated: idx.truncated,
@@ -318,6 +354,10 @@ impl LocalIndex {
         out.pop(); // the closing brace
         out.extend_from_slice(b",\"pages\":");
         out.extend_from_slice(&self.pages_json);
+        if self.scripts_json != b"{}" {
+            out.extend_from_slice(b",\"scripts\":");
+            out.extend_from_slice(&self.scripts_json);
+        }
         out.push(b'}');
         Some(out)
     }
@@ -1080,5 +1120,29 @@ mod tests {
         assert_eq!(app_base(Path::new("examples/index.thtml")), PathBuf::from("examples"));
         assert_eq!(app_base(Path::new("index.thtml")), PathBuf::from("."));
         assert_eq!(start_page(Path::new("/")), None);
+    }
+
+    #[test]
+    fn index_json_bundles_referenced_oxs_scripts() {
+        let (_t, app) = fixture("oxs");
+        std::fs::write(
+            app.join("scripted.thtml"),
+            r#"<script lang="oxs" src="logic.oxs" /><screen><text>ok</text></screen>"#,
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("logic.oxs"),
+            r#"import { Ui } from "host:ui"; export function main(ui: Ui): void { ui.set_i64("n", 1i64); }"#,
+        )
+        .unwrap();
+        std::fs::write(app.join("unused.oxs"), "export function main(): void {}").unwrap();
+
+        let bytes = index_json(&app, "scripted.thtml", false).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            v["scripts"]["logic.oxs"].as_str().unwrap(),
+            r#"import { Ui } from "host:ui"; export function main(ui: Ui): void { ui.set_i64("n", 1i64); }"#,
+        );
+        assert!(v["scripts"].get("unused.oxs").is_none());
     }
 }

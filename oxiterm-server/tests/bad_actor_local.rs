@@ -38,16 +38,16 @@ fn mock(reply: &'static str) -> (String, std::thread::JoinHandle<String>) {
 }
 
 fn ctx(actions: &[&str], bound: &[&str]) -> lm::ProxyCtx {
-    lm::ProxyCtx::new(lm::mint_session().0, actions.iter().map(|s| s.to_string()), bound.iter().map(|s| s.to_string()))
+    lm::ProxyCtx::new(lm::mint_session().0, actions.iter().map(std::string::ToString::to_string), bound.iter().map(std::string::ToString::to_string))
 }
 
-/// F1 (HIGH, spoofing/cross-session): the proxy used to send session_id 0 for every local page, and
-/// the first real WebSocket session of a server also has id 0 (SessionRegistry next_id starts at 0).
+/// F1 (HIGH, spoofing/cross-session): the proxy used to send `session_id` 0 for every local page, and
+/// the first real WebSocket session of a server also has id 0 (`SessionRegistry` `next_id` starts at 0).
 /// Local clients now get a server-minted id from their own namespace, never 0 and never what the
 /// page says.
 #[test]
 fn f1_proxy_session_id_collides_with_first_real_session() {
-    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (url, h) = mock("{}");
     std::env::set_var("OXITERM_APP_SERVER", &url);
     // (changed call: the proxy now needs the page-load context; "x" is declared by the page)
@@ -74,7 +74,7 @@ fn f1_proxy_session_id_collides_with_first_real_session() {
 /// `accept()` is a non-blocking check that no connection arrived.)
 #[test]
 fn f2_arbitrary_action_and_state_forwarded() {
-    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     l.set_nonblocking(true).unwrap();
     std::env::set_var("OXITERM_APP_SERVER", format!("http://127.0.0.1:{}/events", l.local_addr().unwrap().port()));
@@ -98,7 +98,7 @@ fn f2_arbitrary_action_and_state_forwarded() {
 /// is still accepted, which is the documented default.)
 #[test]
 fn f3_dns_rebinding_passes_gate() {
-    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut m = hyper::HeaderMap::new();
     m.insert("content-type", "application/json".parse().unwrap());
     m.insert("host", "evil.test:8080".parse().unwrap());
@@ -150,13 +150,13 @@ fn f5_walk_cost_unbounded() {
 
 /// F6 (MEDIUM, DoS): a never-answering App Server used to pin a blocking thread 15s per request
 /// and the ureq thread forever (no timeouts in dispatcher.rs). Now: the HTTP client has total
-/// timeouts (here 500 ms via OXITERM_LOCAL_PROXY_TIMEOUT_MS, so the test is fast), at most 16
+/// timeouts (here 500 ms via `OXITERM_LOCAL_PROXY_TIMEOUT_MS`, so the test is fast), at most 16
 /// requests are in flight (the rest get 503), and no thread outlives its timeout. (Changed: the
 /// 20 requests may be 502 or 503, the thread count is compared with a baseline instead of an
 /// absolute 10, and the held listener uses an ephemeral port that is released afterwards.)
 #[test]
 fn f6_slow_upstream_leaks_threads() {
-    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let threads = || -> usize { std::fs::read_to_string("/proc/self/status").unwrap().lines().find(|l| l.starts_with("Threads:")).unwrap().split_whitespace().nth(1).unwrap().parse().unwrap() };
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
@@ -175,8 +175,8 @@ fn f6_slow_upstream_leaks_threads() {
     let hs: Vec<_> = (0..20).map(|_| { let c = c.clone(); std::thread::spawn(move || lm::proxy_event_ctx(br#"{"action":"x","state":{},"session_id":1}"#, &UserIdentity::guest(), &c).0) }).collect();
     let codes: Vec<u16> = hs.into_iter().map(|h| h.join().unwrap()).collect();
     assert!(codes.iter().all(|c| *c == 502 || *c == 503), "{codes:?}");
-    assert!(codes.iter().any(|c| *c == 503), "no concurrency limit: {codes:?}");
-    assert!(codes.iter().any(|c| *c == 502), "{codes:?}");
+    assert!(codes.contains(&503), "no concurrency limit: {codes:?}");
+    assert!(codes.contains(&502), "{codes:?}");
     std::thread::sleep(std::time::Duration::from_millis(700));
     let after = threads();
     assert!(after <= baseline + 3, "{after} threads alive after the timeout, baseline {baseline} (ureq threads leak)");
@@ -197,7 +197,7 @@ fn held_asset_fuzz_never_leaks() {
     std::os::unix::fs::symlink(&root, app.join("ln")).unwrap();
     std::os::unix::fs::symlink(".", app.join("loop")).unwrap();
     let alpha = ["..", ".", "%2e%2e", "%2E", "%2f", "%5c", "%252e%252e", "%00", "/", "//", "\\", "sub", "ln", "loop", "secret.png", "pic.png", "%c0%ae%c0%ae", "%e2%80%ae", "a", "é", "%", "%zz", ":", " "];
-    let mut x: u64 = 0x9E3779B97F4A7C15;
+    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
     for _ in 0..200_000 {
         let mut s = String::new();
         x ^= x << 13; x ^= x >> 7; x ^= x << 17;
@@ -209,7 +209,7 @@ fn held_asset_fuzz_never_leaks() {
     }
 }
 
-/// Uniform 404: every refusal is `None` (no status/body difference possible in local_route).
+/// Uniform 404: every refusal is `None` (no status/body difference possible in `local_route`).
 #[test]
 fn held_missing_start_and_noutf8() {
     let app = tmp("st");
@@ -223,7 +223,7 @@ fn held_missing_start_and_noutf8() {
     }
 }
 
-/// Parity: MemPageSource(index) vs FsPageSource for odd targets.
+/// Parity: MemPageSource(index) vs `FsPageSource` for odd targets.
 #[test]
 fn parity_odd_targets() {
     use oxiterm_server::fs_page_source::FsPageSource;
@@ -237,8 +237,8 @@ fn parity_odd_targets() {
     for t in ["nodir/../a.thtml", "a.thtml/../index.thtml", "sub//b.thtml", "sub/", "sub\\b.thtml", "./a.thtml", "sub/./b.thtml", "a.thtml/", "%2e%2e/a.thtml", "sub/b.thtml\0", "A.thtml", " a.thtml", ".//a.thtml"] {
         for mobile in [false, true] {
             let m = mem.resolve(None, t, mobile).map(|r| (r.page.clone(), r.actual.clone()));
-            let f = fs.resolve(None, t, mobile).map(|r| (r.page.clone(), r.actual.file_name().map(|n| n.to_os_string())));
-            let m2 = m.as_ref().map(|(p, a)| (p.clone(), a.file_name().map(|n| n.to_os_string())));
+            let f = fs.resolve(None, t, mobile).map(|r| (r.page.clone(), r.actual.file_name().map(std::ffi::OsStr::to_os_string)));
+            let m2 = m.as_ref().map(|(p, a)| (p.clone(), a.file_name().map(std::ffi::OsStr::to_os_string)));
             if format!("{m2:?}") != format!("{f:?}") { bad.push(format!("{t:?} mobile={mobile}: mem {m2:?} fs {f:?}")); }
         }
     }

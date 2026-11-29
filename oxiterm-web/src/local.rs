@@ -164,6 +164,7 @@ pub fn encode_notice(notice: &ClientNotice) -> Vec<u8> {
         ClientNotice::NavThrottle => (TAG_ERROR_CHIP, "Zwolnij ;)"),
         ClientNotice::OpenUrl(url) => (TAG_OPEN_URL, url),
         ClientNotice::AppToken(token) => (TAG_APP_TOKEN, token),
+        ClientNotice::TextTruncated => (TAG_ERROR_CHIP, "Text truncated (max 64 KiB)"),
     };
     let mut frame = Vec::with_capacity(1 + text.len());
     frame.push(tag);
@@ -208,6 +209,17 @@ impl LocalSession {
     /// Like [`LocalSession::new`], with the server's list of existing directories (so `..`
     /// resolves exactly as the server's filesystem page source does).
     pub fn new_with_dirs(cfg: &LocalConfig, pages: Vec<(String, String)>, dirs: Vec<String>, now_ms: f64) -> Result<Self, String> {
+        Self::new_with_assets(cfg, pages, dirs, Vec::new(), now_ms)
+    }
+
+    /// Like [`LocalSession::new_with_dirs`], plus external `.oxs` script assets (`rel_path -> source`).
+    pub fn new_with_assets(
+        cfg: &LocalConfig,
+        pages: Vec<(String, String)>,
+        dirs: Vec<String>,
+        scripts: Vec<(String, String)>,
+        now_ms: f64,
+    ) -> Result<Self, String> {
         let clock = FakeClock::new();
         clock.set(ms_to_time(now_ms));
         let session = Arc::new(SessionState::new(0, Arc::new(clock.clone())));
@@ -223,7 +235,7 @@ impl LocalSession {
         // (`pathsafe::resolve_media`) and files live in the renderer's VIRTUAL_FS.
         *session.app_base_dir.write() = Some(std::path::PathBuf::new());
 
-        let source = Arc::new(MemPageSource::with_dirs(pages, dirs));
+        let source = Arc::new(MemPageSource::with_dirs_and_assets(pages, dirs, scripts));
         let page = source.resolve(None, &cfg.start_page, cfg.mobile).map_err(|_| "start page unavailable".to_string())?;
         let doc = source.load(&page, RenderMode::Gui).map_err(|e| e.to_string())?;
 
@@ -279,6 +291,12 @@ impl LocalSession {
             0x02 => wire::decode_mouse(bytes).map(InputEvent::MouseEvent),
             // A local session is always a display-list client: fractional pointer.
             0x03 => wire::decode_pointer(bytes).map(InputEvent::PointerEvent),
+            0x04 => wire::decode_text_commit(bytes).and_then(|(text, truncated)| {
+                if truncated {
+                    self.messages.push(encode_notice(&ClientNotice::TextTruncated));
+                }
+                (!text.is_empty()).then_some(InputEvent::TextInput(text))
+            }),
             0x10 => wire::decode_resize(bytes).map(|(cols, rows)| {
                 self.session.resize_debouncer.write().push(PtyDimensions { cols, rows }, now);
                 InputEvent::Resize { cols, rows }
@@ -307,13 +325,13 @@ impl LocalSession {
         self.collect();
     }
 
-    /// Milliseconds until the next `pump` is due (0 = now).
-    pub fn next_delay_ms(&self, now_ms: f64) -> f64 {
-        let now = ms_to_time(now_ms);
-        match self.el.next_deadline(now) {
-            Some(d) => (d - now).as_secs_f64() * 1000.0,
-            None => 1000.0,
+    /// Milliseconds until the next `pump` is due (`Some(0.0)` = now, `None` = idle, no timer).
+    pub fn next_delay_ms(&self, now_ms: f64) -> Option<f64> {
+        if !self.queue.is_empty() {
+            return Some(0.0);
         }
+        let now = ms_to_time(now_ms);
+        self.el.next_deadline(now).map(|d| (d - now).as_secs_f64() * 1000.0)
     }
 
     fn collect(&mut self) {
@@ -501,6 +519,39 @@ mod tests {
         assert_eq!(encode_notice(&ClientNotice::NavError), [&[0x34u8][..], "Nie znaleziono strony".as_bytes()].concat());
         assert_eq!(encode_notice(&ClientNotice::AppToken("t".into())), vec![0x35, b't']);
         assert_eq!(encode_notice(&ClientNotice::OpenUrl("https://a".into()))[0], 0x33);
+        assert_eq!(encode_notice(&ClientNotice::TextTruncated), [&[0x34u8][..], b"Text truncated (max 64 KiB)"].concat());
+    }
+
+    #[test]
+    fn local_0x04_text_commit_applies_and_truncates_with_notice() {
+        let cfg = LocalConfig {
+            start_page: "index.thtml".into(),
+            cols: 60,
+            rows: 10,
+            mobile: false,
+            actions: false,
+            app_token: String::new(),
+        };
+        let pages = vec![("index.thtml".into(), r#"<box><input bind-value="name" style="width: 30; height: 1;" /></box>"#.into())];
+        let mut s = LocalSession::new(&cfg, pages, 100.0).unwrap();
+        s.pump(100.0);
+        // Tab to focus input.
+        s.input(&[0x01, 9, 0, 0, 0, 0], 110.0);
+        s.input(b"\x04hello", 120.0);
+        s.pump(120.0);
+        assert_eq!(s.session.state.read().get("name"), Some(&oxiterm_core::state::StateValue::Str("hello".into())));
+
+        let mut over = vec![0x04];
+        over.extend(std::iter::repeat_n(b'z', oxiterm_proto::input::wire::MAX_TEXT_COMMIT_BYTES + 5));
+        s.input(&over, 140.0);
+        s.pump(140.0);
+        let msgs = s.take_messages();
+        assert!(msgs.iter().any(|m| *m == encode_notice(&ClientNotice::TextTruncated)));
+        let got = match s.session.state.read().get("name") {
+            Some(oxiterm_core::state::StateValue::Str(v)) => v.len(),
+            _ => 0,
+        };
+        assert_eq!(got, 5 + oxiterm_proto::input::wire::MAX_TEXT_COMMIT_BYTES);
     }
 
     #[test]

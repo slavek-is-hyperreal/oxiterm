@@ -5,13 +5,11 @@ use std::path::{Component, Path, PathBuf};
 /// Returns false if canonicalization fails (e.g. file does not exist) or if target is outside base.
 /// Strictly fail-closed.
 pub fn is_within_base(base: &Path, target: &Path) -> bool {
-    let canonical_base = match base.canonicalize() {
-        Ok(p) => p,
-        Err(_) => return false,
+    let Ok(canonical_base) = base.canonicalize() else {
+        return false;
     };
-    let canonical_target = match target.canonicalize() {
-        Ok(p) => p,
-        Err(_) => return false,
+    let Ok(canonical_target) = target.canonicalize() else {
+        return false;
     };
     canonical_target.starts_with(canonical_base)
 }
@@ -288,6 +286,162 @@ pub fn read_media_checked(app_base: &Path, path: &Path, max: u64) -> std::io::Re
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "file too large"));
     }
     Ok(out)
+}
+
+fn has_hidden_component(rel: &Path) -> bool {
+    rel.components().any(|c| match c {
+        Component::Normal(s) => s.to_str().is_none_or(|st| st.starts_with('.')),
+        _ => true,
+    })
+}
+
+/// Opens `path` under `app_base` without following symlinks in ANY path component below
+/// `app_base` (unlike [`open_media_checked`], which only checks the final component with
+/// `O_NOFOLLOW`) and without allowing any hidden (`.`-prefixed) component below `app_base`
+/// (BA-S1-07 / BA-S1-10 / BA-S1-11). Closes the check-then-read race by reading from the
+/// validated descriptor.
+#[cfg(unix)]
+pub fn open_plain_file_no_symlinks(app_base: &Path, path: &Path, max: u64) -> std::io::Result<std::fs::File> {
+    use std::ffi::CString;
+    use std::io::{Error, ErrorKind};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+
+    let bad = |m: &str| Error::new(ErrorKind::InvalidInput, m.to_string());
+    let abs_base = absolute(app_base).ok_or_else(|| bad("base"))?;
+    let abs_target = absolute(path).ok_or_else(|| bad("path"))?;
+    let rel = abs_target
+        .strip_prefix(&abs_base)
+        .map_err(|_| bad("outside the app base"))?;
+    if rel.as_os_str().is_empty() || has_hidden_component(rel) {
+        return Err(bad("invalid or hidden path segment"));
+    }
+
+    let canon_base = abs_base.canonicalize()?;
+    let c_base = CString::new(canon_base.as_os_str().as_bytes()).map_err(|_| bad("nul in base"))?;
+    // SAFETY: `c_base` is a valid NUL-terminated path; returned fd is wrapped in `OwnedFd` if >= 0.
+    let raw_dir = unsafe { libc::open(c_base.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+    if raw_dir < 0 {
+        return Err(Error::last_os_error());
+    }
+    // SAFETY: `raw_dir >= 0` was just opened by `libc::open`.
+    let mut dir_fd = unsafe { OwnedFd::from_raw_fd(raw_dir) };
+
+    let parts: Vec<&std::ffi::OsStr> = rel
+        .components()
+        .map(|c| match c {
+            Component::Normal(s) => Ok(s),
+            _ => Err(bad("non-normal path component")),
+        })
+        .collect::<std::io::Result<_>>()?;
+    let (last, parents) = parts.split_last().ok_or_else(|| bad("empty path"))?;
+
+    for seg in parents {
+        let c_seg = CString::new(seg.as_bytes()).map_err(|_| bad("nul in segment"))?;
+        // SAFETY: `dir_fd` is an open directory fd and `c_seg` is NUL-terminated.
+        let next = unsafe {
+            libc::openat(
+                dir_fd.as_raw_fd(),
+                c_seg.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if next < 0 {
+            return Err(Error::last_os_error());
+        }
+        // SAFETY: `next >= 0` was just opened by `libc::openat`.
+        dir_fd = unsafe { OwnedFd::from_raw_fd(next) };
+    }
+
+    let c_last = CString::new(last.as_bytes()).map_err(|_| bad("nul in file name"))?;
+    // SAFETY: `dir_fd` is an open directory fd and `c_last` is NUL-terminated.
+    let raw_file = unsafe {
+        libc::openat(
+            dir_fd.as_raw_fd(),
+            c_last.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if raw_file < 0 {
+        return Err(Error::last_os_error());
+    }
+    // SAFETY: `raw_file >= 0` was just opened by `libc::openat`.
+    let file = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(raw_file) });
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(bad("not a regular file"));
+    }
+    if meta.len() > max {
+        return Err(bad("file too large"));
+    }
+    if meta_multi_linked(&meta) {
+        return Err(bad("hard-linked file"));
+    }
+    let located = if let Ok(real) = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())) {
+        real.strip_prefix(&canon_base)
+            .is_ok_and(|r| !r.as_os_str().is_empty() && !has_hidden_component(r))
+    } else {
+        let again = canon_base.join(rel).canonicalize()?;
+        let m2 = std::fs::metadata(&again)?;
+        again
+            .strip_prefix(&canon_base)
+            .is_ok_and(|r| !r.as_os_str().is_empty() && !has_hidden_component(r))
+            && m2.dev() == meta.dev()
+            && m2.ino() == meta.ino()
+    };
+    if !located {
+        return Err(bad("opened file escaped app base or hit hidden component"));
+    }
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+pub fn open_plain_file_no_symlinks(app_base: &Path, path: &Path, max: u64) -> std::io::Result<std::fs::File> {
+    use std::io::{Error, ErrorKind};
+    let bad = |m: &str| Error::new(ErrorKind::InvalidInput, m.to_string());
+    let abs_base = absolute(app_base).ok_or_else(|| bad("base"))?;
+    let abs_target = absolute(path).ok_or_else(|| bad("path"))?;
+    let rel = abs_target
+        .strip_prefix(&abs_base)
+        .map_err(|_| bad("outside the app base"))?;
+    if rel.as_os_str().is_empty() || has_hidden_component(rel) {
+        return Err(bad("invalid or hidden path segment"));
+    }
+    let canon_base = abs_base.canonicalize()?;
+    let mut cur = canon_base.clone();
+    for c in rel.components() {
+        cur.push(c.as_os_str());
+        let sm = std::fs::symlink_metadata(&cur)?;
+        if sm.file_type().is_symlink() {
+            return Err(bad("symlink not allowed"));
+        }
+    }
+    let canon = cur.canonicalize()?;
+    let canon_rel = canon
+        .strip_prefix(&canon_base)
+        .map_err(|_| bad("outside the app base"))?;
+    if has_hidden_component(canon_rel) {
+        return Err(bad("hidden path segment"));
+    }
+    let file = std::fs::File::open(&canon)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > max {
+        return Err(bad("not a regular file or too large"));
+    }
+    Ok(file)
+}
+
+/// Reads a UTF-8 text asset through [`open_plain_file_no_symlinks`], bounded by `max` bytes.
+pub fn read_plain_text_checked(app_base: &Path, path: &Path, max: u64) -> std::io::Result<String> {
+    use std::io::Read;
+    let file = open_plain_file_no_symlinks(app_base, path, max)?;
+    let mut out = Vec::new();
+    file.take(max + 1).read_to_end(&mut out)?;
+    if out.len() as u64 > max {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "file too large"));
+    }
+    String::from_utf8(out).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid utf-8"))
 }
 
 #[cfg(test)]
