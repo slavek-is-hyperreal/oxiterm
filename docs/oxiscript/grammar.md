@@ -1,6 +1,6 @@
-# OxiScript MVP grammar
+# OxiScript grammar and deviations from TypeScript
 
-Status: MVP specification (originated in slice 8.C, 2026-11-24; implemented by 8.P, 8.T, 8.L, 8.D0, 8.HX, 8.2a, 8.Std v0; see [../roadmap/oxiscript.md](../roadmap/oxiscript.md)). The AST it produces is `oxiscript/oxiscript-syntax/src/ast.rs`; the frozen word lists are `oxiscript-syntax/src/keywords.rs`. Source files use the extension `.oxs`.
+Status: **current language reference for OxiScript 0.0.3** (2026-11-29). It started as the MVP specification of slice 8.C (2026-11-24), was implemented by 8.P, 8.T, 8.L, 8.D0, 8.HX, 8.2a and 8.Std v0, and was checked against the implementation in 8.Spec (2026-11-26). Not yet in the language and therefore not described here: implicit lossless numeric widening ([D-37](../roadmap/oxiscript.md#d-37), stage 8.Widen), `async`/`await` (8.4a). Where this file says "MVP", it means "the language as it is today". Roadmap: [../roadmap/oxiscript.md](../roadmap/oxiscript.md). The AST it produces is `oxiscript/oxiscript-syntax/src/ast.rs`; the frozen word lists are `oxiscript-syntax/src/keywords.rs`. Source files use the extension `.oxs`.
 
 **Design rule (owner decision 2):** a TypeScript developer must be able to *read* an OxiScript file without learning anything. Same keywords, braces, `import`/`export`, `let`/`const`, arrow functions, template strings, type annotations after `:`. Where soundness, determinism or an unambiguous grammar forces a difference, the spelling stays familiar and the difference is listed in section 6 with a side-by-side example and a reason. Real TypeScript is never parsed: nothing is accepted and then rejected later.
 
