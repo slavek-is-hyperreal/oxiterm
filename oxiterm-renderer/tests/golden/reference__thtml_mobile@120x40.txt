@@ -8,21 +8,19 @@ size 120x40
 ||
 ||
 ||
-|                                        ┌──────────────────────────────────────┐|
-|                                        │ 📄  THTML Ref (8 tags)         < Back │|
-|                                        └──────────────────────────────────────┘|
+|                                          ┌──────────────────────────────────┐|
+|                                          │ 📄  THTML Ref (8 tags)     < Back │|
+|                                          └──────────────────────────────────┘|
 ||
-|                                         8 THTML Tags:|
+|                                           8 THTML Tags:|
 ||
-|                                         box, text, input, button,|
-|                                         img, video, for, style|
+|                                           box, text, input, button,|
+|                                           img, video, for, style|
 ||
-|                                         Key Actions:|
+|                                           Key Actions:|
 ||
-|                                         inc:, dec:, toggle:, set:|
-|                                         append:, clear:, open:URL|
-||
-||
+|                                           inc:, dec:, toggle:, set:|
+|                                           append:, clear:, open:URL|
 ||
 ||
 ||
@@ -31,7 +29,9 @@ size 120x40
 ||
 ||
 ||
-|                                         Mobile View | docs/thtml-reference.md|
+||
+||
+|                                           docs/thtml-reference.md|
 ||
 ||
 ||
@@ -50,30 +50,30 @@ size 120x40
 5: 0-119 fg=c15 bg=c0
 6: 0-119 fg=c15 bg=c0
 7: 0-119 fg=c15 bg=c0
-8: 0-39 fg=c15 bg=c0 | 40-79 fg=#1e293b bg=#0f172a | 80-119 fg=c15 bg=c0
-9: 0-39 fg=c15 bg=c0 | 40-40 fg=#1e293b bg=#0f172a | 41-41 fg=c15 bg=#0f172a | 42-62 fg=#38bdf8 bg=#0f172a | 63-71 fg=c15 bg=#0f172a | 72-77 fg=#475569 bg=#0f172a | 78-78 fg=c15 bg=#0f172a | 79-79 fg=#1e293b bg=#0f172a | 80-119 fg=c15 bg=c0
-10: 0-39 fg=c15 bg=c0 | 40-79 fg=#1e293b bg=#0f172a | 80-119 fg=c15 bg=c0
-11: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-12: 0-39 fg=c15 bg=c0 | 40-40 fg=c15 bg=#080f1a | 41-53 fg=#94a3b8 bg=#080f1a | 54-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-13: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-14: 0-39 fg=c15 bg=c0 | 40-40 fg=c15 bg=#080f1a | 41-65 fg=#475569 bg=#080f1a | 66-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-15: 0-39 fg=c15 bg=c0 | 40-40 fg=c15 bg=#080f1a | 41-62 fg=#475569 bg=#080f1a | 63-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-16: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-17: 0-39 fg=c15 bg=c0 | 40-40 fg=c15 bg=#080f1a | 41-52 fg=#94a3b8 bg=#080f1a | 53-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-18: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-19: 0-39 fg=c15 bg=c0 | 40-40 fg=c15 bg=#080f1a | 41-65 fg=#a3e635 bg=#080f1a | 66-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-20: 0-39 fg=c15 bg=c0 | 40-40 fg=c15 bg=#080f1a | 41-65 fg=#a3e635 bg=#080f1a | 66-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-21: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-22: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-23: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-24: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-25: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-26: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-27: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-28: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-29: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-30: 0-39 fg=c15 bg=c0 | 40-79 fg=c15 bg=#080f1a | 80-119 fg=c15 bg=c0
-31: 0-39 fg=c15 bg=c0 | 40-40 fg=c15 bg=#0f172a | 41-77 fg=#475569 bg=#0f172a | 78-79 fg=c15 bg=#0f172a | 80-119 fg=c15 bg=c0
+8: 0-41 fg=c15 bg=c0 | 42-77 fg=#1e293b bg=#0f172a | 78-119 fg=c15 bg=c0
+9: 0-41 fg=c15 bg=c0 | 42-42 fg=#1e293b bg=#0f172a | 43-43 fg=c15 bg=#0f172a | 44-64 fg=#38bdf8 bg=#0f172a | 65-69 fg=c15 bg=#0f172a | 70-75 fg=#475569 bg=#0f172a | 76-76 fg=c15 bg=#0f172a | 77-77 fg=#1e293b bg=#0f172a | 78-119 fg=c15 bg=c0
+10: 0-41 fg=c15 bg=c0 | 42-77 fg=#1e293b bg=#0f172a | 78-119 fg=c15 bg=c0
+11: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+12: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-55 fg=#94a3b8 bg=#080f1a | 56-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+13: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+14: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-67 fg=#475569 bg=#080f1a | 68-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+15: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-64 fg=#475569 bg=#080f1a | 65-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+16: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+17: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-54 fg=#94a3b8 bg=#080f1a | 55-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+18: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+19: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-67 fg=#a3e635 bg=#080f1a | 68-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+20: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#080f1a | 43-67 fg=#a3e635 bg=#080f1a | 68-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+21: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+22: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+23: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+24: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+25: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+26: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+27: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+28: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+29: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+30: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#080f1a | 78-119 fg=c15 bg=c0
+31: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-65 fg=#475569 bg=#0f172a | 66-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
 32: 0-119 fg=c15 bg=c0
 33: 0-119 fg=c15 bg=c0
 34: 0-119 fg=c15 bg=c0

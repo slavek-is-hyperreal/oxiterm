@@ -50,8 +50,30 @@ impl DiffEngine {
         let mut cur_italic = false;
         let mut cur_x: Option<u16> = None;
         let mut cur_y: Option<u16> = None;
+        let mut forced: Vec<bool> = Vec::new();
 
         for y in 0..next.height {
+            // Columns a wide glyph of the previous frame covered with its right half. A client that
+            // paints a glyph as one image (the web canvas) keeps that half until the cell is painted
+            // again, so when the glyph's own cell changes, its continuation cells are rewritten even
+            // if the new cell there equals the old one (a styled space either way).
+            forced.clear();
+            forced.resize(next.width as usize, false);
+            if prev.width == next.width && prev.height == next.height {
+                let mut px = 0u16;
+                while px < next.width {
+                    let pidx = y as usize * next.width as usize + px as usize;
+                    let pw = crate::render::unicode::UnicodeWidthCache::get().width(prev.cells[pidx].ch) as u16;
+                    if pw > 1 && !prev.cells[pidx].skip && next.cells[pidx] != prev.cells[pidx] {
+                        for k in 1..pw {
+                            if let Some(f) = forced.get_mut((px + k) as usize) {
+                                *f = true;
+                            }
+                        }
+                    }
+                    px += 1;
+                }
+            }
             let mut x = 0;
             while x < next.width {
                 let idx = y as usize * next.width as usize + x as usize;
@@ -68,7 +90,7 @@ impl DiffEngine {
                 }
 
                 let prev_cell = prev.cells.get(idx);
-                if Some(next_cell) != prev_cell {
+                if Some(next_cell) != prev_cell || forced[x as usize] {
                     if cur_x != Some(x) || cur_y != Some(y) {
                         commands.push(AnsiCommand::MoveCursor(x, y));
                         cur_y = Some(y);
@@ -418,5 +440,58 @@ mod tests {
         let encoded = DiffEngine::encode_binary(&original);
         let decoded = DiffEngine::decode_binary(&encoded).expect("Decoding failed");
         assert_eq!(original, decoded);
+    }
+
+    /// Bug 5 (phone fixes): a box with a wide glyph moved 1-3 cells per frame leaves no stale half
+    /// glyph behind. The model paints like the web canvas: a wide glyph is one image over two cells,
+    /// a narrow write replaces only its own cell.
+    #[test]
+    fn test_wide_glyph_moves_leave_no_stale_cells() {
+        use crate::render::buffer::Cell;
+        use std::collections::HashMap;
+        type Model = HashMap<(u16, u16), (char, u8)>;
+        fn paint(model: &mut Model, cmds: &[AnsiCommand]) {
+            let (mut cx, mut cy) = (0u16, 0u16);
+            for c in cmds {
+                match c {
+                    AnsiCommand::MoveCursor(x, y) => { cx = *x; cy = *y; }
+                    AnsiCommand::WriteChar(ch) => {
+                        let w = crate::render::unicode::UnicodeWidthCache::get().width(*ch).max(1) as u16;
+                        if w == 1 { model.insert((cx, cy), (*ch, 0)); }
+                        else { for k in 0..w { model.insert((cx + k, cy), (*ch, 1 + k as u8)); } }
+                        cx += w;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let frame = |x0: u16, w: u16, h: u16| {
+            let mut b = CellBuffer::new(w, h);
+            let blue = AnsiColor::Color256(18);
+            for x in x0..x0 + 8 { b.set(x, 1, Cell { bg: blue, ..Default::default() }); }
+            b.set(x0 + 1, 1, Cell { ch: '\u{1FA9F}', bg: blue, ..Default::default() });
+            b.set(x0 + 2, 1, Cell { ch: ' ', bg: blue, ..Default::default() });
+            b.set(x0 + 3, 1, Cell { ch: 'O', bg: blue, ..Default::default() });
+            b
+        };
+        let (w, h) = (24u16, 3u16);
+        let mut dirty = CellBuffer::new(w, h);
+        dirty.force_dirty();
+        let (mut x0, mut seed) = (6u16, 12345u32);
+        let mut prev = frame(x0, w, h);
+        let mut model = Model::new();
+        paint(&mut model, &DiffEngine::diff(&dirty, &prev));
+        for step in 0..200 {
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+            let d = 1 + (seed >> 16) % 3;
+            let left = (seed >> 20) % 2 == 0;
+            x0 = if left { x0.saturating_sub(d as u16).max(1) } else { (x0 + d as u16).min(w - 10) };
+            let next = frame(x0, w, h);
+            paint(&mut model, &DiffEngine::diff(&prev, &next));
+            let mut ideal = Model::new();
+            paint(&mut ideal, &DiffEngine::diff(&dirty, &next));
+            assert_eq!(model, ideal, "step {step}: stale cells after moving the box to x={x0}");
+            prev = next;
+        }
     }
 }

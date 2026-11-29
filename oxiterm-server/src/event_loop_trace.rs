@@ -1340,3 +1340,104 @@ fn trace_transition_patch_cell() {
 fn trace_transition_cell() {
     check_baseline("transition-cell", &script_transition());
 }
+
+/// Stage U.Hover: hover enter and hover leave trace test across both TUI (cell) and GUI
+/// (display list) backends. Uses a temporary page so no committed baseline file changes.
+fn run_hover_trace(mode: Mode) {
+    let dir = std::env::temp_dir().join(format!(
+        "oxiterm-hover-trace-{}-{}",
+        std::process::id(),
+        if mode == Mode::Gui { "gui" } else { "tui" }
+    ));
+    let _ = std::fs::create_dir_all(&dir);
+    let page = r#"
+        <style>
+            .card { width: 24; height: 3; bg: #1e293b; border-color: #64748b; }
+            .card:hover { bg: #38bdf8; border-color: #f8fafc; }
+            .btn { fg: #e2e8f0; }
+            .btn:hover { fg: #0f172a; }
+        </style>
+        <box style="width: 40; height: 10; flex-direction: column;">
+            <box class="card">
+                <button class="btn" event-htmx="inc:c">Hover Target</button>
+            </box>
+        </box>
+    "#;
+    std::fs::write(dir.join("hover.thtml"), page).unwrap();
+
+    let mut run = Run::start(mode, &dir, "hover.thtml", false);
+    run.snap("initial (unhovered)");
+
+    let move_in = match mode {
+        Mode::Cell => {
+            let (col, row) = run.locate("inc:c");
+            InputEvent::MouseEvent(MouseInput {
+                col,
+                row,
+                button: MouseButton::None,
+                action: MouseAction::Move,
+                modifiers: KeyModifiers::default(),
+            })
+        }
+        Mode::Gui => {
+            let (x, y) = run.locate_exact("inc:c", None);
+            InputEvent::PointerEvent(PointerInput {
+                x,
+                y,
+                button: MouseButton::None,
+                action: MouseAction::Move,
+                modifiers: KeyModifiers::default(),
+            })
+        }
+    };
+    run.send(move_in);
+    run.snap("hover enter");
+
+    let move_out = match mode {
+        Mode::Cell => InputEvent::MouseEvent(MouseInput {
+            col: 65535,
+            row: 65535,
+            button: MouseButton::None,
+            action: MouseAction::Move,
+            modifiers: KeyModifiers::default(),
+        }),
+        Mode::Gui => InputEvent::PointerEvent(PointerInput {
+            x: -1.0,
+            y: -1.0,
+            button: MouseButton::None,
+            action: MouseAction::Move,
+            modifiers: KeyModifiers::default(),
+        }),
+    };
+    run.send(move_out);
+    run.snap("hover leave");
+
+    let trace = run.finish();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let step1 = trace.split("##### step 1").nth(1).unwrap().split("##### step 2").next().unwrap();
+    let step2 = trace.split("##### step 2").nth(1).unwrap().split("##### step 3").next().unwrap();
+    let step3 = trace.split("##### step 3").nth(1).unwrap();
+
+    // Base style in step 1 (unhovered).
+    assert!(step1.contains("#1e293b"), "step 1 missing base bg:\n{step1}");
+    assert!(!step1.contains("#38bdf8"), "step 1 must not have hover bg:\n{step1}");
+
+    // Hover style in step 2 (both ancestor .card bg=#38bdf8 and target .btn fg=#0f172a).
+    assert!(step2.contains("#38bdf8"), "step 2 missing hover bg:\n{step2}");
+    assert!(step2.contains("#0f172a"), "step 2 missing hover fg:\n{step2}");
+
+    // Base style restored in step 3 (hover leave).
+    assert!(step3.contains("#1e293b"), "step 3 missing restored base bg:\n{step3}");
+    assert!(!step3.contains("#38bdf8"), "step 3 still has hover bg after leave:\n{step3}");
+}
+
+#[test]
+fn trace_hover_tui() {
+    run_hover_trace(Mode::Cell);
+}
+
+#[test]
+fn trace_hover_gui() {
+    run_hover_trace(Mode::Gui);
+}

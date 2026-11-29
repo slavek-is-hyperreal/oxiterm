@@ -1,0 +1,40 @@
+import { launch, ready, BASE } from './lib.mjs';
+import crypto from 'node:crypto';
+const gui = process.argv[2] === 'gui'; const W = +process.argv[3], H = +process.argv[4]; const pg = process.argv[5] || 'demos/showcase.thtml';
+const q = gui ? '&gui=1' : '';
+let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
+const { ctx, page, close } = await launch(W, H);
+await page.addInitScript(() => { window.__sent = []; const s = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { try { const u = new Uint8Array(d); window.__sent.push(Array.from(u)); } catch (e) {} return s.call(this, d); }; });
+const cdp = await ctx.newCDPSession(page);
+const swipe = async (x, y0, y1, steps = 14) => {
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: y0 }] });
+  for (let i = 1; i <= steps; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y0 + (y1 - y0) * i / steps }] }); await page.waitForTimeout(16); }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page.waitForTimeout(700);
+};
+const hash = async () => crypto.createHash('md5').update(await page.screenshot()).digest('hex');
+const pageParam = () => page.evaluate(() => new URL(location.href).searchParams.get('page'));
+await ready(page, BASE + '?page=' + encodeURIComponent(pg) + q);
+const p0 = await pageParam(); const h0 = await hash();
+await page.evaluate(() => { window.__sent.length = 0; });
+await swipe(200, Math.round(H * 0.7), Math.round(H * 0.25));
+const sent = await page.evaluate(() => window.__sent);
+const wheel = sent.filter((m) => (m[0] === 0x02 && m[6] === 0 && (m[5] === 3 || m[5] === 4)) || (m[0] === 0x03 && m[10] === 0 && (m[9] === 3 || m[9] === 4)));
+const press = sent.filter((m) => (m[0] === 0x02 && m[5] === 0 && m[6] === 0) || (m[0] === 0x03 && m[9] === 0 && m[10] === 0));
+const h1 = await hash();
+ok(wheel.length >= 1 && wheel.every((m) => (m[0] === 2 ? m[5] : m[9]) === 4), `swipe up sent ${wheel.length} WheelDown events`);
+ok(press.length === 0, 'a swipe sent no button press (nothing activated)');
+ok(h1 !== h0, 'content moved after the swipe (canvas changed)');
+ok((await pageParam()) === p0, 'still on the same page');
+await swipe(200, Math.round(H * 0.25), Math.round(H * 0.8));
+const h2 = await hash();
+ok(h2 === h0 || h2 !== h1, 'swipe down scrolls back' + (h2 === h0 ? ' to the exact original frame' : ''));
+// a tap is still a click: tap the first thing of the features page
+await ready(page, BASE + '?page=features.thtml' + q);
+await page.evaluate(() => { window.__sent.length = 0; });
+await page.touchscreen.tap(200, 288);
+await page.waitForTimeout(700);
+const tapped = await page.evaluate(() => window.__sent.filter((m) => (m[0] === 2 || m[0] === 3)));
+ok((await pageParam()) !== 'features.thtml', 'a tap still clicks: now on ' + await pageParam());
+await close();
+console.log(fails ? `${fails} FAILED` : 'ALL PASS'); process.exit(fails ? 1 : 0);

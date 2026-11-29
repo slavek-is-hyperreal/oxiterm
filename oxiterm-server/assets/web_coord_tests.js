@@ -94,8 +94,134 @@
       "bad 0x03 layout: " + (m ? Array.from(m).join(",") : "nothing sent"));
     assert(onMouseDown.toString().includes("sendPointer(") && onWheel.toString().includes("sendPointer("),
       "GUI pointer handlers go through sendPointer", "a handler still sends 0x02 directly");
+    assert(onMouseMove.toString().includes("sendPointer(") && !onMouseMove.toString().startsWith("function onMouseMove(e) {\n            if (!isMouseDown"),
+      "onMouseMove sends hover moves even when no button is pressed", "onMouseMove still gates on isMouseDown");
+    assert(typeof onMouseLeave === "function",
+      "onMouseLeave handler exists to clear hover on canvas exit", "missing onMouseLeave");
     assert(activateA11yNode.toString().includes("sendPointerEvent") && !activateA11yNode.toString().includes("sendMouseEvent"),
       "the ARIA-mirror click sends the exact centre as a 0x03 pointer", "activateA11yNode still uses 0x02");
+  }
+
+  // 5. Touch, virtual keyboard and visualViewport (Stage 7.4).
+  {
+    // A touch maps through the same helpers as a mouse: fractional (0x03) and 1-based cell (0x02).
+    let good = true;
+    for (const cw of cells) {
+      for (const origin of origins) {
+        for (let c = 0; c <= 120; c++) {
+          for (const f of fracs) {
+            const px = origin + (c + f) * cw, py = origin + (c + f) * 18;
+            const r = touchToCoords({ clientX: px, clientY: py }, { left: origin, top: origin }, cw, 18);
+            if (Math.abs(r.x - (c + f)) > 1e-9 || Math.abs(r.y - (c + f)) > 1e-9 || r.col !== c + 1 || r.row !== c + 1) good = false;
+          }
+        }
+      }
+    }
+    assert(good, "touchToCoords equals the mouse mapping (fractional and 1-based cell)", "touch coordinates drift from the mouse mapping");
+    const tsrc = onTouchStart.toString() + onTouchMove.toString() + onTouchEnd.toString() + sendTouchPointer.toString();
+    assert(tsrc.includes("touchToCoords") && tsrc.includes("cellW") && !/charWidth|charHeight/.test(tsrc),
+      "touch handlers map via touchToCoords and the rendered cell size", "a touch handler uses a raw metric");
+    assert(onTouchStart.toString().includes("preventDefault") && onTouchEnd.toString().includes("preventDefault"),
+      "touchstart/touchend suppress the synthesized mouse events", "a tap would also arrive as a mouse click");
+
+    // Wire: a tap sends press + release of button 0 at the touched cell when the finger lifts (nothing
+    // on touchstart); a swipe sends wheel notches only; a cancel without a press sends nothing.
+    const saved = currentSocket, savedCw = cellW, savedCh = cellH, savedRect = canvas.getBoundingClientRect;
+    const sent = [];
+    currentSocket = { readyState: WebSocket.OPEN, send: (b) => sent.push(new Uint8Array(b)) };
+    cellW = 10; cellH = 20;
+    canvas.getBoundingClientRect = () => ({ left: 100, top: 50 });
+    const mark = [];
+    try {
+      const tap = (id, x, y) => ({ preventDefault() {}, changedTouches: [{ identifier: id, clientX: x, clientY: y }] });
+      onTouchStart(tap(7, 135, 110));   // col 4, row 4 (1-based), cell (3.5, 3.0)
+      mark.push(sent.length);           // 0: the touch start sent nothing
+      onTouchStart(tap(8, 500, 500));   // a second finger is ignored
+      onTouchEnd(tap(8, 500, 500));     // ... including its release
+      onTouchMove(tap(7, 137, 112));    // inside the slop: still a tap
+      onTouchEnd(tap(7, 137, 112));
+      mark.push(sent.length);           // 3: press, release, off-grid move
+      onTouchStart(tap(9, 100, 50));
+      onTouchCancel({ changedTouches: [{ identifier: 9 }] });
+      mark.push(sent.length);           // 3: a cancelled pending touch sends nothing
+      // swipe: finger up 130 px with a 60 px notch (3 rows * 20) = 2 notches down, then 70 px back = 1 up
+      onTouchStart(tap(10, 135, 300));
+      onTouchMove(tap(10, 135, 170));
+      onTouchMove(tap(10, 135, 240));
+      onTouchEnd(tap(10, 135, 240));
+      mark.push(sent.length);           // 3 + 3
+    } finally {
+      currentSocket = saved; cellW = savedCw; cellH = savedCh; canvas.getBoundingClientRect = savedRect;
+    }
+    const gui = typeof guiMode !== "undefined" && guiMode;
+    const dec = (m) => gui
+      ? { x: new DataView(m.buffer, m.byteOffset).getFloat32(1, true), y: new DataView(m.buffer, m.byteOffset).getFloat32(5, true), b: m[9], a: m[10] }
+      : { x: m[1] | (m[2] << 8), y: m[3] | (m[4] << 8), b: m[5], a: m[6] };
+    const ev = sent.map(dec);
+    assert(mark[0] === 0 && mark[1] === 3 && mark[2] === 3 && ev[0].a === 0 && ev[1].a === 1 && ev[0].b === 0 && ev[1].b === 0 &&
+      (gui ? ev[0].x === 3.5 && ev[0].y === 3 : ev[0].x === 4 && ev[0].y === 4) &&
+      ev[2].a === 2 && ev[2].b === 5 && (gui ? ev[2].x === -1 : ev[2].x === 65535),
+      "a tap sends press, release, then an off-grid move when the finger lifts; a second finger is ignored; a cancel sends nothing",
+      "touch wire events: " + JSON.stringify({ mark, ev }));
+    assert(mark[3] === 6 && ev[3].b === 4 && ev[4].b === 4 && ev[5].b === 3 && ev[3].a === 0 && ev.slice(3).every((e) => e.a === 0) &&
+      (gui ? ev[3].x === 3.5 && ev[3].y === 12.5 : ev[3].x === 4 && ev[3].y === 13),
+      "a swipe sends wheel notches (finger up = WheelDown, 3 rows per notch) at the touch start and never a press",
+      "touch scroll wire events: " + JSON.stringify(ev.slice(3)));
+    assert(JSON.stringify(touchScrollNotches(130, 60, 6)) === '{"notches":2,"acc":10}' &&
+      JSON.stringify(touchScrollNotches(-70, 60, 6)) === '{"notches":-1,"acc":-10}' &&
+      touchScrollNotches(1e6, 60, 6).notches === 6 && touchScrollNotches(5, 0, 6).notches === 0,
+      "touchScrollNotches: one notch per step, signed, capped", "bad notch maths");
+    assert(normalizePagePath("reference/../reference/../demos/../demos/input.thtml") === "demos/input.thtml" &&
+      normalizePagePath("demos/../features.thtml") === "features.thtml" && normalizePagePath("./a//b.thtml") === "a/b.thtml" &&
+      normalizePagePath("../x") === null && normalizePagePath("a/../../x") === null && normalizePagePath("/x") === null &&
+      normalizePagePath("") === null && normalizePagePath("a/..") === null,
+      "normalizePagePath resolves .. and refuses an escape above the root", "bad normalizePagePath");
+    {
+      const fs = [{ x: 2, y: 5, w: 40, h: 3, focus: false }, { x: 2, y: 12, w: 40, h: 3, focus: true }];
+      assert(textFieldAt(fs, 5.5, 6.9) === fs[0] && textFieldAt(fs, 5, 12) === fs[1] && textFieldAt(fs, 5, 8) === null && textFieldAt(fs, 42, 6) === null && textFieldAt([], 1, 1) === null,
+        "a tap is hit-tested against every text field, not only the focused one", "bad textFieldAt");
+      assert(onTouchEnd.toString().includes("tapImeFocus") && tapImeFocus.toString().includes("focusImeAt") && tapImeFocus.toString().includes("textFieldAt"),
+        "a tap focuses the IME bridge synchronously inside the touchend handler", "touchend does not focus the IME");
+    }
+
+    // Virtual keyboard: committed text goes through imeTextToCodepoints (drops PUA/non-chars) and 0x04.
+    assert(JSON.stringify(imeTextToCodepoints("aż")) === JSON.stringify([97, 0x17c]), "IME text maps to code points", "bad code points");
+    assert(JSON.stringify(imeTextToCodepoints("a😀")) === JSON.stringify([97, 0x1f600]), "astral characters arrive whole", "astral split");
+    assert(JSON.stringify(imeTextToCodepoints("x\ny\r\u0007\u007f\uf701\uf72e")) === JSON.stringify([120, 13, 121, 13]),
+      "line breaks become Enter, control and PUA characters are dropped", "bad control/PUA handling");
+    {
+      const saved = currentSocket;
+      const sent = [];
+      currentSocket = { readyState: WebSocket.OPEN, send: (b) => sent.push(new Uint8Array(b)) };
+      try {
+        sendImeText("hello");
+      } finally {
+        currentSocket = saved;
+      }
+      assert(sent.length === 1 && sent[0][0] === 0x04 && new TextDecoder().decode(sent[0].subarray(1)) === "hello",
+        "sendImeText sends committed text as one 0x04 UTF-8 frame", "bad 0x04 frame");
+    }
+    // The sentinel makes Backspace on an empty field visible (GBoard reports nothing otherwise).
+    const S = IME_SENTINEL;
+    const dj = (v) => JSON.stringify(imeDiff(v));
+    assert(dj(S) === '{"backspaces":0,"text":""}' && dj(S + "ab") === '{"backspaces":0,"text":"ab"}' &&
+      dj("") === '{"backspaces":1,"text":""}' && dj("x") === '{"backspaces":1,"text":"x"}',
+      "imeDiff: typed text, Backspace by sentinel removal", "bad imeDiff: " + [dj(S), dj(S + "ab"), dj(""), dj("x")].join(" "));
+    assert(onImeInput.toString().includes("Composition") && onImeInput.toString().includes("resetImeValue"),
+      "composition-typed inputs are skipped and the sentinel is restored", "onImeInput lost its composition guard");
+    assert(isImeComposingKey({ isComposing: true }) && isImeComposingKey({ keyCode: 229 }) && !isImeComposingKey({ keyCode: 65 }),
+      "composition keydowns are left to compositionend", "composition key detection");
+
+    // visualViewport: the keyboard shrinks the visual viewport only; no change = no override.
+    assert(visualViewportVars(400, 800, null) === null && visualViewportVars(400, 800, { width: 400, height: 800, offsetTop: 0, offsetLeft: 0 }) === null,
+      "no visualViewport override while it equals the window", "spurious override");
+    const kb = visualViewportVars(400, 800, { width: 400, height: 480.4, offsetTop: 12, offsetLeft: 0 });
+    assert(kb && kb.width === "400px" && kb.height === "480px" && kb.top === 12,
+      "an open virtual keyboard pins the window to the visual viewport", "bad keyboard viewport: " + JSON.stringify(kb));
+    assert(effectiveViewportSize(400, 800, { width: 0, height: 0 }).height === 800 && effectiveViewportSize(400, 800, undefined).width === 400,
+      "an invalid visualViewport falls back to the window size", "bad fallback");
+    assert(typeof focusImeAt === "function" && typeof onVisualViewportChange === "function",
+      "IME bridge and visualViewport handlers are defined", "missing handler");
   }
 
   // Report: console, a page banner, and a global for any automated harness.

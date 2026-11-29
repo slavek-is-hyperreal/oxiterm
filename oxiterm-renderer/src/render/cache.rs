@@ -129,11 +129,15 @@ impl PlaybackRegistry {
         LottieCache::get().get_or_load(path)
     }
 
-    /// Sets the hover flag of a registered playback state.
-    pub fn set_hover(&self, scope: u64, path: &Path, hover: bool) {
+    /// Sets the hover flag of a registered playback state. Returns `true` when the flag changed.
+    pub fn set_hover(&self, scope: u64, path: &Path, hover: bool) -> bool {
         let mut lock = self.states.lock().unwrap();
         if let Some(state) = lock.get_mut(&(scope, path.to_path_buf())) {
+            let changed = state.hover != hover;
             state.hover = hover;
+            changed
+        } else {
+            false
         }
     }
 

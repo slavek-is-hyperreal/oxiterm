@@ -59,7 +59,7 @@ impl LocalApp {
         Ok(LocalApp { s: LocalSession::new_with_dirs(&cfg, pages, dirs, now_ms)? })
     }
 
-    /// Feeds one web-protocol input message (0x01/0x02/0x03/0x10/0x11/0x31).
+    /// Feeds one web-protocol input message (0x01/0x02/0x03/0x04/0x10/0x11/0x31).
     pub fn input(&mut self, bytes: &[u8], now_ms: f64) {
         self.s.input(bytes, now_ms);
     }
@@ -80,8 +80,8 @@ impl LocalApp {
         }
     }
 
-    /// Milliseconds until `pump` is next due.
-    pub fn next_delay_ms(&self, now_ms: f64) -> f64 {
+    /// Milliseconds until `pump` is next due, or `None` (`undefined` in JS) when idle.
+    pub fn next_delay_ms(&self, now_ms: f64) -> Option<f64> {
         self.s.next_delay_ms(now_ms)
     }
 

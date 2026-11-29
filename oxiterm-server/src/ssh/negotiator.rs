@@ -48,11 +48,12 @@ pub fn enable_kitty_protocol(channel: ChannelId, session: &mut Session) -> Resul
     Ok(())
 }
 
-/// Requests activation of SGR mouse event reporting with button drag tracking (1002h + 1006h).
+/// Requests activation of SGR mouse event reporting with any-event motion tracking (1003h + 1006h).
+/// Hover motion events are gated by the session's `EventThrottle` in `oxiterm-core`.
 pub fn enable_sgr_mouse(channel: ChannelId, session: &mut Session) -> Result<()> {
-    debug!("Enabling SGR Mouse Protocol with drag tracking on channel {:?}", channel);
+    debug!("Enabling SGR Mouse Protocol with any-event tracking (1003h + 1006h) on channel {:?}", channel);
     let _ = session.data(channel, b"\x1b[?1006h".to_vec());
-    let _ = session.data(channel, b"\x1b[?1002h".to_vec());
+    let _ = session.data(channel, b"\x1b[?1003h".to_vec());
     Ok(())
 }
 

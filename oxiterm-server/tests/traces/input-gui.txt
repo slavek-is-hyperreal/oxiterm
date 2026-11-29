@@ -647,7 +647,7 @@ grid:
   ||
   ||
   ||
-  |               \u{d}|
+  ||
   |                Name:|
   |                ┌──────────┐|
   |                │__________│|
@@ -671,7 +671,7 @@ grid:
   style 1: 0-79 fg=c15 bg=c0
   style 2: 0-79 fg=c15 bg=c0
   style 3: 0-79 fg=c15 bg=c0
-  style 4: 0-14 fg=c15 bg=c0 | 15-15 fg=c2 bg=reset | 16-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
   style 5: 0-79 fg=c15 bg=c0
   style 6: 0-79 fg=c15 bg=c0
   style 7: 0-79 fg=c15 bg=c0
@@ -715,8 +715,6 @@ display_list:
   Border n10 (16.00,14.00 12.00x3.00) r=0.00 fg=c15 bg=c0
   Fill n11 (17.00,15.00 10.00x1.00) r=0.00 fg=c15 bg=c0
   Text n11 @(17.00,15.00) clip=(17.00,15.00 10.00x1.00) fg=c15 bg=c0 mods= "Clear name"
-  CellGrid (15.00,4.00 1.00x1.00) cells=1
-    |\u{d}|
   CellGrid (15.00,15.00 1.00x1.00) cells=1
     |>|
   CellGrid (28.00,15.00 1.00x1.00) cells=1
