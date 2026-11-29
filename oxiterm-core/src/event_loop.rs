@@ -17,6 +17,23 @@ use oxiterm_proto::input::InputEvent;
 use oxiterm_renderer::document::THTMLDocument;
 use oxiterm_renderer::layout::engine::LayoutEngine;
 use oxiterm_renderer::render::buffer::DoubleBuffer;
+
+/// The on-screen text fields (ARIA `textbox` nodes) of `nodes`, clipped to the `cols` x `rows` grid
+/// (wire tag `0x38`). Rects are already screen cells (centering and scroll applied).
+fn collect_text_fields(nodes: &[oxiterm_a11y::AriaNode], focus: Option<u32>, cols: u16, rows: u16, out: &mut Vec<oxiterm_renderer::TextFieldRect>) {
+    for n in nodes {
+        if n.role == "textbox" && n.w >= 1.0 && n.h >= 1.0 && n.x >= 0.0 && n.y >= 0.0 && n.x < f32::from(cols) && n.y < f32::from(rows) {
+            out.push(oxiterm_renderer::TextFieldRect {
+                x: n.x as u16,
+                y: n.y as u16,
+                w: (n.w as u16).min(cols - n.x as u16),
+                h: (n.h as u16).min(rows - n.y as u16),
+                focus: focus == Some(n.id),
+            });
+        }
+        collect_text_fields(&n.children, focus, cols, rows, out);
+    }
+}
 use oxiterm_renderer::render::renderer::Renderer;
 
 /// Where a state patch came from; selects the transport policy in `EventLoop::apply_app_patch`.
@@ -116,6 +133,9 @@ pub struct EventLoop {
     /// A render owed to the next `tick`: the frame limiter deferred one, or the driver hit its
     /// per-batch event cap (`schedule_render`).
     render_carry: bool,
+    /// A state-changing input (e.g. `:hover` toggle or text edit) was refused by the INPUT token
+    /// bucket and must be painted once the bucket refills (F-01).
+    input_render_pending: bool,
     /// At least one event was handled since the last `tick`. Without one, an active 16 ms
     /// cadence renders on its own (the old "timeout while active" rule).
     event_since_tick: bool,
@@ -390,6 +410,7 @@ impl EventLoop {
             first_frame: true,
             needs_render: false,
             render_carry: false,
+            input_render_pending: false,
             event_since_tick: false,
             script: crate::script::PageScriptController::new(now.as_duration().as_millis() as i64),
         };
@@ -1086,6 +1107,65 @@ impl EventLoop {
         true
     }
 
+    /// Applies committed text (`0x04` / `InputEvent::TextInput`) to the focused `<input>` as a
+    /// single state edit, filtering out control, private-use (`U+E000..=U+F8FF`), and BMP
+    /// non-character code points, and enforcing the 64 KiB cap with a visible notice if exceeded.
+    pub fn apply_text_to_focused_input(&mut self, text: &str) -> bool {
+        let max_bytes = oxiterm_proto::input::wire::MAX_TEXT_COMMIT_BYTES;
+        let capped = if text.len() > max_bytes {
+            let mut end = max_bytes;
+            while end > 0 && !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            let _ = self.frame_sink.send_notice(oxiterm_renderer::ClientNotice::TextTruncated);
+            &text[..end]
+        } else {
+            text
+        };
+
+        let Some(focused_id) = self.focused_node else { return false };
+        let state_key = match self.doc.get_node(focused_id) {
+            Some(node) if node.tag == oxiterm_proto::dom::NodeTag::Input => {
+                match node.attrs.bind_value.clone() {
+                    Some(k) => k,
+                    None => return false,
+                }
+            }
+            _ => return false,
+        };
+
+        let filtered: String = capped
+            .chars()
+            .filter(|&c| {
+                let cp = c as u32;
+                !c.is_control()
+                    && !matches!(cp, 0xE000..=0xF8FF | 0xFDD0..=0xFDEF)
+                    && cp != 0xFFFE
+                    && cp != 0xFFFF
+            })
+            .collect();
+        if filtered.is_empty() {
+            return false;
+        }
+
+        let mut value = match self.session.state.read().get(&state_key) {
+            Some(crate::state::StateValue::Str(s)) => s.clone(),
+            _ => String::new(),
+        };
+        let added_chars = filtered.chars().count();
+        if let Some(pos) = self.input_caret {
+            let char_len = value.chars().count();
+            let pos = pos.min(char_len);
+            let byte_idx = value.char_indices().nth(pos).map_or(value.len(), |(b, _)| b);
+            value.insert_str(byte_idx, &filtered);
+            self.input_caret = Some(pos + added_chars);
+        } else {
+            value.push_str(&filtered);
+        }
+        self.session.state.write().set(state_key, crate::state::StateValue::Str(value));
+        true
+    }
+
     pub fn handle_mouse_event(&mut self, mut mouse: oxiterm_proto::input::MouseInput) -> bool {
         let dims = *self.session.dims.read();
         tracing::trace!("Received MouseEvent: col={}, row={}, action={:?}", mouse.col, mouse.row, mouse.action);
@@ -1266,53 +1346,89 @@ impl EventLoop {
         self.pending_mouse = Some(mouse.clone());
         self.pending_point = point;
 
-        // Pointer Drag Move (pointer capture)
+        // Pointer Drag Move (pointer capture). Only moves when a mouse button is held; a
+        // button-less move (web button 5 / SSH 1003h) while a drag is active ends it as a lost
+        // release (F-03) and lets hover update below.
+        let mut drag_ended = false;
         if mouse.action == oxiterm_proto::input::MouseAction::Move {
-            if let Some(ref drag) = self.active_drag {
-                let target_node = drag.target_node;
-                let state_x = drag.state_x_key.clone();
-                let state_y = drag.state_y_key.clone();
-                let (new_left_f, new_top_f, new_left_i, new_top_i) =
-                    if let (Some((px, py)), Some((sx, sy))) = (point, drag.start_point) {
-                        if self.render_mode() == oxiterm_proto::style::RenderMode::Gui {
-                            let lf = (drag.initial_left_f + (px - sx)).max(0.0);
-                            let tf = (drag.initial_top_f + (py - sy)).max(0.0);
-                            (lf, tf, lf.round() as i16, tf.round() as i16)
+            let button_held = matches!(
+                mouse.button,
+                oxiterm_proto::input::MouseButton::Left
+                    | oxiterm_proto::input::MouseButton::Middle
+                    | oxiterm_proto::input::MouseButton::Right
+            );
+            if button_held {
+                if let Some(ref drag) = self.active_drag {
+                    let target_node = drag.target_node;
+                    let state_x = drag.state_x_key.clone();
+                    let state_y = drag.state_y_key.clone();
+                    let (new_left_f, new_top_f, new_left_i, new_top_i) =
+                        if let (Some((px, py)), Some((sx, sy))) = (point, drag.start_point) {
+                            if self.render_mode() == oxiterm_proto::style::RenderMode::Gui {
+                                let dims = *self.session.dims.read();
+                                let max_x = f32::from(if dims.cols == 0 {
+                                    oxiterm_proto::input::wire::MAX_COLS
+                                } else {
+                                    dims.cols.min(oxiterm_proto::input::wire::MAX_COLS)
+                                });
+                                let max_y = f32::from(
+                                    self.total_height
+                                        .max(if dims.rows == 0 {
+                                            oxiterm_proto::input::wire::MAX_ROWS
+                                        } else {
+                                            dims.rows
+                                        })
+                                        .min(i16::MAX as u16),
+                                );
+                                let cpx = px.clamp(0.0, max_x);
+                                let cpy = py.clamp(0.0, max_y);
+                                let csx = sx.clamp(0.0, max_x);
+                                let csy = sy.clamp(0.0, max_y);
+                                let lf = (drag.initial_left_f + (cpx - csx)).clamp(0.0, max_x);
+                                let tf = (drag.initial_top_f + (cpy - csy)).clamp(0.0, max_y);
+                                (lf, tf, lf.round() as i16, tf.round() as i16)
+                            } else {
+                                let dx = mouse.col as i32 - drag.start_mouse_col as i32;
+                                let dy = mouse.row as i32 - drag.start_mouse_row as i32;
+                                let li = (drag.initial_left as i32 + dx).clamp(0, i16::MAX as i32) as i16;
+                                let ti = (drag.initial_top as i32 + dy).clamp(0, i16::MAX as i32) as i16;
+                                (f32::from(li), f32::from(ti), li, ti)
+                            }
                         } else {
                             let dx = mouse.col as i32 - drag.start_mouse_col as i32;
                             let dy = mouse.row as i32 - drag.start_mouse_row as i32;
-                            let li = (drag.initial_left as i32 + dx).max(0) as i16;
-                            let ti = (drag.initial_top as i32 + dy).max(0) as i16;
+                            let li = (drag.initial_left as i32 + dx).clamp(0, i16::MAX as i32) as i16;
+                            let ti = (drag.initial_top as i32 + dy).clamp(0, i16::MAX as i32) as i16;
                             (f32::from(li), f32::from(ti), li, ti)
-                        }
-                    } else {
-                        let dx = mouse.col as i32 - drag.start_mouse_col as i32;
-                        let dy = mouse.row as i32 - drag.start_mouse_row as i32;
-                        let li = (drag.initial_left as i32 + dx).max(0) as i16;
-                        let ti = (drag.initial_top as i32 + dy).max(0) as i16;
-                        (f32::from(li), f32::from(ti), li, ti)
-                    };
+                        };
 
-                if let Some(node) = self.doc.arena.get_mut(target_node) {
-                    node.style.position = oxiterm_proto::style::Position::Absolute;
-                    node.style.left = Some(new_left_f);
-                    node.style.top = Some(new_top_f);
-                    // The `:hover` copy gets the same offset, or the node snaps home when the pointer leaves.
-                    if let Some(h) = node.hover_style.as_mut() {
-                        h.position = oxiterm_proto::style::Position::Absolute;
-                        h.left = Some(new_left_f);
-                        h.top = Some(new_top_f);
+                    if let Some(node) = self.doc.arena.get_mut(target_node) {
+                        node.style.position = oxiterm_proto::style::Position::Absolute;
+                        node.style.left = Some(new_left_f);
+                        node.style.top = Some(new_top_f);
+                        // The `:hover` copy gets the same offset, or the node snaps home when the pointer leaves.
+                        if let Some(h) = node.hover_style.as_mut() {
+                            h.position = oxiterm_proto::style::Position::Absolute;
+                            h.left = Some(new_left_f);
+                            h.top = Some(new_top_f);
+                        }
+                        self.doc.mark_dirty(target_node);
                     }
-                    self.doc.mark_dirty(target_node);
+                    if let Some(kx) = state_x {
+                        self.session.state.write().set(kx, crate::state::StateValue::Str(new_left_i.to_string()));
+                    }
+                    if let Some(ky) = state_y {
+                        self.session.state.write().set(ky, crate::state::StateValue::Str(new_top_i.to_string()));
+                    }
+                    // 8.S1: the drag wrote page state outside the script (ownership tracking, BA-S1-04).
+                    self.script.observe_external_state(&*self.session.state.read());
+                    return true;
                 }
-                if let Some(kx) = state_x {
-                    self.session.state.write().set(kx, crate::state::StateValue::Str(new_left_i.to_string()));
+            } else if let Some(drag) = self.active_drag.take() {
+                if let Some(action) = drag.on_drag_end {
+                    self.handle_htmx_target(drag.target_node, &action);
                 }
-                if let Some(ky) = state_y {
-                    self.session.state.write().set(ky, crate::state::StateValue::Str(new_top_i.to_string()));
-                }
-                self.script.observe_external_state(&*self.session.state.read());
-                return true;
+                drag_ended = true;
             }
         }
 
@@ -1336,31 +1452,41 @@ impl EventLoop {
             if let Some(node_id) = hit_node {
                 tracing::trace!("Hit test found node: {:?}", node_id);
                 self.focus_input_at_point(node_id, hit_point, point.is_some());
-                if let Some((drag_target, state_x, state_y, on_drag_end)) = self.find_draggable_target(node_id) {
-                    let initial_left_f = self.doc.get_node(drag_target)
-                        .and_then(|n| n.style.left)
-                        .or_else(|| self.layout_engine.last_layout.as_ref().and_then(|l| l.nodes.get(&drag_target).map(|r| r.x)))
-                        .unwrap_or(0.0);
-                    let initial_top_f = self.doc.get_node(drag_target)
-                        .and_then(|n| n.style.top)
-                        .or_else(|| self.layout_engine.last_layout.as_ref().and_then(|l| l.nodes.get(&drag_target).map(|r| r.y)))
-                        .unwrap_or(0.0);
-                    let initial_left = initial_left_f.round() as i16;
-                    let initial_top = initial_top_f.round() as i16;
+                let drag_button = matches!(
+                    mouse.button,
+                    oxiterm_proto::input::MouseButton::Left
+                        | oxiterm_proto::input::MouseButton::Middle
+                        | oxiterm_proto::input::MouseButton::Right
+                );
+                if drag_button {
+                    if let Some((drag_target, state_x, state_y, on_drag_end)) = self.find_draggable_target(node_id) {
+                        let initial_left_f = self.doc.get_node(drag_target)
+                            .and_then(|n| n.style.left)
+                            .or_else(|| self.layout_engine.last_layout.as_ref().and_then(|l| l.nodes.get(&drag_target).map(|r| r.x)))
+                            .unwrap_or(0.0)
+                            .clamp(0.0, f32::from(i16::MAX));
+                        let initial_top_f = self.doc.get_node(drag_target)
+                            .and_then(|n| n.style.top)
+                            .or_else(|| self.layout_engine.last_layout.as_ref().and_then(|l| l.nodes.get(&drag_target).map(|r| r.y)))
+                            .unwrap_or(0.0)
+                            .clamp(0.0, f32::from(i16::MAX));
+                        let initial_left = initial_left_f.round() as i16;
+                        let initial_top = initial_top_f.round() as i16;
 
-                    self.active_drag = Some(DragState {
-                        target_node: drag_target,
-                        start_mouse_col: mouse.col,
-                        start_mouse_row: mouse.row,
-                        start_point: point,
-                        initial_left,
-                        initial_top,
-                        initial_left_f,
-                        initial_top_f,
-                        state_x_key: state_x,
-                        state_y_key: state_y,
-                        on_drag_end,
-                    });
+                        self.active_drag = Some(DragState {
+                            target_node: drag_target,
+                            start_mouse_col: mouse.col,
+                            start_mouse_row: mouse.row,
+                            start_point: point,
+                            initial_left,
+                            initial_top,
+                            initial_left_f,
+                            initial_top_f,
+                            state_x_key: state_x,
+                            state_y_key: state_y,
+                            on_drag_end,
+                        });
+                    }
                 }
 
                 if let Some((target_node_id, htmx_target)) = self.get_htmx_node_and_target(node_id) {
@@ -1375,9 +1501,17 @@ impl EventLoop {
             true // Press always triggers a render
         } else if mouse.action == oxiterm_proto::input::MouseAction::Move {
             // Hover move — render only when a `:hover` style or `.riv` hover state actually changed,
-            // gated by the INPUT throttle so high-rate motion cannot flood renders.
-            if hover_changed || riv_changed {
-                self.throttle.check_input(self.now)
+            // gated by the INPUT throttle so high-rate motion cannot flood renders. If the bucket
+            // refuses, record `input_render_pending` so `next_deadline` paints on bucket refill (F-01).
+            if drag_ended {
+                true
+            } else if hover_changed || riv_changed {
+                if self.throttle.check_input(self.now) {
+                    true
+                } else {
+                    self.input_render_pending = true;
+                    false
+                }
             } else {
                 false
             }
@@ -1399,6 +1533,7 @@ impl EventLoop {
         self.prepare_session();
         self.first_frame = true;
         self.render_carry = false;
+        self.input_render_pending = false;
         self.needs_render = false;
         self.event_since_tick = false;
 
@@ -1465,24 +1600,26 @@ impl EventLoop {
         false
     }
 
-    /// Media animations, transitions or a drag are active: the loop runs at the 16 ms cadence.
+    /// Media animations or CSS transitions are active: the loop runs at the 16 ms cadence.
+    /// Drags are input-driven and do not wake at 60 fps without motion (F-02).
     /// Returns `(cadence_active, transitions_active)`.
     fn activity(&self) -> (bool, bool) {
         let has_active_transitions = self.animation_controller.has_active();
         let has_media_animations = self.has_active_animations();
-        let is_dragging = self.active_drag.is_some();
-        (has_media_animations || has_active_transitions || is_dragging, has_active_transitions)
+        (has_media_animations || has_active_transitions, has_active_transitions)
     }
 
     /// When `tick` must run next if no event arrives, or `None` when the session is completely
     /// idle so the driver can sleep until the next input event.
     ///
     /// Returns the earliest of:
-    /// - `now + 16 ms` while transitions, SSH media animations, or an active drag are running;
+    /// - `now + 16 ms` while transitions or SSH media animations are running;
     /// - a pending debounced resize expiry (`ResizeDebouncer::due_at`);
     /// - the frame limiter's next allowed instant (`FrameRateLimiter::next_allowed`, or `now`
     ///   before the first frame) while a render is owed (`first_frame`, `render_carry`, or
-    ///   `needs_render`) and output is not paused.
+    ///   `needs_render`) and output is not paused;
+    /// - the later of the INPUT bucket refill instant (`TokenBucket::next_available`) and
+    ///   `frame_limiter.next_allowed()` while `input_render_pending` is set and output is not paused.
     ///
     /// The result may be at or before `now`; the wait computed from it saturates to zero.
     pub fn next_deadline(&self, now: crate::clock::MonoTime) -> Option<crate::clock::MonoTime> {
@@ -1505,6 +1642,11 @@ impl EventLoop {
         }
         if (self.first_frame || self.render_carry || self.needs_render) && !self.output_paused {
             pull(self.frame_limiter.next_allowed().unwrap_or(now));
+        }
+        if self.input_render_pending && !self.output_paused {
+            let bucket_at = self.throttle.input.next_available(now).unwrap_or(now);
+            let limiter_at = self.frame_limiter.next_allowed().unwrap_or(now);
+            pull(bucket_at.max(limiter_at));
         }
         deadline
     }
@@ -1604,6 +1746,16 @@ impl EventLoop {
             || (cadence_active && !had_event);
 
         if self.poll_resize() {
+            needs_render = true;
+        }
+
+        if !needs_render
+            && self.input_render_pending
+            && !self.output_paused
+            && self.frame_limiter.should_render(now)
+            && self.throttle.check_input(now)
+        {
+            self.input_render_pending = false;
             needs_render = true;
         }
 
@@ -1755,6 +1907,7 @@ impl EventLoop {
                     // a comment or password field.
                     // check_input() gates only needs_render (render-flood surface).
                     let handled_by_input = self.apply_key_to_focused_input(key.codepoint);
+                    let mut echo_pushed = false;
 
                     if !handled_by_input {
                         // D7: suppress predictive echo for password inputs
@@ -1762,14 +1915,26 @@ impl EventLoop {
                             .and_then(|id| self.doc.get_node(id))
                             .and_then(|n| n.attrs.input_type.as_deref().map(|t| t == "password"))
                             .unwrap_or(false);
-                        if !is_password_focused {
+                        // Only text typed into a focused <input> is echoed. With nothing focused (or a
+                        // button focused) a key is a page key, never text: it used to be drawn at the
+                        // page's top-left corner (the stray "q"). Control and private-use codes (arrows,
+                        // Enter, Backspace, F-keys) are never text either.
+                        let input_focused = self.focused_node
+                            .and_then(|id| self.doc.get_node(id))
+                            .is_some_and(|n| n.tag == oxiterm_proto::dom::NodeTag::Input);
+                        let printable = !key.codepoint.is_control()
+                            && !matches!(key.codepoint as u32, 0xE000..=0xF8FF);
+                        if !is_password_focused && input_focused && printable {
                             let mut echo = self.session.predictive_echo.write();
                             echo.buffer.push(key.codepoint);
+                            echo_pushed = true;
                         }
                     }
                     // Render is gated: skipping a frame is safe; losing a char is not.
                     if self.throttle.check_input(self.now) {
                         needs_render = true;
+                    } else if handled_by_input || echo_pushed {
+                        self.input_render_pending = true;
                     }
                 }
             }
@@ -1820,7 +1985,13 @@ impl EventLoop {
                 needs_render = true;
             }
             InputEvent::TextInput(text) => {
-                info!("TextInput received (len={}): {:?}", text.len(), text);
+                if self.apply_text_to_focused_input(&text) {
+                    if self.throttle.check_input(self.now) {
+                        needs_render = true;
+                    } else {
+                        self.input_render_pending = true;
+                    }
+                }
             }
             _ => {}
                 }
@@ -1859,6 +2030,7 @@ impl EventLoop {
     /// Computes layout and draws, overlays and sends one frame. The `state` and predictive-echo
     /// read guards below are held until the end of the function, through the sink sends.
     fn render_frame(&mut self) {
+        self.input_render_pending = false;
         let now = self.now;
         self.apply_state_to_doc(now);
         self.animation_controller.tick(&mut self.doc, now);
@@ -2160,6 +2332,16 @@ impl EventLoop {
             let _ = self.frame_sink.send_a11y(json.as_bytes());
             r
         } else {
+            if self.session.is_web_client.load(std::sync::atomic::Ordering::SeqCst)
+                && self.session.text_fields_client.load(std::sync::atomic::Ordering::SeqCst)
+            {
+                let (ax, ay) = layout.get_centering_offset(&self.doc, dims.cols, dims.rows);
+                let nodes = oxiterm_a11y::build_aria_tree(&self.doc, &layout, (ax as i32, ay as i32 - self.scroll_offset as i32), (ax, ay));
+                let focus = self.focused_node.map(|f| f.0 as u32);
+                let mut fields = Vec::new();
+                collect_text_fields(&nodes, focus, dims.cols, dims.rows, &mut fields);
+                let _ = self.frame_sink.send_text_fields(&fields);
+            }
             self.frame_sink.send_frame(&self.buffer.front, &self.buffer.back)
         };
         if let Ok(true) = sent {
@@ -4381,7 +4563,7 @@ mod tests {
             );
         }
 
-        // 2. Active pointer drag wakes at 16 ms and returns to None when released.
+        // 2. Active pointer drag does NOT wake at 16 ms when motionless (F-02).
         let session = test_session();
         *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
         let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), empty_screen_doc());
@@ -4401,9 +4583,88 @@ mod tests {
             state_y_key: None,
             on_drag_end: None,
         });
-        assert_eq!(el.next_deadline(t), Some(t + Duration::from_millis(16)), "drag active");
+        assert_eq!(el.next_deadline(t), None, "held drag without motion stays idle");
         el.active_drag = None;
         assert_eq!(el.next_deadline(t), None, "drag ended -> idle");
+    }
+
+    #[test]
+    fn test_throttled_hover_deadline_is_bucket_refill_and_paints() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{MouseAction, MouseButton, MouseInput};
+        use oxiterm_proto::style::AnsiColor;
+
+        let thtml = r#"
+            <style>
+                .card { bg: #1e293b; width: 20; height: 3; }
+                .card:hover { bg: #38bdf8; }
+            </style>
+            <box class="card"><text>Hover</text></box>
+        "#;
+        let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse(thtml).unwrap();
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.prepare_session();
+        let t0 = MonoTime::from_millis(1000);
+        el.tick(t0);
+
+        let card_id = el.doc.arena.iter().find(|(_, n)| n.attrs.class.iter().any(|c| c == "card")).unwrap().0;
+        let layout = el.layout_engine.last_layout.clone().unwrap();
+        let (ox, oy) = layout.get_centering_offset(&el.doc, 80, 24);
+
+        // Drain the bucket at t1, well past the 60fps frame limiter so ONLY the bucket blocks.
+        let t1 = t0 + Duration::from_millis(50);
+        let _ = el.throttle.input.try_consume(t1);
+        el.throttle.input.set_tokens(0.0);
+        let enter = MouseInput {
+            col: ox + 2, row: oy + 2, button: MouseButton::None, action: MouseAction::Move, modifiers: Default::default(),
+        };
+        el.now = t1;
+        assert!(!el.handle_mouse_event(enter));
+        assert_eq!(el.doc.get_node(card_id).unwrap().style.bg, AnsiColor::TrueColor(0x38, 0xbd, 0xf8));
+
+        let d = el.next_deadline(t1).expect("throttled hover change must schedule bucket refill");
+        assert!(d > t1, "deadline {d:?} must wait for bucket refill after {t1:?}");
+        el.tick(t1);
+        assert_eq!(el.next_deadline(t1), Some(d), "tick before refill keeps deadline");
+        el.tick(d);
+        assert_eq!(el.next_deadline(d), None, "painted at refill -> idle");
+    }
+
+    #[test]
+    fn test_text_input_applies_as_one_edit_and_truncates_with_notice() {
+        use oxiterm_proto::dom::{Node, NodeTag};
+        let session = test_session();
+        let mut arena = oxiterm_renderer::arena::NodeArena::new();
+        let mut input = Node::new(NodeTag::Input);
+        input.attrs.bind_value = Some("msg".into());
+        let input_id = arena.alloc(input);
+        let mut root = Node::new(NodeTag::Screen);
+        root.children = vec![input_id];
+        let root_id = arena.alloc(root);
+        let doc = THTMLDocument { arena, root: root_id, dirty_nodes: Vec::new() };
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        let seen = capture_notices(&mut el);
+        el.focused_node = Some(input_id);
+
+        el.handle_event(InputEvent::TextInput("he\u{F701}\u{0007}llo".into()), crate::clock::MonoTime::from_millis(10));
+        el.input_caret = Some(2);
+        el.handle_event(InputEvent::TextInput("XYZ".into()), crate::clock::MonoTime::from_millis(20));
+        assert_eq!(
+            session.state.read().get("msg"),
+            Some(&crate::state::StateValue::Str("heXYZllo".into()))
+        );
+        assert_eq!(el.input_caret, Some(5));
+
+        let huge = "a".repeat(oxiterm_proto::input::wire::MAX_TEXT_COMMIT_BYTES + 10);
+        el.handle_event(InputEvent::TextInput(huge), crate::clock::MonoTime::from_millis(30));
+        assert_eq!(*seen.lock(), vec![oxiterm_renderer::ClientNotice::TextTruncated]);
+        let val = match session.state.read().get("msg") {
+            Some(crate::state::StateValue::Str(s)) => s.clone(),
+            _ => unreachable!(),
+        };
+        assert_eq!(val.len(), "heXYZllo".len() + oxiterm_proto::input::wire::MAX_TEXT_COMMIT_BYTES);
     }
 
 
@@ -4999,6 +5260,34 @@ mod tests {
         }), MonoTime::from_millis(1070));
         assert_eq!(session.state.read().get("name"), Some(&crate::state::StateValue::Str("acde".into())));
         assert_eq!(el.input_caret, Some(1));
+    }
+
+    /// Bug 6 (phone fixes): a key with no focused input is not text and is drawn nowhere (it used
+    /// to appear at the page's top-left through the predictive-echo overlay), in cell and GUI mode.
+    #[test]
+    fn test_key_without_focused_input_renders_nothing() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{KeyEvent, KeyModifiers, KeyKind};
+        for gui in [false, true] {
+            let thtml = r#"<box style="width: 30; height: 6; flex-direction: column;"><text style="height: 1;">Title</text><button event-htmx="inc:c" style="height: 1;">Btn</button></box>"#;
+            let mode = if gui { oxiterm_proto::style::RenderMode::Gui } else { oxiterm_proto::style::RenderMode::Tui };
+            let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse_with_mode(thtml, mode).unwrap();
+            let session = test_session();
+            *session.dims.write() = PtyDimensions { cols: 40, rows: 10 };
+            session.display_list_client.store(gui, std::sync::atomic::Ordering::SeqCst);
+            let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+            el.prepare_session();
+            el.tick(MonoTime::from_millis(1000));
+            el.focused_node = None;
+            for (i, c) in ['q', 'x', '\u{F700}', '\u{8}'].into_iter().enumerate() {
+                el.handle_event(InputEvent::KeyPress(KeyEvent {
+                    codepoint: c, modifiers: KeyModifiers::default(), kind: KeyKind::Press,
+                }), MonoTime::from_millis(1100 + 50 * i as u64));
+            }
+            assert_eq!(session.predictive_echo.read().buffer, "", "gui={gui}: keys with no focus must not be echoed");
+            el.tick(MonoTime::from_millis(2000));
+            assert!(!el.buffer.back.cells.iter().any(|c| c.ch == 'q' || c.ch == 'x'), "gui={gui}: a stray key was drawn");
+        }
     }
 
     #[test]

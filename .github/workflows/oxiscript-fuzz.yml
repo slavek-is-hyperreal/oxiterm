@@ -21,6 +21,11 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - uses: Swatinem/rust-cache@v2.9.3
+    # oxiscript-wasm embeds the linked runtime built for wasm32 at compile time (8.M-link):
+    # without the target every crate that depends on it fails with "can't find crate for `core`"
+    # (nightly red 2026-11-27..29).
+    - name: Install wasm target
+      run: rustup target add wasm32-unknown-unknown
     - name: OxiScript gate (nightly level)
       run: |
         mkdir -p "$RUNNER_TEMP/gate"

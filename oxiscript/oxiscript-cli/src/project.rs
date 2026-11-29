@@ -8,6 +8,7 @@
 //! `host:` module as a built-in one replaces it (so a project can pin or
 //! extend it); two project IDL files declaring the same module is an error.
 
+use crate::report::SlashPath;
 use oxiscript_abi::idl::{self, Interface};
 use oxiscript_check::{check_program, CheckOptions, Checked, ModuleLoader};
 use std::collections::HashMap;
@@ -93,6 +94,7 @@ static NOTES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Tell the user (stderr, once) and remember for the JSON `notes` field that something was skipped
 /// or replaced. Notes never change the exit code.
 pub fn note(msg: String) {
+    let msg = oxiscript_abi::sanitize::sanitize_terminal(&msg);
     let mut n = NOTES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if !n.contains(&msg) {
         {
@@ -351,7 +353,7 @@ struct FsLoader {
 impl FsLoader {
     fn display(&self, p: &Path) -> String {
         let rel = p.strip_prefix(&self.cwd).unwrap_or(p);
-        rel.to_string_lossy().replace('\\', "/")
+        rel.slash()
     }
 
     /// Root-relative module name of `spec` imported from `importer`.
@@ -454,14 +456,12 @@ fn entry_loader(entry: &Entry<'_>) -> (FsLoader, String) {
         .strip_prefix(&base)
         .unwrap_or(&abs)
         .with_extension("")
-        .to_string_lossy()
-        .replace('\\', "/");
+        .slash();
     let display = entry
         .path
         .strip_prefix("./")
         .unwrap_or(entry.path)
-        .to_string_lossy()
-        .replace('\\', "/");
+        .slash();
     let loader = FsLoader {
         root: base,
         files: vec![SourceFile::new(display, entry.src.clone())],

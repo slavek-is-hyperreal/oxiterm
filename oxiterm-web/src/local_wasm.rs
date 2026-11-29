@@ -67,7 +67,7 @@ impl LocalApp {
         Ok(LocalApp { s: LocalSession::new_with_assets(&cfg, pages, dirs, scripts, now_ms)? })
     }
 
-    /// Feeds one web-protocol input message (0x01/0x02/0x03/0x10/0x11/0x31).
+    /// Feeds one web-protocol input message (0x01/0x02/0x03/0x04/0x10/0x11/0x31).
     pub fn input(&mut self, bytes: &[u8], now_ms: f64) {
         self.s.input(bytes, now_ms);
     }

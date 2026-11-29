@@ -47,9 +47,9 @@ pub struct ClientSession {
     /// Channel to send raw bytes or commands to the `ReactorThread`.
     pub raw_input_tx: mpsc::Sender<ReactorMessage>,
     /// Channel to receive processed `InputEvents` from the `ReactorThread`.
-    pub event_rx: Arc<parking_lot::Mutex<crate::backpressure::Receiver<InputEvent>>>,
+    pub event_rx: Arc<parking_lot::Mutex<crate::backpressure::InputReceiver>>,
     /// Input events sender.
-    pub event_tx: crate::backpressure::BoundedFrameChannel<InputEvent>,
+    pub event_tx: crate::backpressure::InputChannel,
     /// Instant of the last received input action.
     ///
     /// TRANSPORT-SIDE wall-clock state for the idle reaper (web.rs). The loop reaches it only
@@ -201,7 +201,7 @@ impl SessionRegistry {
         *id_lock += 1;
 
         let (raw_tx, raw_rx) = mpsc::channel();
-        let (event_tx, event_rx) = crate::backpressure::BoundedFrameChannel::<InputEvent>::new(128);
+        let (event_tx, event_rx) = crate::backpressure::InputChannel::new(128);
 
         // Spawn the RRT (Resilient Reactor Thread)
         crate::ssh::reactor::ReactorThread::spawn(raw_rx, event_tx.clone());
@@ -1407,7 +1407,7 @@ mod tests {
     #[test]
     fn test_idle_driver_has_zero_timer_wakeups() {
         struct CountingSource {
-            inner: Arc<parking_lot::Mutex<crate::backpressure::Receiver<InputEvent>>>,
+            inner: Arc<parking_lot::Mutex<crate::backpressure::InputReceiver>>,
             timeouts: Arc<std::sync::atomic::AtomicUsize>,
             waits: Arc<std::sync::atomic::AtomicUsize>,
         }

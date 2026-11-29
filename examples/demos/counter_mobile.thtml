@@ -24,7 +24,7 @@
 .mono { font-family: monospace; }
 </style>
 
-<box class="page-sans" style="flex-direction: column; width: 48; height: 30; bg: #0f172a;">
+<box class="page-sans" style="flex-direction: column; width: 36; height: 30; bg: #0f172a;">
 
     <!-- Header -->
     <box style="height: 3; bg: #1e293b; align-items: center;
@@ -38,7 +38,7 @@
     <box style="flex-direction: column; padding: 1; flex: 1; align-items: center;">
 
         <!-- Large Counter -->
-        <box class="panel" style="border-color: #f59e0b; width: 44; height: 15; align-items: center;
+        <box class="panel" style="border-color: #f59e0b; width: 32; height: 15; align-items: center;
                                   justify-content: center; margin-bottom: 1;">
             <text style="fg: #94a3b8; height: 1; margin-bottom: 1;">Current value:</text>
             <box style="border-style: double; border-color: #f59e0b; padding: 1;
@@ -59,7 +59,7 @@
         </box>
 
         <!-- Compact Description -->
-        <box class="panel" style="border-color: #334155; width: 44; height: 12;">
+        <box class="panel" style="border-color: #334155; width: 32; height: 12;">
             <text style="fg: #94a3b8; height: 1; margin-bottom: 1;">Actions (event-htmx):</text>
             <text class="mono" style="fg: #4ade80;  height: 1;">inc:counter   — increment</text>
             <text class="mono" style="fg: #f87171;  height: 1;">dec:counter   — decrement</text>
@@ -73,7 +73,7 @@
 
     <!-- Footer -->
     <box style="height: 1; bg: #1e293b; align-items: center; padding-left: 2;">
-        <text class="muted mono">[Q] Exit  [Tab] Nav  [Enter] Press</text>
+        <text class="muted mono">[Q] Exit [Tab] Nav [Enter] Press</text>
     </box>
 
 </box>

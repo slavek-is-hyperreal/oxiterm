@@ -69,6 +69,10 @@ Superseded design decisions from the original concept documents (kept for histor
 
 ---
 
+### Owner decision 2026-11-27: GUI is the browser default
+
+<a id="o-25"></a>**O-25.** In the browser the GUI mode (display list, proportional text, sub-cell movement) is the **default**; **the server decides the mode; the user may only ask.** Server/operator policy (per server or per page): `force-cell` (always cell mode, user parameters ignored), `force-gui` (always GUI, user parameters ignored) or `user-choice` (default GUI; the user may request cell mode with `?gui=0`, and the server grants it). A user parameter is a request, never a command: under a forcing policy it is ignored. SSH terminals are always cell mode. Before switching the default: check GUI performance on weaker phones and that every demo page looks right in GUI; fix the two GUI bugs seen on 2026-11-27 (the "100%" button one cell wider than its panel; a box background larger than its rounded border, visible behind the dragged OxiDESK window).
+
 ### Owner answers of 2026-11-26 (batch)
 
 Q-1 yes (the old execution order is replaced). Q-2 8.S1 first, then 7.3-7.5, native window 5.3-5.7 last. Q-3, Q-4 (OxiTerm/OxiUI versions follow the OxiScript rule, next `v0.7.0`), Q-5 closed (the roadmaps are the public roadmap), Q-6 (linear `--a11y` in v1, AT-SPI as an idea), Q-7 (keep avoiding ambiguous-width glyphs; drop the Mint/emulator matrix), Q-9 (VPS after 8.S1), Q-10 (OxiScreens, OxiDE desktop and 3D wait for the ESP32 board), Q-12 (linter warning for `box-shadow` now), Q-15 (remove unmeasured numbers until 8.Mem measures them): as the lead recommended. Q-8: **no Latin site version for now; only the in memoriam dedication stays** (shown on the home page once the owner writes its text and the teacher's name; a Latin version may come later); HSTS 6 months without `includeSubDomains`; Polish copy review when the owner has time. Gemini rule: [D-31](oxiscript.md#d-31).
@@ -127,17 +131,19 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | 5.5 | todo | — |
 | 5.6 | todo | — |
 | 5.7 | todo | — |
-| U.Hover | todo | — |
+| U.Hover | done | 2026-11-29, 1dc6529 |
 | U.WebGPU | todo, measure first | — |
 | U.KernelDraw | idea | — |
 | 7.2b | todo | — |
 | 7.3 | todo | — |
-| 7.4 | todo | — |
+| 7.4 | done | 2026-11-29, 1dc6529 |
 | 7.5 | todo | — |
 | U.OxiDE | idea | — |
 | U.IPC | idea | — |
-| U.Idle | todo | — |
+| U.Idle | done | 2026-11-29, 1dc6529 |
 | U.S1 | todo, blocked on 8.S1 and 8.M-link | — |
+| U.Rive | todo, after the Gemini weekly quota renews (2026-12-03); prepared in branch gemini-rive | — |
+| U.Mix | todo | — |
 | U.Quirks | todo | — |
 | U.Cpu | todo | — |
 | U.Damage | conditional on 8.Mem | — |
@@ -261,6 +267,41 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Scope: parse `<script lang="oxs">` in `oxiterm-renderer`/`oxiterm-core`, the `host:ui` IDL ([8.S1](oxiscript.md#s-8-s1) owns the language and runtime side), instance-swap hot reload for pages (R3-44), page script running in server-driven and in browser-local mode with the same result (equality test), capability-scoped. No new `oxiscript-*` to `oxiterm-*` dependency except this interface (O-13).
 - Gate: owned by 8.S1 (counter page driven by OxiScript in both modes; BAD ACTOR on capability escape).
 - Depends: [8.S1](oxiscript.md#s-8-s1), [8.M-link](oxiscript.md#s-8-m-link), 7.1 (done), U.Idle. Status: todo. Sources: R2-62; R4-55; R3-44.
+
+<a id="s-u-anim"></a>
+#### U.Anim Client-side animation (owner 2026-11-27)
+- Scope: server-streamed animations are jerky on real networks because every 16 ms frame travels over the network. Instead the server sends a **visual description** once (element, property, from, to, duration, easing; covers TCSS `transition`, `spring()`, drag inertia, appear/disappear) and the GUI client (and local mode) interpolates at the display refresh rate; a new target mid-animation retargets smoothly. Cell mode: colour transitions only; SSH terminals keep server-ticked animation.
+- **Security invariants (owner: the streamed version is meant for sensitive uses such as logins and banking, where the client knows no logic):** (1) animation messages carry only values that will be visible anyway, never logic, rules or hidden state; (2) the server stays the only source of truth and accepts nothing from the client about animations; (3) hit-testing during an animation is decided by the server from the deterministic timeline, never from the client's view; (4) a page/server **strict mode** disables client-side animation completely (server-ticked or no animation), also honouring reduced-motion.
+- Gate: 60 fps on the GUI client under an injected 100 ms network delay with jitter; final frame identical to the server (test); interrupting mid-way changes direction without a jump; strict mode sends no animation messages (test); BAD ACTOR (Opus) attacks the client parser (malformed/huge descriptions) and checks that no animation message reveals anything not on screen.
+- Depends: [O-25](#o-25) (GUI default, decided 2026-11-27) and the gemini-oxiui merge. Status: todo.
+
+<a id="s-u-mix"></a>
+#### U.Mix Mixed server-rendered and browser-rendered pages (owner 2026-11-27)
+- Today `OXITERM_LOCAL_MODE=1` ships every page and script of the app to the browser (8.S1 BAD ACTOR note N-2). Owner ([D-40](oxiscript.md#d-40)): one app must be able to mix pages rendered on the server (streamed: login, payments, anything whose logic must stay secret) with pages rendered in the browser (local mode), and moving between them keeps the session.
+- Scope: per-page mode (`<page render="server|local">` or app config; default server, the server decides as in [O-25](#o-25)); `pages.json` bundles only local pages and their scripts; navigation from a local page to a server page switches the client to the streamed connection on the same session and back; the state a local page may send up and receive is limited to its `state-keys` (D-40); App Server pushes reach a local page through the server.
+- Security: every user-server-user message is encrypted (TLS/WSS only; local mode refuses plain HTTP except on localhost), bound to the session and checked by the server (the server never trusts a value from a local page more than a form input); a server-only page's markup, scripts and state never appear in anything sent to the browser before the user is on it, and then only as cells/display list.
+- Gate: a demo app with a local catalogue page and a server-only checkout page; tests that `pages.json` and every frame before navigation contain nothing of the server page; switching both ways keeps the session and the shared keys; a plain-HTTP local-mode request is refused; BAD ACTOR (Opus) on mode switching, replayed or forged state from a local page, and cross-session leaks.
+- Depends: 8.S1 (merged), 8.S1b `host:app`. Status: todo.
+
+<a id="s-u-rive"></a>
+#### U.Rive Real Rive playback (owner 2026-11-27)
+- Today a `.riv` node is a procedural toggle drawn in half-block cells even in the GUI client (`oxiterm-renderer/src/render/rive.rs`), and the example `toggle.riv` is a 12-byte stub. Owner: "real Rive, done properly".
+- Scope: the GUI web client and local mode play real `.riv` files with the official runtime `@rive-app/canvas` 2.50.0 (MIT), vendored same-origin in `oxiterm-server/assets/vendor/` like `lottie-web`, loaded lazily only when a `.riv` node is on screen, the wasm URL set explicitly (never a CDN). Artboard, state machine and fit come from THTML attributes; state-machine inputs can be bound to page-state keys, so the server (App Server, `event-htmx`, OxiScript) drives the animation and pointer events reach the state machine. Cell mode and SSH keep a terminal fallback (half-block poster or label from a bounded Rust parser of the `.riv` header: artboards, state machines, inputs). Real sample files: `examples/assets/rive/` (rive-runtime test assets, MIT).
+- Security: `.riv` files are untrusted input to a C++ runtime compiled to wasm: only files from the app's asset directory, size cap, served with the existing security headers, no network access from the runtime; the header parser is fuzzed; follows the [U.Anim](#s-u-anim) invariants (strict mode shows a static frame; a Rive input bound to a key never reveals a key the page could not show).
+- Gate: a test page plays all sample files in Chromium (screenshot not blank, the state machine reacts to a click and to a server-side key change) in streamed GUI and local mode; cell mode and SSH goldens of the fallback; BAD ACTOR (Opus) with malformed and oversized `.riv` files and with input bindings.
+- Depends: the gemini-oxiui merge. Status: todo, scheduled after the Gemini weekly quota renews (2026-12-03); runtime, samples and the task are prepared in branch `gemini-rive`.
+
+<a id="s-u-archaic"></a>
+#### U.Archaic Archaic mode: from the 1960s/70s to today (owner 2026-11-27)
+- Goal: a showcase that the same THTML page displays sensibly from a teletype to a modern GUI, with features reduced step by step (no mouse means no windows/drag).
+- Compatibility ladder: **A0** modern (truecolor, UTF-8, mouse, images); **A1** 256 colours (images keep the existing text rendering: half-block characters `▀▄█` with fg/bg colours, `renderer.rs`, already used when Kitty/Sixel are missing, with colours quantised to the palette); **A2** 16 colours, CP437/Latin-1 box drawing (Linux console, DOS ANSI.SYS; half-blocks exist in CP437, so images stay as 16-colour block art); **A3** VT100 (1978): monochrome + attributes, DEC Special Graphics line drawing, images as an ASCII luminance ramp (` .:-=+*#%@`) or alt text, keyboard only (windows/drag become static panels, colours map to bold/underline/reverse); **A4** VT52 (1975): ASCII `+-|`, no attributes; **A5** dumb terminal / teletype: no cursor addressing, the page is printed as text and navigation uses numbered choices + Enter. Grids from 80x24 (VT100) and 40x24 down. Today the server always sends truecolor (the `ColorDepth` enum exists but is unused) and UTF-8: A1/A2 (colour downgrade + ASCII box fallback) are the first slices.
+- Detection: `TERM` (vt52, vt100, vt220, linux, ansi, dumb), DA1 replies, `COLORTERM`; manual override `oxiterm-cli serve --archaic=<level>` or a client request.
+- Transports: legacy-algorithm SSH for pre-2014 clients (separate listener, possibly another permissively licensed SSH library), **Telnet**, and **RS-232 serial** through a gateway (e.g. a Raspberry Pi with a USB-serial adapter driving a real VT100/VT220).
+- Security: archaic transports are insecure by nature: operator opt-in only, off by default, separate port, a clear warning, forbidden for sensitive pages; the server decides the level ([O-25](#o-25) rule: the user may only ask).
+- Showcase: one demo page recorded on a teletype emulator, VT52, VT100, DOS ANSI, the Linux console, a modern terminal and the browser GUI; later real hardware over serial.
+- Gate: golden renders of every demo page at every level A0-A5; at each level every feature that makes sense without a mouse is reachable by keyboard; BAD ACTOR (Opus) on the new transports (telnet, legacy SSH, serial gateway).
+- Documentation and website (owner 2026-11-27): `docs/archaic.md` is the single source (status tables per level and per transport: done / in development / planned) and the website gets a subpage "Legacy terminals / archaic mode" generated from it by `sites/build.mjs`, never hand-copied.
+- Depends: U.Term. Status: in progress (slice 1, levels A0-A4 rendering and detection, branch `gemini-archaic`).
 
 <a id="s-u-quirks"></a>
 #### U.Quirks Pinned quirks and filesystem users

@@ -24,7 +24,7 @@ pub struct ReactorThread {
 impl ReactorThread {
     /// Spawns a dedicated OS thread for input processing.
     /// Bridges raw byte streams from SSH channels to structured `InputEvent` streams.
-    pub fn spawn(rx: mpsc::Receiver<ReactorMessage>, tx: crate::backpressure::BoundedFrameChannel<InputEvent>) -> Self {
+    pub fn spawn(rx: mpsc::Receiver<ReactorMessage>, tx: crate::backpressure::InputChannel) -> Self {
         let handle = thread::spawn(move || {
             debug!("ReactorThread started");
             let mut decoder = InputStateMachine::new();
