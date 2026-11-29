@@ -378,6 +378,7 @@ Named in the old plan four times but never scheduled. It measures; it does not r
 #### 8.S1b `host:app`: OxiScript ↔ the page's App Server (todo; right after 8.S1)
 
 - Scope ([D-39](#d-39)): capability `host:app@1`: `call(action, payload, cb)` sends a request to the App Server of the page (only that server: the same one that already receives `event-htmx` actions; no arbitrary URLs) and delivers `(status, body)` to the callback between turns, deterministically; server-driven mode: the OxiUI server makes the call with the existing App Server protocol; local mode: the browser makes it; size, time and rate limits; a page can withhold the capability (`caps`). Documented in `abi.md`; a demo page (search box filtering results from the App Server) in both modes. Later: `await app.call(...)` via 8.4a.
+- Planned user: the AI chat demo ([U.ChatDemo](oxiui.md#s-u-chatdemo)) — a page script calling the App Server via `host:app` (later with `await` via [8.4a](#s-8-4a)).
 - Gate: the demo works in both modes with identical results; no request can reach any host other than the page's App Server (tests with crafted actions, redirects, URLs in payloads); timeouts and errors arrive as callbacks, never as hangs; BAD ACTOR (Opus) on capability escape, request smuggling and amplification.
 - Depends on: [8.S1](#s-8-s1). Status: todo.
 

@@ -151,7 +151,9 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.A11y | idea, owner to decide | — |
 | U.Media | todo | — |
 | U.Text | todo | — |
+| U.Scroll | todo | — |
 | U.Apps | idea | — |
+| U.ChatDemo | todo, spike first | — |
 | U.Secure | idea | — |
 | U.Screens | idea, waits for hardware | — |
 | 9.1 | idea | — |
@@ -340,10 +342,23 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Scope: real bold and italic faces (only Regular bundled), lazy font fetch for WASM (fonts embedded, +0.82 MB raw), proportional inputs/caret/predictive echo/focus ring/scroll indicator (still mono CellGrid overlays), sub-cell scroll (`LayoutResult.total_height` is u16), `wrap: word` mono measure on uncollapsed text, focus-ring row off-by-one on fractional layouts ("Not reproduced", note at oxi-ui-plan-history.md:551), determinism on a real browser engine (checked on WASI only) and DPR 2 in a real browser, showcase engine observations (GUI box background outside rounded border, diagram header cut, cell-mode stray dots above diagram labels, wheel scrolls 4 lines per event, generic code blocks cut with `~`), focus-ring audit of hidden `bind-show` controls. Visual check of every sans page under `?gui=1` is the owner's.
 - Gate: per item; goldens re-blessed by the lead. Depends: 5.4 for caret. Status: todo. Sources: R2-34,35,36,37,38,39,140,141; R4-33.
 
+<a id="s-u-scroll"></a>
+#### U.Scroll Box scrolling and bottom anchor (owner 2026-11-27)
+- Scope: today only the whole page scrolls; add the two missing scroll features identically across cell mode, GUI mode, SSH and local mode: (1) keep the view at the bottom when new content arrives, only while the user is already at the bottom (`scroll-anchor: end`-like); (2) scrolling inside a box (`overflow-y: scroll` on a `<box>`, its own scrollbar, wheel/touch over the box scrolls it). Covers hit-testing and wheel/touch routing to the innermost scrollable box, keyboard scrolling of the focused box, scrollbar drawing in cells and GUI, interaction with `position: fixed` and `z-index` (layers already exist in TCSS, `docs/tcss-reference.md` section 5; an input bar such as `position: fixed; bottom: 0; z-index: 3` on top of a scrolled conversation is the reference layout), and accessibility (ARIA tree reflects the visible part).
+- Gate: golden renders in all modes; a trace of a streamed chat staying at the bottom; user scrolled up does not jump; BAD ACTOR (Opus) on scroll offsets (huge, negative, NaN from GUI clients) and render cost.
+- Depends: none. Status: todo.
+
 <a id="s-u-apps"></a>
 #### U.Apps App Server and apps
 - Scope: persist the Spotify session map (300 s expiry, single-process poller), reader limitations (UTF-8 lossy decode, tables flattened, Polish diacritics trigger I007), Home Assistant bridge as an ordinary App Server (`state_changed` to patches, actions to service calls), media as display-list items vs overlay (rejected for now to avoid a wire bump), patch limits and `state` = bound keys documented in `app-server-guide.md`.
 - Gate: per app. Depends: none (HA bridge pairs with U.Screens-2). Status: idea. Sources: R1-54,68,69,82,83,84,85,101,102,103,104,45.
+
+<a id="s-u-chatdemo"></a>
+#### U.ChatDemo AI chat demo (owner 2026-11-27)
+- Scope: an AI chat demo app (THTML page + App Server). Steps: (a) spike on what exists today (fixed input bar with `z-index`, page scroll, `<for>` list of messages with multi-line wrapped text, text field + Enter -> `event-htmx` action -> App Server calls the model and streams the answer by `POST /sessions/{id}/patch` sending the whole answer so far in each patch about every 100 ms so a dropped patch never loses text), whose output is a list of gaps; (b) [U.Scroll](#s-u-scroll); (c) the full demo; later (d) OxiScript page-side parts after [8.S1](oxiscript.md#s-8-s1), [8.S1b](oxiscript.md#s-8-s1b) (`host:app`) and [8.4a](oxiscript.md#s-8-4a) (`async`/`await`). Model choice is the owner's open question (budget [D-32](oxiscript.md#d-32): only Claude Code Pro, so no paid API by default): recommended a small local model on CPU (`llama.cpp` or Ollama runtime with a permissively licensed model of about 1–3B parameters; no cost, data stays local, fits the "GUI for MB, not GB" niche); alternative the free Gemini API tier (key, limits, data may be used for training on the free tier); paid APIs out of budget.
+- Security: prompt text from users goes only to the App Server; no API keys in pages or the repo; rate limits per session; the demo must be safe to expose (no shell or file tools for the model).
+- Gate: works over SSH, web cell, web GUI and phone; streamed answers never lose text; BAD ACTOR (Opus) on prompt-injection reaching anything beyond the reply, patch floods and very long answers.
+- Depends: [U.Scroll](#s-u-scroll) (for the full demo; the spike does not wait). Status: todo (spike first).
 
 <a id="s-u-secure"></a>
 #### U.Secure Server-rendered high-risk surfaces
