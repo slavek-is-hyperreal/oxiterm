@@ -141,7 +141,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.OxiDE | idea | — |
 | U.IPC | idea | — |
 | U.Idle | done | 2026-11-29, 1dc6529 |
-| U.S1 | todo, blocked on 8.S1 and 8.M-link | — |
+| U.S1 | done | 2026-11-30, bf955f8 |
 | U.Rive | todo, after the Gemini weekly quota renews (2026-12-03); prepared in branch gemini-rive | — |
 | U.Mix | todo | — |
 | U.Quirks | todo | — |
