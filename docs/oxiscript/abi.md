@@ -197,6 +197,44 @@ For each IDL `callback C(params)` the module exports `cb:<module>@<version>.<Int
 
 **Passing a callback to the host.** The IR passes an owned closure as a `fn(...)` argument of the import; that argument is consumed and the Wasm argument is the closure pointer (an `i32` the module itself never forges: it only ever comes from a consumed `fn` value). The host later drops its registration by queueing `oxi_release(closure)` for its next quiescent point (5.3); the balance rule is: one `fn` argument consumed = one reference owned by the host = one `oxi_release` by the host. The closure was passed to the host by a previous call (`watch(slot, cb)`); the trampoline performs the `call_indirect` through the closure's table index.
 
+### 5.5 Built-in `host:ui@1` interface
+
+OxiUI pages (`<script lang="oxs">`) expose `interface Ui "host:ui" @1` (`oxiscript-abi/idl/ui.idl`) as the page script capability:
+
+```
+interface Ui "host:ui" @1 {
+    handle Timer;
+    callback OnAction(action: str);
+    callback OnTimer(timer: Timer, now_ms: i64);
+    callback OnChange(key: str);
+
+    fn get_i64(key: str) -> result<i64>;
+    fn set_i64(key: str, value: i64) -> result<void>;
+    fn get_bool(key: str) -> result<bool>;
+    fn set_bool(key: str, value: bool) -> result<void>;
+    fn get_str(key: str) -> result<str>;
+    fn set_str(key: str, value: str) -> result<void>;
+    fn request_render();
+    fn on_action(action: str, cb: OnAction) -> result<void>;
+    fn watch(key: str) -> result<void>;
+    fn on_change(key: str, cb: OnChange) -> result<void>;
+    fn set_timeout(ms: u32, cb: OnTimer) -> result<Timer>;
+    fn set_interval(ms: u32, cb: OnTimer) -> result<Timer>;
+    fn cancel_timer(timer: Timer) -> result<void>;
+}
+```
+
+* **Page-scoped state (`get_*` / `set_*`) and explicit visibility (`state-keys` / `watch` / `on_change`)**: Keys are isolated per logical page; `_`-prefixed session metadata keys (`_username`, `_is_web`, `_app_token`, etc.) are always forbidden and return status `2` (`STATUS_DENIED`) on `get_*`, `set_*`, `watch`, and `on_change` (and are ignored if listed in `<script state-keys="...">`). External `StateManager` keys (written by App Server patches, built-in `event-htmx` actions, or DOM `<input bind-value>` elements) are **not** implicitly mirrored to the script; a script may only access external/shared keys that are either:
+  1. **Granted by the page** via `<script lang="oxs" state-keys="k1, k2">` (alias `keys="..."`), which caps **both** reads/subscriptions (`get_*`, `watch`, `on_change`) and **writes** (`set_*`) to at most those keys (`STATUS_DENIED` = `2` outside the list, logged on the host; secure default); or
+  2. **Declared by the script** via `ui.watch(key)` or `ui.on_change(key, cb)` when the page omits `state-keys` (in which case `set_*` may write any valid non-`_` key).
+  Script-written keys (`ui.set_*`) are flushed outbound to `StateManager` for THTML `bind-state` / `bind-show` / `<for>` rendering and survive hot reload, without granting inbound visibility into external keys the script did not declare or receive. Page navigation clears only keys whose last writer in `StateManager` was the script, preserving keys updated by the App Server or `event-htmx`.
+* **Host-defined status codes**: `16` = key not set, `17` = type mismatch (stored as a different scalar type), `18` = host limit reached (too many keys, timers, actions, or watchers, or string payload too large).
+* **Actions (`on_action` and `@host export`)**: A THTML element's `event-htmx="<name>"` dispatches to any registered `ui.on_action(name, cb)` callback and/or matching `@host export function <name>(...)` on the page script (`()` or `(arg: str)`).
+* **External change notifications (`on_change`)**: `ui.on_change(key, cb)` subscribes `cb` to external mutations of `key` from App Server patches (`AppResponse` / `PushPatch`), `event-htmx` actions (`set:` / `inc:` / `dec:` / `toggle:` / `clear:`), DOM `<input>` typing, or `drag-state-x`/`y` updates. It never fires when the script itself writes `key` via `ui.set_*`. Pending `OnChange` callbacks are delivered deterministically between turns in `EventLoop::tick` / `LocalSession::pump` (alongside timers, before due timers at the same timestamp). Re-registering `on_change` for the same key replaces the previous closure and queues it for `oxi_release`.
+* **Concurrent write ordering rule**: **Last write in the defined event order wins.** Within each driver step (`EventLoop::run` or `LocalSession::pump`), queued input events (`KeyPress`, `PointerEvent`, `MouseEvent`, `AppResponse`, `PushPatch`) run first in queue order via `handle_event`, followed by `tick(now)` which delivers queued `OnChange` callbacks and due timers. Script turns flush only keys written during that turn (`dirty_keys`) to `StateManager`, never clobbering untouched keys, and external mutations mirror only changed visible keys into `PageStateStore` without marking them script-dirty. Both server-driven and browser-local modes execute the exact same sequence.
+* **Timers (`set_timeout`, `set_interval`, `cancel_timer`)**: Driven monotonically by the host clock (`EventLoop::tick` / `oxi_tick(now_ms)`), using bounded opaque generational `Timer` handles. Nested `set_timeout` re-arms (`nesting >= 1`) and `oxi_tick` next-deadline returns are clamped to a minimum `4 ms` delay (browser-style) and ticks enforce per-turn fuel/callback budgets so self-re-arming timers cannot spin the session loop. Overdue `set_interval` ticks coalesce (at most one pending `OnTimer` per interval; skipped ticks are dropped), user `OnAction` callbacks take priority over timers in a separate bounded queue, and `cancel_timer` immediately purges any queued `OnTimer` for that timer so a cancelled timer never fires.
+* **Hot reload**: On page/script reload the runtime compiles the new script, swaps the Wasm `Instance` atomically (dropping old closures, watchers, and timers via `oxi_release` / handle invalidation) while keeping host-managed page state. If compilation or instantiation fails, the previous instance keeps running and a diagnostic block is rendered on the page.
+
 ## 6. Reason codes
 
 Every diagnostic, placement report entry and law outcome has a stable code `OXS-<class><4 digits>`: `E` error, `W` warning, `P` placement/performance note, `L` law outcome, `I` internal error (class/severity pairing is enforced). The registry is the text file `oxiscript-abi/registry/codes.txt` (parsed by `codes::parse_registry`; format and number ranges in `codes.rs` docs):

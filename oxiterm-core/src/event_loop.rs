@@ -139,6 +139,8 @@ pub struct EventLoop {
     /// At least one event was handled since the last `tick`. Without one, an active 16 ms
     /// cadence renders on its own (the old "timeout while active" rule).
     event_since_tick: bool,
+    /// Per-page `<script lang="oxs">` controller (Stage 8.S1 / U.S1).
+    pub script: crate::script::PageScriptController,
 }
 
 /// Active pointer drag operation state machine tracking element relocation.
@@ -275,13 +277,11 @@ impl EventLoop {
     fn reload_current_source(&mut self) -> bool {
         let Some(path) = self.source_path.clone() else { return false };
         let page = self.page_source.page_at(&path);
-        match self.page_source.load(&page, self.render_mode()) {
-            Ok(mut new_doc) => {
-                let mut state = self.session.state.write();
-                Self::setup_state_subscriptions(&new_doc, &mut *state);
-                Self::inject_initial_state(&mut new_doc, &*state);
-                drop(state);
+        let page_ref = self.current_page_ref().unwrap_or(page);
+        match self.page_source.load(&page_ref, self.render_mode()) {
+            Ok(new_doc) => {
                 self.update_doc(new_doc);
+                self.init_doc_state_and_scripts(Some(&page_ref));
                 self.reset_layout_and_scroll();
                 true
             }
@@ -290,6 +290,33 @@ impl EventLoop {
                 false
             }
         }
+    }
+
+    fn init_doc_state_and_scripts(&mut self, page_ref: Option<&crate::page_source::PageRef>) {
+        self.script
+            .set_dev_diagnostics(self.session.dev_mode.load(std::sync::atomic::Ordering::SeqCst));
+        let page_id = page_ref
+            .map(|p| p.page.clone())
+            .or_else(|| self.current_page_ref().map(|p| p.page))
+            .unwrap_or_else(|| "__inline__".to_string());
+        let now_ms = self.now.as_duration().as_millis() as i64;
+        {
+            let mut state = self.session.state.write();
+            Self::setup_state_subscriptions(&self.doc, &mut *state);
+            self.script.load_for_doc(
+                &page_id,
+                page_ref,
+                &*self.page_source,
+                &mut self.doc,
+                &mut *state,
+                now_ms,
+            );
+            Self::setup_state_subscriptions(&self.doc, &mut *state);
+            Self::inject_initial_state(&mut self.doc, &*state);
+        }
+        self.expand_all_for_nodes();
+        self.rebuild_parent_map();
+        self.rebuild_focusable_nodes();
     }
 
     /// Navigates to `target_filename`, relative to the current page's directory (`.thtml` is
@@ -309,20 +336,18 @@ impl EventLoop {
         let is_mobile = self.session.is_mobile.load(std::sync::atomic::Ordering::SeqCst);
         // Containment and variant selection live in the page source (one generic error).
         let page = self.page_source.resolve(base, target, is_mobile)?;
-        let mut new_doc = self.page_source.load(&page, self.render_mode())?;
-        let mut state = self.session.state.write();
-        Self::setup_state_subscriptions(&new_doc, &mut *state);
-        Self::inject_initial_state(&mut new_doc, &*state);
-        drop(state);
+        let new_doc = self.page_source.load(&page, self.render_mode())?;
 
         // update_doc clears for_template_cache (NodeIds are arena-local)
         self.update_doc(new_doc);
-        self.reset_layout_and_scroll();
 
         // The renderer still reads media relative to these paths.
-        self.source_path = Some(page.actual);
-        self.base_source_path = Some(page.base);
-        *self.session.current_page.write() = Some(page.page);
+        self.source_path = Some(page.actual.clone());
+        self.base_source_path = Some(page.base.clone());
+        *self.session.current_page.write() = Some(page.page.clone());
+
+        self.init_doc_state_and_scripts(Some(&page));
+        self.reset_layout_and_scroll();
         Ok(())
     }
 
@@ -387,6 +412,7 @@ impl EventLoop {
             render_carry: false,
             input_render_pending: false,
             event_since_tick: false,
+            script: crate::script::PageScriptController::new(now.as_duration().as_millis() as i64),
         };
         event_loop.rebuild_parent_map();
         event_loop.rebuild_focusable_nodes();
@@ -774,8 +800,24 @@ impl EventLoop {
                 self.send_nav_throttle_notice();
             }
         } else {
-            self.session.state.write().apply_action(target);
-            self.try_dispatch(target);
+            let now_ms = self.now.as_duration().as_millis() as i64;
+            let script_res = {
+                let mut state = self.session.state.write();
+                self.script.try_handle_action(target, &mut self.doc, &mut *state, now_ms)
+            };
+            if let Some(script_render) = script_res {
+                if script_render {
+                    self.needs_render = true;
+                }
+                self.apply_state_to_doc(self.now);
+                self.expand_all_for_nodes();
+                self.rebuild_parent_map();
+                self.rebuild_focusable_nodes();
+            } else {
+                self.session.state.write().apply_action(target);
+                self.try_dispatch(target);
+                self.script.observe_external_state(&*self.session.state.read());
+            }
         }
     }
 
@@ -1061,6 +1103,7 @@ impl EventLoop {
             value.push(cp);
         }
         self.session.state.write().set(state_key, crate::state::StateValue::Str(value));
+        self.script.observe_external_state(&*self.session.state.read());
         true
     }
 
@@ -1377,6 +1420,8 @@ impl EventLoop {
                     if let Some(ky) = state_y {
                         self.session.state.write().set(ky, crate::state::StateValue::Str(new_top_i.to_string()));
                     }
+                    // 8.S1: the drag wrote page state outside the script (ownership tracking, BA-S1-04).
+                    self.script.observe_external_state(&*self.session.state.read());
                     return true;
                 }
             } else if let Some(drag) = self.active_drag.take() {
@@ -1530,13 +1575,8 @@ impl EventLoop {
     /// One-time setup before the first `handle_event` / `tick`: state subscriptions, initial
     /// state injection, `<for>` expansion, the web client's `current_page`, sink setup.
     pub fn prepare_session(&mut self) {
-        {
-            let mut state = self.session.state.write();
-            Self::setup_state_subscriptions(&self.doc, &mut *state);
-            Self::inject_initial_state(&mut self.doc, &*state);
-        }
-        // Expand For-template nodes after initial state injection.
-        self.expand_all_for_nodes();
+        let page_ref = self.current_page_ref();
+        self.init_doc_state_and_scripts(page_ref.as_ref());
 
         if self.session.is_web_client.load(std::sync::atomic::Ordering::SeqCst) {
             let rel_path = self.base_source_path.as_ref().map(|bp| self.page_source.page_at(bp).page);
@@ -1596,6 +1636,9 @@ impl EventLoop {
         }
         if let Some(d) = self.session.resize_debouncer.read().due_at() {
             pull(d);
+        }
+        if let Some(ms) = self.script.next_deadline_ms() {
+            pull(crate::clock::MonoTime::from_duration(std::time::Duration::from_millis(ms.max(0) as u64)));
         }
         if (self.first_frame || self.render_carry || self.needs_render) && !self.output_paused {
             pull(self.frame_limiter.next_allowed().unwrap_or(now));
@@ -1677,6 +1720,17 @@ impl EventLoop {
     /// of a batch and whenever `next_deadline` passes.
     pub fn tick(&mut self, now: crate::clock::MonoTime) {
         self.now = now;
+        let now_ms = now.as_duration().as_millis() as i64;
+        let script_rendered = {
+            let mut state = self.session.state.write();
+            self.script.tick(&mut self.doc, &mut *state, now_ms)
+        };
+        if script_rendered {
+            self.apply_state_to_doc(self.now);
+            self.expand_all_for_nodes();
+            self.rebuild_parent_map();
+            self.rebuild_focusable_nodes();
+        }
         let (cadence_active, transitions_active) = self.activity();
         // Unconditional clears: a render skipped because output is paused is dropped, not kept.
         let first = std::mem::take(&mut self.first_frame);
@@ -1686,6 +1740,7 @@ impl EventLoop {
         let mut needs_render = first
             || carry
             || from_events
+            || script_rendered
             || transitions_active
             // No event in this step: the active cadence's own timeout wants a frame.
             || (cadence_active && !had_event);
@@ -1732,6 +1787,7 @@ impl EventLoop {
                 // Same sequence as the render prelude: syncing the patch alone
                 // would consume the dirty keys, and the render's
                 // restore_baselines would then revert animated properties.
+                self.script.observe_external_state(&*self.session.state.read());
                 self.apply_state_to_doc(self.now);
                 self.expand_all_for_nodes();
                 needs_render = true;
@@ -2442,6 +2498,8 @@ impl EventLoop {
             }
             if let Some(path) = navigate {
                 self.navigate_app_path(&path);
+            } else {
+                self.script.observe_external_state(&*self.session.state.read());
             }
         }
         // Same sequence as the render prelude: syncing the patch alone would consume the dirty

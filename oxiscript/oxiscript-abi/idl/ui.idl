@@ -1,0 +1,20 @@
+interface Ui "host:ui" @1 {
+    handle Timer;
+    callback OnAction(action: str);
+    callback OnTimer(timer: Timer, now_ms: i64);
+    callback OnChange(key: str);
+
+    fn get_i64(key: str) -> result<i64>;
+    fn set_i64(key: str, value: i64) -> result<void>;
+    fn get_bool(key: str) -> result<bool>;
+    fn set_bool(key: str, value: bool) -> result<void>;
+    fn get_str(key: str) -> result<str>;
+    fn set_str(key: str, value: str) -> result<void>;
+    fn request_render();
+    fn on_action(action: str, cb: OnAction) -> result<void>;
+    fn watch(key: str) -> result<void>;
+    fn on_change(key: str, cb: OnChange) -> result<void>;
+    fn set_timeout(ms: u32, cb: OnTimer) -> result<Timer>;
+    fn set_interval(ms: u32, cb: OnTimer) -> result<Timer>;
+    fn cancel_timer(timer: Timer) -> result<void>;
+}

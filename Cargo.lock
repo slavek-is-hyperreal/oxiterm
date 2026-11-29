@@ -3260,6 +3260,11 @@ name = "oxiterm-core"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "oxiscript-abi",
+ "oxiscript-check",
+ "oxiscript-lower",
+ "oxiscript-runtime",
+ "oxiscript-syntax",
  "oxiterm-a11y",
  "oxiterm-proto",
  "oxiterm-renderer",

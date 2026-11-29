@@ -193,6 +193,9 @@ pub struct SessionState {
     /// 0 = takeover (hardcoded at takeover site); 1 = idle; 2 = restart/unknown (default).
     /// Written by the event loop's idle path; read by the transport's frame sink on drop.
     pub death_reason: std::sync::atomic::AtomicU8,
+    /// Developer / hot-reload diagnostic mode (N-1): when false (production default), the
+    /// script error banner shows only a generic message while full details stay in server logs.
+    pub dev_mode: std::sync::atomic::AtomicBool,
 }
 
 impl SessionState {
@@ -217,6 +220,7 @@ impl SessionState {
             app_base_dir: RwLock::new(None),
             identity: RwLock::new(None),
             death_reason: std::sync::atomic::AtomicU8::new(2),
+            dev_mode: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
