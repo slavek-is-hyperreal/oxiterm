@@ -9,6 +9,7 @@ OxiUI lets you describe a screen once, in a small HTML-like markup (THTML) and a
 - Pages in a terminal over SSH, with mouse, keyboard, images and windows you can drag.
 - The same pages in a browser, either as text cells or as smooth graphics with proportional text. The graphics mode (a canvas client) draws a frame that looks like a desktop window, with a title and minimise, maximise and close buttons; it is still a web page. Pages can also contain draggable windows of their own (OxiDESK).
 - A mode where the whole engine runs inside the browser, with no server needed after the page loads.
+- Hover effects, and phones: one-finger scrolling, the on-screen keyboard (long pastes and dictation arrive whole), pages that fit a phone screen.
 - A software renderer for the Linux screen without a desktop, and a graphics-card renderer that is tested without a window.
 - A way for an application server to react to clicks and push changes to a page.
 - Accessibility for web pages, through a hidden structure that screen readers can read.
@@ -16,7 +17,7 @@ OxiUI lets you describe a screen once, in a small HTML-like markup (THTML) and a
 ## What comes next
 
 - A separate desktop program with its own operating-system window that draws with the graphics card and needs no browser (this is not the same as the window-like browser client that exists today), and an Android app.
-- Hover effects, touch input and smoother animation.
+- Smoother animation computed in the browser, with strict rules for sensitive pages.
 - Small scripts inside pages, written in OxiScript.
 - A runner for the Linux screen without a desktop, and later a full small desktop on top of it.
 - Measured numbers for memory use and speed, and a public demo server.
