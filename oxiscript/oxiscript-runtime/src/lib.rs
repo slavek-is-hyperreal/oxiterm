@@ -9,6 +9,7 @@
 //! * [`caps`]: the reference `log` and `state` capabilities.
 //!
 //! Spec: `docs/oxiscript/abi.md`, `docs/oxiscript/contracts.md` (8.R).
+#![forbid(unsafe_code)]
 #![allow(
     clippy::doc_markdown,
     clippy::too_many_lines,
@@ -38,4 +39,4 @@ pub use capability::{CallbackEvent, Capability, CapabilityProvider, Grants, Host
 pub use error::{Error, Rejection, Result, TrapCause, TrapInfo};
 pub use handle::HandleTable;
 pub use limits::Limits;
-pub use runtime::{Clock, Host, HostOptions, PumpStats, ReloadStats, Runtime};
+pub use runtime::{Clock, CollectStep, CollectorStats, GC_FUEL_PER_UNIT, Host, HostOptions, PumpStats, ReloadStats, Runtime};

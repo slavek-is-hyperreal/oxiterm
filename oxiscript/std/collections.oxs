@@ -93,8 +93,19 @@ export class Map<K extends HashEq<K>, V> {
   private buckets: i32[] = [];
   private liveCount: i32 = 0;
   private usedSlots: i32 = 0;
+  private modCount: u64 = 0u64;
+  // Depth of running `forEach` calls. While > 0 the entry arrays are never compacted, so entry
+  // indices stay stable and `forEach` has JS Map semantics under mutation (BAD ACTOR R2-03).
+  private iterating: i32 = 0;
+  // Bumped by `clear()`: a running `forEach` stops when the storage it walks was replaced.
+  private clears: u64 = 0u64;
 
   constructor() {}
+
+  private trapReentrant(): void {
+    // Deterministic `bounds` trap when user `hash()` / `equals()` mutates this Map re-entrantly.
+    const _ = this.buckets[this.buckets.length];
+  }
 
   size(): i32 {
     return this.liveCount;
@@ -109,6 +120,7 @@ export class Map<K extends HashEq<K>, V> {
     if (cap === 0) {
       return -1;
     }
+    const ver = this.modCount;
     const mask: u64 = (cap - 1) as u64;
     let slot: i32 = (h & mask) as i32;
     let probed: i32 = 0;
@@ -117,8 +129,14 @@ export class Map<K extends HashEq<K>, V> {
       if (idx === -1) {
         return -1;
       }
-      if (idx >= 0 && this.entryHashes[idx] === h && this.entryKeys[idx].equals(key)) {
-        return slot;
+      if (idx >= 0 && this.entryHashes[idx] === h) {
+        const eq = this.entryKeys[idx].equals(key);
+        if (this.modCount !== ver) {
+          this.trapReentrant();
+        }
+        if (eq) {
+          return slot;
+        }
       }
       slot = (slot + 1) & (cap - 1);
       probed++;
@@ -127,6 +145,10 @@ export class Map<K extends HashEq<K>, V> {
   }
 
   private rehash(newCap: i32): void {
+    if (this.iterating > 0) {
+      this.rebuildBuckets(newCap);
+      return;
+    }
     const newKeys: K[] = [];
     const newVals: V[] = [];
     const newHashes: u64[] = [];
@@ -162,6 +184,33 @@ export class Map<K extends HashEq<K>, V> {
     this.entryAlive = newAlive;
     this.buckets = newBuckets;
     this.usedSlots = this.liveCount;
+    this.modCount = this.modCount +% 1u64;
+  }
+
+  // New bucket array over the live entries, entry arrays untouched (indices stay stable).
+  private rebuildBuckets(newCap: i32): void {
+    const newBuckets: i32[] = [];
+    let b: i32 = 0;
+    while (b < newCap) {
+      newBuckets.push(-1);
+      b++;
+    }
+    const mask: u64 = (newCap - 1) as u64;
+    const len = this.entryKeys.length;
+    let i: i32 = 0;
+    while (i < len) {
+      if (this.entryAlive[i]) {
+        let slot: i32 = (this.entryHashes[i] & mask) as i32;
+        while (newBuckets[slot] !== -1) {
+          slot = (slot + 1) & (newCap - 1);
+        }
+        newBuckets[slot] = i;
+      }
+      i++;
+    }
+    this.buckets = newBuckets;
+    this.usedSlots = this.liveCount;
+    this.modCount = this.modCount +% 1u64;
   }
 
   private ensureCapacity(): void {
@@ -178,12 +227,20 @@ export class Map<K extends HashEq<K>, V> {
   }
 
   has(key: K): bool {
+    const ver = this.modCount;
     const h = key.hash();
+    if (this.modCount !== ver) {
+      this.trapReentrant();
+    }
     return this.findBucket(key, h) >= 0;
   }
 
   get(key: K): V | null {
+    const ver = this.modCount;
     const h = key.hash();
+    if (this.modCount !== ver) {
+      this.trapReentrant();
+    }
     const slot = this.findBucket(key, h);
     if (slot < 0) {
       return null;
@@ -192,7 +249,11 @@ export class Map<K extends HashEq<K>, V> {
   }
 
   getOr(key: K, fallback: V): V {
+    const ver = this.modCount;
     const h = key.hash();
+    if (this.modCount !== ver) {
+      this.trapReentrant();
+    }
     const slot = this.findBucket(key, h);
     if (slot < 0) {
       return fallback;
@@ -201,8 +262,13 @@ export class Map<K extends HashEq<K>, V> {
   }
 
   set(key: K, value: V): void {
-    this.ensureCapacity();
+    const verBeforeHash = this.modCount;
     const h = key.hash();
+    if (this.modCount !== verBeforeHash) {
+      this.trapReentrant();
+    }
+    this.ensureCapacity();
+    const ver = this.modCount;
     const cap = this.buckets.length;
     const mask: u64 = (cap - 1) as u64;
     let slot: i32 = (h & mask) as i32;
@@ -222,15 +288,23 @@ export class Map<K extends HashEq<K>, V> {
         if (firstTomb < 0) {
           this.usedSlots++;
         }
+        this.modCount = this.modCount +% 1u64;
         return;
       }
       if (idx === -2) {
         if (firstTomb < 0) {
           firstTomb = slot;
         }
-      } else if (this.entryHashes[idx] === h && this.entryKeys[idx].equals(key)) {
-        this.entryVals[idx] = value;
-        return;
+      } else if (this.entryHashes[idx] === h) {
+        const eq = this.entryKeys[idx].equals(key);
+        if (this.modCount !== ver) {
+          this.trapReentrant();
+        }
+        if (eq) {
+          this.entryVals[idx] = value;
+          this.modCount = this.modCount +% 1u64;
+          return;
+        }
       }
       slot = (slot + 1) & (cap - 1);
       probed++;
@@ -241,7 +315,11 @@ export class Map<K extends HashEq<K>, V> {
   }
 
   remove(key: K): bool {
+    const ver = this.modCount;
     const h = key.hash();
+    if (this.modCount !== ver) {
+      this.trapReentrant();
+    }
     const slot = this.findBucket(key, h);
     if (slot < 0) {
       return false;
@@ -250,8 +328,9 @@ export class Map<K extends HashEq<K>, V> {
     this.entryAlive[idx] = false;
     this.buckets[slot] = -2;
     this.liveCount--;
+    this.modCount = this.modCount +% 1u64;
     // Compact when dead entries outnumber live entries so deleted refs are released.
-    if (this.entryKeys.length > 16 && this.liveCount * 2 < this.entryKeys.length) {
+    if (this.iterating === 0 && this.entryKeys.length > 16 && this.liveCount * 2 < this.entryKeys.length) {
       const cap = this.buckets.length;
       const targetCap = (cap > 8 && this.liveCount * 4 < cap) ? cap / 2 : cap;
       this.rehash(targetCap);
@@ -267,6 +346,8 @@ export class Map<K extends HashEq<K>, V> {
     this.buckets = [];
     this.liveCount = 0;
     this.usedSlots = 0;
+    this.modCount = this.modCount +% 1u64;
+    this.clears = this.clears +% 1u64;
   }
 
   keys(): K[] {
@@ -308,14 +389,23 @@ export class Map<K extends HashEq<K>, V> {
     return out;
   }
 
+  // Under mutation by the callback: visits the entries present when the walk starts, in insertion
+  // order, skipping any removed before they are reached; entries added during the walk are not
+  // visited (so the walk always ends); value updates are seen; `clear()` ends the walk.
   forEach(f: (key: K, value: V) => void): void {
+    this.iterating++;
     const n = this.entryKeys.length;
+    const clears = this.clears;
     let i: i32 = 0;
-    while (i < n) {
+    while (i < n && this.clears === clears) {
       if (this.entryAlive[i]) {
         f(this.entryKeys[i], this.entryVals[i]);
       }
       i++;
+    }
+    this.iterating--;
+    if (this.iterating === 0 && this.entryKeys.length > 16 && this.liveCount * 2 < this.entryKeys.length) {
+      this.rehash(this.buckets.length);
     }
   }
 }
@@ -331,8 +421,19 @@ export class Set<T extends HashEq<T>> {
   private buckets: i32[] = [];
   private liveCount: i32 = 0;
   private usedSlots: i32 = 0;
+  private modCount: u64 = 0u64;
+  // Depth of running `forEach` calls. While > 0 the entry arrays are never compacted, so entry
+  // indices stay stable and `forEach` has JS Map semantics under mutation (BAD ACTOR R2-03).
+  private iterating: i32 = 0;
+  // Bumped by `clear()`: a running `forEach` stops when the storage it walks was replaced.
+  private clears: u64 = 0u64;
 
   constructor() {}
+
+  private trapReentrant(): void {
+    // Deterministic `bounds` trap when user `hash()` / `equals()` mutates this Set re-entrantly.
+    const _ = this.buckets[this.buckets.length];
+  }
 
   size(): i32 {
     return this.liveCount;
@@ -347,6 +448,7 @@ export class Set<T extends HashEq<T>> {
     if (cap === 0) {
       return -1;
     }
+    const ver = this.modCount;
     const mask: u64 = (cap - 1) as u64;
     let slot: i32 = (h & mask) as i32;
     let probed: i32 = 0;
@@ -355,8 +457,14 @@ export class Set<T extends HashEq<T>> {
       if (idx === -1) {
         return -1;
       }
-      if (idx >= 0 && this.entryHashes[idx] === h && this.entryItems[idx].equals(item)) {
-        return slot;
+      if (idx >= 0 && this.entryHashes[idx] === h) {
+        const eq = this.entryItems[idx].equals(item);
+        if (this.modCount !== ver) {
+          this.trapReentrant();
+        }
+        if (eq) {
+          return slot;
+        }
       }
       slot = (slot + 1) & (cap - 1);
       probed++;
@@ -365,6 +473,10 @@ export class Set<T extends HashEq<T>> {
   }
 
   private rehash(newCap: i32): void {
+    if (this.iterating > 0) {
+      this.rebuildBuckets(newCap);
+      return;
+    }
     const newItems: T[] = [];
     const newHashes: u64[] = [];
     const newAlive: bool[] = [];
@@ -397,6 +509,33 @@ export class Set<T extends HashEq<T>> {
     this.entryAlive = newAlive;
     this.buckets = newBuckets;
     this.usedSlots = this.liveCount;
+    this.modCount = this.modCount +% 1u64;
+  }
+
+  // New bucket array over the live entries, entry arrays untouched (indices stay stable).
+  private rebuildBuckets(newCap: i32): void {
+    const newBuckets: i32[] = [];
+    let b: i32 = 0;
+    while (b < newCap) {
+      newBuckets.push(-1);
+      b++;
+    }
+    const mask: u64 = (newCap - 1) as u64;
+    const len = this.entryItems.length;
+    let i: i32 = 0;
+    while (i < len) {
+      if (this.entryAlive[i]) {
+        let slot: i32 = (this.entryHashes[i] & mask) as i32;
+        while (newBuckets[slot] !== -1) {
+          slot = (slot + 1) & (newCap - 1);
+        }
+        newBuckets[slot] = i;
+      }
+      i++;
+    }
+    this.buckets = newBuckets;
+    this.usedSlots = this.liveCount;
+    this.modCount = this.modCount +% 1u64;
   }
 
   private ensureCapacity(): void {
@@ -412,13 +551,22 @@ export class Set<T extends HashEq<T>> {
   }
 
   has(item: T): bool {
+    const ver = this.modCount;
     const h = item.hash();
+    if (this.modCount !== ver) {
+      this.trapReentrant();
+    }
     return this.findBucket(item, h) >= 0;
   }
 
   add(item: T): bool {
-    this.ensureCapacity();
+    const verBeforeHash = this.modCount;
     const h = item.hash();
+    if (this.modCount !== verBeforeHash) {
+      this.trapReentrant();
+    }
+    this.ensureCapacity();
+    const ver = this.modCount;
     const cap = this.buckets.length;
     const mask: u64 = (cap - 1) as u64;
     let slot: i32 = (h & mask) as i32;
@@ -437,14 +585,21 @@ export class Set<T extends HashEq<T>> {
         if (firstTomb < 0) {
           this.usedSlots++;
         }
+        this.modCount = this.modCount +% 1u64;
         return true;
       }
       if (idx === -2) {
         if (firstTomb < 0) {
           firstTomb = slot;
         }
-      } else if (this.entryHashes[idx] === h && this.entryItems[idx].equals(item)) {
-        return false;
+      } else if (this.entryHashes[idx] === h) {
+        const eq = this.entryItems[idx].equals(item);
+        if (this.modCount !== ver) {
+          this.trapReentrant();
+        }
+        if (eq) {
+          return false;
+        }
       }
       slot = (slot + 1) & (cap - 1);
       probed++;
@@ -454,7 +609,11 @@ export class Set<T extends HashEq<T>> {
   }
 
   remove(item: T): bool {
+    const ver = this.modCount;
     const h = item.hash();
+    if (this.modCount !== ver) {
+      this.trapReentrant();
+    }
     const slot = this.findBucket(item, h);
     if (slot < 0) {
       return false;
@@ -463,7 +622,8 @@ export class Set<T extends HashEq<T>> {
     this.entryAlive[idx] = false;
     this.buckets[slot] = -2;
     this.liveCount--;
-    if (this.entryItems.length > 16 && this.liveCount * 2 < this.entryItems.length) {
+    this.modCount = this.modCount +% 1u64;
+    if (this.iterating === 0 && this.entryItems.length > 16 && this.liveCount * 2 < this.entryItems.length) {
       const cap = this.buckets.length;
       const targetCap = (cap > 8 && this.liveCount * 4 < cap) ? cap / 2 : cap;
       this.rehash(targetCap);
@@ -478,6 +638,8 @@ export class Set<T extends HashEq<T>> {
     this.buckets = [];
     this.liveCount = 0;
     this.usedSlots = 0;
+    this.modCount = this.modCount +% 1u64;
+    this.clears = this.clears +% 1u64;
   }
 
   values(): T[] {
@@ -493,14 +655,21 @@ export class Set<T extends HashEq<T>> {
     return out;
   }
 
+  // Same rule under mutation as `Map.forEach`.
   forEach(f: (item: T) => void): void {
+    this.iterating++;
     const n = this.entryItems.length;
+    const clears = this.clears;
     let i: i32 = 0;
-    while (i < n) {
+    while (i < n && this.clears === clears) {
       if (this.entryAlive[i]) {
         f(this.entryItems[i]);
       }
       i++;
+    }
+    this.iterating--;
+    if (this.iterating === 0 && this.entryItems.length > 16 && this.liveCount * 2 < this.entryItems.length) {
+      this.rehash(this.buckets.length);
     }
   }
 }
