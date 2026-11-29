@@ -97,6 +97,22 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Is `from` -> `to` an implicit lossless numeric widening (D-37)?
+    pub fn is_widening(&self, from: Ty, to: Ty) -> bool {
+        matches!((self.tys.kind(from), self.tys.kind(to)), (TyKind::Num(a), TyKind::Num(b)) if widens_losslessly(*a, *b))
+    }
+
+    /// Like `coerce_to`, and also accepts a lossless numeric widening (D-37). Only used at an
+    /// assignment or initialiser with a declared type, a call argument and a `return`.
+    pub fn coerce_widen_to(&mut self, e: &'a Expr, from: Ty, to: Ty) -> bool {
+        if self.is_widening(from, to) {
+            self.record_coercion(e.id, from, to);
+            true
+        } else {
+            self.coerce_to(e, from, to)
+        }
+    }
+
     /// Is the constant `e` (a possibly negated numeric literal) changed by converting it to `to`?
     /// Such a conversion is never offered as a fix: `1.5 as i32` and `300 as u8` hide a bug.
     fn lossy_const(e: &Expr, to: NumTy) -> bool {
@@ -155,6 +171,13 @@ impl<'a> Checker<'a> {
 
     /// Check `e` against `target` (checking mode).
     pub fn expr_to(&mut self, e: &'a Expr, target: Ty) -> Ty {
+        let t = self.expr(e, Some(target));
+        self.coerce_widen_to(e, t, target);
+        t
+    }
+
+    /// Like `expr_to` but without numeric widening (array elements, object literal fields).
+    pub fn expr_to_exact(&mut self, e: &'a Expr, target: Ty) -> Ty {
         let t = self.expr(e, Some(target));
         self.coerce_to(e, t, target);
         t
@@ -607,7 +630,7 @@ impl<'a> Checker<'a> {
         });
         if let Some(h) = elem_hint {
             for x in els {
-                self.expr_to(x, h);
+                self.expr_to_exact(x, h);
             }
             return self.tys.array(h);
         }
@@ -761,7 +784,7 @@ impl<'a> Checker<'a> {
             }
             let fty = self.tys.subst(fs.ty, &map);
             if let Some(v) = &f.value {
-                self.expr_to(v, fty);
+                self.expr_to_exact(v, fty);
             } else {
                 // shorthand `{ x }`
                 match self.lookup(name) {
@@ -1792,10 +1815,11 @@ impl<'a> Checker<'a> {
             None => {
                 self.set_ty(target.id, write_ty);
                 let vt = self.expr(value, Some(write_ty));
-                let ok = self.coerce_to(value, vt, write_ty);
+                let widened = self.is_widening(vt, write_ty);
+                let ok = self.coerce_widen_to(value, vt, write_ty);
                 self.invalidate_target(target);
                 // assignment narrowing for locals declared with a wider type
-                if ok && vt != write_ty {
+                if ok && vt != write_ty && !widened {
                     if let Some(p) = self.path_of(strip_paren(target)) {
                         if vt != ERROR && self.mods[self.cm].out.res.get(&strip_paren(target).id).is_some_and(|r| matches!(r, Res::Local(_))) {
                             self.flow.set(p, vt);
@@ -2123,7 +2147,7 @@ impl<'a> Checker<'a> {
                         VOID
                     }
                     Some(r) => {
-                        self.coerce_to(x, t, r);
+                        self.coerce_widen_to(x, t, r);
                         r
                     }
                     None => {

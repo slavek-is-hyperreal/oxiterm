@@ -47,7 +47,7 @@
           "title": "Convert with `as f64`"
         }
       ],
-      "message": "expected `f64`, found `i32`",
+      "message": "expected `f64`, found `i64`",
       "range": {
         "end": {
           "byte": 108,

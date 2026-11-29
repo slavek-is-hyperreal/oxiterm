@@ -837,7 +837,12 @@ impl<'a> Checker<'a> {
                 let target = self.tys.subst(cal.params[i], &m);
                 let t = arg_tys[i];
                 if !failed {
-                    self.coerce_to(a, t, target);
+                    // no widening into a type argument chosen by inference
+                    if solve.iter().any(|p| self.tys.contains_param(cal.params[i], *p)) {
+                        self.coerce_to(a, t, target);
+                    } else {
+                        self.coerce_widen_to(a, t, target);
+                    }
                 }
             }
         }

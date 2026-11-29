@@ -51,8 +51,8 @@ pub const EXAMPLES: &[(&str, &str, &str)] = &[
     ),
     (
         "OXS-E0100",
-        "export function widen(n: i32): f64 {\n  return n;\n}\n",
-        "export function widen(n: i32): f64 {\n  return n as f64;\n}\n",
+        "export function widen(n: i64): f64 {\n  return n;\n}\n",
+        "export function widen(n: i64): f64 {\n  return n as f64;\n}\n",
     ),
     (
         "OXS-E0101",
