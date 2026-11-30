@@ -1,0 +1,64 @@
+function check_age_ok(): string | null {
+  const r = parseAge(" 42 ");
+  switch (r.kind) {
+    case "ok":
+      if (r.value !== 42) {
+        return `parseAge(" 42 ") should be Ok(42), but it is Ok(${r.value})`;
+      }
+      return null;
+    case "err":
+      return `parseAge(" 42 ") should work, but it gave: ${r.error}`;
+  }
+}
+
+function check_age_range(): string | null {
+  const r = parseAge("200");
+  switch (r.kind) {
+    case "ok":
+      return `parseAge("200") should be an Err, but it gave Ok(${r.value})`;
+    case "err":
+      if (r.error !== "age out of range") {
+        return `the error for 200 should be "age out of range", but it is "${r.error}"`;
+      }
+      return null;
+  }
+}
+
+function check_age_text(): string | null {
+  const r = parseAge("abc");
+  switch (r.kind) {
+    case "ok":
+      return `parseAge("abc") should be an Err, but it gave Ok(${r.value})`;
+    case "err":
+      return null;
+  }
+}
+
+function check_sum(): string | null {
+  const good = sumAges("20", "22");
+  switch (good.kind) {
+    case "ok":
+      if (good.value !== 42) {
+        return `sumAges("20", "22") should be Ok(42), but it is Ok(${good.value})`;
+      }
+    case "err":
+      return `sumAges("20", "22") should work, but it gave: ${good.error}`;
+  }
+  const bad = sumAges("20", "999");
+  switch (bad.kind) {
+    case "ok":
+      return `sumAges("20", "999") should be an Err`;
+    case "err":
+      return null;
+  }
+}
+
+function check_describe(): string | null {
+  if (describeAge("42") !== "age 42") {
+    return `describeAge("42") should be "age 42", but it is "${describeAge("42")}"`;
+  }
+  if (describeAge("200") !== "error: age out of range") {
+    return `describeAge("200") should be "error: age out of range", but it is "${describeAge("200")}"`;
+  }
+  return null;
+}

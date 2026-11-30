@@ -13,6 +13,8 @@ OxiScript reads like TypeScript and is checked like Rust. A model that writes Ty
 oxi check --json            # one JSON document, schema 1
 oxi check --fix             # applies every machine-applicable fix, rewrites files
 oxi fmt                     # canonical format, no options
+oxi run [file] [--fuel N]   # compile and run main in the sandboxed wasmi runtime
+oxi build [file] [-o out]   # compile to a .wasm module
 oxi explain OXS-E0100       # meaning, example and fix for any code
 ```
 
@@ -20,7 +22,7 @@ oxi explain OXS-E0100       # meaning, example and fix for any code
 2. Run `oxi check --json <file or dir>`. Stop when `"ok": true`.
 3. For each diagnostic: if a fix has `"applicability": "machine-applicable"`, apply its `edits` (or run `oxi check --fix`). `maybe-incorrect` fixes are proposals; read the title and decide. `advice` has no edit; follow the text.
 4. Syntax errors hide type errors. When the syntax is clean a second wave appears. Repeat until clean.
-5. Finish with `oxi fmt`. Never tell the user the code works until `oxi check` is clean (`oxi run` is not available until the compiler back end lands).
+5. Finish with `oxi fmt`. Never tell the user the code works until `oxi check` is clean; use `oxi run` to execute `main` and `oxi build` to emit Wasm.
 
 Edit positions: `range.start.byte` / `range.end.byte` are UTF-8 byte offsets; `line` is 1-based, `col` counts characters, `utf16` counts UTF-16 units (what editors use).
 
@@ -36,7 +38,7 @@ Full list with reasons: `docs/oxiscript/grammar.md` section 6. The ones that fai
 | `throw` / `try` / `catch` | return `Result<T, E>`, propagate with `e?` | E0004 then more |
 | `s.length`, `s[i]` | `s.byteLength`, `s.chars()`, `s.bytes()` | E0108 / E0128 |
 | `const p = { x: 1 }` | needs a `struct` type from context | E0103 |
-| `x: i32` used as `f64` | explicit `x as f64` (no implicit numeric mixing) | E0100 / E0110 |
+| `x: i32` used as `f64` | at an assignment, call argument or `return` a lossless widening is implicit (`const y: f64 = x`, `f(x)`, `return x`); inside `a + b`, `a < b`, `[x]`, `{ f: x }`, `Ok(x)`, `c ? a : b` use `x as f64`; lossy pairs (`i64`/`u64`→`f64`, `i32`→`f32`, narrowing, signed→unsigned) always need `as` | E0100 / E0110 |
 | `a + b as f64`, `n / 10` for a float | `as` binds looser than `+`: `(a as f64) + (b as f64)`; convert both operands before `/` | E0110 / E0100 |
 | `@host export function f<T>(...)` | a `@host` (host-called) function cannot be generic; plain `export` of a generic is fine | E0121 |
 | `?` across different error types | `?` needs the same `E`; map it with a `switch` | E0104 |
@@ -45,7 +47,7 @@ Full list with reasons: `docs/oxiscript/grammar.md` section 6. The ones that fai
 | `f() ?` (space) | `f()?` is try; ` ? a : b` is the conditional | E0006 |
 | `a & b === c` | parenthesise: `(a & b) === c` | E0007 (fixable) |
 
-Numbers: integer literals take the type their context needs (default `i32`), floats default to `f64`, suffixes fix it (`200u8`, `1.5f32`, never `1f32`). Overflow traps; `+%` wraps, `+|` saturates.
+Numbers: integer literals take the type their context needs (default `i32`), floats default to `f64`, suffixes fix it (`200u8`, `1.5f32`, never `1f32`). Overflow traps; `+%` wraps, `+|` saturates. Implicit widening (D-37, grammar.md section 6 row 21) only for: `i8→i16→i32→i64`, `u8→u16→u32→u64`, unsigned to strictly wider signed, `f32→f64`, `i8 i16 u8 u16→f32`, `i8 i16 i32 u8 u16 u32→f64`, and only at an assignment/initialiser, a call argument or a `return`; never in operators, array element types, `T | null`, `{ x: n }`, `[n]`, `Ok(n)`, or into a type parameter inferred from the call's own arguments (`pick(a, b)`). The widened value is computed first: `const m: f64 = a / b` with `i32` operands is an integer division (warning W0006); write `(a as f64) / (b as f64)`.
 
 `struct` = value (copied; methods that assign `this.x` are `mutating`), `class` = reference (`new C()`), sum types are discriminated unions with a `kind` literal, and a `switch` over them must be exhaustive with no fall-through.
 

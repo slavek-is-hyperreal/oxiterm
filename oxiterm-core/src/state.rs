@@ -31,11 +31,21 @@ impl std::fmt::Display for StateValue {
     }
 }
 
+/// Identifies which subsystem last wrote a key in [`StateManager`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyWriter {
+    /// Written by the App Server, built-in `event-htmx`, DOM `<input>`, or drag updates.
+    External,
+    /// Written by a page's `<script lang="oxs">` via `host:ui`.
+    Script,
+}
+
 /// Dynamic manager tracking state variables, dirty updates, and node event subscriptions.
 pub struct StateManager {
     store: HashMap<String, StateValue>,
     subscriptions: HashMap<String, Vec<NodeId>>,
     dirty_keys: HashSet<String>,
+    last_writer: HashMap<String, KeyWriter>,
 }
 
 impl Default for StateManager {
@@ -51,6 +61,7 @@ impl StateManager {
             store: HashMap::new(),
             subscriptions: HashMap::new(),
             dirty_keys: HashSet::new(),
+            last_writer: HashMap::new(),
         }
     }
 
@@ -59,8 +70,30 @@ impl StateManager {
         self.store.get(key)
     }
 
-    /// Sets the value of a key, marking the key dirty if it differs from the previous value.
+    /// Returns which subsystem last wrote `key`, if any.
+    pub fn last_writer(&self, key: &str) -> Option<KeyWriter> {
+        self.last_writer.get(key).copied()
+    }
+
+    /// Iterates over all `(key, value)` pairs currently stored.
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &StateValue)> {
+        self.store.iter()
+    }
+
+    /// Sets the value of a key from an external source, marking the key dirty if it differs from
+    /// the previous value.
     pub fn set(&mut self, key: String, value: StateValue) {
+        self.last_writer.insert(key.clone(), KeyWriter::External);
+        if self.store.get(&key) != Some(&value) {
+            self.store.insert(key.clone(), value);
+            self.dirty_keys.insert(key);
+        }
+    }
+
+    /// Sets the value of a key from a page script (`host:ui`), marking the script as the last
+    /// writer so page navigation cleans up only script-owned keys.
+    pub fn set_from_script(&mut self, key: String, value: StateValue) {
+        self.last_writer.insert(key.clone(), KeyWriter::Script);
         if self.store.get(&key) != Some(&value) {
             self.store.insert(key.clone(), value);
             self.dirty_keys.insert(key);
@@ -69,8 +102,19 @@ impl StateManager {
 
     /// Removes a key from the state store.
     pub fn remove(&mut self, key: &str) {
+        self.last_writer.remove(key);
         if self.store.remove(key).is_some() {
             self.dirty_keys.insert(key.to_string());
+        }
+    }
+
+    /// Removes `key` only if its last writer was a page script; returns `true` if removed.
+    pub fn remove_if_script_owned(&mut self, key: &str) -> bool {
+        if self.last_writer.get(key) == Some(&KeyWriter::Script) {
+            self.remove(key);
+            true
+        } else {
+            false
         }
     }
 

@@ -49,9 +49,12 @@ enum Commands {
         /// visitor and proxies their actions to the App Server.
         #[arg(long)]
         local_mode: bool,
-        /// Archaic terminal degradation policy (`auto` or forced `A0`..`A4`, O-25).
+        /// Archaic terminal degradation policy (`auto` or forced `A0`..`A5`, O-25).
         #[arg(long, default_value = "auto")]
         archaic: oxiterm_proto::style::ArchaicPolicy,
+        /// Show detailed script diagnostics in the page banner (also `OXITERM_DEV=1`).
+        #[arg(long)]
+        dev: bool,
     },
     /// Run the built-in weather dashboard demo
     Demo {
@@ -86,10 +89,13 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Serve { file, port, host, no_auth, web_port, a11y, local_mode, archaic } => {
+        Commands::Serve { file, port, host, no_auth, web_port, a11y, local_mode, archaic, dev } => {
             if local_mode {
                 // The web routes read the switch from the environment (like OXITERM_APP_SERVER).
                 std::env::set_var("OXITERM_LOCAL_MODE", "1");
+            }
+            if dev {
+                std::env::set_var("OXITERM_DEV", "1");
             }
             info!("Serving {} on {}:{} (web on port {}){}{}", file, host, port, web_port, if a11y { " [a11y mode]" } else { "" }, if archaic != oxiterm_proto::style::ArchaicPolicy::Auto { format!(" [archaic={archaic}]") } else { String::new() });
             
@@ -110,6 +116,9 @@ async fn main() -> Result<()> {
             if no_auth {
                 config.server.no_auth = true;
             }
+            if dev || std::env::var("OXITERM_DEV").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) {
+                config.server.dev_mode = true;
+            }
             if config.server.no_auth {
                 warn!("⚠️ SECURITY WARNING: SSH authentication is disabled! Anyone can connect without a password.");
             }
@@ -128,6 +137,21 @@ async fn main() -> Result<()> {
                     if let Err(e) = debouncer.watcher().watch(&file_path, RecursiveMode::NonRecursive) {
                         warn!("Failed to watch file for hot reload (OS limit reached?): {}", e);
                     } else {
+                        for s in doc.scripts() {
+                            if let Some(src) = s.src.as_deref() {
+                                if let Some(base_dir) = file_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                                    let script_path = base_dir.join(src);
+                                    if script_path.is_file() {
+                                        let _ = debouncer.watcher().watch(&script_path, RecursiveMode::NonRecursive);
+                                    }
+                                } else {
+                                    let script_path = PathBuf::from(src);
+                                    if script_path.is_file() {
+                                        let _ = debouncer.watcher().watch(&script_path, RecursiveMode::NonRecursive);
+                                    }
+                                }
+                            }
+                        }
                         info!("Hot Reload active for {}", file);
                         tokio::spawn(async move {
                             while let Ok(events) = rx.recv() {

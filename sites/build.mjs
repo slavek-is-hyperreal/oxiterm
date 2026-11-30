@@ -5,7 +5,11 @@
 // Inputs
 //   sites/i18n/<lang>.json      all strings, one file per language (en = source of truth, pl, la)
 //   sites/shared, sites/<site>  css/js/assets
-//   docs/roadmap/oxiui.md, oxiscript.md   status tables + wave log (parsed, never hand-copied)
+//   docs/roadmap/oxiui.md, oxiscript.md   STATUS of every stage + wave log times (parsed, never hand-copied)
+//   docs/roadmap/public/{oxiui,oxiscript}.md (English) and public/pl/{oxiui,oxiscript}.md (Polish)   plain-language intro, groups, stage names, descriptions
+//     and wave-log text of the roadmap page; the Polish site uses public/pl/, other languages fall back to English. The build fails if the two
+//     files of a site do not describe exactly the same stages in the same groups.
+//                 Every stage of a status table MUST have a row there (the build fails otherwise); stale rows only warn.
 //   examples/demos/*.thtml      gallery pages;  sites/oxiscript/examples/*.oxs  playground + tour code
 // Environment
 //   OXI_LOCAL_PKG  dir with oxiterm_local.js / _bg.wasm   (7.1 local-mode bundle)
@@ -17,6 +21,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { showcaseBody } from './showcase-thtml.mjs';
 import { asciiHtml } from './shared/brand/oxi-ascii.mjs';
+import { buildCourse, courseIndexHtml, referenceIndexHtml } from './course/pages.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
@@ -48,7 +53,7 @@ const ORIGIN = {
 const SITES = {
   home: { pages: ['index'] },
   oxiui: { pages: ['index', 'gallery', 'how', 'docs', 'roadmap'] },
-  oxiscript: { pages: ['index', 'ts', 'tour', 'course', 'roadmap'] },
+  oxiscript: { pages: ['index', 'ts', 'tour', 'course', 'reference', 'roadmap'] },
 };
 const GALLERY = ['counter', 'state', 'input', 'todo', 'styles', 'showcase'];
 // Identity palette: one JSON shared with sites/test/bad_actor_contrast.mjs (the CSS tokens are checked there too).
@@ -134,16 +139,34 @@ function parseTables(md) {
   }
   return tables;
 }
+const ABBREV = /(?:\b(?:e\.g|i\.e|etc|vs|cf|incl|approx|resp|no|nr|fig)|\b[A-Za-z])$/i;
+/** Cut `s` to at most `n` characters at a sentence end or a word boundary: never after an abbreviation ("e.g. ", "i.e. ",
+ *  "etc. ", "vs. ") and never inside an open parenthesis, bracket or backtick pair. */
 function shorten(s, n) {
-  const t = plain(s).replace(/\s+/g, ' ');
+  const t = plain(s).replace(/\s+/g, ' ').trim();
   if (t.length <= n) return t;
   const cut = t.slice(0, n);
-  const dot = cut.lastIndexOf('. ');
-  return (dot > n * 0.5 ? cut.slice(0, dot + 1) : cut.replace(/\s+\S*$/, '') + ' ...');
+  const depthAt = (str) => { let d = 0; for (const c of str) { if (c === '(' || c === '[') d++; else if ((c === ')' || c === ']') && d > 0) d--; } return d; };
+  let best = -1;
+  for (let i = cut.indexOf('. '); i !== -1; i = cut.indexOf('. ', i + 1)) {
+    if (ABBREV.test(cut.slice(0, i))) continue;
+    if (depthAt(cut.slice(0, i + 1)) === 0) best = i;
+  }
+  if (best > n * 0.4) return cut.slice(0, best + 1);
+  let out = cut.replace(/\s+\S*$/, '');
+  while (depthAt(out) > 0) { // an open parenthesis: back up to before it
+    const open = Math.max(out.lastIndexOf('('), out.lastIndexOf('['));
+    out = out.slice(0, open).replace(/[\s,;:]+$/, '');
+  }
+  return out.replace(/[\s,;:(]+$/, '') + ' ...';
 }
 const ROADMAP_FILES = { oxiui: 'docs/roadmap/oxiui.md', oxiscript: 'docs/roadmap/oxiscript.md' };
+const PUBLIC_FILES = { oxiui: 'docs/roadmap/public/oxiui.md', oxiscript: 'docs/roadmap/public/oxiscript.md' };
+const PUBLIC_FILES_PL = { oxiui: 'docs/roadmap/public/pl/oxiui.md', oxiscript: 'docs/roadmap/public/pl/oxiscript.md' };
+/** Languages that have their own public roadmap text; every other language falls back to the English files. */
+const ROADMAP_TEXT_LANGS = ['en', 'pl'];
+const roadmapLang = (lang) => (lang === 'pl' ? 'pl' : 'en');
 const stripAnchors = (s) => s.replace(/<a id="[^"]*"><\/a>/g, '').trim();
-const groupName = (g) => plain(g).replace(/^5\.[\w]+\s+/, '');
 const STAGE_ID = /^(?:U\.[\w-]+|\d[\w.-]*)$/;
 /** "8.C Contracts" -> {id:'8.C', title:'Contracts'}; "Terminal baseline" (no id token) -> {id: whole cell, title: ''}. */
 function splitStage(cell) {
@@ -156,75 +179,126 @@ const groupState = (stages) => {
   if (stages.length && stages.every((s) => s.state === 'done')) return 'done';
   return stages.some((s) => s.state !== 'planned') ? 'active' : 'planned';
 };
-function roadmapData(site) {
+/** docs/roadmap/public/<site>.md: the plain-English text of the roadmap page (names, descriptions, groups, intro).
+ *  Layout: `## <any title>` sections are intro text (rendered in order); `## Groups` has one `### <name>` per group (a sentence,
+ *  then a line `Stages: id, id`); `## Stages` has the table `Stage | Name | Plain description`; `## Wave log` (OxiScript file only)
+ *  is the plain explanation shown above the wave table. Status never comes from here. */
+function loadPublic(site, lang = 'en') {
+  const file = (lang === 'pl' ? PUBLIC_FILES_PL : PUBLIC_FILES)[site];
+  const md = read(path.join(REPO, file)).replace(/<!--[\s\S]*?-->/g, '');
+  const parts = md.split(/^## /m);
+  const lead = parts.shift().replace(/^# .*$/m, '').trim();
+  const sections = [];
+  const out = { file, lead, sections, groups: [], rows: new Map(), wave: '' };
+  for (const part of parts) {
+    const nl = part.indexOf('\n');
+    const title = part.slice(0, nl).trim();
+    const body = part.slice(nl + 1).trim();
+    const key = title.toLowerCase();
+    if (key === 'groups') {
+      for (const g of body.split(/^### /m).slice(1)) {
+        const gl = g.indexOf('\n');
+        const gbody = g.slice(gl + 1);
+        const m = /^Stages:\s*(.+)$/m.exec(gbody);
+        if (!m) throw new Error(`roadmap: group "${g.slice(0, gl).trim()}" in ${file} has no "Stages: id, id" line`);
+        out.groups.push({ title: g.slice(0, gl).trim(), blurb: gbody.replace(/^Stages:.*$/m, '').trim(), ids: m[1].split(',').map((x) => plain(x).trim()).filter(Boolean) });
+      }
+    } else if (key === 'stages') {
+      const t = parseTables(body).find((x) => x.head[0] === 'Stage' && x.head[1] === 'Name');
+      if (!t) throw new Error(`roadmap: table "Stage | Name | Plain description" not found in ${file}`);
+      for (const r of t.rows) {
+        const id = plain(r[0]).trim();
+        if (out.rows.has(id)) throw new Error(`roadmap: stage "${id}" appears twice in ${file}`);
+        out.rows.set(id, { name: plain(r[1]), what: plain(r[2] || '') });
+      }
+    } else if (key === 'wave log') out.wave = body;
+    else sections.push({ title, body });
+  }
+  return out;
+}
+const PUBLIC = { en: { oxiui: loadPublic('oxiui'), oxiscript: loadPublic('oxiscript') }, pl: { oxiui: loadPublic('oxiui', 'pl'), oxiscript: loadPublic('oxiscript', 'pl') } };
+/** The Polish and English public files of a site must describe the same stages in the same groups, so they cannot drift. */
+for (const site of ['oxiui', 'oxiscript']) {
+  const en = PUBLIC.en[site], pl = PUBLIC.pl[site];
+  const problems = [];
+  const onlyEn = [...en.rows.keys()].filter((id) => !pl.rows.has(id));
+  const onlyPl = [...pl.rows.keys()].filter((id) => !en.rows.has(id));
+  if (onlyEn.length) problems.push(`${pl.file} has no row for: ${onlyEn.join(', ')} (present in ${en.file})`);
+  if (onlyPl.length) problems.push(`${en.file} has no row for: ${onlyPl.join(', ')} (present in ${pl.file})`);
+  const shape = (p) => p.groups.map((g) => g.ids.join(',')).join(' | ');
+  if (shape(en) !== shape(pl)) problems.push(`${en.file} and ${pl.file} group the stages differently (same groups, same ids, same order required)`);
+  if (!!en.wave !== !!pl.wave) problems.push(`${en.file} and ${pl.file}: only one has a "## Wave log" section`);
+  if (problems.length) throw new Error(`roadmap (${site}): English and Polish public files differ:\n  ${problems.join('\n  ')}`);
+}
+/** Wave log slice ids that are not stage ids of the status tables. */
+const WAVE_ALIAS = { '8.D': '8.D0', '8.W': '8.W1' };
+/** "~45 min", "31 min (+3 min ...)", "~1 h incl. ..." -> {approx, value:'45 min'}; anything else (not logged ...) -> null. */
+function duration(cell) {
+  const m = /^(~?)\s*(\d+(?:[.,]\d+)?)\s*(min|h)\b/.exec(plain(cell).trim());
+  return m ? { approx: m[1] === '~', value: `${m[2]} ${m[3]}` } : null;
+}
+function roadmapData(site, rl) {
   const file = ROADMAP_FILES[site];
+  const pub = PUBLIC[rl][site];
   const md = read(path.join(REPO, file));
   const tables = parseTables(md);
   const status = tables.find((t) => t.head[0] === 'Stage' && t.head[1] === 'Status' && t.head[2] === 'Merged');
   if (!status) throw new Error(`roadmap: status table (Stage | Status | Merged) not found in ${file} (format changed?)`);
-  // headings: `#### <id> <title>` under a `### <group>` heading
-  const info = new Map();
-  let group = '';
-  const lines = md.split('\n');
-  const head = new Map();
-  lines.forEach((l, i) => {
-    let m;
-    if ((m = /^### (.+)$/.exec(l))) group = m[1];
-    else if ((m = /^- (?:<a id="[^"]*"><\/a>)?\*\*(\S+) ([^*]+)\*\*:?\s*(.*)$/.exec(l)) && STAGE_ID.test(m[1])) {
-      info.set(m[1], { id: m[1], title: plain(m[2]), what: shorten(m[3], 230), group });
-    } else if ((m = /^#### (.+)$/.exec(l))) {
-      const s = splitStage(m[1]);
-      if (!STAGE_ID.test(s.id)) return;
-      const title = s.title.replace(/\s*\((?:[^()]*(?:todo|progress|idea|blocked|conditional|draft)[^()]*)\)\s*$/, '').trim();
-      let what = '';
-      for (let k = i + 1; k < lines.length && !/^#{1,4} /.test(lines[k]); k++) {
-        const t = lines[k].trim();
-        if (/^- Scope/.test(t)) { what = t.replace(/^- Scope[^:]*:\s*/, ''); break; }
-        if (!what && t && !t.startsWith('<a ') && !t.startsWith('|') && !t.startsWith('- ')) what = t;
-      }
-      info.set(s.id, { id: s.id, title: plain(title), what: shorten(what, 230), group });
-    }
-  });
-  // Done rows: oxiui.md `Stage | What | ... | Merged`, oxiscript.md section 3 `Stage | What | Evidence`
-  const doneRows = [];
-  for (const t of tables) {
-    if (t.head[0] !== 'Stage' || t.head[1] !== 'What') continue;
-    for (const r of t.rows) {
-      const s = splitStage(r[0]);
-      const title = s.title || (STAGE_ID.test(s.id) ? r[1].split(/[(:;]/)[0].trim() : '');
-      doneRows.push({ id: s.id, title: plain(shorten(title, 70)), what: shorten(stripAnchors(r[1]), 230), listed: t.head[t.head.length - 1] === 'Merged' });
-    }
-  }
+  // Done rows (`Stage | What | ... | Merged`, oxiui.md section 3) that are not in the status table count as done stages.
   const stages = [];
   const seen = new Set();
-  const push = (id, state, grp) => {
-    if (seen.has(id)) return;
-    seen.add(id);
-    const i = info.get(id);
-    const d = doneRows.find((x) => x.id === id);
-    stages.push({ id, name: (state === 'done' ? (d && d.title) || (i && i.title) : (i && i.title) || (d && d.title)) || '', what: (d && state === 'done' && d.what) || (i && i.what) || (d && d.what) || '', state, group: grp });
-  };
-  const DONE = 'Done';
-  for (const r of doneRows) if (r.listed && !status.rows.some((x) => stripAnchors(x[0]) === r.id)) push(r.id, 'done', DONE);
-  for (const r of status.rows) {
-    const id = stripAnchors(r[0]);
-    const st = stateOfStatus(r[1].toLowerCase());
-    push(id, st, st === 'done' ? DONE : (info.get(id) || {}).group || 'Other');
+  const push = (id, state) => { if (!seen.has(id)) { seen.add(id); stages.push({ id, state }); } };
+  for (const t of tables) {
+    if (t.head[0] !== 'Stage' || t.head[1] !== 'What' || t.head[t.head.length - 1] !== 'Merged') continue;
+    for (const r of t.rows) { const id = splitStage(r[0]).id; if (!status.rows.some((x) => stripAnchors(x[0]) === id)) push(id, 'done'); }
   }
-  // done stages listed in the status table keep their group (done); order: done first, then document order
-  const order = [];
-  for (const s of stages) if (!order.includes(s.group)) order.push(s.group);
-  order.sort((a, b) => (a === DONE ? -1 : b === DONE ? 1 : 0));
-  const groups = order.map((g) => {
-    const list = stages.filter((s) => s.group === g);
-    return { title: groupName(g), state: g === DONE ? 'done' : groupState(list), count: list.length, done: list.filter((s) => s.state === 'done').length };
-  });
-  // wave log
-  const wave = parseTables(read(path.join(REPO, ROADMAP_FILES.oxiscript))).find((t) => t.head[0] === 'Slice' && t.head[1] === 'Implementation');
-  if (!wave) throw new Error(`roadmap: wave log table (Slice | Implementation) not found in ${ROADMAP_FILES.oxiscript}`);
-  return { file, groups, stages, wave: { head: wave.head.map(plain), rows: wave.rows.map((r) => r.map((c) => shorten(c, 170))) } };
+  for (const r of status.rows) push(stripAnchors(r[0]), stateOfStatus(r[1].toLowerCase()));
+  // The public file must describe every stage (so the two cannot drift) and place it in exactly one group.
+  const problems = [];
+  const missing = stages.filter((s) => !pub.rows.has(s.id)).map((s) => s.id);
+  if (missing.length) problems.push(`${pub.file} has no row for ${missing.length} stage(s) of ${file}: ${missing.join(', ')}. Add a row "| <id> | <short name> | <1-2 plain sentences> |" to the Stages table and the id to a group.`);
+  const grouped = new Map();
+  for (const g of pub.groups) for (const id of g.ids) grouped.set(id, (grouped.get(id) || 0) + 1);
+  const ungrouped = stages.filter((s) => !grouped.has(s.id) && pub.rows.has(s.id)).map((s) => s.id);
+  if (ungrouped.length) problems.push(`${pub.file}: stage(s) in no group: ${ungrouped.join(', ')} (add them to a "Stages:" line under "## Groups")`);
+  const twice = [...grouped].filter(([, n]) => n > 1).map(([id]) => id);
+  if (twice.length) problems.push(`${pub.file}: stage(s) in more than one group: ${twice.join(', ')}`);
+  if (problems.length) throw new Error(`roadmap (${site}):\n  ${problems.join('\n  ')}`);
+  const known = new Set(stages.map((s) => s.id));
+  for (const id of pub.rows.keys()) if (!known.has(id)) console.warn(`roadmap warning: ${pub.file} describes "${id}", which is not a stage in ${file} (stale row, or a stage without a status row)`);
+  for (const id of grouped.keys()) if (!known.has(id)) console.warn(`roadmap warning: ${pub.file}: group lists "${id}", which is not a stage in ${file}`);
+  for (const s of stages) { const r = pub.rows.get(s.id); s.name = r.name; s.what = r.what; }
+  const groups = pub.groups.map((g) => {
+    const list = g.ids.map((id) => stages.find((s) => s.id === id)).filter(Boolean);
+    return { title: g.title, blurb: g.blurb, state: groupState(list), count: list.length, done: list.filter((s) => s.state === 'done').length, stages: list };
+  }).filter((g) => g.count);
+  return { file, publicFile: pub.file, lead: pub.lead, sections: pub.sections, groups, stages };
 }
-const ROADMAPS = { oxiui: roadmapData('oxiui'), oxiscript: roadmapData('oxiscript') };
+/** The wave log (measured times) is the `Slice | Implementation` table of oxiscript.md section 11 and is shown on both sites.
+ *  Names and descriptions come from the public stage rows of either file; times and counts are taken from the table. */
+function waveData(rl) {
+  const wt = parseTables(read(path.join(REPO, ROADMAP_FILES.oxiscript))).find((t) => t.head[0] === 'Slice' && t.head[1] === 'Implementation');
+  if (!wt) throw new Error(`roadmap: wave log table (Slice | Implementation) not found in ${ROADMAP_FILES.oxiscript}`);
+  const col = (n) => wt.head.indexOf(n);
+  const [ci, cb, cf, cn] = ['Implementation', 'BAD ACTOR', 'Fixes', 'Findings'].map(col);
+  if ([ci, cb, cf, cn].some((i) => i < 0)) throw new Error('roadmap: wave log columns changed (need Implementation, BAD ACTOR, Fixes, Findings)');
+  const lookup = (id) => PUBLIC[rl].oxiscript.rows.get(id) || PUBLIC[rl].oxiui.rows.get(id);
+  const missing = [];
+  const rows = wt.rows.map((r) => {
+    const raw = plain(r[0]).trim().split(/\s+/)[0];
+    const id = WAVE_ALIAS[raw] || raw;
+    const d = lookup(id);
+    if (!d) { missing.push(raw); return null; }
+    const found = /^(\d+)\b/.exec(plain(r[cn]).trim());
+    return { id: raw, name: d.name, what: d.what, build: duration(r[ci]), review: duration(r[cb]), fixes: duration(r[cf]), found: found ? Number(found[1]) : null };
+  });
+  if (missing.length) throw new Error(`roadmap: wave log slice(s) with no description in docs/roadmap/public/*.md: ${missing.join(', ')} (add a stage row, or an alias in WAVE_ALIAS in sites/build.mjs)`);
+  return rows;
+}
+const ROADMAPS_BY = Object.fromEntries(ROADMAP_TEXT_LANGS.map((l) => [l, { oxiui: roadmapData('oxiui', l), oxiscript: roadmapData('oxiscript', l) }]));
+const WAVE_BY = Object.fromEntries(ROADMAP_TEXT_LANGS.map((l) => [l, waveData(l)]));
+const roadmapOf = (site, lang) => ROADMAPS_BY[roadmapLang(lang)][site];
+const waveOf = (lang) => WAVE_BY[roadmapLang(lang)];
 const stateLabel = (lang, s) => T(lang, `common.state.${s}`);
 
 // ---------------------------------------------------------------- code blocks
@@ -239,8 +313,81 @@ function stripBack(src) {
 }
 const pre = (code, lang) => `<pre class="code" data-lang="${lang}" tabindex="0"><code>${esc(code.replace(/\n+$/, ''))}</code></pre>`;
 
+
+// ---------------------------------------------------------------- pipeline diagram (how-it-works)
+/** Inline SVG in two layouts (wide: left to right; tall: top to bottom), toggled by a media query in site.css.d/oxiui.css.
+ * Labels come from i18n oxiui.pipeline.*; "|" in a label starts a new line. No style attributes: classes only (strict CSP).
+ * Each SVG has its own id prefix (dgw / dgt): the page check forbids duplicate ids. */
+function pipelineSvg(lang) {
+  const P = (k) => T(lang, 'oxiui.pipeline.' + k);
+  const lines = (x, y, str, cls, dy, anchor) => '<text class="' + cls + '" text-anchor="' + anchor + '" x="' + x + '" y="' + y + '">' + String(str).split('|').map((l, i) => '<tspan x="' + x + '"' + (i ? ' dy="' + dy + '"' : '') + '>' + esc(l) + '</tspan>').join('') + '</text>';
+  const box = (x, y, w, h, cls) => '<rect class="dg-box ' + cls + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="8"/>';
+  const edge = (id, d, kind, ends) => '<path class="dg-edge dg-' + kind + '" d="' + d + '"' + (ends.includes('s') ? ' marker-start="url(#' + id + kind + ')"' : '') + (ends.includes('e') ? ' marker-end="url(#' + id + kind + ')"' : '') + '/>';
+  const mk = (id, kind) => '<marker id="' + id + kind + '" class="dg-mk-' + kind + '" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker>';
+  const open = (id, cls, vb) => '<svg class="dg ' + cls + '" viewBox="' + vb + '" role="img" aria-labelledby="' + id + '-t ' + id + '-d" xmlns="http://www.w3.org/2000/svg" focusable="false"><title id="' + id + '-t">' + esc(P('title')) + '</title><desc id="' + id + '-d">' + esc(P('desc')) + '</desc><defs>' + mk(id, 'pat') + mk(id, 'act') + '</defs>';
+  const SINKS = [['ssh', 'done'], ['web', 'done'], ['local', 'done'], ['fb', 'partial'], ['gpu', 'done'], ['sr', 'done'], ['future', 'planned']];
+  const cls = (st) => (st === 'planned' ? 'dg-plan' : st === 'partial' ? 'dg-part' : 'dg-pat');
+  const tag = (x, y, st, anchor) => '<text class="dg-tag dg-tag-' + st + '" text-anchor="' + anchor + '" x="' + x + '" y="' + y + '">' + esc((st === 'planned' ? '○ ' : st === 'partial' ? '◑ ' : '● ') + P('status.' + st)) + '</text>';
+
+  // ---------------- wide
+  const W = 'dgw';
+  const INTERACTIVE = [0, 1, 2, 5]; // sinks with an input path back to the core (SSH, browser x2, ARIA mirror clicks)
+  let w = open(W, 'dg-wide', '0 0 1030 600');
+  w += box(8, 190, 140, 90, 'dg-pat') + lines(78, 228, P('src.t'), 'dg-t', 16, 'middle') + lines(78, 250, P('src.s'), 'dg-s', 15, 'middle');
+  w += box(196, 30, 190, 420, 'dg-pat dg-core') + lines(291, 54, P('core.t'), 'dg-t', 16, 'middle') + lines(291, 72, P('core.s'), 'dg-s', 14, 'middle');
+  [['parse', 100], ['state', 214], ['layout', 328]].forEach(([k, y]) => { w += '<rect class="dg-sub" x="212" y="' + y + '" width="158" height="92" rx="6"/>' + lines(291, y + 38, P('core.' + k), 'dg-s2', 18, 'middle'); });
+  w += edge(W, 'M291 192 V214', 'pat', 'e') + edge(W, 'M291 306 V328', 'pat', 'e');
+  w += box(420, 150, 150, 150, 'dg-pat dg-list') + lines(495, 190, P('list.t'), 'dg-t', 16, 'middle') + lines(495, 222, P('list.s'), 'dg-s', 16, 'middle');
+  w += edge(W, 'M148 235 H196', 'pat', 'e') + edge(W, 'M386 235 H420', 'pat', 'e');
+  const RY = (i) => 28 + i * 70; // sink box top
+  w += '<text class="dg-cap" x="612" y="16">' + esc(P('sinks')) + '</text>';
+  w += edge(W, 'M570 225 H592 M592 ' + (RY(0) + 31) + ' V' + (RY(6) + 31), 'pat', '');
+  SINKS.forEach(([k, st], i) => {
+    const y = RY(i);
+    w += box(612, y, 380, 62, cls(st)) + lines(624, y + 23, P(k + '.t'), 'dg-t', 16, 'start') + lines(624, y + 42, P(k + '.s'), 'dg-s', 14, 'start') + tag(980, y + 23, st, 'end');
+    w += edge(W, 'M592 ' + (y + 31) + ' H612', 'pat', 'e');
+  });
+  // events: stubs from the interactive sinks join one spine, which runs under the sinks back to the core
+  w += edge(W, 'M1014 ' + (RY(0) + 31) + ' V560 H330 V450', 'act', 'e');
+  INTERACTIVE.forEach((i) => { w += edge(W, 'M992 ' + (RY(i) + 31) + ' H1014', 'act', ''); });
+  w += lines(672, 552, P('events'), 'dg-lbl', 15, 'middle');
+  w += box(8, 330, 150, 80, 'dg-act dg-app') + lines(83, 362, P('app.t'), 'dg-t', 16, 'middle') + lines(83, 384, P('app.s'), 'dg-s', 15, 'middle');
+  w += edge(W, 'M158 370 H196', 'act', 'se');
+  w += lines(83, 436, P('appEdge'), 'dg-lbl', 15, 'middle');
+  w += '</svg>';
+
+  // ---------------- tall
+  const Tn = 'dgt';
+  let t = open(Tn, 'dg-tall', '0 0 360 1200');
+  t += box(8, 8, 150, 76, 'dg-pat') + lines(83, 36, P('src.t'), 'dg-t', 16, 'middle') + lines(83, 56, P('src.s'), 'dg-s', 15, 'middle');
+  t += box(202, 8, 150, 76, 'dg-act dg-app') + lines(277, 36, P('app.t'), 'dg-t', 16, 'middle') + lines(277, 56, P('app.s'), 'dg-s', 15, 'middle');
+  t += edge(Tn, 'M83 84 V140', 'pat', 'e') + edge(Tn, 'M277 84 V140', 'act', 'se');
+  t += lines(266, 106, P('appEdge'), 'dg-lbl', 14, 'end') + '<g transform="translate(0 20)">';
+  t += box(30, 120, 306, 216, 'dg-pat dg-core') + lines(183, 142, P('core.t'), 'dg-t', 16, 'middle') + lines(183, 158, P('core.s').replace('|', ' '), 'dg-s', 14, 'middle');
+  [['parse', 170], ['state', 216], ['layout', 262]].forEach(([k, y]) => { t += '<rect class="dg-sub" x="46" y="' + y + '" width="274" height="40" rx="6"/>' + lines(183, y + 17, P('core.' + k), 'dg-s2', 14, 'middle'); });
+  t += lines(183, 326, P('events'), 'dg-lbl', 15, 'middle');
+  t += edge(Tn, 'M183 336 V366', 'pat', 'e');
+  t += box(30, 366, 306, 64, 'dg-pat dg-list') + lines(183, 392, P('list.t'), 'dg-t', 16, 'middle') + lines(183, 412, P('list.s').replace('|', ' '), 'dg-s', 15, 'middle');
+  t += '<text class="dg-cap" x="30" y="452">' + esc(P('sinks')) + '</text>';
+  const TY = (i) => 474 + i * 100;
+  t += edge(Tn, 'M30 398 H14 V' + (TY(6) + 46), 'pat', '');
+  SINKS.forEach(([k, st], i) => {
+    const y = TY(i);
+    t += box(30, y, 306, 92, cls(st)) + lines(42, y + 22, P(k + '.t'), 'dg-t', 16, 'start') + lines(42, y + 42, P(k + '.s'), 'dg-s', 15, 'start') + tag(42, y + 80, st, 'start');
+    t += edge(Tn, 'M14 ' + (y + 46) + ' H30', 'pat', 'e');
+  });
+  // events: stubs from the interactive sinks join a spine on the right that climbs to the core
+  t += edge(Tn, 'M350 ' + (TY(5) + 46) + ' V236 H336', 'act', 'e');
+  INTERACTIVE.forEach((i) => { t += edge(Tn, 'M336 ' + (TY(i) + 46) + ' H350', 'act', ''); });
+  t += '</g></svg>';
+  return '<figure class="pipeline">' + w + t + '</figure>';
+}
+
 // ---------------------------------------------------------------- HTML blocks
-const LATIN_WIDGETS = new Set(['dedication', 'latinnote']); // hidden while Latin is unpublished
+const LATIN_WIDGETS = new Set(['latinnote']); // hidden while Latin is unpublished
+// Owner 2026-11-26: no Latin site for now; only the in memoriam dedication stays, shown once the owner
+// has written its text and name (placeholders start with '[' and keep it hidden).
+const dedicationReady = (lang) => !T(lang, 'home.dedication.text').startsWith('[') && !T(lang, 'home.dedication.name').startsWith('[');
 function renderBlock(site, lang, b, ctx) {
   const I = (s) => inline(site, lang, s);
   switch (b.t) {
@@ -257,7 +404,8 @@ function renderBlock(site, lang, b, ctx) {
       return `<div class="compare"><figure><figcaption>TypeScript</figcaption>${pre(readTs(b.cmp), 'ts')}</figure><figure><figcaption>OxiScript</figcaption>${pre(readExample(b.cmp), 'oxs')}</figure></div>`;
     case 'links':
       return `<p class="links">${b.items.map((i) => { const u = resolveLink(site, lang, i.href); return `<a class="btn${i.primary ? ' primary' : ''}" href="${esc(u)}"${isExternal(u) ? ' rel="noopener"' : ''}>${esc(i.label)}</a>`; }).join(' ')}</p>`;
-    case 'widget': return LATIN_WIDGETS.has(b.id) && !LATIN_ON ? '' : widget(site, lang, b.id, b, ctx);
+    case 'html': return b.html; // generated by sites/course/pages.mjs from repository files (already escaped there)
+    case 'widget': return (LATIN_WIDGETS.has(b.id) && !LATIN_ON) || (b.id === 'dedication' && !dedicationReady(lang)) ? '' : widget(site, lang, b.id, b, ctx);
     default: throw new Error(`unknown block type ${b.t}`);
   }
 }
@@ -268,16 +416,46 @@ function iframeStarter(site, lang, thtml, titleKey) {
   return `<div class="demo" data-demo><div class="demo-poster"><p>${esc(T(lang, 'common.demoHint'))}</p><button type="button" class="btn primary" data-iframe-src="${appUrl(site, lang, thtml)}" data-iframe-title="${esc(T(lang, titleKey))}">${esc(T(lang, 'common.runDemo'))}</button><p class="note">${esc(T(lang, 'common.demoWeight'))}</p></div></div>`;
 }
 
+/** Paragraphs and `- ` bullet lists of the public roadmap files (no relative links: only the inline() subset with https links). */
+function mdBlocks(site, lang, md) {
+  return md.split(/\n\s*\n/).map((blk) => {
+    const lines = blk.trim().split('\n');
+    if (lines.every((l) => /^- /.test(l))) return `<ul>${lines.map((l) => `<li>${inline(site, lang, l.slice(2))}</li>`).join('')}</ul>`;
+    return `<p>${inline(site, lang, lines.join(' '))}</p>`;
+  }).join('');
+}
+/** The stage id next to its name; ids that are words ("Terminal baseline") would only repeat the name in another language, so they are skipped. */
+const sidHtml = (id) => (STAGE_ID.test(id) ? ` <span class="sid">${esc(id)}</span>` : '');
 function roadmapHtml(site, lang) {
-  const R = ROADMAPS[site];
+  const R = roadmapOf(site, lang);
+  const WAVE = waveOf(lang);
   const badge = (s) => `<span class="badge s-${s}">${esc(stateLabel(lang, s))}</span>`;
-  let h = `<p class="note">${esc(T(lang, 'common.roadmapSource'))}${lang === 'en' ? '' : ' ' + esc(T(lang, 'common.roadmapEnglishOnly'))}</p>`;
+  const dur = (d) => (d ? `${d.approx ? esc(T(lang, 'common.about')) + ' ' : ''}${esc(d.value)}` : `<span class="note">${esc(T(lang, 'common.notRecorded'))}</span>`);
+  let h = `<p class="note">${esc(T(lang, 'common.roadmapSource'))}${ROADMAP_TEXT_LANGS.includes(lang) ? '' : ' ' + esc(T(lang, 'common.roadmapEnglishOnly'))}</p>`;
+  if (R.lead) h += mdBlocks(site, lang, R.lead);
+  for (const sec of R.sections) h += `<h2 class="sub">${esc(sec.title)}</h2>${mdBlocks(site, lang, sec.body)}`;
   h += `<h2 class="sub">${esc(T(lang, 'common.groups'))}</h2><ul class="phases">${R.groups.map((g) => `<li>${badge(g.state)} <strong>${esc(g.title)}</strong> (${g.done}/${g.count})</li>`).join('')}</ul>`;
-  h += `<h2 class="sub">${esc(T(lang, 'common.stages'))}</h2><div class="tablewrap"><table><thead><tr><th scope="col">${esc(T(lang, 'common.colSlice'))}</th><th scope="col">${esc(T(lang, 'common.colStatus'))}</th><th scope="col">${esc(T(lang, 'common.colWhat'))}</th></tr></thead><tbody>${R.stages.map((s) => `<tr><td><strong>${esc(s.id)}</strong> ${esc(s.name)}</td><td>${badge(s.state)}</td><td>${esc(s.what)}</td></tr>`).join('')}</tbody></table></div>`;
-  h += `<h2 class="sub" id="wave-log">${esc(T(lang, 'common.waveLog'))}</h2><p>${esc(T(lang, 'common.waveLogIntro'))}</p>`;
-  h += `<div class="tablewrap"><table><thead><tr>${R.wave.head.map((c) => `<th scope="col">${esc(c)}</th>`).join('')}</tr></thead><tbody>${R.wave.rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-  h += `<p class="note"><a href="${REPO_URL}/blob/main/${R.file}" rel="noopener">${esc(R.file)}</a></p>`;
+  h += `<h2 class="sub">${esc(T(lang, 'common.stages'))}</h2>`;
+  for (const g of R.groups) {
+    h += `<section class="rm-group"><h3>${esc(g.title)} <span class="note">(${g.done}/${g.count})</span></h3>${g.blurb ? `<p class="note">${esc(g.blurb)}</p>` : ''}`;
+    h += `<div class="tablewrap"><table class="rm"><thead><tr><th scope="col">${esc(T(lang, 'common.colSlice'))}</th><th scope="col">${esc(T(lang, 'common.colStatus'))}</th><th scope="col">${esc(T(lang, 'common.colWhat'))}</th></tr></thead><tbody>${g.stages.map((s) => `<tr><td class="c-name"><strong>${esc(s.name)}</strong> ${sidHtml(s.id)}</td><td class="c-state">${badge(s.state)}</td><td class="c-what">${esc(s.what)}</td></tr>`).join('')}</tbody></table></div></section>`;
+  }
+  h += `<h2 class="sub" id="wave-log">${esc(T(lang, 'common.waveLog'))}</h2>`;
+  if (PUBLIC[roadmapLang(lang)].oxiscript.wave) h += mdBlocks(site, lang, PUBLIC[roadmapLang(lang)].oxiscript.wave);
+  h += `<div class="tablewrap"><table class="rm wv"><thead><tr><th scope="col">${esc(T(lang, 'common.colSlice'))}</th><th scope="col">${esc(T(lang, 'common.colWhat'))}</th><th scope="col">${esc(T(lang, 'common.waveBuild'))}</th><th scope="col">${esc(T(lang, 'common.waveReview'))}</th><th scope="col">${esc(T(lang, 'common.waveFixes'))}</th><th scope="col">${esc(T(lang, 'common.waveFound'))}</th></tr></thead><tbody>`;
+  h += WAVE.map((w) => `<tr><td class="c-name"><strong>${esc(w.name)}</strong> ${sidHtml(w.id)}</td><td class="c-what">${esc(w.what)}</td><td class="c-m" data-label="${esc(T(lang, 'common.waveBuild'))}">${dur(w.build)}</td><td class="c-m" data-label="${esc(T(lang, 'common.waveReview'))}">${dur(w.review)}</td><td class="c-m" data-label="${esc(T(lang, 'common.waveFixes'))}">${dur(w.fixes)}</td><td class="c-m" data-label="${esc(T(lang, 'common.waveFound'))}">${w.found === null ? dur(null) : w.found}</td></tr>`).join('');
+  h += `</tbody></table></div>`;
+  h += `<p class="note"><a href="${REPO_URL}/blob/main/${R.publicFile}" rel="noopener">${esc(R.publicFile)}</a> | <a href="${REPO_URL}/blob/main/${R.file}" rel="noopener">${esc(R.file)}</a></p>`;
   return h;
+}
+
+const courseEnv = { T: (l, k) => T(l, k), pagePath };
+/** Labels of a lesson page for lesson.js: its own `oxiscript.lesson.*` plus the playground's run/trap messages. */
+function lessonLabels(lang) {
+  const L = {};
+  for (const k of Object.keys(dig(I18N.en, 'oxiscript.lesson'))) L[k] = T(lang, `oxiscript.lesson.${k}`);
+  for (const k of ['warning', 'error', 'line', 'stop', 'outputEmpty', 'noMain', 'noMainStatus', 'running', 'ran', 'stopped', 'timeout', 'loadTimeout', 'stoppedBecause', 'dropped', 'moreLines', 'runFailed', 'cannotRun', ...PG_RUN_KEYS.filter((x) => x.startsWith('trap_'))]) L[k] = T(lang, `oxiscript.playground.${k}`);
+  return L;
 }
 
 function widget(site, lang, id, b, ctx) {
@@ -286,14 +464,15 @@ function widget(site, lang, id, b, ctx) {
     case 'gallery':
       return GALLERY.map((g) => `<article class="card gallery-item" id="ex-${g}"><h3>${esc(T(lang, `oxiui.gallery.${g}.title`))}</h3><p>${esc(T(lang, `oxiui.gallery.${g}.desc`))}</p>${iframeStarter(site, lang, `demos/${g}.thtml`, `oxiui.gallery.${g}.title`)}<details><summary>${esc(T(lang, 'common.showSource'))}</summary>${pre(demoSource(g), 'thtml')}</details></article>`).join('');
     case 'roadmap': return roadmapHtml(site, lang);
+    case 'pipeline': return pipelineSvg(lang);
     case 'projectcards':
       return `<div class="cards">${['oxiui', 'oxiscript'].map((s) => `<article class="card project project-${s}"><h3><a href="${ORIGIN[s]}${pagePath(lang, 'index')}">${esc(T(lang, `common.sites.${s}`))}</a></h3><p>${esc(T(lang, `home.cards.${s}.text`))}</p><p class="links"><a class="btn primary" href="${ORIGIN[s]}${pagePath(lang, 'index')}">${esc(T(lang, `home.cards.${s}.cta`))}</a></p></article>`).join('')}<article class="card project project-next"><h3>${esc(T(lang, 'home.cards.next.title'))}</h3><p>${esc(T(lang, 'home.cards.next.text'))}</p></article></div>`;
     case 'latinnote': return `<p class="note latin-note">${esc(T(lang, 'home.latinNote'))}</p>`;
     case 'dedication':
       return `<aside class="dedication" lang="la" aria-labelledby="ded-h"><h2 id="ded-h" lang="${lang}">${esc(T(lang, 'home.dedication.title'))}</h2><p class="ded-text">${esc(T(lang, 'home.dedication.text'))}</p><p class="ded-name">${esc(T(lang, 'home.dedication.name'))}</p><p class="ded-note" lang="${lang}">${esc(T(lang, 'home.dedication.note'))}</p></aside>`;
     case 'playground': return playgroundHtml(site, lang, ctx);
-    case 'course':
-      return `<ol class="levels">${T(lang, 'oxiscript.course.levels').map((l) => `<li><strong>${esc(l.name)}</strong> ${esc(l.text)}</li>`).join('')}</ol>`;
+    case 'course': return courseIndexHtml(courseEnv, lang);
+    case 'reference': return referenceIndexHtml(courseEnv, lang);
     default: throw new Error(`unknown widget ${id}`);
   }
 }
@@ -308,7 +487,7 @@ function playgroundHtml(site, lang, ctx) {
   const compilerEnglish = T(lang, 'oxiscript.playground.compilerEnglish'); // empty on the English page
   const examples = fs.readdirSync(path.join(HERE, 'oxiscript/examples')).filter((f) => f.endsWith('.oxs')).sort().map((f) => ({ id: f.replace(/\.oxs$/, ''), src: read(path.join(HERE, 'oxiscript/examples', f)) }));
   const json = (o) => JSON.stringify(o).replace(/</g, '\\u003c');
-  return `<section class="pg" id="playground" data-wasm="${ctx.playJs}" data-runner="${ctx.runnerJs}" data-worker="${ctx.workerJs}" aria-labelledby="pg-h">
+  return `<section class="pg" id="playground" data-codes="${pagePath(lang, 'reference/codes')}" data-wasm="${ctx.playJs}" data-runner="${ctx.runnerJs}" data-worker="${ctx.workerJs}" aria-labelledby="pg-h">
 <h2 id="pg-h">${esc(T(lang, 'oxiscript.playground.title'))}</h2>
 <div class="pg-bar">
 <label>${esc(labels.examples)} <select id="pg-ex"></select></label>
@@ -362,7 +541,7 @@ function layout(site, lang, id, page, ctx) {
     : `<picture><source media="(max-width: 599px)" srcset="${ctx.brand}/oxi-axolotl-small.svg">${brandImg(ctx, 'oxi-axolotl.svg', '', 240, 190)}</picture>`;
   const hero = page.hero ? `<header class="hero"><div class="hero-text"><p class="eyebrow">${esc(t(`common.sites.${site}`))}</p><h1>${inline(site, lang, page.hero.title)}</h1><p class="lead">${inline(site, lang, page.hero.lead)}</p></div><div class="hero-art${site === 'oxiui' ? ' ascii' : ''}" aria-hidden="true">${heroArt}</div></header>` : `<h1>${esc(page.h1 || page.title)}</h1>${page.lead ? `<p class="lead">${inline(site, lang, page.lead)}</p>` : ''}${ctx.is404 ? brandImg(ctx, 'oxi-axolotl.svg', 'notfound-oxi', 240, 190) : ''}`;
   const body = (page.blocks || []).filter(blockOn).map((b) => renderBlock(site, lang, b, ctx)).join('\n');
-  const viewLink = `<a class="viewlink" href="/app/?local=1&amp;page=${lang}/${id}.thtml" title="${esc(t('common.viewInOxiuiTitle'))}">${esc(t('common.viewInOxiui'))}</a>`;
+  const viewLink = ctx.noView ? '' : `<a class="viewlink" href="/app/?local=1&amp;page=${lang}/${id}.thtml" title="${esc(t('common.viewInOxiuiTitle'))}">${esc(t('common.viewInOxiui'))}</a>`;
   const title = id === 'index' ? `${t(`common.sites.${site}`)}: ${page.title}` : `${page.title} · ${t(`common.sites.${site}`)}`;
   const pal = PALETTE[site];
   return `<!doctype html>
@@ -482,7 +661,7 @@ ${sc ? sc.css : ''}</style>
           btn(i.label, u.startsWith('/') ? `open:${ORIGIN[site]}${u}` : `open:${u}`);
         }
         break;
-      case 'widget': if (!(LATIN_WIDGETS.has(b.id) && !LATIN_ON)) thtmlWidget(b.id); break;
+      case 'widget': if (!(LATIN_WIDGETS.has(b.id) && !LATIN_ON) && !(b.id === 'dedication' && !dedicationReady(lang))) thtmlWidget(b.id); break;
     }
   }
   function thtmlWidget(wid) {
@@ -492,19 +671,21 @@ ${sc ? sc.css : ''}</style>
       case 'roadmap':
         textL('dim', t('common.roadmapSource'));
         textL('h2', t('common.stages'));
-        for (const s of ROADMAPS[site].stages) li('*', `[${stateLabel(lang, s.state)}] ${s.id} ${s.name}`);
+        for (const g of roadmapOf(site, lang).groups) { textL('p', g.title); for (const s of g.stages) li('*', `[${stateLabel(lang, s.state)}] ${s.name}: ${s.what}`); }
         textL('h2', t('common.waveLog'));
-        for (const r of ROADMAPS[site].wave.rows) li('*', `${r[0]}: ${r[5]}`);
+        for (const w of waveOf(lang)) li('*', `${w.name}: ${w.build ? w.build.value : t('common.notRecorded')}`);
         break;
       case 'projectcards':
         for (const s of ['oxiui', 'oxiscript']) { textL('h2', t(`common.sites.${s}`)); textL('p', t(`home.cards.${s}.text`)); btn(t(`home.cards.${s}.cta`), `open:${ORIGIN[s]}${pagePath(lang, 'index')}`); }
         break;
+      case 'pipeline': break; // the numbered list and the table that follow are the text version
       case 'latinnote': textL('dim', t('home.latinNote')); break;
       case 'dedication':
         textL('h2', t('home.dedication.title')); textL('p', t('home.dedication.text')); textL('p', t('home.dedication.name')); textL('dim', t('home.dedication.note'));
         break;
       case 'playground': textL('p', t('oxiscript.playground.thtmlNote')); btn(t('common.backToHtml'), `open:${ORIGIN[site]}${pagePath(lang, id)}`); break;
       case 'course': T(lang, 'oxiscript.course.levels').forEach((l) => li('*', `${l.name}: ${l.text}`)); break;
+      case 'reference': for (const k of ['changelog', 'std', 'differences', 'codes']) li('*', `${t(`oxiscript.reference.items.${k}.title`)}: ${t(`oxiscript.reference.items.${k}.desc`)}`); break;
     }
   }
   btn(t('common.backToHtml'), `open:${ORIGIN[site]}${pagePath(lang, id)}`);
@@ -657,6 +838,15 @@ function buildSite(site) {
     write(path.join(out, 'assets', ph, 'playground.js'), pjs);
     ctx.extraScript = `<script type="module" src="/assets/${ph}/playground.js"></script>`;
   }
+  const exactPages = SITES[site].pages;
+  let splats = [];
+  const extraUrls = [];
+  if (site === 'oxiscript') {
+    // the course and the reference: generated pages under /course/ and /reference/ (sites/course/pages.mjs)
+    const made = buildCourse({ site, LANGS, T: (l, k) => T(l, k), layout, pagePath, pre, write, out, ctx, REPO, hashOf, labelsFor: lessonLabels });
+    for (const { lang, id } of made.pages) extraUrls.push(ORIGIN[site] + pagePath(lang, id));
+    splats = LANGS.flatMap((lang) => ['course', 'reference'].map((d) => `${pagePath(lang, d)}*`));
+  }
 
   // pages
   const urls = [];
@@ -670,10 +860,11 @@ function buildSite(site) {
       urls.push(ORIGIN[site] + pagePath(lang, id));
     }
   }
+  urls.push(...extraUrls);
   write(path.join(out, '404.html'), layout(site, 'en', 'index', { title: T('en', 'common.notFound.title'), h1: T('en', 'common.notFound.title'), lead: LANGS.map((l) => T(l, 'common.notFound.lead')).join(' / '), blocks: [{ t: 'links', items: [{ label: LANGS.map((l) => T(l, 'common.notFound.home')).join(' / '), href: '@' + site, primary: true }] }] }, { ...ctx, extraScript: '', is404: true }));
   write(path.join(out, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${ORIGIN[site]}/sitemap.xml\n`);
   write(path.join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `<url><loc>${u}</loc></url>`).join('\n')}\n</urlset>\n`);
-  write(path.join(out, '_headers'), headers([...LANGS.flatMap((lang) => SITES[site].pages.map((id) => ({ p: pagePath(lang, id), wasm: site === 'oxiscript' && id === 'index' }))), { p: '/404.html', wasm: false }], out, ctx.workerJs));
+  write(path.join(out, '_headers'), headers([...LANGS.flatMap((lang) => exactPages.filter((id) => !(splats.length && (id === 'course' || id === 'reference'))).map((id) => ({ p: pagePath(lang, id), wasm: site === 'oxiscript' && id === 'index' }))), { p: '/404.html', wasm: false }], out, ctx.workerJs, splats));
   return out;
 }
 
@@ -700,8 +891,11 @@ const CC_REVALIDATE = 'public, max-age=0, must-revalidate';
 // it may load itself, the runner module and the runner wasm, and nothing else.
 const cspWorker = () => ["default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "connect-src 'self'"].join('; ');
 
-function headers(htmlPaths, out, workerPath) {
+function headers(htmlPaths, out, workerPath, splats = []) {
   const pageRules = htmlPaths.map(({ p, wasm }) => `${p}\n  Content-Security-Policy: ${cspPage(wasm)}\n  Cache-Control: ${CC_REVALIDATE}\n`).join('\n');
+  // generated sections (course lessons, reference pages): ONE rule per language directory, not one per page (Cloudflare allows 100 rules)
+  const splatRules = splats.map((p) => `${p}\n  Content-Security-Policy: ${cspPage(false)}\n  Cache-Control: ${CC_REVALIDATE}\n`).join('\n');
+  const llms = fs.existsSync(path.join(out, 'llms.txt')) ? `/llms.txt\n  Cache-Control: ${CC_REVALIDATE}\n  Content-Type: text/plain; charset=utf-8\n\n` : '';
   const hashed = [];
   for (const top of ['app', 'play', 'assets']) {
     const d = path.join(out, top);
@@ -734,7 +928,8 @@ function headers(htmlPaths, out, workerPath) {
 
 # One CSP per HTML page (strict: no inline script or style, own origin only; 'wasm-unsafe-eval' only on the playground page)
 ${pageRules}
-${appRules}${workerPath ? `# the playground runner worker script (defence in depth)
+${splatRules}
+${llms}${appRules}${workerPath ? `# the playground runner worker script (defence in depth)
 ${workerPath}
   Content-Security-Policy: ${cspWorker()}
 

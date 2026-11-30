@@ -32,6 +32,8 @@ pub enum ClientNotice {
     OpenUrl(String),
     /// Permanent app token changed (empty string = cleared).
     AppToken(String),
+    /// Committed text exceeded the wire cap and was truncated.
+    TextTruncated,
 }
 
 /// A sink representing an output channel for rendering frames (e.g. SSH session, raw terminal).

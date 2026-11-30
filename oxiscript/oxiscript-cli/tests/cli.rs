@@ -69,7 +69,7 @@ fn version() {
 
 // ---------------------------------------------------------------- JSON schema
 
-const BAD: &str = "const a: i32 = 1;\nexport function f(x: i32): bool {\n  return x == 2;\n}\nfunction g(a: i32): f64 {\n  return a;\n}\n";
+const BAD: &str = "const a: i32 = 1;\nexport function f(x: i32): bool {\n  return x == 2;\n}\nfunction g(a: i64): f64 {\n  return a;\n}\n";
 
 #[test]
 fn json_schema_snapshot() {
@@ -278,7 +278,7 @@ fn machine_applicable_fixes_apply_together_and_clear_their_codes() {
 
 #[test]
 fn alternatives_and_check_phase_fixes_are_maybe_incorrect() {
-    let src = "export function f(a: i32): f64 { return a; }\nexport function g(x: u8): u8 { return x as u8 | 1; }\n";
+    let src = "export function f(a: i64): f64 { return a; }\nexport function g(x: u8): u8 { return x as u8 | 1; }\n";
     let v = json(&oxi(&["check", "--json", "--stdin", "--stdin-path", "a.oxs"], &tmp("alt"), Some(src)));
     for dg in v["diagnostics"].as_array().unwrap() {
         for fx in dg["fixes"].as_array().unwrap() {
@@ -287,7 +287,7 @@ fn alternatives_and_check_phase_fixes_are_maybe_incorrect() {
             }
         }
     }
-    let src2 = "export function f(a: i32): f64 { return a; }\n";
+    let src2 = "export function f(a: i64): f64 { return a; }\n";
     let v = json(&oxi(&["check", "--json", "--stdin", "--stdin-path", "a.oxs"], &tmp("alt2"), Some(src2)));
     assert_eq!(v["diagnostics"][0]["code"], "OXS-E0100");
     assert_eq!(v["diagnostics"][0]["fixes"][0]["applicability"], "maybe-incorrect");
@@ -672,9 +672,11 @@ fn agent_test_record_still_holds() {
     assert_eq!(
         first,
         vec![
-            ("02_lerp.oxs".to_string(), vec!["OXS-E0100".to_string()]),
+            // 02_lerp and 08_stats failed with E0100 on i32 -> f64 until 8.Widen (D-37) made that lossless widening
+            // implicit; they now get the OXS-W0006 warning (integer operation widened after it was computed)
+            ("02_lerp.oxs".to_string(), vec!["OXS-W0006".to_string()]),
             ("05_parse_digits.oxs".to_string(), vec!["OXS-E0110".to_string()]),
-            ("08_stats.oxs".to_string(), vec!["OXS-E0100".to_string()]),
+            ("08_stats.oxs".to_string(), vec!["OXS-W0006".to_string()]),
         ]
     );
     let extra: Vec<_> = run("extra_first_try").into_iter().filter(|(_, c)| !c.is_empty()).collect();

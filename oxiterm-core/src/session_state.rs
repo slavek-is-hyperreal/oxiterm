@@ -178,6 +178,8 @@ pub struct SessionState {
     /// `0x12` caps bit 2: the client understands the `0x38` text-field frame (cell sessions). Per
     /// connection; an older cached page never sets it and so never receives the frame.
     pub text_fields_client: std::sync::atomic::AtomicBool,
+    /// `0x12` caps bit 3: the client sends `0x04` UTF-8 text-commit frames. Per connection.
+    pub text_commit_client: std::sync::atomic::AtomicBool,
     /// Indicates if the session is a web (WebSocket) session with DOM media overlay.
     pub is_web_client: std::sync::atomic::AtomicBool,
     /// The current relative page path for WebSocket announce.
@@ -191,6 +193,9 @@ pub struct SessionState {
     /// 0 = takeover (hardcoded at takeover site); 1 = idle; 2 = restart/unknown (default).
     /// Written by the event loop's idle path; read by the transport's frame sink on drop.
     pub death_reason: std::sync::atomic::AtomicU8,
+    /// Developer / hot-reload diagnostic mode (N-1): when false (production default), the
+    /// script error banner shows only a generic message while full details stay in server logs.
+    pub dev_mode: std::sync::atomic::AtomicBool,
 }
 
 impl SessionState {
@@ -209,11 +214,13 @@ impl SessionState {
             display_list_client: std::sync::atomic::AtomicBool::new(false),
             display_list_v3: std::sync::atomic::AtomicBool::new(false),
             text_fields_client: std::sync::atomic::AtomicBool::new(false),
+            text_commit_client: std::sync::atomic::AtomicBool::new(false),
             is_web_client: std::sync::atomic::AtomicBool::new(false),
             current_page: RwLock::new(None),
             app_base_dir: RwLock::new(None),
             identity: RwLock::new(None),
             death_reason: std::sync::atomic::AtomicU8::new(2),
+            dev_mode: std::sync::atomic::AtomicBool::new(false),
         }
     }
 

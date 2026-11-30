@@ -37,3 +37,7 @@ Two roadmaps replace every earlier plan of this repository (`docs/history/oxi-ui
 ## Machine-readable status
 
 `oxiui.md` section 3 (Done) has the stage id in the first cell and the merge date plus 7-hex hash in the last cell of each row. `oxiscript.md` keeps a table with the columns `Stage | Status | Merged`. See consistency.md "Cross-cutting" for what `sites/build.mjs` has to read.
+
+## Public (visitor) versions
+
+`public/oxiui.md` and `public/oxiscript.md` are the plain-English versions (and `public/pl/oxiui.md`, `public/pl/oxiscript.md` the Polish ones, used by the Polish site; the Latin site falls back to English) that `sites/build.mjs` uses for the Roadmap pages of the websites: an intro, groups, and one row `Stage | Name | Plain description` per stage. Status still comes only from the status tables above. **Every new stage needs a row in BOTH the English and the Polish public file, and a place in the same group in both, or the site build fails** (a row without a stage only warns; the Polish and English files must list exactly the same ids). In the Polish files keep the parser markers in English (`## Groups`, `## Stages`, `## Wave log`, `Stages:`, the table header) and translate only names and descriptions. No stage ids, decision ids or jargon in descriptions; keep them under about 200 characters. The wave log (measured times) is read from `oxiscript.md` section 11; a new wave row needs a stage row in a public file (or an alias in `WAVE_ALIAS` in `sites/build.mjs`).

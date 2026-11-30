@@ -1,0 +1,67 @@
+function expectOk(expr: string, want: i32): string | null {
+  const r = calculate(expr);
+  switch (r.kind) {
+    case "ok":
+      if (r.value !== want) {
+        return `"${expr}" should be ${want}, but the calculator says ${r.value}`;
+      }
+      return null;
+    case "err":
+      return `"${expr}" should be ${want}, but the calculator says error: ${r.error}`;
+  }
+}
+
+function expectErr(expr: string, want: string): string | null {
+  const r = calculate(expr);
+  switch (r.kind) {
+    case "ok":
+      return `"${expr}" should be an error (${want}), but the calculator says ${r.value}`;
+    case "err":
+      if (r.error !== want) {
+        return `"${expr}" should give the error "${want}", but it gives "${r.error}"`;
+      }
+      return null;
+  }
+}
+
+function check_plus(): string | null {
+  return expectOk("12 + 30", 42);
+}
+
+function check_minus_times(): string | null {
+  const a = expectOk("10 - 3", 7);
+  if (a !== null) {
+    return a;
+  }
+  return expectOk("6 * 7", 42);
+}
+
+function check_divide(): string | null {
+  const a = expectOk("20 / 4", 5);
+  if (a !== null) {
+    return a;
+  }
+  return expectErr("7 / 0", "cannot divide by zero");
+}
+
+function check_bad_number(): string | null {
+  return expectErr("x * 2", "not a number: x");
+}
+
+function check_bad_shape(): string | null {
+  const a = expectErr("1 +", "expected: number operator number");
+  if (a !== null) {
+    return a;
+  }
+  return expectErr("1 ^ 2", "unknown operator: ^");
+}
+
+function check_report(): string | null {
+  if (report("12 + 30") !== "12 + 30 = 42") {
+    return `report("12 + 30") should be "12 + 30 = 42", but it is "${report("12 + 30")}"`;
+  }
+  if (report("7 / 0") !== "error: cannot divide by zero") {
+    return `report("7 / 0") should be "error: cannot divide by zero", but it is "${report("7 / 0")}"`;
+  }
+  return null;
+}

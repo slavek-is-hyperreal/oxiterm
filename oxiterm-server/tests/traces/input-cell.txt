@@ -386,7 +386,7 @@ grid:
   ||
   ||
   ||
-  |               \u{d}|
+  ||
   |                Name:|
   |                ┌──────────┐|
   |                │__________│|
@@ -410,7 +410,7 @@ grid:
   style 1: 0-79 fg=c15 bg=c0
   style 2: 0-79 fg=c15 bg=c0
   style 3: 0-79 fg=c15 bg=c0
-  style 4: 0-14 fg=c15 bg=c0 | 15-15 fg=c2 bg=reset | 16-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
   style 5: 0-79 fg=c15 bg=c0
   style 6: 0-79 fg=c15 bg=c0
   style 7: 0-79 fg=c15 bg=c0

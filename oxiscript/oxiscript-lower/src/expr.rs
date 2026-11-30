@@ -100,6 +100,16 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             return o;
         }
         let (fk, tk) = (self.kind(from), self.kind(to));
+        // implicit lossless numeric widening (D-37): the exact conversion `as` performs
+        if let (TyKind::Num(_), TyKind::Num(_)) = (&fk, &tk) {
+            let (Some(v), Some(tr)) = (o.v, self.lw.repr(to)) else { return o };
+            if self.fb.ty(v) == &tr {
+                return o;
+            }
+            let r = self.fb.emit1(Op::Conv { ovf: Ovf::Trap, a: v }, tr);
+            self.drop_o(o);
+            return Opnd::borrowed(r);
+        }
         if matches!(tk, TyKind::Void) {
             self.drop_o(o);
             return Opnd::void();
@@ -242,13 +252,12 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 let r = self.fb.emit1(Op::Call { callee: h, args: vec![v] }, It::Str);
                 Opnd::owned(r)
             }
-            It::F64 | It::F32 => {
-                let x = if t == It::F32 {
-                    self.fb.emit1(Op::Conv { ovf: Ovf::Trap, a: v }, It::F64)
-                } else {
-                    v
-                };
-                let r = self.fb.emit1(Op::StrFromF64 { x }, It::Str);
+            It::F64 => {
+                let r = self.fb.emit1(Op::StrFromF64 { x: v }, It::Str);
+                Opnd::owned(r)
+            }
+            It::F32 => {
+                let r = self.fb.emit1(Op::StrFromF32 { x: v }, It::Str);
                 Opnd::owned(r)
             }
             t if t.is_int() => {
@@ -705,7 +714,11 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
     /// The type of field `index` of `owner` as seen through the object expression `obj`.
     pub fn field_decl_ty(&mut self, obj: &Expr, owner: DefId, index: u32) -> Ty {
         let ot = self.ty_of(strip(obj).id);
-        let args: Vec<Ty> = match self.kind(ot) {
+        let inner = match self.kind(ot) {
+            TyKind::Nullable(i) => i,
+            _ => ot,
+        };
+        let args: Vec<Ty> = match self.kind(inner) {
             TyKind::Adt(_, a) => a.to_vec(),
             TyKind::Variants(_, a, _) => a.to_vec(),
             _ => Vec::new(),
@@ -1237,8 +1250,19 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             }
         };
         if t.is_float() && ibo == IB::Rem {
-            self.lw.err("OXS-E0703", "remainder on floats".to_string(), Some(e.span));
-            return Opnd::void();
+            let sym = if t == It::F32 {
+                self.lw.ensure_fmod_f32()
+            } else {
+                self.lw.ensure_fmod_f64()
+            };
+            let r = self.fb.emit1(
+                Op::Call {
+                    callee: sym,
+                    args: vec![av, bv],
+                },
+                t,
+            );
+            return Opnd::borrowed(r);
         }
         let r = self.fb.emit1(Op::Bin { op: ibo, ovf, a: av, b: bv }, t);
         Opnd::borrowed(r)

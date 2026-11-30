@@ -45,6 +45,9 @@ pub struct ServerConfig {
     pub archaic_policy: oxiterm_proto::style::ArchaicPolicy,
     /// Target application backend server URL override.
     pub app_server_url: Option<String>,
+    /// Expose detailed script compile/trap diagnostics in the page banner (`OXITERM_DEV=1`).
+    #[serde(default)]
+    pub dev_mode: bool,
 }
 
 /// Dynamic session configuration limits.
@@ -80,6 +83,7 @@ impl Default for OxiTermConfig {
                 a11y_mode: false,
                 archaic_policy: oxiterm_proto::style::ArchaicPolicy::Auto,
                 app_server_url: None,
+                dev_mode: false,
             },
             session: SessionConfig {
                 max_sessions: 100,
@@ -140,6 +144,9 @@ impl OxiTermConfig {
         }
         if let Ok(archaic) = std::env::var("OXITERM_ARCHAIC") {
             config.server.archaic_policy = archaic.parse().map_err(|e: String| anyhow::anyhow!(e))?;
+        }
+        if let Ok(dev) = std::env::var("OXITERM_DEV") {
+            config.server.dev_mode = dev == "true" || dev == "1";
         }
         config.validate()?;
         Ok(config)

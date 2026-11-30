@@ -209,7 +209,7 @@ fn b_readback_row_padding_exact() {
         for y in 0..h {
             for x in 0..w {
                 // one 1x1-pixel fill per pixel, coded colour
-                items.push(fill(x as f32 / cw, y as f32 / ch, 1.0 / cw, 1.0 / ch, 0.0, tc((x & 255) as u8, (x >> 8) as u8 * 16 + y as u8, 77)));
+                items.push(fill(x as f32 / cw, y as f32 / ch, 1.0 / cw, 1.0 / ch, 0.0, tc((x & 255) as u8, ((x >> 8) as u8).wrapping_mul(16).wrapping_add(y as u8), 77)));
             }
         }
         let img = sink.render(&lst(items), w, h).expect("render");

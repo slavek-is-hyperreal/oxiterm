@@ -111,8 +111,8 @@ impl CellSink {
                 };
                 Self::set(
                     buffer,
-                    x0 + x,
-                    y0 + y,
+                    x0.saturating_add(x),
+                    y0.saturating_add(y),
                     Cell {
                         ch: c.ch,
                         fg: c.fg,
@@ -131,9 +131,21 @@ impl CellSink {
 
     fn fill(buffer: &mut CellBuffer, rect: RectF, fg: AnsiColor, bg: AnsiColor) {
         let (x0, y0, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
-        for y in 0..h {
-            for x in 0..w {
-                Self::set(buffer, x0 + x, y0 + y, Cell { ch: ' ', fg, bg, ..Default::default() });
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let x_start = if x0 < 0 { 0i32.saturating_sub(x0) } else { 0 };
+        let y_start = if y0 < 0 { 0i32.saturating_sub(y0) } else { 0 };
+        let x_end = w.min(i32::from(buffer.width).saturating_sub(x0));
+        let y_end = h.min(i32::from(buffer.height).saturating_sub(y0));
+        for y in y_start..y_end {
+            for x in x_start..x_end {
+                Self::set(
+                    buffer,
+                    x0.saturating_add(x),
+                    y0.saturating_add(y),
+                    Cell { ch: ' ', fg, bg, ..Default::default() },
+                );
             }
         }
     }
@@ -143,35 +155,45 @@ impl CellSink {
         if w <= 0 || h <= 0 {
             return;
         }
+        let (bw, bh) = (i32::from(buffer.width), i32::from(buffer.height));
         let mut put = |x: i32, y: i32, ch: char| {
             Self::set(buffer, x, y, Cell { ch, fg, bg, ..Default::default() });
         };
 
+        let right = x0.saturating_add(w - 1);
+        let bottom = y0.saturating_add(h - 1);
+
         // Corners
         put(x0, y0, c.top_left);
         if w > 1 {
-            put(x0 + w - 1, y0, c.top_right);
+            put(right, y0, c.top_right);
         }
         if h > 1 {
-            put(x0, y0 + h - 1, c.bot_left);
+            put(x0, bottom, c.bot_left);
         }
         if w > 1 && h > 1 {
-            put(x0 + w - 1, y0 + h - 1, c.bot_right);
+            put(right, bottom, c.bot_right);
         }
 
-        // Horizontal edges
-        for x in 1..(w - 1).max(0) {
-            put(x0 + x, y0, c.top);
+        // Horizontal edges (clipped to visible buffer x range)
+        let x_start = 1.max(if x0 < 0 { 0i32.saturating_sub(x0) } else { 0 });
+        let x_end = (w - 1).min(bw.saturating_sub(x0));
+        for x in x_start..x_end {
+            let px = x0.saturating_add(x);
+            put(px, y0, c.top);
             if h > 1 {
-                put(x0 + x, y0 + h - 1, c.bot);
+                put(px, bottom, c.bot);
             }
         }
 
-        // Vertical edges
-        for y in 1..(h - 1).max(0) {
-            put(x0, y0 + y, c.left);
+        // Vertical edges (clipped to visible buffer y range)
+        let y_start = 1.max(if y0 < 0 { 0i32.saturating_sub(y0) } else { 0 });
+        let y_end = (h - 1).min(bh.saturating_sub(y0));
+        for y in y_start..y_end {
+            let py = y0.saturating_add(y);
+            put(x0, py, c.left);
             if w > 1 {
-                put(x0 + w - 1, y0 + y, c.right);
+                put(right, py, c.right);
             }
         }
     }
@@ -211,13 +233,13 @@ impl CellSink {
             skip: false,
         };
         for g in glyphs {
-            let x = ox + g.x as i32;
-            let y = oy + g.y as i32;
+            let x = ox.saturating_add(g.x as i32);
+            let y = oy.saturating_add(g.y as i32);
             Self::set(buffer, x, y, style(g.ch));
             // Continuation cells of wide glyphs: styled spaces, clipped on the right edge.
             for i in 1..(g.advance as i32) {
-                if x + i < clip_right {
-                    Self::set(buffer, x + i, y, style(' '));
+                if x.saturating_add(i) < clip_right {
+                    Self::set(buffer, x.saturating_add(i), y, style(' '));
                 }
             }
         }

@@ -23,15 +23,28 @@ pub struct Options {
     pub lower_all: bool,
     /// Compilation target (docs/oxiscript/abi.md 3.6); recorded in the manifest.
     pub target: oxiscript_wasm::Target,
+    /// Maximum number of generic instantiations before `OXS-E0701` (default [`crate::MAX_INSTANCES`]).
+    pub max_instantiations: usize,
+    /// When `runtime == RuntimeMode::Linked`, link the debug build of `oxiscript-rc`
+    /// (requires the `debug-runtime` feature of `oxiscript-wasm`).
+    pub debug_runtime: bool,
+    /// OxiIR optimisation level (stage 8.Perf): 0 = exactly what the lowering emitted
+    /// (the reference for the differential harness), 1 = retain/release elision
+    /// (`oxiscript_ir::opt`). `Options::default()` reads the environment variable `OXI_OPT`
+    /// (`0` or `1`) when set, so a whole test suite can run at either level.
+    pub opt_level: u8,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Options {
-            runtime: oxiscript_wasm::RuntimeMode::Stub,
+            runtime: oxiscript_wasm::RuntimeMode::Linked,
             validate_output: true,
             lower_all: false,
             target: oxiscript_wasm::Target::Device,
+            max_instantiations: crate::MAX_INSTANCES,
+            debug_runtime: false,
+            opt_level: default_opt_level(),
         }
     }
 }
@@ -43,6 +56,18 @@ pub struct CompileOutput {
     pub needs: Vec<Need>,
     /// Warnings of the lowering (none today).
     pub notes: Vec<Diagnostic>,
+    /// Number of generic instantiations created during lowering.
+    pub instantiations: usize,
+    /// Static retain/release numbers of the optimiser (all zero effect at `opt_level` 0).
+    pub opt_stats: ir::opt::OptStats,
+}
+
+/// Default optimisation level (see [`Options::opt_level`]).
+pub const DEFAULT_OPT_LEVEL: u8 = 1;
+
+/// [`DEFAULT_OPT_LEVEL`], or the value of the environment variable `OXI_OPT` when set.
+pub fn default_opt_level() -> u8 {
+    std::env::var("OXI_OPT").ok().and_then(|v| v.parse::<u8>().ok()).unwrap_or(DEFAULT_OPT_LEVEL)
 }
 
 /// A lowered program: the module and the capabilities (`needs`, in `oxi_init` order) it uses.
@@ -51,6 +76,8 @@ pub struct Lowered {
     pub needs: Vec<Need>,
     /// Warnings (none today; unfit exports are `OXS-E0121` errors in the checker).
     pub notes: Vec<Diagnostic>,
+    /// Number of generic instantiations created during lowering.
+    pub instantiations: usize,
 }
 
 fn check_diags(ck: &Checked) -> Diagnostics {
@@ -73,6 +100,16 @@ pub fn lower_full(ck: &mut Checked, interfaces: &[Interface]) -> Result<Lowered,
 
 /// [`lower_full`] with the choice of lowering all code (`all`) or only the reachable part.
 pub fn lower_with(ck: &mut Checked, interfaces: &[Interface], all: bool) -> Result<Lowered, Diagnostics> {
+    lower_with_budget(ck, interfaces, all, crate::MAX_INSTANCES)
+}
+
+/// [`lower_with`] with an explicit generic-instantiation budget (`OXS-E0701` when exceeded).
+pub fn lower_with_budget(
+    ck: &mut Checked,
+    interfaces: &[Interface],
+    all: bool,
+    max_instantiations: usize,
+) -> Result<Lowered, Diagnostics> {
     if !ck.ok() {
         return Err(check_diags(ck));
     }
@@ -84,6 +121,7 @@ pub fn lower_with(ck: &mut Checked, interfaces: &[Interface], all: bool) -> Resu
         .collect();
     let mut lw = Lw::new(ck, &asts, interfaces.to_vec(), "program");
     lw.lower_all = all;
+    lw.max_instances = max_instantiations;
     lw.run()
 }
 
@@ -131,7 +169,13 @@ impl<'c, 'a> Lw<'c, 'a> {
         self.out.funcs.push(main);
         let module = std::mem::take(&mut self.out);
         let notes = std::mem::take(&mut self.notes);
-        Ok(Lowered { module, needs, notes })
+        let instantiations = self.instances;
+        Ok(Lowered {
+            module,
+            needs,
+            notes,
+            instantiations,
+        })
     }
 
     /// Queue every non-generic function, method and constructor of every module.
@@ -612,7 +656,14 @@ pub fn compile_program(
     if !ck.ok() {
         return Err(check_diags(&ck));
     }
-    let Lowered { module, needs, notes } = lower_with(&mut ck, interfaces, opts.lower_all)?;
+    let Lowered {
+        module,
+        needs,
+        notes,
+        instantiations,
+    } = lower_with_budget(&mut ck, interfaces, opts.lower_all, opts.max_instantiations)?;
+    let mut module = module;
+    let opt_stats = ir::opt::optimize(&mut module, opts.opt_level);
     let errs = ir::host::verify_with_interfaces(&module, ir::VerifyOptions::default(), interfaces);
     if !errs.is_empty() {
         return Err(Diagnostics(
@@ -628,10 +679,19 @@ pub fn compile_program(
         runtime: opts.runtime,
         validate_output: opts.validate_output,
         target: opts.target,
+        debug_runtime: opts.debug_runtime,
+        opt: opts.opt_level,
         ..oxiscript_wasm::CompileOptions::default()
     };
     let wasm = oxiscript_wasm::compile(&module, &copts).map_err(|d| convert_wasm(&d))?;
-    Ok(CompileOutput { wasm, module, needs, notes })
+    Ok(CompileOutput {
+        wasm,
+        module,
+        needs,
+        notes,
+        instantiations,
+        opt_stats,
+    })
 }
 
 /// Check, lower, verify and compile a single source file to Wasm bytes. Notes of the lowering are dropped;

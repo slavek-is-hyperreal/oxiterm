@@ -16,7 +16,7 @@ edit -> oxi check --json -> apply machine-applicable fixes -> repeat until "ok":
 <!-- oxs-core:begin -->
 ## What differs from TypeScript
 
-1. **Numbers.** There is no `number`. Integers are `i8 i16 i32 i64 u8 u16 u32 u64`, floats are `f32 f64`. An unsuffixed integer literal takes the type its context needs (default `i32`), a float literal defaults to `f64`; suffixes fix the type (`200u8`, `1.5f32`; `1f32` is wrong, write `1.0f32`). Types never mix implicitly: convert with `as` (`n as f64`); a literal adapts to its context but a typed variable never does (`const x: f64 = n` with `n: i32` fails). `as` binds looser than `+ - * /`, so `a + b as f64` is `(a + b) as f64`: write `(a as f64) + (b as f64)`. Integer `/` yields an integer: to average, convert both operands first. Integer overflow traps; `+%` wraps and `+|` saturates; integer `/` truncates.
+1. **Numbers.** There is no `number`. Integers are `i8 i16 i32 i64 u8 u16 u32 u64`, floats are `f32 f64`. An unsuffixed integer literal takes the type its context needs (default `i32`), a float literal defaults to `f64`; suffixes fix the type (`200u8`, `1.5f32`; `1f32` is wrong, write `1.0f32`). Types never mix inside an expression: `a + b` with `i32` and `i64` is an error, so is `a < b`; convert with `as` (`n as f64`). The one exception is a lossless widening of a whole value at an assignment or initialiser with a declared type (`const x: f64 = n` with `n: i32`), a call argument (functions, methods, constructors, host calls) and a `return`. Allowed: `i8`→`i16`→`i32`→`i64`, `u8`→`u16`→`u32`→`u64`, an unsigned type to a strictly wider signed one (`u8`→`i16`, `u16`→`i32`, `u32`→`i64`), `f32`→`f64`, `i8 i16 u8 u16`→`f32`, `i8 i16 i32 u8 u16 u32`→`f64`. Everything else needs `as`: narrowing, signed to unsigned, `i32`→`f32`, `i64`/`u64`→`f64`, float to integer. It never applies to array element types (`i32[]` is not `i64[]`), to `T | null`, to object-literal fields (`{ x: n }`), array-literal elements, `Ok(n)`, `c ? a : b`, or a parameter whose type parameter is inferred from this call's own arguments (`pick(a, b)`, `mk(n)`); `id<i64>(n)` and a method of a `Box<i64>` widen. Widening an integer `a / b` or `a * b` still computes it in the narrow type (`const m: f64 = a / b` divides integers, warning `OXS-W0006`): convert the operands first. `as` binds looser than `+ - * /`, so `a + b as f64` is `(a + b) as f64`: write `(a as f64) + (b as f64)`. Integer `/` yields an integer: to average, convert both operands first. Integer overflow traps; `+%` wraps and `+|` saturates; integer `/` truncates.
 2. **`===` and `!==` only.** `==` is `OXS-E0005`. `===` is not defined on structs, arrays or unions: compare fields.
 3. **`;` is mandatory** after every statement (`OXS-E0004`). `oxi check --fix` inserts it (`oxi check --fix-only semicolons` inserts only the `;`, and the VS Code extension does that on save; a `;` is never added where it would change the meaning, e.g. before a line that starts with `(` or `[`). `oxi fmt` refuses a file with syntax errors: fix first, then format.
 4. **No exceptions.** No `throw`, `try`, `catch`. A function that can fail returns `Result<T, E>` (`Ok(v)`, `Err(e)`); `e?` unwraps `Ok` or returns the `Err` from the current function, which must itself return `Result<_, E>` with the same `E` (there is no automatic error conversion: map a different error with a `switch` first).
@@ -34,6 +34,19 @@ Every block below is a whole module that passes `oxi check`.
 ```oxs
 export function average(total: i64, count: i32): f64 {
   return (total as f64) / (count as f64);
+}
+```
+
+A lossless widening needs no `as` at an assignment, a call argument or a `return` (`i32` to `f64`, `u8` to `i32`, `f32` to `f64`), never inside `a + b`.
+
+```oxs
+function half(x: f64): f64 {
+  return x / 2.0;
+}
+
+export function mean(n: i32, small: u8): f64 {
+  const wide: i64 = small;
+  return half(n) + half(wide as f64);
 }
 ```
 
@@ -161,7 +174,7 @@ export function size(s: string): i32 {
 ```
 
 ```oxs-err OXS-E0100
-export function widen(n: i32): f64 {
+export function widen(n: i64): f64 {
   return n;
 }
 ```
@@ -189,4 +202,4 @@ const p = { x: 1.0, y: 2.0 };
 
 * `main.oxs`: the program. `oxi.toml`: name, version, `needs` (the host interfaces `main` receives, in parameter order; `oxi check` enforces it). `idl/*.idl`: host interfaces declared by this project (placeholders until the real capabilities ship).
 * `oxi explain <code>`: every diagnostic code. Language reference: `docs/oxiscript/grammar.md` in the OxiScript repository (section 6 is the list of differences above, with reasons).
-* `oxi run` and `oxi build` are not available until the compiler back end lands; `oxi check` is the gate today.
+* `oxi run [file]` compiles and runs `main` in the sandboxed wasmi runtime (`host:log@1`, `host:state@1`); `oxi build [file] [-o out.wasm]` emits a `.wasm` module; `oxi check` is the fast type-check gate.

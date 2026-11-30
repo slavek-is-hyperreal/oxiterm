@@ -1,0 +1,112 @@
+#![allow(clippy::doc_markdown, clippy::case_sensitive_file_extension_comparisons)]
+//! `oxi-native`: build and run OxiScript modules through w2c2.
+//!
+//! ```text
+//! oxi-native build FILE.(oxs|wasm) [-o EXE] [--opt 0|1|2] [--unchecked]
+//! oxi-native run   FILE.(oxs|wasm) [--call NAME [i32:N ...]]... [--no-deinit] [--max-pages N] [--diff]
+//! ```
+//! `run --diff` runs the module on wasmi too and exits 1 when the transcripts differ.
+
+use oxiscript_native::{build_exe, compare, run_native, run_reference, Arg, BuildOptions, Call, Script, Toolchain};
+use std::path::PathBuf;
+
+fn load(path: &str) -> Result<Vec<u8>, String> {
+    if path.ends_with(".oxs") {
+        let src = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        let ifaces = oxiscript_native_host::provided_interfaces();
+        oxiscript_lower::compile_source(&src, &ifaces, &oxiscript_lower::Options::default()).map_err(|e| format!("{path}: compile failed:\n{e}"))
+    } else {
+        std::fs::read(path).map_err(|e| format!("{path}: {e}"))
+    }
+}
+
+fn real_main() -> Result<i32, String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cmd = args.first().map(String::as_str).ok_or("usage: oxi-native build|run FILE ...")?;
+    let file = args.get(1).ok_or("missing FILE")?;
+    let wasm = load(file)?;
+    let tc = Toolchain::discover()?;
+    let mut opts = BuildOptions::default();
+    let mut script = Script::default();
+    let (mut out, mut diff) = (None, false);
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-o" => {
+                i += 1;
+                out = args.get(i).cloned();
+            }
+            "--opt" => {
+                i += 1;
+                opts.opt = args.get(i).cloned().ok_or("--opt needs a value")?;
+            }
+            "--unchecked" => opts.checks = false,
+            "--no-deinit" => script.deinit = false,
+            "--diff" => diff = true,
+            "--max-pages" => {
+                i += 1;
+                script.max_pages = args.get(i).and_then(|v| v.parse().ok()).ok_or("--max-pages needs a number")?;
+            }
+            "--call" => {
+                i += 1;
+                let name = args.get(i).cloned().ok_or("--call needs a name")?;
+                let mut a = Vec::new();
+                while i + 1 < args.len() && !args[i + 1].starts_with("--") && args[i + 1] != "-o" {
+                    i += 1;
+                    a.push(Arg::parse(&args[i])?);
+                }
+                script.calls.push(Call { name, args: a });
+            }
+            other => return Err(format!("unknown option `{other}`")),
+        }
+        i += 1;
+    }
+    let exe = build_exe(&tc, &wasm, &opts)?;
+    eprintln!("oxi-native: {} ({} bytes, {}{})", exe.path.display(), exe.bytes, if exe.cached { "cached" } else { "built" }, if exe.cached { String::new() } else { format!(" in {:.1} s", exe.build_ms / 1e3) });
+    match cmd {
+        "build" => {
+            if let Some(o) = out {
+                std::fs::copy(&exe.path, PathBuf::from(&o)).map_err(|e| format!("{o}: {e}"))?;
+                println!("{o}");
+            } else {
+                println!("{}", exe.path.display());
+            }
+            Ok(0)
+        }
+        "run" => {
+            let n = run_native(&exe.path, &script)?;
+            for l in &n.lines {
+                println!("{l}");
+            }
+            if !n.stderr.is_empty() {
+                eprint!("{}", n.stderr);
+            }
+            if diff {
+                let r = run_reference(&wasm, &script)?;
+                return match compare(&r, &n.lines) {
+                    Ok(()) => {
+                        eprintln!("oxi-native: wasmi and native transcripts are identical ({} lines)", r.len());
+                        Ok(0)
+                    }
+                    Err(e) => {
+                        eprintln!("oxi-native: DIFFERENT: {e}");
+                        Ok(1)
+                    }
+                };
+            }
+            Ok(n.exit_code.unwrap_or(1))
+        }
+        other => Err(format!("unknown command `{other}`")),
+    }
+}
+
+fn main() {
+    match real_main() {
+        Ok(0) => {}
+        Ok(c) => std::process::exit(c),
+        Err(e) => {
+            eprintln!("oxi-native: {e}");
+            std::process::exit(2);
+        }
+    }
+}

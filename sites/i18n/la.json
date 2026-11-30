@@ -26,7 +26,7 @@
     "demoWeight": "Nihil usquam mittitur: pagina a WebAssembly in instrumento tuo pingitur.",
     "demoTitle": "Demonstratio OxiUI viva",
     "showSource": "Fontem THTML ostende",
-    "roadmapSource": "In aedificatione ex docs/roadmap/ in repositorio gignitur (tabulae status consiliorum OxiUI et OxiScript); annales undarum sectio undecima consilii OxiScript est.",
+    "roadmapSource": "Status in aedificatione ex consiliis operis in docs/roadmap/ gignitur (consilia OxiUI et OxiScript). Nomina et descriptiones visitoribus scripta in docs/roadmap/public/ sunt. Tempora ex sectione undecima consilii OxiScript sumuntur.",
     "roadmapEnglishOnly": "Ipsum consilium Anglice tantum scriptum est.",
     "groups": "Greges",
     "stages": "Gradus",
@@ -34,7 +34,12 @@
     "colStatus": "Status",
     "colWhat": "Quid",
     "waveLog": "Annales undarum",
-    "waveLogIntro": "Tempora cuiusque partis mensurata, numerus errorum quos agens BAD ACTOR invenit, et commissum quod receptum est.",
+    "waveBuild": "Aedificatio",
+    "waveReview": "Oppugnatio",
+    "waveFixes": "Emendationes",
+    "waveFound": "Errores inventi",
+    "about": "circiter",
+    "notRecorded": "non notatum",
     "state": {
       "done": "perfectum",
       "active": "in opere",
@@ -228,17 +233,25 @@
             "x": "Ex textu ad pixela"
           },
           {
+            "t": "widget",
+            "id": "pipeline"
+          },
+          {
+            "t": "h3",
+            "x": "How the pipeline fits together"
+          },
+          {
             "t": "ol",
             "items": [
               "Paginam in THTML scribis (arcae, textus, bullae, campi) et in TCSS ornas (colores, margines, dispositio flex, in cellulis integris).",
-              "Nucleus eam resolvit, disponit, et indicem pingendi gignit: areas coloratas, margines, vias, et series glyphorum locatas.",
-              "Cliens indicem pingit. Cliens terminalis eum in cellulas et notas regentes vertit, cliens perlustratoris in tabula pingit, cliens instrumenti in velo pinget.",
-              "Clicationes et claves ut eventa redeunt. Actiones insitae (`inc:count`, `toggle:open`, `set:tab=a`) a nucleo peraguntur; cetera ad servum applicationis tuum eunt."
+              "The core parses it, keeps the state, lays it out and produces a display list: fills, borders, paths and positioned glyph runs.",
+              "A sink draws the list. The terminal sink turns it into cells and escape codes over SSH, the browser paints it on a canvas (the server sends cell diffs or the list; local mode runs the core in the page), the software sink draws it to a framebuffer or PNG, the GPU sink to a PNG, and a screen reader gets a text tree (`--a11y`) or an ARIA mirror.",
+              "Clicks and keys come back as events. The core runs built-in actions (`inc:count`, `toggle:open`, `set:tab=a`) on its own state and loads pages (`page.thtml`); actions are also sent to your App Server over HTTP, which can answer with state patches."
             ]
           },
           {
             "t": "h2",
-            "x": "Tria loca ubi nucleus agit"
+            "x": "Where the core runs"
           },
           {
             "t": "table",
@@ -264,9 +277,14 @@
                 "agit"
               ],
               [
-                "Instrumentum (ESP32, consola Linux, Android)",
-                "In ipso instrumento",
-                "destinatum"
+                "Linux framebuffer (OxiDE)",
+                "The renderer runs there and a software sink draws the page to a framebuffer or DRM screen (explicit opt-in); the core event loop does not run there yet, so no input (7.2b)",
+                "partly"
+              ],
+              [
+                "Native window, ESP32 screens, Android",
+                "On the device",
+                "planned"
               ]
             ]
           },
@@ -536,6 +554,65 @@
         "cmd": "oxiterm-cli serve your-page.thtml",
         "p2": "Servitor SSH publicus nondum operatur. Eum in machina tua exsequere."
       }
+    },
+    "pipeline": {
+      "title": "Pipeline from a THTML page to the screen",
+      "desc": "Left to right: the page source goes into the core (parse, state, layout), which makes a display list. Sinks turn the list into a terminal, a browser canvas, a framebuffer, a GPU image or a text tree for screen readers. Clicks and keys come back to the core as events, and actions can reach your App Server over HTTP. Planned targets are drawn dashed.",
+      "src": {
+        "t": "Your page",
+        "s": "THTML markup|TCSS styles"
+      },
+      "core": {
+        "t": "Core",
+        "s": "oxiterm-renderer|+ oxiterm-core",
+        "parse": "Parse|THTML + TCSS cascade",
+        "state": "State and events|inc:, dec:, toggle:, set:",
+        "layout": "Layout|flex, whole cells"
+      },
+      "list": {
+        "t": "Display list",
+        "s": "fills, borders, paths,|positioned glyph runs"
+      },
+      "sinks": "Sinks: where the pixels come out",
+      "ssh": {
+        "t": "SSH terminal",
+        "s": "Cell sink: cells + escape codes|(Kitty/Sixel images, diff per frame)"
+      },
+      "web": {
+        "t": "Browser canvas, server-driven",
+        "s": "WebSocket to a thin client: cell diff,|or the display list with ?gui=1"
+      },
+      "local": {
+        "t": "Browser, local (WebAssembly)",
+        "s": "The core itself runs in the page (7.1):|display list on a canvas, no server"
+      },
+      "fb": {
+        "t": "Framebuffer screen (OxiDE)",
+        "s": "Software sink: PNG, /dev/fb0, DRM (opt-in).|Draws a page; no input loop yet (7.2b)"
+      },
+      "gpu": {
+        "t": "GPU image (wgpu)",
+        "s": "Headless GPU sink to PNG (5.2).|Native window: not yet (5.3-5.7)"
+      },
+      "sr": {
+        "t": "Screen reader",
+        "s": "--a11y: linear text over SSH.|GUI and local browser: ARIA mirror"
+      },
+      "future": {
+        "t": "Planned",
+        "s": "Native window, ESP32 screens,|Android shell (7.3)"
+      },
+      "app": {
+        "t": "Your App Server",
+        "s": "any language|over HTTP"
+      },
+      "appEdge": "action out,|state patch back",
+      "events": "Events: clicks and keys",
+      "status": {
+        "done": "works",
+        "partial": "partly",
+        "planned": "planned"
+      }
     }
   },
   "oxiscript": {
@@ -544,6 +621,7 @@
       "ts": "Pro programmatoribus TypeScript",
       "tour": "Itinerarium",
       "course": "Cursus",
+      "reference": "Reference",
       "roadmap": "Iter"
     },
     "pages": {
@@ -786,8 +864,8 @@
       "course": {
         "title": "Cursus: a nihilo ad heroem",
         "h1": "Cursus: a nihilo ad heroem",
-        "desc": "Cursus destinatus a prima variabili ad parvam intellegentiam artificialem, Polonice, Anglice et Latine, cum via pro parente et puero.",
-        "lead": "Mox. Quaeque lectio brevis textus erit, cum editore, bulla Curre et aestimatione automatica, remediis compilatoris pro indiciis. Haec est designatio.",
+        "desc": "A course from the first variable to a small project, in English and Polish: short lessons, an editor in the page, and automatic checks that run in your browser.",
+        "lead": "Short lessons with an editor in the page. Write the code, press Run to see it work, press Check answers to see which parts are right. Nothing to install, nothing leaves your browser.",
         "blocks": [
           {
             "t": "widget",
@@ -803,7 +881,19 @@
           },
           {
             "t": "note",
-            "x": "Nondum exstructum. Bulla Curre iam in palaestra operatur; lectiones et aestimatio adhuc scribendae sunt."
+            "x": "Levels 0 to 2 are here, as text. A version where programs draw pictures comes later. Lessons are first drafts: if a sentence confuses you, that is a bug in the course, not in you."
+          }
+        ]
+      },
+      "reference": {
+        "title": "Reference",
+        "h1": "Reference",
+        "desc": "The changelog, the standard library, the differences from TypeScript and every reason code of OxiScript, generated from the project's documentation.",
+        "lead": "Where to look things up. These pages are generated from the files in the repository, so they match the version of the tools on this site.",
+        "blocks": [
+          {
+            "t": "widget",
+            "id": "reference"
           }
         ]
       },
@@ -1010,6 +1100,74 @@
           }
         ]
       }
+    },
+    "lesson": {
+      "course": "Course",
+      "level": "Level {n}: {name}",
+      "count": "Lesson {i} of {n}",
+      "editor": "Your code",
+      "run": "Run",
+      "check": "Check answers",
+      "reset": "Start over",
+      "resetConfirm": "Press again to confirm",
+      "resetAsk": "This throws away your changes. Press the button again to confirm.",
+      "resetDone": "Back to the starter code.",
+      "ready": "Ready. Edit the code, then Run it or Check answers.",
+      "checking": "Checking...",
+      "checksTitle": "Checks",
+      "solution": "Show a solution",
+      "solutionNote": "Try first. Looking is allowed, but typing it yourself is what teaches.",
+      "allPass": "All checks passed. Well done!",
+      "somePass": "{n} of {m} checks passed.",
+      "needsFn": "The checks could not find what they need in your code (for example a function with the expected name and parameters). Compare it with the starter code.",
+      "state_pass": "passed",
+      "state_fail": "not yet",
+      "state_trap": "stopped",
+      "state_notrun": "not run",
+      "state_checking": "checking",
+      "next": "Next lesson",
+      "prev": "Previous lesson",
+      "toCourse": "All lessons",
+      "later": "Coming later"
+    },
+    "reference": {
+      "englishNote": "This page is generated from the project's documentation and is in English. Compiler messages stay in English; translations of them are planned.",
+      "items": {
+        "changelog": {
+          "title": "Changelog",
+          "desc": "What changed in every OxiScript release."
+        },
+        "std": {
+          "title": "Standard library",
+          "desc": "Every function of std/math, std/string, std/array, std/result and std/collections."
+        },
+        "differences": {
+          "title": "Differences from TypeScript",
+          "desc": "What looks the same but is not, with whole examples that compile."
+        },
+        "codes": {
+          "title": "Reason codes",
+          "desc": "Every code the compiler can report (OXS-E0005 and the rest), with its meaning and a fix."
+        },
+        "llms": {
+          "title": "llms.txt",
+          "desc": "The whole language on one page, written for AI models."
+        }
+      },
+      "colCode": "Code",
+      "colSeverity": "Kind",
+      "colTitle": "Meaning",
+      "severityError": "error",
+      "severityWarning": "warning",
+      "severityNote": "note",
+      "severityInternal": "internal error",
+      "phase": "reported by",
+      "message": "Message",
+      "howToFix": "How to fix",
+      "exampleBad": "An example that fails",
+      "exampleGood": "The same, fixed",
+      "explainCli": "In a terminal: oxi explain {code}",
+      "allCodes": "All reason codes"
     }
   }
 }

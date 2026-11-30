@@ -381,6 +381,25 @@ impl<'a> Checker<'a> {
                 }
                 let s = self.show(base);
                 let _ = (e, obj);
+                if base == STR && name.name == "length" {
+                    let idx = self.err_fix(
+                        "OXS-E0108",
+                        name.span,
+                        &[("name", &name.name), ("ty", &s)],
+                        Some(Fix::replace(
+                            "A string has a byte length in UTF-8: use `.byteLength`",
+                            name.span,
+                            "byteLength",
+                        )),
+                    );
+                    if let Some(d) = self.diags.get_mut(idx) {
+                        d.fixes.push(Fix {
+                            title: "For the number of characters use `s.chars().length`.".into(),
+                            edits: Vec::new(),
+                        });
+                    }
+                    return MemberOut::Err;
+                }
                 self.err("OXS-E0108", name.span, &[("name", &name.name), ("ty", &s)]);
                 MemberOut::Err
             }
@@ -818,7 +837,12 @@ impl<'a> Checker<'a> {
                 let target = self.tys.subst(cal.params[i], &m);
                 let t = arg_tys[i];
                 if !failed {
-                    self.coerce_to(a, t, target);
+                    // no widening into a type argument inferred from this call's own arguments (or the expected type); a parameter type known before inference (explicit type arguments, an instantiated class) widens like any other
+                    if targs.is_empty() && solve.iter().any(|p| self.tys.contains_param(cal.params[i], *p)) {
+                        self.coerce_to(a, t, target);
+                    } else {
+                        self.coerce_widen_to(a, t, target);
+                    }
                 }
             }
         }

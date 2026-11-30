@@ -3,7 +3,7 @@
 //! Parses custom THTML templates into a DOM tree [`THTMLDocument`]. Sanitizes raw styles
 //! and event attributes defensively to protect against injection and cross-site scripting (XSS) attacks.
 
-use crate::document::THTMLDocument;
+use crate::document::{ScriptTag, THTMLDocument};
 use oxiterm_proto::dom::{Node, NodeId, NodeTag, NodeAttributes};
 use anyhow::{Result, anyhow};
 use nom::{
@@ -72,6 +72,287 @@ pub fn extract_style_block(html: &str) -> (String, String) {
     (cleaned_html, style_content)
 }
 
+/// Extracts `<script ...>` tags from THTML markup before node parsing.
+///
+/// Supports self-closing `<script lang="oxs" src="..." />` and paired
+/// `<script lang="oxs">...</script>` blocks while ignoring HTML comments.
+/// The body of an inline `<script>` is scanned using OxiScript string/comment/template rules so
+/// `"</script>"` inside a string literal or comment does not terminate the tag early and script
+/// source can never spill into the THTML node tree.
+pub fn extract_script_blocks(html: &str) -> Result<(String, Vec<ScriptTag>)> {
+    let mut cleaned = String::with_capacity(html.len());
+    let mut scripts = Vec::new();
+    let lower = html.to_ascii_lowercase();
+    let mut i = 0usize;
+
+    while i < html.len() {
+        if html[i..].starts_with("<!--") {
+            if let Some(end_rel) = html[i..].find("-->") {
+                let end = i + end_rel + 3;
+                cleaned.push_str(&html[i..end]);
+                i = end;
+                continue;
+            }
+        }
+        if lower[i..].starts_with("<script") {
+            let after_name = i + "<script".len();
+            let boundary_ok = html.as_bytes().get(after_name).is_none_or(|b| {
+                b.is_ascii_whitespace() || *b == b'>' || *b == b'/'
+            });
+            if boundary_ok {
+                let (tag_end, self_closing) = find_tag_close(html, after_name)
+                    .ok_or_else(|| anyhow!("unclosed <script> opening tag"))?;
+                let attr_slice = &html[after_name..tag_end - usize::from(self_closing) - 1];
+                let parsed = if self_closing {
+                    parse_script_tag(attr_slice, None)?
+                } else {
+                    let (body_end, after_close) = find_script_close(html, tag_end)
+                        .ok_or_else(|| anyhow!("unclosed <script> block (missing </script>)"))?;
+                    let body = &html[tag_end..body_end];
+                    let script = parse_script_tag(attr_slice, Some(body))?;
+                    i = after_close;
+                    scripts.push(script);
+                    continue;
+                };
+                scripts.push(parsed);
+                i = tag_end;
+                continue;
+            }
+        }
+        let ch = html[i..].chars().next().unwrap();
+        cleaned.push(ch);
+        i += ch.len_utf8();
+    }
+
+    Ok((cleaned, scripts))
+}
+
+/// Scans an inline `<script>` body starting at `start` using OxiScript's lexical rules for
+/// strings, template literals (`${...}`), line comments, and block comments so `</script>` inside
+/// a literal or comment cannot terminate the script early. Returns `(body_end, after_close_gt)`.
+fn find_script_close(html: &str, start: usize) -> Option<(usize, usize)> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Brace {
+        Plain,
+        Template,
+    }
+    fn scan_quoted(b: &[u8], mut i: usize, quote: u8) -> usize {
+        i += 1;
+        while i < b.len() {
+            if b[i] == b'\\' && i + 1 < b.len() {
+                i += 2;
+                continue;
+            }
+            if b[i] == quote {
+                return i + 1;
+            }
+            i += 1;
+        }
+        b.len()
+    }
+    fn scan_template_text(b: &[u8], mut i: usize, braces: &mut Vec<Brace>) -> usize {
+        while i < b.len() {
+            if b[i] == b'\\' && i + 1 < b.len() {
+                i += 2;
+                continue;
+            }
+            if b[i] == b'`' {
+                return i + 1;
+            }
+            if b[i] == b'$' && i + 1 < b.len() && b[i + 1] == b'{' {
+                braces.push(Brace::Template);
+                return i + 2;
+            }
+            i += 1;
+        }
+        b.len()
+    }
+
+    let b = html.as_bytes();
+    let n = b.len();
+    let mut i = start;
+    let mut braces: Vec<Brace> = Vec::new();
+    while i < n {
+        match b[i] {
+            b'"' | b'\'' => {
+                i = scan_quoted(b, i, b[i]);
+            }
+            b'`' => {
+                i = scan_template_text(b, i + 1, &mut braces);
+            }
+            b'/' if i + 1 < n && b[i + 1] == b'/' => {
+                i += 2;
+                while i < n && b[i] != b'\n' && b[i] != b'\r' {
+                    i += 1;
+                }
+            }
+            b'/' if i + 1 < n && b[i + 1] == b'*' => {
+                i += 2;
+                let mut closed = false;
+                while i + 1 < n {
+                    if b[i] == b'*' && b[i + 1] == b'/' {
+                        i += 2;
+                        closed = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                if !closed {
+                    return None;
+                }
+            }
+            b'{' if !braces.is_empty() => {
+                braces.push(Brace::Plain);
+                i += 1;
+            }
+            b'}' if !braces.is_empty() => {
+                if braces.pop() == Some(Brace::Template) {
+                    i = scan_template_text(b, i + 1, &mut braces);
+                } else {
+                    i += 1;
+                }
+            }
+            b'<' if i + 8 <= n && b[i..i + 8].eq_ignore_ascii_case(b"</script") => {
+                let after = i + 8;
+                let boundary = b.get(after).is_some_and(|c| c.is_ascii_whitespace() || *c == b'>');
+                if boundary {
+                    let mut gt = after;
+                    while gt < n && b[gt].is_ascii_whitespace() {
+                        gt += 1;
+                    }
+                    if b.get(gt) == Some(&b'>') {
+                        return Some((i, gt + 1));
+                    }
+                    return None;
+                }
+                i += 1;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    None
+}
+
+fn find_tag_close(html: &str, start: usize) -> Option<(usize, bool)> {
+    let bytes = html.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut idx = start;
+    while idx < bytes.len() {
+        let b = bytes[idx];
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            None if b == b'>' => {
+                let prev = idx.checked_sub(1).and_then(|p| bytes.get(p).copied());
+                return Some((idx + 1, prev == Some(b'/')));
+            }
+            None => {}
+        }
+        idx += 1;
+    }
+    None
+}
+
+fn parse_script_attrs(raw: &str) -> Result<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    let mut s = raw.trim();
+    while !s.is_empty() {
+        let name_end = s
+            .find(|c: char| c.is_ascii_whitespace() || c == '=')
+            .unwrap_or(s.len());
+        let name = s[..name_end].trim().to_ascii_lowercase();
+        if name.is_empty() {
+            return Err(anyhow!("invalid attribute in <script> tag"));
+        }
+        s = s[name_end..].trim_start();
+        if !s.starts_with('=') {
+            return Err(anyhow!("<script> attribute `{name}` requires a value"));
+        }
+        s = s[1..].trim_start();
+        let quote = s
+            .chars()
+            .next()
+            .filter(|&c| c == '"' || c == '\'')
+            .ok_or_else(|| anyhow!("<script> attribute `{name}` value must be quoted"))?;
+        s = &s[quote.len_utf8()..];
+        let val_end = s
+            .find(quote)
+            .ok_or_else(|| anyhow!("unterminated quote in <script> attribute `{name}`"))?;
+        let val = &s[..val_end];
+        out.push((name, decode_entities(val)));
+        s = s[val_end + quote.len_utf8()..].trim_start();
+    }
+    Ok(out)
+}
+
+fn parse_script_tag(attr_slice: &str, body: Option<&str>) -> Result<ScriptTag> {
+    let attrs = parse_script_attrs(attr_slice)?;
+    let mut lang: Option<String> = None;
+    let mut src: Option<String> = None;
+    let mut caps: Option<Vec<String>> = None;
+    let mut state_keys: Option<Vec<String>> = None;
+
+    for (k, v) in attrs {
+        match k.as_str() {
+            "lang" => lang = Some(v),
+            "src" => src = Some(v),
+            "caps" | "allow" => {
+                let list = v
+                    .split(',')
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| !p.is_empty())
+                    .collect();
+                caps = Some(list);
+            }
+            "state-keys" | "keys" => {
+                let list = v
+                    .split(',')
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| !p.is_empty())
+                    .collect();
+                state_keys = Some(list);
+            }
+            other => {
+                return Err(anyhow!("unknown attribute `{other}` on <script> tag"));
+            }
+        }
+    }
+
+    let lang = lang.ok_or_else(|| anyhow!("<script> tag requires lang=\"oxs\""))?;
+    if lang != "oxs" {
+        return Err(anyhow!(
+            "unsupported <script lang=\"{lang}\">; only lang=\"oxs\" is supported"
+        ));
+    }
+
+    let src = src.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let inline = body.and_then(|b| (!b.trim().is_empty()).then(|| b.to_string()));
+    match (&src, &inline) {
+        (Some(_), Some(_)) => {
+            return Err(anyhow!(
+                "<script lang=\"oxs\"> cannot specify both src and inline source"
+            ));
+        }
+        (None, None) => {
+            return Err(anyhow!(
+                "<script lang=\"oxs\"> requires either src=\"...\" or inline source"
+            ));
+        }
+        _ => {}
+    }
+
+    Ok(ScriptTag {
+        lang,
+        src,
+        inline,
+        caps,
+        state_keys,
+    })
+}
+
 /// Parser for the THTML markup dialect.
 pub struct THTMLParser;
 
@@ -93,8 +374,12 @@ impl THTMLParser {
     ///
     /// Same as [`THTMLParser::parse`].
     pub fn parse_with_mode(input: &str, mode: oxiterm_proto::style::RenderMode) -> Result<THTMLDocument> {
-        let (cleaned_html, style_content) = extract_style_block(input);
+        let (without_scripts, scripts) = extract_script_blocks(input)?;
+        let (cleaned_html, style_content) = extract_style_block(&without_scripts);
         let mut doc = THTMLDocument::new();
+        for script in scripts {
+            doc.push_script(script);
+        }
         
         let (_, nodes) = Self::parse_nodes(&cleaned_html)
             .map_err(|e| anyhow!("THTML Parse Error at: {}", match e {
@@ -823,5 +1108,66 @@ mod tests {
             Ok(_) => panic!("expected parse error"),
         };
         assert!(err_msg.contains("src=\"custom/path/mascot.svg\""));
+    }
+
+    #[test]
+    fn test_parse_inline_and_src_oxs_scripts() {
+        let input = r#"
+<screen>
+  <script lang="oxs">
+    export function main(): void { if (1 < 2 && 3 > 1) {} }
+  </script>
+  <script lang="oxs" src="counter.oxs" caps="ui" state-keys="step, mode" />
+  <text>Hello</text>
+</screen>
+"#;
+        let doc = THTMLParser::parse(input).unwrap();
+        assert_eq!(doc.scripts().len(), 2);
+        assert_eq!(doc.scripts()[0].src, None);
+        assert_eq!(doc.scripts()[0].state_keys, None);
+        assert!(doc.scripts()[0].inline.as_deref().unwrap().contains("1 < 2 && 3 > 1"));
+        assert_eq!(doc.scripts()[1].src.as_deref(), Some("counter.oxs"));
+        assert_eq!(doc.scripts()[1].caps.as_deref(), Some(&["ui".to_string()][..]));
+        assert_eq!(
+            doc.scripts()[1].state_keys.as_deref(),
+            Some(&["step".to_string(), "mode".to_string()][..])
+        );
+        assert_eq!(doc.scripts()[1].inline, None);
+
+        let keys_alias = THTMLParser::parse(r#"<screen><script lang="oxs" src="a.oxs" keys="k1, k2" /><text>ok</text></screen>"#).unwrap();
+        assert_eq!(
+            keys_alias.scripts()[0].state_keys.as_deref(),
+            Some(&["k1".to_string(), "k2".to_string()][..])
+        );
+    }
+
+    #[test]
+    fn test_parse_invalid_script_rejected() {
+        assert!(THTMLParser::parse(r#"<screen><script>foo()</script></screen>"#).is_err());
+        assert!(THTMLParser::parse(r#"<screen><script lang="js">1</script></screen>"#).is_err());
+        assert!(THTMLParser::parse(r#"<screen><script lang="oxs" src="a.oxs">code()</script></screen>"#).is_err());
+        assert!(THTMLParser::parse(r#"<screen><script lang="oxs"></script></screen>"#).is_err());
+        assert!(THTMLParser::parse(r#"<screen><script lang="oxs">const s = "unterminated </script>"#).is_err());
+    }
+
+    #[test]
+    fn test_inline_script_close_tag_inside_literals_and_comments() {
+        let input = r#"<screen>
+  <script lang="oxs">
+    // </script> in line comment
+    /* </script> in block comment */
+    const A: string = "</script>";
+    const B: string = `</script> ${"nested </script>"} </script>`;
+    export function main(): void {}
+  </script>
+  <text>visible</text>
+</screen>"#;
+        let doc = THTMLParser::parse(input).unwrap();
+        assert_eq!(doc.scripts().len(), 1);
+        let inline = doc.scripts()[0].inline.as_deref().unwrap();
+        assert!(inline.contains("const A: string = \"</script>\";"));
+        assert!(inline.contains("const B: string"));
+        let texts: Vec<&str> = doc.arena.iter().filter_map(|(_, n)| n.text.as_deref()).collect();
+        assert_eq!(texts, vec!["visible"]);
     }
 }

@@ -97,6 +97,84 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Is `from` -> `to` an implicit lossless numeric widening (D-37)?
+    pub fn is_widening(&self, from: Ty, to: Ty) -> bool {
+        matches!((self.tys.kind(from), self.tys.kind(to)), (TyKind::Num(a), TyKind::Num(b)) if widens_losslessly(*a, *b))
+    }
+
+    /// Like `coerce_to`, and also accepts a lossless numeric widening (D-37). Only used at an
+    /// assignment or initialiser with a declared type, a call argument and a `return`.
+    pub fn coerce_widen_to(&mut self, e: &'a Expr, from: Ty, to: Ty) -> bool {
+        if self.is_widening(from, to) {
+            self.record_coercion(e.id, from, to);
+            self.warn_narrow_arithmetic(e, from, to);
+            true
+        } else {
+            self.coerce_to(e, from, to)
+        }
+    }
+
+    /// `OXS-W0006`: an integer `+ - * / %` is evaluated in its own (narrow) type and only the result
+    /// is widened. `+% -% *% +| ...` are explicit narrow-type arithmetic and are not reported.
+    fn warn_narrow_arithmetic(&mut self, e: &'a Expr, from: Ty, to: Ty) {
+        let (TyKind::Num(f), TyKind::Num(t)) = (self.tys.kind(from).clone(), self.tys.kind(to).clone()) else { return };
+        if !is_int(f) {
+            return;
+        }
+        let top = strip_paren(e);
+        let ExprKind::Binary { op, .. } = &top.kind else { return };
+        let why = match op {
+            BinOp::Div | BinOp::Rem if t.is_float() => {
+                "an integer `/` or `%` is computed on integers (7 / 2 is 3) and only the result becomes a float"
+            }
+            BinOp::Div | BinOp::Rem => "the integer division is computed in the narrow type before the result is widened",
+            BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                "the operation is computed in the narrow type first and can overflow (trap) there before the result is widened"
+            }
+            _ => return,
+        };
+        let (sf, st) = (f.name(), t.name());
+        let mut leaves = Vec::new();
+        Self::arith_leaves(top, &mut leaves);
+        let mut edits = Vec::new();
+        for l in leaves {
+            let atom = matches!(
+                strip_paren(l).kind,
+                ExprKind::Ident(_) | ExprKind::Member { .. } | ExprKind::Call { .. } | ExprKind::Index { .. } | ExprKind::Cast { .. } | ExprKind::This
+            );
+            let (open, close) = if atom { ("(".to_string(), format!(" as {st})")) } else { ("((".to_string(), format!(") as {st})")) };
+            edits.push(TextEdit { span: Span::new(l.span.file, l.span.lo, l.span.lo), replacement: open });
+            edits.push(TextEdit { span: Span::new(l.span.file, l.span.hi, l.span.hi), replacement: close });
+        }
+        let fix = (!edits.is_empty()).then(|| Fix { title: format!("Convert each operand with `as {st}`"), edits });
+        self.err_fix("OXS-W0006", e.span, &[("from", sf), ("to", st), ("why", why)], fix);
+    }
+
+    /// The non-literal operands of a tree of `+ - * / %` (through parentheses).
+    fn arith_leaves(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+        match &e.kind {
+            ExprKind::Paren(i) => Self::arith_leaves(i, out),
+            // `-a`: convert `a`, so the negation happens in the wide type (`-i32::MIN` would trap)
+            ExprKind::Unary { op: UnOp::Neg, expr } => Self::arith_leaves(expr, out),
+            ExprKind::Binary { op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem, lhs, rhs } => {
+                Self::arith_leaves(lhs, out);
+                Self::arith_leaves(rhs, out);
+            }
+            _ if is_lit_expr(e) => {}
+            _ => out.push(e),
+        }
+    }
+
+    /// `OXS-E0100` for a branch value; a numeric pair that does not widen gets no `as` fix.
+    fn mismatch_branch(&mut self, e: &Expr, expected: Ty, found: Ty) {
+        let both_num = matches!((self.tys.kind(expected), self.tys.kind(found)), (TyKind::Num(_), TyKind::Num(_)));
+        if both_num && !self.is_widening(found, expected) {
+            self.mismatch(e.span, expected, found);
+        } else {
+            self.mismatch_fix(e, expected, found);
+        }
+    }
+
     /// Is the constant `e` (a possibly negated numeric literal) changed by converting it to `to`?
     /// Such a conversion is never offered as a fix: `1.5 as i32` and `300 as u8` hide a bug.
     fn lossy_const(e: &Expr, to: NumTy) -> bool {
@@ -155,6 +233,13 @@ impl<'a> Checker<'a> {
 
     /// Check `e` against `target` (checking mode).
     pub fn expr_to(&mut self, e: &'a Expr, target: Ty) -> Ty {
+        let t = self.expr(e, Some(target));
+        self.coerce_widen_to(e, t, target);
+        t
+    }
+
+    /// Like `expr_to` but without numeric widening (array elements, object literal fields).
+    pub fn expr_to_exact(&mut self, e: &'a Expr, target: Ty) -> Ty {
         let t = self.expr(e, Some(target));
         self.coerce_to(e, t, target);
         t
@@ -215,7 +300,12 @@ impl<'a> Checker<'a> {
         self.depth += 1;
         if self.depth > MAX_EXPR_DEPTH {
             self.depth -= 1;
-            self.err("OXS-E0113", e.span, &[("detail", "expression is nested too deeply")]);
+            let snip = self.clip_snippet(e.span);
+            self.err(
+                "OXS-E0113",
+                e.span,
+                &[("detail", &format!("expression is nested too deeply at `{snip}`"))],
+            );
             self.set_ty(e.id, ERROR);
             return ERROR;
         }
@@ -567,6 +657,34 @@ impl<'a> Checker<'a> {
         t
     }
 
+    /// Widen an inferred return/closure expression type: in addition to `widen`,
+    /// a `null`-narrowed local/global declared with a nullable type `T | null`
+    /// widens back to `T | null` instead of leaking bare `null` into the signature.
+    pub fn widen_expr(&mut self, e: &'a Expr, t: Ty) -> Ty {
+        if t == NULL {
+            let inner = strip_paren(e);
+            if let Some(res) = self.mods[self.cm].out.res.get(&inner.id).copied() {
+                match res {
+                    Res::Local(l) => {
+                        let decl = self.mods[self.cm].out.locals[l.0 as usize].ty;
+                        if matches!(self.tys.kind(decl), TyKind::Nullable(_)) {
+                            return decl;
+                        }
+                    }
+                    Res::Def(d) if self.kind_of(d) == DefKind::Global => {
+                        if let Some(g) = self.globals.get(&d) {
+                            if matches!(self.tys.kind(g.ty), TyKind::Nullable(_)) {
+                                return g.ty;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.widen(t)
+    }
+
     fn array_lit(&mut self, e: &'a Expr, els: &'a [Expr], exp: Option<Ty>) -> Ty {
         let elem_hint = exp.map(|t| self.non_null(t)).and_then(|t| match self.tys.kind(t) {
             TyKind::Array(x) => Some(*x),
@@ -574,7 +692,7 @@ impl<'a> Checker<'a> {
         });
         if let Some(h) = elem_hint {
             for x in els {
-                self.expr_to(x, h);
+                self.expr_to_exact(x, h);
             }
             return self.tys.array(h);
         }
@@ -728,7 +846,7 @@ impl<'a> Checker<'a> {
             }
             let fty = self.tys.subst(fs.ty, &map);
             if let Some(v) = &f.value {
-                self.expr_to(v, fty);
+                self.expr_to_exact(v, fty);
             } else {
                 // shorthand `{ x }`
                 match self.lookup(name) {
@@ -792,7 +910,9 @@ impl<'a> Checker<'a> {
         match op {
             UnOp::Not => {
                 let t = self.expr(inner, Some(BOOL));
-                if t != BOOL && t != ERROR && t != NEVER {
+                if t == NULL || matches!(self.tys.kind(t), TyKind::Nullable(_)) {
+                    self.possibly_null(inner, t);
+                } else if t != BOOL && t != ERROR && t != NEVER {
                     let s = self.show(t);
                     self.err("OXS-E0128", e.span, &[("op", "!"), ("ty", &s)]);
                 }
@@ -817,6 +937,10 @@ impl<'a> Checker<'a> {
                 match self.tys.kind(t) {
                     TyKind::Num(n) if is_signed(*n) || n.is_float() => t,
                     TyKind::Error | TyKind::Never => t,
+                    TyKind::Nullable(_) | TyKind::Null => {
+                        self.possibly_null(inner, t);
+                        ERROR
+                    }
                     _ => {
                         let s = self.show(t);
                         self.err("OXS-E0128", e.span, &[("op", "-"), ("ty", &s)]);
@@ -829,6 +953,10 @@ impl<'a> Checker<'a> {
                 match self.tys.kind(t) {
                     TyKind::Num(n) if is_int(*n) => t,
                     TyKind::Error | TyKind::Never => t,
+                    TyKind::Nullable(_) | TyKind::Null => {
+                        self.possibly_null(inner, t);
+                        ERROR
+                    }
                     _ => {
                         let s = self.show(t);
                         self.err("OXS-E0128", e.span, &[("op", "~"), ("ty", &s)]);
@@ -1010,25 +1138,37 @@ impl<'a> Checker<'a> {
                     self.check_shift_amount(rhs, acc);
                 }
                 t
-            } else if let (TyKind::Nullable(i), Some(l)) = (self.tys.kind(acc).clone(), lhs_e) {
-                if self.binary_result(*op, i, rt).is_some() {
-                    self.possibly_null(l, acc);
-                    ERROR
-                } else {
-                    self.operand_mismatch(node, *op, acc, rt, rhs);
-                    ERROR
-                }
-            } else if let TyKind::Nullable(i) = self.tys.kind(rt).clone() {
-                if self.binary_result(*op, acc, i).is_some() {
-                    self.possibly_null(rhs, rt);
-                    ERROR
-                } else {
-                    self.operand_mismatch(node, *op, acc, rt, rhs);
-                    ERROR
-                }
             } else {
-                self.operand_mismatch(node, *op, acc, rt, rhs);
-                ERROR
+                let lk = self.tys.kind(acc).clone();
+                let rk = self.tys.kind(rt).clone();
+                let l_nullish = matches!(lk, TyKind::Nullable(_) | TyKind::Null);
+                let r_nullish = matches!(rk, TyKind::Nullable(_) | TyKind::Null);
+                if l_nullish || r_nullish {
+                    let ln = self.non_null(acc);
+                    let rn = self.non_null(rt);
+                    let unwrapped_ok = match (acc == NULL, rt == NULL) {
+                        (true, true) => true,
+                        (true, false) => self.binary_result(*op, rn, rn).is_some(),
+                        (false, true) => self.binary_result(*op, ln, ln).is_some(),
+                        (false, false) => self.binary_result(*op, ln, rn).is_some(),
+                    };
+                    if unwrapped_ok {
+                        if l_nullish {
+                            if let Some(l) = lhs_e {
+                                self.possibly_null(l, acc);
+                            }
+                        }
+                        if r_nullish {
+                            self.possibly_null(rhs, rt);
+                        }
+                    } else {
+                        self.operand_mismatch(node, *op, acc, rt, rhs);
+                    }
+                    ERROR
+                } else {
+                    self.operand_mismatch(node, *op, acc, rt, rhs);
+                    ERROR
+                }
             };
             self.set_ty(node.id, res);
             acc = res;
@@ -1086,10 +1226,12 @@ impl<'a> Checker<'a> {
             if self.assignable(ri, inner) {
                 return rt;
             }
-            self.mismatch_fix(rhs, inner, rt);
+            self.mismatch_branch(rhs, inner, rt);
             inner
         } else {
-            self.mismatch_fix(rhs, inner, rt);
+            // `a ?? k` with `a: i32 | null`, `k: i64`: `as` cannot convert the nullable left side
+            // and narrowing `k` would lose range, so no fix is offered for a widening pair
+            self.mismatch_branch(rhs, inner, rt);
             inner
         }
     }
@@ -1101,7 +1243,12 @@ impl<'a> Checker<'a> {
         self.depth += 1;
         if self.depth > MAX_EXPR_DEPTH {
             self.depth -= 1;
-            self.err("OXS-E0113", e.span, &[("detail", "expression is nested too deeply")]);
+            let snip = self.clip_snippet(e.span);
+            self.err(
+                "OXS-E0113",
+                e.span,
+                &[("detail", &format!("expression is nested too deeply at `{snip}`"))],
+            );
             return (self.flow.clone(), self.flow.clone());
         }
         let r = self.cond_inner(e);
@@ -1397,8 +1544,13 @@ impl<'a> Checker<'a> {
             p
         } else {
             let (a, b) = (cands[0], cands.iter().copied().find(|t| *t != cands[0]).unwrap_or(cands[0]));
-            if let Some((ex, _)) = arms.iter().find(|(_, t)| *t == b) {
-                self.mismatch_fix(ex, a, b);
+            if self.is_widening(a, b) {
+                // the first arm is the narrower one: widen it, never narrow the other
+                if let Some((ex, _)) = arms.iter().find(|(_, t)| *t == a) {
+                    self.mismatch_fix(ex, b, a);
+                }
+            } else if let Some((ex, _)) = arms.iter().find(|(_, t)| *t == b) {
+                self.mismatch_branch(ex, a, b);
             }
             ERROR
         }
@@ -1406,8 +1558,10 @@ impl<'a> Checker<'a> {
 
     // ---- assignment -------------------------------------------------------------------------
 
-    /// Type of an assignment target and whether it can be assigned; reports errors.
-    fn place(&mut self, target: &'a Expr, plain: bool) -> Option<Ty> {
+    /// Type of an assignment target `(read_ty, write_ty)` and whether it can be assigned;
+    /// reports errors. `read_ty` reflects flow narrowing (used by compound assignment and `++`/`--`);
+    /// `write_ty` is the declared storage type (used by plain assignment and write-back checks).
+    fn place(&mut self, target: &'a Expr, plain: bool) -> Option<(Ty, Ty)> {
         let t = strip_paren(target);
         match &t.kind {
             ExprKind::Ident(_) => {
@@ -1429,7 +1583,8 @@ impl<'a> Checker<'a> {
                             return None;
                         }
                         self.mods[self.cm].out.locals[l.0 as usize].mutated = true;
-                        Some(self.mods[self.cm].out.locals[l.0 as usize].ty)
+                        let declared = self.mods[self.cm].out.locals[l.0 as usize].ty;
+                        Some((ty, declared))
                     }
                     Some(Res::Def(d)) if self.kind_of(d) == DefKind::Global => {
                         let g = self.globals.get(&d).cloned()?;
@@ -1444,7 +1599,7 @@ impl<'a> Checker<'a> {
                             return None;
                         }
                         self.note_effect(4);
-                        Some(g.ty)
+                        Some((g.ty, g.ty))
                     }
                     Some(_) => {
                         self.err("OXS-E0109", target.span, &[("what", "this name"), ("detail", "it is not a variable")]);
@@ -1488,7 +1643,8 @@ impl<'a> Checker<'a> {
                         break;
                     }
                 }
-                Some(ty)
+                let write_ty = self.declared_member_ty(t).unwrap_or(ty);
+                Some((ty, write_ty))
             }
             ExprKind::This => {
                 self.err("OXS-E0109", target.span, &[("what", "`this`"), ("detail", "it is not a variable")]);
@@ -1500,6 +1656,21 @@ impl<'a> Checker<'a> {
                 None
             }
         }
+    }
+
+    fn declared_member_ty(&mut self, t: &'a Expr) -> Option<Ty> {
+        let ExprKind::Member { obj, .. } = &t.kind else { return None };
+        let Some(Res::Field { owner, index }) = self.mods[self.cm].out.res.get(&t.id).copied() else { return None };
+        let ot = self.mods[self.cm].out.expr_ty.get(strip_paren(obj).id.0 as usize).copied()?;
+        let args: Vec<Ty> = match self.tys.kind(self.non_null(ot)).clone() {
+            TyKind::Adt(_, a) => a.to_vec(),
+            TyKind::Variants(_, a, _) => a.to_vec(),
+            _ => Vec::new(),
+        };
+        let fty = self.records.get(&owner)?.fields.get(index as usize)?.ty;
+        let tps = self.defs[owner.0 as usize].info.tparams.clone();
+        let map: Vec<(ParamId, Ty)> = tps.into_iter().zip(args).collect();
+        Some(self.tys.subst(fty, &map))
     }
 
     fn const_to_let_fix(&self, l: LocalId) -> Option<Fix> {
@@ -1631,7 +1802,16 @@ impl<'a> Checker<'a> {
                 }
             }
             ExprKind::This => {
+                let in_closure = self.fnctx.last().is_some_and(|c| c.is_closure);
                 let (value, mutating) = self.fnctx.iter().rev().find(|c| !c.is_closure).map_or((false, true), |c| (c.this_is_value, c.mutating));
+                if value && in_closure {
+                    self.err(
+                        "OXS-E0126",
+                        t.span,
+                        &[("detail", "a closure cannot mutate a struct's `this` (a struct is a value captured by snapshot; mutations would not reach the caller)")],
+                    );
+                    return None;
+                }
                 if value && !mutating {
                     let fix = self.mutating_fix();
                     self.err_fix(
@@ -1696,58 +1876,87 @@ impl<'a> Checker<'a> {
 
     fn assign(&mut self, e: &'a Expr, op: Option<BinOp>, target: &'a Expr, value: &'a Expr) -> Ty {
         // the value is evaluated first for definite-assignment purposes only when it does not mention the target
-        let tt = self.place(target, op.is_none());
-        let Some(tt) = tt else {
+        let Some((read_ty, write_ty)) = self.place(target, op.is_none()) else {
             self.expr(value, None);
             return ERROR;
         };
-        self.set_ty(target.id, tt);
         match op {
             None => {
-                let vt = self.expr(value, Some(tt));
-                let ok = self.coerce_to(value, vt, tt);
+                self.set_ty(target.id, write_ty);
+                let vt = self.expr(value, Some(write_ty));
+                let widened = self.is_widening(vt, write_ty);
+                let ok = self.coerce_widen_to(value, vt, write_ty);
                 self.invalidate_target(target);
                 // assignment narrowing for locals declared with a wider type
-                if ok && vt != tt {
+                if ok && vt != write_ty && !widened {
                     if let Some(p) = self.path_of(strip_paren(target)) {
                         if vt != ERROR && self.mods[self.cm].out.res.get(&strip_paren(target).id).is_some_and(|r| matches!(r, Res::Local(_))) {
                             self.flow.set(p, vt);
                         }
                     }
                 }
+                write_ty
             }
             Some(bop) => {
-                let vt = self.expr(value, Some(tt));
-                if tt != ERROR && vt != ERROR {
-                    match self.binary_result(bop, tt, vt) {
-                        Some(r) if r == tt => {
-                            if matches!(bop, BinOp::Shl | BinOp::Shr) {
-                                self.check_shift_amount(value, tt);
-                            }
+                self.set_ty(target.id, read_ty);
+                let vt = self.expr(value, Some(read_ty));
+                let mut res_ok = false;
+                if read_ty != ERROR && vt != ERROR {
+                    let t_null = matches!(self.tys.kind(read_ty), TyKind::Nullable(_) | TyKind::Null);
+                    let v_null = matches!(self.tys.kind(vt), TyKind::Nullable(_) | TyKind::Null);
+                    if t_null || v_null {
+                        if t_null {
+                            self.possibly_null(target, read_ty);
                         }
-                        _ => {
-                            let (sl, sr) = (self.show(tt), self.show(vt));
-                            let fix = if matches!(bop, BinOp::Shl | BinOp::Shr) { None } else { self.as_fix(value, tt, vt, format!("Convert the right operand with `as {sl}`")) };
-                            self.err_fix("OXS-E0110", e.span, &[("op", &format!("{}=", Self::op_str(bop))), ("lhs", &sl), ("rhs", &sr)], fix);
+                        if v_null {
+                            self.possibly_null(value, vt);
+                        }
+                    } else {
+                        match self.binary_result(bop, read_ty, vt) {
+                            Some(r) if r == read_ty && self.assignable(r, write_ty) => {
+                                if matches!(bop, BinOp::Shl | BinOp::Shr) {
+                                    self.check_shift_amount(value, read_ty);
+                                }
+                                res_ok = true;
+                            }
+                            _ => {
+                                let (sl, sr) = (self.show(read_ty), self.show(vt));
+                                let fix = if matches!(bop, BinOp::Shl | BinOp::Shr) { None } else { self.as_fix(value, read_ty, vt, format!("Convert the right operand with `as {sl}`")) };
+                                self.err_fix("OXS-E0110", e.span, &[("op", &format!("{}=", Self::op_str(bop))), ("lhs", &sl), ("rhs", &sr)], fix);
+                            }
                         }
                     }
                 }
                 self.invalidate_target(target);
+                if res_ok && read_ty != write_ty && read_ty != ERROR {
+                    if let Some(p) = self.path_of(strip_paren(target)) {
+                        self.flow.set(p, read_ty);
+                    }
+                }
+                read_ty
             }
         }
-        let _ = e;
-        tt
     }
 
     fn update(&mut self, e: &'a Expr, target: &'a Expr) -> Ty {
-        let Some(tt) = self.place(target, false) else { return ERROR };
-        self.set_ty(target.id, tt);
-        if !matches!(self.tys.kind(tt), TyKind::Num(_)) && tt != ERROR {
-            let s = self.show(tt);
+        let Some((read_ty, write_ty)) = self.place(target, false) else { return ERROR };
+        self.set_ty(target.id, read_ty);
+        let mut res_ok = false;
+        if matches!(self.tys.kind(read_ty), TyKind::Nullable(_) | TyKind::Null) {
+            self.possibly_null(target, read_ty);
+        } else if !matches!(self.tys.kind(read_ty), TyKind::Num(_)) && read_ty != ERROR {
+            let s = self.show(read_ty);
             self.err("OXS-E0128", e.span, &[("op", "++"), ("ty", &s)]);
+        } else if read_ty != ERROR {
+            res_ok = self.assignable(read_ty, write_ty);
         }
         self.invalidate_target(target);
-        tt
+        if res_ok && read_ty != write_ty && read_ty != ERROR {
+            if let Some(p) = self.path_of(strip_paren(target)) {
+                self.flow.set(p, read_ty);
+            }
+        }
+        read_ty
     }
 
     // ---- casts ------------------------------------------------------------------------------
@@ -1877,7 +2086,15 @@ impl<'a> Checker<'a> {
             }
             TyKind::Error => return ERROR,
             TyKind::Str => {
-                self.err("OXS-E0128", e.span, &[("op", "[]"), ("ty", "string")]);
+                self.err_fix(
+                    "OXS-E0128",
+                    e.span,
+                    &[("op", "[]"), ("ty", "string")],
+                    Some(Fix {
+                        title: "A string has no O(1) character index: use `s.bytes()[i]` for a byte or `s.chars()[i]` for a code point.".into(),
+                        edits: Vec::new(),
+                    }),
+                );
                 return ERROR;
             }
             _ => {
@@ -1999,11 +2216,11 @@ impl<'a> Checker<'a> {
                         VOID
                     }
                     Some(r) => {
-                        self.coerce_to(x, t, r);
+                        self.coerce_widen_to(x, t, r);
                         r
                     }
                     None => {
-                        let w = self.widen(t);
+                        let w = self.widen_expr(x, t);
                         self.record_coercion(x.id, t, w);
                         w
                     }

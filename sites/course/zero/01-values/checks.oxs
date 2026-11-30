@@ -1,0 +1,19 @@
+function check_report(): string | null {
+  const a = report(2);
+  if (a !== "Lives left: 2") {
+    return `report(2) should give "Lives left: 2", but gave "${a}"`;
+  }
+  const b = report(0);
+  if (b !== "Lives left: 0") {
+    return `report(0) should give "Lives left: 0", but gave "${b}"`;
+  }
+  return null;
+}
+
+function check_lives(): string | null {
+  const n = livesLeft();
+  if (n !== 2) {
+    return `livesLeft() should give 2, but gave ${n}`;
+  }
+  return null;
+}

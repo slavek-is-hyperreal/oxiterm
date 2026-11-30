@@ -168,7 +168,7 @@ pub(crate) fn gen_func<'a>(cx: &mut Cx<'a>, f: &'a Func) -> R<Function> {
             Some(f.name.clone()),
         ));
     }
-    Ok(g.b.finish())
+    Ok(g.b.finish_opt(g.cx.opts.opt >= 1))
 }
 
 impl<'c, 'a> FnGen<'c, 'a> {
@@ -892,6 +892,11 @@ impl<'c, 'a> FnGen<'c, 'a> {
                 self.call_rt("oxi_str_from_f64");
                 self.set(res[0]);
             }
+            Op::StrFromF32 { x } => {
+                self.get(*x);
+                self.call_rt("oxi_str_from_f32");
+                self.set(res[0]);
+            }
             Op::ArrayEmpty => {
                 let Ty::Array(e) = self.ty(res[0]) else {
                     return self.err("array.empty result is not an array");
@@ -978,6 +983,16 @@ impl<'c, 'a> FnGen<'c, 'a> {
                         self.push_host_arg(*a, pt);
                     }
                     self.b.s().call(idx);
+                } else if callee == "lw.itoa"
+                    && self.cx.opts.opt >= 1
+                    && self.cx.opts.runtime == crate::RuntimeMode::Linked
+                    && args.len() == 1
+                {
+                    // 8.Perf: the lowering's decimal-text helper has the same result as the linked
+                    // runtime's `oxi_str_from_i64` (one runtime call instead of a loop over an array).
+                    // Not under Stub, whose `oxi_str_from_i64` traps.
+                    self.get(args[0]);
+                    self.call_rt("oxi_str_from_i64");
                 } else {
                     let idx = *self
                         .cx

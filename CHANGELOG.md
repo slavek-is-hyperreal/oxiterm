@@ -1,5 +1,57 @@
 # Changelog
 
+## OxiScript 0.0.4 — 2026-11-30 (fix release)
+
+Owner release before the 5555-line step (`owner-release=fix release`, carry resets to 0; [docs/oxiscript/VERSIONING.md](docs/oxiscript/VERSIONING.md)). Nothing is guaranteed before 1.0.0. Git tag: `oxiscript-v0.0.4`.
+
+### Fix: heap corruption in the runtime (present in 0.0.3)
+- The size-class allocator counted the blocks of a slab from 4096 bytes while its memory chunk ends at 4092: the last 8-byte block overwrote the size word of the next chunk. Any program with many tiny allocations (for example thousands of one-element arrays) could corrupt its heap and trap later in an unrelated place. It stayed inside the Wasm sandbox (the host was never at risk), but program results were affected. Found by the BAD ACTOR round of stage 8.N, fixed with regression tests. **Upgrade from 0.0.3.**
+
+### New since 0.0.3
+- **Implicit lossless numeric widening (8.Widen, D-37):** `const x: f64 = n` with `n: i32` now works at assignments, arguments and returns, for the exact pairs that never lose a value; a new warning `OXS-W0006` flags integer arithmetic that is widened afterwards (`a / b` into `f64` divides as integers).
+- **Optimised compilation on by default (8.Perf slice 1, D-42):** about a third of reference-count operations removed (59% in the OxiPerf workloads), exact-size array literals, cheaper integer-to-text; same results, traps and logs as before (opt 0 still available with `OXI_OPT=0`).
+- **Native builds (8.2b slice 1):** OxiScript → Wasm → C (w2c2, MIT) → native executable on the host (`oxiscript-native`), checked against the interpreter; OxiPerf measures it (preliminary: 11-19x faster than the interpreter).
+- **Page scripts and OxiUI integration (8.S1):** `<script lang="oxs">` in OxiUI pages through `host:ui@1` (released with OxiUI 0.7.0).
+- `grammar.md` is the language reference for this version.
+
+### Known limitations
+- Sorting 30k `i32` needs about 17.8M fuel (default 10M per call); 8.Perf slice 2.
+- Native builds have no fuel yet (time limit only) and different stack-depth limits (8.2b slice 2).
+
+## OxiScript 0.0.3 — 2026-11-27
+
+Regular release on the 5555-line step (7110 changed lines since 0.0.2, `carry=1555`, [docs/oxiscript/VERSIONING.md](docs/oxiscript/VERSIONING.md)). Nothing is guaranteed before 1.0.0. Git tag: `oxiscript-v0.0.3`.
+
+### Checker and syntax (stage 8.Fix)
+- Closed the open checker/parser backlog: `static`/`mutating` constructors rejected (`OXS-E0123`), excluded union case labels warned (`OXS-W0005`), nullable operands diagnosed on every operator, compound assignment and `++`/`--` (`OXS-E0105`), `throw`/`try`/`catch` get a "no exceptions" message, `.length` / `s[i]` on strings carry their fix directly from the checker, budget-exhaustion errors name the offending expression.
+- `decreases`, `ghost` and `pure` are reserved words.
+- Formatter keeps comments next to operators and inside arrays, objects and argument lists; no `;` is inserted before a line that starts with a template literal.
+
+### Security hardening (stage 8.Sec)
+- One sanitiser for terminal escapes and bidi controls in every place the `oxi` CLI prints user-controlled text (file names, source lines, JSON `file_display`); bidi/invisible characters in comments are warned (`OXS-W0003`).
+- `#![forbid(unsafe_code)]` in the compiler and runtime crates.
+- Runtime: per-call wall-clock limit (`Limits::call_wall_micros`), fuel and memory fault-injection sweeps, a reload can never widen a module's capabilities, a total-locals cap in the module loader.
+- Reproducible compiler output (byte-identical across builds).
+
+### Specification (stage 8.Spec)
+- `grammar.md`, `contracts.md`, `abi.md`, `llms.txt` and the authoring skill agree with the implementation (diagnostic codes, switch arm syntax, payload caps, effect flags); `sync_docs.py` checks every reason code the skill cites.
+
+### Standard library
+- `Map`/`Set`: re-entrant mutation from user `hash()`/`equals()` traps deterministically; `forEach` has a defined result when its callback mutates the collection (visits the entries present at the start, skips removed ones).
+- `parseFloat` costs 15-30x less fuel per digit on long inputs; `repeat` is O(log n).
+
+### Tooling
+- OxiPerf (crate renamed `oxiscript-perf`): checksums are validated strictly, a run with a missing or wrong checksum fails.
+- Version script: strict tag and `carry` parsing.
+- Sites are deployed from release tags by a GitHub workflow that needs the owner's approval.
+
+### Hardened by
+- BAD ACTOR round 2026-11-27-1 (Opus: 0 high, 3 medium, 10 low) and round 2026-11-27-2 (Sonnet + Opus advisor: 1 medium, 4 low, 1 info), all fixed with regression tests ([docs/stages/rounds/](docs/stages/rounds/)).
+
+### Known limitations
+- `f64` to text still needs the real runtime linked (stage 8.M-link).
+- Sorting 30k `i32` needs about 21M fuel (default 10M per call); stage 8.Perf.
+
 ## OxiScript 0.0.2 — 2026-11-26
 
 Owner release before the 5555-line step (`owner-release=standard library v0`, [docs/oxiscript/VERSIONING.md](docs/oxiscript/VERSIONING.md)). Nothing is guaranteed before 1.0.0. Git tag: `oxiscript-v0.0.2`.
@@ -55,7 +107,18 @@ First OxiScript release. **Nothing is guaranteed before 1.0.0**: syntax, semanti
 - In the playground only `host:log` and `host:state` exist; nothing persists between runs.
 - Two parser/formatter oracles (comment re-attachment, an E0006 no-op fix) still need a multi-seed check.
 
-## [Unreleased] — OxiTerm / OxiUI work since 2026-11-23 (OxiTerm crate versions unchanged)
+## [0.7.0] — OxiTerm / OxiUI — 2026-11-30
+
+First OxiTerm/OxiUI release since 0.6.0 (owner decision: the next OxiUI version is 0.7.0; later versions follow the OxiScript 5555-line rule, stage U.Ver). Git tag: `v0.7.0`. Every crate `oxiterm-*` is now 0.7.0.
+
+### New since the work below (2026-11-27..30)
+- **Page scripts (8.S1 + U.S1):** `<script lang="oxs">` in THTML pages, capability `host:ui@1` (actions, `on_change`, timers), explicit `state-keys` that limit reads and writes, a write-order rule, hot reload with fallback, same results in server-driven and browser-local mode; generic "Script error" banner in production (details only in dev mode). Hardened by a BAD ACTOR round (11 findings fixed: guest use-after-free through stale timer events, `</script>` inside literals, timer spin, interval backlog, state ownership on navigation, symlinked script directories, control characters in banners).
+- **Phones (7.4):** one-finger scrolling, the soft keyboard in cell and GUI mode (text commits as one message: long pastes and dictation arrive whole), the keyboard closes on a tap beside the field, mobile pages fit 36 columns, a full scrollable mobile front page; tested on the owner's phone.
+- **Hover and idle (U.Hover, U.Idle):** `:hover` in both backends, sub-cell drag and pointer caret; the engine sleeps when nothing happens; a drag ends on a release anywhere. BAD ACTOR fixes F-01..F-10.
+- **Sites:** plain-language roadmap pages in English and Polish (generated from `docs/roadmap/public/`), phone card layout, automatic deploy on release tags with owner approval (wrangler pinned through a lockfile).
+- **Security:** `curve25519-dalek` 5.1.0 (RUSTSEC-2026-0620, via russh).
+
+### Work since 2026-11-23
 
 - **Phase 4:** `oxiterm-core` extracted as a pure crate (session state, event-loop step API, animations, frame limiter) driven by host traits; builds for wasm32 and Android.
 - **Phase 5.2:** headless GPU sink `oxiterm-gpu` (wgpu, SDF fills and borders, glyph atlas matching the CPU renderer, golden and CPU-comparison tests).

@@ -1,0 +1,31 @@
+import { Log } from "host:log";
+import { repeat, toUpperAscii } from "std/string";
+
+// Lesson 4: functions and text.
+
+// The bigger of two numbers.
+function biggest(a: i32, b: i32): i32 {
+  return 0;
+}
+
+// A row of n stars: stars(3) is "***". Use repeat(text, times).
+function stars(n: i32): string {
+  return "";
+}
+
+// Capital letters and an exclamation mark: shout("hi") is "HI!". Use toUpperAscii(text).
+function shout(s: string): string {
+  return s;
+}
+
+// How many of the letters a, e, i, o, u are in the text? "banana" has 3.
+function countVowels(s: string): i32 {
+  return 0;
+}
+
+export function main(log: Log): void {
+  log.write(2, `biggest of 3 and 8: ${biggest(3, 8)}`);
+  log.write(2, stars(5));
+  log.write(2, shout("hello"));
+  log.write(2, `vowels in banana: ${countVowels("banana")}`);
+}

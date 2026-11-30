@@ -1,0 +1,44 @@
+import { Log } from "host:log";
+import { split, trim, parseInt32 } from "std/string";
+
+// Lesson 14: a small project, a text calculator.
+// It understands lines like "12 + 30": a number, a space, an operator, a space, a number.
+
+// Do one operation: + - * /
+// Dividing by zero is refused with Err("cannot divide by zero").
+// An operator we do not know gives Err(`unknown operator: ${op}`).
+function apply(a: i32, op: string, b: i32): Result<i32, string> {
+  if (op === "+") {
+    return Ok(a + b);
+  }
+  // TODO: "-", "*" and "/"
+  return Err(`unknown operator: ${op}`);
+}
+
+// Read a whole number. If the text is not one: Err(`not a number: ${s}`)
+function readNumber(s: string): Result<i32, string> {
+  return Ok(0);
+}
+
+// The whole calculator. Not three parts: Err("expected: number operator number").
+function calculate(expr: string): Result<i32, string> {
+  const parts = split(trim(expr), " ");
+  if (parts.length !== 3) {
+    return Err("expected: number operator number");
+  }
+  const a = readNumber(parts[0])?;
+  const b = readNumber(parts[2])?;
+  return apply(a, parts[1], b);
+}
+
+// Tell the user in one line: "12 + 30 = 42" or "error: not a number: x".
+function report(expr: string): string {
+  return "";
+}
+
+export function main(log: Log): void {
+  log.write(2, report("12 + 30"));
+  log.write(2, report("7 / 0"));
+  log.write(2, report("x * 2"));
+  log.write(2, report("1 +"));
+}

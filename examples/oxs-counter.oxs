@@ -1,0 +1,150 @@
+import { Ui, Timer } from "host:ui";
+
+class CounterApp {
+  ui: Ui;
+  timer: Timer | null = null;
+  running: bool = true;
+  step: i64 = 1i64;
+
+  constructor(ui: Ui) {
+    this.ui = ui;
+  }
+
+  init(): void {
+    const c = this.ui.get_i64("count");
+    if (c.kind === "err") {
+      this.ui.set_i64("count", 0i64);
+    }
+    const t = this.ui.get_i64("ticks");
+    if (t.kind === "err") {
+      this.ui.set_i64("ticks", 0i64);
+    }
+    const s = this.ui.get_i64("step");
+    switch (s.kind) {
+      case "ok":
+        this.step = s.value;
+      case "err":
+        this.step = 1i64;
+        this.ui.set_i64("step", 1i64);
+    }
+    const r = this.ui.get_bool("running");
+    switch (r.kind) {
+      case "ok":
+        this.running = r.value;
+      case "err":
+        this.running = true;
+        this.ui.set_bool("running", true);
+    }
+    this.syncStepLabel();
+    this.syncStatus();
+    if (this.running) {
+      this.startTimer();
+    }
+  }
+
+  syncStepLabel(): void {
+    this.ui.set_str("step_label", `Step: +${this.step}`);
+  }
+
+  syncStatus(): void {
+    if (this.running) {
+      this.ui.set_str("status", "Timer: running");
+    } else {
+      this.ui.set_str("status", "Timer: paused");
+    }
+  }
+
+  onStepChanged(): void {
+    const s = this.ui.get_i64("step");
+    if (s.kind === "ok") {
+      this.step = s.value;
+      this.syncStepLabel();
+      this.ui.request_render();
+    }
+  }
+
+  startTimer(): void {
+    if (this.timer !== null) {
+      return;
+    }
+    const res = this.ui.set_interval(500u32, (_t: Timer, _now: i64) => {
+      const cur = this.ui.get_i64("ticks");
+      let next: i64 = 1i64;
+      if (cur.kind === "ok") {
+        next = cur.value + 1i64;
+      }
+      this.ui.set_i64("ticks", next);
+      this.ui.request_render();
+    });
+    if (res.kind === "ok") {
+      this.timer = res.value;
+    }
+  }
+
+  stopTimer(): void {
+    const t = this.timer;
+    if (t !== null) {
+      this.ui.cancel_timer(t);
+      this.timer = null;
+    }
+  }
+
+  bump(sign: i64): void {
+    const delta = this.step * sign;
+    const cur = this.ui.get_i64("count");
+    let next: i64 = delta;
+    if (cur.kind === "ok") {
+      next = cur.value + delta;
+    }
+    this.ui.set_i64("count", next);
+    this.ui.request_render();
+  }
+
+  toggle(): void {
+    this.running = !this.running;
+    this.ui.set_bool("running", this.running);
+    if (this.running) {
+      this.startTimer();
+    } else {
+      this.stopTimer();
+    }
+    this.syncStatus();
+    this.ui.request_render();
+  }
+
+  reset(): void {
+    this.step = 1i64;
+    this.ui.set_i64("count", 0i64);
+    this.ui.set_i64("ticks", 0i64);
+    this.ui.set_i64("step", 1i64);
+    this.syncStepLabel();
+    this.ui.request_render();
+  }
+}
+
+let app: CounterApp | null = null;
+
+@host export function reset(): void {
+  const a = app;
+  if (a !== null) {
+    a.reset();
+  }
+}
+
+export function main(ui: Ui): void {
+  const instance = new CounterApp(ui);
+  app = instance;
+  instance.init();
+  ui.on_action("inc", (_act: string) => {
+    instance.bump(1i64);
+  });
+  ui.on_action("dec", (_act: string) => {
+    instance.bump(-1i64);
+  });
+  ui.on_action("toggle", (_act: string) => {
+    instance.toggle();
+  });
+  ui.on_change("step", (_key: string) => {
+    instance.onStepChanged();
+  });
+}
