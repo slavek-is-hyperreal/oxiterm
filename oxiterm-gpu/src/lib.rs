@@ -30,4 +30,4 @@ pub mod sink;
 pub use atlas::GlyphAtlas;
 pub use context::{GpuContext, GpuContextOptions, GpuError};
 pub use image::{diff_rgba, FrameImage, ImageDiff};
-pub use sink::{FrameStats, GpuSink, TARGET_FORMAT};
+pub use sink::{cell_px_for_scale, FrameStats, GpuSink, TARGET_FORMAT};

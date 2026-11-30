@@ -29,6 +29,25 @@ use crate::image::{self, FrameImage};
 /// alpha blending matches `oxiterm-fb` and `Canvas2D` (`fg * a + bg * (1 - a)` in sRGB space).
 pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
+fn clamp_scale(scale: f64) -> f64 {
+    if scale.is_finite() {
+        scale.clamp(0.25, 16.0)
+    } else {
+        1.0
+    }
+}
+
+/// Cell size `(cw, ch)` in surface pixels at pixel `scale` (clamped like [`GpuSink::new`]). Pure, so
+/// a window client can derive its grid and pointer mapping without a GPU.
+pub fn cell_px_for_scale(scale: f64) -> (f64, f64) {
+    let scale = clamp_scale(scale);
+    // Match oxiterm-fb's decimal rounding of CELL_W_PX (9.6) and CELL_H_PX (20.0).
+    (
+        (f64::from(CELL_W_PX) * 1e4).round() / 1e4 * scale,
+        (f64::from(CELL_H_PX) * 1e4).round() / 1e4 * scale,
+    )
+}
+
 /// Default text size (px at scale 1) of the cell-wise font.
 const CELL_FONT_PX: f32 = 16.0;
 /// Coordinate clamp margin in surface pixels (matches `oxiterm-fb`, prevents float/int overflow).
@@ -203,7 +222,12 @@ struct OffscreenTarget {
 }
 
 impl OffscreenTarget {
-    fn new(device: &wgpu::Device, width: u32, height: u32) -> Result<Self, GpuError> {
+    fn new(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, GpuError> {
         let max_dim = device.limits().max_texture_dimension_2d.min(image::MAX_DIM);
         if width == 0
             || height == 0
@@ -230,7 +254,7 @@ impl OffscreenTarget {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: TARGET_FORMAT,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
@@ -265,6 +289,7 @@ pub struct FrameStats {
 pub struct GpuSink {
     ctx: Arc<GpuContext>,
     scale: f64,
+    format: wgpu::TextureFormat,
     cw: f64,
     ch: f64,
     init_error: Option<GpuError>,
@@ -301,10 +326,21 @@ impl GpuSink {
     /// initialization failure is captured and returned cleanly from subsequent render calls.
     /// Prefer [`Self::try_new`] when you want construction-time error reporting.
     pub fn new(ctx: Arc<GpuContext>, scale: f64) -> Self {
-        let scale = if scale.is_finite() { scale.clamp(0.25, 16.0) } else { 1.0 };
-        // Match oxiterm-fb's decimal rounding of CELL_W_PX (9.6) and CELL_H_PX (20.0).
-        let cw = (f64::from(CELL_W_PX) * 1e4).round() / 1e4 * scale;
-        let ch = (f64::from(CELL_H_PX) * 1e4).round() / 1e4 * scale;
+        Self::new_with_format(ctx, scale, TARGET_FORMAT)
+    }
+
+    /// Like [`Self::new`] but the pipelines target `format`, so [`Self::render_into_view`] works on
+    /// a window swapchain view. Supported: `Rgba8Unorm` (default) and `Bgra8Unorm`, the usual
+    /// swapchain formats. The shaders write straight sRGB bytes, so an `*Srgb` format would
+    /// encode them twice and is refused (`InvalidTarget` on the first render call).
+    pub fn new_with_format(ctx: Arc<GpuContext>, scale: f64, format: wgpu::TextureFormat) -> Self {
+        let bad_format = !matches!(
+            format,
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+        );
+        let format = if bad_format { TARGET_FORMAT } else { format };
+        let scale = clamp_scale(scale);
+        let (cw, ch) = cell_px_for_scale(scale);
 
         let device = ctx.device();
         let max_buf = device.limits().max_buffer_size;
@@ -327,9 +363,9 @@ impl GpuSink {
             let (globals_buffer, globals_bgl, globals_bind_group) =
                 create_globals_resources(device);
             let atlas_bind_group_layout = create_atlas_bind_group_layout(device);
-            let sdf_pipeline = create_sdf_pipeline(device, &globals_bgl);
+            let sdf_pipeline = create_sdf_pipeline(device, &globals_bgl, format);
             let glyph_pipeline =
-                create_glyph_pipeline(device, &globals_bgl, &atlas_bind_group_layout);
+                create_glyph_pipeline(device, &globals_bgl, &atlas_bind_group_layout, format);
             let atlas = GlyphAtlas::new(device, &atlas_bind_group_layout);
             (
                 globals_buffer,
@@ -341,9 +377,17 @@ impl GpuSink {
             )
         });
 
+        let init_error = init_error.or_else(|| {
+            bad_format.then(|| {
+                GpuError::InvalidTarget(
+                    "pipeline format must be Rgba8Unorm or Bgra8Unorm (shaders write sRGB bytes)".into(),
+                )
+            })
+        });
         Self {
             ctx,
             scale,
+            format,
             cw,
             ch,
             init_error,
@@ -374,8 +418,17 @@ impl GpuSink {
     /// Fallible constructor equivalent to [`Self::new`], returning `Err(GpuError::DeviceLost(_))`
     /// or another [`GpuError`] immediately if the shared device is lost or pipeline creation fails.
     pub fn try_new(ctx: Arc<GpuContext>, scale: f64) -> Result<Self, GpuError> {
+        Self::try_new_with_format(ctx, scale, TARGET_FORMAT)
+    }
+
+    /// Fallible [`Self::new_with_format`].
+    pub fn try_new_with_format(
+        ctx: Arc<GpuContext>,
+        scale: f64,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, GpuError> {
         ctx.check_device_lost()?;
-        let sink = Self::new(ctx, scale);
+        let sink = Self::new_with_format(ctx, scale, format);
         if let Some(err) = sink.init_error {
             return Err(err);
         }
@@ -385,6 +438,11 @@ impl GpuSink {
     /// Returns the shared [`GpuContext`].
     pub fn context(&self) -> &Arc<GpuContext> {
         &self.ctx
+    }
+
+    /// The colour format the pipelines render to.
+    pub fn target_format(&self) -> wgpu::TextureFormat {
+        self.format
     }
 
     /// Pixel scale factor.
@@ -490,7 +548,7 @@ impl GpuSink {
             return Err(GpuError::InvalidSurfaceSize { width, height, max_dim });
         }
 
-        validate_target_view(view, width, height)?;
+        validate_target_view(view, width, height, self.format)?;
 
         let ctx = Arc::clone(&self.ctx);
         ctx.with_error_scopes(|| {
@@ -534,7 +592,7 @@ impl GpuSink {
             }
         }
         let ctx = Arc::clone(&self.ctx);
-        let target = ctx.with_error_scopes(|| OffscreenTarget::new(ctx.device(), width, height))?;
+        let target = ctx.with_error_scopes(|| OffscreenTarget::new(ctx.device(), width, height, self.format))?;
         if let Some(old) = self.offscreen.replace(target) {
             old.texture.destroy();
             old.readback.destroy();
@@ -603,6 +661,11 @@ impl GpuSink {
             }
             drop(mapped);
             drop(unmap_guard);
+            if self.format == wgpu::TextureFormat::Bgra8Unorm {
+                for px in rgba.chunks_exact_mut(4) {
+                    px.swap(0, 2);
+                }
+            }
 
             FrameImage::from_rgba(target.width, target.height, rgba)
         })
@@ -1695,13 +1758,18 @@ impl Drop for BufferUnmapGuard<'_> {
     }
 }
 
-fn validate_target_view(view: &wgpu::TextureView, width: u32, height: u32) -> Result<(), GpuError> {
+fn validate_target_view(
+    view: &wgpu::TextureView,
+    width: u32,
+    height: u32,
+    expected: wgpu::TextureFormat,
+) -> Result<(), GpuError> {
     let tex = view.texture();
-    if tex.format() != TARGET_FORMAT {
+    if tex.format() != expected {
         return Err(GpuError::InvalidTarget(format!(
             "target texture format {:?} does not match expected {:?}",
             tex.format(),
-            TARGET_FORMAT
+            expected
         )));
     }
     if !tex.usage().contains(wgpu::TextureUsages::RENDER_ATTACHMENT) {
@@ -1803,6 +1871,7 @@ fn create_atlas_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayou
 fn create_sdf_pipeline(
     device: &wgpu::Device,
     globals_bgl: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("oxiterm-gpu-sdf-shader"),
@@ -1838,7 +1907,7 @@ fn create_sdf_pipeline(
             entry_point: Some("fs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format: TARGET_FORMAT,
+                format,
                 blend: Some(alpha_blend_state()),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
@@ -1852,6 +1921,7 @@ fn create_glyph_pipeline(
     device: &wgpu::Device,
     globals_bgl: &wgpu::BindGroupLayout,
     atlas_bgl: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("oxiterm-gpu-glyph-shader"),
@@ -1887,7 +1957,7 @@ fn create_glyph_pipeline(
             entry_point: Some("fs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format: TARGET_FORMAT,
+                format,
                 blend: Some(alpha_blend_state()),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
