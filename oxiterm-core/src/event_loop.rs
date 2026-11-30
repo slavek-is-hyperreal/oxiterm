@@ -5665,4 +5665,111 @@ mod tests {
         el.render_frame();
         assert_eq!(box_offset(&el, sb), 0);
     }
+
+    // ---- BAD ACTOR 2026-11-30 (U.Scroll) ----
+
+    /// S-04: focus reveal in *nested* scroll boxes uses the node's natural y for every box on
+    /// the path, ignoring the inner box's own offset. Focusing row 25 of an inner box (6 rows)
+    /// that sits inside an outer box (8 rows) scrolls the outer box to where row 25 would be
+    /// without the inner box's clip: the inner box (and the focused button) leave the view.
+    #[test]
+    fn bad_actor_scroll_nested_focus_reveal_overscrolls_outer_box() {
+        let mut src = String::from(r#"<box style="width: 80; height: 24; flex-direction: column;"><box id="outer" style="height: 8; overflow-y: scroll; flex-direction: column;">"#);
+        for i in 1..=5 {
+            src.push_str(&format!("<text>head {i}</text>"));
+        }
+        src.push_str(r#"<box id="inner" style="height: 6; flex-shrink: 0; overflow-y: scroll; flex-direction: column;">"#);
+        for i in 1..=30 {
+            src.push_str(&format!(r#"<text event-htmx="inc:hit{i}">row {i}</text>"#));
+        }
+        src.push_str("</box>");
+        for i in 1..=20 {
+            src.push_str(&format!("<text>tail {i}</text>"));
+        }
+        src.push_str("</box></box>");
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(&src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.render_frame();
+        let target = el
+            .doc
+            .arena
+            .iter()
+            .find(|(_, n)| n.attrs.event_htmx.as_deref() == Some("inc:hit25"))
+            .map(|(id, _)| id)
+            .unwrap();
+        el.focused_node = Some(target);
+        el.render_frame();
+        el.render_frame();
+        let layout = el.layout_engine.last_layout.clone().unwrap();
+        let r = layout.nodes.get(&target).copied();
+        let c = layout.clips.get(&target).copied();
+        let visible = match (r, c) {
+            (Some(r), Some(c)) => r.y >= c.y && r.y + r.height <= c.y + c.height,
+            _ => false,
+        };
+        assert!(visible, "focused row 25 must be visible after the reveal: rect {r:?}, clip {c:?}, boxes {:?}",
+            layout.scroll_boxes.iter().map(|b| (b.offset, b.max)).collect::<Vec<_>>());
+    }
+
+    /// Held: a row of an inner box clipped away by the *outer* box never takes a click
+    /// (clip = intersection of both viewports).
+    #[test]
+    fn bad_actor_scroll_nested_clip_blocks_hidden_clicks() {
+        let mut src = String::from(r#"<box style="width: 80; height: 24; flex-direction: column;"><box style="height: 4; overflow-y: scroll; flex-direction: column;">"#);
+        src.push_str(r#"<text>head</text><box style="height: 10; flex-shrink: 0; overflow-y: scroll; flex-direction: column;">"#);
+        for i in 1..=30 {
+            src.push_str(&format!(r#"<text event-htmx="inc:hit{i}">row {i}</text>"#));
+        }
+        src.push_str("</box></box><text>below</text></box>");
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(&src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.render_frame();
+        for row in 0..24u16 {
+            el.handle_mouse_event(oxiterm_proto::input::MouseInput {
+                col: 2, row, button: oxiterm_proto::input::MouseButton::Left,
+                action: oxiterm_proto::input::MouseAction::Press, modifiers: Default::default(),
+            });
+        }
+        for i in 4..=30 {
+            assert!(el.session.state.read().get(&format!("hit{i}")).is_none(), "row {i} is outside the outer box and was clicked");
+        }
+    }
+
+    /// S-05: an arrow key over a scroll box with no focusable inside computes
+    /// `scroll_chain` (a full DFS of the document) for *every* focusable of the page:
+    /// O(focusables x nodes) per key press. 10x the buttons costs far more than 10x the time.
+    #[test]
+    fn bad_actor_scroll_arrow_key_cost_is_quadratic() {
+        fn run(buttons: usize) -> std::time::Duration {
+            let mut src = String::from(r#"<box style="width: 80; flex-direction: column;"><box style="height: 10; overflow-y: scroll; flex-direction: column;">"#);
+            for i in 1..=40 {
+                src.push_str(&format!("<text>row {i}</text>"));
+            }
+            src.push_str(r#"</box><box style="flex-direction: column;">"#);
+            for i in 0..buttons {
+                src.push_str(&format!(r#"<button event-htmx="b{i}">b</button>"#));
+            }
+            src.push_str("</box></box>");
+            let session = test_session();
+            *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+            let doc = oxiterm_renderer::parser::THTMLParser::parse(&src).unwrap();
+            let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+            el.render_frame();
+            let row = el.doc.arena.iter().find(|(_, n)| n.text.as_deref().is_some_and(|t| t.contains("row 3"))).map(|(id, _)| id);
+            el.focused_node = None;
+            el.hovered_node = row;
+            let t = std::time::Instant::now();
+            for _ in 0..5 {
+                let _ = el.scroll_box_by_arrow(false);
+            }
+            t.elapsed()
+        }
+        let small = run(150);
+        let big = run(1500);
+        assert!(big < small * 30, "arrow-key cost grows quadratically: 150 buttons {small:?}, 1500 buttons {big:?} (5 key presses)");
+    }
 }

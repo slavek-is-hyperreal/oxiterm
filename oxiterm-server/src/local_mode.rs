@@ -1070,6 +1070,19 @@ mod tests {
         assert!(!i.bound_keys.contains("api_key"), "{:?}", i.bound_keys);
     }
 
+    /// BAD ACTOR 2026-11-30 S-07: the password exclusion is per page, but `bound` is shared
+    /// and `retain` runs after each page. A page scanned *later* (name sorts after) that binds
+    /// the same key without a password input re-adds it, so the secret is forwarded to the
+    /// App Server. Protection depends on file names.
+    #[test]
+    fn bad_actor_password_key_exclusion_depends_on_page_order() {
+        let t = Tmp::new("secret_order");
+        std::fs::write(t.0.join("a_login.thtml"), r#"<screen><input type="password" bind-value="api_key"/></screen>"#).unwrap();
+        std::fs::write(t.0.join("b_profile.thtml"), r#"<screen><text bind-state="api_key"/></screen>"#).unwrap();
+        let i = LocalIndex::build(&t.0).unwrap();
+        assert!(!i.bound_keys.contains("api_key"), "a password-bound key is forwarded because another page binds it: {:?}", i.bound_keys);
+    }
+
     #[test]
     fn http_allow_comes_from_the_operator_env_and_is_normalised() {
         let env = EnvGuard::lock_and_set(&[
