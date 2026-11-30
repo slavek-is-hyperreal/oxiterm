@@ -58,6 +58,52 @@ impl Rect {
         x >= self.x && x < self.x + self.width &&
         y >= self.y && y < self.y + self.height
     }
+
+    /// The overlap of two rectangles (zero-sized when they do not touch).
+    pub fn intersect(&self, o: &Rect) -> Rect {
+        let x0 = self.x.max(o.x);
+        let y0 = self.y.max(o.y);
+        let x1 = (self.x + self.width).min(o.x + o.width);
+        let y1 = (self.y + self.height).min(o.y + o.height);
+        Rect { x: x0, y: y0, width: (x1 - x0).max(0.0), height: (y1 - y0).max(0.0) }
+    }
+
+    /// Whether this rectangle shows anything inside `clip`: a positive overlap, or, for a
+    /// zero-sized rectangle, its position lying inside the clip.
+    pub fn shows_in(&self, clip: &Rect) -> bool {
+        if self.width <= 0.0 || self.height <= 0.0 {
+            return clip.contains(self.x, self.y);
+        }
+        let o = self.intersect(clip);
+        o.width > 0.0 && o.height > 0.0
+    }
+}
+
+/// A box that clips its content (`overflow-y`), with its scroll state of this frame. All
+/// rectangles are in layout space (the same space as [`LayoutResult::nodes`]: page scroll and
+/// centering not applied, outer boxes' scroll already applied).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScrollBoxInfo {
+    /// The clipping box.
+    pub node: NodeId,
+    /// The area content is clipped to (inside the border, without the scrollbar column).
+    pub viewport: Rect,
+    /// The scrollbar column (inside the border, right edge); zero-width for `hidden`.
+    pub bar: Rect,
+    /// The rectangle the box's own clip is applied to (its ancestors' clip), if any.
+    pub outer_clip: Option<Rect>,
+    /// Whether the user can scroll it (`overflow-y: scroll | auto`; `hidden` only clips).
+    pub scrollable: bool,
+    /// Whether a scrollbar is drawn (scrollable and the content overflows).
+    pub bar_visible: bool,
+    /// Natural height of the content, in cells (unrounded).
+    pub content_h: f32,
+    /// Current offset in whole cells (already clamped).
+    pub offset: u16,
+    /// Largest offset (`ceil(content_h - viewport height)`, at least 0).
+    pub max: u16,
+    /// Top of the box's inner area in unscrolled layout space (used to reveal a node).
+    pub natural_inner_y: f32,
 }
 
 /// The aggregated layout results of a THTML document.
@@ -73,6 +119,11 @@ pub struct LayoutResult {
     /// mode only; empty otherwise, and for every mono page). The display-list builder paints
     /// these nodes from the stored layout and never shapes again (Phase 6.4).
     pub shaped: HashMap<NodeId, std::sync::Arc<crate::text::layout::TextLayout>>,
+    /// Clip rectangle of every node that lies inside a clipping box (`overflow-y`): painting and
+    /// hit-testing stop at it. Absent for nodes outside any such box.
+    pub clips: HashMap<NodeId, Rect>,
+    /// The clipping boxes, outer boxes before the boxes inside them.
+    pub scroll_boxes: Vec<ScrollBoxInfo>,
 }
 
 impl LayoutResult {
@@ -117,7 +168,7 @@ impl<'a> HitTester<'a> {
         if !self.result.paint_order.is_empty() {
             for &id in self.result.paint_order.iter().rev() {
                 if let Some(rect) = self.result.nodes.get(&id) {
-                    if rect.contains(col, row) {
+                    if rect.contains(col, row) && self.in_clip(id, col, row) {
                         return Some(id);
                     }
                 }
@@ -129,7 +180,7 @@ impl<'a> HitTester<'a> {
         let mut best_area = f32::MAX;
 
         for (id, rect) in &self.result.nodes {
-            if rect.contains(col, row) {
+            if rect.contains(col, row) && self.in_clip(*id, col, row) {
                 let area = rect.width * rect.height;
                 if area <= best_area {
                     best_area = area;
@@ -139,6 +190,11 @@ impl<'a> HitTester<'a> {
         }
 
         best_node
+    }
+
+    /// Whether the point is inside the node's clip (always true for an unclipped node).
+    fn in_clip(&self, id: NodeId, col: f32, row: f32) -> bool {
+        self.result.clips.get(&id).is_none_or(|c| c.contains(col, row))
     }
 
     /// Determines if a node responds to user input (e.g. is a Button, Input, or has an HTMX event).

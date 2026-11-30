@@ -2,7 +2,10 @@
 .muted { fg: #64748b; height: 1; }
 .note { fg: #94a3b8; wrap: word; margin-bottom: 1; }
 .msg { fg: #e2e8f0; wrap: word; margin-bottom: 1; }
-.status { fg: #fbbf24; wrap: word; }
+.status { fg: #fbbf24; wrap: word; height: 3; }
+/* The conversation: a scroll box above the fixed input bar. It stays at the bottom while an
+   answer streams, and keeps its place when you scroll up (wheel, one-finger drag, PgUp/PgDn). */
+.chatbox { height: 11; flex-direction: column; overflow-y: scroll; scroll-anchor: end; }
 .field { height: 3; border-style: single; border-color: #38bdf8; padding-left: 1; margin-bottom: 1; }
 .btn { border-style: single; border-color: #4ade80; padding-left: 1; padding-right: 1; height: 3; align-items: center; justify-content: center; }
 .btn-danger { border-style: single; border-color: #f87171; padding-left: 1; padding-right: 1; height: 3; align-items: center; justify-content: center; }
@@ -19,7 +22,7 @@
 
 <!-- Needs browser local mode (host:storage + host:http). http-hosts is the ONLY host this page may
      reach; the operator list (OXITERM_HTTP_ALLOW) must contain it too. -->
-<script lang="oxs" src="chat.oxs" caps="ui,storage,http" http-hosts="generativelanguage.googleapis.com" state-keys="mode,screen,status,key_hint,persist_note,key_input,model_input,chat_input,m1,m2,m3,m4,m5,m6,ml1,ml2,ml3,ml4,ml5,ml6,models_more" />
+<script lang="oxs" src="chat.oxs" caps="ui,storage,http" http-hosts="generativelanguage.googleapis.com" state-keys="mode,screen,status,key_hint,persist_note,key_input,model_input,chat_input,m1,m2,m3,m4,m5,m6,m7,m8,m9,m10,m11,m12,m13,m14,m15,m16,m17,m18,m19,m20,m21,m22,m23,m24,m25,m26,m27,m28,m29,m30,m31,m32,m33,m34,m35,m36,m37,m38,m39,m40,m41,m42,m43,m44,m45,m46,m47,m48,m49,m50,m51,m52,m53,m54,m55,m56,m57,m58,m59,m60,m61,m62,m63,m64,m65,m66,m67,m68,m69,m70,m71,m72,m73,m74,m75,m76,m77,m78,m79,m80,m81,m82,m83,m84,m85,m86,m87,m88,m89,m90,m91,m92,m93,m94,m95,m96,m97,m98,m99,m100,ml1,ml2,ml3,ml4,ml5,ml6,models_more" />
 
 <box class="page-sans" style="flex-direction: column; width: 36; height: 24; bg: #0f172a;">
 
@@ -71,20 +74,115 @@
                 </box>
             </box>
 
-            <!-- The chat -->
-            <box style="flex-direction: column;" bind-show="screen=chat">
-                <box style="flex-direction: row; justify-content: space-between; align-items: center; margin-bottom: 1;">
-                    <text class="muted mono" bind-state="key_hint"> </text>
+            <!-- The chat: the whole conversation in a scroll box that stays at the bottom while the
+                 answer streams (scroll-anchor: end) and keeps its place when you scroll up. The box
+                 ends above the fixed input bar: header 3 + padding 1 + this box + status + padding 1 = 21 rows,
+                 and a fixed node sits where the flow ends, so the bar starts at row 21 of the 24. -->
+            <box style="flex-direction: column; height: 13;" bind-show="screen=chat">
+                <text class="muted mono" bind-state="key_hint"> </text>
+                <text class="link" style="margin-bottom: 0;" event-htmx="change_model">Change model</text>
+                <box class="chatbox">
+                    <text class="msg" bind-state="m1" bind-show="m1"> </text>
+                    <text class="msg" bind-state="m2" bind-show="m2"> </text>
+                    <text class="msg" bind-state="m3" bind-show="m3"> </text>
+                    <text class="msg" bind-state="m4" bind-show="m4"> </text>
+                    <text class="msg" bind-state="m5" bind-show="m5"> </text>
+                    <text class="msg" bind-state="m6" bind-show="m6"> </text>
+                    <text class="msg" bind-state="m7" bind-show="m7"> </text>
+                    <text class="msg" bind-state="m8" bind-show="m8"> </text>
+                    <text class="msg" bind-state="m9" bind-show="m9"> </text>
+                    <text class="msg" bind-state="m10" bind-show="m10"> </text>
+                    <text class="msg" bind-state="m11" bind-show="m11"> </text>
+                    <text class="msg" bind-state="m12" bind-show="m12"> </text>
+                    <text class="msg" bind-state="m13" bind-show="m13"> </text>
+                    <text class="msg" bind-state="m14" bind-show="m14"> </text>
+                    <text class="msg" bind-state="m15" bind-show="m15"> </text>
+                    <text class="msg" bind-state="m16" bind-show="m16"> </text>
+                    <text class="msg" bind-state="m17" bind-show="m17"> </text>
+                    <text class="msg" bind-state="m18" bind-show="m18"> </text>
+                    <text class="msg" bind-state="m19" bind-show="m19"> </text>
+                    <text class="msg" bind-state="m20" bind-show="m20"> </text>
+                    <text class="msg" bind-state="m21" bind-show="m21"> </text>
+                    <text class="msg" bind-state="m22" bind-show="m22"> </text>
+                    <text class="msg" bind-state="m23" bind-show="m23"> </text>
+                    <text class="msg" bind-state="m24" bind-show="m24"> </text>
+                    <text class="msg" bind-state="m25" bind-show="m25"> </text>
+                    <text class="msg" bind-state="m26" bind-show="m26"> </text>
+                    <text class="msg" bind-state="m27" bind-show="m27"> </text>
+                    <text class="msg" bind-state="m28" bind-show="m28"> </text>
+                    <text class="msg" bind-state="m29" bind-show="m29"> </text>
+                    <text class="msg" bind-state="m30" bind-show="m30"> </text>
+                    <text class="msg" bind-state="m31" bind-show="m31"> </text>
+                    <text class="msg" bind-state="m32" bind-show="m32"> </text>
+                    <text class="msg" bind-state="m33" bind-show="m33"> </text>
+                    <text class="msg" bind-state="m34" bind-show="m34"> </text>
+                    <text class="msg" bind-state="m35" bind-show="m35"> </text>
+                    <text class="msg" bind-state="m36" bind-show="m36"> </text>
+                    <text class="msg" bind-state="m37" bind-show="m37"> </text>
+                    <text class="msg" bind-state="m38" bind-show="m38"> </text>
+                    <text class="msg" bind-state="m39" bind-show="m39"> </text>
+                    <text class="msg" bind-state="m40" bind-show="m40"> </text>
+                    <text class="msg" bind-state="m41" bind-show="m41"> </text>
+                    <text class="msg" bind-state="m42" bind-show="m42"> </text>
+                    <text class="msg" bind-state="m43" bind-show="m43"> </text>
+                    <text class="msg" bind-state="m44" bind-show="m44"> </text>
+                    <text class="msg" bind-state="m45" bind-show="m45"> </text>
+                    <text class="msg" bind-state="m46" bind-show="m46"> </text>
+                    <text class="msg" bind-state="m47" bind-show="m47"> </text>
+                    <text class="msg" bind-state="m48" bind-show="m48"> </text>
+                    <text class="msg" bind-state="m49" bind-show="m49"> </text>
+                    <text class="msg" bind-state="m50" bind-show="m50"> </text>
+                    <text class="msg" bind-state="m51" bind-show="m51"> </text>
+                    <text class="msg" bind-state="m52" bind-show="m52"> </text>
+                    <text class="msg" bind-state="m53" bind-show="m53"> </text>
+                    <text class="msg" bind-state="m54" bind-show="m54"> </text>
+                    <text class="msg" bind-state="m55" bind-show="m55"> </text>
+                    <text class="msg" bind-state="m56" bind-show="m56"> </text>
+                    <text class="msg" bind-state="m57" bind-show="m57"> </text>
+                    <text class="msg" bind-state="m58" bind-show="m58"> </text>
+                    <text class="msg" bind-state="m59" bind-show="m59"> </text>
+                    <text class="msg" bind-state="m60" bind-show="m60"> </text>
+                    <text class="msg" bind-state="m61" bind-show="m61"> </text>
+                    <text class="msg" bind-state="m62" bind-show="m62"> </text>
+                    <text class="msg" bind-state="m63" bind-show="m63"> </text>
+                    <text class="msg" bind-state="m64" bind-show="m64"> </text>
+                    <text class="msg" bind-state="m65" bind-show="m65"> </text>
+                    <text class="msg" bind-state="m66" bind-show="m66"> </text>
+                    <text class="msg" bind-state="m67" bind-show="m67"> </text>
+                    <text class="msg" bind-state="m68" bind-show="m68"> </text>
+                    <text class="msg" bind-state="m69" bind-show="m69"> </text>
+                    <text class="msg" bind-state="m70" bind-show="m70"> </text>
+                    <text class="msg" bind-state="m71" bind-show="m71"> </text>
+                    <text class="msg" bind-state="m72" bind-show="m72"> </text>
+                    <text class="msg" bind-state="m73" bind-show="m73"> </text>
+                    <text class="msg" bind-state="m74" bind-show="m74"> </text>
+                    <text class="msg" bind-state="m75" bind-show="m75"> </text>
+                    <text class="msg" bind-state="m76" bind-show="m76"> </text>
+                    <text class="msg" bind-state="m77" bind-show="m77"> </text>
+                    <text class="msg" bind-state="m78" bind-show="m78"> </text>
+                    <text class="msg" bind-state="m79" bind-show="m79"> </text>
+                    <text class="msg" bind-state="m80" bind-show="m80"> </text>
+                    <text class="msg" bind-state="m81" bind-show="m81"> </text>
+                    <text class="msg" bind-state="m82" bind-show="m82"> </text>
+                    <text class="msg" bind-state="m83" bind-show="m83"> </text>
+                    <text class="msg" bind-state="m84" bind-show="m84"> </text>
+                    <text class="msg" bind-state="m85" bind-show="m85"> </text>
+                    <text class="msg" bind-state="m86" bind-show="m86"> </text>
+                    <text class="msg" bind-state="m87" bind-show="m87"> </text>
+                    <text class="msg" bind-state="m88" bind-show="m88"> </text>
+                    <text class="msg" bind-state="m89" bind-show="m89"> </text>
+                    <text class="msg" bind-state="m90" bind-show="m90"> </text>
+                    <text class="msg" bind-state="m91" bind-show="m91"> </text>
+                    <text class="msg" bind-state="m92" bind-show="m92"> </text>
+                    <text class="msg" bind-state="m93" bind-show="m93"> </text>
+                    <text class="msg" bind-state="m94" bind-show="m94"> </text>
+                    <text class="msg" bind-state="m95" bind-show="m95"> </text>
+                    <text class="msg" bind-state="m96" bind-show="m96"> </text>
+                    <text class="msg" bind-state="m97" bind-show="m97"> </text>
+                    <text class="msg" bind-state="m98" bind-show="m98"> </text>
+                    <text class="msg" bind-state="m99" bind-show="m99"> </text>
+                    <text class="msg" bind-state="m100" bind-show="m100"> </text>
                 </box>
-                <text class="link" event-htmx="change_model">Change model</text>
-            <text class="msg" bind-state="m1" bind-show="m1"> </text>
-            <text class="msg" bind-state="m2" bind-show="m2"> </text>
-            <text class="msg" bind-state="m3" bind-show="m3"> </text>
-            <text class="msg" bind-state="m4" bind-show="m4"> </text>
-            <text class="msg" bind-state="m5" bind-show="m5"> </text>
-            <text class="msg" bind-state="m6" bind-show="m6"> </text>
-                <!-- room for the fixed input bar -->
-                <box style="height: 3;"/>
             </box>
 
             <text class="status" bind-state="status"> </text>

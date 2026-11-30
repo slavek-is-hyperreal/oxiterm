@@ -78,8 +78,9 @@ fn rig_custom(pages: &[(&str, &str)], scripts: &[(&str, &str)], page: &str, env:
     });
     let clock = FakeClock::new();
     let session = Arc::new(SessionState::new(1, Arc::new(clock.clone())));
-    *session.dims.write() = PtyDimensions::clamped(80, 24);
-    let p = src.resolve(None, page, false).unwrap();
+    let mobile = page.contains("_mobile");
+    *session.dims.write() = PtyDimensions::clamped(if mobile { 36 } else { 80 }, 24);
+    let p = src.resolve(None, page, mobile).unwrap();
     let doc = src.load(&p, RenderMode::Tui).unwrap();
     let q = MemoryQueue::new(64);
     let handles = LoopHandles {
@@ -285,7 +286,7 @@ fn key_entry_storage_streaming_answer_and_forget() {
     assert!(!url.contains(KEY) && !body.contains(KEY));
     assert_eq!(body, "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Say \\\"hi\\\"\\nand more \u{105}\"}]}]}");
     assert_eq!(r.s("chat_input"), "");
-    assert_eq!(r.s("m5"), "You: Say \"hi\"\nand more \u{105}");
+    assert_eq!(r.s("m1"), "You: Say \"hi\"\nand more \u{105}");
 
     // the answer streams in: chunks split mid-line and mid-escape
     r.feed(id, HttpIn::Head { status: 200 });
@@ -294,12 +295,12 @@ fn key_entry_storage_streaming_answer_and_forget() {
     let whole = format!("{a}{b}");
     let cut1 = a.len() - 7;
     r.feed(id, HttpIn::Data(whole[..cut1].to_string()));
-    assert_eq!(r.s("m6"), "AI: ", "no complete line yet");
+    assert_eq!(r.s("m2"), "AI: ", "no complete line yet");
     let cut2 = a.len() + 30;
     r.feed(id, HttpIn::Data(whole[cut1..cut2].to_string()));
-    assert_eq!(r.s("m6"), "AI: Hel", "first line complete, streamed");
+    assert_eq!(r.s("m2"), "AI: Hel", "first line complete, streamed");
     r.feed(id, HttpIn::Data(whole[cut2..].to_string()));
-    assert_eq!(r.s("m6"), "AI: Hello \u{105} \u{1F600} \"q\" \\ \n\u{15b}");
+    assert_eq!(r.s("m2"), "AI: Hello \u{105} \u{1F600} \"q\" \\ \n\u{15b}");
     r.feed(id, HttpIn::End);
     assert_eq!(r.s("status"), "Ready.");
 
@@ -313,7 +314,7 @@ fn key_entry_storage_streaming_answer_and_forget() {
     assert_eq!(r.s("screen"), "setup");
     assert!(r.storage.snapshot().values().all(|v| v != KEY), "{:?}", r.storage.snapshot());
     assert!(r.el.script.take_http_outbox().iter().any(|o| matches!(o, HttpOut::Cancel { .. })));
-    assert_eq!(r.s("m5"), "");
+    assert_eq!(r.s("m1"), "");
 }
 
 #[test]
@@ -345,7 +346,7 @@ fn api_errors_are_shown_cleanly_and_never_echo_the_key() {
         let st = r.s("status");
         assert!(st.contains(want), "{status}: {st}");
         assert_eq!(r.s("chat_input"), "hello", "text returned for a retry");
-        assert_eq!(r.s("m5"), "");
+        assert_eq!(r.s("m1"), "");
     }
     let mut r = rig("chat.thtml", Some(local_env()), None);
     r.save_key();
@@ -633,4 +634,137 @@ fn a_trap_in_the_local_mode_is_explained_and_the_banner_stays_inside_the_page() 
     r.act("boom");
     let (text, ..) = banner(&r).expect("banner");
     assert!(text.contains("Script error") && !text.contains("fuel"), "generic outside the local mode: {text}");
+}
+
+// ---- U.Scroll: the conversation is a scroll box that follows a streamed answer -------------------
+
+impl Rig {
+    /// The screen rows (the front buffer after the last frame), trailing blanks cut.
+    fn rows(&self) -> Vec<String> {
+        let b = &self.el.buffer.front;
+        (0..b.height as usize)
+            .map(|y| b.cells[y * b.width as usize..(y + 1) * b.width as usize].iter().filter(|c| !c.skip).map(|c| c.ch).collect::<String>().trim_end().to_string())
+            .collect()
+    }
+    /// A frame is drawn once the limiter lets it through.
+    fn settle(&mut self) {
+        for _ in 0..4 {
+            self.tick(40);
+        }
+    }
+    fn wheel(&mut self, down: bool, n: usize) {
+        for _ in 0..n {
+            let now = MonoTime::from_duration(Duration::from_millis(self.now));
+            self.el.handle_event(
+                oxiterm_proto::input::InputEvent::MouseEvent(oxiterm_proto::input::MouseInput {
+                    col: 10,
+                    row: 10,
+                    button: if down { oxiterm_proto::input::MouseButton::WheelDown } else { oxiterm_proto::input::MouseButton::WheelUp },
+                    action: oxiterm_proto::input::MouseAction::Press,
+                    modifiers: oxiterm_proto::input::KeyModifiers::default(),
+                }),
+                now,
+            );
+        }
+        self.settle();
+    }
+    /// The visible rows of the conversation box (screen rows 5..=17 on the desktop page).
+    fn conversation(&self) -> Vec<String> {
+        self.rows()[5..18].to_vec()
+    }
+}
+
+fn answer_line(i: usize) -> String {
+    sse(&format!("line {i}\\n"))
+}
+
+#[test]
+fn a_long_streamed_answer_stays_at_the_bottom_and_the_whole_text_is_reachable() {
+    let mut r = rig("chat.thtml", Some(local_env()), None);
+    r.save_key();
+    r.settle();
+    let (id, ..) = r.ask("go");
+    r.feed(id, HttpIn::Head { status: 200 });
+    for i in 1..=200 {
+        r.feed(id, HttpIn::Data(answer_line(i)));
+        r.settle();
+        // The script closes an SSE event when the next one starts, so the newest complete line
+        // is the previous one.
+        if i >= 2 {
+            let conv = r.conversation();
+            let want = format!("line {}", i - 1);
+            assert!(conv.iter().any(|l| l.contains(&want)), "{want} must be visible while streaming:\n{}", r.rows().join("\n"));
+        }
+    }
+    // The page never scrolled; the input bar is still on its rows.
+    assert_eq!(r.el.scroll_offset, 0);
+    assert!(r.rows()[22].contains("Send"), "{:?}", r.rows());
+    // The bar and the header are intact (the box does not paint over them).
+    assert!(r.rows()[1].contains("AI Chat"));
+
+    // Scroll up two notches: the view stays while more text arrives.
+    r.wheel(false, 2);
+    let before = r.conversation();
+    assert!(!before.iter().any(|l| l.contains("line 199")), "scrolled up: the end is out of view");
+    for i in 201..=230 {
+        r.feed(id, HttpIn::Data(answer_line(i)));
+    }
+    r.settle();
+    assert_eq!(r.conversation(), before, "new text does not move a view that was scrolled up");
+
+    // The whole answer is reachable: all the way up shows its first line, with the question above.
+    r.wheel(false, 200);
+    let top = r.conversation();
+    assert!(top[0].contains("You: go"), "{top:?}");
+    assert!(top.iter().any(|l| l.contains("AI: line 1")), "{top:?}");
+    // And all the way down shows the end again, and the box follows again.
+    r.wheel(true, 400);
+    assert!(r.conversation().iter().any(|l| l.contains("line 229")));
+    r.feed(id, HttpIn::Data(answer_line(231)));
+    r.settle();
+    assert!(r.conversation().iter().any(|l| l.contains("line 230")), "at the bottom again: follows the stream");
+    r.feed(id, HttpIn::End);
+}
+
+#[test]
+fn the_conversation_keeps_every_message_up_to_the_caps() {
+    let mut r = rig("chat.thtml", Some(local_env()), None);
+    r.save_key();
+    // 70 turns of two messages: the window keeps the newest 100.
+    for i in 1..=70 {
+        // The page may start 30 requests a minute.
+        r.tick(3000);
+        let (id, ..) = r.ask(&format!("question {i}"));
+        r.serve(id, &sse(&format!("answer {i}")));
+    }
+    assert!(r.s("m1").starts_with("You: question 21") || r.s("m1").starts_with("AI: answer 20"), "oldest kept: {}", r.s("m1"));
+    assert_eq!(r.s("m100"), "AI: answer 70");
+    assert_eq!(r.s("m99"), "You: question 70");
+    // A message longer than 15000 bytes is cut for display, never refused by the page state.
+    let mut r = rig("chat.thtml", Some(local_env()), None);
+    r.save_key();
+    let (id, ..) = r.ask("long");
+    r.feed(id, HttpIn::Head { status: 200 });
+    for _ in 0..6 {
+        r.feed(id, HttpIn::Data(sse(&"x".repeat(3000))));
+    }
+    r.feed(id, HttpIn::End);
+    assert!(r.s("m2").len() > 9000 && r.s("m2").len() <= 16 * 1024, "{}", r.s("m2").len());
+    assert!(r.el.script.last_error().is_none());
+}
+
+#[test]
+fn the_mobile_page_scrolls_too() {
+    let mut r = rig("chat_mobile.thtml", Some(local_env()), None);
+    r.save_key();
+    let (id, ..) = r.ask("go");
+    r.feed(id, HttpIn::Head { status: 200 });
+    for i in 1..=60 {
+        r.feed(id, HttpIn::Data(answer_line(i)));
+    }
+    r.settle();
+    let rows = r.rows();
+    assert!(rows[6..17].iter().any(|l| l.contains("line 59")), "{rows:?}");
+    assert!(rows[22].contains("Send"), "{rows:?}");
+    assert_eq!(r.el.scroll_offset, 0);
 }

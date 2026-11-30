@@ -5,7 +5,7 @@
 
 use taffy::prelude::*;
 use crate::document::THTMLDocument;
-use crate::layout::types::{LayoutResult, Rect as OxiRect};
+use crate::layout::types::{LayoutResult, Rect as OxiRect, ScrollBoxInfo};
 use oxiterm_proto::style::RenderMode;
 use oxiterm_proto::dom::NodeId as OxiNodeId;
 use std::collections::HashMap;
@@ -208,6 +208,23 @@ pub struct LayoutEngine {
     /// The final shaped layout of every text leaf and button measured by shaping, at its final
     /// content width, filled after each solve. See [`LayoutEngine::shaped_text`].
     shaped: HashMap<OxiNodeId, Arc<TextLayout>>,
+    /// Scroll state of every clipping box (`overflow-y`), by node. See [`BoxState`].
+    box_state: HashMap<OxiNodeId, BoxState>,
+    /// The layout before box scrolling was applied (`None` while no box clips): the source for
+    /// revealing a node and for re-applying scroll without a new solve.
+    natural: Option<LayoutResult>,
+    /// Whether box scrolling and clipping are applied by `compute` (off for the cross-check).
+    scroll_enabled: bool,
+}
+
+/// What the engine remembers about one clipping box between frames.
+#[derive(Clone, Copy, Debug)]
+struct BoxState {
+    /// Requested offset in whole cells (clamped to the range of the current frame).
+    offset: u16,
+    /// Whether the view was at the bottom the last time it was looked at: a `scroll-anchor: end`
+    /// box then follows its content when it grows.
+    pinned: bool,
 }
 
 /// Counters of how `compute` calls were served (stage 5.1b); hidden test/benchmark hook.
@@ -248,6 +265,9 @@ impl LayoutEngine {
             text_cache: TextCache::default(),
             shaped_refs: Vec::new(),
             shaped: HashMap::new(),
+            box_state: HashMap::new(),
+            natural: None,
+            scroll_enabled: true,
         }
     }
 
@@ -313,6 +333,13 @@ impl LayoutEngine {
         self.last_avail = None;
         self.shaped.clear();
         self.shaped_refs.clear();
+        self.natural = None;
+    }
+
+    /// Forgets every box's scroll position (a new page).
+    pub fn reset_scroll(&mut self) {
+        self.box_state.clear();
+        self.natural = None;
     }
 
     /// The shaped layout of a text leaf or button at its final width, for nodes whose font is
@@ -414,7 +441,7 @@ impl LayoutEngine {
         if self.incremental && !self.node_map.is_empty() {
             let mut visited = 0usize;
             let mut bail = false;
-            match self.sync_node(doc, doc.root, cols, state_evaluator, &mut visited, &mut changed, &mut bail) {
+            match self.sync_node(doc, doc.root, cols, state_evaluator, &mut visited, &mut changed, &mut bail, false) {
                 Ok(_) if !bail && visited == self.node_map.len() => incremental = true,
                 _ => {}
             }
@@ -429,7 +456,7 @@ impl LayoutEngine {
             probe(LayoutPhase::Reset);
             let mut visited = 0usize;
             let mut bail = false;
-            self.sync_node(doc, doc.root, cols, state_evaluator, &mut visited, &mut changed, &mut bail)?;
+            self.sync_node(doc, doc.root, cols, state_evaluator, &mut visited, &mut changed, &mut bail, false)?;
         }
 
         let root_taffy_id = *self.node_map.get(&doc.root).unwrap();
@@ -515,14 +542,17 @@ impl LayoutEngine {
         let mut paint_order = Vec::with_capacity(nodes.len());
         collect_paint_order_recursive(doc, doc.root, &nodes, &mut paint_order);
 
-        let result = LayoutResult { nodes, paint_order, // Scroll is still cell-based, so the extent stays whole cells.
-            total_height: max_bottom.ceil() as u16, shaped: self.shaped.clone() };
-        self.last_layout = Some(result.clone());
-        probe(LayoutPhase::Finish);
+        let natural = LayoutResult { nodes, paint_order, // Scroll is still cell-based, so the extent stays whole cells.
+            total_height: max_bottom.ceil() as u16, shaped: self.shaped.clone(), clips: HashMap::new(), scroll_boxes: Vec::new() };
         if self.cross_check {
             self.stats.cross_checked += 1;
-            self.verify_against_rebuild(doc, cols, state_evaluator, &result);
+            self.verify_against_rebuild(doc, cols, state_evaluator, &natural);
         }
+        // Box scrolling and clipping (`overflow-y`) is applied to the solved layout, never to the
+        // Taffy tree: a scroll position change costs this pass only, not a solve.
+        let result = if self.scroll_enabled { self.apply_scroll(doc, natural) } else { natural };
+        self.last_layout = Some(result.clone());
+        probe(LayoutPhase::Finish);
         Ok(result)
     }
 
@@ -638,6 +668,308 @@ fn collect_paint_order_recursive(
     }
 }
 
+/// Part of the `scroll` pass: everything the top-down walk needs to hand to children.
+struct ScrollWalk<'a> {
+    doc: &'a THTMLDocument,
+    nat: &'a HashMap<OxiNodeId, OxiRect>,
+    infos: &'a HashMap<OxiNodeId, BoxPlan>,
+    nodes: HashMap<OxiNodeId, OxiRect>,
+    clips: HashMap<OxiNodeId, OxiRect>,
+    boxes: Vec<ScrollBoxInfo>,
+}
+
+/// The per-frame result of the state step for one clipping box (natural coordinates).
+#[derive(Clone, Copy)]
+struct BoxPlan {
+    inner: OxiRect,
+    gutter: f32,
+    content_h: f32,
+    offset: u16,
+    max: u16,
+    scrollable: bool,
+}
+
+fn node_extent(doc: &THTMLDocument, nat: &HashMap<OxiNodeId, OxiRect>, id: OxiNodeId, top_level: bool) -> f32 {
+    let Some(r) = nat.get(&id) else { return f32::MIN };
+    // The box asked about starts from its own top (its height is the viewport, not content).
+    let mut bottom = if top_level { r.y } else { r.y + r.height };
+    let Some(node) = doc.arena.get(id) else { return bottom };
+    // Another clipping box contributes its own rectangle, not what it hides.
+    if !top_level && node.style.overflow_y.clips() {
+        return bottom;
+    }
+    for &c in &node.children {
+        let Some(cn) = doc.arena.get(c) else { continue };
+        if cn.style.position == oxiterm_proto::style::Position::Fixed {
+            continue;
+        }
+        bottom = bottom.max(node_extent(doc, nat, c, false));
+    }
+    bottom
+}
+
+impl ScrollWalk<'_> {
+    /// Visits `id` and its subtree. `shift` is the scroll of the enclosing boxes, `clip` their
+    /// clip. Returns whether the node or anything below it is visible (invisible nodes are
+    /// removed from the result).
+    fn visit(&mut self, id: OxiNodeId, shift: f32, clip: Option<OxiRect>) -> bool {
+        let Some(&natural) = self.nat.get(&id) else { return false };
+        let Some(node) = self.doc.arena.get(id) else { return false };
+        let fixed = node.style.position == oxiterm_proto::style::Position::Fixed;
+        let (shift, clip) = if fixed { (0.0, None) } else { (shift, clip) };
+        let rect = OxiRect { y: natural.y - shift, ..natural };
+        let self_visible = clip.as_ref().is_none_or(|c| rect.shows_in(c));
+        self.nodes.insert(id, rect);
+        if let Some(c) = clip {
+            self.clips.insert(id, c);
+        }
+        let (child_shift, child_clip) = match self.infos.get(&id) {
+            Some(plan) if id != self.doc.root => {
+                let inner = OxiRect { y: plan.inner.y - shift, ..plan.inner };
+                let viewport = OxiRect { width: (inner.width - plan.gutter).max(0.0), ..inner };
+                let bar = OxiRect { x: inner.x + viewport.width, width: plan.gutter.min(inner.width), ..inner };
+                self.boxes.push(ScrollBoxInfo {
+                    node: id,
+                    viewport,
+                    bar,
+                    outer_clip: clip,
+                    scrollable: plan.scrollable,
+                    bar_visible: plan.scrollable && plan.max > 0,
+                    content_h: plan.content_h,
+                    offset: plan.offset,
+                    max: plan.max,
+                    natural_inner_y: plan.inner.y,
+                });
+                let c = match clip {
+                    Some(o) => viewport.intersect(&o),
+                    None => viewport,
+                };
+                (shift + f32::from(plan.offset), Some(c))
+            }
+            _ => (shift, clip),
+        };
+        let mut any = self_visible;
+        for &c in &node.children {
+            any |= self.visit(c, child_shift, child_clip);
+        }
+        if !any {
+            self.nodes.remove(&id);
+            self.clips.remove(&id);
+        }
+        any
+    }
+}
+
+impl LayoutEngine {
+    /// Applies the scroll state of every clipping box to the solved layout `nat`: shifts the
+    /// content of each box by its offset, records the clips, removes nodes that are entirely
+    /// outside their clip and recomputes the page extent without the hidden content.
+    fn apply_scroll(&mut self, doc: &THTMLDocument, nat: LayoutResult) -> LayoutResult {
+        let box_ids: Vec<OxiNodeId> = nat
+            .paint_order
+            .iter()
+            .copied()
+            .filter(|&id| id != doc.root && doc.arena.get(id).is_some_and(|n| n.style.overflow_y.clips()))
+            .collect();
+        if box_ids.is_empty() {
+            self.natural = None;
+            self.box_state.clear();
+            return nat;
+        }
+        let mut plans: HashMap<OxiNodeId, BoxPlan> = HashMap::with_capacity(box_ids.len());
+        for &id in &box_ids {
+            let (Some(node), Some(&r)) = (doc.arena.get(id), nat.nodes.get(&id)) else { continue };
+            let b = if node.style.border.is_some() { 1.0 } else { 0.0 };
+            let scrollable = node.style.overflow_y.scrolls();
+            let inner = OxiRect {
+                x: r.x + b,
+                y: r.y + b,
+                width: (r.width - 2.0 * b).max(0.0),
+                height: (r.height - 2.0 * b).max(0.0),
+            };
+            let gutter = if scrollable { 1.0f32.min(inner.width) } else { 0.0 };
+            let bottom = node_extent(doc, &nat.nodes, id, true);
+            let pad_bottom = if self.mode == RenderMode::Tui { node.style.padding.bottom.round().max(0.0) } else { node.style.padding.bottom.max(0.0) };
+            let content_h = (bottom - inner.y + pad_bottom).max(0.0);
+            // Largest offset in whole cells; the epsilon keeps fractional noise from adding a row.
+            let over = (content_h - inner.height - 0.001).max(0.0).ceil();
+            let max = if scrollable { over.min(f32::from(u16::MAX)) as u16 } else { 0 };
+            let anchor_end = node.style.scroll_anchor == oxiterm_proto::style::ScrollAnchor::End;
+            let st = self.box_state.entry(id).or_insert(BoxState { offset: 0, pinned: anchor_end });
+            let offset = if !scrollable {
+                0
+            } else if anchor_end && st.pinned {
+                max
+            } else {
+                st.offset.min(max)
+            };
+            st.offset = offset;
+            st.pinned = offset >= max;
+            plans.insert(id, BoxPlan { inner, gutter, content_h, offset, max, scrollable });
+        }
+        if self.box_state.len() > 4 * plans.len() + 64 {
+            self.box_state.retain(|id, _| plans.contains_key(id));
+        }
+        let mut walk = ScrollWalk {
+            doc,
+            nat: &nat.nodes,
+            infos: &plans,
+            nodes: HashMap::with_capacity(nat.nodes.len()),
+            clips: HashMap::new(),
+            boxes: Vec::new(),
+        };
+        walk.visit(doc.root, 0.0, None);
+        let ScrollWalk { nodes, clips, boxes, .. } = walk;
+        let paint_order: Vec<OxiNodeId> = nat.paint_order.iter().copied().filter(|id| nodes.contains_key(id)).collect();
+        // The page extent: what is visible, where a clipped node counts up to its clip only.
+        let mut max_bottom = 0.0f32;
+        for (&id, rect) in &nodes {
+            if id == doc.root {
+                continue;
+            }
+            if doc.arena.get(id).is_some_and(|n| n.style.position == oxiterm_proto::style::Position::Fixed) {
+                continue;
+            }
+            let mut bottom = rect.y + rect.height;
+            if let Some(c) = clips.get(&id) {
+                bottom = bottom.min(c.y + c.height);
+            }
+            max_bottom = max_bottom.max(bottom);
+        }
+        let result = LayoutResult {
+            nodes,
+            paint_order,
+            total_height: max_bottom.ceil().min(f32::from(u16::MAX)) as u16,
+            shaped: nat.shaped.clone(),
+            clips,
+            scroll_boxes: boxes,
+        };
+        self.natural = Some(nat);
+        result
+    }
+
+    /// The scrollable boxes under the document node `hit`, innermost first (the browser's
+    /// scroll chain). Boxes that only clip (`overflow-y: hidden`) are not in it.
+    pub fn scroll_chain(&self, doc: &THTMLDocument, hit: Option<OxiNodeId>) -> Vec<OxiNodeId> {
+        let (Some(hit), Some(layout)) = (hit, self.last_layout.as_ref()) else { return Vec::new() };
+        if layout.scroll_boxes.is_empty() {
+            return Vec::new();
+        }
+        let path = Self::path_to(doc, hit);
+        path.iter()
+            .rev()
+            .copied()
+            .filter(|id| layout.scroll_boxes.iter().any(|b| b.node == *id && b.scrollable))
+            .collect()
+    }
+
+    /// The nodes from the root down to `target` (empty when `target` is not in the tree).
+    pub fn path_to(doc: &THTMLDocument, target: OxiNodeId) -> Vec<OxiNodeId> {
+        // Iterative DFS keeping the current path; a visited set guards against shared children.
+        let mut path: Vec<OxiNodeId> = Vec::new();
+        let mut stack: Vec<(OxiNodeId, usize)> = vec![(doc.root, 0)];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(&(id, ci)) = stack.last() {
+            if ci == 0 {
+                if !seen.insert(id) {
+                    stack.pop();
+                    continue;
+                }
+                path.push(id);
+                if id == target {
+                    return path;
+                }
+            }
+            let children = doc.arena.get(id).map(|n| n.children.as_slice()).unwrap_or(&[]);
+            if ci < children.len() {
+                let c = children[ci];
+                stack.last_mut().expect("non-empty").1 += 1;
+                stack.push((c, 0));
+            } else {
+                stack.pop();
+                path.pop();
+            }
+        }
+        Vec::new()
+    }
+
+    /// The last frame's scroll info of a box.
+    pub fn scroll_info(&self, id: OxiNodeId) -> Option<&ScrollBoxInfo> {
+        self.last_layout.as_ref()?.scroll_boxes.iter().find(|b| b.node == id)
+    }
+
+    /// The offset a box will show on the next frame: what was asked for since the last frame,
+    /// clamped to the range of the last frame.
+    fn pending_offset(&self, info: &ScrollBoxInfo) -> u16 {
+        self.box_state.get(&info.node).map_or(info.offset, |st| st.offset.min(info.max))
+    }
+
+    /// Whether the box can still move toward the top (`up`) or the bottom.
+    pub fn can_scroll(&self, id: OxiNodeId, up: bool) -> bool {
+        self.scroll_info(id).is_some_and(|b| {
+            let off = self.pending_offset(b);
+            b.scrollable && if up { off > 0 } else { off < b.max }
+        })
+    }
+
+    /// Scrolls a box by `delta` rows (negative = up), clamped to its range of the last frame.
+    /// Returns whether the position changed. The next `compute` shows it; several calls between
+    /// two frames add up.
+    pub fn scroll_box_by(&mut self, id: OxiNodeId, delta: i32) -> bool {
+        let Some(info) = self.scroll_info(id) else { return false };
+        if !info.scrollable {
+            return false;
+        }
+        let max = i64::from(info.max);
+        let cur = i64::from(self.pending_offset(info));
+        let new = (cur + i64::from(delta)).clamp(0, max);
+        let Some(st) = self.box_state.get_mut(&id) else { return false };
+        st.offset = new as u16;
+        st.pinned = new >= max;
+        new != cur
+    }
+
+    /// Sets a box's offset (clamped), for tests and the keyboard.
+    pub fn scroll_box_to(&mut self, id: OxiNodeId, offset: i64) -> bool {
+        let Some(info) = self.scroll_info(id) else { return false };
+        let cur = i64::from(info.offset);
+        let delta = (offset.clamp(0, i64::from(u16::MAX)) - cur).clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+        self.scroll_box_by(id, delta as i32)
+    }
+
+    /// Scrolls every scrollable box around `node` just enough to show it (focus moved there).
+    /// Uses the unscrolled layout of the last frame. Returns whether anything moved.
+    pub fn reveal_in_boxes(&mut self, doc: &THTMLDocument, node: OxiNodeId) -> bool {
+        let (Some(nat), Some(layout)) = (self.natural.as_ref(), self.last_layout.as_ref()) else { return false };
+        let Some(&nr) = nat.nodes.get(&node) else { return false };
+        let path = Self::path_to(doc, node);
+        let mut moves: Vec<(OxiNodeId, u16, u16)> = Vec::new();
+        for id in path.iter().filter(|id| **id != node) {
+            let Some(b) = layout.scroll_boxes.iter().find(|b| b.node == *id && b.scrollable) else { continue };
+            let top = nr.y - b.natural_inner_y;
+            let bottom = top + nr.height;
+            let (off, h) = (f32::from(b.offset), b.viewport.height);
+            let want = if top < off {
+                top.max(0.0).floor()
+            } else if bottom > off + h {
+                (bottom - h).max(0.0).ceil()
+            } else {
+                continue;
+            };
+            moves.push((*id, want.min(f32::from(b.max)) as u16, b.max));
+        }
+        let mut moved = false;
+        for (id, off, max) in moves {
+            if let Some(st) = self.box_state.get_mut(&id) {
+                moved |= st.offset != off;
+                st.offset = off;
+                st.pinned = off >= max;
+            }
+        }
+        moved
+    }
+}
+
 impl LayoutEngine {
 
     /// Queries the computed layout to find which node lies at coordinate (x, y).
@@ -696,6 +1028,7 @@ impl LayoutEngine {
         visited: &mut usize,
         changed: &mut bool,
         bail: &mut bool,
+        in_clip_box: bool,
     ) -> anyhow::Result<taffy::NodeId> {
         let node = doc.arena.get(oxi_id).ok_or_else(|| anyhow::anyhow!("Node not found"))?;
         let existing = self.node_map.get(&oxi_id).copied();
@@ -705,8 +1038,10 @@ impl LayoutEngine {
         }
 
         let mut child_ids: Vec<taffy::NodeId> = Vec::with_capacity(node.children.len());
+        // Direct children of a clipping box keep their natural height: they never shrink to fit.
+        let clips_children = node.style.overflow_y.clips() && oxi_id != doc.root;
         for &child_id in &node.children {
-            child_ids.push(self.sync_node(doc, child_id, cols, state_evaluator, visited, changed, bail)?);
+            child_ids.push(self.sync_node(doc, child_id, cols, state_evaluator, visited, changed, bail, clips_children)?);
         }
 
         // Stage 6.3: a node whose font is not the root default (GUI only) is measured by shaping.
@@ -739,7 +1074,10 @@ impl LayoutEngine {
                 }
             }
         }
-        let style = self.style_for(doc, oxi_id, node, cols, state_evaluator, shaped_dims);
+        let mut style = self.style_for(doc, oxi_id, node, cols, state_evaluator, shaped_dims);
+        if in_clip_box {
+            style.flex_shrink = 0.0;
+        }
 
         // Taffy's `set_children`/`new_with_children` rewrite parent links unconditionally, so a
         // node adopted by a new parent while its old parent still lists it (moved subtree,
@@ -789,6 +1127,7 @@ impl LayoutEngine {
     fn verify_against_rebuild(&self, doc: &THTMLDocument, cols: u16, state_evaluator: Option<&dyn oxiterm_proto::dom::StateEvaluator>, got: &LayoutResult) {
         let mut fresh = LayoutEngine::with_mode(self.mode);
         fresh.cross_check = false;
+        fresh.scroll_enabled = false;
         fresh.viewport_rows = self.viewport_rows;
         let mut scratch = doc.clone();
         let want = fresh.compute(&mut scratch, cols, 0, state_evaluator).expect("cross-check rebuild failed");
@@ -880,10 +1219,16 @@ impl LayoutEngine {
             // Keep visible during static previews/playground evaluations if state evaluator is absent.
         }
 
-        let (flex_grow, flex_shrink, flex_basis) = match style.flex {
+        let (flex_grow, mut flex_shrink, flex_basis) = match style.flex {
             Some(val) => (val, 1.0, Dimension::Length(0.0)),
             None => (0.0, 1.0, Dimension::Auto),
         };
+        // A clipping box has no content-based minimum height (that is what lets it be shorter than
+        // its content), so one with an explicit height would shrink with a crowded parent. It keeps
+        // the height the author gave it.
+        if style.overflow_y.clips() && height.is_some() {
+            flex_shrink = 0.0;
+        }
 
         let min_height: Dimension = if node.tag == oxiterm_proto::dom::NodeTag::Img || node.tag == oxiterm_proto::dom::NodeTag::Video {
             height.map(|h| Dimension::Length(h)).unwrap_or(Dimension::Auto)
@@ -959,6 +1304,15 @@ impl LayoutEngine {
                 oxiterm_proto::style::Position::Absolute => Position::Absolute,
                 _ => Position::Relative,
             },
+            overflow: taffy::Point {
+                x: taffy::style::Overflow::Visible,
+                y: match style.overflow_y {
+                    oxiterm_proto::style::OverflowY::Visible => taffy::style::Overflow::Visible,
+                    oxiterm_proto::style::OverflowY::Hidden => taffy::style::Overflow::Hidden,
+                    oxiterm_proto::style::OverflowY::Scroll | oxiterm_proto::style::OverflowY::Auto => taffy::style::Overflow::Scroll,
+                },
+            },
+            scrollbar_width: if style.overflow_y.scrolls() { 1.0 } else { 0.0 },
             inset: Rect {
                 left: style.left.map(|l| LengthPercentageAuto::Length(self.snap(l))).unwrap_or(LengthPercentageAuto::Auto),
                 right: style.right.map(|r| LengthPercentageAuto::Length(self.snap(r))).unwrap_or(LengthPercentageAuto::Auto),

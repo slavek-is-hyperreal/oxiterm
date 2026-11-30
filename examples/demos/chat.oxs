@@ -4,7 +4,8 @@
 // capabilities answer "unavailable" and the page shows a notice instead of the key form.
 //
 // Page state written here: mode (local | unavailable), screen (setup | chat), status, key_hint,
-// m1..m6 (the six newest messages). The key itself is never written to page state: the input
+// m1..m100 (the whole conversation, oldest first, one slot per message; a scroll box on the
+// page shows them and stays at the bottom). The key itself is never written to page state: the input
 // `key_input` is blanked as soon as it is read, and `key_hint` shows only its first and last
 // characters.
 import { Ui, Timer } from "host:ui";
@@ -22,7 +23,12 @@ const SCAN_SLICE: i32 = 3072;
 const MAX_CARRY: i32 = 4096;
 const KEY_STORE: string = "gemini_key";
 const MODEL_STORE: string = "gemini_model";
-const SLOTS: i32 = 6;
+// One slot per message, oldest first. The page shows them in a scroll box; the oldest message
+// is dropped when the conversation passes MSG_SLOTS messages or MAX_SHOWN_BYTES of text (page
+// state holds 64 KiB in all, and one value at most 16 KiB).
+const MSG_SLOTS: i32 = 100;
+const MAX_SHOWN_BYTES: i32 = 40000;
+const MAX_MSG_SHOWN: i32 = 15000;
 const HISTORY: i32 = 8;
 
 struct ModelInfo {
@@ -396,6 +402,7 @@ class Chat {
   modelOffset: i32 = 0;
   picked: i32 = -1;
   msgs: Msg[] = [];
+  shown: string[] = [];
   busy: bool = false;
   req: Request | null = null;
   sse: string = "";
@@ -830,16 +837,53 @@ class Chat {
     return "AI: ";
   }
 
-  renderMessages(): void {
-    const total = this.msgs.length;
-    for (const i of range(0, SLOTS)) {
-      const idx = total - SLOTS + i;
-      let line = "";
-      if (idx >= 0) {
-        const m = this.msgs[idx];
-        line = this.label(m.role) + tailClip(m.text, 500);
-      }
+  // The text of message `i` as the page shows it: the full text (cut only past 15000 bytes).
+  slotText(i: i32): string {
+    if (i >= this.msgs.length) {
+      return "";
+    }
+    const m = this.msgs[i];
+    const text = m.text.byteLength > MAX_MSG_SHOWN ? headClip(m.text, MAX_MSG_SHOWN) : m.text;
+    return this.label(m.role) + text;
+  }
+
+  // Writes slot `i` when it differs from what the page already shows.
+  renderSlot(i: i32): void {
+    while (this.shown.length <= i) {
+      this.shown.push("");
+    }
+    const line = this.slotText(i);
+    if (!this.shown[i].equals(line)) {
+      this.shown[i] = line;
       this.ui.set_str(`m${i + 1}`, line);
+    }
+  }
+
+  // Drops the oldest messages while there are more than MSG_SLOTS or more than MAX_SHOWN_BYTES of
+  // text (always keeps the newest two: the question and the answer being written). True when
+  // something was dropped.
+  pruneMessages(): bool {
+    let total = 0;
+    for (const m of this.msgs) {
+      total += (m.text.byteLength > MAX_MSG_SHOWN ? MAX_MSG_SHOWN : m.text.byteLength) + 5;
+    }
+    let drop = 0;
+    while (this.msgs.length - drop > 2 && (this.msgs.length - drop > MSG_SLOTS || total > MAX_SHOWN_BYTES)) {
+      const m = this.msgs[drop];
+      total -= (m.text.byteLength > MAX_MSG_SHOWN ? MAX_MSG_SHOWN : m.text.byteLength) + 5;
+      drop += 1;
+    }
+    if (drop > 0) {
+      this.msgs = this.msgs.slice(drop, this.msgs.length);
+      return true;
+    }
+    return false;
+  }
+
+  renderMessages(): void {
+    this.pruneMessages();
+    for (const i of range(0, MSG_SLOTS)) {
+      this.renderSlot(i);
     }
     this.ui.request_render();
   }
@@ -1010,7 +1054,13 @@ x-goog-api-key: ${this.key}`;
     }
     this.msgs[last] = { role: "model", text: m.text + t };
     this.gotText = true;
-    this.renderMessages();
+    if (this.pruneMessages()) {
+      this.renderMessages();
+    } else {
+      // Only the answer being written changed.
+      this.renderSlot(last);
+      this.ui.request_render();
+    }
   }
 
   finish(): void {

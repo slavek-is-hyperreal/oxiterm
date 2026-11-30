@@ -18,7 +18,18 @@ This is the single most important fact about TCSS. In `oxiterm-renderer/src/pars
 - An **unrecognised property** triggers a `tracing::warn!("Unknown TCSS property: {}", key)` and is **discarded**.
 - A **malformed integer value** triggers a warning and becomes **`0`**.
 
-So properties not in TCSS like `overflow: hidden`, `display: flex`, `gap: 2`, `text-align: center` are discarded. (Exceptions: `font-weight` and `font-style` work in both modes as bold/italic; `font-family`, `font-size`, `line-height` and `border-radius` are GUI-only and silently ignored in the terminal, see docs/tcss-reference.md.) And `height: auto` fails integer parsing and becomes `height: 0`, collapsing the element to nothing.
+So properties not in TCSS like `display: flex`, `gap: 2`, `text-align: center` are discarded. (`overflow-y` and `scroll-anchor` DO exist, see "Scroll boxes" below; `overflow-x` does not.) (Exceptions: `font-weight` and `font-style` work in both modes as bold/italic; `font-family`, `font-size`, `line-height` and `border-radius` are GUI-only and silently ignored in the terminal, see docs/tcss-reference.md.) And `height: auto` fails integer parsing and becomes `height: 0`, collapsing the element to nothing.
+
+### Scroll boxes (`overflow-y`, `scroll-anchor`)
+
+A `<box>` with `overflow-y: scroll` (or `auto`) scrolls its own content (wheel, one-finger drag, PgUp/PgDn, Tab-focus reveals); `scroll-anchor: end` keeps it at the bottom while content is added and the user has not scrolled up. Same in cells, GUI, SSH and local mode. Rules that bite:
+
+- The box needs a **height** (`height: N`, or `flex: 1` in a parent with a height). Without one it grows to its content and nothing scrolls. An explicit-height scroll box does not shrink in a crowded parent.
+- The **last column inside the box is the scrollbar** (reserved always for `scroll` and `auto`): content is laid out one column narrower. Do not put a border-less `width: 100%`-style fill that you expect to touch the edge.
+- Content past the box is not painted and not clickable. Do the row arithmetic so the box ends above whatever follows it (a `position: fixed` bar sits where the flow ends: give the screen's boxes explicit heights so the flow ends at the row you want).
+- Each message should be its own `<text wrap: word>` child; the box lays all of them out at natural height once.
+- A 100-slot conversation is 100 `<text bind-state="mN" bind-show="mN">` lines (`examples/demos/chat.thtml`); there is no list setter for page scripts.
+- Offsets are not script-visible. Do not rely on a script reading or setting the scroll position.
 
 **Therefore: only use properties from the table in §2. If you want a property that is not in that table, it does not exist, and you must achieve the effect with explicit integers instead.**
 
@@ -239,7 +250,7 @@ Use ASCII for anything interactive: `<` not `←`, `>` not `→`, `x` not `×`. 
 So after `check` passes, do this by hand:
 
 1. **Re-derive every explicit height.** For each container with a declared `height`, sum its children's heights plus vertical margins plus 2 if it is bordered. Compare. Fix mismatches.
-2. **Grep your own diff for phantom properties.** `grep -nE '(display|gap|overflow|text-align)\s*:' <file>` should return nothing. GUI-only properties (`font-family`, `font-size`, `line-height`, `border-radius`) are fine but change nothing in the terminal, so never rely on them for TUI layout.
+2. **Grep your own diff for phantom properties.** `grep -nE '(display|gap|overflow-x|text-align)\s*:' <file>` should return nothing (`overflow-y` and `scroll-anchor` are real). GUI-only properties (`font-family`, `font-size`, `line-height`, `border-radius`) are fine but change nothing in the terminal, so never rely on them for TUI layout.
 3. **Grep for `height: auto` and `width: auto`.** Should return nothing.
 4. **Check every bordered element is at least 3 rows tall.**
 5. **Confirm every `<text>` that could be long has either `wrap: word` plus a bounded parent width, or a guarantee of being short.**

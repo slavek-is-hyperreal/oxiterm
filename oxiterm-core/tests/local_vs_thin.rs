@@ -15,6 +15,7 @@
 //!
 //! Needs only std (no server, no sockets, no files: pages are `include_str!`-ed).
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -39,6 +40,28 @@ const SANS_PAGE: &str = include_str!("../../oxiterm-server/benches/pages/sans.th
 const COUNTER_PAGE: &str = include_str!("../../oxiterm-server/tests/traces/pages/examples_mono/demos/counter.thtml");
 /// The live demo page: proportional in GUI mode.
 const DEMO_COUNTER_PAGE: &str = include_str!("../../examples/demos/counter.thtml");
+/// A proportional page with a scroll box (`overflow-y: scroll; scroll-anchor: end`): 40 clickable
+/// rows of shaped text over a footer, so the display list carries clips and a scrollbar.
+fn scroll_page() -> String {
+    let mut rows = String::new();
+    for i in 1..=40 {
+        let _ = writeln!(rows, "<text class=\"row\" event-htmx=\"pick:{i}\">Message number {i}: the quick brown fox</text>");
+    }
+    format!(
+        r#"<style>
+@media (render: gui) {{ .page-sans {{ font-family: sans-serif; }} }}
+.row {{ fg: #e2e8f0; height: 1; }}
+.chatbox {{ height: 12; flex-direction: column; overflow-y: scroll; scroll-anchor: end; }}
+</style>
+<box class="page-sans" style="flex-direction: column; width: 80; height: 24; bg: #0f172a;">
+<text style="fg: #4ade80; height: 1;">Header</text>
+<box class="chatbox">
+{rows}</box>
+<text style="fg: #38bdf8; height: 1;">Footer</text>
+</box>"#
+    )
+}
+
 /// A proportional page with a state binding: the counter text is re-shaped when the action's
 /// reply patches `c`.
 const STATE_PAGE: &str = r#"<style>
@@ -86,6 +109,7 @@ impl Local {
         let pages = Arc::new(MemPageSource::new([
             ("state.thtml", STATE_PAGE),
             ("sans.thtml", SANS_PAGE),
+            ("scroll.thtml", Box::leak(scroll_page().into_boxed_str()) as &str),
             ("counter.thtml", COUNTER_PAGE),
             ("demo_counter.thtml", DEMO_COUNTER_PAGE),
         ]));
@@ -411,5 +435,51 @@ fn local_and_thin_client_agree_on_the_proportional_counter_demo() {
     assert_eq!(s.actions.lock().last().map(String::as_str), Some("inc:counter"));
     s.resize(120, 40);
     let d = thin_view(&s.last(), "counter demo, 120x40");
+    check_glyph_hits(&s.el, &d);
+}
+
+/// U.Scroll: a scroll box in GUI mode. The list carries balanced clips and a scrollbar and
+/// survives the wire; the wheel scrolls the box (not the page); a click where a thin client sees
+/// a glyph hits the node that drew it, and a clipped row cannot be hit.
+#[test]
+fn local_and_thin_client_agree_on_a_scroll_box() {
+    let mut s = Local::new("scroll.thtml");
+    s.step(0, None);
+    let first = s.last();
+    let pushes = |l: &DisplayList| l.items.iter().filter(|i| matches!(i, DisplayItem::PushClip { .. })).count();
+    let pops = |l: &DisplayList| l.items.iter().filter(|i| matches!(i, DisplayItem::PopClip)).count();
+    assert!(pushes(&first) >= 1 && pushes(&first) == pops(&first), "balanced clips");
+    let d = thin_view(&first, "scroll box, bottom");
+    // `scroll-anchor: end`: the newest message is in view, the oldest is not even in the list.
+    let texts = |l: &DisplayList| -> Vec<String> {
+        l.items
+            .iter()
+            .filter_map(|i| match i {
+                DisplayItem::Text { glyphs, .. } => Some(glyphs.iter().map(|g| g.ch).collect::<String>()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(texts(&d).iter().any(|t| t.contains("Message number 40")), "{:?}", texts(&d));
+    assert!(!texts(&d).iter().any(|t| t.contains("Message number 1:")), "clipped rows never reach the wire");
+    let (n, _own) = check_glyph_hits(&s.el, &d);
+    assert!(n > 100, "{n}");
+    // The wheel over the box scrolls the box: older rows come into view, the page stays.
+    for _ in 0..4 {
+        s.step(40, Some(InputEvent::PointerEvent(PointerInput { x: 10.0, y: 6.0, button: MouseButton::WheelUp, action: MouseAction::Press, modifiers: KeyModifiers::default() })));
+    }
+    s.step(100, None);
+    let up = s.last();
+    let d = thin_view(&up, "scroll box, scrolled up");
+    assert!(!texts(&d).iter().any(|t| t.contains("Message number 40")), "scrolled up: the newest row is out of view");
+    assert!(texts(&d).iter().any(|t| t.contains("Message number 20:")), "{:?}", texts(&d));
+    assert_eq!(s.el.scroll_offset, 0);
+    check_glyph_hits(&s.el, &d);
+    // A thin client's click on a row's glyph activates that row.
+    let (x, y) = button_point(&s.el, &d, "pick:20");
+    s.click(x, y);
+    assert_eq!(s.actions.lock().last().map(String::as_str), Some("pick:20"));
+    s.resize(120, 40);
+    let d = thin_view(&s.last(), "scroll box, 120x40");
     check_glyph_hits(&s.el, &d);
 }

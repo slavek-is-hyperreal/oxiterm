@@ -76,16 +76,121 @@ pub(crate) fn build_display_list(
     mode: RenderMode,
 ) -> DisplayList {
     let mut list = DisplayList::new();
+    let mut clip = ClipState::default();
     if !layout.paint_order.is_empty() {
-        for &node_id in &layout.paint_order {
+        let bars = scrollbars_after(doc, layout);
+        for (i, &node_id) in layout.paint_order.iter().enumerate() {
             if let Some(&(fg, bg)) = colors.get(&node_id) {
+                clip.switch(&mut list, layout.clips.get(&node_id).map(|c| abs_clip(c, start, mode)));
+                let from = list.items.len();
                 emit_node(&mut list, doc, layout, fonts, node_id, start, offset, mode, fg, bg);
+                if let Some(c) = layout.clips.get(&node_id) {
+                    trim_text_rows(&mut list.items[from..], &abs_clip(c, start, mode));
+                }
+            }
+            if let Some(boxes) = bars.get(&i) {
+                for b in boxes {
+                    clip.switch(&mut list, b.outer_clip.as_ref().map(|c| abs_clip(c, start, mode)));
+                    emit_scrollbar(&mut list, b, start, mode);
+                }
             }
         }
+        clip.switch(&mut list, None);
     } else {
         walk(&mut list, doc, layout, colors, fonts, doc.root, start, offset, mode);
     }
     list
+}
+
+/// The clip a node is painted under, in screen units (the same origin as the node's own rect).
+fn abs_clip(c: &crate::layout::types::Rect, start: (i32, i32), mode: RenderMode) -> RectF {
+    let (x, y) = (start.0 as f32 + c.x, start.1 as f32 + c.y);
+    match mode {
+        RenderMode::Tui => RectF::new(x.round(), y.round(), c.width.round().max(0.0), c.height.round().max(0.0)),
+        RenderMode::Gui => RectF::new(x, y, c.width.max(0.0), c.height.max(0.0)),
+    }
+}
+
+/// Emits `PushClip` / `PopClip` as the clip of consecutive items changes (never nested: a
+/// node's clip already is the intersection of all its boxes' clips).
+#[derive(Default)]
+struct ClipState {
+    cur: Option<RectF>,
+}
+
+impl ClipState {
+    fn switch(&mut self, list: &mut DisplayList, want: Option<RectF>) {
+        if self.cur == want {
+            return;
+        }
+        if self.cur.is_some() {
+            list.push(DisplayItem::PopClip);
+        }
+        if let Some(r) = want {
+            list.push(DisplayItem::PushClip { rect: r });
+        }
+        self.cur = want;
+    }
+}
+
+/// Drops the glyphs of cell-path text whose row lies outside `clip`, so the wire carries only
+/// what shows. Proportional runs keep their glyphs (their face/cluster tables index them).
+fn trim_text_rows(items: &mut [DisplayItem], clip: &RectF) {
+    for item in items {
+        if let DisplayItem::Text { origin, glyphs, shaped: None, .. } = item {
+            glyphs.retain(|g| {
+                let y = origin.y + g.y;
+                y + 1.0 > clip.y && y < clip.y + clip.h
+            });
+        }
+    }
+}
+
+/// For every visible scrollbar: the index in `paint_order` of the last node inside its box (the
+/// bar is painted after it, over the content), grouped by that index.
+fn scrollbars_after<'a>(doc: &THTMLDocument, layout: &'a LayoutResult) -> HashMap<usize, Vec<&'a crate::layout::types::ScrollBoxInfo>> {
+    let mut out: HashMap<usize, Vec<&crate::layout::types::ScrollBoxInfo>> = HashMap::new();
+    for b in layout.scroll_boxes.iter().filter(|b| b.bar_visible && b.bar.width > 0.0) {
+        let Some(first) = layout.paint_order.iter().position(|&id| id == b.node) else { continue };
+        let last = first + retained_subtree_len(doc, layout, b.node).saturating_sub(1);
+        out.entry(last).or_default().push(b);
+    }
+    out
+}
+
+/// Number of nodes of the subtree of `id` that the layout kept (they are consecutive in the
+/// paint order).
+fn retained_subtree_len(doc: &THTMLDocument, layout: &LayoutResult, id: NodeId) -> usize {
+    if !layout.nodes.contains_key(&id) {
+        return 0;
+    }
+    let Some(node) = doc.arena.get(id) else { return 0 };
+    1 + node.children.iter().map(|&c| retained_subtree_len(doc, layout, c)).sum::<usize>()
+}
+
+/// Scrollbar colours: a dim track and a lighter thumb (256-colour greys, visible on any theme).
+const BAR_TRACK: AnsiColor = AnsiColor::Color256(236);
+const BAR_THUMB: AnsiColor = AnsiColor::Color256(245);
+
+/// The track and the thumb of one box's scrollbar, in its gutter column.
+fn emit_scrollbar(list: &mut DisplayList, b: &crate::layout::types::ScrollBoxInfo, start: (i32, i32), mode: RenderMode) {
+    let track = abs_clip(&b.bar, start, mode);
+    if track.w <= 0.0 || track.h <= 0.0 {
+        return;
+    }
+    let content_h = b.content_h.max(track.h);
+    let mut thumb_h = (track.h * track.h / content_h).clamp(1.0, track.h);
+    let mut travel = track.h - thumb_h;
+    let frac = if b.max == 0 { 0.0 } else { f32::from(b.offset.min(b.max)) / f32::from(b.max) };
+    let mut thumb_y = track.y + travel * frac;
+    if mode == RenderMode::Tui {
+        thumb_h = thumb_h.round().max(1.0);
+        travel = track.h - thumb_h;
+        thumb_y = (track.y + travel * frac).round();
+    }
+    let radius = if mode == RenderMode::Gui { 0.25 } else { 0.0 };
+    list.push(DisplayItem::Fill { node: b.node, rect: track, radius: 0.0, fg: BAR_THUMB, bg: BAR_TRACK });
+    list.push(DisplayItem::Fill { node: b.node, rect: RectF::new(track.x, thumb_y, track.w, thumb_h), radius, fg: BAR_TRACK, bg: BAR_THUMB });
 }
 
 fn walk(
@@ -127,9 +232,10 @@ fn emit_node(
     let (origin_x, origin_y) = if fixed { (offset.0 as i32, offset.1 as i32) } else { start };
     // TUI: layout rects snap to whole cells with the shared rule. GUI: fractional as laid out.
     let (abs_x, abs_y, rw, rh) = match mode {
+        // The position is signed: content scrolled up inside a box lies above its origin.
         RenderMode::Tui => (
-            (origin_x + to_cells(rect.x) as i32) as f32,
-            (origin_y + to_cells(rect.y) as i32) as f32,
+            (origin_x + rect.x.round().clamp(-1.0e6, 1.0e6) as i32) as f32,
+            (origin_y + rect.y.round().clamp(-1.0e6, 1.0e6) as i32) as f32,
             to_cells(rect.width) as f32,
             to_cells(rect.height) as f32,
         ),

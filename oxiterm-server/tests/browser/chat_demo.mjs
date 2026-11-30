@@ -6,6 +6,8 @@
 // (2) `oxiterm-cli serve` on free 127.0.0.1 ports with local mode, the mock as the ONLY allowed
 // host (test-only loopback flag) and a copy of the chat page pointed at the mock,
 // (3) a recording proxy in front of the OxiUI server that logs EVERY request it receives.
+// Environment: OXI_GUI=1 adds `&gui=1` (the GUI renderer), OXI_PHONE=1 uses a phone viewport with touch (the
+// mobile page; scrolling by touch gestures).
 // Then drives Chromium: key entry -> stored -> message -> streamed answer -> reload keeps the key
 // -> forget key. Checks that no request that reaches the OxiUI server ever carries the key.
 // Everything is killed by PID at the end. Uses TMPDIR (never /tmp); never touches 192.168.1.155.
@@ -28,6 +30,8 @@ const BIN = process.env.OXITERM_CLI || path.join(REPO, 'target/debug/oxiterm-cli
 const NEW_CHROME = path.join(process.env.HOME || '', '.cache/ms-playwright/chromium-1223/chrome-linux64/chrome');
 const CHROMIUM = process.env.PLAYWRIGHT_CHROMIUM || (fs.existsSync(NEW_CHROME) ? NEW_CHROME : '');
 const KEY = 'AIzaSyMOCKKEY_for_tests_only_0123456789';
+const GUI = !!process.env.OXI_GUI;
+const PHONE = !!process.env.OXI_PHONE;
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -67,6 +71,12 @@ const mock = http.createServer((req, res) => {
     }
     if (!/^\/v1beta\/models\/[A-Za-z0-9._-]+:streamGenerateContent\?alt=sse$/.test(req.url)) { res.writeHead(404, cors); res.end('{"error":{"message":"no"}}'); return; }
     res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' });
+    if (body.includes('LONGANSWER')) {
+      // 90 lines, one event each, 70 ms apart: the page must stay at the bottom while it streams
+      for (let i = 1; i <= 90; i++) { res.write(sseLine(`long line ${i}\n`)); await sleep(70); }
+      res.end();
+      return;
+    }
     const full = sseLine('Mock ') + sseLine('answer ą ') + sseLine('streamed.');
     // split in the middle of lines and of the second event, with pauses
     const cuts = [20, full.length >> 1, full.length - 5, full.length];
@@ -130,7 +140,7 @@ for (let i = 0; i < 100; i++) {
 
 // ---- 4. the browser ------------------------------------------------------------------------------
 const profile = fs.mkdtempSync(path.join(TMP, 'pw-'));
-const ctx = await chromium.launchPersistentContext(profile, { headless: true, ...(CHROMIUM ? { executablePath: CHROMIUM } : {}), viewport: { width: 1000, height: 900 }, args: ['--no-sandbox', ...(process.env.OXI_CHROME_ARGS ? process.env.OXI_CHROME_ARGS.split(' ') : [])] });
+const ctx = await chromium.launchPersistentContext(profile, { headless: true, ...(CHROMIUM ? { executablePath: CHROMIUM } : {}), viewport: PHONE ? { width: 412, height: 915 } : { width: 1000, height: 900 }, ...(PHONE ? { deviceScaleFactor: 2.625, isMobile: true, hasTouch: true } : {}), args: ['--no-sandbox', ...(process.env.OXI_CHROME_ARGS ? process.env.OXI_CHROME_ARGS.split(' ') : [])] });
 const page = ctx.pages()[0] || (await ctx.newPage());
 const consoleErrors = [];
 page.on('pageerror', (e) => consoleErrors.push('PAGEERROR ' + e.message));
@@ -142,7 +152,7 @@ const shot = async (name) => { if (shotsDir) { fs.mkdirSync(shotsDir, { recursiv
 const a11yText = () => page.evaluate(() => document.getElementById('a11y-layer')?.innerText || '');
 const waitText = async (re, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (re.test(await a11yText())) return true; await sleep(100); } return false; };
 const load = async () => {
-  await page.goto(BASE + '?local=1&page=chat.thtml');
+  await page.goto(BASE + '?local=1&page=chat.thtml' + (GUI ? '&gui=1' : ''));
   await page.waitForFunction(() => document.getElementById('status-text')?.textContent?.toLowerCase().includes('local'), null, { timeout: 20000 });
   await sleep(800);
 };
@@ -219,6 +229,67 @@ try {
   ok(mockLog.some((m) => m.method === 'POST' && m.url.includes('/models/gemini-2.5-pro:')), 'the chosen model is used');
   ok(mockLog.some((m) => m.method === 'POST' && m.headers['x-goog-api-key'] === KEY && !m.url.includes(KEY) && !m.body.includes(KEY)), 'the mock received the key only in the x-goog-api-key header');
   ok(mockLog.filter((m) => m.method === 'POST').every((m) => /"contents":\[\{"role":"user"/.test(m.body)), 'request body is the Gemini contents JSON');
+
+  // ---- U.Scroll: the conversation is a scroll box ------------------------------------------------
+  // The ARIA mirror lists only what shows inside the box, so it tells which messages are in view.
+  const countAnswers = async () => ((await a11yText()).match(/streamed\./g) || []).length;
+  for (let n = 1; n <= 10; n++) {
+    const before = await countAnswers();
+    ok(await clickText(/ask something/), `focus the message field (turn ${n})`);
+    await page.keyboard.type(`turn${n}`, { delay: 5 });
+    await page.keyboard.press('Enter');
+    const t0 = Date.now();
+    while (Date.now() - t0 < 8000 && (await countAnswers()) <= before && n > 1) await sleep(100);
+    if (n === 1) await sleep(1500);
+    // the mock answers with a pause between its parts: wait for the end of this answer
+    await sleep(900);
+  }
+  await shot('5-many-turns');
+  let seen = await a11yText();
+  ok(/You: turn10/.test(seen), 'the newest message is in view (the box follows the conversation)');
+  ok(!/You: turn1(?!\d)/.test(seen), 'the oldest message is scrolled out of the box (ARIA lists only the visible part)');
+  const canvasBox = await page.evaluate(() => { const r = document.getElementById('terminal-canvas').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+  const overBox = { x: canvasBox.x + canvasBox.w * 0.4, y: canvasBox.y + canvasBox.h * (11 / 24) };
+  const scrollBox = async (dy) => {
+    if (PHONE) {
+      const cdp = await ctx.newCDPSession(page);
+      await cdp.send('Input.synthesizeScrollGesture', { x: Math.round(overBox.x), y: Math.round(overBox.y), yDistance: -dy, gestureSourceType: 'touch', speed: 800 });
+      await cdp.detach();
+    } else {
+      await page.mouse.move(overBox.x, overBox.y);
+      for (let i = 0; i < Math.ceil(Math.abs(dy) / 120); i++) { await page.mouse.wheel(0, dy < 0 ? -120 : 120); await sleep(70); }
+    }
+    await sleep(500);
+  };
+  await scrollBox(-1200);
+  seen = await a11yText();
+  ok(/You: turn1(?!\d)/.test(seen) && !/You: turn10/.test(seen), 'scrolling up over the box shows the oldest messages (wheel / touch drag)');
+  await shot('6-scrolled-up');
+  await scrollBox(1200);
+  seen = await a11yText();
+  ok(/You: turn10/.test(seen), 'scrolling down returns to the newest message');
+
+  // a long streamed answer stays at the bottom, and a view scrolled up keeps its place
+  ok(await clickText(/ask something/), 'focus the message field (long answer)');
+  await page.keyboard.type('LONGANSWER', { delay: 5 });
+  await page.keyboard.press('Enter');
+  await sleep(2500);
+  await shot('7-long-streaming');
+  const region = { x: Math.round(canvasBox.x), y: Math.round(canvasBox.y + canvasBox.h * (5 / 24)), width: Math.round(canvasBox.w * 0.9), height: Math.round(canvasBox.h * (12 / 24)) };
+  const snap = () => page.screenshot({ clip: region });
+  const s1 = await snap();
+  await sleep(1200);
+  const s2 = await snap();
+  ok(!s1.equals(s2), 'while the long answer streams the box keeps showing its newest text (the picture moves)');
+  await scrollBox(-600);
+  const held1 = await snap();
+  await sleep(1500);
+  const held2 = await snap();
+  ok(held1.equals(held2), 'scrolled up while text keeps arriving: the view does not move');
+  await shot('8-long-held');
+  await scrollBox(3600);
+  await sleep(4500);
+  await shot('9-long-end');
 
   // reload: the stored key is used straight away
   await load();
