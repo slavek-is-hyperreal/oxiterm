@@ -132,6 +132,7 @@ Each is stated in the plan rows, specs or commit messages of the date shown; wor
 | <a id="d-41"></a>D-41 | 2026-11-30 | **AI chat demo: bring your own Gemini key.** The demo ([U.ChatDemo](oxiui.md#s-u-chatdemo)) asks the visitor for their own Gemini API key, keeps it only in their browser (per-site local storage) and calls the Gemini API directly from the browser: the key never reaches our server, our quota is never used. The page runs in local mode with its logic in OxiScript, which needs two new capabilities: `host:http` restricted to an allowlist (here only `generativelanguage.googleapis.com`; the operator allowlist foreseen in D-39) and `host:storage` (per-origin browser storage). In SSH and streamed mode the key would pass through the server: there the demo is off by default; if an operator enables it, the key lives only in session memory (never on disk, never logged) with a clear warning. | owner, conversation 2026-11-30 |
 | <a id="d-42"></a>D-42 | 2026-11-30 | 8.Perf slice 1 optimisation (retain/release elision, array-literal rewrite, peephole, itoa swap) is on by default (opt 1) after its BAD ACTOR round; opt 0 stays available for differential testing; equivalence rule as in implementation.md | owner, conversation 2026-11-30 | `docs/stages/8.Perf/implementation.md` |
 | <a id="d-43"></a>D-43 | 2026-11-30 | **Drawing before the course with pictures.** A small immediate-mode 2D drawing capability `host:canvas@1` (stage [8.Draw](#s-8-draw)) comes before the drawing version of the course: the same program draws in the playground canvas, in an OxiUI page, in a terminal (half-blocks/Braille, ASCII in archaic mode) and later on a device screen. The course ships first as a text version ([8.W2](#s-8-w2)), then as a version with drawing ([8.W2d](#s-8-w2d)) after 8.Draw. `host:dom` ([8.Dom](#s-8-dom)) stays a separate, later track for web developers. | owner, conversation 2026-11-30 |
+| <a id="d-44"></a>D-44 | 2026-11-30 | **Resource requests and unlimited fuel.** A program may declare the limits it needs (fuel per call, memory; `unlimited` fuel allowed as a request) in `oxi.toml` `[limits]` or, for a single file, an attribute on `main`; the host compares the request with its own policy before running and either grants it, refuses with a clear diagnostic, or (if the operator chooses) grants less with a warning. A request never raises anything above the host maximum; without a request nothing changes. The runner may switch fuel metering off (`oxi run --fuel unlimited`, a `Limits` option for embedding hosts); time and memory limits always stay. Never the default, never in shared hosts (playground, OxiUI page scripts) unless their operator allows it. Stage [8.Lim](#s-8-lim). | owner, conversation 2026-11-30 |
 
 ### 2.5 Superseded
 
@@ -222,6 +223,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S3w | todo | — |
 | 8.Mem | todo | — |
 | 8.S5 | todo | — |
+| 8.Lim | todo | — |
 | 8.Draw | todo | — |
 | 8.W2 | todo | — |
 | 8.W2d | todo | — |
@@ -534,6 +536,13 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 
 - Scope: port real programs and about 50 permissive libraries (JSON, dates, regex, colours, 2D/3D maths, physics, compression, image formats, ESP32 sensor drivers, real TypeScript code) with agents; every friction logged as a structured language issue (silent workarounds forbidden); differential tests against the original; every port a regression test; ports ship as unstable `std-preview`; tiny libraries (base64, hex, colour maths) preferred as ports so laws and effects cover them [R3-241]; the opt-in friction logger is a question ([Q-DX-8](#q-dx)); runs the variant analysis of [8.S4c](#s-8-s4) first.
 - Gate: health metrics per run (percentage ported without workaround, linked versus ported, compile errors per 100 lines on first try, TS-to-OxiScript length ratio, performance against the original, compiler bugs found). Depends on: [8.S1](#s-8-s1), [8.N](#s-8-n). Status: todo.
+
+<a id="s-8-lim"></a>
+#### 8.Lim Resource requests and unlimited fuel (todo; owner 2026-11-30, D-44)
+
+- Scope: `[limits]` in `oxi.toml` (fuel per call, pump fuel, memory; `fuel = "unlimited"` allowed as a request) and an attribute on `main` for single-file programs (same keys; grammar.md section 4 gets the attribute); `oxi check` validates and reports the request (JSON report next to `needs` and the crate notices); the runtime loader compares the request with a host policy (maximums + mode grant / refuse / grant-less-with-warning) before instantiation; refusal is a new reason code with the requested and allowed values; `oxi run --fuel unlimited` and `--allow-unlimited` (an unlimited request is refused by default and accepted only with the flag), `Limits` option for embedding hosts that turns wasmi fuel metering off; a start-up notice whenever fuel is unlimited; playground and OxiUI page scripts keep their caps (`<script ... limits="...">` request decided by the server, O-25 rule); docs in abi.md and the CLI help.
+- Gate: tests for every policy mode, refusal message and code, requests above the maximum never granted, unlimited off by default, wall-clock and memory limits still enforced with unlimited fuel (a runaway loop stops on the timer), playground message instead of out-of-fuel; BAD ACTOR (Sonnet + advisor) on bypasses (attribute vs manifest conflict, huge or malformed values, request smuggling through imports or `rust:` crates).
+- Depends on: none. Status: todo.
 
 <a id="s-8-draw"></a>
 #### 8.Draw `host:canvas@1`: drawing from OxiScript (todo; owner 2026-11-30, D-43)
