@@ -21,7 +21,18 @@ allow = [
 ]
 # Anything outside the list above is a per-crate exception below, with the reason, so that a new
 # licence in the tree is a conscious decision and not a widened `allow`.
-exceptions = []
+# Reported in the 5.3 review: MPL-2.0 is weak (file-level) copyleft, present only through the
+# `scraper` stack of apps/oxiterm-reader (not oxiterm-gui). Unmodified use is fine; the owner decides
+# whether the reader may ship. CDLA-Permissive-2.0 (root-certificate data) and NCSA are permissive.
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "cssparser" },
+    { allow = ["MPL-2.0"], crate = "cssparser-macros" },
+    { allow = ["MPL-2.0"], crate = "dtoa-short" },
+    { allow = ["MPL-2.0"], crate = "selectors" },
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
+    { allow = ["NCSA"], crate = "libfuzzer-sys" },
+    { allow = ["CC0-1.0"], crate = "notify" },
+]
 
 [bans]
 multiple-versions = "allow"
