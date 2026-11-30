@@ -1,0 +1,35 @@
+import { Log } from "host:log";
+
+// Lesson 6: your own data type.
+
+// A rectangle is two numbers that belong together.
+struct Rect {
+  width: i32;
+  height: i32;
+
+  // width times height
+  area(): i32 {
+    return 0;
+  }
+
+  // make both sides longer by `by`
+  mutating grow(by: i32): void {
+  }
+}
+
+// A square is a rectangle with equal sides.
+function makeSquare(side: i32): Rect {
+  return { width: 0, height: 0 };
+}
+
+// "3 x 4" for a rectangle 3 wide and 4 high.
+function label(r: Rect): string {
+  return "";
+}
+
+export function main(log: Log): void {
+  const sq = makeSquare(3);
+  log.write(2, label(sq));
+  const r: Rect = { width: 2, height: 5 };
+  log.write(2, `area ${r.area()}`);
+}

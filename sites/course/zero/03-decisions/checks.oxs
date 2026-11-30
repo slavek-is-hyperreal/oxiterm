@@ -1,0 +1,35 @@
+function check_sign(): string | null {
+  if (sign(-5) !== "negative") {
+    return `sign(-5) should be "negative", but it is "${sign(-5)}"`;
+  }
+  if (sign(0) !== "zero") {
+    return `sign(0) should be "zero", but it is "${sign(0)}"`;
+  }
+  if (sign(7) !== "positive") {
+    return `sign(7) should be "positive", but it is "${sign(7)}"`;
+  }
+  return null;
+}
+
+function check_sum(): string | null {
+  if (sumTo(4) !== 10) {
+    return `sumTo(4) should be 10, but it is ${sumTo(4)}`;
+  }
+  if (sumTo(0) !== 0) {
+    return `sumTo(0) should be 0, but it is ${sumTo(0)}`;
+  }
+  if (sumTo(100) !== 5050) {
+    return `sumTo(100) should be 5050, but it is ${sumTo(100)}`;
+  }
+  return null;
+}
+
+function check_threes(): string | null {
+  if (countThrees(10) !== 3) {
+    return `countThrees(10) should be 3 (that is 3, 6 and 9), but it is ${countThrees(10)}`;
+  }
+  if (countThrees(2) !== 0) {
+    return `countThrees(2) should be 0, but it is ${countThrees(2)}`;
+  }
+  return null;
+}

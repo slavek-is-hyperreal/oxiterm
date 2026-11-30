@@ -1,0 +1,32 @@
+function check_area(): string | null {
+  const r: Rect = { width: 3, height: 4 };
+  if (r.area() !== 12) {
+    return `a 3 x 4 rectangle should have area 12, but area() gave ${r.area()}`;
+  }
+  return null;
+}
+
+function check_square(): string | null {
+  const s = makeSquare(5);
+  if (s.width !== 5 || s.height !== 5) {
+    return `makeSquare(5) should be 5 x 5, but it is ${s.width} x ${s.height}`;
+  }
+  return null;
+}
+
+function check_label(): string | null {
+  const r: Rect = { width: 3, height: 4 };
+  if (label(r) !== "3 x 4") {
+    return `label of a 3 x 4 rectangle should be "3 x 4", but it is "${label(r)}"`;
+  }
+  return null;
+}
+
+function check_grow(): string | null {
+  let r: Rect = { width: 2, height: 3 };
+  r.grow(2);
+  if (r.width !== 4 || r.height !== 5) {
+    return `after grow(2) a 2 x 3 rectangle should be 4 x 5, but it is ${r.width} x ${r.height}`;
+  }
+  return null;
+}

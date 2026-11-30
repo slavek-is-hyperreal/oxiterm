@@ -1,0 +1,35 @@
+function check_divide_ok(): string | null {
+  const r = divide(10, 2);
+  switch (r.kind) {
+    case "ok":
+      if (r.value !== 5) {
+        return `divide(10, 2) should be Ok(5), but it is Ok(${r.value})`;
+      }
+      return null;
+    case "err":
+      return `divide(10, 2) should work, but it gave an error: ${r.error}`;
+  }
+}
+
+function check_divide_zero(): string | null {
+  const r = divide(1, 0);
+  switch (r.kind) {
+    case "ok":
+      return `divide(1, 0) should be an Err, but it gave Ok(${r.value})`;
+    case "err":
+      if (r.error !== "cannot divide by zero") {
+        return `the error text should be "cannot divide by zero", but it is "${r.error}"`;
+      }
+      return null;
+  }
+}
+
+function check_describe(): string | null {
+  if (describe(10, 2) !== "10 / 2 = 5") {
+    return `describe(10, 2) should be "10 / 2 = 5", but it is "${describe(10, 2)}"`;
+  }
+  if (describe(1, 0) !== "error: cannot divide by zero") {
+    return `describe(1, 0) should be "error: cannot divide by zero", but it is "${describe(1, 0)}"`;
+  }
+  return null;
+}
