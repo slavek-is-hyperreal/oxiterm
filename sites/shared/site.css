@@ -71,6 +71,13 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--code-bg); 
 .cards { display: grid; gap: 16px; grid-template-columns: 1fr; }
 .cards .card { margin: 0; }
 @media (min-width: 720px) { .cards { grid-template-columns: repeat(3, 1fr); } }
+hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
+ul.api { list-style: none; padding: 0; margin: 1em 0; border: 1px solid var(--line); border-radius: 8px; }
+ul.api > li { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+ul.api > li:last-child { border-bottom: 0; }
+ul.api .sig { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 4px; }
+ul.api .sig code { font-size: 0.88rem; color: var(--pat); background: none; padding: 0; overflow-wrap: anywhere; }
+ul.api .desc { color: var(--fg); font-size: 0.95rem; }
 .tablewrap { overflow-x: auto; margin: 1em 0; border: 1px solid var(--line); border-radius: 8px; }
 table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
 th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); }
@@ -78,10 +85,14 @@ th { background: var(--code-bg); position: sticky; top: 0; }
 tr:last-child td { border-bottom: 0; }
 pre.code { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow: auto; font: 0.86rem/1.5 var(--mono); max-height: 28rem; margin: 0.8em 0; tab-size: 2; }
 pre.code code { background: none; padding: 0; font-size: inherit; }
-.compare { display: grid; gap: 12px; grid-template-columns: 1fr; }
+.compare { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
 .compare figure { margin: 0; min-width: 0; }
 .compare figcaption { font-family: var(--mono); color: var(--muted); font-size: 0.85rem; }
-@media (min-width: 760px) { .compare { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 760px) { .compare { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+/* a rejected example (```oxs-err OXS-Exxxx in the generated docs): the caption names the reason code */
+figure.rejected { margin: 0.8em 0; min-width: 0; border-left: 3px solid var(--err); padding-left: 10px; }
+figure.rejected figcaption { font-size: 0.85rem; color: var(--err); }
+figure.rejected pre.code, .doc .compare pre.code { margin-top: 0.3em; }
 /* roadmap page: one table per group; below 640px each row becomes a card (no horizontal scrolling) */
 .rm-group h3 { margin-bottom: 0.2em; }
 .rm .sid { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); white-space: nowrap; }
