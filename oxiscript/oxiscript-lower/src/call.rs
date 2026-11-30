@@ -121,6 +121,13 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             self.lw.unsupported(&format!("intrinsic `{name}` with void result"), span);
             return Opnd::void();
         };
+        if let Some(field) = name.strip_prefix("rust:") {
+            // 8.N: an export of the linked bridge blob (`oxb_*`), resolved by the linker like a runtime function.
+            let params: Vec<It> = argv.iter().map(|v| self.fb.ty(*v).clone()).collect();
+            let imp = self.lw.rt_import(field, params, rt.clone());
+            let r = self.fb.emit1(Op::Call { callee: imp, args: argv.to_vec() }, rt);
+            return Opnd::borrowed(r);
+        }
         let op = match (name, argv) {
             ("abs", &[a]) => Op::Un { op: IrUnOp::Abs, ovf: Ovf::Trap, a },
             ("sqrt", &[a]) => Op::Un { op: IrUnOp::Sqrt, ovf: Ovf::Trap, a },
@@ -137,12 +144,13 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             ("str_byte", &[s, idx]) => Op::StrByte { s, idx },
             ("str_cmp", &[a, b]) => Op::StrCmp { a, b },
             ("str_from_utf8", &[bytes, len]) => Op::StrFromUtf8 { bytes, len },
+            ("array_new_u8", &[len]) => Op::ArrayNew { len },
             _ => {
                 self.lw.unsupported(&format!("compiler intrinsic `{name}`"), span);
                 return Opnd::void();
             }
         };
-        let owned = matches!(op, Op::StrFromUtf8 { .. });
+        let owned = matches!(op, Op::StrFromUtf8 { .. } | Op::ArrayNew { .. });
         let r = self.fb.emit1(op, rt);
         if owned { Opnd::owned(r) } else { Opnd::borrowed(r) }
     }

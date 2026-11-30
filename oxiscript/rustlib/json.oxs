@@ -1,0 +1,85 @@
+// OxiScript shim of the linked Rust crate `serde_json` (8.N slice 1): `import { pretty } from "rust:json"`.
+// Plain checked OxiScript over the `oxb_*` exports of the bridge blob (docs/stages/8.N/implementation-slice1.md).
+import { fromUtf8 } from "std/string";
+
+@intrinsic("rust:oxb_json_validate")
+function rawValidate(text: string): i32 {
+  return 0;
+}
+
+@intrinsic("rust:oxb_json_pretty")
+function rawPretty(text: string): i32 {
+  return 0;
+}
+
+@intrinsic("rust:oxb_json_get")
+function rawGet(text: string, pointer: string): i32 {
+  return 0;
+}
+
+// ---- result protocol of the bridge blob (oxiscript-rtbridge `lib.rs`) ----
+// r >= 0: success (a length, or a scalar); r === i32::MIN: no value; other r < 0: error text of length -(r + 1).
+
+@intrinsic("rust:oxb_take")
+function rawTake(out: u8[]): i32 {
+  return 0;
+}
+
+@intrinsic("array_new_u8")
+function newBytes(len: i32): u8[] {
+  return [];
+}
+
+function noneCode(): i32 {
+  return -2147483647 - 1;
+}
+
+function takeBytes(n: i32): u8[] {
+  const buf = newBytes(n);
+  rawTake(buf);
+  return buf;
+}
+
+function takeText(n: i32): string {
+  const r = fromUtf8(takeBytes(n));
+  switch (r.kind) {
+    case "ok":
+      return r.value;
+    case "err":
+      return "invalid UTF-8 from a linked crate";
+  }
+}
+
+function errText(code: i32): string {
+  return takeText(-(code + 1));
+}
+
+/// `null` when `text` is one well-formed JSON value, else the parser's message.
+export function validate(text: string): string | null {
+  const r = rawValidate(text);
+  if (r < 0) {
+    return errText(r);
+  }
+  return null;
+}
+
+/// Two-space indented rendering; object keys come out sorted.
+export function pretty(text: string): Result<string, string> {
+  const r = rawPretty(text);
+  if (r < 0) {
+    return Err(errText(r));
+  }
+  return Ok(takeText(r));
+}
+
+/// The compact JSON text of the value at the RFC 6901 `pointer` (`""` = whole document), `null` when it does not resolve.
+export function get(text: string, pointer: string): Result<string | null, string> {
+  const r = rawGet(text, pointer);
+  if (r === noneCode()) {
+    return Ok(null);
+  }
+  if (r < 0) {
+    return Err(errText(r));
+  }
+  return Ok(takeText(r));
+}
