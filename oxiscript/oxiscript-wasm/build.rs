@@ -175,10 +175,10 @@ fn build_wasm_lib(
     if !debug_profile {
         cmd.arg("--release");
     }
-    if let Ok(off) = std::env::var("CARGO_NET_OFFLINE") {
-        if !off.is_empty() && off != "false" && off != "0" {
-            cmd.arg("--offline");
-        }
+    // R2-01: cargo rejects a repeated `--offline`; add it once, for the bridge build or when the outer build is offline.
+    let net_offline = std::env::var("CARGO_NET_OFFLINE").is_ok_and(|v| !v.is_empty() && v != "false" && v != "0");
+    if net_offline && features.is_empty() {
+        cmd.arg("--offline");
     }
     // Avoid leaking outer clippy/target/workspace flags into the guest wasm32 build.
     for var in [

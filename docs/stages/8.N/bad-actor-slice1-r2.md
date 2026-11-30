@@ -215,3 +215,13 @@ Info, a latent gap: the crate *names* in the notice are hard-coded, and only the
 - **Stack size in a manual build.** If `oxiscript-rc` and `oxiscript-rtbridge` were ever built for wasm32 in *one* cargo invocation, feature unification would turn `no-default-stack` on for the plain runtime too, and Rust's default 1 MiB stack would apply. `oxiscript-wasm/build.rs` uses separate invocations and target directories, so the embedded blobs are correct (measured above).
 - **`takeText` fallback.** The shims turn invalid UTF-8 from Rust into an `Ok("invalid UTF-8 from a linked crate")` instead of an `Err`. This is unreachable today (Rust `String`s are valid, and error texts are cut on a char boundary), but it would hide a broken binding.
 - **Debug blob size.** The debug blob is 1.6 MB (`max_module_bytes` default 4 MiB), so it fits.
+
+## Fixes (lead, 2026-12-01)
+
+| Finding | Fix | Test |
+|---|---|---|
+| R2-01 | `oxiscript-wasm/build.rs`: `--offline` added once (bridge builds always pass it; the outer `CARGO_NET_OFFLINE` only adds it when no bridge features are built). Verified: `CARGO_NET_OFFLINE=true cargo build --release -p oxiscript-cli` builds. | `r_bridge2_cargo_net_offline_build_passes_offline_twice` passes |
+| R2-02 | Accepted as policy, not fixed in slice 1: page scripts compiled by `oxiterm-core` accept `rust:` only when the build unified `rust-bridge` on (still sandboxed and fuel-metered). Planned for 8.N slice 2: `Options::allow_rust_crates`, default off for OxiUI page scripts, on for `oxi`. | — |
+| F2 note | `probe_bridge_no_heap_growth_over_many_calls` warms up with `churn(200)` so the debug runtime's quarantine is full before the baseline (R2 analysis: not a leak). | passes with `OXI_RUNTIME=linked-debug` |
+
+Release runs after the fixes: `oxiscript-lower` bad_actor_8n 23/23, bad_actor_8n_r2 10/10, rust_bridge 5/5; `oxiscript-rc` bad_actor_8n_r2 2/2; `oxiscript-wasm` bad_actor_8n_r2 1/1.

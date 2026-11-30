@@ -121,7 +121,9 @@ import { repeat } from "std/string";
 #[test]
 fn probe_bridge_no_heap_growth_over_many_calls() {
     let mut p = load(&src("", CHURN));
-    assert_eq!(as_i32(&p.call("churn", &[i(20)])), 20 * 9);
+    // warm-up as large as one measured round, so the debug runtime's free quarantine is full before the
+    // baseline (R2 note: 20 calls left it filling, 19 -> 21 pages under OXI_RUNTIME=linked-debug, not a leak)
+    assert_eq!(as_i32(&p.call("churn", &[i(200)])), 200 * 9);
     let pages0 = p.rt.memory_pages();
     for _ in 0..5 {
         assert_eq!(as_i32(&p.call("churn", &[i(200)])), 200 * 9);
