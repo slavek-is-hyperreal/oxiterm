@@ -944,9 +944,12 @@ impl LayoutEngine {
         let Some(&nr) = nat.nodes.get(&node) else { return false };
         let path = Self::path_to(doc, node);
         let mut moves: Vec<(OxiNodeId, u16, u16)> = Vec::new();
-        for id in path.iter().filter(|id| **id != node) {
+        // Innermost box first: an outer box sees the node where the inner boxes' *new* offsets
+        // put it (`shift` is their sum), not at its unscrolled position.
+        let mut shift = 0.0f32;
+        for id in path.iter().rev().filter(|id| **id != node) {
             let Some(b) = layout.scroll_boxes.iter().find(|b| b.node == *id && b.scrollable) else { continue };
-            let top = nr.y - b.natural_inner_y;
+            let top = nr.y - b.natural_inner_y - shift;
             let bottom = top + nr.height;
             let (off, h) = (f32::from(b.offset), b.viewport.height);
             let want = if top < off {
@@ -954,9 +957,12 @@ impl LayoutEngine {
             } else if bottom > off + h {
                 (bottom - h).max(0.0).ceil()
             } else {
+                shift += off;
                 continue;
             };
-            moves.push((*id, want.min(f32::from(b.max)) as u16, b.max));
+            let new_off = want.min(f32::from(b.max));
+            shift += new_off;
+            moves.push((*id, new_off as u16, b.max));
         }
         let mut moved = false;
         for (id, off, max) in moves {
