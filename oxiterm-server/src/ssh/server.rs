@@ -174,7 +174,7 @@ impl Handler for OxiServer {
         _modes: &[(russh::Pty, u32)],
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
-        info!("PTY request for channel {channel:?}: {width}x{height} (term: {term})");
+        info!("PTY request for channel {channel:?}: {width}x{height} (term: {})", term.escape_debug());
         let sid = self.channels.lock().get(&channel).copied();
         if let Some(sid) = sid {
             if let Some(session) = self.registry.sessions.read().get(&sid) {

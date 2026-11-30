@@ -505,8 +505,10 @@ impl std::str::FromStr for ArchaicPolicy {
 }
 
 fn sanitize_env_token(val: &str) -> String {
+    // Printable ASCII only: the value ends up in logs and admin views, so bidi overrides,
+    // zero-width characters and look-alikes are dropped, not kept.
     val.chars()
-        .filter(|c| !c.is_control() && *c != '\0')
+        .filter(|c| (' '..='~').contains(c))
         .take(64)
         .collect()
 }
@@ -521,6 +523,9 @@ fn da1_primary_code(s: &str) -> Option<&str> {
 /// Capabilities profile of the connected client terminal.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct TerminalProfile {
+    /// Most constrained level a device reply has put this session at (`auto` policy only).
+    #[serde(default)]
+    pub reply_floor: Option<ArchaicLevel>,
     /// True if the terminal supports the Kitty keyboard protocol for extended keys.
     pub supports_kitty_kbd: bool,
     /// True if the terminal supports direct graphics rendering via Kitty Graphics Protocol.
@@ -693,9 +698,18 @@ impl TerminalProfile {
         let level = match policy {
             ArchaicPolicy::Forced(lvl) => lvl,
             ArchaicPolicy::Auto => {
-                Self::detect_archaic_level(self.term_name.as_deref(), self.colorterm.as_deref())
+                let detected = Self::detect_archaic_level(self.term_name.as_deref(), self.colorterm.as_deref());
+                // Hints may only be as capable as what the terminal's own replies allowed.
+                self.reply_floor.map_or(detected, |f| detected.max(f))
             }
         };
+        self.apply_archaic_level(level);
+    }
+
+    /// A device reply lowered the level: remember it as a floor so later hints (a late
+    /// `COLORTERM`, a repeated `pty-req`) cannot undo it (A-05).
+    fn lower_by_reply(&mut self, level: ArchaicLevel) {
+        self.reply_floor = Some(self.reply_floor.map_or(level, |f| f.max(level)));
         self.apply_archaic_level(level);
     }
 
@@ -721,7 +735,7 @@ impl TerminalProfile {
     /// server policy or escalate an archaic `TERM` (e.g. `vt100` / `vt52`) back to `A0`.
     pub fn parse_da1_response(&mut self, response: &[u8]) {
         let s = String::from_utf8_lossy(response);
-        tracing::debug!("Parsing DA1 response: {}", s);
+        tracing::debug!("Parsing DA1 response: {}", response.escape_ascii());
 
         let kitty_ok = s.contains("\x1b_G") && s.contains("OK");
         let is_vt52 = s.contains("\x1b/Z") || s.contains("\x1b/K");
@@ -758,17 +772,17 @@ impl TerminalProfile {
                     return;
                 }
                 if is_vt52 {
-                    self.apply_archaic_level(ArchaicLevel::A4);
+                    self.lower_by_reply(ArchaicLevel::A4);
                     return;
                 }
                 if is_vt100_class && self.archaic_level < ArchaicLevel::A3 {
-                    self.apply_archaic_level(ArchaicLevel::A3);
+                    self.lower_by_reply(ArchaicLevel::A3);
                     return;
                 }
-                if kitty_ok && self.archaic_level <= ArchaicLevel::A1 {
+                // Only `A0` gets the Kitty probe; a reply at any other level is unsolicited and
+                // never raises the level (A-04).
+                if kitty_ok && self.archaic_level.allows_graphics() {
                     self.supports_kitty_gfx = true;
-                    self.archaic_level = ArchaicLevel::A0;
-                    self.color_depth = ColorDepth::TrueColor;
                 }
                 if is_vt220_plus {
                     if self.archaic_level.allows_mouse() {
