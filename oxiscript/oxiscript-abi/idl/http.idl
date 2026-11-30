@@ -1,0 +1,22 @@
+// `host:http@1`: allowlisted HTTPS requests for page scripts (OxiUI local mode: the browser's
+// fetch). The host enforces an operator/page allowlist of exact `https` hosts, no redirects, no
+// credentials, size/time/rate limits. Replies arrive as callbacks between turns (like timers);
+// the body is pulled with `read` (so it is not limited by the 4 KiB callback payload).
+// `request` statuses: 16 bad request (method, url, header, body), 17 host not allowed,
+// 18 limit (in flight, rate, body size), 19 unavailable (server-driven / SSH mode).
+interface Http "host:http" @1 {
+    handle Request;
+    // kind 1 = response head (status = HTTP status), 2 = body data available (call `read`),
+    // 3 = end of body, 4 = error (status = 1 network, 2 timeout, 3 too large, 4 redirect
+    // refused, 6 bad response). 3 and 4 are the last event of a request.
+    callback OnEvent(req: Request, kind: i32, status: i32);
+
+    // `headers` is "Name: value" lines separated by \n. `stream` true delivers the body as it
+    // arrives (several kind 2 events); false delivers it once, whole.
+    fn request(method: str, url: str, headers: str, body: str, stream: bool, cb: OnEvent) -> result<Request>;
+    // The body from byte `offset` on (at most 32 KiB, ending on a character boundary; empty when
+    // nothing is there yet). A pure function of the body so far: advance `offset` by the bytes
+    // you got. An offset inside a character or past the end is status 16.
+    fn read(req: Request, offset: i32) -> result<str>;
+    fn cancel(req: Request) -> result<void>;
+}

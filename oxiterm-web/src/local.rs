@@ -27,6 +27,8 @@ use oxiterm_core::clock::{FakeClock, MonoTime};
 use oxiterm_core::event_loop::{EventLoop, StepOutcome};
 use oxiterm_core::loop_io::{EventPush, EventSource, LoopHandles, LoopHost, MemoryQueue};
 use oxiterm_core::page_source::{MemPageSource, PageSource};
+use oxiterm_core::script::PageScriptEnv;
+use oxiterm_core::script_net::{HttpIn, HttpOut};
 use oxiterm_core::session_state::{MediaRenderInfo, PtyDimensions, SessionState};
 use oxiterm_proto::input::{wire, InputEvent};
 use oxiterm_proto::style::RenderMode;
@@ -220,6 +222,20 @@ impl LocalSession {
         scripts: Vec<(String, String)>,
         now_ms: f64,
     ) -> Result<Self, String> {
+        Self::new_with_env(cfg, pages, dirs, scripts, PageScriptEnv::default(), now_ms)
+    }
+
+    /// Like [`LocalSession::new_with_assets`], plus what page scripts may use beyond `host:ui`:
+    /// the `host:storage` backend and the operator's `host:http` allowlist (U.ChatDemo). The
+    /// default environment gives them nothing (both capabilities answer "unavailable").
+    pub fn new_with_env(
+        cfg: &LocalConfig,
+        pages: Vec<(String, String)>,
+        dirs: Vec<String>,
+        scripts: Vec<(String, String)>,
+        env: PageScriptEnv,
+        now_ms: f64,
+    ) -> Result<Self, String> {
         let clock = FakeClock::new();
         clock.set(ms_to_time(now_ms));
         let session = Arc::new(SessionState::new(0, Arc::new(clock.clone())));
@@ -261,6 +277,7 @@ impl LocalSession {
         if cfg.actions {
             el.action_handler = Some(Arc::new(ParkingHandler(parked.clone())));
         }
+        el.script.set_env(env);
         el.prepare_session();
         let s = Self {
             el,
@@ -323,6 +340,23 @@ impl LocalSession {
         }
         self.el.tick(now);
         self.collect();
+    }
+
+    /// The page script's last error (compile error, trap, refused capability), if any.
+    pub fn script_error(&self) -> Option<String> {
+        self.el.script.last_error().map(str::to_string)
+    }
+
+    /// Work for the page's `fetch` bridge (`host:http`): requests to perform and aborts. Call
+    /// after every `input` / `pump` / `http_event`.
+    pub fn take_http(&mut self) -> Vec<HttpOut> {
+        self.el.script.take_http_outbox()
+    }
+
+    /// The bridge reports progress of request `id` (see [`HttpIn`]). `false` = stale or unknown
+    /// id, ignored. Call [`pump`](Self::pump) afterwards so the script sees it.
+    pub fn http_event(&mut self, id: u64, ev: HttpIn) -> bool {
+        self.el.script.http_deliver(id, ev)
     }
 
     /// Milliseconds until the next `pump` is due (`Some(0.0)` = now, `None` = idle, no timer).

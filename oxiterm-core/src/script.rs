@@ -28,6 +28,7 @@ use oxiterm_renderer::document::{ScriptTag, THTMLDocument};
 use parking_lot::Mutex;
 
 use crate::page_source::{PageRef, PageSource};
+use crate::script_net::{HttpIn, HttpInstState, HttpLimits, HttpOut, HttpPolicy, HttpProvider, StorageBackend, StorageProvider};
 use crate::state::{KeyWriter, StateManager, StateValue};
 
 pub const STATUS_NOT_SET: i32 = 16;
@@ -928,9 +929,12 @@ fn compile_cache() -> &'static Mutex<HashMap<u64, Vec<(String, CachedModule)>>> 
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// `[ui, log, storage, http]`: the first is the page's `host:ui@1`.
 fn builtin_page_interfaces() -> Vec<Interface> {
     let mut v = idl::parse(idl::UI_IDL).expect("built-in UI IDL is valid");
     v.extend(idl::parse(idl::EXAMPLE_LOG_IDL).expect("built-in Log IDL is valid"));
+    v.extend(idl::parse(idl::STORAGE_IDL).expect("built-in Storage IDL is valid"));
+    v.extend(idl::parse(idl::HTTP_IDL).expect("built-in Http IDL is valid"));
     v
 }
 
@@ -991,6 +995,8 @@ fn normalize_cap_spec(spec: &str) -> Option<&'static str> {
     match spec.trim() {
         "ui" | "Ui" | "host:ui" | "host:ui@1" => Some("host:ui@1"),
         "log" | "Log" | "host:log" | "host:log@1" => Some("host:log@1"),
+        "storage" | "Storage" | "host:storage" | "host:storage@1" => Some("host:storage@1"),
+        "http" | "Http" | "host:http" | "host:http@1" => Some("host:http@1"),
         _ => None,
     }
 }
@@ -1060,12 +1066,28 @@ fn format_runtime_error(err: &oxiscript_runtime::Error) -> String {
     }
 }
 
+/// What the embedder gives page scripts beyond `host:ui` (stage U.ChatDemo). The default is
+/// nothing: `host:storage` and `host:http` then answer status 19 (unavailable). Only the browser
+/// local mode sets it; server-driven and SSH sessions never do.
+#[derive(Clone, Debug, Default)]
+pub struct PageScriptEnv {
+    /// Backend of `host:storage@1` (`None` = unavailable).
+    pub storage: Option<Arc<dyn StorageBackend>>,
+    /// The operator's `host:http@1` allowlist (`None` = the capability is unavailable).
+    pub http_allow: Option<Vec<String>>,
+    /// Tests: honour `http://127.0.0.1:<port>` allowlist entries.
+    pub http_loopback_test: bool,
+    /// Limits override (tests).
+    pub http_limits: Option<HttpLimits>,
+}
+
 struct LiveScript {
     page_id: String,
     source_key: String,
     needs: Vec<String>,
     runtime: Runtime,
     ui_inst: Option<Arc<Mutex<UiInstanceState>>>,
+    http_inst: Option<Arc<Mutex<HttpInstState>>>,
     next_oxi_tick_ms: Option<i64>,
 }
 
@@ -1076,6 +1098,9 @@ pub struct PageScriptController {
     store: Arc<PageStateStore>,
     log_sink: Arc<LogSink>,
     ui_provider: Arc<UiProvider>,
+    storage_provider: Arc<StorageProvider>,
+    http_provider: Arc<HttpProvider>,
+    env: PageScriptEnv,
     active_page_id: String,
     active_script_keys: HashSet<String>,
     live: Option<LiveScript>,
@@ -1113,12 +1138,21 @@ impl PageScriptController {
             .expect("built-in UiProvider interface is valid");
         host.register(log_provider)
             .expect("built-in LogProvider interface is valid");
+        let storage_provider = StorageProvider::new(ifs[2].clone());
+        let http_provider = HttpProvider::new(ifs[3].clone());
+        host.register(storage_provider.clone())
+            .expect("built-in StorageProvider interface is valid");
+        host.register(http_provider.clone())
+            .expect("built-in HttpProvider interface is valid");
 
         Self {
             host,
             store,
             log_sink,
             ui_provider,
+            storage_provider,
+            http_provider,
+            env: PageScriptEnv::default(),
             active_page_id: String::new(),
             active_script_keys: HashSet::new(),
             live: None,
@@ -1134,6 +1168,52 @@ impl PageScriptController {
 
     pub fn dev_diagnostics(&self) -> bool {
         self.dev_diagnostics
+    }
+
+    /// Plugs in what `host:storage` / `host:http` may use. Call before the first page loads
+    /// (the browser local mode does); a live instance keeps the environment it started with.
+    pub fn set_env(&mut self, env: PageScriptEnv) {
+        self.storage_provider.set_backend(env.storage.clone());
+        if let Some(l) = env.http_limits {
+            self.http_provider.set_limits(l);
+        }
+        self.env = env;
+    }
+
+    /// Work for the embedder's HTTP transport (the browser's `fetch`): new requests and aborts,
+    /// including aborts of fetches whose instance is gone (reload, navigation).
+    pub fn take_http_outbox(&mut self) -> Vec<HttpOut> {
+        let mut out: Vec<HttpOut> = self.http_provider.take_retired().into_iter().map(|id| HttpOut::Cancel { id }).collect();
+        if let Some(h) = self.live.as_ref().and_then(|l| l.http_inst.as_ref()) {
+            out.extend(h.lock().take_outbox());
+        }
+        out
+    }
+
+    /// Feeds one report of the embedder's transport. `false` when the id is stale or unknown
+    /// (another instance, cancelled, finished): it is then ignored.
+    pub fn http_deliver(&mut self, id: u64, ev: HttpIn) -> bool {
+        self.live.as_ref().and_then(|l| l.http_inst.as_ref()).is_some_and(|h| h.lock().deliver(id, ev))
+    }
+
+    /// The effective `host:http` policy for `tag`: the operator list narrowed by the page's
+    /// `http-hosts`. `None` when the operator gave none (capability unavailable).
+    fn http_policy_for(&self, tag: &ScriptTag) -> Option<HttpPolicy> {
+        let entries = self.env.http_allow.as_ref()?;
+        let (op, rejected) = HttpPolicy::from_entries(entries, self.env.http_loopback_test);
+        for r in rejected {
+            tracing::warn!(entry = %r, "host:http: allowlist entry ignored");
+        }
+        Some(match &tag.http_hosts {
+            Some(page) => op.intersect_page(page),
+            // A page that names no hosts reaches none: the allowlist is explicit on both sides.
+            None => HttpPolicy::default(),
+        })
+    }
+
+    fn clear_pending_all(&self) {
+        self.ui_provider.clear_pending();
+        self.http_provider.clear_pending();
     }
 
     fn set_error(&mut self, msg: String) {
@@ -1336,6 +1416,8 @@ impl PageScriptController {
         }
         self.ui_provider
             .prepare_next(allowed_keys, Self::extract_snapshot(state_mgr));
+        self.http_provider.prepare_next(self.http_policy_for(tag));
+        self.http_provider.set_now_ms(now_ms);
 
         let same_page_reload = self
             .live
@@ -1348,7 +1430,7 @@ impl PageScriptController {
                 .as_ref()
                 .is_some_and(|l| l.needs == cached.needs);
             let page_snap = self.store.snapshot_page(page_id);
-            self.ui_provider.clear_pending();
+            self.clear_pending_all();
             if same_needs {
                 let res = self
                     .live
@@ -1359,9 +1441,11 @@ impl PageScriptController {
                 match res {
                     Ok(_) => {
                         let ui_inst = self.ui_provider.take_pending();
+                        let http_inst = self.http_provider.take_pending();
                         if let Some(live) = self.live.as_mut() {
                             live.source_key = src_text;
                             live.ui_inst = ui_inst;
+                            live.http_inst = http_inst;
                             live.next_oxi_tick_ms = None;
                         }
                         self.last_error = None;
@@ -1369,7 +1453,7 @@ impl PageScriptController {
                     }
                     Err(e) => {
                         self.store.restore_page_snapshot(page_id, page_snap);
-                        self.ui_provider.clear_pending();
+                        self.clear_pending_all();
                         self.set_error(format_runtime_error(&e));
                     }
                 }
@@ -1377,12 +1461,14 @@ impl PageScriptController {
                 match self.host.instantiate_in(&cached.wasm, grants, page_id) {
                     Ok(new_rt) => {
                         let ui_inst = self.ui_provider.take_pending();
+                        let http_inst = self.http_provider.take_pending();
                         self.live = Some(LiveScript {
                             page_id: page_id.to_string(),
                             source_key: src_text,
                             needs: cached.needs,
                             runtime: new_rt,
                             ui_inst,
+                            http_inst,
                             next_oxi_tick_ms: None,
                         });
                         self.last_error = None;
@@ -1390,7 +1476,7 @@ impl PageScriptController {
                     }
                     Err(e) => {
                         self.store.restore_page_snapshot(page_id, page_snap);
-                        self.ui_provider.clear_pending();
+                        self.clear_pending_all();
                         self.set_error(format_runtime_error(&e));
                     }
                 }
@@ -1399,23 +1485,25 @@ impl PageScriptController {
             return;
         }
 
-        self.ui_provider.clear_pending();
+        self.clear_pending_all();
         match self.host.instantiate_in(&cached.wasm, grants, page_id) {
             Ok(rt) => {
                 let ui_inst = self.ui_provider.take_pending();
+                        let http_inst = self.http_provider.take_pending();
                 self.live = Some(LiveScript {
                     page_id: page_id.to_string(),
                     source_key: src_text,
                     needs: cached.needs,
                     runtime: rt,
                     ui_inst,
+                    http_inst,
                     next_oxi_tick_ms: None,
                 });
                 self.last_error = None;
                 self.post_guest_step(state_mgr, now_ms);
             }
             Err(e) => {
-                self.ui_provider.clear_pending();
+                self.clear_pending_all();
                 self.set_error(format_runtime_error(&e));
             }
         }
@@ -1448,11 +1536,14 @@ impl PageScriptController {
         if let Some(u) = &live.ui_inst {
             u.lock().allow_tick_events = include_tick_events;
         }
+        if let Some(h) = &live.http_inst {
+            h.lock().set_allow_events(include_tick_events);
+        }
         let mut total_fuel = 0u64;
         let mut callbacks_run = 0usize;
         let mut result = Ok(());
         for _ in 0..(MAX_CALLBACKS_PER_TURN * 4) {
-            let has_work = live.ui_inst.as_ref().is_some_and(|u| {
+            let ui_work = live.ui_inst.as_ref().is_some_and(|u| {
                 let g = u.lock();
                 if include_tick_events {
                     g.has_pending_work()
@@ -1460,6 +1551,15 @@ impl PageScriptController {
                     g.has_pending_action_or_release()
                 }
             });
+            let http_work = live.http_inst.as_ref().is_some_and(|h| {
+                let g = h.lock();
+                if include_tick_events {
+                    g.has_pending_work()
+                } else {
+                    g.has_pending_releases()
+                }
+            });
+            let has_work = ui_work || http_work;
             if !has_work {
                 break;
             }
@@ -1479,7 +1579,8 @@ impl PageScriptController {
                             let more_rel = live
                                 .ui_inst
                                 .as_ref()
-                                .is_some_and(|u| u.lock().has_pending_releases());
+                                .is_some_and(|u| u.lock().has_pending_releases())
+                                || live.http_inst.as_ref().is_some_and(|h| h.lock().has_pending_releases());
                             if !more_rel {
                                 break;
                             }
@@ -1502,6 +1603,9 @@ impl PageScriptController {
         }
         if let Some(u) = &live.ui_inst {
             u.lock().allow_tick_events = false;
+        }
+        if let Some(h) = &live.http_inst {
+            h.lock().set_allow_events(false);
         }
         result
     }
@@ -1565,9 +1669,13 @@ impl PageScriptController {
         }
 
         self.ui_provider.set_now_ms(now_ms);
+        self.http_provider.set_now_ms(now_ms);
         self.observe_external_state(state_mgr);
 
         let live = self.live.as_mut()?;
+        if let Some(h) = &live.http_inst {
+            h.lock().set_now_ms(now_ms);
+        }
 
         let clean = target.strip_prefix("oxs:").unwrap_or(target);
         let (fn_name, arg_str) = match clean.split_once('=') {
@@ -1643,9 +1751,13 @@ impl PageScriptController {
         }
 
         self.ui_provider.set_now_ms(now_ms);
+        self.http_provider.set_now_ms(now_ms);
         self.observe_external_state(state_mgr);
 
         let live = self.live.as_mut().expect("checked");
+        if let Some(h) = &live.http_inst {
+            h.lock().expire(now_ms);
+        }
 
         let fired = live
             .ui_inst
@@ -1660,7 +1772,8 @@ impl PageScriptController {
         let has_pending = live
             .ui_inst
             .as_ref()
-            .is_some_and(|u| u.lock().has_pending_work());
+            .is_some_and(|u| u.lock().has_pending_work())
+            || live.http_inst.as_ref().is_some_and(|h| h.lock().has_pending_work());
 
         if fired == 0 && !tick_due && !has_pending {
             return false;
@@ -1714,6 +1827,11 @@ impl PageScriptController {
                 g.next_deadline_ms()
             }
         });
+        let http_due = live.http_inst.as_ref().and_then(|h| h.lock().next_deadline_ms());
+        let timer_due = match (timer_due, http_due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         match (timer_due, live.next_oxi_tick_ms) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (Some(a), None) => Some(a),

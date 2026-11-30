@@ -294,6 +294,7 @@ fn parse_script_tag(attr_slice: &str, body: Option<&str>) -> Result<ScriptTag> {
     let mut src: Option<String> = None;
     let mut caps: Option<Vec<String>> = None;
     let mut state_keys: Option<Vec<String>> = None;
+    let mut http_hosts: Option<Vec<String>> = None;
 
     for (k, v) in attrs {
         match k.as_str() {
@@ -314,6 +315,14 @@ fn parse_script_tag(attr_slice: &str, body: Option<&str>) -> Result<ScriptTag> {
                     .filter(|p| !p.is_empty())
                     .collect();
                 state_keys = Some(list);
+            }
+            "http-hosts" | "hosts" => {
+                let list = v
+                    .split(',')
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| !p.is_empty())
+                    .collect();
+                http_hosts = Some(list);
             }
             other => {
                 return Err(anyhow!("unknown attribute `{other}` on <script> tag"));
@@ -350,6 +359,7 @@ fn parse_script_tag(attr_slice: &str, body: Option<&str>) -> Result<ScriptTag> {
         inline,
         caps,
         state_keys,
+        http_hosts,
     })
 }
 

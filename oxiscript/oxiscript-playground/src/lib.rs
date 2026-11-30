@@ -32,6 +32,8 @@ pub(crate) fn host_interfaces() -> Vec<Interface> {
     let mut v = idl::parse(idl::EXAMPLE_LOG_IDL).unwrap_or_default();
     v.extend(idl::parse(idl::EXAMPLE_STATE_IDL).unwrap_or_default());
     v.extend(idl::parse(idl::UI_IDL).unwrap_or_default());
+    v.extend(idl::parse(idl::STORAGE_IDL).unwrap_or_default());
+    v.extend(idl::parse(idl::HTTP_IDL).unwrap_or_default());
     v
 }
 

@@ -1,0 +1,86 @@
+<style>
+.muted { fg: #64748b; height: 1; }
+.note { fg: #94a3b8; wrap: word; margin-bottom: 1; }
+.msg { fg: #e2e8f0; wrap: word; margin-bottom: 1; }
+.status { fg: #fbbf24; wrap: word; }
+.field { height: 3; border-style: single; border-color: #38bdf8; padding-left: 1; margin-bottom: 1; }
+.btn { border-style: single; border-color: #4ade80; padding-left: 1; padding-right: 1; height: 3; align-items: center; justify-content: center; }
+.btn-danger { border-style: single; border-color: #f87171; padding-left: 1; padding-right: 1; height: 3; align-items: center; justify-content: center; }
+.link { fg: #38bdf8; height: 1; margin-bottom: 1; }
+
+/* GUI: proportional text for the whole page; .mono keeps column-aligned content monospace. */
+@media (render: gui) {
+    .page-sans { font-family: sans-serif; }
+}
+.mono { font-family: monospace; }
+</style>
+
+<!-- Needs browser local mode (host:storage + host:http). http-hosts is the ONLY host this page may
+     reach; the operator list (OXITERM_HTTP_ALLOW) must contain it too. -->
+<script lang="oxs" src="chat.oxs" caps="ui,storage,http" http-hosts="generativelanguage.googleapis.com" state-keys="mode,screen,status,key_hint,persist_note,key_input,model_input,chat_input,m1,m2,m3,m4,m5,m6" />
+
+<box class="page-sans" style="flex-direction: column; width: 80; height: 24; bg: #0f172a;">
+
+    <box style="height: 3; bg: #1e293b; align-items: center; justify-content: space-between; padding-left: 2; padding-right: 2; border-style: single; border-color: #334155;">
+        <text style="fg: #4ade80; height: 1;">AI Chat - your own Gemini key</text>
+        <text class="muted" event-htmx="../features.thtml">&lt; Back</text>
+    </box>
+
+    <box style="flex-direction: column; padding: 1;">
+
+        <!-- Before the script has answered (and in the static golden) -->
+        <text class="note" bind-show="mode=false">Starting the chat...</text>
+
+        <!-- SSH / streamed mode: the key would have to pass through the server, so the demo is off -->
+        <box style="flex-direction: column;" bind-show="mode=unavailable">
+            <text style="fg: #fbbf24; height: 1; margin-bottom: 1;">Browser mode only</text>
+            <text class="note">This demo asks for your own Gemini API key and keeps it in your browser. Over SSH or in streamed mode the key would pass through the server, so the demo is switched off here.</text>
+            <text class="note">Open it in the browser local mode (add ?local=1 to the web address), on a server that allows the Gemini host.</text>
+        </box>
+
+        <box style="flex-direction: column;" bind-show="mode=local">
+
+            <!-- First screen: the key -->
+            <box style="flex-direction: column;" bind-show="screen=setup">
+                <text class="note">Paste your own Gemini API key. It stays in this browser (local storage) and is sent only to Google's Gemini API, so the chat uses your own quota, never ours.</text>
+                <text class="link" event-htmx="open:https://aistudio.google.com/apikey">Get a key: aistudio.google.com/apikey</text>
+                <text class="muted">API key</text>
+                <input class="field mono" type="password" bind-value="key_input" placeholder="paste your key" event-htmx="save_key"/>
+                <text class="muted">Model (you can change it)</text>
+                <input class="field mono" bind-value="model_input" placeholder="gemini-2.5-flash" event-htmx="save_key"/>
+                <box class="btn" event-htmx="save_key">
+                    <text style="fg: #4ade80; height: 1;">Save key and start</text>
+                </box>
+                <text class="muted" bind-state="persist_note"> </text>
+            </box>
+
+            <!-- The chat -->
+            <box style="flex-direction: column;" bind-show="screen=chat">
+                <box style="flex-direction: row; justify-content: space-between; align-items: center; margin-bottom: 1;">
+                    <text class="muted mono" bind-state="key_hint"> </text>
+                </box>
+            <text class="msg" bind-state="m1" bind-show="m1"> </text>
+            <text class="msg" bind-state="m2" bind-show="m2"> </text>
+            <text class="msg" bind-state="m3" bind-show="m3"> </text>
+            <text class="msg" bind-state="m4" bind-show="m4"> </text>
+            <text class="msg" bind-state="m5" bind-show="m5"> </text>
+            <text class="msg" bind-state="m6" bind-show="m6"> </text>
+                <!-- room for the fixed input bar -->
+                <box style="height: 3;"/>
+            </box>
+
+            <text class="status" bind-state="status"> </text>
+        </box>
+    </box>
+
+    <!-- Fixed bottom bar: `bottom: 0` is the bottom of this 24-row page box, like every demo page -->
+    <box style="position: fixed; bottom: 0; left: 0; z-index: 3; width: 80; height: 3; flex-direction: row; bg: #1e293b; border-style: single; border-color: #334155;" bind-show="screen=chat">
+        <input class="mono" bind-value="chat_input" placeholder="Ask something..." event-htmx="send" style="flex: 1; padding-left: 1;"/>
+        <box event-htmx="send" style="padding-left: 1; padding-right: 1; align-items: center;">
+            <text style="fg: #4ade80; height: 1;">Send</text>
+        </box>
+        <box event-htmx="forget" style="padding-left: 1; padding-right: 1; align-items: center;">
+            <text style="fg: #f87171; height: 1;">Forget key</text>
+        </box>
+    </box>
+</box>

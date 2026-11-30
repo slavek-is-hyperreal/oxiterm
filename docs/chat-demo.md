@@ -1,0 +1,36 @@
+# AI chat demo (bring your own Gemini key)
+
+`examples/demos/chat.thtml` (and `chat_mobile.thtml`, 36 columns) is a chat with Google's Gemini model that runs **in your browser**: the page asks for **your own** Gemini API key, keeps it in your browser's local storage and calls the Gemini API straight from the page. The key never reaches the OxiTerm server and our quota is never used. Decision [D-41](roadmap/oxiscript.md#d-41), stage [U.ChatDemo](roadmap/oxiui.md#s-u-chatdemo); design notes in [stages/U.ChatDemo/implementation.md](stages/U.ChatDemo/implementation.md).
+
+## Try it
+
+1. Get a key (free tier available): <https://aistudio.google.com/apikey>.
+2. Start the server in local mode and allow exactly the Gemini host:
+
+   ```sh
+   OXITERM_HTTP_ALLOW=generativelanguage.googleapis.com \
+     cargo run -p oxiterm-cli -- serve examples/demos/chat.thtml --local-mode --no-auth --host 127.0.0.1
+   ```
+
+3. Open `http://127.0.0.1:8080/?local=1&page=demos/chat.thtml` (the default web port; the page is the start page, so `?local=1` alone works too), paste the key, press **Save key and start**.
+
+The model field defaults to `gemini-2.5-flash` and can be changed on the first screen (it is saved with the key). If a model name is unknown or retired the page says "Model not found: change the model name"; use **Forget key** and enter another one. **Forget key** (in the bottom bar) removes the key from the browser.
+
+## What stays where
+
+| Thing | Where it lives | Who can see it |
+|---|---|---|
+| API key | `localStorage` of the page's origin, key `oxiterm.oxs.demos/chat:gemini_key` | your browser; the Gemini host (in the `x-goog-api-key` header of each request) |
+| Chat text | page state in the browser tab | your browser; Gemini (it is the prompt) |
+| Nothing | the OxiTerm server | the server only serves the page, the script and the WebAssembly core |
+
+* The script puts the key only in the `x-goog-api-key` header (never in the URL, so it is not in history or logs). The `<input type="password">` that receives it is blanked as soon as the script has read it; the page shows only `AIza...xy (39 characters)`; the key is not in the accessibility mirror; the local-mode App Server proxy never forwards the state of a password input.
+* **SSH and streamed (server-driven) mode: the demo is off.** Both `host:storage` and `host:http` answer "unavailable" there, so the page shows "Browser mode only" instead of the key form. There is no operator opt-in: the key would have to pass through the server, so we do not offer it.
+* The browser may send the key to the allowlisted host only. The allowlist is the operator's `OXITERM_HTTP_ALLOW` intersected with the page's `http-hosts` attribute; it is also the page's CSP `connect-src`. See [oxiscript/abi.md](oxiscript/abi.md) 5.6 and 5.7.
+* Costs: every message is a request on **your** Gemini quota. The page sends at most the last 8 messages (each cut to 4000 bytes) as context. There are no tools, no web search and no files for the model.
+
+## Limits of this version
+
+* The newest six messages are shown, the newest at the bottom; there is no scrolling inside the list until [U.Scroll](roadmap/oxiui.md#s-u-scroll) (stick-to-bottom, box scrolling). A very long message shows its last 500 bytes; the page box is 24 rows like every demo, the input bar is `position: fixed; bottom: 0` inside it.
+* The page is not in the sites' gallery: the static sites run the local mode with a CSP of `connect-src 'self'`, which would have to name the Gemini host first (a deploy-policy change for the lead).
+* Tests: `oxiterm-core/tests/chat_demo.rs` (fake transport), `oxiterm-core/src/script_net.rs` (allowlist, limits, storage), `oxiterm-server/tests/browser/chat_demo.mjs` (Chromium against a local mock Gemini server).

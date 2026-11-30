@@ -1,0 +1,224 @@
+// U.ChatDemo end to end, browser local mode, against a LOCAL MOCK Gemini server (never the real API).
+//
+//   PLAYWRIGHT_CORE=/path/to/playwright-core node chat_demo.mjs [--shots <dir>]
+//
+// Starts: (1) a mock Gemini server on 127.0.0.1 (CORS preflight, SSE stream, key check),
+// (2) `oxiterm-cli serve` on free 127.0.0.1 ports with local mode, the mock as the ONLY allowed
+// host (test-only loopback flag) and a copy of the chat page pointed at the mock,
+// (3) a recording proxy in front of the OxiUI server that logs EVERY request it receives.
+// Then drives Chromium: key entry -> stored -> message -> streamed answer -> reload keeps the key
+// -> forget key. Checks that no request that reaches the OxiUI server ever carries the key.
+// Everything is killed by PID at the end. Uses TMPDIR (never /tmp); never touches 192.168.1.155.
+import { createRequire } from 'node:module';
+import http from 'node:http';
+import net from 'node:net';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || '/vectorlegis_ssd_pool/żyćko/olx-mcp/node_modules/playwright-core');
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '../../..');
+const TMP = process.env.TMPDIR || '/vectorlegis_ssd_pool/oxiterm/scratch/chatdemo';
+const shotsDir = process.argv.includes('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : null;
+const BIN = process.env.OXITERM_CLI || path.join(REPO, 'target/debug/oxiterm-cli');
+// Page scripts run wasmi inside the page's wasm: the old chromium_headless_shell-1187 build runs out of V8
+// zone memory on that (renderer crash); a current Chromium (1223) is fine. PLAYWRIGHT_CHROMIUM overrides.
+const NEW_CHROME = path.join(process.env.HOME || '', '.cache/ms-playwright/chromium-1223/chrome-linux64/chrome');
+const CHROMIUM = process.env.PLAYWRIGHT_CHROMIUM || (fs.existsSync(NEW_CHROME) ? NEW_CHROME : '');
+const KEY = 'AIzaSyMOCKKEY_for_tests_only_0123456789';
+let fails = 0;
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+
+// ---- 1. the mock Gemini server --------------------------------------------------------------
+const mockLog = [];
+const sseLine = (text) => `data: {"candidates":[{"content":{"parts":[{"text":${JSON.stringify(text)}}],"role":"model"},"index":0}]}\r\n\r\n`;
+const mock = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (d) => (body += d));
+  req.on('end', async () => {
+    mockLog.push({ method: req.method, url: req.url, headers: req.headers, body });
+    const cors = { 'Access-Control-Allow-Origin': req.headers.origin || '*', 'Access-Control-Allow-Headers': 'x-goog-api-key, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+    if (req.method === 'OPTIONS') { res.writeHead(204, cors); res.end(); return; }
+    if (req.headers['x-goog-api-key'] !== KEY) {
+      res.writeHead(400, { ...cors, 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } }));
+      return;
+    }
+    if (!/^\/v1beta\/models\/[A-Za-z0-9._-]+:streamGenerateContent\?alt=sse$/.test(req.url)) { res.writeHead(404, cors); res.end('{"error":{"message":"no"}}'); return; }
+    res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' });
+    const full = sseLine('Mock ') + sseLine('answer ą ') + sseLine('streamed.');
+    // split in the middle of lines and of the second event, with pauses
+    const cuts = [20, full.length >> 1, full.length - 5, full.length];
+    let from = 0;
+    for (const c of cuts) { res.write(full.slice(from, c)); from = c; await sleep(250); }
+    res.end();
+  });
+});
+await new Promise((r) => mock.listen(0, '127.0.0.1', r));
+const MOCK_PORT = mock.address().port;
+const MOCK_ORIGIN = `http://127.0.0.1:${MOCK_PORT}`;
+
+// ---- 2. the app directory: the real page + script, pointed at the mock -------------------------
+const appDir = fs.mkdtempSync(path.join(TMP, 'chatapp-'));
+const thtml = fs.readFileSync(path.join(REPO, 'examples/demos/chat.thtml'), 'utf8').replace('http-hosts="generativelanguage.googleapis.com"', `http-hosts="${MOCK_ORIGIN}"`);
+const oxs = fs.readFileSync(path.join(REPO, 'examples/demos/chat.oxs'), 'utf8').replace('"https://generativelanguage.googleapis.com"', `"${MOCK_ORIGIN}"`);
+if (thtml.includes('generativelanguage') || oxs.includes('generativelanguage.googleapis.com";')) throw new Error('page not redirected to the mock');
+fs.writeFileSync(path.join(appDir, 'chat.thtml'), thtml);
+fs.writeFileSync(path.join(appDir, 'chat.oxs'), oxs);
+
+// ---- 3. the OxiUI server behind a recording proxy -----------------------------------------------
+const SSH_PORT = await freePort();
+const WEB_PORT = await freePort();
+const server = spawn(BIN, ['serve', path.join(appDir, 'chat.thtml'), '--host', '127.0.0.1', '--port', String(SSH_PORT), '--web-port', String(WEB_PORT), '--no-auth', '--local-mode'], {
+  env: { ...process.env, TMPDIR: TMP, OXITERM_HTTP_ALLOW: MOCK_ORIGIN, OXITERM_HTTP_TEST_LOOPBACK: '1', OXITERM_LOCAL_MODE: '1', RUST_LOG: 'warn', ...(process.env.OXI_DEV ? { OXITERM_DEV: '1' } : {}) },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+let serverOut = '';
+server.stdout.on('data', (d) => (serverOut += d));
+server.stderr.on('data', (d) => (serverOut += d));
+const proxyLog = [];
+const proxy = http.createServer((req, res) => {
+  const chunks = [];
+  req.on('data', (d) => chunks.push(d));
+  req.on('end', () => {
+    const body = Buffer.concat(chunks);
+    proxyLog.push({ method: req.method, url: req.url, headers: JSON.stringify(req.headers), body: body.toString('latin1') });
+    const up = http.request({ host: '127.0.0.1', port: WEB_PORT, method: req.method, path: req.url, headers: req.headers }, (ur) => { res.writeHead(ur.statusCode, ur.headers); ur.pipe(res); });
+    up.on('error', () => { res.writeHead(502); res.end(); });
+    up.end(body);
+  });
+});
+await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+const PROXY_PORT = proxy.address().port;
+const BASE = `http://127.0.0.1:${PROXY_PORT}/`;
+
+const cleanup = async () => {
+  try { proxy.close(); } catch {}
+  try { mock.close(); } catch {}
+  try { server.kill('SIGKILL'); } catch {}
+  fs.rmSync(appDir, { recursive: true, force: true });
+};
+process.on('exit', () => { try { server.kill('SIGKILL'); } catch {} });
+
+// wait for the web port
+for (let i = 0; i < 100; i++) {
+  const up = await new Promise((r) => { const s = net.connect(WEB_PORT, '127.0.0.1'); s.on('connect', () => { s.destroy(); r(true); }); s.on('error', () => r(false)); });
+  if (up) break;
+  await sleep(100);
+}
+
+// ---- 4. the browser ------------------------------------------------------------------------------
+const profile = fs.mkdtempSync(path.join(TMP, 'pw-'));
+const ctx = await chromium.launchPersistentContext(profile, { headless: true, ...(CHROMIUM ? { executablePath: CHROMIUM } : {}), viewport: { width: 1000, height: 900 }, args: ['--no-sandbox', ...(process.env.OXI_CHROME_ARGS ? process.env.OXI_CHROME_ARGS.split(' ') : [])] });
+const page = ctx.pages()[0] || (await ctx.newPage());
+const consoleErrors = [];
+page.on('pageerror', (e) => consoleErrors.push('PAGEERROR ' + e.message));
+page.on('console', (m) => { if (m.type() === 'error' || /script error/i.test(m.text())) consoleErrors.push(m.text()); });
+const pageRequests = [];
+page.on('request', (r) => pageRequests.push({ url: r.url(), method: r.method(), body: r.postData() || '' }));
+
+const shot = async (name) => { if (shotsDir) { fs.mkdirSync(shotsDir, { recursive: true }); await page.screenshot({ path: path.join(shotsDir, name + '.png') }); } };
+const a11yText = () => page.evaluate(() => document.getElementById('a11y-layer')?.innerText || '');
+const waitText = async (re, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (re.test(await a11yText())) return true; await sleep(100); } return false; };
+const load = async () => {
+  await page.goto(BASE + '?local=1&page=chat.thtml');
+  await page.waitForFunction(() => document.getElementById('status-text')?.textContent?.toLowerCase().includes('local'), null, { timeout: 20000 });
+  await sleep(800);
+};
+// Move the focus (Tab / Shift+Tab, the way a keyboard user does) to the element whose accessible text
+// matches; the page mirrors the focused node into the ARIA layer. Coordinates are not used on purpose.
+const focusedText = () => page.evaluate(() => {
+  const c = document.getElementById('terminal-canvas');
+  const id = c && c.getAttribute('aria-activedescendant');
+  const el = id && document.getElementById(id);
+  if (!el) return '';
+  return (el.getAttribute('aria-label') || '') + ' ' + (el.innerText || '') + ' ' + (el.getAttribute('placeholder') || '');
+});
+const clickText = async (re) => {
+  await page.evaluate(() => document.getElementById('terminal-canvas')?.focus());
+  const seen = [];
+  for (let i = 0; i < 14; i++) {
+    const t = await focusedText();
+    seen.push(t.trim().slice(0, 30));
+    if (new RegExp(re.source, "i").test(t)) return true;
+    await page.keyboard.press('Tab');
+    await sleep(120);
+  }
+  console.log('  (focus order seen: ' + JSON.stringify(seen) + ')');
+  return false;
+};
+const press = async (re) => { if (!(await clickText(re))) return false; await page.keyboard.press('Enter'); await sleep(300); return true; };
+
+try {
+  await load();
+  await shot('1-setup');
+  if (process.env.OXI_DEBUG) {
+    const idx = await page.evaluate(async () => { const r = await fetch('/oxiui/local/pages.json'); const j = await r.json(); return { start: j.start, pages: Object.keys(j.pages), scripts: Object.keys(j.scripts || {}), http_allow: j.http_allow, lb: j.http_loopback_test }; });
+    console.log('INDEX', JSON.stringify(idx));
+    console.log('A11Y', (await a11yText()).slice(0, 600));
+  }
+  const dump = await a11yText();
+  ok(/api key/i.test(dump) || /key/i.test(dump), 'first screen asks for the API key');
+  ok(!/Browser mode only/.test(dump), 'local mode: no "browser mode only" notice');
+
+  // key entry
+  ok(await clickText(/paste your key|api key/), 'focus the key field');
+  await page.keyboard.type(KEY, { delay: 5 });
+  await sleep(300);
+  const withKey = await a11yText();
+  ok(!withKey.includes(KEY), 'the typed key is not in the ARIA mirror');
+  ok(await press(/save key and start/), 'press "Save key and start"');
+  await sleep(600);
+  await shot('2-chat');
+  ok(await waitText(/Ready|Type a message/), 'chat screen shown');
+  const stored = await page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith('oxiterm.oxs.')));
+  ok(stored.some(([k, v]) => v === KEY && k.endsWith(':gemini_key')), 'key stored in this browser (localStorage, app prefix)');
+  ok(!(await a11yText()).includes(KEY), 'the key is not shown anywhere on the page');
+
+  // a message
+  ok(await clickText(/ask something/), 'focus the message field');
+  await page.keyboard.type('Hello mock', { delay: 5 });
+  await page.keyboard.press('Enter');
+  ok(await waitText(/You: Hello mock/), 'my message appears');
+  // streamed: the first part shows before the whole answer
+  const sawPartial = await waitText(/AI: Mock/, 6000);
+  const partial = await a11yText();
+  ok(sawPartial && !/streamed\./.test(partial), 'the answer starts to appear while the stream is still running');
+  ok(await waitText(/Mock answer ą streamed\./, 8000), 'the whole streamed answer is shown');
+  await shot('3-answer');
+  ok(mockLog.some((m) => m.method === 'POST' && m.headers['x-goog-api-key'] === KEY && !m.url.includes(KEY) && !m.body.includes(KEY)), 'the mock received the key only in the x-goog-api-key header');
+  ok(mockLog.filter((m) => m.method === 'POST').every((m) => /"contents":\[\{"role":"user"/.test(m.body)), 'request body is the Gemini contents JSON');
+
+  // reload: the stored key is used straight away
+  await load();
+  ok(await waitText(/Ready|Type a message/), 'after a reload the stored key skips the first screen');
+
+  // forget
+  ok(await press(/forget key/), 'press "Forget key"');
+  await sleep(500);
+  const after = await page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith('oxiterm.oxs.')));
+  ok(!after.some(([, v]) => v === KEY), 'forget removes the key from the browser');
+  ok(await waitText(/api key/i), 'back on the key screen');
+  await shot('4-forgotten');
+
+  // nothing the OxiUI server saw contains the key
+  const leak = proxyLog.filter((r) => (r.url + r.headers + r.body).includes(KEY) || (r.url + r.headers + r.body).includes(encodeURIComponent(KEY)));
+  ok(proxyLog.length > 3 && leak.length === 0, `no request to the OxiUI server (${proxyLog.length} recorded) carried the key`);
+  ok(pageRequests.filter((r) => r.url.startsWith(BASE)).every((r) => !r.url.includes(KEY) && !r.body.includes(KEY)), 'no page request to our origin carried the key');
+  ok(!serverOut.includes(KEY), 'the server log does not contain the key');
+  ok(consoleErrors.filter((e) => !/favicon|status of 404/.test(e)).length === 0, 'no console errors: ' + consoleErrors.slice(0, 3).join(' | '));
+} catch (e) {
+  console.log('FAIL exception: ' + (e && e.stack || e));
+  fails++;
+  await shot('error').catch(() => {});
+} finally {
+  await ctx.close().catch(() => {});
+  fs.rmSync(profile, { recursive: true, force: true });
+  await cleanup();
+}
+console.log(fails ? `${fails} FAILED` : 'ALL PASS');
+process.exit(fails ? 1 : 0);

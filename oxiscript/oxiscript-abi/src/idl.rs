@@ -71,6 +71,10 @@ pub const EXAMPLE_LOG_IDL: &str = include_str!("../idl/log.idl");
 pub const EXAMPLE_STATE_IDL: &str = include_str!("../idl/state.idl");
 /// Built-in OxiUI capability interface (`host:ui@1`).
 pub const UI_IDL: &str = include_str!("../idl/ui.idl");
+/// Built-in OxiUI capability interface (`host:storage@1`): per-app key/value strings.
+pub const STORAGE_IDL: &str = include_str!("../idl/storage.idl");
+/// Built-in OxiUI capability interface (`host:http@1`): allowlisted HTTPS requests.
+pub const HTTP_IDL: &str = include_str!("../idl/http.idl");
 
 /// Host call succeeded.
 pub const STATUS_OK: i32 = 0;
@@ -814,5 +818,37 @@ mod tests {
         assert_eq!(cbs[1].params, vec![I32, I32, I64]);
         assert_eq!(cbs[2].name, "cb:host:ui@1.Ui.OnChange");
         assert_eq!(cbs[2].params, vec![I32, I32, I32]);
+    }
+
+    #[test]
+    fn storage_idl_parses_with_expected_signatures() {
+        let ifs = parse(STORAGE_IDL).unwrap();
+        assert_eq!(ifs.len(), 1);
+        let st = &ifs[0];
+        assert_eq!(st.import_module(), "host:storage@1");
+        let by = |n: &str| st.wasm_imports().into_iter().find(|i| i.name == n).unwrap();
+        assert_eq!(by("get").results, vec![I32, I32]);
+        assert_eq!(by("set").params, vec![I32, I32, I32, I32, I32]);
+        assert_eq!(by("set").results, vec![I32]);
+        assert_eq!(by("remove").results, vec![I32]);
+        assert_eq!(by("persistent").params, vec![I32]);
+        assert_eq!(by("persistent").results, vec![I32]);
+    }
+
+    #[test]
+    fn http_idl_parses_with_expected_signatures() {
+        let ifs = parse(HTTP_IDL).unwrap();
+        assert_eq!(ifs.len(), 1);
+        let h = &ifs[0];
+        assert_eq!(h.import_module(), "host:http@1");
+        let by = |n: &str| h.wasm_imports().into_iter().find(|i| i.name == n).unwrap();
+        // self + 4 strings (ptr, len) + bool + closure
+        assert_eq!(by("request").params.len(), 1 + 8 + 1 + 1);
+        assert_eq!(by("request").results, vec![I32, I32]);
+        assert_eq!(by("read").results, vec![I32, I32]);
+        assert_eq!(by("cancel").results, vec![I32]);
+        let cbs = h.wasm_callback_exports();
+        assert_eq!(cbs[0].name, "cb:host:http@1.Http.OnEvent");
+        assert_eq!(cbs[0].params, vec![I32, I32, I32, I32]);
     }
 }

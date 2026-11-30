@@ -1,0 +1,85 @@
+size 120x40
+== glyphs
+|                    ┌──────────────────────────────────────────────────────────────────────────────┐|
+|                    │  AI Chat - your own Gemini key                                       < Back  │|
+|                    └──────────────────────────────────────────────────────────────────────────────┘|
+||
+|                     Starting the chat...|
+||
+|                     Browser mode only|
+||
+|                     This demo asks for your own Gemini API key and keeps it in your browser. Over|
+|                     SSH or in streamed mode the key would pass through the server, so the demo is|
+|                     switched off here.|
+||
+|                     Open it in the browser local mode (add ?local=1 to the web address), on a|
+|                     server that allows the Gemini host.|
+||
+|                     Paste your own Gemini API key. It stays in this browser (local storage) and is|
+|                     sent only to Google's Gemini API, so the chat uses your own quota, never ours.|
+||
+|                     Get a key: aistudio.google.com/apikey|
+||
+|                     API key|
+|                     ┌────────────────────────────────────────────────────────────────────────────┐|
+|                     │____________________________________________________________________________│|
+|                     └────────────────────────────────────────────────────────────────────────────┘|
+||
+|                     Model (you can change it)|
+|                     ┌────────────────────────────────────────────────────────────────────────────┐|
+|                     │____________________________________________________________________________│|
+|                     └────────────────────────────────────────────────────────────────────────────┘|
+||
+|                     ┌────────────────────────────────────────────────────────────────────────────┐|
+|                     │                             Save key and start                             │|
+|                     └────────────────────────────────────────────────────────────────────────────┘|
+||
+||
+||
+||
+||
+||
+||
+== skip
+== styles
+0: 0-19 fg=c15 bg=c0 | 20-99 fg=#334155 bg=#1e293b | 100-119 fg=c15 bg=c0
+1: 0-19 fg=c15 bg=c0 | 20-20 fg=#334155 bg=#1e293b | 21-22 fg=c15 bg=#1e293b | 23-51 fg=#4ade80 bg=#1e293b | 52-90 fg=c15 bg=#1e293b | 91-96 fg=#64748b bg=#1e293b | 97-98 fg=c15 bg=#1e293b | 99-99 fg=#334155 bg=#1e293b | 100-119 fg=c15 bg=c0
+2: 0-19 fg=c15 bg=c0 | 20-99 fg=#334155 bg=#1e293b | 100-119 fg=c15 bg=c0
+3: 0-19 fg=c15 bg=c0 | 20-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+4: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-40 fg=#94a3b8 bg=#0f172a | 41-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+5: 0-19 fg=c15 bg=c0 | 20-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+6: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-37 fg=#fbbf24 bg=#0f172a | 38-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+7: 0-19 fg=c15 bg=c0 | 20-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+8: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-98 fg=#94a3b8 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+9: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-98 fg=#94a3b8 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+10: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-98 fg=#94a3b8 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+11: 0-19 fg=c15 bg=c0 | 20-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+12: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-98 fg=#94a3b8 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+13: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-98 fg=#94a3b8 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+14: 0-19 fg=c15 bg=c0 | 20-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+15: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-98 fg=#94a3b8 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+16: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-98 fg=#94a3b8 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+17: 0-19 fg=c15 bg=c0 | 20-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+18: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-57 fg=#38bdf8 bg=#0f172a | 58-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+19: 0-19 fg=c15 bg=c0 | 20-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+20: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-27 fg=#64748b bg=#0f172a | 28-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+21: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-98 fg=#38bdf8 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+22: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-21 fg=#38bdf8 bg=#0f172a | 22-97 fg=c15 bg=#0f172a | 98-98 fg=#38bdf8 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+23: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-98 fg=#38bdf8 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+24: 0-19 fg=c15 bg=c0 | 20-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+25: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-45 fg=#64748b bg=#0f172a | 46-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+26: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-98 fg=#38bdf8 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+27: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-21 fg=#38bdf8 bg=#0f172a | 22-97 fg=c15 bg=#0f172a | 98-98 fg=#38bdf8 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+28: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-98 fg=#38bdf8 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+29: 0-19 fg=c15 bg=c0 | 20-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+30: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-98 fg=#4ade80 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+31: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-21 fg=#4ade80 bg=#0f172a | 22-50 fg=c15 bg=#0f172a | 51-68 fg=#4ade80 bg=#0f172a | 69-97 fg=c15 bg=#0f172a | 98-98 fg=#4ade80 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+32: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-98 fg=#4ade80 bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+33: 0-19 fg=c15 bg=c0 | 20-20 fg=c15 bg=#0f172a | 21-98 fg=#64748b bg=#0f172a | 99-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+34: 0-19 fg=c15 bg=c0 | 20-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+35: 0-19 fg=c15 bg=c0 | 20-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+36: 0-19 fg=c15 bg=c0 | 20-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+37: 0-19 fg=c15 bg=c0 | 20-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+38: 0-19 fg=c15 bg=c0 | 20-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+39: 0-19 fg=c15 bg=c0 | 20-99 fg=c15 bg=#0f172a | 100-119 fg=c15 bg=c0
+== graphics 0

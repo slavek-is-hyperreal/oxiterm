@@ -1,0 +1,13 @@
+// `host:storage@1`: per-origin, per-app key/value strings for page scripts (OxiUI local mode:
+// the browser's localStorage under an `oxiterm.oxs.<app>.` prefix). Synchronous. Caps (host
+// enforced): key <= 128 bytes, value <= 16 KiB, 64 KiB and 64 keys per app. Never a secret store
+// of the server: in server-driven / SSH mode every call answers status 19 (unavailable).
+interface Storage "host:storage" @1 {
+    // Statuses: 16 not found, 17 bad key, 18 limit (value size, app quota, key count),
+    // 19 unavailable.
+    fn get(key: str) -> result<str>;
+    fn set(key: str, value: str) -> result<void>;
+    fn remove(key: str) -> result<void>;
+    // true when values survive a reload of the browser tab (false: private mode, memory only).
+    fn persistent() -> bool;
+}
