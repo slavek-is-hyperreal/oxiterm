@@ -135,6 +135,17 @@ Checked against `cargo tree -p oxiscript-rtbridge --features miniz,regex,json --
 
 **No test.**
 
+## Fixes
+
+| Finding | Commit | Test |
+|---|---|---|
+| F1 | 54e657c (main, merged in d6c5054) | `r_bridge_class8_*`, `r_bridge_plain_runtime_small_arrays_corrupt_the_heap`, `r_bridge_regex_*` pass |
+| F2 debug bridge blob (`oxiscript_rtbridge_debug.wasm`, `RtSel::BridgeDebug`) | 166fbae, 8284c94 | `r_bridge_rust_programs_cannot_run_on_the_debug_runtime` |
+| F3 rc feature `no-default-stack`; blob stack 131072 (measured `__stack_pointer` init) | c65c6d7 | none (layout internal) |
+| F4 allow-list `oxiscript-ir/src/rt.rs`, enforced in the verifier, `compile_inner` and the linker (names and Wasm types) | 166fbae | `r_bridge_ir_verifier_accepts_any_oxi_rt_import` |
+| F5 retry after `cargo fetch --locked --target wasm32-unknown-unknown` when `--offline` fails; under `CARGO_NET_OFFLINE` the error names the command | 8284c94 | none (cold CARGO_HOME not reproduced) |
+| F6 notice generated from `Cargo.lock` (versions, simd-adler32 removed, serde_core/memchr named); doc table fixed | 8284c94, c8bd718 | none |
+
 ## Notes (not findings)
 
 - **Fuel.** A Unicode class costs a lot to compile: `\w{10}` takes 83M fuel and `[\p{L}\p{N}]{20}` takes 157M, against a default budget of 10M. The slice doc says so. Slice 2's compiled-regex handle is what makes `\w` usable under default limits.
