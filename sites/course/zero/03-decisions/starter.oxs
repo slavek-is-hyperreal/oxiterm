@@ -1,0 +1,25 @@
+import { Log } from "host:log";
+
+// Lesson 3: decisions and loops.
+
+// "negative" for numbers below 0, "zero" for 0, "positive" above 0.
+function sign(n: i32): string {
+  return "";
+}
+
+// 1 + 2 + ... + n. For n = 4 that is 10. For n = 0 it is 0.
+function sumTo(n: i32): i32 {
+  let total = 0;
+  return total;
+}
+
+// How many numbers from 1 to n (including n) can be divided by 3 with nothing left over?
+function countThrees(n: i32): i32 {
+  return 0;
+}
+
+export function main(log: Log): void {
+  log.write(2, `sign of -5 is ${sign(-5)}`);
+  log.write(2, `1 + ... + 4 = ${sumTo(4)}`);
+  log.write(2, `threes up to 10: ${countThrees(10)}`);
+}

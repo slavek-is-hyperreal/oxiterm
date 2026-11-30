@@ -69,6 +69,14 @@ impl Body {
         self.code.len()
     }
 
+    /// [`Self::finish`], first running the local-variable peephole when `opt`.
+    pub(crate) fn finish_opt(mut self, opt: bool) -> Function {
+        if opt {
+            self.code = crate::peephole::optimize(&self.code, self.nparams);
+        }
+        self.finish()
+    }
+
     pub(crate) fn finish(mut self) -> Function {
         self.s().end();
         let mut f = Function::new_with_locals_types(self.locals.iter().copied());

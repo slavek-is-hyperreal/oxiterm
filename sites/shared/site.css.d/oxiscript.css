@@ -8,3 +8,31 @@ h2::after { content: " }"; color: var(--pat); font-family: var(--mono); font-wei
 .brand { font-family: var(--mono); }
 .brand::after { content: ".oxs"; margin-left: -8px; color: var(--pat); font-weight: 400; }
 .hero h1 { background: linear-gradient(90deg, var(--fg) 30%, var(--acc)); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+
+/* course lessons and reference pages (8.W2) */
+.crumbs { color: var(--muted); font-size: 0.92rem; margin: 0 0 8px; }
+.lesson-text h2 { margin-top: 1.6em; }
+.lesson-text p, .lesson-text li { max-width: 68ch; }
+details.hint { border: 1px solid var(--line); border-radius: 8px; padding: 6px 14px; margin: 12px 0; background: var(--card); }
+details.hint > summary { cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center; }
+details.hint[open] > summary { margin-bottom: 6px; }
+.checks { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.checks li { display: grid; grid-template-columns: 1.4em 1fr auto; gap: 2px 8px; align-items: baseline; border: 1px solid var(--line); border-left-width: 4px; border-radius: 6px; padding: 8px 12px; background: var(--card); }
+.checks li[data-state="pass"] { border-left-color: var(--ok, #2e8b57); }
+.checks li[data-state="fail"], .checks li[data-state="trap"] { border-left-color: var(--err); }
+.checks li[data-state="notrun"] { opacity: 0.7; }
+.checks .mark { font-weight: 700; }
+.checks li[data-state="pass"] .mark { color: var(--ok, #2e8b57); }
+.checks li[data-state="fail"] .mark, .checks li[data-state="trap"] .mark { color: var(--err); }
+.checks .state { color: var(--muted); font-size: 0.88rem; }
+.checks .msg { grid-column: 2 / -1; font-family: var(--mono); font-size: 0.88rem; overflow-wrap: anywhere; }
+.checks .msg:empty { display: none; }
+.ls-summary { font-weight: 700; min-height: 1.6em; }
+.ls-summary.ok { color: var(--ok, #2e8b57); }
+.lesson-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0; }
+.lessons { padding-left: 1.4em; } .lessons li { margin: 6px 0; }
+.dim { color: var(--muted); }
+.reflist { padding-left: 1.2em; } .reflist li { margin: 8px 0; }
+.doc h2 { margin-top: 1.8em; } .doc table { font-size: 0.92rem; }
+@media (max-width: 599px) { .checks li { grid-template-columns: 1.4em 1fr; } .checks .state { grid-column: 2; } }
+[hidden] { display: none !important; }

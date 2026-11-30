@@ -3,7 +3,7 @@ name: Sites deploy
 # Builds and checks the three static sites and deploys them to Cloudflare Workers (static assets)
 # when a release tag is pushed (owner decision: automatic deploys from release 0.0.3 on).
 #   oxiscript-v*  -> oxiscript.slavekm.pl + slavekm.pl
-#   v*            -> oxiui.slavekm.pl     + slavekm.pl
+#   v*            -> oxiui.slavekm.pl     + slavekm.pl + oxiscript.slavekm.pl (shared pages and roadmaps)
 # The deploy job runs in the GitHub environment "Cloudflare": it holds the secrets
 # CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID, allows only release tags and waits for the
 # owner's approval. Builds never see the secrets. Manual runs (Actions tab) build and check only,
@@ -68,7 +68,7 @@ jobs:
       run: |
         case "${GITHUB_REF_NAME}" in
           oxiscript-v*) echo "sites=oxiscript home" >> "$GITHUB_OUTPUT" ;;
-          v*)           echo "sites=oxiui home"     >> "$GITHUB_OUTPUT" ;;
+          v*)           echo "sites=oxiui home oxiscript" >> "$GITHUB_OUTPUT" ;;   # an OxiUI release also refreshes the OxiScript site (roadmap, shared pages)
           *) echo "not a release tag: ${GITHUB_REF_NAME}"; exit 1 ;;
         esac
     # Install the pinned wrangler from the committed lockfile, with no install scripts and no

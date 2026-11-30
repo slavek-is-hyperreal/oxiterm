@@ -477,7 +477,14 @@ export function main(log: Log): void { log.write(2, "up"); }
     );
     let mut fuel = vec![];
     for mode in [oxiscript_wasm::RuntimeMode::Stub, oxiscript_wasm::RuntimeMode::Linked] {
-        let mut p = Prog::from_wasm_limits(compile_with_mode(&src, mode, false), Limits::default());
+        // The claim is against the unoptimised bump stub (the BL06 baseline); 8.Perf optimises the
+        // code generator for both modes, which would shrink the stub's share of the ratio.
+        let wasm = if mode == oxiscript_wasm::RuntimeMode::Stub {
+            oxiscript_lower::compile_source(&src, &interfaces(), &oxiscript_lower::Options { runtime: mode, opt_level: 0, ..Default::default() }).unwrap()
+        } else {
+            compile_with_mode(&src, mode, false)
+        };
+        let mut p = Prog::from_wasm_limits(wasm, Limits::default());
         let mut f = 0u64;
         for _ in 0..50 {
             p.call("step", &[Value::I32(100)]);

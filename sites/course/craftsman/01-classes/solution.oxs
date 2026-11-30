@@ -1,0 +1,37 @@
+import { Log } from "host:log";
+
+// Lesson 10: classes.
+
+// A wallet that lives once, and that everyone who holds it shares.
+class Wallet {
+  balance: i32 = 0;
+
+  // put money in
+  deposit(n: i32): void {
+    this.balance += n;
+  }
+
+  // take money out, but only when there is enough. Say whether it worked.
+  spend(n: i32): bool {
+    if (n > this.balance) {
+      return false;
+    }
+    this.balance -= n;
+    return true;
+  }
+}
+
+// Add 10 to the wallet you are given.
+function topUp(w: Wallet): void {
+  w.deposit(10);
+}
+
+export function main(log: Log): void {
+  const w = new Wallet();
+  w.deposit(50);
+  log.write(2, `balance ${w.balance}`);
+  topUp(w);
+  log.write(2, `after top up ${w.balance}`);
+  const ok = w.spend(100);
+  log.write(2, `spent 100? ${ok}`);
+}

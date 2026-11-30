@@ -3120,11 +3120,11 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-abi"
-version = "0.0.3"
+version = "0.0.4"
 
 [[package]]
 name = "oxiscript-check"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-syntax",
@@ -3132,7 +3132,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-cli"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "clap",
  "oxiscript-abi",
@@ -3147,14 +3147,14 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-ir"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "oxiscript-abi",
 ]
 
 [[package]]
 name = "oxiscript-lower"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-check",
@@ -3162,13 +3162,36 @@ dependencies = [
  "oxiscript-runtime",
  "oxiscript-syntax",
  "oxiscript-wasm",
+ "wasmprinter",
+]
+
+[[package]]
+name = "oxiscript-native"
+version = "0.0.4"
+dependencies = [
+ "oxiscript-abi",
+ "oxiscript-lower",
+ "oxiscript-native-host",
+ "oxiscript-runtime",
+ "sha2 0.11.1",
+ "wasmparser 0.228.0",
+ "wat",
+]
+
+[[package]]
+name = "oxiscript-native-host"
+version = "0.0.4"
+dependencies = [
+ "oxiscript-abi",
+ "oxiscript-runtime",
 ]
 
 [[package]]
 name = "oxiscript-perf"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "oxiscript-lower",
+ "oxiscript-native",
  "oxiscript-runtime",
  "serde_json",
  "wasmtime",
@@ -3176,7 +3199,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-playground"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-check",
@@ -3189,7 +3212,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-rc"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "dlmalloc",
  "oxiscript-abi",
@@ -3209,7 +3232,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-runtime"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "arbitrary",
  "oxiscript-abi",
@@ -3221,11 +3244,11 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-syntax"
-version = "0.0.3"
+version = "0.0.4"
 
 [[package]]
 name = "oxiscript-wasm"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-ir",
@@ -3252,7 +3275,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-cli"
-version = "0.2.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3269,7 +3292,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-core"
-version = "0.2.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "oxiscript-abi",
@@ -3288,7 +3311,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-fb"
-version = "0.1.0"
+version = "0.7.0"
 dependencies = [
  "libc",
  "oxiterm-proto",
@@ -3300,7 +3323,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-gpu"
-version = "0.1.0"
+version = "0.7.0"
 dependencies = [
  "bytemuck",
  "etagere",
@@ -3315,7 +3338,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-proto"
-version = "0.2.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -3351,7 +3374,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-renderer"
-version = "0.2.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3372,7 +3395,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-server"
-version = "0.2.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3405,7 +3428,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-web"
-version = "0.2.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "oxiterm-core",

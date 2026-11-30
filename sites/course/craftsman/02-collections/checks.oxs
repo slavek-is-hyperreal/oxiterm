@@ -1,0 +1,34 @@
+function check_count(): string | null {
+  const m = countWords("a b a c a b");
+  if (m.getOr("a", 0) !== 3) {
+    return `in "a b a c a b" the word a appears 3 times, but your map says ${m.getOr("a", 0)}`;
+  }
+  if (m.getOr("b", 0) !== 2) {
+    return `in "a b a c a b" the word b appears 2 times, but your map says ${m.getOr("b", 0)}`;
+  }
+  if (m.size() !== 3) {
+    return `the map should have 3 different words, but it has ${m.size()}`;
+  }
+  return null;
+}
+
+function check_unique(): string | null {
+  if (uniqueCount([1, 2, 2, 3, 1]) !== 3) {
+    return `uniqueCount([1, 2, 2, 3, 1]) should be 3, but it is ${uniqueCount([1, 2, 2, 3, 1])}`;
+  }
+  const none: i32[] = [];
+  if (uniqueCount(none) !== 0) {
+    return `an empty list has 0 different numbers`;
+  }
+  return null;
+}
+
+function check_duplicates(): string | null {
+  if (!hasDuplicates([4, 5, 4])) {
+    return `[4, 5, 4] has a duplicate`;
+  }
+  if (hasDuplicates([4, 5, 6])) {
+    return `[4, 5, 6] has no duplicate`;
+  }
+  return null;
+}

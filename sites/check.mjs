@@ -21,7 +21,7 @@ const REPO_URL = 'https://github.com/slavek-is-hyperreal/oxiterm';
 // Files that slice 8.D adds to main (root AGENTS.md, docs/oxiscript/llms.txt). The site already links to exactly
 // these paths; until 8.D is merged they do not exist in this tree, so they are allowed to be missing.
 // TODO(8.D merge): DELETE this allowlist once both files exist on main; the check then enforces them like any other link.
-const DIST = path.join(HERE, 'dist');
+const DIST = process.env.SITES_DIST || path.join(HERE, 'dist');
 const SITES = ['home', 'oxiui', 'oxiscript'];
 const errors = [];
 const err = (m) => errors.push(m);
