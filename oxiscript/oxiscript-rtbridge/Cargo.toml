@@ -20,7 +20,7 @@ selftest = []
 
 [dependencies]
 # The memory runtime (its `#[no_mangle]` ABI exports, allocator and panic handler end up in this cdylib).
-oxiscript-rc = { path = "../oxiscript-rc" }
+oxiscript-rc = { path = "../oxiscript-rc", features = ["no-default-stack"] }
 # MIT OR Zlib OR Apache-2.0. no_std + alloc.
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"], optional = true }
 # MIT OR Apache-2.0. no_std + alloc; only the crate's own unicode tables, no std, no threads.
