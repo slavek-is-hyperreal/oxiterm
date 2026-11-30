@@ -220,6 +220,7 @@ impl Handler for OxiServer {
                     crate::placeholder::build_placeholder_doc(dims.cols, dims.rows)
                 };
 
+                client_session.dev_mode.store(self.config.server.dev_mode, std::sync::atomic::Ordering::SeqCst);
                 let mut event_loop = client_session.new_event_loop(event_bus, output_tx, doc, self.config.server.a11y_mode);
                 event_loop.source_path = self.source_path.clone();
                 if let Some(dir) = app_base_dir {

@@ -11,7 +11,7 @@ fn playground_check_json_sanitises_esc_osc_csi_c1_cr_and_bidi() {
     let src = "export function f(): string { return \"\x1b[2J\x1b]0;pwn\x07\u{009b}31m\u{009d}t\u{009c}\u{202e}\u{2066}\u{2069}\"; }\n";
     let v: Value = serde_json::from_str(&check_json(src)).expect("valid json");
     let diags = v["diagnostics"].as_array().expect("diagnostics");
-    assert!(!diags.is_empty());
+    assert_ne!(diags.len(), 0, "expected at least one diagnostic");
     for d in diags {
         for field in ["message", "title"] {
             let s = d[field].as_str().unwrap_or("");

@@ -209,6 +209,17 @@ impl LocalSession {
     /// Like [`LocalSession::new`], with the server's list of existing directories (so `..`
     /// resolves exactly as the server's filesystem page source does).
     pub fn new_with_dirs(cfg: &LocalConfig, pages: Vec<(String, String)>, dirs: Vec<String>, now_ms: f64) -> Result<Self, String> {
+        Self::new_with_assets(cfg, pages, dirs, Vec::new(), now_ms)
+    }
+
+    /// Like [`LocalSession::new_with_dirs`], plus external `.oxs` script assets (`rel_path -> source`).
+    pub fn new_with_assets(
+        cfg: &LocalConfig,
+        pages: Vec<(String, String)>,
+        dirs: Vec<String>,
+        scripts: Vec<(String, String)>,
+        now_ms: f64,
+    ) -> Result<Self, String> {
         let clock = FakeClock::new();
         clock.set(ms_to_time(now_ms));
         let session = Arc::new(SessionState::new(0, Arc::new(clock.clone())));
@@ -224,7 +235,7 @@ impl LocalSession {
         // (`pathsafe::resolve_media`) and files live in the renderer's VIRTUAL_FS.
         *session.app_base_dir.write() = Some(std::path::PathBuf::new());
 
-        let source = Arc::new(MemPageSource::with_dirs(pages, dirs));
+        let source = Arc::new(MemPageSource::with_dirs_and_assets(pages, dirs, scripts));
         let page = source.resolve(None, &cfg.start_page, cfg.mobile).map_err(|_| "start page unavailable".to_string())?;
         let doc = source.load(&page, RenderMode::Gui).map_err(|e| e.to_string())?;
 

@@ -14,6 +14,7 @@ pub mod identity;
 pub mod loader;
 pub mod loop_io;
 pub mod page_source;
+pub mod script;
 pub mod session_state;
 pub mod state;
 pub mod throttle;
