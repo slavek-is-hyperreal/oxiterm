@@ -18,13 +18,19 @@ use oxiterm_gui::client::{grid_for, Client};
 
 use common::{start_server, wait_for};
 
-const LOGICAL: (u32, u32) = (900, 560);
+const LOGICAL: (u32, u32) = (820, 500); // 1230x750 physical at 1.5: fits the 1280x800 Xvfb screen
 
 fn enabled() -> bool {
     if std::env::var("OXI_GUI_WINDOW_TESTS").as_deref() != Ok("1") {
         eprintln!("SKIP: window tests need OXI_GUI_WINDOW_TESTS=1 (scripts/gui-test.sh sets it under Xvfb)");
         return false;
     }
+    // Xvfb (scripts/gui-test.sh) by default; the real display only when the owner allowed it for
+    // the run and the caller says so explicitly (windowed, never fullscreen).
+    assert!(
+        std::env::var("OXI_GUI_XVFB").as_deref() == Ok("1") || std::env::var("OXI_GUI_REAL_DISPLAY").as_deref() == Ok("1"),
+        "window tests run under scripts/gui-test.sh (xvfb-run); a real display needs OXI_GUI_REAL_DISPLAY=1"
+    );
     assert!(std::env::var_os("DISPLAY").is_some(), "OXI_GUI_WINDOW_TESTS=1 but DISPLAY is not set");
     assert!(
         std::env::var_os("WAYLAND_DISPLAY").is_none(),

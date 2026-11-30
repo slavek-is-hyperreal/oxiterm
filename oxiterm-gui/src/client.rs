@@ -195,6 +195,29 @@ pub fn texts(list: &DisplayList) -> Vec<String> {
         .collect()
 }
 
+/// All characters of the list: `Text` items and `CellGrid` rows (inputs and overlays are cell grids),
+/// separated by newlines. For tests that look for typed text.
+pub fn all_text(list: &DisplayList) -> String {
+    let mut out = String::new();
+    for i in &list.items {
+        match i {
+            DisplayItem::Text { glyphs, .. } => {
+                out.extend(glyphs.iter().map(|g| g.ch));
+                out.push('\n');
+            }
+            DisplayItem::CellGrid { rect, cells } => {
+                let w = (rect.w as usize).max(1);
+                for row in cells.chunks(w) {
+                    out.extend(row.iter().map(|c| c.ch));
+                    out.push('\n');
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Every `Text` item as `(text, node, rect)`; the rect `(x, y, w, h)` is in reference cells: the
 /// origin plus the glyph extent, one line high.
 pub fn text_items(list: &DisplayList) -> Vec<(String, NodeId, RectF)> {

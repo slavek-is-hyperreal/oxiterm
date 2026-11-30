@@ -1,0 +1,27 @@
+# Licence gate (roadmap U.CI, required before wgpu/winit go into a shipping binary).
+# Run: cargo deny check licenses
+# Only permissive licences are allowed. No GPL / LGPL / AGPL anywhere in the dependency graph.
+
+[graph]
+# The shipping targets. Dependencies that exist only for other platforms (windows, macOS, wasm)
+# still count when they are linked into a release for that platform, so keep them in.
+all-features = false
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+]
+# Anything outside the list above is a per-crate exception below, with the reason, so that a new
+# licence in the tree is a conscious decision and not a widened `allow`.
+exceptions = []
+
+[bans]
+multiple-versions = "allow"

@@ -126,8 +126,8 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 
 | Stage | Status | Merged |
 |---|---|---|
-| 5.3 | todo | — |
-| 5.4 | todo | — |
+| 5.3 | in review (branch worktree-agent-a38a33cf788cad5b8): `oxiterm-gui` winit window paints the `0x36` stream through `GpuSink` on a Bgra8Unorm swapchain; counter demo and the oxiterm-reader start page usable; licence gate `deny.toml` + CI job; RSS/startup in [docs/stages/5.3](../stages/5.3/implementation.md). Open: wasm size of wgpu (U.WebGPU), Pi 4/5 limits (5.7), no R7 hardware result yet | — |
+| 5.4 | in review (same branch): pointer, wheel, keyboard incl. Tab, resize and `scale_factor` to cells, hover (`0x03`, button 5), clicks hit the right nodes at scales 1.0 and 1.5 (headless live-server trace and real X11 input under Xvfb) | — |
 | 5.5 | todo | — |
 | 5.6 | todo | — |
 | 5.7 | todo | — |
@@ -177,13 +177,13 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Scope: `oxiterm-gui` crate, `winit` window, `--connect wss://` paints the `0x36` stream through `GpuSink` (5.2). The shared `GpuContext` must expose the wgpu device and queue without breaking the [8.3c](oxiscript.md#s-8-3c) API (W-OXS requirement). Configurable pipeline format (swapchain Bgra8/sRGB; `render_into_view` currently returns `InvalidTarget`). Measure RSS of a minimal winit+wgpu window with a driver loaded, wasm size of wgpu, wgpu limits on Pi 4/5.
 - Gate: counter demo and oxiterm-reader usable in a native window; RSS and startup measured and written down (O-6); license check (`cargo deny`, U.CI) passes before wgpu/winit are added to a shipping binary.
 - Depends: 5.2 (done), U.CI (licence gate).
-- Status: todo. Sources: R2-22,29,145,170; R4-31.
+- Status: in review (see the status table). Sources: R2-22,29,145,170; R4-31.
 
 <a id="s-5-4"></a>
 #### 5.4 Native input and HiDPI
 - Scope: pointer, wheel, keyboard/Tab, resize, DPI `scale_factor` to `dp`; `:hover` hooks into U.Hover.
 - Gate: clicks hit the right nodes (trace-style test against a live server); two DPI scales checked.
-- Depends: 5.3. Status: todo. Sources: R2-22,29,30.
+- Depends: 5.3. Status: in review (see the status table). Sources: R2-22,29,30.
 
 <a id="s-5-5"></a>
 #### 5.5 Native local mode

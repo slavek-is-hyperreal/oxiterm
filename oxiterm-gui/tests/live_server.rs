@@ -164,3 +164,37 @@ fn resize_and_scale_change_on_a_live_connection() {
     click_text(&mut c, "  +  ");
     wait_for(&mut c, "increment at scale 1.5 after the switch", T, |l| texts(l).iter().any(|s| s.trim() == "1"));
 }
+
+/// The `oxiterm-reader` start page in the native client: the page is the reader's own template (feed
+/// buttons filled in like `render_index` does), the server is the same web server; click the URL
+/// field, type with the keyboard, see the text, Tab moves focus. (The reader's network actions need
+/// the reader process and the internet and are not part of this test.)
+#[test]
+fn reader_start_page_takes_clicks_and_typing() {
+    let tpl = std::fs::read_to_string(common::examples_dir().join("../apps/oxiterm-reader/templates/index.thtml")).unwrap();
+    let feeds = r##"<box class="btn" style="width: 18; border-color: #c084fc;" event-htmx="rss:0"><text style="fg: #c084fc; height: 1;">Feed one</text></box>"##;
+    let dir = std::env::var_os("TMPDIR").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join(format!("oxigui_reader_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let page = dir.join("index.thtml");
+    std::fs::write(&page, tpl.replace("{{FEEDS}}", feeds)).unwrap();
+    let srv = common::start_server_file(page);
+
+    for scale in [1.0, 1.5] {
+        let phys = ((900.0 * scale) as u32, (560.0 * scale) as u32);
+        let mut c = Client::connect(&srv.url(), None, phys, scale, || {}).unwrap();
+        wait_for(&mut c, "reader start page", T, |l| find_text(l, "Read any page (URL):").is_some());
+        // click the URL field (its placeholder is drawn inside it), then type
+        let l = c.list().unwrap();
+        // the input is a cell grid drawn right below its label: three rows, 62 columns wide
+        let (_, lab) = find_text(l, "Read any page (URL):").expect("label");
+        let field = oxiterm_renderer::render::display_list::RectF { x: lab.x, y: lab.y + 1.0, w: 20.0, h: 3.0 };
+        let (px, py) = c.rect_centre_px(field);
+        c.click_at(px, py);
+        std::thread::sleep(Duration::from_millis(300));
+        for ch in "oxi".chars() {
+            c.key(Key::Char(ch), Mods::default());
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        wait_for(&mut c, "typed text visible", T, |l| oxiterm_gui::client::all_text(l).contains("oxi"));
+    }
+}

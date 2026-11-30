@@ -27,10 +27,14 @@ fn free_port() -> u16 {
 /// Starts the web server (the same `start_web_server` the `oxiterm-cli serve` binary calls) for
 /// `examples/<page>` on a background runtime that lives until the test process exits.
 pub fn start_server(page: &str) -> TestServer {
+    start_server_file(examples_dir().join(page))
+}
+
+/// Same for any THTML file on disk (its directory is the app base).
+pub fn start_server_file(path: PathBuf) -> TestServer {
     // Guests are allowed by default; make it explicit so a stray environment cannot change it.
     std::env::set_var("OXITERM_ALLOW_GUEST", "true");
     std::env::remove_var("OXITERM_TRUSTED_PROXY");
-    let path = examples_dir().join(page);
     let doc = oxiterm_server::loader::load_thtml_file(&path).expect("load page");
     let port = free_port();
     let (tx, rx) = std::sync::mpsc::channel();
