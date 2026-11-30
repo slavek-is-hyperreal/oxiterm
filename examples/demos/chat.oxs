@@ -13,11 +13,17 @@ import { Http, Request } from "host:http";
 import { fromUtf8, trim, replaceAll } from "std/string";
 
 const BASE_URL: string = "https://generativelanguage.googleapis.com";
-const DEFAULT_MODEL: string = "gemini-2.5-flash";
+const MODEL_SLOTS: i32 = 6;
+const MAX_MODEL_PAGES: i32 = 5;
 const KEY_STORE: string = "gemini_key";
 const MODEL_STORE: string = "gemini_model";
 const SLOTS: i32 = 6;
 const HISTORY: i32 = 8;
+
+struct ModelInfo {
+  name: string;
+  display: string;
+}
 
 struct Msg {
   role: string;
@@ -316,6 +322,129 @@ function validModel(m: string): bool {
   return !m.startsWith(".");
 }
 
+// The index after the closing quote of the string starting at `start`, or -1. Does not decode:
+// long text we do not need (model descriptions) costs a few instructions per byte.
+function skipJsonString(b: u8[], start: i32): i32 {
+  const n = b.length;
+  let i = start + 1;
+  while (i < n) {
+    const c = b[i];
+    if (c === 34u8) {
+      return i + 1;
+    }
+    if (c === 92u8) {
+      i += 2;
+    } else {
+      i += 1;
+    }
+  }
+  return -1;
+}
+
+// Models of one ListModels page that support streamGenerateContent are appended to `out`;
+// returns nextPageToken ("" when there is none). Only short strings are decoded.
+function parseModels(json: string, out: ModelInfo[]): string {
+  const b = json.bytes();
+  const n = b.length;
+  let token = "";
+  // the model being read: its name/displayName are kept until its methods are known
+  let curName = "";
+  let curDisplay = "";
+  let have = false;
+  let i = 0;
+  while (i < n) {
+    if (b[i] !== 34u8) {
+      i += 1;
+    } else {
+      const skip = skipJsonString(b, i);
+      if (skip < 0) {
+        break;
+      }
+      if (skip - i > 40) {
+        i = skip;
+      } else {
+        const tmp: u8[] = [];
+        const end = parseJsonString(b, i, tmp);
+        if (end < 0) {
+          break;
+        }
+        i = end;
+        let j = skipSpace(b, end);
+        if (j < n && b[j] === 58u8) {
+          const key = bytesToString(tmp);
+          j = skipSpace(b, j + 1);
+          if (key === "supportedGenerationMethods") {
+            if (j < n && b[j] === 91u8) {
+              let k = j + 1;
+              while (k < n && b[k] !== 93u8) {
+                if (b[k] === 34u8) {
+                  const t: u8[] = [];
+                  const e = parseJsonString(b, k, t);
+                  if (e < 0) {
+                    return token;
+                  }
+                  if (have && bytesToString(t) === "streamGenerateContent") {
+                    out.push({ name: curName, display: curDisplay });
+                    have = false;
+                  }
+                  k = e;
+                } else {
+                  k += 1;
+                }
+              }
+              i = k;
+            }
+          } else if (
+            j < n &&
+            b[j] === 34u8 &&
+            (key === "name" || key === "displayName" || key === "nextPageToken")
+          ) {
+            const val: u8[] = [];
+            const e = parseJsonString(b, j, val);
+            if (e < 0) {
+              return token;
+            }
+            const v = bytesToString(val);
+            if (key === "name" && v.startsWith("models/")) {
+              curName = v.slice(7, v.byteLength);
+              curDisplay = "";
+              have = true;
+            } else if (key === "displayName") {
+              curDisplay = v;
+            } else if (key === "nextPageToken") {
+              token = v;
+            }
+            i = e;
+          }
+        }
+      }
+    }
+  }
+  return token;
+}
+
+function pctEncode(s: string): string {
+  const out: u8[] = [];
+  for (const b of s.bytes()) {
+    const plain =
+      (b >= 48u8 && b <= 57u8) ||
+      (b >= 65u8 && b <= 90u8) ||
+      (b >= 97u8 && b <= 122u8) ||
+      b === 45u8 ||
+      b === 95u8 ||
+      b === 46u8 ||
+      b === 126u8;
+    if (plain) {
+      out.push(b);
+    } else {
+      out.push(37u8);
+      out.push(hexDigit(b / 16u8));
+      out.push(hexDigit(b % 16u8));
+    }
+  }
+  return bytesToString(out);
+}
+
 function maskKey(k: string): string {
   return headClip(k, 4) +
     "..." +
@@ -330,7 +459,13 @@ class Chat {
   storage: Storage;
   http: Http;
   key: string = "";
-  model: string = DEFAULT_MODEL;
+  model: string = "";
+  listing: bool = false;
+  listBuf: string = "";
+  models: ModelInfo[] = [];
+  modelPages: i32 = 0;
+  modelOffset: i32 = 0;
+  picked: i32 = -1;
   msgs: Msg[] = [];
   busy: bool = false;
   req: Request | null = null;
@@ -399,7 +534,11 @@ class Chat {
     this.ui.set_str("key_input", "");
     if (validKey(have)) {
       this.key = have;
-      this.showChat();
+      if (this.model.byteLength > 0) {
+        this.showChat();
+      } else {
+        this.startModels();
+      }
     } else {
       this.ui.set_str("screen", "setup");
       if (this.storage.persistent()) {
@@ -422,30 +561,173 @@ class Chat {
 
   saveKey(): void {
     const k = trim(this.getText("key_input"));
-    const m = trim(this.getText("model_input"));
     // The key must not stay in page state, whatever happens next.
     this.ui.set_str("key_input", "");
     if (!validKey(k)) {
       this.setStatus("That does not look like an API key (letters, digits, - and _ only).");
       return;
     }
-    const model = m.byteLength === 0 ? DEFAULT_MODEL : m;
-    if (!validModel(model)) {
-      this.setStatus("Model name: letters, digits, dot, dash, underscore only.");
-      return;
-    }
     this.key = k;
-    this.model = model;
     const w1 = this.storage.set(KEY_STORE, k);
-    this.storage.set(MODEL_STORE, model);
-    this.ui.set_str("model_input", model);
-    this.showChat();
+    this.startModels();
     if (w1.kind === "err") {
       this.setStatus("Key accepted for this tab only (the browser refused to store it).");
     }
   }
 
+  // The model screen: ask Gemini which models this key can use (ListModels, all pages).
+  startModels(): void {
+    this.abort();
+    this.models = [];
+    this.modelPages = 0;
+    this.modelOffset = 0;
+    this.picked = -1;
+    this.listing = true;
+    this.ui.set_str("screen", "models");
+    this.renderModels();
+    this.setStatus("Loading the model list...");
+    this.fetchModels("");
+  }
+
+  fetchModels(token: string): void {
+    this.listBuf = "";
+    this.httpStatus = 0;
+    this.offset = 0;
+    let url = `${BASE_URL}/v1beta/models?pageSize=100`;
+    if (token.byteLength > 0) {
+      url = url + "&pageToken=" + pctEncode(token);
+    }
+    const res = this.http.request("GET", url, `x-goog-api-key: ${this.key}`, "", false, (
+      req: Request,
+      kind: i32,
+      status: i32,
+    ) => {
+      this.onEvent(req, kind, status);
+    });
+    switch (res.kind) {
+      case "ok":
+        this.req = res.value;
+        this.busy = true;
+      case "err":
+        this.listFailed(
+          res.error === 19
+            ? "Network access is not available here."
+            : "The request was refused (status " + res.error.toString() + ").",
+        );
+    }
+  }
+
+  finishList(): void {
+    this.req = null;
+    this.busy = false;
+    if (this.httpStatus !== 200) {
+      this.raw = headClip(this.listBuf, 8192);
+      this.listFailed(this.apiError());
+      return;
+    }
+    const token = parseModels(this.listBuf, this.models);
+    this.listBuf = "";
+    this.modelPages += 1;
+    if (token.byteLength > 0 && this.modelPages < MAX_MODEL_PAGES) {
+      this.fetchModels(token);
+      return;
+    }
+    this.listing = false;
+    if (this.models.length === 0) {
+      this.renderModels();
+      this.setStatus("This key lists no model that can chat. Type a model name below.");
+      return;
+    }
+    // preselect: the stored/typed model if listed, else the first "flash", else the first
+    const want = trim(this.getText("model_input"));
+    let pick = -1;
+    for (const i of range(0, this.models.length)) {
+      if (pick < 0 && this.models[i].name === want) {
+        pick = i;
+      }
+    }
+    if (pick < 0) {
+      for (const i of range(0, this.models.length)) {
+        if (pick < 0 && this.models[i].name.includes("flash")) {
+          pick = i;
+        }
+      }
+    }
+    if (pick < 0) {
+      pick = 0;
+    }
+    this.selectModel(pick);
+    this.setStatus("Pick a model (or type its name) and press Start.");
+  }
+
+  listFailed(msg: string): void {
+    this.listing = false;
+    this.busy = false;
+    this.req = null;
+    this.renderModels();
+    this.setStatus(msg + " You can type a model name below.");
+  }
+
+  selectModel(idx: i32): void {
+    if (idx < 0 || idx >= this.models.length) {
+      return;
+    }
+    this.picked = idx;
+    this.modelOffset = (idx / MODEL_SLOTS) * MODEL_SLOTS;
+    this.ui.set_str("model_input", this.models[idx].name);
+    this.renderModels();
+  }
+
+  pick(slot: i32): void {
+    this.selectModel(this.modelOffset + slot);
+  }
+
+  moreModels(): void {
+    let next = this.modelOffset + MODEL_SLOTS;
+    if (next >= this.models.length) {
+      next = 0;
+    }
+    this.modelOffset = next;
+    this.renderModels();
+  }
+
+  renderModels(): void {
+    for (const i of range(0, MODEL_SLOTS)) {
+      const idx = this.modelOffset + i;
+      let line = "";
+      if (idx < this.models.length) {
+        const m = this.models[idx];
+        const mark = idx === this.picked ? "* " : "  ";
+        if (m.display.byteLength > 0) {
+          line = mark + headClip(m.display, 40) + " (" + m.name + ")";
+        } else {
+          line = mark + m.name;
+        }
+      }
+      this.ui.set_str(`ml${i + 1}`, line);
+    }
+    this.ui.set_str("models_more", this.models.length > MODEL_SLOTS ? "yes" : "");
+    this.ui.request_render();
+  }
+
+  // Start chatting with the model in the text field (picked from the list or typed).
+  startChat(): void {
+    const m = trim(this.getText("model_input"));
+    if (m.byteLength === 0) {
+      this.setStatus("Pick a model or type its name first.");
+      return;
+    }
+    if (!validModel(m)) {
+      this.setStatus("Model name: letters, digits, dot, dash, underscore only.");
+      return;
+    }
+    this.model = m;
+    this.storage.set(MODEL_STORE, m);
+    this.showChat();
+  }
+
   forget(): void {
+    this.listing = false;
     this.abort();
     this.storage.remove(KEY_STORE);
     this.key = "";
@@ -600,6 +882,12 @@ x-goog-api-key: ${this.key}`;
   }
 
   feed(chunk: string): void {
+    if (this.listing) {
+      if (this.listBuf.byteLength < 400000) {
+        this.listBuf = this.listBuf + chunk;
+      }
+      return;
+    }
     if (this.httpStatus !== 200) {
       if (this.raw.byteLength < 8192) {
         this.raw = this.raw + chunk;
@@ -644,6 +932,10 @@ x-goog-api-key: ${this.key}`;
   }
 
   finish(): void {
+    if (this.listing) {
+      this.finishList();
+      return;
+    }
     if (this.sse.byteLength > 0 && this.httpStatus === 200) {
       this.line(this.sse);
       this.sse = "";
@@ -673,6 +965,8 @@ x-goog-api-key: ${this.key}`;
       head = "The API key was rejected. Check it, or forget it and enter it again.";
     } else if (s === 401 || s === 403) {
       head = "The key was refused (no access to this model or API).";
+    } else if (s === 404 && this.listing) {
+      head = "The model list was not found.";
     } else if (s === 404) {
       head = "Model not found: change the model name and try again.";
     } else if (s === 429) {
@@ -688,14 +982,18 @@ x-goog-api-key: ${this.key}`;
 
   netError(code: i32): void {
     this.req = null;
+    let msg = "No connection to the Gemini API (network error or blocked by the browser).";
     if (code === 2) {
-      this.failSend("The request timed out.");
+      msg = "The request timed out.";
     } else if (code === 3) {
-      this.failSend("The answer was too large and was cut off.");
+      msg = "The answer was too large and was cut off.";
     } else if (code === 4) {
-      this.failSend("The request was redirected, which is not allowed.");
+      msg = "The request was redirected, which is not allowed.";
+    }
+    if (this.listing) {
+      this.listFailed(msg);
     } else {
-      this.failSend("No connection to the Gemini API (network error or blocked by the browser).");
+      this.failSend(msg);
     }
   }
 }
@@ -711,5 +1009,32 @@ export function main(ui: Ui, storage: Storage, http: Http): void {
   });
   ui.on_action("send", (_a: string) => {
     chat.send();
+  });
+  ui.on_action("start", (_a: string) => {
+    chat.startChat();
+  });
+  ui.on_action("change_model", (_a: string) => {
+    chat.startModels();
+  });
+  ui.on_action("models_more", (_a: string) => {
+    chat.moreModels();
+  });
+  ui.on_action("pick1", (_a: string) => {
+    chat.pick(0);
+  });
+  ui.on_action("pick2", (_a: string) => {
+    chat.pick(1);
+  });
+  ui.on_action("pick3", (_a: string) => {
+    chat.pick(2);
+  });
+  ui.on_action("pick4", (_a: string) => {
+    chat.pick(3);
+  });
+  ui.on_action("pick5", (_a: string) => {
+    chat.pick(4);
+  });
+  ui.on_action("pick6", (_a: string) => {
+    chat.pick(5);
   });
 }

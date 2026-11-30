@@ -6,6 +6,8 @@
 .field { height: 3; border-style: single; border-color: #38bdf8; padding-left: 1; margin-bottom: 1; }
 .btn { border-style: single; border-color: #4ade80; padding-left: 1; padding-right: 1; height: 3; align-items: center; justify-content: center; }
 .btn-danger { border-style: single; border-color: #f87171; padding-left: 1; padding-right: 1; height: 3; align-items: center; justify-content: center; }
+.pick { padding-left: 1; }
+.pickt { fg: #e2e8f0; wrap: word; }
 .link { fg: #38bdf8; height: 1; margin-bottom: 1; }
 
 /* GUI: proportional text for the whole page; .mono keeps column-aligned content monospace. */
@@ -17,7 +19,7 @@
 
 <!-- Needs browser local mode (host:storage + host:http). http-hosts is the ONLY host this page may
      reach; the operator list (OXITERM_HTTP_ALLOW) must contain it too. -->
-<script lang="oxs" src="chat.oxs" caps="ui,storage,http" http-hosts="generativelanguage.googleapis.com" state-keys="mode,screen,status,key_hint,persist_note,key_input,model_input,chat_input,m1,m2,m3,m4,m5,m6" />
+<script lang="oxs" src="chat.oxs" caps="ui,storage,http" http-hosts="generativelanguage.googleapis.com" state-keys="mode,screen,status,key_hint,persist_note,key_input,model_input,chat_input,m1,m2,m3,m4,m5,m6,ml1,ml2,ml3,ml4,ml5,ml6,models_more" />
 
 <box class="page-sans" style="flex-direction: column; width: 80; height: 24; bg: #0f172a;">
 
@@ -46,12 +48,27 @@
                 <text class="link" event-htmx="open:https://aistudio.google.com/apikey">Get a key: aistudio.google.com/apikey</text>
                 <text class="muted">API key</text>
                 <input class="field mono" type="password" bind-value="key_input" placeholder="paste your key" event-htmx="save_key"/>
-                <text class="muted">Model (you can change it)</text>
-                <input class="field mono" bind-value="model_input" placeholder="gemini-2.5-flash" event-htmx="save_key"/>
                 <box class="btn" event-htmx="save_key">
-                    <text style="fg: #4ade80; height: 1;">Save key and start</text>
+                    <text style="fg: #4ade80; height: 1;">Save key</text>
                 </box>
                 <text class="muted" bind-state="persist_note"> </text>
+            </box>
+
+            <!-- Which model: the list comes from Gemini (ListModels) for this key -->
+            <box style="flex-direction: column;" bind-show="screen=models">
+                <text class="note">Pick a model (Tab and Enter, or click), or type its name below.</text>
+                <box class="pick" event-htmx="pick1" bind-show="ml1"><text class="pickt" bind-state="ml1"> </text></box>
+                <box class="pick" event-htmx="pick2" bind-show="ml2"><text class="pickt" bind-state="ml2"> </text></box>
+                <box class="pick" event-htmx="pick3" bind-show="ml3"><text class="pickt" bind-state="ml3"> </text></box>
+                <box class="pick" event-htmx="pick4" bind-show="ml4"><text class="pickt" bind-state="ml4"> </text></box>
+                <box class="pick" event-htmx="pick5" bind-show="ml5"><text class="pickt" bind-state="ml5"> </text></box>
+                <box class="pick" event-htmx="pick6" bind-show="ml6"><text class="pickt" bind-state="ml6"> </text></box>
+                <text class="link" event-htmx="models_more" bind-show="models_more">More models &gt;</text>
+                <text class="muted">Model name</text>
+                <input class="field mono" bind-value="model_input" placeholder="model name" event-htmx="start"/>
+                <box class="btn" event-htmx="start">
+                    <text style="fg: #4ade80; height: 1;">Start chat</text>
+                </box>
             </box>
 
             <!-- The chat -->
@@ -59,6 +76,7 @@
                 <box style="flex-direction: row; justify-content: space-between; align-items: center; margin-bottom: 1;">
                     <text class="muted mono" bind-state="key_hint"> </text>
                 </box>
+                <text class="link" event-htmx="change_model">Change model</text>
             <text class="msg" bind-state="m1" bind-show="m1"> </text>
             <text class="msg" bind-state="m2" bind-show="m2"> </text>
             <text class="msg" bind-state="m3" bind-show="m3"> </text>

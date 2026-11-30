@@ -128,10 +128,34 @@ impl Rig {
         self.tick(1);
         self.tick(1);
     }
+    /// Key entry, the ListModels round trip (answered with one model list, when a request was
+    /// made), then "Start chat" with `gemini-test` typed in the model field.
     fn save_key(&mut self) {
         self.set("key_input", KEY);
-        self.set("model_input", "gemini-test");
         self.act("save_key");
+        if let Some(HttpOut::Fetch { id, .. }) = self.el.script.take_http_outbox().into_iter().next() {
+            self.serve(id, &models_page(&[("gemini-test", "Test", true)], None));
+        }
+        self.set("model_input", "gemini-test");
+        self.act("start");
+    }
+    /// A complete 200 answer with `body`.
+    fn serve(&mut self, id: u64, body: &str) {
+        self.feed(id, HttpIn::Head { status: 200 });
+        self.feed(id, HttpIn::Data(body.to_string()));
+        self.feed(id, HttpIn::End);
+    }
+    fn list_fetch(&mut self) -> (u64, String, Vec<(String, String)>) {
+        let mut out = self.el.script.take_http_outbox();
+        assert_eq!(out.len(), 1, "{out:?} status={}", self.s("status"));
+        match out.remove(0) {
+            HttpOut::Fetch { id, url, headers, method, stream, .. } => {
+                assert_eq!(method, "GET");
+                assert!(!stream);
+                (id, url, headers)
+            }
+            o @ HttpOut::Cancel { .. } => panic!("{o:?}"),
+        }
     }
     fn ask(&mut self, text: &str) -> (u64, String, Vec<(String, String)>, String) {
         self.set("chat_input", text);
@@ -151,6 +175,20 @@ impl Rig {
         self.tick(1);
         self.tick(1);
     }
+}
+
+/// A ListModels page. `(name, displayName, streams)`; every model also lists `generateContent`.
+fn models_page(models: &[(&str, &str, bool)], next: Option<&str>) -> String {
+    let items: Vec<String> = models
+        .iter()
+        .map(|(n, d, st)| {
+            let m = if *st { "\"generateContent\",\"streamGenerateContent\"" } else { "\"embedContent\"" };
+            // a description that imitates members, to prove strings are parsed whole
+            format!("{{\"name\":\"models/{n}\",\"version\":\"1\",\"displayName\":\"{d}\",\"description\":\"{} \\\"name\\\": \\\"models/trap\\\"\",\"inputTokenLimit\":1000,\"supportedGenerationMethods\":[{m}],\"temperature\":1}}", "x".repeat(900))
+        })
+        .collect();
+    let tok = next.map(|t| format!(",\"nextPageToken\":\"{t}\"")).unwrap_or_default();
+    format!("{{\"models\":[{}]{tok}}}", items.join(","))
 }
 
 fn sse(text: &str) -> String {
@@ -199,7 +237,7 @@ fn key_entry_storage_streaming_answer_and_forget() {
     assert!(r.el.script.last_error().is_none(), "{:?}", r.el.script.last_error());
     assert_eq!(r.s("mode"), "local");
     assert_eq!(r.s("screen"), "setup");
-    assert_eq!(r.s("model_input"), "gemini-2.5-flash");
+    assert_eq!(r.s("model_input"), "", "no hard-coded default model");
 
     // a malformed key is refused and never kept in page state
     r.set("key_input", "short");
@@ -332,4 +370,117 @@ fn navigation_aborts_in_flight_requests_and_drops_late_answers() {
     let outs = r.el.script.take_http_outbox();
     assert!(outs.iter().any(|o| matches!(o, HttpOut::Cancel { id: i } if *i == id)), "{outs:?}");
     assert!(!r.el.script.http_deliver(id, HttpIn::Data(sse("late"))), "a late answer of the old instance is ignored");
+}
+
+#[test]
+fn model_list_pages_filtering_default_pick_and_storage() {
+    let mut r = rig("chat.thtml", Some(local_env()), None);
+    r.set("key_input", KEY);
+    r.act("save_key");
+    assert_eq!(r.s("screen"), "models");
+    assert_eq!(r.s("key_input"), "");
+    let (id, url, headers) = r.list_fetch();
+    assert_eq!(url, format!("https://{G}/v1beta/models?pageSize=100"));
+    assert!(headers.iter().any(|(n, v)| n == "x-goog-api-key" && v == KEY));
+    assert!(!url.contains(KEY));
+    // page 1: an embedding model (filtered), a pro model; a next page token that needs encoding
+    r.serve(id, &models_page(&[("text-embedding-x", "Embed", false), ("gemini-mock-pro", "Mock Pro", true)], Some("T/+=")));
+    assert_eq!(r.s("status"), "Loading the model list...", "waits for the next page");
+    let (id2, url2, _) = r.list_fetch();
+    assert_eq!(url2, format!("https://{G}/v1beta/models?pageSize=100&pageToken=T%2f%2b%3d"));
+    r.serve(id2, &models_page(&[("gemini-mock-flash", "Mock Flash", true)], None));
+    assert_eq!(r.s("ml1"), "  Mock Pro (gemini-mock-pro)");
+    assert_eq!(r.s("ml2"), "* Mock Flash (gemini-mock-flash)", "first flash preselected");
+    assert_eq!(r.s("ml3"), "");
+    assert_eq!(r.s("model_input"), "gemini-mock-flash");
+    assert_eq!(r.s("models_more"), "");
+    assert!(!r.s("ml1").contains("Embed") && !r.s("ml2").contains("trap"));
+    // pick the first one, start
+    r.act("pick1");
+    assert_eq!(r.s("model_input"), "gemini-mock-pro");
+    assert!(r.s("ml1").starts_with("* "));
+    // a bad typed name is refused, a good one starts the chat and is remembered
+    r.set("model_input", "../x?key=1");
+    r.act("start");
+    assert_eq!(r.s("screen"), "models");
+    r.set("model_input", "gemini-mock-pro");
+    r.act("start");
+    assert_eq!(r.s("screen"), "chat");
+    assert!(r.s("key_hint").contains("model gemini-mock-pro"));
+    assert!(r.storage.snapshot().iter().any(|(k, v)| k.ends_with(":gemini_model") && v == "gemini-mock-pro"));
+    let (_, url, _, _) = r.ask("hi");
+    assert!(url.contains("/models/gemini-mock-pro:streamGenerateContent"), "{url}");
+    // "Change model" lists again and preselects the stored/typed model
+    r.act("change_model");
+    assert_eq!(r.s("screen"), "models");
+    let mut out = r.el.script.take_http_outbox();
+    let fid = out.iter().find_map(|o| if let HttpOut::Fetch { id, .. } = o { Some(*id) } else { None }).expect("list request");
+    out.clear();
+    r.serve(fid, &models_page(&[("a-model", "A", true), ("gemini-mock-pro", "Mock Pro", true)], None));
+    assert_eq!(r.s("model_input"), "gemini-mock-pro");
+    assert!(r.s("ml2").starts_with("* "));
+}
+
+#[test]
+fn model_list_more_button_and_many_models() {
+    let mut r = rig("chat.thtml", Some(local_env()), None);
+    r.set("key_input", KEY);
+    r.act("save_key");
+    let (id, ..) = r.list_fetch();
+    let names: Vec<String> = (0..8).map(|i| format!("m{i}")).collect();
+    let list: Vec<(&str, &str, bool)> = names.iter().map(|n| (n.as_str(), "M", true)).collect();
+    r.serve(id, &models_page(&list, None));
+    assert_eq!(r.s("models_more"), "yes");
+    assert_eq!(r.s("model_input"), "m0", "no flash: the first");
+    assert_eq!(r.s("ml6"), "  M (m5)");
+    r.act("models_more");
+    assert_eq!(r.s("ml1"), "  M (m6)");
+    assert_eq!(r.s("ml3"), "");
+    r.act("pick2");
+    assert_eq!(r.s("model_input"), "m7");
+    r.act("models_more");
+    assert_eq!(r.s("ml1"), "  M (m0)", "wraps to the first page");
+}
+
+#[test]
+fn model_list_errors_are_clean_and_the_text_field_stays() {
+    for (status, body, want) in [
+        (400u16, "{\"error\":{\"message\":\"API key not valid. Please pass a valid API key.\"}}", "API key was rejected"),
+        (429, "{\"error\":{\"message\":\"quota\"}}", "Quota used up"),
+        (404, "{}", "model list was not found"),
+    ] {
+        let mut r = rig("chat.thtml", Some(local_env()), None);
+        r.set("key_input", KEY);
+        r.act("save_key");
+        let (id, ..) = r.list_fetch();
+        r.feed(id, HttpIn::Head { status });
+        r.feed(id, HttpIn::Data(body.to_string()));
+        r.feed(id, HttpIn::End);
+        let st = r.s("status");
+        assert!(st.contains(want) && st.contains("type a model name"), "{status}: {st}");
+        assert_eq!(r.s("screen"), "models");
+        assert_eq!(r.s("ml1"), "");
+        // the free-text fallback still starts the chat
+        r.set("model_input", "gemini-typed");
+        r.act("start");
+        assert_eq!(r.s("screen"), "chat");
+    }
+    let mut r = rig("chat.thtml", Some(local_env()), None);
+    r.set("key_input", KEY);
+    r.act("save_key");
+    let (id, ..) = r.list_fetch();
+    r.feed(id, HttpIn::Error(1));
+    assert!(r.s("status").contains("No connection"), "{}", r.s("status"));
+}
+
+#[test]
+fn a_stored_key_without_a_stored_model_opens_the_model_list() {
+    let mut r = rig("chat.thtml", Some(local_env()), None);
+    r.save_key();
+    // drop the stored model, keep the key
+    let model_key = r.storage.snapshot().keys().find(|k| k.ends_with(":gemini_model")).cloned().unwrap();
+    r.storage.remove(&model_key).unwrap();
+    let mut r2 = rig("chat.thtml", Some(local_env()), Some(r.storage.clone()));
+    assert_eq!(r2.s("screen"), "models");
+    assert_eq!(r2.list_fetch().1, format!("https://{G}/v1beta/models?pageSize=100"));
 }

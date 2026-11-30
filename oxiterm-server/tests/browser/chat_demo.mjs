@@ -48,6 +48,17 @@ const mock = http.createServer((req, res) => {
       res.end(JSON.stringify({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } }));
       return;
     }
+    if (req.method === 'GET' && req.url.startsWith('/v1beta/models?')) {
+      // ListModels, two pages: an embedding model (not for chat), a pro model, then a flash model. Long descriptions that imitate members.
+      const m = (name, display, methods) => ({ name: 'models/' + name, version: '1', displayName: display, description: 'x'.repeat(800) + ' "name": "models/trap"', inputTokenLimit: 1000, supportedGenerationMethods: methods });
+      const second = req.url.toUpperCase().includes('PAGETOKEN=T%2F%2B%3D');
+      const page = second
+        ? { models: [m('gemini-mock-flash', 'Mock Flash', ['generateContent', 'streamGenerateContent'])] }
+        : { models: [m('text-embedding-mock', 'Mock Embedding', ['embedContent']), m('gemini-mock-pro', 'Mock Pro', ['generateContent', 'streamGenerateContent'])], nextPageToken: 'T/+=' };
+      res.writeHead(200, { ...cors, 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(page));
+      return;
+    }
     if (!/^\/v1beta\/models\/[A-Za-z0-9._-]+:streamGenerateContent\?alt=sse$/.test(req.url)) { res.writeHead(404, cors); res.end('{"error":{"message":"no"}}'); return; }
     res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' });
     const full = sseLine('Mock ') + sseLine('answer ą ') + sseLine('streamed.');
@@ -171,7 +182,15 @@ try {
   await sleep(300);
   const withKey = await a11yText();
   ok(!withKey.includes(KEY), 'the typed key is not in the ARIA mirror');
-  ok(await press(/save key and start/), 'press "Save key and start"');
+  ok(await press(/save key/), 'press "Save key"');
+  ok(await waitText(/Mock Flash/), 'the model list (ListModels, two pages) is shown');
+  const listText = await a11yText();
+  ok(/Mock Pro/.test(listText) && !/Embedding/.test(listText), 'only models that can stream are listed');
+  ok(/\* Mock Flash/.test(listText), 'the first "flash" model is preselected');
+  await shot('2a-models');
+  ok(await press(/mock pro/), 'pick "Mock Pro" with the keyboard');
+  await sleep(300);
+  ok(await press(/start chat/), 'press "Start chat"');
   await sleep(600);
   await shot('2-chat');
   ok(await waitText(/Ready|Type a message/), 'chat screen shown');
@@ -190,6 +209,8 @@ try {
   ok(sawPartial && !/streamed\./.test(partial), 'the answer starts to appear while the stream is still running');
   ok(await waitText(/Mock answer ą streamed\./, 8000), 'the whole streamed answer is shown');
   await shot('3-answer');
+  ok(mockLog.some((m) => m.method === 'GET' && m.url.startsWith('/v1beta/models?pageSize=100') && m.headers['x-goog-api-key'] === KEY && !m.url.includes(KEY)), 'ListModels sent the key only in the header');
+  ok(mockLog.some((m) => m.method === 'POST' && m.url.includes('/models/gemini-mock-pro:')), 'the chosen model is used');
   ok(mockLog.some((m) => m.method === 'POST' && m.headers['x-goog-api-key'] === KEY && !m.url.includes(KEY) && !m.body.includes(KEY)), 'the mock received the key only in the x-goog-api-key header');
   ok(mockLog.filter((m) => m.method === 'POST').every((m) => /"contents":\[\{"role":"user"/.test(m.body)), 'request body is the Gemini contents JSON');
 
@@ -198,6 +219,11 @@ try {
   ok(await waitText(/Ready|Type a message/), 'after a reload the stored key skips the first screen');
 
   // forget
+  // change model: lists again, preselects the stored model, "Start chat" returns to the chat
+  ok(await press(/change model/), 'press "Change model"');
+  ok(await waitText(/Mock Flash/) && /\* Mock Pro/.test(await a11yText()), 'the list is shown again with the stored model preselected');
+  ok(await press(/start chat/), 'back to the chat');
+  await sleep(500);
   ok(await press(/forget key/), 'press "Forget key"');
   await sleep(500);
   const after = await page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith('oxiterm.oxs.')));
