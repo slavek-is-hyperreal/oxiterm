@@ -28,7 +28,7 @@ Numbers that I could only see in press releases are deliberately left out. Where
 ### 1.1 A beginner needs a model of "what the computer does", and it must be taught
 * **Finding.** A *notional machine* is the simplified, idealised computer that the learner's mental model should match: "what happens when this line runs". Du Boulay named the idea in 1986 and listed what is hard to learn: orientation, the machine itself, notation, structures, pragmatics. Sorva's 2013 review concludes that the notional machine is a major source of difficulty and that instructors should make it an *explicit learning goal*, not leave it to be inferred from examples. Learners hold several, often conflicting, models of the same construct.
 * **Evidence.** E1-ish (a review of the literature, Sorva) over E3 studies; **AB**.
-* **Sources.** Sorva, "Notional Machines and Introductory Programming Education", ACM TOCE 13(2), 2013, <https://doi.org/10.1145/2483710.2483713>. du Boulay, "Some difficulties of learning to program", J. Educational Computing Research 2(1), 1986 (**MEM**, no link). Duran, Sorva, Seppälä, "Rules of Program Behavior", ACM TOCE 2021, <https://acris.aalto.fi/ws/portalfiles/portal/76041477/Rules_of_Program_Behavior.pdf> (**AB**: a proposal for how to *describe* a notional machine as a small set of explicit rules a learner can apply).
+* **Sources.** Sorva, "Notional Machines and Introductory Programming Education", ACM TOCE 13(2), 2013, <https://doi.org/10.1145/2483710.2483713>. du Boulay, "Some difficulties of learning to program", J. Educational Computing Research 2(1), 1986 (**MEM**, no link found). Duran, Sorva, Seppälä, "Rules of Program Behavior", ACM TOCE 2021, <https://acris.aalto.fi/ws/portalfiles/portal/76041477/Rules_of_Program_Behavior.pdf> (**AB**: a proposal for how to *describe* a notional machine as a small set of explicit rules a learner can apply).
 * **For us.** The course never states a model of execution ("the computer reads from top to bottom, one line at a time, and keeps a table of named values"). We should write that table down once (a *variable table*) and use it in every trace. Rules of Program Behavior suggests writing the rules as a short list the learner can check a program against.
 
 ### 1.2 The catalogue of novice misconceptions
@@ -39,7 +39,7 @@ Numbers that I could only see in press releases are deliberately left out. Where
 
 ### 1.3 Mental-model aptitude tests are not a safe foundation
 * **Finding.** The "camel has two humps" claim (Dehnadi and Bornat, 2006) that a pre-test of assignment mental models predicts who can learn programming did not replicate and was retracted by its own author in 2014. Do not use it for placement.
-* **Evidence.** Retraction, **MEM**. Source: Bornat, "Camels and humps: a retraction", 2014 (**MEM**, no link).
+* **Evidence.** Retraction, **MEM**. Source: Bornat, "Camels and humps: a retraction", 2014 (**MEM**, no link found).
 * **For us.** Do not build a "readiness test"; use formative checks inside lessons instead.
 
 ### 1.4 Teach the right metaphor for a variable
@@ -119,7 +119,7 @@ Checked page: <https://zpe.gov.pl/podstawa-programowa/szkola-podstawowa/matematy
 | "for all x" / universal quantifiers, sets, implication | not in the primary curriculum | secondary school |
 
 * **Evidence.** Primary source (official document), **FT** of the extracted requirements via a page-extraction tool, not read in the original PDF.
-* **For us.** `>=` and `<=` should not be assumed before klasa VII; negative numbers (used in `sign()`) are a klasa VI topic; the `"for all"` wording in the laws lesson is out of reach for children. Mixed `i32`/`f64` conversions need a note on `.` versus `,`.
+* **For us.** `≤` appears as notation in klasy IV-VI but inequalities as a topic only in klasy VII-VIII, so do not assume `<=`/`>=` as active knowledge for 10-12-year-olds; negative numbers (used in `sign()`) are a klasa VI topic; the `"for all"` wording in the laws lesson is out of reach for children. Mixed `i32`/`f64` conversions need a note on `.` versus `,`.
 
 ### 3.4 Block-based versus text
 * **Finding.** In a 5-week quasi-experiment, high-school pupils learning in a block-based environment gained more on content assessments in the introductory part than those using an isomorphic text version, and later transition to a text language showed no significant disadvantage.
@@ -179,7 +179,7 @@ Checked page: <https://zpe.gov.pl/podstawa-programowa/szkola-podstawowa/matematy
 * **For us.** Our lessons already supply the signature and purpose in comments. Add the missing steps: *examples first* (the check expectations as a visible table) and a *template* for loops/switch (subgoals).
 
 ### 5.3 Elm and the error-message tradition
-* **Finding.** Elm's compiler messages are written in first person, name the problem in plain words, show the code and give a hint; this is design practice, not studied in controlled experiments here. See also 6.1.
+* **Finding.** Elm's compiler messages (no source link found; see <https://elm-lang.org/news/compiler-errors-for-humans>, **MEM**) are written in first person, name the problem in plain words, show the code and give a hint; this is design practice, not studied in controlled experiments here. See also 6.1.
 * **Evidence.** E4; no source opened. (MEM.)
 
 ## 6. Feedback, error messages and automated assessment
