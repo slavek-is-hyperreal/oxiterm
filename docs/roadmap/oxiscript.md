@@ -212,7 +212,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S4a | todo | — |
 | 8.S4b | todo | — |
 | 8.S4c | todo | — |
-| 8.N | slice 1 in review (BA fixes done) | — |
+| 8.N | in-progress (slice 1 merged; slices 2-3 todo) | 2026-12-01, 167bb32 |
 | 8.Bench | in-progress | harness v0 (dev tier) on branch oxiperf, 2026-11-26 |
 | 8.2b | in-progress | slice 1 (w2c2 path on the host: native runner, differential tests, OxiPerf w2c2 rows) on branch worktree-agent-a915dc50aa8486d3d, 2026-11-30; see docs/stages/8.2b/implementation-slice1.md |
 | 8.2c | todo | — |
