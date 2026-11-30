@@ -195,7 +195,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.Lab | todo | — |
 | 8.Mig | todo | — |
 | 8.Fix | done | 2026-11-27, 74bf3aa (release 0.0.3) |
-| 8.Widen | todo | — |
+| 8.Widen | done | 2026-11-30, e240781 |
 | 8.Spec | done | 2026-11-27, 74bf3aa (release 0.0.3) |
 | 8.Sec | done | 2026-11-27, 74bf3aa (release 0.0.3) |
 | 8.0 | todo | — |
