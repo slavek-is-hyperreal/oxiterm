@@ -37,7 +37,7 @@ fn same_lines_as_the_real_provider_on_adversarial_input() {
     for limits in [LogLimits::default(), LogLimits { max_line: 16, max_lines_per_turn: 5, max_bytes_per_turn: 40 }, LogLimits { max_line: 1024, max_lines_per_turn: 3, max_bytes_per_turn: 2500 }] {
         let mut turns: Vec<Vec<(i32, String)>> = Vec::new();
         // a turn with every nasty string, a turn over the line budget, a turn over the byte budget, an empty turn
-        turns.push(nasty.iter().enumerate().map(|(i, m)| (i as i32 % 5, m.clone())).collect());
+        turns.push(nasty.iter().enumerate().map(|(i, m)| (i32::try_from(i % 5).unwrap(), m.clone())).collect());
         turns.push((0..80).map(|i| (2, format!("line {i}"))).collect());
         turns.push((0..30).map(|_| (3, "y".repeat(1000))).collect());
         turns.push(vec![]);

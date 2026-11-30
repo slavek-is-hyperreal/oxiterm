@@ -1,4 +1,4 @@
-#![allow(clippy::needless_raw_string_hashes, clippy::format_push_string, clippy::format_collect, clippy::doc_markdown, clippy::too_many_lines, clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss, clippy::unreadable_literal, clippy::similar_names)]
+#![allow(clippy::needless_raw_string_hashes, clippy::format_push_string, clippy::format_collect, clippy::doc_markdown, clippy::too_many_lines, clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss, clippy::unreadable_literal, clippy::similar_names, clippy::many_single_char_names)]
 //! BAD ACTOR, stage 8.2b slice 1 (OxiScript -> Wasm -> w2c2 -> C -> native executable).
 //!
 //! Convention: `r_native_*` FAILS today (a finding), `probe_native_*` passes (an attack that held).

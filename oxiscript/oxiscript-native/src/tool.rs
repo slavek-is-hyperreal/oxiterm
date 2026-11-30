@@ -207,7 +207,8 @@ fn hex(b: &[u8]) -> String {
 fn sha_file_memo(p: &Path) -> Result<String, String> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
-    static MEMO: OnceLock<Mutex<HashMap<(PathBuf, u64, Option<std::time::SystemTime>), String>>> = OnceLock::new();
+    type Key = (PathBuf, u64, Option<std::time::SystemTime>);
+    static MEMO: OnceLock<Mutex<HashMap<Key, String>>> = OnceLock::new();
     let m = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
     let k = (p.to_path_buf(), m.len(), m.modified().ok());
     let memo = MEMO.get_or_init(Mutex::default);
