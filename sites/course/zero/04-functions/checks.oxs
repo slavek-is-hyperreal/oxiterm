@@ -1,0 +1,36 @@
+function check_biggest(): string | null {
+  if (biggest(3, 8) !== 8) {
+    return `biggest(3, 8) should be 8, but it is ${biggest(3, 8)}`;
+  }
+  if (biggest(9, -2) !== 9) {
+    return `biggest(9, -2) should be 9, but it is ${biggest(9, -2)}`;
+  }
+  return null;
+}
+
+function check_stars(): string | null {
+  if (stars(3) !== "***") {
+    return `stars(3) should be "***", but it is "${stars(3)}"`;
+  }
+  if (stars(0) !== "") {
+    return `stars(0) should be an empty text, but it is "${stars(0)}"`;
+  }
+  return null;
+}
+
+function check_shout(): string | null {
+  if (shout("hi") !== "HI!") {
+    return `shout("hi") should be "HI!", but it is "${shout("hi")}"`;
+  }
+  return null;
+}
+
+function check_vowels(): string | null {
+  if (countVowels("banana") !== 3) {
+    return `countVowels("banana") should be 3, but it is ${countVowels("banana")}`;
+  }
+  if (countVowels("rhythm") !== 0) {
+    return `countVowels("rhythm") should be 0, but it is ${countVowels("rhythm")}`;
+  }
+  return null;
+}

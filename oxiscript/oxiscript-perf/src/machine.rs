@@ -134,7 +134,19 @@ pub fn build_manifest(info: &RunInfo, start: &Value) -> Value {
             },
             "node": { "version": tool_version("node", &["--version"]), "v8": tool_version("node", &["-p", "process.versions.v8"]), "flags": "" },
             "gcc": { "version": tool_version("gcc", &["--version"]), "flags": "-O2 -ffp-contract=off -DNDEBUG" },
-            "w2c2": { "status": "TODO: not installed on this machine, no rows are produced" },
+            "w2c2": match oxiscript_native::Toolchain::discover() {
+                Ok(t) => json!({
+                    "status": "available",
+                    "commit": t.w2c2_commit,
+                    "translator": t.w2c2.display().to_string(),
+                    "cc": t.cc,
+                    "cc_version": tool_version(&t.cc, &["--version"]),
+                    "flags": "cc -O2 -ffp-contract=off -fno-strict-aliasing, -DW2C2_RUNTIME_CHECKS=1 for oxiscript-w2c2 (not for -unchecked); w2c2 -f 150",
+                    "host_lib": t.host_lib.display().to_string(),
+                    "fuel": false,
+                }),
+                Err(e) => json!({ "status": format!("unavailable: {e}") }),
+            },
         },
         "engines": info.engines.iter().map(|(id, note)| json!({ "id": id, "note": note })).collect::<Vec<_>>(),
     })
@@ -185,7 +197,8 @@ mod tests {
         assert_eq!(m["publishable"], json!(false));
         assert_eq!(m["host"]["uncontrolled_dvfs"], json!(true)); // no pinned core in this sample
         assert!(m["host"]["cpu_model"].as_str().unwrap().len() > 2);
-        assert!(m["toolchains"]["w2c2"]["status"].as_str().unwrap().starts_with("TODO"));
+        let w = m["toolchains"]["w2c2"]["status"].as_str().unwrap();
+        assert!(w == "available" || w.starts_with("unavailable"), "{w}");
     }
 
     #[test]

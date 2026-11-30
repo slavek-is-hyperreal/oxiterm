@@ -1,0 +1,36 @@
+function check_words(): string | null {
+  if (wordCount("one two three") !== 3) {
+    return `wordCount("one two three") should be 3, but it is ${wordCount("one two three")}`;
+  }
+  if (wordCount("") !== 0) {
+    return `wordCount("") should be 0, but it is ${wordCount("")}`;
+  }
+  if (wordCount("a  b") !== 2) {
+    return `wordCount("a  b") should be 2 (two spaces in a row are one break), but it is ${wordCount("a  b")}`;
+  }
+  return null;
+}
+
+function check_dashed(): string | null {
+  if (dashed(["a", "b", "c"]) !== "a-b-c") {
+    return `dashed(["a", "b", "c"]) should be "a-b-c", but it is "${dashed(["a", "b", "c"])}"`;
+  }
+  return null;
+}
+
+function check_score(): string | null {
+  if (parseScore(" 12 ") !== 12) {
+    return `parseScore(" 12 ") should be 12, but it is ${parseScore(" 12 ")}`;
+  }
+  if (parseScore("abc") !== 0) {
+    return `parseScore("abc") should be 0, but it is ${parseScore("abc")}`;
+  }
+  return null;
+}
+
+function check_total(): string | null {
+  if (totalScore("10, 20, x, 5") !== 35) {
+    return `totalScore("10, 20, x, 5") should be 35, but it is ${totalScore("10, 20, x, 5")}`;
+  }
+  return null;
+}

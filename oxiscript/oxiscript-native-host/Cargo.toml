@@ -1,0 +1,15 @@
+[package]
+name = "oxiscript-native-host"
+version = "0.0.4"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Host side of OxiScript native (w2c2) executables: the capability trampoline of host.rs for C callers, plus the shared differential transcript (stage 8.2b)."
+publish = false
+
+[lib]
+# `staticlib` is linked into the executable that w2c2's C output makes; `rlib` is used by the reference (wasmi) runner.
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+oxiscript-abi = { path = "../oxiscript-abi" }
+oxiscript-runtime = { path = "../oxiscript-runtime" }

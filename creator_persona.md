@@ -47,6 +47,8 @@ Wnioski z pytań zadanych w rozmowach (w nawiasie pytanie lub sytuacja):
 
 Ogólnie: **rozumie „co” i „po co”, nie zawsze „jak w środku”.** Decyzje podejmuje trafnie, gdy dostanie skutki w prostych słowach.
 
+- **TypeScript i OxiScript jako programista (2026-11-30, słowa twórcy):** TypeScriptu nie zna dobrze; wybrał składnię TS „biznesowo”, jako najpopularniejszą. **Będzie się uczył OxiScriptu z kursu na stronie (8.W2, potem 8.W2d)** — jest więc pierwszym, prawdziwym uczniem kursu. Lekcje piszemy dla kogoś, kto nie zna TS ani innego języka z typami; jego uwagi („lekcja X, nie rozumiem Y”) są testem użyteczności kursu i komunikatów błędów i mają pierwszeństwo przed opinią agentów.
+
 ## 4. Jak pracować z twórcą i jak uczyć w trakcie
 
 1. **Przy pierwszym użyciu nowego terminu** dodaj jedno lub dwa zdania wyjaśnienia z analogią, potem używaj go swobodnie. Nie tłumacz drugi raz pojęć z sekcji 2 ani ze słowniczka niżej.

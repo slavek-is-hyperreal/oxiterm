@@ -1,6 +1,6 @@
 # OxiScript roadmap for visitors
 
-<!-- This file is the plain-English version of `docs/roadmap/oxiscript.md` (the developer roadmap). The website's Roadmap page is built from both: the **status** of every stage comes from the developer roadmap, the **names, descriptions and groups** come from this file. When a stage is added to the developer roadmap, it needs a row here too; the site build fails otherwise. -->
+<!-- This file is the plain-English version of `docs/roadmap/oxiscript.md` (the developer roadmap). The website's Roadmap page is built from both: the **status** of every stage comes from the developer roadmap, the **names, descriptions and groups** come from this file. When a stage is added to the developer roadmap, it needs a row here too, and in `public/pl/` (the Polish version); the site build fails otherwise. -->
 
 OxiScript is a programming language that looks like TypeScript but is stricter: numbers have exact types, there are no exceptions, and every mistake has a stable error code with a suggested fix. Programs are compiled to WebAssembly, a compact code format that web browsers, servers and small devices can all run. The same program can run "live" while you edit it, or be compiled ahead of time for release.
 
@@ -29,7 +29,7 @@ These are young projects and nothing here is guaranteed before version 1.0. The 
 
 ### The language and its compiler
 The core that turns OxiScript text into running programs.
-Stages: 8.C, 8.P, 8.T, 8.G, 8.L, 8.HX, 8.2a, 8.Fix, 8.Widen, 8.Spec
+Stages: 8.C, 8.P, 8.T, 8.G, 8.L, 8.HX, 8.2a, 8.Fix, 8.Widen, 8.Lim, 8.Spec
 
 ### Runtime, memory and standard library
 Running programs safely, managing memory, and the built-in functions.
@@ -57,7 +57,7 @@ Stages: 8.S3, 8.S3w, 8.Mem
 
 ### Website, course and community
 The website, the lessons, and tests of how well AI agents can use the language.
-Stages: 8.W1, 8.Id, 8.W2, 8.W3, 8.Blog, 8.S5, 8.OB
+Stages: 8.W1, 8.Id, 8.W2, 8.Draw, 8.W2d, 8.W3, 8.Blog, 8.S5, 8.OB
 
 ### Safety and later ideas
 Work for software where mistakes are costly, and ideas that may or may not be built.
@@ -88,6 +88,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.Mig | Migrate from TypeScript | A tool that converts TypeScript code into OxiScript with the help of an AI agent. |
 | 8.Fix | Language fixes | Known small defects of the language and compiler closed with tests. |
 | 8.Widen | Safe number widening | A smaller number type is accepted where a larger one is expected when no value can be lost, so fewer manual conversions are needed. |
+| 8.Lim | Asking for more resources | A program can say how much computing time and memory it needs; whoever runs it decides whether to allow it, and can switch the step limit off for trusted programs. |
 | 8.Spec | Spec and docs repair | Documentation and specification inconsistencies found in earlier stages are corrected. |
 | 8.Sec | Security hardening | Fixes for weaknesses found by attack reviews, such as unsafe characters in error messages. |
 | 8.0 | Measurement spike | Measures compile speed, runtime overhead and size on a PC first and on a small board later, before decisions rest on guesses. |
@@ -113,6 +114,8 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.Mem | Small-memory measurements | Measures memory use and startup time on very small machines, so claims about small devices rest on numbers. |
 | 8.S5 | Real-program shakedown | Port many real open source programs to OxiScript to find rough edges in the language and library. |
 | 8.W2 | Playground lessons | Interactive lessons and the first three course levels in the browser, with graded exercises. |
+| 8.Draw | Drawing from OxiScript | Programs can draw shapes and animations: the same code draws in the browser, in a terminal and later on a device screen. |
+| 8.W2d | Course with drawing | The first course levels again, now with pictures: a turtle, a bouncing ball and a small game. |
 | 8.W3 | Advanced course | Course levels on apps, devices and performance, and OxiScript driving a live OxiUI page. |
 | 8.Blog | Developer blog | A blog on the site where only the owner and the lead agent post, each under their own name. |
 | 8.Pub | Publish the VS Code extension | Publish the extension to the public extension stores after testing it in a real VS Code window. |

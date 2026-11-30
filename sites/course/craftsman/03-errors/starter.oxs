@@ -1,0 +1,27 @@
+import { Log } from "host:log";
+import { trim, parseInt32 } from "std/string";
+
+// Lesson 12: errors that travel.
+
+// Read an age from text. Spaces around it are fine.
+// Not a number: give the Err that parseInt32 gives.
+// A number below 0 or above 150: give Err("age out of range").
+// Use ? to open the Result of parseInt32.
+function parseAge(s: string): Result<i32, string> {
+  return Ok(0);
+}
+
+// Add two ages that arrive as text. If either one is bad, give that Err.
+function sumAges(a: string, b: string): Result<i32, string> {
+  return Ok(0);
+}
+
+// A sentence for the user: "age 42" or "error: age out of range".
+function describeAge(s: string): string {
+  return "";
+}
+
+export function main(log: Log): void {
+  log.write(2, describeAge("42"));
+  log.write(2, describeAge("200"));
+}

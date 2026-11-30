@@ -51,8 +51,8 @@ pub const EXAMPLES: &[(&str, &str, &str)] = &[
     ),
     (
         "OXS-E0100",
-        "export function widen(n: i32): f64 {\n  return n;\n}\n",
-        "export function widen(n: i32): f64 {\n  return n as f64;\n}\n",
+        "export function widen(n: i64): f64 {\n  return n;\n}\n",
+        "export function widen(n: i64): f64 {\n  return n as f64;\n}\n",
     ),
     (
         "OXS-E0101",
@@ -214,6 +214,11 @@ pub const EXAMPLES: &[(&str, &str, &str)] = &[
         "OXS-W0004",
         "export function f(): void {\n  1 + 2;\n}\n",
         "export function f(): i32 {\n  return 1 + 2;\n}\n",
+    ),
+    (
+        "OXS-W0006",
+        "export function f(a: i32, b: i32): f64 {\n  const m: f64 = a / b;\n  return m;\n}\n",
+        "export function f(a: i32, b: i32): f64 {\n  const m: f64 = (a as f64) / (b as f64);\n  return m;\n}\n",
     ),
     (
         "OXS-W0005",

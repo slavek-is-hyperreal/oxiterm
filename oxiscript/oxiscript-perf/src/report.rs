@@ -167,7 +167,7 @@ pub fn analyze(dir: &Path) -> Result<(), String> {
 
     // Order: workloads in suite order, engines in a fixed order.
     let order: Vec<&str> = crate::workloads::WORKLOADS.iter().map(|w| w.id).collect();
-    let eng_order = ["oxiscript-wasmi", "oxiscript-wasmtime", "rust-native", "c-gcc", "js-node"];
+    let eng_order = ["oxiscript-wasmi", "oxiscript-wasmtime", "oxiscript-w2c2", "oxiscript-w2c2-unchecked", "rust-native", "c-gcc", "js-node"];
     let mut keys: Vec<Key> = groups.keys().cloned().collect();
     keys.sort_by_key(|(b, e)| (order.iter().position(|x| x == b).unwrap_or(99), eng_order.iter().position(|x| x == e).unwrap_or(99)));
 
@@ -349,7 +349,7 @@ pub fn render(m: &Value, s: &Value) -> String {
     }
     let _ = writeln!(o, "\n## Not measured yet (TODO, nothing here is faked)\n");
     for t in [
-        "`oxiscript-w2c2` (wasm to C to gcc): w2c2 is not installed on this machine; no row.",
+        "`oxiscript-w2c2*` rows (slice 1 of 8.2b): wall time only, no fuel (no engine metering; budget checks are slice 2, R3-166); `oxiscript-w2c2` is built with `W2C2_RUNTIME_CHECKS=1` (memory/table/call checks, trap parity with wasmi), `-unchecked` without them (not safe for untrusted code); both `cc -O2 -ffp-contract=off`; Wasmtime AOT, wasm-opt, Raspberry Pi and micro targets are still open.",
         "wasmi executed-op count (diagnostic mode of R11) and the `Linked` runtime mode: after 8.M-link merges, re-run and compare `runtime_mode`.",
         "Warm-up changepoint classification (Barrett et al.): only a first-third versus last-third drift check is done.",
         "R15 release sample sizes (10 invocations), controlled DVFS, isolated core, live-object count after cycle collection, PSS.",

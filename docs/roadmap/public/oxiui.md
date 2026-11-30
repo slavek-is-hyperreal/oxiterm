@@ -1,6 +1,6 @@
 # OxiUI roadmap for visitors
 
-<!-- This file is the plain-English version of `docs/roadmap/oxiui.md` (the developer roadmap). The website's Roadmap page is built from both: the **status** of every stage comes from the developer roadmap, the **names, descriptions and groups** come from this file. When a stage is added to the developer roadmap, it needs a row here too; the site build fails otherwise. -->
+<!-- This file is the plain-English version of `docs/roadmap/oxiui.md` (the developer roadmap). The website's Roadmap page is built from both: the **status** of every stage comes from the developer roadmap, the **names, descriptions and groups** come from this file. When a stage is added to the developer roadmap, it needs a row here too, and in `public/pl/` (the Polish version); the site build fails otherwise. -->
 
 OxiUI lets you describe a screen once, in a small HTML-like markup (THTML) and a CSS-like style language (TCSS), and show the same page in many places: in a terminal over SSH, in a web browser, on a Linux screen without a desktop, and, planned, in a native window and on Android. A server can draw the page and stream it to a thin client, or the same code can run inside the browser itself.
 

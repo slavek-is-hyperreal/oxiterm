@@ -97,6 +97,12 @@ function paintMirror() {
   mirror.scrollTop = src.scrollTop; mirror.scrollLeft = src.scrollLeft;
 }
 
+/** A reason code links to its generated reference page (8.W2). */
+function codeLink(code) {
+  const base = root.dataset.codes;
+  return base && /^OXS-[A-Z]\d{4}$/.test(code || '') ? `<a href="${base}${code}/">${esc(code)}</a>` : esc(code || '');
+}
+
 function render() {
   paintGutter(); paintMirror();
   diagsEl.textContent = ''; diagsEl.removeAttribute('aria-busy');
@@ -107,7 +113,7 @@ function render() {
   current.forEach((d, i) => {
     const li = document.createElement('li');
     li.className = d.severity === 'error' ? 'e' : 'w';
-    li.innerHTML = `<div><strong>${esc(d.code || '')}</strong> ${esc(d.title || '')}</div><div>${esc(d.message)}</div><div class="loc">${L.line} ${d.line}:${d.col}</div><div class="row"></div>`;
+    li.innerHTML = `<div><strong>${codeLink(d.code)}</strong> ${esc(d.title || '')}</div><div>${esc(d.message)}</div><div class="loc">${L.line} ${d.line}:${d.col}</div><div class="row"></div>`;
     const row = li.querySelector('.row');
     d.fixes.forEach((f, fi) => {
       const b = document.createElement('button');

@@ -1,0 +1,11 @@
+[
+  { "id": "zero", "n": 0,
+    "name": { "en": "Zero", "pl": "Zero" },
+    "text": { "en": "You have never programmed. Values, numbers, decisions, loops, functions, text and your first Result.", "pl": "Nigdy nie programowałeś. Wartości, liczby, decyzje, pętle, funkcje, tekst i pierwszy Result." } },
+  { "id": "apprentice", "n": 1,
+    "name": { "en": "Apprentice", "pl": "Uczeń" },
+    "text": { "en": "Your own data types, lists, choices between several shapes, and text processing.", "pl": "Własne typy danych, listy, wybór spośród kilku kształtów i obróbka tekstu." } },
+  { "id": "craftsman", "n": 2,
+    "name": { "en": "Craftsman", "pl": "Rzemieślnik" },
+    "text": { "en": "Classes, maps and sets, errors with ?, tests and laws, and a small project: a calculator.", "pl": "Klasy, mapy i zbiory, błędy z ?, testy i prawa oraz mały projekt: kalkulator." } }
+]

@@ -1,0 +1,22 @@
+function check_clamp(): string | null {
+  if (clampTo(15, 0, 10) !== 10 || clampTo(-4, 0, 10) !== 0 || clampTo(7, 0, 10) !== 7) {
+    return `clampTo should give 10 for (15, 0, 10), 0 for (-4, 0, 10) and 7 for (7, 0, 10)`;
+  }
+  if (clampTo(0, 0, 10) !== 0 || clampTo(10, 0, 10) !== 10) {
+    return `the ends of the range are allowed: clampTo(0, 0, 10) is 0 and clampTo(10, 0, 10) is 10`;
+  }
+  return null;
+}
+
+function check_median(): string | null {
+  if (median3(5, 1, 3) !== 3) {
+    return `median3(5, 1, 3) should be 3, but it is ${median3(5, 1, 3)}`;
+  }
+  if (median3(1, 2, 3) !== 2 || median3(3, 2, 1) !== 2) {
+    return `median3 should not depend on the order: (1, 2, 3) and (3, 2, 1) are both 2`;
+  }
+  if (median3(4, 4, 9) !== 4) {
+    return `median3(4, 4, 9) should be 4, but it is ${median3(4, 4, 9)}`;
+  }
+  return null;
+}
