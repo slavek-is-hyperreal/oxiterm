@@ -47,9 +47,29 @@ fn compile(src: &str) -> Vec<u8> {
     oxiscript_lower::compile_source(src, &oxiscript_native_host::provided_interfaces(), &oxiscript_lower::Options::default()).unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"))
 }
 
-fn build(tc: &Toolchain, wasm: &[u8], tag: &str) -> NativeExe {
-    let c = scratch(tag);
-    build_exe(tc, wasm, &opts(&c)).unwrap_or_else(|e| panic!("native build failed: {e}"))
+/// A built executable in its own cache directory, removed when the value is dropped.
+struct Built {
+    exe: NativeExe,
+    dir: PathBuf,
+}
+
+impl std::ops::Deref for Built {
+    type Target = NativeExe;
+    fn deref(&self) -> &NativeExe {
+        &self.exe
+    }
+}
+
+impl Drop for Built {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn build(tc: &Toolchain, wasm: &[u8], tag: &str) -> Built {
+    let dir = scratch(tag);
+    let exe = build_exe(tc, wasm, &opts(&dir)).unwrap_or_else(|e| panic!("native build failed: {e}"));
+    Built { exe, dir }
 }
 
 fn script(calls: &[(&str, Vec<Arg>)]) -> Script {
@@ -319,7 +339,8 @@ export function main(): void {}
 
 /// Without the standard library the raw reinterpret of a computed NaN differs: wasmi gives
 /// 0x7ff8000000000000, x86 0xfff8000000000000. The `nan` folding of the transcript hides it in `ret`
-/// lines of float type; an integer result shows it.
+/// lines of float type; an integer result shows it. x86-specific: the ARM default NaN is positive,
+/// so on the Raspberry Pi target this test is expected to pass without a fix.
 #[test]
 fn r_native_nan_bits_reinterpret_matches_wasmi() {
     let Some(tc) = toolchain() else { return };
@@ -344,7 +365,7 @@ const CLI_USER: &str = r#"
   (func (export "eight") (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32) (local.get 7))
   (func (export "grow") (param i32) (result i32) (memory.grow (local.get 0)))"#;
 
-fn cli_exe(tc: &Toolchain, tag: &str) -> NativeExe {
+fn cli_exe(tc: &Toolchain, tag: &str) -> Built {
     build(tc, &module(&Wat { user: CLI_USER, ..Wat::default() }), tag)
 }
 
@@ -454,6 +475,11 @@ fn accepted_as_known_divergence(reference: &[String], exit: Option<i32>) -> bool
 /// recursion is fine and the STORE crashes (unchecked build: SIGSEGV on a non-stack address). The
 /// rule accepts it as "the known stack-overflow divergence"; the driver prints the same message for
 /// both. A real memory-safety crash passes the differential test silently.
+///
+/// The predicate is a COPY of the rule, so this test turns green only through the driver-side half
+/// of the fix (a distinct exit code for a fault that is not a stack overflow, report N4 step 1); a
+/// fix made only in `differential.rs` (prefix comparison, checked builds only) leaves it red. Update
+/// the copy together with the rule.
 #[test]
 fn r_native_acceptance_rule_does_not_accept_a_non_stack_crash() {
     let Some(tc) = toolchain() else { return };
@@ -624,25 +650,34 @@ mod sink {
 
     /// `oxih_end_turn` clones the whole sink at every guest entry: its cost grows with every line
     /// logged before (quadratic over a run), and in `bench` mode it runs inside the timed call.
+    /// Asserted as scaling, not as an absolute time: an entry that logs nothing must not cost 2x more
+    /// after 51 200 earlier lines than after 12 800 (today about 4x in any build profile).
     #[test]
     fn r_native_end_turn_cost_does_not_grow_with_the_log() {
         let (h, _keep) = open_log();
         let mut mem = vec![0u8; 65536];
         mem[2048..2052].copy_from_slice(b"line");
-        let t = Instant::now();
-        turn(h, &mut mem, 0);
-        let empty = t.elapsed();
-        for _ in 0..800 {
-            turn(h, &mut mem, 64);
-        }
-        let mut worst = std::time::Duration::ZERO;
-        for _ in 0..5 {
+        let fill = |n: usize, mem: &mut Vec<u8>| {
+            for _ in 0..n {
+                turn(h, mem, 64);
+            }
+        };
+        fill(200, &mut mem);
+        let small = min_quiet(h, &mut mem);
+        fill(600, &mut mem);
+        let large = min_quiet(h, &mut mem);
+        eprintln!("zero-log entry after 12 800 lines {small:?}, after 51 200 lines {large:?}");
+        assert!(large.as_nanos() <= 2 * small.as_nanos().max(1000), "an entry that logs nothing costs {large:?} after 51 200 lines and {small:?} after 12 800: it scales with the log");
+    }
+
+    fn min_quiet(h: u32, mem: &mut [u8]) -> std::time::Duration {
+        let mut best = std::time::Duration::MAX;
+        for _ in 0..7 {
             let t = Instant::now();
-            turn(h, &mut mem, 0);
-            worst = worst.max(t.elapsed());
+            turn(h, mem, 0);
+            best = best.min(t.elapsed());
         }
-        eprintln!("end_turn with an empty sink {empty:?}, after 51 200 lines {worst:?}");
-        assert!(worst.as_micros() < 2000, "an entry that logs nothing costs {worst:?} after 51 200 earlier lines");
+        best
     }
 }
 
@@ -651,9 +686,11 @@ mod sink {
 /// A copy of the existing checkout (`OXI_W2C2_SRC`, built, at the pin) whose `origin` points nowhere,
 /// so `fetch.sh` cannot reach the network; `edit` tampers with it before the script runs.
 fn fetch_sh_on_tampered_copy(tag: &str, edit: impl FnOnce(&Path)) -> Option<(Option<i32>, String)> {
+    toolchain()?;
     let src = PathBuf::from(std::env::var("OXI_W2C2_SRC").ok()?);
     if !src.join(".git").is_dir() {
-        eprintln!("SKIPPED: OXI_W2C2_SRC is not a git checkout");
+        assert!(std::env::var("OXI_REQUIRE_W2C2").is_err(), "OXI_REQUIRE_W2C2 is set but OXI_W2C2_SRC is not a git checkout");
+        eprintln!("SKIPPED (not evidence): OXI_W2C2_SRC is not a git checkout");
         return None;
     }
     let d = scratch(tag);

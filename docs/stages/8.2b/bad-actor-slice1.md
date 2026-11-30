@@ -83,6 +83,13 @@ Result at 0e4f189: 28 tests, **19 fail (findings), 9 pass (held)**. Without `OXI
 4. Never apply the rule to an unchecked build.
 
 **Test:** `r_native_acceptance_rule_does_not_accept_a_non_stack_crash`.
+- The test holds a copy of the rule, so it turns green only through step 1, the driver-side fix (a distinct exit code for a fault that is not a stack overflow).
+- Steps 2 to 4 alone (fixes in `differential.rs`) leave it red, and that does not mean they failed.
+- Update the copy together with the rule.
+
+**Unchecked build, for the record:**
+- An access far out of bounds is a SIGSEGV (exit 125, measured above).
+- An access just past the end of guest memory lands in the C heap. From reading: that is silent corruption, with no signal.
 
 ### N5 MEDIUM: moderate recursion returns a value natively and traps on wasmi
 
@@ -131,9 +138,9 @@ It does **not** hash:
 
 **Where:** `oxih_end_turn` (native) and `run_reference`'s `drain` (wasmi) both take `sink.lines().iter().skip(consumed)` and set `consumed = lines.len()`. The `LogSink` keeps only the newest 100 000 lines. Once it is full, its length stays at 100 000, so every later line is skipped.
 
-**What happens:** the transcript silently stops growing at 100 000 log lines (measured: 100 000 of 101 248). This happens on **both** sides, so a long differential run compares nothing after that point, and the test still passes.
+**What happens:** the transcript silently stops growing at 100 000 log lines (measured: 100 000 of 101 248). This happens on **both** sides, so a long differential run compares nothing after that point, and the test still passes. The test measures the native side; the reference side is identical code (`run.rs` `drain`), from reading.
 
-**Second problem:** each guest entry clones the whole sink. An entry that logs nothing costs 3 µs with an empty sink and 5.2 ms after 51 200 earlier lines. The cost is quadratic over a run. In `bench` mode it lies inside the timed call (`bench_call` calls `run_guarded`, which calls `oxih_end_turn`), so the timings of a log-heavy workload drift upward during the run.
+**Second problem:** each guest entry clones the whole sink. An entry that logs nothing costs 1.1 ms after 12 800 earlier lines and 4.7 ms after 51 200 (debug build). The test asserts scaling (at most 2x), not an absolute time, so a release build cannot make it pass by accident. The cost is quadratic over a run. In `bench` mode it lies inside the timed call (`bench_call` calls `run_guarded`, which calls `oxih_end_turn`), so the timings of a log-heavy workload drift upward during the run.
 
 **Fix:** drain by a monotonic sequence number: the sink counts every line pushed, and the reader asks for the lines after sequence N and is told how many were lost. In bench mode, collect nothing. Keep the transcript bounded and report lost lines explicitly (`log-lost N`).
 
@@ -169,7 +176,7 @@ Both tests run the real script on a copy of the checkout whose `origin` points n
 
 ### N11 LOW: computed NaN bits differ (hand-made wasm only)
 
-**What happens:** `i64.reinterpret_f64 (f64.div 0 0)` gives 0x7ff8000000000000 on wasmi (`deterministic`) and 0xfff8000000000000 on x86. `sqrt(-1)` and f32 behave the same way. The `nan` folding of the transcript hides this in float `ret` lines; an integer result shows it.
+**What happens:** `i64.reinterpret_f64 (f64.div 0 0)` gives 0x7ff8000000000000 on wasmi (`deterministic`) and 0xfff8000000000000 on x86. `sqrt(-1)` and f32 behave the same way. The `nan` folding of the transcript hides this in float `ret` lines; an integer result shows it. This is specific to x86: the ARM default NaN is positive, so the test is expected to pass on the Raspberry Pi target without any fix.
 
 **What held:** typed OxiScript programs cannot see it. `bitsOf`, `copysign` and `hash` of `0.0 / 0.0` are identical on both sides (`probe_native_nan_sign_is_invisible_to_typed_programs`), because `std/math` canonicalises.
 
