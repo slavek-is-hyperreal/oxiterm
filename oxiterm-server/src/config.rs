@@ -40,7 +40,7 @@ pub struct ServerConfig {
     /// Enable plain-text accessibility visual streams instead of default ANSI escape sequences.
     #[serde(default)]
     pub a11y_mode: bool,
-    /// Archaic mode policy (`auto` or forced `A0`..`A4`, O-25).
+    /// Archaic mode policy (`auto` or forced `A0`..`A5`, O-25).
     #[serde(default)]
     pub archaic_policy: oxiterm_proto::style::ArchaicPolicy,
     /// Target application backend server URL override.

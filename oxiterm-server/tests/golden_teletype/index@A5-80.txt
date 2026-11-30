@@ -1,0 +1,44 @@
+
++------------------------------------------------------------------------------+
+|  # OxiTerm|  Build TUI apps like websites * livessh ssh.slavekm.pl -p 20236  |
++------------------------------------------------------------------------------+
+
+ Server-side Rendered TUI Engine
+
+ Write declarative THTML & TCSS
+ templates. Render identical reactive
+ interfaces over SSH and Web.                        [image: OxiTer~]
+
+ +--------------------------------------+
+ |                                      |
+ | 1. Zero Client Install               |
+ | Works in standard terminal emulators |
+ | over SSH.                            |
+ |                                      |
+ +--------------------------------------+      Select a section to explore:
+
+ +--------------------------------------+   +---------------+ +---------------+
+ |                                      |   |[1]            | |[2]            |
+ | 2. 1 Application, 3 Projections      |   |               | |               |
+ | Seamless rendering across SSH, Web,  |   | Live Demos    | | 3 Step Guide  |
+ | and Mobile TUI.                      |   +---------------+ +---------------+
+ |                                      |
+ +--------------------------------------+   +---------------+ +---------------+
+                                            |[3]            | |[4]            |
+ +--------------------------------------+   |               | |               |
+ |                                      |   | Engine Demo   | | THTML & TCSS  |
+ | 3. Declarative & Reactive            |   +---------------+ +---------------+
+ | HTML-like tags, TCSS cascade &       |
+ | event-htmx.                          |
+ |                                      |
+ +--------------------------------------+
+
+  OxiTerm v0.7.0 - Open Source (MIT / Apache 2.0)github.com/slavek-is-hyperreal/
+
+Choices:
+ [1] link: Features Live Demos
+ [2] link: Quickstart 3 Step Guide
+ [3] link: Showcase Engine Demo
+ [4] link: Reference THTML TCSS
+ [5] link: github.com/slavek-is-hyperreal/oxiterm
+Type a number and press Enter. r = print the page again, q = quit.

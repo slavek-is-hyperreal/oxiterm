@@ -85,6 +85,10 @@ pub struct EventLoop {
     pub dbus_bridge: Option<oxiterm_a11y::DBusBridge>,
     /// Last ARIA-mirror JSON and the exact inputs it was built from (stage 5.1c).
     aria_cache: oxiterm_a11y::AriaCache,
+    /// Line editor and print state of the `A5` teletype level (idle at every other level).
+    pub teletype: crate::teletype::Teletype,
+    /// The render that is about to run was caused by a keystroke of the `A5` line editor.
+    teletype_solicited: bool,
     /// Correlation table maps child nodes to parent IDs.
     pub parent_map: HashMap<NodeId, NodeId>,
     /// Active interactive nodes array.
@@ -393,6 +397,8 @@ impl EventLoop {
             page_source,
             dbus_bridge: None,
             aria_cache: oxiterm_a11y::AriaCache::new(),
+            teletype: crate::teletype::Teletype::new(),
+            teletype_solicited: false,
             parent_map: HashMap::new(),
             focusable_nodes: Vec::new(),
             focused_node: None,
@@ -1610,6 +1616,10 @@ impl EventLoop {
     /// Drags are input-driven and do not wake at 60 fps without motion (F-02).
     /// Returns `(cadence_active, transitions_active)`.
     fn activity(&self) -> (bool, bool) {
+        // A5 prints text only: no media animation or transition ever needs a frame.
+        if self.session.terminal_profile.read().archaic_level.is_line_oriented() {
+            return (false, false);
+        }
         let has_active_transitions = self.animation_controller.has_active();
         let has_media_animations = self.has_active_animations();
         (has_media_animations || has_active_transitions, has_active_transitions)
@@ -1772,9 +1782,108 @@ impl EventLoop {
 
     /// Handles one input event (everything the old receive loop did per event).
     fn process_event(&mut self, event: InputEvent) -> EventOutcome {
-        let mut needs_render = false;
         self.host.touch_activity();
-        let is_input_focused = self.focused_node
+        // A5 (teletype): typed characters feed the line editor, never the page's key handling
+        // ('q' is not quit, Space is not scroll, Tab is not focus). Everything else (patches,
+        // navigation, resize) takes the normal path below and ends in a printed page.
+        if self.session.terminal_profile.read().archaic_level.is_line_oriented() {
+            match event {
+                InputEvent::KeyPress(key) => return self.teletype_key(key.codepoint),
+                InputEvent::TextInput(text) => {
+                    let mut outcome = EventOutcome::Handled { needs_render: false };
+                    for ch in text.chars() {
+                        outcome = self.teletype_key(ch);
+                        if matches!(outcome, EventOutcome::Quit) {
+                            break;
+                        }
+                    }
+                    return outcome;
+                }
+                other => return self.process_event_normal(other),
+            }
+        }
+        self.process_event_normal(event)
+    }
+
+    /// One typed character at the `A5` level: echo it, and run the line when Enter completes it.
+    fn teletype_key(&mut self, ch: char) -> EventOutcome {
+        use crate::teletype::{ChoiceKind, Command};
+        let (echo, cmd) = self.teletype.key(ch);
+        if !echo.is_empty() {
+            let _ = self.frame_sink.send_teletype(&echo);
+        }
+        let Some(cmd) = cmd else { return EventOutcome::Handled { needs_render: false } };
+        match cmd {
+            Command::None => EventOutcome::Handled { needs_render: false },
+            Command::Quit => EventOutcome::Quit,
+            Command::Redraw => {
+                self.teletype_solicited = true;
+                EventOutcome::Handled { needs_render: true }
+            }
+            Command::Activate(n) => {
+                let Some(choice) = self.teletype.choices.get(n - 1).cloned() else {
+                    return EventOutcome::Handled { needs_render: false };
+                };
+                // The menu on paper may be older than the page: refuse a stale number.
+                if !self.focusable_nodes.contains(&choice.id) {
+                    self.teletype.force_reprint();
+                    let _ = self.frame_sink.send_teletype(b"The page has changed; printing it again.\r\n");
+                    self.teletype_solicited = true;
+                    return EventOutcome::Handled { needs_render: true };
+                }
+                if matches!(choice.kind, ChoiceKind::Input { .. }) {
+                    // The value prompt is already on paper; the next line is the value.
+                    return EventOutcome::Handled { needs_render: false };
+                }
+                self.focused_node = Some(choice.id);
+                self.input_caret = None;
+                match self.get_htmx_node_and_target(choice.id) {
+                    Some((node_id, target)) => {
+                        if let Some(url) = target.strip_prefix("open:") {
+                            // SSH cannot open a browser; show where it would go (printable, capped).
+                            let msg = format!("This opens a web address, not possible here: {}\r\n> ", crate::teletype::ascii(&url.chars().take(120).collect::<String>()));
+                            let _ = self.frame_sink.send_teletype(msg.as_bytes());
+                            return EventOutcome::Handled { needs_render: false };
+                        }
+                        self.handle_htmx_target(node_id, &target);
+                    }
+                    None => {
+                        let _ = self.frame_sink.send_teletype(b"Nothing happens.\r\n> ");
+                        return EventOutcome::Handled { needs_render: false };
+                    }
+                }
+                self.teletype_solicited = true;
+                EventOutcome::Handled { needs_render: true }
+            }
+            Command::SetValue { id, value } => {
+                let Some(value) = value else {
+                    let _ = self.frame_sink.send_teletype(b"(kept)\r\n> ");
+                    return EventOutcome::Handled { needs_render: false };
+                };
+                if !self.focusable_nodes.contains(&id) {
+                    self.teletype.force_reprint();
+                    let _ = self.frame_sink.send_teletype(b"The page has changed; printing it again.\r\n");
+                    self.teletype_solicited = true;
+                    return EventOutcome::Handled { needs_render: true };
+                }
+                self.focused_node = Some(id);
+                self.input_caret = None;
+                let key = self.doc.get_node(id).and_then(|n| n.attrs.bind_value.clone());
+                if let Some(key) = key {
+                    self.session.state.write().set(key, crate::state::StateValue::Str(String::new()));
+                }
+                if !value.is_empty() {
+                    self.apply_text_to_focused_input(&value);
+                }
+                self.script.observe_external_state(&*self.session.state.read());
+                self.teletype_solicited = true;
+                EventOutcome::Handled { needs_render: true }
+            }
+        }
+    }
+
+    fn process_event_normal(&mut self, event: InputEvent) -> EventOutcome {
+        let mut needs_render = false;        let is_input_focused = self.focused_node
             .and_then(|id| self.doc.get_node(id))
             .map(|node| node.tag == oxiterm_proto::dom::NodeTag::Input)
             .unwrap_or(false);
@@ -2059,11 +2168,33 @@ impl EventLoop {
         }
         let archaic_level = self.session.terminal_profile.read().archaic_level;
         self.layout_engine.set_static_draggable(!archaic_level.allows_mouse());
+        let teletype_level = archaic_level.is_line_oriented();
+        // A5 prints the whole page: laid out at the line width, with no viewport minimum height.
+        let layout_cols = if teletype_level { crate::teletype::page_width(dims.cols) } else { dims.cols };
         // The viewport is the root's minimum height; content can grow past it.
-        self.layout_engine.set_viewport_rows(dims.rows);
+        self.layout_engine.set_viewport_rows(if teletype_level { 1 } else { dims.rows });
         let state_guard = self.session.state.read();
-        if let Ok(layout) = self.layout_engine.compute(&mut self.doc, dims.cols, self.scroll_offset, Some(&*state_guard)) {
+        if let Ok(layout) = self.layout_engine.compute(&mut self.doc, layout_cols, if teletype_level { 0 } else { self.scroll_offset }, Some(&*state_guard)) {
         self.total_height = layout.total_height;
+
+        if teletype_level {
+            let mut profile = self.session.terminal_profile.read().clone();
+            profile.is_web = false;
+            profile.playback_scope = self.session.id as u64;
+            let base_dir = self.source_path.as_ref().and_then(|p| p.parent());
+            let app_base_dir = self.session.app_base_dir.read().clone();
+            let page = crate::teletype::build_page(
+                &self.doc, &layout, &profile, base_dir, app_base_dir.as_deref(),
+                &self.focusable_nodes, &*state_guard, layout_cols,
+            );
+            let solicited = std::mem::take(&mut self.teletype_solicited);
+            if let Some(bytes) = self.teletype.on_page(page, self.now, solicited) {
+                if let Ok(true) = self.frame_sink.send_teletype(&bytes) {
+                    self.frame_limiter.record_frame(self.now);
+                }
+            }
+            return;
+        }
 
         let has_scroll = self.total_height > dims.rows;
         let viewport_h = if has_scroll {
@@ -5425,5 +5556,114 @@ mod tests {
             }), MonoTime::from_millis(350));
             assert_eq!(el.focused_node, Some(el.focusable_nodes[0]));
         }
+    }
+
+    /// Sink that only records what the `A5` level writes.
+    struct TeletypeSink(Arc<parking_lot::Mutex<Vec<u8>>>);
+    impl oxiterm_renderer::FrameSink for TeletypeSink {
+        fn send_frame(&mut self, _f: &CellBuffer, _b: &CellBuffer) -> anyhow::Result<bool> {
+            panic!("A5 must never draw a cell frame");
+        }
+        fn send_teletype(&mut self, bytes: &[u8]) -> anyhow::Result<bool> {
+            self.0.lock().extend_from_slice(bytes);
+            Ok(true)
+        }
+    }
+
+    fn a5_loop(src: &str) -> (EventLoop, Arc<SessionState>, Arc<parking_lot::Mutex<Vec<u8>>>) {
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.terminal_profile.write().resolve_archaic(Some("dumb"), None, oxiterm_proto::style::ArchaicPolicy::Auto);
+        assert_eq!(session.terminal_profile.read().archaic_level, oxiterm_proto::style::ArchaicLevel::A5);
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        let out = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        el.frame_sink = Box::new(TeletypeSink(out.clone()));
+        el.prepare_session();
+        el.tick(crate::clock::MonoTime::from_millis(100));
+        (el, session, out)
+    }
+
+    fn a5_type(el: &mut EventLoop, line: &str, at_ms: u64) -> StepOutcome {
+        use oxiterm_proto::input::{KeyEvent, KeyKind, KeyModifiers};
+        let mut last = StepOutcome::Continue;
+        for c in line.chars().chain(std::iter::once('\r')) {
+            last = el.handle_event(
+                InputEvent::KeyPress(KeyEvent { codepoint: c, modifiers: KeyModifiers::default(), kind: KeyKind::Press }),
+                crate::clock::MonoTime::from_millis(at_ms),
+            );
+            if matches!(last, StepOutcome::Quit) {
+                break;
+            }
+        }
+        el.tick(crate::clock::MonoTime::from_millis(at_ms + 40));
+        last
+    }
+
+    fn take(out: &Arc<parking_lot::Mutex<Vec<u8>>>) -> String {
+        let b = std::mem::take(&mut *out.lock());
+        assert!(!b.contains(&0x1b), "A5 wrote an escape byte: {:?}", String::from_utf8_lossy(&b));
+        String::from_utf8(b).unwrap()
+    }
+
+    #[test]
+    fn test_a5_teletype_numbered_choices_input_and_reprint() {
+        let src = r#"
+<box style="flex-direction: column; width: 60; height: 12;">
+    <text>Teletype shop</text>
+    <text bind-state="clicks">0</text>
+    <button event-htmx="inc:clicks">Add one</button>
+    <input bind-value="name" placeholder="Your name"></input>
+    <text bind-state="name"></text>
+    <box event-htmx="quit_demo:x"><text>Other action</text></box>
+</box>"#;
+        let (mut el, session, out) = a5_loop(src);
+        let first = take(&out);
+        assert!(first.contains("Teletype shop"), "{first}");
+        assert!(first.contains("button: Add one") && first.contains("input: Your name") && first.contains("action: Other action"), "{first}");
+        assert!(first.ends_with("> "), "{first:?}");
+
+        // `1` activates the button: the counter changes and the whole page is printed again.
+        a5_type(&mut el, "1", 1000);
+        assert_eq!(session.state.read().get("clicks").map(|v| v.to_string()), Some("1".to_string()));
+        let again = take(&out);
+        assert!(again.contains("Teletype shop") && again.contains("Choices:"), "{again}");
+
+        // `q` as the first character of a line is not an instant quit and not a scroll key.
+        // The input: `2` prompts, the next line is the value.
+        a5_type(&mut el, "2", 2000);
+        let prompt = take(&out);
+        assert!(prompt.contains("value: "), "{prompt}");
+        a5_type(&mut el, "quincy", 2100);
+        assert_eq!(session.state.read().get("name").map(|v| v.to_string()), Some("quincy".to_string()));
+        let shown = take(&out);
+        assert!(shown.contains("quincy"), "{shown}");
+
+        // Bad numbers are explained, `r` prints again, Enter alone only re-prompts.
+        a5_type(&mut el, "42", 4000);
+        assert!(take(&out).contains("No such choice"));
+        a5_type(&mut el, "r", 4100);
+        assert!(take(&out).contains("Teletype shop"));
+        a5_type(&mut el, "", 4200);
+        assert_eq!(take(&out), "\r\n> ");
+
+        // Quit.
+        assert!(matches!(a5_type(&mut el, "q", 5000), StepOutcome::Quit));
+    }
+
+    #[test]
+    fn test_a5_ignores_mouse_and_scroll_and_page_keys() {
+        use oxiterm_proto::input::{MouseAction, MouseButton, MouseInput};
+        let src = r#"<box style="width: 40; height: 4;"><button event-htmx="inc:c">Go</button></box>"#;
+        let (mut el, session, out) = a5_loop(src);
+        take(&out);
+        assert!(!el.handle_mouse_event(MouseInput { col: 2, row: 1, button: MouseButton::Left, action: MouseAction::Press, modifiers: Default::default() }));
+        for ev in [InputEvent::ScrollDown, InputEvent::ScrollUp] {
+            el.handle_event(ev, crate::clock::MonoTime::from_millis(300));
+        }
+        el.tick(crate::clock::MonoTime::from_millis(400));
+        assert!(session.state.read().get("c").is_none(), "nothing was activated");
+        assert_eq!(take(&out), "", "no output without a change");
+        assert_eq!(el.next_deadline(crate::clock::MonoTime::from_millis(400)), None, "an idle A5 session has no timers");
     }
 }

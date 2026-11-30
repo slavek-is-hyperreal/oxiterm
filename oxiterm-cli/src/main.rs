@@ -67,7 +67,7 @@ enum Commands {
         /// Enable accessibility mode
         #[arg(long)]
         a11y: bool,
-        /// Archaic terminal degradation policy (`auto` or forced `A0`..`A4`, O-25).
+        /// Archaic terminal degradation policy (`auto` or forced `A0`..`A5`, O-25).
         #[arg(long, default_value = "auto")]
         archaic: oxiterm_proto::style::ArchaicPolicy,
     },

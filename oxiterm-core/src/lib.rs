@@ -17,4 +17,5 @@ pub mod page_source;
 pub mod script;
 pub mod session_state;
 pub mod state;
+pub mod teletype;
 pub mod throttle;

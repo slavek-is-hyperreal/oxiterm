@@ -267,7 +267,7 @@ impl SessionRegistry {
     }
 }
 
-/// ANSI compatible frame writer with archaic terminal degradation support (`A0`..`A4`).
+/// ANSI compatible frame writer with archaic terminal degradation support (`A0`..`A5`).
 pub struct AnsiFrameSink {
     output_tx: crate::backpressure::BoundedFrameChannel<Vec<u8>>,
     session_state: Option<Arc<SessionState>>,
@@ -330,6 +330,12 @@ impl oxiterm_renderer::FrameSink for AnsiFrameSink {
     fn send_frame(&mut self, front: &oxiterm_renderer::CellBuffer, back: &oxiterm_renderer::CellBuffer) -> anyhow::Result<bool> {
         use oxiterm_proto::style::ArchaicLevel;
         let level = self.archaic_level();
+
+        // A5 never draws a cell frame: the event loop prints pages through `send_teletype`.
+        if level.is_line_oriented() {
+            self.last_level = level;
+            return Ok(false);
+        }
 
         if level == ArchaicLevel::A0 && self.last_level == ArchaicLevel::A0 {
             let commands = oxiterm_renderer::DiffEngine::diff(front, back);
@@ -410,6 +416,21 @@ impl oxiterm_renderer::FrameSink for AnsiFrameSink {
         }
     }
 
+    fn send_teletype(&mut self, bytes: &[u8]) -> anyhow::Result<bool> {
+        if bytes.is_empty() {
+            return Ok(false);
+        }
+        // Only a line-oriented session may receive plain text lines: any other level has a
+        // terminal state (alt screen, attributes) that raw text would corrupt.
+        if !self.archaic_level().is_line_oriented() {
+            return Ok(false);
+        }
+        match self.output_tx.try_send(bytes.to_vec()) {
+            crate::backpressure::SendResult::Sent => Ok(true),
+            crate::backpressure::SendResult::Dropped | crate::backpressure::SendResult::Closed => Ok(false),
+        }
+    }
+
     fn setup(&mut self) -> anyhow::Result<()> {
         use oxiterm_proto::style::ArchaicLevel;
         let level = self.archaic_level();
@@ -429,6 +450,8 @@ impl oxiterm_renderer::FrameSink for AnsiFrameSink {
             ArchaicLevel::A4 => {
                 initial_clear.extend_from_slice(b"\x1b[2J\x1b[H");
             }
+            // A5: not a single escape byte; the first printed page is the greeting.
+            ArchaicLevel::A5 => return Ok(()),
         }
         let _ = self.output_tx.try_send(initial_clear);
         Ok(())
@@ -437,6 +460,9 @@ impl oxiterm_renderer::FrameSink for AnsiFrameSink {
     fn clear_screen(&mut self) -> anyhow::Result<()> {
         use oxiterm_proto::style::ArchaicLevel;
         let level = self.archaic_level();
+        if level.is_line_oriented() {
+            return Ok(());
+        }
         let mut clear_seq = Vec::new();
         if level.allows_graphics() {
             clear_seq.extend_from_slice(&oxiterm_renderer::render::kitty::KittyImageManager::delete_all_placements());
@@ -473,6 +499,9 @@ impl Drop for AnsiFrameSink {
             }
             ArchaicLevel::A4 => {
                 cleanup.extend_from_slice(b"\x1b[2J\x1b[H");
+            }
+            ArchaicLevel::A5 => {
+                cleanup.extend_from_slice(b"\r\nBye.\r\n");
             }
         }
         let _ = self.output_tx.try_send(cleanup);

@@ -88,6 +88,7 @@ pub fn negotiate_capabilities(channel: ChannelId, session: &mut Session) -> Resu
 /// - `A2`: DA1 query, SGR mouse tracking (no Kitty probe).
 /// - `A3`: DA1 query only under `Auto` (no mouse tracking requested, no Kitty probe).
 /// - `A4`: no ANSI capability probes or mouse tracking sent (VT52-safe).
+/// - `A5`: nothing is sent; the server never writes an escape sequence to a dumb terminal.
 pub fn negotiate_capabilities_for(
     channel: ChannelId,
     session: &mut Session,
@@ -115,7 +116,8 @@ pub fn negotiate_capabilities_for(
                 send_da1_query(channel, session)?;
             }
         }
-        ArchaicLevel::A4 => {}
+        // A4 (VT52) and A5 (dumb): no probe, no mode request, nothing a plain terminal could echo.
+        ArchaicLevel::A4 | ArchaicLevel::A5 => {}
     }
     Ok(())
 }
