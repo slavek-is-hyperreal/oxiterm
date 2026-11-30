@@ -212,7 +212,9 @@ impl SmallPool {
         if s == 0 {
             return 0;
         }
-        let n = (SLAB_SIZE - SLAB_HDR) / sz;
+        // SLAB_REQ, not SLAB_SIZE: the dlmalloc chunk ends 4 bytes before the next slab boundary; counting
+        // from SLAB_SIZE let the last 8-byte block overwrite the next chunk's size word (BAD ACTOR 8.N F1).
+        let n = (SLAB_REQ - SLAB_HDR) / sz;
         let first = s + SLAB_HDR;
         // Thread blocks 1..n; block 0 is returned.
         let mut b = first + sz;
