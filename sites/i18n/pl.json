@@ -621,6 +621,7 @@
       "ts": "Dla programistów TypeScript",
       "tour": "Wycieczka",
       "course": "Kurs",
+      "reference": "Dokumentacja",
       "roadmap": "Plan"
     },
     "pages": {
@@ -863,8 +864,8 @@
       "course": {
         "title": "Kurs: od zera do bohatera",
         "h1": "Kurs: od zera do bohatera",
-        "desc": "Planowany kurs od pierwszej zmiennej do małej sztucznej inteligencji, po polsku i angielsku, ze ścieżką dla rodzica i dziecka.",
-        "lead": "Wkrótce. Każda lekcja będzie krótkim tekstem, edytorem, przyciskiem Uruchom i automatyczną oceną, z poprawkami kompilatora jako podpowiedziami. Oto plan.",
+        "desc": "Kurs od pierwszej zmiennej do małego projektu, po polsku i po angielsku: krótkie lekcje, edytor na stronie i automatyczne sprawdziany działające w Twojej przeglądarce.",
+        "lead": "Krótkie lekcje z edytorem na stronie. Napisz kod, naciśnij Uruchom, żeby zobaczyć, jak działa, i Sprawdź odpowiedzi, żeby zobaczyć, które części są dobre. Nic nie trzeba instalować, nic nie opuszcza Twojej przeglądarki.",
         "blocks": [
           {
             "t": "widget",
@@ -876,11 +877,23 @@
           },
           {
             "t": "p",
-            "x": "Pierwsze poziomy będą miały dwa głosy: jeden dla dziecka, drugi dla dorosłego obok. Każdy przykład i rozwiązanie będzie sprawdzany w CI, więc kurs się nie zestarzeje."
+            "x": "Pierwsze poziomy dostaną dwa głosy: jeden dla dziecka, drugi dla dorosłego obok. Każdy przykład i rozwiązanie sprawdza zautomatyzowany test, więc kurs nie może się zestarzeć."
           },
           {
             "t": "note",
-            "x": "Jeszcze niezbudowane. Przycisk Uruchom działa już na placu zabaw; lekcje i ocenianie trzeba jeszcze napisać."
+            "x": "Poziomy 0-2 są już tutaj, w wersji tekstowej. Wersja, w której programy rysują obrazki, przyjdzie później. Lekcje to pierwsze wersje robocze: jeśli jakieś zdanie Cię myli, to błąd kursu, a nie Twój."
+          }
+        ]
+      },
+      "reference": {
+        "title": "Dokumentacja",
+        "h1": "Dokumentacja",
+        "desc": "Lista zmian, biblioteka standardowa, różnice względem TypeScript i każdy kod błędu OxiScript, wygenerowane z dokumentacji projektu.",
+        "lead": "Tu sprawdzasz szczegóły. Strony są generowane z plików w repozytorium, więc zgadzają się z wersją narzędzi na tej stronie.",
+        "blocks": [
+          {
+            "t": "widget",
+            "id": "reference"
           }
         ]
       },
@@ -991,15 +1004,15 @@
       "levels": [
         {
           "name": "Poziom 0, Zero:",
-          "text": "czym jest zmienna; rysowanie żółwiem."
+          "text": "wartości, liczby, decyzje, pętle, funkcje, tekst, Result."
         },
         {
           "name": "Poziom 1, Uczeń:",
-          "text": "podstawy języka, małe programy."
+          "text": "własne typy, listy, typy sum, obróbka tekstu."
         },
         {
           "name": "Poziom 2, Rzemieślnik:",
-          "text": "większy projekt: Wąż."
+          "text": "klasy, mapy i zbiory, błędy z ?, testy i prawa, kalkulator."
         },
         {
           "name": "Poziom 3, Inżynier:",
@@ -1087,6 +1100,74 @@
           }
         ]
       }
+    },
+    "lesson": {
+      "course": "Kurs",
+      "level": "Poziom {n}: {name}",
+      "count": "Lekcja {i} z {n}",
+      "editor": "Twój kod",
+      "run": "Uruchom",
+      "check": "Sprawdź odpowiedzi",
+      "reset": "Zacznij od nowa",
+      "resetConfirm": "Naciśnij jeszcze raz, by potwierdzić",
+      "resetAsk": "To wyrzuci Twoje zmiany. Naciśnij przycisk jeszcze raz, by potwierdzić.",
+      "resetDone": "Wróciłeś do kodu początkowego.",
+      "ready": "Gotowe. Zmień kod, potem go uruchom albo sprawdź odpowiedzi.",
+      "checking": "Sprawdzam...",
+      "checksTitle": "Sprawdziany",
+      "solution": "Pokaż rozwiązanie",
+      "solutionNote": "Najpierw spróbuj sam. Podglądanie jest dozwolone, ale uczy dopiero własne pisanie.",
+      "allPass": "Wszystkie sprawdziany zaliczone. Brawo!",
+      "somePass": "Zaliczone sprawdziany: {n} z {m}.",
+      "needsFn": "Sprawdziany nie znalazły w Twoim kodzie tego, czego potrzebują (na przykład funkcji o oczekiwanej nazwie i parametrach). Porównaj kod z początkowym.",
+      "state_pass": "zaliczony",
+      "state_fail": "jeszcze nie",
+      "state_trap": "przerwany",
+      "state_notrun": "nie uruchomiony",
+      "state_checking": "sprawdzam",
+      "next": "Następna lekcja",
+      "prev": "Poprzednia lekcja",
+      "toCourse": "Wszystkie lekcje",
+      "later": "Później"
+    },
+    "reference": {
+      "englishNote": "Ta strona jest wygenerowana z dokumentacji projektu i jest po angielsku. Komunikaty kompilatora zostają po angielsku; ich tłumaczenia są w planach.",
+      "items": {
+        "changelog": {
+          "title": "Lista zmian",
+          "desc": "Co zmieniło się w każdym wydaniu OxiScript."
+        },
+        "std": {
+          "title": "Biblioteka standardowa",
+          "desc": "Każda funkcja z std/math, std/string, std/array, std/result i std/collections."
+        },
+        "differences": {
+          "title": "Różnice względem TypeScript",
+          "desc": "Co wygląda tak samo, a takie nie jest, z kompletnymi przykładami, które się kompilują."
+        },
+        "codes": {
+          "title": "Kody błędów",
+          "desc": "Każdy kod, który może zgłosić kompilator (OXS-E0005 i pozostałe), ze znaczeniem i sposobem naprawy."
+        },
+        "llms": {
+          "title": "llms.txt",
+          "desc": "Cały język na jednej stronie, napisany dla modeli AI."
+        }
+      },
+      "colCode": "Kod",
+      "colSeverity": "Rodzaj",
+      "colTitle": "Znaczenie",
+      "severityError": "błąd",
+      "severityWarning": "ostrzeżenie",
+      "severityNote": "uwaga",
+      "severityInternal": "błąd wewnętrzny",
+      "phase": "zgłasza",
+      "message": "Komunikat",
+      "howToFix": "Jak naprawić",
+      "exampleBad": "Przykład, który się nie udaje",
+      "exampleGood": "To samo, naprawione",
+      "explainCli": "W terminalu: oxi explain {code}",
+      "allCodes": "Wszystkie kody błędów"
     }
   }
 }

@@ -1,0 +1,39 @@
+import { Log } from "host:log";
+import { split } from "std/string";
+import { Map, Set } from "std/collections";
+
+// Lesson 11: maps and sets.
+
+// How many times does each word appear? Words are separated by single spaces.
+// countWords("a b a") gives a map with a -> 2 and b -> 1.
+function countWords(text: string): Map<string, i32> {
+  const counts = new Map<string, i32>();
+  for (const word of split(text, " ")) {
+    if (word.byteLength > 0) {
+      counts.set(word, counts.getOr(word, 0) + 1);
+    }
+  }
+  return counts;
+}
+
+// How many different numbers are in the list? [1, 2, 2, 3, 1] has 3.
+function uniqueCount(xs: i32[]): i32 {
+  const seen = new Set<i32>();
+  for (const x of xs) {
+    seen.add(x);
+  }
+  return seen.size();
+}
+
+// Does any number appear twice?
+function hasDuplicates(xs: i32[]): bool {
+  return uniqueCount(xs) !== xs.length;
+}
+
+export function main(log: Log): void {
+  const counts = countWords("the cat and the dog and the bird");
+  for (const word of counts.keys()) {
+    log.write(2, `${word}: ${counts.getOr(word, 0)}`);
+  }
+  log.write(2, `unique: ${uniqueCount([1, 2, 2, 3, 1])}`);
+}

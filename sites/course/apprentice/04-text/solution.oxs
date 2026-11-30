@@ -1,0 +1,45 @@
+import { Log } from "host:log";
+import { split, trim, parseInt32 } from "std/string";
+import { join } from "std/array";
+import { unwrapOr } from "std/result";
+
+// Lesson 9: working with text.
+
+// How many words? Words are separated by single spaces: "a b c" has 3, "" has 0.
+// split(text, " ") cuts the text into pieces. Ignore pieces that are empty.
+function wordCount(text: string): i32 {
+  let n = 0;
+  for (const piece of split(text, " ")) {
+    if (piece.byteLength > 0) {
+      n = n + 1;
+    }
+  }
+  return n;
+}
+
+// Join words with dashes: ["a", "b", "c"] gives "a-b-c".
+function dashed(words: string[]): string {
+  return join(words, "-");
+}
+
+// Read a number from text, ignoring spaces around it: " 12 " gives 12.
+// When the text is not a number, give 0.
+// parseInt32(text) gives a Result; unwrapOr(result, fallback) takes the value or the fallback.
+function parseScore(s: string): i32 {
+  return unwrapOr(parseInt32(trim(s)), 0);
+}
+
+// Add up scores separated by commas: "10, 20, x, 5" gives 35 (the x counts as 0).
+function totalScore(text: string): i32 {
+  let sum = 0;
+  for (const part of split(text, ",")) {
+    sum = sum + parseScore(part);
+  }
+  return sum;
+}
+
+export function main(log: Log): void {
+  log.write(2, `words: ${wordCount("one two three")}`);
+  log.write(2, dashed(["a", "b", "c"]));
+  log.write(2, `total: ${totalScore("10, 20, x, 5")}`);
+}

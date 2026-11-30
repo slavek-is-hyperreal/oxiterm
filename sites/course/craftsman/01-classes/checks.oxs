@@ -1,0 +1,42 @@
+function check_deposit(): string | null {
+  const w = new Wallet();
+  w.deposit(30);
+  w.deposit(12);
+  if (w.balance !== 42) {
+    return `after depositing 30 and 12 the balance should be 42, but it is ${w.balance}`;
+  }
+  return null;
+}
+
+function check_spend(): string | null {
+  const w = new Wallet();
+  w.deposit(20);
+  if (!w.spend(5)) {
+    return `spending 5 out of 20 should work`;
+  }
+  if (w.balance !== 15) {
+    return `after spending 5 out of 20 the balance should be 15, but it is ${w.balance}`;
+  }
+  return null;
+}
+
+function check_too_much(): string | null {
+  const w = new Wallet();
+  w.deposit(20);
+  if (w.spend(21)) {
+    return `spending 21 out of 20 should not work`;
+  }
+  if (w.balance !== 20) {
+    return `a spend that fails must not change the balance, but it is now ${w.balance}`;
+  }
+  return null;
+}
+
+function check_shared(): string | null {
+  const w = new Wallet();
+  topUp(w);
+  if (w.balance !== 10) {
+    return `topUp(w) should change the wallet you gave it (balance 10), but the balance is ${w.balance}`;
+  }
+  return null;
+}

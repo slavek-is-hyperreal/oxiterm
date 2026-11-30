@@ -621,6 +621,7 @@
       "ts": "For TypeScript developers",
       "tour": "Tour",
       "course": "Course",
+      "reference": "Reference",
       "roadmap": "Roadmap"
     },
     "pages": {
@@ -863,8 +864,8 @@
       "course": {
         "title": "Course: zero to hero",
         "h1": "Course: zero to hero",
-        "desc": "A planned course from the first variable to a small AI, in English and Polish, with a parent and child track.",
-        "lead": "Coming. Every lesson will be a short text, an editor, a Run button and automatic grading, with the compiler's fixes as hints. This is the outline.",
+        "desc": "A course from the first variable to a small project, in English and Polish: short lessons, an editor in the page, and automatic checks that run in your browser.",
+        "lead": "Short lessons with an editor in the page. Write the code, press Run to see it work, press Check answers to see which parts are right. Nothing to install, nothing leaves your browser.",
         "blocks": [
           {
             "t": "widget",
@@ -876,11 +877,23 @@
           },
           {
             "t": "p",
-            "x": "The first levels will have two voices: one for a child, one for the adult beside them. Every example and solution will be checked in CI, so the course cannot rot."
+            "x": "The first levels will have two voices: one for a child, one for the adult beside them. Every example and solution is checked by an automated test, so the course cannot rot."
           },
           {
             "t": "note",
-            "x": "Not built yet. The Run button now works in the playground; the lessons and the grading still have to be written."
+            "x": "Levels 0 to 2 are here, as text. A version where programs draw pictures comes later. Lessons are first drafts: if a sentence confuses you, that is a bug in the course, not in you."
+          }
+        ]
+      },
+      "reference": {
+        "title": "Reference",
+        "h1": "Reference",
+        "desc": "The changelog, the standard library, the differences from TypeScript and every reason code of OxiScript, generated from the project's documentation.",
+        "lead": "Where to look things up. These pages are generated from the files in the repository, so they match the version of the tools on this site.",
+        "blocks": [
+          {
+            "t": "widget",
+            "id": "reference"
           }
         ]
       },
@@ -991,15 +1004,15 @@
       "levels": [
         {
           "name": "Level 0, Zero:",
-          "text": "what a variable is; drawing with a turtle."
+          "text": "values, numbers, decisions, loops, functions, text, Result."
         },
         {
           "name": "Level 1, Apprentice:",
-          "text": "the basics of the language, small programs."
+          "text": "your own types, lists, unions, text processing."
         },
         {
           "name": "Level 2, Craftsman:",
-          "text": "a bigger project: Snake."
+          "text": "classes, maps and sets, errors with ?, tests and laws, a calculator."
         },
         {
           "name": "Level 3, Engineer:",
@@ -1087,6 +1100,74 @@
           }
         ]
       }
+    },
+    "lesson": {
+      "course": "Course",
+      "level": "Level {n}: {name}",
+      "count": "Lesson {i} of {n}",
+      "editor": "Your code",
+      "run": "Run",
+      "check": "Check answers",
+      "reset": "Start over",
+      "resetConfirm": "Press again to confirm",
+      "resetAsk": "This throws away your changes. Press the button again to confirm.",
+      "resetDone": "Back to the starter code.",
+      "ready": "Ready. Edit the code, then Run it or Check answers.",
+      "checking": "Checking...",
+      "checksTitle": "Checks",
+      "solution": "Show a solution",
+      "solutionNote": "Try first. Looking is allowed, but typing it yourself is what teaches.",
+      "allPass": "All checks passed. Well done!",
+      "somePass": "{n} of {m} checks passed.",
+      "needsFn": "The checks could not find what they need in your code (for example a function with the expected name and parameters). Compare it with the starter code.",
+      "state_pass": "passed",
+      "state_fail": "not yet",
+      "state_trap": "stopped",
+      "state_notrun": "not run",
+      "state_checking": "checking",
+      "next": "Next lesson",
+      "prev": "Previous lesson",
+      "toCourse": "All lessons",
+      "later": "Coming later"
+    },
+    "reference": {
+      "englishNote": "This page is generated from the project's documentation and is in English. Compiler messages stay in English; translations of them are planned.",
+      "items": {
+        "changelog": {
+          "title": "Changelog",
+          "desc": "What changed in every OxiScript release."
+        },
+        "std": {
+          "title": "Standard library",
+          "desc": "Every function of std/math, std/string, std/array, std/result and std/collections."
+        },
+        "differences": {
+          "title": "Differences from TypeScript",
+          "desc": "What looks the same but is not, with whole examples that compile."
+        },
+        "codes": {
+          "title": "Reason codes",
+          "desc": "Every code the compiler can report (OXS-E0005 and the rest), with its meaning and a fix."
+        },
+        "llms": {
+          "title": "llms.txt",
+          "desc": "The whole language on one page, written for AI models."
+        }
+      },
+      "colCode": "Code",
+      "colSeverity": "Kind",
+      "colTitle": "Meaning",
+      "severityError": "error",
+      "severityWarning": "warning",
+      "severityNote": "note",
+      "severityInternal": "internal error",
+      "phase": "reported by",
+      "message": "Message",
+      "howToFix": "How to fix",
+      "exampleBad": "An example that fails",
+      "exampleGood": "The same, fixed",
+      "explainCli": "In a terminal: oxi explain {code}",
+      "allCodes": "All reason codes"
     }
   }
 }

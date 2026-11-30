@@ -1,0 +1,21 @@
+import { Log } from "host:log";
+
+// Lesson 5: when something can go wrong.
+
+// Divide a by b. Dividing by zero is not possible: give back an Err with the text
+// "cannot divide by zero". Otherwise give back Ok with the result.
+function divide(a: i32, b: i32): Result<i32, string> {
+  return Ok(0);
+}
+
+// Say what happened, in words:
+//   describe(10, 2) is "10 / 2 = 5"
+//   describe(1, 0)  is "error: cannot divide by zero"
+function describe(a: i32, b: i32): string {
+  return "";
+}
+
+export function main(log: Log): void {
+  log.write(2, describe(10, 2));
+  log.write(2, describe(1, 0));
+}

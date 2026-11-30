@@ -1,0 +1,30 @@
+import { Log } from "host:log";
+import { sortI32, first } from "std/array";
+
+// Lesson 7: lists of values.
+
+// Only the even numbers, in the same order: [1, 2, 3, 4] gives [2, 4].
+function onlyEven(xs: i32[]): i32[] {
+  return [];
+}
+
+// Every number doubled: [1, 2, 3] gives [2, 4, 6].
+function doubled(xs: i32[]): i32[] {
+  return xs;
+}
+
+// All the numbers added up. An empty list gives 0.
+function total(xs: i32[]): i32 {
+  return 0;
+}
+
+// The smallest number, or null when the list is empty. Sort first, then take the first one.
+function smallest(xs: i32[]): i32 | null {
+  return null;
+}
+
+export function main(log: Log): void {
+  const xs = [5, 2, 8, 3];
+  log.write(2, `even: ${onlyEven(xs).length} of ${xs.length}`);
+  log.write(2, `total: ${total(xs)}`);
+}
