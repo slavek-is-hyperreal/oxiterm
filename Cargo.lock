@@ -3140,6 +3140,7 @@ dependencies = [
  "oxiscript-lower",
  "oxiscript-playground",
  "oxiscript-syntax",
+ "oxiscript-wasm",
  "serde_json",
  "toml",
 ]

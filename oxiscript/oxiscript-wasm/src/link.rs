@@ -52,6 +52,21 @@ pub(crate) const RUNTIME_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "
 pub(crate) const RUNTIME_WASM_DEBUG: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/oxiscript_rc_debug.wasm"));
 
+/// Embedded 8.N bridge blob: the runtime plus the linked Rust crates (`oxiscript-rtbridge`,
+/// features `miniz,regex,json`), built by `build.rs` under the `rust-bridge` Cargo feature.
+#[cfg(feature = "rust-bridge")]
+pub(crate) const RUNTIME_WASM_BRIDGE: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/oxiscript_rtbridge.wasm"));
+
+/// Which embedded runtime a program is linked with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RtSel {
+    Plain,
+    Debug,
+    /// The runtime plus linked Rust crates (the program imports `oxb_*` functions).
+    Bridge,
+}
+
 /// Temporary export emitted by the compiler in `RuntimeMode::Linked` so the
 /// merger can wire the runtime's `("oxi:rt", "oxi_set_trap")` import to it;
 /// stripped from the final merged export section.
@@ -426,8 +441,26 @@ fn inspect_and_cache(wasm: &'static [u8]) -> Result<CachedRuntime, String> {
     })
 }
 
-fn cached_runtime(debug_runtime: bool) -> Result<&'static CachedRuntime, Diagnostic> {
-    if debug_runtime {
+fn cached_runtime(sel: RtSel) -> Result<&'static CachedRuntime, Diagnostic> {
+    if sel == RtSel::Bridge {
+        #[cfg(feature = "rust-bridge")]
+        {
+            static BRIDGE_INFO: OnceLock<Result<CachedRuntime, String>> = OnceLock::new();
+            return BRIDGE_INFO
+                .get_or_init(|| inspect_and_cache(RUNTIME_WASM_BRIDGE))
+                .as_ref()
+                .map_err(|e| err(e.clone()));
+        }
+        #[cfg(not(feature = "rust-bridge"))]
+        {
+            return Err(Diagnostic::new(
+                crate::E_CONFIG,
+                "this build of the compiler cannot link Rust crates (`rust:` imports): the `rust-bridge` Cargo feature of `oxiscript-wasm` is off",
+                None,
+            ));
+        }
+    }
+    if sel == RtSel::Debug {
         #[cfg(feature = "debug-runtime")]
         {
             static DEBUG_INFO: OnceLock<Result<CachedRuntime, String>> = OnceLock::new();
@@ -451,8 +484,8 @@ fn cached_runtime(debug_runtime: bool) -> Result<&'static CachedRuntime, Diagnos
         .map_err(|e| err(e.clone()))
 }
 
-pub(crate) fn runtime_layout(debug_runtime: bool) -> Result<RuntimeLayout, Diagnostic> {
-    Ok(cached_runtime(debug_runtime)?.layout)
+pub(crate) fn runtime_layout(sel: RtSel) -> Result<RuntimeLayout, Diagnostic> {
+    Ok(cached_runtime(sel)?.layout)
 }
 
 struct Remapper<'a> {
@@ -531,10 +564,10 @@ fn reencode_preparsed(
 pub(crate) fn merge(
     program_wasm: &[u8],
     static_end: u32,
-    debug_runtime: bool,
+    sel: RtSel,
 ) -> Result<(Vec<u8>, usize), Diagnostic> {
     let p = parse_module(program_wasm)?;
-    let cached = cached_runtime(debug_runtime)?;
+    let cached = cached_runtime(sel)?;
     let r = &cached.parsed;
 
     // 1. Deduplicated types.

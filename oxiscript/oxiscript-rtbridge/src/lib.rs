@@ -1,4 +1,4 @@
-//! OxiScript runtime plus linked Rust libraries (stage 8.N, slice 1).
+//! `OxiScript` runtime plus linked Rust libraries (stage 8.N, slice 1).
 //!
 //! This crate is the **guest side** of `import { f } from "rust:<crate>"`. Built for
 //! `wasm32-unknown-unknown` as a `cdylib` it is the memory runtime (`oxiscript-rc`, which
@@ -8,18 +8,18 @@
 //! reached through the same `oxi:rt` import mechanism and none of them is exported by the
 //! final module. See `docs/stages/8.N/implementation-slice1.md`.
 //!
-//! # Binding format (slice 1, hand-written "oxi-bindgen-lite")
+//! # Binding format (slice 1, hand-written)
 //!
-//! One binding = three small things that must agree (a test checks it):
+//! One binding = three small things that must agree (the end-to-end tests check it):
 //!
 //! 1. a pure Rust function over Rust types (`miniz::zlib_compress(&[u8], i32) -> Vec<u8>`),
 //!    which is also what the native differential tests call;
-//! 2. an `extern "C"` export `oxb_<crate>_<fn>` (wasm32 only) generated from a signature
-//!    by [`bind!`](crate::bind): numbers are plain Wasm values, `string`/`u8[]` arrive as
-//!    `(ptr, len)` pointing at the program's own bytes (borrowed, never freed here), the
-//!    result is one `i32` following the *result protocol* below;
-//! 3. the bundled OxiScript shim `oxiscript/oxiscript-check/rustlib/<crate>.oxs` which
-//!    declares the export with `@extern("oxb_<crate>_<fn>")` and wraps it in the
+//! 2. an `extern "C"` export `oxb_<crate>_<fn>` (wasm32 only): numbers are plain Wasm
+//!    values, `string`/`u8[]` arrive as `(ptr, len)` pointing at the program's own bytes
+//!    (borrowed, never freed here), the result is one `i32` following the *result protocol*
+//!    below;
+//! 3. the bundled `OxiScript` shim `oxiscript/rustlib/<crate>.oxs`, which declares the
+//!    export with `@intrinsic("rust:oxb_<crate>_<fn>")` and wraps it in the
 //!    `Result<T, string>` the program sees.
 //!
 //! # Result protocol
@@ -27,7 +27,7 @@
 //! A binding returns an `i32` `r`. `r >= 0`: success; for bindings that produce bytes `r` is
 //! their length and the bytes are *pending* (kept in this module) until the shim calls
 //! `oxb_take(out_ptr, out_len)` with a buffer of exactly `r` bytes it allocated in
-//! OxiScript; a scalar result (for example a bool) is `r` itself and nothing is pending.
+//! `OxiScript`; a scalar result (for example a `bool`) is `r` itself and nothing is pending.
 //! `r == NONE` (`i32::MIN`): "no value" (`T | null`). Any other `r < 0`: error, the UTF-8
 //! message of length `-(r + 1)` is pending and fetched the same way. Pending bytes never
 //! survive past `oxb_take` and never accumulate: the next result replaces them.

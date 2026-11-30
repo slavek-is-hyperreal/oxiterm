@@ -338,7 +338,9 @@ impl<'a> Verifier<'a> {
 
     fn import(&mut self, i: &Import) {
         let ctx = format!("import @{}", i.name);
-        let module_ok = i
+        // `oxi:rt` is the linked runtime (8.N: the `rust:` bridge exports): resolved by the linker, never a host capability.
+        let module_ok = i.module == "oxi:rt"
+            || i
             .module
             .strip_prefix("host:")
             .and_then(|r| r.rsplit_once('@'))

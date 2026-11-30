@@ -1,6 +1,6 @@
-//! `regex` (MIT OR Apache-2.0): is_match / find / replace_all over strings.
+//! `regex` (MIT OR Apache-2.0): `is_match` / `find` / `replace_all` over strings.
 //!
-//! # ReDoS decision (D-14, roadmap 8.N)
+//! # `ReDoS` decision (D-14, roadmap 8.N)
 //!
 //! The `regex` crate matches in time linear in the haystack (finite automata, no
 //! backtracking blow-up), and every Wasm instruction it executes is fuel-metered like the

@@ -99,7 +99,8 @@ pub fn flatten(t: &Ty, out: &mut Vec<WasmTy>) {
 pub fn verify_imports(m: &Module, interfaces: &[Interface]) -> Vec<VerifyError> {
     let mut errs = Vec::new();
     let mut e = |msg: String| errs.push(VerifyError { func: None, msg });
-    for imp in &m.imports {
+    // `oxi:rt` imports are resolved by the linker against the linked runtime (8.N bridge), not granted by a host
+    for imp in m.imports.iter().filter(|i| i.module != "oxi:rt") {
         let Some(itf) = interfaces.iter().find(|i| i.import_module() == imp.module) else {
             e(format!(
                 "OXS-E0400: import @{} needs `{}`, which the host did not grant",

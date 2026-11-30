@@ -258,6 +258,23 @@ impl<'c, 'a> Lw<'c, 'a> {
         name
     }
 
+    /// An import of the linked runtime (`oxi:rt`): the `oxb_*` exports of the 8.N bridge blob.
+    pub fn rt_import(&mut self, field: &str, params: Vec<It>, ret: It) -> String {
+        let key = ("oxi:rt".to_string(), field.to_string());
+        if let Some(n) = self.imports.get(&key) {
+            return n.clone();
+        }
+        let name = format!("rt.{}", sanitize(field));
+        self.out.imports.push(ir::Import {
+            name: name.clone(),
+            module: "oxi:rt".to_string(),
+            field: field.to_string(),
+            sig: ir::Sig { params, rets: vec![ret] },
+        });
+        self.imports.insert(key, name.clone());
+        name
+    }
+
     pub fn find_interface(&self, module: &str, version: u32) -> Option<usize> {
         self.interfaces
             .iter()

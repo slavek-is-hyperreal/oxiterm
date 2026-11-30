@@ -140,6 +140,20 @@ fn build_rc(
     encoded_flags: &str,
     debug_profile: bool,
 ) {
+    build_wasm_lib(rc_dir, "oxiscript_rc", &[], target_dir, out_dir, encoded_flags, debug_profile);
+}
+
+/// Build one `wasm32-unknown-unknown` cdylib of the workspace (the runtime, or the 8.N bridge blob) and copy it
+/// to `OUT_DIR` (`<lib>.wasm`, `<lib>_debug.wasm` for the debug profile).
+fn build_wasm_lib(
+    rc_dir: &Path,
+    lib: &str,
+    features: &[&str],
+    target_dir: &Path,
+    out_dir: &Path,
+    encoded_flags: &str,
+    debug_profile: bool,
+) {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let mut cmd = Command::new(cargo);
     cmd.args([
@@ -153,6 +167,9 @@ fn build_rc(
         "--target-dir",
         target_dir.to_str().unwrap(),
     ]);
+    if !features.is_empty() {
+        cmd.args(["--features", &features.join(",")]);
+    }
     if !debug_profile {
         cmd.arg("--release");
     }
@@ -200,11 +217,11 @@ fn build_rc(
     let built = target_dir
         .join("wasm32-unknown-unknown")
         .join(subdir)
-        .join("oxiscript_rc.wasm");
+        .join(format!("{lib}.wasm"));
     let dest_name = if debug_profile {
-        "oxiscript_rc_debug.wasm"
+        format!("{lib}_debug.wasm")
     } else {
-        "oxiscript_rc.wasm"
+        format!("{lib}.wasm")
     };
     let dest = out_dir.join(dest_name);
     let mut bytes = std::fs::read(&built).unwrap_or_else(|e| {
@@ -251,5 +268,21 @@ fn main() {
     build_rc(&rc_dir, &target_dir, &out_dir, &encoded_flags, false);
     if std::env::var_os("CARGO_FEATURE_DEBUG_RUNTIME").is_some() {
         build_rc(&rc_dir, &target_dir, &out_dir, &encoded_flags, true);
+    }
+    if std::env::var_os("CARGO_FEATURE_RUST_BRIDGE").is_some() {
+        let bridge_dir = manifest_dir.join("../oxiscript-rtbridge");
+        println!("cargo:rerun-if-changed={}", bridge_dir.join("Cargo.toml").display());
+        println!("cargo:rerun-if-changed={}", bridge_dir.join("build.rs").display());
+        emit_rerun_dir(&bridge_dir.join("src"));
+        let flags = encoded_rustflags(&bridge_dir, &workspace_root);
+        build_wasm_lib(
+            &bridge_dir,
+            "oxiscript_rtbridge",
+            &["miniz", "regex", "json"],
+            &out_dir.join("bridge-target"),
+            &out_dir,
+            &flags,
+            false,
+        );
     }
 }

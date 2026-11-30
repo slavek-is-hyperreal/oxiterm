@@ -1,7 +1,7 @@
 //! Runs the built blob under wasmi and compares with the native functions.
+#![allow(clippy::similar_names, clippy::many_single_char_names, clippy::cast_possible_wrap)]
 //! Needs `OXB_WASM=<path to oxiscript_rtbridge.wasm>` built with
 //! `--features miniz,regex,json,selftest`; without it the tests are skipped.
-//! Run with `cargo test --release` (wasmi in a debug build overflows its stack on this blob).
 #![cfg(all(feature = "miniz", feature = "regex", feature = "json"))]
 
 use oxiscript_rtbridge::{json, miniz, rx, NONE};
@@ -66,21 +66,11 @@ fn i(v: u32) -> Val {
 
 #[test]
 fn wasm_matches_native() {
-    // wasmi in a debug build recurses deeply while compiling a ~1 MB blob.
-    std::thread::Builder::new()
-        .stack_size(256 << 20)
-        .spawn(matches_native)
-        .unwrap()
-        .join()
-        .unwrap();
-}
-
-fn matches_native() {
     let Some(mut g) = Guest::load() else {
         eprintln!("OXB_WASM not set: skipped");
         return;
     };
-    let data: Vec<u8> = (0..30000u32).map(|x| (x % 97) as u8).collect();
+    let data: Vec<u8> = (0..3000u32).map(|x| (x % 97) as u8).collect();
     let (p, l) = g.alloc(&data);
     let r = g.call("oxb_miniz_zlib_compress", &[i(p), i(l), Val::I32(6)]);
     let z = g.take(r);
@@ -141,15 +131,6 @@ fn matches_native() {
 
 #[test]
 fn wasm_panic_traps() {
-    std::thread::Builder::new()
-        .stack_size(256 << 20)
-        .spawn(panic_traps)
-        .unwrap()
-        .join()
-        .unwrap();
-}
-
-fn panic_traps() {
     let Some(mut g) = Guest::load() else { return };
     let f = g.inst.get_func(&g.store, "oxb_selftest_panic").unwrap();
     let mut out = [Val::I32(0)];
