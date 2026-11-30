@@ -1107,6 +1107,9 @@ pub struct PageScriptController {
     last_error: Option<String>,
     banner_node: Option<NodeId>,
     dev_diagnostics: bool,
+    /// The script runs in the visitor's own browser (an environment was plugged in): it is
+    /// their code on their machine, so the banner may say what went wrong (no server secrets).
+    local_env: bool,
 }
 
 impl PageScriptController {
@@ -1159,6 +1162,7 @@ impl PageScriptController {
             last_error: None,
             banner_node: None,
             dev_diagnostics: false,
+            local_env: false,
         }
     }
 
@@ -1173,6 +1177,7 @@ impl PageScriptController {
     /// Plugs in what `host:storage` / `host:http` may use. Call before the first page loads
     /// (the browser local mode does); a live instance keeps the environment it started with.
     pub fn set_env(&mut self, env: PageScriptEnv) {
+        self.local_env = env.storage.is_some() || env.http_allow.is_some();
         self.storage_provider.set_backend(env.storage.clone());
         if let Some(l) = env.http_limits {
             self.http_provider.set_limits(l);
@@ -1869,6 +1874,18 @@ impl PageScriptController {
             left: 1.0,
         };
         banner.attrs.id = Some("oxs-diagnostic-banner".to_string());
+        // Out of the flow, over the top-left corner of the page and no wider than the page: the
+        // banner must never push the page aside or clip it (the screen root lays out in a row).
+        banner.style.position = oxiterm_proto::style::Position::Absolute;
+        banner.style.top = Some(0.0);
+        banner.style.left = Some(0.0);
+        banner.style.z_index = Some(1000);
+        let page_w = doc
+            .arena
+            .get(doc.root)
+            .and_then(|r| r.children.iter().find_map(|&c| doc.arena.get(c).and_then(|n| n.style.width)))
+            .unwrap_or(60.0);
+        banner.style.width = Some(page_w.clamp(24.0, 100.0));
 
         let mut title = Node::new(NodeTag::Text);
         title.text = Some("[OxiScript Error]".to_string());
@@ -1876,7 +1893,7 @@ impl PageScriptController {
         title.style.fg = AnsiColor::TrueColor(255, 210, 120);
 
         let mut body = Node::new(NodeTag::Text);
-        let display_msg = if self.dev_diagnostics {
+        let display_msg = if self.dev_diagnostics || self.local_env {
             sanitize_diagnostic_text(msg)
         } else {
             "Script error".to_string()

@@ -44,6 +44,12 @@ Extra hardening found while tracing the key: the local-mode events proxy builds 
 * **Noted:** running any page script (also `examples/oxs-counter`) crashes the old `chromium_headless_shell-1187` renderer ("V8 process OOM (Zone)"); Chromium 1223 is fine. `chat_demo.mjs` uses `chromium-1223` when present (`PLAYWRIGHT_CHROMIUM` overrides). Not investigated further: a real-browser check of 8.S1 on old Chromium builds is still open.
 * `position: fixed; bottom: 0` anchors to the **parent box**, not to the viewport (fixed = absolute in the parent); the bar therefore lives inside the 24-row page box.
 
+## 2c. Model list: what the real API sends (2026-11-30, owner's key)
+
+`GET /v1beta/models?pageSize=100` answered 200 with 31 KB, **65 models in one page, no `nextPageToken`**, pretty printed. Per model: `name`, `version`, `displayName`, `description` (up to 129 characters), `inputTokenLimit`, `outputTokenLimit`, `supportedGenerationMethods`, `temperature`, `topP`, `topK`, `maxTemperature`, `thinking`. Only 49 offer `generateContent`; **none lists `streamGenerateContent`** (it is implied), so the first version, which filtered on `streamGenerateContent`, found nothing, and its byte-by-byte JSON walk (~300 fuel per byte) ran past the 10M fuel limit of one call: the production banner "Script error". A copy of the real answer is the fixture `oxiterm-core/tests/fixtures/gemini_models_real.json` (it contains no key).
+
+Fix: the list is requested as a stream and read from a timer, 3 KiB per turn (`pumpList`), each slice split on the `"models/` marker (a marker after a backslash is text, not a model), at most 4 KiB carried over, 200 models kept, 5 pages; about 1M fuel per turn. A broken or empty answer ends in "type a model name" with the text field working. `host:http`: finished requests are no longer reaped when an event is delivered (a script may read the body after the last event). The diagnostic banner is now out of the flow (`position: absolute`, top left, as wide as the page) and, in the local mode (an environment is plugged in), states the reason instead of "Script error".
+
 ## 3. Tests
 
 | Test | What it covers |

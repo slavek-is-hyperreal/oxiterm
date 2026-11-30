@@ -69,12 +69,12 @@ struct Rig {
 }
 
 fn rig(page: &str, env: Option<PageScriptEnv>, storage: Option<Arc<MemoryStorage>>) -> Rig {
+    rig_custom(&[("chat.thtml", CHAT_THTML), ("chat_mobile.thtml", CHAT_MOBILE)], &[("chat.oxs", CHAT_OXS)], page, env, storage)
+}
+
+fn rig_custom(pages: &[(&str, &str)], scripts: &[(&str, &str)], page: &str, env: Option<PageScriptEnv>, storage: Option<Arc<MemoryStorage>>) -> Rig {
     let src = Arc::new(Src {
-        inner: StdMutex::new(MemPageSource::with_dirs_and_assets(
-            [("chat.thtml", CHAT_THTML), ("chat_mobile.thtml", CHAT_MOBILE)],
-            std::iter::empty::<&str>(),
-            [("chat.oxs", CHAT_OXS)],
-        )),
+        inner: StdMutex::new(MemPageSource::with_dirs_and_assets(pages.iter().copied(), std::iter::empty::<&str>(), scripts.iter().copied())),
     });
     let clock = FakeClock::new();
     let session = Arc::new(SessionState::new(1, Arc::new(clock.clone())));
@@ -141,9 +141,27 @@ impl Rig {
     }
     /// A complete 200 answer with `body`.
     fn serve(&mut self, id: u64, body: &str) {
+        self.serve_chunks(id, body, usize::MAX);
+    }
+    /// The same answer delivered in pieces of about `size` bytes (cut on character boundaries),
+    /// then enough ticks for the script to read it slice by slice.
+    fn serve_chunks(&mut self, id: u64, body: &str, size: usize) {
         self.feed(id, HttpIn::Head { status: 200 });
-        self.feed(id, HttpIn::Data(body.to_string()));
-        self.feed(id, HttpIn::End);
+        let mut rest = body;
+        while !rest.is_empty() {
+            let mut cut = size.min(rest.len());
+            while !rest.is_char_boundary(cut) {
+                cut += 1;
+            }
+            let (a, b) = rest.split_at(cut);
+            assert!(self.el.script.http_deliver(id, HttpIn::Data(a.to_string())));
+            self.tick(1);
+            rest = b;
+        }
+        assert!(self.el.script.http_deliver(id, HttpIn::End));
+        for _ in 0..(body.len() / 1500 + 12) {
+            self.tick(5);
+        }
     }
     fn list_fetch(&mut self) -> (u64, String, Vec<(String, String)>) {
         let mut out = self.el.script.take_http_outbox();
@@ -151,7 +169,7 @@ impl Rig {
         match out.remove(0) {
             HttpOut::Fetch { id, url, headers, method, stream, .. } => {
                 assert_eq!(method, "GET");
-                assert!(!stream);
+                assert!(stream, "the list is read slice by slice");
                 (id, url, headers)
             }
             o @ HttpOut::Cancel { .. } => panic!("{o:?}"),
@@ -182,7 +200,7 @@ fn models_page(models: &[(&str, &str, bool)], next: Option<&str>) -> String {
     let items: Vec<String> = models
         .iter()
         .map(|(n, d, st)| {
-            let m = if *st { "\"generateContent\",\"streamGenerateContent\"" } else { "\"embedContent\"" };
+            let m = if *st { "\"generateContent\",\"countTokens\"" } else { "\"embedContent\"" };
             // a description that imitates members, to prove strings are parsed whole
             format!("{{\"name\":\"models/{n}\",\"version\":\"1\",\"displayName\":\"{d}\",\"description\":\"{} \\\"name\\\": \\\"models/trap\\\"\",\"inputTokenLimit\":1000,\"supportedGenerationMethods\":[{m}],\"temperature\":1}}", "x".repeat(900))
         })
@@ -456,6 +474,9 @@ fn model_list_errors_are_clean_and_the_text_field_stays() {
         r.feed(id, HttpIn::Head { status });
         r.feed(id, HttpIn::Data(body.to_string()));
         r.feed(id, HttpIn::End);
+        for _ in 0..10 {
+            r.tick(5);
+        }
         let st = r.s("status");
         assert!(st.contains(want) && st.contains("type a model name"), "{status}: {st}");
         assert_eq!(r.s("screen"), "models");
@@ -483,4 +504,133 @@ fn a_stored_key_without_a_stored_model_opens_the_model_list() {
     let mut r2 = rig("chat.thtml", Some(local_env()), Some(r.storage.clone()));
     assert_eq!(r2.s("screen"), "models");
     assert_eq!(r2.list_fetch().1, format!("https://{G}/v1beta/models?pageSize=100"));
+}
+
+const REAL_LIST: &str = include_str!("fixtures/gemini_models_real.json");
+
+fn start_listing(r: &mut Rig) -> u64 {
+    r.set("key_input", KEY);
+    r.act("save_key");
+    r.list_fetch().0
+}
+
+fn names(r: &Rig) -> Vec<String> {
+    // every model slot of every page
+    (1..=6).map(|i| r.s(&format!("ml{i}"))).collect()
+}
+
+#[test]
+fn the_real_gemini_list_loads_in_slices_without_a_trap() {
+    // 65 models, 31 KB, pretty printed, `generateContent` only (no `streamGenerateContent`).
+    for size in [usize::MAX, 3000, 200] {
+        let mut r = rig("chat.thtml", Some(local_env()), None);
+        let id = start_listing(&mut r);
+        r.serve_chunks(id, REAL_LIST, size);
+        assert!(r.el.script.last_error().is_none(), "size {size}: {:?}", r.el.script.last_error());
+        assert_eq!(r.s("model_input"), "gemini-2.5-flash", "size {size}: {}", r.s("status"));
+        assert!(r.s("status").starts_with("Pick a model"), "{}", r.s("status"));
+        assert_eq!(r.s("models_more"), "yes");
+        let first = names(&r);
+        assert_eq!(first[0], "* Gemini 2.5 Flash (gemini-2.5-flash)", "{first:?}");
+        assert_eq!(first[1], "  Gemini 2.5 Pro (gemini-2.5-pro)");
+        // page through: no text/image/audio-only model, no duplicates
+        let mut seen: Vec<String> = Vec::new();
+        for _ in 0..12 {
+            for l in names(&r).into_iter().filter(|l| !l.is_empty()) {
+                if !seen.contains(&l) {
+                    seen.push(l);
+                }
+            }
+            r.act("models_more");
+        }
+        assert!(seen.len() >= 15 && seen.len() <= 40, "{} models: {seen:?}", seen.len());
+        for bad in ["tts", "image", "banana", "lyria", "embedding", "transcribe"] {
+            assert!(!seen.iter().any(|l| l.contains(bad)), "{bad} in {seen:?}");
+        }
+    }
+}
+
+#[test]
+fn a_very_big_multi_page_list_never_traps_and_caps_the_models() {
+    // 3 pages of 100 models, descriptions of 600 characters with quotes, braces and fake members:
+    // about 270 KB in all, far more than the real API sends.
+    let mut r = rig("chat.thtml", Some(local_env()), None);
+    let mut id = start_listing(&mut r);
+    for page in 0..3 {
+        let items: Vec<String> = (0..100)
+            .map(|i| {
+                let n = page * 100 + i;
+                format!(
+                    "{{\"name\":\"models/gemini-big-{n}-flash\",\"version\":\"001\",\"displayName\":\"Big Model {n}\",\"description\":\"{} \\\"name\\\": \\\"models/trap\\\", \\\"nextPageToken\\\": \\\"evil\\\" {{}} [] \",\"inputTokenLimit\":1,\"outputTokenLimit\":2,\"supportedGenerationMethods\":[\"generateContent\",\"countTokens\"],\"temperature\":1,\"topP\":0.95,\"topK\":64,\"thinking\":true}}",
+                    "lorem ipsum ą ".repeat(30)
+                )
+            })
+            .collect();
+        let next = if page < 2 { format!(",\"nextPageToken\":\"tok{page}\"") } else { String::new() };
+        let body = format!("{{\"models\":[{}]{next}}}", items.join(","));
+        assert!(body.len() > 70_000, "{}", body.len());
+        r.serve_chunks(id, &body, 5000);
+        assert!(r.el.script.last_error().is_none(), "page {page}: {:?}", r.el.script.last_error());
+        if page < 2 {
+            let (nid, url, _) = r.list_fetch();
+            assert!(url.ends_with(&format!("&pageToken=tok{page}")), "{url}");
+            id = nid;
+        }
+    }
+    assert_eq!(r.s("model_input"), "gemini-big-0-flash", "{}", r.s("status"));
+    assert!(r.s("status").starts_with("Pick a model"), "{}", r.s("status"));
+    // the models are capped at 200 (3 pages x 100 = 300 offered)
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..40 {
+        for l in names(&r).into_iter().filter(|l| !l.is_empty()) {
+            seen.insert(l);
+        }
+        r.act("models_more");
+    }
+    assert_eq!(seen.len(), 200, "capped");
+    assert!(!seen.iter().any(|l| l.contains("trap")));
+}
+
+#[test]
+fn a_broken_list_answer_shows_a_message_and_keeps_the_text_field() {
+    for body in ["", "not json at all", "{\"models\":[{\"name\":\"models/x", "{\"models\":[]}"] {
+        let mut r = rig("chat.thtml", Some(local_env()), None);
+        let id = start_listing(&mut r);
+        r.serve(id, body);
+        assert!(r.el.script.last_error().is_none(), "{body:?}: {:?}", r.el.script.last_error());
+        assert_eq!(r.s("screen"), "models");
+        let st = r.s("status");
+        assert!(st.contains("type a model name") || st.contains("Type a model name"), "{body:?}: {st}");
+        r.set("model_input", "gemini-typed");
+        r.act("start");
+        assert_eq!(r.s("screen"), "chat", "{body:?}");
+    }
+}
+
+/// A page whose script traps on an action (endless loop = out of fuel).
+const TRAP_THTML: &str = "<style>.b{border-style: single;}</style><script lang=\"oxs\" src=\"t.oxs\" caps=\"ui,storage\"/><box style=\"flex-direction: column; width: 40; height: 10;\"><text>page</text><box class=\"b\" event-htmx=\"boom\"><text>boom</text></box></box>";
+const TRAP_OXS: &str = "import { Ui } from \"host:ui\";\nimport { Storage } from \"host:storage\";\nexport function main(ui: Ui, _s: Storage): void {\n  ui.on_action(\"boom\", (_a: string) => {\n    let t: i64 = 0;\n    for (const i of range(0, 2000000000)) {\n      t += i as i64;\n    }\n    ui.set_i64(\"t\", t);\n  });\n}\n";
+
+fn banner(r: &Rig) -> Option<(String, Option<f32>, oxiterm_proto::style::Position)> {
+    let doc = &r.el.doc;
+    doc.arena.iter().find(|(_, n)| n.attrs.id.as_deref() == Some("oxs-diagnostic-banner")).map(|(_, n)| {
+        let text = n.children.iter().filter_map(|&c| doc.arena.get(c)).filter_map(|c| c.text.clone()).collect::<Vec<_>>().join(" | ");
+        (text, n.style.width, n.style.position)
+    })
+}
+
+#[test]
+fn a_trap_in_the_local_mode_is_explained_and_the_banner_stays_inside_the_page() {
+    let mut r = rig_custom(&[("t.thtml", TRAP_THTML)], &[("t.oxs", TRAP_OXS)], "t.thtml", Some(local_env()), None);
+    assert!(banner(&r).is_none());
+    r.act("boom");
+    let (text, width, pos) = banner(&r).expect("banner after the trap");
+    assert!(text.contains("OxiScript trap") && text.contains("fuel"), "the reason is shown in the local mode: {text}");
+    assert_eq!(pos, oxiterm_proto::style::Position::Absolute, "out of the flow: it cannot push the page aside");
+    assert_eq!(width, Some(40.0), "as wide as the page, not wider");
+    // the same trap WITHOUT the local environment (server-driven / SSH): generic, no details
+    let mut r = rig_custom(&[("t.thtml", TRAP_THTML)], &[("t.oxs", TRAP_OXS)], "t.thtml", None, None);
+    r.act("boom");
+    let (text, ..) = banner(&r).expect("banner");
+    assert!(text.contains("Script error") && !text.contains("fuel"), "generic outside the local mode: {text}");
 }

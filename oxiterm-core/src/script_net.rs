@@ -948,7 +948,9 @@ impl HttpInstState {
     }
 
     fn next_event(&mut self) -> Option<CallbackEvent> {
-        self.reap();
+        // Finished requests are NOT reaped here: a script may still `read` the body after the
+        // last event (the chat reads a big answer slice by slice from timers). They are reaped
+        // when a new request needs the slot.
         if !self.allow_events || !self.releases.is_empty() {
             return None;
         }

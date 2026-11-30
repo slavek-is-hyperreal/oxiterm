@@ -7,14 +7,19 @@
 // m1..m6 (the six newest messages). The key itself is never written to page state: the input
 // `key_input` is blanked as soon as it is read, and `key_hint` shows only its first and last
 // characters.
-import { Ui } from "host:ui";
+import { Ui, Timer } from "host:ui";
 import { Storage } from "host:storage";
 import { Http, Request } from "host:http";
-import { fromUtf8, trim, replaceAll } from "std/string";
+import { fromUtf8, trim, replaceAll, split } from "std/string";
 
 const BASE_URL: string = "https://generativelanguage.googleapis.com";
 const MODEL_SLOTS: i32 = 6;
 const MAX_MODEL_PAGES: i32 = 5;
+const MAX_MODELS: i32 = 200;
+// ListModels is read 3 KiB per turn (about 1M fuel of the 10M one call may use) (a timer between turns), so a big answer never needs more
+// than a small slice of one call's fuel.
+const SCAN_SLICE: i32 = 3072;
+const MAX_CARRY: i32 = 4096;
 const KEY_STORE: string = "gemini_key";
 const MODEL_STORE: string = "gemini_model";
 const SLOTS: i32 = 6;
@@ -323,105 +328,24 @@ function validModel(m: string): bool {
   return !m.startsWith(".");
 }
 
-// The index after the closing quote of the string starting at `start`, or -1. Does not decode:
-// long text we do not need (model descriptions) costs a few instructions per byte.
-function skipJsonString(b: u8[], start: i32): i32 {
-  const n = b.length;
-  let i = start + 1;
-  while (i < n) {
-    const c = b[i];
-    if (c === 34u8) {
-      return i + 1;
-    }
-    if (c === 92u8) {
-      i += 2;
-    } else {
-      i += 1;
-    }
-  }
-  return -1;
-}
-
-// Models of one ListModels page that support streamGenerateContent are appended to `out`;
-// returns nextPageToken ("" when there is none). Only short strings are decoded.
-function parseModels(json: string, out: ModelInfo[]): string {
-  const b = json.bytes();
-  const n = b.length;
-  let token = "";
-  // the model being read: its name/displayName are kept until its methods are known
-  let curName = "";
-  let curDisplay = "";
-  let have = false;
-  let i = 0;
-  while (i < n) {
-    if (b[i] !== 34u8) {
-      i += 1;
-    } else {
-      const skip = skipJsonString(b, i);
-      if (skip < 0) {
-        break;
-      }
-      if (skip - i > 40) {
-        i = skip;
-      } else {
-        const tmp: u8[] = [];
-        const end = parseJsonString(b, i, tmp);
-        if (end < 0) {
-          break;
-        }
-        i = end;
-        let j = skipSpace(b, end);
-        if (j < n && b[j] === 58u8) {
-          const key = bytesToString(tmp);
-          j = skipSpace(b, j + 1);
-          if (key === "supportedGenerationMethods") {
-            if (j < n && b[j] === 91u8) {
-              let k = j + 1;
-              while (k < n && b[k] !== 93u8) {
-                if (b[k] === 34u8) {
-                  const t: u8[] = [];
-                  const e = parseJsonString(b, k, t);
-                  if (e < 0) {
-                    return token;
-                  }
-                  if (have && bytesToString(t) === "streamGenerateContent") {
-                    out.push({ name: curName, display: curDisplay });
-                    have = false;
-                  }
-                  k = e;
-                } else {
-                  k += 1;
-                }
-              }
-              i = k;
-            }
-          } else if (
-            j < n &&
-            b[j] === 34u8 &&
-            (key === "name" || key === "displayName" || key === "nextPageToken")
-          ) {
-            const val: u8[] = [];
-            const e = parseJsonString(b, j, val);
-            if (e < 0) {
-              return token;
-            }
-            const v = bytesToString(val);
-            if (key === "name" && v.startsWith("models/")) {
-              curName = v.slice(7, v.byteLength);
-              curDisplay = "";
-              have = true;
-            } else if (key === "displayName") {
-              curDisplay = v;
-            } else if (key === "nextPageToken") {
-              token = v;
-            }
-            i = e;
-          }
-        }
-      }
-    }
-  }
-  return token;
+// Models that can chat are the ones listing "generateContent" (the real API does not list
+// "streamGenerateContent" at all; every such model streams). Skip the ones that are not for
+// text chat: speech, images, music, agents, robotics, embeddings.
+function isNoise(name: string): bool {
+  return (
+    name.includes("tts") ||
+    name.includes("image") ||
+    name.includes("banana") ||
+    name.includes("lyria") ||
+    name.includes("transcribe") ||
+    name.includes("robotics") ||
+    name.includes("computer-use") ||
+    name.includes("embedding") ||
+    name.includes("antigravity") ||
+    name.includes("deep-research") ||
+    name.includes("live") ||
+    name.includes("audio")
+  );
 }
 
 function pctEncode(s: string): string {
@@ -462,7 +386,11 @@ class Chat {
   key: string = "";
   model: string = "";
   listing: bool = false;
-  listBuf: string = "";
+  carry: string = "";
+  listEnded: bool = false;
+  pumpQueued: bool = false;
+  listGen: i32 = 0;
+  nextToken: string = "";
   models: ModelInfo[] = [];
   modelPages: i32 = 0;
   modelOffset: i32 = 0;
@@ -584,6 +512,7 @@ class Chat {
     this.modelOffset = 0;
     this.picked = -1;
     this.listing = true;
+    this.listGen += 1;
     this.ui.set_str("screen", "models");
     this.renderModels();
     this.setStatus("Loading the model list...");
@@ -591,14 +520,19 @@ class Chat {
   }
 
   fetchModels(token: string): void {
-    this.listBuf = "";
+    this.carry = "";
+    this.raw = "";
+    this.nextToken = "";
+    this.listEnded = false;
+    this.pumpQueued = false;
+    this.listGen += 1;
     this.httpStatus = 0;
     this.offset = 0;
     let url = `${BASE_URL}/v1beta/models?pageSize=100`;
     if (token.byteLength > 0) {
       url = url + "&pageToken=" + pctEncode(token);
     }
-    const res = this.http.request("GET", url, `x-goog-api-key: ${this.key}`, "", false, (
+    const res = this.http.request("GET", url, `x-goog-api-key: ${this.key}`, "", true, (
       req: Request,
       kind: i32,
       status: i32,
@@ -618,16 +552,146 @@ class Chat {
     }
   }
 
+  // One slice of work for the model list, run from a timer so each turn stays small.
+  pumpList(gen: i32): void {
+    this.pumpQueued = false;
+    const req = this.req;
+    if (gen !== this.listGen || !this.listing || req === null) {
+      return;
+    }
+    const r = this.http.read(req, this.offset);
+    let chunk = "";
+    switch (r.kind) {
+      case "ok":
+        chunk = r.value;
+      case "err":
+        this.listFailed("Could not read the model list (status " + r.error.toString() + ").");
+        return;
+    }
+    if (chunk.byteLength === 0) {
+      if (this.listEnded) {
+        this.finishList();
+      }
+      return;
+    }
+    if (chunk.byteLength > SCAN_SLICE) {
+      chunk = headClip(chunk, SCAN_SLICE);
+    }
+    this.offset += chunk.byteLength;
+    if (this.httpStatus !== 200) {
+      if (this.raw.byteLength < 8192) {
+        this.raw = this.raw + chunk;
+      }
+    } else {
+      this.scan(chunk, false);
+    }
+    this.queuePump();
+  }
+
+  queuePump(): void {
+    if (this.pumpQueued) {
+      return;
+    }
+    this.pumpQueued = true;
+    const gen = this.listGen;
+    const t = this.ui.set_timeout(1u32, (_t: Timer, _now: i64) => {
+      this.pumpList(gen);
+    });
+    if (t.kind === "err") {
+      this.pumpQueued = false;
+      this.listFailed("Could not read the model list (no timer).");
+    }
+  }
+
+  // Looks at `carry + chunk`: every `"models/<name>"` starts one model's text, which runs to the
+  // next one. All but the last (maybe unfinished) model are complete.
+  scan(chunk: string, last: bool): void {
+    const raw = split(this.carry + chunk, "\"models/");
+    // A marker right after a backslash is inside a text (\"models/...\"), not a model start.
+    const parts: string[] = [];
+    for (const i of range(0, raw.length)) {
+      const last_i = parts.length - 1;
+      if (i > 0 && parts[last_i].endsWith("\\")) {
+        parts[last_i] = parts[last_i] + "\"models/" + raw[i];
+      } else {
+        parts.push(raw[i]);
+      }
+    }
+    const n = parts.length;
+    const upto = last ? n : n - 1;
+    for (const i of range(1, upto)) {
+      this.addModel(parts[i]);
+    }
+    if (last) {
+      if (n > 1) {
+        // the tail of the final model also holds the next page token
+        const t = parts[n - 1];
+        const ti = t.indexOf("\"nextPageToken\"");
+        if (ti >= 0) {
+          this.nextToken = headClip(this.afterColonString(t.slice(ti + 15, t.byteLength)), 512);
+        }
+      }
+      this.carry = "";
+    } else if (n > 1) {
+      this.carry = "\"models/" + parts[n - 1];
+      if (this.carry.byteLength > MAX_CARRY) {
+        this.carry = "";
+      }
+    } else {
+      // no model start in sight: keep only a short tail (a marker may be cut in two)
+      const w = parts[0];
+      const wb = w.bytes();
+      if (wb.length > 8) {
+        this.carry = bytesToString(wb.slice(wb.length - 8, wb.length));
+      } else {
+        this.carry = w;
+      }
+    }
+  }
+
+  // The text of the first string literal in `s` ("" when there is none or it is not closed).
+  afterColonString(s: string): string {
+    const a = s.indexOf("\"");
+    if (a < 0) {
+      return "";
+    }
+    const rest = s.slice(a + 1, s.byteLength);
+    const e = rest.indexOf("\"");
+    if (e < 0) {
+      return "";
+    }
+    return rest.slice(0, e);
+  }
+
+  addModel(seg: string): void {
+    if (this.models.length >= MAX_MODELS) {
+      return;
+    }
+    const q = seg.indexOf("\"");
+    if (q <= 0 || q > 100) {
+      return;
+    }
+    const name = seg.slice(0, q);
+    if (!validModel(name) || isNoise(name) || !seg.includes("\"generateContent\"")) {
+      return;
+    }
+    let display = "";
+    const d = seg.indexOf("\"displayName\"");
+    if (d >= 0) {
+      display = this.afterColonString(seg.slice(d + 13, seg.byteLength));
+    }
+    this.models.push({ name: name, display: replaceAll(display, "\\", "") });
+  }
+
   finishList(): void {
     this.req = null;
     this.busy = false;
     if (this.httpStatus !== 200) {
-      this.raw = headClip(this.listBuf, 8192);
       this.listFailed(this.apiError());
       return;
     }
-    const token = parseModels(this.listBuf, this.models);
-    this.listBuf = "";
+    this.scan("", true);
+    const token = this.nextToken;
     this.modelPages += 1;
     if (token.byteLength > 0 && this.modelPages < MAX_MODEL_PAGES) {
       this.fetchModels(token);
@@ -645,6 +709,14 @@ class Chat {
     for (const i of range(0, this.models.length)) {
       if (pick < 0 && this.models[i].name === want) {
         pick = i;
+      }
+    }
+    if (pick < 0) {
+      for (const i of range(0, this.models.length)) {
+        const nm = this.models[i].name;
+        if (pick < 0 && nm.includes("flash") && !nm.includes("lite") && !nm.includes("preview")) {
+          pick = i;
+        }
       }
     }
     if (pick < 0) {
@@ -729,6 +801,7 @@ class Chat {
 
   forget(): void {
     this.listing = false;
+    this.listGen += 1;
     this.abort();
     this.storage.remove(KEY_STORE);
     this.key = "";
@@ -855,6 +928,20 @@ x-goog-api-key: ${this.key}`;
   }
 
   onEvent(req: Request, kind: i32, status: i32): void {
+    if (this.listing) {
+      // the model list is read slice by slice from a timer (pumpList)
+      if (kind === 1) {
+        this.httpStatus = status;
+      } else if (kind === 2 || kind === 3) {
+        if (kind === 3) {
+          this.listEnded = true;
+        }
+        this.queuePump();
+      } else {
+        this.netError(status);
+      }
+      return;
+    }
     if (kind === 1) {
       this.httpStatus = status;
     } else if (kind === 2 || kind === 3) {
@@ -883,12 +970,6 @@ x-goog-api-key: ${this.key}`;
   }
 
   feed(chunk: string): void {
-    if (this.listing) {
-      if (this.listBuf.byteLength < 400000) {
-        this.listBuf = this.listBuf + chunk;
-      }
-      return;
-    }
     if (this.httpStatus !== 200) {
       if (this.raw.byteLength < 8192) {
         this.raw = this.raw + chunk;
@@ -933,10 +1014,6 @@ x-goog-api-key: ${this.key}`;
   }
 
   finish(): void {
-    if (this.listing) {
-      this.finishList();
-      return;
-    }
     if (this.sse.byteLength > 0 && this.httpStatus === 200) {
       this.line(this.sse);
       this.sse = "";
