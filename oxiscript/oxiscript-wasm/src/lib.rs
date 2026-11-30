@@ -300,13 +300,17 @@ fn select_runtime(m: &Module, opts: &CompileOptions) -> Result<link::RtSel, Diag
     if opts.runtime != RuntimeMode::Linked {
         return Err(Diagnostic::new(E_CONFIG, "`rust:` imports need the linked runtime (`RuntimeMode::Linked`)", None));
     }
-    if opts.debug_runtime {
-        return Err(Diagnostic::new(E_CONFIG, "`rust:` imports cannot be combined with the debug runtime", None));
-    }
-    Ok(link::RtSel::Bridge)
+    Ok(if opts.debug_runtime { link::RtSel::BridgeDebug } else { link::RtSel::Bridge })
 }
 
 fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic> {
+    // Sandbox boundary, independent of the IR verifier and of the runtime mode: a program may import from `oxi:rt`
+    // only the allow-listed `oxb_*` bridge exports, with their exact signatures (never `oxi_free_bytes` & co).
+    for imp in m.imports.iter().filter(|i| i.module == cx::RT_MODULE) {
+        if let Some(why) = oxiscript_ir::rt::check_rt_import(&imp.field, &imp.sig) {
+            return Err(Diagnostic::new(E_VERIFY, format!("import @{}: {why}", imp.name), None));
+        }
+    }
     let sel = select_runtime(m, opts)?;
     let (lay, table_base, scratch_ptr) = if opts.runtime == RuntimeMode::Linked {
         let rt = link::runtime_layout(sel)?;

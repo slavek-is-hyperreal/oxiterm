@@ -358,6 +358,11 @@ impl<'a> Verifier<'a> {
                 i.module
             ));
         }
+        if i.module == "oxi:rt" {
+            if let Some(why) = crate::rt::check_rt_import(&i.field, &i.sig) {
+                self.e(format!("{ctx}: {why}"));
+            }
+        }
         if i.field.is_empty() {
             self.e(format!("{ctx}: empty import field name"));
         }

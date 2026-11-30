@@ -99,7 +99,8 @@ pub fn flatten(t: &Ty, out: &mut Vec<WasmTy>) {
 pub fn verify_imports(m: &Module, interfaces: &[Interface]) -> Vec<VerifyError> {
     let mut errs = Vec::new();
     let mut e = |msg: String| errs.push(VerifyError { func: None, msg });
-    // `oxi:rt` imports are resolved by the linker against the linked runtime (8.N bridge), not granted by a host
+    // `oxi:rt` imports are resolved by the linker against the linked runtime (8.N bridge), not granted by a host;
+    // the structural verifier admits only the allow-listed `oxb_*` exports (`rt::BRIDGE_IMPORTS`).
     for imp in m.imports.iter().filter(|i| i.module != "oxi:rt") {
         let Some(itf) = interfaces.iter().find(|i| i.import_module() == imp.module) else {
             e(format!(

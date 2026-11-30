@@ -58,6 +58,12 @@ pub(crate) const RUNTIME_WASM_DEBUG: &[u8] =
 pub(crate) const RUNTIME_WASM_BRIDGE: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/oxiscript_rtbridge.wasm"));
 
+/// Debug build of the bridge blob (`debug_assertions`: stale-object trap 65, `0xDD` poisoning), built when both
+/// the `rust-bridge` and `debug-runtime` features are on.
+#[cfg(all(feature = "rust-bridge", feature = "debug-runtime"))]
+pub(crate) const RUNTIME_WASM_BRIDGE_DEBUG: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/oxiscript_rtbridge_debug.wasm"));
+
 /// Which embedded runtime a program is linked with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RtSel {
@@ -65,6 +71,8 @@ pub(crate) enum RtSel {
     Debug,
     /// The runtime plus linked Rust crates (the program imports `oxb_*` functions).
     Bridge,
+    /// The bridge blob built with debug assertions.
+    BridgeDebug,
 }
 
 /// Temporary export emitted by the compiler in `RuntimeMode::Linked` so the
@@ -460,6 +468,24 @@ fn cached_runtime(sel: RtSel) -> Result<&'static CachedRuntime, Diagnostic> {
             ));
         }
     }
+    if sel == RtSel::BridgeDebug {
+        #[cfg(all(feature = "rust-bridge", feature = "debug-runtime"))]
+        {
+            static BRIDGE_DEBUG_INFO: OnceLock<Result<CachedRuntime, String>> = OnceLock::new();
+            return BRIDGE_DEBUG_INFO
+                .get_or_init(|| inspect_and_cache(RUNTIME_WASM_BRIDGE_DEBUG))
+                .as_ref()
+                .map_err(|e| err(e.clone()));
+        }
+        #[cfg(not(all(feature = "rust-bridge", feature = "debug-runtime")))]
+        {
+            return Err(Diagnostic::new(
+                crate::E_CONFIG,
+                "debug_runtime with `rust:` imports requires the `rust-bridge` and `debug-runtime` Cargo features of `oxiscript-wasm`",
+                None,
+            ));
+        }
+    }
     if sel == RtSel::Debug {
         #[cfg(feature = "debug-runtime")]
         {
@@ -670,11 +696,46 @@ pub(crate) fn merge(
                 .find(|(idx, _)| *idx == i)
                 .expect("rt import recorded")
                 .1;
+            // The sandbox boundary: a program's `oxi:rt` import must be a runtime ABI function (the code
+            // generator's own imports) or an allow-listed `oxb_*` bridge export, with exactly the type of
+            // the export it is wired to. Anything else (e.g. `oxi_free_bytes` named by a program) is refused.
+            let allowed = if name.starts_with("oxb_") {
+                oxiscript_ir::rt::bridge_sig(name).is_some()
+            } else {
+                name == "oxi_str_from_f32"
+                    || exports::EXPORTS
+                        .iter()
+                        .any(|e| e.name == name && e.provider == Provider::Runtime && e.kind == AbiKind::Func)
+            };
+            if !allowed {
+                return Err(err(format!(
+                    "linker: `oxi:rt` import `{name}` is not an allow-listed runtime or bridge function"
+                )));
+            }
             let target = *r_export_funcs.get(name.as_str()).ok_or_else(|| {
                 err(format!(
                     "linker: runtime does not export required function `{name}`"
                 ))
             })?;
+            let r_export_ty = {
+                let ridx = r
+                    .exports
+                    .iter()
+                    .find(|(n, k, _)| n == name && *k == ExternalKind::Func)
+                    .map(|(_, _, i)| *i)
+                    .ok_or_else(|| err(format!("linker: `{name}` is not a function of the runtime")))?;
+                let ti = if ridx < r_n_imports {
+                    r.func_imports[ridx as usize].2
+                } else {
+                    r.def_func_types[(ridx - r_n_imports) as usize]
+                };
+                &r.types[ti as usize]
+            };
+            if *r_export_ty != p.types[p.func_imports[i].2 as usize] {
+                return Err(err(format!(
+                    "linker: `oxi:rt` import `{name}` has a different Wasm type than the runtime export"
+                )));
+            }
             p_func_map.push(target);
         }
     }
