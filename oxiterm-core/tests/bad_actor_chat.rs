@@ -439,7 +439,12 @@ fn bad_actor_chat_after_trap_actions_leak_to_the_app_server_path() {
     let (id, ..) = r.ask("hi");
     let junk = format!("data: {{\"x\":\"{}", "A".repeat(60_000));
     r.serve_chunks(id, &junk, 8192);
-    assert!(r.el.script.last_error().is_some(), "precondition: the script trapped");
+    // Re-pointed by the lead (2026-12-01): after the S-01 fix this stream no longer traps the chat, so
+    // the original precondition cannot hold. The test now checks both halves on the real chat page:
+    // the hostile stream leaves the script alive (S-01) and nothing leaves via the App Server path
+    // (S-08). The trapped-script half of S-08 is `fix_trapped_script_actions_fail_closed` /
+    // `fix_script_dead_in_main_fails_closed` (a script that spins until it runs out of fuel).
+    assert!(r.el.script.last_error().is_none() && !r.el.script.is_poisoned(), "S-01: the hostile stream must not kill the chat script: {:?}", r.el.script.last_error());
     r.set("chat_input", "my private question");
     r.act("send");
     r.set("key_input", KEY);
