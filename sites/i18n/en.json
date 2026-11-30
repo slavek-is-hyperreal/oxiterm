@@ -26,7 +26,7 @@
     "demoWeight": "Nothing is sent anywhere: the page is rendered by WebAssembly on your device.",
     "demoTitle": "OxiUI live demo",
     "showSource": "Show THTML source",
-    "roadmapSource": "Status is generated at build time from the developer roadmaps in docs/roadmap/ (the OxiUI and OxiScript plans). Names and descriptions are written for visitors in docs/roadmap/public/. Wave-log times come from section 11 of the OxiScript plan.",
+    "roadmapSource": "Status is generated at build time from the developer roadmaps in docs/roadmap/ (the OxiUI and OxiScript plans). Names and descriptions are written for visitors in docs/roadmap/public/ (English) and docs/roadmap/public/pl/ (Polish). Wave-log times come from section 11 of the OxiScript plan.",
     "roadmapEnglishOnly": "The plan itself is written in English only.",
     "groups": "Groups",
     "stages": "Stages",

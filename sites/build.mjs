@@ -6,7 +6,9 @@
 //   sites/i18n/<lang>.json      all strings, one file per language (en = source of truth, pl, la)
 //   sites/shared, sites/<site>  css/js/assets
 //   docs/roadmap/oxiui.md, oxiscript.md   STATUS of every stage + wave log times (parsed, never hand-copied)
-//   docs/roadmap/public/oxiui.md, oxiscript.md   plain-English intro, groups, stage names and descriptions of the roadmap page.
+//   docs/roadmap/public/{oxiui,oxiscript}.md (English) and public/pl/{oxiui,oxiscript}.md (Polish)   plain-language intro, groups, stage names, descriptions
+//     and wave-log text of the roadmap page; the Polish site uses public/pl/, other languages fall back to English. The build fails if the two
+//     files of a site do not describe exactly the same stages in the same groups.
 //                 Every stage of a status table MUST have a row there (the build fails otherwise); stale rows only warn.
 //   examples/demos/*.thtml      gallery pages;  sites/oxiscript/examples/*.oxs  playground + tour code
 // Environment
@@ -159,6 +161,10 @@ function shorten(s, n) {
 }
 const ROADMAP_FILES = { oxiui: 'docs/roadmap/oxiui.md', oxiscript: 'docs/roadmap/oxiscript.md' };
 const PUBLIC_FILES = { oxiui: 'docs/roadmap/public/oxiui.md', oxiscript: 'docs/roadmap/public/oxiscript.md' };
+const PUBLIC_FILES_PL = { oxiui: 'docs/roadmap/public/pl/oxiui.md', oxiscript: 'docs/roadmap/public/pl/oxiscript.md' };
+/** Languages that have their own public roadmap text; every other language falls back to the English files. */
+const ROADMAP_TEXT_LANGS = ['en', 'pl'];
+const roadmapLang = (lang) => (lang === 'pl' ? 'pl' : 'en');
 const stripAnchors = (s) => s.replace(/<a id="[^"]*"><\/a>/g, '').trim();
 const STAGE_ID = /^(?:U\.[\w-]+|\d[\w.-]*)$/;
 /** "8.C Contracts" -> {id:'8.C', title:'Contracts'}; "Terminal baseline" (no id token) -> {id: whole cell, title: ''}. */
@@ -176,8 +182,8 @@ const groupState = (stages) => {
  *  Layout: `## <any title>` sections are intro text (rendered in order); `## Groups` has one `### <name>` per group (a sentence,
  *  then a line `Stages: id, id`); `## Stages` has the table `Stage | Name | Plain description`; `## Wave log` (OxiScript file only)
  *  is the plain explanation shown above the wave table. Status never comes from here. */
-function loadPublic(site) {
-  const file = PUBLIC_FILES[site];
+function loadPublic(site, lang = 'en') {
+  const file = (lang === 'pl' ? PUBLIC_FILES_PL : PUBLIC_FILES)[site];
   const md = read(path.join(REPO, file)).replace(/<!--[\s\S]*?-->/g, '');
   const parts = md.split(/^## /m);
   const lead = parts.shift().replace(/^# .*$/m, '').trim();
@@ -209,7 +215,20 @@ function loadPublic(site) {
   }
   return out;
 }
-const PUBLIC = { oxiui: loadPublic('oxiui'), oxiscript: loadPublic('oxiscript') };
+const PUBLIC = { en: { oxiui: loadPublic('oxiui'), oxiscript: loadPublic('oxiscript') }, pl: { oxiui: loadPublic('oxiui', 'pl'), oxiscript: loadPublic('oxiscript', 'pl') } };
+/** The Polish and English public files of a site must describe the same stages in the same groups, so they cannot drift. */
+for (const site of ['oxiui', 'oxiscript']) {
+  const en = PUBLIC.en[site], pl = PUBLIC.pl[site];
+  const problems = [];
+  const onlyEn = [...en.rows.keys()].filter((id) => !pl.rows.has(id));
+  const onlyPl = [...pl.rows.keys()].filter((id) => !en.rows.has(id));
+  if (onlyEn.length) problems.push(`${pl.file} has no row for: ${onlyEn.join(', ')} (present in ${en.file})`);
+  if (onlyPl.length) problems.push(`${en.file} has no row for: ${onlyPl.join(', ')} (present in ${pl.file})`);
+  const shape = (p) => p.groups.map((g) => g.ids.join(',')).join(' | ');
+  if (shape(en) !== shape(pl)) problems.push(`${en.file} and ${pl.file} group the stages differently (same groups, same ids, same order required)`);
+  if (!!en.wave !== !!pl.wave) problems.push(`${en.file} and ${pl.file}: only one has a "## Wave log" section`);
+  if (problems.length) throw new Error(`roadmap (${site}): English and Polish public files differ:\n  ${problems.join('\n  ')}`);
+}
 /** Wave log slice ids that are not stage ids of the status tables. */
 const WAVE_ALIAS = { '8.D': '8.D0', '8.W': '8.W1' };
 /** "~45 min", "31 min (+3 min ...)", "~1 h incl. ..." -> {approx, value:'45 min'}; anything else (not logged ...) -> null. */
@@ -217,9 +236,9 @@ function duration(cell) {
   const m = /^(~?)\s*(\d+(?:[.,]\d+)?)\s*(min|h)\b/.exec(plain(cell).trim());
   return m ? { approx: m[1] === '~', value: `${m[2]} ${m[3]}` } : null;
 }
-function roadmapData(site) {
+function roadmapData(site, rl) {
   const file = ROADMAP_FILES[site];
-  const pub = PUBLIC[site];
+  const pub = PUBLIC[rl][site];
   const md = read(path.join(REPO, file));
   const tables = parseTables(md);
   const status = tables.find((t) => t.head[0] === 'Stage' && t.head[1] === 'Status' && t.head[2] === 'Merged');
@@ -256,13 +275,13 @@ function roadmapData(site) {
 }
 /** The wave log (measured times) is the `Slice | Implementation` table of oxiscript.md section 11 and is shown on both sites.
  *  Names and descriptions come from the public stage rows of either file; times and counts are taken from the table. */
-function waveData() {
+function waveData(rl) {
   const wt = parseTables(read(path.join(REPO, ROADMAP_FILES.oxiscript))).find((t) => t.head[0] === 'Slice' && t.head[1] === 'Implementation');
   if (!wt) throw new Error(`roadmap: wave log table (Slice | Implementation) not found in ${ROADMAP_FILES.oxiscript}`);
   const col = (n) => wt.head.indexOf(n);
   const [ci, cb, cf, cn] = ['Implementation', 'BAD ACTOR', 'Fixes', 'Findings'].map(col);
   if ([ci, cb, cf, cn].some((i) => i < 0)) throw new Error('roadmap: wave log columns changed (need Implementation, BAD ACTOR, Fixes, Findings)');
-  const lookup = (id) => PUBLIC.oxiscript.rows.get(id) || PUBLIC.oxiui.rows.get(id);
+  const lookup = (id) => PUBLIC[rl].oxiscript.rows.get(id) || PUBLIC[rl].oxiui.rows.get(id);
   const missing = [];
   const rows = wt.rows.map((r) => {
     const raw = plain(r[0]).trim().split(/\s+/)[0];
@@ -275,8 +294,10 @@ function waveData() {
   if (missing.length) throw new Error(`roadmap: wave log slice(s) with no description in docs/roadmap/public/*.md: ${missing.join(', ')} (add a stage row, or an alias in WAVE_ALIAS in sites/build.mjs)`);
   return rows;
 }
-const ROADMAPS = { oxiui: roadmapData('oxiui'), oxiscript: roadmapData('oxiscript') };
-const WAVE = waveData();
+const ROADMAPS_BY = Object.fromEntries(ROADMAP_TEXT_LANGS.map((l) => [l, { oxiui: roadmapData('oxiui', l), oxiscript: roadmapData('oxiscript', l) }]));
+const WAVE_BY = Object.fromEntries(ROADMAP_TEXT_LANGS.map((l) => [l, waveData(l)]));
+const roadmapOf = (site, lang) => ROADMAPS_BY[roadmapLang(lang)][site];
+const waveOf = (lang) => WAVE_BY[roadmapLang(lang)];
 const stateLabel = (lang, s) => T(lang, `common.state.${s}`);
 
 // ---------------------------------------------------------------- code blocks
@@ -401,23 +422,26 @@ function mdBlocks(site, lang, md) {
     return `<p>${inline(site, lang, lines.join(' '))}</p>`;
   }).join('');
 }
+/** The stage id next to its name; ids that are words ("Terminal baseline") would only repeat the name in another language, so they are skipped. */
+const sidHtml = (id) => (STAGE_ID.test(id) ? ` <span class="sid">${esc(id)}</span>` : '');
 function roadmapHtml(site, lang) {
-  const R = ROADMAPS[site];
+  const R = roadmapOf(site, lang);
+  const WAVE = waveOf(lang);
   const badge = (s) => `<span class="badge s-${s}">${esc(stateLabel(lang, s))}</span>`;
   const dur = (d) => (d ? `${d.approx ? esc(T(lang, 'common.about')) + ' ' : ''}${esc(d.value)}` : `<span class="note">${esc(T(lang, 'common.notRecorded'))}</span>`);
-  let h = `<p class="note">${esc(T(lang, 'common.roadmapSource'))}${lang === 'en' ? '' : ' ' + esc(T(lang, 'common.roadmapEnglishOnly'))}</p>`;
+  let h = `<p class="note">${esc(T(lang, 'common.roadmapSource'))}${ROADMAP_TEXT_LANGS.includes(lang) ? '' : ' ' + esc(T(lang, 'common.roadmapEnglishOnly'))}</p>`;
   if (R.lead) h += mdBlocks(site, lang, R.lead);
   for (const sec of R.sections) h += `<h2 class="sub">${esc(sec.title)}</h2>${mdBlocks(site, lang, sec.body)}`;
   h += `<h2 class="sub">${esc(T(lang, 'common.groups'))}</h2><ul class="phases">${R.groups.map((g) => `<li>${badge(g.state)} <strong>${esc(g.title)}</strong> (${g.done}/${g.count})</li>`).join('')}</ul>`;
   h += `<h2 class="sub">${esc(T(lang, 'common.stages'))}</h2>`;
   for (const g of R.groups) {
     h += `<section class="rm-group"><h3>${esc(g.title)} <span class="note">(${g.done}/${g.count})</span></h3>${g.blurb ? `<p class="note">${esc(g.blurb)}</p>` : ''}`;
-    h += `<div class="tablewrap"><table class="rm"><thead><tr><th scope="col">${esc(T(lang, 'common.colSlice'))}</th><th scope="col">${esc(T(lang, 'common.colStatus'))}</th><th scope="col">${esc(T(lang, 'common.colWhat'))}</th></tr></thead><tbody>${g.stages.map((s) => `<tr><td class="c-name"><strong>${esc(s.name)}</strong> <span class="sid">${esc(s.id)}</span></td><td class="c-state">${badge(s.state)}</td><td class="c-what">${esc(s.what)}</td></tr>`).join('')}</tbody></table></div></section>`;
+    h += `<div class="tablewrap"><table class="rm"><thead><tr><th scope="col">${esc(T(lang, 'common.colSlice'))}</th><th scope="col">${esc(T(lang, 'common.colStatus'))}</th><th scope="col">${esc(T(lang, 'common.colWhat'))}</th></tr></thead><tbody>${g.stages.map((s) => `<tr><td class="c-name"><strong>${esc(s.name)}</strong> ${sidHtml(s.id)}</td><td class="c-state">${badge(s.state)}</td><td class="c-what">${esc(s.what)}</td></tr>`).join('')}</tbody></table></div></section>`;
   }
   h += `<h2 class="sub" id="wave-log">${esc(T(lang, 'common.waveLog'))}</h2>`;
-  if (PUBLIC.oxiscript.wave) h += mdBlocks(site, lang, PUBLIC.oxiscript.wave);
+  if (PUBLIC[roadmapLang(lang)].oxiscript.wave) h += mdBlocks(site, lang, PUBLIC[roadmapLang(lang)].oxiscript.wave);
   h += `<div class="tablewrap"><table class="rm wv"><thead><tr><th scope="col">${esc(T(lang, 'common.colSlice'))}</th><th scope="col">${esc(T(lang, 'common.colWhat'))}</th><th scope="col">${esc(T(lang, 'common.waveBuild'))}</th><th scope="col">${esc(T(lang, 'common.waveReview'))}</th><th scope="col">${esc(T(lang, 'common.waveFixes'))}</th><th scope="col">${esc(T(lang, 'common.waveFound'))}</th></tr></thead><tbody>`;
-  h += WAVE.map((w) => `<tr><td class="c-name"><strong>${esc(w.name)}</strong> <span class="sid">${esc(w.id)}</span></td><td class="c-what">${esc(w.what)}</td><td class="c-m" data-label="${esc(T(lang, 'common.waveBuild'))}">${dur(w.build)}</td><td class="c-m" data-label="${esc(T(lang, 'common.waveReview'))}">${dur(w.review)}</td><td class="c-m" data-label="${esc(T(lang, 'common.waveFixes'))}">${dur(w.fixes)}</td><td class="c-m" data-label="${esc(T(lang, 'common.waveFound'))}">${w.found === null ? dur(null) : w.found}</td></tr>`).join('');
+  h += WAVE.map((w) => `<tr><td class="c-name"><strong>${esc(w.name)}</strong> ${sidHtml(w.id)}</td><td class="c-what">${esc(w.what)}</td><td class="c-m" data-label="${esc(T(lang, 'common.waveBuild'))}">${dur(w.build)}</td><td class="c-m" data-label="${esc(T(lang, 'common.waveReview'))}">${dur(w.review)}</td><td class="c-m" data-label="${esc(T(lang, 'common.waveFixes'))}">${dur(w.fixes)}</td><td class="c-m" data-label="${esc(T(lang, 'common.waveFound'))}">${w.found === null ? dur(null) : w.found}</td></tr>`).join('');
   h += `</tbody></table></div>`;
   h += `<p class="note"><a href="${REPO_URL}/blob/main/${R.publicFile}" rel="noopener">${esc(R.publicFile)}</a> | <a href="${REPO_URL}/blob/main/${R.file}" rel="noopener">${esc(R.file)}</a></p>`;
   return h;
@@ -636,9 +660,9 @@ ${sc ? sc.css : ''}</style>
       case 'roadmap':
         textL('dim', t('common.roadmapSource'));
         textL('h2', t('common.stages'));
-        for (const g of ROADMAPS[site].groups) { textL('p', g.title); for (const s of g.stages) li('*', `[${stateLabel(lang, s.state)}] ${s.name}: ${s.what}`); }
+        for (const g of roadmapOf(site, lang).groups) { textL('p', g.title); for (const s of g.stages) li('*', `[${stateLabel(lang, s.state)}] ${s.name}: ${s.what}`); }
         textL('h2', t('common.waveLog'));
-        for (const w of WAVE) li('*', `${w.name}: ${w.build ? w.build.value : t('common.notRecorded')}`);
+        for (const w of waveOf(lang)) li('*', `${w.name}: ${w.build ? w.build.value : t('common.notRecorded')}`);
         break;
       case 'projectcards':
         for (const s of ['oxiui', 'oxiscript']) { textL('h2', t(`common.sites.${s}`)); textL('p', t(`home.cards.${s}.text`)); btn(t(`home.cards.${s}.cta`), `open:${ORIGIN[s]}${pagePath(lang, 'index')}`); }
