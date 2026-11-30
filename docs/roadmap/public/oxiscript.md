@@ -29,7 +29,7 @@ These are young projects and nothing here is guaranteed before version 1.0. The 
 
 ### The language and its compiler
 The core that turns OxiScript text into running programs.
-Stages: 8.C, 8.P, 8.T, 8.G, 8.L, 8.HX, 8.2a, 8.Fix, 8.Widen, 8.Spec
+Stages: 8.C, 8.P, 8.T, 8.G, 8.L, 8.HX, 8.2a, 8.Fix, 8.Widen, 8.Lim, 8.Spec
 
 ### Runtime, memory and standard library
 Running programs safely, managing memory, and the built-in functions.
@@ -88,6 +88,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.Mig | Migrate from TypeScript | A tool that converts TypeScript code into OxiScript with the help of an AI agent. |
 | 8.Fix | Language fixes | Known small defects of the language and compiler closed with tests. |
 | 8.Widen | Safe number widening | A smaller number type is accepted where a larger one is expected when no value can be lost, so fewer manual conversions are needed. |
+| 8.Lim | Asking for more resources | A program can say how much computing time and memory it needs; whoever runs it decides whether to allow it, and can switch the step limit off for trusted programs. |
 | 8.Spec | Spec and docs repair | Documentation and specification inconsistencies found in earlier stages are corrected. |
 | 8.Sec | Security hardening | Fixes for weaknesses found by attack reviews, such as unsafe characters in error messages. |
 | 8.0 | Measurement spike | Measures compile speed, runtime overhead and size on a PC first and on a small board later, before decisions rest on guesses. |

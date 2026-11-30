@@ -29,7 +29,7 @@ To młode projekty i przed wersją 1.0 nic tu nie jest gwarantowane. Pracę wyko
 
 ### Język i jego kompilator
 Rdzeń, który zamienia tekst w OxiScript na działające programy.
-Stages: 8.C, 8.P, 8.T, 8.G, 8.L, 8.HX, 8.2a, 8.Fix, 8.Widen, 8.Spec
+Stages: 8.C, 8.P, 8.T, 8.G, 8.L, 8.HX, 8.2a, 8.Fix, 8.Widen, 8.Lim, 8.Spec
 
 ### Środowisko uruchomieniowe, pamięć i biblioteka standardowa
 Bezpieczne uruchamianie programów, zarządzanie pamięcią i wbudowane funkcje.
@@ -88,6 +88,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.Mig | Migracja z TypeScriptu | Narzędzie, które zamienia kod TypeScript na OxiScript z pomocą agenta AI. |
 | 8.Fix | Poprawki języka | Znane drobne wady języka i kompilatora naprawione wraz z testami. |
 | 8.Widen | Bezpieczne rozszerzanie liczb | Mniejszy typ liczbowy jest przyjmowany tam, gdzie oczekiwany jest większy, jeśli żadna wartość nie może się zgubić, więc trzeba mniej ręcznych konwersji. |
+| 8.Lim | Prośba o więcej zasobów | Program może powiedzieć, ile czasu obliczeń i pamięci potrzebuje; uruchamiający decyduje, czy się zgodzić, i może wyłączyć limit kroków dla zaufanych programów. |
 | 8.Spec | Naprawa specyfikacji i dokumentacji | Niespójności w dokumentacji i specyfikacji znalezione we wcześniejszych etapach zostają poprawione. |
 | 8.Sec | Wzmocnienie bezpieczeństwa | Poprawki słabości znalezionych w przeglądach ataków, na przykład niebezpiecznych znaków w komunikatach o błędach. |
 | 8.0 | Pomiar wstępny | Mierzy szybkość kompilacji, narzut w czasie działania i rozmiar najpierw na komputerze, a później na małej płytce, zanim decyzje oprze się na domysłach. |
