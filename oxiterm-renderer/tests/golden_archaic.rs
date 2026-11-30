@@ -159,6 +159,10 @@ fn archaic_golden_renders_match_a1_through_a4() {
             let name = format!("{stem}@{}.txt", level.as_str());
             let path = archaic_dir.join(&name);
 
+            if std::env::var_os("OXI_BLESS").is_some() {
+                std::fs::write(&path, &actual).unwrap();
+                continue;
+            }
             match std::fs::read_to_string(&path) {
                 Ok(expected) if expected == actual => {}
                 Ok(expected) => {

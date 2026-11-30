@@ -438,6 +438,9 @@ impl AssetCache {
 ///
 /// Implements a simple FIFO eviction strategy when the capacity limit of 20 is reached.
 #[cfg(feature = "native-media")]
+/// The one font SVG text may use (OFL, see assets/fonts/NotoSans-OFL.txt).
+static SVG_SANS_TTF: &[u8] = include_bytes!("../../assets/fonts/NotoSans-Regular.ttf");
+
 pub struct SvgCache {
     trees: Mutex<VecDeque<(PathBuf, Arc<resvg::usvg::Tree>)>>,
 }
@@ -463,10 +466,19 @@ impl SvgCache {
 
         let content = crate::render::renderer::Renderer::read_asset(path)?;
         
+        // Text in SVG uses the bundled Noto Sans only, never the machine's fonts: the same page must
+        // rasterise identically on every server and in CI (goldens), and a server should not read
+        // arbitrary system font files on behalf of a page.
         let mut fontdb = resvg::usvg::fontdb::Database::new();
-        fontdb.load_system_fonts();
-        
+        fontdb.load_font_data(SVG_SANS_TTF.to_vec());
+        fontdb.set_sans_serif_family("Noto Sans");
+        fontdb.set_serif_family("Noto Sans");
+        fontdb.set_monospace_family("Noto Sans");
+        fontdb.set_cursive_family("Noto Sans");
+        fontdb.set_fantasy_family("Noto Sans");
+
         let opt = resvg::usvg::Options {
+            font_family: "Noto Sans".to_string(),
             fontdb: Arc::new(fontdb),
             ..Default::default()
         };

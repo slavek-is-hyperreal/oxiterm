@@ -11,10 +11,10 @@ size 80x24
 | interfaces over SSH and Web.                        ▀██████████████▀|
 |                                                     ████████████████|
 | ┌──────────────────────────────────────┐            ███▀████████████|
-| │                                      │            █████▀█▀▀▀█▀▀█▀█|
-| │ 1. Zero Client Install               │            ████████▀▀▀█▀███|
-| │ Works in standard terminal emulators │            ███▀▀███▀▀█▀▀▀██|
-| │ over SSH.                            │            ████████████▀███|
+| │                                      │            █████▀█▀▀▀█▀█▀██|
+| │ 1. Zero Client Install               │            █████████▀▀██▀██|
+| │ Works in standard terminal emulators │            ███▀▀███▀▀██▀▀▀█|
+| │ over SSH.                            │            ████████████████|
 | │                                      │            ▀██████████████▀|
 | └──────────────────────────────────────┘      Select a section to explore:|
 ||
@@ -37,10 +37,10 @@ size 80x24
 8: 0-0 fg=c15 bg=c0 | 1-40 fg=c7 bg=c0 | 41-52 fg=c15 bg=c0 | 53-53 fg=c7 bg=c0 | 54-67 fg=c0 bg=reset | 68-68 fg=c7 bg=c0 | 69-79 fg=c15 bg=c0
 9: 0-52 fg=c15 bg=c0 | 53-68 fg=c0 bg=reset | 69-79 fg=c15 bg=c0
 10: 0-0 fg=c15 bg=c0 | 1-40 fg=c8 bg=c0 | 41-52 fg=c15 bg=c0 | 53-55 fg=c0 bg=reset | 56-56 fg=c0 bg=c7 | 57-58 fg=c7 bg=reset | 59-59 fg=c0 bg=reset | 60-60 fg=c8 bg=reset | 61-68 fg=c0 bg=reset | 69-79 fg=c15 bg=c0
-11: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-39 fg=c15 bg=c0 | 40-40 fg=c8 bg=c0 | 41-52 fg=c15 bg=c0 | 53-55 fg=c0 bg=reset | 56-57 fg=c7 bg=reset | 58-58 fg=c8 bg=c0 | 59-59 fg=c7 bg=reset | 60-60 fg=c7 bg=c8 | 61-61 fg=c7 bg=c0 | 62-62 fg=c0 bg=c8 | 63-63 fg=c7 bg=reset | 64-64 fg=c7 bg=c0 | 65-65 fg=c0 bg=c7 | 66-66 fg=c0 bg=reset | 67-67 fg=c0 bg=c8 | 68-68 fg=c0 bg=reset | 69-79 fg=c15 bg=c0
-12: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-2 fg=c15 bg=c0 | 3-24 fg=c14 bg=c0 | 25-39 fg=c15 bg=c0 | 40-40 fg=c8 bg=c0 | 41-52 fg=c15 bg=c0 | 53-55 fg=c0 bg=reset | 56-59 fg=c7 bg=reset | 60-60 fg=c0 bg=reset | 61-61 fg=c7 bg=c0 | 62-62 fg=c8 bg=c0 | 63-63 fg=c7 bg=c0 | 64-64 fg=c0 bg=reset | 65-65 fg=c7 bg=c0 | 66-68 fg=c0 bg=reset | 69-79 fg=c15 bg=c0
-13: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-2 fg=c15 bg=c0 | 3-38 fg=c8 bg=c0 | 39-39 fg=c15 bg=c0 | 40-40 fg=c8 bg=c0 | 41-52 fg=c15 bg=c0 | 53-55 fg=c0 bg=reset | 56-56 fg=c7 bg=c0 | 57-57 fg=c0 bg=c7 | 58-58 fg=c7 bg=reset | 59-60 fg=c0 bg=reset | 61-62 fg=c0 bg=c8 | 63-63 fg=c0 bg=reset | 64-66 fg=c0 bg=c8 | 67-68 fg=c0 bg=reset | 69-79 fg=c15 bg=c0
-14: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-2 fg=c15 bg=c0 | 3-38 fg=c8 bg=c0 | 39-39 fg=c15 bg=c0 | 40-40 fg=c8 bg=c0 | 41-52 fg=c15 bg=c0 | 53-64 fg=c0 bg=reset | 65-65 fg=c8 bg=c0 | 66-68 fg=c0 bg=reset | 69-79 fg=c15 bg=c0
+11: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-39 fg=c15 bg=c0 | 40-40 fg=c8 bg=c0 | 41-52 fg=c15 bg=c0 | 53-55 fg=c0 bg=reset | 56-57 fg=c7 bg=reset | 58-58 fg=c8 bg=c0 | 59-59 fg=c7 bg=reset | 60-60 fg=c7 bg=c8 | 61-61 fg=c7 bg=c0 | 62-62 fg=c0 bg=c8 | 63-63 fg=c7 bg=reset | 64-64 fg=c7 bg=c0 | 65-65 fg=c0 bg=reset | 66-66 fg=c0 bg=c7 | 67-68 fg=c0 bg=reset | 69-79 fg=c15 bg=c0
+12: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-2 fg=c15 bg=c0 | 3-24 fg=c14 bg=c0 | 25-39 fg=c15 bg=c0 | 40-40 fg=c8 bg=c0 | 41-52 fg=c15 bg=c0 | 53-55 fg=c0 bg=reset | 56-59 fg=c7 bg=reset | 60-61 fg=c0 bg=reset | 62-62 fg=c8 bg=c0 | 63-63 fg=c7 bg=c0 | 64-65 fg=c0 bg=reset | 66-66 fg=c7 bg=c0 | 67-68 fg=c0 bg=reset | 69-79 fg=c15 bg=c0
+13: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-2 fg=c15 bg=c0 | 3-38 fg=c8 bg=c0 | 39-39 fg=c15 bg=c0 | 40-40 fg=c8 bg=c0 | 41-52 fg=c15 bg=c0 | 53-55 fg=c0 bg=reset | 56-56 fg=c7 bg=c0 | 57-57 fg=c0 bg=c7 | 58-58 fg=c7 bg=reset | 59-60 fg=c0 bg=reset | 61-62 fg=c0 bg=c8 | 63-64 fg=c0 bg=reset | 65-67 fg=c0 bg=c8 | 68-68 fg=c0 bg=reset | 69-79 fg=c15 bg=c0
+14: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-2 fg=c15 bg=c0 | 3-38 fg=c8 bg=c0 | 39-39 fg=c15 bg=c0 | 40-40 fg=c8 bg=c0 | 41-52 fg=c15 bg=c0 | 53-68 fg=c0 bg=reset | 69-79 fg=c15 bg=c0
 15: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-39 fg=c15 bg=c0 | 40-40 fg=c8 bg=c0 | 41-52 fg=c15 bg=c0 | 53-53 fg=c0 bg=c7 | 54-67 fg=c0 bg=reset | 68-68 fg=c0 bg=c7 | 69-79 fg=c15 bg=c0
 16: 0-0 fg=c15 bg=c0 | 1-40 fg=c8 bg=c0 | 41-46 fg=c15 bg=c0 | 47-74 fg=c8 bg=c0 | 75-79 fg=c15 bg=c0
 17: 0-79 fg=c15 bg=c0
