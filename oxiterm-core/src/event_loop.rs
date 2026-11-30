@@ -5666,4 +5666,196 @@ mod tests {
         assert_eq!(take(&out), "", "no output without a change");
         assert_eq!(el.next_deadline(crate::clock::MonoTime::from_millis(400)), None, "an idle A5 session has no timers");
     }
+
+    // ---- BAD ACTOR 2026-11-30 (U.Archaic A5) ----
+
+    fn bad_actor_plain(bytes: &[u8]) -> bool {
+        bytes.iter().all(|&b| b == b'\r' || b == b'\n' || b == 8 || (0x20..0x7f).contains(&b))
+    }
+
+    fn bad_actor_key(el: &mut EventLoop, c: char, at_ms: u64) -> StepOutcome {
+        use oxiterm_proto::input::{KeyEvent, KeyKind, KeyModifiers};
+        el.handle_event(
+            InputEvent::KeyPress(KeyEvent { codepoint: c, modifiers: KeyModifiers::default(), kind: KeyKind::Press }),
+            crate::clock::MonoTime::from_millis(at_ms),
+        )
+    }
+
+    /// Feeds raw SSH bytes through the real input decoder (as `ssh/reactor.rs` does) into the loop.
+    fn bad_actor_feed_raw(el: &mut EventLoop, bytes: &[u8], at_ms: u64) {
+        let mut dec = oxiterm_proto::input::decoder::InputStateMachine::new();
+        for (i, ev) in dec.feed_slice(bytes).into_iter().enumerate() {
+            el.handle_event(ev, crate::clock::MonoTime::from_millis(at_ms + i as u64));
+        }
+    }
+
+    /// A-01: the line editor echoes every typed character as its UTF-8 bytes. Typing `é`,
+    /// U+202E (RIGHT-TO-LEFT OVERRIDE) or U+2028 writes non-ASCII bytes to the dumb terminal,
+    /// breaking the A5 output alphabet (printable ASCII + CR LF BS). U+202E is `Cf`, not
+    /// `is_control`, so the bidi override goes out raw (catalogue 4.1). Same for the echo of a
+    /// non-password input value.
+    #[test]
+    fn bad_actor_a5_echo_is_printable_ascii_only() {
+        let (mut el, _session, out) = a5_loop(r#"<box style="width: 40; height: 4;"><button event-htmx="inc:c">Go</button></box>"#);
+        take(&out);
+        // Raw UTF-8 bytes as an SSH client sends them, through the real decoder.
+        bad_actor_feed_raw(&mut el, "\u{e9}\u{202e}\u{2028}\u{feff}\u{1f600}".as_bytes(), 200);
+        let b = std::mem::take(&mut *out.lock());
+        assert!(bad_actor_plain(&b), "A5 echoed non-ASCII bytes: {b:?}");
+    }
+
+    /// A-02: a terminal that sends CR LF for Enter (telnet-style dumb terminals, `printf
+    /// '2\r\n'` over `ssh -tt`) can never set an input: the CR submits `2` and opens the value
+    /// prompt, the LF submits an empty line in value mode = "(kept)". CR LF must count as one
+    /// Enter (and CR NUL likewise).
+    #[test]
+    fn bad_actor_a5_crlf_enter_cannot_set_a_value() {
+        let (mut el, session, out) = a5_loop(
+            r#"<box style="flex-direction: column; width: 40; height: 6;"><input bind-value="name" placeholder="Your name"></input></box>"#,
+        );
+        take(&out);
+        // Raw bytes through the real decoder: it emits `\r` and `\n` as two key presses.
+        bad_actor_feed_raw(&mut el, b"1\r\nquincy\r\n", 1000);
+        el.tick(crate::clock::MonoTime::from_millis(1100));
+        assert_eq!(
+            session.state.read().get("name").map(|v| v.to_string()),
+            Some("quincy".to_string()),
+            "output was {:?}",
+            String::from_utf8_lossy(&out.lock())
+        );
+    }
+
+    /// A-03: the stale-menu check only asks "is this NodeId still focusable". After an
+    /// unsolicited navigation (App Server / script) inside the 2 s print gap, the new page is not
+    /// printed, the paper still shows page A, and NodeIds of the new arena collide with the old
+    /// ones: typing `1` (A's harmless button) activates B's first button.
+    #[test]
+    fn bad_actor_a5_stale_number_after_unsolicited_navigation() {
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.terminal_profile.write().resolve_archaic(Some("dumb"), None, oxiterm_proto::style::ArchaicPolicy::Auto);
+        let mem = MemPageSource::new([
+            ("a.thtml", r#"<box style="width: 40; height: 4;"><button event-htmx="inc:safe">Say hello</button></box>"#),
+            ("b.thtml", r#"<box style="width: 40; height: 4;"><button event-htmx="inc:deleted">Delete everything</button></box>"#),
+        ]);
+        let a = mem.page_at(std::path::Path::new("a.thtml"));
+        let doc = mem.load(&a, oxiterm_proto::style::RenderMode::Tui).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.page_source = Arc::new(mem);
+        el.source_path = Some(a.actual.clone());
+        el.base_source_path = Some(a.base.clone());
+        let out = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        el.frame_sink = Box::new(TeletypeSink(out.clone()));
+        el.prepare_session();
+        el.tick(crate::clock::MonoTime::from_millis(100));
+        assert!(take(&out).contains("Say hello"));
+        // A push navigates (not a keystroke), 400 ms after the last print: held back.
+        el.now = crate::clock::MonoTime::from_millis(500);
+        el.resolve_and_load_page("b.thtml").unwrap();
+        el.needs_render = true;
+        el.tick(crate::clock::MonoTime::from_millis(600));
+        assert!(!take(&out).contains("Delete everything"), "precondition: B not printed yet");
+        // The user answers the menu on paper.
+        bad_actor_key(&mut el, '1', 700);
+        bad_actor_key(&mut el, '\r', 701);
+        el.tick(crate::clock::MonoTime::from_millis(750));
+        assert!(session.state.read().get("deleted").is_none(), "`1` from page A's menu activated page B's button");
+    }
+
+    /// Sink that accepts the first print and drops every later one (output backpressure).
+    struct DroppingSink(Arc<parking_lot::Mutex<Vec<u8>>>, std::cell::Cell<usize>);
+    impl oxiterm_renderer::FrameSink for DroppingSink {
+        fn send_frame(&mut self, _f: &CellBuffer, _b: &CellBuffer) -> anyhow::Result<bool> {
+            Ok(false)
+        }
+        fn send_teletype(&mut self, bytes: &[u8]) -> anyhow::Result<bool> {
+            let n = self.1.get();
+            self.1.set(n + 1);
+            if n == 0 {
+                self.0.lock().extend_from_slice(bytes);
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
+    }
+
+    /// A-07: `Teletype::on_page` adopts the new menu before the bytes are sent; when the sink
+    /// drops the print (`output_tx` full: slow link), the paper shows the old page but the
+    /// numbers already mean the new one. Here a push reveals a "Delete" button before "Safe":
+    /// the user's `1` (Safe on paper) deletes.
+    #[test]
+    fn bad_actor_a5_dropped_print_still_switches_the_menu() {
+        let src = r#"<box style="flex-direction: column; width: 40; height: 6;"><box bind-show="danger=yes"><button event-htmx="inc:deleted">Delete</button></box><button event-htmx="inc:safe">Safe</button></box>"#;
+        let (mut el, session, _out) = a5_loop(src);
+        let out = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        el.frame_sink = Box::new(DroppingSink(out.clone(), std::cell::Cell::new(1)));
+        session.state.write().set("danger".to_string(), crate::state::StateValue::Str("yes".to_string()));
+        el.needs_render = true;
+        el.tick(crate::clock::MonoTime::from_millis(5000)); // unsolicited, after the gap: print dropped
+        bad_actor_key(&mut el, '1', 5100);
+        bad_actor_key(&mut el, '\r', 5101);
+        el.tick(crate::clock::MonoTime::from_millis(5200));
+        assert!(session.state.read().get("deleted").is_none(), "the dropped page's menu was used: `1` deleted");
+    }
+
+    /// Held: hostile page / state / App Server text (ESC, CSI, OSC, C1, NUL, bidi, emoji, very
+    /// long values) in text, labels, placeholders, alt text, input values, `open:` URLs and the
+    /// "Not understood" echo never puts a byte outside printable ASCII + CR LF BS on the wire
+    /// (typed input here is ASCII; A-01 covers the echo of typed non-ASCII).
+    #[test]
+    fn bad_actor_a5_hostile_content_stays_printable() {
+        let evil = "A\u{1b}[2J\u{1b}]0;t\u{7}\u{9b}31m\u{0}\u{202e}\u{2066}x\u{1f600}\u{85}\u{2028}";
+        let src = format!(
+            r#"<box style="flex-direction: column; width: 70; height: 20;">
+                <text>{evil}</text>
+                <text bind-state="pushed">x</text>
+                <button event-htmx="inc:c">{evil}</button>
+                <input bind-value="v" placeholder="{evil}"></input>
+                <input type="password" bind-value="pw"></input>
+                <img src="a{evil}.png" alt="{evil}" style="width: 20; height: 2;"/>
+                <box event-htmx="open:https://e.x/{evil}"><text>open</text></box>
+            </box>"#
+        );
+        let (mut el, session, out) = a5_loop(&src);
+        session.state.write().set("v".to_string(), crate::state::StateValue::Str(evil.repeat(50)));
+        session.state.write().set("pushed".to_string(), crate::state::StateValue::Str(evil.to_string()));
+        session.state.write().set("pw".to_string(), crate::state::StateValue::Str("hunter2-secret".to_string()));
+        let mut t = 3000;
+        for line in ["r", "1", "2", "", "3", "pass-typed", "5", "zz\u{7f}\u{7f}what", "99999999999999999999999", "+1", "03", " 1 ", "1abc", "[2]"] {
+            for c in line.chars().chain(std::iter::once('\r')) {
+                bad_actor_key(&mut el, c, t);
+                t += 3;
+            }
+            el.tick(crate::clock::MonoTime::from_millis(t + 30));
+            t += 2500;
+        }
+        let b = std::mem::take(&mut *out.lock());
+        let s = String::from_utf8_lossy(&b).to_string();
+        assert!(bad_actor_plain(&b), "non-plain bytes in A5 output: {s:?}");
+    }
+
+    /// A-08 (critical for A5's promise): the label of a choice is `node_label`, which walks the
+    /// node's `text` — and an `<input>`'s text is its *value*. A password field without a
+    /// placeholder is listed as ` [3] input: hunter2-secret (hidden)` and prompted as
+    /// `[3] hunter2-secret (not shown; ...)`: the password is printed on paper, on every reprint,
+    /// including one the user just typed with echo off.
+    #[test]
+    fn bad_actor_a5_password_value_printed_as_label() {
+        let src = r#"<box style="flex-direction: column; width: 60; height: 8;"><text>Login</text><input bind-value="user" placeholder="user"></input><input type="password" bind-value="pw"></input></box>"#;
+        let (mut el, session, out) = a5_loop(src);
+        take(&out);
+        session.state.write().set("pw".to_string(), crate::state::StateValue::Str("hunter2-secret".to_string()));
+        let mut t = 3000;
+        for line in ["r", "2", "typed-secret", "r", "2"] {
+            for c in line.chars().chain(std::iter::once('\r')) {
+                bad_actor_key(&mut el, c, t);
+                t += 3;
+            }
+            el.tick(crate::clock::MonoTime::from_millis(t + 30));
+            t += 2500;
+        }
+        let s = String::from_utf8_lossy(&std::mem::take(&mut *out.lock())).to_string();
+        assert!(!s.contains("hunter2") && !s.contains("typed-secret"), "the password was printed: {s}");
+    }
 }
