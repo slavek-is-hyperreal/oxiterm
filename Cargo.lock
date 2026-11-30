@@ -3240,7 +3240,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-cli"
-version = "0.2.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3257,7 +3257,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-core"
-version = "0.2.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "oxiscript-abi",
@@ -3276,7 +3276,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-fb"
-version = "0.1.0"
+version = "0.7.0"
 dependencies = [
  "libc",
  "oxiterm-proto",
@@ -3288,7 +3288,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-gpu"
-version = "0.1.0"
+version = "0.7.0"
 dependencies = [
  "bytemuck",
  "etagere",
@@ -3303,7 +3303,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-proto"
-version = "0.2.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -3339,7 +3339,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-renderer"
-version = "0.2.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3360,7 +3360,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-server"
-version = "0.2.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3393,7 +3393,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-web"
-version = "0.2.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "oxiterm-core",

@@ -89,7 +89,18 @@ First OxiScript release. **Nothing is guaranteed before 1.0.0**: syntax, semanti
 - In the playground only `host:log` and `host:state` exist; nothing persists between runs.
 - Two parser/formatter oracles (comment re-attachment, an E0006 no-op fix) still need a multi-seed check.
 
-## [Unreleased] — OxiTerm / OxiUI work since 2026-11-23 (OxiTerm crate versions unchanged)
+## [0.7.0] — OxiTerm / OxiUI — 2026-11-30
+
+First OxiTerm/OxiUI release since 0.6.0 (owner decision: the next OxiUI version is 0.7.0; later versions follow the OxiScript 5555-line rule, stage U.Ver). Git tag: `v0.7.0`. Every crate `oxiterm-*` is now 0.7.0.
+
+### New since the work below (2026-11-27..30)
+- **Page scripts (8.S1 + U.S1):** `<script lang="oxs">` in THTML pages, capability `host:ui@1` (actions, `on_change`, timers), explicit `state-keys` that limit reads and writes, a write-order rule, hot reload with fallback, same results in server-driven and browser-local mode; generic "Script error" banner in production (details only in dev mode). Hardened by a BAD ACTOR round (11 findings fixed: guest use-after-free through stale timer events, `</script>` inside literals, timer spin, interval backlog, state ownership on navigation, symlinked script directories, control characters in banners).
+- **Phones (7.4):** one-finger scrolling, the soft keyboard in cell and GUI mode (text commits as one message: long pastes and dictation arrive whole), the keyboard closes on a tap beside the field, mobile pages fit 36 columns, a full scrollable mobile front page; tested on the owner's phone.
+- **Hover and idle (U.Hover, U.Idle):** `:hover` in both backends, sub-cell drag and pointer caret; the engine sleeps when nothing happens; a drag ends on a release anywhere. BAD ACTOR fixes F-01..F-10.
+- **Sites:** plain-language roadmap pages in English and Polish (generated from `docs/roadmap/public/`), phone card layout, automatic deploy on release tags with owner approval (wrangler pinned through a lockfile).
+- **Security:** `curve25519-dalek` 5.1.0 (RUSTSEC-2026-0620, via russh).
+
+### Work since 2026-11-23
 
 - **Phase 4:** `oxiterm-core` extracted as a pure crate (session state, event-loop step API, animations, frame limiter) driven by host traits; builds for wasm32 and Android.
 - **Phase 5.2:** headless GPU sink `oxiterm-gpu` (wgpu, SDF fills and borders, glyph atlas matching the CPU renderer, golden and CPU-comparison tests).
