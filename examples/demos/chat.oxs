@@ -1037,7 +1037,10 @@ x-goog-api-key: ${this.key}`;
       if (kind === 3) {
         this.streamEnded = true;
       }
-      this.queueStream();
+      // One slice now (no timer latency for a small event); the rest, if any, from the timer.
+      if (!this.streamQueued) {
+        this.pumpStream(this.streamGen);
+      }
     } else {
       this.netError(status);
     }
