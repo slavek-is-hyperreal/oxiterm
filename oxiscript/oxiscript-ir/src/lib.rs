@@ -26,6 +26,7 @@
 
 pub mod build;
 pub mod host;
+pub mod opt;
 pub mod parse;
 pub mod print;
 pub mod types;

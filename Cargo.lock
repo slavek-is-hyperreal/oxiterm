@@ -3161,6 +3161,7 @@ dependencies = [
  "oxiscript-runtime",
  "oxiscript-syntax",
  "oxiscript-wasm",
+ "wasmprinter",
 ]
 
 [[package]]

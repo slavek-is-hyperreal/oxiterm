@@ -183,6 +183,8 @@ Measured against the default runtime budget (`Limits::fuel_per_call = 10_000_000
 | Trailing-zero fast path (e.g. `1000...e-N`) | ~105 fuel / digit | ~95,000 digits |
 | Exact BigUint fallback (`> 19` significant digits or halfway tie) | ~1.88M fixed (up to 768 significant digits) + ~53 fuel / extra digit (up to ~117 fuel / extra zero if sticky-bit scan walks a zero tail) | ~69,000–150,000 digits (a 20,000-digit input uses ~2.95M fuel) |
 
+The figures above were measured at level 0; level 1 is about 20-25% cheaper (a 2,000-digit long-digit input measured 1,026 fuel/digit at level 0 and 792 at level 1; different input shape from the table).
+
 All shapes comfortably exceed `Limits::max_host_payload` (65,536 bytes) under the default 10M fuel budget. For even longer guest-synthesized inputs, raise `Limits::fuel_per_call`.
 
 ```oxs
@@ -233,15 +235,15 @@ Stable deterministic merge sort, searching, reversing, and joining.
 
 ### Practical fuel costs (`std/array`)
 
-Measured against the default runtime budget (`Limits::fuel_per_call = 10_000_000` wasmi fuel):
+Measured against the default runtime budget (`Limits::fuel_per_call = 10_000_000` wasmi fuel). The tables below are for optimisation level 1, the default since stage 8.Perf (level 0, `OXI_OPT=0`, costs 1.2-1.4x as much: sortI32 681, sortBy 2,414, sortF64 3,287 fuel / element in the same measurement).
 
 | Operation | Measured fuel / element | Practical limit at 10M default fuel |
 |---|---|---|
-| `sortI32` / `sortU32` ($n \ge 2048$, full 32-bit) | ~700–750 fuel / elem ($O(n)$) | ~13,500 elements (~10,000 with caller build+verify) |
-| `sortBy` ($n = 10{,}000$, closure comparator) | ~2,480 fuel / elem ($O(n \log n)$) | ~4,300 elements |
-| `sortF64` ($n = 10{,}000$, total order) | ~3,270 fuel / elem ($O(n \log n)$) | ~3,400 elements |
+| `sortI32` / `sortU32` ($n \ge 2048$, full 32-bit) | ~525 fuel / elem ($O(n)$) | ~19,000 elements (~14,000 with caller build+verify) |
+| `sortBy` ($n = 10{,}000$, closure comparator) | ~2,080 fuel / elem ($O(n \log n)$) | ~4,800 elements |
+| `sortF64` ($n = 10{,}000$, total order) | ~2,720 fuel / elem ($O(n \log n)$) | ~3,700 elements |
 
-Larger arrays require raising `Limits::fuel_per_call` (e.g. sorting 30,000 `i32` elements uses ~21M fuel for `sortI32` alone, ~25.7M including array construction and `isSortedBy`).
+Larger arrays require raising `Limits::fuel_per_call` (e.g. sorting 30,000 `i32` elements uses ~15.8M fuel for `sortI32` alone, ~17.8M including array construction, ~20.1M with `isSortedBy` (level 0: ~20.4M, ~22.9M, ~25.7M)).
 
 ```oxs
 import { sortI32, reverse, indexOf, includes, find, join } from "std/array";
@@ -308,6 +310,7 @@ Deterministic open-addressing hash collections (`Map<K, V>` and `Set<T>`) with e
 * **Practical fuel costs (default `Limits::fuel_per_call = 10_000_000`):**
   * `Map<i32, i32>`: ~1,300 fuel per `set`/`get` operation (~2,600 per `set`+`get` pair including rehashing); ~3,800 `set`+`get` pairs (~7,500 individual ops) fit within the default 10M fuel budget.
   * `Set<i32>`: ~1,060 fuel per `add`/`has` operation (~2,130 per `add`+`has` pair including rehashing); ~4,700 `add`+`has` pairs (~9,400 individual ops) fit within the default 10M fuel budget.
+  * Re-measured at level 1 (3,000 distinct `i32` keys, `set`/`add` then `getOr`/`has`, growth included): `Map` 2,173 fuel per set+get pair (level 0: 3,295), `Set` 2,032 per add+has pair (level 0: 2,935). The per-operation figures above were taken at level 0 on smaller maps and are not directly comparable.
   * Larger maps/sets or heavy churn (e.g. 20k–50k operations) require raising `Limits::fuel_per_call`.
 * **Unseeded hashes (not DoS-resistant):** built-in `.hash()` uses deterministic unseeded SplitMix64 (scalars) and unseeded FNV-1a 64-bit (strings) so iteration and hashing are identical across targets. `Map` and `Set` are **not** resistant to hash-flooding (HashDoS) attacks: adversarial untrusted keys with colliding hashes degrade linear probing to $O(n^2)$ and can exhaust call fuel. Do not insert unbounded untrusted keys without an application-level bound or keyed hash wrapper.
 * **Re-entrant mutation in `hash()` / `equals()`:** user `hash()` and `equals()` methods must not mutate the same `Map` or `Set` while an operation (`has`, `get`, `getOr`, `set`, `add`, `remove`) is in progress. Both collections maintain an internal modification counter and check it immediately after calling user `hash()` or `equals()`; re-entrant mutation is detected and traps deterministically (`bounds`) rather than corrupting the probe table.

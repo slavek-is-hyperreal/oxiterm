@@ -65,6 +65,7 @@ mod func;
 mod helpers;
 mod link;
 mod modlayout;
+mod peephole;
 mod stubrt;
 mod target;
 mod wrap;
@@ -183,6 +184,9 @@ pub struct CompileOptions {
     /// (with `stale_object` trap 65 and freed-memory poisoning). Requires the
     /// `debug-runtime` Cargo feature of `oxiscript-wasm`.
     pub debug_runtime: bool,
+    /// Code generator optimisation level (stage 8.Perf): 0 = the straightforward emission
+    /// (reference for differential tests), 1 = local-variable peephole on every function body.
+    pub opt: u8,
 }
 
 impl Default for CompileOptions {
@@ -196,6 +200,7 @@ impl Default for CompileOptions {
             allow_raw_exports: false,
             target: Target::Device,
             debug_runtime: false,
+            opt: std::env::var("OXI_OPT").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
         }
     }
 }
