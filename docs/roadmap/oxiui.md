@@ -151,6 +151,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Term | todo | — |
 | U.A11y | idea, owner to decide | — |
 | U.Media | todo | — |
+| U.Stream | todo | — |
 | U.Text | todo | — |
 | U.Scroll | todo | — |
 | U.Apps | idea | — |
@@ -337,6 +338,13 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 #### U.Media 7.6 leftovers
 - Scope: Lottie process sandbox (an in-bounds document that aborts rlottie kills the SSH render path), cap SSH/Kitty/Sixel Rive raster (20 Mpx at 500x200), `Renderer::read_asset` descriptor checks, K3 attach navigation (`NavigateTo` vs `NavigateToAppPath`), `.mmd` size cap, advisory checks for rlottie and lottie-web 5.12.2 in the release checklist, Safari < 15.4 `connect-src 'self'` vs WebSocket, run `scripts/media_matrix.mjs` in CI (currently manual; needs short TMPDIR and PLAYWRIGHT_CHROMIUM); media DOM above z-index windows and whole-cell snapping stay documented limits until 5.6.
 - Gate: each item a regression test; media matrix green in CI. Depends: U.CI. Status: todo. Sources: R2-152,153,154,155.
+
+<a id="s-u-stream"></a>
+#### U.Stream One frame pipe: video, cameras, server-rendered scenes (owner 2026-12-01)
+- Why: today `<video>` is a FILE download decoded by the browser in a DOM overlay (always above `z-index` windows, cell-snapped positions); only the SSH path is a real frame pipe (server-side `ffmpeg` to Kitty/Sixel). 3D tier T1 (server render, [Phase 9](#s-9-1)), camera feeds and weak screens need one server-side frame pipe instead of three features. Owner example: a smart doorbell streamed to a weak wall panel.
+- Scope: (1) **sources**: video file (`ffmpeg`, as today), camera (RTSP / MJPEG / HTTP snapshot via `ffmpeg` or go2rtc-compatible input), a server-rendered scene (T1, headless wgpu), later an OxiScript canvas ([8.Draw](oxiscript.md#s-8-draw)); (2) **one protocol** for frames: new opcode family (stream open / frame / close, per-node rectangle, keyframe on demand, backpressure: drop frames, never queue unboundedly), codecs negotiated per client: JPEG first (works everywhere, ESP32 included), H.264 later (WebCodecs in browsers; Pi 5 has no hardware encoder, measure first); (3) **sinks**: browser draws frames INTO the canvas (fixes the media-overlay `z-index` limit and the cell snap), native window uploads a GPU texture ([5.6](#s-5-6)), terminal keeps Kitty/Sixel/half-blocks, archaic levels show a placeholder or ASCII ramp ([U.Archaic](#s-u-archaic)); (4) **one render per (source, size)**, shared by every viewer; render only on change; (5) **control from OxiScript**: new host interface `host:media@1` (open a source by name the operator configured, play/pause/seek/rate, select the node, events: started/ended/error/frame stats). Cameras are a sensitive capability: a source exists only if the operator declared it in the server config, a program reaches it only through a `main` parameter and `needs`, never by URL from page code; no recording or snapshots leave the server unless the operator allows it.
+- Gate: same source shown identically (within a tolerance) in browser cell/GUI/local, native window and terminal; a window with `z-index` correctly covers a stream; 30 fps 720p JPEG to two viewers costs one encode; slow-client backpressure test (no unbounded memory); camera never reachable without operator config (BAD ACTOR, Opus); ESP32 thin client shows a JPEG stream at 800x480 when the board arrives ([U.Screens](#s-u-screens)).
+- Depends: U.Media (sandboxing of decoders), 5.6 for native textures. Before Phase 9 (T1 of `<scene>` becomes a source of this pipe). Status: todo. Sources: owner 2026-12-01; `docs/iot-screens.md` section 4.1; Phase 9 draft (O-9, O-10).
 
 <a id="s-u-text"></a>
 #### U.Text Proportional text follow-ups

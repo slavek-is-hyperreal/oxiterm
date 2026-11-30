@@ -17,6 +17,8 @@ const SRC = {
   codes: 'oxiscript/oxiscript-abi/registry/codes.txt',
   examples: 'oxiscript/oxiscript-cli/src/examples.rs',
   llms: 'docs/oxiscript/llms.txt',
+  // the human version of "What differs from TypeScript" (the dense AGENTS.md text is for models and is not shown)
+  differences: { en: 'docs/oxiscript/differences-from-ts.md', pl: 'docs/oxiscript/pl/differences-from-ts.md' },
 };
 
 /** The registry: blocks of `key value` lines separated by blank lines. */
@@ -129,7 +131,7 @@ ${T(lang, 'oxiscript.playground.compilerEnglish') ? `<p class="note">${esc(T(lan
   }
 
   // ---- reference sources
-  const read = (f) => fs.readFileSync(path.join(REPO, SRC[f]), 'utf8');
+  const read = (f, lang) => fs.readFileSync(path.join(REPO, lang ? SRC[f][lang] : SRC[f]), 'utf8');
   const codes = parseCodes(read('codes'));
   const examples = parseExamples(read('examples'));
   const codeHref = (lang, c) => pagePath(lang, `reference/codes/${c}`);
@@ -141,13 +143,10 @@ ${T(lang, 'oxiscript.playground.compilerEnglish') ? `<p class="note">${esc(T(lan
     return parts.join('\n');
   })();
   const stdMd = read('std').replace(/^# .*\n/, '');
-  const diffMd = (() => {
-    const md = read('template');
-    const a = md.indexOf('## What differs');
-    const b = md.indexOf('## Standard library');
-    if (a < 0 || b < a) throw new Error('reference: the AGENTS.md template core changed shape (What differs ... Standard library)');
-    return md.slice(a, b);
-  })();
+  // the differences page exists in English and Polish; any other language shows the English one
+  const diffMd = (lang) => read('differences', lang === 'pl' ? 'pl' : 'en').replace(/^# .*\n/, '');
+  // links to reason codes are written site-absolute for English; other languages live under /<lang>/
+  const langLinks = (lang, h) => (lang === 'en' ? h : h.replace(/href="\/reference\//g, `href="/${lang}/reference/`));
 
   for (const lang of LANGS) {
     const listing = [
@@ -155,7 +154,7 @@ ${T(lang, 'oxiscript.playground.compilerEnglish') ? `<p class="note">${esc(T(lan
     ];
     emit(lang, 'reference/changelog', { title: R_(lang, 'items.changelog.title'), h1: R_(lang, 'items.changelog.title'), lead: R_(lang, 'items.changelog.desc'), desc: R_(lang, 'items.changelog.desc'), blocks: [html(note(lang)), html(`<div class="doc">${mdToHtml(changelog, { shift: 0, fence })}</div>`)] });
     emit(lang, 'reference/std', { title: R_(lang, 'items.std.title'), h1: R_(lang, 'items.std.title'), lead: R_(lang, 'items.std.desc'), desc: R_(lang, 'items.std.desc'), blocks: [html(note(lang)), html(`<div class="doc">${mdToHtml(stdMd, { shift: 0, fence })}</div>`)] });
-    emit(lang, 'reference/differences', { title: R_(lang, 'items.differences.title'), h1: R_(lang, 'items.differences.title'), lead: R_(lang, 'items.differences.desc'), desc: R_(lang, 'items.differences.desc'), blocks: [html(note(lang)), html(`<div class="doc">${mdToHtml(diffMd, { shift: 0, fence })}</div>`)] });
+    emit(lang, 'reference/differences', { title: R_(lang, 'items.differences.title'), h1: R_(lang, 'items.differences.title'), lead: R_(lang, 'items.differences.desc'), desc: R_(lang, 'items.differences.desc'), blocks: [...(lang === 'pl' ? [] : [html(note(lang))]), html(`<div class="doc differences">${langLinks(lang, mdToHtml(diffMd(lang), { shift: 0, fence, rejected: R_(lang, 'rejected') }))}</div>`)] });
     // the codes index
     const rows = codes.map((c) => `<tr><td><a href="${codeHref(lang, c.code)}"><code>${esc(c.code)}</code></a></td><td>${esc(R_(lang, sevKey(c.severity)))}</td><td>${esc(c.title)}</td></tr>`).join('');
     emit(lang, 'reference/codes', {

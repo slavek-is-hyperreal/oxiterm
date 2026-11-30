@@ -6,6 +6,7 @@ Two roadmaps replace every earlier plan of this repository (`docs/history/oxi-ui
 |---|---|
 | [oxiui.md](oxiui.md) | OxiTerm / OxiUI: renderer, `oxiterm-core`, server, web and local mode, GPU sink, OxiDE, accessibility, devices and screens, apps, CI, site infrastructure, release |
 | [oxiscript.md](oxiscript.md) | OxiScript: language, compiler, runtime, standard library, tooling, data parallelism (SIMD/GPU), boards, websites content and course |
+| [launch-readiness.md](launch-readiness.md) | internal checklist before showing the projects publicly: quiet show first, then the real launch (owner 2026-12-01) |
 | [consistency.md](consistency.md) | every inconsistency found between documents and code (resolved how, or needs the owner), every stale document with the action, doc fixes for the lead, cross-cutting items |
 
 ## How ids work

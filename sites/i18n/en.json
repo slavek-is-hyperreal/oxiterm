@@ -1133,6 +1133,7 @@
       "later": "Coming later"
     },
     "reference": {
+      "rejected": "Rejected by the checker:",
       "englishNote": "This page is generated from the project's documentation and is in English. Compiler messages stay in English; translations of them are planned.",
       "items": {
         "changelog": {
