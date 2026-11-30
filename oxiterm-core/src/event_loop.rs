@@ -5462,4 +5462,133 @@ mod tests {
         assert_ne!(reg.get_or_create(scope, &resolved).toggled, before);
         reg.drop_scope(scope);
     }
+
+    // ---- BAD ACTOR 2026-11-30 (gui-fixes): drag-bounds attacks ----
+
+    /// Loads `thtml`, drags the (single) draggable by `(dx, dy)` cells from its second cell and
+    /// returns `(window rect, parent rect)` from the layout after the drop.
+    fn bad_actor_drag(thtml: &str, gui: bool, dx: f32, dy: f32) -> (oxiterm_renderer::layout::types::Rect, oxiterm_renderer::layout::types::Rect) {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{MouseAction, MouseButton, PointerInput};
+        let mode = if gui { oxiterm_proto::style::RenderMode::Gui } else { oxiterm_proto::style::RenderMode::Tui };
+        let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse_with_mode(thtml, mode).unwrap();
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(gui, std::sync::atomic::Ordering::SeqCst);
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.prepare_session();
+        let mut t = 1000u64;
+        el.tick(MonoTime::from_millis(t));
+        let win = el.doc.arena.iter().find(|(_, n)| n.attrs.draggable == Some(true)).unwrap().0;
+        let parent = *el.parent_map.get(&win).unwrap();
+        let layout = el.layout_engine.last_layout.clone().unwrap();
+        let (ox, oy) = layout.get_centering_offset(&el.doc, 80, 24);
+        let r = layout.nodes[&win];
+        let (sx, sy) = (f32::from(ox) + r.x + 1.5, f32::from(oy) + r.y + 0.5);
+        for (x, y, action) in [(sx, sy, MouseAction::Press), (sx + dx, sy + dy, MouseAction::Move), (sx + dx, sy + dy, MouseAction::Release)] {
+            t += 20;
+            el.handle_event(
+                InputEvent::PointerEvent(PointerInput { x, y, button: MouseButton::Left, action, modifiers: Default::default() }),
+                MonoTime::from_millis(t),
+            );
+        }
+        el.needs_render = true;
+        el.tick(MonoTime::from_millis(t + 100));
+        let layout = el.layout_engine.last_layout.clone().unwrap();
+        (layout.nodes[&win], layout.nodes[&parent])
+    }
+
+    /// G-01: the limit ignores the dragged node's own margins. A window with `margin-left: 4;
+    /// margin-top: 2` dragged to the far corner sticks out of its parent by its margins
+    /// (taffy adds the margin to the inset).
+    #[test]
+    fn bad_actor_drag_margin_escapes_parent() {
+        for gui in [false, true] {
+            let (w, p) = bad_actor_drag(
+                r#"<box style="width: 60; height: 20;">
+                    <box draggable="true" style="position: absolute; left: 10; top: 4; width: 12; height: 4; margin-left: 4; margin-top: 2;"><text>Drag</text></box>
+                </box>"#,
+                gui,
+                200.0,
+                200.0,
+            );
+            assert!(
+                w.x + w.width <= p.x + p.width + 0.01 && w.y + w.height <= p.y + p.height + 0.01,
+                "gui={gui}: window {:?} leaves parent {:?} on the right/bottom", (w.x, w.y, w.width, w.height), (p.x, p.y, p.width, p.height)
+            );
+        }
+    }
+
+    /// Held: a bordered + padded parent keeps the window inside the border's inner edge
+    /// (the hardcoded `2.0` matches taffy's 1-cell border on each side), in both modes.
+    #[test]
+    fn bad_actor_drag_bordered_padded_parent_inner_edge() {
+        for gui in [false, true] {
+            let (w, p) = bad_actor_drag(
+                r#"<box style="width: 60; height: 20; border-style: single; padding: 2;">
+                    <box draggable="true" style="position: absolute; left: 10; top: 4; width: 12; height: 4;"><text>Drag</text></box>
+                </box>"#,
+                gui,
+                200.0,
+                200.0,
+            );
+            assert!(w.x + w.width <= p.x + p.width - 1.0 + 0.01, "gui={gui}: right edge {:?} vs parent {:?}", w, p);
+            assert!(w.y + w.height <= p.y + p.height - 1.0 + 0.01, "gui={gui}: bottom edge {:?} vs parent {:?}", w, p);
+        }
+    }
+
+    /// G-02: the containing block is the *direct* parent, even when that parent is an
+    /// unsized wrapper. A window inside a plain `<box>` wrapper (row flex: width 0, only
+    /// the absolute child) can no longer move horizontally at all; on main it moved freely.
+    /// A layout wrapper (very common) silently freezes the window. Note: this matches the branch's
+    /// documented rule ("a parent smaller than the element pins it to 0"); the test encodes the
+    /// proposed policy change (design regression vs main), not a violation of the current doc.
+    #[test]
+    fn bad_actor_drag_unsized_wrapper_freezes_window() {
+        for gui in [false, true] {
+            let (w, _p) = bad_actor_drag(
+                r#"<box style="width: 60; height: 20;">
+                    <box>
+                        <box draggable="true" style="position: absolute; left: 0; top: 0; width: 12; height: 4;"><text>Drag</text></box>
+                    </box>
+                </box>"#,
+                gui,
+                10.0,
+                0.0,
+            );
+            assert!(w.x >= 9.0, "gui={gui}: a 10-cell drag inside a 60-wide page did not move the window (x = {})", w.x);
+        }
+    }
+
+    /// Fuzz: random parent/window sizes, borders, margins and drag deltas (incl. huge and
+    /// negative ones) never panic, and with no margins the window always ends inside the
+    /// parent's inner box when it fits.
+    #[test]
+    fn bad_actor_drag_limits_fuzz_no_panic_and_inside() {
+        let mut seed: u64 = 0x9e3779b97f4a7c15;
+        let mut rnd = |m: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % m
+        };
+        for i in 0..40 {
+            let gui = i % 2 == 0;
+            let (pw, ph) = (rnd(70) + 1, rnd(22) + 1);
+            let (ww, wh) = (rnd(30) + 1, rnd(10) + 1);
+            let border = if rnd(2) == 0 { "border-style: single;" } else { "" };
+            let deltas = [1e9_f32, -1e9, 3.0, -3.0, 0.0, f32::MAX, f32::MIN];
+            let (dx, dy) = (deltas[rnd(7) as usize], deltas[rnd(7) as usize]);
+            let src = format!(
+                r#"<box style="width: {pw}; height: {ph}; {border}"><box draggable="true" style="position: absolute; left: 0; top: 0; width: {ww}; height: {wh};"><text>D</text></box></box>"#
+            );
+            let (w, p) = bad_actor_drag(&src, gui, dx, dy);
+            let b = if border.is_empty() { 0.0 } else { 1.0 };
+            if (ww as f32) <= pw as f32 - 2.0 * b && (wh as f32) <= ph as f32 - 2.0 * b {
+                assert!(w.x + w.width <= p.x + p.width - b + 0.01 && w.y + w.height <= p.y + p.height - b + 0.01,
+                    "case {i} {src} d=({dx},{dy}) gui={gui}: {w:?} outside {p:?}");
+            }
+            assert!(w.x >= p.x - 0.01 && w.y >= p.y - 0.01, "case {i}: left/top escaped");
+        }
+    }
 }
