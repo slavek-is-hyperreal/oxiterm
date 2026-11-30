@@ -105,3 +105,14 @@ Created 16 new baselines (zero existing golden/trace files were modified or bles
 - **Telnet transport:** operator opt-in cleartext NVT listener bound to localhost/LAN only, off by default.
 - **RS-232 serial gateway:** local `/dev/ttyS*` / USB-UART bridge with baud/flow-control pacing, operator opt-in and off by default.
 - **Worktree follow-up for lead:** rebuild `oxiterm-web` into `oxiterm-server/assets/pkg/` with `wasm-pack`, then run full default-feature `oxiterm-server` and `oxiterm-cli` gates.
+
+## Slice 2: level A5 (dumb terminal / teletype)
+
+Added by Claude on branch `archaic-a5` (started from Gemini's slice 1). The behaviour is documented in [archaic.md](../../archaic.md).
+
+- `ArchaicLevel::A5`; a `TERM` of `dumb`, `unknown`, `network`, `lpr`, `teletype`, `ttyNN` or an empty `TERM` resolves to it, `--archaic=a5` forces it (O-25: the server decides). A DA1/DECID/Kitty reply can never move a session up from `A5`.
+- `oxiterm-core/src/teletype.rs`: the pure page builder (`build_page`: the page rendered at the line width into a tall cell grid, folded to printable ASCII, images as `[image: alt]`, `[n]` markers and a Choices menu in focus order) and the server-side line editor (`Teletype`: echo, Backspace as `BS SP BS`, Ctrl-U/Ctrl-C/Ctrl-D, 1024-character line cap, no echo for passwords, 2 s rate limit for unsolicited reprints).
+- `EventLoop`: at `A5` typed characters go to the line editor (so `q`, Space and Tab are plain text, not quit/scroll/focus), a number runs the same path as Enter on a focused element (`handle_htmx_target`), an input prompts for its value and writes it like committed text; every render prints the whole page via `FrameSink::send_teletype`, only if it changed; the layout runs at the line width with no minimum height; no timers.
+- `AnsiFrameSink` at `A5`: `setup`, `clear_screen` and `send_frame` write nothing, `send_teletype` forwards plain lines, the negotiator sends no probe.
+- Tests: `oxiterm-proto` (detection, policy), `oxiterm-core` (`teletype` unit tests, `test_a5_*` event-loop tests asserting that no escape byte is written), `oxiterm-server/tests/golden_teletype.rs` with goldens in `oxiterm-server/tests/golden_teletype/` (six demo pages at widths 80 and 72; bless with `BLESS_TELETYPE=1`).
+- Planned, not started: legacy-algorithm SSH listener, Telnet, RS-232 serial gateway.

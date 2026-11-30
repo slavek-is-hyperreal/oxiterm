@@ -1,6 +1,6 @@
 # Archaic Mode: Legacy Terminals in OxiTerm
 
-OxiTerm renders the same THTML/TCSS application across half a century of terminal hardware — from 1970s monochrome CRT terminals (`VT52`, `VT100`) and 1980s–1990s 16-colour consoles (`linux`, `cons25`, `ansi`) to modern 24-bit TrueColor emulators. Rather than maintaining separate templates, the server gracefully degrades colours, line-drawing glyphs, images, escape protocols, and mouse interactions step by step through tiers `A0`..`A5`.
+OxiTerm renders the same THTML/TCSS application across half a century of terminal hardware — from 1970s monochrome CRT terminals (`VT52`, `VT100`) and 1980s–1990s 16-colour consoles (`linux`, `cons25`, `ansi`) to modern 24-bit TrueColor emulators. Rather than maintaining separate templates, the server gracefully degrades colours, line-drawing glyphs, images, escape protocols, and mouse interactions step by step through tiers `A0`..`A5`. The last tier, `A5`, is a teletype: no screen addressing at all, the page is printed as lines and you answer with numbers.
 
 ## Levels
 
@@ -10,8 +10,8 @@ OxiTerm renders the same THTML/TCSS application across half a century of termina
 | A1 | 2000s (xterm-256color, screen-256color, tmux-256color, Terminal.app) | 256-colour (OKLab quantized) | Full Unicode | 256-colour half-blocks (`▀▄█`) | VT/CSI keys, SGR 1003h+1006h mouse, drag | done |
 | A2 | 1980s–1990s (`linux`, `cons25`, `ansi`, plain `xterm`, PuTTY/VGA) | 16-colour ANSI SGR (`30..37`, `90..97`) | CP437 / Latin-1 box drawing; width-preserving ASCII for wide/emoji | 16-colour half-blocks (`▀▄█`) | VT/CSI keys, SGR mouse, drag | done |
 | A3 | Late 1970s–1980s (`vt100`, `vt102`, `vt220`) | Monochrome + attributes (`bold`, `underline`, `blink`, `reverse`) | DEC Special Graphics (`ESC ( 0` / `ESC ( B`); width-preserving ASCII | ASCII luminance ramp (` .:-=+*#%@`) | Keyboard only (`Tab`, `Shift+Tab`, arrows, `Enter`); no mouse; static panels | done |
-| A4 | Mid-1970s (`vt52`, basic glass TTY, `dumb` fallback in this slice) | None (no SGR attributes) | Plain 7-bit ASCII (`+`, `-`, `\|`); width-preserving ASCII | ASCII luminance ramp (` .:-=+*#%@`) | Keyboard only (`Tab`, `Shift+Tab`, `Enter`, VT52/ANSI arrows); no mouse; static panels | done |
-| A5 | Early 1970s hardcopy / line-only dumb terminals (ASR-33, strict `dumb`) | None | Line-oriented ASCII prompt/summary | Text alt-label only | Line-buffered keyboard input | planned |
+| A4 | Mid-1970s (`vt52`, basic glass TTY) | None (no SGR attributes) | Plain 7-bit ASCII (`+`, `-`, `\|`); width-preserving ASCII | ASCII luminance ramp (` .:-=+*#%@`) | Keyboard only (`Tab`, `Shift+Tab`, `Enter`, VT52/ANSI arrows); no mouse; static panels | done |
+| A5 | Early 1970s hardcopy / line-only dumb terminals (ASR-33, `dumb`, unknown or empty `TERM`) | None | Plain 7-bit ASCII text lines (`+`, `-`, `\|`) | Text label only (`[image: alt]`) | Numbered choices: type `3` + Enter; inputs ask for a value on a line | done |
 
 ## Transports
 
@@ -43,7 +43,14 @@ OxiTerm renders the same THTML/TCSS application across half a century of termina
   - Borders and diagrams use plain 7-bit ASCII (`+`, `-`, `|`); no `ESC ( 0` character-set switching is used.
   - Images render using the ASCII luminance ramp (` .:-=+*#%@`); draggable windows render as static panels; mouse tracking and capability probes (`DA1`, Kitty) are skipped.
   - Cursor addressing uses plain ANSI `CSI row;col H` (`\x1b[y;xH`) and `\x1b[2J\x1b[H` clear/home (chosen over 7-bit `ESC Y r c` so screens wider than 95 columns—such as 120×40—and `TERM=vt52 ssh` in modern terminal emulators work without column overflow).
-- **A5 (Dumb / hardcopy, planned):** Full-screen cursor addressing is replaced by linear line-by-line output.
+- **A5 (dumb terminal / teletype):**
+  - The server writes **no escape byte at all**: no cursor addressing, no clear screen, no alternate screen, no attributes, no capability probe (`DA1`, Kitty), no mouse mode. The output alphabet is printable 7-bit ASCII, `CR LF` and, as the echo of Backspace, `BS SP BS`. Anything that came from the page or an App Server is folded to printable ASCII before it is written, so a page cannot inject an escape sequence into the terminal.
+  - The page is laid out at the terminal's width (a pty width below 32 columns, or none, means 72; at most 132) and printed once, top to bottom, with borders as `+-|`, trailing blanks trimmed and runs of blank lines folded into one. Images and videos become a label line (`[image: alt text]`), never a luminance picture.
+  - Every focusable element gets a number `[n]`, in Tab order (at most 99). The number is written into a blank spot inside the element's frame or just left of it, and always listed in a **Choices** menu under the page (`[1] button: Live Demos`, `[2] link: 3 Step Guide`, `[3] input: Your name = "..."`). The kinds today are *button*, *link* (an action that loads a `.thtml` page or opens an address), *action* (any other element with `event-htmx`) and *input*. THTML has no checkbox or select element yet; when it gets one, it becomes a numbered choice the same way.
+  - Interaction is line based, edited on the server (the SSH client is in raw mode, so the server echoes what you type): a number and Enter activates that choice; an input then asks `value:` on the next line (an empty line keeps the old value, `-` clears it, a password field is never echoed or printed); `r` prints the page again; `q` (or Ctrl-D, Ctrl-C) ends the session; `?` shows the help line. Typing `q` is not an instant quit, and Space, Tab and the arrows have no meaning.
+  - **Reprint policy:** after a state change the **whole page** is printed again, not a diff (a diff of a screen is unreadable on paper). A page that did not change is not printed twice (`(page unchanged)`). A change nobody asked for (an App Server push, a timer) is printed at most once every 2 seconds; `r` always prints the latest. A pending value prompt ends when a new page is printed, and a number from an older menu is refused with a reprint.
+  - Mouse input is ignored, animations and media never wake the session, an idle A5 session has no timers.
+  - **Scope of this slice:** the numbered menu works over the existing modern SSH transport (`TERM=dumb ssh ...`); real teletype hardware needs the Telnet and serial transports, which are planned.
 
 ## Detection and Server Policy (O-25)
 
@@ -51,15 +58,17 @@ Capability resolution lives in `oxiterm_proto::style::TerminalProfile`:
 
 1. **Client hints (`--archaic=auto`, default):**
    - `TERM` from SSH `pty-req`:
-     - `vt52`, `vt52-*`, `dumb` → `A4`
+     - `dumb`, `unknown`, `network`, `lpr`, `tty33`/`tty37`-style `ttyNN`, `teletype`, or an **empty** `TERM` (no capability declared) → `A5`
+     - `vt52`, `vt52-*` → `A4`
      - `vt100`, `vt102`, `vt220`, `vt240`..`vt520` → `A3`
      - `linux`, `ansi`, `cons25`, `pcansi`, `scoansi`, `cygwin`, `rxvt`, `putty`, bare `xterm`/`screen`/`tmux` (without `COLORTERM`) → `A2`
      - `*-256color` without `COLORTERM=truecolor|24bit` → `A1`
      - `*-direct`, `*-truecolor`, `xterm-kitty`, `alacritty`, `wezterm`, `foot`, `ghostty`, or `COLORTERM=truecolor|24bit` with a modern/256-colour `TERM` → `A0`
    - `COLORTERM` from SSH `env` request (`SendEnv COLORTERM`).
-   - `DA1` / `DECID` / Kitty APC replies (`\x1b/Z` → `A4`; `\x1b[?1;...c` or `\x1b[?6c` → `A3`; Kitty `\x1b_G...OK` can promote `A1` → `A0` under `auto`). An archaic `TERM` (`vt100`, `vt52`, `linux`, etc.) is never upgraded to `A0` by a modern emulator's `DA1` reply.
+   - `DA1` / `DECID` / Kitty APC replies (`\x1b/Z` → `A4`; `\x1b[?1;...c` or `\x1b[?6c` → `A3`; Kitty `\x1b_G...OK` can promote `A1` → `A0` under `auto`). An archaic `TERM` (`vt100`, `vt52`, `linux`, etc.) is never upgraded to `A0` by a modern emulator's `DA1` reply, and a reply never moves a session *up* from `A5` (a dumb terminal gets no probe, so any reply is unsolicited).
+   - No `TERM` at all (a connection without a pty request) stays `A0`; an *unknown* non-empty `TERM` name stays `A2` unless `COLORTERM` says otherwise.
 2. **Server policy (`O-25`):**
-   - The operator controls `--archaic=<A0..A4|auto>` (or `OXITERM_ARCHAIC` / `server.archaic_policy` in config).
+   - The operator controls `--archaic=<A0..A5|auto>` (or `OXITERM_ARCHAIC` / `server.archaic_policy` in config).
    - When forced (e.g. `--archaic=A3`), the server decides the level unconditionally; client `TERM`, `COLORTERM`, and `DA1` replies are only advisory asks and cannot override or escalate the forced tier.
 
 ## How to try it
@@ -71,12 +80,19 @@ oxiterm-cli serve examples/index.thtml --port 2222 --no-auth --archaic=A3
 ssh -p 2222 localhost
 ```
 
+A5 forced (a teletype session for every client, whatever its `TERM`):
+
+```bash
+oxiterm-cli serve examples/index.thtml --port 2222 --no-auth --archaic=A5
+```
+
 Or run in `auto` mode (default) and connect with an emulated `TERM`:
 
 ```bash
 oxiterm-cli serve examples/index.thtml --port 2222 --no-auth --archaic=auto
 TERM=vt100 ssh -p 2222 localhost
 TERM=vt52  ssh -p 2222 localhost
+TERM=dumb  ssh -p 2222 localhost     # A5: numbered choices
 TERM=linux ssh -p 2222 localhost
 TERM=xterm-256color ssh -p 2222 localhost
 ```
@@ -85,4 +101,4 @@ TERM=xterm-256color ssh -p 2222 localhost
 
 - **Server decides the tier (O-25):** Client `TERM`, `COLORTERM`, and `DA1` sequences are untrusted inputs. Strings are length-capped and control-stripped; an operator-forced `--archaic` level cannot be bypassed or escalated by client probes.
 - **Archaic transports are out of scope for this slice and off by default:** Legacy-algorithm SSH, Telnet, and RS-232 serial gateways require explicit operator opt-in, must never be enabled by default, and must never expose authentication or sensitive pages over unencrypted transports.
-- **No mouse or capability-probe injection:** At `A3`/`A4`, the server does not request SGR mouse tracking, Kitty keyboard/graphics, or alternate screen modes.
+- **No mouse or capability-probe injection:** At `A3`..`A5`, the server does not request SGR mouse tracking, Kitty keyboard/graphics, or alternate screen modes.
