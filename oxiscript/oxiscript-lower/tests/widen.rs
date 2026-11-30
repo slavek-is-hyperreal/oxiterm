@@ -160,6 +160,8 @@ function block(n: u8): i64 {
   return h(n);
 }
 function id<T>(a: T, k: i64): i64 { return k; }
+function same<T>(a: T): T { return a; }
+class Cell<T> { v: T; constructor(v: T) { this.v = v; } put(x: T): void { this.v = x; } }
 export function main(log: Log): void {
   const n: i32 = -7;
   const a: i64 = n;
@@ -184,10 +186,15 @@ export function main(log: Log): void {
   log.write(2, `${f(n)} ${id<i32>(n, n)}`);
   const w: f64 = (n + 1) as f64;
   log.write(2, `${w}`);
+  const cell = new Cell<i64>(n);
+  cell.put(-8);
+  const m2: u32 = 4000000000u32;
+  cell.put(m2);
+  log.write(2, `${same<i64>(n)} ${same<f64>(m2)} ${cell.v}`);
   const h: () => f64 = () => n;
   log.write(2, `${KB} ${new Fld().v} ${dflt()} ${dflt(2)} ${nn(n)} ${nn(null)} ${h()}`);
 }
 "#,
-        &["-7 -7", "-7", "5", "-7 -6 -7 -128", "-7 2", "7", "42 200", "-6 -7", "-6", "9 9 9 2 -7 0 -7"],
+        &["-7 -7", "-7", "5", "-7 -6 -7 -128", "-7 2", "7", "42 200", "-6 -7", "-6", "-7 4000000000 4000000000", "9 9 9 2 -7 0 -7"],
     );
 }

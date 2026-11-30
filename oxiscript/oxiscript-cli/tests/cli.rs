@@ -672,8 +672,11 @@ fn agent_test_record_still_holds() {
     assert_eq!(
         first,
         vec![
-            // 02_lerp and 08_stats failed with E0100 on i32 -> f64 until 8.Widen (D-37) made that lossless widening implicit
+            // 02_lerp and 08_stats failed with E0100 on i32 -> f64 until 8.Widen (D-37) made that lossless widening
+            // implicit; they now get the OXS-W0006 warning (integer operation widened after it was computed)
+            ("02_lerp.oxs".to_string(), vec!["OXS-W0006".to_string()]),
             ("05_parse_digits.oxs".to_string(), vec!["OXS-E0110".to_string()]),
+            ("08_stats.oxs".to_string(), vec!["OXS-W0006".to_string()]),
         ]
     );
     let extra: Vec<_> = run("extra_first_try").into_iter().filter(|(_, c)| !c.is_empty()).collect();

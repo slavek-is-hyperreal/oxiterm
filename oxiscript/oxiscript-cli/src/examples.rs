@@ -216,6 +216,11 @@ pub const EXAMPLES: &[(&str, &str, &str)] = &[
         "export function f(): i32 {\n  return 1 + 2;\n}\n",
     ),
     (
+        "OXS-W0006",
+        "export function f(a: i32, b: i32): f64 {\n  const m: f64 = a / b;\n  return m;\n}\n",
+        "export function f(a: i32, b: i32): f64 {\n  const m: f64 = (a as f64) / (b as f64);\n  return m;\n}\n",
+    ),
+    (
         "OXS-W0005",
         "type U = { kind: \"a\" } | { kind: \"b\" };\nexport function f(u: U): i32 {\n  if (u.kind === \"a\") {\n    return 1;\n  }\n  switch (u.kind) {\n    case \"a\":\n      return 0;\n    case \"b\":\n      return 2;\n  }\n}\n",
         "type U = { kind: \"a\" } | { kind: \"b\" };\nexport function f(u: U): i32 {\n  if (u.kind === \"a\") {\n    return 1;\n  }\n  return 2;\n}\n",

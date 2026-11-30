@@ -141,45 +141,28 @@ fn probe_widen_flow_type_after_widening_assignment() {
 
 // ---------------------------------------------------------------- findings
 
-/// LOW (inconsistency): the stage notes say `id<i64>(n)` is refused ("no widening into an explicit
-/// type argument") and it is, but the same widening into an explicit type argument of a generic
-/// class (constructor and method) is accepted, because the `solve` test only looks at parameters
-/// still being inferred at that call. Runtime is correct (lossless), so pick one rule and document it.
+/// F2/F3 (lead decision): ONE rule. A parameter whose type is known before argument inference
+/// (explicit type arguments, an instantiated class, closure results into a type argument fixed by the
+/// expected type) widens like a non-generic parameter; only a parameter whose type parameter is
+/// inferred from this call's own arguments (or from the expected type of the call) stays strict.
 #[test]
-fn r_widen_explicit_class_type_argument_is_not_a_widening_site() {
+fn probe_widen_known_parameter_types_widen() {
+    for src in [
+        "function id<T>(a: T): T { return a; }\nfunction f(x: i32): i64 {\n  return id<i64>(x);\n}",
+        "class Box<T> { v: T; constructor(v: T) { this.v = v; } }\nfunction f(x: u32): void {\n  const b = new Box<i64>(x);\n}",
+        "class Box<T> { v: T; constructor(v: T) { this.v = v; } set(v: T): void { this.v = v; } }\nfunction f(x: u32, b: Box<i64>): void {\n  b.set(x);\n}",
+        "function ap<T, U>(x: T, f: (t: T) => U): U { return f(x); }\nfunction f(n: i32): i64 {\n  return ap(n, (t) => t);\n}",
+        "function f(a: i32[]): i64[] {\n  return a.map((v) => v);\n}",
+    ] {
+        assert_ok(src);
+    }
     run_cases(&[
-        (
-            "free_fn_refused",
-            "function id<T>(a: T): T { return a; }\nfunction f(x: i32): i64 {\n  return id<i64>(x); //! E0100\n}",
-        ),
-        (
-            "class_ctor",
-            "class Box<T> { v: T; constructor(v: T) { this.v = v; } }\nfunction f(x: u32): void {\n  const b = new Box<i64>(x); //! E0100\n}",
-        ),
-        (
-            "class_method",
-            "class Box<T> { v: T; constructor(v: T) { this.v = v; } set(v: T): void { this.v = v; } }\nfunction f(x: u32, b: Box<i64>): void {\n  b.set(x); //! E0100\n}",
-        ),
+        ("pick", "function pick<T>(a: T, b: T): T { return a; }\nfunction f(x: i32, y: i64): i64 {\n  return pick(x, y); //! E0100\n}"),
+        ("mk", "function mk<T>(a: T): T[] { return [a]; }\nfunction f(n: i32): i64[] {\n  return mk(n); //! E0100\n}"),
     ]);
 }
 
-/// LOW (inconsistency): `ap(n, (t) => t)` with an expected `i64` infers `U = i64` from the expected
-/// type, then the closure result (an `i32`) widens into it; likewise `a.map((v) => v)` into `i64[]`.
-/// That is widening into an inferred type argument, which `mk(n)` -> `i64[]` and `pick(x, y)` refuse.
-#[test]
-fn r_widen_closure_result_into_inferred_type_argument() {
-    run_cases(&[
-        (
-            "ap",
-            "function ap<T, U>(x: T, f: (t: T) => U): U { return f(x); }\nfunction f(n: i32): i64 {\n  return ap(n, (t) => t); //! E0100\n}",
-        ),
-        (
-            "map",
-            "function f(a: i32[]): i64[] {\n  return a.map((v) => v); //! E0100\n}",
-        ),
-    ]);
-}
-
+/// FIXED (was F1, medium; now `OXS-W0006` with an `as` fix on every operand, see widen.rs). Original note:
 /// MEDIUM (design hazard, silent): `const mean: f64 = total / count` with `i32` operands used to be
 /// an `OXS-E0100` that made the author write `as`; now it compiles and does INTEGER division
 /// (7/2 -> 3.0), the opposite of what a TypeScript author means. The decision (no promotion inside
@@ -188,24 +171,25 @@ fn r_widen_closure_result_into_inferred_type_argument() {
 /// `/` or `%`, or an integer `*`/`+`/`-` into a float or a wider integer (it can still overflow in
 /// the source type), with an `as` fix on the operands.
 #[test]
-fn r_widen_integer_division_into_float_gives_no_warning() {
+fn probe_widen_integer_operation_into_wider_type_warns() {
     for src in [
         "function f(a: i32, b: i32): f64 {\n  const m: f64 = a / b;\n  return m;\n}",
         "function f(a: i32, b: i32): f64 {\n  return a / b;\n}",
         "function f(a: i32, b: i32): i64 {\n  return a * b;\n}",
     ] {
         let c = oxiscript_check::check_source(src, &hosts());
-        assert!(c.diagnostics.iter().any(|d| !d.is_error() && d.code != "OXS-W0001" && d.code != "OXS-W0004"), "no warning for the silent integer operation:\n{src}");
+        assert!(c.diagnostics.iter().any(|d| !d.is_error() && d.code == "OXS-W0006"), "no warning for the silent integer operation:\n{src}");
     }
 }
 
+/// FIXED (was F4): the fix now widens the narrower arm (see widen.rs `f4_branch_fixes_widen_the_narrower_arm`). Original note:
 /// LOW (diagnostic quality): `c ? n : k` with `n: i32`, `k: i64` into an `i64` joins to the first
 /// arm's `i32` and the fix says `k as i32`, i.e. it NARROWS the wider arm (it can lose range, and
 /// it is flagged maybe-incorrect). The right repair is `n as i64`. The root is the pre-existing
 /// join-to-first-arm rule; the widening stage makes the narrowing fix compile clean in one step, so
 /// an agent now applies it. Same for `a ?? k` with `a: i32 | null`.
 #[test]
-fn r_widen_ternary_fix_narrows_the_wider_arm() {
+fn probe_widen_ternary_fix_widens_the_narrower_arm() {
     for src in [
         "function f(c: bool, n: i32, k: i64): i64 {\n  const x: i64 = c ? n : k;\n  return x;\n}",
         "function f(a: i32 | null, k: i64): i64 {\n  return a ?? k;\n}",

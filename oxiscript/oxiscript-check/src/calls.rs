@@ -837,8 +837,8 @@ impl<'a> Checker<'a> {
                 let target = self.tys.subst(cal.params[i], &m);
                 let t = arg_tys[i];
                 if !failed {
-                    // no widening into a type argument chosen by inference
-                    if solve.iter().any(|p| self.tys.contains_param(cal.params[i], *p)) {
+                    // no widening into a type argument inferred from this call's own arguments (or the expected type); a parameter type known before inference (explicit type arguments, an instantiated class) widens like any other
+                    if targs.is_empty() && solve.iter().any(|p| self.tys.contains_param(cal.params[i], *p)) {
                         self.coerce_to(a, t, target);
                     } else {
                         self.coerce_widen_to(a, t, target);
