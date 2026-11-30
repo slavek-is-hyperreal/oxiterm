@@ -1,4 +1,4 @@
-//! Archaic terminal degradation (`A0`..`A4`): colour quantization, glyph fallback tables,
+//! Archaic terminal degradation (`A0`..`A5`): colour quantization, glyph fallback tables,
 //! VT100 DEC Special Graphics / monochrome attributes, VT52-class plain ASCII emission,
 //! and ASCII luminance ramp rendering.
 
@@ -177,7 +177,7 @@ pub fn downgrade_color(c: AnsiColor, level: ArchaicLevel) -> AnsiColor {
             }
             AnsiColor::Reset => AnsiColor::Reset,
         },
-        ArchaicLevel::A3 | ArchaicLevel::A4 => AnsiColor::Reset,
+        ArchaicLevel::A3 | ArchaicLevel::A4 | ArchaicLevel::A5 => AnsiColor::Reset,
     }
 }
 
@@ -545,7 +545,7 @@ pub fn fallback_glyph_1col(ch: char, level: ArchaicLevel) -> char {
                 other => fold_latin_to_ascii(other).unwrap_or('?'),
             }
         }
-        ArchaicLevel::A4 => {
+        ArchaicLevel::A4 | ArchaicLevel::A5 => {
             if let Some(a) = box_to_single_or_ascii(ch, true) {
                 return a;
             }
@@ -709,7 +709,7 @@ fn downgrade_single_cell(mut cell: Cell, level: ArchaicLevel) -> Cell {
             apply_a3_style(&mut cell);
             cell
         }
-        ArchaicLevel::A4 => {
+        ArchaicLevel::A4 | ArchaicLevel::A5 => {
             cell.fg = AnsiColor::Reset;
             cell.bg = AnsiColor::Reset;
             cell.bold = false;
@@ -798,7 +798,7 @@ fn encode_downgraded_diff(prev: &CellBuffer, next: &CellBuffer, level: ArchaicLe
                     buf.extend_from_slice(format!("\x1b[{};{}H", y + 1, x + 1).as_bytes());
                 }
 
-                if level != ArchaicLevel::A4 {
+                if !matches!(level, ArchaicLevel::A4 | ArchaicLevel::A5) {
                     let mod_changed = next_cell.bold != cur_bold
                         || next_cell.underline != cur_underline
                         || next_cell.italic != cur_italic
@@ -945,7 +945,7 @@ fn encode_level_color(buf: &mut Vec<u8>, color: AnsiColor, is_fg: bool, level: A
                 buf.extend_from_slice(if is_fg { b"\x1b[39m" } else { b"\x1b[49m" });
             }
         },
-        ArchaicLevel::A0 | ArchaicLevel::A3 | ArchaicLevel::A4 => {}
+        ArchaicLevel::A0 | ArchaicLevel::A3 | ArchaicLevel::A4 | ArchaicLevel::A5 => {}
     }
 }
 

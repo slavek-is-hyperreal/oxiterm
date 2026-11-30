@@ -229,7 +229,7 @@ fn archaic_wire_invariants_across_levels() {
                     assert!(bytes.iter().all(|&b| b == 0x1b || (0x20..=0x7e).contains(&b)), "{page_rel}@A3 emitted non-7bit byte");
                     assert_eq!(s.matches("\x1b(0").count(), s.matches("\x1b(B").count(), "{page_rel}@A3 unbalanced ESC(0/ESC(B");
                 }
-                ArchaicLevel::A4 => {
+                ArchaicLevel::A4 | ArchaicLevel::A5 => {
                     assert!(!has_sgr(&bytes), "{page_rel}@A4 emitted SGR attribute: {s:?}");
                     assert!(!s.contains("\x1b(0"), "{page_rel}@A4 emitted DEC graphics");
                     assert!(bytes.iter().all(|&b| b == 0x1b || (0x20..=0x7e).contains(&b)), "{page_rel}@A4 emitted non-7bit byte");
@@ -268,7 +268,7 @@ fn archaic_images_quantize_and_use_luminance_ramp() {
                 assert!(buf.cells.iter().any(|c| matches!(c.ch, '▀' | '▄' | '█')));
                 assert!(buf.cells.iter().all(|c| matches!(c.fg, AnsiColor::Reset | AnsiColor::Color256(0..=15))));
             }
-            ArchaicLevel::A3 | ArchaicLevel::A4 => {
+            ArchaicLevel::A3 | ArchaicLevel::A4 | ArchaicLevel::A5 => {
                 assert!(!buf.cells.iter().any(|c| matches!(c.ch, '▀' | '▄' | '█')));
                 assert!(buf.cells.iter().any(|c| b".:-=+*#%@".contains(&(c.ch as u8))));
             }

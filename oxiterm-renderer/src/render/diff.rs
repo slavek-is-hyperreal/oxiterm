@@ -182,7 +182,7 @@ impl DiffEngine {
         buf
     }
 
-    /// Diffs `prev` and `next` and encodes terminal bytes tailored to `level` (`A0`..`A4`).
+    /// Diffs `prev` and `next` and encodes terminal bytes tailored to `level` (`A0`..`A5`).
     ///
     /// At [`oxiterm_proto::style::ArchaicLevel::A0`], this produces bytes identical to
     /// `Self::encode_ansi(&Self::diff(prev, next))`.

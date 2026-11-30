@@ -333,7 +333,7 @@ impl Renderer {
         if width == 0 || height == 0 {
             return;
         }
-        if matches!(level, ArchaicLevel::A3 | ArchaicLevel::A4) {
+        if matches!(level, ArchaicLevel::A3 | ArchaicLevel::A4 | ArchaicLevel::A5) {
             let resized = image::imageops::resize(
                 img,
                 width as u32,

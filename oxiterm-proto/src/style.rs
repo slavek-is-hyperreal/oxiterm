@@ -371,9 +371,9 @@ pub enum ColorDepth {
     Monochrome,
 }
 
-/// Graceful degradation tier for OxiUI archaic terminal mode (`A0`..`A4`).
+/// Graceful degradation tier for OxiUI archaic terminal mode (`A0`..`A5`).
 ///
-/// Ordered from modern (`A0`) to most constrained (`A4`).
+/// Ordered from modern (`A0`) to most constrained (`A5`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)]
 pub enum ArchaicLevel {
     /// Modern terminal: 24-bit TrueColor, full Unicode, Kitty/Sixel/half-block images,
@@ -393,6 +393,10 @@ pub enum ArchaicLevel {
     /// VT52-class minimal terminal (`vt52`, `dumb`): plain 7-bit ASCII (`+-|`), no SGR attributes,
     /// plain cursor addressing, ASCII luminance ramp images, mouse-less static layout.
     A4,
+    /// Dumb terminal / teletype (`dumb`, `tty33`, unknown TERM): no cursor addressing and no
+    /// escape sequences at all; the page is printed as plain text and every interactive element
+    /// is a numbered choice answered with a line (`3` + Enter).
+    A5,
 }
 
 impl ArchaicLevel {
@@ -404,6 +408,7 @@ impl ArchaicLevel {
             Self::A2 => "A2",
             Self::A3 => "A3",
             Self::A4 => "A4",
+            Self::A5 => "A5",
         }
     }
 
@@ -413,7 +418,7 @@ impl ArchaicLevel {
             Self::A0 => ColorDepth::TrueColor,
             Self::A1 => ColorDepth::Color256,
             Self::A2 => ColorDepth::Color16,
-            Self::A3 | Self::A4 => ColorDepth::Monochrome,
+            Self::A3 | Self::A4 | Self::A5 => ColorDepth::Monochrome,
         }
     }
 
@@ -436,6 +441,12 @@ impl ArchaicLevel {
     pub const fn allows_alt_screen(self) -> bool {
         matches!(self, Self::A0 | Self::A1 | Self::A2)
     }
+
+    /// Returns `true` when the level is line-oriented (`A5`): no cursor addressing and no escape
+    /// sequences; the page is printed top-down and driven by numbered choices.
+    pub const fn is_line_oriented(self) -> bool {
+        matches!(self, Self::A5)
+    }
 }
 
 impl std::fmt::Display for ArchaicLevel {
@@ -454,7 +465,8 @@ impl std::str::FromStr for ArchaicLevel {
             "A2" => Ok(Self::A2),
             "A3" => Ok(Self::A3),
             "A4" => Ok(Self::A4),
-            other => Err(format!("invalid archaic level '{other}', expected A0..A4")),
+            "A5" => Ok(Self::A5),
+            other => Err(format!("invalid archaic level '{other}', expected A0..A5")),
         }
     }
 }
@@ -488,7 +500,7 @@ impl std::str::FromStr for ArchaicPolicy {
         }
         ArchaicLevel::from_str(trimmed)
             .map(Self::Forced)
-            .map_err(|_| format!("invalid archaic policy '{trimmed}', expected A0..A4 or auto"))
+            .map_err(|_| format!("invalid archaic policy '{trimmed}', expected A0..A5 or auto"))
     }
 }
 
@@ -519,7 +531,7 @@ pub struct TerminalProfile {
     pub supports_sgr_mouse: bool,
     /// Detected color depth support.
     pub color_depth: ColorDepth,
-    /// Resolved archaic rendering tier (`A0`..`A4`).
+    /// Resolved archaic rendering tier (`A0`..`A5`).
     #[serde(default)]
     pub archaic_level: ArchaicLevel,
     /// Server-side archaic policy (`Auto` or `Forced(level)`, O-25).
@@ -550,16 +562,28 @@ impl TerminalProfile {
         let ct_truecolor = ct == "truecolor" || ct == "24bit";
         let ct_256 = ct == "256color" || ct == "8bit";
 
+        // No `TERM` hint at all (no pty-req, web, tests): keep the modern default.
         let Some(raw_term) = term else {
             return ArchaicLevel::A0;
         };
         let t = sanitize_env_token(raw_term).to_ascii_lowercase();
-        if t.is_empty() {
-            return ArchaicLevel::A0;
+
+        // A5: dumb terminals and teletypes, and a client that sent an empty `TERM` (it declares
+        // no capability at all): nothing but plain lines can be assumed.
+        if t.is_empty()
+            || t == "dumb"
+            || t == "unknown"
+            || t == "network"
+            || t == "lpr"
+            || t == "teletype"
+            || t == "tty"
+            || (t.starts_with("tty") && t[3..].chars().all(|c| c.is_ascii_digit()) && t.len() > 3)
+        {
+            return ArchaicLevel::A5;
         }
 
-        // A4: VT52-class and dumb terminals (A5 dumb is a later slice; mapped to A4 here).
-        if t == "vt52" || t.starts_with("vt52-") || t == "dumb" {
+        // A4: VT52-class terminals.
+        if t == "vt52" || t.starts_with("vt52-") {
             return ArchaicLevel::A4;
         }
 
@@ -656,10 +680,8 @@ impl TerminalProfile {
     ) {
         self.archaic_policy = policy;
         if let Some(t) = term {
-            let clean = sanitize_env_token(t);
-            if !clean.is_empty() {
-                self.term_name = Some(clean);
-            }
+            // An empty `TERM` is kept (as `Some("")`): it means "no capability" and resolves to A5.
+            self.term_name = Some(sanitize_env_token(t));
         }
         if let Some(c) = colorterm {
             let clean = sanitize_env_token(c);
@@ -730,6 +752,11 @@ impl TerminalProfile {
                 self.apply_archaic_level(lvl);
             }
             ArchaicPolicy::Auto => {
+                // A reply only ever moves a session towards a more constrained level, never
+                // back up from `A5` (a line terminal gets no probe, so a reply is unsolicited).
+                if self.archaic_level == ArchaicLevel::A5 {
+                    return;
+                }
                 if is_vt52 {
                     self.apply_archaic_level(ArchaicLevel::A4);
                     return;
@@ -782,7 +809,12 @@ mod tests {
     #[test]
     fn test_archaic_detection_from_term_and_colorterm() {
         assert_eq!(TerminalProfile::detect_archaic_level(Some("vt52"), None), ArchaicLevel::A4);
-        assert_eq!(TerminalProfile::detect_archaic_level(Some("dumb"), None), ArchaicLevel::A4);
+        assert_eq!(TerminalProfile::detect_archaic_level(Some("dumb"), None), ArchaicLevel::A5);
+        assert_eq!(TerminalProfile::detect_archaic_level(Some("tty33"), None), ArchaicLevel::A5);
+        assert_eq!(TerminalProfile::detect_archaic_level(Some("unknown"), Some("truecolor")), ArchaicLevel::A5);
+        assert_eq!(TerminalProfile::detect_archaic_level(Some(""), None), ArchaicLevel::A5);
+        assert_eq!(TerminalProfile::detect_archaic_level(None, None), ArchaicLevel::A0);
+        assert_eq!(TerminalProfile::detect_archaic_level(Some("ttyS0x"), None), ArchaicLevel::A2);
         assert_eq!(TerminalProfile::detect_archaic_level(Some("vt100"), Some("truecolor")), ArchaicLevel::A3);
         assert_eq!(TerminalProfile::detect_archaic_level(Some("vt102"), None), ArchaicLevel::A3);
         assert_eq!(TerminalProfile::detect_archaic_level(Some("vt220"), None), ArchaicLevel::A3);
@@ -833,5 +865,29 @@ mod tests {
         let mut vt52 = TerminalProfile::default();
         vt52.parse_da1_response(b"\x1b/Z");
         assert_eq!(vt52.archaic_level, ArchaicLevel::A4);
+    }
+
+    #[test]
+    fn test_a5_dumb_is_line_oriented_and_da1_cannot_promote_it() {
+        let mut p = TerminalProfile::default();
+        p.resolve_archaic(Some("dumb"), Some("truecolor"), ArchaicPolicy::Auto);
+        assert_eq!(p.archaic_level, ArchaicLevel::A5);
+        assert!(p.archaic_level.is_line_oriented());
+        assert!(!p.archaic_level.allows_mouse() && !p.archaic_level.allows_graphics());
+        assert!(!p.archaic_level.allows_bsu_esu() && !p.archaic_level.allows_alt_screen());
+        // Unsolicited replies (VT52 id, Kitty ack, VT100 DA1) never move an A5 session.
+        p.parse_da1_response(b"\x1b/Z");
+        p.parse_da1_response(b"\x1b_Gi=31;OK\x1b\\\x1b[?65;1;9c");
+        assert_eq!(p.archaic_level, ArchaicLevel::A5);
+        assert!(!p.supports_kitty_gfx && !p.supports_sgr_mouse);
+        // An empty pty TERM is "no capability".
+        let mut e = TerminalProfile::default();
+        e.resolve_archaic(Some(""), None, ArchaicPolicy::Auto);
+        assert_eq!(e.archaic_level, ArchaicLevel::A5);
+        // Forced policy wins over a modern TERM (O-25), and parses from text.
+        let mut f = TerminalProfile::default();
+        f.resolve_archaic(Some("xterm-kitty"), Some("truecolor"), "a5".parse().unwrap());
+        assert_eq!(f.archaic_level, ArchaicLevel::A5);
+        assert!("A6".parse::<ArchaicLevel>().is_err());
     }
 }
