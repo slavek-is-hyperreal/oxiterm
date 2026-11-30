@@ -525,7 +525,7 @@ impl<'a> Checker<'a> {
                     self.flow.mark_unassigned(l.0);
                 } else if let Some(it) = init_ty {
                     // the initialiser may be narrower than the declared type
-                    if decl.is_some() && it != ty && it != ERROR && it != NEVER && self.narrowable(l) {
+                    if decl.is_some() && it != ty && it != ERROR && it != NEVER && !self.is_widening(it, ty) && self.narrowable(l) {
                         let p = self.paths.root(l.0);
                         self.flow.set(p, it);
                     }

@@ -1,6 +1,6 @@
 # OxiUI roadmap for visitors
 
-<!-- This file is the plain-English version of `docs/roadmap/oxiui.md` (the developer roadmap). The website's Roadmap page is built from both: the **status** of every stage comes from the developer roadmap, the **names, descriptions and groups** come from this file. When a stage is added to the developer roadmap, it needs a row here too; the site build fails otherwise. -->
+<!-- This file is the plain-English version of `docs/roadmap/oxiui.md` (the developer roadmap). The website's Roadmap page is built from both: the **status** of every stage comes from the developer roadmap, the **names, descriptions and groups** come from this file. When a stage is added to the developer roadmap, it needs a row here too, and in `public/pl/` (the Polish version); the site build fails otherwise. -->
 
 OxiUI lets you describe a screen once, in a small HTML-like markup (THTML) and a CSS-like style language (TCSS), and show the same page in many places: in a terminal over SSH, in a web browser, on a Linux screen without a desktop, and, planned, in a native window and on Android. A server can draw the page and stream it to a thin client, or the same code can run inside the browser itself.
 
@@ -39,7 +39,7 @@ Stages: Terminal baseline, OxiDESK window features, App Server, U.Term, U.Idle, 
 
 ### Browser and local mode
 Running the page engine in the browser, and making the browser painter better.
-Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Text, U.Mix, U.Rive, U.S1
+Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Text, U.Mix, U.Rive, U.S1, U.Scroll, U.ChatDemo
 
 ### Graphics card and native window
 Drawing with the graphics card and opening a native desktop window.
@@ -102,6 +102,8 @@ Stages: U.CI, U.Sites, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 | U.S1 | Scripts in pages (page side) | The OxiUI half of running OxiScript inside pages, with identical behaviour on the server and in the browser. |
 | U.Rive | Real Rive animations | Play real Rive animation files in the browser and local mode, using the official player. |
 | U.Mix | Mixed server and browser pages | Each page can be drawn by the server or in the browser, and navigation switches between them smoothly. |
+| U.Scroll | Scrolling boxes | A box can scroll on its own, and a chat-like view can stay at the bottom while new text arrives, unless the reader scrolled up. |
+| U.ChatDemo | AI chat demo | A chat with Gemini using your own API key: the key stays in your browser and the browser talks to Google directly. |
 | U.Quirks | Settle odd behaviours | Decide, one by one, about small behaviours that tests currently pin down, instead of changing them silently. |
 | U.Cpu | Remaining processor savings | A few more speed-ups on the processor side, each only after it is measured. |
 | U.Damage | Redraw only what changed | Work out which rectangles of the screen changed, so slow displays and framebuffers redraw less. |

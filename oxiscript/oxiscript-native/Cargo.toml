@@ -1,0 +1,28 @@
+[package]
+name = "oxiscript-native"
+version = "0.0.3"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "OxiScript native build path (stage 8.2b slice 1): .wasm -> w2c2 -> C -> cc -> executable, plus the wasmi reference runner for differential tests."
+publish = false
+
+[lib]
+name = "oxiscript_native"
+path = "src/lib.rs"
+
+[[bin]]
+name = "oxi-native"
+path = "src/bin/oxi-native.rs"
+
+[dependencies]
+oxiscript-abi = { path = "../oxiscript-abi" }
+oxiscript-runtime = { path = "../oxiscript-runtime" }
+oxiscript-lower = { path = "../oxiscript-lower" }
+# Links the Rust host library into the executables (and builds liboxiscript_native_host.a).
+oxiscript-native-host = { path = "../oxiscript-native-host" }
+wasmparser = { version = "0.228", default-features = false, features = ["std", "validate", "features"] }
+sha2 = "0.11"
+
+[dev-dependencies]
+# Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; tests only (hand-made modules of the BAD ACTOR tests).
+wat = "1"

@@ -21,6 +21,8 @@ members = [
     "oxiscript/oxiscript-rc",
     "oxiscript/oxiscript-runtime",
     "oxiscript/oxiscript-perf",
+    "oxiscript/oxiscript-native-host",
+    "oxiscript/oxiscript-native",
 ]
 resolver = "2"
 

@@ -18,10 +18,14 @@ pub enum Engine {
     Native,
     Node,
     C,
+    /// wasm -> w2c2 -> C -> cc -O2, runtime checks on (trap parity with wasmi). Wall time only: no fuel.
+    W2c2,
+    /// Same without `W2C2_RUNTIME_CHECKS` (memory/table/call checks off): the speed ceiling, unsafe for untrusted code.
+    W2c2Unchecked,
 }
 
 impl Engine {
-    pub const ALL: [Engine; 5] = [Engine::Wasmi, Engine::Wasmtime, Engine::Native, Engine::Node, Engine::C];
+    pub const ALL: [Engine; 7] = [Engine::Wasmi, Engine::Wasmtime, Engine::W2c2, Engine::W2c2Unchecked, Engine::Native, Engine::Node, Engine::C];
     pub fn id(self) -> &'static str {
         match self {
             Engine::Wasmi => "oxiscript-wasmi",
@@ -29,11 +33,13 @@ impl Engine {
             Engine::Native => "rust-native",
             Engine::Node => "js-node",
             Engine::C => "c-gcc",
+            Engine::W2c2 => "oxiscript-w2c2",
+            Engine::W2c2Unchecked => "oxiscript-w2c2-unchecked",
         }
     }
     pub fn language(self) -> &'static str {
         match self {
-            Engine::Wasmi | Engine::Wasmtime => "oxiscript",
+            Engine::Wasmi | Engine::Wasmtime | Engine::W2c2 | Engine::W2c2Unchecked => "oxiscript",
             Engine::Native => "rust",
             Engine::Node => "javascript",
             Engine::C => "c",
@@ -86,6 +92,8 @@ pub fn compile_oxs(id: &str, reps: usize) -> Result<(Vec<u8>, Vec<f64>), String>
 struct Artifacts {
     wasm: Option<PathBuf>,
     c_bin: Option<PathBuf>,
+    w2c2_bin: Option<PathBuf>,
+    w2c2_unchecked_bin: Option<PathBuf>,
 }
 
 fn which(cmd: &str, arg: &str) -> bool {
@@ -140,6 +148,13 @@ fn spawn(cfg: &Config, exe: &Path, e: Engine, w: &Workload, n: i32, art: &Artifa
             ];
             nums(&mut a);
             child_cmd(cfg, "node", a)
+        }
+        Engine::W2c2 | Engine::W2c2Unchecked => {
+            let exe_path = if e == Engine::W2c2 { &art.w2c2_bin } else { &art.w2c2_unchecked_bin };
+            // same memory ceiling as `child::Wasmi` (8192 pages); the wall-clock timeout is the only budget (no fuel)
+            let mut a = vec!["bench".to_string(), "--max-pages".into(), "8192".into(), "--timeout-ms".into(), "900000".into(), "run".into()];
+            nums(&mut a);
+            child_cmd(cfg, &exe_path.as_ref().ok_or("no w2c2 binary")?.display().to_string(), a)
         }
         Engine::C => {
             let mut a = vec![];
@@ -197,12 +212,17 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
     // Engines available on this machine.
     let node_ok = which("node", "--version");
     let gcc_ok = which("gcc", "--version");
+    let w2c2_tc = oxiscript_native::Toolchain::discover();
     let mut engines: Vec<Engine> = vec![];
     let mut notes: Vec<(String, String)> = vec![];
     for e in Engine::ALL {
         let (ok, note) = match e {
             Engine::Wasmi | Engine::Native => (true, "built in"),
             Engine::Wasmtime => (cfg!(feature = "wasmtime"), if cfg!(feature = "wasmtime") { "wasmtime crate" } else { "unavailable: built with --no-default-features" }),
+            Engine::W2c2 | Engine::W2c2Unchecked => match &w2c2_tc {
+                Ok(_) => (true, "w2c2 + cc -O2 (wall time only, no fuel)"),
+                Err(_) => (false, "unavailable: w2c2 toolchain not found (scripts/w2c2/fetch.sh, OXI_W2C2_SRC)"),
+            },
             Engine::Node => (node_ok, if node_ok { "node on PATH" } else { "unavailable: node not found" }),
             Engine::C => (gcc_ok, if gcc_ok { "gcc on PATH" } else { "unavailable: gcc not found" }),
         };
@@ -212,7 +232,6 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
         }
         notes.push((e.id().to_string(), if wanted { note.to_string() } else { "not selected".into() }));
     }
-    notes.push(("oxiscript-w2c2".to_string(), "TODO: w2c2 is not installed on this machine; no row is produced".to_string()));
 
     let manifest_path = cfg.out.join("manifest.json");
     let info = machine::RunInfo {
@@ -249,7 +268,20 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
         }
         let js = std::fs::metadata(workloads::suite_file(w.id, "main.js")).map_or(0, |m| m.len());
         emit(json!({ "kind": "artifact", "benchmark": w.id, "engine": "js-node", "artifact": "source", "artifact_bytes": js, "compile_note": "no ahead-of-time step; V8 compiles at load" }))?;
-        arts.push((w, Artifacts { wasm: Some(path), c_bin }));
+        let mut w2c2_bins = [None, None];
+        if let Ok(tc) = &w2c2_tc {
+            for (k, e) in [Engine::W2c2, Engine::W2c2Unchecked].into_iter().enumerate() {
+                if !engines.contains(&e) {
+                    continue;
+                }
+                let o = oxiscript_native::BuildOptions { opt: "2".into(), checks: e == Engine::W2c2, ..Default::default() };
+                let exe = oxiscript_native::build_exe(tc, &wasm, &o).map_err(|er| format!("{}: {er}", w.id))?;
+                emit(json!({ "kind": "artifact", "benchmark": w.id, "engine": e.id(), "artifact": "executable", "artifact_bytes": exe.bytes, "compile_ms_median": exe.build_ms, "compile_note": "w2c2 + cc -O2 -ffp-contract=off + link, one build (time recorded at the original build when cached); the same .wasm as wasmi; the executable includes the Rust host library (debug or release as built), so its size is not the program size" }))?;
+                w2c2_bins[k] = Some(exe.path);
+            }
+        }
+        let [w2c2_bin, w2c2_unchecked_bin] = w2c2_bins;
+        arts.push((w, Artifacts { wasm: Some(path), c_bin, w2c2_bin, w2c2_unchecked_bin }));
     }
 
     let mut results: Vec<(String, Vec<workloads::ChecksumEntry>)> = workloads.iter().map(|w| (w.id.to_string(), vec![])).collect();
@@ -309,7 +341,7 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
     let mut plan_cells: Vec<Value> = vec![];
     for (wi, (w, art)) in arts.iter().enumerate() {
         for (ei, e) in engines.iter().enumerate() {
-            if *e == Engine::C && art.c_bin.is_none() {
+            if (*e == Engine::C && art.c_bin.is_none()) || (*e == Engine::W2c2 && art.w2c2_bin.is_none()) || (*e == Engine::W2c2Unchecked && art.w2c2_unchecked_bin.is_none()) {
                 continue;
             }
             let cell = if let Some((inv, it)) = cfg.fixed { (inv, it) } else {

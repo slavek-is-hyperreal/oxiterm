@@ -129,7 +129,9 @@ Each is stated in the plan rows, specs or commit messages of the date shown; wor
 | <a id="d-38"></a>D-38 | 2026-11-27 | **AI-assisted TS → OxiScript migration (`oxi migrate`), token-frugal; supersedes "after 8.S5" in D-35 for Q-DX-10.** Deterministic pipeline first, AI only on holes: TS parsed by a permissive Rust parser (`oxc_parser`, MIT), deterministic rules rewrite everything certain into an OxiScript AST printed by our formatter, uncertain spots become marked holes with a reason; `oxi check --json` applies machine-applicable fixes; only the remaining holes and errors go to an AI model, one small snippet each (function-level context, the registry reason code, neighbour signatures), never a whole file; loop until zero errors, plus differential tests when the TS source has tests. **Skeleton (parser, holes, check loop, AI hook, token accounting) early as stage [8.Mig](#s-8-mig); rules grown from the 8.S5 port data.** Also a **tree-sitter grammar for OxiScript** in [8.D1](#s-8-d1) (editors Zed/Neovim/Helix, structural queries; parses the whole corpus like our parser). | owner, conversation 2026-11-27 |
 | <a id="d-39"></a>D-39 | 2026-11-27 | **Two interaction models, side by side.** `event-htmx` stays the declarative, PHP-like model: a click sends an action to the App Server, which answers with a state patch; no code on the page. OxiScript is the JS-like model: logic on the page plus calls to the page's own App Server through a new capability `host:app` (stage [8.S1b](#s-8-s1b)), replies delivered as callbacks now and as `await` after 8.4a. Arbitrary internet access is a separate future `host:http` capability with an operator allowlist. | owner, conversation 2026-11-27 |
 | <a id="d-40"></a>D-40 | 2026-11-27 | **8.S1 BAD ACTOR decisions.** (1) `state-keys` limits writes as well as reads: a script write outside its list fails with a host status code (BA-S1-03). (2) In production, streamed-mode users see only a generic "script error" banner; compile errors and trap details go to dev mode / hot reload and the server log (N-1). (3) Pages of one app may mix server-rendered (streamed) and browser-rendered (local) pages: each page declares or is configured as server-only or local; a server-only page and its scripts are never shipped to the browser (N-2). Data between a local page, the server and another session always travels encrypted (TLS only, no plain-HTTP local mode except on localhost), bound to the session and authenticated by the server; stage [U.Mix](oxiui.md#s-u-mix). | owner, conversation 2026-11-27 |
+| <a id="d-41"></a>D-41 | 2026-11-30 | **AI chat demo: bring your own Gemini key.** The demo ([U.ChatDemo](oxiui.md#s-u-chatdemo)) asks the visitor for their own Gemini API key, keeps it only in their browser (per-site local storage) and calls the Gemini API directly from the browser: the key never reaches our server, our quota is never used. The page runs in local mode with its logic in OxiScript, which needs two new capabilities: `host:http` restricted to an allowlist (here only `generativelanguage.googleapis.com`; the operator allowlist foreseen in D-39) and `host:storage` (per-origin browser storage). In SSH and streamed mode the key would pass through the server: there the demo is off by default; if an operator enables it, the key lives only in session memory (never on disk, never logged) with a clear warning. | owner, conversation 2026-11-30 |
 | <a id="d-42"></a>D-42 | 2026-11-30 | 8.Perf slice 1 optimisation (retain/release elision, array-literal rewrite, peephole, itoa swap) is on by default (opt 1) after its BAD ACTOR round; opt 0 stays available for differential testing; equivalence rule as in implementation.md | owner, conversation 2026-11-30 | `docs/stages/8.Perf/implementation.md` |
+| <a id="d-43"></a>D-43 | 2026-11-30 | **Drawing before the course with pictures.** A small immediate-mode 2D drawing capability `host:canvas@1` (stage [8.Draw](#s-8-draw)) comes before the drawing version of the course: the same program draws in the playground canvas, in an OxiUI page, in a terminal (half-blocks/Braille, ASCII in archaic mode) and later on a device screen. The course ships first as a text version ([8.W2](#s-8-w2)), then as a version with drawing ([8.W2d](#s-8-w2d)) after 8.Draw. `host:dom` ([8.Dom](#s-8-dom)) stays a separate, later track for web developers. | owner, conversation 2026-11-30 |
 
 ### 2.5 Superseded
 
@@ -195,11 +197,11 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.Lab | todo | — |
 | 8.Mig | todo | — |
 | 8.Fix | done | 2026-11-27, 74bf3aa (release 0.0.3) |
-| 8.Widen | todo | — |
+| 8.Widen | done | 2026-11-30, e240781 |
 | 8.Spec | done | 2026-11-27, 74bf3aa (release 0.0.3) |
 | 8.Sec | done | 2026-11-27, 74bf3aa (release 0.0.3) |
 | 8.0 | todo | — |
-| 8.S1 | in-progress | — |
+| 8.S1 | done | 2026-11-30, bf955f8 |
 | 8.S1b | todo | — |
 | 8.S2 | todo | — |
 | 8.D1 | todo | — |
@@ -209,7 +211,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S4c | todo | — |
 | 8.N | todo | — |
 | 8.Bench | in-progress | harness v0 (dev tier) on branch oxiperf, 2026-11-26 |
-| 8.2b | todo | — |
+| 8.2b | in-progress | slice 1 (w2c2 path on the host: native runner, differential tests, OxiPerf w2c2 rows) on branch worktree-agent-a915dc50aa8486d3d, 2026-11-30; see docs/stages/8.2b/implementation-slice1.md |
 | 8.2c | todo | — |
 | 8.3a | todo | — |
 | 8.3b | todo | — |
@@ -220,7 +222,9 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S3w | todo | — |
 | 8.Mem | todo | — |
 | 8.S5 | todo | — |
+| 8.Draw | todo | — |
 | 8.W2 | todo | — |
+| 8.W2d | todo | — |
 | 8.W3 | todo | — |
 | 8.Blog | todo | — |
 | 8.Pub | todo | — |
@@ -379,6 +383,7 @@ Named in the old plan four times but never scheduled. It measures; it does not r
 #### 8.S1b `host:app`: OxiScript ↔ the page's App Server (todo; right after 8.S1)
 
 - Scope ([D-39](#d-39)): capability `host:app@1`: `call(action, payload, cb)` sends a request to the App Server of the page (only that server: the same one that already receives `event-htmx` actions; no arbitrary URLs) and delivers `(status, body)` to the callback between turns, deterministically; server-driven mode: the OxiUI server makes the call with the existing App Server protocol; local mode: the browser makes it; size, time and rate limits; a page can withhold the capability (`caps`). Documented in `abi.md`; a demo page (search box filtering results from the App Server) in both modes. Later: `await app.call(...)` via 8.4a.
+- Planned user: the AI chat demo ([U.ChatDemo](oxiui.md#s-u-chatdemo)) — a page script calling the App Server via `host:app` (later with `await` via [8.4a](#s-8-4a)).
 - Gate: the demo works in both modes with identical results; no request can reach any host other than the page's App Server (tests with crafted actions, redirects, URLs in payloads); timeouts and errors arrive as callbacks, never as hangs; BAD ACTOR (Opus) on capability escape, request smuggling and amplification.
 - Depends on: [8.S1](#s-8-s1). Status: todo.
 
@@ -433,7 +438,7 @@ Scope of the owner-approved row ([D-11](#d-11), [D-15](#d-15), [D-16](#d-16)), s
 <a id="s-8-n"></a>
 #### 8.N Rust libraries linked, with bindgen (todo)
 
-- Scope ([D-14](#d-14), `grammar.md` 2.7): `import { X } from "rust:<crate>"`; `oxi-bindgen` (PyO3-style proc-macro) generates binding and OxiScript declarations; link through the same merge as the runtime; Rust's global allocator = `oxi_alloc`; generic APIs over user types by generated glue; borrow safety across callbacks enforced by rustc through a token (`&Oxi<'a>`, `&mut Oxi<'a>`); fixed hash seeds; tier-1 inversion (iterator/batch, index-permutation sort) as default output [R3-16, R3-155, R3-281, R3-295]; build notice per crate (version, `unsafe`, dropped guarantees) and report entry [R3-17]; profiles may forbid crates or `unsafe` crates; C/C++ compiled to Wasm without exceptions [R3-19, R3-290]; `native` bindings stay a host-operator choice [R3-18]; a how-to for building any wasm32 crate and prebuilt bindings for the persona's libraries (browser and ESP32 have no rustc); crate ranking with the hard filter (builds for `wasm32-unknown-unknown` without wasm-bindgen/js-sys/getrandom-js, no threads or OS) re-checked per crate, licences read [R3-240]; regex ReDoS decision recorded (fuel meters it) [R3-218]; `unicode-segmentation` for graphemes [R3-144]; `serde_json` as the decode path for untyped input until a decode API exists [R3-138]; the `oxi add rust:...` command and crate catalogue feed [8.D2](#s-8-d2).
+- Scope ([D-14](#d-14), `grammar.md` 2.7): `import { X } from "rust:<crate>"`; `oxi-bindgen` (PyO3-style proc-macro) generates binding and OxiScript declarations; link through the same merge as the runtime; Rust's global allocator = `oxi_alloc`; generic APIs over user types by generated glue; borrow safety across callbacks enforced by rustc through a token (`&Oxi<'a>`, `&mut Oxi<'a>`); fixed hash seeds; tier-1 inversion (iterator/batch, index-permutation sort) as default output [R3-16, R3-155, R3-281, R3-295]; build notice per crate (version, `unsafe`, dropped guarantees) and report entry [R3-17]; **trust model stated plainly (owner 2026-11-30):** at run time a linked crate stays inside the Wasm sandbox (no syscalls in `wasm32-unknown-unknown`, only `host:` capabilities granted through `main`, `unsafe` can corrupt only the module's own memory, fuel meters CPU), but at BUILD time its `build.rs` and proc-macros run with full access on the building machine: the notice says so per crate, builds of third-party crates run isolated (no network, locked lockfile, separate user or container), prebuilt vetted bindings are preferred, and profiles can forbid crates with build scripts or `unsafe`; native bindings outside the sandbox (kind D) are marked as host access; profiles may forbid crates or `unsafe` crates; C/C++ compiled to Wasm without exceptions [R3-19, R3-290]; `native` bindings stay a host-operator choice [R3-18]; a how-to for building any wasm32 crate and prebuilt bindings for the persona's libraries (browser and ESP32 have no rustc); crate ranking with the hard filter (builds for `wasm32-unknown-unknown` without wasm-bindgen/js-sys/getrandom-js, no threads or OS) re-checked per crate, licences read [R3-240]; regex ReDoS decision recorded (fuel meters it) [R3-218]; `unicode-segmentation` for graphemes [R3-144]; `serde_json` as the decode path for untyped input until a decode API exists [R3-138]; the `oxi add rust:...` command and crate catalogue feed [8.D2](#s-8-d2).
 - Gate: 10+ real crates linked with no hand-written glue (`regex`, `jiff`, `serde_json`, `image`, `glam`, `miniz_oxide`), including one callback-heavy API (`sort_by`/visitor) and one generic over a user type; differential tests against native Rust; build notice and report list every crate; works on server, browser local mode and a wasm2c/ESP32 build; BAD ACTOR attacks the binding layer (borrow across callback, RC of program objects held in Rust, allocator mixing, panics, oversized data, determinism leaks); size and call overhead measured with the crossing number of [8.0](#s-8-0).
 - Depends on: 8.L, [8.M-link](#s-8-m-link), [8.Std](#s-8-std) (allocator contract and hashing interfaces). Status: todo.
 
@@ -530,12 +535,25 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Scope: port real programs and about 50 permissive libraries (JSON, dates, regex, colours, 2D/3D maths, physics, compression, image formats, ESP32 sensor drivers, real TypeScript code) with agents; every friction logged as a structured language issue (silent workarounds forbidden); differential tests against the original; every port a regression test; ports ship as unstable `std-preview`; tiny libraries (base64, hex, colour maths) preferred as ports so laws and effects cover them [R3-241]; the opt-in friction logger is a question ([Q-DX-8](#q-dx)); runs the variant analysis of [8.S4c](#s-8-s4) first.
 - Gate: health metrics per run (percentage ported without workaround, linked versus ported, compile errors per 100 lines on first try, TS-to-OxiScript length ratio, performance against the original, compiler bugs found). Depends on: [8.S1](#s-8-s1), [8.N](#s-8-n). Status: todo.
 
+<a id="s-8-draw"></a>
+#### 8.Draw `host:canvas@1`: drawing from OxiScript (todo; owner 2026-11-30, D-43)
+
+- Scope: an immediate-mode 2D capability: `clear`, `rect`, `circle`, `line`, `text`, `pixel`, colours, a frame callback through the existing timers (8.S1), canvas size from the host; deterministic output (same program, same pixels) so lessons can be graded by image comparison. Hosts: the playground `<canvas>`; a `<canvas>` element in THTML pages (OxiUI, server-driven and local mode); terminals through the existing half-block renderer (and Braille), ASCII in archaic mode; later the ESP32 screen (8.S3). Limits on draw calls per frame and canvas size; no access to anything but its own canvas.
+- Gate: the same programs produce identical pixel buffers on every host that draws pixels, and the documented downsampling in terminals (goldens); a turtle, a bouncing ball and Pong as examples; BAD ACTOR (Sonnet + advisor, Opus if the terminal path changes the renderer) on draw floods, huge coordinates, NaN, text injection.
+- Depends on: [8.S1](#s-8-s1). Status: todo.
+
 <a id="s-8-w2"></a>
 #### 8.W2 Playground lessons and course levels 0-2 (todo)
 
 - Generated from the docs (owner 2026-11-26), never hand-copied: changelog page from `CHANGELOG.md`, standard library reference from `docs/oxiscript/std.md`, one page per reason code from `oxiscript-abi/registry/codes.txt` (linked from playground diagnostics), "differences from TypeScript" from the AGENTS.md template core, `/llms.txt` served as is; English with a note on the Polish site until the course is translated.
 - Scope: playground runs code (Run exists, [8.Run](#s-8-run)); 3-5 level-0 lessons then levels 0-2 (Zero, Apprentice, Craftsman) in PL and EN (LA after owner review), each lesson text + editor + run + grading by tests and laws; every solution checked in CI; playground limits fixed: per-call panic isolation, live output, `${f64}` after 8.M-link, compiler messages in the page language [R2-130, R2-132]; Lighthouse and PageSpeed measurements are `U.Sites` ([oxiui.md](oxiui.md#s-u-sites)) [R2-129]. Site infrastructure (deploy, CSP, HSTS, roadmap generator) is [U.Sites](oxiui.md#s-u-sites).
 - Gate: level-0 lessons pass the CI check of their solutions; works on a phone. Depends on: [8.Std](#s-8-std), [8.M-link](#s-8-m-link). Status: todo.
+
+<a id="s-8-w2d"></a>
+#### 8.W2d Course with drawing (todo; owner 2026-11-30, D-43)
+
+- Scope: the drawing version of levels 0-2 on top of [8.Draw](#s-8-draw): level 0 turtle and shapes (variables, loops), level 1 animation (a bouncing ball: functions, `struct`), level 2 a small game (Pong or Snake: input, `Result`, tests); exercises graded by tests and by comparing the drawn image; PL and EN.
+- Gate: every example and solution compiles and draws identically in CI. Depends on: [8.W2](#s-8-w2) (text version first), [8.Draw](#s-8-draw). Status: todo.
 
 <a id="s-8-w3"></a>
 #### 8.W3 Course levels 3-5 and OxiScript driving an OxiUI page (todo)

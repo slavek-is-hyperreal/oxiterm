@@ -97,6 +97,84 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Is `from` -> `to` an implicit lossless numeric widening (D-37)?
+    pub fn is_widening(&self, from: Ty, to: Ty) -> bool {
+        matches!((self.tys.kind(from), self.tys.kind(to)), (TyKind::Num(a), TyKind::Num(b)) if widens_losslessly(*a, *b))
+    }
+
+    /// Like `coerce_to`, and also accepts a lossless numeric widening (D-37). Only used at an
+    /// assignment or initialiser with a declared type, a call argument and a `return`.
+    pub fn coerce_widen_to(&mut self, e: &'a Expr, from: Ty, to: Ty) -> bool {
+        if self.is_widening(from, to) {
+            self.record_coercion(e.id, from, to);
+            self.warn_narrow_arithmetic(e, from, to);
+            true
+        } else {
+            self.coerce_to(e, from, to)
+        }
+    }
+
+    /// `OXS-W0006`: an integer `+ - * / %` is evaluated in its own (narrow) type and only the result
+    /// is widened. `+% -% *% +| ...` are explicit narrow-type arithmetic and are not reported.
+    fn warn_narrow_arithmetic(&mut self, e: &'a Expr, from: Ty, to: Ty) {
+        let (TyKind::Num(f), TyKind::Num(t)) = (self.tys.kind(from).clone(), self.tys.kind(to).clone()) else { return };
+        if !is_int(f) {
+            return;
+        }
+        let top = strip_paren(e);
+        let ExprKind::Binary { op, .. } = &top.kind else { return };
+        let why = match op {
+            BinOp::Div | BinOp::Rem if t.is_float() => {
+                "an integer `/` or `%` is computed on integers (7 / 2 is 3) and only the result becomes a float"
+            }
+            BinOp::Div | BinOp::Rem => "the integer division is computed in the narrow type before the result is widened",
+            BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                "the operation is computed in the narrow type first and can overflow (trap) there before the result is widened"
+            }
+            _ => return,
+        };
+        let (sf, st) = (f.name(), t.name());
+        let mut leaves = Vec::new();
+        Self::arith_leaves(top, &mut leaves);
+        let mut edits = Vec::new();
+        for l in leaves {
+            let atom = matches!(
+                strip_paren(l).kind,
+                ExprKind::Ident(_) | ExprKind::Member { .. } | ExprKind::Call { .. } | ExprKind::Index { .. } | ExprKind::Cast { .. } | ExprKind::This
+            );
+            let (open, close) = if atom { ("(".to_string(), format!(" as {st})")) } else { ("((".to_string(), format!(") as {st})")) };
+            edits.push(TextEdit { span: Span::new(l.span.file, l.span.lo, l.span.lo), replacement: open });
+            edits.push(TextEdit { span: Span::new(l.span.file, l.span.hi, l.span.hi), replacement: close });
+        }
+        let fix = (!edits.is_empty()).then(|| Fix { title: format!("Convert each operand with `as {st}`"), edits });
+        self.err_fix("OXS-W0006", e.span, &[("from", sf), ("to", st), ("why", why)], fix);
+    }
+
+    /// The non-literal operands of a tree of `+ - * / %` (through parentheses).
+    fn arith_leaves(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+        match &e.kind {
+            ExprKind::Paren(i) => Self::arith_leaves(i, out),
+            // `-a`: convert `a`, so the negation happens in the wide type (`-i32::MIN` would trap)
+            ExprKind::Unary { op: UnOp::Neg, expr } => Self::arith_leaves(expr, out),
+            ExprKind::Binary { op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem, lhs, rhs } => {
+                Self::arith_leaves(lhs, out);
+                Self::arith_leaves(rhs, out);
+            }
+            _ if is_lit_expr(e) => {}
+            _ => out.push(e),
+        }
+    }
+
+    /// `OXS-E0100` for a branch value; a numeric pair that does not widen gets no `as` fix.
+    fn mismatch_branch(&mut self, e: &Expr, expected: Ty, found: Ty) {
+        let both_num = matches!((self.tys.kind(expected), self.tys.kind(found)), (TyKind::Num(_), TyKind::Num(_)));
+        if both_num && !self.is_widening(found, expected) {
+            self.mismatch(e.span, expected, found);
+        } else {
+            self.mismatch_fix(e, expected, found);
+        }
+    }
+
     /// Is the constant `e` (a possibly negated numeric literal) changed by converting it to `to`?
     /// Such a conversion is never offered as a fix: `1.5 as i32` and `300 as u8` hide a bug.
     fn lossy_const(e: &Expr, to: NumTy) -> bool {
@@ -155,6 +233,13 @@ impl<'a> Checker<'a> {
 
     /// Check `e` against `target` (checking mode).
     pub fn expr_to(&mut self, e: &'a Expr, target: Ty) -> Ty {
+        let t = self.expr(e, Some(target));
+        self.coerce_widen_to(e, t, target);
+        t
+    }
+
+    /// Like `expr_to` but without numeric widening (array elements, object literal fields).
+    pub fn expr_to_exact(&mut self, e: &'a Expr, target: Ty) -> Ty {
         let t = self.expr(e, Some(target));
         self.coerce_to(e, t, target);
         t
@@ -607,7 +692,7 @@ impl<'a> Checker<'a> {
         });
         if let Some(h) = elem_hint {
             for x in els {
-                self.expr_to(x, h);
+                self.expr_to_exact(x, h);
             }
             return self.tys.array(h);
         }
@@ -761,7 +846,7 @@ impl<'a> Checker<'a> {
             }
             let fty = self.tys.subst(fs.ty, &map);
             if let Some(v) = &f.value {
-                self.expr_to(v, fty);
+                self.expr_to_exact(v, fty);
             } else {
                 // shorthand `{ x }`
                 match self.lookup(name) {
@@ -1141,10 +1226,12 @@ impl<'a> Checker<'a> {
             if self.assignable(ri, inner) {
                 return rt;
             }
-            self.mismatch_fix(rhs, inner, rt);
+            self.mismatch_branch(rhs, inner, rt);
             inner
         } else {
-            self.mismatch_fix(rhs, inner, rt);
+            // `a ?? k` with `a: i32 | null`, `k: i64`: `as` cannot convert the nullable left side
+            // and narrowing `k` would lose range, so no fix is offered for a widening pair
+            self.mismatch_branch(rhs, inner, rt);
             inner
         }
     }
@@ -1457,8 +1544,13 @@ impl<'a> Checker<'a> {
             p
         } else {
             let (a, b) = (cands[0], cands.iter().copied().find(|t| *t != cands[0]).unwrap_or(cands[0]));
-            if let Some((ex, _)) = arms.iter().find(|(_, t)| *t == b) {
-                self.mismatch_fix(ex, a, b);
+            if self.is_widening(a, b) {
+                // the first arm is the narrower one: widen it, never narrow the other
+                if let Some((ex, _)) = arms.iter().find(|(_, t)| *t == a) {
+                    self.mismatch_fix(ex, b, a);
+                }
+            } else if let Some((ex, _)) = arms.iter().find(|(_, t)| *t == b) {
+                self.mismatch_branch(ex, a, b);
             }
             ERROR
         }
@@ -1792,10 +1884,11 @@ impl<'a> Checker<'a> {
             None => {
                 self.set_ty(target.id, write_ty);
                 let vt = self.expr(value, Some(write_ty));
-                let ok = self.coerce_to(value, vt, write_ty);
+                let widened = self.is_widening(vt, write_ty);
+                let ok = self.coerce_widen_to(value, vt, write_ty);
                 self.invalidate_target(target);
                 // assignment narrowing for locals declared with a wider type
-                if ok && vt != write_ty {
+                if ok && vt != write_ty && !widened {
                     if let Some(p) = self.path_of(strip_paren(target)) {
                         if vt != ERROR && self.mods[self.cm].out.res.get(&strip_paren(target).id).is_some_and(|r| matches!(r, Res::Local(_))) {
                             self.flow.set(p, vt);
@@ -2123,7 +2216,7 @@ impl<'a> Checker<'a> {
                         VOID
                     }
                     Some(r) => {
-                        self.coerce_to(x, t, r);
+                        self.coerce_widen_to(x, t, r);
                         r
                     }
                     None => {

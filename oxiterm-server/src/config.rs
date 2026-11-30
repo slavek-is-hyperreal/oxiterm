@@ -42,6 +42,9 @@ pub struct ServerConfig {
     pub a11y_mode: bool,
     /// Target application backend server URL override.
     pub app_server_url: Option<String>,
+    /// Expose detailed script compile/trap diagnostics in the page banner (`OXITERM_DEV=1`).
+    #[serde(default)]
+    pub dev_mode: bool,
 }
 
 /// Dynamic session configuration limits.
@@ -76,6 +79,7 @@ impl Default for OxiTermConfig {
                 web_port: 8080,
                 a11y_mode: false,
                 app_server_url: None,
+                dev_mode: false,
             },
             session: SessionConfig {
                 max_sessions: 100,
@@ -133,6 +137,9 @@ impl OxiTermConfig {
         }
         if let Ok(metrics_host) = std::env::var("OXITERM_METRICS_HOST") {
             config.metrics.host = metrics_host;
+        }
+        if let Ok(dev) = std::env::var("OXITERM_DEV") {
+            config.server.dev_mode = dev == "true" || dev == "1";
         }
         config.validate()?;
         Ok(config)

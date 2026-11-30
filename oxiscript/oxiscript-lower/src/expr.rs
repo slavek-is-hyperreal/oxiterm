@@ -100,6 +100,16 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             return o;
         }
         let (fk, tk) = (self.kind(from), self.kind(to));
+        // implicit lossless numeric widening (D-37): the exact conversion `as` performs
+        if let (TyKind::Num(_), TyKind::Num(_)) = (&fk, &tk) {
+            let (Some(v), Some(tr)) = (o.v, self.lw.repr(to)) else { return o };
+            if self.fb.ty(v) == &tr {
+                return o;
+            }
+            let r = self.fb.emit1(Op::Conv { ovf: Ovf::Trap, a: v }, tr);
+            self.drop_o(o);
+            return Opnd::borrowed(r);
+        }
         if matches!(tk, TyKind::Void) {
             self.drop_o(o);
             return Opnd::void();

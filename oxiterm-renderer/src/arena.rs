@@ -4,6 +4,7 @@
 //! with a flat vector indexed by [`NodeId`]. This avoids memory leaks from reference
 //! cycles and improves cache locality during DOM tree traversals.
 
+use crate::document::ScriptTag;
 use oxiterm_proto::dom::{Node, NodeId};
 use std::collections::HashMap;
 
@@ -12,6 +13,7 @@ use std::collections::HashMap;
 pub struct NodeArena {
     nodes: Vec<Option<Node>>,
     free_list: Vec<u32>,
+    scripts: Vec<ScriptTag>,
 }
 
 impl NodeArena {
@@ -20,7 +22,18 @@ impl NodeArena {
         Self {
             nodes: Vec::with_capacity(1024),
             free_list: Vec::new(),
+            scripts: Vec::new(),
         }
+    }
+
+    /// Returns parsed `<script>` tags attached to this document arena.
+    pub fn scripts(&self) -> &[ScriptTag] {
+        &self.scripts
+    }
+
+    /// Returns mutable access to parsed `<script>` tags attached to this arena.
+    pub fn scripts_mut(&mut self) -> &mut Vec<ScriptTag> {
+        &mut self.scripts
     }
 
     /// Returns an iterator over all active nodes along with their identifiers.

@@ -316,3 +316,27 @@ pub fn int_max(n: NumTy, neg: bool) -> u128 {
         (1u128 << bits) - 1
     }
 }
+
+/// Implicit lossless numeric widening (D-37): is every value of `from` exactly representable in `to`?
+/// Applies only at an assignment, a call argument and a `return`, never inside operators.
+pub fn widens_losslessly(from: NumTy, to: NumTy) -> bool {
+    if from == to {
+        return false;
+    }
+    if from.is_float() {
+        return from == NumTy::F32 && to == NumTy::F64;
+    }
+    let fb = int_bits(from);
+    if to.is_float() {
+        // f32 has a 24-bit significand, f64 53 bits
+        let mant = if to == NumTy::F32 { 24 } else { 53 };
+        let need = if is_signed(from) { fb - 1 } else { fb };
+        return need <= mant;
+    }
+    let tb = int_bits(to);
+    match (is_signed(from), is_signed(to)) {
+        (true, true) | (false, false) => tb > fb,
+        (false, true) => tb > fb,
+        (true, false) => false,
+    }
+}

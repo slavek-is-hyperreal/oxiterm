@@ -76,6 +76,12 @@ pub trait PageSource: Send + Sync {
     /// one) as a `PageRef` with `base == actual == location`. No containment check and no
     /// variant selection; pure path arithmetic.
     fn page_at(&self, location: &Path) -> PageRef;
+
+    /// Loads a UTF-8 `.oxs` script asset referenced relative to `page`, enforcing containment.
+    fn load_text_asset(&self, page: &PageRef, target: &str) -> Result<String, PageError> {
+        let _ = (page, target);
+        Err(PageError::Unavailable)
+    }
 }
 
 /// Appends the `.thtml` extension if missing (relative navigation targets).
@@ -123,6 +129,7 @@ pub fn page_path(dir: &Path, target: &str) -> PathBuf {
 #[derive(Default, Clone)]
 pub struct MemPageSource {
     pages: Arc<HashMap<String, String>>,
+    assets: Arc<HashMap<String, String>>,
     /// Directories that exist (the parents of every page, plus any given explicitly): a `..`
     /// may only follow a segment that is one of them, exactly as on a filesystem
     /// (`nodir/../a.thtml` and `a.thtml/../b.thtml` are refused).
@@ -149,7 +156,27 @@ impl MemPageSource {
         D: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
+        Self::with_dirs_and_assets(pages, extra_dirs, std::iter::empty::<(String, String)>())
+    }
+
+    /// Like [`MemPageSource::with_dirs`], plus script/text assets (`rel_path -> source`).
+    pub fn with_dirs_and_assets<I, K, V, D, S, A, AK, AV>(
+        pages: I,
+        extra_dirs: D,
+        assets: A,
+    ) -> Self
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: Into<String>,
+        D: IntoIterator<Item = S>,
+        S: AsRef<str>,
+        A: IntoIterator<Item = (AK, AV)>,
+        AK: AsRef<str>,
+        AV: Into<String>,
+    {
         let mut map = HashMap::new();
+        let mut asset_map = HashMap::new();
         let mut dirs = std::collections::HashSet::new();
         for (k, v) in pages {
             // Page keys are plain relative paths; anything with `..` or an absolute start is dropped.
@@ -165,6 +192,19 @@ impl MemPageSource {
                 map.insert(n, v.into());
             }
         }
+        for (k, v) in assets {
+            if let Some(n) = Self::normalise_in(Path::new(k.as_ref()), None) {
+                let mut prefix = String::new();
+                for seg in n.split('/').take(n.matches('/').count()) {
+                    if !prefix.is_empty() {
+                        prefix.push('/');
+                    }
+                    prefix.push_str(seg);
+                    dirs.insert(prefix.clone());
+                }
+                asset_map.insert(n, v.into());
+            }
+        }
         for d in extra_dirs {
             if let Some(n) = Self::normalise_in(Path::new(d.as_ref()), None) {
                 let mut prefix = String::new();
@@ -177,7 +217,11 @@ impl MemPageSource {
                 }
             }
         }
-        Self { pages: Arc::new(map), dirs: Arc::new(dirs) }
+        Self {
+            pages: Arc::new(map),
+            assets: Arc::new(asset_map),
+            dirs: Arc::new(dirs),
+        }
     }
 
     /// Lexical normalisation. `None` for absolute paths and for `..` escaping the root. With
@@ -245,6 +289,26 @@ impl PageSource for MemPageSource {
             base: location.to_path_buf(),
             actual: location.to_path_buf(),
         }
+    }
+
+    fn load_text_asset(&self, page: &PageRef, target: &str) -> Result<String, PageError> {
+        if !oxiterm_proto::pathsafe::media_src_is_plain(target) || !target.ends_with(".oxs") {
+            return Err(PageError::Unavailable);
+        }
+        let dir = page
+            .actual
+            .parent()
+            .map(|d| d.to_path_buf())
+            .unwrap_or_default();
+        let joined = dir.join(target);
+        let key = self.normalise(&joined).ok_or(PageError::Unavailable)?;
+        if key.split('/').any(|seg| seg.starts_with('.')) {
+            return Err(PageError::Unavailable);
+        }
+        self.assets
+            .get(&key)
+            .cloned()
+            .ok_or(PageError::Unavailable)
     }
 }
 
