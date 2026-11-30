@@ -62,7 +62,7 @@ fn cli_check_human_and_json_sanitise_esc_osc_csi_c1_cr_and_bidi() {
     let js = oxi(&["check", "--json", "--stdin", "--stdin-path", "hostile.oxs"], &crate_dir(), Some(src));
     let doc: Value = serde_json::from_slice(&js.stdout).expect("valid json");
     let diags = doc["diagnostics"].as_array().expect("diagnostics array");
-    assert!(!diags.is_empty());
+    assert_ne!(diags.len(), 0, "expected at least one diagnostic");
     for d in diags {
         let msg = d["message"].as_str().unwrap_or("");
         assert!(!msg.chars().any(is_unsafe_terminal_char), "raw unsafe char in JSON message: {msg:?}");
