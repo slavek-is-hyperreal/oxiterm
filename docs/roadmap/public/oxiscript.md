@@ -1,6 +1,6 @@
 # OxiScript roadmap for visitors
 
-<!-- This file is the plain-English version of `docs/roadmap/oxiscript.md` (the developer roadmap). The website's Roadmap page is built from both: the **status** of every stage comes from the developer roadmap, the **names, descriptions and groups** come from this file. When a stage is added to the developer roadmap, it needs a row here too; the site build fails otherwise. -->
+<!-- This file is the plain-English version of `docs/roadmap/oxiscript.md` (the developer roadmap). The website's Roadmap page is built from both: the **status** of every stage comes from the developer roadmap, the **names, descriptions and groups** come from this file. When a stage is added to the developer roadmap, it needs a row here too, and in `public/pl/` (the Polish version); the site build fails otherwise. -->
 
 OxiScript is a programming language that looks like TypeScript but is stricter: numbers have exact types, there are no exceptions, and every mistake has a stable error code with a suggested fix. Programs are compiled to WebAssembly, a compact code format that web browsers, servers and small devices can all run. The same program can run "live" while you edit it, or be compiled ahead of time for release.
 
