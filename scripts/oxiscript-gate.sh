@@ -20,6 +20,8 @@ CRATES=(oxiscript-syntax oxiscript-abi oxiscript-ir oxiscript-rc oxiscript-runti
 FAILED=()
 step() { # name, command...
   local name="$1"; shift
+  # OXI_GATE_ONLY: an extended regex of step names to run (CI splits the gate into parallel jobs).
+  if [ -n "${OXI_GATE_ONLY:-}" ] && ! [[ "$name" =~ ^(${OXI_GATE_ONLY})$ ]]; then return 0; fi
   local t0=$SECONDS
   if "$@" > "$TMPDIR/gate-$name.log" 2>&1; then
     echo "ok    $name ($((SECONDS - t0)) s)"
