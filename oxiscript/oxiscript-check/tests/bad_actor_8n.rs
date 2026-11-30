@@ -33,9 +33,7 @@ fn probe_bridge_user_code_cannot_declare_bridge_intrinsics() {
 fn probe_bridge_loaded_module_is_never_bundled() {
     let mut loader = MapLoader::default();
     let evil = "@intrinsic(\"rust:oxb_take\")\nexport function take(out: u8[]): i32 { return 0; }\n";
-    for key in ["evil"] {
-        loader.0.insert(key.to_string(), evil.to_string());
-    }
+    loader.0.insert("evil".to_string(), evil.to_string());
     let src = "import { take } from \"./evil\";\nexport function f(b: u8[]): i32 { return take(b); }\n";
     let ck = check_program("main", src, &mut loader, &opts());
     assert!(ck.errors().any(|d| d.code == "OXS-E0123"), "{:?}", ck.diagnostics);
