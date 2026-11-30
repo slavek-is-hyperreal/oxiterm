@@ -9,10 +9,10 @@
 
    ```sh
    OXITERM_HTTP_ALLOW=generativelanguage.googleapis.com \
-     cargo run -p oxiterm-cli -- serve examples/demos/chat.thtml --local-mode --no-auth --host 127.0.0.1
+     cargo run -p oxiterm-cli -- serve examples/index.thtml --local-mode --no-auth --host 127.0.0.1
    ```
 
-3. Open `http://127.0.0.1:8080/?local=1&page=demos/chat.thtml` (the default web port; the page is the start page, so `?local=1` alone works too), paste the key, press **Save key and start**.
+3. Open `http://127.0.0.1:8080/?local=1&page=demos/chat.thtml` (8080 is the default web port; the app base is `examples/`, so the page is `demos/chat.thtml`). Use a current Chromium or Firefox. Paste the key, press **Save key and start**.
 
 The model field defaults to `gemini-2.5-flash` and can be changed on the first screen (it is saved with the key). If a model name is unknown or retired the page says "Model not found: change the model name"; use **Forget key** and enter another one. **Forget key** (in the bottom bar) removes the key from the browser.
 
@@ -32,5 +32,5 @@ The model field defaults to `gemini-2.5-flash` and can be changed on the first s
 ## Limits of this version
 
 * The newest six messages are shown, the newest at the bottom; there is no scrolling inside the list until [U.Scroll](roadmap/oxiui.md#s-u-scroll) (stick-to-bottom, box scrolling). A very long message shows its last 500 bytes; the page box is 24 rows like every demo, the input bar is `position: fixed; bottom: 0` inside it.
-* The page is not in the sites' gallery: the static sites run the local mode with a CSP of `connect-src 'self'`, which would have to name the Gemini host first (a deploy-policy change for the lead).
+* Not listed in the sites' gallery or on `examples/features.thtml`. Sites: the demo needs `host:storage` (localStorage), and `sites/check.mjs` forbids browser storage in the bundle (the privacy wording says the sites use none), plus `connect-src` for the Gemini host in `cspApp()` and `http_allow` in the static `pages.json`; a prototype of those edits built and passed everything except that storage check, so it was dropped for the owner's decision. Features page: adding a row changes the frozen `trace_navigation_cell` / `trace_appserver_cell` baselines.
 * Tests: `oxiterm-core/tests/chat_demo.rs` (fake transport), `oxiterm-core/src/script_net.rs` (allowlist, limits, storage), `oxiterm-server/tests/browser/chat_demo.mjs` (Chromium against a local mock Gemini server).

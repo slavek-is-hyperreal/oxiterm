@@ -283,7 +283,12 @@ function validKey(k: string): bool {
     return false;
   }
   for (const b of k.bytes()) {
-    const ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b === 45u8 || b === 95u8;
+    const ok =
+      (b >= 48u8 && b <= 57u8) ||
+      (b >= 65u8 && b <= 90u8) ||
+      (b >= 97u8 && b <= 122u8) ||
+      b === 45u8 ||
+      b === 95u8;
     if (!ok) {
       return false;
     }
@@ -297,7 +302,13 @@ function validModel(m: string): bool {
     return false;
   }
   for (const b of m.bytes()) {
-    const ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b === 45u8 || b === 95u8 || b === 46u8;
+    const ok =
+      (b >= 48u8 && b <= 57u8) ||
+      (b >= 65u8 && b <= 90u8) ||
+      (b >= 97u8 && b <= 122u8) ||
+      b === 45u8 ||
+      b === 95u8 ||
+      b === 46u8;
     if (!ok) {
       return false;
     }
@@ -306,7 +317,12 @@ function validModel(m: string): bool {
 }
 
 function maskKey(k: string): string {
-  return headClip(k, 4) + "..." + tailClip(k, 2).slice(3, 5) + " (" + k.byteLength.toString() + " characters)";
+  return headClip(k, 4) +
+    "..." +
+    tailClip(k, 2).slice(3, 5) +
+    " (" +
+    k.byteLength.toString() +
+    " characters)";
 }
 
 class Chat {
@@ -389,7 +405,10 @@ class Chat {
       if (this.storage.persistent()) {
         this.ui.set_str("persist_note", "Saved only in this browser (local storage).");
       } else {
-        this.ui.set_str("persist_note", "This browser blocks storage: the key is kept until you close the tab.");
+        this.ui.set_str(
+          "persist_note",
+          "This browser blocks storage: the key is kept until you close the tab.",
+        );
       }
     }
     this.renderMessages();
@@ -479,7 +498,8 @@ class Chat {
         if (parts.byteLength > 0) {
           parts = parts + ",";
         }
-        parts = parts + `{"role":"${role}","parts":[{"text":"${jsonEscape(headClip(m.text, 4000))}"}]}`;
+        parts =
+          parts + `{"role":"${role}","parts":[{"text":"${jsonEscape(headClip(m.text, 4000))}"}]}`;
       }
     }
     return `{"contents":[${parts}]}`;
@@ -508,14 +528,19 @@ class Chat {
     this.offset = 0;
     this.gotText = false;
     const url = `${BASE_URL}/v1beta/models/${this.model}:streamGenerateContent?alt=sse`;
-    const headers = `content-type: application/json\nx-goog-api-key: ${this.key}`;
+    const headers = `content-type: application/json
+x-goog-api-key: ${this.key}`;
     // The placeholder answer is not part of the request body.
     const keep = this.msgs.pop();
     const body = this.buildBody();
     if (keep !== null) {
       this.msgs.push(keep);
     }
-    const res = this.http.request("POST", url, headers, body, true, (req: Request, kind: i32, status: i32) => {
+    const res = this.http.request("POST", url, headers, body, true, (
+      req: Request,
+      kind: i32,
+      status: i32,
+    ) => {
       this.onEvent(req, kind, status);
     });
     switch (res.kind) {
@@ -524,7 +549,11 @@ class Chat {
         this.busy = true;
         this.setStatus("Waiting for the model...");
       case "err":
-        this.failSend(res.error === 19 ? "Network access is not available here." : "The request was refused (status " + res.error.toString() + ").");
+        this.failSend(
+          res.error === 19
+            ? "Network access is not available here."
+            : "The request was refused (status " + res.error.toString() + ").",
+        );
     }
     this.renderMessages();
   }

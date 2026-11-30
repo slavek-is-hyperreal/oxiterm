@@ -57,7 +57,8 @@ Extra hardening found while tracing the key: the local-mode events proxy builds 
 ## 4. Not done / left
 
 * **U.Scroll**: no stick-to-bottom or box scrolling. The newest six messages are shown, each cut to its last 500 bytes; a long conversation does not scroll.
-* **Sites gallery**: not listed in `sites/build.mjs` `GALLERY` (needs the static `pages.json` to carry `http_allow` and `cspApp()` to add the Gemini host to `connect-src`, plus i18n strings; that is a deployment-policy change). `examples/features.thtml` was not touched either (rigid fixed-height layout; its goldens would change).
+* **Sites gallery: NOT DONE.** Needs (a) `chat` in `GALLERY` + i18n (en/pl/la), (b) `scripts` and `http_allow` in the static `app/pages.json`, (c) `connect-src https://generativelanguage.googleapis.com` in `cspApp()` for the oxiui site, and (d) an owner decision: the bundle then contains `localStorage` and `sites/check.mjs` check 7 ("no Web Storage", privacy wording) fails. A prototype of a-c built and passed all other checks; it was reverted.
+* **`examples/features.thtml` row: NOT DONE**: it changes the frozen traces `trace_navigation_cell` and `trace_appserver_cell` (not blessed). The mobile features page is already full (24 rows).
 * **Operator opt-in for streamed mode**: deliberately not built (see 2).
 * `host:ui@1` cannot set lists, so messages are six fixed slots; when `host:ui` grows list state the page can use `<for>`.
 * No model-list call: the model is a text field with a default; an unknown model gives a clear error.
