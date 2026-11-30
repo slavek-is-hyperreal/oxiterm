@@ -1105,6 +1105,10 @@ pub struct PageScriptController {
     active_script_keys: HashSet<String>,
     live: Option<LiveScript>,
     last_error: Option<String>,
+    /// The page declares a `<script lang="oxs">`. While it does and the script is not live
+    /// (trapped, or never loaded) its actions fail closed: they are never handed to the App
+    /// Server path (the state snapshot would carry what the script kept local).
+    page_has_script: bool,
     banner_node: Option<NodeId>,
     dev_diagnostics: bool,
     /// The script runs in the visitor's own browser (an environment was plugged in): it is
@@ -1160,6 +1164,7 @@ impl PageScriptController {
             active_script_keys: HashSet::new(),
             live: None,
             last_error: None,
+            page_has_script: false,
             banner_node: None,
             dev_diagnostics: false,
             local_env: false,
@@ -1370,6 +1375,7 @@ impl PageScriptController {
         }
 
         let scripts = doc.scripts().to_vec();
+        self.page_has_script = !scripts.is_empty();
         if scripts.is_empty() {
             self.live = None;
             self.last_error = None;
@@ -1670,7 +1676,18 @@ impl PageScriptController {
     ) -> Option<bool> {
         let has_live = self.live.as_ref().is_some_and(|l| !l.runtime.is_poisoned());
         if !has_live {
-            return None;
+            if !self.page_has_script {
+                return None;
+            }
+            // Fail closed: the script owns this page's actions and it is dead (D-40). Swallow the
+            // action instead of letting it fall through to the App Server path with the bound
+            // state (a private message, a key hint). The banner tells the visitor to reload.
+            if self.last_error.is_none() {
+                self.set_error("OxiScript: the page script stopped; its actions are off. Reload the page.".to_string());
+                self.update_diagnostic_banner(doc);
+                return Some(true);
+            }
+            return Some(false);
         }
 
         self.ui_provider.set_now_ms(now_ms);
