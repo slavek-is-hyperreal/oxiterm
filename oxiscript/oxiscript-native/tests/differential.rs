@@ -326,6 +326,9 @@ export function main(log: Log): void { log.write(2, "up"); }
 fn guest_traps_keep_their_kind() {
     let cases: Vec<Vec<(&str, Vec<Arg>)>> = vec![vec![("narrow", vec![i(200)])], vec![("narrow", vec![i(300)])], vec![("conv", vec![Arg::i64(1 << 40)])], vec![("conv", vec![Arg::i64(7)])], vec![("slice", vec![i(2)])], vec![("slice", vec![i(1)])], vec![("slice", vec![i(5)])], vec![("slice", vec![i(99)])]];
     let scripts: Vec<Script> = cases.iter().map(|c| script(c)).collect();
+    if toolchain().is_none() {
+        return; // skipped loudly by toolchain(); without w2c2 nothing ran, so there is nothing to count
+    }
     let traps = one(PANICS, &scripts);
     eprintln!("guest_traps_keep_their_kind: {traps} traps compared");
     assert!(traps >= 2, "the guest-trap cases must actually trap");
