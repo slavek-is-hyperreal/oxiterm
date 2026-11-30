@@ -337,10 +337,10 @@ static int run_mode(int argc, char** argv) {
             return usage_error("unknown option", argv[i]);
         }
     }
-    oxih_set_mode(1, 1);
     install_signals(timeout_ms);
     st = open_host();
     if (st) return st;
+    oxih_set_mode(1, 1); /* after the open: it creates the host state, the mode lives in it */
     st = make_instance(&inst);
     if (st == 1) goto done;
     if (st == 2) {

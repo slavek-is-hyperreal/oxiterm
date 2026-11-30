@@ -54,7 +54,7 @@ fn diff(exe: &NativeExe, wasm: &[u8], scripts: &[Script]) -> Result<usize, Strin
             continue;
         }
         if n.exit_code != Some(0) {
-            return Err(format!("script {k}: native exit {:?}: {}", n.exit_code, n.stderr.trim()));
+            return Err(format!("script {k}: native exit {:?}: {} (checked={}, wasmi: {r:?}, native: {:?})", n.exit_code, n.stderr.trim(), exe.checked, n.lines));
         }
         compare(&r, &n.lines).map_err(|e| format!("script {k}: {e}\n  wasmi:  {r:?}\n  native: {:?}", n.lines))?;
         traps += r.iter().filter(|l| l.starts_with("trap ")).count();
