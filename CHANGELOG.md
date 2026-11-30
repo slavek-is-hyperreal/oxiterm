@@ -1,5 +1,23 @@
 # Changelog
 
+## OxiScript 0.0.4 — 2026-11-30 (fix release)
+
+Owner release before the 5555-line step (`owner-release=fix release`, carry resets to 0; [docs/oxiscript/VERSIONING.md](docs/oxiscript/VERSIONING.md)). Nothing is guaranteed before 1.0.0. Git tag: `oxiscript-v0.0.4`.
+
+### Fix: heap corruption in the runtime (present in 0.0.3)
+- The size-class allocator counted the blocks of a slab from 4096 bytes while its memory chunk ends at 4092: the last 8-byte block overwrote the size word of the next chunk. Any program with many tiny allocations (for example thousands of one-element arrays) could corrupt its heap and trap later in an unrelated place. It stayed inside the Wasm sandbox (the host was never at risk), but program results were affected. Found by the BAD ACTOR round of stage 8.N, fixed with regression tests. **Upgrade from 0.0.3.**
+
+### New since 0.0.3
+- **Implicit lossless numeric widening (8.Widen, D-37):** `const x: f64 = n` with `n: i32` now works at assignments, arguments and returns, for the exact pairs that never lose a value; a new warning `OXS-W0006` flags integer arithmetic that is widened afterwards (`a / b` into `f64` divides as integers).
+- **Optimised compilation on by default (8.Perf slice 1, D-42):** about a third of reference-count operations removed (59% in the OxiPerf workloads), exact-size array literals, cheaper integer-to-text; same results, traps and logs as before (opt 0 still available with `OXI_OPT=0`).
+- **Native builds (8.2b slice 1):** OxiScript → Wasm → C (w2c2, MIT) → native executable on the host (`oxiscript-native`), checked against the interpreter; OxiPerf measures it (preliminary: 11-19x faster than the interpreter).
+- **Page scripts and OxiUI integration (8.S1):** `<script lang="oxs">` in OxiUI pages through `host:ui@1` (released with OxiUI 0.7.0).
+- `grammar.md` is the language reference for this version.
+
+### Known limitations
+- Sorting 30k `i32` needs about 17.8M fuel (default 10M per call); 8.Perf slice 2.
+- Native builds have no fuel yet (time limit only) and different stack-depth limits (8.2b slice 2).
+
 ## OxiScript 0.0.3 — 2026-11-27
 
 Regular release on the 5555-line step (7110 changed lines since 0.0.2, `carry=1555`, [docs/oxiscript/VERSIONING.md](docs/oxiscript/VERSIONING.md)). Nothing is guaranteed before 1.0.0. Git tag: `oxiscript-v0.0.3`.
