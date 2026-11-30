@@ -1105,10 +1105,6 @@ pub struct PageScriptController {
     active_script_keys: HashSet<String>,
     live: Option<LiveScript>,
     last_error: Option<String>,
-    /// The page declares a `<script lang="oxs">`. While it does and the script is not live
-    /// (trapped, or never loaded) its actions fail closed: they are never handed to the App
-    /// Server path (the state snapshot would carry what the script kept local).
-    page_has_script: bool,
     banner_node: Option<NodeId>,
     dev_diagnostics: bool,
     /// The script runs in the visitor's own browser (an environment was plugged in): it is
@@ -1164,7 +1160,6 @@ impl PageScriptController {
             active_script_keys: HashSet::new(),
             live: None,
             last_error: None,
-            page_has_script: false,
             banner_node: None,
             dev_diagnostics: false,
             local_env: false,
@@ -1375,7 +1370,6 @@ impl PageScriptController {
         }
 
         let scripts = doc.scripts().to_vec();
-        self.page_has_script = !scripts.is_empty();
         if scripts.is_empty() {
             self.live = None;
             self.last_error = None;
@@ -1676,7 +1670,9 @@ impl PageScriptController {
     ) -> Option<bool> {
         let has_live = self.live.as_ref().is_some_and(|l| !l.runtime.is_poisoned());
         if !has_live {
-            if !self.page_has_script {
+            // Read from the page itself at call time (no cached flag that a document swap could
+            // leave stale): a page without a script keeps the App Server path.
+            if doc.scripts().is_empty() {
                 return None;
             }
             // Fail closed: the script owns this page's actions and it is dead (D-40). Swallow the

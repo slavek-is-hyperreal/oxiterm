@@ -116,6 +116,9 @@ pub struct EventLoop {
     /// browser must not post it to the OxiTerm origin at all). Off by default: a server-mode
     /// login form sends its password to the App Server on purpose.
     pub redact_password_binds: bool,
+    /// Every state key a `type="password"` input bound in any document this session installed
+    /// (grows only): a secret typed on one page stays secret on the next page that merely displays it.
+    password_keys: std::collections::HashSet<String>,
     /// Template cache for For-node expansion. Maps For node id → original template child ids.
     /// MUST be cleared in update_doc, resolve_and_load_page, and Reload handlers because
     /// NodeIds are arena-local and become invalid after a document swap.
@@ -412,6 +415,7 @@ impl EventLoop {
             total_height: 0,
             action_handler: None,
             redact_password_binds: false,
+            password_keys: std::collections::HashSet::new(),
             for_template_cache: HashMap::new(),
             throttle: crate::throttle::EventThrottle::new(now),
             active_drag: None,
@@ -453,6 +457,14 @@ impl EventLoop {
             }
         }
         self.parent_map = parent_map;
+        // Every document swap ends here: remember which keys a password input binds.
+        for (_, n) in self.doc.arena.iter() {
+            if n.tag == oxiterm_proto::dom::NodeTag::Input && n.attrs.input_type.as_deref() == Some("password") {
+                if let Some(k) = &n.attrs.bind_value {
+                    self.password_keys.insert(k.clone());
+                }
+            }
+        }
     }
 
     /// Updates active document node tree and updates mappings.
@@ -932,11 +944,16 @@ impl EventLoop {
             let state_guard = self.session.state.read();
             let mut state_snapshot = std::collections::HashMap::new();
             let secret: std::collections::HashSet<&str> = if self.redact_password_binds {
-                self.doc
-                    .arena
+                self.password_keys
                     .iter()
-                    .filter(|(_, n)| n.tag == oxiterm_proto::dom::NodeTag::Input && n.attrs.input_type.as_deref() == Some("password"))
-                    .filter_map(|(_, n)| n.attrs.bind_value.as_deref())
+                    .map(String::as_str)
+                    .chain(
+                        self.doc
+                            .arena
+                            .iter()
+                            .filter(|(_, n)| n.tag == oxiterm_proto::dom::NodeTag::Input && n.attrs.input_type.as_deref() == Some("password"))
+                            .filter_map(|(_, n)| n.attrs.bind_value.as_deref()),
+                    )
                     .collect()
             } else {
                 std::collections::HashSet::new()

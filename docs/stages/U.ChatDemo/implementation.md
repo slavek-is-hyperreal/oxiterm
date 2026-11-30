@@ -69,3 +69,7 @@ Fix: the list is requested as a stream and read from a timer, 3 KiB per turn (`p
 * `host:ui@1` cannot set lists, so messages are six fixed slots; when `host:ui` grows list state the page can use `<for>`.
 * No model-list call: the model is a text field with a default; an unknown model gives a clear error.
 * Gemini's API shape (SSE, `x-goog-api-key`, `candidates[].content.parts[].text`, error JSON) is from the public documentation and is only exercised against the mock here: the owner's real-key trial is the first contact with the live API.
+
+## Streaming reads after the BAD ACTOR of 2026-11-30
+
+The answer is no longer drained in one callback (32 KiB reads in a loop). `onEvent` reads one slice of at most 3 KiB inline and queues the rest on a 1 ms timer (`pumpStream`, like `pumpList`); the newline search runs on the slice only (`split`), a pending line is capped at 8 KiB (longer: dropped to the next newline, note shown), and at 12000 bytes of answer the request is cancelled and the answer is closed with a visible note. `cleanBytes` strips C0/C1/DEL and bidi controls from every decoded JSON string. See [../U.Scroll/bad-actor-2026-11-30.md](../U.Scroll/bad-actor-2026-11-30.md).

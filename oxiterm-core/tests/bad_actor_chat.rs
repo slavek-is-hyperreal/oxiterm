@@ -514,10 +514,6 @@ fn fix_chat_survives_hostile_streams() {
         ("long text member", format!("data: {{\"text\":\"{}\"}}\n", "D".repeat(30_000))),
     ];
     for (name, body) in shapes {
-        if std::env::var("OXI_SHAPE").is_ok_and(|v| !name.starts_with(&v)) {
-            continue;
-        }
-        let t0 = std::time::Instant::now();
         let mut r = rig("chat.thtml", Some(local_env()), None);
         r.save_key();
         let (id, ..) = r.ask("hi");
@@ -532,7 +528,6 @@ fn fix_chat_survives_hostile_streams() {
         r.set("chat_input", "again");
         r.act("send");
         assert!(r.el.script.take_http_outbox().iter().any(|o| matches!(o, HttpOut::Fetch { .. })), "{name}: not usable again, status {}", r.s("status"));
-        eprintln!("{name}: {:?}", t0.elapsed());
     }
 }
 
@@ -568,4 +563,39 @@ fn fix_password_bound_values_are_not_posted() {
         assert!(all.contains("ann"), "{all}");
         assert_eq!(all.contains("hunter2"), expect_pw, "redact={redact}: {all}");
     }
+}
+
+/// S-07 across pages: a key typed into a password input on page A stays out of the snapshot posted
+/// from page B, which only displays it.
+#[test]
+fn fix_password_key_stays_secret_on_the_next_page() {
+    let a = r#"<screen><input type="password" bind-value="api_key"/><button event-htmx="b.thtml">next</button></screen>"#;
+    let b = r#"<screen><text bind-state="api_key">x</text><input bind-value="name"/><button event-htmx="go">go</button></screen>"#;
+    let mut r = rig_custom(&[("a.thtml", a), ("b.thtml", b)], &[], "a.thtml", None, None);
+    let seen = Arc::new(StdMutex::new(Vec::new()));
+    r.el.action_handler = Some(Arc::new(Capture(seen.clone())));
+    r.el.redact_password_binds = true;
+    r.set("api_key", "hunter2");
+    r.set("name", "ann");
+    r.act("b.thtml");
+    r.act("go");
+    let all = seen.lock().unwrap().join("\n");
+    assert!(all.contains("ann"), "no dispatch from page b: {all}");
+    assert!(!all.contains("hunter2"), "{all}");
+}
+
+/// S-08 must not outlive the page: after a trapped script, navigating to a page WITHOUT a script
+/// restores the normal App Server path.
+#[test]
+fn fix_dead_script_does_not_block_a_scriptless_page() {
+    let plain = r#"<screen><input bind-value="msg"/><button event-htmx="go">go</button></screen>"#;
+    let mut r = rig_custom(&[("boom.thtml", BOOM_PAGE), ("plain.thtml", plain)], &[], "boom.thtml", Some(local_env()), None);
+    let seen = Arc::new(StdMutex::new(Vec::new()));
+    r.el.action_handler = Some(Arc::new(Capture(seen.clone())));
+    r.act("boom");
+    assert!(r.el.script.is_poisoned());
+    r.act("plain.thtml");
+    r.set("msg", "hello");
+    r.act("go");
+    assert!(seen.lock().unwrap().join("\n").contains("hello"), "no dispatch from the scriptless page");
 }
