@@ -62,6 +62,7 @@ The following attributes can be applied to any node type:
 | `bind-show` | Condition text | Conditionally hides/shows the node. Hidden nodes are completely removed from the layout. |
 | `draggable` | `"true"` / `"false"` | Enables mouse pointer dragging for the element. |
 | `drag-handle` | `"true"` / `"false"` | Designates the node as an explicit drag handle for itself or an ancestor draggable container. |
+| `drag-bounds` | `"parent"` (default) / `"none"` | Where a dragged element may go. `parent` keeps it fully inside its parent on all four sides (left/top >= 0, right/bottom edge at most the parent edge; a parent smaller than the element pins it to 0). `none` only keeps left/top >= 0. |
 | `drag-state-x` | State key | State key (Int) reactively updated with the horizontal position or offset during dragging. |
 | `drag-state-y` | State key | State key (Int) reactively updated with the vertical position or offset during dragging. |
 | `event-drag-end` | Action text | HTMX action(s) triggered when the pointer is released after a drag operation. |
@@ -244,6 +245,7 @@ OxiTerm supports interactive mouse dragging for floating windows, modals, toolba
 |---|---|---|
 | `draggable` | `"true"` \| `"false"` | Declares this element as draggable. When clicked and moved, the pointer is captured until release. |
 | `drag-handle` | `"true"` \| `"false"` | Designates a sub-element (such as a window title bar or grip) as the drag handle. If an element or any child declares `drag-handle="true"`, dragging only initiates when the mouse press occurs inside a drag handle. |
+| `drag-bounds` | `"parent"` (default) \| `"none"` | `parent`: the dragged element stays fully inside its parent on all four sides, also after the parent is resized; a parent smaller than the element pins it to 0. `none`: free movement except left/top >= 0. |
 | `drag-state-x` | State key | State key in `StateManager` (`Int`) dynamically synchronized with the horizontal delta or coordinate during pointer motion. |
 | `drag-state-y` | State key | State key in `StateManager` (`Int`) dynamically synchronized with the vertical delta or coordinate during pointer motion. |
 | `event-drag-end` | Action text | HTMX action sequence executed when the mouse button is released after dragging (e.g. to persist layout state or notify the backend). |

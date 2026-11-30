@@ -757,6 +757,21 @@ impl EventLoop {
         false
     }
 
+    /// Largest `(left, top)` a dragged node may take so it stays fully inside its parent
+    /// (parent content box minus the node's own size, never below 0). `None` when the node
+    /// opted out with `drag-bounds="none"`, has no parent or no layout yet.
+    fn drag_limits(&self, target: NodeId) -> Option<(f32, f32)> {
+        let node = self.doc.get_node(target)?;
+        if node.attrs.drag_bounds.as_deref().is_some_and(|v| v.trim().eq_ignore_ascii_case("none")) {
+            return None;
+        }
+        let parent = *self.parent_map.get(&target)?;
+        let layout = self.layout_engine.last_layout.as_ref()?;
+        let (n, p) = (layout.nodes.get(&target)?, layout.nodes.get(&parent)?);
+        let b = if self.doc.get_node(parent)?.style.border.is_some() { 2.0 } else { 0.0 };
+        Some(((p.width - b - n.width).max(0.0), (p.height - b - n.height).max(0.0)))
+    }
+
     pub fn find_draggable_target(&self, hit_node: NodeId) -> Option<(NodeId, Option<String>, Option<String>, Option<String>)> {
         let mut curr = Some(hit_node);
         while let Some(id) = curr {
@@ -1362,6 +1377,9 @@ impl EventLoop {
                     let target_node = drag.target_node;
                     let state_x = drag.state_x_key.clone();
                     let state_y = drag.state_y_key.clone();
+                    let limits = self.drag_limits(target_node);
+                    let (lim_x, lim_y) = limits.unwrap_or((f32::from(i16::MAX), f32::from(i16::MAX)));
+                    let (lim_xi, lim_yi) = (lim_x.floor() as i32, lim_y.floor() as i32);
                     let (new_left_f, new_top_f, new_left_i, new_top_i) =
                         if let (Some((px, py)), Some((sx, sy))) = (point, drag.start_point) {
                             if self.render_mode() == oxiterm_proto::style::RenderMode::Gui {
@@ -1384,21 +1402,21 @@ impl EventLoop {
                                 let cpy = py.clamp(0.0, max_y);
                                 let csx = sx.clamp(0.0, max_x);
                                 let csy = sy.clamp(0.0, max_y);
-                                let lf = (drag.initial_left_f + (cpx - csx)).clamp(0.0, max_x);
-                                let tf = (drag.initial_top_f + (cpy - csy)).clamp(0.0, max_y);
+                                let lf = (drag.initial_left_f + (cpx - csx)).clamp(0.0, max_x.min(lim_x));
+                                let tf = (drag.initial_top_f + (cpy - csy)).clamp(0.0, max_y.min(lim_y));
                                 (lf, tf, lf.round() as i16, tf.round() as i16)
                             } else {
                                 let dx = mouse.col as i32 - drag.start_mouse_col as i32;
                                 let dy = mouse.row as i32 - drag.start_mouse_row as i32;
-                                let li = (drag.initial_left as i32 + dx).clamp(0, i16::MAX as i32) as i16;
-                                let ti = (drag.initial_top as i32 + dy).clamp(0, i16::MAX as i32) as i16;
+                                let li = (drag.initial_left as i32 + dx).clamp(0, lim_xi.min(i16::MAX as i32)) as i16;
+                                let ti = (drag.initial_top as i32 + dy).clamp(0, lim_yi.min(i16::MAX as i32)) as i16;
                                 (f32::from(li), f32::from(ti), li, ti)
                             }
                         } else {
                             let dx = mouse.col as i32 - drag.start_mouse_col as i32;
                             let dy = mouse.row as i32 - drag.start_mouse_row as i32;
-                            let li = (drag.initial_left as i32 + dx).clamp(0, i16::MAX as i32) as i16;
-                            let ti = (drag.initial_top as i32 + dy).clamp(0, i16::MAX as i32) as i16;
+                            let li = (drag.initial_left as i32 + dx).clamp(0, lim_xi.min(i16::MAX as i32)) as i16;
+                            let ti = (drag.initial_top as i32 + dy).clamp(0, lim_yi.min(i16::MAX as i32)) as i16;
                             (f32::from(li), f32::from(ti), li, ti)
                         };
 
@@ -5208,6 +5226,99 @@ mod tests {
         assert!((win.style.top.unwrap() - 5.25).abs() < 1e-4, "top={:?}", win.style.top);
         assert_eq!(session.state.read().get("wx"), Some(&crate::state::StateValue::Str("13".into())));
         assert_eq!(session.state.read().get("wy"), Some(&crate::state::StateValue::Str("5".into())));
+    }
+
+    /// `drag-bounds` (default `parent`): a dragged window stays fully inside its parent on all
+    /// four sides, in cell and GUI mode, follows a resized parent, pins to 0 when the parent is
+    /// smaller than the window; `drag-bounds="none"` keeps the right/bottom free.
+    #[test]
+    fn test_drag_stays_inside_parent_on_all_sides() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{MouseAction, MouseButton, PointerInput};
+        for gui in [false, true] {
+            for bounds in ["", "drag-bounds=\"none\""] {
+                let thtml = format!(
+                    r#"<box style="width: 60; height: 20;">
+                        <box draggable="true" {bounds} style="position: absolute; left: 10; top: 4; width: 12; height: 4;">
+                            <text>Drag</text>
+                        </box>
+                    </box>"#
+                );
+                let mode = if gui { oxiterm_proto::style::RenderMode::Gui } else { oxiterm_proto::style::RenderMode::Tui };
+                let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse_with_mode(&thtml, mode).unwrap();
+                let session = test_session();
+                *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+                session.display_list_client.store(gui, std::sync::atomic::Ordering::SeqCst);
+                let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+                el.prepare_session();
+                let t = std::cell::Cell::new(1000u64);
+                el.tick(MonoTime::from_millis(t.get()));
+                let win = el.doc.arena.iter().find(|(_, n)| n.attrs.draggable == Some(true)).unwrap().0;
+                let parent = *el.parent_map.get(&win).unwrap();
+                let free = !bounds.is_empty();
+
+                // Press on the window, drag by (dx, dy) cells, release; returns (left, top).
+                let drag = |el: &mut EventLoop, dx: f32, dy: f32| -> (f32, f32) {
+                    let layout = el.layout_engine.last_layout.clone().unwrap();
+                    let (ox, oy) = layout.get_centering_offset(&el.doc, 80, 24);
+                    let r = layout.nodes[&win];
+                    let (sx, sy) = (f32::from(ox) + r.x + 1.5, f32::from(oy) + r.y + 0.5);
+                    let ev = |el: &mut EventLoop, x: f32, y: f32, action| {
+                        t.set(t.get() + 20);
+                        el.handle_event(
+                            InputEvent::PointerEvent(PointerInput { x, y, button: MouseButton::Left, action, modifiers: Default::default() }),
+                            MonoTime::from_millis(t.get()),
+                        );
+                    };
+                    ev(el, sx, sy, MouseAction::Press);
+                    assert!(el.active_drag.is_some(), "gui={gui}: press must start a drag");
+                    ev(el, sx + dx, sy + dy, MouseAction::Move);
+                    ev(el, sx + dx, sy + dy, MouseAction::Release);
+                    let n = el.doc.get_node(win).unwrap();
+                    let pos = (n.style.left.unwrap(), n.style.top.unwrap());
+                    t.set(t.get() + 100);
+                    el.needs_render = true;
+                    el.tick(MonoTime::from_millis(t.get())); // re-layout at the dropped position
+                    pos
+                };
+
+                // Right/bottom: parent 60x20 minus window 12x4 -> (48, 16).
+                let (l, tp) = drag(&mut el, 70.0, 30.0);
+                if free {
+                    assert!(l > 48.0 || tp > 16.0, "gui={gui} none: must stay free, got ({l}, {tp})");
+                    continue;
+                }
+                assert_eq!((l, tp), (48.0, 16.0), "gui={gui}: right/bottom clamp");
+                // Left/top.
+                let (l, tp) = drag(&mut el, -50.0, -18.0);
+                assert_eq!((l, tp), (0.0, 0.0), "gui={gui}: left/top clamp");
+                // Each axis independent: right edge only, then bottom edge only.
+                let (l, tp) = drag(&mut el, 100.0, 0.0);
+                assert_eq!((l, tp), (48.0, 0.0), "gui={gui}: right only");
+                let (l, tp) = drag(&mut el, 0.0, 100.0);
+                assert_eq!((l, tp), (48.0, 16.0), "gui={gui}: bottom only");
+
+                // The parent shrinks: the new limit applies.
+                el.doc.arena.get_mut(parent).unwrap().style.width = Some(40.0);
+                el.doc.arena.get_mut(parent).unwrap().style.height = Some(10.0);
+                el.doc.mark_dirty(parent);
+                el.needs_render = true;
+                t.set(t.get() + 100);
+                el.tick(MonoTime::from_millis(t.get()));
+                let (l, tp) = drag(&mut el, 70.0, 30.0);
+                assert_eq!((l, tp), (28.0, 6.0), "gui={gui}: shrunk parent");
+
+                // The parent is smaller than the window: pinned to 0.
+                el.doc.arena.get_mut(parent).unwrap().style.width = Some(8.0);
+                el.doc.arena.get_mut(parent).unwrap().style.height = Some(2.0);
+                el.doc.mark_dirty(parent);
+                el.needs_render = true;
+                t.set(t.get() + 100);
+                el.tick(MonoTime::from_millis(t.get()));
+                let (l, tp) = drag(&mut el, 70.0, 30.0);
+                assert_eq!((l, tp), (0.0, 0.0), "gui={gui}: parent smaller than the window");
+            }
+        }
     }
 
     #[test]

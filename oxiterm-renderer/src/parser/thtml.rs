@@ -671,6 +671,7 @@ fn parse_attributes(mut input: &str) -> ParseResult<'_, NodeAttributes> {
             "preview-anchor" => attrs.preview_anchor = Some(value),
             "draggable" => attrs.draggable = Some(value == "true" || value.is_empty()),
             "drag-handle" => attrs.drag_handle = Some(value == "true" || value.is_empty()),
+            "drag-bounds" => attrs.drag_bounds = Some(value),
             "drag-state-x" => attrs.drag_state_x = Some(value),
             "drag-state-y" => attrs.drag_state_y = Some(value),
             "event-drag-end" => attrs.event_drag_end = Some(value),

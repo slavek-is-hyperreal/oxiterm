@@ -1799,6 +1799,31 @@ mod shaped_tests {
         assert_eq!(r.nodes[&t].height, 1.0);
     }
 
+    /// The showcase "Spring transitions" panel: the 25% / 50% / 100% buttons (proportional text
+    /// in GUI, cells otherwise) must fit inside the panel's content box, never spill past it.
+    #[test]
+    fn showcase_percent_buttons_fit_their_panel() {
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/demos/showcase.thtml")).unwrap();
+        for mode in [RenderMode::Gui, RenderMode::Tui] {
+            let mut doc = THTMLParser::parse_with_mode(&src, mode).unwrap();
+            let mut e = LayoutEngine::with_mode(mode);
+            let r = e.compute(&mut doc, 80, 0, None).unwrap();
+            let panel = doc.arena.iter().find(|(_, n)| n.attrs.id.as_deref() == Some("anim-panel")).unwrap().0;
+            let p = r.nodes[&panel];
+            let mut seen = 0;
+            for b in nodes(&doc, NodeTag::Button) {
+                let n = doc.arena.get(b).unwrap();
+                if !n.text.as_deref().is_some_and(|t| t.ends_with('%')) {
+                    continue;
+                }
+                seen += 1;
+                let rb = r.nodes[&b];
+                assert!(rb.x + rb.width <= p.x + p.width - 2.0 + 1e-3, "{mode:?}: {:?} spills: {rb:?} vs panel {p:?}", n.text);
+            }
+            assert_eq!(seen, 3);
+        }
+    }
+
     #[test]
     fn nowrap_text_and_buttons_use_the_shaped_width() {
         let src = r#"<box style="flex-direction: row;">

@@ -140,10 +140,11 @@ Nine tags (implicit `<screen>` plus 8 authorable tags). An unknown tag is a **pa
 
 ### 4.1 Universal attributes
 
-`id`, `class`, `style`, `event-htmx`, `bind-state`, `bind-show`, `draggable`, `drag-handle`, `drag-state-x`, `drag-state-y`, `event-drag-end`.
+`id`, `class`, `style`, `event-htmx`, `bind-state`, `bind-show`, `draggable`, `drag-handle`, `drag-bounds`, `drag-state-x`, `drag-state-y`, `event-drag-end`.
 
 - `draggable="true"`: enables mouse pointer dragging.
 - `drag-handle="true"`: marks an element (e.g. title bar) as the drag handle.
+- `drag-bounds="parent|none"`: default `parent` keeps the dragged element fully inside its parent on all four sides; `none` only stops it at left/top 0.
 - `drag-state-x="key"` / `drag-state-y="key"`: binds delta or position coordinates directly into `StateManager` (Int) as dragging occurs.
 - `event-drag-end="action"`: dispatches action when dragging finishes on mouse release.
 
