@@ -111,6 +111,11 @@ pub struct EventLoop {
     /// Optional handler for actions (the App Server). Fire-and-forget; responses re-enter the
     /// loop as `InputEvent::AppResponse`.
     pub action_handler: Option<Arc<dyn crate::action::ActionHandler>>,
+    /// Leave every state key a `type="password"` input binds out of the snapshot sent to the
+    /// action handler (browser local mode: the App Server proxy would drop it anyway, and the
+    /// browser must not post it to the OxiTerm origin at all). Off by default: a server-mode
+    /// login form sends its password to the App Server on purpose.
+    pub redact_password_binds: bool,
     /// Template cache for For-node expansion. Maps For node id → original template child ids.
     /// MUST be cleared in update_doc, resolve_and_load_page, and Reload handlers because
     /// NodeIds are arena-local and become invalid after a document swap.
@@ -406,6 +411,7 @@ impl EventLoop {
             scroll_offset: 0,
             total_height: 0,
             action_handler: None,
+            redact_password_binds: false,
             for_template_cache: HashMap::new(),
             throttle: crate::throttle::EventThrottle::new(now),
             active_drag: None,
@@ -925,6 +931,16 @@ impl EventLoop {
         if let Some(ref handler) = self.action_handler {
             let state_guard = self.session.state.read();
             let mut state_snapshot = std::collections::HashMap::new();
+            let secret: std::collections::HashSet<&str> = if self.redact_password_binds {
+                self.doc
+                    .arena
+                    .iter()
+                    .filter(|(_, n)| n.tag == oxiterm_proto::dom::NodeTag::Input && n.attrs.input_type.as_deref() == Some("password"))
+                    .filter_map(|(_, n)| n.attrs.bind_value.as_deref())
+                    .collect()
+            } else {
+                std::collections::HashSet::new()
+            };
             for (_id, node) in self.doc.arena.iter() {
                 if let Some(ref key) = node.attrs.bind_state {
                     if let Some(val) = state_guard.get(key) {
@@ -944,6 +960,7 @@ impl EventLoop {
                 }
             }
             drop(state_guard);
+            state_snapshot.retain(|k: &String, _| !secret.contains(k.as_str()));
             let (username, auth_method) = {
                 let id = self.session.identity.read();
                 match id.as_ref() {
@@ -1076,7 +1093,23 @@ impl EventLoop {
         }
         for node in [self.focused_node, self.hovered_node] {
             let Some(id) = engine.scroll_chain(&self.doc, node).into_iter().find(|&id| engine.can_scroll(id, up)) else { continue };
-            let holds_focusable = self.focusable_nodes.iter().any(|&f| engine.scroll_chain(&self.doc, Some(f)).contains(&id));
+            // One climb per focusable through `parent_map` (O(focusables x depth)), never a
+            // document walk per focusable.
+            let holds_focusable = self.focusable_nodes.iter().any(|&f| {
+                let mut cur = self.parent_map.get(&f).copied();
+                let mut steps = 0usize;
+                while let Some(p) = cur {
+                    if p == id {
+                        return true;
+                    }
+                    steps += 1;
+                    if steps > self.parent_map.len() {
+                        break;
+                    }
+                    cur = self.parent_map.get(&p).copied();
+                }
+                false
+            });
             if holds_focusable {
                 return false;
             }

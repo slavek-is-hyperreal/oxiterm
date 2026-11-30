@@ -276,6 +276,7 @@ impl LocalSession {
         el.base_source_path = Some(page.base.clone());
         if cfg.actions {
             el.action_handler = Some(Arc::new(ParkingHandler(parked.clone())));
+            el.redact_password_binds = true;
         }
         el.script.set_env(env);
         el.prepare_session();

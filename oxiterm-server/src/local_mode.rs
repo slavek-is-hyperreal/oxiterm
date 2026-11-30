@@ -272,12 +272,12 @@ fn scan_page(
     bound: &mut HashSet<String>,
     files: &mut HashSet<String>,
     scripts: &mut BTreeSet<String>,
+    secret: &mut HashSet<String>,
 ) {
     let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         oxiterm_renderer::parser::THTMLParser::parse_with_mode(text, oxiterm_proto::style::RenderMode::Gui)
     }));
     let Ok(Ok(doc)) = parsed else { return };
-    let mut secret: HashSet<String> = HashSet::new();
     for s in doc.scripts() {
         if let Some(src) = s.src.as_deref().filter(|src| src.ends_with(".oxs")) {
             if let Some(rel) = oxiterm_proto::pathsafe::media_rel_path(name, src) {
@@ -313,7 +313,6 @@ fn scan_page(
             bound.insert(show.split('=').next().unwrap_or(show).to_string());
         }
     }
-    bound.retain(|k| !secret.contains(k));
 }
 
 /// A built index plus what the proxy checks requests against.
@@ -344,9 +343,13 @@ impl LocalIndex {
         let mut files = HashSet::new();
         let mut script_paths = BTreeSet::new();
         actions.insert("app_token_sync".to_string());
+        // A key some page types into a password input is a secret everywhere: the exclusion
+        // is applied once, after every page, so it does not depend on the order of the pages.
+        let mut secret = HashSet::new();
         for (name, text) in &idx.pages {
-            scan_page(name, text, &mut actions, &mut bound, &mut files, &mut script_paths);
+            scan_page(name, text, &mut actions, &mut bound, &mut files, &mut script_paths, &mut secret);
         }
+        bound.retain(|k| !secret.contains(k));
         let canon_base = base.canonicalize().ok()?;
         let mut scripts = BTreeMap::new();
         let mut script_total = 0u64;

@@ -447,3 +447,125 @@ fn bad_actor_chat_after_trap_actions_leak_to_the_app_server_path() {
     let all = seen.lock().unwrap().join("\n");
     assert!(!all.contains("my private question") && !all.contains(KEY), "left the browser via the App Server path: {all}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Fix tests (2026-11-30): a dead script fails closed; hostile streams of every shape survive
+// ---------------------------------------------------------------------------------------------
+
+const BOOM_PAGE: &str = r#"
+<screen>
+  <script lang="oxs">
+    import { Ui } from "host:ui";
+    export function main(ui: Ui): void {
+      ui.set_str("note", "mine");
+      ui.on_action("boom", (_a: string) => {
+        while (true) {}
+      });
+      ui.on_action("send", (_a: string) => {
+        ui.set_str("note", "sent");
+      });
+    }
+  </script>
+  <input type="password" bind-value="pw"/>
+  <input bind-value="msg"/>
+  <text bind-state="note">x</text>
+  <button event-htmx="send">go</button>
+</screen>
+"#;
+
+/// S-08 general rule: once a page script trapped, none of its actions (nor any other non-navigation
+/// action of that page) falls through to the App Server path; the banner stays.
+#[test]
+fn fix_trapped_script_actions_fail_closed() {
+    let mut r = rig_custom(&[("boom.thtml", BOOM_PAGE)], &[], "boom.thtml", Some(local_env()), None);
+    let seen = Arc::new(StdMutex::new(Vec::new()));
+    r.el.action_handler = Some(Arc::new(Capture(seen.clone())));
+    r.set("msg", "my private message");
+    r.act("boom");
+    assert!(r.el.script.is_poisoned());
+    r.act("send");
+    r.act("whatever_else");
+    assert!(seen.lock().unwrap().is_empty(), "dispatched: {:?}", seen.lock().unwrap());
+    assert!(r.el.doc.arena.iter().any(|(_, n)| n.attrs.id.as_deref() == Some("oxs-diagnostic-banner")));
+}
+
+/// A script that never finished `main` (trap in main) is dead too: nothing is dispatched.
+#[test]
+fn fix_script_dead_in_main_fails_closed() {
+    let page = r#"<screen><script lang="oxs">
+    import { Ui } from "host:ui";
+    export function main(ui: Ui): void { while (true) {} }
+  </script><input bind-value="msg"/><button event-htmx="send">go</button></screen>"#;
+    let mut r = rig_custom(&[("dead.thtml", page)], &[], "dead.thtml", Some(local_env()), None);
+    let seen = Arc::new(StdMutex::new(Vec::new()));
+    r.el.action_handler = Some(Arc::new(Capture(seen.clone())));
+    r.set("msg", "private");
+    r.act("send");
+    assert!(seen.lock().unwrap().is_empty(), "dispatched: {:?}", seen.lock().unwrap());
+}
+
+/// S-01: hostile answers of many shapes and sizes never trap the chat and leave it usable.
+#[test]
+fn fix_chat_survives_hostile_streams() {
+    let shapes: Vec<(&str, String)> = vec![
+        ("150k one line", format!("data: {{\"x\":\"{}", "B".repeat(150_000))),
+        ("27k short lines", "data: {}\n".repeat(3_000)),
+        ("20k newlines", "\n".repeat(20_000)),
+        ("long text member", format!("data: {{\"text\":\"{}\"}}\n", "D".repeat(30_000))),
+    ];
+    for (name, body) in shapes {
+        if std::env::var("OXI_SHAPE").is_ok_and(|v| !name.starts_with(&v)) {
+            continue;
+        }
+        let t0 = std::time::Instant::now();
+        let mut r = rig("chat.thtml", Some(local_env()), None);
+        r.save_key();
+        let (id, ..) = r.ask("hi");
+        r.serve_chunks(id, &body, 32_768);
+        for _ in 0..(body.len() / 1500 + 40) {
+            r.tick(5);
+        }
+        assert!(r.el.script.last_error().is_none(), "{name}: {:?}", r.el.script.last_error());
+        for i in 1..=100 {
+            assert!(r.s(&format!("m{i}")).len() <= 40_000, "{name}: m{i} too big");
+        }
+        r.set("chat_input", "again");
+        r.act("send");
+        assert!(r.el.script.take_http_outbox().iter().any(|o| matches!(o, HttpOut::Fetch { .. })), "{name}: not usable again, status {}", r.s("status"));
+        eprintln!("{name}: {:?}", t0.elapsed());
+    }
+}
+
+/// A runaway answer is cut with a visible note.
+#[test]
+fn fix_chat_long_answer_gets_a_cut_note() {
+    let mut r = rig("chat.thtml", Some(local_env()), None);
+    r.save_key();
+    let (id, ..) = r.ask("hi");
+    let mut body = String::new();
+    for _ in 0..40 {
+        body.push_str(&sse(&"w".repeat(1000)));
+    }
+    r.serve_chunks(id, &body, 4096);
+    assert!(r.el.script.last_error().is_none());
+    assert!(r.s("m2").contains("was cut"), "no note: {}", &r.s("m2")[r.s("m2").len().saturating_sub(80)..]);
+}
+
+/// S-07 (browser side): with `redact_password_binds` (local mode) a forwarded action carries no
+/// password-bound value, even when another node binds the same key for display; other keys stay.
+#[test]
+fn fix_password_bound_values_are_not_posted() {
+    let page = r#"<screen><input type="password" bind-value="pw"/><text bind-state="pw">x</text><input bind-value="name"/><button event-htmx="go">go</button></screen>"#;
+    for (redact, expect_pw) in [(true, false), (false, true)] {
+        let mut r = rig_custom(&[("p.thtml", page)], &[], "p.thtml", None, None);
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        r.el.action_handler = Some(Arc::new(Capture(seen.clone())));
+        r.el.redact_password_binds = redact;
+        r.set("pw", "hunter2");
+        r.set("name", "ann");
+        r.act("go");
+        let all = seen.lock().unwrap().join("\n");
+        assert!(all.contains("ann"), "{all}");
+        assert_eq!(all.contains("hunter2"), expect_pw, "redact={redact}: {all}");
+    }
+}
