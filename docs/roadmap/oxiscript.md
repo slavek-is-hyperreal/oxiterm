@@ -226,7 +226,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S5 | todo | — |
 | 8.Lim | todo | — |
 | 8.Draw | todo | — |
-| 8.W2 | todo | — |
+| 8.W2 | done | 2026-11-30, 398a9f3 |
 | 8.W2d | todo | — |
 | 8.W3 | todo | — |
 | 8.Blog | todo | — |
