@@ -34,6 +34,8 @@ fi
 export OXI_LOCAL_PKG="$PKG/pkg_local" OXI_PLAY_PKG="$PKG/pkg_play" OXI_RUN_PKG="$PKG/pkg_run"
 node sites/build.mjs
 node sites/check.mjs
+# the course: every starter compiles and fails, every solution passes, through the very runner bundle the browser loads (8.W2)
+OXI_RUN_PKG="$PKG/pkg_run" node sites/test/course_check.mjs
 
 if [[ "$MODE" != "--pages" ]]; then
   # every OxiScript example on the pages passes `check` and is canonically formatted

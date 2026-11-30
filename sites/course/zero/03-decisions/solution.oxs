@@ -1,0 +1,39 @@
+import { Log } from "host:log";
+
+// Lesson 3: decisions and loops.
+
+// "negative" for numbers below 0, "zero" for 0, "positive" above 0.
+function sign(n: i32): string {
+  if (n < 0) {
+    return "negative";
+  } else if (n === 0) {
+    return "zero";
+  }
+  return "positive";
+}
+
+// 1 + 2 + ... + n. For n = 4 that is 10. For n = 0 it is 0.
+function sumTo(n: i32): i32 {
+  let total = 0;
+  for (const i of range(1, n + 1)) {
+    total = total + i;
+  }
+  return total;
+}
+
+// How many numbers from 1 to n (including n) can be divided by 3 with nothing left over?
+function countThrees(n: i32): i32 {
+  let count = 0;
+  for (const i of range(1, n + 1)) {
+    if (i % 3 === 0) {
+      count = count + 1;
+    }
+  }
+  return count;
+}
+
+export function main(log: Log): void {
+  log.write(2, `sign of -5 is ${sign(-5)}`);
+  log.write(2, `1 + ... + 4 = ${sumTo(4)}`);
+  log.write(2, `threes up to 10: ${countThrees(10)}`);
+}

@@ -1,0 +1,43 @@
+import { Log } from "host:log";
+
+// Lesson 13: tests and laws.
+
+// Keep x between lo and hi: below lo gives lo, above hi gives hi, otherwise x itself.
+function clampTo(x: i32, lo: i32, hi: i32): i32 {
+  return x;
+}
+
+// The middle one of three numbers: median3(5, 1, 3) is 3.
+function median3(a: i32, b: i32, c: i32): i32 {
+  return a;
+}
+
+// A TEST checks one example. null means it passed, text says what went wrong.
+function testClamp(): string | null {
+  if (clampTo(15, 0, 10) !== 10) {
+    return "clampTo(15, 0, 10) should be 10";
+  }
+  if (clampTo(-4, 0, 10) !== 0) {
+    return "clampTo(-4, 0, 10) should be 0";
+  }
+  return null;
+}
+
+// A LAW says something that must be true for ANY numbers, not just the ones you thought of.
+// `when` limits the numbers it talks about. The last line has no semicolon: it is the claim.
+law clamp_stays_inside(x: i32, lo: i32, hi: i32) when lo <= hi {
+  clampTo(x, lo, hi) >= lo && clampTo(x, lo, hi) <= hi
+}
+
+law median_ignores_order(a: i32, b: i32, c: i32) {
+  median3(a, b, c) === median3(c, b, a)
+}
+
+export function main(log: Log): void {
+  const t = testClamp();
+  if (t === null) {
+    log.write(2, "testClamp: passed");
+  } else {
+    log.write(4, `testClamp: ${t}`);
+  }
+}

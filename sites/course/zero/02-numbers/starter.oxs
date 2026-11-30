@@ -1,0 +1,25 @@
+import { Log } from "host:log";
+import { toFixed } from "std/string";
+
+// Lesson 2: numbers.
+
+// The average of two whole numbers, with a fraction: average(1, 2) is 1.5.
+function average(a: i32, b: i32): f64 {
+  return 0.0;
+}
+
+// How many whole minutes are in this many seconds? 125 seconds is 2 minutes.
+function minutes(seconds: i32): i32 {
+  return 0;
+}
+
+// Degrees Celsius to degrees Fahrenheit: multiply by 9, divide by 5, add 32.
+function toFahrenheit(celsius: f64): f64 {
+  return 0.0;
+}
+
+export function main(log: Log): void {
+  log.write(2, `average of 1 and 2: ${toFixed(average(1, 2), 1)}`);
+  log.write(2, `125 seconds: ${minutes(125)} minutes`);
+  log.write(2, `100 C is ${toFixed(toFahrenheit(100.0), 1)} F`);
+}

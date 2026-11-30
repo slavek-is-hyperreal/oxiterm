@@ -1,0 +1,19 @@
+import { Log } from "host:log";
+
+// Lesson 1: values and variables.
+
+// Should give back the text "Lives left: 2" when lives is 2.
+function report(lives: i32): string {
+  return "";
+}
+
+// A player starts with 3 lives and loses one. How many are left?
+function livesLeft(): i32 {
+  let lives = 3;
+  return lives;
+}
+
+export function main(log: Log): void {
+  log.write(2, "Hello, Oxi!");
+  log.write(2, report(livesLeft()));
+}

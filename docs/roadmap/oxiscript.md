@@ -133,6 +133,7 @@ Each is stated in the plan rows, specs or commit messages of the date shown; wor
 | <a id="d-42"></a>D-42 | 2026-11-30 | 8.Perf slice 1 optimisation (retain/release elision, array-literal rewrite, peephole, itoa swap) is on by default (opt 1) after its BAD ACTOR round; opt 0 stays available for differential testing; equivalence rule as in implementation.md | owner, conversation 2026-11-30 | `docs/stages/8.Perf/implementation.md` |
 | <a id="d-43"></a>D-43 | 2026-11-30 | **Drawing before the course with pictures.** A small immediate-mode 2D drawing capability `host:canvas@1` (stage [8.Draw](#s-8-draw)) comes before the drawing version of the course: the same program draws in the playground canvas, in an OxiUI page, in a terminal (half-blocks/Braille, ASCII in archaic mode) and later on a device screen. The course ships first as a text version ([8.W2](#s-8-w2)), then as a version with drawing ([8.W2d](#s-8-w2d)) after 8.Draw. `host:dom` ([8.Dom](#s-8-dom)) stays a separate, later track for web developers. | owner, conversation 2026-11-30 |
 | <a id="d-44"></a>D-44 | 2026-11-30 | **Resource requests and unlimited fuel.** A program may declare the limits it needs (fuel per call, memory; `unlimited` fuel allowed as a request) in `oxi.toml` `[limits]` or, for a single file, an attribute on `main`; the host compares the request with its own policy before running and either grants it, refuses with a clear diagnostic, or (if the operator chooses) grants less with a warning. A request never raises anything above the host maximum; without a request nothing changes. The runner may switch fuel metering off (`oxi run --fuel unlimited`, a `Limits` option for embedding hosts); time and memory limits always stay. Never the default, never in shared hosts (playground, OxiUI page scripts) unless their operator allows it. Stage [8.Lim](#s-8-lim). | owner, conversation 2026-11-30 |
+| <a id="d-45"></a>D-45 | 2026-11-30 | **Compiler messages stay English; translations are a dictionary beside it.** The compiler and `oxi` always speak English (canonical for code, tests and AI agents). Each diagnostic carries its stable code plus named arguments in the JSON output; per-language message catalogs (Fluent-style files next to `codes.txt`, e.g. `oxiscript-abi/registry/messages/pl.ftl`) are used by the sites/playground to show translated messages, falling back to English; a later `oxi check --lang` may reuse them. A test checks that every code has an entry in every catalog with matching placeholders. Adding a language = adding a file. | owner, conversation 2026-11-30 |
 
 ### 2.5 Superseded
 
@@ -225,7 +226,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S5 | todo | — |
 | 8.Lim | todo | — |
 | 8.Draw | todo | — |
-| 8.W2 | todo | — |
+| 8.W2 | done | 2026-11-30, 398a9f3 |
 | 8.W2d | todo | — |
 | 8.W3 | todo | — |
 | 8.Blog | todo | — |
@@ -555,7 +556,7 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 #### 8.W2 Playground lessons and course levels 0-2 (todo)
 
 - Generated from the docs (owner 2026-11-26), never hand-copied: changelog page from `CHANGELOG.md`, standard library reference from `docs/oxiscript/std.md`, one page per reason code from `oxiscript-abi/registry/codes.txt` (linked from playground diagnostics), "differences from TypeScript" from the AGENTS.md template core, `/llms.txt` served as is; English with a note on the Polish site until the course is translated.
-- Scope: playground runs code (Run exists, [8.Run](#s-8-run)); 3-5 level-0 lessons then levels 0-2 (Zero, Apprentice, Craftsman) in PL and EN (LA after owner review), each lesson text + editor + run + grading by tests and laws; every solution checked in CI; playground limits fixed: per-call panic isolation, live output, `${f64}` after 8.M-link, compiler messages in the page language [R2-130, R2-132]; Lighthouse and PageSpeed measurements are `U.Sites` ([oxiui.md](oxiui.md#s-u-sites)) [R2-129]. Site infrastructure (deploy, CSP, HSTS, roadmap generator) is [U.Sites](oxiui.md#s-u-sites).
+- Scope: playground runs code (Run exists, [8.Run](#s-8-run)); 3-5 level-0 lessons then levels 0-2 (Zero, Apprentice, Craftsman) in PL and EN (LA after owner review), each lesson text + editor + run + grading by tests and laws; every solution checked in CI; playground limits fixed: per-call panic isolation, live output, `${f64}` after 8.M-link, compiler messages translated on the site from a message catalog ([D-45](#d-45): diagnostics gain named arguments in JSON; `pl` and `en` catalogs; the compiler itself stays English) [R2-130, R2-132]; Lighthouse and PageSpeed measurements are `U.Sites` ([oxiui.md](oxiui.md#s-u-sites)) [R2-129]. Site infrastructure (deploy, CSP, HSTS, roadmap generator) is [U.Sites](oxiui.md#s-u-sites).
 - Gate: level-0 lessons pass the CI check of their solutions; works on a phone. Depends on: [8.Std](#s-8-std), [8.M-link](#s-8-m-link). Status: todo.
 
 <a id="s-8-w2d"></a>
