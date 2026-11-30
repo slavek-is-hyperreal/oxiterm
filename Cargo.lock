@@ -3196,6 +3196,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxiscript-rtbridge"
+version = "0.0.3"
+dependencies = [
+ "miniz_oxide 0.9.1",
+ "oxiscript-rc",
+ "regex",
+ "serde_json",
+ "wasmi",
+]
+
+[[package]]
 name = "oxiscript-runtime"
 version = "0.0.3"
 dependencies = [
