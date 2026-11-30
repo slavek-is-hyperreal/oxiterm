@@ -14,7 +14,7 @@ Status: slice 1 implemented, **off by default** (`DEFAULT_OPT_LEVEL = 0`) becaus
 
 1. **Static RC model** (`opt::check_func`). Forward dataflow of the owned counts of `docs/oxiscript/ir.md` section 4, per alias root (`opt`/`unopt` results share the count of their operand: this is how the lowering really uses them; `null` and `str.const` are immortal). It reports release at count 0, consume at count 0, join mismatch, leak at `ret`. It explains **all 1088 corpus functions** (0 skipped). The optimiser only touches functions the model explains and tests assert that the model still holds after the pass: this is the RC-balance check of the optimised IR.
 2. **Pair elision** (`retain x ... release x` in one block, rules R1-R5):
-   R1 a consuming use leaves enough count without the retain (this is the *last-use move*: `retain x; setfield o.f = x; release x` becomes `setfield o.f = x`); R2 a borrowing use needs an owned count, or a borrowed parameter, or no dropping operation (call, managed store, release of a non-leaf value, `clone`) up to and including the use; R3 any `is_unique` in the window blocks it (the retain may be the only thing making a struct look shared); R4 inner pairs first; R5 a *move* of a value whose type can lie on a cycle is kept (see risk 1). Also removed: retain/release of `null` and `str.const`.
+   R1 a consuming use leaves enough count without the retain (this is the *last-use move*: `retain x; setfield o.f = x; release x` becomes `setfield o.f = x`); R2 a borrowing use needs an owned count, or a borrowed parameter, or no dropping operation (call, managed store, release of a non-leaf value, `clone`) up to and including the use; R3 any `is_unique` in the window blocks it (the retain may be the only thing making a struct look shared); R4 inner pairs first; R5 every pair of a value whose type can lie on a cycle (not a string, scalar array or scalar-only struct) is kept (see risk 1); this costs 5.6 points of removal and the list-push gain, moves-only R5 gave 39.5%. Also removed: retain/release of `null` and `str.const`.
 3. **Array literals**: `array.empty` followed only by constants and `k` scalar pushes becomes `array.new k` + `k` `array.set`: one exact-size allocation, no growth call.
 4. **Codegen** (opt 1): local peephole on each function body (const remat of single-assignment locals, copy forwarding, `set x; get x` to the stack or `tee`, dead sets to `drop`, `get; drop` removed); the lowering's `lw.itoa` call becomes the runtime's `oxi_str_from_i64` (Linked only; the Stub traps there).
 5. **Safety**: every corpus program runs optimised and unoptimised, in Linked and in LinkedDebug (`stale_object` trap 65, 0xDD poisoning), with identical logs, results, trap kinds and leak counts (`tests/perf_8perf.rs`; one allowed difference: the unoptimised program ran out of the default 10M fuel where the cheaper one got further). The whole `oxiscript-lower` suite also runs at `OXI_OPT=0` and, via `OXI_OPT`/`OXI_RUNTIME`, at every combination.
@@ -25,12 +25,12 @@ Retain/release removed (static, instructions in the IR; corpus = 99 programs / 1
 
 | corpus | retain | release | removed |
 |---|---|---|---|
-| syntax corpus | 86 -> 39 | 134 -> 99 | 37.3% |
+| syntax corpus | 86 -> 47 | 134 -> 107 | 30.0% |
 | site examples | 9 -> 4 | 40 -> 36 | 18.4% |
 | oxiperf suites | 33 -> 5 | 62 -> 34 | 58.9% |
-| std + work programs | 218 -> 70 | 356 -> 226 | 48.4% |
+| std + work programs | 218 -> 92 | 356 -> 248 | 40.8% |
 | doc blocks | 14 -> 14 | 60 -> 60 | 0% |
-| TOTAL | 402 -> 152 | 748 -> 544 | **39.5%** |
+| TOTAL | 402 -> 184 | 748 -> 576 | **33.9%** |
 
 Fuel per loop iteration (n = 1000), Stub (unoptimised bump stub, the BL06 baseline) vs Linked:
 
@@ -45,7 +45,7 @@ Fuel per loop iteration (n = 1000), Stub (unoptimised bump stub, the BL06 baseli
 | struct in array | 829 | 1596 | 1585 | 1.93 | **1.91** |
 | struct copy | 391 | 462 | 343 | 1.18 | 0.88 |
 | closure | 730 | 928 | 915 | 1.27 | 1.25 |
-| linked list push | 489 | 738 | 554 | 1.51 | 1.13 |
+| linked list push | 489 | 738 | 696 | 1.51 | 1.42 |
 
 Gate "within 1.5x of the stub": met for 9 of 10 rows; **not met for `struct in array` (1.91x)**: its cost is the runtime's array growth and element release, untouched by slice 1.
 Shared-reference workload (BL2-04): 1.61x of the unoptimised stub.
@@ -61,11 +61,11 @@ Wall time on wasmi, 5 runs, min / median (microseconds), same process, loaded ma
 | struct copy x20000 | 5440 / 5665 | 8144 / 10530 | 3580 / 3756 |
 | sort 30k | 11555 / 13247 | 11621 / 13917 | 9953 / 13964 |
 
-Gate runs: `oxiscript-ir`, `-rc`, `-runtime`, `-wasm`, `-cli`, `-playground` tests green; `oxiscript-lower` green at default (opt 1), at `OXI_OPT=0`, and at opt 1 with `OXI_RUNTIME=linked-debug` except `collect_cycles_fuel_per_live_object_is_at_most_1000`, which fails identically at `OXI_OPT=0` under the debug runtime (pre-existing: debug runtime fuel 1518-1725/object). `in_call_oom_collect_scales_linearly` asserts a wall-clock ratio and failed once under load, passes alone (pre-existing flakiness). `cargo clippy --all-targets -- -D warnings` clean for all seven crates. `bad_actor_link2::fuel_ratio_with_shared_references...` now compiles its Stub baseline at opt 0 (the claim is against the unoptimised stub).
+Final gate runs (after R5 widening; opt 1 = `OXI_OPT=1`): `oxiscript-lower` at opt 1, at opt 1 + linked-debug and at opt 0 green apart from the pre-existing debug fuel test below; `oxiscript-wasm` at opt 1 green except `golden_dumps` (golden text of unoptimised output, expected); lower `bad_actor_8l_fuzz::fuzz_long_seeded` at opt 1 green (77 s). Not run: wasm `diff` long (only an unrelated ignored `dump_seed` helper matched). Earlier runs: `oxiscript-ir`, `-rc`, `-runtime`, `-wasm`, `-cli`, `-playground` tests green; `oxiscript-lower` green at default (opt 1), at `OXI_OPT=0`, and at opt 1 with `OXI_RUNTIME=linked-debug` except `collect_cycles_fuel_per_live_object_is_at_most_1000`, which fails identically at `OXI_OPT=0` under the debug runtime (pre-existing: debug runtime fuel 1518-1725/object). `in_call_oom_collect_scales_linearly` asserts a wall-clock ratio and failed once under load, passes alone (pre-existing flakiness). `cargo clippy --all-targets -- -D warnings` clean for all seven crates. `bad_actor_link2::fuel_ratio_with_shared_references...` now compiles its Stub baseline at opt 0 (the claim is against the unoptimised stub).
 
 ## Risks for a BAD ACTOR
 
-1. **Cycle-collector candidates.** Removing a `release` removes a decrement-to-nonzero, i.e. a candidate mark. A first version (moves of any type) made the 2-cycle stress test `in_call_oom_collect_scales_linearly` trap out_of_memory at 300k cycles where opt 0 survives: with half the candidates the bounded OOM recovery path fails (probably a roots-buffer growth at a fragmented heap). R5 keeps moves of cycle-capable types; borrow pairs of such types are still elided. The underlying weakness of the OOM recovery is a runtime finding (8.M-link), not fixed here. Attack: other cycle shapes, rings, long lists, closures capturing themselves at the memory limit, opt 0 vs opt 1.
+1. **Cycle-collector candidates.** Removing a `release` removes a decrement-to-nonzero, i.e. a candidate mark. A first version (moves of any type) made the 2-cycle stress test `in_call_oom_collect_scales_linearly` trap out_of_memory at 300k cycles where opt 0 survives: with half the candidates the bounded OOM recovery path fails (probably a roots-buffer growth at a fragmented heap). R5 keeps every pair of a cycle-capable type (moves broke it; borrow pairs have the same mechanism). The underlying weakness of the OOM recovery is a runtime finding (8.M-link), not fixed here. Attack: other cycle shapes, rings, long lists, closures capturing themselves at the memory limit, opt 0 vs opt 1.
 2. A wrong R2 is a use-after-free: attack borrowed values from `getfield`/`array.get`/`global.get` used after a store that aliases (via a second name for the same object), aliasing through `opt`/`unopt`, values consumed twice.
 3. `is_unique` (R3) and callee-side `mutating` receivers: copy-on-write must still copy when a second reference exists.
 4. The peephole's SSA assumptions (a local written once is dominated by its definition; copy forwarding): attack unusual CFG (irreducible is rejected earlier), temp locals reused by codegen, `tee`/`drop` on parameters.

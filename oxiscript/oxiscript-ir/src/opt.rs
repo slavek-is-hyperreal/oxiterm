@@ -617,7 +617,7 @@ fn try_pair(model: &Model<'_>, st0: &State, insts: &[Inst], removed: &[bool], i:
     // dec-to-nonzero that would have made it a collection candidate. That is sound but changes
     // which objects the bounded out-of-memory collection sees (a 2-cycle stress test at the
     // memory limit traps where the unoptimised program survives), so such moves are kept.
-    if consumed_any && !model.acyclic(model.f.ty(ValueId(x))) {
+    if !model.acyclic(model.f.ty(ValueId(x))) {
         return None;
     }
     Some(j)

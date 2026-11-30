@@ -565,6 +565,26 @@ fn wall_time_min_median_of_5() {
 }
 
 #[test]
+fn decimal_text_is_identical_at_opt0_and_opt1() {
+    let src = r#"import { Log } from "host:log";
+export function main(log: Log): void {
+  const a: i64 = -9223372036854775807i64 - 1i64;
+  const b: i64 = 9223372036854775807i64;
+  const c: i32 = -2147483647 - 1;
+  const d: i8 = -128i8;
+  const e: u64 = 18446744073709551615u64;
+  const z: i64 = 0i64;
+  const m: i64 = -1i64;
+  log.write(2, `${a}|${b}|${c}|${d}|${e}|${z}|${m}|${c + 1}`);
+}
+"#;
+    let a = run(src, 0, false);
+    let b = run(src, 1, false);
+    assert_eq!(a, b);
+    assert!(a.log[0].starts_with("-9223372036854775808|9223372036854775807|-2147483648|-128|18446744073709551615|0|-1|"), "{:?}", a.log);
+}
+
+#[test]
 #[ignore = "probe"]
 fn cyc_probe() {
     for (n, body) in [(600_000u32, "const a = new P(); a.other = a;"), (1_000_000, "const a = new P(); a.other = a;")] {

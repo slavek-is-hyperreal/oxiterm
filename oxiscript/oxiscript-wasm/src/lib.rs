@@ -200,7 +200,7 @@ impl Default for CompileOptions {
             allow_raw_exports: false,
             target: Target::Device,
             debug_runtime: false,
-            opt: 0,
+            opt: std::env::var("OXI_OPT").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
         }
     }
 }
