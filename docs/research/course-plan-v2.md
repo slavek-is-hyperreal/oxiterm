@@ -26,7 +26,7 @@ Status: draft plan, 2026-11-30. Inputs: `docs/research/teaching-programming.md` 
 
 ## 2. Two courses: who they are for
 
-### 2.1 Child course: "Kurs dla mlodych" (working name)
+### 2.1 Child course: "Kurs dla młodych" (working name)
 
 * **Target age band: 11-14 (klasy V-VIII). Lower bound 11 is firm in the sense that the only primary evidence I read puts the language-design target at about 11 (Hedy: "novices from the age of about 11 ... able to reason at the formal operational stage", R 3.2, FT). Under 11: out of scope; the literature I read for that age uses block or tangible tools (ScratchJr, R 3.2/3.4) and we have none. Upper bound 14 is a convenience (**guess**): beyond that the adult course is the better fit.**
 * Why not 10 or younger: productive-failure benefits are weaker in primary school (R 2.6, E1), and our text-only output has no visual reward (R 3.1). A guess: ages 9-10 with a parent could work through K1 but the course is not designed for it.
@@ -36,7 +36,7 @@ Status: draft plan, 2026-11-30. Inputs: `docs/research/teaching-programming.md` 
 * No survey. Start is fixed (K1.1). A child can always jump with a visible map, but the map shows "done / next", not a placement result.
 * Failure-first: none. Worked example first, always (R 2.6).
 
-### 2.2 Adult course: "Kurs dla doroslych"
+### 2.2 Adult course: "Kurs dla dorosłych"
 
 * Learner: never programmed, or programmed a little, or programs in another language and wants OxiScript. School maths assumed but **symbols are still taught with spoken forms** because the audit shows adults also meet `===`, `&&`, `||` for the first time (Audit 0.3; R 1.2).
 * Faster pace than the child course, more text per page, generics and `Result` allowed (but later than today, Audit problem 5).
@@ -74,8 +74,8 @@ Routing (guess, to be tuned from route counters and from the feedback in section
 
 | Score | Route |
 |---|---|
-| S1 "none" or S3/S4/S5 wrong | **A0 warm-up** (3 short lessons) then A1 |
-| S1 "a little" and S3-S5 right, S6 or S7 wrong | start at **A1.3** (loops and decisions) with an offer of A0.2 |
+| S1 "none" or S3/S4/S5 wrong | **A0 warm-up** (5 short lessons) then A1 |
+| S1 "a little" and S3-S5 right, S6 or S7 wrong | start at **A1.1** (decisions and loops) with an offer of A0.2 |
 | S1 "knows a language" and S3-S9 right | **A-fast**: a 2-page "OxiScript for programmers" (`docs/oxiscript/differences-from-ts.md` is the source), then A4 numbers and types |
 | S2 shows unticked symbols | those symbols appear in the A0/A1 lessons as full lessons; the ticked ones as a recap box |
 
@@ -85,14 +85,14 @@ Evidence: Hedy removes syntax at first and adds it back one element per level, d
 
 | Level | Page behaviour | Learner types | Switches on when |
 |---|---|---|---|
-| **S0** | The page wraps the learner's lines in the generated `main` and hides `import`, `export`, `main`, `Log`, `log.write(2, ...)` (the learner uses a Polish `pokaz(...)` line, translated by the page); the page **inserts missing semicolons** and shows them greyed with a one-time explanation card. Warnings are suppressed. Only `i32`, `string`, `bool`. | statements, `let`, `=`, `pokaz` | start of both courses (adult route A0, child K1) |
-| **S1** | Scaffold still hidden. Semicolons are typed by the learner. A missing `;` produces a learner sentence first; a fix is offered only as the last hint rung (section 6). `==` gives the explanation of `===` with its spoken form; the fix is again the last rung. | + `;`, `const`, templates, comparisons, `if`, `for` | child K2.1; adult A1.2 |
+| **S0** | The page wraps the learner's lines in the generated `main` and hides `import`, `export`, `main`, `Log`, `log.write(2, ...)` (the learner uses a Polish `pokaz(...)` line, translated by the page); the learner types `;` from the first lesson, with the learner-sentence-first diagnostic and the hint ladder (section 6). **Open question 6: should S0 instead insert `;` for the learner?** Not decided here, because owner decision 3 says the course must not pass itself. Warnings are suppressed. Only `i32`, `string`, `bool`. | statements, `let`, `=`, `pokaz` | start of both courses (adult route A0, child K1) |
+| **S1** | Scaffold still hidden. A missing `;` produces a learner sentence first; a fix is offered only as the last hint rung (section 6). `==` gives the explanation of `===` with its spoken form; the fix is again the last rung. | + `;`, `const`, templates, comparisons, `if`, `for` | child K2.1; adult A1.2 |
 | **S2** | Scaffold shown once, explained ("the stage the program plays on"), then learner may edit it. Function signatures with types are typed. Warnings on. | + `function`, parameters, `: type`, `return`, `import` | child K4.1; adult A2.1 |
 | **S3** | Full checker output including codes (`OXS-E....` shown with a link). All number types, `as`, `Result`, generics, `T \| null`. | everything in the core language | child K5 (partly); adult A4 onwards |
 | **S4** | Everything, including `struct`, `class`, `union`, `law`. | + data types | adult A5+, child after the course |
 
 Specific teaching uses of strictness (carried from the audit D5):
-* `;` is taught at S1 as "where one instruction ends", first after the learner has seen the page insert it at S0 (Hedy principle 4: defer punctuation, R 4.3).
+* `;` is taught from the first lesson as "where one instruction ends", with the last-resort fix only at the end of the ladder. Hedy defers punctuation (principle 4, R 4.3); deferring it here would mean auto-insertion, which is open question 6.
 * `===` is the only equality form, read "is equal to"; `=` is read "becomes". `==` is never taught, only caught (the existing `OXS-E0005`), with a message that uses the spoken forms.
 * Types: S0-S2 use exactly one number type, `i32`. `f64`, `as` and `toFixed` get a lesson of their own at S3 (R 5.1, E3).
 * Exhaustive `switch` is used as a *good* surprise after the learner has written their first `switch` (R 4.3 spirit; no direct evidence).
@@ -130,13 +130,13 @@ signatures: expected function signatures (for the "missing function" message)
 hints: per make-task, the four rungs (section 6)
 ```
 
-The build **fails** if a lesson lists more than 4 concepts, if a symbol has no spoken form in every shipped language, if an `.oxs` file contains a non-ASCII character, or if a referenced glossary id is missing. (Guess: enforcing the "max 4" mechanically is the cheapest way to stop overload creeping back; the audit found 12-20 in lessons 0.1 and 0.3.)
+**Counting rule (guess):** at most **4 concepts** and at most **3 new symbols** per lesson (`<`, `>`, `===`, `&&`, `%` each count as one symbol; a keyword like `if` is a concept). Six comparison signs in one lesson would break the rule, so they are spread over lessons. The build **fails** if a lesson lists more than 4 concepts or 3 symbols, if a symbol has no spoken form in every shipped language, if an `.oxs` file contains a non-ASCII character, or if a referenced glossary id is missing. (Guess: enforcing the "max 4" mechanically is the cheapest way to stop overload creeping back; the audit found 12-20 in lessons 0.1 and 0.3.)
 
 ### 5.3 Check feedback style (replaces today's messages)
 
-Format of every failing check, in order: **(1)** what was called, with the arguments (`sumTo(4)`); **(2)** what your function gave; **(3)** what was expected; **(4)** the difference in plain words if a misconception tag matched; **(5)** one next step, not a rule recital. Example (PL, ASCII-free prose may use diacritics, code may not):
+Format of every failing check, in order: **(1)** what was called, with the arguments (`sumTo(4)`); **(2)** what your function gave; **(3)** what was expected; **(4)** the difference in plain words if a misconception tag matched; **(5)** one next step, not a rule recital. Example (PL: prose uses normal Polish with diacritics; only identifiers, output strings and comments inside `.oxs` are ASCII):
 
-> `sumuj_do(4)` dalo 6, a powinno dac 10. Wyglada na to, ze petla konczy sie o jeden krok za wczesnie: koniec zakresu `range` nie wchodzi do petli. Sprawdz, dokad liczy `range(1, n)`.
+> Dla `wejscie = 4` program wypisał 6, a powinien 10. Wygląda na to, że pętla kończy się o jeden krok za wcześnie: koniec zakresu `range` nie wchodzi do pętli. Sprawdź, do której liczby liczy `range(1, n)`.
 
 Tone rules: never "wrong"; show "checks passed n of m" and name the next unmet **subgoal** (R 2.2); mention the line when known. Whether better message wording helps *our* learners is unknown (R 6.1: mixed published results), so section 9 tests it.
 
@@ -149,7 +149,7 @@ Evidence: guided instruction helps novices, but the course must not pass itself 
 | **H1 Nudge** | One question aimed at the likely misconception ("What does `total` hold after the first round?"). | After the first failed Check **or** a Run whose output differs from the expected shown output. | No code. |
 | **H2 Concept reminder** | The relevant lesson paragraph, and the **plan name** (counter, accumulator, filter) with its subgoal list. | After H1 has been opened **and** a second failed Check (not the same run twice), **or** 3 minutes on the make-step (guess). | No code for this task. |
 | **H3 Partial example** | The faded example of the same plan on **different data** (not this task's answer), with gaps. | After H2 opened and a third failed Check. | Not the answer for this task. |
-| **H4a Fix button (syntax class only)** | For diagnostics with a machine-applicable fix (`;` missing, `==`): the page **shows the exact edit**, then an "apply" button. The learner must press Run or Check afterwards (the fix never marks the lesson passed). | The same diagnostic code appeared **twice**, and H1 (the diagnostic's own sentence) and H2 (its concept card: "a semicolon ends an instruction", "`===` is read is equal to") have been opened. At strictness S0 the page inserts `;` itself, as in section 4. | Never applied silently. Never for logic errors (it does not exist for them). |
+| **H4a Fix button (syntax class only)** | For diagnostics with a machine-applicable fix (`;` missing, `==`): the page **shows the exact edit**, then an "apply" button. The learner must press Run or Check afterwards (the fix never marks the lesson passed). | The same diagnostic code appeared **twice**, and H1 (the diagnostic's own sentence) and H2 (its concept card: "a semicolon ends an instruction", "`===` is read is equal to") have been opened. | Never applied silently. Never for logic errors (it does not exist for them). |
 | **H4b Reveal solution** | The full solution, with a note "typing it yourself is what teaches" (text exists today). | After H3 opened, **at least 4 failed Checks or Runs on this task**, and **at least 5 minutes** on the step (child: 3 minutes; guess). The lesson is then recorded as `completed_with_solution` (a different counter from `completed`). | No "you passed" screen; the next lesson stays open (we do not lock learners out) but the map marks the lesson "open again later". |
 
 Authoring rule: every make-task needs all four content rungs written by a human and checked by CI (the partial example must compile; the nudge must name a misconception id from the lesson's list). The H3 example must not equal the solution of the task: CI compares them.
@@ -169,18 +169,19 @@ Authoring rule: every make-task needs all four content rungs written by a human 
 | `trap_code` | a run stopped with a trap (at most once per code per page load) | same + trap code |
 | `hint_rung` | a hint rung was opened (once per rung per page load) | same + rung id |
 | `predict_answer` | which option of a predict item was chosen (the first choice only) | same + item id + option index |
+| `variant` | which message-wording variant was shown (only for the A/B test of 9.1; one value per page load) | same + variant id |
 | `confused_click` | the "I am confused here" button on a step | same + step id |
 | `route_chosen` | adult survey result | route id only, no answers |
 | `time_bucket` | time on the lesson page at leaving: <2, 2-5, 5-10, 10-20, 20+ minutes | same |
 
 ### 7.2 What is **not** collected
 
-No IP address handling by our code, no cookies, no `localStorage` identifiers, no user agent, no referrer, no timestamps finer than a UTC day, no code the learner typed, no free text, no survey answers, no identifier of any kind that is shared between two events or two page loads. We cannot count unique learners or follow one person across lessons; that is deliberate. **Consequence:** a per-person funnel is impossible; the substitutes are ratios of counters per lesson (complete / open) and the attempts histogram, with `check_fail` capped at once per page load so that one stuck learner cannot dominate.
+**Two local flags** are stored in the learner's own browser (`localStorage`, in try/catch): `notice seen` and `telemetry off`; they are booleans, never sent anywhere, and carry no identifier. If storage is unavailable (private window, blocked), the page sends only if the notice was shown **during this very page load**. Beyond those two flags: no IP address handling by our code, no cookies, no `localStorage` identifiers, no user agent, no referrer, no timestamps finer than a UTC day, no code the learner typed, no free text, no survey answers, no identifier of any kind that is shared between two events or two page loads. We cannot count unique learners or follow one person across lessons; that is deliberate. **Consequence:** a per-person funnel is impossible; the substitutes are ratios of counters per lesson (complete / open) and the attempts histogram, with `check_fail` capped at once per page load so that one stuck learner cannot dominate.
 
 ### 7.3 How it is stored and sent
 
 * On the page: events are kept **in memory only** (not in `localStorage`), accumulated per page load and sent once when the page is closed or hidden (`navigator.sendBeacon`) as one small JSON of counters. Closing the tab discards nothing but the browser may drop the last beacon; we accept a small undercount (guess: a few percent).
-* Not sent until the notice (7.4) **has been shown on this device**; the first page load shows it before any send. If the learner opted out (or the browser sends the **Global Privacy Control** or Do-Not-Track signal; our choice, guess), the in-memory counters are discarded and nothing is sent.
+* Not sent until the notice (7.4) **has been shown** (flag, or shown in this page load); the first page load shows it before any send. If the learner opted out (or the browser sends the **Global Privacy Control** or Do-Not-Track signal; our choice, guess), the in-memory counters are discarded and nothing is sent.
 * Server side: one Cloudflare Worker endpoint that increments rows `(day, course, lesson, counter, key) -> n` in a small database (D1 or KV; atomic increment preferred, so D1 **(guess)**). It stores no request data: no logging of the request body or headers by our code. Cloudflare as the network provider necessarily sees the connection (IP) while delivering it, as for any page on the site; we do not receive or store it. **This sentence must be checked against Cloudflare's actual logging settings and by someone competent in privacy law before launch: not legal advice, and children's data rules (age of consent) have not been examined.**
 * Abuse: rate limit and a maximum counter size per request; unknown counter names are ignored. Counters can be inflated by a hostile client (guess: acceptable, the data is for steering lessons, not for decisions with consequences).
 * Deploy: the endpoint and its database binding are created by the lead via wrangler as for the other sites; **no tokens in the repo**.
@@ -188,10 +189,10 @@ No IP address handling by our code, no cookies, no `localStorage` identifiers, n
 ### 7.4 Notice text (proposal)
 
 **PL:**
-> **Anonimowe liczniki.** Ta strona liczy w sposob anonimowy, co dzieje sie w lekcjach: ile razy lekcja zostala otwarta i ukonczona, ktore testy sie nie udaly, jakie kody bledow sie pojawily i ktore podpowiedzi otwarto. Nie zapisujemy tego, co piszesz, Twoich odpowiedzi, adresu IP, ciasteczek ani zadnego numeru, ktory laczylby wizyty z Toba; liczymy tylko sumy na dzien. Dane sluza do poprawiania lekcji. Nic nie jest wysylane, dopoki to widzisz. [Rozumiem] [Wylacz liczniki]. Mozesz zmienic wybor w stopce w kazdej chwili.
+> **Anonimowe liczniki.** Ta strona liczy anonimowo, co dzieje się w lekcjach: ile razy lekcję otwarto i ukończono, które testy się nie udały, jakie kody błędów się pojawiły i które podpowiedzi otwarto. Nie zapisujemy tego, co piszesz, Twoich odpowiedzi, adresu IP, ciasteczek ani żadnego numeru, który łączyłby wizyty z Tobą; przechowujemy tylko sumy na dzień. Dane służą do poprawiania lekcji. Zanim zobaczysz tę informację, nic nie jest wysyłane, a pierwsze wysłanie następuje dopiero po zamknięciu strony, więc przez całą wizytę możesz wyłączyć liczniki. [Rozumiem] [Wyłącz liczniki]. Wybór możesz zmienić w stopce w każdej chwili.
 
 **EN:**
-> **Anonymous counters.** This site counts, anonymously, what happens in the lessons: how often a lesson is opened and finished, which checks fail, which error codes appear and which hints are opened. We do not store what you type, your answers, your IP address, cookies, or any number that could link visits to you; we only keep totals per day. The totals are used to improve the lessons. Nothing is sent until you have seen this notice. [Got it] [Turn counters off]. You can change this in the footer at any time.
+> **Anonymous counters.** This site counts, anonymously, what happens in the lessons: how often a lesson is opened and finished, which checks fail, which error codes appear and which hints are opened. We do not store what you type, your answers, your IP address, cookies, or any number that could link visits to you; we only keep totals per day. The totals are used to improve the lessons. Nothing is sent before you have seen this notice, and the first send happens only when you close the page, so you can switch the counters off at any time during your visit. [Got it] [Turn counters off]. You can change this in the footer at any time.
 
 (UI text for children: shorter version, same content, reviewed by the owner; the claim "we do not store your IP address" is only to be used once 7.3 is verified.)
 
@@ -217,13 +218,13 @@ Every change is logged in `docs/course/revisions.md` with the counter values tha
 
 ```
 sites/course/
+  glossary.json           # one source of truth (section 8.2); at the course root, the path the owner suggested
   shared/
     grader.mjs            # compose, verdict, feedback formatter (changed, section 8.3)
     checkkit.oxs          # helper functions for checks: show f64, show arrays, hoisted imports
     steps.js              # step engine: predict, trace, readaloud, parsons, faded
     hints.js              # hint ladder state and unlock rules (section 6)
     telemetry.js          # section 7 (the only file that may call the counters endpoint)
-    glossary.json         # one source of truth (section 8.2)
     messages/<lang>.json  # feedback sentences keyed by misconception id
     template/             # lesson page template (pages.mjs part)
   children/
@@ -240,32 +241,32 @@ Existing `lessons.mjs`/`pages.mjs`/`md.mjs` are extended, not rewritten (guess: 
 
 ### 8.2 The glossary (decision 4)
 
-One file, `sites/course/shared/glossary.json`. Every identifier used in `.oxs` and every program output string comes from it; lesson texts and code reference ids.
+One file, `sites/course/glossary.json`. Every identifier used in `.oxs` and every program output string comes from it; lesson texts and code reference ids.
 
 ```json
 {
-  "meta": { "asciiOnlyCode": true },
+  "meta": { "asciiOnlyKinds": ["ident", "output"] },
   "terms": {
     "lives":   { "kind": "ident",  "pl": "zycia",   "en": "lives" },
     "msgLives": { "kind": "output", "pl": "Zostalo zyc: ", "en": "Lives left: " },
     "variable": { "kind": "word",  "pl": "zmienna", "en": "variable", "gloss": { "pl": "...", "en": "..." } }
   },
   "symbols": {
-    "===": { "pl": "jest rowne", "en": "is equal to" },
-    "!==": { "pl": "nie jest rowne", "en": "is not equal to" },
-    "=":   { "pl": "staje sie", "en": "becomes" },
-    "&&":  { "pl": "i jednoczesnie", "en": "and" },
+    "===": { "pl": "jest równe", "en": "is equal to" },
+    "!==": { "pl": "nie jest równe", "en": "is not equal to" },
+    "=":   { "pl": "staje się", "en": "becomes" },
+    "&&":  { "pl": "i jednocześnie", "en": "and" },
     "||":  { "pl": "lub (jedno z dwojga albo oba)", "en": "or (either, or both)" },
-    "!":   { "pl": "nieprawda, ze", "en": "not" },
+    "!":   { "pl": "nieprawda, że", "en": "not" },
     "%":   { "pl": "reszta z dzielenia", "en": "remainder of" },
-    "<=":  { "pl": "mniejsze lub rowne", "en": "less than or equal to" }
+    "<=":  { "pl": "mniejsze lub równe", "en": "less than or equal to" }
   }
 }
 ```
 
 Rules:
 * In lesson files: `{{id}}` inserts the term in the lesson's language (in prose and in code), `{{say:===}}` inserts the spoken reading, `{{ps:===}}` the read-aloud item.
-* Build-time substitution produces one `.oxs` per language; the **CI test fails on any non-ASCII byte in a generated `.oxs`**, on a missing language entry, on a term used but not defined and on a term defined but unused (translation is then mechanical: add a column, run the check).
+* Build-time substitution produces one `.oxs` per language; the **CI test fails on any non-ASCII byte in a generated `.oxs` (identifiers, output strings, comments), on a substituted identifier that is not a valid OxiScript identifier, is a keyword, or is not unique within its language**, on a missing language entry, on a term used but not defined and on a term defined but unused (translation is then mechanical: add a column, run the check).
 * Keywords (`function`, `return`) stay English in all courses: changing the language itself is out of scope and is not requested. **A reading-aloud entry exists for each keyword** (`return` = "oddaj", `if` = "jesli") so that vocalisation (R 4.2) still works in Polish even though the keyword is English.
 * Polish ASCII is ugly in output text (`Zostalo zyc`). Decision is the owner's; it is applied to **code and program output only**; prose around it uses normal Polish.
 * Open guess: the compile target treats identifiers as ASCII-only by this convention, not by language rule; non-ASCII identifiers may be legal in OxiScript, but that is irrelevant here.
@@ -281,12 +282,13 @@ Rules:
 | G4 | **Signature-aware "missing function" message**: front matter lists the expected signatures; the grader greps the learner's source and says "I looked for `sumuj_do(n: i32): i32` and did not find it", instead of `needsFn`. | Audit problem 9 | R 6.2 |
 | G5 | **Step engine** for non-wasm items: `predict`, `trace` (a table the page checks by simulating the shown program in the browser with the real runner, **or** by a stored answer: spike), `readaloud`, `parsons`. Parsons grading is order comparison plus an optional run. | PRIMM and Parsons | R 2.4, 2.5 |
 | G6 | **Hint ladder engine** (section 6) with per-task state kept in memory and in `localStorage` (try/catch, per-viewer convenience only). | owner decision 3 | |
-| G7 | **S0 wrapper**: compose `main` around the learner's lines, column-preserving `pokaz` rewriting, automatic semicolon insertion using the machine-applicable fixes returned in the diagnostics JSON (the playground already offers "Apply fix", `sites/i18n/en.json` `apply`, but `lesson.js` does not render fixes: **new code**). | gradual strictness | R 4.3 |
+| G7 | **S0 wrapper**: compose `main` around the learner's lines, column-preserving `pokaz` rewriting, machine-applicable fixes returned in the diagnostics JSON, used for H4a only (the playground already offers "Apply fix", `sites/i18n/en.json` `apply`, but `lesson.js` does not render fixes: **new code**). | gradual strictness | R 4.3 |
 | G8 | **Fix rendering in `showDiagnostics`** (`lesson.js`), gated by the hint ladder H4a. | owner decision 3 | |
 | G9 | **Diagnostics wording**: keep the code (`OXS-E0004`), put a learner sentence first, then the code link; per-code beginner sentences stored in `messages/<lang>.json` and keyed by code. | R 6.1 (mixed evidence; test) | |
 | G10 | **Wrong-plan fixtures**: `wrong/*.oxs` per lesson, e.g. a `sumTo` that uses `range(1, n)`. CI runs each through the grader and asserts the **expected tag** fires. This is the "misconception detector" test. | keeps messages honest | R 6.3 |
 | G11 | **Glossary build step** and CI (section 8.2). | decision 4 | |
 | G12 | **Telemetry module** and CI test that it makes **no network call** before the notice has been shown and none when opted out. | decision 2 | |
+| G14 | **Output-based checks for lessons without functions (S0/S1).** `compose()` renames the learner's `main` and never runs it, and every check calls a learner function. For K1-K3 and A0-A1 the grader instead runs the wrapped program and compares the log lines with the expected lines; for tasks that need inputs the learner edits a marked line such as `let wejscie = 4; // wejscie` and the grader reruns the program with other values by replacing that one line textually. Functions and `return` stay in K4.1 / A2.1. | the current checks assume functions; at S0 there are none | `grader.mjs` read |
 | G13 | **All code blocks in lesson prose compile** (already required for repo docs; extend to the course pages) and **every partial example (H3) compiles**. | | |
 
 ## 9. What we measure and how we validate
@@ -295,8 +297,8 @@ Rules:
 As in section 7. Questions the counters answer: where learners stall; which diagnostic codes hurt (R 4.3: syntax first); whether predict items expose the targeted misconception (R 1.2); whether the hint ladder is used as intended; whether message wording changes outcomes (A/B by lesson variant chosen at random per page load, **only** for the message wording, logged as `variant` in the counters; R 6.1 says published results conflict, so we test ours).
 
 ### 9.2 Real learners (the part counters cannot do)
-* **The owner is the first tester.** He is learning from the course himself; his feedback is the first test. Caveat (not criticism, a known effect): he already understands compilers and the language, so the hidden-assumption audit of the *symbols and mental models* needs a real novice; his strongest signal is in pacing, tone, the feedback texts and bugs. He logs stuck points in one file per lesson, using the same "I am confused here" mechanism (the page records that click as an aggregate count; he adds the sentence in the file).
-* **Think-aloud sessions** (the main source of misconceptions in the literature, R 1.2): 3 adult true beginners and 2-3 children aged 11-13, 30 minutes each, one lesson slice, the observer does not help (**guess for the numbers**; Nielsen-style small-sample practice, no source read). Children only with a parent's consent and a parent present; recordings are not stored beyond notes (**guess**; ask the owner).
+* **The owner is the first tester.** He is learning from the course himself; his feedback is the first test. His own profile (`creator_persona.md`) says he is product-minded and not yet familiar with runtime internals, so he is closer to a novice reader than a typical developer and his confusion is a meaningful first signal. One person is still not a sample of novices, and months of exposure to the project's vocabulary make him less naive than a newcomer (**guess**), so the think-aloud sessions below remain necessary. He logs stuck points in one file per lesson, using the same "I am confused here" mechanism (the page records that click as an aggregate count; he adds the sentence in the file).
+* **Think-aloud sessions** (the main source of misconceptions in the literature, R 1.2): 3 adult true beginners and 2-3 children aged 11-14, 30 minutes each, one lesson slice, the observer does not help (**guess for the numbers**; Nielsen-style small-sample practice, no source read). Children only with a parent's consent and a parent present; recordings are not stored beyond notes (**guess**; ask the owner).
 * Slice acceptance (**guess**): a novice can finish the slice with at most one hint-ladder H3 per lesson and says in their own words what a variable and a `bool` are.
 * Delayed check: one week later, 3 items (trace a 3-line program, read `&&`, write a one-line function). Done by the person, not by telemetry.
 
@@ -306,19 +308,19 @@ Strictness in brackets. "New" counts concepts (max 4). Trace = variable table ac
 
 | Id | Lesson (goal) | Requires | New (max 4) | Trace and predict | Misconception targeted | Parsons / faded | Make and checks |
 |---|---|---|---|---|---|---|---|
-| **K1.1** | Lines run one after another: change what a program says | none | program, instruction, `pokaz`, order of lines | predict the output of 3 lines; trace = pointer moves down | "all lines happen at once" / computer understands intent (R 1.2) | Parsons: put 4 lines of a greeting in order | write 2 lines; check: output text |
+| **K1.1** | Lines run one after another: change what a program says | none | program, instruction, `pokaz`, order of lines | predict the output of 3 lines; trace = pointer moves down | "all lines happen at once" / computer understands intent (R 1.2) | Parsons: put 4 lines of a greeting in order | write 2 lines; **output check** (G14) |
 | **K1.2** | A name remembers a value (`let`) | K1.1 | variable, `let`, value, text quotes | first **variable table**; predict | variable = "the first value stays", box with history (R 1.4) | faded: one value missing | make a program that prints name and age; check: output |
 | **K1.3** | `=` means "becomes" | K1.2 | assignment, `=` (read "becomes"), old value is gone | trace table with crossed-out values; predict `b` after `a = 5` | assignment as equation, `b` follows `a` (R 1.2: assignment direction) | Parsons: lines of a counter in order | `lives = lives - 1` task; checks show values |
 | **K1.4** | Text with values inside | K1.3 | template, `${}`, backtick key (picture of the keyboard) | predict the template output | quotes vs name: `"zycia"` vs `zycia` | faded: template with a gap | message with a number; check |
 | **K1.5** | Numbers: add, subtract, multiply, divide with remainder | K1.3 | `+ - *`, `/` as whole-number division, `%` (read "remainder of") | predict `7 / 2` and `7 % 2` with sweets-sharing picture | `7 / 2` is 3.5 | Parsons: share-the-sweets steps | task: how many boxes, how many left; checks show value |
-| **K2.1** (S1) | Yes or no: `true`/`false` and comparisons `<` `>` `===` `!==` | K1.5 | `true`/`false` (`bool`), 4 signs | read-aloud: each sign; predict 6 comparisons on a number line; **no `<=`** | `=` vs `===`; comparing text and numbers | Parsons: none | task: `czy_dorosly(wiek)` style return-bool function is *not yet*; here: print the result of 3 given comparisons; check output |
-| **K2.2** | `if` and `else` | K2.1 | `if`, `else`, braces `{ }`, early idea of "block" | trace which block runs for 3 inputs | `if` condition re-checked while the block runs; both blocks run | faded: else missing | task: trap for lives; check both branches (edge input shown) |
-| **K2.3** | And, or, not with real facts | K2.2 | `&&`, `\|\|`, `!` | truth table from **real facts** (rain, umbrella); predict 4 combos | everyday "or" is exclusive; "and" of two means either (R 1.2: Boolean operators) | Parsons: build the rule line for a ticket price | task: can the player enter? (age and ticket); checks list which combo failed |
-| **K2.4** | `else if` chains | K2.3 | `else if`, order of tests | trace three-way grade | all branches run; later `else if` ignored incorrectly | faded: middle branch missing | `znak(n)`-like task **using only non-negative numbers** (no negatives yet) |
+| **K2.1** (S1) | Yes or no: `true`/`false` and comparisons `<` `>` `===` | K1.5 | `true`/`false` (`bool`), comparison; 3 symbols | read-aloud: each sign; predict 6 comparisons on a number line; **no `<=`** | `=` vs `===`; comparing text and numbers | Parsons: none | (no functions yet) print the result of 3 given comparisons; **output check** |
+| **K2.2** | `if` and `else` | K2.1 | `if`, `else`, block `{ }`; 1 symbol (`!==`, "is not equal") | trace which block runs for 3 inputs | `if` condition re-checked while the block runs; both blocks run | faded: else missing | task: lives trap on an input line; **output check**, both branches (edge input shown) |
+| **K2.3** | And, or, not with real facts | K2.2 | `&&`, `\|\|`, `!` | truth table from **real facts** (rain, umbrella); predict 4 combos | everyday "or" is exclusive; "and" of two means either (R 1.2: Boolean operators) | Parsons: build the rule line for a ticket price | task: can the player enter? (`wiek`, `bilet` as input lines); **output check** lists which combination failed |
+| **K2.4** | `else if` chains | K2.3 | `else if`, order of tests | trace three-way grade | all branches run; later `else if` ignored incorrectly | faded: middle branch missing | print "dodatnie"/"zero" for `let liczba = 7; // wejscie`; **output check** with 3 inputs, **no negatives** |
 | **K2.5** | `<=` and `>=` | K2.4 | `<=`, `>=` (read "at most", "at least") | number-line picture; predict boundary values | `<` vs `<=` boundary (off-by-one) | Parsons: boundary rule | task: price band with included ends |
 | **K3.1** (S1) | Repeat: `for` and `range` | K2.2 | `for`, `range(a, b)`, loop variable | trace table with `i` per round; predict the output | `range` end is excluded; the loop variable keeps one value | Parsons: countdown | print the 1..5 lines; check output |
-| **K3.2** | Loops that add up | K3.1, K1.3 | accumulator, start value 0 | trace `total` per round | forgetting to start at 0; resetting inside the loop | faded accumulator, subgoal labels | `sumuj_do(n)`; wrong-plan fixture `range(1, n)` |
-| **K3.3** | Loops that count | K3.1, K2.2 | counter, loop + `if` | trace counter with condition | counting every round; wrong placement of the counter | faded; plan name "counter" | `ile_parzystych(n)` (uses `%` from K1.5) |
+| **K3.2** | Loops that add up | K3.1, K1.3 | accumulator, start value 0 | trace `total` per round | forgetting to start at 0; resetting inside the loop | faded accumulator, subgoal labels | print the sum for `let n = 4; // wejscie`; **output check**; wrong-plan fixture `range(1, n)` run on the same input |
+| **K3.3** | Loops that count | K3.1, K2.2 | counter, loop + `if` | trace counter with condition | counting every round; wrong placement of the counter | faded; plan name "counter" | print how many even numbers up to `n`; **output check** |
 | **K3.4** | A small game round | K3.1-3.3, K2.3 | none new; integration | trace a given 10-line game | composition (Rainfall-type, R 2.7) | PRIDAM-style Arrange step | task: lives and points game |
 | **K4.1** (S2) | Functions as machines | K1.3 | `function`, parameter, `return`, return vs print | trace a call with an arrow in and out | return vs `pokaz`; parameter and variable share a name | Parsons: function body | `podwoj(n)` |
 | **K4.2** | Calling a function from a function | K4.1 | argument vs parameter, nested call | trace the call stack as a stack of sheets | a call "remembers" the last call (R 1.2) | faded | `suma_dwoch`, `wiekszy` |
@@ -334,16 +336,20 @@ Count of lessons: 24 (guess: 12-15 hours of work at 30-40 minutes per lesson, no
 
 ## 11. The adult course: sequence
 
-Survey routes (section 3) land on A0, A1.3, or A4. Strictness in brackets. Pace is faster: a lesson is one page with 5-6 steps.
+Survey routes (section 3) land on A0, A1.1, or A4. Strictness in brackets. Pace is faster: a lesson is one page with 5-6 steps.
 
 | Id | Lesson (goal) | Requires | New (max 4) | Trace and predict | Misconception targeted | Parsons / faded | Make and checks |
 |---|---|---|---|---|---|---|---|
 | **A0.1** (S0) | The computer follows lines; the variable table | none | instruction order, `let`, variable table | predict 3 programs; fill the table | all lines at once; superbug (R 1.2) | Parsons: order 5 lines | 2 lines of own output |
 | **A0.2** | `=` stores; old value is gone | A0.1 | assignment, copy (`b = a`), update | trace `a = 5` after `b = a`; table | assignment as equation (R 1.2) | faded | counter task |
-| **A0.3** | Yes or no: comparisons and `true`/`false`, `&&`, `\|\|`, `!` with spoken forms | A0.2 | `bool`, 6 comparison signs as needed by survey S2, 3 logic words (only the unticked symbols get full treatment) | truth table; read-aloud for each symbol | everyday "or"; `=` vs `===` (R 1.2, 4.2) | Parsons: rule for a discount | task: discount rule; checks show which combo |
-| **A1.1** (S1) | Decisions: `if`/`else`/`else if` | A0.3 | `if`, `else if`, block, `;` typed by learner | trace which branch | re-checked condition; all branches run | faded | `znak` using negatives (they are known to adults) |
+| **A0.3** | Yes or no: `true`/`false`, `<` `>` `===` | A0.2 | `bool`, comparison; 3 symbols | read-aloud; predict | `=` vs `===` (R 1.2, 4.2) | Parsons | compare two inputs; **output check** |
+| **A0.4** | More comparisons: `<=` `>=` `!==` | A0.3 | boundary; 3 symbols | number-line predict | `<` vs `<=` boundary | faded | price band; **output check** |
+| **A0.5** | And, or, not: `&&` `\|\|` `!` | A0.4 | combining conditions; 3 symbols | truth table from real facts | everyday "or"; Boolean operators (R 1.2) | Parsons: discount rule | discount rule on input lines; **output check** shows which combination failed |
+
+(Survey S2: a symbol already ticked gets a recap box instead of a full lesson, so A0.3-A0.5 can shrink to one page for experienced readers.)
+| **A1.1** (S1) | Decisions: `if`/`else`/`else if` | A0.3 | `if`, `else if`, block, `;` typed by learner | trace which branch | re-checked condition; all branches run | faded | print the sign of `let liczba = -5; // wejscie` (negatives are known to adults); **output check** |
 | **A1.2** | Repeat: `for` and `range` | A1.1 | `for`, `range`, half-open | trace loop table | off-by-one; loop variable | Parsons: countdown | print table |
-| **A1.3** | Plans: accumulator, counter, filter | A1.2 | plan names | trace; subgoals | forgetting initial value; Rainfall composition (R 2.7) | faded x2 | `sumuj_do`, `ile_podzielnych` with wrong-plan fixtures |
+| **A1.3** | Plans: accumulator, counter, filter | A1.2 | plan names | trace; subgoals | forgetting initial value; Rainfall composition (R 2.7) | faded x2 | sum and divisible-count programs on an input line; **output check**, wrong-plan fixtures |
 | **A2.1** (S2) | Functions: parameters and `return`; the scaffold explained | A1.3 | `function`, parameter, return, `import`/`main` explained | trace a call | return vs print | Parsons | small functions |
 | **A2.2** | Text and the standard library | A2.1 | `import`, `repeat`, `toUpperAscii`, `+` | predict | text vs number | faded | `krzyk`, `gwiazdki` |
 | **A2.3** | Code points (optional) | A2.2 | `chars()`, codes | | letter is not a number | | `ile_samoglosek` (optional) |
@@ -363,7 +369,7 @@ Survey routes (section 3) land on A0, A1.3, or A4. Strictness in brackets. Pace 
 
 **A-fast route** (programmers): page "OxiScript in 10 minutes" from `docs/oxiscript/differences-from-ts.md`, then A4.1.
 
-Count: 3 + 3 + 3 + 3 + 3 + 4 + 3 = about 22 lessons in the main route (guess: 10-14 hours, not measured).
+Count: 5 + 3 + 3 + 3 + 3 + 4 + 3 = about 24 lessons in the main route (guess: 10-14 hours, not measured).
 
 ## 12. Reuse of the existing 14 lessons
 
@@ -413,4 +419,5 @@ Why this order: infrastructure before content (the audit shows the missing mecha
 2. Children's sessions: parental consent form and no recording: acceptable?
 3. May the lead ask Cloudflare for the log settings and have the telemetry notice reviewed legally before slice 3 ships? Without this the counters stay off.
 4. Should Polish keyword readings (`oddaj` for `return`) be shown by default or on request?
+6. Should S0 insert missing semicolons for the learner (Hedy-like deferral of punctuation), or must the learner type `;` from the first lesson with only the last-resort fix? The plan assumes the latter, because owner decision 3 says the course must not pass itself.
 5. May some adult lessons stay English-only in identifiers (since adults tolerate it), or does the ASCII-Polish rule apply to both Polish courses?
