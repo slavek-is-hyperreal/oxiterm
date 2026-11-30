@@ -71,6 +71,13 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--code-bg); 
 .cards { display: grid; gap: 16px; grid-template-columns: 1fr; }
 .cards .card { margin: 0; }
 @media (min-width: 720px) { .cards { grid-template-columns: repeat(3, 1fr); } }
+hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
+ul.api { list-style: none; padding: 0; margin: 1em 0; border: 1px solid var(--line); border-radius: 8px; }
+ul.api > li { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+ul.api > li:last-child { border-bottom: 0; }
+ul.api .sig { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 4px; }
+ul.api .sig code { font-size: 0.88rem; color: var(--pat); background: none; padding: 0; overflow-wrap: anywhere; }
+ul.api .desc { color: var(--fg); font-size: 0.95rem; }
 .tablewrap { overflow-x: auto; margin: 1em 0; border: 1px solid var(--line); border-radius: 8px; }
 table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
 th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); }
