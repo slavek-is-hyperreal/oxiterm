@@ -1,0 +1,607 @@
+#![allow(clippy::all, clippy::pedantic, clippy::nursery, dead_code)]
+//! Stage 8.Perf slice 1: the optimiser (`oxiscript_ir::opt`) against the unoptimised reference.
+//!
+//! * `rc_model_*`: the static reference-count model explains every function the lowering
+//!   emits, and every function stays explained after the pass (an unsound elision shows up
+//!   as a release at count 0, a leak at `ret`, or a join with different counts).
+//! * `opt_differential_*`: every corpus program, optimised and unoptimised, in Linked and in
+//!   LinkedDebug (`stale_object` check), gives identical logs, results, trap kinds and leak counts.
+//! * ignored measurement tests print the numbers of the report (run with `--release -- --ignored --nocapture`).
+mod common;
+use common::*;
+use oxiscript_check::MapLoader;
+use oxiscript_lower::{compile_program, Options};
+use oxiscript_runtime::{Error, Grants, Limits, Value};
+use oxiscript_wasm::RuntimeMode;
+use std::time::Instant;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outcome {
+    pub compiled: bool,
+    pub load: String,
+    pub log: Vec<String>,
+    pub calls: Vec<String>,
+    pub live: i32,
+}
+
+fn vstr(v: &Value) -> String {
+    match v {
+        Value::F32(f) => format!("f32:{:08x}", f.to_bits()),
+        Value::F64(f) => format!("f64:{:016x}", f.to_bits()),
+        o => format!("{o:?}"),
+    }
+}
+
+fn errstr(e: &Error) -> String {
+    match e {
+        Error::Trap(t) => format!("trap:{:?}/{}/{:?}", t.guest_kind, t.guest_kind_raw, t.code()),
+        o => format!("err:{}", o.code()),
+    }
+}
+
+fn loader() -> MapLoader {
+    let mut m = MapLoader::default();
+    m.0.insert(
+        "util".into(),
+        "export function a(): i32 { return 1; }\nexport const b: i32 = 2;\nexport struct d { x: i32; }\nexport struct Box<T> { v: T; }\n".into(),
+    );
+    m.0.insert("std/math".into(), "export function sqrt(x: f64): f64 { return x; }\n".into());
+    m
+}
+
+fn opts(opt: u8, debug: bool) -> Options {
+    Options { runtime: RuntimeMode::Linked, lower_all: true, opt_level: opt, debug_runtime: debug, ..Options::default() }
+}
+
+/// Compile, instantiate, call every no-capability export with a few seeds, deinit.
+pub fn run(src: &str, opt: u8, debug: bool) -> Outcome {
+    let o = opts(opt, debug);
+    let out = match std::panic::catch_unwind(|| compile_program("main", src, &mut loader(), &interfaces(), &o)) {
+        Ok(Ok(o)) => o,
+        Ok(Err(_)) => return Outcome { compiled: false, load: String::new(), log: vec![], calls: vec![], live: 0 },
+        Err(_) => return Outcome { compiled: false, load: "PANIC".into(), log: vec![], calls: vec![], live: 0 },
+    };
+    let env = env();
+    let mut rt = match env.host.instantiate(&out.wasm, Grants::all()) {
+        Ok(r) => r,
+        Err(e) => {
+            let log = env.sink.lines().into_iter().map(|l| l.msg).collect();
+            return Outcome { compiled: true, load: errstr(&e), log, calls: vec![], live: 0 };
+        }
+    };
+    let mut calls = Vec::new();
+    for name in rt.user_exports() {
+        let Some((ps, _)) = rt.export_type(&name) else { continue };
+        for seed in [0i64, 1, 7, 30] {
+            let mut args = Vec::new();
+            let mut ok = true;
+            for p in &ps {
+                match format!("{p:?}").as_str() {
+                    "I32" => args.push(Value::I32(seed as i32)),
+                    "I64" => args.push(Value::I64(seed)),
+                    "F32" => args.push(Value::F32(seed as f32 * 0.5)),
+                    "F64" => args.push(Value::F64(seed as f64 * 0.5)),
+                    _ => ok = false,
+                }
+            }
+            if !ok {
+                break;
+            }
+            match rt.call_export(&name, &args) {
+                Ok(r) => calls.push(format!("{name}({seed}) = {}", r.iter().map(vstr).collect::<Vec<_>>().join(","))),
+                Err(e) => {
+                    calls.push(format!("{name}({seed}) -> {}", errstr(&e)));
+                    break;
+                }
+            }
+        }
+    }
+    let log = env.sink.lines().into_iter().map(|l| l.msg).collect();
+    let live = if rt.is_poisoned() { -1 } else { rt.deinit().unwrap_or(-2) };
+    Outcome { compiled: true, load: String::new(), log, calls, live }
+}
+
+fn doc_blocks(path: &str) -> Vec<String> {
+    let Ok(t) = std::fs::read_to_string(path) else { return vec![] };
+    let mut out = Vec::new();
+    let mut cur: Option<String> = None;
+    for l in t.lines() {
+        if let Some(c) = cur.as_mut() {
+            if l.trim_start().starts_with("```") {
+                out.push(cur.take().unwrap());
+            } else {
+                c.push_str(l);
+                c.push('\n');
+            }
+        } else if l.trim() == "```oxs" {
+            cur = Some(String::new());
+        }
+    }
+    out
+}
+
+const WORK: &str = r#"
+import { Log } from "host:log";
+struct Pt { x: i32; y: i32; }
+class Node { next: Node | null; v: i32; constructor(v: i32) { this.next = null; this.v = v; } }
+function sum(a: Pt[]): i32 { let t = 0; for (const p of a) { t += p.x + p.y; } return t; }
+@host export function work(n: i32): i32 {
+  let head: Node | null = null;
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    const nd = new Node(i);
+    nd.next = head;
+    head = nd;
+    const s = `k${i}`;
+    total += s.byteLength;
+    const a: Pt[] = [];
+    for (let j = 0; j < 4; j++) { a.push({ x: j, y: i }); }
+    total += sum(a);
+  }
+  return total;
+}
+export function main(log: Log): void { log.write(2, "up"); }
+"#;
+
+const SORT: &str = r#"import { Log } from "host:log";
+import { sortBy, sortI32, sortString, isSortedBy } from "std/array";
+struct R { k: i32; id: i32; }
+@host export function stable(n: i32): i32 {
+  const xs: R[] = [];
+  for (const i of range(0, n)) { xs.push({ k: (i * 7919) % 5, id: i }); }
+  const ys = sortBy(xs, (a: R, b: R): i32 => a.k - b.k);
+  let bad = 0;
+  for (const i of range(1, n)) { if (ys[i - 1].k > ys[i].k) { bad = bad + 1; } if (ys[i - 1].k === ys[i].k && ys[i - 1].id > ys[i].id) { bad = bad + 1000; } }
+  return bad + (ys.length === n ? 0 : 1000000);
+}
+@host export function big(n: i32): i32 {
+  const xs: i32[] = [];
+  for (const i of range(0, n)) { xs.push(((i *% 1103515245) +% 12345) % 100003); }
+  const ys = sortI32(xs);
+  return isSortedBy(ys, (a: i32, b: i32): i32 => a - b) ? ys.length : -1;
+}
+@host export function bigSort(n: i32): i32 {
+  const xs: i32[] = [];
+  for (const i of range(0, n)) { xs.push(((i *% 1103515245) +% 12345) % 100003); }
+  const ys = sortI32(xs);
+  return ys.length;
+}
+@host export function buildOnly(n: i32): i32 {
+  const xs: i32[] = [];
+  for (const i of range(0, n)) { xs.push(((i *% 1103515245) +% 12345) % 100003); }
+  return xs.length;
+}
+@host export function strs(): i32 { const ys = sortString(["z", "a", "", "bb"]); let o = 0; for (const y of ys) { o = o * 7 + y.byteLength; } return o; }
+export function main(log: Log): void { log.write(2, "up"); }
+"#;
+
+const COLL: &str = r#"import { Log } from "host:log";
+import { Map, Set } from "std/collections";
+@host export function maps(n: i32): i32 {
+  const m = new Map<i32, i32>();
+  const s = new Set<i32>();
+  for (const i of range(0, n)) { m.set(i % 13, i); s.add(i % 7); }
+  let t = 0;
+  for (const i of range(0, 13)) { t += m.getOr(i, -1); }
+  return t + s.size;
+}
+export function main(log: Log): void { log.write(2, "up"); }
+"#;
+
+const STRS: &str = r#"import { Log } from "host:log";
+import { split, trim, replaceAll, toUpperAscii, padStart } from "std/string";
+@host export function text(n: i32): i32 {
+  let t = 0;
+  for (const i of range(0, n)) {
+    const s = trim("  a,b,c" + `${i}` + "  ");
+    const parts = split(s, ",");
+    t += parts.length + replaceAll(s, "b", "bb").byteLength + toUpperAscii(s).byteLength + padStart(`${i}`, 5, "0").byteLength;
+  }
+  return t;
+}
+export function main(log: Log): void { log.write(2, "up"); }
+"#;
+
+/// (group, name, source)
+fn corpus() -> Vec<(&'static str, String, String)> {
+    let root = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));
+    let mut v: Vec<(&'static str, String, String)> = Vec::new();
+    let add_dir = |v: &mut Vec<(&'static str, String, String)>, group: &'static str, dir: &str| {
+        if let Ok(rd) = std::fs::read_dir(format!("{root}/{dir}")) {
+            let mut fs: Vec<_> = rd.map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "oxs")).collect();
+            fs.sort();
+            for f in fs {
+                v.push((group, f.display().to_string(), std::fs::read_to_string(&f).unwrap()));
+            }
+        }
+    };
+    add_dir(&mut v, "syntax-corpus", "oxiscript/oxiscript-syntax/tests/corpus/valid");
+    add_dir(&mut v, "site-examples", "sites/oxiscript/examples");
+    add_dir(&mut v, "cli-fixtures", "oxiscript/oxiscript-cli/tests/fixtures");
+    add_dir(&mut v, "cli-templates", "oxiscript/oxiscript-cli/templates/common");
+    for t in ["blink", "oxiui-page", "sensor-dashboard", "touch-button"] {
+        add_dir(&mut v, "cli-templates", &format!("oxiscript/oxiscript-cli/templates/{t}"));
+    }
+    for d in ["agent_test/first_try", "agent_test/extra_first_try", "agent_test/final"] {
+        add_dir(&mut v, "agent-test", &format!("oxiscript/oxiscript-cli/tests/{d}"));
+    }
+    if let Ok(rd) = std::fs::read_dir(format!("{root}/bench/oxiperf/suites")) {
+        let mut ds: Vec<_> = rd.map(|e| e.unwrap().path()).collect();
+        ds.sort();
+        for d in ds {
+            if let Ok(rd2) = std::fs::read_dir(&d) {
+                for f in rd2.map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "oxs")) {
+                    v.push(("oxiperf-suites", f.display().to_string(), std::fs::read_to_string(&f).unwrap()));
+                }
+            }
+        }
+    }
+    for doc in ["AGENTS.md", "docs/oxiscript/llms.txt", "docs/oxiscript/grammar.md", ".claude/skills/oxiscript-authoring/SKILL.md"] {
+        for (i, b) in doc_blocks(&format!("{root}/{doc}")).into_iter().enumerate() {
+            v.push(("doc-blocks", format!("{doc}#{i}"), b));
+        }
+    }
+    for (n, s) in [("WORK", WORK), ("SORT", SORT), ("COLL", COLL), ("STRS", STRS)] {
+        v.push(("std-and-work", n.to_string(), s.to_string()));
+    }
+    v
+}
+
+fn compile_stats(src: &str) -> Option<(oxiscript_ir::opt::OptStats, Vec<String>, Vec<String>)> {
+    let o0 = std::panic::catch_unwind(|| compile_program("main", src, &mut loader(), &interfaces(), &opts(0, false))).ok()?.ok()?;
+    let o1 = std::panic::catch_unwind(|| compile_program("main", src, &mut loader(), &interfaces(), &opts(1, false))).ok()?.ok()?;
+    let before = oxiscript_ir::opt::check_module(&o0.module);
+    let after = oxiscript_ir::opt::check_module(&o1.module);
+    Some((o1.opt_stats, before, after))
+}
+
+#[test]
+fn rc_model_explains_the_lowering_and_survives_the_pass() {
+    use std::collections::BTreeMap;
+    let mut per: BTreeMap<&str, oxiscript_ir::opt::OptStats> = BTreeMap::new();
+    let mut bad = Vec::new();
+    let mut n = 0;
+    for (group, name, src) in corpus() {
+        let Some((st, before, after)) = compile_stats(&src) else { continue };
+        n += 1;
+        // everything the model explains before must still be explained after
+        if before.is_empty() && !after.is_empty() {
+            bad.push(format!("{name}: model broken by the pass: {after:?}"));
+        }
+        per.entry(group).or_default().add(&st);
+    }
+    let mut tot = oxiscript_ir::opt::OptStats::default();
+    for (g, s) in &per {
+        eprintln!(
+            "{g:16} funcs {:5} skipped {:3} retain {:5} -> {:5} release {:5} -> {:5} removed {:5.1}% own params {}/{}",
+            s.funcs, s.funcs_skipped, s.retains_before, s.retains_after, s.releases_before, s.releases_after, s.removed_percent(), s.own_params, s.params
+        );
+        tot.add(s);
+    }
+    eprintln!(
+        "{:16} funcs {:5} skipped {:3} retain {:5} -> {:5} release {:5} -> {:5} removed {:5.1}% own params {}/{}  ({n} programs)",
+        "TOTAL", tot.funcs, tot.funcs_skipped, tot.retains_before, tot.retains_after, tot.releases_before, tot.releases_after, tot.removed_percent(), tot.own_params, tot.params
+    );
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert!(n >= 90, "only {n} programs compiled");
+}
+
+const OUT_OF_FUEL: &str = "OXS-E0420";
+
+/// Identical outcomes, with the one allowed difference of a resource limit: the unoptimised
+/// program ran out of fuel (default 10M) where the optimised one is cheaper and got further.
+/// Everything before that call must be identical; the optimised program running out of fuel
+/// where the unoptimised one did not is a failure.
+fn equivalent(a: &Outcome, b: &Outcome) -> bool {
+    if a == b {
+        return true;
+    }
+    let cut = a.calls.iter().position(|c| c.contains(OUT_OF_FUEL));
+    let Some(k) = cut else { return false };
+    a.compiled == b.compiled && a.load == b.load && b.calls.len() > k && a.calls[..k] == b.calls[..k] && b.log.starts_with(&a.log)
+}
+
+fn differential(debug: bool) {
+    let mut n = 0;
+    let mut compiled = 0;
+    let mut diffs = Vec::new();
+    for (_, name, src) in corpus() {
+        n += 1;
+        let a = run(&src, 0, debug);
+        let b = run(&src, 1, debug);
+        if a.compiled {
+            compiled += 1;
+        }
+        if !equivalent(&a, &b) {
+            diffs.push(format!("{name}:\n opt0 {a:?}\n opt1 {b:?}"));
+        }
+    }
+    eprintln!("differential (debug={debug}): {n} programs, {compiled} compiled, {} diffs", diffs.len());
+    for d in &diffs {
+        eprintln!("{d}");
+    }
+    assert!(diffs.is_empty(), "{} optimised/unoptimised differences", diffs.len());
+}
+
+#[test]
+fn opt_differential_linked() {
+    differential(false);
+}
+
+/// Every corpus program, optimised, under the debug runtime (`stale_object` = trap 65 on any
+/// use of a freed object, freed memory poisoned with 0xDD).
+#[test]
+fn opt_differential_linked_debug() {
+    differential(true);
+}
+
+#[test]
+fn opt_never_hits_stale_object() {
+    for (_, name, src) in corpus() {
+        let b = run(&src, 1, true);
+        for c in &b.calls {
+            assert!(!c.contains("/65/") && !c.contains("StaleObject"), "{name}: stale_object under the debug runtime: {c}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------- unit tests of the pass
+
+fn ir(text: &str) -> oxiscript_ir::Module {
+    oxiscript_ir::parse_module(text).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn pass_removes_borrow_pair_without_barrier_and_keeps_it_across_a_call() {
+    let m = ir(r#"oxiir 1
+module "t"
+type S = struct { s: str }
+import @h.f = "host:log@1" "write" (i32, u8, str) -> void
+func @keep(%o: ref S) -> i32 {
+entry:
+  %a: str = getfield S.s %o
+  retain %a
+  %n: i32 = str.len %a
+  release %a
+  ret %n
+}
+func @barrier(%o: ref S) -> i32 {
+entry:
+  %a: str = getfield S.s %o
+  retain %a
+  %z: u8 = const 2
+  %c: i32 = const 0
+  call @h.f(%c, %z, %a)
+  %n: i32 = str.len %a
+  release %a
+  ret %n
+}
+"#);
+    let mut o = m.clone();
+    let st = oxiscript_ir::opt::optimize(&mut o, 1);
+    assert_eq!(st.funcs_skipped, 0, "{st:?}");
+    assert!(oxiscript_ir::opt::check_module(&o).is_empty());
+    let (r, l) = oxiscript_ir::opt::count_rc(&o);
+    assert_eq!((r, l), (1, 1), "first pair removed, the one around the host call kept:\n{}", oxiscript_ir::print_module(&o));
+}
+
+#[test]
+fn pass_keeps_retain_that_makes_a_struct_look_shared() {
+    // retain x; is_unique x; release x: removing the pair would make `is_unique` true
+    let m = ir(r#"oxiir 1
+module "t"
+type S = struct { v: i32 }
+func @cow(%p: own ref S) -> i32 {
+entry:
+  retain %p
+  %u: bool = is_unique %p
+  release %p
+  release %p
+  %z: i32 = const 0
+  ret %z
+}
+"#);
+    let mut o = m.clone();
+    oxiscript_ir::opt::optimize(&mut o, 1);
+    assert_eq!(oxiscript_ir::opt::count_rc(&o), (1, 2), "{}", oxiscript_ir::print_module(&o));
+}
+
+#[test]
+fn pass_turns_retain_consume_release_into_a_move() {
+    let m = ir(r#"oxiir 1
+module "t"
+type S = struct { s: str }
+func @link(%a: ref S, %b: str) -> void {
+entry:
+  %c: str = str.concat %b, %b
+  retain %c
+  setfield S.s %a, %c
+  release %c
+  ret
+}
+"#);
+    let mut o = m.clone();
+    oxiscript_ir::opt::optimize(&mut o, 1);
+    let (r, l) = oxiscript_ir::opt::count_rc(&o);
+    assert_eq!((r, l), (0, 0), "{}", oxiscript_ir::print_module(&o));
+    assert!(oxiscript_ir::opt::check_module(&o).is_empty());
+}
+
+#[test]
+fn pass_keeps_moves_of_cycle_capable_types() {
+    let m = ir(r#"oxiir 1
+module "t"
+type N = struct { next: ref N? }
+func @link(%a: ref N, %b: own ref N?) -> void {
+entry:
+  retain %b
+  setfield N.next %a, %b
+  release %b
+  ret
+}
+"#);
+    let mut o = m.clone();
+    oxiscript_ir::opt::optimize(&mut o, 1);
+    assert_eq!(oxiscript_ir::opt::count_rc(&o), (1, 1));
+}
+
+#[test]
+fn pass_does_not_move_a_borrowed_value_it_cannot_own() {
+    // %b is borrowed (count 0): `retain; consume; release` is a model violation (release at 0) and the
+    // function is left alone rather than "fixed".
+    let m = ir(r#"oxiir 1
+module "t"
+type N = struct { next: ref N? }
+func @link(%a: ref N, %b: ref N?) -> void {
+entry:
+  retain %b
+  setfield N.next %a, %b
+  release %b
+  ret
+}
+"#);
+    let mut o = m.clone();
+    let st = oxiscript_ir::opt::optimize(&mut o, 1);
+    assert_eq!(st.funcs_skipped, 1);
+    assert_eq!(o, m);
+}
+
+// ---------------------------------------------------------------- measurements (ignored)
+
+fn comp(src: &str, opt: u8, m: RuntimeMode) -> Vec<u8> {
+    compile_program("", src, &mut oxiscript_check::NoLoader, &interfaces(), &Options { runtime: m, opt_level: opt, ..Options::default() })
+        .unwrap_or_else(|e| panic!("{e}"))
+        .wasm
+}
+
+fn limits_big() -> Limits {
+    Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: 4096, ..Limits::default() }
+}
+
+fn fuel_of(wasm: &[u8], export: &str, arg: i32) -> (u64, String) {
+    let env = env_with_limits(limits_big());
+    let mut rt = env.host.instantiate(wasm, Grants::all()).unwrap();
+    let r = rt.call_export(export, &[Value::I32(arg)]).map(|v| format!("{v:?}")).unwrap_or_else(|e| e.to_string());
+    (rt.last_fuel_used(), r)
+}
+
+const OPS: &[(&str, &str)] = &[
+    ("empty loop", "total += 1;"),
+    ("new class", "const nd = new Node(i); total += nd.v;"),
+    ("template int", "const s = `k${i}`; total += s.byteLength;"),
+    ("str concat", "const s = \"ab\" + \"cd\"; total += s.byteLength;"),
+    ("array push x4", "const a: i32[] = []; for (let j = 0; j < 4; j++) { a.push(j); } total += a.length;"),
+    ("array lit", "const a: i32[] = [1, 2, 3]; total += a.length;"),
+    ("struct in array", "const a: Pt[] = []; a.push({ x: 1, y: i }); total += a.length;"),
+    ("struct copy", "const p: Pt = { x: 1, y: i }; const q = p; total += q.x;"),
+    ("closure", "const f = (k: i32) => k + i; total += f(1);"),
+    ("linked list push", "const nd = new Node(i); nd.next = head; head = nd; total += 1;"),
+];
+
+fn op_src(body: &str) -> String {
+    format!(
+        "import {{ Log }} from \"host:log\";\nstruct Pt {{ x: i32; y: i32; }}\nclass Node {{ next: Node | null; v: i32; constructor(v: i32) {{ this.next = null; this.v = v; }} }}\n@host export function work(n: i32): i32 {{ let total = 0; let head: Node | null = null; for (let i = 0; i < n; i++) {{ {body} }} return total; }}\nexport function main(log: Log): void {{ log.write(2, \"up\"); }}\n"
+    )
+}
+
+/// Fuel per loop iteration for single operations: Stub, Linked opt 0, Linked opt 1.
+#[test]
+fn fuel_table_stub_linked_opt0_opt1() {
+    eprintln!("{:18} {:>8} {:>10} {:>10} {:>8} {:>8}", "operation", "stub", "linked-o0", "linked-o1", "o0/stub", "o1/stub");
+    let n = 1000;
+    for (name, body) in OPS {
+        let src = op_src(body);
+        let (fs, rs) = fuel_of(&comp(&src, 0, RuntimeMode::Stub), "work", n);
+        let (f0, r0) = fuel_of(&comp(&src, 0, RuntimeMode::Linked), "work", n);
+        let (f1, r1) = fuel_of(&comp(&src, 1, RuntimeMode::Linked), "work", n);
+        assert_eq!(r0, r1, "{name}: result differs between opt0 and opt1");
+        assert_eq!(rs, r1, "{name}: result differs between stub and opt1");
+        let (s, a, b) = (fs / n as u64, f0 / n as u64, f1 / n as u64);
+        eprintln!("{name:18} {s:8} {a:10} {b:10} {:8.2} {:8.2}", a as f64 / s as f64, b as f64 / s as f64);
+    }
+}
+
+#[test]
+fn sort_30k_fuel() {
+    for opt in [0u8, 1] {
+        let wasm = comp(SORT, opt, RuntimeMode::Linked);
+        let (f, r) = fuel_of(&wasm, "bigSort", 30_000);
+        let (fb, rb) = fuel_of(&wasm, "big", 30_000);
+        let (fbuild, _) = fuel_of(&wasm, "buildOnly", 30_000);
+        eprintln!("opt{opt}: build only {fbuild}; sort part {}", f - fbuild);
+        let env = env();
+        let mut rt = env.host.instantiate(&wasm, Grants::all()).unwrap();
+        let def = rt.call_export("bigSort", &[Value::I32(30_000)]).map(|_| "ok".to_string()).unwrap_or_else(|e| e.to_string());
+        eprintln!("opt{opt}: bigSort(30000) fuel {f} {r}; big(30000) (+isSortedBy) fuel {fb} {rb}; under the DEFAULT 10M limit: {def}");
+    }
+}
+
+#[test]
+#[ignore = "wall time; run with --release -- --ignored --nocapture"]
+fn wall_time_min_median_of_5() {
+    let progs: Vec<(&str, String, &str, i32)> = vec![
+        ("work(20000)", WORK.to_string(), "work", 20_000),
+        ("array lit", op_src("const a: i32[] = [1, 2, 3]; total += a.length;"), "work", 20_000),
+        ("struct copy", op_src("const p: Pt = { x: 1, y: i }; const q = p; total += q.x;"), "work", 20_000),
+        ("sort 30k", SORT.to_string(), "bigSort", 30_000),
+    ];
+    for (name, src, export, arg) in progs {
+        let mut row = format!("{name:14}");
+        for (label, opt, mode) in [("stub", 0u8, RuntimeMode::Stub), ("linked-o0", 0, RuntimeMode::Linked), ("linked-o1", 1, RuntimeMode::Linked)] {
+            let wasm = comp(&src, opt, mode);
+            let mut ts = vec![];
+            for _ in 0..5 {
+                let env = env_with_limits(limits_big());
+                let mut rt = env.host.instantiate(&wasm, Grants::all()).unwrap();
+                let t = Instant::now();
+                let _ = rt.call_export(export, &[Value::I32(arg)]).unwrap();
+                ts.push(t.elapsed().as_micros());
+            }
+            ts.sort();
+            row.push_str(&format!(" | {label}: min {} med {} us", ts[0], ts[2]));
+        }
+        eprintln!("{row}");
+    }
+}
+
+#[test]
+#[ignore = "probe"]
+fn cyc_probe() {
+    for (n, body) in [(600_000u32, "const a = new P(); a.other = a;"), (1_000_000, "const a = new P(); a.other = a;")] {
+        let src = format!(
+            "import {{ Log }} from \"host:log\";\nclass P {{ other: P | null; pad: i64; constructor() {{ this.other = null; this.pad = 0; }} }}\nexport function main(log: Log): void {{\n  for (let i = 0; i < {n}; i++) {{ {body} }}\n  log.write(2, \"done\");\n}}\n"
+        );
+        eprintln!("--- {body}");
+        for opt in [0u8, 1] {
+            let wasm = comp(&src, opt, RuntimeMode::Linked);
+            let env = env_with_limits(Limits { fuel_per_call: u64::MAX / 4, ..Limits::default() });
+            let t = Instant::now();
+            let r = env.host.instantiate(&wasm, Grants::all()).map(|rt| (rt.last_fuel_used(), rt.memory_pages()));
+            eprintln!("n {n} opt {opt}: {:?} {:?}", r.map_err(|e| e.to_string()), t.elapsed());
+        }
+    }
+}
+
+/// `OXS_SRC=file.oxs cargo test ... dump_ir -- --ignored --nocapture`: the IR before and after the pass.
+#[test]
+#[ignore = "prints the IR of $OXS_SRC at opt 0 and opt 1"]
+fn dump_ir() {
+    let src = std::fs::read_to_string(std::env::var("OXS_SRC").unwrap()).unwrap();
+    for opt in [0u8, 1] {
+        let o = compile_program("", &src, &mut oxiscript_check::NoLoader, &interfaces(), &Options { opt_level: opt, ..Options::default() }).unwrap();
+        println!("=== opt {opt}: {:?}\n{}", o.opt_stats, oxiscript_ir::print_module(&o.module));
+    }
+}
+
+#[test]
+#[ignore = "writes $TMPDIR/*.wat for inspection"]
+fn dump_wat() {
+    let dir = std::env::var("TMPDIR").unwrap();
+    for (n, src) in [("sort", SORT), ("work", WORK)] {
+        for opt in [0u8, 1] {
+            let w = comp(src, opt, RuntimeMode::Linked);
+            let t = wasmprinter::print_bytes(&w).unwrap();
+            std::fs::write(format!("{dir}/{n}_o{opt}.wat"), t).unwrap();
+        }
+    }
+}

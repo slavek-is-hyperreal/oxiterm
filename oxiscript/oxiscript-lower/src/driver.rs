@@ -28,6 +28,11 @@ pub struct Options {
     /// When `runtime == RuntimeMode::Linked`, link the debug build of `oxiscript-rc`
     /// (requires the `debug-runtime` feature of `oxiscript-wasm`).
     pub debug_runtime: bool,
+    /// OxiIR optimisation level (stage 8.Perf): 0 = exactly what the lowering emitted
+    /// (the reference for the differential harness), 1 = retain/release elision
+    /// (`oxiscript_ir::opt`). `Options::default()` reads the environment variable `OXI_OPT`
+    /// (`0` or `1`) when set, so a whole test suite can run at either level.
+    pub opt_level: u8,
 }
 
 impl Default for Options {
@@ -39,6 +44,7 @@ impl Default for Options {
             target: oxiscript_wasm::Target::Device,
             max_instantiations: crate::MAX_INSTANCES,
             debug_runtime: false,
+            opt_level: default_opt_level(),
         }
     }
 }
@@ -52,6 +58,16 @@ pub struct CompileOutput {
     pub notes: Vec<Diagnostic>,
     /// Number of generic instantiations created during lowering.
     pub instantiations: usize,
+    /// Static retain/release numbers of the optimiser (all zero effect at `opt_level` 0).
+    pub opt_stats: ir::opt::OptStats,
+}
+
+/// Default optimisation level (see [`Options::opt_level`]).
+pub const DEFAULT_OPT_LEVEL: u8 = 0;
+
+/// [`DEFAULT_OPT_LEVEL`], or the value of the environment variable `OXI_OPT` when set.
+pub fn default_opt_level() -> u8 {
+    std::env::var("OXI_OPT").ok().and_then(|v| v.parse::<u8>().ok()).unwrap_or(DEFAULT_OPT_LEVEL)
 }
 
 /// A lowered program: the module and the capabilities (`needs`, in `oxi_init` order) it uses.
@@ -646,6 +662,8 @@ pub fn compile_program(
         notes,
         instantiations,
     } = lower_with_budget(&mut ck, interfaces, opts.lower_all, opts.max_instantiations)?;
+    let mut module = module;
+    let opt_stats = ir::opt::optimize(&mut module, opts.opt_level);
     let errs = ir::host::verify_with_interfaces(&module, ir::VerifyOptions::default(), interfaces);
     if !errs.is_empty() {
         return Err(Diagnostics(
@@ -662,6 +680,7 @@ pub fn compile_program(
         validate_output: opts.validate_output,
         target: opts.target,
         debug_runtime: opts.debug_runtime,
+        opt: opts.opt_level,
         ..oxiscript_wasm::CompileOptions::default()
     };
     let wasm = oxiscript_wasm::compile(&module, &copts).map_err(|d| convert_wasm(&d))?;
@@ -671,6 +690,7 @@ pub fn compile_program(
         needs,
         notes,
         instantiations,
+        opt_stats,
     })
 }
 
