@@ -4,10 +4,14 @@ Status: draft plan, 2026-11-30. Inputs: `docs/research/teaching-programming.md` 
 
 ## 0. Owner decisions this plan implements
 
+**Decided** (owner, up to 2026-11-30, and the follow-up answers of **2026-12-01**; marked "decided" throughout; everything marked guess is still open):
+
 1. Two separate courses with different designs. Adults start with a placement survey; children do not.
-2. Anonymous aggregate counters are allowed, with a notice, an opt-out, no personal data and nothing sent before the notice has been shown.
-3. The "fix semicolon" button and the `==` hint exist, but only as the last rung of a hint ladder; the course must not pass itself.
-4. The Polish course uses Polish identifiers and program output, ASCII only (`zycia`, never `życia`), and one glossary file drives all translations, including the spoken readings of code symbols.
+2. Anonymous aggregate counters are allowed, with a notice, an opt-out (plus Global Privacy Control / Do-Not-Track), no personal data and nothing sent before the notice has been shown. **2026-12-01: the owner enables them on his own responsibility ("włącz je na moją odpowiedzialność"); the Cloudflare log check stays as a task of the telemetry slice but no longer blocks enabling.**
+3. The "fix semicolon" button and the `==` hint exist, but only as the last rung of a hint ladder; the course must not pass itself. **2026-12-01: the learner types `;` from lesson one; no auto-insertion.**
+4. The Polish courses use Polish identifiers and program output, ASCII only (`zycia`, never `życia`), and one glossary file drives translations. **2026-12-01: keywords and built-ins are NEVER translated and get no Polish "readings" (no "oddaj" for `return`): things proper to the language stay as in the language ("we do not want to be like COBOL"). Reading *operators and symbols* aloud (`===`, `&&`) stays as a learning aid, described as explanation, not translation of the language.**
+5. **2026-12-01 (lead):** Polish ASCII identifiers in the Polish adult course too (one rule, glossary-driven, same as the children). The English course uses English identifiers. The "OxiScript in 10 minutes" page for programmers may use English identifiers in both languages.
+6. **2026-12-01:** sessions with children: parental consent, no recordings, notes only (approved).
 
 ## 1. Principles carried over from the research (what every lesson obeys)
 
@@ -28,8 +32,10 @@ Status: draft plan, 2026-11-30. Inputs: `docs/research/teaching-programming.md` 
 
 ### 2.1 Child course: "Kurs dla młodych" (working name)
 
-* **Target age band: 11-14 (klasy V-VIII). Lower bound 11 is firm in the sense that the only primary evidence I read puts the language-design target at about 11 (Hedy: "novices from the age of about 11 ... able to reason at the formal operational stage", R 3.2, FT). Under 11: out of scope; the literature I read for that age uses block or tangible tools (ScratchJr, R 3.2/3.4) and we have none. Upper bound 14 is a convenience (**guess**): beyond that the adult course is the better fit.**
-* Why not 10 or younger: productive-failure benefits are weaker in primary school (R 2.6, E1), and our text-only output has no visual reward (R 3.1). A guess: ages 9-10 with a parent could work through K1 but the course is not designed for it.
+* **Target age band: 11-14, grades about V/VI to VIII (age band is now argued against the Polish curriculum; the 2026-12-01 owner question "when does school introduce programming").** What I verified on the official page `https://zpe.gov.pl/podstawa-programowa/szkola-podstawowa/informatyka` (page headed "rok szkolny 2025/2026", i.e. the current text, regulation not named on the page): **klasy IV-VI**, dział II: the learner "projektuje, tworzy i zapisuje w wizualnym języku programowania" (II.1) simple algorithms with sequential, conditional and iterative commands (II.1a) and a simple program controlling a robot or an object on screen (II.1b); in the implementation conditions: "stawiane są pierwsze kroki w tekstowym języku programowania". **Klasy VII-VIII**: the learner "projektuje, tworzy i testuje programy"; programs use input/output, arithmetic and logical expressions and conditional instructions (II.1), and basic algorithms (I.2); the page does not name the language, so *that it is a text language in VII-VIII is my inference, not the text*. **Klasy I-III** are not on that page (not verified by me; the lead's note says simple command sequences in visual tools). **The new core curriculum** (Dz.U. 2026 poz. 378, in force from 1 September 2026 in grade IV, later grades in later years) keeps algorithms and programming and adds AI, data processing and cybersecurity: I could confirm this only from IBE training material and press via search snippets, **not from the regulation text; treat as unverified** (`https://www.ibe.edu.pl/files/Reforma26/Materialy_szkoleniowe/_nowa%20pp_%20materialy%20szkoleniowe_informatyka.pdf`). The lead also reports that `<`/`>` are met in grade IV (publisher plan "Matematyka z plusem"; **I did not verify this**); negative integers are a klasy IV-VI item taught in klasa VI (official maths page, R 3.3, verified).
+  * **Conclusion (decided as the working band, 2026-12-01; the reasoning is mine):** our course is a **text** course. School gives visual programming (Scratch-like: sequence, loops, conditions) in IV-VI, and text programming with logic expressions in VII-VIII. So the course fits as a **bridge from Scratch to a text language, for grade VI-VIII (about 12-14), possible from V (11) for a child who already did Scratch**. The Hedy target (about 11, formal-operational reasoning, R 3.2, FT) agrees with the lower bound.
+  * **Grade each kids level assumes (guess, to be checked with a teacher):** K1 (variables, order, trace): end of V, a child who has used Scratch variables. K2 (`bool`, comparisons, `if`): VI. `<=`/`>=` in K2.5: VI-VII (inequalities as a topic come in VII-VIII, `≤` appears earlier as notation). K3 (loops, counters, `%`): VI-VII (remainder is klasa IV). K4 (functions, mini project): VII. K5 (lists, `f64`, the dot vs comma): VII-VIII. Negative numbers are never needed in the kids course (K2.4 uses none).
+  * **9-10-year-olds are not targeted**, for three reasons: the school itself uses visual tools for them (IV-VI), so a text-only course is the wrong medium (R 3.4 block-based gave better introductory outcomes); productive-failure and exploration benefits are weaker in primary school (R 2.6, E1); and our output is text only with no visual reward (R 3.1). A parent may still try K1 with a younger child; that is not a design goal.
 * Maths assumed (official core curriculum, klasy IV-VIII, R 3.3): natural numbers and comparing them, division with remainder (klasa IV). **Not assumed:** negative numbers (klasa VI), `<=`/`>=` as active knowledge (inequalities are a klasy VII-VIII topic; `≤` appears as notation earlier), decimals with a *comma* (klasy IV-V) and therefore `2.5` with a dot.
 * Reading: short sentences (PL prose is already about 5-9 words per sentence, Audit); at most 6 prose lines before an interaction (guess).
 * Context: a small text game world (lives, points, a robot, a riddle bot, a shop). Output stays text; a drawing or a canvas host is a possible later addition and is **not planned here**.
@@ -85,14 +91,14 @@ Evidence: Hedy removes syntax at first and adds it back one element per level, d
 
 | Level | Page behaviour | Learner types | Switches on when |
 |---|---|---|---|
-| **S0** | The page wraps the learner's lines in the generated `main` and hides `import`, `export`, `main`, `Log`, `log.write(2, ...)` (the learner uses a Polish `pokaz(...)` line, translated by the page); the learner types `;` from the first lesson, with the learner-sentence-first diagnostic and the hint ladder (section 6). **Open question 6: should S0 instead insert `;` for the learner?** Not decided here, because owner decision 3 says the course must not pass itself. Warnings are suppressed. Only `i32`, `string`, `bool`. | statements, `let`, `=`, `pokaz` | start of both courses (adult route A0, child K1) |
+| **S0** | The page wraps the learner's lines in the generated `main` and hides `import`, `export`, `main`, `Log`, `log.write(2, ...)` (the learner uses a Polish `pokaz(...)` line, translated by the page); the learner types `;` from the first lesson, with the learner-sentence-first diagnostic and the hint ladder (section 6). **Decided 2026-12-01: no auto-insertion; the learner types `;` from lesson one.** Warnings are suppressed. Only `i32`, `string`, `bool`. | statements, `let`, `=`, `pokaz` | start of both courses (adult route A0, child K1) |
 | **S1** | Scaffold still hidden. A missing `;` produces a learner sentence first; a fix is offered only as the last hint rung (section 6). `==` gives the explanation of `===` with its spoken form; the fix is again the last rung. | + `;`, `const`, templates, comparisons, `if`, `for` | child K2.1; adult A1.2 |
 | **S2** | Scaffold shown once, explained ("the stage the program plays on"), then learner may edit it. Function signatures with types are typed. Warnings on. | + `function`, parameters, `: type`, `return`, `import` | child K4.1; adult A2.1 |
 | **S3** | Full checker output including codes (`OXS-E....` shown with a link). All number types, `as`, `Result`, generics, `T \| null`. | everything in the core language | child K5 (partly); adult A4 onwards |
 | **S4** | Everything, including `struct`, `class`, `union`, `law`. | + data types | adult A5+, child after the course |
 
 Specific teaching uses of strictness (carried from the audit D5):
-* `;` is taught from the first lesson as "where one instruction ends", with the last-resort fix only at the end of the ladder. Hedy defers punctuation (principle 4, R 4.3); deferring it here would mean auto-insertion, which is open question 6.
+* `;` is taught from the first lesson as "where one instruction ends", with the last-resort fix only at the end of the ladder. Hedy defers punctuation (principle 4, R 4.3); deferring it here would have meant auto-insertion, which the owner rejected (2026-12-01).
 * `===` is the only equality form, read "is equal to"; `=` is read "becomes". `==` is never taught, only caught (the existing `OXS-E0005`), with a message that uses the spoken forms.
 * Types: S0-S2 use exactly one number type, `i32`. `f64`, `as` and `toFixed` get a lesson of their own at S3 (R 5.1, E3).
 * Exhaustive `switch` is used as a *good* surprise after the learner has written their first `switch` (R 4.3 spirit; no direct evidence).
@@ -182,7 +188,7 @@ Authoring rule: every make-task needs all four content rungs written by a human 
 
 * On the page: events are kept **in memory only** (not in `localStorage`), accumulated per page load and sent once when the page is closed or hidden (`navigator.sendBeacon`) as one small JSON of counters. Closing the tab discards nothing but the browser may drop the last beacon; we accept a small undercount (guess: a few percent).
 * Not sent until the notice (7.4) **has been shown** (flag, or shown in this page load); the first page load shows it before any send. If the learner opted out (or the browser sends the **Global Privacy Control** or Do-Not-Track signal; our choice, guess), the in-memory counters are discarded and nothing is sent.
-* Server side: one Cloudflare Worker endpoint that increments rows `(day, course, lesson, counter, key) -> n` in a small database (D1 or KV; atomic increment preferred, so D1 **(guess)**). It stores no request data: no logging of the request body or headers by our code. Cloudflare as the network provider necessarily sees the connection (IP) while delivering it, as for any page on the site; we do not receive or store it. **This sentence must be checked against Cloudflare's actual logging settings and by someone competent in privacy law before launch: not legal advice, and children's data rules (age of consent) have not been examined.**
+* Server side: one Cloudflare Worker endpoint that increments rows `(day, course, lesson, counter, key) -> n` in a small database (D1 or KV; atomic increment preferred, so D1 **(guess)**). It stores no request data: no logging of the request body or headers by our code. Cloudflare as the network provider necessarily sees the connection (IP) while delivering it, as for any page on the site; we do not receive or store it. **Task of the telemetry slice (decided 2026-12-01: no longer a blocker, the owner enables the counters on his own responsibility): check this sentence against Cloudflare's actual logging settings. For the record: no legal review was done and children's-data rules (age of consent) have not been examined; that risk is the owner's.**
 * Abuse: rate limit and a maximum counter size per request; unknown counter names are ignored. Counters can be inflated by a hostile client (guess: acceptable, the data is for steering lessons, not for decisions with consequences).
 * Deploy: the endpoint and its database binding are created by the lead via wrangler as for the other sites; **no tokens in the repo**.
 
@@ -267,10 +273,11 @@ One file, `sites/course/glossary.json`. Every identifier used in `.oxs` and ever
 Rules:
 * In lesson files: `{{id}}` inserts the term in the lesson's language (in prose and in code), `{{say:===}}` inserts the spoken reading, `{{ps:===}}` the read-aloud item.
 * Build-time substitution produces one `.oxs` per language; the **CI test fails on any non-ASCII byte in a generated `.oxs` (identifiers, output strings, comments), on a substituted identifier that is not a valid OxiScript identifier, is a keyword, or is not unique within its language**, on a missing language entry, on a term used but not defined and on a term defined but unused (translation is then mechanical: add a column, run the check).
-* Keywords (`function`, `return`) stay English in all courses: changing the language itself is out of scope and is not requested. **A reading-aloud entry exists for each keyword** (`return` = "oddaj", `if` = "jesli") so that vocalisation (R 4.2) still works in Polish even though the keyword is English.
+* **Decided 2026-12-01:** keywords and built-ins (`function`, `return`, `if`, `for`, `range`, `Result`, `repeat`, ...) are never translated and never given Polish equivalents in the glossary. The glossary's `symbols` section holds only *explanations for reading operators aloud* (`===` "jest równe", `&&` "i jednocześnie"), a learning aid in the spirit of R 4.2, not a translation of the language. Reading aloud of keywords is the English word itself. (Superseded guess: an earlier draft proposed `oddaj` for `return`; the owner rejected it.)
 * Polish ASCII is ugly in output text (`Zostalo zyc`). Decision is the owner's; it is applied to **code and program output only**; prose around it uses normal Polish.
+* **Decided 2026-12-01 (lead):** the rule is one for all PL courses: identifiers and program output are Polish ASCII from the glossary, in the kids and the adult course. The English course uses English identifiers from the same glossary. The "OxiScript in 10 minutes" page for programmers may use English identifiers in both site languages (it is not glossary-driven).
 * Open guess: the compile target treats identifiers as ASCII-only by this convention, not by language rule; non-ASCII identifiers may be legal in OxiScript, but that is irrelevant here.
-* Other languages later: add a column; spoken forms need a native speaker (guess; machine translation of spoken forms is risky).
+* Other languages later: add a column; the symbol explanations need a native speaker (guess; machine translation is risky).
 
 ### 8.3 Grader changes needed
 
@@ -394,7 +401,7 @@ Sizes: S = under 1 day, M = 2-4 days, L = 1-2 weeks, in lead-plus-agents effort;
 | **0** | Spikes: (a) column-preserving S0 wrapper and `pokaz` rewrite, (b) same-line import hoist, with `oxi check` evidence, (c) in-browser fix JSON exposed to `lesson.js`, (d) decide D1 vs KV for counters | S-M | the lead reads the spike notes |
 | **1** | Shared infra: file layout, glossary and its CI, front-matter validation (concept cap, symbols, ASCII), grader G1-G4, G10, G13 | M-L | existing 14 lessons still pass grader; CI green |
 | **2** | Step engine and hint ladder (G5, G6, G8) with one demo lesson in each course | L | owner plays the demo lesson |
-| **3** | Telemetry module, notice, opt-out, endpoint and storage, stats script (G12, section 7). **No sending until the legal/logging check in 7.3 is done.** | M | privacy check by the owner; no-network-before-notice test |
+| **3** | Telemetry module, notice, opt-out, endpoint and storage, stats script (G12, section 7). Cloudflare log check is a task here, **not a blocker** (decided 2026-12-01). | M | no-network-before-notice test; log check done |
 | **4** | Child K1 (5 lessons) | L | owner + 2 children, think-aloud |
 | **5** | Adult survey and A0 (3 lessons) | M-L | owner + 3 adult novices |
 | **6** | Child K2-K3 (9 lessons) | L | counters + sessions |
@@ -409,15 +416,15 @@ Why this order: infrastructure before content (the audit shows the missing mecha
 * **Largest unknown:** none of the proposed lesson sequences has been tested on a real novice; every lesson count and unlock threshold is a guess.
 * The S0 wrapper (hiding `main`) may introduce confusing line numbers or hide things that must later be unlearned (a guess at risk: a learner who never saw `main` finds the first real program confusing; mitigated by the one-time scaffold lesson A2.1/K4.1).
 * Polish ASCII output looks poor and may reduce the readability for children; acceptable per decision, but worth asking children (**guess**).
-* Telemetry legal position, especially children: not examined.
+* Telemetry legal position, especially children: not examined; the owner takes responsibility (decided 2026-12-01).
 * Evidence that predict/trace/Parsons/subgoals work comes from CS1 and school studies in other languages; none was run on OxiScript or on a gradual strictness model of this kind, and some of the sources were read only as abstracts (R section 0).
 * The cost of two courses (decision 1) is accepted but should be re-examined after slice 5 (does the child course really need different tasks?).
 
-## 15. Open questions
+## 15. Questions: answered and still open
 
-1. Age band 11-14: right? Is there a real child at 9-10 who should be supported?
-2. Children's sessions: parental consent form and no recording: acceptable?
-3. May the lead ask Cloudflare for the log settings and have the telemetry notice reviewed legally before slice 3 ships? Without this the counters stay off.
-4. Should Polish keyword readings (`oddaj` for `return`) be shown by default or on request?
-6. Should S0 insert missing semicolons for the learner (Hedy-like deferral of punctuation), or must the learner type `;` from the first lesson with only the last-resort fix? The plan assumes the latter, because owner decision 3 says the course must not pass itself.
-5. May some adult lessons stay English-only in identifiers (since adults tolerate it), or does the ASCII-Polish rule apply to both Polish courses?
+**Answered 2026-12-01:** (1) age band 11-14, argued against the curriculum in 2.1; 9-10 not targeted; (2) child sessions with parental consent, no recordings, notes only; (3) counters enabled on the owner's responsibility, log check kept as a task; (4) no Polish readings of keywords, only explanations for reading symbols; (5) Polish ASCII identifiers in the adult PL course too, English identifiers in the English course, English allowed on the programmers' page; (6) the learner types `;` from lesson one.
+
+**Still open (small):**
+1. Which grade does each kids level really match? Needs one Polish informatics teacher to confirm the guesses in 2.1.
+2. The new 2026 curriculum text (Dz.U. 2026 poz. 378) and the klasy I-III wording were not read by me; one person should read them before we claim "bridge from Scratch" in public text.
+3. Are the symbol-reading explanations (`===` "jest równe") wanted on every lesson by default or in an expandable panel? (Default proposed: expandable; the adult survey item S12 sets it.)
