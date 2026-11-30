@@ -15,13 +15,22 @@ Source of the rule: `docs/oxiscript/grammar.md` 2.7, decision D-14. Everything h
 ## Limits of slice 1 (go to the slice 2 list)
 
 * One blob with all three crates (about 1 MB); a program that uses any `rust:` import pays for it. Per-crate blobs and stripping unused exports: slice 2.
-* No generated bindings (`oxi-bindgen`), no callbacks into OxiScript, no per-build crate notice printed by the tool (the table below is the notice text), no handles (a regex is compiled per call; a cached `Regex` needs handles).
+* No generated bindings (`oxi-bindgen`), no callbacks into OxiScript, no per-build crate notice printed by the tool (the trust-model table below is the notice text), no handles (a regex is compiled per call; a cached `Regex` needs handles), no isolated build runner (build scripts of the crates run on the building machine).
 
-| crate | version | `unsafe` | dropped guarantees (grammar.md 2.7) |
-|---|---|---|---|
-| miniz_oxide | 0.9 | none (`#![forbid(unsafe_code)]`) | effects/laws analysis; failure is a trap (panic = abort) |
-| regex (with regex-automata, regex-syntax, aho-corasick, memchr) | 1.13 | not forbidden; regex-automata and memchr use it | memory safety is the crate's; ReDoS bounded by linear matching plus fuel (R3-218) |
-| serde_json (with itoa, zmij) | 1 | not forbidden | memory safety is the crate's; JSON has no NaN, so no float-bit concern |
+## Trust model (owner decision 2026-11-30) and the notice per crate
+
+* **At run time** a linked crate stays inside the Wasm sandbox. `wasm32-unknown-unknown` has no syscalls: the crate reaches the outside world only through the `host:` capabilities the program was granted in `main`. `unsafe` code in it can corrupt only this module's own linear memory, never the host. Fuel meters its CPU like all other guest code.
+* **At build time** it is different: a crate's `build.rs` and any proc-macro it (or a dependency) uses run as native code **with full access to the building machine**. Linking a crate therefore means trusting its source at build time. Slice 1 builds on the developer's machine (the bridge blob is built by `oxiscript-wasm/build.rs`, `--locked`, from the committed `Cargo.lock`, `--offline` after the first fetch); an isolated build runner is on the slice 2 list.
+
+Measured on the resolved dependency graph for `wasm32-unknown-unknown` (`cargo metadata`, all bridge features; `unsafe` counted as tokens in the sources of the dependency, tests excluded):
+
+| `rust:` module | crate and dependencies | build script | proc-macro | `unsafe` | what it drops (grammar.md 2.7) |
+|---|---|---|---|---|---|
+| `rust:miniz` | `miniz_oxide` 0.9.1 (forbids `unsafe`), `adler2` 2.0.1 (forbids it), `simd-adler32` 0.3.10 | none | none | `simd-adler32` only (36), not forbidden; the other two forbid it | analyses of effects/laws; memory safety of the program is the crate's; a panic is a trap |
+| `rust:regex` | `regex` 1.13.2 (2), `regex-automata` 0.4.19 (57), `regex-syntax` 0.8.12 (forbids it), `aho-corasick` 1.1.5 (227), `memchr` 2.8.3 (340) | none | none | yes: `regex-automata`, `aho-corasick`, `memchr` (and 2 in `regex`) | same; ReDoS bounded by linear matching plus fuel (R3-218) |
+| `rust:json` | `serde_json` 1.0.154 (16), `serde_core` 1.0.229 (2), `itoa` 1.0.19 (16), `zmij` 1.0.23 (70), `memchr` | **yes**: `serde_json`, `serde_core`, `zmij` (compiler-feature probes) | none | yes, in all of them | same; JSON has no NaN, so no float-bit concern |
+
+Common to every blob: `oxiscript-rc` (this repo; has a `build.rs` and `unsafe`, it is the runtime) and `dlmalloc` 0.2.14 (`unsafe`, no build script), `cfg-if` (none). No dependency of the three crates is a proc-macro.
 
 ## Fuel
 

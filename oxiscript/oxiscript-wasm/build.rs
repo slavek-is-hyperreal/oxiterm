@@ -168,7 +168,9 @@ fn build_wasm_lib(
         target_dir.to_str().unwrap(),
     ]);
     if !features.is_empty() {
-        cmd.args(["--features", &features.join(",")]);
+        // linked Rust crates (8.N): the committed lockfile decides the versions, and nothing is fetched here
+        // (the outer cargo already fetched the workspace's dependencies)
+        cmd.args(["--features", &features.join(","), "--offline"]);
     }
     if !debug_profile {
         cmd.arg("--release");
@@ -274,6 +276,10 @@ fn main() {
         println!("cargo:rerun-if-changed={}", bridge_dir.join("Cargo.toml").display());
         println!("cargo:rerun-if-changed={}", bridge_dir.join("build.rs").display());
         emit_rerun_dir(&bridge_dir.join("src"));
+        // The build notice (docs/stages/8.N/implementation-slice1.md, "Trust model"): per linked crate, what runs where.
+        println!("cargo:warning=rust-bridge: linked Rust crates run inside the Wasm sandbox (no syscalls; only granted host: capabilities; unsafe can corrupt only this module's memory; fuel meters CPU)");
+        println!("cargo:warning=rust-bridge: at BUILD time their build scripts run natively with full access to this machine: rust:json (serde_json, serde_core, zmij) has build scripts; rust:miniz and rust:regex have none; none uses proc-macros");
+        println!("cargo:warning=rust-bridge: unsafe: rust:miniz only in simd-adler32; rust:regex in regex-automata, aho-corasick, memchr; rust:json in serde_json, itoa, zmij (miniz_oxide and regex-syntax forbid it)");
         let flags = encoded_rustflags(&bridge_dir, &workspace_root);
         build_wasm_lib(
             &bridge_dir,
