@@ -1,7 +1,7 @@
 // A small, safe Markdown subset for the course and the generated reference pages. No dependencies.
 // Everything is escaped; only https/http links become anchors (other links are shown as their text).
 // Supported: # headings (level shifted by `shift`), paragraphs, "- ", "* " and "1. " lists (API lists "`sig` — text" get .api layout), ``` fences, | tables, > quotes,
-// ":::details Title" ... ":::" folds, **bold**, *italic*, `code`, short inline TeX ($\\le 1$, $10^6$); whole-line HTML comments are dropped.
+// ":::details Title" ... ":::" folds, ":::compare" (fences side by side), a lone ```oxs-err OXS-Exxxx fence (captioned "rejected"), **bold**, *italic*, `code`, short inline TeX ($\\le 1$, $10^6$); whole-line HTML comments are dropped.
 
 export const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -22,7 +22,7 @@ export function inlineMd(s) {
   t = esc(mathSpans(t));
   t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, text, href) => {
     const u = href.replace(/&amp;/g, '&');
-    return /^https?:\/\/[^\s"<>]+$/.test(u) ? `<a href="${esc(u)}" rel="noopener">${text}</a>` : text;
+    return /^(https?:\/\/[^\s"<>]+|\/reference\/codes\/OXS-[A-Z]\d{4}\/)$/.test(u) ? `<a href="${esc(u)}" rel="noopener">${text}</a>` : text;
   });
   t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[\s(])\*([^*\s][^*]*)\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>');
   return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[Number(i)])}</code>`);
@@ -54,6 +54,29 @@ export function mdToHtml(md, opts = {}) {
       while (used.has(id)) id = `${base}-${n++}`;
       used.add(id);
       out.push(`<h${lvl} id="${esc(id)}">${inlineMd(m[2])}</h${lvl}>`); i++; continue;
+    }
+    if ((m = /^:::compare\s*$/.exec(l))) {
+      // two or more fences side by side (stacked on a phone): ```ts is the TypeScript column, ```oxs the OxiScript one
+      const cols = []; i++;
+      while (i < lines.length && !/^:::\s*$/.test(lines[i])) {
+        const f = /^```\s*([\w-]*)/.exec(lines[i++]);
+        if (!f) continue;
+        const code = [];
+        while (i < lines.length && !/^```\s*$/.test(lines[i])) code.push(lines[i++]);
+        i++;
+        cols.push(`<figure><figcaption>${f[1] === 'ts' ? 'TypeScript' : 'OxiScript'}</figcaption>${fence(f[1] || 'text', code.join('\n'))}</figure>`);
+      }
+      i++;
+      out.push(`<div class="compare">${cols.join('')}</div>`);
+      continue;
+    }
+    if ((m = /^```\s*oxs-err\s+(OXS-[A-Z]\d{4})\s*$/.exec(l))) {
+      // a rejected example: captioned with the reason code (linked to its page)
+      const code = []; i++;
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) code.push(lines[i++]);
+      i++;
+      out.push(`<figure class="rejected"><figcaption>${esc(opts.rejected || 'Rejected by the checker:')} <a href="/reference/codes/${m[1]}/"><code>${m[1]}</code></a></figcaption>${fence('oxs-err', code.join('\n'))}</figure>`);
+      continue;
     }
     if ((m = /^```\s*([\w-]*)/.exec(l))) {
       const code = []; i++;
