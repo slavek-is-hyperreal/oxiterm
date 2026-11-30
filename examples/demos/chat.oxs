@@ -294,6 +294,7 @@ function validKey(k: string): bool {
       (b >= 65u8 && b <= 90u8) ||
       (b >= 97u8 && b <= 122u8) ||
       b === 45u8 ||
+      b === 46u8 ||
       b === 95u8;
     if (!ok) {
       return false;
@@ -564,7 +565,7 @@ class Chat {
     // The key must not stay in page state, whatever happens next.
     this.ui.set_str("key_input", "");
     if (!validKey(k)) {
-      this.setStatus("That does not look like an API key (letters, digits, - and _ only).");
+      this.setStatus("That does not look like an API key (letters, digits, dot, - and _ only).");
       return;
     }
     this.key = k;
