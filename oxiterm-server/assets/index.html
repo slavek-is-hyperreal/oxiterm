@@ -1616,6 +1616,9 @@
             if (!currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
             let codepoint = 0;
             const shift = e.shiftKey, ctrl = e.ctrlKey, alt = e.altKey;
+            // Paste shortcuts are left to the browser: it fires a `paste` event (onPaste) with the
+            // clipboard text. Swallowing them here made pasting impossible (owner, chat demo API key).
+            if (((ctrl || e.metaKey) && (e.key === 'v' || e.key === 'V')) || (shift && e.key === 'Insert')) return;
             if (e.key.length === 1) {
                 codepoint = e.key.charCodeAt(0);
             } else {
@@ -1920,6 +1923,18 @@
             buf.set(bytes, 1);
             currentSocket.send(buf);
         }
+        // Clipboard paste into the focused field: the text goes out as one 0x04 commit (same path as
+        // the soft keyboard), so long pastes such as API keys arrive whole. Line breaks become spaces,
+        // so a pasted trailing newline does not submit a form by accident.
+        function onPaste(e) {
+            if (e.target === imeInput) return;   // the soft-keyboard bridge already sends it (onImeInput)
+            if (!currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
+            const t = e.clipboardData && e.clipboardData.getData('text/plain');
+            if (!t) return;
+            e.preventDefault();
+            const text = t.replace(/\r\n|\r|\n/g, ' ').replace(/\s+$/, '');
+            if (text) sendImeText(text);
+        }
         function sendImeText(text) {
             const cps = imeTextToCodepoints(text);
             if (!cps.length) return;
@@ -2042,6 +2057,7 @@
             // 2.5/R2: Register ALL event listeners here, exactly once.
             // canvas has tabindex="0" (attested in HTML) — required for keydown.
             canvas.addEventListener('keydown',   onKeyDown);
+            document.addEventListener('paste',   onPaste);
             canvas.addEventListener('mousedown',  onMouseDown);
             canvas.addEventListener('mousemove',  onMouseMove);
             canvas.addEventListener('mouseleave', onMouseLeave);
