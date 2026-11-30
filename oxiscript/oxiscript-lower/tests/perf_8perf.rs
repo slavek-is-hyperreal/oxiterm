@@ -634,7 +634,7 @@ import { parseFloat } from "std/string";
   let s = "0.";
   for (const i of range(0, n)) { s = s + "1"; }
   const r = parseFloat(s);
-  return r === null ? 0 : 1;
+  switch (r.kind) { case "ok": return 1; case "err": return 0; }
 }
 @host export function pfBase(n: i32): i32 {
   let s = "0.";

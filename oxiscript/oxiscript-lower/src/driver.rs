@@ -63,7 +63,7 @@ pub struct CompileOutput {
 }
 
 /// Default optimisation level (see [`Options::opt_level`]).
-pub const DEFAULT_OPT_LEVEL: u8 = 0;
+pub const DEFAULT_OPT_LEVEL: u8 = 1;
 
 /// [`DEFAULT_OPT_LEVEL`], or the value of the environment variable `OXI_OPT` when set.
 pub fn default_opt_level() -> u8 {

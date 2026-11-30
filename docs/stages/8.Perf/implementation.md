@@ -1,6 +1,6 @@
 # 8.Perf slice 1: retain/release elision, code generator peephole, cheaper literals and decimal text
 
-Status: slice 1 implemented, **off by default** (`DEFAULT_OPT_LEVEL = 0`) because two fuel targets are missed (`struct in array` 1.91x, 30k sort 17.8M > 10M); `Options::opt_level = 1` or `OXI_OPT=1` switches it on, the lead flips the default. At level 0 nothing changes (fuel tables in std.md stay valid, OxiPerf input unchanged). Slice 2 is listed at the end.
+Status: slice 1 implemented and **on by default** (`DEFAULT_OPT_LEVEL = 1`, owner decision D-42 after the BAD ACTOR round); `Options::opt_level = 0` or `OXI_OPT=0` is the unoptimised reference for the differential harness. The two fuel targets below (struct in array 1.91x, 30k sort 17.8M > 10M) are still missed and move to slice 2.
 
 ## What was found first (it changed the plan)
 
