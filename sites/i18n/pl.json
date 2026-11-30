@@ -1131,6 +1131,7 @@
       "later": "Później"
     },
     "reference": {
+      "rejected": "Odrzucone przez sprawdzacz:",
       "englishNote": "Ta strona jest wygenerowana z dokumentacji projektu i jest po angielsku. Komunikaty kompilatora zostają po angielsku; ich tłumaczenia są w planach.",
       "items": {
         "changelog": {
