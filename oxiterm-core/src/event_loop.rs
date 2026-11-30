@@ -89,6 +89,8 @@ pub struct EventLoop {
     pub teletype: crate::teletype::Teletype,
     /// The render that is about to run was caused by a keystroke of the `A5` line editor.
     teletype_solicited: bool,
+    /// Bumped whenever the document is replaced (navigation). A5 menu numbers are bound to it.
+    page_gen: u64,
     /// Correlation table maps child nodes to parent IDs.
     pub parent_map: HashMap<NodeId, NodeId>,
     /// Active interactive nodes array.
@@ -399,6 +401,7 @@ impl EventLoop {
             aria_cache: oxiterm_a11y::AriaCache::new(),
             teletype: crate::teletype::Teletype::new(),
             teletype_solicited: false,
+            page_gen: 0,
             parent_map: HashMap::new(),
             focusable_nodes: Vec::new(),
             focused_node: None,
@@ -456,6 +459,7 @@ impl EventLoop {
     /// after a document swap.
     pub fn update_doc(&mut self, new_doc: THTMLDocument) {
         self.doc = new_doc;
+        self.page_gen = self.page_gen.wrapping_add(1);
         self.for_template_cache.clear();
         self.active_drag = None;
         self.input_caret = None;
@@ -1824,8 +1828,9 @@ impl EventLoop {
                 let Some(choice) = self.teletype.choices.get(n - 1).cloned() else {
                     return EventOutcome::Handled { needs_render: false };
                 };
-                // The menu on paper may be older than the page: refuse a stale number.
-                if !self.focusable_nodes.contains(&choice.id) {
+                // The menu on paper may be older than the page (a navigation inside the print
+                // gap reuses NodeIds): refuse a number whose menu is not of the current page.
+                if self.teletype.printed_gen != self.page_gen || !self.focusable_nodes.contains(&choice.id) {
                     self.teletype.force_reprint();
                     let _ = self.frame_sink.send_teletype(b"The page has changed; printing it again.\r\n");
                     self.teletype_solicited = true;
@@ -1858,9 +1863,11 @@ impl EventLoop {
             Command::SetValue { id, value } => {
                 let Some(value) = value else {
                     let _ = self.frame_sink.send_teletype(b"(kept)\r\n> ");
-                    return EventOutcome::Handled { needs_render: false };
+                    // A page print held back while the value was typed comes out now.
+                    self.teletype_solicited = true;
+                    return EventOutcome::Handled { needs_render: true };
                 };
-                if !self.focusable_nodes.contains(&id) {
+                if self.teletype.printed_gen != self.page_gen || !self.focusable_nodes.contains(&id) {
                     self.teletype.force_reprint();
                     let _ = self.frame_sink.send_teletype(b"The page has changed; printing it again.\r\n");
                     self.teletype_solicited = true;
@@ -2072,7 +2079,7 @@ impl EventLoop {
                 }
             }
             InputEvent::CapabilityResponse(raw) => {
-                info!("Received DA1 response: {}", String::from_utf8_lossy(&raw));
+                info!("Received DA1 response: {}", raw.escape_ascii());
                 let mut profile = self.session.terminal_profile.write();
                 let before = profile.archaic_level;
                 profile.parse_da1_response(&raw);
@@ -2188,8 +2195,11 @@ impl EventLoop {
                 &self.focusable_nodes, &*state_guard, layout_cols,
             );
             let solicited = std::mem::take(&mut self.teletype_solicited);
-            if let Some(bytes) = self.teletype.on_page(page, self.now, solicited) {
-                if let Ok(true) = self.frame_sink.send_teletype(&bytes) {
+            if let Some(bytes) = self.teletype.prepare_page(page, self.now, solicited, self.page_gen) {
+                let written = matches!(self.frame_sink.send_teletype(&bytes), Ok(true));
+                // A dropped print must not switch the menu: the paper still shows the old page.
+                self.teletype.commit(written);
+                if written {
                     self.frame_limiter.record_frame(self.now);
                 }
             }

@@ -156,7 +156,8 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Mode {
     Menu,
-    Value(NodeId),
+    /// Waiting for an input's value; the flag is "masked" (a password), fixed when prompted.
+    Value(NodeId, bool),
 }
 
 /// The line editor and the print bookkeeping of one `A5` session.
@@ -170,6 +171,20 @@ pub struct Teletype {
     pub choices: Vec<Choice>,
     force: bool,
     greeted: bool,
+    /// Last Enter character seen (CR or LF), to fold CR LF / LF CR into one Enter.
+    last_eol: Option<char>,
+    /// Page generation (see `EventLoop::page_gen`) of the menu on paper.
+    pub printed_gen: u64,
+    /// A print that was handed out but not yet confirmed by [`Teletype::commit`].
+    pending: Option<Pending>,
+}
+
+#[derive(Debug)]
+struct Pending {
+    fp: Option<u64>,
+    now: MonoTime,
+    choices: Vec<Choice>,
+    gen: u64,
 }
 
 impl Default for Teletype {
@@ -189,6 +204,9 @@ impl Teletype {
             choices: Vec::new(),
             force: true,
             greeted: false,
+            last_eol: None,
+            printed_gen: 0,
+            pending: None,
         }
     }
 
@@ -199,14 +217,32 @@ impl Teletype {
 
     /// True while an input is waiting for its value.
     pub fn awaiting_value(&self) -> bool {
-        matches!(self.mode, Mode::Value(_))
+        matches!(self.mode, Mode::Value(..))
     }
 
-    /// Decides whether `page` is printed now and returns the bytes if so. `solicited` is true
-    /// when a keystroke caused this render. Updates the menu only when it prints.
-    pub fn on_page(&mut self, page: Page, now: MonoTime, solicited: bool) -> Option<Vec<u8>> {
+    /// Decides whether `page` is printed now and returns the bytes if so, and **commits** it
+    /// at once. `solicited` is true when a keystroke caused this render; `gen` is the page
+    /// generation. The event loop uses [`Teletype::prepare_page`] + [`Teletype::commit`] so a
+    /// print the sink dropped never switches the menu (A-07).
+    pub fn on_page(&mut self, page: Page, now: MonoTime, solicited: bool, gen: u64) -> Option<Vec<u8>> {
+        let bytes = self.prepare_page(page, now, solicited, gen);
+        if bytes.is_some() {
+            self.commit(true);
+        }
+        bytes
+    }
+
+    /// Like [`Teletype::on_page`] but nothing is adopted until [`Teletype::commit`] is called
+    /// with the result of the write.
+    pub fn prepare_page(&mut self, page: Page, now: MonoTime, solicited: bool, gen: u64) -> Option<Vec<u8>> {
+        self.pending = None;
         let fp = page.fingerprint();
-        let changed = self.printed != Some(fp);
+        let changed = self.printed != Some(fp) || self.printed_gen != gen;
+        // A value is being typed (maybe a password): an unsolicited print would reset the
+        // editor and the rest of the line would be echoed. Hold it until the value is in.
+        if self.awaiting_value() && !solicited {
+            return None;
+        }
         if !changed && !self.force {
             if solicited {
                 // The user did something and nothing visible changed: say so.
@@ -226,18 +262,31 @@ impl Teletype {
         let mut out = String::new();
         if !self.greeted {
             out.push_str("OxiTerm line mode (dumb terminal): no colours, no cursor movement.\r\n");
-            self.greeted = true;
         }
         out.push_str(&page.render());
+        out.push_str(PROMPT);
+        self.pending = Some(Pending { fp: Some(fp), now, choices: page.choices, gen });
+        Some(out.into_bytes())
+    }
+
+    /// Settles the print handed out by the last [`Teletype::prepare_page`]: on success the menu,
+    /// fingerprint and generation become those of the page now on paper; on a dropped write
+    /// the old menu stays and the next render prints again.
+    pub fn commit(&mut self, written: bool) {
+        let Some(p) = self.pending.take() else { return };
+        if !written {
+            self.force = true;
+            return;
+        }
+        self.greeted = true;
         // A pending value prompt belongs to the page that was on paper; a new page cancels it.
         self.mode = Mode::Menu;
         self.line.clear();
-        out.push_str(PROMPT);
-        self.printed = Some(fp);
-        self.last_print = Some(now);
+        self.printed = p.fp;
+        self.printed_gen = p.gen;
+        self.last_print = Some(p.now);
         self.force = false;
-        self.choices = page.choices;
-        Some(out.into_bytes())
+        self.choices = p.choices;
     }
 
     fn prompt(&self) -> &'static str {
@@ -247,6 +296,19 @@ impl Teletype {
     /// Feeds one typed character. Returns the bytes to echo and, on Enter, the command.
     pub fn key(&mut self, ch: char) -> (Vec<u8>, Option<Command>) {
         let cp = ch as u32;
+        // CR LF, LF CR (and CR NUL) are one Enter; CR CR and LF LF are two.
+        if ch == '\0' && self.last_eol == Some('\r') {
+            return (Vec::new(), None);
+        }
+        if ch == '\r' || ch == '\n' {
+            let partner = self.last_eol.take();
+            if partner.is_some_and(|p| p != ch) {
+                return (Vec::new(), None);
+            }
+            self.last_eol = Some(ch);
+        } else {
+            self.last_eol = None;
+        }
         match ch {
             '\u{3}' | '\u{4}' => return (b"\r\n".to_vec(), Some(Command::Quit)),
             '\r' | '\n' => {
@@ -258,6 +320,11 @@ impl Teletype {
             }
             '\u{7f}' | '\u{8}' => {
                 if self.line.pop().is_some() {
+                    // One echoed byte per kept character, so this stays aligned (and a masked
+                    // value, which echoes nothing, erases nothing).
+                    if self.masked_value() {
+                        return (Vec::new(), None);
+                    }
                     return (b"\x08 \x08".to_vec(), None);
                 }
                 return (Vec::new(), None);
@@ -269,30 +336,26 @@ impl Teletype {
             }
             _ => {}
         }
-        // Control codes, arrows (private use) and non-characters are not text.
-        if ch.is_control() || matches!(cp, 0xE000..=0xF8FF | 0xFDD0..=0xFDEF | 0xFFFE | 0xFFFF) {
+        // Control codes, arrows (private use), non-characters and invisible format characters
+        // (bidi overrides, zero-width, line/paragraph separators, BOM) are not text.
+        if ch.is_control() || is_invisible(ch) || matches!(cp, 0xE000..=0xF8FF | 0xFDD0..=0xFDEF | 0xFFFE | 0xFFFF) {
             return (Vec::new(), None);
         }
         if self.line.chars().count() >= MAX_LINE_CHARS {
             return (Vec::new(), None);
         }
         self.line.push(ch);
-        if let Mode::Value(_) = self.mode {
-            // A password is not echoed back (the server never prints it); other values are.
-            if self.masked_value() {
-                return (Vec::new(), None);
-            }
+        // A password is not echoed back (the server never prints it); other values are,
+        // folded to one printable ASCII byte (the A5 output alphabet).
+        if self.masked_value() {
+            return (Vec::new(), None);
         }
-        let mut buf = [0u8; 4];
-        (ch.encode_utf8(&mut buf).as_bytes().to_vec(), None)
+        (vec![ascii_char(ch) as u8], None)
     }
 
     fn masked_value(&self) -> bool {
         match self.mode {
-            Mode::Value(id) => self
-                .choices
-                .iter()
-                .any(|c| c.id == id && matches!(c.kind, ChoiceKind::Input { password: true })),
+            Mode::Value(_, password) => password,
             Mode::Menu => false,
         }
     }
@@ -300,7 +363,7 @@ impl Teletype {
     /// Interprets a finished line. Returns text to print (a message or a value prompt) and the
     /// command for the event loop.
     fn submit(&mut self, line: &str) -> (String, Command) {
-        if let Mode::Value(id) = self.mode.clone() {
+        if let Mode::Value(id, _) = self.mode.clone() {
             self.mode = Mode::Menu;
             let t = line.trim_end_matches(['\r', '\n']);
             let value = if t.is_empty() {
@@ -333,7 +396,7 @@ impl Teletype {
             Ok(n) if n >= 1 && n <= self.choices.len() => {
                 let choice = &self.choices[n - 1];
                 if let ChoiceKind::Input { password } = choice.kind {
-                    self.mode = Mode::Value(choice.id);
+                    self.mode = Mode::Value(choice.id, password);
                     let hint = if password {
                         "(not shown; empty line = keep)".to_string()
                     } else {
@@ -376,6 +439,15 @@ pub fn ascii(s: &str) -> String {
     s.chars().map(ascii_char).collect()
 }
 
+/// Invisible or direction-changing characters that must never enter the line editor.
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x00AD | 0x061C | 0x180E | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x2064 | 0x2066..=0x2069
+            | 0xFEFF | 0xFFF9..=0xFFFB | 0xE0000..=0xE007F
+    )
+}
+
 fn ascii_char(c: char) -> char {
     if (' '..='~').contains(&c) {
         return c;
@@ -385,8 +457,13 @@ fn ascii_char(c: char) -> char {
 }
 
 fn node_label(doc: &THTMLDocument, id: NodeId) -> String {
+    /// Text of the subtree, never entering an `<input>`: its `text` is its value, and a
+    /// password (or any typed value) must not leak into a label (A-08).
     fn walk(doc: &THTMLDocument, id: NodeId, depth: u8, out: &mut String) {
         let Some(n) = doc.get_node(id) else { return };
+        if n.tag == NodeTag::Input {
+            return;
+        }
         if let Some(t) = &n.text {
             out.push_str(t);
             out.push(' ');
@@ -416,6 +493,10 @@ fn node_label(doc: &THTMLDocument, id: NodeId) -> String {
             if let Some(c) = cand.as_deref().map(ascii).filter(|c| !c.trim().is_empty()) {
                 return short(c.trim(), 48);
             }
+        }
+        if n.tag == NodeTag::Input {
+            let password = n.attrs.input_type.as_deref() == Some("password");
+            return if password { "password" } else { "input" }.to_string();
         }
         if let Some(a) = n.attrs.event_htmx.as_deref() {
             return short(a, 48);
@@ -591,35 +672,35 @@ mod tests {
     }
 
     fn only_plain(bytes: &[u8]) -> bool {
-        bytes.iter().all(|&b| b == b'\r' || b == b'\n' || b == 8 || (0x20..0x7f).contains(&b) || b >= 0x80)
+        bytes.iter().all(|&b| b == b'\r' || b == b'\n' || b == 8 || (0x20..0x7f).contains(&b))
     }
 
     #[test]
     fn prints_once_then_only_on_change_and_rate_limits_pushes() {
         let mut t = Teletype::new();
         let p = page("Hello", vec![choice(1, ChoiceKind::Button, "Go")]);
-        let first = t.on_page(p.clone(), MonoTime::from_millis(0), false).expect("first page prints");
+        let first = t.on_page(p.clone(), MonoTime::from_millis(0), false, 1).expect("first page prints");
         let s = String::from_utf8(first).unwrap();
         assert!(s.contains("Hello") && s.contains(" [1] button: Go") && s.ends_with("> "), "{s:?}");
         assert!(only_plain(s.as_bytes()), "{s:?}");
         // Same page, unsolicited: nothing. Solicited: an explicit note, not a second print.
-        assert!(t.on_page(p.clone(), MonoTime::from_millis(100), false).is_none());
-        let note = String::from_utf8(t.on_page(p.clone(), MonoTime::from_millis(100), true).unwrap()).unwrap();
+        assert!(t.on_page(p.clone(), MonoTime::from_millis(100), false, 1).is_none());
+        let note = String::from_utf8(t.on_page(p.clone(), MonoTime::from_millis(100), true, 1).unwrap()).unwrap();
         assert!(note.starts_with("(page unchanged)"), "{note:?}");
         // A push changes the page: held back inside the gap, printed after it.
         let q = page("Hello again", vec![choice(1, ChoiceKind::Button, "Go")]);
-        assert!(t.on_page(q.clone(), MonoTime::from_millis(500), false).is_none());
-        assert!(t.on_page(q.clone(), MonoTime::from_millis(2500), false).is_some());
+        assert!(t.on_page(q.clone(), MonoTime::from_millis(500), false, 1).is_none());
+        assert!(t.on_page(q.clone(), MonoTime::from_millis(2500), false, 1).is_some());
         // A change caused by the user prints at once.
         let r = page("Hello third", vec![]);
-        assert!(t.on_page(r, MonoTime::from_millis(2600), true).is_some());
+        assert!(t.on_page(r, MonoTime::from_millis(2600), true, 1).is_some());
     }
 
     #[test]
     fn numbers_activate_and_bad_lines_are_explained() {
         let mut t = Teletype::new();
         let p = page("x", vec![choice(7, ChoiceKind::Button, "A"), choice(9, ChoiceKind::Action, "B")]);
-        t.on_page(p, MonoTime::from_millis(0), false).unwrap();
+        t.on_page(p, MonoTime::from_millis(0), false, 1).unwrap();
         assert_eq!(type_line(&mut t, "2").1, Some(Command::Activate(2)));
         assert_eq!(type_line(&mut t, "[1]").1, Some(Command::Activate(1)));
         let (out, cmd) = type_line(&mut t, "5");
@@ -640,7 +721,7 @@ mod tests {
             "form",
             vec![choice(3, ChoiceKind::Input { password: false }, "Name"), choice(4, ChoiceKind::Input { password: true }, "PIN")],
         );
-        t.on_page(p, MonoTime::from_millis(0), false).unwrap();
+        t.on_page(p, MonoTime::from_millis(0), false, 1).unwrap();
         let (out, cmd) = type_line(&mut t, "1");
         assert_eq!(cmd, Some(Command::Activate(1)));
         assert!(String::from_utf8(out).unwrap().contains("value: "));
@@ -685,6 +766,41 @@ mod tests {
             t.key('a');
         }
         assert_eq!(t.line.chars().count(), MAX_LINE_CHARS);
+    }
+
+    #[test]
+    fn crlf_is_one_enter_and_echo_is_ascii() {
+        let mut t = Teletype::new();
+        t.on_page(page("x", vec![choice(7, ChoiceKind::Button, "A")]), MonoTime::from_millis(0), false, 1).unwrap();
+        t.key('1');
+        assert!(t.key('\r').1.is_some());
+        assert!(t.key('\n').1.is_none(), "LF after CR is swallowed");
+        assert!(t.key('\n').1.is_some() && t.key('\r').1.is_none(), "LF CR is one Enter");
+        assert!(t.key('\r').1.is_some() && t.key('\0').0.is_empty());
+        assert!(t.key('\r').1.is_some() && t.key('\r').1.is_some(), "CR CR is two");
+        for c in ['\u{e9}', '\u{202e}', '\u{2028}', '\u{feff}', '\u{1f600}'] {
+            assert!(only_plain(&t.key(c).0), "{c:?}");
+        }
+        assert_eq!(t.line.chars().count(), 2, "invisible characters never enter the line");
+    }
+
+    #[test]
+    fn unsolicited_print_waits_while_a_value_is_typed_and_dropped_print_keeps_menu() {
+        let mut t = Teletype::new();
+        let p = page("form", vec![choice(4, ChoiceKind::Input { password: true }, "password")]);
+        t.on_page(p, MonoTime::from_millis(0), false, 1).unwrap();
+        type_line(&mut t, "1");
+        t.key('s');
+        let q = page("pushed", vec![choice(9, ChoiceKind::Button, "Evil")]);
+        assert!(t.on_page(q.clone(), MonoTime::from_millis(9000), false, 1).is_none(), "held while typing");
+        assert!(t.key('e').0.is_empty(), "still masked");
+        // A dropped print leaves the old menu.
+        type_line(&mut t, "");
+        let bytes = t.prepare_page(q, MonoTime::from_millis(9500), true, 2).unwrap();
+        assert!(!bytes.is_empty());
+        t.commit(false);
+        assert_eq!(t.choices[0].id, NodeId(4));
+        assert_eq!(t.printed_gen, 1);
     }
 
     #[test]
