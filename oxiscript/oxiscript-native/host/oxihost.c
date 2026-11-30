@@ -10,14 +10,18 @@
  *         the measuring loop of oxiperf's child.rs (cold call, warm-up, timed iterations of
  *         inner_reps calls; a fresh instance, untimed, before every call); one JSON line.
  *
- * Exit codes: 0 done (a trap is part of the transcript, not an error), 2 usage, 3 the module needs a
- * host interface this driver does not provide, 124 wall-clock timeout, 125 crash (SIGSEGV: native
- * stack overflow; wasmi stops at 512 frames, this build stops at the C stack size).
+ * Exit codes: 0 done (a trap is part of the transcript, not an error), 2 usage (every malformed or out of
+ * range argument), 3 the module needs a host interface this driver does not provide, 4 (bench) the module
+ * was refused before it ran (a `reject` line was printed), 5 (bench) oxi_init trapped, 124 wall-clock
+ * timeout, 125 the C stack overflowed (SIGSEGV in or just below the stack; wasmi stops at 512 frames, this
+ * build at the C stack size), 126 any other memory fault (a bug, or an access out of bounds in an
+ * unchecked build), 127 a trap outside a guest entry. Transcript lines are printed as they happen.
  *
  * There is no fuel here: a runaway loop is stopped only by the wall-clock timer (slice 2 adds budget
  * checks, roadmap R3-166). Never claim fuel numbers for this engine. */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -26,6 +30,7 @@
 #include <string.h>
 #include <sys/time.h>
 #include <time.h>
+#include <pthread.h>
 #include <unistd.h>
 
 #include "w2c2_base.h"
@@ -52,7 +57,7 @@ void trap(Trap t) {
     }
     if (!g_guard) {
         fputs("oxinative: trap outside a guest entry\n", stderr);
-        _exit(125);
+        _exit(127);
     }
     longjmp(g_jb, 1);
 }
@@ -61,7 +66,7 @@ void oxi_trap_host(void) {
     g_kind = OXI_TRAP_HOST;
     if (!g_guard) {
         fputs("oxinative: host trap outside a guest entry\n", stderr);
-        _exit(125);
+        _exit(127);
     }
     longjmp(g_jb, 1);
 }
@@ -93,11 +98,37 @@ static void on_alarm(int sig) {
     _exit(124);
 }
 
-static void on_segv(int sig) {
-    static const char msg[] = "oxinative: crash (SIGSEGV: native stack overflow or a bug)\n";
+/* Bounds of the main thread's stack, taken at startup. A fault in the stack or in the guard gap below it
+ * (the kernel keeps 1 MiB free under the stack) is the guest overflowing the C stack; any other fault is a bug
+ * or, in an unchecked build, a wild access. */
+static char* g_stack_lo;
+static char* g_stack_hi;
+
+static void find_stack(void) {
+    pthread_attr_t a;
+    void* addr = NULL;
+    size_t size = 0;
+    if (pthread_getattr_np(pthread_self(), &a) == 0) {
+        if (pthread_attr_getstack(&a, &addr, &size) == 0) {
+            g_stack_lo = (char*)addr;
+            g_stack_hi = (char*)addr + size;
+        }
+        pthread_attr_destroy(&a);
+    }
+}
+
+static void on_fault(int sig, siginfo_t* si, void* uc) {
+    static const char so[] = "oxinative: native stack overflow\n";
+    static const char other[] = "oxinative: memory fault outside the stack (a bug, or a wild access in an unchecked build)\n";
+    char* a = (char*)si->si_addr;
     (void)sig;
-    if (write(2, msg, sizeof msg - 1) < 0) { /* nothing to do */ }
-    _exit(125);
+    (void)uc;
+    if (g_stack_lo && a >= g_stack_lo - (1 << 20) && a < g_stack_hi) {
+        if (write(2, so, sizeof so - 1) < 0) { /* nothing to do */ }
+        _exit(125);
+    }
+    if (write(2, other, sizeof other - 1) < 0) { /* nothing to do */ }
+    _exit(126);
 }
 
 static void install_signals(long timeout_ms) {
@@ -110,8 +141,9 @@ static void install_signals(long timeout_ms) {
     sigaltstack(&ss, NULL);
     memset(&sa, 0, sizeof sa);
     sigemptyset(&sa.sa_mask);
-    sa.sa_flags = SA_ONSTACK;
-    sa.sa_handler = on_segv;
+    find_stack();
+    sa.sa_flags = SA_ONSTACK | SA_SIGINFO;
+    sa.sa_sigaction = on_fault;
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGBUS, &sa, NULL);
     if (timeout_ms > 0) {
@@ -196,42 +228,116 @@ static int open_host(void) {
     return 0;
 }
 
-/* ------------------------------------------------------------------ run mode */
+/* ------------------------------------------------------------------ strict command line */
+
+/* Decimal integer, whole string, no blanks, no sign other than '-', within [lo, hi]. */
+static int parse_int(const char* s, long long lo, long long hi, long long* out) {
+    char* end = NULL;
+    long long v;
+    if (!(s[0] == '-' || (s[0] >= '0' && s[0] <= '9'))) return 1;
+    errno = 0;
+    v = strtoll(s, &end, 10);
+    if (errno != 0 || end == s || *end != '\0' || v < lo || v > hi) return 1;
+    *out = v;
+    return 0;
+}
+
+/* Hexadecimal digits only (the "0x" is already stripped), 1..maxdigits of them. */
+static int parse_hex(const char* s, size_t maxdigits, uint64_t* out) {
+    size_t n = 0;
+    uint64_t v = 0;
+    for (; s[n]; n++) {
+        char c = s[n];
+        int d;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+        else return 1;
+        if (n >= maxdigits) return 1;
+        v = (v << 4) | (uint64_t)d;
+    }
+    if (n == 0) return 1;
+    *out = v;
+    return 0;
+}
 
 static int parse_arg(const char* s, OxiArg* a) {
-    char* end = NULL;
+    long long v;
+    uint64_t u;
     if (strncmp(s, "i32:", 4) == 0) {
-        long long v = strtoll(s + 4, &end, 10);
-        if (*end != '\0') return 1;
+        if (parse_int(s + 4, -2147483648LL, 2147483647LL, &v)) return 1;
         a->ty = OXI_I32;
         a->bits = (uint64_t)(uint32_t)(int32_t)v;
     } else if (strncmp(s, "i64:", 4) == 0) {
-        long long v = strtoll(s + 4, &end, 10);
-        if (*end != '\0') return 1;
+        if (parse_int(s + 4, LLONG_MIN, LLONG_MAX, &v)) return 1;
         a->ty = OXI_I64;
         a->bits = (uint64_t)v;
     } else if (strncmp(s, "f32:0x", 6) == 0) {
+        if (parse_hex(s + 6, 8, &u)) return 1;
         a->ty = OXI_F32;
-        a->bits = strtoull(s + 6, &end, 16);
-        if (*end != '\0') return 1;
+        a->bits = u;
     } else if (strncmp(s, "f64:0x", 6) == 0) {
+        if (parse_hex(s + 6, 16, &u)) return 1;
         a->ty = OXI_F64;
-        a->bits = strtoull(s + 6, &end, 16);
-        if (*end != '\0') return 1;
+        a->bits = u;
     } else {
         return 1;
     }
     return 0;
 }
 
+static int usage_error(const char* what, const char* arg) {
+    fprintf(stderr, "oxinative: %s `%s`\n", what, arg);
+    return 2;
+}
+
+/* --max-pages N (1..65536) and --timeout-ms N (0..2^31-1). Returns 0 when argv[*i] was one of them
+ * (and advances *i), 1 when it was not, 2 when it was malformed (a message is printed). */
+static int limit_option(int argc, char** argv, int* i, long* timeout_ms) {
+    long long v;
+    if (strcmp(argv[*i], "--max-pages") == 0) {
+        if (*i + 1 >= argc || parse_int(argv[*i + 1], 1, 65536, &v)) return usage_error("--max-pages needs a number 1..65536, got", *i + 1 < argc ? argv[*i + 1] : "(nothing)");
+        g_max_pages = (uint32_t)v;
+        (*i)++;
+        return 0;
+    }
+    if (strcmp(argv[*i], "--timeout-ms") == 0) {
+        if (*i + 1 >= argc || parse_int(argv[*i + 1], 0, 2147483647LL, &v)) return usage_error("--timeout-ms needs a number 0..2147483647, got", *i + 1 < argc ? argv[*i + 1] : "(nothing)");
+        *timeout_ms = (long)v;
+        (*i)++;
+        return 0;
+    }
+    return 1;
+}
+
+/* ------------------------------------------------------------------ run mode */
+
 static int run_mode(int argc, char** argv) {
     void* inst = NULL;
     int i, st, did_deinit = 0;
     long timeout_ms = 0;
+    /* first pass: every option and every argument is validated before anything runs */
     for (i = 2; i < argc; i++) {
-        if (strcmp(argv[i], "--max-pages") == 0 && i + 1 < argc) g_max_pages = (uint32_t)strtoul(argv[++i], NULL, 10);
-        else if (strcmp(argv[i], "--timeout-ms") == 0 && i + 1 < argc) timeout_ms = strtol(argv[++i], NULL, 10);
+        int r = limit_option(argc, argv, &i, &timeout_ms);
+        if (r == 2) return 2;
+        if (r == 0) continue;
+        if (strcmp(argv[i], "--call") == 0) {
+            OxiArg tmp;
+            uint32_t n = 0;
+            if (i + 1 >= argc) return usage_error("--call needs an export name", "(nothing)");
+            i++;
+            while (i + 1 < argc && strncmp(argv[i + 1], "--", 2) != 0) {
+                if (n >= 8 || parse_arg(argv[i + 1], &tmp)) return usage_error("bad argument", argv[i + 1]);
+                n++;
+                i++;
+            }
+        } else if (strcmp(argv[i], "--deinit") == 0) {
+            did_deinit = 1;
+        } else {
+            return usage_error("unknown option", argv[i]);
+        }
     }
+    oxih_set_mode(1, 1);
     install_signals(timeout_ms);
     st = open_host();
     if (st) return st;
@@ -248,10 +354,7 @@ static int run_mode(int argc, char** argv) {
             uint32_t n = 0;
             const char* name = argv[++i];
             while (i + 1 < argc && strncmp(argv[i + 1], "--", 2) != 0) {
-                if (n >= 8 || parse_arg(argv[i + 1], &args[n])) {
-                    fprintf(stderr, "oxinative: bad argument `%s`\n", argv[i + 1]);
-                    return 2;
-                }
+                parse_arg(argv[i + 1], &args[n]); /* validated in the first pass */
                 n++;
                 i++;
             }
@@ -272,7 +375,7 @@ static int run_mode(int argc, char** argv) {
             else oxih_t_ret(name, c.ty, c.bits);
         } else if (strcmp(argv[i], "--deinit") == 0) {
             did_deinit = 1;
-        } else if ((strcmp(argv[i], "--max-pages") == 0 || strcmp(argv[i], "--timeout-ms") == 0) && i + 1 < argc) {
+        } else if (strcmp(argv[i], "--max-pages") == 0 || strcmp(argv[i], "--timeout-ms") == 0) {
             i++;
         }
     }
@@ -292,7 +395,7 @@ static int run_mode(int argc, char** argv) {
         oxih_t_deinit(d.live);
     }
 done:
-    oxih_t_print();
+    oxih_t_print(); /* nothing left to print: lines were streamed */
     return 0;
 }
 
@@ -369,10 +472,12 @@ static int bench_mode(int argc, char** argv) {
     unsigned long reps, r;
     long timeout_ms = 0;
     int pos = 2;
-    while (pos + 1 < argc && strncmp(argv[pos], "--", 2) == 0) {
-        if (strcmp(argv[pos], "--max-pages") == 0) g_max_pages = (uint32_t)strtoul(argv[pos + 1], NULL, 10);
-        else if (strcmp(argv[pos], "--timeout-ms") == 0) timeout_ms = strtol(argv[pos + 1], NULL, 10);
-        pos += 2;
+    long long v;
+    while (pos < argc && strncmp(argv[pos], "--", 2) == 0) {
+        int lr = limit_option(argc, argv, &pos, &timeout_ms);
+        if (lr == 2) return 2;
+        if (lr == 1) return usage_error("unknown option", argv[pos]);
+        pos++;
     }
     if (argc - pos != 5) {
         fputs("usage: bench [--max-pages N] [--timeout-ms N] EXPORT N WARMUP ITERS MIN_ITER_MS\n", stderr);
@@ -380,20 +485,29 @@ static int bench_mode(int argc, char** argv) {
     }
     name = argv[pos];
     arg.ty = OXI_I32;
-    arg.bits = (uint64_t)(uint32_t)(int32_t)strtol(argv[pos + 1], NULL, 10);
-    warmup = atoi(argv[pos + 2]);
-    iters = atoi(argv[pos + 3]);
-    min_ms = atof(argv[pos + 4]);
+    if (parse_int(argv[pos + 1], -2147483648LL, 2147483647LL, &v)) return usage_error("bad N", argv[pos + 1]);
+    arg.bits = (uint64_t)(uint32_t)(int32_t)v;
+    if (parse_int(argv[pos + 2], 0, 1000000, &v)) return usage_error("bad WARMUP", argv[pos + 2]);
+    warmup = (int)v;
+    if (parse_int(argv[pos + 3], 1, 1000000, &v)) return usage_error("bad ITERS", argv[pos + 3]);
+    iters = (int)v;
+    min_ms = strtod(argv[pos + 4], NULL);
+    if (!(min_ms >= 0.0 && min_ms < 1e9)) return usage_error("bad MIN_ITER_MS", argv[pos + 4]);
     install_signals(timeout_ms);
     rc = open_host();
     if (rc) return rc;
+    oxih_set_mode(1, 0); /* print reject/trap lines at once; collect no log transcript in the timed calls */
     ns = (double*)malloc(sizeof(double) * (size_t)(iters > 0 ? iters : 1));
     if (!ns) return 2;
 
     load_ns = now_ns();
     rc = bench_prepare();
     load_ns = now_ns() - load_ns;
-    if (rc) return rc == 2 ? 1 : 3;
+    if (rc == 1) return 4; /* refused before it ran: the reject line is printed */
+    if (rc == 2) {
+        report_trap(g_bench_inst);
+        return 5;
+    }
     cold_ns = now_ns();
     rc = bench_call(name, &arg, &expect);
     cold_ns = now_ns() - cold_ns;

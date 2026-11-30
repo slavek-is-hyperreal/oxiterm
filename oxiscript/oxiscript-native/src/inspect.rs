@@ -97,6 +97,21 @@ pub fn inspect(wasm: &[u8]) -> Result<ModuleInfo, String> {
                     initial_pages = u32::try_from(m.initial).map_err(|_| "memory too large".to_string())?;
                 }
             }
+            // wasmi loads with `allow_start_fn(false)`: refuse like it (OXS-E0408). A start function would run
+            // inside w2c2's Instantiate, before the memory ceiling is applied.
+            Payload::StartSection { .. } => return Err("OXS-E0408: a start section is not allowed (ABI 1.0)".into()),
+            Payload::TableSection(r) => {
+                for t in r {
+                    let t = t.map_err(|e| e.to_string())?;
+                    if t.ty.table64 || t.ty.shared {
+                        return Err("table64 and shared tables are not allowed (ABI 1.0)".into());
+                    }
+                    // `Limits::max_table_elements`: wasmi refuses the instantiation (OXS-E0409); w2c2 would `calloc` it unchecked
+                    if t.ty.initial > u64::from(oxiscript_runtime::Limits::default().max_table_elements) {
+                        return Err(format!("OXS-E0409: a table of {} elements is above the limit of {}", t.ty.initial, oxiscript_runtime::Limits::default().max_table_elements));
+                    }
+                }
+            }
             Payload::ExportSection(r) => {
                 for e in r {
                     let e = e.map_err(|e| e.to_string())?;

@@ -36,18 +36,19 @@ use oxiscript_abi::layout::{Prim, RESERVED_LOW_BYTES};
 use oxiscript_abi::manifest::MAX_NEEDS;
 use oxiscript_abi::trap::TrapKind;
 use oxiscript_abi::WasmTy;
-use oxiscript_runtime::caps::log::{LogLimits, LogLine, LogProvider, LogSink};
+use oxiscript_runtime::caps::log::{sanitize, LogLimits, LogLine};
 use oxiscript_runtime::caps::state::{StateLimits, StateProvider, StateStore};
+use oxiscript_runtime::capability::InstanceCtx;
 use oxiscript_runtime::{Capability, CapabilityProvider, HandleTable, HostError, Limits, TrapCause, Value};
 use std::cell::RefCell;
 use std::ffi::{c_char, c_int, CStr};
 use std::io::Write;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 // ---------------------------------------------------------------- transcript (shared)
 
-/// Capacity of the log sink both runners use (large: the transcript must not lose lines).
+/// Size the tests use to probe "more lines than the old bounded sink kept"; the sink below has no capacity.
 pub const SINK_CAPACITY: usize = 100_000;
 
 /// One line per trap, identical on both runners: reason code and class, never engine-specific text.
@@ -114,19 +115,90 @@ pub fn log_line(l: &LogLine) -> String {
     format!("log {} {}", l.level, l.msg)
 }
 
-/// The capability setup both runners use: same sink capacity, default log and state limits.
+/// Where `host:log` lines go: an append-only list that the reader drains with [`StreamSink::take`].
+/// `oxiscript-runtime`'s `LogSink` keeps only the newest N lines and offers no drain, so a transcript
+/// built from it silently stops growing once it is full and clones everything at every turn (BAD
+/// ACTOR N8). Nothing is dropped here and a drain costs only the new lines; the reader empties the
+/// sink at the end of every guest entry, so it stays small.
+#[derive(Default)]
+pub struct StreamSink {
+    lines: Mutex<Vec<LogLine>>,
+}
+
+impl StreamSink {
+    pub fn take(&self) -> Vec<LogLine> {
+        std::mem::take(&mut *self.lines.lock().unwrap())
+    }
+}
+
+/// `host:log@1` with the semantics of `oxiscript_runtime::caps::log::LogProvider` (same sanitiser, same
+/// per-line cut and per-turn line and byte budget; a line over budget is dropped), but with a
+/// [`StreamSink`]. `tests/log_parity.rs` compares the two on adversarial input.
+pub struct StreamLogProvider {
+    itf: Interface,
+    sink: Arc<StreamSink>,
+    limits: LogLimits,
+}
+
+impl StreamLogProvider {
+    pub fn new(sink: Arc<StreamSink>, limits: LogLimits) -> StreamLogProvider {
+        let itf = idl::parse(idl::EXAMPLE_LOG_IDL).expect("bundled log.idl parses").remove(0);
+        StreamLogProvider { itf, sink, limits }
+    }
+}
+
+impl CapabilityProvider for StreamLogProvider {
+    fn interface(&self) -> &Interface {
+        &self.itf
+    }
+    fn instantiate(&self, _ctx: &InstanceCtx) -> Box<dyn Capability> {
+        Box::new(StreamLogCap { sink: Arc::clone(&self.sink), limits: self.limits, lines: 0, bytes: 0 })
+    }
+}
+
+struct StreamLogCap {
+    sink: Arc<StreamSink>,
+    limits: LogLimits,
+    lines: usize,
+    bytes: usize,
+}
+
+impl Capability for StreamLogCap {
+    fn begin_turn(&mut self) {
+        self.lines = 0;
+        self.bytes = 0;
+    }
+
+    fn call(&mut self, func: &IdlFn, args: &[Value]) -> Result<Option<Value>, HostError> {
+        match (func.name.as_str(), args) {
+            ("write", [Value::I32(level), Value::Str(msg)]) => {
+                let text = sanitize(msg, self.limits.max_line);
+                let end = text.len();
+                if self.lines < self.limits.max_lines_per_turn && self.bytes + end <= self.limits.max_bytes_per_turn {
+                    self.lines += 1;
+                    self.bytes += end;
+                    self.sink.lines.lock().unwrap().push(LogLine { level: *level as u8, msg: text });
+                }
+                Ok(None)
+            }
+            _ => Err(HostError::Trap(format!("log: unexpected call {}", func.name))),
+        }
+    }
+}
+
+/// The capability setup both runners use: default log and state limits.
 pub struct Caps {
-    pub sink: Arc<LogSink>,
+    pub sink: Arc<StreamSink>,
     pub store: StateStore,
-    pub log: Arc<LogProvider>,
+    pub log: Arc<StreamLogProvider>,
     pub state: Arc<StateProvider>,
 }
 
 impl Caps {
     pub fn new() -> Caps {
-        let sink = LogSink::new(SINK_CAPACITY);
+        let sink = Arc::new(StreamSink::default());
         let store = StateStore::new(StateLimits::default());
-        let log = Arc::new(LogProvider::new(Arc::clone(&sink), LogLimits::default()));
+        let log = Arc::new(StreamLogProvider::new(Arc::clone(&sink), LogLimits::default()));
         let state = Arc::new(StateProvider::new(store.clone()));
         Caps { sink, store, log, state }
     }
@@ -155,9 +227,13 @@ struct HostState {
     caps: Vec<CapSlot>,
     handles: HandleTable<usize>,
     imps: Vec<Imp>,
-    sink: Arc<LogSink>,
-    consumed: usize,
+    sink: Arc<StreamSink>,
     transcript: Vec<String>,
+    /// Print every transcript line the moment it is produced (the native driver's `run` mode): a crash or a
+    /// timeout then loses nothing that already happened.
+    stream: bool,
+    /// Collect log lines at all (off in `bench` mode: the timed call must not pay for a transcript).
+    collect: bool,
     pending: Option<TrapCause>,
     // keeps the providers alive (the state store lives behind them)
     _providers: Vec<Arc<dyn CapabilityProvider>>,
@@ -236,8 +312,9 @@ pub unsafe extern "C" fn oxih_open(
                 handles: table,
                 imps,
                 sink: caps.sink,
-                consumed: 0,
                 transcript: Vec::new(),
+                stream: false,
+                collect: true,
                 pending: None,
                 _providers: providers,
             });
@@ -260,17 +337,43 @@ pub extern "C" fn oxih_begin_turn() {
     });
 }
 
+/// Output mode of the transcript: `stream` prints every line at once (otherwise it is kept and printed
+/// by [`oxih_t_print`]); `collect` = 0 discards log lines (bench mode).
+#[no_mangle]
+pub extern "C" fn oxih_set_mode(stream: c_int, collect: c_int) {
+    guard((), || {
+        with_state(|st| {
+            st.stream = stream != 0;
+            st.collect = collect != 0;
+        });
+    });
+}
+
+fn emit(st: &mut HostState, line: String) {
+    if st.stream {
+        let out = std::io::stdout();
+        let mut o = out.lock();
+        let _ = writeln!(o, "{line}");
+        let _ = o.flush();
+    } else {
+        st.transcript.push(line);
+    }
+}
+
+fn drain(st: &mut HostState) {
+    let lines = st.sink.take();
+    if st.collect {
+        for l in &lines {
+            emit(st, log_line(l));
+        }
+    }
+}
+
 /// The guest entry ended (normally or by a trap): move the new log lines into the transcript.
 #[no_mangle]
 pub extern "C" fn oxih_end_turn() {
     guard((), || {
-        with_state(|st| {
-            let lines = st.sink.lines();
-            for l in lines.iter().skip(st.consumed) {
-                st.transcript.push(log_line(l));
-            }
-            st.consumed = lines.len();
-        });
+        with_state(drain);
     });
 }
 
@@ -492,8 +595,16 @@ pub unsafe extern "C" fn oxih_call(imp_id: u32, mem: *mut u8, mem_len: u64, args
         let params = if nargs == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, nargs as usize) } };
         let results = if nres == 0 { &mut [][..] } else { unsafe { std::slice::from_raw_parts_mut(res, nres as usize) } };
         let r = with_state(|st| match trampoline(st, imp_id, mem_slice, params, results) {
-            Ok(()) => 0,
+            Ok(()) => {
+                if st.stream {
+                    drain(st);
+                }
+                0
+            }
             Err(Stop(c)) => {
+                if st.stream {
+                    drain(st);
+                }
                 st.pending = Some(c);
                 1
             }
@@ -540,7 +651,7 @@ pub extern "C" fn oxih_t_trap(kind: i32, guest_raw: u32) {
             };
             // like `trap_info`: `oxi_trap_kind` is believed only after `unreachable`
             let raw = if cause == TrapCause::Unreachable { guest_raw } else { 0 };
-            st.transcript.push(format!("trap {}", describe_trap(&cause, raw)));
+            emit(st, format!("trap {}", describe_trap(&cause, raw)));
         });
     });
 }
@@ -550,7 +661,7 @@ pub extern "C" fn oxih_t_trap(kind: i32, guest_raw: u32) {
 pub unsafe extern "C" fn oxih_t_ret(name: *const c_char, ty: u8, bits: u64) {
     guard((), || {
         let n = cstr(name).unwrap_or_default();
-        with_state(|st| st.transcript.push(format!("ret {n} {}", format_value(ty, bits))));
+        with_state(|st| emit(st, format!("ret {n} {}", format_value(ty, bits))));
     });
 }
 
@@ -559,14 +670,14 @@ pub unsafe extern "C" fn oxih_t_ret(name: *const c_char, ty: u8, bits: u64) {
 pub unsafe extern "C" fn oxih_t_void(name: *const c_char) {
     guard((), || {
         let n = cstr(name).unwrap_or_default();
-        with_state(|st| st.transcript.push(format!("ret {n} void")));
+        with_state(|st| emit(st, format!("ret {n} void")));
     });
 }
 
 #[no_mangle]
 pub extern "C" fn oxih_t_deinit(live: i32) {
     guard((), || {
-        with_state(|st| st.transcript.push(format!("deinit live={live}")));
+        with_state(|st| emit(st, format!("deinit live={live}")));
     });
 }
 
@@ -575,7 +686,7 @@ pub extern "C" fn oxih_t_deinit(live: i32) {
 pub unsafe extern "C" fn oxih_t_reject(code: *const c_char) {
     guard((), || {
         let c = cstr(code).unwrap_or_default();
-        with_state(|st| st.transcript.push(format!("reject {c}")));
+        with_state(|st| emit(st, format!("reject {c}")));
     });
 }
 
@@ -589,6 +700,9 @@ pub fn transcript() -> Vec<String> {
 pub extern "C" fn oxih_t_print() {
     guard((), || {
         with_state(|st| {
+            if st.stream {
+                return; // already printed line by line
+            }
             let out = std::io::stdout();
             let mut o = out.lock();
             for l in &st.transcript {

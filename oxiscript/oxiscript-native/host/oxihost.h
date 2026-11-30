@@ -44,6 +44,7 @@ void oxih_t_void(const char* name);
 void oxih_t_deinit(int32_t live);
 void oxih_t_reject(const char* code);
 void oxih_t_print(void);
+void oxih_set_mode(int stream, int collect);
 
 /* ---- driver (oxihost.c), called by the glue's import wrappers ---- */
 void oxi_trap_host(void) __attribute__((noreturn));

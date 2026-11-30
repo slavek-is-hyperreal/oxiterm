@@ -80,7 +80,8 @@ pub struct BuildOptions {
     pub split: usize,
     /// Parallel `cc` processes.
     pub jobs: usize,
-    /// Cache directory (default: `$TMPDIR/oxi-native-cache`).
+    /// Cache root (default: `$TMPDIR/oxi-native-cache`, else `$XDG_CACHE_HOME`/`~/.cache` + `oxiscript/native`; never `/tmp`).
+    /// Must be a real directory owned by this user; a world-writable one is refused, a group-writable one is set to 0700.
     pub cache_dir: Option<PathBuf>,
 }
 
@@ -97,6 +98,8 @@ pub struct NativeExe {
     /// Wall time of w2c2 + cc + link (the recorded time of the original build when cached).
     pub build_ms: f64,
     pub cached: bool,
+    /// Built with `W2C2_RUNTIME_CHECKS=1` (the only kind a differential comparison may accept a stack-overflow divergence for).
+    pub checked: bool,
 }
 
 fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
@@ -107,37 +110,225 @@ fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
     Ok(())
 }
 
+// ---------------------------------------------------------------- the loader's verdict (BAD ACTOR N1, N3, N9)
+
+/// Run the real loader of `oxiscript-runtime` (the code path behind `Host::instantiate`: size, target policy,
+/// start section, export table, ABI version, scratch region, reserved names, duplicate imports, limits) on the
+/// module before any C is written, so the native path can never be laxer than wasmi. `oxi_init` runs under a
+/// fuel of 1 and stops at once: only a *rejection* counts. The memory ceiling is the module's own initial size
+/// (capped), so nothing big is allocated here.
+fn loader_preflight(wasm: &[u8], info: &inspect::ModuleInfo) -> Result<(), String> {
+    use oxiscript_runtime::{Error, Grants, Host, HostOptions, Limits};
+    if info.initial_pages > 8192 {
+        return Err("OXS-E0409: initial memory above 8192 pages (512 MiB)".into());
+    }
+    let limits = Limits { fuel_per_call: 1, max_memory_pages: info.initial_pages.max(1), max_module_bytes: 16 << 20, ..Limits::default() };
+    let host = Host::with_options(limits, HostOptions { max_target: oxiscript_abi::target::Target::Server, ..HostOptions::default() });
+    let caps = oxiscript_native_host::Caps::new();
+    host.register(caps.log.clone())?;
+    host.register(caps.state.clone())?;
+    match host.instantiate(wasm, Grants::all()) {
+        Err(Error::Rejected(r)) => Err(format!("{}: refused by the runtime's loader: {}", r.code, r.message)),
+        _ => Ok(()),
+    }
+}
+
+// ---------------------------------------------------------------- the cache (BAD ACTOR N2, N6, N7)
+
+extern "C" {
+    fn geteuid() -> u32;
+}
+
+fn euid() -> u32 {
+    // SAFETY: geteuid has no preconditions.
+    unsafe { geteuid() }
+}
+
+/// Default root: `$TMPDIR/oxi-native-cache` when TMPDIR is set (the harness convention), else
+/// `$XDG_CACHE_HOME` or `~/.cache` + `oxiscript/native`. Never `/tmp`.
+fn default_root() -> Result<PathBuf, String> {
+    if let Some(t) = std::env::var_os("TMPDIR").filter(|t| !t.is_empty()) {
+        return Ok(PathBuf::from(t).join("oxi-native-cache"));
+    }
+    if let Some(x) = std::env::var_os("XDG_CACHE_HOME").filter(|t| !t.is_empty()) {
+        return Ok(PathBuf::from(x).join("oxiscript/native"));
+    }
+    let home = std::env::var_os("HOME").filter(|t| !t.is_empty()).ok_or("no cache directory: set TMPDIR, XDG_CACHE_HOME or HOME (the cache is never put in /tmp)")?;
+    Ok(PathBuf::from(home).join(".cache/oxiscript/native"))
+}
+
+fn mkdir_private(p: &Path) -> Result<(), String> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(p).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+/// The root must be a real directory owned by us and not writable by others. A root that only the group
+/// can write is tightened to 0700 (it is ours); a world-writable one is refused.
+fn check_root(root: &Path) -> Result<(), String> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    mkdir_private(root)?;
+    let m = std::fs::symlink_metadata(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    if !m.file_type().is_dir() {
+        return Err(format!("cache root {} is not a directory (or is a symlink)", root.display()));
+    }
+    if m.uid() != euid() {
+        return Err(format!("cache root {} is owned by uid {}, not by this user", root.display(), m.uid()));
+    }
+    let mode = m.permissions().mode() & 0o777;
+    if mode & 0o002 != 0 {
+        return Err(format!("cache root {} is world-writable (mode {mode:o}); refusing to use it", root.display()));
+    }
+    if mode & 0o077 != 0 {
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700)).map_err(|e| format!("{}: {e}", root.display()))?;
+    }
+    Ok(())
+}
+
+fn sha_file(p: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(p)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(hex(&h.finalize()))
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// `sha_file` of a big file that does not change (the host library), once per process and (length, mtime).
+fn sha_file_memo(p: &Path) -> Result<String, String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static MEMO: OnceLock<Mutex<HashMap<(PathBuf, u64, Option<std::time::SystemTime>), String>>> = OnceLock::new();
+    let m = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let k = (p.to_path_buf(), m.len(), m.modified().ok());
+    let memo = MEMO.get_or_init(Mutex::default);
+    if let Some(h) = memo.lock().unwrap().get(&k) {
+        return Ok(h.clone());
+    }
+    let h = sha_file(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    memo.lock().unwrap().insert(k, h.clone());
+    Ok(h)
+}
+
+/// Everything that decides what `cc` is asked to do, in one place: the key and the build use the same list.
+fn cc_flags(tc: &Toolchain, o: &BuildOptions) -> Vec<String> {
+    let mut f: Vec<String> = vec![format!("-O{}", o.opt), "-ffp-contract=off".into(), "-fno-strict-aliasing".into(), "-w".into(), "-I".into(), tc.include.display().to_string(), "-I.".into()];
+    if o.checks {
+        f.push("-DW2C2_RUNTIME_CHECKS=1".into());
+    }
+    f
+}
+
+const LINK_FLAGS: [&str; 5] = ["-lpthread", "-ldl", "-lm", "-Wl,--gc-sections", "-o"];
+
+/// The version of the generator: the sources that decide the shape of the C and of the checks.
+const GENERATOR_SOURCES: [&str; 3] = [include_str!("glue.rs"), include_str!("inspect.rs"), include_str!("tool.rs")];
+
+fn resolve_cc(cc: &str) -> PathBuf {
+    if cc.contains('/') {
+        return PathBuf::from(cc);
+    }
+    std::env::var_os("PATH")
+        .and_then(|p| std::env::split_paths(&p).map(|d| d.join(cc)).find(|c| c.is_file()))
+        .unwrap_or_else(|| PathBuf::from(cc))
+}
+
 fn cache_key(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<String, String> {
     let mut h = Sha256::new();
-    h.update(wasm);
-    h.update(format!("|opt={}|checks={}|split={}|w2c2={}|", o.opt, o.checks, o.split, tc.w2c2_commit));
-    h.update(HOST_C);
-    h.update(HOST_H);
-    h.update(glue::mangle("fixed"));
-    let lib = std::fs::metadata(&tc.host_lib).map_err(|e| e.to_string())?;
-    h.update(format!("|lib={}|{:?}|", lib.len(), lib.modified().ok()));
-    let cc_v = Command::new(&tc.cc).arg("--version").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").to_string()).unwrap_or_default();
-    h.update(cc_v);
-    Ok(h.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect())
+    let mut part = |name: &str, bytes: &[u8]| {
+        h.update(name.as_bytes());
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(bytes);
+    };
+    part("wasm", wasm);
+    part("flags", cc_flags(tc, o).join("\u{1}").as_bytes());
+    part("link", LINK_FLAGS.join("\u{1}").as_bytes());
+    part("split", o.split.to_string().as_bytes());
+    part("w2c2-commit", tc.w2c2_commit.as_bytes());
+    part("w2c2-binary", &std::fs::read(&tc.w2c2).map_err(|e| format!("{}: {e}", tc.w2c2.display()))?);
+    // every header of the include directory (w2c2_base.h and what it includes), by name and content
+    let mut headers: Vec<PathBuf> = std::fs::read_dir(&tc.include).map_err(|e| format!("{}: {e}", tc.include.display()))?.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "h")).collect();
+    headers.sort();
+    for p in &headers {
+        part(&p.file_name().unwrap_or_default().to_string_lossy(), &std::fs::read(p).map_err(|e| e.to_string())?);
+    }
+    part("include-dir", tc.include.display().to_string().as_bytes());
+    part("driver-c", HOST_C.as_bytes());
+    part("driver-h", HOST_H.as_bytes());
+    for (k, src) in GENERATOR_SOURCES.iter().enumerate() {
+        part(&format!("generator-{k}"), src.as_bytes());
+    }
+    part("host-lib", sha_file_memo(&tc.host_lib)?.as_bytes());
+    let cc_path = resolve_cc(&tc.cc);
+    part("cc-path", cc_path.display().to_string().as_bytes());
+    let cc_v = Command::new(&tc.cc).arg("--version").output().map(|o| o.stdout).unwrap_or_default();
+    part("cc-version", &cc_v);
+    part("cc-binary", sha_file_memo(&cc_path).unwrap_or_default().as_bytes());
+    Ok(hex(&h.finalize()[..16]))
+}
+
+/// A cache entry is trusted only if it is ours, closed to others, and the executable still has the hash
+/// recorded when it was built.
+fn entry_ok(dir: &Path) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let exe = dir.join("oxi-native-exe");
+    let ours = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.uid() == euid() && m.permissions().mode() & 0o022 == 0 && !m.file_type().is_symlink());
+    if !ours(dir) || !ours(&exe) || !std::fs::symlink_metadata(&exe).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let recorded = std::fs::read_to_string(dir.join("exe.sha256")).unwrap_or_default();
+    sha_file(&exe).is_ok_and(|h| h == recorded.trim())
+}
+
+fn nonce() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+    format!("{}-{:?}-{}-{t}", std::process::id(), std::thread::current().id(), N.fetch_add(1, Ordering::Relaxed)).replace(['(', ')', ' '], "")
+}
+
+fn cached(dir: &Path, checked: bool) -> Result<NativeExe, String> {
+    let exe = dir.join("oxi-native-exe");
+    let bytes = std::fs::metadata(&exe).map_err(|e| e.to_string())?.len();
+    let build_ms = std::fs::read_to_string(dir.join("build_ms")).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0.0);
+    Ok(NativeExe { path: exe, bytes, build_ms, cached: true, checked })
 }
 
 /// Build `wasm` into a native executable (cached by content).
 pub fn build_exe(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<NativeExe, String> {
+    use std::os::unix::fs::PermissionsExt;
     let info = inspect::inspect(wasm)?;
     inspect::check_supported(&info, &oxiscript_native_host::provided_interfaces())?;
-    let root = o.cache_dir.clone().unwrap_or_else(|| std::env::temp_dir().join("oxi-native-cache"));
+    loader_preflight(wasm, &info)?;
+    let root = match &o.cache_dir {
+        Some(r) => r.clone(),
+        None => default_root()?,
+    };
+    check_root(&root)?;
     let key = cache_key(tc, wasm, o)?;
     let dir = root.join(&key);
-    let exe = dir.join("oxi-native-exe");
-    if exe.is_file() {
-        let bytes = std::fs::metadata(&exe).map_err(|e| e.to_string())?.len();
-        let build_ms = std::fs::read_to_string(dir.join("build_ms")).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0.0);
-        return Ok(NativeExe { path: exe, bytes, build_ms, cached: true });
+    if dir.exists() {
+        if entry_ok(&dir) {
+            return cached(&dir, o.checks);
+        }
+        // broken or tampered entry: move it aside and rebuild
+        let aside = root.join(format!("{key}.bad.{}", nonce()));
+        if std::fs::rename(&dir, &aside).is_ok() {
+            let _ = std::fs::remove_dir_all(&aside);
+        }
     }
-    // build in a private directory, then rename into place (a concurrent build of the same module wins or loses cleanly)
-    let work = root.join(format!("{key}.tmp{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    // a private work directory per build (threads of one process and several processes never share one)
+    let work = root.join(format!("{key}.tmp.{}", nonce()));
+    mkdir_private(&work)?;
     let t0 = Instant::now();
     let r = build_in(tc, wasm, &info, o, &work);
     if let Err(e) = r {
@@ -145,13 +336,21 @@ pub fn build_exe(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<Native
         return Err(e);
     }
     let build_ms = t0.elapsed().as_secs_f64() * 1e3;
+    let exe_in_work = work.join("oxi-native-exe");
+    std::fs::set_permissions(&exe_in_work, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    let sha = sha_file(&exe_in_work).map_err(|e| e.to_string())?;
+    std::fs::write(work.join("exe.sha256"), format!("{sha}\n")).map_err(|e| e.to_string())?;
     let _ = std::fs::write(work.join("build_ms"), format!("{build_ms:.1}\n"));
     if std::fs::rename(&work, &dir).is_err() {
-        // someone else finished first: use theirs
+        // someone else installed an entry first: use it only if it verifies
         let _ = std::fs::remove_dir_all(&work);
+        if entry_ok(&dir) {
+            return cached(&dir, o.checks);
+        }
+        return Err(format!("cache entry {} exists but does not verify", dir.display()));
     }
-    let bytes = std::fs::metadata(&exe).map_err(|e| e.to_string())?.len();
-    Ok(NativeExe { path: exe, bytes, build_ms, cached: false })
+    let bytes = std::fs::metadata(dir.join("oxi-native-exe")).map_err(|e| e.to_string())?.len();
+    Ok(NativeExe { path: dir.join("oxi-native-exe"), bytes, build_ms, cached: false, checked: o.checks })
 }
 
 fn build_in(tc: &Toolchain, wasm: &[u8], info: &inspect::ModuleInfo, o: &BuildOptions, work: &Path) -> Result<(), String> {
@@ -163,15 +362,12 @@ fn build_in(tc: &Toolchain, wasm: &[u8], info: &inspect::ModuleInfo, o: &BuildOp
     run(Command::new(&tc.w2c2).args(["-f", &o.split.to_string(), "-t", "1"]).arg(format!("{}.wasm", glue::STEM)).arg(format!("{}.c", glue::STEM)).current_dir(work), "w2c2")?;
     let mut sources: Vec<String> = std::fs::read_dir(work)
         .map_err(|e| e.to_string())?
-        .filter_map(|e| e.ok())
+        .filter_map(Result::ok)
         .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|n| n.ends_with(".c"))
+        .filter(|n| std::path::Path::new(n).extension().is_some_and(|x| x == "c"))
         .collect();
     sources.sort();
-    let mut flags: Vec<String> = vec![format!("-O{}", o.opt), "-ffp-contract=off".into(), "-fno-strict-aliasing".into(), "-w".into(), "-I".into(), tc.include.display().to_string(), "-I.".into()];
-    if o.checks {
-        flags.push("-DW2C2_RUNTIME_CHECKS=1".into());
-    }
+    let flags = cc_flags(tc, o);
     // compile in parallel (at most `jobs` at a time)
     let mut running: Vec<(String, std::process::Child)> = Vec::new();
     let mut objs = Vec::new();
@@ -195,7 +391,7 @@ fn build_in(tc: &Toolchain, wasm: &[u8], info: &inspect::ModuleInfo, o: &BuildOp
     while !running.is_empty() {
         wait_one(&mut running)?;
     }
-    run(Command::new(&tc.cc).args(&objs).arg(&tc.host_lib).args(["-o", "oxi-native-exe", "-lpthread", "-ldl", "-lm", "-Wl,--gc-sections"]).current_dir(work), "link")?;
+    run(Command::new(&tc.cc).args(&objs).arg(&tc.host_lib).args(LINK_FLAGS).arg("oxi-native-exe").current_dir(work), "link")?;
     Ok(())
 }
 

@@ -93,20 +93,18 @@ fn from_value(v: &Value) -> Option<(u8, u64)> {
 /// The transcript of running `script` on wasmi under the real runtime (huge fuel: only the native
 /// side has no fuel, so a fuel trap must never decide a comparison).
 pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String> {
-    let info = inspect::inspect(wasm)?;
+    // the native path may refuse a module the loader also refuses (start section, huge table): `info` is then absent
+    let info = inspect::inspect(wasm).ok();
     let limits = Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: script.max_pages, max_module_bytes: 16 << 20, ..Limits::default() };
     let host = Host::new(limits);
     let caps = Caps::new();
     host.register(caps.log.clone()).map_err(|e| e.to_string())?;
     host.register(caps.state.clone()).map_err(|e| e.to_string())?;
     let mut out: Vec<String> = Vec::new();
-    let mut consumed = 0usize;
-    let mut drain = |out: &mut Vec<String>| {
-        let lines = caps.sink.lines();
-        for l in lines.iter().skip(consumed) {
-            out.push(log_line(l));
+    let drain = |out: &mut Vec<String>| {
+        for l in caps.sink.take() {
+            out.push(log_line(&l));
         }
-        consumed = lines.len();
     };
     let trap_line = |e: &Error| -> String {
         match e {
@@ -143,7 +141,7 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
             Err(e) => return Err(format!("call `{}`: {e}", c.name)),
         }
     }
-    let has = |n: &str| info.exports.iter().any(|(e, _)| e == n);
+    let has = |n: &str| info.as_ref().is_some_and(|i| i.exports.iter().any(|(e, _)| e == n));
     if script.deinit && has("oxi_deinit") && has("oxi_collect_cycles") && has("oxi_live_objects") {
         match rt.deinit() {
             Ok(live) => {

@@ -45,9 +45,11 @@ fn diff(exe: &NativeExe, wasm: &[u8], scripts: &[Script]) -> Result<usize, Strin
     for (k, s) in scripts.iter().enumerate() {
         let r = run_reference(wasm, s).map_err(|e| format!("reference: {e}"))?;
         let n = run_native(&exe.path, s)?;
-        // Documented divergence (slice 1, no frame counter): runaway recursion is `OXS-E0421` on wasmi at 512 frames
-        // and a clean SIGSEGV exit (125) natively. Accepted only in exactly that pairing, and counted.
-        if n.exit_code == Some(125) && r.last().is_some_and(|l| l.contains("OXS-E0421")) {
+        // Documented divergence (slice 1, no frame counter; BAD ACTOR N4): runaway recursion is `OXS-E0421` on wasmi
+        // at 512 frames and a clean stack-overflow exit (125) natively. Accepted only when ALL hold: a checked
+        // build, native exit 125 (a fault anywhere else is 126), everything before the end identical, and wasmi's
+        // last line exactly `trap OXS-E0421 stack_overflow`. (The driver prints transcript lines as they happen.)
+        if exe.checked && n.exit_code == Some(125) && r.last().is_some_and(|l| l == "trap OXS-E0421 stack_overflow") && n.lines[..] == r[..r.len() - 1] {
             eprintln!("  known divergence: stack overflow (wasmi trap OXS-E0421, native exit 125) in script {k}");
             continue;
         }

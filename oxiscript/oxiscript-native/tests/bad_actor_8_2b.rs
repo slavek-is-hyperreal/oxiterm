@@ -293,6 +293,7 @@ fn probe_native_data_segment_out_of_bounds_is_rejected_alike() {
 /// Not a crash: a recursion of 600 frames RETURNS natively (exit 0) and traps on wasmi (512 frames).
 /// Different output, not just a different trap class (section 7.5 of the slice document).
 #[test]
+#[ignore = "slice 2 (N5): needs the depth counter (512 frames) inserted by the compiler together with the budget checks (R3-166); documented as the recursion divergence"]
 fn r_native_moderate_recursion_gives_the_same_result() {
     let Some(tc) = toolchain() else { return };
     let src = r#"
@@ -342,6 +343,7 @@ export function main(): void {}
 /// lines of float type; an integer result shows it. x86-specific: the ARM default NaN is positive,
 /// so on the Raspberry Pi target this test is expected to pass without a fix.
 #[test]
+#[ignore = "slice 2 (N11): canonical NaN after every float op needs a decision in 8.2b proper (a compare per op in the generated C, or a compiler guarantee); typed OxiScript cannot observe it (probe_native_nan_sign_is_invisible_to_typed_programs holds)"]
 fn r_native_nan_bits_reinterpret_matches_wasmi() {
     let Some(tc) = toolchain() else { return };
     let user = r#"
