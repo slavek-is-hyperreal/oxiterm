@@ -1,0 +1,509 @@
+#![allow(clippy::needless_raw_string_hashes, clippy::format_push_string, clippy::format_collect, clippy::match_same_arms, clippy::implicit_clone, clippy::map_unwrap_or, clippy::case_sensitive_file_extension_comparisons, clippy::redundant_closure_for_method_calls, clippy::used_underscore_binding, clippy::doc_markdown, clippy::needless_pass_by_value, clippy::too_many_lines, clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_precision_loss, clippy::cast_sign_loss, clippy::similar_names)]
+//! Differential test (D-7): the same compiled module runs under wasmi (the real `oxiscript-runtime`)
+//! and as a w2c2 native executable; the transcripts (log lines, exported results, trap code and
+//! guest kind, leak count after deinit) must be identical, line for line.
+//!
+//! Needs the w2c2 toolchain (`scripts/w2c2/fetch.sh`, `OXI_W2C2_SRC`). Without it the tests SKIP
+//! loudly; a skip is not gate evidence. `OXI_REQUIRE_W2C2=1` turns a missing toolchain into a failure.
+
+use oxiscript_native::{build_exe, compare, run_native, run_reference, Arg, BuildOptions, Call, NativeExe, Script, Toolchain};
+use std::sync::Mutex;
+
+static BUILD_LOCK: Mutex<()> = Mutex::new(());
+
+fn toolchain() -> Option<Toolchain> {
+    if std::env::var("OXI_NATIVE_HOST_LIB").is_err() {
+        // the staticlib is only uplifted when asked for by name
+        let _ = std::process::Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())).args(["build", "-p", "oxiscript-native-host"]).status();
+    }
+    match Toolchain::discover() {
+        Ok(t) => Some(t),
+        Err(e) => {
+            assert!(std::env::var("OXI_REQUIRE_W2C2").is_err(), "OXI_REQUIRE_W2C2 is set but the toolchain is missing: {e}");
+            eprintln!("SKIPPED (not gate evidence): w2c2 toolchain unavailable: {e}");
+            None
+        }
+    }
+}
+
+fn interfaces() -> Vec<oxiscript_abi::idl::Interface> {
+    oxiscript_native_host::provided_interfaces()
+}
+
+fn compile(src: &str) -> Result<Vec<u8>, String> {
+    oxiscript_lower::compile_source(src, &interfaces(), &oxiscript_lower::Options::default()).map_err(|e| e.to_string())
+}
+
+fn build(tc: &Toolchain, wasm: &[u8]) -> Result<NativeExe, String> {
+    let _g = BUILD_LOCK.lock().unwrap();
+    build_exe(tc, wasm, &BuildOptions { opt: "1".into(), ..Default::default() })
+}
+
+/// Run `scripts` on both sides; `Err` describes the first difference.
+fn diff(exe: &NativeExe, wasm: &[u8], scripts: &[Script]) -> Result<usize, String> {
+    let mut traps = 0;
+    for (k, s) in scripts.iter().enumerate() {
+        let r = run_reference(wasm, s).map_err(|e| format!("reference: {e}"))?;
+        let n = run_native(&exe.path, s)?;
+        // Documented divergence (slice 1, no frame counter): runaway recursion is `OXS-E0421` on wasmi at 512 frames
+        // and a clean SIGSEGV exit (125) natively. Accepted only in exactly that pairing, and counted.
+        if n.exit_code == Some(125) && r.last().is_some_and(|l| l.contains("OXS-E0421")) {
+            eprintln!("  known divergence: stack overflow (wasmi trap OXS-E0421, native exit 125) in script {k}");
+            continue;
+        }
+        if n.exit_code != Some(0) {
+            return Err(format!("script {k}: native exit {:?}: {}", n.exit_code, n.stderr.trim()));
+        }
+        compare(&r, &n.lines).map_err(|e| format!("script {k}: {e}\n  wasmi:  {r:?}\n  native: {:?}", n.lines))?;
+        traps += r.iter().filter(|l| l.starts_with("trap ")).count();
+    }
+    Ok(traps)
+}
+
+fn script(calls: &[(&str, Vec<Arg>)]) -> Script {
+    Script { calls: calls.iter().map(|(n, a)| Call { name: (*n).to_string(), args: a.clone() }).collect(), ..Script::default() }
+}
+
+fn one(src: &str, scripts: &[Script]) -> usize {
+    let Some(tc) = toolchain() else { return 0 };
+    let wasm = compile(src).unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"));
+    let exe = build(&tc, &wasm).unwrap_or_else(|e| panic!("native build failed: {e}"));
+    diff(&exe, &wasm, scripts).unwrap_or_else(|e| panic!("DIFFERENT: {e}\n--- source ---\n{src}"))
+}
+
+fn i(v: i32) -> Arg {
+    Arg::i32(v)
+}
+
+// ---------------------------------------------------------------- hand-written cases
+
+const ARITH: &str = r#"
+@host export function add(a: i32, b: i32): i32 { return a + b; }
+@host export function div(a: i32, b: i32): i32 { return a / b; }
+@host export function rem(a: i32, b: i32): i32 { return a % b; }
+@host export function at(i: i32): i32 { const a: i32[] = [10, 20, 30]; return a[i]; }
+@host export function wrap(a: i32, b: i32): i32 { return a +% b; }
+@host export function sat(a: i32, b: i32): i32 { return a +| b; }
+@host export function mul64(a: i64, b: i64): i64 { return a * b; }
+@host export function fl(x: f64): f64 { return x * x + 1.0; }
+@host export function f32op(x: f32): f32 { return x * 0.1f32 + 1.5f32; }
+@host export function conv(x: f64): i32 { return x as i32; }
+@host export function shl(a: i32, n: i32): i32 { return a << n; }
+export function main(): void {}
+"#;
+
+#[test]
+fn arithmetic_and_traps() {
+    let cases: Vec<Vec<(&str, Vec<Arg>)>> = vec![
+        vec![("add", vec![i(2), i(3)]), ("div", vec![i(7), i(2)]), ("rem", vec![i(-7), i(3)]), ("at", vec![i(1)]), ("wrap", vec![i(i32::MAX), i(1)]), ("sat", vec![i(i32::MAX), i(1)])],
+        vec![("add", vec![i(i32::MAX), i(1)])],
+        vec![("div", vec![i(1), i(0)])],
+        vec![("div", vec![i(i32::MIN), i(-1)])],
+        vec![("rem", vec![i(1), i(0)])],
+        vec![("at", vec![i(3)])],
+        vec![("at", vec![i(-1)])],
+        vec![("mul64", vec![Arg::i64(3_037_000_500), Arg::i64(3_037_000_500)])],
+        vec![("mul64", vec![Arg::i64(-4), Arg::i64(5)]), ("fl", vec![Arg::f64(1.5)]), ("fl", vec![Arg::f64(f64::NAN)]), ("fl", vec![Arg::f64(f64::INFINITY)]), ("f32op", vec![Arg::f32(3.25)])],
+        vec![("conv", vec![Arg::f64(1e30)])],
+        vec![("conv", vec![Arg::f64(-2.9)]), ("conv", vec![Arg::f64(f64::NAN)])],
+        vec![("shl", vec![i(1), i(31)]), ("shl", vec![i(1), i(32)])],
+        vec![("shl", vec![i(1), i(-1)])],
+    ];
+    let scripts: Vec<Script> = cases.iter().map(|c| script(c)).collect();
+    let traps = one(ARITH, &scripts);
+    eprintln!("arithmetic_and_traps: {} scripts, {traps} traps compared", scripts.len());
+}
+
+const LOGS: &str = r#"
+import { Log } from "host:log";
+@host export function many(n: i32): i32 {
+  return n;
+}
+export function main(log: Log): void {
+  log.write(0, "trace");
+  log.write(2, "esc \u{1b}[31mred\u{1b}[0m and nul \u{0} and bell \u{7} del \u{7f}");
+  log.write(3, "bidi \u{202e}evil\u{2066} zwj a\u{200d}b zwnj c\u{200c}d ls \u{2028} bom \u{feff} c1 \u{9b}");
+  log.write(4, "newline\nsecond\r\tTab");
+  log.write(2, "héllo wörld zażółć gęślą jaźń 😀 日本語");
+  let long = "";
+  for (let i = 0; i < 300; i++) { long += "0123456789"; }
+  log.write(2, long);
+  let esc = "";
+  for (let i = 0; i < 400; i++) { esc += "\u{1b}"; }
+  log.write(2, esc);
+  for (let i = 0; i < 80; i++) { log.write(2, `line ${i}`); }
+}
+"#;
+
+#[test]
+fn log_sanitising_limits_and_budget() {
+    let traps = one(LOGS, &[script(&[]), script(&[("many", vec![i(1)])])]);
+    eprintln!("log_sanitising_limits_and_budget: {traps} traps");
+    // the comparison above is only meaningful if the interesting things happened
+    let wasm = compile(LOGS).unwrap();
+    let r = run_reference(&wasm, &script(&[])).unwrap();
+    let logs: Vec<&String> = r.iter().filter(|l| l.starts_with("log ")).collect();
+    assert_eq!(logs.len(), 64, "the per-turn line budget of host:log drops the rest");
+    assert!(logs[1].contains("\\x1b[31mred") && logs[1].contains("\\x00"), "{}", logs[1]);
+    assert!(logs[2].contains("\\u{202e}") && logs[2].contains("\u{200d}"), "{}", logs[2]);
+    assert!(logs.iter().any(|l| l.len() > 1000 && l.len() < 1040), "a long line is cut at 1024 bytes");
+}
+
+const STATE: &str = r#"
+import { Log } from "host:log";
+import { State } from "host:state";
+function put(st: State, key: string, v: i64): Result<i64, i32> {
+  const slot = st.open(key)?;
+  st.set_i64(slot, v)?;
+  return st.get_i64(slot);
+}
+export function main(log: Log, st: State): void {
+  const r = put(st, "answer", 21i64);
+  switch (r.kind) {
+    case "ok": log.write(2, `ok ${r.value}`);
+    case "err": log.write(2, `err ${r.error}`);
+  }
+  const a = st.open("f");
+  if (a.kind === "ok") {
+    const s = a.value;
+    const w = st.set_f64(s, 2.5);
+    log.write(2, `set ${w.kind}`);
+    const g = st.get_f64(s);
+    log.write(2, g.kind === "ok" ? `f ${(g.value * 2.0) as i32}` : "nof");
+    const t = st.get_i64(s);
+    log.write(2, t.kind === "ok" ? "i?" : `mismatch ${t.error}`);
+    const m = st.read_str(s);
+    log.write(2, m.kind === "ok" ? "s?" : `mismatch ${m.error}`);
+  }
+  const missing = st.open("never");
+  if (missing.kind === "ok") {
+    const x = st.get_i64(missing.value);
+    log.write(2, x.kind === "ok" ? "set?" : `unset ${x.error}`);
+  }
+  let long = "";
+  for (let i = 0; i < 25; i++) { long += "héllo,w"; }
+  const sl = st.open("text");
+  if (sl.kind === "ok") {
+    const wr = st.write_str(sl.value, long);
+    log.write(2, `write ${wr.kind}`);
+    const rd = st.read_str(sl.value);
+    if (rd.kind === "ok") {
+      log.write(2, `${rd.value.byteLength} ${rd.value === long}`);
+    } else {
+      log.write(2, `rd err ${rd.error}`);
+    }
+  }
+  let big = "";
+  for (let i = 0; i < 17000; i++) { big += "x"; }
+  const bs = st.open("big");
+  if (bs.kind === "ok") {
+    const wr = st.write_str(bs.value, big);
+    log.write(2, wr.kind === "ok" ? "big ok" : `big ${wr.error}`);
+  }
+  let longKey = "";
+  for (let i = 0; i < 300; i++) { longKey += "k"; }
+  const lk = st.open(longKey);
+  log.write(2, lk.kind === "ok" ? "lk ok" : `lk ${lk.error}`);
+  const ek = st.open("");
+  log.write(2, ek.kind === "ok" ? "ek ok" : `ek ${ek.error}`);
+  let opened = 0;
+  let full = 0;
+  for (let i = 0; i < 300; i++) {
+    const k = st.open(`key${i}`);
+    if (k.kind === "ok") { opened += 1; const w = st.set_i64(k.value, i as i64); if (w.kind === "err") { full += 1; } }
+  }
+  log.write(2, `opened ${opened} full ${full}`);
+}
+"#;
+
+#[test]
+fn state_capability_results_quotas_and_out_buffers() {
+    let traps = one(STATE, &[script(&[])]);
+    eprintln!("state_capability_results_quotas_and_out_buffers: {traps} traps");
+}
+
+const MEM: &str = r#"
+@host export function grow(n: i32): i32 {
+  const keep: i32[][] = [];
+  for (let i = 0; i < n; i++) {
+    const a: i32[] = [];
+    for (let j = 0; j < 4000; j++) { a.push(j); }
+    keep.push(a);
+  }
+  return keep.length;
+}
+@host export function churn(n: i32): i32 {
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    const a: i32[] = [];
+    for (let j = 0; j < 1000; j++) { a.push(j); }
+    total += a.length;
+  }
+  return total;
+}
+export function main(): void {}
+"#;
+
+#[test]
+fn memory_limit_and_out_of_memory() {
+    let Some(tc) = toolchain() else { return };
+    let wasm = compile(MEM).unwrap();
+    let exe = build(&tc, &wasm).unwrap();
+    // 64 pages (4 MiB): the allocation fails inside the guest runtime (kind out_of_memory) on both sides.
+    // (A debug wasmi needs about 30 s for it; the native side 0.3 s.)
+    let mut s = script(&[("churn", vec![i(50)]), ("grow", vec![i(10)]), ("grow", vec![i(5000)])]);
+    s.max_pages = 64;
+    diff(&exe, &wasm, &[s]).unwrap_or_else(|e| panic!("max_pages 64: {e}"));
+    // the default ceiling (256 pages) is not reached
+    let mut s = script(&[("churn", vec![i(200)]), ("grow", vec![i(100)])]);
+    s.max_pages = 256;
+    diff(&exe, &wasm, &[s]).unwrap_or_else(|e| panic!("max_pages 256: {e}"));
+    // a memory ceiling below the module's initial memory: refused on both sides
+    let mut s = script(&[("churn", vec![i(1)])]);
+    s.max_pages = 1;
+    diff(&exe, &wasm, &[s]).unwrap_or_else(|e| panic!("max_pages 1: {e}"));
+}
+
+const OBJECTS: &str = r#"
+import { Log } from "host:log";
+class Node { next: Node | null; v: i32; constructor(v: i32) { this.next = null; this.v = v; } }
+struct P { x: f64; y: f64; }
+type Shape = { kind: "c"; r: f64 } | { kind: "r"; w: f64; h: f64 };
+function area(s: Shape): f64 { switch (s.kind) { case "c": return 3.14159 * s.r * s.r; case "r": return s.w * s.h; } }
+function fib(n: i32): i32 { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+@host export function cycle(n: i32): i32 {
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    const a = new Node(i);
+    const b = new Node(i + 1);
+    a.next = b;
+    b.next = a;
+    total += a.v + b.v;
+  }
+  return total;
+}
+@host export function shapes(k: i32): f64 {
+  const s: Shape = k > 0 ? { kind: "c", r: k as f64 } : { kind: "r", w: 2.0, h: 3.5 };
+  return area(s);
+}
+@host export function fibo(n: i32): i32 { return fib(n); }
+@host export function words(n: i32): i32 {
+  let s = "";
+  for (let i = 0; i < n; i++) { s += `w${i},`; }
+  return s.byteLength;
+}
+@host export function closure(n: i32): i32 {
+  const add = (x: i32): i32 => x + n;
+  const xs: i32[] = [1, 2, 3, 4];
+  return xs.map(add).reduce((a: i32, b: i32): i32 => a + b, 0);
+}
+export function main(log: Log): void {
+  const p: P = { x: 1.5, y: 2.5 };
+  log.write(2, `p ${p.x + p.y} ${cycle(3)} ${fibo(15)}`);
+}
+"#;
+
+#[test]
+fn objects_cycles_unions_closures_and_deinit() {
+    let traps = one(
+        OBJECTS,
+        &[script(&[("cycle", vec![i(100)]), ("shapes", vec![i(2)]), ("shapes", vec![i(0)]), ("fibo", vec![i(20)]), ("words", vec![i(50)]), ("closure", vec![i(3)])]), script(&[("fibo", vec![i(5)])])],
+    );
+    eprintln!("objects_cycles_unions_closures_and_deinit: {traps} traps");
+}
+
+const PANICS: &str = r#"
+import { Log } from "host:log";
+@host export function narrow(n: i32): u8 { return n as u8; }
+@host export function conv(n: i64): i32 { return n as i32; }
+@host export function slice(n: i32): i32 { const s = "héllo"; return s.slice(0, n).byteLength; }
+export function main(log: Log): void { log.write(2, "up"); }
+"#;
+
+#[test]
+fn guest_traps_keep_their_kind() {
+    let cases: Vec<Vec<(&str, Vec<Arg>)>> = vec![vec![("narrow", vec![i(200)])], vec![("narrow", vec![i(300)])], vec![("conv", vec![Arg::i64(1 << 40)])], vec![("conv", vec![Arg::i64(7)])], vec![("slice", vec![i(2)])], vec![("slice", vec![i(1)])], vec![("slice", vec![i(5)])], vec![("slice", vec![i(99)])]];
+    let scripts: Vec<Script> = cases.iter().map(|c| script(c)).collect();
+    let traps = one(PANICS, &scripts);
+    eprintln!("guest_traps_keep_their_kind: {traps} traps compared");
+    assert!(traps >= 2, "the guest-trap cases must actually trap");
+}
+
+#[test]
+fn unsupported_modules_are_refused_not_miscompiled() {
+    let Some(tc) = toolchain() else { return };
+    // a program that needs a callback interface (host:ticker is not provided; it imports a callback function)
+    let ticker = r#"
+import { Ticker } from "host:ticker";
+export function main(t: Ticker): void { t.fire(1); }
+"#;
+    let tick_idl = r#"
+interface Ticker "host:ticker" @1 {
+    callback OnTick(n: i32, label: str);
+    fn register(cb: OnTick);
+    fn fire(n: i32) -> i32;
+}
+"#;
+    let mut ifs = interfaces();
+    ifs.extend(oxiscript_abi::idl::parse(tick_idl).unwrap());
+    let wasm = oxiscript_lower::compile_source(ticker, &ifs, &oxiscript_lower::Options::default()).unwrap();
+    let e = build_exe(&tc, &wasm, &BuildOptions::default()).unwrap_err();
+    assert!(e.contains("does not provide"), "{e}");
+    // garbage and a module without the manifest
+    assert!(build_exe(&tc, b"\0asm\x01\0\0\0", &BuildOptions::default()).is_err());
+    assert!(build_exe(&tc, b"not wasm", &BuildOptions::default()).is_err());
+}
+
+const RUNAWAY: &str = r#"
+@host export function spin(n: i32): i32 {
+  let x = 0;
+  while (n > 0) { x = x +% 1; }
+  return x;
+}
+function deep(n: i32): i32 { return deep(n + 1) * 3 - n; }
+@host export function recurse(n: i32): i32 { return deep(n); }
+export function main(): void {}
+"#;
+
+/// Slice 1 has no fuel: a runaway loop is stopped by the wall-clock timer, and runaway recursion by
+/// the C stack (SIGSEGV handler). Both are documented divergences from wasmi (fuel, 512 frames).
+#[test]
+fn runaway_programs_are_stopped_without_fuel() {
+    let Some(tc) = toolchain() else { return };
+    let wasm = compile(RUNAWAY).unwrap();
+    let exe = build(&tc, &wasm).unwrap();
+    let t = std::time::Instant::now();
+    let mut s = script(&[("spin", vec![i(1)])]);
+    s.timeout_ms = 500;
+    let n = run_native(&exe.path, &s).unwrap();
+    assert_eq!(n.exit_code, Some(124), "wall-clock timeout: {n:?}");
+    assert!(t.elapsed().as_secs_f64() < 10.0);
+    // the same program under wasmi stops by fuel (reference side with a small budget is not available through
+    // `run_reference`, which uses huge fuel on purpose), so only the native side is asserted here
+    let mut s = script(&[("recurse", vec![i(0)])]);
+    s.timeout_ms = 20_000;
+    let n = run_native(&exe.path, &s).unwrap();
+    assert!(matches!(n.exit_code, Some(125 | 124)), "native stack overflow must end the process cleanly, not hang: {n:?}");
+}
+
+/// The OxiPerf workloads, compiled exactly like `compile_oxs` (no interfaces, default options): `run(n_quick)`
+/// then deinit, wasmi against native, at -O1. (OxiPerf itself checks the checksums at -O2.)
+#[test]
+fn oxiperf_workloads_run_identically() {
+    let Some(tc) = toolchain() else { return };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/oxiperf/suites");
+    let sizes = [("awfy_mandelbrot", 50), ("awfy_sieve", 10), ("sort", 500), ("map_set", 200), ("string_template", 100), ("json_tokenize", 50), ("tree", 6), ("matmul", 12)];
+    for (id, n) in sizes {
+        let src = std::fs::read_to_string(root.join(id).join("main.oxs")).unwrap();
+        let wasm = oxiscript_lower::compile_source(&src, &[], &oxiscript_lower::Options::default()).unwrap_or_else(|e| panic!("{id}: {e}"));
+        let exe = build(&tc, &wasm).unwrap_or_else(|e| panic!("{id}: {e}"));
+        let t = diff(&exe, &wasm, &[script(&[("run", vec![i(n)])])]).unwrap_or_else(|e| panic!("{id}: DIFFERENT: {e}"));
+        assert_eq!(t, 0, "{id} must not trap");
+        let r = run_reference(&wasm, &script(&[("run", vec![i(n)])])).unwrap();
+        assert!(r.iter().any(|l| l.starts_with("ret run i32:")) && r.last().is_some_and(|l| l == "deinit live=0"), "{id}: {r:?}");
+    }
+}
+
+// ---------------------------------------------------------------- the lower test programs
+
+fn extract_programs(max: usize) -> Vec<(String, String)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../oxiscript-lower/tests");
+    let mut out = Vec::new();
+    for f in ["programs_scalar.rs", "programs_hard.rs", "programs_managed.rs", "programs_types.rs", "programs_host.rs", "std_core.rs", "std_collections.rs", "std_string_num.rs", "fixes_8l.rs", "bad_actor_8l.rs"] {
+        let Ok(text) = std::fs::read_to_string(dir.join(f)) else { continue };
+        let mut rest = text.as_str();
+        let mut k = 0;
+        while let Some(a) = rest.find("r#\"") {
+            let body_start = a + 3;
+            let Some(b) = rest[body_start..].find("\"#") else { break };
+            let src = &rest[body_start..body_start + b];
+            rest = &rest[body_start + b + 2..];
+            k += 1;
+            if src.contains("main(") && src.len() < 6000 {
+                // the test files prepend their `import { Log }` header in a helper; do the same
+                let mut full = String::new();
+                if src.contains(": Log") && !src.contains("import { Log }") {
+                    full.push_str("import { Log } from \"host:log\";\n");
+                }
+                if src.contains(": State") && !src.contains("import { State }") {
+                    full.push_str("import { State } from \"host:state\";\n");
+                }
+                full.push_str(src);
+                out.push((format!("{f}#{k}"), full));
+            }
+        }
+    }
+    // spread the sample over all files, deterministically
+    if out.len() > max {
+        let step = out.len() as f64 / max as f64;
+        out = (0..max).map(|j| out[(j as f64 * step) as usize].clone()).collect();
+    }
+    out
+}
+
+fn default_args(sig: &oxiscript_native::inspect::Sig, v: i32) -> Vec<Arg> {
+    sig.params
+        .iter()
+        .map(|t| match t {
+            oxiscript_abi::WasmTy::I32 => Arg::i32(v),
+            oxiscript_abi::WasmTy::I64 => Arg::i64(i64::from(v)),
+            oxiscript_abi::WasmTy::F32 => Arg::f32(v as f32 + 0.5),
+            _ => Arg::f64(f64::from(v) + 0.5),
+        })
+        .collect()
+}
+
+#[test]
+fn lower_test_programs_run_identically() {
+    let Some(tc) = toolchain() else { return };
+    let max: usize = std::env::var("OXI_DIFF_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
+    let progs = extract_programs(max);
+    let (mut compared, mut skipped_compile, mut skipped_host, mut scripts_run, mut traps, mut with_logs) = (0, 0, 0, 0, 0, 0);
+    let mut failures = String::new();
+    for (name, src) in &progs {
+        let wasm = match compile(src) {
+            Ok(w) => w,
+            Err(e) => {
+                skipped_compile += 1;
+                if std::env::var("OXI_DIFF_VERBOSE").is_ok() {
+                    eprintln!("skip {name}: {}", e.lines().next().unwrap_or(""));
+                }
+                continue;
+            }
+        };
+        let info = oxiscript_native::inspect::inspect(&wasm).unwrap();
+        let exe = match build(&tc, &wasm) {
+            Ok(e) => e,
+            Err(e) if e.contains("does not provide") || e.contains("callback") || e.contains("not in the manifest") => {
+                skipped_host += 1;
+                continue;
+            }
+            Err(e) => {
+                failures.push_str(&format!("{name}: native build failed: {e}\n"));
+                continue;
+            }
+        };
+        // init only, then every exported function with two argument sets (each set one script)
+        let mut scripts = vec![script(&[])];
+        for v in [5, 0] {
+            let calls: Vec<Call> = info.exports.iter().filter(|(n, s)| !n.starts_with("oxi_") && s.params.len() <= 8).map(|(n, s)| Call { name: n.clone(), args: default_args(s, v) }).collect();
+            if !calls.is_empty() {
+                scripts.push(Script { calls, ..Script::default() });
+            }
+        }
+        match diff(&exe, &wasm, &scripts) {
+            Ok(t) => {
+                compared += 1;
+                scripts_run += scripts.len();
+                traps += t;
+                if run_reference(&wasm, &scripts[0]).map(|r| r.iter().any(|l| l.starts_with("log "))).unwrap_or(false) {
+                    with_logs += 1;
+                }
+            }
+            Err(e) => failures.push_str(&format!("{name}: DIFFERENT: {e}\n--- source ---\n{src}\n")),
+        }
+    }
+    eprintln!("lower programs: {} extracted, {compared} compared identical ({scripts_run} scripts, {traps} traps, {with_logs} with log output), {skipped_compile} did not compile with log+state, {skipped_host} need other host interfaces", progs.len());
+    assert!(failures.is_empty(), "\n{failures}");
+    assert!(compared >= 10, "too few programs compared ({compared})");
+}

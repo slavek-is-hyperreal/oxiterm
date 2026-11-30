@@ -38,7 +38,8 @@ Each (workload, executor, invocation) is a **separate child process**; executors
 | `rust-native` | the Rust twin compiled into the harness (cargo release: opt-level 3, no LTO). **The baseline of all ratios.** |
 | `c-gcc` | the C reference, `gcc -O2 -ffp-contract=off` (never `-ffast-math`; a reference point, not a ceiling; absent for `map_set`: C has no standard hash map) |
 | `js-node` | the JavaScript twin on Node (V8), typed arrays for typed data |
-| `oxiscript-w2c2` | **TODO, no rows**: w2c2 is not installed here; it is listed in the manifest as a TODO, never faked |
+| `oxiscript-w2c2` | the same `.wasm`, translated by w2c2 (pinned commit, MIT) to C and built with `cc -O2 -ffp-contract=off -DW2C2_RUNTIME_CHECKS=1` into a native executable (crate `oxiscript-native`, driver `host/oxihost.c`); a fresh instance (and `oxi_init`) outside the timer before every call, the same measuring loop as the in-process engines. **Wall time only: no fuel** (slice 1 of 8.2b). Rows appear only when `OXI_W2C2_SRC` points to a built checkout (`scripts/w2c2/fetch.sh`) and `cargo build -p oxiscript-native-host` has made `liboxiscript_native_host.a`; otherwise the manifest says "unavailable" |
+| `oxiscript-w2c2-unchecked` | the same without `W2C2_RUNTIME_CHECKS` (no memory, table or call checks: the speed ceiling of w2c2, **not safe for untrusted code**; never a default) |
 
 Workloads (sources in `bench/oxiperf/suites/<id>/`, one file per language, the same algorithm and the same checksum), in two groups that are never mixed (verification A2, A3):
 
@@ -75,7 +76,7 @@ The OxiScript sources use `@host export function run(n: i32): u32` and an empty 
 | A3 | headline candidate = AWFY group only; sizes frozen in the plan |
 | A4 | repetition counts derived from a pilot (Kalibera & Jones), recorded and frozen |
 | A6 | every C build uses `-ffp-contract=off`; no f32 workload exists yet, so no `Math.fround` need arises (add it with the first f32 workload) |
-| A10 | only the rows that can run today: wasmi, Wasmtime, Rust, C, Node; w2c2 is an explicit TODO |
+| A10 | only the rows that can run today: wasmi, Wasmtime, w2c2 (when the toolchain is present), Rust, C, Node |
 | C7 | the C row is called a reference (`-O2`), not a ceiling |
 | not yet | A1 (8.Lab non-inferiority gate: belongs to `compare`, not built), A5 (long warm-up series for JIT rows: v0 has the short drift check only), C11 (wasmi wall time with fuel metering off: the runtime has no switch for it, so **the wasmi rows include the metering tax**), C18 (Holm-adjusted intervals: v0 prints per-comparison verdicts, no claim should be drawn from the family), A7 (LuaJIT, Pi rows) |
 

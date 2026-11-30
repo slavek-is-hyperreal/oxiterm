@@ -1,0 +1,607 @@
+#![allow(
+    clippy::doc_markdown,
+    clippy::must_use_candidate,
+    clippy::missing_panics_doc,
+    clippy::missing_errors_doc,
+    clippy::similar_names,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::missing_safety_doc,
+    clippy::too_many_lines,
+    clippy::too_many_arguments
+)]
+//! Host side of OxiScript native executables (stage 8.2b, w2c2 path).
+//!
+//! A module translated by w2c2 imports plain C functions. The generated C glue (see
+//! `oxiscript-native`) turns every import into one call of [`oxih_call`], which is the trampoline of
+//! `oxiscript-runtime/src/host.rs` (`make_import`) without the engine: the same checks in the same
+//! order (capability handle, canonical narrow integers, payload cap, reserved low memory, UTF-8,
+//! out-buffer protocol, status results), then the very same capability objects
+//! (`LogProvider`, `StateProvider`) are called. A trap is never raised from here: `oxih_call`
+//! returns 1 and the C side performs the `longjmp`, so no unwinding or `longjmp` crosses a Rust
+//! frame. Every `extern "C"` function catches panics.
+//!
+//! This crate also owns the **transcript**, the text both sides of the differential test print
+//! (`log`, `ret`, `trap`, `deinit` lines), so the wasmi reference runner and the native executable
+//! cannot disagree on formatting.
+//!
+//! Not supported in slice 1 (the build refuses them): callbacks (`host:state.watch`), `oxi_tick`,
+//! `pump`, hot reload, driving the cycle collector between calls.
+
+use oxiscript_abi::idl::{
+    self, IdlFn, IdlRet, IdlTy, Interface, STATUS_BUFFER_TOO_SMALL, STATUS_DENIED, STATUS_HOST_ERROR_BASE, STATUS_OK,
+};
+use oxiscript_abi::layout::{Prim, RESERVED_LOW_BYTES};
+use oxiscript_abi::manifest::MAX_NEEDS;
+use oxiscript_abi::trap::TrapKind;
+use oxiscript_abi::WasmTy;
+use oxiscript_runtime::caps::log::{LogLimits, LogLine, LogProvider, LogSink};
+use oxiscript_runtime::caps::state::{StateLimits, StateProvider, StateStore};
+use oxiscript_runtime::{Capability, CapabilityProvider, HandleTable, HostError, Limits, TrapCause, Value};
+use std::cell::RefCell;
+use std::ffi::{c_char, c_int, CStr};
+use std::io::Write;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Arc;
+
+// ---------------------------------------------------------------- transcript (shared)
+
+/// Capacity of the log sink both runners use (large: the transcript must not lose lines).
+pub const SINK_CAPACITY: usize = 100_000;
+
+/// One line per trap, identical on both runners: reason code and class, never engine-specific text.
+pub fn describe_trap(cause: &TrapCause, guest_raw: u32) -> String {
+    match cause {
+        TrapCause::OutOfFuel => "OXS-E0420 out_of_fuel".into(),
+        TrapCause::StackOverflow => "OXS-E0421 stack_overflow".into(),
+        TrapCause::MemoryOutOfBounds => "OXS-E0422 memory_out_of_bounds".into(),
+        TrapCause::Unreachable => {
+            let g = if guest_raw == 0 {
+                "none".to_string()
+            } else {
+                TrapKind::from_code(guest_raw).map_or_else(|| format!("unknown({guest_raw})"), |k| k.name().to_string())
+            };
+            format!("OXS-E0425 unreachable guest={g}")
+        }
+        TrapCause::HostBadArgument(_) => "OXS-E0423 host_bad_argument".into(),
+        TrapCause::HostDenied { interface, func } => format!("OXS-E0424 host_denied {interface}.{func}"),
+        TrapCause::HostFailure(_) => "OXS-E0428 host_failure".into(),
+        TrapCause::QueueFull(_) => "OXS-E0429 queue_full".into(),
+        TrapCause::Engine(s) => format!("OXS-E0428 engine={}", canonical_engine_trap(s)),
+    }
+}
+
+/// wasmi's `TrapCode` debug names and w2c2's trap names meet in one vocabulary.
+pub fn canonical_engine_trap(s: &str) -> String {
+    match s {
+        "IntegerDivisionByZero" | "div_by_zero" => "div_by_zero",
+        "IntegerOverflow" | "int_overflow" => "int_overflow",
+        "BadConversionToInteger" | "bad_conversion" => "bad_conversion",
+        "TableOutOfBounds" | "table_out_of_bounds" => "table_out_of_bounds",
+        "IndirectCallToNull" | "uninitialized_element" => "uninitialized_element",
+        "BadSignature" | "indirect_call_type_mismatch" => "indirect_call_type_mismatch",
+        other => return other.to_string(),
+    }
+    .to_string()
+}
+
+/// `ty`: 0 i32, 1 i64, 2 f32, 3 f64. Floats print as bits, any NaN as `nan` (the Wasm spec leaves the
+/// payload of a computed NaN to the engine).
+pub fn format_value(ty: u8, bits: u64) -> String {
+    match ty {
+        0 => format!("i32:{}", bits as u32 as i32),
+        1 => format!("i64:{}", bits as i64),
+        2 => {
+            let b = bits as u32;
+            if f32::from_bits(b).is_nan() {
+                "f32:nan".into()
+            } else {
+                format!("f32:0x{b:08x}")
+            }
+        }
+        _ => {
+            if f64::from_bits(bits).is_nan() {
+                "f64:nan".into()
+            } else {
+                format!("f64:0x{bits:016x}")
+            }
+        }
+    }
+}
+
+pub fn log_line(l: &LogLine) -> String {
+    format!("log {} {}", l.level, l.msg)
+}
+
+/// The capability setup both runners use: same sink capacity, default log and state limits.
+pub struct Caps {
+    pub sink: Arc<LogSink>,
+    pub store: StateStore,
+    pub log: Arc<LogProvider>,
+    pub state: Arc<StateProvider>,
+}
+
+impl Caps {
+    pub fn new() -> Caps {
+        let sink = LogSink::new(SINK_CAPACITY);
+        let store = StateStore::new(StateLimits::default());
+        let log = Arc::new(LogProvider::new(Arc::clone(&sink), LogLimits::default()));
+        let state = Arc::new(StateProvider::new(store.clone()));
+        Caps { sink, store, log, state }
+    }
+}
+
+impl Default for Caps {
+    fn default() -> Self {
+        Caps::new()
+    }
+}
+
+// ---------------------------------------------------------------- trampoline state
+
+struct CapSlot {
+    itf: Arc<Interface>,
+    imp: Option<Box<dyn Capability>>,
+}
+
+struct Imp {
+    ci: usize,
+    fi: usize,
+}
+
+struct HostState {
+    limits: Limits,
+    caps: Vec<CapSlot>,
+    handles: HandleTable<usize>,
+    imps: Vec<Imp>,
+    sink: Arc<LogSink>,
+    consumed: usize,
+    transcript: Vec<String>,
+    pending: Option<TrapCause>,
+    // keeps the providers alive (the state store lives behind them)
+    _providers: Vec<Arc<dyn CapabilityProvider>>,
+}
+
+thread_local! {
+    static ST: RefCell<Option<HostState>> = const { RefCell::new(None) };
+}
+
+fn with_state<R>(f: impl FnOnce(&mut HostState) -> R) -> Option<R> {
+    ST.with(|s| s.borrow_mut().as_mut().map(f))
+}
+
+fn guard<R>(default: R, f: impl FnOnce() -> R) -> R {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(default)
+}
+
+fn cstr(p: *const c_char) -> Option<String> {
+    if p.is_null() {
+        return None;
+    }
+    // SAFETY: the C glue passes NUL-terminated string literals.
+    unsafe { CStr::from_ptr(p) }.to_str().ok().map(str::to_string)
+}
+
+/// Create the capability objects. `needs`: the manifest's `needs` as `host:name@N`, in order (the
+/// order of the `oxi_init` parameters). `imp_mod[k]`/`imp_name[k]`: the module's imports; their ids
+/// are written to `imp_ids[k]`. The capability handle of need `i` is written to `handles[i]`.
+/// Returns 0, or a non-zero code (the module needs something this host does not provide).
+#[no_mangle]
+pub unsafe extern "C" fn oxih_open(
+    needs: *const *const c_char,
+    n_needs: u32,
+    imp_mod: *const *const c_char,
+    imp_name: *const *const c_char,
+    n_imps: u32,
+    handles: *mut u32,
+    imp_ids: *mut u32,
+) -> c_int {
+    guard(100, || {
+        let caps = Caps::new();
+        let providers: Vec<Arc<dyn CapabilityProvider>> = vec![caps.log.clone(), caps.state.clone()];
+        let limits = Limits::default();
+        // Same seeding as `Instance::build` without host entropy: deterministic handle values.
+        let seed: u64 = 0x5EED_5EED;
+        let mut table: HandleTable<usize> = HandleTable::new(MAX_NEEDS, seed);
+        let mut slots = Vec::new();
+        let ctx = oxiscript_runtime::capability::InstanceCtx { namespace: "native".into(), seed };
+        for i in 0..n_needs as usize {
+            // SAFETY: arrays of n_needs C strings from the glue.
+            let Some(m) = cstr(unsafe { *needs.add(i) }) else { return 1 };
+            let Some(p) = providers.iter().find(|p| p.interface().import_module() == m) else { return 2 };
+            let h = table.insert(i).expect("MAX_NEEDS entries fit");
+            slots.push(CapSlot { itf: Arc::new(p.interface().clone()), imp: Some(p.instantiate(&ctx)) });
+            // SAFETY: `handles` has n_needs entries.
+            unsafe { *handles.add(i) = h };
+        }
+        let mut imps = Vec::new();
+        for k in 0..n_imps as usize {
+            // SAFETY: arrays of n_imps C strings from the glue.
+            let (Some(m), Some(n)) = (cstr(unsafe { *imp_mod.add(k) }), cstr(unsafe { *imp_name.add(k) })) else { return 3 };
+            let Some(ci) = slots.iter().position(|s| s.itf.import_module() == m) else { return 4 };
+            let Some(fi) = slots[ci].itf.fns.iter().position(|f| f.name == n) else { return 5 };
+            let f = &slots[ci].itf.fns[fi];
+            if f.params.iter().any(|p| matches!(p.ty, IdlTy::Callback(_))) {
+                return 6; // callbacks need pump/events: not in slice 1
+            }
+            imps.push(Imp { ci, fi });
+            // SAFETY: `imp_ids` has n_imps entries.
+            unsafe { *imp_ids.add(k) = k as u32 };
+        }
+        ST.with(|s| {
+            *s.borrow_mut() = Some(HostState {
+                limits,
+                caps: slots,
+                handles: table,
+                imps,
+                sink: caps.sink,
+                consumed: 0,
+                transcript: Vec::new(),
+                pending: None,
+                _providers: providers,
+            });
+        });
+        0
+    })
+}
+
+/// A new guest entry: per-turn budgets of the capabilities reset (as `Instance::invoke` does).
+#[no_mangle]
+pub extern "C" fn oxih_begin_turn() {
+    guard((), || {
+        with_state(|st| {
+            for c in &mut st.caps {
+                if let Some(imp) = c.imp.as_mut() {
+                    imp.begin_turn();
+                }
+            }
+        });
+    });
+}
+
+/// The guest entry ended (normally or by a trap): move the new log lines into the transcript.
+#[no_mangle]
+pub extern "C" fn oxih_end_turn() {
+    guard((), || {
+        with_state(|st| {
+            let lines = st.sink.lines();
+            for l in lines.iter().skip(st.consumed) {
+                st.transcript.push(log_line(l));
+            }
+            st.consumed = lines.len();
+        });
+    });
+}
+
+fn canonical(p: Prim, v: i32) -> bool {
+    match p {
+        Prim::Bool => v == 0 || v == 1,
+        Prim::I8 => i8::try_from(v).is_ok(),
+        Prim::U8 => u8::try_from(v).is_ok(),
+        Prim::I16 => i16::try_from(v).is_ok(),
+        Prim::U16 => u16::try_from(v).is_ok(),
+        _ => true,
+    }
+}
+
+fn region(ptr: u32, len: u32, mem_len: usize) -> bool {
+    if len == 0 {
+        return true;
+    }
+    if ptr < RESERVED_LOW_BYTES {
+        return false;
+    }
+    match (ptr as usize).checked_add(len as usize) {
+        Some(end) => end <= mem_len,
+        None => false,
+    }
+}
+
+fn zero_results(f: &IdlFn, itf: &Interface, status: i32, res: &mut [u64]) {
+    let imp = itf.wasm_imports().into_iter().find(|w| w.name == f.name).expect("function of the interface");
+    for (r, _) in res.iter_mut().zip(&imp.results) {
+        *r = 0;
+    }
+    if let Some(r) = res.first_mut() {
+        *r = u64::from(status as u32);
+    }
+}
+
+fn value_bits(v: Value, ty: &IdlTy) -> Option<u64> {
+    match (ty, v) {
+        (IdlTy::Prim(p), Value::I32(x)) if p.wasm() == WasmTy::I32 && canonical(*p, x) => Some(u64::from(x as u32)),
+        (IdlTy::Prim(p), Value::I64(x)) if p.wasm() == WasmTy::I64 => Some(x as u64),
+        (IdlTy::Prim(p), Value::F32(x)) if p.wasm() == WasmTy::F32 => Some(u64::from(x.to_bits())),
+        (IdlTy::Prim(p), Value::F64(x)) if p.wasm() == WasmTy::F64 => Some(x.to_bits()),
+        (IdlTy::Handle(_), Value::I32(x)) => Some(u64::from(x as u32)),
+        _ => None,
+    }
+}
+
+struct Stop(TrapCause);
+
+fn bad(func: &str, why: impl std::fmt::Display) -> Stop {
+    Stop(TrapCause::HostBadArgument(format!("{func}: {why}")))
+}
+
+fn host_fail(msg: String) -> Stop {
+    Stop(TrapCause::HostFailure(msg))
+}
+
+fn trampoline(st: &mut HostState, imp_id: u32, mem: &mut [u8], params: &[u64], res: &mut [u64]) -> Result<(), Stop> {
+    let imp = st.imps.get(imp_id as usize).ok_or_else(|| host_fail("unknown import id".into()))?;
+    let (ci, fi) = (imp.ci, imp.fi);
+    let itf = Arc::clone(&st.caps[ci].itf);
+    let f = &itf.fns[fi];
+    let wi = itf.wasm_imports().into_iter().find(|w| w.name == f.name).expect("function of the interface");
+    if params.len() != wi.params.len() || res.len() < wi.results.len() {
+        return Err(host_fail(format!("{}: argument count mismatch", f.name)));
+    }
+    let has_status = matches!(f.ret, IdlRet::Result(_));
+    let max_payload = st.limits.max_host_payload;
+
+    macro_rules! deny {
+        () => {{
+            if has_status {
+                zero_results(f, &itf, STATUS_DENIED, res);
+                return Ok(());
+            }
+            return Err(Stop(TrapCause::HostDenied { interface: itf.import_module(), func: f.name.clone() }));
+        }};
+    }
+
+    // 1. capability handle
+    let h = params[0] as u32;
+    match st.handles.get(h) {
+        Some(&idx) if idx == ci && st.caps[ci].imp.is_some() => {}
+        _ => deny!(),
+    }
+
+    // 2. arguments
+    let mut args: Vec<Value> = Vec::with_capacity(f.params.len());
+    let mut cursor = 1usize;
+    for p in &f.params {
+        match &p.ty {
+            IdlTy::Prim(pr) => {
+                let raw = params[cursor];
+                match pr.wasm() {
+                    WasmTy::I32 => {
+                        let x = raw as u32 as i32;
+                        if !canonical(*pr, x) {
+                            return Err(bad(&f.name, format!("argument `{}` is not a canonical {pr:?}: {x}", p.name)));
+                        }
+                        args.push(Value::I32(x));
+                    }
+                    WasmTy::I64 => args.push(Value::I64(raw as i64)),
+                    WasmTy::F32 => args.push(Value::F32(f32::from_bits(raw as u32))),
+                    WasmTy::F64 => args.push(Value::F64(f64::from_bits(raw))),
+                    _ => return Err(bad(&f.name, "unsupported argument type")),
+                }
+                cursor += 1;
+            }
+            IdlTy::Handle(_) | IdlTy::Callback(_) => {
+                args.push(Value::I32(params[cursor] as u32 as i32));
+                cursor += 1;
+            }
+            IdlTy::Str | IdlTy::Bytes => {
+                let (ptr, len) = (params[cursor] as u32, params[cursor + 1] as u32);
+                cursor += 2;
+                if len > max_payload {
+                    return Err(bad(&f.name, format!("`{}` is {len} bytes, the limit is {max_payload}", p.name)));
+                }
+                if !region(ptr, len, mem.len()) {
+                    return Err(bad(&f.name, format!("`{}` region ({ptr}, {len}) is outside guest memory", p.name)));
+                }
+                let bytes = if len == 0 { Vec::new() } else { mem[ptr as usize..ptr as usize + len as usize].to_vec() };
+                if matches!(p.ty, IdlTy::Str) {
+                    match String::from_utf8(bytes) {
+                        Ok(s) => args.push(Value::Str(s)),
+                        Err(_) => return Err(bad(&f.name, format!("`{}` is not valid UTF-8", p.name))),
+                    }
+                } else {
+                    args.push(Value::Bytes(bytes));
+                }
+            }
+        }
+    }
+
+    // out-buffer, validated before the call
+    let out_buf = if matches!(f.ret, IdlRet::Result(Some(IdlTy::Str | IdlTy::Bytes))) {
+        let (p, c) = (params[cursor] as u32, params[cursor + 1] as u32);
+        if !region(p, c, mem.len()) {
+            return Err(bad(&f.name, format!("out-buffer ({p}, {c}) is outside guest memory")));
+        }
+        Some((p, c))
+    } else {
+        None
+    };
+
+    // 3. the capability call
+    let outcome = match st.caps[ci].imp.as_mut() {
+        Some(imp) => imp.call(f, &args),
+        None => Err(HostError::Denied),
+    };
+
+    // 4. results
+    let value = match outcome {
+        Ok(v) => v,
+        Err(HostError::Denied) => deny!(),
+        Err(HostError::Status(s)) => {
+            if has_status && s >= STATUS_HOST_ERROR_BASE {
+                zero_results(f, &itf, s, res);
+                return Ok(());
+            }
+            return Err(host_fail(format!("{}: status {s} is not allowed here", f.name)));
+        }
+        Err(HostError::Trap(m)) => return Err(host_fail(format!("{}: {m}", f.name))),
+        Err(HostError::QueueFull(m)) => return Err(Stop(TrapCause::QueueFull(format!("{}: {m}", f.name)))),
+    };
+    let wrong = || host_fail(format!("{}: capability returned a value of the wrong type", f.name));
+    match &f.ret {
+        IdlRet::Void => {
+            if value.is_some() {
+                return Err(wrong());
+            }
+        }
+        IdlRet::Value(t) => res[0] = value_bits(value.ok_or_else(wrong)?, t).ok_or_else(wrong)?,
+        IdlRet::Result(None) => {
+            if value.is_some() {
+                return Err(wrong());
+            }
+            res[0] = u64::from(STATUS_OK as u32);
+        }
+        IdlRet::Result(Some(IdlTy::Str | IdlTy::Bytes)) => {
+            let bytes = match (&f.ret, value.ok_or_else(wrong)?) {
+                (IdlRet::Result(Some(IdlTy::Str)), Value::Str(s)) => s.into_bytes(),
+                (IdlRet::Result(Some(IdlTy::Bytes)), Value::Bytes(b)) => b,
+                _ => return Err(wrong()),
+            };
+            let (op, oc) = out_buf.expect("out-buffer computed above");
+            let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+            if len > max_payload {
+                return Err(host_fail(format!("{}: result of {len} bytes exceeds the payload limit", f.name)));
+            }
+            if len > oc {
+                res[0] = u64::from(STATUS_BUFFER_TOO_SMALL as u32);
+                res[1] = u64::from(len);
+            } else {
+                if len > 0 {
+                    mem[op as usize..op as usize + len as usize].copy_from_slice(&bytes);
+                }
+                res[0] = u64::from(STATUS_OK as u32);
+                res[1] = u64::from(len);
+            }
+        }
+        IdlRet::Result(Some(t)) => {
+            res[0] = u64::from(STATUS_OK as u32);
+            res[1] = value_bits(value.ok_or_else(wrong)?, t).ok_or_else(wrong)?;
+        }
+    }
+    Ok(())
+}
+
+/// One import call. `args`: the Wasm parameters, widened to u64 (f32/f64 as their bit patterns),
+/// handle first. `res`: room for the Wasm results (same encoding). Returns 0, or 1 when the call
+/// trapped (the cause is kept; the C side then calls [`oxih_trap`] and unwinds with `longjmp`).
+#[no_mangle]
+pub unsafe extern "C" fn oxih_call(imp_id: u32, mem: *mut u8, mem_len: u64, args: *const u64, nargs: u32, res: *mut u64, nres: u32) -> c_int {
+    guard(1, || {
+        // SAFETY: the glue passes its own stack arrays and the live linear memory.
+        let mem_slice: &mut [u8] = if mem_len == 0 || mem.is_null() { &mut [] } else { unsafe { std::slice::from_raw_parts_mut(mem, mem_len as usize) } };
+        let params = if nargs == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, nargs as usize) } };
+        let results = if nres == 0 { &mut [][..] } else { unsafe { std::slice::from_raw_parts_mut(res, nres as usize) } };
+        let r = with_state(|st| match trampoline(st, imp_id, mem_slice, params, results) {
+            Ok(()) => 0,
+            Err(Stop(c)) => {
+                st.pending = Some(c);
+                1
+            }
+        });
+        r.unwrap_or(1)
+    })
+}
+
+// ---------------------------------------------------------------- transcript API for the C driver
+
+/// Engine trap ids the C side reports (its own numbering, not w2c2's enum values).
+pub const TRAP_UNREACHABLE: i32 = 0;
+pub const TRAP_DIV_BY_ZERO: i32 = 1;
+pub const TRAP_INT_OVERFLOW: i32 = 2;
+pub const TRAP_BAD_CONVERSION: i32 = 3;
+pub const TRAP_ALLOC_FAILED: i32 = 4;
+pub const TRAP_MEMORY_OOB: i32 = 6;
+pub const TRAP_TABLE_OOB: i32 = 7;
+pub const TRAP_UNINIT_ELEMENT: i32 = 8;
+pub const TRAP_INDIRECT_MISMATCH: i32 = 9;
+pub const TRAP_STACK_OVERFLOW: i32 = 100;
+/// The trap came from a host import; the cause was recorded by `oxih_call`.
+pub const TRAP_HOST: i32 = 102;
+pub const TRAP_OTHER: i32 = 103;
+
+/// Record the end of a guest entry by a trap. `guest_raw`: the value of `oxi_trap_kind`.
+#[no_mangle]
+pub extern "C" fn oxih_t_trap(kind: i32, guest_raw: u32) {
+    guard((), || {
+        with_state(|st| {
+            let cause = match kind {
+                TRAP_UNREACHABLE => TrapCause::Unreachable,
+                TRAP_DIV_BY_ZERO => TrapCause::Engine("div_by_zero".into()),
+                TRAP_INT_OVERFLOW => TrapCause::Engine("int_overflow".into()),
+                TRAP_BAD_CONVERSION => TrapCause::Engine("bad_conversion".into()),
+                TRAP_ALLOC_FAILED => TrapCause::Engine("alloc_failed".into()),
+                TRAP_MEMORY_OOB => TrapCause::MemoryOutOfBounds,
+                TRAP_TABLE_OOB => TrapCause::Engine("table_out_of_bounds".into()),
+                TRAP_UNINIT_ELEMENT => TrapCause::Engine("uninitialized_element".into()),
+                TRAP_INDIRECT_MISMATCH => TrapCause::Engine("indirect_call_type_mismatch".into()),
+                TRAP_STACK_OVERFLOW => TrapCause::StackOverflow,
+                TRAP_HOST => st.pending.take().unwrap_or_else(|| TrapCause::HostFailure("unrecorded host trap".into())),
+                _ => TrapCause::Engine("other".into()),
+            };
+            // like `trap_info`: `oxi_trap_kind` is believed only after `unreachable`
+            let raw = if cause == TrapCause::Unreachable { guest_raw } else { 0 };
+            st.transcript.push(format!("trap {}", describe_trap(&cause, raw)));
+        });
+    });
+}
+
+/// `ty` as in [`format_value`].
+#[no_mangle]
+pub unsafe extern "C" fn oxih_t_ret(name: *const c_char, ty: u8, bits: u64) {
+    guard((), || {
+        let n = cstr(name).unwrap_or_default();
+        with_state(|st| st.transcript.push(format!("ret {n} {}", format_value(ty, bits))));
+    });
+}
+
+/// Void export returned.
+#[no_mangle]
+pub unsafe extern "C" fn oxih_t_void(name: *const c_char) {
+    guard((), || {
+        let n = cstr(name).unwrap_or_default();
+        with_state(|st| st.transcript.push(format!("ret {n} void")));
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn oxih_t_deinit(live: i32) {
+    guard((), || {
+        with_state(|st| st.transcript.push(format!("deinit live={live}")));
+    });
+}
+
+/// The module was refused before it ran (memory above the limit, ...).
+#[no_mangle]
+pub unsafe extern "C" fn oxih_t_reject(code: *const c_char) {
+    guard((), || {
+        let c = cstr(code).unwrap_or_default();
+        with_state(|st| st.transcript.push(format!("reject {c}")));
+    });
+}
+
+/// The transcript so far (for tests of this crate).
+pub fn transcript() -> Vec<String> {
+    with_state(|st| st.transcript.clone()).unwrap_or_default()
+}
+
+/// Print the transcript to stdout.
+#[no_mangle]
+pub extern "C" fn oxih_t_print() {
+    guard((), || {
+        with_state(|st| {
+            let out = std::io::stdout();
+            let mut o = out.lock();
+            for l in &st.transcript {
+                let _ = writeln!(o, "{l}");
+            }
+            let _ = o.flush();
+        });
+    });
+}
+
+/// The interfaces this host provides.
+pub fn provided_interfaces() -> Vec<Interface> {
+    let mut v = idl::parse(idl::EXAMPLE_LOG_IDL).expect("log idl");
+    v.extend(idl::parse(idl::EXAMPLE_STATE_IDL).expect("state idl"));
+    v
+}
