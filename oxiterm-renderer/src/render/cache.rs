@@ -437,10 +437,11 @@ impl AssetCache {
 /// A cache for parsed resvg vector graphics Trees.
 ///
 /// Implements a simple FIFO eviction strategy when the capacity limit of 20 is reached.
-#[cfg(feature = "native-media")]
 /// The one font SVG text may use (OFL, see assets/fonts/NotoSans-OFL.txt).
+#[cfg(feature = "native-media")]
 static SVG_SANS_TTF: &[u8] = include_bytes!("../../assets/fonts/NotoSans-Regular.ttf");
 
+#[cfg(feature = "native-media")]
 pub struct SvgCache {
     trees: Mutex<VecDeque<(PathBuf, Arc<resvg::usvg::Tree>)>>,
 }
