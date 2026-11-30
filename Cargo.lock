@@ -3164,10 +3164,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxiscript-native"
+version = "0.0.3"
+dependencies = [
+ "oxiscript-abi",
+ "oxiscript-lower",
+ "oxiscript-native-host",
+ "oxiscript-runtime",
+ "sha2 0.11.1",
+ "wasmparser 0.228.0",
+ "wat",
+]
+
+[[package]]
+name = "oxiscript-native-host"
+version = "0.0.3"
+dependencies = [
+ "oxiscript-abi",
+ "oxiscript-runtime",
+]
+
+[[package]]
 name = "oxiscript-perf"
 version = "0.0.3"
 dependencies = [
  "oxiscript-lower",
+ "oxiscript-native",
  "oxiscript-runtime",
  "serde_json",
  "wasmtime",
