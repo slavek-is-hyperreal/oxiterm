@@ -128,7 +128,7 @@ impl Rig {
         self.tick(1);
         self.tick(1);
     }
-    /// Key entry, the ListModels round trip (answered with one model list, when a request was
+    /// Key entry, the `ListModels` round trip (answered with one model list, when a request was
     /// made), then "Start chat" with `gemini-test` typed in the model field.
     fn save_key(&mut self) {
         self.set("key_input", KEY);
@@ -177,7 +177,7 @@ impl Rig {
     }
 }
 
-/// A ListModels page. `(name, displayName, streams)`; every model also lists `generateContent`.
+/// A `ListModels` page. `(name, displayName, streams)`; every model also lists `generateContent`.
 fn models_page(models: &[(&str, &str, bool)], next: Option<&str>) -> String {
     let items: Vec<String> = models
         .iter()
