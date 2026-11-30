@@ -5,7 +5,7 @@
 .status { fg: #fbbf24; wrap: word; height: 3; }
 /* The conversation: a scroll box above the fixed input bar. It stays at the bottom while an
    answer streams, and keeps its place when you scroll up (wheel, one-finger drag, PgUp/PgDn). */
-.chatbox { height: 11; flex-direction: column; overflow-y: scroll; scroll-anchor: end; }
+.chatbox { height: 10; flex-direction: column; overflow-y: scroll; scroll-anchor: end; }
 .field { height: 3; border-style: single; border-color: #38bdf8; padding-left: 1; margin-bottom: 1; }
 .btn { border-style: single; border-color: #4ade80; padding-left: 1; padding-right: 1; height: 3; align-items: center; justify-content: center; }
 .btn-danger { border-style: single; border-color: #f87171; padding-left: 1; padding-right: 1; height: 3; align-items: center; justify-content: center; }
@@ -79,7 +79,7 @@
                  ends above the fixed input bar: header 3 + padding 1 + this box + status + padding 1 = 21 rows,
                  and a fixed node sits where the flow ends, so the bar starts at row 21 of the 24. -->
             <box style="flex-direction: column; height: 13;" bind-show="screen=chat">
-                <text class="muted mono" bind-state="key_hint"> </text>
+                <text class="muted mono" style="wrap: word; height: 2;" bind-state="key_hint"> </text>
                 <text class="link" style="margin-bottom: 0;" event-htmx="change_model">Change model</text>
                 <box class="chatbox">
                     <text class="msg" bind-state="m1" bind-show="m1"> </text>

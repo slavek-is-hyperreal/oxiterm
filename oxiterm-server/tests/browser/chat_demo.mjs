@@ -95,6 +95,8 @@ const thtml = fs.readFileSync(path.join(REPO, 'examples/demos/chat.thtml'), 'utf
 const oxs = fs.readFileSync(path.join(REPO, 'examples/demos/chat.oxs'), 'utf8').replace('"https://generativelanguage.googleapis.com"', `"${MOCK_ORIGIN}"`);
 if (thtml.includes('generativelanguage') || oxs.includes('generativelanguage.googleapis.com";')) throw new Error('page not redirected to the mock');
 fs.writeFileSync(path.join(appDir, 'chat.thtml'), thtml);
+// the phone variant (picked by the client on a narrow viewport)
+fs.writeFileSync(path.join(appDir, 'chat_mobile.thtml'), fs.readFileSync(path.join(REPO, 'examples/demos/chat_mobile.thtml'), 'utf8').replace('http-hosts="generativelanguage.googleapis.com"', `http-hosts="${MOCK_ORIGIN}"`));
 fs.writeFileSync(path.join(appDir, 'chat.oxs'), oxs);
 
 // ---- 3. the OxiUI server behind a recording proxy -----------------------------------------------
@@ -290,6 +292,21 @@ try {
   await scrollBox(3600);
   await sleep(4500);
   await shot('9-long-end');
+  // nothing may be wider than the viewport (phone: the page must fit, no clipped title / bar / scrollbar)
+  const wide = await page.evaluate(() => {
+    const vw = document.documentElement.clientWidth;
+    const bad = [];
+    // the first mirror node is the screen root: it is as wide as the viewport and shifted by the page centering, so it is skipped
+    for (const el of document.querySelectorAll('#a11y-layer *')) {
+      if (el.id === 'oxi-a11y-0') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && (r.right > vw + 1 || r.left < -1)) bad.push((el.innerText || el.getAttribute('aria-label') || el.tagName).slice(0, 30).replace(/\n/g, '|') + ' left=' + Math.round(r.left) + ' right=' + Math.round(r.right) + ' ' + el.tagName + '#' + el.id + ' kids=' + el.children.length);
+    }
+    const dump = [...document.querySelectorAll('#a11y-layer *')].slice(0, 14).map((e) => { const r = e.getBoundingClientRect(); return (e.id || e.tagName) + ':' + Math.round(r.left) + '-' + Math.round(r.right) + ' ' + (e.innerText || '').slice(0, 12).replace(/\n/g, '|'); });
+    const c = document.getElementById('terminal-canvas').getBoundingClientRect();
+    return { vw, bad, dump: bad.length ? dump : undefined, canvasRight: c.right, sw: document.documentElement.scrollWidth };
+  });
+  ok(wide.bad.length === 0 && wide.canvasRight <= wide.vw + 1 && wide.sw <= wide.vw + 1, 'no content is wider than the viewport ' + JSON.stringify(wide).slice(0, 900));
 
   // reload: the stored key is used straight away
   await load();
