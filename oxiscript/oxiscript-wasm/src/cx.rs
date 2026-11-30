@@ -223,7 +223,7 @@ impl<'a> Cx<'a> {
             n.clone()
         } else {
             let mut v: Vec<Need> = Vec::new();
-            for imp in &self.m.imports {
+            for imp in self.m.imports.iter().filter(|i| i.module != RT_MODULE) {
                 let Some(itf) = self.interface_for(&imp.module) else {
                     return Err(Diagnostic::new(
                         E_CONFIG,
@@ -242,7 +242,7 @@ impl<'a> Cx<'a> {
             }
             v
         };
-        for imp in &self.m.imports {
+        for imp in self.m.imports.iter().filter(|i| i.module != RT_MODULE) {
             if !needs
                 .iter()
                 .any(|n| format!("{}@{}", n.module, n.version) == imp.module)

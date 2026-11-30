@@ -1,0 +1,32 @@
+[package]
+name = "oxiscript-rtbridge"
+version = "0.0.4"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "OxiScript runtime plus linked Rust libraries (8.N slice 1): the guest side of `import ... from \"rust:<crate>\"`."
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# One feature per bridged crate. A blob is the runtime plus exactly the selected bindings.
+miniz = ["dep:miniz_oxide"]
+regex = ["dep:regex"]
+json = ["dep:serde_json"]
+# Test hooks (panic probe, allocator probe). Only in the test blobs, never shipped.
+selftest = []
+
+[dependencies]
+# The memory runtime (its `#[no_mangle]` ABI exports, allocator and panic handler end up in this cdylib).
+oxiscript-rc = { path = "../oxiscript-rc", features = ["no-default-stack"] }
+# MIT OR Zlib OR Apache-2.0. no_std + alloc.
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"], optional = true }
+# MIT OR Apache-2.0. no_std + alloc; only the crate's own unicode tables, no std, no threads.
+regex = { version = "1.13", default-features = false, features = ["unicode", "perf"], optional = true }
+# MIT OR Apache-2.0. no_std + alloc; `BTreeMap` objects (sorted keys: deterministic).
+serde_json = { version = "1", default-features = false, features = ["alloc"], optional = true }
+
+[dev-dependencies]
+wasmi = { version = "2.0.3", default-features = false, features = ["validate", "deterministic", "stable", "auto-dispatch", "simd", "memory64"] }
