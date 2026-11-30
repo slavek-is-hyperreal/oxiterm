@@ -115,14 +115,22 @@ impl StorageBackend for MemoryStorage {
 
 /// The logical app a page belongs to: its page id without the `.thtml` extension and without a
 /// `_mobile` suffix (so `demos/chat` and `demos/chat_mobile` share one namespace), every other
-/// character outside `[A-Za-z0-9_/-]` replaced by `_` (in particular `:` and `.`, which keeps
-/// the prefix below unambiguous).
+/// byte outside `[A-Za-z0-9_/-]` escaped as `~XX` (hex; in particular `:` and `.`, which keeps
+/// the prefix below unambiguous and the mapping injective).
 pub fn storage_namespace(page_id: &str) -> String {
     let p = page_id.strip_suffix(".thtml").unwrap_or(page_id);
     let p = p.strip_suffix("_mobile").unwrap_or(p);
-    p.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '/' | '-') { c } else { '_' })
-        .collect()
+    // Injective: `[A-Za-z0-9_/-]` stay, every other UTF-8 byte becomes `~XX` (`~` is never kept),
+    // so `my.chat` (`my~2echat`) and `my_chat` never share a namespace.
+    let mut out = String::with_capacity(p.len());
+    for &b in p.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'/' | b'-') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("~{b:02x}"));
+        }
+    }
+    out
 }
 
 /// The backend key prefix of an app. The namespace cannot contain `:`, so two apps never share
@@ -1530,7 +1538,7 @@ mod tests {
         assert_eq!(storage_namespace("demos/chat.thtml"), "demos/chat");
         assert_eq!(storage_namespace("demos/chat_mobile.thtml"), "demos/chat");
         assert_eq!(storage_namespace("demos/chat_mobile"), "demos/chat");
-        assert_eq!(storage_namespace("a.b:c"), "a_b_c");
+        assert_eq!(storage_namespace("a.b:c"), "a~2eb~3ac");
         let m = Arc::new(MemoryStorage::new());
         let (a, b) = (app(&m, "app/one"), app(&m, "app/two"));
         a.set("key", "A").unwrap();

@@ -21,6 +21,12 @@ const MAX_MODELS: i32 = 200;
 // than a small slice of one call's fuel.
 const SCAN_SLICE: i32 = 3072;
 const MAX_CARRY: i32 = 4096;
+// A streamed answer is read STREAM_SLICE bytes per timer turn, and one `data:` line longer than
+// MAX_LINE bytes is dropped (with a note), so a hostile or broken stream costs bounded work per call.
+const STREAM_SLICE: i32 = 3072;
+const MAX_LINE: i32 = 8192;
+const MAX_ANSWER: i32 = 12000;
+const CUT_NOTE: string = "\n[The answer was too long and was cut.]";
 const KEY_STORE: string = "gemini_key";
 const MODEL_STORE: string = "gemini_model";
 // One slot per message, oldest first. The page shows them in a scroll box; the oldest message
@@ -223,6 +229,32 @@ function skipSpace(b: u8[], from: i32): i32 {
   return j;
 }
 
+// Network text carries no terminal or bidi controls into page state: C0 except \n and \t, DEL,
+// C1 (U+0080..U+009F), the bidi marks U+200E/200F, U+202A..202E and U+2066..2069 are dropped.
+function cleanBytes(b: u8[]): u8[] {
+  const out: u8[] = [];
+  const n = b.length;
+  let i = 0;
+  while (i < n) {
+    const c = b[i];
+    if (c < 32u8 && c !== 9u8 && c !== 10u8) {
+      i += 1;
+    } else if (c === 127u8) {
+      i += 1;
+    } else if (c === 194u8 && i + 1 < n && b[i + 1] >= 128u8 && b[i + 1] <= 159u8) {
+      i += 2;
+    } else if (c === 226u8 && i + 2 < n && b[i + 1] === 128u8 && (b[i + 2] === 142u8 || b[i + 2] === 143u8 || (b[i + 2] >= 170u8 && b[i + 2] <= 174u8))) {
+      i += 3;
+    } else if (c === 226u8 && i + 2 < n && b[i + 1] === 129u8 && b[i + 2] >= 166u8 && b[i + 2] <= 169u8) {
+      i += 3;
+    } else {
+      out.push(c);
+      i += 1;
+    }
+  }
+  return out;
+}
+
 // Every string value of the member `key` ("key": "value") anywhere in `json`, in order. Strings
 // are parsed whole, so a key-looking text inside a value is never mistaken for a member.
 function jsonValues(json: string, key: string): string[] {
@@ -251,7 +283,7 @@ function jsonValues(json: string, key: string): string[] {
             if (e2 < 0) {
               return res;
             }
-            res.push(bytesToString(val));
+            res.push(bytesToString(cleanBytes(val)));
             i = e2;
           }
         }
@@ -411,6 +443,12 @@ class Chat {
   offset: i32 = 0;
   gotText: bool = false;
   lastUser: string = "";
+  streamGen: i32 = 0;
+  streamEnded: bool = false;
+  streamQueued: bool = false;
+  dropping: bool = false;
+  cutNote: bool = false;
+  answerFull: bool = false;
 
   constructor(ui: Ui, storage: Storage, http: Http) {
     this.ui = ui;
@@ -822,6 +860,7 @@ class Chat {
   }
 
   abort(): void {
+    this.streamGen += 1;
     const r = this.req;
     if (r !== null) {
       this.http.cancel(r);
@@ -924,6 +963,12 @@ class Chat {
     this.msgs.push({ role: "model", text: "" });
     this.sse = "";
     this.raw = "";
+    this.dropping = false;
+    this.cutNote = false;
+    this.answerFull = false;
+    this.streamEnded = false;
+    this.streamQueued = false;
+    this.streamGen += 1;
     this.httpStatus = 0;
     this.offset = 0;
     this.gotText = false;
@@ -989,28 +1034,62 @@ x-goog-api-key: ${this.key}`;
     if (kind === 1) {
       this.httpStatus = status;
     } else if (kind === 2 || kind === 3) {
-      // Pull everything that arrived since the last event (32 KiB per read).
-      let more = true;
-      while (more) {
-        const r = this.http.read(req, this.offset);
-        more = false;
-        switch (r.kind) {
-          case "ok":
-            if (r.value.byteLength > 0) {
-              this.offset += r.value.byteLength;
-              this.feed(r.value);
-              more = true;
-            }
-          case "err":
-            more = false;
-        }
-      }
       if (kind === 3) {
-        this.finish();
+        this.streamEnded = true;
       }
+      this.queueStream();
     } else {
       this.netError(status);
     }
+  }
+
+  queueStream(): void {
+    if (this.streamQueued || this.req === null) {
+      return;
+    }
+    this.streamQueued = true;
+    const gen = this.streamGen;
+    const t = this.ui.set_timeout(1u32, (_t: Timer, _now: i64) => {
+      this.pumpStream(gen);
+    });
+    if (t.kind === "err") {
+      this.streamQueued = false;
+      this.failSend("Could not read the answer (no timer).");
+    }
+  }
+
+  // One bounded slice of the answer, run from a timer.
+  pumpStream(gen: i32): void {
+    this.streamQueued = false;
+    const req = this.req;
+    if (gen !== this.streamGen || req === null || this.listing) {
+      return;
+    }
+    const r = this.http.read(req, this.offset);
+    let chunk = "";
+    switch (r.kind) {
+      case "ok":
+        chunk = r.value;
+      case "err":
+        chunk = "";
+    }
+    if (chunk.byteLength === 0) {
+      if (this.streamEnded) {
+        this.finish();
+      }
+      return;
+    }
+    if (chunk.byteLength > STREAM_SLICE) {
+      chunk = headClip(chunk, STREAM_SLICE);
+    }
+    this.offset += chunk.byteLength;
+    this.feed(chunk);
+    if (this.answerFull) {
+      this.http.cancel(req);
+      this.finish();
+      return;
+    }
+    this.queueStream();
   }
 
   feed(chunk: string): void {
@@ -1020,13 +1099,31 @@ x-goog-api-key: ${this.key}`;
       }
       return;
     }
-    this.sse = this.sse + chunk;
-    let idx = this.sse.indexOf("\n");
-    while (idx >= 0) {
-      const line = this.sse.slice(0, idx);
-      this.sse = this.sse.slice(idx + 1, this.sse.byteLength);
-      this.line(line);
-      idx = this.sse.indexOf("\n");
+    // Split once (linear); the last part has no newline yet and waits in `sse`.
+    const parts = split(chunk, "\n");
+    const last = parts.length - 1;
+    for (const k of range(0, parts.length)) {
+      const part = parts[k];
+      if (this.dropping) {
+        if (k < last) {
+          this.dropping = false;
+        }
+      } else if (k < last) {
+        const full = this.sse + part;
+        this.sse = "";
+        if (full.byteLength <= MAX_LINE) {
+          this.line(full);
+        } else {
+          this.cutNote = true;
+        }
+      } else {
+        this.sse = this.sse + part;
+        if (this.sse.byteLength > MAX_LINE) {
+          this.sse = "";
+          this.dropping = true;
+          this.cutNote = true;
+        }
+      }
     }
   }
 
@@ -1049,7 +1146,8 @@ x-goog-api-key: ${this.key}`;
     const last = this.msgs.length - 1;
     const m = this.msgs[last];
     // One value of page state holds at most 16 KiB: stop growing a runaway answer.
-    if (m.text.byteLength > 12000) {
+    if (m.text.byteLength > MAX_ANSWER) {
+      this.answerFull = true;
       return;
     }
     this.msgs[last] = { role: "model", text: m.text + t };
@@ -1064,15 +1162,24 @@ x-goog-api-key: ${this.key}`;
   }
 
   finish(): void {
-    if (this.sse.byteLength > 0 && this.httpStatus === 200) {
+    if (this.sse.byteLength > 0 && this.httpStatus === 200 && !this.dropping && !this.answerFull) {
       this.line(this.sse);
-      this.sse = "";
     }
+    this.sse = "";
+    this.streamGen += 1;
     this.req = null;
     this.busy = false;
     if (this.httpStatus === 200) {
       if (this.gotText) {
+        if ((this.cutNote || this.answerFull) && this.msgs.length > 0) {
+          const last = this.msgs.length - 1;
+          this.msgs[last] = { role: "model", text: this.msgs[last].text + CUT_NOTE };
+          this.renderSlot(last);
+          this.ui.request_render();
+        }
         this.setStatus("Ready.");
+      } else if (this.cutNote) {
+        this.failSend("The answer was too large and was cut off.");
       } else {
         this.failSend("The model returned no text (it may have refused the request).");
       }
