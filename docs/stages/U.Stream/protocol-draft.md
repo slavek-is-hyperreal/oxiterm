@@ -2,6 +2,10 @@
 
 One generic, extensible way to move a continuous stream between the server and a client. Video is the first kind; the same packets later carry audio, server-rendered 3D (T1), camera feeds, game state of online games, telemetry, anything with a sequence of timed payloads. Status: draft, nothing implemented. Owner of the stage: [U.Stream](../../roadmap/oxiui.md#s-u-stream).
 
+## Scope rule (owner 2026-12-01)
+
+Build the envelope complete; implement only `video` + `image/jpeg` first. H.264 and 3D T1 next (still video). `data` kind, `host:stream@1` and bidirectional streams only with the first real use case (a game or data demo), so their flags are designed against real needs. The envelope must not depend on WebSocket: real-time games may later move to WebTransport/QUIC (no head-of-line blocking).
+
 ## Principles
 
 1. **Generic envelope, typed content.** The protocol only knows streams, packets, sequence numbers, timestamps, flags and flow control. What a payload means is the stream's **kind** and **codec**, named by strings from an append-only registry (`oxiterm-proto/registry/streams.txt`, same rule as the OxiScript reason codes: never renumber, reuse or change the meaning of an entry).
