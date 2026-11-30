@@ -194,7 +194,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.2a | done | 2026-11-26, d8fb0f8 |
 | 8.M-link | done | 2026-11-27, a17d1ef |
 | 8.Std | done | 2026-11-26, fd7bf41 |
-| 8.Perf | todo | — |
+| 8.Perf | in-progress | slice 1 merged 2026-11-30, 32aff7a; slice 2 todo |
 | 8.Lab | todo | — |
 | 8.Mig | todo | — |
 | 8.Fix | done | 2026-11-27, 74bf3aa (release 0.0.3) |
