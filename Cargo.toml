@@ -10,6 +10,7 @@ members = [
     "apps/oxiterm-reader",
     "oxiterm-fb",
     "oxiterm-gpu",
+    "oxiterm-gui",
     "oxiscript/oxiscript-syntax",
     "oxiscript/oxiscript-check",
     "oxiscript/oxiscript-lower",
