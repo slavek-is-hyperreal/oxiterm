@@ -130,6 +130,7 @@ Each is stated in the plan rows, specs or commit messages of the date shown; wor
 | <a id="d-39"></a>D-39 | 2026-11-27 | **Two interaction models, side by side.** `event-htmx` stays the declarative, PHP-like model: a click sends an action to the App Server, which answers with a state patch; no code on the page. OxiScript is the JS-like model: logic on the page plus calls to the page's own App Server through a new capability `host:app` (stage [8.S1b](#s-8-s1b)), replies delivered as callbacks now and as `await` after 8.4a. Arbitrary internet access is a separate future `host:http` capability with an operator allowlist. | owner, conversation 2026-11-27 |
 | <a id="d-40"></a>D-40 | 2026-11-27 | **8.S1 BAD ACTOR decisions.** (1) `state-keys` limits writes as well as reads: a script write outside its list fails with a host status code (BA-S1-03). (2) In production, streamed-mode users see only a generic "script error" banner; compile errors and trap details go to dev mode / hot reload and the server log (N-1). (3) Pages of one app may mix server-rendered (streamed) and browser-rendered (local) pages: each page declares or is configured as server-only or local; a server-only page and its scripts are never shipped to the browser (N-2). Data between a local page, the server and another session always travels encrypted (TLS only, no plain-HTTP local mode except on localhost), bound to the session and authenticated by the server; stage [U.Mix](oxiui.md#s-u-mix). | owner, conversation 2026-11-27 |
 | <a id="d-41"></a>D-41 | 2026-11-30 | **AI chat demo: bring your own Gemini key.** The demo ([U.ChatDemo](oxiui.md#s-u-chatdemo)) asks the visitor for their own Gemini API key, keeps it only in their browser (per-site local storage) and calls the Gemini API directly from the browser: the key never reaches our server, our quota is never used. The page runs in local mode with its logic in OxiScript, which needs two new capabilities: `host:http` restricted to an allowlist (here only `generativelanguage.googleapis.com`; the operator allowlist foreseen in D-39) and `host:storage` (per-origin browser storage). In SSH and streamed mode the key would pass through the server: there the demo is off by default; if an operator enables it, the key lives only in session memory (never on disk, never logged) with a clear warning. | owner, conversation 2026-11-30 |
+| <a id="d-43"></a>D-43 | 2026-11-30 | **Drawing before the course with pictures.** A small immediate-mode 2D drawing capability `host:canvas@1` (stage [8.Draw](#s-8-draw)) comes before the drawing version of the course: the same program draws in the playground canvas, in an OxiUI page, in a terminal (half-blocks/Braille, ASCII in archaic mode) and later on a device screen. The course ships first as a text version ([8.W2](#s-8-w2)), then as a version with drawing ([8.W2d](#s-8-w2d)) after 8.Draw. `host:dom` ([8.Dom](#s-8-dom)) stays a separate, later track for web developers. | owner, conversation 2026-11-30 |
 
 ### 2.5 Superseded
 
@@ -220,7 +221,9 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S3w | todo | — |
 | 8.Mem | todo | — |
 | 8.S5 | todo | — |
+| 8.Draw | todo | — |
 | 8.W2 | todo | — |
+| 8.W2d | todo | — |
 | 8.W3 | todo | — |
 | 8.Blog | todo | — |
 | 8.Pub | todo | — |
@@ -531,12 +534,25 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Scope: port real programs and about 50 permissive libraries (JSON, dates, regex, colours, 2D/3D maths, physics, compression, image formats, ESP32 sensor drivers, real TypeScript code) with agents; every friction logged as a structured language issue (silent workarounds forbidden); differential tests against the original; every port a regression test; ports ship as unstable `std-preview`; tiny libraries (base64, hex, colour maths) preferred as ports so laws and effects cover them [R3-241]; the opt-in friction logger is a question ([Q-DX-8](#q-dx)); runs the variant analysis of [8.S4c](#s-8-s4) first.
 - Gate: health metrics per run (percentage ported without workaround, linked versus ported, compile errors per 100 lines on first try, TS-to-OxiScript length ratio, performance against the original, compiler bugs found). Depends on: [8.S1](#s-8-s1), [8.N](#s-8-n). Status: todo.
 
+<a id="s-8-draw"></a>
+#### 8.Draw `host:canvas@1`: drawing from OxiScript (todo; owner 2026-11-30, D-43)
+
+- Scope: an immediate-mode 2D capability: `clear`, `rect`, `circle`, `line`, `text`, `pixel`, colours, a frame callback through the existing timers (8.S1), canvas size from the host; deterministic output (same program, same pixels) so lessons can be graded by image comparison. Hosts: the playground `<canvas>`; a `<canvas>` element in THTML pages (OxiUI, server-driven and local mode); terminals through the existing half-block renderer (and Braille), ASCII in archaic mode; later the ESP32 screen (8.S3). Limits on draw calls per frame and canvas size; no access to anything but its own canvas.
+- Gate: the same programs produce identical pixel buffers on every host that draws pixels, and the documented downsampling in terminals (goldens); a turtle, a bouncing ball and Pong as examples; BAD ACTOR (Sonnet + advisor, Opus if the terminal path changes the renderer) on draw floods, huge coordinates, NaN, text injection.
+- Depends on: [8.S1](#s-8-s1). Status: todo.
+
 <a id="s-8-w2"></a>
 #### 8.W2 Playground lessons and course levels 0-2 (todo)
 
 - Generated from the docs (owner 2026-11-26), never hand-copied: changelog page from `CHANGELOG.md`, standard library reference from `docs/oxiscript/std.md`, one page per reason code from `oxiscript-abi/registry/codes.txt` (linked from playground diagnostics), "differences from TypeScript" from the AGENTS.md template core, `/llms.txt` served as is; English with a note on the Polish site until the course is translated.
 - Scope: playground runs code (Run exists, [8.Run](#s-8-run)); 3-5 level-0 lessons then levels 0-2 (Zero, Apprentice, Craftsman) in PL and EN (LA after owner review), each lesson text + editor + run + grading by tests and laws; every solution checked in CI; playground limits fixed: per-call panic isolation, live output, `${f64}` after 8.M-link, compiler messages in the page language [R2-130, R2-132]; Lighthouse and PageSpeed measurements are `U.Sites` ([oxiui.md](oxiui.md#s-u-sites)) [R2-129]. Site infrastructure (deploy, CSP, HSTS, roadmap generator) is [U.Sites](oxiui.md#s-u-sites).
 - Gate: level-0 lessons pass the CI check of their solutions; works on a phone. Depends on: [8.Std](#s-8-std), [8.M-link](#s-8-m-link). Status: todo.
+
+<a id="s-8-w2d"></a>
+#### 8.W2d Course with drawing (todo; owner 2026-11-30, D-43)
+
+- Scope: the drawing version of levels 0-2 on top of [8.Draw](#s-8-draw): level 0 turtle and shapes (variables, loops), level 1 animation (a bouncing ball: functions, `struct`), level 2 a small game (Pong or Snake: input, `Result`, tests); exercises graded by tests and by comparing the drawn image; PL and EN.
+- Gate: every example and solution compiles and draws identically in CI. Depends on: [8.W2](#s-8-w2) (text version first), [8.Draw](#s-8-draw). Status: todo.
 
 <a id="s-8-w3"></a>
 #### 8.W3 Course levels 3-5 and OxiScript driving an OxiUI page (todo)

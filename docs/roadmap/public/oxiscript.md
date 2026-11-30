@@ -57,7 +57,7 @@ Stages: 8.S3, 8.S3w, 8.Mem
 
 ### Website, course and community
 The website, the lessons, and tests of how well AI agents can use the language.
-Stages: 8.W1, 8.Id, 8.W2, 8.W3, 8.Blog, 8.S5, 8.OB
+Stages: 8.W1, 8.Id, 8.W2, 8.Draw, 8.W2d, 8.W3, 8.Blog, 8.S5, 8.OB
 
 ### Safety and later ideas
 Work for software where mistakes are costly, and ideas that may or may not be built.
@@ -113,6 +113,8 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.Mem | Small-memory measurements | Measures memory use and startup time on very small machines, so claims about small devices rest on numbers. |
 | 8.S5 | Real-program shakedown | Port many real open source programs to OxiScript to find rough edges in the language and library. |
 | 8.W2 | Playground lessons | Interactive lessons and the first three course levels in the browser, with graded exercises. |
+| 8.Draw | Drawing from OxiScript | Programs can draw shapes and animations: the same code draws in the browser, in a terminal and later on a device screen. |
+| 8.W2d | Course with drawing | The first course levels again, now with pictures: a turtle, a bouncing ball and a small game. |
 | 8.W3 | Advanced course | Course levels on apps, devices and performance, and OxiScript driving a live OxiUI page. |
 | 8.Blog | Developer blog | A blog on the site where only the owner and the lead agent post, each under their own name. |
 | 8.Pub | Publish the VS Code extension | Publish the extension to the public extension stores after testing it in a real VS Code window. |
