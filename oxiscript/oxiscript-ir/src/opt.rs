@@ -253,7 +253,26 @@ impl<'a> Model<'a> {
         }
     }
 
-    fn dangerous(&self, op: &Op) -> bool {
+    /// Can `op` drop a reference that protects a value of type `xty`? A release of a value of the
+    /// same type may release the protected object itself under another root (alias through
+    /// `array.pop` / `array.get`), and `array.pop` of managed elements moves a reference out.
+    fn dangerous(&self, op: &Op, xty: &Ty) -> bool {
+        let strip = |t: &Ty| match t {
+            Ty::Opt(i) => (**i).clone(),
+            o => o.clone(),
+        };
+        if let Op::ArrayPop { arr } = op {
+            if let Ty::Array(e) = self.f.ty(*arr) {
+                if e.is_managed() {
+                    return true;
+                }
+            }
+        }
+        if let Op::Release { val } = op {
+            if strip(self.f.ty(*val)) == strip(xty) {
+                return true;
+            }
+        }
         match op {
             Op::Call { .. } | Op::CallClosure { .. } | Op::Intrinsic { .. } | Op::Clone { .. } => true,
             Op::SetField { val, .. } | Op::ArraySet { val, .. } | Op::ArrayPush { val, .. } | Op::GlobalSet { val, .. } => managed(self.f, *val),
@@ -593,7 +612,7 @@ fn try_pair(model: &Model<'_>, st0: &State, insts: &[Inst], removed: &[bool], i:
         // occurrences of x among the operands that are not consumed
         let n_ops = op.operands().iter().filter(|v| model.tracked(**v) == Some(x)).count() as i32;
         let n_borrow = n_ops - n_cons;
-        let dang = model.dangerous(op);
+        let dang = model.dangerous(op, model.f.ty(ValueId(x)));
         if n_cons > 0 {
             if n_borrow > 0 || b < n_cons {
                 return None;
@@ -652,7 +671,7 @@ fn array_literals(f: &mut Func) -> usize {
                             }
                             j += 1;
                         }
-                        if pushes >= 1 {
+                        if pushes >= 1 && literal_block_is_growth_class(e, pushes) {
                             let loc = inst.loc;
                             let mk = |f: &mut Func| -> ValueId {
                                 let id = ValueId(f.values.len() as u32);
@@ -691,4 +710,34 @@ fn array_literals(f: &mut Func) -> usize {
         crate::build::renumber(f);
     }
     rewritten
+}
+
+fn elem_bytes(t: &Ty) -> Option<u64> {
+    Some(match t {
+        Ty::Bool | Ty::I8 | Ty::U8 => 1,
+        Ty::I16 | Ty::U16 => 2,
+        Ty::I32 | Ty::U32 | Ty::F32 | Ty::Ptr => 4,
+        Ty::I64 | Ty::U64 | Ty::F64 => 8,
+        _ => return None,
+    })
+}
+
+/// P-01: the exact-size block of `k` elements must be a block size the growth path allocates for
+/// `k` pushes onto an empty array (capacities 4, 8, 16, ... up to the first one >= k, each rounded
+/// up to 8 bytes by the runtime), so opt 1 never needs a size class opt 0 does not and its first
+/// call costs no more fuel.
+fn literal_block_is_growth_class(e: &Ty, k: usize) -> bool {
+    let Some(esz) = elem_bytes(e) else { return false };
+    let a8 = |b: u64| (b + 7) & !7;
+    let want = a8(k as u64 * esz);
+    let mut cap = 4u64;
+    loop {
+        if a8(cap * esz) == want {
+            return true;
+        }
+        if cap >= k as u64 {
+            return false;
+        }
+        cap *= 2;
+    }
 }

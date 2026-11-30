@@ -887,7 +887,11 @@ fn r_perf_array_literal_first_call_costs_more_fuel() {
     let lim = Limits { fuel_per_call: (a[0].0 + b[0].0) / 2, ..Limits::default() };
     let o0 = run_with(&src, 0, false, lim.clone(), &[1]);
     let o1 = run_with(&src, 1, false, lim, &[1]);
-    assert_eq!(o0.calls, o1.calls, "opt 1 runs out of fuel where opt 0 finishes");
+    // the allowed direction (opt 1 finishes where opt 0 runs out) is fine; the reverse is not
+    let o1_failed = o1.calls.iter().any(|c| c.contains("trap"));
+    let o0_failed = o0.calls.iter().any(|c| c.contains("trap"));
+    assert!(!(o1_failed && !o0_failed), "opt 1 runs out of fuel where opt 0 finishes: {:?} vs {:?}", o0.calls, o1.calls);
+    assert!(a[0].0 >= b[0].0, "first call costs more fuel at opt 1");
 }
 
 // ------------------------------------------------------------------ IR level: shapes the model accepts

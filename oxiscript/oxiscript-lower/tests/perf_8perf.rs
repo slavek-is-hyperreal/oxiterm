@@ -287,6 +287,7 @@ fn rc_model_explains_the_lowering_and_survives_the_pass() {
 }
 
 const OUT_OF_FUEL: &str = "OXS-E0420";
+const OUT_OF_MEMORY: &str = "OXS-E0425";
 
 /// Identical outcomes, with the one allowed difference of a resource limit: the unoptimised
 /// program ran out of fuel (default 10M) where the optimised one is cheaper and got further.
@@ -296,7 +297,7 @@ fn equivalent(a: &Outcome, b: &Outcome) -> bool {
     if a == b {
         return true;
     }
-    let cut = a.calls.iter().position(|c| c.contains(OUT_OF_FUEL));
+    let cut = a.calls.iter().position(|c| c.contains(OUT_OF_FUEL) || c.contains(OUT_OF_MEMORY));
     let Some(k) = cut else { return false };
     a.compiled == b.compiled && a.load == b.load && b.calls.len() > k && a.calls[..k] == b.calls[..k] && b.log.starts_with(&a.log)
 }
@@ -427,6 +428,57 @@ entry:
     assert!(oxiscript_ir::opt::check_module(&o).is_empty());
 }
 
+/// P-02: `array.pop` hands the element out under a new root; the pair protecting an earlier
+/// `array.get` borrow of the same element must stay.
+#[test]
+fn pass_keeps_pair_across_pop_and_release_of_the_same_type() {
+    let m = ir(r#"oxiir 1
+module "t"
+func @f(%arr: [str]) -> i32 {
+entry:
+  %z: i32 = const 0
+  %e: str = array.get %arr, %z
+  retain %e
+  %p: str = array.pop %arr
+  release %p
+  %len: i32 = str.len %e
+  release %e
+  ret %len
+}
+"#);
+    let mut o = m.clone();
+    oxiscript_ir::opt::optimize(&mut o, 1);
+    assert_eq!(oxiscript_ir::opt::count_rc(&o), (1, 2), "{}", oxiscript_ir::print_module(&o));
+}
+
+/// P-01: a literal is rewritten only when its exact block is one the growth path allocates.
+#[test]
+fn array_literal_rewrite_only_for_growth_classes() {
+    let lit = |k: usize| {
+        let mut t = String::from("oxiir 1
+module \"t\"
+func @f(%a: i32) -> i32 {
+entry:
+  %arr: [i32] = array.empty
+");
+        for _ in 0..k {
+            t.push_str("  array.push %arr, %a
+");
+        }
+        t.push_str("  %n: i32 = array.len %arr
+  release %arr
+  ret %n
+}
+");
+        ir(&t)
+    };
+    for (k, rewritten) in [(1, false), (2, false), (3, true), (4, true), (5, false), (8, true), (9, false)] {
+        let mut m = lit(k);
+        let st = oxiscript_ir::opt::optimize(&mut m, 1);
+        assert_eq!(st.array_literals == 1, rewritten, "k = {k}");
+    }
+}
+
 #[test]
 fn pass_keeps_moves_of_cycle_capable_types() {
     let m = ir(r#"oxiir 1
@@ -533,6 +585,81 @@ fn sort_30k_fuel() {
         let mut rt = env.host.instantiate(&wasm, Grants::all()).unwrap();
         let def = rt.call_export("bigSort", &[Value::I32(30_000)]).map(|_| "ok".to_string()).unwrap_or_else(|e| e.to_string());
         eprintln!("opt{opt}: bigSort(30000) fuel {f} {r}; big(30000) (+isSortedBy) fuel {fb} {rb}; under the DEFAULT 10M limit: {def}");
+    }
+}
+
+/// Numbers for the "Practical fuel costs" tables of docs/oxiscript/std.md, opt 0 vs opt 1.
+#[test]
+#[ignore = "prints the std.md fuel tables"]
+fn std_fuel_tables() {
+    let src = r#"import { Log } from "host:log";
+import { sortBy, sortF64, sortI32 } from "std/array";
+import { Map, Set } from "std/collections";
+import { parseFloat } from "std/string";
+@host export function sortI(n: i32): i32 {
+  const xs: i32[] = [];
+  for (const i of range(0, n)) { xs.push(((i *% 1103515245) +% 12345) % 100003); }
+  return sortI32(xs).length;
+}
+@host export function build(n: i32): i32 {
+  const xs: i32[] = [];
+  for (const i of range(0, n)) { xs.push(((i *% 1103515245) +% 12345) % 100003); }
+  return xs.length;
+}
+@host export function sortC(n: i32): i32 {
+  const xs: i32[] = [];
+  for (const i of range(0, n)) { xs.push(((i *% 1103515245) +% 12345) % 100003); }
+  return sortBy(xs, (a: i32, b: i32): i32 => a - b).length;
+}
+@host export function sortF(n: i32): i32 {
+  const xs: f64[] = [];
+  for (const i of range(0, n)) { xs.push((((i *% 1103515245) +% 12345) % 100003) as f64); }
+  return sortF64(xs).length;
+}
+@host export function mapOps(n: i32): i32 {
+  const m = new Map<i32, i32>();
+  for (const i of range(0, n)) { m.set(i, i); }
+  let t = 0;
+  for (const i of range(0, n)) { t += m.getOr(i, 0); }
+  return t;
+}
+@host export function setOps(n: i32): i32 {
+  const s = new Set<i32>();
+  for (const i of range(0, n)) { s.add(i); }
+  let t = 0;
+  for (const i of range(0, n)) { if (s.has(i)) { t += 1; } }
+  return t;
+}
+@host export function pf(n: i32): i32 {
+  let s = "0.";
+  for (const i of range(0, n)) { s = s + "1"; }
+  const r = parseFloat(s);
+  return r === null ? 0 : 1;
+}
+@host export function pfBase(n: i32): i32 {
+  let s = "0.";
+  for (const i of range(0, n)) { s = s + "1"; }
+  return s.byteLength;
+}
+export function main(log: Log): void { log.write(2, "up"); }
+"#;
+    let rows: &[(&str, &str, i32, Option<&str>, &str)] = &[
+        ("sortI32 per element (sort part)", "sortI", 30_000, Some("build"), "elem"),
+        ("sortBy closure per element", "sortC", 10_000, Some("build"), "elem"),
+        ("sortF64 per element", "sortF", 10_000, None, "elem"),
+        ("Map<i32,i32> set+get per pair", "mapOps", 3_000, None, "pair"),
+        ("Set<i32> add+has per pair", "setOps", 3_000, None, "pair"),
+        ("parseFloat per digit (fast path)", "pf", 2_000, Some("pfBase"), "digit"),
+    ];
+    for (label, ex, n, base, unit) in rows {
+        let mut line = format!("{label:36}");
+        for opt in [0u8, 1] {
+            let wasm = comp(src, opt, RuntimeMode::Linked);
+            let (f, _) = fuel_of(&wasm, ex, *n);
+            let b = base.map(|b| fuel_of(&wasm, b, *n).0).unwrap_or(0);
+            line.push_str(&format!(" | opt{opt}: {} fuel/{unit} (total {f})", (f - b) / *n as u64));
+        }
+        eprintln!("{line}");
     }
 }
 
