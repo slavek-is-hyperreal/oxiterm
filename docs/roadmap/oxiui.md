@@ -149,7 +149,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Quirks | todo | — |
 | U.Cpu | todo | — |
 | U.Damage | conditional on 8.Mem | — |
-| U.Archaic | in review (A0-A5, transports planned) | — |
+| U.Archaic | in-progress (A0-A5 merged; telnet, legacy SSH, serial planned) | 2026-12-01, f4cc281 |
 | U.Term | todo | — |
 | U.A11y | idea, owner to decide | — |
 | U.Media | todo | — |
