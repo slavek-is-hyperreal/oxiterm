@@ -29,6 +29,8 @@ pub struct Manifest {
     pub needs: Vec<String>,
     /// Optional default compilation target (`[package] target = "web"`); `--target` overrides it.
     pub target: Option<oxiscript_abi::target::Target>,
+    /// `[limits]`: the resource request of the project (stage 8.Lim). A request, never a grant.
+    pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
 }
 
 /// Keys `[package]` understands (`edition` is accepted for the templates, not yet used).
@@ -41,7 +43,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         .and_then(toml::Value::as_table)
         .ok_or("missing [package] table")?;
     // Unknown keys are ignored but reported (a wrong-case `Target` must not pass silently).
-    for k in t.keys().filter(|k| k.as_str() != "package") {
+    for k in t.keys().filter(|k| k.as_str() != "package" && k.as_str() != "limits") {
         note(format!("{MANIFEST}: unknown table `[{k}]` is ignored"));
     }
     for k in pkg.keys().filter(|k| !KNOWN_PACKAGE_KEYS.contains(&k.as_str())) {
@@ -74,7 +76,12 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
             Some(oxiscript_abi::target::Target::parse(s).ok_or(format!("[package] `target` is `{s}`, expected device, web or server"))?)
         }
     };
+    let limits = match t.get("limits") {
+        None => None,
+        Some(v) => crate::limits::parse_table(v.as_table().ok_or("OXS-E0430: `limits` must be a table: [limits]")?)?,
+    };
     Ok(Manifest {
+        limits,
         name: get("name")?,
         version: get("version")?,
         needs,
@@ -474,9 +481,9 @@ fn entry_loader(entry: &Entry<'_>) -> (FsLoader, String) {
 
 /// Check, lower and compile one entry file with its imports to a Wasm module (`oxi run` / `oxi build`).
 /// Call it only after [`check_entry`] was clean; errors come back as lowering diagnostics.
-pub fn compile_entry(entry: &Entry<'_>, opts: &CheckOptions, target: oxiscript_abi::target::Target) -> Result<Vec<u8>, oxiscript_lower::Diagnostics> {
+pub fn compile_entry(entry: &Entry<'_>, opts: &CheckOptions, target: oxiscript_abi::target::Target, limits: Option<oxiscript_abi::limits::LimitsRequest>) -> Result<Vec<u8>, oxiscript_lower::Diagnostics> {
     let (mut loader, name) = entry_loader(entry);
-    oxiscript_lower::compile_program(&name, &entry.src, &mut loader, &opts.hosts, &oxiscript_lower::Options { target, ..oxiscript_lower::Options::default() }).map(|o| o.wasm)
+    oxiscript_lower::compile_program(&name, &entry.src, &mut loader, &opts.hosts, &oxiscript_lower::Options { target, limits, ..oxiscript_lower::Options::default() }).map(|o| o.wasm)
 }
 
 /// Check one entry file with its imports. `hosts` come from [`load_hosts`].

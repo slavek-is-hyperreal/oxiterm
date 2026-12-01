@@ -187,6 +187,9 @@ pub struct CompileOptions {
     /// Code generator optimisation level (stage 8.Perf): 0 = the straightforward emission
     /// (reference for differential tests), 1 = local-variable peephole on every function body.
     pub opt: u8,
+    /// The program's resource request (stage 8.Lim): written to the manifest as a `limits` line.
+    /// `None` writes nothing, so the manifest of a program without a request is unchanged.
+    pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
 }
 
 impl Default for CompileOptions {
@@ -201,6 +204,7 @@ impl Default for CompileOptions {
             target: Target::Device,
             debug_runtime: false,
             opt: std::env::var("OXI_OPT").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+            limits: None,
         }
     }
 }

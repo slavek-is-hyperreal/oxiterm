@@ -229,7 +229,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S5 | todo | — |
 | 8.Self | todo | — |
 | 8.IO | todo | — |
-| 8.Lim | todo | — |
+| 8.Lim | in review | branch worktree-agent-a23b7c479fb319b56, 2026-12-01 |
 | 8.Draw | todo | — |
 | 8.W2 | in-progress (old course done 2026-11-30, 398a9f3; course v2 slices 0-2 merged 2026-12-01, fb0b57a; more lessons todo) | 2026-12-01, fb0b57a |
 | 8.W2d | todo | — |
@@ -502,6 +502,7 @@ Named **OxiPerf** (owner 2026-11-26); the agent usability benchmark is **OxiBenc
 - Slice 2 adds [D-48](#d-48) (owner 2026-12-01): one compiler-owned cost table, per-basic-block budget counters in native and `micro` builds, the interpreter charging the same per-block cost, a CI differential that the unit count is identical on every executor, and the board-emulation mode (`--target micro --board esp32s3`, playground switch) with a fits/does-not-fit report.
 
 - Scope: Wasmtime/Cranelift AOT on 64-bit hosts; wasm to C (w2c2, MIT) plus the target C compiler for 32-bit boards and the likely safety route; Binaryen `wasm-opt` step adopted or rejected after measurement (the research recommended it; no stage owned it) [R3-105]; compiler-inserted budget checks at loop back-edges and calls for engines without fuel (wasm2c, browsers, ESP32 AOT) [R3-166]; differential testing interpreter against AOT as in [D-7](#d-7) and an engine feature matrix in CI [R3-154, R3-108]; `memory64` target for `server` with the ABI bump and parametrised address sites (`Mem::I32`) [D-13, R2-85, R2-108, R3-36]; **new target `micro` (owner 2026-11-26, [D-28](#d-28))**: microcontrollers always build through w2c2 + the board C compiler (no interpreter, no fuel: budget checks above), today's `device` stays for small Linux machines (Raspberry Pi, old PCs, kiosks; engine chosen by [8.Mem](#s-8-mem)); target order `micro` < `device` < `web` < `server`; manifest value, `--target micro`, `OXS-E0411`/`OXS-E0405` and the `targets` test matrix extended.0](#s-8-0) numbers [R3-46]; a Component Model adapter generated from the IDL stays an idea ([Ideas](#s-ideas)).
+- Resource requests (8.Lim, D-44): native builds ignore `@limits` / `[limits]` until slice 2 (D-48 budget counters); see abi.md 3.7.
 - Gate: the corpus gives identical results and trap kinds interpreted and AOT; a w2c2 build runs on the owner's Raspberry Pi 1 B+ ([8.Mem](#s-8-mem)); a budget check traps a runaway loop within a stated bound without wasmi fuel; a memory64 module is refused or accepted per target as the manifest says. A `--target micro` build of the corpus produces C that compiles for the ESP32-S3 (Xtensa, ESP-IDF) and gives the same results as the wasmi run of the same program on the host. A small backend trait over the maintained engines (wasmi, Wasmtime, w2c2, browser) keeps the matrix honest [R3-164].
 - Depends on: [8.M-link](#s-8-m-link), better after [8.Perf](#s-8-perf). Status: todo.
 
@@ -591,11 +592,11 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Depends on: [8.Lim](#s-8-lim). Status: todo.
 
 <a id="s-8-lim"></a>
-#### 8.Lim Resource requests and unlimited fuel (todo; owner 2026-11-30, D-44)
+#### 8.Lim Resource requests and unlimited fuel (in review; owner 2026-11-30, D-44)
 
-- Scope: `[limits]` in `oxi.toml` (fuel per call, pump fuel, memory; `fuel = "unlimited"` allowed as a request) and an attribute on `main` for single-file programs (same keys; grammar.md section 4 gets the attribute); `oxi check` validates and reports the request (JSON report next to `needs` and the crate notices); the runtime loader compares the request with a host policy (maximums + mode grant / refuse / grant-less-with-warning) before instantiation; refusal is a new reason code with the requested and allowed values; `oxi run --fuel unlimited` and `--allow-unlimited` (an unlimited request is refused by default and accepted only with the flag), `Limits` option for embedding hosts that turns wasmi fuel metering off; a start-up notice whenever fuel is unlimited; playground and OxiUI page scripts keep their caps (`<script ... limits="...">` request decided by the server, O-25 rule); docs in abi.md and the CLI help.
+- Scope: `[limits]` in `oxi.toml` (fuel per call, pump fuel, memory; `fuel = "unlimited"` allowed as a request) and an attribute on `main` for single-file programs (same keys; grammar.md section 4 gets the attribute); `oxi check` validates and reports the request (JSON report next to `needs` and the crate notices); the runtime loader compares the request with a host policy (maximums + mode grant / refuse / grant-less-with-warning) before instantiation; refusal is a new reason code with the requested and allowed values; `oxi run --fuel unlimited` and `--allow-unlimited` (an unlimited request is refused by default and accepted only with the flag), `Limits` option for embedding hosts that turns wasmi fuel metering off; a start-up notice whenever fuel is unlimited; playground and OxiUI page scripts keep their caps (page scripts cannot request resources: `<script limits=...>` is an unknown attribute and the page fails closed; a server-decided request, O-25 rule, waits for an operator knob, follow-up); docs in abi.md and the CLI help.
 - Gate: tests for every policy mode, refusal message and code, requests above the maximum never granted, unlimited off by default, wall-clock and memory limits still enforced with unlimited fuel (a runaway loop stops on the timer), playground message instead of out-of-fuel; BAD ACTOR (Sonnet + advisor) on bypasses (attribute vs manifest conflict, huge or malformed values, request smuggling through imports or `rust:` crates).
-- Depends on: none. Status: todo.
+- Depends on: none. Status: in review (implementation note: with fuel unlimited the engine keeps counting instructions only to tick the wall clock, because wasmi cannot interrupt a loop without it; the budget is gone, the timer is the limit).
 
 <a id="s-8-draw"></a>
 #### 8.Draw `host:canvas@1`: drawing from OxiScript (todo; owner 2026-11-30, D-43)

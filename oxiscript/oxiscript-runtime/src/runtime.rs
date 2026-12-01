@@ -35,7 +35,7 @@ use crate::capability::{CallbackEvent, CapabilityProvider, Grants, InstanceCtx, 
 use crate::error::{Error, Result, TrapCause, TrapInfo};
 use crate::handle::{mix, HandleTable};
 use crate::host::{make_import, CapSlot, Data, HostTrap};
-use crate::limits::Limits;
+use crate::limits::{LimitNotice, Limits, LimitsPolicy};
 use crate::load::{self, val_ty};
 use oxiscript_abi::exports;
 use oxiscript_abi::idl::{IdlTy, Interface};
@@ -55,6 +55,9 @@ const PAGE: usize = 65_536;
 /// Fuel slice size when `Limits::call_wall_micros` is active so compute-only
 /// loops without host calls still yield periodically to check the wall clock.
 const WALL_FUEL_SLICE: u64 = 10_000;
+/// Slice size when fuel is unlimited ([`Limits::unlimited_fuel`]): the engine only counts to tick
+/// the wall clock, so ticks can be far apart (about a millisecond of guest work) and cost little.
+const UNLIMITED_FUEL_SLICE: u64 = 2_000_000;
 
 struct HostInner {
     /// One `Engine` per instance (built from this config): wasmi's engine
@@ -62,6 +65,10 @@ struct HostInner {
     /// shared engine would grow with each reload.
     config: Config,
     limits: Arc<Limits>,
+    /// What a program's resource request is compared with (stage 8.Lim).
+    policy: LimitsPolicy,
+    notice_sink: Option<NoticeSink>,
+    ignore_limit_requests: bool,
     providers: Mutex<Vec<Arc<dyn CapabilityProvider>>>,
     live: AtomicUsize,
     epoch: AtomicU32,
@@ -96,7 +103,26 @@ pub struct HostOptions {
     /// engine for. Default `Device`: a module whose manifest says `web` or
     /// `server` is refused with `OXS-E0411`.
     pub max_target: Target,
+    /// What a program's resource request (`oxi.manifest` `limits`) is compared with. `None`: the
+    /// maxima are the host's own [`Limits`], unlimited fuel is not allowed and a request above a
+    /// maximum is refused (`OXS-E0432`). Never raises anything above these maxima.
+    pub limits_policy: Option<LimitsPolicy>,
+    /// Called with every limits notice of a new instance (a partial grant, the unlimited-fuel
+    /// start-up notice) once the module loaded, instantiated and passed its ABI checks, and BEFORE
+    /// `oxi_init` runs, so an embedder can show it while the program runs. A build that fails earlier
+    /// (refusal, bad ABI globals) announces nothing.
+    pub notice_sink: Option<NoticeSink>,
+    /// Ignore the program's resource request entirely: the instance runs under exactly the host's own
+    /// [`Limits`], no notice, no refusal (the manifest `limits` line is still parsed strictly). For tool
+    /// and reference hosts that must not change behaviour because of a request (the native build's loader
+    /// preflight and the differential reference runner: native code has no fuel, 8.Lim / D-44). Safe by
+    /// construction (nothing above the host's own limits is ever granted); it is not a way to honour
+    /// operator intent, use `limits_policy` for that. Default false.
+    pub ignore_limit_requests: bool,
 }
+
+/// See [`HostOptions::notice_sink`].
+pub type NoticeSink = Arc<dyn Fn(&LimitNotice) + Send + Sync>;
 
 #[allow(clippy::unnecessary_wraps)]
 fn default_clock() -> Option<Clock> {
@@ -174,9 +200,13 @@ impl Host {
             .set_max_recursion_depth(limits.max_recursion_depth)
             .set_min_stack_height(limits.max_stack_height.min(1000))
             .set_max_stack_height(limits.max_stack_height);
+        let policy = opts.limits_policy.clone().unwrap_or_else(|| LimitsPolicy::from_limits(&limits));
         Host {
             inner: Arc::new(HostInner {
                 config: c,
+                policy,
+                notice_sink: opts.notice_sink.clone(),
+                ignore_limit_requests: opts.ignore_limit_requests,
                 max_target: opts.max_target,
                 limits: Arc::new(limits),
                 providers: Mutex::new(Vec::new()),
@@ -281,6 +311,8 @@ struct Instance {
     cap_handles: Vec<u32>,
     /// Capability manifest keys (`host:name@N`) this instance declared in `needs`.
     needs: Vec<String>,
+    /// What the loader decided about the limits (partial grant, unlimited fuel).
+    notices: Vec<LimitNotice>,
     poisoned: bool,
     last_fuel_used: u64,
     dropped_events: u64,
@@ -446,7 +478,10 @@ impl Instance {
             .map_err(|_| Error::reject("OXS-E0408", "the engine panicked on this module"))?
             .map_err(|e| Error::reject("OXS-E0408", e.to_string()))?;
         let providers = host.providers.lock().unwrap().clone();
-        let plan = load::check(&module, limits, &providers, grants)?;
+        let plan = load::check(&module, limits, &host.policy, host.clock.is_some(), host.ignore_limit_requests, &providers, grants)?;
+        // From here on: the limits this module was granted (the host's own unless it asked).
+        let limits = &plan.limits;
+        let notices = plan.notices.clone();
         let needs: Vec<String> = plan
             .manifest
             .needs
@@ -616,6 +651,7 @@ impl Instance {
             scratch_cap,
             cap_handles,
             needs,
+            notices,
             poisoned: false,
             last_fuel_used: 0,
             dropped_events: 0,
@@ -629,6 +665,13 @@ impl Instance {
             pending_events: std::collections::VecDeque::new(),
             _guard: guard,
         };
+        // Announce the limits only now: the module loaded, instantiated and passed its ABI checks, so a
+        // refused build never prints "fuel is UNLIMITED". Still before `oxi_init` runs `main`.
+        if let Some(sink) = &host.notice_sink {
+            for n in &inst.notices {
+                sink(n);
+            }
+        }
         let init = inst
             .instance
             .get_func(&inst.store, exports::INIT)
@@ -678,7 +721,8 @@ impl Instance {
         };
         self.store.data_mut().call_start_us = t0;
         let r = if wall_cap > 0 && t0.is_some() {
-            let slice = fuel.min(WALL_FUEL_SLICE);
+            let slice_size = if self.store.data().cfg.unlimited_fuel { UNLIMITED_FUEL_SLICE } else { WALL_FUEL_SLICE };
+            let slice = fuel.min(slice_size);
             self.store.data_mut().fuel_reserve = fuel - slice;
             let _ = self.store.set_fuel(slice);
             let mut step = f.call_resumable(&mut self.store, args, &mut results);
@@ -701,7 +745,7 @@ impl Instance {
                             break Err(TrapCode::OutOfFuel.into());
                         }
                         let grant =
-                            reserve.min(WALL_FUEL_SLICE.max(req.saturating_sub(left_in_slice)));
+                            reserve.min(slice_size.max(req.saturating_sub(left_in_slice)));
                         self.store.data_mut().fuel_reserve = reserve - grant;
                         let _ = self.store.set_fuel(left_in_slice.saturating_add(grant));
                         step = handle.resume(&mut self.store, &mut results);
@@ -917,6 +961,18 @@ impl Runtime {
         self.inst.poisoned
     }
 
+    /// The limits this instance runs under: the host's [`Limits`] adjusted by the program's resource
+    /// request as the host policy granted it (stage 8.Lim).
+    pub fn limits(&self) -> &Limits {
+        &self.inst.store.data().cfg
+    }
+
+    /// What the loader tells the embedder about the limits: an `OXS-W0430` warning when a request was
+    /// granted in part, and the start-up notice when fuel is unlimited. Print them.
+    pub fn limit_notices(&self) -> &[LimitNotice] {
+        &self.inst.notices
+    }
+
     /// Fuel the most recent guest entry consumed.
     pub fn last_fuel_used(&self) -> u64 {
         self.inst.last_fuel_used
@@ -1082,7 +1138,7 @@ impl Runtime {
             return Ok(());
         };
         let pages = self.memory_pages();
-        let max_pages = self.host.limits.max_memory_pages as usize;
+        let max_pages = self.limits().max_memory_pages as usize;
         let mem_pressure = max_pages > 0 && pages * 2 >= max_pages;
         let grown = pages > self.inst.last_gc_pages.saturating_add(GC_PAGE_GROWTH);
         if self.inst.hk_cooldown > 0 {
@@ -1107,11 +1163,10 @@ impl Runtime {
                 }
             }
         }
-        let budget = self
-            .host
-            .limits
-            .pump_fuel
-            .max(self.host.limits.fuel_per_call);
+        let budget = match self.limits().gc_budget_fuel {
+            0 => self.limits().pump_fuel.max(self.limits().fuel_per_call),
+            b => b,
+        };
         let cap_units = u32::try_from(budget / GC_FUEL_PER_UNIT).unwrap_or(u32::MAX).max(GC_UNITS_MIN);
         let mut spent = 0u64;
         self.inst.hk_active = false;
@@ -1213,7 +1268,7 @@ impl Runtime {
         if self.inst.poisoned {
             return Err(Error::Poisoned);
         }
-        let lim = Arc::clone(&self.host.limits);
+        let lim = Arc::clone(&self.inst.store.data().cfg);
         let clock = self.host.clock.clone();
         let t0 = clock.as_ref().map(|c| c());
         let mut stats = PumpStats::default();

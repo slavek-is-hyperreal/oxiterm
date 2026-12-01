@@ -14,6 +14,11 @@
 //! needs host:state@1 State
 //! ```
 //!
+//! A `limits` line (stage 8.Lim) is a *request* for resources, written only when the program made
+//! one: `limits fuel=50000000 pump_fuel=100000000 memory=64` (see [`crate::limits`]). The host
+//! compares it with its policy before instantiation. Absent = no request; the printer then writes
+//! nothing, so such a manifest is byte-identical to one from before the feature.
+//!
 //! `target` is optional (absent = `device`, so older modules stay valid);
 //! `features` is optional (absent = none) and lists the Wasm features beyond
 //! the Device base set the module needs; each must be allowed by `target`.
@@ -28,6 +33,7 @@
 //! here and nothing else (the runtime rejects a module that imports more:
 //! that is the "no ambient authority" check at link time).
 
+use crate::limits::LimitsRequest;
 use crate::target::{Feature, Target};
 use std::fmt::{self, Write};
 
@@ -76,6 +82,8 @@ pub struct Manifest {
     pub target: Target,
     /// Wasm features beyond the Device base set that the module needs, sorted, unique.
     pub features: Vec<Feature>,
+    /// Resource request (`None` = the program asked for nothing).
+    pub limits: Option<LimitsRequest>,
     pub needs: Vec<Need>,
 }
 
@@ -99,6 +107,7 @@ impl Manifest {
             profile: profile.to_string(),
             target: Target::Device,
             features: vec![],
+            limits: None,
             needs: vec![],
         }
     }
@@ -114,6 +123,9 @@ impl Manifest {
         if !self.features.is_empty() {
             let names: Vec<&str> = self.features.iter().map(|f| f.name()).collect();
             let _ = writeln!(s, "features {}", names.join(" "));
+        }
+        if let Some(l) = self.limits.as_ref().and_then(LimitsRequest::manifest_line) {
+            let _ = writeln!(s, "{l}");
         }
         for n in &self.needs {
             let _ = writeln!(s, "needs {}@{} {}", n.module, n.version, n.interface);
@@ -138,6 +150,7 @@ impl Manifest {
         let (mut abi, mut edition, mut profile) = (None, None, None);
         let mut target: Option<Target> = None;
         let mut features: Option<Vec<Feature>> = None;
+        let mut limits: Option<LimitsRequest> = None;
         let mut needs: Vec<Need> = Vec::new();
         for l in lines {
             let parts: Vec<&str> = l.split([' ', '\t']).filter(|t| !t.is_empty()).collect();
@@ -195,6 +208,12 @@ impl Manifest {
                         return e("duplicate `features`".into());
                     }
                 }
+                ["limits", toks @ ..] => {
+                    let r = LimitsRequest::parse_tokens(toks).map_err(ManifestError)?;
+                    if limits.replace(r).is_some() {
+                        return e("duplicate `limits`".into());
+                    }
+                }
                 ["needs", m, i] => {
                     let (module, ver) = m
                         .rsplit_once('@')
@@ -244,6 +263,7 @@ impl Manifest {
             profile: profile.ok_or_else(|| ManifestError("missing `profile`".into()))?,
             target,
             features,
+            limits,
             needs,
         })
     }
@@ -316,6 +336,18 @@ mod tests {
         assert!(bad("target web\nfeatures bogus\n").contains("unknown feature"));
         assert!(bad("target web\nfeatures simd128 simd128\n").contains("duplicate"));
         assert!(bad("target web\nfeatures\n").contains("at least one"));
+    }
+
+    #[test]
+    fn limits_line() {
+        let old = "oxi-manifest 1\nabi 1.0\nedition 2026\nprofile default\n";
+        assert_eq!(Manifest::parse(old).unwrap().limits, None);
+        let with = format!("{old}limits fuel=unlimited\n");
+        let m = Manifest::parse(&with).unwrap();
+        assert_eq!(m.print(), with);
+        assert!(Manifest::parse(&format!("{old}limits fuel=1\nlimits memory=2\n")).unwrap_err().0.contains("duplicate"));
+        assert!(Manifest::parse(&format!("{old}limits\n")).is_err());
+        assert!(Manifest::parse(&format!("{old}limits fuel=-1\n")).is_err());
     }
 
     #[test]

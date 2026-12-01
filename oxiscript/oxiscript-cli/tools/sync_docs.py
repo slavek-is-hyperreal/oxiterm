@@ -113,7 +113,7 @@ LLMS = """# OxiScript
 oxi check --json [paths]   # diagnostics as JSON (schema 1): code, severity, message, file, range, fixes
 oxi check --fix            # apply every machine-applicable fix, rewrite the files
 oxi fmt [--check] [paths]  # canonical formatter, no options
-oxi run [file] [--fuel N]  # compile and run main in the sandboxed wasmi runtime
+oxi run [file] [--fuel N|unlimited]  # compile and run main in the sandboxed wasmi runtime (--allow-unlimited, --limits-mode, --time-limit)
 oxi build [file] [-o out]  # compile to a .wasm module
 oxi explain OXS-E0100      # a code's meaning, example and fix
 oxi new NAME --template blink|touch-button|sensor-dashboard|oxiui-page

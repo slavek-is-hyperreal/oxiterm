@@ -1020,6 +1020,7 @@
       "trap_host_denied": "the program used a capability it was not given",
       "trap_host_bad_argument": "the program passed an argument the host function does not accept (for example a log message or state key over 64 KiB)",
       "trap_host_error": "a host function failed",
+      "trap_limits_refused": "the program asks for more resources (fuel or memory) than the playground allows, or for unlimited fuel; it was not run",
       "trap_rejected": "the compiled module was rejected by the runtime",
       "trap_limit": "a runtime limit was reached",
       "trap_engine": "the runtime stopped the program"

@@ -1020,6 +1020,7 @@
       "trap_host_denied": "program użył uprawnienia, którego nie dostał",
       "trap_host_bad_argument": "program przekazał argument, którego funkcja hosta nie przyjmuje (na przykład komunikat lub klucz stanu większy niż 64 KiB)",
       "trap_host_error": "funkcja hosta zawiodła",
+      "trap_limits_refused": "program prosi o więcej zasobów (paliwa lub pamięci) niż pozwala plac zabaw albo o nieograniczone paliwo; nie został uruchomiony",
       "trap_rejected": "środowisko odrzuciło skompilowany moduł",
       "trap_limit": "osiągnięto limit środowiska",
       "trap_engine": "środowisko zatrzymało program"
