@@ -52,7 +52,7 @@ Stages: 8.S1, 8.S1b, 8.N, 8.Dom
 
 ### Obliczenia równoległe i karty graficzne
 SIMD (jedna instrukcja na kilku liczbach naraz), wiele rdzeni i GPU.
-Stages: 8.3a, 8.3b, 8.3c, 8.3d, 8.3e, 8.4a, 8.4
+Stages: 8.3a, 8.Direct, 8.3b, 8.3c, 8.3d, 8.3e, 8.3f, 8.4a, 8.4
 
 ### Praca na małych urządzeniach
 OxiScript na tanich płytkach z małą ilością pamięci.
@@ -112,6 +112,8 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.3c | Kontekst obliczeń na GPU | Wspólna warstwa karty graficznej uczy się wykonywać zwykłe obliczenia, nie tylko rysować. |
 | 8.3d | Jedno źródło dla CPU i GPU | Funkcję piszesz raz i uruchamiasz na procesorze albo na karcie graficznej. |
 | 8.3e | Zestaw GPU i demo AI | Niskopoziomowy dostęp do karty graficznej dla ekspertów, matematyka tensorów i demo, które na żywo uczy małą sieć neuronową. |
+| 8.3f | JSON na karcie graficznej | Duże paczki JSON czytane na karcie graficznej, małe na procesorze; możesz wybrać sam albo zostawić decyzję językowi, który kieruje się rozmiarem danych. |
+| 8.Direct | Kod natywny bez objazdu | Druga droga do kodu natywnego, która zachowuje to, co wie kompilator (które tablice nie mogą się nakładać, które odwołania są bezpieczne), więc pętle mogą być szybsze niż w typowym C. |
 | 8.S3 | Pierwsza płytka: ESP32 | Wgranie programu na małą płytkę ESP32 z ekranem dotykowym jednym poleceniem, z natychmiastowym podglądem w przeglądarce. |
 | 8.S3w | Wgrywanie z przeglądarki | Instalacja programu na płytce prosto ze strony internetowej. |
 | 8.Mem | Pomiary na małej pamięci | Mierzy zużycie pamięci i czas uruchamiania na bardzo małych maszynach, aby twierdzenia o małych urządzeniach opierały się na liczbach. |

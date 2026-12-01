@@ -52,7 +52,7 @@ Stages: 8.S1, 8.S1b, 8.N, 8.Dom
 
 ### Parallel computing and graphics cards
 Using SIMD (one instruction on several numbers at once), several cores and the GPU.
-Stages: 8.3a, 8.3b, 8.3c, 8.3d, 8.3e, 8.4a, 8.4
+Stages: 8.3a, 8.Direct, 8.3b, 8.3c, 8.3d, 8.3e, 8.3f, 8.4a, 8.4
 
 ### Running on small devices
 Putting OxiScript on cheap boards with little memory.
@@ -112,6 +112,8 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.3c | GPU compute context | The shared graphics card layer learns to run general computations, not only drawing. |
 | 8.3d | One source for CPU and GPU | Write a function once and run it on the processor or on the graphics card. |
 | 8.3e | GPU toolkit and AI demo | Low-level graphics card access for experts, tensor maths and a demo that trains a small neural network live. |
+| 8.3f | JSON on the graphics card | Large batches of JSON are read on the graphics card, small ones on the processor; you can choose, or let the language decide by the size of the data. |
+| 8.Direct | Native code without the detour | A second way to native code that keeps what the compiler knows (which arrays cannot overlap, which accesses are safe), so loops can be faster than in typical C. |
 | 8.S3 | First board: ESP32 | Flash a program to a small ESP32 board with a touch screen in one command, with instant previews in the browser. |
 | 8.S3w | Flash from the browser | Install a program onto a board straight from a web page. |
 | 8.Mem | Small-memory measurements | Measures memory use and startup time on very small machines, so claims about small devices rest on numbers. |
