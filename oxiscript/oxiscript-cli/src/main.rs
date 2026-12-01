@@ -84,7 +84,7 @@ enum Cmd {
     /// Compile and run a program (default entry: main.oxs). `host:log` prints to stdout (warn and error to stderr).
     Run {
         file: Option<PathBuf>,
-        /// Instruction budget per call (default 10000000; 0 means the default, as in the browser); running out ends the program with exit 4. It is also the most a program may ask for with `@limits` / `[limits]`. `unlimited` switches the budget off for this run (never the default): the wall-clock limit (`--time-limit`) and the memory limit stay, and a notice is printed.
+        /// Instruction budget per call (default 10000000; 0 means the default, as in the browser); running out ends the program with exit 4. A budget of 2^50 (1125899906842624) or more is treated like `unlimited` (clock, wall cap, notice). It is also the most a program may ask for with `@limits` / `[limits]`. `unlimited` switches the budget off for this run (never the default): the wall-clock limit (`--time-limit`) and the memory limit stay, and a notice is printed.
         #[arg(long, value_name = "N|unlimited")]
         fuel: Option<String>,
         /// Let a program that asks for `fuel: "unlimited"` have it (refused without this flag).
@@ -93,7 +93,7 @@ enum Cmd {
         /// What to do with a request above the maxima: `refuse` (default, exit 2, OXS-E0432), `grant-less` (run with the maximum and warn, OXS-W0430) or `grant` (run with the maximum silently). Never more than the maximum.
         #[arg(long, value_name = "MODE", value_parser = ["refuse", "grant-less", "grant"], default_value = "refuse")]
         limits_mode: String,
-        /// Most memory (MiB) a program may ask for (default 16).
+        /// The memory maximum in MiB (default 16): the most a program may ask for with `@limits` / `[limits]` AND the memory every program gets, so it also lowers the limit of a program that asks for nothing. 0 is refused.
         #[arg(long, value_name = "MIB")]
         max_memory: Option<u32>,
         /// Wall-clock limit of one call in seconds when fuel is unlimited (default 60).

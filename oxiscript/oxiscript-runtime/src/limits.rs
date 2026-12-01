@@ -159,6 +159,16 @@ pub struct LimitsDecision {
 
 const PAGE_BYTES: u64 = 65_536;
 
+/// `64 MiB`, or `1280 KiB` when the size is not a whole number of MiB.
+fn mem_text(pages: u32) -> String {
+    use oxiscript_abi::limits::PAGES_PER_MIB;
+    if pages.is_multiple_of(PAGES_PER_MIB) {
+        format!("{} MiB", pages / PAGES_PER_MIB)
+    } else {
+        format!("{} KiB", u64::from(pages) * PAGE_BYTES / 1024)
+    }
+}
+
 /// Compare a request with the policy. `base` is the host's own limits (what a program without a
 /// request gets); `has_clock` says whether wall-clock limits can be enforced. `Err` is the text of
 /// the refusal (`OXS-E0432`), naming the requested and the allowed value.
@@ -215,11 +225,7 @@ pub fn decide(
             if pages <= u64::from(policy.max_memory_pages) {
                 eff.max_memory_pages = pages as u32;
             } else {
-                let allowed = if policy.max_memory_pages.is_multiple_of(PAGES_PER_MIB) {
-                    format!("{} MiB", policy.max_memory_pages / PAGES_PER_MIB)
-                } else {
-                    format!("{} KiB", u64::from(policy.max_memory_pages) * PAGE_BYTES / 1024)
-                };
+                let allowed = mem_text(policy.max_memory_pages);
                 shortfalls.push(format!("memory {mib} MiB, this host allows at most {allowed}"));
                 eff.max_memory_pages = policy.max_memory_pages;
             }
@@ -256,9 +262,9 @@ pub fn decide(
             level: NoticeLevel::Notice,
             code: None,
             message: format!(
-                "fuel is UNLIMITED for this program: no instruction budget; the wall-clock limit ({} ms per call) and the memory limit ({} MiB) still apply",
+                "fuel is UNLIMITED for this program: no instruction budget; the wall-clock limit ({} ms per call) and the memory limit ({}) still apply",
                 eff.call_wall_micros / 1000,
-                u64::from(eff.max_memory_pages) * PAGE_BYTES / (1 << 20)
+                mem_text(eff.max_memory_pages)
             ),
         });
     }

@@ -67,11 +67,28 @@ fn a_program_without_a_request_is_unchanged() {
 #[test]
 fn max_memory_lowers_the_default_for_a_program_without_a_request_too() {
     use oxiscript_playground::run::{compile, run_wasm_cfg, RunConfig, PLAYGROUND_TARGET};
-    // the program asks for nothing and builds a ~1.6 MB array; under a 1 MiB operator maximum it must stop
+    // the program asks for nothing and builds a ~1.6 MB array
     let src = prog("", "  let a: i32[] = [];\n  let i = 0;\n  while (i < 400000) {\n    a.push(i);\n    i = i + 1;\n  }\n  log.write(2, \"done\");");
     let wasm = compile(&src).unwrap();
+    // control: with the default 16 MiB (and the same ample fuel) it finishes
+    let ctl = run_wasm_cfg(&wasm, &RunConfig::new(DEFAULT_FUEL * 10, PLAYGROUND_TARGET));
+    assert!(ctl.stop.is_none() && ctl.lines.iter().any(|l| l.msg == "done"), "control: {:?}", ctl.stop);
+    // under an operator maximum of 1 MiB it stops for memory, not for fuel
     let mut cfg = RunConfig::new(DEFAULT_FUEL * 10, PLAYGROUND_TARGET);
     cfg.max_memory_mib = Some(1);
     let r = run_wasm_cfg(&wasm, &cfg);
-    assert!(r.stop.is_some(), "a 1.6 MB array fit a 1 MiB ceiling");
+    let reason = r.stop.as_ref().map(|s| s.reason);
+    assert!(matches!(reason, Some("out_of_memory" | "memory_bounds")), "expected a memory stop, got {reason:?}");
+    assert!(!r.lines.iter().any(|l| l.msg == "done"));
+}
+
+#[test]
+fn a_plain_program_still_loads_under_a_one_mib_operator_maximum() {
+    use oxiscript_playground::run::{compile, run_wasm_cfg, RunConfig, PLAYGROUND_TARGET};
+    let wasm = compile(&prog("", HELLO)).unwrap();
+    let mut cfg = RunConfig::new(DEFAULT_FUEL, PLAYGROUND_TARGET);
+    cfg.max_memory_mib = Some(1);
+    let r = run_wasm_cfg(&wasm, &cfg);
+    assert!(r.stop.is_none(), "{:?}", r.stop);
+    assert_eq!(r.lines[0].msg, "hello");
 }
