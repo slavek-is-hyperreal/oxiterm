@@ -12,8 +12,8 @@ Convention, as in earlier rounds: a test named `r_native_*` FAILS today and is a
 Environment and commands:
 
 ```
-export TMPDIR=/vectorlegis_ssd_pool/oxiterm/scratch/ba-w2c2 CARGO_BUILD_JOBS=3
-export OXI_W2C2_SRC=/vectorlegis_ssd_pool/oxiterm/scratch/w2c2-src      # scripts/w2c2/fetch.sh output, at the pin
+export TMPDIR=$SCRATCH/ba-w2c2 CARGO_BUILD_JOBS=3
+export OXI_W2C2_SRC=$SCRATCH/w2c2-src      # scripts/w2c2/fetch.sh output, at the pin
 cargo test --offline -p oxiscript-native --test bad_actor_8_2b -- --test-threads=2          # about 100 s, debug
 cargo test --offline -p oxiscript-native --test bad_actor_8_2b -- probe_native              # only the attacks that held
 cargo test --offline -p oxiscript-native --test bad_actor_8_2b -- r_native_start            # one finding

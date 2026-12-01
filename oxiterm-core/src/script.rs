@@ -1161,6 +1161,11 @@ impl PageScriptController {
                 clock: None,
                 no_clock: true,
                 max_target: Target::Device,
+                // shared host (8.Lim, D-44): a page script may ask for less than the caps, never for
+                // more, and never for unlimited fuel (no clock here, and the policy forbids it).
+                limits_policy: None,
+                notice_sink: None,
+                ignore_limit_requests: false,
             },
         );
         host.register(ui_provider.clone())

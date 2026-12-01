@@ -188,7 +188,7 @@
               "**Terminal przez SSH:** działa, to pierwotny cel.",
               "**Przeglądarka, sterowana serwerem:** działa (klient na płótnie, tekst proporcjonalny).",
               "**Przeglądarka, tryb lokalny:** działa i to właśnie widzisz; serwer nie jest potrzebny.",
-              "**Okno natywne:** cienki klient łączący się z serwerem OxiUI, scalony 2026-12-01, wciąż nowy. **Powłoka Android, program uruchamiający na framebufferze Linuksa (OxiDE):** planowane lub częściowo gotowe, zobacz [plan](@oxiui:roadmap).",
+              "**Okno natywne:** cienki klient łączący się z serwerem OxiUI, dodany 1 grudnia 2026, wciąż nowy. **Powłoka Android, program uruchamiający na framebufferze Linuksa (OxiDE):** planowane lub częściowo gotowe, zobacz [plan](@oxiui:roadmap).",
               "**Ekrany dotykowe ESP32:** planowane; czekają na sprzęt."
             ]
           },
@@ -515,7 +515,7 @@
       },
       "rive": {
         "title": "Animacja Rive",
-        "desc": "Prawdziwe pliki Rive: automat stanów sterowany stanem strony oraz zwykłe animacje. Odtwarzacz ładuje się tylko tutaj."
+        "desc": "Prawdziwe pliki Rive: automat stanów sterowany stanem strony oraz zwykłe animacje. Odtwarzacz (około 1 MB) ładuje się tylko w tym demie."
       }
     },
     "showcase": {
@@ -642,7 +642,7 @@
         "desc": "OxiScript to młody, ściśle typowany język, który wygląda jak TypeScript i kompiluje się do WebAssembly. Wypróbuj sprawdzanie typów w przeglądarce.",
         "hero": {
           "title": "Język, który czyta się jak TypeScript, a sprawdza jak Rust.",
-          "lead": "OxiScript jest typowany statycznie i rzetelnie, błędy są wartościami, a typowe pomyłki mają mechaniczne poprawki. Kompiluje się do WebAssembly. Poniżej w Twojej przeglądarce działa prawdziwy kompilator sprawdzający i formatujący."
+          "lead": "OxiScript jest typowany statycznie i ściśle (bez `any` i bez niejawnych konwersji, które gubią dane), błędy są wartościami, a typowe pomyłki mają mechaniczne poprawki. Kompiluje się do WebAssembly. Poniżej w Twojej przeglądarce działa prawdziwy kompilator sprawdzający i formatujący."
         },
         "blocks": [
           {
@@ -1020,6 +1020,7 @@
       "trap_host_denied": "program użył uprawnienia, którego nie dostał",
       "trap_host_bad_argument": "program przekazał argument, którego funkcja hosta nie przyjmuje (na przykład komunikat lub klucz stanu większy niż 64 KiB)",
       "trap_host_error": "funkcja hosta zawiodła",
+      "trap_limits_refused": "program prosi o więcej zasobów (paliwa lub pamięci) niż pozwala plac zabaw albo o nieograniczone paliwo; nie został uruchomiony",
       "trap_rejected": "środowisko odrzuciło skompilowany moduł",
       "trap_limit": "osiągnięto limit środowiska",
       "trap_engine": "środowisko zatrzymało program"

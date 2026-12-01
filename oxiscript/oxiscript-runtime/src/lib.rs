@@ -38,5 +38,5 @@ pub mod runtime;
 pub use capability::{CallbackEvent, Capability, CapabilityProvider, Grants, HostError, Value};
 pub use error::{Error, Rejection, Result, TrapCause, TrapInfo};
 pub use handle::HandleTable;
-pub use limits::Limits;
-pub use runtime::{Clock, CollectStep, CollectorStats, GC_FUEL_PER_UNIT, Host, HostOptions, PumpStats, ReloadStats, Runtime};
+pub use limits::{decide, LimitNotice, Limits, LimitsDecision, LimitsPolicy, NoticeLevel, PolicyMode};
+pub use runtime::{NoticeSink, Clock, CollectStep, CollectorStats, GC_FUEL_PER_UNIT, Host, HostOptions, PumpStats, ReloadStats, Runtime};

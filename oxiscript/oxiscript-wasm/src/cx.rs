@@ -442,6 +442,7 @@ impl<'a> Cx<'a> {
         let mut mf = Manifest::new(edition(self.m), profile(self.m));
         mf.target = self.opts.target;
         mf.needs = self.needs.clone();
+        mf.limits = self.opts.limits.filter(|l| !l.is_empty());
         let text = mf.print();
         module.section(&CustomSection {
             name: Cow::Borrowed(MANIFEST_SECTION),

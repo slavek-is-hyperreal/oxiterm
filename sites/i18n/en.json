@@ -188,7 +188,7 @@
               "**Terminal over SSH:** works today, the original target.",
               "**Browser, server-driven:** works today (canvas client, proportional text).",
               "**Browser, local mode:** works today and is what you see here; no server needed.",
-              "**Native window:** a thin client that connects to an OxiUI server, merged on 2026-12-01 and still new. **Android shell, Linux framebuffer runner (OxiDE):** planned or partly done, see the [roadmap](@oxiui:roadmap).",
+              "**Native window:** a thin client that connects to an OxiUI server, added on 1 December 2026 and still new. **Android shell, Linux framebuffer runner (OxiDE):** planned or partly done, see the [roadmap](@oxiui:roadmap).",
               "**ESP32 touch screens:** planned; they wait for the hardware."
             ]
           },
@@ -515,7 +515,7 @@
       },
       "rive": {
         "title": "Rive animation",
-        "desc": "Real Rive files: a state machine driven by page state, plus linear animations. The player loads only here."
+        "desc": "Real Rive files: a state machine driven by page state, plus linear animations. The player (about 1 MB) loads only on this demo."
       }
     },
     "showcase": {
@@ -642,7 +642,7 @@
         "desc": "OxiScript is a young, strictly typed language that reads like TypeScript and compiles to WebAssembly. Try the checker in your browser.",
         "hero": {
           "title": "A language that reads like TypeScript and is checked like Rust.",
-          "lead": "OxiScript is statically and soundly typed, with errors as values and mechanical fixes for common mistakes. It compiles to WebAssembly. Below, the real checker and formatter run in your browser."
+          "lead": "OxiScript is statically and strictly typed (no `any`, no implicit conversions that lose data), with errors as values and mechanical fixes for common mistakes. It compiles to WebAssembly. Below, the real checker and formatter run in your browser."
         },
         "blocks": [
           {
@@ -1020,6 +1020,7 @@
       "trap_host_denied": "the program used a capability it was not given",
       "trap_host_bad_argument": "the program passed an argument the host function does not accept (for example a log message or state key over 64 KiB)",
       "trap_host_error": "a host function failed",
+      "trap_limits_refused": "the program asks for more resources (fuel or memory) than the playground allows, or for unlimited fuel; it was not run",
       "trap_rejected": "the compiled module was rejected by the runtime",
       "trap_limit": "a runtime limit was reached",
       "trap_engine": "the runtime stopped the program"

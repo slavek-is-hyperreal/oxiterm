@@ -193,6 +193,9 @@ pub struct CompileOptions {
     /// Default empty: an `oxb_<crate>_*` import of a crate not listed is refused with `OXS-E0412`, whatever the
     /// checker said (the IR text path has no checker). `oxb_take` needs at least one crate.
     pub rust_crates: Vec<String>,
+    /// The program's resource request (stage 8.Lim): written to the manifest as a `limits` line.
+    /// `None` writes nothing, so the manifest of a program without a request is unchanged.
+    pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
 }
 
 impl Default for CompileOptions {
@@ -208,6 +211,7 @@ impl Default for CompileOptions {
             debug_runtime: false,
             opt: std::env::var("OXI_OPT").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             rust_crates: Vec::new(),
+            limits: None,
         }
     }
 }

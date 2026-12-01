@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-pub const RUNTIME_MODE: &str = "stub";
+/// OxiScript modules are compiled with `oxiscript_lower::Options::default()`, which links the real
+/// runtime (`RuntimeMode::Linked`, `oxiscript-rc`: reference counting, memory is freed and reused).
+pub const RUNTIME_MODE: &str = "linked";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Engine {

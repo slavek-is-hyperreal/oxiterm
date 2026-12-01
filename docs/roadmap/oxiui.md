@@ -77,6 +77,8 @@ Superseded design decisions from the original concept documents (kept for histor
 
 <a id="o-27"></a>**O-27.** (owner 2026-12-01) **One name: OxiUI.** "OxiTerm" becomes historical (no separate terminal-mode name either). Layer 1 now: every human-facing name (README, docs, sites, page footers, CHANGELOG, program messages) says OxiUI; the README is rewritten and extended (OxiUI and OxiScript sections, quick start, modes, architecture, security, alpha status, licences). Layer 2 after the open branches merge: crates and binaries `oxiterm-*` -> `oxiui-*`, `oxiterm-cli serve` -> `oxiui serve`, CI, deploy scripts, goldens. Layer 3: the GitHub repository name, the owner chooses the new name. `oxiterm.slavekm.pl` was removed from DNS by the owner (no redirect; the name had been dead for long).
 
+<a id="o-28"></a>**O-28.** (owner 2026-12-01) **Repository split and a language-neutral OxiUI happen together; OxiScript stays one of the languages.** The split ([8.Repo](oxiscript.md#s-8-repo), [O-13](#o-13)) is done in the same operation as [U.Polyglot](#s-u-polyglot) steps 2 and 3, so the new OxiUI repository never depends on OxiScript: (1) OxiUI owns the **script-engine interface** (`ScriptEngine`: load, call `@host` entry points, pump, budget, capability checks, hot reload) and the **host ABI of the UI** (`host:ui@1`, `host:state@1`, `host:storage@1`, `host:http@1` IDL and their binary contract) as a versioned, language-neutral spec in its own crate; (2) OxiScript is one implementation through a small adapter crate (`oxiui-script-oxiscript`) that lives in the OxiUI repository and depends on a pinned OxiScript version; it is on by default in the OxiUI distribution (recommended language, best messages, the course) and never required to build the OxiUI core; **the OxiScript language itself (compiler, runtime, std, `oxi`, LSP, playground, course) depends on nothing from OxiUI** (owner 2026-12-01: OxiScript must also be simply a good general-purpose language, not a language for OxiUI; OxiUI is one host among others, its interfaces are IDL files like any host's); (3) the generic "bring your own Wasm" engine (any language compiled to Wasm that imports only the documented ABI, same sandbox, fuel and capabilities) ships beside it; (4) the App Server protocol (HTTP + JSON) is specified in the same step, since it is the other language-neutral door. Order: after the open branches are merged (8.Draw, 8.N slice 2, course v2, U.Rive BAD ACTOR) and OxiScript 0.0.5; together with renaming layers 2 and 3. Gate: OxiUI core builds and passes its tests with no OxiScript crate in its dependency graph, and no OxiScript crate has an OxiUI crate in its graph (the only edge is the adapter -> OxiScript); the counter page runs with the OxiScript adapter, a Rust-compiled and a C-compiled module with identical traces; both repositories pass their gates; the sites regenerate.
+
 ### Owner answers of 2026-11-26 (batch)
 
 Q-1 yes (the old execution order is replaced). Q-2 8.S1 first, then 7.3-7.5, native window 5.3-5.7 last. Q-3, Q-4 (OxiTerm/OxiUI versions follow the OxiScript rule, next `v0.7.0`), Q-5 closed (the roadmaps are the public roadmap), Q-6 (linear `--a11y` in v1, AT-SPI as an idea), Q-7 (keep avoiding ambiguous-width glyphs; drop the Mint/emulator matrix), Q-9 (VPS after 8.S1), Q-10 (OxiScreens, OxiDE desktop and 3D wait for the ESP32 board), Q-12 (linter warning for `box-shadow` now), Q-15 (remove unmeasured numbers until 8.Mem measures them): as the lead recommended. Q-8: **no Latin site version for now; only the in memoriam dedication stays** (shown on the home page once the owner writes its text and the teacher's name; a Latin version may come later); HSTS 6 months without `includeSubDomains`; Polish copy review when the owner has time. Gemini rule: [D-31](oxiscript.md#d-31).
@@ -146,7 +148,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.IPC | idea | — |
 | U.Idle | done | 2026-11-29, 1dc6529 |
 | U.S1 | done | 2026-11-30, bf955f8 |
-| U.Rive | done | 2026-12-01, f74ffe2 |
+| U.Rive | in-progress (merged 2026-12-01, f74ffe2; the Opus BAD ACTOR round is still pending) | 2026-12-01, f74ffe2 |
 | U.Mix | todo | — |
 | U.Quirks | todo | — |
 | U.Cpu | todo | — |
@@ -239,7 +241,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 <a id="s-7-3"></a>
 #### 7.3 Android shell
 - Scope: `android/` Kotlin WebView, thin-client URL first, bundled local mode after 7.1; note the 7.6 wire break (server and client ship together) and the media limits (> 16 MiB not sent over WS).
-- Gate: `assembleDebug` builds; unit tests; no device run (none attached; SDK 34 + Java 17 at `/vectorlegis_ssd_pool/android_sdk`).
+- Gate: `assembleDebug` builds; unit tests; no device run (none attached; SDK 34 + Java 17 at `$ANDROID_SDK_ROOT`).
 - Depends: 7.1. Status: todo. Sources: R2-47,155; R4-37.
 
 <a id="s-7-4"></a>
@@ -359,7 +361,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Why: OxiUI should work with practically any programming language, OxiScript staying the recommended, best-supported one. Today the coupling is small: only `oxiterm-core` depends on OxiScript (five crates, `script.rs` + `script_net.rs`, about 3.5k lines: page scripts, local mode, `host:http`/`host:storage`); every other OxiUI crate is independent, and the App Server boundary (HTTP + JSON: `event-htmx` actions to `/events`, state patches to `/sessions/{id}/patch`) is already language-neutral (`spotify-app-server` is Python).
 - Scope, in order: (1) **App Server protocol spec** (OpenAPI-style, versioned) plus small SDKs for Python and TypeScript (later Go, Rust) with examples; needed anyway by the Home Assistant bridge (`docs/research/smart-home-entry.md`); (2) **OxiScript optional in `oxiterm-core`**: a `ScriptEngine` interface, OxiScript as one implementation behind a Cargo feature (default on), smaller binaries without it; (3) **bring your own Wasm** for page scripts: any language that compiles to Wasm (Rust, C, Zig, AssemblyScript, TinyGo) may ship a module that imports the documented host ABI (`host:ui@1`, `host:state@1`, ... from the IDL), sandboxed, fuel-metered and capability-checked exactly like OxiScript; the ABI becomes a versioned public promise. Not planned: plain JavaScript page scripts (would break capabilities-through-`main` and determinism); a Component Model / WIT adapter stays an idea.
 - Gate: the same demo app driven by a Python and a TypeScript App Server with identical traces; `oxiterm-core` builds and passes its tests without the OxiScript feature; a Rust-compiled and a C-compiled page-script module run a counter page with the same trace as the OxiScript version; BAD ACTOR (Opus) on the ABI boundary of foreign modules (imports outside the IDL, memory exports, start functions, huge data segments).
-- Depends: U.Docs (protocol text), 8.S1 (done). Status: todo.
+- Depends: U.Docs (protocol text), 8.S1 (done). Steps 2 and 3 are done together with the repository split ([O-28](#o-28)). Status: todo.
 
 <a id="s-u-text"></a>
 #### U.Text Proportional text follow-ups
@@ -536,7 +538,7 @@ IDEAS.md index mapping: #1 OxiDESK -> 7.2b, U.OxiDE; #2 Embedded -> U.IPC, U.Scr
 - **Never** touch `/dev/fb0`, `/dev/dri/*`, `/dev/input/*` from an agent (O-16).
 - **Permissive licences only** (O-14); SBOM and `cargo deny` come with U.CI.
 - **Clicks that miss:** three independent causes (ambiguous-width glyph in a label, SSH emitter cursor desync, web canvas pixel-to-cell mapping); check each before blaming layout.
-- **Scratch and disk:** `/` is nearly full; agent TMPDIR and scratch go to `/vectorlegis_ssd_pool/oxiterm/scratch`, never `/tmp`.
+- **Scratch and disk:** `/` is nearly full; agent TMPDIR and scratch go to `$SCRATCH`, never `/tmp`.
 - **Shared files** (plan/roadmap, root `Cargo.toml`, CI workflows) are edited by the lead only; skills are checked against code, docs are not; where a skill and a document disagree, code decides.
 - **Deploy:** the server is `oxiterm-cli serve`, deployed by copying that binary to the admin host with a manual restart; sites are Workers static assets deployed by the lead with `wrangler` after the gate.
 

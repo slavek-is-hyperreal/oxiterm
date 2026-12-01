@@ -25,7 +25,7 @@ Scope: only `sites/**` and `oxiscript/oxiscript-playground/**`. No git, no netwo
 - `unit test fix_is_applied_in_rust` and `tests/site_examples.rs` use the new `apply_fix_json(src, diag: f64, fix: f64, &FixExpect)` signature (API change: `FixExpect` is exported).
 
 ## New
-- `sites/test/csp_browser.mjs` (needs `playwright-core`; default path `/my_data/VectorLegis/.ocr-wasm-work/web/node_modules/playwright-core`, override `PLAYWRIGHT_CORE`; system `/usr/bin/chromium`).
+- `sites/test/csp_browser.mjs` (needs `playwright-core`; set `PLAYWRIGHT_CORE`; system `/usr/bin/chromium`).
 
 ## Owner / lead decisions
 - PL stays `draft` until the owner reads it. About block stays off until the owner writes it.

@@ -7,7 +7,7 @@ Harness: `oxiscript-lower/tests/bad_actor_8perf.rs`. Every `probe_perf_*` progra
 Convention: `r_perf_*` = finding (fails today), `probe_perf_*` = attack that held. Heavy tests are `#[cfg_attr(debug_assertions, ignore)]` and run in `--release`.
 
 ```
-export TMPDIR=/vectorlegis_ssd_pool/oxiterm/scratch/ba-perf CARGO_BUILD_JOBS=3
+export TMPDIR=$SCRATCH/ba-perf CARGO_BUILD_JOBS=3
 cargo test --release --offline -p oxiscript-lower --test bad_actor_8perf -- --test-threads=4
 cargo test --release --offline -p oxiscript-lower --test bad_actor_8perf -- --ignored r_perf_side   # P-04, pre-existing
 OXI_OPT=1 OXI_FUZZ_N=20000 cargo test --release --offline -p oxiscript-wasm --test diff -- --nocapture   # peephole vs the IR interpreter

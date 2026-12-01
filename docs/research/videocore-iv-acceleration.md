@@ -2,7 +2,7 @@
 
 > **Status:** Research report (2026-11-26). No product code changed.
 > **Target hardware:** Raspberry Pi 1 Model B+ V1.2 (BCM2835: single-core ARM1176JZF-S ARMv6 @ 700 MHz, 512 MB shared LPDDR2 RAM, VideoCore IV GPU with 12 QPUs @ 250 MHz).
-> **Evidence rules:** External claims carry direct links; unverified or secondary figures are explicitly marked `[unverified]`. Notes from `/home/slavekm/Dokumenty/Uruchomienie DSI_CSI Raspberry Pi B+.md` were not readable due to workspace access policy and are noted in Open Questions.
+> **Evidence rules:** External claims carry direct links; unverified or secondary figures are explicitly marked `[unverified]`. Notes from `~/Dokumenty/Uruchomienie DSI_CSI Raspberry Pi B+.md` were not readable due to workspace access policy and are noted in Open Questions.
 
 > **Corrected by Claude (Opus), 2026-11-26:** verified claim by claim; the ledger is in [videocore-iv-acceleration-verification.md](videocore-iv-acceleration-verification.md) (86 claims: 54 confirmed, 20 partly, 5 wrong, 7 unverifiable). The owner's notes were read in the verification: **no display or camera is bought yet**; candidates are the original 7" Touch Display (800×480, firmware- or KMS-driven) and Touch Display 2 (720×1280, KMS only); the board shows oxidation on GPIO/HDMI/A/V and needs cleaning and a power check first (ledger A1).
 
@@ -285,7 +285,7 @@ Never touch `/dev/fb0`, `/dev/dri/*`, `/dev/vcio`, or `/boot/firmware/config.txt
 
 ## 6. Open Questions for the Owner
 
-*(Note: `/home/slavekm/Dokumenty/Uruchomienie DSI_CSI Raspberry Pi B+.md` was outside this workspace's allowed read paths, so the board-specific questions below need the owner's input.)*
+*(Note: `~/Dokumenty/Uruchomienie DSI_CSI Raspberry Pi B+.md` was outside this workspace's allowed read paths, so the board-specific questions below need the owner's input.)*
 
 > **Corrected by Claude (Opus), 2026-11-26:** answers from the notes: no display or camera bought yet; candidate displays are the original 7" (800×480) and Touch Display 2 (720×1280, KMS only; the 10.1" model does not work on B+); the notes recommend Raspberry Pi OS Lite 32-bit with `vc4-kms-v3d`. New question: if the QPU demo must show its output on DSI, test first (spare SD card) whether the original 7" display runs on a legacy-firmware setup with mailbox QPU access, or whether the `&v3d`-disabled overlay works under KMS; only then choose the display (ledger A2).
 

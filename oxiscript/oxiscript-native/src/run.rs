@@ -96,7 +96,7 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
     // the native path may refuse a module the loader also refuses (start section, huge table): `info` is then absent
     let info = inspect::inspect(wasm).ok();
     let limits = Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: script.max_pages, max_module_bytes: 16 << 20, ..Limits::default() };
-    let host = Host::new(limits);
+    let host = Host::with_options(limits, oxiscript_runtime::HostOptions { ignore_limit_requests: true, ..oxiscript_runtime::HostOptions::default() });
     let caps = Caps::new();
     host.register(caps.log.clone()).map_err(|e| e.to_string())?;
     host.register(caps.state.clone()).map_err(|e| e.to_string())?;

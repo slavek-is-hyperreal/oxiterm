@@ -364,6 +364,7 @@ Attributes attach to the following item, member or statement; `@@name(...)` at t
 | `@allow("OXS-P0102", "reason")` | suppress one report/warning; the reason string is mandatory (`OXS-W0002`) |
 | `@inline`, `@noinline` | optimisation hints |
 | `@host` | on an exported function of the entry module: the host can call it; it becomes a Wasm export (2.1) |
+| `@limits(fuel: 50000000, pump_fuel: 100000000, memory: 64)`, `@limits(fuel: "unlimited")` | on `export function main` of the entry module only (stage 8.Lim, D-44): the program's **request** for resources; never a grant. Keys `fuel` (instructions per call, an integer `1..=2^50` or the string `"unlimited"`), `pump_fuel` (integer; not with unlimited fuel), `memory` (MiB, `1..=4095`), each at most once, decimal digits only (no `0x` / `0b`, `_`, leading zero, type suffix or sign). The host compares it with its own policy before the program is instantiated and may grant, refuse (`OXS-E0432`) or grant less (`OXS-W0430`); it never grants above its maximum, and time and memory limits always stay. A malformed or misplaced attribute is `OXS-E0430`; the same request in `oxi.toml` `[limits]` as well is `OXS-E0431`. |
 | `@export_name("init")` | with `@host`: name of the Wasm export (non-empty ASCII letters, digits, `_`; default: the function name); without `@host` it is `OXS-E0123` |
 
 ---

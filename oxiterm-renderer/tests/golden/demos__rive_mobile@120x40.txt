@@ -1,0 +1,85 @@
+size 120x40
+== glyphs
+||
+||
+||
+||
+||
+||
+||
+||
+|                                          ┌──────────────────────────────────┐|
+|                                          │ Rive: real .riv playback         │|
+|                                          └──────────────────────────────────┘|
+||
+|                                           ╭────────────╮ ╭────────────╮|
+|                                           │   Switch   │ │    Juice   │|
+|                                           │ ▄▀▀▀▀▀▀▀▀▄ │ │ ▄▀▀▀▀▀▀▀▀▄ │|
+|                                           │ ▀▀▀██▀▀▀██ │ │ ▀▀▀██▀▀▀██ │|
+|                                           │ ▀▀▀██▀▀▀██ │ │ ▀▀▀██▀▀▀██ │|
+|                                           │ ▀▀▀▀▀▀▀▀▀▀ │ │ ▀▀▀▀▀▀▀▀▀▀ │|
+|                                           │    lamp    │ │    walk    │|
+|                                           ╰────────────╯ ╰────────────╯|
+|                                           ╭────────────╮ ╭────────────╮|
+|                                           │   Knight   │ │     Car    │|
+|                                           │ ▄▀▀▀▀▀▀▀▀▄ │ │ ▄▀▀▀▀▀▀▀▀▄ │|
+|                                           │ ▀▀▀██▀▀▀██ │ │ ▀▀▀██▀▀▀██ │|
+|                                           │ ▀▀▀██▀▀▀██ │ │ ▀▀▀██▀▀▀██ │|
+|                                           │ ▀▀▀▀▀▀▀▀▀▀ │ │ ▀▀▀▀▀▀▀▀▀▀ │|
+|                                           │   moving   │ │  bouncing  │|
+|                                           ╰────────────╯ ╰────────────╯|
+||
+|                                           ┌────────┐ ┌────────┐ ┌───────┐|
+|                                           │ [lamp] │ │ [walk] │ │ [hit] │|
+|                                           └────────┘ └────────┘ └───────┘|
+||
+||
+||
+||
+||
+||
+||
+||
+== skip
+== styles
+0: 0-119 fg=c15 bg=c0
+1: 0-119 fg=c15 bg=c0
+2: 0-119 fg=c15 bg=c0
+3: 0-119 fg=c15 bg=c0
+4: 0-119 fg=c15 bg=c0
+5: 0-119 fg=c15 bg=c0
+6: 0-119 fg=c15 bg=c0
+7: 0-119 fg=c15 bg=c0
+8: 0-41 fg=c15 bg=c0 | 42-77 fg=#334155 bg=#1e293b | 78-119 fg=c15 bg=c0
+9: 0-41 fg=c15 bg=c0 | 42-42 fg=#334155 bg=#1e293b | 43-43 fg=c15 bg=#1e293b | 44-67 fg=#c084fc bg=#1e293b | 68-76 fg=c15 bg=#1e293b | 77-77 fg=#334155 bg=#1e293b | 78-119 fg=c15 bg=c0
+10: 0-41 fg=c15 bg=c0 | 42-77 fg=#334155 bg=#1e293b | 78-119 fg=c15 bg=c0
+11: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+12: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-56 fg=#fbbf24 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-71 fg=#4ade80 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+13: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-43 fg=#fbbf24 bg=#0f172a | 44-46 fg=c15 bg=#0f172a | 47-52 fg=#fbbf24 bg=#0f172a | 53-55 fg=c15 bg=#0f172a | 56-56 fg=#fbbf24 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-58 fg=#4ade80 bg=#0f172a | 59-62 fg=c15 bg=#0f172a | 63-67 fg=#4ade80 bg=#0f172a | 68-70 fg=c15 bg=#0f172a | 71-71 fg=#4ade80 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+14: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-43 fg=#fbbf24 bg=#0f172a | 44-44 fg=c15 bg=#0f172a | 45-45 fg=#2a2a2a bg=reset | 46-46 fg=#2a2a2a bg=#333333 | 47-47 fg=#2a2a2a bg=#6f6f6f | 48-49 fg=#2e2e2e bg=#b8b8b8 | 50-50 fg=#2a2a2a bg=#6f6f6f | 51-51 fg=#292929 bg=#2e2e2e | 52-52 fg=#292929 bg=#282828 | 53-53 fg=#2a2a2a bg=#2d2d2d | 54-54 fg=#2a2a2a bg=reset | 55-55 fg=c15 bg=#0f172a | 56-56 fg=#fbbf24 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-58 fg=#4ade80 bg=#0f172a | 59-59 fg=c15 bg=#0f172a | 60-60 fg=#2a2a2a bg=reset | 61-61 fg=#2a2a2a bg=#333333 | 62-62 fg=#2a2a2a bg=#6f6f6f | 63-64 fg=#2e2e2e bg=#b8b8b8 | 65-65 fg=#2a2a2a bg=#6f6f6f | 66-66 fg=#292929 bg=#2e2e2e | 67-67 fg=#292929 bg=#282828 | 68-68 fg=#2a2a2a bg=#2d2d2d | 69-69 fg=#2a2a2a bg=reset | 70-70 fg=c15 bg=#0f172a | 71-71 fg=#4ade80 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+15: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-43 fg=#fbbf24 bg=#0f172a | 44-44 fg=c15 bg=#0f172a | 45-45 fg=#2a2a2a bg=#2e2e2e | 46-46 fg=#6f6f6f bg=#b8b8b8 | 47-47 fg=#efefef bg=#ffffff | 48-49 fg=#ffffff bg=reset | 50-50 fg=#efefef bg=#ffffff | 51-51 fg=#6a6a6a bg=#b3b3b3 | 52-52 fg=#232323 bg=#272727 | 53-53 fg=#282828 bg=reset | 54-54 fg=#292929 bg=reset | 55-55 fg=c15 bg=#0f172a | 56-56 fg=#fbbf24 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-58 fg=#4ade80 bg=#0f172a | 59-59 fg=c15 bg=#0f172a | 60-60 fg=#2a2a2a bg=#2e2e2e | 61-61 fg=#6f6f6f bg=#b8b8b8 | 62-62 fg=#efefef bg=#ffffff | 63-64 fg=#ffffff bg=reset | 65-65 fg=#efefef bg=#ffffff | 66-66 fg=#6a6a6a bg=#b3b3b3 | 67-67 fg=#232323 bg=#272727 | 68-68 fg=#282828 bg=reset | 69-69 fg=#292929 bg=reset | 70-70 fg=c15 bg=#0f172a | 71-71 fg=#4ade80 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+16: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-43 fg=#fbbf24 bg=#0f172a | 44-44 fg=c15 bg=#0f172a | 45-45 fg=#2e2e2e bg=#2a2a2a | 46-46 fg=#b8b8b8 bg=#6f6f6f | 47-47 fg=#ffffff bg=#efefef | 48-49 fg=#ffffff bg=reset | 50-50 fg=#ffffff bg=#efefef | 51-51 fg=#b3b3b3 bg=#6a6a6a | 52-52 fg=#272727 bg=#232323 | 53-53 fg=#282828 bg=reset | 54-54 fg=#292929 bg=reset | 55-55 fg=c15 bg=#0f172a | 56-56 fg=#fbbf24 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-58 fg=#4ade80 bg=#0f172a | 59-59 fg=c15 bg=#0f172a | 60-60 fg=#2e2e2e bg=#2a2a2a | 61-61 fg=#b8b8b8 bg=#6f6f6f | 62-62 fg=#ffffff bg=#efefef | 63-64 fg=#ffffff bg=reset | 65-65 fg=#ffffff bg=#efefef | 66-66 fg=#b3b3b3 bg=#6a6a6a | 67-67 fg=#272727 bg=#232323 | 68-68 fg=#282828 bg=reset | 69-69 fg=#292929 bg=reset | 70-70 fg=c15 bg=#0f172a | 71-71 fg=#4ade80 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+17: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-43 fg=#fbbf24 bg=#0f172a | 44-44 fg=c15 bg=#0f172a | 45-45 fg=#2a2a2a bg=reset | 46-46 fg=#333333 bg=#2a2a2a | 47-47 fg=#6f6f6f bg=#2a2a2a | 48-49 fg=#b8b8b8 bg=#2e2e2e | 50-50 fg=#6f6f6f bg=#2a2a2a | 51-51 fg=#2e2e2e bg=#292929 | 52-52 fg=#282828 bg=#292929 | 53-53 fg=#2d2d2d bg=#2a2a2a | 54-54 fg=#2a2a2a bg=reset | 55-55 fg=c15 bg=#0f172a | 56-56 fg=#fbbf24 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-58 fg=#4ade80 bg=#0f172a | 59-59 fg=c15 bg=#0f172a | 60-60 fg=#2a2a2a bg=reset | 61-61 fg=#333333 bg=#2a2a2a | 62-62 fg=#6f6f6f bg=#2a2a2a | 63-64 fg=#b8b8b8 bg=#2e2e2e | 65-65 fg=#6f6f6f bg=#2a2a2a | 66-66 fg=#2e2e2e bg=#292929 | 67-67 fg=#282828 bg=#292929 | 68-68 fg=#2d2d2d bg=#2a2a2a | 69-69 fg=#2a2a2a bg=reset | 70-70 fg=c15 bg=#0f172a | 71-71 fg=#4ade80 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+18: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-43 fg=#fbbf24 bg=#0f172a | 44-47 fg=c15 bg=#0f172a | 48-51 fg=#64748b bg=#0f172a | 52-55 fg=c15 bg=#0f172a | 56-56 fg=#fbbf24 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-58 fg=#4ade80 bg=#0f172a | 59-62 fg=c15 bg=#0f172a | 63-66 fg=#64748b bg=#0f172a | 67-70 fg=c15 bg=#0f172a | 71-71 fg=#4ade80 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+19: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-56 fg=#fbbf24 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-71 fg=#4ade80 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+20: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-56 fg=#f87171 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-71 fg=#38bdf8 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+21: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-43 fg=#f87171 bg=#0f172a | 44-46 fg=c15 bg=#0f172a | 47-52 fg=#f87171 bg=#0f172a | 53-55 fg=c15 bg=#0f172a | 56-56 fg=#f87171 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-58 fg=#38bdf8 bg=#0f172a | 59-63 fg=c15 bg=#0f172a | 64-66 fg=#38bdf8 bg=#0f172a | 67-70 fg=c15 bg=#0f172a | 71-71 fg=#38bdf8 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+22: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-43 fg=#f87171 bg=#0f172a | 44-44 fg=c15 bg=#0f172a | 45-45 fg=#2a2a2a bg=reset | 46-46 fg=#2a2a2a bg=#333333 | 47-47 fg=#2a2a2a bg=#6f6f6f | 48-49 fg=#2e2e2e bg=#b8b8b8 | 50-50 fg=#2a2a2a bg=#6f6f6f | 51-51 fg=#292929 bg=#2e2e2e | 52-52 fg=#292929 bg=#282828 | 53-53 fg=#2a2a2a bg=#2d2d2d | 54-54 fg=#2a2a2a bg=reset | 55-55 fg=c15 bg=#0f172a | 56-56 fg=#f87171 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-58 fg=#38bdf8 bg=#0f172a | 59-59 fg=c15 bg=#0f172a | 60-60 fg=#2a2a2a bg=reset | 61-61 fg=#2a2a2a bg=#333333 | 62-62 fg=#2a2a2a bg=#6f6f6f | 63-64 fg=#2e2e2e bg=#b8b8b8 | 65-65 fg=#2a2a2a bg=#6f6f6f | 66-66 fg=#292929 bg=#2e2e2e | 67-67 fg=#292929 bg=#282828 | 68-68 fg=#2a2a2a bg=#2d2d2d | 69-69 fg=#2a2a2a bg=reset | 70-70 fg=c15 bg=#0f172a | 71-71 fg=#38bdf8 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+23: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-43 fg=#f87171 bg=#0f172a | 44-44 fg=c15 bg=#0f172a | 45-45 fg=#2a2a2a bg=#2e2e2e | 46-46 fg=#6f6f6f bg=#b8b8b8 | 47-47 fg=#efefef bg=#ffffff | 48-49 fg=#ffffff bg=reset | 50-50 fg=#efefef bg=#ffffff | 51-51 fg=#6a6a6a bg=#b3b3b3 | 52-52 fg=#232323 bg=#272727 | 53-53 fg=#282828 bg=reset | 54-54 fg=#292929 bg=reset | 55-55 fg=c15 bg=#0f172a | 56-56 fg=#f87171 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-58 fg=#38bdf8 bg=#0f172a | 59-59 fg=c15 bg=#0f172a | 60-60 fg=#2a2a2a bg=#2e2e2e | 61-61 fg=#6f6f6f bg=#b8b8b8 | 62-62 fg=#efefef bg=#ffffff | 63-64 fg=#ffffff bg=reset | 65-65 fg=#efefef bg=#ffffff | 66-66 fg=#6a6a6a bg=#b3b3b3 | 67-67 fg=#232323 bg=#272727 | 68-68 fg=#282828 bg=reset | 69-69 fg=#292929 bg=reset | 70-70 fg=c15 bg=#0f172a | 71-71 fg=#38bdf8 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+24: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-43 fg=#f87171 bg=#0f172a | 44-44 fg=c15 bg=#0f172a | 45-45 fg=#2e2e2e bg=#2a2a2a | 46-46 fg=#b8b8b8 bg=#6f6f6f | 47-47 fg=#ffffff bg=#efefef | 48-49 fg=#ffffff bg=reset | 50-50 fg=#ffffff bg=#efefef | 51-51 fg=#b3b3b3 bg=#6a6a6a | 52-52 fg=#272727 bg=#232323 | 53-53 fg=#282828 bg=reset | 54-54 fg=#292929 bg=reset | 55-55 fg=c15 bg=#0f172a | 56-56 fg=#f87171 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-58 fg=#38bdf8 bg=#0f172a | 59-59 fg=c15 bg=#0f172a | 60-60 fg=#2e2e2e bg=#2a2a2a | 61-61 fg=#b8b8b8 bg=#6f6f6f | 62-62 fg=#ffffff bg=#efefef | 63-64 fg=#ffffff bg=reset | 65-65 fg=#ffffff bg=#efefef | 66-66 fg=#b3b3b3 bg=#6a6a6a | 67-67 fg=#272727 bg=#232323 | 68-68 fg=#282828 bg=reset | 69-69 fg=#292929 bg=reset | 70-70 fg=c15 bg=#0f172a | 71-71 fg=#38bdf8 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+25: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-43 fg=#f87171 bg=#0f172a | 44-44 fg=c15 bg=#0f172a | 45-45 fg=#2a2a2a bg=reset | 46-46 fg=#333333 bg=#2a2a2a | 47-47 fg=#6f6f6f bg=#2a2a2a | 48-49 fg=#b8b8b8 bg=#2e2e2e | 50-50 fg=#6f6f6f bg=#2a2a2a | 51-51 fg=#2e2e2e bg=#292929 | 52-52 fg=#282828 bg=#292929 | 53-53 fg=#2d2d2d bg=#2a2a2a | 54-54 fg=#2a2a2a bg=reset | 55-55 fg=c15 bg=#0f172a | 56-56 fg=#f87171 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-58 fg=#38bdf8 bg=#0f172a | 59-59 fg=c15 bg=#0f172a | 60-60 fg=#2a2a2a bg=reset | 61-61 fg=#333333 bg=#2a2a2a | 62-62 fg=#6f6f6f bg=#2a2a2a | 63-64 fg=#b8b8b8 bg=#2e2e2e | 65-65 fg=#6f6f6f bg=#2a2a2a | 66-66 fg=#2e2e2e bg=#292929 | 67-67 fg=#282828 bg=#292929 | 68-68 fg=#2d2d2d bg=#2a2a2a | 69-69 fg=#2a2a2a bg=reset | 70-70 fg=c15 bg=#0f172a | 71-71 fg=#38bdf8 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+26: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-43 fg=#f87171 bg=#0f172a | 44-46 fg=c15 bg=#0f172a | 47-52 fg=#64748b bg=#0f172a | 53-55 fg=c15 bg=#0f172a | 56-56 fg=#f87171 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-58 fg=#38bdf8 bg=#0f172a | 59-60 fg=c15 bg=#0f172a | 61-68 fg=#64748b bg=#0f172a | 69-70 fg=c15 bg=#0f172a | 71-71 fg=#38bdf8 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+27: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-56 fg=#f87171 bg=#0f172a | 57-57 fg=c15 bg=#0f172a | 58-71 fg=#38bdf8 bg=#0f172a | 72-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+28: 0-41 fg=c15 bg=c0 | 42-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+29: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-52 fg=#334155 bg=#0f172a | 53-53 fg=c15 bg=#0f172a | 54-63 fg=#334155 bg=#0f172a | 64-64 fg=c15 bg=#0f172a | 65-73 fg=#334155 bg=#0f172a | 74-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+30: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-43 fg=#334155 bg=#0f172a | 44-51 fg=#fbbf24 bg=#0f172a | 52-52 fg=#334155 bg=#0f172a | 53-53 fg=c15 bg=#0f172a | 54-54 fg=#334155 bg=#0f172a | 55-62 fg=#f87171 bg=#0f172a | 63-63 fg=#334155 bg=#0f172a | 64-64 fg=c15 bg=#0f172a | 65-65 fg=#334155 bg=#0f172a | 66-72 fg=#f87171 bg=#0f172a | 73-73 fg=#334155 bg=#0f172a | 74-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+31: 0-41 fg=c15 bg=c0 | 42-42 fg=c15 bg=#0f172a | 43-52 fg=#334155 bg=#0f172a | 53-53 fg=c15 bg=#0f172a | 54-63 fg=#334155 bg=#0f172a | 64-64 fg=c15 bg=#0f172a | 65-73 fg=#334155 bg=#0f172a | 74-77 fg=c15 bg=#0f172a | 78-119 fg=c15 bg=c0
+32: 0-119 fg=c15 bg=c0
+33: 0-119 fg=c15 bg=c0
+34: 0-119 fg=c15 bg=c0
+35: 0-119 fg=c15 bg=c0
+36: 0-119 fg=c15 bg=c0
+37: 0-119 fg=c15 bg=c0
+38: 0-119 fg=c15 bg=c0
+39: 0-119 fg=c15 bg=c0
+== graphics 0

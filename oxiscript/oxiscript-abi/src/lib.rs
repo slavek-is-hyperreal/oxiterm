@@ -24,6 +24,7 @@ pub mod codes;
 pub mod exports;
 pub mod idl;
 pub mod layout;
+pub mod limits;
 pub mod manifest;
 pub mod sanitize;
 pub mod target;

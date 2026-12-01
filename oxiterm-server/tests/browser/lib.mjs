@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 // Playwright is not a repo dependency: point PLAYWRIGHT_CORE at an installed playwright-core.
-const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || '/vectorlegis_ssd_pool/żyćko/olx-mcp/node_modules/playwright-core');
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || (() => { throw new Error('set PLAYWRIGHT_CORE to an installed playwright-core'); })());
 function findChromium1223() {
   const root = (process.env.HOME || '') + '/.cache/ms-playwright/chromium_headless_shell-1223';
   try {

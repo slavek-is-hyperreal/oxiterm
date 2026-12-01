@@ -12,7 +12,7 @@ Convention (same as round 1): a test that FAILS today is a finding. Heavy tests 
 Environment for every command below:
 
 ```
-export TMPDIR=/vectorlegis_ssd_pool/oxiterm/scratch/ba-link2 CARGO_BUILD_JOBS=2
+export TMPDIR=$SCRATCH/ba-link2 CARGO_BUILD_JOBS=2
 ```
 
 Repro commands:

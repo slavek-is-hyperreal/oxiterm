@@ -3,7 +3,7 @@ import fs from 'node:fs'; import path from 'node:path'; import http from 'node:h
 import { fileURLToPath } from 'node:url'; import { createRequire } from 'node:module';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DIST = path.join(HERE, '../dist');
-const CORE = process.env.PLAYWRIGHT_CORE || '/vectorlegis_ssd_pool/żyćko/olx-mcp/node_modules/playwright-core';
+const CORE = process.env.PLAYWRIGHT_CORE || (() => { throw new Error('set PLAYWRIGHT_CORE to an installed playwright-core'); })();
 export const { chromium } = createRequire(import.meta.url)(CORE);
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.xml': 'application/xml', '.txt': 'text/plain', '.svg': 'image/svg+xml' };
 const globToRe = (g) => new RegExp('^' + g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');

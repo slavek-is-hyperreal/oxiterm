@@ -36,6 +36,9 @@ pub struct Options {
     /// The opt-in for linked Rust crates (8.N slice 2). Default: none allowed (`OXS-E0412` at the first `rust:`
     /// import). `oxi` fills it from `oxi.toml`; `oxiterm-core` from the page's own attribute and the operator.
     pub rust: oxiscript_check::RustPolicy,
+    /// Resource request from the project manifest (`oxi.toml` `[limits]`, stage 8.Lim). A program
+    /// that also carries `@limits` on `main` is refused (`OXS-E0431`): one place per program.
+    pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
 }
 
 impl Default for Options {
@@ -49,6 +52,7 @@ impl Default for Options {
             debug_runtime: false,
             opt_level: default_opt_level(),
             rust: oxiscript_check::RustPolicy::default(),
+            limits: None,
         }
     }
 }
@@ -678,7 +682,21 @@ pub fn compile_program(
                 .collect(),
         ));
     }
+    // The resource request: the `@limits` attribute of the entry module's `main`, or the project's
+    // `[limits]` passed in `opts`; both at once is a conflict, never a silent winner.
+    let from_attr = oxiscript_check::limits_attr::request_of_module(&oxiscript_syntax::parse_module(src).0, src);
+    let limits = match (from_attr, opts.limits.filter(|l| !l.is_empty())) {
+        (Some(_), Some(_)) => {
+            return Err(Diagnostics(vec![Diagnostic::new(
+                "OXS-E0431",
+                "the program asks for resources twice: `@limits` on `main` and `[limits]` in oxi.toml".to_string(),
+                None,
+            )]));
+        }
+        (a, b) => a.or(b),
+    };
     let copts = oxiscript_wasm::CompileOptions {
+        limits,
         interfaces: interfaces.to_vec(),
         needs: Some(needs.clone()),
         runtime: opts.runtime,

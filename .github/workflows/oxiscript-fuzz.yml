@@ -11,29 +11,62 @@ on:
     - cron: "30 2 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# One run per ref at a time: a manual run and a late scheduled run on the same commit do not both
+# burn four hours (owner 2026-12-01: two runs side by side on f355866).
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
 
 jobs:
+  # The nightly level of scripts/oxiscript-gate.sh, split into parallel parts exactly like the
+  # merge gate (gate.yml): run in one job it took over three hours (2026-12-01) and neared the
+  # timeout. OXI_GATE_ONLY selects the steps; seeds still come from the date.
   fuzz:
+    name: fuzz ${{ matrix.part }}
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - "version-check|test-oxiscript-syntax|test-oxiscript-abi|test-oxiscript-ir|test-oxiscript-check|test-oxiscript-cli|test-oxiscript-playground"
+          - "test-oxiscript-rc|test-oxiscript-runtime"
+          - "test-oxiscript-wasm"
+          - "test-oxiscript-lower"
+          - "targets-web"
+          - "clippy"
+          - "unified"
+          - "release-full-fuzz"
+          - "lower-diff-campaign|parser-roundtrip-oracle"
     steps:
-    - uses: actions/checkout@v7
-    - uses: Swatinem/rust-cache@v2.9.3
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: gate-oxiscript
     # oxiscript-wasm embeds the linked runtime built for wasm32 at compile time (8.M-link):
     # without the target every crate that depends on it fails with "can't find crate for `core`"
     # (nightly red 2026-11-27..29).
     - name: Install wasm target
       run: rustup target add wasm32-unknown-unknown
-    - name: OxiScript gate (nightly level)
+    - name: OxiScript gate part (nightly level)
+      env:
+        OXI_GATE_ONLY: ${{ matrix.part }}
       run: |
         mkdir -p "$RUNNER_TEMP/gate"
         TMPDIR="$RUNNER_TEMP/gate" CARGO_BUILD_JOBS=4 scripts/oxiscript-gate.sh nightly
     - name: Upload logs on failure
       if: failure()
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
-        name: oxiscript-gate-logs
+        name: oxiscript-gate-logs-${{ strategy.job-index }}
         path: ${{ runner.temp }}/gate/gate-*.log
         if-no-files-found: ignore

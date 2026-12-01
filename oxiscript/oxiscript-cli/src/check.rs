@@ -186,6 +186,7 @@ pub fn run(a: &Args) -> i32 {
         stats = Some(st);
     }
 
+    let mut requests: Vec<(String, oxiscript_abi::limits::LimitsRequest, crate::limits::Source)> = Vec::new();
     let mut file_targets: Vec<(String, oxiscript_abi::target::Target)> = Vec::new();
     let mut rust_opt_in: std::collections::BTreeSet<String> = std::collections::BTreeSet::default();
     let mut rust_linked: std::collections::BTreeSet<String> = std::collections::BTreeSet::default();
@@ -214,6 +215,10 @@ pub fn run(a: &Args) -> i32 {
         let mut found = report::collect(&run);
         if let Some(m) = &prj.manifest {
             found.extend(needs::check(&run, m, &prj.opts.hosts));
+            found.extend(crate::limits::check(&run, m));
+        }
+        if let Some((req, src)) = crate::limits::request(&run, prj.manifest.as_ref()) {
+            requests.push((run.files[0].display.clone(), req, src));
         }
         for d in found {
             if seen.insert((d.file.clone(), d.range.start.byte, d.range.end.byte, d.code.clone())) {
@@ -254,11 +259,18 @@ pub fn run(a: &Args) -> i32 {
                 o.insert("rust".to_string(), crate::rustnotice::json(&rust_opt_in, &rust_linked));
             }
         }
+        if let (Some(o), false) = (doc.as_object_mut(), requests.is_empty()) {
+            let m: serde_json::Map<String, serde_json::Value> = requests.iter().map(|(f, r, s)| (f.clone(), crate::limits::json(r, *s))).collect();
+            o.insert("limits".to_string(), serde_json::Value::Object(m));
+        }
         println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_default());
     } else {
         let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
         for d in &diags {
             println!("{}", report::render_human(d, &|f| sources.get(f).cloned(), color));
+        }
+        for (f, r, s) in &requests {
+            println!("note: {} requests resources ({}): {r}", oxiscript_abi::sanitize::sanitize_terminal(f), s.name());
         }
         let warnings = diags.len() - errors;
         if errors > 0 {

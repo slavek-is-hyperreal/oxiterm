@@ -84,7 +84,7 @@ const bp = await pageParam();
 ok(bp && !bp.includes('..'), 'history.back page= clean: ' + bp);
 const i1 = await info(page);
 ok(i1.sw <= i1.iw, `no horizontal overflow on a demo page (scrollWidth ${i1.sw} <= ${i1.iw})`);
-await page.screenshot({ path: `/vectorlegis_ssd_pool/oxiterm/scratch/mobile-fix/pw/e2e_end_${gui?'gui':'cell'}.png` });
+await page.screenshot({ path: `${process.env.SCRATCH || process.env.TMPDIR || "/tmp"}/mobile-fix/pw/e2e_end_${gui?'gui':'cell'}.png` });
 await close();
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

@@ -3658,6 +3658,7 @@ dependencies = [
  "oxiscript-check",
  "oxiscript-lower",
  "oxiscript-playground",
+ "oxiscript-runtime",
  "oxiscript-syntax",
  "oxiscript-wasm",
  "serde_json",

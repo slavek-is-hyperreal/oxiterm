@@ -19,10 +19,10 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || '/vectorlegis_ssd_pool/żyćko/olx-mcp/node_modules/playwright-core');
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || (() => { throw new Error('set PLAYWRIGHT_CORE to an installed playwright-core'); })());
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../../..');
-const TMP = process.env.TMPDIR || '/vectorlegis_ssd_pool/oxiterm/scratch/chatdemo';
+const TMP = process.env.TMPDIR || '/tmp/chatdemo';
 const shotsDir = process.argv.includes('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : null;
 const BIN = process.env.OXITERM_CLI || path.join(REPO, 'target/debug/oxiterm-cli');
 // Page scripts run wasmi inside the page's wasm: the old chromium_headless_shell-1187 build runs out of V8

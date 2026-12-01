@@ -23,7 +23,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || '/vectorlegis_ssd_pool/żyćko/olx-mcp/node_modules/playwright-core');
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || (() => { throw new Error('set PLAYWRIGHT_CORE to an installed playwright-core'); })());
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../../..');
 const arg = (n, d) => { const i = process.argv.indexOf('--' + n); return i >= 0 ? process.argv[i + 1] : d; };
@@ -33,7 +33,7 @@ const MODE = arg('mode', 'both');
 const REDUCED = flag('reduced');
 const STRICT = flag('strict');
 const BIN = process.env.OXITERM_CLI || path.join(REPO, 'target/debug/oxiterm-cli');
-const TMP = process.env.TMPDIR || '/vectorlegis_ssd_pool/oxiterm/scratch';
+const TMP = process.env.TMPDIR || '/tmp';
 function findChromium1223() {
   const root = (process.env.HOME || '') + '/.cache/ms-playwright/chromium_headless_shell-1223';
   try {
