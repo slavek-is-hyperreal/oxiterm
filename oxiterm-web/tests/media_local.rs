@@ -197,6 +197,7 @@ fn rive_page_is_requested_validated_mounted_and_driven_by_page_keys() {
         st.set("moving".to_string(), oxiterm_core::state::StateValue::Bool(true));
         st.set("dir".to_string(), oxiterm_core::state::StateValue::Int(2));
     }
+    s.pusher().push(oxiterm_proto::input::InputEvent::StatePatched);
     s.pump(100.0);
     let msgs = messages(&mut s);
     assert_eq!(rive_tail(&msgs, "assets/rive/light_switch.riv").unwrap()["i"], serde_json::json!({ "On": true }));

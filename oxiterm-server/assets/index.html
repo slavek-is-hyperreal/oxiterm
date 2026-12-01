@@ -704,7 +704,7 @@
                         R.RuntimeLoader.setWasmFallbackUrl(null);
                         R.RuntimeLoader.setWasmThreadsUrl(null);
                         R.RuntimeLoader.setScriptFetch(null);
-                        R.Rive.suppressDeprecationWarnings = ['default-state-machine'];
+                        R.Rive.suppressDeprecationWarnings = ['default-state-machine', 'animations-param', 'state-machines-param', 'state-change-events'];
                         resolve(R);
                     };
                     sc.onerror = () => { riveLoading = null; reject(new Error('rive player unavailable')); };

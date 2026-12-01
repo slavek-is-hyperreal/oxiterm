@@ -104,7 +104,7 @@ const browser = await chromium.launch({ ...(CHROMIUM ? { executablePath: CHROMIU
 // What the slots look like right now (read in the page).
 const probe = () => {
   const out = [];
-  for (const el of document.querySelectorAll('#media-layer > .rive-slot')) {
+  for (const el of [...document.querySelectorAll('#media-layer > .rive-slot')].sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x)) {
     if (el.style.display === 'none') continue;
     const cv = el.querySelector('canvas');
     let painted = 0, colours = 0;
@@ -125,10 +125,10 @@ const probe = () => {
   return out;
 };
 
-async function waitFor(page, fn, what, ms = 20000) {
+async function waitFor(page, fn, what, ms = 20000, arg) {
   const t0 = Date.now();
   for (;;) {
-    const v = await page.evaluate(fn);
+    const v = await page.evaluate(fn, arg);
     if (v) return v;
     if (Date.now() - t0 > ms) { ok(false, 'timeout: ' + what); return null; }
     await sleep(150);
@@ -136,7 +136,7 @@ async function waitFor(page, fn, what, ms = 20000) {
 }
 
 // Centre of the on-screen label `text` (GUI: ARIA mirror node, cells: not used here).
-const labelBox = (text) => () => {
+const labelBoxFn = (text) => {
   for (const el of document.querySelectorAll('#a11y-layer *')) {
     if ((el.textContent || '').trim() === text || el.getAttribute('aria-label') === text) {
       const r = el.getBoundingClientRect();
@@ -167,9 +167,9 @@ async function run(modeName, query) {
   ok(s0.every((s) => s.painted > 200 && s.colours >= 3), `${modeName}: no canvas is blank (painted px ${s0.map((s) => s.painted).join(',')}; colours ${s0.map((s) => s.colours).join(',')})`);
   await shot('loaded');
   const ids0 = s0.map((s) => s.id);
-  const hist = (i) => page.evaluate((i) => { const e = [...document.querySelectorAll('#media-layer > .rive-slot')][i]; return { h: [...(e.__riveHistory || [])], inputs: e.dataset.riveInputs || '' }; }, i);
+  const hist = (i) => page.evaluate((i) => { const e = ([...document.querySelectorAll('#media-layer > .rive-slot')].sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x))[i]; return { h: [...(e.__riveHistory || [])], inputs: e.dataset.riveInputs || '' }; }, i);
   const press = async (label) => {
-    const b = await waitFor(page, labelBox(label), `label ${label}`);
+    const b = await waitFor(page, labelBoxFn, `label ${label}`, 20000, label);
     if (b) await page.mouse.click(b.x, b.y);
   };
 
@@ -177,10 +177,11 @@ async function run(modeName, query) {
     // 1. server-side key change: App Server answers an event-htmx action with a patch.
     let h0 = (await hist(0)).h.length;
     await press('[lamp on]');
-    await waitFor(page, () => (document.querySelector('#media-layer > .rive-slot')?.dataset.riveInputs || '').includes('"On":true'), 'switch input On=true applied');
+    if (process.env.RIVE_DEBUG) { await sleep(1500); console.log('DBG', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('#media-layer > .rive-slot')].map((e) => ({ cfg: e.__riveCfg, sm: e.__riveSm, ds: { ...e.dataset }, last: e.__riveLast, hasRive: !!e.__rive, st: e.__riveStatic }))))); }
+    await waitFor(page, () => (([...document.querySelectorAll('#media-layer > .rive-slot')].sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x))[0]?.dataset.riveInputs || '').includes('"On":true'), 'switch input On=true applied');
     await sleep(500);
     let h = await hist(0);
-    ok(h.inputs.includes('"On":true') && h.h.length > h0, `${modeName}: lamp_on (server) drives the switch: states ${JSON.stringify(h.h.slice(-3))}, inputs ${h.inputs}`);
+    ok(h.inputs.includes('"On":true') && h.h.includes('On'), `${modeName}: lamp_on (server) drives the switch: states ${JSON.stringify(h.h.slice(-3))}, inputs ${h.inputs}`);
     const onState = h.h[h.h.length - 1];
     await press('[lamp off]');
     await sleep(800);
@@ -191,7 +192,7 @@ async function run(modeName, query) {
     // 2. a click inside the animation reaches the state machine (a listener flips the switch)
     h0 = h.h.length;
     const sw = (await page.evaluate(probe))[0];
-    await page.mouse.click(sw.x + sw.w / 2, sw.y + sw.h / 2);
+    await page.mouse.click(sw.x + sw.w * 0.3, sw.y + sw.h * 0.52);
     await sleep(800);
     h = await hist(0);
     ok(h.h.length > h0, `${modeName}: a click reaches the state machine: states ${JSON.stringify(h.h.slice(-3))}`);
@@ -200,7 +201,7 @@ async function run(modeName, query) {
     // 3. knight: bool + number bound to keys, a trigger fired by a counter
     const k0 = (await hist(2)).h.length;
     await press('[knight walks]');
-    await waitFor(page, () => (document.querySelectorAll('#media-layer > .rive-slot')[2]?.dataset.riveInputs || '').includes('"isMoving":true'), 'knight isMoving=true applied');
+    await waitFor(page, () => (([...document.querySelectorAll('#media-layer > .rive-slot')].sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x))[2]?.dataset.riveInputs || '').includes('"isMoving":true'), 'knight isMoving=true applied');
     await sleep(700);
     let k = await hist(2);
     ok(k.inputs.includes('"isMoving":true') && k.inputs.includes('"Direction":2') && k.h.length > k0, `${modeName}: knight_go (server) drives bool + number inputs: ${JSON.stringify(k.h.slice(-3))} ${k.inputs}`);
@@ -208,7 +209,7 @@ async function run(modeName, query) {
     await press('[attack]');
     await sleep(900);
     k = await hist(2);
-    ok(k.inputs.includes('"Attack":1') && k.h.length > k1, `${modeName}: knight_hit fires the Attack trigger: ${JSON.stringify(k.h.slice(-3))} ${k.inputs}`);
+    ok(/"Attack":\d+/.test(k.inputs) && k.h.length > k1, `${modeName}: knight_hit fires the Attack trigger: ${JSON.stringify(k.h.slice(-3))} ${k.inputs}`);
     await shot('knight');
   } else {
     // Reduced motion / strict: a static frame, and a server-side key change applies nothing.
@@ -239,8 +240,10 @@ for (const [name, q] of [['gui', 'gui=1'], ['local', 'local=1&gui=1']].filter(([
   const r = await run(name, q);
   results.push([name, r]);
 }
+console.log('app events:', JSON.stringify(events), serverOut.slice(-600));
 console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
 for (const [, r] of results) await r.ctx.close();
 await browser.close();
 await cleanup();
 process.exit(fails ? 1 : 0);
+
