@@ -230,7 +230,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.W2 | done | 2026-11-30, 398a9f3 |
 | 8.W2d | todo | — |
 | 8.W3 | todo | — |
-| 8.Blog | todo | — |
+| 8.Blog | in review | — |
 | 8.Pub | todo | — |
 | 8.OB | todo | — |
 | 8.4a | todo | — |
@@ -573,10 +573,10 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Gate: every example and solution compiles in CI; level 3 uses [8.S1](#s-8-s1). Depends on: 8.S1, 8.N, 8.3e (level 5). Status: todo.
 
 <a id="s-8-blog"></a>
-#### 8.Blog Dev blog (todo)
+#### 8.Blog Dev blog (in review)
 
 - Scope: blog on oxiscript.slavekm.pl; posts only by the owner or the lead agent, each with an `author` field; the build rejects unsigned posts ([D-22](#d-22)) [R2-131]. Content infrastructure with `U.Sites`.
-- Gate: build fails on an unsigned post and on a post signed by someone else's name. Depends on: 8.W1 (done). Status: todo.
+- Gate: build fails on an unsigned post and on a post signed by someone else's name. Depends on: 8.W1 (done). Status: in review (branch `worktree-agent-a3f0010caf29597c6`; `sites/blog/`, check and test done; the first post is a DRAFT awaiting the lead's review).
 
 <a id="s-8-pub"></a>
 #### 8.Pub VS Code extension publishing (todo)

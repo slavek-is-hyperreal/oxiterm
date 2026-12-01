@@ -30,6 +30,8 @@ ok(/\(only in Polish\)/.test(enIdx) && /href="\/pl\/blog\/2026-01-03-owner-polis
 ok(/\(tylko po angielsku\)/.test(plIdx) && /href="\/blog\/2026-01-04-english-only\/"/.test(plIdx), 'Polish index lists the English-only post with a note and the English URL');
 const post = has('blog/2026-01-04-english-only/index.html') ? fs.readFileSync(path.join(dist, 'blog/2026-01-04-english-only/index.html'), 'utf8') : '';
 ok(!/hreflang="pl" href=/.test(post) && /href="\/pl\/blog\/"[^>]*hreflang="pl"/.test(post), 'English-only post: no Polish alternate, the switcher points to the Polish index');
+const plOnly = rd('pl/blog/2026-01-03-owner-polish-only/index.html');
+ok(plOnly && !/href="https:\/\/[^"]*\/blog\/2026-01-03-owner-polish-only\/"[^>]*>/.test(plOnly.replace(/<link rel="canonical"[^>]*>/, '').replace(/<link rel="alternate" hreflang="(pl|x-default)"[^>]*>/g, '').replace(/ hreflang="pl"[^>]*>/g, '>')) && !/hreflang="en" href/.test(plOnly) && /hreflang="x-default" href="https:\/\/[^"]*\/pl\/blog\/2026-01-03/.test(plOnly), 'Polish-only post: x-default points to the Polish page, no English alternate');
 const c = run('check.mjs', { SITES_BLOG_DIR: path.join(FIX, 'onelang'), SITES_BLOG_PER_PAGE: '1' });
 ok(c.status === 0 && /sites check: ok/.test(c.stdout), 'sites/check.mjs passes on the one-language blog');
 if (c.status !== 0) console.log((c.stderr || c.stdout).slice(0, 800));

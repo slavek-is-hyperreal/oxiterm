@@ -594,7 +594,7 @@ function layout(site, lang, id, page, ctx) {
   // a page that exists in some languages only (a one-language blog post): the switcher of the others points to the blog index
   const avail = ctx.langAvail || LANGS;
   const langs = LANGS.map((l) => `<a href="${pagePath(l, avail.includes(l) ? id : 'blog')}" hreflang="${I18N[l].meta.htmlLang}" lang="${I18N[l].meta.htmlLang}"${l === lang ? ' aria-current="true"' : ''} title="${esc(I18N[l].meta.name)}">${esc(I18N[l].meta.short)}</a>`).join('');
-  const hreflangs = avail.map((l) => `<link rel="alternate" hreflang="${I18N[l].meta.htmlLang}" href="${urlFor(l)}">`).join('') + `<link rel="alternate" hreflang="x-default" href="${urlFor('en')}">`;
+  const hreflangs = avail.map((l) => `<link rel="alternate" hreflang="${I18N[l].meta.htmlLang}" href="${urlFor(l)}">`).join('') + `<link rel="alternate" hreflang="x-default" href="${urlFor(avail.includes('en') ? 'en' : avail[0])}">`;
   const draft = isDraft(lang) ? `<p class="draft" role="note">${esc(t('common.draft'))}</p>` : '';
   // Oxi in the hero corner: ASCII on the terminal-flavoured OxiUI site, the vector axolotl elsewhere (small head on phones).
   const heroArt = site === 'oxiui'
