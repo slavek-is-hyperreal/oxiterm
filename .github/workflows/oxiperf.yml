@@ -1,0 +1,72 @@
+name: OxiPerf
+
+# Full OxiPerf runs on GitHub runners (owner 2026-12-01): 30 invocations per engine and workload,
+# with the 8.Perf optimisations off (OXI_OPT=0) and on (OXI_OPT=1, the default), so the numbers do
+# not come from the owner's shared 4-core machine. Push a branch named `perf/<anything>` or start it
+# from the Actions tab. The report (report.md, summary.json, raw.jsonl) is uploaded as an artifact.
+# Runner noise is real (shared VMs): compare rows of the same run, not runs with each other.
+on:
+  push:
+    branches: [ "perf/**" ]
+  workflow_dispatch:
+    inputs:
+      invocations:
+        description: "Invocations per engine and workload"
+        default: "30"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oxiperf-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  oxiperf:
+    name: oxiperf opt ${{ matrix.opt }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        opt: [ "0", "1" ]
+    env:
+      OXI_OPT: ${{ matrix.opt }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: oxiperf
+    - name: Install wasm target
+      run: rustup target add wasm32-unknown-unknown
+    - name: Fetch and build w2c2 (pinned, licence-checked)
+      run: |
+        scripts/w2c2/fetch.sh "$RUNNER_TEMP/w2c2-src"
+        echo "OXI_W2C2_SRC=$RUNNER_TEMP/w2c2-src" >> "$GITHUB_ENV"
+    - name: Build OxiPerf and the native host
+      run: cargo build --release -p oxiscript-native-host -p oxiscript-perf --features oxiscript-perf/wasmtime
+    - name: Machine
+      run: |
+        lscpu | head -20
+        nproc
+        gcc --version | head -1
+    - name: Run (30 invocations)
+      run: |
+        N="${{ inputs.invocations || '30' }}"
+        target/release/oxiperf run --tier ci --out "$RUNNER_TEMP/oxiperf-opt${OXI_OPT}" \
+          --invocations "$N" --iters 10 --warmup 2 \
+          --engines oxiscript-wasmi,oxiscript-wasmtime,oxiscript-w2c2,oxiscript-w2c2-unchecked,rust-native,c-gcc
+        cat "$RUNNER_TEMP/oxiperf-opt${OXI_OPT}/report.md" >> "$GITHUB_STEP_SUMMARY"
+    - name: Upload report
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: oxiperf-opt${{ matrix.opt }}
+        path: ${{ runner.temp }}/oxiperf-opt${{ matrix.opt }}
+        if-no-files-found: warn
