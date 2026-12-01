@@ -28,7 +28,7 @@ function half(n: i32): f64 {
 
 ## Pokazywanie liczby z ułamkiem
 
-Wstawienie `f64` wprost między odwrotne apostrofy na razie nie działa. Użyj `toFixed(liczba, miejsca)` z biblioteki standardowej (pudełka gotowych pomocników, które przychodzi razem z językiem): `import { toFixed } from "std/string";`. Wtedy `toFixed(1.5, 1)` to tekst `"1.5"`. Szablon już to importuje.
+`f64` możesz wstawić wprost między odwrotne apostrofy: `${1.5}` to tekst `1.5`. Wypisuje się najkrótszy tekst oznaczający tę samą liczbę, więc `3.0` to `3`, a `0.1` to `0.1`. Gdy chcesz stałą liczbę cyfr po kropce, użyj `toFixed(liczba, miejsca)` z biblioteki standardowej (pudełka gotowych pomocników, które przychodzi razem z językiem): `import { toFixed } from "std/string";`. Wtedy `toFixed(212.0, 1)` to tekst `"212.0"`. Szablon już to importuje.
 
 ## Twoja kolej
 

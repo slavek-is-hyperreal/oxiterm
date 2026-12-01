@@ -1,0 +1,35 @@
+// Helpers for lesson checks (G2). A check shows the learner's own value, also an f64 (which a template cannot print: it traps)
+// and a list (of which only the length used to be shown). The grader adds this file to a check program only when the
+// checks of the lesson call ck_...; imports are merged with the learner's (no duplicates). Names start with ck_ so they
+// cannot clash with what a learner writes.
+import { toFixed } from "std/string";
+
+function ck_showF64(x: f64): string {
+  return toFixed(x, 3);
+}
+
+function ck_showBool(b: bool): string {
+  return b ? "true" : "false";
+}
+
+function ck_join(parts: string[]): string {
+  let out = "";
+  let first = true;
+  for (const p of parts) {
+    out = first ? p : out + ", " + p;
+    first = false;
+  }
+  return "[" + out + "]";
+}
+
+function ck_showI32s(xs: i32[]): string {
+  return ck_join(xs.map((x: i32): string => x.toString()));
+}
+
+function ck_showF64s(xs: f64[]): string {
+  return ck_join(xs.map((x: f64): string => toFixed(x, 3)));
+}
+
+function ck_showStrings(xs: string[]): string {
+  return ck_join(xs.map((x: string): string => "\"" + x + "\""));
+}

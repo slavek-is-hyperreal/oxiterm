@@ -2,8 +2,10 @@
 
 ## Unreleased
 
+- **Real Rive playback (U.Rive, in review):** the GUI web client and local mode play real `.riv` files with the official runtime (`@rive-app/canvas` 2.50.0, MIT, vendored same-origin with its wasm, loaded lazily only when a `.riv` node is on screen, no CDN, no network from the runtime). New `<img>` attributes `artboard`, `state-machine`, `animation`, `fit` and `rive-inputs="Input=key"`: state-machine inputs follow page-state keys, so the App Server, `event-htmx` replies and OxiScript drive the animation; pointer events reach the state machine. Cell mode and SSH keep the procedural toggle. Security: `.riv` files are served only from the app directory (4 MiB cap) after a Rust header validator (`oxiterm_proto::riv`, fuzzed with mutated real samples), a bound key is never `_`-reserved or a password key, only booleans and numbers are sent, reduced motion / `OXITERM_STRICT_MOTION=1` show a static frame. Real samples in `examples/assets/rive/` (rive-runtime, MIT); demo page `examples/demos/rive.thtml`.
 ### OxiScript
 - **Resource requests and unlimited fuel (8.Lim, D-44):** a program may state what it needs: `[limits]` in `oxi.toml` (`fuel`, `pump_fuel`, `memory` in MiB; `fuel = "unlimited"` allowed as a request) or `@limits(fuel: 50000000, memory: 64)` on `main` of a single file (one place per program, both is `OXS-E0431`). `oxi check` validates it (`OXS-E0430`) and reports it in the JSON `limits` field; `oxi build` writes it into the manifest (`limits` line, absent when there is no request, so such manifests are unchanged). The loader compares the request with a host policy (maximums, `allow_unlimited`, mode refuse / grant / grant-less) before anything is instantiated: refused with `OXS-E0432` (requested and allowed values), clamped silently, or clamped with `OXS-W0430`; a request is never granted above the maximum, and without a request nothing changes. New: `oxi run --fuel unlimited`, `--allow-unlimited`, `--limits-mode`, `--max-memory`, `--time-limit`; `Limits::unlimited_fuel` and `HostOptions::limits_policy` for embedding hosts. Unlimited fuel is never the default and prints a start-up notice; the wall-clock limit (60 s per call unless set) and the memory limit always stay, because the engine keeps counting instructions only to tick the timer. The playground and OxiUI page scripts keep their caps: a request above them shows a message (`limits_refused`) instead of running into out-of-fuel; unlimited is never granted there.
+- **`${f64}` / `${f32}` text pinned down.** Interpolating a float (and `toString()` on one) prints the shortest decimal that parses back to the same bits of its own type: Rust's `{:?}` without a trailing `.0` (`0.1`, `3`, `1e15` -> `1000000000000000`, `1e16` -> `1e16`, `1e-5`, `5e-324`; `NaN`, `Infinity`, `-Infinity`, `-0`). `${f}` and `f.toString()` are always the same text on every target. This already worked since 8.M-link; the Stub runtime (unit-test only) is the only place it traps. New end-to-end tests (lowering, playground, native differential) and an exact rule in `grammar.md` 1.2, `abi.md` 3.1 and `std.md`. The course and the site no longer say that an `f64` cannot go into backticks; failing `f64` checks now show the learner's value.
 
 ## OxiScript 0.0.4 — 2026-11-30 (fix release)
 
@@ -111,6 +113,21 @@ First OxiScript release. **Nothing is guaranteed before 1.0.0**: syntax, semanti
 - Closure cycles leak until the cycle collector is linked; Wasm local reuse limits very large functions (about 6000 statements).
 - In the playground only `host:log` and `host:state` exist; nothing persists between runs.
 - Two parser/formatter oracles (comment re-attachment, an E0006 no-op fix) still need a multi-seed check.
+
+## [0.7.1] — OxiTerm / OxiUI — 2026-12-01
+
+Owner release (asked to publish the sites with the new course now, before the 5555-line step of stage U.Ver). Git tag: `v0.7.1`; every crate `oxiterm-*` is 0.7.1. A `v*` tag also deploys oxiscript.slavekm.pl and slavekm.pl.
+
+### New
+- **Native window (5.3, 5.4):** `oxiterm-gui --connect ws(s)://...` paints the display-list stream through the GPU sink on a real window (winit + wgpu), with pointer, wheel, keyboard and Tab, hover, IME text, resize and HiDPI scales; pixel-identical to the headless render on lavapipe and on an AMD R7 260X. Licence gate in CI (`cargo deny`).
+- **Scroll boxes (U.Scroll):** `overflow-y: hidden | scroll | auto` with a scrollbar, wheel, touch and keys, `scroll-anchor: end`; the AI chat demo shows the whole conversation.
+- **AI chat demo (U.ChatDemo):** bring-your-own Gemini key, kept in the browser; `host:http@1` with an allow-list and `host:storage@1` for page scripts.
+- **Archaic terminals (U.Archaic):** levels A0-A5 from truecolor down to a teletype (plain text, numbered choices), decided by the server.
+- **Sites:** course v2 groundwork (two courses, children and adults, with prediction, tracing, Parsons and a hint ladder; first lessons K1.1 and A0.1), readable reference pages (standard library, Differences from TypeScript), roadmap updates.
+
+### Fixed
+- Rounded windows: the background no longer spills past the rounded frame (browser, GPU and CPU painters agree); the % buttons of the showcase fit their panel; a dragged window stays inside its parent (`drag-bounds="none"` to opt out).
+- Security (BAD ACTOR rounds, Opus): a teletype session could print a password field's value; a page whose script died could forward page state to the App Server; the display-list decoder could be made to allocate gigabytes from a small message (also in the browser client); the native client's TLS stack moved to rustls 0.23; tokens are bound to their origin. SVG text renders with the bundled font only.
 
 ## [0.7.0] — OxiTerm / OxiUI — 2026-11-30
 

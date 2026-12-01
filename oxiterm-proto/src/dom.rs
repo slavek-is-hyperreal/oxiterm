@@ -67,6 +67,9 @@ pub struct NodeAttributes {
     pub draggable: Option<bool>,
     /// Whether this element acts as a drag handle for its draggable parent.
     pub drag_handle: Option<bool>,
+    /// `drag-bounds`: `"none"` lets a dragged element leave its parent on the right/bottom;
+    /// anything else (default) keeps it fully inside the parent on all four sides.
+    pub drag_bounds: Option<String>,
     /// StateManager key to sync dragged X column coordinate.
     pub drag_state_x: Option<String>,
     /// StateManager key to sync dragged Y row coordinate.
@@ -85,6 +88,17 @@ pub struct NodeAttributes {
     pub bind_opacity: Option<String>,
     /// StateManager key to sync z-index.
     pub bind_z_index: Option<String>,
+    /// `.riv` only: artboard to show (default: the file's default artboard).
+    pub artboard: Option<String>,
+    /// `.riv` only: state machine to run (default: the artboard's first animation).
+    pub state_machine: Option<String>,
+    /// `.riv` only: linear animation to loop when no state machine is named.
+    pub animation: Option<String>,
+    /// `.riv` only: how the artboard fits its box (`contain`, `cover`, `fill`, `fit-width`,
+    /// `fit-height`, `none`, `scale-down`).
+    pub fit: Option<String>,
+    /// `.riv` only: state-machine inputs bound to page-state keys, `Input=key; Other=key2`.
+    pub rive_inputs: Option<String>,
 }
 
 /// A unique identifier for a node inside the document's arena.

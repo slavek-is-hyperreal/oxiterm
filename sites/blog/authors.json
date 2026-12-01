@@ -1,0 +1,10 @@
+{
+  "_comment": "The ONLY allowed post authors (owner rules, D-22). The key is the exact `author` string of a post. ai=true shows the 'AI-written' note. Adding an author here is an owner decision, never a subagent's. The build and sites/check.mjs fail on any other name.",
+  "authors": {
+    "Claude (Opus), lead agent": { "ai": true },
+    "Sławek Majcher": { "ai": false }
+  },
+  "feedAuthor": "OxiScript dev blog",
+  "perPage": 20,
+  "feedEntries": 20
+}

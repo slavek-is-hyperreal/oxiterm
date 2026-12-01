@@ -681,6 +681,7 @@ fn parse_attributes(mut input: &str) -> ParseResult<'_, NodeAttributes> {
             "preview-anchor" => attrs.preview_anchor = Some(value),
             "draggable" => attrs.draggable = Some(value == "true" || value.is_empty()),
             "drag-handle" => attrs.drag_handle = Some(value == "true" || value.is_empty()),
+            "drag-bounds" => attrs.drag_bounds = Some(value),
             "drag-state-x" => attrs.drag_state_x = Some(value),
             "drag-state-y" => attrs.drag_state_y = Some(value),
             "event-drag-end" => attrs.event_drag_end = Some(value),
@@ -690,6 +691,11 @@ fn parse_attributes(mut input: &str) -> ParseResult<'_, NodeAttributes> {
             "bind-left" => attrs.bind_left = Some(value),
             "bind-opacity" => attrs.bind_opacity = Some(value),
             "bind-z-index" => attrs.bind_z_index = Some(value),
+            "artboard" => attrs.artboard = Some(value),
+            "state-machine" => attrs.state_machine = Some(value),
+            "animation" => attrs.animation = Some(value),
+            "fit" => attrs.fit = Some(value),
+            "rive-inputs" => attrs.rive_inputs = Some(value),
             _ => {}
         }
         input = rem;

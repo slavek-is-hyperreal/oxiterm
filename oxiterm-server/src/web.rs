@@ -55,6 +55,12 @@ pub mod web_impl {
     /// client never loads scripts from a CDN. The licence text is served next to it.
     const LOTTIE_JS_ASSET: &[u8] = include_bytes!("../assets/vendor/lottie_light.min.js");
     const LOTTIE_LICENSE_ASSET: &[u8] = include_bytes!("../assets/vendor/LICENSE-lottie-web.txt");
+    /// Rive player (`@rive-app/canvas` 2.50.0, MIT, Canvas2D renderer): the script, its wasm runtime
+    /// and the licence, served same-origin like lottie. Loaded lazily, only when a `.riv` node is on
+    /// screen of a GUI / local-mode client; never from a CDN (`index.html` pins the wasm URL).
+    const RIVE_JS_ASSET: &[u8] = include_bytes!("../assets/vendor/rive.js");
+    const RIVE_WASM_ASSET: &[u8] = include_bytes!("../assets/vendor/rive.wasm");
+    const RIVE_LICENSE_ASSET: &[u8] = include_bytes!("../assets/vendor/LICENSE-rive-canvas.txt");
     /// Client-side coordinate round-trip tests. Compiled into the binary but injected into
     /// the served page ONLY in web-test mode (`OXITERM_WEB_TEST`), so real users never load it.
     const WEB_TEST_JS: &str = include_str!("../assets/web_coord_tests.js");
@@ -402,7 +408,16 @@ pub mod web_impl {
                     }
                     continue;
                 }
-                match oxiterm_proto::pathsafe::read_media_checked(base, &item.full, oxiterm_proto::pathsafe::MAX_MEDIA_BYTES) {
+                let is_riv = item.full.extension().is_some_and(|e| e.eq_ignore_ascii_case("riv"));
+                let cap = if is_riv { oxiterm_proto::riv::MAX_RIV_BYTES as u64 } else { oxiterm_proto::pathsafe::MAX_MEDIA_BYTES };
+                match oxiterm_proto::pathsafe::read_media_checked(base, &item.full, cap) {
+                    // A Rive file goes to the wasm runtime only after the header validator (the
+                    // renderer already checked it; this is the check on the bytes actually sent).
+                    Ok(file_bytes) if is_riv && !oxiterm_proto::riv::playable(&file_bytes) => {
+                        if self.warned_assets.insert(item.key) {
+                            warn!("media file not sent (not a playable .riv): {:?}", item.full);
+                        }
+                    }
                     Ok(file_bytes) => {
                         let mut msg = vec![0x20];
                         msg.extend_from_slice(&item.key.to_le_bytes());
@@ -432,6 +447,10 @@ pub mod web_impl {
                     msg.extend_from_slice(&media.y.to_le_bytes());
                     msg.extend_from_slice(&media.width.to_le_bytes());
                     msg.extend_from_slice(&media.height.to_le_bytes());
+                    // `.riv` nodes: the playback description (JSON) follows the 17 fixed bytes.
+                    if let Some(rive) = &media.rive {
+                        msg.extend_from_slice(rive.as_bytes());
+                    }
                     let _ = self.send_bytes(msg);
                     self.sent_coordinates.insert(item.key, media.clone());
                 }
@@ -902,6 +921,31 @@ pub mod web_impl {
         let Some(Ok(std_file)) = tokio::task::spawn_blocking(move || lm::open_asset(&base_for_open, &asset_for_open)).await.ok().map(|r| r.map_err(|e| tracing::debug!("local asset refused: {e}"))) else {
             return not_found();
         };
+        // A Rive file is untrusted input for the wasm runtime: it is read whole (4 MiB cap) from the
+        // checked descriptor and served only when the header validator accepts it.
+        if asset.mime == "application/octet-stream" {
+            let bytes = tokio::task::spawn_blocking(move || {
+                use std::io::Read;
+                let mut buf = Vec::new();
+                std_file.take(oxiterm_proto::riv::MAX_RIV_BYTES as u64 + 1).read_to_end(&mut buf).ok().map(|_| buf)
+            })
+            .await
+            .ok()
+            .flatten();
+            let Some(bytes) = bytes.filter(|b| oxiterm_proto::riv::playable(b)) else {
+                tracing::warn!("local asset refused: not a playable .riv");
+                return not_found();
+            };
+            return Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", asset.mime)
+                .header("Content-Length", bytes.len())
+                .header("Cache-Control", "no-cache")
+                .header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", "sandbox")
+                .body(BodyExt::boxed(Full::new(Bytes::from(bytes)).map_err(|e| match e {})))
+                .unwrap();
+        }
         let file = tokio::fs::File::from_std(std_file);
         let Ok(meta) = file.metadata().await else { return not_found() };
         let len = meta.len();
@@ -1182,6 +1226,15 @@ pub mod web_impl {
             }
             "/oxiui/vendor/lottie_light.min.js" => {
                 (StatusCode::OK, "application/javascript", std::borrow::Cow::Borrowed(LOTTIE_JS_ASSET))
+            }
+            "/oxiui/vendor/rive.js" => {
+                (StatusCode::OK, "application/javascript", std::borrow::Cow::Borrowed(RIVE_JS_ASSET))
+            }
+            "/oxiui/vendor/rive.wasm" => {
+                (StatusCode::OK, "application/wasm", std::borrow::Cow::Borrowed(RIVE_WASM_ASSET))
+            }
+            "/oxiui/vendor/LICENSE-rive-canvas.txt" => {
+                (StatusCode::OK, "text/plain; charset=utf-8", std::borrow::Cow::Borrowed(RIVE_LICENSE_ASSET))
             }
             "/oxiui/vendor/LICENSE-lottie-web.txt" => {
                 (StatusCode::OK, "text/plain; charset=utf-8", std::borrow::Cow::Borrowed(LOTTIE_LICENSE_ASSET))
@@ -1480,6 +1533,10 @@ pub mod web_impl {
             let dev_mode = std::env::var("OXITERM_DEV")
                 .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
             client_session.dev_mode.store(dev_mode, std::sync::atomic::Ordering::SeqCst);
+            client_session.strict_motion.store(
+                std::env::var("OXITERM_STRICT_MOTION").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")),
+                std::sync::atomic::Ordering::SeqCst,
+            );
             let mut event_loop = client_session.new_event_loop(event_bus, crate::backpressure::BoundedFrameChannel::new(1).0, doc, false);
             event_loop.frame_sink = frame_sink;
             event_loop.source_path = resolved_source_path;
@@ -1853,6 +1910,7 @@ pub mod web_impl {
                 y: 5,
                 width: 20,
                 height: 8,
+                ..Default::default()
             });
 
             let temp_dir = std::env::temp_dir();
@@ -1901,6 +1959,7 @@ pub mod web_impl {
                 y: 5,
                 width: 20,
                 height: 8,
+                ..Default::default()
             });
 
             let temp_dir = std::env::temp_dir();
@@ -1952,7 +2011,7 @@ pub mod web_impl {
 
             let reg = SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20);
             let session = reg.create_session().unwrap();
-            let info = |path: &str| MediaRenderInfo { path: path.to_string(), x: 3, y: 4, width: 16, height: 8 };
+            let info = |path: &str| MediaRenderInfo { path: path.to_string(), x: 3, y: 4, width: 16, height: 8, ..Default::default() };
             {
                 let mut m = session.active_media.write();
                 m.push(info("../assets/a.png"));
@@ -1981,6 +2040,54 @@ pub mod web_impl {
             assert_eq!(coords[0][1..9], hash_path("assets/a.png").to_le_bytes(), "the position is for the same key as the bytes (the resolved file, relative to the app base)");
         }
 
+        /// U.Rive: the streamed sender ships a valid `.riv` (bytes + position with the JSON tail) and
+        /// never a stub, a truncated or an oversized one, even if a hostile layer put them in `active_media`.
+        #[tokio::test]
+        async fn test_ws_frame_sink_sends_only_valid_riv_files() {
+            use crate::session::MediaRenderInfo;
+            let juice = include_bytes!("../../examples/assets/rive/juice.riv");
+            let root = std::env::temp_dir().join(format!("oxi_ws_riv_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("app")).unwrap();
+            std::fs::write(root.join("app/ok.riv"), juice).unwrap();
+            std::fs::write(root.join("app/stub.riv"), b"RIVE-STUB-01").unwrap();
+            std::fs::write(root.join("app/cut.riv"), &juice[..9]).unwrap();
+            let mut big = juice.to_vec();
+            big.resize(oxiterm_proto::riv::MAX_RIV_BYTES + 1, 0);
+            std::fs::write(root.join("app/big.riv"), &big).unwrap();
+
+            let reg = SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20);
+            let session = reg.create_session().unwrap();
+            let info = |path: &str, rive: Option<&str>| MediaRenderInfo { path: path.to_string(), x: 3, y: 4, width: 16, height: 8, rive: rive.map(str::to_string) };
+            {
+                let mut m = session.active_media.write();
+                m.push(info("ok.riv", Some(r#"{"s":"Switch","i":{"On":true}}"#)));
+                m.push(info("stub.riv", None));
+                m.push(info("cut.riv", None));
+                m.push(info("big.riv", None));
+            }
+            *session.app_base_dir.write() = Some(root.join("app"));
+            let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+            *session.web_frame_tx.write() = Some((1, tx));
+            session.connection_epoch.store(1, std::sync::atomic::Ordering::SeqCst);
+            let mut sink = WsFrameSink::new(session.clone(), Some(root.join("app/p.thtml")));
+            let _ = sink.send_frame(&CellBuffer::new(80, 24), &CellBuffer::new(80, 24));
+
+            let mut blobs = Vec::new();
+            let mut coords = Vec::new();
+            while let Ok(m) = rx.try_recv() {
+                match m[0] {
+                    0x20 => blobs.push(m[9..].to_vec()),
+                    0x21 if m.len() > 1 => coords.push(m),
+                    _ => {}
+                }
+            }
+            let _ = std::fs::remove_dir_all(&root);
+            assert_eq!(blobs, vec![juice.to_vec()], "only the valid .riv is sent");
+            let tail = coords.iter().find(|m| m[1..9] == hash_path("ok.riv").to_le_bytes()).map(|m| String::from_utf8_lossy(&m[17..]).into_owned());
+            assert_eq!(tail.as_deref(), Some(r#"{"s":"Switch","i":{"On":true}}"#), "the position of a .riv carries the playback description");
+        }
+
         #[test]
         fn test_sec_path_traversal_media_blocked() {
             let reg = SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20);
@@ -1993,6 +2100,7 @@ pub mod web_impl {
                 y: 5,
                 width: 20,
                 height: 8,
+                ..Default::default()
             });
 
             let temp_dir = std::env::temp_dir();
@@ -2033,6 +2141,7 @@ pub mod web_impl {
                 y: 0,
                 width: 5,
                 height: 5,
+                ..Default::default()
             });
 
             let temp_dir = std::env::temp_dir();
@@ -2528,6 +2637,84 @@ pub mod web_impl {
             assert!(response.contains("413 Payload Too Large") || response.contains("413 PAYLOAD TOO LARGE"));
 
             assert!(session.state.read().get("large_key").is_none());
+        }
+
+        /// U.Rive: the local-mode asset route serves a `.riv` only when a page names it, it is under the
+        /// 4 MiB cap and its header passes the validator; the runtime files come from this origin
+        /// with the vendor security headers.
+        #[tokio::test]
+        async fn test_local_riv_asset_route_and_vendor_files() {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let app = std::env::temp_dir().join(format!("oxi_riv_routes_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&app);
+            std::fs::create_dir_all(&app).unwrap();
+            let juice = include_bytes!("../../examples/assets/rive/juice.riv");
+            std::fs::write(
+                app.join("index.thtml"),
+                r#"<screen><img src="ok.riv" style="width: 8; height: 4;"/><img src="stub.riv" style="width: 8; height: 4;"/><img src="big.riv" style="width: 8; height: 4;"/><img src="cut.riv" style="width: 8; height: 4;"/></screen>"#,
+            )
+            .unwrap();
+            std::fs::write(app.join("ok.riv"), juice).unwrap();
+            std::fs::write(app.join("unref.riv"), juice).unwrap(); // valid, but no page names it
+            std::fs::write(app.join("stub.riv"), b"RIVE-STUB-01").unwrap();
+            std::fs::write(app.join("cut.riv"), &juice[..9]).unwrap();
+            let mut big = juice.to_vec();
+            big.resize(oxiterm_proto::riv::MAX_RIV_BYTES + 1, 0);
+            std::fs::write(app.join("big.riv"), &big).unwrap();
+
+            let _env = EnvGuard::lock_and_set(&[
+                ("OXITERM_APP_SERVER", None),
+                ("OXITERM_APP_TOKEN", None),
+                ("OXITERM_ALLOW_GUEST", None),
+                ("OXITERM_TRUSTED_PROXY", None),
+                ("OXITERM_LOCAL_MODE", Some("1")),
+                ("OXITERM_ALLOWED_HOSTS", None),
+            ]);
+            let reg = Arc::new(SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20));
+            let rl = Arc::new(crate::ratelimit::RateLimiter::new(600));
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = l.local_addr().unwrap();
+            drop(l);
+            let source = Some(app.join("index.thtml"));
+            tokio::spawn(async move { start_web_server("127.0.0.1".to_string(), addr.port(), reg, rl, None, source); });
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let get = |path: &'static str| async move {
+                let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+                s.write_all(format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+                let mut raw = Vec::new();
+                s.read_to_end(&mut raw).await.unwrap();
+                let split = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+                (String::from_utf8_lossy(&raw[..split]).to_lowercase(), raw[split..].to_vec())
+            };
+
+            let (head, body) = get("/oxiui/local/asset/ok.riv").await;
+            assert!(head.contains("200 ok") && head.contains("application/octet-stream") && head.contains("nosniff") && head.contains("sandbox"), "{head}");
+            assert_eq!(body, juice);
+            for bad in [
+                "/oxiui/local/asset/unref.riv", // not named by a page
+                "/oxiui/local/asset/stub.riv",  // not a Rive file
+                "/oxiui/local/asset/cut.riv",   // truncated header
+                "/oxiui/local/asset/big.riv",   // over the cap
+                "/oxiui/local/asset/missing.riv",
+            ] {
+                let (head, body) = get(bad).await;
+                assert!(head.contains("404"), "{bad}: {head}");
+                assert_eq!(body, b"Not Found", "{bad}");
+            }
+
+            // the runtime: same origin, right types, the vendor CSP, the exact vendored bytes
+            let (head, body) = get("/oxiui/vendor/rive.wasm").await;
+            assert!(head.contains("200 ok") && head.contains("application/wasm") && head.contains("nosniff"), "{head}");
+            assert_eq!(body.len(), RIVE_WASM_ASSET.len());
+            assert_eq!(&body[..4], b"\0asm");
+            let (head, _) = get("/oxiui/vendor/rive.js").await;
+            assert!(head.contains("200 ok") && head.contains("application/javascript") && head.contains("content-security-policy: default-src 'none'"), "{head}");
+            let (head, body) = get("/oxiui/vendor/LICENSE-rive-canvas.txt").await;
+            assert!(head.contains("200 ok") && String::from_utf8_lossy(&body).contains("MIT License"), "{head}");
+            // the page never names a CDN for the player
+            let html = String::from_utf8_lossy(HTML_ASSET);
+            assert!(html.contains("oxiui/vendor/rive.js") && html.contains("setWasmFallbackUrl(null)") && html.contains("enableRiveAssetCDN: false"));
+            let _ = std::fs::remove_dir_all(&app);
         }
 
         /// Two bundles from one crate: the default (thin + cell) one carries no core, the local one
@@ -3039,6 +3226,7 @@ pub mod web_impl {
                 y: 0,
                 width: 10,
                 height: 10,
+                ..Default::default()
             });
 
             let doc = oxiterm_renderer::document::THTMLDocument {

@@ -1,11 +1,11 @@
 function check_average(): string | null {
   const a = average(1, 2);
   if (a !== 1.5) {
-    return `average(1, 2) should be 1.5`;
+    return `average(1, 2) should be 1.5, but it is ${a}`;
   }
   const b = average(4, 6);
   if (b !== 5.0) {
-    return `average(4, 6) should be 5.0`;
+    return `average(4, 6) should be 5.0, but it is ${b}`;
   }
   return null;
 }
@@ -25,11 +25,11 @@ function check_minutes(): string | null {
 function check_fahrenheit(): string | null {
   const a = toFahrenheit(100.0);
   if (a !== 212.0) {
-    return `toFahrenheit(100.0) should be 212.0`;
+    return `toFahrenheit(100.0) should be 212.0, but it is ${a}`;
   }
   const b = toFahrenheit(0.0);
   if (b !== 32.0) {
-    return `toFahrenheit(0.0) should be 32.0`;
+    return `toFahrenheit(0.0) should be 32.0, but it is ${b}`;
   }
   return null;
 }

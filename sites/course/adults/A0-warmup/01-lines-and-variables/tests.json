@@ -1,0 +1,6 @@
+{
+  "cases": [
+    { "id": "check_name_1", "inputs": ["\"{{valA}}\""], "expect": ["{{msgHello}}", "{{valA}}"], "tag": "quotes_vs_name", "run": true },
+    { "id": "check_name_2", "inputs": ["\"{{valB}}\""], "expect": ["{{msgHello}}", "{{valB}}"], "tag": "hardcoded_value" }
+  ]
+}

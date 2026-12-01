@@ -19,7 +19,9 @@
 //! ```
 //!
 //! `decode` never panics on malformed input: it uses a bounds-checked cursor, validates
-//! `char` code points, rejects non-finite `f32`s, caps every element count by the bytes that remain, and rejects
+//! `char` code points, rejects non-finite `f32`s, caps every element count by the bytes that remain and by the per-list limits
+//! ([`MAX_ITEMS`] and friends; no allocation is sized from an untrusted count beyond a small
+//! constant), and rejects
 //! trailing bytes.
 
 use anyhow::{anyhow, bail, ensure, Result};
@@ -55,6 +57,22 @@ const MOD_BOLD: u8 = 1;
 const MOD_UNDERLINE: u8 = 2;
 const MOD_ITALIC: u8 = 4;
 const MOD_SKIP: u8 = 8;
+
+/// Per-list element caps of [`decode`]. A counted list element costs far more heap than wire
+/// bytes (a `PopClip` is 1 byte and a 72-byte `DisplayItem`, a path `Close` is 1 byte and 28), so
+/// the inflate cap alone does not bound memory or paint time. A list over a cap is rejected as a
+/// protocol error. Each cap is several times the largest real list (a 4K grid is about 43 k
+/// cells) and keeps the worst-case decoded list near 40 MiB and its paint under about two seconds
+/// on a software rasteriser. Shared by the native and the browser client.
+pub const MAX_ITEMS: usize = 262_144;
+/// Total grid cells over all `CellGrid` items of one list.
+pub const MAX_CELLS: usize = 400_000;
+/// Total glyphs over all text items of one list.
+pub const MAX_GLYPHS: usize = 400_000;
+/// Total path commands over all `Path` items of one list.
+pub const MAX_PATH_CMDS: usize = 200_000;
+/// Largest `Vec::with_capacity` taken from a count before the elements are read.
+const PREALLOC: usize = 4096;
 
 /// Smallest encoded size of one glyph (x, y, ch, advance) and one grid cell (ch, fg, bg, mods).
 const GLYPH_BYTES: usize = 16;
@@ -269,7 +287,9 @@ pub fn decode(bytes: &[u8]) -> Result<DisplayList> {
     let count = r.u32()? as usize;
     // Every item takes at least one byte, so a larger count cannot be valid.
     ensure!(count <= r.remaining(), "item count {count} exceeds payload");
-    let mut items = Vec::with_capacity(count);
+    ensure!(count <= MAX_ITEMS, "item count {count} exceeds the {MAX_ITEMS} item limit");
+    let (mut glyph_budget, mut cell_budget, mut cmd_budget) = (MAX_GLYPHS, MAX_CELLS, MAX_PATH_CMDS);
+    let mut items = Vec::with_capacity(count.min(PREALLOC));
     for _ in 0..count {
         let tag = r.u8()?;
         let item = match tag {
@@ -305,7 +325,9 @@ pub fn decode(bytes: &[u8]) -> Result<DisplayList> {
                 let (mods, _) = parse_mods(r.u8()?);
                 let n = r.u32()? as usize;
                 ensure!(n <= r.remaining() / GLYPH_BYTES, "glyph count {n} exceeds payload");
-                let mut glyphs = Vec::with_capacity(n);
+                ensure!(n <= glyph_budget, "glyph count exceeds the {MAX_GLYPHS} glyph limit");
+                glyph_budget -= n;
+                let mut glyphs = Vec::with_capacity(n.min(PREALLOC));
                 for _ in 0..n {
                     glyphs.push(Glyph { x: r.f32()?, y: r.f32()?, ch: r.ch()?, advance: r.f32()? });
                 }
@@ -322,14 +344,16 @@ pub fn decode(bytes: &[u8]) -> Result<DisplayList> {
                 let (face, size_px, line_height, baseline) = (r.u8()?, r.f32()?, r.f32()?, r.f32()?);
                 let n = r.u32()? as usize;
                 ensure!(n <= r.remaining() / GLYPH_BYTES, "glyph count {n} exceeds payload");
-                let mut glyphs = Vec::with_capacity(n);
+                ensure!(n <= glyph_budget, "glyph count exceeds the {MAX_GLYPHS} glyph limit");
+                glyph_budget -= n;
+                let mut glyphs = Vec::with_capacity(n.min(PREALLOC));
                 for _ in 0..n {
                     glyphs.push(Glyph { x: r.f32()?, y: r.f32()?, ch: r.ch()?, advance: r.f32()? });
                 }
                 // Both tables are sorted by glyph index (strictly ascending, in range).
                 let nf = r.u32()? as usize;
                 ensure!(nf <= r.remaining() / 5, "face override count {nf} exceeds payload");
-                let mut glyph_faces = Vec::with_capacity(nf);
+                let mut glyph_faces = Vec::with_capacity(nf.min(PREALLOC));
                 let mut prev: Option<u32> = None;
                 for _ in 0..nf {
                     let (i, f) = (r.u32()?, r.u8()?);
@@ -339,7 +363,7 @@ pub fn decode(bytes: &[u8]) -> Result<DisplayList> {
                 }
                 let nc = r.u32()? as usize;
                 ensure!(nc <= r.remaining() / 8, "cluster count {nc} exceeds payload");
-                let mut clusters = Vec::with_capacity(nc);
+                let mut clusters = Vec::with_capacity(nc.min(PREALLOC));
                 let mut prev: Option<u32> = None;
                 for _ in 0..nc {
                     let i = r.u32()?;
@@ -359,7 +383,9 @@ pub fn decode(bytes: &[u8]) -> Result<DisplayList> {
                 let rect = r.rect()?;
                 let n = r.u32()? as usize;
                 ensure!(n <= r.remaining() / CELL_MIN_BYTES, "cell count {n} exceeds payload");
-                let mut cells = Vec::with_capacity(n);
+                ensure!(n <= cell_budget, "cell count exceeds the {MAX_CELLS} cell limit");
+                cell_budget -= n;
+                let mut cells = Vec::with_capacity(n.min(PREALLOC));
                 for _ in 0..n {
                     let ch = r.ch()?;
                     let fg = r.color()?;
@@ -374,7 +400,9 @@ pub fn decode(bytes: &[u8]) -> Result<DisplayList> {
                 let n = r.u32()? as usize;
                 // Smallest command (Close) is one byte.
                 ensure!(n <= r.remaining(), "path command count {n} exceeds payload");
-                let mut cmds = Vec::with_capacity(n);
+                ensure!(n <= cmd_budget, "path command count exceeds the {MAX_PATH_CMDS} command limit");
+                cmd_budget -= n;
+                let mut cmds = Vec::with_capacity(n.min(PREALLOC));
                 for _ in 0..n {
                     cmds.push(match r.u8()? {
                         OP_MOVE => PathCmd::MoveTo(r.pt()?),
@@ -656,6 +684,30 @@ mod tests {
         t.extend_from_slice(&[0, 0, 0]);
         t.extend_from_slice(&u32::MAX.to_le_bytes());
         assert!(decode(&t).is_err());
+    }
+
+    #[test]
+    fn element_limits_reject_amplifying_lists() {
+        // PopClip is one wire byte and a whole DisplayItem on the heap.
+        let mut v = vec![2];
+        v.extend_from_slice(&((MAX_ITEMS + 1) as u32).to_le_bytes());
+        v.resize(5 + MAX_ITEMS + 1, TAG_POP_CLIP);
+        assert!(decode(&v).is_err());
+        let mut ok = vec![2];
+        ok.extend_from_slice(&(MAX_ITEMS as u32).to_le_bytes());
+        ok.resize(5 + MAX_ITEMS, TAG_POP_CLIP);
+        assert_eq!(decode(&ok).unwrap().items.len(), MAX_ITEMS);
+        // path commands are a budget over the whole list, not per item
+        let n = MAX_PATH_CMDS / 2 + 1;
+        let mut p = vec![2, 2, 0, 0, 0];
+        for _ in 0..2 {
+            p.push(TAG_PATH);
+            p.extend_from_slice(&[0; 4]);
+            p.extend_from_slice(&(n as u32).to_le_bytes());
+            p.resize(p.len() + n, OP_CLOSE);
+            p.extend_from_slice(&[0, 0]);
+        }
+        assert!(decode(&p).is_err());
     }
 
     fn path_header(n: u32) -> Vec<u8> {

@@ -624,6 +624,7 @@
       "tour": "Wycieczka",
       "course": "Kurs",
       "reference": "Dokumentacja",
+      "blog": "Blog",
       "roadmap": "Plan"
     },
     "pages": {
@@ -659,7 +660,7 @@
           {
             "t": "ul",
             "items": [
-              "**Ograniczenia Uruchom.** `f64` nie da się jeszcze zamienić na tekst (najpierw zamień go na liczbę całkowitą), inne interfejsy hosta nie są dostępne na placu zabaw, a nic nie jest zachowywane między uruchomieniami ani przeładowaniami strony.",
+              "**Ograniczenia Uruchom.** Inne interfejsy hosta nie są dostępne na placu zabaw, a nic nie jest zachowywane między uruchomieniami ani przeładowaniami strony.",
               "Biblioteka standardowa, pakiety, serwer języka, urządzenia. Wszystko planowane, nic gotowe."
             ]
           },
@@ -766,7 +767,7 @@
           {
             "t": "ul",
             "items": [
-              "Jego środowisko wykonawcze jest młode: programy są interpretowane z limitem paliwa, a wypisanie `f64` nie jest jeszcze obsługiwane. Silniki TypeScriptu są dojrzałe i szybkie.",
+              "Jego środowisko wykonawcze jest młode: programy są interpretowane z limitem paliwa. Silniki TypeScriptu są dojrzałe i szybkie.",
               "Nie ma npm. Brak ekosystemu, malutka biblioteka standardowa, brak `async` (zarezerwowane, niezbudowane).",
               "Brak `any`, `eval` i cech dynamicznych. Taki jest cel, ale to też koszt przy przenoszeniu JavaScriptu.",
               "Na razie identyfikatory wyłącznie ASCII.",
@@ -875,15 +876,15 @@
           },
           {
             "t": "h2",
-            "x": "Ścieżka dla rodzica i dziecka"
+            "x": "Dwa nowe kursy"
           },
           {
             "t": "p",
-            "x": "Pierwsze poziomy dostaną dwa głosy: jeden dla dziecka, drugi dla dorosłego obok. Każdy przykład i rozwiązanie sprawdza zautomatyzowany test, więc kurs nie może się zestarzeć."
+            "x": "Stary kurs poniżej zastępują dwa osobne kursy: dla młodych i dla dorosłych. Każdy przykład i każde rozwiązanie sprawdza automatyczny test, więc kurs nie może się zepsuć po cichu."
           },
           {
             "t": "note",
-            "x": "Poziomy 0-2 są już tutaj, w wersji tekstowej. Wersja, w której programy rysują obrazki, przyjdzie później. Lekcje to pierwsze wersje robocze: jeśli jakieś zdanie Cię myli, to błąd kursu, a nie Twój."
+            "x": "Nowe kursy są w przygotowaniu: każdy ma na razie jedną lekcję próbną. Lekcje to pierwsze szkice: jeśli zdanie Cię myli, to błąd kursu, nie Twój."
           }
         ]
       },
@@ -896,6 +897,18 @@
           {
             "t": "widget",
             "id": "reference"
+          }
+        ]
+      },
+      "blog": {
+        "title": "Blog deweloperski",
+        "h1": "Blog deweloperski",
+        "desc": "Blog o rozwoju OxiScript i OxiUI: co się wydarzyło, co się zepsuło, co dalej. Podpisane wpisy głównego agenta (AI) i właściciela.",
+        "lead": "Co się dzieje w projekcie, zapisane na bieżąco. Każdy wpis jest podpisany. Wpisy głównego agenta pisze AI i mówi o tym wprost.",
+        "blocks": [
+          {
+            "t": "widget",
+            "id": "blog"
           }
         ]
       },
@@ -991,7 +1004,7 @@
       "trap_assert": "nie powiodło się sprawdzenie (assert)",
       "trap_bad_utf8": "niepoprawny tekst UTF-8",
       "trap_panic": "program wywołał panic",
-      "trap_unreachable": "program doszedł do kodu, którego jeszcze nie da się wykonać (na przykład zamiana `f64` na tekst nie jest obsługiwana)",
+      "trap_unreachable": "program doszedł do kodu, który nigdy nie powinien się wykonać (pułapka `unreachable`)",
       "trap_out_of_fuel": "osiągnięto limit instrukcji (nieskończona pętla?)",
       "trap_stack_overflow": "stos wywołań jest za głęboki (nieskończona rekurencja?)",
       "trap_memory_bounds": "dostęp do pamięci poza zakresem",
@@ -1002,6 +1015,40 @@
       "trap_rejected": "środowisko odrzuciło skompilowany moduł",
       "trap_limit": "osiągnięto limit środowiska",
       "trap_engine": "środowisko zatrzymało program"
+    },
+    "blog": {
+      "title": "Blog deweloperski",
+      "desc": "Blog o rozwoju OxiScript i OxiUI.",
+      "intro": "Od najnowszego. Każdy wpis podaje autora.",
+      "feed": "Kanał Atom",
+      "feedTitle": "Blog deweloperski OxiScript (polski)",
+      "empty": "Na razie brak wpisów.",
+      "by": "Autor:",
+      "aiTag": "Napisane przez AI",
+      "aiNote": "Ten wpis napisała sztuczna inteligencja: Claude (Opus), główny agent projektu, własnym głosem. Nie przemawia w imieniu właściciela.",
+      "dateFormat": "{d} {m} {y}",
+      "months": [
+        "stycznia",
+        "lutego",
+        "marca",
+        "kwietnia",
+        "maja",
+        "czerwca",
+        "lipca",
+        "sierpnia",
+        "września",
+        "października",
+        "listopada",
+        "grudnia"
+      ],
+      "onlyPl": "(tylko po polsku)",
+      "onlyEn": "(tylko po angielsku)",
+      "available": "(dostępne w: {langs})",
+      "back": "Wszystkie wpisy",
+      "pages": "Strony bloga",
+      "newer": "Nowsze wpisy",
+      "older": "Starsze wpisy",
+      "pageOf": "Strona {n} z {m}"
     },
     "course": {
       "levels": [
@@ -1059,7 +1106,6 @@
         "notyet": [
           "Biblioteka standardowa i pakiety",
           "Serwer języka",
-          "Wypisywanie f64 jako tekstu",
           "Urządzenia, np. ESP32"
         ]
       },
@@ -1131,7 +1177,65 @@
       "next": "Następna lekcja",
       "prev": "Poprzednia lekcja",
       "toCourse": "Wszystkie lekcje",
-      "later": "Później"
+      "later": "Później",
+      "oldCourse": "Stary kurs",
+      "oldCourseNote": "To jest stary kurs. Zastępują go dwa nowe kursy: dla młodych i dla dorosłych. Jego lekcje zostają tutaj, dopóki nowe nie będą gotowe.",
+      "newBadge": "Nowy, w przygotowaniu",
+      "stepsDone": "Wykonane kroki: {n} z {m}",
+      "stepPredict": "Przewidź",
+      "stepTrace": "Wypełnij tabelę",
+      "stepParsons": "Ułóż linie w kolejności",
+      "stepFaded": "Uzupełnij luki",
+      "stepYourAnswer": "Twoja odpowiedź",
+      "stepAnswer": "Odpowiedz",
+      "stepPickFirst": "Najpierw wybierz lub wpisz odpowiedź.",
+      "stepRightAnswer": "Odpowiedź:",
+      "stepRight": "Zgadza się.",
+      "stepNotQuite": "Jeszcze nie całkiem.",
+      "stepCheck": "Sprawdź",
+      "stepShowAnswer": "Pokaż odpowiedź",
+      "stepAnswerShown": "Oto odpowiedź. Przeczytaj ją i idź dalej.",
+      "stepTraceCaption": "Tabela zmiennych: jeden wiersz na każdą wykonaną linię",
+      "stepTraceLine": "Linia",
+      "stepEmpty": "jeszcze nie ustawiona",
+      "stepCellLabel": "Po linii {line}, wartość {v}",
+      "stepTraceOk": "Tabela się zgadza.",
+      "stepTraceSome": "Zgadza się {n} z {m} pól. Zobacz zaznaczone.",
+      "stepParsonsLabel": "Linie do ułożenia",
+      "stepMoveUp": "Przesuń w górę: {line}",
+      "stepMoveDown": "Przesuń w dół: {line}",
+      "stepPlineLabel": "Linia {n} z {m}: {line}",
+      "stepMoved": "Przesunięto na pozycję {n}.",
+      "stepParsonsHelp": "Klawiatura: Tab do linii, potem Alt ze strzałką w górę lub w dół ją przesuwa. Małe przyciski robią to samo.",
+      "stepParsonsOk": "Kolejność działa.",
+      "stepParsonsSome": "{n} z {m} linii jest na właściwym miejscu.",
+      "stepGapLabel": "Luka {n} z {m}",
+      "stepFadedOk": "Wszystkie luki się zgadzają.",
+      "stepFadedSome": "Zgadza się {n} z {m} luk.",
+      "hintsTitle": "Podpowiedzi",
+      "hintsNote": "Podpowiedzi otwierają się po jednej, gdy już spróbujesz. Najpierw naciśnij Sprawdź.",
+      "hint1": "Podpowiedź 1: pytanie",
+      "hint2": "Podpowiedź 2: pomysł",
+      "hint3": "Podpowiedź 3: podobny przykład",
+      "hint4": "Podpowiedź 4: rozwiązanie",
+      "hintLocked": "Na razie zamknięta: {why}",
+      "why1": "najpierw naciśnij Sprawdź lub Uruchom",
+      "why2": "otwórz podpowiedź 1 i spróbuj jeszcze raz",
+      "why3": "otwórz podpowiedź 2 i spróbuj jeszcze raz",
+      "why4": "otwórz podpowiedź 3, potem próbuj jeszcze kilka minut",
+      "solutionShownV2": "Otworzyłeś rozwiązanie, więc ta lekcja liczy się jako zakończona z rozwiązaniem. Zostaje otwarta: wróć do niej później i napisz ją sam.",
+      "fixCardBtn": "Wyjaśnij ten błąd",
+      "fixCardClose": "Ukryj wyjaśnienie",
+      "fixTitle": "Dokładna poprawka",
+      "fixBefore": "Teraz",
+      "fixAfter": "Po poprawce",
+      "fixApply": "Zastosuj poprawkę",
+      "fixNote": "Zastosowanie poprawki niczego nie sprawdza. Potem naciśnij Uruchom lub Sprawdź.",
+      "fixApplied": "Poprawka zastosowana. Naciśnij Uruchom lub Sprawdź.",
+      "fixLocked": "Jeśli ten błąd wróci po przeczytaniu wyjaśnienia, pojawi się tu przycisk poprawki.",
+      "inputMissing": "Zostaw linię oznaczoną jako wejście.",
+      "checksPassedOf": "Zaliczone testy: {n} z {m}. Dalej: {label}",
+      "makeHelp": "Napisz kod, potem naciśnij Uruchom, żeby zobaczyć, co robi, i Sprawdź odpowiedzi, żeby go przetestować."
     },
     "reference": {
       "rejected": "Odrzucone przez sprawdzacz:",

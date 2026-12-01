@@ -19,6 +19,18 @@ fn r_bridge2_cargo_net_offline_build_passes_offline_twice() {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let target = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ba-8n-r2-offline");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    // The outer build does not necessarily fetch the wasm32 crates of the bridge (fresh CI runners:
+    // nightly run 46575871613). Fetch them first, with the network, exactly as the F5 message tells
+    // users to; the build under test is then really offline.
+    let fetch = Command::new(&cargo)
+        .args(["fetch", "--locked", "--target", "wasm32-unknown-unknown", "--manifest-path"])
+        .arg(&manifest)
+        .output()
+        .expect("run cargo fetch");
+    if !fetch.status.success() {
+        eprintln!("SKIP: cargo fetch failed (no network?): {}", String::from_utf8_lossy(&fetch.stderr));
+        return;
+    }
     let mut cmd = Command::new(cargo);
     cmd.args(["build", "--offline", "--features", "rust-bridge", "--manifest-path"])
         .arg(&manifest)

@@ -1,0 +1,4 @@
+// expect: check_name_2 hardcoded_value
+let {{name}} = "{{valA}}"; // {{input}}
+{{show}}("{{msgHello}}");
+{{show}}("{{valA}}");

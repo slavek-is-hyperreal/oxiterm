@@ -18,6 +18,98 @@ use oxiterm_renderer::document::THTMLDocument;
 use oxiterm_renderer::layout::engine::LayoutEngine;
 use oxiterm_renderer::render::buffer::DoubleBuffer;
 
+/// Most inputs one `.riv` node may bind to page-state keys.
+const RIVE_MAX_INPUTS: usize = 16;
+/// Longest artboard / state machine / animation / input name taken from a page (bytes).
+const RIVE_MAX_NAME: usize = 128;
+
+fn rive_name_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= RIVE_MAX_NAME && !s.chars().any(char::is_control)
+}
+
+/// A state key a Rive input may be bound to: a plain identifier, never a reserved (`_`) key.
+fn rive_key_ok(k: &str) -> bool {
+    !k.is_empty()
+        && k.len() <= 64
+        && !k.starts_with('_')
+        && k.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+/// `Input=key; Other=key2` -> the pairs, capped at [`RIVE_MAX_INPUTS`]; malformed entries are
+/// dropped (a page cannot make the list longer than the cap or reach a reserved key).
+pub fn parse_rive_inputs(raw: &str) -> Vec<(String, String)> {
+    raw.split(';')
+        .filter_map(|e| {
+            let (n, k) = e.split_once('=')?;
+            let (n, k) = (n.trim(), k.trim());
+            (rive_name_ok(n) && rive_key_ok(k)).then(|| (n.to_string(), k.to_string()))
+        })
+        .take(RIVE_MAX_INPUTS)
+        .collect()
+}
+
+/// The playback description of a `.riv` node, sent as the JSON tail of the `0x21` message:
+/// `{"a": artboard, "s": state machine, "m": animation, "f": fit, "i": {input: value}, "x": 1}`.
+///
+/// The invariant (U.Anim 1, U.Rive): a bound key reaches the client only when a page could show it
+/// anyway: no `_` reserved key, no key a `type="password"` input binds, and only a boolean or a
+/// number (a `"true"`/`"3"` string is read as one); anything else is dropped. In strict motion the
+/// node gets `"x": 1` (a static frame) and no input values at all.
+pub fn rive_config(
+    attrs: &oxiterm_proto::dom::NodeAttributes,
+    state: &crate::state::StateManager,
+    secret_keys: &std::collections::HashSet<String>,
+    strict: bool,
+) -> String {
+    use crate::state::StateValue;
+    let name = |v: &Option<String>| v.as_deref().filter(|s| rive_name_ok(s)).map(str::to_string);
+    let fit = attrs
+        .fit
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .filter(|f| matches!(f.as_str(), "contain" | "cover" | "fill" | "fit-width" | "fit-height" | "none" | "scale-down"));
+    let mut inputs = serde_json::Map::new();
+    if !strict {
+        for (input, key) in attrs.rive_inputs.as_deref().map(parse_rive_inputs).unwrap_or_default() {
+            if secret_keys.contains(&key) {
+                continue;
+            }
+            let value = match state.get(&key) {
+                Some(StateValue::Bool(b)) => serde_json::Value::Bool(*b),
+                Some(StateValue::Int(i)) => serde_json::json!(*i),
+                Some(StateValue::Str(s)) if s == "true" => serde_json::Value::Bool(true),
+                Some(StateValue::Str(s)) if s == "false" => serde_json::Value::Bool(false),
+                Some(StateValue::Str(s)) if s.len() <= 32 => match s.parse::<f64>() {
+                    Ok(f) if f.is_finite() => serde_json::json!(f),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            inputs.insert(input, value);
+        }
+    }
+    let mut out = serde_json::Map::new();
+    if let Some(a) = name(&attrs.artboard) {
+        out.insert("a".into(), a.into());
+    }
+    if let Some(s) = name(&attrs.state_machine) {
+        out.insert("s".into(), s.into());
+    }
+    if let Some(m) = name(&attrs.animation) {
+        out.insert("m".into(), m.into());
+    }
+    if let Some(f) = fit {
+        out.insert("f".into(), f.into());
+    }
+    if !inputs.is_empty() {
+        out.insert("i".into(), inputs.into());
+    }
+    if strict {
+        out.insert("x".into(), 1.into());
+    }
+    serde_json::Value::Object(out).to_string()
+}
+
 /// The on-screen text fields (ARIA `textbox` nodes) of `nodes`, clipped to the `cols` x `rows` grid
 /// (wire tag `0x38`). Rects are already screen cells (centering and scroll applied).
 fn collect_text_fields(nodes: &[oxiterm_a11y::AriaNode], focus: Option<u32>, cols: u16, rows: u16, out: &mut Vec<oxiterm_renderer::TextFieldRect>) {
@@ -790,6 +882,49 @@ impl EventLoop {
         false
     }
 
+    /// Largest `(left, top)` a dragged node may take so its margin box stays inside the visible
+    /// parent area (never below 0). `left`/`top` are insets from the direct parent's inner
+    /// edge; the node's own margins count as part of the node (taffy adds `margin-left/top`
+    /// to the inset). Per axis the bound comes from the nearest ancestor (starting with the
+    /// direct parent) that either has an explicit size on that axis or is large enough to hold
+    /// the node; an unsized wrapper that collapsed to 0 is skipped, and the root (the page
+    /// viewport) is the last resort. `None` when the node opted out with
+    /// `drag-bounds="none"`, has no parent or no layout yet.
+    fn drag_limits(&self, target: NodeId) -> Option<(f32, f32)> {
+        let node = self.doc.get_node(target)?;
+        if node.attrs.drag_bounds.as_deref().is_some_and(|v| v.trim().eq_ignore_ascii_case("none")) {
+            return None;
+        }
+        let parent = *self.parent_map.get(&target)?;
+        let layout = self.layout_engine.last_layout.as_ref()?;
+        let (n, p) = (layout.nodes.get(&target)?, layout.nodes.get(&parent)?);
+        let border = |id: NodeId| if self.doc.get_node(id).is_some_and(|d| d.style.border.is_some()) { 1.0_f32 } else { 0.0 };
+        let m = node.style.margin;
+        let (need_w, need_h) = (n.width + m.left + m.right, n.height + m.top + m.bottom);
+        let pb = border(parent);
+        let (mut lim_x, mut lim_y) = (None, None);
+        let mut cur = parent;
+        loop {
+            let Some(a) = layout.nodes.get(&cur) else { break };
+            let ab = border(cur);
+            let sized = self.doc.get_node(cur).map(|d| (d.style.width.is_some(), d.style.height.is_some())).unwrap_or((false, false));
+            let is_root = cur == self.doc.root || !self.parent_map.contains_key(&cur);
+            let room_x = (a.x + a.width - ab) - (p.x + pb);
+            let room_y = (a.y + a.height - ab) - (p.y + pb);
+            if lim_x.is_none() && (sized.0 || is_root || room_x >= need_w) {
+                lim_x = Some((room_x - need_w).max(0.0));
+            }
+            if lim_y.is_none() && (sized.1 || is_root || room_y >= need_h) {
+                lim_y = Some((room_y - need_h).max(0.0));
+            }
+            if (lim_x.is_some() && lim_y.is_some()) || is_root {
+                break;
+            }
+            cur = self.parent_map[&cur];
+        }
+        Some((lim_x?, lim_y?))
+    }
+
     pub fn find_draggable_target(&self, hit_node: NodeId) -> Option<(NodeId, Option<String>, Option<String>, Option<String>)> {
         let mut curr = Some(hit_node);
         while let Some(id) = curr {
@@ -1497,6 +1632,9 @@ impl EventLoop {
                     let target_node = drag.target_node;
                     let state_x = drag.state_x_key.clone();
                     let state_y = drag.state_y_key.clone();
+                    let limits = self.drag_limits(target_node);
+                    let (lim_x, lim_y) = limits.unwrap_or((f32::from(i16::MAX), f32::from(i16::MAX)));
+                    let (lim_xi, lim_yi) = (lim_x.floor() as i32, lim_y.floor() as i32);
                     let (new_left_f, new_top_f, new_left_i, new_top_i) =
                         if let (Some((px, py)), Some((sx, sy))) = (point, drag.start_point) {
                             if self.render_mode() == oxiterm_proto::style::RenderMode::Gui {
@@ -1519,21 +1657,21 @@ impl EventLoop {
                                 let cpy = py.clamp(0.0, max_y);
                                 let csx = sx.clamp(0.0, max_x);
                                 let csy = sy.clamp(0.0, max_y);
-                                let lf = (drag.initial_left_f + (cpx - csx)).clamp(0.0, max_x);
-                                let tf = (drag.initial_top_f + (cpy - csy)).clamp(0.0, max_y);
+                                let lf = (drag.initial_left_f + (cpx - csx)).clamp(0.0, max_x.min(lim_x));
+                                let tf = (drag.initial_top_f + (cpy - csy)).clamp(0.0, max_y.min(lim_y));
                                 (lf, tf, lf.round() as i16, tf.round() as i16)
                             } else {
                                 let dx = mouse.col as i32 - drag.start_mouse_col as i32;
                                 let dy = mouse.row as i32 - drag.start_mouse_row as i32;
-                                let li = (drag.initial_left as i32 + dx).clamp(0, i16::MAX as i32) as i16;
-                                let ti = (drag.initial_top as i32 + dy).clamp(0, i16::MAX as i32) as i16;
+                                let li = (drag.initial_left as i32 + dx).clamp(0, lim_xi.min(i16::MAX as i32)) as i16;
+                                let ti = (drag.initial_top as i32 + dy).clamp(0, lim_yi.min(i16::MAX as i32)) as i16;
                                 (f32::from(li), f32::from(ti), li, ti)
                             }
                         } else {
                             let dx = mouse.col as i32 - drag.start_mouse_col as i32;
                             let dy = mouse.row as i32 - drag.start_mouse_row as i32;
-                            let li = (drag.initial_left as i32 + dx).clamp(0, i16::MAX as i32) as i16;
-                            let ti = (drag.initial_top as i32 + dy).clamp(0, i16::MAX as i32) as i16;
+                            let li = (drag.initial_left as i32 + dx).clamp(0, lim_xi.min(i16::MAX as i32)) as i16;
+                            let ti = (drag.initial_top as i32 + dy).clamp(0, lim_yi.min(i16::MAX as i32)) as i16;
                             (f32::from(li), f32::from(ti), li, ti)
                         };
 
@@ -2366,6 +2504,9 @@ impl EventLoop {
             let start_y = (offset_y as i32) - (self.scroll_offset as i32);
 
             let mut active = Vec::new();
+            let rive_overlay_client = self.session.display_list_client.load(std::sync::atomic::Ordering::SeqCst);
+            let rive_base_dir = self.source_path.as_ref().and_then(|p| p.parent());
+            let rive_app_base = self.session.app_base_dir.read().clone();
             let mut stack = vec![(self.doc.root, start_x, start_y)];
             while let Some((node_id, parent_x, parent_y)) = stack.pop() {
                 if let Some(node) = self.doc.arena.get(node_id) {
@@ -2380,9 +2521,22 @@ impl EventLoop {
                     let content_h = if has_border { rect.height.saturating_sub(2) } else { rect.height };
 
                     if node.tag == oxiterm_proto::dom::NodeTag::Img || node.tag == oxiterm_proto::dom::NodeTag::Video {
-                        // `.riv` is the procedural widget the renderer draws into the cells itself;
-                        // it is not a file for the browser to show.
-                        if let Some(src) = node.attrs.src.as_ref().filter(|s| !s.to_ascii_lowercase().ends_with(".riv")) {
+                        // `.riv`: a display-list client with the Rive runtime plays a file that
+                        // passes the header validator in its own overlay (U.Rive); every other
+                        // client, and any file that fails the check, gets the procedural widget
+                        // the renderer draws into the cells itself.
+                        let riv_ok = |s: &String| {
+                            rive_overlay_client
+                                && node.tag == oxiterm_proto::dom::NodeTag::Img
+                                && content_w > 0
+                                && content_h > 0
+                                && node.attrs.bind_show.as_deref().is_none_or(|c| {
+                                    use oxiterm_proto::dom::StateEvaluator;
+                                    state_guard.evaluate_bind_show(c)
+                                })
+                                && Renderer::rive_overlay_playable(s, rive_base_dir, rive_app_base.as_deref())
+                        };
+                        if let Some(src) = node.attrs.src.as_ref().filter(|s| !s.to_ascii_lowercase().ends_with(".riv") || riv_ok(s)) {
                             // Keep the true (possibly negative) position so media
                             // scrolled partly out of view is clipped by the client
                             // instead of sticking to row/column 0; skip media that
@@ -2399,12 +2553,16 @@ impl EventLoop {
                                 && content_x + i32::from(content_w) > 0
                                 && content_x < i32::from(dims.cols);
                             if visible {
+                                let rive = src.to_ascii_lowercase().ends_with(".riv").then(|| {
+                                    rive_config(&node.attrs, &state_guard, &self.password_keys, self.session.strict_motion.load(std::sync::atomic::Ordering::SeqCst))
+                                });
                                 active.push(MediaRenderInfo {
                                     path: src.clone(),
                                     x: content_x.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
                                     y: content_y.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
                                     width: content_w,
                                     height: content_h,
+                                    rive,
                                 });
                             }
                         }
@@ -2437,6 +2595,7 @@ impl EventLoop {
         let mut profile = self.session.terminal_profile.read().clone();
         profile.is_web = self.session.is_web_client.load(std::sync::atomic::Ordering::SeqCst);
         profile.playback_scope = self.session.id as u64;
+        profile.rive_overlay = self.session.display_list_client.load(std::sync::atomic::Ordering::SeqCst);
         let base_dir = self.source_path.as_ref().and_then(|p| p.parent());
         let app_base_dir = self.session.app_base_dir.read().clone();
         self.buffer.back.clear();
@@ -5514,6 +5673,99 @@ mod tests {
         assert_eq!(session.state.read().get("wy"), Some(&crate::state::StateValue::Str("5".into())));
     }
 
+    /// `drag-bounds` (default `parent`): a dragged window stays fully inside its parent on all
+    /// four sides, in cell and GUI mode, follows a resized parent, pins to 0 when the parent is
+    /// smaller than the window; `drag-bounds="none"` keeps the right/bottom free.
+    #[test]
+    fn test_drag_stays_inside_parent_on_all_sides() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{MouseAction, MouseButton, PointerInput};
+        for gui in [false, true] {
+            for bounds in ["", "drag-bounds=\"none\""] {
+                let thtml = format!(
+                    r#"<box style="width: 60; height: 20;">
+                        <box draggable="true" {bounds} style="position: absolute; left: 10; top: 4; width: 12; height: 4;">
+                            <text>Drag</text>
+                        </box>
+                    </box>"#
+                );
+                let mode = if gui { oxiterm_proto::style::RenderMode::Gui } else { oxiterm_proto::style::RenderMode::Tui };
+                let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse_with_mode(&thtml, mode).unwrap();
+                let session = test_session();
+                *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+                session.display_list_client.store(gui, std::sync::atomic::Ordering::SeqCst);
+                let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+                el.prepare_session();
+                let t = std::cell::Cell::new(1000u64);
+                el.tick(MonoTime::from_millis(t.get()));
+                let win = el.doc.arena.iter().find(|(_, n)| n.attrs.draggable == Some(true)).unwrap().0;
+                let parent = *el.parent_map.get(&win).unwrap();
+                let free = !bounds.is_empty();
+
+                // Press on the window, drag by (dx, dy) cells, release; returns (left, top).
+                let drag = |el: &mut EventLoop, dx: f32, dy: f32| -> (f32, f32) {
+                    let layout = el.layout_engine.last_layout.clone().unwrap();
+                    let (ox, oy) = layout.get_centering_offset(&el.doc, 80, 24);
+                    let r = layout.nodes[&win];
+                    let (sx, sy) = (f32::from(ox) + r.x + 1.5, f32::from(oy) + r.y + 0.5);
+                    let ev = |el: &mut EventLoop, x: f32, y: f32, action| {
+                        t.set(t.get() + 20);
+                        el.handle_event(
+                            InputEvent::PointerEvent(PointerInput { x, y, button: MouseButton::Left, action, modifiers: Default::default() }),
+                            MonoTime::from_millis(t.get()),
+                        );
+                    };
+                    ev(el, sx, sy, MouseAction::Press);
+                    assert!(el.active_drag.is_some(), "gui={gui}: press must start a drag");
+                    ev(el, sx + dx, sy + dy, MouseAction::Move);
+                    ev(el, sx + dx, sy + dy, MouseAction::Release);
+                    let n = el.doc.get_node(win).unwrap();
+                    let pos = (n.style.left.unwrap(), n.style.top.unwrap());
+                    t.set(t.get() + 100);
+                    el.needs_render = true;
+                    el.tick(MonoTime::from_millis(t.get())); // re-layout at the dropped position
+                    pos
+                };
+
+                // Right/bottom: parent 60x20 minus window 12x4 -> (48, 16).
+                let (l, tp) = drag(&mut el, 70.0, 30.0);
+                if free {
+                    assert!(l > 48.0 || tp > 16.0, "gui={gui} none: must stay free, got ({l}, {tp})");
+                    continue;
+                }
+                assert_eq!((l, tp), (48.0, 16.0), "gui={gui}: right/bottom clamp");
+                // Left/top.
+                let (l, tp) = drag(&mut el, -50.0, -18.0);
+                assert_eq!((l, tp), (0.0, 0.0), "gui={gui}: left/top clamp");
+                // Each axis independent: right edge only, then bottom edge only.
+                let (l, tp) = drag(&mut el, 100.0, 0.0);
+                assert_eq!((l, tp), (48.0, 0.0), "gui={gui}: right only");
+                let (l, tp) = drag(&mut el, 0.0, 100.0);
+                assert_eq!((l, tp), (48.0, 16.0), "gui={gui}: bottom only");
+
+                // The parent shrinks: the new limit applies.
+                el.doc.arena.get_mut(parent).unwrap().style.width = Some(40.0);
+                el.doc.arena.get_mut(parent).unwrap().style.height = Some(10.0);
+                el.doc.mark_dirty(parent);
+                el.needs_render = true;
+                t.set(t.get() + 100);
+                el.tick(MonoTime::from_millis(t.get()));
+                let (l, tp) = drag(&mut el, 70.0, 30.0);
+                assert_eq!((l, tp), (28.0, 6.0), "gui={gui}: shrunk parent");
+
+                // The parent is smaller than the window: pinned to 0.
+                el.doc.arena.get_mut(parent).unwrap().style.width = Some(8.0);
+                el.doc.arena.get_mut(parent).unwrap().style.height = Some(2.0);
+                el.doc.mark_dirty(parent);
+                el.needs_render = true;
+                t.set(t.get() + 100);
+                el.tick(MonoTime::from_millis(t.get()));
+                let (l, tp) = drag(&mut el, 70.0, 30.0);
+                assert_eq!((l, tp), (0.0, 0.0), "gui={gui}: parent smaller than the window");
+            }
+        }
+    }
+
     #[test]
     fn test_pointer_press_places_input_caret_for_insert_and_backspace() {
         use crate::clock::MonoTime;
@@ -6017,6 +6269,98 @@ mod tests {
         assert!(!s.contains("hunter2") && !s.contains("typed-secret"), "the password was printed: {s}");
     }
 
+    // ---- U.Rive: real playback, input bindings, what reaches the client -------------------------
+
+    const RIVE_JUICE: &[u8] = include_bytes!("../../examples/assets/rive/juice.riv");
+
+    /// A display-list session on a virtual root with one `.riv` node bound to `lamp`, `_secret`
+    /// (reserved) and `pw` (a password input's key), plus the password input.
+    fn rive_loop(file: &str, bytes: Option<&[u8]>, display_list: bool) -> (EventLoop, Arc<SessionState>) {
+        if let Some(b) = bytes {
+            assert!(oxiterm_renderer::render::renderer::VIRTUAL_FS.insert_capped(std::path::PathBuf::from(file), b.to_vec(), 64, 64 << 20));
+        }
+        let src = format!(
+            r#"<box style="width: 80; height: 24; flex-direction: column;"><img src="{file}" state-machine="Switch" rive-inputs="On=lamp; Level=lvl; Hack=_secret; Pw=pw; Str=label" fit="cover" style="width: 20; height: 6;"/><input type="password" bind-value="pw"/></box>"#
+        );
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(display_list, std::sync::atomic::Ordering::SeqCst);
+        *session.app_base_dir.write() = Some(std::path::PathBuf::new());
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(&src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.render_frame();
+        (el, session)
+    }
+
+    fn rive_set(session: &SessionState, k: &str, v: crate::state::StateValue) {
+        session.state.write().set(k.to_string(), v);
+    }
+
+    #[test]
+    fn rive_node_is_media_only_for_a_display_list_client_and_a_valid_file() {
+        // A cell client never gets the node as media (it keeps the procedural widget).
+        let (el, session) = rive_loop("rv_cell.riv", Some(RIVE_JUICE), false);
+        drop(el);
+        assert!(session.active_media.read().is_empty(), "a cell client must not get a .riv overlay");
+        // A display-list client: not before the file is mounted, never for a stub or a truncated file.
+        let (_el, session) = rive_loop("rv_missing.riv", None, true);
+        assert!(session.active_media.read().is_empty());
+        let (_el, session) = rive_loop("rv_stub.riv", Some(b"RIVE-STUB-01"), true);
+        assert!(session.active_media.read().is_empty(), "a stub must keep the fallback");
+        let (_el, session) = rive_loop("rv_cut.riv", Some(&RIVE_JUICE[..9]), true);
+        assert!(session.active_media.read().is_empty(), "a truncated file must keep the fallback");
+        let (_el, session) = rive_loop("rv_ok.riv", Some(RIVE_JUICE), true);
+        let media = session.active_media.read().clone();
+        assert_eq!(media.len(), 1, "{media:?}");
+        assert_eq!(media[0].path, "rv_ok.riv");
+        assert!(media[0].width > 0 && media[0].height > 0);
+        let cfg: serde_json::Value = serde_json::from_str(media[0].rive.as_deref().expect("playback description")).unwrap();
+        assert_eq!(cfg["s"], "Switch");
+        assert_eq!(cfg["f"], "cover");
+    }
+
+    #[test]
+    fn rive_inputs_follow_the_keys_but_never_reveal_what_a_page_could_not_show() {
+        let (mut el, session) = rive_loop("rv_bind.riv", Some(RIVE_JUICE), true);
+        let cfg = |s: &SessionState| -> serde_json::Value { serde_json::from_str(s.active_media.read()[0].rive.as_deref().unwrap()).unwrap() };
+        assert!(cfg(&session).get("i").is_none(), "no key set: no input value");
+        rive_set(&session, "lamp", crate::state::StateValue::Bool(true));
+        rive_set(&session, "lvl", crate::state::StateValue::Int(3));
+        rive_set(&session, "_secret", crate::state::StateValue::Bool(true)); // reserved key
+        rive_set(&session, "pw", crate::state::StateValue::Int(1234)); // a password input's key
+        rive_set(&session, "label", crate::state::StateValue::Str("hello".to_string())); // a text value
+        el.render_frame();
+        let c = cfg(&session);
+        assert_eq!(c["i"], serde_json::json!({ "On": true, "Level": 3 }), "{c}");
+        // A string that reads as a boolean or a number is accepted; other text never is.
+        rive_set(&session, "lamp", crate::state::StateValue::Str("false".to_string()));
+        rive_set(&session, "lvl", crate::state::StateValue::Str("2.5".to_string()));
+        el.render_frame();
+        assert_eq!(cfg(&session)["i"], serde_json::json!({ "On": false, "Level": 2.5 }));
+        // The password key stays out even when the page also binds it as a plain key elsewhere.
+        assert!(cfg(&session)["i"].get("Pw").is_none() && cfg(&session)["i"].get("Hack").is_none() && cfg(&session)["i"].get("Str").is_none());
+    }
+
+    #[test]
+    fn rive_strict_motion_sends_a_static_frame_and_no_input_values() {
+        let (mut el, session) = rive_loop("rv_strict.riv", Some(RIVE_JUICE), true);
+        session.strict_motion.store(true, std::sync::atomic::Ordering::SeqCst);
+        rive_set(&session, "lamp", crate::state::StateValue::Bool(true));
+        el.render_frame();
+        let c: serde_json::Value = serde_json::from_str(session.active_media.read()[0].rive.as_deref().unwrap()).unwrap();
+        assert_eq!(c["x"], 1);
+        assert!(c.get("i").is_none(), "{c}");
+    }
+
+    #[test]
+    fn rive_inputs_attribute_is_bounded_and_filtered() {
+        let many: String = (0..40).map(|i| format!("In{i}=k{i}")).collect::<Vec<_>>().join("; ");
+        assert_eq!(super::parse_rive_inputs(&many).len(), 16);
+        let odd = super::parse_rive_inputs("a=_hidden; b=ok; c=has space; d=; =e; f=x/y; g=ok.key-1; h\u{7}=ok");
+        assert_eq!(odd, vec![("b".to_string(), "ok".to_string()), ("g".to_string(), "ok.key-1".to_string())]);
+        assert!(super::parse_rive_inputs(&format!("n={}", "k".repeat(65))).is_empty());
+    }
+
     // ---- U.Scroll: scroll boxes (`overflow-y`), wheel routing, keyboard, anchoring ----------
 
     /// 80x24 page: a 10-row scroll box of 30 clickable rows, an input, and a 40-row filler that
@@ -6338,5 +6682,149 @@ mod tests {
         let small = run(150);
         let big = run(1500);
         assert!(big < small * 30, "arrow-key cost grows quadratically: 150 buttons {small:?}, 1500 buttons {big:?} (5 key presses)");
+    }
+
+    // ---- BAD ACTOR 2026-11-30 (gui-fixes): drag-bounds attacks ----
+
+    /// Loads `thtml`, drags the (single) draggable by `(dx, dy)` cells from its second cell and
+    /// returns `(window rect, parent rect)` from the layout after the drop.
+    fn bad_actor_drag(thtml: &str, gui: bool, dx: f32, dy: f32) -> (oxiterm_renderer::layout::types::Rect, oxiterm_renderer::layout::types::Rect) {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{MouseAction, MouseButton, PointerInput};
+        let mode = if gui { oxiterm_proto::style::RenderMode::Gui } else { oxiterm_proto::style::RenderMode::Tui };
+        let doc = oxiterm_renderer::parser::thtml::THTMLParser::parse_with_mode(thtml, mode).unwrap();
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(gui, std::sync::atomic::Ordering::SeqCst);
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.prepare_session();
+        let mut t = 1000u64;
+        el.tick(MonoTime::from_millis(t));
+        let win = el.doc.arena.iter().find(|(_, n)| n.attrs.draggable == Some(true)).unwrap().0;
+        let parent = *el.parent_map.get(&win).unwrap();
+        let layout = el.layout_engine.last_layout.clone().unwrap();
+        let (ox, oy) = layout.get_centering_offset(&el.doc, 80, 24);
+        let r = layout.nodes[&win];
+        let (sx, sy) = (f32::from(ox) + r.x + 1.5, f32::from(oy) + r.y + 0.5);
+        for (x, y, action) in [(sx, sy, MouseAction::Press), (sx + dx, sy + dy, MouseAction::Move), (sx + dx, sy + dy, MouseAction::Release)] {
+            t += 20;
+            el.handle_event(
+                InputEvent::PointerEvent(PointerInput { x, y, button: MouseButton::Left, action, modifiers: Default::default() }),
+                MonoTime::from_millis(t),
+            );
+        }
+        el.needs_render = true;
+        el.tick(MonoTime::from_millis(t + 100));
+        let layout = el.layout_engine.last_layout.clone().unwrap();
+        (layout.nodes[&win], layout.nodes[&parent])
+    }
+
+    /// G-01: the limit ignores the dragged node's own margins. A window with `margin-left: 4;
+    /// margin-top: 2` dragged to the far corner sticks out of its parent by its margins
+    /// (taffy adds the margin to the inset).
+    #[test]
+    fn bad_actor_drag_margin_escapes_parent() {
+        for gui in [false, true] {
+            let (w, p) = bad_actor_drag(
+                r#"<box style="width: 60; height: 20;">
+                    <box draggable="true" style="position: absolute; left: 10; top: 4; width: 12; height: 4; margin-left: 4; margin-top: 2;"><text>Drag</text></box>
+                </box>"#,
+                gui,
+                200.0,
+                200.0,
+            );
+            assert!(
+                w.x + w.width <= p.x + p.width + 0.01 && w.y + w.height <= p.y + p.height + 0.01,
+                "gui={gui}: window {:?} leaves parent {:?} on the right/bottom", (w.x, w.y, w.width, w.height), (p.x, p.y, p.width, p.height)
+            );
+        }
+    }
+
+    /// Held: a bordered + padded parent keeps the window inside the border's inner edge
+    /// (the hardcoded `2.0` matches taffy's 1-cell border on each side), in both modes.
+    #[test]
+    fn bad_actor_drag_bordered_padded_parent_inner_edge() {
+        for gui in [false, true] {
+            let (w, p) = bad_actor_drag(
+                r#"<box style="width: 60; height: 20; border-style: single; padding: 2;">
+                    <box draggable="true" style="position: absolute; left: 10; top: 4; width: 12; height: 4;"><text>Drag</text></box>
+                </box>"#,
+                gui,
+                200.0,
+                200.0,
+            );
+            assert!(w.x + w.width <= p.x + p.width - 1.0 + 0.01, "gui={gui}: right edge {:?} vs parent {:?}", w, p);
+            assert!(w.y + w.height <= p.y + p.height - 1.0 + 0.01, "gui={gui}: bottom edge {:?} vs parent {:?}", w, p);
+        }
+    }
+
+    /// G-02: the containing block is the *direct* parent, even when that parent is an
+    /// unsized wrapper. A window inside a plain `<box>` wrapper (row flex: width 0, only
+    /// the absolute child) can no longer move horizontally at all; on main it moved freely.
+    /// A layout wrapper (very common) silently freezes the window. Note: this matches the branch's
+    /// documented rule ("a parent smaller than the element pins it to 0"); the test encodes the
+    /// proposed policy change (design regression vs main), not a violation of the current doc.
+    #[test]
+    fn bad_actor_drag_unsized_wrapper_freezes_window() {
+        for gui in [false, true] {
+            let (w, _p) = bad_actor_drag(
+                r#"<box style="width: 60; height: 20;">
+                    <box>
+                        <box draggable="true" style="position: absolute; left: 0; top: 0; width: 12; height: 4;"><text>Drag</text></box>
+                    </box>
+                </box>"#,
+                gui,
+                10.0,
+                0.0,
+            );
+            assert!(w.x >= 9.0, "gui={gui}: a 10-cell drag inside a 60-wide page did not move the window (x = {})", w.x);
+        }
+    }
+
+    /// Viewport fallback (G-02): with no sized ancestor at all (plain wrappers up to the root)
+    /// the window can still be dragged over the page.
+    #[test]
+    fn drag_without_sized_ancestor_falls_back_to_viewport() {
+        for gui in [false, true] {
+            let (w, _p) = bad_actor_drag(
+                r#"<box><box draggable="true" style="position: absolute; left: 0; top: 0; width: 12; height: 4;"><text>D</text></box></box>"#,
+                gui,
+                10.0,
+                5.0,
+            );
+            assert!(w.x >= 9.0 && w.y >= 4.0, "gui={gui}: window did not move on both axes: {w:?}");
+        }
+    }
+
+    /// Fuzz: random parent/window sizes, borders, margins and drag deltas (incl. huge and
+    /// negative ones) never panic, and with no margins the window always ends inside the
+    /// parent's inner box when it fits.
+    #[test]
+    fn bad_actor_drag_limits_fuzz_no_panic_and_inside() {
+        let mut seed: u64 = 0x9e3779b97f4a7c15;
+        let mut rnd = |m: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % m
+        };
+        for i in 0..40 {
+            let gui = i % 2 == 0;
+            let (pw, ph) = (rnd(70) + 1, rnd(22) + 1);
+            let (ww, wh) = (rnd(30) + 1, rnd(10) + 1);
+            let border = if rnd(2) == 0 { "border-style: single;" } else { "" };
+            let deltas = [1e9_f32, -1e9, 3.0, -3.0, 0.0, f32::MAX, f32::MIN];
+            let (dx, dy) = (deltas[rnd(7) as usize], deltas[rnd(7) as usize]);
+            let src = format!(
+                r#"<box style="width: {pw}; height: {ph}; {border}"><box draggable="true" style="position: absolute; left: 0; top: 0; width: {ww}; height: {wh};"><text>D</text></box></box>"#
+            );
+            let (w, p) = bad_actor_drag(&src, gui, dx, dy);
+            let b = if border.is_empty() { 0.0 } else { 1.0 };
+            if (ww as f32) <= pw as f32 - 2.0 * b && (wh as f32) <= ph as f32 - 2.0 * b {
+                assert!(w.x + w.width <= p.x + p.width - b + 0.01 && w.y + w.height <= p.y + p.height - b + 0.01,
+                    "case {i} {src} d=({dx},{dy}) gui={gui}: {w:?} outside {p:?}");
+            }
+            assert!(w.x >= p.x - 0.01 && w.y >= p.y - 0.01, "case {i}: left/top escaped");
+        }
     }
 }

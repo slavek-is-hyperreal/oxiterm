@@ -1,0 +1,11 @@
+{
+  "id": "A0.1",
+  "level": "A0",
+  "strictness": "S0",
+  "mode": "output",
+  "goal": "The computer follows lines in order, and a variable remembers a value: read a program with a variable table and write two lines of your own.",
+  "requires": [],
+  "concepts": ["order", "variable", "varTable", "kw:let"],
+  "symbols": ["="],
+  "misconceptions": ["quotes_vs_name", "hardcoded_value", "all_at_once"]
+}

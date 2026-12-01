@@ -222,11 +222,25 @@ impl Canvas<'_> {
 
     fn paint(&mut self, list: &DisplayList) {
         let base_depth = self.clips.len();
-        for item in &list.items {
+        for (i, item) in list.items.iter().enumerate() {
             match item {
-                DisplayItem::Fill { rect, radius, bg, .. } => {
+                DisplayItem::Fill { node, rect, radius, bg, .. } => {
                     if !fin(&[rect.x, rect.y, rect.w, rect.h, *radius]) {
                         continue;
+                    }
+                    // A box with a rounded frame is filled up to the stroke's centre line, in the
+                    // stroke's own shape (same as the GPU and Canvas2D painters).
+                    if let Some(DisplayItem::Border { node: bn, rect: br, radius: brad, chars, .. }) = list.items.get(i + 1) {
+                        if bn == node && br == rect && brad.to_bits() == radius.to_bits() {
+                            if let Some((x0, y0, x1, y1, rad)) = self.rounded_frame(*br, *brad, chars) {
+                                if self.visible(x0, y0, x1, y1, 2.0) {
+                                    if let Some(p) = rr_path(x0, y0, x1, y1, rad) {
+                                        self.fill_path(&p, color::bg(bg), FillRule::Winding);
+                                    }
+                                }
+                                continue;
+                            }
+                        }
                     }
                     if *radius > 0.0 {
                         self.rounded_fill(*rect, *radius, bg);
@@ -476,6 +490,36 @@ impl Canvas<'_> {
 
     // ---- borders ----------------------------------------------------------------------------
 
+    /// Snapped geometry `(x0, y0, x1, y1, radius)` of a frame drawn as a rounded vector stroke
+    /// (through the centres of the border cells), or `None` for any other frame style.
+    fn rounded_frame(&self, rect: RectF, radius: f32, chars: &BorderChars) -> Option<(f64, f64, f64, f64, f64)> {
+        if rect.w <= 0.0 || rect.h <= 0.0 {
+            return None;
+        }
+        let vector_round = radius > 0.0
+            && rect.w >= 2.0
+            && rect.h >= 2.0
+            && ![chars.top, chars.bot, chars.left, chars.right].contains(&' ');
+        if !vector_round && border_style(chars, rect.w, rect.h) != BorderStyle::Rounded {
+            return None;
+        }
+        let lw_dev = self.scale.round().max(1.0);
+        let off = if (lw_dev as i64) % 2 == 1 { 0.5 } else { 0.0 };
+        let snap = |v: f64| lim(v).round() + off;
+        let (xf, yf, wf, hf) = (f64::from(rect.x), f64::from(rect.y), f64::from(rect.w), f64::from(rect.h));
+        let cx0 = (xf + 0.5) * self.cw;
+        let cx1 = (xf + wf - 0.5) * self.cw;
+        let cy0 = (yf + 0.5) * self.ch;
+        let cy1 = (yf + hf - 0.5) * self.ch;
+        let want = if vector_round { f64::from(radius) * self.cw } else { self.cw.min(self.ch) / 2.0 };
+        let rad = want.min((cx1 - cx0) / 2.0).min((cy1 - cy0) / 2.0).max(0.0);
+        let (sx0, sy0, sx1, sy1) = (snap(cx0), snap(cy0), snap(cx1), snap(cy1));
+        if sx1 < sx0 || sy1 < sy0 {
+            return None;
+        }
+        Some((sx0, sy0, sx1, sy1, rad.min((sx1 - sx0) / 2.0).min((sy1 - sy0) / 2.0)))
+    }
+
     fn border(&mut self, rect: RectF, radius: f32, chars: &BorderChars, fg: &AnsiColor, bg: &AnsiColor) {
         if rect.w <= 0.0 || rect.h <= 0.0 {
             return;
@@ -491,14 +535,13 @@ impl Canvas<'_> {
             && w >= 2.0
             && h >= 2.0
             && ![chars.top, chars.bot, chars.left, chars.right].contains(&' ');
-        if vector_round {
-            // Ring between the rounded outer silhouette and the rect one cell inside it.
-            let (px, py, pw, ph, rad) = self.rounded_px(rect, radius);
+        if let Some((fx0, fy0, fx1, fy1, frad)) = self.rounded_frame(rect, radius, chars) {
+            // Ring between the stroke's centre line and the cell box's inner line.
             let mut pb = PathBuilder::new();
-            if let Some(outer) = rr_path(px, py, px + pw, py + ph, rad) {
+            if let Some(outer) = rr_path(fx0, fy0, fx1, fy1, frad) {
                 pb.push_path(&outer);
-                let (ix0, iy0) = (px + self.cw, py + self.ch);
-                let (ix1, iy1) = (px + pw - self.cw, py + ph - self.ch);
+                let (ix0, iy0) = (fx0 + self.cw / 2.0, fy0 + self.ch / 2.0);
+                let (ix1, iy1) = (fx1 - self.cw / 2.0, fy1 - self.ch / 2.0);
                 if ix1 > ix0 && iy1 > iy0 {
                     if let Some(inner) = rr_path(ix0, iy0, ix1, iy1, 0.0) {
                         pb.push_path(&inner);

@@ -1,0 +1,171 @@
+// The dev blog of oxiscript.slavekm.pl (stage 8.Blog, decision D-22).
+// Posts: sites/blog/posts/YYYY-MM-DD-slug/{pl.md,en.md}; a post may exist in one language only.
+// Rules (owner): a post is signed by exactly one author of sites/blog/authors.json; an unsigned post or an unknown author fails the build.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { mdToHtml, esc, parseLesson } from '../course/md.mjs';
+
+export const BLOG_DIR = path.dirname(fileURLToPath(import.meta.url));
+// SITES_BLOG_DIR: test hook (sites/test/blog_onelang.mjs builds a fixture blog)
+export const POSTS_DIR = process.env.SITES_BLOG_DIR || path.join(BLOG_DIR, 'posts');
+export const CONFIG = JSON.parse(fs.readFileSync(path.join(BLOG_DIR, 'authors.json'), 'utf8'));
+export const POST_LANGS = ['pl', 'en'];
+const SLUG = /^(\d{4}-\d{2}-\d{2})-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+const validDate = (s) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+};
+
+/** Parses and validates one post file. Throws on an unsigned post, an unknown author, a missing field or a bad date. */
+export function parsePost(text, where, dirDate, config = CONFIG) {
+  const { meta, body } = parseLesson(text);
+  const bad = (m) => { throw new Error(`blog: ${where}: ${m}`); };
+  if (!meta.author || !meta.author.trim()) bad('unsigned post: front matter has no `author`');
+  if (!Object.prototype.hasOwnProperty.call(config.authors, meta.author)) bad(`unknown author ${JSON.stringify(meta.author)} (allowed: ${Object.keys(config.authors).map((a) => JSON.stringify(a)).join(', ')})`);
+  for (const k of ['title', 'date', 'summary']) if (!meta[k] || !meta[k].trim()) bad(`front matter has no \`${k}\``);
+  if (!validDate(meta.date)) bad(`bad date ${JSON.stringify(meta.date)} (YYYY-MM-DD)`);
+  if (meta.date !== dirDate) bad(`date ${meta.date} differs from the directory date ${dirDate}`);
+  if (!body.trim()) bad('empty post');
+  let fenced = false;
+  for (const l of body.split('\n')) {
+    if (/^```/.test(l)) fenced = !fenced;
+    else if (!fenced && /^# /.test(l)) bad('a `# ` heading in the body (the title is the h1; start at `## `)');
+  }
+  const tags = (meta.tags || '').split(',').map((s) => s.trim()).filter(Boolean);
+  for (const t of tags) if (!/^[a-z0-9][a-z0-9-]*$/.test(t)) bad(`bad tag ${JSON.stringify(t)}`);
+  return { title: meta.title.trim(), author: meta.author, ai: !!config.authors[meta.author].ai, date: meta.date, summary: meta.summary.trim(), tags, body };
+}
+
+/** All posts, newest first: [{ slug, date, text: { pl?, en? } }]. */
+export function loadPosts(dir = POSTS_DIR, config = CONFIG) {
+  const posts = [];
+  if (!fs.existsSync(dir)) return posts;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!ent.isDirectory()) throw new Error(`blog: ${ent.name}: stray file in the posts directory (a post is a directory YYYY-MM-DD-slug/)`);
+    const m = SLUG.exec(ent.name);
+    if (!m) throw new Error(`blog: ${ent.name}: bad directory name (YYYY-MM-DD-slug, lower case)`);
+    const text = {};
+    for (const f of fs.readdirSync(path.join(dir, ent.name))) {
+      const l = /^(pl|en)\.md$/.exec(f);
+      if (!l) throw new Error(`blog: ${ent.name}/${f}: only pl.md and en.md are allowed`);
+      text[l[1]] = parsePost(fs.readFileSync(path.join(dir, ent.name, f), 'utf8'), `${ent.name}/${f}`, m[1], config);
+    }
+    if (!Object.keys(text).length) throw new Error(`blog: ${ent.name}: no pl.md or en.md`);
+    posts.push({ slug: ent.name, date: m[1], text });
+  }
+  return posts.sort((a, b) => (a.slug < b.slug ? 1 : -1));
+}
+
+/** The version of a post a reader of `lang` is sent to: its own language, else English, else Polish. */
+export const versionOf = (post, lang) => (post.text[lang] ? lang : post.text.en ? 'en' : 'pl');
+
+const xmlClean = (s) => String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '');
+
+/** Builds /blog/page/N/, every post page and the Atom feeds; returns the generated pages and `indexHtml(lang)` for the /blog/ widget. */
+export function buildBlog(env) {
+  const { site, LANGS, T, layout, pagePath, pre, write, out, ORIGIN, langName, ctx, posts } = env;
+  const pages = [];
+  const B = (lang, k) => T(lang, `oxiscript.blog.${k}`);
+  const perPage = Number(process.env.SITES_BLOG_PER_PAGE) || CONFIG.perPage; // env: test hook (pagination)
+  const pageCount = Math.max(1, Math.ceil(posts.length / perPage));
+  const idOf = (n) => (n === 1 ? 'blog' : `blog/page/${n}`);
+  const postId = (p) => `blog/${p.slug}`;
+  const dateHtml = (lang, d) => {
+    const [y, m, day] = d.split('-').map(Number);
+    return `<time datetime="${d}">${esc(B(lang, 'dateFormat').replace('{d}', day).replace('{m}', B(lang, 'months')[m - 1]).replace('{y}', y))}</time>`;
+  };
+  const bylineHtml = (lang, v) => `<p class="byline"><span class="by">${esc(B(lang, 'by'))} <span class="author" data-author="${esc(v.author)}">${esc(v.author)}</span></span> &middot; ${dateHtml(lang, v.date)}${v.ai ? ` &middot; <span class="ai-tag">${esc(B(lang, 'aiTag'))}</span>` : ''}</p>`;
+  const feedHref = (lang) => `${pagePath(lang, 'blog')}feed.xml`;
+  const noteFor = (lang, post) => {
+    if (post.text[lang]) return '';
+    const have = POST_LANGS.filter((l) => post.text[l]);
+    if (have.length === 1 && lang !== 'la') return B(lang, have[0] === 'pl' ? 'onlyPl' : 'onlyEn');
+    return B(lang, 'available').replace('{langs}', have.map(langName).join(', '));
+  };
+
+  const itemHtml = (lang, post) => {
+    const vl = versionOf(post, lang);
+    const v = post.text[vl];
+    const note = noteFor(lang, post);
+    const other = vl !== lang ? ` lang="${vl}"` : '';
+    return `<article class="post-item"><h2 class="post-title"><a href="${pagePath(vl, postId(post))}"${other}${vl !== lang ? ` hreflang="${vl}"` : ''}>${esc(v.title)}</a></h2>${bylineHtml(lang, v)}<p${other}>${esc(v.summary)}</p>${note ? `<p class="note">${esc(note)}</p>` : ''}</article>`;
+  };
+  const pagerHtml = (lang, n) => {
+    if (pageCount === 1) return '';
+    const a = (k, label) => `<a class="btn" href="${pagePath(lang, idOf(k))}">${esc(label)}</a>`;
+    return `<nav class="pager" aria-label="${esc(B(lang, 'pages'))}">${n > 1 ? a(n - 1, B(lang, 'newer')) : ''}<span class="note">${esc(B(lang, 'pageOf').replace('{n}', n).replace('{m}', pageCount))}</span>${n < pageCount ? a(n + 1, B(lang, 'older')) : ''}</nav>`;
+  };
+  const indexHtml = (lang, n = 1) => {
+    const slice = posts.slice((n - 1) * perPage, n * perPage);
+    const head = `<p class="note">${esc(B(lang, 'intro'))} <a href="${feedHref(lang)}">${esc(B(lang, 'feed'))}</a></p>`;
+    return head + (slice.length ? slice.map((p) => itemHtml(lang, p)).join('') : `<p>${esc(B(lang, 'empty'))}</p>`) + pagerHtml(lang, n);
+  };
+
+  const emit = (lang, id, page, avail) => {
+    const headExtra = `<link rel="alternate" type="application/atom+xml" title="${esc(B(lang, 'feedTitle'))}" href="${feedHref(lang)}">`;
+    write(path.join(out, pagePath(lang, id), 'index.html'), layout(site, lang, id, page, { ...ctx, extraScript: '', noView: true, headExtra, langAvail: avail }));
+    pages.push({ lang, id });
+  };
+  const html = (h) => ({ t: 'html', html: h });
+  const fence = (l, code) => pre(code, l === 'oxs-err' ? 'oxs' : l);
+
+  for (const lang of LANGS) {
+    for (let n = 2; n <= pageCount; n++) {
+      emit(lang, idOf(n), { title: `${B(lang, 'title')} (${n})`, h1: B(lang, 'title'), lead: '', desc: B(lang, 'desc'), blocks: [html(indexHtml(lang, n))] }, LANGS);
+    }
+  }
+  for (const post of posts) {
+    const avail = LANGS.filter((l) => post.text[l]);
+    for (const lang of avail) {
+      const v = post.text[lang];
+      const crumbs = `<p class="crumbs"><a href="${pagePath(lang, 'blog')}">${esc(B(lang, 'title'))}</a></p>`;
+      const ai = v.ai ? `<p class="ai-note" role="note"><strong>${esc(B(lang, 'aiTag'))}.</strong> ${esc(B(lang, 'aiNote'))}</p>` : '';
+      const tags = v.tags.length ? `<p class="note tags">${v.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join(' ')}</p>` : '';
+      const back = `<p class="links lesson-nav"><a class="btn" href="${pagePath(lang, 'blog')}">${esc(B(lang, 'back'))}</a> <a class="btn" href="${feedHref(lang)}">${esc(B(lang, 'feed'))}</a></p>`;
+      emit(lang, postId(post), {
+        title: v.title, h1: v.title, lead: '', desc: v.summary,
+        blocks: [html(crumbs), html(bylineHtml(lang, v) + ai + tags), html(`<article class="post-body doc">${mdToHtml(v.body, { shift: 0, fence })}</article>`), html(back)],
+      }, avail);
+    }
+  }
+
+  // Atom feeds: one per language, newest `feedEntries` posts, deterministic (no build time inside)
+  const host = new URL(ORIGIN[site]).hostname;
+  for (const lang of LANGS) {
+    const origin = ORIGIN[site];
+    const entries = posts.slice(0, CONFIG.feedEntries).map((post) => {
+      const vl = versionOf(post, lang);
+      const v = post.text[vl];
+      const note = noteFor(lang, post);
+      const content = `${v.ai ? `<p><em>${esc(T(vl, 'oxiscript.blog.aiTag'))}. ${esc(T(vl, 'oxiscript.blog.aiNote'))}</em></p>` : ''}${mdToHtml(v.body, { shift: 1, fence: (l, code) => `<pre><code>${esc(code)}</code></pre>` })}`;
+      return `<entry xml:lang="${vl}">
+<id>tag:${host},${post.date}:${lang}/${post.slug}</id>
+<title>${esc(xmlClean(v.title))}${note ? ` ${esc(note)}` : ''}</title>
+<link rel="alternate" type="text/html" href="${esc(origin + pagePath(vl, postId(post)))}"/>
+<published>${post.date}T00:00:00Z</published>
+<updated>${post.date}T00:00:00Z</updated>
+<author><name>${esc(xmlClean(v.author))}</name></author>${v.tags.map((t) => `\n<category term="${esc(t)}"/>`).join('')}
+<summary>${esc(xmlClean(v.summary))}</summary>
+<content type="html">${esc(xmlClean(content))}</content>
+</entry>`;
+    });
+    const updated = posts.length ? `${posts[0].date}T00:00:00Z` : '2026-12-01T00:00:00Z';
+    write(path.join(out, feedHref(lang)), `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="${lang}">
+<id>tag:${host},2026-12-01:blog/${lang}</id>
+<title>${esc(B(lang, 'feedTitle'))}</title>
+<subtitle>${esc(B(lang, 'desc'))}</subtitle>
+<link rel="self" type="application/atom+xml" href="${esc(origin + feedHref(lang))}"/>
+<link rel="alternate" type="text/html" href="${esc(origin + pagePath(lang, 'blog'))}"/>
+<updated>${updated}</updated>
+<author><name>${esc(CONFIG.feedAuthor)}</name></author>
+${entries.join('\n')}
+</feed>
+`);
+  }
+  return { pages, indexHtml };
+}

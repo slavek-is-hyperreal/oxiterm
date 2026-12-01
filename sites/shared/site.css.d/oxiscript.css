@@ -36,3 +36,59 @@ details.hint[open] > summary { margin-bottom: 6px; }
 .doc h2 { margin-top: 1.8em; } .doc table { font-size: 0.92rem; }
 @media (max-width: 599px) { .checks li { grid-template-columns: 1.4em 1fr; } .checks .state { grid-column: 2; } }
 [hidden] { display: none !important; }
+
+/* course v2 (D-46): steps, hint ladders, the old-course notice */
+.oldcourse { border: 1px dashed var(--warn); color: var(--warn); border-radius: 6px; padding: 8px 12px; font-size: 0.92rem; margin: 12px 0; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.steps-progress { color: var(--muted); font-size: 0.92rem; margin: 0; }
+.step { border: 1px solid var(--line); border-left: 4px solid var(--pat); border-radius: 8px; background: var(--card); padding: 4px 16px 14px; margin: 16px 0; max-width: 46rem; }
+.step-kind { font-family: var(--mono); font-size: 0.82rem; color: var(--pat); letter-spacing: 0.04em; text-transform: uppercase; margin: 10px 0 0; }
+.step-q { font-weight: 600; margin: 4px 0 8px; }
+.step-form fieldset { border: 0; padding: 0; margin: 0 0 8px; }
+.step-opt { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; min-height: 44px; }
+.step-opt input { margin-top: 0.45em; width: 1.2em; height: 1.2em; flex: none; }
+.step-opt label { cursor: pointer; flex: 1; }
+.step-in, .step-cell, .step-gap { font: 0.95rem var(--mono); background: var(--code-bg); color: var(--fg); border: 2px solid var(--ctl); border-radius: 6px; padding: 4px 8px; min-height: 36px; min-width: 0; }
+.step-lbl { display: block; margin: 4px 0; }
+.step-in { width: min(16rem, 100%); }
+.step-cell { width: 4.2rem; max-width: 100%; }
+.step-trace th, .step-trace td { padding: 6px 8px; }
+.step-linetxt { overflow-wrap: anywhere; }
+.step-gap { padding: 0 6px; min-height: 28px; }
+.step-cell[data-state="bad"], .step-gap[data-state="bad"] { border-color: var(--err); }
+.step-result { margin-top: 10px; border-left: 4px solid var(--warn); padding: 2px 12px; }
+.step-result[data-state="ok"] { border-left-color: var(--ok); }
+.step-verdict { font-weight: 700; margin: 4px 0; }
+.step-code { font: 0.9rem/1.5 var(--mono); background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 8px 40px; margin: 8px 0; overflow: auto; }
+.step-trace th, .step-trace td { vertical-align: middle; }
+.step-linetxt { display: block; font-size: 0.8rem; color: var(--muted); background: none; padding: 0; }
+.step-parsons { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.step-pline { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--ctl); border-radius: 8px; background: var(--code-bg); padding: 4px 4px 4px 12px; }
+.step-pline code { background: none; padding: 0; overflow-wrap: anywhere; }
+.step-pline[data-state="ok"] { border-color: var(--ok); }
+.step-pline[data-state="bad"] { border-color: var(--err); }
+.step-pline .mvs { display: flex; gap: 4px; flex: none; }
+.btn.mv { min-width: 44px; padding: 0; }
+.step-faded { white-space: pre; }
+.step-bar { margin: 8px 0 0; }
+.ladder .rung { margin: 8px 0; }
+.ladder .rung[data-state="locked"] .btn { opacity: 0.7; }
+.rung-body { border-left: 4px solid var(--pat); padding: 2px 12px; margin: 6px 0; max-width: 46rem; }
+.learner-sentence { font-weight: 600; margin-bottom: 4px; }
+.fixrung { margin-top: 8px; }
+.fixbox { border: 2px solid var(--warn); border-radius: 8px; padding: 4px 12px 10px; margin: 8px 0; background: var(--card); }
+.btn.small { min-height: 36px; padding: 2px 12px; font-size: 0.9rem; }
+.card-explain { border: 1px solid var(--pat); border-radius: 8px; padding: 2px 12px; margin: 8px 0; }
+.course-new h2 .badge { vertical-align: middle; font-size: 0.7rem; }
+/* dev blog (8.Blog) */
+.post-item { border-top: 1px solid var(--line); padding: 4px 0 14px; max-width: 72ch; }
+.post-title { margin: 14px 0 4px; font-size: 1.25rem; }
+.post-title::before, .post-title::after { content: none; }
+.byline { color: var(--muted); font-size: 0.92rem; margin: 2px 0 8px; overflow-wrap: anywhere; }
+.byline .author { color: var(--fg); font-weight: 600; }
+.ai-tag { border: 1px solid var(--pat); color: var(--pat); border-radius: 999px; padding: 0 8px; font-size: 0.82rem; white-space: nowrap; }
+.ai-note { border-left: 4px solid var(--pat); background: var(--card); padding: 8px 12px; margin: 10px 0; max-width: 68ch; font-size: 0.95rem; }
+.post-body p, .post-body li { max-width: 68ch; }
+.post-body h2 { margin-top: 1.6em; }
+.tag { border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; }
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 20px 0; }

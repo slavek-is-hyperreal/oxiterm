@@ -1,0 +1,53 @@
+size 80x24
+== glyphs
+|┌──────────────────────────────────────────────────────────────────────────────┐|
+|│  Rive: real .riv playback (GUI + local mode)                        < Media  │|
+|└──────────────────────────────────────────────────────────────────────────────┘|
+||
+| ╭────────────────╮ ╭────────────────╮ ╭────────────────╮ ╭────────────────╮|
+| │                │ │                │ │                │ │                │|
+| │     Switch     │ │      Juice     │ │     Knight     │ │       Car      │|
+| │                │ │                │ │                │ │                │|
+| │ █▀▀▀▀▀▀▀▀▀▀▀▀▄ │ │ █▀▀▀▀▀▀▀▀▀▀▀▀▄ │ │ █▀▀▀▀▀▀▀▀▀▀▀▀▄ │ │ █▀▀▀▀▀▀▀▀▀▀▀▀▄ │|
+| │ █▀██████▀█████ │ │ █▀██████▀█████ │ │ █▀██████▀█████ │ │ █▀██████▀█████ │|
+| │ ██████████████ │ │ ██████████████ │ │ ██████████████ │ │ ██████████████ │|
+| │ █▀██████▀█████ │ │ █▀██████▀█████ │ │ █▀██████▀█████ │ │ █▀██████▀█████ │|
+| │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │|
+| │      lamp      │ │      walk      │ │     moving     │ │    bouncing    │|
+| │                │ │                │ │                │ │                │|
+| ╰────────────────╯ ╰────────────────╯ ╰────────────────╯ ╰────────────────╯|
+||
+| ┌───────────┐ ┌────────────┐ ┌────────────────┐ ┌────────────────┐ ┌──────────┐|
+| │ [lamp on] │ │ [lamp off] │ │ [knight walks] │ │ [knight stops] │ │ [attack] │|
+| └───────────┘ └────────────┘ └────────────────┘ └────────────────┘ └──────────┘|
+||
+|  Cells and SSH show a toggle; the GUI client plays the real file.|
+||
+||
+== skip
+== styles
+0: 0-79 fg=c238 bg=c235
+1: 0-0 fg=c238 bg=c235 | 1-2 fg=c15 bg=c235 | 3-45 fg=c141 bg=c235 | 46-69 fg=c15 bg=c235 | 70-76 fg=c240 bg=c235 | 77-78 fg=c15 bg=c235 | 79-79 fg=c238 bg=c235
+2: 0-79 fg=c238 bg=c235
+3: 0-79 fg=c15 bg=c234
+4: 0-0 fg=c15 bg=c234 | 1-18 fg=c214 bg=c234 | 19-19 fg=c15 bg=c234 | 20-37 fg=c78 bg=c234 | 38-38 fg=c15 bg=c234 | 39-56 fg=c203 bg=c234 | 57-57 fg=c15 bg=c234 | 58-75 fg=c75 bg=c234 | 76-79 fg=c15 bg=c234
+5: 0-0 fg=c15 bg=c234 | 1-1 fg=c214 bg=c234 | 2-17 fg=c15 bg=c234 | 18-18 fg=c214 bg=c234 | 19-19 fg=c15 bg=c234 | 20-20 fg=c78 bg=c234 | 21-36 fg=c15 bg=c234 | 37-37 fg=c78 bg=c234 | 38-38 fg=c15 bg=c234 | 39-39 fg=c203 bg=c234 | 40-55 fg=c15 bg=c234 | 56-56 fg=c203 bg=c234 | 57-57 fg=c15 bg=c234 | 58-58 fg=c75 bg=c234 | 59-74 fg=c15 bg=c234 | 75-75 fg=c75 bg=c234 | 76-79 fg=c15 bg=c234
+6: 0-0 fg=c15 bg=c234 | 1-1 fg=c214 bg=c234 | 2-6 fg=c15 bg=c234 | 7-12 fg=c214 bg=c234 | 13-17 fg=c15 bg=c234 | 18-18 fg=c214 bg=c234 | 19-19 fg=c15 bg=c234 | 20-20 fg=c78 bg=c234 | 21-26 fg=c15 bg=c234 | 27-31 fg=c78 bg=c234 | 32-36 fg=c15 bg=c234 | 37-37 fg=c78 bg=c234 | 38-38 fg=c15 bg=c234 | 39-39 fg=c203 bg=c234 | 40-44 fg=c15 bg=c234 | 45-50 fg=c203 bg=c234 | 51-55 fg=c15 bg=c234 | 56-56 fg=c203 bg=c234 | 57-57 fg=c15 bg=c234 | 58-58 fg=c75 bg=c234 | 59-65 fg=c15 bg=c234 | 66-68 fg=c75 bg=c234 | 69-74 fg=c15 bg=c234 | 75-75 fg=c75 bg=c234 | 76-79 fg=c15 bg=c234
+7: 0-0 fg=c15 bg=c234 | 1-1 fg=c214 bg=c234 | 2-17 fg=c15 bg=c234 | 18-18 fg=c214 bg=c234 | 19-19 fg=c15 bg=c234 | 20-20 fg=c78 bg=c234 | 21-36 fg=c15 bg=c234 | 37-37 fg=c78 bg=c234 | 38-38 fg=c15 bg=c234 | 39-39 fg=c203 bg=c234 | 40-55 fg=c15 bg=c234 | 56-56 fg=c203 bg=c234 | 57-57 fg=c15 bg=c234 | 58-58 fg=c75 bg=c234 | 59-74 fg=c15 bg=c234 | 75-75 fg=c75 bg=c234 | 76-79 fg=c15 bg=c234
+8: 0-0 fg=c15 bg=c234 | 1-1 fg=c214 bg=c234 | 2-2 fg=c15 bg=c234 | 3-3 fg=c240 bg=reset | 4-5 fg=c240 bg=c235 | 6-9 fg=c240 bg=c231 | 10-15 fg=c240 bg=c235 | 16-16 fg=c240 bg=reset | 17-17 fg=c15 bg=c234 | 18-18 fg=c214 bg=c234 | 19-19 fg=c15 bg=c234 | 20-20 fg=c78 bg=c234 | 21-21 fg=c15 bg=c234 | 22-22 fg=c240 bg=reset | 23-24 fg=c240 bg=c235 | 25-28 fg=c240 bg=c231 | 29-34 fg=c240 bg=c235 | 35-35 fg=c240 bg=reset | 36-36 fg=c15 bg=c234 | 37-37 fg=c78 bg=c234 | 38-38 fg=c15 bg=c234 | 39-39 fg=c203 bg=c234 | 40-40 fg=c15 bg=c234 | 41-41 fg=c240 bg=reset | 42-43 fg=c240 bg=c235 | 44-47 fg=c240 bg=c231 | 48-53 fg=c240 bg=c235 | 54-54 fg=c240 bg=reset | 55-55 fg=c15 bg=c234 | 56-56 fg=c203 bg=c234 | 57-57 fg=c15 bg=c234 | 58-58 fg=c75 bg=c234 | 59-59 fg=c15 bg=c234 | 60-60 fg=c240 bg=reset | 61-62 fg=c240 bg=c235 | 63-66 fg=c240 bg=c231 | 67-72 fg=c240 bg=c235 | 73-73 fg=c240 bg=reset | 74-74 fg=c15 bg=c234 | 75-75 fg=c75 bg=c234 | 76-79 fg=c15 bg=c234
+9: 0-0 fg=c15 bg=c234 | 1-1 fg=c214 bg=c234 | 2-2 fg=c15 bg=c234 | 3-3 fg=c240 bg=reset | 4-4 fg=c235 bg=c231 | 5-10 fg=c231 bg=reset | 11-11 fg=c235 bg=c231 | 12-15 fg=c235 bg=reset | 16-16 fg=c240 bg=reset | 17-17 fg=c15 bg=c234 | 18-18 fg=c214 bg=c234 | 19-19 fg=c15 bg=c234 | 20-20 fg=c78 bg=c234 | 21-21 fg=c15 bg=c234 | 22-22 fg=c240 bg=reset | 23-23 fg=c235 bg=c231 | 24-29 fg=c231 bg=reset | 30-30 fg=c235 bg=c231 | 31-34 fg=c235 bg=reset | 35-35 fg=c240 bg=reset | 36-36 fg=c15 bg=c234 | 37-37 fg=c78 bg=c234 | 38-38 fg=c15 bg=c234 | 39-39 fg=c203 bg=c234 | 40-40 fg=c15 bg=c234 | 41-41 fg=c240 bg=reset | 42-42 fg=c235 bg=c231 | 43-48 fg=c231 bg=reset | 49-49 fg=c235 bg=c231 | 50-53 fg=c235 bg=reset | 54-54 fg=c240 bg=reset | 55-55 fg=c15 bg=c234 | 56-56 fg=c203 bg=c234 | 57-57 fg=c15 bg=c234 | 58-58 fg=c75 bg=c234 | 59-59 fg=c15 bg=c234 | 60-60 fg=c240 bg=reset | 61-61 fg=c235 bg=c231 | 62-67 fg=c231 bg=reset | 68-68 fg=c235 bg=c231 | 69-72 fg=c235 bg=reset | 73-73 fg=c240 bg=reset | 74-74 fg=c15 bg=c234 | 75-75 fg=c75 bg=c234 | 76-79 fg=c15 bg=c234
+10: 0-0 fg=c15 bg=c234 | 1-1 fg=c214 bg=c234 | 2-2 fg=c15 bg=c234 | 3-3 fg=c240 bg=reset | 4-11 fg=c231 bg=reset | 12-15 fg=c235 bg=reset | 16-16 fg=c240 bg=reset | 17-17 fg=c15 bg=c234 | 18-18 fg=c214 bg=c234 | 19-19 fg=c15 bg=c234 | 20-20 fg=c78 bg=c234 | 21-21 fg=c15 bg=c234 | 22-22 fg=c240 bg=reset | 23-30 fg=c231 bg=reset | 31-34 fg=c235 bg=reset | 35-35 fg=c240 bg=reset | 36-36 fg=c15 bg=c234 | 37-37 fg=c78 bg=c234 | 38-38 fg=c15 bg=c234 | 39-39 fg=c203 bg=c234 | 40-40 fg=c15 bg=c234 | 41-41 fg=c240 bg=reset | 42-49 fg=c231 bg=reset | 50-53 fg=c235 bg=reset | 54-54 fg=c240 bg=reset | 55-55 fg=c15 bg=c234 | 56-56 fg=c203 bg=c234 | 57-57 fg=c15 bg=c234 | 58-58 fg=c75 bg=c234 | 59-59 fg=c15 bg=c234 | 60-60 fg=c240 bg=reset | 61-68 fg=c231 bg=reset | 69-72 fg=c235 bg=reset | 73-73 fg=c240 bg=reset | 74-74 fg=c15 bg=c234 | 75-75 fg=c75 bg=c234 | 76-79 fg=c15 bg=c234
+11: 0-0 fg=c15 bg=c234 | 1-1 fg=c214 bg=c234 | 2-2 fg=c15 bg=c234 | 3-3 fg=c240 bg=reset | 4-4 fg=c231 bg=c235 | 5-10 fg=c231 bg=reset | 11-11 fg=c231 bg=c235 | 12-15 fg=c235 bg=reset | 16-16 fg=c240 bg=reset | 17-17 fg=c15 bg=c234 | 18-18 fg=c214 bg=c234 | 19-19 fg=c15 bg=c234 | 20-20 fg=c78 bg=c234 | 21-21 fg=c15 bg=c234 | 22-22 fg=c240 bg=reset | 23-23 fg=c231 bg=c235 | 24-29 fg=c231 bg=reset | 30-30 fg=c231 bg=c235 | 31-34 fg=c235 bg=reset | 35-35 fg=c240 bg=reset | 36-36 fg=c15 bg=c234 | 37-37 fg=c78 bg=c234 | 38-38 fg=c15 bg=c234 | 39-39 fg=c203 bg=c234 | 40-40 fg=c15 bg=c234 | 41-41 fg=c240 bg=reset | 42-42 fg=c231 bg=c235 | 43-48 fg=c231 bg=reset | 49-49 fg=c231 bg=c235 | 50-53 fg=c235 bg=reset | 54-54 fg=c240 bg=reset | 55-55 fg=c15 bg=c234 | 56-56 fg=c203 bg=c234 | 57-57 fg=c15 bg=c234 | 58-58 fg=c75 bg=c234 | 59-59 fg=c15 bg=c234 | 60-60 fg=c240 bg=reset | 61-61 fg=c231 bg=c235 | 62-67 fg=c231 bg=reset | 68-68 fg=c231 bg=c235 | 69-72 fg=c235 bg=reset | 73-73 fg=c240 bg=reset | 74-74 fg=c15 bg=c234 | 75-75 fg=c75 bg=c234 | 76-79 fg=c15 bg=c234
+12: 0-0 fg=c15 bg=c234 | 1-1 fg=c214 bg=c234 | 2-2 fg=c15 bg=c234 | 3-3 fg=c240 bg=reset | 4-5 fg=c235 bg=c240 | 6-9 fg=c231 bg=c240 | 10-15 fg=c235 bg=c240 | 16-16 fg=c240 bg=reset | 17-17 fg=c15 bg=c234 | 18-18 fg=c214 bg=c234 | 19-19 fg=c15 bg=c234 | 20-20 fg=c78 bg=c234 | 21-21 fg=c15 bg=c234 | 22-22 fg=c240 bg=reset | 23-24 fg=c235 bg=c240 | 25-28 fg=c231 bg=c240 | 29-34 fg=c235 bg=c240 | 35-35 fg=c240 bg=reset | 36-36 fg=c15 bg=c234 | 37-37 fg=c78 bg=c234 | 38-38 fg=c15 bg=c234 | 39-39 fg=c203 bg=c234 | 40-40 fg=c15 bg=c234 | 41-41 fg=c240 bg=reset | 42-43 fg=c235 bg=c240 | 44-47 fg=c231 bg=c240 | 48-53 fg=c235 bg=c240 | 54-54 fg=c240 bg=reset | 55-55 fg=c15 bg=c234 | 56-56 fg=c203 bg=c234 | 57-57 fg=c15 bg=c234 | 58-58 fg=c75 bg=c234 | 59-59 fg=c15 bg=c234 | 60-60 fg=c240 bg=reset | 61-62 fg=c235 bg=c240 | 63-66 fg=c231 bg=c240 | 67-72 fg=c235 bg=c240 | 73-73 fg=c240 bg=reset | 74-74 fg=c15 bg=c234 | 75-75 fg=c75 bg=c234 | 76-79 fg=c15 bg=c234
+13: 0-0 fg=c15 bg=c234 | 1-1 fg=c214 bg=c234 | 2-7 fg=c15 bg=c234 | 8-11 fg=c243 bg=c234 | 12-17 fg=c15 bg=c234 | 18-18 fg=c214 bg=c234 | 19-19 fg=c15 bg=c234 | 20-20 fg=c78 bg=c234 | 21-26 fg=c15 bg=c234 | 27-30 fg=c243 bg=c234 | 31-36 fg=c15 bg=c234 | 37-37 fg=c78 bg=c234 | 38-38 fg=c15 bg=c234 | 39-39 fg=c203 bg=c234 | 40-44 fg=c15 bg=c234 | 45-50 fg=c243 bg=c234 | 51-55 fg=c15 bg=c234 | 56-56 fg=c203 bg=c234 | 57-57 fg=c15 bg=c234 | 58-58 fg=c75 bg=c234 | 59-62 fg=c15 bg=c234 | 63-70 fg=c243 bg=c234 | 71-74 fg=c15 bg=c234 | 75-75 fg=c75 bg=c234 | 76-79 fg=c15 bg=c234
+14: 0-0 fg=c15 bg=c234 | 1-1 fg=c214 bg=c234 | 2-17 fg=c15 bg=c234 | 18-18 fg=c214 bg=c234 | 19-19 fg=c15 bg=c234 | 20-20 fg=c78 bg=c234 | 21-36 fg=c15 bg=c234 | 37-37 fg=c78 bg=c234 | 38-38 fg=c15 bg=c234 | 39-39 fg=c203 bg=c234 | 40-55 fg=c15 bg=c234 | 56-56 fg=c203 bg=c234 | 57-57 fg=c15 bg=c234 | 58-58 fg=c75 bg=c234 | 59-74 fg=c15 bg=c234 | 75-75 fg=c75 bg=c234 | 76-79 fg=c15 bg=c234
+15: 0-0 fg=c15 bg=c234 | 1-18 fg=c214 bg=c234 | 19-19 fg=c15 bg=c234 | 20-37 fg=c78 bg=c234 | 38-38 fg=c15 bg=c234 | 39-56 fg=c203 bg=c234 | 57-57 fg=c15 bg=c234 | 58-75 fg=c75 bg=c234 | 76-79 fg=c15 bg=c234
+16: 0-79 fg=c15 bg=c234
+17: 0-0 fg=c15 bg=c234 | 1-13 fg=c238 bg=c234 | 14-14 fg=c15 bg=c234 | 15-28 fg=c238 bg=c234 | 29-29 fg=c15 bg=c234 | 30-47 fg=c238 bg=c234 | 48-48 fg=c15 bg=c234 | 49-66 fg=c238 bg=c234 | 67-67 fg=c15 bg=c234 | 68-79 fg=c238 bg=c234
+18: 0-0 fg=c15 bg=c234 | 1-1 fg=c238 bg=c234 | 2-12 fg=c214 bg=c234 | 13-13 fg=c238 bg=c234 | 14-14 fg=c15 bg=c234 | 15-15 fg=c238 bg=c234 | 16-27 fg=c214 bg=c234 | 28-28 fg=c238 bg=c234 | 29-29 fg=c15 bg=c234 | 30-30 fg=c238 bg=c234 | 31-46 fg=c203 bg=c234 | 47-47 fg=c238 bg=c234 | 48-48 fg=c15 bg=c234 | 49-49 fg=c238 bg=c234 | 50-65 fg=c203 bg=c234 | 66-66 fg=c238 bg=c234 | 67-67 fg=c15 bg=c234 | 68-68 fg=c238 bg=c234 | 69-78 fg=c203 bg=c234 | 79-79 fg=c238 bg=c234
+19: 0-0 fg=c15 bg=c234 | 1-13 fg=c238 bg=c234 | 14-14 fg=c15 bg=c234 | 15-28 fg=c238 bg=c234 | 29-29 fg=c15 bg=c234 | 30-47 fg=c238 bg=c234 | 48-48 fg=c15 bg=c234 | 49-66 fg=c238 bg=c234 | 67-67 fg=c15 bg=c234 | 68-79 fg=c238 bg=c234
+20: 0-79 fg=c15 bg=c234
+21: 0-1 fg=c15 bg=c234 | 2-65 fg=c240 bg=c234 | 66-79 fg=c15 bg=c234
+22: 0-79 fg=c15 bg=c234
+23: 0-79 fg=c15 bg=c234
+== graphics 0
