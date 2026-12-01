@@ -154,6 +154,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.A11y | idea, owner to decide | — |
 | U.Media | todo | — |
 | U.Stream | todo | — |
+| U.Polyglot | todo | — |
 | U.Text | todo | — |
 | U.Scroll | todo | — |
 | U.Apps | idea | — |
@@ -348,6 +349,13 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Protocol: the generic Stream Media Packet of [O-26](#o-26) (`docs/stages/U.Stream/protocol-draft.md`); video is its first kind, game state and other data later through `host:stream@1`.
 - Gate: same source shown identically (within a tolerance) in browser cell/GUI/local, native window and terminal; a window with `z-index` correctly covers a stream; 30 fps 720p JPEG to two viewers costs one encode; slow-client backpressure test (no unbounded memory); camera never reachable without operator config (BAD ACTOR, Opus); ESP32 thin client shows a JPEG stream at 800x480 when the board arrives ([U.Screens](#s-u-screens)).
 - Depends: U.Media (sandboxing of decoders), 5.6 for native textures. Before Phase 9 (T1 of `<scene>` becomes a source of this pipe). Status: todo. Sources: owner 2026-12-01; `docs/iot-screens.md` section 4.1; Phase 9 draft (O-9, O-10).
+
+<a id="s-u-polyglot"></a>
+#### U.Polyglot OxiUI for every language (owner 2026-12-01)
+- Why: OxiUI should work with practically any programming language, OxiScript staying the recommended, best-supported one. Today the coupling is small: only `oxiterm-core` depends on OxiScript (five crates, `script.rs` + `script_net.rs`, about 3.5k lines: page scripts, local mode, `host:http`/`host:storage`); every other OxiUI crate is independent, and the App Server boundary (HTTP + JSON: `event-htmx` actions to `/events`, state patches to `/sessions/{id}/patch`) is already language-neutral (`spotify-app-server` is Python).
+- Scope, in order: (1) **App Server protocol spec** (OpenAPI-style, versioned) plus small SDKs for Python and TypeScript (later Go, Rust) with examples; needed anyway by the Home Assistant bridge (`docs/research/smart-home-entry.md`); (2) **OxiScript optional in `oxiterm-core`**: a `ScriptEngine` interface, OxiScript as one implementation behind a Cargo feature (default on), smaller binaries without it; (3) **bring your own Wasm** for page scripts: any language that compiles to Wasm (Rust, C, Zig, AssemblyScript, TinyGo) may ship a module that imports the documented host ABI (`host:ui@1`, `host:state@1`, ... from the IDL), sandboxed, fuel-metered and capability-checked exactly like OxiScript; the ABI becomes a versioned public promise. Not planned: plain JavaScript page scripts (would break capabilities-through-`main` and determinism); a Component Model / WIT adapter stays an idea.
+- Gate: the same demo app driven by a Python and a TypeScript App Server with identical traces; `oxiterm-core` builds and passes its tests without the OxiScript feature; a Rust-compiled and a C-compiled page-script module run a counter page with the same trace as the OxiScript version; BAD ACTOR (Opus) on the ABI boundary of foreign modules (imports outside the IDL, memory exports, start functions, huge data segments).
+- Depends: U.Docs (protocol text), 8.S1 (done). Status: todo.
 
 <a id="s-u-text"></a>
 #### U.Text Proportional text follow-ups
