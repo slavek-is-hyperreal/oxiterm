@@ -92,3 +92,26 @@ fn bad_actor_8lim_differential_reference_applies_the_request() {
     }
     assert!(bad.is_empty(), "the reference runner changed behaviour because of a request:\n{}", bad.join("\n"));
 }
+
+/// L-01 (guard for the fix): the preflight must ignore the request AND keep its own 1-fuel budget.
+/// A fix that only widens the policy (for example `PolicyMode::Grant` with a `u64::MAX` maximum)
+/// would let `decide` set the preflight's budget to the program's request, or to `u64::MAX` for
+/// `fuel: "unlimited"` (no wall cap is forced then, since unlimited is not granted), and the
+/// preflight's `oxi_init` would run a spinning `main` for that long: `oxi-native` hangs. Today the
+/// preflight refuses (OXS-E0432), which also fails this test; after a correct fix it returns at once.
+#[test]
+fn bad_actor_8lim_native_preflight_ignores_a_request_and_keeps_its_budget() {
+    const SPIN: &str = "  let i: i64 = 0;\n  while (true) {\n    i = i +% 1;\n  }";
+    for attr in ["@limits(fuel: 1125899906842624)", "@limits(fuel: \"unlimited\")"] {
+        let src = prog(attr, SPIN);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(build_error(&src, "spin"));
+        });
+        // generous: the preflight with a 1-fuel budget returns in milliseconds
+        match rx.recv_timeout(std::time::Duration::from_secs(120)) {
+            Ok(e) => assert!(!e.contains("OXS-E0432"), "{attr}: the preflight refused a request it should ignore: {e}"),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout | std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("{attr}: the preflight ran the program's spinning main under the requested budget (hang)"),
+        }
+    }
+}

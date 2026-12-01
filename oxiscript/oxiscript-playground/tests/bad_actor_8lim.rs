@@ -27,7 +27,8 @@ fn bad_actor_8lim_max_memory_cannot_lower_the_maximum() {
 /// as the budget AND the maximum without a clock and without a notice: effectively unlimited fuel
 /// without the wall clock D-44 requires for it (`oxi run --fuel 18446744073709551615`; a program's
 /// own `@limits(fuel: 1125899906842624)` is then granted untimed too). The run must either refuse
-/// such a budget, or treat it like `unlimited` (clock + wall cap + start-up notice).
+/// such a budget, or treat it like `unlimited` (clock + wall cap + start-up notice); the handling
+/// belongs in `run_wasm_cfg` (shared by `oxi run` and embedders), not only in the CLI flag parser.
 #[test]
 fn bad_actor_8lim_huge_finite_fuel_is_unlimited_without_a_clock() {
     let mut bad = Vec::new();
@@ -37,7 +38,7 @@ fn bad_actor_8lim_huge_finite_fuel_is_unlimited_without_a_clock() {
         let r = run_wasm_cfg(&wasm, &cfg);
         let refused = r.stop.as_ref().is_some_and(|s| s.reason == "limits_refused");
         let noticed = !r.notices.is_empty();
-        if !refused && !noticed && !cfg.use_clock {
+        if !refused && !noticed {
             bad.push(format!("fuel {fuel} {attr:?}: ran with no clock, no wall cap, no notice"));
         }
     }
