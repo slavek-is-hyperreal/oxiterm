@@ -1020,6 +1020,9 @@
         function addMediaToLayer(hash, col, row, width, height, cfg) {
             const cached = mediaCache[hash];
             if (!cached) return;
+            // Strict motion in local mode (pages.json): a static frame and no input value, whatever
+            // the core sent; in streamed mode the server already did that.
+            if (cfg && localIdx && localIdx.strict_motion === true) { cfg = { ...cfg, x: 1 }; delete cfg.i; }
             let el = null;
             const pooled = mediaPool.get(hash);
             // A pooled Rive slot is reused only for the same artboard / state machine / fit, so the

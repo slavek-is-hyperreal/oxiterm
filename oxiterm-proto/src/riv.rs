@@ -55,6 +55,8 @@ pub enum RivError {
     BadToc,
     /// Nothing follows the header: no objects.
     NoObjects,
+    /// The first object is not the `Backboard` every exported file starts with.
+    NoBackboard,
 }
 
 impl std::fmt::Display for RivError {
@@ -66,6 +68,7 @@ impl std::fmt::Display for RivError {
             RivError::UnsupportedVersion => "unsupported Rive file version",
             RivError::BadToc => "malformed property table of contents",
             RivError::NoObjects => "no objects after the header",
+            RivError::NoBackboard => "the body does not start with a Backboard",
         })
     }
 }
@@ -141,6 +144,12 @@ pub fn validate(bytes: &[u8]) -> Result<RivInfo, RivError> {
     if body_offset == bytes.len() {
         return Err(RivError::NoObjects);
     }
+    // Every exported file starts with the Backboard object: a header followed by anything else
+    // (a hand-made stub, a spliced file) is refused here instead of reaching the runtime.
+    let mut at = body_offset;
+    if varuint(bytes, &mut at) != Some(TYPE_BACKBOARD) {
+        return Err(RivError::NoBackboard);
+    }
     Ok(RivInfo { major, minor, file_id, toc_keys: keys, body_offset, first_artboard: first_artboard(bytes, body_offset) })
 }
 
@@ -213,6 +222,9 @@ mod tests {
         assert_eq!(validate(b"RIVE\x07\x00\x01\x05\x00\x01"), Err(RivError::BadToc));
         // Header only.
         assert_eq!(validate(b"RIVE\x07\x00\x01\x00"), Err(RivError::NoObjects));
+        // A valid header whose body is not a Backboard: the repository's old toggle.riv stub.
+        assert_eq!(validate(b"RIVE\x07\x00\x00\x00\x01\x02\x03\x04"), Err(RivError::NoBackboard));
+        assert!(!playable(&std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/assets/toggle.riv")).unwrap()));
         // A 12-byte stub like the old examples/assets/toggle.riv is not a Rive file.
         assert!(!playable(b"RIVE-STUB-01"));
         // Eleven-byte varuint.

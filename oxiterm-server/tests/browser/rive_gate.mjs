@@ -235,6 +235,22 @@ async function run(modeName, query) {
   return { ctx };
 }
 
+// Lazy loading: a page with only the 12-byte stub `toggle.riv` (and no valid .riv) must never
+// fetch the runtime, and keeps drawing the toggle in the canvas.
+if (!REDUCED && !STRICT) {
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 640 } });
+  const page = await ctx.newPage();
+  const reqs = [];
+  page.on('request', (r) => reqs.push(r.url()));
+  await page.goto(`${BASE}?page=demos/media.thtml&gui=1`);
+  await waitFor(page, () => document.getElementById('status-text')?.textContent?.toLowerCase().includes('connected') || null, 'connected');
+  await sleep(2500);
+  ok(!reqs.some((u) => /\/oxiui\/vendor\/rive\.(js|wasm)/.test(u)), 'lazy: the media page (stub .riv only) never loads the Rive runtime');
+  ok(await page.evaluate(() => document.querySelectorAll('#media-layer > .rive-slot').length) === 0, 'lazy: no Rive slot for a stub');
+  if (shotsDir) await page.screenshot({ path: path.join(shotsDir, 'rive-stub-keeps-toggle.png') });
+  await ctx.close();
+}
+
 const results = [];
 for (const [name, q] of [['gui', 'gui=1'], ['local', 'local=1&gui=1']].filter(([n]) => MODE === 'both' || MODE === n)) {
   const r = await run(name, q);

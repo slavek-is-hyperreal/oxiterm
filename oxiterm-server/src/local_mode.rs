@@ -388,6 +388,9 @@ impl LocalIndex {
             "start": start, "actions": actions, "truncated": self.truncated, "dirs": self.dirs,
             "http_allow": if allow.is_empty() { serde_json::Value::Null } else { serde_json::json!(allow) },
             "http_loopback_test": http_loopback_test(),
+            // The operator's strict motion switch: the page forces a static frame on every Rive node
+            // (the core runs in the browser here, so only the client can enforce it).
+            "strict_motion": std::env::var("OXITERM_STRICT_MOTION").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")),
         });
         let mut out = serde_json::to_vec(&head).ok()?;
         out.pop(); // the closing brace
