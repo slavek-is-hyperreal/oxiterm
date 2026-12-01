@@ -58,7 +58,7 @@ fn check64(bits: &[u64]) {
             if want != "NaN" {
                 // round trip: the text parses back to the same value (sign of zero included)
                 let back: f64 = want.replace("Infinity", "inf").parse().unwrap();
-                assert_eq!(back.to_bits(), b & !0, "round trip of {want}");
+                assert_eq!(back.to_bits(), *b, "round trip of {want}");
             }
         }
         p.finish();
