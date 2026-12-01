@@ -47,6 +47,7 @@ explain: Po kilku obiegach wartość przekracza próg, więc komórka dostaje ko
 
 :::trace
 id: tr_iter
+tag: iterate_square
 q: Wpisz wartość z po każdej linii dla c = 1.
 code:
   let z = 0;
@@ -70,6 +71,7 @@ Plan funkcji `{{escapeFn}}`: (1) zacznij od z = (0, 0); (2) w każdym obiegu spr
 
 :::faded
 id: fd_step
+tag: escape_loop
 q: Jeden krok pierwszej współrzędnej: zx * zx minus zy * zy plus cx.
 code:
   function {{stepX}}(zx: f64, zy: f64, cx: f64): f64 {
@@ -85,6 +87,7 @@ explain: Nowe zx to zx do kwadratu minus zy do kwadratu plus cx: dwa kwadraty, w
 
 :::parsons
 id: ps_iter
+tag: escape_loop
 q: Ułóż ciało pętli. Nowe zy potrzebuje starego zx, więc `nx` jest zapisane najpierw.
 lines:
   if (zx * zx + zy * zy > 4.0) {

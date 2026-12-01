@@ -21,7 +21,7 @@ export function main({{canvasVar}}: Canvas): void {
 ```
 
 * `rgb(r, g, b)` robi kolor z trzech liczb 0..255. `clear(kolor)` maluje całe płótno.
-* `rect(x, y, szer, wys, kolor, true)` rysuje wypełniony prostokąt, a `false` tylko obrys. `circle(x, y, r, kolor, wypełnij)` rysuje koło. Współrzędne to `f64`, ale liczba całkowita `i32` wchodzi tam bez `as` (lekcja o liczbach: bezstratne poszerzenie).
+* `rect(x, y, {{widthVar}}, wys, kolor, true)` rysuje wypełniony prostokąt, a `false` tylko obrys. `circle(x, y, r, kolor, wypełnij)` rysuje koło. Współrzędne to `f64`, ale liczba całkowita `i32` wchodzi tam bez `as` (lekcja o liczbach: bezstratne po{{widthVar}}zenie).
 
 ## Przewidź
 
@@ -54,13 +54,14 @@ Pola idą co 12 pikseli od `x0 = 32`. Policz kolejne pozycje tak, jak zrobi to p
 
 :::trace
 id: tr_xs
+tag: cell_offset
 q: Wpisz wartości po każdej linii.
 code:
   const x0 = 32;
-  const szer = 12;
-  const x1 = x0 + 1 * szer;
-  const x2 = x0 + 2 * szer;
-vars: x0, szer, x1, x2
+  const {{widthVar}} = 12;
+  const x1 = x0 + 1 * {{widthVar}};
+  const x2 = x0 + 2 * {{widthVar}};
+vars: x0, {{widthVar}}, x1, x2
 rows:
 - 1 | 32 | - | - | -
 - 2 | =32 | 12 | - | -
@@ -96,6 +97,7 @@ export function main({{canvasVar}}: Canvas): void {
 
 :::faded
 id: fd_board
+tag: board_colors
 q: Warunek szachownicy: pole jest ciemne, gdy suma wiersza i kolumny jest parzysta.
 code:
   const {{row}} = 3;
@@ -112,6 +114,7 @@ explain: Reszta z dzielenia przez 2 równa się 0, gdy liczba jest parzysta.
 
 :::parsons
 id: ps_board
+tag: board_incomplete
 q: Ułóż pętle tak, żeby wiersze były na zewnątrz, kolumny w środku, a prostokąt w warunku.
 lines:
   for (const {{row}} of range(0, 8)) {

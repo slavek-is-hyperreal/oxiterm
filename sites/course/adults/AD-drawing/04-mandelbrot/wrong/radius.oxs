@@ -22,8 +22,8 @@ export function main({{canvasVar}}: Canvas): void {
       const cx = -2.2 + ({{column}} as f64) * 0.075;
       const cy = -1.0 + ({{row}} as f64) * 0.08;
       const n = {{escapeFn}}(cx, cy);
-      const color = n === 24 ? {{canvasVar}}.rgb(0, 0, 0) : {{canvasVar}}.rgb((n * 10) as u8, 60, 255 - (n * 10) as u8);
-      {{canvasVar}}.rect({{column}} * 4, {{row}} * 4, 4, 4, color, true);
+      const {{colorVar}} = n === 24 ? {{canvasVar}}.rgb(0, 0, 0) : {{canvasVar}}.rgb((n * 10) as u8, 60, 255 - (n * 10) as u8);
+      {{canvasVar}}.rect({{column}} * 4, {{row}} * 4, 4, 4, {{colorVar}}, true);
     }
   }
 }

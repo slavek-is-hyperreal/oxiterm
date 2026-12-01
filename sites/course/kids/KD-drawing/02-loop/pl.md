@@ -59,6 +59,7 @@ Tabela ma jeden wiersz na obieg: wartości po ostatniej linii ciała pętli. Na 
 
 :::trace
 id: tr_loop
+tag: range_end_excluded
 q: Śledź żółwia w pętli. Jakie wartości ma po każdym obiegu?
 code:
   for (const i of range(0, 3)) {
@@ -91,6 +92,7 @@ for (const i of range(0, 4)) {
 
 :::faded
 id: fd_loop
+tag: range_end_excluded
 q: Narysuj kwadrat o boku 30. Uzupełnij pętlę.
 code:
   for (const i of range(0, ___)) {
@@ -108,6 +110,7 @@ explain: Kwadrat ma 4 boki, więc 4 obiegi. Każdy obieg: bok i skręt.
 
 :::parsons
 id: ps_loop
+tag: body_once
 q: Ułóż pętlę, która rysuje kwadrat o boku 50. Nawias zamykający kończy ciało pętli.
 lines:
   for (const i of range(0, 4)) {

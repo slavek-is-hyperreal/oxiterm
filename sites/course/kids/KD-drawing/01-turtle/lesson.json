@@ -5,8 +5,18 @@
   "mode": "image",
   "wrap": "turtle",
   "goal": "A turtle walks and draws a line behind it: give it commands in order and draw a square.",
-  "requires": [],
-  "concepts": ["turtle", "position", "direction", "picture"],
+  "requires": ["K1.1"],
+  "concepts": [
+    "turtle",
+    "position",
+    "direction",
+    "picture"
+  ],
   "symbols": [],
-  "misconceptions": ["turn_moves", "turn_direction", "missing_side", "forgot_turn"]
+  "misconceptions": [
+    "turn_moves",
+    "turn_direction",
+    "missing_side",
+    "forgot_turn"
+  ]
 }

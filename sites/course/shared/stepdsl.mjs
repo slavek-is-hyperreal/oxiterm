@@ -54,7 +54,7 @@ export function buildStep(kind, body) {
   const b = parseBlock(body);
   const id = need(b, 'id', kind);
   const what = `${kind} ${id}`;
-  const base = { type: kind, id, q: b.q || '', explain: b.explain || '' };
+  const base = { type: kind, id, q: b.q || '', explain: b.explain || '', tag: b.tag || null };
   if (!/^[a-z][a-z0-9_]*$/.test(id)) throw new Error(`step ${what}: id must be lower case letters, digits and _`);
   if (kind === 'predict') {
     if (b.options !== undefined) {

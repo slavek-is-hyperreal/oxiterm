@@ -47,6 +47,7 @@ explain: After a few rounds the value passes the limit, so the cell gets a colou
 
 :::trace
 id: tr_iter
+tag: iterate_square
 q: Type the value of z after each line for c = 1.
 code:
   let z = 0;
@@ -70,6 +71,7 @@ The plan of the function `{{escapeFn}}`: (1) start at z = (0, 0); (2) in each ro
 
 :::faded
 id: fd_step
+tag: escape_loop
 q: One step of the first coordinate: zx * zx minus zy * zy plus cx.
 code:
   function {{stepX}}(zx: f64, zy: f64, cx: f64): f64 {
@@ -85,6 +87,7 @@ explain: The new zx is zx squared minus zy squared plus cx: two squares, so zy a
 
 :::parsons
 id: ps_iter
+tag: escape_loop
 q: Put the loop body in order. The new zy needs the old zx, so `nx` is stored first.
 lines:
   if (zx * zx + zy * zy > 4.0) {

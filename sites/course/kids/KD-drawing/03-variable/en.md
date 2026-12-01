@@ -67,6 +67,7 @@ The variable table has a column `{{side}}` next to the turtle. At the start: x =
 
 :::trace
 id: tr_side
+tag: old_value_kept
 q: Type the values after each line.
 code:
   let {{side}} = 20;
@@ -105,6 +106,7 @@ for (const i of range(0, 8)) {
 
 :::faded
 id: fd_spiral
+tag: old_value_kept
 q: A spiral of six sides that starts at 10 and grows by 10.
 code:
   let {{side}} = ___;
@@ -124,6 +126,7 @@ explain: Start 10, six rounds, growth 10.
 
 :::parsons
 id: ps_spiral
+tag: old_value_kept
 q: Put the spiral program in order. A variable must exist before anyone uses it.
 lines:
   let {{side}} = 10;

@@ -46,6 +46,7 @@ To uproszczony model prawej krawędzi, z liczbami całkowitymi: linia odbicia je
 
 :::trace
 id: tr_edge
+tag: no_paddle_hit
 q: Wpisz wartości po każdej linii, która się wykonuje.
 code:
   let bx = 150;
@@ -73,6 +74,7 @@ Lewa krawędź w kodzie startowym ma ten sam plan, którego potrzebujesz po praw
 
 :::faded
 id: fd_hit
+tag: hit_test
 q: Test trafienia jako funkcja: piłka na wysokości `by` trafia w paletkę, której góra jest w `y`.
 code:
   function {{hitFn}}(by: f64, y: f64): bool {
@@ -88,6 +90,7 @@ explain: Dolna krawędź to góra plus wysokość paletki, czyli y + 40.0. Dwa p
 
 :::parsons
 id: ps_edge
+tag: no_paddle_hit
 q: Ułóż blok lewej krawędzi z kodu startowego.
 lines:
   if (this.bx < 16.0) {

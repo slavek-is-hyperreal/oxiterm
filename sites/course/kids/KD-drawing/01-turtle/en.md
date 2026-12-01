@@ -67,6 +67,7 @@ Type how x, y and the direction change after each line. At the start: x = 40, y 
 
 :::trace
 id: tr_turtle
+tag: turn_direction
 q: Trace the turtle. What values does it have after each line has run?
 code:
   {{forward}}(50);
@@ -102,6 +103,7 @@ These four instructions draw two sides. A square needs two more.
 
 :::faded
 id: fd_square
+tag: missing_side
 q: Finish the square. In the gaps, write the missing instruction and the missing number.
 code:
   {{forward}}(50);
@@ -122,6 +124,7 @@ explain: Every side has the same length, 50, and there is a turn after every sid
 
 :::parsons
 id: ps_rect
+tag: forgot_turn
 q: Put the instructions in an order that makes the turtle draw a rectangle: first the long side 60, then the short side 30, then the long one again and the short one again. A turn after every side. Use the arrows next to a line, or Alt and the arrow keys.
 lines:
   {{forward}}(60);

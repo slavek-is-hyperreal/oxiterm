@@ -46,6 +46,7 @@ A simplified model of the right edge, with whole numbers: the bounce line is at 
 
 :::trace
 id: tr_edge
+tag: no_paddle_hit
 q: Type the values after every line that runs.
 code:
   let bx = 150;
@@ -73,6 +74,7 @@ The left edge in the starter code has the same plan that you need on the right: 
 
 :::faded
 id: fd_hit
+tag: hit_test
 q: The hit test as a function: a ball at height `by` hits a paddle whose top is at `y`.
 code:
   function {{hitFn}}(by: f64, y: f64): bool {
@@ -88,6 +90,7 @@ explain: The bottom edge is the top plus the height of the paddle, that is y + 4
 
 :::parsons
 id: ps_edge
+tag: no_paddle_hit
 q: Put the block of the left edge from the starter code in order.
 lines:
   if (this.bx < 16.0) {

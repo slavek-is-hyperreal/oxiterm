@@ -71,6 +71,7 @@ A simplified model of the same rule, with whole numbers: gravity 2. In every fra
 
 :::trace
 id: tr_frames
+tag: no_gravity
 q: Type the values after each line.
 code:
   let vy = 0;
@@ -98,6 +99,7 @@ The plan of one frame has three steps, and the method `{{stepFn}}` has them in t
 
 :::faded
 id: fd_step
+tag: no_gravity
 q: The start of the step: gravity changes the vertical speed, and the speed changes the position.
 code:
   struct {{ballType}} {
@@ -118,6 +120,7 @@ explain: Speed first, then position: we move the ball by the already changed spe
 
 :::parsons
 id: ps_step
+tag: no_bounce
 q: Put the lines of one step in order.
 lines:
   this.vy = this.vy + 0.5;

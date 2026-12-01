@@ -68,6 +68,7 @@ Tabela pokazuje stan po każdym wywołaniu lub skoku. Po wyjściu z funkcji para
 
 :::trace
 id: tr_calls
+tag: square_returns
 q: Wpisz stan żółwia po każdej linii wywołania.
 code:
   function {{square}}({{side}}: i32): void {
@@ -108,6 +109,7 @@ function {{square}}({{side}}: i32): void {
 
 :::faded
 id: fd_fn
+tag: param_ignored
 q: Dokończ funkcję i wywołaj ją dla boku 40.
 code:
   function ___({{side}}: i32): void {
@@ -128,6 +130,7 @@ explain: Nazwa funkcji jest taka sama w definicji i w wywołaniu. W środku uży
 
 :::parsons
 id: ps_fn
+tag: function_not_called
 q: Ułóż program: najpierw definicja funkcji, potem jej wywołanie.
 lines:
   function {{square}}({{side}}: i32): void {

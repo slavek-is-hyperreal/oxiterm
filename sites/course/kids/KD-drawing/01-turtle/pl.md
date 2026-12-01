@@ -67,6 +67,7 @@ Wpisz, jak zmieniają się x, y i kierunek po każdej linii. Na początku: x = 4
 
 :::trace
 id: tr_turtle
+tag: turn_direction
 q: Śledź żółwia. Jakie wartości ma po wykonaniu każdej linii?
 code:
   {{forward}}(50);
@@ -102,6 +103,7 @@ Te cztery polecenia rysują dwa boki. Do kwadratu trzeba jeszcze dwóch.
 
 :::faded
 id: fd_square
+tag: missing_side
 q: Dokończ kwadrat. W miejscu luk wpisz brakujące polecenie i brakującą liczbę.
 code:
   {{forward}}(50);
@@ -122,6 +124,7 @@ explain: Każdy bok ma tę samą długość, 50, i po każdym boku jest skręt.
 
 :::parsons
 id: ps_rect
+tag: forgot_turn
 q: Ułóż polecenia tak, żeby żółw narysował prostokąt: najpierw długi bok 60, potem krótki 30, potem znów długi i znów krótki. Po każdym boku skręt. Użyj strzałek przy linii albo Alt i strzałek.
 lines:
   {{forward}}(60);

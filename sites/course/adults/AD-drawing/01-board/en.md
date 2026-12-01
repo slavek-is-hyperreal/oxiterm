@@ -54,13 +54,14 @@ Cells go every 12 pixels from `x0 = 32`. Work out the next positions the way the
 
 :::trace
 id: tr_xs
+tag: cell_offset
 q: Type the values after each line.
 code:
   const x0 = 32;
-  const szer = 12;
-  const x1 = x0 + 1 * szer;
-  const x2 = x0 + 2 * szer;
-vars: x0, szer, x1, x2
+  const {{widthVar}} = 12;
+  const x1 = x0 + 1 * {{widthVar}};
+  const x2 = x0 + 2 * {{widthVar}};
+vars: x0, {{widthVar}}, x1, x2
 rows:
 - 1 | 32 | - | - | -
 - 2 | =32 | 12 | - | -
@@ -96,6 +97,7 @@ export function main({{canvasVar}}: Canvas): void {
 
 :::faded
 id: fd_board
+tag: board_colors
 q: The condition of the checkerboard: a cell is dark when the sum of row and column is even.
 code:
   const {{row}} = 3;
@@ -112,6 +114,7 @@ explain: The remainder of a division by 2 is 0 when the number is even.
 
 :::parsons
 id: ps_board
+tag: board_incomplete
 q: Put the loops in order so that rows are outside, columns inside, and the rectangle is in the condition.
 lines:
   for (const {{row}} of range(0, 8)) {

@@ -71,6 +71,7 @@ Uproszczony model tej samej reguły, z liczbami całkowitymi: grawitacja 2. W ka
 
 :::trace
 id: tr_frames
+tag: no_gravity
 q: Wpisz wartości po każdej linii.
 code:
   let vy = 0;
@@ -98,6 +99,7 @@ Plan jednej klatki ma trzy kroki, a metoda `{{stepFn}}` ma je w tej kolejności:
 
 :::faded
 id: fd_step
+tag: no_gravity
 q: Początek kroku: grawitacja zmienia prędkość pionową, a ta zmienia położenie.
 code:
   struct {{ballType}} {
@@ -118,6 +120,7 @@ explain: Najpierw prędkość, potem położenie: przesuwamy piłkę o już zmie
 
 :::parsons
 id: ps_step
+tag: no_bounce
 q: Ułóż metodę jednego kroku.
 lines:
   this.vy = this.vy + 0.5;

@@ -59,6 +59,7 @@ The table has one row per round: the values after the last line of the loop body
 
 :::trace
 id: tr_loop
+tag: range_end_excluded
 q: Trace the turtle in the loop. What values does it have after each round?
 code:
   for (const i of range(0, 3)) {
@@ -91,6 +92,7 @@ for (const i of range(0, 4)) {
 
 :::faded
 id: fd_loop
+tag: range_end_excluded
 q: Draw a square with side 30. Complete the loop.
 code:
   for (const i of range(0, ___)) {
@@ -108,6 +110,7 @@ explain: A square has 4 sides, so 4 rounds. Every round: a side and a turn.
 
 :::parsons
 id: ps_loop
+tag: body_once
 q: Put the lines in order to make a loop that draws a square with side 50. The closing bracket ends the loop body.
 lines:
   for (const i of range(0, 4)) {

@@ -68,6 +68,7 @@ The table shows the state after each call or jump. After leaving the function th
 
 :::trace
 id: tr_calls
+tag: square_returns
 q: Type the state of the turtle after each calling line.
 code:
   function {{square}}({{side}}: i32): void {
@@ -108,6 +109,7 @@ function {{square}}({{side}}: i32): void {
 
 :::faded
 id: fd_fn
+tag: param_ignored
 q: Finish the function and call it for side 40.
 code:
   function ___({{side}}: i32): void {
@@ -128,6 +130,7 @@ explain: The name of the function is the same in the definition and in the call.
 
 :::parsons
 id: ps_fn
+tag: function_not_called
 q: Put the program in order: first the definition of the function, then the call.
 lines:
   function {{square}}({{side}}: i32): void {

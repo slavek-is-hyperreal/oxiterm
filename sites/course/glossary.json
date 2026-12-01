@@ -97,7 +97,15 @@
     "stepX": {"kind": "ident", "pl": "nowyX", "en": "newX"},
     "iteration": {"kind": "word", "pl": "Iteracja", "en": "iteration"},
     "conversion": {"kind": "word", "pl": "konwersję typu", "en": "conversion"},
-    "cEscape": {"kind": "comment", "pl": "Tu: policz obiegi, az para ucieknie (maksymalnie 24).", "en": "Count the rounds until the pair escapes (at most 24)."}
+    "cEscape": {"kind": "comment", "pl": "Tu: policz obiegi, az para ucieknie (maksymalnie 24).", "en": "Count the rounds until the pair escapes (at most 24)."},
+    "target": {"kind": "ident", "pl": "cel", "en": "target"},
+    "speed": {"kind": "ident", "pl": "tempo", "en": "speed"},
+    "top": {"kind": "ident", "pl": "gora", "en": "top"},
+    "bottom": {"kind": "ident", "pl": "dol", "en": "bottom"},
+    "toRight": {"kind": "ident", "pl": "doPrawej", "en": "toRight"},
+    "white": {"kind": "ident", "pl": "biel", "en": "white"},
+    "colorVar": {"kind": "ident", "pl": "kolor", "en": "color"},
+    "widthVar": {"kind": "ident", "pl": "szer", "en": "width"}
   },
   "symbols": {
     "=":   { "pl": "staje się",        "en": "becomes" },

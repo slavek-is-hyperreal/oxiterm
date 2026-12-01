@@ -145,7 +145,8 @@ async function expectedPixels(test) {
   const key = test.id;
   if (!wantCache.has(key)) {
     const c = composeImage(D.solution, D.draw.wrap, { size: sizeOf() });
-    wantCache.set(key, canvasProgram(c.src, c.size, test.frames || 0, false).then((r) => ({ pixels: r.pixels, size: c.size, ok: r.json.ok && !r.json.stop })));
+    // a failed run (timeout, restarted worker) must not stay in the cache: the next Check tries again
+    wantCache.set(key, canvasProgram(c.src, c.size, test.frames || 0, false).then((r) => ({ pixels: r.pixels, size: c.size, ok: r.json.ok && !r.json.stop }), (e) => { wantCache.delete(key); throw e; }));
   }
   return wantCache.get(key);
 }

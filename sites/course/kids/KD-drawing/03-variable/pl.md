@@ -67,6 +67,7 @@ Tabela zmiennych ma kolumnę `{{side}}` obok żółwia. Na początku: x = 40, y 
 
 :::trace
 id: tr_side
+tag: old_value_kept
 q: Wpisz wartości po każdej linii.
 code:
   let {{side}} = 20;
@@ -105,6 +106,7 @@ for (const i of range(0, 8)) {
 
 :::faded
 id: fd_spiral
+tag: old_value_kept
 q: Spirala z sześciu boków, która zaczyna od 10 i rośnie o 10.
 code:
   let {{side}} = ___;
@@ -124,6 +126,7 @@ explain: Początek 10, sześć obiegów, wzrost 10.
 
 :::parsons
 id: ps_spiral
+tag: old_value_kept
 q: Ułóż program spirali. Zmienna musi istnieć, zanim ktoś jej użyje.
 lines:
   let {{side}} = 10;
