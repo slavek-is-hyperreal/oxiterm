@@ -24,7 +24,12 @@ struct Turtle {
 
 export function main(canvas: Canvas): void {
   canvas.clear(canvas.rgb(16, 18, 32));
-  let t: Turtle = { x: (canvas.width() / 2) as f64, y: (canvas.height() / 2) as f64, angle: 0.0, color: 0 };
+  let t: Turtle = {
+    x: (canvas.width() / 2) as f64,
+    y: (canvas.height() / 2) as f64,
+    angle: 0.0,
+    color: 0,
+  };
   for (let i = 0; i < 120; i++) {
     const shade = (i * 2) as u8;
     t.color = canvas.rgb(255 - shade, 120, shade);

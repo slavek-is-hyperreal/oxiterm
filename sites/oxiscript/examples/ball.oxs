@@ -34,7 +34,13 @@ class Ball {
   draw(frame: i64): void {
     const c = this.canvas;
     c.clear(c.rgb(10, 14, 30));
-    c.line(0.0, (c.height() as f64) - 1.0, c.width() as f64, (c.height() as f64) - 1.0, c.rgb(70, 90, 140));
+    c.line(
+      0.0,
+      (c.height() as f64) - 1.0,
+      c.width() as f64,
+      (c.height() as f64) - 1.0,
+      c.rgb(70, 90, 140),
+    );
     c.circle(this.x, this.y, this.radius, c.rgb(255, 170, 40), true);
     c.circle(this.x, this.y, this.radius, c.rgb(255, 255, 255), false);
     c.text(6.0, 4.0, `frame ${frame}`, c.rgb(180, 200, 255), 1);

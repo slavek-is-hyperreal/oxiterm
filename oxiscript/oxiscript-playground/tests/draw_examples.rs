@@ -1,7 +1,7 @@
 //! 8.Draw: the example programs (turtle, bouncing ball, self-playing Pong) compile, run through the
 //! same runtime as the browser worker and `oxi run`, and produce byte-identical pixel buffers. The
-//! goldens are FNV-1a hashes of the 320 x 200 buffer (`examples/oxiscript-draw/goldens.txt`) plus a
-//! viewable 160 x 100 box-filtered PNG per entry (`examples/oxiscript-draw/golden/`).
+//! goldens are FNV-1a hashes of the 320 x 200 buffer (`tests/golden_draw/goldens.txt`) plus a
+//! viewable 160 x 100 box-filtered PNG per entry (`tests/golden_draw/`).
 //!
 //! Re-bless after an intended change: `OXI_BLESS=1 cargo test -p oxiscript-playground --test draw_examples`.
 
@@ -11,7 +11,11 @@ use std::path::PathBuf;
 const CASES: &[(&str, u32)] = &[("turtle", 0), ("ball", 0), ("ball", 40), ("pong", 0), ("pong", 400)];
 
 fn dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/oxiscript-draw")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sites/oxiscript/examples")
+}
+
+fn golden_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden_draw")
 }
 
 fn draw(name: &str, frames: u32, fuel: u64) -> (u64, oxiscript_canvas::Canvas) {
@@ -39,7 +43,7 @@ fn goldens_match() {
     for (name, frames) in CASES {
         let (h, canvas) = draw(name, *frames, DEFAULT_FUEL);
         text.push_str(&format!("{name} {frames} {h:016x}\n"));
-        let png = dir().join("golden").join(format!("{name}-{frames}.png"));
+        let png = golden_dir().join(format!("{name}-{frames}.png"));
         if bless {
             std::fs::create_dir_all(png.parent().unwrap()).unwrap();
             std::fs::write(&png, thumb(&canvas)).unwrap();
@@ -47,7 +51,7 @@ fn goldens_match() {
             assert_eq!(std::fs::read(&png).unwrap(), thumb(&canvas), "{name}@{frames}: thumbnail differs from {png:?}");
         }
     }
-    let file = dir().join("goldens.txt");
+    let file = golden_dir().join("goldens.txt");
     if bless {
         std::fs::write(&file, &text).unwrap();
     } else {
