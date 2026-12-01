@@ -423,7 +423,7 @@ pub(crate) fn check(
     // 4b. resource request against the host policy (stage 8.Lim). Refused before anything is
     // instantiated, so `oxi_init` never runs under limits the host did not grant.
     let decision = decide(policy, host_limits, manifest.limits.as_ref(), has_clock).map_err(|detail| {
-        Error::reject("OXS-E0432", detail)
+        Error::reject("OXS-E0432", format!("the program requests {detail}"))
     })?;
     let effective = Arc::new(decision.effective);
     let limits: &Limits = &effective;

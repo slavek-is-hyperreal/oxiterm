@@ -11,7 +11,7 @@ use oxiscript_abi::target::Target;
 use oxiscript_lower::{compile_source_with_notes, Options};
 use oxiscript_runtime::caps::log::{LogLimits, LogProvider, LogSink};
 use oxiscript_runtime::caps::state::{StateLimits, StateProvider, StateStore};
-use oxiscript_runtime::{Error, Grants, Host, HostOptions, Limits, TrapCause};
+use oxiscript_runtime::{Error, Grants, Host, HostOptions, Limits, LimitsPolicy, NoticeLevel, PolicyMode, TrapCause};
 use oxiscript_syntax::LineIndex;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -38,7 +38,8 @@ pub struct Line {
 pub struct StopReason {
     /// Stable id the page localises: `overflow`, `div_by_zero`, `bounds`, `bad_cast`, `null_deref`,
     /// `out_of_memory`, `assert`, `bad_utf8`, `panic`, `unreachable`, `out_of_fuel`, `stack_overflow`,
-    /// `memory_bounds`, `host_denied`, `host_bad_argument`, `host_error`, `rejected`, `limit`, `engine`.
+    /// `memory_bounds`, `host_denied`, `host_bad_argument`, `host_error`, `rejected`, `limits_refused` (the
+    /// program asked for more fuel or memory than this host allows, or for unlimited fuel: nothing ran), `limit`, `engine`.
     pub reason: &'static str,
     /// Registry code (`OXS-E04xx`).
     pub code: String,
@@ -54,6 +55,36 @@ pub struct RunReport {
     pub dropped: u64,
     pub fuel_used: u64,
     pub stop: Option<StopReason>,
+    /// What the loader says about the limits (an `OXS-W0430` warning, the unlimited-fuel notice),
+    /// as ready-to-print lines. Empty for the playground and for a program without a request.
+    pub notices: Vec<String>,
+}
+
+/// How a host runs a module (stage 8.Lim). `RunConfig::new` is the playground: no clock, the
+/// budget `fuel` is also the maximum a program may request, unlimited fuel is never allowed.
+#[derive(Clone, Debug)]
+pub struct RunConfig {
+    /// Fuel per guest call, and the maximum a program may ask for.
+    pub fuel: u64,
+    pub max_target: Target,
+    /// Give the runtime a wall clock (needed for unlimited fuel; makes pump timing real).
+    pub use_clock: bool,
+    /// The operator switches fuel metering off for this run (`oxi run --fuel unlimited`).
+    pub unlimited_fuel: bool,
+    /// A program that asks for `fuel: "unlimited"` may get it (`oxi run --allow-unlimited`).
+    pub allow_unlimited: bool,
+    /// What happens to a request above the maxima.
+    pub mode: PolicyMode,
+    /// Largest memory a program may request, MiB (`None`: the runtime default of 16 MiB).
+    pub max_memory_mib: Option<u32>,
+    /// Wall-clock cap of one guest call in microseconds when fuel is unlimited (`None`: 60 s).
+    pub wall_micros: Option<u64>,
+}
+
+impl RunConfig {
+    pub fn new(fuel: u64, max_target: Target) -> RunConfig {
+        RunConfig { fuel, max_target, use_clock: false, unlimited_fuel: false, allow_unlimited: false, mode: PolicyMode::Refuse, max_memory_mib: None, wall_micros: None }
+    }
 }
 
 fn classify(e: &Error) -> StopReason {
@@ -69,11 +100,18 @@ fn classify(e: &Error) -> StopReason {
             (None, TrapCause::HostFailure(_) | TrapCause::QueueFull(_)) => "host_error",
             (None, TrapCause::Engine(_)) => "engine",
         },
+        // a resource request above what the playground allows (stage 8.Lim): say so instead of
+        // letting the program run into `out_of_fuel`
+        Error::Rejected(r) if r.code == "OXS-E0432" => "limits_refused",
         Error::Rejected(_) => "rejected",
         Error::Limit(_) => "limit",
         Error::Poisoned | Error::BadCall(_) => "engine",
     };
-    StopReason { reason, code: e.code().to_string(), detail: sanitize_terminal(&e.to_string()) }
+    let detail = match e {
+        Error::Rejected(r) if reason == "limits_refused" => r.message.clone(),
+        _ => e.to_string(),
+    };
+    StopReason { reason, code: e.code().to_string(), detail: sanitize_terminal(&detail) }
 }
 
 /// Run a compiled module: `main` executes inside `oxi_init` with `fuel` instructions of budget.
@@ -87,16 +125,42 @@ pub const PLAYGROUND_TARGET: Target = Target::Web;
 
 /// Like [`run_wasm`] on a host that accepts modules up to `max_target`.
 pub fn run_wasm_on(wasm: &[u8], fuel: u64, max_target: Target) -> RunReport {
-    let limits = Limits { fuel_per_call: fuel.max(1), ..Limits::default() };
-    let host = Host::with_options(limits, HostOptions { no_clock: true, max_target, ..HostOptions::default() });
+    run_wasm_cfg(wasm, &RunConfig::new(fuel, max_target))
+}
+
+/// Run a module under `cfg`: the host policy for resource requests (`oxi.manifest` `limits`) is
+/// built from it. A program without a request runs exactly as before.
+pub fn run_wasm_cfg(wasm: &[u8], cfg: &RunConfig) -> RunReport {
+    let mut limits = Limits { fuel_per_call: cfg.fuel.max(1), unlimited_fuel: cfg.unlimited_fuel, ..Limits::default() };
+    if let Some(w) = cfg.wall_micros {
+        limits.unlimited_wall_micros = w.max(1);
+    }
+    let mut policy = LimitsPolicy::from_limits(&limits);
+    policy.max_pump_fuel = policy.max_pump_fuel.max(limits.fuel_per_call);
+    policy.allow_unlimited = cfg.allow_unlimited || cfg.unlimited_fuel;
+    policy.mode = cfg.mode;
+    if let Some(m) = cfg.max_memory_mib {
+        policy.max_memory_pages = policy.max_memory_pages.max(m.saturating_mul(oxiscript_abi::limits::PAGES_PER_MIB));
+    }
+    let host = Host::with_options(
+        limits,
+        HostOptions { no_clock: !cfg.use_clock, max_target: cfg.max_target, limits_policy: Some(policy), ..HostOptions::default() },
+    );
     let sink = LogSink::new(MAX_LINES);
     let log_limits = LogLimits { max_line: MAX_LINE_BYTES + 4, max_lines_per_turn: MAX_LINES, max_bytes_per_turn: MAX_OUTPUT_BYTES };
     let store = StateStore::new(StateLimits::default());
     host.register(Arc::new(LogProvider::new(Arc::clone(&sink), log_limits))).expect("log registers once");
     host.register(Arc::new(StateProvider::new(store))).expect("state registers once");
+    let mut notices: Vec<String> = Vec::new();
     let (stop, fuel_used) = match host.instantiate(wasm, Grants::all()) {
         Ok(mut rt) => {
             let used = rt.last_fuel_used();
+            for n in rt.limit_notices() {
+                notices.push(match (n.level, n.code) {
+                    (NoticeLevel::Warning, Some(c)) => format!("warning[{c}]: {}", n.message),
+                    _ => format!("notice: {}", n.message),
+                });
+            }
             let _ = rt.deinit();
             (None, used)
         }
@@ -110,7 +174,7 @@ pub fn run_wasm_on(wasm: &[u8], fuel: u64, max_target: Target) -> RunReport {
     };
     // The provider cuts at `MAX_LINE_BYTES + 4`, so a line over `MAX_LINE_BYTES` was (or may have been) cut: mark it.
     let lines = sink.lines().into_iter().map(|l| Line { level: l.level, msg: mark_cut(l.msg) }).collect();
-    RunReport { lines, dropped: sink.dropped(), fuel_used, stop }
+    RunReport { lines, dropped: sink.dropped(), fuel_used, stop, notices }
 }
 
 fn mark_cut(mut msg: String) -> String {

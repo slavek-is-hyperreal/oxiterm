@@ -998,6 +998,7 @@
       "trap_host_denied": "programma facultate usum est quae data non erat",
       "trap_host_bad_argument": "programma argumentum dedit quod functio hospitis non accipit (exempli gratia nuntium aut clavem status ultra 64 KiB)",
       "trap_host_error": "functio hospitis defecit",
+      "trap_limits_refused": "programma plura subsidia (combustum vel memoriam) quam campus permittit petit, aut combustum infinitum; non est actum",
       "trap_rejected": "ambitus modulum compilatum reiecit",
       "trap_limit": "terminus ambitus attactus est",
       "trap_engine": "ambitus programma sistit"

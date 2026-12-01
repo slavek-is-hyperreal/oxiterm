@@ -11,7 +11,8 @@ use crate::project::{self, Entry};
 use crate::report;
 use oxiscript_abi::sanitize::{sanitize_log, sanitize_terminal};
 use oxiscript_abi::target::Target;
-use oxiscript_playground::run::{run_wasm_on, DEFAULT_FUEL};
+use oxiscript_playground::run::{run_wasm_cfg, RunConfig, DEFAULT_FUEL};
+use oxiscript_runtime::PolicyMode;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -20,7 +21,12 @@ pub const EXIT_TRAP: i32 = 4;
 
 pub struct Args {
     pub file: Option<PathBuf>,
-    pub fuel: Option<u64>,
+    /// `--fuel`: a number, or `unlimited`.
+    pub fuel: Option<String>,
+    pub allow_unlimited: bool,
+    pub limits_mode: String,
+    pub max_memory: Option<u32>,
+    pub time_limit: Option<u64>,
     pub output: Option<PathBuf>,
     pub build: bool,
     pub target: Option<String>,
@@ -41,6 +47,7 @@ fn explain(reason: &str) -> &'static str {
         "host_denied" => "the program used a capability it was not given",
         "host_bad_argument" => "a host function rejected an argument (for example a log message or state key over 64 KiB)",
         "unreachable" => "the program reached unreachable code",
+        "limits_refused" => "the program asks for more resources than this run allows (see the message above)",
         "out_of_fuel" => "the program used up its instruction budget (an endless loop? raise it with --fuel)",
         "stack_overflow" => "the call stack is too deep (endless recursion?)",
         "memory_bounds" => "a memory access was out of range",
@@ -113,7 +120,7 @@ pub fn run(a: &Args) -> i32 {
         errln!("oxi {cmd}: not {}: the program has errors", if a.build { "built" } else { "run" });
         return EXIT_FINDINGS;
     }
-    let wasm = match project::compile_entry(&ent, &prj.opts, target) {
+    let wasm = match project::compile_entry(&ent, &prj.opts, target, prj.manifest.as_ref().and_then(|m| m.limits)) {
         Ok(w) => w,
         Err(ds) => {
             for d in &ds.0 {
@@ -141,11 +148,41 @@ pub fn run(a: &Args) -> i32 {
         errln!("oxi build: wrote {} ({} bytes, target {target})", sanitize_terminal(&out.display().to_string()), wasm.len());
         return 0;
     }
-    let fuel = match a.fuel {
-        None | Some(0) => DEFAULT_FUEL,
-        Some(n) => n,
+    let (fuel, unlimited) = match a.fuel.as_deref().map(str::trim) {
+        None => (DEFAULT_FUEL, false),
+        Some("unlimited") => (DEFAULT_FUEL, true),
+        Some(s) => match s.parse::<u64>() {
+            Ok(0) => (DEFAULT_FUEL, false),
+            Ok(n) => (n, false),
+            Err(_) => {
+                errln!("error: --fuel takes a whole number or `unlimited`, not {}", sanitize_terminal(&format!("{s:?}")));
+                return EXIT_FATAL;
+            }
+        },
     };
-    let report = run_wasm_on(&wasm, fuel, target);
+    let mut cfg = RunConfig::new(fuel, target);
+    cfg.unlimited_fuel = unlimited;
+    cfg.allow_unlimited = a.allow_unlimited;
+    cfg.mode = match a.limits_mode.as_str() {
+        "grant" => PolicyMode::Grant,
+        "grant-less" => PolicyMode::GrantLess,
+        _ => PolicyMode::Refuse,
+    };
+    cfg.max_memory_mib = a.max_memory;
+    cfg.wall_micros = a.time_limit.map(|s| s.saturating_mul(1_000_000));
+    // The wall clock is needed whenever unlimited fuel could be granted (the timer is what stops a
+    // runaway loop); plain `oxi run` stays clockless and deterministic.
+    cfg.use_clock = unlimited || a.allow_unlimited;
+    let asks_unlimited = crate::limits::request(&checked, prj.manifest.as_ref()).is_some_and(|(r, _)| r.fuel == Some(oxiscript_abi::limits::FuelRequest::Unlimited));
+    if unlimited || (asks_unlimited && a.allow_unlimited) {
+        errln!("notice: fuel is UNLIMITED for this run ({}): no instruction budget; the wall-clock limit ({} s per call) and the memory limit still apply", if unlimited { "--fuel unlimited" } else { "the program asked, --allow-unlimited" }, a.time_limit.unwrap_or(60));
+    }
+    let report = run_wasm_cfg(&wasm, &cfg);
+    for n in &report.notices {
+        if !n.starts_with("notice: fuel is UNLIMITED") {
+            errln!("{}", sanitize_terminal(n));
+        }
+    }
     let mut pipe_closed = false;
     for l in &report.lines {
         let clean = sanitize_log(&l.msg);
@@ -174,7 +211,15 @@ pub fn run(a: &Args) -> i32 {
             let _ = emit(true, &format!("error: {} (`oxi run` provides host:log@1 and host:state@1; use `oxi build` for other interfaces)", sanitize_terminal(&s.detail)));
             EXIT_FATAL
         }
+        Some(s) if s.reason == "limits_refused" => {
+            let _ = emit(true, &format!("error[{}]: {}", s.code, sanitize_terminal(&s.detail)));
+            let _ = emit(true, "oxi run: not run: raise the maximum (`--fuel N`, `--max-memory MIB`, `--allow-unlimited`), ask for less in `@limits` / `[limits]`, or use `--limits-mode grant-less`");
+            EXIT_FATAL
+        }
         Some(s) => {
+            if s.reason == "host_error" || s.reason == "limit" {
+                let _ = emit(true, &format!("oxi run: {}", sanitize_terminal(&s.detail)));
+            }
             let _ = emit(true, &format!("oxi run: stopped: {} [{}]", explain(s.reason), s.code));
             EXIT_TRAP
         }

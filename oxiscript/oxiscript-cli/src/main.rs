@@ -20,6 +20,7 @@ mod examples;
 mod explain;
 mod fmtcmd;
 mod hints;
+mod limits;
 mod needs;
 mod newcmd;
 mod project;
@@ -83,9 +84,21 @@ enum Cmd {
     /// Compile and run a program (default entry: main.oxs). `host:log` prints to stdout (warn and error to stderr).
     Run {
         file: Option<PathBuf>,
-        /// Instruction budget for the whole run (default 10000000; 0 means the default, as in the browser); running out ends the program with exit 4.
-        #[arg(long, value_name = "N")]
-        fuel: Option<u64>,
+        /// Instruction budget per call (default 10000000; 0 means the default, as in the browser); running out ends the program with exit 4. It is also the most a program may ask for with `@limits` / `[limits]`. `unlimited` switches the budget off for this run (never the default): the wall-clock limit (`--time-limit`) and the memory limit stay, and a notice is printed.
+        #[arg(long, value_name = "N|unlimited")]
+        fuel: Option<String>,
+        /// Let a program that asks for `fuel: "unlimited"` have it (refused without this flag).
+        #[arg(long)]
+        allow_unlimited: bool,
+        /// What to do with a request above the maxima: `refuse` (default, exit 2, OXS-E0432), `grant-less` (run with the maximum and warn, OXS-W0430) or `grant` (run with the maximum silently). Never more than the maximum.
+        #[arg(long, value_name = "MODE", value_parser = ["refuse", "grant-less", "grant"], default_value = "refuse")]
+        limits_mode: String,
+        /// Most memory (MiB) a program may ask for (default 16).
+        #[arg(long, value_name = "MIB")]
+        max_memory: Option<u32>,
+        /// Wall-clock limit of one call in seconds when fuel is unlimited (default 60).
+        #[arg(long, value_name = "SECONDS")]
+        time_limit: Option<u64>,
         /// Compilation target: device (default), web or server. A build setting, not a language construct; `oxi.toml` `[package] target` sets the default.
         #[arg(long, value_name = "TARGET", value_parser = ["device", "web", "server"])]
         target: Option<String>,
@@ -109,8 +122,8 @@ fn main() {
         Cmd::Fmt { paths, check, stdin } => fmtcmd::run(&fmtcmd::Args { paths, check, stdin }),
         Cmd::Explain { code } => explain::run(&code),
         Cmd::New { name, template } => newcmd::run(&name, &template),
-        Cmd::Run { file, fuel, target } => runcmd::run(&runcmd::Args { file, fuel, output: None, build: false, target }),
-        Cmd::Build { file, output, target } => runcmd::run(&runcmd::Args { file, fuel: None, output, build: true, target }),
+        Cmd::Run { file, fuel, allow_unlimited, limits_mode, max_memory, time_limit, target } => runcmd::run(&runcmd::Args { file, fuel, output: None, build: false, target, allow_unlimited, limits_mode, max_memory, time_limit }),
+        Cmd::Build { file, output, target } => runcmd::run(&runcmd::Args { file, fuel: None, output, build: true, target, allow_unlimited: false, limits_mode: "refuse".into(), max_memory: None, time_limit: None }),
     };
     std::process::exit(code);
 }
