@@ -642,7 +642,7 @@
         "desc": "OxiScript is a young, strictly typed language that reads like TypeScript and compiles to WebAssembly. Try the checker in your browser.",
         "hero": {
           "title": "A language that reads like TypeScript and is checked like Rust.",
-          "lead": "OxiScript is statically and soundly typed, with errors as values and mechanical fixes for common mistakes. It compiles to WebAssembly. Below, the real checker and formatter run in your browser."
+          "lead": "OxiScript is statically and strictly typed (no `any`, no implicit conversions that lose data), with errors as values and mechanical fixes for common mistakes. It compiles to WebAssembly. Below, the real checker and formatter run in your browser."
         },
         "blocks": [
           {
