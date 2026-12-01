@@ -67,6 +67,7 @@ struct HostInner {
     limits: Arc<Limits>,
     /// What a program's resource request is compared with (stage 8.Lim).
     policy: LimitsPolicy,
+    notice_sink: Option<NoticeSink>,
     providers: Mutex<Vec<Arc<dyn CapabilityProvider>>>,
     live: AtomicUsize,
     epoch: AtomicU32,
@@ -105,7 +106,14 @@ pub struct HostOptions {
     /// maxima are the host's own [`Limits`], unlimited fuel is not allowed and a request above a
     /// maximum is refused (`OXS-E0432`). Never raises anything above these maxima.
     pub limits_policy: Option<LimitsPolicy>,
+    /// Called with every limits notice of a new instance (a partial grant, the unlimited-fuel
+    /// start-up notice) right after the loader decided and BEFORE `oxi_init` runs, so an embedder
+    /// can show it while the program is still starting.
+    pub notice_sink: Option<NoticeSink>,
 }
+
+/// See [`HostOptions::notice_sink`].
+pub type NoticeSink = Arc<dyn Fn(&LimitNotice) + Send + Sync>;
 
 #[allow(clippy::unnecessary_wraps)]
 fn default_clock() -> Option<Clock> {
@@ -188,6 +196,7 @@ impl Host {
             inner: Arc::new(HostInner {
                 config: c,
                 policy,
+                notice_sink: opts.notice_sink.clone(),
                 max_target: opts.max_target,
                 limits: Arc::new(limits),
                 providers: Mutex::new(Vec::new()),
@@ -463,6 +472,11 @@ impl Instance {
         // From here on: the limits this module was granted (the host's own unless it asked).
         let limits = &plan.limits;
         let notices = plan.notices.clone();
+        if let Some(sink) = &host.notice_sink {
+            for n in &notices {
+                sink(n);
+            }
+        }
         let needs: Vec<String> = plan
             .manifest
             .needs
@@ -1137,7 +1151,10 @@ impl Runtime {
                 }
             }
         }
-        let budget = self.limits().pump_fuel.max(self.limits().fuel_per_call);
+        let budget = match self.limits().gc_budget_fuel {
+            0 => self.limits().pump_fuel.max(self.limits().fuel_per_call),
+            b => b,
+        };
         let cap_units = u32::try_from(budget / GC_FUEL_PER_UNIT).unwrap_or(u32::MAX).max(GC_UNITS_MIN);
         let mut spent = 0u64;
         self.inst.hk_active = false;

@@ -169,20 +169,18 @@ pub fn run(a: &Args) -> i32 {
         _ => PolicyMode::Refuse,
     };
     cfg.max_memory_mib = a.max_memory;
-    cfg.wall_micros = a.time_limit.map(|s| s.saturating_mul(1_000_000));
+    if a.time_limit == Some(0) {
+        errln!("error: --time-limit must be at least 1 second");
+        return EXIT_FATAL;
+    }
+    cfg.wall_micros = a.time_limit.map(|s| s.min(86_400).saturating_mul(1_000_000));
     // The wall clock is needed whenever unlimited fuel could be granted (the timer is what stops a
     // runaway loop); plain `oxi run` stays clockless and deterministic.
     cfg.use_clock = unlimited || a.allow_unlimited;
-    let asks_unlimited = crate::limits::request(&checked, prj.manifest.as_ref()).is_some_and(|(r, _)| r.fuel == Some(oxiscript_abi::limits::FuelRequest::Unlimited));
-    if unlimited || (asks_unlimited && a.allow_unlimited) {
-        errln!("notice: fuel is UNLIMITED for this run ({}): no instruction budget; the wall-clock limit ({} s per call) and the memory limit still apply", if unlimited { "--fuel unlimited" } else { "the program asked, --allow-unlimited" }, a.time_limit.unwrap_or(60));
-    }
+    // the loader's own notices (partial grant, unlimited fuel) are printed as they happen, before the program starts
+    cfg.on_notice = Some(std::sync::Arc::new(|line: &str| errln!("{}", sanitize_terminal(line))));
     let report = run_wasm_cfg(&wasm, &cfg);
-    for n in &report.notices {
-        if !n.starts_with("notice: fuel is UNLIMITED") {
-            errln!("{}", sanitize_terminal(n));
-        }
-    }
+
     let mut pipe_closed = false;
     for l in &report.lines {
         let clean = sanitize_log(&l.msg);

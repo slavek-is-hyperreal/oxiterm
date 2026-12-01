@@ -60,6 +60,10 @@ pub struct Limits {
     /// Wall-time cap of one guest call (microseconds) applied when fuel is unlimited and
     /// `call_wall_micros` is 0. Must be at least 1.
     pub unlimited_wall_micros: u64,
+    /// Fuel budget of the host's cycle-collection housekeeping between turns. 0 = derive it from
+    /// `pump_fuel.max(fuel_per_call)`. Set by the loader when fuel is unlimited, so housekeeping
+    /// (plain bounded calls without a wall-clock tick) stays finite whatever the program asked for.
+    pub gc_budget_fuel: u64,
 }
 
 impl Default for Limits {
@@ -83,6 +87,7 @@ impl Default for Limits {
             max_manifest_bytes: 4096,
             unlimited_fuel: false,
             unlimited_wall_micros: 60_000_000,
+            gc_budget_fuel: 0,
         }
     }
 }
@@ -235,6 +240,8 @@ pub fn decide(
         if eff.call_wall_micros == 0 {
             eff.call_wall_micros = base.unlimited_wall_micros.max(1);
         }
+        // housekeeping keeps the finite budget of the host (it has no timer tick of its own)
+        eff.gc_budget_fuel = base.pump_fuel.max(base.fuel_per_call).min(1 << 40);
         eff.fuel_per_call = u64::MAX;
         eff.pump_fuel = u64::MAX;
         notices.push(LimitNotice {

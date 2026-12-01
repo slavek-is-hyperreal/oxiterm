@@ -1138,6 +1138,7 @@ impl PageScriptController {
                 // shared host (8.Lim, D-44): a page script may ask for less than the caps, never for
                 // more, and never for unlimited fuel (no clock here, and the policy forbids it).
                 limits_policy: None,
+                notice_sink: None,
             },
         );
         host.register(ui_provider.clone())

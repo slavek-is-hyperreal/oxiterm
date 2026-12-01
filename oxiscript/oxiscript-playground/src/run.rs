@@ -62,7 +62,7 @@ pub struct RunReport {
 
 /// How a host runs a module (stage 8.Lim). `RunConfig::new` is the playground: no clock, the
 /// budget `fuel` is also the maximum a program may request, unlimited fuel is never allowed.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RunConfig {
     /// Fuel per guest call, and the maximum a program may ask for.
     pub fuel: u64,
@@ -79,11 +79,13 @@ pub struct RunConfig {
     pub max_memory_mib: Option<u32>,
     /// Wall-clock cap of one guest call in microseconds when fuel is unlimited (`None`: 60 s).
     pub wall_micros: Option<u64>,
+    /// Called with each ready-to-print limits notice before the program starts (`oxi run` prints it).
+    pub on_notice: Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>,
 }
 
 impl RunConfig {
     pub fn new(fuel: u64, max_target: Target) -> RunConfig {
-        RunConfig { fuel, max_target, use_clock: false, unlimited_fuel: false, allow_unlimited: false, mode: PolicyMode::Refuse, max_memory_mib: None, wall_micros: None }
+        RunConfig { fuel, max_target, use_clock: false, unlimited_fuel: false, allow_unlimited: false, mode: PolicyMode::Refuse, max_memory_mib: None, wall_micros: None, on_notice: None }
     }
 }
 
@@ -142,25 +144,33 @@ pub fn run_wasm_cfg(wasm: &[u8], cfg: &RunConfig) -> RunReport {
     if let Some(m) = cfg.max_memory_mib {
         policy.max_memory_pages = policy.max_memory_pages.max(m.saturating_mul(oxiscript_abi::limits::PAGES_PER_MIB));
     }
+    let notices = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let sink: oxiscript_runtime::NoticeSink = {
+        let notices = Arc::clone(&notices);
+        let on_notice = cfg.on_notice.clone();
+        Arc::new(move |n: &oxiscript_runtime::LimitNotice| {
+            let line = match (n.level, n.code) {
+                (NoticeLevel::Warning, Some(c)) => format!("warning[{c}]: {}", n.message),
+                _ => format!("notice: {}", n.message),
+            };
+            if let Some(f) = &on_notice {
+                f(&line);
+            }
+            notices.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(line);
+        })
+    };
     let host = Host::with_options(
         limits,
-        HostOptions { no_clock: !cfg.use_clock, max_target: cfg.max_target, limits_policy: Some(policy), ..HostOptions::default() },
+        HostOptions { no_clock: !cfg.use_clock, max_target: cfg.max_target, limits_policy: Some(policy), notice_sink: Some(sink), ..HostOptions::default() },
     );
     let sink = LogSink::new(MAX_LINES);
     let log_limits = LogLimits { max_line: MAX_LINE_BYTES + 4, max_lines_per_turn: MAX_LINES, max_bytes_per_turn: MAX_OUTPUT_BYTES };
     let store = StateStore::new(StateLimits::default());
     host.register(Arc::new(LogProvider::new(Arc::clone(&sink), log_limits))).expect("log registers once");
     host.register(Arc::new(StateProvider::new(store))).expect("state registers once");
-    let mut notices: Vec<String> = Vec::new();
     let (stop, fuel_used) = match host.instantiate(wasm, Grants::all()) {
         Ok(mut rt) => {
             let used = rt.last_fuel_used();
-            for n in rt.limit_notices() {
-                notices.push(match (n.level, n.code) {
-                    (NoticeLevel::Warning, Some(c)) => format!("warning[{c}]: {}", n.message),
-                    _ => format!("notice: {}", n.message),
-                });
-            }
             let _ = rt.deinit();
             (None, used)
         }
@@ -174,6 +184,7 @@ pub fn run_wasm_cfg(wasm: &[u8], cfg: &RunConfig) -> RunReport {
     };
     // The provider cuts at `MAX_LINE_BYTES + 4`, so a line over `MAX_LINE_BYTES` was (or may have been) cut: mark it.
     let lines = sink.lines().into_iter().map(|l| Line { level: l.level, msg: mark_cut(l.msg) }).collect();
+    let notices = std::mem::take(&mut *notices.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
     RunReport { lines, dropped: sink.dropped(), fuel_used, stop, notices }
 }
 

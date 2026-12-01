@@ -32,10 +32,10 @@ fn module(limits_line: Option<&str>) -> Vec<u8> {
     }
 }
 
-/// A fake clock that advances 500 us per read.
-fn ticking_clock() -> oxiscript_runtime::Clock {
+/// A fake clock that advances `step` microseconds per read.
+fn ticking_clock(step: u64) -> oxiscript_runtime::Clock {
     let t = Arc::new(AtomicU64::new(1000));
-    Arc::new(move || t.fetch_add(500, Ordering::SeqCst))
+    Arc::new(move || t.fetch_add(step, Ordering::SeqCst))
 }
 /// A clock that never advances (time stands still: only fuel can stop a program).
 fn frozen_clock() -> oxiscript_runtime::Clock {
@@ -211,7 +211,7 @@ fn a_request_is_never_granted_above_the_maximum() {
 #[test]
 fn unlimited_is_refused_by_default() {
     // default policy, with a clock
-    let h = host_with(base(), None, Some(ticking_clock()));
+    let h = host_with(base(), None, Some(ticking_clock(500)));
     let msg = refused(h.instantiate(&module(Some("limits fuel=unlimited")), Grants::none()).err().unwrap());
     assert!(msg.contains("fuel unlimited") && msg.contains("does not allow unlimited"), "{msg}");
     // and the host default is not unlimited
@@ -260,7 +260,7 @@ fn unlimited_granted_runs_past_the_old_budget_with_a_notice() {
 fn a_runaway_loop_stops_on_the_timer_with_unlimited_fuel() {
     let p = LimitsPolicy { allow_unlimited: true, ..policy(PolicyMode::Refuse) };
     let limits = Limits { unlimited_wall_micros: 50_000, ..base() };
-    let h = host_with(limits, Some(p), Some(ticking_clock()));
+    let h = host_with(limits, Some(p), Some(ticking_clock(25_000)));
     let mut rt = h.instantiate(&module(Some("limits fuel=unlimited")), Grants::none()).expect("loads");
     let e = rt.call_export("spin", &[]).unwrap_err();
     match e {
@@ -305,10 +305,51 @@ fn operator_switch_in_limits_needs_a_clock_and_forces_a_wall_cap() {
 #[test]
 fn an_explicit_wall_cap_of_the_host_is_kept_with_unlimited_fuel() {
     let on = Limits { unlimited_fuel: true, call_wall_micros: 7_000, ..base() };
-    let h = host_with(on, None, Some(ticking_clock()));
+    let h = host_with(on, None, Some(ticking_clock(5_000)));
     let mut rt = h.instantiate(&module(None), Grants::none()).expect("loads");
     assert_eq!(rt.limits().call_wall_micros, 7_000);
     assert!(rt.call_export("spin", &[]).is_err());
+}
+
+// ---- housekeeping stays finite under unlimited fuel -------------------------------------
+
+#[test]
+fn cycle_collection_housekeeping_keeps_a_finite_budget_under_unlimited_fuel() {
+    // a hostile collector: always "wanted", and every step spins. Housekeeping has no timer tick of
+    // its own, so its budget must stay the host's finite one, not become u64::MAX.
+    let f = Fixture::new(&[])
+        .body(SPIN)
+        .body("(func (export \"oxi_collect_stat\") (param i32) (result i32) (i32.const 1))")
+        .body("(func (export \"oxi_collect_step\") (param i32) (result i32) (loop $l (br $l)) (i32.const 0))");
+    let wasm = f.bytes();
+    let limits = Limits { fuel_per_call: 100_000, pump_fuel: 100_000, ..base() };
+    let p = LimitsPolicy { allow_unlimited: true, ..LimitsPolicy::from_limits(&limits) };
+    let h = host_with(limits, Some(p), Some(ticking_clock(500)));
+    let mut unl = module_from(&wasm, Some("limits fuel=unlimited"));
+    let t = std::time::Instant::now();
+    let mut rt = h.instantiate(&unl, Grants::none()).expect("loads");
+    assert!(rt.limits().unlimited_fuel);
+    assert_eq!(rt.limits().gc_budget_fuel, 100_000);
+    let r = rt.call_export("count", &[Value::I32(10)]);
+    // the housekeeping step ran out of its finite fuel (a trap), it did not run on
+    match r {
+        Err(Error::Trap(ref tr)) => assert_eq!(tr.cause, TrapCause::OutOfFuel, "{r:?}"),
+        other => panic!("expected the finite housekeeping budget to stop the spin, got {other:?}"),
+    }
+    assert!(t.elapsed() < std::time::Duration::from_secs(60));
+    unl.clear();
+}
+
+fn module_from(base_wasm: &[u8], _line: Option<&str>) -> Vec<u8> {
+    // the fixture above has no request line; rebuild it with one
+    let f = Fixture::new(&[])
+        .body(SPIN)
+        .body("(func (export \"oxi_collect_stat\") (param i32) (result i32) (i32.const 1))")
+        .body("(func (export \"oxi_collect_step\") (param i32) (result i32) (loop $l (br $l)) (i32.const 0))");
+    let _ = base_wasm;
+    let mut g = f.clone();
+    g.manifest = Some(format!("{}limits fuel=unlimited\n", f.manifest_text()));
+    g.bytes()
 }
 
 // ---- the decision runs on every build ---------------------------------------------------
@@ -420,4 +461,27 @@ fn request_cannot_come_from_anywhere_but_the_manifest() {
     let rt = h.instantiate(&f.bytes(), Grants::none()).expect("loads");
     assert!(!rt.limits().unlimited_fuel);
     assert_eq!(rt.limits().fuel_per_call, 1_000_000);
+}
+
+#[test]
+fn the_notice_sink_fires_before_oxi_init() {
+    let sink = LogSink::new(16);
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<(String, usize)>::new()));
+    let (seen2, sink2) = (Arc::clone(&seen), Arc::clone(&sink));
+    let ns: oxiscript_runtime::NoticeSink = Arc::new(move |n| seen2.lock().unwrap().push((n.message.clone(), sink2.lines().len())));
+    let p = LimitsPolicy { allow_unlimited: true, ..policy(PolicyMode::Refuse) };
+    let h = Host::with_options(base(), HostOptions { clock: Some(frozen_clock()), limits_policy: Some(p), notice_sink: Some(ns), ..HostOptions::default() });
+    h.register(Arc::new(LogProvider::new(Arc::clone(&sink), LogLimits::default()))).unwrap();
+    let f = Fixture::new(&[LOG])
+        .imports(IMPORT_LOG)
+        .body("(data (i32.const 3000) \"hello\")")
+        .init("(call $log_write (local.get $p0) (i32.const 2) (i32.const 3000) (i32.const 5))");
+    let mut g = f.clone();
+    g.manifest = Some(format!("{}limits fuel=unlimited\n", f.manifest_text()));
+    let _rt = h.instantiate(&g.bytes(), Grants::all()).expect("loads");
+    let s = seen.lock().unwrap();
+    assert_eq!(s.len(), 1);
+    assert!(s[0].0.contains("UNLIMITED"));
+    assert_eq!(s[0].1, 0, "the sink ran before main wrote its first line");
+    assert_eq!(sink.lines().len(), 1);
 }
