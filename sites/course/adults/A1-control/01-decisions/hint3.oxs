@@ -1,0 +1,6 @@
+let {{points}} = 7; // {{input}}
+if ({{points}} >= 10) {
+  {{show}}("{{msgWin}}");
+} else {
+  {{show}}("{{msgGo}}");
+}

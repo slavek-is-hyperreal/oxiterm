@@ -1,0 +1,11 @@
+{
+  "id": "A0.3",
+  "level": "A0",
+  "strictness": "S0",
+  "mode": "output",
+  "goal": "A comparison asks a yes-or-no question and the answer is a value, true or false: read and use <, > and ===, and keep = (store) apart from === (ask).",
+  "requires": ["A0.2"],
+  "concepts": ["bool", "comparison", "condition"],
+  "symbols": ["<", ">", "==="],
+  "misconceptions": ["comparison_reversed", "assign_vs_compare", "answer_not_recalculated"]
+}

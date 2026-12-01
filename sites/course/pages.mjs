@@ -11,6 +11,8 @@ const GRADER = path.join(COURSE_DIR, 'grader.mjs');
 const LESSON_JS = path.join(COURSE_DIR, 'lesson.js');
 /** Browser modules next to lesson.js (published under assets/<hash>/shared/, so './shared/x' resolves the same in the repo and on the site). */
 const SHARED_JS = ['hints.mjs', 'steps-core.mjs', 'steps.js'];
+/** The placement survey page (adults): its script and the pure routing module it imports. */
+const SURVEY_JS = ['survey.js', 'survey-core.mjs'];
 
 /** docs/oxiscript/... files used by the reference pages (relative to the repository root). */
 const SRC = {
@@ -145,8 +147,9 @@ ${T(lang, 'oxiscript.playground.compilerEnglish') ? `<p class="note">${esc(T(lan
   // ---- the new courses (D-46): kids and adults
   const stepHtml = (s) => {
     const h = (t) => inlineMd(t || '');
-    const o = { ...s, q: h(s.q), explain: h(s.explain) };
+    const o = { ...s, q: h(s.q), explain: h(s.explain), slip: h(s.slip), whyWrong: h(s.whyWrong) };
     if (s.options) o.options = s.options.map(h);
+    if (s.why) o.why = s.why.map(h);
     return o;
   };
   for (const lang of LANGS) {
@@ -161,6 +164,8 @@ ${T(lang, 'oxiscript.playground.compilerEnglish') ? `<p class="note">${esc(T(lan
         const next = idx < c.lessons.length - 1 ? c.lessons[idx + 1] : null;
         const nav1 = (L3, label) => `<a class="btn${label === 'next' ? ' primary' : ''}" href="${pagePath(lang, `course/${c.id}/${L3.slug}`)}">${esc(label === 'next' ? L2('next') : L2('prev'))}: ${esc((L3.text[lang] || L3.text.en).meta.title)}</a>`;
         const crumbs = `<p class="crumbs"><a href="${pagePath(lang, 'course')}">${esc(L2('course'))}</a> &rsaquo; ${esc(pick(c.name, lang))} &rsaquo; ${esc(pick(lvl.name, lang))} &rsaquo; ${esc(L2('count').replace('{i}', idx + 1).replace('{n}', c.lessons.length))}</p>`;
+        const reqs = (L.meta.requires || []).map((rid) => c.lessons.find((x) => x.meta.id === rid)).filter(Boolean);
+        const prereq = `<p class="prereq"><strong>${esc(L2('requires'))}</strong> ${reqs.length ? reqs.map((r) => `<a href="${pagePath(lang, `course/${c.id}/${r.slug}`)}">${esc(r.meta.id)} ${esc((r.text[lang] || r.text.en).meta.title)}</a>`).join(', ') : esc(L2('requiresNone'))}</p>`;
         const checks = L.mode === 'output' ? code.tests.map((t) => t.id) : code.checkNames;
         const runCase = L.mode === 'output' ? (code.tests.find((t) => t.run) || code.tests[0]) : null;
         const data = {
@@ -205,9 +210,61 @@ ${T(lang, 'oxiscript.playground.compilerEnglish') ? `<p class="note">${esc(T(lan
         const body = mdToHtml(tx.body, { shift: 0, fence, step: (kind, bodyText) => { const st = buildStep(kind, bodyText); return `<div class="step" data-step-id="${esc(st.id)}"></div>`; } });
         emit(lang, id, {
           title: tx.meta.title, h1: tx.meta.title, lead: tx.meta.summary, desc: tx.meta.summary,
-          blocks: [html(crumbs), html(`<div class="lesson-text" id="steps-root"><p class="steps-progress" data-steps-progress role="status"></p>${body}</div>`), html(editor), html(nav)],
+          blocks: [html(crumbs), html(prereq), html(`<div class="lesson-text" id="steps-root"><p class="steps-progress" data-steps-progress role="status"></p>${body}</div>`), html(editor), html(nav)],
         }, lessonScript);
       });
+    }
+  }
+
+
+  // ---- the placement survey of the adult course (course plan v2, section 3): routes, never rates
+  {
+    const sh = hashOf(SURVEY_JS.map((f) => fs.readFileSync(path.join(COURSE_DIR, 'shared', f), 'utf8')).join(''));
+    for (const f of SURVEY_JS) write(path.join(out, 'assets', sh, f), fs.readFileSync(path.join(COURSE_DIR, 'shared', f), 'utf8'));
+    const surveyScript = `<script type="module" src="/assets/${sh}/survey.js"></script>`;
+    const ac = v2.courses.find((c) => c.survey);
+    for (const lang of LANGS) {
+      const S = v2.survey[ac.id][lang];
+      const lessonOf = (id) => ac.lessons.find((x) => x.meta.id === id);
+      const href = (id) => pagePath(lang, `course/${ac.id}/${lessonOf(id).slug}`);
+      const label = (id) => `${id} ${(lessonOf(id).text[lang] || lessonOf(id).text.en).meta.title}`;
+      const diffTitle = T(lang, 'oxiscript.reference.items.differences.title');
+      const target = { a0: { href: href('A0.1'), label: label('A0.1') }, a1: { href: href('A1.1'), label: label('A1.1') }, fast: { href: pagePath(lang, 'reference/differences'), label: diffTitle } };
+      const alts = { a0: ['a1'], a1: ['a0'], fast: ['a1', 'a0'] };
+      const routes = Object.fromEntries(Object.keys(target).map((r) => [r, { ...S.ui.routes[r], ...target[r], alt: alts[r].map((a) => target[a]) }]));
+      const taught = Object.fromEntries(Object.entries(S.taughtIn).map(([sym, id]) => [sym, { lesson: id, href: href(id) }]));
+      const order = [...S.items.filter((i) => i.type === 'self'), ...S.items.filter((i) => i.type === 'predict')];
+      const field = (it, n) => {
+        const legend = `<legend><span class="survey-n">${n}/${order.length}</span> ${inlineMd(it.q)}</legend>`;
+        const code = it.code ? pre(it.code, 'oxs') : '';
+        let ctl = '';
+        if (it.input === 'text') ctl = `<label class="step-lbl sr" for="${it.id}-in">${esc(it.q.replace(/`/g, ''))}</label><input type="text" class="step-in" id="${it.id}-in" name="${it.id}" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="text">${it.hint ? `<p class="note">${esc(it.hint)}</p>` : ''}`;
+        else {
+          const kind = it.input === 'checkbox' ? 'checkbox' : 'radio';
+          const opts = [...it.options];
+          if (it.type === 'predict') opts.push({ v: '', t: S.ui.notSure });
+          ctl = opts.map((o, k) => `<div class="step-opt"><input type="${kind}" name="${it.id}" id="${it.id}-${k}" value="${esc(o.v)}"><label for="${it.id}-${k}">${inlineMd(o.t)}</label></div>`).join('');
+        }
+        return `<fieldset class="survey-q" data-item="${it.id}">${legend}${code}${ctl}</fieldset>`;
+      };
+      let n = 0;
+      const self = order.filter((i) => i.type === 'self').map((i) => field(i, ++n)).join('');
+      const pred = order.filter((i) => i.type === 'predict').map((i) => field(i, ++n)).join('');
+      const data = {
+        items: S.items.map((i) => ({ id: i.id, type: i.type, input: i.input || 'radio', options: (i.options || []).map((o) => ({ v: o.v })), answer: i.answer ?? null })),
+        ui: S.ui, routes, taught, typing: S.typing, mapHref: `${pagePath(lang, 'course')}#course-${ac.id}`,
+      };
+      const json = JSON.stringify(data).replace(/</g, '\\u003c');
+      const form = `<form id="survey-form" class="survey" novalidate>
+<h2>${esc(S.ui.selfTitle)}</h2>${self}
+<h2>${esc(S.ui.predictTitle)}</h2><p class="note">${esc(S.ui.predictNote)}</p>${pred}
+<p class="links"><button type="submit" class="btn primary" id="survey-go">${esc(S.ui.submit)}</button> <a class="btn" href="${href('A0.1')}">${esc(S.ui.skip)}</a></p>
+</form>
+<section id="survey-result" class="survey-result" aria-labelledby="survey-result-h" aria-live="polite" hidden></section>
+<noscript><p class="note">${esc(S.ui.skip)}: <a href="${href('A0.1')}">${esc(label('A0.1'))}</a></p></noscript>
+<script type="application/json" id="survey-data">${json}</script>`;
+      const crumbs = `<p class="crumbs"><a href="${pagePath(lang, 'course')}">${esc(L_(lang, 'course'))}</a> &rsaquo; ${esc(pick(ac.name, lang))} &rsaquo; ${esc(S.title)}</p>`;
+      emit(lang, `course/${ac.id}/${S.id}`, { title: S.title, h1: S.title, lead: S.lead, desc: S.summary, blocks: [html(crumbs), html(`<p class="note">${esc(S.privacy)}</p>`), html(form)] }, surveyScript);
     }
   }
 
@@ -266,7 +323,12 @@ export function courseIndexHtml(env, lang) {
   const v2 = loadNewCourses(['en', 'pl']);
   const textOf = (L) => L.text[lang] || L.text.en;
   const pick = (o) => o[lang] || o.en;
-  const fresh = v2.courses.map((c) => `<section class="level course-new" id="course-${c.id}"><h2>${esc(pick(c.name))} <span class="badge">${esc(T(lang, 'oxiscript.lesson.newBadge'))}</span></h2><p>${esc(pick(c.text))}</p><ol class="lessons">${c.lessons.map((L) => `<li><a href="${pagePath(lang, `course/${c.id}/${L.slug}`)}"><strong>${esc((L.text[lang] || L.text.en).meta.title)}</strong></a> <span class="dim">${esc((L.text[lang] || L.text.en).meta.summary)}</span></li>`).join('')}</ol></section>`).join('');
+  const lessonLi = (c, L) => `<li><a href="${pagePath(lang, `course/${c.id}/${L.slug}`)}"><strong>${esc(L.meta.id)} ${esc((L.text[lang] || L.text.en).meta.title)}</strong></a> <span class="dim">${esc((L.text[lang] || L.text.en).meta.summary)}</span></li>`;
+  const fresh = v2.courses.map((c) => {
+    const survey = c.survey ? `<p class="survey-link"><a class="btn primary" href="${pagePath(lang, `course/${c.id}/${v2.survey[c.id].en.id}`)}">${esc(T(lang, 'oxiscript.lesson.surveyLink'))}</a> <span class="dim">${esc(T(lang, 'oxiscript.lesson.surveyNote'))}</span></p>` : '';
+    const lv = Object.keys(c.levels).map((k) => { const ls = c.lessons.filter((L) => L.meta.level === k); return ls.length ? `<h3 id="level-${c.id}-${k}">${esc(pick(c.levels[k].name))}</h3><ol class="lessons">${ls.map((L) => lessonLi(c, L)).join('')}</ol>` : ''; }).join('');
+    return `<section class="level course-new" id="course-${c.id}"><h2>${esc(pick(c.name))} <span class="badge">${esc(T(lang, 'oxiscript.lesson.newBadge'))}</span></h2><p>${esc(pick(c.text))}</p>${survey}${lv}</section>`;
+  }).join('');
   const old = levels.map((lv) => {
     const name = (lv.name[lang] || lv.name.en);
     return `<section class="level"><h3 id="level-${lv.id}">${esc(T(lang, 'oxiscript.lesson.level').replace('{n}', lv.n).replace('{name}', name))}</h3><p>${esc(lv.text[lang] || lv.text.en)}</p><ol class="lessons">${lv.lessons.map((L) => `<li><a href="${pagePath(lang, `course/${lv.id}/${L.id}`)}"><strong>${esc(textOf(L).meta.title)}</strong></a> <span class="dim">${esc(textOf(L).meta.summary)}</span></li>`).join('')}</ol></section>`;

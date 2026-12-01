@@ -1,0 +1,11 @@
+{
+  "id": "A1.4",
+  "level": "A1",
+  "strictness": "S1",
+  "mode": "output",
+  "goal": "The counter and filter plans: an if inside a loop decides which rounds count, and a counter adds 1 for each. Use % (remainder) and / (whole-number division) to test divisibility.",
+  "requires": ["A1.3"],
+  "concepts": ["counter", "filter", "remainder", "integerDivision"],
+  "symbols": ["%", "/"],
+  "misconceptions": ["integer_division", "remainder_vs_quotient", "counter_every_round", "range_end_excluded"]
+}

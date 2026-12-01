@@ -1,0 +1,8 @@
+let {{number}} = -5; // {{input}}
+if ({{number}} < 0) {
+  {{show}}("{{msgNegative}}");
+} else if ({{number}} === 0) {
+  {{show}}("{{msgZero}}");
+} else {
+  {{show}}("{{msgPositive}}");
+}

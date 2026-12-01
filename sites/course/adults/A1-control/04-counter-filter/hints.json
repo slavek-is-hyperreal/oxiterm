@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "counter_every_round",
+    "text": {
+      "en": "For 10 the program should count only 3, 6 and 9. How many does yours count? Does the counter go up in every round, or only in the rounds where the number fits?",
+      "pl": "Dla 10 program ma policzyć tylko 3, 6 i 9. Ile liczy Twój? Czy licznik rośnie w każdej rundzie, czy tylko w tych, w których liczba pasuje?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Plan: a counter and a filter. (1) before the loop, the counter is 0; (2) in the loop an `if` is the filter: a number is divisible by 3 when `number % 3` is 0; (3) only INSIDE that `if` the counter goes up by 1; (4) after the loop, show the counter.",
+      "pl": "Plan: licznik i filtr. (1) przed pętlą licznik wynosi 0; (2) w pętli `if` jest filtrem: liczba dzieli się przez 3, gdy `liczba % 3` daje 0; (3) tylko WEWNĄTRZ tego `if` licznik rośnie o 1; (4) po pętli pokaż licznik."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "The same plan for even numbers: the filter tests the remainder of dividing by 2, and the counter goes up inside the `if`. Change the number and the output text for your task.",
+      "pl": "Ten sam plan dla liczb parzystych: filtr sprawdza resztę z dzielenia przez 2, a licznik rośnie wewnątrz `if`. Zmień liczbę i tekst wyniku na potrzeby swojego zadania."
+    }
+  }
+}

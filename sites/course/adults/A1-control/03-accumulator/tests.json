@@ -1,0 +1,8 @@
+{
+  "cases": [
+    { "id": "check_4", "inputs": ["4"], "expect": ["{{msgTotal}}10"], "tag": "overwrite_not_add", "run": true,
+      "diagnose": [{ "got": ["{{msgTotal}}4"], "tag": "overwrite_not_add" }, { "got": ["{{msgTotal}}6"], "tag": "range_end_excluded" }, { "got": ["{{msgTotal}}11"], "tag": "wrong_initial_value" }] },
+    { "id": "check_1", "inputs": ["1"], "expect": ["{{msgTotal}}1"], "tag": "range_end_excluded" },
+    { "id": "check_10", "inputs": ["10"], "expect": ["{{msgTotal}}55"], "tag": "overwrite_not_add" }
+  ]
+}

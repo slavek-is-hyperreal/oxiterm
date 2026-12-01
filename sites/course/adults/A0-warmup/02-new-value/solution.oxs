@@ -1,0 +1,4 @@
+let {{balance}} = 100; // {{input}}
+{{balance}} = {{balance}} + 50;
+{{balance}} = {{balance}} - 30;
+{{show}}(`{{msgBalance}}${{{balance}}}`);

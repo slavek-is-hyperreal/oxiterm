@@ -1,0 +1,11 @@
+{
+  "id": "A1.2",
+  "level": "A1",
+  "strictness": "S1",
+  "mode": "output",
+  "goal": "A loop repeats lines once for every value of range(a, b): the loop variable changes in every round and the end value is not included.",
+  "requires": ["A1.1"],
+  "concepts": ["loop", "loopVar", "halfOpen", "kw:for"],
+  "symbols": [],
+  "misconceptions": ["range_end_excluded", "range_starts_wrong", "loop_var_constant"]
+}

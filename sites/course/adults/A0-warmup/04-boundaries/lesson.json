@@ -1,0 +1,11 @@
+{
+  "id": "A0.4",
+  "level": "A0",
+  "strictness": "S0",
+  "mode": "output",
+  "goal": "At the boundary value the answer depends on one sign: read and use <=, >= and !==, and decide what a rule says about the number on the boundary itself.",
+  "requires": ["A0.3"],
+  "concepts": ["boundary", "comparison"],
+  "symbols": ["<=", ">=", "!=="],
+  "misconceptions": ["boundary_excluded", "not_equal_confused", "comparison_reversed"]
+}

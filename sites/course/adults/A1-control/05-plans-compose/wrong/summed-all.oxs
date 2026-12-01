@@ -1,0 +1,7 @@
+// expect: check_10 summed_all
+let {{n}} = 10; // {{input}}
+let {{total}} = 0;
+for (const {{i}} of range(1, {{n}} + 1)) {
+  {{total}} = {{total}} + {{i}};
+}
+{{show}}(`{{msgSumDivisible}}${{{total}}}`);

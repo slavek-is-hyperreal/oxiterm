@@ -1,0 +1,8 @@
+{
+  "cases": [
+    { "id": "check_3", "inputs": ["3"], "expect": ["{{msgDay}}1", "{{msgDay}}2", "{{msgDay}}3"], "tag": "range_starts_wrong", "tagShort": "range_end_excluded", "run": true,
+      "diagnose": [{ "got": ["{{msgDay}}1", "{{msgDay}}1", "{{msgDay}}1"], "tag": "loop_var_constant" }] },
+    { "id": "check_1", "inputs": ["1"], "expect": ["{{msgDay}}1"], "tag": "range_starts_wrong", "tagShort": "range_end_excluded" },
+    { "id": "check_5", "inputs": ["5"], "expect": ["{{msgDay}}1", "{{msgDay}}2", "{{msgDay}}3", "{{msgDay}}4", "{{msgDay}}5"], "tag": "range_starts_wrong", "tagShort": "range_end_excluded" }
+  ]
+}

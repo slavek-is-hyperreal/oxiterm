@@ -1,0 +1,4 @@
+let {{n}} = 4; // {{input}}
+for (const {{i}} of range(1, {{n}} + 1)) {
+  {{show}}(`{{msgPoints}}${{{i}}}`);
+}

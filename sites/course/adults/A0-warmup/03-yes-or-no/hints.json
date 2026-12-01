@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "comparison_reversed",
+    "text": {
+      "en": "Take the prices 20 and 25. Is 20 less than 25? Does your first line show true for them? Read your first comparison aloud and check which way the sign points.",
+      "pl": "Weź ceny 20 i 25. Czy 20 jest mniejsze niż 25? Czy Twoja pierwsza linia pokazuje dla nich true? Przeczytaj głośno pierwsze porównanie i sprawdź, w którą stronę wskazuje znak."
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Plan: (1) the two prices are already stored, (2) line one asks \"is `{{priceA}}` less than `{{priceB}}`?\" with `<` and shows the answer in a template, (3) line two asks \"are they equal?\" with `===` and shows that answer. A comparison gives `true` or `false`; the template turns it into text.",
+      "pl": "Plan: (1) obie ceny są już zapisane, (2) linia pierwsza pyta \"czy `{{priceA}}` jest mniejsze niż `{{priceB}}`?\" znakiem `<` i pokazuje odpowiedź w szablonie, (3) linia druga pyta \"czy są równe?\" znakiem `===` i pokazuje tę odpowiedź. Porównanie daje `true` albo `false`, a szablon zamienia to na tekst."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "A similar program with other variables and other signs: each line asks one question about two values. Ask your two questions the same way.",
+      "pl": "Podobny program z innymi zmiennymi i innymi znakami: każda linia zadaje jedno pytanie o dwie wartości. Zadaj swoje dwa pytania tak samo."
+    }
+  }
+}

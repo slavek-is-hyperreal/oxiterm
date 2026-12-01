@@ -1,0 +1,7 @@
+// expect: check_4 range_end_excluded
+let {{n}} = 4; // {{input}}
+let {{total}} = 0;
+for (const {{i}} of range(1, {{n}})) {
+  {{total}} = {{total}} + {{i}};
+}
+{{show}}(`{{msgTotal}}${{{total}}}`);

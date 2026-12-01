@@ -153,7 +153,22 @@ export function outputVerdict(json, test, learnerLines, shift) {
   const same = got.length === want.length && got.every((g, i) => g === want[i]);
   if (same) return { status: 'pass', got };
   let first = 0; while (first < got.length && first < want.length && got[first] === want[first]) first++;
-  return { status: 'fail', tag: autoTag(got, want) || (got.length === want.length ? test.tag || null : null), got, want, first, input: test.inputs || [], message: '' };
+  return { status: 'fail', tag: diagnoseTag(got, want, test) || autoTag(got, want) || (got.length === want.length ? test.tag || null : null), got, want, first, input: test.inputs || [], message: '' };
+}
+
+/** A case may name the exact wrong outputs of known misconceptions: `"diagnose": [{ "got": ["Suma: 6"], "tag": "range_end_excluded" }]`.
+ *  It is looked at BEFORE the automatic tags (so an off-by-one loop that writes one line too few can get its own sentence
+ *  instead of the general "a line is missing"). `tagShort` / `tagLong` name the cause when the output is a prefix of the
+ *  expected lines / the expected lines are a prefix of it. */
+function diagnoseTag(got, want, test) {
+  for (const d of test.diagnose || []) if (d.got.length === got.length && d.got.every((x, i) => x === got[i])) return d.tag;
+  const prefix = (a, b) => a.length < b.length && a.every((x, i) => x === b[i]);
+  // lineTags: the misconception of each OUTPUT LINE, used when the line counts match and the first differing line is known
+  const perm = got.length === want.length && [...got].sort().join('\n') === [...want].sort().join('\n');
+  if (test.lineTags && got.length === want.length && !perm) { const k = got.findIndex((g, i) => g !== want[i]); if (k >= 0 && test.lineTags[k]) return test.lineTags[k]; }
+  if (test.tagShort && prefix(got, want)) return test.tagShort;
+  if (test.tagLong && prefix(want, got)) return test.tagLong;
+  return null;
 }
 
 /** The misconception an output difference points at, when the case names none: lines missing at the end, lines added at

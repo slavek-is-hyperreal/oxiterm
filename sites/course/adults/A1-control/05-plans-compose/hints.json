@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "counted_not_summed",
+    "text": {
+      "en": "For 10 the answer is 3 + 6 + 9. What does your program show? If it shows 3, how many numbers fit, and how much do they add up to?",
+      "pl": "Dla 10 wynik to 3 + 6 + 9. Co pokazuje Twój program? Jeśli pokazuje 3, to ile liczb pasuje i ile wynosi ich suma?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Two plans in one program. Subgoals: (1) the total starts at 0 (accumulator); (2) the loop goes over the numbers from 1 to the limit; (2b) a filter: `if` the number is divisible by 3; (3) INSIDE the filter, add the NUMBER itself to the total (not 1); (4) after the loop, show the total.",
+      "pl": "Dwa plany w jednym programie. Podcele: (1) suma startuje od 0 (akumulator); (2) pętla przechodzi po liczbach od 1 do granicy; (2b) filtr: `if` liczba dzieli się przez 3; (3) WEWNĄTRZ filtra dodaj SAMĄ LICZBĘ do sumy (a nie 1); (4) po pętli pokaż sumę."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "The same two plans for the even numbers, with the subgoals written as comments. Replace the rule of the filter and the text of the result with those of your task.",
+      "pl": "Te same dwa plany dla liczb parzystych, z podcelami zapisanymi w komentarzach. Zmień regułę filtra i tekst wyniku na te z Twojego zadania."
+    }
+  }
+}

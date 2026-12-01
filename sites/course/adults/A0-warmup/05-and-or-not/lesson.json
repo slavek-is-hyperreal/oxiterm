@@ -1,0 +1,11 @@
+{
+  "id": "A0.5",
+  "level": "A0",
+  "strictness": "S0",
+  "mode": "output",
+  "goal": "Combine two yes-or-no questions with && (both), || (at least one) and ! (the opposite), and tell the everyday 'or' from the program's ||.",
+  "requires": ["A0.4"],
+  "concepts": ["combining", "condition"],
+  "symbols": ["&&", "||", "!"],
+  "misconceptions": ["or_is_exclusive", "and_or_swapped", "not_forgotten"]
+}

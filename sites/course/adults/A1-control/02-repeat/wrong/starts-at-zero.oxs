@@ -1,0 +1,5 @@
+// expect: check_3 range_starts_wrong
+let {{days}} = 3; // {{input}}
+for (const {{i}} of range(0, {{days}})) {
+  {{show}}(`{{msgDay}}${{{i}}}`);
+}

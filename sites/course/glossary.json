@@ -1,44 +1,510 @@
 {
   "meta": {
     "note": "One source of the words of the new course (decision D-46). kind 'ident' = a name used in .oxs code; 'output' = text a program writes; 'marker' = the word that marks an input line (// wejscie); 'comment' = a comment line inside .oxs (ASCII); 'word' = a word of the lesson prose. Identifiers, output and markers are ASCII only (no diacritics) in every language. Keywords and built-ins (function, return, if, for, range, let, ...) are NEVER listed here: they stay as in the language. 'symbols' only explain how to read an operator aloud.",
-    "langs": ["en", "pl"],
-    "asciiKinds": ["ident", "output", "marker", "comment"],
-    "reserved": ["range", "Ok", "Err", "Result", "main", "Log", "log", "string", "bool", "true", "false", "null"],
-    "readAs": { "en": "`{sym}` is read \"{say}\"", "pl": "`{sym}` czytamy \"{say}\"" }
+    "langs": [
+      "en",
+      "pl"
+    ],
+    "asciiKinds": [
+      "ident",
+      "output",
+      "marker",
+      "comment"
+    ],
+    "reserved": [
+      "range",
+      "Ok",
+      "Err",
+      "Result",
+      "main",
+      "Log",
+      "log",
+      "string",
+      "bool",
+      "true",
+      "false",
+      "null"
+    ],
+    "readAs": {
+      "en": "`{sym}` is read \"{say}\"",
+      "pl": "`{sym}` czytamy \"{say}\""
+    }
   },
   "terms": {
-    "show":     { "kind": "ident",  "pl": "pokaz",   "en": "show" },
-    "name":     { "kind": "ident",  "pl": "imie",    "en": "name" },
-    "lives":    { "kind": "ident",  "pl": "zycia",   "en": "lives" },
-    "points":   { "kind": "ident",  "pl": "punkty",  "en": "points" },
-    "title":    { "kind": "ident",  "pl": "tytul",   "en": "title" },
-    "cHere":    { "kind": "comment", "pl": "Tu napisz swoje linie.", "en": "Write your lines here." },
-    "cTask":    { "kind": "comment", "pl": "Ponizej: pierwsza linia pokazuje powitanie, druga pokazuje imie ze zmiennej.", "en": "Below: the first line shows the welcome, the second shows the name from the variable." },
-    "input":    { "kind": "marker", "pl": "wejscie", "en": "input" },
-    "msgHi":    { "kind": "output", "pl": "Czesc, jestem Oxi!", "en": "Hello, I am Oxi!" },
-    "msgIAm":   { "kind": "output", "pl": "Mam na imie Oxi.",   "en": "My name is Oxi." },
-    "msgBye":   { "kind": "output", "pl": "Do zobaczenia!",     "en": "See you soon!" },
-    "msgGo":    { "kind": "output", "pl": "Start!",             "en": "Go!" },
-    "msgWin":   { "kind": "output", "pl": "Wygrana!",           "en": "You win!" },
-    "msgLevel": { "kind": "output", "pl": "Poziom pierwszy",    "en": "Level one" },
-    "msgHello": { "kind": "output", "pl": "Witaj",              "en": "Welcome" },
-    "valA":     { "kind": "output", "pl": "Ola",                "en": "Anna" },
-    "valB":     { "kind": "output", "pl": "Ala",                "en": "Alex" },
-    "program":     { "kind": "word", "pl": "program",     "en": "program" },
-    "instruction": { "kind": "word", "pl": "polecenie",   "en": "instruction" },
-    "order":       { "kind": "word", "pl": "kolejność",   "en": "order" },
-    "variable":    { "kind": "word", "pl": "zmienna",     "en": "variable" },
-    "varTable":    { "kind": "word", "pl": "tabela zmiennych", "en": "variable table" }
+    "show": {
+      "kind": "ident",
+      "pl": "pokaz",
+      "en": "show"
+    },
+    "name": {
+      "kind": "ident",
+      "pl": "imie",
+      "en": "name"
+    },
+    "lives": {
+      "kind": "ident",
+      "pl": "zycia",
+      "en": "lives"
+    },
+    "points": {
+      "kind": "ident",
+      "pl": "punkty",
+      "en": "points"
+    },
+    "title": {
+      "kind": "ident",
+      "pl": "tytul",
+      "en": "title"
+    },
+    "cHere": {
+      "kind": "comment",
+      "pl": "Tu napisz swoje linie.",
+      "en": "Write your lines here."
+    },
+    "cTask": {
+      "kind": "comment",
+      "pl": "Ponizej: pierwsza linia pokazuje powitanie, druga pokazuje imie ze zmiennej.",
+      "en": "Below: the first line shows the welcome, the second shows the name from the variable."
+    },
+    "input": {
+      "kind": "marker",
+      "pl": "wejscie",
+      "en": "input"
+    },
+    "msgHi": {
+      "kind": "output",
+      "pl": "Czesc, jestem Oxi!",
+      "en": "Hello, I am Oxi!"
+    },
+    "msgIAm": {
+      "kind": "output",
+      "pl": "Mam na imie Oxi.",
+      "en": "My name is Oxi."
+    },
+    "msgBye": {
+      "kind": "output",
+      "pl": "Do zobaczenia!",
+      "en": "See you soon!"
+    },
+    "msgGo": {
+      "kind": "output",
+      "pl": "Start!",
+      "en": "Go!"
+    },
+    "msgWin": {
+      "kind": "output",
+      "pl": "Wygrana!",
+      "en": "You win!"
+    },
+    "msgLevel": {
+      "kind": "output",
+      "pl": "Poziom pierwszy",
+      "en": "Level one"
+    },
+    "msgHello": {
+      "kind": "output",
+      "pl": "Witaj",
+      "en": "Welcome"
+    },
+    "valA": {
+      "kind": "output",
+      "pl": "Ola",
+      "en": "Anna"
+    },
+    "valB": {
+      "kind": "output",
+      "pl": "Ala",
+      "en": "Alex"
+    },
+    "program": {
+      "kind": "word",
+      "pl": "program",
+      "en": "program"
+    },
+    "instruction": {
+      "kind": "word",
+      "pl": "polecenie",
+      "en": "instruction"
+    },
+    "order": {
+      "kind": "word",
+      "pl": "kolejność",
+      "en": "order"
+    },
+    "variable": {
+      "kind": "word",
+      "pl": "zmienna",
+      "en": "variable"
+    },
+    "varTable": {
+      "kind": "word",
+      "pl": "tabela zmiennych",
+      "en": "variable table"
+    },
+    "balance": {
+      "kind": "ident",
+      "pl": "saldo",
+      "en": "balance"
+    },
+    "oldBalance": {
+      "kind": "ident",
+      "pl": "stare_saldo",
+      "en": "old_balance"
+    },
+    "priceA": {
+      "kind": "ident",
+      "pl": "cena_a",
+      "en": "price_a"
+    },
+    "priceB": {
+      "kind": "ident",
+      "pl": "cena_b",
+      "en": "price_b"
+    },
+    "cart": {
+      "kind": "ident",
+      "pl": "koszyk",
+      "en": "cart"
+    },
+    "age": {
+      "kind": "ident",
+      "pl": "wiek",
+      "en": "age"
+    },
+    "member": {
+      "kind": "ident",
+      "pl": "czlonek",
+      "en": "member"
+    },
+    "number": {
+      "kind": "ident",
+      "pl": "liczba",
+      "en": "number"
+    },
+    "days": {
+      "kind": "ident",
+      "pl": "dni",
+      "en": "days"
+    },
+    "total": {
+      "kind": "ident",
+      "pl": "suma",
+      "en": "total"
+    },
+    "count": {
+      "kind": "ident",
+      "pl": "licznik",
+      "en": "count"
+    },
+    "n": {
+      "kind": "ident",
+      "pl": "n",
+      "en": "n"
+    },
+    "i": {
+      "kind": "ident",
+      "pl": "i",
+      "en": "i"
+    },
+    "reduced": {
+      "kind": "ident",
+      "pl": "ulgowy",
+      "en": "reduced"
+    },
+    "msgPoints": {
+      "kind": "output",
+      "pl": "Punkty: ",
+      "en": "Points: "
+    },
+    "msgBalance": {
+      "kind": "output",
+      "pl": "Saldo: ",
+      "en": "Balance: "
+    },
+    "msgNegative": {
+      "kind": "output",
+      "pl": "ujemna",
+      "en": "negative"
+    },
+    "msgZero": {
+      "kind": "output",
+      "pl": "zero",
+      "en": "zero"
+    },
+    "msgPositive": {
+      "kind": "output",
+      "pl": "dodatnia",
+      "en": "positive"
+    },
+    "msgDay": {
+      "kind": "output",
+      "pl": "Dzien ",
+      "en": "Day "
+    },
+    "msgTotal": {
+      "kind": "output",
+      "pl": "Suma: ",
+      "en": "Total: "
+    },
+    "msgDivisible": {
+      "kind": "output",
+      "pl": "Podzielnych przez 3: ",
+      "en": "Divisible by 3: "
+    },
+    "msgSumDivisible": {
+      "kind": "output",
+      "pl": "Suma podzielnych przez 3: ",
+      "en": "Sum of those divisible by 3: "
+    },
+    "cTaskBalance": {
+      "kind": "comment",
+      "pl": "Wplata 50, potem wyplata 30, na koncu pokaz saldo.",
+      "en": "Deposit 50, then withdraw 30, then show the balance."
+    },
+    "cTaskCompare": {
+      "kind": "comment",
+      "pl": "Pokaz, czy cena_a jest mniejsza niz cena_b, a potem czy sa rowne.",
+      "en": "Show whether price_a is less than price_b, then whether they are equal."
+    },
+    "cTaskDelivery": {
+      "kind": "comment",
+      "pl": "Trzy linie: darmowa dostawa od 100, nie dokladnie 100, male zamowienie do 50.",
+      "en": "Three lines: free delivery from 100, not exactly 100, small order up to 50."
+    },
+    "cTaskTicket": {
+      "kind": "comment",
+      "pl": "Trzy linie: bilet ulgowy, bilet darmowy, pelna cena.",
+      "en": "Three lines: reduced ticket, free ticket, full price."
+    },
+    "cTaskSign": {
+      "kind": "comment",
+      "pl": "Pokaz, czy liczba jest ujemna, rowna zero czy dodatnia.",
+      "en": "Show whether the number is negative, zero or positive."
+    },
+    "cTaskDays": {
+      "kind": "comment",
+      "pl": "Pokaz kolejne dni od 1 do dni.",
+      "en": "Show the days from 1 up to days."
+    },
+    "cTaskSavings": {
+      "kind": "comment",
+      "pl": "Pierwszego dnia odkladasz 1, drugiego 2, i tak dalej. Pokaz sume po n dniach.",
+      "en": "On day 1 you save 1, on day 2 you save 2, and so on. Show the total after n days."
+    },
+    "cTaskCount": {
+      "kind": "comment",
+      "pl": "Policz liczby od 1 do n podzielne przez 3 i pokaz wynik.",
+      "en": "Count the numbers from 1 to n that are divisible by 3 and show the result."
+    },
+    "cTaskSumDiv": {
+      "kind": "comment",
+      "pl": "Dodaj tylko liczby od 1 do n podzielne przez 3 i pokaz sume.",
+      "en": "Add only the numbers from 1 to n that are divisible by 3 and show the total."
+    },
+    "cGoal1": {
+      "kind": "comment",
+      "pl": "zadanie 1: zacznij od zera",
+      "en": "task 1: start from zero"
+    },
+    "cGoal2": {
+      "kind": "comment",
+      "pl": "zadanie 2: powtorz dla kazdej liczby",
+      "en": "task 2: repeat for every number"
+    },
+    "cGoal3": {
+      "kind": "comment",
+      "pl": "zadanie 3: pokaz wynik",
+      "en": "task 3: show the result"
+    },
+    "cGoalFilter": {
+      "kind": "comment",
+      "pl": "zadanie 2b: tylko gdy liczba pasuje",
+      "en": "task 2b: only when the number fits"
+    },
+    "assignment": {
+      "kind": "word",
+      "pl": "przypisanie",
+      "en": "assignment"
+    },
+    "copy": {
+      "kind": "word",
+      "pl": "kopia",
+      "en": "copy"
+    },
+    "update": {
+      "kind": "word",
+      "pl": "aktualizacja",
+      "en": "update"
+    },
+    "template": {
+      "kind": "word",
+      "pl": "szablon tekstu",
+      "en": "text template"
+    },
+    "bool": {
+      "kind": "word",
+      "pl": "wartość logiczna",
+      "en": "boolean value"
+    },
+    "comparison": {
+      "kind": "word",
+      "pl": "porównanie",
+      "en": "comparison"
+    },
+    "condition": {
+      "kind": "word",
+      "pl": "warunek",
+      "en": "condition"
+    },
+    "boundary": {
+      "kind": "word",
+      "pl": "granica",
+      "en": "boundary"
+    },
+    "combining": {
+      "kind": "word",
+      "pl": "łączenie warunków",
+      "en": "combining conditions"
+    },
+    "branch": {
+      "kind": "word",
+      "pl": "gałąź",
+      "en": "branch"
+    },
+    "block": {
+      "kind": "word",
+      "pl": "blok",
+      "en": "block"
+    },
+    "loop": {
+      "kind": "word",
+      "pl": "pętla",
+      "en": "loop"
+    },
+    "loopVar": {
+      "kind": "word",
+      "pl": "zmienna pętli",
+      "en": "loop variable"
+    },
+    "halfOpen": {
+      "kind": "word",
+      "pl": "koniec zakresu nie wchodzi",
+      "en": "the end is not included"
+    },
+    "accumulator": {
+      "kind": "word",
+      "pl": "akumulator",
+      "en": "accumulator"
+    },
+    "counter": {
+      "kind": "word",
+      "pl": "licznik",
+      "en": "counter"
+    },
+    "filter": {
+      "kind": "word",
+      "pl": "filtr",
+      "en": "filter"
+    },
+    "remainder": {
+      "kind": "word",
+      "pl": "reszta z dzielenia",
+      "en": "remainder"
+    },
+    "integerDivision": {
+      "kind": "word",
+      "pl": "dzielenie całkowite",
+      "en": "integer division"
+    },
+    "plan": {
+      "kind": "word",
+      "pl": "plan",
+      "en": "plan"
+    },
+    "subgoal": {
+      "kind": "word",
+      "pl": "podcel",
+      "en": "subgoal"
+    },
+    "cheaper": {
+      "kind": "ident",
+      "pl": "tansza",
+      "en": "cheaper"
+    },
+    "delivery": {
+      "kind": "ident",
+      "pl": "dostawa",
+      "en": "delivery"
+    },
+    "temperature": {
+      "kind": "ident",
+      "pl": "temperatura",
+      "en": "temperature"
+    },
+    "msgCold": {
+      "kind": "output",
+      "pl": "Zimno",
+      "en": "Cold"
+    },
+    "msgWarm": {
+      "kind": "output",
+      "pl": "Cieplo",
+      "en": "Warm"
+    },
+    "msgHot": {
+      "kind": "output",
+      "pl": "Goraco",
+      "en": "Hot"
+    }
   },
   "symbols": {
-    "=":   { "pl": "staje się",        "en": "becomes" },
-    "===": { "pl": "jest równe",       "en": "is equal to" },
-    "!==": { "pl": "nie jest równe",   "en": "is not equal to" },
-    "&&":  { "pl": "i jednocześnie",   "en": "and" },
-    "||":  { "pl": "lub (jedno z dwojga albo oba)", "en": "or (either, or both)" },
-    "!":   { "pl": "nieprawda, że",    "en": "not" },
-    "%":   { "pl": "reszta z dzielenia", "en": "remainder of" },
-    "<":   { "pl": "mniejsze niż",     "en": "less than" },
-    ">":   { "pl": "większe niż",      "en": "greater than" }
+    "=": {
+      "pl": "staje się",
+      "en": "becomes"
+    },
+    "===": {
+      "pl": "jest równe",
+      "en": "is equal to"
+    },
+    "!==": {
+      "pl": "nie jest równe",
+      "en": "is not equal to"
+    },
+    "&&": {
+      "pl": "i jednocześnie",
+      "en": "and"
+    },
+    "||": {
+      "pl": "lub (jedno z dwojga albo oba)",
+      "en": "or (either, or both)"
+    },
+    "!": {
+      "pl": "nieprawda, że",
+      "en": "not"
+    },
+    "%": {
+      "pl": "reszta z dzielenia",
+      "en": "remainder of"
+    },
+    "<": {
+      "pl": "mniejsze niż",
+      "en": "less than"
+    },
+    ">": {
+      "pl": "większe niż",
+      "en": "greater than"
+    },
+    "<=": {
+      "pl": "mniejsze lub równe",
+      "en": "less than or equal to"
+    },
+    ">=": {
+      "pl": "większe lub równe",
+      "en": "greater than or equal to"
+    },
+    "/": {
+      "pl": "podzielone przez (część całkowita)",
+      "en": "divided by (the whole part)"
+    }
   }
 }

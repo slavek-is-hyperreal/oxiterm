@@ -1,0 +1,5 @@
+// expect: check_100 boundary_excluded
+let {{cart}} = 100; // {{input}}
+{{show}}(`${{{cart}} > 100}`);
+{{show}}(`${{{cart}} !== 100}`);
+{{show}}(`${{{cart}} <= 50}`);

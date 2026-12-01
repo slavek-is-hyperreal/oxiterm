@@ -1,0 +1,12 @@
+let {{n}} = 10; // {{input}}
+// {{cGoal1}}
+let {{total}} = 0;
+// {{cGoal2}}
+for (const {{i}} of range(1, {{n}} + 1)) {
+  // {{cGoalFilter}}
+  if ({{i}} % 3 === 0) {
+    {{total}} = {{total}} + {{i}};
+  }
+}
+// {{cGoal3}}
+{{show}}(`{{msgSumDivisible}}${{{total}}}`);

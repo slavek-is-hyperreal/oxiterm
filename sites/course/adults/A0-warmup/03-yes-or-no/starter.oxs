@@ -1,0 +1,3 @@
+let {{priceA}} = 20; // {{input}}
+let {{priceB}} = 25; // {{input}}
+// {{cTaskCompare}}

@@ -1,0 +1,5 @@
+// expect: check_120 not_equal_confused
+let {{cart}} = 100; // {{input}}
+{{show}}(`${{{cart}} >= 100}`);
+{{show}}(`${{{cart}} === 100}`);
+{{show}}(`${{{cart}} <= 50}`);

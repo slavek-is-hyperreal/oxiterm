@@ -1,0 +1,6 @@
+// expect: check_child and_or_swapped
+let {{age}} = 10; // {{input}}
+let {{member}} = false; // {{input}}
+{{show}}(`${{{age}} < 18 && {{member}}}`);
+{{show}}(`${{{age}} >= 65 && {{member}}}`);
+{{show}}(`${!({{age}} < 18 || {{member}})}`);
