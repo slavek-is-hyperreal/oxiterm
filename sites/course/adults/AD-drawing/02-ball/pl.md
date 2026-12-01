@@ -52,8 +52,8 @@ options:
 answer: 1
 tags:
 - -
-- no_bounce
-- no_bounce
+- bounce_sign
+- bounce_sign
 explain: Linia `this.vx = -this.vx;` odwraca znak prędkości. Od następnej klatki x maleje.
 :::
 

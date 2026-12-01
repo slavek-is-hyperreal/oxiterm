@@ -48,7 +48,8 @@
     "no_score": "The score counts differently from the expected one. A miss on the right must give a point to the left paddle and serve the ball to the left.",
     "hit_test": "A hit is two comparisons together: the ball is below the top of the paddle (`by >= y`) and above its bottom (`by <= y + 40.0`). One comparison alone is not enough.",
     "escape_loop": "The picture differs from the expected one in the shape of the black region. Check the escape limit (the squared distance greater than 4.0) and the order: first `nx` from the old values, then `zy`, and `zx` last.",
-    "iterate_square": "The rule is: the new value equals the square of the old one plus a constant. First work out the square of the old value (2 times 2), and only then add the constant."
+    "iterate_square": "The rule is: the new value equals the square of the old one plus a constant. First work out the square of the old value (2 times 2), and only then add the constant.",
+    "bounce_sign": "At a bounce the direction of the speed changes, not its size: a ball with `vx = 3.0` flies on with `vx = -3.0`, just as fast in the other direction. It neither stops nor goes on."
   },
   "diag": {
     "OXS-E0004": "Every instruction ends with a semicolon `;`, the way a sentence ends with a full stop. Add it at the end of the marked line.",

@@ -48,7 +48,8 @@
     "no_score": "Punkty liczą się inaczej niż oczekiwano. Pudło po prawej stronie ma dać punkt lewej paletce i podanie piłki w lewo.",
     "hit_test": "Trafienie to dwa porównania naraz: piłka jest poniżej góry paletki (`by >= y`) i powyżej jej dołu (`by <= y + 40.0`). Samo jedno porównanie nie wystarczy.",
     "escape_loop": "Obraz różni się od oczekiwanego w kształcie czarnego obszaru. Sprawdź próg ucieczki (kwadrat odległości większy niż 4.0) i kolejność: najpierw `nx` ze starych wartości, potem `zy`, a na końcu `zx`.",
-    "iterate_square": "Reguła to nowa wartość równa kwadratowi starej plus stała. Policz najpierw kwadrat starej wartości (2 razy 2), a dopiero potem dodaj stałą."
+    "iterate_square": "Reguła to nowa wartość równa kwadratowi starej plus stała. Policz najpierw kwadrat starej wartości (2 razy 2), a dopiero potem dodaj stałą.",
+    "bounce_sign": "Przy odbiciu zmienia się kierunek prędkości, a nie jej wielkość: piłka z `vx = 3.0` leci po odbiciu z `vx = -3.0`, czyli tak samo szybko, tylko w drugą stronę. Ani się nie zatrzymuje, ani nie leci dalej."
   },
   "diag": {
     "OXS-E0004": "Każde polecenie kończy się średnikiem `;`, tak jak zdanie kropką. Dopisz go na końcu zaznaczonej linii.",

@@ -52,8 +52,8 @@ options:
 answer: 1
 tags:
 - -
-- no_bounce
-- no_bounce
+- bounce_sign
+- bounce_sign
 explain: The line `this.vx = -this.vx;` flips the sign of the speed. From the next frame x gets smaller.
 :::
 
