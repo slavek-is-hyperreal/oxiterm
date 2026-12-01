@@ -1,0 +1,16 @@
+{
+  "name": "oxiterm-web",
+  "type": "module",
+  "version": "0.7.0",
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    "oxiterm_local_bg.wasm",
+    "oxiterm_local.js",
+    "oxiterm_local.d.ts"
+  ],
+  "main": "oxiterm_local.js",
+  "types": "oxiterm_local.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}
