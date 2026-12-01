@@ -1,0 +1,29 @@
+{
+  "cases": [
+    {
+      "id": "check_title_hero_1",
+      "inputs": [
+        "\"{{valA}}\"",
+        "\"{{valT}}\""
+      ],
+      "expect": [
+        "{{valT}}",
+        "{{valA}}"
+      ],
+      "tag": "quotes_vs_name",
+      "run": true
+    },
+    {
+      "id": "check_title_hero_2",
+      "inputs": [
+        "\"{{valB}}\"",
+        "\"{{valT2}}\""
+      ],
+      "expect": [
+        "{{valT2}}",
+        "{{valB}}"
+      ],
+      "tag": "hardcoded_value"
+    }
+  ]
+}

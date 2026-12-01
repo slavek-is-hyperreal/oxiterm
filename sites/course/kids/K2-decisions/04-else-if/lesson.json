@@ -1,0 +1,20 @@
+{
+  "id": "K2.4",
+  "level": "K2",
+  "strictness": "S1",
+  "mode": "output",
+  "goal": "Choose between three or more things with else if, and know that the order of the questions matters.",
+  "requires": [
+    "K2.3"
+  ],
+  "concepts": [
+    "testOrder",
+    "kw:else if"
+  ],
+  "symbols": [],
+  "misconceptions": [
+    "test_order",
+    "all_branches_run_kids",
+    "separate_ifs"
+  ]
+}

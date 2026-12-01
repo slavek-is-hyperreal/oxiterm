@@ -1,0 +1,9 @@
+// expect: check_9 range_end_excluded
+let {{n}} = 10; // {{input}}
+let {{total}} = 0;
+for (const {{i}} of range(1, {{n}})) {
+  if ({{i}} % 3 === 0) {
+    {{total}} = {{total}} + {{i}};
+  }
+}
+{{show}}(`{{msgSumDivisible}}${{{total}}}`);

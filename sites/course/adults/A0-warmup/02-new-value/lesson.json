@@ -1,0 +1,11 @@
+{
+  "id": "A0.2",
+  "level": "A0",
+  "strictness": "S0",
+  "mode": "output",
+  "goal": "A variable can change: = stores a new value and the old one is gone; b = a copies the value at that moment. Update a balance.",
+  "requires": ["A0.1"],
+  "concepts": ["assignment", "copy", "update", "template"],
+  "symbols": [],
+  "misconceptions": ["equation_reading", "copy_is_link", "value_unchanged", "hardcoded_value"]
+}

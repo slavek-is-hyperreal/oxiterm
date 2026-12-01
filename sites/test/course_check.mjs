@@ -20,6 +20,7 @@ import { loadCourse, loadNewCourses, loadKit, COURSE_DIR } from '../course/lesso
 import { compose, verdict, lineCount, listChecks, splitTag, missingSignatures, wrapS0, applyInputs, composeOutput, outputVerdict, feedback, neededImports } from '../course/grader.mjs';
 import { validateGlossary, refsOf, subst } from '../course/glossary.mjs';
 import { extractSteps, parseBlock, buildStep } from '../course/shared/stepdsl.mjs';
+import { score as surveyScore, typedAll, routeFromLocation, ROUTES } from '../course/shared/survey-core.mjs';
 import { TaskLadder, DiagLadder, THRESHOLDS, applyFix, describeFix } from '../course/shared/hints.mjs';
 import { checkPredict, checkTrace, checkParsons, checkFaded, shuffleIndexes } from '../course/shared/steps-core.mjs';
 
@@ -226,6 +227,8 @@ for (const lv of loadCourse()) {
   const isIdent = (v) => JSON.parse(mod.check(`export function main(): void {\n  let ${v} = 1;\n}\n`)).ok;
   const { courses, gl, used, msgs } = loadNewCourses();
   for (const e of validateGlossary(gl, isIdent)) err(e);
+  // the shared feedback texts address the learner without gender too (no -łeś / -łaś / -łem / -łam)
+  { const g = /ł[ea][śm](?!\p{L})|\bmóg[łl]|\bmogła/u.exec(JSON.stringify(msgs.pl) + fs.readFileSync(path.join(COURSE_DIR, 'adults/survey.json'), 'utf8')); if (g) err(`shared/messages/pl.json: gendered Polish verb form near "${g[0]}"`); }
   for (const id of Object.keys(gl.terms)) if (!used.has(id)) err(`glossary: term "${id}" is defined but never used (remove it or use it)`);
   const asciiOnly = (s, what) => { const m = /[^\x09\x0a\x20-\x7e]/.exec(s); if (m) err(`${what}: non-ASCII character U+${m[0].codePointAt(0).toString(16).toUpperCase()} (identifiers, output and comments are ASCII)`); };
   // an undefined glossary id in raw files fails during loadNewCourses (subst throws); here: ids in lesson.json
@@ -252,6 +255,25 @@ for (const lv of loadCourse()) {
         asciiOnly(JSON.stringify(code.tests || ''), `${at} tests.json`);
         ok(S.some((s) => s.type === 'predict'), `${at}: no predict step (P1)`);
         ok(S.some((s) => s.type === 'trace'), `${at}: no trace step (P1)`);
+        // elaborated feedback (Hattie and Timperley; Keuning): every answer, right or wrong, gets a reason, and a wrong answer names
+        // the likely misconception. Applies to BOTH courses. The question must not point at the code by position (the code is
+        // drawn after the question). The learner is addressed without gender in Polish (no -łeś / -łaś / -łem / -łam forms).
+        const gendered = /ł[ea][śm](?!\p{L})/u;
+        for (const s of S) {
+          const sat = `${at} step ${s.id}`;
+          // the rule (explain) is required everywhere; a choice predict whose every option already has a reason (why) may leave it out
+          if (!(c.audience !== 'adults' && s.type === 'predict' && s.mode === 'choice' && !s.explain)) ok(s.explain && s.explain.length >= (c.audience === 'adults' ? 40 : 20), `${sat}: needs an explain (the rule, shown for right and wrong answers)`);
+          if (s.type === 'predict' && s.mode === 'choice') {
+            ok(s.why.length === s.options.length && s.why.every((w) => w && w.length >= 40), `${sat}: needs one "why" line (>= 40 characters) for each option: the reason it is right, or the misconception behind it`);
+            s.options.forEach((_, i) => { if (i !== s.answer && !s.tags[i] && !(s.why[i] || '').length) err(`${sat}: wrong option ${i + 1} has no why`); });
+          }
+          if (s.type === 'predict' && s.mode === 'value') ok((s.whyWrong && s.whyWrong.length >= 40) || (s.why && s.why.length >= 40), `${sat}: a typed prediction needs whyWrong (the likely misconception) or why (the reason of the right value)`);
+          if (['trace', 'parsons', 'faded'].includes(s.type)) ok(s.slip && s.slip.length >= 40, `${sat}: needs a slip (alias: hint; the likely mistake in plain words, shown after a failed Check)`);
+          if (/\b(above|below|powyżej|poniżej|wyżej|niżej|powyższ\w*)\b/i.test(s.q)) err(`${sat}: the question says "above/below" but the code is drawn after the question: write "this program"`);
+          if (/\bwrong\b|\bźle\b/i.test(s.explain)) err(`${sat}: explain must not say "wrong" (tone rule 5.3)`);
+          if (lang === 'pl' && gendered.test([s.q, s.explain, s.slip, s.whyWrong, ...(Array.isArray(s.why) ? s.why : [s.why || ''])].join(' '))) err(`${sat}: gendered Polish verb form (use an impersonal or plural form)`);
+        }
+        if (lang === 'pl' && gendered.test(T.body + JSON.stringify(L.hints[lang]))) err(`${at}: gendered Polish verb form in the lesson text or hints`);
         stepIds[lang] = S.map((s) => `${s.type}:${s.id}`);
         if (new Set(S.map((s) => s.id)).size !== S.length) err(`${at}: duplicate step ids`);
         const bodyIds = [...T.body.matchAll(/^:::(?:predict|trace|parsons|faded)\s*$/gm)].length;
@@ -292,6 +314,8 @@ for (const lv of loadCourse()) {
             else if ((v.tag || null) !== w.tag) err(`${at} wrong/${w.name}: expected tag ${w.tag}, got ${v.tag}`);
             else if (w.tag && !feedback(v, msgs[lang]).includes(msgs[lang].tags[w.tag])) err(`${at} wrong/${w.name}: the tag sentence does not appear in the feedback`);
           }
+          // lineTags name the misconception of each output line: one per expected line
+          for (const t of code.tests) if (t.lineTags && t.lineTags.length !== t.expect.length) err(`${at} ${t.id}: lineTags has ${t.lineTags.length} entries for ${t.expect.length} output lines`);
           // the H3 example compiles through the wrapper and runs
           { const w = wrapS0(code.hint3, fn); const r = JSON.parse(mod.run(w.src, FUEL)); if (!r.ok) err(`${at}: hint3.oxs does not compile -> ${(r.diagnostics || []).map((d) => `${d.code} ${d.message}`).join(' | ')}`); }
           // code in the prose and in the steps compiles through the same wrapper (the marked blocks are one module, in order)
@@ -314,6 +338,85 @@ for (const lv of loadCourse()) {
       }
       eq(stepIds.en, stepIds.pl, `${tag}: both languages have the same steps`);
     }
+  }
+}
+
+
+// =====================================================================================================================
+// Prerequisites, the diagnose tags of output checks, and the placement survey of the adult course
+{
+  const { courses, gl, survey } = loadNewCourses();
+  for (const c of courses) {
+    const seen = new Set();
+    for (const L of c.lessons) {
+      for (const r of L.meta.requires || []) {
+        if (!seen.has(r)) err(`${c.id}/${L.meta.id}: requires "${r}", which is not an EARLIER lesson of the course`);
+      }
+      seen.add(L.meta.id);
+    }
+  }
+  // diagnose / tagShort / tagLong: exact wrong outputs name a misconception BEFORE the automatic tags
+  {
+    const t = { id: 'c', expect: ['a', 'b', 'c'], tag: 'fallback', tagShort: 'short', diagnose: [{ got: ['x', 'x', 'x'], tag: 'exact' }] };
+    const run = (lines) => outputVerdict(JSON.stringify({ ok: true, lines: lines.map((m) => ({ level: 2, msg: m })) }), t, 3, 0);
+    eq(run(['x', 'x', 'x']).tag, 'exact', 'diagnose: exact wrong output');
+    eq(run(['a', 'b']).tag, 'short', 'tagShort: a prefix of the expected lines (before the automatic missing_line)');
+    eq(run(['a', 'b', 'd']).tag, 'fallback', 'case tag: same number of lines');
+    eq(run(['a', 'b', 'c', 'd']).tag, 'extra_line', 'automatic tag: extra line');
+  }
+  // the survey
+  const S = survey.adults;
+  ok(!!S, 'the adult course has a survey');
+  if (S) {
+    const lessonIds = new Set(courses.find((c) => c.id === 'adults').lessons.map((L) => L.meta.id));
+    const fn = (l) => gl.terms.show[l];
+    for (const lang of ['en', 'pl']) {
+      const s = S[lang], at = `survey ${lang}`;
+      const self = s.items.filter((i) => i.type === 'self'), pred = s.items.filter((i) => i.type === 'predict');
+      eq([s.items.length, self.length, pred.length], [12, 5, 7], `${at}: 12 items = 5 self-assessment + 7 predictions`);
+      eq(s.items.map((i) => i.id), ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 's12'], `${at}: item ids`);
+      for (const it of s.items) {
+        ok(it.q && it.q.length > 10, `${at} ${it.id}: no question`);
+        if (it.type === 'predict') {
+          ok(it.options.some((o) => o.v === it.answer), `${at} ${it.id}: the answer is not one of the options`);
+          // the answer is VERIFIED by running the program of the question
+          const prog = `${it.code || ''}\n${it.run || ''}`.trim();
+          if (it.code) {
+            const w = wrapS0(prog, fn(lang));
+            const r = JSON.parse(mod.run(w.src, FUEL));
+            if (!r.ok) err(`${at} ${it.id}: the program does not compile -> ${(r.diagnostics || []).map((d) => `${d.code} ${d.message}`).join(' | ')}`);
+            else if (it.expectText !== undefined) {
+              const got = r.lines.map((l) => l.msg).join(it.join || ' ');
+              if (got !== it.expectText) err(`${at} ${it.id}: the program writes "${got}", the survey expects "${it.expectText}"`);
+            }
+          }
+        }
+      }
+      for (const sym of s.items.find((i) => i.id === 's2').options.map((o) => o.v)) {
+        const id = s.taughtIn[sym];
+        ok(id && lessonIds.has(id), `${at}: symbol ${sym} is not mapped to an existing lesson`);
+        const L = courses.find((c) => c.id === 'adults').lessons.find((x) => x.meta.id === id);
+        if (L && !(L.meta.symbols || []).includes(sym)) err(`${at}: the survey says ${sym} is taught in ${id}, but that lesson does not list it as a symbol`);
+      }
+    }
+    // routing table: every route is reachable, "not sure" counts as not right, a single answer never decides alone
+    const right = { s3: '1', s4: '2', s5: 'false', s6: '123', s7: '31', s8: 'B', s9: 'returns' };
+    const items = S.en.items;
+    const all = (o = {}) => ({ s1: 'lang', s2: [], ...right, ...o });
+    eq(surveyScore(items, all()).route, 'fast', 'route: programmer, everything right -> fast');
+    eq(surveyScore(items, all({ s1: 'none' })).route, 'a0', 'route: never coded -> a0');
+    eq(surveyScore(items, all({ s1: 'little' })).route, 'a1', 'route: a little, all right -> a1');
+    eq(surveyScore(items, all({ s1: 'little', s6: '1234' })).route, 'a1', 'route: loop wrong only -> a1');
+    eq(surveyScore(items, all({ s1: 'lang', s7: '' })).route, 'a1', 'route: programmer, one slip in s6-s9 -> a1, not fast');
+    eq(surveyScore(items, all({ s1: 'little', s3: '5' })).route, 'a0', 'route: assignment wrong -> a0');
+    eq(surveyScore(items, all({ s1: 'lang', s5: 'true' })).route, 'a0', 'route: boolean wrong -> a0 (a short warm-up)');
+    eq(surveyScore(items, all({ s1: 'little', s4: '' })).route, 'a0', 'route: "not sure" counts as not right');
+    eq(surveyScore(items, { s1: 'little' }).route, 'a0', 'route: nothing answered -> a0');
+    eq(surveyScore(items, all({ s2: ['<', '>'] })).missing.includes('<='), true, 'unticked symbols are reported');
+    eq(typedAll('`{}|&%', ' ` { } | & % '), true, 'typing check ignores spaces');
+    eq(typedAll('`{}|&%', '`{}|&'), false, 'typing check: a missing sign');
+    eq([routeFromLocation('#route=a1', ''), routeFromLocation('', '?x=1&route=fast'), routeFromLocation('#route=evil', ''), routeFromLocation('#a1', '')], ['a1', 'fast', null, null], 'only a known route name is read from an address');
+    ok(ROUTES.length === 3, 'three routes');
   }
 }
 

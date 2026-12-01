@@ -1,0 +1,21 @@
+{
+  "id": "K2.5",
+  "level": "K2",
+  "strictness": "S1",
+  "mode": "output",
+  "goal": "Include the end of a range with <= and >=, and test the numbers right at the boundary.",
+  "requires": [
+    "K2.4"
+  ],
+  "concepts": [
+    "boundary"
+  ],
+  "symbols": [
+    "<=",
+    ">="
+  ],
+  "misconceptions": [
+    "boundary_equal",
+    "sign_direction"
+  ]
+}

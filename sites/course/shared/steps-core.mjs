@@ -20,7 +20,7 @@ export function checkTrace(step, cells) {
   const wrong = [];
   step.rows.forEach((r, ri) => r.cells.forEach((c, ci) => {
     if (c.given) return;
-    if (norm((cells[ri] || [])[ci] ?? '') !== norm(c.v)) wrong.push([ri, ci]);
+    if (norm((cells[ri] || [])[ci] ?? '').toLowerCase() !== norm(c.v).toLowerCase()) wrong.push([ri, ci]);
   }));
   return { ok: wrong.length === 0, wrong };
 }

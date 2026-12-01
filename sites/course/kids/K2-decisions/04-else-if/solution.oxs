@@ -1,0 +1,8 @@
+let {{lives}} = 3; // {{input}}
+if ({{lives}} === 0) {
+  {{show}}("{{msgGameOver}}");
+} else if ({{lives}} < 3) {
+  {{show}}("{{msgCareful}}");
+} else {
+  {{show}}("{{msgSafe}}");
+}

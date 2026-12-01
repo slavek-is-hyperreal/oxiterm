@@ -92,3 +92,12 @@ details.hint[open] > summary { margin-bottom: 6px; }
 .post-body h2 { margin-top: 1.6em; }
 .tag { border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; }
 .pager { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 20px 0; }
+
+/* the placement survey of the adult course */
+.survey fieldset.survey-q { border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 8px 16px 12px; margin: 14px 0; max-width: 46rem; min-width: 0; }
+.survey-q legend { font-weight: 600; padding: 0 6px; max-width: 100%; }
+.survey-n { font-family: var(--mono); font-size: 0.82rem; color: var(--pat); margin-right: 6px; }
+.survey-result { border: 2px solid var(--pat); border-radius: 10px; background: var(--card); padding: 4px 18px 14px; margin: 18px 0; max-width: 46rem; }
+.survey-result h2:focus { outline: 2px solid var(--pat); outline-offset: 4px; }
+.prereq { color: var(--muted); font-size: 0.95rem; margin: 6px 0 12px; }
+.survey-link { margin: 10px 0 14px; }

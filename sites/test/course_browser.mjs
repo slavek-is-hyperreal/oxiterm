@@ -178,7 +178,8 @@ for (const [label, viewport] of [['desktop', { width: 1100, height: 900 }], ['ph
             await host.locator(`input[value="${wrongIdx}"]`).check();
             await host.locator('button[type=submit]').click();
             const txt = await host.locator('.step-result').textContent();
-            if (!txt.includes(v2.msgs[lang].tags[probe.tags[wrongIdx]].slice(0, 25).replace(/`/g, ''))) fail(`${tag}: misconception sentence missing: ${txt}`);
+            const expectText = ((probe.why && probe.why[wrongIdx]) || v2.msgs[lang].tags[probe.tags[wrongIdx]]).replace(/[`*]/g, '').slice(0, 25);
+            if (!txt.includes(expectText)) fail(`${tag}: the reason / misconception sentence of the wrong option is missing: ${txt}`);
             await shot(page, `${tag}-3-predict-wrong`);
           }
         }
@@ -186,7 +187,7 @@ for (const [label, viewport] of [['desktop', { width: 1100, height: 900 }], ['ph
         await page.fill('#pg-src', code.starter);
         await page.click('#ls-check'); await waitDone(page);
         let st = await states(page);
-        if (!st.includes('fail')) fail(`${tag}: starter shows no failing check (${st})`);
+        if (!st.includes('fail')) fail(`${tag}: starter shows no failing check (${st}; messages: ${JSON.stringify(await page.$$eval('#ls-checks li .msg', (xs) => xs.map((x) => x.textContent)))}; status: ${await page.textContent('#pg-status')})`);
         // the hint ladder: H1 opens after the failed Check; H2 stays locked until a second failed Check (a different source)
         const rung = (k) => page.locator(`[data-rung="${k}"]`);
         if (await rung('h1').isDisabled()) fail(`${tag}: H1 should be usable after a failed check`);
@@ -198,7 +199,7 @@ for (const [label, viewport] of [['desktop', { width: 1100, height: 900 }], ['ph
           await page.fill('#pg-src', w.src);
           await page.click('#ls-check'); await waitDone(page);
           const msgs = await page.$$eval('#ls-checks li .msg', (xs) => xs.map((x) => x.textContent));
-          if (!msgs.some((m) => m.includes(v2.msgs[lang].tags[w.tag].slice(0, 25)))) fail(`${tag}: wrong solution ${w.name} shows no sentence for ${w.tag}: ${msgs}`);
+          if (!msgs.some((m) => m.includes(v2.msgs[lang].tags[w.tag].replace(/[`*]/g, '').slice(0, 25)))) fail(`${tag}: wrong solution ${w.name} shows no sentence for ${w.tag}: ${msgs}`);
           await shot(page, `${tag}-4-wrong`);
         }
         // the H4b rung must still be locked
@@ -237,6 +238,84 @@ for (const [label, viewport] of [['desktop', { width: 1100, height: 900 }], ['ph
     }
   }
 }
+
+// ---- the placement survey (adults): by KEYBOARD only, the route in the address, nothing stored, no horizontal scroll
+{
+  const v2 = loadNewCourses();
+  const S = v2.survey.adults;
+  const right = { s3: '1', s4: '2', s5: 'false', s6: '123', s7: '31', s8: 'B', s9: 'returns' };
+  for (const [label, viewport] of [['desktop', { width: 1100, height: 900 }], ['phone', { width: 390, height: 800 }]]) {
+    for (const lang of ['en', 'pl']) {
+      const ctx = await browser.newContext({ viewport });
+      const page = await ctx.newPage();
+      const problems = [];
+      page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') problems.push('console: ' + m.text()); });
+      page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
+      const prefix = lang === 'en' ? '' : '/pl';
+      const url = `${base}${prefix}/course/adults/start/`;
+      const tag = `${label}-${lang}-survey`;
+      const key = async (name, value) => { const inp = page.locator(`input[name="${name}"][value="${value}"]`); await inp.focus(); await page.keyboard.press('Space'); };
+      const answerAll = async (a) => {
+        await key('s1', a.s1);
+        for (const sym of a.s2) await key('s2', sym);
+        for (const id of Object.keys(right)) await key(id, a[id] ?? right[id]);
+        await page.locator('input[name="s10"]').fill(a.s10);
+        await key('s11', 'some'); await key('s12', 'yes');
+      };
+      await page.goto(url);
+      await shot(page, `${tag}-1-top`);
+      if ((await page.locator('fieldset.survey-q').count()) !== 12) fail(`${tag}: expected 12 questions`);
+      // every control is reachable by Tab and has a label (a radio/check box/text box with no accessible name is a failure)
+      const unnamed = await page.$$eval('#survey-form input', (xs) => xs.filter((i) => !i.labels || !i.labels.length).length);
+      if (unnamed) fail(`${tag}: ${unnamed} control(s) without a label`);
+      // 1. an experienced programmer: all right -> fast
+      await answerAll({ s1: 'lang', s2: ['<', '>', '<=', '>=', '!==', '&&', '||', '!', '%'], s10: '`{}|&%' });
+      await page.locator('#survey-go').focus(); await page.keyboard.press('Enter');
+      await page.waitForSelector('#survey-result:not([hidden])');
+      if (!/route=fast$/.test(page.url())) fail(`${tag}: route fast not in the address (${page.url()})`);
+      if (!(await page.textContent('#survey-result')).includes(S[lang].ui.routes.fast.title)) fail(`${tag}: no fast suggestion`);
+      await shot(page, `${tag}-2-fast`);
+      // 2. a newcomer who is unsure of the symbols and a keyboard that fails -> a0, with the unticked signs named and linked
+      await page.click('#survey-again');
+      await key('s1', 'none');
+      for (const sym of ['<=', '>=', '!==', '&&', '||', '!', '%']) await key('s2', sym); // untick: the signs the newcomer cannot read
+      await page.locator('input[name="s10"]').fill('`{}');
+      await key('s5', 'true'); await key('s3', '5');
+      await page.locator('#survey-go').focus(); await page.keyboard.press('Enter');
+      await page.waitForSelector('#survey-result:not([hidden])');
+      if (!/route=a0$/.test(page.url())) fail(`${tag}: route a0 not in the address (${page.url()})`);
+      const res = await page.textContent('#survey-result');
+      if (!res.includes(S[lang].ui.symbolsTitle)) fail(`${tag}: unticked signs are not listed`);
+      if (!res.includes(S[lang].ui.keyboardHard)) fail(`${tag}: the keyboard note is missing`);
+      const links = await page.$$eval('#survey-result a', (xs) => xs.map((a) => a.getAttribute('href')));
+      if (!links.some((h) => /\/course\/adults\/a0-1\/$/.test(h)) || !links.some((h) => /\/course\/adults\/a0-4\/$/.test(h))) fail(`${tag}: lesson links missing: ${links}`);
+      await shot(page, `${tag}-3-a0`);
+      // 3. a middle case -> a1; the address alone brings the suggestion back (bookmark); nothing is stored
+      await page.click('#survey-again');
+      await key('s1', 'little');
+      for (const [id, v] of Object.entries(right)) await key(id, v);
+      await page.locator('#survey-go').focus(); await page.keyboard.press('Enter');
+      await page.waitForSelector('#survey-result:not([hidden])');
+      if (!/route=a1$/.test(page.url())) fail(`${tag}: route a1 not in the address (${page.url()})`);
+      await page.goto(`${url}#route=a1`);
+      await page.waitForSelector('#survey-result:not([hidden])');
+      if (!(await page.textContent('#survey-result')).includes(S[lang].ui.routes.a1.title)) fail(`${tag}: the address does not bring back the suggestion`);
+      const stored = await page.evaluate(() => { try { return [localStorage.length, sessionStorage.length, document.cookie.length]; } catch (e) { return [0, 0, 0]; } });
+      if (stored.some((n) => n)) fail(`${tag}: the page stored something ${stored}`);
+      await shot(page, `${tag}-4-a1-from-address`);
+      const over = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+      if (over) fail(`${tag}: horizontal page scroll`);
+      // the course index links the survey first
+      await page.goto(`${base}${prefix}/course/`);
+      const first = await page.$eval('#course-adults a.btn', (a) => a.getAttribute('href'));
+      if (!/\/course\/adults\/start\/$/.test(first)) fail(`${tag}: the adult course card does not link the survey first (${first})`);
+      await shot(page, `${label}-${lang}-course-index`);
+      if (problems.length) fail(`${tag}: ${problems.slice(0, 4).join(' | ')}`);
+      await ctx.close();
+    }
+  }
+}
+
 await browser.close(); srv.close();
 console.log(bad ? `course browser: ${bad} problem(s)` : 'course browser: ok');
 process.exit(bad ? 1 : 0);

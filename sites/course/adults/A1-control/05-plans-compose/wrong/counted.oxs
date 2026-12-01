@@ -1,0 +1,9 @@
+// expect: check_10 counted_not_summed
+let {{n}} = 10; // {{input}}
+let {{total}} = 0;
+for (const {{i}} of range(1, {{n}} + 1)) {
+  if ({{i}} % 3 === 0) {
+    {{total}} = {{total}} + 1;
+  }
+}
+{{show}}(`{{msgSumDivisible}}${{{total}}}`);

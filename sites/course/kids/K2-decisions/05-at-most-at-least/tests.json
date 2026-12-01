@@ -1,0 +1,45 @@
+{
+  "cases": [
+    {
+      "id": "check_ticket_1",
+      "inputs": [
+        "12"
+      ],
+      "expect": [
+        "{{msgChild}}"
+      ],
+      "tag": "boundary_equal",
+      "run": true
+    },
+    {
+      "id": "check_ticket_2",
+      "inputs": [
+        "13"
+      ],
+      "expect": [
+        "{{msgNormal}}"
+      ],
+      "tag": "boundary_equal"
+    },
+    {
+      "id": "check_ticket_3",
+      "inputs": [
+        "65"
+      ],
+      "expect": [
+        "{{msgSenior}}"
+      ],
+      "tag": "boundary_equal"
+    },
+    {
+      "id": "check_ticket_4",
+      "inputs": [
+        "64"
+      ],
+      "expect": [
+        "{{msgNormal}}"
+      ],
+      "tag": "sign_direction"
+    }
+  ]
+}

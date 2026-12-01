@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "template_needs_backtick",
+    "text": {
+      "en": "Look at one of your lines. Does it start and end with a backtick? Where is the name of the variable: inside `${...}`, or just typed as letters?",
+      "pl": "Spójrz na jedną ze swoich linii. Czy zaczyna się i kończy odwrotnym apostrofem? Gdzie jest nazwa zmiennej: wewnątrz `${...}`, czy tylko wpisana jako litery?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "A line with values inside is a template: it is written between two backticks, and each value is put in as `${name}`. In double quotes there is no replacing: the line would show the letters `${...}` as they are. You need two lines, one for the lives and one for the points, and each must work when the marked lines change.",
+      "pl": "Linia z wartościami w środku to szablon: piszemy ją między dwoma odwrotnymi apostrofami, a każdą wartość wstawiamy jako `${nazwa}`. W zwykłym cudzysłowie nic się nie podstawia: linia pokazałaby litery `${...}` bez zmian. Potrzebne są dwie linie, jedna na życia i jedna na punkty, a każda ma działać, gdy zmienią się oznaczone linie."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar program with another variable and other words. Do the same for the lives and for the points.",
+      "pl": "Oto podobny program z inną zmienną i innymi słowami. Zrób tak samo dla żyć i dla punktów."
+    }
+  }
+}

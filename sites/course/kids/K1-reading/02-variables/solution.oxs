@@ -1,0 +1,4 @@
+let {{hero}} = "{{valA}}"; // {{input}}
+let {{title}} = "{{valT}}"; // {{input}}
+{{show}}({{title}});
+{{show}}({{hero}});

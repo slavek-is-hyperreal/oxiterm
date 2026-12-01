@@ -1,0 +1,9 @@
+// expect: check_status_2 test_order
+let {{lives}} = 3; // {{input}}
+if ({{lives}} < 3) {
+  {{show}}("{{msgCareful}}");
+} else if ({{lives}} === 0) {
+  {{show}}("{{msgGameOver}}");
+} else {
+  {{show}}("{{msgSafe}}");
+}

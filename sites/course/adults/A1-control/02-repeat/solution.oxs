@@ -1,0 +1,4 @@
+let {{days}} = 3; // {{input}}
+for (const {{i}} of range(1, {{days}} + 1)) {
+  {{show}}(`{{msgDay}}${{{i}}}`);
+}

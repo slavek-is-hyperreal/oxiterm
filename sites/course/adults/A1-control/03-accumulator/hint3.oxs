@@ -1,0 +1,9 @@
+let {{n}} = 3; // {{input}}
+// {{cGoal1}}
+let {{balance}} = 100;
+// {{cGoal2}}
+for (const {{i}} of range(0, {{n}})) {
+  {{balance}} = {{balance}} + 10;
+}
+// {{cGoal3}}
+{{show}}(`{{msgBalance}}${{{balance}}}`);

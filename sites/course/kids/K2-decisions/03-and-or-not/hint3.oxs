@@ -1,0 +1,7 @@
+let {{rain}} = true;
+let {{clouds}} = false;
+if ({{rain}} && {{clouds}}) {
+  {{show}}("{{msgUmbrella}}");
+} else {
+  {{show}}("{{msgNoUmbrella}}");
+}

@@ -1,0 +1,28 @@
+{
+  "id": "K2.1",
+  "level": "K2",
+  "strictness": "S1",
+  "mode": "output",
+  "goal": "Ask yes or no questions about numbers with <, > and ===, and read the answer true or false.",
+  "requires": [
+    "K1.5"
+  ],
+  "concepts": [
+    "bool",
+    "comparison",
+    "kw:true",
+    "kw:false"
+  ],
+  "symbols": [
+    "<",
+    ">",
+    "==="
+  ],
+  "misconceptions": [
+    "sign_direction",
+    "equals_vs_compare",
+    "boundary_equal",
+    "text_exact",
+    "hardcoded_value"
+  ]
+}

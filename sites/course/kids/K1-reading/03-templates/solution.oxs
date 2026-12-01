@@ -1,0 +1,4 @@
+let {{lives}} = 3; // {{input}}
+let {{points}} = 40; // {{input}}
+{{show}}(`{{msgLivesLeft}}${{{lives}}}`);
+{{show}}(`{{msgPoints}}${{{points}}}`);

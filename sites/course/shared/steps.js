@@ -51,6 +51,11 @@ function result(host, ok, text, extra) {
   if (extra) for (const e of extra) r.append(e);
 }
 
+/** After a failed Check: the likely slip (a misconception named in plain words), when the lesson has one. */
+function slipOf(s, L) {
+  return s.slip ? [el('p', { class: 'step-slip' }, el('strong', {}, L.stepSlip + ' '), el('span', { html: s.slip }))] : null;
+}
+
 // ---- predict
 function predict(host, s, L, msgs, emit) {
   host.dataset.kind = 'predict';
@@ -80,10 +85,20 @@ function predict(host, s, L, msgs, emit) {
     for (const i of form.querySelectorAll('input')) i.disabled = true;
     btn.disabled = true;
     const extra = [];
-    if (!r.correct && r.tag && msgs.tags[r.tag]) extra.push(el('p', { html: escHtml(msgs.tags[r.tag]).replace(/`([^`]+)`/g, '<code>$1</code>') }));
-    if (!r.correct && s.mode === 'choice') extra.push(el('p', {}, L.stepRightAnswer + ' ', el('span', { html: s.options[s.answer] })));
+    const html = (t) => escHtml(t).replace(/`([^`]+)`/g, '<code>$1</code>');
+    // elaborated feedback (Hattie and Timperley 2007; Keuning et al. 2018): WHY the chosen answer is right or not, naming the
+    // misconception of a wrong one; then the right answer with its reason. A typed answer has `whyWrong` (after a wrong one)
+    // and `why` (with the right value).
+    const why = s.mode === 'choice' ? (s.why || [])[Number(a)] : (r.correct ? '' : s.whyWrong);
+    if (why) extra.push(el('p', { class: 'step-why', html: why }));
+    if (!r.correct && !why && r.tag && msgs.tags[r.tag]) extra.push(el('p', { html: html(msgs.tags[r.tag]) }));
+    if (!r.correct && s.mode === 'choice') {
+      extra.push(el('p', {}, L.stepRightAnswer + ' ', el('span', { html: s.options[s.answer] })));
+      if ((s.why || [])[s.answer]) extra.push(el('p', { class: 'step-why', html: s.why[s.answer] }));
+    }
     if (!r.correct && s.mode === 'value') extra.push(el('p', {}, L.stepRightAnswer + ' ', el('code', {}, s.value)));
-    if (s.explain) extra.push(el('p', { html: s.explain }));
+    if (s.mode === 'value' && s.why) extra.push(el('p', { class: 'step-why', html: s.why }));
+    if (s.explain && !(s.mode === 'value' && s.why)) extra.push(el('p', { html: s.explain }));
     result(host, r.correct, r.correct ? L.stepRight : L.stepNotQuite, extra);
     emit({ type: 'predict_answer', choice: s.mode === 'choice' ? Number(a) : null, correct: r.correct, finished: true });
   });
@@ -125,7 +140,7 @@ function trace(host, s, L, msgs, emit) {
     const r = checkTrace(s, cells);
     mismatch(cells, r.wrong);
     const open = s.rows.reduce((n, row) => n + row.cells.filter((c) => !c.given).length, 0);
-    result(host, r.ok, r.ok ? L.stepTraceOk : fill(L.stepTraceSome, { n: open - r.wrong.length, m: open }), r.ok && s.explain ? [el('p', { html: s.explain })] : null);
+    result(host, r.ok, r.ok ? L.stepTraceOk : fill(L.stepTraceSome, { n: open - r.wrong.length, m: open }), r.ok ? (s.explain ? [el('p', { html: s.explain })] : null) : slipOf(s, L));
     if (r.ok) { emit({ type: 'trace_done', tries, finished: true }); return; }
     if (tries >= SHOW_ANSWER_AFTER && !host.querySelector('.step-show')) {
       const sh = el('button', { type: 'button', class: 'btn step-show' }, L.stepShowAnswer);
@@ -173,7 +188,7 @@ function parsons(host, s, L, msgs, emit) {
     tries++;
     const r = checkParsons(s, order);
     [...list.children].forEach((li, i) => { li.dataset.state = r.ok ? 'ok' : r.wrongAt.includes(i) ? 'bad' : ''; });
-    result(host, r.ok, r.ok ? L.stepParsonsOk : fill(L.stepParsonsSome, { n: s.lines.length - r.wrongAt.length, m: s.lines.length }), r.ok && s.explain ? [el('p', { html: s.explain })] : null);
+    result(host, r.ok, r.ok ? L.stepParsonsOk : fill(L.stepParsonsSome, { n: s.lines.length - r.wrongAt.length, m: s.lines.length }), r.ok ? (s.explain ? [el('p', { html: s.explain })] : null) : slipOf(s, L));
     if (r.ok) { emit({ type: 'parsons_done', tries, finished: true }); return; }
     if (tries >= SHOW_ANSWER_AFTER && !host.querySelector('.step-show')) {
       const sh = el('button', { type: 'button', class: 'btn step-show' }, L.stepShowAnswer);
@@ -208,7 +223,7 @@ function faded(host, s, L, msgs, emit) {
     tries++;
     const r = checkFaded(s, inputs.map((i) => i.value));
     inputs.forEach((i, k) => { if (r.wrong.includes(k)) { i.setAttribute('aria-invalid', 'true'); i.dataset.state = 'bad'; } else { i.removeAttribute('aria-invalid'); i.dataset.state = ''; } });
-    result(host, r.ok, r.ok ? L.stepFadedOk : fill(L.stepFadedSome, { n: inputs.length - r.wrong.length, m: inputs.length }), r.ok && s.explain ? [el('p', { html: s.explain })] : null);
+    result(host, r.ok, r.ok ? L.stepFadedOk : fill(L.stepFadedSome, { n: inputs.length - r.wrong.length, m: inputs.length }), r.ok ? (s.explain ? [el('p', { html: s.explain })] : null) : slipOf(s, L));
     if (r.ok) { emit({ type: 'faded_done', tries, finished: true }); return; }
     if (tries >= SHOW_ANSWER_AFTER && !host.querySelector('.step-show')) {
       const sh = el('button', { type: 'button', class: 'btn step-show' }, L.stepShowAnswer);

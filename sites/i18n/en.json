@@ -893,7 +893,7 @@
           },
           {
             "t": "note",
-            "x": "The new courses are in preparation: each has one proof lesson so far. Lessons are first drafts: if a sentence confuses you, that is a bug in the course, not in you."
+            "x": "The new courses are in preparation. The course for adults has its placement survey and the first levels (A0 warm-up and A1 decisions, loops and plans); the course for young learners has its first ten lessons (levels K1 and K2). Lessons are first drafts: if a sentence confuses you, that is a bug in the course, not in you."
           }
         ]
       },
@@ -1190,6 +1190,10 @@
       "oldCourse": "Old course",
       "oldCourseNote": "This is the old course. It is being replaced by two new courses, one for young learners and one for adults. Its lessons stay here until the new ones are ready.",
       "newBadge": "New, in preparation",
+      "requires": "Before this lesson:",
+      "requiresNone": "no earlier lesson is needed.",
+      "surveyLink": "Not sure where to start? Take the short survey",
+      "surveyNote": "Twelve quick questions, about four minutes. It only suggests a first lesson.",
       "stepsDone": "Steps done: {n} of {m}",
       "stepPredict": "Predict",
       "stepTrace": "Fill the table",
@@ -1201,6 +1205,7 @@
       "stepRightAnswer": "The answer:",
       "stepRight": "That matches.",
       "stepNotQuite": "Not quite.",
+      "stepSlip": "A common slip:",
       "stepCheck": "Check",
       "stepShowAnswer": "Show the answer",
       "stepAnswerShown": "Here is the answer. Read it, then go on.",

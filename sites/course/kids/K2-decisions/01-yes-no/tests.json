@@ -1,0 +1,41 @@
+{
+  "cases": [
+    {
+      "id": "check_ask_1",
+      "inputs": [
+        "100"
+      ],
+      "expect": [
+        "false",
+        "false",
+        "true"
+      ],
+      "tag": "sign_direction",
+      "run": true
+    },
+    {
+      "id": "check_ask_2",
+      "inputs": [
+        "60"
+      ],
+      "expect": [
+        "false",
+        "false",
+        "false"
+      ],
+      "tag": "hardcoded_value"
+    },
+    {
+      "id": "check_ask_3",
+      "inputs": [
+        "150"
+      ],
+      "expect": [
+        "true",
+        "false",
+        "false"
+      ],
+      "tag": "sign_direction"
+    }
+  ]
+}

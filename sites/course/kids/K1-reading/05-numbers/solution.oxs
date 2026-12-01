@@ -1,0 +1,5 @@
+let {{sweets}} = 17; // {{input}}
+let {{boxes}} = {{sweets}} / 5;
+let {{left}} = {{sweets}} % 5;
+{{show}}(`{{msgBoxes}}${{{boxes}}}`);
+{{show}}(`{{msgLeft}}${{{left}}}`);

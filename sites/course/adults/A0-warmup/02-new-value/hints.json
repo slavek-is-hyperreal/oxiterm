@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "value_unchanged",
+    "text": {
+      "en": "Look at the number your program shows. Is it the starting value or the value after the deposit and the withdrawal? Which line should run before the line that shows it?",
+      "pl": "Spójrz na liczbę, którą pokazuje program. To wartość początkowa czy wartość po wpłacie i wypłacie? Która linia ma się wykonać przed linią, która ją pokazuje?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Plan: (1) the variable already holds the starting value, (2) store the new value with `{{balance}} = {{balance}} + 50;` (the right side is calculated first, then stored back), (3) do the same for the withdrawal, (4) show the balance. A line like `{{balance}} + 50;` calculates but stores nothing.",
+      "pl": "Plan: (1) zmienna ma już wartość początkową, (2) zapisz nową wartość: `{{balance}} = {{balance}} + 50;` (najpierw liczy się prawa strona, potem wynik wraca do zmiennej), (3) to samo dla wypłaty, (4) pokaż saldo. Linia `{{balance}} + 50;` policzy, ale niczego nie zapisze."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "A similar program with other numbers: it adds to a variable and then shows it. Do the same for your balance, once for the deposit and once for the withdrawal.",
+      "pl": "Podobny program z innymi liczbami: dodaje do zmiennej, a potem ją pokazuje. Zrób to samo ze swoim saldem, raz dla wpłaty i raz dla wypłaty."
+    }
+  }
+}

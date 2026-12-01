@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "and_or_swapped",
+    "text": {
+      "en": "Look at the first failing check and its two facts. For line 1 the rule says \"a child OR a member\": is one fact enough, or do both have to be true? Which sign does that need?",
+      "pl": "Spójrz na pierwszy nieudany test i jego dwa fakty. Dla linii 1 reguła mówi \"dziecko LUB członek\": wystarczy jeden fakt czy oba muszą być prawdziwe? Którego znaku to wymaga?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Plan: (1) both values are stored, (2) line 1 is true when AT LEAST ONE of the two facts is true (`||`), (3) line 2 is true only when BOTH are true (`&&`), (4) line 3 is the opposite of line 1: put `!` in front of the whole condition and put the condition in brackets.",
+      "pl": "Plan: (1) obie wartości są zapisane, (2) linia 1 jest prawdziwa, gdy prawdziwy jest PRZYNAJMNIEJ JEDEN z dwóch faktów (`||`), (3) linia 2 jest prawdziwa tylko wtedy, gdy prawdziwe są OBA (`&&`), (4) linia 3 to przeciwieństwo linii 1: postaw `!` przed całym warunkiem i ujmij warunek w nawiasy."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "A similar program with other facts: one line needs both facts, the other needs at least one. Decide for each of your rules which of the two it is, then choose the sign.",
+      "pl": "Podobny program z innymi faktami: jedna linia wymaga obu faktów, druga przynajmniej jednego. Dla każdej swojej reguły zdecyduj, które z dwojga to jest, i dopiero wybierz znak."
+    }
+  }
+}

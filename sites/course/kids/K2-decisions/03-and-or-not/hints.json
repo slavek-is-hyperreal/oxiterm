@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "and_vs_or",
+    "text": {
+      "en": "Say the rule aloud: the gate opens when the hero has the key and the hero is not cursed. Do both things have to be true, or is one of them enough?",
+      "pl": "Powiedz zasadę na głos: brama otwiera się, gdy bohater ma klucz i bohater nie jest przeklęty. Czy obie rzeczy muszą być prawdziwe, czy wystarczy jedna?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "`&&` is true only when both sides are true. `||` is true when at least one side is true. `!` turns true into false and false into true. The rule has two facts joined by \"and\", and the second one is \"not cursed\". Try all four combinations of the two facts on paper.",
+      "pl": "`&&` jest true tylko wtedy, gdy obie strony są true. `||` jest true, gdy przynajmniej jedna strona jest true. `!` zamienia true na false, a false na true. W zasadzie są dwa fakty połączone przez \"i\", a drugi z nich to \"nie jest przeklęty\". Wypróbuj na papierze wszystkie cztery kombinacje dwóch faktów."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar decision with other facts: rain and clouds. Build yours from the key and the curse.",
+      "pl": "Oto podobna decyzja z innymi faktami: deszcz i chmury. Zbuduj swoją z klucza i klątwy."
+    }
+  }
+}

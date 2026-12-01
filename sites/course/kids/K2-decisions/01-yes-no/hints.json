@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "sign_direction",
+    "text": {
+      "en": "Take one of your lines and read it aloud with the signs spoken out. Does it ask the question you wanted: greater than, less than, or equal to?",
+      "pl": "Weź jedną ze swoich linii i przeczytaj ją na głos, wypowiadając znaki. Czy zadaje pytanie, które miało być zadane: większe niż, mniejsze niż czy równe?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Three questions, in this order: are the points greater than 100, are the points less than 50, are the points equal to 100. `>` is greater than, `<` is less than, `===` (three signs) is equal to. The wide, open side of `<` and `>` faces the bigger number. Show each answer with a template, like `${...}`, and use the name, so that it works for other points.",
+      "pl": "Trzy pytania, w tej kolejności: czy punkty są większe niż 100, czy punkty są mniejsze niż 50, czy punkty są równe 100. `>` to większe niż, `<` to mniejsze niż, `===` (trzy znaki) to równe. Szeroka, otwarta strona znaku `<` albo `>` zwraca się do większej liczby. Każdą odpowiedź pokaż szablonem, na przykład `${...}`, i użyj nazwy, żeby działało dla innych punktów."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar program with lives and other numbers. Do the same for the points, with the questions of this task.",
+      "pl": "Oto podobny program z życiami i innymi liczbami. Zrób tak samo dla punktów, z pytaniami z tego zadania."
+    }
+  }
+}

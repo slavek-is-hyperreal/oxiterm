@@ -1,0 +1,26 @@
+{
+  "id": "K1.4",
+  "level": "K1",
+  "strictness": "S0",
+  "mode": "output",
+  "goal": "A variable can get a new value: the new value replaces the old one, which is gone.",
+  "requires": [
+    "K1.3"
+  ],
+  "concepts": [
+    "assignment",
+    "oldValue"
+  ],
+  "symbols": [
+    "=",
+    "+",
+    "-"
+  ],
+  "misconceptions": [
+    "b_follows_a",
+    "old_value_kept",
+    "equation",
+    "update_not_stored",
+    "hardcoded_value"
+  ]
+}

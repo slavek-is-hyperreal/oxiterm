@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "overwrite_not_add",
+    "text": {
+      "en": "After the loop for 4 days, what should the total be, and what does your program show? Does the total grow in every round, or is it replaced by the new number?",
+      "pl": "Ile powinna wynosić suma po pętli dla 4 dni i ile pokazuje Twój program? Czy suma rośnie w każdej rundzie, czy jest zastępowana nową liczbą?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "This is the accumulator plan. Subgoals: (1) before the loop, create the total and set it to 0; (2) in every round add the loop variable to the total: the right side of the line holds the total itself, so the old total is kept; (3) after the loop, show the total.",
+      "pl": "To jest plan akumulatora. Podcele: (1) przed pętlą utwórz sumę i ustaw ją na 0; (2) w każdej rundzie dodaj zmienną pętli do sumy: prawa strona linii zawiera samą sumę, więc stara suma zostaje zachowana; (3) po pętli pokaż sumę."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "The same plan in another setting: a balance that grows by 10 in every round. Look at the three subgoal comments, and see which line is the start, which is the repeated update and which shows the result.",
+      "pl": "Ten sam plan w innym otoczeniu: saldo, które w każdej rundzie rośnie o 10. Zobacz trzy komentarze z podcelami i sprawdź, która linia jest startem, która powtarzaną aktualizacją, a która pokazuje wynik."
+    }
+  }
+}

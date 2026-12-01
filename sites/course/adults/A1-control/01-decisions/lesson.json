@@ -1,0 +1,11 @@
+{
+  "id": "A1.1",
+  "level": "A1",
+  "strictness": "S1",
+  "mode": "output",
+  "goal": "A program chooses what to do: if, else if and else run exactly one branch, the first whose condition is true. Show the sign of a number.",
+  "requires": ["A0.5"],
+  "concepts": ["branch", "block", "kw:if", "kw:else"],
+  "symbols": [],
+  "misconceptions": ["zero_missed", "all_branches_run", "first_true_wins", "sign_reversed"]
+}

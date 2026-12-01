@@ -1,0 +1,8 @@
+{
+  "cases": [
+    { "id": "check_negative", "inputs": ["-5"], "expect": ["{{msgNegative}}"], "tag": "sign_reversed", "run": true },
+    { "id": "check_zero", "inputs": ["0"], "expect": ["{{msgZero}}"], "tag": "zero_missed",
+      "diagnose": [{ "got": ["{{msgNegative}}", "{{msgZero}}"], "tag": "all_branches_run" }, { "got": ["{{msgPositive}}"], "tag": "zero_missed" }] },
+    { "id": "check_positive", "inputs": ["7"], "expect": ["{{msgPositive}}"], "tag": "sign_reversed" }
+  ]
+}

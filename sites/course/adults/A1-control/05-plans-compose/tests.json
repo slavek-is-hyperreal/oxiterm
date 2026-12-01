@@ -1,0 +1,9 @@
+{
+  "cases": [
+    { "id": "check_10", "inputs": ["10"], "expect": ["{{msgSumDivisible}}18"], "tag": "counted_not_summed", "run": true,
+      "diagnose": [{ "got": ["{{msgSumDivisible}}3"], "tag": "counted_not_summed" }, { "got": ["{{msgSumDivisible}}55"], "tag": "summed_all" }] },
+    { "id": "check_2", "inputs": ["2"], "expect": ["{{msgSumDivisible}}0"], "tag": "summed_all" },
+    { "id": "check_9", "inputs": ["9"], "expect": ["{{msgSumDivisible}}18"], "tag": "range_end_excluded" },
+    { "id": "check_12", "inputs": ["12"], "expect": ["{{msgSumDivisible}}30"], "tag": "counted_not_summed" }
+  ]
+}

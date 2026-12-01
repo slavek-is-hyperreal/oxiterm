@@ -1,0 +1,29 @@
+{
+  "cases": [
+    {
+      "id": "check_status_1",
+      "inputs": [
+        "3",
+        "40"
+      ],
+      "expect": [
+        "{{msgLivesLeft}}3",
+        "{{msgPoints}}40"
+      ],
+      "tag": "template_needs_backtick",
+      "run": true
+    },
+    {
+      "id": "check_status_2",
+      "inputs": [
+        "5",
+        "120"
+      ],
+      "expect": [
+        "{{msgLivesLeft}}5",
+        "{{msgPoints}}120"
+      ],
+      "tag": "hardcoded_value"
+    }
+  ]
+}

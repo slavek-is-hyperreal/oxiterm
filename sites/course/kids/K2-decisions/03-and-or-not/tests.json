@@ -1,0 +1,49 @@
+{
+  "cases": [
+    {
+      "id": "check_gate_1",
+      "inputs": [
+        "true",
+        "false"
+      ],
+      "expect": [
+        "{{msgGateOpen}}"
+      ],
+      "tag": "not_forgotten_kids",
+      "run": true
+    },
+    {
+      "id": "check_gate_2",
+      "inputs": [
+        "false",
+        "false"
+      ],
+      "expect": [
+        "{{msgGateShut}}"
+      ],
+      "tag": "and_vs_or"
+    },
+    {
+      "id": "check_gate_3",
+      "inputs": [
+        "true",
+        "true"
+      ],
+      "expect": [
+        "{{msgGateShut}}"
+      ],
+      "tag": "not_forgotten_kids"
+    },
+    {
+      "id": "check_gate_4",
+      "inputs": [
+        "false",
+        "true"
+      ],
+      "expect": [
+        "{{msgGateShut}}"
+      ],
+      "tag": "and_vs_or"
+    }
+  ]
+}

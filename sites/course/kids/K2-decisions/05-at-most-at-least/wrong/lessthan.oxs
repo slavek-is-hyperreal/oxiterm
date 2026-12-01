@@ -1,0 +1,9 @@
+// expect: check_ticket_1 boundary_equal
+let {{age}} = 12; // {{input}}
+if ({{age}} < 12) {
+  {{show}}("{{msgChild}}");
+} else if ({{age}} >= 65) {
+  {{show}}("{{msgSenior}}");
+} else {
+  {{show}}("{{msgNormal}}");
+}

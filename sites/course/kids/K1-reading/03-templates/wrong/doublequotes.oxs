@@ -1,0 +1,5 @@
+// expect: check_status_1 template_needs_backtick
+let {{lives}} = 3; // {{input}}
+let {{points}} = 40; // {{input}}
+{{show}}("{{msgLivesLeft}}${{{lives}}}");
+{{show}}("{{msgPoints}}${{{points}}}");

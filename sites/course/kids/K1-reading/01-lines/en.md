@@ -36,6 +36,10 @@ tags:
 - all_at_once
 - all_at_once
 verify: output
+why:
+- Yes. The computer starts at the top and goes down, so the first line written is the first line on the screen.
+- No. This is the order from the bottom up. The computer never starts at the bottom: it reads the top line first.
+- No. This is a mixed order. No line jumps ahead: the lines run exactly in the order they are written.
 explain: The computer starts at the top and goes down, one {{instruction}} at a time. So the first line you wrote is the first line on the screen.
 :::
 
@@ -48,6 +52,7 @@ code:
   {{show}}("{{msgWin}}");
 value: 3
 tag: extra_line
+why: The answer is three. There are three instructions, and each one writes one line, also when two of them say the same.
 explain: Every `{{show}}("...")` writes exactly one line, even when two of them say the same.
 :::
 
@@ -66,6 +71,7 @@ rows:
 - 2 | 2
 - 3 | 3
 explain: The computer's finger moves down one line at a time. Each {{instruction}} adds one line to the screen.
+hint: Count the lines that have already run, not the lines that are still to come.
 :::
 
 ## Put the lines in order
@@ -79,6 +85,7 @@ lines:
   {{show}}("{{msgGo}}");
   {{show}}("{{msgBye}}");
 explain: The {{order}} of the lines is the {{order}} of the output.
+hint: Which line should the screen show first? That line goes at the top.
 :::
 
 ## Fill the gaps
@@ -96,6 +103,7 @@ answers:
 - {{show}}
 - {{msgBye}}
 explain: The name of the {{instruction}} comes before the bracket, the text goes between the quotes.
+hint: Look at the line above the gap: it has the same shape. The name comes before the bracket, the text is in quotes.
 :::
 
 ## Your turn

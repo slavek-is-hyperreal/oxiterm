@@ -1,0 +1,4 @@
+let {{age}} = 40; // {{input}}
+let {{member}} = true; // {{input}}
+{{show}}(`${{{age}} >= 18 && {{member}}}`);
+{{show}}(`${{{age}} < 6 || {{member}}}`);

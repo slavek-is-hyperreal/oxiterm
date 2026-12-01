@@ -1,0 +1,8 @@
+let {{age}} = 12; // {{input}}
+if ({{age}} <= 12) {
+  {{show}}("{{msgChild}}");
+} else if ({{age}} >= 65) {
+  {{show}}("{{msgSenior}}");
+} else {
+  {{show}}("{{msgNormal}}");
+}

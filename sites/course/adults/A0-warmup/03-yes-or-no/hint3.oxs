@@ -1,0 +1,4 @@
+let {{points}} = 7; // {{input}}
+let {{lives}} = 3; // {{input}}
+{{show}}(`${{{points}} > {{lives}}}`);
+{{show}}(`${{{points}} === {{lives}}}`);

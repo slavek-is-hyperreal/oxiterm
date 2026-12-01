@@ -1,0 +1,8 @@
+// expect: check_gate_1 not_forgotten_kids
+let {{key}} = true; // {{input}}
+let {{cursed}} = false; // {{input}}
+if ({{key}} && {{cursed}}) {
+  {{show}}("{{msgGateOpen}}");
+} else {
+  {{show}}("{{msgGateShut}}");
+}

@@ -1,0 +1,5 @@
+// expect: check_ask_2 hardcoded_value
+let {{points}} = 100; // {{input}}
+{{show}}("false");
+{{show}}("false");
+{{show}}("true");

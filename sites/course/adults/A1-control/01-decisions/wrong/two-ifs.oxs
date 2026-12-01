@@ -1,0 +1,10 @@
+// expect: check_zero all_branches_run
+let {{number}} = -5; // {{input}}
+if ({{number}} <= 0) {
+  {{show}}("{{msgNegative}}");
+}
+if ({{number}} === 0) {
+  {{show}}("{{msgZero}}");
+} else {
+  {{show}}("{{msgPositive}}");
+}

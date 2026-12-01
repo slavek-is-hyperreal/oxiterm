@@ -1,0 +1,109 @@
+{
+  "id": "start",
+  "title": { "en": "Where to start: a short survey", "pl": "Od czego zacząć: krótka ankieta" },
+  "summary": { "en": "Twelve quick questions suggest where in the course to begin. It is not a test.", "pl": "Dwanaście krótkich pytań podpowiada, od której lekcji zacząć. To nie jest egzamin." },
+  "lead": {
+    "en": "Five questions about you, seven small programs to predict. About four minutes. The result is only a suggestion about where to begin: it says nothing about how well you will learn, and you can start from any lesson.",
+    "pl": "Pięć pytań o Tobie i siedem małych programów do przewidzenia. Około czterech minut. Wynik to tylko podpowiedź, od czego zacząć: nic nie mówi o tym, jak dobrze się nauczysz, a zacząć można od dowolnej lekcji."
+  },
+  "privacy": {
+    "en": "Your answers stay on this page. They are not sent anywhere and not stored. Only the name of the suggested route is put in the address of the page (for example #route=a1), so that you can bookmark it or change it any time.",
+    "pl": "Twoje odpowiedzi zostają na tej stronie. Nie są nigdzie wysyłane ani zapisywane. W adresie strony zapisuje się tylko nazwa proponowanej ścieżki (na przykład #route=a1), żeby można ją było dodać do zakładek albo w każdej chwili zmienić."
+  },
+  "ui": {
+    "selfTitle": { "en": "About you", "pl": "O Tobie" },
+    "predictTitle": { "en": "What will happen? Small programs", "pl": "Co się stanie? Małe programy" },
+    "predictNote": { "en": "Choose the answer you think is right. \"Not sure\" is a perfectly good answer: it only changes the suggestion.", "pl": "Wybierz odpowiedź, która Twoim zdaniem jest dobra. \"Nie jestem pewien lub pewna\" to całkiem dobra odpowiedź: zmienia tylko podpowiedź." },
+    "notSure": { "en": "Not sure", "pl": "Nie jestem pewien lub pewna" },
+    "submit": { "en": "Show where to start", "pl": "Pokaż, od czego zacząć" },
+    "skip": { "en": "Skip the survey and start from the first lesson", "pl": "Pomiń ankietę i zacznij od pierwszej lekcji" },
+    "resultTitle": { "en": "A suggestion for you", "pl": "Podpowiedź dla Ciebie" },
+    "again": { "en": "Change my answers", "pl": "Zmień moje odpowiedzi" },
+    "map": { "en": "See all lessons", "pl": "Zobacz wszystkie lekcje" },
+    "startHere": { "en": "Start here", "pl": "Zacznij tutaj" },
+    "orStart": { "en": "Or start from", "pl": "Albo zacznij od" },
+    "notAGrade": { "en": "This is a suggestion, not a grade: you can start from any lesson, and the map of all lessons is always open.", "pl": "To podpowiedź, a nie ocena: możesz zacząć od dowolnej lekcji, a mapa wszystkich lekcji jest zawsze otwarta." },
+    "symbolsTitle": { "en": "Signs you did not tick", "pl": "Znaki, których nie zaznaczono" },
+    "symbolsText": { "en": "These signs are taught, each with its spoken form, in:", "pl": "Te znaki są omawiane, każdy z wymową, w lekcjach:" },
+    "keyboardTitle": { "en": "Keyboard", "pl": "Klawiatura" },
+    "keyboardOk": { "en": "You typed all the signs. Good.", "pl": "Wpisano wszystkie znaki. Dobrze." },
+    "keyboardHard": { "en": "Some signs were hard to type. That is common, especially on a phone: look for them on the symbols page of the keyboard, and use a computer keyboard when you can. Every lesson only needs you to type a few of them.", "pl": "Część znaków była trudna do wpisania. To częste, zwłaszcza na telefonie: szukaj ich na stronie z symbolami klawiatury i używaj klawiatury komputera, gdy to możliwe. Każda lekcja wymaga wpisania tylko kilku z nich." },
+    "englishTitle": { "en": "English code words", "pl": "Angielskie słowa kodu" },
+    "englishText": { "en": "Code words such as `if`, `for` and `return` always stay in English: that is how the language is written. The lessons explain each one when it first appears.", "pl": "Słowa kodu, takie jak `if`, `for` i `return`, zawsze zostają po angielsku: tak zapisuje się ten język. Lekcje wyjaśniają każde z nich, gdy pojawia się pierwszy raz." },
+    "spokenTitle": { "en": "Spoken forms", "pl": "Wymowa znaków" },
+    "spokenYes": { "en": "Every lesson reads each new sign aloud in words, for example \"is equal to\".", "pl": "Każda lekcja czyta na głos każdy nowy znak słowami, na przykład \"jest równe\"." },
+    "spokenNo": { "en": "Every lesson reads each new sign aloud in words, for example \"is equal to\". If you do not need that, skip the sentences that start with \"is read\".", "pl": "Każda lekcja czyta na głos każdy nowy znak słowami, na przykład \"jest równe\". Jeśli nie jest Ci to potrzebne, pomiń zdania, które mówią, jak czytamy znak." },
+    "routes": {
+      "a0": { "title": { "en": "Start with the warm-up", "pl": "Zacznij od rozgrzewki" }, "text": { "en": "Five short lessons (A0) show how a program runs line by line, how a variable changes, and how the signs of yes-or-no questions work. Then A1 follows: decisions, loops and plans. Take your time: each lesson is about ten minutes.", "pl": "Pięć krótkich lekcji (A0) pokazuje, jak program wykonuje się linia po linii, jak zmienia się zmienna i jak działają znaki pytań typu tak lub nie. Potem A1: decyzje, pętle i plany. Bez pośpiechu: każda lekcja to około dziesięciu minut." } },
+      "a1": { "title": { "en": "Start with decisions and loops (A1)", "pl": "Zacznij od decyzji i pętli (A1)" }, "text": { "en": "You know the basics, so you can go straight to A1: if and else, loops with range, and the plans for sums and counts. If a sign or an idea is not clear, the warm-up lessons (A0) are one click away.", "pl": "Znasz podstawy, więc możesz przejść od razu do A1: if i else, pętle z range oraz plany sum i zliczania. Jeśli jakiś znak lub pomysł jest niejasny, lekcje rozgrzewki (A0) są o jedno kliknięcie dalej." } },
+      "fast": { "title": { "en": "You can go fast", "pl": "Możesz iść szybko" }, "text": { "en": "You answered everything as an experienced programmer would. Read the page about how OxiScript differs from TypeScript first. The lessons on numbers and types (A4) are not written yet; until then, A1 is a quick way to see how the course sounds.", "pl": "Odpowiedzi wskazują na doświadczoną osobę, która już programuje. Przeczytaj najpierw stronę o tym, czym OxiScript różni się od TypeScriptu. Lekcje o liczbach i typach (A4) jeszcze nie powstały; do tego czasu A1 pozwala szybko poznać ton kursu." } }
+    }
+  },
+  "taughtIn": { "<": "A0.3", ">": "A0.3", "<=": "A0.4", ">=": "A0.4", "!==": "A0.4", "&&": "A0.5", "||": "A0.5", "!": "A0.5", "%": "A1.4" },
+  "typing": "`{}|&%",
+  "items": [
+    { "id": "s1", "type": "self", "input": "radio",
+      "q": { "en": "Have you written code before?", "pl": "Czy zdarzyło Ci się kiedyś napisać kod?" },
+      "options": [
+        { "v": "none", "t": { "en": "Never", "pl": "Nigdy" } },
+        { "v": "little", "t": { "en": "A little (a spreadsheet formula, a small script, a school lesson)", "pl": "Trochę (formuła w arkuszu, mały skrypt, lekcja w szkole)" } },
+        { "v": "lang", "t": { "en": "Yes, I work in or know another programming language", "pl": "Tak, pracuję w innym języku programowania albo go znam" } }
+      ] },
+    { "id": "s2", "type": "self", "input": "checkbox",
+      "q": { "en": "Tick the signs you can read aloud in words (for example `<` is \"less than\"). Leave the others empty.", "pl": "Zaznacz znaki, które potrafisz przeczytać na głos słowami (na przykład `<` to \"mniejsze niż\"). Pozostałe zostaw puste." },
+      "options": [
+        { "v": "<", "t": "`<`   3 < 5" }, { "v": ">", "t": "`>`   5 > 3" }, { "v": "<=", "t": "`<=`   5 <= 5" }, { "v": ">=", "t": "`>=`   5 >= 5" },
+        { "v": "!==", "t": "`!==`   5 !== 6" }, { "v": "&&", "t": "`&&`   a && b" }, { "v": "||", "t": "`||`   a || b" }, { "v": "!", "t": "`!`   !a" }, { "v": "%", "t": "`%`   7 % 2" }
+      ] },
+    { "id": "s3", "type": "predict",
+      "q": { "en": "After these three lines, what is stored in `b`?", "pl": "Co jest zapisane w `b` po tych trzech liniach?" },
+      "code": "let a = 1;\nlet b = a;\na = 5;",
+      "run": "{{show}}(`${b}`);", "expectText": "1", "join": " ",
+      "options": [{ "v": "1", "t": "1" }, { "v": "5", "t": "5" }, { "v": "6", "t": "6" }], "answer": "1" },
+    { "id": "s4", "type": "predict",
+      "q": { "en": "The variable `{{lives}}` holds 3. What does the line `{{lives}} = {{lives}} - 1;` do?", "pl": "Zmienna `{{lives}}` ma wartość 3. Co robi linia `{{lives}} = {{lives}} - 1;`?" },
+      "code": "let {{lives}} = 3;\n{{lives}} = {{lives}} - 1;",
+      "run": "{{show}}(`${{{lives}}}`);", "join": " ",
+      "options": [
+        { "v": "2", "t": { "en": "It stores 2 in `{{lives}}`", "pl": "Zapisuje 2 w `{{lives}}`" } },
+        { "v": "3", "t": { "en": "Nothing: the two sides can never be equal", "pl": "Nic: obie strony nigdy nie mogą być równe" } },
+        { "v": "4", "t": { "en": "It stores 4 in `{{lives}}`", "pl": "Zapisuje 4 w `{{lives}}`" } }
+      ], "answer": "2", "expectText": "2" },
+    { "id": "s5", "type": "predict",
+      "q": { "en": "What does this line show?", "pl": "Co pokazuje ta linia?" },
+      "code": "{{show}}(`${3 < 5 && 5 < 4}`);",
+      "options": [{ "v": "true", "t": "true" }, { "v": "false", "t": "false" }, { "v": "error", "t": { "en": "an error", "pl": "błąd" } }], "answer": "false", "expectText": "false" },
+    { "id": "s6", "type": "predict",
+      "q": { "en": "What numbers does this loop show?", "pl": "Jakie liczby pokazuje ta pętla?" },
+      "code": "for (const i of range(1, 4)) {\n  {{show}}(`${i}`);\n}",
+      "options": [{ "v": "123", "t": "1 2 3" }, { "v": "1234", "t": "1 2 3 4" }, { "v": "0123", "t": "0 1 2 3" }], "answer": "123", "expectText": "1 2 3", "join": " " },
+    { "id": "s7", "type": "predict",
+      "q": { "en": "What do `7 / 2` and `7 % 2` give, in this order?", "pl": "Co dają `7 / 2` i `7 % 2`, w tej kolejności?" },
+      "code": "{{show}}(`${7 / 2}`);\n{{show}}(`${7 % 2}`);",
+      "options": [{ "v": "31", "t": { "en": "3 and 1", "pl": "3 i 1" } }, { "v": "3.51", "t": { "en": "3.5 and 1", "pl": "3,5 i 1" } }, { "v": "33", "t": { "en": "3 and 3", "pl": "3 i 3" } }], "answer": "31", "expectText": "3 1", "join": " " },
+    { "id": "s8", "type": "predict",
+      "q": { "en": "The variable `x` holds 3. Which part runs?", "pl": "Zmienna `x` ma wartość 3. Która część się wykona?" },
+      "code": "let x = 3;\nif (x > 3) {\n  {{show}}(\"A\");\n} else {\n  {{show}}(\"B\");\n}",
+      "options": [{ "v": "A", "t": { "en": "A", "pl": "A" } }, { "v": "B", "t": { "en": "B", "pl": "B" } }, { "v": "AB", "t": { "en": "Both, A then B", "pl": "Obie, A, a potem B" } }], "answer": "B", "expectText": "B" },
+    { "id": "s9", "type": "predict",
+      "q": { "en": "Which sentence describes a function best?", "pl": "Które zdanie najlepiej opisuje funkcję?" },
+      "options": [
+        { "v": "returns", "t": { "en": "A named piece of a program that can be given values and gives a value back", "pl": "Nazwany kawałek programu, któremu można dać wartości i który zwraca wartość" } },
+        { "v": "prints", "t": { "en": "A line that writes something on the screen", "pl": "Linia, która wypisuje coś na ekranie" } },
+        { "v": "text", "t": { "en": "A variable that holds text", "pl": "Zmienna, która przechowuje tekst" } }
+      ], "answer": "returns" },
+    { "id": "s10", "type": "self", "input": "text",
+      "q": { "en": "Type these six signs into the box, one after another, without spaces: ` { } | & %", "pl": "Wpisz w polu te sześć znaków, jeden po drugim, bez spacji: ` { } | & %" },
+      "hint": { "en": "Leave the box empty if you cannot find some of them.", "pl": "Zostaw pole puste, jeśli nie możesz znaleźć któregoś z nich." } },
+    { "id": "s11", "type": "self", "input": "radio",
+      "q": { "en": "Do you read English code words such as `return` and `function` comfortably?", "pl": "Czy swobodnie czytasz angielskie słowa kodu, takie jak `return` i `function`?" },
+      "options": [
+        { "v": "yes", "t": { "en": "Yes", "pl": "Tak" } }, { "v": "some", "t": { "en": "Somewhat", "pl": "Trochę" } }, { "v": "no", "t": { "en": "Not really", "pl": "Raczej nie" } }
+      ] },
+    { "id": "s12", "type": "self", "input": "radio",
+      "q": { "en": "Would you like every new sign read aloud in words?", "pl": "Czy chcesz, żeby każdy nowy znak był czytany na głos słowami?" },
+      "options": [
+        { "v": "yes", "t": { "en": "Yes, always", "pl": "Tak, zawsze" } }, { "v": "no", "t": { "en": "No, I can manage", "pl": "Nie, poradzę sobie" } }
+      ] }
+  ]
+}

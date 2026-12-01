@@ -35,18 +35,23 @@ options:
 - {{points}} jest równe 10
 - 10 staje się {{points}}
 answer: 1
+why:
+- Zgadza się. `=` to polecenie: bierze wartość z prawej strony i zapisuje ją pod nazwą z lewej, więc linia mówi "{{points}} staje się 10".
+- Tak czyta się równanie z matematyki i to najczęstsza pierwsza myśl. W programie `=` coś robi (zapisuje wartość), a nie twierdzi, że dwie rzeczy są równe. Znak, który pyta "czy jest równe?", poznasz w jednej z kolejnych lekcji.
+- Kierunek jest odwrócony. Wartość jest zawsze po prawej, a nazwa, która ją dostaje, po lewej, więc to nazwa "staje się" wartością.
 explain: Znak `=` działa od prawej do lewej: wartość z prawej strony jest zapisywana pod nazwą z lewej.
 :::
 
 :::predict
 id: p_value
-q: Co jest zapisane w `{{lives}}` zaraz po wykonaniu drugiej linii programu powyżej?
+q: Co jest zapisane w `{{lives}}` zaraz po wykonaniu drugiej linii tego programu?
 code:
   let {{lives}} = 3;
   let {{points}} = 10;
   {{show}}("{{msgGo}}");
 value: 3
-explain: Druga linia tworzy `{{points}}` i nie rusza `{{lives}}`. Zmienna zachowuje wartość, dopóki jakaś linia jej nie zmieni.
+whyWrong: Jeśli wpisano 10, możliwe, że nowa linia zmienia wszystkie zmienne albo że liczy się ostatnia liczba. Każde `let` tworzy własną zmienną z własną wartością, a linia 2 w ogóle nie wspomina o `{{lives}}`.
+explain: Zgadza się: 3. Druga linia tworzy `{{points}}` i nie rusza `{{lives}}`. Zmienna zachowuje wartość, dopóki jakaś linia jej nie zmieni.
 :::
 
 :::predict
@@ -65,6 +70,10 @@ tags:
 - quotes_vs_name
 - -
 - quotes_vs_name
+why:
+- Tak czyta się program, w którym nie ma cudzysłowów. Pierwsze `{{show}}` nie ma cudzysłowu, więc wypisuje wartość zmiennej ({{valA}}), a drugie ma cudzysłów, więc wypisuje słowo z cudzysłowu, {{name}}.
+- Zgadza się. Linia 2 nie ma cudzysłowu, więc nazwa jest zastępowana zapisaną wartością, {{valA}}. Linia 3 ma cudzysłów, więc wypisuje dokładnie litery z cudzysłowu, {{name}}.
+- Tak czyta się obie linie jako tekst. Słowo {{name}} bez cudzysłowu nie jest tekstem, tylko nazwą, a program zastępuje je wartością zapisaną pod tą nazwą.
 verify: output
 explain: Tekst w cudzysłowie jest wypisywany dokładnie tak, jak go zapisano. Nazwa bez cudzysłowu jest zastępowana wartością, która pod nią leży.
 :::
@@ -85,6 +94,7 @@ rows:
 - 1 | 3 | -
 - 2 | =3 | 10
 - 3 | =3 | =10
+slip: Któraś komórka się nie zgadza. Pamiętaj, że wiersz pokazuje wartości PO wykonaniu tej linii, a linia, która tylko wypisuje tekst (linia 3), niczego nie zmienia: przepisz poprzedni wiersz. Kreska oznacza, że zmienna jeszcze nie istnieje.
 explain: Linia 3 tylko wypisuje tekst. Nie zmienia niczego w tabeli.
 :::
 
@@ -98,6 +108,7 @@ lines:
   {{show}}("{{msgHello}}");
   {{show}}({{name}});
   {{show}}("{{msgWin}}");
+slip: Sprawdź, która linia potrzebuje, żeby wcześniej wykonała się inna. Linia, która wypisuje zmienną, zadziała dopiero po linii, która ją tworzy, a linie wykonują się od góry, po jednej.
 explain: Zmienna musi istnieć, zanim jakaś linia jej użyje, dlatego jej `let` idzie pierwszy.
 :::
 
@@ -112,6 +123,7 @@ code:
 answers:
 - {{name}}
 - {{name}}
+slip: Obie luki to to samo słowo, bo druga linia musi odwołać się do zmiennej utworzonej w pierwszej. Nazwa w cudzysłowie byłaby tekstem, a nie zmienną.
 explain: W obu miejscach jest ta sama nazwa. Bez cudzysłowu oznacza "wartość zapisana pod tą nazwą".
 :::
 

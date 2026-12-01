@@ -3,11 +3,24 @@
   "audience": "adults",
   "name": { "en": "Course for adults", "pl": "Kurs dla dorosłych" },
   "text": {
-    "en": "For adults who never programmed or programmed a little. A faster pace, money, text and small data. A placement survey will come later. In preparation: so far one proof lesson.",
-    "pl": "Dla dorosłych, którzy nigdy nie programowali albo programowali niewiele. Szybsze tempo, pieniądze, tekst i małe dane. Ankieta startowa pojawi się później. W przygotowaniu: na razie jedna lekcja próbna."
+    "en": "For adults who never programmed or programmed a little. A faster pace, money, text and small data. Start with a short placement survey: it only suggests where to begin, and you can start anywhere. In preparation: the warm-up (A0) and control flow (A1); the rest follows.",
+    "pl": "Dla dorosłych, którzy nigdy nie programowali albo programowali niewiele. Szybsze tempo, pieniądze, tekst i małe dane. Zacznij od krótkiej ankiety startowej: tylko podpowiada, od czego zacząć, a zacząć można od dowolnej lekcji. W przygotowaniu: rozgrzewka (A0) i sterowanie przebiegiem programu (A1); reszta wkrótce."
   },
+  "survey": "survey.json",
   "levels": {
-    "A0": { "name": { "en": "A0: Warm-up", "pl": "A0: Rozgrzewka" } }
+    "A0": { "name": { "en": "A0: Warm-up", "pl": "A0: Rozgrzewka" } },
+    "A1": { "name": { "en": "A1: Decisions, loops and plans", "pl": "A1: Decyzje, pętle i plany" } }
   },
-  "lessons": ["A0-warmup/01-lines-and-variables"]
+  "lessons": [
+    "A0-warmup/01-lines-and-variables",
+    "A0-warmup/02-new-value",
+    "A0-warmup/03-yes-or-no",
+    "A0-warmup/04-boundaries",
+    "A0-warmup/05-and-or-not",
+    "A1-control/01-decisions",
+    "A1-control/02-repeat",
+    "A1-control/03-accumulator",
+    "A1-control/04-counter-filter",
+    "A1-control/05-plans-compose"
+  ]
 }

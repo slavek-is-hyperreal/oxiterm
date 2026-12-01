@@ -35,18 +35,23 @@ options:
 - {{points}} is equal to 10
 - 10 becomes {{points}}
 answer: 1
+why:
+- Right. `=` is an instruction: it takes the value on the right and stores it under the name on the left, so the line says "{{points}} becomes 10".
+- This is how a maths equation reads, and it is the most common first guess. In a program `=` does something (it stores a value); it does not claim that two things are equal. The sign that asks "is equal to?" comes in a later lesson.
+- The direction is reversed. The value is always on the right and the name that receives it on the left, so it is the name that "becomes" the value.
 explain: The `=` goes from right to left: the value on the right is stored under the name on the left.
 :::
 
 :::predict
 id: p_value
-q: In the program above, what is stored in `{{lives}}` right after the second line has run?
+q: In this program, what is stored in `{{lives}}` right after the second line has run?
 code:
   let {{lives}} = 3;
   let {{points}} = 10;
   {{show}}("{{msgGo}}");
 value: 3
-explain: The second line creates `{{points}}`; it does not touch `{{lives}}`. A variable keeps its value until a line changes it.
+whyWrong: If you wrote 10, you may have thought that a new line changes every variable, or that the last number is the one that counts. Each `let` creates its own variable with its own value; line 2 never mentions `{{lives}}`.
+explain: Right: 3. The second line creates `{{points}}`; it does not touch `{{lives}}`. A variable keeps its value until a line changes it.
 :::
 
 :::predict
@@ -65,6 +70,10 @@ tags:
 - quotes_vs_name
 - -
 - quotes_vs_name
+why:
+- This reads the second `{{show}}` as if the quotes were not there. The first one has no quotes, so it writes the value stored in the variable ({{valA}}); the second has quotes, so it writes the word between them, {{name}}.
+- Right. Line 2 has no quotes, so the name is replaced by the stored value, {{valA}}. Line 3 has quotes, so it writes exactly the letters between them, {{name}}.
+- This reads both lines as text. The word {{name}} without quotes is not text: it is a name, and the program replaces it with the value stored under it.
 verify: output
 explain: Text between quotes is written exactly as it is. A name without quotes is replaced by the value stored under it.
 :::
@@ -85,6 +94,7 @@ rows:
 - 1 | 3 | -
 - 2 | =3 | 10
 - 3 | =3 | =10
+slip: A cell is wrong. Remember that each row shows the values AFTER that line has run, and that a line which only writes text (line 3) changes nothing: copy the previous row. A dash means that the variable does not exist yet.
 explain: Line 3 only writes a line of text. It changes nothing in the table.
 :::
 
@@ -98,6 +108,7 @@ lines:
   {{show}}("{{msgHello}}");
   {{show}}({{name}});
   {{show}}("{{msgWin}}");
+slip: Check which line needs another line to have run first. A line that writes the variable can only work after the line that creates it, and the lines run from the top, one at a time.
 explain: A variable must exist before a line uses it, so its `let` comes first.
 :::
 
@@ -112,6 +123,7 @@ code:
 answers:
 - {{name}}
 - {{name}}
+slip: Both gaps are the same word, because the second line has to refer to the variable that the first line created. A name in quotes would be text, not the variable.
 explain: The same name is used in both places. Without quotes it means "the value stored under this name".
 :::
 

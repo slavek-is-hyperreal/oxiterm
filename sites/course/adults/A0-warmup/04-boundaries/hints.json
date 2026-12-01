@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "boundary_excluded",
+    "text": {
+      "en": "Look at the case where the cart is exactly 100 (or exactly 50). Does the rule \"from 100\" include 100 itself? Does your sign include the boundary number?",
+      "pl": "Spójrz na przypadek, gdy koszyk ma dokładnie 100 (albo dokładnie 50). Czy reguła \"od 100\" obejmuje samo 100? Czy Twój znak obejmuje liczbę na granicy?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Plan: (1) the cart is already stored, (2) three questions, one per line, each shown with a template, (3) \"from 100\" means 100 counts, so it needs the sign that includes the boundary; \"not exactly 100\" needs the sign for \"is not equal to\"; \"up to 50\" means 50 counts too.",
+      "pl": "Plan: (1) koszyk jest już zapisany, (2) trzy pytania, po jednym w linii, każde pokazane szablonem, (3) \"od 100\" znaczy, że 100 się liczy, więc potrzebny jest znak, który obejmuje granicę; \"nie dokładnie 100\" wymaga znaku \"nie jest równe\"; \"do 50\" też obejmuje 50."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "A similar program about an age limit: one question includes the boundary number, the other asks whether the age differs from it. Ask your three questions the same way.",
+      "pl": "Podobny program o granicy wieku: jedno pytanie obejmuje liczbę na granicy, drugie sprawdza, czy wiek się od niej różni. Zadaj swoje trzy pytania tak samo."
+    }
+  }
+}
