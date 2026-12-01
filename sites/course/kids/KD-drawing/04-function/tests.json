@@ -1,0 +1,6 @@
+{
+  "cases": [
+    { "id": "check_squares", "frames": 0, "golden": "2dc3639534ea32ad", "run": true, "tags": { "missing_part": "missing_square" }, "tag": "param_ignored" },
+    { "id": "check_function", "kind": "source", "mustContain": ["function {{square}}"], "tag": "no_function" }
+  ]
+}

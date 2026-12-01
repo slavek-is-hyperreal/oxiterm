@@ -1,0 +1,6 @@
+for (const i of range(0, 6)) {
+  {{forward}}(10);
+  {{right}}();
+  {{forward}}(10);
+  {{left}}();
+}

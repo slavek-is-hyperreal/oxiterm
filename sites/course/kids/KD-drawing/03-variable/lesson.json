@@ -1,0 +1,12 @@
+{
+  "id": "KD.3",
+  "level": "KD",
+  "strictness": "S1",
+  "mode": "image",
+  "wrap": "turtle",
+  "goal": "A variable remembers a number, and a line can change it: draw a spiral whose sides grow.",
+  "requires": ["KD.2"],
+  "concepts": ["variable", "kw:let", "value", "update"],
+  "symbols": ["="],
+  "misconceptions": ["old_value_kept", "assign_not_add", "range_end_excluded", "no_variable"]
+}

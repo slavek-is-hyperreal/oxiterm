@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "old_value_kept",
+    "text": {
+      "en": "After the first side, what does the variable hold? Look at the last line inside the loop: does it change the number, so that the next side is longer?",
+      "pl": "Co trzyma zmienna po pierwszym boku? Spójrz na ostatnią linię w pętli: czy zmienia liczbę, tak żeby następny bok był dłuższy?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "The plan has three steps: the first side is 10; draw a side and turn; make the next side 10 longer. The last step is a line `{{side}} = {{side}} + 10;`: the variable becomes its old value plus 10.",
+      "pl": "Plan ma trzy kroki: pierwszy bok ma 10; narysuj bok i skręć; następny bok niech będzie dłuższy o 10. Ostatni krok to linia `{{side}} = {{side}} + 10;`: zmienna staje się swoją starą wartością plus 10."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar program with other numbers: it starts at 5, grows by 15 and turns left. Yours starts at 10, grows by 10 and turns right, for 6 rounds.",
+      "pl": "Oto podobny program z innymi liczbami: zaczyna od 5, rośnie o 15 i skręca w lewo. Twój zaczyna od 10, rośnie o 10 i skręca w prawo, przez 6 obiegów."
+    }
+  }
+}

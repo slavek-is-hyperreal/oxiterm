@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "range_end_excluded",
+    "text": {
+      "en": "Count the steps of your staircase in the picture and the rounds of your loop. Do they match? How many rounds does `range(0, 5)` make?",
+      "pl": "Policz stopnie schodów na rysunku i obiegi swojej pętli. Czy się zgadzają? Ile obiegów robi `range(0, 5)`?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "One step of the stairs is four instructions: right 10, turn right, down 10, turn left. Put exactly these four in the loop body. `range(0, 6)` makes 6 rounds: the first number is where counting starts, and the last number is not reached.",
+      "pl": "Jeden stopień schodów to cztery polecenia: 10 w prawo, skręt w prawo, 10 w dół, skręt w lewo. Wstaw dokładnie te cztery do ciała pętli. `range(0, 6)` robi 6 obiegów: pierwsza liczba to początek liczenia, a ostatniej liczby się nie osiąga."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar loop: five bigger steps going up and right. Yours has six small steps going down and right, so the turns are the other way round.",
+      "pl": "Oto podobna pętla: pięć większych stopni w prawo i w górę. Twoje schody mają sześć małych stopni w prawo i w dół, więc skręty są odwrotne."
+    }
+  }
+}

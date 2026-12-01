@@ -25,6 +25,9 @@
   },
   "lessons": [
     "K1-reading/01-lines",
-    "KD-drawing/01-turtle"
+    "KD-drawing/01-turtle",
+    "KD-drawing/02-loop",
+    "KD-drawing/03-variable",
+    "KD-drawing/04-function"
   ]
 }

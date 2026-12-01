@@ -1,0 +1,15 @@
+// expect: check_function no_function
+for (const i of range(0, 4)) {
+  {{forward}}(20);
+  {{right}}();
+}
+{{jump}}(30);
+for (const i of range(0, 4)) {
+  {{forward}}(20);
+  {{right}}();
+}
+{{jump}}(30);
+for (const i of range(0, 4)) {
+  {{forward}}(20);
+  {{right}}();
+}

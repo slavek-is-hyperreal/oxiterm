@@ -1,0 +1,6 @@
+// expect: check_spiral old_value_kept
+let {{side}} = 10;
+for (const i of range(0, 6)) {
+  {{forward}}({{side}});
+  {{right}}();
+}

@@ -26,7 +26,17 @@
     "turn_moves": "`{{right}}()` does not move the turtle: it only turns it on the spot. The next `{{forward}}(...)` draws a line in the direction the turtle now looks.",
     "turn_direction": "The turtle turns to ITS right, not to the right of the screen. A turtle looking right looks down after `{{right}}()`. Walk it across the screen with your finger, step by step.",
     "missing_side": "A side is missing. A square has 4 sides, and every side is `{{forward}}(...)` and a turn. Count how many times the turtle goes forward in your program.",
-    "forgot_turn": "The picture looks different from the one wanted. Is there a turn `{{right}}();` after every side? Without a turn the turtle keeps going the same way."
+    "forgot_turn": "The picture looks different from the one wanted. Is there a turn `{{right}}();` after every side? Without a turn the turtle keeps going the same way.",
+    "body_once": "It looks like the instructions ran only once. A loop repeats everything between the brackets `{ }` as many times as there are numbers in `range`.",
+    "forgot_turn_back": "A step is right, turn right, down and turn left. Is there a turn left after going down? Without it the stairs do not go back to the right.",
+    "no_loop": "The picture can be right without a loop, but this task is about using `for`. Put one step into the loop body.",
+    "old_value_kept": "A variable holds only one value, the last one. Is the line with the plus really inside the loop and does it change the number after each side? Without it all sides have the same length.",
+    "assign_not_add": "The line `side = side + 20;` does not replace the value with 20: it adds 20 to the old value and stores the result. Work out, line by line, what the variable holds.",
+    "no_variable": "The picture can be right without a variable, but this task is about using `let`. Store the length of a side in a variable and grow it in the loop.",
+    "function_not_called": "Writing a function draws nothing by itself. A function starts only when you call it, for example `{{square}}(20);`.",
+    "param_ignored": "The squares came out all the same or different from the wanted ones. Does `{{forward}}` inside the function get the parameter `{{side}}` and not a fixed number? The parameter is the number the function receives in the call.",
+    "missing_square": "A square is missing. Every square is one call of the function, and between squares there is a jump without drawing. Count the calls in your program.",
+    "no_function": "The picture can be right without a function, but this task is about writing `function {{square}}`. Write the square once and call it three times."
   },
   "diag": {
     "OXS-E0004": "Every instruction ends with a semicolon `;`, the way a sentence ends with a full stop. Add it at the end of the marked line.",

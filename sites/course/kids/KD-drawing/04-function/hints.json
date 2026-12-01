@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "missing_square",
+    "text": {
+      "en": "Count the squares in your picture and the calls of the function in your program. The task wants three squares, and every square needs one call.",
+      "pl": "Policz kwadraty na rysunku i wywołania funkcji w programie. Zadanie chce trzech kwadratów, a każdy kwadrat potrzebuje jednego wywołania."
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Plan: call the function, jump over a gap, call it again, jump again, call it a third time. Between two squares the turtle must move 30 steps without drawing: `{{jump}}(30);`. The function returns the turtle to where it started, so the jump always starts at the same corner.",
+      "pl": "Plan: wywołaj funkcję, przeskocz przerwę, wywołaj ją znów, przeskocz znów i wywołaj trzeci raz. Między dwoma kwadratami żółw musi przejść 30 kroków bez rysowania: `{{jump}}(30);`. Funkcja zostawia żółwia tam, gdzie zaczął, więc skok zawsze startuje z tego samego rogu."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a function with a parameter that draws a rectangle twice as long as it is high. Yours draws squares, so both sides use the same number.",
+      "pl": "Oto funkcja z parametrem, która rysuje prostokąt dwa razy dłuższy niż wysoki. Twoja rysuje kwadraty, więc oba boki używają tej samej liczby."
+    }
+  }
+}

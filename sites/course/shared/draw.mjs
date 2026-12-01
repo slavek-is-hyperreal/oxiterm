@@ -107,7 +107,7 @@ export const stripCommentsAndStrings = (src) => src.replace(/\/\*[\s\S]*?\*\//g,
  *  words in a row; the name must be followed by `(` or `{`. */
 export function sourceVerdict(learner, test) {
   const s = stripCommentsAndStrings(learner);
-  const has = (w) => new RegExp(`(^|[^A-Za-z0-9_])${w.trim().split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+')}\\s*[({]`).test(s);
+  const has = (w) => new RegExp(`(^|[^A-Za-z0-9_])${w.trim().split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+')}(\\s*[({]|\\s+[A-Za-z_])`).test(s);
   const miss = (test.mustContain || []).filter((w) => !has(w));
   return miss.length ? { status: 'fail', tag: test.tag || null, miss, message: '' } : { status: 'pass' };
 }

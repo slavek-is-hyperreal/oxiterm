@@ -1,0 +1,12 @@
+{
+  "id": "KD.2",
+  "level": "KD",
+  "strictness": "S1",
+  "mode": "image",
+  "wrap": "turtle",
+  "goal": "Repeat commands with a loop: for and range, and how many times a loop runs.",
+  "requires": ["KD.1"],
+  "concepts": ["loop", "kw:for", "kw:range", "loopBody"],
+  "symbols": [],
+  "misconceptions": ["range_end_excluded", "body_once", "forgot_turn_back", "no_loop"]
+}

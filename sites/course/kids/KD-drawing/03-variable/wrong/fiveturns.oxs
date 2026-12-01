@@ -1,0 +1,7 @@
+// expect: check_spiral range_end_excluded
+let {{side}} = 10;
+for (const i of range(0, 5)) {
+  {{forward}}({{side}});
+  {{right}}();
+  {{side}} = {{side}} + 10;
+}

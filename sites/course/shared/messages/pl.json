@@ -26,7 +26,17 @@
     "turn_moves": "`{{right}}()` nie przesuwa żółwia: obraca go tylko w miejscu. Dopiero następne `{{forward}}(...)` rysuje kreskę tam, gdzie żółw teraz patrzy.",
     "turn_direction": "Żółw skręca w swoją prawą stronę, nie w prawo na ekranie. Żółw patrzący w prawo, po `{{right}}()` patrzy w dół. Przeprowadź go palcem po ekranie, krok po kroku.",
     "missing_side": "Brakuje boku. Kwadrat ma 4 boki, a każdy bok to `{{forward}}(...)` i skręt. Policz, ile razy żółw idzie naprzód w Twoim programie.",
-    "forgot_turn": "Rysunek wygląda inaczej, niż trzeba. Czy po każdym boku jest skręt `{{right}}();`? Bez skrętu żółw idzie dalej w tę samą stronę."
+    "forgot_turn": "Rysunek wygląda inaczej, niż trzeba. Czy po każdym boku jest skręt `{{right}}();`? Bez skrętu żółw idzie dalej w tę samą stronę.",
+    "body_once": "Wygląda na to, że polecenia wykonały się tylko raz. Pętla powtarza wszystko, co jest w nawiasach `{ }`, tyle razy, ile liczb jest w `range`.",
+    "forgot_turn_back": "Stopień to w prawo, skręt w prawo, w dół i skręt w lewo. Czy po ruchu w dół jest skręt w lewo? Bez niego schody nie wracają w prawo.",
+    "no_loop": "Rysunek może być dobry bez pętli, ale to zadanie jest po to, żeby użyć `for`. Włóż stopień do ciała pętli.",
+    "old_value_kept": "Zmienna trzyma tylko jedną, ostatnią wartość. Czy linia z plusem na pewno jest w pętli i zmienia liczbę po każdym boku? Bez niej wszystkie boki mają tę samą długość.",
+    "assign_not_add": "Linia `bok = bok + 20;` nie zastępuje wartości liczbą 20: dodaje 20 do starej wartości i zapisuje wynik. Policz po kolei, ile ma zmienna po każdej linii.",
+    "no_variable": "Rysunek może być dobry bez zmiennej, ale to zadanie jest po to, żeby użyć `let`. Zapisz długość boku w zmiennej i powiększaj ją w pętli.",
+    "function_not_called": "Samo zapisanie funkcji niczego nie rysuje. Funkcja rusza dopiero wtedy, gdy ją wywołasz, na przykład `{{square}}(20);`.",
+    "param_ignored": "Wszystkie kwadraty wyszły takie same albo inne niż trzeba. Czy w funkcji `{{forward}}` dostaje parametr `{{side}}`, a nie stałą liczbę? Parametr to liczba, którą funkcja dostaje przy wywołaniu.",
+    "missing_square": "Brakuje kwadratu. Każdy kwadrat to jedno wywołanie funkcji, a między kwadratami jest skok bez rysowania. Policz wywołania w programie.",
+    "no_function": "Rysunek może być dobry bez funkcji, ale to zadanie jest po to, żeby napisać `function {{square}}`. Zapisz kwadrat raz i wywołaj go trzy razy."
   },
   "diag": {
     "OXS-E0004": "Każde polecenie kończy się średnikiem `;`, tak jak zdanie kropką. Dopisz go na końcu zaznaczonej linii.",

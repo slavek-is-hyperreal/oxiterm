@@ -47,7 +47,18 @@
     "type": {"kind": "word", "pl": "typ", "en": "type"},
     "cHereTurtle": {"kind": "comment", "pl": "Tu napisz polecenia dla zolwia: bok, skret, bok, skret...", "en": "Write the turtle's commands here: side, turn, side, turn..."},
     "cPlan1": {"kind": "comment", "pl": "krok 1: pierwszy bok i skret", "en": "step 1: the first side and a turn"},
-    "cPlan2": {"kind": "comment", "pl": "krok 2: drugi bok i skret", "en": "step 2: the second side and a turn"}
+    "cPlan2": {"kind": "comment", "pl": "krok 2: drugi bok i skret", "en": "step 2: the second side and a turn"},
+    "cLoop1": {"kind": "comment", "pl": "krok 1: ile razy powtarzac", "en": "step 1: how many times to repeat"},
+    "cLoop2": {"kind": "comment", "pl": "krok 2: co powtarzac", "en": "step 2: what to repeat"},
+    "value": {"kind": "word", "pl": "wartość", "en": "value"},
+    "update": {"kind": "word", "pl": "zmianę wartości", "en": "update"},
+    "cSp1": {"kind": "comment", "pl": "krok 1: pierwszy bok ma 5", "en": "step 1: the first side is 5"},
+    "cSp2": {"kind": "comment", "pl": "krok 2: narysuj bok i skrec", "en": "step 2: draw a side and turn"},
+    "cSp3": {"kind": "comment", "pl": "krok 3: nastepny bok jest dluzszy", "en": "step 3: the next side is longer"},
+    "rect": {"kind": "ident", "pl": "prostokat", "en": "rectangle"},
+    "cHereFn": {"kind": "comment", "pl": "Tu napisz funkcje kwadrat, a pod nia trzy wywolania.", "en": "Write the function square here, and three calls below it."},
+    "cFn1": {"kind": "comment", "pl": "krok 1: nazwa i parametr", "en": "step 1: the name and the parameter"},
+    "cFn2": {"kind": "comment", "pl": "krok 2: co funkcja rysuje", "en": "step 2: what the function draws"}
   },
   "symbols": {
     "=":   { "pl": "staje się",        "en": "becomes" },
