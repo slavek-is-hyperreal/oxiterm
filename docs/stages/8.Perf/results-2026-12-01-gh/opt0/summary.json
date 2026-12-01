@@ -1,0 +1,2401 @@
+{
+  "baseline": "rust-native",
+  "bootstrap": {
+    "method": "hierarchical (invocations, then iterations), splitmix64 seeded",
+    "mpes_external": 0.1,
+    "resamples": 10000
+  },
+  "digests": [
+    {
+      "benchmark": "awfy_mandelbrot",
+      "checksum": 191,
+      "digest_ok": true,
+      "executors": 360,
+      "kind": "digest"
+    },
+    {
+      "benchmark": "awfy_sieve",
+      "checksum": 334500,
+      "digest_ok": true,
+      "executors": 360,
+      "kind": "digest"
+    },
+    {
+      "benchmark": "json_tokenize",
+      "checksum": 265995841,
+      "digest_ok": true,
+      "executors": 360,
+      "kind": "digest"
+    },
+    {
+      "benchmark": "map_set",
+      "checksum": 2476134049,
+      "digest_ok": true,
+      "executors": 300,
+      "kind": "digest"
+    },
+    {
+      "benchmark": "matmul",
+      "checksum": 29996421,
+      "digest_ok": true,
+      "executors": 360,
+      "kind": "digest"
+    },
+    {
+      "benchmark": "sort",
+      "checksum": 36663703,
+      "digest_ok": true,
+      "executors": 360,
+      "kind": "digest"
+    },
+    {
+      "benchmark": "string_template",
+      "checksum": 119536424,
+      "digest_ok": true,
+      "executors": 360,
+      "kind": "digest"
+    },
+    {
+      "benchmark": "tree",
+      "checksum": 1309755268,
+      "digest_ok": true,
+      "executors": 360,
+      "kind": "digest"
+    }
+  ],
+  "digests_ok": true,
+  "geomean_vs_rust_native": [
+    {
+      "benchmarks": 2,
+      "engine": "c-gcc",
+      "geomean": 0.9998539744003059,
+      "max": 1.0074197120585615,
+      "min": 0.9923450555491754,
+      "origin": "awfy"
+    },
+    {
+      "benchmarks": 2,
+      "engine": "oxiscript-w2c2",
+      "geomean": 1.8867258472223603,
+      "max": 3.5799152129272547,
+      "min": 0.9943627742139123,
+      "origin": "awfy"
+    },
+    {
+      "benchmarks": 2,
+      "engine": "oxiscript-w2c2-unchecked",
+      "geomean": 1.6946783204267275,
+      "max": 2.88874760922263,
+      "min": 0.9941798309258312,
+      "origin": "awfy"
+    },
+    {
+      "benchmarks": 2,
+      "engine": "oxiscript-wasmi",
+      "geomean": 40.978485428402934,
+      "max": 129.29236232895406,
+      "min": 12.987899963753533,
+      "origin": "awfy"
+    },
+    {
+      "benchmarks": 2,
+      "engine": "oxiscript-wasmtime",
+      "geomean": 2.3272583904667346,
+      "max": 5.308738477531622,
+      "min": 1.0202295025307269,
+      "origin": "awfy"
+    },
+    {
+      "benchmarks": 5,
+      "engine": "c-gcc",
+      "geomean": 0.8229579886507424,
+      "max": 1.0512650312684122,
+      "min": 0.6079052102909448,
+      "origin": "own"
+    },
+    {
+      "benchmarks": 6,
+      "engine": "oxiscript-w2c2",
+      "geomean": 2.509448591566387,
+      "max": 6.958639048710685,
+      "min": 1.180113762603041,
+      "origin": "own"
+    },
+    {
+      "benchmarks": 6,
+      "engine": "oxiscript-w2c2-unchecked",
+      "geomean": 1.9357817520382705,
+      "max": 4.3651595963862935,
+      "min": 1.025053264357212,
+      "origin": "own"
+    },
+    {
+      "benchmarks": 6,
+      "engine": "oxiscript-wasmi",
+      "geomean": 45.006577649744045,
+      "max": 109.06785269150487,
+      "min": 21.608412168637084,
+      "origin": "own"
+    },
+    {
+      "benchmarks": 6,
+      "engine": "oxiscript-wasmtime",
+      "geomean": 3.181442063287466,
+      "max": 6.629687340479613,
+      "min": 1.5387494496849692,
+      "origin": "own"
+    }
+  ],
+  "rows": [
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 75296,
+      "benchmark": "awfy_mandelbrot",
+      "checksum": 191,
+      "ci95_ms": [
+        478.53512,
+        482.114612
+      ],
+      "cold_first_call_ms_median": 476.09916699999997,
+      "cold_process_ms_median": 480.99333049999996,
+      "compile_ms_first": 4.6285,
+      "compile_ms_median": 1.99325,
+      "cv": 0.058585180571695344,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmi",
+      "excluded_invalid": 0,
+      "fuel": 1976420138,
+      "inner_reps_median": 1.0,
+      "invocations": 30,
+      "iqr_ms": [
+        473.33101875,
+        484.847678
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 3.0032905,
+      "max_ms": 686.978408,
+      "mean_ms": 481.92904887000003,
+      "median_ms": 480.1333155,
+      "min_ms": 417.737335,
+      "n": 500,
+      "origin": "awfy",
+      "p95_ms": 500.10311115,
+      "peak_rss_mib_median": 6.8359375,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          12.94346105087041,
+          13.04194848517248
+        ],
+        "ratio": 12.987899963753533,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "slowdown+steady",
+      "wasm_pages": 2,
+      "workload_title": "AWFY Mandelbrot"
+    },
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 75296,
+      "benchmark": "awfy_mandelbrot",
+      "checksum": 191,
+      "ci95_ms": [
+        37.564589,
+        37.738849
+      ],
+      "cold_first_call_ms_median": 38.234496,
+      "cold_process_ms_median": 107.175363,
+      "compile_ms_first": 4.6285,
+      "compile_ms_median": 1.99325,
+      "cv": 0.004583501592603774,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmtime",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 1.0,
+      "invocations": 30,
+      "iqr_ms": [
+        37.515447,
+        37.76236925
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 66.352902,
+      "max_ms": 38.526755,
+      "mean_ms": 37.67085244,
+      "median_ms": 37.7155795,
+      "min_ms": 37.43027,
+      "n": 500,
+      "origin": "awfy",
+      "p95_ms": 37.8928733,
+      "peak_rss_mib_median": 19.162109375,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          1.0162602709019595,
+          1.020889927818704
+        ],
+        "ratio": 1.0202295025307269,
+        "verdict": "parity / within noise"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 2,
+      "workload_title": "AWFY Mandelbrot"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4878568,
+      "benchmark": "awfy_mandelbrot",
+      "checksum": 191,
+      "ci95_ms": [
+        36.752096,
+        36.768352
+      ],
+      "cold_first_call_ms_median": 37.004532499999996,
+      "cold_process_ms_median": 38.3037635,
+      "compile_ms_first": null,
+      "compile_ms_median": 3103.744233,
+      "cv": 0.0013756626112980436,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 1.0,
+      "invocations": 30,
+      "iqr_ms": [
+        36.734439,
+        36.78834225
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.017035,
+      "max_ms": 36.994274,
+      "mean_ms": 36.769983313333334,
+      "median_ms": 36.759345,
+      "min_ms": 36.688194,
+      "n": 500,
+      "origin": "awfy",
+      "p95_ms": 36.86608145,
+      "peak_rss_mib_median": 2.5703125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          0.9941070045819562,
+          0.9946497055003388
+        ],
+        "ratio": 0.9943627742139123,
+        "verdict": "parity / within noise"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 2,
+      "workload_title": "AWFY Mandelbrot"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4827936,
+      "benchmark": "awfy_mandelbrot",
+      "checksum": 191,
+      "ci95_ms": [
+        36.743338,
+        36.760222
+      ],
+      "cold_first_call_ms_median": 36.997204499999995,
+      "cold_process_ms_median": 38.3024865,
+      "compile_ms_first": null,
+      "compile_ms_median": 2096.971626,
+      "cv": 0.0015033711541272625,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2-unchecked",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 1.0,
+      "invocations": 30,
+      "iqr_ms": [
+        36.729181,
+        36.7804185
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.01669,
+      "max_ms": 37.068299,
+      "mean_ms": 36.76440192666667,
+      "median_ms": 36.752582,
+      "min_ms": 36.692468,
+      "n": 500,
+      "origin": "awfy",
+      "p95_ms": 36.863440350000005,
+      "peak_rss_mib_median": 2.560546875,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          0.9938719106884073,
+          0.994428279746538
+        ],
+        "ratio": 0.9941798309258312,
+        "verdict": "parity / within noise"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 2,
+      "workload_title": "AWFY Mandelbrot"
+    },
+    {
+      "artifact": null,
+      "artifact_bytes": null,
+      "benchmark": "awfy_mandelbrot",
+      "checksum": 191,
+      "ci95_ms": [
+        36.962225,
+        36.973492
+      ],
+      "cold_first_call_ms_median": 37.226602,
+      "cold_process_ms_median": 38.8156675,
+      "compile_ms_first": null,
+      "compile_ms_median": null,
+      "cv": 0.0028097453334241227,
+      "digest_ok": true,
+      "engine": "rust-native",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 1.0,
+      "invocations": 30,
+      "iqr_ms": [
+        36.9514665,
+        36.995133
+      ],
+      "iterations_per_invocation": 10,
+      "language": "rust",
+      "load_ms_median": 0.00026,
+      "max_ms": 38.558974,
+      "mean_ms": 36.98525269333334,
+      "median_ms": 36.9677405,
+      "min_ms": 36.911756,
+      "n": 500,
+      "origin": "awfy",
+      "p95_ms": 37.0793268,
+      "peak_rss_mib_median": 3.984375,
+      "ratio_vs_rust_native": null,
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": null,
+      "workload_title": "AWFY Mandelbrot"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 16408,
+      "benchmark": "awfy_mandelbrot",
+      "checksum": 191,
+      "ci95_ms": [
+        36.680323,
+        36.6948415
+      ],
+      "cold_first_call_ms_median": 36.886874,
+      "cold_process_ms_median": 37.78787,
+      "compile_ms_first": null,
+      "compile_ms_median": 67.12475699999999,
+      "cv": 0.0015757144129733822,
+      "digest_ok": true,
+      "engine": "c-gcc",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 1.0,
+      "invocations": 30,
+      "iqr_ms": [
+        36.66936925,
+        36.71411525
+      ],
+      "iterations_per_invocation": 10,
+      "language": "c",
+      "load_ms_median": null,
+      "max_ms": 37.032005,
+      "mean_ms": 36.702445166666664,
+      "median_ms": 36.6847545,
+      "min_ms": 36.593382,
+      "n": 500,
+      "origin": "awfy",
+      "p95_ms": 36.8249751,
+      "peak_rss_mib_median": 14.01953125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          0.9921431624697125,
+          0.9926539800436562
+        ],
+        "ratio": 0.9923450555491754,
+        "verdict": "parity / within noise"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": null,
+      "workload_title": "AWFY Mandelbrot"
+    },
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 74965,
+      "benchmark": "awfy_sieve",
+      "checksum": 334500,
+      "ci95_ms": [
+        346.2722895,
+        350.829182
+      ],
+      "cold_first_call_ms_median": 344.5358835,
+      "cold_process_ms_median": 349.36987999999997,
+      "compile_ms_first": 2.1898769999999996,
+      "compile_ms_median": 1.8693575,
+      "cv": 0.0295230885554974,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmi",
+      "excluded_invalid": 0,
+      "fuel": 765441645,
+      "inner_reps_median": 1.0,
+      "invocations": 30,
+      "iqr_ms": [
+        343.2708645,
+        355.46924025
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 2.9591385,
+      "max_ms": 377.531268,
+      "mean_ms": 349.48906923000004,
+      "median_ms": 348.8406715,
+      "min_ms": 272.616036,
+      "n": 500,
+      "origin": "awfy",
+      "p95_ms": 367.5823487,
+      "peak_rss_mib_median": 7.001953125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          128.33461799827057,
+          130.01258573916533
+        ],
+        "ratio": 129.29236232895406,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 3,
+      "workload_title": "AWFY Sieve"
+    },
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 74965,
+      "benchmark": "awfy_sieve",
+      "checksum": 334500,
+      "ci95_ms": [
+        14.2120005,
+        14.724925
+      ],
+      "cold_first_call_ms_median": 16.045593500000003,
+      "cold_process_ms_median": 84.625895,
+      "compile_ms_first": 2.1898769999999996,
+      "compile_ms_median": 1.8693575,
+      "cv": 0.02296919136459282,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmtime",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 1.0,
+      "invocations": 30,
+      "iqr_ms": [
+        14.175458,
+        14.749557
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 66.2826245,
+      "max_ms": 16.106214,
+      "mean_ms": 14.473200613333333,
+      "median_ms": 14.323382,
+      "min_ms": 14.109118,
+      "n": 500,
+      "origin": "awfy",
+      "p95_ms": 14.927509,
+      "peak_rss_mib_median": 19.453125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          5.266209781619789,
+          5.457634505758292
+        ],
+        "ratio": 5.308738477531622,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 3,
+      "workload_title": "AWFY Sieve"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4878568,
+      "benchmark": "awfy_sieve",
+      "checksum": 334500,
+      "ci95_ms": [
+        9.6444785,
+        9.676866
+      ],
+      "cold_first_call_ms_median": 9.7936505,
+      "cold_process_ms_median": 11.029688499999999,
+      "compile_ms_first": null,
+      "compile_ms_median": 3103.490198,
+      "cv": 0.011621658796174465,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 2.0,
+      "invocations": 30,
+      "iqr_ms": [
+        9.622541875,
+        9.70478325
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.01678,
+      "max_ms": 11.281277,
+      "mean_ms": 9.676677018333333,
+      "median_ms": 9.65888475,
+      "min_ms": 9.578809,
+      "n": 500,
+      "origin": "awfy",
+      "p95_ms": 9.7844844,
+      "peak_rss_mib_median": 2.67578125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          3.5738242229672563,
+          3.587204371123953
+        ],
+        "ratio": 3.5799152129272547,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 3,
+      "workload_title": "AWFY Sieve"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4827936,
+      "benchmark": "awfy_sieve",
+      "checksum": 334500,
+      "ci95_ms": [
+        7.7888145,
+        7.800008
+      ],
+      "cold_first_call_ms_median": 7.951306,
+      "cold_process_ms_median": 9.198972999999999,
+      "compile_ms_first": null,
+      "compile_ms_median": 2202.7734020000003,
+      "cv": 0.017001582095282367,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2-unchecked",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 2.0,
+      "invocations": 30,
+      "iqr_ms": [
+        7.78164875,
+        7.814358875
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.016399,
+      "max_ms": 8.859337,
+      "mean_ms": 7.828857763333334,
+      "median_ms": 7.79406175,
+      "min_ms": 7.75964,
+      "n": 500,
+      "origin": "awfy",
+      "p95_ms": 8.04788295,
+      "peak_rss_mib_median": 2.62109375,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          2.8858274024100266,
+          2.891881800129854
+        ],
+        "ratio": 2.88874760922263,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 3,
+      "workload_title": "AWFY Sieve"
+    },
+    {
+      "artifact": null,
+      "artifact_bytes": null,
+      "benchmark": "awfy_sieve",
+      "checksum": 334500,
+      "ci95_ms": [
+        2.6959717999999997,
+        2.700315
+      ],
+      "cold_first_call_ms_median": 2.7428784999999998,
+      "cold_process_ms_median": 4.240527999999999,
+      "compile_ms_first": null,
+      "compile_ms_median": null,
+      "cv": 0.015187006879245851,
+      "digest_ok": true,
+      "engine": "rust-native",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 4.0,
+      "invocations": 30,
+      "iqr_ms": [
+        2.6917262249999996,
+        2.70433645
+      ],
+      "iterations_per_invocation": 10,
+      "language": "rust",
+      "load_ms_median": 0.0002555,
+      "max_ms": 3.1713123,
+      "mean_ms": 2.7015507623333272,
+      "median_ms": 2.6980763999999997,
+      "min_ms": 2.6704223,
+      "n": 500,
+      "origin": "awfy",
+      "p95_ms": 2.72196061,
+      "peak_rss_mib_median": 3.998046875,
+      "ratio_vs_rust_native": null,
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": null,
+      "workload_title": "AWFY Sieve"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 16448,
+      "benchmark": "awfy_sieve",
+      "checksum": 334500,
+      "ci95_ms": [
+        2.7159862,
+        2.7205265
+      ],
+      "cold_first_call_ms_median": 2.768324,
+      "cold_process_ms_median": 3.5939905,
+      "compile_ms_first": null,
+      "compile_ms_median": 66.24852100000001,
+      "cv": 0.008752290864477113,
+      "digest_ok": true,
+      "engine": "c-gcc",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 4.0,
+      "invocations": 30,
+      "iqr_ms": [
+        2.7128242,
+        2.732437
+      ],
+      "iterations_per_invocation": 10,
+      "language": "c",
+      "load_ms_median": null,
+      "max_ms": 2.9061508,
+      "mean_ms": 2.7258524019999992,
+      "median_ms": 2.71809535,
+      "min_ms": 2.7013292,
+      "n": 500,
+      "origin": "awfy",
+      "p95_ms": 2.7673938400000004,
+      "peak_rss_mib_median": 14.01953125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          1.0063207288005196,
+          1.0086488439975907
+        ],
+        "ratio": 1.0074197120585615,
+        "verdict": "parity / within noise"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": null,
+      "workload_title": "AWFY Sieve"
+    },
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 76033,
+      "benchmark": "sort",
+      "checksum": 36663703,
+      "ci95_ms": [
+        126.281971,
+        127.545355
+      ],
+      "cold_first_call_ms_median": 125.433877,
+      "cold_process_ms_median": 130.32419649999997,
+      "compile_ms_first": 2.485111,
+      "compile_ms_median": 2.1403545,
+      "cv": 0.029109705079665132,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmi",
+      "excluded_invalid": 0,
+      "fuel": 239202692,
+      "inner_reps_median": 1.0,
+      "invocations": 30,
+      "iqr_ms": [
+        123.20247575,
+        128.288883
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 3.0208760000000003,
+      "max_ms": 131.114561,
+      "mean_ms": 125.61099293666666,
+      "median_ms": 126.995656,
+      "min_ms": 110.624737,
+      "n": 60000,
+      "origin": "own",
+      "p95_ms": 129.31313575,
+      "peak_rss_mib_median": 7.84765625,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          27.548009621534923,
+          27.837248543054642
+        ],
+        "ratio": 27.710502147511907,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "slowdown+steady",
+      "wasm_pages": 15,
+      "workload_title": "merge sort"
+    },
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 76033,
+      "benchmark": "sort",
+      "checksum": 36663703,
+      "ci95_ms": [
+        7.04735775,
+        7.058285
+      ],
+      "cold_first_call_ms_median": 8.105262,
+      "cold_process_ms_median": 77.3867475,
+      "compile_ms_first": 2.485111,
+      "compile_ms_median": 2.1403545,
+      "cv": 0.013274293130397167,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmtime",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 2.0,
+      "invocations": 30,
+      "iqr_ms": [
+        7.034953125,
+        7.085940125
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 67.0686645,
+      "max_ms": 7.7263035,
+      "mean_ms": 7.087778943333333,
+      "median_ms": 7.05200125,
+      "min_ms": 6.9946925,
+      "n": 60000,
+      "origin": "own",
+      "p95_ms": 7.249792875,
+      "peak_rss_mib_median": 19.87109375,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          1.5373072212638497,
+          1.5404563623657945
+        ],
+        "ratio": 1.5387494496849692,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 15,
+      "workload_title": "merge sort"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4878648,
+      "benchmark": "sort",
+      "checksum": 36663703,
+      "ci95_ms": [
+        6.73750675,
+        6.743897
+      ],
+      "cold_first_call_ms_median": 7.201778,
+      "cold_process_ms_median": 8.473096,
+      "compile_ms_first": null,
+      "compile_ms_median": 3174.599398,
+      "cv": 0.006090469187386193,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 2.0,
+      "invocations": 30,
+      "iqr_ms": [
+        6.732768375,
+        6.753539
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.018757999999999997,
+      "max_ms": 7.2672105,
+      "mean_ms": 6.744602386666667,
+      "median_ms": 6.7412255,
+      "min_ms": 6.683969,
+      "n": 60000,
+      "origin": "own",
+      "p95_ms": 6.784779375,
+      "peak_rss_mib_median": 3.427734375,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          1.469598965776694,
+          1.4721075682713398
+        ],
+        "ratio": 1.4709380586577863,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 15,
+      "workload_title": "merge sort"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4827992,
+      "benchmark": "sort",
+      "checksum": 36663703,
+      "ci95_ms": [
+        5.8932765,
+        5.90037325
+      ],
+      "cold_first_call_ms_median": 6.3200395,
+      "cold_process_ms_median": 7.5842275,
+      "compile_ms_first": null,
+      "compile_ms_median": 2196.954789,
+      "cv": 0.010080586255720638,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2-unchecked",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 2.0,
+      "invocations": 30,
+      "iqr_ms": [
+        5.887733625,
+        5.90854975
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.01657,
+      "max_ms": 6.381888,
+      "mean_ms": 5.903837641666667,
+      "median_ms": 5.89726975,
+      "min_ms": 5.841639,
+      "n": 60000,
+      "origin": "own",
+      "p95_ms": 5.933688575000001,
+      "peak_rss_mib_median": 3.36328125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          1.2855269122758728,
+          1.287940006199017
+        ],
+        "ratio": 1.2867865816751403,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 15,
+      "workload_title": "merge sort"
+    },
+    {
+      "artifact": null,
+      "artifact_bytes": null,
+      "benchmark": "sort",
+      "checksum": 36663703,
+      "ci95_ms": [
+        4.5798343,
+        4.586313
+      ],
+      "cold_first_call_ms_median": 4.7270734999999995,
+      "cold_process_ms_median": 6.231075,
+      "compile_ms_first": null,
+      "compile_ms_median": null,
+      "cv": 0.005567796191428298,
+      "digest_ok": true,
+      "engine": "rust-native",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 3.0,
+      "invocations": 30,
+      "iqr_ms": [
+        4.576939025000001,
+        4.591956225
+      ],
+      "iterations_per_invocation": 10,
+      "language": "rust",
+      "load_ms_median": 0.00026,
+      "max_ms": 4.8113402999999995,
+      "mean_ms": 4.5882067279999985,
+      "median_ms": 4.58294315,
+      "min_ms": 4.565448,
+      "n": 60000,
+      "origin": "own",
+      "p95_ms": 4.615802335,
+      "peak_rss_mib_median": 4.134765625,
+      "ratio_vs_rust_native": null,
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": null,
+      "workload_title": "merge sort"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 16480,
+      "benchmark": "sort",
+      "checksum": 36663703,
+      "ci95_ms": [
+        4.2883807,
+        4.295010700000001
+      ],
+      "cold_first_call_ms_median": 4.4359405,
+      "cold_process_ms_median": 5.28187,
+      "compile_ms_first": null,
+      "compile_ms_median": 78.14356699999999,
+      "cv": 0.0044722334476350045,
+      "digest_ok": true,
+      "engine": "c-gcc",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 3.0,
+      "invocations": 30,
+      "iqr_ms": [
+        4.28359515,
+        4.299838075
+      ],
+      "iterations_per_invocation": 10,
+      "language": "c",
+      "load_ms_median": null,
+      "max_ms": 4.5299387,
+      "mean_ms": 4.293248695000001,
+      "median_ms": 4.2912685,
+      "min_ms": 4.2652363,
+      "n": 60000,
+      "origin": "own",
+      "p95_ms": 4.317505115,
+      "peak_rss_mib_median": 14.01953125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          0.9354257199701423,
+          0.9374577678215469
+        ],
+        "ratio": 0.9363564765144424,
+        "verdict": "parity / within noise"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": null,
+      "workload_title": "merge sort"
+    },
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 83961,
+      "benchmark": "map_set",
+      "checksum": 2476134049,
+      "ci95_ms": [
+        55.776309,
+        56.136908
+      ],
+      "cold_first_call_ms_median": 55.942091500000004,
+      "cold_process_ms_median": 61.2011625,
+      "compile_ms_first": 6.8743110000000005,
+      "compile_ms_median": 5.825087,
+      "cv": 0.017045524408701596,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmi",
+      "excluded_invalid": 0,
+      "fuel": 110837859,
+      "inner_reps_median": 1.0,
+      "invocations": 30,
+      "iqr_ms": [
+        55.568141,
+        56.32515425
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 3.347721,
+      "max_ms": 60.707246,
+      "mean_ms": 56.021311659999995,
+      "median_ms": 55.937599,
+      "min_ms": 51.17416,
+      "n": 20000,
+      "origin": "own",
+      "p95_ms": 57.1505714,
+      "peak_rss_mib_median": 8.51953125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          30.564940988795254,
+          30.767210456813217
+        ],
+        "ratio": 30.661895067575273,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "stdlib",
+      "warmup_status": "speedup+steady",
+      "wasm_pages": 25,
+      "workload_title": "Map/Set churn"
+    },
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 83961,
+      "benchmark": "map_set",
+      "checksum": 2476134049,
+      "ci95_ms": [
+        4.96939,
+        5.0228465
+      ],
+      "cold_first_call_ms_median": 6.351329,
+      "cold_process_ms_median": 82.3944075,
+      "compile_ms_first": 6.8743110000000005,
+      "compile_ms_median": 5.825087,
+      "cv": 0.03015053976492157,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmtime",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 2.0,
+      "invocations": 30,
+      "iqr_ms": [
+        4.956223525,
+        5.083861925
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 73.80768499999999,
+      "max_ms": 6.5359305,
+      "mean_ms": 5.043273625333334,
+      "median_ms": 4.98958725,
+      "min_ms": 4.9159315,
+      "n": 20000,
+      "origin": "own",
+      "p95_ms": 5.293840974999999,
+      "peak_rss_mib_median": 20.70703125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          2.723076637171722,
+          2.7533932651417463
+        ],
+        "ratio": 2.735015507011866,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "stdlib",
+      "warmup_status": "speedup+steady",
+      "wasm_pages": 25,
+      "workload_title": "Map/Set churn"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4891520,
+      "benchmark": "map_set",
+      "checksum": 2476134049,
+      "ci95_ms": [
+        3.9003187,
+        3.91621315
+      ],
+      "cold_first_call_ms_median": 4.634069,
+      "cold_process_ms_median": 5.923459,
+      "compile_ms_first": null,
+      "compile_ms_median": 3108.694427,
+      "cv": 0.020968494075237636,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 3.0,
+      "invocations": 30,
+      "iqr_ms": [
+        3.8937843500000002,
+        3.92764465
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.017315999999999998,
+      "max_ms": 4.408146299999999,
+      "mean_ms": 3.9326692766666684,
+      "median_ms": 3.9070957,
+      "min_ms": 3.872445,
+      "n": 20000,
+      "origin": "own",
+      "p95_ms": 4.13044207,
+      "peak_rss_mib_median": 4.04296875,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          2.1372146733719104,
+          2.146932200842066
+        ],
+        "ratio": 2.1416535660097704,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "stdlib",
+      "warmup_status": "slowdown+steady",
+      "wasm_pages": 25,
+      "workload_title": "Map/Set churn"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4836744,
+      "benchmark": "map_set",
+      "checksum": 2476134049,
+      "ci95_ms": [
+        3.0731903,
+        3.08553175
+      ],
+      "cold_first_call_ms_median": 3.722681,
+      "cold_process_ms_median": 5.0425485000000005,
+      "compile_ms_first": null,
+      "compile_ms_median": 2140.4669200000003,
+      "cv": 0.006661993103753124,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2-unchecked",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 4.0,
+      "invocations": 30,
+      "iqr_ms": [
+        3.067404625,
+        3.09235605
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.016529500000000003,
+      "max_ms": 3.1867245,
+      "mean_ms": 3.0818917443333254,
+      "median_ms": 3.07892315,
+      "min_ms": 3.0443965,
+      "n": 20000,
+      "origin": "own",
+      "p95_ms": 3.12106896,
+      "peak_rss_mib_median": 4.01171875,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          1.6840844838566487,
+          1.6915283148853633
+        ],
+        "ratio": 1.687695221713544,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "stdlib",
+      "warmup_status": "steady",
+      "wasm_pages": 25,
+      "workload_title": "Map/Set churn"
+    },
+    {
+      "artifact": null,
+      "artifact_bytes": null,
+      "benchmark": "map_set",
+      "checksum": 2476134049,
+      "ci95_ms": [
+        1.8227388999999998,
+        1.825931
+      ],
+      "cold_first_call_ms_median": 2.013261,
+      "cold_process_ms_median": 3.5197884999999998,
+      "compile_ms_first": null,
+      "compile_ms_median": null,
+      "cv": 0.009480953726367647,
+      "digest_ok": true,
+      "engine": "rust-native",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 6.0,
+      "invocations": 30,
+      "iqr_ms": [
+        1.82035045,
+        1.8289573000000001
+      ],
+      "iterations_per_invocation": 10,
+      "language": "rust",
+      "load_ms_median": 0.000251,
+      "max_ms": 1.972436,
+      "mean_ms": 1.8270058219999996,
+      "median_ms": 1.824336,
+      "min_ms": 1.810559,
+      "n": 20000,
+      "origin": "own",
+      "p95_ms": 1.8402311999999998,
+      "peak_rss_mib_median": 4.390625,
+      "ratio_vs_rust_native": null,
+      "runtime_mode": "stub",
+      "track": "stdlib",
+      "warmup_status": "steady",
+      "wasm_pages": null,
+      "workload_title": "Map/Set churn"
+    },
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 76315,
+      "benchmark": "string_template",
+      "checksum": 119536424,
+      "ci95_ms": [
+        99.798554,
+        100.850991
+      ],
+      "cold_first_call_ms_median": 99.903616,
+      "cold_process_ms_median": 104.719561,
+      "compile_ms_first": 2.428547,
+      "compile_ms_median": 2.0782285,
+      "cv": 0.020717365539482956,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmi",
+      "excluded_invalid": 0,
+      "fuel": 251420006,
+      "inner_reps_median": 1.0,
+      "invocations": 30,
+      "iqr_ms": [
+        99.39635875,
+        101.963354
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 3.0168745,
+      "max_ms": 111.903241,
+      "mean_ms": 100.72988403666666,
+      "median_ms": 100.217456,
+      "min_ms": 91.724389,
+      "n": 12000,
+      "origin": "own",
+      "p95_ms": 103.83652559999999,
+      "peak_rss_mib_median": 7.0078125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          58.23422781003666,
+          58.90454856615732
+        ],
+        "ratio": 58.51821542472927,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "speedup+steady",
+      "wasm_pages": 3,
+      "workload_title": "string template"
+    },
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 76315,
+      "benchmark": "string_template",
+      "checksum": 119536424,
+      "ci95_ms": [
+        7.601617,
+        7.725421
+      ],
+      "cold_first_call_ms_median": 10.269794000000001,
+      "cold_process_ms_median": 79.74110250000001,
+      "compile_ms_first": 2.428547,
+      "compile_ms_median": 2.0782285,
+      "cv": 0.04496146749365394,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmtime",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 2.0,
+      "invocations": 30,
+      "iqr_ms": [
+        7.56493775,
+        7.82382625
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 67.33632850000001,
+      "max_ms": 10.986391,
+      "mean_ms": 7.7471069450000005,
+      "median_ms": 7.65082525,
+      "min_ms": 7.4618275,
+      "n": 12000,
+      "origin": "own",
+      "p95_ms": 8.17889965,
+      "peak_rss_mib_median": 19.21875,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          4.438502463034628,
+          4.512360413916555
+        ],
+        "ratio": 4.467411746676729,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 3,
+      "workload_title": "string template"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4878672,
+      "benchmark": "string_template",
+      "checksum": 119536424,
+      "ci95_ms": [
+        7.48988,
+        7.56300275
+      ],
+      "cold_first_call_ms_median": 7.643442,
+      "cold_process_ms_median": 8.8544685,
+      "compile_ms_first": null,
+      "compile_ms_median": 2761.694114,
+      "cv": 0.020396886568661586,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 2.0,
+      "invocations": 30,
+      "iqr_ms": [
+        7.47643175,
+        7.631830875
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.016619500000000002,
+      "max_ms": 8.41586,
+      "mean_ms": 7.575557356666667,
+      "median_ms": 7.50816325,
+      "min_ms": 7.4481775,
+      "n": 12000,
+      "origin": "own",
+      "p95_ms": 7.893148849999999,
+      "peak_rss_mib_median": 2.666015625,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          4.370126710481925,
+          4.416921383339112
+        ],
+        "ratio": 4.384109635626108,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 3,
+      "workload_title": "string template"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4828024,
+      "benchmark": "string_template",
+      "checksum": 119536424,
+      "ci95_ms": [
+        5.333561,
+        5.4067995
+      ],
+      "cold_first_call_ms_median": 5.485429,
+      "cold_process_ms_median": 6.7242394999999995,
+      "compile_ms_first": null,
+      "compile_ms_median": 1934.745568,
+      "cv": 0.0671098686456567,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2-unchecked",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 2.0,
+      "invocations": 30,
+      "iqr_ms": [
+        5.302785,
+        5.42716825
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.017055,
+      "max_ms": 7.806137,
+      "mean_ms": 5.443201663333333,
+      "median_ms": 5.381038,
+      "min_ms": 5.2326975,
+      "n": 12000,
+      "origin": "own",
+      "p95_ms": 5.728134799999999,
+      "peak_rss_mib_median": 2.625,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          3.1126869915589963,
+          3.1578644516032734
+        ],
+        "ratio": 3.1420548221923967,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "speedup+steady",
+      "wasm_pages": 3,
+      "workload_title": "string template"
+    },
+    {
+      "artifact": null,
+      "artifact_bytes": null,
+      "benchmark": "string_template",
+      "checksum": 119536424,
+      "ci95_ms": [
+        1.7107613000000002,
+        1.71663775
+      ],
+      "cold_first_call_ms_median": 1.734869,
+      "cold_process_ms_median": 3.223072,
+      "compile_ms_first": null,
+      "compile_ms_median": null,
+      "cv": 0.04201159525024372,
+      "digest_ok": true,
+      "engine": "rust-native",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 6.0,
+      "invocations": 30,
+      "iqr_ms": [
+        1.708826775,
+        1.7215783
+      ],
+      "iterations_per_invocation": 10,
+      "language": "rust",
+      "load_ms_median": 0.00026,
+      "max_ms": 2.1574654,
+      "mean_ms": 1.7319074926666662,
+      "median_ms": 1.7125856499999998,
+      "min_ms": 1.7044858,
+      "n": 12000,
+      "origin": "own",
+      "p95_ms": 1.7822908899999998,
+      "peak_rss_mib_median": 4.05859375,
+      "ratio_vs_rust_native": null,
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "speedup+steady",
+      "wasm_pages": null,
+      "workload_title": "string template"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 16568,
+      "benchmark": "string_template",
+      "checksum": 119536424,
+      "ci95_ms": [
+        1.4591411,
+        1.4694203000000001
+      ],
+      "cold_first_call_ms_median": 1.458524,
+      "cold_process_ms_median": 2.2923795,
+      "compile_ms_first": null,
+      "compile_ms_median": 67.834859,
+      "cv": 0.023180454881894096,
+      "digest_ok": true,
+      "engine": "c-gcc",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 7.0,
+      "invocations": 30,
+      "iqr_ms": [
+        1.4477799,
+        1.47598845
+      ],
+      "iterations_per_invocation": 10,
+      "language": "c",
+      "load_ms_median": null,
+      "max_ms": 1.6748489,
+      "mean_ms": 1.4667646313333325,
+      "median_ms": 1.46512575,
+      "min_ms": 1.4203963,
+      "n": 12000,
+      "origin": "own",
+      "p95_ms": 1.5180528250000003,
+      "peak_rss_mib_median": 14.01953125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          0.851777634064534,
+          0.8581950491299422
+        ],
+        "ratio": 0.85550509546778,
+        "verdict": "faster"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": null,
+      "workload_title": "string template"
+    },
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 76987,
+      "benchmark": "json_tokenize",
+      "checksum": 265995841,
+      "ci95_ms": [
+        61.818864,
+        62.346951
+      ],
+      "cold_first_call_ms_median": 63.268553499999996,
+      "cold_process_ms_median": 68.22161349999999,
+      "compile_ms_first": 2.742121,
+      "compile_ms_median": 2.3831775,
+      "cv": 0.017073748024344245,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmi",
+      "excluded_invalid": 0,
+      "fuel": 135670314,
+      "inner_reps_median": 1.0,
+      "invocations": 30,
+      "iqr_ms": [
+        61.55008375,
+        62.7926845
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 3.045038,
+      "max_ms": 66.11543,
+      "mean_ms": 62.220209706666665,
+      "median_ms": 62.0692825,
+      "min_ms": 55.168142,
+      "n": 6000,
+      "origin": "own",
+      "p95_ms": 64.01408385,
+      "peak_rss_mib_median": 8.318359375,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          108.57801250919363,
+          109.65100922495546
+        ],
+        "ratio": 109.06785269150487,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 23,
+      "workload_title": "JSON tokenizer"
+    },
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 76987,
+      "benchmark": "json_tokenize",
+      "checksum": 265995841,
+      "ci95_ms": [
+        3.7378685,
+        3.806803
+      ],
+      "cold_first_call_ms_median": 4.9872495,
+      "cold_process_ms_median": 74.645025,
+      "compile_ms_first": 2.742121,
+      "compile_ms_median": 2.3831775,
+      "cv": 0.05722027792696509,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmtime",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 3.0,
+      "invocations": 30,
+      "iqr_ms": [
+        3.70433715,
+        3.86138615
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 67.5265605,
+      "max_ms": 5.4213855,
+      "mean_ms": 3.821381122666667,
+      "median_ms": 3.7728801499999998,
+      "min_ms": 3.617481,
+      "n": 6000,
+      "origin": "own",
+      "p95_ms": 4.103104985,
+      "peak_rss_mib_median": 20.25390625,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          6.566636133720952,
+          6.6920597745813994
+        ],
+        "ratio": 6.629687340479613,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "slowdown+speedup+steady",
+      "wasm_pages": 23,
+      "workload_title": "JSON tokenizer"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4878632,
+      "benchmark": "json_tokenize",
+      "checksum": 265995841,
+      "ci95_ms": [
+        3.9530683,
+        3.97356
+      ],
+      "cold_first_call_ms_median": 4.588903999999999,
+      "cold_process_ms_median": 5.8717895,
+      "compile_ms_first": null,
+      "compile_ms_median": 2840.651251,
+      "cv": 0.01643638329245378,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 3.0,
+      "invocations": 30,
+      "iqr_ms": [
+        3.9491985,
+        3.9850542
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.016635,
+      "max_ms": 4.446653,
+      "mean_ms": 3.9817435393333347,
+      "median_ms": 3.96008285,
+      "min_ms": 3.9282707,
+      "n": 6000,
+      "origin": "own",
+      "p95_ms": 4.149610835,
+      "peak_rss_mib_median": 3.923828125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          6.93889922731041,
+          6.987355548329858
+        ],
+        "ratio": 6.958639048710685,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 23,
+      "workload_title": "JSON tokenizer"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4828024,
+      "benchmark": "json_tokenize",
+      "checksum": 265995841,
+      "ci95_ms": [
+        2.4504842,
+        2.55109115
+      ],
+      "cold_first_call_ms_median": 2.9890800000000004,
+      "cold_process_ms_median": 4.2885539999999995,
+      "compile_ms_first": null,
+      "compile_ms_median": 1916.837577,
+      "cv": 0.034775462938087,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2-unchecked",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 4.0,
+      "invocations": 30,
+      "iqr_ms": [
+        2.4386248999999998,
+        2.57981595
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.016289,
+      "max_ms": 2.9153293,
+      "mean_ms": 2.51315928333333,
+      "median_ms": 2.484163,
+      "min_ms": 2.4203096,
+      "n": 6000,
+      "origin": "own",
+      "p95_ms": 2.672076625,
+      "peak_rss_mib_median": 3.8828125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          4.30500150321139,
+          4.486448578857636
+        ],
+        "ratio": 4.3651595963862935,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 23,
+      "workload_title": "JSON tokenizer"
+    },
+    {
+      "artifact": null,
+      "artifact_bytes": null,
+      "benchmark": "json_tokenize",
+      "checksum": 265995841,
+      "ci95_ms": [
+        0.5678448,
+        0.57029575
+      ],
+      "cold_first_call_ms_median": 0.7548779999999999,
+      "cold_process_ms_median": 2.2348535,
+      "compile_ms_first": null,
+      "compile_ms_median": null,
+      "cv": 0.012999488216111148,
+      "digest_ok": true,
+      "engine": "rust-native",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 18.0,
+      "invocations": 30,
+      "iqr_ms": [
+        0.565556525,
+        0.572090275
+      ],
+      "iterations_per_invocation": 10,
+      "language": "rust",
+      "load_ms_median": 0.000255,
+      "max_ms": 0.6462648000000001,
+      "mean_ms": 0.5694646073333334,
+      "median_ms": 0.5690887,
+      "min_ms": 0.5540054,
+      "n": 6000,
+      "origin": "own",
+      "p95_ms": 0.57761289,
+      "peak_rss_mib_median": 4.3828125,
+      "ratio_vs_rust_native": null,
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": null,
+      "workload_title": "JSON tokenizer"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 16520,
+      "benchmark": "json_tokenize",
+      "checksum": 265995841,
+      "ci95_ms": [
+        0.5973432,
+        0.5992725999999999
+      ],
+      "cold_first_call_ms_median": 0.8315365,
+      "cold_process_ms_median": 1.655085,
+      "compile_ms_first": null,
+      "compile_ms_median": 91.002719,
+      "cv": 0.01048053818474514,
+      "digest_ok": true,
+      "engine": "c-gcc",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 17.0,
+      "invocations": 30,
+      "iqr_ms": [
+        0.5957213,
+        0.601684975
+      ],
+      "iterations_per_invocation": 10,
+      "language": "c",
+      "load_ms_median": null,
+      "max_ms": 0.635031,
+      "mean_ms": 0.5992945750000006,
+      "median_ms": 0.59826305,
+      "min_ms": 0.5888047,
+      "n": 6000,
+      "origin": "own",
+      "p95_ms": 0.60744702,
+      "peak_rss_mib_median": 14.01953125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          1.0486463095108052,
+          1.054131607494913
+        ],
+        "ratio": 1.0512650312684122,
+        "verdict": "parity / within noise"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": null,
+      "workload_title": "JSON tokenizer"
+    },
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 74941,
+      "benchmark": "tree",
+      "checksum": 1309755268,
+      "ci95_ms": [
+        97.471782,
+        97.9644845
+      ],
+      "cold_first_call_ms_median": 97.6451445,
+      "cold_process_ms_median": 102.780024,
+      "compile_ms_first": 2.348989,
+      "compile_ms_median": 1.9901425,
+      "cv": 0.022520580672473107,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmi",
+      "excluded_invalid": 0,
+      "fuel": 159592780,
+      "inner_reps_median": 1.0,
+      "invocations": 30,
+      "iqr_ms": [
+        97.079174,
+        98.367492
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 2.9692015,
+      "max_ms": 116.365767,
+      "mean_ms": 98.00088985,
+      "median_ms": 97.6933925,
+      "min_ms": 94.820396,
+      "n": 13,
+      "origin": "own",
+      "p95_ms": 100.13620990000001,
+      "peak_rss_mib_median": 9.583984375,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          21.551624662568518,
+          21.676303535136174
+        ],
+        "ratio": 21.608412168637084,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 43,
+      "workload_title": "tree alloc/walk"
+    },
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 74941,
+      "benchmark": "tree",
+      "checksum": 1309755268,
+      "ci95_ms": [
+        8.123145,
+        8.208419
+      ],
+      "cold_first_call_ms_median": 9.4731555,
+      "cold_process_ms_median": 78.4407995,
+      "compile_ms_first": 2.348989,
+      "compile_ms_median": 1.9901425,
+      "cv": 0.014786222871521076,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmtime",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 2.0,
+      "invocations": 30,
+      "iqr_ms": [
+        8.089749875,
+        8.269769125
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 66.53369900000001,
+      "max_ms": 8.726104,
+      "mean_ms": 8.184856586666667,
+      "median_ms": 8.16145475,
+      "min_ms": 7.9820545,
+      "n": 13,
+      "origin": "own",
+      "p95_ms": 8.393503574999999,
+      "peak_rss_mib_median": 21.728515625,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          1.7960037402338052,
+          1.8156314830036064
+        ],
+        "ratio": 1.8051996518974498,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 43,
+      "workload_title": "tree alloc/walk"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4878632,
+      "benchmark": "tree",
+      "checksum": 1309755268,
+      "ci95_ms": [
+        5.3299595,
+        5.34130875
+      ],
+      "cold_first_call_ms_median": 6.502185,
+      "cold_process_ms_median": 7.854704,
+      "compile_ms_first": null,
+      "compile_ms_median": 2713.996881,
+      "cv": 0.01367146785748329,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 2.0,
+      "invocations": 30,
+      "iqr_ms": [
+        5.3232305,
+        5.3540345
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.017250500000000002,
+      "max_ms": 6.127249,
+      "mean_ms": 5.353486563333333,
+      "median_ms": 5.3353905,
+      "min_ms": 5.309349,
+      "n": 13,
+      "origin": "own",
+      "p95_ms": 5.4325844000000005,
+      "peak_rss_mib_median": 5.171875,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          1.1781434110923656,
+          1.182232193303243
+        ],
+        "ratio": 1.180113762603041,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 43,
+      "workload_title": "tree alloc/walk"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4828024,
+      "benchmark": "tree",
+      "checksum": 1309755268,
+      "ci95_ms": [
+        4.62860065,
+        4.644159
+      ],
+      "cold_first_call_ms_median": 5.710378,
+      "cold_process_ms_median": 7.081072499999999,
+      "compile_ms_first": null,
+      "compile_ms_median": 1862.921499,
+      "cv": 0.03273470167107667,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2-unchecked",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 3.0,
+      "invocations": 30,
+      "iqr_ms": [
+        4.621893525,
+        4.659405825
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.015758,
+      "max_ms": 6.766085,
+      "mean_ms": 4.664528220666665,
+      "median_ms": 4.63434935,
+      "min_ms": 4.5826633,
+      "n": 13,
+      "origin": "own",
+      "p95_ms": 4.76035685,
+      "peak_rss_mib_median": 5.134765625,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          1.02315575957915,
+          1.0277159453571083
+        ],
+        "ratio": 1.025053264357212,
+        "verdict": "parity / within noise"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "speedup+steady",
+      "wasm_pages": 43,
+      "workload_title": "tree alloc/walk"
+    },
+    {
+      "artifact": null,
+      "artifact_bytes": null,
+      "benchmark": "tree",
+      "checksum": 1309755268,
+      "ci95_ms": [
+        4.5152603,
+        4.527167700000001
+      ],
+      "cold_first_call_ms_median": 4.672656,
+      "cold_process_ms_median": 6.195703,
+      "compile_ms_first": null,
+      "compile_ms_median": null,
+      "cv": 0.015211625720301127,
+      "digest_ok": true,
+      "engine": "rust-native",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 3.0,
+      "invocations": 30,
+      "iqr_ms": [
+        4.507672525,
+        4.5385789
+      ],
+      "iterations_per_invocation": 10,
+      "language": "rust",
+      "load_ms_median": 0.00026,
+      "max_ms": 5.036533299999999,
+      "mean_ms": 4.534422939999999,
+      "median_ms": 4.5210815,
+      "min_ms": 4.446531,
+      "n": 13,
+      "origin": "own",
+      "p95_ms": 4.59612787,
+      "peak_rss_mib_median": 4.240234375,
+      "ratio_vs_rust_native": null,
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "slowdown+steady",
+      "wasm_pages": null,
+      "workload_title": "tree alloc/walk"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 20632,
+      "benchmark": "tree",
+      "checksum": 1309755268,
+      "ci95_ms": [
+        2.7342826000000002,
+        2.76000685
+      ],
+      "cold_first_call_ms_median": 2.9816890000000003,
+      "cold_process_ms_median": 3.843993,
+      "compile_ms_first": null,
+      "compile_ms_median": 116.062179,
+      "cv": 0.025231974235944355,
+      "digest_ok": true,
+      "engine": "c-gcc",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 4.0,
+      "invocations": 30,
+      "iqr_ms": [
+        2.7247064749999996,
+        2.7791982249999996
+      ],
+      "iterations_per_invocation": 10,
+      "language": "c",
+      "load_ms_median": null,
+      "max_ms": 3.202466,
+      "mean_ms": 2.765615621333331,
+      "median_ms": 2.748389,
+      "min_ms": 2.7065685,
+      "n": 13,
+      "origin": "own",
+      "p95_ms": 2.9148865099999997,
+      "peak_rss_mib_median": 14.01953125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          0.6047377668580959,
+          0.6104580495311133
+        ],
+        "ratio": 0.6079052102909448,
+        "verdict": "faster"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": null,
+      "workload_title": "tree alloc/walk"
+    },
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 75669,
+      "benchmark": "matmul",
+      "checksum": 29996421,
+      "ci95_ms": [
+        53.624817,
+        55.855853
+      ],
+      "cold_first_call_ms_median": 58.097849499999995,
+      "cold_process_ms_median": 62.928468499999994,
+      "compile_ms_first": 2.291952,
+      "compile_ms_median": 1.961408,
+      "cv": 0.07990275210005661,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmi",
+      "excluded_invalid": 0,
+      "fuel": 170760047,
+      "inner_reps_median": 1.0,
+      "invocations": 30,
+      "iqr_ms": [
+        49.992825,
+        57.433357
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 3.0115835,
+      "max_ms": 65.559654,
+      "mean_ms": 53.98281045,
+      "median_ms": 54.720497,
+      "min_ms": 43.024165,
+      "n": 100,
+      "origin": "own",
+      "p95_ms": 60.33593265,
+      "peak_rss_mib_median": 7.66015625,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          69.49319382085692,
+          72.41112314203517
+        ],
+        "ratio": 70.9254107223808,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "slowdown+speedup+steady",
+      "wasm_pages": 13,
+      "workload_title": "matmul f64"
+    },
+    {
+      "artifact": "wasm",
+      "artifact_bytes": 75669,
+      "benchmark": "matmul",
+      "checksum": 29996421,
+      "ci95_ms": [
+        3.54985515,
+        3.562235
+      ],
+      "cold_first_call_ms_median": 4.4795765,
+      "cold_process_ms_median": 73.785183,
+      "compile_ms_first": 2.291952,
+      "compile_ms_median": 1.961408,
+      "cv": 0.046866944162383246,
+      "digest_ok": true,
+      "engine": "oxiscript-wasmtime",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 3.0,
+      "invocations": 30,
+      "iqr_ms": [
+        3.543143925,
+        3.59739245
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 67.07896,
+      "max_ms": 5.5018155,
+      "mean_ms": 3.5970329210000025,
+      "median_ms": 3.5554151000000003,
+      "min_ms": 3.521236,
+      "n": 100,
+      "origin": "own",
+      "p95_ms": 3.6975015150000003,
+      "peak_rss_mib_median": 19.912109375,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          4.59923473758796,
+          4.618027961956091
+        ],
+        "ratio": 4.608314801235351,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 13,
+      "workload_title": "matmul f64"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4878568,
+      "benchmark": "matmul",
+      "checksum": 29996421,
+      "ci95_ms": [
+        1.6975418,
+        1.699993
+      ],
+      "cold_first_call_ms_median": 2.0474069999999998,
+      "cold_process_ms_median": 3.2690599999999996,
+      "compile_ms_first": null,
+      "compile_ms_median": 2845.333346,
+      "cv": 0.012789038003046375,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 6.0,
+      "invocations": 30,
+      "iqr_ms": [
+        1.696269475,
+        1.7037577
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.017195,
+      "max_ms": 1.919884,
+      "mean_ms": 1.7034845096666666,
+      "median_ms": 1.69880995,
+      "min_ms": 1.6937172,
+      "n": 100,
+      "origin": "own",
+      "p95_ms": 1.7139674100000002,
+      "peak_rss_mib_median": 3.296875,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          2.19889511276567,
+          2.204572563864253
+        ],
+        "ratio": 2.2018950859130024,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 13,
+      "workload_title": "matmul f64"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 4832056,
+      "benchmark": "matmul",
+      "checksum": 29996421,
+      "ci95_ms": [
+        1.3287525,
+        1.3307213999999998
+      ],
+      "cold_first_call_ms_median": 1.6387505,
+      "cold_process_ms_median": 2.8744310000000004,
+      "compile_ms_first": null,
+      "compile_ms_median": 1959.667155,
+      "cv": 0.0045175533282174095,
+      "digest_ok": true,
+      "engine": "oxiscript-w2c2-unchecked",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 8.0,
+      "invocations": 30,
+      "iqr_ms": [
+        1.327529375,
+        1.3340168000000001
+      ],
+      "iterations_per_invocation": 10,
+      "language": "oxiscript",
+      "load_ms_median": 0.01695,
+      "max_ms": 1.3598849,
+      "mean_ms": 1.331790432000002,
+      "median_ms": 1.32961425,
+      "min_ms": 1.3238913,
+      "n": 100,
+      "origin": "own",
+      "p95_ms": 1.3432152200000003,
+      "peak_rss_mib_median": 3.263671875,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          1.721144734651025,
+          1.7257975776172056
+        ],
+        "ratio": 1.7233658675209091,
+        "verdict": "slower"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": 13,
+      "workload_title": "matmul f64"
+    },
+    {
+      "artifact": null,
+      "artifact_bytes": null,
+      "benchmark": "matmul",
+      "checksum": 29996421,
+      "ci95_ms": [
+        0.7707428000000001,
+        0.7722851
+      ],
+      "cold_first_call_ms_median": 0.8290275,
+      "cold_process_ms_median": 2.3341205,
+      "compile_ms_first": null,
+      "compile_ms_median": null,
+      "cv": 0.015501628604982486,
+      "digest_ok": true,
+      "engine": "rust-native",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 13.0,
+      "invocations": 30,
+      "iqr_ms": [
+        0.7693879250000001,
+        0.773915275
+      ],
+      "iterations_per_invocation": 10,
+      "language": "rust",
+      "load_ms_median": 0.000205,
+      "max_ms": 0.8728952,
+      "mean_ms": 0.773611493333334,
+      "median_ms": 0.77152175,
+      "min_ms": 0.7675435,
+      "n": 100,
+      "origin": "own",
+      "p95_ms": 0.7784874,
+      "peak_rss_mib_median": 4.13671875,
+      "ratio_vs_rust_native": null,
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "speedup+steady",
+      "wasm_pages": null,
+      "workload_title": "matmul f64"
+    },
+    {
+      "artifact": "executable",
+      "artifact_bytes": 16448,
+      "benchmark": "matmul",
+      "checksum": 29996421,
+      "ci95_ms": [
+        0.5685431000000001,
+        0.5695714
+      ],
+      "cold_first_call_ms_median": 0.633082,
+      "cold_process_ms_median": 1.4425615,
+      "compile_ms_first": null,
+      "compile_ms_median": 82.990939,
+      "cv": 0.007158709178921684,
+      "digest_ok": true,
+      "engine": "c-gcc",
+      "excluded_invalid": 0,
+      "fuel": null,
+      "inner_reps_median": 18.0,
+      "invocations": 30,
+      "iqr_ms": [
+        0.567762,
+        0.57082595
+      ],
+      "iterations_per_invocation": 10,
+      "language": "c",
+      "load_ms_median": null,
+      "max_ms": 0.6208731,
+      "mean_ms": 0.5698386886666666,
+      "median_ms": 0.5688851500000001,
+      "min_ms": 0.5662083,
+      "n": 100,
+      "origin": "own",
+      "p95_ms": 0.57458874,
+      "peak_rss_mib_median": 14.01953125,
+      "ratio_vs_rust_native": {
+        "ci95": [
+          0.7364284049738898,
+          0.738493655640548
+        ],
+        "ratio": 0.7373546500795344,
+        "verdict": "faster"
+      },
+      "runtime_mode": "stub",
+      "track": "base",
+      "warmup_status": "steady",
+      "wasm_pages": null,
+      "workload_title": "matmul f64"
+    }
+  ],
+  "run_id": "opt0",
+  "runtime_mode": "stub",
+  "schema_version": 1
+}
