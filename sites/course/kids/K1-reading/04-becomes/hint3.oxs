@@ -1,0 +1,3 @@
+let {{points}} = 7;
+{{points}} = {{points}} + 5;
+{{show}}(`{{msgPoints}}${{{points}}}`);

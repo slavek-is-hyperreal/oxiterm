@@ -1,0 +1,3 @@
+// {{cHere}}
+let {{lives}} = 3; // {{input}}
+let {{points}} = 0; // {{input}}

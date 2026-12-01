@@ -1,0 +1,25 @@
+{
+  "id": "K2.2",
+  "level": "K2",
+  "strictness": "S1",
+  "mode": "output",
+  "goal": "Let the program choose: do one thing when the answer is true and another when it is false, with if and else.",
+  "requires": [
+    "K2.1"
+  ],
+  "concepts": [
+    "condition",
+    "block",
+    "kw:if",
+    "kw:else"
+  ],
+  "symbols": [
+    "!=="
+  ],
+  "misconceptions": [
+    "reversed_branches",
+    "both_blocks_run",
+    "after_if_runs",
+    "neq_vs_eq"
+  ]
+}

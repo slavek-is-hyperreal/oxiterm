@@ -35,17 +35,22 @@ options:
 - {{points}} jest równe 10
 - 10 staje się {{points}}
 answer: 1
+why:
+- Tak. Wartość z prawej strony jest zapisywana pod nazwą z lewej, więc linia mówi: "{{points}} staje się 10".
+- Nie. To czyta `=` jak pytanie albo równanie z matematyki. Tu `=` zapisuje wartość, a pytanie zadaje `===`.
+- Nie. Kierunek jest odwrócony: nazwa nie wchodzi do wartości, to wartość wchodzi do nazwy.
 explain: Znak `=` działa od prawej do lewej: wartość z prawej strony jest zapisywana pod nazwą z lewej.
 :::
 
 :::predict
 id: p_value
-q: Co jest zapisane w `{{lives}}` zaraz po wykonaniu drugiej linii programu powyżej?
+q: Co jest zapisane w `{{lives}}` zaraz po wykonaniu drugiej linii tego programu?
 code:
   let {{lives}} = 3;
   let {{points}} = 10;
   {{show}}("{{msgGo}}");
 value: 3
+why: Odpowiedź to 3. Linia 2 tworzy `{{points}}` i nie rusza `{{lives}}`, więc `{{lives}}` nadal ma 3.
 explain: Druga linia tworzy `{{points}}` i nie rusza `{{lives}}`. Zmienna zachowuje wartość, dopóki jakaś linia jej nie zmieni.
 :::
 
@@ -66,6 +71,10 @@ tags:
 - -
 - quotes_vs_name
 verify: output
+why:
+- Nie. Tylko pierwsza linia wypisuje zapisaną wartość. Druga ma cudzysłów, więc wypisuje litery nazwy.
+- Tak. Nazwa bez cudzysłowu jest zastępowana wartością, a tekst w cudzysłowie jest wypisywany tak, jak go wpisano.
+- Nie. Bez cudzysłowu pierwsza linia wypisuje zapisaną wartość, a nie nazwę.
 explain: Tekst w cudzysłowie jest wypisywany dokładnie tak, jak go zapisano. Nazwa bez cudzysłowu jest zastępowana wartością, która pod nią leży.
 :::
 
@@ -86,6 +95,7 @@ rows:
 - 2 | =3 | 10
 - 3 | =3 | =10
 explain: Linia 3 tylko wypisuje tekst. Nie zmienia niczego w tabeli.
+hint: Każdy wiersz pokazuje wartości po tej linii. Linia, która niczego nie tworzy ani nie zmienia, powtarza poprzedni wiersz.
 :::
 
 ## Ułóż linie w kolejności
@@ -99,6 +109,7 @@ lines:
   {{show}}({{name}});
   {{show}}("{{msgWin}}");
 explain: Zmienna musi istnieć, zanim jakaś linia jej użyje, dlatego jej `let` idzie pierwszy.
+hint: Która linia sprawia, że nazwa istnieje? Każda linia, która jej używa, musi być po niej.
 :::
 
 ## Uzupełnij luki
@@ -113,6 +124,7 @@ answers:
 - {{name}}
 - {{name}}
 explain: W obu miejscach jest ta sama nazwa. Bez cudzysłowu oznacza "wartość zapisana pod tą nazwą".
+hint: Nazwa utworzona w linii 1 jest tą samą nazwą, której używa linia 2.
 :::
 
 ## Teraz Ty

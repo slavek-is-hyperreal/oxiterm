@@ -186,7 +186,7 @@ for (const [label, viewport] of [['desktop', { width: 1100, height: 900 }], ['ph
         await page.fill('#pg-src', code.starter);
         await page.click('#ls-check'); await waitDone(page);
         let st = await states(page);
-        if (!st.includes('fail')) fail(`${tag}: starter shows no failing check (${st})`);
+        if (!st.includes('fail')) fail(`${tag}: starter shows no failing check (${st}; messages: ${JSON.stringify(await page.$$eval('#ls-checks li .msg', (xs) => xs.map((x) => x.textContent)))}; status: ${await page.textContent('#pg-status')})`);
         // the hint ladder: H1 opens after the failed Check; H2 stays locked until a second failed Check (a different source)
         const rung = (k) => page.locator(`[data-rung="${k}"]`);
         if (await rung('h1').isDisabled()) fail(`${tag}: H1 should be usable after a failed check`);

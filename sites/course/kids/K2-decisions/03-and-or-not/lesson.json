@@ -1,0 +1,25 @@
+{
+  "id": "K2.3",
+  "level": "K2",
+  "strictness": "S1",
+  "mode": "output",
+  "goal": "Join facts with and, or and not, and know when the result is true.",
+  "requires": [
+    "K2.2"
+  ],
+  "concepts": [
+    "fact",
+    "truthTable"
+  ],
+  "symbols": [
+    "&&",
+    "||",
+    "!"
+  ],
+  "misconceptions": [
+    "and_vs_or",
+    "or_exclusive",
+    "not_forgotten",
+    "comparison_chain"
+  ]
+}

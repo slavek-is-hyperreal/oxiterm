@@ -1,0 +1,23 @@
+{
+  "id": "K1.3",
+  "level": "K1",
+  "strictness": "S0",
+  "mode": "output",
+  "goal": "Write one line of text that has the value of a variable inside it, with a template.",
+  "requires": [
+    "K1.2"
+  ],
+  "concepts": [
+    "template",
+    "backtick",
+    "number"
+  ],
+  "symbols": [
+    "$"
+  ],
+  "misconceptions": [
+    "template_needs_backtick",
+    "hardcoded_value",
+    "quotes_vs_name"
+  ]
+}

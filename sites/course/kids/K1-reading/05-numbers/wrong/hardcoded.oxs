@@ -1,0 +1,4 @@
+// expect: check_share_2 hardcoded_value
+let {{sweets}} = 17; // {{input}}
+{{show}}(`{{msgBoxes}}3`);
+{{show}}(`{{msgLeft}}2`);

@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "division_vs_remainder",
+    "text": {
+      "en": "Look at the two numbers your program writes. Which sign gives \"how many full boxes\", and which gives \"how many are left\"? Try 17 sweets in boxes of 5 by hand first: how many boxes, how many left?",
+      "pl": "Spójrz na dwie liczby, które wypisuje program. Który znak daje \"ile pełnych pudełek\", a który \"ile zostaje\"? Najpierw policz ręcznie 17 słodyczy w pudełkach po 5: ile pudełek, ile zostaje?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "`/` between whole numbers says how many full times the second number fits into the first. `%` says what is left over after that. For 17 and 5 they are 3 and 2. Keep the marked first line as it is and write the rest with the name of that variable, so that the program works for any number of sweets.",
+      "pl": "`/` między liczbami całkowitymi mówi, ile pełnych razy druga liczba mieści się w pierwszej. `%` mówi, co zostaje potem. Dla 17 i 5 to 3 i 2. Zostaw oznaczoną pierwszą linię bez zmian, a resztę napisz z nazwą tej zmiennej, żeby program działał dla każdej liczby słodyczy."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar program: 14 coins in stacks of 3. Do the same for your sweets in boxes of 5.",
+      "pl": "Oto podobny program: 14 monet w stosach po 3. Zrób tak samo dla swoich słodyczy w pudełkach po 5."
+    }
+  }
+}

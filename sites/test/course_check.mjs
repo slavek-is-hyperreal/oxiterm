@@ -252,6 +252,17 @@ for (const lv of loadCourse()) {
         asciiOnly(JSON.stringify(code.tests || ''), `${at} tests.json`);
         ok(S.some((s) => s.type === 'predict'), `${at}: no predict step (P1)`);
         ok(S.some((s) => s.type === 'trace'), `${at}: no trace step (P1)`);
+        // elaborated feedback (Hattie and Timperley 2007): every predict says WHY, per option; every other step says what to look at when it fails
+        for (const s of S) {
+          if (s.type === 'predict' && s.mode === 'choice' && s.why.length !== s.options.length) err(`${at}: step ${s.id}: every option needs a "why" line (${s.why.length} for ${s.options.length} options)`);
+          if (s.type === 'predict' && s.mode === 'value' && !s.why) err(`${at}: step ${s.id}: a typed predict needs a "why" line`);
+          if (s.type !== 'predict' && !s.hint) err(`${at}: step ${s.id} (${s.type}): no "hint" line for a wrong attempt`);
+          // the question is drawn ABOVE its code and options: it must not point at "the code above/below"
+          if (/\b(above|below)\b|powyżej|poniżej|wyżej|niżej/i.test(s.q)) err(`${at}: step ${s.id}: the question says above/below, but the code is drawn after the question (say "this program")`);
+          // the learner is addressed without gender (Polish): no past-tense -eś/-aś forms
+          if (lang === 'pl' && /ł[ea]ś(?!\p{L})/u.test([s.q, s.explain, s.hint, ...(Array.isArray(s.why) ? s.why : [s.why || ''])].join(' '))) err(`${at}: step ${s.id}: gendered Polish verb form (use an impersonal or plural form)`);
+        }
+        if (lang === 'pl' && /ł[ea]ś(?!\p{L})/u.test(T.body + JSON.stringify(L.hints[lang]))) err(`${at}: gendered Polish verb form in the lesson text or hints (łeś/łaś)`);
         stepIds[lang] = S.map((s) => `${s.type}:${s.id}`);
         if (new Set(S.map((s) => s.id)).size !== S.length) err(`${at}: duplicate step ids`);
         const bodyIds = [...T.body.matchAll(/^:::(?:predict|trace|parsons|faded)\s*$/gm)].length;

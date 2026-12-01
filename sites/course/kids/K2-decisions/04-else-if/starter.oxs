@@ -1,0 +1,2 @@
+// {{cHere}}
+let {{lives}} = 3; // {{input}}

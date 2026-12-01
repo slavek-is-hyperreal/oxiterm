@@ -1,0 +1,6 @@
+// expect: check_share_1 division_vs_remainder
+let {{sweets}} = 17; // {{input}}
+let {{boxes}} = {{sweets}} % 5;
+let {{left}} = {{sweets}} / 5;
+{{show}}(`{{msgBoxes}}${{{boxes}}}`);
+{{show}}(`{{msgLeft}}${{{left}}}`);

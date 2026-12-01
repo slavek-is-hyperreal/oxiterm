@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "test_order",
+    "text": {
+      "en": "Try the number 0 by hand. Which question of your decision is asked first, and is it true for 0? The first question that is true decides, and the rest are skipped.",
+      "pl": "Wypróbuj ręcznie liczbę 0. Które pytanie Twojej decyzji jest zadane pierwsze i czy jest true dla 0? Decyduje pierwsze pytanie, które jest true, a reszta jest pomijana."
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "A chain `if ... else if ... else` asks its questions from the top and stops at the first true one. So the most special case, no lives at all, must be asked first. 0 is also less than 3, so a question like that, placed first, would catch 0 too. Keep everything in one chain, so that only one line is written.",
+      "pl": "Łańcuch `if ... else if ... else` zadaje pytania od góry i zatrzymuje się na pierwszym true. Dlatego najbardziej szczególny przypadek, brak żyć, trzeba zapytać pierwszy. 0 jest też mniejsze niż 3, więc takie pytanie postawione na początku złapałoby także 0. Zostaw wszystko w jednym łańcuchu, żeby wypisała się tylko jedna linia."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar chain about points, with three possible texts. Build yours with the lives and the three texts of this task.",
+      "pl": "Oto podobny łańcuch o punktach, z trzema możliwymi tekstami. Zbuduj swój z życiami i trzema tekstami z tego zadania."
+    }
+  }
+}

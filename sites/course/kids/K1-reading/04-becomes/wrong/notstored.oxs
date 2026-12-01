@@ -1,0 +1,7 @@
+// expect: check_hit_1 update_not_stored
+let {{lives}} = 3; // {{input}}
+let {{points}} = 0; // {{input}}
+{{lives}} - 1;
+{{points}} + 10;
+{{show}}(`{{msgLivesLeft}}${{{lives}}}`);
+{{show}}(`{{msgPoints}}${{{points}}}`);

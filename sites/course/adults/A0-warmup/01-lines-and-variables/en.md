@@ -35,17 +35,22 @@ options:
 - {{points}} is equal to 10
 - 10 becomes {{points}}
 answer: 1
+why:
+- Yes. The value on the right is stored under the name on the left, so the line says "{{points}} becomes 10".
+- No. This reads `=` as a question or as a maths equation. Here it stores a value; the question sign is `===`.
+- No. The direction is reversed: the name does not go into the value, the value goes into the name.
 explain: The `=` goes from right to left: the value on the right is stored under the name on the left.
 :::
 
 :::predict
 id: p_value
-q: In the program above, what is stored in `{{lives}}` right after the second line has run?
+q: In this program, what is stored in `{{lives}}` right after the second line has run?
 code:
   let {{lives}} = 3;
   let {{points}} = 10;
   {{show}}("{{msgGo}}");
 value: 3
+why: The answer is 3. Line 2 creates `{{points}}` and does not touch `{{lives}}`, so `{{lives}}` still holds 3.
 explain: The second line creates `{{points}}`; it does not touch `{{lives}}`. A variable keeps its value until a line changes it.
 :::
 
@@ -66,6 +71,10 @@ tags:
 - -
 - quotes_vs_name
 verify: output
+why:
+- No. Only the first line writes the stored value. The second line has quotes, so it writes the letters of the name.
+- Yes. A name without quotes is replaced by its value, and text in quotes is written as typed.
+- No. Without quotes the first line writes the stored value, not the name.
 explain: Text between quotes is written exactly as it is. A name without quotes is replaced by the value stored under it.
 :::
 
@@ -86,6 +95,7 @@ rows:
 - 2 | =3 | 10
 - 3 | =3 | =10
 explain: Line 3 only writes a line of text. It changes nothing in the table.
+hint: Each row shows the values after that line. A line that creates nothing and changes nothing repeats the previous row.
 :::
 
 ## Put the lines in order
@@ -99,6 +109,7 @@ lines:
   {{show}}({{name}});
   {{show}}("{{msgWin}}");
 explain: A variable must exist before a line uses it, so its `let` comes first.
+hint: Which line makes the name exist? Every line that uses the name must come after it.
 :::
 
 ## Fill the gaps
@@ -113,6 +124,7 @@ answers:
 - {{name}}
 - {{name}}
 explain: The same name is used in both places. Without quotes it means "the value stored under this name".
+hint: The name that is created in line 1 is the name that line 2 uses.
 :::
 
 ## Your turn

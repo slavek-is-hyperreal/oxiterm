@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "reversed_branches",
+    "text": {
+      "en": "Say the rule aloud: \"if the lives are equal to 0, then ..., otherwise ...\". Which text belongs after the word if, and which after else?",
+      "pl": "Powiedz zasadę na głos: \"jeśli życia są równe 0, to ..., a w przeciwnym razie ...\". Który tekst należy po słowie if, a który po else?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "The decision has two blocks. The question stands in brackets after `if`. The first block runs when the answer is true, the block after `else` runs when it is false. Exactly one of the two blocks runs. The question here: are the lives equal to 0?",
+      "pl": "Decyzja ma dwa bloki. Pytanie stoi w nawiasie po `if`. Pierwszy blok wykonuje się, gdy odpowiedź to true, a blok po `else`, gdy to false. Wykonuje się dokładnie jeden z dwóch bloków. Pytanie tutaj: czy życia są równe 0?"
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar decision about points. Write yours with the question and the two texts of this task.",
+      "pl": "Oto podobna decyzja o punktach. Napisz swoją z pytaniem i dwoma tekstami z tego zadania."
+    }
+  }
+}

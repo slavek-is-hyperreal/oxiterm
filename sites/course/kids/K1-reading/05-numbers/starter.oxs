@@ -1,0 +1,2 @@
+// {{cHere}}
+let {{sweets}} = 17; // {{input}}

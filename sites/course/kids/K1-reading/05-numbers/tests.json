@@ -1,0 +1,27 @@
+{
+  "cases": [
+    {
+      "id": "check_share_1",
+      "inputs": [
+        "17"
+      ],
+      "expect": [
+        "{{msgBoxes}}3",
+        "{{msgLeft}}2"
+      ],
+      "tag": "division_vs_remainder",
+      "run": true
+    },
+    {
+      "id": "check_share_2",
+      "inputs": [
+        "23"
+      ],
+      "expect": [
+        "{{msgBoxes}}4",
+        "{{msgLeft}}3"
+      ],
+      "tag": "hardcoded_value"
+    }
+  ]
+}
