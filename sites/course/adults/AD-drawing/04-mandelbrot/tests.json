@@ -1,0 +1,5 @@
+{
+  "cases": [
+    { "id": "check_set", "frames": 0, "golden": "ae57bf647cece6c1", "tags": { "missing_part": "escape_loop", "extra_part": "escape_loop" }, "run": true, "tag": "escape_loop" }
+  ]
+}

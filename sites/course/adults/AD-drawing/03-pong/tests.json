@@ -1,0 +1,6 @@
+{
+  "cases": [
+    { "id": "check_hit", "frames": 20, "golden": "dfc94166057f3999", "run": true, "tag": "no_paddle_hit" },
+    { "id": "check_score", "frames": 300, "golden": "859d773d959438b9", "tag": "no_score" }
+  ]
+}

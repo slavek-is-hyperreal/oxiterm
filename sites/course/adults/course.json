@@ -6,8 +6,8 @@
     "pl": "Kurs dla dorosłych"
   },
   "text": {
-    "en": "For adults who never programmed or programmed a little. A faster pace, money, text and small data. A placement survey will come later. In preparation: so far one proof lesson.",
-    "pl": "Dla dorosłych, którzy nigdy nie programowali albo programowali niewiele. Szybsze tempo, pieniądze, tekst i małe dane. Ankieta startowa pojawi się później. W przygotowaniu: na razie jedna lekcja próbna."
+    "en": "For adults who never programmed or programmed a little. A faster pace, money, text and small data. A placement survey will come later. In preparation: so far one proof lesson (A0.1) and a drawing track AD: a canvas, a bouncing ball, Pong and (optional) the Mandelbrot set, graded by comparing pictures.",
+    "pl": "Dla dorosłych, którzy nigdy nie programowali albo programowali niewiele. Szybsze tempo, pieniądze, tekst i małe dane. Ankieta startowa pojawi się później. W przygotowaniu: na razie jedna lekcja próbna (A0.1) i ścieżka rysowania AD: płótno, piłka, Pong i (dodatkowo) zbiór Mandelbrota, sprawdzane porównaniem rysunków."
   },
   "levels": {
     "A0": {
@@ -26,6 +26,8 @@
   "lessons": [
     "A0-warmup/01-lines-and-variables",
     "AD-drawing/01-board",
-    "AD-drawing/02-ball"
+    "AD-drawing/02-ball",
+    "AD-drawing/03-pong",
+    "AD-drawing/04-mandelbrot"
   ]
 }

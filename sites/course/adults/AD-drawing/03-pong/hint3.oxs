@@ -1,0 +1,12 @@
+import { Canvas } from "host:canvas";
+
+function {{hitFn}}(by: f64, y: f64): bool {
+  return by >= y && by <= y + 40.0;
+}
+
+export function main({{canvasVar}}: Canvas): void {
+  {{canvasVar}}.clear({{canvasVar}}.rgb(0, 0, 0));
+  const y = 30.0;
+  const color = {{hitFn}}(45.0, y) ? {{canvasVar}}.rgb(80, 220, 120) : {{canvasVar}}.rgb(220, 80, 80);
+  {{canvasVar}}.rect(10.0, y, 6.0, 40.0, color, true);
+}

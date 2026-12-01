@@ -1,0 +1,3 @@
+function {{stepOnce}}(z: f64, c: f64): f64 {
+  return z * z + c;
+}

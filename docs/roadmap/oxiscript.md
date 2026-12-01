@@ -232,7 +232,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.Lim | todo | — |
 | 8.Draw | in review | — |
 | 8.W2 | in-progress (old course done 2026-11-30, 398a9f3; course v2 slices 0-2 merged 2026-12-01, fb0b57a; more lessons todo) | 2026-12-01, fb0b57a |
-| 8.W2d | todo | — |
+| 8.W2d | in review | — |
 | 8.W3 | todo | — |
 | 8.Blog | done | 2026-12-01, fde8d35 |
 | 8.Pub | todo | — |
@@ -613,10 +613,10 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Course v2 ([D-46](#d-46), plan `docs/research/course-plan-v2.md`): slices 0-2 (shared infrastructure) in review: glossary and its CI, grader G1-G4/G10/G14 and the S0 wrapper, step engine (predict, trace, Parsons, faded), the two hint ladders with the fix only as the last rung, one proof lesson per course (kids K1.1, adults A0.1). Next: slice 3 telemetry, then content (slices 4-8).
 
 <a id="s-8-w2d"></a>
-#### 8.W2d Course with drawing (todo; owner 2026-11-30, D-43)
+#### 8.W2d Course with drawing (in review; owner 2026-11-30, D-43)
 
 - Scope: the drawing version of levels 0-2 on top of [8.Draw](#s-8-draw): level 0 turtle and shapes (variables, loops), level 1 animation (a bouncing ball: functions, `struct`), level 2 a small game (Pong or Snake: input, `Result`, tests); exercises graded by tests and by comparing the drawn image; PL and EN.
-- Gate: every example and solution compiles and draws identically in CI. Depends on: [8.W2](#s-8-w2) (text version first), [8.Draw](#s-8-draw). Status: todo.
+- Gate: every example and solution compiles and draws identically in CI. Depends on: [8.W2](#s-8-w2) (text version first), [8.Draw](#s-8-draw). Status: in review. Done: a new lesson mode `image` (the learner's program draws on `host:canvas@1`; the grader runs it and the lesson's own solution on the same deterministic canvas, compares the pixel buffers, shows both pictures and the differences, and pins a golden hash of the solution's picture), the kids drawing track KD.1-KD.4 (a turtle kit supplied by the page, then loops, variables, functions) and the adult track AD.1-AD.4 (canvas and coordinates, a bouncing ball, Pong as the level project, an optional Mandelbrot set), each in EN and PL. Open: `host:canvas@1` has no keyboard or mouse input, so Pong plays itself.
 
 <a id="s-8-w3"></a>
 #### 8.W3 Course levels 3-5 and OxiScript driving an OxiUI page (todo)

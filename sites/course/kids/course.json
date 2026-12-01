@@ -6,8 +6,8 @@
     "pl": "Kurs dla młodych"
   },
   "text": {
-    "en": "For ages 11 to 14, after a first meeting with Scratch-like programming. Short steps, a game world, no survey. In preparation: so far one proof lesson.",
-    "pl": "Dla wieku 11-14 lat, po pierwszym spotkaniu z programowaniem w stylu Scratcha. Krótkie kroki, świat gry, bez ankiety. W przygotowaniu: na razie jedna lekcja próbna."
+    "en": "For ages 11 to 14, after a first meeting with Scratch-like programming. Short steps, a game world, no survey. In preparation: so far one proof lesson (K1.1) and a drawing track KD with a turtle: lines, loops, variables and functions, graded by comparing pictures.",
+    "pl": "Dla wieku 11-14 lat, po pierwszym spotkaniu z programowaniem w stylu Scratcha. Krótkie kroki, świat gry, bez ankiety. W przygotowaniu: na razie jedna lekcja próbna (K1.1) i ścieżka rysowania KD z żółwiem: linie, pętle, zmienne i funkcje, sprawdzane porównaniem rysunków."
   },
   "levels": {
     "K1": {

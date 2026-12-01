@@ -1,0 +1,29 @@
+// expect: check_set escape_loop
+import { Canvas } from "host:canvas";
+
+function {{escapeFn}}(cx: f64, cy: f64): i32 {
+  let zx = 0.0;
+  let zy = 0.0;
+  for (const n of range(0, 24)) {
+    if (zx * zx + zy * zy > 2.0) {
+      return n;
+    }
+    const nx = zx * zx - zy * zy + cx;
+    zy = 2.0 * zx * zy + cy;
+    zx = nx;
+  }
+  return 24;
+}
+
+export function main({{canvasVar}}: Canvas): void {
+  {{canvasVar}}.clear({{canvasVar}}.rgb(255, 255, 255));
+  for (const {{row}} of range(0, 25)) {
+    for (const {{column}} of range(0, 40)) {
+      const cx = -2.2 + ({{column}} as f64) * 0.075;
+      const cy = -1.0 + ({{row}} as f64) * 0.08;
+      const n = {{escapeFn}}(cx, cy);
+      const color = n === 24 ? {{canvasVar}}.rgb(0, 0, 0) : {{canvasVar}}.rgb((n * 10) as u8, 60, 255 - (n * 10) as u8);
+      {{canvasVar}}.rect({{column}} * 4, {{row}} * 4, 4, 4, color, true);
+    }
+  }
+}

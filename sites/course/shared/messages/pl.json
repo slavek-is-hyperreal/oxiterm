@@ -43,7 +43,12 @@
     "no_gravity": "Piłka nie spadła tak, jak trzeba. Czy w każdej klatce prędkość pionowa `vy` rośnie o 0.5, zanim zmieni się położenie `y`?",
     "no_bounce": "Piłka nie odbiła się od podłogi. Gdy `y` jest większe niż podłoga, ustaw `y` na podłodze i odwróć znak prędkości pionowej.",
     "no_damping": "Po wielu klatkach piłka lata inaczej niż oczekiwana. Czy przy odbiciu zostaje 90 procent prędkości (`vy = -vy * 0.9`), a nie cała?",
-    "frame_rate": "Klatek jest około 30 na sekundę, więc w 3 sekundy będzie ich około 3 razy 30, czyli 90. Przelicz sekundy na klatki mnożeniem."
+    "frame_rate": "Klatek jest około 30 na sekundę, więc w 3 sekundy będzie ich około 3 razy 30, czyli 90. Przelicz sekundy na klatki mnożeniem.",
+    "no_paddle_hit": "Piłka nie odbiła się od prawej paletki tak, jak trzeba. Gdy `by` mieści się w paletce, odwróć `vx` i połóż piłkę na linii `w - 16.0`.",
+    "no_score": "Punkty liczą się inaczej niż oczekiwano. Pudło po prawej stronie ma dać punkt lewej paletce i podanie piłki w lewo.",
+    "hit_test": "Trafienie to dwa porównania naraz: piłka jest poniżej góry paletki (`by >= y`) i powyżej jej dołu (`by <= y + 40.0`). Samo jedno porównanie nie wystarczy.",
+    "escape_loop": "Obraz różni się od oczekiwanego w kształcie czarnego obszaru. Sprawdź próg ucieczki (kwadrat odległości większy niż 4.0) i kolejność: najpierw `nx` ze starych wartości, potem `zy`, a na końcu `zx`.",
+    "iterate_square": "Reguła to nowa wartość równa kwadratowi starej plus stała. Policz najpierw kwadrat starej wartości (2 razy 2), a dopiero potem dodaj stałą."
   },
   "diag": {
     "OXS-E0004": "Każde polecenie kończy się średnikiem `;`, tak jak zdanie kropką. Dopisz go na końcu zaznaczonej linii.",
