@@ -4,7 +4,7 @@ One generic, extensible way to move a continuous stream between the server and a
 
 ## Scope rule (owner 2026-12-01)
 
-Build the envelope complete; implement only `video` + `image/jpeg` first. H.264 and 3D T1 next (still video). `data` kind, `host:stream@1` and bidirectional streams only with the first real use case (a game or data demo), so their flags are designed against real needs. The envelope must not depend on WebSocket: real-time games may later move to WebTransport/QUIC (no head-of-line blocking).
+Build the envelope complete; implement only `video` + `image/jpeg` first, then `video/tiles` (owner 2026-12-01: old CPUs and weak panels first), then H.264 and 3D T1 (still video). `data` kind, `host:stream@1` and bidirectional streams only with the first real use case (a game or data demo), so their flags are designed against real needs. The envelope must not depend on WebSocket: real-time games may later move to WebTransport/QUIC (no head-of-line blocking).
 
 ## Principles
 
@@ -35,8 +35,10 @@ Fragmentation: a unit larger than the transport limit is split into DATA packets
 | kind | codec | meaning | first clients |
 |---|---|---|---|
 | `video` | `image/jpeg` | one JPEG per unit, each a key unit | all (browser canvas, native texture, ESP32 software decode, A0 Kitty/Sixel) |
+| `video` | `video/tiles` | **second codec (owner 2026-12-01, for old CPUs and weak panels)**: the frame is a grid of tiles (16x16 by default, negotiated); a unit carries only the tiles that changed since the previous unit, each tile raw in the client's pixel format (RGB565 for ESP32 panels, so a tile goes straight to the display memory with no decode; RGB888/RGBA otherwise) or, only when smaller, palette + RLE (VNC TRLE-style, no zlib); a `MOVE` record copies a rectangle within the frame (scrolling, moving windows and objects cost bytes, not pixels); a key unit holds every tile (start, new viewer, after loss); per-tile JPEG allowed for tiles of natural images (VNC "tight"-style). The server keeps the previous frame anyway and diffs it. Wins for UI, canvas, 2D games, terminals and cameras with a static background; JPEG stays better for noisy full-motion video; the choice is per client and may be per tile | ESP32 panel, old PCs, framebuffer clients, browsers (canvas `putImageData`) |
 | `video` | `video/h264` | Annex B access units, key flag on IDR | browsers via WebCodecs, native; later, measured first |
 | `data` | `application/cbor` | opaque CBOR messages for scripts (game state etc.) | OxiScript `host:stream@1` |
+| `scene2d` | (idea) | console-style 2D: a tile set and sprite sheet sent once, then per unit only the tile map indices and sprite positions, flips and palettes; the client composes (NES/SNES model); for OxiScript games on weak panels. Not in the first slices | later |
 
 ## OxiScript
 
