@@ -31,7 +31,7 @@ fn refusal_names_the_crate_and_the_trust_model() {
 
 #[test]
 fn naming_the_crate_allows_exactly_that_crate() {
-    assert!(codes(USE, RustPolicy::allow(["regex"])).is_empty());
+    assert_eq!(codes(USE, RustPolicy::allow(["regex"])).len(), 0);
     assert!(codes(USE, RustPolicy::allow(["rust:regex"])).is_empty(), "prefix accepted");
     assert_eq!(codes(USE, RustPolicy::allow(["json"])), vec!["OXS-E0412"], "another crate is not an opt-in");
     assert_eq!(codes(USE, RustPolicy::allow(["regex2", "re"])), vec!["OXS-E0412"], "no prefix matching");
@@ -45,7 +45,7 @@ fn main_attribute_counts_only_when_honoured() {
     assert_eq!(codes(&with_attr, RustPolicy::default()), vec!["OXS-E0412"]);
     // honoured (`oxi` on a single file)
     let honour = RustPolicy { honour_main_attribute: true, ..RustPolicy::default() };
-    assert!(codes(&with_attr, honour.clone()).is_empty());
+    assert_eq!(codes(&with_attr, honour.clone()).len(), 0);
     // the attribute names one crate: another import is still refused
     let other = with_attr.replace("\"regex\")\nexport", "\"json\")\nexport");
     assert_eq!(codes(&other, honour.clone()), vec!["OXS-E0412"]);
@@ -66,7 +66,7 @@ fn deny_reason_wins_over_everything() {
     let d = ck.errors().next().expect("refused");
     assert_eq!(d.code, "OXS-E0412");
     assert!(d.message.contains("the operator forbids linked crates"), "{}", d.message);
-    assert!(rust_crates_allowed(&with_attr, &p).is_empty());
+    assert_eq!(rust_crates_allowed(&with_attr, &p).len(), 0);
 }
 
 #[test]
@@ -81,7 +81,7 @@ fn imports_of_every_module_are_gated_not_only_the_entry() {
     };
     assert_eq!(run(RustPolicy::default()), vec!["OXS-E0412"]);
     // the attribute is read on the entry module only: a `@rust` in a library module is no opt-in
-    assert!(run(RustPolicy::allow(["regex"])).is_empty());
+    assert_eq!(run(RustPolicy::allow(["regex"])).len(), 0);
     let mut m2 = m.clone();
     m2.insert("lib".to_string(), format!("@rust(\"regex\")\nexport function main(): void {{ }}\n{}", m["lib"]));
     let mut l = MapLoader(m2.clone());
@@ -96,13 +96,13 @@ fn rust_attribute_shape_is_validated() {
     for bad in ["@rust\nexport function main(): void { }\n", "@rust(1)\nexport function main(): void { }\n", "@rust(a: \"x\")\nexport function main(): void { }\n"] {
         assert_eq!(codes(bad, honour.clone()), vec!["OXS-E0123"], "{bad}");
     }
-    assert!(codes("@rust(\"regex\", \"json\")\nexport function main(): void { }\n", honour).is_empty());
+    assert_eq!(codes("@rust(\"regex\", \"json\")\nexport function main(): void { }\n", honour).len(), 0);
 }
 
 #[test]
 fn a_program_without_rust_imports_is_unchanged() {
     let src = "import { sqrt } from \"std/math\";\nexport function f(x: f64): f64 { return sqrt(x); }\n";
-    assert!(codes(src, RustPolicy::default()).is_empty());
+    assert_eq!(codes(src, RustPolicy::default()).len(), 0);
 }
 
 #[test]

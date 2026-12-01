@@ -33,7 +33,7 @@ fn probe_allowed_set_is_what_the_codegen_gets() {
     assert_eq!(rust_crates_allowed(src, &honour), vec!["json", "miniz", "regex"]);
     assert_eq!(rust_crates_allowed(src, &RustPolicy::allow(["miniz"])), vec!["miniz"], "attribute not honoured");
     let deny = RustPolicy { deny_reason: Some("no".into()), ..honour };
-    assert!(rust_crates_allowed(src, &deny).is_empty());
+    assert_eq!(rust_crates_allowed(src, &deny).len(), 0);
 }
 
 #[test]
