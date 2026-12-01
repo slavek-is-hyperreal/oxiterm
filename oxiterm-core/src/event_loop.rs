@@ -5588,6 +5588,21 @@ mod tests {
         }
     }
 
+    /// Viewport fallback (G-02): with no sized ancestor at all (plain wrappers up to the root)
+    /// the window can still be dragged over the page.
+    #[test]
+    fn drag_without_sized_ancestor_falls_back_to_viewport() {
+        for gui in [false, true] {
+            let (w, _p) = bad_actor_drag(
+                r#"<box><box draggable="true" style="position: absolute; left: 0; top: 0; width: 12; height: 4;"><text>D</text></box></box>"#,
+                gui,
+                10.0,
+                5.0,
+            );
+            assert!(w.x >= 9.0 && w.y >= 4.0, "gui={gui}: window did not move on both axes: {w:?}");
+        }
+    }
+
     /// Fuzz: random parent/window sizes, borders, margins and drag deltas (incl. huge and
     /// negative ones) never panic, and with no margins the window always ends inside the
     /// parent's inner box when it fits.
