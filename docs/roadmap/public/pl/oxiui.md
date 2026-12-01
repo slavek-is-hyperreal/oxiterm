@@ -39,7 +39,7 @@ Stages: Terminal baseline, OxiDESK window features, App Server, U.Term, U.Idle, 
 
 ### Przeglądarka i tryb lokalny
 Uruchamianie silnika stron w przeglądarce i ulepszanie malowania w przeglądarce.
-Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Text, U.Mix, U.Rive, U.S1, U.Scroll, U.ChatDemo
+Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Stream, U.Text, U.Mix, U.Rive, U.S1, U.Scroll, U.ChatDemo
 
 ### Karta graficzna i natywne okno
 Rysowanie kartą graficzną i otwieranie natywnego okna na pulpicie.
@@ -110,6 +110,7 @@ Stages: U.CI, U.Sites, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 | U.Term | Przypadki brzegowe terminala | Spisane decyzje dla pozostałych szczegółów terminala, takich jak szerokości znaków i obsługa obrazów. |
 | U.A11y | Dostępność poza przeglądarką | Ustalenie, jak użytkownicy czytników ekranu na SSH i w natywnych oknach dostaną ustrukturyzowany widok zamiast samego zwykłego tekstu. |
 | U.Media | Dalsze bezpieczeństwo multimediów | Bezpieczniejsza obsługa animacji i diagramów, z limitami rozmiaru i piaskownicą dla plików z niepewnego źródła. |
+| U.Stream | Jeden strumień dla wideo, kamer i 3D | Planowane: serwer zamienia wideo, kamery i rysowane na serwerze sceny 3D w klatki, które pokaże każdy ekran, od przeglądarki po tani panel ścienny, a programy mogą nimi sterować. |
 | U.Text | Lepszy tekst | Prawdziwe czcionki pogrubione i pochylone, tekst proporcjonalny w polach i kursorach oraz dokładniejsze przewijanie. |
 | U.Apps | Więcej obsługi aplikacji | Pamiętanie sesji demo muzycznego, ulepszenie aplikacji czytnika i most do automatyki domowej. |
 | U.Secure | Bezpieczniejsze ekrany logowania | Pomysł: ekrany logowania i płatności rysowane przez serwer, aby żadne sekrety nie trafiały do przeglądarki. |

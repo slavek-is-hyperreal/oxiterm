@@ -29,6 +29,7 @@ pub mod host;
 pub mod opt;
 pub mod parse;
 pub mod print;
+pub mod rt;
 pub mod types;
 pub mod verify;
 

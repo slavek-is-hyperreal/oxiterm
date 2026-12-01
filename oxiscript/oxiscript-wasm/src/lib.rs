@@ -288,9 +288,32 @@ pub fn compile_with_stats(module: &Module, opts: &CompileOptions) -> Result<Outp
     compile_inner(module, opts).map_err(|d| Diagnostics(vec![d]))
 }
 
+/// The runtime a program is linked with: the 8.N bridge blob when it imports `oxb_*` functions.
+fn select_runtime(m: &Module, opts: &CompileOptions) -> Result<link::RtSel, Diagnostic> {
+    let bridge = m
+        .imports
+        .iter()
+        .any(|i| i.module == cx::RT_MODULE && i.field.starts_with("oxb_"));
+    if !bridge {
+        return Ok(if opts.debug_runtime { link::RtSel::Debug } else { link::RtSel::Plain });
+    }
+    if opts.runtime != RuntimeMode::Linked {
+        return Err(Diagnostic::new(E_CONFIG, "`rust:` imports need the linked runtime (`RuntimeMode::Linked`)", None));
+    }
+    Ok(if opts.debug_runtime { link::RtSel::BridgeDebug } else { link::RtSel::Bridge })
+}
+
 fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic> {
+    // Sandbox boundary, independent of the IR verifier and of the runtime mode: a program may import from `oxi:rt`
+    // only the allow-listed `oxb_*` bridge exports, with their exact signatures (never `oxi_free_bytes` & co).
+    for imp in m.imports.iter().filter(|i| i.module == cx::RT_MODULE) {
+        if let Some(why) = oxiscript_ir::rt::check_rt_import(&imp.field, &imp.sig) {
+            return Err(Diagnostic::new(E_VERIFY, format!("import @{}: {why}", imp.name), None));
+        }
+    }
+    let sel = select_runtime(m, opts)?;
     let (lay, table_base, scratch_ptr) = if opts.runtime == RuntimeMode::Linked {
-        let rt = link::runtime_layout(opts.debug_runtime)?;
+        let rt = link::runtime_layout(sel)?;
         let lay = modlayout::Layout::build_at(m, rt.p_data_base)?;
         (lay, rt.table_len, rt.scratch_ptr)
     } else {
@@ -305,7 +328,7 @@ fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic
     let mut functions = cx.defs.len();
     let raw_wasm = cx.assemble(static_end)?;
     let wasm = if opts.runtime == RuntimeMode::Linked {
-        let (merged, n_fns) = link::merge(&raw_wasm, static_end, opts.debug_runtime)?;
+        let (merged, n_fns) = link::merge(&raw_wasm, static_end, sel)?;
         functions = n_fns;
         merged
     } else {

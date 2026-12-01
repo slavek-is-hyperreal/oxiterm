@@ -338,7 +338,9 @@ impl<'a> Verifier<'a> {
 
     fn import(&mut self, i: &Import) {
         let ctx = format!("import @{}", i.name);
-        let module_ok = i
+        // `oxi:rt` is the linked runtime (8.N: the `rust:` bridge exports): resolved by the linker, never a host capability.
+        let module_ok = i.module == "oxi:rt"
+            || i
             .module
             .strip_prefix("host:")
             .and_then(|r| r.rsplit_once('@'))
@@ -355,6 +357,11 @@ impl<'a> Verifier<'a> {
                 "{ctx}: import module `{}` must be `host:<name>@<version>` (no env/WASI imports)",
                 i.module
             ));
+        }
+        if i.module == "oxi:rt" {
+            if let Some(why) = crate::rt::check_rt_import(&i.field, &i.sig) {
+                self.e(format!("{ctx}: {why}"));
+            }
         }
         if i.field.is_empty() {
             self.e(format!("{ctx}: empty import field name"));

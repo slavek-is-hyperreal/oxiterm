@@ -631,6 +631,9 @@ fn every_oxs_block_in_agent_docs_is_checked() {
         root.join("AGENTS.md"),
         root.join(".claude/skills/oxiscript-authoring/SKILL.md"),
         root.join("docs/oxiscript/llms.txt"),
+        // the human-readable "What differs from TypeScript" page of the website (English and Polish)
+        root.join("docs/oxiscript/differences-from-ts.md"),
+        root.join("docs/oxiscript/pl/differences-from-ts.md"),
     ];
     let mut total = 0;
     for f in files {
@@ -639,6 +642,32 @@ fn every_oxs_block_in_agent_docs_is_checked() {
         total += n;
     }
     assert!(total >= 20);
+}
+
+/// The Polish page of differences from TypeScript carries exactly the code of the English one.
+#[test]
+fn differences_page_has_the_same_oxs_blocks_in_both_languages() {
+    let fences = |p: &str| -> Vec<String> {
+        let md = std::fs::read_to_string(repo_root().join(p)).unwrap();
+        let mut out = Vec::new();
+        let mut cur: Option<String> = None;
+        for l in md.lines() {
+            match (&mut cur, l.strip_prefix("```")) {
+                (None, Some(info)) if info.starts_with("oxs") => cur = Some(format!("{info}\n")),
+                (None, _) => {}
+                (Some(_), Some(_)) => out.push(cur.take().unwrap()),
+                (Some(b), None) => {
+                    b.push_str(l);
+                    b.push('\n');
+                }
+            }
+        }
+        out
+    };
+    let en = fences("docs/oxiscript/differences-from-ts.md");
+    let pl = fences("docs/oxiscript/pl/differences-from-ts.md");
+    assert!(en.len() >= 15, "{}", en.len());
+    assert_eq!(en, pl);
 }
 
 #[test]

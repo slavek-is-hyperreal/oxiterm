@@ -1,0 +1,86 @@
+// OxiScript shim of the linked Rust crate `regex` (8.N slice 1): `import { isMatch } from "rust:regex"`.
+// Plain checked OxiScript over the `oxb_*` exports of the bridge blob (docs/stages/8.N/implementation-slice1.md).
+import { fromUtf8 } from "std/string";
+
+@intrinsic("rust:oxb_regex_is_match")
+function rawIsMatch(pattern: string, text: string): i32 {
+  return 0;
+}
+
+@intrinsic("rust:oxb_regex_find")
+function rawFind(pattern: string, text: string): i32 {
+  return 0;
+}
+
+@intrinsic("rust:oxb_regex_replace_all")
+function rawReplaceAll(pattern: string, text: string, replacement: string): i32 {
+  return 0;
+}
+
+// ---- result protocol of the bridge blob (oxiscript-rtbridge `lib.rs`) ----
+// r >= 0: success (a length, or a scalar); r === i32::MIN: no value; other r < 0: error text of length -(r + 1).
+// The pending bytes are copied out by `oxb_take` into a buffer of exactly that length.
+
+@intrinsic("rust:oxb_take")
+function rawTake(out: u8[]): i32 {
+  return 0;
+}
+
+@intrinsic("array_new_u8")
+function newBytes(len: i32): u8[] {
+  return [];
+}
+
+function noneCode(): i32 {
+  return -2147483647 - 1;
+}
+
+function takeBytes(n: i32): u8[] {
+  const buf = newBytes(n);
+  rawTake(buf);
+  return buf;
+}
+
+function takeText(n: i32): string {
+  const r = fromUtf8(takeBytes(n));
+  switch (r.kind) {
+    case "ok":
+      return r.value;
+    case "err":
+      return "invalid UTF-8 from a linked crate";
+  }
+}
+
+function errText(code: i32): string {
+  return takeText(-(code + 1));
+}
+
+/// Whether `pattern` matches somewhere in `text`. `Err` carries the regex syntax error.
+export function isMatch(pattern: string, text: string): Result<bool, string> {
+  const r = rawIsMatch(pattern, text);
+  if (r < 0) {
+    return Err(errText(r));
+  }
+  return Ok(r === 1);
+}
+
+/// The text of the leftmost match, `null` when there is none.
+export function find(pattern: string, text: string): Result<string | null, string> {
+  const r = rawFind(pattern, text);
+  if (r === noneCode()) {
+    return Ok(null);
+  }
+  if (r < 0) {
+    return Err(errText(r));
+  }
+  return Ok(takeText(r));
+}
+
+/// Replaces every match; `$1`, `${name}` in `replacement` expand capture groups.
+export function replaceAll(pattern: string, text: string, replacement: string): Result<string, string> {
+  const r = rawReplaceAll(pattern, text, replacement);
+  if (r < 0) {
+    return Err(errText(r));
+  }
+  return Ok(takeText(r));
+}
