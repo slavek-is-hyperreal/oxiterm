@@ -124,3 +124,43 @@ jobs:
         echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
     - name: oxiterm-gpu tests (lavapipe)
       run: cargo test --release -p oxiterm-gpu -- --test-threads=1
+
+  # Roadmap 5.3/5.4: the native window client. Window tests run ONLY under Xvfb with Mesa lavapipe
+  # (never a real display), see scripts/gui-test.sh.
+  gui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      OXI_GPU_REQUIRED: "1"
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        ref: ${{ inputs.ref || github.ref }}
+        persist-credentials: false
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: gui
+    - name: Install wasm target
+      run: rustup target add wasm32-unknown-unknown
+    - name: Install Xvfb, X tools and the Mesa software Vulkan driver
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y xvfb xdotool imagemagick mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0 libxcursor1 libxi6
+    - name: Headless tests (protocol, input mapping, live local server at two DPI scales)
+      run: cargo test -p oxiterm-gui --lib --test live_server --test bad_actor_53 --test fix_53 -- --test-threads=1
+    - name: Window tests (Xvfb 1280x800 + lavapipe)
+      run: scripts/gui-test.sh
+
+  # U.CI licence gate: permissive licences only (deny.toml). Required before wgpu/winit ship.
+  licences:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        ref: ${{ inputs.ref || github.ref }}
+        persist-credentials: false
+    - name: cargo-deny (licences)
+      run: |
+        cargo install --locked cargo-deny
+        cargo deny check licenses
