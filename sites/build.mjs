@@ -913,7 +913,7 @@ function buildSite(site) {
     for (const g of GALLERY) {
       extra[`demos/${g}.thtml`] = g === 'rive' ? riveDemoSource(media) : demoSource(g);
       const m = path.join(REPO, 'examples/demos', `${g}_mobile.thtml`);
-      if (fs.existsSync(m)) extra[`demos/${g}_mobile.thtml`] = stripBack(read(m));
+      if (fs.existsSync(m)) extra[`demos/${g}_mobile.thtml`] = g === 'rive' ? read(m).split('../assets/rive/').join(`../${media.dir}/`) : stripBack(read(m));
     }
     write(path.join(out, 'app/pages.json'), buildPagesJson(site, extra, media));
     for (const f of ['NotoSans-OFL.txt', 'NotoSansMono-OFL.txt']) copy(path.join(REPO, 'oxiterm-renderer/assets/fonts', f), path.join(out, 'app/licenses', f));
