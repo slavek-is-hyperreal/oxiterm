@@ -85,6 +85,27 @@ pub struct NodeAttributes {
     pub bind_opacity: Option<String>,
     /// StateManager key to sync z-index.
     pub bind_z_index: Option<String>,
+    /// `<canvas width="..">`: the pixel width of the drawing surface (`host:canvas@1`). Not cells.
+    #[serde(default)]
+    pub px_width: Option<u32>,
+    /// `<canvas height="..">`: the pixel height of the drawing surface.
+    #[serde(default)]
+    pub px_height: Option<u32>,
+}
+
+/// The `src` of the `<img>` node a `<canvas>` element becomes: a scheme that is never a file.
+pub const CANVAS_SRC: &str = "canvas:";
+
+/// Pixel size of a `<canvas>`: the attributes (default 160 x 100), each side clamped to 1..=640 and
+/// the area to 307200 by shrinking the height. Mirrors `oxiscript_canvas::clamp_size` (a core test
+/// keeps the two equal).
+pub fn canvas_px(w: Option<u32>, h: Option<u32>) -> (u32, u32) {
+    let w = w.unwrap_or(160).clamp(1, 640);
+    let mut h = h.unwrap_or(100).clamp(1, 640);
+    if w * h > 307_200 {
+        h = (307_200 / w).max(1);
+    }
+    (w, h)
 }
 
 /// A unique identifier for a node inside the document's arena.

@@ -3302,6 +3302,7 @@ version = "0.7.0"
 dependencies = [
  "anyhow",
  "oxiscript-abi",
+ "oxiscript-canvas",
  "oxiscript-check",
  "oxiscript-lower",
  "oxiscript-runtime",
@@ -3388,6 +3389,7 @@ dependencies = [
  "cosmic-text",
  "image",
  "nom 7.1.3",
+ "oxiscript-canvas",
  "oxiterm-proto",
  "parking_lot",
  "regex",

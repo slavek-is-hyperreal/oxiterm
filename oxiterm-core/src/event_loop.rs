@@ -268,6 +268,7 @@ pub struct EventLoopGuard {
 impl Drop for EventLoopGuard {
     fn drop(&mut self) {
         oxiterm_renderer::render::cache::PlaybackRegistry::get().drop_scope(self.scope);
+        oxiterm_renderer::render::canvas::CanvasFrames::get().drop_scope(self.scope);
         self.host.loop_exited();
     }
 }
@@ -311,6 +312,7 @@ impl EventLoop {
     fn init_doc_state_and_scripts(&mut self, page_ref: Option<&crate::page_source::PageRef>) {
         self.script
             .set_dev_diagnostics(self.session.dev_mode.load(std::sync::atomic::Ordering::SeqCst));
+        self.script.set_canvas_scope(self.session.id as u64);
         let page_id = page_ref
             .map(|p| p.page.clone())
             .or_else(|| self.current_page_ref().map(|p| p.page))

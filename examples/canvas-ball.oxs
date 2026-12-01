@@ -1,0 +1,57 @@
+// A bouncing ball. The frame callback runs once per frame with a frame number: the only clock a
+// program should use, so the picture after N frames is the same on every host (graded by image).
+// Level-1 material: functions, a class holding state, a callback.
+import { Canvas } from "host:canvas";
+
+class Ball {
+  canvas: Canvas;
+  x: f64 = 30.0;
+  y: f64 = 30.0;
+  vx: f64 = 2.5;
+  vy: f64 = 0.0;
+  radius: f64 = 10.0;
+
+  constructor(canvas: Canvas) {
+    this.canvas = canvas;
+  }
+
+  step(): void {
+    const floor = (this.canvas.height() as f64) - this.radius;
+    const right = (this.canvas.width() as f64) - this.radius;
+    this.vy = this.vy + 0.5;
+    this.x = this.x + this.vx;
+    this.y = this.y + this.vy;
+    if (this.y > floor) {
+      this.y = floor;
+      this.vy = -this.vy * 0.92;
+    }
+    if (this.x > right || this.x < this.radius) {
+      this.vx = -this.vx;
+      this.x = this.x < this.radius ? this.radius : right;
+    }
+  }
+
+  draw(frame: i64): void {
+    const c = this.canvas;
+    c.clear(c.rgb(10, 14, 30));
+    c.line(
+      0.0,
+      (c.height() as f64) - 1.0,
+      c.width() as f64,
+      (c.height() as f64) - 1.0,
+      c.rgb(70, 90, 140),
+    );
+    c.circle(this.x, this.y, this.radius, c.rgb(255, 170, 40), true);
+    c.circle(this.x, this.y, this.radius, c.rgb(255, 255, 255), false);
+    c.text(6.0, 4.0, `frame ${frame}`, c.rgb(180, 200, 255), 1);
+  }
+}
+
+export function main(canvas: Canvas): void {
+  const ball = new Ball(canvas);
+  ball.draw(0i64);
+  canvas.on_frame((frame: i64) => {
+    ball.step();
+    ball.draw(frame + 1i64);
+  });
+}

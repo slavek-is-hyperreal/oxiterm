@@ -1,0 +1,11 @@
+<style>
+.frame { flex-direction: column; padding: 1; border-style: rounded; border-color: #38bdf8; }
+.title { fg: #38bdf8; font-weight: bold; }
+.hint { fg: #94a3b8; }
+</style>
+<screen class="frame">
+  <script lang="oxs" src="canvas-ball.oxs" caps="canvas" />
+  <text class="title">OxiScript canvas (host:canvas@1)</text>
+  <canvas width="320" height="200" alt="A bouncing ball drawn by an OxiScript program" style="width: 64; height: 25;" />
+  <text class="hint">The same program draws the same pixels in the playground, here and in a browser.</text>
+</screen>

@@ -6,6 +6,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 oxiterm-proto = { path = "../oxiterm-proto" }
+oxiscript-canvas = { path = "../oxiscript/oxiscript-canvas" }
 taffy = { workspace = true }
 serde = { workspace = true }
 nom = { workspace = true }

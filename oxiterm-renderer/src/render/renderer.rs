@@ -320,6 +320,21 @@ impl Renderer {
         }
     }
 
+    /// `<canvas>` (OxiScript `host:canvas@1`): the session's pixel buffer as half blocks, through the
+    /// documented integer box-filter downsample (see `render::canvas`).
+    fn render_canvas(abs_x: i32, abs_y: i32, width: u16, height: u16, buffer: &mut CellBuffer, profile: &TerminalProfile) {
+        use oxiterm_proto::style::ArchaicLevel;
+        let ascii = matches!(profile.archaic_level, ArchaicLevel::A3 | ArchaicLevel::A4 | ArchaicLevel::A5);
+        let Some((tw, th, px)) = crate::render::canvas::cell_pixels(profile.playback_scope, u32::from(width), u32::from(height), ascii) else {
+            return;
+        };
+        let mut img = image::RgbaImage::new(tw.max(1), th.max(1));
+        for (i, p) in px.iter().enumerate() {
+            img.put_pixel(i as u32 % tw, i as u32 / tw, image::Rgba([p[0], p[1], p[2], 255]));
+        }
+        Self::image_cell_fallback(&img, abs_x, abs_y, width, height, buffer, profile.archaic_level);
+    }
+
     fn image_cell_fallback(
         img: &image::RgbaImage,
         abs_x: i32,
@@ -501,6 +516,10 @@ impl Renderer {
         app_base_dir: Option<&Path>,
     ) {
 
+        if node.attrs.src.as_deref() == Some(oxiterm_proto::dom::CANVAS_SRC) {
+            Self::render_canvas(abs_x, abs_y, width, height, buffer, profile);
+            return;
+        }
         if let Some(ref src) = node.attrs.src {
             let Some(resolved_path) = Self::resolve_src(src, base_dir, app_base_dir) else {
                 return;

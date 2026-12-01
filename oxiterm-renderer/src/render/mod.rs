@@ -16,4 +16,5 @@ pub mod kitty;
 pub mod sixel;
 pub mod rive;
 pub mod cache;
+pub mod canvas;
 pub mod wire;

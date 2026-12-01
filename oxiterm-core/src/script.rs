@@ -17,6 +17,7 @@ use oxiscript_abi::target::Target;
 use oxiscript_check::NoLoader;
 use oxiscript_lower::{compile_program, CompileOutput, Diagnostics, Options};
 use oxiscript_runtime::{
+    caps::canvas::{CanvasHandle, CanvasProvider},
     caps::log::{LogLimits, LogLine, LogProvider, LogSink},
     CallbackEvent, Capability, CapabilityProvider, Grants, HandleTable, Host, HostError,
     HostOptions, Limits, Runtime, Value,
@@ -32,6 +33,8 @@ use crate::script_net::{HttpIn, HttpInstState, HttpLimits, HttpOut, HttpPolicy, 
 use crate::state::{KeyWriter, StateManager, StateValue};
 
 pub const STATUS_NOT_SET: i32 = 16;
+/// A page canvas asks for a frame every this many milliseconds (about 30 per second).
+pub const CANVAS_FRAME_MS: i64 = 33;
 pub const STATUS_TYPE_MISMATCH: i32 = 17;
 pub const STATUS_LIMIT: i32 = 18;
 
@@ -929,12 +932,13 @@ fn compile_cache() -> &'static Mutex<HashMap<u64, Vec<(String, CachedModule)>>> 
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// `[ui, log, storage, http]`: the first is the page's `host:ui@1`.
+/// `[ui, log, storage, http, canvas]`: the first is the page's `host:ui@1`.
 fn builtin_page_interfaces() -> Vec<Interface> {
     let mut v = idl::parse(idl::UI_IDL).expect("built-in UI IDL is valid");
     v.extend(idl::parse(idl::EXAMPLE_LOG_IDL).expect("built-in Log IDL is valid"));
     v.extend(idl::parse(idl::STORAGE_IDL).expect("built-in Storage IDL is valid"));
     v.extend(idl::parse(idl::HTTP_IDL).expect("built-in Http IDL is valid"));
+    v.extend(idl::parse(idl::CANVAS_IDL).expect("built-in Canvas IDL is valid"));
     v
 }
 
@@ -997,13 +1001,14 @@ fn normalize_cap_spec(spec: &str) -> Option<&'static str> {
         "log" | "Log" | "host:log" | "host:log@1" => Some("host:log@1"),
         "storage" | "Storage" | "host:storage" | "host:storage@1" => Some("host:storage@1"),
         "http" | "Http" | "host:http" | "host:http@1" => Some("host:http@1"),
+        "canvas" | "Canvas" | "host:canvas" | "host:canvas@1" => Some("host:canvas@1"),
         _ => None,
     }
 }
 
 fn allowed_page_caps(tag: &ScriptTag) -> Vec<&'static str> {
     match &tag.caps {
-        None => vec!["host:ui@1", "host:log@1"],
+        None => vec!["host:ui@1", "host:log@1", "host:canvas@1"],
         Some(list) => {
             let mut allowed = Vec::new();
             for item in list {
@@ -1101,6 +1106,12 @@ pub struct PageScriptController {
     storage_provider: Arc<StorageProvider>,
     http_provider: Arc<HttpProvider>,
     env: PageScriptEnv,
+    /// `host:canvas@1`: the surface of this session's page (sized from its `<canvas>`).
+    canvas: CanvasHandle,
+    /// The page has a `<canvas>` node: frames are published for the renderer under `canvas_scope`.
+    canvas_present: bool,
+    canvas_scope: u64,
+    next_canvas_frame_ms: i64,
     active_page_id: String,
     active_script_keys: HashSet<String>,
     live: Option<LiveScript>,
@@ -1147,6 +1158,9 @@ impl PageScriptController {
             .expect("built-in StorageProvider interface is valid");
         host.register(http_provider.clone())
             .expect("built-in HttpProvider interface is valid");
+        let canvas = CanvasHandle::new(160, 100).expect("default canvas size is valid");
+        host.register(Arc::new(CanvasProvider::new(canvas.clone())))
+            .expect("built-in CanvasProvider interface is valid");
 
         Self {
             host,
@@ -1156,6 +1170,10 @@ impl PageScriptController {
             storage_provider,
             http_provider,
             env: PageScriptEnv::default(),
+            canvas,
+            canvas_present: false,
+            canvas_scope: 0,
+            next_canvas_frame_ms: 0,
             active_page_id: String::new(),
             active_script_keys: HashSet::new(),
             live: None,
@@ -1214,6 +1232,42 @@ impl PageScriptController {
             // A page that names no hosts reaches none: the allowlist is explicit on both sides.
             None => HttpPolicy::default(),
         })
+    }
+
+    /// The owner of the canvas frames the renderer reads (the session scope, see
+    /// `render::canvas::CanvasFrames`).
+    pub fn set_canvas_scope(&mut self, scope: u64) {
+        self.canvas_scope = scope;
+    }
+
+    /// Sizes the canvas from the page's `<canvas>` and remembers whether there is one.
+    fn bind_canvas(&mut self, doc: &THTMLDocument) {
+        let node = doc.arena.iter().map(|(_, n)| n).find(|n| {
+            n.tag == oxiterm_proto::dom::NodeTag::Img && n.attrs.src.as_deref() == Some(oxiterm_proto::dom::CANVAS_SRC)
+        });
+        match node {
+            Some(n) => {
+                let (w, h) = oxiterm_proto::dom::canvas_px(n.attrs.px_width, n.attrs.px_height);
+                self.canvas.set_size(w, h);
+                self.canvas_present = true;
+            }
+            None => {
+                self.canvas_present = false;
+                oxiterm_renderer::render::canvas::CanvasFrames::get().drop_scope(self.canvas_scope);
+            }
+        }
+    }
+
+    /// Publishes the canvas for the renderer when something was drawn; true when it did.
+    fn publish_canvas(&mut self) -> bool {
+        if !self.canvas.take_dirty() || !self.canvas_present {
+            return false;
+        }
+        let snap = self.canvas.snapshot();
+        oxiterm_renderer::render::canvas::CanvasFrames::get().set(
+            self.canvas_scope,
+            oxiterm_renderer::render::canvas::CanvasFrame { w: snap.width(), h: snap.height(), rgba: snap.rgba().to_vec() },
+        )
     }
 
     fn clear_pending_all(&self) {
@@ -1369,6 +1423,7 @@ impl PageScriptController {
             self.observe_external_state(state_mgr);
         }
 
+        self.bind_canvas(doc);
         let scripts = doc.scripts().to_vec();
         if scripts.is_empty() {
             self.live = None;
@@ -1534,7 +1589,7 @@ impl PageScriptController {
     }
 
     /// Pumps queued callbacks + releases up to the per-turn fuel and callback budgets.
-    fn pump_live_bounded(live: &mut LiveScript, include_tick_events: bool) -> Result<(), String> {
+    fn pump_live_bounded(live: &mut LiveScript, canvas: &CanvasHandle, include_tick_events: bool) -> Result<(), String> {
         if live.runtime.is_poisoned() {
             return Ok(());
         }
@@ -1564,7 +1619,7 @@ impl PageScriptController {
                     g.has_pending_releases()
                 }
             });
-            let has_work = ui_work || http_work;
+            let has_work = ui_work || http_work || canvas.has_due();
             if !has_work {
                 break;
             }
@@ -1621,8 +1676,9 @@ impl PageScriptController {
         let mut error_msg: Option<String> = None;
         let mut render_wanted = false;
 
+        let canvas = self.canvas.clone();
         if let Some(live) = self.live.as_mut() {
-            if let Err(err) = Self::pump_live_bounded(live, false) {
+            if let Err(err) = Self::pump_live_bounded(live, &canvas, false) {
                 error_msg = Some(err);
             }
             if error_msg.is_none() && !live.runtime.is_poisoned() {
@@ -1653,7 +1709,8 @@ impl PageScriptController {
             state_mgr,
             &mut self.active_script_keys,
         );
-        render_wanted || state_changed
+        let canvas_changed = self.publish_canvas();
+        render_wanted || state_changed || canvas_changed
     }
 
     /// Dispatches a THTML `event-htmx` target to the active page script if a matching `on_action`
@@ -1690,6 +1747,7 @@ impl PageScriptController {
         self.http_provider.set_now_ms(now_ms);
         self.observe_external_state(state_mgr);
 
+        let canvas = self.canvas.clone();
         let live = self.live.as_mut()?;
         if let Some(h) = &live.http_inst {
             h.lock().set_now_ms(now_ms);
@@ -1717,7 +1775,7 @@ impl PageScriptController {
             if let Some(u) = &live.ui_inst {
                 u.lock().queue_action(clean);
             }
-            if let Err(err) = Self::pump_live_bounded(live, false) {
+            if let Err(err) = Self::pump_live_bounded(live, &canvas, false) {
                 error_msg = Some(err);
             }
         }
@@ -1772,6 +1830,12 @@ impl PageScriptController {
         self.http_provider.set_now_ms(now_ms);
         self.observe_external_state(state_mgr);
 
+        let canvas = self.canvas.clone();
+        if canvas.wants_frames() && now_ms >= self.next_canvas_frame_ms {
+            // About 30 frames per second; the callback gets the frame counter, not the time.
+            canvas.request_frame();
+            self.next_canvas_frame_ms = now_ms.saturating_add(CANVAS_FRAME_MS);
+        }
         let live = self.live.as_mut().expect("checked");
         if let Some(h) = &live.http_inst {
             h.lock().expire(now_ms);
@@ -1791,13 +1855,14 @@ impl PageScriptController {
             .ui_inst
             .as_ref()
             .is_some_and(|u| u.lock().has_pending_work())
-            || live.http_inst.as_ref().is_some_and(|h| h.lock().has_pending_work());
+            || live.http_inst.as_ref().is_some_and(|h| h.lock().has_pending_work())
+            || canvas.has_due();
 
         if fired == 0 && !tick_due && !has_pending {
             return false;
         }
 
-        let mut error_msg = Self::pump_live_bounded(live, true).err();
+        let mut error_msg = Self::pump_live_bounded(live, &canvas, true).err();
 
         if error_msg.is_none() && !live.runtime.is_poisoned() {
             match live.runtime.tick(now_ms) {
@@ -1827,7 +1892,8 @@ impl PageScriptController {
             state_mgr,
             &mut self.active_script_keys,
         );
-        render_wanted || state_changed
+        let canvas_changed = self.publish_canvas();
+        render_wanted || state_changed || canvas_changed
     }
 
     /// Returns the earliest deadline (in host ms) of any pending event, armed timer, or `oxi_tick`,
@@ -1846,6 +1912,11 @@ impl PageScriptController {
             }
         });
         let http_due = live.http_inst.as_ref().and_then(|h| h.lock().next_deadline_ms());
+        let canvas_due = self.canvas.wants_frames().then_some(self.next_canvas_frame_ms);
+        let http_due = match (http_due, canvas_due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         let timer_due = match (timer_due, http_due) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),

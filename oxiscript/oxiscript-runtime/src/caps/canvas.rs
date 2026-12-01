@@ -89,6 +89,24 @@ impl CanvasHandle {
         true
     }
 
+    /// Replaces the surface with a black one of `w x h` (the size comes from the host, e.g. the
+    /// `<canvas>` element); false (nothing changes) for a size over the limits.
+    pub fn set_size(&self, w: u32, h: u32) -> bool {
+        match Surface::new(w, h) {
+            Ok(surface) => {
+                self.lock().surface = surface;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// True when a requested frame waits for delivery.
+    pub fn has_due(&self) -> bool {
+        let s = self.lock();
+        s.frame_cb.is_some() && s.due > 0
+    }
+
     /// Frames delivered so far.
     pub fn frames_delivered(&self) -> i64 {
         self.lock().next_frame
