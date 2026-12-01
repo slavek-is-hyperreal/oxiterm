@@ -178,7 +178,8 @@ for (const [label, viewport] of [['desktop', { width: 1100, height: 900 }], ['ph
             await host.locator(`input[value="${wrongIdx}"]`).check();
             await host.locator('button[type=submit]').click();
             const txt = await host.locator('.step-result').textContent();
-            if (!txt.includes(v2.msgs[lang].tags[probe.tags[wrongIdx]].slice(0, 25).replace(/`/g, ''))) fail(`${tag}: misconception sentence missing: ${txt}`);
+            const expectText = ((probe.why && probe.why[wrongIdx]) || v2.msgs[lang].tags[probe.tags[wrongIdx]]).replace(/[`*]/g, '').slice(0, 25);
+            if (!txt.includes(expectText)) fail(`${tag}: the reason / misconception sentence of the wrong option is missing: ${txt}`);
             await shot(page, `${tag}-3-predict-wrong`);
           }
         }

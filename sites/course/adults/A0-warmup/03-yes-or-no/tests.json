@@ -1,0 +1,7 @@
+{
+  "cases": [
+    { "id": "check_cheaper", "inputs": ["20", "25"], "expect": ["true", "false"], "tag": "comparison_reversed", "run": true },
+    { "id": "check_dearer", "inputs": ["30", "25"], "expect": ["false", "false"], "tag": "comparison_reversed" },
+    { "id": "check_same", "inputs": ["25", "25"], "expect": ["false", "true"], "tag": "assign_vs_compare" }
+  ]
+}

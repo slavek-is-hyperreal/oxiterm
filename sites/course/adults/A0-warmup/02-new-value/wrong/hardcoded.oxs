@@ -1,0 +1,4 @@
+// expect: check_0 hardcoded_value
+let {{balance}} = 100; // {{input}}
+{{balance}} = 120;
+{{show}}(`{{msgBalance}}${{{balance}}}`);

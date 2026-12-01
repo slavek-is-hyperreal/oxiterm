@@ -1,0 +1,7 @@
+// expect: check_zero zero_missed
+let {{number}} = -5; // {{input}}
+if ({{number}} < 0) {
+  {{show}}("{{msgNegative}}");
+} else {
+  {{show}}("{{msgPositive}}");
+}

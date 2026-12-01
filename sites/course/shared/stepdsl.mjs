@@ -54,7 +54,7 @@ export function buildStep(kind, body) {
   const b = parseBlock(body);
   const id = need(b, 'id', kind);
   const what = `${kind} ${id}`;
-  const base = { type: kind, id, q: b.q || '', explain: b.explain || '' };
+  const base = { type: kind, id, q: b.q || '', explain: b.explain || '', slip: b.slip || '' };
   if (!/^[a-z][a-z0-9_]*$/.test(id)) throw new Error(`step ${what}: id must be lower case letters, digits and _`);
   if (kind === 'predict') {
     if (b.options !== undefined) {
@@ -62,9 +62,13 @@ export function buildStep(kind, body) {
       const answer = Number(need(b, 'answer', what)) - 1;
       if (!(options.length >= 2 && answer >= 0 && answer < options.length)) throw new Error(`step ${what}: needs 2+ options and answer in 1..${options.length}`);
       const tags = list(b.tags).map((t) => (t === '-' ? null : t));
-      return { ...base, mode: 'choice', code: b.code || '', options, answer, tags, verify: b.verify || '' };
+      // why: one reason per option (elaborated feedback): for the right option why it is right, for a wrong one the likely
+      // misconception behind it. Optional here; the CI requires it in the course lessons.
+      const why = Array.isArray(b.why) ? b.why : [];
+      if (why.length && why.length !== options.length) throw new Error(`step ${what}: ${why.length} "why" lines for ${options.length} options`);
+      return { ...base, mode: 'choice', code: b.code || '', options, answer, tags, why, verify: b.verify || '' };
     }
-    return { ...base, mode: 'value', code: b.code || '', value: String(need(b, 'value', what)), tag: b.tag || null };
+    return { ...base, mode: 'value', code: b.code || '', value: String(need(b, 'value', what)), tag: b.tag || null, why: [], whyWrong: b.whyWrong || '' };
   }
   if (kind === 'trace') {
     const vars = list(need(b, 'vars', what));
@@ -84,7 +88,7 @@ export function buildStep(kind, body) {
   }
   if (kind === 'faded') {
     const code = need(b, 'code', what);
-    const answers = list(need(b, 'answers', what)).map((a) => a.split('|').map((s) => s.trim()));
+    const answers = list(need(b, 'answers', what)).map((a) => a.split(/ \| /).map((s) => s.trim())); // alternatives are separated by " | " (a lone pipe is an answer: ||)
     const gaps = (code.match(/___/g) || []).length;
     if (gaps !== answers.length) throw new Error(`step ${what}: ${gaps} gap(s) but ${answers.length} answer(s)`);
     return { ...base, code, answers };

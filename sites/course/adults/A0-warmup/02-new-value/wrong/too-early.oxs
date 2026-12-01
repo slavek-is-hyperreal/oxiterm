@@ -1,0 +1,5 @@
+// expect: check_100 value_unchanged
+let {{balance}} = 100; // {{input}}
+{{show}}(`{{msgBalance}}${{{balance}}}`);
+{{balance}} = {{balance}} + 50;
+{{balance}} = {{balance}} - 30;

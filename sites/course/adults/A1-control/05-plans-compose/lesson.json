@@ -1,0 +1,11 @@
+{
+  "id": "A1.5",
+  "level": "A1",
+  "strictness": "S1",
+  "mode": "output",
+  "goal": "Combine two known plans, filter and accumulator, to solve a task you have not seen before: name the plans, then the subgoals, then write the lines.",
+  "requires": ["A1.3", "A1.4"],
+  "concepts": ["plan", "subgoal", "accumulator", "filter"],
+  "symbols": [],
+  "misconceptions": ["counted_not_summed", "summed_all", "range_end_excluded"]
+}

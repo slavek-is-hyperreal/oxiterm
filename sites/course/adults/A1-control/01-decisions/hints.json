@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "zero_missed",
+    "text": {
+      "en": "Try the number 0 in your head. Which of your conditions is true for 0? Is zero negative, positive, or something else?",
+      "pl": "Wypróbuj w myślach liczbę 0. Który z Twoich warunków jest dla niej prawdziwy? Czy zero jest ujemne, dodatnie, czy jeszcze coś innego?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Plan: three cases, so three branches. (1) `if` with the condition for negative, (2) `else if` with the condition for exactly zero, (3) `else` for everything that is left. Only one branch runs: the first whose condition is true.",
+      "pl": "Plan: trzy przypadki, więc trzy gałęzie. (1) `if` z warunkiem na ujemną, (2) `else if` z warunkiem na dokładnie zero, (3) `else` na wszystko, co zostało. Wykonuje się tylko jedna gałąź: pierwsza, której warunek jest prawdziwy."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "A similar program with two branches. Yours needs one more branch in the middle, for the number between the two other cases.",
+      "pl": "Podobny program z dwiema gałęziami. Twój potrzebuje jeszcze jednej gałęzi pośrodku, na liczbę, która leży między dwoma pozostałymi przypadkami."
+    }
+  }
+}

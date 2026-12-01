@@ -1,0 +1,7 @@
+// expect: check_4 overwrite_not_add
+let {{n}} = 4; // {{input}}
+let {{total}} = 0;
+for (const {{i}} of range(1, {{n}} + 1)) {
+  {{total}} = {{i}};
+}
+{{show}}(`{{msgTotal}}${{{total}}}`);

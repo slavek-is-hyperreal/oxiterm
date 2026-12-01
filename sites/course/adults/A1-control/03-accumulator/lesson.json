@@ -1,0 +1,11 @@
+{
+  "id": "A1.3",
+  "level": "A1",
+  "strictness": "S1",
+  "mode": "output",
+  "goal": "The accumulator plan: a variable that starts at 0 and grows by one amount in every round of a loop. Sum a saving plan.",
+  "requires": ["A1.2"],
+  "concepts": ["plan", "accumulator", "subgoal"],
+  "symbols": [],
+  "misconceptions": ["overwrite_not_add", "wrong_initial_value", "range_end_excluded"]
+}

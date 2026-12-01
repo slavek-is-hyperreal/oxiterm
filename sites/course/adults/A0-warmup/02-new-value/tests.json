@@ -1,0 +1,6 @@
+{
+  "cases": [
+    { "id": "check_100", "inputs": ["100"], "expect": ["{{msgBalance}}120"], "tag": "value_unchanged", "run": true },
+    { "id": "check_0", "inputs": ["0"], "expect": ["{{msgBalance}}20"], "tag": "hardcoded_value" }
+  ]
+}

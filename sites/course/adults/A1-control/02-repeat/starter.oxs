@@ -1,0 +1,2 @@
+let {{days}} = 3; // {{input}}
+// {{cTaskDays}}

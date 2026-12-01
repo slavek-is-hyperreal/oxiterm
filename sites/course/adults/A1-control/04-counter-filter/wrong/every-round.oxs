@@ -1,0 +1,10 @@
+// expect: check_10 counter_every_round
+let {{n}} = 10; // {{input}}
+let {{count}} = 0;
+for (const {{i}} of range(1, {{n}} + 1)) {
+  if ({{i}} % 3 === 0) {
+    {{count}} = {{count}};
+  }
+  {{count}} = {{count}} + 1;
+}
+{{show}}(`{{msgDivisible}}${{{count}}}`);

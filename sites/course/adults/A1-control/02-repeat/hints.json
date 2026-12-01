@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "range_end_excluded",
+    "text": {
+      "en": "Count the lines your program writes for 3 days. Is the last day there? Which number does `range(1, days)` stop before?",
+      "pl": "Policz linie, które Twój program wypisuje dla 3 dni. Czy jest ostatni dzień? Przed którą liczbą zatrzymuje się `range(1, dni)`?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Plan: repeat for the numbers from 1 up to the last day. `range(a, b)` starts at `a` and stops BEFORE `b`, so the end must be one more than the last day you want. Inside the loop, show the loop variable: it holds the next day in every round.",
+      "pl": "Plan: powtarzaj dla liczb od 1 do ostatniego dnia. `range(a, b)` zaczyna od `a` i zatrzymuje się PRZED `b`, więc koniec musi być o jeden większy niż ostatni dzień, który chcesz. Wewnątrz pętli pokaż zmienną pętli: w każdej rundzie trzyma następny dzień."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "A similar loop that writes points for the numbers from 1 up to a limit. Notice what the end of the range is compared with the limit, and what is shown inside the loop.",
+      "pl": "Podobna pętla, która wypisuje punkty dla liczb od 1 do granicy. Zobacz, jaki jest koniec zakresu w porównaniu z granicą i co pokazuje wnętrze pętli."
+    }
+  }
+}

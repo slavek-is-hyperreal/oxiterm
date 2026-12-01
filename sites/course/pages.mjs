@@ -145,8 +145,9 @@ ${T(lang, 'oxiscript.playground.compilerEnglish') ? `<p class="note">${esc(T(lan
   // ---- the new courses (D-46): kids and adults
   const stepHtml = (s) => {
     const h = (t) => inlineMd(t || '');
-    const o = { ...s, q: h(s.q), explain: h(s.explain) };
+    const o = { ...s, q: h(s.q), explain: h(s.explain), slip: h(s.slip), whyWrong: h(s.whyWrong) };
     if (s.options) o.options = s.options.map(h);
+    if (s.why) o.why = s.why.map(h);
     return o;
   };
   for (const lang of LANGS) {

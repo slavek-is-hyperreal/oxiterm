@@ -1,0 +1,5 @@
+// expect: check_3 range_end_excluded
+let {{days}} = 3; // {{input}}
+for (const {{i}} of range(1, {{days}})) {
+  {{show}}(`{{msgDay}}${{{i}}}`);
+}
