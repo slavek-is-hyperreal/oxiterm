@@ -404,7 +404,7 @@ function __wbg_get_imports() {
         __wbg_closePath_e9e11e034c5d75a3: function(arg0) {
             arg0.closePath();
         },
-        __wbg_error_ce28827236f7d647: function(arg0, arg1) {
+        __wbg_error_4dc193338c402328: function(arg0, arg1) {
             console.error(getStringFromWasm0(arg0, arg1));
         },
         __wbg_fillRect_e1f0b9915220348b: function(arg0, arg1, arg2, arg3, arg4) {
