@@ -1,0 +1,4 @@
+// expect: check_name_1 quotes_vs_name
+let {{name}} = "{{valA}}"; // {{input}}
+{{show}}("{{msgHello}}");
+{{show}}("{{name}}");

@@ -1,0 +1,28 @@
+{
+  "fmt": {
+    "outDiff": "For input {input} the program wrote {got}, but it should write {want}. The first difference is in output line {n}.",
+    "outDiffNoInput": "The program wrote {got}, but it should write {want}. The first difference is in output line {n}.",
+    "nothing": "(nothing)",
+    "missingFn": "I looked for `{sig}` and did not find it. Is it spelled exactly like this? Compare it with the starter code.",
+    "noInput": "The marked input line is missing. Keep the line that ends with `// {marker}`: the checks change its value to try your program on other inputs.",
+    "passedOf": "{n} of {m} checks passed.",
+    "nextUnmet": "Next to fix: {label}"
+  },
+  "tags": {
+    "range_end_excluded": "It looks like the loop stopped one step early: the end of `range(a, b)` is not part of the loop. Check which number `range(1, n)` counts up to.",
+    "all_at_once": "The lines of a program run one after another, from the top, in the order you wrote them. Check the order of your lines.",
+    "quotes_vs_name": "Text between quotes is written exactly as it is. The value stored under a name is shown by writing the name without quotes: `{{show}}({{name}})`, not `{{show}}(\"{{name}}\")`.",
+    "hardcoded_value": "Your program writes the same text for another value of the variable. Show the variable itself, so the line changes when the marked `// {{input}}` line changes.",
+    "missing_line": "A line is missing: the program has to write every line asked for, each with its own `{{show}}(...)`.",
+    "extra_line": "The program wrote more lines than asked for. Every `{{show}}(...)` writes one line of output."
+  },
+  "diag": {
+    "OXS-E0004": "Every instruction ends with a semicolon `;`, the way a sentence ends with a full stop. Add it at the end of the marked line.",
+    "OXS-E0005": "Equality is written with three signs, `===`, read \"{{say:===}}\". A single `=` stores a value, and two signs `==` do not exist in this language.",
+    "OXS-E0001": "The checker could not read this line: look at the marked place for a missing or extra bracket, quote or comma."
+  },
+  "cards": {
+    "OXS-E0004": "A **semicolon** `;` marks where one instruction ends. The computer reads your lines one by one, and it needs to know where each one stops. Read your line: if it is a complete instruction, put `;` right after its last character.",
+    "OXS-E0005": "`=` stores a value in a name (read it \"{{say:=}}\"). To ask whether two things are equal you write `===` (read \"{{say:===}}\"). `==` is not used here."
+  }
+}

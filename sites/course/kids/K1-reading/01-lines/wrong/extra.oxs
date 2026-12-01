@@ -1,0 +1,4 @@
+// expect: check_lines extra_line
+{{show}}("{{msgGo}}");
+{{show}}("{{msgWin}}");
+{{show}}("{{msgWin}}");

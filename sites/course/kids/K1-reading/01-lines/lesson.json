@@ -1,0 +1,11 @@
+{
+  "id": "K1.1",
+  "level": "K1",
+  "strictness": "S0",
+  "mode": "output",
+  "goal": "Lines of a program run one after another: write a program that says two things.",
+  "requires": [],
+  "concepts": ["program", "instruction", "show", "order"],
+  "symbols": [],
+  "misconceptions": ["all_at_once", "missing_line", "extra_line"]
+}

@@ -1,0 +1,2 @@
+{{show}}("{{msgHi}}");
+{{show}}("{{msgIAm}}");

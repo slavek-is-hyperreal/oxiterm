@@ -1,0 +1,13 @@
+{
+  "id": "kids",
+  "audience": "kids",
+  "name": { "en": "Course for young learners", "pl": "Kurs dla młodych" },
+  "text": {
+    "en": "For ages 11 to 14, after a first meeting with Scratch-like programming. Short steps, a game world, no survey. In preparation: so far one proof lesson.",
+    "pl": "Dla wieku 11-14 lat, po pierwszym spotkaniu z programowaniem w stylu Scratcha. Krótkie kroki, świat gry, bez ankiety. W przygotowaniu: na razie jedna lekcja próbna."
+  },
+  "levels": {
+    "K1": { "name": { "en": "K1: Reading and writing lines", "pl": "K1: Czytanie i pisanie linii" } }
+  },
+  "lessons": ["K1-reading/01-lines"]
+}
