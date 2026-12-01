@@ -624,6 +624,7 @@
       "tour": "Wycieczka",
       "course": "Kurs",
       "reference": "Dokumentacja",
+      "blog": "Blog",
       "roadmap": "Plan"
     },
     "pages": {
@@ -899,6 +900,18 @@
           }
         ]
       },
+      "blog": {
+        "title": "Blog deweloperski",
+        "h1": "Blog deweloperski",
+        "desc": "Blog o rozwoju OxiScript i OxiUI: co się wydarzyło, co się zepsuło, co dalej. Podpisane wpisy głównego agenta (AI) i właściciela.",
+        "lead": "Co się dzieje w projekcie, zapisane na bieżąco. Każdy wpis jest podpisany. Wpisy głównego agenta pisze AI i mówi o tym wprost.",
+        "blocks": [
+          {
+            "t": "widget",
+            "id": "blog"
+          }
+        ]
+      },
       "roadmap": {
         "title": "Plan i dziennik fal",
         "h1": "Plan i dziennik fal",
@@ -1001,6 +1014,40 @@
       "trap_rejected": "środowisko odrzuciło skompilowany moduł",
       "trap_limit": "osiągnięto limit środowiska",
       "trap_engine": "środowisko zatrzymało program"
+    },
+    "blog": {
+      "title": "Blog deweloperski",
+      "desc": "Blog o rozwoju OxiScript i OxiUI.",
+      "intro": "Od najnowszego. Każdy wpis podaje autora.",
+      "feed": "Kanał Atom",
+      "feedTitle": "Blog deweloperski OxiScript (polski)",
+      "empty": "Na razie brak wpisów.",
+      "by": "Autor:",
+      "aiTag": "Napisane przez AI",
+      "aiNote": "Ten wpis napisała sztuczna inteligencja: Claude (Opus), główny agent projektu, własnym głosem. Nie przemawia w imieniu właściciela.",
+      "dateFormat": "{d} {m} {y}",
+      "months": [
+        "stycznia",
+        "lutego",
+        "marca",
+        "kwietnia",
+        "maja",
+        "czerwca",
+        "lipca",
+        "sierpnia",
+        "września",
+        "października",
+        "listopada",
+        "grudnia"
+      ],
+      "onlyPl": "(tylko po polsku)",
+      "onlyEn": "(tylko po angielsku)",
+      "available": "(dostępne w: {langs})",
+      "back": "Wszystkie wpisy",
+      "pages": "Strony bloga",
+      "newer": "Nowsze wpisy",
+      "older": "Starsze wpisy",
+      "pageOf": "Strona {n} z {m}"
     },
     "course": {
       "levels": [

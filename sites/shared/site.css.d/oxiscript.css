@@ -80,3 +80,15 @@ details.hint[open] > summary { margin-bottom: 6px; }
 .btn.small { min-height: 36px; padding: 2px 12px; font-size: 0.9rem; }
 .card-explain { border: 1px solid var(--pat); border-radius: 8px; padding: 2px 12px; margin: 8px 0; }
 .course-new h2 .badge { vertical-align: middle; font-size: 0.7rem; }
+/* dev blog (8.Blog) */
+.post-item { border-top: 1px solid var(--line); padding: 4px 0 14px; max-width: 72ch; }
+.post-title { margin: 14px 0 4px; font-size: 1.25rem; }
+.post-title::before, .post-title::after { content: none; }
+.byline { color: var(--muted); font-size: 0.92rem; margin: 2px 0 8px; overflow-wrap: anywhere; }
+.byline .author { color: var(--fg); font-weight: 600; }
+.ai-tag { border: 1px solid var(--pat); color: var(--pat); border-radius: 999px; padding: 0 8px; font-size: 0.82rem; white-space: nowrap; }
+.ai-note { border-left: 4px solid var(--pat); background: var(--card); padding: 8px 12px; margin: 10px 0; max-width: 68ch; font-size: 0.95rem; }
+.post-body p, .post-body li { max-width: 68ch; }
+.post-body h2 { margin-top: 1.6em; }
+.tag { border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; }
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 20px 0; }

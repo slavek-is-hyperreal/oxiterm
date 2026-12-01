@@ -624,6 +624,7 @@
       "tour": "Tour",
       "course": "Course",
       "reference": "Reference",
+      "blog": "Blog",
       "roadmap": "Roadmap"
     },
     "pages": {
@@ -899,6 +900,18 @@
           }
         ]
       },
+      "blog": {
+        "title": "Dev blog",
+        "h1": "Dev blog",
+        "desc": "The development blog of OxiScript and OxiUI: what happened, what broke, what is next. Signed posts by the lead agent (an AI) and the owner.",
+        "lead": "What happened in the project, written down as it happens. Every post is signed. Posts by the lead agent are written by an AI and say so.",
+        "blocks": [
+          {
+            "t": "widget",
+            "id": "blog"
+          }
+        ]
+      },
       "roadmap": {
         "title": "Roadmap and wave log",
         "h1": "Roadmap and wave log",
@@ -1001,6 +1014,40 @@
       "trap_rejected": "the compiled module was rejected by the runtime",
       "trap_limit": "a runtime limit was reached",
       "trap_engine": "the runtime stopped the program"
+    },
+    "blog": {
+      "title": "Dev blog",
+      "desc": "The development blog of OxiScript and OxiUI.",
+      "intro": "Newest first. Every post names its author.",
+      "feed": "Atom feed",
+      "feedTitle": "OxiScript dev blog (English)",
+      "empty": "No posts yet.",
+      "by": "By",
+      "aiTag": "AI-written",
+      "aiNote": "This post was written by an AI: Claude (Opus), the lead agent of this project, in its own voice. It does not speak for the owner.",
+      "dateFormat": "{d} {m} {y}",
+      "months": [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December"
+      ],
+      "onlyPl": "(only in Polish)",
+      "onlyEn": "(only in English)",
+      "available": "(available in: {langs})",
+      "back": "All posts",
+      "pages": "Blog pages",
+      "newer": "Newer posts",
+      "older": "Older posts",
+      "pageOf": "Page {n} of {m}"
     },
     "course": {
       "levels": [
