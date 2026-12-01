@@ -38,7 +38,7 @@ Checks run: `sites/build.sh --pages` (sites check ok, course check ok), `sites/t
 | 19 | all pages at 390 px | Sweep of 68 index pages of the three sites (EN + PL, without the 100+ generated error-code pages): 0 horizontal overflow | | ok |
 
 Status of items 1-13 above is unchanged except: 11 is "ok after deploy" (sibling pages not live yet), 12 stays open (owner review of the PL translation), 13 is ok.
-Checks after the last build: `sites check: ok`, `course check: ok (16 lessons, 125 runs)`, `csp_browser.mjs` 278 pages 0 failures, `course_browser.mjs` ok (one run flaked once on phone-en-kids-k1-1 "starter shows no failing check" while the machine was busy; the rerun passed). Chromium headless shell 1223. Screenshots: /vectorlegis_ssd_pool/oxiterm/scratch/shots/.
+Checks after the last build: `sites check: ok`, `course check: ok (16 lessons, 125 runs)`, `csp_browser.mjs` 278 pages 0 failures, `course_browser.mjs` ok (one of three runs flaked on phone-en-kids-k1-1 "starter shows no failing check", the rerun passed, cause not found, course not touched in this work: open item, a phone check of that lesson is intermittent). Chromium headless shell 1223. Screenshots: /vectorlegis_ssd_pool/oxiterm/scratch/shots/.
 
 ## Could not verify (not guessed)
 - The 11-19x native speed-up in CHANGELOG 0.0.4 ("preliminary") is not repeated on the sites; OxiPerf was not re-measured.
