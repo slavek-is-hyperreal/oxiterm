@@ -8,7 +8,7 @@
   },
   "privacy": {
     "en": "Your answers stay on this page. They are not sent anywhere and not stored. Only the name of the suggested route is put in the address of the page (for example #route=a1), so that you can bookmark it or change it any time.",
-    "pl": "Twoje odpowiedzi zostają na tej stronie. Nie są nigdzie wysyłane ani zapisywane. W adresie strony zapisuje się tylko nazwa proponowanej ścieżki (na przykład #route=a1), żebyś mogła lub mógł ją dodać do zakładek albo w każdej chwili zmienić."
+    "pl": "Twoje odpowiedzi zostają na tej stronie. Nie są nigdzie wysyłane ani zapisywane. W adresie strony zapisuje się tylko nazwa proponowanej ścieżki (na przykład #route=a1), żeby można ją było dodać do zakładek albo w każdej chwili zmienić."
   },
   "ui": {
     "selfTitle": { "en": "About you", "pl": "O Tobie" },

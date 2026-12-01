@@ -228,7 +228,7 @@ for (const lv of loadCourse()) {
   const { courses, gl, used, msgs } = loadNewCourses();
   for (const e of validateGlossary(gl, isIdent)) err(e);
   // the shared feedback texts address the learner without gender too (no -łeś / -łaś / -łem / -łam)
-  { const g = /ł[ea][śm](?!\p{L})/u.exec(JSON.stringify(msgs.pl)); if (g) err(`shared/messages/pl.json: gendered Polish verb form near "${g[0]}"`); }
+  { const g = /ł[ea][śm](?!\p{L})|\bmóg[łl]|\bmogła/u.exec(JSON.stringify(msgs.pl) + fs.readFileSync(path.join(COURSE_DIR, 'adults/survey.json'), 'utf8')); if (g) err(`shared/messages/pl.json: gendered Polish verb form near "${g[0]}"`); }
   for (const id of Object.keys(gl.terms)) if (!used.has(id)) err(`glossary: term "${id}" is defined but never used (remove it or use it)`);
   const asciiOnly = (s, what) => { const m = /[^\x09\x0a\x20-\x7e]/.exec(s); if (m) err(`${what}: non-ASCII character U+${m[0].codePointAt(0).toString(16).toUpperCase()} (identifiers, output and comments are ASCII)`); };
   // an undefined glossary id in raw files fails during loadNewCourses (subst throws); here: ids in lesson.json
@@ -262,7 +262,7 @@ for (const lv of loadCourse()) {
         for (const s of S) {
           const sat = `${at} step ${s.id}`;
           // the rule (explain) is required everywhere; a choice predict whose every option already has a reason (why) may leave it out
-          if (!(s.type === 'predict' && s.mode === 'choice' && !s.explain)) ok(s.explain && s.explain.length >= (c.audience === 'adults' ? 40 : 20), `${sat}: needs an explain (the rule, shown for right and wrong answers)`);
+          if (!(c.audience !== 'adults' && s.type === 'predict' && s.mode === 'choice' && !s.explain)) ok(s.explain && s.explain.length >= (c.audience === 'adults' ? 40 : 20), `${sat}: needs an explain (the rule, shown for right and wrong answers)`);
           if (s.type === 'predict' && s.mode === 'choice') {
             ok(s.why.length === s.options.length && s.why.every((w) => w && w.length >= 40), `${sat}: needs one "why" line (>= 40 characters) for each option: the reason it is right, or the misconception behind it`);
             s.options.forEach((_, i) => { if (i !== s.answer && !s.tags[i] && !(s.why[i] || '').length) err(`${sat}: wrong option ${i + 1} has no why`); });
