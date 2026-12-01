@@ -108,6 +108,8 @@ pub struct EventLoop {
     /// fires only when `focused_node` differs from this, so it reveals a newly focused
     /// (e.g. Tab-selected) node exactly once without fighting subsequent manual scrolling.
     pub autoscroll_anchor: Option<NodeId>,
+    /// The focused node the scroll boxes were last scrolled to reveal (see `autoscroll_anchor`).
+    pub box_reveal_anchor: Option<NodeId>,
     /// Vertical scrolling offset.
     pub scroll_offset: u16,
     /// Computed document height.
@@ -115,6 +117,14 @@ pub struct EventLoop {
     /// Optional handler for actions (the App Server). Fire-and-forget; responses re-enter the
     /// loop as `InputEvent::AppResponse`.
     pub action_handler: Option<Arc<dyn crate::action::ActionHandler>>,
+    /// Leave every state key a `type="password"` input binds out of the snapshot sent to the
+    /// action handler (browser local mode: the App Server proxy would drop it anyway, and the
+    /// browser must not post it to the OxiTerm origin at all). Off by default: a server-mode
+    /// login form sends its password to the App Server on purpose.
+    pub redact_password_binds: bool,
+    /// Every state key a `type="password"` input bound in any document this session installed
+    /// (grows only): a secret typed on one page stays secret on the next page that merely displays it.
+    password_keys: std::collections::HashSet<String>,
     /// Template cache for For-node expansion. Maps For node id → original template child ids.
     /// MUST be cleared in update_doc, resolve_and_load_page, and Reload handlers because
     /// NodeIds are arena-local and become invalid after a document swap.
@@ -409,9 +419,12 @@ impl EventLoop {
             hovered_node: None,
             hovered_chain: Vec::new(),
             autoscroll_anchor: None,
+            box_reveal_anchor: None,
             scroll_offset: 0,
             total_height: 0,
             action_handler: None,
+            redact_password_binds: false,
+            password_keys: std::collections::HashSet::new(),
             for_template_cache: HashMap::new(),
             throttle: crate::throttle::EventThrottle::new(now),
             active_drag: None,
@@ -435,6 +448,8 @@ impl EventLoop {
     pub fn reset_layout_and_scroll(&mut self) {
         self.layout_engine.reset_nodes();
         self.layout_engine.last_layout = None;
+        self.layout_engine.reset_scroll();
+        self.box_reveal_anchor = None;
         self.scroll_offset = 0;
     }
 
@@ -451,6 +466,14 @@ impl EventLoop {
             }
         }
         self.parent_map = parent_map;
+        // Every document swap ends here: remember which keys a password input binds.
+        for (_, n) in self.doc.arena.iter() {
+            if n.tag == oxiterm_proto::dom::NodeTag::Input && n.attrs.input_type.as_deref() == Some("password") {
+                if let Some(k) = &n.attrs.bind_value {
+                    self.password_keys.insert(k.clone());
+                }
+            }
+        }
     }
 
     /// Updates active document node tree and updates mappings.
@@ -848,8 +871,8 @@ impl EventLoop {
 
     /// Preprocesses a raw InputEvent before dispatch.
     ///
-    /// - Remaps Page-Up / `b` → `ScrollUp` when input is not focused.
-    /// - Remaps Page-Down / Space → `ScrollDown` when input is not focused.
+    /// - Remaps Page-Up → `ScrollUp` always, and `b` when input is not focused.
+    /// - Remaps Page-Down → `ScrollDown` always, and Space when input is not focused.
     /// - Returns `None` to signal a quit request when `q`/`Q` is pressed outside an input.
     /// - All other events pass through unchanged.
     pub fn preprocess_key(
@@ -858,12 +881,14 @@ impl EventLoop {
         is_web_client: bool,
     ) -> Option<InputEvent> {
         match event {
-            InputEvent::KeyPress(ref key) if !is_input_focused
-                && (key.codepoint == '\u{F72E}' || key.codepoint == 'b') => {
+            // Page-Up / Page-Down are never text: they scroll even while an input has focus (the
+            // chat input of a conversation box is always focused).
+            InputEvent::KeyPress(ref key) if key.codepoint == '\u{F72E}'
+                || (!is_input_focused && key.codepoint == 'b') => {
                 Some(InputEvent::ScrollUp)
             }
-            InputEvent::KeyPress(ref key) if !is_input_focused
-                && (key.codepoint == '\u{F72D}' || key.codepoint == ' ') => {
+            InputEvent::KeyPress(ref key) if key.codepoint == '\u{F72D}'
+                || (!is_input_focused && key.codepoint == ' ') => {
                 Some(InputEvent::ScrollDown)
             }
             // Quit via 'q'/'Q' is SSH-only; web sessions ignore this binding.
@@ -928,6 +953,21 @@ impl EventLoop {
         if let Some(ref handler) = self.action_handler {
             let state_guard = self.session.state.read();
             let mut state_snapshot = std::collections::HashMap::new();
+            let secret: std::collections::HashSet<&str> = if self.redact_password_binds {
+                self.password_keys
+                    .iter()
+                    .map(String::as_str)
+                    .chain(
+                        self.doc
+                            .arena
+                            .iter()
+                            .filter(|(_, n)| n.tag == oxiterm_proto::dom::NodeTag::Input && n.attrs.input_type.as_deref() == Some("password"))
+                            .filter_map(|(_, n)| n.attrs.bind_value.as_deref()),
+                    )
+                    .collect()
+            } else {
+                std::collections::HashSet::new()
+            };
             for (_id, node) in self.doc.arena.iter() {
                 if let Some(ref key) = node.attrs.bind_state {
                     if let Some(val) = state_guard.get(key) {
@@ -947,6 +987,7 @@ impl EventLoop {
                 }
             }
             drop(state_guard);
+            state_snapshot.retain(|k: &String, _| !secret.contains(k.as_str()));
             let (username, auth_method) = {
                 let id = self.session.identity.read();
                 match id.as_ref() {
@@ -1003,10 +1044,27 @@ impl EventLoop {
     /// PageUp/PageDown (which move a whole viewport) so reading long content is smooth.
     const WHEEL_LINE_STEP: u16 = 3;
 
-    /// Scrolls the viewport by [`Self::WHEEL_LINE_STEP`] rows, clamped to the scrollable
-    /// range. `up == true` scrolls toward the top. Shared by web wheel events and native
-    /// SSH SGR wheel reports (both arrive as `MouseButton::WheelUp/WheelDown`).
-    fn scroll_wheel_lines(&mut self, up: bool) {
+    /// A wheel notch at the layout-space point `point` (`None`: no position). The innermost
+    /// scrollable box under the pointer that can still move that way scrolls; when none can, the
+    /// page does (the browser's scroll chain). A non-finite point never reaches a box.
+    fn scroll_wheel_at(&mut self, up: bool, point: Option<(f32, f32)>) {
+        if let Some((x, y)) = point.filter(|(x, y)| x.is_finite() && y.is_finite()) {
+            let hit = self.layout_engine.hit_test_point(x, y);
+            let delta = i32::from(Self::WHEEL_LINE_STEP);
+            for id in self.layout_engine.scroll_chain(&self.doc, hit) {
+                if self.layout_engine.can_scroll(id, up) {
+                    self.layout_engine.scroll_box_by(id, if up { -delta } else { delta });
+                    return;
+                }
+            }
+        }
+        self.scroll_page_wheel(up);
+    }
+
+    /// Scrolls the page by [`Self::WHEEL_LINE_STEP`] rows, clamped to the scrollable range.
+    /// `up == true` scrolls toward the top. Shared by web wheel events and native SSH SGR wheel
+    /// reports (both arrive as `MouseButton::WheelUp/WheelDown`).
+    fn scroll_page_wheel(&mut self, up: bool) {
         let dims = *self.session.dims.read();
         if self.total_height <= dims.rows {
             return; // content fits; nothing to scroll
@@ -1018,6 +1076,73 @@ impl EventLoop {
         } else {
             (self.scroll_offset + Self::WHEEL_LINE_STEP).min(max_scroll)
         };
+    }
+
+    /// The scrollable box a key scrolls: the one around the focused node, else the one under the
+    /// pointer, else (when the page itself cannot move that way) the first box of the page.
+    /// Only boxes that can still move in the direction qualify.
+    fn key_scroll_target(&self, up: bool) -> Option<NodeId> {
+        let engine = &self.layout_engine;
+        let layout = engine.last_layout.as_ref()?;
+        if layout.scroll_boxes.is_empty() {
+            return None;
+        }
+        for node in [self.focused_node, self.hovered_node] {
+            if let Some(id) = engine.scroll_chain(&self.doc, node).into_iter().find(|&id| engine.can_scroll(id, up)) {
+                return Some(id);
+            }
+        }
+        let rows = self.session.dims.read().rows;
+        let page_moves = self.total_height > rows
+            && if up { self.scroll_offset > 0 } else { self.scroll_offset < self.total_height.saturating_sub(rows.saturating_sub(1)) };
+        if page_moves {
+            return None;
+        }
+        layout.scroll_boxes.iter().find(|b| b.scrollable && engine.can_scroll(b.node, up)).map(|b| b.node)
+    }
+
+    /// Page-Up / Page-Down on a box: one viewport minus a line of context. Returns whether a box
+    /// took the key (otherwise the page scrolls).
+    fn scroll_box_by_key(&mut self, up: bool) -> bool {
+        let Some(id) = self.key_scroll_target(up) else { return false };
+        let rows = self.layout_engine.scroll_info(id).map_or(1.0, |b| b.viewport.height);
+        let step = (rows.floor() as i32 - 1).max(1);
+        self.layout_engine.scroll_box_by(id, if up { -step } else { step })
+    }
+
+    /// Arrow Up / Down on a box that has nothing to focus inside it: scrolls it a line.
+    /// Returns whether a box took the key (otherwise the arrow moves focus as before).
+    fn scroll_box_by_arrow(&mut self, up: bool) -> bool {
+        let engine = &self.layout_engine;
+        let Some(layout) = engine.last_layout.as_ref() else { return false };
+        if layout.scroll_boxes.is_empty() {
+            return false;
+        }
+        for node in [self.focused_node, self.hovered_node] {
+            let Some(id) = engine.scroll_chain(&self.doc, node).into_iter().find(|&id| engine.can_scroll(id, up)) else { continue };
+            // One climb per focusable through `parent_map` (O(focusables x depth)), never a
+            // document walk per focusable.
+            let holds_focusable = self.focusable_nodes.iter().any(|&f| {
+                let mut cur = self.parent_map.get(&f).copied();
+                let mut steps = 0usize;
+                while let Some(p) = cur {
+                    if p == id {
+                        return true;
+                    }
+                    steps += 1;
+                    if steps > self.parent_map.len() {
+                        break;
+                    }
+                    cur = self.parent_map.get(&p).copied();
+                }
+                false
+            });
+            if holds_focusable {
+                return false;
+            }
+            return self.layout_engine.scroll_box_by(id, if up { -1 } else { 1 });
+        }
+        false
     }
 
     /// Reveals the focused node in the viewport, but ONLY when focus just changed since
@@ -1184,17 +1309,16 @@ impl EventLoop {
         tracing::trace!("Received MouseEvent: col={}, row={}, action={:?}", mouse.col, mouse.row, mouse.action);
 
         // Wheel notches are line-step scrolls, not clicks: intercept before any
-        // coordinate remap or hit-test/activation so a scroll never activates a link.
-        match mouse.button {
-            oxiterm_proto::input::MouseButton::WheelUp => {
-                self.scroll_wheel_lines(true);
-                return true;
-            }
-            oxiterm_proto::input::MouseButton::WheelDown => {
-                self.scroll_wheel_lines(false);
-                return true;
-            }
-            _ => {}
+        // hit-test/activation so a scroll never activates a link. The position (the cell
+        // centre in layout space) picks the box that scrolls.
+        if matches!(mouse.button, oxiterm_proto::input::MouseButton::WheelUp | oxiterm_proto::input::MouseButton::WheelDown) {
+            let up = mouse.button == oxiterm_proto::input::MouseButton::WheelUp;
+            let point = self.layout_engine.last_layout.as_ref().map(|layout| {
+                let (col, row) = self.cell_event_to_layout(layout, mouse.col, mouse.row, dims);
+                (f32::from(col) + 0.5, f32::from(row) + 0.5)
+            });
+            self.scroll_wheel_at(up, point);
+            return true;
         }
         if let Some(layout) = &self.layout_engine.last_layout {
             let (col, row) = self.cell_event_to_layout(layout, mouse.col, mouse.row, dims);
@@ -1241,16 +1365,11 @@ impl EventLoop {
         }
         let dims = *self.session.dims.read();
         tracing::trace!("Received PointerEvent: x={}, y={}, action={:?}", pointer.x, pointer.y, pointer.action);
-        match pointer.button {
-            oxiterm_proto::input::MouseButton::WheelUp => {
-                self.scroll_wheel_lines(true);
-                return true;
-            }
-            oxiterm_proto::input::MouseButton::WheelDown => {
-                self.scroll_wheel_lines(false);
-                return true;
-            }
-            _ => {}
+        if matches!(pointer.button, oxiterm_proto::input::MouseButton::WheelUp | oxiterm_proto::input::MouseButton::WheelDown) {
+            let up = pointer.button == oxiterm_proto::input::MouseButton::WheelUp;
+            let point = self.layout_engine.last_layout.as_ref().map(|layout| self.pointer_to_layout(layout, pointer.x, pointer.y, dims));
+            self.scroll_wheel_at(up, point);
+            return true;
         }
         let (lx, ly) = match &self.layout_engine.last_layout {
             Some(layout) => self.pointer_to_layout(layout, pointer.x, pointer.y, dims),
@@ -1996,7 +2115,11 @@ impl EventLoop {
                     || key.codepoint == '\u{F700}'
                     || key.codepoint == '\u{F703}';
 
-                if is_nav_forward || is_nav_backward {
+                let arrow_scrolled = (key.codepoint == '\u{F700}' || key.codepoint == '\u{F701}')
+                    && self.scroll_box_by_arrow(key.codepoint == '\u{F700}');
+                if arrow_scrolled {
+                    needs_render = true;
+                } else if is_nav_forward || is_nav_backward {
                     // Focus navigation — unconditional (cheap, no render flood risk).
                     if !self.focusable_nodes.is_empty() {
                         let n = self.focusable_nodes.len();
@@ -2090,6 +2213,12 @@ impl EventLoop {
             InputEvent::Xoff => { self.output_paused = true; }
             InputEvent::Xon => { self.output_paused = false; needs_render = true; }
             InputEvent::Refresh => { needs_render = true; }
+            InputEvent::ScrollUp if self.scroll_box_by_key(true) => {
+                needs_render = true;
+            }
+            InputEvent::ScrollDown if self.scroll_box_by_key(false) => {
+                needs_render = true;
+            }
             InputEvent::ScrollUp => {
                 let dims = *self.session.dims.read();
                 let has_scroll = self.total_height > dims.rows;
@@ -2180,6 +2309,13 @@ impl EventLoop {
         let layout_cols = if teletype_level { crate::teletype::page_width(dims.cols) } else { dims.cols };
         // The viewport is the root's minimum height; content can grow past it.
         self.layout_engine.set_viewport_rows(if teletype_level { 1 } else { dims.rows });
+        // A focus change scrolls the boxes around the new focus to show it (once, like the page).
+        if self.focused_node != self.box_reveal_anchor {
+            if let Some(f) = self.focused_node {
+                self.layout_engine.reveal_in_boxes(&self.doc, f);
+            }
+            self.box_reveal_anchor = self.focused_node;
+        }
         let state_guard = self.session.state.read();
         if let Ok(layout) = self.layout_engine.compute(&mut self.doc, layout_cols, if teletype_level { 0 } else { self.scroll_offset }, Some(&*state_guard)) {
         self.total_height = layout.total_height;
@@ -2251,7 +2387,14 @@ impl EventLoop {
                             // scrolled partly out of view is clipped by the client
                             // instead of sticking to row/column 0; skip media that
                             // is entirely outside the viewport.
-                            let visible = content_y + i32::from(content_h) > 0
+                            // Media inside a scroll box must lie wholly in the box: the browser
+                            // overlay is not clipped by the display list.
+                            let in_box = layout.nodes.get(&node_id).is_some_and(|r| {
+                                layout.clips.get(&node_id).is_none_or(|c| {
+                                    r.x >= c.x && r.y >= c.y && r.x + r.width <= c.x + c.width && r.y + r.height <= c.y + c.height
+                                })
+                            });
+                            let visible = in_box && content_y + i32::from(content_h) > 0
                                 && content_y < i32::from(dims.rows)
                                 && content_x + i32::from(content_w) > 0
                                 && content_x < i32::from(dims.cols);
@@ -2325,7 +2468,12 @@ impl EventLoop {
             let (offset_x, offset_y) = layout.get_centering_offset(&self.doc, dims.cols, dims.rows);
             if let Some(rect) = layout.nodes.get(&focused_id).map(|r| r.cells()) {
                 let mid_row_offset = focus_ring_row(&layout.nodes[&focused_id]) + i32::from(offset_y) - i32::from(self.scroll_offset);
-                if mid_row_offset >= 0 && mid_row_offset < viewport_h as i32 {
+                // A focused node inside a scroll box shows its ring only while that row is in the box.
+                let ring_in_clip = layout.clips.get(&focused_id).is_none_or(|c| {
+                    let row = focus_ring_row(&layout.nodes[&focused_id]) as f32 + 0.5;
+                    row >= c.y && row < c.y + c.height
+                });
+                if ring_in_clip && mid_row_offset >= 0 && mid_row_offset < viewport_h as i32 {
                     let mid_row = mid_row_offset as u16;
                     let focus_fg = oxiterm_proto::style::AnsiColor::Color256(51); // bright cyan
                     let focus_bg = oxiterm_proto::style::AnsiColor::Reset;
@@ -5867,5 +6015,328 @@ mod tests {
         }
         let s = String::from_utf8_lossy(&std::mem::take(&mut *out.lock())).to_string();
         assert!(!s.contains("hunter2") && !s.contains("typed-secret"), "the password was printed: {s}");
+    }
+
+    // ---- U.Scroll: scroll boxes (`overflow-y`), wheel routing, keyboard, anchoring ----------
+
+    /// 80x24 page: a 10-row scroll box of 30 clickable rows, an input, and a 40-row filler that
+    /// makes the page itself scrollable. Returns the loop (laid out once) and the box.
+    fn scroll_page() -> (EventLoop, oxiterm_proto::dom::NodeId) {
+        scroll_page_with(40)
+    }
+
+    fn scroll_page_with(filler: usize) -> (EventLoop, oxiterm_proto::dom::NodeId) {
+        let mut src = String::from(r#"<box style="width: 80; height: 24; flex-direction: column;"><box id="sb" style="height: 10; overflow-y: scroll; flex-direction: column;">"#);
+        for i in 1..=30 {
+            src.push_str(&format!(r#"<text event-htmx="inc:hit{i}">row {i}</text>"#));
+        }
+        src.push_str(r#"</box><input bind-value="q" style="height: 3; border-style: single;"/><box style="flex-direction: column;">"#);
+        for i in 1..=filler {
+            src.push_str(&format!("<text>filler {i}</text>"));
+        }
+        src.push_str("</box></box>");
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(&src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.render_frame();
+        let sb = el.doc.arena.iter().find(|(_, n)| n.style.overflow_y.clips()).map(|(id, _)| id).unwrap();
+        (el, sb)
+    }
+
+    fn box_offset(el: &EventLoop, sb: oxiterm_proto::dom::NodeId) -> u16 {
+        el.layout_engine.scroll_info(sb).unwrap().offset
+    }
+
+    fn wheel_at(el: &mut EventLoop, col: u16, row: u16, down: bool) {
+        use oxiterm_proto::input::MouseButton::{WheelDown, WheelUp};
+        el.handle_mouse_event(oxiterm_proto::input::MouseInput {
+            col, row, button: if down { WheelDown } else { WheelUp },
+            action: oxiterm_proto::input::MouseAction::Press, modifiers: Default::default(),
+        });
+        el.render_frame();
+    }
+
+    #[test]
+    fn test_wheel_over_a_box_scrolls_the_box_then_the_page_at_its_end() {
+        let (mut el, sb) = scroll_page();
+        assert_eq!(el.layout_engine.scroll_info(sb).unwrap().max, 20);
+        assert!(el.total_height > 24, "the filler makes the page scrollable");
+        wheel_at(&mut el, 5, 3, true);
+        assert_eq!(box_offset(&el, sb), 3, "one notch over the box = WHEEL_LINE_STEP rows of the box");
+        assert_eq!(el.scroll_offset, 0, "the page stays");
+        for _ in 0..10 {
+            wheel_at(&mut el, 5, 3, true);
+        }
+        assert_eq!(box_offset(&el, sb), 20, "clamped at the end of the box");
+        assert_eq!(el.scroll_offset, 12, "7 notches fill the box, the other 4 go to the page (browser chaining)");
+        // Over the filler (outside the box) the page scrolls and the box is untouched.
+        for _ in 0..4 {
+            wheel_at(&mut el, 5, 20, false);
+        }
+        assert_eq!(el.scroll_offset, 0);
+        assert_eq!(box_offset(&el, sb), 20);
+        // Up over the box scrolls the box back.
+        wheel_at(&mut el, 5, 3, false);
+        assert_eq!(box_offset(&el, sb), 17);
+    }
+
+    #[test]
+    fn test_notches_between_two_frames_add_up() {
+        // A touch flick sends several notches before a frame is drawn.
+        let (mut el, sb) = scroll_page();
+        use oxiterm_proto::input::MouseButton::WheelDown;
+        for _ in 0..4 {
+            el.handle_mouse_event(oxiterm_proto::input::MouseInput {
+                col: 5, row: 3, button: WheelDown, action: oxiterm_proto::input::MouseAction::Press, modifiers: Default::default(),
+            });
+        }
+        el.render_frame();
+        assert_eq!(box_offset(&el, sb), 12);
+    }
+
+    #[test]
+    fn test_clicks_hit_visible_content_only() {
+        let (mut el, sb) = scroll_page();
+        let click = |el: &mut EventLoop, col: u16, row: u16| {
+            el.handle_mouse_event(oxiterm_proto::input::MouseInput {
+                col, row, button: oxiterm_proto::input::MouseButton::Left,
+                action: oxiterm_proto::input::MouseAction::Press, modifiers: Default::default(),
+            });
+        };
+        // Row 1 of the screen (1-based) is "row 1".
+        click(&mut el, 2, 1);
+        assert!(el.session.state.read().get("hit1").is_some(), "visible row activates");
+        // The 11th row is clipped: the cell just below the box (screen row 11) is the input.
+        click(&mut el, 2, 11);
+        assert!(el.session.state.read().get("hit11").is_none(), "clipped content never activates");
+        // Scrolled: row 11 is now the first visible one.
+        el.layout_engine.scroll_box_to(sb, 10);
+        el.render_frame();
+        click(&mut el, 2, 1);
+        assert!(el.session.state.read().get("hit11").is_some());
+        assert!(el.session.state.read().get("hit2").is_none());
+    }
+
+    #[test]
+    fn test_hostile_pointer_wheels_never_panic_or_leave_range() {
+        let (mut el, sb) = scroll_page();
+        use oxiterm_proto::input::{MouseAction, MouseButton, PointerInput};
+        for (x, y) in [(f32::NAN, 3.0), (3.0, f32::NAN), (f32::INFINITY, f32::NEG_INFINITY), (1e30, 1e30), (-1e30, -1e30), (3.0, 1e9), (-5.0, 3.0)] {
+            for button in [MouseButton::WheelDown, MouseButton::WheelUp] {
+                el.handle_pointer_event(PointerInput { x, y, button, action: MouseAction::Press, modifiers: Default::default() });
+                el.render_frame();
+                let b = el.layout_engine.scroll_info(sb).unwrap();
+                assert!(b.offset <= b.max);
+                assert!(el.scroll_offset <= el.total_height);
+            }
+        }
+        // Mouse wheel with huge cell coordinates too.
+        el.handle_mouse_event(oxiterm_proto::input::MouseInput {
+            col: u16::MAX, row: u16::MAX, button: MouseButton::WheelDown, action: MouseAction::Press, modifiers: Default::default(),
+        });
+        el.render_frame();
+        assert!(box_offset(&el, sb) <= 20);
+        // And the engine API itself.
+        el.layout_engine.scroll_box_to(sb, i64::MIN);
+        el.layout_engine.scroll_box_to(sb, i64::MAX);
+        el.layout_engine.scroll_box_by(sb, i32::MAX);
+        el.layout_engine.scroll_box_by(sb, i32::MIN);
+        el.render_frame();
+        assert_eq!(box_offset(&el, sb), 0);
+    }
+
+    #[test]
+    fn test_page_keys_scroll_the_box_even_with_an_input_focused() {
+        // The page itself does not scroll (no filler): the keys go to the box although the input
+        // has the focus.
+        let (mut el, sb) = scroll_page_with(0);
+        assert!(el.total_height <= 24);
+        let input = el.doc.arena.iter().find(|(_, n)| n.tag == oxiterm_proto::dom::NodeTag::Input).map(|(id, _)| id).unwrap();
+        el.focused_node = Some(input);
+        let key = |c: char| InputEvent::KeyPress(oxiterm_proto::input::KeyEvent {
+            codepoint: c, modifiers: Default::default(), kind: oxiterm_proto::input::KeyKind::Press,
+        });
+        el.process_event(key('\u{F72D}')); // PageDown
+        el.render_frame();
+        assert_eq!(box_offset(&el, sb), 9, "a page of the box (10 rows) minus one line of context");
+        el.process_event(key('\u{F72E}')); // PageUp
+        el.render_frame();
+        assert_eq!(box_offset(&el, sb), 0);
+        for _ in 0..4 {
+            el.process_event(key('\u{F72D}'));
+            el.render_frame();
+        }
+        assert_eq!(box_offset(&el, sb), 20, "clamped at the end");
+    }
+
+    #[test]
+    fn test_page_keys_prefer_the_hovered_box_over_a_scrollable_page() {
+        let (mut el, sb) = scroll_page();
+        let key = |c: char| InputEvent::KeyPress(oxiterm_proto::input::KeyEvent {
+            codepoint: c, modifiers: Default::default(), kind: oxiterm_proto::input::KeyKind::Press,
+        });
+        // No focus and no hover in a box: the page scrolls.
+        el.focused_node = None;
+        el.hovered_node = None;
+        el.process_event(key('\u{F72D}'));
+        el.render_frame();
+        assert_eq!(box_offset(&el, sb), 0);
+        assert!(el.scroll_offset > 0);
+        el.scroll_offset = 0;
+        // Pointer over the box: the box scrolls, to its end, then the page takes over.
+        el.handle_mouse_event(oxiterm_proto::input::MouseInput {
+            col: 2, row: 2, button: oxiterm_proto::input::MouseButton::None,
+            action: oxiterm_proto::input::MouseAction::Move, modifiers: Default::default(),
+        });
+        for _ in 0..4 {
+            el.process_event(key('\u{F72D}'));
+            el.render_frame();
+        }
+        assert_eq!(box_offset(&el, sb), 20);
+        assert!(el.scroll_offset > 0, "the box is at its end: the page takes over");
+    }
+
+    #[test]
+    fn test_arrows_scroll_a_box_without_focusable_content_and_otherwise_move_focus() {
+        // No focusable node in the box: Down scrolls it a line (the pointer is over it).
+        let src = r#"<box style="width: 40; height: 12; flex-direction: column;"><box style="height: 4; overflow-y: scroll; flex-direction: column;"><text>a</text><text>b</text><text>c</text><text>d</text><text>e</text><text>f</text><text>g</text><text>h</text></box><box event-htmx="x:y" style="height: 3; border-style: single;"><text>go</text></box></box>"#;
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 40, rows: 12 };
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.render_frame();
+        let sb = el.doc.arena.iter().find(|(_, n)| n.style.overflow_y.clips()).map(|(id, _)| id).unwrap();
+        let down = InputEvent::KeyPress(oxiterm_proto::input::KeyEvent { codepoint: '\u{F701}', modifiers: Default::default(), kind: oxiterm_proto::input::KeyKind::Press });
+        // Nothing hovered or focused in the box: the arrow moves focus.
+        el.process_event(down.clone());
+        assert!(el.focused_node.is_some());
+        assert_eq!(box_offset(&el, sb), 0);
+        // Hover the box (a mouse move over it): the arrow now scrolls it.
+        el.handle_mouse_event(oxiterm_proto::input::MouseInput {
+            col: 2, row: 2, button: oxiterm_proto::input::MouseButton::None,
+            action: oxiterm_proto::input::MouseAction::Move, modifiers: Default::default(),
+        });
+        el.process_event(down);
+        el.render_frame();
+        assert_eq!(box_offset(&el, sb), 1);
+    }
+
+    #[test]
+    fn test_scroll_state_is_forgotten_with_the_page() {
+        let (mut el, sb) = scroll_page();
+        el.layout_engine.scroll_box_to(sb, 7);
+        el.render_frame();
+        assert_eq!(box_offset(&el, sb), 7);
+        el.reset_layout_and_scroll();
+        el.render_frame();
+        assert_eq!(box_offset(&el, sb), 0);
+    }
+
+    // ---- BAD ACTOR 2026-11-30 (U.Scroll) ----
+
+    /// S-04: focus reveal in *nested* scroll boxes uses the node's natural y for every box on
+    /// the path, ignoring the inner box's own offset. Focusing row 25 of an inner box (6 rows)
+    /// that sits inside an outer box (8 rows) scrolls the outer box to where row 25 would be
+    /// without the inner box's clip: the inner box (and the focused button) leave the view.
+    #[test]
+    fn bad_actor_scroll_nested_focus_reveal_overscrolls_outer_box() {
+        let mut src = String::from(r#"<box style="width: 80; height: 24; flex-direction: column;"><box id="outer" style="height: 8; overflow-y: scroll; flex-direction: column;">"#);
+        for i in 1..=5 {
+            src.push_str(&format!("<text>head {i}</text>"));
+        }
+        src.push_str(r#"<box id="inner" style="height: 6; flex-shrink: 0; overflow-y: scroll; flex-direction: column;">"#);
+        for i in 1..=30 {
+            src.push_str(&format!(r#"<text event-htmx="inc:hit{i}">row {i}</text>"#));
+        }
+        src.push_str("</box>");
+        for i in 1..=20 {
+            src.push_str(&format!("<text>tail {i}</text>"));
+        }
+        src.push_str("</box></box>");
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(&src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.render_frame();
+        let target = el
+            .doc
+            .arena
+            .iter()
+            .find(|(_, n)| n.attrs.event_htmx.as_deref() == Some("inc:hit25"))
+            .map(|(id, _)| id)
+            .unwrap();
+        el.focused_node = Some(target);
+        el.render_frame();
+        el.render_frame();
+        let layout = el.layout_engine.last_layout.clone().unwrap();
+        let r = layout.nodes.get(&target).copied();
+        let c = layout.clips.get(&target).copied();
+        let visible = match (r, c) {
+            (Some(r), Some(c)) => r.y >= c.y && r.y + r.height <= c.y + c.height,
+            _ => false,
+        };
+        assert!(visible, "focused row 25 must be visible after the reveal: rect {r:?}, clip {c:?}, boxes {:?}",
+            layout.scroll_boxes.iter().map(|b| (b.offset, b.max)).collect::<Vec<_>>());
+    }
+
+    /// Held: a row of an inner box clipped away by the *outer* box never takes a click
+    /// (clip = intersection of both viewports).
+    #[test]
+    fn bad_actor_scroll_nested_clip_blocks_hidden_clicks() {
+        let mut src = String::from(r#"<box style="width: 80; height: 24; flex-direction: column;"><box style="height: 4; overflow-y: scroll; flex-direction: column;">"#);
+        src.push_str(r#"<text>head</text><box style="height: 10; flex-shrink: 0; overflow-y: scroll; flex-direction: column;">"#);
+        for i in 1..=30 {
+            src.push_str(&format!(r#"<text event-htmx="inc:hit{i}">row {i}</text>"#));
+        }
+        src.push_str("</box></box><text>below</text></box>");
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(&src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.render_frame();
+        for row in 0..24u16 {
+            el.handle_mouse_event(oxiterm_proto::input::MouseInput {
+                col: 2, row, button: oxiterm_proto::input::MouseButton::Left,
+                action: oxiterm_proto::input::MouseAction::Press, modifiers: Default::default(),
+            });
+        }
+        for i in 4..=30 {
+            assert!(el.session.state.read().get(&format!("hit{i}")).is_none(), "row {i} is outside the outer box and was clicked");
+        }
+    }
+
+    /// S-05: an arrow key over a scroll box with no focusable inside computes
+    /// `scroll_chain` (a full DFS of the document) for *every* focusable of the page:
+    /// O(focusables x nodes) per key press. 10x the buttons costs far more than 10x the time.
+    #[test]
+    fn bad_actor_scroll_arrow_key_cost_is_quadratic() {
+        fn run(buttons: usize) -> std::time::Duration {
+            let mut src = String::from(r#"<box style="width: 80; flex-direction: column;"><box style="height: 10; overflow-y: scroll; flex-direction: column;">"#);
+            for i in 1..=40 {
+                src.push_str(&format!("<text>row {i}</text>"));
+            }
+            src.push_str(r#"</box><box style="flex-direction: column;">"#);
+            for i in 0..buttons {
+                src.push_str(&format!(r#"<button event-htmx="b{i}">b</button>"#));
+            }
+            src.push_str("</box></box>");
+            let session = test_session();
+            *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+            let doc = oxiterm_renderer::parser::THTMLParser::parse(&src).unwrap();
+            let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+            el.render_frame();
+            let row = el.doc.arena.iter().find(|(_, n)| n.text.as_deref().is_some_and(|t| t.contains("row 3"))).map(|(id, _)| id);
+            el.focused_node = None;
+            el.hovered_node = row;
+            let t = std::time::Instant::now();
+            for _ in 0..5 {
+                let _ = el.scroll_box_by_arrow(false);
+            }
+            t.elapsed()
+        }
+        let small = run(150);
+        let big = run(1500);
+        assert!(big < small * 30, "arrow-key cost grows quadratically: 150 buttons {small:?}, 1500 buttons {big:?} (5 key presses)");
     }
 }

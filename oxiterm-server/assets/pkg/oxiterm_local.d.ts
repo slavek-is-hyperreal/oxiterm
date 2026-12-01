@@ -16,6 +16,12 @@ export class LocalApp {
      */
     action_reply(id: number, json: string): boolean;
     /**
+     * The bridge reports request `id`: kind 1 head (`status` = HTTP status), 2 body text,
+     * 3 end, 4 error (`status` = 1 network, 2 timeout, 3 too large, 4 redirect, 6 bad response).
+     * False for a stale id. Call `pump` afterwards.
+     */
+    http_event(id: number, kind: number, status: number, text: string): boolean;
+    /**
      * Feeds one web-protocol input message (0x01/0x02/0x03/0x04/0x10/0x11/0x31).
      */
     input(bytes: Uint8Array | number[], now_ms: number): void;
@@ -31,7 +37,7 @@ export class LocalApp {
      * `pages_json` is the server's page index (`{"pages": {"path": "THTML text", ...}, "dirs": [...]}`); times are
      * `performance.now()` milliseconds.
      */
-    constructor(pages_json: string, start_page: string, cols: number, rows: number, mobile: boolean, actions: boolean, app_token: string, now_ms: number);
+    constructor(pages_json: string, start_page: string, cols: number, rows: number, mobile: boolean, actions: boolean, app_token: string, env_json: string, now_ms: number);
     /**
      * Milliseconds until `pump` is next due, or `None` (`undefined` in JS) when idle.
      */
@@ -46,9 +52,20 @@ export class LocalApp {
      */
     repaint(term: WebTerminal): void;
     /**
+     * The page script's last error (compile error, trap, refused capability) or `undefined`.
+     * The page logs it to the console: in local mode the visitor runs the code themselves.
+     */
+    script_error(): string | undefined;
+    /**
      * Actions to forward to the proxy: `[{"id":n,"body":"<json payload>"}]`.
      */
     take_actions(): string;
+    /**
+     * `host:http` work for the page's `fetch` bridge, as JSON:
+     * `[{"id":n,"op":"fetch","method","url","headers":[[name,value]],"body","stream","timeout_ms"}]`
+     * and `{"id":n,"op":"cancel"}`. The URL was validated against the allowlist by the core.
+     */
+    take_http(): string;
     /**
      * Side-channel messages since the last call: `[u32le len][bytes]` repeated. Same tags as
      * the WebSocket protocol (0x30, 0x33..0x35, 0x37, 0x21) plus local-only 0xE0.
@@ -147,14 +164,17 @@ export interface InitOutput {
     readonly local_fonts_json: () => [number, number];
     readonly localapp_action_failed: (a: number, b: number) => void;
     readonly localapp_action_reply: (a: number, b: number, c: number, d: number) => number;
+    readonly localapp_http_event: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
     readonly localapp_input: (a: number, b: number, c: number, d: number) => void;
     readonly localapp_media_refresh: (a: number) => void;
     readonly localapp_mount_asset: (a: number, b: number, c: number, d: number, e: number) => number;
-    readonly localapp_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
+    readonly localapp_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number, number];
     readonly localapp_next_delay_ms: (a: number, b: number) => [number, number];
     readonly localapp_pump: (a: number, b: number, c: number) => void;
     readonly localapp_repaint: (a: number, b: number) => void;
+    readonly localapp_script_error: (a: number) => [number, number];
     readonly localapp_take_actions: (a: number) => [number, number];
+    readonly localapp_take_http: (a: number) => [number, number];
     readonly localapp_take_messages: (a: number) => [number, number];
     readonly playground_mount_asset: (a: number, b: number, c: number, d: number) => void;
     readonly playground_render: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];

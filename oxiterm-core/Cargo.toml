@@ -22,3 +22,6 @@ anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 parking_lot = { workspace = true }
+
+[dev-dependencies]
+url = "2"

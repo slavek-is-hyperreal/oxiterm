@@ -171,6 +171,16 @@ fn aria_node(
 ) -> Option<AriaNode> {
     // No layout rect: hidden (bind-show / display none); the whole subtree goes with it.
     let rect = layout.nodes.get(&n.id)?;
+    // Inside a scroll box only the visible part is exposed: a node cut by the box edge is
+    // reported as its visible part (the browser overlay must not reach over the box edge).
+    let clipped;
+    let rect = match layout.clips.get(&n.id) {
+        Some(c) => {
+            clipped = rect.intersect(c);
+            &clipped
+        }
+        None => rect,
+    };
     let node = doc.arena.get(n.id)?;
     let fixed = node.style.position == oxiterm_proto::style::Position::Fixed;
     let (ox, oy) = if fixed { (fixed_origin.0 as i32, fixed_origin.1 as i32) } else { start };
@@ -374,6 +384,15 @@ impl AriaCache {
             Self::put_str(out, &node.attrs.input_type);
             out.push(node.attrs.event_htmx.is_some() as u8);
             out.push((node.style.position == oxiterm_proto::style::Position::Fixed) as u8);
+            match layout.clips.get(&id) {
+                None => out.push(0),
+                Some(c) => {
+                    out.push(1);
+                    for v in [c.x, c.y, c.width, c.height] {
+                        out.extend_from_slice(&v.to_bits().to_le_bytes());
+                    }
+                }
+            }
             match layout.nodes.get(&id) {
                 None => out.push(0),
                 Some(r) => {
@@ -708,6 +727,28 @@ mod tests {
         let mut all = Vec::new();
         flatten(&tree, &mut all);
         assert!(all.iter().all(|n| n.role == "application"), "subtree of a hidden group must vanish");
+    }
+
+    #[test]
+    fn aria_reports_only_the_visible_part_of_a_node_cut_by_a_scroll_box() {
+        let (doc, mut layout) = aria_fixture(ARIA_HTML);
+        let tree = build_aria_tree(&doc, &layout, (0, 0), (0, 0));
+        let mut all = Vec::new();
+        flatten(&tree, &mut all);
+        let button = all.iter().find(|n| n.role == "button").copied().unwrap();
+        let (id, full) = (NodeId(button.id as _), (button.x, button.y, button.w, button.h));
+        assert!(full.2 > 2.0 && full.3 >= 1.0);
+        // The box edge cuts the button: only 2 columns of it show, and the cache key sees the clip.
+        let mut cache = AriaCache::default();
+        let before = cache.json(&doc, &layout, None, (0, 0), (0, 0)).to_string();
+        layout.clips.insert(id, oxiterm_renderer::Rect { x: full.0, y: full.1, width: 2.0, height: full.3 });
+        let after = cache.json(&doc, &layout, None, (0, 0), (0, 0)).to_string();
+        assert_ne!(before, after, "a clip change must not be served from the cache");
+        let tree = build_aria_tree(&doc, &layout, (0, 0), (0, 0));
+        let mut all = Vec::new();
+        flatten(&tree, &mut all);
+        let b = all.iter().find(|n| n.role == "button").copied().unwrap();
+        assert_eq!((b.x, b.w), (full.0, 2.0));
     }
 
     #[test]

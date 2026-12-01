@@ -103,6 +103,8 @@ Rules can be restricted to one render backend with a media block in the `<style>
 | `position` | `static` (default), `relative`, `absolute`, `fixed` | Positioning model. `absolute` removes element from normal flow, positioned relative to nearest positioned ancestor. `fixed` positions relative to viewport origin and does not expand scroll range. |
 | `top` \| `right` \| `bottom` \| `left` | Integer | Offset in character cells used with positioned elements. |
 | `z-index` | Integer | Stacking context layer order. Higher values are painted on top of lower values and take precedence in mouse hit-testing. |
+| `overflow-y` (also `overflow`) | `visible` (default), `hidden`, `scroll`, `auto` | What a `<box>` does with content taller than itself. `hidden` clips it. `scroll` and `auto` clip it and let the user scroll it (see section 5b): both reserve the last column inside the box for a scrollbar, which `auto` draws only while the content overflows. The box needs a height (`height`, or `flex` in a fixed-height parent). |
+| `scroll-anchor` | `auto` (default), `end` | On a scrolling box: `end` keeps the view at the bottom while content is added, as long as the view is at the bottom. A view the user scrolled up never moves. |
 | `opacity` | Decimal `0.0` - `1.0` | Opacity factor of element. |
 | `transition` | `<prop> <duration> [easing] [delay]` | Declares smooth animated transitions on property changes (e.g. `transition: width 300ms ease-out, left 200ms spring(120, 12, 1);`). |
 
@@ -174,6 +176,25 @@ OxiTerm supports standard CSS positioning paradigms:
 ### Layering and Hit-Testing (`z-index`)
 * Elements with a higher `z-index` are drawn on top of elements with a lower `z-index`.
 * **Hit-Testing Invariant:** Clicks and pointer interactions are evaluated in reverse visual paint order (`paint_order.rev()`). This ensures that floating windows, popups, and dropdown menus with high `z-index` receive clicks first, even when covering elements underneath.
+
+### 5b. Scrolling boxes (`overflow-y`, `scroll-anchor`)
+
+`overflow-y: scroll` (or `auto`) on a `<box>` makes it a scroll container, the same in the terminal (SSH and web cell mode), in GUI mode and in local mode:
+
+* **Layout.** The content is laid out once at its natural height (it does not shrink to fit); the box keeps the height you gave it, clips the content to its inside (inside the border and padding, minus the scrollbar column) and shows a window of it. Scrolling never re-solves the layout; a change of the offset only moves the window. A page that is taller than the box does not grow with the hidden content, and a box with an explicit `height` does not shrink in a crowded parent.
+* **Scrollbar.** One column inside the right edge of the box: a dim track and a lighter thumb (cells in the terminal, rounded in GUI mode). Drawn after the content, so it is on top of it.
+* **Input.** The wheel and a one-finger drag over the box scroll that box (3 rows per notch). The innermost scrollable box under the pointer that can still move that way takes the notch; when it is at its end (or there is none), the next box outwards does, and at last the page (browser behaviour). Page-Up / Page-Down scroll a box by one view minus a line, also while a text input has the focus: the box that holds the focus, else the box under the pointer, else (when the page itself cannot move that way) the first box of the page. Arrow Up / Down scroll a box by one line when the pointer is over it (or the focus is in it) and it holds nothing focusable; otherwise they move the focus as always. When the focus moves into a box (Tab), the box scrolls just enough to show the focused node.
+* **Hit testing and painting.** Content outside the box is not painted and cannot be clicked, hovered or focused by the pointer; the focus ring is drawn only while its row is inside the box; the ARIA mirror lists the visible part only (a node cut by the box edge is reported as its visible part).
+* **`scroll-anchor: end`.** The box starts at the bottom and follows its content when it grows, as long as it is at the bottom. When the user scrolls up, new content does not move the view; scrolling back to the bottom re-attaches it. It is the layout of a chat transcript above a fixed input bar.
+* **Limits.** Offsets are whole cells, clamped to `0..=ceil(content - view)` (a huge, negative or NaN request from a client changes nothing outside that range); a content extent past 65535 rows is cut at that. The scroll state of a box lives in the page session (it is forgotten when the page is left) and is not visible to scripts.
+* **Not supported.** `overflow-x` (horizontal scrolling), `overflow` on the page root, a media element (`<img>`, `<video>`) that is only partly inside a box (it is hidden until it fits), snap points.
+
+```html
+<box style="height: 12; flex-direction: column; overflow-y: scroll; scroll-anchor: end;">
+    <text class="msg" bind-state="m1" bind-show="m1"> </text>
+    <text class="msg" bind-state="m2" bind-show="m2"> </text>
+</box>
+```
 
 ---
 

@@ -12,6 +12,38 @@ use oxiterm_proto::style::{AnsiColor, BorderChars};
 /// Rasterizer painting display lists into character cells.
 pub struct CellSink;
 
+/// The cells a write may touch: `[x0, x1) x [y0, y1)`. The whole plane unless a
+/// [`DisplayItem::PushClip`] is active.
+#[derive(Clone, Copy)]
+struct Clip {
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+}
+
+impl Clip {
+    const ALL: Clip = Clip { x0: i32::MIN, y0: i32::MIN, x1: i32::MAX, y1: i32::MAX };
+
+    /// A pushed rectangle, in cells: the cells whose centre lies inside it.
+    fn of(rect: RectF) -> Clip {
+        // Cell c spans [c, c+1); it is inside when its centre c + 0.5 is in [x, x + w).
+        let lo = |v: f32| (v - 0.5).ceil().clamp(-1.0e9, 1.0e9) as i32;
+        let (x0, y0) = (lo(rect.x), lo(rect.y));
+        let (x1, y1) = (lo(rect.x + rect.w), lo(rect.y + rect.h));
+        Clip { x0, y0, x1: x1.max(x0), y1: y1.max(y0) }
+    }
+
+    fn and(self, o: Clip) -> Clip {
+        Clip { x0: self.x0.max(o.x0), y0: self.y0.max(o.y0), x1: self.x1.min(o.x1), y1: self.y1.min(o.y1) }
+    }
+
+    #[inline]
+    fn has(self, x: i32, y: i32) -> bool {
+        x >= self.x0 && x < self.x1 && y >= self.y0 && y < self.y1
+    }
+}
+
 impl CellSink {
     /// Paints `list` into `buffer` in list order. `legacy` is invoked for every
     /// [`DisplayItem::Legacy`] item at its position in the list.
@@ -20,22 +52,73 @@ impl CellSink {
         buffer: &mut CellBuffer,
         mut legacy: impl FnMut(NodeId, RectF, &mut CellBuffer),
     ) {
+        // Clips nest by intersection; the innermost is `clip`.
+        let mut stack: Vec<Clip> = Vec::new();
+        let mut clip = Clip::ALL;
         for item in &list.items {
             match item {
-                DisplayItem::Fill { rect, fg, bg, .. } => Self::fill(buffer, *rect, *fg, *bg),
+                DisplayItem::Fill { rect, fg, bg, .. } => Self::fill(buffer, clip, *rect, *fg, *bg),
                 DisplayItem::Border { rect, chars, fg, bg, .. } => {
-                    Self::border(buffer, *rect, chars, *fg, *bg)
+                    Self::border(buffer, clip, *rect, chars, *fg, *bg)
                 }
-                DisplayItem::Text { origin, clip, glyphs, fg, bg, mods, shaped: None, .. } => {
-                    Self::text(buffer, origin.x as i32, origin.y as i32, *clip, glyphs, *fg, *bg, *mods)
+                DisplayItem::Text { origin, clip: text_clip, glyphs, fg, bg, mods, shaped: None, .. } => {
+                    Self::text(buffer, clip, origin.x as i32, origin.y as i32, *text_clip, glyphs, *fg, *bg, *mods)
                 }
                 DisplayItem::Text { origin, glyphs, fg, bg, mods, shaped: Some(_), .. } => {
-                    Self::shaped_text(buffer, *origin, glyphs, *fg, *bg, *mods)
+                    Self::shaped_text(buffer, clip, *origin, glyphs, *fg, *bg, *mods)
                 }
-                DisplayItem::Legacy { node, content } => legacy(*node, *content, buffer),
-                DisplayItem::CellGrid { rect, cells } => Self::grid(buffer, *rect, cells),
+                DisplayItem::Legacy { node, content } => {
+                    if clip.x0 == i32::MIN {
+                        legacy(*node, *content, buffer)
+                    } else {
+                        // The legacy painter writes anywhere in its content rect: keep what
+                        // lies outside the clip as it was.
+                        let saved = Self::save_rect(buffer, *content);
+                        legacy(*node, *content, buffer);
+                        Self::restore_outside(buffer, &saved, clip);
+                    }
+                }
+                DisplayItem::CellGrid { rect, cells } => Self::grid(buffer, clip, *rect, cells),
+                DisplayItem::PushClip { rect } => {
+                    stack.push(clip);
+                    clip = clip.and(Clip::of(*rect));
+                }
+                DisplayItem::PopClip => {
+                    if let Some(prev) = stack.pop() {
+                        clip = prev;
+                    }
+                }
                 // Vector paths are GUI-only; a terminal cannot draw them.
-                DisplayItem::Path { .. } | DisplayItem::PushClip { .. } | DisplayItem::PopClip => {}
+                DisplayItem::Path { .. } => {}
+            }
+        }
+    }
+
+    /// The cells of `rect` (clamped to the buffer), row-major, with their origin.
+    fn save_rect(buffer: &CellBuffer, rect: RectF) -> (i32, i32, i32, Vec<Cell>) {
+        let x0 = (rect.x as i32).clamp(0, i32::from(buffer.width));
+        let y0 = (rect.y as i32).clamp(0, i32::from(buffer.height));
+        let x1 = (rect.x as i32).saturating_add(rect.w as i32).clamp(x0, i32::from(buffer.width));
+        let y1 = (rect.y as i32).saturating_add(rect.h as i32).clamp(y0, i32::from(buffer.height));
+        let mut cells = Vec::with_capacity(((x1 - x0) * (y1 - y0)).max(0) as usize);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                cells.push(buffer.cells[y as usize * buffer.width as usize + x as usize]);
+            }
+        }
+        (x0, y0, x1 - x0, cells)
+    }
+
+    /// Puts back the saved cells that lie outside `clip`.
+    fn restore_outside(buffer: &mut CellBuffer, saved: &(i32, i32, i32, Vec<Cell>), clip: Clip) {
+        let (x0, y0, w, cells) = saved;
+        if *w <= 0 {
+            return;
+        }
+        for (i, c) in cells.iter().enumerate() {
+            let (x, y) = (x0 + (i as i32 % w), y0 + (i as i32 / w));
+            if !clip.has(x, y) {
+                buffer.set(x as u16, y as u16, *c);
             }
         }
     }
@@ -93,13 +176,13 @@ impl CellSink {
     }
 
     #[inline]
-    fn set(buffer: &mut CellBuffer, x: i32, y: i32, cell: Cell) {
-        if x >= 0 && x < buffer.width as i32 && y >= 0 && y < buffer.height as i32 {
+    fn set(buffer: &mut CellBuffer, clip: Clip, x: i32, y: i32, cell: Cell) {
+        if clip.has(x, y) && x >= 0 && x < buffer.width as i32 && y >= 0 && y < buffer.height as i32 {
             buffer.set(x as u16, y as u16, cell);
         }
     }
 
-    fn grid(buffer: &mut CellBuffer, rect: RectF, cells: &[GridCell]) {
+    fn grid(buffer: &mut CellBuffer, clip: Clip, rect: RectF, cells: &[GridCell]) {
         let (x0, y0, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
         if w <= 0 || h <= 0 {
             return;
@@ -111,6 +194,7 @@ impl CellSink {
                 };
                 Self::set(
                     buffer,
+                    clip,
                     x0.saturating_add(x),
                     y0.saturating_add(y),
                     Cell {
@@ -129,7 +213,7 @@ impl CellSink {
         }
     }
 
-    fn fill(buffer: &mut CellBuffer, rect: RectF, fg: AnsiColor, bg: AnsiColor) {
+    fn fill(buffer: &mut CellBuffer, clip: Clip, rect: RectF, fg: AnsiColor, bg: AnsiColor) {
         let (x0, y0, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
         if w <= 0 || h <= 0 {
             return;
@@ -142,6 +226,7 @@ impl CellSink {
             for x in x_start..x_end {
                 Self::set(
                     buffer,
+                    clip,
                     x0.saturating_add(x),
                     y0.saturating_add(y),
                     Cell { ch: ' ', fg, bg, ..Default::default() },
@@ -150,14 +235,14 @@ impl CellSink {
         }
     }
 
-    fn border(buffer: &mut CellBuffer, rect: RectF, c: &BorderChars, fg: AnsiColor, bg: AnsiColor) {
+    fn border(buffer: &mut CellBuffer, clip: Clip, rect: RectF, c: &BorderChars, fg: AnsiColor, bg: AnsiColor) {
         let (x0, y0, w, h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
         if w <= 0 || h <= 0 {
             return;
         }
         let (bw, bh) = (i32::from(buffer.width), i32::from(buffer.height));
         let mut put = |x: i32, y: i32, ch: char| {
-            Self::set(buffer, x, y, Cell { ch, fg, bg, ..Default::default() });
+            Self::set(buffer, clip, x, y, Cell { ch, fg, bg, ..Default::default() });
         };
 
         let right = x0.saturating_add(w - 1);
@@ -201,26 +286,27 @@ impl CellSink {
     #[allow(clippy::too_many_arguments)]
     /// Shaped (proportional) run: each glyph's first char in the one cell
     /// `(floor(origin.x + g.x), floor(origin.y + g.y))`; no continuation cells, no cluster tail.
-    fn shaped_text(buffer: &mut CellBuffer, origin: crate::render::display_list::PointF, glyphs: &[Glyph], fg: AnsiColor, bg: AnsiColor, mods: Modifiers) {
+    fn shaped_text(buffer: &mut CellBuffer, clip: Clip, origin: crate::render::display_list::PointF, glyphs: &[Glyph], fg: AnsiColor, bg: AnsiColor, mods: Modifiers) {
         for g in glyphs {
             let x = (origin.x + g.x).floor() as i32;
             let y = (origin.y + g.y).floor() as i32;
             let cell = Cell { ch: g.ch, fg, bg, bold: mods.bold, underline: mods.underline, italic: mods.italic, reverse: false, blink: false, skip: false };
-            Self::set(buffer, x, y, cell);
+            Self::set(buffer, clip, x, y, cell);
         }
     }
 
     fn text(
         buffer: &mut CellBuffer,
+        clip: Clip,
         ox: i32,
         oy: i32,
-        clip: RectF,
+        text_clip: RectF,
         glyphs: &[Glyph],
         fg: AnsiColor,
         bg: AnsiColor,
         mods: Modifiers,
     ) {
-        let clip_right = (clip.x + clip.w) as i32;
+        let clip_right = (text_clip.x + text_clip.w) as i32;
         let style = |ch: char| Cell {
             ch,
             fg,
@@ -235,11 +321,11 @@ impl CellSink {
         for g in glyphs {
             let x = ox.saturating_add(g.x as i32);
             let y = oy.saturating_add(g.y as i32);
-            Self::set(buffer, x, y, style(g.ch));
+            Self::set(buffer, clip, x, y, style(g.ch));
             // Continuation cells of wide glyphs: styled spaces, clipped on the right edge.
             for i in 1..(g.advance as i32) {
                 if x.saturating_add(i) < clip_right {
-                    Self::set(buffer, x.saturating_add(i), y, style(' '));
+                    Self::set(buffer, clip, x.saturating_add(i), y, style(' '));
                 }
             }
         }

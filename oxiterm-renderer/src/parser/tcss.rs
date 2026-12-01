@@ -96,6 +96,10 @@ pub enum Declaration {
     Left(f32),
     /// Stacking order layer priority.
     ZIndex(i32),
+    /// `overflow-y` / `overflow`.
+    OverflowY(oxiterm_proto::style::OverflowY),
+    /// `scroll-anchor`.
+    ScrollAnchor(oxiterm_proto::style::ScrollAnchor),
     /// Corner radius in cells (GUI only).
     BorderRadius(f32),
     /// Transition specification declarations.
@@ -327,6 +331,8 @@ pub fn apply_declaration(style: &mut oxiterm_proto::style::ComputedStyle, decl: 
         Declaration::Bottom(v) => style.bottom = Some(*v),
         Declaration::Left(v) => style.left = Some(*v),
         Declaration::ZIndex(v) => style.z_index = Some(*v),
+        Declaration::OverflowY(v) => style.overflow_y = *v,
+        Declaration::ScrollAnchor(v) => style.scroll_anchor = *v,
         Declaration::BorderRadius(v) => style.border_radius = Some(*v),
         Declaration::Transition(v) => style.transitions = v.clone(),
         Declaration::FontFamily(f) => style.font.family = Some(*f),
@@ -688,6 +694,24 @@ fn parse_declaration(input: &str) -> IResult<&str, Option<Declaration>> {
         "z-index" => match val_str.parse::<i32>() {
             Ok(v) => Some(Declaration::ZIndex(v)),
             Err(_) => {
+                tracing::warn!("Unknown TCSS property value for {}: {}", key, val_str);
+                Some(Declaration::Unknown(format!("{key}: {val_str}")))
+            }
+        },
+        "overflow-y" | "overflow" => match val_str {
+            "visible" => Some(Declaration::OverflowY(oxiterm_proto::style::OverflowY::Visible)),
+            "hidden" | "clip" => Some(Declaration::OverflowY(oxiterm_proto::style::OverflowY::Hidden)),
+            "scroll" => Some(Declaration::OverflowY(oxiterm_proto::style::OverflowY::Scroll)),
+            "auto" => Some(Declaration::OverflowY(oxiterm_proto::style::OverflowY::Auto)),
+            _ => {
+                tracing::warn!("Unknown TCSS property value for {}: {}", key, val_str);
+                Some(Declaration::Unknown(format!("{key}: {val_str}")))
+            }
+        },
+        "scroll-anchor" => match val_str {
+            "end" => Some(Declaration::ScrollAnchor(oxiterm_proto::style::ScrollAnchor::End)),
+            "auto" | "none" => Some(Declaration::ScrollAnchor(oxiterm_proto::style::ScrollAnchor::Auto)),
+            _ => {
                 tracing::warn!("Unknown TCSS property value for {}: {}", key, val_str);
                 Some(Declaration::Unknown(format!("{key}: {val_str}")))
             }

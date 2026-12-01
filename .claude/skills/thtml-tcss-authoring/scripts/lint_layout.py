@@ -52,6 +52,9 @@ ENUM_PROPS = {
     },
     "wrap": {"word", "none"},
     "border-style": {"single", "double", "rounded"},
+    "overflow-y": {"visible", "hidden", "clip", "scroll", "auto"},
+    "overflow": {"visible", "hidden", "clip", "scroll", "auto"},
+    "scroll-anchor": {"auto", "none", "end"},
 }
 
 COLOR_PROPS = {"fg", "color", "bg", "background-color", "border", "border-color"}

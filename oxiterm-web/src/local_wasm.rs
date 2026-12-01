@@ -4,8 +4,76 @@
 
 use wasm_bindgen::prelude::*;
 
+use std::sync::Arc;
+
+use oxiterm_core::script::PageScriptEnv;
+use oxiterm_core::script_net::{HttpIn, HttpOut, MemoryStorage, StorageBackend, StorageError};
+
 use crate::local::{LocalConfig, LocalSession};
 use crate::WebTerminal;
+
+/// `host:storage@1` in the browser: `window.localStorage`, every call wrapped (it throws in
+/// private windows, with blocked site data, or when the quota is full). When it cannot be used
+/// at all the session falls back to memory: it works until the tab closes and reports
+/// `persistent() == false`.
+#[derive(Debug)]
+struct BrowserStorage {
+    mem: MemoryStorage,
+    use_browser: bool,
+}
+
+impl BrowserStorage {
+    fn new() -> Self {
+        let use_browser = Self::local().is_some_and(|s| {
+            let probe = "oxiterm.oxs.__probe";
+            s.set_item(probe, "1").is_ok() && s.remove_item(probe).is_ok()
+        });
+        Self { mem: MemoryStorage::new(), use_browser }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn local() -> Option<web_sys::Storage> {
+        web_sys::window()?.local_storage().ok().flatten()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn local() -> Option<web_sys::Storage> {
+        None
+    }
+}
+
+impl StorageBackend for BrowserStorage {
+    fn get(&self, key: &str) -> Result<Option<String>, StorageError> {
+        if !self.use_browser {
+            return self.mem.get(key);
+        }
+        Self::local().ok_or(StorageError::Unavailable)?.get_item(key).map_err(|_| StorageError::Unavailable)
+    }
+    fn set(&self, key: &str, value: &str) -> Result<(), StorageError> {
+        if !self.use_browser {
+            return self.mem.set(key, value);
+        }
+        Self::local().ok_or(StorageError::Unavailable)?.set_item(key, value).map_err(|_| StorageError::Quota)
+    }
+    fn remove(&self, key: &str) -> Result<(), StorageError> {
+        if !self.use_browser {
+            return self.mem.remove(key);
+        }
+        Self::local().ok_or(StorageError::Unavailable)?.remove_item(key).map_err(|_| StorageError::Unavailable)
+    }
+    fn keys(&self) -> Result<Vec<String>, StorageError> {
+        if !self.use_browser {
+            return self.mem.keys();
+        }
+        let s = Self::local().ok_or(StorageError::Unavailable)?;
+        let n = s.length().map_err(|_| StorageError::Unavailable)?;
+        // Only this tab's own prefix matters to the host; foreign keys are listed but never read.
+        Ok((0..n).filter_map(|i| s.key(i).ok().flatten()).collect())
+    }
+    fn persistent(&self) -> bool {
+        self.use_browser
+    }
+}
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
@@ -44,6 +112,7 @@ impl LocalApp {
         mobile: bool,
         actions: bool,
         app_token: &str,
+        env_json: &str,
         now_ms: f64,
     ) -> Result<LocalApp, String> {
         install_panic_hook();
@@ -64,7 +133,19 @@ impl LocalApp {
             })
             .unwrap_or_default();
         let cfg = LocalConfig { start_page: start_page.to_string(), cols, rows, mobile, actions, app_token: app_token.to_string() };
-        Ok(LocalApp { s: LocalSession::new_with_assets(&cfg, pages, dirs, scripts, now_ms)? })
+        // `{"http_allow": ["host", ...] | null, "http_loopback_test": false}`: what the server
+        // allows page scripts to reach. Anything malformed means "nothing".
+        let env_v: serde_json::Value = serde_json::from_str(env_json).unwrap_or(serde_json::Value::Null);
+        let http_allow = env_v["http_allow"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|h| h.as_str().map(str::to_string)).collect::<Vec<_>>());
+        let env = PageScriptEnv {
+            storage: Some(Arc::new(BrowserStorage::new()) as Arc<dyn StorageBackend>),
+            http_allow,
+            http_loopback_test: env_v["http_loopback_test"].as_bool().unwrap_or(false),
+            http_limits: None,
+        };
+        Ok(LocalApp { s: LocalSession::new_with_env(&cfg, pages, dirs, scripts, env, now_ms)? })
     }
 
     /// Feeds one web-protocol input message (0x01/0x02/0x03/0x04/0x10/0x11/0x31).
@@ -128,6 +209,47 @@ impl LocalApp {
     /// Action `id` failed (network, non-200): no response, like a dead App Server.
     pub fn action_failed(&mut self, id: u32) {
         self.s.action_failed(id);
+    }
+
+    /// The page script's last error (compile error, trap, refused capability) or `undefined`.
+    /// The page logs it to the console: in local mode the visitor runs the code themselves.
+    pub fn script_error(&self) -> Option<String> {
+        self.s.script_error()
+    }
+
+    /// `host:http` work for the page's `fetch` bridge, as JSON:
+    /// `[{"id":n,"op":"fetch","method","url","headers":[[name,value]],"body","stream","timeout_ms"}]`
+    /// and `{"id":n,"op":"cancel"}`. The URL was validated against the allowlist by the core.
+    pub fn take_http(&mut self) -> String {
+        let list: Vec<serde_json::Value> = self
+            .s
+            .take_http()
+            .into_iter()
+            .map(|o| match o {
+                HttpOut::Fetch { id, method, url, headers, body, stream, timeout_ms } => serde_json::json!({
+                    "id": id, "op": "fetch", "method": method, "url": url, "headers": headers, "body": body, "stream": stream, "timeout_ms": timeout_ms
+                }),
+                HttpOut::Cancel { id } => serde_json::json!({ "id": id, "op": "cancel" }),
+            })
+            .collect();
+        serde_json::Value::Array(list).to_string()
+    }
+
+    /// The bridge reports request `id`: kind 1 head (`status` = HTTP status), 2 body text,
+    /// 3 end, 4 error (`status` = 1 network, 2 timeout, 3 too large, 4 redirect, 6 bad response).
+    /// False for a stale id. Call `pump` afterwards.
+    pub fn http_event(&mut self, id: f64, kind: u8, status: u16, text: &str) -> bool {
+        if !(id.is_finite() && id >= 0.0 && id < 9.0e15) {
+            return false;
+        }
+        let ev = match kind {
+            1 => HttpIn::Head { status },
+            2 => HttpIn::Data(text.to_string()),
+            3 => HttpIn::End,
+            4 => HttpIn::Error(i32::from(status)),
+            _ => return false,
+        };
+        self.s.http_event(id as u64, ev)
     }
 
     /// Hands a fetched diagram file (`assets/flow.mmd`) to the core's virtual file system.

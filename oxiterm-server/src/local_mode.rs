@@ -64,6 +64,28 @@ pub fn enabled() -> bool {
     matches!(std::env::var("OXITERM_LOCAL_MODE").as_deref(), Ok("1") | Ok("true"))
 }
 
+/// `OXITERM_HTTP_ALLOW`: comma-separated hosts (`host`, `host:port`, `https://host[:port]`) that
+/// page scripts of the local mode may reach with `host:http@1` (stage U.ChatDemo, D-41). Unset or
+/// empty = none (the capability is unavailable). Entries the core refuses (wildcards, IP
+/// literals, paths, userinfo, plain http) are dropped with a warning, never widened. Returned in
+/// normalised form (`https://host[:port]`), sorted: this one list feeds both `pages.json` (the
+/// core's allowlist) and the page's CSP `connect-src`, so the two cannot disagree.
+pub fn http_allow_origins() -> Vec<String> {
+    let Ok(v) = std::env::var("OXITERM_HTTP_ALLOW") else { return Vec::new() };
+    let entries: Vec<&str> = v.split(',').map(str::trim).filter(|e| !e.is_empty()).collect();
+    let (policy, rejected) = oxiterm_core::script_net::HttpPolicy::from_entries(&entries, http_loopback_test());
+    for r in rejected {
+        tracing::warn!(entry = %r, "OXITERM_HTTP_ALLOW: entry ignored");
+    }
+    policy.origins().iter().map(|o| o.to_url_prefix()).collect()
+}
+
+/// `OXITERM_HTTP_TEST_LOOPBACK=1`: tests only, `http://127.0.0.1:<port>` entries of
+/// `OXITERM_HTTP_ALLOW` are honoured (a local mock server). Never set it in production.
+pub fn http_loopback_test() -> bool {
+    matches!(std::env::var("OXITERM_HTTP_TEST_LOOPBACK").as_deref(), Ok("1") | Ok("true"))
+}
+
 /// How long the proxy waits for the App Server (`OXITERM_LOCAL_PROXY_TIMEOUT_MS`, default 15 s).
 /// The HTTP client's own total timeout is this value, so no request thread outlives it.
 pub fn proxy_timeout() -> Duration {
@@ -250,6 +272,7 @@ fn scan_page(
     bound: &mut HashSet<String>,
     files: &mut HashSet<String>,
     scripts: &mut BTreeSet<String>,
+    secret: &mut HashSet<String>,
 ) {
     let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         oxiterm_renderer::parser::THTMLParser::parse_with_mode(text, oxiterm_proto::style::RenderMode::Gui)
@@ -278,6 +301,13 @@ fn scan_page(
         }
         for key in [&a.bind_state, &a.bind_value, &a.drag_state_x, &a.drag_state_y].into_iter().flatten() {
             bound.insert(key.clone());
+        }
+        // What a `type="password"` input holds is a secret: it never goes into the state snapshot
+        // the proxy forwards to an App Server (U.ChatDemo: the visitor's API key is typed in one).
+        if n.tag == oxiterm_proto::dom::NodeTag::Input && a.input_type.as_deref() == Some("password") {
+            if let Some(k) = &a.bind_value {
+                secret.insert(k.clone());
+            }
         }
         if let Some(show) = &a.bind_show {
             bound.insert(show.split('=').next().unwrap_or(show).to_string());
@@ -313,9 +343,13 @@ impl LocalIndex {
         let mut files = HashSet::new();
         let mut script_paths = BTreeSet::new();
         actions.insert("app_token_sync".to_string());
+        // A key some page types into a password input is a secret everywhere: the exclusion
+        // is applied once, after every page, so it does not depend on the order of the pages.
+        let mut secret = HashSet::new();
         for (name, text) in &idx.pages {
-            scan_page(name, text, &mut actions, &mut bound, &mut files, &mut script_paths);
+            scan_page(name, text, &mut actions, &mut bound, &mut files, &mut script_paths, &mut secret);
         }
+        bound.retain(|k| !secret.contains(k));
         let canon_base = base.canonicalize().ok()?;
         let mut scripts = BTreeMap::new();
         let mut script_total = 0u64;
@@ -349,7 +383,12 @@ impl LocalIndex {
         if !self.page_names.contains(start) {
             return None;
         }
-        let head = serde_json::json!({ "start": start, "actions": actions, "truncated": self.truncated, "dirs": self.dirs });
+        let allow = http_allow_origins();
+        let head = serde_json::json!({
+            "start": start, "actions": actions, "truncated": self.truncated, "dirs": self.dirs,
+            "http_allow": if allow.is_empty() { serde_json::Value::Null } else { serde_json::json!(allow) },
+            "http_loopback_test": http_loopback_test(),
+        });
         let mut out = serde_json::to_vec(&head).ok()?;
         out.pop(); // the closing brace
         out.extend_from_slice(b",\"pages\":");
@@ -1019,6 +1058,50 @@ mod tests {
         let b = local_index(&t.0).unwrap();
         assert!(Arc::ptr_eq(&a, &b));
         assert!(b.json("new.thtml", false).is_none());
+    }
+
+    #[test]
+    fn password_bound_keys_never_reach_the_app_server_snapshot() {
+        let t = Tmp::new("secret");
+        std::fs::write(
+            t.0.join("index.thtml"),
+            r#"<screen><input type="password" bind-value="api_key"/><input bind-value="name"/><text bind-state="api_key"/></screen>"#,
+        )
+        .unwrap();
+        let i = LocalIndex::build(&t.0).unwrap();
+        assert!(i.bound_keys.contains("name"));
+        assert!(!i.bound_keys.contains("api_key"), "{:?}", i.bound_keys);
+    }
+
+    /// BAD ACTOR 2026-11-30 S-07: the password exclusion is per page, but `bound` is shared
+    /// and `retain` runs after each page. A page scanned *later* (name sorts after) that binds
+    /// the same key without a password input re-adds it, so the secret is forwarded to the
+    /// App Server. Protection depends on file names.
+    #[test]
+    fn bad_actor_password_key_exclusion_depends_on_page_order() {
+        let t = Tmp::new("secret_order");
+        std::fs::write(t.0.join("a_login.thtml"), r#"<screen><input type="password" bind-value="api_key"/></screen>"#).unwrap();
+        std::fs::write(t.0.join("b_profile.thtml"), r#"<screen><text bind-state="api_key"/></screen>"#).unwrap();
+        let i = LocalIndex::build(&t.0).unwrap();
+        assert!(!i.bound_keys.contains("api_key"), "a password-bound key is forwarded because another page binds it: {:?}", i.bound_keys);
+    }
+
+    #[test]
+    fn http_allow_comes_from_the_operator_env_and_is_normalised() {
+        let env = EnvGuard::lock_and_set(&[
+            ("OXITERM_HTTP_ALLOW", Some(" Generativelanguage.GoogleAPIs.com , *.evil.example, 127.0.0.1, http://127.0.0.1:9, a.example:8443 ")),
+            ("OXITERM_HTTP_TEST_LOOPBACK", None),
+        ]);
+        assert_eq!(http_allow_origins(), vec!["https://a.example:8443".to_string(), "https://generativelanguage.googleapis.com".to_string()]);
+        let t = Tmp::new("httpallow");
+        std::fs::write(t.0.join("index.thtml"), "<screen/>").unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&index_json(&t.0, "index.thtml", false).unwrap()).unwrap();
+        assert_eq!(v["http_allow"], serde_json::json!(["https://a.example:8443", "https://generativelanguage.googleapis.com"]));
+        assert_eq!(v["http_loopback_test"], false);
+        drop(env);
+        let _env = EnvGuard::lock_and_set(&[("OXITERM_HTTP_ALLOW", None), ("OXITERM_HTTP_TEST_LOOPBACK", None)]);
+        let v: serde_json::Value = serde_json::from_slice(&index_json(&t.0, "index.thtml", false).unwrap()).unwrap();
+        assert!(v["http_allow"].is_null(), "no operator list = the capability is unavailable");
     }
 
     #[test]

@@ -22,6 +22,9 @@ pub struct ScriptTag {
     pub caps: Option<Vec<String>>,
     /// Optional explicit allowlist of shared page-state keys from `state-keys="..."` / `keys="..."`.
     pub state_keys: Option<Vec<String>>,
+    /// Hosts the page asks `host:http@1` to reach (`http-hosts="a.example, b.example:8443"`). The
+    /// effective allowlist is this list intersected with the operator's; `None` = the operator's.
+    pub http_hosts: Option<Vec<String>>,
 }
 
 #[derive(Clone)]

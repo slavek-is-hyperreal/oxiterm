@@ -1,0 +1,53 @@
+size 80x24
+== glyphs
+|┌──────────────────────────────────────────────────────────────────────────────┐|
+|│  AI Chat - your own Gemini key                                       < Back  │|
+|└──────────────────────────────────────────────────────────────────────────────┘|
+||
+| Starting the chat...|
+||
+| Browser mode only|
+||
+| This demo asks for your own Gemini API key and keeps it in your browser. Over|
+| SSH or in streamed mode the key would pass through the server, so the demo is|
+| switched off here.|
+||
+| Open it in the browser local mode (add ?local=1 to the web address), on a|
+| server that allows the Gemini host.|
+||
+| Paste your own Gemini API key. It stays in this browser (local storage) and is|
+| sent only to Google's Gemini API, so the chat uses your own quota, never ours.|
+||
+| Get a key: aistudio.google.com/apikey|
+||
+| API key|
+| ┌────────────────────────────────────────────────────────────────────────────┐|
+| │____________________________________________________________________________│|
+| └────────────────────────────────────────────────────────────────────────────┘|
+== skip
+== styles
+0: 0-79 fg=#334155 bg=#1e293b
+1: 0-0 fg=#334155 bg=#1e293b | 1-2 fg=c15 bg=#1e293b | 3-31 fg=#4ade80 bg=#1e293b | 32-70 fg=c15 bg=#1e293b | 71-76 fg=#64748b bg=#1e293b | 77-78 fg=c15 bg=#1e293b | 79-79 fg=#334155 bg=#1e293b
+2: 0-79 fg=#334155 bg=#1e293b
+3: 0-79 fg=c15 bg=#0f172a
+4: 0-0 fg=c15 bg=#0f172a | 1-20 fg=#94a3b8 bg=#0f172a | 21-79 fg=c15 bg=#0f172a
+5: 0-79 fg=c15 bg=#0f172a
+6: 0-0 fg=c15 bg=#0f172a | 1-17 fg=#fbbf24 bg=#0f172a | 18-79 fg=c15 bg=#0f172a
+7: 0-79 fg=c15 bg=#0f172a
+8: 0-0 fg=c15 bg=#0f172a | 1-78 fg=#94a3b8 bg=#0f172a | 79-79 fg=c15 bg=#0f172a
+9: 0-0 fg=c15 bg=#0f172a | 1-78 fg=#94a3b8 bg=#0f172a | 79-79 fg=c15 bg=#0f172a
+10: 0-0 fg=c15 bg=#0f172a | 1-78 fg=#94a3b8 bg=#0f172a | 79-79 fg=c15 bg=#0f172a
+11: 0-79 fg=c15 bg=#0f172a
+12: 0-0 fg=c15 bg=#0f172a | 1-78 fg=#94a3b8 bg=#0f172a | 79-79 fg=c15 bg=#0f172a
+13: 0-0 fg=c15 bg=#0f172a | 1-78 fg=#94a3b8 bg=#0f172a | 79-79 fg=c15 bg=#0f172a
+14: 0-79 fg=c15 bg=#0f172a
+15: 0-0 fg=c15 bg=#0f172a | 1-78 fg=#94a3b8 bg=#0f172a | 79-79 fg=c15 bg=#0f172a
+16: 0-0 fg=c15 bg=#0f172a | 1-78 fg=#94a3b8 bg=#0f172a | 79-79 fg=c15 bg=#0f172a
+17: 0-79 fg=c15 bg=#0f172a
+18: 0-0 fg=c15 bg=#0f172a | 1-37 fg=#38bdf8 bg=#0f172a | 38-79 fg=c15 bg=#0f172a
+19: 0-79 fg=c15 bg=#0f172a
+20: 0-0 fg=c15 bg=#0f172a | 1-7 fg=#64748b bg=#0f172a | 8-79 fg=c15 bg=#0f172a
+21: 0-0 fg=c15 bg=#0f172a | 1-78 fg=#38bdf8 bg=#0f172a | 79-79 fg=c15 bg=#0f172a
+22: 0-0 fg=c15 bg=#0f172a | 1-1 fg=#38bdf8 bg=#0f172a | 2-77 fg=c15 bg=#0f172a | 78-78 fg=#38bdf8 bg=#0f172a | 79-79 fg=c15 bg=#0f172a
+23: 0-0 fg=c15 bg=#0f172a | 1-78 fg=#38bdf8 bg=#0f172a | 79-79 fg=c15 bg=#0f172a
+== graphics 0

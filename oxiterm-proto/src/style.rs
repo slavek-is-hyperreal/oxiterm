@@ -31,6 +31,42 @@ pub enum Position {
     Fixed,
 }
 
+/// `overflow-y`: what a box does with content taller than itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum OverflowY {
+    /// The content paints past the box (the page scrolls). Default.
+    #[default]
+    Visible,
+    /// The content is clipped to the box; there is no scroll.
+    Hidden,
+    /// The box clips its content, scrolls it (wheel, touch, keys) and shows a scrollbar.
+    Scroll,
+    /// Like `Scroll` (the scrollbar column is always reserved so layout never reflows); the
+    /// scrollbar itself is drawn only while the content overflows.
+    Auto,
+}
+
+impl OverflowY {
+    /// Whether the box clips its content to its own rectangle.
+    pub fn clips(self) -> bool {
+        !matches!(self, OverflowY::Visible)
+    }
+    /// Whether the box can be scrolled by the user.
+    pub fn scrolls(self) -> bool {
+        matches!(self, OverflowY::Scroll | OverflowY::Auto)
+    }
+}
+
+/// `scroll-anchor`: where a scrolling box keeps its view when content grows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ScrollAnchor {
+    /// Keep the offset (default).
+    #[default]
+    Auto,
+    /// Stay at the bottom while the view is at the bottom; do not move if the user scrolled up.
+    End,
+}
+
 /// How the layout result is consumed: snapped to terminal cells or kept fractional.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum RenderMode {
@@ -82,6 +118,12 @@ pub struct ComputedStyle {
     pub left: Option<f32>,
     /// Stacking order layer priority.
     pub z_index: Option<i32>,
+    /// Vertical overflow behaviour (`overflow-y`).
+    #[serde(default)]
+    pub overflow_y: OverflowY,
+    /// Bottom anchoring of a scrolling box (`scroll-anchor`).
+    #[serde(default)]
+    pub scroll_anchor: ScrollAnchor,
     /// Active CSS transition declarations.
     pub transitions: Vec<TransitionSpec>,
     /// Optional opacity factor [0.0, 1.0].

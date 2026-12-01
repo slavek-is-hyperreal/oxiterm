@@ -235,6 +235,47 @@ interface Ui "host:ui" @1 {
 * **Timers (`set_timeout`, `set_interval`, `cancel_timer`)**: Driven monotonically by the host clock (`EventLoop::tick` / `oxi_tick(now_ms)`), using bounded opaque generational `Timer` handles. Nested `set_timeout` re-arms (`nesting >= 1`) and `oxi_tick` next-deadline returns are clamped to a minimum `4 ms` delay (browser-style) and ticks enforce per-turn fuel/callback budgets so self-re-arming timers cannot spin the session loop. Overdue `set_interval` ticks coalesce (at most one pending `OnTimer` per interval; skipped ticks are dropped), user `OnAction` callbacks take priority over timers in a separate bounded queue, and `cancel_timer` immediately purges any queued `OnTimer` for that timer so a cancelled timer never fires.
 * **Hot reload**: On page/script reload the runtime compiles the new script, swaps the Wasm `Instance` atomically (dropping old closures, watchers, and timers via `oxi_release` / handle invalidation) while keeping host-managed page state. If compilation or instantiation fails, the previous instance keeps running and a diagnostic block is rendered on the page.
 
+### 5.6 Built-in `host:storage@1` interface
+
+Per-app key/value strings for page scripts (`oxiscript-abi/idl/storage.idl`, stage U.ChatDemo, [D-41](../roadmap/oxiscript.md#d-41)):
+
+```
+interface Storage "host:storage" @1 {
+    fn get(key: str) -> result<str>;
+    fn set(key: str, value: str) -> result<void>;
+    fn remove(key: str) -> result<void>;
+    fn persistent() -> bool;
+}
+```
+
+* **Where it exists.** Only in the **browser local mode**, backed by the browser's `localStorage` under the prefix `oxiterm.oxs.<app>:`. In server-driven and SSH sessions the capability is registered but has no backend: every call answers status `19` (unavailable); nothing is ever stored on the server (do not use it for secrets there, there is no such storage). A page asks for it with `<script lang="oxs" caps="ui,storage">`; the default capability set of a page stays `ui` + `log`.
+* **A dead page script fails closed (BAD ACTOR 2026-11-30, S-08).** A page that declares a `<script lang="oxs">` whose script is not live (trapped, or never loaded) handles no non-navigation action at all: the actions are swallowed, the diagnostic banner stays (D-40), and nothing falls through to the App Server path with the bound page state. A page without a script is unaffected.
+* **Namespacing.** `<app>` is the logical page id without `.thtml` and without a `_mobile` suffix (`demos/chat` and `demos/chat_mobile` share one namespace), every other byte outside `[A-Za-z0-9_/-]` escaped as `~XX` (hex), so two page ids never share a namespace (`my.chat` is `my~2echat`, `my_chat` stays). The namespace cannot contain `:`, so prefixes never overlap and a script cannot name a key outside its own namespace (including the engine's `oxiterm_app_token`).
+* **Caps.** Key 1..=128 bytes, no control characters (status `17`); value at most 16 KiB; at most 64 keys and 64 KiB (keys + values) per app (status `18`); a refusal by the browser (quota) is `18`, a failing store `19`. Status `16` = key not stored.
+* **Browser failures never crash a page.** Every `localStorage` call is wrapped; when it cannot be used at all (private window, blocked site data) the session falls back to memory (works until the tab closes) and `persistent()` returns `false` so the page can say so.
+
+### 5.7 Built-in `host:http@1` interface
+
+Allowlisted HTTPS requests for page scripts (`oxiscript-abi/idl/http.idl`, stage U.ChatDemo, D-41; the operator allowlist foreseen in [D-39](../roadmap/oxiscript.md#d-39)):
+
+```
+interface Http "host:http" @1 {
+    handle Request;
+    callback OnEvent(req: Request, kind: i32, status: i32);
+    fn request(method: str, url: str, headers: str, body: str, stream: bool, cb: OnEvent) -> result<Request>;
+    fn read(req: Request, offset: i32) -> result<str>;
+    fn cancel(req: Request) -> result<void>;
+}
+```
+
+* **Where it exists.** Browser local mode only (the browser's `fetch` does the work; the core only queues requests and receives events). Server-driven / SSH: every call answers status `19`. There is no operator opt-in for streamed mode: the key would pass through the server, so the page is told "unavailable" and shows a notice.
+* **The allowlist (three layers).** (1) The core: `request` accepts a URL only if its **origin** (scheme, host, port) is on the effective list, which is the **operator's list** (`OXITERM_HTTP_ALLOW`, comma separated) **intersected with the page's** `<script http-hosts="a.example, b.example:8443">`. A page with no `http-hosts` reaches nothing. Entries are exact `host`, `host:port` or `https://host[:port]`; the default port is 443. Refused: `http` (except the test-only loopback flag), wildcards, IP literals (decimal, hex, short forms, IPv6), single-label names, trailing dots, userinfo, non-ASCII hosts (IDN must be given as `xn--` punycode, compared byte for byte after ASCII lower-casing), other ports, control characters, spaces, backslashes, `#` and `%` in the authority; the URL handed to the browser is rebuilt from the parsed parts. (2) The page's CSP `connect-src` is `'self'` plus exactly the operator list. (3) The browser bridge re-checks the origin, uses `redirect: "manual"` (a redirect is error `4`, never followed), `credentials: "omit"`, `referrerPolicy: "no-referrer"`, `cache: "no-store"`.
+* **Request rules.** Methods `GET POST PUT PATCH DELETE`; `headers` is `"Name: value"` lines (at most 16, ASCII, no CR/LF/control, no duplicates; `Host`, `Cookie`, `Origin`, `Referer`, `Content-Length`, `Proxy-*`, `Sec-*`, `Access-Control-*`, method overrides and other forbidden names are refused); body at most 64 KiB (a `GET` has none). `request` statuses: `16` bad request, `17` host not allowed, `18` limit (4 in flight; 30 requests per 60 s; body size), `19` unavailable.
+* **Events (deterministic, between turns, like timers).** `OnEvent(req, kind, status)`: kind `1` response head (`status` = HTTP status; a 3xx is never delivered, it becomes error `4`), `2` body bytes available, `3` end, `4` error (`status`: `1` network, `2` timeout (120 s total, measured by the host clock), `3` response over 512 KiB, `4` redirect refused, `6` bad response). `3` and `4` are the last event; the closure is released once. Several chunks that arrive before the script runs are coalesced into one kind `2` event. Events are delivered by `tick` (and wake the loop: `next_deadline` returns "now" while one is queued).
+* **Reading the body.** Callbacks carry at most 4 KiB, so the body is pulled: `read(req, offset)` returns the body from byte `offset` (at most 32 KiB, ending on a character boundary; empty when nothing is there yet). It is a pure function of the body received so far (the out-buffer protocol may call a host function twice), so a script advances `offset` by the bytes it got. An offset inside a character or past the end is status `16`.
+* **Streaming.** `stream = true` delivers the body as it arrives (the browser decodes UTF-8 incrementally, so a character is never split between chunks); `false` delivers it once, whole.
+* **Lifecycle.** Request ids are per instance and generational; a reload or navigation drops the instance, the in-flight fetches are aborted and late answers are ignored. `cancel(req)` aborts the fetch and releases the closure.
+
 ## 6. Reason codes
 
 Every diagnostic, placement report entry and law outcome has a stable code `OXS-<class><4 digits>`: `E` error, `W` warning, `P` placement/performance note, `L` law outcome, `I` internal error (class/severity pairing is enforced). The registry is the text file `oxiscript-abi/registry/codes.txt` (parsed by `codes::parse_registry`; format and number ranges in `codes.rs` docs):

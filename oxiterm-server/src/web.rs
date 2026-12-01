@@ -124,10 +124,19 @@ pub mod web_impl {
     /// `https://fonts.gstatic.com` (the Google Fonts stylesheet and faces), `blob:` for media
     /// object URLs. Element `.style` writes (CSSOM) are not restricted by CSP.
     pub fn content_security_policy(html: &str) -> String {
+        // `connect-src` names exactly the hosts the operator allowed page scripts to reach
+        // (`OXITERM_HTTP_ALLOW`, local mode only), the same list `pages.json` hands the core.
+        let extra = if crate::local_mode::enabled() { crate::local_mode::http_allow_origins() } else { Vec::new() };
+        content_security_policy_with(html, &extra)
+    }
+
+    /// [`content_security_policy`] with an explicit list of extra `connect-src` origins.
+    pub fn content_security_policy_with(html: &str, connect_extra: &[String]) -> String {
         let hashes = |tag: &str| inline_block_hashes(html, tag).join(" ");
+        let connect = if connect_extra.is_empty() { "'self'".to_string() } else { format!("'self' {}", connect_extra.join(" ")) };
         format!(
             "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' {}; style-src 'self' https://fonts.googleapis.com {}; \
-             font-src 'self' https://fonts.gstatic.com; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; \
+             font-src 'self' https://fonts.gstatic.com; img-src 'self' blob: data:; media-src 'self' blob:; connect-src {connect}; \
              object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
             hashes("script"),
             hashes("style")
@@ -1739,6 +1748,16 @@ pub mod web_impl {
             assert_eq!(v["X-Content-Type-Options"], "nosniff");
             // `<scripted>` is not a script; `src=` scripts are external.
             assert_eq!(inline_block_hashes("<scripted>x</scripted><script src=\"a.js\"></script><script>1</script>", "script").len(), 1);
+        }
+
+        /// U.ChatDemo: `connect-src` is `'self'` plus exactly the operator's allowlisted origins.
+        #[test]
+        fn test_csp_connect_src_names_exactly_the_allowlisted_origins() {
+            let plain = content_security_policy_with("<html></html>", &[]);
+            assert!(plain.contains("connect-src 'self';"), "{plain}");
+            let csp = content_security_policy_with("<html></html>", &["https://generativelanguage.googleapis.com".to_string()]);
+            assert!(csp.contains("connect-src 'self' https://generativelanguage.googleapis.com;"), "{csp}");
+            assert!(!csp.contains('*') && !csp.contains("unsafe-inline"), "{csp}");
         }
 
         #[test]

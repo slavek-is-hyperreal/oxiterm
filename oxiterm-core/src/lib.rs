@@ -15,6 +15,7 @@ pub mod loader;
 pub mod loop_io;
 pub mod page_source;
 pub mod script;
+pub mod script_net;
 pub mod session_state;
 pub mod state;
 pub mod teletype;

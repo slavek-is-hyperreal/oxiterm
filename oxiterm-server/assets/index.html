@@ -949,6 +949,7 @@
         // announce, notices, ARIA mirror, media coordinates) come back through onMessage().
         let localApp = null;
         let localTimer = null;
+        let lastScriptError = '';
         const localSock = {
             readyState: 1,   // WebSocket.OPEN
             send(buf) { if (localApp) { localApp.input(buf, performance.now()); localPump(); } },
@@ -979,10 +980,12 @@
             const idx = localIdx;
             if (idx.truncated) console.warn('OxiUI local mode: the page index was truncated by a server cap');
             resizeTerminal(true);   // dims for the core; nothing is sent yet (no socket)
-            const pagesJson = JSON.stringify({ pages: idx.pages, dirs: idx.dirs || [] });
+            const pagesJson = JSON.stringify({ pages: idx.pages, dirs: idx.dirs || [], scripts: idx.scripts || {} });
             const token = localStorage.getItem('oxiterm_app_token') || '';
             const wanted = new URLSearchParams(window.location.search).get('page');
-            const make = (page) => new oxi.LocalApp(pagesJson, page, currentCols, currentRows, isMobile, !!idx.actions, token, performance.now());
+            // What page scripts may reach with host:http: the operator's list (null = nothing).
+            const envJson = JSON.stringify({ http_allow: Array.isArray(idx.http_allow) ? idx.http_allow : null, http_loopback_test: !!idx.http_loopback_test });
+            const make = (page) => new oxi.LocalApp(pagesJson, page, currentCols, currentRows, isMobile, !!idx.actions, token, envJson, performance.now());
             try {
                 localApp = make(wanted || idx.start);
             } catch (e) {
@@ -1001,6 +1004,8 @@
         function localPump() {
             if (!localApp) return;
             localApp.pump(term, performance.now());
+            const scriptErr = localApp.script_error();
+            if (scriptErr && scriptErr !== lastScriptError) { lastScriptError = scriptErr; console.warn('OxiUI page script error:', scriptErr); }
             drainLocal();
             if (localTimer) { clearTimeout(localTimer); localTimer = null; }
             const d = localApp.next_delay_ms(performance.now());
@@ -1023,6 +1028,65 @@
                 }
             }
             for (const a of JSON.parse(localApp.take_actions())) runLocalAction(a);
+            for (const h of JSON.parse(localApp.take_http())) runLocalHttp(h);
+        }
+
+        // host:http (U.ChatDemo): the core already checked the URL against the allowlist; this
+        // re-checks the origin against the same list (and the CSP connect-src is the third
+        // layer). No redirects, no cookies, no referrer, no cache; every request has a hard
+        // time limit. Progress goes back as events; a stale id (page navigated) stops the fetch.
+        const httpAborts = new Map();
+        function runLocalHttp(h) {
+            const app = localApp;
+            if (h.op === 'cancel') {
+                const c = httpAborts.get(h.id);
+                if (c) c.abort();
+                httpAborts.delete(h.id);
+                return;
+            }
+            const send = (kind, status, text) => {
+                if (app !== localApp) return false;
+                const ok = app.http_event(h.id, kind, status, text || '');
+                localPump();
+                return ok;
+            };
+            let u = null;
+            try { u = new URL(h.url); } catch (e) { /* refused below */ }
+            const allow = Array.isArray(localIdx && localIdx.http_allow) ? localIdx.http_allow : [];
+            if (!u || !allow.includes(u.origin) || u.username || u.password) { send(4, 1); return; }
+            const ctrl = new AbortController();
+            httpAborts.set(h.id, ctrl);
+            const killer = setTimeout(() => ctrl.abort(), Math.max(1000, (h.timeout_ms || 60000) + 1000));
+            (async () => {
+                try {
+                    const headers = new Headers();
+                    for (const [k, v] of h.headers) headers.set(k, v);
+                    const res = await fetch(u.href, {
+                        method: h.method, headers, body: h.method === 'GET' ? undefined : h.body,
+                        redirect: 'manual', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', mode: 'cors', signal: ctrl.signal,
+                    });
+                    if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) { ctrl.abort(); send(4, 4); return; }
+                    if (!send(1, res.status)) { ctrl.abort(); return; }
+                    if (res.body) {
+                        const reader = res.body.getReader();
+                        const dec = new TextDecoder('utf-8');
+                        for (;;) {
+                            const { done, value } = await reader.read();
+                            if (done) break;
+                            const t = dec.decode(value, { stream: true });
+                            if (t && !send(2, 0, t)) { ctrl.abort(); return; }
+                        }
+                        const tail = dec.decode();
+                        if (tail && !send(2, 0, tail)) { return; }
+                    }
+                    send(3, 0);
+                } catch (e) {
+                    if (!ctrl.signal.aborted) send(4, 1);
+                } finally {
+                    clearTimeout(killer);
+                    httpAborts.delete(h.id);
+                }
+            })();
         }
 
         // An action the core parked: the same-origin proxy holds the App Server token. Any
@@ -1552,6 +1616,9 @@
             if (!currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
             let codepoint = 0;
             const shift = e.shiftKey, ctrl = e.ctrlKey, alt = e.altKey;
+            // Paste shortcuts are left to the browser: it fires a `paste` event (onPaste) with the
+            // clipboard text. Swallowing them here made pasting impossible (owner, chat demo API key).
+            if (((ctrl || e.metaKey) && (e.key === 'v' || e.key === 'V')) || (shift && e.key === 'Insert')) return;
             if (e.key.length === 1) {
                 codepoint = e.key.charCodeAt(0);
             } else {
@@ -1856,6 +1923,18 @@
             buf.set(bytes, 1);
             currentSocket.send(buf);
         }
+        // Clipboard paste into the focused field: the text goes out as one 0x04 commit (same path as
+        // the soft keyboard), so long pastes such as API keys arrive whole. Line breaks become spaces,
+        // so a pasted trailing newline does not submit a form by accident.
+        function onPaste(e) {
+            if (e.target === imeInput) return;   // the soft-keyboard bridge already sends it (onImeInput)
+            if (!currentSocket || currentSocket.readyState !== WebSocket.OPEN) return;
+            const t = e.clipboardData && e.clipboardData.getData('text/plain');
+            if (!t) return;
+            e.preventDefault();
+            const text = t.replace(/\r\n|\r|\n/g, ' ').replace(/\s+$/, '');
+            if (text) sendImeText(text);
+        }
         function sendImeText(text) {
             const cps = imeTextToCodepoints(text);
             if (!cps.length) return;
@@ -1978,6 +2057,7 @@
             // 2.5/R2: Register ALL event listeners here, exactly once.
             // canvas has tabindex="0" (attested in HTML) — required for keydown.
             canvas.addEventListener('keydown',   onKeyDown);
+            document.addEventListener('paste',   onPaste);
             canvas.addEventListener('mousedown',  onMouseDown);
             canvas.addEventListener('mousemove',  onMouseMove);
             canvas.addEventListener('mouseleave', onMouseLeave);

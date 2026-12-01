@@ -1,0 +1,1278 @@
+// AI chat demo (stage U.ChatDemo, decision D-41): the visitor's OWN Gemini API key, kept in the
+// browser (host:storage) and sent only to the allowlisted Gemini host (host:http) in the
+// `x-goog-api-key` header. Runs in browser local mode; in server-driven / SSH mode both
+// capabilities answer "unavailable" and the page shows a notice instead of the key form.
+//
+// Page state written here: mode (local | unavailable), screen (setup | chat), status, key_hint,
+// m1..m100 (the whole conversation, oldest first, one slot per message; a scroll box on the
+// page shows them and stays at the bottom). The key itself is never written to page state: the input
+// `key_input` is blanked as soon as it is read, and `key_hint` shows only its first and last
+// characters.
+import { Ui, Timer } from "host:ui";
+import { Storage } from "host:storage";
+import { Http, Request } from "host:http";
+import { fromUtf8, trim, replaceAll, split } from "std/string";
+
+const BASE_URL: string = "https://generativelanguage.googleapis.com";
+const MODEL_SLOTS: i32 = 6;
+const MAX_MODEL_PAGES: i32 = 5;
+const MAX_MODELS: i32 = 200;
+// ListModels is read 3 KiB per turn (about 1M fuel of the 10M one call may use) (a timer between turns), so a big answer never needs more
+// than a small slice of one call's fuel.
+const SCAN_SLICE: i32 = 3072;
+const MAX_CARRY: i32 = 4096;
+// A streamed answer is read STREAM_SLICE bytes per timer turn, and one `data:` line longer than
+// MAX_LINE bytes is dropped (with a note), so a hostile or broken stream costs bounded work per call.
+const STREAM_SLICE: i32 = 3072;
+const MAX_LINE: i32 = 8192;
+const MAX_ANSWER: i32 = 12000;
+const CUT_NOTE: string = "\n[The answer was too long and was cut.]";
+const KEY_STORE: string = "gemini_key";
+const MODEL_STORE: string = "gemini_model";
+// One slot per message, oldest first. The page shows them in a scroll box; the oldest message
+// is dropped when the conversation passes MSG_SLOTS messages or MAX_SHOWN_BYTES of text (page
+// state holds 64 KiB in all, and one value at most 16 KiB).
+const MSG_SLOTS: i32 = 100;
+const MAX_SHOWN_BYTES: i32 = 40000;
+const MAX_MSG_SHOWN: i32 = 15000;
+const HISTORY: i32 = 8;
+
+struct ModelInfo {
+  name: string;
+  display: string;
+}
+
+struct Msg {
+  role: string;
+  text: string;
+}
+
+function bytesToString(b: u8[]): string {
+  const r = fromUtf8(b);
+  switch (r.kind) {
+    case "ok":
+      return r.value;
+    case "err":
+      return "";
+  }
+}
+
+function bytesEqual(a: u8[], b: u8[]): bool {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (const i of range(0, a.length)) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hexDigit(n: u8): u8 {
+  if (n < 10u8) {
+    return 48u8 + n;
+  }
+  return 87u8 + n;
+}
+
+// JSON string body (without the quotes): escapes quote, backslash and control characters.
+function jsonEscape(s: string): string {
+  const out: u8[] = [];
+  for (const b of s.bytes()) {
+    if (b === 34u8) {
+      out.push(92u8);
+      out.push(34u8);
+    } else if (b === 92u8) {
+      out.push(92u8);
+      out.push(92u8);
+    } else if (b === 10u8) {
+      out.push(92u8);
+      out.push(110u8);
+    } else if (b === 13u8) {
+      out.push(92u8);
+      out.push(114u8);
+    } else if (b === 9u8) {
+      out.push(92u8);
+      out.push(116u8);
+    } else if (b < 32u8) {
+      out.push(92u8);
+      out.push(117u8);
+      out.push(48u8);
+      out.push(48u8);
+      out.push(hexDigit(b / 16u8));
+      out.push(hexDigit(b % 16u8));
+    } else {
+      out.push(b);
+    }
+  }
+  return bytesToString(out);
+}
+
+function hexVal(b: u8): i32 {
+  if (b >= 48u8 && b <= 57u8) {
+    return (b - 48u8) as i32;
+  }
+  if (b >= 97u8 && b <= 102u8) {
+    return (b - 87u8) as i32;
+  }
+  if (b >= 65u8 && b <= 70u8) {
+    return (b - 55u8) as i32;
+  }
+  return -1;
+}
+
+// Four hex digits at `at`, or -1.
+function parseHex4(b: u8[], at: i32): i32 {
+  if (at + 4 > b.length) {
+    return -1;
+  }
+  let v: i32 = 0;
+  for (const k of range(0, 4)) {
+    const d = hexVal(b[at + k]);
+    if (d < 0) {
+      return -1;
+    }
+    v = v * 16 + d;
+  }
+  return v;
+}
+
+function pushCodePoint(out: u8[], cp: i32): void {
+  if (cp < 128) {
+    out.push(cp as u8);
+  } else if (cp < 2048) {
+    out.push((192 + cp / 64) as u8);
+    out.push((128 + cp % 64) as u8);
+  } else if (cp < 65536) {
+    out.push((224 + cp / 4096) as u8);
+    out.push((128 + (cp / 64) % 64) as u8);
+    out.push((128 + cp % 64) as u8);
+  } else {
+    out.push((240 + cp / 262144) as u8);
+    out.push((128 + (cp / 4096) % 64) as u8);
+    out.push((128 + (cp / 64) % 64) as u8);
+    out.push((128 + cp % 64) as u8);
+  }
+}
+
+// `b[start]` is an opening quote. Appends the decoded bytes to `out`; returns the index after the
+// closing quote, or -1 when the string is unterminated or malformed.
+function parseJsonString(b: u8[], start: i32, out: u8[]): i32 {
+  const n = b.length;
+  let i = start + 1;
+  while (i < n) {
+    const c = b[i];
+    if (c === 34u8) {
+      return i + 1;
+    }
+    if (c !== 92u8) {
+      out.push(c);
+      i += 1;
+    } else {
+      if (i + 1 >= n) {
+        return -1;
+      }
+      const e = b[i + 1];
+      if (e === 110u8) {
+        out.push(10u8);
+        i += 2;
+      } else if (e === 116u8) {
+        out.push(9u8);
+        i += 2;
+      } else if (e === 114u8) {
+        out.push(13u8);
+        i += 2;
+      } else if (e === 98u8) {
+        out.push(8u8);
+        i += 2;
+      } else if (e === 102u8) {
+        out.push(12u8);
+        i += 2;
+      } else if (e === 117u8) {
+        let cp = parseHex4(b, i + 2);
+        if (cp < 0) {
+          return -1;
+        }
+        i += 6;
+        if (cp >= 55296 && cp < 56320) {
+          // a high surrogate: combine with a following \uDC00..\uDFFF, else U+FFFD
+          let lo = -1;
+          if (i + 1 < n && b[i] === 92u8 && b[i + 1] === 117u8) {
+            lo = parseHex4(b, i + 2);
+          }
+          if (lo >= 56320 && lo < 57344) {
+            cp = 65536 + (cp - 55296) * 1024 + (lo - 56320);
+            i += 6;
+          } else {
+            cp = 65533;
+          }
+        } else if (cp >= 56320 && cp < 57344) {
+          cp = 65533;
+        }
+        pushCodePoint(out, cp);
+      } else {
+        // \" \\ \/ and anything else: the escaped byte itself
+        out.push(e);
+        i += 2;
+      }
+    }
+  }
+  return -1;
+}
+
+function skipSpace(b: u8[], from: i32): i32 {
+  let j = from;
+  while (j < b.length && (b[j] === 32u8 || b[j] === 10u8 || b[j] === 13u8 || b[j] === 9u8)) {
+    j += 1;
+  }
+  return j;
+}
+
+// Network text carries no terminal or bidi controls into page state: C0 except \n and \t, DEL,
+// C1 (U+0080..U+009F), the bidi marks U+200E/200F, U+202A..202E and U+2066..2069 are dropped.
+function cleanBytes(b: u8[]): u8[] {
+  const out: u8[] = [];
+  const n = b.length;
+  let i = 0;
+  while (i < n) {
+    const c = b[i];
+    if (c < 32u8 && c !== 9u8 && c !== 10u8) {
+      i += 1;
+    } else if (c === 127u8) {
+      i += 1;
+    } else if (c === 194u8 && i + 1 < n && b[i + 1] >= 128u8 && b[i + 1] <= 159u8) {
+      i += 2;
+    } else if (c === 226u8 && i + 2 < n && b[i + 1] === 128u8 && (b[i + 2] === 142u8 || b[i + 2] === 143u8 || (b[i + 2] >= 170u8 && b[i + 2] <= 174u8))) {
+      i += 3;
+    } else if (c === 226u8 && i + 2 < n && b[i + 1] === 129u8 && b[i + 2] >= 166u8 && b[i + 2] <= 169u8) {
+      i += 3;
+    } else {
+      out.push(c);
+      i += 1;
+    }
+  }
+  return out;
+}
+
+// Every string value of the member `key` ("key": "value") anywhere in `json`, in order. Strings
+// are parsed whole, so a key-looking text inside a value is never mistaken for a member.
+function jsonValues(json: string, key: string): string[] {
+  const b = json.bytes();
+  const want = key.bytes();
+  const res: string[] = [];
+  const n = b.length;
+  let i = 0;
+  while (i < n) {
+    if (b[i] !== 34u8) {
+      i += 1;
+    } else {
+      const tmp: u8[] = [];
+      const end = parseJsonString(b, i, tmp);
+      if (end < 0) {
+        return res;
+      }
+      i = end;
+      if (bytesEqual(tmp, want)) {
+        let j = skipSpace(b, end);
+        if (j < n && b[j] === 58u8) {
+          j = skipSpace(b, j + 1);
+          if (j < n && b[j] === 34u8) {
+            const val: u8[] = [];
+            const e2 = parseJsonString(b, j, val);
+            if (e2 < 0) {
+              return res;
+            }
+            res.push(bytesToString(cleanBytes(val)));
+            i = e2;
+          }
+        }
+      }
+    }
+  }
+  return res;
+}
+
+function joinAll(parts: string[]): string {
+  let s = "";
+  for (const p of parts) {
+    s = s + p;
+  }
+  return s;
+}
+
+// The last `max` bytes of `s`, cut on a character boundary, with a leading "..." when cut.
+function tailClip(s: string, max: i32): string {
+  const b = s.bytes();
+  if (b.length <= max) {
+    return s;
+  }
+  let start = b.length - max;
+  while (start < b.length && b[start] >= 128u8 && b[start] < 192u8) {
+    start += 1;
+  }
+  return "..." + bytesToString(b.slice(start, b.length));
+}
+
+// The first `max` bytes of `s`, cut on a character boundary.
+function headClip(s: string, max: i32): string {
+  const b = s.bytes();
+  if (b.length <= max) {
+    return s;
+  }
+  let end = max;
+  while (end > 0 && b[end] >= 128u8 && b[end] < 192u8) {
+    end -= 1;
+  }
+  return bytesToString(b.slice(0, end));
+}
+
+function validKey(k: string): bool {
+  if (k.byteLength < 16 || k.byteLength > 256) {
+    return false;
+  }
+  for (const b of k.bytes()) {
+    const ok =
+      (b >= 48u8 && b <= 57u8) ||
+      (b >= 65u8 && b <= 90u8) ||
+      (b >= 97u8 && b <= 122u8) ||
+      b === 45u8 ||
+      b === 46u8 ||
+      b === 95u8;
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// The model name goes into the URL path: letters, digits, dot, dash, underscore only.
+function validModel(m: string): bool {
+  if (m.byteLength < 1 || m.byteLength > 64) {
+    return false;
+  }
+  for (const b of m.bytes()) {
+    const ok =
+      (b >= 48u8 && b <= 57u8) ||
+      (b >= 65u8 && b <= 90u8) ||
+      (b >= 97u8 && b <= 122u8) ||
+      b === 45u8 ||
+      b === 95u8 ||
+      b === 46u8;
+    if (!ok) {
+      return false;
+    }
+  }
+  return !m.startsWith(".");
+}
+
+// Models that can chat are the ones listing "generateContent" (the real API does not list
+// "streamGenerateContent" at all; every such model streams). Skip the ones that are not for
+// text chat: speech, images, music, agents, robotics, embeddings.
+function isNoise(name: string): bool {
+  return (
+    name.includes("tts") ||
+    name.includes("image") ||
+    name.includes("banana") ||
+    name.includes("lyria") ||
+    name.includes("transcribe") ||
+    name.includes("robotics") ||
+    name.includes("computer-use") ||
+    name.includes("embedding") ||
+    name.includes("antigravity") ||
+    name.includes("deep-research") ||
+    name.includes("live") ||
+    name.includes("audio")
+  );
+}
+
+function pctEncode(s: string): string {
+  const out: u8[] = [];
+  for (const b of s.bytes()) {
+    const plain =
+      (b >= 48u8 && b <= 57u8) ||
+      (b >= 65u8 && b <= 90u8) ||
+      (b >= 97u8 && b <= 122u8) ||
+      b === 45u8 ||
+      b === 95u8 ||
+      b === 46u8 ||
+      b === 126u8;
+    if (plain) {
+      out.push(b);
+    } else {
+      out.push(37u8);
+      out.push(hexDigit(b / 16u8));
+      out.push(hexDigit(b % 16u8));
+    }
+  }
+  return bytesToString(out);
+}
+
+function maskKey(k: string): string {
+  return headClip(k, 4) +
+    "..." +
+    tailClip(k, 2).slice(3, 5) +
+    " (" +
+    k.byteLength.toString() +
+    " characters)";
+}
+
+class Chat {
+  ui: Ui;
+  storage: Storage;
+  http: Http;
+  key: string = "";
+  model: string = "";
+  listing: bool = false;
+  carry: string = "";
+  listEnded: bool = false;
+  pumpQueued: bool = false;
+  listGen: i32 = 0;
+  nextToken: string = "";
+  models: ModelInfo[] = [];
+  modelPages: i32 = 0;
+  modelOffset: i32 = 0;
+  picked: i32 = -1;
+  msgs: Msg[] = [];
+  shown: string[] = [];
+  busy: bool = false;
+  req: Request | null = null;
+  sse: string = "";
+  raw: string = "";
+  httpStatus: i32 = 0;
+  offset: i32 = 0;
+  gotText: bool = false;
+  lastUser: string = "";
+  streamGen: i32 = 0;
+  streamEnded: bool = false;
+  streamQueued: bool = false;
+  dropping: bool = false;
+  cutNote: bool = false;
+  answerFull: bool = false;
+
+  constructor(ui: Ui, storage: Storage, http: Http) {
+    this.ui = ui;
+    this.storage = storage;
+    this.http = http;
+  }
+
+  setStatus(s: string): void {
+    this.ui.set_str("status", s);
+    this.ui.request_render();
+  }
+
+  getText(key: string): string {
+    const r = this.ui.get_str(key);
+    switch (r.kind) {
+      case "ok":
+        return r.value;
+      case "err":
+        return "";
+    }
+  }
+
+  stored(key: string): string {
+    const r = this.storage.get(key);
+    switch (r.kind) {
+      case "ok":
+        return r.value;
+      case "err":
+        return "";
+    }
+  }
+
+  init(): void {
+    // 16 = "not stored" (storage works), anything else = no storage here (server / SSH mode).
+    const probe = this.storage.get(KEY_STORE);
+    let available = true;
+    let have = "";
+    switch (probe.kind) {
+      case "ok":
+        have = probe.value;
+      case "err":
+        if (probe.error !== 16) {
+          available = false;
+        }
+    }
+    if (!available) {
+      this.ui.set_str("mode", "unavailable");
+      this.ui.request_render();
+      return;
+    }
+    this.ui.set_str("mode", "local");
+    const m = this.stored(MODEL_STORE);
+    if (validModel(m)) {
+      this.model = m;
+    }
+    this.ui.set_str("model_input", this.model);
+    this.ui.set_str("key_input", "");
+    if (validKey(have)) {
+      this.key = have;
+      if (this.model.byteLength > 0) {
+        this.showChat();
+      } else {
+        this.startModels();
+      }
+    } else {
+      this.ui.set_str("screen", "setup");
+      if (this.storage.persistent()) {
+        this.ui.set_str("persist_note", "Saved only in this browser (local storage).");
+      } else {
+        this.ui.set_str(
+          "persist_note",
+          "This browser blocks storage: the key is kept until you close the tab.",
+        );
+      }
+    }
+    this.renderMessages();
+  }
+
+  showChat(): void {
+    this.ui.set_str("screen", "chat");
+    this.ui.set_str("key_hint", maskKey(this.key) + "  model " + this.model);
+    this.setStatus("Ready. Type a message.");
+  }
+
+  saveKey(): void {
+    const k = trim(this.getText("key_input"));
+    // The key must not stay in page state, whatever happens next.
+    this.ui.set_str("key_input", "");
+    if (!validKey(k)) {
+      this.setStatus("That does not look like an API key (letters, digits, dot, - and _ only).");
+      return;
+    }
+    this.key = k;
+    const w1 = this.storage.set(KEY_STORE, k);
+    this.startModels();
+    if (w1.kind === "err") {
+      this.setStatus("Key accepted for this tab only (the browser refused to store it).");
+    }
+  }
+
+  // The model screen: ask Gemini which models this key can use (ListModels, all pages).
+  startModels(): void {
+    this.abort();
+    this.models = [];
+    this.modelPages = 0;
+    this.modelOffset = 0;
+    this.picked = -1;
+    this.listing = true;
+    this.listGen += 1;
+    this.ui.set_str("screen", "models");
+    this.renderModels();
+    this.setStatus("Loading the model list...");
+    this.fetchModels("");
+  }
+
+  fetchModels(token: string): void {
+    this.carry = "";
+    this.raw = "";
+    this.nextToken = "";
+    this.listEnded = false;
+    this.pumpQueued = false;
+    this.listGen += 1;
+    this.httpStatus = 0;
+    this.offset = 0;
+    let url = `${BASE_URL}/v1beta/models?pageSize=100`;
+    if (token.byteLength > 0) {
+      url = url + "&pageToken=" + pctEncode(token);
+    }
+    const res = this.http.request("GET", url, `x-goog-api-key: ${this.key}`, "", true, (
+      req: Request,
+      kind: i32,
+      status: i32,
+    ) => {
+      this.onEvent(req, kind, status);
+    });
+    switch (res.kind) {
+      case "ok":
+        this.req = res.value;
+        this.busy = true;
+      case "err":
+        this.listFailed(
+          res.error === 19
+            ? "Network access is not available here."
+            : "The request was refused (status " + res.error.toString() + ").",
+        );
+    }
+  }
+
+  // One slice of work for the model list, run from a timer so each turn stays small.
+  pumpList(gen: i32): void {
+    this.pumpQueued = false;
+    const req = this.req;
+    if (gen !== this.listGen || !this.listing || req === null) {
+      return;
+    }
+    const r = this.http.read(req, this.offset);
+    let chunk = "";
+    switch (r.kind) {
+      case "ok":
+        chunk = r.value;
+      case "err":
+        this.listFailed("Could not read the model list (status " + r.error.toString() + ").");
+        return;
+    }
+    if (chunk.byteLength === 0) {
+      if (this.listEnded) {
+        this.finishList();
+      }
+      return;
+    }
+    if (chunk.byteLength > SCAN_SLICE) {
+      chunk = headClip(chunk, SCAN_SLICE);
+    }
+    this.offset += chunk.byteLength;
+    if (this.httpStatus !== 200) {
+      if (this.raw.byteLength < 8192) {
+        this.raw = this.raw + chunk;
+      }
+    } else {
+      this.scan(chunk, false);
+    }
+    this.queuePump();
+  }
+
+  queuePump(): void {
+    if (this.pumpQueued) {
+      return;
+    }
+    this.pumpQueued = true;
+    const gen = this.listGen;
+    const t = this.ui.set_timeout(1u32, (_t: Timer, _now: i64) => {
+      this.pumpList(gen);
+    });
+    if (t.kind === "err") {
+      this.pumpQueued = false;
+      this.listFailed("Could not read the model list (no timer).");
+    }
+  }
+
+  // Looks at `carry + chunk`: every `"models/<name>"` starts one model's text, which runs to the
+  // next one. All but the last (maybe unfinished) model are complete.
+  scan(chunk: string, last: bool): void {
+    const raw = split(this.carry + chunk, "\"models/");
+    // A marker right after a backslash is inside a text (\"models/...\"), not a model start.
+    const parts: string[] = [];
+    for (const i of range(0, raw.length)) {
+      const last_i = parts.length - 1;
+      if (i > 0 && parts[last_i].endsWith("\\")) {
+        parts[last_i] = parts[last_i] + "\"models/" + raw[i];
+      } else {
+        parts.push(raw[i]);
+      }
+    }
+    const n = parts.length;
+    const upto = last ? n : n - 1;
+    for (const i of range(1, upto)) {
+      this.addModel(parts[i]);
+    }
+    if (last) {
+      if (n > 1) {
+        // the tail of the final model also holds the next page token
+        const t = parts[n - 1];
+        const ti = t.indexOf("\"nextPageToken\"");
+        if (ti >= 0) {
+          this.nextToken = headClip(this.afterColonString(t.slice(ti + 15, t.byteLength)), 512);
+        }
+      }
+      this.carry = "";
+    } else if (n > 1) {
+      this.carry = "\"models/" + parts[n - 1];
+      if (this.carry.byteLength > MAX_CARRY) {
+        this.carry = "";
+      }
+    } else {
+      // no model start in sight: keep only a short tail (a marker may be cut in two)
+      const w = parts[0];
+      const wb = w.bytes();
+      if (wb.length > 8) {
+        this.carry = bytesToString(wb.slice(wb.length - 8, wb.length));
+      } else {
+        this.carry = w;
+      }
+    }
+  }
+
+  // The text of the first string literal in `s` ("" when there is none or it is not closed).
+  afterColonString(s: string): string {
+    const a = s.indexOf("\"");
+    if (a < 0) {
+      return "";
+    }
+    const rest = s.slice(a + 1, s.byteLength);
+    const e = rest.indexOf("\"");
+    if (e < 0) {
+      return "";
+    }
+    return rest.slice(0, e);
+  }
+
+  addModel(seg: string): void {
+    if (this.models.length >= MAX_MODELS) {
+      return;
+    }
+    const q = seg.indexOf("\"");
+    if (q <= 0 || q > 100) {
+      return;
+    }
+    const name = seg.slice(0, q);
+    if (!validModel(name) || isNoise(name) || !seg.includes("\"generateContent\"")) {
+      return;
+    }
+    let display = "";
+    const d = seg.indexOf("\"displayName\"");
+    if (d >= 0) {
+      display = this.afterColonString(seg.slice(d + 13, seg.byteLength));
+    }
+    this.models.push({ name: name, display: replaceAll(display, "\\", "") });
+  }
+
+  finishList(): void {
+    this.req = null;
+    this.busy = false;
+    if (this.httpStatus !== 200) {
+      this.listFailed(this.apiError());
+      return;
+    }
+    this.scan("", true);
+    const token = this.nextToken;
+    this.modelPages += 1;
+    if (token.byteLength > 0 && this.modelPages < MAX_MODEL_PAGES) {
+      this.fetchModels(token);
+      return;
+    }
+    this.listing = false;
+    if (this.models.length === 0) {
+      this.renderModels();
+      this.setStatus("This key lists no model that can chat. Type a model name below.");
+      return;
+    }
+    // preselect: the stored/typed model if listed, else the first "flash", else the first
+    const want = trim(this.getText("model_input"));
+    let pick = -1;
+    for (const i of range(0, this.models.length)) {
+      if (pick < 0 && this.models[i].name === want) {
+        pick = i;
+      }
+    }
+    if (pick < 0) {
+      for (const i of range(0, this.models.length)) {
+        const nm = this.models[i].name;
+        if (pick < 0 && nm.includes("flash") && !nm.includes("lite") && !nm.includes("preview")) {
+          pick = i;
+        }
+      }
+    }
+    if (pick < 0) {
+      for (const i of range(0, this.models.length)) {
+        if (pick < 0 && this.models[i].name.includes("flash")) {
+          pick = i;
+        }
+      }
+    }
+    if (pick < 0) {
+      pick = 0;
+    }
+    this.selectModel(pick);
+    this.setStatus("Pick a model (or type its name) and press Start.");
+  }
+
+  listFailed(msg: string): void {
+    this.listing = false;
+    this.busy = false;
+    this.req = null;
+    this.renderModels();
+    this.setStatus(msg + " You can type a model name below.");
+  }
+
+  selectModel(idx: i32): void {
+    if (idx < 0 || idx >= this.models.length) {
+      return;
+    }
+    this.picked = idx;
+    this.modelOffset = (idx / MODEL_SLOTS) * MODEL_SLOTS;
+    this.ui.set_str("model_input", this.models[idx].name);
+    this.renderModels();
+  }
+
+  pick(slot: i32): void {
+    this.selectModel(this.modelOffset + slot);
+  }
+
+  moreModels(): void {
+    let next = this.modelOffset + MODEL_SLOTS;
+    if (next >= this.models.length) {
+      next = 0;
+    }
+    this.modelOffset = next;
+    this.renderModels();
+  }
+
+  renderModels(): void {
+    for (const i of range(0, MODEL_SLOTS)) {
+      const idx = this.modelOffset + i;
+      let line = "";
+      if (idx < this.models.length) {
+        const m = this.models[idx];
+        const mark = idx === this.picked ? "* " : "  ";
+        if (m.display.byteLength > 0) {
+          line = mark + headClip(m.display, 40) + " (" + m.name + ")";
+        } else {
+          line = mark + m.name;
+        }
+      }
+      this.ui.set_str(`ml${i + 1}`, line);
+    }
+    this.ui.set_str("models_more", this.models.length > MODEL_SLOTS ? "yes" : "");
+    this.ui.request_render();
+  }
+
+  // Start chatting with the model in the text field (picked from the list or typed).
+  startChat(): void {
+    const m = trim(this.getText("model_input"));
+    if (m.byteLength === 0) {
+      this.setStatus("Pick a model or type its name first.");
+      return;
+    }
+    if (!validModel(m)) {
+      this.setStatus("Model name: letters, digits, dot, dash, underscore only.");
+      return;
+    }
+    this.model = m;
+    this.storage.set(MODEL_STORE, m);
+    this.showChat();
+  }
+
+  forget(): void {
+    this.listing = false;
+    this.listGen += 1;
+    this.abort();
+    this.storage.remove(KEY_STORE);
+    this.key = "";
+    this.msgs = [];
+    this.ui.set_str("key_input", "");
+    this.ui.set_str("chat_input", "");
+    this.ui.set_str("screen", "setup");
+    this.ui.set_str("key_hint", "");
+    this.setStatus("Your key was removed from this browser.");
+    this.renderMessages();
+  }
+
+  abort(): void {
+    this.streamGen += 1;
+    const r = this.req;
+    if (r !== null) {
+      this.http.cancel(r);
+      this.req = null;
+    }
+    this.busy = false;
+  }
+
+  label(role: string): string {
+    if (role === "user") {
+      return "You: ";
+    }
+    return "AI: ";
+  }
+
+  // The text of message `i` as the page shows it: the full text (cut only past 15000 bytes).
+  slotText(i: i32): string {
+    if (i >= this.msgs.length) {
+      return "";
+    }
+    const m = this.msgs[i];
+    const text = m.text.byteLength > MAX_MSG_SHOWN ? headClip(m.text, MAX_MSG_SHOWN) : m.text;
+    return this.label(m.role) + text;
+  }
+
+  // Writes slot `i` when it differs from what the page already shows.
+  renderSlot(i: i32): void {
+    while (this.shown.length <= i) {
+      this.shown.push("");
+    }
+    const line = this.slotText(i);
+    if (!this.shown[i].equals(line)) {
+      this.shown[i] = line;
+      this.ui.set_str(`m${i + 1}`, line);
+    }
+  }
+
+  // Drops the oldest messages while there are more than MSG_SLOTS or more than MAX_SHOWN_BYTES of
+  // text (always keeps the newest two: the question and the answer being written). True when
+  // something was dropped.
+  pruneMessages(): bool {
+    let total = 0;
+    for (const m of this.msgs) {
+      total += (m.text.byteLength > MAX_MSG_SHOWN ? MAX_MSG_SHOWN : m.text.byteLength) + 5;
+    }
+    let drop = 0;
+    while (this.msgs.length - drop > 2 && (this.msgs.length - drop > MSG_SLOTS || total > MAX_SHOWN_BYTES)) {
+      const m = this.msgs[drop];
+      total -= (m.text.byteLength > MAX_MSG_SHOWN ? MAX_MSG_SHOWN : m.text.byteLength) + 5;
+      drop += 1;
+    }
+    if (drop > 0) {
+      this.msgs = this.msgs.slice(drop, this.msgs.length);
+      return true;
+    }
+    return false;
+  }
+
+  renderMessages(): void {
+    this.pruneMessages();
+    for (const i of range(0, MSG_SLOTS)) {
+      this.renderSlot(i);
+    }
+    this.ui.request_render();
+  }
+
+  buildBody(): string {
+    const start = this.msgs.length > HISTORY ? this.msgs.length - HISTORY : 0;
+    let parts = "";
+    for (const i of range(start, this.msgs.length)) {
+      const m = this.msgs[i];
+      if (m.text.byteLength > 0) {
+        const role = m.role === "user" ? "user" : "model";
+        if (parts.byteLength > 0) {
+          parts = parts + ",";
+        }
+        parts =
+          parts + `{"role":"${role}","parts":[{"text":"${jsonEscape(headClip(m.text, 4000))}"}]}`;
+      }
+    }
+    return `{"contents":[${parts}]}`;
+  }
+
+  send(): void {
+    if (this.busy) {
+      this.setStatus("Wait for the answer to finish.");
+      return;
+    }
+    const text = trim(this.getText("chat_input"));
+    if (text.byteLength === 0) {
+      return;
+    }
+    if (this.key.byteLength === 0) {
+      this.setStatus("Enter your API key first.");
+      return;
+    }
+    this.ui.set_str("chat_input", "");
+    this.lastUser = text;
+    this.msgs.push({ role: "user", text: text });
+    this.msgs.push({ role: "model", text: "" });
+    this.sse = "";
+    this.raw = "";
+    this.dropping = false;
+    this.cutNote = false;
+    this.answerFull = false;
+    this.streamEnded = false;
+    this.streamQueued = false;
+    this.streamGen += 1;
+    this.httpStatus = 0;
+    this.offset = 0;
+    this.gotText = false;
+    const url = `${BASE_URL}/v1beta/models/${this.model}:streamGenerateContent?alt=sse`;
+    const headers = `content-type: application/json
+x-goog-api-key: ${this.key}`;
+    // The placeholder answer is not part of the request body.
+    const keep = this.msgs.pop();
+    const body = this.buildBody();
+    if (keep !== null) {
+      this.msgs.push(keep);
+    }
+    const res = this.http.request("POST", url, headers, body, true, (
+      req: Request,
+      kind: i32,
+      status: i32,
+    ) => {
+      this.onEvent(req, kind, status);
+    });
+    switch (res.kind) {
+      case "ok":
+        this.req = res.value;
+        this.busy = true;
+        this.setStatus("Waiting for the model...");
+      case "err":
+        this.failSend(
+          res.error === 19
+            ? "Network access is not available here."
+            : "The request was refused (status " + res.error.toString() + ").",
+        );
+    }
+    this.renderMessages();
+  }
+
+  // Drops the unanswered turn and gives the text back to the input.
+  failSend(msg: string): void {
+    this.busy = false;
+    this.req = null;
+    if (this.msgs.length >= 2) {
+      this.msgs.pop();
+      this.msgs.pop();
+    }
+    this.ui.set_str("chat_input", this.lastUser);
+    this.setStatus(msg);
+    this.renderMessages();
+  }
+
+  onEvent(req: Request, kind: i32, status: i32): void {
+    if (this.listing) {
+      // the model list is read slice by slice from a timer (pumpList)
+      if (kind === 1) {
+        this.httpStatus = status;
+      } else if (kind === 2 || kind === 3) {
+        if (kind === 3) {
+          this.listEnded = true;
+        }
+        this.queuePump();
+      } else {
+        this.netError(status);
+      }
+      return;
+    }
+    if (kind === 1) {
+      this.httpStatus = status;
+    } else if (kind === 2 || kind === 3) {
+      if (kind === 3) {
+        this.streamEnded = true;
+      }
+      // One slice now (no timer latency for a small event); the rest, if any, from the timer.
+      if (!this.streamQueued) {
+        this.pumpStream(this.streamGen);
+      }
+    } else {
+      this.netError(status);
+    }
+  }
+
+  queueStream(): void {
+    if (this.streamQueued || this.req === null) {
+      return;
+    }
+    this.streamQueued = true;
+    const gen = this.streamGen;
+    const t = this.ui.set_timeout(1u32, (_t: Timer, _now: i64) => {
+      this.pumpStream(gen);
+    });
+    if (t.kind === "err") {
+      this.streamQueued = false;
+      this.failSend("Could not read the answer (no timer).");
+    }
+  }
+
+  // One bounded slice of the answer, run from a timer.
+  pumpStream(gen: i32): void {
+    this.streamQueued = false;
+    const req = this.req;
+    if (gen !== this.streamGen || req === null || this.listing) {
+      return;
+    }
+    const r = this.http.read(req, this.offset);
+    let chunk = "";
+    switch (r.kind) {
+      case "ok":
+        chunk = r.value;
+      case "err":
+        chunk = "";
+    }
+    if (chunk.byteLength === 0) {
+      if (this.streamEnded) {
+        this.finish();
+      }
+      return;
+    }
+    if (chunk.byteLength > STREAM_SLICE) {
+      chunk = headClip(chunk, STREAM_SLICE);
+    }
+    this.offset += chunk.byteLength;
+    this.feed(chunk);
+    if (this.answerFull) {
+      this.http.cancel(req);
+      this.finish();
+      return;
+    }
+    this.queueStream();
+  }
+
+  feed(chunk: string): void {
+    if (this.httpStatus !== 200) {
+      if (this.raw.byteLength < 8192) {
+        this.raw = this.raw + chunk;
+      }
+      return;
+    }
+    // Split once (linear); the last part has no newline yet and waits in `sse`.
+    const parts = split(chunk, "\n");
+    const last = parts.length - 1;
+    for (const k of range(0, parts.length)) {
+      const part = parts[k];
+      if (this.dropping) {
+        if (k < last) {
+          this.dropping = false;
+        }
+      } else if (k < last) {
+        const full = this.sse + part;
+        this.sse = "";
+        if (full.byteLength <= MAX_LINE) {
+          this.line(full);
+        } else {
+          this.cutNote = true;
+        }
+      } else {
+        this.sse = this.sse + part;
+        if (this.sse.byteLength > MAX_LINE) {
+          this.sse = "";
+          this.dropping = true;
+          this.cutNote = true;
+        }
+      }
+    }
+  }
+
+  line(raw: string): void {
+    const l = trim(raw);
+    if (!l.startsWith("data:")) {
+      return;
+    }
+    const payload = l.slice(5, l.byteLength);
+    const texts = joinAll(jsonValues(payload, "text"));
+    if (texts.byteLength > 0) {
+      this.appendAnswer(texts);
+    }
+  }
+
+  appendAnswer(t: string): void {
+    if (this.msgs.length === 0) {
+      return;
+    }
+    const last = this.msgs.length - 1;
+    const m = this.msgs[last];
+    // One value of page state holds at most 16 KiB: stop growing a runaway answer.
+    if (m.text.byteLength > MAX_ANSWER) {
+      this.answerFull = true;
+      return;
+    }
+    this.msgs[last] = { role: "model", text: m.text + t };
+    this.gotText = true;
+    if (this.pruneMessages()) {
+      this.renderMessages();
+    } else {
+      // Only the answer being written changed.
+      this.renderSlot(last);
+      this.ui.request_render();
+    }
+  }
+
+  finish(): void {
+    if (this.sse.byteLength > 0 && this.httpStatus === 200 && !this.dropping && !this.answerFull) {
+      this.line(this.sse);
+    }
+    this.sse = "";
+    this.streamGen += 1;
+    this.req = null;
+    this.busy = false;
+    if (this.httpStatus === 200) {
+      if (this.gotText) {
+        if ((this.cutNote || this.answerFull) && this.msgs.length > 0) {
+          const last = this.msgs.length - 1;
+          this.msgs[last] = { role: "model", text: this.msgs[last].text + CUT_NOTE };
+          this.renderSlot(last);
+          this.ui.request_render();
+        }
+        this.setStatus("Ready.");
+      } else if (this.cutNote) {
+        this.failSend("The answer was too large and was cut off.");
+      } else {
+        this.failSend("The model returned no text (it may have refused the request).");
+      }
+      return;
+    }
+    this.failSend(this.apiError());
+  }
+
+  apiError(): string {
+    let detail = joinAll(jsonValues(this.raw, "message"));
+    if (this.key.byteLength > 0) {
+      detail = replaceAll(detail, this.key, "[key]");
+    }
+    detail = headClip(detail, 160);
+    const s = this.httpStatus;
+    let head = "Gemini answered with an error (HTTP " + s.toString() + ").";
+    if (s === 400 && detail.includes("API key")) {
+      head = "The API key was rejected. Check it, or forget it and enter it again.";
+    } else if (s === 401 || s === 403) {
+      head = "The key was refused (no access to this model or API).";
+    } else if (s === 404 && this.listing) {
+      head = "The model list was not found.";
+    } else if (s === 404) {
+      head = "Model not found: change the model name and try again.";
+    } else if (s === 429) {
+      head = "Quota used up or too many requests: wait a bit and try again.";
+    } else if (s >= 500) {
+      head = "Gemini is having trouble right now (HTTP " + s.toString() + "). Try again.";
+    }
+    if (detail.byteLength > 0) {
+      return head + " " + detail;
+    }
+    return head;
+  }
+
+  netError(code: i32): void {
+    this.req = null;
+    let msg = "No connection to the Gemini API (network error or blocked by the browser).";
+    if (code === 2) {
+      msg = "The request timed out.";
+    } else if (code === 3) {
+      msg = "The answer was too large and was cut off.";
+    } else if (code === 4) {
+      msg = "The request was redirected, which is not allowed.";
+    }
+    if (this.listing) {
+      this.listFailed(msg);
+    } else {
+      this.failSend(msg);
+    }
+  }
+}
+
+export function main(ui: Ui, storage: Storage, http: Http): void {
+  const chat = new Chat(ui, storage, http);
+  chat.init();
+  ui.on_action("save_key", (_a: string) => {
+    chat.saveKey();
+  });
+  ui.on_action("forget", (_a: string) => {
+    chat.forget();
+  });
+  ui.on_action("send", (_a: string) => {
+    chat.send();
+  });
+  ui.on_action("start", (_a: string) => {
+    chat.startChat();
+  });
+  ui.on_action("change_model", (_a: string) => {
+    chat.startModels();
+  });
+  ui.on_action("models_more", (_a: string) => {
+    chat.moreModels();
+  });
+  ui.on_action("pick1", (_a: string) => {
+    chat.pick(0);
+  });
+  ui.on_action("pick2", (_a: string) => {
+    chat.pick(1);
+  });
+  ui.on_action("pick3", (_a: string) => {
+    chat.pick(2);
+  });
+  ui.on_action("pick4", (_a: string) => {
+    chat.pick(3);
+  });
+  ui.on_action("pick5", (_a: string) => {
+    chat.pick(4);
+  });
+  ui.on_action("pick6", (_a: string) => {
+    chat.pick(5);
+  });
+}
