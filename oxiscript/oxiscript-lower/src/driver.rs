@@ -679,7 +679,7 @@ pub fn compile_program(
     }
     // The resource request: the `@limits` attribute of the entry module's `main`, or the project's
     // `[limits]` passed in `opts`; both at once is a conflict, never a silent winner.
-    let from_attr = oxiscript_check::limits_attr::request_of_module(&oxiscript_syntax::parse_module(src).0);
+    let from_attr = oxiscript_check::limits_attr::request_of_module(&oxiscript_syntax::parse_module(src).0, src);
     let limits = match (from_attr, opts.limits.filter(|l| !l.is_empty())) {
         (Some(_), Some(_)) => {
             return Err(Diagnostics(vec![Diagnostic::new(

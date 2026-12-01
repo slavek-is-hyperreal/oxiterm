@@ -68,6 +68,7 @@ struct HostInner {
     /// What a program's resource request is compared with (stage 8.Lim).
     policy: LimitsPolicy,
     notice_sink: Option<NoticeSink>,
+    ignore_limit_requests: bool,
     providers: Mutex<Vec<Arc<dyn CapabilityProvider>>>,
     live: AtomicUsize,
     epoch: AtomicU32,
@@ -107,9 +108,17 @@ pub struct HostOptions {
     /// maximum is refused (`OXS-E0432`). Never raises anything above these maxima.
     pub limits_policy: Option<LimitsPolicy>,
     /// Called with every limits notice of a new instance (a partial grant, the unlimited-fuel
-    /// start-up notice) right after the loader decided and BEFORE `oxi_init` runs, so an embedder
-    /// can show it while the program is still starting.
+    /// start-up notice) once the module loaded, instantiated and passed its ABI checks, and BEFORE
+    /// `oxi_init` runs, so an embedder can show it while the program runs. A build that fails earlier
+    /// (refusal, bad ABI globals) announces nothing.
     pub notice_sink: Option<NoticeSink>,
+    /// Ignore the program's resource request entirely: the instance runs under exactly the host's own
+    /// [`Limits`], no notice, no refusal (the manifest `limits` line is still parsed strictly). For tool
+    /// and reference hosts that must not change behaviour because of a request (the native build's loader
+    /// preflight and the differential reference runner: native code has no fuel, 8.Lim / D-44). Safe by
+    /// construction (nothing above the host's own limits is ever granted); it is not a way to honour
+    /// operator intent, use `limits_policy` for that. Default false.
+    pub ignore_limit_requests: bool,
 }
 
 /// See [`HostOptions::notice_sink`].
@@ -197,6 +206,7 @@ impl Host {
                 config: c,
                 policy,
                 notice_sink: opts.notice_sink.clone(),
+                ignore_limit_requests: opts.ignore_limit_requests,
                 max_target: opts.max_target,
                 limits: Arc::new(limits),
                 providers: Mutex::new(Vec::new()),
@@ -468,15 +478,10 @@ impl Instance {
             .map_err(|_| Error::reject("OXS-E0408", "the engine panicked on this module"))?
             .map_err(|e| Error::reject("OXS-E0408", e.to_string()))?;
         let providers = host.providers.lock().unwrap().clone();
-        let plan = load::check(&module, limits, &host.policy, host.clock.is_some(), &providers, grants)?;
+        let plan = load::check(&module, limits, &host.policy, host.clock.is_some(), host.ignore_limit_requests, &providers, grants)?;
         // From here on: the limits this module was granted (the host's own unless it asked).
         let limits = &plan.limits;
         let notices = plan.notices.clone();
-        if let Some(sink) = &host.notice_sink {
-            for n in &notices {
-                sink(n);
-            }
-        }
         let needs: Vec<String> = plan
             .manifest
             .needs
@@ -660,6 +665,13 @@ impl Instance {
             pending_events: std::collections::VecDeque::new(),
             _guard: guard,
         };
+        // Announce the limits only now: the module loaded, instantiated and passed its ABI checks, so a
+        // refused build never prints "fuel is UNLIMITED". Still before `oxi_init` runs `main`.
+        if let Some(sink) = &host.notice_sink {
+            for n in &inst.notices {
+                sink(n);
+            }
+        }
         let init = inst
             .instance
             .get_func(&inst.store, exports::INIT)

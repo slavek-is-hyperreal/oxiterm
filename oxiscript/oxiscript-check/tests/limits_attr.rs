@@ -5,6 +5,11 @@ use common::codes;
 use oxiscript_abi::limits::{FuelRequest, LimitsRequest};
 use oxiscript_check::limits_attr::request_of_module;
 
+fn req(src: &str) -> Option<LimitsRequest> {
+    let (m, _) = oxiscript_syntax::parse_module(src);
+    request_of_module(&m, src)
+}
+
 fn ok(src: &str) {
     let c = codes(src);
     assert!(c.is_empty(), "{c:?} for\n{src}");
@@ -17,30 +22,30 @@ fn has(src: &str, code: &str) {
 #[test]
 fn valid_requests() {
     ok("@limits(fuel: 50000000)\nexport function main(): void {}\n");
-    ok("@limits(fuel: 5_000_000, pump_fuel: 9000000, memory: 64)\nexport function main(): void {}\n");
+    ok("@limits(fuel: 5000000, pump_fuel: 9000000, memory: 64)\nexport function main(): void {}\n");
     ok("@limits(fuel: \"unlimited\")\nexport function main(): void {}\n");
     ok("@limits(memory: 1,)\nexport function main(): void {}\n");
 }
 
 #[test]
 fn request_is_read_from_main_only() {
-    let (m, _) = oxiscript_syntax::parse_module("@limits(fuel: \"unlimited\")\nexport function main(): void {}\n");
-    assert_eq!(request_of_module(&m), Some(LimitsRequest { fuel: Some(FuelRequest::Unlimited), ..Default::default() }));
-    let (m, _) = oxiscript_syntax::parse_module("export function main(): void {}\n");
-    assert_eq!(request_of_module(&m), None);
+    assert_eq!(req("@limits(fuel: \"unlimited\")\nexport function main(): void {}\n"), Some(LimitsRequest { fuel: Some(FuelRequest::Unlimited), ..Default::default() }));
+    assert_eq!(req("export function main(): void {}\n"), None);
     // a duplicated or malformed attribute yields no request (the checker reports it)
-    let (m, _) = oxiscript_syntax::parse_module("@limits(fuel: 1)\n@limits(fuel: 2)\nexport function main(): void {}\n");
-    assert_eq!(request_of_module(&m), None);
-    let (m, _) = oxiscript_syntax::parse_module("@limits(fuel: 0)\nexport function main(): void {}\n");
-    assert_eq!(request_of_module(&m), None);
+    assert_eq!(req("@limits(fuel: 1)\n@limits(fuel: 2)\nexport function main(): void {}\n"), None);
+    assert_eq!(req("@limits(fuel: 0)\nexport function main(): void {}\n"), None);
     // an attribute on another function is not a request
-    let (m, _) = oxiscript_syntax::parse_module("@limits(fuel: 9)\nexport function other(): void {}\nexport function main(): void {}\n");
-    assert_eq!(request_of_module(&m), None);
+    assert_eq!(req("@limits(fuel: 9)\nexport function other(): void {}\nexport function main(): void {}\n"), None);
 }
 
 #[test]
 fn malformed_requests_are_e0430() {
     for bad in [
+        "@limits(fuel: 0x10)\nexport function main(): void {}\n",
+        "@limits(fuel: 0b101)\nexport function main(): void {}\n",
+        "@limits(fuel: 1_000)\nexport function main(): void {}\n",
+        "@limits(fuel: 050)\nexport function main(): void {}\n",
+        "@limits(memory: 0x10)\nexport function main(): void {}\n",
         "@limits()\nexport function main(): void {}\n",
         "@limits(5)\nexport function main(): void {}\n",
         "@limits(fuel: 0)\nexport function main(): void {}\n",

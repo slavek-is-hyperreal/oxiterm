@@ -215,8 +215,12 @@ pub fn decide(
             if pages <= u64::from(policy.max_memory_pages) {
                 eff.max_memory_pages = pages as u32;
             } else {
-                let allowed_mib = u64::from(policy.max_memory_pages) * PAGE_BYTES / (1 << 20);
-                shortfalls.push(format!("memory {mib} MiB, this host allows at most {allowed_mib} MiB"));
+                let allowed = if policy.max_memory_pages.is_multiple_of(PAGES_PER_MIB) {
+                    format!("{} MiB", policy.max_memory_pages / PAGES_PER_MIB)
+                } else {
+                    format!("{} KiB", u64::from(policy.max_memory_pages) * PAGE_BYTES / 1024)
+                };
+                shortfalls.push(format!("memory {mib} MiB, this host allows at most {allowed}"));
                 eff.max_memory_pages = policy.max_memory_pages;
             }
         }
@@ -244,6 +248,10 @@ pub fn decide(
         eff.gc_budget_fuel = base.pump_fuel.max(base.fuel_per_call).min(1 << 40);
         eff.fuel_per_call = u64::MAX;
         eff.pump_fuel = u64::MAX;
+        // one pump is bounded in aggregate too: its entries each get a wall cap, and together at most this
+        if eff.pump_wall_micros == 0 {
+            eff.pump_wall_micros = eff.call_wall_micros;
+        }
         notices.push(LimitNotice {
             level: NoticeLevel::Notice,
             code: None,

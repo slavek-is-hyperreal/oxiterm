@@ -11,7 +11,7 @@ use oxiscript_syntax::Span;
 
 /// Convert the arguments of one `@limits` attribute. The error carries the span of the offending
 /// argument (or of the attribute) and the text for `OXS-E0430`.
-pub fn request_of_attr(a: &Attribute) -> Result<LimitsRequest, (Span, String)> {
+pub fn request_of_attr(a: &Attribute, src: &str) -> Result<LimitsRequest, (Span, String)> {
     let mut r = LimitsRequest::default();
     if a.args.is_empty() {
         return Err((a.span, "`@limits` needs at least one key, for example `@limits(fuel: 50000000)`".into()));
@@ -22,7 +22,14 @@ pub fn request_of_attr(a: &Attribute) -> Result<LimitsRequest, (Span, String)> {
         };
         let raw = match &arg.value {
             AttrValue::Lit(l) => match &l.kind {
-                LitKind::Int { value, suffix: None } => RawValue::Int(u64::try_from(*value).ok()),
+                LitKind::Int { value, suffix: None } => {
+                    // decimal digits only, as written (grammar.md section 4): no `0x`, `0b`, `_`, or leading zeros
+                    let text = src.get(l.span.lo as usize..l.span.hi as usize).unwrap_or("");
+                    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) || (text.len() > 1 && text.starts_with('0')) {
+                        return Err((arg.span, format!("`{}` takes plain decimal digits (no `0x`, `0b`, `_` or leading zero), found `{}`", key.name, text.escape_default())));
+                    }
+                    RawValue::Int(u64::try_from(*value).ok())
+                }
                 LitKind::Int { suffix: Some(_), .. } => {
                     return Err((arg.span, format!("`{}` takes a plain integer without a type suffix", key.name)));
                 }
@@ -49,7 +56,7 @@ pub fn request_of_attr(a: &Attribute) -> Result<LimitsRequest, (Span, String)> {
 /// Reads only that one place (never another function, never an imported module), so a request
 /// cannot be smuggled in from elsewhere. The first malformed or duplicated attribute makes the
 /// whole request `None`; the checker reports it.
-pub fn request_of_module(m: &Module) -> Option<LimitsRequest> {
+pub fn request_of_module(m: &Module, src: &str) -> Option<LimitsRequest> {
     for it in &m.items {
         let ItemKind::Fn(f) = &it.kind else { continue };
         if f.name.name != "main" || !it.export {
@@ -60,7 +67,7 @@ pub fn request_of_module(m: &Module) -> Option<LimitsRequest> {
         if found.next().is_some() {
             return None;
         }
-        return request_of_attr(first).ok().filter(|r| !r.is_empty());
+        return request_of_attr(first, src).ok().filter(|r| !r.is_empty());
     }
     None
 }

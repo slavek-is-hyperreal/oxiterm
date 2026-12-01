@@ -431,7 +431,7 @@ impl<'a> Checker<'a> {
                 "limits" => {
                     if what != "item" {
                         self.err("OXS-E0430", a.span, &[("detail", "`@limits` applies only to `export function main`")]);
-                    } else if let Err((sp, msg)) = crate::limits_attr::request_of_attr(a) {
+                    } else if let Err((sp, msg)) = crate::limits_attr::request_of_attr(a, self.srcs.get(a.span.file.0 as usize).copied().unwrap_or("")) {
                         self.err("OXS-E0430", sp, &[("detail", &msg)]);
                     }
                 }

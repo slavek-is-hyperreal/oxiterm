@@ -49,7 +49,7 @@ pub fn parse_table(t: &toml::Table) -> Result<Option<LimitsRequest>, String> {
 /// The request of the entry module's `main` attribute, if it is valid.
 pub fn attribute_request(run: &Run) -> Option<LimitsRequest> {
     let src = &run.files.first()?.src;
-    oxiscript_check::limits_attr::request_of_module(&parse_module(src).0)
+    oxiscript_check::limits_attr::request_of_module(&parse_module(src).0, src)
 }
 
 /// The program's request and where it came from. Both present is `OXS-E0431` (see [`check`]) and

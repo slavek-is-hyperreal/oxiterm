@@ -168,6 +168,10 @@ pub fn run(a: &Args) -> i32 {
         "grant-less" => PolicyMode::GrantLess,
         _ => PolicyMode::Refuse,
     };
+    if a.max_memory == Some(0) {
+        errln!("error: --max-memory must be at least 1 MiB");
+        return EXIT_FATAL;
+    }
     cfg.max_memory_mib = a.max_memory;
     if a.time_limit == Some(0) {
         errln!("error: --time-limit must be at least 1 second");

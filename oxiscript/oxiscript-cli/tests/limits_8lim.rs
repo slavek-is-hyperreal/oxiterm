@@ -362,3 +362,35 @@ fn explain_knows_the_new_codes() {
         assert!(text(&o).contains(c) && text(&o).contains("How to fix"), "{}", text(&o));
     }
 }
+
+
+#[test]
+fn max_memory_is_the_operator_maximum_in_both_directions() {
+    let d = single("maxmem", &prog("@limits(memory: 8)", HELLO));
+    assert_eq!(code(&oxi(&d).args(["run", "main.oxs"]).output().unwrap()), 0, "8 MiB is under the default 16");
+    let o = oxi(&d).args(["run", "main.oxs", "--max-memory", "1"]).output().unwrap();
+    assert_eq!(code(&o), 2, "{}", text(&o));
+    assert!(text(&o).contains("OXS-E0432") && text(&o).contains("at most 1 MiB"), "{}", text(&o));
+    let o = oxi(&d).args(["run", "main.oxs", "--max-memory", "0"]).output().unwrap();
+    assert_eq!(code(&o), 2, "{}", text(&o));
+}
+
+#[test]
+fn strict_decimal_attribute_values() {
+    for v in ["0x10", "0b101", "1_000", "050"] {
+        let d = single("dec", &prog(&format!("@limits(fuel: {v})"), HELLO));
+        let o = oxi(&d).args(["check", "main.oxs"]).output().unwrap();
+        assert_eq!(code(&o), 1, "{v}: {}", text(&o));
+        assert!(text(&o).contains("OXS-E0430") && text(&o).contains("decimal"), "{v}: {}", text(&o));
+    }
+}
+
+#[test]
+fn a_huge_finite_fuel_is_treated_as_unlimited_with_a_notice_and_the_timer() {
+    let d = single("huge", &prog("", SPIN));
+    let t = Instant::now();
+    let o = oxi(&d).args(["run", "main.oxs", "--fuel", "18446744073709551615", "--time-limit", "1"]).output().unwrap();
+    assert_eq!(code(&o), 4, "{}", text(&o));
+    assert!(text(&o).contains("UNLIMITED") && text(&o).contains("wall-clock limit exceeded"), "{}", text(&o));
+    assert!(t.elapsed() < Duration::from_secs(20));
+}

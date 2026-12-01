@@ -63,3 +63,15 @@ fn a_program_without_a_request_is_unchanged() {
     assert!(v["stop"].is_null());
     assert_eq!(v["lines"][0]["msg"], "hello");
 }
+
+#[test]
+fn max_memory_lowers_the_default_for_a_program_without_a_request_too() {
+    use oxiscript_playground::run::{compile, run_wasm_cfg, RunConfig, PLAYGROUND_TARGET};
+    // the program asks for nothing and builds a ~1.6 MB array; under a 1 MiB operator maximum it must stop
+    let src = prog("", "  let a: i32[] = [];\n  let i = 0;\n  while (i < 400000) {\n    a.push(i);\n    i = i + 1;\n  }\n  log.write(2, \"done\");");
+    let wasm = compile(&src).unwrap();
+    let mut cfg = RunConfig::new(DEFAULT_FUEL * 10, PLAYGROUND_TARGET);
+    cfg.max_memory_mib = Some(1);
+    let r = run_wasm_cfg(&wasm, &cfg);
+    assert!(r.stop.is_some(), "a 1.6 MB array fit a 1 MiB ceiling");
+}

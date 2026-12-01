@@ -486,3 +486,58 @@ fn the_notice_sink_fires_before_oxi_init() {
     assert_eq!(s[0].1, 0, "the sink ran before main wrote its first line");
     assert_eq!(sink.lines().len(), 1);
 }
+
+
+#[test]
+fn a_failed_build_announces_nothing_and_a_good_one_does() {
+    // L-08: the notice is only for builds that got past loading, instantiation and the ABI checks
+    let seen = Arc::new(std::sync::Mutex::new(0usize));
+    let s2 = Arc::clone(&seen);
+    let ns: oxiscript_runtime::NoticeSink = Arc::new(move |_| *s2.lock().unwrap() += 1);
+    let p = LimitsPolicy { allow_unlimited: true, ..policy(PolicyMode::Refuse) };
+    let h = Host::with_options(base(), HostOptions { clock: Some(frozen_clock()), limits_policy: Some(p), notice_sink: Some(ns), ..HostOptions::default() });
+    let mk = |abi: u32, scratch_ptr: u32| {
+        let mut f = Fixture::new(&[]).body(SPIN);
+        f.abi_version = abi;
+        f.scratch_ptr = scratch_ptr;
+        f.manifest = Some(format!("{}limits fuel=unlimited\n", f.manifest_text()));
+        f.bytes()
+    };
+    // ABI global mismatch (E0403) and a bad scratch region (E0410), both found after instantiation
+    assert!(h.instantiate(&mk(2 << 16, 2048), Grants::none()).is_err());
+    assert!(h.instantiate(&mk(1 << 16, 1), Grants::none()).is_err());
+    assert_eq!(*seen.lock().unwrap(), 0, "a refused build announced unlimited fuel");
+    let _rt = h.instantiate(&mk(1 << 16, 2048), Grants::none()).expect("loads");
+    assert_eq!(*seen.lock().unwrap(), 1);
+}
+
+#[test]
+fn ignore_limit_requests_returns_the_host_limits_unchanged() {
+    let h = Host::with_options(base(), HostOptions { ignore_limit_requests: true, ..HostOptions::default() });
+    for line in ["limits fuel=5", "limits fuel=unlimited", "limits memory=4095", "limits fuel=99999999999 pump_fuel=7 memory=1"] {
+        let rt = h.instantiate(&module(Some(line)), Grants::none()).expect("loads");
+        assert_eq!(rt.limits().fuel_per_call, 1_000_000, "{line}");
+        assert_eq!(rt.limits().max_memory_pages, 32, "{line}");
+        assert!(!rt.limits().unlimited_fuel && rt.limit_notices().is_empty(), "{line}");
+    }
+    // still a strict manifest: a malformed line is refused
+    let e = h.instantiate(&module(Some("limits fuel=0")), Grants::none()).err().unwrap();
+    assert_eq!(rejected_code(e).0, "OXS-E0402");
+}
+
+#[test]
+fn unlimited_fuel_bounds_the_pump_in_wall_time_too() {
+    let p = LimitsPolicy { allow_unlimited: true, ..policy(PolicyMode::Refuse) };
+    let b = Limits { pump_wall_micros: 0, ..base() };
+    let h = host_with(b, Some(p), Some(frozen_clock()));
+    let rt = h.instantiate(&module(Some("limits fuel=unlimited")), Grants::none()).expect("loads");
+    assert!(rt.limits().pump_wall_micros > 0);
+}
+
+#[test]
+fn memory_refusal_names_the_real_allowed_value() {
+    let b = Limits { max_memory_pages: 20, ..base() };
+    let h = host_with(b, None, None);
+    let msg = refused(h.instantiate(&module(Some("limits memory=2")), Grants::none()).err().unwrap());
+    assert!(msg.contains("at most 1280 KiB"), "{msg}");
+}

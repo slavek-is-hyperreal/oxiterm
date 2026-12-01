@@ -1139,6 +1139,7 @@ impl PageScriptController {
                 // more, and never for unlimited fuel (no clock here, and the policy forbids it).
                 limits_policy: None,
                 notice_sink: None,
+                ignore_limit_requests: false,
             },
         );
         host.register(ui_provider.clone())

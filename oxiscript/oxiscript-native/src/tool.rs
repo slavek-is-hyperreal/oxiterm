@@ -123,7 +123,7 @@ fn loader_preflight(wasm: &[u8], info: &inspect::ModuleInfo) -> Result<(), Strin
         return Err("OXS-E0409: initial memory above 8192 pages (512 MiB)".into());
     }
     let limits = Limits { fuel_per_call: 1, max_memory_pages: info.initial_pages.max(1), max_module_bytes: 16 << 20, ..Limits::default() };
-    let host = Host::with_options(limits, HostOptions { max_target: oxiscript_abi::target::Target::Server, ..HostOptions::default() });
+    let host = Host::with_options(limits, HostOptions { max_target: oxiscript_abi::target::Target::Server, ignore_limit_requests: true, ..HostOptions::default() });
     let caps = oxiscript_native_host::Caps::new();
     host.register(caps.log.clone())?;
     host.register(caps.state.clone())?;

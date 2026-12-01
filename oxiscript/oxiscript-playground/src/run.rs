@@ -136,16 +136,23 @@ pub fn run_wasm_on(wasm: &[u8], fuel: u64, max_target: Target) -> RunReport {
 /// Run a module under `cfg`: the host policy for resource requests (`oxi.manifest` `limits`) is
 /// built from it. A program without a request runs exactly as before.
 pub fn run_wasm_cfg(wasm: &[u8], cfg: &RunConfig) -> RunReport {
-    let mut limits = Limits { fuel_per_call: cfg.fuel.max(1), unlimited_fuel: cfg.unlimited_fuel, ..Limits::default() };
+    // A finite budget at or above the largest request (2^50) is unlimited in practice: it gets the
+    // same treatment as `unlimited` (clock, forced wall cap, start-up notice), whoever set it.
+    let huge = cfg.fuel >= oxiscript_abi::limits::MAX_REQUEST_FUEL;
+    let mut limits = Limits { fuel_per_call: cfg.fuel.max(1), unlimited_fuel: cfg.unlimited_fuel || huge, ..Limits::default() };
     if let Some(w) = cfg.wall_micros {
         limits.unlimited_wall_micros = w.max(1);
     }
     let mut policy = LimitsPolicy::from_limits(&limits);
     policy.max_pump_fuel = policy.max_pump_fuel.max(limits.fuel_per_call);
-    policy.allow_unlimited = cfg.allow_unlimited || cfg.unlimited_fuel;
+    policy.allow_unlimited = cfg.allow_unlimited || cfg.unlimited_fuel || huge;
     policy.mode = cfg.mode;
     if let Some(m) = cfg.max_memory_mib {
-        policy.max_memory_pages = policy.max_memory_pages.max(m.saturating_mul(oxiscript_abi::limits::PAGES_PER_MIB));
+        // the operator's maximum, in both directions: it bounds a program's request and, as the
+        // host default, a program without one
+        let pages = m.saturating_mul(oxiscript_abi::limits::PAGES_PER_MIB).min(65_536);
+        policy.max_memory_pages = pages;
+        limits.max_memory_pages = limits.max_memory_pages.min(pages);
     }
     let notices = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let sink: oxiscript_runtime::NoticeSink = {
@@ -164,7 +171,7 @@ pub fn run_wasm_cfg(wasm: &[u8], cfg: &RunConfig) -> RunReport {
     };
     let host = Host::with_options(
         limits,
-        HostOptions { no_clock: !cfg.use_clock, max_target: cfg.max_target, limits_policy: Some(policy), notice_sink: Some(sink), ..HostOptions::default() },
+        HostOptions { no_clock: !(cfg.use_clock || huge), max_target: cfg.max_target, limits_policy: Some(policy), notice_sink: Some(sink), ..HostOptions::default() },
     );
     let sink = LogSink::new(MAX_LINES);
     let log_limits = LogLimits { max_line: MAX_LINE_BYTES + 4, max_lines_per_turn: MAX_LINES, max_bytes_per_turn: MAX_OUTPUT_BYTES };
