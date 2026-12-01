@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "all_at_once",
+    "text": {
+      "en": "Which line do you want to see on the screen first? That instruction goes first in the program.",
+      "pl": "Którą linię chcesz zobaczyć na ekranie jako pierwszą? To polecenie idzie w programie na początek."
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Each `{{show}}(\"...\")` writes one line of text, and the computer runs them from the top. Two lines on the screen need two instructions, in the order you want to read them. Check the text between the quotes, letter by letter.",
+      "pl": "Każde `{{show}}(\"...\")` wypisuje jedną linię tekstu, a komputer wykonuje je od góry. Dwie linie na ekranie to dwa polecenia, w kolejności, w jakiej chcesz je czytać. Sprawdź tekst w cudzysłowie, litera po literze."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar program with other words. Write yours the same way: one instruction per line, each ending with a semicolon.",
+      "pl": "Oto podobny program z innymi słowami. Napisz swój tak samo: jedno polecenie w linii, każde zakończone średnikiem."
+    }
+  }
+}
