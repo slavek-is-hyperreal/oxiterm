@@ -269,7 +269,7 @@ pub fn render(m: &Value, s: &Value) -> String {
     let _ = writeln!(o, "# OxiPerf report: {}\n", m["run_id"].as_str().unwrap_or(""));
     let _ = writeln!(o, "**Suite: {}.**\n", m["suite"].as_str().unwrap_or(""));
     let _ = writeln!(o, "**Not publishable.** {} Tier `{}`; harness version {}.\n", m["publishable_reason"].as_str().unwrap_or(""), m["tier"].as_str().unwrap_or(""), m["harness_version"].as_str().unwrap_or(""));
-    let _ = writeln!(o, "**OxiScript runtime mode measured: `{}`** (test-stub runtime with a bump allocator that never reuses memory; the real runtime and f64-to-text arrive with 8.M-link, re-run after that merge). Allocation-heavy rows (`tree`, `string_template`, `json_tokenize`, `map_set`) are flattered by bump allocation, and every iteration uses a fresh instance.\n", m["runtime_mode"].as_str().unwrap_or(""));
+    let _ = writeln!(o, "**OxiScript runtime mode measured: `{}`** (`linked` = the real runtime `oxiscript-rc`: reference counting, freed memory is reused; reports up to 2026-12-01 said `stub` here by mistake: once 8.M-link merged, the default lowering already linked the real runtime).\n", m["runtime_mode"].as_str().unwrap_or(""));
     if let (Some(cells), Some(max)) = (m["plan"]["cells"].as_array(), m["plan"]["bounds"]["max_invocations"].as_u64()) {
         let capped = cells.iter().filter(|c| c["invocations"].as_u64() == Some(max)).count();
         if m["plan"]["fixed"] != json!(true) && capped * 2 > cells.len() {
@@ -342,7 +342,7 @@ pub fn render(m: &Value, s: &Value) -> String {
         let _ = writeln!(o, "| {} | {} | {} | {} | {} | {} |", r["benchmark"].as_str().unwrap_or(""), r["engine"].as_str().unwrap_or(""), opt(r, "cold_process_ms_median"), opt(r, "load_ms_median"), opt(r, "cold_first_call_ms_median"), comp);
     }
     let _ = writeln!(o, "\n## Memory and size\n");
-    let _ = writeln!(o, "`peak RSS` = `VmHWM` of the child process (median of invocations; includes the engine itself, so compare Wasm engines with each other and read the others as ceilings). `pages` = Wasm linear memory in 64 KiB pages after one call (stub runtime: bump allocation, no reuse). `artifact` = `.wasm` file, C executable (unstripped) or JS source.\n");
+    let _ = writeln!(o, "`peak RSS` = `VmHWM` of the child process (median of invocations; includes the engine itself, so compare Wasm engines with each other and read the others as ceilings). `pages` = Wasm linear memory in 64 KiB pages after one call. `artifact` = `.wasm` file, C executable (unstripped) or JS source.\n");
     let _ = writeln!(o, "| workload | engine | peak RSS MiB | Wasm pages | artifact |\n|---|---|---:|---:|---|");
     for r in &rows {
         let _ = writeln!(o, "| {} | {} | {} | {} | {} {} |", r["benchmark"].as_str().unwrap_or(""), r["engine"].as_str().unwrap_or(""), opt(r, "peak_rss_mib_median"), r["wasm_pages"].as_u64().map_or("-".into(), |x| x.to_string()), r["artifact"].as_str().unwrap_or(""), bytes(&r["artifact_bytes"]));
@@ -350,7 +350,7 @@ pub fn render(m: &Value, s: &Value) -> String {
     let _ = writeln!(o, "\n## Not measured yet (TODO, nothing here is faked)\n");
     for t in [
         "`oxiscript-w2c2*` rows (slice 1 of 8.2b): wall time only, no fuel (no engine metering; budget checks are slice 2, R3-166); `oxiscript-w2c2` is built with `W2C2_RUNTIME_CHECKS=1` (memory/table/call checks, trap parity with wasmi), `-unchecked` without them (not safe for untrusted code); both `cc -O2 -ffp-contract=off`; Wasmtime AOT, wasm-opt, Raspberry Pi and micro targets are still open.",
-        "wasmi executed-op count (diagnostic mode of R11) and the `Linked` runtime mode: after 8.M-link merges, re-run and compare `runtime_mode`.",
+        "wasmi executed-op count (diagnostic mode of R11).",
         "Warm-up changepoint classification (Barrett et al.): only a first-third versus last-third drift check is done.",
         "R15 release sample sizes (10 invocations), controlled DVFS, isolated core, live-object count after cycle collection, PSS.",
         "Rust, Go, AssemblyScript, Python and Lua twins beyond the Rust baseline; browser and boards; the `peak` track.",

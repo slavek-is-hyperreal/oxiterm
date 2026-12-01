@@ -26,12 +26,12 @@ fn tiny_workload_on_wasmi_runs_end_to_end_within_ten_seconds() {
     let rows = summary["rows"].as_array().unwrap();
     let wasmi = rows.iter().find(|r| r["engine"] == "oxiscript-wasmi").expect("wasmi row");
     assert!(wasmi["fuel"].as_u64().unwrap() > 0, "wasmi reports deterministic fuel");
-    assert_eq!(wasmi["runtime_mode"], "stub");
+    assert_eq!(wasmi["runtime_mode"], "linked");
     assert!(wasmi["median_ms"].as_f64().unwrap() > 0.0);
     let native = rows.iter().find(|r| r["engine"] == "rust-native").expect("native row");
     assert_eq!(wasmi["checksum"], native["checksum"]);
     let report = std::fs::read_to_string(dir.join("report.md")).unwrap();
-    assert!(report.contains("runtime mode measured: `stub`") && report.contains("w2c2"));
+    assert!(report.contains("runtime mode measured: `linked`") && report.contains("w2c2"));
 
     // `analyze` rebuilds the report from the raw data alone, identically.
     let before = std::fs::read_to_string(dir.join("summary.json")).unwrap();

@@ -5,7 +5,7 @@ One job of `.github/workflows/oxiperf.yml` (branch `perf/2026-12-01`, commit 1b0
 Caveats, read before quoting a number:
 
 * **Not publishable** (dev tier, shared VM). Compare rows of this run with each other, never with other runs.
-* **Runtime mode `stub`**: the bump allocator never frees, which flatters the allocation-heavy rows (`tree`, `string_template`, `json_tokenize`, `map_set`). Re-run with the linked runtime.
+* The reports in `opt0/` and `opt1/` say runtime mode `stub`: **that label is wrong**. OxiPerf compiles with `oxiscript_lower::Options::default()`, which links the real runtime (`oxiscript-rc`, reference counting, memory freed and reused). Evidence in the data: `OXI_OPT=1` (retain/release elision) speeds up Map/Set by 24 to 55%, which a runtime without reference counting could not show. The label is fixed in the harness.
 * Only Mandelbrot and Sieve are Are We Fast Yet; the rest are our own workloads and never a headline. Full AWFY plus Node is the next OxiPerf task.
 
 ## OXI_OPT=0 against OXI_OPT=1 (median wall time)
