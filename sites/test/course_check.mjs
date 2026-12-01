@@ -24,7 +24,7 @@ import { validateGlossary, refsOf, subst } from '../course/glossary.mjs';
 import { extractSteps, parseBlock, buildStep } from '../course/shared/stepdsl.mjs';
 import { TaskLadder, DiagLadder, THRESHOLDS, applyFix, describeFix } from '../course/shared/hints.mjs';
 import { checkPredict, checkTrace, checkParsons, checkFaded, shuffleIndexes } from '../course/shared/steps-core.mjs';
-import { composeImage, imageVerdict, imageDiff, sourceVerdict, parsePicOption } from '../course/shared/draw.mjs';
+import { composeImage, imageVerdict, imageDiff, sourceVerdict, parsePicOption, closeness } from '../course/shared/draw.mjs';
 import { simulateTrace } from './turtle_sim.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -391,6 +391,7 @@ const goldenSeen = {};
             const v = imageVerdict(r.px, sol[t.id].px, t);
             if (v.status !== 'fail') err(`${at} wrong/${w.name}: ${w.check} should fail (the picture is the expected one)`);
             else if ((v.tag || null) !== w.tag) err(`${at} wrong/${w.name}: expected tag ${w.tag}, got ${v.tag} (picture kind ${v.diff.kind})`);
+            else if (closeness(v.diff.unionPct) === 'near' && /^(nobounce|ignoredparam|twosquares)/.test(w.name)) err(`${at} wrong/${w.name}: a clearly wrong picture is called "near" (${v.diff.unionPct}% of the ink)`);
             else if (w.tag && !msgs[lang].tags[w.tag]) err(`${at} wrong/${w.name}: tag ${w.tag} has no sentence`);
           }
           // the H3 example, the code of the prose and of the steps draw (no compile error, no trap)

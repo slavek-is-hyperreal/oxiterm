@@ -1,4 +1,4 @@
-// expect: check_spiral old_value_kept
+// expect: check_spiral spiral_shape
 let {{side}} = 10;
 for (const i of range(0, 6)) {
   {{forward}}({{side}});

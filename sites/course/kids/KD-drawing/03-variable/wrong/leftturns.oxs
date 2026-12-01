@@ -1,0 +1,7 @@
+// expect: check_spiral spiral_shape
+let {{side}} = 10;
+for (const i of range(0, 6)) {
+  {{forward}}({{side}});
+  {{left}}();
+  {{side}} = {{side}} + 10;
+}

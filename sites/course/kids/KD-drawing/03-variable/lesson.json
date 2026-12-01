@@ -21,6 +21,7 @@
     "old_value_kept",
     "assign_not_add",
     "range_end_excluded",
-    "no_variable"
+    "no_variable",
+    "spiral_shape"
   ]
 }

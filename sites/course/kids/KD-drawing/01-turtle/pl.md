@@ -144,4 +144,4 @@ Wpisz w edytorze program z przykładu z planem i zmień każde 50 na 80. Uruchom
 
 ## Teraz Ty
 
-Narysuj kwadrat o boku 50. Żółw zaczyna tam, gdzie zawsze, i idzie w prawo. Gdy naciśniesz **Sprawdź odpowiedzi**, zobaczysz swój rysunek obok oczekiwanego.
+Narysuj kwadrat o boku 50. Żółw zaczyna tam, gdzie zawsze, i idzie w prawo. Po każdym boku skręć w prawo (`{{right}}();`). Gdy naciśniesz **Sprawdź odpowiedzi**, zobaczysz swój rysunek obok oczekiwanego.

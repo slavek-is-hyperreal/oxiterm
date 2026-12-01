@@ -144,4 +144,4 @@ Type the program of the worked example into the editor and change every 50 to 80
 
 ## Your turn
 
-Draw a square with side 50. The turtle starts where it always does and walks right. When you press **Check answers**, you will see your picture next to the expected one.
+Draw a square with side 50. The turtle starts where it always does and walks right. Turn right (`{{right}}();`) after every side. When you press **Check answers**, you will see your picture next to the expected one.

@@ -144,4 +144,4 @@ W przykładzie z planem zmień `+ 5` na `+ 10`, a potem przenieś linię z pluse
 
 ## Teraz Ty
 
-Narysuj spiralę z sześciu boków: pierwszy bok ma 10, każdy następny jest dłuższy o 10. Użyj zmiennej. Drugi test sprawdza, czy w programie jest `let`.
+Narysuj spiralę z sześciu boków: pierwszy bok ma 10, każdy następny jest dłuższy o 10. Po każdym boku skręć w prawo (`{{right}}();`). Użyj zmiennej. Drugi test sprawdza, czy w programie jest `let`.

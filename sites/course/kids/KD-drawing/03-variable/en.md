@@ -144,4 +144,4 @@ In the worked example change `+ 5` to `+ 10`, then move the line with the plus a
 
 ## Your turn
 
-Draw a spiral of six sides: the first side is 10, each next one is 10 longer. Use a variable. A second check looks for `let` in your program.
+Draw a spiral of six sides: the first side is 10, each next one is 10 longer. Turn right (`{{right}}();`) after every side. Use a variable. A second check looks for `let` in your program.

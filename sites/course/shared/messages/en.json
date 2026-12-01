@@ -10,7 +10,7 @@
     "imgNear": "Almost the same! Only a few dots are different.",
     "imgPart": "Part of the picture matches, part does not.",
     "imgFar": "The picture is quite different from the expected one.",
-    "imgPct": "{pct}% of the dots differ ({n} of {total}).",
+    "imgPct": "{pct}% of the drawn dots differ ({n} of {total} dots drawn by either picture).",
     "srcMiss": "The picture can look right without it, but this task asks you to write {what} yourself."
   },
   "tags": {
@@ -26,7 +26,7 @@
     "turn_moves": "`{{right}}()` does not move the turtle: it only turns it on the spot. The next `{{forward}}(...)` draws a line in the direction the turtle now looks.",
     "turn_direction": "The turtle turns to ITS right, not to the right of the screen. A turtle looking right looks down after `{{right}}()`. Walk it across the screen with your finger, step by step.",
     "missing_side": "A side is missing. A square has 4 sides, and every side is `{{forward}}(...)` and a turn. Count how many times the turtle goes forward in your program.",
-    "forgot_turn": "The picture looks different from the one wanted. Is there a turn `{{right}}();` after every side? Without a turn the turtle keeps going the same way.",
+    "forgot_turn": "The picture looks different from the one wanted. Is there a right turn `{{right}}();` after every side? Without a turn the turtle keeps going the same way, and a left turn (`{{left}}();`) draws the square the other way, off the board.",
     "body_once": "It looks like the instructions ran only once. A loop repeats everything between the brackets `{ }` as many times as there are numbers in `range`.",
     "forgot_turn_back": "A step is right, turn right, down and turn left. Is there a turn left after going down? Without it the stairs do not go back to the right.",
     "no_loop": "The picture can be right without a loop, but this task is about using `for`. Put one step into the loop body.",
@@ -51,7 +51,8 @@
     "iterate_square": "The rule is: the new value equals the square of the old one plus a constant. First work out the square of the old value (2 times 2), and only then add the constant.",
     "bounce_sign": "At a bounce the direction of the speed changes, not its size: a ball with `vx = 3.0` flies on with `vx = -3.0`, just as fast in the other direction. It neither stops nor goes on.",
     "square_returns": "After four turns of 90 degrees the turtle is back at the same place and looks the same way, so a call of `{{square}}(...)` does not move the turtle. Count the turns: 4 times 90 is a full turn.",
-    "cell_offset": "Each next column starts one full cell width further than the one before: add the width as many times as there are columns before it."
+    "cell_offset": "Each next column starts one full cell width further than the one before: add the width as many times as there are columns before it.",
+    "spiral_shape": "The spiral looks different from the one wanted. Check three things: is there a right turn after every side, is the line with the plus inside the loop, and is every side 10 longer than the one before?"
   },
   "diag": {
     "OXS-E0004": "Every instruction ends with a semicolon `;`, the way a sentence ends with a full stop. Add it at the end of the marked line.",

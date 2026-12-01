@@ -56,7 +56,8 @@ function result(host, ok, text, extra) {
 function explainBits(s, ok, msgs) {
   const bits = [];
   if (!ok && s.tag && msgs.tags[s.tag]) bits.push(el('p', { html: escHtml(msgs.tags[s.tag]).replace(/`([^`]+)`/g, '<code>$1</code>') }));
-  if (s.explain) bits.push(el('p', { html: s.explain }));
+  // a wrong try gets the misconception sentence only (the full explanation often contains the answer); the explanation comes when the step is right or the answer is shown
+  if (s.explain && (ok || !bits.length)) bits.push(el('p', { html: s.explain }));
   return bits.length ? bits : null;
 }
 

@@ -10,7 +10,7 @@
     "imgNear": "Prawie tak samo! Różni się tylko kilka punktów.",
     "imgPart": "Część rysunku się zgadza, a część nie.",
     "imgFar": "Rysunek jest dość inny niż oczekiwany.",
-    "imgPct": "Różni się {pct}% punktów ({n} z {total}).",
+    "imgPct": "Różni się {pct}% rysowanych punktów ({n} z {total} punktów, które narysował jeden z rysunków).",
     "srcMiss": "Rysunek może wyglądać dobrze także bez tego, ale to zadanie wymaga napisania {what} samodzielnie."
   },
   "tags": {
@@ -26,7 +26,7 @@
     "turn_moves": "`{{right}}()` nie przesuwa żółwia: obraca go tylko w miejscu. Dopiero następne `{{forward}}(...)` rysuje kreskę tam, gdzie żółw teraz patrzy.",
     "turn_direction": "Żółw skręca w swoją prawą stronę, nie w prawo na ekranie. Żółw patrzący w prawo, po `{{right}}()` patrzy w dół. Przeprowadź go palcem po ekranie, krok po kroku.",
     "missing_side": "Brakuje boku. Kwadrat ma 4 boki, a każdy bok to `{{forward}}(...)` i skręt. Policz, ile razy żółw idzie naprzód w Twoim programie.",
-    "forgot_turn": "Rysunek wygląda inaczej, niż trzeba. Czy po każdym boku jest skręt `{{right}}();`? Bez skrętu żółw idzie dalej w tę samą stronę.",
+    "forgot_turn": "Rysunek wygląda inaczej, niż trzeba. Czy po każdym boku jest skręt w prawo `{{right}}();`? Bez skrętu żółw idzie dalej w tę samą stronę, a skręt w lewo (`{{left}}();`) rysuje kwadrat w drugą stronę, poza planszą.",
     "body_once": "Wygląda na to, że polecenia wykonały się tylko raz. Pętla powtarza wszystko, co jest w nawiasach `{ }`, tyle razy, ile liczb jest w `range`.",
     "forgot_turn_back": "Stopień to w prawo, skręt w prawo, w dół i skręt w lewo. Czy po ruchu w dół jest skręt w lewo? Bez niego schody nie wracają w prawo.",
     "no_loop": "Rysunek może być dobry bez pętli, ale to zadanie jest po to, żeby użyć `for`. Włóż stopień do ciała pętli.",
@@ -51,7 +51,8 @@
     "iterate_square": "Reguła to nowa wartość równa kwadratowi starej plus stała. Policz najpierw kwadrat starej wartości (2 razy 2), a dopiero potem dodaj stałą.",
     "bounce_sign": "Przy odbiciu zmienia się kierunek prędkości, a nie jej wielkość: piłka z `vx = 3.0` leci po odbiciu z `vx = -3.0`, czyli tak samo szybko, tylko w drugą stronę. Ani się nie zatrzymuje, ani nie leci dalej.",
     "square_returns": "Po czterech skrętach o 90 stopni żółw wraca do tego samego miejsca i patrzy w tę samą stronę, więc wywołanie `{{square}}(...)` nie przesuwa żółwia. Policz skręty: 4 razy 90 to pełny obrót.",
-    "cell_offset": "Każda następna kolumna zaczyna się o pełną szerokość pola dalej niż poprzednia: dodaj szerokość tyle razy, ile jest kolumn przed nią."
+    "cell_offset": "Każda następna kolumna zaczyna się o pełną szerokość pola dalej niż poprzednia: dodaj szerokość tyle razy, ile jest kolumn przed nią.",
+    "spiral_shape": "Rysunek spirali wygląda inaczej, niż trzeba. Sprawdź trzy rzeczy: czy po każdym boku jest skręt w prawo, czy linia z plusem jest w pętli i czy każdy bok jest dłuższy od poprzedniego o 10."
   },
   "diag": {
     "OXS-E0004": "Każde polecenie kończy się średnikiem `;`, tak jak zdanie kropką. Dopisz go na końcu zaznaczonej linii.",

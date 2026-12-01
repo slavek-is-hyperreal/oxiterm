@@ -1,6 +1,6 @@
 {
   "cases": [
-    { "id": "check_spiral", "frames": 0, "golden": "90e5fef423cef586", "run": true, "tags": { "missing_part": "range_end_excluded" }, "tag": "old_value_kept" },
+    { "id": "check_spiral", "frames": 0, "golden": "90e5fef423cef586", "run": true, "tags": { "missing_part": "range_end_excluded" }, "tag": "spiral_shape" },
     { "id": "check_variable", "kind": "source", "mustContain": ["let"], "tag": "no_variable" }
   ]
 }

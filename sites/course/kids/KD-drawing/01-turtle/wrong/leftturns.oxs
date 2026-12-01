@@ -1,0 +1,9 @@
+// expect: check_square forgot_turn
+{{forward}}(50);
+{{left}}();
+{{forward}}(50);
+{{left}}();
+{{forward}}(50);
+{{left}}();
+{{forward}}(50);
+{{left}}();

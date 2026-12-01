@@ -76,12 +76,15 @@ export function imageDiff(got, want) {
     const j = i * 4;
     if (got[j] !== want[j] || got[j + 1] !== want[j + 1] || got[j + 2] !== want[j + 2]) { mask[i] = 1; differing++; }
   }
-  if (!differing) return { same: true, total, differing: 0, pct: 0, kind: null, mask };
+  if (!differing) return { same: true, total, differing: 0, pct: 0, unionPct: 0, union: 0, kind: null, mask };
   const gi = inkOf(got), wi = inkOf(want);
   let gInk = 0, gOut = 0, wOut = 0;
   for (let i = 0; i < total; i++) { if (gi[i]) { gInk++; if (!wi[i]) gOut++; } if (wi[i] && !gi[i]) wOut++; }
+  let union = 0;
+  for (let i = 0; i < total; i++) if (gi[i] || wi[i]) union++;
+  const unionPct = union ? Math.round((differing * 10000) / union) / 100 : 100;   // share of the INK that differs: a thin line on a big canvas is not 'almost the same'
   const kind = gInk === 0 ? 'blank' : gOut === 0 && wOut > 0 ? 'missing_part' : wOut === 0 && gOut > 0 ? 'extra_part' : 'different';
-  return { same: false, total, differing, pct: Math.round((differing * 10000) / total) / 100, kind, mask };
+  return { same: false, total, differing, pct: Math.round((differing * 10000) / total) / 100, unionPct, union, kind, mask };
 }
 
 /** Verdict of one picture case. `got` and `want` are RGBA buffers (the learner's and the solution's); `test` is a case of
@@ -98,7 +101,7 @@ export function imageVerdict(got, want, test) {
 }
 
 /** How far a picture is from the expected one, in words (an 11-year-old does not read "12.4%"): key into messages.fmt. */
-export const closeness = (pct) => (pct < 3 ? 'near' : pct < 15 ? 'part' : 'far');
+export const closeness = (unionPct) => (unionPct < 8 ? 'near' : unionPct < 40 ? 'part' : 'far');
 
 /** Comments and string literals removed, so that a comment which says "use for" does not count. */
 export const stripCommentsAndStrings = (src) => src.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ').replace(/"(?:[^"\\\n]|\\.)*"/g, '""').replace(/`(?:[^`\\]|\\.)*`/g, '``');

@@ -168,8 +168,8 @@ function imageFeedback(v, test) {
   const tagS = v.tag && M.tags[v.tag] ? ' ' + M.tags[v.tag] : '';
   if (test.kind === 'source') return fmt(M.fmt.srcMiss, { what: (v.miss || []).map((w) => '`' + w + '`').join(', ') }) + tagS;
   const d = v.diff;
-  const lead = M.fmt[{ near: 'imgNear', part: 'imgPart', far: 'imgFar' }[closeness(d.pct)]];
-  const exact = D.audience === 'adults' ? ' ' + fmt(M.fmt.imgPct, { pct: d.pct, n: d.differing, total: d.total }) : '';
+  const lead = M.fmt[{ near: 'imgNear', part: 'imgPart', far: 'imgFar' }[closeness(d.unionPct)]];
+  const exact = D.audience === 'adults' ? ' ' + fmt(M.fmt.imgPct, { pct: d.unionPct, n: d.differing, total: d.union }) : '';
   return lead + tagS + exact;
 }
 /** Learner picture | expected picture | differences, under the failing check. */
