@@ -766,7 +766,7 @@
           {
             "t": "ul",
             "items": [
-              "Its runtime is young: programs are interpreted under a fuel limit and printing an `f64` is not supported yet. TypeScript engines are mature and fast.",
+              "Its runtime is young: programs are interpreted under a fuel limit. TypeScript engines are mature and fast.",
               "There is no npm. No ecosystem, a tiny standard library, no `async` (reserved, not built).",
               "No `any`, no `eval`, no dynamic features. That is the point, and also a cost when porting JavaScript.",
               "ASCII identifiers only for now.",

@@ -766,7 +766,7 @@
           {
             "t": "ul",
             "items": [
-              "Ambitus eius iuvenis est: programmata interpretantur sub termino combustibilis et `f64` scribere nondum sustinetur. Machinae TypeScript maturae et celeres sunt.",
+              "Ambitus eius iuvenis est: programmata interpretantur sub termino combustibilis. Machinae TypeScript maturae et celeres sunt.",
               "Npm non est. Nullum ecosystema, bibliotheca communis minima, nulla `async` (reservata, non exstructa).",
               "Nullum `any`, nullum `eval`, nullae res dynamicae. Hoc consilium est, sed etiam sumptus cum JavaScript transfertur.",
               "Identificatores ASCII tantum in praesentia.",
@@ -1058,7 +1058,6 @@
         "notyet": [
           "Bibliotheca regularis et fasciculi",
           "Servitor linguae",
-          "f64 ut textus scribere",
           "Instrumenta, ut ESP32"
         ]
       },
