@@ -1,0 +1,25 @@
+{
+  "cases": [
+    {
+      "id": "check_choose_1",
+      "inputs": [
+        "3"
+      ],
+      "expect": [
+        "{{msgPlayOn}}"
+      ],
+      "tag": "reversed_branches",
+      "run": true
+    },
+    {
+      "id": "check_choose_2",
+      "inputs": [
+        "0"
+      ],
+      "expect": [
+        "{{msgGameOver}}"
+      ],
+      "tag": "reversed_branches"
+    }
+  ]
+}

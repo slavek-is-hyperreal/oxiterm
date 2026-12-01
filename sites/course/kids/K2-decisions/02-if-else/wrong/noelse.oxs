@@ -1,0 +1,6 @@
+// expect: check_choose_2 extra_line
+let {{lives}} = 3; // {{input}}
+if ({{lives}} === 0) {
+  {{show}}("{{msgGameOver}}");
+}
+{{show}}("{{msgPlayOn}}");

@@ -77,7 +77,10 @@ async function runOnce(text) {
   await ready;
   const w = worker;
   return new Promise((resolve, reject) => {
-    const t = setTimeout(() => { kill(); reject(Object.assign(new Error('timeout'), { timeout: true })); }, RUN_MS);
+    // the first program of a fresh worker also pays for the engine's first compile: it gets a longer clock (a slow phone, or a busy CI
+    // machine, must not show a timeout trap on a correct first Check)
+    const first = !w.warmed; w.warmed = true;
+    const t = setTimeout(() => { kill(); reject(Object.assign(new Error('timeout'), { timeout: true })); }, first ? RUN_MS * 3 : RUN_MS);
     w.onmessage = (e) => {
       clearTimeout(t);
       if (e.data.type === 'result') resolve(e.data.json);
@@ -336,5 +339,7 @@ btnReset.addEventListener('click', () => {
 
 // ---- load the runner right away (it is the only thing the page needs), then enable the buttons
 start();
-ready.then(() => { btnCheck.disabled = false; btnRun.disabled = false; say(L.ready); })
+// warm the engine up with an empty program BEFORE the buttons are enabled, so the first real Check does not pay for it
+ready.then(() => runOnce('export function main(): void {\n}\n').catch(() => {}))
+  .then(() => { btnCheck.disabled = false; btnRun.disabled = false; say(L.ready); })
   .catch((e) => { say(e && e.load ? L.loadTimeout.replace('{s}', String(LOAD_MS / 1000)) : L.runFailed); btnCheck.disabled = false; btnRun.disabled = false; });

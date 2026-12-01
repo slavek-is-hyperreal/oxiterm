@@ -1,0 +1,5 @@
+let {{coins}} = 14;
+let {{stacks}} = {{coins}} / 3;
+let {{rest}} = {{coins}} % 3;
+{{show}}(`${{{stacks}}}`);
+{{show}}(`${{{rest}}}`);

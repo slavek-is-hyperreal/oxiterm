@@ -1,0 +1,35 @@
+{
+  "cases": [
+    {
+      "id": "check_status_1",
+      "inputs": [
+        "3"
+      ],
+      "expect": [
+        "{{msgSafe}}"
+      ],
+      "tag": "all_branches_run_kids",
+      "run": true
+    },
+    {
+      "id": "check_status_2",
+      "inputs": [
+        "0"
+      ],
+      "expect": [
+        "{{msgGameOver}}"
+      ],
+      "tag": "test_order"
+    },
+    {
+      "id": "check_status_3",
+      "inputs": [
+        "2"
+      ],
+      "expect": [
+        "{{msgCareful}}"
+      ],
+      "tag": "all_branches_run_kids"
+    }
+  ]
+}

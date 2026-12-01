@@ -1,0 +1,5 @@
+// expect: check_status_2 hardcoded_value
+let {{lives}} = 3; // {{input}}
+let {{points}} = 40; // {{input}}
+{{show}}(`{{msgLivesLeft}}3`);
+{{show}}(`{{msgPoints}}40`);

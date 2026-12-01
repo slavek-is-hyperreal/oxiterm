@@ -1,0 +1,5 @@
+// expect: check_title_hero_1 all_at_once
+let {{hero}} = "{{valA}}"; // {{input}}
+let {{title}} = "{{valT}}"; // {{input}}
+{{show}}({{hero}});
+{{show}}({{title}});

@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "update_not_stored",
+    "text": {
+      "en": "Look at the line that takes a life away. Does the new value end up under the name {{lives}}, or is it only calculated and lost? What stands on the left of the `=`?",
+      "pl": "Spójrz na linię, która zabiera życie. Czy nowa wartość trafia pod nazwę {{lives}}, czy jest tylko policzona i przepada? Co stoi po lewej stronie `=`?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "`{{lives}} - 1` only calculates the number 2 and throws it away. To keep it, the result must be stored back under the same name: the name, then `=`, then the calculation that uses the current value. The same plan works for the points, with a plus. Both updates go before the lines that show the status.",
+      "pl": "`{{lives}} - 1` tylko liczy liczbę 2 i ją wyrzuca. Żeby ją zachować, wynik trzeba zapisać z powrotem pod tą samą nazwą: nazwa, potem `=`, potem działanie, które używa bieżącej wartości. Ten sam plan działa dla punktów, z plusem. Obie zmiany idą przed liniami, które pokazują stan."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar program: it adds to the points and then shows them. Do the same for the lives and the points.",
+      "pl": "Oto podobny program: dodaje do punktów, a potem je pokazuje. Zrób tak samo dla żyć i punktów."
+    }
+  }
+}

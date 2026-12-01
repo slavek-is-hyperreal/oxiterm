@@ -1,0 +1,7 @@
+// expect: check_choose_1 reversed_branches
+let {{lives}} = 3; // {{input}}
+if ({{lives}} === 0) {
+  {{show}}("{{msgPlayOn}}");
+} else {
+  {{show}}("{{msgGameOver}}");
+}

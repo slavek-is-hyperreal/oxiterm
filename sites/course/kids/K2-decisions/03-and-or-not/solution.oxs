@@ -1,0 +1,7 @@
+let {{key}} = true; // {{input}}
+let {{cursed}} = false; // {{input}}
+if ({{key}} && !{{cursed}}) {
+  {{show}}("{{msgGateOpen}}");
+} else {
+  {{show}}("{{msgGateShut}}");
+}

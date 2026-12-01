@@ -1,0 +1,7 @@
+// expect: check_hit_2 hardcoded_value
+let {{lives}} = 3; // {{input}}
+let {{points}} = 0; // {{input}}
+{{lives}} = 2;
+{{points}} = 10;
+{{show}}(`{{msgLivesLeft}}${{{lives}}}`);
+{{show}}(`{{msgPoints}}${{{points}}}`);

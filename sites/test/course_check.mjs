@@ -227,6 +227,8 @@ for (const lv of loadCourse()) {
   const isIdent = (v) => JSON.parse(mod.check(`export function main(): void {\n  let ${v} = 1;\n}\n`)).ok;
   const { courses, gl, used, msgs } = loadNewCourses();
   for (const e of validateGlossary(gl, isIdent)) err(e);
+  // the shared feedback texts address the learner without gender too (no -łeś / -łaś / -łem / -łam)
+  { const g = /ł[ea][śm](?!\p{L})/u.exec(JSON.stringify(msgs.pl)); if (g) err(`shared/messages/pl.json: gendered Polish verb form near "${g[0]}"`); }
   for (const id of Object.keys(gl.terms)) if (!used.has(id)) err(`glossary: term "${id}" is defined but never used (remove it or use it)`);
   const asciiOnly = (s, what) => { const m = /[^\x09\x0a\x20-\x7e]/.exec(s); if (m) err(`${what}: non-ASCII character U+${m[0].codePointAt(0).toString(16).toUpperCase()} (identifiers, output and comments are ASCII)`); };
   // an undefined glossary id in raw files fails during loadNewCourses (subst throws); here: ids in lesson.json
@@ -254,21 +256,24 @@ for (const lv of loadCourse()) {
         ok(S.some((s) => s.type === 'predict'), `${at}: no predict step (P1)`);
         ok(S.some((s) => s.type === 'trace'), `${at}: no trace step (P1)`);
         // elaborated feedback (Hattie and Timperley; Keuning): every answer, right or wrong, gets a reason, and a wrong answer names
-        // the likely misconception. The question must not point at the code by position (the code is drawn BELOW the question).
-        if (c.audience === 'adults') {
-          for (const s of S) {
-            const sat = `${at} step ${s.id}`;
-            ok(s.explain && s.explain.length >= 40, `${sat}: needs an explain (the rule, shown for right and wrong answers)`);
-            if (s.type === 'predict' && s.mode === 'choice') {
-              ok(s.why.length === s.options.length && s.why.every((w) => w && w.length >= 40), `${sat}: needs one "why" line (>= 40 characters) for each option: the reason it is right, or the misconception behind it`);
-              s.options.forEach((_, i) => { if (i !== s.answer && !s.tags[i] && !(s.why[i] || '').length) err(`${sat}: wrong option ${i + 1} has no why`); });
-            }
-            if (s.type === 'predict' && s.mode === 'value') ok(s.whyWrong && s.whyWrong.length >= 40, `${sat}: a typed prediction needs whyWrong (the likely misconception)`);
-            if (['trace', 'parsons', 'faded'].includes(s.type)) ok(s.slip && s.slip.length >= 40, `${sat}: needs a slip (the likely mistake in plain words, shown after a failed Check)`);
-            if (s.code && /\b(above|below|powyżej|poniżej|wyżej|niżej|powyższ\w*)\b/i.test(s.q)) err(`${sat}: the question says "above/below" but the code is drawn after the question: write "this program"`);
-            if (/\bwrong\b|\bźle\b/i.test(s.explain)) err(`${sat}: explain must not say "wrong" (tone rule 5.3)`);
+        // the likely misconception. Applies to BOTH courses. The question must not point at the code by position (the code is
+        // drawn after the question). The learner is addressed without gender in Polish (no -łeś / -łaś / -łem / -łam forms).
+        const gendered = /ł[ea][śm](?!\p{L})/u;
+        for (const s of S) {
+          const sat = `${at} step ${s.id}`;
+          // the rule (explain) is required everywhere; a choice predict whose every option already has a reason (why) may leave it out
+          if (!(s.type === 'predict' && s.mode === 'choice' && !s.explain)) ok(s.explain && s.explain.length >= (c.audience === 'adults' ? 40 : 20), `${sat}: needs an explain (the rule, shown for right and wrong answers)`);
+          if (s.type === 'predict' && s.mode === 'choice') {
+            ok(s.why.length === s.options.length && s.why.every((w) => w && w.length >= 40), `${sat}: needs one "why" line (>= 40 characters) for each option: the reason it is right, or the misconception behind it`);
+            s.options.forEach((_, i) => { if (i !== s.answer && !s.tags[i] && !(s.why[i] || '').length) err(`${sat}: wrong option ${i + 1} has no why`); });
           }
+          if (s.type === 'predict' && s.mode === 'value') ok((s.whyWrong && s.whyWrong.length >= 40) || (s.why && s.why.length >= 40), `${sat}: a typed prediction needs whyWrong (the likely misconception) or why (the reason of the right value)`);
+          if (['trace', 'parsons', 'faded'].includes(s.type)) ok(s.slip && s.slip.length >= 40, `${sat}: needs a slip (alias: hint; the likely mistake in plain words, shown after a failed Check)`);
+          if (/\b(above|below|powyżej|poniżej|wyżej|niżej|powyższ\w*)\b/i.test(s.q)) err(`${sat}: the question says "above/below" but the code is drawn after the question: write "this program"`);
+          if (/\bwrong\b|\bźle\b/i.test(s.explain)) err(`${sat}: explain must not say "wrong" (tone rule 5.3)`);
+          if (lang === 'pl' && gendered.test([s.q, s.explain, s.slip, s.whyWrong, ...(Array.isArray(s.why) ? s.why : [s.why || ''])].join(' '))) err(`${sat}: gendered Polish verb form (use an impersonal or plural form)`);
         }
+        if (lang === 'pl' && gendered.test(T.body + JSON.stringify(L.hints[lang]))) err(`${at}: gendered Polish verb form in the lesson text or hints`);
         stepIds[lang] = S.map((s) => `${s.type}:${s.id}`);
         if (new Set(S.map((s) => s.id)).size !== S.length) err(`${at}: duplicate step ids`);
         const bodyIds = [...T.body.matchAll(/^:::(?:predict|trace|parsons|faded)\s*$/gm)].length;

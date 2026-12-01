@@ -116,7 +116,7 @@ explain: Linia 3 jest fałszywa (0 nie jest poniżej 0), więc program idzie do 
 
 :::parsons
 id: ps_two
-q: Ułóż linie w kolejności, która działa: najpierw liczba, potem decyzja "jeśli liczba jest poniżej zera, pokaż ujemna, w przeciwnym razie pokaż dodatnia".
+q: Ułóż linie w kolejności, która działa: najpierw liczba, potem decyzja "jeśli liczba jest mniejsza od zera, pokaż ujemna, w przeciwnym razie pokaż dodatnia".
 lines:
   let {{number}} = 3;
   if ({{number}} < 0) {

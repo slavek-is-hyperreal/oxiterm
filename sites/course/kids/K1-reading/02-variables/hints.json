@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "quotes_vs_name",
+    "text": {
+      "en": "Look at your two lines. Which one writes the title, and which writes the hero? Should they write the letters you typed between quotes, or the values stored under the names?",
+      "pl": "Spójrz na swoje dwie linie. Która pokazuje tytuł, a która bohatera? Czy mają wypisać litery wpisane w cudzysłowie, czy wartości zapisane pod nazwami?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Text in quotes is written exactly as typed, so `{{show}}(\"{{title}}\")` writes the word {{title}}. A name without quotes means the value stored under it, so `{{show}}({{title}})` writes the stored title. The checks change the two marked lines, so your lines must use the names. The title comes first, then the hero.",
+      "pl": "Tekst w cudzysłowie jest wypisywany dokładnie tak, jak go wpisano, więc `{{show}}(\"{{title}}\")` wypisze słowo {{title}}. Nazwa bez cudzysłowu oznacza wartość zapisaną pod nią, więc `{{show}}({{title}})` wypisze zapisany tytuł. Testy zmieniają dwie oznaczone linie, więc Twoje linie muszą używać nazw. Najpierw tytuł, potem bohater."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar program with another variable. Notice which line has quotes and which has none, then do the same with your two names.",
+      "pl": "Oto podobny program z inną zmienną. Zobacz, która linia ma cudzysłów, a która nie, i zrób tak samo ze swoimi dwiema nazwami."
+    }
+  }
+}

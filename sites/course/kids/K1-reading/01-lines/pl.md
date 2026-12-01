@@ -36,7 +36,11 @@ tags:
 - all_at_once
 - all_at_once
 verify: output
-explain: Komputer zaczyna od góry i schodzi w dół, jedno polecenie naraz. Pierwsza linia, którą napisałeś, jest więc pierwszą linią na ekranie.
+why:
+- Tak. Komputer zaczyna od góry i schodzi w dół, więc pierwsza zapisana linia jest pierwszą linią na ekranie.
+- Nie. To kolejność od dołu do góry. Komputer nigdy nie zaczyna od dołu: czyta najpierw linię na górze.
+- Nie. To pomieszana kolejność. Żadna linia nie wyskakuje do przodu: linie wykonują się dokładnie w takiej kolejności, w jakiej są zapisane.
+explain: Komputer zaczyna od góry i schodzi w dół, jedno polecenie naraz. Pierwsza zapisana linia jest więc pierwszą linią na ekranie.
 :::
 
 :::predict
@@ -48,6 +52,7 @@ code:
   {{show}}("{{msgWin}}");
 value: 3
 tag: extra_line
+why: Odpowiedź to trzy. Są trzy polecenia i każde wypisuje jedną linię, także wtedy, gdy dwa mówią to samo.
 explain: Każde `{{show}}("...")` wypisuje dokładnie jedną linię, nawet gdy dwa z nich mówią to samo.
 :::
 
@@ -66,6 +71,7 @@ rows:
 - 2 | 2
 - 3 | 3
 explain: Komputer przesuwa się w dół o jedną linię naraz. Każde polecenie dodaje jedną linię do ekranu.
+hint: Licz linie, które już się wykonały, a nie te, które dopiero będą.
 :::
 
 ## Ułóż linie w kolejności
@@ -79,6 +85,7 @@ lines:
   {{show}}("{{msgGo}}");
   {{show}}("{{msgBye}}");
 explain: {{order}} linii to {{order}} wyniku.
+hint: Którą linię ekran ma pokazać najpierw? Ta linia idzie na samą górę.
 :::
 
 ## Uzupełnij luki
@@ -96,6 +103,7 @@ answers:
 - {{show}}
 - {{msgBye}}
 explain: Nazwa polecenia stoi przed nawiasem, a tekst jest w cudzysłowie.
+hint: Spójrz na linię nad luką: ma ten sam kształt. Nazwa stoi przed nawiasem, a tekst jest w cudzysłowie.
 :::
 
 ## Teraz Ty

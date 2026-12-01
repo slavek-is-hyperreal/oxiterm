@@ -1,0 +1,29 @@
+{
+  "cases": [
+    {
+      "id": "check_hit_1",
+      "inputs": [
+        "3",
+        "0"
+      ],
+      "expect": [
+        "{{msgLivesLeft}}2",
+        "{{msgPoints}}10"
+      ],
+      "tag": "update_not_stored",
+      "run": true
+    },
+    {
+      "id": "check_hit_2",
+      "inputs": [
+        "5",
+        "20"
+      ],
+      "expect": [
+        "{{msgLivesLeft}}4",
+        "{{msgPoints}}30"
+      ],
+      "tag": "hardcoded_value"
+    }
+  ]
+}

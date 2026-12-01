@@ -1,0 +1,3 @@
+// {{cHere}}
+let {{hero}} = "{{valA}}"; // {{input}}
+let {{title}} = "{{valT}}"; // {{input}}

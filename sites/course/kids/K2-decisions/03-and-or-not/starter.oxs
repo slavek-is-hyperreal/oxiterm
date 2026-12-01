@@ -1,0 +1,3 @@
+// {{cHere}}
+let {{key}} = true; // {{input}}
+let {{cursed}} = false; // {{input}}

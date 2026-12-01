@@ -1,0 +1,8 @@
+// expect: check_gate_2 and_vs_or
+let {{key}} = true; // {{input}}
+let {{cursed}} = false; // {{input}}
+if ({{key}} || !{{cursed}}) {
+  {{show}}("{{msgGateOpen}}");
+} else {
+  {{show}}("{{msgGateShut}}");
+}

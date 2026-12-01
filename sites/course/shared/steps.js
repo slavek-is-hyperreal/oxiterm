@@ -85,13 +85,20 @@ function predict(host, s, L, msgs, emit) {
     for (const i of form.querySelectorAll('input')) i.disabled = true;
     btn.disabled = true;
     const extra = [];
+    const html = (t) => escHtml(t).replace(/`([^`]+)`/g, '<code>$1</code>');
+    // elaborated feedback (Hattie and Timperley 2007; Keuning et al. 2018): WHY the chosen answer is right or not, naming the
+    // misconception of a wrong one; then the right answer with its reason. A typed answer has `whyWrong` (after a wrong one)
+    // and `why` (with the right value).
     const why = s.mode === 'choice' ? (s.why || [])[Number(a)] : (r.correct ? '' : s.whyWrong);
-    // elaborated feedback: the reason of THIS option (the misconception behind a wrong one), then the right answer, then the rule
     if (why) extra.push(el('p', { class: 'step-why', html: why }));
-    if (!r.correct && !why && r.tag && msgs.tags[r.tag]) extra.push(el('p', { html: escHtml(msgs.tags[r.tag]).replace(/`([^`]+)`/g, '<code>$1</code>') }));
-    if (!r.correct && s.mode === 'choice') extra.push(el('p', {}, L.stepRightAnswer + ' ', el('span', { html: s.options[s.answer] })));
+    if (!r.correct && !why && r.tag && msgs.tags[r.tag]) extra.push(el('p', { html: html(msgs.tags[r.tag]) }));
+    if (!r.correct && s.mode === 'choice') {
+      extra.push(el('p', {}, L.stepRightAnswer + ' ', el('span', { html: s.options[s.answer] })));
+      if ((s.why || [])[s.answer]) extra.push(el('p', { class: 'step-why', html: s.why[s.answer] }));
+    }
     if (!r.correct && s.mode === 'value') extra.push(el('p', {}, L.stepRightAnswer + ' ', el('code', {}, s.value)));
-    if (s.explain) extra.push(el('p', { html: s.explain }));
+    if (s.mode === 'value' && s.why) extra.push(el('p', { class: 'step-why', html: s.why }));
+    if (s.explain && !(s.mode === 'value' && s.why)) extra.push(el('p', { html: s.explain }));
     result(host, r.correct, r.correct ? L.stepRight : L.stepNotQuite, extra);
     emit({ type: 'predict_answer', choice: s.mode === 'choice' ? Number(a) : null, correct: r.correct, finished: true });
   });

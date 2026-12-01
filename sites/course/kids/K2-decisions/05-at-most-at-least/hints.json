@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "boundary_equal",
+    "text": {
+      "en": "Try the exact boundary numbers by hand: 12 and 65. Is a 12-year-old a child ticket? Does your question say yes for exactly 12? Does it say yes for exactly 65?",
+      "pl": "Wypróbuj ręcznie dokładne liczby graniczne: 12 i 65. Czy dwunastolatek ma bilet ulgowy? Czy Twoje pytanie mówi tak dla dokładnie 12? Czy mówi tak dla dokładnie 65?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "The boundary number belongs to the group: up to 12 means 12 is included, and from 65 means 65 is included. `<` and `>` leave the boundary number out. `<=` and `>=` take it in. Three roads: child, senior, and everybody else, in one chain.",
+      "pl": "Liczba graniczna należy do grupy: do 12 oznacza, że 12 jest wliczone, a od 65 oznacza, że 65 jest wliczone. `<` i `>` pomijają liczbę graniczną. `<=` i `>=` ją wliczają. Trzy drogi: bilet ulgowy, bilet senior i wszyscy pozostali, w jednym łańcuchu."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar chain about points. Build yours with the age, the two boundary numbers and the three ticket texts of this task.",
+      "pl": "Oto podobny łańcuch o punktach. Zbuduj swój z wiekiem, dwiema liczbami granicznymi i trzema tekstami biletów z tego zadania."
+    }
+  }
+}

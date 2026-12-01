@@ -1,0 +1,5 @@
+// expect: check_ask_1 sign_direction
+let {{points}} = 100; // {{input}}
+{{show}}(`${{{points}} < 100}`);
+{{show}}(`${{{points}} > 50}`);
+{{show}}(`${{{points}} === 100}`);

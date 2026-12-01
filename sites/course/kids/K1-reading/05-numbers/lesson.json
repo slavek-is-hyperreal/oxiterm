@@ -1,0 +1,24 @@
+{
+  "id": "K1.5",
+  "level": "K1",
+  "strictness": "S0",
+  "mode": "output",
+  "goal": "Calculate with whole numbers: times, how many full times one number fits into another, and what is left over.",
+  "requires": [
+    "K1.4"
+  ],
+  "concepts": [
+    "wholeDivision",
+    "remainder"
+  ],
+  "symbols": [
+    "*",
+    "/",
+    "%"
+  ],
+  "misconceptions": [
+    "division_decimal",
+    "division_vs_remainder",
+    "hardcoded_value"
+  ]
+}

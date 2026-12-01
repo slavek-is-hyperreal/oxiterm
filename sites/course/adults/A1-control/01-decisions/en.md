@@ -116,7 +116,7 @@ explain: Line 3 is false (0 is not below 0), so the program goes on to line 5. L
 
 :::parsons
 id: ps_two
-q: Put the lines in an order that works: the number first, then the decision "if the number is below zero show negative, otherwise show positive".
+q: Put the lines in an order that works: the number first, then the decision "if the number is less than zero show negative, otherwise show positive".
 lines:
   let {{number}} = 3;
   if ({{number}} < 0) {

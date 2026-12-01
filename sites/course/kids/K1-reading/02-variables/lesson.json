@@ -1,0 +1,25 @@
+{
+  "id": "K1.2",
+  "level": "K1",
+  "strictness": "S0",
+  "mode": "output",
+  "goal": "A name remembers a value: create a variable with let and show what is stored in it.",
+  "requires": [
+    "K1.1"
+  ],
+  "concepts": [
+    "variable",
+    "value",
+    "text",
+    "kw:let"
+  ],
+  "symbols": [
+    "="
+  ],
+  "misconceptions": [
+    "quotes_vs_name",
+    "hardcoded_value",
+    "name_has_meaning",
+    "all_at_once"
+  ]
+}

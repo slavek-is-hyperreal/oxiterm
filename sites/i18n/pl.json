@@ -893,7 +893,7 @@
           },
           {
             "t": "note",
-            "x": "Nowe kursy są w przygotowaniu. Kurs dla dorosłych ma już ankietę startową i pierwsze poziomy (A0 rozgrzewka oraz A1 decyzje, pętle i plany); kurs dla młodych ma na razie jedną lekcję próbną. Lekcje to pierwsze szkice: jeśli zdanie Cię myli, to błąd kursu, nie Twój."
+            "x": "Nowe kursy są w przygotowaniu. Kurs dla dorosłych ma już ankietę startową i pierwsze poziomy (A0 rozgrzewka oraz A1 decyzje, pętle i plany); kurs dla młodych ma pierwsze dziesięć lekcji (poziomy K1 i K2). Lekcje to pierwsze szkice: jeśli zdanie Cię myli, to błąd kursu, nie Twój."
           }
         ]
       },
@@ -1169,12 +1169,12 @@
       "reset": "Zacznij od nowa",
       "resetConfirm": "Naciśnij jeszcze raz, by potwierdzić",
       "resetAsk": "To wyrzuci Twoje zmiany. Naciśnij przycisk jeszcze raz, by potwierdzić.",
-      "resetDone": "Wróciłeś do kodu początkowego.",
+      "resetDone": "Przywrócono kod początkowy.",
       "ready": "Gotowe. Zmień kod, potem go uruchom albo sprawdź odpowiedzi.",
       "checking": "Sprawdzam...",
       "checksTitle": "Sprawdziany",
       "solution": "Pokaż rozwiązanie",
-      "solutionNote": "Najpierw spróbuj sam. Podglądanie jest dozwolone, ale uczy dopiero własne pisanie.",
+      "solutionNote": "Najpierw spróbuj samodzielnie. Podglądanie jest dozwolone, ale uczy dopiero własne pisanie.",
       "allPass": "Wszystkie sprawdziany zaliczone. Brawo!",
       "somePass": "Zaliczone sprawdziany: {n} z {m}.",
       "needsFn": "Sprawdziany nie znalazły w Twoim kodzie tego, czego potrzebują (na przykład funkcji o oczekiwanej nazwie i parametrach). Porównaj kod z początkowym.",
@@ -1237,7 +1237,7 @@
       "why2": "otwórz podpowiedź 1 i spróbuj jeszcze raz",
       "why3": "otwórz podpowiedź 2 i spróbuj jeszcze raz",
       "why4": "otwórz podpowiedź 3, potem próbuj jeszcze kilka minut",
-      "solutionShownV2": "Otworzyłeś rozwiązanie, więc ta lekcja liczy się jako zakończona z rozwiązaniem. Zostaje otwarta: wróć do niej później i napisz ją sam.",
+      "solutionShownV2": "Otwarto rozwiązanie, więc ta lekcja liczy się jako zakończona z rozwiązaniem. Zostaje otwarta: warto wrócić do niej później i napisać ją samodzielnie.",
       "fixCardBtn": "Wyjaśnij ten błąd",
       "fixCardClose": "Ukryj wyjaśnienie",
       "fixTitle": "Dokładna poprawka",
