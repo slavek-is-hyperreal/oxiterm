@@ -105,7 +105,7 @@ fn rig_custom(pages: &[(&str, &str)], scripts: &[(&str, &str)], page: &str, env:
 }
 
 fn local_env() -> PageScriptEnv {
-    PageScriptEnv { storage: None, http_allow: Some(vec![G.to_string()]), http_loopback_test: false, http_limits: None }
+    PageScriptEnv { storage: None, http_allow: Some(vec![G.to_string()]), http_loopback_test: false, http_limits: None, forbid_rust: false }
 }
 
 impl Rig {

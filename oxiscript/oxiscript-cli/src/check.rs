@@ -62,8 +62,9 @@ fn load_project(root: Option<&Path>) -> Result<Project, String> {
                 ));
             }
         }
-        // the opt-in: the manifest's `[rust] crates`, plus `@rust(...)` on `main` (a user's own source file under `oxi`)
-        let rust = oxiscript_check::RustPolicy { crates: m.rust_crates.clone(), honour_main_attribute: true, deny_reason: None };
+        // in a project the opt-in is the manifest's `[rust] crates` only: `oxi check .` treats every file as an entry,
+        // so a library file must not opt itself in with `@rust` (the attribute is for single files, below)
+        let rust = oxiscript_check::RustPolicy { crates: m.rust_crates.clone(), honour_main_attribute: false, deny_reason: None };
         return Ok(Project { opts: CheckOptions { hosts, rust }, manifest: Some(m) });
     }
     let rust = oxiscript_check::RustPolicy { honour_main_attribute: true, ..Default::default() };

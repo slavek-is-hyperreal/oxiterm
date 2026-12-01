@@ -144,6 +144,7 @@ impl LocalApp {
             http_allow,
             http_loopback_test: env_v["http_loopback_test"].as_bool().unwrap_or(false),
             http_limits: None,
+            forbid_rust: env_v["forbid_rust"].as_bool().unwrap_or(false),
         };
         Ok(LocalApp { s: LocalSession::new_with_env(&cfg, pages, dirs, scripts, env, now_ms)? })
     }

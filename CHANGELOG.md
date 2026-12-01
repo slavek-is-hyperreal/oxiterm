@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### 8.N slice 2: conscious opt-in for linked Rust crates
+- `import ... from "rust:<crate>"` is refused (`OXS-E0412`) unless the user named the crate: `oxi.toml` `[rust] crates`, `@rust("...")` on `main` of a single file, or `rust="..."` on a page's `<script lang="oxs">`. The playground and any other embedder refuse by default; the code generator re-checks the opt-in on the IR (`CompileOptions::rust_crates`). Fixes BAD ACTOR R2-02 (the outcome no longer depends on Cargo feature unification).
+- `oxiterm-core` gets an explicit `rust-bridge` feature (on in `oxiterm-server`, off in the browser bundle); `OXITERM_FORBID_RUST_CRATES` and `PageScriptEnv::forbid_rust` forbid linked crates for every page.
+- `oxi check/run/build` print the trust-model notice for linked crates; `check --json` has an additive `rust` object. New codes `OXS-E0412`, `OXS-E0413`.
+- Local crates (`rust:./crates/<name>`) and `oxi-bindgen` move to slice 3.
+
 ## OxiScript 0.0.4 — 2026-11-30 (fix release)
 
 Owner release before the 5555-line step (`owner-release=fix release`, carry resets to 0; [docs/oxiscript/VERSIONING.md](docs/oxiscript/VERSIONING.md)). Nothing is guaranteed before 1.0.0. Git tag: `oxiscript-v0.0.4`.

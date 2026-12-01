@@ -46,6 +46,7 @@ fn loopback_mock_variant_used_by_the_browser_test_starts() {
         http_allow: Some(vec!["http://127.0.0.1:4321".into()]),
         http_loopback_test: true,
         http_limits: None,
+        forbid_rust: false,
     };
     let mut s = LocalSession::new_with_env(&cfg, vec![("chat.thtml".into(), thtml)], Vec::new(), vec![("chat.oxs".into(), oxs)], env, 0.0).unwrap();
     s.pump(1.0);

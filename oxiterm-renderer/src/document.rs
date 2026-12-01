@@ -25,6 +25,9 @@ pub struct ScriptTag {
     /// Hosts the page asks `host:http@1` to reach (`http-hosts="a.example, b.example:8443"`). The
     /// effective allowlist is this list intersected with the operator's; `None` = the operator's.
     pub http_hosts: Option<Vec<String>>,
+    /// Rust crates the page opts in to (`rust="regex, json"`; 8.N slice 2): the conscious opt-in for
+    /// `import ... from "rust:<crate>"` in this page's script. `None` = no crate (every `rust:` import is refused).
+    pub rust: Option<Vec<String>>,
 }
 
 #[derive(Clone)]
