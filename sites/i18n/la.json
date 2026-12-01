@@ -507,6 +507,10 @@
       "showcase": {
         "title": "Spectaculum",
         "desc": "Plura quae fieri possunt in una pagina."
+      },
+      "rive": {
+        "title": "Animatio Rive",
+        "desc": "Tabulae Rive verae: machina statuum a statu paginae gubernata et animationes simplices. Lusor hic solum oneratur."
       }
     },
     "showcase": {

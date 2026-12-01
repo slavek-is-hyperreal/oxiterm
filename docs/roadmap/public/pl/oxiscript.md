@@ -11,15 +11,18 @@ OxiScript to język programowania podobny do TypeScriptu, ale bardziej rygorysty
 - Środowisko uruchomieniowe, które wykonuje programy w piaskownicy (odizolowanym środowisku) z limitami czasu i pamięci.
 - Biblioteka standardowa z matematyką, tekstami, tablicami, wynikami, mapami i zbiorami.
 - Strona z placem zabaw (playground), na którym sprawdzisz, sformatujesz i uruchomisz kod w przeglądarce.
+- Małe programy OxiScript wewnątrz stron OxiUI (`<script lang="oxs">`).
+- Kompilacja z optymalizacją, domyślnie włączona (mniej operacji na licznikach referencji), oraz pierwsza ścieżka natywna: OxiScript do WebAssembly, do C, do programu natywnego na hoście. Liczby dotyczące szybkości są wstępne i pochodzą z testów OxiPerf w repozytorium.
+- Import kilku wbudowanych bibliotek Rusta (regex, miniz, json) przez `rust:`, tylko za świadomą zgodą użytkownika.
+- Kurs (powstają dwa nowe kursy, stary zostaje do czasu ich ukończenia) oraz blog deweloperski na tej stronie.
 
 ## Co dalej
 
 - Szybsze programy: mniej księgowania pamięci i cotygodniowe laboratorium bezpiecznych pomysłów na przyspieszenie.
-- OxiScript wewnątrz stron OxiUI, tak aby strona mogła mieć własny mały program.
 - Lepsze narzędzia: serwer edytora dla większej liczby edytorów, przeładowanie na żywo i program do testów sprawdzających własności kodu.
 - Praca na małych urządzeniach, na początek na jednej płytce ESP32 z ekranem dotykowym.
 - Użycie wielu rdzeni procesora i karty graficznej do ciężkich obliczeń.
-- Kurs, lekcje i blog na stronie.
+- Więcej lekcji kursu oraz pozostałe części importu bibliotek Rusta.
 
 ## Na ile można temu ufać
 

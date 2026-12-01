@@ -507,6 +507,10 @@
       "showcase": {
         "title": "Pokaz",
         "desc": "Kilka możliwości na jednej stronie."
+      },
+      "rive": {
+        "title": "Animacja Rive",
+        "desc": "Prawdziwe pliki Rive: automat stanów sterowany stanem strony oraz zwykłe animacje. Odtwarzacz ładuje się tylko tutaj."
       }
     },
     "showcase": {

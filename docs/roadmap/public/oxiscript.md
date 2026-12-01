@@ -11,15 +11,18 @@ OxiScript is a programming language that looks like TypeScript but is stricter: 
 - A runtime that runs programs in a sandbox with limits on time and memory.
 - A standard library with maths, strings, arrays, results, maps and sets.
 - A website with a playground where you can check, format and run code in your browser.
+- Small OxiScript programs inside OxiUI pages (`<script lang="oxs">`).
+- Optimised compilation, on by default (fewer reference-count operations), and a first native path: OxiScript to WebAssembly to C to a native program on the host. Speed numbers are preliminary and come from the OxiPerf benchmarks in the repository.
+- Importing a few bundled Rust libraries (regex, miniz, json) with `rust:`, only when the user opts in.
+- A course (two new courses are being written; the old one stays until they are ready) and a dev blog on this website.
 
 ## What comes next
 
 - Faster programs: less memory bookkeeping, and a weekly lab for safe speed-up ideas.
-- Using OxiScript inside OxiUI pages, so a page can have its own small program.
 - Better tools: an editor server for more editors, live reload, and a test runner for properties of your code.
 - Running on small devices, starting with one ESP32 board that has a touch screen.
 - Using several processor cores and the graphics card for heavy computations.
-- A course, lessons and a blog on the website.
+- More course lessons, and the remaining parts of the Rust-library import.
 
 ## How far to trust this
 

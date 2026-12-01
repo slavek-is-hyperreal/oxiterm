@@ -1,6 +1,6 @@
 # OxiUI roadmap
 
-Status: 2026-11-26, written against `main` at `19cf8cd`. This is the single roadmap for OxiTerm / OxiUI (terminal, web and native renderer, `oxiterm-core`, server, local mode, OxiDE, GPU sink, accessibility, devices and screens, apps, sites infrastructure, CI). The language side is in [oxiscript.md](oxiscript.md). Index and id rules: [README.md](README.md). Open inconsistencies and stale documents: [consistency.md](consistency.md).
+Status table brought up to date 2026-12-01 (first written 2026-11-26 against `main` at `19cf8cd`). This is the single roadmap for OxiTerm / OxiUI (terminal, web and native renderer, `oxiterm-core`, server, local mode, OxiDE, GPU sink, accessibility, devices and screens, apps, sites infrastructure, CI). The language side is in [oxiscript.md](oxiscript.md). Index and id rules: [README.md](README.md). Open inconsistencies and stale documents: [consistency.md](consistency.md).
 
 Every row carries a `Sources:` cell. The ids (`R1-nn` ... `R4-nn`) point into the reader inventories the lead produced on 2026-11-26 (`scratch/roadmap/R1..R4.md`); they make it possible to check that nothing was lost.
 
@@ -115,7 +115,7 @@ Notes on dates: the CHANGELOG-based rows predate the plan; no single merge commi
 
 ## 4. In progress
 
-**No OxiUI work is in progress.** Every 5.x and 7.x stage that was started is merged. The three branches that carry unmerged work are OxiScript stages, listed in [oxiscript.md section 4](oxiscript.md): `gemini-rtlink` ([8.M-link](oxiscript.md#s-8-m-link)), `gemini-std` ([8.Std](oxiscript.md#s-8-std)) and `gemini-memres` ([8.Perf](oxiscript.md#s-8-perf) research). The worktree `.claude/worktrees/roadmaps` holds this documentation work. The remaining 19 `worktree-agent-*` worktrees and `gemini-5.2`, `gemini-simd`, `integ-sites`, `worktree-targets` are fully merged leftovers (cleanup item U.Hygiene). Sources: R2-89, R4-80, R4 "Unmerged worktrees".
+**On 2026-12-01 no OxiUI stage waits for review on a branch.** 5.3 and 5.4 (native window), U.Scroll, U.Archaic slice 1 (A0-A5) and U.Rive are merged; the open OxiUI work is the `todo` / `in-progress` rows of the status table above. The OxiScript stages in flight are listed in [oxiscript.md section 4](oxiscript.md) (that table is older than the status table; the status table wins). Leftover merged branches and worktrees are cleanup item U.Hygiene. Sources: R2-89, R4-80, R4 "Unmerged worktrees".
 
 ---
 
@@ -130,8 +130,8 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 
 | Stage | Status | Merged |
 |---|---|---|
-| 5.3 | in review (branch worktree-agent-a38a33cf788cad5b8): `oxiterm-gui` winit window paints the `0x36` stream through `GpuSink` on a Bgra8Unorm swapchain; counter demo and the oxiterm-reader start page usable; licence gate `deny.toml` + CI job; RSS/startup in [docs/stages/5.3](../stages/5.3/implementation.md). Open: wasm size of wgpu (U.WebGPU), Pi 4/5 limits (5.7), no R7 hardware result yet | — |
-| 5.4 | in review (same branch): pointer, wheel, keyboard incl. Tab, resize and `scale_factor` to cells, hover (`0x03`, button 5), clicks hit the right nodes at scales 1.0 and 1.5 (headless live-server trace and real X11 input under Xvfb) | — |
+| 5.3 | done | 2026-12-01, f0025f6 |
+| 5.4 | done | 2026-12-01, f0025f6 |
 | 5.5 | todo | — |
 | 5.6 | todo | — |
 | 5.7 | todo | — |
@@ -146,7 +146,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.IPC | idea | — |
 | U.Idle | done | 2026-11-29, 1dc6529 |
 | U.S1 | done | 2026-11-30, bf955f8 |
-| U.Rive | in review (Sonnet + Opus advice in Gemini's place, owner 2026-12-01; branch worktree-agent-a80a7b2cb80dabc2a, BAD ACTOR (Opus) pending) | — |
+| U.Rive | done | 2026-12-01, f74ffe2 |
 | U.Mix | todo | — |
 | U.Quirks | todo | — |
 | U.Cpu | todo | — |
@@ -158,9 +158,9 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Stream | todo | — |
 | U.Polyglot | todo | — |
 | U.Text | todo | — |
-| U.Scroll | todo | — |
+| U.Scroll | done | 2026-12-01, d82883a |
 | U.Apps | idea | — |
-| U.ChatDemo | todo, spike first | — |
+| U.ChatDemo | in-progress (BYOK Gemini chat demo and scroll boxes merged 2026-12-01, d82883a; phone, SSH and BAD ACTOR gate items open) | 2026-12-01, d82883a |
 | U.Secure | idea | — |
 | U.Screens | idea, waits for hardware | — |
 | 9.1 | idea | — |

@@ -507,6 +507,10 @@
       "showcase": {
         "title": "Showcase",
         "desc": "Several features on one page."
+      },
+      "rive": {
+        "title": "Rive animation",
+        "desc": "Real Rive files: a state machine driven by page state, plus linear animations. The player loads only here."
       }
     },
     "showcase": {

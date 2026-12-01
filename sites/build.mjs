@@ -59,7 +59,7 @@ const SITES = {
 // The dev blog (8.Blog): loaded and validated before anything is written, so an unsigned post or an unknown author fails the build.
 const BLOG_POSTS = loadPosts();
 let blogMade = null; // set by buildSite('oxiscript'): { pages, indexHtml }
-const GALLERY = ['counter', 'state', 'input', 'todo', 'styles', 'showcase'];
+const GALLERY = ['counter', 'state', 'input', 'todo', 'styles', 'showcase', 'rive'];
 // Identity palette: one JSON shared with sites/test/bad_actor_contrast.mjs (the CSS tokens are checked there too).
 const BRAND = JSON.parse(fs.readFileSync(path.join(HERE, 'shared/brand/palette.json'), 'utf8'));
 const PALETTE = Object.fromEntries(['home', 'oxiui', 'oxiscript'].map((s) => [s, { ...BRAND.text, ...BRAND[s] }]));
@@ -364,6 +364,22 @@ const readExample = (name) => read(path.join(HERE, 'oxiscript/examples', `${name
 const readTs = (name) => read(path.join(HERE, 'oxiscript/ts-compare', `${name}.ts`));
 function demoSource(id) {
   return stripBack(read(path.join(REPO, 'examples/demos', `${id}.thtml`)));
+}
+const RIVE_SAMPLES = ['light_switch.riv', 'juice.riv', 'death_knight.riv', 'off_road_car.riv'];
+/** The Rive demo of the repository drives its buttons through App Server actions; the static site has no App Server, so the
+ *  copy served here uses the built-in state actions (set/inc) on the same page keys, and points at the same-origin media directory. */
+function riveDemoSource(media) {
+  let s = demoSource('rive');
+  const sub = (a, b) => { if (!s.includes(a)) throw new Error(`rive demo: pattern not found: ${a}`); s = s.split(a).join(b); };
+  sub('../assets/rive/', `../${media.dir}/`);
+  sub('event-htmx="lamp_on"', 'event-htmx="set:lamp=true"');
+  sub('event-htmx="lamp_off"', 'event-htmx="set:lamp=false"');
+  sub('event-htmx="knight_go"', 'event-htmx="set:moving=true"');
+  sub('event-htmx="knight_stop"', 'event-htmx="set:moving=false"');
+  sub('event-htmx="knight_hit"', 'event-htmx="inc:atk"');
+  s = s.replace(/[ \t]*<text[^>]*event-htmx="media\.thtml"[^>]*>&lt; Media<\/text>\n?/, ''); // standalone page: no link to the repository's examples index
+  sub('Cells and SSH show a toggle; the GUI client plays the real file.', 'The browser plays the real files here; a terminal over SSH shows a toggle instead.');
+  return s;
 }
 /** Gallery pages are served standalone: drop the "< Back" link that points at the examples index. */
 function stripBack(src) {
@@ -774,6 +790,9 @@ function patchClient(mediaDir) {
   must("'/oxiui/local/asset/'", "'./'");
   // lottie-web "light" (MIT, SVG renderer), vendored in oxiterm-server/assets/vendor and copied beside the media: same origin, no CDN.
   must("'oxiui/vendor/lottie_light.min.js'", `'./${mediaDir}/lottie_light.min.js'`);
+  // Rive (U.Rive): runtime and wasm same origin beside the media, loaded only when a .riv node is on screen (never from a CDN).
+  must("sc.src = 'oxiui/vendor/rive.js';", `sc.src = './${mediaDir}/rive.js';`);
+  must("new URL('oxiui/vendor/rive.wasm', document.baseURI).href", `new URL('./${mediaDir}/rive.wasm', document.baseURI).href`);
   must('/*__OXITERM_WEB_TEST_HOOK__*/', '');
   h = h.replace('<title>OxiTerm Console</title>', '<title>OxiUI</title><link rel="icon" href="data:,">').replace(/OxiTerm Console/g, 'OxiUI');
   // No third-party requests: drop the Lottie CDN script tag (the player is vendored, see above).
@@ -812,7 +831,9 @@ function buildMedia(site, out) {
   if (site === 'oxiui') {
     for (const f of ['bell.json', 'toggle.riv']) files[f] = fs.readFileSync(path.join(HERE, 'shared/showcase', f));
     // the vendored Lottie player (MIT) and its licence, from the server client's vendor directory
-    for (const f of ['lottie_light.min.js', 'LICENSE-lottie-web.txt']) files[f] = fs.readFileSync(path.join(REPO, 'oxiterm-server/assets/vendor', f));
+    for (const f of ['lottie_light.min.js', 'LICENSE-lottie-web.txt', 'rive.js', 'rive.wasm', 'LICENSE-rive-canvas.txt']) files[f] = fs.readFileSync(path.join(REPO, 'oxiterm-server/assets/vendor', f));
+    // the four sample .riv files of the Rive demo (+ their licence note); the demo page points at them through riveDemoSource()
+    for (const f of RIVE_SAMPLES.concat('LICENSE-rive-runtime-samples.txt')) files[f] = fs.readFileSync(path.join(REPO, 'examples/assets/rive', f));
   }
   if (site === 'oxiscript') {
     for (const l of LANGS) files[`pipeline-td.${l}.mmd`] = Buffer.from(pipelineMmd(l, 'TD'));
@@ -881,7 +902,7 @@ function buildSite(site) {
     write(path.join(out, 'app/index.html'), client);
     const extra = {};
     for (const g of GALLERY) {
-      extra[`demos/${g}.thtml`] = demoSource(g);
+      extra[`demos/${g}.thtml`] = g === 'rive' ? riveDemoSource(media) : demoSource(g);
       const m = path.join(REPO, 'examples/demos', `${g}_mobile.thtml`);
       if (fs.existsSync(m)) extra[`demos/${g}_mobile.thtml`] = stripBack(read(m));
     }
