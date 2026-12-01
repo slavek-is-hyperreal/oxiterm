@@ -9,7 +9,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { loadCourse } from '../course/lessons.mjs';
+import { loadCourse, loadNewCourses } from '../course/lessons.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIST = process.env.SITES_DIST || path.join(HERE, '../dist');
@@ -48,6 +48,8 @@ let bad = 0;
 const fail = (m) => { bad++; console.log('  FAIL ' + m); };
 const shot = async (page, name) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: path.join(SHOTS, name + '.png'), fullPage: true }); } };
 const course = loadCourse();
+const PLABELS = { en: { stepCheck: 'Check', fixCardBtn: 'Explain this error' }, pl: { stepCheck: 'Sprawdź', fixCardBtn: 'Wyjaśnij ten błąd' } };
+const L_ = (lang) => PLABELS[lang];
 const states = async (page) => page.$$eval('#ls-checks li', (lis) => lis.map((l) => l.dataset.state));
 const setCode = async (page, text) => { await page.fill('#pg-src', text); };
 const waitDone = async (page, ms = 60000) => page.waitForFunction(() => !document.getElementById('ls-check').disabled && document.querySelectorAll('#ls-checks li[data-state="checking"]').length === 0, null, { timeout: ms });
@@ -104,6 +106,130 @@ for (const [label, viewport] of [['desktop', { width: 1100, height: 900 }], ['ph
     }
     if (problems.length) fail(`${label}-${lang}: ${problems.slice(0, 4).join(' | ')}`);
     await ctx.close();
+  }
+}
+
+// ---- the new courses (D-46): every step kind by KEYBOARD, a wrong answer with its sentence, the fix as the last rung, the ladder
+{
+  const v2 = loadNewCourses();
+  for (const [label, viewport] of [['desktop', { width: 1100, height: 900 }], ['phone', { width: 390, height: 800 }]]) {
+    for (const lang of ['en', 'pl']) {
+      const ctx = await browser.newContext({ viewport });
+      const page = await ctx.newPage();
+      const problems = [];
+      page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') problems.push('console: ' + m.text()); });
+      page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
+      const prefix = lang === 'en' ? '' : '/pl';
+      for (const c of v2.courses) for (const L of c.lessons) {
+        const tag = `${label}-${lang}-${c.id}-${L.slug}`;
+        const code = L.code[lang];
+        await page.goto(`${base}${prefix}/course/${c.id}/${L.slug}/`);
+        await page.waitForFunction(() => !document.getElementById('ls-check').disabled, null, { timeout: 30000 });
+        await shot(page, `${tag}-1-top`);
+        // steps, keyboard only
+        for (const s of L.steps[lang]) {
+          const host = page.locator(`.step[data-step-id="${s.id}"]`);
+          if (s.type === 'predict') {
+            if (s.mode === 'choice') {
+              // a wrong option first: the sentence of its misconception appears, then the answer is shown
+              await host.locator(`input[value="${s.answer}"]`).focus();
+              await page.keyboard.press('Space');
+            } else await host.locator('input[type=text]').fill(s.value);
+            await host.locator('button[type=submit]').focus(); await page.keyboard.press('Enter');
+          } else if (s.type === 'trace') {
+            const ins = host.locator('input.step-cell'); let k = 0;
+            for (const r of s.rows) for (const cc of r.cells) if (!cc.given) { await ins.nth(k++).fill(cc.v); }
+            await host.locator('button', { hasText: L_(lang).stepCheck }).focus(); await page.keyboard.press('Enter');
+          } else if (s.type === 'parsons') {
+            for (let i = 0; i < s.lines.length; i++) {
+              for (let guard = 0; guard < 10; guard++) {
+                const now = await host.locator('.step-pline code').allTextContents();
+                const at = now.indexOf(s.lines[i]);
+                if (at <= i) break;
+                await host.locator('.step-pline').nth(at).focus();
+                await page.keyboard.press('Alt+ArrowUp');
+              }
+            }
+            await host.locator('button', { hasText: L_(lang).stepCheck }).focus(); await page.keyboard.press('Enter');
+          } else if (s.type === 'faded') {
+            const ins = host.locator('input.step-gap');
+            for (let i = 0; i < s.answers.length; i++) await ins.nth(i).fill(s.answers[i][0]);
+            await host.locator('button', { hasText: L_(lang).stepCheck }).focus(); await page.keyboard.press('Enter');
+          }
+          const st = await host.locator('.step-result').getAttribute('data-state');
+          if (st !== 'ok') fail(`${tag}: step ${s.id} (${s.type}) did not end ok (${st})`);
+        }
+        const prog = await page.textContent('[data-steps-progress]');
+        if (!new RegExp(`${L.steps[lang].length}\\D+${L.steps[lang].length}`).test(prog)) fail(`${tag}: progress "${prog}"`);
+        await shot(page, `${tag}-2-steps-done`);
+        // a predict with a wrong answer shows the misconception sentence
+        const probe = L.steps[lang].find((s) => s.type === 'predict' && s.mode === 'choice');
+        if (probe) {
+          await page.reload();
+          await page.waitForFunction(() => !document.getElementById('ls-check').disabled, null, { timeout: 30000 });
+          const wrongIdx = probe.options.findIndex((_, i) => i !== probe.answer && probe.tags[i]);
+          if (wrongIdx >= 0) {
+            const host = page.locator(`.step[data-step-id="${probe.id}"]`);
+            await host.locator(`input[value="${wrongIdx}"]`).check();
+            await host.locator('button[type=submit]').click();
+            const txt = await host.locator('.step-result').textContent();
+            if (!txt.includes(v2.msgs[lang].tags[probe.tags[wrongIdx]].slice(0, 25).replace(/`/g, ''))) fail(`${tag}: misconception sentence missing: ${txt}`);
+            await shot(page, `${tag}-3-predict-wrong`);
+          }
+        }
+        // make step: starter fails, wrong solution shows the tag sentence, the solution passes
+        await page.fill('#pg-src', code.starter);
+        await page.click('#ls-check'); await waitDone(page);
+        let st = await states(page);
+        if (!st.includes('fail')) fail(`${tag}: starter shows no failing check (${st})`);
+        // the hint ladder: H1 opens after the failed Check; H2 stays locked until a second failed Check (a different source)
+        const rung = (k) => page.locator(`[data-rung="${k}"]`);
+        if (await rung('h1').isDisabled()) fail(`${tag}: H1 should be usable after a failed check`);
+        if (!(await rung('h2').isDisabled())) fail(`${tag}: H2 must be locked before H1 is opened`);
+        await rung('h1').click();
+        if (!(await rung('h2').isDisabled())) fail(`${tag}: H2 must stay locked until a second failed check`);
+        const w = code.wrong.find((x) => x.tag);
+        if (w) {
+          await page.fill('#pg-src', w.src);
+          await page.click('#ls-check'); await waitDone(page);
+          const msgs = await page.$$eval('#ls-checks li .msg', (xs) => xs.map((x) => x.textContent));
+          if (!msgs.some((m) => m.includes(v2.msgs[lang].tags[w.tag].slice(0, 25)))) fail(`${tag}: wrong solution ${w.name} shows no sentence for ${w.tag}: ${msgs}`);
+          await shot(page, `${tag}-4-wrong`);
+        }
+        // the H4b rung must still be locked
+        if (!(await page.locator('[data-rung="h4b"]').isDisabled())) fail(`${tag}: H4b must still be locked`);
+        if (await page.locator('[data-rung="h2"]').isDisabled()) fail(`${tag}: H2 should unlock after H1 and a second failed check`);
+        await shot(page, `${tag}-5-hints`);
+        // the fix: a missing semicolon. First the sentence only; the exact edit appears only after the explanation was opened AND the error came twice
+        const bad = code.solution.replace(/;\s*(\/\/[^\n]*)?\n/, (m0, cm) => (cm ? ' ' + cm : '') + '\n');
+        await page.fill('#pg-src', bad);
+        await page.click('#ls-run');
+        await page.waitForSelector('#pg-diags li .learner-sentence', { timeout: 30000 });
+        if (await page.locator('.fixbox').count()) fail(`${tag}: a fix is offered at the first appearance`);
+        await page.locator('.fixrung button', { hasText: L_(lang).fixCardBtn }).click();
+        await page.waitForSelector('.card-explain');
+        await page.click('#ls-run'); await page.waitForSelector('#pg-diags li');
+        if (await page.locator('.fixbox').count() === 0) fail(`${tag}: no fix after the error repeated and its explanation was opened`);
+        await shot(page, `${tag}-6-fix`);
+        await page.locator('.fixbox button').click();
+        if ((await page.inputValue('#pg-src')) === bad) fail(`${tag}: the fix did not change the text`);
+        const afterFix = await states(page);
+        if (afterFix.some((x) => x === 'pass')) fail(`${tag}: applying a fix must not pass any check`);
+        // the solution passes everything
+        await page.fill('#pg-src', code.solution);
+        await page.click('#ls-check'); await waitDone(page);
+        st = await states(page);
+        if (!st.every((x) => x === 'pass')) fail(`${tag}: solution not all green (${st})`);
+        await shot(page, `${tag}-7-right`);
+        await page.click('#ls-run');
+        await page.waitForFunction(() => !document.getElementById('pg-output').hidden && document.getElementById('pg-out').textContent.length > 0, null, { timeout: 30000 });
+        // no horizontal page scroll
+        const over = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+        if (over) fail(`${tag}: horizontal page scroll`);
+      }
+      if (problems.length) fail(`v2 ${label}-${lang}: ${problems.slice(0, 4).join(' | ')}`);
+      await ctx.close();
+    }
   }
 }
 await browser.close(); srv.close();
