@@ -206,8 +206,10 @@ fn radius_border_draws_a_ring_clipped_to_the_rounded_silhouette() {
         bg: RED,
     };
     let (_, s) = paint(vec![item], 8, 6);
-    // ring background: red between the silhouette and the one-cell inset, interior untouched
-    assert_eq!(s.pixel(12, 40), RED_RGB, "left ring strip");
+    // ring background: red between the stroke's centre line and the one-cell inset, interior
+    // untouched, nothing outside the visible outline
+    assert_eq!(s.pixel(17, 40), RED_RGB, "left ring strip");
+    assert_eq!(s.pixel(12, 40), DEFAULT_BG, "outside the stroke");
     assert_eq!(s.pixel(40, 50), DEFAULT_BG, "interior");
     // square corner pixel of the bounding box is outside the rounded silhouette
     assert_eq!(s.pixel(9, 20), DEFAULT_BG);

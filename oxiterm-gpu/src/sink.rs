@@ -788,11 +788,31 @@ impl GpuSink {
 
     fn paint_items(&mut self, list: &DisplayList, frame: &mut FrameTarget<'_>) {
         let base_depth = frame.clips.len();
-        for item in &list.items {
+        for (i, item) in list.items.iter().enumerate() {
             match item {
-                DisplayItem::Fill { rect, radius, bg, .. } => {
+                DisplayItem::Fill { node, rect, radius, bg, .. } => {
                     if !fin(&[rect.x, rect.y, rect.w, rect.h, *radius]) {
                         continue;
+                    }
+                    // A box with a rounded frame is filled up to the stroke's centre line, in the
+                    // stroke's own shape (same geometry as the Canvas2D painter), so nothing is
+                    // painted outside the visible outline. The Border item only adds the ring.
+                    if let Some(DisplayItem::Border { node: bn, rect: br, radius: brad, chars, .. }) =
+                        list.items.get(i + 1)
+                    {
+                        if bn == node && br == rect && brad.to_bits() == radius.to_bits() {
+                            if let Some((fx0, fy0, fx1, fy1, frad)) = self.rounded_frame(*br, *brad, chars) {
+                                self.push_sdf(
+                                    SdfInstance {
+                                        rect: [fx0 as f32, fy0 as f32, fx1 as f32, fy1 as f32],
+                                        color: color::to_rgba_f32(color::bg(bg)),
+                                        params: [frad as f32, 0.0, 0.0, 0.0],
+                                    },
+                                    frame,
+                                );
+                                continue;
+                            }
+                        }
                     }
                     if *radius > 0.0 {
                         self.rounded_fill(*rect, *radius, *bg, frame);
@@ -873,6 +893,38 @@ impl GpuSink {
         let (width, height) = (x1 - x0, y1 - y0);
         let rad = (f64::from(radius) * self.cw).max(0.0).min(width / 2.0).min(height / 2.0);
         (x0, y0, width, height, rad)
+    }
+
+    /// Snapped geometry `(x0, y0, x1, y1, radius)` of a frame drawn as a rounded vector stroke
+    /// (through the centres of the border cells), or `None` for any other frame style. The
+    /// stroke, the ring background and the owner's fill all use it, so the background never
+    /// reaches past the visible outline (same geometry as the `Canvas2D` painter).
+    fn rounded_frame(&self, rect: RectF, radius: f32, chars: &BorderChars) -> Option<(f64, f64, f64, f64, f64)> {
+        if rect.w <= 0.0 || rect.h <= 0.0 {
+            return None;
+        }
+        let vector_round = radius > 0.0
+            && rect.w >= 2.0
+            && rect.h >= 2.0
+            && ![chars.top, chars.bot, chars.left, chars.right].contains(&' ');
+        if !vector_round && border_style(chars, rect.w, rect.h) != BorderStyle::Rounded {
+            return None;
+        }
+        let lw_dev = self.scale.round().max(1.0);
+        let off = if (lw_dev as i64) % 2 == 1 { 0.5 } else { 0.0 };
+        let snap = |v: f64| lim(v).round() + off;
+        let (xf, yf, wf, hf) = (f64::from(rect.x), f64::from(rect.y), f64::from(rect.w), f64::from(rect.h));
+        let cx0 = (xf + 0.5) * self.cw;
+        let cx1 = (xf + wf - 0.5) * self.cw;
+        let cy0 = (yf + 0.5) * self.ch;
+        let cy1 = (yf + hf - 0.5) * self.ch;
+        let want = if vector_round { f64::from(radius) * self.cw } else { self.cw.min(self.ch) / 2.0 };
+        let rad = want.min((cx1 - cx0) / 2.0).min((cy1 - cy0) / 2.0).max(0.0);
+        let (sx0, sy0, sx1, sy1) = (snap(cx0), snap(cy0), snap(cx1), snap(cy1));
+        if sx1 < sx0 || sy1 < sy0 {
+            return None;
+        }
+        Some((sx0, sy0, sx1, sy1, rad.min((sx1 - sx0) / 2.0).min((sy1 - sy0) / 2.0)))
     }
 
     fn push_sdf(&mut self, inst: SdfInstance, frame: &mut FrameTarget<'_>) {
@@ -1002,13 +1054,13 @@ impl GpuSink {
             && rh >= 2.0
             && ![chars.top, chars.bot, chars.left, chars.right].contains(&' ');
 
-        if vector_round {
-            let (px, py, pw, ph, rad) = self.rounded_px(rect, radius);
+        if let Some((fx0, fy0, fx1, fy1, frad)) = self.rounded_frame(rect, radius, chars) {
             self.push_sdf(
                 SdfInstance {
-                    rect: [px as f32, py as f32, (px + pw) as f32, (py + ph) as f32],
+                    rect: [fx0 as f32, fy0 as f32, fx1 as f32, fy1 as f32],
                     color: color::to_rgba_f32(bgc),
-                    params: [rad as f32, 0.0, self.cw as f32, self.ch as f32],
+                    // Ring only (inner edge at the cell box's inner line), like Canvas2D.
+                    params: [frad as f32, 0.0, (self.cw / 2.0) as f32, (self.ch / 2.0) as f32],
                 },
                 frame,
             );

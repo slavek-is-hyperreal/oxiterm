@@ -219,7 +219,10 @@ fn radius_border_draws_ring_clipped_to_rounded_silhouette() {
         bg: RED,
     };
     let Some((_, img)) = paint(vec![item], 8, 6) else { return };
-    assert_eq!(img.pixel(12, 40), RED_RGB, "left ring strip");
+    // The ring lies between the stroke centre line and the cell box inner line (the fill
+    // never reaches outside the visible outline), so the strip is right of the stroke.
+    assert_eq!(img.pixel(16, 40), RED_RGB, "left ring strip");
+    assert_eq!(img.pixel(12, 40), DEFAULT_BG, "nothing outside the stroke");
     assert_eq!(img.pixel(40, 50), DEFAULT_BG, "interior untouched");
     assert_eq!(img.pixel(9, 20), DEFAULT_BG, "square outer corner clipped away");
     assert_eq!(img.pixel(40, 30), GREEN_RGB, "border stroke");
