@@ -276,28 +276,40 @@ Critical path to the first visible result (the old path 8.C -> 8.P -> 8.T -> 8.L
 Gate legend: for stages that had an owner row in the old plan (8.S1-8.S5, 8.D, 8.W, 8.Std, 8.Dom, 8.Mem, 8.N, 8.Perf, 8.3a-e) the gate is the owner's text, with amendments marked (8.S4c); gates of stages that are new in this roadmap (8.M-link, 8.Fix, 8.Spec, 8.Sec, 8.0, 8.Bench, 8.2b, 8.2c, 8.S3w, 8.4a, 8.Pub, 8.Repo) and added dependencies (for example 8.N -> 8.Std) are proposals for owner approval.
 
 **Full order agreed with the owner on 2026-12-01 (supersedes the 2026-11-27 order and the waves below; at most three local agents, every language-core stage ends with its own Opus BAD ACTOR):**
-In progress: [8.Lim](#s-8-lim), [8.Draw](#s-8-draw), [8.N](#s-8-n) slice 2, [8.W2](#s-8-w2) course v2 (slices 0-2 merged locally). Then:
-1. release OxiScript 0.0.5 (after 8.Lim and 8.Draw) with a sites deploy;
+In progress: [8.Lim](#s-8-lim), [8.Draw](#s-8-draw), [8.N](#s-8-n) slice 2, [8.W2](#s-8-w2) course v2.
+
+Right after (as told to the owner on 2026-12-01; this list is the reference):
+1. release OxiUI 0.7.1 and deploy the sites (course v2, blog, new docs pages); the owner's Approve;
+2. Opus BAD ACTOR: one combined round on U.Rive and 8.Draw; separate rounds on 8.Lim (done, L-01..L-08 fixed) and 8.N slice 2 (language core);
+3. release OxiScript 0.0.5 (after 8.Lim and 8.Draw are merged);
+4. renaming to OxiUI, layer 1 (names and a new README), see [O-27](oxiui.md).
+
+Then, in order:
+1. full Are We Fast Yet in OxiScript with a Node row in OxiPerf (GitHub runners, never the owner's machine);
 2. [8.S5](#s-8-s5) Shakedown round 1 (about 10 small libraries, friction reports), further rounds interleaved below;
 3. [8.3c](#s-8-3c) compute GpuContext;
-4. [8.Bench](#s-8-bench) OxiPerf v0.1 incl. Are We Fast Yet and one real TS app;
+4. [8.Bench](#s-8-bench) OxiPerf v0.1 incl. one real TS app;
 5. [8.S1b](#s-8-s1b) `host:app` (OxiScript and the page's App Server);
 6. [8.IO](#s-8-io) files, processes and network for programs (needed for real tools, App Servers in OxiScript and 8.Self);
 7. [8.S4a](#s-8-s4) laws level 1 (`oxi test`, also used by the course);
-8. [8.Perf](#s-8-perf) slice 2;
-9. [8.2b](#s-8-2b) slice 2 and [8.Mem](#s-8-mem) on the owner's Raspberry Pi (`device` target, from 2026-12-01);
+8. [8.Perf](#s-8-perf) slice 2 in the D-47 order: (a) byte loops without building an array and faster number formatting, (b) template strings in one allocation, (c) bounds checks hoisted out of loops, (d) 8.Lab cards; every change goes to BAD ACTOR with row 4.17 (simdjson-class bugs) in the brief;
+9. [8.2b](#s-8-2b) slice 2 and [8.Mem](#s-8-mem) on the owner's Raspberry Pi (`device` target);
 10. [8.3a](#s-8-3a) explicit SIMD;
 11. [8.S2](#s-8-s2) LSP, then [8.D1](#s-8-d1) and [8.Pub](#s-8-pub);
-12. [8.S4b](#s-8-s4) placement report, then [8.3b](#s-8-3b);
-13. course content: 8.W2 v2 levels (kids K1-K5, adults survey + A0-A6), [8.W2d](#s-8-w2d) after 8.Draw, [8.W3](#s-8-w3);
-14. [8.Mig](#s-8-mig) `oxi migrate`;
-15. [8.2c](#s-8-2c) profiles;
-16. boards: [8.S3](#s-8-s3) ESP32 (hardware after 2026-12-10), [8.S3w](#s-8-s3w), [8.0](#s-8-0) board part;
-17. [8.4a](#s-8-4a) async spec, then [8.4](#s-8-4);
-18. [8.3d](#s-8-3d), then [8.3e](#s-8-3e);
-19. [8.S4c](#s-8-s4), then [8.5](#s-8-5) safety profile;
-20. [8.Self](#s-8-self) compiler in OxiScript (after 8.S5 rounds and 8.IO);
-21. later or owner-decided: [8.D2](#s-8-d2), [8.OB](#s-8-ob) (owner), [8.Lab](#s-8-lab) (weekly once 8.Bench and 8.Perf are in), 8.Blog (ongoing), [8.6](#s-8-6), [8.Dom](#s-8-dom), [8.Repo](#s-8-repo), the 8.Widen2 idea.
+12. renaming layer 2: crates `oxiterm-*` to `oxiui-*`, after the open branches are merged;
+13. [8.S4b](#s-8-s4) placement report, then [8.3b](#s-8-3b);
+14. course content: 8.W2 v2 levels (kids K1-K5, adults survey + A0-A6), then [8.W2d](#s-8-w2d) and [8.W3](#s-8-w3);
+15. [8.Mig](#s-8-mig) `oxi migrate`;
+16. [8.2c](#s-8-2c) profiles;
+17. boards: [8.S3](#s-8-s3) ESP32 (hardware after 2026-12-10), [8.S3w](#s-8-s3w), [8.0](#s-8-0) board part;
+18. [8.4a](#s-8-4a) async spec, then [8.4](#s-8-4);
+19. [8.3d](#s-8-3d), then [8.3e](#s-8-3e) (GPU for the whole language, std/tensor, AI demo);
+20. [8.S4c](#s-8-s4), then [8.5](#s-8-5) safety profile;
+21. [8.Self](#s-8-self) compiler in OxiScript (after 8.S5 rounds and 8.IO).
+
+In parallel all the time: 8.Blog (a post every day at 20:00); OxiUI queue (U.Stream, the Home Assistant bridge, U.Polyglot, the ESP32 client, native window memory and 5.5); from 2026-12-03 part of the implementation work returns to Gemini (course content, 8.S5 ports, U.Stream), review and BAD ACTOR always stay with Claude.
+
+Waiting for the owner: repository name (proposal: `oxi`), the 8.Widen2 idea, [8.OB](#s-8-ob), the date of the quiet show. Later or owner-decided: [8.D2](#s-8-d2), [8.Lab](#s-8-lab) (weekly once 8.Bench and 8.Perf are in), [8.6](#s-8-6), [8.Dom](#s-8-dom), [8.Repo](#s-8-repo).
 
 **Order agreed with the owner on 2026-11-27 (superseded):** 8.S1 (now) → 8.2b (compiled path with budget checks, `micro` target, differential interpreter vs compiled: the biggest single speedup, OxiPerf shows wasmi 20-50x slower than native while Wasmtime is ~1.8x of Rust) → 8.Perf (after the Gemini weekly quota refresh, ~2026-12-03).
 
