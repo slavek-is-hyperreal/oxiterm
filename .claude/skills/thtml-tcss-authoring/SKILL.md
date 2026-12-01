@@ -140,7 +140,7 @@ Nine tags (implicit `<screen>` plus 8 authorable tags). An unknown tag is a **pa
 | `<text>` | text | Text content only, no element children. |
 | `<input>` | text field | Needs `bind-value`. |
 | `<button>` | focusable button | Text only. |
-| `<img>` | image / Lottie | Needs `src` **and** `width` **and** `height`. |
+| `<img>` | image / Lottie / Rive | Needs `src` **and** `width` **and** `height`. A `.riv` also takes `artboard`, `state-machine`, `animation`, `fit` and `rive-inputs="Input=key; Other=key2"` (state-machine inputs driven by page-state keys; real playback only in the GUI client and local mode, cells and SSH show a toggle widget; see `docs/thtml-reference.md` §4a). A key bound this way is never a `_` key or a password key and only a boolean/number is sent. |
 | `<video>` | video | Same requirements; needs `ffmpeg` present. |
 | `<for>` | loop | Exactly one template child; `each` names a List state key; `{item}` in the child's text is substituted. |
 | `<diagram>` | diagram | Mermaid flowchart; needs `src`, `alt`, `width`, `height`. |
@@ -151,10 +151,11 @@ Nine tags (implicit `<screen>` plus 8 authorable tags). An unknown tag is a **pa
 
 ### 4.1 Universal attributes
 
-`id`, `class`, `style`, `event-htmx`, `bind-state`, `bind-show`, `draggable`, `drag-handle`, `drag-state-x`, `drag-state-y`, `event-drag-end`.
+`id`, `class`, `style`, `event-htmx`, `bind-state`, `bind-show`, `draggable`, `drag-handle`, `drag-bounds`, `drag-state-x`, `drag-state-y`, `event-drag-end`.
 
 - `draggable="true"`: enables mouse pointer dragging.
 - `drag-handle="true"`: marks an element (e.g. title bar) as the drag handle.
+- `drag-bounds="parent|none"`: default `parent` keeps the dragged element fully inside its parent on all four sides; `none` only stops it at left/top 0.
 - `drag-state-x="key"` / `drag-state-y="key"`: binds delta or position coordinates directly into `StateManager` (Int) as dragging occurs.
 - `event-drag-end="action"`: dispatches action when dragging finishes on mouse release.
 

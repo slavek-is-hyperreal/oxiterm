@@ -13,7 +13,7 @@ Stage `8.Std v0`. All standard-library modules are bundled into the toolchain at
 
 * **Arrays `T[]`:** `length`, `push(v)`, `pop()` (`T | null`), `map(f)`, `filter(f)`, `reduce(f, init)`, `forEach(f)`, `slice(lo, hi)`, `some(f)`, `every(f)`, `concat(other)`
 * **Strings `string`:** `byteLength`, `bytes()`, `chars()`, `slice(lo, hi)`, `startsWith(p)`, `endsWith(p)`, `includes(p)`, `indexOf(p)`, `hash()` (`u64`), `equals(other)` (`bool`)
-* **Numbers (`i8..u64`, `f32`, `f64`):** `toString()`, `wrapping<T>()`, `saturating<T>()`, `hash()` (`u64`), `equals(other)` (`bool`)
+* **Numbers (`i8..u64`, `f32`, `f64`):** `toString()` (floats: see "Number text" in grammar.md 1.2), `wrapping<T>()`, `saturating<T>()`, `hash()` (`u64`), `equals(other)` (`bool`)
 * **Booleans `bool`:** `toString()`, `hash()` (`u64`), `equals(other)` (`bool`)
 * **Unions:** `downcast<Variant>()`
 * **Prelude:** `Result<T, E>`, `Ok(v)`, `Err(e)`, `range(a, b)`

@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { showcaseBody } from './showcase-thtml.mjs';
 import { asciiHtml } from './shared/brand/oxi-ascii.mjs';
 import { buildCourse, courseIndexHtml, referenceIndexHtml } from './course/pages.mjs';
+import { buildBlog, loadPosts, versionOf } from './blog/blog.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
@@ -53,9 +54,12 @@ const ORIGIN = {
 const SITES = {
   home: { pages: ['index'] },
   oxiui: { pages: ['index', 'gallery', 'how', 'docs', 'legacy', 'roadmap'] },
-  oxiscript: { pages: ['index', 'ts', 'tour', 'course', 'reference', 'roadmap'] },
+  oxiscript: { pages: ['index', 'ts', 'tour', 'course', 'reference', 'blog', 'roadmap'] },
 };
-const GALLERY = ['counter', 'state', 'input', 'todo', 'styles', 'showcase'];
+// The dev blog (8.Blog): loaded and validated before anything is written, so an unsigned post or an unknown author fails the build.
+const BLOG_POSTS = loadPosts();
+let blogMade = null; // set by buildSite('oxiscript'): { pages, indexHtml }
+const GALLERY = ['counter', 'state', 'input', 'todo', 'styles', 'showcase', 'rive'];
 // Identity palette: one JSON shared with sites/test/bad_actor_contrast.mjs (the CSS tokens are checked there too).
 const BRAND = JSON.parse(fs.readFileSync(path.join(HERE, 'shared/brand/palette.json'), 'utf8'));
 const PALETTE = Object.fromEntries(['home', 'oxiui', 'oxiscript'].map((s) => [s, { ...BRAND.text, ...BRAND[s] }]));
@@ -361,6 +365,22 @@ const readTs = (name) => read(path.join(HERE, 'oxiscript/ts-compare', `${name}.t
 function demoSource(id) {
   return stripBack(read(path.join(REPO, 'examples/demos', `${id}.thtml`)));
 }
+const RIVE_SAMPLES = ['light_switch.riv', 'juice.riv', 'death_knight.riv', 'off_road_car.riv'];
+/** The Rive demo of the repository drives its buttons through App Server actions; the static site has no App Server, so the
+ *  copy served here uses the built-in state actions (set/inc) on the same page keys, and points at the same-origin media directory. */
+function riveDemoSource(media) {
+  let s = demoSource('rive');
+  const sub = (a, b) => { if (!s.includes(a)) throw new Error(`rive demo: pattern not found: ${a}`); s = s.split(a).join(b); };
+  sub('../assets/rive/', `../${media.dir}/`);
+  sub('event-htmx="lamp_on"', 'event-htmx="set:lamp=true"');
+  sub('event-htmx="lamp_off"', 'event-htmx="set:lamp=false"');
+  sub('event-htmx="knight_go"', 'event-htmx="set:moving=true"');
+  sub('event-htmx="knight_stop"', 'event-htmx="set:moving=false"');
+  sub('event-htmx="knight_hit"', 'event-htmx="inc:atk"');
+  s = s.replace(/[ \t]*<text[^>]*event-htmx="media\.thtml"[^>]*>&lt; Media<\/text>\n?/, ''); // standalone page: no link to the repository's examples index
+  sub('Cells and SSH show a toggle; the GUI client plays the real file.', 'The browser plays the real files here; a terminal over SSH shows a toggle instead.');
+  return s;
+}
 /** Gallery pages are served standalone: drop the "< Back" link that points at the examples index. */
 function stripBack(src) {
   return src.replace(/[ \t]*<text[^>]*event-htmx="\.\.\/features\.thtml"[^>]*>&lt; Back<\/text>\n?/g, '');
@@ -527,6 +547,7 @@ function widget(site, lang, id, b, ctx) {
     case 'playground': return playgroundHtml(site, lang, ctx);
     case 'course': return courseIndexHtml(courseEnv, lang);
     case 'reference': return referenceIndexHtml(courseEnv, lang);
+    case 'blog': return blogMade.indexHtml(lang);
     default: throw new Error(`unknown widget ${id}`);
   }
 }
@@ -584,11 +605,13 @@ function layout(site, lang, id, page, ctx) {
   const t = (k) => T(lang, k);
   const urlFor = (l) => ORIGIN[site] + pagePath(l, id);
   const nav = SITES[site].pages.length > 1
-    ? SITES[site].pages.map((p) => `<a href="${pagePath(lang, p)}"${p === id ? ' aria-current="page"' : ''}>${esc(t(`${site}.nav.${p}`))}</a>`).join('')
+    ? SITES[site].pages.map((p) => `<a href="${pagePath(lang, p)}"${p === id || id.startsWith(p + '/') ? ' aria-current="page"' : ''}>${esc(t(`${site}.nav.${p}`))}</a>`).join('')
     : '';
   const projects = ['home', 'oxiui', 'oxiscript'].map((s) => `<a href="${ORIGIN[s]}${pagePath(lang, 'index')}"${s === site ? ' aria-current="true"' : ''}>${esc(t(`common.sites.${s}`))}</a>`).join('');
-  const langs = LANGS.map((l) => `<a href="${pagePath(l, id)}" hreflang="${I18N[l].meta.htmlLang}" lang="${I18N[l].meta.htmlLang}"${l === lang ? ' aria-current="true"' : ''} title="${esc(I18N[l].meta.name)}">${esc(I18N[l].meta.short)}</a>`).join('');
-  const hreflangs = LANGS.map((l) => `<link rel="alternate" hreflang="${I18N[l].meta.htmlLang}" href="${urlFor(l)}">`).join('') + `<link rel="alternate" hreflang="x-default" href="${urlFor('en')}">`;
+  // a page that exists in some languages only (a one-language blog post): the switcher of the others points to the blog index
+  const avail = ctx.langAvail || LANGS;
+  const langs = LANGS.map((l) => `<a href="${pagePath(l, avail.includes(l) ? id : 'blog')}" hreflang="${I18N[l].meta.htmlLang}" lang="${I18N[l].meta.htmlLang}"${l === lang ? ' aria-current="true"' : ''} title="${esc(I18N[l].meta.name)}">${esc(I18N[l].meta.short)}</a>`).join('');
+  const hreflangs = avail.map((l) => `<link rel="alternate" hreflang="${I18N[l].meta.htmlLang}" href="${urlFor(l)}">`).join('') + `<link rel="alternate" hreflang="x-default" href="${urlFor(avail.includes('en') ? 'en' : avail[0])}">`;
   const draft = isDraft(lang) ? `<p class="draft" role="note">${esc(t('common.draft'))}</p>` : '';
   // Oxi in the hero corner: ASCII on the terminal-flavoured OxiUI site, the vector axolotl elsewhere (small head on phones).
   const heroArt = site === 'oxiui'
@@ -611,6 +634,7 @@ ${ctx.is404 ? META_CSP + '\n' : ''}<meta name="viewport" content="width=device-w
 <meta name="theme-color" content="${pal.lbg}" media="(prefers-color-scheme: light)">
 <link rel="canonical" href="${urlFor(lang)}">
 ${hreflangs}
+${ctx.headExtra || ''}
 <link rel="icon" type="image/svg+xml" href="${ctx.brand}/oxi-cell-${site}.svg">
 <link rel="stylesheet" href="/assets/${ctx.cssHash}/site.css">
 <meta property="og:title" content="${esc(title)}"><meta property="og:type" content="website"><meta property="og:url" content="${urlFor(lang)}">
@@ -740,6 +764,12 @@ ${sc ? sc.css : ''}</style>
         break;
       case 'playground': textL('p', t('oxiscript.playground.thtmlNote')); btn(t('common.backToHtml'), `open:${ORIGIN[site]}${pagePath(lang, id)}`); break;
       case 'course': T(lang, 'oxiscript.course.levels').forEach((l) => li('*', `${l.name}: ${l.text}`)); break;
+      case 'blog': {
+        textL('p', t('oxiscript.blog.intro'));
+        for (const p of BLOG_POSTS.slice(0, 8)) { const v = p.text[versionOf(p, lang)]; li('*', `${v.date} ${v.title} (${v.author})`); }
+        btn(t('oxiscript.blog.title'), `open:${ORIGIN[site]}${pagePath(lang, 'blog')}`);
+        break;
+      }
       case 'reference': for (const k of ['changelog', 'std', 'differences', 'codes']) li('*', `${t(`oxiscript.reference.items.${k}.title`)}: ${t(`oxiscript.reference.items.${k}.desc`)}`); break;
     }
   }
@@ -761,6 +791,9 @@ function patchClient(mediaDir) {
   must("'/oxiui/local/asset/'", "'./'");
   // lottie-web "light" (MIT, SVG renderer), vendored in oxiterm-server/assets/vendor and copied beside the media: same origin, no CDN.
   must("'oxiui/vendor/lottie_light.min.js'", `'./${mediaDir}/lottie_light.min.js'`);
+  // Rive (U.Rive): runtime and wasm same origin beside the media, loaded only when a .riv node is on screen (never from a CDN).
+  must("sc.src = 'oxiui/vendor/rive.js';", `sc.src = './${mediaDir}/rive.js';`);
+  must("new URL('oxiui/vendor/rive.wasm', document.baseURI).href", `new URL('./${mediaDir}/rive.wasm', document.baseURI).href`);
   must('/*__OXITERM_WEB_TEST_HOOK__*/', '');
   h = h.replace('<title>OxiTerm Console</title>', '<title>OxiUI</title><link rel="icon" href="data:,">').replace(/OxiTerm Console/g, 'OxiUI');
   // No third-party requests: drop the Lottie CDN script tag (the player is vendored, see above).
@@ -799,7 +832,9 @@ function buildMedia(site, out) {
   if (site === 'oxiui') {
     for (const f of ['bell.json', 'toggle.riv']) files[f] = fs.readFileSync(path.join(HERE, 'shared/showcase', f));
     // the vendored Lottie player (MIT) and its licence, from the server client's vendor directory
-    for (const f of ['lottie_light.min.js', 'LICENSE-lottie-web.txt']) files[f] = fs.readFileSync(path.join(REPO, 'oxiterm-server/assets/vendor', f));
+    for (const f of ['lottie_light.min.js', 'LICENSE-lottie-web.txt', 'rive.js', 'rive.wasm', 'LICENSE-rive-canvas.txt']) files[f] = fs.readFileSync(path.join(REPO, 'oxiterm-server/assets/vendor', f));
+    // the four sample .riv files of the Rive demo (+ their licence note); the demo page points at them through riveDemoSource()
+    for (const f of RIVE_SAMPLES.concat('LICENSE-rive-runtime-samples.txt')) files[f] = fs.readFileSync(path.join(REPO, 'examples/assets/rive', f));
   }
   if (site === 'oxiscript') {
     for (const l of LANGS) files[`pipeline-td.${l}.mmd`] = Buffer.from(pipelineMmd(l, 'TD'));
@@ -829,6 +864,15 @@ function copyBundle(pkgDir, outDir, names) {
   for (const n of names) {
     if (!fs.existsSync(path.join(pkgDir, n))) throw new Error(`missing ${path.join(pkgDir, n)}`);
     files[n] = fs.readFileSync(path.join(pkgDir, n));
+  }
+  // The local-mode core can offer `host:storage@1` backed by the browser's Web Storage (for scripts that keep a key). The static
+  // site promises that nothing is stored in the visitor's browser, so the glue's getter is cut off: the core then sees "no storage".
+  const glue = names.find((n) => n === 'oxiterm_local.js');
+  if (glue) {
+    const g = files[glue].toString('utf8');
+    const getter = 'const ret = arg0.localStorage;';
+    if (g.includes('__wbg_localStorage_') && !g.includes(getter)) throw new Error('local bundle: Web Storage getter not found (wasm-bindgen output changed)');
+    files[glue] = Buffer.from(g.split(getter).join('const ret = null; // static site: nothing is stored in the browser'));
   }
   const wasm = names.find((n) => n.endsWith('.wasm'));
   const hash = hashOf(files[wasm]);
@@ -868,9 +912,9 @@ function buildSite(site) {
     write(path.join(out, 'app/index.html'), client);
     const extra = {};
     for (const g of GALLERY) {
-      extra[`demos/${g}.thtml`] = demoSource(g);
+      extra[`demos/${g}.thtml`] = g === 'rive' ? riveDemoSource(media) : demoSource(g);
       const m = path.join(REPO, 'examples/demos', `${g}_mobile.thtml`);
-      if (fs.existsSync(m)) extra[`demos/${g}_mobile.thtml`] = stripBack(read(m));
+      if (fs.existsSync(m)) extra[`demos/${g}_mobile.thtml`] = g === 'rive' ? read(m).split('../assets/rive/').join(`../${media.dir}/`) : stripBack(read(m));
     }
     write(path.join(out, 'app/pages.json'), buildPagesJson(site, extra, media));
     for (const f of ['NotoSans-OFL.txt', 'NotoSansMono-OFL.txt']) copy(path.join(REPO, 'oxiterm-renderer/assets/fonts', f), path.join(out, 'app/licenses', f));
@@ -900,7 +944,10 @@ function buildSite(site) {
     // the course and the reference: generated pages under /course/ and /reference/ (sites/course/pages.mjs)
     const made = buildCourse({ site, LANGS, T: (l, k) => T(l, k), layout, pagePath, pre, write, out, ctx, REPO, hashOf, labelsFor: lessonLabels });
     for (const { lang, id } of made.pages) extraUrls.push(ORIGIN[site] + pagePath(lang, id));
-    splats = LANGS.flatMap((lang) => ['course', 'reference'].map((d) => `${pagePath(lang, d)}*`));
+    blogMade = buildBlog({ site, LANGS, T: (l, k) => T(l, k), layout, pagePath, pre, write, out, ORIGIN, ctx, posts: BLOG_POSTS, langName: (l) => I18N[l].meta.name });
+    for (const { lang, id } of blogMade.pages) extraUrls.push(ORIGIN[site] + pagePath(lang, id));
+    // one CSP/Cache-Control rule per directory with a splat (Cloudflare allows 100 rules): /course/*, /reference/*, /blog/* per language
+    splats = LANGS.flatMap((lang) => ['course', 'reference', 'blog'].map((d) => `${pagePath(lang, d)}*`));
   }
 
   // pages
@@ -910,6 +957,7 @@ function buildSite(site) {
       const page = pageOf(site, lang, id);
       const pctx = { ...ctx };
       if (!(site === 'oxiscript' && id === 'index')) delete pctx.extraScript;
+      if (site === 'oxiscript' && id === 'blog') pctx.headExtra = `<link rel="alternate" type="application/atom+xml" title="${esc(T(lang, 'oxiscript.blog.feedTitle'))}" href="${pagePath(lang, 'blog')}feed.xml">`;
       const dir = path.join(out, pagePath(lang, id));
       write(path.join(dir, 'index.html'), layout(site, lang, id, page, pctx));
       urls.push(ORIGIN[site] + pagePath(lang, id));
@@ -919,7 +967,7 @@ function buildSite(site) {
   write(path.join(out, '404.html'), layout(site, 'en', 'index', { title: T('en', 'common.notFound.title'), h1: T('en', 'common.notFound.title'), lead: LANGS.map((l) => T(l, 'common.notFound.lead')).join(' / '), blocks: [{ t: 'links', items: [{ label: LANGS.map((l) => T(l, 'common.notFound.home')).join(' / '), href: '@' + site, primary: true }] }] }, { ...ctx, extraScript: '', is404: true }));
   write(path.join(out, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${ORIGIN[site]}/sitemap.xml\n`);
   write(path.join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `<url><loc>${u}</loc></url>`).join('\n')}\n</urlset>\n`);
-  write(path.join(out, '_headers'), headers([...LANGS.flatMap((lang) => exactPages.filter((id) => !(splats.length && (id === 'course' || id === 'reference'))).map((id) => ({ p: pagePath(lang, id), wasm: site === 'oxiscript' && id === 'index' }))), { p: '/404.html', wasm: false }], out, ctx.workerJs, splats));
+  write(path.join(out, '_headers'), headers([...LANGS.flatMap((lang) => exactPages.filter((id) => !(splats.length && (id === 'course' || id === 'reference' || id === 'blog'))).map((id) => ({ p: pagePath(lang, id), wasm: site === 'oxiscript' && id === 'index' }))), { p: '/404.html', wasm: false }], out, ctx.workerJs, splats));
   return out;
 }
 
@@ -951,6 +999,8 @@ function headers(htmlPaths, out, workerPath, splats = []) {
   // generated sections (course lessons, reference pages): ONE rule per language directory, not one per page (Cloudflare allows 100 rules)
   const splatRules = splats.map((p) => `${p}\n  Content-Security-Policy: ${cspPage(false)}\n  Cache-Control: ${CC_REVALIDATE}\n`).join('\n');
   const llms = fs.existsSync(path.join(out, 'llms.txt')) ? `/llms.txt\n  Cache-Control: ${CC_REVALIDATE}\n  Content-Type: text/plain; charset=utf-8\n\n` : '';
+  // Atom feeds (8.Blog): served as application/atom+xml (the /blog/* splat rule gives them CSP and Cache-Control)
+  const feeds = splats.filter((p) => p.endsWith('/blog/*')).map((p) => `${p.slice(0, -1)}feed.xml\n  Content-Type: application/atom+xml; charset=utf-8\n\n`).join('');
   const hashed = [];
   for (const top of ['app', 'play', 'assets']) {
     const d = path.join(out, top);
@@ -984,7 +1034,7 @@ function headers(htmlPaths, out, workerPath, splats = []) {
 # One CSP per HTML page (strict: no inline script or style, own origin only; 'wasm-unsafe-eval' only on the playground page)
 ${pageRules}
 ${splatRules}
-${llms}${appRules}${workerPath ? `# the playground runner worker script (defence in depth)
+${llms}${feeds}${appRules}${workerPath ? `# the playground runner worker script (defence in depth)
 ${workerPath}
   Content-Security-Policy: ${cspWorker()}
 

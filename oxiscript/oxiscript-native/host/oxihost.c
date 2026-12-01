@@ -489,7 +489,7 @@ static int bench_mode(int argc, char** argv) {
     arg.bits = (uint64_t)(uint32_t)(int32_t)v;
     if (parse_int(argv[pos + 2], 0, 1000000, &v)) return usage_error("bad WARMUP", argv[pos + 2]);
     warmup = (int)v;
-    if (parse_int(argv[pos + 3], 1, 1000000, &v)) return usage_error("bad ITERS", argv[pos + 3]);
+    if (parse_int(argv[pos + 3], 0, 1000000, &v)) return usage_error("bad ITERS", argv[pos + 3]);
     iters = (int)v;
     min_ms = strtod(argv[pos + 4], NULL);
     if (!(min_ms >= 0.0 && min_ms < 1e9)) return usage_error("bad MIN_ITER_MS", argv[pos + 4]);

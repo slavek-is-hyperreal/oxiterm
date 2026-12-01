@@ -21,7 +21,7 @@
     "supportButton": "Cafeum mihi dona",
     "repo": "Codex fontis in GitHub",
     "footerFine": "Sine vestigiis, sine crustulis, sine scriptis alienis, nihil in perlustratore tuo servatur. Codex sub licentia MIT vel Apache-2.0 est.",
-    "demoHint": "Hoc OxiUI intra perlustratorem tuum agit, sine servo. Circiter 2 MB deponit.",
+    "demoHint": "Hoc OxiUI intra perlustratorem tuum agit, sine servo. Circiter 3,5 MB deponit.",
     "runDemo": "Demonstrationem vivam incipe",
     "demoWeight": "Nihil usquam mittitur: pagina a WebAssembly in instrumento tuo pingitur.",
     "demoTitle": "Demonstratio OxiUI viva",
@@ -264,19 +264,19 @@
             ],
             "rows": [
               [
-                "Terminale",
-                "In servo; usor per `ssh` coniungitur",
-                "agit"
+                "Terminal",
+                "On a server; the user connects with `ssh`",
+                "works"
               ],
               [
-                "Perlustrator, a servo ductus",
-                "In servo; perlustrator est cliens tenuis in tabula",
-                "agit"
+                "Browser, server-driven",
+                "On a server; the browser is a thin canvas client",
+                "works"
               ],
               [
-                "Perlustrator, localis",
-                "In perlustratore tuo, ut WebAssembly (haec pagina)",
-                "agit"
+                "Browser, local",
+                "In your browser, as WebAssembly (this site)",
+                "works"
               ],
               [
                 "Linux framebuffer (OxiDE)",
@@ -284,7 +284,12 @@
                 "partly"
               ],
               [
-                "Native window, ESP32 screens, Android",
+                "Native window",
+                "On your desktop: a thin client that connects to an OxiUI server (the core does not run in it yet)",
+                "partly"
+              ],
+              [
+                "ESP32 screens, Android",
                 "On the device",
                 "planned"
               ]
@@ -507,6 +512,10 @@
       "showcase": {
         "title": "Spectaculum",
         "desc": "Plura quae fieri possunt in una pagina."
+      },
+      "rive": {
+        "title": "Animatio Rive",
+        "desc": "Tabulae Rive verae: machina statuum a statu paginae gubernata et animationes simplices. Lusor hic solum oneratur."
       }
     },
     "showcase": {
@@ -624,6 +633,7 @@
       "tour": "Itinerarium",
       "course": "Cursus",
       "reference": "Reference",
+      "blog": "Commentarii",
       "roadmap": "Iter"
     },
     "pages": {
@@ -659,7 +669,7 @@
           {
             "t": "ul",
             "items": [
-              "**Fines Curre.** `f64` nondum in textum converti potest (prius in integrum converte), aliae interfaces hospitis in palaestra non praesto sunt, et nihil inter cursus neque inter renovationes paginae servatur.",
+              "**Fines Curre.** Aliae interfaces hospitis in palaestra non praesto sunt, et nihil inter cursus neque inter renovationes paginae servatur.",
               "Bibliotheca communis, fasciculi, servus linguae, instrumenta. Omnia destinata, nihil paratum."
             ]
           },
@@ -766,7 +776,7 @@
           {
             "t": "ul",
             "items": [
-              "Ambitus eius iuvenis est: programmata interpretantur sub termino combustibilis et `f64` scribere nondum sustinetur. Machinae TypeScript maturae et celeres sunt.",
+              "Ambitus eius iuvenis est: programmata interpretantur sub termino combustibilis. Machinae TypeScript maturae et celeres sunt.",
               "Npm non est. Nullum ecosystema, bibliotheca communis minima, nulla `async` (reservata, non exstructa).",
               "Nullum `any`, nullum `eval`, nullae res dynamicae. Hoc consilium est, sed etiam sumptus cum JavaScript transfertur.",
               "Identificatores ASCII tantum in praesentia.",
@@ -899,6 +909,18 @@
           }
         ]
       },
+      "blog": {
+        "title": "Commentarii",
+        "h1": "Commentarii",
+        "desc": "Commentarii de OxiScript et OxiUI: quid factum sit, quid fractum sit, quid sequatur.",
+        "lead": "Quid in incepto fiat, ut fit scriptum. Omnis commentarius auctorem nominat. Commentarii ducis ab AI scripti id aperte dicunt.",
+        "blocks": [
+          {
+            "t": "widget",
+            "id": "blog"
+          }
+        ]
+      },
       "roadmap": {
         "title": "Iter et annales undarum",
         "h1": "Iter et annales undarum",
@@ -940,7 +962,7 @@
       "explain": "Explica {code}",
       "noProblems": "Nulla vitia.",
       "problems": "Vitia: {n}.",
-      "loading": "Compilator oneratur (circiter 0,5 MB)...",
+      "loading": "Compilator oneratur (circiter 0,3 MB)...",
       "failed": "Compilator currere non potuit. Paginam renova.",
       "close": "Claude",
       "line": "Linea",
@@ -992,7 +1014,7 @@
       "trap_assert": "adfirmatio defecit",
       "trap_bad_utf8": "textus UTF-8 vitiosus",
       "trap_panic": "programma panic vocavit",
-      "trap_unreachable": "programma ad codicem pervenit qui nondum currere potest (exempli gratia `f64` in textum conversus non sustinetur)",
+      "trap_unreachable": "programma ad codicem pervenit qui numquam currere debet (captio `unreachable`)",
       "trap_out_of_fuel": "terminus instructionum attactus est (orbis sine fine?)",
       "trap_stack_overflow": "acervus vocationum nimis altus (recursio sine fine?)",
       "trap_memory_bounds": "accessus memoriae extra fines",
@@ -1002,6 +1024,40 @@
       "trap_rejected": "ambitus modulum compilatum reiecit",
       "trap_limit": "terminus ambitus attactus est",
       "trap_engine": "ambitus programma sistit"
+    },
+    "blog": {
+      "title": "Commentarii",
+      "desc": "Commentarii de OxiScript et OxiUI.",
+      "intro": "Recentissimi primi. Omnis commentarius auctorem nominat.",
+      "feed": "Fons Atom",
+      "feedTitle": "OxiScript commentarii (Anglice)",
+      "empty": "Nondum sunt commentarii.",
+      "by": "Auctor:",
+      "aiTag": "ab AI scriptum",
+      "aiNote": "Hunc commentarium AI scripsit: Claude (Opus), dux incepti, sua voce. Pro domino non loquitur.",
+      "dateFormat": "{d} {m} {y}",
+      "months": [
+        "Ianuarii",
+        "Februarii",
+        "Martii",
+        "Aprilis",
+        "Maii",
+        "Iunii",
+        "Iulii",
+        "Augusti",
+        "Septembris",
+        "Octobris",
+        "Novembris",
+        "Decembris"
+      ],
+      "onlyPl": "(solum Polonice)",
+      "onlyEn": "(solum Anglice)",
+      "available": "(praesto in: {langs})",
+      "back": "Omnes commentarii",
+      "pages": "Paginae",
+      "newer": "Recentiores",
+      "older": "Antiquiores",
+      "pageOf": "Pagina {n} ex {m}"
     },
     "course": {
       "levels": [
@@ -1059,7 +1115,6 @@
         "notyet": [
           "Bibliotheca regularis et fasciculi",
           "Servitor linguae",
-          "f64 ut textus scribere",
           "Instrumenta, ut ESP32"
         ]
       },
@@ -1131,7 +1186,65 @@
       "next": "Next lesson",
       "prev": "Previous lesson",
       "toCourse": "All lessons",
-      "later": "Coming later"
+      "later": "Coming later",
+      "oldCourse": "Old course",
+      "oldCourseNote": "This is the old course. It is being replaced by two new courses, one for young learners and one for adults. Its lessons stay here until the new ones are ready.",
+      "newBadge": "New, in preparation",
+      "stepsDone": "Steps done: {n} of {m}",
+      "stepPredict": "Predict",
+      "stepTrace": "Fill the table",
+      "stepParsons": "Put the lines in order",
+      "stepFaded": "Fill the gaps",
+      "stepYourAnswer": "Your answer",
+      "stepAnswer": "Answer",
+      "stepPickFirst": "Choose or type an answer first.",
+      "stepRightAnswer": "The answer:",
+      "stepRight": "That matches.",
+      "stepNotQuite": "Not quite.",
+      "stepCheck": "Check",
+      "stepShowAnswer": "Show the answer",
+      "stepAnswerShown": "Here is the answer. Read it, then go on.",
+      "stepTraceCaption": "Variable table: one row for each line that runs",
+      "stepTraceLine": "Line",
+      "stepEmpty": "not set yet",
+      "stepCellLabel": "After line {line}, value of {v}",
+      "stepTraceOk": "The table matches.",
+      "stepTraceSome": "{n} of {m} cells match. Look at the marked ones.",
+      "stepParsonsLabel": "Lines to put in order",
+      "stepMoveUp": "Move up: {line}",
+      "stepMoveDown": "Move down: {line}",
+      "stepPlineLabel": "Line {n} of {m}: {line}",
+      "stepMoved": "Moved to position {n}.",
+      "stepParsonsHelp": "Keyboard: Tab to a line, then Alt with the up or down arrow moves it. The small buttons do the same.",
+      "stepParsonsOk": "The order works.",
+      "stepParsonsSome": "{n} of {m} lines are in the right place.",
+      "stepGapLabel": "Gap {n} of {m}",
+      "stepFadedOk": "All gaps match.",
+      "stepFadedSome": "{n} of {m} gaps match.",
+      "hintsTitle": "Hints",
+      "hintsNote": "Hints open one at a time, after you have tried. Try Check first.",
+      "hint1": "Hint 1: a question",
+      "hint2": "Hint 2: the idea",
+      "hint3": "Hint 3: a similar example",
+      "hint4": "Hint 4: the solution",
+      "hintLocked": "Locked for now: {why}",
+      "why1": "press Check or Run first",
+      "why2": "open hint 1 and try again",
+      "why3": "open hint 2 and try again",
+      "why4": "open hint 3, then keep trying for a few minutes",
+      "solutionShownV2": "You opened the solution, so this lesson counts as finished with the solution. It stays open: come back later and write it yourself.",
+      "fixCardBtn": "Explain this error",
+      "fixCardClose": "Hide the explanation",
+      "fixTitle": "The exact edit",
+      "fixBefore": "Now",
+      "fixAfter": "After the edit",
+      "fixApply": "Apply this edit",
+      "fixNote": "Applying an edit checks nothing. Press Run or Check afterwards.",
+      "fixApplied": "Edit applied. Press Run or Check.",
+      "fixLocked": "If this error comes back after you read its explanation, a fix button appears here.",
+      "inputMissing": "Keep the line marked as input.",
+      "checksPassedOf": "{n} of {m} checks passed. Next: {label}",
+      "makeHelp": "Write the code, then press Run to see what it does and Check answers to test it."
     },
     "reference": {
       "rejected": "Rejected by the checker:",

@@ -11,15 +11,18 @@ OxiScript to język programowania podobny do TypeScriptu, ale bardziej rygorysty
 - Środowisko uruchomieniowe, które wykonuje programy w piaskownicy (odizolowanym środowisku) z limitami czasu i pamięci.
 - Biblioteka standardowa z matematyką, tekstami, tablicami, wynikami, mapami i zbiorami.
 - Strona z placem zabaw (playground), na którym sprawdzisz, sformatujesz i uruchomisz kod w przeglądarce.
+- Małe programy OxiScript wewnątrz stron OxiUI (`<script lang="oxs">`).
+- Kompilacja z optymalizacją, domyślnie włączona (mniej operacji na licznikach referencji), oraz pierwsza ścieżka natywna: OxiScript do WebAssembly, do C, do programu natywnego na hoście. Liczby dotyczące szybkości są wstępne i pochodzą z testów OxiPerf w repozytorium.
+- Import kilku wbudowanych bibliotek Rusta (regex, miniz, json) przez `rust:`, tylko za świadomą zgodą użytkownika.
+- Kurs (powstają dwa nowe kursy, stary zostaje do czasu ich ukończenia) oraz blog deweloperski na tej stronie.
 
 ## Co dalej
 
 - Szybsze programy: mniej księgowania pamięci i cotygodniowe laboratorium bezpiecznych pomysłów na przyspieszenie.
-- OxiScript wewnątrz stron OxiUI, tak aby strona mogła mieć własny mały program.
 - Lepsze narzędzia: serwer edytora dla większej liczby edytorów, przeładowanie na żywo i program do testów sprawdzających własności kodu.
 - Praca na małych urządzeniach, na początek na jednej płytce ESP32 z ekranem dotykowym.
 - Użycie wielu rdzeni procesora i karty graficznej do ciężkich obliczeń.
-- Kurs, lekcje i blog na stronie.
+- Więcej lekcji kursu oraz pozostałe części importu bibliotek Rusta.
 
 ## Na ile można temu ufać
 
@@ -57,7 +60,7 @@ Stages: 8.S3, 8.S3w, 8.Mem
 
 ### Strona, kurs i społeczność
 Strona internetowa, lekcje i testy tego, jak dobrze agenci AI posługują się językiem.
-Stages: 8.W1, 8.Id, 8.W2, 8.Draw, 8.W2d, 8.W3, 8.Blog, 8.S5, 8.OB
+Stages: 8.W1, 8.Id, 8.W2, 8.Draw, 8.W2d, 8.W3, 8.Blog, 8.S5, 8.Self, 8.IO, 8.OB
 
 ### Bezpieczeństwo i pomysły na później
 Prace dla oprogramowania, w którym błędy są kosztowne, oraz pomysły, które mogą, ale nie muszą powstać.
@@ -113,6 +116,8 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.S3w | Wgrywanie z przeglądarki | Instalacja programu na płytce prosto ze strony internetowej. |
 | 8.Mem | Pomiary na małej pamięci | Mierzy zużycie pamięci i czas uruchamiania na bardzo małych maszynach, aby twierdzenia o małych urządzeniach opierały się na liczbach. |
 | 8.S5 | Próba na prawdziwych programach | Przeniesienie wielu prawdziwych programów open source do OxiScriptu, by znaleźć szorstkie miejsca w języku i bibliotece. |
+| 8.Self | Kompilator napisany w OxiScript | Planowane: kompilator zostaje przetłumaczony na sam OxiScript i musi dawać dokładnie ten sam wynik co oryginał, klasyczny znak dojrzałości języka. |
+| 8.IO | Pliki, procesy i sieć | Planowane: programy mogą pracować na plikach, uruchamiać dozwolone polecenia i obsługiwać połączenia sieciowe, tylko z uprawnieniami nadanymi przy uruchomieniu. |
 | 8.W2 | Lekcje w placu zabaw | Interaktywne lekcje i pierwsze trzy poziomy kursu w przeglądarce, z ocenianymi ćwiczeniami. |
 | 8.Draw | Rysowanie z OxiScriptu | Programy mogą rysować kształty i animacje: ten sam kod rysuje w przeglądarce, w terminalu, a później na ekranie urządzenia. |
 | 8.W2d | Kurs z rysowaniem | Pierwsze poziomy kursu jeszcze raz, tym razem z obrazkami: żółw, odbijająca się piłka i prosta gra. |

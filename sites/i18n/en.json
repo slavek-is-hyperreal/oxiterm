@@ -21,7 +21,7 @@
     "supportButton": "Buy me a coffee",
     "repo": "Source code on GitHub",
     "footerFine": "No trackers, no cookies, no third-party scripts, and nothing is stored in your browser. Code is MIT or Apache-2.0.",
-    "demoHint": "This runs OxiUI inside your browser, with no server. It downloads about 2 MB.",
+    "demoHint": "This runs OxiUI inside your browser, with no server. It downloads about 3.5 MB.",
     "runDemo": "Start the live demo",
     "demoWeight": "Nothing is sent anywhere: the page is rendered by WebAssembly on your device.",
     "demoTitle": "OxiUI live demo",
@@ -167,7 +167,7 @@
         "desc": "OxiUI draws one THTML and TCSS page in a terminal, in a browser and, later, on a microcontroller. This page runs it live in your browser.",
         "hero": {
           "title": "Write a page once. Show it in a terminal, a browser, or on a device.",
-          "lead": "OxiUI renders THTML (HTML-like markup) and TCSS (CSS-like styles) to SSH terminals, a browser canvas and WebAssembly running on your own machine. ESP32 screens are next."
+          "lead": "OxiUI renders THTML (HTML-like markup) and TCSS (CSS-like styles) to SSH terminals, a browser canvas and WebAssembly running on your own machine. An ESP32 screen is planned."
         },
         "blocks": [
           {
@@ -188,8 +188,8 @@
               "**Terminal over SSH:** works today, the original target.",
               "**Browser, server-driven:** works today (canvas client, proportional text).",
               "**Browser, local mode:** works today and is what you see here; no server needed.",
-              "**Android shell, Linux framebuffer (OxiDE), native window:** planned or in progress, see the [roadmap](@oxiui:roadmap).",
-              "**ESP32 touch screens:** planned, after the OxiScript compiler can run programs."
+              "**Native window:** a thin client that connects to an OxiUI server, merged on 2026-12-01 and still new. **Android shell, Linux framebuffer runner (OxiDE):** planned or partly done, see the [roadmap](@oxiui:roadmap).",
+              "**ESP32 touch screens:** planned; they wait for the hardware."
             ]
           },
           {
@@ -284,7 +284,12 @@
                 "partly"
               ],
               [
-                "Native window, ESP32 screens, Android",
+                "Native window",
+                "On your desktop: a thin client that connects to an OxiUI server (the core does not run in it yet)",
+                "partly"
+              ],
+              [
+                "ESP32 screens, Android",
                 "On the device",
                 "planned"
               ]
@@ -507,6 +512,10 @@
       "showcase": {
         "title": "Showcase",
         "desc": "Several features on one page."
+      },
+      "rive": {
+        "title": "Rive animation",
+        "desc": "Real Rive files: a state machine driven by page state, plus linear animations. The player loads only here."
       }
     },
     "showcase": {
@@ -594,7 +603,7 @@
       },
       "gpu": {
         "t": "GPU image (wgpu)",
-        "s": "Headless GPU sink to PNG (5.2).|Native window: not yet (5.3-5.7)"
+        "s": "GPU sink to PNG (5.2); the native|window uses it (5.3, 5.4)"
       },
       "sr": {
         "t": "Screen reader",
@@ -602,7 +611,7 @@
       },
       "future": {
         "t": "Planned",
-        "s": "Native window, ESP32 screens,|Android shell (7.3)"
+        "s": "ESP32 screens,|Android shell (7.3)"
       },
       "app": {
         "t": "Your App Server",
@@ -624,6 +633,7 @@
       "tour": "Tour",
       "course": "Course",
       "reference": "Reference",
+      "blog": "Blog",
       "roadmap": "Roadmap"
     },
     "pages": {
@@ -648,7 +658,7 @@
             "items": [
               "Parser, formatter and type checker (the same code you are using above, compiled to WebAssembly).",
               "A registry of stable error codes, each with an explanation and, often, a mechanical fix.",
-              "Host capability interfaces (`log`, `state`) that programs import with `host:` modules.",
+              "A standard library (`std/math`, `std/string`, `std/array`, `std/result`, `std/collections`) and host capability interfaces (`log`, `state`) that programs import with `host:` modules.",
               "**Running programs.** Run compiles the program and runs it in your browser, in a worker, with an instruction limit (fuel) and a 5 second time limit; `log` and `state` are available (`state` lives in memory for that one run). Output appears when the program stops."
             ]
           },
@@ -659,8 +669,8 @@
           {
             "t": "ul",
             "items": [
-              "**Limits of Run.** An `f64` cannot be converted to text yet (convert it to an integer first), other host interfaces are not available in the playground, and nothing is kept between runs or page loads.",
-              "A standard library, packages, the language server, devices. All planned, none ready."
+              "**Limits of Run.** Other host interfaces are not available in the playground, and nothing is kept between runs or page loads.",
+              "Packages, the language server and devices such as ESP32 boards. All planned, none ready."
             ]
           },
           {
@@ -766,8 +776,8 @@
           {
             "t": "ul",
             "items": [
-              "Its runtime is young: programs are interpreted under a fuel limit and printing an `f64` is not supported yet. TypeScript engines are mature and fast.",
-              "There is no npm. No ecosystem, a tiny standard library, no `async` (reserved, not built).",
+              "Its runtime is young: in the browser and under `oxi run`, programs are interpreted under a fuel limit (a native build path exists, preliminary). TypeScript engines are mature and fast.",
+              "There is no npm. No ecosystem, a small standard library, no `async` (reserved, not built).",
               "No `any`, no `eval`, no dynamic features. That is the point, and also a cost when porting JavaScript.",
               "ASCII identifiers only for now.",
               "It is young. Expect rough edges and breaking changes."
@@ -875,15 +885,15 @@
           },
           {
             "t": "h2",
-            "x": "Parent and child track"
+            "x": "Two new courses"
           },
           {
             "t": "p",
-            "x": "The first levels will have two voices: one for a child, one for the adult beside them. Every example and solution is checked by an automated test, so the course cannot rot."
+            "x": "The old course below is being replaced by two separate courses: one for young learners and one for adults. Every example and solution is checked by an automated test, so the course cannot rot."
           },
           {
             "t": "note",
-            "x": "Levels 0 to 2 are here, as text. A version where programs draw pictures comes later. Lessons are first drafts: if a sentence confuses you, that is a bug in the course, not in you."
+            "x": "The new courses are in preparation: each has one proof lesson so far. Lessons are first drafts: if a sentence confuses you, that is a bug in the course, not in you."
           }
         ]
       },
@@ -896,6 +906,18 @@
           {
             "t": "widget",
             "id": "reference"
+          }
+        ]
+      },
+      "blog": {
+        "title": "Dev blog",
+        "h1": "Dev blog",
+        "desc": "The development blog of OxiScript and OxiUI: what happened, what broke, what is next. Signed posts by the lead agent (an AI) and the owner.",
+        "lead": "What happened in the project, written down as it happens. Every post is signed. Posts by the lead agent are written by an AI and say so.",
+        "blocks": [
+          {
+            "t": "widget",
+            "id": "blog"
           }
         ]
       },
@@ -940,7 +962,7 @@
       "explain": "Explain {code}",
       "noProblems": "No problems.",
       "problems": "{n} problem(s).",
-      "loading": "Loading the compiler (about 0.5 MB)...",
+      "loading": "Loading the compiler (about 0.3 MB)...",
       "failed": "The compiler could not run. Reload the page.",
       "close": "Close",
       "line": "Line",
@@ -992,7 +1014,7 @@
       "trap_assert": "an assertion failed",
       "trap_bad_utf8": "invalid UTF-8 text",
       "trap_panic": "the program called panic",
-      "trap_unreachable": "the program reached code that cannot run yet (for example, an `f64` converted to text is not supported)",
+      "trap_unreachable": "the program reached code that must never run (an `unreachable` trap)",
       "trap_out_of_fuel": "the instruction limit was reached (an endless loop?)",
       "trap_stack_overflow": "the call stack is too deep (endless recursion?)",
       "trap_memory_bounds": "a memory access was out of range",
@@ -1002,6 +1024,40 @@
       "trap_rejected": "the compiled module was rejected by the runtime",
       "trap_limit": "a runtime limit was reached",
       "trap_engine": "the runtime stopped the program"
+    },
+    "blog": {
+      "title": "Dev blog",
+      "desc": "The development blog of OxiScript and OxiUI.",
+      "intro": "Newest first. Every post names its author.",
+      "feed": "Atom feed",
+      "feedTitle": "OxiScript dev blog (English)",
+      "empty": "No posts yet.",
+      "by": "By",
+      "aiTag": "AI-written",
+      "aiNote": "This post was written by an AI: Claude (Opus), the lead agent of this project, in its own voice. It does not speak for the owner.",
+      "dateFormat": "{d} {m} {y}",
+      "months": [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December"
+      ],
+      "onlyPl": "(only in Polish)",
+      "onlyEn": "(only in English)",
+      "available": "(available in: {langs})",
+      "back": "All posts",
+      "pages": "Blog pages",
+      "newer": "Newer posts",
+      "older": "Older posts",
+      "pageOf": "Page {n} of {m}"
     },
     "course": {
       "levels": [
@@ -1053,13 +1109,12 @@
           "Type checker with stable error codes",
           "Mechanical fixes for common mistakes",
           "Run in your browser, with a fuel limit",
-          "Host capabilities: log and state"
+          "Host capabilities: log and state; a standard library"
         ],
         "notyetTitle": "Not yet",
         "notyet": [
-          "Standard library and packages",
+          "Packages",
           "Language server",
-          "Printing an f64 as text",
           "Devices such as ESP32"
         ]
       },
@@ -1131,7 +1186,65 @@
       "next": "Next lesson",
       "prev": "Previous lesson",
       "toCourse": "All lessons",
-      "later": "Coming later"
+      "later": "Coming later",
+      "oldCourse": "Old course",
+      "oldCourseNote": "This is the old course. It is being replaced by two new courses, one for young learners and one for adults. Its lessons stay here until the new ones are ready.",
+      "newBadge": "New, in preparation",
+      "stepsDone": "Steps done: {n} of {m}",
+      "stepPredict": "Predict",
+      "stepTrace": "Fill the table",
+      "stepParsons": "Put the lines in order",
+      "stepFaded": "Fill the gaps",
+      "stepYourAnswer": "Your answer",
+      "stepAnswer": "Answer",
+      "stepPickFirst": "Choose or type an answer first.",
+      "stepRightAnswer": "The answer:",
+      "stepRight": "That matches.",
+      "stepNotQuite": "Not quite.",
+      "stepCheck": "Check",
+      "stepShowAnswer": "Show the answer",
+      "stepAnswerShown": "Here is the answer. Read it, then go on.",
+      "stepTraceCaption": "Variable table: one row for each line that runs",
+      "stepTraceLine": "Line",
+      "stepEmpty": "not set yet",
+      "stepCellLabel": "After line {line}, value of {v}",
+      "stepTraceOk": "The table matches.",
+      "stepTraceSome": "{n} of {m} cells match. Look at the marked ones.",
+      "stepParsonsLabel": "Lines to put in order",
+      "stepMoveUp": "Move up: {line}",
+      "stepMoveDown": "Move down: {line}",
+      "stepPlineLabel": "Line {n} of {m}: {line}",
+      "stepMoved": "Moved to position {n}.",
+      "stepParsonsHelp": "Keyboard: Tab to a line, then Alt with the up or down arrow moves it. The small buttons do the same.",
+      "stepParsonsOk": "The order works.",
+      "stepParsonsSome": "{n} of {m} lines are in the right place.",
+      "stepGapLabel": "Gap {n} of {m}",
+      "stepFadedOk": "All gaps match.",
+      "stepFadedSome": "{n} of {m} gaps match.",
+      "hintsTitle": "Hints",
+      "hintsNote": "Hints open one at a time, after you have tried. Try Check first.",
+      "hint1": "Hint 1: a question",
+      "hint2": "Hint 2: the idea",
+      "hint3": "Hint 3: a similar example",
+      "hint4": "Hint 4: the solution",
+      "hintLocked": "Locked for now: {why}",
+      "why1": "press Check or Run first",
+      "why2": "open hint 1 and try again",
+      "why3": "open hint 2 and try again",
+      "why4": "open hint 3, then keep trying for a few minutes",
+      "solutionShownV2": "You opened the solution, so this lesson counts as finished with the solution. It stays open: come back later and write it yourself.",
+      "fixCardBtn": "Explain this error",
+      "fixCardClose": "Hide the explanation",
+      "fixTitle": "The exact edit",
+      "fixBefore": "Now",
+      "fixAfter": "After the edit",
+      "fixApply": "Apply this edit",
+      "fixNote": "Applying an edit checks nothing. Press Run or Check afterwards.",
+      "fixApplied": "Edit applied. Press Run or Check.",
+      "fixLocked": "If this error comes back after you read its explanation, a fix button appears here.",
+      "inputMissing": "Keep the line marked as input.",
+      "checksPassedOf": "{n} of {m} checks passed. Next: {label}",
+      "makeHelp": "Write the code, then press Run to see what it does and Check answers to test it."
     },
     "reference": {
       "rejected": "Rejected by the checker:",

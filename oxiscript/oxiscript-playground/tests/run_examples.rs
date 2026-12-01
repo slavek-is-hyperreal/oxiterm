@@ -95,6 +95,17 @@ fn f64_to_text_works() {
 }
 
 #[test]
+fn f64_and_f32_interpolation_equals_to_string_in_the_runner() {
+    // `${f}` must not trap (an old note said it did, under the Stub runtime) and equals `f.toString()`.
+    let body = "const z = 0.0;\nconst a: f64 = 0.1;\nconst b: f64 = 1e21;\nconst c: f64 = 5e-324;\nconst d: f64 = 1.7976931348623157e308;\nconst e: f32 = 0.1f32;\nconst f: f32 = 3.4028235e38f32;\nconst g: f64 = 1e-7;\n\
+log.write(2, `${a} ${b} ${c} ${d} ${e} ${f} ${g} ${-z} ${z / z} ${1.0 / z} ${-1.0 / z}`);\n\
+log.write(2, `${a.toString()} ${b.toString()} ${c.toString()} ${d.toString()} ${e.toString()} ${f.toString()} ${g.toString()} ${(-z).toString()} ${(z / z).toString()} ${(1.0 / z).toString()} ${(-1.0 / z).toString()}`);";
+    let l = lines(&main_only(body));
+    assert_eq!(l[0], "0.1 1e21 5e-324 1.7976931348623157e308 0.1 3.4028235e38 1e-7 -0 NaN Infinity -Infinity");
+    assert_eq!(l[0], l[1]);
+}
+
+#[test]
 fn output_is_capped_and_counted() {
     let wasm = compile(&main_only("let i: i32 = 0;\nwhile (i < 1500) { log.write(2, \"x\"); i++; }")).unwrap();
     let r = run_wasm(&wasm, 100_000_000);

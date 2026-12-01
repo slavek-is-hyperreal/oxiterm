@@ -1,0 +1,2 @@
+{{show}}("{{msgGo}}");
+{{show}}("{{msgWin}}");

@@ -1,6 +1,6 @@
-# Archaic Mode: Legacy Terminals in OxiTerm
+# Archaic Mode: Legacy Terminals in OxiUI
 
-OxiTerm renders the same THTML/TCSS application across half a century of terminal hardware — from 1970s monochrome CRT terminals (`VT52`, `VT100`) and 1980s–1990s 16-colour consoles (`linux`, `cons25`, `ansi`) to modern 24-bit TrueColor emulators. Rather than maintaining separate templates, the server gracefully degrades colours, line-drawing glyphs, images, escape protocols, and mouse interactions step by step through tiers `A0`..`A5`. The last tier, `A5`, is a teletype: no screen addressing at all, the page is printed as lines and you answer with numbers.
+OxiUI renders the same THTML/TCSS application across half a century of terminal hardware — from 1970s monochrome CRT terminals (`VT52`, `VT100`) and 1980s–1990s 16-colour consoles (`linux`, `cons25`, `ansi`) to modern 24-bit TrueColor emulators. Rather than maintaining separate templates, the server gracefully degrades colours, line-drawing glyphs, images, escape protocols, and mouse interactions step by step through tiers `A0`..`A5`. The last tier, `A5`, is a teletype: no screen addressing at all, the page is printed as lines and you answer with numbers.
 
 ## Levels
 
@@ -24,7 +24,7 @@ OxiTerm renders the same THTML/TCSS application across half a century of termina
 
 ## What you lose at each level
 
-- **A0 (Modern):** Nothing is degraded. Output is byte-identical to standard OxiTerm (`TrueColor`, full Unicode, Kitty/Sixel/half-block images, bold/underline/italic, SGR mouse, `?2026` synchronized updates, `?1049h` alternate screen).
+- **A0 (Modern):** Nothing is degraded. Output is byte-identical to standard OxiUI (`TrueColor`, full Unicode, Kitty/Sixel/half-block images, bold/underline/italic, SGR mouse, `?2026` synchronized updates, `?1049h` alternate screen).
 - **A1 (256 colours):**
   - 24-bit `TrueColor` values are quantized deterministically in perceptual OKLab space to the fixed 240-entry xterm-256 cube and grayscale ramp (`16..=255`).
   - Kitty and Sixel pixel graphics are disabled; images render as 256-colour half-blocks (`▀▄█`).

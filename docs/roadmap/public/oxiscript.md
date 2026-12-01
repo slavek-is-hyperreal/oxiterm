@@ -11,15 +11,18 @@ OxiScript is a programming language that looks like TypeScript but is stricter: 
 - A runtime that runs programs in a sandbox with limits on time and memory.
 - A standard library with maths, strings, arrays, results, maps and sets.
 - A website with a playground where you can check, format and run code in your browser.
+- Small OxiScript programs inside OxiUI pages (`<script lang="oxs">`).
+- Optimised compilation, on by default (fewer reference-count operations), and a first native path: OxiScript to WebAssembly to C to a native program on the host. Speed numbers are preliminary and come from the OxiPerf benchmarks in the repository.
+- Importing a few bundled Rust libraries (regex, miniz, json) with `rust:`, only when the user opts in.
+- A course (two new courses are being written; the old one stays until they are ready) and a dev blog on this website.
 
 ## What comes next
 
 - Faster programs: less memory bookkeeping, and a weekly lab for safe speed-up ideas.
-- Using OxiScript inside OxiUI pages, so a page can have its own small program.
 - Better tools: an editor server for more editors, live reload, and a test runner for properties of your code.
 - Running on small devices, starting with one ESP32 board that has a touch screen.
 - Using several processor cores and the graphics card for heavy computations.
-- A course, lessons and a blog on the website.
+- More course lessons, and the remaining parts of the Rust-library import.
 
 ## How far to trust this
 
@@ -57,7 +60,7 @@ Stages: 8.S3, 8.S3w, 8.Mem
 
 ### Website, course and community
 The website, the lessons, and tests of how well AI agents can use the language.
-Stages: 8.W1, 8.Id, 8.W2, 8.Draw, 8.W2d, 8.W3, 8.Blog, 8.S5, 8.OB
+Stages: 8.W1, 8.Id, 8.W2, 8.Draw, 8.W2d, 8.W3, 8.Blog, 8.S5, 8.Self, 8.IO, 8.OB
 
 ### Safety and later ideas
 Work for software where mistakes are costly, and ideas that may or may not be built.
@@ -113,6 +116,8 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.S3w | Flash from the browser | Install a program onto a board straight from a web page. |
 | 8.Mem | Small-memory measurements | Measures memory use and startup time on very small machines, so claims about small devices rest on numbers. |
 | 8.S5 | Real-program shakedown | Port many real open source programs to OxiScript to find rough edges in the language and library. |
+| 8.Self | Compiler written in OxiScript | Planned: the compiler is translated into OxiScript itself and must produce exactly the same output as the original, the classic sign of a mature language. |
+| 8.IO | Files, processes and network | Planned: programs can work with files, run allowed commands and serve on the network, only with permissions the user grants when running them. |
 | 8.W2 | Playground lessons | Interactive lessons and the first three course levels in the browser, with graded exercises. |
 | 8.Draw | Drawing from OxiScript | Programs can draw shapes and animations: the same code draws in the browser, in a terminal and later on a device screen. |
 | 8.W2d | Course with drawing | The first course levels again, now with pictures: a turtle, a bouncing ball and a small game. |

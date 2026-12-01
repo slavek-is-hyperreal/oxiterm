@@ -1,0 +1,3 @@
+let {{name}} = "{{valA}}"; // {{input}}
+{{show}}("{{msgHello}}");
+{{show}}({{name}});

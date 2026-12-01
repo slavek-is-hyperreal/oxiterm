@@ -1,0 +1,73 @@
+<style>
+.panel {
+    border-style: rounded;
+    padding-left: 1;
+    padding-right: 1;
+    flex-direction: column;
+    align-items: center;
+    width: 16;
+    height: 8;
+}
+.panel-title { height: 1; }
+.caption     { fg: #64748b; height: 1; }
+.btn {
+    border-style: single;
+    border-color: #334155;
+    height: 3;
+    margin-right: 1;
+    padding-left: 1;
+    padding-right: 1;
+}
+
+/* GUI: proportional text for the whole page. */
+@media (render: gui) {
+    .page-sans { font-family: sans-serif; }
+}
+</style>
+
+<box class="page-sans" style="flex-direction: column; width: 36; height: 24; bg: #0f172a;">
+
+    <box style="height: 3; bg: #1e293b; align-items: center; padding-left: 1; padding-right: 1;
+                border-style: single; border-color: #334155;">
+        <text style="fg: #c084fc; height: 1;">Rive: real .riv playback</text>
+    </box>
+
+    <box style="flex-direction: row; padding-left: 1; padding-top: 1;">
+        <box class="panel" style="border-color: #fbbf24; margin-right: 1;">
+            <text class="panel-title" style="fg: #fbbf24;">Switch</text>
+            <img src="../assets/rive/light_switch.riv" state-machine="Switch" rive-inputs="On=lamp" fit="contain"
+                 alt="A light switch" style="width: 12; height: 4;" />
+            <text class="caption" bind-state="lamp">lamp</text>
+        </box>
+        <box class="panel" style="border-color: #4ade80;">
+            <text class="panel-title" style="fg: #4ade80;">Juice</text>
+            <img src="../assets/rive/juice.riv" animation="walk" fit="contain"
+                 alt="A walking juice carton" style="width: 12; height: 4;" />
+            <text class="caption">walk</text>
+        </box>
+    </box>
+
+    <box style="flex-direction: row; padding-left: 1;">
+        <box class="panel" style="border-color: #f87171; margin-right: 1;">
+            <text class="panel-title" style="fg: #f87171;">Knight</text>
+            <img src="../assets/rive/death_knight.riv" artboard="MC Main Artboard" state-machine="State Machine 1"
+                 rive-inputs="isMoving=moving; Direction=dir; Attack=atk" fit="contain"
+                 alt="A knight" style="width: 12; height: 4;" />
+            <text class="caption" bind-state="moving">moving</text>
+        </box>
+        <box class="panel" style="border-color: #38bdf8;">
+            <text class="panel-title" style="fg: #38bdf8;">Car</text>
+            <img src="../assets/rive/off_road_car.riv" animation="bouncing" fit="contain"
+                 alt="An off-road car" style="width: 12; height: 4;" />
+            <text class="caption">bouncing</text>
+        </box>
+    </box>
+
+    <!-- Built-in state actions: they work without an App Server. -->
+    <box style="flex-direction: row; padding-left: 1; padding-top: 1;">
+        <text class="btn" style="fg: #fbbf24;" event-htmx="toggle:lamp">[lamp]</text>
+        <text class="btn" style="fg: #f87171;" event-htmx="toggle:moving">[walk]</text>
+        <text class="btn" style="fg: #f87171;" event-htmx="inc:atk">[hit]</text>
+    </box>
+
+</box>

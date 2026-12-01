@@ -13,12 +13,17 @@ OxiUI pozwala opisać ekran raz, w małym języku znaczników podobnym do HTML (
 - Programowy renderer dla ekranu Linuksa bez środowiska graficznego oraz renderer na karcie graficznej, testowany bez otwierania okna.
 - Sposób, w jaki serwer aplikacji reaguje na kliknięcia i przesyła zmiany na stronę.
 - Dostępność dla stron internetowych dzięki ukrytej strukturze, którą czytają czytniki ekranu.
+- Natywne okno na pulpicie (cienki klient, scalone 2026-12-01): łączy się z serwerem OxiUI, rysuje kartą graficzną, obsługuje mysz i klawiaturę oraz ekrany o dużej gęstości pikseli. Jest nowe i mało przetestowane w praktyce.
+- Pola, które przewijają się same, oraz widoki jak czat, które zostają na dole, gdy napływa nowy tekst.
+- Stare terminale: ta sama strona na terminalach od lat 70. do dziś (mniej kolorów, ramki z samego ASCII, ponumerowane menu na dalekopisie). Telnet i łącza szeregowe nie są gotowe.
+- Prawdziwe animacje Rive w przeglądarce i w trybie lokalnym, odtwarzane oficjalnym odtwarzaczem Rive (zobacz galerię).
+- Małe skrypty OxiScript wewnątrz stron (`<script lang="oxs">`), działające tak samo na serwerze i w przeglądarce, oraz demo czatu, w którym podajesz własny klucz Gemini (klucz zostaje w Twojej przeglądarce).
 
 ## Co dalej
 
-- Osobny program na pulpit z własnym oknem systemu operacyjnego, który rysuje kartą graficzną i nie potrzebuje przeglądarki (to nie to samo co dzisiejszy klient w przeglądarce wyglądający jak okno) oraz aplikacja na Androida.
+- Natywne okno uruchamiające silnik stron samo (dziś potrzebuje serwera), w nim dowolne kształty i tekstury obrazów, natywna dostępność oraz aplikacja na Androida.
 - Płynniejsze animacje liczone w przeglądarce, ze ścisłymi regułami dla stron wrażliwych.
-- Małe skrypty wewnątrz stron, pisane w OxiScripcie.
+- Więcej dla skryptów w stronach: rozmowa z serwerem aplikacji strony oraz strony mieszane, rysowane częściowo przez serwer, a częściowo w przeglądarce.
 - Program uruchamiający strony na ekranie Linuksa bez środowiska graficznego, a później pełny mały pulpit na jego bazie.
 - Zmierzone liczby dotyczące zużycia pamięci i szybkości oraz publiczny serwer demonstracyjny.
 - Pomysły bez terminu: 3D, ekrany w sieci, dodatkowe ścieżki dostępności.
@@ -39,7 +44,7 @@ Stages: Terminal baseline, OxiDESK window features, App Server, U.Archaic, U.Ter
 
 ### Przeglądarka i tryb lokalny
 Uruchamianie silnika stron w przeglądarce i ulepszanie malowania w przeglądarce.
-Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Stream, U.Text, U.Mix, U.Rive, U.S1, U.Scroll, U.ChatDemo
+Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Stream, U.Polyglot, U.Text, U.Mix, U.Rive, U.S1, U.Scroll, U.ChatDemo
 
 ### Karta graficzna i natywne okno
 Rysowanie kartą graficzną i otwieranie natywnego okna na pulpicie.
@@ -112,6 +117,7 @@ Stages: U.CI, U.Sites, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 | U.A11y | Dostępność poza przeglądarką | Ustalenie, jak użytkownicy czytników ekranu na SSH i w natywnych oknach dostaną ustrukturyzowany widok zamiast samego zwykłego tekstu. |
 | U.Media | Dalsze bezpieczeństwo multimediów | Bezpieczniejsza obsługa animacji i diagramów, z limitami rozmiaru i piaskownicą dla plików z niepewnego źródła. |
 | U.Stream | Jeden strumień dla wideo, kamer i 3D | Planowane: serwer zamienia wideo, kamery i rysowane na serwerze sceny 3D w klatki, które pokaże każdy ekran, od przeglądarki po tani panel ścienny, a programy mogą nimi sterować. |
+| U.Polyglot | OxiUI dla każdego języka | Planowane: aplikacje w dowolnym języku rozmawiają z OxiUI przez opisany protokół, z małymi bibliotekami najpierw dla Pythona i TypeScriptu, a skrypty na stronach można pisać w każdym języku kompilowanym do WebAssembly, w tej samej piaskownicy. |
 | U.Text | Lepszy tekst | Prawdziwe czcionki pogrubione i pochylone, tekst proporcjonalny w polach i kursorach oraz dokładniejsze przewijanie. |
 | U.Apps | Więcej obsługi aplikacji | Pamiętanie sesji demo muzycznego, ulepszenie aplikacji czytnika i most do automatyki domowej. |
 | U.Secure | Bezpieczniejsze ekrany logowania | Pomysł: ekrany logowania i płatności rysowane przez serwer, aby żadne sekrety nie trafiały do przeglądarki. |

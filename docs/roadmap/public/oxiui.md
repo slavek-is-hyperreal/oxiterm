@@ -13,12 +13,17 @@ OxiUI lets you describe a screen once, in a small HTML-like markup (THTML) and a
 - A software renderer for the Linux screen without a desktop, and a graphics-card renderer that is tested without a window.
 - A way for an application server to react to clicks and push changes to a page.
 - Accessibility for web pages, through a hidden structure that screen readers can read.
+- A native desktop window (thin client, merged 2026-12-01): it connects to an OxiUI server, draws with the graphics card, takes mouse and keyboard input and handles sharp (high-density) screens. It is new and has seen little real-world use.
+- Boxes that scroll on their own, and chat-like views that stay at the bottom while new text arrives.
+- Old terminals: the same page on terminals from the 1970s to today (fewer colours, plain-ASCII frames, a numbered menu on a teletype). Telnet and serial lines are not done.
+- Real Rive animations in the browser and in local mode, played by the official Rive player (see the gallery).
+- Small OxiScript scripts inside pages (`<script lang="oxs">`), with the same behaviour on the server and in the browser, and a chat demo where you bring your own Gemini key (the key stays in your browser).
 
 ## What comes next
 
-- A separate desktop program with its own operating-system window that draws with the graphics card and needs no browser (this is not the same as the window-like browser client that exists today), and an Android app.
+- The native window running the page engine itself (today it needs a server), free-form shapes and image textures in it, native accessibility, and an Android app.
 - Smoother animation computed in the browser, with strict rules for sensitive pages.
-- Small scripts inside pages, written in OxiScript.
+- More for scripts in pages: talking to the page's application server, and mixed pages drawn partly by the server and partly in the browser.
 - A runner for the Linux screen without a desktop, and later a full small desktop on top of it.
 - Measured numbers for memory use and speed, and a public demo server.
 - Ideas that are not scheduled: 3D, networked screens, extra accessibility paths.
@@ -39,7 +44,7 @@ Stages: Terminal baseline, OxiDESK window features, App Server, U.Archaic, U.Ter
 
 ### Browser and local mode
 Running the page engine in the browser, and making the browser painter better.
-Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Stream, U.Text, U.Mix, U.Rive, U.S1, U.Scroll, U.ChatDemo
+Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Stream, U.Polyglot, U.Text, U.Mix, U.Rive, U.S1, U.Scroll, U.ChatDemo
 
 ### Graphics card and native window
 Drawing with the graphics card and opening a native desktop window.
@@ -112,6 +117,7 @@ Stages: U.CI, U.Sites, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 | U.A11y | Accessibility beyond the web | Decide how screen reader users on SSH and native windows get a structured view instead of plain text only. |
 | U.Media | Media safety follow-ups | Safer handling of animations and diagrams, with size limits and sandboxing for untrusted files. |
 | U.Stream | One stream for video, cameras and 3D | An idea in planning: the server turns video, cameras and server-drawn 3D scenes into frames every screen can show, from a browser to a cheap wall panel, and programs can control them. |
+| U.Polyglot | OxiUI for every language | Planned: apps in any language talk to OxiUI through a documented protocol with small libraries for Python and TypeScript first, and page scripts may be written in any language that compiles to WebAssembly, under the same sandbox. |
 | U.Text | Better text | Real bold and italic fonts, proportional text in inputs and cursors, and finer scrolling. |
 | U.Apps | More application support | Remember sessions of the music demo, improve the reader app, and a bridge to home automation. |
 | U.Secure | Safer sign-in screens | An idea: sign-in and payment screens drawn by the server so no secrets reach the browser. |

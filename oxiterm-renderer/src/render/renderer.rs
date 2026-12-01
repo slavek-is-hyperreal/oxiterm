@@ -31,6 +31,11 @@ impl VirtualFsProxy {
         get_global_virtual_fs().read().ok()?.get(path).cloned()
     }
 
+    /// Size of the mounted file (no clone).
+    pub fn len_of(&self, path: &Path) -> Option<usize> {
+        get_global_virtual_fs().read().ok()?.get(path).map(Vec::len)
+    }
+
     /// Is `path` mounted (no clone).
     pub fn contains(&self, path: &Path) -> bool {
         get_global_virtual_fs().read().is_ok_and(|g| g.contains_key(path))
@@ -115,6 +120,16 @@ impl Renderer {
             tracing::warn!("renderer: media src {:?} refused (outside the app base or not a plain relative path)", src);
         }
         resolved
+    }
+
+    /// Does a display-list client play this `<img src>` itself as a Rive animation (a `.riv` that
+    /// passes the header validator, see `oxiterm_proto::riv`)? The event loop uses it to hand the
+    /// node to the browser overlay (`0x20`/`0x21`) instead of the cell fallback.
+    pub fn rive_overlay_playable(src: &str, base_dir: Option<&Path>, app_base_dir: Option<&Path>) -> bool {
+        if !src.to_ascii_lowercase().ends_with(".riv") {
+            return false;
+        }
+        Self::resolve_src(src, base_dir, app_base_dir).is_some_and(|p| super::rive::playable_file(&p))
     }
 
     /// The app base is the empty path: the browser's local mode, where files live in
@@ -555,6 +570,12 @@ impl Renderer {
             // drawn here as cells (half blocks) so it works in every web mode and stays interactive.
             let is_rive_src = resolved_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("riv"));
             if profile.is_web && !is_rive_src {
+                return;
+            }
+            // U.Rive: a display-list client that plays real `.riv` files in a DOM overlay gets no
+            // cells for a file the runtime can play (the overlay would be drawn over the toggle). A
+            // file that fails the header check keeps the procedural widget below.
+            if is_rive_src && profile.rive_overlay && super::rive::playable_file(&resolved_path) {
                 return;
             }
 

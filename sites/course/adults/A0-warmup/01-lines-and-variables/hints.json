@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "quotes_vs_name",
+    "text": {
+      "en": "Look at your second line. Does it write the text between its quotes, or the value stored under the variable's name? Which of the two should change when the variable changes?",
+      "pl": "Spójrz na swoją drugą linię. Czy wypisuje tekst z cudzysłowu, czy wartość zapisaną pod nazwą zmiennej? Które z tych dwóch ma się zmienić, gdy zmieni się zmienna?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Text between quotes is written as it is. A name without quotes means the value stored under it. So `{{show}}(\"{{name}}\")` writes the word, and `{{show}}({{name}})` writes the value. The program must work for any value of the variable.",
+      "pl": "Tekst w cudzysłowie jest wypisywany tak, jak go zapisano. Nazwa bez cudzysłowu oznacza wartość zapisaną pod nią. Więc `{{show}}(\"{{name}}\")` wypisuje słowo, a `{{show}}({{name}})` wypisuje wartość. Program ma działać dla każdej wartości zmiennej."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar program with another variable. Notice which line has quotes and which does not, then do the same for yours.",
+      "pl": "Oto podobny program z inną zmienną. Zobacz, która linia ma cudzysłów, a która nie, i zrób tak samo w swoim."
+    }
+  }
+}

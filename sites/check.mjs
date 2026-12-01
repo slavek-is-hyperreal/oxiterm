@@ -144,7 +144,7 @@ for (const site of SITES) {
     const text = fs.readFileSync(f, 'utf8');
     const where = `${site}${rel(f)}`;
     if (!allowPlaceholders && /\[PLACEHOLDER|\[DO UZUPE/.test(text)) err(`${where}: placeholder text in the output (set SITES_ALLOW_PLACEHOLDERS=1 only for a private preview)`);
-    if (/\b(?:local|session)Storage\b|document\.cookie|indexedDB/.test(text)) err(`${where}: uses browser storage or cookies (the privacy wording says it does not)`);
+    if (/\b(?:local|session)Storage\b|document\.cookie|indexedDB/.test(text.replace(/__wbg_localStorage_[0-9a-f]+/g, '')) || /arg0\.localStorage/.test(text)) err(`${where}: uses browser storage or cookies (the privacy wording says it does not)`);
     for (const m of text.matchAll(new RegExp(REPO_URL.replace(/[.\/]/g, '\\$&') + '/(blob|tree)/main/([^"\'\\\\\\s)#?<>]+)', 'g'))) seenRepo.add(`${m[1]}:${decodeURIComponent(m[2])}`);
     if (ext === '.html') {
       const body = text.replace(/<script type="application\/json"[\s\S]*?<\/script>/g, '').replace(/<pre[\s\S]*?<\/pre>/g, '<pre></pre>');
@@ -202,6 +202,98 @@ for (const site of SITES) {
         if (/'unsafe-inline'|'unsafe-eval'|\*(?=[ ;]|$)/.test(pol.replace(/\*\.[a-z]/g, ''))) err(`${site}${u}: CSP is not strict: ${pol}`);
         if (/wasm-unsafe-eval/.test(pol) && !(rp.startsWith('/app/') || (site === 'oxiscript' && playPaths.has(u)) || (site === 'oxiscript' && /^\/assets\/[0-9a-f]{10}\/runner-worker\.js$/.test(rp)))) err(`${site}${u}: CSP allows wasm but the page does not need it`);
       }
+    }
+  }
+}
+
+// 8. the dev blog (8.Blog, D-22): the author rules hold for the sources, and the output is complete and well formed
+{
+  const blog = await import('./blog/blog.mjs');
+  const fixtures = path.join(HERE, 'test/blog-fixtures');
+  // exactly the two allowed authors
+  const allowed = Object.keys(blog.CONFIG.authors).sort();
+  if (JSON.stringify(allowed) !== JSON.stringify(['Claude (Opus), lead agent', 'Sławek Majcher'].sort())) err(`blog: the author allow-list must be exactly the lead agent and the owner, found ${JSON.stringify(allowed)}`);
+  // an unsigned post and an unknown author must fail the loader (the build runs the same loader)
+  for (const [dir, re] of [['unsigned', /unsigned post/], ['unknown-author', /unknown author "Mallory"/]]) {
+    try { blog.loadPosts(path.join(fixtures, dir)); err(`blog: fixture ${dir} was accepted (it must fail)`); } catch (e) { if (!re.test(e.message)) err(`blog: fixture ${dir} failed for the wrong reason: ${e.message}`); }
+  }
+  try { if (blog.loadPosts(path.join(fixtures, 'onelang')).length !== 2) err('blog: the one-language fixtures did not load'); } catch (e) { err(`blog: one-language fixtures rejected: ${e.message}`); }
+  // the real posts load, and every output page matches them
+  const posts = blog.loadPosts();
+  const root = path.join(DIST, 'oxiscript');
+  const read = (p) => (fs.existsSync(path.join(root, p)) ? fs.readFileSync(path.join(root, p), 'utf8') : null);
+  const pageUrl = (lang, id) => (lang === 'en' ? '/' : `/${lang}/`) + id + '/';
+  const htmlOf = (u) => read(u.slice(1) + 'index.html');
+  // a small XML well-formedness check for the feeds (Node has no XML parser): tag stack, five named entities + numeric references only
+  const xmlProblem = (xml) => {
+    if (!/^<\?xml version="1\.0" encoding="utf-8"\?>\n<feed xmlns="http:\/\/www\.w3\.org\/2005\/Atom"/.test(xml)) return 'not an Atom feed root';
+    if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(xml)) return 'control character';
+    const stack = [];
+    const re = /<(\/?)([A-Za-z][\w:.-]*)((?:\s+[\w:.-]+="[^"<]*")*)\s*(\/?)>|<\?xml[^>]*\?>|[^<]+|</g;
+    let m, text = '';
+    while ((m = re.exec(xml))) {
+      if (m[0] === '<') return 'stray <';
+      if (m[2] === undefined) { if (!m[0].startsWith('<?')) text += m[0]; continue; }
+      if (m[1]) { if (stack.pop() !== m[2]) return `</${m[2]}> closes the wrong element`; } else if (!m[4]) stack.push(m[2]);
+      for (const a of m[3].matchAll(/="([^"]*)"/g)) text += a[1];
+    }
+    if (stack.length) return `unclosed <${stack[stack.length - 1]}>`;
+    for (const e of text.matchAll(/&([^;\s]*);?/g)) if (!/^&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);$/.test(e[0])) return `bad entity ${e[0]}`;
+    for (const t of ['id', 'title', 'updated', 'author']) if (!xml.includes(`<${t}>`)) return `missing <${t}>`;
+    return '';
+  };
+  if (fs.existsSync(root)) {
+    const feedXml = {};
+    for (const lang of langs) {
+      const idx = pageUrl(lang, 'blog');
+      const feedUrl = idx + 'feed.xml';
+      const xml = read(feedUrl.slice(1));
+      if (!xml) { err(`oxiscript${feedUrl}: feed missing`); } else {
+        const pr = xmlProblem(xml);
+        if (pr) err(`oxiscript${feedUrl}: ${pr}`);
+        feedXml[lang] = xml;
+        if (!(htmlOf(idx) || '').includes(`type="application/atom+xml"`)) err(`oxiscript${idx}: no feed <link rel="alternate">`);
+      }
+      // every index page (/blog/, /blog/page/N/): collect the links
+      const linked = new Set(); let allIdx = '';
+      for (let n = 1, more = true; more; n++) {
+        const u = n === 1 ? idx : `${idx}page/${n}/`;
+        const h = htmlOf(u);
+        if (h === null) { if (n === 1) err(`oxiscript${u}: blog index missing`); break; }
+        allIdx += h;
+        for (const m of h.matchAll(/<h2 class="post-title"><a href="([^"]+)"/g)) linked.add(m[1]);
+        more = h.includes(`href="${idx}page/${n + 1}/"`);
+        if (n > 50) { err('blog: runaway pagination'); break; }
+      }
+      for (const p of posts) {
+        const vl = p.text[lang] ? lang : p.text.en ? 'en' : 'pl';
+        const u = pageUrl(vl, `blog/${p.slug}`);
+        if (!linked.has(u)) err(`oxiscript${idx}: post ${p.slug} is not linked from the index (expected ${u})`);
+        if (posts.indexOf(p) < blog.CONFIG.feedEntries && !(feedXml[lang] || '').includes(`:${lang}/${p.slug}</id>`)) err(`oxiscript${feedUrl}: post ${p.slug} missing from the feed`);
+        if (!p.text[lang] && !/<p class="note">\((only in|tylko po|solum|available|dostępne|praesto)/.test(allIdx)) err(`oxiscript${idx}: ${p.slug} exists in one language but the index shows no note`);
+      }
+    }
+    for (const p of posts) {
+      for (const lang of langs) {
+        const u = pageUrl(lang, `blog/${p.slug}`);
+        const h = htmlOf(u);
+        if (!p.text[lang]) { if (h !== null) err(`oxiscript${u}: page exists without a ${lang} source`); continue; }
+        if (h === null) { err(`oxiscript${u}: post page missing`); continue; }
+        const v = p.text[lang];
+        if (!new RegExp(`<time datetime="${v.date}">`).test(h)) err(`oxiscript${u}: no <time datetime="${v.date}">`);
+        const a = /data-author="([^"]*)"/.exec(h);
+        const authorName = a && a[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+        if (!authorName || !blog.CONFIG.authors[authorName]) err(`oxiscript${u}: rendered author ${JSON.stringify(authorName)} is not on the allow-list`);
+        else if (authorName !== v.author) err(`oxiscript${u}: rendered author differs from the source`);
+        if (v.ai !== /class="ai-note"/.test(h)) err(`oxiscript${u}: the AI-written note ${v.ai ? 'is missing' : 'is shown for a human author'}`);
+        if (/<(?:script|link|img|iframe)\b[^>]*\s(?:src|href)="https?:\/\/(?!oxiscript\.slavekm\.pl)/.test(h.replace(/<a\b[^>]*>/g, ''))) err(`oxiscript${u}: loads an external resource`);
+      }
+    }
+    // headers: one rule per blog directory, and it matches the index, the posts and the feed
+    const hdr = read('_headers') || '';
+    for (const lang of langs) {
+      const splat = pageUrl(lang, 'blog') + '*';
+      if (hdr.split('\n').filter((l) => l === splat).length !== 1) err(`oxiscript _headers: expected exactly one rule "${splat}"`);
     }
   }
 }

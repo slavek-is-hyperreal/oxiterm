@@ -166,13 +166,33 @@ impl GpuContext {
             desc.backends = backends;
         }
         let instance = wgpu::Instance::new(desc);
+        Self::from_instance_async(instance, None, options).await
+    }
 
+    /// Creates a context on a caller-built `instance` whose adapter can present to `surface`
+    /// (window mode, Stage 5.3). The caller creates the instance (with its display handle) and the
+    /// surface, so this crate stays free of any windowing dependency. Existing constructors and
+    /// accessors are unchanged.
+    pub fn new_for_surface(
+        instance: wgpu::Instance,
+        surface: &wgpu::Surface<'_>,
+        options: &GpuContextOptions,
+    ) -> Result<Self, GpuError> {
+        pollster::block_on(Self::from_instance_async(instance, Some(surface), options))
+    }
+
+    async fn from_instance_async(
+        instance: wgpu::Instance,
+        surface: Option<&wgpu::Surface<'_>>,
+        options: &GpuContextOptions,
+    ) -> Result<Self, GpuError> {
         // Try the environment's default adapter first; fall back to software/fallback adapters
         // (e.g. Mesa lavapipe in headless CI) if no default hardware adapter is returned.
         let adapter = match instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: options.power_preference,
                 force_fallback_adapter: false,
+                compatible_surface: surface,
                 ..Default::default()
             })
             .await
@@ -182,6 +202,7 @@ impl GpuContext {
                 .request_adapter(&wgpu::RequestAdapterOptions {
                     power_preference: options.power_preference,
                     force_fallback_adapter: true,
+                    compatible_surface: surface,
                     ..Default::default()
                 })
                 .await

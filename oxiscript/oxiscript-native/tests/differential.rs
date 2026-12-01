@@ -116,6 +116,30 @@ fn arithmetic_and_traps() {
     eprintln!("arithmetic_and_traps: {} scripts, {traps} traps compared", scripts.len());
 }
 
+const FLOAT_TEXT: &str = r#"
+import { Log } from "host:log";
+export function main(log: Log): void {
+  const z: f64 = 0.0;
+  const a: f64 = 0.1;
+  const b: f64 = 1e21;
+  const c: f64 = 5e-324;
+  const d: f64 = 1.7976931348623157e308;
+  const e: f32 = 0.1f32;
+  log.write(2, `${a} ${b} ${c} ${d} ${e} ${-z} ${z / z} ${1.0 / z} ${-1.0 / z} ${3.0} ${1e-7}`);
+  log.write(2, (123456.789).toString());
+}
+"#;
+
+#[test]
+fn float_to_text_is_identical_natively() {
+    // the reference side needs no toolchain: pin the text so a native run is compared with something meaningful
+    let wasm = compile(FLOAT_TEXT).unwrap();
+    let r = run_reference(&wasm, &script(&[])).unwrap();
+    assert!(r.iter().any(|l| l.contains("0.1 1e21 5e-324 1.7976931348623157e308 0.1 -0 NaN Infinity -Infinity 3 1e-7")), "{r:?}");
+    assert!(r.iter().any(|l| l.contains("123456.789")), "{r:?}");
+    one(FLOAT_TEXT, &[script(&[])]);
+}
+
 const LOGS: &str = r#"
 import { Log } from "host:log";
 @host export function many(n: i32): i32 {

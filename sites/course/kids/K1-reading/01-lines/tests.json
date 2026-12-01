@@ -1,0 +1,5 @@
+{
+  "cases": [
+    { "id": "check_lines", "inputs": [], "expect": ["{{msgGo}}", "{{msgWin}}"], "run": true }
+  ]
+}

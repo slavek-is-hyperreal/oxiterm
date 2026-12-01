@@ -1,7 +1,9 @@
 // A small, safe Markdown subset for the course and the generated reference pages. No dependencies.
 // Everything is escaped; only https/http links become anchors (other links are shown as their text).
-// Supported: # headings (level shifted by `shift`), paragraphs, "- ", "* " and "1. " lists (API lists "`sig` — text" get .api layout), ``` fences, | tables, > quotes,
+// Supported: lesson steps (:::predict, :::trace, :::parsons, :::faded: see shared/stepdsl.mjs), # headings (level shifted by `shift`), paragraphs, "- ", "* " and "1. " lists (API lists "`sig` — text" get .api layout), ``` fences, | tables, > quotes,
 // ":::details Title" ... ":::" folds, ":::compare" (fences side by side), a lone ```oxs-err OXS-Exxxx fence (captioned "rejected"), **bold**, *italic*, `code`, short inline TeX ($\\le 1$, $10^6$); whole-line HTML comments are dropped.
+
+import { STEP_NAMES } from './shared/stepdsl.mjs';
 
 export const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -83,6 +85,14 @@ export function mdToHtml(md, opts = {}) {
       while (i < lines.length && !/^```\s*$/.test(lines[i])) code.push(lines[i++]);
       i++;
       out.push(fence(m[1] || 'text', code.join('\n')));
+      continue;
+    }
+    if ((m = new RegExp(`^:::(${STEP_NAMES.join('|')})\\s*$`).exec(l))) {
+      // a lesson step (predict, trace, parsons, faded): opts.step turns its block into the placeholder of the page
+      const inner = []; i++;
+      while (i < lines.length && !/^:::\s*$/.test(lines[i])) inner.push(lines[i++]);
+      i++;
+      out.push(opts.step ? opts.step(m[1], inner.join('\n')) : '');
       continue;
     }
     if ((m = /^:::details\s*(.*)$/.exec(l))) {
