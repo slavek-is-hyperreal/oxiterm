@@ -1,8 +1,73 @@
 {
   "cases": [
-    { "id": "check_100", "inputs": ["100"], "expect": ["true", "false", "false"], "tag": "boundary_excluded", "run": true },
-    { "id": "check_99", "inputs": ["99"], "expect": ["false", "true", "false"], "tag": "boundary_excluded" },
-    { "id": "check_120", "inputs": ["120"], "expect": ["true", "true", "false"], "tag": "not_equal_confused" },
-    { "id": "check_50", "inputs": ["50"], "expect": ["false", "true", "true"], "tag": "boundary_excluded" }
+    {
+      "id": "check_100",
+      "inputs": [
+        "100"
+      ],
+      "expect": [
+        "true",
+        "false",
+        "false"
+      ],
+      "tag": "boundary_excluded",
+      "run": true,
+      "lineTags": [
+        "boundary_excluded",
+        "not_equal_confused",
+        "boundary_excluded"
+      ]
+    },
+    {
+      "id": "check_99",
+      "inputs": [
+        "99"
+      ],
+      "expect": [
+        "false",
+        "true",
+        "false"
+      ],
+      "tag": "boundary_excluded",
+      "lineTags": [
+        "boundary_excluded",
+        "not_equal_confused",
+        "boundary_excluded"
+      ]
+    },
+    {
+      "id": "check_120",
+      "inputs": [
+        "120"
+      ],
+      "expect": [
+        "true",
+        "true",
+        "false"
+      ],
+      "tag": "not_equal_confused",
+      "lineTags": [
+        "boundary_excluded",
+        "not_equal_confused",
+        "boundary_excluded"
+      ]
+    },
+    {
+      "id": "check_50",
+      "inputs": [
+        "50"
+      ],
+      "expect": [
+        "false",
+        "true",
+        "true"
+      ],
+      "tag": "boundary_excluded",
+      "lineTags": [
+        "boundary_excluded",
+        "not_equal_confused",
+        "boundary_excluded"
+      ]
+    }
   ]
 }

@@ -1,8 +1,77 @@
 {
   "cases": [
-    { "id": "check_child", "inputs": ["10", "false"], "expect": ["true", "false", "false"], "tag": "and_or_swapped", "run": true },
-    { "id": "check_senior_member", "inputs": ["70", "true"], "expect": ["true", "true", "false"], "tag": "and_or_swapped" },
-    { "id": "check_adult", "inputs": ["30", "false"], "expect": ["false", "false", "true"], "tag": "not_forgotten" },
-    { "id": "check_adult_member", "inputs": ["30", "true"], "expect": ["true", "false", "false"], "tag": "and_or_swapped" }
+    {
+      "id": "check_child",
+      "inputs": [
+        "10",
+        "false"
+      ],
+      "expect": [
+        "true",
+        "false",
+        "false"
+      ],
+      "tag": "and_or_swapped",
+      "run": true,
+      "lineTags": [
+        "and_or_swapped",
+        "and_or_swapped",
+        "not_forgotten"
+      ]
+    },
+    {
+      "id": "check_senior_member",
+      "inputs": [
+        "70",
+        "true"
+      ],
+      "expect": [
+        "true",
+        "true",
+        "false"
+      ],
+      "tag": "and_or_swapped",
+      "lineTags": [
+        "and_or_swapped",
+        "and_or_swapped",
+        "not_forgotten"
+      ]
+    },
+    {
+      "id": "check_adult",
+      "inputs": [
+        "30",
+        "false"
+      ],
+      "expect": [
+        "false",
+        "false",
+        "true"
+      ],
+      "tag": "not_forgotten",
+      "lineTags": [
+        "and_or_swapped",
+        "and_or_swapped",
+        "not_forgotten"
+      ]
+    },
+    {
+      "id": "check_adult_member",
+      "inputs": [
+        "30",
+        "true"
+      ],
+      "expect": [
+        "true",
+        "false",
+        "false"
+      ],
+      "tag": "and_or_swapped",
+      "lineTags": [
+        "and_or_swapped",
+        "and_or_swapped",
+        "not_forgotten"
+      ]
+    }
   ]
 }

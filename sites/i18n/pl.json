@@ -893,7 +893,7 @@
           },
           {
             "t": "note",
-            "x": "Nowe kursy są w przygotowaniu: każdy ma na razie jedną lekcję próbną. Lekcje to pierwsze szkice: jeśli zdanie Cię myli, to błąd kursu, nie Twój."
+            "x": "Nowe kursy są w przygotowaniu. Kurs dla dorosłych ma już ankietę startową i pierwsze poziomy (A0 rozgrzewka oraz A1 decyzje, pętle i plany); kurs dla młodych ma na razie jedną lekcję próbną. Lekcje to pierwsze szkice: jeśli zdanie Cię myli, to błąd kursu, nie Twój."
           }
         ]
       },
@@ -1189,6 +1189,10 @@
       "oldCourse": "Stary kurs",
       "oldCourseNote": "To jest stary kurs. Zastępują go dwa nowe kursy: dla młodych i dla dorosłych. Jego lekcje zostają tutaj, dopóki nowe nie będą gotowe.",
       "newBadge": "Nowy, w przygotowaniu",
+      "requires": "Przed tą lekcją:",
+      "requiresNone": "żadna wcześniejsza lekcja nie jest potrzebna.",
+      "surveyLink": "Nie wiesz, od czego zacząć? Wypełnij krótką ankietę",
+      "surveyNote": "Dwanaście krótkich pytań, około czterech minut. Ankieta tylko podpowiada pierwszą lekcję.",
       "stepsDone": "Wykonane kroki: {n} z {m}",
       "stepPredict": "Przewidź",
       "stepTrace": "Wypełnij tabelę",

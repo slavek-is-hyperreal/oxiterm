@@ -163,6 +163,9 @@ export function outputVerdict(json, test, learnerLines, shift) {
 function diagnoseTag(got, want, test) {
   for (const d of test.diagnose || []) if (d.got.length === got.length && d.got.every((x, i) => x === got[i])) return d.tag;
   const prefix = (a, b) => a.length < b.length && a.every((x, i) => x === b[i]);
+  // lineTags: the misconception of each OUTPUT LINE, used when the line counts match and the first differing line is known
+  const perm = got.length === want.length && [...got].sort().join('\n') === [...want].sort().join('\n');
+  if (test.lineTags && got.length === want.length && !perm) { const k = got.findIndex((g, i) => g !== want[i]); if (k >= 0 && test.lineTags[k]) return test.lineTags[k]; }
   if (test.tagShort && prefix(got, want)) return test.tagShort;
   if (test.tagLong && prefix(want, got)) return test.tagLong;
   return null;

@@ -51,6 +51,22 @@ export function loadMessages(lang, gl, used) {
   return substDeep(raw, lang, gl, used);
 }
 
+/** The placement survey (adults/survey.json) in one language: every `{ en, pl }` object becomes its text for `lang`, and every
+ *  string goes through the glossary, so the code of the questions uses the same identifiers as the lessons. */
+export function resolveSurvey(o, lang, langs, gl, used) {
+  const go = (x) => {
+    if (typeof x === 'string') return subst(x, lang, gl, used);
+    if (Array.isArray(x)) return x.map(go);
+    if (x && typeof x === 'object') {
+      const keys = Object.keys(x);
+      if (keys.length && keys.every((k) => langs.includes(k)) && 'en' in x) return go(x[lang] ?? x.en);
+      return Object.fromEntries(keys.map((k) => [k, go(x[k])]));
+    }
+    return x;
+  };
+  return go(o);
+}
+
 /** The new courses: [{ id, name, text, audience, lessons: [Lesson] }] plus the glossary and the set of glossary ids in use.
  *  A lesson: { course, id: 'K1.1', slug: 'k1-1', dir, meta (lesson.json), mode: 'output' | 'functions', text[lang] (front
  *  matter + body), steps[lang], code[lang] { starter, solution, tests, checks, hint3, wrong }, hints[lang], marker[lang], fn[lang] }. */
@@ -91,5 +107,7 @@ export function loadNewCourses(langs = ['en', 'pl']) {
     return c;
   });
   const msgs = Object.fromEntries(langs.map((l) => [l, loadMessages(l, gl, used)]));
-  return { courses, gl, used, msgs };
+  const survey = {};
+  for (const c of courses) if (c.survey) survey[c.id] = Object.fromEntries(langs.map((l) => [l, resolveSurvey(JSON.parse(fs.readFileSync(path.join(COURSE_DIR, c.id, c.survey), 'utf8')), l, langs, gl, used)]));
+  return { courses, gl, used, msgs, survey };
 }
