@@ -21,7 +21,7 @@
     "supportButton": "Cafeum mihi dona",
     "repo": "Codex fontis in GitHub",
     "footerFine": "Sine vestigiis, sine crustulis, sine scriptis alienis, nihil in perlustratore tuo servatur. Codex sub licentia MIT vel Apache-2.0 est.",
-    "demoHint": "Hoc OxiUI intra perlustratorem tuum agit, sine servo. Circiter 2 MB deponit.",
+    "demoHint": "Hoc OxiUI intra perlustratorem tuum agit, sine servo. Circiter 3,5 MB deponit.",
     "runDemo": "Demonstrationem vivam incipe",
     "demoWeight": "Nihil usquam mittitur: pagina a WebAssembly in instrumento tuo pingitur.",
     "demoTitle": "Demonstratio OxiUI viva",
@@ -264,19 +264,19 @@
             ],
             "rows": [
               [
-                "Terminale",
-                "In servo; usor per `ssh` coniungitur",
-                "agit"
+                "Terminal",
+                "On a server; the user connects with `ssh`",
+                "works"
               ],
               [
-                "Perlustrator, a servo ductus",
-                "In servo; perlustrator est cliens tenuis in tabula",
-                "agit"
+                "Browser, server-driven",
+                "On a server; the browser is a thin canvas client",
+                "works"
               ],
               [
-                "Perlustrator, localis",
-                "In perlustratore tuo, ut WebAssembly (haec pagina)",
-                "agit"
+                "Browser, local",
+                "In your browser, as WebAssembly (this site)",
+                "works"
               ],
               [
                 "Linux framebuffer (OxiDE)",
@@ -284,7 +284,12 @@
                 "partly"
               ],
               [
-                "Native window, ESP32 screens, Android",
+                "Native window",
+                "On your desktop: a thin client that connects to an OxiUI server (the core does not run in it yet)",
+                "partly"
+              ],
+              [
+                "ESP32 screens, Android",
                 "On the device",
                 "planned"
               ]
@@ -957,7 +962,7 @@
       "explain": "Explica {code}",
       "noProblems": "Nulla vitia.",
       "problems": "Vitia: {n}.",
-      "loading": "Compilator oneratur (circiter 0,5 MB)...",
+      "loading": "Compilator oneratur (circiter 0,3 MB)...",
       "failed": "Compilator currere non potuit. Paginam renova.",
       "close": "Claude",
       "line": "Linea",

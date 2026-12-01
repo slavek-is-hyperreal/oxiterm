@@ -21,7 +21,7 @@
     "supportButton": "Postaw mi kawę",
     "repo": "Kod źródłowy na GitHubie",
     "footerFine": "Bez śledzenia, bez ciasteczek, bez skryptów firm trzecich, nic nie jest zapisywane w Twojej przeglądarce. Kod na licencji MIT lub Apache-2.0.",
-    "demoHint": "To uruchamia OxiUI w Twojej przeglądarce, bez serwera. Pobiera około 2 MB.",
+    "demoHint": "To uruchamia OxiUI w Twojej przeglądarce, bez serwera. Pobiera około 3,5 MB.",
     "runDemo": "Uruchom demo na żywo",
     "demoWeight": "Nic nie jest nigdzie wysyłane: stronę rysuje WebAssembly na Twoim urządzeniu.",
     "demoTitle": "Demo OxiUI na żywo",
@@ -167,7 +167,7 @@
         "desc": "OxiUI rysuje jedną stronę THTML i TCSS w terminalu, w przeglądarce, a później na mikrokontrolerze. Ta strona uruchamia go na żywo w Twojej przeglądarce.",
         "hero": {
           "title": "Napisz stronę raz. Pokaż ją w terminalu, w przeglądarce albo na urządzeniu.",
-          "lead": "OxiUI renderuje THTML (znaczniki podobne do HTML) i TCSS (style podobne do CSS) do terminali SSH, płótna w przeglądarce i WebAssembly działającego na Twojej maszynie. Ekrany ESP32 są następne."
+          "lead": "OxiUI renderuje THTML (znaczniki podobne do HTML) i TCSS (style podobne do CSS) do terminali SSH, płótna w przeglądarce i WebAssembly działającego na Twojej maszynie. Ekran ESP32 jest planowany."
         },
         "blocks": [
           {
@@ -188,8 +188,8 @@
               "**Terminal przez SSH:** działa, to pierwotny cel.",
               "**Przeglądarka, sterowana serwerem:** działa (klient na płótnie, tekst proporcjonalny).",
               "**Przeglądarka, tryb lokalny:** działa i to właśnie widzisz; serwer nie jest potrzebny.",
-              "**Powłoka Android, framebuffer Linux (OxiDE), okno natywne:** planowane lub w toku, zobacz [plan](@oxiui:roadmap).",
-              "**Ekrany dotykowe ESP32:** planowane, gdy kompilator OxiScript będzie uruchamiał programy."
+              "**Okno natywne:** cienki klient łączący się z serwerem OxiUI, scalony 2026-12-01, wciąż nowy. **Powłoka Android, program uruchamiający na framebufferze Linuksa (OxiDE):** planowane lub częściowo gotowe, zobacz [plan](@oxiui:roadmap).",
+              "**Ekrany dotykowe ESP32:** planowane; czekają na sprzęt."
             ]
           },
           {
@@ -284,7 +284,12 @@
                 "częściowo"
               ],
               [
-                "Okno natywne, ekrany ESP32, Android",
+                "Okno natywne",
+                "Na Twoim pulpicie: cienki klient łączący się z serwerem OxiUI (rdzeń jeszcze w nim nie działa)",
+                "częściowo"
+              ],
+              [
+                "Ekrany ESP32, Android",
                 "Na urządzeniu",
                 "planowane"
               ]
@@ -598,7 +603,7 @@
       },
       "gpu": {
         "t": "Obraz z GPU (wgpu)",
-        "s": "Bezokienkowy odbiornik GPU do PNG (5.2).|Okno natywne: jeszcze nie (5.3-5.7)"
+        "s": "Odbiornik GPU do PNG (5.2); korzysta|z niego okno natywne (5.3, 5.4)"
       },
       "sr": {
         "t": "Czytnik ekranu",
@@ -606,7 +611,7 @@
       },
       "future": {
         "t": "Planowane",
-        "s": "Okno natywne, ekrany ESP32,|powłoka Android (7.3)"
+        "s": "Ekrany ESP32,|powłoka Android (7.3)"
       },
       "app": {
         "t": "Serwer aplikacji",
@@ -653,7 +658,7 @@
             "items": [
               "Parser, formater i sprawdzanie typów (ten sam kod, którego używasz powyżej, skompilowany do WebAssembly).",
               "Rejestr stałych kodów błędów, każdy z wyjaśnieniem i często z mechaniczną poprawką.",
-              "Interfejsy możliwości hosta (`log`, `state`), które programy importują przez moduły `host:`.",
+              "Biblioteka standardowa (`std/math`, `std/string`, `std/array`, `std/result`, `std/collections`) i interfejsy możliwości hosta (`log`, `state`), które programy importują przez moduły `host:`.",
               "**Uruchamianie programów.** Uruchom kompiluje program i uruchamia go w przeglądarce, w osobnym wątku, z limitem instrukcji (paliwa) i limitem czasu 5 sekund; dostępne są `log` i `state` (`state` żyje w pamięci przez jedno uruchomienie). Wynik pojawia się, gdy program się zatrzyma."
             ]
           },
@@ -665,7 +670,7 @@
             "t": "ul",
             "items": [
               "**Ograniczenia Uruchom.** Inne interfejsy hosta nie są dostępne na placu zabaw, a nic nie jest zachowywane między uruchomieniami ani przeładowaniami strony.",
-              "Biblioteka standardowa, pakiety, serwer języka, urządzenia. Wszystko planowane, nic gotowe."
+              "Pakiety, serwer języka i urządzenia, np. płytki ESP32. Wszystko planowane, nic gotowe."
             ]
           },
           {
@@ -771,8 +776,8 @@
           {
             "t": "ul",
             "items": [
-              "Jego środowisko wykonawcze jest młode: programy są interpretowane z limitem paliwa. Silniki TypeScriptu są dojrzałe i szybkie.",
-              "Nie ma npm. Brak ekosystemu, malutka biblioteka standardowa, brak `async` (zarezerwowane, niezbudowane).",
+              "Jego środowisko wykonawcze jest młode: w przeglądarce i w `oxi run` programy są interpretowane z limitem paliwa (istnieje wstępna ścieżka budowania natywnego). Silniki TypeScriptu są dojrzałe i szybkie.",
+              "Nie ma npm. Brak ekosystemu, mała biblioteka standardowa, brak `async` (zarezerwowane, niezbudowane).",
               "Brak `any`, `eval` i cech dynamicznych. Taki jest cel, ale to też koszt przy przenoszeniu JavaScriptu.",
               "Na razie identyfikatory wyłącznie ASCII.",
               "Jest młody. Spodziewaj się chropowatości i zmian łamiących zgodność."
@@ -957,7 +962,7 @@
       "explain": "Wyjaśnij {code}",
       "noProblems": "Brak problemów.",
       "problems": "Problemów: {n}.",
-      "loading": "Ładowanie kompilatora (około 0,5 MB)...",
+      "loading": "Ładowanie kompilatora (około 0,3 MB)...",
       "failed": "Kompilator nie mógł się uruchomić. Odśwież stronę.",
       "close": "Zamknij",
       "line": "Wiersz",
@@ -1103,11 +1108,11 @@
           "Sprawdzanie typów ze stałymi kodami błędów",
           "Mechaniczne poprawki typowych pomyłek",
           "Uruchamianie w przeglądarce, z limitem paliwa",
-          "Możliwości hosta: log i state"
+          "Możliwości hosta: log i state; biblioteka standardowa"
         ],
         "notyetTitle": "Jeszcze nie",
         "notyet": [
-          "Biblioteka standardowa i pakiety",
+          "Pakiety",
           "Serwer języka",
           "Urządzenia, np. ESP32"
         ]

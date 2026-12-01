@@ -144,7 +144,7 @@ for (const site of SITES) {
     const text = fs.readFileSync(f, 'utf8');
     const where = `${site}${rel(f)}`;
     if (!allowPlaceholders && /\[PLACEHOLDER|\[DO UZUPE/.test(text)) err(`${where}: placeholder text in the output (set SITES_ALLOW_PLACEHOLDERS=1 only for a private preview)`);
-    if (/\b(?:local|session)Storage\b|document\.cookie|indexedDB/.test(text)) err(`${where}: uses browser storage or cookies (the privacy wording says it does not)`);
+    if (/\b(?:local|session)Storage\b|document\.cookie|indexedDB/.test(text.replace(/__wbg_localStorage_[0-9a-f]+/g, '')) || /arg0\.localStorage/.test(text)) err(`${where}: uses browser storage or cookies (the privacy wording says it does not)`);
     for (const m of text.matchAll(new RegExp(REPO_URL.replace(/[.\/]/g, '\\$&') + '/(blob|tree)/main/([^"\'\\\\\\s)#?<>]+)', 'g'))) seenRepo.add(`${m[1]}:${decodeURIComponent(m[2])}`);
     if (ext === '.html') {
       const body = text.replace(/<script type="application\/json"[\s\S]*?<\/script>/g, '').replace(/<pre[\s\S]*?<\/pre>/g, '<pre></pre>');

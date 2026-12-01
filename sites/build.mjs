@@ -864,6 +864,15 @@ function copyBundle(pkgDir, outDir, names) {
     if (!fs.existsSync(path.join(pkgDir, n))) throw new Error(`missing ${path.join(pkgDir, n)}`);
     files[n] = fs.readFileSync(path.join(pkgDir, n));
   }
+  // The local-mode core can offer `host:storage@1` backed by the browser's Web Storage (for scripts that keep a key). The static
+  // site promises that nothing is stored in the visitor's browser, so the glue's getter is cut off: the core then sees "no storage".
+  const glue = names.find((n) => n === 'oxiterm_local.js');
+  if (glue) {
+    const g = files[glue].toString('utf8');
+    const getter = 'const ret = arg0.localStorage;';
+    if (g.includes('__wbg_localStorage_') && !g.includes(getter)) throw new Error('local bundle: Web Storage getter not found (wasm-bindgen output changed)');
+    files[glue] = Buffer.from(g.split(getter).join('const ret = null; // static site: nothing is stored in the browser'));
+  }
   const wasm = names.find((n) => n.endsWith('.wasm'));
   const hash = hashOf(files[wasm]);
   for (const n of names) write(path.join(outDir, hash, n), files[n]);
