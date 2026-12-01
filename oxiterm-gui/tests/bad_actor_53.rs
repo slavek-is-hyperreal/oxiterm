@@ -397,7 +397,7 @@ fn bad_actor_tls_self_signed_certificate_rejected() {
         eprintln!("SKIP: no openssl");
         return;
     }
-    let dir = std::env::var("TMPDIR").unwrap_or_else(|_| "/vectorlegis_ssd_pool/oxiterm/scratch".into());
+    let dir = std::env::temp_dir();
     let dir = std::path::PathBuf::from(dir).join(format!("ba53-tls-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (key, crt) = (dir.join("k.pem"), dir.join("c.pem"));
