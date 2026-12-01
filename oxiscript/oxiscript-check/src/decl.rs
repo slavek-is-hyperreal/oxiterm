@@ -20,7 +20,7 @@ fn is_reserved_wasm_export(n: &str) -> bool {
     matches!(n, "main" | "memory" | "__heap_base" | "__data_end") || n.starts_with("oxi_") || n.starts_with("cb:")
 }
 
-const KNOWN_ATTRS: [&str; 8] = ["expect", "profile", "allow", "inline", "noinline", "export_name", "host", "intrinsic"];
+const KNOWN_ATTRS: [&str; 9] = ["expect", "profile", "allow", "inline", "noinline", "export_name", "host", "intrinsic", "limits"];
 
 impl<'a> Checker<'a> {
     // ---- environments -----------------------------------------------------
@@ -170,6 +170,7 @@ impl<'a> Checker<'a> {
         self.check_attrs(&item.attrs, "item", item.id);
         self.check_host_placement(item, local);
         self.check_intrinsic_placement(item, local);
+        self.check_limits_placement(item, local);
         let id = item.id;
         let sp = item.span;
         let d = match &item.kind {
@@ -313,6 +314,31 @@ impl<'a> Checker<'a> {
         self.err("OXS-E0121", a.span, &[("detail", detail)]);
     }
 
+    /// `@limits(...)` is legal only on `export function main` of the entry module (the one place a
+    /// program's resource request lives), at most once.
+    fn check_limits_placement(&mut self, item: &'a Item, local: bool) {
+        let mut found = item.attrs.iter().filter(|a| !a.inner && a.name.name == "limits");
+        let Some(a) = found.next() else { return };
+        if let Some(second) = found.next() {
+            self.err("OXS-E0431", second.span, &[("detail", "`@limits` is given twice on `main`")]);
+        }
+        let detail = match &item.kind {
+            ItemKind::Fn(f) => {
+                if local {
+                    "`@limits` cannot be applied to a nested function"
+                } else if f.name.name != "main" || !item.export {
+                    "`@limits` applies only to `export function main`"
+                } else if self.cm != 0 || self.mods[self.cm].is_std {
+                    "`@limits` is only allowed on `main` of the entry module; an imported module cannot ask for resources"
+                } else {
+                    return;
+                }
+            }
+            _ => "`@limits` applies only to `export function main`",
+        };
+        self.err("OXS-E0430", a.span, &[("detail", detail)]);
+    }
+
     /// `@intrinsic("...")` is legal only on top-level non-generic functions in bundled std modules.
     fn check_intrinsic_placement(&mut self, item: &'a Item, local: bool) {
         let Some(a) = item.attrs.iter().find(|a| !a.inner && a.name.name == "intrinsic") else { return };
@@ -400,6 +426,13 @@ impl<'a> Checker<'a> {
                         self.err("OXS-E0123", a.span, &[("detail", "`@host` takes no arguments; the Wasm name comes from `@export_name(\"x\")`")]);
                     } else if what != "item" {
                         self.err("OXS-E0121", a.span, &[("detail", "`@host` applies only to an exported function of the entry module: `@host export function f(...)`")]);
+                    }
+                }
+                "limits" => {
+                    if what != "item" {
+                        self.err("OXS-E0430", a.span, &[("detail", "`@limits` applies only to `export function main`")]);
+                    } else if let Err((sp, msg)) = crate::limits_attr::request_of_attr(a) {
+                        self.err("OXS-E0430", sp, &[("detail", &msg)]);
                     }
                 }
                 "inline" | "noinline" => {

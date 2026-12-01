@@ -89,6 +89,7 @@ mod exhaust;
 mod expr;
 mod flow;
 mod inst;
+pub mod limits_attr;
 mod stmt;
 mod typeexpr;
 

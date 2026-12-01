@@ -505,6 +505,27 @@ title Host queue full
 message a bounded host queue is full: {detail}
 fix Do less per turn (for example fewer re-registrations of a callback) or let the host pump between turns.
 
+code OXS-E0430
+severity error
+phase check
+title Invalid resource request
+message invalid resource request: {detail}
+fix Use the keys `fuel` (an integer or "unlimited"), `pump_fuel` and `memory` (MiB) once each, with positive values within the documented maximum, on `main` or in `oxi.toml` `[limits]`.
+
+code OXS-E0431
+severity error
+phase check
+title Conflicting resource requests
+message the program asks for resources twice: {detail}
+fix Make the request in one place only: the `@limits` attribute on `main` (single file) or `[limits]` in `oxi.toml` (project).
+
+code OXS-E0432
+severity error
+phase link
+title Resource request refused by the host
+message the program requests {detail}
+fix Lower the request, or run on a host whose operator allows it (`oxi run --fuel N`, `--allow-unlimited`, or the host's limits policy).
+
 code OXS-E0500
 severity error
 phase check
@@ -697,6 +718,13 @@ phase check
 title Integer operation widened after it was computed
 message this `{from}` operation is computed in `{from}` and only its result is widened to `{to}`: {why}
 fix Convert the operands with `as` first, e.g. `(a as f64) / (b as f64)`.
+
+code OXS-W0430
+severity warning
+phase link
+title Resource request granted in part
+message the program requested {detail}
+fix Lower the request to what this host allows, or ask the operator for a higher maximum.
 
 code OXS-W0700
 severity warning
