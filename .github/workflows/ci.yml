@@ -127,6 +127,8 @@ jobs:
       run: cargo audit
     - name: No local machine paths in tracked files
       run: scripts/check-no-local-paths.sh
+    - name: Committed wasm bundles are valid modules
+      run: node scripts/check-wasm-bundles.mjs
 
   coverage:
     if: github.event_name == 'workflow_dispatch' && inputs.coverage

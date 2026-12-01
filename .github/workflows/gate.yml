@@ -164,3 +164,7 @@ jobs:
       run: |
         cargo install --locked cargo-deny
         cargo deny check licenses
+    - name: Committed wasm bundles are valid modules
+      run: node scripts/check-wasm-bundles.mjs
+    - name: No local machine paths in tracked files
+      run: scripts/check-no-local-paths.sh
