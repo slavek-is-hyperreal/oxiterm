@@ -431,15 +431,16 @@ pub fn index_json(base: &Path, start: &str, actions: bool) -> Option<Vec<u8>> {
 /// Media types served by the asset route for any file: images and video. `.json` (Lottie) and
 /// `.mmd` (diagram source) are deliberately absent here: the app directory may hold other JSON, so
 /// they are served only when an indexed page names that exact file as the `src` of an
-/// `img`/`video`/`diagram` ([`resolve_asset_for`]). `.riv` is never served (the widget is drawn by
-/// the core, there is no file to show).
+/// `img`/`video`/`diagram` ([`resolve_asset_for`]). `.riv` (Rive, U.Rive) is served the same way,
+/// and only after `oxiterm_proto::riv::validate` accepted it (the asset route checks it).
 /// Types the generic allowlist refuses but that a page may reference by name (see
-/// [`resolve_asset_for`]): Lottie animations and Mermaid diagram sources.
+/// [`resolve_asset_for`]): Lottie animations, Mermaid diagram sources and Rive files.
 fn referenced_asset_mime(name: &str) -> Option<&'static str> {
     let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
     match ext.as_str() {
         "json" => Some("application/json"),
         "mmd" => Some("text/plain; charset=utf-8"),
+        "riv" => Some("application/octet-stream"),
         _ => None,
     }
 }
@@ -465,7 +466,7 @@ pub fn media_name_servable(rel: &str) -> bool {
     if rel.is_empty() || rel.split('/').any(|seg| seg.is_empty() || seg.starts_with('.')) {
         return false;
     }
-    asset_mime(rel).is_some() || rel.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("json"))
+    asset_mime(rel).is_some() || rel.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("json") || e.eq_ignore_ascii_case("riv"))
 }
 
 /// Percent-decoding of a URL path (`%XX` only; `+` stays). `None` for malformed escapes and
@@ -531,7 +532,8 @@ pub fn resolve_asset_for(base: &Path, rel_url: &str, referenced: Option<&HashSet
         }
     }
     let meta = std::fs::metadata(&full).ok()?;
-    if !meta.is_file() || meta.len() > MAX_ASSET_BYTES || crate::pathsafe::meta_multi_linked(&meta) || !within(&base.canonicalize().ok()?, &full) {
+    let cap = if mime == "application/octet-stream" { oxiterm_proto::riv::MAX_RIV_BYTES as u64 } else { MAX_ASSET_BYTES };
+    if !meta.is_file() || meta.len() > cap || crate::pathsafe::meta_multi_linked(&meta) || !within(&base.canonicalize().ok()?, &full) {
         return None;
     }
     Some(AssetFile { mime, path: full, len: meta.len() })

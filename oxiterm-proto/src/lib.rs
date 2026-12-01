@@ -13,6 +13,7 @@ pub mod dom;
 pub mod style;
 pub mod input;
 pub mod pathsafe;
+pub mod riv;
 
 pub use dom::{Node, NodeId, NodeTag, NodeAttributes};
 pub use style::{

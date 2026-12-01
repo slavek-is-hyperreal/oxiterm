@@ -85,6 +85,17 @@ pub struct NodeAttributes {
     pub bind_opacity: Option<String>,
     /// StateManager key to sync z-index.
     pub bind_z_index: Option<String>,
+    /// `.riv` only: artboard to show (default: the file's default artboard).
+    pub artboard: Option<String>,
+    /// `.riv` only: state machine to run (default: the artboard's first animation).
+    pub state_machine: Option<String>,
+    /// `.riv` only: linear animation to loop when no state machine is named.
+    pub animation: Option<String>,
+    /// `.riv` only: how the artboard fits its box (`contain`, `cover`, `fill`, `fit-width`,
+    /// `fit-height`, `none`, `scale-down`).
+    pub fit: Option<String>,
+    /// `.riv` only: state-machine inputs bound to page-state keys, `Input=key; Other=key2`.
+    pub rive_inputs: Option<String>,
 }
 
 /// A unique identifier for a node inside the document's arena.

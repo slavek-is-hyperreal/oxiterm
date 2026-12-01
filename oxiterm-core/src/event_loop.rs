@@ -18,6 +18,98 @@ use oxiterm_renderer::document::THTMLDocument;
 use oxiterm_renderer::layout::engine::LayoutEngine;
 use oxiterm_renderer::render::buffer::DoubleBuffer;
 
+/// Most inputs one `.riv` node may bind to page-state keys.
+const RIVE_MAX_INPUTS: usize = 16;
+/// Longest artboard / state machine / animation / input name taken from a page (bytes).
+const RIVE_MAX_NAME: usize = 128;
+
+fn rive_name_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= RIVE_MAX_NAME && !s.chars().any(char::is_control)
+}
+
+/// A state key a Rive input may be bound to: a plain identifier, never a reserved (`_`) key.
+fn rive_key_ok(k: &str) -> bool {
+    !k.is_empty()
+        && k.len() <= 64
+        && !k.starts_with('_')
+        && k.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+/// `Input=key; Other=key2` -> the pairs, capped at [`RIVE_MAX_INPUTS`]; malformed entries are
+/// dropped (a page cannot make the list longer than the cap or reach a reserved key).
+pub fn parse_rive_inputs(raw: &str) -> Vec<(String, String)> {
+    raw.split(';')
+        .filter_map(|e| {
+            let (n, k) = e.split_once('=')?;
+            let (n, k) = (n.trim(), k.trim());
+            (rive_name_ok(n) && rive_key_ok(k)).then(|| (n.to_string(), k.to_string()))
+        })
+        .take(RIVE_MAX_INPUTS)
+        .collect()
+}
+
+/// The playback description of a `.riv` node, sent as the JSON tail of the `0x21` message:
+/// `{"a": artboard, "s": state machine, "m": animation, "f": fit, "i": {input: value}, "x": 1}`.
+///
+/// The invariant (U.Anim 1, U.Rive): a bound key reaches the client only when a page could show it
+/// anyway: no `_` reserved key, no key a `type="password"` input binds, and only a boolean or a
+/// number (a `"true"`/`"3"` string is read as one); anything else is dropped. In strict motion the
+/// node gets `"x": 1` (a static frame) and no input values at all.
+pub fn rive_config(
+    attrs: &oxiterm_proto::dom::NodeAttributes,
+    state: &crate::state::StateManager,
+    secret_keys: &std::collections::HashSet<String>,
+    strict: bool,
+) -> String {
+    use crate::state::StateValue;
+    let name = |v: &Option<String>| v.as_deref().filter(|s| rive_name_ok(s)).map(str::to_string);
+    let fit = attrs
+        .fit
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .filter(|f| matches!(f.as_str(), "contain" | "cover" | "fill" | "fit-width" | "fit-height" | "none" | "scale-down"));
+    let mut inputs = serde_json::Map::new();
+    if !strict {
+        for (input, key) in attrs.rive_inputs.as_deref().map(parse_rive_inputs).unwrap_or_default() {
+            if secret_keys.contains(&key) {
+                continue;
+            }
+            let value = match state.get(&key) {
+                Some(StateValue::Bool(b)) => serde_json::Value::Bool(*b),
+                Some(StateValue::Int(i)) => serde_json::json!(*i),
+                Some(StateValue::Str(s)) if s == "true" => serde_json::Value::Bool(true),
+                Some(StateValue::Str(s)) if s == "false" => serde_json::Value::Bool(false),
+                Some(StateValue::Str(s)) if s.len() <= 32 => match s.parse::<f64>() {
+                    Ok(f) if f.is_finite() => serde_json::json!(f),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            inputs.insert(input, value);
+        }
+    }
+    let mut out = serde_json::Map::new();
+    if let Some(a) = name(&attrs.artboard) {
+        out.insert("a".into(), a.into());
+    }
+    if let Some(s) = name(&attrs.state_machine) {
+        out.insert("s".into(), s.into());
+    }
+    if let Some(m) = name(&attrs.animation) {
+        out.insert("m".into(), m.into());
+    }
+    if let Some(f) = fit {
+        out.insert("f".into(), f.into());
+    }
+    if !inputs.is_empty() {
+        out.insert("i".into(), inputs.into());
+    }
+    if strict {
+        out.insert("x".into(), 1.into());
+    }
+    serde_json::Value::Object(out).to_string()
+}
+
 /// The on-screen text fields (ARIA `textbox` nodes) of `nodes`, clipped to the `cols` x `rows` grid
 /// (wire tag `0x38`). Rects are already screen cells (centering and scroll applied).
 fn collect_text_fields(nodes: &[oxiterm_a11y::AriaNode], focus: Option<u32>, cols: u16, rows: u16, out: &mut Vec<oxiterm_renderer::TextFieldRect>) {
@@ -2366,6 +2458,9 @@ impl EventLoop {
             let start_y = (offset_y as i32) - (self.scroll_offset as i32);
 
             let mut active = Vec::new();
+            let rive_overlay_client = self.session.display_list_client.load(std::sync::atomic::Ordering::SeqCst);
+            let rive_base_dir = self.source_path.as_ref().and_then(|p| p.parent());
+            let rive_app_base = self.session.app_base_dir.read().clone();
             let mut stack = vec![(self.doc.root, start_x, start_y)];
             while let Some((node_id, parent_x, parent_y)) = stack.pop() {
                 if let Some(node) = self.doc.arena.get(node_id) {
@@ -2380,9 +2475,22 @@ impl EventLoop {
                     let content_h = if has_border { rect.height.saturating_sub(2) } else { rect.height };
 
                     if node.tag == oxiterm_proto::dom::NodeTag::Img || node.tag == oxiterm_proto::dom::NodeTag::Video {
-                        // `.riv` is the procedural widget the renderer draws into the cells itself;
-                        // it is not a file for the browser to show.
-                        if let Some(src) = node.attrs.src.as_ref().filter(|s| !s.to_ascii_lowercase().ends_with(".riv")) {
+                        // `.riv`: a display-list client with the Rive runtime plays a file that
+                        // passes the header validator in its own overlay (U.Rive); every other
+                        // client, and any file that fails the check, gets the procedural widget
+                        // the renderer draws into the cells itself.
+                        let riv_ok = |s: &String| {
+                            rive_overlay_client
+                                && node.tag == oxiterm_proto::dom::NodeTag::Img
+                                && content_w > 0
+                                && content_h > 0
+                                && node.attrs.bind_show.as_deref().is_none_or(|c| {
+                                    use oxiterm_proto::dom::StateEvaluator;
+                                    state_guard.evaluate_bind_show(c)
+                                })
+                                && Renderer::rive_overlay_playable(s, rive_base_dir, rive_app_base.as_deref())
+                        };
+                        if let Some(src) = node.attrs.src.as_ref().filter(|s| !s.to_ascii_lowercase().ends_with(".riv") || riv_ok(s)) {
                             // Keep the true (possibly negative) position so media
                             // scrolled partly out of view is clipped by the client
                             // instead of sticking to row/column 0; skip media that
@@ -2399,12 +2507,16 @@ impl EventLoop {
                                 && content_x + i32::from(content_w) > 0
                                 && content_x < i32::from(dims.cols);
                             if visible {
+                                let rive = src.to_ascii_lowercase().ends_with(".riv").then(|| {
+                                    rive_config(&node.attrs, &state_guard, &self.password_keys, self.session.strict_motion.load(std::sync::atomic::Ordering::SeqCst))
+                                });
                                 active.push(MediaRenderInfo {
                                     path: src.clone(),
                                     x: content_x.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
                                     y: content_y.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
                                     width: content_w,
                                     height: content_h,
+                                    rive,
                                 });
                             }
                         }
@@ -2437,6 +2549,7 @@ impl EventLoop {
         let mut profile = self.session.terminal_profile.read().clone();
         profile.is_web = self.session.is_web_client.load(std::sync::atomic::Ordering::SeqCst);
         profile.playback_scope = self.session.id as u64;
+        profile.rive_overlay = self.session.display_list_client.load(std::sync::atomic::Ordering::SeqCst);
         let base_dir = self.source_path.as_ref().and_then(|p| p.parent());
         let app_base_dir = self.session.app_base_dir.read().clone();
         self.buffer.back.clear();
@@ -6015,6 +6128,98 @@ mod tests {
         }
         let s = String::from_utf8_lossy(&std::mem::take(&mut *out.lock())).to_string();
         assert!(!s.contains("hunter2") && !s.contains("typed-secret"), "the password was printed: {s}");
+    }
+
+    // ---- U.Rive: real playback, input bindings, what reaches the client -------------------------
+
+    const RIVE_JUICE: &[u8] = include_bytes!("../../examples/assets/rive/juice.riv");
+
+    /// A display-list session on a virtual root with one `.riv` node bound to `lamp`, `_secret`
+    /// (reserved) and `pw` (a password input's key), plus the password input.
+    fn rive_loop(file: &str, bytes: Option<&[u8]>, display_list: bool) -> (EventLoop, Arc<SessionState>) {
+        if let Some(b) = bytes {
+            assert!(oxiterm_renderer::render::renderer::VIRTUAL_FS.insert_capped(std::path::PathBuf::from(file), b.to_vec(), 64, 64 << 20));
+        }
+        let src = format!(
+            r#"<box style="width: 80; height: 24; flex-direction: column;"><img src="{file}" state-machine="Switch" rive-inputs="On=lamp; Level=lvl; Hack=_secret; Pw=pw; Str=label" fit="cover" style="width: 20; height: 6;"/><input type="password" bind-value="pw"/></box>"#
+        );
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(display_list, std::sync::atomic::Ordering::SeqCst);
+        *session.app_base_dir.write() = Some(std::path::PathBuf::new());
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(&src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.render_frame();
+        (el, session)
+    }
+
+    fn rive_set(session: &SessionState, k: &str, v: crate::state::StateValue) {
+        session.state.write().set(k.to_string(), v);
+    }
+
+    #[test]
+    fn rive_node_is_media_only_for_a_display_list_client_and_a_valid_file() {
+        // A cell client never gets the node as media (it keeps the procedural widget).
+        let (el, session) = rive_loop("rv_cell.riv", Some(RIVE_JUICE), false);
+        drop(el);
+        assert!(session.active_media.read().is_empty(), "a cell client must not get a .riv overlay");
+        // A display-list client: not before the file is mounted, never for a stub or a truncated file.
+        let (_el, session) = rive_loop("rv_missing.riv", None, true);
+        assert!(session.active_media.read().is_empty());
+        let (_el, session) = rive_loop("rv_stub.riv", Some(b"RIVE-STUB-01"), true);
+        assert!(session.active_media.read().is_empty(), "a stub must keep the fallback");
+        let (_el, session) = rive_loop("rv_cut.riv", Some(&RIVE_JUICE[..9]), true);
+        assert!(session.active_media.read().is_empty(), "a truncated file must keep the fallback");
+        let (_el, session) = rive_loop("rv_ok.riv", Some(RIVE_JUICE), true);
+        let media = session.active_media.read().clone();
+        assert_eq!(media.len(), 1, "{media:?}");
+        assert_eq!(media[0].path, "rv_ok.riv");
+        assert!(media[0].width > 0 && media[0].height > 0);
+        let cfg: serde_json::Value = serde_json::from_str(media[0].rive.as_deref().expect("playback description")).unwrap();
+        assert_eq!(cfg["s"], "Switch");
+        assert_eq!(cfg["f"], "cover");
+    }
+
+    #[test]
+    fn rive_inputs_follow_the_keys_but_never_reveal_what_a_page_could_not_show() {
+        let (mut el, session) = rive_loop("rv_bind.riv", Some(RIVE_JUICE), true);
+        let cfg = |s: &SessionState| -> serde_json::Value { serde_json::from_str(s.active_media.read()[0].rive.as_deref().unwrap()).unwrap() };
+        assert!(cfg(&session).get("i").is_none(), "no key set: no input value");
+        rive_set(&session, "lamp", crate::state::StateValue::Bool(true));
+        rive_set(&session, "lvl", crate::state::StateValue::Int(3));
+        rive_set(&session, "_secret", crate::state::StateValue::Bool(true)); // reserved key
+        rive_set(&session, "pw", crate::state::StateValue::Int(1234)); // a password input's key
+        rive_set(&session, "label", crate::state::StateValue::Str("hello".to_string())); // a text value
+        el.render_frame();
+        let c = cfg(&session);
+        assert_eq!(c["i"], serde_json::json!({ "On": true, "Level": 3 }), "{c}");
+        // A string that reads as a boolean or a number is accepted; other text never is.
+        rive_set(&session, "lamp", crate::state::StateValue::Str("false".to_string()));
+        rive_set(&session, "lvl", crate::state::StateValue::Str("2.5".to_string()));
+        el.render_frame();
+        assert_eq!(cfg(&session)["i"], serde_json::json!({ "On": false, "Level": 2.5 }));
+        // The password key stays out even when the page also binds it as a plain key elsewhere.
+        assert!(cfg(&session)["i"].get("Pw").is_none() && cfg(&session)["i"].get("Hack").is_none() && cfg(&session)["i"].get("Str").is_none());
+    }
+
+    #[test]
+    fn rive_strict_motion_sends_a_static_frame_and_no_input_values() {
+        let (mut el, session) = rive_loop("rv_strict.riv", Some(RIVE_JUICE), true);
+        session.strict_motion.store(true, std::sync::atomic::Ordering::SeqCst);
+        rive_set(&session, "lamp", crate::state::StateValue::Bool(true));
+        el.render_frame();
+        let c: serde_json::Value = serde_json::from_str(session.active_media.read()[0].rive.as_deref().unwrap()).unwrap();
+        assert_eq!(c["x"], 1);
+        assert!(c.get("i").is_none(), "{c}");
+    }
+
+    #[test]
+    fn rive_inputs_attribute_is_bounded_and_filtered() {
+        let many: String = (0..40).map(|i| format!("In{i}=k{i}")).collect::<Vec<_>>().join("; ");
+        assert_eq!(super::parse_rive_inputs(&many).len(), 16);
+        let odd = super::parse_rive_inputs("a=_hidden; b=ok; c=has space; d=; =e; f=x/y; g=ok.key-1; h\u{7}=ok");
+        assert_eq!(odd, vec![("b".to_string(), "ok".to_string()), ("g".to_string(), "ok.key-1".to_string())]);
+        assert!(super::parse_rive_inputs(&format!("n={}", "k".repeat(65))).is_empty());
     }
 
     // ---- U.Scroll: scroll boxes (`overflow-y`), wheel routing, keyboard, anchoring ----------

@@ -278,6 +278,16 @@
             image-rendering: auto;
         }
 
+        /* Rive slot (U.Rive): the slot takes the pointer itself (the runtime turns pointer events
+           into state-machine inputs); the generic canvas rules above must not apply to it. */
+        #media-layer > .rive-slot { pointer-events: auto; }
+        .rive-slot canvas {
+            width: 100%; height: 100%;
+            image-rendering: auto;
+            cursor: default;
+            touch-action: manipulation;
+        }
+
         /* Full-screen Loading Overlay */
         .overlay {
             position: absolute;
@@ -643,6 +653,7 @@
 
         // ── Media helpers ──────────────────────────────────────────────────────
         function detectMediaType(bytes) {
+            if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x56 && bytes[3] === 0x45) return 'rive'; // "RIVE"
             if (bytes[0] === 0x89 && bytes[1] === 0x50) return 'image/png';
             if (bytes[0] === 0xFF && bytes[1] === 0xD8) return 'image/jpeg';
             if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return 'image/gif';
@@ -675,6 +686,124 @@
             return lottieLoading;
         }
 
+        // Rive player (U.Rive): `@rive-app/canvas` 2.50.0 (MIT, Canvas2D), served same-origin from
+        // /oxiui/vendor/ and loaded on first use, i.e. only when a `.riv` node is on screen. The wasm
+        // URL is set explicitly; the runtime's CDN fallback, threaded build and script network access
+        // are switched off (and `connect-src 'self'` would refuse them anyway).
+        let riveLoading = null;
+        function ensureRive() {
+            if (window.rive && window.rive.Rive) return Promise.resolve(window.rive);
+            if (!riveLoading) {
+                riveLoading = new Promise((resolve, reject) => {
+                    const sc = document.createElement('script');
+                    sc.src = 'oxiui/vendor/rive.js';
+                    sc.onload = () => {
+                        const R = window.rive;
+                        if (!R || !R.Rive) { riveLoading = null; reject(new Error('rive missing')); return; }
+                        R.RuntimeLoader.setWasmUrl(new URL('oxiui/vendor/rive.wasm', document.baseURI).href);
+                        R.RuntimeLoader.setWasmFallbackUrl(null);
+                        R.RuntimeLoader.setWasmThreadsUrl(null);
+                        R.RuntimeLoader.setScriptFetch(null);
+                        R.Rive.suppressDeprecationWarnings = ['default-state-machine'];
+                        resolve(R);
+                    };
+                    sc.onerror = () => { riveLoading = null; reject(new Error('rive player unavailable')); };
+                    document.head.appendChild(sc);
+                });
+            }
+            return riveLoading;
+        }
+        const RIVE_FITS = { 'contain': 'Contain', 'cover': 'Cover', 'fill': 'Fill', 'fit-width': 'FitWidth', 'fit-height': 'FitHeight', 'none': 'None', 'scale-down': 'ScaleDown' };
+        // The JSON tail of a 0x21 message (bytes after the 17 fixed ones): artboard "a", state
+        // machine "s", animation "m", fit "f", bound input values "i", static frame "x".
+        function parseRiveCfg(bytes, off) {
+            if (!bytes || bytes.length <= off) return {};
+            try {
+                const c = JSON.parse(new TextDecoder().decode(bytes.subarray(off)));
+                return (c && typeof c === 'object' && !Array.isArray(c)) ? c : {};
+            } catch (e) { return {}; }
+        }
+        // What identifies a Rive instance (a change rebuilds it); input values only update it.
+        function riveShape(cfg) { return JSON.stringify([cfg.a || null, cfg.s || null, cfg.m || null, cfg.f || null, cfg.x ? 1 : 0]); }
+        // Applies the bound input values that CHANGED since the last application: a click inside the
+        // animation may have flipped an input itself, and a refresh with the unchanged server value
+        // must not undo it. A trigger fires on a change (or when its key appears), never at load.
+        function applyRiveInputs(div, cfg) {
+            const R = window.rive, r = div.__rive;
+            div.__riveCfg = cfg;
+            if (!R || !r || !div.__riveSm || cfg.x || div.__riveStatic) return;
+            const want = cfg.i || {};
+            const last = div.__riveLast || (div.__riveLast = {});
+            let inputs = null;
+            for (const name of Object.keys(want)) {
+                const v = want[name];
+                if (name in last && last[name] === v) continue;
+                const had = name in last;
+                last[name] = v;
+                inputs = inputs || r.stateMachineInputs(div.__riveSm) || [];
+                const inp = inputs.find((i) => i.name === name);
+                if (!inp) continue;
+                if (inp.type === R.StateMachineInputType.Boolean) inp.value = (v === true || (typeof v === 'number' && v !== 0));
+                else if (inp.type === R.StateMachineInputType.Number) { if (typeof v === 'number' && isFinite(v)) inp.value = v; else if (typeof v === 'boolean') inp.value = v ? 1 : 0; }
+                else if (inp.type === R.StateMachineInputType.Trigger) { if (had || !div.__riveFirst) inp.fire(); }
+            }
+            div.dataset.riveInputs = JSON.stringify(last);
+        }
+        function spawnRiveElement(cached, css, cfg) {
+            const div = document.createElement('div');
+            div.className = 'rive-slot';
+            div.dataset.rive = 'loading';
+            div.style.cssText = css;
+            const cv = document.createElement('canvas');
+            div.appendChild(cv);
+            div.__riveShape = riveShape(cfg);
+            div.__riveCfg = cfg;
+            div.__riveStatic = !!cfg.x || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            // The slot takes the pointer, not the terminal canvas: give the keyboard focus back.
+            // The wheel belongs to the page (scrolling): pass it on to the terminal canvas.
+            div.addEventListener('wheel', (e) => { e.preventDefault(); canvas.dispatchEvent(new WheelEvent('wheel', e)); }, { passive: false });
+            div.addEventListener('pointerdown', () => { setTimeout(() => { try { canvas.focus({ preventScroll: true }); } catch (e) { /* gone */ } }, 0); });
+            ensureRive().then((R) => {
+                if (!div.isConnected) return; // gone before the player arrived
+                const opts = {
+                    buffer: cached.bytes.slice().buffer,
+                    canvas: cv,
+                    autoplay: !div.__riveStatic,
+                    enableRiveAssetCDN: false,
+                    layout: new R.Layout({ fit: R.Fit[RIVE_FITS[cfg.f] || 'Contain'], alignment: R.Alignment.Center }),
+                    onLoad: () => {
+                        if (!div.isConnected) { try { r.cleanup(); } catch (e) { /* gone */ } return; }
+                        div.__riveSm = cfg.s || null;
+                        r.resizeDrawingSurfaceToCanvas();
+                        // First application sets values and does not fire triggers (events, not state).
+                        div.__riveLast = {};
+                        div.__riveFirst = true;
+                        applyRiveInputs(div, div.__riveCfg);
+                        div.__riveFirst = false;
+                        div.dataset.rive = div.__riveStatic ? 'static' : 'playing';
+                        if (div.__riveStatic && typeof r.drawFrame === 'function') { try { r.drawFrame(); } catch (e) { /* no frame */ } }
+                        if (typeof ResizeObserver === 'function') {
+                            div.__riveRo = new ResizeObserver(() => { try { r.resizeDrawingSurfaceToCanvas(); } catch (e) { /* gone */ } });
+                            div.__riveRo.observe(div);
+                        }
+                    },
+                    onLoadError: (e) => { div.dataset.rive = 'failed'; console.warn('Rive load failed', e); },
+                };
+                if (cfg.a) opts.artboard = cfg.a;
+                if (cfg.s) opts.stateMachines = cfg.s;
+                else if (cfg.m) opts.animations = cfg.m;
+                const r = new R.Rive(opts);
+                div.__rive = r;
+                r.on(R.EventType.StateChange, (ev) => {
+                    div.dataset.riveState = String((ev && ev.data) || '');
+                    const h = div.__riveHistory || (div.__riveHistory = []);
+                    h.push(div.dataset.riveState);
+                    if (h.length > 50) h.shift();
+                });
+            }).catch((e) => { div.dataset.rive = 'failed'; console.warn('Rive player:', e); });
+            return div;
+        }
+
         // A coordinate refresh (0x21, empty message first) must not restart a playing animation or
         // reload a video, so the cleared elements wait hidden in a pool keyed by asset hash and the
         // refresh takes them back; whatever is not taken within the grace period is destroyed.
@@ -682,6 +811,8 @@
         let mediaSweep = null;
         function destroyMediaElement(el) {
             if (el.__anim) { try { el.__anim.destroy(); } catch (e) { /* already gone */ } }
+            if (el.__riveRo) { try { el.__riveRo.disconnect(); } catch (e) { /* gone */ } }
+            if (el.__rive) { try { el.__rive.cleanup(); } catch (e) { /* already gone */ } el.__rive = null; }
             el.remove();
         }
         function sweepMediaPool() {
@@ -853,11 +984,13 @@
             setTextFields(tf);
         }
 
-        function spawnMediaElement(cached, col, row, w, h) {
+        function spawnMediaElement(cached, col, row, w, h, cfg) {
             const l = col * cellW, t = row * cellH;
             const pw = w * cellW, ph = h * cellH;
             const css = `left:${l}px;top:${t}px;width:${pw}px;height:${ph}px;`;
-            if (cached.type === 'lottie') {
+            if (cached.type === 'rive') {
+                return spawnRiveElement(cached, css, cfg || {});
+            } else if (cached.type === 'lottie') {
                 const div = document.createElement('div');
                 div.className = 'lottie-slot';
                 div.dataset.lottie = 'loading';
@@ -884,16 +1017,24 @@
             }
         }
 
-        function addMediaToLayer(hash, col, row, width, height) {
+        function addMediaToLayer(hash, col, row, width, height, cfg) {
             const cached = mediaCache[hash];
             if (!cached) return;
             let el = null;
             const pooled = mediaPool.get(hash);
+            // A pooled Rive slot is reused only for the same artboard / state machine / fit, so the
+            // animation (and the state machine's own state) survives a coordinate refresh; its bound
+            // input values are updated in place.
+            let at = -1;
             if (pooled && pooled.length) {
-                el = pooled.shift();
+                at = cached.type === 'rive' ? pooled.findIndex((e) => e.__riveShape === riveShape(cfg || {})) : 0;
+            }
+            if (at >= 0) {
+                el = pooled.splice(at, 1)[0];
                 el.style.cssText = `left:${col * cellW}px;top:${row * cellH}px;width:${width * cellW}px;height:${height * cellH}px;`;
+                if (cached.type === 'rive') applyRiveInputs(el, cfg || {});
             } else {
-                el = spawnMediaElement(cached, col, row, width, height);
+                el = spawnMediaElement(cached, col, row, width, height, cfg);
                 mediaLayer.appendChild(el);
             }
             activeMedia.push({ hash, col, row, width, height, element: el });
@@ -1116,6 +1257,9 @@
                     localPump();
                     return;
                 }
+                // A Rive file reaches the player only after the core validated it (header, size) and
+                // mounted it: the core then hands the node to the overlay instead of drawing the toggle.
+                if (/\.riv$/i.test(rel) && !app.mount_asset(rel, bytes)) return;
                 const msg = new Uint8Array(9 + bytes.length);
                 msg[0] = 0x20;
                 msg.set(keyBytes, 1);
@@ -1335,7 +1479,10 @@
                     const hash = mediaKey(bytes, 1);
                     const mediaBytes = bytes.subarray(9);
                     const type = detectMediaType(mediaBytes);
-                    if (type === 'lottie') {
+                    if (type === 'rive') {
+                        // Kept as bytes: every instance hands its own copy to the runtime.
+                        mediaCache[hash] = { url: null, type, json: null, bytes: mediaBytes.slice() };
+                    } else if (type === 'lottie') {
                         try {
                             const json = JSON.parse(new TextDecoder().decode(mediaBytes).replace(/^\uFEFF/, ''));
                             mediaCache[hash] = { url: null, type, json };
@@ -1361,7 +1508,7 @@
                     const row    = ((bytes[11] | (bytes[12] << 8)) << 16) >> 16;
                     const width  = bytes[13] | (bytes[14] << 8);
                     const height = bytes[15] | (bytes[16] << 8);
-                    addMediaToLayer(hash, col, row, width, height);
+                    addMediaToLayer(hash, col, row, width, height, bytes.length > 17 ? parseRiveCfg(bytes, 17) : null);
                 }
                 return;
             }
