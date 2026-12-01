@@ -64,7 +64,7 @@ const MOD_SKIP: u8 = 8;
 /// protocol error. Each cap is several times the largest real list (a 4K grid is about 43 k
 /// cells) and keeps the worst-case decoded list near 40 MiB and its paint under about two seconds
 /// on a software rasteriser. Shared by the native and the browser client.
-pub const MAX_ITEMS: usize = 200_000;
+pub const MAX_ITEMS: usize = 262_144;
 /// Total grid cells over all `CellGrid` items of one list.
 pub const MAX_CELLS: usize = 400_000;
 /// Total glyphs over all text items of one list.

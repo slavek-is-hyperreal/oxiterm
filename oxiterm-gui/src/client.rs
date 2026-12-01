@@ -37,6 +37,8 @@ pub struct Client {
     list: Option<DisplayList>,
     frames: u64,
     closed: Option<Closed>,
+    /// Origin the connection was made to (tokens issued by `0x35` are stored under it).
+    origin: Option<String>,
 }
 
 impl Client {
@@ -53,10 +55,11 @@ impl Client {
         let grid = grid_for(phys.0, phys.1, scale);
         let mobile = f64::from(phys.0) / scale < MOBILE_MAX_LOGICAL_WIDTH;
         let mut hello = vec![proto::caps(), proto::resize(grid.0, grid.1), proto::viewport(mobile)];
-        if let Ok(tok) = std::env::var("OXITERM_APP_TOKEN") {
-            if !tok.is_empty() {
-                hello.push(proto::app_token(&tok));
-            }
+        let parsed = url::Url::parse(&endpoint).map_err(|e| format!("bad --connect URL: {e}"))?;
+        // Decided here, synchronously: the token is bound to the origin and never goes out over
+        // cleartext to a non-loopback host.
+        if let Some(tok) = crate::token::token_for(&parsed) {
+            hello.push(proto::app_token(&tok));
         }
         if let Some(p) = page {
             hello.push(proto::navigate(p));
@@ -74,6 +77,7 @@ impl Client {
             list: None,
             frames: 0,
             closed: None,
+            origin: crate::token::origin_of(&parsed),
         })
     }
 
@@ -132,6 +136,9 @@ impl Client {
     /// Drains the network. Returns true when a new list arrived.
     pub fn pump(&mut self) -> bool {
         let mut fresh = false;
+        if let (Some(t), Some(o)) = (self.conn.take_token(), &self.origin) {
+            crate::token::save(o, &t);
+        }
         for ev in self.conn.poll() {
             match ev {
                 NetEvent::Frame(l) => {
@@ -155,6 +162,11 @@ impl Client {
     }
     pub fn button(&mut self, button: Button, pressed: bool, mods: Mods) {
         let m = self.input.button(button, pressed, mods);
+        self.send_all(m);
+    }
+    /// The window lost focus: a held button is released and the modifier state is dropped.
+    pub fn focus_lost(&mut self) {
+        let m = self.input.focus_lost();
         self.send_all(m);
     }
     pub fn wheel(&mut self, delta_y: f64, mods: Mods) {

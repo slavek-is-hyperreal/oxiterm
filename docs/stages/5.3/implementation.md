@@ -49,8 +49,36 @@ driver (R7 / RADV, Pi V3D) loads different libraries and is not measured here. T
 
 ## Licence gate
 
-`deny.toml` allows MIT, Apache-2.0 (with LLVM exception), BSD-2/3, ISC, Zlib, Unicode-3.0 only. CI job
-`licences` runs `cargo deny check licenses`.
+`deny.toml` allows MIT, Apache-2.0 (with LLVM exception), BSD-2/3, ISC, Zlib, Unicode-3.0 globally.
+Everything else is a `crate =`-scoped exception, so a new licence is a conscious decision:
+
+* MPL-2.0 (owner decision 2026-12-01: file-level copyleft, does not reach the project) only for
+  `cssparser`, `cssparser-macros`, `dtoa-short`, `selectors` (the `scraper` stack of
+  `apps/oxiterm-reader`; not in the `oxiterm-gui` tree);
+* CDLA-Permissive-2.0 for `webpki-roots` (not in the GUI tree: the GUI uses the platform roots),
+  NCSA for `libfuzzer-sys` (reached through `image -> ravif -> rav1e`), CC0-1.0 for `notify`. All
+  permissive; they go beyond the MPL decision, so the owner should acknowledge them.
+
+The GUI tree has no GPL, LGPL, AGPL or MPL crate (`self_cell` and `r-efi` are dual-licensed with a
+permissive option). CI job `licences` runs `cargo deny check licenses`.
+
+## Hardening after the BAD ACTOR round (2026-12-01)
+
+See `bad-actor-2026-12-01.md` (fix table at the end).
+
+* TLS: `tungstenite 0.24` + `rustls 0.23` (ring provider installed explicitly, platform roots), no
+  rustls 0.22 / webpki 0.102 in the lock. `oxiterm-server` stays on `tokio-tungstenite 0.21` (no TLS
+  there); it is a different crate and a different version.
+* Transport: connect, TLS and upgrade run on the net thread with a 8 s timeout, writes time out after
+  5 s, the outgoing queue holds 256 messages, WebSocket messages are capped at 32 MiB. One "latest
+  frame" slot, wakes coalesced.
+* Decoder limits (shared with the browser wasm client): 200 000 items, 400 000 cells, 400 000 glyphs,
+  200 000 path commands per list.
+* App token: bound to the origin (`OXITERM_APP_TOKEN_ORIGIN`, or loopback when unset), never sent over
+  `ws://` to a non-loopback host; `0x35` tokens are stored per origin in
+  `$OXITERM_GUI_TOKEN_FILE` (default `~/.config/oxiterm/gui-tokens`, mode 0600).
+* Input: a release outside the window and `Focused(false)` release the held button; back/forward are
+  not sent.
 
 ## Open
 

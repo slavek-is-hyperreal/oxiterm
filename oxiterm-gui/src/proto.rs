@@ -88,6 +88,11 @@ pub fn pointer(x: f32, y: f32, button: u8, action: u8, flags: u8) -> Vec<u8> {
     v
 }
 
+/// A token goes inside `ESC _ A ... ESC \\`: printable ASCII only, no ESC, bounded length.
+pub fn valid_token(t: &str) -> bool {
+    !t.is_empty() && t.len() <= 512 && t.bytes().all(|b| (0x21..0x7f).contains(&b))
+}
+
 /// A message from the server, as far as a thin client cares.
 #[derive(Debug)]
 pub enum ServerMsg {
@@ -95,6 +100,9 @@ pub enum ServerMsg {
     List(Box<DisplayList>),
     /// `0xFF`: the server ended the session (idle death or replaced).
     Gone(u8),
+    /// `0x35`: the server issued (or, empty, revoked) an app token. Already validated by
+    /// [`valid_token`].
+    Token(String),
     /// Everything else (`0x20`/`0x21` media, `0x30` announce, `0x32`..`0x35` notices, `0x37` ARIA).
     Ignored,
 }
@@ -112,6 +120,10 @@ pub fn parse_server(bytes: &[u8]) -> Result<ServerMsg, String> {
             let list = wire::decode(&out).map_err(|e| format!("0x36: decode: {e}"))?;
             Ok(ServerMsg::List(Box::new(list)))
         }
+        Some(0x35) => match std::str::from_utf8(&bytes[1..]) {
+            Ok(t) if t.is_empty() || valid_token(t) => Ok(ServerMsg::Token(t.to_string())),
+            _ => Ok(ServerMsg::Ignored),
+        },
         Some(0xFF) => Ok(ServerMsg::Gone(bytes.get(1).copied().unwrap_or(0))),
         _ => Ok(ServerMsg::Ignored),
     }

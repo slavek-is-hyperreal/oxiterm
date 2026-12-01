@@ -147,7 +147,7 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y xvfb xdotool imagemagick mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0 libxcursor1 libxi6
     - name: Headless tests (protocol, input mapping, live local server at two DPI scales)
-      run: cargo test -p oxiterm-gui --lib --test live_server -- --test-threads=1
+      run: cargo test -p oxiterm-gui --lib --test live_server --test bad_actor_53 --test fix_53 -- --test-threads=1
     - name: Window tests (Xvfb 1280x800 + lavapipe)
       run: scripts/gui-test.sh
 
