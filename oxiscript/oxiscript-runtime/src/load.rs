@@ -22,7 +22,7 @@
 
 use crate::capability::{CapabilityProvider, Grants};
 use crate::error::{Error, Result};
-use crate::limits::Limits;
+use crate::limits::{decide, LimitNotice, Limits, LimitsPolicy};
 use oxiscript_abi::exports::{self, ExportKind};
 use oxiscript_abi::idl::{IdlTy, Interface};
 use oxiscript_abi::layout::{ABI_MAJOR, ABI_MINOR};
@@ -37,6 +37,11 @@ use wasmi::{ExternType, FuncType, Module, Mutability, ValType};
 /// Result of a successful check: what to instantiate and with what.
 pub(crate) struct Plan {
     pub manifest: Manifest,
+    /// The limits this instance runs under: the host's own, adjusted by the program's request
+    /// as the host policy allows (never above the policy maxima).
+    pub limits: Arc<Limits>,
+    /// What the loader has to tell the embedder about those limits (partial grant, unlimited fuel).
+    pub notices: Vec<LimitNotice>,
     /// One provider per `needs` line, in manifest order.
     pub providers: Vec<Arc<dyn CapabilityProvider>>,
 }
@@ -366,7 +371,9 @@ fn declared_is_lie(wasm: &[u8], host_set: WasmFeatures) -> bool {
 
 pub(crate) fn check(
     module: &Module,
-    limits: &Limits,
+    host_limits: &Limits,
+    policy: &LimitsPolicy,
+    has_clock: bool,
     providers: &[Arc<dyn CapabilityProvider>],
     grants: &Grants,
 ) -> Result<Plan> {
@@ -383,12 +390,12 @@ pub(crate) fn check(
             "more than one `oxi.manifest` section",
         ));
     }
-    if section.data().len() > limits.max_manifest_bytes {
+    if section.data().len() > host_limits.max_manifest_bytes {
         return Err(Error::reject(
             "OXS-E0402",
             format!(
                 "manifest is larger than {} bytes",
-                limits.max_manifest_bytes
+                host_limits.max_manifest_bytes
             ),
         ));
     }
@@ -412,6 +419,14 @@ pub(crate) fn check(
             "profile `kernel` cannot run on the Wasm host",
         ));
     }
+
+    // 4b. resource request against the host policy (stage 8.Lim). Refused before anything is
+    // instantiated, so `oxi_init` never runs under limits the host did not grant.
+    let decision = decide(policy, host_limits, manifest.limits.as_ref(), has_clock).map_err(|detail| {
+        Error::reject("OXS-E0432", detail)
+    })?;
+    let effective = Arc::new(decision.effective);
+    let limits: &Limits = &effective;
 
     // 5. needs -> providers.
     let mut chosen: Vec<Arc<dyn CapabilityProvider>> = Vec::new();
@@ -635,6 +650,8 @@ pub(crate) fn check(
 
     Ok(Plan {
         manifest,
+        limits: Arc::clone(&effective),
+        notices: decision.notices,
         providers: chosen,
     })
 }

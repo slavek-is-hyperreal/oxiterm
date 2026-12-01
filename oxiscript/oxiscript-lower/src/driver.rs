@@ -33,6 +33,9 @@ pub struct Options {
     /// (`oxiscript_ir::opt`). `Options::default()` reads the environment variable `OXI_OPT`
     /// (`0` or `1`) when set, so a whole test suite can run at either level.
     pub opt_level: u8,
+    /// Resource request from the project manifest (`oxi.toml` `[limits]`, stage 8.Lim). A program
+    /// that also carries `@limits` on `main` is refused (`OXS-E0431`): one place per program.
+    pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
 }
 
 impl Default for Options {
@@ -45,6 +48,7 @@ impl Default for Options {
             max_instantiations: crate::MAX_INSTANCES,
             debug_runtime: false,
             opt_level: default_opt_level(),
+            limits: None,
         }
     }
 }
@@ -673,7 +677,21 @@ pub fn compile_program(
                 .collect(),
         ));
     }
+    // The resource request: the `@limits` attribute of the entry module's `main`, or the project's
+    // `[limits]` passed in `opts`; both at once is a conflict, never a silent winner.
+    let from_attr = oxiscript_check::limits_attr::request_of_module(&oxiscript_syntax::parse_module(src).0);
+    let limits = match (from_attr, opts.limits.filter(|l| !l.is_empty())) {
+        (Some(_), Some(_)) => {
+            return Err(Diagnostics(vec![Diagnostic::new(
+                "OXS-E0431",
+                "the program asks for resources twice: `@limits` on `main` and `[limits]` in oxi.toml".to_string(),
+                None,
+            )]));
+        }
+        (a, b) => a.or(b),
+    };
     let copts = oxiscript_wasm::CompileOptions {
+        limits,
         interfaces: interfaces.to_vec(),
         needs: Some(needs.clone()),
         runtime: opts.runtime,

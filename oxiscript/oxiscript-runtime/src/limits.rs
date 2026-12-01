@@ -49,6 +49,17 @@ pub struct Limits {
     pub max_pending_releases: usize,
     /// Largest `oxi.manifest` section.
     pub max_manifest_bytes: usize,
+    /// Fuel metering as a *limit* is off (stage 8.Lim, D-44): no call ever runs out of fuel. NEVER
+    /// the default. The engine keeps counting instructions only to tick the wall clock (a
+    /// Wasm engine cannot interrupt a loop without it), so the wall-clock limit
+    /// (`call_wall_micros`, forced to `unlimited_wall_micros` when it is 0) and the memory limit
+    /// always stay; a host without a clock refuses to build such an instance (`OXS-E0432`).
+    /// Set by the operator here, or granted to a program that asked for `fuel: "unlimited"` when
+    /// [`LimitsPolicy::allow_unlimited`] says so.
+    pub unlimited_fuel: bool,
+    /// Wall-time cap of one guest call (microseconds) applied when fuel is unlimited and
+    /// `call_wall_micros` is 0. Must be at least 1.
+    pub unlimited_wall_micros: u64,
 }
 
 impl Default for Limits {
@@ -70,6 +81,171 @@ impl Default for Limits {
             call_wall_micros: 0,
             max_pending_releases: 1024,
             max_manifest_bytes: 4096,
+            unlimited_fuel: false,
+            unlimited_wall_micros: 60_000_000,
         }
     }
+}
+
+/// What the host does with a request above its maxima (or one it cannot honour, such as unlimited
+/// fuel without a clock). A request is only ever *granted up to* the maximum, in every mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PolicyMode {
+    /// Refuse the program with `OXS-E0432` (the default: the author learns at once).
+    #[default]
+    Refuse,
+    /// Grant the maximum silently (the decision still records what was asked).
+    Grant,
+    /// Grant the maximum and report `OXS-W0430` with the requested and granted values.
+    GrantLess,
+}
+
+/// The host's side of a resource request: maxima and what to do above them. The default derives
+/// from the host's [`Limits`] (a program may ask for less than the host default, never for more)
+/// and never allows unlimited fuel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LimitsPolicy {
+    pub max_fuel_per_call: u64,
+    pub max_pump_fuel: u64,
+    pub max_memory_pages: u32,
+    /// A request for `fuel: "unlimited"` may be granted (needs a clock; see
+    /// [`Limits::unlimited_fuel`]). Off by default and in every shared host.
+    pub allow_unlimited: bool,
+    pub mode: PolicyMode,
+}
+
+impl LimitsPolicy {
+    /// Maxima equal to `l` (requests can only lower), unlimited not allowed, mode `Refuse`.
+    pub fn from_limits(l: &Limits) -> LimitsPolicy {
+        LimitsPolicy {
+            max_fuel_per_call: l.fuel_per_call,
+            max_pump_fuel: l.pump_fuel,
+            max_memory_pages: l.max_memory_pages,
+            allow_unlimited: false,
+            mode: PolicyMode::Refuse,
+        }
+    }
+}
+
+/// Severity of a [`LimitNotice`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeLevel {
+    /// Information the operator should see (unlimited fuel is on).
+    Notice,
+    /// A request was granted in part (`OXS-W0430`).
+    Warning,
+}
+
+/// One thing the loader tells the embedder about the limits of a new instance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LimitNotice {
+    pub level: NoticeLevel,
+    /// `OXS-W0430` for a partial grant; `None` for the unlimited-fuel start-up notice.
+    pub code: Option<&'static str>,
+    pub message: String,
+}
+
+/// The loader's decision for one module.
+#[derive(Clone, Debug)]
+pub struct LimitsDecision {
+    pub effective: Limits,
+    pub notices: Vec<LimitNotice>,
+}
+
+const PAGE_BYTES: u64 = 65_536;
+
+/// Compare a request with the policy. `base` is the host's own limits (what a program without a
+/// request gets); `has_clock` says whether wall-clock limits can be enforced. `Err` is the text of
+/// the refusal (`OXS-E0432`), naming the requested and the allowed value.
+pub fn decide(
+    policy: &LimitsPolicy,
+    base: &Limits,
+    req: Option<&oxiscript_abi::limits::LimitsRequest>,
+    has_clock: bool,
+) -> Result<LimitsDecision, String> {
+    use oxiscript_abi::limits::{FuelRequest, PAGES_PER_MIB};
+    let mut eff = base.clone();
+    let mut notices: Vec<LimitNotice> = Vec::new();
+    let mut shortfalls: Vec<String> = Vec::new();
+    // `unlimited` needs the wall clock to stay enforceable
+    let unlimited_ok = |why_not: &mut Option<String>| -> bool {
+        if !has_clock {
+            *why_not = Some("this host has no clock, so an unlimited run could not be stopped by the wall-clock limit".into());
+            return false;
+        }
+        if !policy.allow_unlimited {
+            *why_not = Some("this host does not allow unlimited fuel (the maximum is ".to_string() + &policy.max_fuel_per_call.to_string() + ")");
+            return false;
+        }
+        true
+    };
+    if let Some(r) = req {
+        match r.fuel {
+            Some(FuelRequest::Finite(n)) if n <= policy.max_fuel_per_call => eff.fuel_per_call = n,
+            Some(FuelRequest::Finite(n)) => {
+                shortfalls.push(format!("fuel {n}, this host allows at most {}", policy.max_fuel_per_call));
+                eff.fuel_per_call = policy.max_fuel_per_call;
+            }
+            Some(FuelRequest::Unlimited) => {
+                let mut why = None;
+                if unlimited_ok(&mut why) {
+                    eff.unlimited_fuel = true;
+                } else {
+                    shortfalls.push(format!("fuel unlimited, {}", why.unwrap_or_default()));
+                    eff.fuel_per_call = policy.max_fuel_per_call;
+                }
+            }
+            None => {}
+        }
+        if let Some(n) = r.pump_fuel {
+            if n <= policy.max_pump_fuel {
+                eff.pump_fuel = n;
+            } else {
+                shortfalls.push(format!("pump_fuel {n}, this host allows at most {}", policy.max_pump_fuel));
+                eff.pump_fuel = policy.max_pump_fuel;
+            }
+        }
+        if let Some(mib) = r.memory_mib {
+            let pages = u64::from(mib) * u64::from(PAGES_PER_MIB);
+            if pages <= u64::from(policy.max_memory_pages) {
+                eff.max_memory_pages = pages as u32;
+            } else {
+                let allowed_mib = u64::from(policy.max_memory_pages) * PAGE_BYTES / (1 << 20);
+                shortfalls.push(format!("memory {mib} MiB, this host allows at most {allowed_mib} MiB"));
+                eff.max_memory_pages = policy.max_memory_pages;
+            }
+        }
+    }
+    if !shortfalls.is_empty() {
+        match policy.mode {
+            PolicyMode::Refuse => return Err(shortfalls.join("; ")),
+            PolicyMode::Grant => {}
+            PolicyMode::GrantLess => notices.push(LimitNotice {
+                level: NoticeLevel::Warning,
+                code: Some("OXS-W0430"),
+                message: format!("{}; granted the host maximum instead", shortfalls.join("; ")),
+            }),
+        }
+    }
+    if eff.unlimited_fuel {
+        // The invariant of D-44: unlimited fuel never runs without a wall-clock limit.
+        if !has_clock {
+            return Err("fuel unlimited, but this host has no clock, so the wall-clock limit could not be enforced".into());
+        }
+        if eff.call_wall_micros == 0 {
+            eff.call_wall_micros = base.unlimited_wall_micros.max(1);
+        }
+        eff.fuel_per_call = u64::MAX;
+        eff.pump_fuel = u64::MAX;
+        notices.push(LimitNotice {
+            level: NoticeLevel::Notice,
+            code: None,
+            message: format!(
+                "fuel is UNLIMITED for this program: no instruction budget; the wall-clock limit ({} ms per call) and the memory limit ({} MiB) still apply",
+                eff.call_wall_micros / 1000,
+                u64::from(eff.max_memory_pages) * PAGE_BYTES / (1 << 20)
+            ),
+        });
+    }
+    Ok(LimitsDecision { effective: eff, notices })
 }
