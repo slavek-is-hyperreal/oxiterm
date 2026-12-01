@@ -227,7 +227,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S5 | todo | — |
 | 8.Lim | todo | — |
 | 8.Draw | todo | — |
-| 8.W2 | done | 2026-11-30, 398a9f3 |
+| 8.W2 | in-progress (course v2: slices 0-2 in review; old course done 2026-11-30, 398a9f3) | course v2 slices 0-2 on branch worktree-agent-a530d877f5edae021, 2026-12-01 |
 | 8.W2d | todo | — |
 | 8.W3 | todo | — |
 | 8.Blog | todo | — |
@@ -554,11 +554,12 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Depends on: [8.S1](#s-8-s1). Status: todo.
 
 <a id="s-8-w2"></a>
-#### 8.W2 Playground lessons and course levels 0-2 (todo)
+#### 8.W2 Playground lessons and course levels 0-2 (done; course v2: slices 0-2 in review)
 
 - Generated from the docs (owner 2026-11-26), never hand-copied: changelog page from `CHANGELOG.md`, standard library reference from `docs/oxiscript/std.md`, one page per reason code from `oxiscript-abi/registry/codes.txt` (linked from playground diagnostics), "differences from TypeScript" from the AGENTS.md template core, `/llms.txt` served as is; English with a note on the Polish site until the course is translated.
 - Scope: playground runs code (Run exists, [8.Run](#s-8-run)); 3-5 level-0 lessons then levels 0-2 (Zero, Apprentice, Craftsman) in PL and EN (LA after owner review), each lesson text + editor + run + grading by tests and laws; every solution checked in CI; playground limits fixed: per-call panic isolation, live output, `${f64}` after 8.M-link, compiler messages translated on the site from a message catalog ([D-45](#d-45): diagnostics gain named arguments in JSON; `pl` and `en` catalogs; the compiler itself stays English) [R2-130, R2-132]; Lighthouse and PageSpeed measurements are `U.Sites` ([oxiui.md](oxiui.md#s-u-sites)) [R2-129]. Site infrastructure (deploy, CSP, HSTS, roadmap generator) is [U.Sites](oxiui.md#s-u-sites).
 - Gate: level-0 lessons pass the CI check of their solutions; works on a phone. Depends on: [8.Std](#s-8-std), [8.M-link](#s-8-m-link). Status: todo.
+- Course v2 ([D-46](#d-46), plan `docs/research/course-plan-v2.md`): slices 0-2 (shared infrastructure) in review: glossary and its CI, grader G1-G4/G10/G14 and the S0 wrapper, step engine (predict, trace, Parsons, faded), the two hint ladders with the fix only as the last rung, one proof lesson per course (kids K1.1, adults A0.1). Next: slice 3 telemetry, then content (slices 4-8).
 
 <a id="s-8-w2d"></a>
 #### 8.W2d Course with drawing (todo; owner 2026-11-30, D-43)
