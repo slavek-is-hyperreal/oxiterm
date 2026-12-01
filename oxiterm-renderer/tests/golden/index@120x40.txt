@@ -36,7 +36,7 @@ size 120x40
 |                     │                                      │|
 |                     └──────────────────────────────────────┘|
 ||
-|                      OxiTerm v0.7.0 — Open Source (MIT / Apache 2.0)github.com/slavek-is-hyperreal/oxiterm >|
+|                      OxiTerm v0.7.1 — Open Source (MIT / Apache 2.0)github.com/slavek-is-hyperreal/oxiterm >|
 ||
 ||
 ||

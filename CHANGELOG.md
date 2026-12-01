@@ -112,6 +112,21 @@ First OxiScript release. **Nothing is guaranteed before 1.0.0**: syntax, semanti
 - In the playground only `host:log` and `host:state` exist; nothing persists between runs.
 - Two parser/formatter oracles (comment re-attachment, an E0006 no-op fix) still need a multi-seed check.
 
+## [0.7.1] — OxiTerm / OxiUI — 2026-12-01
+
+Owner release (asked to publish the sites with the new course now, before the 5555-line step of stage U.Ver). Git tag: `v0.7.1`; every crate `oxiterm-*` is 0.7.1. A `v*` tag also deploys oxiscript.slavekm.pl and slavekm.pl.
+
+### New
+- **Native window (5.3, 5.4):** `oxiterm-gui --connect ws(s)://...` paints the display-list stream through the GPU sink on a real window (winit + wgpu), with pointer, wheel, keyboard and Tab, hover, IME text, resize and HiDPI scales; pixel-identical to the headless render on lavapipe and on an AMD R7 260X. Licence gate in CI (`cargo deny`).
+- **Scroll boxes (U.Scroll):** `overflow-y: hidden | scroll | auto` with a scrollbar, wheel, touch and keys, `scroll-anchor: end`; the AI chat demo shows the whole conversation.
+- **AI chat demo (U.ChatDemo):** bring-your-own Gemini key, kept in the browser; `host:http@1` with an allow-list and `host:storage@1` for page scripts.
+- **Archaic terminals (U.Archaic):** levels A0-A5 from truecolor down to a teletype (plain text, numbered choices), decided by the server.
+- **Sites:** course v2 groundwork (two courses, children and adults, with prediction, tracing, Parsons and a hint ladder; first lessons K1.1 and A0.1), readable reference pages (standard library, Differences from TypeScript), roadmap updates.
+
+### Fixed
+- Rounded windows: the background no longer spills past the rounded frame (browser, GPU and CPU painters agree); the % buttons of the showcase fit their panel; a dragged window stays inside its parent (`drag-bounds="none"` to opt out).
+- Security (BAD ACTOR rounds, Opus): a teletype session could print a password field's value; a page whose script died could forward page state to the App Server; the display-list decoder could be made to allocate gigabytes from a small message (also in the browser client); the native client's TLS stack moved to rustls 0.23; tokens are bound to their origin. SVG text renders with the bundled font only.
+
 ## [0.7.0] — OxiTerm / OxiUI — 2026-11-30
 
 First OxiTerm/OxiUI release since 0.6.0 (owner decision: the next OxiUI version is 0.7.0; later versions follow the OxiScript 5555-line rule, stage U.Ver). Git tag: `v0.7.0`. Every crate `oxiterm-*` is now 0.7.0.
