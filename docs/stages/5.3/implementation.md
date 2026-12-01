@@ -69,7 +69,7 @@ See `bad-actor-2026-12-01.md` (fix table at the end).
 * TLS: `tungstenite 0.24` + `rustls 0.23` (ring provider installed explicitly, platform roots), no
   rustls 0.22 / webpki 0.102 in the lock. `oxiterm-server` stays on `tokio-tungstenite 0.21` (no TLS
   there); it is a different crate and a different version.
-* Transport: connect, TLS and upgrade run on the net thread with a 8 s timeout, writes time out after
+* Transport: connect runs on a connect thread (never the window thread): 8 s TCP connect timeout and an 8 s read timeout per read during TLS and the upgrade, writes time out after
   5 s, the outgoing queue holds 256 messages, WebSocket messages are capped at 32 MiB. One "latest
   frame" slot, wakes coalesced.
 * Decoder limits (shared with the browser wasm client): 200 000 items, 400 000 cells, 400 000 glyphs,
