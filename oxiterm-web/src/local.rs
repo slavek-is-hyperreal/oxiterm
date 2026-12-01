@@ -423,6 +423,9 @@ impl LocalSession {
             msg.extend_from_slice(&m.y.to_le_bytes());
             msg.extend_from_slice(&m.width.to_le_bytes());
             msg.extend_from_slice(&m.height.to_le_bytes());
+            if let Some(rive) = &m.rive {
+                msg.extend_from_slice(rive.as_bytes());
+            }
             self.messages.push(msg);
         }
     }
@@ -432,12 +435,18 @@ impl LocalSession {
     /// as for media) and [`mount_asset`](Self::mount_asset) it.
     fn request_diagram_files(&mut self) {
         let page = self.session.current_page.read().clone().unwrap_or_default();
+        // `.riv` files too: the page fetches them (the server validates the header), mounts them
+        // here (validated again), and only then does the core hand the node to the Rive overlay.
         let srcs: Vec<String> = self
             .el
             .doc
             .arena
             .iter()
-            .filter(|(_, n)| n.tag == oxiterm_proto::dom::NodeTag::Diagram)
+            .filter(|(_, n)| match n.tag {
+                oxiterm_proto::dom::NodeTag::Diagram => true,
+                oxiterm_proto::dom::NodeTag::Img => n.attrs.src.as_deref().is_some_and(|s| s.to_ascii_lowercase().ends_with(".riv")),
+                _ => false,
+            })
             .filter_map(|(_, n)| n.attrs.src.clone())
             .collect();
         for src in srcs {
@@ -456,8 +465,12 @@ impl LocalSession {
     pub fn mount_asset(&mut self, rel: &str, bytes: &[u8]) -> bool {
         const MAX_MOUNT: usize = 256 * 1024;
         const MAX_FILES: usize = 64;
-        const MAX_TOTAL: usize = 4 * 1024 * 1024;
-        if bytes.len() > MAX_MOUNT || media_rel_path("", rel).as_deref() != Some(rel) {
+        const MAX_TOTAL: usize = 8 * 1024 * 1024;
+        // A `.riv` is not text: it is mounted only when it passes the header validator, up to its
+        // own cap; the cell fallback of a refused file stays the procedural widget.
+        let is_riv = rel.to_ascii_lowercase().ends_with(".riv");
+        let cap = if is_riv { oxiterm_proto::riv::MAX_RIV_BYTES } else { MAX_MOUNT };
+        if bytes.len() > cap || media_rel_path("", rel).as_deref() != Some(rel) || (is_riv && !oxiterm_proto::riv::playable(bytes)) {
             return false;
         }
         if !oxiterm_renderer::render::renderer::VIRTUAL_FS.insert_capped(std::path::PathBuf::from(rel), bytes.to_vec(), MAX_FILES, MAX_TOTAL) {

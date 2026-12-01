@@ -185,6 +185,52 @@ fn rive_widget_is_drawn_as_cells_for_web_clients_and_follows_its_state() {
     assert!(on.cells.iter().any(|c| c.fg == blue || c.bg == blue), "toggled: blue track expected");
 }
 
+/// U.Rive: a real `.riv` plays only in a display-list client (GUI, local mode: `rive_overlay`),
+/// in a DOM overlay. Every other output, and a GUI client for a file that fails the header
+/// check, keeps drawing the procedural toggle.
+#[test]
+fn real_rive_file_keeps_the_toggle_fallback_except_for_an_overlay_client() {
+    let fx = Fx::new("rive_real");
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/assets/rive/juice.riv"), fx.app().join("assets/real.riv")).unwrap();
+    let draw = |src: &str, p: &TerminalProfile| render("img", src, 14, 3, p, Some(&fx.page_dir()), Some(&fx.app()));
+    let overlay = TerminalProfile { is_web: true, rive_overlay: true, ..Default::default() };
+    // Cell client (the default web client) and the plain terminal: the toggle, real file or not.
+    assert!(block_cells(&draw("../assets/real.riv", &web())) >= 10, "web cell client: fallback toggle expected");
+    assert!(block_cells(&draw("../assets/real.riv", &TerminalProfile::default())) >= 10, "SSH half blocks: fallback toggle expected");
+    // A display-list client with the player: nothing in the cells under the overlay ...
+    assert!(blank(&draw("../assets/real.riv", &overlay)), "the overlay client draws no cells for a playable .riv");
+    // ... but a file the validator refuses (a 12-byte stub) keeps the widget.
+    assert!(block_cells(&draw("../assets/toggle.riv", &overlay)) >= 10, "a stub must keep the fallback");
+    assert!(Renderer::rive_overlay_playable("../assets/real.riv", Some(&fx.page_dir()), Some(&fx.app())));
+    assert!(!Renderer::rive_overlay_playable("../assets/toggle.riv", Some(&fx.page_dir()), Some(&fx.app())));
+    assert!(!Renderer::rive_overlay_playable("../assets/a.png", Some(&fx.page_dir()), Some(&fx.app())));
+    assert!(!Renderer::rive_overlay_playable("../../outside/x.riv", Some(&fx.page_dir()), Some(&fx.app())), "outside the app base");
+    // A replaced file is checked again (the verdict is cached by size and mtime, not forever).
+    let swap = fx.app().join("assets/swap.riv");
+    std::fs::write(&swap, b"RIVE-STUB-01").unwrap();
+    assert!(!Renderer::rive_overlay_playable("../assets/swap.riv", Some(&fx.page_dir()), Some(&fx.app())));
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/assets/rive/juice.riv"), &swap).unwrap();
+    assert!(Renderer::rive_overlay_playable("../assets/swap.riv", Some(&fx.page_dir()), Some(&fx.app())));
+}
+
+#[cfg(feature = "native-media")]
+#[test]
+fn oversized_or_special_rive_files_are_never_playable() {
+    let fx = Fx::new("rive_big");
+    let mut big = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/assets/rive/juice.riv")).unwrap();
+    big.resize(oxiterm_proto::riv::MAX_RIV_BYTES + 1, 0);
+    std::fs::write(fx.app().join("assets/big.riv"), &big).unwrap();
+    assert!(!Renderer::rive_overlay_playable("../assets/big.riv", Some(&fx.page_dir()), Some(&fx.app())));
+    std::fs::create_dir(fx.app().join("assets/dir.riv")).unwrap();
+    assert!(!Renderer::rive_overlay_playable("../assets/dir.riv", Some(&fx.page_dir()), Some(&fx.app())));
+    #[cfg(unix)]
+    {
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/assets/rive/juice.riv"), fx.root.join("outside/real.riv")).unwrap();
+        std::os::unix::fs::symlink(fx.root.join("outside/real.riv"), fx.app().join("assets/link.riv")).unwrap();
+        assert!(!Renderer::rive_overlay_playable("../assets/link.riv", Some(&fx.page_dir()), Some(&fx.app())), "a symlink out of the base");
+    }
+}
+
 // ---- SSH terminals (cell sink): Kitty, Sixel, half blocks ------------------------------------
 
 #[cfg(feature = "native-media")]

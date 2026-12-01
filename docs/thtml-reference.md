@@ -38,7 +38,7 @@ OxiTerm supports nine tags (`<screen>` root plus 8 child tags). Using an unknown
 | `<text>` | Inline text | None (text only) | Displays text content. Supports Unicode, double-width characters (CJK), and emojis. Wraps onto multiple rows with `wrap: word` (see TCSS reference). |
 | `<input>` | Text field | None | Used to collect user input. Requires the `bind-value` attribute. |
 | `<button>` | Interactive button | None (text only) | Focusable keyboard node; triggers the action defined in `event-htmx`. |
-| `<img>` | Image or animation | None | Displays SVG, PNG, JPG files and Lottie animations (`.json`). |
+| `<img>` | Image or animation | None | Displays SVG, PNG, JPG files, Lottie animations (`.json`) and Rive animations (`.riv`, see §4a). |
 | `<video>` | Video player | None | Play video files smoothly in the background. Requires `ffmpeg` in the system. |
 | `<for>` | Loop template | One template child | Repeats its child once per element of a `List` state value named by the `each` attribute (see §4). |
 | `<diagram>` | Diagram renderer | None | Renders Mermaid flowcharts as character cell grids with `minimap`, `crop`, or `fit` modes (see §12). |
@@ -82,11 +82,51 @@ The following attributes can be applied to any node type:
 | `<img>`, `<video>` | `src` | **Required.** Relative path to the resource file (relative to the directory containing the `.thtml` file). Paths are checked for Path Traversal attack attempts. |
 | `<img>`, `<video>` | `style` / TCSS | **Required.** Must declare explicit `width` (>0) and `height` (>0) inline or via TCSS class. Omission triggers a parsing error. |
 | `<img>`, `<video>` | `alt` | Textual description of the media element. It is the accessible label in `--a11y` mode and in the ARIA mirror (`0x37`) that GUI web clients (`?gui=1`) get, where the media node has role `img`; it is not painted. |
+| `<img>` (`.riv`) | `artboard`, `state-machine`, `animation`, `fit`, `rive-inputs` | Rive playback, see §4a. |
 | `<input>` | `placeholder` | Helper text displayed in the field when the input buffer is empty. |
 | `<input>` | `name` | Machine name of the input field, used as a label in the Accessibility Tree. |
 | `<input>` | `bind-value` | State key in `StateManager` where the typed text is saved **in real-time** (on every keystroke). |
 | `<input>` | `type` | Input type. When set to `"password"`, each character is displayed as a mask glyph (`*`) in the terminal. The actual value stored under `bind-value` is always the raw text, never masked. |
 | `<for>` | `each` | Name of a `List` state key. The `<for>` node's single template child is cloned once per list item; the literal `{item}` inside the template's text is replaced with that item's value. The list re-expands reactively when the state changes. |
+
+### 4a. Rive animations (`<img src="x.riv">`)
+
+The GUI web client (`?gui=1`) and browser local mode (`?local=1`) play real `.riv` files with the official runtime
+(`@rive-app/canvas` 2.50.0, MIT, vendored at `/oxiui/vendor/`, loaded lazily the first time a `.riv` node is on
+screen). Cell mode (the default web client), SSH and every other output keep a terminal fallback: the procedural
+toggle widget drawn in half-block cells. The same fallback is drawn for a `.riv` that fails the server's header
+check (a stub, a truncated or oversized file, a file of another format version).
+
+```html
+<img src="assets/rive/light_switch.riv" state-machine="Switch" rive-inputs="On=lamp" fit="contain"
+     alt="A light switch" style="width: 14; height: 6;" />
+```
+
+| Attribute | Meaning |
+|---|---|
+| `artboard` | Artboard to show (default: the file's default artboard). |
+| `state-machine` | State machine to run. Without it the artboard's first linear animation plays. |
+| `animation` | Linear animation to loop when no `state-machine` is named. |
+| `fit` | `contain` (default), `cover`, `fill`, `fit-width`, `fit-height`, `none`, `scale-down`. |
+| `rive-inputs` | State-machine inputs bound to page-state keys: `Input=key; Other=key2` (at most 16). The server (App Server, `event-htmx` replies, OxiScript, `POST /sessions/{id}/patch`) changes the key, the animation follows. A boolean input takes a `true`/`false` (or 0/non-0) value, a number input a number, a trigger fires whenever its key changes (not at load). |
+
+Pointer events (hover, press, release) inside the node go to the state machine itself, so a Rive listener (a click
+that flips a switch) works without any round trip. Input values are applied only when they *change*, so a click
+inside the animation is not undone by the next frame carrying the old key value.
+
+Rules and limits:
+
+* A bound key is sent to the browser only when a page could show it anyway: never a `_`-prefixed (reserved) key, never a
+  key a `type="password"` input binds, only a boolean or a number (a `"true"` / `"3"` string counts), and only while
+  the node is on screen (hidden by `bind-show`, scrolled out of a box or off the page: nothing is sent). Keys must be plain identifiers
+  (`A-Z a-z 0-9 _ . -`, up to 64 characters).
+* Files: only from the app directory, at most 4 MiB, and the header must pass `oxiterm_proto::riv::validate`
+  (magic `RIVE`, file-format major version 7, a sane property table, and a body that starts with the `Backboard` object every exported file starts with; so a hand-made stub with a valid-looking header is refused too). Anything else is not sent to the browser.
+* No network from the runtime: the wasm is loaded from the page's own origin (`oxiui/vendor/rive.wasm`), the runtime's CDN
+  fallbacks, threaded build and script network access are switched off, and the page's `connect-src` does not allow others.
+* `prefers-reduced-motion: reduce` in the browser, or the operator's `OXITERM_STRICT_MOTION=1`, shows a static frame:
+  nothing plays and no input value is applied (strict mode additionally sends none; in local mode the server puts the flag in `pages.json` and the page enforces it, since the core runs in the browser there).
+* Samples to try: `examples/assets/rive/` (rive-runtime test files, MIT; `examples/demos/rive.thtml` plays all four).
 
 ---
 
