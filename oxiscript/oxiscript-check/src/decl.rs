@@ -20,7 +20,7 @@ fn is_reserved_wasm_export(n: &str) -> bool {
     matches!(n, "main" | "memory" | "__heap_base" | "__data_end") || n.starts_with("oxi_") || n.starts_with("cb:")
 }
 
-const KNOWN_ATTRS: [&str; 8] = ["expect", "profile", "allow", "inline", "noinline", "export_name", "host", "intrinsic"];
+const KNOWN_ATTRS: [&str; 9] = ["expect", "profile", "allow", "inline", "noinline", "export_name", "host", "intrinsic", "rust"];
 
 impl<'a> Checker<'a> {
     // ---- environments -----------------------------------------------------
@@ -400,6 +400,12 @@ impl<'a> Checker<'a> {
                         self.err("OXS-E0123", a.span, &[("detail", "`@host` takes no arguments; the Wasm name comes from `@export_name(\"x\")`")]);
                     } else if what != "item" {
                         self.err("OXS-E0121", a.span, &[("detail", "`@host` applies only to an exported function of the entry module: `@host export function f(...)`")]);
+                    }
+                }
+                "rust" => {
+                    let all_str = a.args.iter().all(|x| x.key.is_none() && matches!(&x.value, AttrValue::Lit(l) if matches!(l.kind, LitKind::Str(_))));
+                    if a.args.is_empty() || !all_str || what != "item" {
+                        self.err("OXS-E0123", a.span, &[("detail", "`@rust` takes crate names and goes on `main`: `@rust(\"regex\", \"json\") export function main(...)`")]);
                     }
                 }
                 "inline" | "noinline" => {

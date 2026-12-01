@@ -1,0 +1,41 @@
+//! The trust-model notice for linked Rust crates (8.N, `docs/oxiscript/grammar.md` 2.7), printed by `oxi check`,
+//! `run` and `build` whenever a program links a `rust:` crate, and the `rust` object of the JSON report.
+
+use std::collections::BTreeSet;
+
+/// The sentence every notice starts with: what a linked crate keeps and what the building machine risks.
+pub const TRUST_MODEL: &str = "linked Rust crates run inside the Wasm sandbox (no syscalls, only the host: capabilities main was given, \
+unsafe code can corrupt only this module's memory, fuel meters CPU), but a crate's build script and proc-macros run natively \
+with full access to the building machine, and analyses of effects, laws and determinism do not cover the crate";
+
+/// Per bundled crate: what is linked, and what it brings at build time (measured, `docs/stages/8.N/implementation-slice1.md`).
+fn bundled(krate: &str) -> Option<&'static str> {
+    Some(match krate {
+        "miniz" => "rust:miniz = miniz_oxide, adler2 (no build script, no proc-macro, no unsafe outside crates that forbid it)",
+        "regex" => "rust:regex = regex, regex-automata, regex-syntax, aho-corasick, memchr (no build script, no proc-macro; unsafe in regex, regex-automata, aho-corasick, memchr)",
+        "json" => "rust:json = serde_json, serde_core, itoa, zmij, memchr (BUILD SCRIPTS in serde_json, serde_core, zmij, run natively; no proc-macro; unsafe in all of them)",
+        _ => return None,
+    })
+}
+
+/// The notice lines for `linked` (crate names without `rust:`), first the trust model, then one line per crate.
+pub fn lines(linked: &BTreeSet<String>) -> Vec<String> {
+    if linked.is_empty() {
+        return Vec::new();
+    }
+    let mut v = vec![format!("rust: {TRUST_MODEL} (grammar.md 2.7)")];
+    for c in linked {
+        if let Some(t) = bundled(c) {
+            v.push(format!("rust: {t}"));
+        }
+    }
+    v
+}
+
+/// The `rust` object of the JSON report (additive, schema stays 1): the opt-in, what is linked.
+pub fn json(opt_in: &BTreeSet<String>, linked: &BTreeSet<String>) -> serde_json::Value {
+    serde_json::json!({
+        "opt_in": opt_in,
+        "linked": linked,
+    })
+}

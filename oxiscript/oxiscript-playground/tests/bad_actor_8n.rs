@@ -1,8 +1,8 @@
-//! BAD ACTOR, stage 8.N slice 1 (`docs/stages/8.N/bad-actor-slice1.md`): a `rust:` import in the
-//! browser playground. The website bundle is built without the `rust-bridge` feature of
-//! `oxiscript-wasm`, so this must be a clear `OXS-E0604`, never a crash. Run it alone
-//! (`cargo test -p oxiscript-playground --test bad_actor_8n`): in a workspace-wide build Cargo
-//! unifies features and `oxiscript-cli` turns `rust-bridge` on, so the program compiles and runs.
+//! BAD ACTOR, stage 8.N slice 1 (`docs/stages/8.N/bad-actor-slice1.md`) and slice 2 (the conscious opt-in): a
+//! `rust:` import in the browser playground. The playground never links Rust crates unless its *operator*
+//! config allows it (`configure_rust`, a Rust call the page cannot make); the refusal is `OXS-E0412` at the
+//! check stage whichever way the binary was built (slice 1 gave `OXS-E0604` or a working program depending on
+//! Cargo feature unification, R2-02).
 
 use oxiscript_playground::run::{compile, run_json};
 
@@ -21,19 +21,19 @@ export function main(log: Log): void {
 "#;
 
 #[test]
-fn probe_bridge_playground_rust_import_is_e0604() {
-    match compile(SRC) {
-        Err(j) => {
-            assert!(j.contains("OXS-E0604"), "{j}");
-            assert!(j.contains("cannot link Rust crates"), "{j}");
-            let r = run_json(SRC, 4_000_000_000);
-            assert!(r.contains("OXS-E0604"), "{r}");
-        }
-        Ok(w) => {
-            // built together with `oxiscript-cli` (feature unification): the bridge is linked
-            assert!(w.len() > 200_000, "{} bytes", w.len());
-            let r = run_json(SRC, 4_000_000_000);
-            assert!(r.contains("\"true\""), "{r}");
-        }
-    }
+fn probe_bridge_playground_rust_import_is_refused_with_the_opt_in_code() {
+    let e = compile(SRC).expect_err("the playground must not link a Rust crate by default");
+    assert!(e.contains("OXS-E0412"), "{e}");
+    assert!(e.contains("not link Rust crates") || e.contains("opt-in"), "{e}");
+    let r = run_json(SRC, 4_000_000_000);
+    assert!(r.contains("OXS-E0412"), "{r}");
+    assert!(!r.contains("OXS-E0604"), "the answer must not depend on the build's features: {r}");
+}
+
+/// The attribute of the source is not an opt-in in the playground (a page would grant itself).
+#[test]
+fn probe_bridge_playground_main_attribute_does_not_opt_in() {
+    let src = SRC.replace("export function main", "@rust(\"regex\") export function main");
+    let e = compile(&src).expect_err("@rust must not count in the playground");
+    assert!(e.contains("OXS-E0412"), "{e}");
 }

@@ -19,6 +19,7 @@ fn build(src: &str, debug: bool) -> Result<Vec<u8>, String> {
             target: common::test_target(),
             runtime: oxiscript_wasm::RuntimeMode::Linked,
             debug_runtime: debug,
+            rust: oxiscript_check::RustPolicy::allow(["regex", "miniz", "json"]),
             ..oxiscript_lower::Options::default()
         },
     )
@@ -496,7 +497,8 @@ fn probe_bridge2_rust_calls_in_global_initialisers_every_opt_level() {
                     runtime: oxiscript_wasm::RuntimeMode::Linked,
                     debug_runtime: debug,
                     opt_level: opt,
-                    ..oxiscript_lower::Options::default()
+                    rust: oxiscript_check::RustPolicy::allow(["regex", "miniz", "json"]),
+            ..oxiscript_lower::Options::default()
                 },
             );
             match r {
@@ -592,7 +594,7 @@ fn rt_ir(field: &str, params: &str, ret: &str, args: &str, call_args: &str) -> S
 fn probe_bridge2_ir_rt_import_tricks_are_refused() {
     let control = oxiscript_ir::parse_module(&rt_ir("oxb_take", "[u8]", "i32", "%b: [u8]", "%b")).unwrap();
     assert!(oxiscript_ir::verify(&control).is_empty());
-    let opts = oxiscript_wasm::CompileOptions { runtime: oxiscript_wasm::RuntimeMode::Linked, ..Default::default() };
+    let opts = oxiscript_wasm::CompileOptions { runtime: oxiscript_wasm::RuntimeMode::Linked, rust_crates: vec!["regex".into(), "miniz".into(), "json".into()], ..Default::default() };
     oxiscript_wasm::compile(&control, &opts).expect("control compiles");
     let cases: Vec<(&str, String)> = vec![
         ("oxb_take as str", rt_ir("oxb_take", "str", "i32", "%b: str", "%b")),

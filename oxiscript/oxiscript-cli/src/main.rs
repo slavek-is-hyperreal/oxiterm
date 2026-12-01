@@ -25,6 +25,7 @@ mod newcmd;
 mod project;
 mod report;
 mod runcmd;
+mod rustnotice;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;

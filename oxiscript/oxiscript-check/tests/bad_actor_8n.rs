@@ -4,7 +4,7 @@
 use oxiscript_check::{check_program, check_source, CheckOptions, MapLoader};
 
 fn opts() -> CheckOptions {
-    CheckOptions::default()
+    CheckOptions { rust: oxiscript_check::RustPolicy::allow(["regex", "miniz", "json"]), ..CheckOptions::default() }
 }
 
 fn codes(src: &str) -> Vec<String> {

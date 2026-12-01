@@ -127,6 +127,91 @@ function Err<T, E>(error: E): Result<T, E> { return { kind: \"err\", error }; }
 pub struct CheckOptions {
     /// Host capability interfaces (parsed IDL) that `import ... from "host:name"` may name.
     pub hosts: Vec<Interface>,
+    /// Whether and which linked Rust crates (`import ... from "rust:<crate>"`) the program may use (8.N slice 2).
+    pub rust: RustPolicy,
+}
+
+/// The conscious opt-in for linked Rust crates (owner 2026-12-01, BA R2-02): a `rust:` import is refused
+/// (`OXS-E0412`) unless the user named that crate explicitly. Who may name it is the *caller's* decision, never
+/// the source's: the policy is an input of the check, so the refusal is the same whichever way the binary was built.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RustPolicy {
+    /// Crates opted in from outside the source (`oxi.toml` `[rust] crates`, a page's `rust` attribute, an operator
+    /// config). Entries are import specs without the `rust:` prefix (`regex`, `./crates/geom`); a `rust:` prefix
+    /// is accepted.
+    pub crates: Vec<String>,
+    /// Whether `@rust("regex", ...)` on `main` of the entry module counts as an opt-in. Only `oxi` on a single
+    /// file sets this: for a page script or a playground source it would let the untrusted source grant itself.
+    pub honour_main_attribute: bool,
+    /// When set, nothing is allowed whatever `crates` and the attribute say (an operator forbade linked crates);
+    /// the text is the reason shown in the refusal.
+    pub deny_reason: Option<String>,
+}
+
+impl RustPolicy {
+    /// A policy that allows exactly `crates`.
+    pub fn allow<I: IntoIterator<Item = S>, S: Into<String>>(crates: I) -> RustPolicy {
+        RustPolicy { crates: crates.into_iter().map(Into::into).collect(), ..RustPolicy::default() }
+    }
+
+    /// `spec` without the `rust:` prefix.
+    pub fn norm(c: &str) -> &str {
+        c.strip_prefix("rust:").unwrap_or(c)
+    }
+
+    /// Whether the policy (without the source attribute) names `crate_spec` (no `rust:` prefix).
+    pub fn names(&self, crate_spec: &str) -> bool {
+        self.deny_reason.is_none() && self.crates.iter().any(|c| Self::norm(c) == crate_spec)
+    }
+}
+
+/// The crates `@rust("a", "b")` on `main` of `module` names (shape errors are reported by `check_attrs`).
+fn main_rust_attr(module: &Module) -> Vec<String> {
+    let mut out = Vec::new();
+    for it in &module.items {
+        let ItemKind::Fn(f) = &it.kind else { continue };
+        if f.name.name != "main" {
+            continue;
+        }
+        for a in it.attrs.iter().filter(|a| !a.inner && a.name.name == "rust") {
+            for arg in &a.args {
+                if let AttrValue::Lit(l) = &arg.value {
+                    if let LitKind::Str(s) = &l.kind {
+                        out.push(RustPolicy::norm(s).to_string());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The crates (without `rust:`) a program with entry source `entry_src` may link under `policy`: the policy's
+/// own list plus, when honoured, the `@rust(...)` of its `main`. This is the set the code generator re-checks the
+/// IR against, so the opt-in holds below the checker too.
+pub fn rust_crates_allowed(entry_src: &str, policy: &RustPolicy) -> Vec<String> {
+    if policy.deny_reason.is_some() {
+        return Vec::new();
+    }
+    let mut v: Vec<String> = policy.crates.iter().map(|c| RustPolicy::norm(c).to_string()).collect();
+    if policy.honour_main_attribute {
+        v.extend(main_rust_attr(&parse(entry_src, FileId(0)).module));
+    }
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// The refusal text of a `rust:` import without an opt-in (`OXS-E0412`).
+fn rust_refusal(spec: &str, policy: &RustPolicy) -> String {
+    let krate = spec.strip_prefix("rust:").unwrap_or(spec);
+    let model = "Linked crates run inside the Wasm sandbox, but a crate's build.rs and proc-macros run natively with full access to the building machine, and `unsafe` code in it can corrupt this program's memory (docs/oxiscript/grammar.md 2.7).";
+    if let Some(why) = &policy.deny_reason {
+        return format!("import of Rust crate `{spec}` is refused: {why}. {model}");
+    }
+    format!(
+        "import of Rust crate `{spec}` needs an explicit opt-in. {model} Opt in by name: `[rust] crates = [\"{krate}\"]` in oxi.toml, `@rust(\"{krate}\")` on `main` of a single file, or `rust=\"{krate}\"` on a page's `<script lang=\"oxs\">`."
+    )
 }
 
 /// Supplies the source of imported modules.
@@ -134,6 +219,13 @@ pub trait ModuleLoader {
     /// `importer` is the canonical name of the importing module, `spec` the import string.
     /// Returns the imported module's canonical name and its source.
     fn load(&mut self, importer: &str, spec: &str) -> Option<(String, String)>;
+    /// The generated OxiScript shim of a *local* Rust crate (`rust:./crates/name`, 8.N slice 2), or why it cannot
+    /// be provided. `Some(Ok(src))` makes the module a trusted shim (like a bundled `rust:` module): its
+    /// `@intrinsic("rust:oxb_...")` declarations are allowed. Only the toolchain's own loader returns `Some`;
+    /// the default is `None` (page scripts and the playground have no local crates).
+    fn load_local_rust(&mut self, _spec: &str) -> Option<Result<String, String>> {
+        None
+    }
     /// Called whenever `check_program` loads a bundled `std/...` module into a new `FileId` slot,
     /// so loaders that mirror `FileId`s (e.g. CLI source maps) stay in sync.
     fn on_std_loaded(&mut self, _name: &str, _src: &str) {}
@@ -199,9 +291,14 @@ pub fn check_program(
     let mut i = 0;
     let mut state: Vec<u8> = vec![0];
     let mut stack: Vec<usize> = Vec::new();
+    let mut main_attr: Vec<String> = Vec::new();
     // modules are parsed in index order; discovery appends
     while i < names.len() {
         let p = parse(&srcs[i], FileId(i as u32));
+        if i == 0 {
+            // pre-pass: the entry module's `@rust(...)` on `main` (honoured only when the caller says so)
+            main_attr = main_rust_attr(&p.module);
+        }
         parsed.push(p);
         targets.push(HashMap::new());
         let specs: Vec<(String, Span)> = parsed[i]
@@ -226,6 +323,47 @@ pub fn check_program(
                     span,
                     format!("cannot resolve import `{spec}`: too many modules"),
                 ));
+                continue;
+            }
+            // a name that is no bundled crate and no local path (`rust:`, `rust:nosuch`) links nothing: it stays the
+            // "unknown module" error below, whatever the policy
+            let links_a_crate = spec.starts_with("rust:./") || (spec.starts_with("rust:") && std_lib::source(&spec).is_some());
+            if links_a_crate {
+                // 8.N slice 2: the conscious opt-in. Decided here, before anything is resolved, lowered or linked, so
+                // the answer does not depend on how the binary was built (R2-02) and holds for imports of every module.
+                let crate_spec = RustPolicy::norm(&spec);
+                let attr_ok = opts.rust.honour_main_attribute
+                    && opts.rust.deny_reason.is_none()
+                    && main_attr.iter().any(|c| c == crate_spec);
+                if !(opts.rust.names(crate_spec) || attr_ok) {
+                    diags.push(Diagnostic::new("OXS-E0412", span, rust_refusal(&spec, &opts.rust)));
+                    continue;
+                }
+            }
+            if spec.starts_with("rust:./") {
+                // a local crate: only the toolchain's loader can provide its generated shim
+                match loader.load_local_rust(&spec) {
+                    Some(Ok(src)) => {
+                        let idx = if let Some(&k) = by_name.get(&spec) {
+                            k
+                        } else {
+                            let k = names.len();
+                            by_name.insert(spec.clone(), k);
+                            names.push(spec.clone());
+                            srcs.push(src);
+                            is_std.push(true);
+                            state.push(0);
+                            k
+                        };
+                        targets[i].insert(spec, idx);
+                    }
+                    Some(Err(why)) => diags.push(Diagnostic::new("OXS-E0413", span, format!("local Rust crate `{spec}` refused: {why}"))),
+                    None => diags.push(Diagnostic::new(
+                        "OXS-E0413",
+                        span,
+                        format!("local Rust crate `{spec}` is not available here (local crates need a project on disk and the `oxi` tool)"),
+                    )),
+                }
                 continue;
             }
             if std_lib::is_std_spec(&spec) {

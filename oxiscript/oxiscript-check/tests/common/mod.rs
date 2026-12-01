@@ -13,7 +13,7 @@ pub fn hosts() -> CheckOptions {
     ] {
         v.extend(idl::parse(src).expect("idl"));
     }
-    CheckOptions { hosts: v }
+    CheckOptions { hosts: v, ..CheckOptions::default() }
 }
 
 /// (code, line) of every diagnostic, sorted.

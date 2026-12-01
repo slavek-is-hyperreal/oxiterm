@@ -235,6 +235,7 @@ mod tests {
     fn codes(src: &str) -> Vec<String> {
         let opts = CheckOptions {
             hosts: crate::project::builtin_hosts(),
+            ..CheckOptions::default()
         };
         check_source(src, &opts)
             .diagnostics

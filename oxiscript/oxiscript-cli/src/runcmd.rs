@@ -109,6 +109,10 @@ pub fn run(a: &Args) -> i32 {
             errln!("{}", report::render_human(d, &|f| sources.get(f).cloned(), false));
         }
     }
+    let linked: std::collections::BTreeSet<String> = checked.files.iter().filter_map(|f| f.display.strip_prefix("rust:").map(str::to_string)).collect();
+    for l in crate::rustnotice::lines(&linked) {
+        project::note(l);
+    }
     if diags.iter().any(|d| d.severity == "error" || d.severity == "internal") {
         errln!("oxi {cmd}: not {}: the program has errors", if a.build { "built" } else { "run" });
         return EXIT_FINDINGS;

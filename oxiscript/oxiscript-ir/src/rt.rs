@@ -41,6 +41,14 @@ impl RtTy {
     }
 }
 
+/// The bundled crate a bridge export belongs to (`oxb_regex_find` -> `regex`); `None` for the shared `oxb_take`
+/// and for names that are not bridge exports.
+pub fn bridge_crate(field: &str) -> Option<&str> {
+    let rest = field.strip_prefix("oxb_")?;
+    let (krate, _) = rest.split_once('_')?;
+    BRIDGE_IMPORTS.iter().any(|(n, _, _)| *n == field).then_some(krate)
+}
+
 /// The exact IR signature of an allow-listed `oxi:rt` import, `None` for any other name.
 pub fn bridge_sig(field: &str) -> Option<Sig> {
     BRIDGE_IMPORTS.iter().find(|(n, _, _)| *n == field).map(|(_, ps, r)| Sig {

@@ -756,6 +756,7 @@ fn r_bridge_rust_programs_cannot_run_on_the_debug_runtime() {
             target: common::test_target(),
             runtime: oxiscript_wasm::RuntimeMode::Linked,
             debug_runtime: true,
+            rust: oxiscript_check::RustPolicy::allow(["regex", "miniz", "json"]),
             ..oxiscript_lower::Options::default()
         },
     );
@@ -776,6 +777,7 @@ fn probe_bridge_stub_runtime_gives_a_config_error() {
         &oxiscript_lower::Options {
             target: common::test_target(),
             runtime: oxiscript_wasm::RuntimeMode::Stub,
+            rust: oxiscript_check::RustPolicy::allow(["regex", "miniz", "json"]),
             ..oxiscript_lower::Options::default()
         },
     );
