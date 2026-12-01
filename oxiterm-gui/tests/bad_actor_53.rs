@@ -26,7 +26,7 @@ use oxiterm_gui::proto::{self, ServerMsg, MAX_INFLATED};
 use oxiterm_proto::dom::NodeId;
 use oxiterm_proto::style::AnsiColor;
 use oxiterm_renderer::render::display_list::{
-    DisplayItem, DisplayList, Glyph, GridCell, Modifiers, PathCmd, PointF, RectF,
+    DisplayItem, DisplayList, Glyph, GridCell, Modifiers, PathCmd, PointF, RectF, ShapedRun,
 };
 use oxiterm_renderer::render::wire;
 use tungstenite::Message;
@@ -69,6 +69,13 @@ unsafe impl GlobalAlloc for Counting {
 
 #[global_allocator]
 static A: Counting = Counting;
+
+/// Every test takes this lock first: the counters and `OXITERM_APP_TOKEN` are process-wide, and
+/// `cargo test --workspace` (ci.yml) runs tests in parallel.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn reset_peaks() -> usize {
     let c = CUR.load(Ordering::Relaxed);
@@ -158,6 +165,7 @@ fn popclip_payload(n: usize) -> Vec<u8> {
 
 #[test]
 fn bad_actor_decode_popclip_allocation_amplification() {
+    let _serial = serial();
     let item = std::mem::size_of::<DisplayItem>();
     let n = 2 * MIB;
     let raw = popclip_payload(n);
@@ -167,7 +175,7 @@ fn bad_actor_decode_popclip_allocation_amplification() {
     let r = proto::parse_server(&msg);
     let peak = PEAK.load(Ordering::Relaxed) - base;
     let largest = LARGEST.load(Ordering::Relaxed);
-    assert!(matches!(r, Ok(ServerMsg::List(_))), "list of PopClips is valid and accepted");
+    let accepted = matches!(r, Ok(ServerMsg::List(_)));
     drop(r);
     let ratio = peak as f64 / (n + 5) as f64;
     let worst = MAX_INFLATED as u64 * item as u64;
@@ -181,8 +189,9 @@ fn bad_actor_decode_popclip_allocation_amplification() {
         worst / MIB as u64,
         msg.len() * (MAX_INFLATED / n) / 1024
     );
+    // Passes once the list is rejected by an item cap, or decoding stays within 8x the input.
     assert!(
-        worst <= 256 * MIB as u64,
+        !accepted || ratio <= 8.0,
         "W-01: a {}-byte zlib message makes the client allocate {}x the inflated size; at the \
          32 MiB inflate cap that is {} MiB (decode checks count against 1 byte/item, not size_of)",
         msg.len(),
@@ -193,6 +202,7 @@ fn bad_actor_decode_popclip_allocation_amplification() {
 
 #[test]
 fn bad_actor_decode_path_close_allocation_amplification() {
+    let _serial = serial();
     let cmd = std::mem::size_of::<PathCmd>();
     let n = 2 * MIB;
     let mut raw = vec![2u8];
@@ -208,8 +218,9 @@ fn bad_actor_decode_path_close_allocation_amplification() {
     let base = reset_peaks();
     let r = proto::parse_server(&msg);
     let peak = PEAK.load(Ordering::Relaxed) - base;
-    assert!(matches!(r, Ok(ServerMsg::List(_))));
+    let accepted = matches!(r, Ok(ServerMsg::List(_)));
     drop(r);
+    let ratio = peak as f64 / inflated as f64;
     eprintln!(
         "size_of::<PathCmd>() = {cmd}; {} B message -> peak {} MiB for {inflated} B inflated ({:.1}x)",
         msg.len(),
@@ -217,8 +228,8 @@ fn bad_actor_decode_path_close_allocation_amplification() {
         peak as f64 / inflated as f64
     );
     assert!(
-        (MAX_INFLATED * cmd) as u64 <= 256 * MIB as u64,
-        "W-01 (path): Close commands cost 1 wire byte and {cmd} heap bytes: {} MiB at the cap",
+        !accepted || ratio <= 8.0,
+        "W-01 (path): Close commands cost 1 wire byte and {cmd} heap bytes ({ratio:.0}x): {} MiB at the cap",
         MAX_INFLATED * cmd / MIB
     );
 }
@@ -228,6 +239,7 @@ fn bad_actor_decode_path_close_allocation_amplification() {
 /// `vm.overcommit_memory=2` or a cgroup limit the request itself aborts the process).
 #[test]
 fn bad_actor_decode_reserves_before_validating_first_item() {
+    let _serial = serial();
     let n = 4 * MIB;
     let mut raw = popclip_payload(n);
     raw[5] = 0xEE; // unknown tag: decode must fail
@@ -263,6 +275,7 @@ fn grid_list(cells: usize, salt: u32) -> DisplayList {
 
 #[test]
 fn bad_actor_net_frame_backlog_is_unbounded() {
+    let _serial = serial();
     let cells = 500_000;
     let frames = 48usize;
     let per_frame = cells * std::mem::size_of::<GridCell>();
@@ -317,6 +330,7 @@ fn bad_actor_net_frame_backlog_is_unbounded() {
 
 #[test]
 fn bad_actor_net_connect_hangs_on_silent_server() {
+    let _serial = serial();
     let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = l.local_addr().unwrap().port();
     std::thread::spawn(move || {
@@ -351,6 +365,7 @@ fn lan_ip() -> Option<std::net::IpAddr> {
 
 #[test]
 fn bad_actor_token_sent_to_any_host_over_cleartext() {
+    let _serial = serial();
     let Some(ip) = lan_ip() else {
         eprintln!("SKIP: no non-loopback address");
         return;
@@ -377,6 +392,7 @@ fn bad_actor_token_sent_to_any_host_over_cleartext() {
 
 #[test]
 fn bad_actor_tls_self_signed_certificate_rejected() {
+    let _serial = serial();
     if std::process::Command::new("openssl").arg("version").output().is_err() {
         eprintln!("SKIP: no openssl");
         return;
@@ -428,6 +444,7 @@ fn bad_actor_tls_self_signed_certificate_rejected() {
 
 #[test]
 fn bad_actor_proto_unknown_opcodes_then_frame_then_truncated() {
+    let _serial = serial();
     let good = frame(&grid_list(10, 1));
     let srv = fake_server(move |ws| {
         for m in [vec![], vec![0x99, 1, 2], vec![0x37, b'{'], vec![0x20; 1000], vec![0x35, b'x']] {
@@ -461,6 +478,7 @@ fn bad_actor_proto_unknown_opcodes_then_frame_then_truncated() {
 
 #[test]
 fn bad_actor_proto_zlib_bomb_over_websocket_closes_cleanly() {
+    let _serial = serial();
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
     let chunk = vec![0u8; MIB];
     for _ in 0..(MAX_INFLATED / MIB + 4) {
@@ -540,6 +558,7 @@ fn hostile_list(rng: &mut Rng) -> DisplayList {
 
 #[test]
 fn bad_actor_proto_fuzz_parse_server_never_panics() {
+    let _serial = serial();
     let mut rng = Rng(0x5eed_53);
     let start = Instant::now();
     let mut ok = 0;
@@ -583,6 +602,7 @@ fn bad_actor_proto_fuzz_parse_server_never_panics() {
 /// is sent as a button-0 drag, and the server never gets a release.
 #[test]
 fn bad_actor_input_stuck_drag_after_release_outside_window() {
+    let _serial = serial();
     let (cw, ch) = oxiterm_gpu::cell_px_for_scale(1.0);
     let mut m = InputMapper::new(cw, ch);
     m.cursor_moved(50.0, 50.0, Mods::default(), 100);
@@ -605,6 +625,7 @@ fn bad_actor_input_stuck_drag_after_release_outside_window() {
 
 #[test]
 fn bad_actor_input_fuzz_messages_are_well_formed() {
+    let _serial = serial();
     let mut rng = Rng(0xc0ffee);
     let scales = [f64::NAN, f64::INFINITY, -1.0, 0.0, 1e-9, 0.5, 1.0, 1.25, 1.5, 2.0, 3.0, 1e9];
     let (cw, ch) = oxiterm_gpu::cell_px_for_scale(1.0);
@@ -641,6 +662,7 @@ fn bad_actor_input_fuzz_messages_are_well_formed() {
 
 #[test]
 fn bad_actor_input_text_commit_capped_on_char_boundary() {
+    let _serial = serial();
     let s = "\u{1F600}".repeat(40_000); // 160 KB
     let m = proto::text_commit(&s);
     assert!(m.len() <= 65537);
@@ -662,6 +684,7 @@ fn lavapipe_ctx() -> Option<Arc<oxiterm_gpu::GpuContext>> {
 
 #[test]
 fn bad_actor_gpu_bgra_sink_hostile_decoded_lists() {
+    let _serial = serial();
     let Some(ctx) = lavapipe_ctx() else { return };
     let mut rng = Rng(0xbad_5_3);
     let mut sink = oxiterm_gpu::GpuSink::try_new_with_format(Arc::clone(&ctx), 1.5, wgpu::TextureFormat::Bgra8Unorm).unwrap();
@@ -687,13 +710,20 @@ fn bad_actor_gpu_bgra_sink_hostile_decoded_lists() {
 /// Per-frame CPU work of the painter for the largest list the inflate cap admits (fills).
 #[test]
 fn bad_actor_gpu_max_size_fill_list_frame_time() {
+    let _serial = serial();
     let Some(ctx) = lavapipe_ctx() else { return };
     let fill = DisplayItem::Fill { node: NodeId(1), rect: RectF { x: 1.0, y: 1.0, w: 2.0, h: 1.0 }, radius: 0.0, fg: AnsiColor::Reset, bg: AnsiColor::TrueColor(9, 9, 9) };
     let one = wire::encode(&DisplayList { items: vec![fill.clone()] }).len() - 5;
     let n = (MAX_INFLATED - 5) / one;
     let msg = frame(&DisplayList { items: vec![fill; n] });
     let t = Instant::now();
-    let Ok(ServerMsg::List(l)) = proto::parse_server(&msg) else { panic!() };
+    let l = match proto::parse_server(&msg) {
+        Ok(ServerMsg::List(l)) => l,
+        other => {
+            eprintln!("max-size fill list rejected by the client ({:?}): budget enforced", other.err());
+            return;
+        }
+    };
     let decode = t.elapsed();
     let mut sink = oxiterm_gpu::GpuSink::try_new_with_format(ctx, 1.0, wgpu::TextureFormat::Bgra8Unorm).unwrap();
     let t = Instant::now();
@@ -708,6 +738,47 @@ fn bad_actor_gpu_max_size_fill_list_frame_time() {
     );
 }
 
+/// v3 shaped runs from the server: face ids out of range (run face 255, overrides 200), long
+/// cluster text, a 60k-glyph run.
+#[test]
+fn bad_actor_gpu_shaped_run_bad_faces_and_huge_run() {
+    let _serial = serial();
+    let Some(ctx) = lavapipe_ctx() else { return };
+    let n = 60_000u32;
+    let glyphs: Vec<Glyph> = (0..n).map(|i| Glyph { x: i as f32 * 0.5, y: 0.0, ch: ['a', '\u{FFFD}', '\u{1F600}', '\u{301}'][i as usize % 4], advance: 0.5 }).collect();
+    let run = ShapedRun {
+        face: 255,
+        size_px: 16.0,
+        line_height: 1.0,
+        baseline: 0.8,
+        glyph_faces: (0..n).step_by(7).map(|i| (i, 200u8)).collect(),
+        clusters: (0..n).step_by(11).map(|i| (i, "\u{202E}x\u{301}".repeat(if i % 2 == 0 { 1 } else { 40 }).into_boxed_str())).collect(),
+    };
+    let text = DisplayItem::Text {
+        node: NodeId(1),
+        origin: PointF { x: 0.0, y: 1.0 },
+        clip: RectF { x: 0.0, y: 0.0, w: 1e6, h: 10.0 },
+        glyphs,
+        fg: AnsiColor::Reset,
+        bg: AnsiColor::Reset,
+        mods: Modifiers { bold: true, underline: true, italic: true },
+        shaped: Some(Box::new(run)),
+    };
+    let msg = frame(&DisplayList { items: vec![text] });
+    let l = match proto::parse_server(&msg) {
+        Ok(ServerMsg::List(l)) => l,
+        other => {
+            eprintln!("shaped run rejected by the decoder: {:?}", other.err());
+            return;
+        }
+    };
+    let mut sink = oxiterm_gpu::GpuSink::try_new_with_format(ctx, 1.25, wgpu::TextureFormat::Bgra8Unorm).unwrap();
+    let t = Instant::now();
+    let r = catch_unwind(AssertUnwindSafe(|| sink.render(&l, 640, 200)));
+    eprintln!("shaped run, {} KiB message: render {:?} in {:?}", msg.len() / 1024, r.as_ref().map(|x| x.is_ok()), t.elapsed());
+    assert!(r.is_ok(), "GpuSink panicked on a shaped run with out-of-range faces");
+}
+
 // ---------------------------------------------------------------- W-07: supply chain
 
 /// `cargo audit` (ci.yml `audit` job) on this branch reports 7 vulnerabilities in rustls 0.22.4 and
@@ -715,6 +786,7 @@ fn bad_actor_gpu_max_size_fill_list_frame_time() {
 /// `oxiterm-gui`. `main` has only rustls 0.23.46 / rustls-webpki 0.103.17.
 #[test]
 fn bad_actor_supply_chain_no_vulnerable_tls_stack() {
+    let _serial = serial();
     let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.lock")).unwrap();
     let mut bad = Vec::new();
     let mut name = "";
