@@ -146,7 +146,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.IPC | idea | — |
 | U.Idle | done | 2026-11-29, 1dc6529 |
 | U.S1 | done | 2026-11-30, bf955f8 |
-| U.Rive | done | 2026-12-01, f74ffe2 |
+| U.Rive | in-progress (merged 2026-12-01, f74ffe2; the Opus BAD ACTOR round is still pending) | 2026-12-01, f74ffe2 |
 | U.Mix | todo | — |
 | U.Quirks | todo | — |
 | U.Cpu | todo | — |

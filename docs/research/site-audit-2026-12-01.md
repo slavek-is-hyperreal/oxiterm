@@ -26,3 +26,24 @@ Checks run: `sites/build.sh --pages` (sites check ok, course check ok), `sites/t
 - Real Brotli sizes on Cloudflare (gzip numbers used).
 - Rive demo visual check done headless only; the knight/lamp buttons were not clicked in a real browser session.
 - Fonts: demo uses the bundled fonts; no third-party request was seen in the CSP run.
+
+## Second pass (same day, after the interrupted run)
+| # | Page | Problem | Fix | Status |
+|---|---|---|---|---|
+| 14 | oxiui gallery (phone) | Rive card in the 320 px iframe clipped the right-hand panels (Juice, Car) of `rive_mobile.thtml` | panels 16 -> 14 cells, images 12 -> 10 (`examples/demos/rive_mobile.thtml`); checked in `/gallery/` and `/pl/gallery/` at 390 px | done |
+| 15 | test | `csp_browser.mjs` never opened the Rive demo | `demos/rive.thtml` and `demos/rive_mobile.thtml` added to the oxiui page list; gallery card also driven by hand under the real `_headers` (EN + PL, 1280 + 390): 0 CSP violations, 0 console errors | done |
+| 16 | roadmap (both sites) | U.Rive and 8.Blog were shown `done` | both `in-progress` until their BAD ACTOR round is recorded (gate applies to all stages since 2026-11-24; f74ffe2 states it for U.Rive; no round for fde8d35 found in `git log --grep 'BAD ACTOR'` or docs) | done |
+| 17 | all | Edits kept: native-window wording (added 1 December 2026), Rive player "about 1 MB" (measured 1.09 MB gzip -9, 2.9 MB raw) | | done |
+| 18 | all built pages | Sweep of generated HTML: no human-facing "OxiTerm" (grep over all built HTML), PL legacy page carries the "page is in English" note, no stale 0.0.1-0.0.3 / 0.6 / 0.7.0 outside the changelog and release history; remaining "planned" = ESP32, Android shell, Telnet/serial legacy transports, LSP/packages, compiler-message translations (all true) | none needed | ok |
+| 19 | all pages at 390 px | Sweep of 68 index pages of the three sites (EN + PL, without the 100+ generated error-code pages): 0 horizontal overflow | | ok |
+
+Status of items 1-13 above is unchanged except: 11 is "ok after deploy" (sibling pages not live yet), 12 stays open (owner review of the PL translation), 13 is ok.
+Checks after the last build: `sites check: ok`, `course check: ok (16 lessons, 125 runs)`, `csp_browser.mjs` 278 pages 0 failures, `course_browser.mjs` ok (one run flaked once on phone-en-kids-k1-1 "starter shows no failing check" while the machine was busy; the rerun passed). Chromium headless shell 1223. Screenshots: /vectorlegis_ssd_pool/oxiterm/scratch/shots/.
+
+## Could not verify (not guessed)
+- The 11-19x native speed-up in CHANGELOG 0.0.4 ("preliminary") is not repeated on the sites; OxiPerf was not re-measured.
+- Polish wording beyond a scan; a native-speaker review is the owner's.
+- "statically and soundly typed" rests on the 8.T roadmap row; not independently tested.
+- Real Brotli sizes on Cloudflare (gzip numbers used).
+- Rive buttons (lamp, walk, attack) were not clicked in a real browser session; playback seen in headless screenshots only.
+- Generated error-code pages (about 100) were covered by the CSP run but not by the 390 px overflow sweep.

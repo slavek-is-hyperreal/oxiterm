@@ -188,7 +188,7 @@
               "**Terminal over SSH:** works today, the original target.",
               "**Browser, server-driven:** works today (canvas client, proportional text).",
               "**Browser, local mode:** works today and is what you see here; no server needed.",
-              "**Native window:** a thin client that connects to an OxiUI server, merged on 2026-12-01 and still new. **Android shell, Linux framebuffer runner (OxiDE):** planned or partly done, see the [roadmap](@oxiui:roadmap).",
+              "**Native window:** a thin client that connects to an OxiUI server, added on 1 December 2026 and still new. **Android shell, Linux framebuffer runner (OxiDE):** planned or partly done, see the [roadmap](@oxiui:roadmap).",
               "**ESP32 touch screens:** planned; they wait for the hardware."
             ]
           },
@@ -515,7 +515,7 @@
       },
       "rive": {
         "title": "Rive animation",
-        "desc": "Real Rive files: a state machine driven by page state, plus linear animations. The player loads only here."
+        "desc": "Real Rive files: a state machine driven by page state, plus linear animations. The player (about 1 MB) loads only on this demo."
       }
     },
     "showcase": {

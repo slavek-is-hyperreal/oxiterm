@@ -188,7 +188,7 @@
               "**Terminal przez SSH:** działa, to pierwotny cel.",
               "**Przeglądarka, sterowana serwerem:** działa (klient na płótnie, tekst proporcjonalny).",
               "**Przeglądarka, tryb lokalny:** działa i to właśnie widzisz; serwer nie jest potrzebny.",
-              "**Okno natywne:** cienki klient łączący się z serwerem OxiUI, scalony 2026-12-01, wciąż nowy. **Powłoka Android, program uruchamiający na framebufferze Linuksa (OxiDE):** planowane lub częściowo gotowe, zobacz [plan](@oxiui:roadmap).",
+              "**Okno natywne:** cienki klient łączący się z serwerem OxiUI, dodany 1 grudnia 2026, wciąż nowy. **Powłoka Android, program uruchamiający na framebufferze Linuksa (OxiDE):** planowane lub częściowo gotowe, zobacz [plan](@oxiui:roadmap).",
               "**Ekrany dotykowe ESP32:** planowane; czekają na sprzęt."
             ]
           },
@@ -515,7 +515,7 @@
       },
       "rive": {
         "title": "Animacja Rive",
-        "desc": "Prawdziwe pliki Rive: automat stanów sterowany stanem strony oraz zwykłe animacje. Odtwarzacz ładuje się tylko tutaj."
+        "desc": "Prawdziwe pliki Rive: automat stanów sterowany stanem strony oraz zwykłe animacje. Odtwarzacz (około 1 MB) ładuje się tylko w tym demie."
       }
     },
     "showcase": {
