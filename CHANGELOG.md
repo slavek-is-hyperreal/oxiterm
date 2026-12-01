@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### OxiScript
+- **Resource requests and unlimited fuel (8.Lim, D-44):** a program may state what it needs: `[limits]` in `oxi.toml` (`fuel`, `pump_fuel`, `memory` in MiB; `fuel = "unlimited"` allowed as a request) or `@limits(fuel: 50000000, memory: 64)` on `main` of a single file (one place per program, both is `OXS-E0431`). `oxi check` validates it (`OXS-E0430`) and reports it in the JSON `limits` field; `oxi build` writes it into the manifest (`limits` line, absent when there is no request, so such manifests are unchanged). The loader compares the request with a host policy (maximums, `allow_unlimited`, mode refuse / grant / grant-less) before anything is instantiated: refused with `OXS-E0432` (requested and allowed values), clamped silently, or clamped with `OXS-W0430`; a request is never granted above the maximum, and without a request nothing changes. New: `oxi run --fuel unlimited`, `--allow-unlimited`, `--limits-mode`, `--max-memory`, `--time-limit`; `Limits::unlimited_fuel` and `HostOptions::limits_policy` for embedding hosts. Unlimited fuel is never the default and prints a start-up notice; the wall-clock limit (60 s per call unless set) and the memory limit always stay, because the engine keeps counting instructions only to tick the timer. The playground and OxiUI page scripts keep their caps: a request above them shows a message (`limits_refused`) instead of running into out-of-fuel; unlimited is never granted there.
+
 ## OxiScript 0.0.4 — 2026-11-30 (fix release)
 
 Owner release before the 5555-line step (`owner-release=fix release`, carry resets to 0; [docs/oxiscript/VERSIONING.md](docs/oxiscript/VERSIONING.md)). Nothing is guaranteed before 1.0.0. Git tag: `oxiscript-v0.0.4`.

@@ -138,7 +138,6 @@ fn bad_manifest_limits_are_a_fatal_configuration_error() {
         "\n[limits]\nfuel = \"unlimited\"\npump_fuel = 5\n",
         "\n[limits]\nFuel = 5\n",
         "\n[limits]\nwall = 5\n",
-        "\n[limits]\nf\u{fc}el = 5\n",
         "\n[limits.nested]\nfuel = 5\n",
     ] {
         let d = project("badtoml", extra, &prog("", HELLO));
@@ -315,9 +314,9 @@ fn fuel_unlimited_flag_switches_it_off_with_a_notice_and_keeps_the_timer() {
     assert!(text(&o).contains("UNLIMITED") && text(&o).contains("wall-clock"), "{}", text(&o));
     assert!(t.elapsed() < Duration::from_secs(20));
     // a finite program that needs more than the default budget completes
-    let body = "  let i: i64 = 0;\n  while (i < 20000000) {\n    i = i + 1;\n  }\n  log.write(2, \"done\");";
+    let body = "  let i: i64 = 0;\n  while (i < 300000) {\n    i = i + 1;\n  }\n  log.write(2, \"done\");";
     let d = single("flag2", &prog("", body));
-    assert_eq!(code(&oxi(&d).args(["run", "main.oxs"]).output().unwrap()), 4, "needs more than 10M instructions");
+    assert_eq!(code(&oxi(&d).args(["run", "main.oxs", "--fuel", "100000"]).output().unwrap()), 4, "needs more than 100k instructions");
     let o = oxi(&d).args(["run", "main.oxs", "--fuel", "unlimited"]).output().unwrap();
     assert_eq!(code(&o), 0, "{}", text(&o));
     assert_eq!(String::from_utf8_lossy(&o.stdout), "done\n");

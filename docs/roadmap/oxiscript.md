@@ -225,7 +225,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S3w | todo | — |
 | 8.Mem | todo | — |
 | 8.S5 | todo | — |
-| 8.Lim | todo | — |
+| 8.Lim | in review | branch worktree-agent-a23b7c479fb319b56, 2026-12-01 |
 | 8.Draw | todo | — |
 | 8.W2 | done | 2026-11-30, 398a9f3 |
 | 8.W2d | todo | — |
@@ -540,11 +540,11 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Gate: health metrics per run (percentage ported without workaround, linked versus ported, compile errors per 100 lines on first try, TS-to-OxiScript length ratio, performance against the original, compiler bugs found). Depends on: [8.S1](#s-8-s1), [8.N](#s-8-n). Status: todo.
 
 <a id="s-8-lim"></a>
-#### 8.Lim Resource requests and unlimited fuel (todo; owner 2026-11-30, D-44)
+#### 8.Lim Resource requests and unlimited fuel (in review; owner 2026-11-30, D-44)
 
 - Scope: `[limits]` in `oxi.toml` (fuel per call, pump fuel, memory; `fuel = "unlimited"` allowed as a request) and an attribute on `main` for single-file programs (same keys; grammar.md section 4 gets the attribute); `oxi check` validates and reports the request (JSON report next to `needs` and the crate notices); the runtime loader compares the request with a host policy (maximums + mode grant / refuse / grant-less-with-warning) before instantiation; refusal is a new reason code with the requested and allowed values; `oxi run --fuel unlimited` and `--allow-unlimited` (an unlimited request is refused by default and accepted only with the flag), `Limits` option for embedding hosts that turns wasmi fuel metering off; a start-up notice whenever fuel is unlimited; playground and OxiUI page scripts keep their caps (`<script ... limits="...">` request decided by the server, O-25 rule); docs in abi.md and the CLI help.
 - Gate: tests for every policy mode, refusal message and code, requests above the maximum never granted, unlimited off by default, wall-clock and memory limits still enforced with unlimited fuel (a runaway loop stops on the timer), playground message instead of out-of-fuel; BAD ACTOR (Sonnet + advisor) on bypasses (attribute vs manifest conflict, huge or malformed values, request smuggling through imports or `rust:` crates).
-- Depends on: none. Status: todo.
+- Depends on: none. Status: in review (implementation note: with fuel unlimited the engine keeps counting instructions only to tick the wall clock, because wasmi cannot interrupt a loop without it; the budget is gone, the timer is the limit).
 
 <a id="s-8-draw"></a>
 #### 8.Draw `host:canvas@1`: drawing from OxiScript (todo; owner 2026-11-30, D-43)
