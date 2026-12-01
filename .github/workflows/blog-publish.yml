@@ -5,7 +5,7 @@ name: Blog publish
 # deployed (approved by the owner), taking only sites/blog/posts/ from main. The author allow-list,
 # templates, course and wasm stay as approved. Runs on pushes to main that touch the posts.
 #
-# The deploy job uses the GitHub environment "Blog" (owner sets it up once): deployment branches
+# The deploy job uses the GitHub environment "OxiBlog" (owner sets it up once): deployment branches
 # limited to main, no required reviewers, secrets CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID.
 # Builds never see the secrets.
 on:
@@ -64,7 +64,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
-    environment: Blog
+    environment: OxiBlog
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
