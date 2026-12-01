@@ -12,6 +12,9 @@ function check_sign(): string | null {
 }
 
 function check_sum(): string | null {
+  if (sumTo(4) === 6) {
+    return `[tag:range_end_excluded] sumTo(4) should be 10, but it is 6`;
+  }
   if (sumTo(4) !== 10) {
     return `sumTo(4) should be 10, but it is ${sumTo(4)}`;
   }
