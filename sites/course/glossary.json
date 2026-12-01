@@ -1,0 +1,44 @@
+{
+  "meta": {
+    "note": "One source of the words of the new course (decision D-46). kind 'ident' = a name used in .oxs code; 'output' = text a program writes; 'marker' = the word that marks an input line (// wejscie); 'comment' = a comment line inside .oxs (ASCII); 'word' = a word of the lesson prose. Identifiers, output and markers are ASCII only (no diacritics) in every language. Keywords and built-ins (function, return, if, for, range, let, ...) are NEVER listed here: they stay as in the language. 'symbols' only explain how to read an operator aloud.",
+    "langs": ["en", "pl"],
+    "asciiKinds": ["ident", "output", "marker", "comment"],
+    "reserved": ["range", "Ok", "Err", "Result", "main", "Log", "log", "string", "bool", "true", "false", "null"],
+    "readAs": { "en": "`{sym}` is read \"{say}\"", "pl": "`{sym}` czytamy \"{say}\"" }
+  },
+  "terms": {
+    "show":     { "kind": "ident",  "pl": "pokaz",   "en": "show" },
+    "name":     { "kind": "ident",  "pl": "imie",    "en": "name" },
+    "lives":    { "kind": "ident",  "pl": "zycia",   "en": "lives" },
+    "points":   { "kind": "ident",  "pl": "punkty",  "en": "points" },
+    "title":    { "kind": "ident",  "pl": "tytul",   "en": "title" },
+    "cHere":    { "kind": "comment", "pl": "Tu napisz swoje linie.", "en": "Write your lines here." },
+    "cTask":    { "kind": "comment", "pl": "Ponizej: pierwsza linia pokazuje powitanie, druga pokazuje imie ze zmiennej.", "en": "Below: the first line shows the welcome, the second shows the name from the variable." },
+    "input":    { "kind": "marker", "pl": "wejscie", "en": "input" },
+    "msgHi":    { "kind": "output", "pl": "Czesc, jestem Oxi!", "en": "Hello, I am Oxi!" },
+    "msgIAm":   { "kind": "output", "pl": "Mam na imie Oxi.",   "en": "My name is Oxi." },
+    "msgBye":   { "kind": "output", "pl": "Do zobaczenia!",     "en": "See you soon!" },
+    "msgGo":    { "kind": "output", "pl": "Start!",             "en": "Go!" },
+    "msgWin":   { "kind": "output", "pl": "Wygrana!",           "en": "You win!" },
+    "msgLevel": { "kind": "output", "pl": "Poziom pierwszy",    "en": "Level one" },
+    "msgHello": { "kind": "output", "pl": "Witaj",              "en": "Welcome" },
+    "valA":     { "kind": "output", "pl": "Ola",                "en": "Anna" },
+    "valB":     { "kind": "output", "pl": "Ala",                "en": "Alex" },
+    "program":     { "kind": "word", "pl": "program",     "en": "program" },
+    "instruction": { "kind": "word", "pl": "polecenie",   "en": "instruction" },
+    "order":       { "kind": "word", "pl": "kolejność",   "en": "order" },
+    "variable":    { "kind": "word", "pl": "zmienna",     "en": "variable" },
+    "varTable":    { "kind": "word", "pl": "tabela zmiennych", "en": "variable table" }
+  },
+  "symbols": {
+    "=":   { "pl": "staje się",        "en": "becomes" },
+    "===": { "pl": "jest równe",       "en": "is equal to" },
+    "!==": { "pl": "nie jest równe",   "en": "is not equal to" },
+    "&&":  { "pl": "i jednocześnie",   "en": "and" },
+    "||":  { "pl": "lub (jedno z dwojga albo oba)", "en": "or (either, or both)" },
+    "!":   { "pl": "nieprawda, że",    "en": "not" },
+    "%":   { "pl": "reszta z dzielenia", "en": "remainder of" },
+    "<":   { "pl": "mniejsze niż",     "en": "less than" },
+    ">":   { "pl": "większe niż",      "en": "greater than" }
+  }
+}
