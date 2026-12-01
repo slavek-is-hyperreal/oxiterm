@@ -125,6 +125,8 @@ jobs:
       uses: taiki-e/install-action@cargo-audit
     - name: Run audit
       run: cargo audit
+    - name: No local machine paths in tracked files
+      run: scripts/check-no-local-paths.sh
 
   coverage:
     if: github.event_name == 'workflow_dispatch' && inputs.coverage

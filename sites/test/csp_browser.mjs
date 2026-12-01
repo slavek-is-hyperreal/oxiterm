@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIST = process.env.SITES_DIST || path.join(HERE, '../dist');
-const CORE = process.env.PLAYWRIGHT_CORE || '/my_data/VectorLegis/.ocr-wasm-work/web/node_modules/playwright-core';
+const CORE = process.env.PLAYWRIGHT_CORE || (() => { throw new Error('set PLAYWRIGHT_CORE to an installed playwright-core'); })();
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)(CORE)); } catch { console.log('SKIP csp_browser: playwright-core not found (set PLAYWRIGHT_CORE)'); process.exit(0); }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.xml': 'application/xml', '.txt': 'text/plain', '.svg': 'image/svg+xml' };
@@ -56,6 +56,7 @@ for (const site of ['home', 'oxiui', 'oxiscript']) {
     .filter((f) => f.endsWith('index.html') && !f.includes(path.sep + 'app' + path.sep))
     .map((f) => ('/' + path.relative(root, path.dirname(f)).split(path.sep).join('/') + '/').replace('//', '/'));
   pages.push('/app/?local=1&page=en/index.thtml', '/nope-404/');
+  if (site === 'oxiui') pages.push('/app/?local=1&page=demos/rive.thtml', '/app/?local=1&page=demos/rive_mobile.thtml');
   const ctx = await browser.newContext({ viewport: { width: 1000, height: 900 } });
   await ctx.addInitScript(() => {
     window.__csp = [];

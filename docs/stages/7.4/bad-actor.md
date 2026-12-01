@@ -51,7 +51,7 @@ and F-02 are smaller but have small fixes in the same code. The rest can be fixe
 ## How to run
 
 ```
-export TMPDIR=/vectorlegis_ssd_pool/oxiterm/scratch/ba-oxiui CARGO_BUILD_JOBS=4
+export TMPDIR=$SCRATCH/ba-oxiui CARGO_BUILD_JOBS=4
 cargo test -p oxiterm-server --test bad_actor_74                       # probes (debug)
 cargo test --release -p oxiterm-server --test bad_actor_74             # probes incl. heavy floods, F-09 passes here
 cargo test --release -p oxiterm-server --test bad_actor_74 -- --ignored  # findings: 8 fail (F-01..F-08)

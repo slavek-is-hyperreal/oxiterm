@@ -4,7 +4,7 @@ const gui = process.argv[2] === 'gui'; const q = gui ? '&gui=1' : '';
 const shotOnly = process.argv[3] === 'shot';
 const { ctx, page, close } = await launch(1100, 760, { isMobile: false, hasTouch: false, deviceScaleFactor: 1, userAgent: undefined });
 await ready(page, BASE + '?page=demos/showcase.thtml' + q);
-const canvasShot = async (n) => { const b = await page.locator('#terminal-canvas').screenshot(); require_fs.writeFileSync(`/vectorlegis_ssd_pool/oxiterm/scratch/mobile-fix/pw/${n}.png`, b); return b; };
+const canvasShot = async (n) => { const b = await page.locator('#terminal-canvas').screenshot(); require_fs.writeFileSync(`${process.env.SCRATCH || process.env.TMPDIR || "/tmp"}/mobile-fix/pw/${n}.png`, b); return b; };
 import fs from 'node:fs'; const require_fs = fs;
 const hash = (b) => crypto.createHash('md5').update(b).digest('hex');
 const b0 = await canvasShot(`drag0_${gui?'gui':'cell'}`);

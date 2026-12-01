@@ -5,7 +5,7 @@ Status: research note, 2026-11-30, based on `main` at c9eea70. Literature and ev
 ## A. Method and scope
 
 * Read all 14 lessons: `sites/course/<level>/<nn>-<slug>/{en.md, pl.md (sampled and measured), starter.oxs, solution.oxs, checks.oxs}`, the grader (`grader.mjs`), the lesson page (`lesson.js`, `pages.mjs`) and `AGENTS.md`.
-* **Concept inventory** by script (`/vectorlegis_ssd_pool/oxiterm/scratch/pedagogy/inv.py`, crude regexes): for ~45 constructs, the first lesson where each appears in code (starter or a code fence of the lesson) versus the first lesson whose prose mentions it in backticks. The numbers below ("new constructs") are lower bounds because the regexes see only syntax, not concepts like "accumulator" or "early return".
+* **Concept inventory** by script (`$SCRATCH/pedagogy/inv.py`, crude regexes): for ~45 constructs, the first lesson where each appears in code (starter or a code fence of the lesson) versus the first lesson whose prose mentions it in backticks. The numbers below ("new constructs") are lower bounds because the regexes see only syntax, not concepts like "accumulator" or "early return".
 * Greps over all lessons and `pages.mjs` were run before writing that anything is "never" taught: `true`/`false` in level zero, `!`, "predict/trace", fix button.
 * Not done: the learner-facing text was not user-tested; no child or adult has used these lessons in this study. The verdicts are expert judgement against the literature, not measurements. Floating-point equality in checks was reasoned about (Python double arithmetic), not run through `oxi`.
 

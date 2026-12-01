@@ -2,7 +2,7 @@
 Reviewer: Claude (BAD ACTOR). Target: commit c5d31f4 (Gemini). Report only; no product fixes.
 Harness: oxiscript-wasm/tests/bad_actor_link*.rs, oxiscript-lower/tests/bad_actor_link*.rs.
 Convention (as 8.L): a test that FAILS today is a finding; `#[ignore = "BA-..."]` = slow; passing tests document what held.
-Env: `export TMPDIR=/vectorlegis_ssd_pool/oxiterm/scratch/badactor-rtlink CARGO_BUILD_JOBS=2; cargo test --release --offline -p <crate> --test <file>`
+Env: `export TMPDIR=$SCRATCH/badactor-rtlink CARGO_BUILD_JOBS=2; cargo test --release --offline -p <crate> --test <file>`
 
 ## Findings
 (id, severity, line, repro) - appended as confirmed

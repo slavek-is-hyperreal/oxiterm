@@ -146,7 +146,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.IPC | idea | — |
 | U.Idle | done | 2026-11-29, 1dc6529 |
 | U.S1 | done | 2026-11-30, bf955f8 |
-| U.Rive | done | 2026-12-01, f74ffe2 |
+| U.Rive | in-progress (merged 2026-12-01, f74ffe2; the Opus BAD ACTOR round is still pending) | 2026-12-01, f74ffe2 |
 | U.Mix | todo | — |
 | U.Quirks | todo | — |
 | U.Cpu | todo | — |
@@ -239,7 +239,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 <a id="s-7-3"></a>
 #### 7.3 Android shell
 - Scope: `android/` Kotlin WebView, thin-client URL first, bundled local mode after 7.1; note the 7.6 wire break (server and client ship together) and the media limits (> 16 MiB not sent over WS).
-- Gate: `assembleDebug` builds; unit tests; no device run (none attached; SDK 34 + Java 17 at `/vectorlegis_ssd_pool/android_sdk`).
+- Gate: `assembleDebug` builds; unit tests; no device run (none attached; SDK 34 + Java 17 at `$ANDROID_SDK_ROOT`).
 - Depends: 7.1. Status: todo. Sources: R2-47,155; R4-37.
 
 <a id="s-7-4"></a>
@@ -536,7 +536,7 @@ IDEAS.md index mapping: #1 OxiDESK -> 7.2b, U.OxiDE; #2 Embedded -> U.IPC, U.Scr
 - **Never** touch `/dev/fb0`, `/dev/dri/*`, `/dev/input/*` from an agent (O-16).
 - **Permissive licences only** (O-14); SBOM and `cargo deny` come with U.CI.
 - **Clicks that miss:** three independent causes (ambiguous-width glyph in a label, SSH emitter cursor desync, web canvas pixel-to-cell mapping); check each before blaming layout.
-- **Scratch and disk:** `/` is nearly full; agent TMPDIR and scratch go to `/vectorlegis_ssd_pool/oxiterm/scratch`, never `/tmp`.
+- **Scratch and disk:** `/` is nearly full; agent TMPDIR and scratch go to `$SCRATCH`, never `/tmp`.
 - **Shared files** (plan/roadmap, root `Cargo.toml`, CI workflows) are edited by the lead only; skills are checked against code, docs are not; where a skill and a document disagree, code decides.
 - **Deploy:** the server is `oxiterm-cli serve`, deployed by copying that binary to the admin host with a manual restart; sites are Workers static assets deployed by the lead with `wrangler` after the gate.
 

@@ -234,7 +234,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.W2 | in-progress (old course done 2026-11-30, 398a9f3; course v2 slices 0-2 merged 2026-12-01, fb0b57a; more lessons todo) | 2026-12-01, fb0b57a |
 | 8.W2d | in review | — |
 | 8.W3 | todo | — |
-| 8.Blog | done | 2026-12-01, fde8d35 |
+| 8.Blog | in-progress (merged 2026-12-01, fde8d35; no BAD ACTOR round recorded yet) | 2026-12-01, fde8d35 |
 | 8.Pub | todo | — |
 | 8.OB | todo | — |
 | 8.4a | todo | — |
@@ -822,7 +822,7 @@ Rules that hold for every stage of this roadmap (sources: `docs/HANDOFF.md`, `ON
 - **Verify before claiming a gap** (grep the repo and `ARCHITECTURE.md`); code beats documents; a safety check must have a test that hits the failing branch (`ONBOARDING.md`).
 - **Language.** The owner writes Polish and gets Polish answers; code, documents and commits are English.
 - **Crate direction.** No `oxiscript-*` crate depends on an `oxiterm-*` crate except at [8.S1](#s-8-s1); separate workflows, changelogs and docs directories ([D-7](#d-7)).
-- **Deploy.** Sites are Cloudflare Workers static assets deployed by the lead with wrangler after the gate; dev blog authorship per [D-22](#d-22); TMPDIR and scratch on `/vectorlegis_ssd_pool/oxiterm/scratch`, never `/tmp` (the root disk is nearly full).
+- **Deploy.** Sites are Cloudflare Workers static assets deployed by the lead with wrangler after the gate; dev blog authorship per [D-22](#d-22); TMPDIR and scratch on `$SCRATCH`, never `/tmp` (the root disk is nearly full).
 - **Doc sync.** The core block of `AGENTS.md` is copied from `oxiscript-cli/templates/common/AGENTS.md` by `tools/sync_docs.py`; edit there.
 
 ## 9. Coverage ledger and risks
