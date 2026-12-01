@@ -482,6 +482,8 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 <a id="s-8-3a"></a>
 #### 8.3a Explicit SIMD (todo)
 
+> Order of the SIMD/GPU track (owner 2026-12-01): [8.3c](#s-8-3c) first (no open dependency; also used by OxiUI U.Stream for server-rendered 3D), then [8.Bench](#s-8-bench) OxiPerf v0.1, then 8.3a, [8.3b](#s-8-3b), [8.3d](#s-8-3d), [8.3e](#s-8-3e).
+
 - Scope: builtin 128-bit `Simd<T,N>` types and `SimdMask`, vector IR ops (`Ty::Vec`), `lower_simd_to_scalar`, v128 emission on `web`/`server` targets, scalar fallback with identical semantics on `device`; ABI 1.1 `features simd128` and `WasmTy::V128` ([Q-SIMD-7](#q-simd)); wasmi `simd` on with `relaxed_simd` forced off and tested (a `relaxed_madd` module is rejected), Wasmtime `relaxed_simd_deterministic` and NaN canonicalisation; integer vectors forbid plain `+ - *` (`+% +|`, `E0110` with fix) per [Q-SIMD-1](#q-simd); dedicated code for a dynamic lane index [R4-01, R4-07, R4-08, R4-09, R4-19, R4-18, R3-34].
 - Rule for the first user of any Wasm feature: it names the minimum target, emits only when the target allows, and ships a `device` lowering with identical semantics; suites run on `device` and `web` [R3-56, R3-34, R3-35].
 - Gate: 10 types compile to simd128 and scalar and validate; at least 5000-case differential fuzz bit-identical across wasmi SIMD, wasmi scalar and Wasmtime; at least 2.5x on f32x4 SAXPY/matmul in Wasmtime/browser; no regression on non-SIMD code in wasmi; BAD ACTOR.
