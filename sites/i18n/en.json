@@ -659,7 +659,7 @@
           {
             "t": "ul",
             "items": [
-              "**Limits of Run.** An `f64` cannot be converted to text yet (convert it to an integer first), other host interfaces are not available in the playground, and nothing is kept between runs or page loads.",
+              "**Limits of Run.** Other host interfaces are not available in the playground, and nothing is kept between runs or page loads.",
               "A standard library, packages, the language server, devices. All planned, none ready."
             ]
           },
@@ -766,7 +766,7 @@
           {
             "t": "ul",
             "items": [
-              "Its runtime is young: programs are interpreted under a fuel limit and printing an `f64` is not supported yet. TypeScript engines are mature and fast.",
+              "Its runtime is young: programs are interpreted under a fuel limit. TypeScript engines are mature and fast.",
               "There is no npm. No ecosystem, a tiny standard library, no `async` (reserved, not built).",
               "No `any`, no `eval`, no dynamic features. That is the point, and also a cost when porting JavaScript.",
               "ASCII identifiers only for now.",
@@ -991,7 +991,7 @@
       "trap_assert": "an assertion failed",
       "trap_bad_utf8": "invalid UTF-8 text",
       "trap_panic": "the program called panic",
-      "trap_unreachable": "the program reached code that cannot run yet (for example, an `f64` converted to text is not supported)",
+      "trap_unreachable": "the program reached code that must never run (an `unreachable` trap)",
       "trap_out_of_fuel": "the instruction limit was reached (an endless loop?)",
       "trap_stack_overflow": "the call stack is too deep (endless recursion?)",
       "trap_memory_bounds": "a memory access was out of range",
@@ -1058,7 +1058,6 @@
         "notyet": [
           "Standard library and packages",
           "Language server",
-          "Printing an f64 as text",
           "Devices such as ESP32"
         ]
       },

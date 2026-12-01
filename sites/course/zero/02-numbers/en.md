@@ -28,7 +28,7 @@ function half(n: i32): f64 {
 
 ## Showing a number with a fraction
 
-Putting an `f64` straight into backticks does not work yet. Use `toFixed(number, digits)` from the standard library (the box of ready-made helpers that ships with the language): `import { toFixed } from "std/string";`. Then `toFixed(1.5, 1)` is the text `"1.5"`. The starter already imports it.
+You can put an `f64` straight into backticks: `${1.5}` is the text `1.5`. It prints the shortest text that means the same number, so `3.0` prints as `3` and `0.1` as `0.1`. When you want a fixed number of digits after the point, use `toFixed(number, digits)` from the standard library (the box of ready-made helpers that ships with the language): `import { toFixed } from "std/string";`. Then `toFixed(212.0, 1)` is the text `"212.0"`. The starter already imports it.
 
 ## Your turn
 

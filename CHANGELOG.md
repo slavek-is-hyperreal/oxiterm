@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### OxiScript
+- **`${f64}` / `${f32}` text pinned down.** Interpolating a float (and `toString()` on one) prints the shortest decimal that parses back to the same bits of its own type: Rust's `{:?}` without a trailing `.0` (`0.1`, `3`, `1e15` -> `1000000000000000`, `1e16` -> `1e16`, `1e-5`, `5e-324`; `NaN`, `Infinity`, `-Infinity`, `-0`). `${f}` and `f.toString()` are always the same text on every target. This already worked since 8.M-link; the Stub runtime (unit-test only) is the only place it traps. New end-to-end tests (lowering, playground, native differential) and an exact rule in `grammar.md` 1.2, `abi.md` 3.1 and `std.md`. The course and the site no longer say that an `f64` cannot go into backticks; failing `f64` checks now show the learner's value.
+
 ## OxiScript 0.0.4 — 2026-11-30 (fix release)
 
 Owner release before the 5555-line step (`owner-release=fix release`, carry resets to 0; [docs/oxiscript/VERSIONING.md](docs/oxiscript/VERSIONING.md)). Nothing is guaranteed before 1.0.0. Git tag: `oxiscript-v0.0.4`.
