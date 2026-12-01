@@ -1,3 +1,4 @@
+#![allow(clippy::doc_markdown)]
 //! Stage 8.Lim (D-44) in the playground: it never grants more than its own caps and never unlimited
 //! fuel; a program that asks for more gets a message ("limits_refused"), not an out-of-fuel trap.
 use oxiscript_playground::run::{run_json, DEFAULT_FUEL};

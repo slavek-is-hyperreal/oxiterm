@@ -19,7 +19,7 @@
 //! at most once, canonical decimals; `fuel=unlimited` is the only non-numeric value and cannot be
 //! combined with `pump_fuel`, because an unlimited fuel leaves nothing to cap).
 
-use std::fmt;
+use std::fmt::{self, Write};
 
 /// Largest finite fuel a program may ask for (2^50 instructions: far beyond any run, and far
 /// below `u64::MAX`, so sums of requests cannot overflow).
@@ -134,13 +134,13 @@ impl LimitsRequest {
         }
         let mut s = String::from("limits");
         if let Some(f) = self.fuel {
-            s.push_str(&format!(" fuel={f}"));
+            let _ = write!(s, " fuel={f}");
         }
         if let Some(p) = self.pump_fuel {
-            s.push_str(&format!(" pump_fuel={p}"));
+            let _ = write!(s, " pump_fuel={p}");
         }
         if let Some(m) = self.memory_mib {
-            s.push_str(&format!(" memory={m}"));
+            let _ = write!(s, " memory={m}");
         }
         Some(s)
     }

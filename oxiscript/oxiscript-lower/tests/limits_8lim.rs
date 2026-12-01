@@ -1,3 +1,4 @@
+#![allow(clippy::doc_markdown)]
 //! Stage 8.Lim: the lowering writes a program's resource request (the `@limits` attribute of the
 //! entry module's `main`, or `Options::limits` from `oxi.toml`) into the manifest, and nothing else
 //! can: a program without a request has the manifest it always had.

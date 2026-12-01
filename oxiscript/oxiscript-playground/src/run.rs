@@ -60,6 +60,9 @@ pub struct RunReport {
     pub notices: Vec<String>,
 }
 
+/// Receives each limits notice line.
+pub type NoticeFn = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+
 /// How a host runs a module (stage 8.Lim). `RunConfig::new` is the playground: no clock, the
 /// budget `fuel` is also the maximum a program may request, unlimited fuel is never allowed.
 #[derive(Clone)]
@@ -80,7 +83,7 @@ pub struct RunConfig {
     /// Wall-clock cap of one guest call in microseconds when fuel is unlimited (`None`: 60 s).
     pub wall_micros: Option<u64>,
     /// Called with each ready-to-print limits notice before the program starts (`oxi run` prints it).
-    pub on_notice: Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>,
+    pub on_notice: Option<NoticeFn>,
 }
 
 impl RunConfig {

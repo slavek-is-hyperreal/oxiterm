@@ -1,3 +1,4 @@
+#![allow(clippy::doc_markdown)]
 //! Stage 8.Lim: `@limits(...)` on `main` (resource request, D-44): placement and value checks.
 mod common;
 use common::codes;

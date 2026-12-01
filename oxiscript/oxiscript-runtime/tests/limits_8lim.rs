@@ -1,3 +1,4 @@
+#![allow(clippy::many_single_char_names, clippy::needless_pass_by_value, clippy::pedantic)]
 //! Stage 8.Lim (D-44): resource requests in the manifest against the host policy, and unlimited fuel.
 //! Hand-built modules (`common::Fixture`) so the runtime policy is tested on its own, not through
 //! the compiler: a raw module can claim anything, the loader is the gate.
