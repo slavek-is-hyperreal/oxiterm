@@ -28,6 +28,17 @@ let {{points}} = 10;
 ## Predict
 
 :::predict
+id: p_aloud
+q: How do you read the line `let {{points}} = 10;` aloud?
+options:
+- {{points}} becomes 10
+- {{points}} is equal to 10
+- 10 becomes {{points}}
+answer: 1
+explain: The `=` goes from right to left: the value on the right is stored under the name on the left.
+:::
+
+:::predict
 id: p_value
 q: In the program above, what is stored in `{{lives}}` right after the second line has run?
 code:

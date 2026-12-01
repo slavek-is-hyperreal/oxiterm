@@ -49,6 +49,7 @@ details.hint[open] > summary { margin-bottom: 6px; }
 .step-opt input { margin-top: 0.45em; width: 1.2em; height: 1.2em; flex: none; }
 .step-opt label { cursor: pointer; flex: 1; }
 .step-in, .step-cell, .step-gap { font: 0.95rem var(--mono); background: var(--code-bg); color: var(--fg); border: 2px solid var(--ctl); border-radius: 6px; padding: 4px 8px; min-height: 36px; min-width: 0; }
+.step-lbl { display: block; margin: 4px 0; }
 .step-in { width: min(16rem, 100%); }
 .step-cell { width: 4.2rem; max-width: 100%; }
 .step-trace th, .step-trace td { padding: 6px 8px; }

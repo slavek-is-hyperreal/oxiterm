@@ -51,6 +51,23 @@ tag: extra_line
 explain: Każde `{{show}}("...")` wypisuje dokładnie jedną linię, nawet gdy dwa z nich mówią to samo.
 :::
 
+## Śledź program
+
+:::trace
+id: tr_lines
+q: Śledź program. Ile linii jest na ekranie po wykonaniu każdej linii?
+code:
+  {{show}}("{{msgHi}}");
+  {{show}}("{{msgIAm}}");
+  {{show}}("{{msgBye}}");
+vars: linii na ekranie
+rows:
+- 1 | 1
+- 2 | 2
+- 3 | 3
+explain: Komputer przesuwa się w dół o jedną linię naraz. Każde polecenie dodaje jedną linię do ekranu.
+:::
+
 ## Ułóż linie w kolejności
 
 :::parsons

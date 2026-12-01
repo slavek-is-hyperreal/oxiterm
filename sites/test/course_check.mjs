@@ -107,6 +107,8 @@ for (const lv of loadCourse()) {
   const c2 = 'function check_k(): string | null {\n  return `${ck_showF64(2.5)} ${ck_showI32s([1, 2, 3])} ${ck_showF64s([0.5, 1.0])} ${ck_showStrings(["a"])} ${ck_showBool(true)}`;\n}\n';
   const v = verdict(mod.run(compose('', c2, 'check_k', kit), FUEL), 1);
   eq([v.status, v.message], ['fail', '2.500 [1, 2, 3] [0.500, 1.000] ["a"] true'], 'checkkit values');
+  // G4: a renamed function in a legacy solution is reported with its signature
+  { const sol = 'import { Log } from "host:log";\nfunction sumTo2(n: i32): i32 {\n  return n;\n}\n'; const ch = 'function check_s(): string | null {\n  return sumTo(1) === 1 ? null : "x";\n}\n'; const v0 = verdict(mod.run(compose(sol, ch, 'check_s', kit), FUEL), lineCount(sol)); eq([v0.status, v0.inChecks, missingSignatures(sol, ['sumTo(n: i32): i32']).length], ['nocompile', true, 1], 'G4 missing function'); }
   // tags
   eq(splitTag('[tag:off_by_one] it gave 3'), { tag: 'off_by_one', text: 'it gave 3' }, 'splitTag');
   eq(splitTag('plain'), { tag: null, text: 'plain' }, 'splitTag plain');
@@ -248,6 +250,8 @@ for (const lv of loadCourse()) {
         for (const [n, src] of [['starter', code.starter], ['solution', code.solution], ['hint3', code.hint3]]) asciiOnly(src, `${at} ${n}.oxs`);
         for (const w of code.wrong) asciiOnly(w.src, `${at} wrong/${w.name}`);
         asciiOnly(JSON.stringify(code.tests || ''), `${at} tests.json`);
+        ok(S.some((s) => s.type === 'predict'), `${at}: no predict step (P1)`);
+        ok(S.some((s) => s.type === 'trace'), `${at}: no trace step (P1)`);
         stepIds[lang] = S.map((s) => `${s.type}:${s.id}`);
         if (new Set(S.map((s) => s.id)).size !== S.length) err(`${at}: duplicate step ids`);
         const bodyIds = [...T.body.matchAll(/^:::(?:predict|trace|parsons|faded)\s*$/gm)].length;

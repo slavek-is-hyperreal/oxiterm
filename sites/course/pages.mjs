@@ -99,7 +99,7 @@ export function buildCourse(env) {
           id: `${lv.id}/${L.id}`,
           kit: /\bck_[A-Za-z0-9]+\s*\(/.test(L.checks) ? kit : '',
           msgs: v2.msgs[lang],
-          signatures: [],
+          signatures: [...L.solution.matchAll(/^function\s+(?!main\b)([A-Za-z_]\w*)\s*\(([^)]*)\)\s*:\s*([^\n{]+?)\s*\{/gm)].map((m) => `${m[1]}(${m[2]}): ${m[3]}`),
           checksSrc: L.checks,
           checks: L.checkNames.map((n) => ({ name: n, label: tx.meta.checks[n] || n })),
           labels,

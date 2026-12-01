@@ -1,6 +1,7 @@
 {
   "fmt": {
-    "outDiff": "Dla wejścia {input} program wypisał {got}, a powinien {want}. Pierwsza różnica jest w linii {n}.",
+    "outDiff": "Dla wejścia {input} program wypisał {got}, a powinien {want}. Pierwsza różnica jest w linii wyniku nr {n}.",
+    "outDiffNoInput": "Program wypisał {got}, a powinien {want}. Pierwsza różnica jest w linii wyniku nr {n}.",
     "nothing": "(nic)",
     "missingFn": "Szukałem `{sig}` i nie znalazłem. Czy jest zapisane dokładnie tak? Porównaj z kodem startowym.",
     "noInput": "Brakuje oznaczonej linii wejścia. Zostaw linię, która kończy się na `// {marker}`: testy zmieniają jej wartość, żeby wypróbować Twój program na innych danych.",

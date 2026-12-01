@@ -179,7 +179,7 @@ export function feedback(v, msgs = {}) {
   const fmt = (s, o) => String(s).replace(/\{(\w+)\}/g, (_, k) => (k in o ? o[k] : `{${k}}`));
   if (v.status === 'fail' && v.got) {
     const show = (xs) => (xs.length ? xs.map((x) => `"${x}"`).join(' / ') : (msgs.fmt?.nothing || '(nothing)'));
-    const base = fmt(msgs.fmt?.outDiff || 'Expected {want}, got {got}.', { input: v.input.join(', ') || '-', got: show(v.got), want: show(v.want), n: v.first + 1 });
+    const base = fmt((v.input.length ? msgs.fmt?.outDiff : msgs.fmt?.outDiffNoInput) || 'Expected {want}, got {got}.', { input: v.input.join(', ') || '-', got: show(v.got), want: show(v.want), n: v.first + 1 });
     const tagged = v.tag && msgs.tags?.[v.tag] ? ` ${msgs.tags[v.tag]}` : '';
     return base + tagged;
   }

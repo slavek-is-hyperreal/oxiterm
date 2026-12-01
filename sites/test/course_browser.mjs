@@ -94,6 +94,11 @@ for (const [label, viewport] of [['desktop', { width: 1100, height: 900 }], ['ph
       const st = await states(page);
       if (!(st[0] === 'pass' && st[2] === 'pass' && (st[1] === 'trap'))) fail(`${label}-${lang}: endless loop in one check should be a trap only for it (${st})`);
       await shot(page, `${label}-${lang}-loop`);
+      // a missing function is named with its signature (G4)
+      await setCode(page, L.solution.replaceAll('sumTo(', 'sumTo2('));
+      await page.click('#ls-check');
+      await page.waitForSelector('#pg-diags li', { timeout: 30000 });
+      if (!(await page.textContent('#pg-diags')).includes('sumTo(n: i32): i32')) fail(`${label}-${lang}: missing-function message lacks the signature`);
       // a compile error is shown with a link to its code page
       await setCode(page, L.solution.replace('return "positive";', 'return 5;'));
       await page.click('#ls-check');

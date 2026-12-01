@@ -15,6 +15,7 @@ function el(tag, attrs = {}, ...kids) {
   for (const c of kids) if (c !== null && c !== undefined) e.append(c.nodeType ? c : document.createTextNode(String(c)));
   return e;
 }
+const escHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const fill = (s, o) => String(s).replace(/\{(\w+)\}/g, (_, k) => (k in o ? o[k] : `{${k}}`));
 const codeBlock = (text) => el('pre', { class: 'code', tabindex: '0' }, el('code', {}, text));
 
@@ -56,7 +57,7 @@ function predict(host, s, L, msgs, emit) {
   heading(host, s, L, 'stepPredict');
   if (s.code) host.append(codeBlock(s.code));
   const form = el('form', { class: 'step-form', novalidate: true });
-  const group = el('fieldset', { class: 'step-options' }, el('legend', { class: 'sr' }, s.q ? '' : L.stepPredict));
+  const group = el('fieldset', { class: 'step-options' }, el('legend', { class: 'sr' }, s.q ? s.q.replace(/<[^>]+>/g, '') : L.stepPredict));
   let getAnswer;
   if (s.mode === 'choice') {
     s.options.forEach((o, i) => {
@@ -79,7 +80,7 @@ function predict(host, s, L, msgs, emit) {
     for (const i of form.querySelectorAll('input')) i.disabled = true;
     btn.disabled = true;
     const extra = [];
-    if (!r.correct && r.tag && msgs.tags[r.tag]) extra.push(el('p', { html: msgs.tags[r.tag].replace(/`([^`]+)`/g, '<code>$1</code>') }));
+    if (!r.correct && r.tag && msgs.tags[r.tag]) extra.push(el('p', { html: escHtml(msgs.tags[r.tag]).replace(/`([^`]+)`/g, '<code>$1</code>') }));
     if (!r.correct && s.mode === 'choice') extra.push(el('p', {}, L.stepRightAnswer + ' ', el('span', { html: s.options[s.answer] })));
     if (!r.correct && s.mode === 'value') extra.push(el('p', {}, L.stepRightAnswer + ' ', el('code', {}, s.value)));
     if (s.explain) extra.push(el('p', { html: s.explain }));

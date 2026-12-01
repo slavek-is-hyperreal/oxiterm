@@ -51,6 +51,23 @@ tag: extra_line
 explain: Every `{{show}}("...")` writes exactly one line, even when two of them say the same.
 :::
 
+## Follow the program
+
+:::trace
+id: tr_lines
+q: Follow the program. After each line has run, how many lines are on the screen?
+code:
+  {{show}}("{{msgHi}}");
+  {{show}}("{{msgIAm}}");
+  {{show}}("{{msgBye}}");
+vars: lines on screen
+rows:
+- 1 | 1
+- 2 | 2
+- 3 | 3
+explain: The computer's finger moves down one line at a time. Each {{instruction}} adds one line to the screen.
+:::
+
 ## Put the lines in order
 
 :::parsons

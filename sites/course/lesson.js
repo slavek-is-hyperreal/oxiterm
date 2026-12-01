@@ -150,7 +150,7 @@ function setCheck(name, state, text) {
   li.dataset.state = state;
   li.querySelector('.mark').textContent = state === 'pass' ? '✓' : state === 'fail' || state === 'trap' ? '✗' : '·';
   li.querySelector('.state').textContent = state === 'idle' ? '' : L['state_' + state] || '';
-  li.querySelector('.msg').textContent = text || '';
+  li.querySelector('.msg').innerHTML = md(text || '');
 }
 const trapText = (v) => {
   if (v.reason === 'timeout') return L.timeout.replace('{s}', String(RUN_MS / 1000));
@@ -189,7 +189,7 @@ async function checkAll() {
     if (v.status === 'nocompile') {
       // the program does not compile: say why once, and mark every check "not run"
       const own = v.diagnostics || [];
-      if (own.length) { seenDiagnostics(own); showDiagnostics(own); }
+      if (own.some((d) => d.severity === 'error')) { seenDiagnostics(own); showDiagnostics(own); }
       else {
         const missing = missingSignatures(visitor, D.signatures);
         const li = document.createElement('li'); li.className = 'e';
@@ -207,8 +207,9 @@ async function checkAll() {
   }
   if (!stopped) {
     const all = passed === D.checks.length;
-    summaryEl.textContent = all ? L.allPass : (ladder ? fmt(L.checksPassedOf, { n: passed, m: D.checks.length, label: firstUnmet || '' }) : L.somePass.replace('{n}', passed).replace('{m}', D.checks.length));
-    summaryEl.className = 'ls-summary ' + (all ? 'ok' : 'todo');
+    const shownSol = ladder && ladder.solutionRevealed;
+    summaryEl.textContent = all ? (shownSol ? L.solutionShownV2 : L.allPass) : (ladder ? fmt(L.checksPassedOf, { n: passed, m: D.checks.length, label: firstUnmet || '' }) : L.somePass.replace('{n}', passed).replace('{m}', D.checks.length));
+    summaryEl.className = 'ls-summary ' + (all && !shownSol ? 'ok' : 'todo');
     say(summaryEl.textContent);
     if (ladder) { if (all) ladder.checkPassed(); else ladder.checkFailed(visitor); save(); renderLadder(); }
   } else if (ladder) { renderLadder(); }

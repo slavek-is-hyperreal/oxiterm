@@ -28,6 +28,17 @@ let {{points}} = 10;
 ## Przewidź
 
 :::predict
+id: p_aloud
+q: Jak przeczytasz na głos linię `let {{points}} = 10;`?
+options:
+- {{points}} staje się 10
+- {{points}} jest równe 10
+- 10 staje się {{points}}
+answer: 1
+explain: Znak `=` działa od prawej do lewej: wartość z prawej strony jest zapisywana pod nazwą z lewej.
+:::
+
+:::predict
 id: p_value
 q: Co jest zapisane w `{{lives}}` zaraz po wykonaniu drugiej linii programu powyżej?
 code:
