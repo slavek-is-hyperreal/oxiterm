@@ -26,16 +26,12 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  # One job, both optimisation levels one after the other on the SAME machine (owner 2026-12-01:
+  # two matrix jobs landed on different CPUs, Xeon and EPYC, so their times were not comparable).
   oxiperf:
-    name: oxiperf opt ${{ matrix.opt }}
+    name: oxiperf opt 0 and 1
     runs-on: ubuntu-latest
-    timeout-minutes: 240
-    strategy:
-      fail-fast: false
-      matrix:
-        opt: [ "0", "1" ]
-    env:
-      OXI_OPT: ${{ matrix.opt }}
+    timeout-minutes: 360
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
@@ -56,17 +52,19 @@ jobs:
         lscpu | head -20
         nproc
         gcc --version | head -1
-    - name: Run (30 invocations)
+    - name: Run (30 invocations, OXI_OPT=0 then OXI_OPT=1, same machine)
       run: |
         N="${{ inputs.invocations || '30' }}"
-        target/release/oxiperf run --tier ci --out "$RUNNER_TEMP/oxiperf-opt${OXI_OPT}" \
-          --invocations "$N" --iters 10 --warmup 2 \
-          --engines oxiscript-wasmi,oxiscript-wasmtime,oxiscript-w2c2,oxiscript-w2c2-unchecked,rust-native,c-gcc
-        cat "$RUNNER_TEMP/oxiperf-opt${OXI_OPT}/report.md" >> "$GITHUB_STEP_SUMMARY"
+        for opt in 0 1; do
+          OXI_OPT=$opt target/release/oxiperf run --tier ci --out "$RUNNER_TEMP/oxiperf/opt$opt" \
+            --invocations "$N" --iters 10 --warmup 2 \
+            --engines oxiscript-wasmi,oxiscript-wasmtime,oxiscript-w2c2,oxiscript-w2c2-unchecked,rust-native,c-gcc
+          { echo "## OXI_OPT=$opt"; cat "$RUNNER_TEMP/oxiperf/opt$opt/report.md"; } >> "$GITHUB_STEP_SUMMARY"
+        done
     - name: Upload report
       if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
-        name: oxiperf-opt${{ matrix.opt }}
-        path: ${{ runner.temp }}/oxiperf-opt${{ matrix.opt }}
+        name: oxiperf
+        path: ${{ runner.temp }}/oxiperf
         if-no-files-found: warn
