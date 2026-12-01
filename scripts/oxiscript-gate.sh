@@ -59,7 +59,10 @@ if [ "$LEVEL" != quick ]; then
   # Known-red oracles (open findings, tracked; reported, not counted as gate failures):
   #   structured_roundtrip WITH comments/imports -> 8.P formatter findings F1/F2/F4 (comments)
   #   fixit_sweep -> 8.P finding X1 (E0006 no-op fix)
-  for o in "structured_roundtrip:BA_SEED=$SEED BA_ITERS=1500" "fixit_sweep:BA_SEED=$SEED BA_ITERS=1500"; do
+  # Only once per gate: in a split CI run (OXI_GATE_ONLY) only the part with parser-roundtrip-oracle.
+  KNOWN=("structured_roundtrip:BA_SEED=$SEED BA_ITERS=1500" "fixit_sweep:BA_SEED=$SEED BA_ITERS=1500")
+  if [ -n "${OXI_GATE_ONLY:-}" ] && ! [[ parser-roundtrip-oracle =~ ^(${OXI_GATE_ONLY})$ ]]; then KNOWN=(); fi
+  for o in "${KNOWN[@]}"; do
     name="${o%%:*}"; envs="${o#*:}"
     if env $envs cargo test --release -p oxiscript-syntax --test bad_actor_8p_gen -- --ignored --exact "$name" \
         > "$TMPDIR/gate-known-$name.log" 2>&1; then
