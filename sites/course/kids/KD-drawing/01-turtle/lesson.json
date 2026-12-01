@@ -1,0 +1,12 @@
+{
+  "id": "KD.1",
+  "level": "KD",
+  "strictness": "S0",
+  "mode": "image",
+  "wrap": "turtle",
+  "goal": "A turtle walks and draws a line behind it: give it commands in order and draw a square.",
+  "requires": [],
+  "concepts": ["turtle", "position", "direction", "picture"],
+  "symbols": [],
+  "misconceptions": ["turn_moves", "turn_direction", "missing_side", "forgot_turn"]
+}

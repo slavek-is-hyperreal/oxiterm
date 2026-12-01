@@ -3,6 +3,7 @@
 // button, input or radio, so the keyboard works without a mouse; Parsons lines move with buttons or Alt+Arrow keys.
 // No step is a grade: a step says what matches and what does not, and a learner can always show the answer after trying.
 import { checkPredict, checkTrace, shuffleIndexes, checkParsons, checkFaded, splitGaps } from './steps-core.mjs';
+import { parsePicOption } from './draw.mjs';
 
 const SHOW_ANSWER_AFTER = 2;   // tries before "show the answer" appears (a guess; the plan has no number)
 
@@ -20,7 +21,7 @@ const fill = (s, o) => String(s).replace(/\{(\w+)\}/g, (_, k) => (k in o ? o[k] 
 const codeBlock = (text) => el('pre', { class: 'code', tabindex: '0' }, el('code', {}, text));
 
 /** `html(step.q)` etc. are escaped inline Markdown made at build time (md.mjs inlineMd), so innerHTML is safe here. */
-export function mountSteps(root, steps, L, msgs, onEvent = () => {}) {
+export function mountSteps(root, steps, L, msgs, onEvent = () => {}, ext = null) {
   const byId = new Map(steps.map((s) => [s.id, s]));
   const done = new Set();
   const total = steps.length;
@@ -32,7 +33,7 @@ export function mountSteps(root, steps, L, msgs, onEvent = () => {}) {
     if (!s) continue;
     host.textContent = '';
     const build = { predict, trace, parsons, faded }[s.type];
-    build(host, s, L, msgs, (ev) => { onEvent({ id: s.id, kind: s.type, ...ev }); if (ev.finished) mark(s.id); });
+    build(host, s, L, msgs, (ev) => { onEvent({ id: s.id, kind: s.type, ...ev }); if (ev.finished) mark(s.id); }, ext);
   }
 }
 
@@ -52,7 +53,7 @@ function result(host, ok, text, extra) {
 }
 
 // ---- predict
-function predict(host, s, L, msgs, emit) {
+function predict(host, s, L, msgs, emit, ext) {
   host.dataset.kind = 'predict';
   heading(host, s, L, 'stepPredict');
   if (s.code) host.append(codeBlock(s.code));
@@ -62,6 +63,15 @@ function predict(host, s, L, msgs, emit) {
   if (s.mode === 'choice') {
     s.options.forEach((o, i) => {
       const id = `${s.id}-o${i}`;
+      const pic = parsePicOption(o);
+      if (pic) {
+        // a picture choice (drawing lessons): a canvas drawn by the page from the option's own program, plus a text alternative
+        const cv = el('canvas', { class: 'pic-canvas pic-opt', width: '160', height: '120', role: 'img', 'aria-label': pic.alt });
+        const lab = el('label', { for: id, class: 'pic-label' }, el('span', { class: 'pic-name' }, fill(L.picOption, { n: i + 1 })), cv, el('span', { class: 'pic-alt' }, pic.alt));
+        group.append(el('div', { class: 'step-opt step-pic' }, el('input', { type: 'radio', name: s.id, id, value: String(i) }), lab));
+        if (ext && ext.picture) ext.picture(pic.code).then((r) => { if (r) { cv.width = r.w; cv.height = r.h; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(r.pixels.buffer, r.pixels.byteOffset, r.pixels.length), r.w, r.h), 0, 0); } }).catch(() => {});
+        return;
+      }
       group.append(el('div', { class: 'step-opt' }, el('input', { type: 'radio', name: s.id, id, value: String(i) }), el('label', { for: id, html: o })));
     });
     getAnswer = () => { const c = form.querySelector('input:checked'); return c ? c.value : null; };
@@ -81,7 +91,7 @@ function predict(host, s, L, msgs, emit) {
     btn.disabled = true;
     const extra = [];
     if (!r.correct && r.tag && msgs.tags[r.tag]) extra.push(el('p', { html: escHtml(msgs.tags[r.tag]).replace(/`([^`]+)`/g, '<code>$1</code>') }));
-    if (!r.correct && s.mode === 'choice') extra.push(el('p', {}, L.stepRightAnswer + ' ', el('span', { html: s.options[s.answer] })));
+    if (!r.correct && s.mode === 'choice') { const pa = parsePicOption(s.options[s.answer]); extra.push(el('p', {}, L.stepRightAnswer + ' ', pa ? el('span', {}, fill(L.picOption, { n: s.answer + 1 }) + ': ' + pa.alt) : el('span', { html: s.options[s.answer] }))); }
     if (!r.correct && s.mode === 'value') extra.push(el('p', {}, L.stepRightAnswer + ' ', el('code', {}, s.value)));
     if (s.explain) extra.push(el('p', { html: s.explain }));
     result(host, r.correct, r.correct ? L.stepRight : L.stepNotQuite, extra);

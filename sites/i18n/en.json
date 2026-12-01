@@ -1244,7 +1244,18 @@
       "fixLocked": "If this error comes back after you read its explanation, a fix button appears here.",
       "inputMissing": "Keep the line marked as input.",
       "checksPassedOf": "{n} of {m} checks passed. Next: {label}",
-      "makeHelp": "Write the code, then press Run to see what it does and Check answers to test it."
+      "makeHelp": "Write the code, then press Run to see what it does and Check answers to test it.",
+      "imgYours": "Your picture",
+      "imgWant": "The expected picture",
+      "imgDiff": "Where they differ",
+      "imgDiffNote": "Magenta dots: the two pictures are different here.",
+      "imgDiffAlt": "Picture of the differences: {n} dots differ, marked in magenta.",
+      "imgCanvasLabel": "The picture drawn by your program",
+      "imgBlank": "Nothing was drawn yet.",
+      "imgFrames": "after {n} frames",
+      "picOption": "Picture {n}",
+      "picLoading": "Drawing the pictures...",
+      "imgRunTitle": "The picture"
     },
     "reference": {
       "rejected": "Rejected by the checker:",

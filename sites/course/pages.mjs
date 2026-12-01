@@ -10,7 +10,7 @@ import { mdToHtml, esc, inlineMd } from './md.mjs';
 const GRADER = path.join(COURSE_DIR, 'grader.mjs');
 const LESSON_JS = path.join(COURSE_DIR, 'lesson.js');
 /** Browser modules next to lesson.js (published under assets/<hash>/shared/, so './shared/x' resolves the same in the repo and on the site). */
-const SHARED_JS = ['hints.mjs', 'steps-core.mjs', 'steps.js'];
+const SHARED_JS = ['hints.mjs', 'steps-core.mjs', 'steps.js', 'draw.mjs'];
 
 /** docs/oxiscript/... files used by the reference pages (relative to the repository root). */
 const SRC = {
@@ -146,7 +146,7 @@ ${T(lang, 'oxiscript.playground.compilerEnglish') ? `<p class="note">${esc(T(lan
   const stepHtml = (s) => {
     const h = (t) => inlineMd(t || '');
     const o = { ...s, q: h(s.q), explain: h(s.explain) };
-    if (s.options) o.options = s.options.map(h);
+    if (s.options) o.options = s.options.map((x) => (/^pic:/.test(x) ? x : h(x)));
     return o;
   };
   for (const lang of LANGS) {
@@ -161,12 +161,14 @@ ${T(lang, 'oxiscript.playground.compilerEnglish') ? `<p class="note">${esc(T(lan
         const next = idx < c.lessons.length - 1 ? c.lessons[idx + 1] : null;
         const nav1 = (L3, label) => `<a class="btn${label === 'next' ? ' primary' : ''}" href="${pagePath(lang, `course/${c.id}/${L3.slug}`)}">${esc(label === 'next' ? L2('next') : L2('prev'))}: ${esc((L3.text[lang] || L3.text.en).meta.title)}</a>`;
         const crumbs = `<p class="crumbs"><a href="${pagePath(lang, 'course')}">${esc(L2('course'))}</a> &rsaquo; ${esc(pick(c.name, lang))} &rsaquo; ${esc(pick(lvl.name, lang))} &rsaquo; ${esc(L2('count').replace('{i}', idx + 1).replace('{n}', c.lessons.length))}</p>`;
-        const checks = L.mode === 'output' ? code.tests.map((t) => t.id) : code.checkNames;
+        const checks = L.mode === 'output' || L.mode === 'image' ? code.tests.map((t) => t.id) : code.checkNames;
         const runCase = L.mode === 'output' ? (code.tests.find((t) => t.run) || code.tests[0]) : null;
+        const drawing = L.mode === 'image';
         const data = {
           mode: L.mode, id: L.meta.id, audience: c.audience, strictness: L.meta.strictness,
           starter: code.starter, solution: code.solution,
           wrap: L.mode === 'output' ? { fn: L.fn[lang], marker: L.marker[lang] } : null,
+          draw: drawing ? { wrap: L.wrap[lang], size: L.meta.canvas || null } : null,
           tests: code.tests || null, runExpect: runCase ? runCase.expect : null,
           checksSrc: code.checks || '', kit: '', signatures: L.meta.signatures || [],
           hints: L.hints[lang], steps, msgs: v2.msgs[lang],
@@ -190,6 +192,7 @@ ${T(lang, 'oxiscript.playground.compilerEnglish') ? `<p class="note">${esc(T(lan
 </div>
 ${T(lang, 'oxiscript.playground.compilerEnglish') ? `<p class="note">${esc(T(lang, 'oxiscript.playground.compilerEnglish'))}</p>` : ''}
 <ul class="pg-diags" id="pg-diags"></ul>
+${drawing ? `<div class="pg-pic" id="ls-pic" hidden><h3>${esc(L2('imgRunTitle'))}</h3><canvas class="pic-canvas run-canvas" id="ls-canvas" width="160" height="100" role="img" aria-label="${esc(L2('imgCanvasLabel'))}"></canvas></div>` : ''}
 <div class="pg-output" id="pg-output" hidden>
 <h3>${esc(T(lang, 'oxiscript.playground.outputTitle'))}</h3>
 <pre class="code" id="pg-out" tabindex="0"></pre>

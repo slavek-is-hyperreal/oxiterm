@@ -11,6 +11,7 @@
 import { compose, verdict, lineCount, wrapS0, composeOutput, outputVerdict, feedback, missingSignatures } from './grader.mjs';
 import { TaskLadder, DiagLadder, applyFix, describeFix } from './shared/hints.mjs';
 import { mountSteps } from './shared/steps.js';
+import { composeImage, imageVerdict, imageDiff, closeness, sourceVerdict } from './shared/draw.mjs';
 
 const $ = (id) => document.getElementById(id);
 const root = $('lesson');
@@ -29,6 +30,8 @@ const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const fmt = (s, o) => String(s).replace(/\{(\w+)\}/g, (_, k) => (k in o ? o[k] : `{${k}}`));
 const md = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
 const isOutput = D.mode === 'output';
+const isImage = D.mode === 'image';   // drawing lessons (8.W2d): the grader compares pictures
+const picBox = $('ls-pic'), runCanvas = $('ls-canvas');
 
 src.value = D.starter;
 let busy = false;
@@ -86,6 +89,120 @@ async function runOnce(text) {
     w.onerror = (e) => { clearTimeout(t); kill(); reject(new Error(e && e.message ? e.message : 'worker')); };
     w.postMessage({ type: 'run', src: text, fuel: FUEL });
   });
+}
+
+// ---- drawing (mode image): one canvas session at a time in the worker; every call is serialised through a queue
+let canvasQueue = Promise.resolve();
+let animToken = 0, animLoop = Promise.resolve();
+const serial = (fn) => { const p = canvasQueue.then(fn, fn); canvasQueue = p.catch(() => {}); return p; };
+function canvasCall(msg, type) {
+  const w = worker;
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => { kill(); reject(Object.assign(new Error('timeout'), { timeout: true })); }, RUN_MS);
+    w.onmessage = (e) => {
+      clearTimeout(t);
+      if (e.data.type === type) resolve(e.data); else { kill(); reject(new Error(e.data.message || 'runner')); }
+    };
+    w.onerror = (e) => { clearTimeout(t); kill(); reject(new Error(e && e.message ? e.message : 'worker')); };
+    w.postMessage(msg);
+  });
+}
+/** Compile and run `text` on a canvas of `size`, deliver `frames` frames (only if the program asked for frames), return
+ *  { json, pixels (RGBA, Uint8Array) }. `keep`: leave the session open (the Run button steps it on). */
+function canvasProgram(text, size, frames, keep) {
+  return serial(async () => {
+    if (!worker) start();
+    await ready;
+    const first = await canvasCall({ type: 'canvasRun', src: text, fuel: FUEL, w: size.w, h: size.h }, 'canvasResult');
+    const json = JSON.parse(first.json);
+    let pixels = first.pixels;
+    if (json.ok && frames > 0 && json.canvas && json.canvas.animated && !json.stop) {
+      let left = frames;
+      while (left > 0) {
+        const f = await canvasCall({ type: 'canvasStep', n: Math.min(left, 16) }, 'canvasFrame');
+        const r = JSON.parse(f.json);
+        pixels = f.pixels;
+        if (r.stop) { json.stop = r.stop; break; }
+        if (!r.ran) break;
+        left -= r.ran;
+      }
+    }
+    if (!keep && worker) worker.postMessage({ type: 'canvasStop' });
+    return { json, pixels };
+  });
+}
+async function stopAnim() { animToken++; try { await animLoop; } catch (e) { /* ended */ } }
+const sizeOf = () => (D.draw && D.draw.size) || null;
+const imageSize = (c) => c.size;
+function paint(canvas, pixels, w, h) {
+  if (!pixels || pixels.length !== w * h * 4) return;
+  canvas.width = w; canvas.height = h;
+  canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.length), w, h), 0, 0);
+}
+const wantCache = new Map();
+/** The expected picture of a case: the lesson's own solution, run the same way. */
+async function expectedPixels(test) {
+  const key = test.id;
+  if (!wantCache.has(key)) {
+    const c = composeImage(D.solution, D.draw.wrap, { size: sizeOf() });
+    wantCache.set(key, canvasProgram(c.src, c.size, test.frames || 0, false).then((r) => ({ pixels: r.pixels, size: c.size, ok: r.json.ok && !r.json.stop })));
+  }
+  return wantCache.get(key);
+}
+/** Verdict of one picture case ({ status, ... }); the pictures come back in `pics` for the page to show. */
+async function imageCase(visitor, test) {
+  if (test.kind === 'source') return sourceVerdict(visitor, test);
+  const c = composeImage(visitor, D.draw.wrap, { size: sizeOf() });
+  const mine = await canvasProgram(c.src, c.size, test.frames || 0, false);
+  if (!mine.json.ok) return verdict(mine.json, c.lines, { shift: c.shift, wrapped: !!D.draw.wrap });
+  if (mine.json.stop) return { status: 'trap', reason: mine.json.stop.reason, code: mine.json.stop.code, message: mine.json.stop.detail };
+  const want = await expectedPixels(test);
+  if (!want.ok) return { status: 'trap', reason: 'engine', message: L.runFailed };
+  const v = imageVerdict(mine.pixels, want.pixels, test);
+  v.pics = { mine: mine.pixels, want: want.pixels, size: c.size, frames: test.frames || 0 };
+  return v;
+}
+/** The sentence of a failed picture case: how close, the misconception sentence, the exact share for adults. */
+function imageFeedback(v, test) {
+  const tagS = v.tag && M.tags[v.tag] ? ' ' + M.tags[v.tag] : '';
+  if (test.kind === 'source') return fmt(M.fmt.srcMiss, { what: (v.miss || []).map((w) => '`' + w + '`').join(', ') }) + tagS;
+  const d = v.diff;
+  const lead = M.fmt[{ near: 'imgNear', part: 'imgPart', far: 'imgFar' }[closeness(d.pct)]];
+  const exact = D.audience === 'adults' ? ' ' + fmt(M.fmt.imgPct, { pct: d.pct, n: d.differing, total: d.total }) : '';
+  return lead + tagS + exact;
+}
+/** Learner picture | expected picture | differences, under the failing check. */
+function showPics(name, pics) {
+  const li = root.querySelector(`[data-check="${name}"]`);
+  if (!li) return;
+  const old = li.querySelector('.pics'); if (old) old.remove();
+  const { w, h } = pics.size;
+  const diff = imageDiff(pics.mine, pics.want);
+  const dpx = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const j = i * 4;
+    if (diff.mask && diff.mask[i]) { dpx[j] = 214; dpx[j + 1] = 0; dpx[j + 2] = 143; }
+    else { dpx[j] = 255 - Math.round((255 - pics.want[j]) * 0.25); dpx[j + 1] = 255 - Math.round((255 - pics.want[j + 1]) * 0.25); dpx[j + 2] = 255 - Math.round((255 - pics.want[j + 2]) * 0.25); }
+    dpx[j + 3] = 255;
+  }
+  const box = document.createElement('div');
+  box.className = 'pics';
+  const frames = pics.frames ? ' (' + fmt(L.imgFrames, { n: pics.frames }) + ')' : '';
+  for (const [label, px, alt] of [[L.imgYours, pics.mine, L.imgYours], [L.imgWant, pics.want, L.imgWant], [L.imgDiff, dpx, fmt(L.imgDiffAlt, { n: diff.differing })]]) {
+    const fig = document.createElement('figure');
+    fig.className = 'pic';
+    const cv = document.createElement('canvas');
+    cv.className = 'pic-canvas';
+    cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', alt + frames);
+    paint(cv, px, w, h);
+    const cap = document.createElement('figcaption');
+    cap.textContent = label + (px === dpx ? '' : frames);
+    fig.append(cv, cap);
+    box.append(fig);
+  }
+  const note = document.createElement('p'); note.className = 'note pics-note'; note.textContent = L.imgDiffNote;
+  box.append(note);
+  li.append(box);
 }
 
 // ---- diagnostics: a learner sentence first, then the code; the exact edit only as the last rung (H4a)
@@ -148,6 +265,7 @@ function setCheck(name, state, text) {
   const li = root.querySelector(`[data-check="${name}"]`);
   if (!li) return;
   li.dataset.state = state;
+  if (state !== 'fail') { const pc = li.querySelector('.pics'); if (pc) pc.remove(); }
   li.querySelector('.mark').textContent = state === 'pass' ? '✓' : state === 'fail' || state === 'trap' ? '✗' : '·';
   li.querySelector('.state').textContent = state === 'idle' ? '' : L['state_' + state] || '';
   li.querySelector('.msg').innerHTML = md(text || '');
@@ -175,11 +293,12 @@ async function checkAll() {
   for (const c of D.checks) setCheck(c.name, 'checking', '');
   say(L.checking);
   let passed = 0, stopped = false, firstUnmet = null;
-  const tests = isOutput ? Object.fromEntries(D.tests.map((t) => [t.id, t])) : null;
+  const tests = isOutput || isImage ? Object.fromEntries(D.tests.map((t) => [t.id, t])) : null;
+  await stopAnim();
   for (const c of D.checks) {
     let v;
     try {
-      v = isOutput ? await runCase(visitor, tests[c.name]) : verdict(await runOnce(compose(visitor, D.checksSrc, c.name, D.kit)), total);
+      v = isImage ? await imageCase(visitor, tests[c.name]) : isOutput ? await runCase(visitor, tests[c.name]) : verdict(await runOnce(compose(visitor, D.checksSrc, c.name, D.kit)), total);
     } catch (e) { v = e.timeout ? { status: 'trap', reason: 'timeout' } : { status: 'trap', reason: 'engine', message: L.runFailed }; }
     if (v.status === 'noinput') {
       const li = document.createElement('li'); li.className = 'e'; li.textContent = fmt(M.fmt.noInput, { marker: D.wrap.marker }); diagsEl.appendChild(li);
@@ -202,7 +321,7 @@ async function checkAll() {
       break;
     }
     if (v.status === 'pass') { passed++; setCheck(c.name, 'pass', ''); }
-    else if (v.status === 'fail') { setCheck(c.name, 'fail', feedback(v, M)); if (!firstUnmet) firstUnmet = c.label; }
+    else if (v.status === 'fail') { setCheck(c.name, 'fail', isImage ? imageFeedback(v, tests[c.name]) : feedback(v, M)); if (v.pics) showPics(c.name, v.pics); if (!firstUnmet) firstUnmet = c.label; }
     else { setCheck(c.name, 'trap', trapText(v)); if (!firstUnmet) firstUnmet = c.label; }
   }
   if (!stopped) {
@@ -219,6 +338,7 @@ async function checkAll() {
 // ---- Run
 async function runProgram() {
   if (busy) return;
+  if (isImage) return runPicture();
   busy = true; setBusy(true); clearAll();
   if (ladder) ladder.touch();
   for (const c of D.checks) setCheck(c.name, 'idle', '');
@@ -262,11 +382,66 @@ async function runProgram() {
   busy = false; setBusy(false);
 }
 
+/** Run in a drawing lesson: the picture of the program (with the turtle shown), stepped on while it asks for frames. */
+async function runPicture() {
+  busy = true; setBusy(true); clearAll();
+  await stopAnim();
+  if (ladder) ladder.touch();
+  for (const c of D.checks) setCheck(c.name, 'idle', '');
+  outputEl.hidden = true; outEl.textContent = ''; outNote.textContent = '';
+  say(L.running);
+  const visitor = src.value;
+  const c = composeImage(visitor, D.draw.wrap, { mark: true, size: sizeOf() });
+  let r;
+  try { r = await canvasProgram(c.src, c.size, 0, true); }
+  catch (e) {
+    const msg = e.timeout ? L.timeout.replace('{s}', String(RUN_MS / 1000)) : L.runFailed;
+    outputEl.hidden = false; outNote.textContent = msg; say(msg); busy = false; setBusy(false); return;
+  }
+  const j = r.json;
+  if (!j.ok) {
+    picBox.hidden = true;
+    const ds = verdict(j, c.lines, { shift: c.shift, wrapped: !!D.draw.wrap }).diagnostics;
+    seenDiagnostics(ds); showDiagnostics(ds); say(L.cannotRun); diagsEl.scrollIntoView({ block: 'nearest' });
+    if (ladder) renderLadder();
+    busy = false; setBusy(false); return;
+  }
+  picBox.hidden = false;
+  paint(runCanvas, r.pixels, c.size.w, c.size.h);
+  const lines = j.lines || [];
+  if (lines.length) { outputEl.hidden = false; outEl.textContent = lines.slice(0, MAX_SHOWN_LINES).map((l) => (l.level === 3 ? L.warning + ': ' : l.level >= 4 ? L.error + ': ' : '') + l.msg).join('\n'); }
+  const notes = [];
+  if (j.dropped > 0) notes.push(L.dropped.replace('{n}', j.dropped));
+  if (j.stop) { const msg = L.stoppedBecause.replace('{why}', L['trap_' + j.stop.reason] || j.stop.detail) + ' [' + j.stop.code + ']'; notes.push(msg); say(msg); }
+  else say(L.ran.replace('{ms}', '0').replace('{fuel}', j.fuelUsed));
+  if (notes.length) { outputEl.hidden = false; outNote.textContent = notes.join(' '); }
+  busy = false; setBusy(false);
+  if (j.canvas && j.canvas.animated && !j.stop) {
+    const mine = ++animToken;
+    btnStop.hidden = false;
+    animLoop = (async () => {
+      let shown = 0;
+      while (animToken === mine && shown < 900) {
+        await new Promise((res) => setTimeout(res, 33));
+        if (animToken !== mine) break;
+        let f;
+        try { f = await serial(() => canvasCall({ type: 'canvasStep', n: 1 }, 'canvasFrame')); } catch (e) { break; }
+        const fr = JSON.parse(f.json);
+        if (animToken !== mine) break;
+        paint(runCanvas, f.pixels, c.size.w, c.size.h);
+        shown += fr.ran || 1;
+        if (fr.stop || !fr.animated) break;
+      }
+      if (animToken === mine) { btnStop.hidden = true; if (worker) worker.postMessage({ type: 'canvasStop' }); }
+    })();
+  }
+}
+
 function setBusy(b) {
   btnCheck.disabled = b; btnRun.disabled = b; btnStop.hidden = !b;
 }
 btnStop.addEventListener('click', () => {
-  if (!busy) return;
+  if (!busy) { if (isImage) { animToken++; btnStop.hidden = true; if (worker) worker.postMessage({ type: 'canvasStop' }); say(L.stopped); } return; }
   kill();   // the pending call rejects through its timer: end it now instead
   busy = false; setBusy(false); outNote.textContent = L.stopped; say(L.stopped);
   start();
@@ -313,7 +488,8 @@ if (ladder) { renderLadder(); setInterval(() => { if (!document.hidden && !ladde
 
 // ---- the lesson steps (predict, trace, parsons, faded). onEvent is the hook for the counters of slice 3: nothing is sent here.
 const stepsRoot = $('steps-root');
-if (stepsRoot && D.steps && D.steps.length) mountSteps(stepsRoot, D.steps, L, M, () => {});
+const stepExt = D.draw ? { picture: (code) => { const c = composeImage(code, D.draw.wrap, { mark: true, size: sizeOf() }); return canvasProgram(c.src, c.size, 0, false).then((r) => (r.json.ok ? { pixels: r.pixels, w: c.size.w, h: c.size.h } : null)); } } : null;
+if (stepsRoot && D.steps && D.steps.length) mountSteps(stepsRoot, D.steps, L, M, () => {}, stepExt);
 
 // ---- start over (asks once if the text was changed)
 let resetTimer = 0, resetArmed = false;
@@ -330,6 +506,7 @@ btnReset.addEventListener('click', () => {
   try { done = document.execCommand('insertText', false, D.starter); } catch (e) { done = false; }
   if (!done || src.value !== D.starter) src.value = D.starter;
   paintGutter(); clearAll(); outputEl.hidden = true;
+  if (picBox) { animToken++; picBox.hidden = true; }
   for (const c of D.checks) setCheck(c.name, 'idle', '');
   say(L.resetDone);
 });

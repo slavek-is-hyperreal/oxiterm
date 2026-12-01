@@ -76,7 +76,7 @@ export function buildStep(kind, body) {
       if (!(line >= 1 && cells.length === vars.length)) throw new Error(`step ${what}: row "${r}" needs a line number and ${vars.length} cells`);
       return { line, cells };
     });
-    return { ...base, code, vars, rows };
+    return { ...base, code, vars, rows, sim: b.sim || '' };
   }
   if (kind === 'parsons') {
     const lines = need(b, 'lines', what).split('\n');

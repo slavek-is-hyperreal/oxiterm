@@ -36,7 +36,7 @@ tags:
 - all_at_once
 - all_at_once
 verify: output
-explain: Komputer zaczyna od góry i schodzi w dół, jedno polecenie naraz. Pierwsza linia, którą napisałeś, jest więc pierwszą linią na ekranie.
+explain: Komputer zaczyna od góry i schodzi w dół, jedno polecenie naraz. Pierwsza napisana linia jest więc pierwszą linią na ekranie.
 :::
 
 :::predict

@@ -3,23 +3,36 @@
     "outDiff": "Dla wejścia {input} program wypisał {got}, a powinien {want}. Pierwsza różnica jest w linii wyniku nr {n}.",
     "outDiffNoInput": "Program wypisał {got}, a powinien {want}. Pierwsza różnica jest w linii wyniku nr {n}.",
     "nothing": "(nic)",
-    "missingFn": "Szukałem `{sig}` i nie znalazłem. Czy jest zapisane dokładnie tak? Porównaj z kodem startowym.",
+    "missingFn": "Nie znaleziono `{sig}`. Czy jest zapisane dokładnie tak? Porównaj z kodem startowym.",
     "noInput": "Brakuje oznaczonej linii wejścia. Zostaw linię, która kończy się na `// {marker}`: testy zmieniają jej wartość, żeby wypróbować Twój program na innych danych.",
     "passedOf": "Zaliczone testy: {n} z {m}.",
-    "nextUnmet": "Do poprawienia teraz: {label}"
+    "nextUnmet": "Do poprawienia teraz: {label}",
+    "imgNear": "Prawie tak samo! Różni się tylko kilka punktów.",
+    "imgPart": "Część rysunku się zgadza, a część nie.",
+    "imgFar": "Rysunek jest dość inny niż oczekiwany.",
+    "imgPct": "Różni się {pct}% punktów ({n} z {total}).",
+    "srcMiss": "Rysunek może wyglądać dobrze także bez tego, ale to zadanie wymaga napisania {what} samodzielnie."
   },
   "tags": {
     "range_end_excluded": "Wygląda na to, że pętla kończy się o jeden krok za wcześnie: koniec zakresu `range(a, b)` nie wchodzi do pętli. Sprawdź, do której liczby liczy `range(1, n)`.",
-    "all_at_once": "Linie programu wykonują się jedna po drugiej, od góry, w kolejności, w jakiej je zapisałeś. Sprawdź kolejność swoich linii.",
+    "all_at_once": "Linie programu wykonują się jedna po drugiej, od góry, w kolejności, w jakiej zostały zapisane. Sprawdź kolejność swoich linii.",
     "quotes_vs_name": "Tekst w cudzysłowie jest wypisywany dokładnie tak, jak go zapisano. Wartość zapisaną pod nazwą pokazujesz, pisząc samą nazwę bez cudzysłowu: `{{show}}({{name}})`, a nie `{{show}}(\"{{name}}\")`.",
     "hardcoded_value": "Twój program wypisuje ten sam tekst dla innej wartości zmiennej. Pokaż samą zmienną, żeby linia zmieniała się razem z oznaczoną linią `// {{input}}`.",
     "missing_line": "Brakuje linii: program ma wypisać każdą potrzebną linię, każdą własnym `{{show}}(...)`.",
-    "extra_line": "Program wypisał więcej linii, niż trzeba. Każde `{{show}}(...)` wypisuje jedną linię."
+    "extra_line": "Program wypisał więcej linii, niż trzeba. Każde `{{show}}(...)` wypisuje jedną linię.",
+    "image_blank": "Nic nie narysowano. Program rysuje tylko poleceniami z tej lekcji: sprawdź, czy są w programie i czy każde kończy się średnikiem `;`.",
+    "image_missing_part": "Wszystko, co narysowano, jest na oczekiwanym rysunku, ale czegoś brakuje. Porównaj oba rysunki: której części jeszcze nie ma?",
+    "image_extra_part": "Cały oczekiwany rysunek jest na Twoim rysunku, ale narysowano coś więcej. Porównaj oba rysunki: której części nie powinno być?",
+    "turn_moves": "`{{right}}()` nie przesuwa żółwia: obraca go tylko w miejscu. Dopiero następne `{{forward}}(...)` rysuje kreskę tam, gdzie żółw teraz patrzy.",
+    "turn_direction": "Żółw skręca w swoją prawą stronę, nie w prawo na ekranie. Żółw patrzący w prawo, po `{{right}}()` patrzy w dół. Przeprowadź go palcem po ekranie, krok po kroku.",
+    "missing_side": "Brakuje boku. Kwadrat ma 4 boki, a każdy bok to `{{forward}}(...)` i skręt. Policz, ile razy żółw idzie naprzód w Twoim programie.",
+    "forgot_turn": "Rysunek wygląda inaczej, niż trzeba. Czy po każdym boku jest skręt `{{right}}();`? Bez skrętu żółw idzie dalej w tę samą stronę."
   },
   "diag": {
     "OXS-E0004": "Każde polecenie kończy się średnikiem `;`, tak jak zdanie kropką. Dopisz go na końcu zaznaczonej linii.",
     "OXS-E0005": "Równość zapisujemy trzema znakami, `===`, czytamy \"{{say:===}}\". Pojedyncze `=` zapisuje wartość, a dwóch znaków `==` w tym języku nie ma.",
-    "OXS-E0001": "Sprawdzarka nie umie przeczytać tej linii: poszukaj w zaznaczonym miejscu brakującego lub dodatkowego nawiasu, cudzysłowu albo przecinka."
+    "OXS-E0001": "Sprawdzarka nie umie przeczytać tej linii: poszukaj w zaznaczonym miejscu brakującego lub dodatkowego nawiasu, cudzysłowu albo przecinka.",
+    "OXS-E0126": "Funkcja napisana wewnątrz programu nie może użyć nazwy, która powstała poza nią. Daj funkcji to, czego potrzebuje, przez parametr, czyli w nawiasie po jej nazwie."
   },
   "cards": {
     "OXS-E0004": "**Średnik** `;` pokazuje, gdzie kończy się jedno polecenie. Komputer czyta Twoje linie jedna po drugiej i musi wiedzieć, gdzie każda się kończy. Przeczytaj swoją linię: jeśli to całe polecenie, postaw `;` tuż za jego ostatnim znakiem.",

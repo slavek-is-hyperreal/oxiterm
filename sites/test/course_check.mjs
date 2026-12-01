@@ -10,6 +10,8 @@
 //   - the glossary (ASCII ids/output, unique identifiers, no keywords, spoken forms) and its use (no undefined, no unused term)
 //   - lesson.json limits (max 4 concepts, 3 symbols), no non-ASCII byte in any generated .oxs (all languages)
 //   - starter / solution / wrong solutions / hint H3 through the S0 wrapper; steps (predict answers verified by running)
+//   - drawing lessons (mode image, 8.W2d): every picture case of the solution has a golden hash (the canvas hash of the runner), the
+//     same in every language; the starter fails, every wrong/*.oxs gives its tag, `pic:` choices and turtle traces are verified by running
 //   - misconception tags have a message; hint nudges name a misconception of the lesson; H3 compiles and is not the solution
 // Shared engines: grader (G1 dedupe, checkkit, tags, signatures, S0 wrapper, output checks), the hint ladders, the step logic.
 // Exit code 1 on any problem.
@@ -22,6 +24,8 @@ import { validateGlossary, refsOf, subst } from '../course/glossary.mjs';
 import { extractSteps, parseBlock, buildStep } from '../course/shared/stepdsl.mjs';
 import { TaskLadder, DiagLadder, THRESHOLDS, applyFix, describeFix } from '../course/shared/hints.mjs';
 import { checkPredict, checkTrace, checkParsons, checkFaded, shuffleIndexes } from '../course/shared/steps-core.mjs';
+import { composeImage, imageVerdict, imageDiff, sourceVerdict, parsePicOption } from '../course/shared/draw.mjs';
+import { simulateTrace } from './turtle_sim.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PKG = process.env.OXI_RUN_PKG || path.join(HERE, '../.build/pkg_run');
@@ -221,6 +225,27 @@ for (const lv of loadCourse()) {
 }
 
 // =====================================================================================================================
+// Drawing (8.W2d): run a program on the canvas, `frames` frames, and read the pixels
+function picture(src, size, frames = 0) {
+  runs++;
+  const j = JSON.parse(mod.canvas_start(src, FUEL, size.w, size.h));
+  let px = null;
+  if (j.ok) {
+    let left = frames;
+    while (left > 0 && j.canvas && j.canvas.animated && !j.stop) {
+      const f = JSON.parse(mod.canvas_step(Math.min(left, 16)));
+      if (f.stop) j.stop = f.stop;
+      if (!f.ran) break;
+      left -= f.ran;
+    }
+    px = Uint8Array.from(mod.canvas_pixels());
+  }
+  mod.canvas_stop();
+  return { j, px, hash: j.canvas && j.canvas.hash };
+}
+const goldenSeen = {};
+
+// =====================================================================================================================
 // NEW courses
 {
   const isIdent = (v) => JSON.parse(mod.check(`export function main(): void {\n  let ${v} = 1;\n}\n`)).ok;
@@ -309,6 +334,79 @@ for (const lv of loadCourse()) {
             if (s.type === 'trace') { chk(s.code, `step ${s.id} code`); const n = s.code.split('\n').length; for (const r of s.rows) if (r.line > n) err(`${at}: step ${s.id}: row for line ${r.line} but the code has ${n}`); }
             if (s.type === 'parsons') chk([...s.lines].join('\n'), `step ${s.id} lines`);
             if (s.type === 'faded') { let k = 0; chk(s.code.replace(/___/g, () => s.answers[k++][0]), `step ${s.id} code with the answers filled in`); }
+          }
+        }
+        else if (L.mode === 'image') {
+          const wrap = L.wrap[lang], size = m.canvas || null;
+          const names = code.tests.map((t) => t.id);
+          eq(Object.keys(T.meta.checks), names, `${at}: check labels match tests.json`);
+          const comp = (src, mark = false) => composeImage(src, wrap, { mark, size });
+          const draw = (src, test, mark = false) => { const c = comp(src, mark); const r = picture(c.src, c.size, test ? test.frames || 0 : 0); r.c = c; return r; };
+          const dTxt = (r) => (r.j.ok ? (r.j.stop ? `stopped ${r.j.stop.reason}` : 'ok') : `does not compile: ${(r.j.diagnostics || []).map((d) => `${d.code} line ${d.line}: ${d.message}`).join(' | ')}`);
+          const sol = {};
+          let failing = 0;
+          for (const t of code.tests) {
+            if (t.kind === 'source') {
+              if (sourceVerdict(code.solution, t).status !== 'pass') err(`${at}: solution fails the source case ${t.id}`);
+              if (sourceVerdict(code.starter, t).status === 'pass') err(`${at}: the starter already satisfies the source case ${t.id}`); else failing++;
+              continue;
+            }
+            const r = draw(code.solution, t);
+            sol[t.id] = r;
+            if (!r.j.ok || r.j.stop) { err(`${at}: solution of ${t.id} ${dTxt(r)}`); continue; }
+            if (process.env.COURSE_GOLDEN) console.log(`golden ${tag} ${t.id}: ${r.hash}`);
+            if (!t.golden) err(`${at}: ${t.id} has no "golden" (the canvas hash of the solution's picture: ${r.hash})`);
+            else if (t.golden !== r.hash) err(`${at}: ${t.id}: the solution draws ${r.hash}, tests.json says ${t.golden}`);
+            const key = `${tag} ${t.id}`;
+            if (goldenSeen[key] && goldenSeen[key] !== r.hash) err(`${at}: ${t.id}: the picture differs between languages (${goldenSeen[key]} vs ${r.hash})`);
+            goldenSeen[key] = r.hash;
+            // the starter compiles and its picture is not the expected one
+            const st = draw(code.starter, t);
+            if (!st.j.ok) err(`${at}: starter ${dTxt(st)}`);
+            else if (imageVerdict(st.px, r.px, t).status !== 'fail') err(`${at}: the starter already draws the picture of ${t.id}`); else failing++;
+          }
+          if (!failing && T.meta.starterComplete !== 'yes') err(`${at}: every case already passes on the starter`);
+          for (const w of code.wrong) {
+            if (!w.check) { err(`${at} wrong/${w.name}: first line must be "// expect: <case> <tag|->"`); continue; }
+            const t = code.tests.find((x) => x.id === w.check);
+            if (!t) { err(`${at} wrong/${w.name}: unknown case ${w.check}`); continue; }
+            if (t.kind === 'source') {
+              const v = sourceVerdict(w.src, t);
+              if (v.status !== 'fail') err(`${at} wrong/${w.name}: ${w.check} should fail`);
+              else if ((v.tag || null) !== w.tag) err(`${at} wrong/${w.name}: expected tag ${w.tag}, got ${v.tag}`);
+              continue;
+            }
+            const r = draw(w.src, t);
+            if (!r.j.ok || r.j.stop) { err(`${at} wrong/${w.name}: ${dTxt(r)}`); continue; }
+            const v = imageVerdict(r.px, sol[t.id].px, t);
+            if (v.status !== 'fail') err(`${at} wrong/${w.name}: ${w.check} should fail (the picture is the expected one)`);
+            else if ((v.tag || null) !== w.tag) err(`${at} wrong/${w.name}: expected tag ${w.tag}, got ${v.tag} (picture kind ${v.diff.kind})`);
+            else if (w.tag && !msgs[lang].tags[w.tag]) err(`${at} wrong/${w.name}: tag ${w.tag} has no sentence`);
+          }
+          // the H3 example, the code of the prose and of the steps draw (no compile error, no trap)
+          const okRun = (src, what, mark = true) => { const r = draw(src, null, mark); if (!r.j.ok || r.j.stop) err(`${at}: ${what} ${dTxt(r)}`); return r; };
+          okRun(code.hint3, 'hint3.oxs');
+          const blocks = [...T.body.matchAll(/^```oxs\n([\s\S]*?)^```/gm)].map((x) => x[1]);
+          blocks.forEach((b, i) => okRun(b, `prose block ${i + 1}`));
+          for (const s of S) {
+            if (s.type === 'predict' && s.code) {
+              const r = okRun(s.code, `step ${s.id} code`);
+              if (s.verify === 'picture') {
+                const same = s.options.map((o, i) => {
+                  const pic = parsePicOption(o);
+                  if (!pic) { err(`${at}: step ${s.id}: option ${i + 1} is not a "pic: <program> || <text>" choice`); return false; }
+                  const pr = okRun(pic.code, `step ${s.id} option ${i + 1}`);
+                  return !!pr.px && !!r.px && !imageDiff(pr.px, r.px).differing;
+                });
+                same.forEach((eqv, i) => { if (eqv !== (i === s.answer)) err(`${at}: step ${s.id}: option ${i + 1} ${eqv ? 'draws the picture of the code but is not the marked answer' : 'is the marked answer but does not draw the picture of the code'}`); });
+              } else if (s.options) for (const o of s.options) { const pic = parsePicOption(o); if (pic) okRun(pic.code, `step ${s.id} option`); }
+            }
+            if (s.type === 'trace') {
+              okRun(s.code, `step ${s.id} code`);
+              if (s.sim) { const bad = simulateTrace(s, wrap && wrap.names); for (const b of bad) err(`${at}: step ${s.id}: ${b}`); }
+            }
+            if (s.type === 'parsons') okRun([...s.lines].join('\n'), `step ${s.id} lines`);
+            if (s.type === 'faded') { let k = 0; okRun(s.code.replace(/___/g, () => s.answers[k++][0]), `step ${s.id} code with the answers filled in`); }
           }
         }
       }

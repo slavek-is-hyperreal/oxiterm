@@ -63,7 +63,7 @@ export function loadNewCourses(langs = ['en', 'pl']) {
     c.lessons = c.lessons.map((rel) => {
       const d = path.join(base, rel);
       const meta = JSON.parse(fs.readFileSync(path.join(d, 'lesson.json'), 'utf8'));
-      const L = { course: cid, id: meta.id, slug: meta.id.toLowerCase().replace(/\./g, '-'), dir: d, rel, meta, mode: meta.mode || 'output', text: {}, steps: {}, code: {}, hints: {}, marker: {}, fn: {} };
+      const L = { course: cid, id: meta.id, slug: meta.id.toLowerCase().replace(/\./g, '-'), dir: d, rel, meta, mode: meta.mode || 'output', text: {}, steps: {}, code: {}, hints: {}, marker: {}, fn: {}, wrap: {} };
       for (const l of langs) {
         const sub = (t) => subst(t, l, gl, used);
         const rd = (f) => sub(fs.readFileSync(path.join(d, f), 'utf8'));
@@ -71,7 +71,7 @@ export function loadNewCourses(langs = ['en', 'pl']) {
         L.text[l] = parseLesson(rd(`${l}.md`));
         L.steps[l] = extractSteps(L.text[l].body);
         const code = { starter: rd('starter.oxs'), solution: rd('solution.oxs'), wrong: readWrong(path.join(d, 'wrong'), sub), hint3: has('hint3.oxs') ? rd('hint3.oxs') : '' };
-        if (L.mode === 'output') code.tests = JSON.parse(rd('tests.json')).cases;
+        if (L.mode === 'output' || L.mode === 'image') code.tests = JSON.parse(rd('tests.json')).cases;
         else { code.checks = rd('checks.oxs'); code.checkNames = listChecks(code.checks); }
         L.code[l] = code;
         const h = JSON.parse(fs.readFileSync(path.join(d, 'hints.json'), 'utf8'));
@@ -82,6 +82,8 @@ export function loadNewCourses(langs = ['en', 'pl']) {
         };
         L.marker[l] = subst('{{input}}', l, gl, used);
         L.fn[l] = subst('{{show}}', l, gl, used);
+        // drawing lessons (mode image): the turtle kit of the kids course, named from the glossary
+        L.wrap[l] = meta.wrap === 'turtle' ? { kind: 'turtle', names: Object.fromEntries(['forward', 'right', 'left', 'jump'].map((k) => [k, subst(`{{${k}}}`, l, gl, used)])) } : null;
       }
       // glossary ids named by the lesson's own metadata count as used (concepts, symbols)
       for (const id of meta.concepts || []) if (!id.startsWith('kw:')) used.add(id);

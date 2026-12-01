@@ -1,0 +1,7 @@
+// expect: check_square missing_side
+{{forward}}(50);
+{{right}}();
+{{forward}}(50);
+{{right}}();
+{{forward}}(50);
+{{right}}();
