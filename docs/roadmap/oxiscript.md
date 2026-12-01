@@ -297,7 +297,7 @@ Then, in order:
 7. [8.S4a](#s-8-s4) laws level 1 (`oxi test`, also used by the course);
 8. [8.Perf](#s-8-perf) slice 2 in the D-47 order: (a) byte loops without building an array and faster number formatting, (b) template strings in one allocation, (c) bounds checks hoisted out of loops, (d) 8.Lab cards; every change goes to BAD ACTOR with row 4.17 (simdjson-class bugs) in the brief;
 9. [8.2b](#s-8-2b) slice 2 and [8.Mem](#s-8-mem) on the owner's Raspberry Pi (`device` target);
-10. [8.3a](#s-8-3a) explicit SIMD, then [8.Direct](#s-8-direct) native code straight from OxiIR (no Wasm in between);
+10. [8.3a](#s-8-3a) explicit SIMD;
 11. [8.S2](#s-8-s2) LSP, then [8.D1](#s-8-d1) and [8.Pub](#s-8-pub);
 12. renaming layer 2: crates `oxiterm-*` to `oxiui-*`, after the open branches are merged;
 13. [8.S4b](#s-8-s4) placement report, then [8.3b](#s-8-3b);
@@ -308,7 +308,8 @@ Then, in order:
 18. [8.4a](#s-8-4a) async spec, then [8.4](#s-8-4);
 19. [8.3d](#s-8-3d), then [8.3e](#s-8-3e) (GPU for the whole language, std/tensor, AI demo), then [8.3f](#s-8-3f) `std/json` with a GPU path;
 20. [8.S4c](#s-8-s4), then [8.5](#s-8-5) safety profile;
-21. [8.Self](#s-8-self) compiler in OxiScript (after 8.S5 rounds and 8.IO).
+21. [8.Self](#s-8-self) compiler in OxiScript (after 8.S5 rounds and 8.IO);
+22. [8.Direct](#s-8-direct) native code straight from OxiIR, no Wasm in between (owner 2026-12-01: at the very end).
 
 In parallel all the time: 8.Blog (a post every day at 20:00); OxiUI queue (U.Stream, the Home Assistant bridge, U.Polyglot, the ESP32 client, native window memory and 5.5); from 2026-12-03 part of the implementation work returns to Gemini (course content, 8.S5 ports, U.Stream), review and BAD ACTOR always stay with Claude.
 
@@ -328,7 +329,7 @@ Parallel to it, in order of unblocking value:
 8.S2 (LSP) --> 8.D1 --> 8.Pub
 8.S4a (laws) --> 8.S4b (report) --> 8.2c (profiles) --> 8.5 (safety)
 8.Bench --> 8.3a --> 8.3b (needs 8.S4b remark type) --> 8.3d (needs 8.3c, 8.M-link) --> 8.3e --> 8.3f (std/json GPU)
-8.Perf slice 2 + 8.3a + 8.2b slice 2 --> 8.Direct
+8.Perf slice 2 + 8.3a + 8.2b slice 2 --> 8.Direct (scheduled last, owner 2026-12-01)
 8.Bench + 8.Perf --> 8.Lab (weekly speedup alpha, then promotion into the language)
 8.3c (needs oxiui 5.2, done) 
 8.4a (async spec, before more IR hardening) --> 8.4 (needs 8.3b, 8.2b) --> 8.Dom (needs 8.S1)
@@ -529,7 +530,7 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 <a id="s-8-3a"></a>
 #### 8.3a Explicit SIMD (todo)
 
-> Order of the SIMD/GPU track (owner 2026-12-01): [8.3c](#s-8-3c) first (no open dependency; also used by OxiUI U.Stream for server-rendered 3D), then [8.Bench](#s-8-bench) OxiPerf v0.1, then 8.3a, [8.3b](#s-8-3b), [8.3d](#s-8-3d), [8.3e](#s-8-3e), [8.3f](#s-8-3f); [8.Direct](#s-8-direct) right after 8.3a.
+> Order of the SIMD/GPU track (owner 2026-12-01): [8.3c](#s-8-3c) first (no open dependency; also used by OxiUI U.Stream for server-rendered 3D), then [8.Bench](#s-8-bench) OxiPerf v0.1, then 8.3a, [8.3b](#s-8-3b), [8.3d](#s-8-3d), [8.3e](#s-8-3e), [8.3f](#s-8-3f); [8.Direct](#s-8-direct) at the very end of the order (owner 2026-12-01).
 
 - Scope: builtin 128-bit `Simd<T,N>` types and `SimdMask`, vector IR ops (`Ty::Vec`), `lower_simd_to_scalar`, v128 emission on `web`/`server` targets, scalar fallback with identical semantics on `device`; ABI 1.1 `features simd128` and `WasmTy::V128` ([Q-SIMD-7](#q-simd)); wasmi `simd` on with `relaxed_simd` forced off and tested (a `relaxed_madd` module is rejected), Wasmtime `relaxed_simd_deterministic` and NaN canonicalisation; integer vectors forbid plain `+ - *` (`+% +|`, `E0110` with fix) per [Q-SIMD-1](#q-simd); dedicated code for a dynamic lane index [R4-01, R4-07, R4-08, R4-09, R4-19, R4-18, R3-34].
 - Rule for the first user of any Wasm feature: it names the minimum target, emits only when the target allows, and ships a `device` lowering with identical semantics; suites run on `device` and `web` [R3-56, R3-34, R3-35].
@@ -571,7 +572,7 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Depends on: [8.3d](#s-8-3d), [8.3e](#s-8-3e) (`host:gpu` buffers), [8.Perf](#s-8-perf) slice 2 (the `standard` path), D-49. Status: todo.
 
 <a id="s-8-direct"></a>
-#### 8.Direct Native code straight from OxiIR (todo; promoted from Ideas by the owner 2026-12-01)
+#### 8.Direct Native code straight from OxiIR (todo; promoted from Ideas by the owner 2026-12-01, scheduled at the very end of the order)
 
 - Why: the native path today is OxiIR -> Wasm -> C (w2c2) -> gcc. Wasm loses what the compiler knows (arrays that cannot alias, value structs, proven bounds, exact types), so the best this path can reach is parity with C (Mandelbrot 0.99x of Rust on 2026-12-01). Keeping that knowledge is the realistic way to beat typical C on one thread: loops C compilers do not vectorise because of possible aliasing (the reason Fortran often beats C).
 - Scope: an extra target that emits C (later possibly LLVM IR) directly from OxiIR, with `restrict` on arrays the IR proves distinct, bounds checks only where not proven (8.Perf slice 2 hoisting), the D-48 budget units charged exactly as on the other executors, the same traps and the same `host:` ABI; Wasm stays the target for browsers and for untrusted code.

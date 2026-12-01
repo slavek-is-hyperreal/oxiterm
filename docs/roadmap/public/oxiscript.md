@@ -52,7 +52,7 @@ Stages: 8.S1, 8.S1b, 8.N, 8.Dom
 
 ### Parallel computing and graphics cards
 Using SIMD (one instruction on several numbers at once), several cores and the GPU.
-Stages: 8.3a, 8.Direct, 8.3b, 8.3c, 8.3d, 8.3e, 8.3f, 8.4a, 8.4
+Stages: 8.3a, 8.3b, 8.3c, 8.3d, 8.3e, 8.3f, 8.4a, 8.4, 8.Direct
 
 ### Running on small devices
 Putting OxiScript on cheap boards with little memory.

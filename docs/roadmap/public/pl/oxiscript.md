@@ -52,7 +52,7 @@ Stages: 8.S1, 8.S1b, 8.N, 8.Dom
 
 ### Obliczenia równoległe i karty graficzne
 SIMD (jedna instrukcja na kilku liczbach naraz), wiele rdzeni i GPU.
-Stages: 8.3a, 8.Direct, 8.3b, 8.3c, 8.3d, 8.3e, 8.3f, 8.4a, 8.4
+Stages: 8.3a, 8.3b, 8.3c, 8.3d, 8.3e, 8.3f, 8.4a, 8.4, 8.Direct
 
 ### Praca na małych urządzeniach
 OxiScript na tanich płytkach z małą ilością pamięci.
