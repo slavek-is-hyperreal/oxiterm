@@ -19,6 +19,21 @@
 //! The cost of a frame is reported through [`Surface::take_cost`] so the capability can charge fuel
 //! for it: a flood of full-canvas rectangles is slow in fuel as well as capped in pixels.
 #![forbid(unsafe_code)]
+#![allow(
+    clippy::cast_possible_wrap,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_lossless,
+    clippy::cast_precision_loss,
+    clippy::too_many_lines,
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::too_many_arguments,
+    clippy::doc_markdown,
+    clippy::unreadable_literal,
+    clippy::chunks_exact_to_as_chunks,
+    clippy::trivially_copy_pass_by_ref
+)]
 
 mod atlas;
 mod font;
@@ -88,6 +103,15 @@ impl Canvas {
         let mut rgba = vec![0u8; (w * h * 4) as usize];
         for px in rgba.chunks_exact_mut(4) {
             px[3] = 255;
+        }
+        Ok(Canvas { w, h, rgba })
+    }
+
+    /// A canvas over an existing RGBA buffer (`w * h * 4` bytes; alpha is not checked).
+    pub fn from_rgba(w: u32, h: u32, rgba: Vec<u8>) -> Result<Canvas, SizeError> {
+        let c = Canvas::new(w, h)?;
+        if rgba.len() != c.rgba.len() {
+            return Err(SizeError::Empty);
         }
         Ok(Canvas { w, h, rgba })
     }
@@ -449,7 +473,7 @@ impl Surface {
                 self.canvas.span(y as i32, (cx - ox) as i32, (cx + ox) as i32, color);
             } else {
                 // 1 px ring = disc(r) minus disc(r - 1)
-                let inner = if r >= 1 && dy.abs() <= r - 1 { Some(isqrt((r - 1) * (r - 1) - dy * dy)) } else { None };
+                let inner = if r >= 1 && dy.abs() < r { Some(isqrt((r - 1) * (r - 1) - dy * dy)) } else { None };
                 match inner {
                     None => self.canvas.span(y as i32, (cx - ox) as i32, (cx + ox) as i32, color),
                     Some(ix) => {

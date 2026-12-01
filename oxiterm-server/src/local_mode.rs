@@ -292,7 +292,8 @@ fn scan_page(
         // Files a page itself points at (`img`/`video`/`diagram` `src`), as paths relative to the
         // app base: the only way a `.json` (Lottie) or `.mmd` becomes servable.
         if matches!(n.tag, oxiterm_proto::dom::NodeTag::Img | oxiterm_proto::dom::NodeTag::Video | oxiterm_proto::dom::NodeTag::Diagram) {
-            if let Some(rel) = a.src.as_deref().and_then(|src| oxiterm_proto::pathsafe::media_rel_path(name, src)) {
+            // `canvas:` is the `<canvas>` element, not a file
+            if let Some(rel) = a.src.as_deref().filter(|s| *s != oxiterm_proto::dom::CANVAS_SRC).and_then(|src| oxiterm_proto::pathsafe::media_rel_path(name, src)) {
                 files.insert(rel);
             }
         }

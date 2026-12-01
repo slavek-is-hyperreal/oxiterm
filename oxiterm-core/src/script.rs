@@ -1248,7 +1248,11 @@ impl PageScriptController {
         match node {
             Some(n) => {
                 let (w, h) = oxiterm_proto::dom::canvas_px(n.attrs.px_width, n.attrs.px_height);
-                self.canvas.set_size(w, h);
+                // Only a different size replaces the surface: a reload or a render-mode switch of
+                // a still picture must not blank it.
+                if (self.canvas.width(), self.canvas.height()) != (w, h) {
+                    self.canvas.set_size(w, h);
+                }
                 self.canvas_present = true;
             }
             None => {
@@ -1831,7 +1835,7 @@ impl PageScriptController {
         self.observe_external_state(state_mgr);
 
         let canvas = self.canvas.clone();
-        if canvas.wants_frames() && now_ms >= self.next_canvas_frame_ms {
+        if self.canvas_present && canvas.wants_frames() && now_ms >= self.next_canvas_frame_ms {
             // About 30 frames per second; the callback gets the frame counter, not the time.
             canvas.request_frame();
             self.next_canvas_frame_ms = now_ms.saturating_add(CANVAS_FRAME_MS);
@@ -1912,7 +1916,7 @@ impl PageScriptController {
             }
         });
         let http_due = live.http_inst.as_ref().and_then(|h| h.lock().next_deadline_ms());
-        let canvas_due = self.canvas.wants_frames().then_some(self.next_canvas_frame_ms);
+        let canvas_due = (self.canvas_present && self.canvas.wants_frames()).then_some(self.next_canvas_frame_ms);
         let http_due = match (http_due, canvas_due) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),

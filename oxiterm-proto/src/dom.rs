@@ -86,10 +86,10 @@ pub struct NodeAttributes {
     /// StateManager key to sync z-index.
     pub bind_z_index: Option<String>,
     /// `<canvas width="..">`: the pixel width of the drawing surface (`host:canvas@1`). Not cells.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub px_width: Option<u32>,
     /// `<canvas height="..">`: the pixel height of the drawing surface.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub px_height: Option<u32>,
 }
 

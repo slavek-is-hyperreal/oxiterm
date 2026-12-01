@@ -90,18 +90,19 @@ fn other_sessions_do_not_see_the_canvas_and_an_empty_scope_is_black() {
 }
 
 #[test]
-fn archaic_levels_draw_luminance_characters_only() {
+fn archaic_levels_show_the_text_fallback_not_a_picture() {
     CanvasFrames::get().set(7_104, frame());
-    for level in [ArchaicLevel::A3, ArchaicLevel::A4, ArchaicLevel::A5] {
+    for level in [ArchaicLevel::A1, ArchaicLevel::A2, ArchaicLevel::A3, ArchaicLevel::A4, ArchaicLevel::A5] {
         let p = TerminalProfile { playback_scope: 7_104, archaic_level: level, ..Default::default() };
         let buf = render(PAGE, &p, 12, 6);
-        for y in 0..2u16 {
-            for x in 0..4u16 {
-                let ch = at(&buf, x, y).ch;
-                assert!(ch.is_ascii(), "{level:?}: {ch:?} is not ASCII");
-                assert!(!matches!(ch, '▀' | '▄' | '█'));
-            }
-        }
+        let row: String = (0..4u16).map(|x| at(&buf, x, 0).ch).collect();
+        assert_eq!(row, "[can", "{level:?}: the label, cut to the 4-cell box");
+        assert!(buf.cells.iter().all(|c| !matches!(c.ch, '▀' | '▄' | '█')), "{level:?}: no picture");
     }
+    // hostile alt text: only printable ASCII reaches the cells
+    let hostile = format!(r#"<screen style="width: 40; height: 4;"><canvas width="8" height="8" alt="{}" style="width: 30; height: 2;" /></screen>"#, "\u{1b}[2J\u{202e}z");
+    let p = TerminalProfile { playback_scope: 7_104, archaic_level: ArchaicLevel::A2, ..Default::default() };
+    let buf = render(&hostile, &p, 40, 4);
+    assert!(buf.cells.iter().all(|c| c.ch == ' ' || c.ch.is_ascii_graphic()), "only printable ASCII");
     CanvasFrames::get().drop_scope(7_104);
 }

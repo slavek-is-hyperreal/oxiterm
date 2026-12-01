@@ -65,7 +65,7 @@ fn page(canvas_attrs: &str) -> String {
 }
 
 fn rig(id: u32, thtml: &str, oxs: &str) -> Rig {
-    let src = Arc::new(Src { inner: StdMutex::new(MemPageSource::with_dirs_and_assets([("p.thtml", thtml)], std::iter::empty::<&str>(), [("p.oxs", oxs)])) });
+    let src = Arc::new(Src { inner: StdMutex::new(MemPageSource::with_dirs_and_assets([("p.thtml", thtml)], std::iter::empty::<&str>(), [("p.oxs", oxs), ("canvas-ball.oxs", oxs)])) });
     let clock = FakeClock::new();
     let session = Arc::new(SessionState::new(id as _, Arc::new(clock.clone())));
     *session.dims.write() = PtyDimensions::clamped(80, 24);
@@ -170,8 +170,10 @@ export function main(c: Canvas): void {
 }
 "#;
     let r = rig(8_205, &page(r#"width="64" height="64""#), src);
-    // reaching this line at all means no hang; the page reports the fuel stop or drops the calls
-    assert!(r.err().is_some() || CanvasFrames::get().frame(8_205).is_some());
+    // The budget drops the calls (each call costs a full canvas and the frame allows 16 of them) and
+    // the fuel ends the program: the page says so, and nothing hangs.
+    let err = r.err().expect("2 million full-canvas rects cannot finish within the fuel");
+    assert!(err.to_lowercase().contains("fuel") || err.contains("OXS-E04"), "{err}");
 }
 
 #[test]
@@ -204,4 +206,130 @@ fn page_and_oxiscript_canvas_size_rules_agree() {
     for (w, h) in [(0u32, 0u32), (1, 1), (160, 100), (640, 640), (99_999, 3), (3, 99_999), (641, 481), (500, 700)] {
         assert_eq!(oxiterm_proto::dom::canvas_px(Some(w), Some(h)), oxiscript_canvas::clamp_size(w, h), "{w}x{h}");
     }
+}
+
+const BALL_OXS: &str = include_str!("../../examples/canvas-ball.oxs");
+const BALL_THTML: &str = include_str!("../../examples/canvas-ball.thtml");
+const SITE_BALL: &str = include_str!("../../sites/oxiscript/examples/ball.oxs");
+const GOLDENS: &str = include_str!("../../oxiscript/oxiscript-playground/tests/golden_draw/goldens.txt");
+
+fn golden(name: &str, frames: u32) -> u64 {
+    let l = GOLDENS.lines().find(|l| l.starts_with(&format!("{name} {frames} "))).unwrap();
+    u64::from_str_radix(l.rsplit(' ').next().unwrap(), 16).unwrap()
+}
+
+fn frame_hash(id: u32) -> u64 {
+    let f = CanvasFrames::get().frame(u64::from(id)).unwrap();
+    oxiscript_canvas::Canvas::from_rgba(f.w, f.h, f.rgba.clone()).unwrap().hash()
+}
+
+#[test]
+fn the_demo_script_is_the_site_example() {
+    assert_eq!(BALL_OXS, SITE_BALL, "examples/canvas-ball.oxs must stay a byte copy of sites/oxiscript/examples/ball.oxs");
+}
+
+#[test]
+fn page_host_draws_the_same_pixels_as_the_playground_goldens() {
+    // 320 x 200 like the playground: same program, same pixels (the playground hash is in goldens.txt)
+    let mut r = rig(8_208, BALL_THTML, BALL_OXS);
+    assert_eq!(r.err(), None);
+    assert_eq!(frame_hash(8_208), golden("ball", 0), "after main");
+    // the page frame clock asks for one frame per 33 ms: after n ticks exactly n frames ran, so
+    // the picture is the playground's frame n, bit for bit
+    for _ in 0..40 {
+        r.tick(33);
+    }
+    assert_eq!(r.err(), None);
+    assert_eq!(frame_hash(8_208), golden("ball", 40), "frame 40 of the page host is frame 40 of the playground");
+}
+
+#[test]
+fn a_still_picture_survives_a_reload_and_a_page_without_canvas_has_no_clock() {
+    let mut r = rig(8_210, &page(r#"width="16" height="12""#), STILL);
+    assert_eq!(r.px(3, 3), Some([200, 100, 50]));
+    // reload the same page (hot reload / render-mode switch path): same size, the script runs again
+    // and the picture is there either way; a size-only rebind must not blank it
+    let src = r#"import { Canvas } from "host:canvas";
+export function main(c: Canvas): void { }
+"#;
+    let s2 = Src { inner: StdMutex::new(MemPageSource::with_dirs_and_assets([("p.thtml", page(r#"width="16" height="12""#))], std::iter::empty::<&str>(), [("p.oxs", src.to_string())])) };
+    let pr = s2.resolve(None, "p.thtml", false).unwrap();
+    let mut doc = s2.load(&pr, RenderMode::Tui).unwrap();
+    {
+        let st = r.el.session.clone();
+        let mut state = st.state.write();
+        r.el.script.load_for_doc("p.thtml", Some(&pr), &s2, &mut doc, &mut *state, r.now as i64);
+    }
+    assert_eq!(r.err(), None);
+    assert_eq!(r.px(3, 3), Some([200, 100, 50]), "a script that draws nothing keeps the old picture");
+    // a page that has a script with on_frame but no <canvas> never wakes the loop for frames
+    let mut n = rig(8_211, r#"<screen><script lang="oxs" src="p.oxs" caps="canvas" /><text>x</text></screen>"#, MOVING);
+    assert_eq!(n.el.script.next_deadline_ms(), None);
+    n.tick(100);
+    assert_eq!(n.el.script.next_deadline_ms(), None);
+}
+
+#[test]
+fn a_failed_reload_keeps_the_animation_running() {
+    let mut r = rig(8_209, &page(r#"width="64" height="8""#), MOVING);
+    for _ in 0..4 {
+        r.tick(33);
+    }
+    let before = (0..64).find(|x| r.px(*x, 1) == Some([255, 255, 255])).unwrap();
+    // reload the same page with a script whose main traps: the old instance must keep going
+    let bad = Src {
+        inner: StdMutex::new(MemPageSource::with_dirs_and_assets(
+            [("p.thtml", page(r#"width="64" height="8""#))],
+            std::iter::empty::<&str>(),
+            [("p.oxs", "import { Canvas } from \"host:canvas\";\nexport function main(c: Canvas): void {\n  const a: i32[] = [1];\n  const i = a.length + 4;\n  c.clear(a[i]);\n}\n".to_string())],
+        )),
+    };
+    let pr = bad.resolve(None, "p.thtml", false).unwrap();
+    let mut doc = bad.load(&pr, RenderMode::Tui).unwrap();
+    {
+        let st = r.el.session.clone();
+        let mut state = st.state.write();
+        r.el.script.load_for_doc("p.thtml", Some(&pr), &bad, &mut doc, &mut *state, r.now as i64);
+    }
+    assert!(r.err().is_some(), "the new version's main trapped");
+    for _ in 0..4 {
+        r.tick(33);
+    }
+    let after = (0..64).find(|x| r.px(*x, 1) == Some([255, 255, 255])).unwrap_or(0);
+    assert!(after > before, "frames keep advancing after a failed reload ({before} -> {after})");
+}
+
+/// The documented terminal downsampling, pinned: frame 40 of the bouncing ball reduced to the
+/// 64 x 25 cell box (64 x 50 half-block pixels) by the integer box filter. The golden holds the
+/// FNV-1a hash of the 64 x 50 RGB pixels and a viewable luminance sketch, one character per cell.
+#[test]
+fn terminal_downsampling_golden() {
+    let mut r = rig(8_212, BALL_THTML, BALL_OXS);
+    for _ in 0..40 {
+        r.tick(33);
+    }
+    let (w, h, px) = oxiterm_renderer::render::canvas::cell_pixels(8_212, 64, 25, false).unwrap();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for p in &px {
+        for b in p {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    let ramp = b" .:-=+*#%@";
+    let mut text = format!("# ball@40 as 64x25 cells ({w}x{h} half-block pixels); fnv1a64 of the RGB bytes\nhash {hash:016x}\n");
+    for row in 0..25usize {
+        for col in 0..64usize {
+            let a = px[(row * 2) * 64 + col];
+            let b = px[(row * 2 + 1) * 64 + col];
+            let l = (u32::from(a[0]) + u32::from(a[1]) + u32::from(a[2]) + u32::from(b[0]) + u32::from(b[1]) + u32::from(b[2])) / 6;
+            text.push(ramp[(l * 9 / 255) as usize] as char);
+        }
+        text.push('\n');
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden_canvas/ball-40-64x25.txt");
+    if std::env::var("OXI_BLESS").is_ok() {
+        std::fs::write(&path, &text).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "terminal downsampling changed (OXI_BLESS=1 to accept)");
 }

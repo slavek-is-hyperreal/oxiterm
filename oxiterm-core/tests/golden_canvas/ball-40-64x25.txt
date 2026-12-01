@@ -1,0 +1,27 @@
+# ball@40 as 64x25 cells (64x50 half-block pixels); fnv1a64 of the RGB bytes
+hash 0407275b2b2733d4
+  .          .                                                  
+ :.-.----  -:-                                                  
+                                                                
+                                                                
+                                                                
+                                                                
+                                                                
+                                                                
+                        .:-.                                    
+                        ++++                                    
+                        -++=                                    
+                                                                
+                                                                
+                                                                
+                                                                
+                                                                
+                                                                
+                                                                
+                                                                
+                                                                
+                                                                
+                                                                
+                                                                
+                                                                
+                                                                

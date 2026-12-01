@@ -28,7 +28,7 @@ OxiTerm renders the same THTML/TCSS application across half a century of termina
 - **A1 (256 colours):**
   - 24-bit `TrueColor` values are quantized deterministically in perceptual OKLab space to the fixed 240-entry xterm-256 cube and grayscale ramp (`16..=255`).
   - Kitty and Sixel pixel graphics are disabled; images render as 256-colour half-blocks (`▀▄█`).
-  - A `<canvas>` (OxiScript `host:canvas@1`) is an image here: its pixel buffer is reduced to the cell grid with the documented integer box filter and drawn as half blocks; at A3 and A4 it is the luminance ramp, at A5 the `[image: alt]` label (see `docs/oxiscript/abi.md` 5.8).
+  - A `<canvas>` (OxiScript `host:canvas@1`) is drawn specially: at A0 its pixel buffer is reduced to the cell grid with the documented integer box filter and drawn as half blocks; at every level from A1 on it shows the text fallback `[canvas: alt]` (printable ASCII, cut to the box) and no picture (see `docs/oxiscript/abi.md` 5.8). Known limitation: the page script and its 30-per-second frame clock keep running at every level (the label never changes, so A5 prints "(page unchanged)").
 - **A2 (16 colours + CP437/Latin-1):**
   - All colours quantize deterministically in OKLab space to the fixed 16-colour ANSI/VGA palette (`0..=15`) emitted via standard SGR (`30..37`, `90..97`, `40..47`, `100..107`), with a contrast guard so distinct foreground/background pairs do not collapse into invisible text.
   - Italic SGR (`\x1b[3m`) and synchronized updates (`?2026`) are omitted.

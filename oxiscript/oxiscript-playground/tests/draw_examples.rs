@@ -6,6 +6,7 @@
 //! Re-bless after an intended change: `OXI_BLESS=1 cargo test -p oxiscript-playground --test draw_examples`.
 
 use oxiscript_playground::run::{compile, run_wasm_canvas, DEFAULT_CANVAS, DEFAULT_FUEL, PLAYGROUND_TARGET};
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 const CASES: &[(&str, u32)] = &[("turtle", 0), ("ball", 0), ("ball", 40), ("pong", 0), ("pong", 400)];
@@ -42,7 +43,7 @@ fn goldens_match() {
     let mut text = String::from("# name frames fnv1a64 of the 320x200 RGBA buffer (+size). Regenerate: OXI_BLESS=1 cargo test -p oxiscript-playground --test draw_examples\n");
     for (name, frames) in CASES {
         let (h, canvas) = draw(name, *frames, DEFAULT_FUEL);
-        text.push_str(&format!("{name} {frames} {h:016x}\n"));
+        let _ = writeln!(text, "{name} {frames} {h:016x}");
         let png = golden_dir().join(format!("{name}-{frames}.png"));
         if bless {
             std::fs::create_dir_all(png.parent().unwrap()).unwrap();

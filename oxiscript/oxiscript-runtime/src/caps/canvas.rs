@@ -23,6 +23,10 @@ pub const MAX_PENDING_FRAMES: u32 = 8;
 struct Shared {
     surface: Surface,
     frame_cb: Option<u32>,
+    /// The instance that registered `frame_cb` (instances are numbered by the provider); a
+    /// callback is only ever delivered to, and cleared by, its owner. A failed reload leaves the
+    /// old instance running, so a newer (dead) instance must not wipe its callback.
+    owner: u64,
     /// Frames requested and not yet delivered.
     due: u32,
     /// The next frame number.
@@ -39,7 +43,7 @@ pub struct CanvasHandle {
 impl CanvasHandle {
     /// A black canvas of `w x h` (see [`oxiscript_canvas::MAX_DIM`]).
     pub fn new(w: u32, h: u32) -> Result<CanvasHandle, SizeError> {
-        Ok(CanvasHandle { inner: Arc::new(Mutex::new(Shared { surface: Surface::new(w, h)?, frame_cb: None, due: 0, next_frame: 0, releases: Vec::new() })) })
+        Ok(CanvasHandle { inner: Arc::new(Mutex::new(Shared { surface: Surface::new(w, h)?, frame_cb: None, owner: 0, due: 0, next_frame: 0, releases: Vec::new() })) })
     }
 
     fn lock(&self) -> MutexGuard<'_, Shared> {
@@ -116,12 +120,13 @@ impl CanvasHandle {
 pub struct CanvasProvider {
     itf: Interface,
     handle: CanvasHandle,
+    instances: std::sync::atomic::AtomicU64,
 }
 
 impl CanvasProvider {
     pub fn new(handle: CanvasHandle) -> CanvasProvider {
         let itf = idl::parse(idl::CANVAS_IDL).expect("bundled canvas.idl parses").remove(0);
-        CanvasProvider { itf, handle }
+        CanvasProvider { itf, handle, instances: std::sync::atomic::AtomicU64::new(0) }
     }
 }
 
@@ -131,21 +136,28 @@ impl CapabilityProvider for CanvasProvider {
     }
 
     fn instantiate(&self, _ctx: &InstanceCtx) -> Box<dyn Capability> {
-        // A new instance starts without a frame callback (the old closure died with the old
-        // instance); the pixels stay, so a reload keeps the picture until the program draws again.
-        {
-            let mut s = self.handle.lock();
-            s.frame_cb = None;
-            s.due = 0;
-            s.next_frame = 0;
-            s.releases.clear();
-        }
-        Box::new(CanvasCap { handle: self.handle.clone() })
+        // Instances are numbered. The pixels stay across instances (a reload keeps the picture until
+        // the program draws again); the frame callback belongs to the instance that registered it.
+        let id = self.instances.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        Box::new(CanvasCap { handle: self.handle.clone(), id })
     }
 }
 
 struct CanvasCap {
     handle: CanvasHandle,
+    id: u64,
+}
+
+impl Drop for CanvasCap {
+    /// An instance that goes away takes its frame callback with it (the closure died with it).
+    fn drop(&mut self) {
+        let mut s = self.handle.lock();
+        if s.owner == self.id {
+            s.frame_cb = None;
+            s.due = 0;
+            s.releases.clear();
+        }
+    }
 }
 
 fn f(args: &[Value], i: usize) -> Result<f64, HostError> {
@@ -204,9 +216,14 @@ impl Capability for CanvasCap {
             "dropped" => Ok(Some(Value::I32(s.surface.stats().dropped_total.min(i32::MAX as u64) as i32))),
             "on_frame" => {
                 let cb = n(args, 0)? as u32;
+                let mine = s.owner == self.id;
                 if let Some(old) = s.frame_cb.replace(cb) {
-                    s.releases.push(old);
+                    // another instance's closure is not ours to release
+                    if mine {
+                        s.releases.push(old);
+                    }
                 }
+                s.owner = self.id;
                 Ok(None)
             }
             other => Err(HostError::Trap(format!("canvas: unexpected call `{other}`"))),
@@ -215,7 +232,7 @@ impl Capability for CanvasCap {
 
     fn take_events(&mut self, max: usize) -> Vec<CallbackEvent> {
         let mut s = self.handle.lock();
-        if max == 0 || !s.releases.is_empty() || s.due == 0 {
+        if s.owner != self.id || max == 0 || !s.releases.is_empty() || s.due == 0 {
             return Vec::new();
         }
         let Some(closure) = s.frame_cb else {
@@ -230,6 +247,9 @@ impl Capability for CanvasCap {
 
     fn take_releases(&mut self, max: usize) -> Vec<u32> {
         let mut s = self.handle.lock();
+        if s.owner != self.id {
+            return Vec::new();
+        }
         let k = max.min(s.releases.len());
         s.releases.drain(..k).collect()
     }
@@ -313,15 +333,25 @@ mod tests {
     }
 
     #[test]
-    fn a_new_instance_forgets_the_old_callback() {
+    fn the_callback_belongs_to_its_instance() {
         let h = CanvasHandle::new(8, 8).unwrap();
         let p = CanvasProvider::new(h.clone());
         let ctx = InstanceCtx { namespace: "t".into(), seed: 0 };
-        let mut c = p.instantiate(&ctx);
+        let mut old = p.instantiate(&ctx);
         let func = p.itf.fns.iter().find(|f| f.name == "on_frame").unwrap();
-        c.call(func, &[Value::I32(5)]).unwrap();
+        old.call(func, &[Value::I32(5)]).unwrap();
         assert!(h.wants_frames());
-        let _c2 = p.instantiate(&ctx);
+        // a newer instance (a reload that then failed) does not wipe or steal the callback
+        let mut newer = p.instantiate(&ctx);
+        assert!(h.wants_frames());
+        h.request_frame();
+        assert!(newer.take_events(8).is_empty(), "not its callback");
+        assert_eq!(old.take_events(8).len(), 1);
+        assert!(newer.take_releases(8).is_empty());
+        // dropping the failed one changes nothing; dropping the owner takes the callback with it
+        drop(newer);
+        assert!(h.wants_frames());
+        drop(old);
         assert!(!h.wants_frames());
     }
 }

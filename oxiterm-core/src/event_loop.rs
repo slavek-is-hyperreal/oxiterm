@@ -2384,7 +2384,7 @@ impl EventLoop {
                     if node.tag == oxiterm_proto::dom::NodeTag::Img || node.tag == oxiterm_proto::dom::NodeTag::Video {
                         // `.riv` is the procedural widget the renderer draws into the cells itself;
                         // it is not a file for the browser to show.
-                        if let Some(src) = node.attrs.src.as_ref().filter(|s| !s.to_ascii_lowercase().ends_with(".riv")) {
+                        if let Some(src) = node.attrs.src.as_ref().filter(|s| !s.to_ascii_lowercase().ends_with(".riv") && s.as_str() != oxiterm_proto::dom::CANVAS_SRC) {
                             // Keep the true (possibly negative) position so media
                             // scrolled partly out of view is clipped by the client
                             // instead of sticking to row/column 0; skip media that
