@@ -1,0 +1,83 @@
+name: Blog publish
+
+# Blog posts go live without the owner's site approval (owner 2026-12-01), and nothing else does:
+# sites/blog-publish.sh rebuilds the OxiScript site from the last release tag that "Sites deploy"
+# deployed (approved by the owner), taking only sites/blog/posts/ from main. The author allow-list,
+# templates, course and wasm stay as approved. Runs on pushes to main that touch the posts.
+#
+# The deploy job uses the GitHub environment "Blog" (owner sets it up once): deployment branches
+# limited to main, no required reviewers, secrets CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID.
+# Builds never see the secrets.
+on:
+  push:
+    branches: [ main ]
+    paths: [ "sites/blog/posts/**" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: blog-publish
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Last approved release tag (last successful tag deploy of "Sites deploy")
+      id: tag
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        tag=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow sites-deploy.yml --status success --event push \
+          --limit 1 --json headBranch --jq '.[0].headBranch')
+        [ -n "$tag" ] || { echo "no approved deploy found" >&2; exit 1; }
+        git rev-parse --verify "refs/tags/$tag" >/dev/null
+        echo "tag=$tag" >> "$GITHUB_OUTPUT"
+        echo "Approved site: $tag" >> "$GITHUB_STEP_SUMMARY"
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+    - name: Install wasm target
+      run: rustup target add wasm32-unknown-unknown
+    - name: Install wasm-pack
+      uses: taiki-e/install-action@227955246ad60c3108fd48f0559ba9a647315c6e # wasm-pack
+    - name: Build the approved site with the posts of main
+      run: |
+        git config user.name ci; git config user.email ci@invalid
+        TMPDIR="$RUNNER_TEMP" sites/blog-publish.sh "${{ steps.tag.outputs.tag }}" "$RUNNER_TEMP/oxiscript-site" "$GITHUB_SHA"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: oxiscript-site
+        path: ${{ runner.temp }}/oxiscript-site
+        if-no-files-found: error
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: Blog
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        ref: ${{ needs.build.outputs.tag }}
+        persist-credentials: false
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      with:
+        name: oxiscript-site
+        path: sites/dist/oxiscript
+    - name: Install wrangler (lockfile, no scripts, no secrets)
+      run: npm ci --ignore-scripts --no-audit --no-fund --prefix sites/deploy
+    - name: Deploy the OxiScript site only
+      env:
+        CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      run: sites/deploy/node_modules/.bin/wrangler deploy --config sites/deploy/oxiscript.wrangler.jsonc
