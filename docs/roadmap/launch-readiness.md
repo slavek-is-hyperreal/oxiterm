@@ -11,9 +11,9 @@ Audience: a few trusted people, a Polish developer community, the owner's univer
 | Item | Owner stage | Status |
 |---|---|---|
 | Night 2026-11-30 BAD ACTOR findings fixed and merged (U.Archaic A-08 password at A5, U.Scroll S-01/S-08 chat trap fallback, gui-fixes, 8.N R2) | U.Archaic, U.Scroll, gui-fixes, [8.N](oxiscript.md#s-8-n) | in progress |
-| Sites deployed with the readable reference pages (std, Differences from TypeScript) | U.Sites | todo (next release tag) |
+| Sites deployed with the readable reference pages (std, Differences from TypeScript) | U.Sites | done (v0.7.1, 2026-12-01) |
 | Course lesson 0.1 no longer promises a fix button that does not exist (quick text fix until the v2 course) | [8.W2](oxiscript.md#s-8-w2) | todo |
-| Dev blog post: what OxiScript and OxiUI are, why, honest "alpha" status | owner + lead (each signs as themselves) | todo |
+| Dev blog post: what OxiScript and OxiUI are, why, honest "alpha" status | owner + lead (each signs as themselves) | done (lead, 2026-12-01; daily posts since) |
 | Feedback channel chosen (GitHub Discussions or issues template) | U.Sites | todo |
 
 ## Step 2: real launch (target: second half of December or January)
@@ -29,7 +29,7 @@ Two audiences, two demos: Show HN / programming communities for the language; Ho
 | Honest README per project: what works, what does not, limits, security model | U.Docs | todo |
 | Short demo video (under 1 minute) per audience | owner + lead | todo |
 | Panel demo: ESP32-S3 4.3" board showing an OxiUI page with a camera via [U.Stream](oxiui.md#s-u-stream) (board arrives after 2026-12-10) | U.Screens, U.Stream | todo |
-| Native window (5.3/5.4) merged, memory measured in release on real hardware | [5.3](oxiui.md#s-5-3), [5.4](oxiui.md#s-5-4) | in progress |
+| Native window (5.3/5.4) merged, memory measured in release on real hardware | [5.3](oxiui.md#s-5-3), [5.4](oxiui.md#s-5-4) | done (merged, 86 MB RSS in release on the R7; the 15-25 MB target of O-6 is open) |
 | Licence check green in CI (`cargo deny`), permissive only (MPL-2.0 per crate allowed) | U.CI | in progress (5.3 branch) |
 | No open critical or high BAD ACTOR finding on main | all | todo |
 | Sites, playground and course work on a phone (desktop-mode trap documented) | U.Sites | done (re-check before launch) |

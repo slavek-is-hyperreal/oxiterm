@@ -132,7 +132,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.5 | Safety profile | Stronger checks and a package of evidence for software where mistakes are costly. |
 | 8.6 | Exception support in WebAssembly | An optional use of WebAssembly's own exception feature for libraries that need it, while keeping the Result type. |
 | 8.Dom | Browser page access | Optional, controlled access to the browser's page structure for browser-native apps. |
-| 8.Repo | Own repository | OxiScript may move into its own repository when the owner decides it is time. |
+| 8.Repo | Own repository | OxiScript moves into its own repository with its history and becomes fully independent: a general-purpose language that needs nothing from OxiUI. OxiUI keeps it as the default language, through a small adapter, and gains support for other languages at the same time. |
 
 ## Wave log
 

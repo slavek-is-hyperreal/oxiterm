@@ -132,7 +132,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.5 | Profil bezpieczeństwa | Silniejsze kontrole i pakiet dowodów dla oprogramowania, w którym błędy są kosztowne. |
 | 8.6 | Wyjątki w WebAssembly | Opcjonalne użycie własnego mechanizmu wyjątków WebAssembly dla bibliotek, które go potrzebują, przy zachowaniu typu Result. |
 | 8.Dom | Dostęp do strony w przeglądarce | Opcjonalny, kontrolowany dostęp do struktury strony w przeglądarce dla aplikacji natywnych dla przeglądarki. |
-| 8.Repo | Własne repozytorium | OxiScript może przenieść się do własnego repozytorium, gdy właściciel uzna, że przyszedł na to czas. |
+| 8.Repo | Własne repozytorium | OxiScript przenosi się do własnego repozytorium razem z historią i staje się w pełni niezależny: to język ogólnego przeznaczenia, który niczego z OxiUI nie potrzebuje. OxiUI zostawia go jako język domyślny, przez mały adapter, i w tym samym kroku zaczyna obsługiwać inne języki. |
 
 ## Wave log
 

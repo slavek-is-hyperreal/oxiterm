@@ -233,7 +233,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S5 | todo | — |
 | 8.Self | todo | — |
 | 8.IO | todo | — |
-| 8.Lim | in review | branch worktree-agent-a23b7c479fb319b56, 2026-12-01 |
+| 8.Lim | done | 2026-12-01, 15ac7d5 |
 | 8.Draw | todo | — |
 | 8.W2 | in-progress (old course done 2026-11-30, 398a9f3; course v2 slices 0-2 merged 2026-12-01, fb0b57a; more lessons todo) | 2026-12-01, fb0b57a |
 | 8.W2d | todo | — |
@@ -283,10 +283,11 @@ Gate legend: for stages that had an owner row in the old plan (8.S1-8.S5, 8.D, 8
 In progress: [8.Lim](#s-8-lim), [8.Draw](#s-8-draw), [8.N](#s-8-n) slice 2, [8.W2](#s-8-w2) course v2.
 
 Right after (as told to the owner on 2026-12-01; this list is the reference):
-1. release OxiUI 0.7.1 and deploy the sites (course v2, blog, new docs pages); the owner's Approve;
+1. release OxiUI 0.7.1 and deploy the sites (course v2, blog, new docs pages); the owner's Approve (done 2026-12-01: tag `v0.7.1` at dc7003a, sites deployed);
 2. Opus BAD ACTOR: one combined round on U.Rive and 8.Draw; separate rounds on 8.Lim (done, L-01..L-08 fixed) and 8.N slice 2 (language core);
 3. release OxiScript 0.0.5 (after 8.Lim and 8.Draw are merged);
-4. renaming to OxiUI, layer 1 (names and a new README), see [O-27](oxiui.md).
+4. renaming to OxiUI, layer 1 (names and a new README), see [O-27](oxiui.md);
+5. (lead proposal 2026-12-01, the owner confirms the timing) the repository split [8.Repo](#s-8-repo) together with a language-neutral OxiUI ([O-28](oxiui.md#o-28), [U.Polyglot](oxiui.md#s-u-polyglot) steps 2-3) and renaming layers 2 and 3 in one operation, once the open branches (8.Draw, 8.N slice 2, course v2, 8.W2d) are merged; owner inputs: GitHub organisation, sites repository or not, rename this repository to `oxiui` or start a new one.
 
 Then, in order:
 1. full Are We Fast Yet in OxiScript with a Node row in OxiPerf (GitHub runners, never the owner's machine), plus a wasmi row without fuel to measure the cost of metering ([D-50](#d-50));
@@ -300,7 +301,7 @@ Then, in order:
 9. [8.2b](#s-8-2b) slice 2 and [8.Mem](#s-8-mem) on the owner's Raspberry Pi (`device` target);
 10. [8.3a](#s-8-3a) explicit SIMD;
 11. [8.S2](#s-8-s2) LSP, then [8.D1](#s-8-d1) and [8.Pub](#s-8-pub);
-12. renaming layer 2: crates `oxiterm-*` to `oxiui-*`, after the open branches are merged;
+12. renaming layer 2: crates `oxiterm-*` to `oxiui-*` (proposed to move into step 5 above, with the split; stays here until the owner confirms);
 13. [8.S4b](#s-8-s4) placement report, then [8.3b](#s-8-3b);
 14. course content: 8.W2 v2 levels (kids K1-K5, adults survey + A0-A6), then [8.W2d](#s-8-w2d) and [8.W3](#s-8-w3);
 15. [8.Mig](#s-8-mig) `oxi migrate`;
@@ -481,7 +482,7 @@ Named in the old plan four times but never scheduled. It measures; it does not r
 
 Scope of the owner-approved row ([D-11](#d-11), [D-15](#d-15), [D-16](#d-16)), split so each part is measurable. The old gate "the shape set re-finds every BAD ACTOR finding of 8.G, 8.M, 8.T and 8.L on their original repros" cannot be met as written for 8.M (and 8.C/8.P/8.R) because no stage notes exist for them anywhere in the repository (checked 2026-11-26); the amended gate for 8.S4c is: "findings recorded in `docs/stages/8.G`, `8.T`, `8.L`, `8.M-link` and in BAD ACTOR commit messages and tests (1fa4853 for 8.M) are re-found on their repros", pending owner confirmation ([Q-PLAN-1](#q-plan)) [R2 inconsistency 8].
 - <a id="s-8-s4a"></a>**8.S4a Laws level 1**: `oxi test` runs `law` declarations as property tests (inputs generated from parameter types, shrinking), emitting `OXS-L0001/L0002` (registered, never emitted today); interface laws (`Ord`: antisymmetry, transitivity, consistency with `===`; hash consistent with equality) checked for every instance; 8.T rejects impure interface laws [R3-15, R3-236, R2-65, R2-83, R4-69]. Gate: laws find seeded bugs; interface laws of an `Ord`-like interface find a seeded inconsistent comparator.
-- <a id="s-8-s4b"></a>**8.S4b Placement report v0**: versioned `placement.json` plus human report, one remarks API from the first optimisation pass (the shared `Remark` struct with `phase`, `executor`, `inputs`), stable reason codes of the `P` class with `assertable yes|no` (facts only get stronger within an edition), `@expect` evaluated, golden reports kept in CI, suppression only with a reason [R3-49, R3-112, R3-113, R3-48, R3-20, R4-02, R4-20]. Gate: report stable across builds; the same program gives the same codes in debug and release; an `@expect` failure is a compile error with the code.
+- <a id="s-8-s4b"></a>**8.S4b Placement report v0** (executor names `standard` and `gpu` per [D-49](#d-49); the report says which executor ran each function or loop, why, and whether it was forced by `@place` or chosen by `auto`): versioned `placement.json` plus human report, one remarks API from the first optimisation pass (the shared `Remark` struct with `phase`, `executor`, `inputs`), stable reason codes of the `P` class with `assertable yes|no` (facts only get stronger within an edition), `@expect` evaluated, golden reports kept in CI, suppression only with a reason [R3-49, R3-112, R3-113, R3-48, R3-20, R4-02, R4-20]. Gate: report stable across builds; the same program gives the same codes in debug and release; an `@expect` failure is a compile error with the code.
 - <a id="s-8-s4c"></a>**8.S4c Bug shapes and signs**: shapes as graph patterns over OxiIR (data flow, control flow, effects, RC ops, capabilities, traps) with "a path exists" edges; known-attack catalogue written as shapes; every BAD ACTOR finding generalised (anti-unification) and searched across the corpus; sign vocabulary (level 0 facts, level 1 signs, level 2+ hyper-signs; Datalog rule per sign) with requires/gives and vulnerability chains; mining (gSpan-style) proposes candidate hyper-signs; user-facing: a profile or `@expect` may forbid a shape. Prior art: Code Property Graphs, CodeQL, Coccinelle, MulVAL. The Physarum companion character belongs here as an idea [R2-65, R2-139]. Gate: the amended gate above; at least one cross-stage chain re-rated; one mined hyper-sign accepted by a human with a measured false-positive rate under the owner-set threshold ([Q-PLAN-2](#q-plan)); matching time linear-ish in program size.
 - Depends on: 8.L (done); 8.S4b feeds [8.3b](#s-8-3b) and [8.2c](#s-8-2c). Status: todo (grammar and checker accept `law`; no runner, no report: `explain.rs` says "oxi test, 8.S4").
 
@@ -496,6 +497,8 @@ Scope of the owner-approved row ([D-11](#d-11), [D-15](#d-15), [D-16](#d-16)), s
 
 <a id="s-8-bench"></a>
 #### 8.Bench OxiPerf: performance benchmark harness `oxiscript-perf` (harness v0 done, rest todo)
+
+> Runs only on GitHub runners (`.github/workflows/oxiperf.yml`, owner 2026-12-01), never on the owner's machine; first results in `docs/stages/8.Perf/results-2026-12-01-gh/`. Next run (first item of the queue after the release steps): the full Are We Fast Yet suite, a `js-node` row, and an `oxiscript-wasmi-nofuel` row that measures the cost of metering for [D-50](#d-50).
 
 Named **OxiPerf** (owner 2026-11-26); the agent usability benchmark is **OxiBench** ([8.OB](#s-8-ob)). Two parts (Opus verification 2026-11-26): **(1) the harness plus the four SIMD/GPU workloads** (blocks 8.3a/b/d); **(2) the cross-language suite**, gated on the owner approving the methodology (Q-OP-1) and, for w2c2 rows, on 8.2b. v0.1 of (2): the six Are We Fast Yet benchmarks with their upstream ports (MIT; DeltaBlue not copied until its old licence terms are cleared), headline claims only on these six, OxiScript on wasmi and Rust on the dev box; Pi 1 rows (C, wasmi, LuaJIT, Lua, CPython; w2c2 after 8.2b) inside 8.Mem; ESP32 later. Every C and w2c2 build uses `-ffp-contract=off`; JS `f32` workloads use `Math.fround`. Both described with their state in [../bench/README.md](../bench/README.md); fair cross-language method in [../research/cross-language-benchmark-methodology.md](../research/cross-language-benchmark-methodology.md) (in progress).
 
@@ -520,6 +523,7 @@ Named **OxiPerf** (owner 2026-11-26); the agent usability benchmark is **OxiBenc
 - Slice 2 adds [D-48](#d-48) (owner 2026-12-01): one compiler-owned cost table, per-basic-block budget counters in native and `micro` builds, the interpreter charging the same per-block cost, a CI differential that the unit count is identical on every executor, and the board-emulation mode (`--target micro --board esp32s3`, playground switch) with a fits/does-not-fit report.
 
 - Scope: Wasmtime/Cranelift AOT on 64-bit hosts; wasm to C (w2c2, MIT) plus the target C compiler for 32-bit boards and the likely safety route; Binaryen `wasm-opt` step adopted or rejected after measurement (the research recommended it; no stage owned it) [R3-105]; compiler-inserted budget checks at loop back-edges and calls for engines without fuel (wasm2c, browsers, ESP32 AOT) [R3-166]; differential testing interpreter against AOT as in [D-7](#d-7) and an engine feature matrix in CI [R3-154, R3-108]; `memory64` target for `server` with the ABI bump and parametrised address sites (`Mem::I32`) [D-13, R2-85, R2-108, R3-36]; **new target `micro` (owner 2026-11-26, [D-28](#d-28))**: microcontrollers always build through w2c2 + the board C compiler (no interpreter, no fuel: budget checks above), today's `device` stays for small Linux machines (Raspberry Pi, old PCs, kiosks; engine chosen by [8.Mem](#s-8-mem)); target order `micro` < `device` < `web` < `server`; manifest value, `--target micro`, `OXS-E0411`/`OXS-E0405` and the `targets` test matrix extended.0](#s-8-0) numbers [R3-46]; a Component Model adapter generated from the IDL stays an idea ([Ideas](#s-ideas)).
+- Metering cost ([D-50](#d-50)): slice 2 measures the native budget checks (OxiPerf on GitHub, every workload, with and without the checks) and records the overhead in D-50; "fuel off" for trusted native runs is allowed only if that overhead is above about 3% and still needs a wall-clock interrupt (a timer that stops a loop without counting: Wasmtime epochs, a signal or a flag polled at loop heads on the C path), because today the interpreter keeps counting under unlimited fuel only to tick the clock (8.Lim note).
 - Resource requests (8.Lim, D-44): native builds ignore `@limits` / `[limits]` until slice 2 (D-48 budget counters); see abi.md 3.7.
 - Gate: the corpus gives identical results and trap kinds interpreted and AOT; a w2c2 build runs on the owner's Raspberry Pi 1 B+ ([8.Mem](#s-8-mem)); a budget check traps a runaway loop within a stated bound without wasmi fuel; a memory64 module is refused or accepted per target as the manifest says. A `--target micro` build of the corpus produces C that compiles for the ESP32-S3 (Xtensa, ESP-IDF) and gives the same results as the wasmi run of the same program on the host. A small backend trait over the maintained engines (wasmi, Wasmtime, w2c2, browser) keeps the matrix honest [R3-164].
 - Depends on: [8.M-link](#s-8-m-link), better after [8.Perf](#s-8-perf). Status: todo.
@@ -628,11 +632,12 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Depends on: [8.Lim](#s-8-lim). Status: todo.
 
 <a id="s-8-lim"></a>
-#### 8.Lim Resource requests and unlimited fuel (in review; owner 2026-11-30, D-44)
+#### 8.Lim Resource requests and unlimited fuel (done 2026-12-01, 15ac7d5; owner 2026-11-30, D-44)
 
 - Scope: `[limits]` in `oxi.toml` (fuel per call, pump fuel, memory; `fuel = "unlimited"` allowed as a request) and an attribute on `main` for single-file programs (same keys; grammar.md section 4 gets the attribute); `oxi check` validates and reports the request (JSON report next to `needs` and the crate notices); the runtime loader compares the request with a host policy (maximums + mode grant / refuse / grant-less-with-warning) before instantiation; refusal is a new reason code with the requested and allowed values; `oxi run --fuel unlimited` and `--allow-unlimited` (an unlimited request is refused by default and accepted only with the flag), `Limits` option for embedding hosts that turns wasmi fuel metering off; a start-up notice whenever fuel is unlimited; playground and OxiUI page scripts keep their caps (page scripts cannot request resources: `<script limits=...>` is an unknown attribute and the page fails closed; a server-decided request, O-25 rule, waits for an operator knob, follow-up); docs in abi.md and the CLI help.
 - Gate: tests for every policy mode, refusal message and code, requests above the maximum never granted, unlimited off by default, wall-clock and memory limits still enforced with unlimited fuel (a runaway loop stops on the timer), playground message instead of out-of-fuel; BAD ACTOR (Sonnet + advisor) on bypasses (attribute vs manifest conflict, huge or malformed values, request smuggling through imports or `rust:` crates).
-- Depends on: none. Status: in review (implementation note: with fuel unlimited the engine keeps counting instructions only to tick the wall clock, because wasmi cannot interrupt a loop without it; the budget is gone, the timer is the limit).
+- Follow-ups ([D-50](#d-50)): a separate budget in milliseconds for host calls and I/O next to fuel, memory and time, with optional ms -> fuel factors in the host policy; the policy file and `oxi run` report both. Owned by [8.IO](#s-8-io) (where most host calls are added), the factors calibrated with [8.Mem](#s-8-mem).
+- Depends on: none. Status: done, merged 2026-12-01 (15ac7d5) after BAD ACTOR L-01..L-08 (implementation note: with fuel unlimited the engine keeps counting instructions only to tick the wall clock, because wasmi cannot interrupt a loop without it; the budget is gone, the timer is the limit).
 
 <a id="s-8-draw"></a>
 #### 8.Draw `host:canvas@1`: drawing from OxiScript (todo; owner 2026-11-30, D-43)
