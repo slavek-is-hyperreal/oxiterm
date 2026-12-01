@@ -214,7 +214,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S4c | todo | — |
 | 8.N | in-progress (slice 1 merged; slices 2-3 todo) | 2026-12-01, 167bb32 |
 | 8.Bench | in-progress | harness v0 (dev tier) on branch oxiperf, 2026-11-26 |
-| 8.2b | in-progress | slice 1 (w2c2 path on the host: native runner, differential tests, OxiPerf w2c2 rows) on branch worktree-agent-a915dc50aa8486d3d, 2026-11-30; see docs/stages/8.2b/implementation-slice1.md |
+| 8.2b | in-progress (slice 1 merged: w2c2 path on the host, native runner, differential tests; see docs/stages/8.2b/implementation-slice1.md) | — |
 | 8.2c | todo | — |
 | 8.3a | todo | — |
 | 8.3b | todo | — |
@@ -226,6 +226,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.Mem | todo | — |
 | 8.S5 | todo | — |
 | 8.Self | todo | — |
+| 8.IO | todo | — |
 | 8.Lim | todo | — |
 | 8.Draw | todo | — |
 | 8.W2 | in-progress (course v2: slices 0-2 in review; old course done 2026-11-30, 398a9f3) | course v2 slices 0-2 on branch worktree-agent-a530d877f5edae021, 2026-12-01 |
@@ -272,7 +273,31 @@ Critical path to the first visible result (the old path 8.C -> 8.P -> 8.T -> 8.L
 
 Gate legend: for stages that had an owner row in the old plan (8.S1-8.S5, 8.D, 8.W, 8.Std, 8.Dom, 8.Mem, 8.N, 8.Perf, 8.3a-e) the gate is the owner's text, with amendments marked (8.S4c); gates of stages that are new in this roadmap (8.M-link, 8.Fix, 8.Spec, 8.Sec, 8.0, 8.Bench, 8.2b, 8.2c, 8.S3w, 8.4a, 8.Pub, 8.Repo) and added dependencies (for example 8.N -> 8.Std) are proposals for owner approval.
 
-**Order agreed with the owner on 2026-11-27:** 8.S1 (now) → 8.2b (compiled path with budget checks, `micro` target, differential interpreter vs compiled: the biggest single speedup, OxiPerf shows wasmi 20-50x slower than native while Wasmtime is ~1.8x of Rust) → 8.Perf (after the Gemini weekly quota refresh, ~2026-12-03).
+**Full order agreed with the owner on 2026-12-01 (supersedes the 2026-11-27 order and the waves below; at most three local agents, every language-core stage ends with its own Opus BAD ACTOR):**
+In progress: [8.Lim](#s-8-lim), [8.Draw](#s-8-draw), [8.N](#s-8-n) slice 2, [8.W2](#s-8-w2) course v2 (slices 0-2 merged locally). Then:
+1. release OxiScript 0.0.5 (after 8.Lim and 8.Draw) with a sites deploy;
+2. [8.S5](#s-8-s5) Shakedown round 1 (about 10 small libraries, friction reports), further rounds interleaved below;
+3. [8.3c](#s-8-3c) compute GpuContext;
+4. [8.Bench](#s-8-bench) OxiPerf v0.1 incl. Are We Fast Yet and one real TS app;
+5. [8.S1b](#s-8-s1b) `host:app` (OxiScript and the page's App Server);
+6. [8.IO](#s-8-io) files, processes and network for programs (needed for real tools, App Servers in OxiScript and 8.Self);
+7. [8.S4a](#s-8-s4) laws level 1 (`oxi test`, also used by the course);
+8. [8.Perf](#s-8-perf) slice 2;
+9. [8.2b](#s-8-2b) slice 2 and [8.Mem](#s-8-mem) on the owner's Raspberry Pi (`device` target, from 2026-12-01);
+10. [8.3a](#s-8-3a) explicit SIMD;
+11. [8.S2](#s-8-s2) LSP, then [8.D1](#s-8-d1) and [8.Pub](#s-8-pub);
+12. [8.S4b](#s-8-s4) placement report, then [8.3b](#s-8-3b);
+13. course content: 8.W2 v2 levels (kids K1-K5, adults survey + A0-A6), [8.W2d](#s-8-w2d) after 8.Draw, [8.W3](#s-8-w3);
+14. [8.Mig](#s-8-mig) `oxi migrate`;
+15. [8.2c](#s-8-2c) profiles;
+16. boards: [8.S3](#s-8-s3) ESP32 (hardware after 2026-12-10), [8.S3w](#s-8-s3w), [8.0](#s-8-0) board part;
+17. [8.4a](#s-8-4a) async spec, then [8.4](#s-8-4);
+18. [8.3d](#s-8-3d), then [8.3e](#s-8-3e);
+19. [8.S4c](#s-8-s4), then [8.5](#s-8-5) safety profile;
+20. [8.Self](#s-8-self) compiler in OxiScript (after 8.S5 rounds and 8.IO);
+21. later or owner-decided: [8.D2](#s-8-d2), [8.OB](#s-8-ob) (owner), [8.Lab](#s-8-lab) (weekly once 8.Bench and 8.Perf are in), 8.Blog (ongoing), [8.6](#s-8-6), [8.Dom](#s-8-dom), [8.Repo](#s-8-repo), the 8.Widen2 idea.
+
+**Order agreed with the owner on 2026-11-27 (superseded):** 8.S1 (now) → 8.2b (compiled path with budget checks, `micro` target, differential interpreter vs compiled: the biggest single speedup, OxiPerf shows wasmi 20-50x slower than native while Wasmtime is ~1.8x of Rust) → 8.Perf (after the Gemini weekly quota refresh, ~2026-12-03).
 
 Parallel to it, in order of unblocking value:
 
@@ -552,6 +577,14 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Gate: bit-identical output on every corpus and fuzz program; DDC check passes; build time and memory measured with OxiPerf.
 - Depends on: [8.S5](#s-8-s5) (language and `std-preview` stable enough), [8.Lim](#s-8-lim), file and process I/O for programs (a host interface for files, still to be planned). Status: todo.
 - The companion idea of the same day, **a real TypeScript program ported to OxiScript and compared for speed**, lives in [8.Bench](#s-8-bench) part (2): the Are We Fast Yet suite, plus one real TS app (a 2D physics engine such as planck.js or matter-js, both MIT) in two categories: general code and data-parallel code (where SIMD/GPU from 8.3 should win).
+
+<a id="s-8-io"></a>
+#### 8.IO Files, processes and network for programs (todo; added 2026-12-01)
+
+- Why: today a program sees `host:log`, `host:state`, `host:ui`, `host:http` (client) and `host:storage`; real tools, App Servers written in OxiScript, the 8.S5 ports and [8.Self](#s-8-self) need files, processes and a server socket.
+- Scope: `host:fs@1` (read/write/list inside directories the runner grants, never outside: capability = a directory handle passed to `main`), `host:proc@1` (spawn only commands the runner allows, arguments as a list, no shell), `host:net@1` (listen on ports the runner allows, HTTP server helper), all through `main` parameters and `needs`; `oxi run --allow-fs=DIR --allow-net=PORT ...` grants; never available to OxiUI page scripts or the playground.
+- Gate: path escapes (`..`, symlinks, absolute paths) refused; ungranted capability = compile-time `needs` error and run-time refusal; an App Server for the counter demo written in OxiScript; BAD ACTOR (Opus).
+- Depends on: [8.Lim](#s-8-lim). Status: todo.
 
 <a id="s-8-lim"></a>
 #### 8.Lim Resource requests and unlimited fuel (todo; owner 2026-11-30, D-44)
