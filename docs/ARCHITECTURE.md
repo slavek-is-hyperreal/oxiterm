@@ -195,7 +195,7 @@ Every media node reaches the screen in every output; which part draws it is fixe
   `/oxiui/vendor/rive.js|rive.wasm|LICENSE-rive-canvas.txt` and loaded lazily the first time a `.riv` node is on
   screen. Only a **display-list client** (`session.display_list_client`: GUI, and local mode) gets a `.riv` node as media:
   the event loop puts it in `active_media` only when `Renderer::rive_overlay_playable` accepts the file
-  (`render::rive::playable_file`: `oxiterm_proto::riv::validate`, cached per path/size/mtime; in local mode the file
+  (`render::rive::playable_file`: `oxiterm_proto::riv::validate` = header, size cap and first object must be the Backboard, cached per path/size/mtime; in local mode the file
   must be mounted in the virtual file system first), and the renderer then draws no cells for it
   (`TerminalProfile::rive_overlay`). Cell-mode web clients and SSH keep the procedural toggle, as does a GUI client
   for a file that fails the check. Wire: the `0x20` blob is the file (detected by the `RIVE` magic); the `0x21`
@@ -207,7 +207,7 @@ Every media node reaches the screen in every output; which part draws it is fixe
   fetch, `enableRiveAssetCDN: false`; `connect-src 'self'` backs that up. Pointer events reach the runtime because the
   slot (`.rive-slot`) takes the pointer inside its box (`#media-layer` is otherwise `pointer-events: none`);
   keyboard focus is handed back to the terminal canvas on `pointerdown`. Like every overlay it sits above `z-index`
-  windows (the documented limit). Reduced motion (browser) and `OXITERM_STRICT_MOTION=1` (server) give a static frame.
+  windows (the documented limit). Reduced motion (browser) and `OXITERM_STRICT_MOTION=1` (server) give a static frame; streamed sessions enforce the latter in the server, local mode via `strict_motion` in `pages.json` (client-enforced).
   Untrusted input: `.riv` is served only from the app base, up to 4 MiB, after `riv::validate` on both routes (the
   `0x20` sender and `/oxiui/local/asset/`), and in local mode `mount_asset` validates again before the core accepts it.
 * **Regression net:** `oxiterm-renderer/tests/media_parity.rs` (cell sink per profile, traversal matrix),

@@ -121,11 +121,11 @@ Rules and limits:
   the node is on screen (hidden by `bind-show`, scrolled out of a box or off the page: nothing is sent). Keys must be plain identifiers
   (`A-Z a-z 0-9 _ . -`, up to 64 characters).
 * Files: only from the app directory, at most 4 MiB, and the header must pass `oxiterm_proto::riv::validate`
-  (magic `RIVE`, file-format major version 7, a sane property table). Anything else is not sent to the browser.
+  (magic `RIVE`, file-format major version 7, a sane property table, and a body that starts with the `Backboard` object every exported file starts with; so a hand-made stub with a valid-looking header is refused too). Anything else is not sent to the browser.
 * No network from the runtime: the wasm is loaded from the page's own origin (`oxiui/vendor/rive.wasm`), the runtime's CDN
   fallbacks, threaded build and script network access are switched off, and the page's `connect-src` does not allow others.
 * `prefers-reduced-motion: reduce` in the browser, or the operator's `OXITERM_STRICT_MOTION=1`, shows a static frame:
-  nothing plays and no input value is applied (strict mode additionally sends none).
+  nothing plays and no input value is applied (strict mode additionally sends none; in local mode the server puts the flag in `pages.json` and the page enforces it, since the core runs in the browser there).
 * Samples to try: `examples/assets/rive/` (rive-runtime test files, MIT; `examples/demos/rive.thtml` plays all four).
 
 ---
