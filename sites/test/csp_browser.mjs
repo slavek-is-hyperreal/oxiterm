@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIST = process.env.SITES_DIST || path.join(HERE, '../dist');
-const CORE = process.env.PLAYWRIGHT_CORE || '/my_data/VectorLegis/.ocr-wasm-work/web/node_modules/playwright-core';
+const CORE = process.env.PLAYWRIGHT_CORE || (() => { throw new Error('set PLAYWRIGHT_CORE to an installed playwright-core'); })();
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)(CORE)); } catch { console.log('SKIP csp_browser: playwright-core not found (set PLAYWRIGHT_CORE)'); process.exit(0); }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.xml': 'application/xml', '.txt': 'text/plain', '.svg': 'image/svg+xml' };

@@ -5,10 +5,10 @@ After=network.target
 [Service]
 Type=simple
 User=slavekm
-WorkingDirectory=/my_data/oxiterm
+WorkingDirectory=/opt/oxiterm
 Environment=OXITERM_PASSWORD=krakow
 Environment=RUST_LOG=info
-ExecStart=/my_data/oxiterm/target/release/oxiterm-server
+ExecStart=/opt/oxiterm/oxiterm-server
 Restart=always
 RestartSec=5
 StandardOutput=append:/tmp/oxiterm.log

@@ -13,7 +13,7 @@ Harness:
 Environment and commands:
 
 ```
-export TMPDIR=/vectorlegis_ssd_pool/oxiterm/scratch/ba-rustbridge CARGO_BUILD_JOBS=2
+export TMPDIR=$SCRATCH/ba-rustbridge CARGO_BUILD_JOBS=2
 cargo test --release -p oxiscript-lower --test bad_actor_8n
 cargo test --release -p oxiscript-rc --test bad_actor_8n
 cargo test -p oxiscript-check --test bad_actor_8n

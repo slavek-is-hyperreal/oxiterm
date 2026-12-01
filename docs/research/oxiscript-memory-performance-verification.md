@@ -12,7 +12,7 @@ Verifier: Claude (Opus), 2026-11-26. Method: same as `oxiscript-simd-gpu-design-
 * **Build.** The rtlink `oxiscript-rc` (0cf56d3) was built for wasm32 with the exact flags of `oxiscript-wasm/build.rs`: `--release`, `RUSTFLAGS="-C target-feature=-nontrapping-fptoint,-reference-types,-simd128,-tail-call,+bulk-memory,+sign-ext,+multivalue"`, rustc 1.98.0.
 * **Harness.** It ran under wasmi 2.0.3 with `consume_fuel(true)` and `CompilationMode::Eager`, the same mode as `oxiscript-runtime/src/runtime.rs:163`. Eager mode matters: a lazy first run also charges translation fuel at 7 per byte, which made `is_unique` look like 171 instead of 10.
 * **Probe.** A small wasmparser pass computed, for every function, the operators that wasmi charges at function entry.
-* **Location.** The harness and its sources are in `/vectorlegis_ssd_pool/oxiterm/scratch/memres-verify/` (scratch, not committed). Section I has the numbers.
+* **Location.** The harness and its sources are in `$SCRATCH/memres-verify/` (scratch, not committed). Section I has the numbers.
 
 Status values:
 * **CONFIRMED**: the source or code says it.

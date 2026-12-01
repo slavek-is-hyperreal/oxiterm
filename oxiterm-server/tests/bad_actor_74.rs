@@ -6,7 +6,7 @@
 //! behaviour and fails today (`--ignored`); a `probe_*` test pins an attack that held and runs
 //! in the normal gate. Heavy measurements are ignored in debug builds.
 //!
-//! `TMPDIR=/vectorlegis_ssd_pool/oxiterm/scratch/ba-oxiui cargo test --release -p oxiterm-server --test bad_actor_74`
+//! `TMPDIR=$SCRATCH/ba-oxiui cargo test --release -p oxiterm-server --test bad_actor_74`
 //! (`-- --ignored` for the findings).
 
 use std::path::PathBuf;

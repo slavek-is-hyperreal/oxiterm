@@ -21,7 +21,7 @@ This file lets another Claude account (or a person) take over without the previo
 - **Dev blog:** posts only by the owner or the lead, each signed by its real author.
 
 ## 3. Machine limits
-Old 4-core box, about 12 GB free RAM: at most 3 concurrent agents, `CARGO_BUILD_JOBS=2`, per-package cargo in worktrees (a workspace-wide build in a worktree fails on the missing web bundle). `/` is nearly full: put scratch and `TMPDIR` on `/vectorlegis_ssd_pool/oxiterm/scratch`, never in `/tmp`.
+Old 4-core box, about 12 GB free RAM: at most 3 concurrent agents, `CARGO_BUILD_JOBS=2`, per-package cargo in worktrees (a workspace-wide build in a worktree fails on the missing web bundle). `/` is nearly full: put scratch and `TMPDIR` on `$SCRATCH`, never in `/tmp`.
 
 ## 4. Where things are
 - Status, stages, owner questions, risks: [roadmap/README.md](roadmap/README.md) (index), [roadmap/oxiui.md](roadmap/oxiui.md), [roadmap/oxiscript.md](roadmap/oxiscript.md). Doc inconsistencies and what was fixed: [roadmap/consistency.md](roadmap/consistency.md).
@@ -33,7 +33,7 @@ Old 4-core box, about 12 GB free RAM: at most 3 concurrent agents, `CARGO_BUILD_
 - **Local mode is off by default:** `--local-mode` / `OXITERM_LOCAL_MODE=1`. Other env: `OXITERM_ALLOWED_HOSTS`, `OXITERM_ALLOW_HARDLINKS=1`, `OXITERM_LOCAL_PROXY_TIMEOUT_MS`. Grid clamped to 500×200.
 - **Deploy:** the live server is `oxiterm-cli serve …`; no public server today (a VPS with port-22 SSH comes later). The websites are static (Cloudflare Workers with static assets, deployed by the lead with `npx wrangler@4.86.0 deploy --config sites/deploy/<site>.wrangler.jsonc` after `sites/build.sh`, see [../sites/DEPLOY.md](../sites/DEPLOY.md); domain `slavekm.pl` on Cloudflare).
 - **Never let an agent touch `/dev/fb0`, `/dev/dri/*` or `/dev/input/*`**: they are the owner's real display.
-- **Hardware:** ESP32-S3 4.3" 800×480 touch (N16R8) bought after 2026-12-10; Xtensa needs `espup` (not installed). Android SDK 34 + Java 17 at `/vectorlegis_ssd_pool/android_sdk`; no device.
+- **Hardware:** ESP32-S3 4.3" 800×480 touch (N16R8) bought after 2026-12-10; Xtensa needs `espup` (not installed). Android SDK 34 + Java 17 at `$ANDROID_SDK_ROOT`; no device.
 - **Click-miss debugging:** three historical causes: ambiguous-width glyphs in labels, SSH emitter cursor desync, web canvas pixel↔cell mapping.
 
 ## 6. First steps for the next lead

@@ -8,7 +8,7 @@ Convention: a test that FAILS today is a finding (`r_bridge2_*`). A test that pa
 
 ```
 ulimit -c 0
-export TMPDIR=/vectorlegis_ssd_pool/oxiterm/scratch/ba-r2 CARGO_BUILD_JOBS=2
+export TMPDIR=$SCRATCH/ba-r2 CARGO_BUILD_JOBS=2
 cargo test --release -p oxiscript-lower --test bad_actor_8n_r2        # 10 probes
 cargo test --release -p oxiscript-rc --test bad_actor_8n_r2           # 2 probes (every slab class)
 cargo test --release -p oxiscript-wasm --test bad_actor_8n_r2         # R2-01 (nested cargo build, about 15 s)
