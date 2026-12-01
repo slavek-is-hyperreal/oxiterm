@@ -1,13 +1,31 @@
 {
   "id": "adults",
   "audience": "adults",
-  "name": { "en": "Course for adults", "pl": "Kurs dla dorosłych" },
+  "name": {
+    "en": "Course for adults",
+    "pl": "Kurs dla dorosłych"
+  },
   "text": {
     "en": "For adults who never programmed or programmed a little. A faster pace, money, text and small data. A placement survey will come later. In preparation: so far one proof lesson.",
     "pl": "Dla dorosłych, którzy nigdy nie programowali albo programowali niewiele. Szybsze tempo, pieniądze, tekst i małe dane. Ankieta startowa pojawi się później. W przygotowaniu: na razie jedna lekcja próbna."
   },
   "levels": {
-    "A0": { "name": { "en": "A0: Warm-up", "pl": "A0: Rozgrzewka" } }
+    "A0": {
+      "name": {
+        "en": "A0: Warm-up",
+        "pl": "A0: Rozgrzewka"
+      }
+    },
+    "AD": {
+      "name": {
+        "en": "AD: Drawing",
+        "pl": "AD: Rysowanie"
+      }
+    }
   },
-  "lessons": ["A0-warmup/01-lines-and-variables"]
+  "lessons": [
+    "A0-warmup/01-lines-and-variables",
+    "AD-drawing/01-board",
+    "AD-drawing/02-ball"
+  ]
 }

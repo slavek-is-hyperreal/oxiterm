@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "no_gravity",
+    "text": {
+      "en": "After 12 frames the ball should have fallen. What changes the vertical speed `vy` in every frame, and does your step method do it?",
+      "pl": "Po 12 klatkach piłka powinna spaść. Co zmienia prędkość pionową `vy` w każdej klatce i czy Twoja metoda kroku to robi?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "One frame, in this order: (1) gravity changes the speed: vy grows by 0.5; (2) the speed moves the ball: x grows by vx, y by vy; (3) if the ball went below the floor, put it back on the floor and turn the speed round, keeping 90 percent of it (vy = -vy * 0.9). The order matters, because every step uses the values the step before left.",
+      "pl": "Jedna klatka, w tej kolejności: (1) grawitacja zmienia prędkość: vy rośnie o 0.5; (2) prędkość przesuwa piłkę: x rośnie o vx, a y o vy; (3) jeśli piłka zeszła poniżej podłogi, połóż ją na podłodze i odwróć prędkość, zachowując 90 procent (vy = -vy * 0.9). Kolejność ma znaczenie, bo każdy krok używa wartości zostawionych przez poprzedni."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar animation: a ball that moves sideways and bounces off a wall at 150. Yours falls and bounces off the floor, and it loses speed with every bounce.",
+      "pl": "Oto podobna animacja: piłka porusza się w bok i odbija się od ściany w 150. Twoja spada i odbija się od podłogi, a przy każdym odbiciu traci prędkość."
+    }
+  }
+}

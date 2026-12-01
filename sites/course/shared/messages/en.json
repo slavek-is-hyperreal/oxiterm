@@ -36,7 +36,14 @@
     "function_not_called": "Writing a function draws nothing by itself. A function starts only when you call it, for example `{{square}}(20);`.",
     "param_ignored": "The squares came out all the same or different from the wanted ones. Does `{{forward}}` inside the function get the parameter `{{side}}` and not a fixed number? The parameter is the number the function receives in the call.",
     "missing_square": "A square is missing. Every square is one call of the function, and between squares there is a jump without drawing. Count the calls in your program.",
-    "no_function": "The picture can be right without a function, but this task is about writing `function {{square}}`. Write the square once and call it three times."
+    "no_function": "The picture can be right without a function, but this task is about writing `function {{square}}`. Write the square once and call it three times.",
+    "board_incomplete": "Everything that was drawn is on the board, but something is missing. The board has 8 rows and 8 columns: do both loops make 8 rounds?",
+    "board_colors": "The board looks different from the expected one. Is cell (0, 0) dark, then every other cell? The condition `(row + column) % 2 === 0` picks the cells whose sum is even.",
+    "origin_corner": "The point (0, 0) is in the top left corner, `x` grows to the right and `y` grows down. The first number is always `x`.",
+    "no_gravity": "The ball did not fall the way it should. In every frame, does the vertical speed `vy` grow by 0.5 before the position `y` changes?",
+    "no_bounce": "The ball did not bounce off the floor. When `y` is greater than the floor, set `y` to the floor and flip the sign of the vertical speed.",
+    "no_damping": "After many frames the ball moves differently from the expected one. At a bounce, does it keep 90 percent of the speed (`vy = -vy * 0.9`) and not all of it?",
+    "frame_rate": "There are about 30 frames per second, so 3 seconds make about 3 times 30, that is 90. Convert seconds to frames by multiplying."
   },
   "diag": {
     "OXS-E0004": "Every instruction ends with a semicolon `;`, the way a sentence ends with a full stop. Add it at the end of the marked line.",

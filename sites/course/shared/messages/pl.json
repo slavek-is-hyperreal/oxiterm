@@ -36,7 +36,14 @@
     "function_not_called": "Samo zapisanie funkcji niczego nie rysuje. Funkcja rusza dopiero wtedy, gdy ją wywołasz, na przykład `{{square}}(20);`.",
     "param_ignored": "Wszystkie kwadraty wyszły takie same albo inne niż trzeba. Czy w funkcji `{{forward}}` dostaje parametr `{{side}}`, a nie stałą liczbę? Parametr to liczba, którą funkcja dostaje przy wywołaniu.",
     "missing_square": "Brakuje kwadratu. Każdy kwadrat to jedno wywołanie funkcji, a między kwadratami jest skok bez rysowania. Policz wywołania w programie.",
-    "no_function": "Rysunek może być dobry bez funkcji, ale to zadanie jest po to, żeby napisać `function {{square}}`. Zapisz kwadrat raz i wywołaj go trzy razy."
+    "no_function": "Rysunek może być dobry bez funkcji, ale to zadanie jest po to, żeby napisać `function {{square}}`. Zapisz kwadrat raz i wywołaj go trzy razy.",
+    "board_incomplete": "Wszystko, co narysowano, jest na planszy, ale czegoś brakuje. Plansza ma 8 wierszy i 8 kolumn: czy obie pętle robią po 8 obiegów?",
+    "board_colors": "Plansza wygląda inaczej niż oczekiwana. Czy ciemne jest pole (0, 0) i co drugie? Warunek `(wiersz + kolumna) % 2 === 0` wybiera pola o parzystej sumie.",
+    "origin_corner": "Punkt (0, 0) leży w lewym górnym rogu, `x` rośnie w prawo, a `y` w dół. Pierwsza liczba to zawsze `x`.",
+    "no_gravity": "Piłka nie spadła tak, jak trzeba. Czy w każdej klatce prędkość pionowa `vy` rośnie o 0.5, zanim zmieni się położenie `y`?",
+    "no_bounce": "Piłka nie odbiła się od podłogi. Gdy `y` jest większe niż podłoga, ustaw `y` na podłodze i odwróć znak prędkości pionowej.",
+    "no_damping": "Po wielu klatkach piłka lata inaczej niż oczekiwana. Czy przy odbiciu zostaje 90 procent prędkości (`vy = -vy * 0.9`), a nie cała?",
+    "frame_rate": "Klatek jest około 30 na sekundę, więc w 3 sekundy będzie ich około 3 razy 30, czyli 90. Przelicz sekundy na klatki mnożeniem."
   },
   "diag": {
     "OXS-E0004": "Każde polecenie kończy się średnikiem `;`, tak jak zdanie kropką. Dopisz go na końcu zaznaczonej linii.",

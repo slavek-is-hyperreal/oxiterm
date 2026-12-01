@@ -1,0 +1,32 @@
+// expect: check_fall no_gravity
+import { Canvas } from "host:canvas";
+
+struct {{ballType}} {
+  x: f64;
+  y: f64;
+  vx: f64;
+  vy: f64;
+
+  mutating {{stepFn}}({{floor}}: f64): void {
+    this.x = this.x + this.vx;
+    this.y = this.y + this.vy;
+    if (this.y > {{floor}}) {
+      this.y = {{floor}};
+      this.vy = -this.vy * 0.9;
+    }
+  }
+}
+
+function {{drawFn}}({{canvasVar}}: Canvas, {{ball}}: {{ballType}}): void {
+  {{canvasVar}}.clear({{canvasVar}}.rgb(255, 255, 255));
+  {{canvasVar}}.circle({{ball}}.x, {{ball}}.y, 8.0, {{canvasVar}}.rgb(200, 60, 40), true);
+}
+
+export function main({{canvasVar}}: Canvas): void {
+  let {{ball}}: {{ballType}} = { x: 20.0, y: 20.0, vx: 1.0, vy: 0.0 };
+  {{drawFn}}({{canvasVar}}, {{ball}});
+  {{canvasVar}}.on_frame(({{frameVar}}: i64) => {
+    {{ball}}.{{stepFn}}(90.0);
+    {{drawFn}}({{canvasVar}}, {{ball}});
+  });
+}

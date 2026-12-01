@@ -1,0 +1,7 @@
+{
+  "cases": [
+    { "id": "check_fall", "frames": 12, "golden": "e4534c2475b533bc", "run": true, "tag": "no_gravity" },
+    { "id": "check_bounce", "frames": 40, "golden": "51ee989cf39db73c", "tags": { "blank": "no_bounce" }, "tag": "no_bounce" },
+    { "id": "check_later", "frames": 120, "golden": "40901e5a0551e63c", "tag": "no_damping" }
+  ]
+}

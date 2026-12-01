@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "board_incomplete",
+    "text": {
+      "en": "Count the rows and the columns in your picture. The board is 8 by 8: does each loop make 8 rounds?",
+      "pl": "Policz wiersze i kolumny na rysunku. Plansza ma 8 na 8: czy każda pętla robi 8 obiegów?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Plan: two loops (rows, columns); inside, decide whether this cell is dark; if it is, draw a 12 by 12 rectangle at x = 32 + column * 12 and y = 2 + row * 12. A cell is dark when the sum row + column is even, that is, when it leaves remainder 0 after division by 2.",
+      "pl": "Plan: dwie pętle (wiersze i kolumny); w środku zdecyduj, czy pole jest ciemne; jeśli tak, narysuj prostokąt 12 na 12 w x = 32 + kolumna * 12 i y = 2 + wiersz * 12. Pole jest ciemne, gdy suma wiersz + kolumna jest parzysta, czyli daje resztę 0 z dzielenia przez 2."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar program: one row of five squares with a gap between them, drawn by one loop. Yours needs a second loop around it and a test that skips every other cell.",
+      "pl": "Oto podobny program: jeden rząd pięciu kwadratów z przerwami, rysowany jedną pętlą. Twój potrzebuje drugiej pętli wokół niej i warunku, który pomija co drugie pole."
+    }
+  }
+}

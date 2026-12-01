@@ -1,0 +1,133 @@
+---
+title: Drawing on a canvas: coordinates and loops
+summary: A program receives a canvas, draws rectangles at computed places and lays out a checkerboard with two loops.
+checks:
+  check_board: The picture is an 8 by 8 checkerboard, like the expected one
+---
+**Goal.** You will draw a checkerboard. We assume that you know `for` loops with `range` (A1.2) and functions, parameters and types (A2.1).
+
+A program cannot reach the screen until it is given it. It gets it through `main`, like every {{capability}}: `main(canvas: Canvas)`, and the type `Canvas` comes from `import { Canvas } from "host:canvas";`. The {{canvas}} has a fixed number of pixels and the same program draws the same pixels on every computer, so a picture can be checked by a machine.
+
+**{{coordinates}}** are two numbers: `x` from the left edge and `y` from the **top** edge, going down. The point (0, 0) is the top left corner. The default canvas is 160 by 100 {{pixel}}s.
+
+```oxs
+import { Canvas } from "host:canvas";
+
+export function main({{canvasVar}}: Canvas): void {
+  {{canvasVar}}.clear({{canvasVar}}.rgb(255, 255, 255));
+  {{canvasVar}}.rect(10, 20, 50, 30, {{canvasVar}}.rgb(200, 60, 40), true);
+  {{canvasVar}}.circle(100.0, 50.0, 20.0, {{canvasVar}}.rgb(40, 90, 200), false);
+}
+```
+
+* `rgb(r, g, b)` makes a colour from three numbers 0..255. `clear(colour)` paints the whole canvas.
+* `rect(x, y, w, h, colour, true)` draws a filled rectangle, `false` only an outline. `circle(x, y, r, colour, fill)` draws a circle. Coordinates are `f64`, but an `i32` goes in without `as` (the number lesson: lossless widening).
+
+## Predict
+
+:::predict
+id: p_origin
+q: In the program above the rectangle is `rect(10, 20, 50, 30, ...)`. Where is its top left corner?
+options:
+- 10 from the left edge and 20 from the top edge
+- 20 from the left edge and 10 from the top edge
+- 10 from the left edge and 20 from the bottom edge
+answer: 1
+tags:
+- -
+- origin_corner
+- origin_corner
+explain: The first number is x (from the left), the second is y, counted down from the top edge. In computer graphics y grows downwards.
+:::
+
+:::predict
+id: p_mod
+q: What is `7 % 2`? ({{ps:%}}.)
+value: 1
+tag: board_colors
+explain: 2 goes into 7 three times and 1 is left. An even number leaves remainder 0, an odd one leaves 1.
+:::
+
+## Trace the coordinates
+
+Cells go every 12 pixels from `x0 = 32`. Work out the next positions the way the program does.
+
+:::trace
+id: tr_xs
+q: Type the values after each line.
+code:
+  const x0 = 32;
+  const szer = 12;
+  const x1 = x0 + 1 * szer;
+  const x2 = x0 + 2 * szer;
+vars: x0, szer, x1, x2
+rows:
+- 1 | 32 | - | - | -
+- 2 | =32 | 12 | - | -
+- 3 | =32 | =12 | 44 | -
+- 4 | =32 | =12 | =44 | 56
+explain: Each next column of cells starts one cell width further: 32, 44, 56.
+:::
+
+## A worked example with a plan
+
+The plan of the checkerboard: (1) two loops over rows and columns, (2) a condition for a dark cell, (3) a rectangle at the computed place. This example draws a triangle of cells: a cell is dark when its column is not greater than its row.
+
+```oxs
+import { Canvas } from "host:canvas";
+
+export function main({{canvasVar}}: Canvas): void {
+  {{canvasVar}}.clear({{canvasVar}}.rgb(255, 255, 255));
+  const {{dark}} = {{canvasVar}}.rgb(40, 40, 60);
+  // {{cBoard1}}
+  for (const {{row}} of range(0, 5)) {
+    for (const {{column}} of range(0, 5)) {
+      // {{cBoard2}}
+      if ({{column}} <= {{row}}) {
+        // {{cBoard3}}
+        {{canvasVar}}.rect(10 + {{column}} * 12, 10 + {{row}} * 12, 12, 12, {{dark}}, true);
+      }
+    }
+  }
+}
+```
+
+## Fill the gaps
+
+:::faded
+id: fd_board
+q: The condition of the checkerboard: a cell is dark when the sum of row and column is even.
+code:
+  const {{row}} = 3;
+  const {{column}} = 4;
+  if (({{row}} + {{column}}) ___ 2 === ___) {
+  }
+answers:
+- %
+- 0
+explain: The remainder of a division by 2 is 0 when the number is even.
+:::
+
+## Put the lines in order
+
+:::parsons
+id: ps_board
+q: Put the loops in order so that rows are outside, columns inside, and the rectangle is in the condition.
+lines:
+  for (const {{row}} of range(0, 8)) {
+    for (const {{column}} of range(0, 8)) {
+      if (({{row}} + {{column}}) % 2 === 0) {
+        {{canvasVar}}.rect(32 + {{column}} * 12, 2 + {{row}} * 12, 12, 12, {{dark}}, true);
+      }
+    }
+  }
+explain: The outer loop picks the row, the inner one the column, and the drawing is in the deepest block.
+:::
+
+## Change it and see
+
+Type the worked example and change `<=` to `>=`, then the cell size 12 to 8. Run it. How does the pattern change, and which numbers did you have to change in all four places?
+
+## Your turn
+
+Complete the starter code: two loops of 8 rounds and a 12 by 12 rectangle in the dark cells of a checkerboard whose top left corner is at (32, 2). Cell (0, 0) is dark, then every other cell.

@@ -226,6 +226,14 @@ for (const lv of loadCourse()) {
 
 // =====================================================================================================================
 // Drawing (8.W2d): run a program on the canvas, `frames` frames, and read the pixels
+// FNV-1a 64 over (w le32, h le32, rgba): the function of oxiscript_canvas::Canvas::hash, applied to the picture AFTER the frames
+function fnv(w, h, rgba) {
+  let x = 0xcbf29ce484222325n; const P = 0x100000001b3n; const M = (1n << 64n) - 1n;
+  const eat = (b) => { x ^= BigInt(b); x = (x * P) & M; };
+  for (const v of [w, h]) for (let i = 0; i < 4; i++) eat((v >>> (8 * i)) & 255);
+  for (const b of rgba) eat(b);
+  return x.toString(16).padStart(16, '0');
+}
 function picture(src, size, frames = 0) {
   runs++;
   const j = JSON.parse(mod.canvas_start(src, FUEL, size.w, size.h));
@@ -241,7 +249,7 @@ function picture(src, size, frames = 0) {
     px = Uint8Array.from(mod.canvas_pixels());
   }
   mod.canvas_stop();
-  return { j, px, hash: j.canvas && j.canvas.hash };
+  return { j, px, hash: px && fnv(size.w, size.h, px) };
 }
 const goldenSeen = {};
 
@@ -341,7 +349,9 @@ const goldenSeen = {};
           const names = code.tests.map((t) => t.id);
           eq(Object.keys(T.meta.checks), names, `${at}: check labels match tests.json`);
           const comp = (src, mark = false) => composeImage(src, wrap, { mark, size });
-          const draw = (src, test, mark = false) => { const c = comp(src, mark); const r = picture(c.src, c.size, test ? test.frames || 0 : 0); r.c = c; return r; };
+          // an adult fragment (statements only) is put into a main that has a canvas, a module-level text is run as it is
+          const asProgram = (src) => (wrap || /^(import|struct|class|function|export|type|interface)\b/m.test(src) ? src : `import { Canvas } from "host:canvas";\nexport function main(__c: Canvas): void {\n${src}\n}\n`);
+          const draw = (src, test, mark = false) => { const c = comp(asProgram(src), mark); const r = picture(c.src, c.size, test ? test.frames || 0 : 0); r.c = c; return r; };
           const dTxt = (r) => (r.j.ok ? (r.j.stop ? `stopped ${r.j.stop.reason}` : 'ok') : `does not compile: ${(r.j.diagnostics || []).map((d) => `${d.code} line ${d.line}: ${d.message}`).join(' | ')}`);
           const sol = {};
           let failing = 0;
@@ -405,7 +415,11 @@ const goldenSeen = {};
               okRun(s.code, `step ${s.id} code`);
               if (s.sim) { const bad = simulateTrace(s, wrap && wrap.names); for (const b of bad) err(`${at}: step ${s.id}: ${b}`); }
             }
-            if (s.type === 'parsons') okRun([...s.lines].join('\n'), `step ${s.id} lines`);
+            if (s.type === 'parsons') {
+              // turtle lessons: the lines run as they are; adult lessons: they must be a stretch of the solution (they need its names)
+              if (wrap) okRun([...s.lines].join('\n'), `step ${s.id} lines`);
+              else { const nz = (t) => t.split('\n').map((l) => l.trim()).join('\n'); if (!nz(code.solution).includes(nz([...s.lines].join('\n')))) err(`${at}: step ${s.id}: the lines are not a stretch of solution.oxs`); }
+            }
             if (s.type === 'faded') { let k = 0; okRun(s.code.replace(/___/g, () => s.answers[k++][0]), `step ${s.id} code with the answers filled in`); }
           }
         }
