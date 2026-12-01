@@ -16,7 +16,7 @@ use tungstenite::Message;
 static LOCK: Mutex<()> = Mutex::new(());
 
 fn serial() -> std::sync::MutexGuard<'static, ()> {
-    LOCK.lock().unwrap_or_else(|p| p.into_inner())
+    LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn frame_msg(ch: char) -> Vec<u8> {
@@ -130,6 +130,7 @@ fn server_that_stops_reading_ends_the_session() {
 /// W-04 scope rules, and `0x35` storage per origin (token file in scratch, never `$HOME`).
 #[test]
 fn token_scope_and_server_issued_tokens() {
+    use oxiterm_gui::token::token_for;
     let _g = serial();
     let dir = std::env::var("TMPDIR").unwrap_or_else(|_| ".".into());
     let file = format!("{dir}/fix53-tokens-{}", std::process::id());
@@ -138,7 +139,6 @@ fn token_scope_and_server_issued_tokens() {
     std::env::set_var("OXITERM_APP_TOKEN", "SECRET-ENV");
     std::env::remove_var("OXITERM_APP_TOKEN_ORIGIN");
     let u = |s: &str| url::Url::parse(s).unwrap();
-    use oxiterm_gui::token::token_for;
     // loopback ws:// gets it; a LAN ws:// and a cleartext public host never do
     assert_eq!(token_for(&u("ws://127.0.0.1:9/ws")).as_deref(), Some("SECRET-ENV"));
     assert_eq!(token_for(&u("ws://localhost:9/ws")).as_deref(), Some("SECRET-ENV"));

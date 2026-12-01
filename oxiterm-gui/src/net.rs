@@ -159,6 +159,7 @@ impl Connection {
     /// Connects (blocking, but bounded by [`CONNECT_TIMEOUT`] for TCP and again for TLS plus the
     /// upgrade), sends `handshake` in order and starts the I/O thread. Call it off the window
     /// thread (the app does). `wake` is called after events are stored.
+    #[allow(clippy::needless_pass_by_value)] // the signature is used by tests and callers
     pub fn connect(
         url: &str,
         handshake: Vec<Vec<u8>>,
@@ -182,7 +183,7 @@ impl Connection {
                 };
                 let reason = run(&mut ws, &out_rx, &sh, &notify);
                 let _ = ws.close(None);
-                sh.slot.lock().unwrap_or_else(|p| p.into_inner()).closed = Some(reason);
+                sh.slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).closed = Some(reason);
                 notify(&sh);
             })
             .map_err(|e| format!("thread: {e}"))?;
@@ -196,13 +197,13 @@ impl Connection {
 
     /// The app token the server issued (or, empty, revoked) with `0x35` since the last call.
     pub fn take_token(&self) -> Option<String> {
-        self.shared.slot.lock().unwrap_or_else(|p| p.into_inner()).token.take()
+        self.shared.slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).token.take()
     }
 
     /// What arrived since the last call: the newest frame, then the end of the session.
     pub fn poll(&self) -> Vec<NetEvent> {
         self.shared.woke.store(false, Ordering::Release);
-        let mut slot = self.shared.slot.lock().unwrap_or_else(|p| p.into_inner());
+        let mut slot = self.shared.slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = Vec::new();
         if let Some(f) = slot.frame.take() {
             out.push(NetEvent::Frame(f));
@@ -241,11 +242,11 @@ fn run(ws: &mut Ws, out_rx: &Receiver<Vec<u8>>, sh: &Shared, notify: &impl Fn(&S
         match ws.read() {
             Ok(Message::Binary(b)) => match proto::parse_server(&b) {
                 Ok(ServerMsg::List(l)) => {
-                    sh.slot.lock().unwrap_or_else(|p| p.into_inner()).frame = Some(l);
+                    sh.slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).frame = Some(l);
                     notify(sh);
                 }
                 Ok(ServerMsg::Token(t)) => {
-                    sh.slot.lock().unwrap_or_else(|p| p.into_inner()).token = Some(t);
+                    sh.slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).token = Some(t);
                     notify(sh);
                 }
                 Ok(ServerMsg::Gone(code)) => return format!("server ended the session (0xFF {code})"),

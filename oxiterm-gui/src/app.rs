@@ -34,7 +34,7 @@ pub struct Options {
 enum UserEvent {
     Net,
     /// The connect thread finished (BAD ACTOR W-03: connecting never blocks the window thread).
-    Connected(Result<Client, String>),
+    Connected(Result<Box<Client>, String>),
 }
 
 struct Gfx {
@@ -174,7 +174,7 @@ impl App {
                 let r = Client::connect(&url, page.as_deref(), phys, scale, move || {
                     let _ = wake.send_event(UserEvent::Net);
                 });
-                let _ = proxy.send_event(UserEvent::Connected(r));
+                let _ = proxy.send_event(UserEvent::Connected(r.map(Box::new)));
             })
             .map_err(|e| format!("connect thread: {e}"))?;
         self.gfx = Some(Gfx { window, surface, config, sink, ctx });
@@ -295,7 +295,7 @@ impl ApplicationHandler<UserEvent> for App {
                         c.resize((g.config.width, g.config.height), g.window.scale_factor());
                         g.window.request_redraw();
                     }
-                    self.client = Some(c);
+                    self.client = Some(*c);
                 }
                 Err(why) => {
                     eprintln!("oxiterm-gui: {why}");

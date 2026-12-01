@@ -64,7 +64,13 @@ pub fn save(origin: &str, token: &str) {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let body: String = all.iter().map(|(o, t)| format!("{o}\t{t}\n")).collect();
+    let mut body = String::new();
+    for (o, t) in &all {
+        body.push_str(o);
+        body.push('\t');
+        body.push_str(t);
+        body.push('\n');
+    }
     let tmp = p.with_extension("tmp");
     #[cfg(unix)]
     {
