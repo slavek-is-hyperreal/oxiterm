@@ -22,8 +22,8 @@ size 80x24
 | │ TrueColor #38bdf8     │ │ │                   │ │ │ Flexbox layout|
 | │ TrueColor #4ade80     │ │ └───────────────────┘ │ │|
 | │ Color256(226)         │ │                       │ │          [center]|
-| │ inherited by children │ │ ┌─────┐┌─────┐┌──────┐│ │|
-| │                       │ │ │ 25% ││ 50% ││ 100% ││ │                 [flex-end|
+| │ inherited by children │ │ ┌───┐   ┌───┐  ┌────┐ │ │|
+| │                       │ │ │25%│   │50%│  │100%│ │ │                 [flex-end|
 == skip
 == styles
 0: 0-79 fg=reset bg=reset

@@ -21,7 +21,7 @@ A **variable** is a box with a name that holds a value, so you can use it later.
 - `const` makes a box whose value never changes: `const name = "Oxi";`
 - `let` makes a box whose value you may change later: `let lives = 3;` and then `lives = lives - 1;`
 
-Every instruction ends with a semicolon `;`, like a sentence ends with a full stop. Forget it and the editor will show an error with a button that adds it for you.
+Every instruction ends with a semicolon `;`, like a sentence ends with a full stop. Forget it and the editor will show an error that points at the line; you add the semicolon yourself.
 
 ## Text with values inside
 

@@ -299,6 +299,12 @@ fn push_glyph_cell(
     }
 }
 
+/// Keeps hostile coordinates finite and bounded before snapping (same limit as the CPU painter).
+fn lim(v: f64) -> f64 {
+    const LIM: f64 = 1.0e5;
+    if v.is_nan() { 0.0 } else { v.clamp(-LIM, LIM) }
+}
+
 fn snap(v: f64, dpr: f64, lw_dev: f64) -> f64 {
     let off = if (lw_dev as i64) % 2 == 1 { 0.5 } else { 0.0 };
     ((v * dpr).round() + off) / dpr
@@ -328,6 +334,37 @@ fn rect_path(x0: f64, y0: f64, x1: f64, y1: f64, r: f64) -> Vec<Seg> {
     ]
 }
 
+/// Geometry of a frame drawn as a rounded vector stroke, or `None` for every other frame style.
+/// This is the single source for the stroke, the ring-background clip and the owning node's
+/// fill, so the background never reaches past the visible outline.
+fn rounded_frame(m: &Metrics, rect: RectF, radius: f32, chars: &BorderChars) -> Option<(f64, f64, f64, f64, f64)> {
+    if rect.w <= 0.0 || rect.h <= 0.0 {
+        return None;
+    }
+    let vector_round = radius > 0.0
+        && rect.w >= 2.0
+        && rect.h >= 2.0
+        && ![chars.top, chars.bot, chars.left, chars.right].contains(&' ');
+    if !vector_round && border_style(chars, rect.w, rect.h) != BorderStyle::Rounded {
+        return None;
+    }
+    let lw_dev = m.dpr.round().max(1.0);
+    let (x, y, w, h) = (rect.x as f64, rect.y as f64, rect.w as f64, rect.h as f64);
+    let cx0 = (x + 0.5) * m.cw;
+    let cx1 = (x + w - 0.5) * m.cw;
+    let cy0 = (y + 0.5) * m.ch;
+    let cy1 = (y + h - 0.5) * m.ch;
+    let want = if vector_round { radius as f64 * m.cw } else { m.cw.min(m.ch) / 2.0 };
+    let r = want.min((cx1 - cx0) / 2.0).min((cy1 - cy0) / 2.0).max(0.0);
+    let snap_l = |v: f64| snap(lim(v), m.dpr, lw_dev);
+    let (sx0, sy0, sx1, sy1) = (snap_l(cx0), snap_l(cy0), snap_l(cx1), snap_l(cy1));
+    if sx1 < sx0 || sy1 < sy0 {
+        return None;
+    }
+    // Same as the CPU and GPU painters: the radius never exceeds half of the snapped side.
+    Some((sx0, sy0, sx1, sy1, r.min((sx1 - sx0) / 2.0).min((sy1 - sy0) / 2.0)))
+}
+
 fn plan_border(
     ops: &mut Vec<PaintOp>,
     m: &Metrics,
@@ -350,10 +387,10 @@ fn plan_border(
     // Background under the frame ring only, so interior content is never covered. For a
     // rounded frame the ring is clipped to the rounded outer silhouette (the same shape a
     // rounded Fill uses), so no square corners are painted outside the stroke.
-    if vector_round {
-        let (px, py, pw, ph, rad) = rounded_px(m, rect, radius);
+    let frame = rounded_frame(m, rect, radius, chars);
+    if let Some((fx0, fy0, fx1, fy1, frad)) = frame {
         ops.push(PaintOp::Save);
-        ops.push(PaintOp::ClipPath { path: rect_path(px, py, px + pw, py + ph, rad) });
+        ops.push(PaintOp::ClipPath { path: rect_path(fx0, fy0, fx1, fy1, frad) });
     }
     push_fill(ops, m, RectF::new(x, y, w, 1.0), bg);
     if h > 1.0 {
@@ -366,7 +403,7 @@ fn plan_border(
         }
     }
 
-    if vector_round {
+    if frame.is_some() {
         ops.push(PaintOp::Restore);
     }
     let style = if vector_round { BorderStyle::Rounded } else { border_style(chars, w, h) };
@@ -460,10 +497,25 @@ fn plan_grid(ops: &mut Vec<PaintOp>, m: &Metrics, rect: RectF, cells: &[GridCell
 pub fn plan(list: &DisplayList, m: &Metrics) -> Vec<PaintOp> {
     let mut ops = Vec::new();
     let mut clip_depth = 0usize;
-    for item in &list.items {
+    for (i, item) in list.items.iter().enumerate() {
         match item {
-            DisplayItem::Fill { rect, radius, bg, .. } => {
-                if *radius > 0.0 {
+            DisplayItem::Fill { node, rect, radius, bg, .. } => {
+                // A box with a rounded frame is filled up to the stroke's centre line, in the
+                // stroke's own shape: nothing is painted outside the visible outline.
+                let framed = match list.items.get(i + 1) {
+                    Some(DisplayItem::Border { node: bn, rect: br, radius: brad, chars, .. })
+                        if bn == node && br == rect && brad.to_bits() == radius.to_bits() =>
+                    {
+                        rounded_frame(m, *br, *brad, chars)
+                    }
+                    _ => None,
+                };
+                if let Some((x0, y0, x1, y1, r)) = framed {
+                    ops.push(PaintOp::FillPath {
+                        color: get_color_str(bg, false),
+                        path: rect_path(x0, y0, x1, y1, r),
+                    });
+                } else if *radius > 0.0 {
                     push_rounded_fill(&mut ops, m, *rect, *radius, bg)
                 } else {
                     push_fill(&mut ops, m, *rect, bg)
@@ -866,6 +918,36 @@ mod tests {
             .filter_map(|o| if let PaintOp::Fill { w, h, .. } = o { Some(w * h) } else { None })
             .sum();
         assert_eq!(area, 16.0 * 200.0);
+    }
+
+    fn fill_then_border(chars: BorderChars, radius: f32) -> DisplayList {
+        let rect = RectF::new(2.0, 1.0, 6.0, 4.0);
+        DisplayList {
+            items: vec![
+                DisplayItem::Fill { node: NodeId(1), rect, radius, fg: AnsiColor::Reset, bg: AnsiColor::TrueColor(9, 8, 7) },
+                DisplayItem::Border { node: NodeId(1), rect, radius, chars, fg: AnsiColor::TrueColor(1, 2, 3), bg: AnsiColor::TrueColor(9, 8, 7) },
+            ],
+        }
+    }
+
+    #[test]
+    fn rounded_frame_fill_follows_the_stroke_not_the_cell_box() {
+        // 6x4 cells at (2,1) = 60x80 px at (20,20); the stroke runs through the cell centres:
+        // x 25..75, y 30..90 (hairline-snapped). The background must not reach past it.
+        for list in [fill_then_border(BorderChars::rounded(), 0.0), fill_then_border(BorderChars::single(), 1.0)] {
+            let ops = plan(&list, &m());
+            let stroke = strokes(&ops)[0].clone();
+            let fills: Vec<_> = ops.iter().filter(|o| matches!(o, PaintOp::FillPath { .. })).collect();
+            assert_eq!(fills.len(), 1, "{ops:?}");
+            let PaintOp::FillPath { path, color } = fills[0] else { unreachable!() };
+            assert_eq!(color, "rgb(9,8,7)");
+            assert_eq!(*path, stroke, "fill path equals the stroke path");
+            // No plain full-box Fill of the node remains.
+            assert!(!ops.iter().any(|o| matches!(o, PaintOp::Fill { w, h, .. } if *w >= 60.0 && *h >= 80.0)), "{ops:?}");
+        }
+        // Square frames and unframed rounded fills are unchanged.
+        let sq = plan(&fill_then_border(BorderChars::single(), 0.0), &m());
+        assert!(sq.iter().any(|o| matches!(o, PaintOp::Fill { w, h, .. } if *w == 60.0 && *h == 80.0)));
     }
 
     #[test]

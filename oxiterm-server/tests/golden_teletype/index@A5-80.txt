@@ -33,7 +33,7 @@
  |                                      |
  +--------------------------------------+
 
-  OxiTerm v0.7.0 - Open Source (MIT / Apache 2.0)github.com/slavek-is-hyperreal/
+  OxiTerm v0.7.1 - Open Source (MIT / Apache 2.0)github.com/slavek-is-hyperreal/
 
 Choices:
  [1] link: Features Live Demos

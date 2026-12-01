@@ -67,6 +67,9 @@ pub struct NodeAttributes {
     pub draggable: Option<bool>,
     /// Whether this element acts as a drag handle for its draggable parent.
     pub drag_handle: Option<bool>,
+    /// `drag-bounds`: `"none"` lets a dragged element leave its parent on the right/bottom;
+    /// anything else (default) keeps it fully inside the parent on all four sides.
+    pub drag_bounds: Option<String>,
     /// StateManager key to sync dragged X column coordinate.
     pub drag_state_x: Option<String>,
     /// StateManager key to sync dragged Y row coordinate.

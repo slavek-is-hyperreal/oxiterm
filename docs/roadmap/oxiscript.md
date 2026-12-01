@@ -135,6 +135,7 @@ Each is stated in the plan rows, specs or commit messages of the date shown; wor
 | <a id="d-44"></a>D-44 | 2026-11-30 | **Resource requests and unlimited fuel.** A program may declare the limits it needs (fuel per call, memory; `unlimited` fuel allowed as a request) in `oxi.toml` `[limits]` or, for a single file, an attribute on `main`; the host compares the request with its own policy before running and either grants it, refuses with a clear diagnostic, or (if the operator chooses) grants less with a warning. A request never raises anything above the host maximum; without a request nothing changes. The runner may switch fuel metering off (`oxi run --fuel unlimited`, a `Limits` option for embedding hosts); time and memory limits always stay. Never the default, never in shared hosts (playground, OxiUI page scripts) unless their operator allows it. Stage [8.Lim](#s-8-lim). | owner, conversation 2026-11-30 |
 | <a id="d-45"></a>D-45 | 2026-11-30 | **Compiler messages stay English; translations are a dictionary beside it.** The compiler and `oxi` always speak English (canonical for code, tests and AI agents). Each diagnostic carries its stable code plus named arguments in the JSON output; per-language message catalogs (Fluent-style files next to `codes.txt`, e.g. `oxiscript-abi/registry/messages/pl.ftl`) are used by the sites/playground to show translated messages, falling back to English; a later `oxi check --lang` may reuse them. A test checks that every code has an entry in every catalog with matching placeholders. Adding a language = adding a file. | owner, conversation 2026-11-30 |
 | <a id="d-46"></a>D-46 | 2026-12-01 | **Course rewrite: two courses.** After the pedagogy audit (`docs/research/course-audit-8w2.md`): (1) two separate courses, one for children and one for adults (different learners, not two skins); adults start with a placement survey; (2) anonymous aggregate counters (completions, failing checks, error codes, hint openings) allowed with a visible notice and an opt-out, no personal data, no cross-session identifiers; (3) the "fix `;`" button and the `==` hint exist only as the last step of the hint ladder, so the course never passes itself; (4) the Polish course uses Polish identifiers and output in ASCII only (no diacritics), all taken from one course glossary so translation is mechanical. Plan first (`docs/research/course-plan-v2.md`), owner review, then the rewrite of [8.W2](#s-8-w2). | owner, conversation 2026-12-01 |
+| <a id="d-47"></a>D-47 | 2026-12-01 | **Text and JSON speed: ABI 1.1 may add exports, and the 8.Perf slice 2 order.** An additive runtime export in ABI 1.1 (n-ary template concatenation with one exact-size allocation and numbers written in place; string capacity) is allowed; nothing existing changes meaning. Order inside [8.Perf](#s-8-perf) slice 2, from `docs/research/oxiscript-text-json-perf.md`: (1) re-measure at opt 1 on one machine and fix the stale `runtime_mode` label of OxiPerf; (2) fuse `for (x of s.bytes()/s.chars())` into an index loop without the array, and faster integer-to-text (digit-pair table, same bytes); (3) n-ary templates; (4) array loops: hoist length and data pointer, remove repeated bounds checks (own Opus BAD ACTOR); (5) the rest (bulk byte append / `StringBuilder` in std, `load64` for SWAR, std JSON) as [8.Lab](#s-8-lab) cards with new OxiPerf workloads (`json_parse`, `utf8_text`, `string_builder`, `string_ops`, `short_copy`, allocations per iteration). Text changes go before allocator inlining. Security note (owner 2026-12-01): simdjson's 2026 CVEs (8295: length overflow in the string builder on 32-bit `size_t`; 88358: over-read on truncated input) are exactly our risk class, since Wasm lengths are 32-bit: every change here carries known-attack row 4.17 (checked length sums, no wide read past `len`, truncated-input fuzzing) in its BAD ACTOR brief; simdjson-style SIMD JSON stays for later. Not done: ropes or slice views (break the ABI 1.0 string layout), small strings inside the 32-bit handle, simdjson-style SIMD on `device`. | owner, conversation 2026-12-01 |
 
 ### 2.5 Superseded
 
@@ -214,7 +215,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S4c | todo | — |
 | 8.N | in-progress (slice 1 merged; slices 2-3 todo) | 2026-12-01, 167bb32 |
 | 8.Bench | in-progress | harness v0 (dev tier) on branch oxiperf, 2026-11-26 |
-| 8.2b | in-progress | slice 1 (w2c2 path on the host: native runner, differential tests, OxiPerf w2c2 rows) on branch worktree-agent-a915dc50aa8486d3d, 2026-11-30; see docs/stages/8.2b/implementation-slice1.md |
+| 8.2b | in-progress (slice 1 merged: w2c2 path on the host, native runner, differential tests; see docs/stages/8.2b/implementation-slice1.md) | — |
 | 8.2c | todo | — |
 | 8.3a | todo | — |
 | 8.3b | todo | — |
@@ -225,12 +226,14 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S3w | todo | — |
 | 8.Mem | todo | — |
 | 8.S5 | todo | — |
+| 8.Self | todo | — |
+| 8.IO | todo | — |
 | 8.Lim | todo | — |
 | 8.Draw | todo | — |
-| 8.W2 | done | 2026-11-30, 398a9f3 |
+| 8.W2 | in-progress (course v2: slices 0-2 in review; old course done 2026-11-30, 398a9f3) | course v2 slices 0-2 on branch worktree-agent-a530d877f5edae021, 2026-12-01 |
 | 8.W2d | todo | — |
 | 8.W3 | todo | — |
-| 8.Blog | todo | — |
+| 8.Blog | in review | — |
 | 8.Pub | todo | — |
 | 8.OB | todo | — |
 | 8.4a | todo | — |
@@ -271,7 +274,31 @@ Critical path to the first visible result (the old path 8.C -> 8.P -> 8.T -> 8.L
 
 Gate legend: for stages that had an owner row in the old plan (8.S1-8.S5, 8.D, 8.W, 8.Std, 8.Dom, 8.Mem, 8.N, 8.Perf, 8.3a-e) the gate is the owner's text, with amendments marked (8.S4c); gates of stages that are new in this roadmap (8.M-link, 8.Fix, 8.Spec, 8.Sec, 8.0, 8.Bench, 8.2b, 8.2c, 8.S3w, 8.4a, 8.Pub, 8.Repo) and added dependencies (for example 8.N -> 8.Std) are proposals for owner approval.
 
-**Order agreed with the owner on 2026-11-27:** 8.S1 (now) → 8.2b (compiled path with budget checks, `micro` target, differential interpreter vs compiled: the biggest single speedup, OxiPerf shows wasmi 20-50x slower than native while Wasmtime is ~1.8x of Rust) → 8.Perf (after the Gemini weekly quota refresh, ~2026-12-03).
+**Full order agreed with the owner on 2026-12-01 (supersedes the 2026-11-27 order and the waves below; at most three local agents, every language-core stage ends with its own Opus BAD ACTOR):**
+In progress: [8.Lim](#s-8-lim), [8.Draw](#s-8-draw), [8.N](#s-8-n) slice 2, [8.W2](#s-8-w2) course v2 (slices 0-2 merged locally). Then:
+1. release OxiScript 0.0.5 (after 8.Lim and 8.Draw) with a sites deploy;
+2. [8.S5](#s-8-s5) Shakedown round 1 (about 10 small libraries, friction reports), further rounds interleaved below;
+3. [8.3c](#s-8-3c) compute GpuContext;
+4. [8.Bench](#s-8-bench) OxiPerf v0.1 incl. Are We Fast Yet and one real TS app;
+5. [8.S1b](#s-8-s1b) `host:app` (OxiScript and the page's App Server);
+6. [8.IO](#s-8-io) files, processes and network for programs (needed for real tools, App Servers in OxiScript and 8.Self);
+7. [8.S4a](#s-8-s4) laws level 1 (`oxi test`, also used by the course);
+8. [8.Perf](#s-8-perf) slice 2;
+9. [8.2b](#s-8-2b) slice 2 and [8.Mem](#s-8-mem) on the owner's Raspberry Pi (`device` target, from 2026-12-01);
+10. [8.3a](#s-8-3a) explicit SIMD;
+11. [8.S2](#s-8-s2) LSP, then [8.D1](#s-8-d1) and [8.Pub](#s-8-pub);
+12. [8.S4b](#s-8-s4) placement report, then [8.3b](#s-8-3b);
+13. course content: 8.W2 v2 levels (kids K1-K5, adults survey + A0-A6), [8.W2d](#s-8-w2d) after 8.Draw, [8.W3](#s-8-w3);
+14. [8.Mig](#s-8-mig) `oxi migrate`;
+15. [8.2c](#s-8-2c) profiles;
+16. boards: [8.S3](#s-8-s3) ESP32 (hardware after 2026-12-10), [8.S3w](#s-8-s3w), [8.0](#s-8-0) board part;
+17. [8.4a](#s-8-4a) async spec, then [8.4](#s-8-4);
+18. [8.3d](#s-8-3d), then [8.3e](#s-8-3e);
+19. [8.S4c](#s-8-s4), then [8.5](#s-8-5) safety profile;
+20. [8.Self](#s-8-self) compiler in OxiScript (after 8.S5 rounds and 8.IO);
+21. later or owner-decided: [8.D2](#s-8-d2), [8.OB](#s-8-ob) (owner), [8.Lab](#s-8-lab) (weekly once 8.Bench and 8.Perf are in), 8.Blog (ongoing), [8.6](#s-8-6), [8.Dom](#s-8-dom), [8.Repo](#s-8-repo), the 8.Widen2 idea.
+
+**Order agreed with the owner on 2026-11-27 (superseded):** 8.S1 (now) → 8.2b (compiled path with budget checks, `micro` target, differential interpreter vs compiled: the biggest single speedup, OxiPerf shows wasmi 20-50x slower than native while Wasmtime is ~1.8x of Rust) → 8.Perf (after the Gemini weekly quota refresh, ~2026-12-03).
 
 Parallel to it, in order of unblocking value:
 
@@ -444,7 +471,9 @@ Scope of the owner-approved row ([D-11](#d-11), [D-15](#d-15), [D-16](#d-16)), s
 
 - Scope ([D-14](#d-14), `grammar.md` 2.7): `import { X } from "rust:<crate>"`; `oxi-bindgen` (PyO3-style proc-macro) generates binding and OxiScript declarations; link through the same merge as the runtime; Rust's global allocator = `oxi_alloc`; generic APIs over user types by generated glue; borrow safety across callbacks enforced by rustc through a token (`&Oxi<'a>`, `&mut Oxi<'a>`); fixed hash seeds; tier-1 inversion (iterator/batch, index-permutation sort) as default output [R3-16, R3-155, R3-281, R3-295]; build notice per crate (version, `unsafe`, dropped guarantees) and report entry [R3-17]; **trust model stated plainly (owner 2026-11-30):** at run time a linked crate stays inside the Wasm sandbox (no syscalls in `wasm32-unknown-unknown`, only `host:` capabilities granted through `main`, `unsafe` can corrupt only the module's own memory, fuel meters CPU), but at BUILD time its `build.rs` and proc-macros run with full access on the building machine: the notice says so per crate, builds of third-party crates run isolated (no network, locked lockfile, separate user or container), prebuilt vetted bindings are preferred, and profiles can forbid crates with build scripts or `unsafe`; native bindings outside the sandbox (kind D) are marked as host access; profiles may forbid crates or `unsafe` crates; C/C++ compiled to Wasm without exceptions [R3-19, R3-290]; `native` bindings stay a host-operator choice [R3-18]; a how-to for building any wasm32 crate and prebuilt bindings for the persona's libraries (browser and ESP32 have no rustc); crate ranking with the hard filter (builds for `wasm32-unknown-unknown` without wasm-bindgen/js-sys/getrandom-js, no threads or OS) re-checked per crate, licences read [R3-240]; regex ReDoS decision recorded (fuel meters it) [R3-218]; `unicode-segmentation` for graphemes [R3-144]; `serde_json` as the decode path for untyped input until a decode API exists [R3-138]; the `oxi add rust:...` command and crate catalogue feed [8.D2](#s-8-d2).
 - Gate: 10+ real crates linked with no hand-written glue (`regex`, `jiff`, `serde_json`, `image`, `glam`, `miniz_oxide`), including one callback-heavy API (`sort_by`/visitor) and one generic over a user type; differential tests against native Rust; build notice and report list every crate; works on server, browser local mode and a wasm2c/ESP32 build; BAD ACTOR attacks the binding layer (borrow across callback, RC of program objects held in Rust, allocator mixing, panics, oversized data, determinism leaks); size and call overhead measured with the crossing number of [8.0](#s-8-0).
-- Depends on: 8.L, [8.M-link](#s-8-m-link), [8.Std](#s-8-std) (allocator contract and hashing interfaces). Status: todo.
+- Depends on: 8.L, [8.M-link](#s-8-m-link), [8.Std](#s-8-std) (allocator contract and hashing interfaces). Status: slice 1 merged 2026-12-01 (167bb32; `rust:regex`, `rust:miniz`, `rust:json`), slices 2-3 todo.
+- **Conscious opt-in (owner 2026-12-01, BA finding R2-02):** whether a program may use `rust:` crates is decided by the user, explicitly and knowingly, never by how the binary happened to be compiled (Cargo feature unification). Slice 2 adds: an explicit opt-in in the program (`oxi.toml` key or `main` attribute, listed in the `oxi check` report next to `needs`) and the same for page scripts: an OxiUI page script may use `rust:` crates when the page declares it explicitly (e.g. an attribute on `<script lang="oxs">` naming the crates), the server prints the trust-model notice for that page, and an operator may still forbid it server-wide (default: a page's explicit opt-in is honoured); without the opt-in, `rust:` imports are refused with a clear diagnostic naming the crates and the trust-model notice (native `build.rs` at build time, sandboxed at run time); `Options::allow_rust_crates` default off in `oxiterm-core`.
+- **Own Rust code, in this order (owner 2026-12-01):** (a) **local crates**: `import { f } from "rust:./crates/<name>"`, a small Rust library beside the project, built and linked like the bundled crates, with normal cargo, rust-analyzer and tests; same opt-in and trust-model notice (its `build.rs` and dependencies run natively at build time); (b) later, **inline `rust` blocks** as sugar over the same mechanism (e.g. `rust function hash(s: string): u64 { ... }`: the signature is checked by OxiScript, the body goes into a generated crate): `#![forbid(unsafe_code)]` (unsafe Rust could corrupt the shared guest heap and void OxiScript's guarantees), no dependencies beyond `core`/`std` and crates already allowed, the same conscious opt-in, rustc errors mapped back to `.oxs` lines; not available in the playground or the course (no rustc in the browser).
 
 <a id="s-8-bench"></a>
 #### 8.Bench OxiPerf: performance benchmark harness `oxiscript-perf` (harness v0 done, rest todo)
@@ -480,6 +509,8 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 
 <a id="s-8-3a"></a>
 #### 8.3a Explicit SIMD (todo)
+
+> Order of the SIMD/GPU track (owner 2026-12-01): [8.3c](#s-8-3c) first (no open dependency; also used by OxiUI U.Stream for server-rendered 3D), then [8.Bench](#s-8-bench) OxiPerf v0.1, then 8.3a, [8.3b](#s-8-3b), [8.3d](#s-8-3d), [8.3e](#s-8-3e).
 
 - Scope: builtin 128-bit `Simd<T,N>` types and `SimdMask`, vector IR ops (`Ty::Vec`), `lower_simd_to_scalar`, v128 emission on `web`/`server` targets, scalar fallback with identical semantics on `device`; ABI 1.1 `features simd128` and `WasmTy::V128` ([Q-SIMD-7](#q-simd)); wasmi `simd` on with `relaxed_simd` forced off and tested (a `relaxed_madd` module is rejected), Wasmtime `relaxed_simd_deterministic` and NaN canonicalisation; integer vectors forbid plain `+ - *` (`+% +|`, `E0110` with fix) per [Q-SIMD-1](#q-simd); dedicated code for a dynamic lane index [R4-01, R4-07, R4-08, R4-09, R4-19, R4-18, R3-34].
 - Rule for the first user of any Wasm feature: it names the minimum target, emits only when the target allows, and ships a `device` lowering with identical semantics; suites run on `device` and `web` [R3-56, R3-34, R3-35].
@@ -537,7 +568,24 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 #### 8.S5 Shakedown and preview std (todo)
 
 - Scope: port real programs and about 50 permissive libraries (JSON, dates, regex, colours, 2D/3D maths, physics, compression, image formats, ESP32 sensor drivers, real TypeScript code) with agents; every friction logged as a structured language issue (silent workarounds forbidden); differential tests against the original; every port a regression test; ports ship as unstable `std-preview`; tiny libraries (base64, hex, colour maths) preferred as ports so laws and effects cover them [R3-241]; the opt-in friction logger is a question ([Q-DX-8](#q-dx)); runs the variant analysis of [8.S4c](#s-8-s4) first.
-- Gate: health metrics per run (percentage ported without workaround, linked versus ported, compile errors per 100 lines on first try, TS-to-OxiScript length ratio, performance against the original, compiler bugs found). Depends on: [8.S1](#s-8-s1), [8.N](#s-8-n). Status: todo.
+- Gate: health metrics per run (percentage ported without workaround, linked versus ported, compile errors per 100 lines on first try, TS-to-OxiScript length ratio, performance against the original, compiler bugs found). Depends on: [8.S1](#s-8-s1), [8.N](#s-8-n). Status: todo, **unblocked since 2026-12-01** (8.S1 done, 8.N slice 1 merged; owner reminded 2026-12-01 that this is the key stage where things start being rewritten in OxiScript).
+- Owner origin (2026-11-25, transcript ea9c7764 lines 8205-8281): "a platform where agents rewrite the world, everything open source into OxiScript, checked and tested" refined to: ports are a **reagent**, not a product: thousands of real programs poured over the language to see where it breaks, each port a permanent regression test (like Crater), libraries the persona needs ship as `std-preview`; re-run after every larger language change.
+
+<a id="s-8-self"></a>
+#### 8.Self The OxiScript compiler written in OxiScript (todo; owner 2026-11-25, lost from the roadmap and restored 2026-12-01)
+
+- Scope: self-hosting as the maturity milestone and the hardest real program: agents translate the Rust compiler crates to OxiScript stage by stage (Go 1.5 did the same with C to Go), the OxiScript-built compiler must produce bit-identical Wasm to the Rust one on the whole corpus (the compiler is deterministic); the compiler compiled to Wasm then runs anywhere the core runs, including the browser. The Rust compiler stays forever as stage 0; diverse double-compiling (Wheeler) between the two build paths guards against "Trusting Trust".
+- Gate: bit-identical output on every corpus and fuzz program; DDC check passes; build time and memory measured with OxiPerf.
+- Depends on: [8.S5](#s-8-s5) (language and `std-preview` stable enough), [8.Lim](#s-8-lim), file and process I/O for programs (a host interface for files, still to be planned). Status: todo.
+- The companion idea of the same day, **a real TypeScript program ported to OxiScript and compared for speed**, lives in [8.Bench](#s-8-bench) part (2): the Are We Fast Yet suite, plus one real TS app (a 2D physics engine such as planck.js or matter-js, both MIT) in two categories: general code and data-parallel code (where SIMD/GPU from 8.3 should win).
+
+<a id="s-8-io"></a>
+#### 8.IO Files, processes and network for programs (todo; added 2026-12-01)
+
+- Why: today a program sees `host:log`, `host:state`, `host:ui`, `host:http` (client) and `host:storage`; real tools, App Servers written in OxiScript, the 8.S5 ports and [8.Self](#s-8-self) need files, processes and a server socket.
+- Scope: `host:fs@1` (read/write/list inside directories the runner grants, never outside: capability = a directory handle passed to `main`), `host:proc@1` (spawn only commands the runner allows, arguments as a list, no shell), `host:net@1` (listen on ports the runner allows, HTTP server helper), all through `main` parameters and `needs`; `oxi run --allow-fs=DIR --allow-net=PORT ...` grants; never available to OxiUI page scripts or the playground.
+- Gate: path escapes (`..`, symlinks, absolute paths) refused; ungranted capability = compile-time `needs` error and run-time refusal; an App Server for the counter demo written in OxiScript; BAD ACTOR (Opus).
+- Depends on: [8.Lim](#s-8-lim). Status: todo.
 
 <a id="s-8-lim"></a>
 #### 8.Lim Resource requests and unlimited fuel (todo; owner 2026-11-30, D-44)
@@ -554,11 +602,12 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Depends on: [8.S1](#s-8-s1). Status: todo.
 
 <a id="s-8-w2"></a>
-#### 8.W2 Playground lessons and course levels 0-2 (todo)
+#### 8.W2 Playground lessons and course levels 0-2 (done; course v2: slices 0-2 in review)
 
 - Generated from the docs (owner 2026-11-26), never hand-copied: changelog page from `CHANGELOG.md`, standard library reference from `docs/oxiscript/std.md`, one page per reason code from `oxiscript-abi/registry/codes.txt` (linked from playground diagnostics), "differences from TypeScript" from the AGENTS.md template core, `/llms.txt` served as is; English with a note on the Polish site until the course is translated.
 - Scope: playground runs code (Run exists, [8.Run](#s-8-run)); 3-5 level-0 lessons then levels 0-2 (Zero, Apprentice, Craftsman) in PL and EN (LA after owner review), each lesson text + editor + run + grading by tests and laws; every solution checked in CI; playground limits fixed: per-call panic isolation, live output, `${f64}` after 8.M-link, compiler messages translated on the site from a message catalog ([D-45](#d-45): diagnostics gain named arguments in JSON; `pl` and `en` catalogs; the compiler itself stays English) [R2-130, R2-132]; Lighthouse and PageSpeed measurements are `U.Sites` ([oxiui.md](oxiui.md#s-u-sites)) [R2-129]. Site infrastructure (deploy, CSP, HSTS, roadmap generator) is [U.Sites](oxiui.md#s-u-sites).
 - Gate: level-0 lessons pass the CI check of their solutions; works on a phone. Depends on: [8.Std](#s-8-std), [8.M-link](#s-8-m-link). Status: todo.
+- Course v2 ([D-46](#d-46), plan `docs/research/course-plan-v2.md`): slices 0-2 (shared infrastructure) in review: glossary and its CI, grader G1-G4/G10/G14 and the S0 wrapper, step engine (predict, trace, Parsons, faded), the two hint ladders with the fix only as the last rung, one proof lesson per course (kids K1.1, adults A0.1). Next: slice 3 telemetry, then content (slices 4-8).
 
 <a id="s-8-w2d"></a>
 #### 8.W2d Course with drawing (todo; owner 2026-11-30, D-43)
@@ -573,10 +622,10 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Gate: every example and solution compiles in CI; level 3 uses [8.S1](#s-8-s1). Depends on: 8.S1, 8.N, 8.3e (level 5). Status: todo.
 
 <a id="s-8-blog"></a>
-#### 8.Blog Dev blog (todo)
+#### 8.Blog Dev blog (in review)
 
 - Scope: blog on oxiscript.slavekm.pl; posts only by the owner or the lead agent, each with an `author` field; the build rejects unsigned posts ([D-22](#d-22)) [R2-131]. Content infrastructure with `U.Sites`.
-- Gate: build fails on an unsigned post and on a post signed by someone else's name. Depends on: 8.W1 (done). Status: todo.
+- Gate: build fails on an unsigned post and on a post signed by someone else's name. Depends on: 8.W1 (done). Status: in review (branch `worktree-agent-a3f0010caf29597c6`; `sites/blog/`, check and test done; the first post is a DRAFT awaiting the lead's review).
 
 <a id="s-8-pub"></a>
 #### 8.Pub VS Code extension publishing (todo)

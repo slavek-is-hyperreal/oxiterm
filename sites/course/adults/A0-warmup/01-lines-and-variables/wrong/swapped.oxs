@@ -1,0 +1,4 @@
+// expect: check_name_1 all_at_once
+let {{name}} = "{{valA}}"; // {{input}}
+{{show}}({{name}});
+{{show}}("{{msgHello}}");

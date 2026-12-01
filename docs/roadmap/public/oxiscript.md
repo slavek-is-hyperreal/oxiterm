@@ -57,7 +57,7 @@ Stages: 8.S3, 8.S3w, 8.Mem
 
 ### Website, course and community
 The website, the lessons, and tests of how well AI agents can use the language.
-Stages: 8.W1, 8.Id, 8.W2, 8.Draw, 8.W2d, 8.W3, 8.Blog, 8.S5, 8.OB
+Stages: 8.W1, 8.Id, 8.W2, 8.Draw, 8.W2d, 8.W3, 8.Blog, 8.S5, 8.Self, 8.IO, 8.OB
 
 ### Safety and later ideas
 Work for software where mistakes are costly, and ideas that may or may not be built.
@@ -113,6 +113,8 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.S3w | Flash from the browser | Install a program onto a board straight from a web page. |
 | 8.Mem | Small-memory measurements | Measures memory use and startup time on very small machines, so claims about small devices rest on numbers. |
 | 8.S5 | Real-program shakedown | Port many real open source programs to OxiScript to find rough edges in the language and library. |
+| 8.Self | Compiler written in OxiScript | Planned: the compiler is translated into OxiScript itself and must produce exactly the same output as the original, the classic sign of a mature language. |
+| 8.IO | Files, processes and network | Planned: programs can work with files, run allowed commands and serve on the network, only with permissions the user grants when running them. |
 | 8.W2 | Playground lessons | Interactive lessons and the first three course levels in the browser, with graded exercises. |
 | 8.Draw | Drawing from OxiScript | Programs can draw shapes and animations: the same code draws in the browser, in a terminal and later on a device screen. |
 | 8.W2d | Course with drawing | The first course levels again, now with pictures: a turtle, a bouncing ball and a small game. |
