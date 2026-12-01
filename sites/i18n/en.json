@@ -28,6 +28,7 @@
     "showSource": "Show THTML source",
     "roadmapSource": "Status is generated at build time from the developer roadmaps in docs/roadmap/ (the OxiUI and OxiScript plans). Names and descriptions are written for visitors in docs/roadmap/public/ (English) and docs/roadmap/public/pl/ (Polish). Wave-log times come from section 11 of the OxiScript plan.",
     "roadmapEnglishOnly": "The plan itself is written in English only.",
+    "docEnglishOnly": "This page is generated from docs/archaic.md in the repository and is written in English only.",
     "groups": "Groups",
     "stages": "Stages",
     "colSlice": "Stage",
@@ -157,6 +158,7 @@
       "gallery": "Gallery",
       "how": "How it works",
       "docs": "Docs",
+      "legacy": "Legacy terminals",
       "roadmap": "Roadmap"
     },
     "pages": {

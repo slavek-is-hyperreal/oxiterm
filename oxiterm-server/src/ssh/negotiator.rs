@@ -8,7 +8,7 @@ use tracing::debug;
 use russh::server::Session;
 use russh::ChannelId;
 
-pub use oxiterm_proto::style::{TerminalProfile, ColorDepth};
+pub use oxiterm_proto::style::{ArchaicLevel, ArchaicPolicy, ColorDepth, TerminalProfile};
 
 /// Sends a primary Device Attributes (DA1) query sequence to probe basic capabilities.
 pub fn send_da1_query(channel: ChannelId, session: &mut Session) -> Result<()> {
@@ -76,11 +76,49 @@ pub fn send_unicode_version_osc(channel: ChannelId, session: &mut Session, versi
     Ok(())
 }
 
-/// Triggers terminal capabilities probe queries sequence.
+/// Triggers terminal capabilities probe queries sequence (default `A0` profile).
 pub fn negotiate_capabilities(channel: ChannelId, session: &mut Session) -> Result<()> {
-    send_da1_query(channel, session)?;
-    probe_kitty_graphics(channel, session)?;
-    enable_sgr_mouse(channel, session)?;
+    negotiate_capabilities_for(channel, session, &TerminalProfile::default())
+}
+
+/// Triggers terminal capability probes appropriate for `profile.archaic_level`.
+///
+/// - `A0`: DA1 query, Kitty Graphics probe, SGR mouse tracking (`?1006h` + `?1003h`).
+/// - `A1`: DA1 query, Kitty Graphics probe (only under `Auto`), SGR mouse tracking.
+/// - `A2`: DA1 query, SGR mouse tracking (no Kitty probe).
+/// - `A3`: DA1 query only under `Auto` (no mouse tracking requested, no Kitty probe).
+/// - `A4`: no ANSI capability probes or mouse tracking sent (VT52-safe).
+/// - `A5`: nothing is sent; the server never writes an escape sequence to a dumb terminal.
+pub fn negotiate_capabilities_for(
+    channel: ChannelId,
+    session: &mut Session,
+    profile: &TerminalProfile,
+) -> Result<()> {
+    match profile.archaic_level {
+        ArchaicLevel::A0 => {
+            send_da1_query(channel, session)?;
+            probe_kitty_graphics(channel, session)?;
+            enable_sgr_mouse(channel, session)?;
+        }
+        ArchaicLevel::A1 => {
+            send_da1_query(channel, session)?;
+            if profile.archaic_policy == ArchaicPolicy::Auto {
+                probe_kitty_graphics(channel, session)?;
+            }
+            enable_sgr_mouse(channel, session)?;
+        }
+        ArchaicLevel::A2 => {
+            send_da1_query(channel, session)?;
+            enable_sgr_mouse(channel, session)?;
+        }
+        ArchaicLevel::A3 => {
+            if profile.archaic_policy == ArchaicPolicy::Auto {
+                send_da1_query(channel, session)?;
+            }
+        }
+        // A4 (VT52) and A5 (dumb): no probe, no mode request, nothing a plain terminal could echo.
+        ArchaicLevel::A4 | ArchaicLevel::A5 => {}
+    }
     Ok(())
 }
 
@@ -128,5 +166,23 @@ mod tests {
         profile.parse_da1_response(b"\x1b_Gi=31;OK\x1b\\");
         assert!(profile.supports_kitty_gfx);
         assert!(parse_kitty_ack(b"\x1b_Gi=31;OK\x1b\\"));
+    }
+
+    #[test]
+    fn test_archaic_vt100_and_vt52_da1_and_o25() {
+        let mut vt100 = TerminalProfile::default();
+        vt100.resolve_archaic(Some("vt100"), None, ArchaicPolicy::Auto);
+        assert_eq!(vt100.archaic_level, ArchaicLevel::A3);
+        assert!(!vt100.archaic_level.allows_mouse());
+        assert!(!vt100.archaic_level.allows_graphics());
+
+        let mut forced = TerminalProfile::default();
+        forced.resolve_archaic(Some("xterm-kitty"), Some("truecolor"), ArchaicPolicy::Forced(ArchaicLevel::A4));
+        assert_eq!(forced.archaic_level, ArchaicLevel::A4);
+        assert!(!forced.archaic_level.allows_mouse());
+        forced.parse_da1_response(b"\x1b_Gi=31;OK\x1b\\\x1b[?65;1;9c");
+        assert_eq!(forced.archaic_level, ArchaicLevel::A4);
+        assert!(!forced.supports_sgr_mouse);
+        assert!(!forced.supports_kitty_gfx);
     }
 }

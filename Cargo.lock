@@ -3659,6 +3659,7 @@ dependencies = [
  "oxiscript-lower",
  "oxiscript-playground",
  "oxiscript-syntax",
+ "oxiscript-wasm",
  "serde_json",
  "toml",
 ]
@@ -3734,6 +3735,17 @@ version = "0.0.4"
 dependencies = [
  "dlmalloc",
  "oxiscript-abi",
+ "wasmi",
+]
+
+[[package]]
+name = "oxiscript-rtbridge"
+version = "0.0.4"
+dependencies = [
+ "miniz_oxide 0.9.1",
+ "oxiscript-rc",
+ "regex",
+ "serde_json",
  "wasmi",
 ]
 

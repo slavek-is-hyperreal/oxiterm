@@ -74,16 +74,17 @@ pub(crate) fn build_display_list(
     start: (i32, i32),
     offset: (u16, u16),
     mode: RenderMode,
+    static_draggable: bool,
 ) -> DisplayList {
     let mut list = DisplayList::new();
     if !layout.paint_order.is_empty() {
         for &node_id in &layout.paint_order {
             if let Some(&(fg, bg)) = colors.get(&node_id) {
-                emit_node(&mut list, doc, layout, fonts, node_id, start, offset, mode, fg, bg);
+                emit_node(&mut list, doc, layout, fonts, node_id, start, offset, mode, static_draggable, fg, bg);
             }
         }
     } else {
-        walk(&mut list, doc, layout, colors, fonts, doc.root, start, offset, mode);
+        walk(&mut list, doc, layout, colors, fonts, doc.root, start, offset, mode, static_draggable);
     }
     list
 }
@@ -98,13 +99,14 @@ fn walk(
     start: (i32, i32),
     offset: (u16, u16),
     mode: RenderMode,
+    static_draggable: bool,
 ) {
     let Some(node) = doc.arena.get(node_id) else { return };
     if let Some(&(fg, bg)) = colors.get(&node_id) {
-        emit_node(list, doc, layout, fonts, node_id, start, offset, mode, fg, bg);
+        emit_node(list, doc, layout, fonts, node_id, start, offset, mode, static_draggable, fg, bg);
     }
     for &child_id in &node.children {
-        walk(list, doc, layout, colors, fonts, child_id, start, offset, mode);
+        walk(list, doc, layout, colors, fonts, child_id, start, offset, mode, static_draggable);
     }
 }
 
@@ -118,12 +120,13 @@ fn emit_node(
     start: (i32, i32),
     offset: (u16, u16),
     mode: RenderMode,
+    static_draggable: bool,
     fg: AnsiColor,
     bg: AnsiColor,
 ) {
     let Some(node) = doc.arena.get(node_id) else { return };
     let rect = layout.nodes.get(&node_id).copied().unwrap_or_default();
-    let fixed = node.style.position == Position::Fixed;
+    let fixed = node.style.position == Position::Fixed && !(static_draggable && node.attrs.draggable.unwrap_or(false));
     let (origin_x, origin_y) = if fixed { (offset.0 as i32, offset.1 as i32) } else { start };
     // TUI: layout rects snap to whole cells with the shared rule. GUI: fractional as laid out.
     let (abs_x, abs_y, rw, rh) = match mode {
@@ -504,7 +507,7 @@ mod tests {
         let layout = LayoutEngine::with_mode(mode).compute(&mut doc, 21, 0, None).unwrap();
         let colors = precompute_inherited_colors(&doc);
         let fonts = crate::font::resolve_fonts(&doc, mode);
-        build_display_list(&doc, &layout, &colors, &fonts, (0, 0), (0, 0), mode)
+        build_display_list(&doc, &layout, &colors, &fonts, (0, 0), (0, 0), mode, false)
     }
 
     #[test]

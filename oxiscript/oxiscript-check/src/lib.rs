@@ -250,7 +250,7 @@ pub fn check_program(
                         span,
                         format!(
                             "cannot resolve import `{spec}`: unknown standard library module (available: {})",
-                            std_lib::AVAILABLE_LIST
+                            std_lib::available_for(&spec)
                         ),
                     )),
                 }

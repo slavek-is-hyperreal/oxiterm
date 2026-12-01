@@ -20,6 +20,10 @@ pub struct Cell {
     pub underline: bool,
     /// Render character in italic font.
     pub italic: bool,
+    /// Render character with reverse video (swapped fg/bg, used at archaic A3).
+    pub reverse: bool,
+    /// Render character with blink attribute (used at archaic A3).
+    pub blink: bool,
     /// Mark to skip rendering this cell (used for the second half of wide Unicode characters).
     pub skip: bool,
 }
@@ -33,6 +37,8 @@ impl Default for Cell {
             bold: false,
             underline: false,
             italic: false,
+            reverse: false,
+            blink: false,
             skip: false,
         }
     }
@@ -93,6 +99,8 @@ impl CellBuffer {
             cell.bold = false;
             cell.underline = false;
             cell.italic = false;
+            cell.reverse = false;
+            cell.blink = false;
             cell.skip = false;
         }
         self.graphics.clear();

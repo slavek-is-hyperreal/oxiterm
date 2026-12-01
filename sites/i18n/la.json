@@ -28,6 +28,7 @@
     "showSource": "Fontem THTML ostende",
     "roadmapSource": "Status in aedificatione ex consiliis operis in docs/roadmap/ gignitur (consilia OxiUI et OxiScript). Nomina et descriptiones visitoribus scripta in docs/roadmap/public/ sunt. Tempora ex sectione undecima consilii OxiScript sumuntur.",
     "roadmapEnglishOnly": "Ipsum consilium Anglice tantum scriptum est.",
+    "docEnglishOnly": "Haec pagina ex docs/archaic.md generatur et Anglice tantum scripta est.",
     "groups": "Greges",
     "stages": "Gradus",
     "colSlice": "Gradus",
@@ -157,6 +158,7 @@
       "gallery": "Exempla",
       "how": "Quo modo agat",
       "docs": "Documenta",
+      "legacy": "Termini antiqui",
       "roadmap": "Iter"
     },
     "pages": {

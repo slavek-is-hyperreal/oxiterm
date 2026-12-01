@@ -40,6 +40,9 @@ pub struct ServerConfig {
     /// Enable plain-text accessibility visual streams instead of default ANSI escape sequences.
     #[serde(default)]
     pub a11y_mode: bool,
+    /// Archaic mode policy (`auto` or forced `A0`..`A5`, O-25).
+    #[serde(default)]
+    pub archaic_policy: oxiterm_proto::style::ArchaicPolicy,
     /// Target application backend server URL override.
     pub app_server_url: Option<String>,
     /// Expose detailed script compile/trap diagnostics in the page banner (`OXITERM_DEV=1`).
@@ -78,6 +81,7 @@ impl Default for OxiTermConfig {
                 no_auth: false,
                 web_port: 8080,
                 a11y_mode: false,
+                archaic_policy: oxiterm_proto::style::ArchaicPolicy::Auto,
                 app_server_url: None,
                 dev_mode: false,
             },
@@ -137,6 +141,9 @@ impl OxiTermConfig {
         }
         if let Ok(metrics_host) = std::env::var("OXITERM_METRICS_HOST") {
             config.metrics.host = metrics_host;
+        }
+        if let Ok(archaic) = std::env::var("OXITERM_ARCHAIC") {
+            config.server.archaic_policy = archaic.parse().map_err(|e: String| anyhow::anyhow!(e))?;
         }
         if let Ok(dev) = std::env::var("OXITERM_DEV") {
             config.server.dev_mode = dev == "true" || dev == "1";

@@ -182,6 +182,18 @@ impl DiffEngine {
         buf
     }
 
+    /// Diffs `prev` and `next` and encodes terminal bytes tailored to `level` (`A0`..`A5`).
+    ///
+    /// At [`oxiterm_proto::style::ArchaicLevel::A0`], this produces bytes identical to
+    /// `Self::encode_ansi(&Self::diff(prev, next))`.
+    pub fn encode_frame_for(
+        prev: &CellBuffer,
+        next: &CellBuffer,
+        level: oxiterm_proto::style::ArchaicLevel,
+    ) -> Vec<u8> {
+        crate::render::archaic::diff_and_encode(prev, next, level)
+    }
+
     fn encode_color(color: AnsiColor, is_fg: bool) -> String {
         let prefix = if is_fg { "38" } else { "48" };
         match color {

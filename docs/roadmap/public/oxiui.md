@@ -35,11 +35,11 @@ Stages: 0, 1, 2, 3a, 3b, 3c, 4, 5.0, 5.1, 6
 
 ### Terminal and apps
 Terminals over SSH, windows, and application servers.
-Stages: Terminal baseline, OxiDESK window features, App Server, U.Term, U.Idle, U.Quirks, U.Apps, U.Secure
+Stages: Terminal baseline, OxiDESK window features, App Server, U.Archaic, U.Term, U.Idle, U.Quirks, U.Apps, U.Secure
 
 ### Browser and local mode
 Running the page engine in the browser, and making the browser painter better.
-Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Text, U.Mix, U.Rive, U.S1, U.Scroll, U.ChatDemo
+Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Stream, U.Text, U.Mix, U.Rive, U.S1, U.Scroll, U.ChatDemo
 
 ### Graphics card and native window
 Drawing with the graphics card and opening a native desktop window.
@@ -107,9 +107,11 @@ Stages: U.CI, U.Sites, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 | U.Quirks | Settle odd behaviours | Decide, one by one, about small behaviours that tests currently pin down, instead of changing them silently. |
 | U.Cpu | Remaining processor savings | A few more speed-ups on the processor side, each only after it is measured. |
 | U.Damage | Redraw only what changed | Work out which rectangles of the screen changed, so slow displays and framebuffers redraw less. |
+| U.Archaic | Old terminals | The same page shown on terminals from the 1970s to today: fewer colours, plain-ASCII frames, and on a dumb teletype a numbered menu you answer by typing a number. |
 | U.Term | Terminal edge cases | Written decisions for the remaining terminal details, such as character widths and image handling. |
 | U.A11y | Accessibility beyond the web | Decide how screen reader users on SSH and native windows get a structured view instead of plain text only. |
 | U.Media | Media safety follow-ups | Safer handling of animations and diagrams, with size limits and sandboxing for untrusted files. |
+| U.Stream | One stream for video, cameras and 3D | An idea in planning: the server turns video, cameras and server-drawn 3D scenes into frames every screen can show, from a browser to a cheap wall panel, and programs can control them. |
 | U.Text | Better text | Real bold and italic fonts, proportional text in inputs and cursors, and finer scrolling. |
 | U.Apps | More application support | Remember sessions of the music demo, improve the reader app, and a bridge to home automation. |
 | U.Secure | Safer sign-in screens | An idea: sign-in and payment screens drawn by the server so no secrets reach the browser. |

@@ -73,6 +73,8 @@ Superseded design decisions from the original concept documents (kept for histor
 
 <a id="o-25"></a>**O-25.** In the browser the GUI mode (display list, proportional text, sub-cell movement) is the **default**; **the server decides the mode; the user may only ask.** Server/operator policy (per server or per page): `force-cell` (always cell mode, user parameters ignored), `force-gui` (always GUI, user parameters ignored) or `user-choice` (default GUI; the user may request cell mode with `?gui=0`, and the server grants it). A user parameter is a request, never a command: under a forcing policy it is ignored. SSH terminals are always cell mode. Before switching the default: check GUI performance on weaker phones and that every demo page looks right in GUI; fix the two GUI bugs seen on 2026-11-27 (the "100%" button one cell wider than its panel; a box background larger than its rounded border, visible behind the dragged OxiDESK window).
 
+<a id="o-26"></a>**O-26.** (owner 2026-12-01) **Stream Media Packet:** one generic, extensible stream protocol (opcode family `0x40`-`0x4F`: caps, open, data, ctrl, close; kinds and codecs from an append-only registry; negotiated per client; bounded; bidirectional where enabled). Video (JPEG first) is the first kind; the same packets later carry audio, server-rendered 3D (T1), cameras, online game state and other data. Clients that cannot show a stream render the node's fallback; **archaic levels A1-A5 show "stream unsupported" for live video** (no ASCII-art video). Visual streams are painted inside the client's own surface, never a DOM overlay; non-visual streams go to OxiScript (`host:stream@1`). **Scope rule (owner 2026-12-01):** the envelope is built complete, but only `video` + `image/jpeg` is implemented first; every further kind (H.264, 3D T1, `data`/`host:stream@1`, bidirectional) only with a real use case that drives it; real-time games may later need WebTransport/QUIC, the envelope must not depend on WebSocket. Draft: `docs/stages/U.Stream/protocol-draft.md`. Stage [U.Stream](#s-u-stream).
+
 ### Owner answers of 2026-11-26 (batch)
 
 Q-1 yes (the old execution order is replaced). Q-2 8.S1 first, then 7.3-7.5, native window 5.3-5.7 last. Q-3, Q-4 (OxiTerm/OxiUI versions follow the OxiScript rule, next `v0.7.0`), Q-5 closed (the roadmaps are the public roadmap), Q-6 (linear `--a11y` in v1, AT-SPI as an idea), Q-7 (keep avoiding ambiguous-width glyphs; drop the Mint/emulator matrix), Q-9 (VPS after 8.S1), Q-10 (OxiScreens, OxiDE desktop and 3D wait for the ESP32 board), Q-12 (linter warning for `box-shadow` now), Q-15 (remove unmeasured numbers until 8.Mem measures them): as the lead recommended. Q-8: **no Latin site version for now; only the in memoriam dedication stays** (shown on the home page once the owner writes its text and the teacher's name; a Latin version may come later); HSTS 6 months without `includeSubDomains`; Polish copy review when the owner has time. Gemini rule: [D-31](oxiscript.md#d-31).
@@ -147,9 +149,11 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Quirks | todo | — |
 | U.Cpu | todo | — |
 | U.Damage | conditional on 8.Mem | — |
+| U.Archaic | in-progress (A0-A5 merged; telnet, legacy SSH, serial planned) | 2026-12-01, f4cc281 |
 | U.Term | todo | — |
 | U.A11y | idea, owner to decide | — |
 | U.Media | todo | — |
+| U.Stream | todo | — |
 | U.Text | todo | — |
 | U.Scroll | todo | — |
 | U.Apps | idea | — |
@@ -303,7 +307,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Showcase: one demo page recorded on a teletype emulator, VT52, VT100, DOS ANSI, the Linux console, a modern terminal and the browser GUI; later real hardware over serial.
 - Gate: golden renders of every demo page at every level A0-A5; at each level every feature that makes sense without a mouse is reachable by keyboard; BAD ACTOR (Opus) on the new transports (telnet, legacy SSH, serial gateway).
 - Documentation and website (owner 2026-11-27): `docs/archaic.md` is the single source (status tables per level and per transport: done / in development / planned) and the website gets a subpage "Legacy terminals / archaic mode" generated from it by `sites/build.mjs`, never hand-copied.
-- Depends: U.Term. Status: in progress (slice 1, levels A0-A4 rendering and detection, branch `gemini-archaic`).
+- Depends: U.Term. Status: in review (slice 1: levels A0-A5, detection and the `--archaic` policy; branch `archaic-a5`, started from Gemini's `gemini-archaic` A0-A4 work, A5 teletype added by Claude). Transports (legacy-algorithm SSH, Telnet, RS-232 gateway) are planned, not started.
 
 <a id="s-u-quirks"></a>
 #### U.Quirks Pinned quirks and filesystem users
@@ -336,6 +340,14 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 #### U.Media 7.6 leftovers
 - Scope: Lottie process sandbox (an in-bounds document that aborts rlottie kills the SSH render path), cap SSH/Kitty/Sixel Rive raster (20 Mpx at 500x200), `Renderer::read_asset` descriptor checks, K3 attach navigation (`NavigateTo` vs `NavigateToAppPath`), `.mmd` size cap, advisory checks for rlottie and lottie-web 5.12.2 in the release checklist, Safari < 15.4 `connect-src 'self'` vs WebSocket, run `scripts/media_matrix.mjs` in CI (currently manual; needs short TMPDIR and PLAYWRIGHT_CHROMIUM); media DOM above z-index windows and whole-cell snapping stay documented limits until 5.6.
 - Gate: each item a regression test; media matrix green in CI. Depends: U.CI. Status: todo. Sources: R2-152,153,154,155.
+
+<a id="s-u-stream"></a>
+#### U.Stream One frame pipe: video, cameras, server-rendered scenes (owner 2026-12-01)
+- Why: today `<video>` is a FILE download decoded by the browser in a DOM overlay (always above `z-index` windows, cell-snapped positions); only the SSH path is a real frame pipe (server-side `ffmpeg` to Kitty/Sixel). 3D tier T1 (server render, [Phase 9](#s-9-1)), camera feeds and weak screens need one server-side frame pipe instead of three features. Owner example: a smart doorbell streamed to a weak wall panel.
+- Scope: (1) **sources**: video file (`ffmpeg`, as today), camera (RTSP / MJPEG / HTTP snapshot via `ffmpeg` or go2rtc-compatible input), a server-rendered scene (T1, headless wgpu), later an OxiScript canvas ([8.Draw](oxiscript.md#s-8-draw)); (2) **one protocol** for frames: new opcode family (stream open / frame / close, per-node rectangle, keyframe on demand, backpressure: drop frames, never queue unboundedly), codecs negotiated per client: JPEG first (works everywhere, ESP32 included), H.264 later (WebCodecs in browsers; Pi 5 has no hardware encoder, measure first); (3) **sinks**: browser draws frames INTO the canvas (fixes the media-overlay `z-index` limit and the cell snap), native window uploads a GPU texture ([5.6](#s-5-6)), terminal keeps Kitty/Sixel/half-blocks, archaic levels show a placeholder or ASCII ramp ([U.Archaic](#s-u-archaic)); (4) **one render per (source, size)**, shared by every viewer; render only on change; (5) **control from OxiScript**: new host interface `host:media@1` (open a source by name the operator configured, play/pause/seek/rate, select the node, events: started/ended/error/frame stats). Cameras are a sensitive capability: a source exists only if the operator declared it in the server config, a program reaches it only through a `main` parameter and `needs`, never by URL from page code; no recording or snapshots leave the server unless the operator allows it.
+- Protocol: the generic Stream Media Packet of [O-26](#o-26) (`docs/stages/U.Stream/protocol-draft.md`); video is its first kind, game state and other data later through `host:stream@1`.
+- Gate: same source shown identically (within a tolerance) in browser cell/GUI/local, native window and terminal; a window with `z-index` correctly covers a stream; 30 fps 720p JPEG to two viewers costs one encode; slow-client backpressure test (no unbounded memory); camera never reachable without operator config (BAD ACTOR, Opus); ESP32 thin client shows a JPEG stream at 800x480 when the board arrives ([U.Screens](#s-u-screens)).
+- Depends: U.Media (sandboxing of decoders), 5.6 for native textures. Before Phase 9 (T1 of `<scene>` becomes a source of this pipe). Status: todo. Sources: owner 2026-12-01; `docs/iot-screens.md` section 4.1; Phase 9 draft (O-9, O-10).
 
 <a id="s-u-text"></a>
 #### U.Text Proportional text follow-ups

@@ -1,0 +1,53 @@
+size 80x24
+== glyphs
+|┌──────────────────────────────────────────────────────────────────────────────┐|
+|│  🧪  Showcase — all engine features                                   < Back  │|
+|└──────────────────────────────────────────────────────────────────────────────┘|
+||
+| ╭───────────────────────╮ ╭───────────────────────╮ ╭──────────────────────────|
+| │                       │ │                       │ │|
+| │ Wide chars & emoji   ╭──────────────────────────────────╮ & bind-show|
+| │                      │  🪟  OxiDESK Window   [-] [+] ::  │|
+| │ 🚀  = 2 columns       │                                  │       ┌─────┐┌─────|
+| │ 日 本 語  = 6 cols      │ z-index: 50 | absolute           │   0   │ [+] ││ [-]|
+| │ 🚀 A = [🚀 ][A]        │ drag-handle="true"               │       └─────┘└─────|
+| │ UnicodeWidthCache    │                                  │|
+| │                      │ Pos (X/Y):    24  6              │(show=sc=0)|
+| ╰──────────────────────│                                  │ (show=sc=false)|
+|                        │ ┌────────────────────┐           │|
+| ╭──────────────────────│ │ Collapse / Shading │           │────────────────────|
+| │                      │ └────────────────────┘           │|
+| │ Color palette        │                                  │────────────────────|
+| │                      ╰──────────────────────────────────╯|
+| │ TrueColor #38bdf8     │ │ │                   │ │ │ Flexbox layout|
+| │ TrueColor #4ade80     │ │ └───────────────────┘ │ │|
+| │ Color256(226)         │ │                       │ │          [center]|
+| │ inherited by children │ │ ┌─────┐┌─────┐┌──────┐│ │|
+| │                       │ │ │ 25% ││ 50% ││ 100% ││ │                 [flex-end|
+== skip
+== styles
+0: 0-79 fg=c238 bg=c235
+1: 0-0 fg=c238 bg=c235 | 1-2 fg=c15 bg=c235 | 3-35 fg=c75 bg=c235 | 36-70 fg=c15 bg=c235 | 71-76 fg=c240 bg=c235 | 77-78 fg=c15 bg=c235 | 79-79 fg=c238 bg=c235
+2: 0-79 fg=c238 bg=c235
+3: 0-79 fg=c15 bg=c234
+4: 0-0 fg=c15 bg=c234 | 1-25 fg=c141 bg=c234 | 26-26 fg=c15 bg=c234 | 27-51 fg=c75 bg=c234 | 52-52 fg=c15 bg=c234 | 53-79 fg=c214 bg=c234
+5: 0-0 fg=c15 bg=c234 | 1-1 fg=c141 bg=c234 | 2-24 fg=c15 bg=c234 | 25-25 fg=c141 bg=c234 | 26-26 fg=c15 bg=c234 | 27-27 fg=c75 bg=c234 | 28-50 fg=c15 bg=c234 | 51-51 fg=c75 bg=c234 | 52-52 fg=c15 bg=c234 | 53-53 fg=c214 bg=c234 | 54-79 fg=c15 bg=c234
+6: 0-0 fg=c15 bg=c234 | 1-1 fg=c141 bg=c234 | 2-2 fg=c15 bg=c234 | 3-20 fg=c247 bg=c234 | 21-23 fg=c15 bg=c234 | 24-59 fg=c105 bg=c17 | 60-71 fg=c247 bg=c234 | 72-79 fg=c15 bg=c234
+7: 0-0 fg=c15 bg=c234 | 1-1 fg=c141 bg=c234 | 2-23 fg=c15 bg=c234 | 24-24 fg=c105 bg=c17 | 25-25 fg=c15 bg=c17 | 26-26 fg=c189 bg=c55 | 27-43 fg=c254 bg=c55 | 44-46 fg=c189 bg=c55 | 47-49 fg=c220 bg=c55 | 50-50 fg=c189 bg=c55 | 51-53 fg=c78 bg=c55 | 54-54 fg=c189 bg=c55 | 55-56 fg=c147 bg=c55 | 57-57 fg=c189 bg=c55 | 58-58 fg=c15 bg=c17 | 59-59 fg=c105 bg=c17 | 60-79 fg=c15 bg=c234
+8: 0-0 fg=c15 bg=c234 | 1-1 fg=c141 bg=c234 | 2-2 fg=c15 bg=c234 | 3-16 fg=c148 bg=c234 | 17-23 fg=c15 bg=c234 | 24-24 fg=c105 bg=c17 | 25-58 fg=c15 bg=c17 | 59-59 fg=c105 bg=c17 | 60-66 fg=c15 bg=c234 | 67-73 fg=c78 bg=c234 | 74-79 fg=c203 bg=c234
+9: 0-0 fg=c15 bg=c234 | 1-1 fg=c141 bg=c234 | 2-2 fg=c15 bg=c234 | 3-17 fg=c148 bg=c234 | 18-23 fg=c15 bg=c234 | 24-24 fg=c105 bg=c17 | 25-25 fg=c15 bg=c17 | 26-47 fg=c189 bg=c17 | 48-58 fg=c15 bg=c17 | 59-59 fg=c105 bg=c17 | 60-62 fg=c240 bg=c234 | 63-66 fg=c214 bg=c234 | 67-73 fg=c78 bg=c234 | 74-79 fg=c203 bg=c234
+10: 0-0 fg=c15 bg=c234 | 1-1 fg=c141 bg=c234 | 2-2 fg=c15 bg=c234 | 3-15 fg=c148 bg=c234 | 16-23 fg=c15 bg=c234 | 24-24 fg=c105 bg=c17 | 25-25 fg=c15 bg=c17 | 26-43 fg=c148 bg=c17 | 44-58 fg=c15 bg=c17 | 59-59 fg=c105 bg=c17 | 60-66 fg=c15 bg=c234 | 67-73 fg=c78 bg=c234 | 74-79 fg=c203 bg=c234
+11: 0-0 fg=c15 bg=c234 | 1-1 fg=c141 bg=c234 | 2-2 fg=c15 bg=c234 | 3-19 fg=c240 bg=c234 | 20-23 fg=c15 bg=c234 | 24-24 fg=c105 bg=c17 | 25-58 fg=c15 bg=c17 | 59-59 fg=c105 bg=c17 | 60-79 fg=c15 bg=c234
+12: 0-0 fg=c15 bg=c234 | 1-1 fg=c141 bg=c234 | 2-23 fg=c15 bg=c234 | 24-24 fg=c105 bg=c17 | 25-25 fg=c15 bg=c17 | 26-39 fg=c240 bg=c17 | 40-47 fg=c75 bg=c17 | 48-58 fg=c15 bg=c17 | 59-59 fg=c105 bg=c17 | 60-70 fg=c240 bg=c234 | 71-79 fg=c15 bg=c234
+13: 0-0 fg=c15 bg=c234 | 1-23 fg=c141 bg=c234 | 24-24 fg=c105 bg=c17 | 25-58 fg=c15 bg=c17 | 59-59 fg=c105 bg=c17 | 60-75 fg=c78 bg=c234 | 76-79 fg=c15 bg=c234
+14: 0-23 fg=c15 bg=c234 | 24-24 fg=c105 bg=c17 | 25-25 fg=c15 bg=c17 | 26-47 fg=c135 bg=c17 | 48-58 fg=c15 bg=c17 | 59-59 fg=c105 bg=c17 | 60-79 fg=c15 bg=c234
+15: 0-0 fg=c15 bg=c234 | 1-23 fg=c238 bg=c234 | 24-24 fg=c105 bg=c17 | 25-25 fg=c15 bg=c17 | 26-26 fg=c135 bg=c17 | 27-46 fg=c141 bg=c17 | 47-47 fg=c135 bg=c17 | 48-58 fg=c15 bg=c17 | 59-59 fg=c105 bg=c17 | 60-79 fg=c214 bg=c234
+16: 0-0 fg=c15 bg=c234 | 1-1 fg=c238 bg=c234 | 2-23 fg=c15 bg=c234 | 24-24 fg=c105 bg=c17 | 25-25 fg=c15 bg=c17 | 26-47 fg=c135 bg=c17 | 48-58 fg=c15 bg=c17 | 59-59 fg=c105 bg=c17 | 60-79 fg=c15 bg=c234
+17: 0-0 fg=c15 bg=c234 | 1-1 fg=c238 bg=c234 | 2-2 fg=c15 bg=c234 | 3-15 fg=c247 bg=c234 | 16-23 fg=c15 bg=c234 | 24-24 fg=c105 bg=c17 | 25-58 fg=c15 bg=c17 | 59-59 fg=c105 bg=c17 | 60-79 fg=c203 bg=c234
+18: 0-0 fg=c15 bg=c234 | 1-1 fg=c238 bg=c234 | 2-23 fg=c15 bg=c234 | 24-59 fg=c105 bg=c17 | 60-79 fg=c15 bg=c234
+19: 0-0 fg=c15 bg=c234 | 1-1 fg=c238 bg=c234 | 2-2 fg=c15 bg=c234 | 3-19 fg=c75 bg=c234 | 20-24 fg=c15 bg=c234 | 25-25 fg=c238 bg=c234 | 26-26 fg=c15 bg=c234 | 27-27 fg=c135 bg=c234 | 28-28 fg=c15 bg=c234 | 29-29 fg=c240 bg=c234 | 30-34 fg=c15 bg=c135 | 35-48 fg=c15 bg=c234 | 49-49 fg=c240 bg=c234 | 50-50 fg=c15 bg=c234 | 51-51 fg=c135 bg=c234 | 52-52 fg=c15 bg=c234 | 53-53 fg=c203 bg=c234 | 54-54 fg=c15 bg=c234 | 55-68 fg=c247 bg=c234 | 69-79 fg=c15 bg=c234
+20: 0-0 fg=c15 bg=c234 | 1-1 fg=c238 bg=c234 | 2-2 fg=c15 bg=c234 | 3-19 fg=c78 bg=c234 | 20-24 fg=c15 bg=c234 | 25-25 fg=c238 bg=c234 | 26-26 fg=c15 bg=c234 | 27-27 fg=c135 bg=c234 | 28-28 fg=c15 bg=c234 | 29-49 fg=c240 bg=c234 | 50-50 fg=c15 bg=c234 | 51-51 fg=c135 bg=c234 | 52-52 fg=c15 bg=c234 | 53-53 fg=c203 bg=c234 | 54-79 fg=c15 bg=c234
+21: 0-0 fg=c15 bg=c234 | 1-1 fg=c238 bg=c234 | 2-2 fg=c15 bg=c234 | 3-15 fg=c226 bg=c234 | 16-24 fg=c15 bg=c234 | 25-25 fg=c238 bg=c234 | 26-26 fg=c15 bg=c234 | 27-27 fg=c135 bg=c234 | 28-50 fg=c15 bg=c234 | 51-51 fg=c135 bg=c234 | 52-52 fg=c15 bg=c234 | 53-53 fg=c203 bg=c234 | 54-63 fg=c15 bg=c234 | 64-71 fg=c78 bg=c234 | 72-79 fg=c15 bg=c234
+22: 0-0 fg=c15 bg=c234 | 1-1 fg=c238 bg=c234 | 2-2 fg=c15 bg=c234 | 3-23 fg=c240 bg=c234 | 24-24 fg=c15 bg=c234 | 25-25 fg=c238 bg=c234 | 26-26 fg=c15 bg=c234 | 27-27 fg=c135 bg=c234 | 28-28 fg=c15 bg=c234 | 29-51 fg=c135 bg=c234 | 52-52 fg=c15 bg=c234 | 53-53 fg=c203 bg=c234 | 54-79 fg=c15 bg=c234
+23: 0-0 fg=c15 bg=c234 | 1-1 fg=c238 bg=c234 | 2-24 fg=c15 bg=c234 | 25-25 fg=c238 bg=c234 | 26-26 fg=c15 bg=c234 | 27-27 fg=c135 bg=c234 | 28-28 fg=c15 bg=c234 | 29-29 fg=c135 bg=c234 | 30-34 fg=c141 bg=c234 | 35-36 fg=c135 bg=c234 | 37-41 fg=c141 bg=c234 | 42-43 fg=c135 bg=c234 | 44-49 fg=c141 bg=c234 | 50-51 fg=c135 bg=c234 | 52-52 fg=c15 bg=c234 | 53-53 fg=c203 bg=c234 | 54-70 fg=c15 bg=c234 | 71-79 fg=c214 bg=c234
+== graphics 0

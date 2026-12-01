@@ -140,6 +140,20 @@ fn build_rc(
     encoded_flags: &str,
     debug_profile: bool,
 ) {
+    build_wasm_lib(rc_dir, "oxiscript_rc", &[], target_dir, out_dir, encoded_flags, debug_profile);
+}
+
+/// Build one `wasm32-unknown-unknown` cdylib of the workspace (the runtime, or the 8.N bridge blob) and copy it
+/// to `OUT_DIR` (`<lib>.wasm`, `<lib>_debug.wasm` for the debug profile).
+fn build_wasm_lib(
+    rc_dir: &Path,
+    lib: &str,
+    features: &[&str],
+    target_dir: &Path,
+    out_dir: &Path,
+    encoded_flags: &str,
+    debug_profile: bool,
+) {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let mut cmd = Command::new(cargo);
     cmd.args([
@@ -153,13 +167,18 @@ fn build_rc(
         "--target-dir",
         target_dir.to_str().unwrap(),
     ]);
+    if !features.is_empty() {
+        // linked Rust crates (8.N): the committed lockfile decides the versions; `bridge_fetch` has fetched them
+        // (never the network from inside this nested build)
+        cmd.args(["--features", &features.join(","), "--offline"]);
+    }
     if !debug_profile {
         cmd.arg("--release");
     }
-    if let Ok(off) = std::env::var("CARGO_NET_OFFLINE") {
-        if !off.is_empty() && off != "false" && off != "0" {
-            cmd.arg("--offline");
-        }
+    // R2-01: cargo rejects a repeated `--offline`; add it once, for the bridge build or when the outer build is offline.
+    let net_offline = std::env::var("CARGO_NET_OFFLINE").is_ok_and(|v| !v.is_empty() && v != "false" && v != "0");
+    if net_offline && features.is_empty() {
+        cmd.arg("--offline");
     }
     // Avoid leaking outer clippy/target/workspace flags into the guest wasm32 build.
     for var in [
@@ -188,23 +207,29 @@ fn build_rc(
         cmd.env("CARGO_PROFILE_RELEASE_STRIP", "symbols");
     }
 
-    let status = cmd
+    let mut status = cmd
         .status()
         .expect("failed to invoke cargo to build oxiscript-rc for wasm32-unknown-unknown");
+    if !status.success() && !features.is_empty() {
+        // F5: `--offline` needs the locked crates in the cargo home, and the outer cargo fetched only what the units
+        // it builds need. Fetch the bridge's locked packages (checksums from Cargo.lock) once and retry.
+        bridge_fetch(rc_dir);
+        status = cmd.status().expect("failed to invoke cargo to build the bridge blob");
+    }
     assert!(
         status.success(),
-        "building oxiscript-rc for wasm32-unknown-unknown (debug={debug_profile}) failed (is the target installed?)"
+        "building {lib} for wasm32-unknown-unknown (debug={debug_profile}) failed (is the target installed? for the Rust bridge: are the locked crates fetched, `cargo fetch --locked --target wasm32-unknown-unknown`?)"
     );
 
     let subdir = if debug_profile { "debug" } else { "release" };
     let built = target_dir
         .join("wasm32-unknown-unknown")
         .join(subdir)
-        .join("oxiscript_rc.wasm");
+        .join(format!("{lib}.wasm"));
     let dest_name = if debug_profile {
-        "oxiscript_rc_debug.wasm"
+        format!("{lib}_debug.wasm")
     } else {
-        "oxiscript_rc.wasm"
+        format!("{lib}.wasm")
     };
     let dest = out_dir.join(dest_name);
     let mut bytes = std::fs::read(&built).unwrap_or_else(|e| {
@@ -214,6 +239,60 @@ fn build_rc(
     std::fs::write(&dest, &bytes).unwrap_or_else(|e| {
         panic!("failed to write {}: {e}", dest.display())
     });
+}
+
+/// Version of `name` in the committed `Cargo.lock`. When the lock has several versions (the workspace also uses
+/// `miniz_oxide` 0.8 through `png`), the one `oxiscript-rtbridge` depends on wins.
+fn locked_version(lock: &str, name: &str) -> String {
+    let mut versions: Vec<String> = Vec::new();
+    let mut lines = lock.lines();
+    while let Some(l) = lines.next() {
+        if l == format!("name = \"{name}\"") {
+            if let Some(v) = lines.next().and_then(|v| v.strip_prefix("version = \"")) {
+                versions.push(v.trim_end_matches('"').to_string());
+            }
+        }
+    }
+    if versions.len() > 1 {
+        let mut in_bridge = false;
+        for l in lock.lines() {
+            if l == "name = \"oxiscript-rtbridge\"" {
+                in_bridge = true;
+            } else if in_bridge {
+                if let Some(rest) = l.trim().strip_prefix(&format!("\"{name} ")) {
+                    return rest.trim_end_matches([',', '"']).to_string();
+                }
+                if l.is_empty() {
+                    in_bridge = false;
+                }
+            }
+        }
+    }
+    versions.into_iter().next().unwrap_or_else(|| "(not in Cargo.lock)".to_string())
+}
+
+/// F5: the bridge build is `--locked --offline`, so the crates it needs must already be in the cargo home. If they
+/// are not (a cold `CARGO_HOME`, a per-package build), fetch the bridge's packages (locked: the lockfile's versions
+/// and checksums decide) and retry. Under `CARGO_NET_OFFLINE` nothing is fetched and the build error says what to run.
+fn bridge_fetch(bridge_dir: &Path) {
+    let offline = std::env::var("CARGO_NET_OFFLINE").is_ok_and(|v| !v.is_empty() && v != "false" && v != "0");
+    if offline {
+        // nothing may be downloaded: the failure that follows says what to do
+        return;
+    }
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let status = Command::new(cargo)
+        .args(["fetch", "--locked", "--target", "wasm32-unknown-unknown", "--manifest-path"])
+        .arg(bridge_dir.join("Cargo.toml"))
+        .status();
+    match status {
+        Ok(s) if s.success() => {}
+        other => panic!(
+            "rust-bridge: `cargo fetch --locked --target wasm32-unknown-unknown` for oxiscript-rtbridge failed ({other:?}). \
+             The Rust crates behind `rust:` imports must be downloaded once (network, committed Cargo.lock); \
+             run it by hand, or build without the `rust-bridge` feature."
+        ),
+    }
 }
 
 fn main() {
@@ -251,5 +330,41 @@ fn main() {
     build_rc(&rc_dir, &target_dir, &out_dir, &encoded_flags, false);
     if std::env::var_os("CARGO_FEATURE_DEBUG_RUNTIME").is_some() {
         build_rc(&rc_dir, &target_dir, &out_dir, &encoded_flags, true);
+    }
+    if std::env::var_os("CARGO_FEATURE_RUST_BRIDGE").is_some() {
+        let bridge_dir = manifest_dir.join("../oxiscript-rtbridge");
+        println!("cargo:rerun-if-changed={}", bridge_dir.join("Cargo.toml").display());
+        println!("cargo:rerun-if-changed={}", bridge_dir.join("build.rs").display());
+        emit_rerun_dir(&bridge_dir.join("src"));
+        // The build notice (docs/stages/8.N/implementation-slice1.md, "Trust model"): per linked crate, what runs where.
+        // Versions come from the committed Cargo.lock, so the text names what is really linked (cargo replays the
+        // warnings of a cached build script on every build of this package).
+        let lock = find_upward(&manifest_dir, "Cargo.lock")
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .unwrap_or_default();
+        let v = |name: &str| format!("{name} {}", locked_version(&lock, name));
+        println!("cargo:warning=rust-bridge: linked Rust crates run inside the Wasm sandbox (no syscalls; only granted host: capabilities; unsafe can corrupt only this module's memory; fuel meters CPU)");
+        println!("cargo:warning=rust-bridge: at BUILD time a crate's build script runs natively with full access to this machine. Build scripts in the linked graph: {}, {}, {} (rust:json), and oxiscript-rc (this repo: linker flags only); rust:miniz and rust:regex crates have none; no proc-macros", v("serde_json"), v("serde_core"), v("zmij"));
+        println!("cargo:warning=rust-bridge: rust:miniz = {}, {} (no unsafe outside the crates that forbid it)", v("miniz_oxide"), v("adler2"));
+        println!("cargo:warning=rust-bridge: rust:regex = {}, {}, {}, {}, {} (unsafe in regex, regex-automata, aho-corasick, memchr; regex-syntax forbids it)", v("regex"), v("regex-automata"), v("regex-syntax"), v("aho-corasick"), v("memchr"));
+        println!("cargo:warning=rust-bridge: rust:json = {}, {}, {}, {}, {} (unsafe in all of them)", v("serde_json"), v("serde_core"), v("itoa"), v("zmij"), v("memchr"));
+        println!("cargo:warning=rust-bridge: every blob also links oxiscript-rc and {} (unsafe: they are the runtime and its allocator)", v("dlmalloc"));
+        let flags = encoded_rustflags(&bridge_dir, &workspace_root);
+        let mut profiles = vec![false];
+        if std::env::var_os("CARGO_FEATURE_DEBUG_RUNTIME").is_some() {
+            // F2 (BAD ACTOR 8.N): `rust:` programs must be testable with the debug runtime too
+            profiles.push(true);
+        }
+        for debug in profiles {
+            build_wasm_lib(
+                &bridge_dir,
+                "oxiscript_rtbridge",
+                &["miniz", "regex", "json"],
+                &out_dir.join("bridge-target"),
+                &out_dir,
+                &flags,
+                debug,
+            );
+        }
     }
 }

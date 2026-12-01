@@ -52,7 +52,7 @@ const ORIGIN = {
 
 const SITES = {
   home: { pages: ['index'] },
-  oxiui: { pages: ['index', 'gallery', 'how', 'docs', 'roadmap'] },
+  oxiui: { pages: ['index', 'gallery', 'how', 'docs', 'legacy', 'roadmap'] },
   oxiscript: { pages: ['index', 'ts', 'tour', 'course', 'reference', 'roadmap'] },
 };
 const GALLERY = ['counter', 'state', 'input', 'todo', 'styles', 'showcase'];
@@ -119,6 +119,60 @@ function inline(site, lang, s) {
 }
 const plain = (s) => s.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[`*]/g, '');
 
+// ---------------------------------------------------------------- legacy terminals page, generated from docs/archaic.md
+/** docs/archaic.md (the single source: status tables per level and transport) as page blocks. Never hand-copied: change the document. */
+function archaicPage(lang) {
+  const lines = read(path.join(REPO, 'docs/archaic.md')).replace(/\r\n/g, '\n').split('\n');
+  const blocks = [{ t: 'note', x: T(lang, 'common.docEnglishOnly') }];
+  let title = 'Legacy terminals';
+  let lead = '';
+  let i = 0;
+  const cells = (r) => r.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, '|').trim());
+  while (i < lines.length) {
+    const l = lines[i];
+    let m;
+    if (!l.trim()) { i++; continue; }
+    if ((m = /^# (.*)$/.exec(l))) { title = m[1]; i++; continue; }
+    if ((m = /^(#{2,3}) (.*)$/.exec(l))) { blocks.push({ t: m[1].length === 2 ? 'h2' : 'h3', x: m[2] }); i++; continue; }
+    if (/^```/.test(l)) {
+      const lang2 = l.replace(/^```\s*/, '').trim() || 'text';
+      const code = []; i++;
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) code.push(lines[i++]);
+      i++;
+      blocks.push({ t: 'code', lang: lang2, src: code.join('\n') });
+      continue;
+    }
+    if (/^\|.*\|\s*$/.test(l) && /^\|[\s:|-]+\|?\s*$/.test(lines[i + 1] || '')) {
+      const head = cells(l); i += 2;
+      const rows = [];
+      while (i < lines.length && /^\|.*\|\s*$/.test(lines[i])) rows.push(cells(lines[i++]));
+      blocks.push({ t: 'table', head, rows });
+      continue;
+    }
+    if (/^\s*- /.test(l)) {
+      const items = [];
+      while (i < lines.length && lines[i].trim()) {
+        if (/^\s*- /.test(lines[i])) items.push(lines[i].replace(/^\s*- /, '').trim());
+        else if (items.length) items[items.length - 1] += ' ' + lines[i].trim();
+        i++;
+      }
+      blocks.push({ t: 'ul', items });
+      continue;
+    }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,3} |```|\||\s*- )/.test(lines[i])) para.push(lines[i++].trim());
+    if (!lead) lead = para.join(' '); else blocks.push({ t: 'p', x: para.join(' ') });
+  }
+  blocks.push({ t: 'links', items: [{ label: 'docs/archaic.md', href: 'repo:docs/archaic.md' }] });
+  const desc = lead.replace(/[`*]/g, '').slice(0, 200);
+  return { title: T(lang, 'oxiui.nav.legacy'), h1: title, lead, desc, blocks };
+}
+/** The page object of `<site>.pages.<id>`: from the i18n files, except generated pages. */
+function pageOf(site, lang, id) {
+  if (site === 'oxiui' && id === 'legacy') return archaicPage(lang);
+  return T(lang, `${site}.pages.${id}`);
+}
+
 // ---------------------------------------------------------------- roadmap from docs/roadmap/{oxiui,oxiscript}.md
 // Both files carry a table `Stage | Status | Merged` (id in the first cell, status todo/idea/blocked/in-progress/done,
 // `date, hash` or an em dash). oxiui.md also has a Done table `Stage | What | ... | Merged` (a row there is done).
@@ -174,7 +228,7 @@ function splitStage(cell) {
   const first = c.split(/\s+/)[0];
   return STAGE_ID.test(first) ? { id: first, title: c.slice(first.length).trim() } : { id: c, title: '' };
 }
-const stateOfStatus = (status) => (/^done\b/.test(status) ? 'done' : /^in[- ]progress\b/.test(status) ? 'active' : 'planned');
+const stateOfStatus = (status) => (/^done\b/.test(status) ? 'done' : /^in[- ](progress|review)\b/.test(status) ? 'active' : 'planned');
 const groupState = (stages) => {
   if (stages.length && stages.every((s) => s.state === 'done')) return 'done';
   return stages.some((s) => s.state !== 'planned') ? 'active' : 'planned';
@@ -760,7 +814,7 @@ function buildPagesJson(site, extraPages, media) {
   const dirs = new Set(['demos', ...LANGS]);
   for (const lang of LANGS) {
     for (const id of SITES[site].pages) {
-      const page = T(lang, `${site}.pages.${id}`);
+      const page = pageOf(site, lang, id);
       pages[`${lang}/${id}.thtml`] = thtmlPage(site, lang, id, page, false, media);
       pages[`${lang}/${id}_mobile.thtml`] = thtmlPage(site, lang, id, page, true, media);
     }
@@ -852,7 +906,7 @@ function buildSite(site) {
   const urls = [];
   for (const lang of LANGS) {
     for (const id of SITES[site].pages) {
-      const page = T(lang, `${site}.pages.${id}`);
+      const page = pageOf(site, lang, id);
       const pctx = { ...ctx };
       if (!(site === 'oxiscript' && id === 'index')) delete pctx.extraScript;
       const dir = path.join(out, pagePath(lang, id));

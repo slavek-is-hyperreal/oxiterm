@@ -1,0 +1,53 @@
+size 80x24
+== glyphs
+|┌──────────────────────────────────────────────────────────────────────────────┐|
+|│  ⬡ OxiTerm|  Build TUI apps like websites ● livessh ssh.slavekm.pl -p 20236  │|
+|└──────────────────────────────────────────────────────────────────────────────┘|
+||
+| Server-side Rendered TUI Engine|
+||
+| Write declarative THTML & TCSS|
+| templates. Render identical reactive|
+| interfaces over SSH and Web.                        ▀██████████████▀|
+|                                                     ████████████████|
+| ┌──────────────────────────────────────┐            ███▀███▀████████|
+| │                                      │            █████▀█▀▀▀█▀█▀██|
+| │ 1. Zero Client Install               │            █████████▀▀██▀██|
+| │ Works in standard terminal emulators │            ███▀▀███▀▀██▀▀▀█|
+| │ over SSH.                            │            ████████████████|
+| │                                      │            ▀██████████████▀|
+| └──────────────────────────────────────┘      Select a section to explore:|
+||
+| ┌──────────────────────────────────────┐   ╭───────────────╮ ╭───────────────╮|
+| │                                      │   │               │ │               │|
+| │ 2. 1 Application, 3 Projections      │   │               │ │               │|
+| │ Seamless rendering across SSH, Web,  │   │ Live Demos    │ │ 3 Step Guide  │|
+| │ and Mobile TUI.                      │   ╰───────────────╯ ╰───────────────╯|
+| │                                      │|
+== skip
+== styles
+0: 0-79 fg=c235 bg=c234
+1: 0-0 fg=c235 bg=c234 | 1-2 fg=c15 bg=c234 | 3-11 fg=c75 bg=c234 | 12-42 fg=c247 bg=c234 | 43-43 fg=c15 bg=c234 | 44-49 fg=c78 bg=c234 | 50-76 fg=c75 bg=c234 | 77-78 fg=c15 bg=c234 | 79-79 fg=c235 bg=c234
+2: 0-79 fg=c235 bg=c234
+3: 0-79 fg=c15 bg=c233
+4: 0-0 fg=c15 bg=c233 | 1-31 fg=c231 bg=c233 | 32-79 fg=c15 bg=c233
+5: 0-79 fg=c15 bg=c233
+6: 0-0 fg=c15 bg=c233 | 1-40 fg=c247 bg=c233 | 41-79 fg=c15 bg=c233
+7: 0-0 fg=c15 bg=c233 | 1-40 fg=c247 bg=c233 | 41-79 fg=c15 bg=c233
+8: 0-0 fg=c15 bg=c233 | 1-40 fg=c247 bg=c233 | 41-52 fg=c15 bg=c233 | 53-53 fg=c218 bg=c234 | 54-67 fg=c234 bg=reset | 68-68 fg=c218 bg=c234 | 69-79 fg=c15 bg=c233
+9: 0-52 fg=c15 bg=c233 | 53-68 fg=c234 bg=reset | 69-79 fg=c15 bg=c233
+10: 0-0 fg=c15 bg=c233 | 1-40 fg=c235 bg=c233 | 41-52 fg=c15 bg=c233 | 53-55 fg=c234 bg=reset | 56-56 fg=c234 bg=c141 | 57-58 fg=c141 bg=reset | 59-59 fg=c234 bg=reset | 60-60 fg=c104 bg=c60 | 61-68 fg=c234 bg=reset | 69-79 fg=c15 bg=c233
+11: 0-0 fg=c15 bg=c233 | 1-1 fg=c235 bg=c233 | 2-39 fg=c15 bg=c233 | 40-40 fg=c235 bg=c233 | 41-52 fg=c15 bg=c233 | 53-55 fg=c234 bg=reset | 56-57 fg=c141 bg=reset | 58-58 fg=c97 bg=c233 | 59-59 fg=c141 bg=reset | 60-60 fg=c141 bg=c104 | 61-61 fg=c224 bg=c234 | 62-62 fg=c234 bg=c236 | 63-63 fg=c224 bg=reset | 64-64 fg=c224 bg=c234 | 65-65 fg=c234 bg=reset | 66-66 fg=c234 bg=c224 | 67-68 fg=c234 bg=reset | 69-79 fg=c15 bg=c233
+12: 0-0 fg=c15 bg=c233 | 1-1 fg=c235 bg=c233 | 2-2 fg=c15 bg=c233 | 3-24 fg=c75 bg=c233 | 25-39 fg=c15 bg=c233 | 40-40 fg=c235 bg=c233 | 41-52 fg=c15 bg=c233 | 53-55 fg=c234 bg=reset | 56-59 fg=c141 bg=reset | 60-61 fg=c234 bg=reset | 62-62 fg=c243 bg=c234 | 63-63 fg=c224 bg=c234 | 64-65 fg=c234 bg=reset | 66-66 fg=c224 bg=c234 | 67-68 fg=c234 bg=reset | 69-79 fg=c15 bg=c233
+13: 0-0 fg=c15 bg=c233 | 1-1 fg=c235 bg=c233 | 2-2 fg=c15 bg=c233 | 3-38 fg=c240 bg=c233 | 39-39 fg=c15 bg=c233 | 40-40 fg=c235 bg=c233 | 41-52 fg=c15 bg=c233 | 53-55 fg=c234 bg=reset | 56-56 fg=c141 bg=c234 | 57-57 fg=c233 bg=c141 | 58-58 fg=c141 bg=reset | 59-60 fg=c234 bg=reset | 61-61 fg=c234 bg=c244 | 62-62 fg=c234 bg=c95 | 63-64 fg=c234 bg=reset | 65-65 fg=c234 bg=c138 | 66-66 fg=c234 bg=c238 | 67-67 fg=c234 bg=c138 | 68-68 fg=c234 bg=reset | 69-79 fg=c15 bg=c233
+14: 0-0 fg=c15 bg=c233 | 1-1 fg=c235 bg=c233 | 2-2 fg=c15 bg=c233 | 3-38 fg=c240 bg=c233 | 39-39 fg=c15 bg=c233 | 40-40 fg=c235 bg=c233 | 41-52 fg=c15 bg=c233 | 53-68 fg=c234 bg=reset | 69-79 fg=c15 bg=c233
+15: 0-0 fg=c15 bg=c233 | 1-1 fg=c235 bg=c233 | 2-39 fg=c15 bg=c233 | 40-40 fg=c235 bg=c233 | 41-52 fg=c15 bg=c233 | 53-53 fg=c234 bg=c218 | 54-67 fg=c234 bg=reset | 68-68 fg=c234 bg=c218 | 69-79 fg=c15 bg=c233
+16: 0-0 fg=c15 bg=c233 | 1-40 fg=c235 bg=c233 | 41-46 fg=c15 bg=c233 | 47-74 fg=c243 bg=c233 | 75-79 fg=c15 bg=c233
+17: 0-79 fg=c15 bg=c233
+18: 0-0 fg=c15 bg=c233 | 1-40 fg=c235 bg=c233 | 41-43 fg=c15 bg=c233 | 44-60 fg=c75 bg=c233 | 61-61 fg=c15 bg=c233 | 62-78 fg=c78 bg=c233 | 79-79 fg=c15 bg=c233
+19: 0-0 fg=c15 bg=c233 | 1-1 fg=c235 bg=c233 | 2-39 fg=c15 bg=c233 | 40-40 fg=c235 bg=c233 | 41-43 fg=c15 bg=c233 | 44-44 fg=c75 bg=c233 | 45-59 fg=c15 bg=c233 | 60-60 fg=c75 bg=c233 | 61-61 fg=c15 bg=c233 | 62-62 fg=c78 bg=c233 | 63-77 fg=c15 bg=c233 | 78-78 fg=c78 bg=c233 | 79-79 fg=c15 bg=c233
+20: 0-0 fg=c15 bg=c233 | 1-1 fg=c235 bg=c233 | 2-2 fg=c15 bg=c233 | 3-33 fg=c78 bg=c233 | 34-39 fg=c15 bg=c233 | 40-40 fg=c235 bg=c233 | 41-43 fg=c15 bg=c233 | 44-44 fg=c75 bg=c233 | 45-59 fg=c15 bg=c233 | 60-60 fg=c75 bg=c233 | 61-61 fg=c15 bg=c233 | 62-62 fg=c78 bg=c233 | 63-77 fg=c15 bg=c233 | 78-78 fg=c78 bg=c233 | 79-79 fg=c15 bg=c233
+21: 0-0 fg=c15 bg=c233 | 1-1 fg=c235 bg=c233 | 2-2 fg=c15 bg=c233 | 3-38 fg=c240 bg=c233 | 39-39 fg=c15 bg=c233 | 40-40 fg=c235 bg=c233 | 41-43 fg=c15 bg=c233 | 44-44 fg=c75 bg=c233 | 45-45 fg=c15 bg=c233 | 46-55 fg=c240 bg=c233 | 56-59 fg=c15 bg=c233 | 60-60 fg=c75 bg=c233 | 61-61 fg=c15 bg=c233 | 62-62 fg=c78 bg=c233 | 63-63 fg=c15 bg=c233 | 64-75 fg=c240 bg=c233 | 76-77 fg=c15 bg=c233 | 78-78 fg=c78 bg=c233 | 79-79 fg=c15 bg=c233
+22: 0-0 fg=c15 bg=c233 | 1-1 fg=c235 bg=c233 | 2-2 fg=c15 bg=c233 | 3-38 fg=c240 bg=c233 | 39-39 fg=c15 bg=c233 | 40-40 fg=c235 bg=c233 | 41-43 fg=c15 bg=c233 | 44-60 fg=c75 bg=c233 | 61-61 fg=c15 bg=c233 | 62-78 fg=c78 bg=c233 | 79-79 fg=c15 bg=c233
+23: 0-0 fg=c15 bg=c233 | 1-1 fg=c235 bg=c233 | 2-39 fg=c15 bg=c233 | 40-40 fg=c235 bg=c233 | 41-79 fg=c15 bg=c233
+== graphics 0

@@ -85,6 +85,12 @@ pub struct EventLoop {
     pub dbus_bridge: Option<oxiterm_a11y::DBusBridge>,
     /// Last ARIA-mirror JSON and the exact inputs it was built from (stage 5.1c).
     aria_cache: oxiterm_a11y::AriaCache,
+    /// Line editor and print state of the `A5` teletype level (idle at every other level).
+    pub teletype: crate::teletype::Teletype,
+    /// The render that is about to run was caused by a keystroke of the `A5` line editor.
+    teletype_solicited: bool,
+    /// Bumped whenever the document is replaced (navigation). A5 menu numbers are bound to it.
+    page_gen: u64,
     /// Correlation table maps child nodes to parent IDs.
     pub parent_map: HashMap<NodeId, NodeId>,
     /// Active interactive nodes array.
@@ -393,6 +399,9 @@ impl EventLoop {
             page_source,
             dbus_bridge: None,
             aria_cache: oxiterm_a11y::AriaCache::new(),
+            teletype: crate::teletype::Teletype::new(),
+            teletype_solicited: false,
+            page_gen: 0,
             parent_map: HashMap::new(),
             focusable_nodes: Vec::new(),
             focused_node: None,
@@ -450,6 +459,7 @@ impl EventLoop {
     /// after a document swap.
     pub fn update_doc(&mut self, new_doc: THTMLDocument) {
         self.doc = new_doc;
+        self.page_gen = self.page_gen.wrapping_add(1);
         self.for_template_cache.clear();
         self.active_drag = None;
         self.input_caret = None;
@@ -1167,6 +1177,9 @@ impl EventLoop {
     }
 
     pub fn handle_mouse_event(&mut self, mut mouse: oxiterm_proto::input::MouseInput) -> bool {
+        if !self.session.terminal_profile.read().archaic_level.allows_mouse() {
+            return false;
+        }
         let dims = *self.session.dims.read();
         tracing::trace!("Received MouseEvent: col={}, row={}, action={:?}", mouse.col, mouse.row, mouse.action);
 
@@ -1223,6 +1236,9 @@ impl EventLoop {
     /// `.riv` hover/click) get its floor, clamped at zero. A point left of or above the page
     /// is negative in layout space and hits nothing (the cell path clamps it to cell 0).
     pub fn handle_pointer_event(&mut self, pointer: oxiterm_proto::input::PointerInput) -> bool {
+        if !self.session.terminal_profile.read().archaic_level.allows_mouse() {
+            return false;
+        }
         let dims = *self.session.dims.read();
         tracing::trace!("Received PointerEvent: x={}, y={}, action={:?}", pointer.x, pointer.y, pointer.action);
         match pointer.button {
@@ -1604,6 +1620,10 @@ impl EventLoop {
     /// Drags are input-driven and do not wake at 60 fps without motion (F-02).
     /// Returns `(cadence_active, transitions_active)`.
     fn activity(&self) -> (bool, bool) {
+        // A5 prints text only: no media animation or transition ever needs a frame.
+        if self.session.terminal_profile.read().archaic_level.is_line_oriented() {
+            return (false, false);
+        }
         let has_active_transitions = self.animation_controller.has_active();
         let has_media_animations = self.has_active_animations();
         (has_media_animations || has_active_transitions, has_active_transitions)
@@ -1766,9 +1786,111 @@ impl EventLoop {
 
     /// Handles one input event (everything the old receive loop did per event).
     fn process_event(&mut self, event: InputEvent) -> EventOutcome {
-        let mut needs_render = false;
         self.host.touch_activity();
-        let is_input_focused = self.focused_node
+        // A5 (teletype): typed characters feed the line editor, never the page's key handling
+        // ('q' is not quit, Space is not scroll, Tab is not focus). Everything else (patches,
+        // navigation, resize) takes the normal path below and ends in a printed page.
+        if self.session.terminal_profile.read().archaic_level.is_line_oriented() {
+            match event {
+                InputEvent::KeyPress(key) => return self.teletype_key(key.codepoint),
+                InputEvent::TextInput(text) => {
+                    let mut outcome = EventOutcome::Handled { needs_render: false };
+                    for ch in text.chars() {
+                        outcome = self.teletype_key(ch);
+                        if matches!(outcome, EventOutcome::Quit) {
+                            break;
+                        }
+                    }
+                    return outcome;
+                }
+                other => return self.process_event_normal(other),
+            }
+        }
+        self.process_event_normal(event)
+    }
+
+    /// One typed character at the `A5` level: echo it, and run the line when Enter completes it.
+    fn teletype_key(&mut self, ch: char) -> EventOutcome {
+        use crate::teletype::{ChoiceKind, Command};
+        let (echo, cmd) = self.teletype.key(ch);
+        if !echo.is_empty() {
+            let _ = self.frame_sink.send_teletype(&echo);
+        }
+        let Some(cmd) = cmd else { return EventOutcome::Handled { needs_render: false } };
+        match cmd {
+            Command::None => EventOutcome::Handled { needs_render: false },
+            Command::Quit => EventOutcome::Quit,
+            Command::Redraw => {
+                self.teletype_solicited = true;
+                EventOutcome::Handled { needs_render: true }
+            }
+            Command::Activate(n) => {
+                let Some(choice) = self.teletype.choices.get(n - 1).cloned() else {
+                    return EventOutcome::Handled { needs_render: false };
+                };
+                // The menu on paper may be older than the page (a navigation inside the print
+                // gap reuses NodeIds): refuse a number whose menu is not of the current page.
+                if self.teletype.printed_gen != self.page_gen || !self.focusable_nodes.contains(&choice.id) {
+                    self.teletype.force_reprint();
+                    let _ = self.frame_sink.send_teletype(b"The page has changed; printing it again.\r\n");
+                    self.teletype_solicited = true;
+                    return EventOutcome::Handled { needs_render: true };
+                }
+                if matches!(choice.kind, ChoiceKind::Input { .. }) {
+                    // The value prompt is already on paper; the next line is the value.
+                    return EventOutcome::Handled { needs_render: false };
+                }
+                self.focused_node = Some(choice.id);
+                self.input_caret = None;
+                match self.get_htmx_node_and_target(choice.id) {
+                    Some((node_id, target)) => {
+                        if let Some(url) = target.strip_prefix("open:") {
+                            // SSH cannot open a browser; show where it would go (printable, capped).
+                            let msg = format!("This opens a web address, not possible here: {}\r\n> ", crate::teletype::ascii(&url.chars().take(120).collect::<String>()));
+                            let _ = self.frame_sink.send_teletype(msg.as_bytes());
+                            return EventOutcome::Handled { needs_render: false };
+                        }
+                        self.handle_htmx_target(node_id, &target);
+                    }
+                    None => {
+                        let _ = self.frame_sink.send_teletype(b"Nothing happens.\r\n> ");
+                        return EventOutcome::Handled { needs_render: false };
+                    }
+                }
+                self.teletype_solicited = true;
+                EventOutcome::Handled { needs_render: true }
+            }
+            Command::SetValue { id, value } => {
+                let Some(value) = value else {
+                    let _ = self.frame_sink.send_teletype(b"(kept)\r\n> ");
+                    // A page print held back while the value was typed comes out now.
+                    self.teletype_solicited = true;
+                    return EventOutcome::Handled { needs_render: true };
+                };
+                if self.teletype.printed_gen != self.page_gen || !self.focusable_nodes.contains(&id) {
+                    self.teletype.force_reprint();
+                    let _ = self.frame_sink.send_teletype(b"The page has changed; printing it again.\r\n");
+                    self.teletype_solicited = true;
+                    return EventOutcome::Handled { needs_render: true };
+                }
+                self.focused_node = Some(id);
+                self.input_caret = None;
+                let key = self.doc.get_node(id).and_then(|n| n.attrs.bind_value.clone());
+                if let Some(key) = key {
+                    self.session.state.write().set(key, crate::state::StateValue::Str(String::new()));
+                }
+                if !value.is_empty() {
+                    self.apply_text_to_focused_input(&value);
+                }
+                self.script.observe_external_state(&*self.session.state.read());
+                self.teletype_solicited = true;
+                EventOutcome::Handled { needs_render: true }
+            }
+        }
+    }
+
+    fn process_event_normal(&mut self, event: InputEvent) -> EventOutcome {
+        let mut needs_render = false;        let is_input_focused = self.focused_node
             .and_then(|id| self.doc.get_node(id))
             .map(|node| node.tag == oxiterm_proto::dom::NodeTag::Input)
             .unwrap_or(false);
@@ -1866,10 +1988,12 @@ impl EventLoop {
             // check_input() is moved inside the character-input else-branch only.
             InputEvent::KeyPress(key) => {
 
+                let is_shift_tab = key.codepoint == '\t' && key.modifiers.shift;
                 let is_nav_forward = key.codepoint == '\u{F701}'
                     || key.codepoint == '\u{F702}'
-                    || key.codepoint == '\t';
-                let is_nav_backward = key.codepoint == '\u{F700}'
+                    || (key.codepoint == '\t' && !key.modifiers.shift);
+                let is_nav_backward = is_shift_tab
+                    || key.codepoint == '\u{F700}'
                     || key.codepoint == '\u{F703}';
 
                 if is_nav_forward || is_nav_backward {
@@ -1955,8 +2079,13 @@ impl EventLoop {
                 }
             }
             InputEvent::CapabilityResponse(raw) => {
-                info!("Received DA1 response: {}", String::from_utf8_lossy(&raw));
-                self.session.terminal_profile.write().parse_da1_response(&raw);
+                info!("Received DA1 response: {}", raw.escape_ascii());
+                let mut profile = self.session.terminal_profile.write();
+                let before = profile.archaic_level;
+                profile.parse_da1_response(&raw);
+                if profile.archaic_level != before {
+                    needs_render = true;
+                }
             }
             InputEvent::Xoff => { self.output_paused = true; }
             InputEvent::Xon => { self.output_paused = false; needs_render = true; }
@@ -2044,11 +2173,38 @@ impl EventLoop {
         if self.layout_engine.mode() != want_mode {
             self.layout_engine = LayoutEngine::with_mode(want_mode);
         }
+        let archaic_level = self.session.terminal_profile.read().archaic_level;
+        self.layout_engine.set_static_draggable(!archaic_level.allows_mouse());
+        let teletype_level = archaic_level.is_line_oriented();
+        // A5 prints the whole page: laid out at the line width, with no viewport minimum height.
+        let layout_cols = if teletype_level { crate::teletype::page_width(dims.cols) } else { dims.cols };
         // The viewport is the root's minimum height; content can grow past it.
-        self.layout_engine.set_viewport_rows(dims.rows);
+        self.layout_engine.set_viewport_rows(if teletype_level { 1 } else { dims.rows });
         let state_guard = self.session.state.read();
-        if let Ok(layout) = self.layout_engine.compute(&mut self.doc, dims.cols, self.scroll_offset, Some(&*state_guard)) {
+        if let Ok(layout) = self.layout_engine.compute(&mut self.doc, layout_cols, if teletype_level { 0 } else { self.scroll_offset }, Some(&*state_guard)) {
         self.total_height = layout.total_height;
+
+        if teletype_level {
+            let mut profile = self.session.terminal_profile.read().clone();
+            profile.is_web = false;
+            profile.playback_scope = self.session.id as u64;
+            let base_dir = self.source_path.as_ref().and_then(|p| p.parent());
+            let app_base_dir = self.session.app_base_dir.read().clone();
+            let page = crate::teletype::build_page(
+                &self.doc, &layout, &profile, base_dir, app_base_dir.as_deref(),
+                &self.focusable_nodes, &*state_guard, layout_cols,
+            );
+            let solicited = std::mem::take(&mut self.teletype_solicited);
+            if let Some(bytes) = self.teletype.prepare_page(page, self.now, solicited, self.page_gen) {
+                let written = matches!(self.frame_sink.send_teletype(&bytes), Ok(true));
+                // A dropped print must not switch the menu: the paper still shows the old page.
+                self.teletype.commit(written);
+                if written {
+                    self.frame_limiter.record_frame(self.now);
+                }
+            }
+            return;
+        }
 
         let has_scroll = self.total_height > dims.rows;
         let viewport_h = if has_scroll {
@@ -5350,5 +5506,366 @@ mod tests {
         });
         assert_ne!(reg.get_or_create(scope, &resolved).toggled, before);
         reg.drop_scope(scope);
+    }
+
+    #[test]
+    fn test_archaic_a3_a4_mouseless_static_draggable_and_tab_enter() {
+        use crate::clock::MonoTime;
+        use oxiterm_proto::input::{KeyEvent, KeyKind, KeyModifiers, MouseAction, MouseButton, MouseInput};
+        use oxiterm_proto::style::ArchaicLevel;
+
+        let src = r#"
+<box style="flex-direction: column; width: 80; height: 24;">
+    <box style="height: 5;">
+        <button event-htmx="inc:main_clicks">MainBtn</button>
+    </box>
+    <box draggable="true" style="position: absolute; top: 0; left: 0; width: 30; height: 4;">
+        <button event-htmx="inc:win_clicks">WinBtn</button>
+    </box>
+</box>"#;
+
+        for level in [ArchaicLevel::A3, ArchaicLevel::A4] {
+            let session = test_session();
+            *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+            session.terminal_profile.write().apply_archaic_level(level);
+            let doc = oxiterm_renderer::parser::THTMLParser::parse(src).unwrap();
+            let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+            el.prepare_session();
+            el.tick(MonoTime::from_millis(100));
+
+            let layout = el.layout_engine.last_layout.as_ref().expect("layout computed");
+            let win_id = el.doc.arena.iter().find(|(_, n)| n.attrs.draggable == Some(true)).unwrap().0;
+            let win_rect = layout.nodes[&win_id];
+            // Placed statically after the 5-row main box, NOT overlapping at (0, 0).
+            assert!(win_rect.y >= 5.0, "{level}: draggable window should be in-flow static, got y={}", win_rect.y);
+
+            // Mouse clicks and drags are ignored at A3/A4.
+            assert!(!el.handle_mouse_event(MouseInput {
+                col: 2, row: 1, button: MouseButton::Left, action: MouseAction::Press, modifiers: Default::default(),
+            }));
+            assert!(el.active_drag.is_none());
+
+            // Everything is reachable via Tab/Shift+Tab/Enter.
+            assert_eq!(el.focused_node, Some(el.focusable_nodes[0]));
+            el.handle_event(InputEvent::KeyPress(KeyEvent {
+                codepoint: '\r', modifiers: KeyModifiers::default(), kind: KeyKind::Press,
+            }), MonoTime::from_millis(200));
+            assert_eq!(session.state.read().get("main_clicks").map(|v| v.to_string()), Some("1".to_string()));
+
+            el.handle_event(InputEvent::KeyPress(KeyEvent {
+                codepoint: '\t', modifiers: KeyModifiers::default(), kind: KeyKind::Press,
+            }), MonoTime::from_millis(250));
+            el.handle_event(InputEvent::KeyPress(KeyEvent {
+                codepoint: '\r', modifiers: KeyModifiers::default(), kind: KeyKind::Press,
+            }), MonoTime::from_millis(300));
+            assert_eq!(session.state.read().get("win_clicks").map(|v| v.to_string()), Some("1".to_string()));
+
+            // Shift+Tab cycles backward back to MainBtn.
+            el.handle_event(InputEvent::KeyPress(KeyEvent {
+                codepoint: '\t', modifiers: KeyModifiers { shift: true, ..Default::default() }, kind: KeyKind::Press,
+            }), MonoTime::from_millis(350));
+            assert_eq!(el.focused_node, Some(el.focusable_nodes[0]));
+        }
+    }
+
+    /// Sink that only records what the `A5` level writes.
+    struct TeletypeSink(Arc<parking_lot::Mutex<Vec<u8>>>);
+    impl oxiterm_renderer::FrameSink for TeletypeSink {
+        fn send_frame(&mut self, _f: &CellBuffer, _b: &CellBuffer) -> anyhow::Result<bool> {
+            panic!("A5 must never draw a cell frame");
+        }
+        fn send_teletype(&mut self, bytes: &[u8]) -> anyhow::Result<bool> {
+            self.0.lock().extend_from_slice(bytes);
+            Ok(true)
+        }
+    }
+
+    fn a5_loop(src: &str) -> (EventLoop, Arc<SessionState>, Arc<parking_lot::Mutex<Vec<u8>>>) {
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.terminal_profile.write().resolve_archaic(Some("dumb"), None, oxiterm_proto::style::ArchaicPolicy::Auto);
+        assert_eq!(session.terminal_profile.read().archaic_level, oxiterm_proto::style::ArchaicLevel::A5);
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        let out = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        el.frame_sink = Box::new(TeletypeSink(out.clone()));
+        el.prepare_session();
+        el.tick(crate::clock::MonoTime::from_millis(100));
+        (el, session, out)
+    }
+
+    fn a5_type(el: &mut EventLoop, line: &str, at_ms: u64) -> StepOutcome {
+        use oxiterm_proto::input::{KeyEvent, KeyKind, KeyModifiers};
+        let mut last = StepOutcome::Continue;
+        for c in line.chars().chain(std::iter::once('\r')) {
+            last = el.handle_event(
+                InputEvent::KeyPress(KeyEvent { codepoint: c, modifiers: KeyModifiers::default(), kind: KeyKind::Press }),
+                crate::clock::MonoTime::from_millis(at_ms),
+            );
+            if matches!(last, StepOutcome::Quit) {
+                break;
+            }
+        }
+        el.tick(crate::clock::MonoTime::from_millis(at_ms + 40));
+        last
+    }
+
+    fn take(out: &Arc<parking_lot::Mutex<Vec<u8>>>) -> String {
+        let b = std::mem::take(&mut *out.lock());
+        assert!(!b.contains(&0x1b), "A5 wrote an escape byte: {:?}", String::from_utf8_lossy(&b));
+        String::from_utf8(b).unwrap()
+    }
+
+    #[test]
+    fn test_a5_teletype_numbered_choices_input_and_reprint() {
+        let src = r#"
+<box style="flex-direction: column; width: 60; height: 12;">
+    <text>Teletype shop</text>
+    <text bind-state="clicks">0</text>
+    <button event-htmx="inc:clicks">Add one</button>
+    <input bind-value="name" placeholder="Your name"></input>
+    <text bind-state="name"></text>
+    <box event-htmx="quit_demo:x"><text>Other action</text></box>
+</box>"#;
+        let (mut el, session, out) = a5_loop(src);
+        let first = take(&out);
+        assert!(first.contains("Teletype shop"), "{first}");
+        assert!(first.contains("button: Add one") && first.contains("input: Your name") && first.contains("action: Other action"), "{first}");
+        assert!(first.ends_with("> "), "{first:?}");
+
+        // `1` activates the button: the counter changes and the whole page is printed again.
+        a5_type(&mut el, "1", 1000);
+        assert_eq!(session.state.read().get("clicks").map(|v| v.to_string()), Some("1".to_string()));
+        let again = take(&out);
+        assert!(again.contains("Teletype shop") && again.contains("Choices:"), "{again}");
+
+        // `q` as the first character of a line is not an instant quit and not a scroll key.
+        // The input: `2` prompts, the next line is the value.
+        a5_type(&mut el, "2", 2000);
+        let prompt = take(&out);
+        assert!(prompt.contains("value: "), "{prompt}");
+        a5_type(&mut el, "quincy", 2100);
+        assert_eq!(session.state.read().get("name").map(|v| v.to_string()), Some("quincy".to_string()));
+        let shown = take(&out);
+        assert!(shown.contains("quincy"), "{shown}");
+
+        // Bad numbers are explained, `r` prints again, Enter alone only re-prompts.
+        a5_type(&mut el, "42", 4000);
+        assert!(take(&out).contains("No such choice"));
+        a5_type(&mut el, "r", 4100);
+        assert!(take(&out).contains("Teletype shop"));
+        a5_type(&mut el, "", 4200);
+        assert_eq!(take(&out), "\r\n> ");
+
+        // Quit.
+        assert!(matches!(a5_type(&mut el, "q", 5000), StepOutcome::Quit));
+    }
+
+    #[test]
+    fn test_a5_ignores_mouse_and_scroll_and_page_keys() {
+        use oxiterm_proto::input::{MouseAction, MouseButton, MouseInput};
+        let src = r#"<box style="width: 40; height: 4;"><button event-htmx="inc:c">Go</button></box>"#;
+        let (mut el, session, out) = a5_loop(src);
+        take(&out);
+        assert!(!el.handle_mouse_event(MouseInput { col: 2, row: 1, button: MouseButton::Left, action: MouseAction::Press, modifiers: Default::default() }));
+        for ev in [InputEvent::ScrollDown, InputEvent::ScrollUp] {
+            el.handle_event(ev, crate::clock::MonoTime::from_millis(300));
+        }
+        el.tick(crate::clock::MonoTime::from_millis(400));
+        assert!(session.state.read().get("c").is_none(), "nothing was activated");
+        assert_eq!(take(&out), "", "no output without a change");
+        assert_eq!(el.next_deadline(crate::clock::MonoTime::from_millis(400)), None, "an idle A5 session has no timers");
+    }
+
+    // ---- BAD ACTOR 2026-11-30 (U.Archaic A5) ----
+
+    fn bad_actor_plain(bytes: &[u8]) -> bool {
+        bytes.iter().all(|&b| b == b'\r' || b == b'\n' || b == 8 || (0x20..0x7f).contains(&b))
+    }
+
+    fn bad_actor_key(el: &mut EventLoop, c: char, at_ms: u64) -> StepOutcome {
+        use oxiterm_proto::input::{KeyEvent, KeyKind, KeyModifiers};
+        el.handle_event(
+            InputEvent::KeyPress(KeyEvent { codepoint: c, modifiers: KeyModifiers::default(), kind: KeyKind::Press }),
+            crate::clock::MonoTime::from_millis(at_ms),
+        )
+    }
+
+    /// Feeds raw SSH bytes through the real input decoder (as `ssh/reactor.rs` does) into the loop.
+    fn bad_actor_feed_raw(el: &mut EventLoop, bytes: &[u8], at_ms: u64) {
+        let mut dec = oxiterm_proto::input::decoder::InputStateMachine::new();
+        for (i, ev) in dec.feed_slice(bytes).into_iter().enumerate() {
+            el.handle_event(ev, crate::clock::MonoTime::from_millis(at_ms + i as u64));
+        }
+    }
+
+    /// A-01: the line editor echoes every typed character as its UTF-8 bytes. Typing `é`,
+    /// U+202E (RIGHT-TO-LEFT OVERRIDE) or U+2028 writes non-ASCII bytes to the dumb terminal,
+    /// breaking the A5 output alphabet (printable ASCII + CR LF BS). U+202E is `Cf`, not
+    /// `is_control`, so the bidi override goes out raw (catalogue 4.1). Same for the echo of a
+    /// non-password input value.
+    #[test]
+    fn bad_actor_a5_echo_is_printable_ascii_only() {
+        let (mut el, _session, out) = a5_loop(r#"<box style="width: 40; height: 4;"><button event-htmx="inc:c">Go</button></box>"#);
+        take(&out);
+        // Raw UTF-8 bytes as an SSH client sends them, through the real decoder.
+        bad_actor_feed_raw(&mut el, "\u{e9}\u{202e}\u{2028}\u{feff}\u{1f600}".as_bytes(), 200);
+        let b = std::mem::take(&mut *out.lock());
+        assert!(bad_actor_plain(&b), "A5 echoed non-ASCII bytes: {b:?}");
+    }
+
+    /// A-02: a terminal that sends CR LF for Enter (telnet-style dumb terminals, `printf
+    /// '2\r\n'` over `ssh -tt`) can never set an input: the CR submits `2` and opens the value
+    /// prompt, the LF submits an empty line in value mode = "(kept)". CR LF must count as one
+    /// Enter (and CR NUL likewise).
+    #[test]
+    fn bad_actor_a5_crlf_enter_cannot_set_a_value() {
+        let (mut el, session, out) = a5_loop(
+            r#"<box style="flex-direction: column; width: 40; height: 6;"><input bind-value="name" placeholder="Your name"></input></box>"#,
+        );
+        take(&out);
+        // Raw bytes through the real decoder: it emits `\r` and `\n` as two key presses.
+        bad_actor_feed_raw(&mut el, b"1\r\nquincy\r\n", 1000);
+        el.tick(crate::clock::MonoTime::from_millis(1100));
+        assert_eq!(
+            session.state.read().get("name").map(|v| v.to_string()),
+            Some("quincy".to_string()),
+            "output was {:?}",
+            String::from_utf8_lossy(&out.lock())
+        );
+    }
+
+    /// A-03: the stale-menu check only asks "is this NodeId still focusable". After an
+    /// unsolicited navigation (App Server / script) inside the 2 s print gap, the new page is not
+    /// printed, the paper still shows page A, and NodeIds of the new arena collide with the old
+    /// ones: typing `1` (A's harmless button) activates B's first button.
+    #[test]
+    fn bad_actor_a5_stale_number_after_unsolicited_navigation() {
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.terminal_profile.write().resolve_archaic(Some("dumb"), None, oxiterm_proto::style::ArchaicPolicy::Auto);
+        let mem = MemPageSource::new([
+            ("a.thtml", r#"<box style="width: 40; height: 4;"><button event-htmx="inc:safe">Say hello</button></box>"#),
+            ("b.thtml", r#"<box style="width: 40; height: 4;"><button event-htmx="inc:deleted">Delete everything</button></box>"#),
+        ]);
+        let a = mem.page_at(std::path::Path::new("a.thtml"));
+        let doc = mem.load(&a, oxiterm_proto::style::RenderMode::Tui).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.page_source = Arc::new(mem);
+        el.source_path = Some(a.actual.clone());
+        el.base_source_path = Some(a.base.clone());
+        let out = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        el.frame_sink = Box::new(TeletypeSink(out.clone()));
+        el.prepare_session();
+        el.tick(crate::clock::MonoTime::from_millis(100));
+        assert!(take(&out).contains("Say hello"));
+        // A push navigates (not a keystroke), 400 ms after the last print: held back.
+        el.now = crate::clock::MonoTime::from_millis(500);
+        el.resolve_and_load_page("b.thtml").unwrap();
+        el.needs_render = true;
+        el.tick(crate::clock::MonoTime::from_millis(600));
+        assert!(!take(&out).contains("Delete everything"), "precondition: B not printed yet");
+        // The user answers the menu on paper.
+        bad_actor_key(&mut el, '1', 700);
+        bad_actor_key(&mut el, '\r', 701);
+        el.tick(crate::clock::MonoTime::from_millis(750));
+        assert!(session.state.read().get("deleted").is_none(), "`1` from page A's menu activated page B's button");
+    }
+
+    /// Sink that accepts the first print and drops every later one (output backpressure).
+    struct DroppingSink(Arc<parking_lot::Mutex<Vec<u8>>>, std::cell::Cell<usize>);
+    impl oxiterm_renderer::FrameSink for DroppingSink {
+        fn send_frame(&mut self, _f: &CellBuffer, _b: &CellBuffer) -> anyhow::Result<bool> {
+            Ok(false)
+        }
+        fn send_teletype(&mut self, bytes: &[u8]) -> anyhow::Result<bool> {
+            let n = self.1.get();
+            self.1.set(n + 1);
+            if n == 0 {
+                self.0.lock().extend_from_slice(bytes);
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
+    }
+
+    /// A-07: `Teletype::on_page` adopts the new menu before the bytes are sent; when the sink
+    /// drops the print (`output_tx` full: slow link), the paper shows the old page but the
+    /// numbers already mean the new one. Here a push reveals a "Delete" button before "Safe":
+    /// the user's `1` (Safe on paper) deletes.
+    #[test]
+    fn bad_actor_a5_dropped_print_still_switches_the_menu() {
+        let src = r#"<box style="flex-direction: column; width: 40; height: 6;"><box bind-show="danger=yes"><button event-htmx="inc:deleted">Delete</button></box><button event-htmx="inc:safe">Safe</button></box>"#;
+        let (mut el, session, _out) = a5_loop(src);
+        let out = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        el.frame_sink = Box::new(DroppingSink(out.clone(), std::cell::Cell::new(1)));
+        session.state.write().set("danger".to_string(), crate::state::StateValue::Str("yes".to_string()));
+        el.needs_render = true;
+        el.tick(crate::clock::MonoTime::from_millis(5000)); // unsolicited, after the gap: print dropped
+        bad_actor_key(&mut el, '1', 5100);
+        bad_actor_key(&mut el, '\r', 5101);
+        el.tick(crate::clock::MonoTime::from_millis(5200));
+        assert!(session.state.read().get("deleted").is_none(), "the dropped page's menu was used: `1` deleted");
+    }
+
+    /// Held: hostile page / state / App Server text (ESC, CSI, OSC, C1, NUL, bidi, emoji, very
+    /// long values) in text, labels, placeholders, alt text, input values, `open:` URLs and the
+    /// "Not understood" echo never puts a byte outside printable ASCII + CR LF BS on the wire
+    /// (typed input here is ASCII; A-01 covers the echo of typed non-ASCII).
+    #[test]
+    fn bad_actor_a5_hostile_content_stays_printable() {
+        let evil = "A\u{1b}[2J\u{1b}]0;t\u{7}\u{9b}31m\u{0}\u{202e}\u{2066}x\u{1f600}\u{85}\u{2028}";
+        let src = format!(
+            r#"<box style="flex-direction: column; width: 70; height: 20;">
+                <text>{evil}</text>
+                <text bind-state="pushed">x</text>
+                <button event-htmx="inc:c">{evil}</button>
+                <input bind-value="v" placeholder="{evil}"></input>
+                <input type="password" bind-value="pw"></input>
+                <img src="a{evil}.png" alt="{evil}" style="width: 20; height: 2;"/>
+                <box event-htmx="open:https://e.x/{evil}"><text>open</text></box>
+            </box>"#
+        );
+        let (mut el, session, out) = a5_loop(&src);
+        session.state.write().set("v".to_string(), crate::state::StateValue::Str(evil.repeat(50)));
+        session.state.write().set("pushed".to_string(), crate::state::StateValue::Str(evil.to_string()));
+        session.state.write().set("pw".to_string(), crate::state::StateValue::Str("hunter2-secret".to_string()));
+        let mut t = 3000;
+        for line in ["r", "1", "2", "", "3", "pass-typed", "5", "zz\u{7f}\u{7f}what", "99999999999999999999999", "+1", "03", " 1 ", "1abc", "[2]"] {
+            for c in line.chars().chain(std::iter::once('\r')) {
+                bad_actor_key(&mut el, c, t);
+                t += 3;
+            }
+            el.tick(crate::clock::MonoTime::from_millis(t + 30));
+            t += 2500;
+        }
+        let b = std::mem::take(&mut *out.lock());
+        let s = String::from_utf8_lossy(&b).to_string();
+        assert!(bad_actor_plain(&b), "non-plain bytes in A5 output: {s:?}");
+    }
+
+    /// A-08 (critical for A5's promise): the label of a choice is `node_label`, which walks the
+    /// node's `text` — and an `<input>`'s text is its *value*. A password field without a
+    /// placeholder is listed as ` [3] input: hunter2-secret (hidden)` and prompted as
+    /// `[3] hunter2-secret (not shown; ...)`: the password is printed on paper, on every reprint,
+    /// including one the user just typed with echo off.
+    #[test]
+    fn bad_actor_a5_password_value_printed_as_label() {
+        let src = r#"<box style="flex-direction: column; width: 60; height: 8;"><text>Login</text><input bind-value="user" placeholder="user"></input><input type="password" bind-value="pw"></input></box>"#;
+        let (mut el, session, out) = a5_loop(src);
+        take(&out);
+        session.state.write().set("pw".to_string(), crate::state::StateValue::Str("hunter2-secret".to_string()));
+        let mut t = 3000;
+        for line in ["r", "2", "typed-secret", "r", "2"] {
+            for c in line.chars().chain(std::iter::once('\r')) {
+                bad_actor_key(&mut el, c, t);
+                t += 3;
+            }
+            el.tick(crate::clock::MonoTime::from_millis(t + 30));
+            t += 2500;
+        }
+        let s = String::from_utf8_lossy(&std::mem::take(&mut *out.lock())).to_string();
+        assert!(!s.contains("hunter2") && !s.contains("typed-secret"), "the password was printed: {s}");
     }
 }

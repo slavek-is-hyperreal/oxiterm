@@ -1,0 +1,53 @@
+size 80x24
+== glyphs
+|┌──────────────────────────────────────────────────────────────────────────────┐|
+|│  ** Showcase - all engine features                                   < Back  │|
+|└──────────────────────────────────────────────────────────────────────────────┘|
+||
+| ┌───────────────────────┐ ┌───────────────────────┐ ┌──────────────────────────|
+| │                       │ │                       │ │|
+| │ Wide chars & emoji   ┌──────────────────────────────────┐ & bind-show|
+| │                      │  [] OxiDESK Window   [-] [+] ::  │|
+| │ >> = 2 columns       │                                  │       ┌─────┐┌─────|
+| │ ?????? = 6 cols      │ z-index: 50 | absolute           │   0   │ [+] ││ [-]|
+| │ >>A = [>>][A]        │ drag-handle="true"               │       └─────┘└─────|
+| │ UnicodeWidthCache    │                                  │|
+| │                      │ Pos (X/Y):    24  6              │(show=sc=0)|
+| └──────────────────────│                                  │ (show=sc=false)|
+|                        │ ┌────────────────────┐           │|
+| ┌──────────────────────│ │ Collapse / Shading │           │────────────────────|
+| │                      │ └────────────────────┘           │|
+| │ Color palette        │                                  │────────────────────|
+| │                      └──────────────────────────────────┘|
+| │ TrueColor #38bdf8     │ │ │                   │ │ │ Flexbox layout|
+| │ TrueColor #4ade80     │ │ └───────────────────┘ │ │|
+| │ Color256(226)         │ │                       │ │          [center]|
+| │ inherited by children │ │ ┌─────┐┌─────┐┌──────┐│ │|
+| │                       │ │ │ 25% ││ 50% ││ 100% ││ │                 [flex-end|
+== skip
+== styles
+0: 0-79 fg=c8 bg=c0
+1: 0-0 fg=c8 bg=c0 | 1-2 fg=c15 bg=c0 | 3-35 fg=c14 bg=c0 | 36-70 fg=c15 bg=c0 | 71-76 fg=c8 bg=c0 | 77-78 fg=c15 bg=c0 | 79-79 fg=c8 bg=c0
+2: 0-79 fg=c8 bg=c0
+3: 0-79 fg=c15 bg=c0
+4: 0-0 fg=c15 bg=c0 | 1-25 fg=c5 bg=c0 | 26-26 fg=c15 bg=c0 | 27-51 fg=c14 bg=c0 | 52-52 fg=c15 bg=c0 | 53-79 fg=c3 bg=c0
+5: 0-0 fg=c15 bg=c0 | 1-1 fg=c5 bg=c0 | 2-24 fg=c15 bg=c0 | 25-25 fg=c5 bg=c0 | 26-26 fg=c15 bg=c0 | 27-27 fg=c14 bg=c0 | 28-50 fg=c15 bg=c0 | 51-51 fg=c14 bg=c0 | 52-52 fg=c15 bg=c0 | 53-53 fg=c3 bg=c0 | 54-79 fg=c15 bg=c0
+6: 0-0 fg=c15 bg=c0 | 1-1 fg=c5 bg=c0 | 2-2 fg=c15 bg=c0 | 3-20 fg=c7 bg=c0 | 21-23 fg=c15 bg=c0 | 24-59 fg=c8 bg=c4 | 60-71 fg=c7 bg=c0 | 72-79 fg=c15 bg=c0
+7: 0-0 fg=c15 bg=c0 | 1-1 fg=c5 bg=c0 | 2-23 fg=c15 bg=c0 | 24-24 fg=c8 bg=c4 | 25-25 fg=c15 bg=c4 | 26-26 fg=c7 bg=c4 | 27-43 fg=c15 bg=c4 | 44-46 fg=c7 bg=c4 | 47-49 fg=c11 bg=c4 | 50-50 fg=c7 bg=c4 | 51-53 fg=c2 bg=c4 | 54-57 fg=c7 bg=c4 | 58-58 fg=c15 bg=c4 | 59-59 fg=c8 bg=c4 | 60-79 fg=c15 bg=c0
+8: 0-0 fg=c15 bg=c0 | 1-1 fg=c5 bg=c0 | 2-2 fg=c15 bg=c0 | 3-16 fg=c11 bg=c0 | 17-23 fg=c15 bg=c0 | 24-24 fg=c8 bg=c4 | 25-58 fg=c15 bg=c4 | 59-59 fg=c8 bg=c4 | 60-66 fg=c15 bg=c0 | 67-73 fg=c2 bg=c0 | 74-79 fg=c9 bg=c0
+9: 0-0 fg=c15 bg=c0 | 1-1 fg=c5 bg=c0 | 2-2 fg=c15 bg=c0 | 3-17 fg=c11 bg=c0 | 18-23 fg=c15 bg=c0 | 24-24 fg=c8 bg=c4 | 25-25 fg=c15 bg=c4 | 26-47 fg=c7 bg=c4 | 48-58 fg=c15 bg=c4 | 59-59 fg=c8 bg=c4 | 60-62 fg=c8 bg=c0 | 63-66 fg=c11 bg=c0 | 67-73 fg=c2 bg=c0 | 74-79 fg=c9 bg=c0
+10: 0-0 fg=c15 bg=c0 | 1-1 fg=c5 bg=c0 | 2-2 fg=c15 bg=c0 | 3-15 fg=c11 bg=c0 | 16-23 fg=c15 bg=c0 | 24-24 fg=c8 bg=c4 | 25-25 fg=c15 bg=c4 | 26-43 fg=c11 bg=c4 | 44-58 fg=c15 bg=c4 | 59-59 fg=c8 bg=c4 | 60-66 fg=c15 bg=c0 | 67-73 fg=c2 bg=c0 | 74-79 fg=c9 bg=c0
+11: 0-0 fg=c15 bg=c0 | 1-1 fg=c5 bg=c0 | 2-2 fg=c15 bg=c0 | 3-19 fg=c8 bg=c0 | 20-23 fg=c15 bg=c0 | 24-24 fg=c8 bg=c4 | 25-58 fg=c15 bg=c4 | 59-59 fg=c8 bg=c4 | 60-79 fg=c15 bg=c0
+12: 0-0 fg=c15 bg=c0 | 1-1 fg=c5 bg=c0 | 2-23 fg=c15 bg=c0 | 24-24 fg=c8 bg=c4 | 25-25 fg=c15 bg=c4 | 26-39 fg=c8 bg=c4 | 40-47 fg=c14 bg=c4 | 48-58 fg=c15 bg=c4 | 59-59 fg=c8 bg=c4 | 60-70 fg=c8 bg=c0 | 71-79 fg=c15 bg=c0
+13: 0-0 fg=c15 bg=c0 | 1-23 fg=c5 bg=c0 | 24-24 fg=c8 bg=c4 | 25-58 fg=c15 bg=c4 | 59-59 fg=c8 bg=c4 | 60-75 fg=c2 bg=c0 | 76-79 fg=c15 bg=c0
+14: 0-23 fg=c15 bg=c0 | 24-24 fg=c8 bg=c4 | 25-25 fg=c15 bg=c4 | 26-47 fg=c5 bg=c4 | 48-58 fg=c15 bg=c4 | 59-59 fg=c8 bg=c4 | 60-79 fg=c15 bg=c0
+15: 0-0 fg=c15 bg=c0 | 1-23 fg=c8 bg=c0 | 24-24 fg=c8 bg=c4 | 25-25 fg=c15 bg=c4 | 26-47 fg=c5 bg=c4 | 48-58 fg=c15 bg=c4 | 59-59 fg=c8 bg=c4 | 60-79 fg=c3 bg=c0
+16: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-23 fg=c15 bg=c0 | 24-24 fg=c8 bg=c4 | 25-25 fg=c15 bg=c4 | 26-47 fg=c5 bg=c4 | 48-58 fg=c15 bg=c4 | 59-59 fg=c8 bg=c4 | 60-79 fg=c15 bg=c0
+17: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-2 fg=c15 bg=c0 | 3-15 fg=c7 bg=c0 | 16-23 fg=c15 bg=c0 | 24-24 fg=c8 bg=c4 | 25-58 fg=c15 bg=c4 | 59-59 fg=c8 bg=c4 | 60-79 fg=c9 bg=c0
+18: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-23 fg=c15 bg=c0 | 24-59 fg=c8 bg=c4 | 60-79 fg=c15 bg=c0
+19: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-2 fg=c15 bg=c0 | 3-19 fg=c14 bg=c0 | 20-24 fg=c15 bg=c0 | 25-25 fg=c8 bg=c0 | 26-26 fg=c15 bg=c0 | 27-27 fg=c5 bg=c0 | 28-28 fg=c15 bg=c0 | 29-29 fg=c8 bg=c0 | 30-34 fg=c15 bg=c5 | 35-48 fg=c15 bg=c0 | 49-49 fg=c8 bg=c0 | 50-50 fg=c15 bg=c0 | 51-51 fg=c5 bg=c0 | 52-52 fg=c15 bg=c0 | 53-53 fg=c9 bg=c0 | 54-54 fg=c15 bg=c0 | 55-68 fg=c7 bg=c0 | 69-79 fg=c15 bg=c0
+20: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-2 fg=c15 bg=c0 | 3-19 fg=c2 bg=c0 | 20-24 fg=c15 bg=c0 | 25-25 fg=c8 bg=c0 | 26-26 fg=c15 bg=c0 | 27-27 fg=c5 bg=c0 | 28-28 fg=c15 bg=c0 | 29-49 fg=c8 bg=c0 | 50-50 fg=c15 bg=c0 | 51-51 fg=c5 bg=c0 | 52-52 fg=c15 bg=c0 | 53-53 fg=c9 bg=c0 | 54-79 fg=c15 bg=c0
+21: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-2 fg=c15 bg=c0 | 3-15 fg=c11 bg=c0 | 16-24 fg=c15 bg=c0 | 25-25 fg=c8 bg=c0 | 26-26 fg=c15 bg=c0 | 27-27 fg=c5 bg=c0 | 28-50 fg=c15 bg=c0 | 51-51 fg=c5 bg=c0 | 52-52 fg=c15 bg=c0 | 53-53 fg=c9 bg=c0 | 54-63 fg=c15 bg=c0 | 64-71 fg=c2 bg=c0 | 72-79 fg=c15 bg=c0
+22: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-2 fg=c15 bg=c0 | 3-23 fg=c8 bg=c0 | 24-24 fg=c15 bg=c0 | 25-25 fg=c8 bg=c0 | 26-26 fg=c15 bg=c0 | 27-27 fg=c5 bg=c0 | 28-28 fg=c15 bg=c0 | 29-51 fg=c5 bg=c0 | 52-52 fg=c15 bg=c0 | 53-53 fg=c9 bg=c0 | 54-79 fg=c15 bg=c0
+23: 0-0 fg=c15 bg=c0 | 1-1 fg=c8 bg=c0 | 2-24 fg=c15 bg=c0 | 25-25 fg=c8 bg=c0 | 26-26 fg=c15 bg=c0 | 27-27 fg=c5 bg=c0 | 28-28 fg=c15 bg=c0 | 29-51 fg=c5 bg=c0 | 52-52 fg=c15 bg=c0 | 53-53 fg=c9 bg=c0 | 54-70 fg=c15 bg=c0 | 71-79 fg=c3 bg=c0
+== graphics 0

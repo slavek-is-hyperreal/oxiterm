@@ -49,6 +49,9 @@ enum Commands {
         /// visitor and proxies their actions to the App Server.
         #[arg(long)]
         local_mode: bool,
+        /// Archaic terminal degradation policy (`auto` or forced `A0`..`A5`, O-25).
+        #[arg(long, default_value = "auto")]
+        archaic: oxiterm_proto::style::ArchaicPolicy,
         /// Show detailed script diagnostics in the page banner (also `OXITERM_DEV=1`).
         #[arg(long)]
         dev: bool,
@@ -64,6 +67,9 @@ enum Commands {
         /// Enable accessibility mode
         #[arg(long)]
         a11y: bool,
+        /// Archaic terminal degradation policy (`auto` or forced `A0`..`A5`, O-25).
+        #[arg(long, default_value = "auto")]
+        archaic: oxiterm_proto::style::ArchaicPolicy,
     },
     /// Validate a .thtml file for syntax errors
     Check {
@@ -83,7 +89,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Serve { file, port, host, no_auth, web_port, a11y, local_mode, dev } => {
+        Commands::Serve { file, port, host, no_auth, web_port, a11y, local_mode, archaic, dev } => {
             if local_mode {
                 // The web routes read the switch from the environment (like OXITERM_APP_SERVER).
                 std::env::set_var("OXITERM_LOCAL_MODE", "1");
@@ -91,7 +97,7 @@ async fn main() -> Result<()> {
             if dev {
                 std::env::set_var("OXITERM_DEV", "1");
             }
-            info!("Serving {} on {}:{} (web on port {}){}", file, host, port, web_port, if a11y { " [a11y mode]" } else { "" });
+            info!("Serving {} on {}:{} (web on port {}){}{}", file, host, port, web_port, if a11y { " [a11y mode]" } else { "" }, if archaic != oxiterm_proto::style::ArchaicPolicy::Auto { format!(" [archaic={archaic}]") } else { String::new() });
             
             let doc = oxiterm_server::loader::load_thtml_file(&file)?;
             
@@ -100,6 +106,7 @@ async fn main() -> Result<()> {
             config.server.port = port;
             config.server.web_port = web_port;
             config.server.a11y_mode = a11y;
+            config.server.archaic_policy = archaic;
             // SSH sessions take the App Server URL from the config (web sessions read the env
             // var directly), so mirror OXITERM_APP_SERVER here or SSH actions never reach it.
             if let Ok(url) = std::env::var("OXITERM_APP_SERVER") {
@@ -169,12 +176,13 @@ async fn main() -> Result<()> {
 
             oxiterm_server::ssh::run_server(config, registry, rate_limiter, Some(doc), Some(file_path_clone)).await?;
         }
-        Commands::Demo { port, web_port, a11y } => {
-            info!("Starting interactive demo on port {} (web on port {}){}", port, web_port, if a11y { " [a11y mode]" } else { "" });
+        Commands::Demo { port, web_port, a11y, archaic } => {
+            info!("Starting interactive demo on port {} (web on port {}){}{}", port, web_port, if a11y { " [a11y mode]" } else { "" }, if archaic != oxiterm_proto::style::ArchaicPolicy::Auto { format!(" [archaic={archaic}]") } else { String::new() });
             let mut config = oxiterm_server::OxiTermConfig::default();
             config.server.port = port;
             config.server.web_port = web_port;
             config.server.a11y_mode = a11y;
+            config.server.archaic_policy = archaic;
             if let Ok(url) = std::env::var("OXITERM_APP_SERVER") {
                 config.server.app_server_url = Some(url.clone());
                 config.app_server_url = Some(url);

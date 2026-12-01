@@ -1,0 +1,84 @@
+// OxiScript shim of the linked Rust crate `miniz_oxide` (8.N slice 1): `import { zlibCompress } from "rust:miniz"`.
+// Plain checked OxiScript over the `oxb_*` exports of the bridge blob (docs/stages/8.N/implementation-slice1.md).
+import { fromUtf8 } from "std/string";
+
+@intrinsic("rust:oxb_miniz_deflate")
+function rawDeflate(data: u8[], level: i32): i32 {
+  return 0;
+}
+
+@intrinsic("rust:oxb_miniz_zlib_compress")
+function rawZlibCompress(data: u8[], level: i32): i32 {
+  return 0;
+}
+
+@intrinsic("rust:oxb_miniz_inflate")
+function rawInflate(data: u8[], maxOut: i32): i32 {
+  return 0;
+}
+
+@intrinsic("rust:oxb_miniz_zlib_decompress")
+function rawZlibDecompress(data: u8[], maxOut: i32): i32 {
+  return 0;
+}
+
+// ---- result protocol of the bridge blob (oxiscript-rtbridge `lib.rs`) ----
+// r >= 0: success (a length, or a scalar); r === i32::MIN: no value; other r < 0: error text of length -(r + 1).
+
+@intrinsic("rust:oxb_take")
+function rawTake(out: u8[]): i32 {
+  return 0;
+}
+
+@intrinsic("array_new_u8")
+function newBytes(len: i32): u8[] {
+  return [];
+}
+
+function takeBytes(n: i32): u8[] {
+  const buf = newBytes(n);
+  rawTake(buf);
+  return buf;
+}
+
+function takeText(n: i32): string {
+  const r = fromUtf8(takeBytes(n));
+  switch (r.kind) {
+    case "ok":
+      return r.value;
+    case "err":
+      return "invalid UTF-8 from a linked crate";
+  }
+}
+
+function errText(code: i32): string {
+  return takeText(-(code + 1));
+}
+
+/// Raw deflate stream; `level` 0..10 (clamped).
+export function deflate(data: u8[], level: i32): u8[] {
+  return takeBytes(rawDeflate(data, level));
+}
+
+/// zlib stream (header, deflate, Adler-32); `level` 0..10 (clamped).
+export function zlibCompress(data: u8[], level: i32): u8[] {
+  return takeBytes(rawZlibCompress(data, level));
+}
+
+/// Inflates a raw deflate stream; output larger than `maxOut` bytes is an `Err`.
+export function inflate(data: u8[], maxOut: i32): Result<u8[], string> {
+  const r = rawInflate(data, maxOut);
+  if (r < 0) {
+    return Err(errText(r));
+  }
+  return Ok(takeBytes(r));
+}
+
+/// Inflates a zlib stream; output larger than `maxOut` bytes is an `Err`.
+export function zlibDecompress(data: u8[], maxOut: i32): Result<u8[], string> {
+  const r = rawZlibDecompress(data, maxOut);
+  if (r < 0) {
+    return Err(errText(r));
+  }
+  return Ok(takeBytes(r));
+}
