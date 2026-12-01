@@ -245,7 +245,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.5 | todo | — |
 | 8.6 | idea | — |
 | 8.Dom | idea | — |
-| 8.Repo | idea | — |
+| 8.Repo | todo | — |
 
 (`8.OB` is `todo` but blocked on the owner; see its stage block.)
 
@@ -713,7 +713,8 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 #### 8.Repo Repository split (idea; owner decides when)
 
 - Scope ([D-7](#d-7)): OxiScript (and possibly the websites) move to their own repositories with history (`git filter-repo`), probably under one GitHub organisation, earliest after 8.S1. Until then: no new `oxiscript-*` -> `oxiterm-*` dependency except 8.S1, separate workflows, changelogs and tags. The roadmap generator on the sites reads this directory, so the split decides where the roadmap lives ([U.Ver](oxiui.md#s-u-ver)) [R2-136, R4-70].
-- Gate: both repositories build and pass their gates; sites regenerate. Depends on: 8.S1; owner. Status: idea.
+- Done together with [U.Polyglot](oxiui.md#s-u-polyglot) steps 2-3 ([O-28](oxiui.md#o-28), owner 2026-12-01): OxiUI owns the script-engine interface and the UI host ABI (IDL `ui`, `state`, `storage`, `http` move out of `oxiscript-abi` into a language-neutral OxiUI crate; `log` and the language's own interfaces stay); OxiScript is an adapter that depends on OxiUI, never the other way round. History moves with `git filter-repo`; the new repositories' history is also cleaned of local machine paths (new hashes anyway). Timing: after the open branches and OxiScript 0.0.5, with renaming layers 2-3. Open for the owner: GitHub organisation name, a third repository for the sites or not, renaming this repository to `oxiui` (keeps stars and redirects) or a new one.
+- Gate: both repositories build and pass their gates; OxiUI core has no OxiScript crate in its dependency graph; sites regenerate. Depends on: 8.S1 (done); owner. Status: todo (owner 2026-12-01: "is it time"; planned after 0.0.5).
 
 <a id="s-ideas"></a>
 ### 5.7 Ideas, not scheduled
