@@ -276,6 +276,34 @@ interface Http "host:http" @1 {
 * **Streaming.** `stream = true` delivers the body as it arrives (the browser decodes UTF-8 incrementally, so a character is never split between chunks); `false` delivers it once, whole.
 * **Lifecycle.** Request ids are per instance and generational; a reload or navigation drops the instance, the in-flight fetches are aborted and late answers are ignored. `cancel(req)` aborts the fetch and releases the closure.
 
+### 5.8 Built-in `host:canvas@1` interface
+
+Immediate-mode 2D drawing (`oxiscript-abi/idl/canvas.idl`, stage 8.Draw, D-43). One pixel surface owned by the host; the program only draws on it.
+
+```
+interface Canvas "host:canvas" @1 {
+    callback OnFrame(frame: i64);
+    fn width() -> i32;   fn height() -> i32;
+    fn rgb(r: u8, g: u8, b: u8) -> u32;
+    fn clear(color: u32);
+    fn pixel(x: f64, y: f64, color: u32);
+    fn line(x0: f64, y0: f64, x1: f64, y1: f64, color: u32);
+    fn rect(x: f64, y: f64, w: f64, h: f64, color: u32, fill: bool);
+    fn circle(cx: f64, cy: f64, r: f64, color: u32, fill: bool);
+    fn text(x: f64, y: f64, s: str, color: u32, scale: i32);
+    fn dropped() -> i32;
+    fn on_frame(cb: OnFrame);
+}
+```
+
+* **Same program, same pixels.** One integer-only rasteriser (crate `oxiscript-canvas`) serves every host that draws pixels: the playground worker, `oxi run`, the OxiUI core on the server and in the browser's local mode. Coordinates (`f64`; an `i32` widens at a call) are rounded once to whole pixels (`floor(v + 0.5)`) and clamped to +-65536; after that everything is integer (Bresenham lines, row-span circles with an integer square root, scaled bitmap glyphs). Colours are opaque `0xRRGGBB` (the top byte is ignored), there is no anti-aliasing, and the font is the bundled 8x16 bitmap atlas baked from `NotoSansMono-Regular.ttf` (`tools/gen_font.py`; Latin, Latin-1, Latin Extended-A with the Polish letters; any other code point and every control character draws one fixed replacement box). The goldens (`oxiscript-playground/tests/golden_draw/`) are FNV-1a hashes of the buffer plus viewable thumbnails; the same hash is checked in the playground's real wasm32 runner.
+* **Nothing fails, nothing traps.** A call that is over a budget, has a NaN coordinate or is otherwise unusable is dropped and counted (`dropped()` is a deterministic count). Limits: canvas at most 640 x 640 and 307200 pixels; per frame (one guest entry: `main` or one callback) at most 4096 calls and 16 x the canvas area in pixels charged (a full-canvas `clear` costs its area, a line its length, a rectangle its visible area); `text` draws at most 256 characters, scale 1 to 8, nothing beyond the canvas edge. The pixel cost is also charged as guest fuel (one unit per 4 pixels), so a flood is slow in fuel as well as capped. There are no host errors and no way to reach anything but the canvas itself. `text` draws pixels only: it never reaches a terminal, an accessibility mirror or a log.
+* **Frames.** `on_frame(cb)` registers the frame callback (a new call replaces the old one). The host delivers `OnFrame(frame)` as its own guest entry, `frame` counting from 0: the only clock a deterministic program should use (a program that reads the wall clock for physics draws different pictures on different hosts). Page hosts drive it from the controller tick (about 30 frames per second); the playground steps it from `requestAnimationFrame` (30 per second), `oxi run --frames N` delivers N frames back to back. A page may use `host:ui@1` timers instead (8.S1); the canvas itself needs no timer.
+* **Size comes from the host.** The playground uses 320 x 200. A page gets it from its element: `<canvas width="320" height="200" alt="...">` (pixels; default 160 x 100, clamped like the rule above). The cell box is the usual `style="width: 64; height: 25;"` of an image, defaulting to one column per 4 pixels. A program reads `width()` / `height()` and never sets them. At most one `<canvas>` per page (a second is a parse error): it is the canvas of the page's one script (`caps="canvas"`; the default capability set of a page includes `canvas`, the surface is the session's own).
+* **Terminals and cell clients.** The core rasterises; clients get cells. The buffer is reduced with a documented integer box filter, `cols x 2*rows` pixels, each the rounded mean of its source rectangle `[floor(i*w/out_w), max(.., floor((i+1)*w/out_w)))` (nearest neighbour when upscaling), and printed as half blocks (U+2580/2584/2588, foreground = upper pixel, background = lower). Archaic levels follow the image rules (`docs/archaic.md`): A1/A2 quantise the colours, A3/A4 print the 10-step luminance ramp (one pixel per cell), A5 prints the `[image: alt]` label line. Braille output is not provided in this slice. Browsers in this slice receive the same cells (the display-list path); the pixel-exact path to a browser `<canvas>` waits for the stream protocol (U.Stream, O-26), which will carry the buffer as a stream.
+* **Isolation.** The surface belongs to one session (one controller, one provider); frames the renderer reads are keyed by the session scope like the media playback state; another session never sees them.
+* **Examples.** `sites/oxiscript/examples/{turtle,ball,pong}.oxs` (Pong plays itself: input is course work, 8.W2d) and the page `examples/canvas-ball.thtml`.
+
 ## 6. Reason codes
 
 Every diagnostic, placement report entry and law outcome has a stable code `OXS-<class><4 digits>`: `E` error, `W` warning, `P` placement/performance note, `L` law outcome, `I` internal error (class/severity pairing is enforced). The registry is the text file `oxiscript-abi/registry/codes.txt` (parsed by `codes::parse_registry`; format and number ranges in `codes.rs` docs):

@@ -226,7 +226,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.Mem | todo | — |
 | 8.S5 | todo | — |
 | 8.Lim | todo | — |
-| 8.Draw | todo | — |
+| 8.Draw | in review | — |
 | 8.W2 | done | 2026-11-30, 398a9f3 |
 | 8.W2d | todo | — |
 | 8.W3 | todo | — |
@@ -389,7 +389,7 @@ Named in the old plan four times but never scheduled. It measures; it does not r
 - Scope ([D-39](#d-39)): capability `host:app@1`: `call(action, payload, cb)` sends a request to the App Server of the page (only that server: the same one that already receives `event-htmx` actions; no arbitrary URLs) and delivers `(status, body)` to the callback between turns, deterministically; server-driven mode: the OxiUI server makes the call with the existing App Server protocol; local mode: the browser makes it; size, time and rate limits; a page can withhold the capability (`caps`). Documented in `abi.md`; a demo page (search box filtering results from the App Server) in both modes. Later: `await app.call(...)` via 8.4a.
 - Planned user: the AI chat demo ([U.ChatDemo](oxiui.md#s-u-chatdemo)) — a page script calling the App Server via `host:app` (later with `await` via [8.4a](#s-8-4a)).
 - Gate: the demo works in both modes with identical results; no request can reach any host other than the page's App Server (tests with crafted actions, redirects, URLs in payloads); timeouts and errors arrive as callbacks, never as hangs; BAD ACTOR (Opus) on capability escape, request smuggling and amplification.
-- Depends on: [8.S1](#s-8-s1). Status: todo.
+- Depends on: [8.S1](#s-8-s1). Status: in review. Done in this slice: `oxiscript-canvas` (rasteriser, bitmap font, integer downsample), IDL + runtime capability, playground canvas, `oxi run --frames/--canvas-out`, `<canvas>` in THTML pages (cells in terminals and browsers), turtle / ball / Pong, pixel-hash goldens. Not in this slice: pixel-exact browser canvas for THTML pages (U.Stream O-26 will carry it), Braille, input (8.W2d), ESP32 (8.S3). No new reason codes: nothing in the design traps or fails (see abi.md 5.8).
 
 <a id="s-8-lab"></a>
 #### 8.Lab Speedup Lab (todo; owner 2026-11-26)
@@ -547,7 +547,7 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Depends on: none. Status: todo.
 
 <a id="s-8-draw"></a>
-#### 8.Draw `host:canvas@1`: drawing from OxiScript (todo; owner 2026-11-30, D-43)
+#### 8.Draw `host:canvas@1`: drawing from OxiScript (in review; owner 2026-11-30, D-43)
 
 - Scope: an immediate-mode 2D capability: `clear`, `rect`, `circle`, `line`, `text`, `pixel`, colours, a frame callback through the existing timers (8.S1), canvas size from the host; deterministic output (same program, same pixels) so lessons can be graded by image comparison. Hosts: the playground `<canvas>`; a `<canvas>` element in THTML pages (OxiUI, server-driven and local mode); terminals through the existing half-block renderer (and Braille), ASCII in archaic mode; later the ESP32 screen (8.S3). Limits on draw calls per frame and canvas size; no access to anything but its own canvas.
 - Gate: the same programs produce identical pixel buffers on every host that draws pixels, and the documented downsampling in terminals (goldens); a turtle, a bouncing ball and Pong as examples; BAD ACTOR (Sonnet + advisor, Opus if the terminal path changes the renderer) on draw floods, huge coordinates, NaN, text injection.

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### OxiScript: drawing (stage 8.Draw, D-43)
+- **`host:canvas@1`:** immediate-mode 2D drawing (`clear`, `pixel`, `line`, `rect`, `circle`, `text`, `rgb`, a frame callback `on_frame`, size from the host). One integer-only rasteriser (new crate `oxiscript-canvas`) with the bundled bitmap font gives the same pixels on every host that draws pixels; draws are bounded (canvas size, calls and pixels per frame, text length, NaN and huge coordinates) and never trap; the cost is charged as fuel. See `docs/oxiscript/abi.md` 5.8.
+- **Playground:** programs that import `host:canvas` show a canvas under Run and animate at 30 frames per second (Stop, a per-frame time limit and a frame cap apply). New examples: turtle, bouncing ball, self-playing Pong. `oxi run --frames N --canvas-out FILE.png` runs and saves the picture (prints the pixel hash).
+- **OxiUI:** a `<canvas width=".." height="..">` element in THTML pages, bound to the page script (`caps="canvas"`, one per page). Terminals and cell clients get half blocks through a documented integer box-filter downsample; archaic levels A1-A5 follow the image rules. Browser pixel-exact drawing waits for the stream protocol (U.Stream).
+
 ## OxiScript 0.0.4 — 2026-11-30 (fix release)
 
 Owner release before the 5555-line step (`owner-release=fix release`, carry resets to 0; [docs/oxiscript/VERSIONING.md](docs/oxiscript/VERSIONING.md)). Nothing is guaranteed before 1.0.0. Git tag: `oxiscript-v0.0.4`.

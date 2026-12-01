@@ -545,13 +545,15 @@ pub fn build_page(
             }
         }
         if y0 < height && r.width > 0 {
-            let what = if n.tag == NodeTag::Img { "image" } else { "video" };
+            let is_canvas = n.attrs.src.as_deref() == Some(oxiterm_proto::dom::CANVAS_SRC);
+            let what = if is_canvas { "canvas" } else if n.tag == NodeTag::Img { "image" } else { "video" };
             let name = n
                 .attrs
                 .alt
                 .as_deref()
                 .or(n.attrs.src.as_deref().and_then(|s| Path::new(s).file_name().and_then(|f| f.to_str())))
                 .unwrap_or("");
+            let name = if is_canvas && n.attrs.alt.is_none() { "drawing" } else { name };
             let mut text = ascii(&format!("[{what}: {name}]"));
             if text.chars().count() > usize::from(r.width) && r.width > 4 {
                 text = text.chars().take(usize::from(r.width) - 2).collect::<String>() + "~]";
