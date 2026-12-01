@@ -598,6 +598,11 @@ pub struct TerminalProfile {
     /// different scopes do not see each other's state (BAD ACTOR 7.6 F-12).
     #[serde(skip)]
     pub playback_scope: u64,
+    /// The client plays `.riv` files itself in a DOM overlay (a display-list client with the
+    /// vendored Rive runtime, U.Rive): the cell renderer draws nothing for a playable `.riv`.
+    /// Set by the event loop per frame, never on the wire.
+    #[serde(skip)]
+    pub rive_overlay: bool,
 }
 
 impl TerminalProfile {

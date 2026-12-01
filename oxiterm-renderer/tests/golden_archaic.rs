@@ -25,6 +25,7 @@ const PAGES: &[(&str, &str)] = &[
     ("features.thtml", "features"),
     ("demos/showcase.thtml", "demos__showcase"),
     ("demos/diagram.thtml", "demos__diagram"),
+    ("demos/rive.thtml", "demos__rive"),
 ];
 
 fn color(c: AnsiColor) -> String {

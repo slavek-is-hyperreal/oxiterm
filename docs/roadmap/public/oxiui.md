@@ -13,12 +13,17 @@ OxiUI lets you describe a screen once, in a small HTML-like markup (THTML) and a
 - A software renderer for the Linux screen without a desktop, and a graphics-card renderer that is tested without a window.
 - A way for an application server to react to clicks and push changes to a page.
 - Accessibility for web pages, through a hidden structure that screen readers can read.
+- A native desktop window (thin client, merged 2026-12-01): it connects to an OxiUI server, draws with the graphics card, takes mouse and keyboard input and handles sharp (high-density) screens. It is new and has seen little real-world use.
+- Boxes that scroll on their own, and chat-like views that stay at the bottom while new text arrives.
+- Old terminals: the same page on terminals from the 1970s to today (fewer colours, plain-ASCII frames, a numbered menu on a teletype). Telnet and serial lines are not done.
+- Real Rive animations in the browser and in local mode, played by the official Rive player (see the gallery).
+- Small OxiScript scripts inside pages (`<script lang="oxs">`), with the same behaviour on the server and in the browser, and a chat demo where you bring your own Gemini key (the key stays in your browser).
 
 ## What comes next
 
-- A separate desktop program with its own operating-system window that draws with the graphics card and needs no browser (this is not the same as the window-like browser client that exists today), and an Android app.
+- The native window running the page engine itself (today it needs a server), free-form shapes and image textures in it, native accessibility, and an Android app.
 - Smoother animation computed in the browser, with strict rules for sensitive pages.
-- Small scripts inside pages, written in OxiScript.
+- More for scripts in pages: talking to the page's application server, and mixed pages drawn partly by the server and partly in the browser.
 - A runner for the Linux screen without a desktop, and later a full small desktop on top of it.
 - Measured numbers for memory use and speed, and a public demo server.
 - Ideas that are not scheduled: 3D, networked screens, extra accessibility paths.

@@ -701,6 +701,11 @@ fn parse_attributes(mut input: &str) -> ParseResult<'_, NodeAttributes> {
             "bind-left" => attrs.bind_left = Some(value),
             "bind-opacity" => attrs.bind_opacity = Some(value),
             "bind-z-index" => attrs.bind_z_index = Some(value),
+            "artboard" => attrs.artboard = Some(value),
+            "state-machine" => attrs.state_machine = Some(value),
+            "animation" => attrs.animation = Some(value),
+            "fit" => attrs.fit = Some(value),
+            "rive-inputs" => attrs.rive_inputs = Some(value),
             _ => {}
         }
         input = rem;

@@ -15,3 +15,22 @@ The SHA-256 values were computed from the files in this repository (`sha256sum`)
 cross-checked against the upstream release or the npm tarball (no network access when this note was
 written): before a release, download lottie-web 5.12.2 and compare the hash of
 build/player/lottie_light.min.js, and check the project's security advisories for 5.12.2.
+
+rive.js, rive.wasm
+  Project   @rive-app/canvas (Rive Canvas2D runtime for the web)
+  Version   2.50.0 (npm registry; source https://github.com/rive-app/rive-wasm)
+  Licence   MIT (full text: LICENSE-rive-canvas.txt; the runtime is built from rive-runtime, also MIT)
+  SHA-256   rive.js   638731ee19621c369ffd36edf749fc223b942c6c6a626b26ac9aee1fc557fc32  (684104 bytes)
+            rive.wasm b8e8e80a0d0aa5f702494be2afaa5a4886cbf4bda44476aa13c87b6aca1977b9  (2264167 bytes)
+            (also in rive.sha256: `sha256sum -c oxiterm-server/assets/vendor/rive.sha256` from the repo root)
+  Use       Loaded lazily by index.html only when a .riv node is on screen of a GUI / local-mode client;
+            the wasm URL is set explicitly to this origin, the runtime's CDN fallback / threaded build /
+            script fetch are switched off. rive.js contains no eval / new Function (grep), and the page
+            CSP needs only the existing 'wasm-unsafe-eval'.
+  Note      Like lottie above, the sums were computed from the files in this repository and not
+            re-downloaded for this note: before a release compare them with the npm tarball of
+            @rive-app/canvas 2.50.0 and check its security advisories.
+
+examples/assets/rive/*.riv (not vendored runtime code; sample inputs)
+  Four files from rive-runtime tests/unit_tests/assets at commit 02eb369139274747aef4e78f15fb8c26bb46794a (MIT);
+  see examples/assets/rive/LICENSE-rive-runtime-samples.txt and SHA256SUMS.

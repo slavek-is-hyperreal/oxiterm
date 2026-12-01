@@ -13,12 +13,17 @@ OxiUI pozwala opisać ekran raz, w małym języku znaczników podobnym do HTML (
 - Programowy renderer dla ekranu Linuksa bez środowiska graficznego oraz renderer na karcie graficznej, testowany bez otwierania okna.
 - Sposób, w jaki serwer aplikacji reaguje na kliknięcia i przesyła zmiany na stronę.
 - Dostępność dla stron internetowych dzięki ukrytej strukturze, którą czytają czytniki ekranu.
+- Natywne okno na pulpicie (cienki klient, scalone 2026-12-01): łączy się z serwerem OxiUI, rysuje kartą graficzną, obsługuje mysz i klawiaturę oraz ekrany o dużej gęstości pikseli. Jest nowe i mało przetestowane w praktyce.
+- Pola, które przewijają się same, oraz widoki jak czat, które zostają na dole, gdy napływa nowy tekst.
+- Stare terminale: ta sama strona na terminalach od lat 70. do dziś (mniej kolorów, ramki z samego ASCII, ponumerowane menu na dalekopisie). Telnet i łącza szeregowe nie są gotowe.
+- Prawdziwe animacje Rive w przeglądarce i w trybie lokalnym, odtwarzane oficjalnym odtwarzaczem Rive (zobacz galerię).
+- Małe skrypty OxiScript wewnątrz stron (`<script lang="oxs">`), działające tak samo na serwerze i w przeglądarce, oraz demo czatu, w którym podajesz własny klucz Gemini (klucz zostaje w Twojej przeglądarce).
 
 ## Co dalej
 
-- Osobny program na pulpit z własnym oknem systemu operacyjnego, który rysuje kartą graficzną i nie potrzebuje przeglądarki (to nie to samo co dzisiejszy klient w przeglądarce wyglądający jak okno) oraz aplikacja na Androida.
+- Natywne okno uruchamiające silnik stron samo (dziś potrzebuje serwera), w nim dowolne kształty i tekstury obrazów, natywna dostępność oraz aplikacja na Androida.
 - Płynniejsze animacje liczone w przeglądarce, ze ścisłymi regułami dla stron wrażliwych.
-- Małe skrypty wewnątrz stron, pisane w OxiScripcie.
+- Więcej dla skryptów w stronach: rozmowa z serwerem aplikacji strony oraz strony mieszane, rysowane częściowo przez serwer, a częściowo w przeglądarce.
 - Program uruchamiający strony na ekranie Linuksa bez środowiska graficznego, a później pełny mały pulpit na jego bazie.
 - Zmierzone liczby dotyczące zużycia pamięci i szybkości oraz publiczny serwer demonstracyjny.
 - Pomysły bez terminu: 3D, ekrany w sieci, dodatkowe ścieżki dostępności.

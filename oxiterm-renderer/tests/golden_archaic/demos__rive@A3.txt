@@ -1,0 +1,53 @@
+size 80x24
+== glyphs
+|┌──────────────────────────────────────────────────────────────────────────────┐|
+|│  Rive: real .riv playback (GUI + local mode)                        < Media  │|
+|└──────────────────────────────────────────────────────────────────────────────┘|
+||
+| ┌────────────────┐ ┌────────────────┐ ┌────────────────┐ ┌────────────────┐|
+| │                │ │                │ │                │ │                │|
+| │     Switch     │ │      Juice     │ │     Knight     │ │       Car      │|
+| │                │ │                │ │                │ │                │|
+| │ .:-+**+-:..... │ │ .:-+**+-:..... │ │ .:-+**+-:..... │ │ .:-+**+-:..... │|
+| │ :+%@@@@%+....: │ │ :+%@@@@%+....: │ │ :+%@@@@%+....: │ │ :+%@@@@%+....: │|
+| │ :%@@@@@@%:...: │ │ :%@@@@@@%:...: │ │ :%@@@@@@%:...: │ │ :%@@@@@@%:...: │|
+| │ :+%@@@@%+....: │ │ :+%@@@@%+....: │ │ :+%@@@@%+....: │ │ :+%@@@@%+....: │|
+| │ .:-+**+-:..... │ │ .:-+**+-:..... │ │ .:-+**+-:..... │ │ .:-+**+-:..... │|
+| │      lamp      │ │      walk      │ │     moving     │ │    bouncing    │|
+| │                │ │                │ │                │ │                │|
+| └────────────────┘ └────────────────┘ └────────────────┘ └────────────────┘|
+||
+| ┌───────────┐ ┌────────────┐ ┌────────────────┐ ┌────────────────┐ ┌──────────┐|
+| │ [lamp on] │ │ [lamp off] │ │ [knight walks] │ │ [knight stops] │ │ [attack] │|
+| └───────────┘ └────────────┘ └────────────────┘ └────────────────┘ └──────────┘|
+||
+|  Cells and SSH show a toggle; the GUI client plays the real file.|
+||
+||
+== skip
+== styles
+0: 0-79 fg=reset bg=reset
+1: 0-0 fg=reset bg=reset | 1-69 fg=reset bg=reset bold | 70-76 fg=reset bg=reset | 77-78 fg=reset bg=reset bold | 79-79 fg=reset bg=reset
+2: 0-79 fg=reset bg=reset
+3: 0-79 fg=reset bg=reset bold
+4: 0-79 fg=reset bg=reset bold
+5: 0-79 fg=reset bg=reset bold
+6: 0-79 fg=reset bg=reset bold
+7: 0-79 fg=reset bg=reset bold
+8: 0-2 fg=reset bg=reset bold | 3-16 fg=reset bg=reset | 17-21 fg=reset bg=reset bold | 22-35 fg=reset bg=reset | 36-40 fg=reset bg=reset bold | 41-54 fg=reset bg=reset | 55-59 fg=reset bg=reset bold | 60-73 fg=reset bg=reset | 74-79 fg=reset bg=reset bold
+9: 0-2 fg=reset bg=reset bold | 3-16 fg=reset bg=reset | 17-21 fg=reset bg=reset bold | 22-35 fg=reset bg=reset | 36-40 fg=reset bg=reset bold | 41-54 fg=reset bg=reset | 55-59 fg=reset bg=reset bold | 60-73 fg=reset bg=reset | 74-79 fg=reset bg=reset bold
+10: 0-2 fg=reset bg=reset bold | 3-16 fg=reset bg=reset | 17-21 fg=reset bg=reset bold | 22-35 fg=reset bg=reset | 36-40 fg=reset bg=reset bold | 41-54 fg=reset bg=reset | 55-59 fg=reset bg=reset bold | 60-73 fg=reset bg=reset | 74-79 fg=reset bg=reset bold
+11: 0-2 fg=reset bg=reset bold | 3-16 fg=reset bg=reset | 17-21 fg=reset bg=reset bold | 22-35 fg=reset bg=reset | 36-40 fg=reset bg=reset bold | 41-54 fg=reset bg=reset | 55-59 fg=reset bg=reset bold | 60-73 fg=reset bg=reset | 74-79 fg=reset bg=reset bold
+12: 0-2 fg=reset bg=reset bold | 3-16 fg=reset bg=reset | 17-21 fg=reset bg=reset bold | 22-35 fg=reset bg=reset | 36-40 fg=reset bg=reset bold | 41-54 fg=reset bg=reset | 55-59 fg=reset bg=reset bold | 60-73 fg=reset bg=reset | 74-79 fg=reset bg=reset bold
+13: 0-7 fg=reset bg=reset bold | 8-11 fg=reset bg=reset | 12-26 fg=reset bg=reset bold | 27-30 fg=reset bg=reset | 31-44 fg=reset bg=reset bold | 45-50 fg=reset bg=reset | 51-62 fg=reset bg=reset bold | 63-70 fg=reset bg=reset | 71-79 fg=reset bg=reset bold
+14: 0-79 fg=reset bg=reset bold
+15: 0-79 fg=reset bg=reset bold
+16: 0-79 fg=reset bg=reset bold
+17: 0-0 fg=reset bg=reset bold | 1-13 fg=reset bg=reset | 14-14 fg=reset bg=reset bold | 15-28 fg=reset bg=reset | 29-29 fg=reset bg=reset bold | 30-47 fg=reset bg=reset | 48-48 fg=reset bg=reset bold | 49-66 fg=reset bg=reset | 67-67 fg=reset bg=reset bold | 68-79 fg=reset bg=reset
+18: 0-0 fg=reset bg=reset bold | 1-1 fg=reset bg=reset | 2-12 fg=reset bg=reset bold | 13-13 fg=reset bg=reset | 14-14 fg=reset bg=reset bold | 15-15 fg=reset bg=reset | 16-27 fg=reset bg=reset bold | 28-28 fg=reset bg=reset | 29-29 fg=reset bg=reset bold | 30-30 fg=reset bg=reset | 31-46 fg=reset bg=reset bold | 47-47 fg=reset bg=reset | 48-48 fg=reset bg=reset bold | 49-49 fg=reset bg=reset | 50-65 fg=reset bg=reset bold | 66-66 fg=reset bg=reset | 67-67 fg=reset bg=reset bold | 68-68 fg=reset bg=reset | 69-78 fg=reset bg=reset bold | 79-79 fg=reset bg=reset
+19: 0-0 fg=reset bg=reset bold | 1-13 fg=reset bg=reset | 14-14 fg=reset bg=reset bold | 15-28 fg=reset bg=reset | 29-29 fg=reset bg=reset bold | 30-47 fg=reset bg=reset | 48-48 fg=reset bg=reset bold | 49-66 fg=reset bg=reset | 67-67 fg=reset bg=reset bold | 68-79 fg=reset bg=reset
+20: 0-79 fg=reset bg=reset bold
+21: 0-1 fg=reset bg=reset bold | 2-65 fg=reset bg=reset | 66-79 fg=reset bg=reset bold
+22: 0-79 fg=reset bg=reset bold
+23: 0-79 fg=reset bg=reset bold
+== graphics 0

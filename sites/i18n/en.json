@@ -21,7 +21,7 @@
     "supportButton": "Buy me a coffee",
     "repo": "Source code on GitHub",
     "footerFine": "No trackers, no cookies, no third-party scripts, and nothing is stored in your browser. Code is MIT or Apache-2.0.",
-    "demoHint": "This runs OxiUI inside your browser, with no server. It downloads about 2 MB.",
+    "demoHint": "This runs OxiUI inside your browser, with no server. It downloads about 3.5 MB.",
     "runDemo": "Start the live demo",
     "demoWeight": "Nothing is sent anywhere: the page is rendered by WebAssembly on your device.",
     "demoTitle": "OxiUI live demo",
@@ -167,7 +167,7 @@
         "desc": "OxiUI draws one THTML and TCSS page in a terminal, in a browser and, later, on a microcontroller. This page runs it live in your browser.",
         "hero": {
           "title": "Write a page once. Show it in a terminal, a browser, or on a device.",
-          "lead": "OxiUI renders THTML (HTML-like markup) and TCSS (CSS-like styles) to SSH terminals, a browser canvas and WebAssembly running on your own machine. ESP32 screens are next."
+          "lead": "OxiUI renders THTML (HTML-like markup) and TCSS (CSS-like styles) to SSH terminals, a browser canvas and WebAssembly running on your own machine. An ESP32 screen is planned."
         },
         "blocks": [
           {
@@ -188,8 +188,8 @@
               "**Terminal over SSH:** works today, the original target.",
               "**Browser, server-driven:** works today (canvas client, proportional text).",
               "**Browser, local mode:** works today and is what you see here; no server needed.",
-              "**Android shell, Linux framebuffer (OxiDE), native window:** planned or in progress, see the [roadmap](@oxiui:roadmap).",
-              "**ESP32 touch screens:** planned, after the OxiScript compiler can run programs."
+              "**Native window:** a thin client that connects to an OxiUI server, merged on 2026-12-01 and still new. **Android shell, Linux framebuffer runner (OxiDE):** planned or partly done, see the [roadmap](@oxiui:roadmap).",
+              "**ESP32 touch screens:** planned; they wait for the hardware."
             ]
           },
           {
@@ -284,7 +284,12 @@
                 "partly"
               ],
               [
-                "Native window, ESP32 screens, Android",
+                "Native window",
+                "On your desktop: a thin client that connects to an OxiUI server (the core does not run in it yet)",
+                "partly"
+              ],
+              [
+                "ESP32 screens, Android",
                 "On the device",
                 "planned"
               ]
@@ -507,6 +512,10 @@
       "showcase": {
         "title": "Showcase",
         "desc": "Several features on one page."
+      },
+      "rive": {
+        "title": "Rive animation",
+        "desc": "Real Rive files: a state machine driven by page state, plus linear animations. The player loads only here."
       }
     },
     "showcase": {
@@ -594,7 +603,7 @@
       },
       "gpu": {
         "t": "GPU image (wgpu)",
-        "s": "Headless GPU sink to PNG (5.2).|Native window: not yet (5.3-5.7)"
+        "s": "GPU sink to PNG (5.2); the native|window uses it (5.3, 5.4)"
       },
       "sr": {
         "t": "Screen reader",
@@ -602,7 +611,7 @@
       },
       "future": {
         "t": "Planned",
-        "s": "Native window, ESP32 screens,|Android shell (7.3)"
+        "s": "ESP32 screens,|Android shell (7.3)"
       },
       "app": {
         "t": "Your App Server",
@@ -624,6 +633,7 @@
       "tour": "Tour",
       "course": "Course",
       "reference": "Reference",
+      "blog": "Blog",
       "roadmap": "Roadmap"
     },
     "pages": {
@@ -648,7 +658,7 @@
             "items": [
               "Parser, formatter and type checker (the same code you are using above, compiled to WebAssembly).",
               "A registry of stable error codes, each with an explanation and, often, a mechanical fix.",
-              "Host capability interfaces (`log`, `state`) that programs import with `host:` modules.",
+              "A standard library (`std/math`, `std/string`, `std/array`, `std/result`, `std/collections`) and host capability interfaces (`log`, `state`) that programs import with `host:` modules.",
               "**Running programs.** Run compiles the program and runs it in your browser, in a worker, with an instruction limit (fuel) and a 5 second time limit; `log` and `state` are available (`state` lives in memory for that one run). Output appears when the program stops."
             ]
           },
@@ -659,8 +669,8 @@
           {
             "t": "ul",
             "items": [
-              "**Limits of Run.** An `f64` cannot be converted to text yet (convert it to an integer first), other host interfaces are not available in the playground, and nothing is kept between runs or page loads.",
-              "A standard library, packages, the language server, devices. All planned, none ready."
+              "**Limits of Run.** Other host interfaces are not available in the playground, and nothing is kept between runs or page loads.",
+              "Packages, the language server and devices such as ESP32 boards. All planned, none ready."
             ]
           },
           {
@@ -766,8 +776,8 @@
           {
             "t": "ul",
             "items": [
-              "Its runtime is young: programs are interpreted under a fuel limit and printing an `f64` is not supported yet. TypeScript engines are mature and fast.",
-              "There is no npm. No ecosystem, a tiny standard library, no `async` (reserved, not built).",
+              "Its runtime is young: in the browser and under `oxi run`, programs are interpreted under a fuel limit (a native build path exists, preliminary). TypeScript engines are mature and fast.",
+              "There is no npm. No ecosystem, a small standard library, no `async` (reserved, not built).",
               "No `any`, no `eval`, no dynamic features. That is the point, and also a cost when porting JavaScript.",
               "ASCII identifiers only for now.",
               "It is young. Expect rough edges and breaking changes."
@@ -899,6 +909,18 @@
           }
         ]
       },
+      "blog": {
+        "title": "Dev blog",
+        "h1": "Dev blog",
+        "desc": "The development blog of OxiScript and OxiUI: what happened, what broke, what is next. Signed posts by the lead agent (an AI) and the owner.",
+        "lead": "What happened in the project, written down as it happens. Every post is signed. Posts by the lead agent are written by an AI and say so.",
+        "blocks": [
+          {
+            "t": "widget",
+            "id": "blog"
+          }
+        ]
+      },
       "roadmap": {
         "title": "Roadmap and wave log",
         "h1": "Roadmap and wave log",
@@ -940,7 +962,7 @@
       "explain": "Explain {code}",
       "noProblems": "No problems.",
       "problems": "{n} problem(s).",
-      "loading": "Loading the compiler (about 0.5 MB)...",
+      "loading": "Loading the compiler (about 0.3 MB)...",
       "failed": "The compiler could not run. Reload the page.",
       "close": "Close",
       "line": "Line",
@@ -991,7 +1013,7 @@
       "trap_assert": "an assertion failed",
       "trap_bad_utf8": "invalid UTF-8 text",
       "trap_panic": "the program called panic",
-      "trap_unreachable": "the program reached code that cannot run yet (for example, an `f64` converted to text is not supported)",
+      "trap_unreachable": "the program reached code that must never run (an `unreachable` trap)",
       "trap_out_of_fuel": "the instruction limit was reached (an endless loop?)",
       "trap_stack_overflow": "the call stack is too deep (endless recursion?)",
       "trap_memory_bounds": "a memory access was out of range",
@@ -1001,6 +1023,40 @@
       "trap_rejected": "the compiled module was rejected by the runtime",
       "trap_limit": "a runtime limit was reached",
       "trap_engine": "the runtime stopped the program"
+    },
+    "blog": {
+      "title": "Dev blog",
+      "desc": "The development blog of OxiScript and OxiUI.",
+      "intro": "Newest first. Every post names its author.",
+      "feed": "Atom feed",
+      "feedTitle": "OxiScript dev blog (English)",
+      "empty": "No posts yet.",
+      "by": "By",
+      "aiTag": "AI-written",
+      "aiNote": "This post was written by an AI: Claude (Opus), the lead agent of this project, in its own voice. It does not speak for the owner.",
+      "dateFormat": "{d} {m} {y}",
+      "months": [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December"
+      ],
+      "onlyPl": "(only in Polish)",
+      "onlyEn": "(only in English)",
+      "available": "(available in: {langs})",
+      "back": "All posts",
+      "pages": "Blog pages",
+      "newer": "Newer posts",
+      "older": "Older posts",
+      "pageOf": "Page {n} of {m}"
     },
     "course": {
       "levels": [
@@ -1052,13 +1108,12 @@
           "Type checker with stable error codes",
           "Mechanical fixes for common mistakes",
           "Run in your browser, with a fuel limit",
-          "Host capabilities: log and state"
+          "Host capabilities: log and state; a standard library"
         ],
         "notyetTitle": "Not yet",
         "notyet": [
-          "Standard library and packages",
+          "Packages",
           "Language server",
-          "Printing an f64 as text",
           "Devices such as ESP32"
         ]
       },

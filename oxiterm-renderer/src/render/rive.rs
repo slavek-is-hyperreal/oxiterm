@@ -122,6 +122,52 @@ pub fn toggle_image_capped(w: u32, h: u32, bits: usize) -> RgbaImage {
     image::imageops::resize(&toggle_image(rw, rh, bits), w, h, image::imageops::FilterType::Triangle)
 }
 
+/// Verdicts of [`playable_file`], keyed by path and stamped with the file's size and mtime so a
+/// replaced file is checked again. Bounded; holds no bytes and no session data.
+type PlayableCache = std::collections::HashMap<std::path::PathBuf, (u64, Option<std::time::SystemTime>, bool)>;
+
+/// Is the file at `path` a `.riv` the browser may play (passes `oxiterm_proto::riv::validate`)?
+/// Reads the file (the virtual file system of local mode, or the disk with `native-media`) only
+/// when it is new or changed; refuses non-regular and over-cap files without reading them.
+pub fn playable_file(path: &std::path::Path) -> bool {
+    use super::renderer::{Renderer, VIRTUAL_FS};
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<PlayableCache>> = OnceLock::new();
+    const CAPACITY: usize = 256;
+    let seen: Option<(u64, Option<std::time::SystemTime>)> = if let Some(len) = VIRTUAL_FS.len_of(path) {
+        Some((len as u64, None))
+    } else {
+        #[cfg(feature = "native-media")]
+        {
+            std::fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| (m.len(), m.modified().ok()))
+        }
+        #[cfg(not(feature = "native-media"))]
+        {
+            None
+        }
+    };
+    let Some((len, mtime)) = seen else { return false };
+    if len > oxiterm_proto::riv::MAX_RIV_BYTES as u64 {
+        return false;
+    }
+    let cache = CACHE.get_or_init(|| Mutex::new(PlayableCache::new()));
+    if let Ok(c) = cache.lock() {
+        if let Some(&(l, m, ok)) = c.get(path) {
+            if l == len && m == mtime {
+                return ok;
+            }
+        }
+    }
+    let ok = Renderer::read_asset(path).is_ok_and(|b| oxiterm_proto::riv::playable(&b));
+    if let Ok(mut c) = cache.lock() {
+        if c.len() >= CAPACITY {
+            c.clear();
+        }
+        c.insert(path.to_path_buf(), (len, mtime, ok));
+    }
+    ok
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

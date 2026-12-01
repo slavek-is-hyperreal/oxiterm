@@ -140,7 +140,7 @@ Nine tags (implicit `<screen>` plus 8 authorable tags). An unknown tag is a **pa
 | `<text>` | text | Text content only, no element children. |
 | `<input>` | text field | Needs `bind-value`. |
 | `<button>` | focusable button | Text only. |
-| `<img>` | image / Lottie | Needs `src` **and** `width` **and** `height`. |
+| `<img>` | image / Lottie / Rive | Needs `src` **and** `width` **and** `height`. A `.riv` also takes `artboard`, `state-machine`, `animation`, `fit` and `rive-inputs="Input=key; Other=key2"` (state-machine inputs driven by page-state keys; real playback only in the GUI client and local mode, cells and SSH show a toggle widget; see `docs/thtml-reference.md` §4a). A key bound this way is never a `_` key or a password key and only a boolean/number is sent. |
 | `<video>` | video | Same requirements; needs `ffmpeg` present. |
 | `<for>` | loop | Exactly one template child; `each` names a List state key; `{item}` in the child's text is substituted. |
 | `<diagram>` | diagram | Mermaid flowchart; needs `src`, `alt`, `width`, `height`. |

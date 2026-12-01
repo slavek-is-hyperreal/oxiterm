@@ -130,7 +130,7 @@ impl ResizeDebouncer {
 }
 
 /// Info details for active media elements.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct MediaRenderInfo {
     /// File path of the media resource.
     pub path: String,
@@ -143,6 +143,10 @@ pub struct MediaRenderInfo {
     pub width: u16,
     /// Height bounding box.
     pub height: u16,
+    /// `.riv` nodes only: the playback description appended to the `0x21` message (JSON, see
+    /// `oxiterm_core::event_loop` `rive_config`): artboard, state machine, fit and the values of
+    /// the bound state keys. Part of the equality, so a changed input value re-sends the position.
+    pub rive: Option<String>,
 }
 
 
@@ -196,6 +200,9 @@ pub struct SessionState {
     /// Developer / hot-reload diagnostic mode (N-1): when false (production default), the
     /// script error banner shows only a generic message while full details stay in server logs.
     pub dev_mode: std::sync::atomic::AtomicBool,
+    /// Strict motion (U.Anim invariant 4, U.Rive): a `.riv` node gets a static frame and no input
+    /// values at all. Off by default; the operator switches it on (`OXITERM_STRICT_MOTION=1`).
+    pub strict_motion: std::sync::atomic::AtomicBool,
 }
 
 impl SessionState {
@@ -221,6 +228,7 @@ impl SessionState {
             identity: RwLock::new(None),
             death_reason: std::sync::atomic::AtomicU8::new(2),
             dev_mode: std::sync::atomic::AtomicBool::new(false),
+            strict_motion: std::sync::atomic::AtomicBool::new(false),
         }
     }
 

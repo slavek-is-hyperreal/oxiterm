@@ -1,6 +1,6 @@
 # OxiUI roadmap
 
-Status: 2026-11-26, written against `main` at `19cf8cd`. This is the single roadmap for OxiTerm / OxiUI (terminal, web and native renderer, `oxiterm-core`, server, local mode, OxiDE, GPU sink, accessibility, devices and screens, apps, sites infrastructure, CI). The language side is in [oxiscript.md](oxiscript.md). Index and id rules: [README.md](README.md). Open inconsistencies and stale documents: [consistency.md](consistency.md).
+Status table brought up to date 2026-12-01 (first written 2026-11-26 against `main` at `19cf8cd`). This is the single roadmap for OxiTerm / OxiUI (terminal, web and native renderer, `oxiterm-core`, server, local mode, OxiDE, GPU sink, accessibility, devices and screens, apps, sites infrastructure, CI). The language side is in [oxiscript.md](oxiscript.md). Index and id rules: [README.md](README.md). Open inconsistencies and stale documents: [consistency.md](consistency.md).
 
 Every row carries a `Sources:` cell. The ids (`R1-nn` ... `R4-nn`) point into the reader inventories the lead produced on 2026-11-26 (`scratch/roadmap/R1..R4.md`); they make it possible to check that nothing was lost.
 
@@ -75,6 +75,8 @@ Superseded design decisions from the original concept documents (kept for histor
 
 <a id="o-26"></a>**O-26.** (owner 2026-12-01) **Stream Media Packet:** one generic, extensible stream protocol (opcode family `0x40`-`0x4F`: caps, open, data, ctrl, close; kinds and codecs from an append-only registry; negotiated per client; bounded; bidirectional where enabled). Video (JPEG first) is the first kind; the same packets later carry audio, server-rendered 3D (T1), cameras, online game state and other data. Clients that cannot show a stream render the node's fallback; **archaic levels A1-A5 show "stream unsupported" for live video** (no ASCII-art video). Visual streams are painted inside the client's own surface, never a DOM overlay; non-visual streams go to OxiScript (`host:stream@1`). **Scope rule (owner 2026-12-01):** the envelope is built complete, but only `video` + `image/jpeg` is implemented first; every further kind (H.264, 3D T1, `data`/`host:stream@1`, bidirectional) only with a real use case that drives it; real-time games may later need WebTransport/QUIC, the envelope must not depend on WebSocket. Draft: `docs/stages/U.Stream/protocol-draft.md`. Stage [U.Stream](#s-u-stream).
 
+<a id="o-27"></a>**O-27.** (owner 2026-12-01) **One name: OxiUI.** "OxiTerm" becomes historical (no separate terminal-mode name either). Layer 1 now: every human-facing name (README, docs, sites, page footers, CHANGELOG, program messages) says OxiUI; the README is rewritten and extended (OxiUI and OxiScript sections, quick start, modes, architecture, security, alpha status, licences). Layer 2 after the open branches merge: crates and binaries `oxiterm-*` -> `oxiui-*`, `oxiterm-cli serve` -> `oxiui serve`, CI, deploy scripts, goldens. Layer 3: the GitHub repository name, the owner chooses the new name. `oxiterm.slavekm.pl` was removed from DNS by the owner (no redirect; the name had been dead for long).
+
 ### Owner answers of 2026-11-26 (batch)
 
 Q-1 yes (the old execution order is replaced). Q-2 8.S1 first, then 7.3-7.5, native window 5.3-5.7 last. Q-3, Q-4 (OxiTerm/OxiUI versions follow the OxiScript rule, next `v0.7.0`), Q-5 closed (the roadmaps are the public roadmap), Q-6 (linear `--a11y` in v1, AT-SPI as an idea), Q-7 (keep avoiding ambiguous-width glyphs; drop the Mint/emulator matrix), Q-9 (VPS after 8.S1), Q-10 (OxiScreens, OxiDE desktop and 3D wait for the ESP32 board), Q-12 (linter warning for `box-shadow` now), Q-15 (remove unmeasured numbers until 8.Mem measures them): as the lead recommended. Q-8: **no Latin site version for now; only the in memoriam dedication stays** (shown on the home page once the owner writes its text and the teacher's name; a Latin version may come later); HSTS 6 months without `includeSubDomains`; Polish copy review when the owner has time. Gemini rule: [D-31](oxiscript.md#d-31).
@@ -113,7 +115,7 @@ Notes on dates: the CHANGELOG-based rows predate the plan; no single merge commi
 
 ## 4. In progress
 
-**No OxiUI work is in progress.** Every 5.x and 7.x stage that was started is merged. The three branches that carry unmerged work are OxiScript stages, listed in [oxiscript.md section 4](oxiscript.md): `gemini-rtlink` ([8.M-link](oxiscript.md#s-8-m-link)), `gemini-std` ([8.Std](oxiscript.md#s-8-std)) and `gemini-memres` ([8.Perf](oxiscript.md#s-8-perf) research). The worktree `.claude/worktrees/roadmaps` holds this documentation work. The remaining 19 `worktree-agent-*` worktrees and `gemini-5.2`, `gemini-simd`, `integ-sites`, `worktree-targets` are fully merged leftovers (cleanup item U.Hygiene). Sources: R2-89, R4-80, R4 "Unmerged worktrees".
+**On 2026-12-01 no OxiUI stage waits for review on a branch.** 5.3 and 5.4 (native window), U.Scroll, U.Archaic slice 1 (A0-A5) and U.Rive are merged; the open OxiUI work is the `todo` / `in-progress` rows of the status table above. The OxiScript stages in flight are listed in [oxiscript.md section 4](oxiscript.md) (that table is older than the status table; the status table wins). Leftover merged branches and worktrees are cleanup item U.Hygiene. Sources: R2-89, R4-80, R4 "Unmerged worktrees".
 
 ---
 
@@ -128,8 +130,8 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 
 | Stage | Status | Merged |
 |---|---|---|
-| 5.3 | todo | — |
-| 5.4 | todo | — |
+| 5.3 | done | 2026-12-01, f0025f6 |
+| 5.4 | done | 2026-12-01, f0025f6 |
 | 5.5 | todo | — |
 | 5.6 | todo | — |
 | 5.7 | todo | — |
@@ -144,7 +146,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.IPC | idea | — |
 | U.Idle | done | 2026-11-29, 1dc6529 |
 | U.S1 | done | 2026-11-30, bf955f8 |
-| U.Rive | todo, after the Gemini weekly quota renews (2026-12-03); prepared in branch gemini-rive | — |
+| U.Rive | done | 2026-12-01, f74ffe2 |
 | U.Mix | todo | — |
 | U.Quirks | todo | — |
 | U.Cpu | todo | — |
@@ -156,9 +158,9 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Stream | todo | — |
 | U.Polyglot | todo | — |
 | U.Text | todo | — |
-| U.Scroll | todo | — |
+| U.Scroll | done | 2026-12-01, d82883a |
 | U.Apps | idea | — |
-| U.ChatDemo | todo, spike first | — |
+| U.ChatDemo | in-progress (BYOK Gemini chat demo and scroll boxes merged 2026-12-01, d82883a; phone, SSH and BAD ACTOR gate items open) | 2026-12-01, d82883a |
 | U.Secure | idea | — |
 | U.Screens | idea, waits for hardware | — |
 | 9.1 | idea | — |
@@ -182,13 +184,13 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Scope: `oxiterm-gui` crate, `winit` window, `--connect wss://` paints the `0x36` stream through `GpuSink` (5.2). The shared `GpuContext` must expose the wgpu device and queue without breaking the [8.3c](oxiscript.md#s-8-3c) API (W-OXS requirement). Configurable pipeline format (swapchain Bgra8/sRGB; `render_into_view` currently returns `InvalidTarget`). Measure RSS of a minimal winit+wgpu window with a driver loaded, wasm size of wgpu, wgpu limits on Pi 4/5.
 - Gate: counter demo and oxiterm-reader usable in a native window; RSS and startup measured and written down (O-6); license check (`cargo deny`, U.CI) passes before wgpu/winit are added to a shipping binary.
 - Depends: 5.2 (done), U.CI (licence gate).
-- Status: todo. Sources: R2-22,29,145,170; R4-31.
+- Status: in review (see the status table). Sources: R2-22,29,145,170; R4-31.
 
 <a id="s-5-4"></a>
 #### 5.4 Native input and HiDPI
 - Scope: pointer, wheel, keyboard/Tab, resize, DPI `scale_factor` to `dp`; `:hover` hooks into U.Hover.
 - Gate: clicks hit the right nodes (trace-style test against a live server); two DPI scales checked.
-- Depends: 5.3. Status: todo. Sources: R2-22,29,30.
+- Depends: 5.3. Status: in review (see the status table). Sources: R2-22,29,30.
 
 <a id="s-5-5"></a>
 #### 5.5 Native local mode
@@ -296,7 +298,9 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Scope: the GUI web client and local mode play real `.riv` files with the official runtime `@rive-app/canvas` 2.50.0 (MIT), vendored same-origin in `oxiterm-server/assets/vendor/` like `lottie-web`, loaded lazily only when a `.riv` node is on screen, the wasm URL set explicitly (never a CDN). Artboard, state machine and fit come from THTML attributes; state-machine inputs can be bound to page-state keys, so the server (App Server, `event-htmx`, OxiScript) drives the animation and pointer events reach the state machine. Cell mode and SSH keep a terminal fallback (half-block poster or label from a bounded Rust parser of the `.riv` header: artboards, state machines, inputs). Real sample files: `examples/assets/rive/` (rive-runtime test assets, MIT).
 - Security: `.riv` files are untrusted input to a C++ runtime compiled to wasm: only files from the app's asset directory, size cap, served with the existing security headers, no network access from the runtime; the header parser is fuzzed; follows the [U.Anim](#s-u-anim) invariants (strict mode shows a static frame; a Rive input bound to a key never reveals a key the page could not show).
 - Gate: a test page plays all sample files in Chromium (screenshot not blank, the state machine reacts to a click and to a server-side key change) in streamed GUI and local mode; cell mode and SSH goldens of the fallback; BAD ACTOR (Opus) with malformed and oversized `.riv` files and with input bindings.
-- Depends: the gemini-oxiui merge. Status: todo, scheduled after the Gemini weekly quota renews (2026-12-03); runtime, samples and the task are prepared in branch `gemini-rive`.
+- Depends: the gemini-oxiui merge. Status: **in review** (2026-12-01; implemented by Sonnet with Opus advice because Gemini is away until 2026-12-03; the runtime, samples and task came from branch `gemini-rive`).
+- Built: `oxiterm_proto::riv` (header validator, 4 MiB cap, major version 7, first object must be the Backboard, fuzzed with mutated real samples), `.riv` as media for display-list clients only (`0x20` blob + `0x21` position with a JSON tail: artboard, state machine, animation, fit, bound input values, static flag), `<img>` attributes `artboard`, `state-machine`, `animation`, `fit`, `rive-inputs`, lazy same-origin runtime in `index.html` (`ensureRive`, wasm URL pinned, CDN fallback / threads / script fetch off), local mode (`.riv` fetched, validated again and mounted before the core hands the node to the overlay), static frame for reduced motion and `OXITERM_STRICT_MOTION=1`, demo `examples/demos/rive.thtml`, gate script `oxiterm-server/tests/browser/rive_gate.mjs`.
+- Decisions: (1) the cell and SSH fallback stays the procedural toggle (also for a file that fails the header check); a label parsed from the file was not built because naming artboards/state machines/inputs needs the runtime's per-property type table (the validator reads the header and the first artboard name only; recorded as deferred). (2) The tail of `0x21` carries the description instead of a new opcode: it is per node, so two nodes with the same file but other bindings do not share an instance. (3) Input values are applied when they change (a click inside the animation is not undone by a refresh); triggers fire on change, never at load. (4) Strict mode did not exist in code: `SessionState::strict_motion` (operator env `OXITERM_STRICT_MOTION=1`) is the minimal hook U.Anim can reuse.
 
 <a id="s-u-archaic"></a>
 #### U.Archaic Archaic mode: from the 1960s/70s to today (owner 2026-11-27)

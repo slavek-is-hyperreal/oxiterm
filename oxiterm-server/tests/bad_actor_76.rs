@@ -45,7 +45,7 @@ fn sink(fx: &Fx, page: &str, media: &[&str]) -> (WsFrameSink, Arc<oxiterm_server
 
 fn set_media(session: &oxiterm_server::session::ClientSession, media: &[&str]) {
     *session.active_media.write() =
-        media.iter().map(|p| MediaRenderInfo { path: (*p).to_string(), x: 1, y: 1, width: 10, height: 5 }).collect();
+        media.iter().map(|p| MediaRenderInfo { path: (*p).to_string(), x: 1, y: 1, width: 10, height: 5, ..Default::default() }).collect();
 }
 
 fn frame(s: &mut WsFrameSink) {
