@@ -624,6 +624,7 @@
       "tour": "Itinerarium",
       "course": "Cursus",
       "reference": "Reference",
+      "blog": "Commentarii",
       "roadmap": "Iter"
     },
     "pages": {
@@ -899,6 +900,18 @@
           }
         ]
       },
+      "blog": {
+        "title": "Commentarii",
+        "h1": "Commentarii",
+        "desc": "Commentarii de OxiScript et OxiUI: quid factum sit, quid fractum sit, quid sequatur.",
+        "lead": "Quid in incepto fiat, ut fit scriptum. Omnis commentarius auctorem nominat. Commentarii ducis ab AI scripti id aperte dicunt.",
+        "blocks": [
+          {
+            "t": "widget",
+            "id": "blog"
+          }
+        ]
+      },
       "roadmap": {
         "title": "Iter et annales undarum",
         "h1": "Iter et annales undarum",
@@ -1001,6 +1014,40 @@
       "trap_rejected": "ambitus modulum compilatum reiecit",
       "trap_limit": "terminus ambitus attactus est",
       "trap_engine": "ambitus programma sistit"
+    },
+    "blog": {
+      "title": "Commentarii",
+      "desc": "Commentarii de OxiScript et OxiUI.",
+      "intro": "Recentissimi primi. Omnis commentarius auctorem nominat.",
+      "feed": "Fons Atom",
+      "feedTitle": "OxiScript commentarii (Anglice)",
+      "empty": "Nondum sunt commentarii.",
+      "by": "Auctor:",
+      "aiTag": "ab AI scriptum",
+      "aiNote": "Hunc commentarium AI scripsit: Claude (Opus), dux incepti, sua voce. Pro domino non loquitur.",
+      "dateFormat": "{d} {m} {y}",
+      "months": [
+        "Ianuarii",
+        "Februarii",
+        "Martii",
+        "Aprilis",
+        "Maii",
+        "Iunii",
+        "Iulii",
+        "Augusti",
+        "Septembris",
+        "Octobris",
+        "Novembris",
+        "Decembris"
+      ],
+      "onlyPl": "(solum Polonice)",
+      "onlyEn": "(solum Anglice)",
+      "available": "(praesto in: {langs})",
+      "back": "Omnes commentarii",
+      "pages": "Paginae",
+      "newer": "Recentiores",
+      "older": "Antiquiores",
+      "pageOf": "Pagina {n} ex {m}"
     },
     "course": {
       "levels": [
