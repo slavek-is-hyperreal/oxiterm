@@ -89,6 +89,12 @@ enum Cmd {
         /// Compilation target: device (default), web or server. A build setting, not a language construct; `oxi.toml` `[package] target` sets the default.
         #[arg(long, value_name = "TARGET", value_parser = ["device", "web", "server"])]
         target: Option<String>,
+        /// After `main`, deliver this many frame callbacks (`host:canvas@1` `on_frame`), at most 100000.
+        #[arg(long, value_name = "N", default_value_t = 0)]
+        frames: u32,
+        /// Write the canvas (`host:canvas@1`, 320 x 200) as a PNG after the run; prints its size and pixel hash on stderr.
+        #[arg(long, value_name = "FILE")]
+        canvas_out: Option<PathBuf>,
     },
     /// Compile a program to a Wasm module (default entry: main.oxs; default output: <name>.wasm).
     Build {
@@ -109,8 +115,8 @@ fn main() {
         Cmd::Fmt { paths, check, stdin } => fmtcmd::run(&fmtcmd::Args { paths, check, stdin }),
         Cmd::Explain { code } => explain::run(&code),
         Cmd::New { name, template } => newcmd::run(&name, &template),
-        Cmd::Run { file, fuel, target } => runcmd::run(&runcmd::Args { file, fuel, output: None, build: false, target }),
-        Cmd::Build { file, output, target } => runcmd::run(&runcmd::Args { file, fuel: None, output, build: true, target }),
+        Cmd::Run { file, fuel, target, frames, canvas_out } => runcmd::run(&runcmd::Args { file, fuel, output: None, build: false, target, frames, canvas_out }),
+        Cmd::Build { file, output, target } => runcmd::run(&runcmd::Args { file, fuel: None, output, build: true, target, frames: 0, canvas_out: None }),
     };
     std::process::exit(code);
 }

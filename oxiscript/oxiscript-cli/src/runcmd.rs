@@ -11,7 +11,7 @@ use crate::project::{self, Entry};
 use crate::report;
 use oxiscript_abi::sanitize::{sanitize_log, sanitize_terminal};
 use oxiscript_abi::target::Target;
-use oxiscript_playground::run::{run_wasm_on, DEFAULT_FUEL};
+use oxiscript_playground::run::{run_wasm_canvas, DEFAULT_CANVAS, DEFAULT_FUEL};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -24,6 +24,10 @@ pub struct Args {
     pub output: Option<PathBuf>,
     pub build: bool,
     pub target: Option<String>,
+    /// `run`: frame callbacks (`host:canvas@1`) to deliver after `main`.
+    pub frames: u32,
+    /// `run`: write the canvas here as a PNG.
+    pub canvas_out: Option<PathBuf>,
 }
 
 /// Plain-English reason for a stop id from the runtime.
@@ -145,7 +149,15 @@ pub fn run(a: &Args) -> i32 {
         None | Some(0) => DEFAULT_FUEL,
         Some(n) => n,
     };
-    let report = run_wasm_on(&wasm, fuel, target);
+    let (report, canvas) = run_wasm_canvas(&wasm, fuel, target, a.frames, DEFAULT_CANVAS);
+    if let Some(out) = &a.canvas_out {
+        let snap = canvas.snapshot();
+        if let Err(e) = project::write_atomic_bytes(out, &snap.to_png(), true) {
+            errln!("error: {}: {}", sanitize_terminal(&out.display().to_string()), sanitize_terminal(&e));
+            return EXIT_FATAL;
+        }
+        errln!("oxi run: wrote {} ({}x{}, pixel hash {:016x})", sanitize_terminal(&out.display().to_string()), snap.width(), snap.height(), snap.hash());
+    }
     let mut pipe_closed = false;
     for l in &report.lines {
         let clean = sanitize_log(&l.msg);
@@ -171,7 +183,7 @@ pub fn run(a: &Args) -> i32 {
     match report.stop {
         None => 0,
         Some(s) if s.reason == "rejected" => {
-            let _ = emit(true, &format!("error: {} (`oxi run` provides host:log@1 and host:state@1; use `oxi build` for other interfaces)", sanitize_terminal(&s.detail)));
+            let _ = emit(true, &format!("error: {} (`oxi run` provides host:log@1, host:state@1 and host:canvas@1; use `oxi build` for other interfaces)", sanitize_terminal(&s.detail)));
             EXIT_FATAL
         }
         Some(s) => {

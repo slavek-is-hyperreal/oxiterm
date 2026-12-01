@@ -1,0 +1,6 @@
+# name frames fnv1a64 of the 320x200 RGBA buffer (+size). Regenerate: OXI_BLESS=1 cargo test -p oxiscript-playground --test draw_examples
+turtle 0 6d1a3ff9c06c07ae
+ball 0 b0303d70af025088
+ball 40 4a52e9e8bfc3e2bd
+pong 0 c3d441da5a2b8f0a
+pong 400 068a23a1613c073a

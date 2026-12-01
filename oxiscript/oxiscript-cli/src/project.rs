@@ -226,7 +226,7 @@ pub fn find_root(file: &Path) -> Option<PathBuf> {
 /// Built-in host interfaces.
 pub fn builtin_hosts() -> Vec<Interface> {
     let mut v = Vec::new();
-    for src in [idl::EXAMPLE_LOG_IDL, idl::EXAMPLE_STATE_IDL, idl::UI_IDL, idl::STORAGE_IDL, idl::HTTP_IDL] {
+    for src in [idl::EXAMPLE_LOG_IDL, idl::EXAMPLE_STATE_IDL, idl::UI_IDL, idl::STORAGE_IDL, idl::HTTP_IDL, idl::CANVAS_IDL] {
         v.extend(idl::parse(src).expect("built-in IDL is valid"));
     }
     v

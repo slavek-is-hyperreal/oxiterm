@@ -3123,6 +3123,10 @@ name = "oxiscript-abi"
 version = "0.0.4"
 
 [[package]]
+name = "oxiscript-canvas"
+version = "0.0.4"
+
+[[package]]
 name = "oxiscript-check"
 version = "0.0.4"
 dependencies = [
@@ -3202,6 +3206,7 @@ name = "oxiscript-playground"
 version = "0.0.4"
 dependencies = [
  "oxiscript-abi",
+ "oxiscript-canvas",
  "oxiscript-check",
  "oxiscript-lower",
  "oxiscript-runtime",
@@ -3236,6 +3241,7 @@ version = "0.0.4"
 dependencies = [
  "arbitrary",
  "oxiscript-abi",
+ "oxiscript-canvas",
  "wasm-smith",
  "wasmi",
  "wasmparser 0.228.0",

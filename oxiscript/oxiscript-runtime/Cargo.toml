@@ -13,6 +13,7 @@ std = ["wasmi/std"]
 
 [dependencies]
 oxiscript-abi = { path = "../oxiscript-abi" }
+oxiscript-canvas = { path = "../oxiscript-canvas" }
 # `validate` = wasmparser validation (never run without it); `deterministic` =
 # canonical NaNs from float operations; default `wat` is not wanted.
 # `simd` and `memory64` are compiled in ON PURPOSE (BAD ACTOR F1): only then do the
