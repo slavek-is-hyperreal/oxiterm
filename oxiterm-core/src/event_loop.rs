@@ -757,9 +757,14 @@ impl EventLoop {
         false
     }
 
-    /// Largest `(left, top)` a dragged node may take so it stays fully inside its parent
-    /// (parent content box minus the node's own size, never below 0). `None` when the node
-    /// opted out with `drag-bounds="none"`, has no parent or no layout yet.
+    /// Largest `(left, top)` a dragged node may take so its margin box stays inside the visible
+    /// parent area (never below 0). `left`/`top` are insets from the direct parent's inner
+    /// edge; the node's own margins count as part of the node (taffy adds `margin-left/top`
+    /// to the inset). Per axis the bound comes from the nearest ancestor (starting with the
+    /// direct parent) that either has an explicit size on that axis or is large enough to hold
+    /// the node; an unsized wrapper that collapsed to 0 is skipped, and the root (the page
+    /// viewport) is the last resort. `None` when the node opted out with
+    /// `drag-bounds="none"`, has no parent or no layout yet.
     fn drag_limits(&self, target: NodeId) -> Option<(f32, f32)> {
         let node = self.doc.get_node(target)?;
         if node.attrs.drag_bounds.as_deref().is_some_and(|v| v.trim().eq_ignore_ascii_case("none")) {
@@ -768,8 +773,31 @@ impl EventLoop {
         let parent = *self.parent_map.get(&target)?;
         let layout = self.layout_engine.last_layout.as_ref()?;
         let (n, p) = (layout.nodes.get(&target)?, layout.nodes.get(&parent)?);
-        let b = if self.doc.get_node(parent)?.style.border.is_some() { 2.0 } else { 0.0 };
-        Some(((p.width - b - n.width).max(0.0), (p.height - b - n.height).max(0.0)))
+        let border = |id: NodeId| if self.doc.get_node(id).is_some_and(|d| d.style.border.is_some()) { 1.0_f32 } else { 0.0 };
+        let m = node.style.margin;
+        let (need_w, need_h) = (n.width + m.left + m.right, n.height + m.top + m.bottom);
+        let pb = border(parent);
+        let (mut lim_x, mut lim_y) = (None, None);
+        let mut cur = parent;
+        loop {
+            let Some(a) = layout.nodes.get(&cur) else { break };
+            let ab = border(cur);
+            let sized = self.doc.get_node(cur).map(|d| (d.style.width.is_some(), d.style.height.is_some())).unwrap_or((false, false));
+            let is_root = cur == self.doc.root || !self.parent_map.contains_key(&cur);
+            let room_x = (a.x + a.width - ab) - (p.x + pb);
+            let room_y = (a.y + a.height - ab) - (p.y + pb);
+            if lim_x.is_none() && (sized.0 || is_root || room_x >= need_w) {
+                lim_x = Some((room_x - need_w).max(0.0));
+            }
+            if lim_y.is_none() && (sized.1 || is_root || room_y >= need_h) {
+                lim_y = Some((room_y - need_h).max(0.0));
+            }
+            if (lim_x.is_some() && lim_y.is_some()) || is_root {
+                break;
+            }
+            cur = self.parent_map[&cur];
+        }
+        Some((lim_x?, lim_y?))
     }
 
     pub fn find_draggable_target(&self, hit_node: NodeId) -> Option<(NodeId, Option<String>, Option<String>, Option<String>)> {

@@ -299,6 +299,12 @@ fn push_glyph_cell(
     }
 }
 
+/// Keeps hostile coordinates finite and bounded before snapping (same limit as the CPU painter).
+fn lim(v: f64) -> f64 {
+    const LIM: f64 = 1.0e5;
+    if v.is_nan() { 0.0 } else { v.clamp(-LIM, LIM) }
+}
+
 fn snap(v: f64, dpr: f64, lw_dev: f64) -> f64 {
     let off = if (lw_dev as i64) % 2 == 1 { 0.5 } else { 0.0 };
     ((v * dpr).round() + off) / dpr
@@ -350,13 +356,13 @@ fn rounded_frame(m: &Metrics, rect: RectF, radius: f32, chars: &BorderChars) -> 
     let cy1 = (y + h - 0.5) * m.ch;
     let want = if vector_round { radius as f64 * m.cw } else { m.cw.min(m.ch) / 2.0 };
     let r = want.min((cx1 - cx0) / 2.0).min((cy1 - cy0) / 2.0).max(0.0);
-    Some((
-        snap(cx0, m.dpr, lw_dev),
-        snap(cy0, m.dpr, lw_dev),
-        snap(cx1, m.dpr, lw_dev),
-        snap(cy1, m.dpr, lw_dev),
-        r,
-    ))
+    let snap_l = |v: f64| snap(lim(v), m.dpr, lw_dev);
+    let (sx0, sy0, sx1, sy1) = (snap_l(cx0), snap_l(cy0), snap_l(cx1), snap_l(cy1));
+    if sx1 < sx0 || sy1 < sy0 {
+        return None;
+    }
+    // Same as the CPU and GPU painters: the radius never exceeds half of the snapped side.
+    Some((sx0, sy0, sx1, sy1, r.min((sx1 - sx0) / 2.0).min((sy1 - sy0) / 2.0)))
 }
 
 fn plan_border(
@@ -498,7 +504,7 @@ pub fn plan(list: &DisplayList, m: &Metrics) -> Vec<PaintOp> {
                 // stroke's own shape: nothing is painted outside the visible outline.
                 let framed = match list.items.get(i + 1) {
                     Some(DisplayItem::Border { node: bn, rect: br, radius: brad, chars, .. })
-                        if bn == node && br == rect && brad == radius =>
+                        if bn == node && br == rect && brad.to_bits() == radius.to_bits() =>
                     {
                         rounded_frame(m, *br, *brad, chars)
                     }
