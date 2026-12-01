@@ -44,12 +44,12 @@ pub enum Button {
 }
 
 impl Button {
-    fn wire(self) -> u8 {
+    fn wire(self) -> Option<u8> {
         match self {
-            Self::Left => BTN_LEFT,
-            Self::Middle => BTN_MIDDLE,
-            Self::Right => BTN_RIGHT,
-            Self::Other => BTN_NONE,
+            Self::Left => Some(BTN_LEFT),
+            Self::Middle => Some(BTN_MIDDLE),
+            Self::Right => Some(BTN_RIGHT),
+            Self::Other => None,
         }
     }
 }
@@ -103,6 +103,8 @@ pub struct InputMapper {
     cell_h: f64,
     /// Last known cursor position (physical px), `None` while the cursor is outside the window.
     cursor: Option<(f64, f64)>,
+    /// Last position the cursor had inside the window; a release outside is sent there.
+    last_cursor: Option<(f64, f64)>,
     pressed: Option<u8>,
     last_sent: Option<(f32, f32)>,
     last_move_ms: u64,
@@ -115,6 +117,7 @@ impl InputMapper {
             cell_w,
             cell_h,
             cursor: None,
+            last_cursor: None,
             pressed: None,
             last_sent: None,
             last_move_ms: 0,
@@ -148,6 +151,7 @@ impl InputMapper {
     /// 5), both throttled and step-limited like the browser.
     pub fn cursor_moved(&mut self, px: f64, py: f64, mods: Mods, now_ms: u64) -> Vec<Vec<u8>> {
         self.cursor = Some((px, py));
+        self.last_cursor = Some((px, py));
         let (x, y) = self.to_cells(px, py);
         let moved = self.last_sent.is_none_or(|(lx, ly)| {
             (x - lx).abs() >= MOVE_STEP_CELLS || (y - ly).abs() >= MOVE_STEP_CELLS
@@ -159,6 +163,16 @@ impl InputMapper {
         self.last_move_ms = now_ms;
         let button = self.pressed.unwrap_or(BTN_NONE);
         vec![self.pointer(px, py, button, ACT_MOVE, mods)]
+    }
+
+    /// The window lost focus (alt-tab mid-drag): releases a held button at the last known position
+    /// and forgets the pressed state.
+    pub fn focus_lost(&mut self) -> Vec<Vec<u8>> {
+        let Some(b) = self.pressed.take() else { return Vec::new() };
+        let (px, py) = self.cursor.unwrap_or((-1.0, -1.0));
+        let (x, y) = if self.cursor.is_some() { self.to_cells(px, py) } else { (-1.0, -1.0) };
+        self.last_sent = None;
+        vec![proto::pointer(x, y, b, ACT_RELEASE, 0)]
     }
 
     /// `CursorLeft`: hover leaves (`-1, -1`), unless a drag is in progress.
@@ -174,8 +188,14 @@ impl InputMapper {
     /// `MouseInput`. A press/release is always sent at the exact current cursor position (a move
     /// that the throttle swallowed must not leave the click at a stale point).
     pub fn button(&mut self, button: Button, pressed: bool, mods: Mods) -> Vec<Vec<u8>> {
-        let Some((px, py)) = self.cursor else { return Vec::new() };
-        let b = button.wire();
+        // Back/forward and other extra buttons have no wire code (5 means "no button").
+        let Some(b) = button.wire() else { return Vec::new() };
+        if !pressed && self.pressed.is_none() {
+            return Vec::new(); // a release of a press that never reached us
+        }
+        let Some((px, py)) = self.cursor.or(if pressed { None } else { self.last_cursor }) else {
+            return Vec::new();
+        };
         let action = if pressed {
             self.pressed = Some(b);
             ACT_PRESS
@@ -278,5 +298,27 @@ mod tests {
         assert_eq!((b, a), (0, 2));
         // leaving the window mid-drag sends nothing
         assert!(m.cursor_left().is_empty());
+    }
+
+    #[test]
+    fn release_outside_focus_loss_and_extra_buttons() {
+        let mut m = InputMapper::new(9.6, 20.0);
+        m.cursor_moved(50.0, 50.0, Mods::default(), 100);
+        m.button(Button::Left, true, Mods::default());
+        // back/forward neither send nor clear the held button
+        assert!(m.button(Button::Other, true, Mods::default()).is_empty());
+        assert!(m.button(Button::Other, false, Mods::default()).is_empty());
+        m.cursor_left();
+        let rel = m.button(Button::Left, false, Mods::default());
+        assert_eq!((decode(&rel[0]).2, decode(&rel[0]).3), (0, 1));
+        // a stray release sends nothing
+        assert!(m.button(Button::Left, false, Mods::default()).is_empty());
+        // focus loss mid-drag releases
+        m.cursor_moved(60.0, 50.0, Mods::default(), 300);
+        m.button(Button::Right, true, Mods::default());
+        let f = m.focus_lost();
+        assert_eq!((decode(&f[0]).2, decode(&f[0]).3), (2, 1));
+        assert!(m.focus_lost().is_empty());
+        assert_eq!(decode(&m.cursor_moved(200.0, 90.0, Mods::default(), 500)[0]).2, 5);
     }
 }

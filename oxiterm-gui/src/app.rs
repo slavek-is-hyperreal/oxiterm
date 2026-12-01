@@ -31,9 +31,10 @@ pub struct Options {
     pub exit_after: Option<Duration>,
 }
 
-#[derive(Debug)]
 enum UserEvent {
     Net,
+    /// The connect thread finished (BAD ACTOR W-03: connecting never blocks the window thread).
+    Connected(Result<Client, String>),
 }
 
 struct Gfx {
@@ -165,16 +166,17 @@ impl App {
         let sink = GpuSink::try_new_with_format(Arc::clone(&ctx), scale, format).map_err(|e| e.to_string())?;
 
         let proxy = self.proxy.clone();
-        let client = Client::connect(
-            &self.opts.connect,
-            self.opts.page.as_deref(),
-            (config.width, config.height),
-            scale,
-            move || {
-                let _ = proxy.send_event(UserEvent::Net);
-            },
-        )?;
-        self.client = Some(client);
+        let (url, page, phys) = (self.opts.connect.clone(), self.opts.page.clone(), (config.width, config.height));
+        std::thread::Builder::new()
+            .name("oxiterm-gui-connect".into())
+            .spawn(move || {
+                let wake = proxy.clone();
+                let r = Client::connect(&url, page.as_deref(), phys, scale, move || {
+                    let _ = wake.send_event(UserEvent::Net);
+                });
+                let _ = proxy.send_event(UserEvent::Connected(r));
+            })
+            .map_err(|e| format!("connect thread: {e}"))?;
         self.gfx = Some(Gfx { window, surface, config, sink, ctx });
         Ok(())
     }
@@ -284,7 +286,25 @@ impl ApplicationHandler<UserEvent> for App {
         }
     }
 
-    fn user_event(&mut self, el: &ActiveEventLoop, _e: UserEvent) {
+    fn user_event(&mut self, el: &ActiveEventLoop, e: UserEvent) {
+        if let UserEvent::Connected(r) = e {
+            match r {
+                Ok(mut c) => {
+                    // The window may have been resized while connecting.
+                    if let Some(g) = &self.gfx {
+                        c.resize((g.config.width, g.config.height), g.window.scale_factor());
+                        g.window.request_redraw();
+                    }
+                    self.client = Some(c);
+                }
+                Err(why) => {
+                    eprintln!("oxiterm-gui: {why}");
+                    self.error = Some(why);
+                    el.exit();
+                }
+            }
+            return;
+        }
         let Some(c) = self.client.as_mut() else { return };
         if c.pump() {
             if let Some(g) = &self.gfx {
@@ -293,6 +313,10 @@ impl ApplicationHandler<UserEvent> for App {
         }
         if let Some(why) = c.closed() {
             eprintln!("oxiterm-gui: {}", why.0);
+            if c.frames() == 0 {
+                // The session never started (refused, timed out, bad handshake): exit code 3.
+                self.error = Some(why.0.clone());
+            }
             self.write_report();
             el.exit();
         }
@@ -313,6 +337,12 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::Focused(false) => {
+                self.mods = ModifiersState::default();
+                if let Some(c) = self.client.as_mut() {
+                    c.focus_lost();
+                }
+            }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(c) = self.client.as_mut() {
