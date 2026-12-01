@@ -1,0 +1,57 @@
+
++----------------------------------------------------------------------+
+|  * OxiTerm Features & Live Demos                 [1] < Back to Home  |
++----------------------------------------------------------------------+
+
+                                               [2] +------------------+
+ 1. Reactive State (Int/Bool/Str/Li                | > Try State Demo |
+                                                   +------------------+
+
+                                             [3] +--------------------+
+ 2. HTMX Actions (inc/dec/set/clear              | > Try Counter Demo |
+                                                 +--------------------+
+
+                                               [4] +------------------+
+ 3. Input Fields & Password Masking                | > Try Input Demo |
+                                                   +------------------+
+
+                                              [5] +-------------------+
+ 4. TCSS Styling (Classes, #ID, Cas               | > Try Styles Demo |
+                                                  +-------------------+
+
+                                                [6] +-----------------+
+ 5. Tabs & Conditional Views (bind-                 | > Try Tabs Demo |
+                                                    +-----------------+
+
+                                               [7] +------------------+
+ 6. Vector Media (SVG / Lottie / Ri                | > Try Media Demo |
+                                                   +------------------+
+
+                                               [8] +------------------+
+ 7. MP4 Video Playback (ffmpeg)                    | > Try Video Demo |
+                                                   +------------------+
+
+                                                [9] +-----------------+
+ 8. Dynamic List Loops (<for> tag)                  | > Try Todo Demo |
+                                                    +-----------------+
+
+                                             [10] +-------------------+
+ 9. App Server OAuth Integration                  | > Try Spotify App |
+                                                  +-------------------+
+
+ 10. Auto Mobile View (_mobile)    Resize terminal window < 800px width
+
+  [Tab] Select Demo [Enter] Open Live Demo
+
+Choices:
+ [1] link: Back to Home
+ [2] link: Try State Demo
+ [3] link: Try Counter Demo
+ [4] link: Try Input Demo
+ [5] link: Try Styles Demo
+ [6] link: Try Tabs Demo
+ [7] link: Try Media Demo
+ [8] link: Try Video Demo
+ [9] link: Try Todo Demo
+ [10] link: Try Spotify App
+Type a number and press Enter. r = print the page again, q = quit.

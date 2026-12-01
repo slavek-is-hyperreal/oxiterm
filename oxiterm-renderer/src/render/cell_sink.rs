@@ -120,6 +120,8 @@ impl CellSink {
                         bold: c.mods.bold,
                         underline: c.mods.underline,
                         italic: c.mods.italic,
+                        reverse: false,
+                        blink: false,
                         skip: c.skip,
                     },
                 );
@@ -203,7 +205,7 @@ impl CellSink {
         for g in glyphs {
             let x = (origin.x + g.x).floor() as i32;
             let y = (origin.y + g.y).floor() as i32;
-            let cell = Cell { ch: g.ch, fg, bg, bold: mods.bold, underline: mods.underline, italic: mods.italic, skip: false };
+            let cell = Cell { ch: g.ch, fg, bg, bold: mods.bold, underline: mods.underline, italic: mods.italic, reverse: false, blink: false, skip: false };
             Self::set(buffer, x, y, cell);
         }
     }
@@ -226,6 +228,8 @@ impl CellSink {
             bold: mods.bold,
             underline: mods.underline,
             italic: mods.italic,
+            reverse: false,
+            blink: false,
             skip: false,
         };
         for g in glyphs {

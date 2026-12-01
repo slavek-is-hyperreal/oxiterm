@@ -127,12 +127,38 @@ impl Handler for OxiServer {
         
         // Rate limit checks are delegated to the TCP connection listener layer to reject overloads early.
         if let Some(client_session) = self.registry.create_session() {
+            client_session
+                .terminal_profile
+                .write()
+                .resolve_archaic(None, None, self.config.server.archaic_policy);
             self.channels.lock().insert(channel.id(), client_session.id);
             reply.accept().await;
         } else {
             warn!("Rejecting SSH channel: session registry full");
             // Dropping the handle rejects the channel (AdministrativelyProhibited).
             drop(reply);
+        }
+        Ok(())
+    }
+
+    async fn env_request(
+        &mut self,
+        channel: ChannelId,
+        variable_name: &str,
+        variable_value: &str,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if variable_name == "COLORTERM" {
+            let sid = self.channels.lock().get(&channel).copied();
+            if let Some(sid) = sid {
+                if let Some(session) = self.registry.sessions.read().get(&sid) {
+                    session.terminal_profile.write().resolve_archaic(
+                        None,
+                        Some(variable_value),
+                        self.config.server.archaic_policy,
+                    );
+                }
+            }
         }
         Ok(())
     }
@@ -148,10 +174,15 @@ impl Handler for OxiServer {
         _modes: &[(russh::Pty, u32)],
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
-        info!("PTY request for channel {channel:?}: {width}x{height} (term: {term})");
+        info!("PTY request for channel {channel:?}: {width}x{height} (term: {})", term.escape_debug());
         let sid = self.channels.lock().get(&channel).copied();
         if let Some(sid) = sid {
             if let Some(session) = self.registry.sessions.read().get(&sid) {
+                session.terminal_profile.write().resolve_archaic(
+                    Some(term),
+                    None,
+                    self.config.server.archaic_policy,
+                );
                 // The client chooses these numbers: clamp them (65535x65535 aborts the process).
                 let (cols, rows) = oxiterm_proto::input::wire::clamp_dims_u32(width, height);
                 let new_dims = crate::session::PtyDimensions { cols, rows };
@@ -165,9 +196,15 @@ impl Handler for OxiServer {
 
     async fn shell_request(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), Self::Error> {
         info!("Shell request on channel: {channel:?}");
-        crate::ssh::negotiator::negotiate_capabilities(channel, session)?;
-        
         let sid = self.channels.lock().get(&channel).copied();
+        let profile_for_neg = sid
+            .and_then(|id| self.registry.sessions.read().get(&id).map(|s| s.terminal_profile.read().clone()))
+            .unwrap_or_else(|| {
+                let mut p = oxiterm_proto::style::TerminalProfile::default();
+                p.resolve_archaic(None, None, self.config.server.archaic_policy);
+                p
+            });
+        crate::ssh::negotiator::negotiate_capabilities_for(channel, session, &profile_for_neg)?;
         if let Some(sid) = sid {
             let client_session = self.registry.sessions.read().get(&sid).cloned();
             if let Some(client_session) = client_session {

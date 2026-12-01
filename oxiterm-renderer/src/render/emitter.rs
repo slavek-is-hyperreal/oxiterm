@@ -49,6 +49,13 @@ pub trait FrameSink: Send {
     /// Returns `Ok(true)` if a frame was actually transmitted.
     fn send_display_list(&mut self, _list: &crate::render::display_list::DisplayList) -> Result<bool> { Ok(false) }
 
+    /// Writes plain line-oriented text for the `A5` teletype level (no escape sequences, no
+    /// cursor addressing): a printed page, a prompt, an echo. Only sinks that talk to a
+    /// terminal implement it; the default drops it and returns `Ok(false)`.
+    ///
+    /// Returns `Ok(true)` if the bytes were queued.
+    fn send_teletype(&mut self, _bytes: &[u8]) -> Result<bool> { Ok(false) }
+
     /// Sends the ARIA-mirror JSON document (OxiUI phase 3c, wire tag `0x37`) that accompanies
     /// a display list. Sinks without such a channel ignore it and return `Ok(false)`.
     ///

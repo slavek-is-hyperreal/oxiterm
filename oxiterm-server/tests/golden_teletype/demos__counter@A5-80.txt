@@ -1,0 +1,32 @@
+
++------------------------------------------------------------------------------+
+|  ## Counter - inc / dec / clear                                  [1] < Back  |
++------------------------------------------------------------------------------+
+
+  +----------------------------------+  +------------------------------------+
+  |                                  |  |                                    |
+  |          Current value:          |  | Supported event-htmx actions:      |
+  |                                  |  |                                    |
+  |              +-----+             |  | inc:key   - number += 1            |
+  |              |     |             |  | dec:key   - number -= 1            |
+  |              |     |             |  | clear:key - reset to 0             |
+  |              |  0  |             |  |                                    |
+  |              |     |             |  | Int(i64) state lives in            |
+  |              |     |             |  | the server StateManager.           |
+  |              +-----+             |  | bind-state updates only            |
+  |                                  |  | this node reactively.              |
+  |                                  |  |                                    |
+  |  [2] +-----+ +-----+ +-----+     |  |                                    |
+  |      |  -  | |  +  | |  x  |     |  |                                    |
+  |      +-----+ +-----+ +-----+     |  |                                    |
+  |                                  |  |                                    |
+  +----------------------------------+  +------------------------------------+
+
+  [Q] Exit  [Tab] Navigation  [Enter] Action
+
+Choices:
+ [1] link: Back
+ [2] action: -
+ [3] action: +
+ [4] action: x
+Type a number and press Enter. r = print the page again, q = quit.

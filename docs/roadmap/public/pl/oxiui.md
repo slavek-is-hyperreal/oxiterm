@@ -35,7 +35,7 @@ Stages: 0, 1, 2, 3a, 3b, 3c, 4, 5.0, 5.1, 6
 
 ### Terminal i aplikacje
 Terminale przez SSH, okna i serwery aplikacji.
-Stages: Terminal baseline, OxiDESK window features, App Server, U.Term, U.Idle, U.Quirks, U.Apps, U.Secure
+Stages: Terminal baseline, OxiDESK window features, App Server, U.Archaic, U.Term, U.Idle, U.Quirks, U.Apps, U.Secure
 
 ### Przeglądarka i tryb lokalny
 Uruchamianie silnika stron w przeglądarce i ulepszanie malowania w przeglądarce.
@@ -107,6 +107,7 @@ Stages: U.CI, U.Sites, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 | U.Quirks | Rozstrzygnięcie dziwnych zachowań | Po kolei podjąć decyzje o drobnych zachowaniach, które testy obecnie utrwalają, zamiast zmieniać je po cichu. |
 | U.Cpu | Pozostałe oszczędności procesora | Jeszcze kilka przyspieszeń po stronie procesora, każde dopiero po zmierzeniu. |
 | U.Damage | Przerysowanie tylko tego, co się zmieniło | Ustalanie, które prostokąty ekranu się zmieniły, aby wolne wyświetlacze i bufory obrazu przerysowywały mniej. |
+| U.Archaic | Stare terminale | Ta sama strona na terminalach od lat 70. do dziś: mniej kolorów, ramki z samego ASCII, a na prostym dalekopisie numerowane menu, w którym odpowiada się numerem. |
 | U.Term | Przypadki brzegowe terminala | Spisane decyzje dla pozostałych szczegółów terminala, takich jak szerokości znaków i obsługa obrazów. |
 | U.A11y | Dostępność poza przeglądarką | Ustalenie, jak użytkownicy czytników ekranu na SSH i w natywnych oknach dostaną ustrukturyzowany widok zamiast samego zwykłego tekstu. |
 | U.Media | Dalsze bezpieczeństwo multimediów | Bezpieczniejsza obsługa animacji i diagramów, z limitami rozmiaru i piaskownicą dla plików z niepewnego źródła. |

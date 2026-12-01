@@ -208,6 +208,9 @@ pub struct LayoutEngine {
     /// The final shaped layout of every text leaf and button measured by shaping, at its final
     /// content width, filled after each solve. See [`LayoutEngine::shaped_text`].
     shaped: HashMap<OxiNodeId, Arc<TextLayout>>,
+    /// When true (archaic A3/A4 mouse-less modes), `draggable` nodes lay out as static in-flow
+    /// panels instead of `position: absolute/fixed` overlays.
+    static_draggable: bool,
 }
 
 /// Counters of how `compute` calls were served (stage 5.1b); hidden test/benchmark hook.
@@ -248,7 +251,18 @@ impl LayoutEngine {
             text_cache: TextCache::default(),
             shaped_refs: Vec::new(),
             shaped: HashMap::new(),
+            static_draggable: false,
         }
+    }
+
+    /// Enables or disables static in-flow layout for `draggable` panels (used at archaic A3/A4).
+    pub fn set_static_draggable(&mut self, on: bool) {
+        self.static_draggable = on;
+    }
+
+    /// Returns whether `draggable` panels are forced into static flow.
+    pub fn static_draggable(&self) -> bool {
+        self.static_draggable
     }
 
     /// Sets the viewport height used as the root's minimum height (see `compute`).
@@ -502,7 +516,9 @@ impl LayoutEngine {
                 continue;
             }
             if let Some(node) = doc.arena.get(node_id) {
-                if node.style.position == oxiterm_proto::style::Position::Fixed {
+                let is_fixed = node.style.position == oxiterm_proto::style::Position::Fixed
+                    && !(self.static_draggable && node.attrs.draggable.unwrap_or(false));
+                if is_fixed {
                     continue;
                 }
             }
@@ -513,7 +529,7 @@ impl LayoutEngine {
         }
 
         let mut paint_order = Vec::with_capacity(nodes.len());
-        collect_paint_order_recursive(doc, doc.root, &nodes, &mut paint_order);
+        collect_paint_order_recursive(doc, doc.root, &nodes, self.static_draggable, &mut paint_order);
 
         let result = LayoutResult { nodes, paint_order, // Scroll is still cell-based, so the extent stays whole cells.
             total_height: max_bottom.ceil() as u16, shaped: self.shaped.clone() };
@@ -585,7 +601,9 @@ impl LayoutEngine {
                 };
                 
                 let (abs_x, abs_y) = if let Some(node) = doc.arena.get(oxi_id) {
-                    if node.style.position == oxiterm_proto::style::Position::Fixed {
+                    let is_fixed = node.style.position == oxiterm_proto::style::Position::Fixed
+                        && !(self.static_draggable && node.attrs.draggable.unwrap_or(false));
+                    if is_fixed {
                         (rect_x, rect_y)
                     } else {
                         (parent_x + rect_x, parent_y + rect_y)
@@ -616,6 +634,7 @@ fn collect_paint_order_recursive(
     doc: &THTMLDocument,
     node_id: OxiNodeId,
     nodes: &HashMap<OxiNodeId, OxiRect>,
+    static_draggable: bool,
     paint_order: &mut Vec<OxiNodeId>,
 ) {
     if !nodes.contains_key(&node_id) {
@@ -627,13 +646,23 @@ fn collect_paint_order_recursive(
     if let Some(node) = doc.arena.get(node_id) {
         let mut children_sorted = node.children.clone();
         children_sorted.sort_by(|&a_id, &b_id| {
-            let a_z = doc.arena.get(a_id).and_then(|n| n.style.z_index).unwrap_or(0);
-            let b_z = doc.arena.get(b_id).and_then(|n| n.style.z_index).unwrap_or(0);
-            a_z.cmp(&b_z)
+            let eff_z = |id: OxiNodeId| -> i32 {
+                doc.arena
+                    .get(id)
+                    .and_then(|n| {
+                        if static_draggable && n.attrs.draggable.unwrap_or(false) {
+                            Some(0)
+                        } else {
+                            n.style.z_index
+                        }
+                    })
+                    .unwrap_or(0)
+            };
+            eff_z(a_id).cmp(&eff_z(b_id))
         });
 
         for child_id in children_sorted {
-            collect_paint_order_recursive(doc, child_id, nodes, paint_order);
+            collect_paint_order_recursive(doc, child_id, nodes, static_draggable, paint_order);
         }
     }
 }
@@ -790,6 +819,7 @@ impl LayoutEngine {
         let mut fresh = LayoutEngine::with_mode(self.mode);
         fresh.cross_check = false;
         fresh.viewport_rows = self.viewport_rows;
+        fresh.static_draggable = self.static_draggable;
         let mut scratch = doc.clone();
         let want = fresh.compute(&mut scratch, cols, 0, state_evaluator).expect("cross-check rebuild failed");
         let bits = |r: &OxiRect| [r.x.to_bits(), r.y.to_bits(), r.width.to_bits(), r.height.to_bits()];
@@ -955,15 +985,23 @@ impl LayoutEngine {
                     bottom: LengthPercentage::Length(0.0),
                 }
             },
-            position: match style.position {
-                oxiterm_proto::style::Position::Absolute => Position::Absolute,
-                _ => Position::Relative,
+            position: if self.static_draggable && node.attrs.draggable.unwrap_or(false) {
+                Position::Relative
+            } else {
+                match style.position {
+                    oxiterm_proto::style::Position::Absolute => Position::Absolute,
+                    _ => Position::Relative,
+                }
             },
-            inset: Rect {
-                left: style.left.map(|l| LengthPercentageAuto::Length(self.snap(l))).unwrap_or(LengthPercentageAuto::Auto),
-                right: style.right.map(|r| LengthPercentageAuto::Length(self.snap(r))).unwrap_or(LengthPercentageAuto::Auto),
-                top: style.top.map(|t| LengthPercentageAuto::Length(self.snap(t))).unwrap_or(LengthPercentageAuto::Auto),
-                bottom: style.bottom.map(|b| LengthPercentageAuto::Length(self.snap(b))).unwrap_or(LengthPercentageAuto::Auto),
+            inset: if self.static_draggable && node.attrs.draggable.unwrap_or(false) {
+                Rect::auto()
+            } else {
+                Rect {
+                    left: style.left.map(|l| LengthPercentageAuto::Length(self.snap(l))).unwrap_or(LengthPercentageAuto::Auto),
+                    right: style.right.map(|r| LengthPercentageAuto::Length(self.snap(r))).unwrap_or(LengthPercentageAuto::Auto),
+                    top: style.top.map(|t| LengthPercentageAuto::Length(self.snap(t))).unwrap_or(LengthPercentageAuto::Auto),
+                    bottom: style.bottom.map(|b| LengthPercentageAuto::Length(self.snap(b))).unwrap_or(LengthPercentageAuto::Auto),
+                }
             },
             ..Default::default()
         }

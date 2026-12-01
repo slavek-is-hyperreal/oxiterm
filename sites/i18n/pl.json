@@ -28,6 +28,7 @@
     "showSource": "Pokaż źródło THTML",
     "roadmapSource": "Status jest generowany podczas budowania z roboczych planów w docs/roadmap/ (plany OxiUI i OxiScript). Nazwy i opisy dla odwiedzających są w docs/roadmap/public/ (po polsku w docs/roadmap/public/pl/). Czasy z dziennika fal pochodzą z sekcji 11 planu OxiScript.",
     "roadmapEnglishOnly": "Plan roboczy w docs/roadmap/ jest napisany wyłącznie po angielsku.",
+    "docEnglishOnly": "Ta strona jest generowana z docs/archaic.md w repozytorium i jest wyłącznie po angielsku.",
     "groups": "Grupy",
     "stages": "Etapy",
     "colSlice": "Etap",
@@ -157,6 +158,7 @@
       "gallery": "Galeria",
       "how": "Jak to działa",
       "docs": "Dokumentacja",
+      "legacy": "Dawne terminale",
       "roadmap": "Plan"
     },
     "pages": {
