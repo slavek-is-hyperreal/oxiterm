@@ -1,11 +1,11 @@
 function check_area(): string | null {
   const r: Shape = { kind: "rect", w: 3.0, h: 4.0 };
   if (area(r) !== 12.0) {
-    return `the area of a 3 by 4 rectangle should be 12.0`;
+    return `the area of a 3 by 4 rectangle should be 12.0, but it is ${area(r)}`;
   }
   const q: Shape = { kind: "square", side: 5.0 };
   if (area(q) !== 25.0) {
-    return `the area of a square with side 5 should be 25.0`;
+    return `the area of a square with side 5 should be 25.0, but it is ${area(q)}`;
   }
   return null;
 }

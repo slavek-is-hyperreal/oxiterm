@@ -659,7 +659,7 @@
           {
             "t": "ul",
             "items": [
-              "**Fines Curre.** `f64` nondum in textum converti potest (prius in integrum converte), aliae interfaces hospitis in palaestra non praesto sunt, et nihil inter cursus neque inter renovationes paginae servatur.",
+              "**Fines Curre.** Aliae interfaces hospitis in palaestra non praesto sunt, et nihil inter cursus neque inter renovationes paginae servatur.",
               "Bibliotheca communis, fasciculi, servus linguae, instrumenta. Omnia destinata, nihil paratum."
             ]
           },
@@ -991,7 +991,7 @@
       "trap_assert": "adfirmatio defecit",
       "trap_bad_utf8": "textus UTF-8 vitiosus",
       "trap_panic": "programma panic vocavit",
-      "trap_unreachable": "programma ad codicem pervenit qui nondum currere potest (exempli gratia `f64` in textum conversus non sustinetur)",
+      "trap_unreachable": "programma ad codicem pervenit qui numquam currere debet (captio `unreachable`)",
       "trap_out_of_fuel": "terminus instructionum attactus est (orbis sine fine?)",
       "trap_stack_overflow": "acervus vocationum nimis altus (recursio sine fine?)",
       "trap_memory_bounds": "accessus memoriae extra fines",
