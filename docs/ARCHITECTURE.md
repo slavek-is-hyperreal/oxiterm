@@ -163,7 +163,7 @@ Every media node reaches the screen in every output; which part draws it is fixe
 | `<img>` png/jpg/gif | Kitty, Sixel or half blocks | DOM `<img>` overlay | DOM `<img>` overlay | DOM `<img>` overlay |
 | `<img>` svg | resvg to Kitty/Sixel/half blocks | DOM overlay | DOM overlay | DOM overlay |
 | `<img>` lottie `.json` | rlottie frames, as above | lottie-web in the overlay | same | same |
-| `<img>` `.riv` (procedural toggle) | pure-Rust raster (`render/rive.rs`) to Kitty/Sixel/half blocks | half-block cells | half-block cells (a `CellGrid`) | half-block cells |
+| `<img>` `.riv` | procedural toggle (`render/rive.rs`) to Kitty/Sixel/half blocks | procedural toggle in half-block cells | real Rive in a DOM overlay (U.Rive); the toggle only for a file that fails the header check | same as GUI (core in the page) |
 | `<video>` | ffmpeg frames | DOM `<video>` overlay | DOM overlay | DOM overlay |
 | `<diagram>` | cells | cells | cells (a `CellGrid`) | cells (core reads the mounted `.mmd`) |
 
@@ -190,6 +190,26 @@ Every media node reaches the screen in every output; which part draws it is fixe
 * **Lottie player:** lottie-web "light" (MIT, SVG renderer), vendored in `oxiterm-server/assets/vendor/` and served
   same-origin at `/oxiui/vendor/lottie_light.min.js` (licence at `/oxiui/vendor/LICENSE-lottie-web.txt`); the page
   loads it lazily. No CDN. Static hosts that copy `index.html` must copy `oxiui/vendor/` next to it.
+* **Rive player (U.Rive):** `@rive-app/canvas` 2.50.0 (MIT, Canvas2D renderer; `rive.js` + `rive.wasm`, sums in
+  `oxiterm-server/assets/vendor/rive.sha256`, provenance in `PROVENANCE.txt`), served same-origin at
+  `/oxiui/vendor/rive.js|rive.wasm|LICENSE-rive-canvas.txt` and loaded lazily the first time a `.riv` node is on
+  screen. Only a **display-list client** (`session.display_list_client`: GUI, and local mode) gets a `.riv` node as media:
+  the event loop puts it in `active_media` only when `Renderer::rive_overlay_playable` accepts the file
+  (`render::rive::playable_file`: `oxiterm_proto::riv::validate`, cached per path/size/mtime; in local mode the file
+  must be mounted in the virtual file system first), and the renderer then draws no cells for it
+  (`TerminalProfile::rive_overlay`). Cell-mode web clients and SSH keep the procedural toggle, as does a GUI client
+  for a file that fails the check. Wire: the `0x20` blob is the file (detected by the `RIVE` magic); the `0x21`
+  position message of a `.riv` node carries, after its 17 fixed bytes, a UTF-8 JSON tail (`event_loop::rive_config`):
+  `{"a": artboard, "s": state machine, "m": animation, "f": fit, "i": {input: value}, "x": 1}` (older clients ignore
+  the tail). Input values come from the `rive-inputs` page keys and are part of the node's `MediaRenderInfo`, so a changed
+  key re-sends the position; the client keeps the pooled Rive instance (same artboard/machine/fit) and applies only the
+  values that changed. The runtime gets `RuntimeLoader.setWasmUrl(<same origin>)`, no fallback, no threads, no script
+  fetch, `enableRiveAssetCDN: false`; `connect-src 'self'` backs that up. Pointer events reach the runtime because the
+  slot (`.rive-slot`) takes the pointer inside its box (`#media-layer` is otherwise `pointer-events: none`);
+  keyboard focus is handed back to the terminal canvas on `pointerdown`. Like every overlay it sits above `z-index`
+  windows (the documented limit). Reduced motion (browser) and `OXITERM_STRICT_MOTION=1` (server) give a static frame.
+  Untrusted input: `.riv` is served only from the app base, up to 4 MiB, after `riv::validate` on both routes (the
+  `0x20` sender and `/oxiui/local/asset/`), and in local mode `mount_asset` validates again before the core accepts it.
 * **Regression net:** `oxiterm-renderer/tests/media_parity.rs` (cell sink per profile, traversal matrix),
   `oxiterm-proto` `pathsafe/media_tests.rs`, `WsFrameSink` stream test in `web.rs`,
   `oxiterm-web/tests/media_local.rs` (local session), and the headless browser matrix `scripts/media_matrix.mjs`
