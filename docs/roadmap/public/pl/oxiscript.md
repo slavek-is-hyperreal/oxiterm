@@ -57,7 +57,7 @@ Stages: 8.S3, 8.S3w, 8.Mem
 
 ### Strona, kurs i społeczność
 Strona internetowa, lekcje i testy tego, jak dobrze agenci AI posługują się językiem.
-Stages: 8.W1, 8.Id, 8.W2, 8.Draw, 8.W2d, 8.W3, 8.Blog, 8.S5, 8.OB
+Stages: 8.W1, 8.Id, 8.W2, 8.Draw, 8.W2d, 8.W3, 8.Blog, 8.S5, 8.Self, 8.OB
 
 ### Bezpieczeństwo i pomysły na później
 Prace dla oprogramowania, w którym błędy są kosztowne, oraz pomysły, które mogą, ale nie muszą powstać.
@@ -113,6 +113,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.S3w | Wgrywanie z przeglądarki | Instalacja programu na płytce prosto ze strony internetowej. |
 | 8.Mem | Pomiary na małej pamięci | Mierzy zużycie pamięci i czas uruchamiania na bardzo małych maszynach, aby twierdzenia o małych urządzeniach opierały się na liczbach. |
 | 8.S5 | Próba na prawdziwych programach | Przeniesienie wielu prawdziwych programów open source do OxiScriptu, by znaleźć szorstkie miejsca w języku i bibliotece. |
+| 8.Self | Kompilator napisany w OxiScript | Planowane: kompilator zostaje przetłumaczony na sam OxiScript i musi dawać dokładnie ten sam wynik co oryginał, klasyczny znak dojrzałości języka. |
 | 8.W2 | Lekcje w placu zabaw | Interaktywne lekcje i pierwsze trzy poziomy kursu w przeglądarce, z ocenianymi ćwiczeniami. |
 | 8.Draw | Rysowanie z OxiScriptu | Programy mogą rysować kształty i animacje: ten sam kod rysuje w przeglądarce, w terminalu, a później na ekranie urządzenia. |
 | 8.W2d | Kurs z rysowaniem | Pierwsze poziomy kursu jeszcze raz, tym razem z obrazkami: żółw, odbijająca się piłka i prosta gra. |

@@ -225,6 +225,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S3w | todo | — |
 | 8.Mem | todo | — |
 | 8.S5 | todo | — |
+| 8.Self | todo | — |
 | 8.Lim | todo | — |
 | 8.Draw | todo | — |
 | 8.W2 | in-progress (course v2: slices 0-2 in review; old course done 2026-11-30, 398a9f3) | course v2 slices 0-2 on branch worktree-agent-a530d877f5edae021, 2026-12-01 |
@@ -541,7 +542,16 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 #### 8.S5 Shakedown and preview std (todo)
 
 - Scope: port real programs and about 50 permissive libraries (JSON, dates, regex, colours, 2D/3D maths, physics, compression, image formats, ESP32 sensor drivers, real TypeScript code) with agents; every friction logged as a structured language issue (silent workarounds forbidden); differential tests against the original; every port a regression test; ports ship as unstable `std-preview`; tiny libraries (base64, hex, colour maths) preferred as ports so laws and effects cover them [R3-241]; the opt-in friction logger is a question ([Q-DX-8](#q-dx)); runs the variant analysis of [8.S4c](#s-8-s4) first.
-- Gate: health metrics per run (percentage ported without workaround, linked versus ported, compile errors per 100 lines on first try, TS-to-OxiScript length ratio, performance against the original, compiler bugs found). Depends on: [8.S1](#s-8-s1), [8.N](#s-8-n). Status: todo.
+- Gate: health metrics per run (percentage ported without workaround, linked versus ported, compile errors per 100 lines on first try, TS-to-OxiScript length ratio, performance against the original, compiler bugs found). Depends on: [8.S1](#s-8-s1), [8.N](#s-8-n). Status: todo, **unblocked since 2026-12-01** (8.S1 done, 8.N slice 1 merged; owner reminded 2026-12-01 that this is the key stage where things start being rewritten in OxiScript).
+- Owner origin (2026-11-25, transcript ea9c7764 lines 8205-8281): "a platform where agents rewrite the world, everything open source into OxiScript, checked and tested" refined to: ports are a **reagent**, not a product: thousands of real programs poured over the language to see where it breaks, each port a permanent regression test (like Crater), libraries the persona needs ship as `std-preview`; re-run after every larger language change.
+
+<a id="s-8-self"></a>
+#### 8.Self The OxiScript compiler written in OxiScript (todo; owner 2026-11-25, lost from the roadmap and restored 2026-12-01)
+
+- Scope: self-hosting as the maturity milestone and the hardest real program: agents translate the Rust compiler crates to OxiScript stage by stage (Go 1.5 did the same with C to Go), the OxiScript-built compiler must produce bit-identical Wasm to the Rust one on the whole corpus (the compiler is deterministic); the compiler compiled to Wasm then runs anywhere the core runs, including the browser. The Rust compiler stays forever as stage 0; diverse double-compiling (Wheeler) between the two build paths guards against "Trusting Trust".
+- Gate: bit-identical output on every corpus and fuzz program; DDC check passes; build time and memory measured with OxiPerf.
+- Depends on: [8.S5](#s-8-s5) (language and `std-preview` stable enough), [8.Lim](#s-8-lim), file and process I/O for programs (a host interface for files, still to be planned). Status: todo.
+- The companion idea of the same day, **a real TypeScript program ported to OxiScript and compared for speed**, lives in [8.Bench](#s-8-bench) part (2): the Are We Fast Yet suite, plus one real TS app (a 2D physics engine such as planck.js or matter-js, both MIT) in two categories: general code and data-parallel code (where SIMD/GPU from 8.3 should win).
 
 <a id="s-8-lim"></a>
 #### 8.Lim Resource requests and unlimited fuel (todo; owner 2026-11-30, D-44)
