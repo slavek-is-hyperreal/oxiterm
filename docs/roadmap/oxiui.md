@@ -307,7 +307,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Showcase: one demo page recorded on a teletype emulator, VT52, VT100, DOS ANSI, the Linux console, a modern terminal and the browser GUI; later real hardware over serial.
 - Gate: golden renders of every demo page at every level A0-A5; at each level every feature that makes sense without a mouse is reachable by keyboard; BAD ACTOR (Opus) on the new transports (telnet, legacy SSH, serial gateway).
 - Documentation and website (owner 2026-11-27): `docs/archaic.md` is the single source (status tables per level and per transport: done / in development / planned) and the website gets a subpage "Legacy terminals / archaic mode" generated from it by `sites/build.mjs`, never hand-copied.
-- Depends: U.Term. Status: in review (slice 1: levels A0-A5, detection and the `--archaic` policy; branch `archaic-a5`, started from Gemini's `gemini-archaic` A0-A4 work, A5 teletype added by Claude). Transports (legacy-algorithm SSH, Telnet, RS-232 gateway) are planned, not started.
+- Depends: U.Term. Status: slice 1 merged 2026-12-01 (f4cc281; levels A0-A5, detection and the `--archaic` policy; started from Gemini's `gemini-archaic` A0-A4 work, A5 teletype added by Claude). Transports (legacy-algorithm SSH, Telnet, RS-232 gateway) are planned, not started.
 
 <a id="s-u-quirks"></a>
 #### U.Quirks Pinned quirks and filesystem users
