@@ -187,8 +187,8 @@ pub fn run(a: &Args) -> i32 {
     }
 
     let mut file_targets: Vec<(String, oxiscript_abi::target::Target)> = Vec::new();
-    let mut rust_opt_in: std::collections::BTreeSet<String> = Default::default();
-    let mut rust_linked: std::collections::BTreeSet<String> = Default::default();
+    let mut rust_opt_in: std::collections::BTreeSet<String> = std::collections::BTreeSet::default();
+    let mut rust_linked: std::collections::BTreeSet<String> = std::collections::BTreeSet::default();
     let mut seen: HashSet<(String, u32, u32, String)> = HashSet::new();
     let mut sources: HashMap<String, String> = HashMap::new();
     for (path, src) in &entries {
