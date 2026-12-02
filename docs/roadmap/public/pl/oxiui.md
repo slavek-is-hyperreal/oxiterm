@@ -45,7 +45,7 @@ Stages: Terminal baseline, OxiDESK window features, App Server, U.Archaic, U.Ter
 
 ### Przeglądarka i tryb lokalny
 Uruchamianie silnika stron w przeglądarce i ulepszanie malowania w przeglądarce.
-Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Stream, U.Polyglot, U.Text, U.Mix, U.Rive, U.S1, U.Scroll, U.ChatDemo
+Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Stream, U.Mode, U.Polyglot, U.Text, U.Mix, U.Rive, U.S1, U.Scroll, U.ChatDemo
 
 ### Karta graficzna i natywne okno
 Rysowanie kartą graficzną i otwieranie natywnego okna na pulpicie.
@@ -118,6 +118,7 @@ Stages: U.CI, U.Sites, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 | U.A11y | Dostępność poza przeglądarką | Ustalenie, jak użytkownicy czytników ekranu na SSH i w natywnych oknach dostaną ustrukturyzowany widok zamiast samego zwykłego tekstu. |
 | U.Media | Dalsze bezpieczeństwo multimediów | Bezpieczniejsza obsługa animacji i diagramów, z limitami rozmiaru i piaskownicą dla plików z niepewnego źródła. |
 | U.Stream | Jeden strumień dla wideo, kamer i 3D | Planowane: serwer zamienia wideo, kamery i rysowane na serwerze sceny 3D w klatki, które pokaże każdy ekran, od przeglądarki po tani panel ścienny, a programy mogą nimi sterować. |
+| U.Mode | Tryb graficzny domyślnie w przeglądarce | Planowane: przeglądarka otwiera strony domyślnie w trybie graficznym, a serwer decyduje, jakie tryby udostępnia. |
 | U.Polyglot | OxiUI dla każdego języka | Planowane: aplikacje w dowolnym języku rozmawiają z OxiUI przez opisany protokół, z małymi bibliotekami najpierw dla Pythona i TypeScriptu, a skrypty na stronach można pisać w każdym języku kompilowanym do WebAssembly, w tej samej piaskownicy. OxiScript zostaje językiem domyślnym, ale rdzeń OxiUI przestaje od niego zależeć. Robione razem z rozdzieleniem repozytoriów. |
 | U.Text | Lepszy tekst | Prawdziwe czcionki pogrubione i pochylone, tekst proporcjonalny w polach i kursorach oraz dokładniejsze przewijanie. |
 | U.Apps | Więcej obsługi aplikacji | Pamiętanie sesji demo muzycznego, ulepszenie aplikacji czytnika i most do automatyki domowej. |

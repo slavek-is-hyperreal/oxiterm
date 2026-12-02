@@ -45,7 +45,7 @@ Stages: Terminal baseline, OxiDESK window features, App Server, U.Archaic, U.Ter
 
 ### Browser and local mode
 Running the page engine in the browser, and making the browser painter better.
-Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Stream, U.Polyglot, U.Text, U.Mix, U.Rive, U.S1, U.Scroll, U.ChatDemo
+Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Stream, U.Mode, U.Polyglot, U.Text, U.Mix, U.Rive, U.S1, U.Scroll, U.ChatDemo
 
 ### Graphics card and native window
 Drawing with the graphics card and opening a native desktop window.
@@ -118,6 +118,7 @@ Stages: U.CI, U.Sites, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 | U.A11y | Accessibility beyond the web | Decide how screen reader users on SSH and native windows get a structured view instead of plain text only. |
 | U.Media | Media safety follow-ups | Safer handling of animations and diagrams, with size limits and sandboxing for untrusted files. |
 | U.Stream | One stream for video, cameras and 3D | An idea in planning: the server turns video, cameras and server-drawn 3D scenes into frames every screen can show, from a browser to a cheap wall panel, and programs can control them. |
+| U.Mode | GUI by default in the browser | Planned: the browser opens pages in the graphical mode by default; the server decides which modes it offers. |
 | U.Polyglot | OxiUI for every language | Planned: apps in any language talk to OxiUI through a documented protocol with small libraries for Python and TypeScript first, and page scripts may be written in any language that compiles to WebAssembly, under the same sandbox. OxiScript stays the default language; the OxiUI core no longer depends on it. Done together with the repository split. |
 | U.Text | Better text | Real bold and italic fonts, proportional text in inputs and cursors, and finer scrolling. |
 | U.Apps | More application support | Remember sessions of the music demo, improve the reader app, and a bridge to home automation. |

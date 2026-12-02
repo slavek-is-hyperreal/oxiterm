@@ -46,7 +46,7 @@ Stages: 8.0, 8.Perf, 8.Lab, 8.Bench, 8.2b, 8.2c
 
 ### Tools for developers
 The command line, editor support and testing tools.
-Stages: 8.D0, 8.Run, 8.Rel, 8.S2, 8.D1, 8.D2, 8.S4a, 8.S4b, 8.S4c, 8.Mig, 8.Pub, 8.Sec, 8.Fuzz
+Stages: 8.D0, 8.Run, 8.Rel, 8.S2, 8.D1, 8.D2, 8.S4a, 8.S4b, 8.S4c, 8.Mig, 8.Pub, 8.Sec, 8.Msg, 8.Fuzz
 
 ### Working with OxiUI and other code
 Using OxiScript inside OxiUI pages and calling code written in other languages.
@@ -96,6 +96,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.Lim | Asking for more resources | A program can say how much computing time and memory it needs; whoever runs it decides whether to allow it, and can switch the step limit off for trusted programs. |
 | 8.Spec | Spec and docs repair | Documentation and specification inconsistencies found in earlier stages are corrected. |
 | 8.Sec | Security hardening | Fixes for weaknesses found by attack reviews, such as unsafe characters in error messages. |
+| 8.Msg | Compiler messages in Polish | Error messages of the compiler shown in Polish on the Polish site, playground and course; the tools keep English. |
 | 8.Fuzz | Coverage-guided fuzzing | Every night the parsers, the checker and the file readers are fed millions of automatically evolved inputs, and any crash or hang found is fixed and kept as a test. |
 | 8.0 | Measurement spike | Measures compile speed, runtime overhead and size on a PC first and on a small board later, before decisions rest on guesses. |
 | 8.S1 | Scripts inside OxiUI pages | A page can contain a small OxiScript program that handles clicks and keeps state, on the server or in the browser. |

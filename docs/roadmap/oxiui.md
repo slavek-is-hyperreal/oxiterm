@@ -161,6 +161,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Media | todo | — |
 | U.Stream | todo | — |
 | U.Polyglot | todo | — |
+| U.Mode | todo | — |
 | U.Text | todo | — |
 | U.Scroll | done | 2026-12-01, d82883a |
 | U.Apps | idea | — |
@@ -349,6 +350,12 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 #### U.Media 7.6 leftovers
 - Scope: Lottie process sandbox (an in-bounds document that aborts rlottie kills the SSH render path), cap SSH/Kitty/Sixel Rive raster (20 Mpx at 500x200), `Renderer::read_asset` descriptor checks, K3 attach navigation (`NavigateTo` vs `NavigateToAppPath`), `.mmd` size cap, advisory checks for rlottie and lottie-web 5.12.2 in the release checklist, Safari < 15.4 `connect-src 'self'` vs WebSocket, run `scripts/media_matrix.mjs` in CI (currently manual; needs short TMPDIR and PLAYWRIGHT_CHROMIUM); media DOM above z-index windows and whole-cell snapping stay documented limits until 5.6.
 - Gate: each item a regression test; media matrix green in CI. Depends: U.CI. Status: todo. Sources: R2-152,153,154,155.
+
+<a id="s-u-mode"></a>
+#### U.Mode GUI as the browser default (owner 2026-12-02, O-25, D-51)
+- Why: [O-25](#o-25) decided that the GUI mode is the default in the browser and the server decides the mode (force-cell, force-gui, user-choice); today GUI runs only with `?gui=1`.
+- Scope: server/operator mode policy, the client asks and the server decides, phones checked first, fallback to cells when the GUI cannot start, docs and sites updated.
+- Gate: mode policy tests for all three settings; browser tests on desktop and phone in both modes; no regression in cell mode. Depends on: [U.Stream](#s-u-stream). Status: todo.
 
 <a id="s-u-stream"></a>
 #### U.Stream One frame pipe: video, cameras, server-rendered scenes (owner 2026-12-01)
