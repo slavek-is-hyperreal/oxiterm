@@ -6,7 +6,7 @@ checks:
   check_bounce: After 40 frames the ball has bounced off the floor
   check_later: After 120 frames the picture is the expected one
 ---
-**Goal.** You will animate a ball that falls and bounces. You need the drawing of AD.1. A `struct` (several named numbers kept together) with a `mutating` method (one that may change them) has no lesson of its own yet: read the program below as a model, the comments say what each part does.
+**Goal.** You will animate a ball that falls and bounces. You need the drawing of AD.1, numbers with a fraction (AD.1b) and the `struct` with a `mutating` method (AD.1c).
 
 An animation is a picture that changes. A program cannot wait, though: it calls `canvas.on_frame(function)` and hands the canvas a **{{callback}}**, a function that the canvas itself calls every **{{frame}}** (about 30 times a second) with its number. The frame number is the only clock a program may use: the same program draws the same picture after N frames on every computer, so it can be checked.
 

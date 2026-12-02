@@ -1,0 +1,20 @@
+// expect: check_bars fraction_swapped
+import { Canvas } from "host:canvas";
+
+export function main({{canvasVar}}: Canvas): void {
+  {{canvasVar}}.clear({{canvasVar}}.rgb(255, 255, 255));
+  const {{inkVar}} = {{canvasVar}}.rgb(40, 90, 200);
+  const {{outlineVar}} = {{canvasVar}}.rgb(120, 120, 120);
+  const {{doneVar}}1: i32 = 3;
+  const {{wholeVar}}1: i32 = 4;
+  const {{doneVar}}2: i32 = 1;
+  const {{wholeVar}}2: i32 = 8;
+  {{canvasVar}}.rect(10, 10, 100, 12, {{outlineVar}}, false);
+  {{canvasVar}}.rect(10, 30, 100, 12, {{outlineVar}}, false);
+  // {{cFrac1}}
+  const {{shareVar}}1: f64 = ({{wholeVar}}1 as f64) / ({{doneVar}}1 as f64);
+  const {{shareVar}}2: f64 = ({{wholeVar}}2 as f64) / ({{doneVar}}2 as f64);
+  // {{cFrac2}}
+  {{canvasVar}}.rect(10, 10, {{shareVar}}1 * 100.0, 12, {{inkVar}}, true);
+  {{canvasVar}}.rect(10, 30, {{shareVar}}2 * 100.0, 12, {{inkVar}}, true);
+}

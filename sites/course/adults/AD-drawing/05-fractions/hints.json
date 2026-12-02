@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "integer_division",
+    "text": {
+      "en": "Look at your picture: are the bars empty? What does 3 / 4 give when both numbers are whole, and what does it give when each number is first converted with `as f64`?",
+      "pl": "Spójrz na swój rysunek: czy paski są puste? Ile daje 3 / 4, gdy obie liczby są całkowite, a ile, gdy każdą z nich zamienisz najpierw przez `as f64`?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Plan: (1) for each bar work out the share as `(done as f64) / (whole as f64)`; (2) draw a filled rectangle at the bar of the frame, as wide as the share times 100.0. The frame is 100 wide, so a share of 0.75 makes 75.",
+      "pl": "Plan: (1) dla każdego paska policz udział jako `(zrobione as f64) / (calosc as f64)`; (2) narysuj wypełniony prostokąt w miejscu ramki, o szerokości równej udziałowi razy 100.0. Ramka ma szerokość 100, więc udział 0.75 daje 75."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar program: one bar filled by 1 of 2, placed lower on the canvas. Yours has two bars, filled by 3 of 4 and 1 of 8.",
+      "pl": "Oto podobny program: jeden pasek wypełniony w 1 z 2, niżej na płótnie. Twój ma dwa paski, wypełnione w 3 z 4 i w 1 z 8."
+    }
+  }
+}

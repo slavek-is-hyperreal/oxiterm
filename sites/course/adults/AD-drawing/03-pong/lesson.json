@@ -5,7 +5,8 @@
   "mode": "image",
   "goal": "A level project: finish a game of Pong. The ball must bounce off the right paddle and the score must count a miss.",
   "requires": [
-    "AD.2"
+    "AD.2",
+    "AD.2b"
   ],
   "concepts": [
     "state",

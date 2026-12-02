@@ -5,7 +5,7 @@ checks:
   check_hit: After 20 frames the ball has bounced off the right paddle and flies left
   check_score: After 300 frames the paddles, the ball and the scores are as expected
 ---
-**Goal.** You will finish a game of Pong: two paddles, a ball and a score. You need the animation of AD.2 and `if` conditions. A `class` (like a `struct`, but shared: every part of the program sees the same one) has no lesson of its own yet; the starter code shows how it is used.
+**Goal.** You will finish a game of Pong: two paddles, a ball and a score. You need the animation of AD.2, the shared `class` of AD.2b and `if` conditions.
 
 This lesson has a different rhythm: you get an almost finished program and complete one missing part. That is how work goes in practice: you read first, then you change. The game plays against itself. The canvas does not pass keyboard or mouse to a program yet, so steering is not part of the task. Both paddles are slow and sometimes miss.
 

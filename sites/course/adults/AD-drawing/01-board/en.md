@@ -21,7 +21,7 @@ export function main({{canvasVar}}: Canvas): void {
 ```
 
 * `rgb(r, g, b)` makes a colour from three numbers 0..255. `clear(colour)` paints the whole canvas.
-* `rect(x, y, w, h, colour, true)` draws a filled rectangle, `false` only an outline. `circle(x, y, r, colour, fill)` draws a circle. Coordinates are `f64`, but an `i32` goes in without `as` (the number lesson: lossless widening).
+* `rect(x, y, w, h, colour, true)` draws a filled rectangle, `false` only an outline. `circle(x, y, r, colour, fill)` draws a circle. Coordinates are `f64`, but an `i32` goes in without `as` (lossless widening, see AD.1b).
 
 ## Predict
 

@@ -6,7 +6,7 @@ checks:
   check_bounce: Po 40 klatkach piłka odbiła się od podłogi
   check_later: Po 120 klatkach rysunek jest taki jak oczekiwany
 ---
-**Cel.** Zaanimujesz piłkę, która spada i odbija się. Potrzebujesz rysowania z AD.1. `struct` (kilka nazwanych liczb razem) z metodą `mutating` (taką, która może je zmienić) nie ma jeszcze własnej lekcji: przeczytaj program poniżej jak wzór, a komentarze mówią, co robi każda część.
+**Cel.** Zaanimujesz piłkę, która spada i odbija się. Potrzebujesz rysowania z AD.1, liczb z ułamkiem (AD.1b) oraz `struct` z metodą `mutating` (AD.1c).
 
 Animacja to rysunek, który się zmienia. Program nie może jednak poczekać: wywołuje `plotno.on_frame(funkcja)` i oddaje płótnu **{{callback}}**, czyli funkcję, którą płótno samo wywoła co **{{frame}}** (około 30 razy na sekundę) z jej numerem. Numer klatki to jedyny zegar, jakiego wolno używać: ten sam program rysuje po N klatkach ten sam obraz na każdym komputerze, więc można go sprawdzić.
 

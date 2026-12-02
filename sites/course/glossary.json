@@ -1125,6 +1125,121 @@
       "kind": "comment",
       "pl": "co klatke: krok, czyszczenie, rysowanie",
       "en": "every frame: step, clear, draw"
+    },
+    "fraction": {
+      "kind": "word",
+      "pl": "liczba z ułamkiem",
+      "en": "number with a fraction"
+    },
+    "field": {
+      "kind": "word",
+      "pl": "pole",
+      "en": "field"
+    },
+    "reference": {
+      "kind": "word",
+      "pl": "odwołanie",
+      "en": "reference"
+    },
+    "doneVar": {
+      "kind": "ident",
+      "pl": "zrobione",
+      "en": "done"
+    },
+    "wholeVar": {
+      "kind": "ident",
+      "pl": "calosc",
+      "en": "whole"
+    },
+    "shareVar": {
+      "kind": "ident",
+      "pl": "udzial",
+      "en": "share"
+    },
+    "inkVar": {
+      "kind": "ident",
+      "pl": "tusz",
+      "en": "ink"
+    },
+    "outlineVar": {
+      "kind": "ident",
+      "pl": "rama",
+      "en": "outline"
+    },
+    "boxType": {
+      "kind": "ident",
+      "pl": "Pudelko",
+      "en": "Box"
+    },
+    "sizeField": {
+      "kind": "ident",
+      "pl": "rozmiar",
+      "en": "size"
+    },
+    "moveFn": {
+      "kind": "ident",
+      "pl": "przesun_o",
+      "en": "moveBy"
+    },
+    "growFn": {
+      "kind": "ident",
+      "pl": "powieksz",
+      "en": "grow"
+    },
+    "cFrac1": {
+      "kind": "comment",
+      "pl": "podcel 1: udzial calosci jako f64",
+      "en": "subgoal 1: the share of the whole, as f64"
+    },
+    "cFrac2": {
+      "kind": "comment",
+      "pl": "podcel 2: wypelnij udzial ramki",
+      "en": "subgoal 2: fill the share of the frame"
+    },
+    "cStruct1": {
+      "kind": "comment",
+      "pl": "podcel 1: b jest kopia a",
+      "en": "subgoal 1: b is a copy of a"
+    },
+    "cStruct2": {
+      "kind": "comment",
+      "pl": "podcel 2: zmien tylko kopie",
+      "en": "subgoal 2: change only the copy"
+    },
+    "cStruct3": {
+      "kind": "comment",
+      "pl": "podcel 3: narysuj pudelko",
+      "en": "subgoal 3: draw the box"
+    },
+    "cClass1": {
+      "kind": "comment",
+      "pl": "podcel 1: jedno pudelko, zrobione raz przez new",
+      "en": "subgoal 1: one box, made once with new"
+    },
+    "cClass2": {
+      "kind": "comment",
+      "pl": "podcel 2: b to druga nazwa tego samego pudelka",
+      "en": "subgoal 2: b is a second name for the same box"
+    },
+    "cClass3": {
+      "kind": "comment",
+      "pl": "podcel 3: zmien je przez b",
+      "en": "subgoal 3: change it through b"
+    },
+    "cTaskFrac": {
+      "kind": "comment",
+      "pl": "Ponizej: wypelnij kazdy pasek jego udzialem ramki.",
+      "en": "Below: fill each bar by its share of the frame."
+    },
+    "cTaskStruct": {
+      "kind": "comment",
+      "pl": "Ponizej: skopiuj a do b, przesun b o 60, powieksz b o 10, narysuj oba pudelka.",
+      "en": "Below: copy a into b, move b by 60, grow b by 10, draw both boxes."
+    },
+    "cTaskClass": {
+      "kind": "comment",
+      "pl": "Ponizej: nadaj temu samemu pudelku nazwe b, przesun je o 60 i powieksz o 10.",
+      "en": "Below: give the same box the name b, move it by 60 and grow it by 10."
     }
   },
   "symbols": {

@@ -1,0 +1,11 @@
+{
+  "cases": [
+    {
+      "id": "check_shared",
+      "frames": 0,
+      "golden": "e1f73dc5450d70d1",
+      "run": true,
+      "tag": "class_is_copied"
+    }
+  ]
+}

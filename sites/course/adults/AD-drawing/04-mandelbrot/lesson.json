@@ -5,7 +5,7 @@
   "mode": "image",
   "goal": "Optional: draw a picture of the Mandelbrot set from a pixel loop and an iteration function with f64 arithmetic.",
   "requires": [
-    "AD.1"
+    "AD.1b"
   ],
   "concepts": [
     "iteration",

@@ -21,7 +21,7 @@ export function main({{canvasVar}}: Canvas): void {
 ```
 
 * `rgb(r, g, b)` robi kolor z trzech liczb 0..255. `clear(kolor)` maluje całe płótno.
-* `rect(x, y, {{widthVar}}, wys, kolor, true)` rysuje wypełniony prostokąt, a `false` tylko obrys. `circle(x, y, r, kolor, wypełnij)` rysuje koło. Współrzędne to `f64`, ale liczba całkowita `i32` wchodzi tam bez `as` (lekcja o liczbach: bezstratne poszerzenie).
+* `rect(x, y, {{widthVar}}, wys, kolor, true)` rysuje wypełniony prostokąt, a `false` tylko obrys. `circle(x, y, r, kolor, wypełnij)` rysuje koło. Współrzędne to `f64`, ale liczba całkowita `i32` wchodzi tam bez `as` (bezstratne poszerzenie, patrz AD.1b).
 
 ## Przewidź
 

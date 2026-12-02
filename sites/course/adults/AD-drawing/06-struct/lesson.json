@@ -1,0 +1,20 @@
+{
+  "id": "AD.1c",
+  "level": "AD",
+  "strictness": "S2",
+  "mode": "image",
+  "goal": "A struct keeps several named values in one value: make a copy of a box, change only the copy and draw both.",
+  "requires": [
+    "AD.1"
+  ],
+  "concepts": [
+    "kw:struct",
+    "field",
+    "copy",
+    "kw:mutating"
+  ],
+  "symbols": [],
+  "misconceptions": [
+    "struct_is_shared"
+  ]
+}

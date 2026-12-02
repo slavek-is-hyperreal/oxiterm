@@ -1,0 +1,22 @@
+import { Canvas } from "host:canvas";
+
+class {{boxType}} {
+  x: i32 = 10;
+  {{sizeField}}: i32 = 20;
+
+  {{moveFn}}(dx: i32): void {
+    this.x = this.x + dx;
+  }
+
+  {{growFn}}(n: i32): void {
+    this.{{sizeField}} = this.{{sizeField}} + n;
+  }
+}
+
+export function main({{canvasVar}}: Canvas): void {
+  {{canvasVar}}.clear({{canvasVar}}.rgb(255, 255, 255));
+  const {{inkVar}} = {{canvasVar}}.rgb(40, 90, 200);
+  const a: {{boxType}} = new {{boxType}}();
+  // {{cTaskClass}}
+  {{canvasVar}}.rect(a.x, 20, a.{{sizeField}}, a.{{sizeField}}, {{inkVar}}, false);
+}

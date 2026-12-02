@@ -98,7 +98,10 @@
     "bounce_sign": "At a bounce the direction of the speed changes, not its size: a ball with `vx = 3.0` flies on with `vx = -3.0`, just as fast in the other direction. It neither stops nor goes on.",
     "square_returns": "After four turns of 90 degrees the turtle is back at the same place and looks the same way, so a call of `{{square}}(...)` does not move the turtle. Count the turns: 4 times 90 is a full turn.",
     "cell_offset": "Each next column starts one full cell width further than the one before: add the width as many times as there are columns before it.",
-    "spiral_shape": "The spiral looks different from the one wanted. Check three things: is there a right turn after every side, is the line with the plus inside the loop, and is every side 10 longer than the one before?"
+    "spiral_shape": "The spiral looks different from the one wanted. Check three things: is there a right turn after every side, is the line with the plus inside the loop, and is every side 10 longer than the one before?",
+    "fraction_swapped": "The share is done divided by the whole, not the other way round: 3 of 4 is 0.75, a bar shorter than the frame. A bar longer than the frame means the numbers are swapped.",
+    "struct_is_shared": "A `struct` is a value: `let b = a;` makes an independent copy. Changing `b` afterwards does not change `a`, so `a` keeps its own place and size.",
+    "class_is_copied": "A `class` is a reference: `const b = a;` does not copy the box, it gives the same box a second name. Changing it through `b` changes what `a` sees. Only `new` makes another box."
   },
   "diag": {
     "OXS-E0004": "Every instruction ends with a semicolon `;`, the way a sentence ends with a full stop. Add it at the end of the marked line.",

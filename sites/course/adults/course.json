@@ -11,13 +11,26 @@
   },
   "survey": "survey.json",
   "levels": {
-    "A0": { "name": { "en": "A0: Warm-up", "pl": "A0: Rozgrzewka" } },
-    "A1": { "name": { "en": "A1: Decisions, loops and plans", "pl": "A1: Decyzje, pętle i plany" } },
+    "A0": {
+      "name": {
+        "en": "A0: Warm-up",
+        "pl": "A0: Rozgrzewka"
+      }
+    },
+    "A1": {
+      "name": {
+        "en": "A1: Decisions, loops and plans",
+        "pl": "A1: Decyzje, pętle i plany"
+      }
+    },
     "AD": {
-      "name": { "en": "AD: Drawing (optional)", "pl": "AD: Rysowanie (dodatkowo)" },
+      "name": {
+        "en": "AD: Drawing (optional)",
+        "pl": "AD: Rysowanie (dodatkowo)"
+      },
       "note": {
-        "en": "An optional track after A1: it needs loops (A1.2) and the remainder sign % (A1.4). It also uses structs, classes and numbers with a fraction, which the course does not teach yet; each lesson says what it explains on the spot. In the Pong lesson the game plays itself, because the canvas has no keyboard or mouse input yet.",
-        "pl": "Ścieżka dodatkowa po A1: potrzebuje pętli (A1.2) i znaku reszty % (A1.4). Używa też struktur, klas i liczb z ułamkiem, których kurs jeszcze nie uczy; każda lekcja mówi, co wyjaśnia na miejscu. W lekcji z Pongiem gra gra sama, bo płótno nie ma jeszcze klawiatury ani myszy."
+        "en": "An optional track after A1: it needs loops (A1.2) and the remainder sign % (A1.4). Three short lessons teach on the spot what the drawings need and the course does not teach elsewhere yet: numbers with a fraction and as (AD.1b), struct (AD.1c) and class (AD.2b). In the Pong lesson the game plays itself, because the canvas has no keyboard or mouse input yet.",
+        "pl": "Ścieżka dodatkowa po A1: potrzebuje pętli (A1.2) i znaku reszty % (A1.4). Trzy krótkie lekcje uczą na miejscu tego, czego rysunki potrzebują, a czego kurs nie uczy jeszcze gdzie indziej: liczb z ułamkiem i as (AD.1b), struct (AD.1c) i class (AD.2b). W lekcji z Pongiem gra gra sama, bo płótno nie ma jeszcze klawiatury ani myszy."
       }
     }
   },
@@ -33,7 +46,10 @@
     "A1-control/04-counter-filter",
     "A1-control/05-plans-compose",
     "AD-drawing/01-board",
+    "AD-drawing/05-fractions",
+    "AD-drawing/06-struct",
     "AD-drawing/02-ball",
+    "AD-drawing/07-class",
     "AD-drawing/03-pong",
     "AD-drawing/04-mandelbrot"
   ]
