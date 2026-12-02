@@ -7,7 +7,7 @@ checks:
   check_shout: shout("hi") daje "HI!"
   check_vowels: countVowels("banana") daje 3
 ---
-Funkcje pisałeś już bez wielkich ceremonii. Pora powiedzieć, czym są.
+Funkcje pojawiały się już bez wielkich ceremonii. Pora powiedzieć, czym są.
 
 **Funkcja** to nazwana receptura: coś dostaje (**parametry**), coś robi i oddaje jedną rzecz (**wynik**, po słowie `return`). Typy piszemy po dwukropkach:
 

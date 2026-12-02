@@ -18,6 +18,7 @@ OxiUI lets you describe a screen once, in a small HTML-like markup (THTML) and a
 - Old terminals: the same page on terminals from the 1970s to today (fewer colours, plain-ASCII frames, a numbered menu on a teletype). Telnet and serial lines are not done.
 - Real Rive animations in the browser and in local mode, played by the official Rive player (see the gallery).
 - Small OxiScript scripts inside pages (`<script lang="oxs">`), with the same behaviour on the server and in the browser, and a chat demo where you bring your own Gemini key (the key stays in your browser).
+- A `<canvas>` element that a page script draws on (`host:canvas`, one per page). Terminals and browser cell mode show it as half blocks; pixel-exact drawing in the browser waits for the stream protocol (planned).
 
 ## What comes next
 

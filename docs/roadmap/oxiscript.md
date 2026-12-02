@@ -237,7 +237,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.Draw | done (BAD ACTOR round 2026-12-02, see docs/stages/8.Draw/bad-actor.md) | 2026-12-02, a3bef16 |
 | 8.Fuzz | done (cargo-fuzz, 6 targets, nightly fuzz-coverage.yml; first runs found nothing) | 2026-12-02 |
 | 8.W2 | in-progress (old course done 2026-11-30, 398a9f3; course v2 slices 0-2 merged 2026-12-01, fb0b57a; more lessons todo) | 2026-12-01, fb0b57a |
-| 8.W2d | in review (lessons KD.1-KD.4, AD.1-AD.4 woven into course v2, branch gate/course-draw) | — |
+| 8.W2d | done (lessons KD.1-KD.4 and AD.1-AD.4 woven into course v2, image grading) | 2026-12-02, 25090a9 |
 | 8.W3 | todo | — |
 | 8.Blog | in-progress (merged 2026-12-01, fde8d35; no BAD ACTOR round recorded yet) | 2026-12-01, fde8d35 |
 | 8.Pub | todo | — |

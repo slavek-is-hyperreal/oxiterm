@@ -8,7 +8,7 @@ checks:
   check_sum: sumAges dodaje dwa wieki albo przekazuje pierwszy błąd
   check_describe: describeAge() pisze zdanie dla użytkownika
 ---
-W lekcji 5 każdy `Result` otwierałeś przez `switch`. Wyobraź sobie funkcję z trzema krokami, z których każdy może zawieść. Trzy zagnieżdżone `switch` zasłoniłyby to, do czego funkcja służy. Znak zapytania robi za Ciebie to, co zwykle:
+W lekcji 5 każdy `Result` był otwierany przez `switch`. Wyobraź sobie funkcję z trzema krokami, z których każdy może zawieść. Trzy zagnieżdżone `switch` zasłoniłyby to, do czego funkcja służy. Znak zapytania robi za Ciebie to, co zwykle:
 
 ```oxs
 import { trim, parseInt32 } from "std/string";

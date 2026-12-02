@@ -18,6 +18,7 @@ OxiUI pozwala opisać ekran raz, w małym języku znaczników podobnym do HTML (
 - Stare terminale: ta sama strona na terminalach od lat 70. do dziś (mniej kolorów, ramki z samego ASCII, ponumerowane menu na dalekopisie). Telnet i łącza szeregowe nie są gotowe.
 - Prawdziwe animacje Rive w przeglądarce i w trybie lokalnym, odtwarzane oficjalnym odtwarzaczem Rive (zobacz galerię).
 - Małe skrypty OxiScript wewnątrz stron (`<script lang="oxs">`), działające tak samo na serwerze i w przeglądarce, oraz demo czatu, w którym podajesz własny klucz Gemini (klucz zostaje w Twojej przeglądarce).
+- Element `<canvas>`, na którym rysuje skrypt strony (`host:canvas`, jeden na stronę). Terminale i tryb komórkowy przeglądarki pokazują go półblokami; rysowanie co do piksela w przeglądarce czeka na protokół strumieniowy (planowane).
 
 ## Co dalej
 

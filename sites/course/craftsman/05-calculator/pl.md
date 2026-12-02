@@ -9,7 +9,7 @@ checks:
   check_bad_shape: linia o złym kształcie albo z nieznanym działaniem zostaje odrzucona
   check_report: report() pisze jedną linijkę dla użytkownika
 ---
-Czas zbudować coś, co wykorzystuje większość tego, czego się nauczyłeś. Kalkulator, który czyta linijkę tekstu, jak `12 + 30`, i odpowiada `42`, a gdy linijka nie ma sensu, mówi dlaczego zamiast się przewrócić.
+Czas zbudować coś, co wykorzystuje większość tego, co pojawiło się w poprzednich lekcjach. Kalkulator, który czyta linijkę tekstu, jak `12 + 30`, i odpowiada `42`, a gdy linijka nie ma sensu, mówi dlaczego zamiast się przewrócić.
 
 Plan to trzy małe funkcje i jedna, która je łączy, każda łatwa do przemyślenia osobno:
 
@@ -28,7 +28,7 @@ Pracuj małymi krokami: uruchamiaj po każdej funkcji, a lista **Sprawdź odpowi
 2. `readNumber`: `switch` na `parseInt32(s)`; sukces daje `Ok(r.value)`, porażka `Err(`not a number: ${s}`)`.
 3. `report`: `"12 + 30 = 42"` przy sukcesie, w przeciwnym razie `"error: ..."`.
 
-Gdy wszystkie światełka są zielone, wypróbuj kalkulator na własnych linijkach w `main`. Napisałeś mały interpreter: program, który czyta język i go wykonuje. Sam OxiScript jest zbudowany tak samo, tylko większy.
+Gdy wszystkie światełka są zielone, wypróbuj kalkulator na własnych linijkach w `main`. Powstał mały interpreter: program, który czyta język i go wykonuje. Sam OxiScript jest zbudowany tak samo, tylko większy.
 
 :::details Podpowiedź
 Każde działanie w `apply` to `if (op === "-") { return Ok(a - b); }`. Test zera włóż do gałęzi `"/"` przed dzieleniem. `report` wygląda jak `describeAge` z poprzedniej lekcji.

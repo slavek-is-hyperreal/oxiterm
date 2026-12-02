@@ -13,7 +13,9 @@ OxiScript is a programming language that looks like TypeScript but is stricter: 
 - A website with a playground where you can check, format and run code in your browser.
 - Small OxiScript programs inside OxiUI pages (`<script lang="oxs">`).
 - Optimised compilation, on by default (fewer reference-count operations), and a first native path: OxiScript to WebAssembly to C to a native program on the host. Speed numbers are preliminary and come from the OxiPerf benchmarks in the repository.
-- Importing a few bundled Rust libraries (regex, miniz, json) with `rust:`, only when the user opts in.
+- Importing a few bundled Rust libraries (regex, miniz, json) with `rust:`, only when the user opts in (`oxi.toml`, `@rust` or `rust="..."` on a page script); the operator of a server can forbid them for every page.
+- Programs that ask for resources: `@limits` or `[limits]` states the fuel and memory a program needs, and the host decides whether to grant it.
+- Drawing: `host:canvas` gives programs a small 2D canvas (shown in the playground and, as a `<canvas>` element, in OxiUI pages).
 - A course (two new courses are being written; the old one stays until they are ready) and a dev blog on this website.
 
 ## What comes next
@@ -74,7 +76,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.P | Parser and formatter | Reads OxiScript source text, recovers from mistakes to keep reporting errors, and formats code in one canonical style. |
 | 8.R | Safe runtime | Runs compiled programs in a sandbox with limits on time and memory, and lets a program be swapped for a new version while it runs. |
 | 8.M | Memory manager | Counts references to objects, frees them when unused, and collects reference cycles. |
-| 8.T | Type checker | A sound checker that catches wrong types, missing cases in a switch and other mistakes before the program runs. |
+| 8.T | Type checker | A strict checker that catches wrong types, missing cases in a switch and other mistakes before the program runs. |
 | 8.G | Code generator | Turns the compiler's internal form into WebAssembly and validates it. |
 | 8.L | Lowering | Translates checked programs into the compiler's internal form, so a source file can be compiled all the way to WebAssembly. |
 | 8.D0 | First developer kit | The `oxi` command line tool, a VS Code extension, a JSON format for machine-readable errors and guides written for AI agents. |
@@ -114,7 +116,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.3d | One source for CPU and GPU | Write a function once and run it on the processor or on the graphics card. |
 | 8.3e | GPU toolkit and AI demo | Low-level graphics card access for experts, tensor maths and a demo that trains a small neural network live. |
 | 8.3f | JSON on the graphics card | Large batches of JSON are read on the graphics card, small ones on the processor; you can choose, or let the language decide by the size of the data. |
-| 8.Direct | Native code without the detour | A second way to native code that keeps what the compiler knows (which arrays cannot overlap, which accesses are safe), so loops can be faster than in typical C. |
+| 8.Direct | Native code without the detour | A second way to native code that keeps what the compiler knows (which arrays cannot overlap, which accesses are safe), so some loops may become faster. Planned and not measured yet. |
 | 8.S3 | First board: ESP32 | Flash a program to a small ESP32 board with a touch screen in one command, with instant previews in the browser. |
 | 8.S3w | Flash from the browser | Install a program onto a board straight from a web page. |
 | 8.Mem | Small-memory measurements | Measures memory use and startup time on very small machines, so claims about small devices rest on numbers. |
