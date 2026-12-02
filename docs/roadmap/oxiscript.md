@@ -298,9 +298,9 @@ Then, in order:
 4. [8.Bench](#s-8-bench) OxiPerf v0.1 incl. one real TS app;
 5. [8.S1b](#s-8-s1b) `host:app` (OxiScript and the page's App Server);
 6. [8.IO](#s-8-io) files, processes and network for programs (needed for real tools, App Servers in OxiScript and 8.Self);
-7. [8.S4a](#s-8-s4) laws level 1 (`oxi test`, also used by the course);
-8. [8.Perf](#s-8-perf) slice 2 in the D-47 order: (a) byte loops without building an array and faster number formatting, (b) template strings in one allocation, (c) bounds checks hoisted out of loops, (d) 8.Lab cards; every change goes to BAD ACTOR with row 4.17 (simdjson-class bugs) in the brief;
-9. [8.2b](#s-8-2b) slice 2 and [8.Mem](#s-8-mem) on the owner's Raspberry Pi (`device` target);
+7. [8.2b](#s-8-2b) slice 2 (fuel and budget checks in the native C path, D-48 units, `@limits` honoured) and [8.Mem](#s-8-mem) on the owner's Raspberry Pi (`device` target) — moved before laws by the owner 2026-12-02: quick, practical gains (hosting, safety of native builds of untrusted code);
+8. [8.S4a](#s-8-s4) laws level 1 (`oxi test`, also used by the course) (owner 2026-12-02: stays after SIMD/GPU/IO-related and fuel work in priority; the practical `oxi test` part first, proofs later);
+9. [8.Perf](#s-8-perf) slice 2 in the D-47 order: (a) byte loops without building an array and faster number formatting, (b) template strings in one allocation, (c) bounds checks hoisted out of loops, (d) 8.Lab cards; every change goes to BAD ACTOR with row 4.17 (simdjson-class bugs) in the brief;
 10. [8.3a](#s-8-3a) explicit SIMD;
 11. [8.S2](#s-8-s2) LSP, then [8.D1](#s-8-d1) and [8.Pub](#s-8-pub);
 12. (removed 2026-12-02, [D-51](#d-51): renaming layer 2 is part of the one operation in step 5 above)
