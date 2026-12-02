@@ -175,7 +175,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Sites | todo, partly owner-blocked | — |
 | U.Host | blocked on owner | — |
 | U.Bench | todo | — |
-| U.Ver | todo, needs owner choice | — |
+| U.Ver | in-progress (0.7.0 and 0.7.1 released, tags `v0.7.0`, `v0.7.1`; the 5555-line rule for OxiUI is not set up yet) | 2026-12-01, dc7003a |
 | U.Docs | todo | — |
 | U.Hygiene | todo | — |
 
@@ -452,12 +452,12 @@ Owned jointly: language part in [8.3d](oxiscript.md#s-8-3d). Status: idea. Sourc
 
 <a id="s-u-ver"></a>
 #### U.Ver OxiTerm/OxiUI versioning and releases
-- Scope: no OxiTerm release after 0.6.0 although crates changed massively (russh 0.65, core extraction); decide a versioning story (OxiScript has `VERSIONING.md`; `docs/oxiscript/VERSIONING.md` says OxiTerm and OxiUI are versioned separately), tags `v*`, CHANGELOG structure ("Unreleased 2026-11-23" header duplicated).
-- Gate: a `v0.7.0` (or owner's choice) released through the fixed CI job. Depends: U.CI. Status: todo (needs owner choice, Q-8). Sources: R1-30,32,170; R3-74.
+- Scope (state 2026-12-02: 0.7.0 released 2026-11-30 and 0.7.1 on 2026-12-01 by owner decision, tags `v0.7.0` and `v0.7.1`, CHANGELOG restructured; the remaining part is the 5555-line rule and the fixed CI release job): there was no OxiTerm release after 0.6.0 although crates changed massively (russh 0.65, core extraction); decide a versioning story (OxiScript has `VERSIONING.md`; `docs/oxiscript/VERSIONING.md` says OxiTerm and OxiUI are versioned separately), tags `v*`, CHANGELOG structure ("Unreleased 2026-11-23" header duplicated).
+- Gate: a `v0.7.0` (or owner's choice) released through the fixed CI job. Depends: U.CI. Status: in progress (0.7.0 and 0.7.1 released). Sources: R1-30,32,170; R3-74.
 
 <a id="s-u-docs"></a>
 #### U.Docs Documentation clean-up
-- Scope: apply the doc fixes of consistency.md (spring order, tick rates, `position` default, getting-started prerequisites, app-server-guide samples, README layout table, skill corrections, stage notes, HANDOFF). Move the two concept documents out of the repository root (`docs/history/`) with a "superseded" banner; fold `examples/spotify/README.md` (folded into `docs/spotify-demo.md` and deleted) (Polish, 6 lines) into `docs/spotify-demo.md`; link or delete the orphan `.agents/rules/how-to-comment-rust.md` (one wall of text); optional one comment-cleanup pass per crate with that rule; index `docs/stages/README.md` completely. Linter `lint_layout.py` stays under the skill.
+- Scope: apply the doc fixes of consistency.md (spring order, tick rates, `position` default, getting-started prerequisites, app-server-guide samples, README layout table, skill corrections, stage notes, HANDOFF). Move the two concept documents out of the repository root (`docs/history/`) with a "superseded" banner; fold `examples/spotify/README.md` (Polish, 6 lines; done: folded into `docs/spotify-demo.md` and deleted) into `docs/spotify-demo.md`; link or delete the orphan `.agents/rules/how-to-comment-rust.md` (one wall of text); optional one comment-cleanup pass per crate with that rule; index `docs/stages/README.md` completely. Linter `lint_layout.py` stays under the skill.
 - Gate: no document contradicts code on the items of consistency.md. Depends: lead review of this roadmap. Status: todo. Sources: R1-40,53,80..95,96,99,100,112,113; R2-01,159,165; R4 stale.
 
 <a id="s-u-hygiene"></a>
@@ -518,7 +518,7 @@ IDEAS.md index mapping: #1 OxiDESK -> 7.2b, U.OxiDE; #2 Embedded -> U.IPC, U.Scr
 | <a id="q-1"></a>Q-1 | Confirm that the 2026-11-22 execution order (5.2-5.7 last, Phase 8 after Phase 7) is replaced by: Phase 8 and Phase 7 in parallel, 5.2 done, 5.3-5.7 after 7.x and the first OxiScript visible slice. | R2-09; oxi-ui-plan-history.md:130-135 |
 | <a id="q-2"></a>Q-2 | Order of 5.3-5.7 versus 7.3-7.5 and 8.S1: which comes first once 8.M-link merges? | oxi-ui-plan-history.md:135; R4 plan-side items |
 | <a id="q-3"></a>Q-3 | Visual check of every sans-serif page under `?gui=1` (owner's job, still open). | oxi-ui-plan-history.md:499; R2-39 |
-| <a id="q-4"></a>Q-4 | Version number and release story for OxiTerm/OxiUI (U.Ver). | R1-170; R3-74 |
+| <a id="q-4"></a>Q-4 | Version number and release story for OxiTerm/OxiUI (U.Ver): answered 2026-11-30, the next version is 0.7.0, later ones by the 5555-line rule; 0.7.1 was an owner release on 2026-12-01. | R1-170; R3-74 |
 | <a id="q-5"></a>Q-5 | Where does the public roadmap live after the old plan is deleted, and what does `sites/build.mjs` read (see consistency.md)? | R2-136 |
 | <a id="q-6"></a>Q-6 | Accessibility route for SSH screen-reader users (linear only, AT-SPI tunnel, other). | R1-25,47 |
 | <a id="q-7"></a>Q-7 | Which Unicode-width strategy is official (U.Term decision), and keep the Linux Mint/emulator matrix as a target or drop it? | R1-09,21 |
@@ -527,7 +527,7 @@ IDEAS.md index mapping: #1 OxiDESK -> 7.2b, U.OxiDE; #2 Embedded -> U.IPC, U.Scr
 | <a id="q-10"></a>Q-10 | Should OxiScreens, U.OxiDE and Phase 9 stay unscheduled until after the ESP32 board (2026-12-10)? The ESP32 board is 800x480, not the 320x240 of the blueprint. | R1-71; R2-86 |
 | <a id="q-11"></a>Q-11 | Repository split timing: owned by [8.Repo](oxiscript.md#s-8-repo) (decision 7, owner decides after 8.S1; the sites may move too). | oxi-ui-plan-history.md:718; R4-70; R3-134 |
 | <a id="q-12"></a>Q-12 | Keep `box-shadow` silently ignored or schedule a GUI shadow? | R1-88 |
-| <a id="q-13"></a>Q-13 | Gemini as default implementer: see [D-25](oxiscript.md#d-25). | R2-157; HANDOFF.md |
+| <a id="q-13"></a>Q-13 | Gemini as default implementer: answered yes by [D-31](oxiscript.md#d-31) (2026-11-26); Gemini is away until 2026-12-03, so the work of that period went to Sonnet with Opus advice. | R2-157; HANDOFF.md |
 | <a id="q-14"></a>Q-14 | OxiBench methodology approval and API keys: see [Q-OB-1](oxiscript.md#q-ob). | R2-161 |
 | <a id="q-15"></a>Q-15 | The unmeasured RAM/CPU/boot claims in `embedded-iot-platform.md` and `retro-desktop-environment.md`: remove until measured (recommended) or keep as estimates? | R1-62,73 |
 
