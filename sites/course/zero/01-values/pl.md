@@ -21,7 +21,7 @@ checks:
 - `const` robi pudełko, którego wartość nigdy się nie zmienia: `const name = "Oxi";`
 - `let` robi pudełko, którego wartość możesz zmienić później: `let lives = 3;`, a potem `lives = lives - 1;`
 
-Każde polecenie kończy się średnikiem `;`, tak jak zdanie kropką. Jeśli go zapomnisz, edytor pokaże błąd ze wskazaniem linii; średnik dopisujesz sam.
+Każde polecenie kończy się średnikiem `;`, tak jak zdanie kropką. Jeśli go zapomnisz, edytor pokaże błąd ze wskazaniem linii; średnik trzeba dopisać ręcznie.
 
 ## Tekst z wartością w środku
 

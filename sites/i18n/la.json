@@ -367,6 +367,14 @@
               [
                 "`<diagram>`",
                 "Diagramma Mermaid in cellulis depictum."
+              ],
+              [
+                "`<canvas>`",
+                "Imago quam programma OxiScript pixelum per pixelum pingit (`host:canvas`). `width` et `height` in pixelis requirit; magnitudinem in cellulis `style` dat. Una in pagina. Termini dimidia frusta ostendunt."
+              ],
+              [
+                "`<script lang=\"oxs\">`",
+                "Scriptum paginae in OxiScript, in textu aut ex `src`. Non pingitur. `caps` nominat quibus uti liceat, exempli gratia `caps=\"canvas\"`."
               ]
             ]
           },
@@ -641,7 +649,7 @@
         "title": "TypeScript similis, severe typis disposita, in WebAssembly compilata",
         "desc": "OxiScript lingua recens est, severe typis disposita, quae ut TypeScript legitur et in WebAssembly compilatur. Examinatorem in perlustratore tuo tempta.",
         "hero": {
-          "title": "Lingua quae ut TypeScript legitur et ut Rust examinatur.",
+          "title": "Lingua quae ut TypeScript legitur et stricte examinatur.",
           "lead": "OxiScript statice et firmiter typis disponitur; errores sunt valores, et communes errores remedia mechanica habent. In WebAssembly compilatur. Infra verus examinator et formator in perlustratore tuo agunt."
         },
         "blocks": [
@@ -659,7 +667,9 @@
               "Analysator, formator et examinator typorum (idem codex quem supra adhibes, in WebAssembly compilatus).",
               "Index stabilis codicum errorum, quisque cum explicatione et saepe cum remedio mechanico.",
               "Interfacies facultatum hospitis (`log`, `state`), quas programmata per moduli `host:` important.",
-              "**Programmata currere.** Curre programma compilat et in pervagatore currit, in opere separato, cum termino instructionum (combustibilis) et termino temporis quinque secundorum; `log` et `state` praesto sunt (`state` in memoria unius cursus manet). Exitus apparet cum programma sistit."
+              "**Programmata currere.** Curre programma compilat et in pervagatore currit, in opere separato, cum termino instructionum (combustibilis) et termino temporis quinque secundorum; `log`, `state` et `canvas` praesto sunt (`state` in memoria unius cursus manet; programma quod `host:canvas` importat in tabula sub exitu pingit). Exitus apparet cum programma sistit.",
+              "**Pingere.** `host:canvas` programmatis tabulam bidimensionalem parvam dat, una rasterizatione numerorum integrorum pictam, itaque idem programma eandem imaginem reddit. Palaestra testudinem, pilam resilientem et Pong per se ludentem habet.",
+              "**Facultates petere.** Programma scribere potest quantum combustibilis et memoriae egeat (`@limits` in `main`, aut `[limits]` in `oxi.toml`); qui currit decernit. Palaestra fines suos servat et maiorem petitionem recusat."
             ]
           },
           {
@@ -669,7 +679,7 @@
           {
             "t": "ul",
             "items": [
-              "**Fines Curre.** Aliae interfaces hospitis in palaestra non praesto sunt, et nihil inter cursus neque inter renovationes paginae servatur.",
+              "**Fines Curre.** Aliae interfaces hospitis (ut `host:ui`) in palaestra non praesto sunt, et nihil inter cursus neque inter renovationes paginae servatur.",
               "Bibliotheca communis, fasciculi, servus linguae, instrumenta. Omnia destinata, nihil paratum."
             ]
           },
@@ -855,7 +865,7 @@
           },
           {
             "t": "p",
-            "x": "Lex est proprietas quam programma servare debet. Leges temptabuntur et postea demonstrabuntur."
+            "x": "Lex est proprietas quam programma servare debet. Hodie leges analysantur et typis examinantur; eas ut probationes currere destinatum est, demonstrare postea."
           },
           {
             "t": "code",
@@ -1110,7 +1120,7 @@
           "Probatio typorum cum codicibus errorum stabilibus",
           "Emendationes mechanicae errorum communium",
           "Exsecutio in navigatro, cum limite combustibilis",
-          "Facultates hospitis: log et state"
+          "Facultates hospitis: log, state et canvas; bibliotheca communis"
         ],
         "notyetTitle": "Nondum",
         "notyet": [

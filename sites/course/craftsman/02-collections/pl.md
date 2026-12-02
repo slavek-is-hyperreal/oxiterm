@@ -42,7 +42,7 @@ Klasyczne zastosowanie mapy to **liczenie**: dla każdego słowa `counts.set(wor
 
 1. `countWords(text)`: potnij po spacjach i policz każde niepuste słowo w mapie `counts`.
 2. `uniqueCount(xs)`: wrzuć każdą liczbę do Setu i oddaj jego `size()`.
-3. `hasDuplicates(xs)`: powtórzenia są wtedy, gdy różnych liczb jest mniej niż wszystkich. Połowę tego już napisałeś.
+3. `hasDuplicates(xs)`: powtórzenia są wtedy, gdy różnych liczb jest mniej niż wszystkich. Połowa tego jest już napisana.
 
 :::details Podpowiedź
 `for (const word of split(text, " ")) { if (word.byteLength > 0) { counts.set(word, counts.getOr(word, 0) + 1); } }`. Dla `hasDuplicates`: `return uniqueCount(xs) !== xs.length;`.

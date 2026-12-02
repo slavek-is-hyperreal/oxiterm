@@ -367,6 +367,14 @@
               [
                 "`<diagram>`",
                 "Diagram Mermaid rysowany w komórkach."
+              ],
+              [
+                "`<canvas>`",
+                "Obraz, który program OxiScript rysuje piksel po pikselu (`host:canvas`). Wymaga `width` i `height` w pikselach; rozmiar pola w komórkach ustawia `style`. Jeden na stronę. Terminale pokazują półbloki."
+              ],
+              [
+                "`<script lang=\"oxs\">`",
+                "Skrypt strony w OxiScripcie, wpisany w treści lub z `src`. Nie jest rysowany. `caps` wymienia, z czego wolno mu korzystać, np. `caps=\"canvas\"`."
               ]
             ]
           },
@@ -641,7 +649,7 @@
         "title": "Jak TypeScript, ściśle typowany, kompilowany do WebAssembly",
         "desc": "OxiScript to młody, ściśle typowany język, który wygląda jak TypeScript i kompiluje się do WebAssembly. Wypróbuj sprawdzanie typów w przeglądarce.",
         "hero": {
-          "title": "Język, który czyta się jak TypeScript, a sprawdza jak Rust.",
+          "title": "Język, który czyta się jak TypeScript, a sprawdza ściśle.",
           "lead": "OxiScript jest typowany statycznie i ściśle (bez `any` i bez niejawnych konwersji, które gubią dane), błędy są wartościami, a typowe pomyłki mają mechaniczne poprawki. Kompiluje się do WebAssembly. Poniżej w Twojej przeglądarce działa prawdziwy kompilator sprawdzający i formatujący."
         },
         "blocks": [
@@ -659,7 +667,9 @@
               "Parser, formater i sprawdzanie typów (ten sam kod, którego używasz powyżej, skompilowany do WebAssembly).",
               "Rejestr stałych kodów błędów, każdy z wyjaśnieniem i często z mechaniczną poprawką.",
               "Biblioteka standardowa (`std/math`, `std/string`, `std/array`, `std/result`, `std/collections`) i interfejsy możliwości hosta (`log`, `state`), które programy importują przez moduły `host:`.",
-              "**Uruchamianie programów.** Uruchom kompiluje program i uruchamia go w przeglądarce, w osobnym wątku, z limitem instrukcji (paliwa) i limitem czasu 5 sekund; dostępne są `log` i `state` (`state` żyje w pamięci przez jedno uruchomienie). Wynik pojawia się, gdy program się zatrzyma."
+              "**Uruchamianie programów.** Uruchom kompiluje program i uruchamia go w przeglądarce, w osobnym wątku, z limitem instrukcji (paliwa) i limitem czasu 5 sekund; dostępne są `log`, `state` i `canvas` (`state` żyje w pamięci przez jedno uruchomienie; program importujący `host:canvas` rysuje na płótnie pod wynikiem). Wynik pojawia się, gdy program się zatrzyma.",
+              "**Rysowanie.** `host:canvas` daje programom małe płótno 2D rysowane jednym rasteryzerem na samych liczbach całkowitych, więc ten sam program daje ten sam obraz. Plac zabaw ma żółwia, odbijającą się piłkę i Ponga, który gra sam ze sobą.",
+              "**Prośba o zasoby.** Program może zapisać, ile paliwa i pamięci potrzebuje (`@limits` na `main` albo `[limits]` w `oxi.toml`); decyduje ten, kto go uruchamia. Plac zabaw zachowuje własne limity i odrzuca większą prośbę."
             ]
           },
           {
@@ -669,7 +679,7 @@
           {
             "t": "ul",
             "items": [
-              "**Ograniczenia Uruchom.** Inne interfejsy hosta nie są dostępne na placu zabaw, a nic nie jest zachowywane między uruchomieniami ani przeładowaniami strony.",
+              "**Ograniczenia Uruchom.** Inne interfejsy hosta (np. `host:ui`) nie są dostępne na placu zabaw, a nic nie jest zachowywane między uruchomieniami ani przeładowaniami strony.",
               "Pakiety, serwer języka i urządzenia, np. płytki ESP32. Wszystko planowane, nic gotowe."
             ]
           },
@@ -855,7 +865,7 @@
           },
           {
             "t": "p",
-            "x": "Prawo to własność, którą program musi zachować. Prawa będą testowane, a później dowodzone."
+            "x": "Prawo to własność, którą program musi zachować. Dziś prawa są parsowane i sprawdzane typami; uruchamianie ich jako testów jest planowane, dowodzenie dopiero później."
           },
           {
             "t": "code",
@@ -1110,7 +1120,7 @@
           "Sprawdzanie typów ze stałymi kodami błędów",
           "Mechaniczne poprawki typowych pomyłek",
           "Uruchamianie w przeglądarce, z limitem paliwa",
-          "Możliwości hosta: log i state; biblioteka standardowa"
+          "Możliwości hosta: log, state i canvas; biblioteka standardowa"
         ],
         "notyetTitle": "Jeszcze nie",
         "notyet": [

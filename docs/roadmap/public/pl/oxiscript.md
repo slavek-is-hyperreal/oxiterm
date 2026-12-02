@@ -13,7 +13,9 @@ OxiScript to język programowania podobny do TypeScriptu, ale bardziej rygorysty
 - Strona z placem zabaw (playground), na którym sprawdzisz, sformatujesz i uruchomisz kod w przeglądarce.
 - Małe programy OxiScript wewnątrz stron OxiUI (`<script lang="oxs">`).
 - Kompilacja z optymalizacją, domyślnie włączona (mniej operacji na licznikach referencji), oraz pierwsza ścieżka natywna: OxiScript do WebAssembly, do C, do programu natywnego na hoście. Liczby dotyczące szybkości są wstępne i pochodzą z testów OxiPerf w repozytorium.
-- Import kilku wbudowanych bibliotek Rusta (regex, miniz, json) przez `rust:`, tylko za świadomą zgodą użytkownika.
+- Import kilku wbudowanych bibliotek Rusta (regex, miniz, json) przez `rust:`, tylko za świadomą zgodą użytkownika (`oxi.toml`, `@rust` albo `rust="..."` w skrypcie strony); operator serwera może zakazać ich na wszystkich stronach.
+- Programy proszące o zasoby: `@limits` lub `[limits]` podaje, ile paliwa i pamięci program potrzebuje, a host decyduje, czy się zgodzić.
+- Rysowanie: `host:canvas` daje programom małe płótno 2D (widoczne na placu zabaw i, jako element `<canvas>`, na stronach OxiUI).
 - Kurs (powstają dwa nowe kursy, stary zostaje do czasu ich ukończenia) oraz blog deweloperski na tej stronie.
 
 ## Co dalej
@@ -74,7 +76,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.P | Parser i formater | Czyta tekst źródłowy OxiScriptu, po błędach odzyskuje kontrolę, by zgłosić kolejne, i formatuje kod w jednym, ustalonym stylu. |
 | 8.R | Bezpieczne środowisko uruchomieniowe | Uruchamia skompilowane programy w piaskownicy z limitami czasu i pamięci oraz pozwala podmienić program na nową wersję w trakcie działania. |
 | 8.M | Zarządca pamięci | Zlicza odwołania do obiektów, zwalnia nieużywane i zbiera cykle odwołań. |
-| 8.T | Kontroler typów | Rzetelny kontroler, który wyłapuje złe typy, brakujące przypadki w switch i inne błędy, zanim program ruszy. |
+| 8.T | Kontroler typów | Ścisły kontroler, który wyłapuje złe typy, brakujące przypadki w switch i inne błędy, zanim program ruszy. |
 | 8.G | Generator kodu | Zamienia wewnętrzną postać kompilatora na WebAssembly i sprawdza jej poprawność. |
 | 8.L | Tłumaczenie na postać wewnętrzną | Tłumaczy sprawdzone programy na wewnętrzną postać kompilatora, dzięki czemu plik źródłowy można skompilować aż do WebAssembly. |
 | 8.D0 | Pierwszy zestaw dla programistów | Narzędzie wiersza poleceń `oxi`, rozszerzenie do VS Code, format JSON z błędami czytelnymi dla maszyn oraz przewodniki pisane dla agentów AI. |
@@ -114,7 +116,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.3d | Jedno źródło dla CPU i GPU | Funkcję piszesz raz i uruchamiasz na procesorze albo na karcie graficznej. |
 | 8.3e | Zestaw GPU i demo AI | Niskopoziomowy dostęp do karty graficznej dla ekspertów, matematyka tensorów i demo, które na żywo uczy małą sieć neuronową. |
 | 8.3f | JSON na karcie graficznej | Duże paczki JSON czytane na karcie graficznej, małe na procesorze; możesz wybrać sam albo zostawić decyzję językowi, który kieruje się rozmiarem danych. |
-| 8.Direct | Kod natywny bez objazdu | Druga droga do kodu natywnego, która zachowuje to, co wie kompilator (które tablice nie mogą się nakładać, które odwołania są bezpieczne), więc pętle mogą być szybsze niż w typowym C. |
+| 8.Direct | Kod natywny bez objazdu | Druga droga do kodu natywnego, która zachowuje to, co wie kompilator (które tablice nie mogą się nakładać, które odwołania są bezpieczne), więc niektóre pętle mogą się przyspieszyć. Planowane, jeszcze niezmierzone. |
 | 8.S3 | Pierwsza płytka: ESP32 | Wgranie programu na małą płytkę ESP32 z ekranem dotykowym jednym poleceniem, z natychmiastowym podglądem w przeglądarce. |
 | 8.S3w | Wgrywanie z przeglądarki | Instalacja programu na płytce prosto ze strony internetowej. |
 | 8.Mem | Pomiary na małej pamięci | Mierzy zużycie pamięci i czas uruchamiania na bardzo małych maszynach, aby twierdzenia o małych urządzeniach opierały się na liczbach. |

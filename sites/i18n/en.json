@@ -367,6 +367,14 @@
               [
                 "`<diagram>`",
                 "A Mermaid flowchart drawn in cells."
+              ],
+              [
+                "`<canvas>`",
+                "A picture an OxiScript program draws pixel by pixel (`host:canvas`). Needs `width` and `height` in pixels; size the box in cells with `style`. One per page. Terminals show half blocks."
+              ],
+              [
+                "`<script lang=\"oxs\">`",
+                "A page script in OxiScript, inline or from `src`. Not drawn. `caps` names what it may use, for example `caps=\"canvas\"`."
               ]
             ]
           },
@@ -641,7 +649,7 @@
         "title": "TypeScript-looking, strictly typed, compiled to WebAssembly",
         "desc": "OxiScript is a young, strictly typed language that reads like TypeScript and compiles to WebAssembly. Try the checker in your browser.",
         "hero": {
-          "title": "A language that reads like TypeScript and is checked like Rust.",
+          "title": "A language that reads like TypeScript and is checked strictly.",
           "lead": "OxiScript is statically and strictly typed (no `any`, no implicit conversions that lose data), with errors as values and mechanical fixes for common mistakes. It compiles to WebAssembly. Below, the real checker and formatter run in your browser."
         },
         "blocks": [
@@ -659,7 +667,9 @@
               "Parser, formatter and type checker (the same code you are using above, compiled to WebAssembly).",
               "A registry of stable error codes, each with an explanation and, often, a mechanical fix.",
               "A standard library (`std/math`, `std/string`, `std/array`, `std/result`, `std/collections`) and host capability interfaces (`log`, `state`) that programs import with `host:` modules.",
-              "**Running programs.** Run compiles the program and runs it in your browser, in a worker, with an instruction limit (fuel) and a 5 second time limit; `log` and `state` are available (`state` lives in memory for that one run). Output appears when the program stops."
+              "**Running programs.** Run compiles the program and runs it in your browser, in a worker, with an instruction limit (fuel) and a 5 second time limit; `log`, `state` and `canvas` are available (`state` lives in memory for that one run; a program that imports `host:canvas` draws on a canvas under the output). Output appears when the program stops.",
+              "**Drawing.** `host:canvas` gives programs a small 2D canvas drawn by one integer-only rasteriser, so the same program gives the same picture. The playground has a turtle, a bouncing ball and a self-playing Pong.",
+              "**Asking for resources.** A program may state how much fuel and memory it needs (`@limits` on `main`, or `[limits]` in `oxi.toml`); whoever runs it decides. The playground keeps its own caps and refuses a larger request."
             ]
           },
           {
@@ -669,7 +679,7 @@
           {
             "t": "ul",
             "items": [
-              "**Limits of Run.** Other host interfaces are not available in the playground, and nothing is kept between runs or page loads.",
+              "**Limits of Run.** Other host interfaces (such as `host:ui`) are not available in the playground, and nothing is kept between runs or page loads.",
               "Packages, the language server and devices such as ESP32 boards. All planned, none ready."
             ]
           },
@@ -855,7 +865,7 @@
           },
           {
             "t": "p",
-            "x": "A law is a property the program must keep. Laws will be tested and, later, proven."
+            "x": "A law is a property the program must keep. Today laws are parsed and type-checked; running them as tests is planned, proving them later."
           },
           {
             "t": "code",
@@ -1110,7 +1120,7 @@
           "Type checker with stable error codes",
           "Mechanical fixes for common mistakes",
           "Run in your browser, with a fuel limit",
-          "Host capabilities: log and state; a standard library"
+          "Host capabilities: log, state and canvas; a standard library"
         ],
         "notyetTitle": "Not yet",
         "notyet": [

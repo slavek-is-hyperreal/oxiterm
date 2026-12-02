@@ -39,7 +39,7 @@ Spraw, żeby `Wallet` działał:
 
 1. `deposit(n)`: dodaj `n` do salda.
 2. `spend(n)`: jeśli jest dość pieniędzy, odejmij i oddaj `true`; jeśli nie, oddaj `false` i niczego nie zmieniaj.
-3. `topUp(w)`: dodaj 10 do portfela, który dostałeś. Portfel jest klasą, więc wywołujący zobaczy zmianę.
+3. `topUp(w)`: dodaj 10 do portfela, który dostaje funkcja. Portfel jest klasą, więc wywołujący zobaczy zmianę.
 
 :::details Podpowiedź
 W `spend`: `if (n > this.balance) { return false; }`, potem odejmij i `return true;`. `topUp` to jedna linijka: `w.deposit(10);`.
