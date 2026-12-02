@@ -414,7 +414,8 @@ fn fix_source(path: &Path, src: &str, opts: &CheckOptions, mode: FixMode, stats:
         stats.round_limit.push(shown.clone());
         project::note(format!("{shown}: stopped after {ROUNDS} fix rounds with fixes still pending; run `oxi check --fix` again"));
     }
-    if stats.capped.contains(&shown) {
+    // after an undone round, running `--fix` again would undo it again: do not suggest it
+    if stats.capped.contains(&shown) && !stats.reverted.contains(&shown) {
         project::note(format!("{shown}: more syntax errors than one check lists; fixed the first ones per round, run `oxi check --fix` again if errors remain"));
     }
     stats.applied += total;

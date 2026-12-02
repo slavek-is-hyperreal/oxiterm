@@ -680,6 +680,10 @@ name = "oxiscript-abi"
 version = "0.0.5"
 
 [[package]]
+name = "oxiscript-canvas"
+version = "0.0.5"
+
+[[package]]
 name = "oxiscript-check"
 version = "0.0.5"
 dependencies = [
@@ -723,6 +727,7 @@ dependencies = [
  "base64",
  "image",
  "nom 7.1.3",
+ "oxiscript-canvas",
  "oxiterm-proto",
  "parking_lot",
  "regex",
