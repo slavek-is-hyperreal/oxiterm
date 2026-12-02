@@ -2,7 +2,7 @@
 
 Port of the benchmark of the same name from [Are We Fast Yet](https://github.com/smarr/are-we-fast-yet) (Stefan Marr et al.) to OxiScript (`main.oxs`, our port: no upstream OxiScript port exists). The JavaScript row is the upstream JavaScript file at the pinned commit (see `upstream/PIN`), driven by `main.js` with AWFY's own verification. The upstream file is vendored verbatim. There is no Rust or C twin (AWFY has none and this suite has not added one), so the rows have no `rust-native` baseline.
 
-Size: `n = 1` in the `server` profile, `1` for `--quick` (inner iterations (loop recognition)). Sizes were chosen from wasmi fuel (deterministic) so one iteration costs roughly 0.2 to 0.3 billion fuel, not from timings; the first GitHub run should correct them.
+Size: `n = 1` in the `server` profile, `1` for `--quick` (inner iterations (loop recognition)). Sizes were chosen from wasmi fuel (deterministic), not from timings. This is the smallest size upstream verifies and it costs about 11.9 billion fuel per iteration (about 5 s on wasmi): the whole benchmark is expensive, plan the run accordingly.
 
 ## What the port does and where it deviates from upstream
 
