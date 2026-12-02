@@ -54,7 +54,7 @@ const states = async (page) => page.$$eval('#ls-checks li', (lis) => lis.map((l)
 const setCode = async (page, text) => { await page.fill('#pg-src', text); };
 const waitDone = async (page, ms = 60000) => page.waitForFunction(() => !document.getElementById('ls-check').disabled && document.querySelectorAll('#ls-checks li[data-state="checking"]').length === 0, null, { timeout: ms });
 
-for (const [label, viewport] of [['desktop', { width: 1100, height: 900 }], ['phone', { width: 390, height: 800 }]]) {
+for (const [label, viewport] of process.env.ONLY_V2 ? [] : [['desktop', { width: 1100, height: 900 }], ['phone', { width: 390, height: 800 }]]) {
   for (const lang of ['en', 'pl']) {
     const ctx = await browser.newContext({ viewport });
     const page = await ctx.newPage();
@@ -126,6 +126,7 @@ for (const [label, viewport] of [['desktop', { width: 1100, height: 900 }], ['ph
       page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
       const prefix = lang === 'en' ? '' : '/pl';
       for (const c of v2.courses) for (const L of c.lessons) {
+        if (process.env.ONLY_V2 && !new RegExp(process.env.ONLY_V2).test(L.meta.id)) continue;
         const tag = `${label}-${lang}-${c.id}-${L.slug}`;
         const code = L.code[lang];
         await page.goto(`${base}${prefix}/course/${c.id}/${L.slug}/`);
@@ -149,7 +150,7 @@ for (const [label, viewport] of [['desktop', { width: 1100, height: 900 }], ['ph
             for (let i = 0; i < s.lines.length; i++) {
               for (let guard = 0; guard < 10; guard++) {
                 const now = await host.locator('.step-pline code').allTextContents();
-                const at = now.indexOf(s.lines[i]);
+                const at = now.findIndex((t, k) => k >= i && t === s.lines[i]);   // lines may repeat (turtle commands)
                 if (at <= i) break;
                 await host.locator('.step-pline').nth(at).focus();
                 await page.keyboard.press('Alt+ArrowUp');
@@ -228,7 +229,14 @@ for (const [label, viewport] of [['desktop', { width: 1100, height: 900 }], ['ph
         if (!st.every((x) => x === 'pass')) fail(`${tag}: solution not all green (${st})`);
         await shot(page, `${tag}-7-right`);
         await page.click('#ls-run');
-        await page.waitForFunction(() => !document.getElementById('pg-output').hidden && document.getElementById('pg-out').textContent.length > 0, null, { timeout: 30000 });
+        if (L.mode === 'image') {
+          // a drawing lesson: Run shows the picture; it must not be blank (a canvas with only one colour)
+          await page.waitForFunction(() => { const p = document.getElementById('ls-pic'); return p && !p.hidden; }, null, { timeout: 30000 });
+          await page.waitForTimeout(600);
+          const colours = await page.evaluate(() => { const c = document.getElementById('ls-canvas'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; const set = new Set(); for (let i = 0; i < d.length; i += 4) set.add(d[i] * 65536 + d[i + 1] * 256 + d[i + 2]); return set.size; });
+          if (colours < 2) fail(`${tag}: the Run picture is blank`);
+          await shot(page, `${tag}-8-run-picture`);
+        } else await page.waitForFunction(() => !document.getElementById('pg-output').hidden && document.getElementById('pg-out').textContent.length > 0, null, { timeout: 30000 });
         // no horizontal page scroll
         const over = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
         if (over) fail(`${tag}: horizontal page scroll`);

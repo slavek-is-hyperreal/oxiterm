@@ -893,7 +893,7 @@
           },
           {
             "t": "note",
-            "x": "The new courses are in preparation. The course for adults has its placement survey and the first levels (A0 warm-up and A1 decisions, loops and plans); the course for young learners has its first ten lessons (levels K1 and K2). Lessons are first drafts: if a sentence confuses you, that is a bug in the course, not in you."
+            "x": "The new courses are in preparation. The course for adults has its placement survey and the first levels (A0 warm-up and A1 decisions, loops and plans); the course for young learners has its first ten lessons (levels K1 and K2). Each course also has an optional drawing track (a turtle for the young, a canvas, a bouncing ball and Pong for adults). Lessons are first drafts: if a sentence confuses you, that is a bug in the course, not in you."
           }
         ]
       },
@@ -1250,7 +1250,18 @@
       "fixLocked": "If this error comes back after you read its explanation, a fix button appears here.",
       "inputMissing": "Keep the line marked as input.",
       "checksPassedOf": "{n} of {m} checks passed. Next: {label}",
-      "makeHelp": "Write the code, then press Run to see what it does and Check answers to test it."
+      "makeHelp": "Write the code, then press Run to see what it does and Check answers to test it.",
+      "imgYours": "Your picture",
+      "imgWant": "The expected picture",
+      "imgDiff": "Where they differ",
+      "imgDiffNote": "Magenta dots: the two pictures are different here.",
+      "imgDiffAlt": "Picture of the differences: {n} dots differ, marked in magenta.",
+      "imgCanvasLabel": "The picture drawn by your program",
+      "imgBlank": "Nothing was drawn yet.",
+      "imgFrames": "after {n} frames",
+      "picOption": "Picture {n}",
+      "picLoading": "Drawing the pictures...",
+      "imgRunTitle": "The picture"
     },
     "reference": {
       "rejected": "Rejected by the checker:",

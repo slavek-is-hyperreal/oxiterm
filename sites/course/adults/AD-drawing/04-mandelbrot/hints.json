@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "escape_loop",
+    "text": {
+      "en": "Compare your picture with the expected one: is the black region (the points that never escape) the same shape and size? Check the order of the three lines that update zx and zy.",
+      "pl": "Porównaj swój rysunek z oczekiwanym: czy czarny obszar (punkty, które nigdy nie uciekają) ma ten sam kształt i rozmiar? Sprawdź kolejność trzech linii, które zmieniają zx i zy."
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Plan: (1) start at z = (0, 0); (2) in each of at most 24 rounds, first ask whether zx * zx + zy * zy is greater than 4.0 and if so return the round number; (3) otherwise compute the new pair from the OLD pair: nx = zx * zx - zy * zy + cx, then zy = 2.0 * zx * zy + cy, then zx = nx; (4) after 24 rounds return 24. The new zy needs the old zx, which is why nx is stored first.",
+      "pl": "Plan: (1) zacznij od z = (0, 0); (2) w każdym z najwyżej 24 obiegów najpierw zapytaj, czy zx * zx + zy * zy jest większe niż 4.0, i jeśli tak, zwróć numer obiegu; (3) w przeciwnym razie policz nową parę ze STAREJ pary: nx = zx * zx - zy * zy + cx, potem zy = 2.0 * zx * zy + cy, potem zx = nx; (4) po 24 obiegach zwróć 24. Nowe zy potrzebuje starego zx, dlatego nx jest zapisane najpierw."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is the simplest form of the rule for one number: the next value is the square of the old one plus a constant. Your function does this for two numbers at once and repeats it in a loop.",
+      "pl": "Oto najprostsza postać reguły dla jednej liczby: następna wartość to kwadrat starej plus stała. Twoja funkcja robi to dla dwóch liczb naraz i powtarza w pętli."
+    }
+  }
+}

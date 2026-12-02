@@ -893,7 +893,7 @@
           },
           {
             "t": "note",
-            "x": "Nowe kursy są w przygotowaniu. Kurs dla dorosłych ma już ankietę startową i pierwsze poziomy (A0 rozgrzewka oraz A1 decyzje, pętle i plany); kurs dla młodych ma pierwsze dziesięć lekcji (poziomy K1 i K2). Lekcje to pierwsze szkice: jeśli zdanie Cię myli, to błąd kursu, nie Twój."
+            "x": "Nowe kursy są w przygotowaniu. Kurs dla dorosłych ma już ankietę startową i pierwsze poziomy (A0 rozgrzewka oraz A1 decyzje, pętle i plany); kurs dla młodych ma pierwsze dziesięć lekcji (poziomy K1 i K2). Każdy kurs ma też dodatkową ścieżkę rysowania (żółw dla młodych, płótno, piłka i Pong dla dorosłych). Lekcje to pierwsze szkice: jeśli zdanie Cię myli, to błąd kursu, nie Twój."
           }
         ]
       },
@@ -1250,7 +1250,18 @@
       "fixLocked": "Jeśli ten błąd wróci po przeczytaniu wyjaśnienia, pojawi się tu przycisk poprawki.",
       "inputMissing": "Zostaw linię oznaczoną jako wejście.",
       "checksPassedOf": "Zaliczone testy: {n} z {m}. Dalej: {label}",
-      "makeHelp": "Napisz kod, potem naciśnij Uruchom, żeby zobaczyć, co robi, i Sprawdź odpowiedzi, żeby go przetestować."
+      "makeHelp": "Napisz kod, potem naciśnij Uruchom, żeby zobaczyć, co robi, i Sprawdź odpowiedzi, żeby go przetestować.",
+      "imgYours": "Twój rysunek",
+      "imgWant": "Oczekiwany rysunek",
+      "imgDiff": "Gdzie się różnią",
+      "imgDiffNote": "Różowe punkty: w tych miejscach rysunki się różnią.",
+      "imgDiffAlt": "Rysunek różnic: różni się {n} punktów, zaznaczonych na różowo.",
+      "imgCanvasLabel": "Rysunek narysowany przez Twój program",
+      "imgBlank": "Nic jeszcze nie narysowano.",
+      "imgFrames": "po {n} klatkach",
+      "picOption": "Rysunek {n}",
+      "picLoading": "Rysowanie rysunków...",
+      "imgRunTitle": "Rysunek"
     },
     "reference": {
       "rejected": "Odrzucone przez sprawdzacz:",

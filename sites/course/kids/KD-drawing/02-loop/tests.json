@@ -1,0 +1,6 @@
+{
+  "cases": [
+    { "id": "check_stairs", "frames": 0, "golden": "56ca6f7e6dccc866", "run": true, "tags": { "missing_part": "range_end_excluded" }, "tag": "forgot_turn_back" },
+    { "id": "check_loop", "kind": "source", "mustContain": ["for"], "tag": "no_loop" }
+  ]
+}

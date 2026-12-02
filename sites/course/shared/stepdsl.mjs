@@ -54,7 +54,7 @@ export function buildStep(kind, body) {
   const b = parseBlock(body);
   const id = need(b, 'id', kind);
   const what = `${kind} ${id}`;
-  const base = { type: kind, id, q: b.q || '', explain: b.explain || '', slip: b.slip || b.hint || '' }; // `hint` (kids lessons) is an alias of `slip`
+  const base = { type: kind, id, q: b.q || '', explain: b.explain || '', slip: b.slip || b.hint || '', tag: b.tag || null }; // `hint` (kids lessons) is an alias of `slip`
   if (!/^[a-z][a-z0-9_]*$/.test(id)) throw new Error(`step ${what}: id must be lower case letters, digits and _`);
   if (kind === 'predict') {
     if (b.options !== undefined) {
@@ -81,7 +81,7 @@ export function buildStep(kind, body) {
       if (!(line >= 1 && cells.length === vars.length)) throw new Error(`step ${what}: row "${r}" needs a line number and ${vars.length} cells`);
       return { line, cells };
     });
-    return { ...base, code, vars, rows };
+    return { ...base, code, vars, rows, sim: b.sim || '' };
   }
   if (kind === 'parsons') {
     const lines = need(b, 'lines', what).split('\n');

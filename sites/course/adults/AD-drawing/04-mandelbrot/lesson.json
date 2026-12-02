@@ -1,0 +1,20 @@
+{
+  "id": "AD.4",
+  "level": "AD",
+  "strictness": "S3",
+  "mode": "image",
+  "goal": "Optional: draw a picture of the Mandelbrot set from a pixel loop and an iteration function with f64 arithmetic.",
+  "requires": [
+    "AD.1"
+  ],
+  "concepts": [
+    "iteration",
+    "conversion",
+    "kw:return"
+  ],
+  "symbols": [],
+  "misconceptions": [
+    "escape_loop",
+    "iterate_square"
+  ]
+}

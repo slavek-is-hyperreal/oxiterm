@@ -1,0 +1,11 @@
+function {{square}}({{side}}: i32): void {
+  for (const i of range(0, 4)) {
+    {{forward}}({{side}});
+    {{right}}();
+  }
+}
+{{square}}(20);
+{{jump}}(30);
+{{square}}(20);
+{{jump}}(30);
+{{square}}(20);

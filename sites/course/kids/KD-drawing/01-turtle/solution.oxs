@@ -1,0 +1,8 @@
+{{forward}}(50);
+{{right}}();
+{{forward}}(50);
+{{right}}();
+{{forward}}(50);
+{{right}}();
+{{forward}}(50);
+{{right}}();

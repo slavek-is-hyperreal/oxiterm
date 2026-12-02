@@ -10,7 +10,7 @@ import { mdToHtml, esc, inlineMd } from './md.mjs';
 const GRADER = path.join(COURSE_DIR, 'grader.mjs');
 const LESSON_JS = path.join(COURSE_DIR, 'lesson.js');
 /** Browser modules next to lesson.js (published under assets/<hash>/shared/, so './shared/x' resolves the same in the repo and on the site). */
-const SHARED_JS = ['hints.mjs', 'steps-core.mjs', 'steps.js'];
+const SHARED_JS = ['hints.mjs', 'steps-core.mjs', 'steps.js', 'draw.mjs'];
 /** The placement survey page (adults): its script and the pure routing module it imports. */
 const SURVEY_JS = ['survey.js', 'survey-core.mjs'];
 
@@ -148,7 +148,7 @@ ${T(lang, 'oxiscript.playground.compilerEnglish') ? `<p class="note">${esc(T(lan
   const stepHtml = (s) => {
     const h = (t) => inlineMd(t || '');
     const o = { ...s, q: h(s.q), explain: h(s.explain), slip: h(s.slip), whyWrong: h(s.whyWrong) };
-    if (s.options) o.options = s.options.map(h);
+    if (s.options) o.options = s.options.map((x) => (/^pic:/.test(x) ? x : h(x)));
     if (s.why) o.why = Array.isArray(s.why) ? s.why.map(h) : h(s.why);
     return o;
   };
@@ -166,12 +166,14 @@ ${T(lang, 'oxiscript.playground.compilerEnglish') ? `<p class="note">${esc(T(lan
         const crumbs = `<p class="crumbs"><a href="${pagePath(lang, 'course')}">${esc(L2('course'))}</a> &rsaquo; ${esc(pick(c.name, lang))} &rsaquo; ${esc(pick(lvl.name, lang))} &rsaquo; ${esc(L2('count').replace('{i}', idx + 1).replace('{n}', c.lessons.length))}</p>`;
         const reqs = (L.meta.requires || []).map((rid) => c.lessons.find((x) => x.meta.id === rid)).filter(Boolean);
         const prereq = `<p class="prereq"><strong>${esc(L2('requires'))}</strong> ${reqs.length ? reqs.map((r) => `<a href="${pagePath(lang, `course/${c.id}/${r.slug}`)}">${esc(r.meta.id)} ${esc((r.text[lang] || r.text.en).meta.title)}</a>`).join(', ') : esc(L2('requiresNone'))}</p>`;
-        const checks = L.mode === 'output' ? code.tests.map((t) => t.id) : code.checkNames;
+        const checks = L.mode === 'output' || L.mode === 'image' ? code.tests.map((t) => t.id) : code.checkNames;
         const runCase = L.mode === 'output' ? (code.tests.find((t) => t.run) || code.tests[0]) : null;
+        const drawing = L.mode === 'image';
         const data = {
           mode: L.mode, id: L.meta.id, audience: c.audience, strictness: L.meta.strictness,
           starter: code.starter, solution: code.solution,
           wrap: L.mode === 'output' ? { fn: L.fn[lang], marker: L.marker[lang] } : null,
+          draw: drawing ? { wrap: L.wrap[lang], size: L.meta.canvas || null } : null,
           tests: code.tests || null, runExpect: runCase ? runCase.expect : null,
           checksSrc: code.checks || '', kit: '', signatures: L.meta.signatures || [],
           hints: L.hints[lang], steps, msgs: v2.msgs[lang],
@@ -195,6 +197,7 @@ ${T(lang, 'oxiscript.playground.compilerEnglish') ? `<p class="note">${esc(T(lan
 </div>
 ${T(lang, 'oxiscript.playground.compilerEnglish') ? `<p class="note">${esc(T(lang, 'oxiscript.playground.compilerEnglish'))}</p>` : ''}
 <ul class="pg-diags" id="pg-diags"></ul>
+${drawing ? `<div class="pg-pic" id="ls-pic" hidden><h3>${esc(L2('imgRunTitle'))}</h3><canvas class="pic-canvas run-canvas" id="ls-canvas" width="160" height="100" role="img" aria-label="${esc(L2('imgCanvasLabel'))}"></canvas></div>` : ''}
 <div class="pg-output" id="pg-output" hidden>
 <h3>${esc(T(lang, 'oxiscript.playground.outputTitle'))}</h3>
 <pre class="code" id="pg-out" tabindex="0"></pre>
@@ -326,7 +329,7 @@ export function courseIndexHtml(env, lang) {
   const lessonLi = (c, L) => `<li><a href="${pagePath(lang, `course/${c.id}/${L.slug}`)}"><strong>${esc(L.meta.id)} ${esc((L.text[lang] || L.text.en).meta.title)}</strong></a> <span class="dim">${esc((L.text[lang] || L.text.en).meta.summary)}</span></li>`;
   const fresh = v2.courses.map((c) => {
     const survey = c.survey ? `<p class="survey-link"><a class="btn primary" href="${pagePath(lang, `course/${c.id}/${v2.survey[c.id].en.id}`)}">${esc(T(lang, 'oxiscript.lesson.surveyLink'))}</a> <span class="dim">${esc(T(lang, 'oxiscript.lesson.surveyNote'))}</span></p>` : '';
-    const lv = Object.keys(c.levels).map((k) => { const ls = c.lessons.filter((L) => L.meta.level === k); return ls.length ? `<h3 id="level-${c.id}-${k}">${esc(pick(c.levels[k].name))}</h3><ol class="lessons">${ls.map((L) => lessonLi(c, L)).join('')}</ol>` : ''; }).join('');
+    const lv = Object.keys(c.levels).map((k) => { const ls = c.lessons.filter((L) => L.meta.level === k); return ls.length ? `<h3 id="level-${c.id}-${k}">${esc(pick(c.levels[k].name))}</h3>${c.levels[k].note ? `<p class="prereq">${esc(pick(c.levels[k].note))}</p>` : ''}<ol class="lessons">${ls.map((L) => lessonLi(c, L)).join('')}</ol>` : ''; }).join('');
     return `<section class="level course-new" id="course-${c.id}"><h2>${esc(pick(c.name))} <span class="badge">${esc(T(lang, 'oxiscript.lesson.newBadge'))}</span></h2><p>${esc(pick(c.text))}</p>${survey}${lv}</section>`;
   }).join('');
   const old = levels.map((lv) => {
