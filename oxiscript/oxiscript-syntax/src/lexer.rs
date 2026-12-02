@@ -293,14 +293,38 @@ struct Lexer<'a> {
     capped: bool,
 }
 
-/// Characters that render as nothing or reorder text (Trojan Source): they must
-/// be written as `\u{...}` inside string and template literals.
+/// Characters that render as nothing or reorder text (Trojan Source, Unicode TR36/TR39): they
+/// must be written as `\u{...}` inside string and template literals (`OXS-E0018`).
+///
+/// The set is `Default_Ignorable_Code_Point` (Unicode 15) without the variation selectors
+/// (see [`is_variation_selector`]), plus the bidi controls, the line and paragraph separators,
+/// the interlinear annotation controls U+FFF9..FFFB and the control characters except `\t`.
 pub fn is_invisible(c: char) -> bool {
     (c.is_control() && c != '\t')
         || matches!(c,
-            '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}'
-            | '\u{e0000}'..='\u{e007f}')
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e00ff}'
+            | '\u{e01f0}'..='\u{e0fff}')
+}
+
+/// Variation selectors (U+FE00..FE0F, U+E0100..E01EF). One selector right after a visible
+/// character is ordinary text (the emoji form of a heart, a keycap, a CJK ideographic variant);
+/// anywhere else, and in particular a run of them (data smuggled after one emoji), it is invisible.
+pub fn is_variation_selector(c: char) -> bool {
+    matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
+/// Must `c` be written as an escape, given the raw character written just before it (`None` at
+/// the start of a literal or comment, or right after an escape)? Line breaks are the caller's
+/// business (allowed in templates and comments).
+pub fn needs_escape(prev: Option<char>, c: char) -> bool {
+    if is_variation_selector(c) {
+        !prev.is_some_and(|p| !is_invisible(p) && !is_variation_selector(p) && !p.is_whitespace())
+    } else {
+        is_invisible(c)
+    }
 }
 
 const fn is_id_start(c: u8) -> bool {
@@ -686,20 +710,36 @@ impl Lexer<'_> {
                             ch as u32
                         )
                     };
-                    if is_invisible(ch) {
-                        self.err(
-                            "OXS-E0018",
-                            i,
-                            i + l,
-                            format!(
-                                "invisible or direction-changing character U+{:04X} in source; remove it",
-                                ch as u32
-                            ),
-                        );
+                    if is_invisible(ch) || is_variation_selector(ch) {
+                        // one diagnostic for the whole run; no fix: deleting could fuse tokens
+                        let mut e = i + l;
+                        let mut k = 1;
+                        while let Some(c2) = self.src[e..].chars().next() {
+                            if !(is_invisible(c2) || is_variation_selector(c2))
+                                || matches!(c2, '\n' | '\r' | '\u{b}' | '\u{c}')
+                            {
+                                break;
+                            }
+                            e += c2.len_utf8();
+                            k += 1;
+                        }
+                        if !self.capped {
+                            self.err(
+                                "OXS-E0018",
+                                i,
+                                e,
+                                format!(
+                                    "invisible or direction-changing character U+{:04X}{} in source; remove it",
+                                    ch as u32,
+                                    more(k)
+                                ),
+                            );
+                        }
+                        self.pos = e;
                     } else {
                         self.err("OXS-E0014", i, i + l, msg);
+                        self.pos = i + l;
                     }
-                    self.pos = i + l;
                     continue;
                 }
             };
@@ -910,6 +950,9 @@ impl Lexer<'_> {
 
     /// Reject (`OXS-E0018`) invisible or direction-changing characters inside comments
     /// (Trojan Source / CVE-2021-42574). Line breaks (`\n`, `\r`) and `\t` are allowed.
+    /// One diagnostic per run of such characters. Its fix deletes the run, or writes one space
+    /// when a neighbour is `*` or `/`: deleting `*<ZWSP>/` would close a block comment early (the
+    /// text after it would become code) and `//<ZWSP>/` would turn a comment into a doc comment.
     fn scan_comment_invisible(&mut self, lo: usize, hi: usize) {
         let text = &self.src[lo..hi];
         if text.is_ascii()
@@ -919,48 +962,96 @@ impl Lexer<'_> {
         {
             return;
         }
-        for (k, c) in text.char_indices() {
-            if is_invisible(c) && !matches!(c, '\n' | '\r') {
-                let at = lo + k;
-                let sp = self.span(at, at + c.len_utf8());
-                let d = Diagnostic::new(
-                    "OXS-E0018",
-                    sp,
-                    format!(
-                        "invisible or direction-changing character U+{:04X} in a comment; remove it",
-                        c as u32
-                    ),
-                )
-                .with_fix(Fix::replace("delete the character".to_string(), sp, String::new()));
+        let src = self.src;
+        self.scan_runs(lo, hi, |c| matches!(c, '\n' | '\r'), |this, a, b, first, n| {
+            let sp = this.span(a, b);
+            let near = |c: Option<char>| matches!(c, Some('*' | '/'));
+            let (title, repl) = if near(src[..a].chars().next_back()) || near(src[b..].chars().next()) {
+                ("replace with a space", " ")
+            } else if n > 1 {
+                ("delete the characters", "")
+            } else {
+                ("delete the character", "")
+            };
+            Diagnostic::new(
+                "OXS-E0018",
+                sp,
+                format!(
+                    "invisible or direction-changing character U+{:04X}{} in a comment; remove it",
+                    first as u32,
+                    more(n)
+                ),
+            )
+            .with_fix(Fix::replace(title.to_string(), sp, repl.to_string()))
+        });
+    }
+
+    /// Report one diagnostic per run of characters in `lo..hi` that must not appear raw
+    /// ([`needs_escape`]; `allowed` exempts line breaks), built by
+    /// `mk(self, run_lo, run_hi, first_char, count)`. Once the diagnostic list is full nothing
+    /// more is built (a file of millions of invisible characters stays linear and cheap).
+    fn scan_runs(
+        &mut self,
+        lo: usize,
+        hi: usize,
+        allowed: impl Fn(char) -> bool,
+        mk: impl Fn(&Self, usize, usize, char, usize) -> Diagnostic,
+    ) {
+        let src = self.src;
+        let mut prev: Option<char> = None;
+        let mut run: Option<(usize, char, usize)> = None;
+        for (k, c) in src[lo..hi].char_indices() {
+            if self.capped {
+                return;
+            }
+            if !allowed(c) && needs_escape(prev, c) {
+                match &mut run {
+                    Some((_, _, n)) => *n += 1,
+                    None => run = Some((lo + k, c, 1)),
+                }
+            } else if let Some((a, first, n)) = run.take() {
+                let d = mk(self, a, lo + k, first, n);
+                self.push_diag(d);
+            }
+            prev = Some(c);
+        }
+        if let Some((a, first, n)) = run {
+            if !self.capped {
+                let d = mk(self, a, hi, first, n);
                 self.push_diag(d);
             }
         }
     }
 
-    /// Append source text `lo..hi` of a literal, rejecting invisible characters (`OXS-E0018`).
+    /// Append source text `lo..hi` of a literal, rejecting invisible characters (`OXS-E0018`):
+    /// one diagnostic per run, whose fix writes the run as escapes.
     fn copy_run(&mut self, out: &mut String, lo: usize, hi: usize, template: bool) {
         let text = &self.src[lo..hi];
         out.push_str(text);
         if text.is_ascii() && !text.bytes().any(|b| b < 0x20 && b != b'\t' || b == 0x7f) {
             return;
         }
-        for (k, c) in text.char_indices() {
-            if is_invisible(c) && !(template && matches!(c, '\n' | '\r')) {
-                let at = lo + k;
-                let sp = self.span(at, at + c.len_utf8());
-                let esc = format!("\\u{{{:x}}}", c as u32);
-                let d = Diagnostic::new(
-                    "OXS-E0018",
-                    sp,
-                    format!(
-                        "invisible or direction-changing character U+{:04X} in a literal; write it as `{esc}`",
-                        c as u32
-                    ),
-                )
-                .with_fix(Fix::replace(format!("write `{esc}`"), sp, esc));
-                self.push_diag(d);
-            }
-        }
+        let src = self.src;
+        self.scan_runs(lo, hi, |c| template && matches!(c, '\n' | '\r'), |this, a, b, first, n| {
+            let sp = this.span(a, b);
+            let esc: String = src[a..b].chars().map(|c| format!("\\u{{{:x}}}", c as u32)).collect();
+            let first_esc = format!("\\u{{{:x}}}", first as u32);
+            let title = if n > 1 {
+                format!("write `{first_esc}` and the rest as escapes")
+            } else {
+                format!("write `{first_esc}`")
+            };
+            Diagnostic::new(
+                "OXS-E0018",
+                sp,
+                format!(
+                    "invisible or direction-changing character U+{:04X}{} in a literal; write it as `{first_esc}`",
+                    first as u32,
+                    more(n)
+                ),
+            )
+            .with_fix(Fix::replace(title, sp, esc))
+        });
     }
 
     /// Decode one escape starting at the backslash at `i`; returns the index
@@ -1194,6 +1285,15 @@ impl Lexer<'_> {
         let idx = self.add_lit(LitData::Str(out));
         self.push(kind, tok_lo, i, idx, ws, nl);
         self.pos = i;
+    }
+}
+
+/// `" and N more"` for a run of `n` characters (empty for one).
+fn more(n: usize) -> String {
+    if n > 1 {
+        format!(" and {} more", n - 1)
+    } else {
+        String::new()
     }
 }
 
