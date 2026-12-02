@@ -1128,7 +1128,7 @@
             const token = localStorage.getItem('oxiterm_app_token') || '';
             const wanted = new URLSearchParams(window.location.search).get('page');
             // What page scripts may reach with host:http: the operator's list (null = nothing).
-            const envJson = JSON.stringify({ http_allow: Array.isArray(idx.http_allow) ? idx.http_allow : null, http_loopback_test: !!idx.http_loopback_test });
+            const envJson = JSON.stringify({ http_allow: Array.isArray(idx.http_allow) ? idx.http_allow : null, http_loopback_test: !!idx.http_loopback_test, forbid_rust: idx.forbid_rust !== false });
             const make = (page) => new oxi.LocalApp(pagesJson, page, currentCols, currentRows, isMobile, !!idx.actions, token, envJson, performance.now());
             try {
                 localApp = make(wanted || idx.start);

@@ -11,6 +11,7 @@
 - `oxiterm-core` gets an explicit `rust-bridge` feature (on in `oxiterm-server`, off in the browser bundle); `OXITERM_FORBID_RUST_CRATES` and `PageScriptEnv::forbid_rust` forbid linked crates for every page.
 - `oxi check/run/build` print the trust-model notice for linked crates; `check --json` has an additive `rust` object. New codes `OXS-E0412`, `OXS-E0413`.
 - Local crates (`rust:./crates/<name>`) and `oxi-bindgen` move to slice 3.
+- BAD ACTOR round on slice 2 (`docs/stages/8.N/bad-actor-slice2.md`, no bypass found, five low findings fixed): local (browser) mode receives the operator's `forbid_rust`; a reload refused by a new forbid stops the old instance; `rust="..."` entries must be crate names; `@rust` off `main` is `OXS-E0123` and the refusal says when an `@rust` does not count; the nested-cargo test of R2-01 runs under a watchdog and only in the release gate step.
 
 ## OxiScript 0.0.4 — 2026-11-30 (fix release)
 

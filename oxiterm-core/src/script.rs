@@ -947,7 +947,10 @@ fn rust_policy_fingerprint(p: &RustPolicy) -> String {
     let mut c: Vec<&str> = p.crates.iter().map(|c| RustPolicy::norm(c)).collect();
     c.sort_unstable();
     c.dedup();
-    format!("allow:{}", c.join(","))
+    // length-prefixed, so no crate text (whatever a caller of `PageScriptController` passes) can run into the source
+    // that follows the key's NUL (N2-03)
+    let parts: Vec<String> = c.iter().map(|n| format!("{}:{n}", n.len())).collect();
+    format!("allow:{}", parts.join(","))
 }
 
 fn compile_cached(src: &str, rust: &RustPolicy) -> Result<CachedModule, String> {
@@ -1101,9 +1104,11 @@ pub struct PageScriptEnv {
     pub forbid_rust: bool,
 }
 
-/// `OXITERM_FORBID_RUST_CRATES`: the operator's server-wide switch (read on every page load, so a restart is
-/// not needed to tighten it).
-fn operator_forbids_rust_from_env() -> bool {
+/// `OXITERM_FORBID_RUST_CRATES`: the operator's server-wide switch. It is read from the process environment at
+/// every page load, so it takes effect when the server starts with it set (nothing outside the process changes its
+/// environment later). Local (browser) mode cannot read it: the server sends it as `forbid_rust` in the page index
+/// (BAD ACTOR 8.N slice 2, N2-01).
+pub fn operator_forbids_rust_from_env() -> bool {
     std::env::var("OXITERM_FORBID_RUST_CRATES").is_ok_and(|v| !v.is_empty() && v != "0" && v != "false")
 }
 
@@ -1448,6 +1453,11 @@ impl PageScriptController {
         let cached = match compile_cached(&src_text, &rust) {
             Ok(c) => c,
             Err(e) => {
+                // N2-02 (BAD ACTOR 8.N slice 2): a failed hot reload keeps the previous instance, except when linked
+                // crates are now forbidden and that is why the compile failed: the old instance may link them
+                if rust.deny_reason.is_some() && e.contains("OXS-E0412") && self.live.as_ref().is_some_and(|l| l.page_id == page_id) {
+                    self.live = None;
+                }
                 self.set_error(e);
                 self.update_diagnostic_banner(doc);
                 return;

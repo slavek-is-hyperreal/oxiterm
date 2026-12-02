@@ -388,6 +388,9 @@ impl LocalIndex {
             "start": start, "actions": actions, "truncated": self.truncated, "dirs": self.dirs,
             "http_allow": if allow.is_empty() { serde_json::Value::Null } else { serde_json::json!(allow) },
             "http_loopback_test": http_loopback_test(),
+            // The operator's forbid of linked Rust crates (8.N slice 2, BAD ACTOR N2-01): the core runs in the
+            // browser here and cannot read the server's environment.
+            "forbid_rust": oxiterm_core::script::operator_forbids_rust_from_env(),
             // The operator's strict motion switch: the page forces a static frame on every Rive node
             // (the core runs in the browser here, so only the client can enforce it).
             "strict_motion": std::env::var("OXITERM_STRICT_MOTION").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")),
@@ -1089,6 +1092,23 @@ mod tests {
         std::fs::write(t.0.join("b_profile.thtml"), r#"<screen><text bind-state="api_key"/></screen>"#).unwrap();
         let i = LocalIndex::build(&t.0).unwrap();
         assert!(!i.bound_keys.contains("api_key"), "a password-bound key is forwarded because another page binds it: {:?}", i.bound_keys);
+    }
+
+    /// BAD ACTOR 8.N slice 2, N2-01: the operator's forbid of linked Rust crates reaches the browser core.
+    #[test]
+    fn n2_01_forbid_rust_is_sent_to_local_mode() {
+        let t = Tmp::new("forbidrust");
+        std::fs::write(t.0.join("index.thtml"), "<screen/>").unwrap();
+        let env = EnvGuard::lock_and_set(&[("OXITERM_FORBID_RUST_CRATES", Some("1"))]);
+        let v: serde_json::Value = serde_json::from_slice(&index_json(&t.0, "index.thtml", false).unwrap()).unwrap();
+        assert_eq!(v["forbid_rust"], true, "{v}");
+        drop(env);
+        let _env = EnvGuard::lock_and_set(&[("OXITERM_FORBID_RUST_CRATES", None)]);
+        let v: serde_json::Value = serde_json::from_slice(&index_json(&t.0, "index.thtml", false).unwrap()).unwrap();
+        assert_eq!(v["forbid_rust"], false, "{v}");
+        // the page passes it on to the core (fail closed when the field is missing)
+        let html = include_str!("../assets/index.html");
+        assert!(html.contains("forbid_rust: idx.forbid_rust !== false"), "index.html does not forward forbid_rust");
     }
 
     #[test]

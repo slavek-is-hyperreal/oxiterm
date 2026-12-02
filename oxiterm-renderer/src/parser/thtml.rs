@@ -326,11 +326,19 @@ fn parse_script_tag(attr_slice: &str, body: Option<&str>) -> Result<ScriptTag> {
                 http_hosts = Some(list);
             }
             "rust" => {
-                let list = v
+                let list: Vec<String> = v
                     .split(',')
                     .map(|p| p.trim().to_string())
                     .filter(|p| !p.is_empty())
                     .collect();
+                // the same rule as `oxi.toml` `[rust] crates` (BAD ACTOR 8.N slice 2, N2-03): a crate name, nothing
+                // that could blur the compile cache key or the log line (NUL, comma, control characters)
+                if let Some(bad) = list.iter().find(|c| {
+                    let c = c.strip_prefix("rust:").unwrap_or(c);
+                    c.is_empty() || c.len() > 128 || !c.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/'))
+                }) {
+                    return Err(anyhow!("<script> attribute `rust`: {bad:?} is not a crate name (letters, digits, _ - . /)"));
+                }
                 rust = Some(list);
             }
             other => {
