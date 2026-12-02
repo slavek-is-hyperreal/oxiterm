@@ -78,6 +78,7 @@ pub struct Limits {
 impl Limits {
     /// Whether the engine runs without fuel metering (always false without the `bench-unmetered` feature).
     #[inline]
+    #[cfg_attr(not(feature = "bench-unmetered"), allow(clippy::unused_self))]
     pub(crate) fn unmetered(&self) -> bool {
         #[cfg(feature = "bench-unmetered")]
         {
