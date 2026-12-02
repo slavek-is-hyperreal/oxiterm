@@ -370,7 +370,7 @@
               ],
               [
                 "`<canvas>`",
-                "Obraz, który program OxiScript rysuje piksel po pikselu (`host:canvas`). Wymaga `width` i `height` w pikselach; rozmiar pola w komórkach ustawia `style`. Jeden na stronę. Terminale pokazują półbloki."
+                "Obraz, który program OxiScript rysuje piksel po pikselu (`host:canvas`). Przyjmuje `width` i `height` w pikselach (domyślnie 160 x 100); rozmiar pola w komórkach ustawia `style`. Jeden na stronę. Terminale pokazują półbloki."
               ],
               [
                 "`<script lang=\"oxs\">`",

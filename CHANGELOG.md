@@ -2,8 +2,16 @@
 
 ## Unreleased
 
+### OxiUI (not released yet)
+- **Real Rive playback (U.Rive):** the GUI web client and local mode play real `.riv` files with the official runtime (`@rive-app/canvas` 2.50.0, MIT, vendored same-origin with its wasm, loaded lazily only when a `.riv` node is on screen, no CDN, no network from the runtime). New `<img>` attributes `artboard`, `state-machine`, `animation`, `fit` and `rive-inputs="Input=key"`: state-machine inputs follow page-state keys, so the App Server, `event-htmx` replies and OxiScript drive the animation; pointer events reach the state machine. Cell mode and SSH keep the procedural toggle. Security: `.riv` files are served only from the app directory (4 MiB cap) after a Rust header validator (`oxiterm_proto::riv`, fuzzed with mutated real samples), a bound key is never `_`-reserved or a password key, only booleans and numbers are sent, reduced motion / `OXITERM_STRICT_MOTION=1` show a static frame. Real samples in `examples/assets/rive/` (rive-runtime, MIT); demo page `examples/demos/rive.thtml`.
+
+## OxiScript 0.0.5 — 2026-12-02 (owner release)
+
+Owner release before the 5555-line step (`owner-release=owner release: drawing, resource requests and the Rust opt-in`, carry resets to 0; [docs/oxiscript/VERSIONING.md](docs/oxiscript/VERSIONING.md)). Nothing is guaranteed before 1.0.0. Git tag: `oxiscript-v0.0.5`.
+
+### Course and site (course v2, stage 8.W2d)
+- **Course v2:** two courses instead of one. Adults: a placement survey (twelve questions, suggests a first lesson), levels A0 (warm-up) and A1 (decisions, loops, plans), A0.1-A1.5. Kids: levels K1 and K2, K1.1-K2.5. Every step gives a reason for each option and a likely slip after a failed Check; the Polish text is checked to be gender-neutral. The old course (Zero, Apprentice, Craftsman) stays until the new ones are complete.
 - **Course: drawing lessons (8.W2d).** Both courses get an optional drawing track on `host:canvas@1`: kids KD.1-KD.4 (a turtle: lines, loops, variables, functions; start after K1.1) and adults AD.1-AD.4 (a checkerboard, a bouncing ball, Pong, the Mandelbrot set; after A1). A new lesson mode, `image`, runs the learner's program and the lesson's solution on the deterministic canvas and compares the two pictures by the share of differing ink; a wrong picture names the likely misconception, and kids see words, not percentages. Predict questions may offer pictures drawn by the page. The lessons follow the unified feedback rules (a reason for every option, a likely slip after a failed Check) and the CI checks of both sides.
-- **Real Rive playback (U.Rive, in review):** the GUI web client and local mode play real `.riv` files with the official runtime (`@rive-app/canvas` 2.50.0, MIT, vendored same-origin with its wasm, loaded lazily only when a `.riv` node is on screen, no CDN, no network from the runtime). New `<img>` attributes `artboard`, `state-machine`, `animation`, `fit` and `rive-inputs="Input=key"`: state-machine inputs follow page-state keys, so the App Server, `event-htmx` replies and OxiScript drive the animation; pointer events reach the state machine. Cell mode and SSH keep the procedural toggle. Security: `.riv` files are served only from the app directory (4 MiB cap) after a Rust header validator (`oxiterm_proto::riv`, fuzzed with mutated real samples), a bound key is never `_`-reserved or a password key, only booleans and numbers are sent, reduced motion / `OXITERM_STRICT_MOTION=1` show a static frame. Real samples in `examples/assets/rive/` (rive-runtime, MIT); demo page `examples/demos/rive.thtml`.
 ### OxiScript: drawing (stage 8.Draw, D-43)
 - **`host:canvas@1`:** immediate-mode 2D drawing (`clear`, `pixel`, `line`, `rect`, `circle`, `text`, `rgb`, a frame callback `on_frame`, size from the host). One integer-only rasteriser (new crate `oxiscript-canvas`) with the bundled bitmap font gives the same pixels on every host that draws pixels; draws are bounded (canvas size, calls and pixels per frame, text length, NaN and huge coordinates) and never trap; the cost is charged as fuel. See `docs/oxiscript/abi.md` 5.8.
 - **Playground:** programs that import `host:canvas` show a canvas under Run and animate at 30 frames per second (Stop, a per-frame time limit and a frame cap apply). New examples: turtle, bouncing ball, self-playing Pong. `oxi run --frames N --canvas-out FILE.png` runs and saves the picture (prints the pixel hash).
@@ -17,6 +25,15 @@
 - `oxi check/run/build` print the trust-model notice for linked crates; `check --json` has an additive `rust` object. New codes `OXS-E0412`, `OXS-E0413`.
 - Local crates (`rust:./crates/<name>`) and `oxi-bindgen` move to slice 3.
 - BAD ACTOR round on slice 2 (`docs/stages/8.N/bad-actor-slice2.md`, no bypass found, five low findings fixed): local (browser) mode receives the operator's `forbid_rust`; a reload refused by a new forbid stops the old instance; `rust="..."` entries must be crate names; `@rust` off `main` is `OXS-E0123` and the refusal says when an `@rust` does not count; the nested-cargo test of R2-01 runs under a watchdog and only in the release gate step.
+### Tooling: fuzzing (stage 8.Fuzz)
+- **Coverage-guided fuzzing** with cargo-fuzz (libFuzzer): six targets (OxiScript parser and formatter, checker, `oxi.toml`, the OxiUI wire decoder, the `.riv` validator, the THTML parser), seed corpora and dictionaries, a nightly workflow with a cached corpus. The first runs found nothing; any crash found later becomes a regression test. Stage notes: `docs/stages/8.Fuzz/`.
+- **One seed convention for randomized tests:** `OXI_FUZZ_SEED` (unset = fixed seeds for the merge gate, nightly = the run id); a failing run prints the seed and the reproduction command. Found by the new seeds: the formatter mangled `f?<T>(x)` and `v?[i]`, fixed.
+
+### Known limitations
+- A `<canvas>` shows as half blocks in terminals and in the browser cell mode; pixel-exact drawing in the browser waits for the stream protocol (U.Stream).
+- Native builds (8.2b) ignore `@limits` requests and have no fuel yet.
+- Local Rust crates (`rust:./crates/<name>`) and `oxi-bindgen` come in 8.N slice 3.
+- Laws are parsed and type-checked, but there is no test runner for them yet.
 
 ## OxiScript 0.0.4 — 2026-11-30 (fix release)
 

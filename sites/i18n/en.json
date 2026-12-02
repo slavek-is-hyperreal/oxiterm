@@ -370,7 +370,7 @@
               ],
               [
                 "`<canvas>`",
-                "A picture an OxiScript program draws pixel by pixel (`host:canvas`). Needs `width` and `height` in pixels; size the box in cells with `style`. One per page. Terminals show half blocks."
+                "A picture an OxiScript program draws pixel by pixel (`host:canvas`). Takes `width` and `height` in pixels (default 160 x 100); size the box in cells with `style`. One per page. Terminals show half blocks."
               ],
               [
                 "`<script lang=\"oxs\">`",

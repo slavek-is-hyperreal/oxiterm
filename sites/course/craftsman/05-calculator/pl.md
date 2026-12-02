@@ -9,7 +9,7 @@ checks:
   check_bad_shape: linia o złym kształcie albo z nieznanym działaniem zostaje odrzucona
   check_report: report() pisze jedną linijkę dla użytkownika
 ---
-Czas zbudować coś, co wykorzystuje większość tego, czego już się nauczono. Kalkulator, który czyta linijkę tekstu, jak `12 + 30`, i odpowiada `42`, a gdy linijka nie ma sensu, mówi dlaczego zamiast się przewrócić.
+Czas zbudować coś, co wykorzystuje większość tego, co pojawiło się w poprzednich lekcjach. Kalkulator, który czyta linijkę tekstu, jak `12 + 30`, i odpowiada `42`, a gdy linijka nie ma sensu, mówi dlaczego zamiast się przewrócić.
 
 Plan to trzy małe funkcje i jedna, która je łączy, każda łatwa do przemyślenia osobno:
 
