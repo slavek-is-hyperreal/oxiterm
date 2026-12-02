@@ -479,7 +479,7 @@
     "left": {
       "kind": "ident",
       "pl": "reszta",
-      "en": "left"
+      "en": "leftover"
     },
     "inBoxes": {
       "kind": "ident",
@@ -1105,6 +1105,26 @@
       "kind": "ident",
       "pl": "szer",
       "en": "width"
+    },
+    "cBallState": {
+      "kind": "comment",
+      "pl": "stan pilki: gdzie jest i jak szybko leci",
+      "en": "the state of the ball: where it is and how fast it flies"
+    },
+    "cBallMove": {
+      "kind": "comment",
+      "pl": "jeden krok: przesun pilke o predkosc",
+      "en": "one step: move the ball by its speed"
+    },
+    "cBallWall": {
+      "kind": "comment",
+      "pl": "odbicie: poloz pilke na scianie i odwroc predkosc",
+      "en": "the bounce: put the ball on the wall and flip the speed"
+    },
+    "cBallFrame": {
+      "kind": "comment",
+      "pl": "co klatke: krok, czyszczenie, rysowanie",
+      "en": "every frame: step, clear, draw"
     }
   },
   "symbols": {

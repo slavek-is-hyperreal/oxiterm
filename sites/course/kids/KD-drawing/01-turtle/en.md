@@ -47,6 +47,10 @@ tags:
 - turn_direction
 verify: picture
 explain: The turtle first walks right. `{{right}}();` turns it so that it looks down, but draws nothing. The second line therefore goes down.
+why:
+- No. That picture has no turn. The turn `{{right}}();` draws nothing, but it changes the direction, so the second line does not go on to the right.
+- Yes. The first line goes right. The turn makes the turtle look down, so the second line goes down.
+- No. The program turns right, not left. A turtle that looks right and turns right looks down, not up.
 :::
 
 :::predict
@@ -59,6 +63,7 @@ code:
 value: 60
 tag: turn_moves
 explain: The first instruction moves the turtle right, so x grows to 70 and y stays 40. After the turn the turtle looks down, so the second instruction adds 20 to y.
+whyWrong: If you typed 40, you forgot the second line: after the turn it goes down, so y grows by 20. If you typed 70, you added the first line to y: it changes x, not y. Follow x, y and the direction line by line.
 :::
 
 ## Trace the program
@@ -82,6 +87,7 @@ rows:
 - 3 | =90 | 70 | =180
 - 4 | =90 | =70 | 270
 explain: A turn changes only the direction, and going forward changes only x or y, depending on the direction. Direction 90 is right (x grows), direction 180 is down (y grows).
+hint: A turn changes the direction, but not x or y. Only `{{forward}}` changes x or y, depending on the direction: 90 is right (x grows), 180 is down (y grows).
 :::
 
 ## A worked example with a plan
@@ -118,6 +124,7 @@ answers:
 - {{right}}
 - 50
 explain: Every side has the same length, 50, and there is a turn after every side.
+hint: Every side has the same length, 50, and after every side comes the same turn `{{right}}();`. Look at which line of the pattern is missing in the gap.
 :::
 
 ## Put the lines in order
@@ -136,6 +143,7 @@ lines:
   {{forward}}(30);
   {{right}}();
 explain: The pattern is side, turn, side, turn. The two lines `{{forward}}(60);` are the same, so they can swap places.
+hint: The pattern is side, turn, side, turn. Two sides never follow each other without a turn between them, and the first line is a side.
 :::
 
 ## Change it and see

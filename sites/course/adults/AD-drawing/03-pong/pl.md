@@ -5,7 +5,7 @@ checks:
   check_hit: Po 20 klatkach piłka odbiła się od prawej paletki i leci w lewo
   check_score: Po 200 klatkach paletki, piłka i wyniki są takie jak oczekiwane
 ---
-**Cel.** Dokończysz grę w Ponga: dwie paletki, piłka i wynik. Zakładamy `class` i stan obiektu (A5.3), animację z poprzedniej lekcji i warunki `if`.
+**Cel.** Dokończysz grę w Ponga: dwie paletki, piłka i wynik. Potrzebujesz animacji z AD.2 i warunków `if`. `class` (jak `struct`, ale wspólna: każda część programu widzi tę samą) nie ma jeszcze własnej lekcji; pokazuje ją kod startowy.
 
 Ta lekcja ma inny rytm niż wcześniejsze: dostajesz prawie gotowy program i uzupełniasz jedną brakującą część. Tak się pracuje w praktyce: najpierw czytasz, potem zmieniasz. Gra gra sama przeciwko sobie. Płótno na razie nie przekazuje klawiatury ani myszy, więc sterowanie nie jest jeszcze częścią zadania. Obie paletki są wolne i czasem pudłują.
 
@@ -30,6 +30,10 @@ tags:
 - hit_test
 - hit_test
 explain: Paletka zajmuje wysokości od `y` do `y + 40.0`, czyli od 80.0 do 120.0. Piłka na 100.0 jest w środku tego zakresu, więc trafia. Trafienie wymaga dwóch porównań naraz: `by >= y` i `by <= y + 40.0`.
+why:
+- Tak. Paletka zajmuje wysokości od 80.0 do 120.0, a 100.0 leży w środku. Trafienie to dwa porównania naraz: `by >= y` i `by <= y + 40.0`.
+- Nie. Samo `by > y` nie wystarcza: piłka może też być za dołem paletki. Potrzebne są oba końce zakresu.
+- Nie. Paletka ma wysokość 40.0, więc trafia każda piłka od `y` do `y + 40.0`, a nie tylko ta dokładnie w `y`.
 :::
 
 :::predict
@@ -38,6 +42,7 @@ q: Piłka dochodzi do prawej paletki z `vx = 3.0` i trafia. Ile wynosi `vx` po o
 value: -3.0
 tag: no_paddle_hit
 explain: Odbicie odwraca kierunek poziomy, więc `vx = -vx`. Z 3.0 robi się -3.0 i piłka leci w lewo, tak samo szybko.
+whyWrong: Odbicie odwraca kierunek poziomy, ale nie szybkość: `vx = -vx`. Z 3.0 robi się -3.0, a nie 0 i nie 3.0. Piłka wraca tak samo szybko.
 :::
 
 ## Śledź odbicie
@@ -64,6 +69,7 @@ rows:
 - 5 | =153 | -3
 - 6 | 144 | =-3
 explain: Piłka najpierw przekracza linię (153), więc warunek jest prawdziwy: prędkość zmienia znak, a piłka wraca na linię 144.
+hint: Gdy warunek jest prawdziwy, wykonują się obie linie bloku: `vx` zmienia znak, a `bx` wraca na linię 144. Wiersz po ruchu pokazuje piłkę za linią.
 :::
 
 ## Przykład z planem
@@ -84,6 +90,7 @@ answers:
 - y
 - 40.0
 explain: Dolna krawędź to góra plus wysokość paletki, czyli y + 40.0. Dwa porównania połączone przez `&&` muszą być prawdziwe jednocześnie.
+hint: Trafienie to dwa porównania połączone przez `&&`: piłka jest co najmniej na górze paletki `y` i co najwyżej na jej dole, czyli `y` plus wysokość 40.0.
 :::
 
 ## Ułóż linie w kolejności
@@ -103,6 +110,7 @@ lines:
     }
   }
 explain: Najpierw sprawdzamy, czy piłka minęła linię. W środku: trafienie odbija piłkę, a w `else` pudło daje punkt i nowe podanie.
+hint: Zewnętrzny `if` pyta, czy piłka minęła linię, wewnętrzny, czy trafiła w paletkę, a `else` wewnętrznego obsługuje pudło.
 :::
 
 ## Zmień i zobacz

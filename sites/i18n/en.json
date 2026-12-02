@@ -893,7 +893,7 @@
           },
           {
             "t": "note",
-            "x": "The new courses are in preparation. The course for adults has its placement survey and the first levels (A0 warm-up and A1 decisions, loops and plans); the course for young learners has its first ten lessons (levels K1 and K2). Lessons are first drafts: if a sentence confuses you, that is a bug in the course, not in you."
+            "x": "The new courses are in preparation. The course for adults has its placement survey and the first levels (A0 warm-up and A1 decisions, loops and plans); the course for young learners has its first ten lessons (levels K1 and K2). Each course also has an optional drawing track (a turtle for the young, a canvas, a bouncing ball and Pong for adults). Lessons are first drafts: if a sentence confuses you, that is a bug in the course, not in you."
           }
         ]
       },

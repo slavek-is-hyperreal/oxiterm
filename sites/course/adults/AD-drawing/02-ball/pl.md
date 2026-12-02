@@ -6,21 +6,24 @@ checks:
   check_bounce: Po 40 klatkach piłka odbiła się od podłogi
   check_later: Po 120 klatkach rysunek jest taki jak oczekiwany
 ---
-**Cel.** Zaanimujesz piłkę, która spada i odbija się. Zakładamy `struct` z metodą `mutating` (A5.1) oraz rysowanie z poprzedniej lekcji.
+**Cel.** Zaanimujesz piłkę, która spada i odbija się. Potrzebujesz rysowania z AD.1. `struct` (kilka nazwanych liczb razem) z metodą `mutating` (taką, która może je zmienić) nie ma jeszcze własnej lekcji: przeczytaj program poniżej jak wzór, a komentarze mówią, co robi każda część.
 
 Animacja to rysunek, który się zmienia. Program nie może jednak poczekać: wywołuje `plotno.on_frame(funkcja)` i oddaje płótnu **{{callback}}**, czyli funkcję, którą płótno samo wywoła co **{{frame}}** (około 30 razy na sekundę) z jej numerem. Numer klatki to jedyny zegar, jakiego wolno używać: ten sam program rysuje po N klatkach ten sam obraz na każdym komputerze, więc można go sprawdzić.
 
-**{{state}}** piłki (gdzie jest i jak szybko leci) to cztery liczby w `struct`. Metoda `mutating` zmienia ten stan o jedną klatkę.
+**{{state}}** piłki (gdzie jest i jak szybko leci) to dwie liczby w `struct`: `x` i `vx`. Metoda `mutating` zmienia ten stan o jedną klatkę.
 
 ```oxs
 import { Canvas } from "host:canvas";
 
 struct {{ballType}} {
+  // {{cBallState}}
   x: f64;
   vx: f64;
 
   mutating {{stepFn}}({{floor}}: f64): void {
+    // {{cBallMove}}
     this.x = this.x + this.vx;
+    // {{cBallWall}}
     if (this.x > {{floor}}) {
       this.x = {{floor}};
       this.vx = -this.vx;
@@ -31,6 +34,7 @@ struct {{ballType}} {
 export function main({{canvasVar}}: Canvas): void {
   let {{ball}}: {{ballType}} = { x: 10.0, vx: 3.0 };
   {{canvasVar}}.on_frame(({{frameVar}}: i64) => {
+    // {{cBallFrame}}
     {{ball}}.{{stepFn}}(150.0);
     {{canvasVar}}.clear({{canvasVar}}.rgb(255, 255, 255));
     {{canvasVar}}.circle({{ball}}.x, 50.0, 6.0, {{canvasVar}}.rgb(40, 90, 200), true);
@@ -44,7 +48,7 @@ Funkcja strzałkowa w `on_frame` używa `{{ball}}` z `main`. `struct` jest warto
 
 :::predict
 id: p_dir
-q: W programie powyżej piłka ma `vx: 3.0` i dochodzi do ściany w 150. Co się dzieje z `vx` przy odbiciu?
+q: W programie z przykładu piłka ma `vx: 3.0` i dochodzi do ściany w 150. Co się dzieje z `vx` przy odbiciu?
 options:
 - Zmienia znak: z 3.0 na -3.0, więc piłka leci w lewo
 - Zmienia się na 0.0 i piłka staje
@@ -55,6 +59,10 @@ tags:
 - bounce_sign
 - bounce_sign
 explain: Linia `this.vx = -this.vx;` odwraca znak prędkości. Od następnej klatki x maleje.
+why:
+- Tak. `this.vx = -this.vx;` odwraca znak prędkości: z 3.0 robi się -3.0, więc od następnej klatki `x` maleje.
+- Nie. Odbicie nie odbiera prędkości, tylko odwraca jej kierunek. Piłka leci dalej tak samo szybko, w drugą stronę.
+- Nie. Gdyby `vx` zostało 3.0, piłka wyszłaby poza płótno. Dlatego `if` ustawia `x` na ścianie i odwraca `vx`.
 :::
 
 :::predict
@@ -63,6 +71,7 @@ q: Ile razy płótno wywoła funkcję z `on_frame` w ciągu 3 sekund (około 30 
 value: 90
 tag: frame_rate
 explain: Mniej więcej tyle: 3 razy 30. Dokładna liczba nie jest ważna dla programu: ważny jest numer klatki.
+whyWrong: Klatek jest około 30 na sekundę, więc w 3 sekundy będzie ich około 3 razy 30, czyli 90. Jeśli wpisano 3 albo 30, policzono sekundy albo klatki z jednej sekundy: sekundy na klatki przelicza się mnożeniem.
 :::
 
 ## Śledź klatki
@@ -89,6 +98,7 @@ rows:
 - 5 | 4 | =22
 - 6 | =4 | 26
 explain: W klatce 1 piłka spada o 2, w klatce 2 o 4: spada coraz szybciej, bo prędkość rośnie w każdej klatce.
+hint: W każdej klatce najpierw rośnie prędkość `vy`, a dopiero potem `y` zmienia się o nową prędkość. Druga klatka przesuwa więc piłkę o 4, a nie o 2.
 :::
 
 ## Przykład z planem
@@ -114,6 +124,7 @@ answers:
 - 0.5
 - vy
 explain: Najpierw prędkość, potem położenie: przesuwamy piłkę o już zmienioną prędkość.
+hint: Grawitacja zmienia prędkość `vy`, a prędkość zmienia położenie `y`. Pierwsza luka to grawitacja, 0.5, a druga to nazwa prędkości.
 :::
 
 ## Ułóż linie w kolejności
@@ -131,6 +142,7 @@ lines:
     this.vy = -this.vy * 0.9;
   }
 explain: Najpierw grawitacja, potem ruch, a odbicie na końcu, gdy piłka zeszła poniżej podłogi.
+hint: Najpierw grawitacja zmienia prędkość, potem ruch zmienia położenie, a dopiero na końcu sprawdzamy, czy piłka minęła podłogę.
 :::
 
 ## Zmień i zobacz

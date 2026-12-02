@@ -13,7 +13,13 @@
   "levels": {
     "A0": { "name": { "en": "A0: Warm-up", "pl": "A0: Rozgrzewka" } },
     "A1": { "name": { "en": "A1: Decisions, loops and plans", "pl": "A1: Decyzje, pętle i plany" } },
-    "AD": { "name": { "en": "AD: Drawing (optional)", "pl": "AD: Rysowanie (dodatkowo)" } }
+    "AD": {
+      "name": { "en": "AD: Drawing (optional)", "pl": "AD: Rysowanie (dodatkowo)" },
+      "note": {
+        "en": "An optional track after A1: it needs loops (A1.2) and the remainder sign % (A1.4). It also uses structs, classes and numbers with a fraction, which the course does not teach yet; each lesson says what it explains on the spot. In the Pong lesson the game plays itself, because the canvas has no keyboard or mouse input yet.",
+        "pl": "Ścieżka dodatkowa po A1: potrzebuje pętli (A1.2) i znaku reszty % (A1.4). Używa też struktur, klas i liczb z ułamkiem, których kurs jeszcze nie uczy; każda lekcja mówi, co wyjaśnia na miejscu. W lekcji z Pongiem gra gra sama, bo płótno nie ma jeszcze klawiatury ani myszy."
+      }
+    }
   },
   "lessons": [
     "A0-warmup/01-lines-and-variables",

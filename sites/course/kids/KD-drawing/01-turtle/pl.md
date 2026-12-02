@@ -47,6 +47,10 @@ tags:
 - turn_direction
 verify: picture
 explain: Żółw najpierw idzie w prawo. `{{right}}();` obraca go tak, że patrzy w dół, ale nic nie rysuje. Druga kreska idzie więc w dół.
+why:
+- Nie. Ten rysunek nie ma skrętu. Skręt `{{right}}();` niczego nie rysuje, ale zmienia kierunek, więc druga kreska nie idzie dalej w prawo.
+- Tak. Pierwsza kreska idzie w prawo. Skręt obraca żółwia tak, że patrzy w dół, więc druga kreska idzie w dół.
+- Nie. Program skręca w prawo, a nie w lewo. Żółw, który patrzy w prawo i skręca w prawo, patrzy w dół, a nie w górę.
 :::
 
 :::predict
@@ -59,6 +63,7 @@ code:
 value: 60
 tag: turn_moves
 explain: Pierwsze polecenie przesuwa żółwia w prawo, więc x rośnie do 70, a y zostaje 40. Po skręcie żółw patrzy w dół, więc drugie polecenie zwiększa y o 20.
+whyWrong: Jeśli wpisano 40, pominięto drugą linię: po skręcie idzie ona w dół, więc y rośnie o 20. Jeśli wpisano 70, pierwszą linię dodano do y: ona zmienia x, a nie y. Prześledź x, y i kierunek linia po linii.
 :::
 
 ## Śledź program
@@ -82,6 +87,7 @@ rows:
 - 3 | =90 | 70 | =180
 - 4 | =90 | =70 | 270
 explain: Skręt zmienia tylko kierunek, a `{{forward}}(...)` zmienia tylko x albo y, zależnie od kierunku. Kierunek 90 to w prawo (x rośnie), kierunek 180 to w dół (y rośnie).
+hint: Skręt zmienia kierunek, ale nie zmienia x ani y. Tylko `{{forward}}` zmienia x albo y, zależnie od kierunku: 90 to w prawo (x rośnie), 180 to w dół (y rośnie).
 :::
 
 ## Przykład z planem
@@ -118,6 +124,7 @@ answers:
 - {{right}}
 - 50
 explain: Każdy bok ma tę samą długość, 50, i po każdym boku jest skręt.
+hint: Każdy bok ma tę samą długość, 50, a po każdym boku jest ten sam skręt `{{right}}();`. Sprawdź, której linii wzoru brakuje w luce.
 :::
 
 ## Ułóż linie w kolejności
@@ -136,6 +143,7 @@ lines:
   {{forward}}(30);
   {{right}}();
 explain: Wzór to bok, skręt, bok, skręt. Dwie linie `{{forward}}(60);` są takie same, więc można je zamienić miejscami.
+hint: Wzór to bok, skręt, bok, skręt. Dwa boki nigdy nie stoją obok siebie bez skrętu, a pierwsza linia to bok.
 :::
 
 ## Zmień i zobacz

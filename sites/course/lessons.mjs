@@ -99,7 +99,7 @@ export function loadNewCourses(langs = ['en', 'pl']) {
         L.marker[l] = subst('{{input}}', l, gl, used);
         L.fn[l] = subst('{{show}}', l, gl, used);
         // drawing lessons (mode image): the turtle kit of the kids course, named from the glossary
-        L.wrap[l] = meta.wrap === 'turtle' ? { kind: 'turtle', names: Object.fromEntries(['forward', 'right', 'left', 'jump'].map((k) => [k, subst(`{{${k}}}`, l, gl, used)])) } : null;
+        L.wrap[l] = meta.wrap === 'turtle' ? { kind: 'turtle', names: Object.fromEntries([['forward', 'forward'], ['right', 'right'], ['left', 'turnLeft'], ['jump', 'jump']].map(([k, id]) => [k, subst(`{{${id}}}`, l, gl, used)])) } : null;
       }
       // glossary ids named by the lesson's own metadata count as used (concepts, symbols)
       for (const id of meta.concepts || []) if (!id.startsWith('kw:')) used.add(id);

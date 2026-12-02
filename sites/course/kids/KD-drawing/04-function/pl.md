@@ -24,6 +24,8 @@ function {{square}}({{side}}: i32): void {
 * `: i32` to {{type}} liczby: `i32` znaczy liczba całkowita. `: void` po nawiasie znaczy, że funkcja nic nie oddaje, tylko rysuje.
 * `{{square}}(30);` to **{{call}}**: funkcja rusza i `{{side}}` ma w niej wartość 30.
 
+Jest jeszcze jedno polecenie, `{{jump}}(50);`: żółw idzie 50 kroków tam, gdzie patrzy, ale niczego nie rysuje. Robi przerwę między dwoma kwadratami.
+
 Samo napisanie funkcji niczego nie rysuje. Rysuje dopiero wywołanie. Funkcja widzi tylko swoje parametry: zmiennej z zewnątrz, na przykład `let` przed funkcją, w niej nie użyjesz. Przepisz przykład i uruchom.
 
 ## Przewidź
@@ -52,6 +54,10 @@ tags:
 - -
 verify: picture
 explain: Każde wywołanie ma własną liczbę: pierwszy kwadrat ma bok 30, a drugi 20. Po każdym kwadracie żółw wraca do rogu, z którego zaczął, więc skok o 50 zaczyna się z tego samego miejsca.
+why:
+- Nie. Funkcja jest zapisana i wywołana, więc rysuje. Wywołania `{{square}}(30);` i `{{square}}(20);` uruchamiają jej polecenia.
+- Nie. Wtedy oba kwadraty miałyby ten sam bok. Parametr `{{side}}` dostaje nową wartość przy każdym wywołaniu, więc drugie wywołanie rysuje kwadrat o boku 20.
+- Tak. Pierwsze wywołanie rysuje kwadrat o boku 30, `{{jump}}(50)` robi przerwę bez rysowania, a drugie wywołanie rysuje mniejszy kwadrat o boku 20.
 :::
 
 :::predict
@@ -60,6 +66,7 @@ q: Funkcja `{{square}}` jest zapisana, a program ma tylko jedno wywołanie. Ile 
 value: 1
 tag: function_not_called
 explain: Funkcja rysuje tylko wtedy, gdy ktoś ją wywoła. Jedno wywołanie to jeden kwadrat.
+whyWrong: Funkcja rysuje tylko wtedy, gdy się ją wywoła: samo zapisanie niczego nie rysuje, a każde wywołanie to jeden kwadrat. Policz wywołania `{{square}}(...)` poza definicją.
 :::
 
 ## Śledź wywołania
@@ -87,6 +94,7 @@ rows:
 - 8 | - | 90 | =40 | =90
 - 9 | - | 90 | 40 | 90
 explain: Kwadrat kończy się w tym samym miejscu i z tym samym kierunkiem, z którego zaczął: cztery skręty o 90 to pełny obrót. Dlatego po każdym wywołaniu x i y nie zmieniają się.
+hint: Cztery skręty o 90 to pełny obrót, więc kwadrat kończy się w rogu, z którego zaczął, i patrzy w tę samą stronę. Tylko skok zmienia x, więc patrz na linie z `{{jump}}`.
 :::
 
 ## Przykład z planem
@@ -124,6 +132,7 @@ answers:
 - {{side}}
 - 40
 explain: Nazwa funkcji jest taka sama w definicji i w wywołaniu. W środku używamy parametru, a w wywołaniu podajemy liczbę.
+hint: Nazwa funkcji jest taka sama w definicji i w wywołaniu. W środku długość to parametr `{{side}}`, a liczba 40 stoi tylko w wywołaniu.
 :::
 
 ## Ułóż linie w kolejności
@@ -141,6 +150,7 @@ lines:
   }
   {{square}}(30);
 explain: Funkcja musi być zapisana, zanim ją wywołasz. Wywołanie jest na końcu.
+hint: Najpierw cała funkcja, aż do nawiasu zamykającego, a dopiero potem wywołanie, bo funkcję trzeba zapisać, zanim się ją wywoła.
 :::
 
 ## Zmień i zobacz

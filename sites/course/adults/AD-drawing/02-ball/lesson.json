@@ -5,8 +5,7 @@
   "mode": "image",
   "goal": "A struct holds the state of a ball, a mutating method moves it one frame, and a frame callback repeats it: animate a bouncing ball.",
   "requires": [
-    "AD.1",
-    "A5.1"
+    "AD.1"
   ],
   "concepts": [
     "frame",

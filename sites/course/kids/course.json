@@ -26,6 +26,10 @@
       "name": {
         "en": "KD: Drawing with the turtle (optional)",
         "pl": "KD: Rysowanie żółwiem (dodatkowo)"
+      },
+      "note": {
+        "en": "An optional track: start it after the first lesson (K1.1). A turtle draws pictures, and on the way you meet loops, variables and functions, written out in full. It does not replace levels K1 and K2.",
+        "pl": "Ścieżka dodatkowa: zacznij ją po pierwszej lekcji (K1.1). Żółw rysuje obrazki, a po drodze poznajesz pętle, zmienne i funkcje, zapisane w całości. Nie zastępuje poziomów K1 i K2."
       }
     }
   },

@@ -6,7 +6,7 @@
   "goal": "Draw with host:canvas@1: coordinates, rgb, rect, and two nested loops that lay out a checkerboard.",
   "requires": [
     "A1.2",
-    "A2.1"
+    "A1.4"
   ],
   "concepts": [
     "canvas",

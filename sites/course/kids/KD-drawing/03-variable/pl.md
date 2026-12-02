@@ -47,6 +47,10 @@ tags:
 - assign_not_add
 verify: picture
 explain: Linia z plusem zmienia zmienną z 30 na 50 zanim żółw znów idzie naprzód. Dlatego druga kreska ma 50.
+why:
+- Nie. Ten rysunek zakłada, że `{{side}}` zostało 30. Linia z plusem zmienia jednak zmienną przed drugim `{{forward}}`, więc druga kreska jest dłuższa.
+- Tak. `{{side}} = {{side}} + 20;` liczy 30 plus 20 i zapisuje 50 pod nazwą `{{side}}`. Drugie `{{forward}}({{side}})` idzie więc 50 kroków.
+- Nie. Linia z plusem dodaje 20 do starej wartości, więc zmienna rośnie do 50. Nie maleje do 20.
 :::
 
 :::predict
@@ -59,6 +63,7 @@ code:
 value: 30
 tag: side_not_growing
 explain: Najpierw 10, potem 20, potem 30. Każda linia zmienia wartość, którą zostawiła poprzednia.
+whyWrong: Jeśli wpisano 10 albo 20, przerwano za wcześnie: każda linia z plusem bierze wartość, którą zostawiła poprzednia linia, i zapisuje większą. Po `let` jest 10, po pierwszym plusie 20, po drugim 30.
 :::
 
 ## Śledź zmienną
@@ -84,6 +89,7 @@ rows:
 - 4 | 40 | =60 | =40 | =180
 - 5 | =40 | =60 | 80 | =180
 explain: Po linii 4 zmienna ma 40, a stara wartość 20 zniknęła. Dlatego ostatnie przejście to 40 kroków w dół.
+hint: Linia z plusem najpierw liczy prawą stronę ze starą wartością, a potem zapisuje wynik pod nazwą. Odtąd starej wartości już nie ma i następne linie używają nowej.
 :::
 
 ## Przykład z planem
@@ -120,6 +126,7 @@ answers:
 - 6
 - 10
 explain: Początek 10, sześć obiegów, wzrost 10.
+hint: Pierwsza luka to długość pierwszego boku, druga to liczba boków (obiegów), a trzecia to o ile bok rośnie w każdym obiegu.
 :::
 
 ## Ułóż linie w kolejności
@@ -136,6 +143,7 @@ lines:
     {{side}} = {{side}} + 10;
   }
 explain: Najpierw `let`, potem pętla, a w niej bok, skręt i powiększenie.
+hint: Zmienna musi istnieć, zanim ktoś jej użyje, więc `let` jest pierwsze. W pętli: bok, skręt, a na końcu linia, która wydłuża bok.
 :::
 
 ## Zmień i zobacz

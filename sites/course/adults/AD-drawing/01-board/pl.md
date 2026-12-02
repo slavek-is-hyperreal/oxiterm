@@ -4,7 +4,7 @@ summary: Program dostaje płótno, rysuje prostokąty w obliczonych miejscach i 
 checks:
   check_board: Rysunek to szachownica 8 na 8, tak jak oczekiwana
 ---
-**Cel.** Narysujesz szachownicę. Zakładamy, że znasz pętle `for` z `range` (A1.2) oraz funkcje, parametry i typy (A2.1).
+**Cel.** Narysujesz szachownicę. Potrzebujesz pętli `for` z `range` (A1.2) oraz `if` z resztą z dzielenia `%` (A1.4). Linie `import`, `export function main(...): void` i nawiasy wokół nich to scena, na której gra program: na razie przepisuj je tak, jak są, a wyjaśni je dopiero osobna lekcja o funkcjach.
 
 Program nie ma dostępu do ekranu, dopóki go nie dostanie. Dostaje go przez `main`, tak jak każde {{capability}}: `main(plotno: Canvas)`, a typ `Canvas` pochodzi z `import { Canvas } from "host:canvas";`. {{canvas}} ma stałą liczbę pikseli i rysuje w nim ta sama liczba na każdym komputerze: ten sam program daje te same piksele, więc rysunek można sprawdzić maszynowo.
 
@@ -21,13 +21,13 @@ export function main({{canvasVar}}: Canvas): void {
 ```
 
 * `rgb(r, g, b)` robi kolor z trzech liczb 0..255. `clear(kolor)` maluje całe płótno.
-* `rect(x, y, {{widthVar}}, wys, kolor, true)` rysuje wypełniony prostokąt, a `false` tylko obrys. `circle(x, y, r, kolor, wypełnij)` rysuje koło. Współrzędne to `f64`, ale liczba całkowita `i32` wchodzi tam bez `as` (lekcja o liczbach: bezstratne po{{widthVar}}zenie).
+* `rect(x, y, {{widthVar}}, wys, kolor, true)` rysuje wypełniony prostokąt, a `false` tylko obrys. `circle(x, y, r, kolor, wypełnij)` rysuje koło. Współrzędne to `f64`, ale liczba całkowita `i32` wchodzi tam bez `as` (lekcja o liczbach: bezstratne poszerzenie).
 
 ## Przewidź
 
 :::predict
 id: p_origin
-q: W programie powyżej prostokąt ma `rect(10, 20, 50, 30, ...)`. Gdzie jest jego lewy górny róg?
+q: W programie z przykładu prostokąt ma `rect(10, 20, 50, 30, ...)`. Gdzie jest jego lewy górny róg?
 options:
 - 10 od lewej krawędzi i 20 od górnej
 - 20 od lewej krawędzi i 10 od górnej
@@ -38,6 +38,10 @@ tags:
 - origin_corner
 - origin_corner
 explain: Pierwsza liczba to x (od lewej), druga to y, liczone w dół od górnej krawędzi. W grafice komputerowej y rośnie w dół.
+why:
+- Tak. Pierwsza liczba to `x`, liczone od lewej krawędzi, a druga to `y`, liczone w dół od górnej krawędzi.
+- Nie. To zamienione liczby. Pierwszy argument to zawsze `x`, a drugi `y`: w `rect(10, 20, ...)` dziesiątka to `x`.
+- Nie. Tak liczy się `y` na wykresie w matematyce. Na płótnie `y` rośnie w dół, a punkt (0, 0) jest w lewym górnym rogu.
 :::
 
 :::predict
@@ -46,6 +50,7 @@ q: Ile to jest `7 % 2`? ({{ps:%}}.)
 value: 1
 tag: board_colors
 explain: 7 dzieli się przez 2 jako 3 razy po 2 i zostaje 1. Liczba parzysta daje resztę 0, nieparzysta 1.
+whyWrong: 7 dzieli się przez 2 jako 3 razy po 2 i zostaje 1: `%` daje właśnie tę resztę, a nie wynik dzielenia (3). Liczba parzysta daje resztę 0, a nieparzysta resztę 1.
 :::
 
 ## Śledź współrzędne
@@ -68,6 +73,7 @@ rows:
 - 3 | =32 | =12 | 44 | -
 - 4 | =32 | =12 | =44 | 56
 explain: Każda następna kolumna pól zaczyna się o szerokość pola dalej: 32, 44, 56.
+hint: Każda następna kolumna zaczyna się o pełną szerokość pola dalej niż poprzednia: kolumna numer 2 zaczyna się w `x0 + 2 * {{widthVar}}`, a nie w `x0 + {{widthVar}}`.
 :::
 
 ## Przykład z planem
@@ -108,6 +114,7 @@ answers:
 - %
 - 0
 explain: Reszta z dzielenia przez 2 równa się 0, gdy liczba jest parzysta.
+hint: Szachownica zależy od sumy wiersza i kolumny, a nie od samej kolumny. Gdy suma jest parzysta, reszta z dzielenia przez 2 to 0.
 :::
 
 ## Ułóż linie w kolejności
@@ -125,6 +132,7 @@ lines:
     }
   }
 explain: Zewnętrzna pętla wybiera wiersz, wewnętrzna kolumnę, a rysowanie jest w najgłębszym bloku.
+hint: Zewnętrzna pętla idzie po wierszach, wewnętrzna po kolumnach, a `rect` jest w najgłębszym bloku, w środku `if`.
 :::
 
 ## Zmień i zobacz

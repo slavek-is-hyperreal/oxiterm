@@ -12,7 +12,7 @@
     "variable",
     "kw:let",
     "value",
-    "update"
+    "updateAcc"
   ],
   "symbols": [
     "="

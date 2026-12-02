@@ -329,7 +329,7 @@ export function courseIndexHtml(env, lang) {
   const lessonLi = (c, L) => `<li><a href="${pagePath(lang, `course/${c.id}/${L.slug}`)}"><strong>${esc(L.meta.id)} ${esc((L.text[lang] || L.text.en).meta.title)}</strong></a> <span class="dim">${esc((L.text[lang] || L.text.en).meta.summary)}</span></li>`;
   const fresh = v2.courses.map((c) => {
     const survey = c.survey ? `<p class="survey-link"><a class="btn primary" href="${pagePath(lang, `course/${c.id}/${v2.survey[c.id].en.id}`)}">${esc(T(lang, 'oxiscript.lesson.surveyLink'))}</a> <span class="dim">${esc(T(lang, 'oxiscript.lesson.surveyNote'))}</span></p>` : '';
-    const lv = Object.keys(c.levels).map((k) => { const ls = c.lessons.filter((L) => L.meta.level === k); return ls.length ? `<h3 id="level-${c.id}-${k}">${esc(pick(c.levels[k].name))}</h3><ol class="lessons">${ls.map((L) => lessonLi(c, L)).join('')}</ol>` : ''; }).join('');
+    const lv = Object.keys(c.levels).map((k) => { const ls = c.lessons.filter((L) => L.meta.level === k); return ls.length ? `<h3 id="level-${c.id}-${k}">${esc(pick(c.levels[k].name))}</h3>${c.levels[k].note ? `<p class="prereq">${esc(pick(c.levels[k].note))}</p>` : ''}<ol class="lessons">${ls.map((L) => lessonLi(c, L)).join('')}</ol>` : ''; }).join('');
     return `<section class="level course-new" id="course-${c.id}"><h2>${esc(pick(c.name))} <span class="badge">${esc(T(lang, 'oxiscript.lesson.newBadge'))}</span></h2><p>${esc(pick(c.text))}</p>${survey}${lv}</section>`;
   }).join('');
   const old = levels.map((lv) => {

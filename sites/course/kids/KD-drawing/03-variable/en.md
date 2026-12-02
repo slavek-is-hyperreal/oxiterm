@@ -47,6 +47,10 @@ tags:
 - assign_not_add
 verify: picture
 explain: The line with the plus changes the variable from 30 to 50 before the turtle goes forward again. So the second line is 50 long.
+why:
+- No. That picture assumes `{{side}}` stayed 30. The line with the plus changes the variable before the second `{{forward}}`, so the second line is longer.
+- Yes. `{{side}} = {{side}} + 20;` works out 30 plus 20 and stores 50 under the name `{{side}}`. The second `{{forward}}({{side}})` goes 50 steps.
+- No. The line with the plus adds 20 to the old value, so the variable grows to 50. It does not shrink to 20.
 :::
 
 :::predict
@@ -59,6 +63,7 @@ code:
 value: 30
 tag: side_not_growing
 explain: First 10, then 20, then 30. Each line changes the value the line before left.
+whyWrong: If you typed 10 or 20, you stopped early: every line with a plus takes the value the line before left and stores a bigger one. After `let` it is 10, after the first plus 20, after the second plus 30.
 :::
 
 ## Trace the variable
@@ -84,6 +89,7 @@ rows:
 - 4 | 40 | =60 | =40 | =180
 - 5 | =40 | =60 | 80 | =180
 explain: After line 4 the variable holds 40 and the old value 20 is gone. So the last walk is 40 steps down.
+hint: The line with the plus first works out the right side with the old value, then stores the result under the name. From then on the old value is gone and the next lines use the new one.
 :::
 
 ## A worked example with a plan
@@ -120,6 +126,7 @@ answers:
 - 6
 - 10
 explain: Start 10, six rounds, growth 10.
+hint: The first gap is the length of the first side, the second is the number of sides (rounds), and the third is how much the side grows in each round.
 :::
 
 ## Put the lines in order
@@ -136,6 +143,7 @@ lines:
     {{side}} = {{side}} + 10;
   }
 explain: First `let`, then the loop, and inside it the side, the turn and the growth.
+hint: The variable has to exist before it is used, so `let` comes first. In the loop: the side, the turn, and last the line that makes the side longer.
 :::
 
 ## Change it and see
