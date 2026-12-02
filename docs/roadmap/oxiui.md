@@ -467,6 +467,8 @@ Owned jointly: language part in [8.3d](oxiscript.md#s-8-3d). Status: idea. Sourc
 
 ### 5.G Suggested sequence
 
+(Written 2026-11-26; status per stage is the table above: since then U.Idle, U.Hover, U.S1, 7.4, 5.3, 5.4, U.Scroll, U.Rive are done and U.Archaic slice 1 is merged.)
+
 1. Now, no dependencies: U.CI, U.Idle, U.Quirks, U.Hygiene, U.Docs, U.Term (decisions).
 2. After the language critical path unblocks ([8.M-link](oxiscript.md#s-8-m-link) merge): U.S1 with [8.S1](oxiscript.md#s-8-s1); 7.3/7.4 in parallel (web client files); U.Hover (web part).
 3. 7.2b, then 7.5; 5.3-5.5 (5.2 foundation done) with U.WebGPU; 5.6, 5.7.
