@@ -204,14 +204,20 @@ pub fn rust_crates_allowed(entry_src: &str, policy: &RustPolicy) -> Vec<String> 
 }
 
 /// The refusal text of a `rust:` import without an opt-in (`OXS-E0412`).
-fn rust_refusal(spec: &str, policy: &RustPolicy) -> String {
+fn rust_refusal(spec: &str, policy: &RustPolicy, attr_names_it: bool) -> String {
     let krate = spec.strip_prefix("rust:").unwrap_or(spec);
+    // N2-04: say why an `@rust` that names the crate did not count (a project, a page script, the playground)
+    let ignored = if attr_names_it && !policy.honour_main_attribute {
+        " The `@rust(...)` on `main` does not count here: it is an opt-in only for a single file run by `oxi` (in a project use `[rust] crates` in oxi.toml; on a page the `rust` attribute of the script tag)."
+    } else {
+        ""
+    };
     let model = "Linked crates run inside the Wasm sandbox, but a crate's build.rs and proc-macros run natively with full access to the building machine, and `unsafe` code in it can corrupt this program's memory (docs/oxiscript/grammar.md 2.7).";
     if let Some(why) = &policy.deny_reason {
         return format!("import of Rust crate `{spec}` is refused: {why}. {model}");
     }
     format!(
-        "import of Rust crate `{spec}` needs an explicit opt-in. {model} Opt in by name: `[rust] crates = [\"{krate}\"]` in oxi.toml, `@rust(\"{krate}\")` on `main` of a single file, or `rust=\"{krate}\"` on a page's `<script lang=\"oxs\">`."
+        "import of Rust crate `{spec}` needs an explicit opt-in. {model} Opt in by name: `[rust] crates = [\"{krate}\"]` in oxi.toml, `@rust(\"{krate}\")` on `main` of a single file, or `rust=\"{krate}\"` on a page's `<script lang=\"oxs\">`.{ignored}"
     )
 }
 
@@ -337,7 +343,8 @@ pub fn check_program(
                     && opts.rust.deny_reason.is_none()
                     && main_attr.iter().any(|c| c == crate_spec);
                 if !(opts.rust.names(crate_spec) || attr_ok) {
-                    diags.push(Diagnostic::new("OXS-E0412", span, rust_refusal(&spec, &opts.rust)));
+                    let attr_names_it = main_attr.iter().any(|c| c == crate_spec);
+                    diags.push(Diagnostic::new("OXS-E0412", span, rust_refusal(&spec, &opts.rust, attr_names_it)));
                     continue;
                 }
             }

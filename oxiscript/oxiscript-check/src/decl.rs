@@ -171,6 +171,7 @@ impl<'a> Checker<'a> {
         self.check_host_placement(item, local);
         self.check_intrinsic_placement(item, local);
         self.check_limits_placement(item, local);
+        self.check_rust_placement(item, local);
         let id = item.id;
         let sp = item.span;
         let d = match &item.kind {
@@ -337,6 +338,16 @@ impl<'a> Checker<'a> {
             _ => "`@limits` applies only to `export function main`",
         };
         self.err("OXS-E0430", a.span, &[("detail", detail)]);
+    }
+
+    /// `@rust("crate")` means something only on the top-level `main` (BAD ACTOR 8.N slice 2, N2-04): anywhere else
+    /// it would be silently ignored, and a reader could take it for an opt-in that is not there.
+    fn check_rust_placement(&mut self, item: &'a Item, local: bool) {
+        let Some(a) = item.attrs.iter().find(|a| !a.inner && a.name.name == "rust") else { return };
+        let on_main = matches!(&item.kind, ItemKind::Fn(f) if f.name.name == "main") && !local;
+        if !on_main {
+            self.err("OXS-E0123", a.span, &[("detail", "`@rust(\"crate\")` applies only to `main`: `@rust(\"regex\") export function main(...)`")]);
+        }
     }
 
     /// `@intrinsic("...")` is legal only on top-level non-generic functions in bundled std modules.
