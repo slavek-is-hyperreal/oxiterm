@@ -408,7 +408,7 @@ Today's "fuzz" is mostly fixed-seed property tests; the seed rotation of those i
 The `known-attacks` and BAD ACTOR items with no owner. "Inform, don't forbid" applies to dependencies (notices, not bans); the items below concern our own crates.
 - `#![forbid(unsafe_code)]` (or `deny` with a documented exception list) in `oxiscript-runtime` and the other embedder crates; no `unsafe` was found in the runtime, so it is free [R3-216].
 - Diagnostics echo sanitised: ESC, OSC, CSI, C1, CR and bidi controls in any echoed source, identifier or string in `oxi` output, the playground and the VS Code extension (OxiTerm is a terminal) [R3-206].
-- Bidi and invisible characters in literals and comments: today only warning `OXS-W0003`; owner decides whether to make it an error ([Q-LANG-4](#q-lang)); comments checked [R3-201].
+- Bidi and invisible characters in literals and comments: done in 0.0.5: error `OXS-E0018` ([D-51](#d-51)); `OXS-W0003` no longer emitted; comments checked [R3-201].
 - Promote the `S`/`R` rows of the known-attacks catalogue to verified (primary pages read) [R3-200]; record regex ReDoS decision with [8.N](#s-8-n) [R3-218].
 - Dependencies: `cargo audit` in CI exists; check that wasmi 2.0.3 contains the fix for the advisory of 2025-12 (CVE-2025-66627); licence check `cargo deny` is owned by [U.CI](oxiui.md#s-u-ci) and linked here [R3-215].
 - Runtime: wall-clock limit independent of fuel and fuel charged proportionally to host bytes; fault-injection sweep at every allocation and fuel point; hot reload cannot widen capabilities (compare the capability manifest old versus new) [R3-213, R3-214, R3-221].

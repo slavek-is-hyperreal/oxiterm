@@ -55,7 +55,7 @@ fn malformed_requests_are_e0430() {
         "@limits(fuel: true)\nexport function main(): void {}\n",
         "@limits(fuel: unlimited)\nexport function main(): void {}\n",
         "@limits(fuel: \"Unlimited\")\nexport function main(): void {}\n",
-        "@limits(fuel: \"unlimited\u{200b}\")\nexport function main(): void {}\n",
+        "@limits(fuel: \"unlimited\\u{200b}\")\nexport function main(): void {}\n",
         "@limits(fuel: \"\u{0644}\u{0627}\")\nexport function main(): void {}\n",
         "@limits(memory: \"unlimited\")\nexport function main(): void {}\n",
         "@limits(memory: 4096)\nexport function main(): void {}\n",

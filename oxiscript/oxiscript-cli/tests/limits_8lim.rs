@@ -81,7 +81,7 @@ fn malformed_attribute_values_are_e0430_with_exit_1() {
         "@limits(fuel: 340282366920938463463374607431768211455)",
         "@limits(memory: 99999)",
         "@limits(memory: \"64\")",
-        "@limits(fuel: \"unlimited\u{202e}\")",
+        "@limits(fuel: \"unlimited\\u{202e}\")",
         "@limits(fuel: \"\u{ff55}nlimited\")",
         "@limits(fuel: \"UNLIMITED\")",
         "@limits(fuel: \"unlimited \")",

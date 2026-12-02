@@ -583,7 +583,7 @@ impl Parser<'_> {
             Tk::Reserved
                 if matches!(
                     self.cur_text(),
-                    "await" | "typeof" | "delete" | "yield" | "spawn" | "move"
+                    "await" | "typeof" | "delete" | "yield" | "spawn" | "move" | "defer"
                 ) && !matches!(
                     self.nth(1),
                     Tk::Semi | Tk::RParen | Tk::Comma | Tk::Dot | Tk::Eof

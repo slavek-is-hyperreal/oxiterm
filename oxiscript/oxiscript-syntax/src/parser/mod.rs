@@ -1063,6 +1063,9 @@ pub(crate) fn reserved_hint(word: &str) -> &'static str {
         "async" | "await" | "spawn" | "isolate" | "yield" => {
             "; asynchronous code is not part of the MVP"
         }
+        "defer" => {
+            "; scoped cleanup (`defer`) belongs to the future async and cleanup design, so use an ordinary call at the end of the scope for now"
+        }
         "match" => "; use `switch` (it is an expression when used as a value)",
         "kernel" | "parallel" => "; the kernel/parallel profile is not available yet",
         "inout" => "; mutable value parameters are not available yet",

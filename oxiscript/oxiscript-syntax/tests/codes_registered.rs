@@ -50,7 +50,7 @@ fn every_code_in_the_syntax_sources_is_registered() {
         "OXS-E0016",
         "OXS-E0017",
         "OXS-E0900",
-        "OXS-W0003",
+        "OXS-E0018",
     ] {
         assert!(found.contains(c), "{c} is registered but never emitted");
     }

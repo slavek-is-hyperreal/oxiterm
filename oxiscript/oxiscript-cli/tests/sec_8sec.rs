@@ -41,7 +41,7 @@ fn assert_no_raw_unsafe_except_lf(label: &str, text: &str) {
 #[test]
 fn cli_check_human_and_json_sanitise_esc_osc_csi_c1_cr_and_bidi() {
     // Hostile source containing ESC/CSI, OSC+BEL, 8-bit C1 CSI/OSC, CR and bidi controls
-    // inside both a string literal (triggers OXS-W0003 + echoed snippet) and an invalid char (OXS-E0014).
+    // inside both a string literal (triggers OXS-E0018 + echoed snippet) and an invalid char (OXS-E0014).
     let src = concat!(
         "export function f(): i32 {\n",
         "  const s: string = \"\x1b[2J\x1b]0;pwn\x07\u{009b}31m\u{009d}0;t\u{009c}\u{202e}\u{2066}\u{2069}\";\n",

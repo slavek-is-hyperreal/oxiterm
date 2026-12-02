@@ -59,6 +59,7 @@ pub const RESERVED: &[&str] = &[
     "async",
     "await",
     "decreases",
+    "defer",
     "dyn",
     "ensures",
     "ghost",

@@ -235,6 +235,7 @@ pub fn is_reserved_word(w: &str) -> bool {
             | "async"
             | "await"
             | "decreases"
+            | "defer"
             | "dyn"
             | "ensures"
             | "ghost"
@@ -685,7 +686,19 @@ impl Lexer<'_> {
                             ch as u32
                         )
                     };
-                    self.err("OXS-E0014", i, i + l, msg);
+                    if is_invisible(ch) {
+                        self.err(
+                            "OXS-E0018",
+                            i,
+                            i + l,
+                            format!(
+                                "invisible or direction-changing character U+{:04X} in source; remove it",
+                                ch as u32
+                            ),
+                        );
+                    } else {
+                        self.err("OXS-E0014", i, i + l, msg);
+                    }
                     self.pos = i + l;
                     continue;
                 }
@@ -895,7 +908,7 @@ impl Lexer<'_> {
 
     // ---- strings and templates ---------------------------------------------
 
-    /// Warn (`OXS-W0003`) on invisible or direction-changing characters inside comments
+    /// Reject (`OXS-E0018`) invisible or direction-changing characters inside comments
     /// (Trojan Source / CVE-2021-42574). Line breaks (`\n`, `\r`) and `\t` are allowed.
     fn scan_comment_invisible(&mut self, lo: usize, hi: usize) {
         let text = &self.src[lo..hi];
@@ -911,19 +924,20 @@ impl Lexer<'_> {
                 let at = lo + k;
                 let sp = self.span(at, at + c.len_utf8());
                 let d = Diagnostic::new(
-                    "OXS-W0003",
+                    "OXS-E0018",
                     sp,
                     format!(
                         "invisible or direction-changing character U+{:04X} in a comment; remove it",
                         c as u32
                     ),
-                );
+                )
+                .with_fix(Fix::replace("delete the character".to_string(), sp, String::new()));
                 self.push_diag(d);
             }
         }
     }
 
-    /// Append source text `lo..hi` of a literal, warning about invisible characters.
+    /// Append source text `lo..hi` of a literal, rejecting invisible characters (`OXS-E0018`).
     fn copy_run(&mut self, out: &mut String, lo: usize, hi: usize, template: bool) {
         let text = &self.src[lo..hi];
         out.push_str(text);
@@ -936,7 +950,7 @@ impl Lexer<'_> {
                 let sp = self.span(at, at + c.len_utf8());
                 let esc = format!("\\u{{{:x}}}", c as u32);
                 let d = Diagnostic::new(
-                    "OXS-W0003",
+                    "OXS-E0018",
                     sp,
                     format!(
                         "invisible or direction-changing character U+{:04X} in a literal; write it as `{esc}`",
