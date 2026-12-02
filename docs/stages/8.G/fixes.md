@@ -1,5 +1,5 @@
 # 8.G fixes handoff
-Status: started. F1..F6 + interp fuel pending.
+Status: done (8.G merged 2026-11-25, bad1e94; F1..F6 and the interpreter fuel fix landed before the merge).
 F1 done (wrap.rs finish_results, func.rs push_canon_float_body)
 F2 done (ir verify.rs find_field/lookup_fields borrowed; ir/tests/wide_struct.rs 100ms@70k)
 F4 done (modlayout checked ptr_count/ids/addr, Rec.ix; test asserts 65535 ok / 65536 E0603)

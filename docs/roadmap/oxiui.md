@@ -150,7 +150,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.IPC | idea | — |
 | U.Idle | done | 2026-11-29, 1dc6529 |
 | U.S1 | done | 2026-11-30, bf955f8 |
-| U.Rive | done (merged 2026-12-01, f74ffe2; combined Opus BAD ACTOR round with 8.Draw 2026-12-02, finding R-01 fixed: `docs/stages/8.Draw/bad-actor.md`) | 2026-12-02 |
+| U.Rive | done (merged 2026-12-01 (f74ffe2); combined Opus BAD ACTOR round with 8.Draw 2026-12-02, finding R-01 fixed: `docs/stages/8.Draw/bad-actor.md`) | 2026-12-01, f74ffe2 |
 | U.Mix | todo | — |
 | U.Quirks | todo | — |
 | U.Cpu | todo | — |
@@ -175,7 +175,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Sites | todo, partly owner-blocked | — |
 | U.Host | blocked on owner | — |
 | U.Bench | todo | — |
-| U.Ver | todo, needs owner choice | — |
+| U.Ver | in-progress (0.7.0 and 0.7.1 released, tags `v0.7.0`, `v0.7.1`; the 5555-line rule for OxiUI is not set up yet) | 2026-12-01, dc7003a |
 | U.Docs | todo | — |
 | U.Hygiene | todo | — |
 
@@ -188,13 +188,13 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Scope: `oxiterm-gui` crate, `winit` window, `--connect wss://` paints the `0x36` stream through `GpuSink` (5.2). The shared `GpuContext` must expose the wgpu device and queue without breaking the [8.3c](oxiscript.md#s-8-3c) API (W-OXS requirement). Configurable pipeline format (swapchain Bgra8/sRGB; `render_into_view` currently returns `InvalidTarget`). Measure RSS of a minimal winit+wgpu window with a driver loaded, wasm size of wgpu, wgpu limits on Pi 4/5.
 - Gate: counter demo and oxiterm-reader usable in a native window; RSS and startup measured and written down (O-6); license check (`cargo deny`, U.CI) passes before wgpu/winit are added to a shipping binary.
 - Depends: 5.2 (done), U.CI (licence gate).
-- Status: in review (see the status table). Sources: R2-22,29,145,170; R4-31.
+- Status: done, merged 2026-12-01 (f0025f6). Sources: R2-22,29,145,170; R4-31.
 
 <a id="s-5-4"></a>
 #### 5.4 Native input and HiDPI
 - Scope: pointer, wheel, keyboard/Tab, resize, DPI `scale_factor` to `dp`; `:hover` hooks into U.Hover.
 - Gate: clicks hit the right nodes (trace-style test against a live server); two DPI scales checked.
-- Depends: 5.3. Status: in review (see the status table). Sources: R2-22,29,30.
+- Depends: 5.3. Status: done, merged 2026-12-01 (f0025f6). Sources: R2-22,29,30.
 
 <a id="s-5-5"></a>
 #### 5.5 Native local mode
@@ -218,7 +218,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 #### U.Hover Hover, sub-cell drag, pointer caret
 - Scope: `:hover` pseudo-class for both backends (IDEAS #5; any-event mouse `1003h` in the terminal, `InputThrottle`), pointer move events in the web client (today moves are sent only while a button is down), sub-cell drag deltas, caret placement from a pointer press on `<input>`, `.riv` hover/click on fractional cells. TCSS reference gets the selector grammar.
 - Gate: trace tests for hover enter/leave in TUI and GUI; `tcss-reference.md` updated; no TUI golden changes unless the page uses `:hover`.
-- Depends: 5.4 for native; web client part can start now. Status: todo. Sources: R1-56,57; R2-30,36,140; R4-41; IDEAS #5.
+- Depends: 5.4 for native; web client part can start now. Status: done, merged 2026-11-29 (1dc6529). Sources: R1-56,57; R2-30,36,140; R4-41; IDEAS #5.
 
 <a id="s-u-webgpu"></a>
 #### U.WebGPU Browser performance and GPU painter
@@ -249,7 +249,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 <a id="s-7-4"></a>
 #### 7.4 Touch, IME, visualViewport
 - Scope: touch to `0x03` pointer, virtual keyboard input, `visualViewport` resize, in the web client (same files as 7.3).
-- Gate: coordinate tests; mobile viewport checked in the browser pane. Depends: 7.1, 7.3. Status: todo. Sources: R2-48.
+- Gate: coordinate tests; mobile viewport checked in the browser pane. Depends: 7.1, 7.3. Status: done, merged 2026-11-29 (1dc6529). Sources: R2-48.
 
 <a id="s-7-5"></a>
 #### 7.5 Close Phase 7
@@ -273,13 +273,13 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 #### U.Idle Idle wake-ups
 - Scope: `next_deadline` returns `None` when nothing is pending (today `event_loop.rs:1258-1264` always returns now + 16 ms active / 1000 ms idle), so the driver sleeps; a dropped `try_send(Resize)` on a full queue must wake the loop. Prerequisite of battery/idle behaviour in browser-local mode and of OxiDE ([8.S1](oxiscript.md#s-8-s1) needs it for power).
 - Gate: idle session measured at zero timer wake-ups; trace baselines unchanged except documented ones (lead blesses).
-- Depends: 7.1 (done). Status: todo. Sources: R2-16; R4-34; R1-76.
+- Depends: 7.1 (done). Status: done, merged 2026-11-29 (1dc6529). Sources: R2-16; R4-34; R1-76.
 
 <a id="s-u-s1"></a>
 #### U.S1 OxiUI side of `<script lang="oxs">`
 - Scope: parse `<script lang="oxs">` in `oxiterm-renderer`/`oxiterm-core`, the `host:ui` IDL ([8.S1](oxiscript.md#s-8-s1) owns the language and runtime side), instance-swap hot reload for pages (R3-44), page script running in server-driven and in browser-local mode with the same result (equality test), capability-scoped. No new `oxiscript-*` to `oxiterm-*` dependency except this interface (O-13).
 - Gate: owned by 8.S1 (counter page driven by OxiScript in both modes; BAD ACTOR on capability escape).
-- Depends: [8.S1](oxiscript.md#s-8-s1), [8.M-link](oxiscript.md#s-8-m-link), 7.1 (done), U.Idle. Status: todo. Sources: R2-62; R4-55; R3-44.
+- Depends: [8.S1](oxiscript.md#s-8-s1), [8.M-link](oxiscript.md#s-8-m-link), 7.1 (done), U.Idle. Status: done, merged 2026-11-30 (bf955f8). Sources: R2-62; R4-55; R3-44.
 
 <a id="s-u-anim"></a>
 #### U.Anim Client-side animation (owner 2026-11-27)
@@ -302,7 +302,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Scope: the GUI web client and local mode play real `.riv` files with the official runtime `@rive-app/canvas` 2.50.0 (MIT), vendored same-origin in `oxiterm-server/assets/vendor/` like `lottie-web`, loaded lazily only when a `.riv` node is on screen, the wasm URL set explicitly (never a CDN). Artboard, state machine and fit come from THTML attributes; state-machine inputs can be bound to page-state keys, so the server (App Server, `event-htmx`, OxiScript) drives the animation and pointer events reach the state machine. Cell mode and SSH keep a terminal fallback (half-block poster or label from a bounded Rust parser of the `.riv` header: artboards, state machines, inputs). Real sample files: `examples/assets/rive/` (rive-runtime test assets, MIT).
 - Security: `.riv` files are untrusted input to a C++ runtime compiled to wasm: only files from the app's asset directory, size cap, served with the existing security headers, no network access from the runtime; the header parser is fuzzed; follows the [U.Anim](#s-u-anim) invariants (strict mode shows a static frame; a Rive input bound to a key never reveals a key the page could not show).
 - Gate: a test page plays all sample files in Chromium (screenshot not blank, the state machine reacts to a click and to a server-side key change) in streamed GUI and local mode; cell mode and SSH goldens of the fallback; BAD ACTOR (Opus) with malformed and oversized `.riv` files and with input bindings.
-- Depends: the gemini-oxiui merge. Status: **in review** (2026-12-01; implemented by Sonnet with Opus advice because Gemini is away until 2026-12-03; the runtime, samples and task came from branch `gemini-rive`).
+- Depends: the gemini-oxiui merge. Status: done, merged 2026-12-01 (f74ffe2; implemented by Sonnet with Opus advice because Gemini is away until 2026-12-03; the runtime, samples and task came from branch `gemini-rive`).
 - Built: `oxiterm_proto::riv` (header validator, 4 MiB cap, major version 7, first object must be the Backboard, fuzzed with mutated real samples), `.riv` as media for display-list clients only (`0x20` blob + `0x21` position with a JSON tail: artboard, state machine, animation, fit, bound input values, static flag), `<img>` attributes `artboard`, `state-machine`, `animation`, `fit`, `rive-inputs`, lazy same-origin runtime in `index.html` (`ensureRive`, wasm URL pinned, CDN fallback / threads / script fetch off), local mode (`.riv` fetched, validated again and mounted before the core hands the node to the overlay), static frame for reduced motion and `OXITERM_STRICT_MOTION=1`, demo `examples/demos/rive.thtml`, gate script `oxiterm-server/tests/browser/rive_gate.mjs`.
 - Decisions: (1) the cell and SSH fallback stays the procedural toggle (also for a file that fails the header check); a label parsed from the file was not built because naming artboards/state machines/inputs needs the runtime's per-property type table (the validator reads the header and the first artboard name only; recorded as deferred). (2) The tail of `0x21` carries the description instead of a new opcode: it is per node, so two nodes with the same file but other bindings do not share an instance. (3) Input values are applied when they change (a click inside the animation is not undone by a refresh); triggers fire on change, never at load. (4) Strict mode did not exist in code: `SessionState::strict_motion` (operator env `OXITERM_STRICT_MOTION=1`) is the minimal hook U.Anim can reuse.
 
@@ -377,7 +377,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 #### U.Scroll Box scrolling and bottom anchor (owner 2026-11-27)
 - Scope: today only the whole page scrolls; add the two missing scroll features identically across cell mode, GUI mode, SSH and local mode: (1) keep the view at the bottom when new content arrives, only while the user is already at the bottom (`scroll-anchor: end`-like); (2) scrolling inside a box (`overflow-y: scroll` on a `<box>`, its own scrollbar, wheel/touch over the box scrolls it). Covers hit-testing and wheel/touch routing to the innermost scrollable box, keyboard scrolling of the focused box, scrollbar drawing in cells and GUI, interaction with `position: fixed` and `z-index` (layers already exist in TCSS, `docs/tcss-reference.md` section 5; an input bar such as `position: fixed; bottom: 0; z-index: 3` on top of a scrolled conversation is the reference layout), and accessibility (ARIA tree reflects the visible part).
 - Gate: golden renders in all modes; a trace of a streamed chat staying at the bottom; user scrolled up does not jump; BAD ACTOR (Opus) on scroll offsets (huge, negative, NaN from GUI clients) and render cost.
-- Depends: none. Status: todo.
+- Depends: none. Status: done, merged 2026-12-01 (d82883a).
 
 <a id="s-u-apps"></a>
 #### U.Apps App Server and apps
@@ -390,7 +390,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Model (owner 2026-11-30, [D-41](oxiscript.md#d-41)): **Gemini with the visitor's own API key** (bring your own key). The page asks for the key once, keeps it only in the browser (`host:storage`), and the OxiScript page script calls the Gemini API directly from the browser (`host:http` with an allowlist of `generativelanguage.googleapis.com`): our server never sees the key and our tokens are never used; works with the free Gemini API tier. A "forget my key" button; the key is never rendered back in full. SSH / streamed mode: off by default (the key would pass through the server); operator opt-in only, key in session memory only, never on disk or in logs, with a warning.
 - Security: no API keys in pages or the repo; the key never leaves the browser except to the allowlisted Gemini host; rate limits; the model gets no tools (no shell, no files); the page never sends the key or the conversation to our server.
 - Gate: works over SSH, web cell, web GUI and phone; streamed answers never lose text; BAD ACTOR (Opus) on prompt-injection reaching anything beyond the reply, patch floods and very long answers.
-- Depends: [U.Scroll](#s-u-scroll) (for the full demo; the spike does not wait), `host:http` with allowlist and `host:storage` (new OxiScript capabilities, D-41), [U.Mix](#s-u-mix) only if the demo should also run streamed. Status: todo (spike first).
+- Depends: [U.Scroll](#s-u-scroll) (for the full demo; the spike does not wait), `host:http` with allowlist and `host:storage` (new OxiScript capabilities, D-41), [U.Mix](#s-u-mix) only if the demo should also run streamed. Status: in progress (BYOK Gemini chat demo and scroll boxes merged 2026-12-01, d82883a; see the status table).
 
 <a id="s-u-secure"></a>
 #### U.Secure Server-rendered high-risk surfaces
@@ -452,12 +452,12 @@ Owned jointly: language part in [8.3d](oxiscript.md#s-8-3d). Status: idea. Sourc
 
 <a id="s-u-ver"></a>
 #### U.Ver OxiTerm/OxiUI versioning and releases
-- Scope: no OxiTerm release after 0.6.0 although crates changed massively (russh 0.65, core extraction); decide a versioning story (OxiScript has `VERSIONING.md`; `oxiscript/VERSIONING.md` says OxiTerm and OxiUI are versioned separately), tags `v*`, CHANGELOG structure ("Unreleased 2026-11-23" header duplicated).
-- Gate: a `v0.7.0` (or owner's choice) released through the fixed CI job. Depends: U.CI. Status: todo (needs owner choice, Q-8). Sources: R1-30,32,170; R3-74.
+- Scope (state 2026-12-02: 0.7.0 released 2026-11-30 and 0.7.1 on 2026-12-01 by owner decision, tags `v0.7.0` and `v0.7.1`, CHANGELOG restructured; the remaining part is the 5555-line rule and the fixed CI release job): there was no OxiTerm release after 0.6.0 although crates changed massively (russh 0.65, core extraction); decide a versioning story (OxiScript has `VERSIONING.md`; `docs/oxiscript/VERSIONING.md` says OxiTerm and OxiUI are versioned separately), tags `v*`, CHANGELOG structure ("Unreleased 2026-11-23" header duplicated).
+- Gate: a `v0.7.0` (or owner's choice) released through the fixed CI job. Depends: U.CI. Status: in progress (0.7.0 and 0.7.1 released). Sources: R1-30,32,170; R3-74.
 
 <a id="s-u-docs"></a>
 #### U.Docs Documentation clean-up
-- Scope: apply the doc fixes of consistency.md (spring order, tick rates, `position` default, getting-started prerequisites, app-server-guide samples, README layout table, skill corrections, stage notes, HANDOFF). Move the two concept documents out of the repository root (`docs/history/`) with a "superseded" banner; fold `examples/spotify/README.md` (Polish, 6 lines) into `docs/spotify-demo.md`; link or delete the orphan `.agents/rules/how-to-comment-rust.md` (one wall of text); optional one comment-cleanup pass per crate with that rule; index `docs/stages/README.md` completely. Linter `lint_layout.py` stays under the skill.
+- Scope: apply the doc fixes of consistency.md (spring order, tick rates, `position` default, getting-started prerequisites, app-server-guide samples, README layout table, skill corrections, stage notes, HANDOFF). Move the two concept documents out of the repository root (`docs/history/`) with a "superseded" banner; fold `examples/spotify/README.md` (Polish, 6 lines; done: folded into `docs/spotify-demo.md` and deleted) into `docs/spotify-demo.md`; link or delete the orphan `.agents/rules/how-to-comment-rust.md` (one wall of text); optional one comment-cleanup pass per crate with that rule; index `docs/stages/README.md` completely. Linter `lint_layout.py` stays under the skill.
 - Gate: no document contradicts code on the items of consistency.md. Depends: lead review of this roadmap. Status: todo. Sources: R1-40,53,80..95,96,99,100,112,113; R2-01,159,165; R4 stale.
 
 <a id="s-u-hygiene"></a>
@@ -466,6 +466,8 @@ Owned jointly: language part in [8.3d](oxiscript.md#s-8-3d). Status: idea. Sourc
 - Gate: `git worktree list` shows only live work. Depends: none. Status: todo. Sources: R2-89; R4-80; R2 inconsistency 8.
 
 ### 5.G Suggested sequence
+
+(Written 2026-11-26; status per stage is the table above: since then U.Idle, U.Hover, U.S1, 7.4, 5.3, 5.4, U.Scroll, U.Rive are done and U.Archaic slice 1 is merged.)
 
 1. Now, no dependencies: U.CI, U.Idle, U.Quirks, U.Hygiene, U.Docs, U.Term (decisions).
 2. After the language critical path unblocks ([8.M-link](oxiscript.md#s-8-m-link) merge): U.S1 with [8.S1](oxiscript.md#s-8-s1); 7.3/7.4 in parallel (web client files); U.Hover (web part).
@@ -516,7 +518,7 @@ IDEAS.md index mapping: #1 OxiDESK -> 7.2b, U.OxiDE; #2 Embedded -> U.IPC, U.Scr
 | <a id="q-1"></a>Q-1 | Confirm that the 2026-11-22 execution order (5.2-5.7 last, Phase 8 after Phase 7) is replaced by: Phase 8 and Phase 7 in parallel, 5.2 done, 5.3-5.7 after 7.x and the first OxiScript visible slice. | R2-09; oxi-ui-plan-history.md:130-135 |
 | <a id="q-2"></a>Q-2 | Order of 5.3-5.7 versus 7.3-7.5 and 8.S1: which comes first once 8.M-link merges? | oxi-ui-plan-history.md:135; R4 plan-side items |
 | <a id="q-3"></a>Q-3 | Visual check of every sans-serif page under `?gui=1` (owner's job, still open). | oxi-ui-plan-history.md:499; R2-39 |
-| <a id="q-4"></a>Q-4 | Version number and release story for OxiTerm/OxiUI (U.Ver). | R1-170; R3-74 |
+| <a id="q-4"></a>Q-4 | Version number and release story for OxiTerm/OxiUI (U.Ver): answered 2026-11-30, the next version is 0.7.0, later ones by the 5555-line rule; 0.7.1 was an owner release on 2026-12-01. | R1-170; R3-74 |
 | <a id="q-5"></a>Q-5 | Where does the public roadmap live after the old plan is deleted, and what does `sites/build.mjs` read (see consistency.md)? | R2-136 |
 | <a id="q-6"></a>Q-6 | Accessibility route for SSH screen-reader users (linear only, AT-SPI tunnel, other). | R1-25,47 |
 | <a id="q-7"></a>Q-7 | Which Unicode-width strategy is official (U.Term decision), and keep the Linux Mint/emulator matrix as a target or drop it? | R1-09,21 |
@@ -525,7 +527,7 @@ IDEAS.md index mapping: #1 OxiDESK -> 7.2b, U.OxiDE; #2 Embedded -> U.IPC, U.Scr
 | <a id="q-10"></a>Q-10 | Should OxiScreens, U.OxiDE and Phase 9 stay unscheduled until after the ESP32 board (2026-12-10)? The ESP32 board is 800x480, not the 320x240 of the blueprint. | R1-71; R2-86 |
 | <a id="q-11"></a>Q-11 | Repository split timing: owned by [8.Repo](oxiscript.md#s-8-repo) (decision 7, owner decides after 8.S1; the sites may move too). | oxi-ui-plan-history.md:718; R4-70; R3-134 |
 | <a id="q-12"></a>Q-12 | Keep `box-shadow` silently ignored or schedule a GUI shadow? | R1-88 |
-| <a id="q-13"></a>Q-13 | Gemini as default implementer: see [D-25](oxiscript.md#d-25). | R2-157; HANDOFF.md |
+| <a id="q-13"></a>Q-13 | Gemini as default implementer: answered yes by [D-31](oxiscript.md#d-31) (2026-11-26); Gemini is away until 2026-12-03, so the work of that period went to Sonnet with Opus advice. | R2-157; HANDOFF.md |
 | <a id="q-14"></a>Q-14 | OxiBench methodology approval and API keys: see [Q-OB-1](oxiscript.md#q-ob). | R2-161 |
 | <a id="q-15"></a>Q-15 | The unmeasured RAM/CPU/boot claims in `embedded-iot-platform.md` and `retro-desktop-environment.md`: remove until measured (recommended) or keep as estimates? | R1-62,73 |
 

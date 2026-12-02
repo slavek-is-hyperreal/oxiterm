@@ -80,12 +80,13 @@ export function main(log: Log): void {
 |---|---|
 | `oxiterm-proto`, `oxiterm-renderer` | THTML/TCSS parsing, layout (Taffy), rendering to cells and to the display list |
 | `oxiterm-core` | Host-independent session logic (no transport, threads, clock or filesystem); runs on the server, in the browser (local mode) and in OxiDE |
-| `oxiterm-server`, `oxiterm-cli` | SSH and WebSocket server, App Server dispatch; the `oxiterm` binary |
+| `oxiterm-server`, `oxiterm-cli` | SSH and WebSocket server, App Server dispatch; the `oxiterm-cli` binary (`oxiterm-cli serve ...`) |
 | `oxiterm-web` | Browser client (Rust → Wasm): cell canvas, GUI display-list painter, local mode |
 | `oxiterm-fb` | OxiDE software rasterizer (PNG, `/dev/fb0`, DRM) |
 | `oxiterm-gpu` | Headless GPU sink on wgpu (SDF fills and borders, glyph atlas, clips; PNG goldens), the base of the native window |
+| `oxiterm-gui` | Native window (winit + wgpu): a thin client for a server (`--connect`) with native input and HiDPI |
 | `oxiterm-a11y` | Accessibility tree, linear screen-reader output, ARIA mirror |
-| `oxiscript/*` | The OxiScript toolchain: `syntax` (parser, formatter), `check` (types), `lower` (→ OxiIR), `ir`, `wasm` (→ Wasm), `abi`, `rc` (memory runtime), `runtime` (wasmi host), `cli` (`oxi`), `playground` (compiler in the browser) |
+| `oxiscript/*` | The OxiScript toolchain: `syntax` (parser, formatter), `check` (types), `lower` (→ OxiIR), `ir`, `wasm` (→ Wasm), `abi`, `rc` (memory runtime), `runtime` (wasmi host), `canvas` (`host:canvas@1` rasteriser), `rtbridge` and `native`/`native-host` (Rust crates and w2c2 native builds), `perf` (OxiPerf), `cli` (`oxi`), `playground` (compiler in the browser) |
 | `editors/`, `sites/` | VS Code extension; the three websites |
 | `examples/`, `apps/`, `spotify-app-server/` | THTML examples, a web reader app (web, Hacker News, Wikipedia, RSS; `apps/oxiterm-reader`), a full App Server demo |
 | `deploy/`, `scripts/` | systemd unit for the server; gate, version, screenshot and BAD ACTOR scripts |

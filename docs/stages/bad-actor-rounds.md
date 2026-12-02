@@ -7,6 +7,8 @@ Rules:
 - A large stage that touches the runtime, memory, sandbox, capabilities or the compiler's safety checks gets its round before merge, unless the owner says otherwise.
 - A round lists its changes (commit ranges), gets one report `docs/stages/rounds/<date>-<n>.md`, and every finding becomes a regression test.
 
+Every brief for a round also contains the two documentation lines of [../process/documentation-is-done.md](../process/documentation-is-done.md#bad-actor-brief): "docs match code" (a false statement in a named document is a medium finding) and "`node scripts/check-docs.mjs` passes".
+
 ## Waiting for a round
 
 | Change | Merged | Why it waits | Planned round |
@@ -22,3 +24,15 @@ Everything listed here before 2026-11-27 was covered by round 2026-11-27-1 (belo
 | 8.M-link round 2 | gemini-rtlink d6b6afd | Opus | docs/stages/8.M-link/bad-actor-2.md (fixed in dab81b0, merged a17d1ef) |
 | 2026-11-27-1 | 8.Spec+8.Sec+8.Fix, 8.Std v0 (Opus pass), OxiPerf v0, 0bd281a, d624ff5, 31e8075, demo CSS | Opus | [rounds/2026-11-27-1.md](rounds/2026-11-27-1.md): 0 high, 3 medium (R1-03, R1-04, R1-40), 10 low; fixes on branches gemini-fixspecsec 3de5e9e, ba-round1 a0ed1ab |
 | 2026-11-27-2 | sites-deploy workflow c137360, fixes of round 2026-11-27-1 | Sonnet + Opus advisor | [rounds/2026-11-27-2.md](rounds/2026-11-27-2.md): 1 medium (R2-10), 4 low, 1 info; all fixed in 4ae4707 |
+| 8.S1 + U.S1 | gemini-s1 f9b8d66 (merged bf955f8) | Opus | [8.S1/bad-actor.md](8.S1/bad-actor.md), fixes [8.S1/fixes.md](8.S1/fixes.md) |
+| gui-fixes, U.Archaic A0-A5, U.Scroll + U.ChatDemo | 2026-11-30 | Opus | [gui-fixes](gui-fixes/bad-actor-2026-11-30.md), [U.Archaic](U.Archaic/bad-actor-2026-11-30.md), [U.Scroll](U.Scroll/bad-actor-2026-11-30.md) |
+| 8.Widen | 74ba46d (merged e240781) | Opus | [8.Widen/bad-actor.md](8.Widen/bad-actor.md) |
+| 8.Perf slice 1 | 4ff4e48 (merged 32aff7a) | Opus | [8.Perf/bad-actor.md](8.Perf/bad-actor.md) |
+| 8.2b slice 1 | 0e4f189 (merged 5224098) | Opus | [8.2b/bad-actor-slice1.md](8.2b/bad-actor-slice1.md) |
+| 8.N slice 1, rounds 1 and 2 | f139cb7, 69f1fce | Opus | [8.N/bad-actor-slice1.md](8.N/bad-actor-slice1.md), [8.N/bad-actor-slice1-r2.md](8.N/bad-actor-slice1-r2.md) |
+| 8.Lim | 2787738 (merged 15ac7d5) | Opus | [8.Lim/bad-actor-2026-12-01.md](8.Lim/bad-actor-2026-12-01.md) (L-01..L-08 fixed) |
+| 5.3 + 5.4 | 764a3cf (merged f0025f6) | Opus | [5.3/bad-actor-2026-12-01.md](5.3/bad-actor-2026-12-01.md) |
+| 8.N slice 2 | merged 87cbc33 | Opus | [8.N/bad-actor-slice2.md](8.N/bad-actor-slice2.md) (no bypass, five low findings fixed) |
+| 8.Draw + U.Rive (combined) | merged a3bef16 | Opus | [8.Draw/bad-actor.md](8.Draw/bad-actor.md) (2026-12-02: D-01..D-12, R-01) |
+
+Not yet attacked: 8.Blog (merged fde8d35; see the status table), U.Stream and the OxiUI items still `todo`.

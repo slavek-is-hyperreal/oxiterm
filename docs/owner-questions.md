@@ -12,6 +12,16 @@ Stan: 2026-11-26 wieczór. Otwarte zostały:
 - **Q-OB-4** Czy model może sam uruchamiać kod (warunek C3) w v0.1. **Sugestia:** tak.
 - **Q-OB-5** AssemblyScript jako drugie porównanie. **Sugestia:** po pierwszym raporcie.
 
+## H. Audyt dokumentacji 2026-12-02 (Q-AUD-1..7 odpowiadają Q1-Q7 raportu; pełne opcje: [process/doc-audit-2026-12-02.md](process/doc-audit-2026-12-02.md))
+
+- **Q-AUD-1** Znaki bidi/niewidoczne w kodzie: D-30 mówi „błąd”, kod daje ostrzeżenie `W0003`. **Sugestia:** błąd (nowy kod `E`), przed wydaniem 0.0.5.
+- **Q-AUD-2** `defer` nie jest słowem zarezerwowanym, a D-35 kazało je zarezerwować w 8.Fix. **Sugestia:** zarezerwować teraz.
+- **Q-AUD-3** D-45 (tłumaczenia komunikatów kompilatora, argumenty w JSON) nie ma żadnego etapu ani kodu. **Sugestia:** mały etap `8.Msg` przed dalszymi polskimi lekcjami.
+- **Q-AUD-4** O-25 (GUI domyślne w przeglądarce, serwer decyduje o trybie) nie jest zaimplementowane i nie ma etapu. **Sugestia:** etap `U.Mode` po U.Stream.
+- **Q-AUD-5** Telemetria: D-35 „tylko ręczna”, D-46 „liczniki anonimowe z opt-out” na stronie kursu. **Sugestia:** oba obowiązują, z zapisanym zakresem (narzędzie `oxi` / strona kursu).
+- **Q-AUD-6** Kto implementuje: D-31 (Gemini domyślnie) a zasady robocze (Sonnet z advisorem). **Sugestia:** jedna reguła: Gemini gdy ma limit, inaczej Sonnet z advisorem; BAD ACTOR, bezpieczeństwo i merge zawsze Claude.
+- **Q-AUD-7** Zmiana nazw (warstwa 2, crate `oxiterm-*` na `oxiui-*`) razem z podziałem repozytorium (O-28) czy osobno (O-27, punkt 12 kolejności). **Sugestia:** razem, jedna operacja.
+
 ## Do uzupełnienia przez twórcę
 
 - **Dedykacja in memoriam** na stronie domowej: tekst i imię nauczycielki (dziś puste miejsca; strona pokaże dedykację dopiero, gdy je wpiszesz).

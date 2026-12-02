@@ -168,3 +168,5 @@ jobs:
       run: node scripts/check-wasm-bundles.mjs
     - name: No local machine paths in tracked files
       run: scripts/check-no-local-paths.sh
+    - name: Documentation matches the roadmap tables, registry and repo
+      run: node scripts/check-docs.mjs
