@@ -343,7 +343,7 @@ pub fn render(m: &Value, s: &Value) -> String {
     }
     if !metering.is_empty() {
         let _ = writeln!(o, "\n## Cost of fuel metering (D-50)\n");
-        let _ = writeln!(o, "`oxiscript-wasmi` over `oxiscript-wasmi-nofuel` (the same engine built without fuel metering; measurement only, never a runtime mode). Median ratio of the pooled iteration medians, no interval: use it to see the size, not to rank. D-50 keeps fuel always on if the overhead is below about 3%.\n");
+        let _ = writeln!(o, "`oxiscript-wasmi` over `oxiscript-wasmi-nofuel` (the same engine built without fuel metering; measurement only, never a runtime mode). Both rows use the same plain call path (no wall-clock slicing: `call_wall_micros` is 0), so the ratio is the cost of metering alone. Median ratio of the pooled iteration medians, no interval: use it to see the size, not to rank. D-50 keeps fuel always on if the overhead is below about 3%.\n");
         let _ = writeln!(o, "| workload | wasmi ms | wasmi without fuel ms | metered / unmetered |\n|---|---:|---:|---:|");
         for (b, m, n) in &metering {
             let _ = writeln!(o, "| {b} | {} | {} | {:.3}x |", sig(*m), sig(*n), m / n);
