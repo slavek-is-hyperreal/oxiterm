@@ -20,5 +20,7 @@ Owner decisions collected on 2026-11-30 and 2026-12-01. They apply to the lead a
 
 ## Background work of agents
 
+* GitHub API budget: 5000 requests per hour for the whole account, shared by every agent (2026-12-02: five agents polling `gh run watch` with the default interval exhausted it). Wait for runs with `gh run watch <id> --interval 300` (or a loop with `sleep 300` and one `gh run view` per round), never the default 3 s interval, and never several watchers on the same run.
+
 * An agent never waits for hours on its own background shells. If a step takes much longer than its last known duration, look at the process (CPU, children, log tail) and stop it if it is hung.
 * When an agent has reported, it ends: no servers, monitors or browser runs left behind.
