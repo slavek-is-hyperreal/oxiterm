@@ -6,7 +6,7 @@ Owner request 2026-12-02, after an audit found a stage section saying "todo" whi
 
 A stage (or a slice of a stage) merges to `main` only together with these edits, in the same merge:
 
-1. **Status table.** The row in `docs/roadmap/oxiscript.md` section 3.1 or `docs/roadmap/oxiui.md` (status table): status word, and the Merged cell as `YYYY-MM-DD, <7-hex hash of the merge commit>`. The merge hash is not known before the merge: write it in the merge commit's follow-up docs commit on the same branch push (or amend the merge before it is pushed), never "later".
+1. **Status table.** The row in `docs/roadmap/oxiscript.md` section 3.1 or `docs/roadmap/oxiui.md` (status table): status word, and the Merged cell as `YYYY-MM-DD, <7-hex hash of the merge commit>`. A commit cannot contain its own hash, so the flow is: on the stage branch (and in its gate run) the row stays `in-progress`; after the merge a docs commit sets `done` and `YYYY-MM-DD, <hash of the merge commit>`, and it is pushed together with the merge, never "later". `check-docs.mjs` fails a `done` row without a hash.
 2. **Stage section.** The heading's `(status ...)` and the `Status:` line of the same block. `scripts/check-docs.mjs` fails when they disagree with the table. A section may carry more detail than the table, never a different status word.
 3. **Done and in-progress lists.** Section 3 (Done) of the roadmap, section 4 (In progress) and the "Full order" list of `oxiscript.md` section 5.1: a finished stage leaves the in-progress list.
 4. **CHANGELOG.md.** An entry under `## Unreleased` for every change a user can see (a language rule, a flag, a code, a capability, a page element). The top released heading must equal the crate version (`check-docs.mjs`).

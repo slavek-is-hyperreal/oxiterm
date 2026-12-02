@@ -58,7 +58,7 @@ function parseTables(md) {
   return out;
 }
 const stripAnchors = (s) => s.replace(/<a id="[^"]*"><\/a>/g, '').trim();
-const norm = (s) => { s = s.toLowerCase(); return /^done\b/.test(s) ? 'done' : /^in[- ]progress|^in review/.test(s) ? 'in-progress' : /^todo/.test(s) ? 'todo' : /^idea/.test(s) ? 'idea' : /^blocked/.test(s) ? 'blocked' : /^conditional/.test(s) ? 'conditional' : s.split(/[ ,;(]/)[0]; };
+const norm = (s) => { s = s.replace(/[*_`]/g, '').trim().toLowerCase(); return /^done\b/.test(s) ? 'done' : /^in[- ]progress|^in review/.test(s) ? 'in-progress' : /^todo/.test(s) ? 'todo' : /^idea/.test(s) ? 'idea' : /^blocked/.test(s) ? 'blocked' : /^conditional/.test(s) ? 'conditional' : s.split(/[ ,;(]/)[0]; };
 const slug = (h) => h.toLowerCase().replace(/<[^>]*>/g, '').replace(/[`*_]/g, (c) => (c === '_' ? '_' : '')).replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-');
 
 // ---------------------------------------------------------------- status
@@ -80,6 +80,8 @@ function statusCheck(file) {
     const paren = par.length ? par[par.length - 1] : '';
     let body = null;
     for (let j = i + 1; j < lines.length && !/^#{2,5} /.test(lines[j]); j++) { const sm = /^(?:- )?\*{0,2}Status\*{0,2}:\s*(.*)$/.exec(lines[j]); if (sm) body = sm[1]; else { const s2 = /Status:\s*(todo|in progress|in-progress|done|idea|blocked)/i.exec(lines[j]); if (s2 && !body && /^- /.test(lines[j]) && /Depends on|Status/.test(lines[j])) body = s2[1]; } }
+    const want = 's-' + id.toLowerCase().replace(/\./g, '-');
+    if ((table.has(id) || /^(8|U)\./.test(id)) && !(lines[i - 1] || '').includes(`id="${want}`) && !(lines[i - 2] || '').includes(`id="${want}`)) add('status', `${file}:${i + 1}: stage heading ${id} has no anchor <a id="${want}"></a> (links to #${want} would break)`);
     heads.set(id, { line: i + 1, paren, body, title: rest });
   }
   for (const [id, row] of table) {
