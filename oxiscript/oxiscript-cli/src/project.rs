@@ -15,102 +15,8 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Mutex;
 
-pub const MANIFEST: &str = "oxi.toml";
-
-/// Parsed `oxi.toml` (only what the tools need today).
-#[derive(Debug, Clone, Default)]
-#[allow(dead_code)] // `version` is not read yet
-pub struct Manifest {
-    pub name: String,
-    pub version: String,
-    /// `host:` interfaces `main` receives, in parameter order (`host:log@1`).
-    pub needs: Vec<String>,
-    /// Optional default compilation target (`[package] target = "web"`); `--target` overrides it.
-    pub target: Option<oxiscript_abi::target::Target>,
-    /// Rust crates the program may link (`[rust] crates = ["regex", "./crates/geom"]`): the conscious opt-in
-    /// (8.N slice 2). Import specs without the `rust:` prefix; empty when the table is absent.
-    pub rust_crates: Vec<String>,
-    /// `[limits]`: the resource request of the project (stage 8.Lim). A request, never a grant.
-    pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
-}
-
-/// Keys `[package]` understands (`edition` is accepted for the templates, not yet used).
-const KNOWN_PACKAGE_KEYS: &[&str] = &["name", "version", "edition", "needs", "target"];
-
-pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
-    let t: toml::Table = text.parse().map_err(|e| format!("{e}"))?;
-    let pkg = t
-        .get("package")
-        .and_then(toml::Value::as_table)
-        .ok_or("missing [package] table")?;
-    // Unknown keys are ignored but reported (a wrong-case `Target` must not pass silently).
-    for k in t.keys().filter(|k| !matches!(k.as_str(), "package" | "rust" | "limits")) {
-        note(format!("{MANIFEST}: unknown table `[{k}]` is ignored"));
-    }
-    for k in pkg.keys().filter(|k| !KNOWN_PACKAGE_KEYS.contains(&k.as_str())) {
-        note(format!(
-            "{MANIFEST}: unknown key `{k}` in [package] is ignored (known: {})",
-            KNOWN_PACKAGE_KEYS.join(", ")
-        ));
-    }
-    let get = |k: &str| -> Result<String, String> {
-        pkg.get(k)
-            .and_then(toml::Value::as_str)
-            .map(str::to_string)
-            .ok_or(format!("[package] needs a string `{k}`"))
-    };
-    let mut needs = Vec::new();
-    if let Some(v) = pkg.get("needs") {
-        let arr = v.as_array().ok_or("[package] `needs` must be an array of strings")?;
-        for x in arr {
-            needs.push(
-                x.as_str()
-                    .ok_or("`needs` must be an array of strings")?
-                    .to_string(),
-            );
-        }
-    }
-    let target = match pkg.get("target") {
-        None => None,
-        Some(v) => {
-            let s = v.as_str().ok_or("[package] `target` must be a string")?;
-            Some(oxiscript_abi::target::Target::parse(s).ok_or(format!("[package] `target` is `{s}`, expected device, web or server"))?)
-        }
-    };
-    let mut rust_crates = Vec::new();
-    if let Some(r) = t.get("rust") {
-        let r = r.as_table().ok_or("[rust] must be a table")?;
-        for k in r.keys().filter(|k| k.as_str() != "crates") {
-            note(format!("{MANIFEST}: unknown key `{k}` in [rust] is ignored (known: crates)"));
-        }
-        if let Some(v) = r.get("crates") {
-            for x in v.as_array().ok_or("[rust] `crates` must be an array of strings")? {
-                let c = x.as_str().ok_or("[rust] `crates` must be an array of strings")?;
-                let c = c.strip_prefix("rust:").unwrap_or(c);
-                if c.is_empty() || c.len() > 128 || !c.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/')) {
-                    return Err(format!("[rust] `crates` entry {c:?} is not a crate name (letters, digits, _ - . /)"));
-                }
-                if !rust_crates.iter().any(|e| e == c) {
-                    rust_crates.push(c.to_string());
-                }
-            }
-        }
-    }
-    let limits = match t.get("limits") {
-        None => None,
-        Some(v) => crate::limits::parse_table(v.as_table().ok_or("OXS-E0430: `limits` must be a table: [limits]")?)?,
-    };
-    Ok(Manifest {
-        limits,
-        name: get("name")?,
-        version: get("version")?,
-        needs,
-        target,
-        rust_crates,
-    })
-}
+pub use crate::manifest::{note, notes, parse_manifest, Manifest, MANIFEST};
 
 /// Source files larger than this are refused (a clean diagnostic, never an allocation failure).
 pub const MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
@@ -118,27 +24,6 @@ pub const MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
 pub const MAX_IDL_BYTES: u64 = 1024 * 1024;
 /// `oxi.toml` larger than this is refused.
 pub const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
-
-static NOTES: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-/// Tell the user (stderr, once) and remember for the JSON `notes` field that something was skipped
-/// or replaced. Notes never change the exit code.
-pub fn note(msg: String) {
-    let msg = oxiscript_abi::sanitize::sanitize_terminal(&msg);
-    let mut n = NOTES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !n.contains(&msg) {
-        {
-            use std::io::Write;
-            let _ = writeln!(std::io::stderr().lock(), "note: {msg}");
-        }
-        n.push(msg);
-    }
-}
-
-/// Notes collected so far (for the JSON report).
-pub fn notes() -> Vec<String> {
-    NOTES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
-}
 
 /// Why a file was not read.
 pub enum ReadError {
