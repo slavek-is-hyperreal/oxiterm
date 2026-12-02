@@ -33,7 +33,7 @@ pub static SIGNALLED: AtomicBool = AtomicBool::new(false);
 /// Opens the controlling terminal (or `path`) and checks it is a Linux VT.
 fn open_tty(path: Option<&str>) -> Result<File, String> {
     let p = path.unwrap_or("/dev/tty");
-    let f = OpenOptions::new().read(true).write(true).open(p).map_err(|e| format!("{p}: {e}"))?;
+    let f = OpenOptions::new().read(true).write(true).open(p).map_err(|e| format!("{p}: {e} (run from the text console, or use --no-vt for a test over SSH)"))?;
     let mut mode: libc::c_int = 0;
     // SAFETY: KDGETMODE writes one int through the pointer to a valid local.
     if unsafe { libc::ioctl(f.as_raw_fd(), KDGETMODE as libc::Ioctl, &raw mut mode) } != 0 {
