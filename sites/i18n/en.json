@@ -563,9 +563,11 @@
         "lottie": "Lottie animation",
         "lottieAlt": "A ringing bell, a Lottie animation",
         "lottieHint": "Plays by itself.",
-        "rive": "Procedural toggle (Rive slot)",
-        "riveAlt": "A toggle switch drawn procedurally by the engine; the .riv file is a placeholder stub, not real Rive artwork",
-        "riveHint": "Click the switch."
+        "rive": "Rive animation",
+        "riveAlt": "A knight, a real Rive file (state machine) played by the Rive runtime",
+        "riveWalk": "[ walk ]",
+        "riveStop": "[ stop ]",
+        "riveHint": "The button changes the state machine's input."
       },
       "ssh": {
         "title": "The same page over SSH",
