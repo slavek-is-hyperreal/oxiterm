@@ -235,7 +235,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.IO | todo | — |
 | 8.Lim | done | 2026-12-01, 15ac7d5 |
 | 8.Draw | done (BAD ACTOR round 2026-12-02, see docs/stages/8.Draw/bad-actor.md) | 2026-12-02, a3bef16 |
-| 8.Fuzz | done (cargo-fuzz, 6 targets, nightly fuzz-coverage.yml; first runs found nothing) | 2026-12-02 |
+| 8.Fuzz | done (cargo-fuzz, 6 targets, nightly fuzz-coverage.yml; first runs found nothing) | 2026-12-02, 8ba1001 |
 | 8.W2 | in-progress (old course done 2026-11-30, 398a9f3; course v2 slices 0-2 merged 2026-12-01, fb0b57a; more lessons todo) | 2026-12-01, fb0b57a |
 | 8.W2d | done (lessons KD.1-KD.4 and AD.1-AD.4 woven into course v2, image grading) | 2026-12-02, 25090a9 |
 | 8.W3 | todo | — |
@@ -387,14 +387,14 @@ Documentation and spec decisions that the merged stages left inconsistent. Doc f
 - Gate: closure list complete; `cargo test -p oxiscript-cli` compiles every `oxs` block; `python3 -I oxiscript/oxiscript-cli/tools/sync_docs.py` leaves no diff. Depends on: none (reasonably after [8.M-link](#s-8-m-link) for the ir/abi notes). Status: done, merged 2026-11-27 (74bf3aa, release 0.0.3).
 
 <a id="s-8-fuzz"></a>
-#### 8.Fuzz Coverage-guided fuzzing (in-progress)
+#### 8.Fuzz Coverage-guided fuzzing (done)
 
 Today's "fuzz" is mostly fixed-seed property tests; the seed rotation of those is a separate task. This stage adds real coverage-guided fuzzing (owner 2026-12-02): cargo-fuzz / libFuzzer with AddressSanitizer in `fuzz/` (outside the workspace; the nightly toolchain is needed only there).
 - Targets: OxiScript parser plus format round trip, checker, `oxi.toml` manifest, the OxiUI display-list wire decoder, the Rive header validator, the THTML parser. Seeds from the repository's examples, dictionaries for the tokens; limits per input (length, 1 s, 2 GiB).
 - Nightly workflow `fuzz-coverage.yml`: one job per target, about 20 minutes, corpus cached per target so each night continues from the last; a crash uploads the input and the log and fails the job.
 - Every finding: minimised, a regression test in the owning crate, fixed or recorded in `docs/stages/8.Fuzz/findings.md`.
 - Later: more targets (lowering, IDL, TCSS, wasm module loader), a cmin step for the cached corpus.
-- Gate: all targets run 60 s locally and 120 s in CI without an open finding; nightly green. Depends on: none. Status: in-progress.
+- Gate: all targets run 60 s locally and 120 s in CI without an open finding; nightly green. Depends on: none. Status: done (merged 2026-12-02, 8ba1001).
 
 <a id="s-8-sec"></a>
 #### 8.Sec Hardening backlog (done 2026-11-27, 74bf3aa)
@@ -666,10 +666,10 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Course v2, adults, slice 5 and part of 7 written: the placement survey (`/course/adults/start/`, 12 items = 5 self-report + 7 predictions, routes A0 / A1 / fast, the route only in the address) and 10 lessons, A0.1-A0.5 and A1.1-A1.5 (plan A1.3 split in three: accumulator, counter with `%` and `/`, filter plus accumulator). Every step gives a reason for every answer (`why`, `slip`), CI enforces it for the adult course. Open: A4 and the programmers' page (the fast route points to the differences page), telemetry, tests on real novices.
 
 <a id="s-8-w2d"></a>
-#### 8.W2d Course with drawing (in progress; owner 2026-11-30, D-43)
+#### 8.W2d Course with drawing (done; owner 2026-11-30, D-43)
 
 - Scope: the drawing version of levels 0-2 on top of [8.Draw](#s-8-draw): level 0 turtle and shapes (variables, loops), level 1 animation (a bouncing ball: functions, `struct`), level 2 a small game (Pong or Snake: input, `Result`, tests); exercises graded by tests and by comparing the drawn image; PL and EN.
-- Gate: every example and solution compiles and draws identically in CI. Depends on: [8.W2](#s-8-w2) (text version first), [8.Draw](#s-8-draw) (done). Status: in progress (lessons KD.1-KD.4 and AD.1-AD.4 written on a branch, being woven into course v2).
+- Gate: every example and solution compiles and draws identically in CI. Depends on: [8.W2](#s-8-w2) (text version first), [8.Draw](#s-8-draw) (done). Status: done (lessons KD.1-KD.4 and AD.1-AD.4 woven into course v2 with image grading, merged 2026-12-02, 25090a9; struct/class/f64 inserts for AD in progress).
 
 <a id="s-8-w3"></a>
 #### 8.W3 Course levels 3-5 and OxiScript driving an OxiUI page (todo)
