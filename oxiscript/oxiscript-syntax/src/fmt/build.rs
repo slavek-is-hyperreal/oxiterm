@@ -1390,10 +1390,10 @@ impl<'a> Builder<'a> {
                 let lhs = finish_run(&mut first, run.take());
                 first = vec![lhs];
             }
-            let is_access = matches!(
-                node.kind,
-                ExprKind::Member { .. } | ExprKind::Index { .. } | ExprKind::Call { .. }
-            );
+            // Only a member access is ambiguous (`f()?.y` reads as optional chaining). A call or
+            // an index needs no parentheses: `f()?(x)`, `f?<T>(x)` and `v?[i]` re-parse as the
+            // access of the `?`-expression (found by the nightly fuzz seed, `identity?<i32>(5)`).
+            let is_access = matches!(node.kind, ExprKind::Member { .. });
             if prev_try && is_access {
                 // `f()?.y` would read as optional chaining: spell `(f()?).y`
                 let inner = std::mem::take(&mut first);

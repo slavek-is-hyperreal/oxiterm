@@ -203,7 +203,11 @@ fn generated_programs_never_panic() {
     }
     let (ok, bad) = check_all(inputs);
     // the generator is deliberately sloppy, but not all programs may be rejected nor all accepted
-    assert!(bad > 0 && ok > 0, "ok={ok} bad={bad}");
+    // (generator calibration: only for the fixed default seed; the property under test is "no
+    // panic", and a fresh OXI_FUZZ_SEED may draw a batch the checker rejects entirely)
+    if fuzz_seed::base().is_none() {
+        assert!(bad > 0 && ok > 0, "ok={ok} bad={bad}");
+    }
 }
 
 #[test]
