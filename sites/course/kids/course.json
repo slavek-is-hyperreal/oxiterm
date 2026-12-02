@@ -6,8 +6,8 @@
     "pl": "Kurs dla młodych"
   },
   "text": {
-    "en": "For ages 11 to 14, after a first meeting with Scratch-like programming. Short steps, a game world, no survey. In preparation: levels K1 (variables and numbers) and K2 (decisions) are ready; loops and functions come next. An optional drawing track KD (a turtle: lines, loops, variables and functions) starts after the first lesson.",
-    "pl": "Dla wieku 11-14 lat, po pierwszym spotkaniu z programowaniem w stylu Scratcha. Krótkie kroki, świat gry, bez ankiety. W przygotowaniu: poziomy K1 (zmienne i liczby) oraz K2 (decyzje) są gotowe, pętle i funkcje powstaną dalej. Dodatkowa ścieżka rysowania KD (żółw: linie, pętle, zmienne i funkcje) zaczyna się po pierwszej lekcji."
+    "en": "For ages 11 to 14, after a first meeting with Scratch-like programming. Short steps, a game world, no survey. Ready: levels K1 (variables and numbers) and K2 (decisions), and the optional drawing track KD (a turtle: lines, loops, variables and your own commands), which you can start after the first lesson. Loops with sums and counting, and more functions, come next.",
+    "pl": "Dla wieku 11-14 lat, po pierwszym spotkaniu z programowaniem w stylu Scratcha. Krótkie kroki, świat gry, bez ankiety. Gotowe: poziomy K1 (zmienne i liczby) oraz K2 (decyzje) i dodatkowa ścieżka rysowania KD (żółw: linie, pętle, zmienne i własne polecenia), którą można zacząć po pierwszej lekcji. Pętle z sumami i zliczaniem oraz kolejne funkcje powstaną dalej."
   },
   "levels": {
     "K1": {
