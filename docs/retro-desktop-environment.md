@@ -76,58 +76,7 @@ OxiTerm's architecture provides an ideal foundation for a retro desktop environm
 > **Status (2026-11-26):** items 1 to 3 below (absolute/fixed positioning, z-index, window dragging) shipped in OxiTerm 0.6.0 (`CHANGELOG.md`); the "current limitation" lines describe the code before that. Item 4 (focus manager, `Alt+Tab`, launcher key) is not implemented: it belongs to stage U.OxiDE in [roadmap/oxiui.md](roadmap/oxiui.md). The blueprint as a whole is rewritten against 7.2b and U.OxiDE in that stage.
 
 1. **Absolute & Fixed Positioning (`position: absolute / fixed`):**
-   - *Current limitation:* All containers are standard Flexbox flow. There is no `position: absolute`, `position: fixed`, or explicit `top`, `bottom`, `left`, `right`.
-   - *Required change:* Extend `oxiterm_proto::style::ComputedStyle` with `position: PositionType` and offsets. Pass `Position::Absolute` to Taffy tree nodes. This allows floating windows, dropdown menus, context menus, tooltips, and taskbars to be anchored precisely.
-
-2. **Z-Index & Stacking Context (`z-index`):**
-   - *Current limitation:* Nodes are rendered in strict preorder DOM traversal. An element cannot be elevated above its siblings or ancestors without altering the tree.
-   - *Required change:* Add `z_index: i32` to `ComputedStyle`. Sort layout nodes into stacking layers before rendering and hit-testing so focused windows render on top.
-
-3. **Window Dragging & Dynamic Resizing:**
-   - *Current limitation:* Mouse movement only tracks hover states; there is no dragging or resize interaction model.
-   - *Required change:* Implement pointer capture and drag-state tracking. When the mouse clicks on a window titlebar or border handle, pointer delta moves mutate window `(left, top, width, height)` coordinates.
-
-4. **Focus Management & Global Accelerators:**
-   - *Current limitation:* Only `<input>` elements handle focus, and there is no Tab cycling or window switching.
-   - *Required change:* Implement `FocusManager` supporting:
-     - `Alt+Tab` / `Alt+Shift+Tab`: Cycle active top-level windows.
-     - `Super` / `Windows Key`: Open/close application launcher menu.
-     - `Tab` / `Shift+Tab`: Traverse focusable widgets within the active window.
-
----
-
-### 3.2 Display Backends & Hardware I/O
-
-Currently, OxiTerm requires either an external terminal emulator connected via SSH or a modern web browser running WASM over WebSockets. A standalone desktop environment must output directly to local hardware:
-
-1. **Linux Virtual Console (Direct TTY / Raw Termios):**
-   - Put the local console (`/dev/tty1` or running terminal) into raw mode using `termios`.
-   - Enable SGR 1006 mouse tracking and Kitty Keyboard protocol directly over standard I/O.
-   - Zero network or encryption overhead; instantaneous local response.
-
-2. **Direct Linux Framebuffer (`/dev/fb0`):**
-   - Memory-map (`mmap`) `/dev/fb0`.
-   - Implement a built-in bitmap font blitter (e.g., 8x16 VGA console font, Terminus, or Unifont) converting `CellBuffer` cells into framebuffer pixels.
-   - Allows running completely without X11 or Wayland on hardware from the 1990s and 2000s.
-
-3. **DRM/KMS Dumb Buffers (`/dev/dri/card0`):**
-   - Initialize direct kernel mode setting via `libdrm` dumb buffers.
-   - Provides hardware page-flipping (`drmModePageFlip`) with zero tear without needing an X server or Wayland compositor.
-
-4. **Direct Linux Input Drivers (`evdev` & GPM):**
-   - When running on `/dev/fb0` or DRM/KMS without an underlying terminal emulator, read keyboard and mouse events directly from `/dev/input/event*` or GPM mouse repeater (`/dev/gpmdata`).
-
----
-
-### 3.3 Server & Runtime Architecture (`oxiterm-server`)
-
-1. **Local IPC via Unix Domain Sockets:**
-   - *Current limitation:* IPC relies solely on HTTP POST over TCP (`OXITERM_APP_SERVER`).
-   - *Required change:* Replace TCP network sockets with a local Unix Domain Socket (e.g., `/run/user/$UID/oxide.sock`) for microsecond-latency local IPC.
-
-2. **Event-Driven Sleep vs. Busy Polling:**
-   - *Current limitation:* The event loop ticks every 16 ms while an animation, drag or media is active and once per 1000 ms when idle (`EventLoop::next_deadline` never returns `None` yet), so an idle session still wakes once a second. On battery-powered vintage laptops (e.g., ThinkPad T40/X60), this wastes battery and prevents deep CPU C-states.
-   - *Required change (stage U.Idle):* Replace the 1000 ms idle timeout with pure event-driven blocking (`select!` on input channels and timers), waking up only when hardware input arrives or an active animation ticks.
+   - *Done (stage U.Idle, merged 2026-11-29, 1dc6529):* the event loop ticks every 16 ms while an animation, drag or media is active, and `EventLoop::next_deadline` returns `None` when nothing is pending, so an idle session has no periodic wake-up (the server driver sleeps until the 600 s session idle limit, browser local mode arms no timer). Hardware input still wakes it immediately. Battery and C-state measurements on real vintage laptops are not made yet.
 
 3. **Process Supervision & Application Launcher:**
    - Add an XDG `.desktop` entry scanner to build the application menu from `/usr/share/applications/`.

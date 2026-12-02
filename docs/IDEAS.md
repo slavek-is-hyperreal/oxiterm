@@ -16,7 +16,7 @@ Status column: the stage ids refer to the roadmaps in [roadmap/](roadmap/README.
 | **6. OxiUI** | One THTML/TCSS source → TUI, web canvas, native GPU window, mobile; server-driven and local modes | Phases 0–6, 7.1, 7.2, 7.6, 5.2 done; rest: [roadmap/oxiui.md](roadmap/oxiui.md) | [docs/roadmap/oxiui.md](roadmap/oxiui.md) |
 | **7. OxiScreens** | Many dumb networked screens (tablets, ESP32 LCD, e-ink) driven by one home server; Home Assistant bridge; server-side 3D | Blueprint; stage [U.Screens](roadmap/oxiui.md#s-u-screens) (waits for hardware) | [docs/iot-screens.md](iot-screens.md) |
 | **8. Server-rendered high-risk surfaces** | Login, PIN and payment screens with no DOM and no secrets in the browser | Idea: [U.Secure](roadmap/oxiui.md#s-u-secure) | [#8](#8-server-rendered-high-risk-surfaces-zero-dom-zero-secrets-in-the-browser) |
-| **9. OxiScript** | General-purpose typed language compiled to WebAssembly, OxiUI as first host | 0.0.1 released; stages in [roadmap/oxiscript.md](roadmap/oxiscript.md) | [docs/oxiscript/](oxiscript/grammar.md) |
+| **9. OxiScript** | General-purpose typed language compiled to WebAssembly, OxiUI as first host | 0.0.4 released (tags `oxiscript-v0.0.1` to `-v0.0.4`); stages in [roadmap/oxiscript.md](roadmap/oxiscript.md) | [docs/oxiscript/](oxiscript/grammar.md) |
 | **10. 3D in OxiUI** | Three tiers of server-driven 3D, GPU path in local mode | Draft, not scheduled: [9.1-9.4](roadmap/oxiui.md#s-9-1) | [roadmap/oxiui.md](roadmap/oxiui.md#s-9-1) |
 | **11. Terminal+ concept documents** | The original Terminal+ specification and amendment | Historical, superseded by the roadmaps | [docs/history/](history/) |
 

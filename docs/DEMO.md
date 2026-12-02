@@ -31,7 +31,7 @@ The showcase features interactive tabs (e.g. **Home**, **Media Showcase**, **Int
 ### 3. Active Lottie Vector Ticker (`assets/bell.json`)
 - Runs a vector bell loop animation.
 - While an animation, a transition, a drag or media is active, the core asks for a tick every 16 ms (about 60 FPS) for smooth playback.
-- When nothing is active the session ticks once a second (1000 ms idle); removing even that wake-up is stage U.Idle in [roadmap/oxiui.md](roadmap/oxiui.md).
+- When nothing is active the core asks for no tick at all (`next_deadline` is `None`; stage U.Idle, merged 2026-11-29, 1dc6529): an idle session sleeps until input arrives or the 600 s session idle limit expires.
 
 ### 4. Interactive Rive Toggle (`assets/toggle.riv`)
 - Renders an interactive slider toggle component in `examples/demos/media.thtml`.
