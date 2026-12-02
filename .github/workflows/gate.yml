@@ -5,6 +5,8 @@ name: Gate (merge)
 # the Actions tab with a ref. The OxiScript gate (scripts/oxiscript-gate.sh merge) is split into
 # parallel jobs with OXI_GATE_ONLY; the OxiUI crates and the GPU tests (lavapipe) run beside it.
 # Locally only quick checks are needed before pushing the branch.
+# Scope (owner 2026-12-03): a branch that changes only files under sites/ runs just the site build and checks
+# (`sites`) and the cheap repo checks (`licences`); every other change runs everything, `sites` included.
 on:
   push:
     branches: [ "gate/**" ]
@@ -27,7 +29,48 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.s.outputs.full }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        ref: ${{ inputs.ref || github.ref }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Changed paths against main
+      id: s
+      run: |
+        base=$(git merge-base HEAD origin/main 2>/dev/null || true)
+        changed=$( [ -n "$base" ] && git diff --name-only "$base" HEAD || true)
+        echo "changed since $base:"; echo "$changed"
+        # empty diff (gating main itself), no merge base, or anything outside sites/ -> the full gate
+        if [ -n "$changed" ] && ! echo "$changed" | grep -qv '^sites/'; then full=false; else full=true; fi
+        echo "full=$full" | tee -a "$GITHUB_OUTPUT"
+
+  sites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        ref: ${{ inputs.ref || github.ref }}
+        persist-credentials: false
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: gate-sites
+    - name: Install wasm target
+      run: rustup target add wasm32-unknown-unknown
+    - name: Install wasm-pack
+      uses: taiki-e/install-action@227955246ad60c3108fd48f0559ba9a647315c6e # wasm-pack
+    - name: Build and check the sites
+      run: sites/build.sh
+
   oxiscript:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     name: oxiscript ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -68,6 +111,8 @@ jobs:
         if-no-files-found: ignore
 
   oxiui:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     name: oxiui ${{ matrix.crate }} ${{ matrix.flags }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -101,6 +146,8 @@ jobs:
       run: cargo clippy -p ${{ matrix.crate }} ${{ matrix.flags }} --all-targets
 
   gpu:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -128,6 +175,8 @@ jobs:
   # Roadmap 5.3/5.4: the native window client. Window tests run ONLY under Xvfb with Mesa lavapipe
   # (never a real display), see scripts/gui-test.sh.
   gui:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
