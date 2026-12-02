@@ -162,7 +162,7 @@ const CONNECTOR_CONNECTED: u32 = 1;
 fn ioctl<T>(fd: i32, req: libc::c_ulong, arg: &mut T, what: &str) -> Result<(), String> {
     // SAFETY: `arg` is a repr(C) struct matching the kernel struct for `req`; pointers it holds
     // (set by the callers below) point into Vecs that outlive the call.
-    let r = unsafe { libc::ioctl(fd, req, &raw mut *arg) };
+    let r = unsafe { libc::ioctl(fd, req as libc::Ioctl, &raw mut *arg) };
     if r == 0 {
         Ok(())
     } else {

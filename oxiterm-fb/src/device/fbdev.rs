@@ -122,10 +122,10 @@ pub fn present(path: &Path, surface: &Surface, _opt_in: &super::DeviceOptIn) -> 
     // SAFETY: both structs are repr(C) with the sizes of the kernel's `fb_var_screeninfo` /
     // `fb_fix_screeninfo`; the kernel fills them for these read-only queries.
     unsafe {
-        if libc::ioctl(file.as_raw_fd(), FBIOGET_VSCREENINFO, &raw mut var) != 0 {
+        if libc::ioctl(file.as_raw_fd(), FBIOGET_VSCREENINFO as libc::Ioctl, &raw mut var) != 0 {
             return Err(format!("FBIOGET_VSCREENINFO: {}", std::io::Error::last_os_error()));
         }
-        if libc::ioctl(file.as_raw_fd(), FBIOGET_FSCREENINFO, &raw mut fix) != 0 {
+        if libc::ioctl(file.as_raw_fd(), FBIOGET_FSCREENINFO as libc::Ioctl, &raw mut fix) != 0 {
             return Err(format!("FBIOGET_FSCREENINFO: {}", std::io::Error::last_os_error()));
         }
     }
