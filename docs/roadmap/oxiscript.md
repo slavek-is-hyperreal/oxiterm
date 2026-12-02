@@ -235,6 +235,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.IO | todo | — |
 | 8.Lim | done | 2026-12-01, 15ac7d5 |
 | 8.Draw | done (BAD ACTOR round 2026-12-02, see docs/stages/8.Draw/bad-actor.md) | 2026-12-02, a3bef16 |
+| 8.Fuzz | done (cargo-fuzz, 6 targets, nightly fuzz-coverage.yml; first runs found nothing) | 2026-12-02 |
 | 8.W2 | in-progress (old course done 2026-11-30, 398a9f3; course v2 slices 0-2 merged 2026-12-01, fb0b57a; more lessons todo) | 2026-12-01, fb0b57a |
 | 8.W2d | in-progress (lessons KD.1-KD.4, AD.1-AD.4 written on a branch; being woven into course v2) | — |
 | 8.W3 | todo | — |
@@ -385,6 +386,16 @@ Documentation and spec decisions that the merged stages left inconsistent. Doc f
 - `oxi build`/`oxi run` decisions to confirm: default `oxi build` output is relative to the cwd, not the project root; the truncation marker is English [R2-137].
 - Release process: first real use of the version script carry arithmetic and the two JSON snapshots per release (candidate 0.0.2) [R2-96]; `docs/stages` notes made current (0.0.1 tagged, 5.2 blessed) [R2 stale list]; the research document `oxiscript-known-attacks.md` gets a status column per attack (test exists or not) [R3 stale].
 - Gate: closure list complete; `cargo test -p oxiscript-cli` compiles every `oxs` block; `python3 -I oxiscript/oxiscript-cli/tools/sync_docs.py` leaves no diff. Depends on: none (reasonably after [8.M-link](#s-8-m-link) for the ir/abi notes). Status: todo.
+
+<a id="s-8-fuzz"></a>
+#### 8.Fuzz Coverage-guided fuzzing (in-progress)
+
+Today's "fuzz" is mostly fixed-seed property tests; the seed rotation of those is a separate task. This stage adds real coverage-guided fuzzing (owner 2026-12-02): cargo-fuzz / libFuzzer with AddressSanitizer in `fuzz/` (outside the workspace; the nightly toolchain is needed only there).
+- Targets: OxiScript parser plus format round trip, checker, `oxi.toml` manifest, the OxiUI display-list wire decoder, the Rive header validator, the THTML parser. Seeds from the repository's examples, dictionaries for the tokens; limits per input (length, 1 s, 2 GiB).
+- Nightly workflow `fuzz-coverage.yml`: one job per target, about 20 minutes, corpus cached per target so each night continues from the last; a crash uploads the input and the log and fails the job.
+- Every finding: minimised, a regression test in the owning crate, fixed or recorded in `docs/stages/8.Fuzz/findings.md`.
+- Later: more targets (lowering, IDL, TCSS, wasm module loader), a cmin step for the cached corpus.
+- Gate: all targets run 60 s locally and 120 s in CI without an open finding; nightly green. Depends on: none. Status: in-progress.
 
 <a id="s-8-sec"></a>
 #### 8.Sec Hardening backlog (todo)

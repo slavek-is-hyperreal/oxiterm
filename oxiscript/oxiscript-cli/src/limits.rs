@@ -5,7 +5,7 @@
 
 use crate::project::{Manifest, Run};
 use crate::report::{diag_at, Diag};
-use oxiscript_abi::limits::{LimitsRequest, RawValue};
+use oxiscript_abi::limits::LimitsRequest;
 use oxiscript_syntax::ast::ItemKind;
 use oxiscript_syntax::parse_module;
 
@@ -23,27 +23,6 @@ impl Source {
             Source::Manifest => "oxi.toml",
         }
     }
-}
-
-/// `[limits]` of `oxi.toml` into a request. Strict: unknown keys, wrong types, zero, negative and
-/// oversized values are errors (`OXS-E0430`), never silently ignored.
-pub fn parse_table(t: &toml::Table) -> Result<Option<LimitsRequest>, String> {
-    let mut r = LimitsRequest::default();
-    for (k, v) in t {
-        let raw = match v {
-            toml::Value::Integer(i) if *i < 0 => RawValue::Negative,
-            toml::Value::Integer(i) => RawValue::Int(u64::try_from(*i).ok()),
-            toml::Value::String(s) => RawValue::Str(s.clone()),
-            toml::Value::Float(_) => RawValue::Other("a float"),
-            toml::Value::Boolean(_) => RawValue::Other("a boolean"),
-            toml::Value::Datetime(_) => RawValue::Other("a date"),
-            toml::Value::Array(_) => RawValue::Other("an array"),
-            toml::Value::Table(_) => RawValue::Other("a table"),
-        };
-        r.set(k, &raw).map_err(|e| format!("OXS-E0430: [limits]: {e}"))?;
-    }
-    r.validate().map_err(|e| format!("OXS-E0430: [limits]: {e}"))?;
-    Ok(Some(r).filter(|r| !r.is_empty()))
 }
 
 /// The request of the entry module's `main` attribute, if it is valid.

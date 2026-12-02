@@ -1,0 +1,69 @@
+# Coverage-guided fuzzing (stage 8.Fuzz): cargo-fuzz / libFuzzer. This is NOT a member of the root
+# workspace (the empty [workspace] table below), so normal builds, clippy and tests never see it and the
+# nightly toolchain is needed only here. See docs/stages/8.Fuzz/README.md.
+[package]
+name = "oxiterm-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+oxiscript-syntax = { path = "../oxiscript/oxiscript-syntax" }
+oxiscript-check = { path = "../oxiscript/oxiscript-check" }
+oxiscript-abi = { path = "../oxiscript/oxiscript-abi" }
+oxiterm-proto = { path = "../oxiterm-proto" }
+# No native media (rlottie C bindings, resvg): the targets below touch pure parsing code only.
+oxiterm-renderer = { path = "../oxiterm-renderer", default-features = false }
+toml = "0.8"
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "oxs_parse"
+path = "fuzz_targets/oxs_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oxs_check"
+path = "fuzz_targets/oxs_check.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oxs_manifest"
+path = "fuzz_targets/oxs_manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ui_wire"
+path = "fuzz_targets/ui_wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "riv_validate"
+path = "fuzz_targets/riv_validate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "thtml_parse"
+path = "fuzz_targets/thtml_parse.rs"
+test = false
+doc = false
+bench = false

@@ -21,6 +21,7 @@ mod explain;
 mod fmtcmd;
 mod hints;
 mod limits;
+mod manifest;
 mod needs;
 mod newcmd;
 mod project;
