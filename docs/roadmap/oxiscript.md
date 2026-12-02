@@ -217,7 +217,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S4b | todo | — |
 | 8.S4c | todo | — |
 | 8.N | in-progress (slices 1-2 merged, BAD ACTOR rounds done; slice 3: local crates, bindgen) | 2026-12-02, 87cbc33 |
-| 8.Bench | in-progress | harness v0 (dev tier) on branch oxiperf, 2026-11-26 |
+| 8.Bench | in-progress (harness v0 merged; v0.1 and the real TS app todo) | 2026-11-27, a1dd05d |
 | 8.2b | in-progress (slice 1 merged 2026-11-30, 5224098: w2c2 path on the host, native runner, differential tests; see docs/stages/8.2b/implementation-slice1.md) | 2026-11-30, 5224098 |
 | 8.2c | todo | — |
 | 8.3a | todo | — |
@@ -240,7 +240,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.W3 | todo | — |
 | 8.Blog | in-progress (merged 2026-12-01, fde8d35; no BAD ACTOR round recorded yet) | 2026-12-01, fde8d35 |
 | 8.Pub | todo | — |
-| 8.OB | todo | — |
+| 8.OB | todo (blocked on the owner) | — |
 | 8.4a | todo | — |
 | 8.4 | todo | — |
 | 8.5 | todo | — |
@@ -253,17 +253,16 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 <a id="in-progress"></a>
 ## 4. In progress
 
-Three unmerged branches carry work; all other `worktree-agent-*` branches are fully merged (0 commits ahead of `main`, see `consistency.md` for cleanup). Checked with `git log main..<branch>` on 2026-11-26.
+Rebuilt 2026-12-02 from the status table (section 3.1) and `git branch --no-merged main`; `scripts/check-docs.mjs` keeps the stage headings in section 5 equal to the table. The branches `gemini-rtlink`, `gemini-std` and `gemini-memres` that this section used to list are all merged (8.M-link a17d1ef, 8.Std fd7bf41, the memres document d8cb3b7). Five `worktree-agent-*` branches are not merged into `main` (the work of agents that are running or were not finished); no other branch carries unmerged roadmap work. The merged BAD ACTOR findings BL01-BL10 of 8.M-link are closed or owned by a stage: BL06 and BL07 by [8.Perf](#s-8-perf), BL04 by [8.Sec](#s-8-sec).
 
-| Branch (worktree) | Stage | State | What is missing before merge |
-|---|---|---|---|
-| `gemini-rtlink` (3 commits: c5d31f4 feature, da87be6 BAD ACTOR tests, 0cf56d3 merge of targets) | [8.M-link](#s-8-m-link) | Gemini is fixing BAD ACTOR findings BL01-BL10 (`docs/stages/8.M-link/bad-actor.md` on that branch; 18 uncommitted modified files in the worktree) | Fixes of BL01, BL03, BL04, BL06 (as input to 8.Perf), BL08, BL09, BL10; owner/lead decision on the two ABI questions (heap base, trap channel) recorded in `abi.md`; gate run; merge |
-| `gemini-std` (2 commits: 90fa662 pre-review snapshot, b416210 BAD ACTOR tests and report) | [8.Std](#s-8-std) | BAD ACTOR findings BS01-BS08 being fixed by Gemini (report on that branch) | Rebase on `main` (the branch base predates the targets merge; merging it as is would delete `oxiscript-wasm/tests/targets.rs` and a gate step), wait for 8.M-link (f64 text), review, std module resolution from a bundled directory |
-| `gemini-memres` (1 commit e4b9f7d "Gemini draft, unverified") | input of [8.Perf](#s-8-perf) | `docs/research/oxiscript-memory-performance.md` (about 470 lines, plus `oxiscript-runtime/src/runtime.rs` +17 lines) committed on the branch; Opus verifying | Verification pass (claims marked `[estimate]`/`[unverified]` in the document), merge of the document to `main` so that links to it work; the 17-line runtime change must be reviewed separately |
-
-Excerpt of what the memres draft recommends (to be verified, not adopted yet): a slab plus TLSF/talc allocator for small objects, inline Wasm fast paths for `retain`/`release`/`alloc`, Perceus-style elision and reuse, scalar replacement, a collector that allocates nothing. Target stated: 1.1-1.8x of the bump stub fuel against the measured 6.5-10.5x. These numbers are the draft's estimates.
-
-BAD ACTOR findings of 8.M-link, condensed (from the branch file, for tracing into other stages): BL01 collector needs heap headroom (OOM in `deinit`); BL02 cycles inside one host call never collected, OOM path does not collect first; BL03 exported `oxi_rt_init` accepts a heap base inside program data; BL04 embedded runtime contains the builder's absolute cargo path (reproducibility and privacy); BL05 `build.rs` rerun list and nested cargo flags; BL06 fuel 6.5-10.5x of Stub, default 10M fuel allows about 3k allocations per call instead of 25k; BL07 module 58-60 KB versus 3.5-5 KB, compile 3.4-4.5 ms versus 0.7-2.2 ms; BL08 nothing in `oxiscript-runtime` ever calls `oxi_collect_cycles`; BL09 `${f32}` prints the widened f64 text; BL10 lower tests now run Linked only and the debug-only `stale_object` check is absent. BL06 and BL07 are owned by [8.Perf](#s-8-perf), BL08 by [8.M-link](#s-8-m-link) (host collects between events), BL04 by [8.Sec](#s-8-sec), BL10 by [8.M-link](#s-8-m-link).
+| Stage | State |
+|---|---|
+| [8.Perf](#s-8-perf) | slice 1 merged 2026-11-30 (32aff7a); slice 2 (allocation fast path, D-47 order) todo |
+| [8.2b](#s-8-2b) | slice 1 merged 2026-11-30 (5224098); slice 2 (budget counters, D-48, `micro` target) todo |
+| [8.N](#s-8-n) | slices 1-2 merged (167bb32, 87cbc33); slice 3 (local crates, bindgen) todo |
+| [8.Bench](#s-8-bench) | OxiPerf harness v0 and `oxiperf.yml` on `main`; v0.1 todo |
+| [8.W2](#s-8-w2), [8.W2d](#s-8-w2d) | course v2 slices 0-2 merged (fb0b57a); drawing lessons being woven in |
+| [8.Blog](#s-8-blog) | merged 2026-12-01 (fde8d35); its BAD ACTOR round is not recorded yet |
 
 ## 5. Roadmap
 
@@ -275,12 +274,12 @@ Gate rule for the catch-all stages `8.Fix`, `8.Spec`, `8.Sec`: every source id l
 
 Critical path to the first visible result (the old path 8.C -> 8.P -> 8.T -> 8.L -> 8.S1, now with the missing link and the OxiUI side named):
 
-`8.L (done)` -> **`8.M-link`** (in progress) + [U.S1](oxiui.md#s-u-s1) (OxiUI side of the script element) -> **`8.S1`** -> `8.Repo` (owner decides) / `8.S3` (needs hardware, after 2026-12-10).
+`8.L (done)` -> **`8.M-link`** (done) + [U.S1](oxiui.md#s-u-s1) (OxiUI side of the script element, done) -> **`8.S1`** (done) -> `8.Repo` (owner decides) / `8.S3` (needs hardware, after 2026-12-10).
 
 Gate legend: for stages that had an owner row in the old plan (8.S1-8.S5, 8.D, 8.W, 8.Std, 8.Dom, 8.Mem, 8.N, 8.Perf, 8.3a-e) the gate is the owner's text, with amendments marked (8.S4c); gates of stages that are new in this roadmap (8.M-link, 8.Fix, 8.Spec, 8.Sec, 8.0, 8.Bench, 8.2b, 8.2c, 8.S3w, 8.4a, 8.Pub, 8.Repo) and added dependencies (for example 8.N -> 8.Std) are proposals for owner approval.
 
 **Full order agreed with the owner on 2026-12-01 (supersedes the 2026-11-27 order and the waves below; at most three local agents, every language-core stage ends with its own Opus BAD ACTOR):**
-In progress: [8.Lim](#s-8-lim), [8.Draw](#s-8-draw), [8.N](#s-8-n) slice 2, [8.W2](#s-8-w2) course v2.
+Done since this order was agreed: [8.Lim](#s-8-lim) (15ac7d5), [8.Draw](#s-8-draw) (a3bef16), [8.N](#s-8-n) slice 2 (87cbc33). In progress: [8.W2](#s-8-w2) course v2 and [8.W2d](#s-8-w2d), [8.N](#s-8-n) slice 3, [8.Perf](#s-8-perf) and [8.2b](#s-8-2b) (slice 2 each).
 
 Right after (as told to the owner on 2026-12-01; this list is the reference):
 1. release OxiUI 0.7.1 and deploy the sites (course v2, blog, new docs pages); the owner's Approve (done 2026-12-01: tag `v0.7.1` at dc7003a, sites deployed);
@@ -337,7 +336,7 @@ Parallel to it, in order of unblocking value:
 8.4a (async spec, before more IR hardening) --> 8.4 (needs 8.3b, 8.2b) --> 8.Dom (needs 8.S1)
 ```
 
-Waves (suggested, three agents at most, per the working rules in section 8). The old parallel schedule (waves 1-6) is stale: waves 1-4 are done or overtaken, and it never listed 8.Std, 8.Mem, 8.Perf, 8.3a-e or 8.Dom [R4-64]:
+Waves (historical, from 2026-11-26; the order above is the reference, and 8.M-link, 8.Std, 8.Fix, 8.Spec, 8.Sec and 8.S1 named below are merged). The old parallel schedule (waves 1-6) is stale: waves 1-4 are done or overtaken, and it never listed 8.Std, 8.Mem, 8.Perf, 8.3a-e or 8.Dom [R4-64]:
 - Wave A, now: finish 8.M-link, 8.Std, verify memres; start 8.Fix (checker, parser and formatter items only), 8.Spec, 8.Sec, 8.S2.
 - Wave B, after 8.M-link merges: 8.S1, 8.Perf, 8.N, 8.S4a, 8.Bench, 8.W2.
 - Wave C: 8.2c, 8.3a, 8.3c, 8.S4b, 8.D1, 8.0 host measurements.
@@ -347,22 +346,22 @@ Waves (suggested, three agents at most, per the working rules in section 8). The
 ### 5.2 Foundation: finish what is merged
 
 <a id="s-8-m-link"></a>
-#### 8.M-link Real runtime linking (in progress, branch `gemini-rtlink`)
+#### 8.M-link Real runtime linking (done 2026-11-27, a17d1ef)
 
 - Scope: link every program with the real `oxiscript-rc` runtime into one Wasm module (`RuntimeMode::Linked` default, `heap_base`, one trap channel, f64 text, cycles collected); close the BAD ACTOR findings BL01-BL10 (section 4); record the two ABI decisions in `abi.md` (heap base passed to `oxi_rt_init`, trap cell versus `oxi_trap_kind`) and validate `oxi_rt_init` arguments (BL03) [R2-92, R2-93, R4-52, R3-40]. Resolves the closure-cycle leak L04 and `${f64}` text under the Stub [R2-112, R2-114, R2-132]. Host collects cycles between events (pump/tick calls `oxi_collect_cycles`) or a bounded `oxi_gc_step` is kept in linked modules (BL08, BL02). Keep Stub-versus-Linked parity tests and a way to run the debug `stale_object` check (BL10). Remap the builder's paths out of the embedded runtime so artifacts are byte-identical across machines (BL04, with [8.Sec](#s-8-sec)); decide `${f32}` text (BL09, doc or fix).
 - Gate: gate script `merge` green; 208 lower tests plus corpus pass in both modes with identical logs, results and trap kinds; BL01 `collect_cycles_needs_headroom_probe`, BL03 `rt_init_recall_matrix`, BL08 `long_running_instance_leaks_cycles_until_oom_without_host_collect` and BL09 `f32_text_probe` pass; two builds on different `CARGO_HOME` give identical `.wasm`; `oxi run` prints `${1.5}`; fuel and size numbers (BL06, BL07) recorded as the baseline for [8.Perf](#s-8-perf); BAD ACTOR again.
 - Depends on: 8.L, 8.M, 8.R (done). Blocks: 8.S1, 8.Std (f64 text), 8.Perf, 8.N, 8.Mem, 8.3d.
-- Status: in progress (3 commits, fixes pending).
+- Status: done, merged 2026-11-27 (a17d1ef).
 
 <a id="s-8-std"></a>
-#### 8.Std v0 Standard library (in progress, branch `gemini-std`)
+#### 8.Std v0 Standard library (done 2026-11-26, fd7bf41)
 
 - Scope ([D-19](#d-19)): `std/math` intrinsics as single IR/Wasm ops (`sqrt floor ceil trunc round abs min max copysign`, `clz ctz popcnt rotl rotr`, `bitsOf/fromBits`, constants); deterministic software `sin cos tan asin acos atan atan2 exp log log2 log10 pow cbrt hypot` with a documented max-ulp error and the same bits on every target (own libm, never the host's) [R3-68]; `std/string` (`split trim replace repeat pad*`, `parseInt/parseFloat` returning `Result`, number formatting); `std/collections` `Map<K,V>`, `Set<T>` over interfaces `Hash` + `Eq`, insertion-order iteration, no prototype-pollution class of bug [R3-141, R3-170, R3-220]; `std/array` stable `sort/sortBy` (merge sort with a fixed comparison sequence, so inconsistent comparators cannot panic or diverge) [R3-281 Tier 0]; `std/result`; module resolution of `std/...` from a bundled directory in CLI, playground and tests; every function has an example that `oxi check`s [R3-30, R3-60, R2-68, R2-91]. Optional here: `checked_add` returning `Result` [R3-143].
 - Gate: course levels 0-2 and the 8.S1 demo need no missing basic function; sin/cos/exp/log/pow within the documented ulp bound against a reference on 10^6 inputs and bit-identical on `device` and `web`; Map/Set fuzzed against a reference model with zero leaks; BAD ACTOR findings BS01-BS08 fixed; branch rebased so `oxiscript-wasm/tests/targets.rs` and the gate step survive.
-- Depends on: 8.L, [8.M-link](#s-8-m-link) (f64 text). Status: in progress.
+- Depends on: 8.L, [8.M-link](#s-8-m-link) (f64 text). Status: done, merged 2026-11-26 (fd7bf41).
 
 <a id="s-8-fix"></a>
-#### 8.Fix Language and compiler leftovers (todo)
+#### 8.Fix Language and compiler leftovers (done 2026-11-27, 74bf3aa)
 
 Closes known, owned-by-nobody defects of the merged stages. Each id below is closed by a test or a documented decision.
 - Implicit lossless numeric widening ([D-37](#d-37), exception to P-2): checker accepts the exact pairs at assignment/argument/return, lowering inserts the conversion, tests for every allowed pair and for every rejected lossy pair (still `OXS-E0100`/`E0110` with the `as` fix), docs updated in the same change (`grammar.md` section 6, AGENTS template core rule 1, `llms.txt`, skill).
@@ -370,10 +369,10 @@ Closes known, owned-by-nobody defects of the merged stages. Each id below is clo
 - Parser and formatter (8.P/8.D): comment re-attachment bug (trailing `// two` moves, `/* b */` jumps over `+`), the E0006 no-op fix oracle, multi-seed run of both 8.P oracles [R2-55, R2-133, R2-163, R3-204]; the E0004 continuation-hazard (`a\n[1]`) reported by the parser with the previous-line range, not only in CLI `hints.rs` [R2-121]; source size, token count and identifier length caps and numeric/escape edge cases (`1e999`, `\u{110000}`) as tests [R3-207, R3-208].
 - Lowering and codegen (8.L/8.G): Wasm local reuse (liveness free list) so a function may exceed about 6000 simple statements (limit 12000 locals, `E0603`/`E0704`) [R3-32, R2-108, R2-113, R4-17, R3-61]; tag-check elision for `bad_cast` [R2-108]; the "40 average bytes per function" strict-engine rule and the 1000-tiny-exports `E0408` mismatch resolved by relaxing in 8.R or padding in codegen [R2-109]; float `%` and `x?.f` on `this` in constructors (`E0700`) [R3-31]; dropping 120k nodes exceeds default fuel as `OutOfFuel`: decision on `fuel_per_call` or a bounded drop step [R2-115]; instantiation budget `E0701` becomes a profile knob with counts in the report ([8.2c](#s-8-2c)) [R3-142].
 - Gate: closure list `docs/stages/8.Fix/closed.md` complete; checker, lower and wasm suites green on `device` and `web`; no existing code renumbered.
-- Depends on: none for the checker, parser and formatter items (start now). The lowering and codegen items (local reuse, tag-check elision, float `%`, drop fuel) touch `oxiscript-ir`, `oxiscript-lower` and `oxiscript-wasm`, which `gemini-rtlink` is editing (24 uncommitted files), so they wait for [8.M-link](#s-8-m-link) to merge; local reuse must land before [8.3a](#s-8-3a), which can expand a v128 into 16 locals [R4-17]. Status: todo.
+- Depends on: none for the checker, parser and formatter items (start now). The lowering and codegen items (local reuse, tag-check elision, float `%`, drop fuel) touch `oxiscript-ir`, `oxiscript-lower` and `oxiscript-wasm`, which `gemini-rtlink` is editing (24 uncommitted files), so they wait for [8.M-link](#s-8-m-link) to merge; local reuse must land before [8.3a](#s-8-3a), which can expand a v128 into 16 locals [R4-17]. Status: done, merged 2026-11-27 (74bf3aa, release 0.0.3).
 
 <a id="s-8-spec"></a>
-#### 8.Spec Specification and agent-doc repair (todo)
+#### 8.Spec Specification and agent-doc repair (done 2026-11-27, 74bf3aa)
 
 Documentation and spec decisions that the merged stages left inconsistent. Doc fixes listed for the lead in [consistency.md](consistency.md) are applied here as commits.
 - `grammar.md`: wrong codes (`===` on struct is `E0110`, not `E0100`; `?.` on non-null is `E0127`; no-effect statement is `W0004`; missing return is `E0114`), deviation-table numbering gap (rows 14, 15), header and section 7 refreshed with recorded sign-offs [R3 inconsistencies 1-4, 7; R3-24, R3-09, R3-10].
@@ -384,10 +383,10 @@ Documentation and spec decisions that the merged stages left inconsistent. Doc f
 - Research documents marked superseded where the plan overtook them (sync-callbacks premise, dev-experience status column, founding research phases, OxiBench `[u8]` -> `u8[]`, `unknown` and `int/float` alias rejections recorded) [R3 inconsistencies 16-20; R3-128, R3-138].
 - `oxi build`/`oxi run` decisions to confirm: default `oxi build` output is relative to the cwd, not the project root; the truncation marker is English [R2-137].
 - Release process: first real use of the version script carry arithmetic and the two JSON snapshots per release (candidate 0.0.2) [R2-96]; `docs/stages` notes made current (0.0.1 tagged, 5.2 blessed) [R2 stale list]; the research document `oxiscript-known-attacks.md` gets a status column per attack (test exists or not) [R3 stale].
-- Gate: closure list complete; `cargo test -p oxiscript-cli` compiles every `oxs` block; `python3 -I oxiscript/oxiscript-cli/tools/sync_docs.py` leaves no diff. Depends on: none (reasonably after [8.M-link](#s-8-m-link) for the ir/abi notes). Status: todo.
+- Gate: closure list complete; `cargo test -p oxiscript-cli` compiles every `oxs` block; `python3 -I oxiscript/oxiscript-cli/tools/sync_docs.py` leaves no diff. Depends on: none (reasonably after [8.M-link](#s-8-m-link) for the ir/abi notes). Status: done, merged 2026-11-27 (74bf3aa, release 0.0.3).
 
 <a id="s-8-sec"></a>
-#### 8.Sec Hardening backlog (todo)
+#### 8.Sec Hardening backlog (done 2026-11-27, 74bf3aa)
 
 The `known-attacks` and BAD ACTOR items with no owner. "Inform, don't forbid" applies to dependencies (notices, not bans); the items below concern our own crates.
 - `#![forbid(unsafe_code)]` (or `deny` with a documented exception list) in `oxiscript-runtime` and the other embedder crates; no `unsafe` was found in the runtime, so it is free [R3-216].
@@ -397,7 +396,7 @@ The `known-attacks` and BAD ACTOR items with no owner. "Inform, don't forbid" ap
 - Dependencies: `cargo audit` in CI exists; check that wasmi 2.0.3 contains the fix for the advisory of 2025-12 (CVE-2025-66627); licence check `cargo deny` is owned by [U.CI](oxiui.md#s-u-ci) and linked here [R3-215].
 - Runtime: wall-clock limit independent of fuel and fuel charged proportionally to host bytes; fault-injection sweep at every allocation and fuel point; hot reload cannot widen capabilities (compare the capability manifest old versus new) [R3-213, R3-214, R3-221].
 - Reproducible compiler output as a test (two builds byte-identical; BL04) and the Vec-order/no-hash-order rule checked [R3-69, R3-163 first half]; supply-chain classes recorded for the day a registry exists [R3-219].
-- Gate: closure list complete; sanitising and forbid covered by tests that hit the failing branch; no new `unsafe`. Depends on: none. Status: todo.
+- Gate: closure list complete; sanitising and forbid covered by tests that hit the failing branch; no new `unsafe`. Depends on: none. Status: done, merged 2026-11-27 (74bf3aa, release 0.0.3).
 
 <a id="s-8-0"></a>
 #### 8.0 Measurement spike (never run; todo)
@@ -405,15 +404,15 @@ The `known-attacks` and BAD ACTOR items with no owner. "Inform, don't forbid" ap
 Named in the old plan four times but never scheduled. It measures; it does not reopen [D-1](#d-1), [D-3](#d-3) or [D-10](#d-10).
 - Part 0a (host, now, after 8.M-link): wasmi translation latency for 1-2k-line modules; fuel overhead per operation; raw wasmi host-call crossing in ns (the missing number for [8.N](#s-8-n)); RC against a tracing collector on three workloads as information; flash/size cost of wasmi `simd` and `memory64` code that the targets work compiles into every runtime build; compile-speed budget tracked by a CI example [R3-103, R3-151, R3-292, R3-159, R2-84, R2-101].
 - Part 0b (board, after [8.S3](#s-8-s3)): `no_std` flash size and heap of wasmi on ESP32-S3, wasmi against WAMR bake-off, w2c2 AOT; edit-to-visible latency targets (under 300 ms simulator, under 2 s device) [R3-107, R3-237].
-- Gate: a table in `docs/research/oxiscript-measurements.md` with method, hardware and numbers; every number states whether it is measured or estimated. Depends on: 8.M-link (0a), 8.S3 (0b). Status: todo.
+- Gate: a table (to be written as `docs/research/oxiscript-measurements.md`) with method, hardware and numbers; every number states whether it is measured or estimated. Depends on: 8.M-link (0a), 8.S3 (0b). Status: todo.
 
 <a id="s-8-perf"></a>
-#### 8.Perf RC elision and allocation fast path (todo)
+#### 8.Perf RC elision and allocation fast path (in progress: slice 1 merged 2026-11-30, 32aff7a; slice 2 todo)
 
 - Scope: as in the owner-approved plan row of 2026-11-26: (1) ownership/borrow inference and retain/release elision on OxiIR (Perceus, Lean 4 borrowed parameters); (2) reuse analysis and in-place update for unique values; (3) drop specialisation; (4) allocation fast path inlined by codegen (size-class free-list pop), allocation folding; (5) escape analysis turning non-escaping objects into locals, scalar replacement of COW structs and nullable scalars (contracts decision 10) [R3-59, R3-62, R3-66]; array literal and template-string lowering without repeated reallocation. Input: [research/oxiscript-memory-performance.md](../research/oxiscript-memory-performance.md) and its verification [research/oxiscript-memory-performance-verification.md](../research/oxiscript-memory-performance-verification.md) (Opus, 2026-11-26: 114 claims, 13 wrong). Key verified fact: wasmi charges a region's whole static operator count on entry (regions start at function entry, `loop`, `if`/`else`), and LLVM-compiled dlmalloc `malloc` is one 1651-operator region, so each allocation costs about 1700 fuel whatever path runs; allocation plus final release are about 95% of the BL06 `new class` row, call overhead a few percent. Order of work (verification section A): (a) size-class free lists / slabs in the runtime with the backing allocator out of line, empty slabs returned; (b) free leaf objects directly on last release; (c) move rare paths out of the always-charged regions; (d) format integers straight into a string, array literals as one allocation; (e) inline `is_unique`, `retain`, non-final `release` in generated code, with a debug mode keeping the calls for `stale_object`; (f) the elision passes listed above, with an RC-balance verifier; collector headroom goes to 8.Mem. Elision must preserve RC balance (the 8.M balance checker) and the "unprotected borrow" rule [R3-65]. Also owns the optimised-versus-unoptimised IR differential [R3-211, R2-116] and the BL06/BL07/BL01 numbers.
 - Also: sorting 30k `i32` with `std/array` within the default 10M fuel (BS07: needs ~21M on 2026-11-26).
 - Gate: fuel per operation within 1.5x of the bump stub on the BL06 table and on the 8.S5 programs, **and wall time measured next to fuel on wasmi and on w2c2** (fuel alone rewards code layout, verification finding); percentage of retain/release removed reported per corpus; Stub-versus-Linked and optimised-versus-unoptimised differential runs identical; leak tests and the `stale_object` check stay green; BAD ACTOR attacks use-after-free through wrong borrow inference.
-- Depends on: 8.M-link merged (memres document verified and merged to `main` 2026-11-26, d8cb3b7). Status: todo.
+- Depends on: 8.M-link merged (memres document verified and merged to `main` 2026-11-26, d8cb3b7). Status: in progress (slice 1 merged 2026-11-30, 32aff7a: retain/release elision, exact-size array literals, cheaper integer text; slice 2, the allocation fast path, is todo).
 
 <a id="s-8-mig"></a>
 #### 8.Mig `oxi migrate`: AI-assisted TS → OxiScript (todo)
@@ -423,20 +422,20 @@ Named in the old plan four times but never scheduled. It measures; it does not r
 - Gate: a corpus of real TS files (permissive licences) migrates to zero `oxi check` errors; tokens per 1000 lines measured against a pure-agent migration of the same corpus (target: a large reduction, reported, not promised); the AI never receives a whole file; every deterministic rule has a test; BAD ACTOR on hostile TS input (parser bombs, prompt injection inside TS comments/strings sent to the AI hook).
 - Depends on: 8.D1 (MCP tools, tree-sitter grammar useful), 8.S5 for the rule data (skeleton may start before). Status: todo.
 
-<a id="s-8-s1b"></a>
 <a id="s-8-widen"></a>
-#### 8.Widen Implicit lossless numeric widening (todo)
+#### 8.Widen Implicit lossless numeric widening (done 2026-11-30, e240781)
 
 - Scope ([D-37](#d-37)): the checker accepts the exact widening pairs listed under P-2 at an assignment, a call argument and a `return` (never inside operators), lowering emits the conversion; diagnostics for every other pair unchanged (`as` still required). Update `grammar.md` section 6, `AGENTS.md` (the `widen` example), `llms.txt`, the authoring skill and the playground examples.
 - Gate: a test per allowed pair and per refused pair (both directions, signed/unsigned, int/float); a differential test that the widened value equals the `as` conversion for every value class; BAD ACTOR (Sonnet + advisor) on precision loss and overload/generic interactions.
-- Depends on: none. Status: todo.
+- Depends on: none. Status: done, merged 2026-11-30 (e240781).
 
+<a id="s-8-s1b"></a>
 #### 8.S1b `host:app`: OxiScript ↔ the page's App Server (todo; right after 8.S1)
 
 - Scope ([D-39](#d-39)): capability `host:app@1`: `call(action, payload, cb)` sends a request to the App Server of the page (only that server: the same one that already receives `event-htmx` actions; no arbitrary URLs) and delivers `(status, body)` to the callback between turns, deterministically; server-driven mode: the OxiUI server makes the call with the existing App Server protocol; local mode: the browser makes it; size, time and rate limits; a page can withhold the capability (`caps`). Documented in `abi.md`; a demo page (search box filtering results from the App Server) in both modes. Later: `await app.call(...)` via 8.4a.
 - Planned user: the AI chat demo ([U.ChatDemo](oxiui.md#s-u-chatdemo)) — a page script calling the App Server via `host:app` (later with `await` via [8.4a](#s-8-4a)).
 - Gate: the demo works in both modes with identical results; no request can reach any host other than the page's App Server (tests with crafted actions, redirects, URLs in payloads); timeouts and errors arrive as callbacks, never as hangs; BAD ACTOR (Opus) on capability escape, request smuggling and amplification.
-- Depends on: [8.S1](#s-8-s1). Status: done (BAD ACTOR round 2026-12-02). Done in this slice: `oxiscript-canvas` (rasteriser, bitmap font, integer downsample), IDL + runtime capability, playground canvas, `oxi run --frames/--canvas-out`, `<canvas>` in THTML pages (cells in terminals and browsers), turtle / ball / Pong, pixel-hash goldens. Not in this slice: pixel-exact browser canvas for THTML pages (U.Stream O-26 will carry it), Braille, input (8.W2d), ESP32 (8.S3). No reason codes of its own: nothing in the draw design traps or fails (see abi.md 5.8); the BAD ACTOR round registered `OXS-E0433` (more than one page script).
+- Depends on: [8.S1](#s-8-s1). Status: todo (no `host:app` IDL or code yet).
 
 <a id="s-8-lab"></a>
 #### 8.Lab Speedup Lab (todo; owner 2026-11-26)
@@ -449,12 +448,12 @@ Named in the old plan four times but never scheduled. It measures; it does not r
 ### 5.3 The visible slice and the tools around it
 
 <a id="s-8-s1"></a>
-#### 8.S1 First visible slice: `<script lang="oxs">` in OxiUI pages (todo; end of the critical path)
+#### 8.S1 First visible slice: `<script lang="oxs">` in OxiUI pages (done 2026-11-30, bf955f8)
 
 - Scope: OxiScript in THTML pages: event handlers and state, server-driven and browser-local (WASM local mode). The language side: the `host:ui` (or equivalent) IDL replacing today's placeholder UI IDL, `@host` handlers per [D-17](#d-17), hot reload by instance swap with host-managed state kept ([D-9](#d-9), [P-8](#p-8)); module-local `let` resets, the host drops old callbacks; schema-versioned persistent state needs explicit migration functions on schema change (not specified anywhere yet) and an atomic accept-or-reject reload that keeps the old instance on failure [R3-26, R3-44, R3-76, R3-157]; timers and animation callbacks on top of the host clock `oxi_tick` [R3-39]; the host (server, wasm32 core) runs `oxiscript-runtime` and collects cycles between events (BL08). The OxiUI side (parsing the element, wiring the script into the event loop, sandboxed state keys) is `U.S1` and the "needs from OxiUI" list in [oxiui.md](oxiui.md#s-u-s1). This is the only stage allowed to add an `oxiscript-*` -> `oxiterm-*` dependency (crate direction rule [R3-51], [D-7](#d-7)).
 - **State sharing between `event-htmx` and the script (owner 2026-11-27, required before merge):** (1) `ui.on_change(key, cb)`: the script subscribes to a page-state key and gets an event (between turns, deterministically, like timers) when the App Server or an `event-htmx` action changes it; (2) a documented ordering rule for concurrent writes to the same key by the script and the App Server (last write in the defined event order wins), with a test; (3) an explicit list of page-state keys the script may see (declared by the script or granted by the page) instead of the implicit "keys the script already touched". Script writes keep reaching the shared page state (`StateManager`) immediately after each script step, as implemented.
 - Gate: a demo page scripted in both modes; in local mode it works with the server stopped; a reload keeps host state; a script cannot reach anything not passed in through `main`; BAD ACTOR on capability escape and on reload during an event.
-- Depends on: [8.M-link](#s-8-m-link), 8.L, 8.R, [7.1](oxiui.md#s-7-1) (done). Status: todo (no `script lang` code). Sources: [R2-62, R4-55].
+- Depends on: [8.M-link](#s-8-m-link), 8.L, 8.R, [7.1](oxiui.md#s-7-1) (done). Status: done, merged 2026-11-30 (bf955f8; `host:ui@1`, `on_change`, timers; OxiUI side [U.S1](oxiui.md#s-u-s1)). Sources: [R2-62, R4-55].
 
 <a id="s-8-s2"></a>
 #### 8.S2 Editor: LSP (todo)
@@ -487,11 +486,11 @@ Scope of the owner-approved row ([D-11](#d-11), [D-15](#d-15), [D-16](#d-16)), s
 - Depends on: 8.L (done); 8.S4b feeds [8.3b](#s-8-3b) and [8.2c](#s-8-2c). Status: todo (grammar and checker accept `law`; no runner, no report: `explain.rs` says "oxi test, 8.S4").
 
 <a id="s-8-n"></a>
-#### 8.N Rust libraries linked, with bindgen (todo)
+#### 8.N Rust libraries linked, with bindgen (in progress: slices 1-2 merged, slice 3 todo)
 
 - Scope ([D-14](#d-14), `grammar.md` 2.7): `import { X } from "rust:<crate>"`; `oxi-bindgen` (PyO3-style proc-macro) generates binding and OxiScript declarations; link through the same merge as the runtime; Rust's global allocator = `oxi_alloc`; generic APIs over user types by generated glue; borrow safety across callbacks enforced by rustc through a token (`&Oxi<'a>`, `&mut Oxi<'a>`); fixed hash seeds; tier-1 inversion (iterator/batch, index-permutation sort) as default output [R3-16, R3-155, R3-281, R3-295]; build notice per crate (version, `unsafe`, dropped guarantees) and report entry [R3-17]; **trust model stated plainly (owner 2026-11-30):** at run time a linked crate stays inside the Wasm sandbox (no syscalls in `wasm32-unknown-unknown`, only `host:` capabilities granted through `main`, `unsafe` can corrupt only the module's own memory, fuel meters CPU), but at BUILD time its `build.rs` and proc-macros run with full access on the building machine: the notice says so per crate, builds of third-party crates run isolated (no network, locked lockfile, separate user or container), prebuilt vetted bindings are preferred, and profiles can forbid crates with build scripts or `unsafe`; native bindings outside the sandbox (kind D) are marked as host access; profiles may forbid crates or `unsafe` crates; C/C++ compiled to Wasm without exceptions [R3-19, R3-290]; `native` bindings stay a host-operator choice [R3-18]; a how-to for building any wasm32 crate and prebuilt bindings for the persona's libraries (browser and ESP32 have no rustc); crate ranking with the hard filter (builds for `wasm32-unknown-unknown` without wasm-bindgen/js-sys/getrandom-js, no threads or OS) re-checked per crate, licences read [R3-240]; regex ReDoS decision recorded (fuel meters it) [R3-218]; `unicode-segmentation` for graphemes [R3-144]; `serde_json` as the decode path for untyped input until a decode API exists [R3-138]; the `oxi add rust:...` command and crate catalogue feed [8.D2](#s-8-d2).
 - Gate: 10+ real crates linked with no hand-written glue (`regex`, `jiff`, `serde_json`, `image`, `glam`, `miniz_oxide`), including one callback-heavy API (`sort_by`/visitor) and one generic over a user type; differential tests against native Rust; build notice and report list every crate; works on server, browser local mode and a wasm2c/ESP32 build; BAD ACTOR attacks the binding layer (borrow across callback, RC of program objects held in Rust, allocator mixing, panics, oversized data, determinism leaks); size and call overhead measured with the crossing number of [8.0](#s-8-0).
-- Depends on: 8.L, [8.M-link](#s-8-m-link), [8.Std](#s-8-std) (allocator contract and hashing interfaces). Status: slice 1 merged 2026-12-01 (167bb32; `rust:regex`, `rust:miniz`, `rust:json`); slice 2 in review: the conscious opt-in (R2-02) is done, local crates and `oxi-bindgen` moved to slice 3 ([stage notes](../stages/8.N/implementation-slice2.md)).
+- Depends on: 8.L, [8.M-link](#s-8-m-link), [8.Std](#s-8-std) (allocator contract and hashing interfaces). Status: in progress; slice 1 merged 2026-12-01 (167bb32; `rust:regex`, `rust:miniz`, `rust:json`); slice 2 merged 2026-12-02 (87cbc33): the conscious opt-in (R2-02) is done, local crates and `oxi-bindgen` moved to slice 3 ([stage notes](../stages/8.N/implementation-slice2.md)).
 - **Conscious opt-in (owner 2026-12-01, BA finding R2-02):** whether a program may use `rust:` crates is decided by the user, explicitly and knowingly, never by how the binary happened to be compiled (Cargo feature unification). Slice 2 adds: an explicit opt-in in the program (`oxi.toml` key or `main` attribute, listed in the `oxi check` report next to `needs`) and the same for page scripts: an OxiUI page script may use `rust:` crates when the page declares it explicitly (e.g. an attribute on `<script lang="oxs">` naming the crates), the server prints the trust-model notice for that page, and an operator may still forbid it server-wide (default: a page's explicit opt-in is honoured); without the opt-in, `rust:` imports are refused with a clear diagnostic naming the crates and the trust-model notice (native `build.rs` at build time, sandboxed at run time); `Options::allow_rust_crates` default off in `oxiterm-core`.
 - **Own Rust code, in this order (owner 2026-12-01):** (a) **local crates**: `import { f } from "rust:./crates/<name>"`, a small Rust library beside the project, built and linked like the bundled crates, with normal cargo, rust-analyzer and tests; same opt-in and trust-model notice (its `build.rs` and dependencies run natively at build time); (b) later, **inline `rust` blocks** as sugar over the same mechanism (e.g. `rust function hash(s: string): u64 { ... }`: the signature is checked by OxiScript, the body goes into a generated crate): `#![forbid(unsafe_code)]` (unsafe Rust could corrupt the shared guest heap and void OxiScript's guarantees), no dependencies beyond `core`/`std` and crates already allowed, the same conscious opt-in, rustc errors mapped back to `.oxs` lines; not available in the playground or the course (no rustc in the browser).
 
@@ -519,14 +518,14 @@ Named **OxiPerf** (owner 2026-11-26); the agent usability benchmark is **OxiBenc
 - Depends on: 8.T, [8.S4b](#s-8-s4). Status: todo (`@profile` validates its argument only; no emitter of `E0500`).
 
 <a id="s-8-2b"></a>
-#### 8.2b AOT release path (todo)
-- Slice 2 adds [D-48](#d-48) (owner 2026-12-01): one compiler-owned cost table, per-basic-block budget counters in native and `micro` builds, the interpreter charging the same per-block cost, a CI differential that the unit count is identical on every executor, and the board-emulation mode (`--target micro --board esp32s3`, playground switch) with a fits/does-not-fit report.
+#### 8.2b AOT release path (in progress: slice 1 merged 2026-11-30, 5224098; slice 2 todo)
 
-- Scope: Wasmtime/Cranelift AOT on 64-bit hosts; wasm to C (w2c2, MIT) plus the target C compiler for 32-bit boards and the likely safety route; Binaryen `wasm-opt` step adopted or rejected after measurement (the research recommended it; no stage owned it) [R3-105]; compiler-inserted budget checks at loop back-edges and calls for engines without fuel (wasm2c, browsers, ESP32 AOT) [R3-166]; differential testing interpreter against AOT as in [D-7](#d-7) and an engine feature matrix in CI [R3-154, R3-108]; `memory64` target for `server` with the ABI bump and parametrised address sites (`Mem::I32`) [D-13, R2-85, R2-108, R3-36]; **new target `micro` (owner 2026-11-26, [D-28](#d-28))**: microcontrollers always build through w2c2 + the board C compiler (no interpreter, no fuel: budget checks above), today's `device` stays for small Linux machines (Raspberry Pi, old PCs, kiosks; engine chosen by [8.Mem](#s-8-mem)); target order `micro` < `device` < `web` < `server`; manifest value, `--target micro`, `OXS-E0411`/`OXS-E0405` and the `targets` test matrix extended.0](#s-8-0) numbers [R3-46]; a Component Model adapter generated from the IDL stays an idea ([Ideas](#s-ideas)).
+- Scope: Wasmtime/Cranelift AOT on 64-bit hosts; wasm to C (w2c2, MIT) plus the target C compiler for 32-bit boards and the likely safety route; Binaryen `wasm-opt` step adopted or rejected after measurement (the research recommended it; no stage owned it) [R3-105]; compiler-inserted budget checks at loop back-edges and calls for engines without fuel (wasm2c, browsers, ESP32 AOT) [R3-166]; differential testing interpreter against AOT as in [D-7](#d-7) and an engine feature matrix in CI [R3-154, R3-108]; `memory64` target for `server` with the ABI bump and parametrised address sites (`Mem::I32`) [D-13, R2-85, R2-108, R3-36]; **new target `micro` (owner 2026-11-26, [D-28](#d-28))**: microcontrollers always build through w2c2 + the board C compiler (no interpreter, no fuel: budget checks above), today's `device` stays for small Linux machines (Raspberry Pi, old PCs, kiosks; engine chosen by [8.Mem](#s-8-mem)); target order `micro` < `device` < `web` < `server`; manifest value, `--target micro`, `OXS-E0411`/`OXS-E0405` and the `targets` test matrix extended. The wasmi `simd`/`memory64` flash cost and the engine choice per target take their numbers from [8.0](#s-8-0) [R3-46, R2-101]; a Component Model adapter generated from the IDL stays an idea ([Ideas](#s-ideas)).
+- Slice 2 adds [D-48](#d-48) (owner 2026-12-01): one compiler-owned cost table, per-basic-block budget counters in native and `micro` builds, the interpreter charging the same per-block cost, a CI differential that the unit count is identical on every executor, and the board-emulation mode (`--target micro --board esp32s3`, playground switch) with a fits/does-not-fit report.
 - Metering cost ([D-50](#d-50)): slice 2 measures the native budget checks (OxiPerf on GitHub, every workload, with and without the checks) and records the overhead in D-50; low priority, measure only; "fuel off" for trusted native runs is considered only if that overhead is above about 3%, and would then still need a wall-clock interrupt (a timer that stops a loop without counting: Wasmtime epochs, a signal or a flag polled at loop heads on the C path), because today the interpreter keeps counting under unlimited fuel only to tick the clock (8.Lim note).
 - Resource requests (8.Lim, D-44): native builds ignore `@limits` / `[limits]` until slice 2 (D-48 budget counters); see abi.md 3.7.
 - Gate: the corpus gives identical results and trap kinds interpreted and AOT; a w2c2 build runs on the owner's Raspberry Pi 1 B+ ([8.Mem](#s-8-mem)); a budget check traps a runaway loop within a stated bound without wasmi fuel; a memory64 module is refused or accepted per target as the manifest says. A `--target micro` build of the corpus produces C that compiles for the ESP32-S3 (Xtensa, ESP-IDF) and gives the same results as the wasmi run of the same program on the host. A small backend trait over the maintained engines (wasmi, Wasmtime, w2c2, browser) keeps the matrix honest [R3-164].
-- Depends on: [8.M-link](#s-8-m-link), better after [8.Perf](#s-8-perf). Status: todo.
+- Depends on: [8.M-link](#s-8-m-link), better after [8.Perf](#s-8-perf). Status: in progress (slice 1 merged 2026-11-30, 5224098; slice 2 todo).
 
 ### 5.5 Data parallelism: SIMD, auto-vectoriser, GPU (8.3a-e)
 
@@ -644,22 +643,22 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 
 - Scope: an immediate-mode 2D capability: `clear`, `rect`, `circle`, `line`, `text`, `pixel`, colours, a frame callback through the existing timers (8.S1), canvas size from the host; deterministic output (same program, same pixels) so lessons can be graded by image comparison. Hosts: the playground `<canvas>`; a `<canvas>` element in THTML pages (OxiUI, server-driven and local mode); terminals through the existing half-block renderer (and Braille), ASCII in archaic mode; later the ESP32 screen (8.S3). Limits on draw calls per frame and canvas size; no access to anything but its own canvas.
 - Gate: the same programs produce identical pixel buffers on every host that draws pixels, and the documented downsampling in terminals (goldens); a turtle, a bouncing ball and Pong as examples; BAD ACTOR (Sonnet + advisor, Opus if the terminal path changes the renderer) on draw floods, huge coordinates, NaN, text injection.
-- Depends on: [8.S1](#s-8-s1). Status: done (BAD ACTOR round 2026-12-02: 10 findings fixed, 3 low ones recorded open; report `docs/stages/8.Draw/bad-actor.md`).
+- Depends on: [8.S1](#s-8-s1). Status: done, merged 2026-12-02 (a3bef16; BAD ACTOR round 2026-12-02: 10 findings fixed, 3 low ones recorded open; report `docs/stages/8.Draw/bad-actor.md`). Done in this slice: `oxiscript-canvas` (integer rasteriser, bitmap font, integer downsample), `host:canvas@1` IDL and runtime capability, playground canvas, `oxi run --frames/--canvas-out`, `<canvas>` in THTML pages (cells in terminals), turtle / ball / Pong examples, pixel-hash goldens. Pixel-exact browser canvas for THTML pages waits for [U.Stream](oxiui.md#s-u-stream).
 
 <a id="s-8-w2"></a>
-#### 8.W2 Playground lessons and course levels 0-2 (done; course v2: slices 0-2 in review)
+#### 8.W2 Playground lessons and course levels 0-2 (in progress: old course done 2026-11-30, 398a9f3; course v2 slices 0-2 merged 2026-12-01, fb0b57a)
 
 - Generated from the docs (owner 2026-11-26), never hand-copied: changelog page from `CHANGELOG.md`, standard library reference from `docs/oxiscript/std.md`, one page per reason code from `oxiscript-abi/registry/codes.txt` (linked from playground diagnostics), "differences from TypeScript" from the AGENTS.md template core, `/llms.txt` served as is; English with a note on the Polish site until the course is translated.
 - Scope: playground runs code (Run exists, [8.Run](#s-8-run)); 3-5 level-0 lessons then levels 0-2 (Zero, Apprentice, Craftsman) in PL and EN (LA after owner review), each lesson text + editor + run + grading by tests and laws; every solution checked in CI; playground limits fixed: per-call panic isolation, live output, `${f64}` after 8.M-link, compiler messages translated on the site from a message catalog ([D-45](#d-45): diagnostics gain named arguments in JSON; `pl` and `en` catalogs; the compiler itself stays English) [R2-130, R2-132]; Lighthouse and PageSpeed measurements are `U.Sites` ([oxiui.md](oxiui.md#s-u-sites)) [R2-129]. Site infrastructure (deploy, CSP, HSTS, roadmap generator) is [U.Sites](oxiui.md#s-u-sites).
-- Gate: level-0 lessons pass the CI check of their solutions; works on a phone. Depends on: [8.Std](#s-8-std), [8.M-link](#s-8-m-link). Status: todo.
-- Course v2 ([D-46](#d-46), plan `docs/research/course-plan-v2.md`): slices 0-2 (shared infrastructure) in review: glossary and its CI, grader G1-G4/G10/G14 and the S0 wrapper, step engine (predict, trace, Parsons, faded), the two hint ladders with the fix only as the last rung, one proof lesson per course (kids K1.1, adults A0.1). Next: slice 3 telemetry, then content (slices 4-8).
+- Gate: level-0 lessons pass the CI check of their solutions; works on a phone. Depends on: [8.Std](#s-8-std), [8.M-link](#s-8-m-link). Status: in progress (levels 0-2 merged 2026-11-30, 398a9f3; course v2 below).
+- Course v2 ([D-46](#d-46), plan `docs/research/course-plan-v2.md`): slices 0-2 (shared infrastructure) merged 2026-12-01 (fb0b57a): glossary and its CI, grader G1-G4/G10/G14 and the S0 wrapper, step engine (predict, trace, Parsons, faded), the two hint ladders with the fix only as the last rung, one proof lesson per course (kids K1.1, adults A0.1). Next: slice 3 telemetry, then content (slices 4-8).
 - Course v2, adults, slice 5 and part of 7 written: the placement survey (`/course/adults/start/`, 12 items = 5 self-report + 7 predictions, routes A0 / A1 / fast, the route only in the address) and 10 lessons, A0.1-A0.5 and A1.1-A1.5 (plan A1.3 split in three: accumulator, counter with `%` and `/`, filter plus accumulator). Every step gives a reason for every answer (`why`, `slip`), CI enforces it for the adult course. Open: A4 and the programmers' page (the fast route points to the differences page), telemetry, tests on real novices.
 
 <a id="s-8-w2d"></a>
-#### 8.W2d Course with drawing (todo; owner 2026-11-30, D-43)
+#### 8.W2d Course with drawing (in progress; owner 2026-11-30, D-43)
 
 - Scope: the drawing version of levels 0-2 on top of [8.Draw](#s-8-draw): level 0 turtle and shapes (variables, loops), level 1 animation (a bouncing ball: functions, `struct`), level 2 a small game (Pong or Snake: input, `Result`, tests); exercises graded by tests and by comparing the drawn image; PL and EN.
-- Gate: every example and solution compiles and draws identically in CI. Depends on: [8.W2](#s-8-w2) (text version first), [8.Draw](#s-8-draw). Status: todo.
+- Gate: every example and solution compiles and draws identically in CI. Depends on: [8.W2](#s-8-w2) (text version first), [8.Draw](#s-8-draw) (done). Status: in progress (lessons KD.1-KD.4 and AD.1-AD.4 written on a branch, being woven into course v2).
 
 <a id="s-8-w3"></a>
 #### 8.W3 Course levels 3-5 and OxiScript driving an OxiUI page (todo)
@@ -682,7 +681,7 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 <a id="s-8-ob"></a>
 #### 8.OB OxiBench: agent usability benchmark (blocked on the owner)
 
-- Scope: `docs/research/oxibench-methodology.md` v0.1: five separated roles; at least 60 test tasks over 12+ categories, about 20 public dev tasks in `bench/dev/`, private set outside the repo with a canary GUID; conditions C0-C3 plus a TS twin; k = 5 samples with pinned model IDs; bootstrap statistics; the site quotes only frozen reports [R3-260..R3-270]. `oxi run` now exists, so C3 is feasible.
+- Scope: `docs/research/oxibench-methodology.md` v0.1: five separated roles; at least 60 test tasks over 12+ categories, about 20 public dev tasks in a planned `bench/dev/` directory, private set outside the repo with a canary GUID; conditions C0-C3 plus a TS twin; k = 5 samples with pinned model IDs; bootstrap statistics; the site quotes only frozen reports [R3-260..R3-270]. `oxi run` now exists, so C3 is feasible.
 - Method details kept from the methodology: five separated roles (author, auditor of a different instance or family, deterministic harness, subjects through the plain API only, script analyst) [R3-261]; task quality gates (reference passes, mutation score at least 80%, independent solver from the prompt, no leakage, determinism under fuel) [R3-263]; conditions C0 cold, C1 docs, C2 docs plus check loop (primary, at most 3 rounds), C3 plus own runs, TS twin with `tsc --noEmit` [R3-264]; k = 5 samples, pinned model IDs, toolchain and `AGENTS.md` hash, retries not counted as failures, exactly one fenced `oxs` block [R3-265]; bootstrap over tasks (10,000), paired comparison, no result dropped, headline pass@1 in C2 and the TS gap [R3-266]; the site may quote only numbers from a frozen report with version, date and model IDs, negative results published, the lead's own model family disclosed as a subject [R3-269].
 - Gate: methodology approved by the owner, a freeze commit, API keys, the first frozen report. Depends on: owner approval ([Q-OB-1](#q-ob)), [8.D1](#s-8-d1) for MCP tools. Status: blocked (no `bench/` directory).
 
@@ -717,7 +716,7 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Gate: a counter and a form on a plain HTML page driven through `host:dom`, crossings per frame measured, BAD ACTOR on capability escape. Depends on: 8.4, 8.S1. Status: idea.
 
 <a id="s-8-repo"></a>
-#### 8.Repo Repository split (idea; owner decides when)
+#### 8.Repo Repository split (todo; owner decides when)
 
 - Scope ([D-7](#d-7)): OxiScript (and possibly the websites) move to their own repositories with history (`git filter-repo`), probably under one GitHub organisation, earliest after 8.S1. Until then: no new `oxiscript-*` -> `oxiterm-*` dependency except 8.S1, separate workflows, changelogs and tags. The roadmap generator on the sites reads this directory, so the split decides where the roadmap lives ([U.Ver](oxiui.md#s-u-ver)) [R2-136, R4-70].
 - Done together with [U.Polyglot](oxiui.md#s-u-polyglot) steps 2-3 ([O-28](oxiui.md#o-28), owner 2026-12-01): OxiUI owns the script-engine interface and the UI host ABI (IDL `ui`, `state`, `storage`, `http` move out of `oxiscript-abi` into a language-neutral OxiUI crate; `log` and the language's own interfaces stay); the OxiScript language (compiler, runtime, std, `oxi`, LSP, playground, course) depends on nothing from OxiUI, and the OxiUI core depends on nothing from OxiScript; the only edge is a small adapter crate in the OxiUI repository that depends on a pinned OxiScript version (owner 2026-12-01: OxiScript is default for OxiUI but must be simply a good general-purpose language; OxiUI is one host among others). History moves with `git filter-repo`; the new repositories' history is also cleaned of local machine paths (new hashes anyway). Timing: after the open branches and OxiScript 0.0.5, with renaming layers 2-3. Open for the owner: GitHub organisation name, a third repository for the sites or not, renaming this repository to `oxiui` (keeps stars and redirects) or a new one.

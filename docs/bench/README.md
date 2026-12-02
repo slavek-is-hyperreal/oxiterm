@@ -2,7 +2,7 @@
 
 Two separate benchmarks with separate names, methods and reports (owner, 2026-11-26).
 
-**Naming rule (owner, 2026-11-27):** never write just "bench" or "benchmark". Always say which one: **OxiPerf** (performance: crate `oxiscript-perf`, binary `oxiperf`, directory `bench/oxiperf/`, stage 8.Bench) or **OxiBench** (agent usability: stage 8.OB, future crate `oxiscript-oxibench`, directory `bench/oxibench/`). Code, docs, commit messages and reports follow this. They share parts of the harness (pinned toolchains, machine description, JSON results, frozen reports), never their numbers.
+**Naming rule (owner, 2026-11-27):** never write just "bench" or "benchmark". Always say which one: **OxiPerf** (performance: crate `oxiscript-perf`, binary `oxiperf`, directory `bench/oxiperf/`, stage 8.Bench) or **OxiBench** (agent usability: stage 8.OB, future crate `oxiscript-oxibench`, planned directory `bench/oxibench/`, not created yet). Code, docs, commit messages and reports follow this. They share parts of the harness (pinned toolchains, machine description, JSON results, frozen reports), never their numbers.
 
 | | **OxiPerf** (performance) | **OxiBench** (agent usability) |
 |---|---|---|
@@ -34,7 +34,7 @@ Two separate benchmarks with separate names, methods and reports (owner, 2026-11
 |---|---|
 | Methodology v0.1 | **written**, waiting for owner approval (question Q-OB-1 in [owner-questions.md](../owner-questions.md)) |
 | Private task set (outside the public repo) | **not started**; location to decide (Q-OB-2) |
-| Public dev tasks `bench/dev/` | **not started** |
+| Public dev tasks (planned directory `bench/dev/`) | **not started** |
 | Harness (roles, conditions C0-C3, k = 5 samples, bootstrap) | **not started**; needs `oxi check`/`oxi run` as tools (both exist) and MCP tools from 8.D1 for the agent-mode variant |
 | Models and API keys | **open** (Q-OB-3) |
 | First frozen report | none |
