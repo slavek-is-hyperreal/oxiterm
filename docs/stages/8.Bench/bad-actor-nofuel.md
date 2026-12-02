@@ -9,7 +9,8 @@ only; never on hosting, the playground or page scripts; time and memory limits a
 Tests: `oxiscript/oxiscript-runtime/tests/bad_actor_nofuel.rs` (the tests that set the switch need
 `--features bench-unmetered`; the gate runs them in the step `test-oxiscript-runtime-bench`) and
 `oxiscript/oxiscript-perf/tests/bad_actor_nofuel.rs` plus unit tests in `oxiscript-perf/src/driver.rs` (gate step
-`test-oxiscript-perf`). Every finding's test failed before the fix commit.
+`test-oxiscript-perf`). Every finding's test was run locally on the pre-fix code and failed there (NF-02 showed
+4 611 686 018 427 387 903 fuel; NF-04 was still running at the test's 25 s deadline); tests and fixes landed together.
 
 ## Findings
 
@@ -29,7 +30,7 @@ Tests: `oxiscript/oxiscript-runtime/tests/bad_actor_nofuel.rs` (the tests that s
 | `oxi run` flags, environment variables, playground and page-script hosts | `oxi run` goes through `oxiscript_playground::run`, which builds `Limits { .., ..Limits::default() }`; `oxiterm-core` page scripts use `Limits::default()`; no `env::var` in the runtime, playground or CLI reaches limits. None of them can name the field now (NF-03) | `nf03_switch_is_used_only_by_oxiperf` (scan) |
 | Default | off | `probe_default_is_metered` |
 | Memory limit without metering | still enforced (`StoreLimits`, independent of fuel): `memory.grow` past the cap returns -1 | `probe_memory_limit_holds_without_metering` |
-| `charge()` skipping more than fuel | it returns early only for the fuel part; the wall check, the host-call count and `max_host_payload` follow it unchanged; host calls work (engine and per-call configuration agree) | `probe_host_calls_still_counted_without_metering` |
+| `charge()` skipping more than fuel | it returns early only for the fuel part; the host-call count is still kept and host calls work (engine and per-call configuration agree), by test; that the wall check and `max_host_payload` follow it unchanged was checked by reading `make_import` | `probe_host_calls_still_counted_without_metering` |
 | Hot reload / restart with different limits | every build goes through `Instance::build`, which now refuses a metering mismatch with the host's engine | NF-01 tests |
 | Reports fooled by the nofuel row | the child reports fuel 0 for the unmetered engine and the table prints fuel only when it is positive; the metering-cost table compares medians only | `probe_nofuel_row_reports_no_fuel` |
 
@@ -38,5 +39,9 @@ Tests: `oxiscript/oxiscript-runtime/tests/bad_actor_nofuel.rs` (the tests that s
 - A wasmi call cannot be interrupted from outside without fuel ticks, so the in-process test for NF-01 checks
   the refusal, not the hang (a spinning thread could not be stopped). The process deadline (NF-04) is what
   bounds a measurement child.
-- The 1-hour default is far above any measured child (Havlak at its verified size is about 12 billion fuel per
-  iteration) and far below the job timeout; a big run can raise it with `--child-timeout-ms`.
+- The 1-hour default against the real numbers: the metered wasmi rows of the 2026-12-01 GitHub run execute about
+  2 to 4.7 billion fuel per second (`sort` 206 M fuel in 100 ms, `awfy_mandelbrot` 1.79 G in 378 ms). Havlak at its
+  smallest verified size is about 12 billion fuel per iteration, so about 6 s per iteration and about 5.5 minutes for
+  the largest derived plan of one child (3 warm-up + 50 measured iterations): roughly 10x headroom. A big run that
+  sizes a workload up by more than about 5x should pass `--child-timeout-ms` explicitly in
+  `.github/workflows/oxiperf.yml`; the deadline stays far below the 360-minute job timeout.
