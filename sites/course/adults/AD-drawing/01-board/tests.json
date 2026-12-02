@@ -1,0 +1,5 @@
+{
+  "cases": [
+    { "id": "check_board", "frames": 0, "golden": "bff98afca9bdebc1", "run": true, "tags": { "missing_part": "board_incomplete" }, "tag": "board_colors" }
+  ]
+}

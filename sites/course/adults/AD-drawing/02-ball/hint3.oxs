@@ -1,0 +1,23 @@
+import { Canvas } from "host:canvas";
+
+struct {{ballType}} {
+  x: f64;
+  vx: f64;
+
+  mutating {{stepFn}}({{floor}}: f64): void {
+    this.x = this.x + this.vx;
+    if (this.x > {{floor}}) {
+      this.x = {{floor}};
+      this.vx = -this.vx;
+    }
+  }
+}
+
+export function main({{canvasVar}}: Canvas): void {
+  let {{ball}}: {{ballType}} = { x: 10.0, vx: 3.0 };
+  {{canvasVar}}.on_frame(({{frameVar}}: i64) => {
+    {{ball}}.{{stepFn}}(150.0);
+    {{canvasVar}}.clear({{canvasVar}}.rgb(255, 255, 255));
+    {{canvasVar}}.circle({{ball}}.x, 50.0, 6.0, {{canvasVar}}.rgb(40, 90, 200), true);
+  });
+}

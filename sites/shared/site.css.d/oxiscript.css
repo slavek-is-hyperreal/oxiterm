@@ -101,3 +101,21 @@ details.hint[open] > summary { margin-bottom: 6px; }
 .survey-result h2:focus { outline: 2px solid var(--pat); outline-offset: 4px; }
 .prereq { color: var(--muted); font-size: 0.95rem; margin: 6px 0 12px; }
 .survey-link { margin: 10px 0 14px; }
+/* drawing lessons (8.W2d): pictures drawn by a program on a deterministic canvas (pixelated, never smoothed) */
+.pic-canvas { display: block; width: 100%; max-width: 480px; height: auto; image-rendering: pixelated; background: #fff; border: 1px solid var(--ctl); border-radius: 6px; }
+.pg-pic { margin: 8px 0; }
+.pg-pic[hidden] { display: none; }
+.run-canvas { max-width: 640px; }
+.pics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 8px 0 4px; grid-column: 1 / -1; }
+.pics .pic { margin: 0; }
+.pics figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 2px; }
+.pics-note { grid-column: 1 / -1; margin: 0; }
+.checks li .pics { margin-top: 8px; }
+.step-pic { align-items: flex-start; }
+.step-pic .pic-label { display: block; }
+.step-pic .pic-name { display: block; font-weight: 700; }
+.step-pic .pic-opt { max-width: 240px; }
+.step-pic .pic-alt { display: block; font-size: 0.88rem; color: var(--muted); margin-top: 2px; }
+.step-options:has(.step-pic) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 12px; }
+.step-options:has(.step-pic) legend { grid-column: 1 / -1; }
+@media (max-width: 640px) { .pics { grid-template-columns: 1fr; } .step-options:has(.step-pic) { grid-template-columns: 1fr; } .pics .pic-canvas { max-width: 320px; } }

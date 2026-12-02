@@ -1,0 +1,25 @@
+{
+  "id": "KD.4",
+  "level": "KD",
+  "strictness": "S1",
+  "mode": "image",
+  "wrap": "turtle",
+  "goal": "Teach the turtle a new command with a function that has a parameter, then use it three times.",
+  "requires": [
+    "KD.3"
+  ],
+  "concepts": [
+    "function",
+    "parameter",
+    "call",
+    "type"
+  ],
+  "symbols": [],
+  "misconceptions": [
+    "function_not_called",
+    "param_ignored",
+    "missing_square",
+    "no_function",
+    "square_returns"
+  ]
+}

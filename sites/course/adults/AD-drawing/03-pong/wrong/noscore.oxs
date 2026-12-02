@@ -1,0 +1,97 @@
+// expect: check_score no_score
+import { Canvas } from "host:canvas";
+
+struct {{paddleType}} {
+  y: f64;
+  {{score}}: i32;
+
+  mutating {{chase}}({{target}}: f64, {{speed}}: f64, {{top}}: f64, {{bottom}}: f64): void {
+    const d = {{target}} - (this.y + 20.0);
+    if (d > {{speed}}) {
+      this.y = this.y + {{speed}};
+    } else if (d < -{{speed}}) {
+      this.y = this.y - {{speed}};
+    } else {
+      this.y = this.y + d;
+    }
+    if (this.y < {{top}}) {
+      this.y = {{top}};
+    }
+    if (this.y > {{bottom}} - 40.0) {
+      this.y = {{bottom}} - 40.0;
+    }
+  }
+}
+
+class {{gameType}} {
+  {{canvasVar}}: Canvas;
+  {{leftP}}: {{paddleType}} = { y: 80.0, {{score}}: 0 };
+  {{rightP}}: {{paddleType}} = { y: 80.0, {{score}}: 0 };
+  bx: f64 = 160.0;
+  by: f64 = 100.0;
+  vx: f64 = 3.0;
+  vy: f64 = 2.0;
+
+  constructor({{canvasVar}}: Canvas) {
+    this.{{canvasVar}} = {{canvasVar}};
+  }
+
+  {{serve}}({{toRight}}: bool): void {
+    this.bx = (this.{{canvasVar}}.width() / 2) as f64;
+    this.by = (this.{{canvasVar}}.height() / 2) as f64;
+    this.vx = {{toRight}} ? 3.0 : -3.0;
+    this.vy = this.vy > 0.0 ? -2.0 : 2.0;
+  }
+
+  {{stepFn}}(): void {
+    const w = this.{{canvasVar}}.width() as f64;
+    const h = this.{{canvasVar}}.height() as f64;
+    this.bx = this.bx + this.vx;
+    this.by = this.by + this.vy;
+    if (this.by < 4.0 || this.by > h - 4.0) {
+      this.vy = -this.vy;
+      this.by = this.by < 4.0 ? 4.0 : h - 4.0;
+    }
+    this.{{leftP}}.{{chase}}(this.by, 1.0, 0.0, h);
+    this.{{rightP}}.{{chase}}(this.by, 1.3, 0.0, h);
+    if (this.bx < 16.0) {
+      if (this.by >= this.{{leftP}}.y && this.by <= this.{{leftP}}.y + 40.0) {
+        this.vx = -this.vx;
+        this.bx = 16.0;
+      } else {
+        this.{{rightP}}.{{score}} = this.{{rightP}}.{{score}} + 1;
+        this.{{serve}}(true);
+      }
+    }
+    if (this.bx > w - 16.0) {
+      if (this.by >= this.{{rightP}}.y && this.by <= this.{{rightP}}.y + 40.0) {
+        this.vx = -this.vx;
+        this.bx = w - 16.0;
+      } else {
+        this.{{serve}}(false);
+      }
+    }
+  }
+
+  {{drawFn}}(): void {
+    const c = this.{{canvasVar}};
+    const w = c.width() as f64;
+    const h = c.height() as f64;
+    const {{white}} = c.rgb(255, 255, 255);
+    c.clear(c.rgb(0, 0, 0));
+    c.rect(10.0, this.{{leftP}}.y, 6.0, 40.0, {{white}}, true);
+    c.rect(w - 16.0, this.{{rightP}}.y, 6.0, 40.0, {{white}}, true);
+    c.rect(this.bx - 3.0, this.by - 3.0, 6.0, 6.0, c.rgb(255, 220, 80), true);
+    c.text(w / 2.0 - 40.0, 6.0, `${this.{{leftP}}.{{score}}}`, {{white}}, 2);
+    c.text(w / 2.0 + 24.0, 6.0, `${this.{{rightP}}.{{score}}}`, {{white}}, 2);
+  }
+}
+
+export function main({{canvasVar}}: Canvas): void {
+  const {{game}} = new {{gameType}}({{canvasVar}});
+  {{game}}.{{drawFn}}();
+  {{canvasVar}}.on_frame(({{frameVar}}: i64) => {
+    {{game}}.{{stepFn}}();
+    {{game}}.{{drawFn}}();
+  });
+}

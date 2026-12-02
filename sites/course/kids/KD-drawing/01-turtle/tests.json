@@ -1,0 +1,5 @@
+{
+  "cases": [
+    { "id": "check_square", "frames": 0, "golden": "9548a2e9ff43e40d", "run": true, "tags": { "missing_part": "missing_side" }, "tag": "forgot_turn" }
+  ]
+}

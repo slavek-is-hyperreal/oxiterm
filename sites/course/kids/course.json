@@ -6,8 +6,8 @@
     "pl": "Kurs dla młodych"
   },
   "text": {
-    "en": "For ages 11 to 14, after a first meeting with Scratch-like programming. Short steps, a game world, no survey. In preparation: levels K1 (variables and numbers) and K2 (decisions) are ready; loops and functions come next.",
-    "pl": "Dla wieku 11-14 lat, po pierwszym spotkaniu z programowaniem w stylu Scratcha. Krótkie kroki, świat gry, bez ankiety. W przygotowaniu: poziomy K1 (zmienne i liczby) oraz K2 (decyzje) są gotowe, pętle i funkcje powstaną dalej."
+    "en": "For ages 11 to 14, after a first meeting with Scratch-like programming. Short steps, a game world, no survey. In preparation: levels K1 (variables and numbers) and K2 (decisions) are ready; loops and functions come next. An optional drawing track KD (a turtle: lines, loops, variables and functions) starts after the first lesson.",
+    "pl": "Dla wieku 11-14 lat, po pierwszym spotkaniu z programowaniem w stylu Scratcha. Krótkie kroki, świat gry, bez ankiety. W przygotowaniu: poziomy K1 (zmienne i liczby) oraz K2 (decyzje) są gotowe, pętle i funkcje powstaną dalej. Dodatkowa ścieżka rysowania KD (żółw: linie, pętle, zmienne i funkcje) zaczyna się po pierwszej lekcji."
   },
   "levels": {
     "K1": {
@@ -21,6 +21,12 @@
         "en": "K2: Decisions",
         "pl": "K2: Decyzje"
       }
+    },
+    "KD": {
+      "name": {
+        "en": "KD: Drawing with the turtle (optional)",
+        "pl": "KD: Rysowanie żółwiem (dodatkowo)"
+      }
     }
   },
   "lessons": [
@@ -33,6 +39,10 @@
     "K2-decisions/02-if-else",
     "K2-decisions/03-and-or-not",
     "K2-decisions/04-else-if",
-    "K2-decisions/05-at-most-at-least"
+    "K2-decisions/05-at-most-at-least",
+    "KD-drawing/01-turtle",
+    "KD-drawing/02-loop",
+    "KD-drawing/03-variable",
+    "KD-drawing/04-function"
   ]
 }

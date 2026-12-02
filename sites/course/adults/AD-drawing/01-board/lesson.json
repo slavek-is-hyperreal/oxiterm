@@ -1,0 +1,26 @@
+{
+  "id": "AD.1",
+  "level": "AD",
+  "strictness": "S2",
+  "mode": "image",
+  "goal": "Draw with host:canvas@1: coordinates, rgb, rect, and two nested loops that lay out a checkerboard.",
+  "requires": [
+    "A1.2",
+    "A2.1"
+  ],
+  "concepts": [
+    "canvas",
+    "coordinates",
+    "pixel",
+    "capability"
+  ],
+  "symbols": [
+    "%"
+  ],
+  "misconceptions": [
+    "board_incomplete",
+    "board_colors",
+    "origin_corner",
+    "cell_offset"
+  ]
+}

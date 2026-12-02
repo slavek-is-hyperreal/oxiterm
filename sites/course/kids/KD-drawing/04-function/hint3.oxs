@@ -1,0 +1,9 @@
+function {{rect}}({{side}}: i32): void {
+  for (const i of range(0, 2)) {
+    {{forward}}({{side}} + {{side}});
+    {{right}}();
+    {{forward}}({{side}});
+    {{right}}();
+  }
+}
+{{rect}}(10);

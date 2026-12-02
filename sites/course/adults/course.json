@@ -1,15 +1,19 @@
 {
   "id": "adults",
   "audience": "adults",
-  "name": { "en": "Course for adults", "pl": "Kurs dla dorosłych" },
+  "name": {
+    "en": "Course for adults",
+    "pl": "Kurs dla dorosłych"
+  },
   "text": {
-    "en": "For adults who never programmed or programmed a little. A faster pace, money, text and small data. Start with a short placement survey: it only suggests where to begin, and you can start anywhere. In preparation: the warm-up (A0) and control flow (A1); the rest follows.",
-    "pl": "Dla dorosłych, którzy nigdy nie programowali albo programowali niewiele. Szybsze tempo, pieniądze, tekst i małe dane. Zacznij od krótkiej ankiety startowej: tylko podpowiada, od czego zacząć, a zacząć można od dowolnej lekcji. W przygotowaniu: rozgrzewka (A0) i sterowanie przebiegiem programu (A1); reszta wkrótce."
+    "en": "For adults who never programmed or programmed a little. A faster pace, money, text and small data. Start with a short placement survey: it only suggests where to begin, and you can start anywhere. In preparation: the warm-up (A0) and control flow (A1); the rest follows. An optional drawing track (AD: a canvas, a bouncing ball, Pong and the Mandelbrot set) comes after A1.",
+    "pl": "Dla dorosłych, którzy nigdy nie programowali albo programowali niewiele. Szybsze tempo, pieniądze, tekst i małe dane. Zacznij od krótkiej ankiety startowej: tylko podpowiada, od czego zacząć, a zacząć można od dowolnej lekcji. W przygotowaniu: rozgrzewka (A0) i sterowanie przebiegiem programu (A1); reszta wkrótce. Dodatkowa ścieżka rysowania (AD: płótno, piłka, Pong i zbiór Mandelbrota) następuje po A1."
   },
   "survey": "survey.json",
   "levels": {
     "A0": { "name": { "en": "A0: Warm-up", "pl": "A0: Rozgrzewka" } },
-    "A1": { "name": { "en": "A1: Decisions, loops and plans", "pl": "A1: Decyzje, pętle i plany" } }
+    "A1": { "name": { "en": "A1: Decisions, loops and plans", "pl": "A1: Decyzje, pętle i plany" } },
+    "AD": { "name": { "en": "AD: Drawing (optional)", "pl": "AD: Rysowanie (dodatkowo)" } }
   },
   "lessons": [
     "A0-warmup/01-lines-and-variables",
@@ -21,6 +25,10 @@
     "A1-control/02-repeat",
     "A1-control/03-accumulator",
     "A1-control/04-counter-filter",
-    "A1-control/05-plans-compose"
+    "A1-control/05-plans-compose",
+    "AD-drawing/01-board",
+    "AD-drawing/02-ball",
+    "AD-drawing/03-pong",
+    "AD-drawing/04-mandelbrot"
   ]
 }

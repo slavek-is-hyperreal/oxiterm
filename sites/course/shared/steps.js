@@ -3,6 +3,7 @@
 // button, input or radio, so the keyboard works without a mouse; Parsons lines move with buttons or Alt+Arrow keys.
 // No step is a grade: a step says what matches and what does not, and a learner can always show the answer after trying.
 import { checkPredict, checkTrace, shuffleIndexes, checkParsons, checkFaded, splitGaps } from './steps-core.mjs';
+import { parsePicOption } from './draw.mjs';
 
 const SHOW_ANSWER_AFTER = 2;   // tries before "show the answer" appears (a guess; the plan has no number)
 
@@ -20,7 +21,7 @@ const fill = (s, o) => String(s).replace(/\{(\w+)\}/g, (_, k) => (k in o ? o[k] 
 const codeBlock = (text) => el('pre', { class: 'code', tabindex: '0' }, el('code', {}, text));
 
 /** `html(step.q)` etc. are escaped inline Markdown made at build time (md.mjs inlineMd), so innerHTML is safe here. */
-export function mountSteps(root, steps, L, msgs, onEvent = () => {}) {
+export function mountSteps(root, steps, L, msgs, onEvent = () => {}, ext = null) {
   const byId = new Map(steps.map((s) => [s.id, s]));
   const done = new Set();
   const total = steps.length;
@@ -32,7 +33,7 @@ export function mountSteps(root, steps, L, msgs, onEvent = () => {}) {
     if (!s) continue;
     host.textContent = '';
     const build = { predict, trace, parsons, faded }[s.type];
-    build(host, s, L, msgs, (ev) => { onEvent({ id: s.id, kind: s.type, ...ev }); if (ev.finished) mark(s.id); });
+    build(host, s, L, msgs, (ev) => { onEvent({ id: s.id, kind: s.type, ...ev }); if (ev.finished) mark(s.id); }, ext);
   }
 }
 
@@ -51,13 +52,15 @@ function result(host, ok, text, extra) {
   if (extra) for (const e of extra) r.append(e);
 }
 
-/** After a failed Check: the likely slip (a misconception named in plain words), when the lesson has one. */
-function slipOf(s, L) {
-  return s.slip ? [el('p', { class: 'step-slip' }, el('strong', {}, L.stepSlip + ' '), el('span', { html: s.slip }))] : null;
+/** After a failed Check: the likely slip (a misconception named in plain words), when the lesson has one; else the sentence of the step's `tag:` misconception. */
+function slipOf(s, L, msgs) {
+  if (s.slip) return [el('p', { class: 'step-slip' }, el('strong', {}, L.stepSlip + ' '), el('span', { html: s.slip }))];
+  if (s.tag && msgs && msgs.tags[s.tag]) return [el('p', { html: escHtml(msgs.tags[s.tag]).replace(/`([^`]+)`/g, '<code>$1</code>') })];
+  return null;
 }
 
 // ---- predict
-function predict(host, s, L, msgs, emit) {
+function predict(host, s, L, msgs, emit, ext) {
   host.dataset.kind = 'predict';
   heading(host, s, L, 'stepPredict');
   if (s.code) host.append(codeBlock(s.code));
@@ -67,6 +70,15 @@ function predict(host, s, L, msgs, emit) {
   if (s.mode === 'choice') {
     s.options.forEach((o, i) => {
       const id = `${s.id}-o${i}`;
+      const pic = parsePicOption(o);
+      if (pic) {
+        // a picture choice (drawing lessons): a canvas drawn by the page from the option's own program, plus a text alternative
+        const cv = el('canvas', { class: 'pic-canvas pic-opt', width: '160', height: '120', role: 'img', 'aria-label': pic.alt });
+        const lab = el('label', { for: id, class: 'pic-label' }, el('span', { class: 'pic-name' }, fill(L.picOption, { n: i + 1 })), cv, el('span', { class: 'pic-alt' }, pic.alt));
+        group.append(el('div', { class: 'step-opt step-pic' }, el('input', { type: 'radio', name: s.id, id, value: String(i) }), lab));
+        if (ext && ext.picture) ext.picture(pic.code).then((r) => { if (r) { cv.width = r.w; cv.height = r.h; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(r.pixels.buffer, r.pixels.byteOffset, r.pixels.length), r.w, r.h), 0, 0); } }).catch(() => {});
+        return;
+      }
       group.append(el('div', { class: 'step-opt' }, el('input', { type: 'radio', name: s.id, id, value: String(i) }), el('label', { for: id, html: o })));
     });
     getAnswer = () => { const c = form.querySelector('input:checked'); return c ? c.value : null; };
@@ -93,7 +105,8 @@ function predict(host, s, L, msgs, emit) {
     if (why) extra.push(el('p', { class: 'step-why', html: why }));
     if (!r.correct && !why && r.tag && msgs.tags[r.tag]) extra.push(el('p', { html: html(msgs.tags[r.tag]) }));
     if (!r.correct && s.mode === 'choice') {
-      extra.push(el('p', {}, L.stepRightAnswer + ' ', el('span', { html: s.options[s.answer] })));
+      const pa = parsePicOption(s.options[s.answer]);
+      extra.push(el('p', {}, L.stepRightAnswer + ' ', pa ? el('span', {}, fill(L.picOption, { n: s.answer + 1 }) + ': ' + pa.alt) : el('span', { html: s.options[s.answer] })));
       if ((s.why || [])[s.answer]) extra.push(el('p', { class: 'step-why', html: s.why[s.answer] }));
     }
     if (!r.correct && s.mode === 'value') extra.push(el('p', {}, L.stepRightAnswer + ' ', el('code', {}, s.value)));
@@ -140,7 +153,7 @@ function trace(host, s, L, msgs, emit) {
     const r = checkTrace(s, cells);
     mismatch(cells, r.wrong);
     const open = s.rows.reduce((n, row) => n + row.cells.filter((c) => !c.given).length, 0);
-    result(host, r.ok, r.ok ? L.stepTraceOk : fill(L.stepTraceSome, { n: open - r.wrong.length, m: open }), r.ok ? (s.explain ? [el('p', { html: s.explain })] : null) : slipOf(s, L));
+    result(host, r.ok, r.ok ? L.stepTraceOk : fill(L.stepTraceSome, { n: open - r.wrong.length, m: open }), r.ok ? (s.explain ? [el('p', { html: s.explain })] : null) : slipOf(s, L, msgs));
     if (r.ok) { emit({ type: 'trace_done', tries, finished: true }); return; }
     if (tries >= SHOW_ANSWER_AFTER && !host.querySelector('.step-show')) {
       const sh = el('button', { type: 'button', class: 'btn step-show' }, L.stepShowAnswer);
@@ -188,7 +201,7 @@ function parsons(host, s, L, msgs, emit) {
     tries++;
     const r = checkParsons(s, order);
     [...list.children].forEach((li, i) => { li.dataset.state = r.ok ? 'ok' : r.wrongAt.includes(i) ? 'bad' : ''; });
-    result(host, r.ok, r.ok ? L.stepParsonsOk : fill(L.stepParsonsSome, { n: s.lines.length - r.wrongAt.length, m: s.lines.length }), r.ok ? (s.explain ? [el('p', { html: s.explain })] : null) : slipOf(s, L));
+    result(host, r.ok, r.ok ? L.stepParsonsOk : fill(L.stepParsonsSome, { n: s.lines.length - r.wrongAt.length, m: s.lines.length }), r.ok ? (s.explain ? [el('p', { html: s.explain })] : null) : slipOf(s, L, msgs));
     if (r.ok) { emit({ type: 'parsons_done', tries, finished: true }); return; }
     if (tries >= SHOW_ANSWER_AFTER && !host.querySelector('.step-show')) {
       const sh = el('button', { type: 'button', class: 'btn step-show' }, L.stepShowAnswer);
@@ -223,7 +236,7 @@ function faded(host, s, L, msgs, emit) {
     tries++;
     const r = checkFaded(s, inputs.map((i) => i.value));
     inputs.forEach((i, k) => { if (r.wrong.includes(k)) { i.setAttribute('aria-invalid', 'true'); i.dataset.state = 'bad'; } else { i.removeAttribute('aria-invalid'); i.dataset.state = ''; } });
-    result(host, r.ok, r.ok ? L.stepFadedOk : fill(L.stepFadedSome, { n: inputs.length - r.wrong.length, m: inputs.length }), r.ok ? (s.explain ? [el('p', { html: s.explain })] : null) : slipOf(s, L));
+    result(host, r.ok, r.ok ? L.stepFadedOk : fill(L.stepFadedSome, { n: inputs.length - r.wrong.length, m: inputs.length }), r.ok ? (s.explain ? [el('p', { html: s.explain })] : null) : slipOf(s, L, msgs));
     if (r.ok) { emit({ type: 'faded_done', tries, finished: true }); return; }
     if (tries >= SHOW_ANSWER_AFTER && !host.querySelector('.step-show')) {
       const sh = el('button', { type: 'button', class: 'btn step-show' }, L.stepShowAnswer);

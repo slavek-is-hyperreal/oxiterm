@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "missing_side",
+    "text": {
+      "en": "Count the sides of a square. How many times does the turtle go forward in your program, and how many turns are there?",
+      "pl": "Policz boki kwadratu. Ile razy żółw idzie naprzód w Twoim programie i ile jest skrętów?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "One side is two instructions: `{{forward}}(50);` draws it and `{{right}}();` turns the turtle for the next one. A square has 4 sides, so the program has 8 instructions, always in the same pattern.",
+      "pl": "Jeden bok to dwa polecenia: `{{forward}}(50);` rysuje go, a `{{right}}();` obraca żółwia przed następnym. Kwadrat ma 4 boki, więc program ma 8 poleceń, zawsze w tym samym wzorze."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a rectangle, 70 long and 20 high, with the same pattern: side, turn, side, turn. Your square has all four sides the same.",
+      "pl": "Oto prostokąt o długości 70 i wysokości 20, ten sam wzór: bok, skręt, bok, skręt. Kwadrat ma wszystkie cztery boki jednakowe."
+    }
+  }
+}

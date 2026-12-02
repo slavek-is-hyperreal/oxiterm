@@ -1,0 +1,6 @@
+for (const i of range(0, 5)) {
+  {{forward}}(20);
+  {{turnLeft}}();
+  {{forward}}(10);
+  {{right}}();
+}

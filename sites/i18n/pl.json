@@ -1250,7 +1250,18 @@
       "fixLocked": "Jeśli ten błąd wróci po przeczytaniu wyjaśnienia, pojawi się tu przycisk poprawki.",
       "inputMissing": "Zostaw linię oznaczoną jako wejście.",
       "checksPassedOf": "Zaliczone testy: {n} z {m}. Dalej: {label}",
-      "makeHelp": "Napisz kod, potem naciśnij Uruchom, żeby zobaczyć, co robi, i Sprawdź odpowiedzi, żeby go przetestować."
+      "makeHelp": "Napisz kod, potem naciśnij Uruchom, żeby zobaczyć, co robi, i Sprawdź odpowiedzi, żeby go przetestować.",
+      "imgYours": "Twój rysunek",
+      "imgWant": "Oczekiwany rysunek",
+      "imgDiff": "Gdzie się różnią",
+      "imgDiffNote": "Różowe punkty: w tych miejscach rysunki się różnią.",
+      "imgDiffAlt": "Rysunek różnic: różni się {n} punktów, zaznaczonych na różowo.",
+      "imgCanvasLabel": "Rysunek narysowany przez Twój program",
+      "imgBlank": "Nic jeszcze nie narysowano.",
+      "imgFrames": "po {n} klatkach",
+      "picOption": "Rysunek {n}",
+      "picLoading": "Rysowanie rysunków...",
+      "imgRunTitle": "Rysunek"
     },
     "reference": {
       "rejected": "Odrzucone przez sprawdzacz:",

@@ -1,0 +1,7 @@
+// expect: check_stairs range_end_excluded
+for (const i of range(0, 5)) {
+  {{forward}}(10);
+  {{right}}();
+  {{forward}}(10);
+  {{turnLeft}}();
+}

@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "no_paddle_hit",
+    "text": {
+      "en": "Watch your game for a few seconds. What happens to the ball when it reaches the right edge, where the right paddle stands? Compare it with what happens on the left.",
+      "pl": "Popatrz na swoją grę przez kilka sekund. Co dzieje się z piłką, gdy dojdzie do prawego brzegu, gdzie stoi prawa paletka? Porównaj to z lewą stroną."
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "The right side is the mirror of the left side, in the plan of three steps: (1) has the ball passed the line `w - 16.0`; (2) if the ball is within the paddle (by between y and y + 40), reverse vx and put the ball at the line; (3) otherwise the other player scores one point and the ball is served again, now to the left.",
+      "pl": "Prawa strona to lustrzane odbicie lewej, w planie z trzech kroków: (1) czy piłka minęła linię `w - 16.0`; (2) jeśli piłka jest w zasięgu paletki (by między y a y + 40), odwróć vx i połóż piłkę na linii; (3) w przeciwnym razie przeciwnik dostaje punkt, a piłka jest podawana znów, tym razem w lewo."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a small program with the hit test as a function: it paints the paddle green when the ball height is within the paddle and red when it is not. Your game needs the same test twice: once for the left and once for the right paddle.",
+      "pl": "Oto mały program z testem trafienia jako funkcją: maluje paletkę na zielono, gdy wysokość piłki mieści się w paletce, a na czerwono, gdy nie. Twoja gra potrzebuje tego samego testu dwa razy: dla lewej i dla prawej paletki."
+    }
+  }
+}

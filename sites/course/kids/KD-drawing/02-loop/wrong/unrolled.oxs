@@ -1,0 +1,25 @@
+// expect: check_loop no_loop
+{{forward}}(10);
+{{right}}();
+{{forward}}(10);
+{{turnLeft}}();
+{{forward}}(10);
+{{right}}();
+{{forward}}(10);
+{{turnLeft}}();
+{{forward}}(10);
+{{right}}();
+{{forward}}(10);
+{{turnLeft}}();
+{{forward}}(10);
+{{right}}();
+{{forward}}(10);
+{{turnLeft}}();
+{{forward}}(10);
+{{right}}();
+{{forward}}(10);
+{{turnLeft}}();
+{{forward}}(10);
+{{right}}();
+{{forward}}(10);
+{{turnLeft}}();

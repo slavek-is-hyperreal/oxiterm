@@ -1,0 +1,9 @@
+import { Canvas } from "host:canvas";
+
+export function main({{canvasVar}}: Canvas): void {
+  {{canvasVar}}.clear({{canvasVar}}.rgb(255, 255, 255));
+  const {{dark}} = {{canvasVar}}.rgb(200, 60, 40);
+  for (const {{column}} of range(0, 5)) {
+    {{canvasVar}}.rect(10 + {{column}} * 20, 10, 10, 10, {{dark}}, true);
+  }
+}
