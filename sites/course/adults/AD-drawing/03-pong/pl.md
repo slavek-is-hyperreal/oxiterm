@@ -11,7 +11,7 @@ Ta lekcja ma inny rytm niż wcześniejsze: dostajesz prawie gotowy program i uzu
 
 **{{state}}** gry jest w klasie `{{gameType}}`: położenie piłki `bx`, `by`, jej prędkość `vx`, `vy`, dwie paletki i ich wyniki. Metoda `{{stepFn}}` zmienia go o jedną klatkę, a `{{drawFn}}` rysuje. `class` jest tu dobrym wyborem, bo `{{gameType}}` jest jedną rzeczą, którą współdzielą `main` i funkcja zwrotna.
 
-**{{collision}}** piłki z paletką to pytanie: czy wysokość piłki `by` mieści się między górą paletki `y` a jej dołem `y + 40.0`? Jeśli tak, odbijamy piłkę (`vx = -vx`). Jeśli nie, przeciwnik dostaje punkt.
+**{{collision}}** piłki z paletką to pytanie: czy wysokość piłki `by` mieści się między górą paletki `y` a jej dolną krawędzią `y + 40.0`? Jeśli tak, odbijamy piłkę (`vx = -vx`). Jeśli nie, przeciwnik dostaje punkt.
 
 Zacznij od uruchomienia kodu startowego. Po lewej stronie wszystko działa: piłka odbija się od lewej paletki, a pudło liczy się jako punkt. Po prawej stronie piłka znika z płótna.
 
@@ -32,7 +32,7 @@ tags:
 explain: Paletka zajmuje wysokości od `y` do `y + 40.0`, czyli od 80.0 do 120.0. Piłka na 100.0 jest w środku tego zakresu, więc trafia. Trafienie wymaga dwóch porównań naraz: `by >= y` i `by <= y + 40.0`.
 why:
 - Tak. Paletka zajmuje wysokości od 80.0 do 120.0, a 100.0 leży w środku. Trafienie to dwa porównania naraz: `by >= y` i `by <= y + 40.0`.
-- Nie. Samo `by > y` nie wystarcza: piłka może też być za dołem paletki. Potrzebne są oba końce zakresu.
+- Nie. Samo `by > y` nie wystarcza: piłka może też być za dolną krawędzią paletki. Potrzebne są oba końce zakresu.
 - Nie. Paletka ma wysokość 40.0, więc trafia każda piłka od `y` do `y + 40.0`, a nie tylko ta dokładnie w `y`.
 :::
 
