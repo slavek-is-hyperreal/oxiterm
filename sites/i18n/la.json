@@ -734,6 +734,36 @@
             ],
             "rows": [
               [
+                "`console.log`, `fetch`, `Math`, `process`",
+                "A capability passed to `main` (`log: Log`), typed by `import { Log } from \"host:log\"`; math in `std/math`",
+                "No ambient authority: a program touches the outside world only through what the host hands it."
+              ],
+              [
+                "`a + b` with any two numbers",
+                "Both operands of the same type (`i32 + i64` is an error); convert with `as`. Lossless widening only at an assignment, argument or `return`",
+                "No silent precision loss or overflow surprise."
+              ],
+              [
+                "`\"n = \" + n`",
+                "A template string in backquotes with `${n}` inside; `+` does not join text and a number",
+                "No accidental string concatenation."
+              ],
+              [
+                "`s.length`, `s[i]`",
+                "`s.byteLength`, `s.chars()`, `s.bytes()` (strings are UTF-8)",
+                "Lengths and indexes that cannot cut a character in half."
+              ],
+              [
+                "Objects are always references",
+                "`struct` is a value (copied on assignment, `mutating` methods), `class` is a reference (`new`)",
+                "You choose sharing explicitly."
+              ],
+              [
+                "`{ x: 1 }` of an anonymous type; `switch` may miss a case",
+                "Object literals need a declared type; a `switch` over a union, enum, `bool` or `T | null` must be exhaustive",
+                "Every value has a named type; no forgotten case."
+              ],
+              [
                 "`number`",
                 "`i32`, `i64`, `f64` et similia",
                 "Integri et fluitantes diversi sunt; redundantia definita est et in laqueum cadit."
@@ -787,6 +817,7 @@
             "t": "ul",
             "items": [
               "Ambitus eius iuvenis est: programmata interpretantur sub termino combustibilis. Machinae TypeScript maturae et celeres sunt.",
+              "Native builds (`oxi build`) do not count fuel and ignore `@limits` yet (planned: stage 8.2b slice 2); run untrusted code interpreted.",
               "Npm non est. Nullum ecosystema, bibliotheca communis minima, nulla `async` (reservata, non exstructa).",
               "Nullum `any`, nullum `eval`, nullae res dynamicae. Hoc consilium est, sed etiam sumptus cum JavaScript transfertur.",
               "Identificatores ASCII tantum in praesentia.",

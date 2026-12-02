@@ -734,6 +734,36 @@
             ],
             "rows": [
               [
+                "`console.log`, `fetch`, `Math`, `process`",
+                "Uprawnienie przekazane do `main` (`log: Log`), z typem z `import { Log } from \"host:log\"`; matematyka w `std/math`",
+                "Żadnych ukrytych uprawnień: program dotyka świata tylko przez to, co dostanie od hosta."
+              ],
+              [
+                "`a + b` dla dowolnych dwóch liczb",
+                "Oba składniki tego samego typu (`i32 + i64` to błąd); konwersja przez `as`. Bezstratne poszerzenie tylko przy przypisaniu, argumencie i `return`",
+                "Żadnej cichej utraty precyzji ani niespodzianki z przepełnieniem."
+              ],
+              [
+                "`\"n = \" + n`",
+                "Szablon tekstu w odwrotnych apostrofach z `${n}` w środku; `+` nie łączy tekstu z liczbą",
+                "Żadnego przypadkowego sklejania tekstu."
+              ],
+              [
+                "`s.length`, `s[i]`",
+                "`s.byteLength`, `s.chars()`, `s.bytes()` (teksty są w UTF-8)",
+                "Długości i indeksy, które nie przetną znaku na pół."
+              ],
+              [
+                "Obiekty to zawsze referencje",
+                "`struct` to wartość (kopiowana przy przypisaniu, metody `mutating`), `class` to referencja (`new`)",
+                "Współdzielenie wybierasz jawnie."
+              ],
+              [
+                "`{ x: 1 }` bez nazwy typu; `switch` może pominąć przypadek",
+                "Literał obiektu potrzebuje zadeklarowanego typu; `switch` po unii, enumie, `bool` albo `T | null` musi obejmować wszystkie przypadki",
+                "Każda wartość ma nazwany typ; żaden przypadek nie zginie."
+              ],
+              [
                 "`number`",
                 "`i32`, `i64`, `f64` i pokrewne",
                 "Całkowite i zmiennoprzecinkowe to różne rzeczy; przepełnienie jest zdefiniowane i kończy się pułapką."
@@ -787,6 +817,7 @@
             "t": "ul",
             "items": [
               "Jego środowisko wykonawcze jest młode: w przeglądarce i w `oxi run` programy są interpretowane z limitem paliwa (istnieje wstępna ścieżka budowania natywnego). Silniki TypeScriptu są dojrzałe i szybkie.",
+              "Wydanie natywne (`oxi build`) nie liczy jeszcze paliwa i ignoruje `@limits` (w planie: etap 8.2b część 2); obcy kod uruchamiaj w interpreterze.",
               "Nie ma npm. Brak ekosystemu, mała biblioteka standardowa, brak `async` (zarezerwowane, niezbudowane).",
               "Brak `any`, `eval` i cech dynamicznych. Taki jest cel, ale to też koszt przy przenoszeniu JavaScriptu.",
               "Na razie identyfikatory wyłącznie ASCII.",
