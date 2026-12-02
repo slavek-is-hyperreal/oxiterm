@@ -6673,15 +6673,22 @@ mod tests {
             let row = el.doc.arena.iter().find(|(_, n)| n.text.as_deref().is_some_and(|t| t.contains("row 3"))).map(|(id, _)| id);
             el.focused_node = None;
             el.hovered_node = row;
-            let t = std::time::Instant::now();
-            for _ in 0..5 {
-                let _ = el.scroll_box_by_arrow(false);
-            }
-            t.elapsed()
+            // Best of three batches of 20 presses: microsecond timings on shared CI runners are noisy
+            // (gate run 46753713992 saw 52 us vs 2.26 ms with 5 presses, ratio 43, on code that passes).
+            (0..3)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    for _ in 0..20 {
+                        let _ = el.scroll_box_by_arrow(false);
+                    }
+                    t.elapsed()
+                })
+                .min()
+                .unwrap()
         }
         let small = run(150);
         let big = run(1500);
-        assert!(big < small * 30, "arrow-key cost grows quadratically: 150 buttons {small:?}, 1500 buttons {big:?} (5 key presses)");
+        assert!(big < small * 30, "arrow-key cost grows quadratically: 150 buttons {small:?}, 1500 buttons {big:?} (best of 3 x 20 key presses)");
     }
 
     // ---- BAD ACTOR 2026-11-30 (gui-fixes): drag-bounds attacks ----
