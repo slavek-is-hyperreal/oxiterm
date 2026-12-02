@@ -120,6 +120,13 @@ title Too many errors
 message more than {limit} errors; giving up on this file
 fix Fix the first errors and run again.
 
+code OXS-E0018
+severity error
+phase lex
+title Invisible or direction-changing character in source
+message invisible or direction-changing character U+{code} in source
+fix Delete it in a comment; write it as an escape such as the backslash-u form with braces in a string or template literal.
+
 code OXS-E0100
 severity error
 phase check

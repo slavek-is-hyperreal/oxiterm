@@ -232,6 +232,7 @@ Generated from `oxiscript/oxiscript-abi/registry/codes.txt` (every emitted `lex`
 - OXS-E0015 Invalid assignment target
 - OXS-E0016 Increment or decrement used as a value
 - OXS-E0017 Too many errors
+- OXS-E0018 Invisible or direction-changing character in source
 - OXS-E0100 Type mismatch
 - OXS-E0101 Switch is not exhaustive
 - OXS-E0102 Integer literal out of range
@@ -267,6 +268,8 @@ Generated from `oxiscript/oxiscript-abi/registry/codes.txt` (every emitted `lex`
 - OXS-E0303 Wrong kind of name
 - OXS-E0400 Capability not granted
 - OXS-E0402 Invalid module manifest
+- OXS-E0412 Rust crate not opted in
+- OXS-E0413 Local Rust crate refused
 - OXS-E0430 Invalid resource request
 - OXS-E0431 Conflicting resource requests
 - OXS-E0900 Reserved syntax

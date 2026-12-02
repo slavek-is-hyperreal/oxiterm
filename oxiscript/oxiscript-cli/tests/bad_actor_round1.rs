@@ -88,15 +88,15 @@ fn r1_04_json_file_names_are_inconsistent() {
     assert!(out.contains("return a == b;"), "human output has no source snippet:\n{out}");
 }
 
-/// R1-12: 8.Fix R2-133 says `oxi fmt` escapes bidi/invisible characters in comments so it
-/// "cannot re-emit raw Trojan Source controls"; that holds for `/* */` but `format_preserving`
-/// restores the original text of `//` line comments, so a raw U+202E survives `oxi fmt`.
+/// R1-12: raw bidi/invisible characters in comments are error `OXS-E0018` (D-51), and `oxi fmt`
+/// refuses a file with syntax errors, so it can never re-emit a raw Trojan Source control. The
+/// file is left untouched.
 #[test]
-fn r1_12_fmt_keeps_raw_bidi_in_line_comments() {
+fn r1_12_fmt_refuses_raw_bidi_in_comments() {
     let d = scratch("bidi");
-    std::fs::write(d.join("b.oxs"), "// a\u{202e}b\nexport   function g(): i32 {\n  return 1; /* c\u{202e}d */\n}\n").unwrap();
+    let src = "// a\u{202e}b\nexport   function g(): i32 {\n  return 1; /* c\u{202e}d */\n}\n";
+    std::fs::write(d.join("b.oxs"), src).unwrap();
     let o = oxi(&["fmt", "b.oxs"], &d, None);
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let out = std::fs::read_to_string(d.join("b.oxs")).unwrap();
-    assert!(!out.contains('\u{202e}'), "formatted file still holds a raw U+202E:\n{out:?}");
+    assert!(!o.status.success(), "fmt must refuse a file with OXS-E0018");
+    assert_eq!(std::fs::read_to_string(d.join("b.oxs")).unwrap(), src);
 }

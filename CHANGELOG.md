@@ -29,6 +29,10 @@ Owner release before the 5555-line step (`owner-release=owner release: drawing, 
 - **Coverage-guided fuzzing** with cargo-fuzz (libFuzzer): six targets (OxiScript parser and formatter, checker, `oxi.toml`, the OxiUI wire decoder, the `.riv` validator, the THTML parser), seed corpora and dictionaries, a nightly workflow with a cached corpus. The first runs found nothing; any crash found later becomes a regression test. Stage notes: `docs/stages/8.Fuzz/`.
 - **One seed convention for randomized tests:** `OXI_FUZZ_SEED` (unset = fixed seeds for the merge gate, nightly = the run id); a failing run prints the seed and the reproduction command. Found by the new seeds: the formatter mangled `f?<T>(x)` and `v?[i]`, fixed.
 
+### OxiScript: language changes before the tag (D-51)
+- **Changed: invisible and direction-changing characters in source are an error.** Bidi controls (U+202A-U+202E, U+2066-U+2069, U+200E/U+200F, U+061C), zero-width characters (U+200B-U+200D, U+2060), a byte order mark inside the file and the other characters `OXS-W0003` used to cover are now error `OXS-E0018` (message names the code point; the span gives line and column) in string and template literals, in comments and anywhere else in the source. Fix: a literal gets the backslash-u escape, a comment loses the character. A leading byte order mark is still accepted; ordinary non-ASCII text (Polish letters, emoji) is fine, but a ZWJ emoji sequence needs `\u{200d}`. `OXS-W0003` stays registered and is no longer emitted.
+- **`defer` is reserved** (`OXS-E0900`, with a pointer to the future async and cleanup design) so programs cannot take it as a name before the feature exists. `deferred` and `defer_x` stay valid.
+
 ### Known limitations
 - A `<canvas>` shows as half blocks in terminals and in the browser cell mode; pixel-exact drawing in the browser waits for the stream protocol (U.Stream).
 - Native builds (8.2b) ignore `@limits` requests and have no fuel yet.

@@ -64,7 +64,7 @@ impl Fix {
 /// last one is `OXS-E0017`.
 pub const MAX_DIAGS: usize = 200;
 
-/// A syntax diagnostic (an error, or a warning such as `OXS-W0003`).
+/// A syntax diagnostic (an error, or a warning such as `OXS-W0001`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
     /// Stable reason code, e.g. `OXS-E0004`.

@@ -61,7 +61,7 @@
     },
     "reserved": {
       "comment": "Words that are errors in this edition: reserved for future features or removed TypeScript features (OXS-E0900).",
-      "match": "\\b(arena|async|await|dyn|ensures|impl|inout|invariant|isolate|kernel|match|move|parallel|region|requires|spawn|trait|trusted|unsafe|weak|where|yield|any|debugger|declare|delete|instanceof|namespace|protected|public|super|typeof|undefined|unknown|var|with)\\b",
+      "match": "\\b(arena|async|await|defer|dyn|ensures|impl|inout|invariant|isolate|kernel|match|move|parallel|region|requires|spawn|trait|trusted|unsafe|weak|where|yield|any|debugger|declare|delete|instanceof|namespace|protected|public|super|typeof|undefined|unknown|var|with)\\b",
       "name": "invalid.illegal.reserved.oxiscript"
     },
     "declarations": {
