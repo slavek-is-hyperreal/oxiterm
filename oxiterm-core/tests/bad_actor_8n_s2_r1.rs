@@ -93,15 +93,25 @@ fn n2_02_forbid_then_reload_drops_the_rust_instance() {
     assert!(!el.script.has_live_instance(), "the instance that links regex must not keep running after the forbid");
 }
 
-/// A failed reload for any other reason keeps the previous instance (the designed hot-reload rule is unchanged).
+/// The boundary of the N2-02 fix: without an operator forbid, a failed reload keeps the previous instance (the
+/// designed hot-reload rule), even when it fails because the author removed the `rust` attribute.
 #[test]
 #[cfg(feature = "rust-bridge")]
-fn probe_ordinary_reload_failure_keeps_the_instance() {
+fn probe_reload_failure_without_forbid_keeps_the_instance() {
     let mut el = session("rust=\"regex\"", PageScriptEnv::default());
     assert!(el.script.has_live_instance());
     // same page, same policy: the cached module is reused, the instance stays
     el.prepare_session();
     assert!(el.script.has_live_instance());
+    assert_eq!(el.script.last_error(), None);
+    // the author drops `rust="regex"`: the reload is refused with E0412, the running instance stays
+    let src = source("");
+    let p = src.resolve(None, "p.thtml", false).unwrap();
+    el.doc = src.load(&p, RenderMode::Tui).unwrap();
+    el.prepare_session();
+    let e = el.script.last_error().expect("refused");
+    assert!(e.contains("OXS-E0412") && !e.contains("operator"), "{e}");
+    assert!(el.script.has_live_instance(), "an ordinary failed reload keeps the previous instance");
 }
 
 /// N2-03: crate names on the tag are validated like `oxi.toml` entries.
@@ -127,8 +137,7 @@ fn probe_attribute_case_and_duplicates() {
     for (attrs, ok) in [("RUST=\"Regex\"", false), ("rust=\"json\" rust=\"miniz\"", false)] {
         let src = source(attrs);
         let p = src.resolve(None, "p.thtml", false).unwrap();
-        let doc = src.load(&p, RenderMode::Tui);
-        let Ok(doc) = doc else { continue };
+        let doc = src.load(&p, RenderMode::Tui).unwrap_or_else(|e| panic!("{attrs}: {e:?}"));
         let tag = &doc.scripts()[0];
         assert_eq!(tag.rust.as_ref().is_some_and(|l| l.iter().any(|c| c == "regex")), ok, "{attrs}: {:?}", tag.rust);
     }

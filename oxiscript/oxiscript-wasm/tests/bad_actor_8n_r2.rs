@@ -10,11 +10,11 @@
 //! (`$CARGO_TARGET_TMPDIR/ba-8n-r2-offline`, under `target/`); it needs no network (everything is already in the
 //! cargo home after the outer build) and takes about half a minute on an idle machine.
 //!
-//! BAD ACTOR 8.N slice 2 (N2-05): on a loaded machine this test once ran for 1 h 40 min in a debug step. Nothing in
-//! the test or in `build.rs` loops (the nested work is the same in a debug and a release run: the nested cargo
-//! always builds the wasm blobs in release), so the time went to a nested cargo waiting on a shared resource. Two
-//! changes: every nested cargo runs under a watchdog (killed, and the test fails with its output, after
-//! `WATCHDOG`), and the test runs only in release steps. The work does not depend on the outer profile, so the three
+//! BAD ACTOR 8.N slice 2 (N2-05): on a loaded machine this test once ran for 1 h 40 min at about 100 % CPU in a
+//! debug step. Not reproduced (cold, debug: 25 s); nothing in the test or in `build.rs` loops, and the nested work is
+//! the same in a debug and a release run (this invocation builds the wasm blobs in release, no `debug-runtime`).
+//! Cause unknown. Two changes: every nested cargo runs in its own process group under a watchdog (the whole group is
+//! killed, and the test fails with the stderr tail, after `WATCHDOG`), and the test runs only in release steps. The work does not depend on the outer profile, so the three
 //! debug gate parts that ran it cold (test-oxiscript-wasm, targets-web, unified) added nothing but time;
 //! `release-full-fuzz` keeps it covered.
 #![allow(clippy::all, clippy::pedantic)]
@@ -35,6 +35,9 @@ fn run_watched(mut cmd: Command, dir: &Path, tag: &str) -> (Option<ExitStatus>, 
     cmd.stdin(Stdio::null())
         .stdout(std::fs::File::create(&out).expect("stdout file"))
         .stderr(std::fs::File::create(&err).expect("stderr file"));
+    // own process group, so the watchdog also stops rustc and build-script grandchildren
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd.spawn().expect("spawn cargo");
     let t0 = Instant::now();
     let status = loop {
@@ -42,6 +45,8 @@ fn run_watched(mut cmd: Command, dir: &Path, tag: &str) -> (Option<ExitStatus>, 
             break Some(s);
         }
         if t0.elapsed() > WATCHDOG {
+            #[cfg(unix)]
+            let _ = Command::new("kill").args(["-KILL", &format!("-{}", child.id())]).status();
             let _ = child.kill();
             let _ = child.wait();
             break None;

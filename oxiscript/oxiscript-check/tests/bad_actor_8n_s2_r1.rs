@@ -69,7 +69,7 @@ fn probe_operator_deny_beats_attribute_and_list() {
     let e = errors(&src, deny.clone());
     assert_eq!(e.len(), 1, "{e:?}");
     assert!(e[0].0 == "OXS-E0412" && e[0].1.contains("operator says no"), "{e:?}");
-    assert!(rust_crates_allowed(&src, &deny).is_empty());
+    assert_eq!(rust_crates_allowed(&src, &deny).len(), 0);
 }
 
 /// The same refused spec reached from two modules, and a library that imports a crate the entry did not name:
