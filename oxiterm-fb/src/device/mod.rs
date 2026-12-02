@@ -11,8 +11,10 @@
 //! x86, arm, arm64 and riscv; the kernel's mips/powerpc/sparc encoding differs and is not
 //! supported.
 
+pub mod console;
 pub mod drm;
 pub mod fbdev;
+pub mod input;
 
 /// Proof that the caller passed the explicit opt-in. The only way to obtain one is
 /// [`require_opt_in`]; the private field keeps library callers from constructing it, so
@@ -34,6 +36,11 @@ fn check_opt_in(flag_given: bool, env: Option<&str>) -> Result<DeviceOptIn, Stri
         return Err("device output needs the environment variable OXIDE_ALLOW_DEVICE=1".into());
     }
     Ok(DeviceOptIn(()))
+}
+
+/// `_IOC(dir, type, nr, size)` of the generic encoding (`dir`: 1 = write, 2 = read).
+pub(crate) const fn ioc(dir: u32, ty: u8, nr: u8, size: usize) -> libc::c_ulong {
+    ((dir << 30) | ((size as u32) << 16) | ((ty as u32) << 8) | nr as u32) as libc::c_ulong
 }
 
 /// `_IOWR(type, nr, size)` for the generic Linux ioctl encoding.

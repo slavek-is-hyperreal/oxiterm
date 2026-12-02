@@ -141,6 +141,63 @@ pub fn present(path: &Path, surface: &Surface, _opt_in: &super::DeviceOptIn) -> 
     Ok(())
 }
 
+/// A long-lived `/dev/fb0` writer for the runner: the mode is read once, rectangles are
+/// converted and `pwrite`n (no mmap).
+pub struct FbPresenter {
+    file: std::fs::File,
+    mode: Mode,
+    row: Vec<u8>,
+}
+
+impl FbPresenter {
+    pub fn open(path: &Path, _opt_in: &super::DeviceOptIn) -> Result<Self, String> {
+        let file = OpenOptions::new().read(true).write(true).open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (var, fix) = query(&file)?;
+        let mode = Mode::from_info(&var, &fix)?;
+        Ok(Self { file, mode, row: Vec::new() })
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+}
+
+impl crate::runner::Presenter for FbPresenter {
+    fn screen_size(&self) -> (u32, u32) {
+        (self.mode.width as u32, self.mode.height as u32)
+    }
+
+    fn present(&mut self, rgba: &[u8], width: u32, r: crate::runner::Rect) -> Result<(), String> {
+        let bpp = self.mode.format.bytes_per_pixel();
+        let w = width as usize;
+        let (x0, x1) = (r.x as usize, ((r.x + r.w) as usize).min(self.mode.width));
+        self.row.resize((x1 - x0) * bpp, 0);
+        for y in r.y as usize..((r.y + r.h) as usize).min(self.mode.height) {
+            pixel::convert_row(&self.mode.format, &rgba[(y * w + x0) * 4..(y * w + x1) * 4], &mut self.row);
+            self.file
+                .write_all_at(&self.row, self.mode.base + y as u64 * self.mode.stride as u64 + (x0 * bpp) as u64)
+                .map_err(|e| format!("write row {y}: {e}"))?;
+        }
+        Ok(())
+    }
+}
+
+fn query(file: &std::fs::File) -> Result<(VarScreenInfo, FixScreenInfo), String> {
+    let mut var = VarScreenInfo::default();
+    let mut fix = FixScreenInfo::default();
+    // SAFETY: both structs are repr(C) with the sizes of the kernel's `fb_var_screeninfo` /
+    // `fb_fix_screeninfo`; the kernel fills them for these read-only queries.
+    unsafe {
+        if libc::ioctl(file.as_raw_fd(), FBIOGET_VSCREENINFO as libc::Ioctl, &raw mut var) != 0 {
+            return Err(format!("FBIOGET_VSCREENINFO: {}", std::io::Error::last_os_error()));
+        }
+        if libc::ioctl(file.as_raw_fd(), FBIOGET_FSCREENINFO as libc::Ioctl, &raw mut fix) != 0 {
+            return Err(format!("FBIOGET_FSCREENINFO: {}", std::io::Error::last_os_error()));
+        }
+    }
+    Ok((var, fix))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

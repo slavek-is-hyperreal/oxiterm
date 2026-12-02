@@ -142,7 +142,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Hover | done | 2026-11-29, 1dc6529 |
 | U.WebGPU | todo, measure first | — |
 | U.KernelDraw | idea | — |
-| 7.2b | todo | — |
+| 7.2b | in review | — |
 | 7.3 | todo | — |
 | 7.4 | done | 2026-11-29, 1dc6529 |
 | 7.5 | todo | — |
@@ -239,7 +239,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 #### 7.2b OxiDE runner `oxide run page.thtml`
 - Scope: core in local mode on the Linux console without X11/Wayland: output through the 7.2 sink to `/dev/fb0` or DRM, keyboard/mouse/touch from evdev (none in the repo today; `grep evdev` in `oxiterm-fb` finds nothing), step-API loop, actions to an App Server (later a Unix socket). Raw TTY runner on `/dev/tty1`.
 - Gate: runs a demo page full screen in a VM or on spare hardware with the owner's OK (never by an agent on the owner's display, O-16); input mapping tested with recorded evdev events.
-- Depends: 7.1, 7.2 (done). Status: todo. Sources: R2-46; R4-37; R1-75,79.
+- Depends: 7.1, 7.2 (done). Status: in review (branch `gate/oxide-runner`; fbdev only, the DRM loop and the App Server socket are follow-ups; live console test with the owner pending). Docs: [oxide-runner.md](../oxide-runner.md). Sources: R2-46; R4-37; R1-75,79.
 
 <a id="s-7-3"></a>
 #### 7.3 Android shell

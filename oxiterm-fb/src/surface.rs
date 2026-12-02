@@ -45,6 +45,11 @@ impl Surface {
         self.pixmap.data()
     }
 
+    /// Mutable RGBA8 rows (callers keep alpha at 255).
+    pub fn rgba_mut(&mut self) -> &mut [u8] {
+        self.pixmap.data_mut()
+    }
+
     /// Fills every pixel with `c`.
     pub fn clear(&mut self, c: Rgb) {
         self.pixmap.fill(tiny_skia::Color::from_rgba8(c[0], c[1], c[2], 255));
