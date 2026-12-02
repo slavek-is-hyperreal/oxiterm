@@ -700,7 +700,7 @@ mod tests {
         let mut m = InputMapper::new(GEO, Keymap::Us);
         let kind = DeviceKind::Touchpad { x: (0, 1023), y: (0, 599) };
         let before = m.pointer();
-        let mut feed = |m: &mut InputMapper, evs: &[RawEvent], t: f64| -> Vec<Vec<u8>> { evs.iter().flat_map(|e| wires(m.feed(kind, *e, t))).collect() };
+        let feed = |m: &mut InputMapper, evs: &[RawEvent], t: f64| -> Vec<Vec<u8>> { evs.iter().flat_map(|e| wires(m.feed(kind, *e, t))).collect() };
         feed(&mut m, &[RawEvent::key(BTN_TOUCH, 1), RawEvent::new(EV_ABS, ABS_X, 100), RawEvent::new(EV_ABS, ABS_Y, 100), RawEvent::syn()], 0.0);
         assert_eq!(m.pointer(), before, "first sample of a touch only sets the origin");
         feed(&mut m, &[RawEvent::new(EV_ABS, ABS_X, 150), RawEvent::new(EV_ABS, ABS_Y, 90), RawEvent::syn()], 20.0);

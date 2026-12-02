@@ -133,9 +133,8 @@ fn on_device(a: &Args) -> Result<(), String> {
     let fb = a.device.as_deref().unwrap_or("/dev/fb0");
     let presenter = FbPresenter::open(Path::new(fb), &opt_in)?;
     let screen = oxiterm_fb::runner::Presenter::screen_size(&presenter);
-    let scripted = a.script.is_some();
     // Take the console first (cursor off, graphics mode), then the devices; Drop undoes both.
-    let _guard = ConsoleGuard::take(a.tty.as_deref(), !a.no_vt)?;
+    let guard = ConsoleGuard::take(a.tty.as_deref(), !a.no_vt)?;
     let result = if let Some(mut feed) = script_feed(a, screen)? {
         run_loop(a, presenter, &mut feed).map(|_| ())
     } else {
@@ -151,8 +150,7 @@ fn on_device(a: &Args) -> Result<(), String> {
         let mut limited = MaxSecs { inner: &mut feed, left: a.max_secs, last: None };
         run_loop(a, presenter, &mut limited).map(|_| ())
     };
-    let _ = scripted;
-    drop(_guard);
+    drop(guard);
     result
 }
 
