@@ -8,7 +8,7 @@ checks:
 
 **{{program}}** to lista **poleceń**. Komputer wykonuje je po kolei, od góry do dołu. Trudną część ustawień strona zrobiła już za Ciebie: Ty piszesz tylko same linie.
 
-Polecenie `{{show}}("...")` każe komputerowi wypisać jedną linię tekstu. Tekst piszemy w cudzysłowie, a polecenie kończymy średnikiem `;`, tak jak zdanie kończymy kropką. Możesz przepisać te dwie linie do edytora na dole strony i nacisnąć **Uruchom**, żeby zobaczyć, jak działają.
+Polecenie `{{show}}("...")` każe komputerowi wypisać jedną linię tekstu. To polecenie przygotował nasz kurs, a nie sam język OxiScript; w prawdziwych programach robi się to trochę inaczej i pokażemy to później. Tekst piszemy w cudzysłowie, a polecenie kończymy średnikiem `;`, tak jak zdanie kończymy kropką. Możesz przepisać te dwie linie do edytora na dole strony i nacisnąć **Uruchom**, żeby zobaczyć, jak działają.
 
 ```oxs
 {{show}}("{{msgHi}}");

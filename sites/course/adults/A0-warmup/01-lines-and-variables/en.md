@@ -7,7 +7,7 @@ checks:
 ---
 **Goal.** You will read a short program the way the computer does, line by line, and keep track of what it remembers. Then you will write two lines of your own.
 
-A program is a list of lines. The computer follows them from the top, one at a time, in the {{order}} you wrote them; nothing happens "all at once". The page supplies the surrounding scaffolding (the part of a program that connects it to the screen), so for now you write only the lines. The instruction `{{show}}("...")` writes one line of text.
+A program is a list of lines. The computer follows them from the top, one at a time, in the {{order}} you wrote them; nothing happens "all at once". The page supplies the surrounding scaffolding (the part of a program that connects it to the screen), so for now you write only the lines. The instruction `{{show}}("...")` writes one line of text. The course page provides this instruction; it is not part of the OxiScript language itself. In a real program the same job is done by `log.write(...)`, which the program receives from its host; it comes later in the course.
 
 A **{{variable}}** is a name that remembers a value. You create one with the keyword `let`:
 

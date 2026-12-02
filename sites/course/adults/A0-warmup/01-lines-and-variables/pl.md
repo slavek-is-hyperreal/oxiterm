@@ -7,7 +7,7 @@ checks:
 ---
 **Cel.** Przeczytasz krótki program tak, jak robi to komputer, linia po linii, i będziesz śledzić, co program zapamiętuje. Potem napiszesz dwie własne linie.
 
-Program to lista linii. Komputer wykonuje je od góry, po jednej, w {{order}} w jakiej je zapisano; nic nie dzieje się "naraz". Otoczkę programu (część, która łączy go z ekranem) dokłada za Ciebie strona, więc na razie piszesz same linie. Polecenie `{{show}}("...")` wypisuje jedną linię tekstu.
+Program to lista linii. Komputer wykonuje je od góry, po jednej, w {{order}} w jakiej je zapisano; nic nie dzieje się "naraz". Otoczkę programu (część, która łączy go z ekranem) dokłada za Ciebie strona, więc na razie piszesz same linie. Polecenie `{{show}}("...")` wypisuje jedną linię tekstu. To polecenie przygotowała strona kursu (stąd polska nazwa); nie należy do samego języka OxiScript. W prawdziwym programie tę samą pracę wykonuje `log.write(...)`, które program dostaje od hosta; pojawi się w dalszej części kursu.
 
 **{{variable}}** to nazwa, która pamięta wartość. Tworzysz ją słowem kluczowym `let`:
 

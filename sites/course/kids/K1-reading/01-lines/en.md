@@ -8,7 +8,7 @@ checks:
 
 A **{{program}}** is a list of **{{instruction}}s**. The computer does them one by one, from the top to the bottom. The page already did the hard setup for you: you only write the lines.
 
-The {{instruction}} `{{show}}("...")` makes the computer write one line of text. The text goes between quotes, and the {{instruction}} ends with a semicolon `;`, like a sentence ends with a full stop. You can type these two lines in the editor at the bottom of the page and press **Run** to see them work.
+The {{instruction}} `{{show}}("...")` makes the computer write one line of text. Our course made this {{instruction}}, not the OxiScript language itself; real programs do it a little differently, and we will show you how later. The text goes between quotes, and the {{instruction}} ends with a semicolon `;`, like a sentence ends with a full stop. You can type these two lines in the editor at the bottom of the page and press **Run** to see them work.
 
 ```oxs
 {{show}}("{{msgHi}}");
