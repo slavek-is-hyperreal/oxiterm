@@ -216,7 +216,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S4a | todo | — |
 | 8.S4b | todo | — |
 | 8.S4c | todo | — |
-| 8.N | slice 2 in review (opt-in done; local crates and bindgen move to slice 3) | 2026-12-01, 167bb32 |
+| 8.N | in-progress (slices 1-2 merged, BAD ACTOR rounds done; slice 3: local crates, bindgen) | 2026-12-02, 87cbc33 |
 | 8.Bench | in-progress | harness v0 (dev tier) on branch oxiperf, 2026-11-26 |
 | 8.2b | in-progress (slice 1 merged 2026-11-30, 5224098: w2c2 path on the host, native runner, differential tests; see docs/stages/8.2b/implementation-slice1.md) | 2026-11-30, 5224098 |
 | 8.2c | todo | — |
