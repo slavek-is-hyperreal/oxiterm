@@ -1,5 +1,8 @@
 // The dev blog of oxiscript.slavekm.pl (stage 8.Blog, decision D-22).
 // Posts: sites/blog/posts/YYYY-MM-DD-slug/{pl.md,en.md}; a post may exist in one language only.
+// Photos: lower-case *.jpg files next to the post (metadata stripped, at most PHOTO_MAX bytes), shown by a line of its own
+// `![alt text](name.jpg)`. They are served from /blog-media/<slug>/ and drawn inside an inline <svg> so they scale
+// with the column without a stylesheet change (blog-publish ships only the posts and this file).
 // Rules (owner): a post is signed by exactly one author of sites/blog/authors.json; an unsigned post or an unknown author fails the build.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,6 +15,23 @@ export const POSTS_DIR = process.env.SITES_BLOG_DIR || path.join(BLOG_DIR, 'post
 export const CONFIG = JSON.parse(fs.readFileSync(path.join(BLOG_DIR, 'authors.json'), 'utf8'));
 export const POST_LANGS = ['pl', 'en'];
 const SLUG = /^(\d{4}-\d{2}-\d{2})-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const PHOTO = /^[a-z0-9]+(?:-[a-z0-9]+)*\.jpg$/;
+export const PHOTO_MAX = 400 * 1024;
+const PHOTO_LINE = /^!\[([^\]\n]+)\]\(([^)\s]+)\)\s*$/;
+
+/** Width and height of a baseline or progressive JPEG (its SOFn marker); throws on anything else. */
+export function jpegSize(buf, where) {
+  if (buf[0] !== 0xff || buf[1] !== 0xd8) throw new Error(`blog: ${where}: not a JPEG`);
+  for (let i = 2; i + 9 < buf.length;) {
+    if (buf[i] !== 0xff) throw new Error(`blog: ${where}: broken JPEG`);
+    const m = buf[i + 1];
+    if (m === 0xff) { i++; continue; }
+    const len = buf.readUInt16BE(i + 2);
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: buf.readUInt16BE(i + 7), h: buf.readUInt16BE(i + 5) };
+    i += 2 + len;
+  }
+  throw new Error(`blog: ${where}: JPEG without a frame header`);
+}
 
 const validDate = (s) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
@@ -60,14 +80,32 @@ export function loadPosts(dir = POSTS_DIR, config = CONFIG) {
     const m = SLUG.exec(ent.name);
     if (!m) throw new Error(`blog: ${ent.name}: bad directory name (YYYY-MM-DD-slug, lower case)`);
     const text = {};
+    const photos = {};
     for (const f of fs.readdirSync(path.join(dir, ent.name))) {
+      if (PHOTO.test(f)) {
+        const data = fs.readFileSync(path.join(dir, ent.name, f));
+        if (data.length > PHOTO_MAX) throw new Error(`blog: ${ent.name}/${f}: ${data.length} bytes, more than ${PHOTO_MAX} (shrink it)`);
+        photos[f] = { data, ...jpegSize(data, `${ent.name}/${f}`) };
+        continue;
+      }
       const l = /^(pl|en)\.md$/.exec(f);
-      if (!l) throw new Error(`blog: ${ent.name}/${f}: only pl.md and en.md are allowed`);
+      if (!l) throw new Error(`blog: ${ent.name}/${f}: only pl.md, en.md and lower-case *.jpg photos are allowed`);
       text[l[1]] = parsePost(fs.readFileSync(path.join(dir, ent.name, f), 'utf8'), `${ent.name}/${f}`, m[1], config);
     }
     if (!Object.keys(text).length) throw new Error(`blog: ${ent.name}: no pl.md or en.md`);
+    const used = new Set();
+    for (const [l, v] of Object.entries(text)) {
+      for (const line of v.body.split('\n')) {
+        const pm = PHOTO_LINE.exec(line);
+        if (pm) {
+          if (!photos[pm[2]]) throw new Error(`blog: ${ent.name}/${l}.md: photo ${JSON.stringify(pm[2])} is not in the post directory`);
+          used.add(pm[2]);
+        } else if (/!\[/.test(line) && !/`[^`]*!\[/.test(line)) throw new Error(`blog: ${ent.name}/${l}.md: an image must be a line of its own: ![alt](name.jpg)`);
+      }
+    }
+    for (const f of Object.keys(photos)) if (!used.has(f)) throw new Error(`blog: ${ent.name}/${f}: photo not used by any language version`);
     const time = Object.values(text).map((v) => v.time).filter(Boolean).sort().pop() || '00:00';
-    posts.push({ slug: ent.name, date: m[1], time, text });
+    posts.push({ slug: ent.name, date: m[1], time, text, photos });
   }
   // Newest first: date, then the optional time of day, then the slug.
   const key = (p) => `${p.date} ${p.time} ${p.slug}`;
@@ -76,6 +114,30 @@ export function loadPosts(dir = POSTS_DIR, config = CONFIG) {
 
 /** The version of a post a reader of `lang` is sent to: its own language, else English, else Polish. */
 export const versionOf = (post, lang) => (post.text[lang] ? lang : post.text.en ? 'en' : 'pl');
+
+export const photoUrl = (slug, f) => `/blog-media/${slug}/${f}`;
+
+/** Post body HTML: markdown with each `![alt](name.jpg)` line turned into a figure (an <svg> that scales to the column). */
+export function bodyHtml(post, body, md, origin = '') {
+  const out = [];
+  let chunk = [];
+  const flush = () => { if (chunk.join('').trim()) out.push(md(chunk.join('\n'))); chunk = []; };
+  let fenced = false;
+  for (const line of body.split('\n')) {
+    if (/^```/.test(line)) fenced = !fenced;
+    const pm = !fenced && PHOTO_LINE.exec(line);
+    if (!pm) { chunk.push(line); continue; }
+    flush();
+    const ph = post.photos[pm[2]];
+    const src = esc(origin + photoUrl(post.slug, pm[2]));
+    const alt = esc(pm[1]);
+    out.push(origin
+      ? `<p><img src="${src}" alt="${alt}" width="${ph.w}" height="${ph.h}"></p>`
+      : `<figure class="post-photo"><a href="${src}"><svg role="img" aria-label="${alt}" viewBox="0 0 ${ph.w} ${ph.h}" width="100%"><title>${alt}</title><image href="${src}" width="${ph.w}" height="${ph.h}"/></svg></a><figcaption class="note">${alt}</figcaption></figure>`);
+  }
+  flush();
+  return out.join('');
+}
 
 const xmlClean = (s) => String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '');
 
@@ -133,6 +195,7 @@ export function buildBlog(env) {
     }
   }
   for (const post of posts) {
+    for (const [f, ph] of Object.entries(post.photos || {})) write(path.join(out, photoUrl(post.slug, f)), ph.data);
     const avail = LANGS.filter((l) => post.text[l]);
     for (const lang of avail) {
       const v = post.text[lang];
@@ -142,7 +205,7 @@ export function buildBlog(env) {
       const back = `<p class="links lesson-nav"><a class="btn" href="${pagePath(lang, 'blog')}">${esc(B(lang, 'back'))}</a> <a class="btn" href="${feedHref(lang)}">${esc(B(lang, 'feed'))}</a></p>`;
       emit(lang, postId(post), {
         title: v.title, h1: v.title, lead: '', desc: v.summary,
-        blocks: [html(crumbs), html(bylineHtml(lang, v) + ai + tags), html(`<article class="post-body doc">${mdToHtml(v.body, { shift: 0, fence })}</article>`), html(back)],
+        blocks: [html(crumbs), html(bylineHtml(lang, v) + ai + tags), html(`<article class="post-body doc">${bodyHtml(post, v.body, (b) => mdToHtml(b, { shift: 0, fence }))}</article>`), html(back)],
       }, avail);
     }
   }
@@ -155,7 +218,7 @@ export function buildBlog(env) {
       const vl = versionOf(post, lang);
       const v = post.text[vl];
       const note = noteFor(lang, post);
-      const content = `${v.ai ? `<p><em>${esc(T(vl, 'oxiscript.blog.aiTag'))}. ${esc(T(vl, 'oxiscript.blog.aiNote'))}</em></p>` : ''}${mdToHtml(v.body, { shift: 1, fence: (l, code) => `<pre><code>${esc(code)}</code></pre>` })}`;
+      const content = `${v.ai ? `<p><em>${esc(T(vl, 'oxiscript.blog.aiTag'))}. ${esc(T(vl, 'oxiscript.blog.aiNote'))}</em></p>` : ''}${bodyHtml(post, v.body, (b) => mdToHtml(b, { shift: 1, fence: (l, code) => `<pre><code>${esc(code)}</code></pre>` }), origin)}`;
       return `<entry xml:lang="${vl}">
 <id>tag:${host},${post.date}:${lang}/${post.slug}</id>
 <title>${esc(xmlClean(v.title))}${note ? ` ${esc(note)}` : ''}</title>
