@@ -57,3 +57,6 @@ a regression fence, not a reproduction. Tests and fixes landed together.
   product host.
 - Commit b9beb47 only silences `clippy::unused_self` on `Limits::unmetered` when the feature is off (the first gate
   run failed on that alone).
+- Workspace feature unification checked: `cargo check --all-targets` of oxiscript-lower, oxiscript-playground,
+  oxiscript-cli, oxiscript-native-host and oxiterm-core with `oxiscript-runtime/bench-unmetered` forced on compiles
+  (every `Limits` literal outside the runtime uses `..Default`), so `cargo test --workspace` on main is not broken.
