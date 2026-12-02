@@ -27,6 +27,7 @@ Status: draft plan, 2026-11-30. Inputs: `docs/research/teaching-programming.md` 
 | P8 | Feedback names what was called, what the learner's code returned, the difference, and one next step. | R 6.2 (E1, MEM), R 6.1 (mixed evidence: measure it) |
 | P9 | Every example is something the learner could care about. | R 3.1, R 4.1 |
 | P10 | The course never needs the learner to fail first on a syntax rule. Short "try it first" is allowed for adults only. | R 2.6 |
+| P11 | **No silent lies.** A simplification may leave details out but must never quietly teach something false: it is named as a simplification where it appears ("the course page does this for you", "for now", "the full version comes in lesson X"), and a later lesson unwraps it. Examples: `show`/`pokaz` is a course helper, not a language built-in; the page supplies the scaffolding around `main`; integer-only kids lessons; Pong without input. Every course and lesson agent brief includes this rule. | Owner 2026-12-02 (advice of a teacher) |
 
 ## 2. Two courses: who they are for
 
