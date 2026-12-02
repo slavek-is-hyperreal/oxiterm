@@ -6,7 +6,7 @@ checks:
 ---
 **Cel.** Narysujesz dwa paski postępu i dowiesz się, dlaczego `3 / 4` to `0` i jak naprawia to `as f64`. Potrzebujesz rysowania z AD.1. To krótka lekcja, na której opierają się dalsze lekcje rysowania.
 
-Są dwie rodziny liczb. Liczba całkowita (`i32`) nie ma części po przecinku. {{fraction}} (`f64`) ją ma i zapisuje się ją z kropką: `0.75`, `100.0`. Jedno działanie nigdy nie miesza tych dwóch rodzin. Słowo `as` robi {{conversion}}: `(3 as f64)` to ta sama liczba jako `f64`.
+Są dwie rodziny liczb. Liczba całkowita (`i32`) nie ma części po przecinku. Liczba z ułamkiem (`f64`) ją ma i zapisuje się ją z kropką: `0.75`, `100.0`. Jedno działanie nigdy nie miesza tych dwóch rodzin. Słowo `as` robi {{conversion}}: `(3 as f64)` to ta sama liczba jako `f64`.
 
 ```oxs
 const {{doneVar}}: i32 = 3;
