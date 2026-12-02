@@ -42,7 +42,7 @@ Tests: `oxiscript/oxiscript-syntax/tests/bad_actor_e0018.rs` (`e18_*` = findings
   corpus, seeds 1, 2, 3, 77, 12345, 999 and the default): after applying every E0018 fix the file checks clean, the
   token kinds, comment kinds and cooked literals are those of the broken file, and the formatter output checks clean.
 * **cargo-fuzz `oxs_parse`** 120 s with the new dictionary entries (ZWSP, RLO, VS16, VS17, U+3164, `*<ZWSP>/`):
-  see the result line below.
+  36 254 runs in 121 s (ASan, debug), coverage 9 128 edges, no crash, no timeout.
 
 ## Variation selectors and ZWJ: the rule and the recommendation
 
