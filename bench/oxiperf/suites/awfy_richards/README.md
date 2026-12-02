@@ -16,3 +16,7 @@ TaskData class holding the union of their fields, and upstream's `throw` in find
 The task functions stay closures over the scheduler, as upstream. Tracing (always off) is omitted.
 
 See also `docs/stages/8.Bench/awfy-findings.md` for the language gaps behind these deviations.
+
+## Licence and takedown
+
+The upstream JavaScript of this benchmark carries no licence header; it points to terms of the original author (Mario Wolczko) that we could not retrieve. The upstream file is therefore **not** committed (it is fetched at measurement time, checked by SHA-256). The OxiScript translation in `main.oxs` is kept in the repository by the owner's decision (2026-12-02), as a benchmark port for research and comparison. **If you hold rights to the original and object to this translation, please open an issue in this repository's issue tracker on GitHub; it will be removed promptly.**
