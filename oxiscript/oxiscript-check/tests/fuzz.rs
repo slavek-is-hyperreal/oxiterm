@@ -1,6 +1,8 @@
 #![allow(clippy::format_push_string)]
 //! Fuzz-style no-panic / bounded-time tests. Full counts in release or with `OXI_FULL_FUZZ=1`,
 //! 1/20 in debug builds. Every input is checked on a thread with a 1 MB stack (the wasm32 default).
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 use common::*;
 use std::time::{Duration, Instant};
@@ -67,7 +69,7 @@ const SOUP: &[&str] = &[
 
 #[test]
 fn token_soup_never_panics() {
-    let mut r = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut r = Rng(fuzz_seed::seed("token_soup_never_panics", 0x9E37_79B9_7F4A_7C15));
     let inputs = (0..scale(20_000))
         .map(|_| {
             let n = 1 + r.below(60);
@@ -92,7 +94,7 @@ fn corpus() -> Vec<String> {
 fn mutated_corpus_never_panics() {
     let base = corpus();
     assert!(base.len() >= 40);
-    let mut r = Rng(0xDEAD_BEEF_1234_5678);
+    let mut r = Rng(fuzz_seed::seed("mutated_corpus_never_panics", 0xDEAD_BEEF_1234_5678));
     let mut inputs = Vec::new();
     for _ in 0..scale(12_000) {
         let src = &base[r.below(base.len())];
@@ -185,7 +187,7 @@ fn gen_stmt(r: &mut Rng, d: u32) -> String {
 
 #[test]
 fn generated_programs_never_panic() {
-    let mut r = Rng(0x0123_4567_89AB_CDEF);
+    let mut r = Rng(fuzz_seed::seed("generated_programs_never_panic", 0x0123_4567_89AB_CDEF));
     let mut inputs = Vec::new();
     for _ in 0..scale(15_000) {
         let mut s = String::from(
@@ -206,7 +208,7 @@ fn generated_programs_never_panic() {
 
 #[test]
 fn raw_bytes_and_unicode_never_panic() {
-    let mut r = Rng(0xABCD_EF01_2345_6789);
+    let mut r = Rng(fuzz_seed::seed("raw_bytes_and_unicode_never_panic", 0xABCD_EF01_2345_6789));
     let pool = ["é", "🙂", "\u{0}", "\"", "'", "`", "/*", "*/", "//", "\\", "\r\n", "\t", "ß", "\u{202e}", "0x", "1e999", "9999999999999999999999"];
     let inputs = (0..scale(5000))
         .map(|_| {

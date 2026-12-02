@@ -5,6 +5,8 @@
 //! written like Rust's `{:?}` with a trailing `.0` removed; `NaN`, `Infinity`, `-Infinity`; `-0` for negative zero.
 //! These tests go through the whole pipeline (lowering, linked runtime, wasmi), not just `oxi_str_from_f64`
 //! (which `bad_actor_link_merge.rs` already hammers with 10^6 bit patterns).
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 use common::*;
 
@@ -160,11 +162,11 @@ export function main(log: Log): void {
 
 #[test]
 fn f64_random_bit_patterns_through_template() {
-    let mut s = 0x9E37_79B9_7F4A_7C15u64;
+    let mut s = fuzz_seed::seed("f64_random_bit_patterns_through_template", 0x9E37_79B9_7F4A_7C15u64);
     let bits: Vec<u64> = (0..600).map(|_| xorshift(&mut s)).collect();
     check64(&bits);
     // "ordinary" magnitudes too (random bits are mostly huge or tiny)
-    let mut s = 0x1234_5678_9ABC_DEF1u64;
+    let mut s = fuzz_seed::seed("f64_random_bit_patterns_through_template_ord", 0x1234_5678_9ABC_DEF1u64);
     let ord: Vec<u64> = (0..300).map(|_| ((xorshift(&mut s) % 2_000_000) as f64 / 1000.0 - 1000.0).to_bits()).collect();
     check64(&ord);
 }
@@ -194,7 +196,7 @@ fn f32_edge_and_random_values_through_template() {
         f32::NEG_INFINITY,
     ];
     let mut bits: Vec<u32> = vals.iter().map(|v| v.to_bits()).collect();
-    let mut s = 0xDEAD_BEEF_CAFE_F00Du64;
+    let mut s = fuzz_seed::seed("f32_edge_and_random_values_through_template", 0xDEAD_BEEF_CAFE_F00Du64);
     bits.extend((0..400).map(|_| xorshift(&mut s) as u32));
     check32(&bits);
 }

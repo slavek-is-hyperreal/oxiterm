@@ -1,5 +1,7 @@
 #![allow(clippy::all, clippy::pedantic, clippy::nursery, dead_code)]
 //! BAD ACTOR 8.Std: adversarial tests for std/math, std/string, std/array, std/collections.
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 use common::*;
 use oxiscript_runtime::Value;
@@ -72,7 +74,7 @@ fn math_special_values_match_reference() {
 fn math_trig_huge_arguments() {
     let mut p = Prog::new(MATH);
     let mut bad = vec![];
-    let mut s: u64 = 0x1234_5678_9abc_def1;
+    let mut s: u64 = fuzz_seed::seed("math_trig_huge_arguments", 0x1234_5678_9abc_def1);
     for i in 0..30000 {
         s ^= s << 13; s ^= s >> 7; s ^= s << 17;
         let e = 1 + (s % 2040) as u64; // exponent range, incl. near-max and tiny
@@ -91,7 +93,7 @@ fn math_trig_huge_arguments() {
 fn math_exp_log_pow_tails() {
     let mut p = Prog::new(MATH);
     let mut bad = vec![];
-    let mut s: u64 = 99;
+    let mut s: u64 = fuzz_seed::seed("math_exp_log_pow_tails", 99);
     for _ in 0..20000 {
         s ^= s << 13; s ^= s >> 7; s ^= s << 17;
         let x = f64::from_bits(s);

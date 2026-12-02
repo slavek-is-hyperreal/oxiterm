@@ -15,8 +15,12 @@ Owner decisions collected on 2026-11-30 and 2026-12-01. They apply to the lead a
 
 ## Nightly fuzzing
 
-* `.github/workflows/oxiscript-fuzz.yml` runs the nightly level of the OxiScript gate (seeds from the date) split into parallel parts like the merge gate, one run per ref at a time (a newer run cancels the older one). A run that took over three hours in one job on 2026-12-01 was the reason.
+* `.github/workflows/oxiscript-fuzz.yml` runs the nightly level of the OxiScript gate (a fresh `OXI_FUZZ_SEED` per run, see below) split into parallel parts like the merge gate, one run per ref at a time (a newer run cancels the older one). A run that took over three hours in one job on 2026-12-01 was the reason.
 * A red nightly is read from its uploaded logs (`gh run download <id>`); the README badge shows the last run only, so after a fix, start a manual run to clear it.
+
+* **Seed convention (one for every randomized test).** Env `OXI_FUZZ_SEED`. Unset (merge gate, local `cargo test`): every generator keeps its fixed default seed, so runs are reproducible and identical to before. Set (nightly: the GitHub run id, also written to the step summary): every generator derives its seed from it mixed with its own test name, so different tests do not share a stream and each night explores new inputs. Range loops (`for seed in 0..n`) add a name-derived offset instead. The manual knobs `BA_SEED`, `OXI_SEED`, `FUZZ_SEED`, `LI_SEED` still override. The helper is `testsupport/fuzz_seed.rs`, included into a test binary with `#[path = "..."] mod fuzz_seed;` (no extra crate); a new generator calls `fuzz_seed::seed("<test name>", <old fixed seed>)` or `fuzz_seed::offset("<test name>")`.
+* **Failures print the seed.** When a test that asked for a seed panics, a panic hook prints the effective seed and a line such as `OXI_FUZZ_SEED=<n> cargo test -p <crate> --release --test <t> -- <name>` right after the panic message, so it lands in the uploaded gate logs. Reproduce locally with that line (only the failing test, never the whole gate). A nightly that goes red on a new seed is a finding the fixed seeds were hiding: fix it or file it, do not mask it. The parser oracle takes the seed as `BA_SEED` (the gate passes `OXI_FUZZ_SEED` through it), so its repro also needs `BA_ITERS=3000 BA_NOCOMMENTS=1 BA_NOIMPORT=1` and `--ignored structured_roundtrip` (see `scripts/oxiscript-gate.sh`).
+* The OxiUI crates (`oxiterm-fb`, `-gpu`, `-gui`, `-server`, `-proto`, `-core`) use the same helper, but the nightly workflow runs only the OxiScript gate, so for them `OXI_FUZZ_SEED` is a manual knob today.
 
 ## Background work of agents
 

@@ -2,6 +2,8 @@
 //! (named `fN_...`); passing tests document what held up. Layer attribution is read from the
 //! rejection message (pre-scan / check_target / engine / load::check).
 #![allow(clippy::pedantic, dead_code)]
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 
 use common::append_custom;
@@ -200,7 +202,7 @@ fn f3_smith_differential_policy_oracle() {
         Feature::ExtendedConst => WasmFeatures::EXTENDED_CONST,
         Feature::Memory64 => WasmFeatures::MEMORY64,
     };
-    let mut rng = 0x1234_5678_9ABC_DEF1u64;
+    let mut rng = fuzz_seed::seed("f3_smith_differential_policy_oracle", 0x1234_5678_9ABC_DEF1u64);
     let mut next = move || {
         rng ^= rng << 13;
         rng ^= rng >> 7;

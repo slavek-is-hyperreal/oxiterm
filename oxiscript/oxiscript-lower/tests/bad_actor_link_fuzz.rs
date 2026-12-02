@@ -2,6 +2,8 @@
 //! BAD ACTOR 8.L: seeded differential generator. Eval-while-generate: an AST of a small subset is both
 //! emitted as OxiScript and executed by a reference model in Rust. Oracles: log equals the model's, plain
 //! and metamorphically-wrapped variants agree, zero live objects after deinit, no trap.
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 use common::*;
 use std::collections::HashMap;
@@ -396,10 +398,12 @@ fn super_run(src: &str) -> Result<(Vec<String>, i32), String> {
     match r { Ok(x) => x, Err(_) => Err("PANIC in compile/run".into()) }
 }
 
-fn campaign(seeds: std::ops::Range<u64>, nfuncs: usize) -> (usize, Vec<String>) {
+fn campaign(seeds: std::ops::Range<u64>, nfuncs: usize, name: &str) -> (usize, Vec<String>) {
     let mut fails = Vec::new();
     let mut total = 0;
+    let off = fuzz_seed::offset(name);
     for seed in seeds {
+        let seed = seed + off;
         let p = make(seed, nfuncs);
         total += nfuncs;
         for (kind, src) in [("plain", &p.src_plain), ("meta", &p.src_meta)] {
@@ -417,14 +421,14 @@ fn campaign(seeds: std::ops::Range<u64>, nfuncs: usize) -> (usize, Vec<String>) 
 }
 
 fn fuzz_short_seeded() {
-    let (n, fails) = campaign(0..200, 1);
+    let (n, fails) = campaign(0..200, 1, "fuzz_short_seeded");
     eprintln!("generated functions: {n} (x2 variants), failures: {}", fails.len());
     for f in fails.iter().take(2) { eprintln!("{f}"); }
     assert_eq!(fails.len(), 0, "{} failing programs (first shown above)", fails.len());
 }
 
 fn fuzz_long_seeded() {
-    let (n, fails) = campaign(1000..1800, 12);
+    let (n, fails) = campaign(1000..1800, 12, "fuzz_long_seeded");
     eprintln!("generated functions: {n} (x2 variants), failures: {}", fails.len());
     for f in fails.iter() { eprintln!("{}", f.lines().next().unwrap_or("")); }
     if let Some(f) = fails.first() { let _ = f; }
@@ -470,7 +474,7 @@ fn link_fuzz_wide() {
     let lo: u64 = std::env::var("BA_LO").ok().and_then(|v| v.parse().ok()).unwrap_or(5000);
     let hi: u64 = std::env::var("BA_HI").ok().and_then(|v| v.parse().ok()).unwrap_or(5300);
     let nf: usize = std::env::var("BA_NF").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
-    let (n, all) = campaign(lo..hi, nf);
+    let (n, all) = campaign(lo..hi, nf, if std::env::var("BA_LO").is_ok() { "" } else { "link_fuzz_wide" });
     let both = all.iter().filter(|f| f.contains(": BOTH ")).count();
     let fails: Vec<String> = all.into_iter().filter(|f| !f.contains(": BOTH ")).collect();
     eprintln!("both-modes generator failures (ignored): {both}");

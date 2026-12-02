@@ -11,6 +11,8 @@
 //! The test also asserts that the incremental and quiet paths were really taken, so the
 //! check cannot pass vacuously through full rebuilds.
 
+#[path = "../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
@@ -192,7 +194,15 @@ fn sans_fixture() -> PathBuf {
 fn incremental_layout_equals_rebuild_on_all_examples_under_random_edits() {
     let seeds: Vec<u64> = match std::env::var("LI_SEED").ok().and_then(|s| s.parse().ok()) {
         Some(s) => vec![s],
-        None => vec![0, 12],
+        // seed 12 is a regression pin; with OXI_FUZZ_SEED set two fresh seeds are added
+        None => {
+            let mut v = vec![0, 12];
+            if fuzz_seed::base().is_some() {
+                let off = fuzz_seed::offset("incremental_layout");
+                v.extend([off, off + 1]);
+            }
+            v
+        }
     };
     for seed in seeds {
         run_seed(seed);

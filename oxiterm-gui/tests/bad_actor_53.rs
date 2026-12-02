@@ -11,6 +11,8 @@
 
 #![allow(clippy::all, clippy::pedantic)]
 
+#[path = "../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::Write as _;
 use std::net::{TcpListener, TcpStream};
@@ -559,7 +561,7 @@ fn hostile_list(rng: &mut Rng) -> DisplayList {
 #[test]
 fn bad_actor_proto_fuzz_parse_server_never_panics() {
     let _serial = serial();
-    let mut rng = Rng(0x5eed_53);
+    let mut rng = Rng(fuzz_seed::seed("bad_actor_proto_fuzz_parse_server_never_panics", 0x5eed_53));
     let start = Instant::now();
     let mut ok = 0;
     let mut iters = 0;
@@ -626,7 +628,7 @@ fn bad_actor_input_stuck_drag_after_release_outside_window() {
 #[test]
 fn bad_actor_input_fuzz_messages_are_well_formed() {
     let _serial = serial();
-    let mut rng = Rng(0xc0ffee);
+    let mut rng = Rng(fuzz_seed::seed("bad_actor_input_fuzz_messages_are_well_formed", 0xc0ffee));
     let scales = [f64::NAN, f64::INFINITY, -1.0, 0.0, 1e-9, 0.5, 1.0, 1.25, 1.5, 2.0, 3.0, 1e9];
     let (cw, ch) = oxiterm_gpu::cell_px_for_scale(1.0);
     let mut m = InputMapper::new(cw, ch);
@@ -686,7 +688,7 @@ fn lavapipe_ctx() -> Option<Arc<oxiterm_gpu::GpuContext>> {
 fn bad_actor_gpu_bgra_sink_hostile_decoded_lists() {
     let _serial = serial();
     let Some(ctx) = lavapipe_ctx() else { return };
-    let mut rng = Rng(0xbad_5_3);
+    let mut rng = Rng(fuzz_seed::seed("bad_actor_gpu_bgra_sink_hostile_decoded_lists", 0xbad_5_3));
     let mut sink = oxiterm_gpu::GpuSink::try_new_with_format(Arc::clone(&ctx), 1.5, wgpu::TextureFormat::Bgra8Unorm).unwrap();
     let start = Instant::now();
     let mut n = 0;

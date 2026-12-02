@@ -2,6 +2,8 @@
 //! `#[ignore]`d with a reason when they are slow/huge); passing tests document
 //! what held up. See the report for the numbered findings (F1..).
 #![allow(clippy::pedantic, dead_code)]
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 
 use common::*;
@@ -522,7 +524,7 @@ fn run_trampoline_fuzz(cases: u64, seed: u64) -> (u64, u64, u64) {
 
 #[test]
 fn f5_trampoline_invariant_fuzz() {
-    let (oks, traps, st1) = run_trampoline_fuzz(cases(150_000) as _, 0x9E37_79B9_7F4A_7C15);
+    let (oks, traps, st1) = run_trampoline_fuzz(cases(150_000) as _, fuzz_seed::seed("f5_trampoline_invariant_fuzz", 0x9E37_79B9_7F4A_7C15));
     eprintln!("F5 cases=150000 ok={oks} trap={traps} status1={st1}");
 }
 
@@ -653,11 +655,13 @@ fn f6_wasm_smith_all_features_no_host_panic() {
     let (mut gen, mut engine_panics, mut codes) =
         (0u64, 0u64, std::collections::BTreeMap::<String, u64>::new());
     let mut panicked_seeds = vec![];
+    let off = fuzz_seed::offset("f6_wasm_smith_all_features_no_host_panic");
     for seed in 0..n {
+        let seed = seed + off;
         let raw = bytes(seed, 4096);
         let mut u = Unstructured::new(&raw);
         let mut cfg = wasm_smith::Config::arbitrary(&mut u).unwrap_or_default();
-        cfg.allow_invalid_funcs = seed % 3 == 0;
+        cfg.allow_invalid_funcs = seed.is_multiple_of(3);
         cfg.exceptions_enabled = true;
         cfg.gc_enabled = true;
         cfg.max_imports = 8;
@@ -728,7 +732,9 @@ fn f6b_mutation_fuzz_load_and_call() {
         16384,
         70000,
     ];
+    let off = fuzz_seed::offset("f6b_mutation_fuzz_load_and_call");
     for seed in 0..n {
+        let seed = seed + off;
         let mut w = base.clone();
         let mut rng = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
         let nm = 1 + rng.next() % 4;

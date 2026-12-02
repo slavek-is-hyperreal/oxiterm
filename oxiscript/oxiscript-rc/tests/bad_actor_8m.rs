@@ -1,6 +1,8 @@
 //! BAD ACTOR attack tests for slice 8.M. Each test asserts the CORRECT behaviour.
 #![allow(clippy::all, clippy::pedantic, dead_code)]
 
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 use oxiscript_rc::heap::Heap;
 use oxiscript_rc::rt::Rt;
 use oxiscript_rc::sim::{SimHeap, Trap};
@@ -147,7 +149,9 @@ fn f1b_fuzz_with_random_first_try_alloc_failures() {
     let full = std::env::var_os("OXI_FULL_FUZZ").is_some();
     let seeds = if full { 3000 } else if cfg!(debug_assertions) { 150 } else { 800 };
     let mut bad = vec![];
+    let off = fuzz_seed::offset("f1b_fuzz_with_random_first_try_alloc_failures");
     for seed in 0..seeds {
+        let seed = seed + off;
         let r = catch_unwind(AssertUnwindSafe(|| {
             let mut g = FGuest::new();
             g.rt.heap.rng = Some((Rng(seed * 7 + 1), 3));
@@ -507,7 +511,7 @@ fn f7b_string_concat_and_slice_edges() {
 fn f7c_f64_printing_is_deterministic_roundtrip_and_specified() {
     let mut g = FGuest::new();
     let mut specials = vec![0.0f64, -0.0, 1.0, -1.0, f64::MIN_POSITIVE, 5e-324, f64::MAX, f64::MIN, 1e15, 1e16, 1e21, 1e-7, 0.1 + 0.2, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 123456789012345680.0];
-    let mut r = Rng(42);
+    let mut r = Rng(fuzz_seed::seed("f7c_f64_printing_is_deterministic_roundtrip_and_specified", 42));
     for _ in 0..20000 { specials.push(f64::from_bits(r.next())); }
     for v in specials {
         let p = g.rt.str_from_f64(v);
@@ -717,7 +721,9 @@ fn f8_extended_shapes_match_reference_model() {
     let full = std::env::var_os("OXI_FULL_FUZZ").is_some();
     let seeds: u64 = if full { 20_000 } else if cfg!(debug_assertions) { 300 } else { 3000 };
     let (mut steps, mut aborts, mut fails, mut freed) = (0, 0, vec![], 0);
+    let off = fuzz_seed::offset("f8_extended_shapes_match_reference_model");
     for seed in 0..seeds {
+        let seed = seed + off;
         let r = catch_unwind(AssertUnwindSafe(|| {
             let mut g = SimGuest::new(256 << 20, true);
             install_types(&mut g, &ext_types());
@@ -781,7 +787,9 @@ fn f5d_probe_stale_header_words() {
 fn f10_gc_step_undo_is_exact_at_every_budget() {
     let seeds = if cfg!(debug_assertions) { 10 } else { 40 };
     let mut total_aborts = 0u64;
+    let off = fuzz_seed::offset("f10_gc_step_undo_is_exact_at_every_budget");
     for seed in 0..seeds {
+        let seed = seed + off;
         for b in (1..=64u32).chain([100, 150, 400]) {
             let mut g = SimGuest::new(64 << 20, true);
             install_types(&mut g, &ext_types());
@@ -845,7 +853,7 @@ fn f11_f64_printing_native_equals_wasm() {
     let mut w = WasmGuest::standard(&path);
     let mut n = FGuest::new();
     let mut vals = vec![0.0f64, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX, f64::MIN_POSITIVE, 5e-324, 1e16, 1e21, 1e-7, 0.1 + 0.2, 123456789012345680.0];
-    let mut r = Rng(9);
+    let mut r = Rng(fuzz_seed::seed("f11_f64_printing_native_equals_wasm", 9));
     for _ in 0..20000 { vals.push(f64::from_bits(r.next())); }
     for v in vals {
         let pw = w.call_vals("oxi_str_from_f64", &[wasmi::Val::F64(v.into())]).unwrap()[0].i32().unwrap() as u32;

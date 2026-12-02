@@ -1,6 +1,8 @@
 //! Integration tests of the real wasm build under wasmi.
 #![allow(clippy::many_single_char_names, clippy::too_many_lines, clippy::cast_possible_wrap, clippy::cast_possible_truncation, clippy::doc_markdown, clippy::manual_is_multiple_of, clippy::similar_names)]
 
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 
 use common::{build_wasm, wasm_available, WasmGuest};
@@ -132,7 +134,9 @@ fn fuzz_wasm_matches_reference_model() {
         return;
     }
     let mut total = 0;
+    let off = fuzz_seed::offset("fuzz_wasm_matches_reference_model");
     for seed in 0..40 {
+        let seed = seed + off;
         let mut g = WasmGuest::standard(wasm_path());
         let st = fuzz(&mut g, seed, 150);
         total += st.ops;
@@ -206,7 +210,9 @@ fn debug_wasm_build_with_poisoning_passes_the_same_fuzz() {
     // debug_assertions poison freed memory (0xDD); a stale read would then show garbage.
     let path = build_wasm("dev");
     let mut total = 0;
+    let off = fuzz_seed::offset("debug_wasm_build_with_poisoning_passes_the_same_fuzz");
     for seed in 100..120 {
+        let seed = seed + off;
         let mut g = WasmGuest::standard(&path);
         total += fuzz(&mut g, seed, 120).ops;
     }

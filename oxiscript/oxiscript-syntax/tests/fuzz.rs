@@ -39,6 +39,8 @@
 //! the valid corpus, pathological nesting and huge literals. Every input must
 //! parse without panicking, within a time bound, and whatever parses cleanly
 //! must format idempotently and re-parse cleanly.
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 use common::*;
 use oxiscript_syntax::*;
@@ -129,7 +131,7 @@ fn token_pieces(src: &str) -> Vec<(usize, usize)> {
 #[test]
 fn mutate_valid_corpus() {
     let files = corpus("valid");
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Rng(fuzz_seed::seed("mutate_valid_corpus", 0x9E37_79B9_7F4A_7C15));
     for (name, src) in &files {
         let toks = token_pieces(src);
         if toks.len() < 3 {
@@ -305,7 +307,7 @@ fn random_token_streams() {
         "inout",
         "await",
     ];
-    let mut rng = Rng(0xDEAD_BEEF_CAFE_F00D);
+    let mut rng = Rng(fuzz_seed::seed("random_token_streams", 0xDEAD_BEEF_CAFE_F00D));
     for _ in 0..4000 {
         let n = 1 + rng.below(60);
         let mut s = String::new();
@@ -321,7 +323,7 @@ fn random_token_streams() {
 
 #[test]
 fn random_bytes_and_odd_unicode() {
-    let mut rng = Rng(42);
+    let mut rng = Rng(fuzz_seed::seed("random_bytes_and_odd_unicode", 42));
     let pieces = [
         "\u{feff}",
         "\0",

@@ -1,6 +1,8 @@
 #![allow(clippy::too_many_lines, dead_code)]
 //! BAD ACTOR 2026-11-30 (U.Scroll / U.ChatDemo): the real chat demo, the allowlist and storage under attack.
 
+#[path = "../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
@@ -316,7 +318,7 @@ fn bad_actor_allowlist_fuzz_never_reaches_another_origin() {
         ":8443", ":", "@", "%40", "%2e", "/", "\\", "?", "#", "&", ";", "[::1]", "127.0.0.1", "xn--e1a", "\t", "\u{3002}", "\u{ff0e}", "a",
         "%00", "%2f", " ", "/@evil.com", "?@evil.com", "//evil.com", "/..", "/%2e%2e/", "\u{0130}",
     ];
-    let mut seed: u64 = 0x1234_5678_9abc_def1;
+    let mut seed: u64 = fuzz_seed::seed("bad_actor_allowlist_fuzz_never_reaches_another_origin", 0x1234_5678_9abc_def1);
     let mut rnd = |m: usize| {
         seed ^= seed << 13;
         seed ^= seed >> 7;

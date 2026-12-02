@@ -6,6 +6,8 @@
 //! LinkedDebug (`stale_object` trap 65, 0xDD poisoning) and requires identical logs,
 //! results, trap kinds and live-object counts after deinit.
 //! Heavy tests are ignored in debug builds; run with `--release`.
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 use common::*;
 use oxiscript_check::MapLoader;
@@ -577,10 +579,12 @@ fn gen_block(r: &mut Rng, s: &mut String, n: usize, depth: &mut usize) {
     }
 }
 
-fn gen_campaign(seeds: std::ops::Range<u64>) -> (usize, usize, Vec<String>) {
+fn gen_campaign(seeds: std::ops::Range<u64>, name: &str) -> (usize, usize, Vec<String>) {
     let mut fails = Vec::new();
     let (mut ran, mut rejected) = (0, 0);
+    let off = fuzz_seed::offset(name);
     for seed in seeds {
+        let seed = seed + off;
         let src = gen_prog(seed);
         let o0 = run(&src, 0, false);
         if o0.compiled != "ok" {
@@ -609,7 +613,7 @@ fn gen_campaign(seeds: std::ops::Range<u64>) -> (usize, usize, Vec<String>) {
 
 #[test]
 fn probe_perf_generated_programs_short() {
-    let (ran, rej, fails) = gen_campaign(0..60);
+    let (ran, rej, fails) = gen_campaign(0..60, "probe_perf_generated_programs_short");
     eprintln!("generated: {ran} ran, {rej} rejected, {} differ", fails.len());
     assert!(ran >= 50, "generator broken: {rej} rejected");
     assert!(fails.is_empty(), "{}", fails[0]);
@@ -618,7 +622,7 @@ fn probe_perf_generated_programs_short() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "heavy: run with --release")]
 fn probe_perf_generated_programs_long() {
-    let (ran, rej, fails) = gen_campaign(1000..3000);
+    let (ran, rej, fails) = gen_campaign(1000..3000, "probe_perf_generated_programs_long");
     eprintln!("generated: {ran} ran, {rej} rejected, {} differ", fails.len());
     assert!(ran >= 1900);
     assert!(fails.is_empty(), "{} differ; first:\n{}", fails.len(), fails[0]);
@@ -684,7 +688,7 @@ fn itoa_values(n_random: usize) -> Vec<i64> {
         let x = 1i64 << b;
         v.extend([x, x.wrapping_sub(1), x.wrapping_neg(), !x]);
     }
-    let mut r = Rng(0xDEAD_BEEF);
+    let mut r = Rng(fuzz_seed::seed("itoa_values", 0xDEAD_BEEF));
     for i in 0..n_random {
         let x = r.next() as i64;
         v.push(if i % 3 == 0 { x >> (r.below(63)) } else { x });

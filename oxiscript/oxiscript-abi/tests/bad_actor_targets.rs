@@ -1,6 +1,8 @@
 //! BAD ACTOR: manifest `target`/`features` parser properties and target table consistency.
 #![allow(clippy::pedantic)]
 
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 use oxiscript_abi::manifest::Manifest;
 use oxiscript_abi::target::{Feature, Target};
 
@@ -67,7 +69,7 @@ fn token_soup_never_panics_and_accepted_manifests_are_sane() {
     let words = [
         "target", "features", "web", "server", "device", "simd128", "exceptions", "tail-call", "extended-const", "memory64", "multi-memory", "needs", "host:log@1", "Log", "\n", "\n", " ", "\t", "\r\n", "\u{00A0}", "\u{3000}", "\u{2028}", "#", "", "Web", "tail_call", "-", "\0", "profile", "abi", "1.0", "gc", "threads", "relaxed-simd", "trunc_sat",
     ];
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Rng(fuzz_seed::seed("token_soup_never_panics_and_accepted_manifests_are_sane", 0x9E37_79B9_7F4A_7C15));
     let (mut ok, mut total) = (0, 0);
     for _ in 0..200_000 {
         let mut s = String::from(head);

@@ -1,4 +1,6 @@
 #![allow(clippy::pedantic, clippy::nursery)]
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 use common::*;
 use oxiscript_runtime::Value;
@@ -28,7 +30,7 @@ fn lcg(s: &mut u64) -> i64 {
 
 #[test]
 fn differential_scalar_expressions() {
-    let mut seed = 12345u64;
+    let mut seed = fuzz_seed::seed("differential_scalar_expressions", 12345u64);
     let mut cases = Vec::new();
     for _ in 0..40 {
         cases.push((lcg(&mut seed), lcg(&mut seed), lcg(&mut seed)));

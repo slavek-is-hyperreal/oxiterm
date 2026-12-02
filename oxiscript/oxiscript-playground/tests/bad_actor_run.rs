@@ -3,6 +3,8 @@
 //!   cargo test -p oxiscript-playground --test bad_actor_run -- --nocapture
 //! `BAD_ACTOR_CORPUS=<file>` also writes {src, json} cases (examples + 60 generated programs) that
 //! `sites/test/bad_actor_run_parity.mjs` replays through the REAL runner bundle in headless Chromium.
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 use oxiscript_playground::run::{compile, run_json};
 use serde_json::{json, Value};
 
@@ -93,7 +95,7 @@ fn corpus_and_native_stability() {
     let ex = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sites/oxiscript/examples");
     let mut srcs: Vec<(String, String)> = std::fs::read_dir(ex).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().map_or(false, |x| x == "oxs")).map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&p).unwrap())).collect();
     srcs.sort();
-    let mut rng = Lcg(0xBAD_AC70);
+    let mut rng = Lcg(fuzz_seed::seed("corpus_and_native_stability", 0xBAD_AC70));
     for i in 0..60 { srcs.push((format!("gen{i}"), gen_program(&mut rng))); }
     let (mut ok, mut rejected, mut stops, mut clean) = (0, 0, 0, 0);
     for (name, src) in &srcs {
@@ -113,7 +115,7 @@ fn mutation_fuzz_no_panic() {
     let ex = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sites/oxiscript/examples");
     let seeds: Vec<String> = std::fs::read_dir(ex).unwrap().map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap()).collect();
     let toks = ["(", ")", "{", "}", "[", "]", ";", "?", "!", "as", "i32", "u8", "f64", "null", "-", "*", "/", "%", "<<", "\"", "`", "${", "=>", "@host", "while (true) {", "export", "0", "9999999999999", "1e308", ".", ",", "main", "switch", "case"];
-    let mut rng = Lcg(42);
+    let mut rng = Lcg(fuzz_seed::seed("mutation_fuzz_no_panic", 42));
     let (mut n, mut panics) = (0, 0);
     let t0 = std::time::Instant::now();
     for it in 0..4000 {

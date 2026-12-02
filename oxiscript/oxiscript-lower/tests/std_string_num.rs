@@ -7,6 +7,8 @@
 //! - BS07: exact fuel measurements for sort and Map/Set operations
 #![allow(clippy::pedantic)]
 
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 
 use common::{compile, compile_full, trap_kind, Prog};
@@ -190,7 +192,7 @@ import { bitsOf } from "std/math";
     }
 
     // 2. Exact halfway & near-halfway dyadic midpoints across normal & subnormal ranges
-    let mut rng = Rng(0x5eed_cafe_beef_0001);
+    let mut rng = Rng(fuzz_seed::seed("bs01_parse_float_differential_200k", 0x5eed_cafe_beef_0001));
     let midpoint_groups: usize = if !cfg!(debug_assertions) { 400 } else { 60 };
     for i in 0..midpoint_groups {
         let (m, e) = if i < midpoint_groups / 3 {
@@ -300,7 +302,7 @@ import { toFixed } from "std/string";
         1e18, 1e19, 1e20, 1e21, 1e22, 1e50, 1e100, 1e300,
         f64::MAX, -f64::MAX, f64::INFINITY, f64::NEG_INFINITY, f64::NAN,
     ];
-    let mut rng = Rng(0x1234_abcd_5678_ef01);
+    let mut rng = Rng(fuzz_seed::seed("bs02_bs03_to_fixed_differential_exact", 0x1234_abcd_5678_ef01));
     for _ in 0..300 {
         let bits = rng.next_u64();
         let x = f64::from_bits(bits);

@@ -3,6 +3,8 @@
 #![allow(clippy::format_push_string)]
 //! BAD ACTOR 8.T: determinism, span sanity, registry codes, side-table invariants over a pool of
 //! hand-written, valid-corpus, generated and mutated programs; everything on a 1 MB stack.
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 #[path = "bad_actor_8t_probe.rs"]
 mod p1;
@@ -362,9 +364,10 @@ fn mutation_fuzz_invariants() {
         s.extend(pool());
         s
     };
+    let rng_seed = fuzz_seed::seed("mutation_fuzz_invariants", 0x9E37_79B9_7F4A_7C15);
     let (total, acc, bad) = on_small_stack(move || {
         let h = hosts();
-        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut rng = Rng(rng_seed);
         let (mut acc, mut bad) = (0usize, Vec::new());
         for _ in 0..n {
             let base = &seeds[rng.below(seeds.len())];
@@ -427,10 +430,11 @@ fn swap_mutate(rng: &mut Rng, src: &str) -> String {
 fn swap_fuzz_invariants() {
     let n = scale(150_000);
     let seeds = valid_programs();
+    let rng_seed = fuzz_seed::seed("swap_fuzz_invariants", 0xDEAD_BEEF_1234_5678);
     let (acc, bad) = on_small_stack(move || {
         let h = hosts();
         let mut seen = std::collections::HashSet::new();
-        let mut rng = Rng(0xDEAD_BEEF_1234_5678);
+        let mut rng = Rng(rng_seed);
         let (mut acc, mut bad) = (0usize, Vec::new());
         for _ in 0..n {
             let base = &seeds[rng.below(seeds.len())];

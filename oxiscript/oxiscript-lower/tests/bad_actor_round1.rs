@@ -4,6 +4,8 @@
 //! Failing tests are findings (R1-nn in docs/stages/rounds/2026-11-27-1.md).
 #![allow(clippy::pedantic, dead_code)]
 
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 
 use common::*;
@@ -62,7 +64,7 @@ fn fmod_matches_rust_rem_on_random_bits() {
     let wasm = compile(SRC);
     let host = Host::with_options(Limits::default(), test_host_options());
     let mut rt = host.instantiate(&wasm, Grants::none()).expect("instantiate");
-    let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut r = Rng(fuzz_seed::seed("fmod_matches_rust_rem_on_random_bits", 0x9e37_79b9_7f4a_7c15));
     let mut bad = Vec::new();
     for i in 0..20_000 {
         let (a, b) = (interesting64(&mut r), interesting64(&mut r));

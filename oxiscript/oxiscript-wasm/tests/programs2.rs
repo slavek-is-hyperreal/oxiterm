@@ -1,6 +1,8 @@
 //! Managed-value, host-boundary and structural programs (see `programs.rs`
 //! for the scalar ones).
 #![allow(clippy::pedantic)]
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 
 use common::*;
@@ -1048,7 +1050,9 @@ fn p34_deterministic_output() {
         let m2 = parse_module(&oxiscript_ir::print_module(&m)).unwrap();
         assert_eq!(a, build(&m2));
     }
+    let off = fuzz_seed::offset("gen_module_build_is_deterministic");
     for seed in 0..40 {
+        let seed = seed + off;
         let m = common::gen::gen_module(seed + 1, 3);
         assert_eq!(build(&m), build(&m), "seed {seed}");
     }
