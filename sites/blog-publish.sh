@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Publish blog posts without the owner's site approval (owner 2026-12-01) and WITHOUT publishing any
 # other unapproved site change: the OxiScript site is rebuilt from the last release tag that the owner
-# approved and deployed, and only the directory sites/blog/posts/ is taken from SOURCE (default main).
-# Everything else (templates, scripts, the author allow-list sites/blog/authors.json, the course, the
-# wasm bundles) stays exactly as approved.
+# approved and deployed, and only the blog is taken from SOURCE (default main): the posts directory
+# sites/blog/posts/ and the blog renderer sites/blog/blog.mjs (ordering, feed). Everything else
+# (templates, other scripts, the author allow-list sites/blog/authors.json, the course, the wasm
+# bundles) stays exactly as approved.
 #
 #   sites/blog-publish.sh <approved-tag> <out-dir> [source-ref]
 #
@@ -22,10 +23,10 @@ trap cleanup EXIT
 git -C "$ROOT" worktree add --quiet --detach "$WT" "$TAG"
 # Only the posts come from the source ref; deletions there are deletions here.
 rm -rf "$WT/sites/blog/posts"
-git -C "$WT" checkout "$SRC" -- sites/blog/posts
+git -C "$WT" checkout "$SRC" -- sites/blog/posts sites/blog/blog.mjs
 # Guard: nothing but sites/blog/posts may differ from the approved tag.
-if git -C "$WT" status --porcelain | grep -v -E '^.. "?sites/blog/posts/' | grep -q .; then
-  echo "blog-publish: changes outside sites/blog/posts/:" >&2
+if git -C "$WT" status --porcelain | grep -v -E '^.. "?sites/blog/(posts/|blog\.mjs)' | grep -q .; then
+  echo "blog-publish: changes outside sites/blog/posts/ and sites/blog/blog.mjs:" >&2
   git -C "$WT" status --porcelain >&2
   exit 3
 fi

@@ -20,6 +20,14 @@ const validDate = (s) => {
   return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
 };
 
+/** ISO time of a post: its date and optional time of day in Warsaw time, with the Warsaw offset of that day (CET/CEST). */
+const warsawIso = (date, time) => {
+  const guess = new Date(`${date}T${time}:00Z`);
+  const name = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Warsaw', timeZoneName: 'longOffset' }).formatToParts(guess).find((p) => p.type === 'timeZoneName').value;
+  const off = name.replace('GMT', '') || '+00:00';
+  return `${date}T${time}:00${off}`;
+};
+
 /** Parses and validates one post file. Throws on an unsigned post, an unknown author, a missing field or a bad date. */
 export function parsePost(text, where, dirDate, config = CONFIG) {
   const { meta, body } = parseLesson(text);
@@ -29,6 +37,9 @@ export function parsePost(text, where, dirDate, config = CONFIG) {
   for (const k of ['title', 'date', 'summary']) if (!meta[k] || !meta[k].trim()) bad(`front matter has no \`${k}\``);
   if (!validDate(meta.date)) bad(`bad date ${JSON.stringify(meta.date)} (YYYY-MM-DD)`);
   if (meta.date !== dirDate) bad(`date ${meta.date} differs from the directory date ${dirDate}`);
+  // Optional `time: HH:MM` (Warsaw time): orders posts of the same day, newest first (owner 2026-12-02).
+  const time = (meta.time || '').trim();
+  if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) bad(`bad time ${JSON.stringify(meta.time)} (HH:MM)`);
   if (!body.trim()) bad('empty post');
   let fenced = false;
   for (const l of body.split('\n')) {
@@ -37,7 +48,7 @@ export function parsePost(text, where, dirDate, config = CONFIG) {
   }
   const tags = (meta.tags || '').split(',').map((s) => s.trim()).filter(Boolean);
   for (const t of tags) if (!/^[a-z0-9][a-z0-9-]*$/.test(t)) bad(`bad tag ${JSON.stringify(t)}`);
-  return { title: meta.title.trim(), author: meta.author, ai: !!config.authors[meta.author].ai, date: meta.date, summary: meta.summary.trim(), tags, body };
+  return { title: meta.title.trim(), author: meta.author, ai: !!config.authors[meta.author].ai, date: meta.date, time, summary: meta.summary.trim(), tags, body };
 }
 
 /** All posts, newest first: [{ slug, date, text: { pl?, en? } }]. */
@@ -55,9 +66,12 @@ export function loadPosts(dir = POSTS_DIR, config = CONFIG) {
       text[l[1]] = parsePost(fs.readFileSync(path.join(dir, ent.name, f), 'utf8'), `${ent.name}/${f}`, m[1], config);
     }
     if (!Object.keys(text).length) throw new Error(`blog: ${ent.name}: no pl.md or en.md`);
-    posts.push({ slug: ent.name, date: m[1], text });
+    const time = Object.values(text).map((v) => v.time).filter(Boolean).sort().pop() || '00:00';
+    posts.push({ slug: ent.name, date: m[1], time, text });
   }
-  return posts.sort((a, b) => (a.slug < b.slug ? 1 : -1));
+  // Newest first: date, then the optional time of day, then the slug.
+  const key = (p) => `${p.date} ${p.time} ${p.slug}`;
+  return posts.sort((a, b) => (key(a) < key(b) ? 1 : -1));
 }
 
 /** The version of a post a reader of `lang` is sent to: its own language, else English, else Polish. */
@@ -146,14 +160,14 @@ export function buildBlog(env) {
 <id>tag:${host},${post.date}:${lang}/${post.slug}</id>
 <title>${esc(xmlClean(v.title))}${note ? ` ${esc(note)}` : ''}</title>
 <link rel="alternate" type="text/html" href="${esc(origin + pagePath(vl, postId(post)))}"/>
-<published>${post.date}T00:00:00Z</published>
-<updated>${post.date}T00:00:00Z</updated>
+<published>${warsawIso(post.date, post.time)}</published>
+<updated>${warsawIso(post.date, post.time)}</updated>
 <author><name>${esc(xmlClean(v.author))}</name></author>${v.tags.map((t) => `\n<category term="${esc(t)}"/>`).join('')}
 <summary>${esc(xmlClean(v.summary))}</summary>
 <content type="html">${esc(xmlClean(content))}</content>
 </entry>`;
     });
-    const updated = posts.length ? `${posts[0].date}T00:00:00Z` : '2026-12-01T00:00:00Z';
+    const updated = posts.length ? warsawIso(posts[0].date, posts[0].time) : '2026-12-01T00:00:00Z';
     write(path.join(out, feedHref(lang)), `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom" xml:lang="${lang}">
 <id>tag:${host},2026-12-01:blog/${lang}</id>
