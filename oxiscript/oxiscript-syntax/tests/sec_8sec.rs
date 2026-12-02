@@ -84,13 +84,13 @@ fn invisible_error_names_the_code_point_and_position() {
 #[test]
 fn leading_bom_is_still_accepted() {
     let src = format!("{}export function f(): i32 {{ return 1; }}\n", '\u{feff}');
-    assert!(codes(&src).is_empty());
+    assert_eq!(codes(&src), Vec::<&str>::new());
 }
 
 #[test]
 fn ordinary_non_ascii_text_is_fine() {
     let src = "// zażółć gęślą jaźń \u{1f600}\nexport function f(): string { return \"Zażółć gęślą jaźń \u{1f600}\"; }\nexport function g(): string { return `Łódź \u{1f680}`; }\n";
-    assert!(codes(src).is_empty(), "{:?}", codes(src));
+    assert_eq!(codes(src), Vec::<&str>::new());
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn zwj_emoji_sequence_needs_an_escape() {
     let raw = format!("export function f(): string {{ return \"\u{1f469}{}\u{1f4bb}\"; }}\n", '\u{200d}');
     assert!(codes(&raw).contains(&"OXS-E0018"));
     let esc = "export function f(): string { return \"\u{1f469}\\u{200d}\u{1f4bb}\"; }\n";
-    assert!(codes(esc).is_empty());
+    assert_eq!(codes(esc), Vec::<&str>::new());
 }
 
 #[test]
@@ -136,5 +136,5 @@ fn defer_is_reserved_everywhere_a_name_can_appear() {
 #[test]
 fn defer_lookalikes_stay_valid() {
     let src = "function deferred(): i32 { return 1; }\nfunction f(): i32 { const defer_x: i32 = deferred(); return defer_x; }\n";
-    assert!(codes(src).is_empty(), "{:?}", codes(src));
+    assert_eq!(codes(src), Vec::<&str>::new());
 }
