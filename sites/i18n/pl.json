@@ -649,7 +649,7 @@
         "title": "Jak TypeScript, ściśle typowany, kompilowany do WebAssembly",
         "desc": "OxiScript to młody, ściśle typowany język, który wygląda jak TypeScript i kompiluje się do WebAssembly. Wypróbuj sprawdzanie typów w przeglądarce.",
         "hero": {
-          "title": "Język, który czyta się jak TypeScript, a sprawdza ściśle.",
+          "title": "Język, który czyta się jak TypeScript, a sprawdza jak Rust.",
           "lead": "OxiScript jest typowany statycznie i ściśle (bez `any` i bez niejawnych konwersji, które gubią dane), błędy są wartościami, a typowe pomyłki mają mechaniczne poprawki. Kompiluje się do WebAssembly. Poniżej w Twojej przeglądarce działa prawdziwy kompilator sprawdzający i formatujący."
         },
         "blocks": [

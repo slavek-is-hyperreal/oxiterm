@@ -46,7 +46,7 @@ Stages: 8.0, 8.Perf, 8.Lab, 8.Bench, 8.2b, 8.2c
 
 ### Narzędzia dla programistów
 Wiersz poleceń, obsługa edytorów i narzędzia testowe.
-Stages: 8.D0, 8.Run, 8.Rel, 8.S2, 8.D1, 8.D2, 8.S4a, 8.S4b, 8.S4c, 8.Mig, 8.Pub, 8.Sec, 8.Msg, 8.Fuzz
+Stages: 8.D0, 8.Run, 8.Rel, 8.S2, 8.D1, 8.D2, 8.S4a, 8.S4b, 8.S4c, 8.Mig, 8.Pub, 8.Sec, 8.Lim2, 8.Msg, 8.Fuzz
 
 ### Współpraca z OxiUI i innym kodem
 Używanie OxiScriptu wewnątrz stron OxiUI i wywoływanie kodu napisanego w innych językach.
@@ -96,6 +96,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.Lim | Prośba o więcej zasobów | Program może powiedzieć, ile czasu obliczeń i pamięci potrzebuje; uruchamiający decyduje, czy się zgodzić, i może wyłączyć limit kroków dla zaufanych programów. |
 | 8.Spec | Naprawa specyfikacji i dokumentacji | Niespójności w dokumentacji i specyfikacji znalezione we wcześniejszych etapach zostają poprawione. |
 | 8.Sec | Wzmocnienie bezpieczeństwa | Poprawki słabości znalezionych w przeglądach ataków, na przykład niebezpiecznych znaków w komunikatach o błędach. |
+| 8.Lim2 | Zmierzone limity z ostrzeżeniem | Zmierz program na typowych danych, dostań propozycję limitów i ostrzeżenie, zanim limit go zatrzyma; to host decyduje, jak dostarczyć ostrzeżenie (na przykład e-mailem). |
 | 8.Msg | Komunikaty kompilatora po polsku | Komunikaty błędów kompilatora pokazywane po polsku na polskiej stronie, w placu zabaw i w kursie; narzędzia mówią dalej po angielsku. |
 | 8.Fuzz | Fuzzing sterowany pokryciem | Co noc parsery, sprawdzanie typów i czytniki plików dostają miliony automatycznie ewoluujących danych wejściowych, a każdy znaleziony błąd lub zawieszenie jest naprawiany i zostaje jako test. |
 | 8.0 | Pomiar wstępny | Mierzy szybkość kompilacji, narzut w czasie działania i rozmiar najpierw na komputerze, a później na małej płytce, zanim decyzje oprze się na domysłach. |
