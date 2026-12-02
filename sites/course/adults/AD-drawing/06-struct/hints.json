@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "struct_is_shared",
+    "text": {
+      "en": "After `let b = a;` there are two boxes. If you change `b`, does `a` change too? Compare the first box in your picture with the expected one.",
+      "pl": "Po `let b = a;` są dwa pudełka. Gdy zmienisz `b`, czy `a` też się zmienia? Porównaj pierwsze pudełko na swoim rysunku z oczekiwanym."
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Plan: (1) `let b = a;` makes a copy; (2) change only the copy: `b.moveBy(60);` and `b.grow(10);`; (3) draw both boxes with `rect(x, 20, size, size, colour, false)`, once from `a` and once from `b`.",
+      "pl": "Plan: (1) `let b = a;` robi kopię; (2) zmień tylko kopię: `b.przesun_o(60);` i `b.powieksz(10);`; (3) narysuj oba pudełka przez `rect(x, 20, rozmiar, rozmiar, kolor, false)`, raz z `a` i raz z `b`."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar program: a struct with one field, copied and moved, drawn as two dots. Yours has two fields and draws outlines of boxes.",
+      "pl": "Oto podobny program: struktura z jednym polem, skopiowana i przesunięta, narysowana jako dwie kropki. Twoja ma dwa pola i rysuje obrysy pudełek."
+    }
+  }
+}

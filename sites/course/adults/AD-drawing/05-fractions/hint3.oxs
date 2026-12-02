@@ -1,0 +1,10 @@
+import { Canvas } from "host:canvas";
+
+export function main({{canvasVar}}: Canvas): void {
+  {{canvasVar}}.clear({{canvasVar}}.rgb(255, 255, 255));
+  const {{doneVar}}: i32 = 1;
+  const {{wholeVar}}: i32 = 2;
+  {{canvasVar}}.rect(10, 60, 100, 12, {{canvasVar}}.rgb(120, 120, 120), false);
+  const {{shareVar}}: f64 = ({{doneVar}} as f64) / ({{wholeVar}} as f64);
+  {{canvasVar}}.rect(10, 60, {{shareVar}} * 100.0, 12, {{canvasVar}}.rgb(200, 60, 40), true);
+}

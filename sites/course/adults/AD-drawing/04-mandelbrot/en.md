@@ -4,7 +4,7 @@ summary: A loop over image cells, a function with an iteration and f64 numbers d
 checks:
   check_set: The picture is the Mandelbrot set, like the expected one
 ---
-**Goal.** An extra lesson, you may skip it. You will draw the Mandelbrot set. You need the drawing of AD.1. Numbers with a fraction (`f64`) and the conversion `as f64` have no lesson of their own yet; the text below says where they are used.
+**Goal.** An extra lesson, you may skip it. You will draw the Mandelbrot set. You need the drawing of AD.1 and numbers with a fraction and `as f64` (AD.1b).
 
 The idea is simple. For every cell of the picture we take a pair of numbers (`cx`, `cy`) and compute a new pair from the previous one again and again: `zx` and `zy` start at 0, and in each round they become the square of their old value plus (`cx`, `cy`). If the pair runs far away (the square of its distance from zero exceeds 4.0), the cell gets a colour that depends on the round number. If it does not run away in 24 rounds, the cell is black. This is **{{iteration}}**: repeating the same rule on the result of the previous round.
 

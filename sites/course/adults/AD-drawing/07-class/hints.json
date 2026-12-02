@@ -1,0 +1,21 @@
+{
+  "h1": {
+    "misconception": "class_is_copied",
+    "text": {
+      "en": "You draw the box through `a`. If the box was changed through `b`, should `a` see the change? How many `new` are in your program?",
+      "pl": "Rysujesz pudełko przez `a`. Jeśli zmieniono je przez `b`, to czy `a` widzi zmianę? Ile `new` jest w Twoim programie?"
+    }
+  },
+  "h2": {
+    "text": {
+      "en": "Plan: (1) the box is made once, by `new`, and already has the name `a`; (2) `const b = a;` gives the same box a second name, no `new`; (3) change it through `b`: `b.moveBy(60);` and `b.grow(10);`. Then `a` shows the change.",
+      "pl": "Plan: (1) pudełko jest zrobione raz, przez `new`, i ma już nazwę `a`; (2) `const b = a;` nadaje temu samemu pudełku drugą nazwę, bez `new`; (3) zmień je przez `b`: `b.przesun_o(60);` i `b.powieksz(10);`. Wtedy `a` pokazuje zmianę."
+    }
+  },
+  "h3": {
+    "text": {
+      "en": "Here is a similar program: a class with one field, a second name for the object and a move through it, drawn as one dot. Yours has two fields and draws an outline.",
+      "pl": "Oto podobny program: klasa z jednym polem, druga nazwa obiektu i przesunięcie przez nią, narysowane jako jedna kropka. Twoja ma dwa pola i rysuje obrys."
+    }
+  }
+}

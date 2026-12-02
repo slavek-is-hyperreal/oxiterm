@@ -1,0 +1,11 @@
+{
+  "cases": [
+    {
+      "id": "check_boxes",
+      "frames": 0,
+      "golden": "516915137afc6fc1",
+      "run": true,
+      "tag": "struct_is_shared"
+    }
+  ]
+}

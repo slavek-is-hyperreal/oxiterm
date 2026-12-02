@@ -98,7 +98,10 @@
     "bounce_sign": "Przy odbiciu zmienia się kierunek prędkości, a nie jej wielkość: piłka z `vx = 3.0` leci po odbiciu z `vx = -3.0`, czyli tak samo szybko, tylko w drugą stronę. Ani się nie zatrzymuje, ani nie leci dalej.",
     "square_returns": "Po czterech skrętach o 90 stopni żółw wraca do tego samego miejsca i patrzy w tę samą stronę, więc wywołanie `{{square}}(...)` nie przesuwa żółwia. Policz skręty: 4 razy 90 to pełny obrót.",
     "cell_offset": "Każda następna kolumna zaczyna się o pełną szerokość pola dalej niż poprzednia: dodaj szerokość tyle razy, ile jest kolumn przed nią.",
-    "spiral_shape": "Rysunek spirali wygląda inaczej, niż trzeba. Sprawdź trzy rzeczy: czy po każdym boku jest skręt w prawo, czy linia z plusem jest w pętli i czy każdy bok jest dłuższy od poprzedniego o 10."
+    "spiral_shape": "Rysunek spirali wygląda inaczej, niż trzeba. Sprawdź trzy rzeczy: czy po każdym boku jest skręt w prawo, czy linia z plusem jest w pętli i czy każdy bok jest dłuższy od poprzedniego o 10.",
+    "fraction_swapped": "Udział to część podzielona przez całość, a nie odwrotnie: 3 z 4 to 0.75, czyli pasek krótszy od ramki. Pasek dłuższy od ramki oznacza zamienione liczby.",
+    "struct_is_shared": "`struct` jest wartością: `let b = a;` robi niezależną kopię. Zmiana `b` nie zmienia potem `a`, więc `a` zachowuje własne miejsce i rozmiar.",
+    "class_is_copied": "`class` jest odwołaniem: `const b = a;` nie kopiuje pudełka, tylko nadaje temu samemu pudełku drugą nazwę. Zmiana przez `b` zmienia to, co widzi `a`. Inne pudełko robi dopiero `new`."
   },
   "diag": {
     "OXS-E0004": "Każde polecenie kończy się średnikiem `;`, tak jak zdanie kropką. Dopisz go na końcu zaznaczonej linii.",

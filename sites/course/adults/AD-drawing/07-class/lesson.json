@@ -1,0 +1,19 @@
+{
+  "id": "AD.2b",
+  "level": "AD",
+  "strictness": "S2",
+  "mode": "image",
+  "goal": "A class is a reference: two names can lead to one object. Give a box a second name and change it through that name.",
+  "requires": [
+    "AD.1c"
+  ],
+  "concepts": [
+    "kw:class",
+    "kw:new",
+    "reference"
+  ],
+  "symbols": [],
+  "misconceptions": [
+    "class_is_copied"
+  ]
+}

@@ -5,7 +5,7 @@ checks:
   check_hit: Po 20 klatkach piłka odbiła się od prawej paletki i leci w lewo
   check_score: Po 200 klatkach paletki, piłka i wyniki są takie jak oczekiwane
 ---
-**Cel.** Dokończysz grę w Ponga: dwie paletki, piłka i wynik. Potrzebujesz animacji z AD.2 i warunków `if`. `class` (jak `struct`, ale wspólna: każda część programu widzi tę samą) nie ma jeszcze własnej lekcji; pokazuje ją kod startowy.
+**Cel.** Dokończysz grę w Ponga: dwie paletki, piłka i wynik. Potrzebujesz animacji z AD.2, wspólnej `class` z AD.2b i warunków `if`.
 
 Ta lekcja ma inny rytm niż wcześniejsze: dostajesz prawie gotowy program i uzupełniasz jedną brakującą część. Tak się pracuje w praktyce: najpierw czytasz, potem zmieniasz. Gra gra sama przeciwko sobie. Płótno na razie nie przekazuje klawiatury ani myszy, więc sterowanie nie jest jeszcze częścią zadania. Obie paletki są wolne i czasem pudłują.
 

@@ -1,0 +1,15 @@
+{
+  "cases": [
+    {
+      "id": "check_bars",
+      "frames": 0,
+      "golden": "f2efb04547fe2531",
+      "run": true,
+      "tags": {
+        "missing_part": "integer_division",
+        "extra_part": "fraction_swapped"
+      },
+      "tag": "fraction_swapped"
+    }
+  ]
+}

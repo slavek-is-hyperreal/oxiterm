@@ -4,7 +4,7 @@ summary: Pętla po komórkach obrazu, funkcja z iteracją i liczby f64 rysują s
 checks:
   check_set: Rysunek to zbiór Mandelbrota, tak jak oczekiwany
 ---
-**Cel.** Lekcja dodatkowa, można ją pominąć. Narysujesz zbiór Mandelbrota. Potrzebujesz rysowania z AD.1. Liczby z ułamkiem (`f64`) i zamiana `as f64` nie mają jeszcze własnej lekcji; tekst poniżej mówi, gdzie ich użyto.
+**Cel.** Lekcja dodatkowa, można ją pominąć. Narysujesz zbiór Mandelbrota. Potrzebujesz rysowania z AD.1 oraz liczb z ułamkiem i `as f64` (AD.1b).
 
 Pomysł jest prosty. Dla każdej komórki obrazu bierzemy parę liczb (`cx`, `cy`) i wielokrotnie liczymy nową parę z poprzedniej: `zx` i `zy` zaczynają od 0, a w każdym obiegu stają się kwadratem swojej starej wartości plus (`cx`, `cy`). Jeśli para ucieka daleko (kwadrat jej odległości od zera przekracza 4.0), komórka dostaje kolor zależny od numeru obiegu. Jeśli nie ucieka przez 24 obiegi, komórka jest czarna. To {{iteration}}: powtarzanie tej samej reguły na wyniku poprzedniego obiegu.
 
