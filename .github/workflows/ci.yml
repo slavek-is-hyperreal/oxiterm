@@ -3,6 +3,9 @@ name: CI
 on:
   push:
     branches: [ main ]
+    # A commit that only adds or edits blog posts does not need the full CI (owner 2026-12-02);
+    # blog-publish.yml builds and checks the site for it.
+    paths-ignore: [ "sites/blog/posts/**" ]
   pull_request:
     branches: [ main ]
   # Security audit also runs weekly, so new advisories surface without a push.
@@ -15,6 +18,11 @@ on:
         description: "Run the coverage job"
         type: boolean
         default: false
+
+# One CI run per ref at a time: a newer push to main cancels the older run still in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
