@@ -128,14 +128,14 @@ Ten sam plan, ale brakuje dwóch rzeczy: nazwy zmiennej, użytej dwa razy.
 
 :::faded
 id: fd_hero
-q: Dokończ program, żeby wypisał powitanie, a potem "{{valB}}".
+q: Dokończ program, żeby wypisał powitanie, a potem "{{valB}}". Nazwę zmiennej możesz wymyślić, byle w obu lukach była ta sama.
 code:
   let ___ = "{{valB}}";
   {{show}}("{{msgHello}}");
   {{show}}(___);
 answers:
-- {{hero}}
-- {{hero}}
+- {{hero}} | *ident
+- {{hero}} | *ident
 explain: Nazwa podana po `let` to nazwa używana później. Bez cudzysłowu znaczy "wartość zapisana pod tą nazwą".
 hint: Nazwa, którą tworzy `let`, jest nazwą, której ma użyć ostatnia linia, bez cudzysłowu.
 :::

@@ -116,13 +116,13 @@ explain: A variable must exist before a line uses it, so its `let` comes first.
 
 :::faded
 id: fd_name
-q: Complete the program so that it writes "{{valB}}".
+q: Complete the program so that it writes "{{valB}}". Pick any variable name, the same one in both gaps.
 code:
   let ___ = "{{valB}}";
   {{show}}(___);
 answers:
-- {{name}}
-- {{name}}
+- {{name}} | *ident
+- {{name}} | *ident
 slip: Both gaps are the same word, because the second line has to refer to the variable that the first line created. A name in quotes would be text, not the variable.
 explain: The same name is used in both places. Without quotes it means "the value stored under this name".
 :::

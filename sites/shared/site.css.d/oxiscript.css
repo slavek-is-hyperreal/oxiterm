@@ -54,7 +54,7 @@ details.hint[open] > summary { margin-bottom: 6px; }
 .step-cell { width: 4.2rem; max-width: 100%; }
 .step-trace th, .step-trace td { padding: 6px 8px; }
 .step-linetxt { overflow-wrap: anywhere; }
-.step-gap { padding: 0 6px; min-height: 28px; }
+.step-gap { padding: 0 6px; min-height: 28px; margin: 0 3px; vertical-align: baseline; box-sizing: content-box; }
 .step-cell[data-state="bad"], .step-gap[data-state="bad"] { border-color: var(--err); }
 .step-result { margin-top: 10px; border-left: 4px solid var(--warn); padding: 2px 12px; }
 .step-result[data-state="ok"] { border-left-color: var(--ok); }

@@ -116,13 +116,13 @@ explain: Zmienna musi istnieć, zanim jakaś linia jej użyje, dlatego jej `let`
 
 :::faded
 id: fd_name
-q: Uzupełnij program tak, żeby wypisał "{{valB}}".
+q: Uzupełnij program tak, żeby wypisał "{{valB}}". Nazwę zmiennej możesz wybrać dowolnie, byle w obu lukach była ta sama.
 code:
   let ___ = "{{valB}}";
   {{show}}(___);
 answers:
-- {{name}}
-- {{name}}
+- {{name}} | *ident
+- {{name}} | *ident
 slip: Obie luki to to samo słowo, bo druga linia musi odwołać się do zmiennej utworzonej w pierwszej. Nazwa w cudzysłowie byłaby tekstem, a nie zmienną.
 explain: W obu miejscach jest ta sama nazwa. Bez cudzysłowu oznacza "wartość zapisana pod tą nazwą".
 :::

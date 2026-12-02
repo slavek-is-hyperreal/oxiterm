@@ -48,9 +48,29 @@ export function checkParsons(step, order) {
 }
 
 /** faded: `values` is one typed text per gap; each gap accepts the alternatives of the step. */
+// A gap whose alternatives include `*ident` accepts ANY valid name the learner chooses (the first alternative
+// is only the suggested word shown by "show answer"), provided every `*ident` gap of the step holds the SAME
+// name: `let ___ = "Ala"; show(___);` is right with `imie`, `name` or `x` (owner 2026-12-02: a correct
+// program must not be marked wrong because the learner picked another variable name).
+export const FREE_IDENT = '*ident';
+const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const KEYWORDS = new Set(['let', 'const', 'function', 'return', 'if', 'else', 'for', 'of', 'while', 'switch', 'case',
+  'break', 'continue', 'true', 'false', 'null', 'struct', 'class', 'interface', 'type', 'enum', 'new', 'this',
+  'import', 'export', 'from', 'as', 'law', 'mutating', 'async', 'await', 'spawn', 'isolate', 'defer', 'var',
+  'any', 'undefined', 'typeof', 'instanceof', 'in', 'delete', 'throw', 'try', 'catch', 'void']);
+
 export function checkFaded(step, values) {
   const wrong = [];
-  step.answers.forEach((alts, i) => { if (!alts.map(norm).includes(norm(values[i] ?? ''))) wrong.push(i); });
+  const free = [];
+  step.answers.forEach((alts, i) => {
+    const v = norm(values[i] ?? '');
+    if (alts.includes(FREE_IDENT)) {
+      if (IDENT.test(v) && !KEYWORDS.has(v)) free.push([i, v]);
+      else wrong.push(i);
+    } else if (!alts.map(norm).includes(v)) wrong.push(i);
+  });
+  if (new Set(free.map(([, v]) => v)).size > 1) for (const [i] of free) wrong.push(i);
+  wrong.sort((a, b) => a - b);
   return { ok: wrong.length === 0, wrong };
 }
 

@@ -219,6 +219,13 @@ for (const lv of loadCourse()) {
   const sh = shuffleIndexes(4, 3);
   ok(sh.some((v, i) => v !== i), 'shuffle is never the identity');
   const f = buildStep('faded', 'id: ff\ncode:\n  a ___ b ___\nanswers:\n- x | y\n- z\n');
+  { // free names: any valid identifier, the same in every *ident gap (owner 2026-12-02)
+    const fi = buildStep('faded', 'id: fi\ncode:\n  let ___ = 1; show(___);\nanswers:\n- imie | *ident\n- imie | *ident\n');
+    ok(checkFaded(fi, ['name', 'name']).ok, 'free ident: another name used twice is right');
+    ok(checkFaded(fi, ['imie', 'imie']).ok, 'free ident: the suggested name is right');
+    ok(!checkFaded(fi, ['name', 'imie']).ok, 'free ident: two different names are wrong');
+    ok(!checkFaded(fi, ['let', 'let']).ok && !checkFaded(fi, ['"x"', '"x"']).ok && !checkFaded(fi, ['1a', '1a']).ok, 'free ident: keywords, strings and bad names are wrong');
+  }
   eq(checkFaded(f, ['y', 'z']).ok, true, 'faded ok'); eq(checkFaded(f, ['q', 'z']).wrong, [0], 'faded wrong');
   let threw = false; try { buildStep('predict', 'id: x\noptions:\n- a\n- b\nanswer: 5\n'); } catch (e) { threw = true; }
   ok(threw, 'predict with an answer outside the options throws');

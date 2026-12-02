@@ -128,14 +128,14 @@ The same plan, with two things missing: the name of the variable, used twice.
 
 :::faded
 id: fd_hero
-q: Complete the program so that it writes the welcome and then "{{valB}}".
+q: Complete the program so that it writes the welcome and then "{{valB}}". Pick any variable name, the same one in both gaps.
 code:
   let ___ = "{{valB}}";
   {{show}}("{{msgHello}}");
   {{show}}(___);
 answers:
-- {{hero}}
-- {{hero}}
+- {{hero}} | *ident
+- {{hero}} | *ident
 explain: The name given after `let` is the name used later. Without quotes, it means "the value stored under this name".
 hint: The name that `let` creates is the name that the last line must use, without quotes.
 :::
