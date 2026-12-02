@@ -33,7 +33,7 @@ OXIDE_ALLOW_DEVICE=1 ./oxide run counter.thtml --device /dev/fb0 --really-write-
 Needs: read/write on `/dev/fb0` (group `video`), read access to `/dev/input/event*` (group
 `input`: `adduser $USER input`, log in again). The page is the whole screen (as many cells as fit,
 9.6 x 20 px each at `--scale 1`, centred); `--scale 2` doubles them. Keys: Tab / Shift+Tab move
-the focus, Enter or Space activate, arrows, typing (`--keymap pl` adds the Polish AltGr letters).
+the focus, Enter activates (the core's rule; Space reaches the page as a character), arrows, typing (`--keymap pl` adds the Polish AltGr letters).
 Mouse, touchpad (relative or absolute) and touchscreens move a pointer the runner draws itself;
 the left button clicks. **Esc or Ctrl+Q quits.** While running, the keyboard is grabbed: Ctrl+Alt+Fn
 does not switch consoles. Other pages of the same directory are reachable by their links.
@@ -47,7 +47,9 @@ does not switch consoles. Other pages of the same directory are reachable by the
   idempotent function. `SIGKILL` cannot be caught: if the console is left blank in graphics mode,
   log in over SSH and run `oxide restore-console --tty /dev/tty2` (the grabs die with the process,
   so typing it blind on the console also works).
-* `--max-secs N` makes an attended test end by itself.
+* Touchpads: the pad's buttons click; tap-to-click is not implemented.
+* Links only reach pages of the page's own directory (`../features.thtml` does nothing).
+* `--max-secs N` (also for `--script` runs) and SIGINT/SIGTERM end an unattended run within 100 ms; `--max-secs` makes an attended test end by itself.
 * Only fbdev is implemented. The DRM dumb-buffer loop and sending actions to an App Server
   (later a Unix socket) are follow-ups; actions the core handles itself (`inc:` `dec:` `clear:` ...)
   work, others are dropped.

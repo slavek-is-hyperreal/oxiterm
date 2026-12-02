@@ -136,7 +136,8 @@ fn on_device(a: &Args) -> Result<(), String> {
     // Take the console first (cursor off, graphics mode), then the devices; Drop undoes both.
     let guard = ConsoleGuard::take(a.tty.as_deref(), !a.no_vt)?;
     let result = if let Some(mut feed) = script_feed(a, screen)? {
-        run_loop(a, presenter, &mut feed).map(|_| ())
+        let mut limited = Guarded { inner: &mut feed, left: a.max_secs, last: None };
+        run_loop(a, presenter, &mut limited).map(|_| ())
     } else {
         let (devs, denied) = input::discover();
         for d in &devs {
@@ -147,27 +148,31 @@ fn on_device(a: &Args) -> Result<(), String> {
             return Err(format!("no keyboard or pointer found{why}"));
         }
         let mut feed = input::DeviceFeed::new(devs, !a.no_grab)?;
-        let mut limited = MaxSecs { inner: &mut feed, left: a.max_secs, last: None };
+        let mut limited = Guarded { inner: &mut feed, left: a.max_secs, last: None };
         run_loop(a, presenter, &mut limited).map(|_| ())
     };
     drop(guard);
     result
 }
 
-/// Wraps a feed with a safety deadline (`--max-secs`).
+/// Wraps a feed with the safety deadline (`--max-secs`) and the signal flag, for every
+/// device-mode feed (scripted ones included: an unattended run must stay stoppable).
 #[cfg(feature = "device")]
-struct MaxSecs<'a> {
+struct Guarded<'a> {
     inner: &'a mut dyn EventFeed,
     left: Option<f64>,
     last: Option<f64>,
 }
 
 #[cfg(feature = "device")]
-impl EventFeed for MaxSecs<'_> {
+impl EventFeed for Guarded<'_> {
     fn now_ms(&mut self) -> f64 {
         self.inner.now_ms()
     }
     fn wait(&mut self, timeout_ms: Option<f64>) -> Result<Vec<oxiterm_fb::runner::FeedEvent>, String> {
+        if oxiterm_fb::device::console::SIGNALLED.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(vec![oxiterm_fb::runner::FeedEvent::Quit]);
+        }
         let now = self.inner.now_ms();
         let Some(limit) = self.left else { return self.inner.wait(timeout_ms) };
         let start = *self.last.get_or_insert(now);

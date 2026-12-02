@@ -146,7 +146,7 @@ pub enum DeviceKind {
     /// Touchscreen or tablet: absolute `ABS_X`/`ABS_Y` in these `(min, max)` ranges.
     Absolute { x: (i32, i32), y: (i32, i32) },
     /// Touchpad reporting absolute finger positions: used like a relative device (finger travel
-    /// across the whole pad = travel across the whole screen), a tap or a button is a click.
+    /// across the whole pad = travel across the whole screen), the pad's buttons click (tap-to-click is not implemented).
     Touchpad { x: (i32, i32), y: (i32, i32) },
 }
 

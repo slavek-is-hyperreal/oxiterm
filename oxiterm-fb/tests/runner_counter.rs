@@ -168,3 +168,47 @@ fn script_text_runs_the_same_loop() {
     r.run(&mut feed).unwrap();
     assert_eq!(counter(&r), "Some(Int(2))");
 }
+
+fn press(code: u16) -> Vec<FeedEvent> {
+    vec![FeedEvent::Input(DeviceKind::Keyboard, RawEvent::key(code, 1)), FeedEvent::Input(DeviceKind::Keyboard, RawEvent::key(code, 0))]
+}
+
+#[test]
+fn enter_activates_the_focused_button_after_tabbing() {
+    // The core activates on Enter only ("Enter -> HTMX activation (Enter only)"); Space is a
+    // character for it. The runner passes Space through unchanged.
+    for (name, code) in [("Enter", 28u16)] {
+        let mut hit = None;
+        for tabs in 1..=8 {
+            let mut r = runner();
+            r.start(1000.0).unwrap();
+            let mut feed = Batches(VecDeque::new(), 1000.0);
+            for _ in 0..tabs {
+                feed.0.push_back(press(15));
+            }
+            feed.0.push_back(press(code));
+            for _ in 0..=tabs {
+                r.step(&mut feed).unwrap();
+            }
+            if counter(&r) != "None" && counter(&r) != "Some(Int(0))" {
+                hit = Some(tabs);
+                break;
+            }
+        }
+        assert!(hit.is_some(), "{name} on a Tab-focused action button changes the counter");
+    }
+}
+
+#[test]
+fn a_link_to_a_page_that_is_not_loaded_is_a_silent_no_op() {
+    // The demo's "< Back" points at ../features.thtml, outside the loaded directory.
+    let mut r = runner();
+    r.start(1000.0).unwrap();
+    let mut feed = Batches(VecDeque::new(), 1000.0);
+    feed.0.push_back(vec![FeedEvent::ClickOn("< Back".to_string())]);
+    assert!(!r.step(&mut feed).unwrap());
+    assert!(r.last_list().is_some());
+    feed.0.push_back(vec![FeedEvent::ClickOn("+".to_string())]);
+    r.step(&mut feed).unwrap();
+    assert_eq!(counter(&r), "Some(Int(1))", "the runner is still alive and interactive");
+}

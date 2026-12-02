@@ -173,7 +173,7 @@ fn parse(text: &str, sw: u32, sh: u32) -> Result<VecDeque<Cmd>, String> {
                 out.push_back(Cmd::Events(virtual_touch(sw, sh), click_events(x.max(0) as u32, y.max(0) as u32, sw, sh)));
             }
             "clickon" if !rest.is_empty() => out.push_back(Cmd::ClickOn(rest.to_string())),
-            "wait" => out.push_back(Cmd::Wait(rest.parse::<f64>().map_err(|_| err("wait needs milliseconds"))?.clamp(0.0, 60_000.0))),
+            "wait" => out.push_back(Cmd::Wait(rest.parse::<f64>().map_err(|_| err("wait needs milliseconds"))?.clamp(0.0, 3_600_000.0))),
             "snapshot" if !rest.is_empty() => out.push_back(Cmd::Snapshot(PathBuf::from(rest))),
             "quit" => out.push_back(Cmd::Quit),
             _ => return Err(err(&format!("unknown command {cmd:?}"))),
@@ -212,10 +212,12 @@ impl EventFeed for ScriptFeed {
             // Let the core's timers fire inside a long wait.
             let step = timeout_ms.map_or(self.remaining_wait, |t| t.clamp(0.0, self.remaining_wait)).max(0.001);
             let step = step.min(self.remaining_wait);
+            let step = if self.virtual_now.is_none() { step.min(100.0) } else { step };
             self.remaining_wait -= step;
             match &mut self.virtual_now {
                 Some(t) => *t += step,
-                None => std::thread::sleep(std::time::Duration::from_secs_f64(step / 1e3)),
+                // Short slices: a signal or `--max-secs` is noticed within 100 ms.
+                None => std::thread::sleep(std::time::Duration::from_secs_f64(step.min(100.0) / 1e3)),
             }
             return Ok(vec![]);
         }
