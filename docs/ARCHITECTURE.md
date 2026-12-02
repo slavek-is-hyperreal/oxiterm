@@ -166,6 +166,7 @@ Every media node reaches the screen in every output; which part draws it is fixe
 | `<img>` `.riv` | procedural toggle (`render/rive.rs`) to Kitty/Sixel/half blocks | procedural toggle in half-block cells | real Rive in a DOM overlay (U.Rive); the toggle only for a file that fails the header check | same as GUI (core in the page) |
 | `<video>` | ffmpeg frames | DOM `<video>` overlay | DOM overlay | DOM overlay |
 | `<diagram>` | cells | cells | cells (a `CellGrid`) | cells (core reads the mounted `.mmd`) |
+| `<canvas>` (8.Draw) | half blocks (A0), text fallback (A1-A5) | same | same, cells | same, cells (core in the page) |
 
 * **Source resolution is one rule** (`oxiterm_proto::pathsafe::resolve_media`): a `src` is relative to the
   directory of the page that contains it; absolute paths, URL schemes, backslashes, NUL and percent-encoded
@@ -270,6 +271,8 @@ graph LR
 * **Tools:** `oxiscript-cli` (the `oxi` command: check with JSON diagnostics and fixes, fmt, explain, new, run, build), `oxiscript-playground` (the compiler built for the browser, used by oxiscript.slavekm.pl) and the VS Code extension in `editors/vscode-oxiscript`.
 
 Language reference: [oxiscript/grammar.md](oxiscript/grammar.md); IR: [oxiscript/ir.md](oxiscript/ir.md); ABI: [oxiscript/abi.md](oxiscript/abi.md).
+
+**Scripts and drawing in pages.** A `.thtml` page may carry one `<script lang="oxs">` (stages 8.S1 + U.S1; parser `extract_script_blocks`, runtime `oxiterm-core::script::PageScriptController`, `script_net.rs` for the browser-only `host:storage` / `host:http`). The tag is cut out of the markup before node parsing and lands in `THTMLDocument::scripts()`; the controller compiles it (source-hash cache), grants only the capabilities the tag's `caps` allows (default `ui`, `log`; a drawing page names `canvas`), runs it under the shared-host limits of 8.Lim (never unlimited fuel), and wires `event-htmx` actions, timers and `on_change` into `EventLoop::tick` / `next_deadline`, identically in the server session and in browser local mode. A `<canvas>` (stage 8.Draw, `host:canvas@1`) is parsed as an `<img>` with the reserved source `canvas:`; the controller publishes the script's pixel buffer per session scope (`render::canvas::CanvasFrames`) and the renderer reduces it to half-block cells, so every client gets it through the normal cell/display-list path (`docs/archaic.md` for the text fallback). Author-facing reference: `docs/thtml-reference.md` sections 4b and 4c.
 
 ## Scroll boxes (U.Scroll)
 

@@ -540,6 +540,13 @@ title Resource request refused by the host
 message the program requests {detail}
 fix Lower the request, or run on a host whose operator allows it (`oxi run --fuel N`, `--allow-unlimited`, or the host's limits policy).
 
+code OXS-E0433
+severity error
+phase link
+title More than one page script
+message a page has {count} `<script lang="oxs">` tags; at most one is supported
+fix Put the page's code in one script (split it into modules it imports).
+
 code OXS-E0500
 severity error
 phase check

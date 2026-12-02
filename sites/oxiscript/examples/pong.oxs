@@ -1,0 +1,106 @@
+// Pong that plays itself: two paddles follow the ball with a limited speed and the score counts
+// misses. No input in 8.Draw (input arrives with the course, 8.W2d), so the game is deterministic:
+// frame N looks the same everywhere and can be graded by image comparison.
+// Level-2 material: structs, functions, state, a callback.
+import { Canvas } from "host:canvas";
+
+struct Paddle {
+  y: f64;
+  score: i32;
+
+  mutating chase(target: f64, speed: f64, top: f64, bottom: f64): void {
+    const d = target - (this.y + 20.0);
+    if (d > speed) {
+      this.y = this.y + speed;
+    } else if (d < -speed) {
+      this.y = this.y - speed;
+    } else {
+      this.y = this.y + d;
+    }
+    if (this.y < top) {
+      this.y = top;
+    }
+    if (this.y > bottom - 40.0) {
+      this.y = bottom - 40.0;
+    }
+  }
+}
+
+class Game {
+  canvas: Canvas;
+  left: Paddle = { y: 80.0, score: 0 };
+  right: Paddle = { y: 80.0, score: 0 };
+  bx: f64 = 160.0;
+  by: f64 = 100.0;
+  vx: f64 = 3.0;
+  vy: f64 = 2.0;
+
+  constructor(canvas: Canvas) {
+    this.canvas = canvas;
+  }
+
+  serve(toRight: bool): void {
+    this.bx = (this.canvas.width() / 2) as f64;
+    this.by = (this.canvas.height() / 2) as f64;
+    this.vx = toRight ? 3.0 : -3.0;
+    this.vy = this.vy > 0.0 ? -2.0 : 2.0;
+  }
+
+  step(): void {
+    const w = this.canvas.width() as f64;
+    const h = this.canvas.height() as f64;
+    this.bx = this.bx + this.vx;
+    this.by = this.by + this.vy;
+    if (this.by < 4.0 || this.by > h - 4.0) {
+      this.vy = -this.vy;
+      this.by = this.by < 4.0 ? 4.0 : h - 4.0;
+    }
+    // Paddles are 40 px tall, 6 px wide, 10 px from the edges. The left one is slower (it loses sometimes).
+    this.left.chase(this.by, 1.1, 0.0, h);
+    this.right.chase(this.by, 3.2, 0.0, h);
+    if (this.bx < 16.0) {
+      if (this.by >= this.left.y && this.by <= this.left.y + 40.0) {
+        this.vx = -this.vx;
+        this.bx = 16.0;
+      } else {
+        this.right.score = this.right.score + 1;
+        this.serve(true);
+      }
+    }
+    if (this.bx > w - 16.0) {
+      if (this.by >= this.right.y && this.by <= this.right.y + 40.0) {
+        this.vx = -this.vx;
+        this.bx = w - 16.0;
+      } else {
+        this.left.score = this.left.score + 1;
+        this.serve(false);
+      }
+    }
+  }
+
+  draw(): void {
+    const c = this.canvas;
+    const w = c.width() as f64;
+    const h = c.height() as f64;
+    const white = c.rgb(255, 255, 255);
+    c.clear(c.rgb(0, 0, 0));
+    for (let y = 0; y < c.height(); y = y + 16) {
+      c.rect(w / 2.0 - 1.0, y as f64, 2.0, 8.0, c.rgb(90, 90, 90), true);
+    }
+    c.rect(10.0, this.left.y, 6.0, 40.0, white, true);
+    c.rect(w - 16.0, this.right.y, 6.0, 40.0, white, true);
+    c.rect(this.bx - 3.0, this.by - 3.0, 6.0, 6.0, c.rgb(255, 220, 80), true);
+    c.text(w / 2.0 - 40.0, 6.0, `${this.left.score}`, white, 2);
+    c.text(w / 2.0 + 24.0, 6.0, `${this.right.score}`, white, 2);
+    c.rect(0.0, 0.0, w, h, c.rgb(60, 60, 60), false);
+  }
+}
+
+export function main(canvas: Canvas): void {
+  const game = new Game(canvas);
+  game.draw();
+  canvas.on_frame((_frame: i64) => {
+    game.step();
+    game.draw();
+  });
+}

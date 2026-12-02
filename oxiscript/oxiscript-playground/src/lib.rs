@@ -34,6 +34,7 @@ pub(crate) fn host_interfaces() -> Vec<Interface> {
     v.extend(idl::parse(idl::UI_IDL).unwrap_or_default());
     v.extend(idl::parse(idl::STORAGE_IDL).unwrap_or_default());
     v.extend(idl::parse(idl::HTTP_IDL).unwrap_or_default());
+    v.extend(idl::parse(idl::CANVAS_IDL).unwrap_or_default());
     v
 }
 
@@ -292,6 +293,35 @@ pub fn apply_fix(
 #[wasm_bindgen]
 pub fn run(src: &str, fuel: f64) -> String {
     run::run_json(src, if fuel >= 1.0 { fuel as u64 } else { run::DEFAULT_FUEL })
+}
+
+/// Compile and run `src` with a canvas (`host:canvas@1`); JSON, see `run::canvas_start_json`. A program that
+/// registers a frame callback keeps a session alive: drive it with `canvas_step`, read `canvas_pixels`.
+#[cfg(feature = "run")]
+#[wasm_bindgen]
+pub fn canvas_start(src: &str, fuel: f64, width: u32, height: u32) -> String {
+    run::canvas_start_json(src, if fuel >= 1.0 { fuel as u64 } else { run::DEFAULT_FUEL }, (width, height))
+}
+
+/// Delivers up to `n` frames to the live canvas session; JSON, see `run::canvas_step_json`.
+#[cfg(feature = "run")]
+#[wasm_bindgen]
+pub fn canvas_step(n: u32) -> String {
+    run::canvas_step_json(n)
+}
+
+/// The live canvas as RGBA bytes (empty without a session).
+#[cfg(feature = "run")]
+#[wasm_bindgen]
+pub fn canvas_pixels() -> Vec<u8> {
+    run::canvas_pixels()
+}
+
+/// Ends the canvas session.
+#[cfg(feature = "run")]
+#[wasm_bindgen]
+pub fn canvas_stop() {
+    run::canvas_stop();
 }
 
 #[wasm_bindgen]

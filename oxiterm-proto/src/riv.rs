@@ -176,7 +176,7 @@ fn first_artboard(b: &[u8], mut pos: usize) -> Option<String> {
     let len = usize::try_from(varuint(b, &mut pos)?).ok().filter(|&l| l <= MAX_LABEL_BYTES)?;
     let raw = b.get(pos..pos.checked_add(len)?)?;
     let s = std::str::from_utf8(raw).ok()?;
-    if s.is_empty() || s.chars().any(|c| c.is_control()) {
+    if s.is_empty() || s.chars().any(char::is_control) {
         return None;
     }
     Some(s.to_string())

@@ -7,6 +7,7 @@ text { fg: #e2e8f0; }
 .val      { fg: #fbbf24; height: 1; }
 .section  { fg: #94a3b8; height: 1; margin-bottom: 1; }
 .row { flex-direction: row; align-items: center; height: 1; margin-bottom: 1; }
+.tight { margin-bottom: 0; }
 
 /* GUI: proportional text for the whole page; .mono keeps column-aligned content monospace. */
 @media (render: gui) {
@@ -29,16 +30,19 @@ text { fg: #e2e8f0; }
 
         <!-- Column 1: Tags -->
         <box style="flex-direction: column; width: 24; margin-right: 2;">
-            <text class="section">Tags (8 total):</text>
+            <text class="section">Tags (11 total):</text>
             <box style="border-style: rounded; border-color: #1e293b; padding: 1; flex-direction: column;">
-                <box class="row"><text class="tag mono">&lt;box&gt;    </text><text class="muted">flex div</text></box>
-                <box class="row"><text class="tag mono">&lt;text&gt;   </text><text class="muted">text label</text></box>
-                <box class="row"><text class="tag mono">&lt;input&gt;  </text><text class="muted">field/pwd</text></box>
-                <box class="row"><text class="tag mono">&lt;button&gt; </text><text class="muted">clickable</text></box>
-                <box class="row"><text class="tag mono">&lt;img&gt;    </text><text class="muted">SVG/Lottie/Riv</text></box>
-                <box class="row"><text class="tag mono">&lt;video&gt;  </text><text class="muted">mp4 player</text></box>
-                <box class="row"><text class="tag mono">&lt;for&gt;    </text><text class="muted">list loop</text></box>
-                <box class="row"><text class="tag mono">&lt;style&gt;  </text><text class="muted">TCSS block</text></box>
+                <box class="row tight"><text class="tag mono">&lt;box&gt;    </text><text class="muted">flex div</text></box>
+                <box class="row tight"><text class="tag mono">&lt;text&gt;   </text><text class="muted">text label</text></box>
+                <box class="row tight"><text class="tag mono">&lt;input&gt;  </text><text class="muted">field/pwd</text></box>
+                <box class="row tight"><text class="tag mono">&lt;button&gt; </text><text class="muted">clickable</text></box>
+                <box class="row tight"><text class="tag mono">&lt;img&gt;    </text><text class="muted">SVG/Lottie/Riv</text></box>
+                <box class="row tight"><text class="tag mono">&lt;video&gt;  </text><text class="muted">mp4 player</text></box>
+                <box class="row tight"><text class="tag mono">&lt;for&gt;    </text><text class="muted">list loop</text></box>
+                <box class="row tight"><text class="tag mono">&lt;diagram&gt;</text><text class="muted">Mermaid</text></box>
+                <box class="row tight"><text class="tag mono">&lt;canvas&gt; </text><text class="muted">pixel draw</text></box>
+                <box class="row tight"><text class="tag mono">&lt;script&gt; </text><text class="muted">page script</text></box>
+                <box class="row tight"><text class="tag mono">&lt;style&gt;  </text><text class="muted">TCSS block</text></box>
             </box>
         </box>
 

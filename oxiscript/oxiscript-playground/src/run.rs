@@ -9,6 +9,7 @@ use crate::{check_json, host_interfaces, utf16_at};
 use oxiscript_abi::sanitize::{sanitize_log, sanitize_terminal};
 use oxiscript_abi::target::Target;
 use oxiscript_lower::{compile_source_with_notes, Options};
+use oxiscript_runtime::caps::canvas::{CanvasHandle, CanvasProvider};
 use oxiscript_runtime::caps::log::{LogLimits, LogProvider, LogSink};
 use oxiscript_runtime::caps::state::{StateLimits, StateProvider, StateStore};
 use oxiscript_runtime::{Error, Grants, Host, HostOptions, Limits, LimitsPolicy, NoticeLevel, PolicyMode, TrapCause};
@@ -133,9 +134,17 @@ pub fn run_wasm_on(wasm: &[u8], fuel: u64, max_target: Target) -> RunReport {
     run_wasm_cfg(wasm, &RunConfig::new(fuel, max_target))
 }
 
-/// Run a module under `cfg`: the host policy for resource requests (`oxi.manifest` `limits`) is
-/// built from it. A program without a request runs exactly as before.
-pub fn run_wasm_cfg(wasm: &[u8], cfg: &RunConfig) -> RunReport {
+/// Canvas size of a playground or `oxi run` program (`host:canvas@1`).
+pub const DEFAULT_CANVAS: (u32, u32) = oxiscript_canvas::DEFAULT_SIZE;
+/// Most frames one `oxi run --frames` may ask for.
+pub const MAX_RUN_FRAMES: u32 = 100_000;
+
+type Notices = Arc<std::sync::Mutex<Vec<String>>>;
+
+/// The host for one run under `cfg`: the policy for resource requests (`oxi.manifest` `limits`,
+/// stage 8.Lim) is built from it, `host:log` and `host:state` are registered. A program without a
+/// request runs exactly as before.
+fn make_host(cfg: &RunConfig) -> (Host, Arc<LogSink>, Notices) {
     // A finite budget at or above the largest request (2^50) is unlimited in practice: it gets the
     // same treatment as `unlimited` (clock, forced wall cap, start-up notice), whoever set it.
     let huge = cfg.fuel >= oxiscript_abi::limits::MAX_REQUEST_FUEL;
@@ -154,7 +163,7 @@ pub fn run_wasm_cfg(wasm: &[u8], cfg: &RunConfig) -> RunReport {
         policy.max_memory_pages = pages;
         limits.max_memory_pages = limits.max_memory_pages.min(pages);
     }
-    let notices = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let notices: Notices = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let sink: oxiscript_runtime::NoticeSink = {
         let notices = Arc::clone(&notices);
         let on_notice = cfg.on_notice.clone();
@@ -178,20 +187,138 @@ pub fn run_wasm_cfg(wasm: &[u8], cfg: &RunConfig) -> RunReport {
     let store = StateStore::new(StateLimits::default());
     host.register(Arc::new(LogProvider::new(Arc::clone(&sink), log_limits))).expect("log registers once");
     host.register(Arc::new(StateProvider::new(store))).expect("state registers once");
-    let (stop, fuel_used) = match host.instantiate(wasm, Grants::all()) {
-        Ok(mut rt) => {
-            let used = rt.last_fuel_used();
-            let _ = rt.deinit();
-            (None, used)
-        }
-        Err(e) => {
-            let used = match &e {
-                Error::Trap(t) => t.fuel_used,
-                _ => 0,
-            };
-            (Some(classify(&e)), used)
-        }
+    (host, sink, notices)
+}
+
+/// Run a module under `cfg` (no frames are delivered).
+pub fn run_wasm_cfg(wasm: &[u8], cfg: &RunConfig) -> RunReport {
+    run_wasm_cfg_canvas(wasm, cfg, 0, DEFAULT_CANVAS).0
+}
+
+/// Runs `main`, then delivers `frames` frame callbacks (`host:canvas@1`) when the program registered
+/// one; returns the report and the canvas. Each frame is its own guest entry with `fuel` of budget.
+/// A stop (trap) ends the run; the canvas keeps what was drawn before it.
+pub fn run_wasm_canvas(wasm: &[u8], fuel: u64, max_target: Target, frames: u32, size: (u32, u32)) -> (RunReport, CanvasHandle) {
+    run_wasm_cfg_canvas(wasm, &RunConfig::new(fuel, max_target), frames, size)
+}
+
+/// [`run_wasm_canvas`] under a full [`RunConfig`] (limits policy, notices).
+pub fn run_wasm_cfg_canvas(wasm: &[u8], cfg: &RunConfig, frames: u32, size: (u32, u32)) -> (RunReport, CanvasHandle) {
+    let (w, h) = oxiscript_canvas::clamp_size(size.0, size.1);
+    let canvas = CanvasHandle::new(w, h).expect("clamped size is valid");
+    let mut sess = match CanvasSession::start_cfg(wasm, cfg, canvas.clone()) {
+        Ok(s) => s,
+        Err(report) => return (*report, canvas),
     };
+    for _ in 0..frames.min(MAX_RUN_FRAMES) {
+        if sess.stop.is_some() || !sess.step() {
+            break;
+        }
+    }
+    (sess.finish(), canvas)
+}
+
+/// A running program with a canvas: `main` has run, frames are delivered one `step` at a time.
+/// This is what the playground page drives (one step per animation frame) and `oxi run --frames`.
+pub struct CanvasSession {
+    rt: Option<oxiscript_runtime::Runtime>,
+    canvas: CanvasHandle,
+    sink: Arc<LogSink>,
+    notices: Notices,
+    reported: usize,
+    fuel_used: u64,
+    pub stop: Option<StopReason>,
+}
+
+impl CanvasSession {
+    /// Compiles nothing: `wasm` is a compiled module. On a trap in `main` the error carries the
+    /// report (lines so far, stop reason) and the session is gone.
+    pub fn start(wasm: &[u8], fuel: u64, max_target: Target, canvas: CanvasHandle) -> Result<CanvasSession, Box<RunReport>> {
+        CanvasSession::start_cfg(wasm, &RunConfig::new(fuel, max_target), canvas)
+    }
+
+    /// [`CanvasSession::start`] under a full [`RunConfig`].
+    pub fn start_cfg(wasm: &[u8], cfg: &RunConfig, canvas: CanvasHandle) -> Result<CanvasSession, Box<RunReport>> {
+        let (host, sink, notices) = make_host(cfg);
+        host.register(Arc::new(CanvasProvider::new(canvas.clone()))).expect("canvas registers once");
+        match host.instantiate(wasm, Grants::all()) {
+            Ok(rt) => {
+                let used = rt.last_fuel_used();
+                Ok(CanvasSession { rt: Some(rt), canvas, sink, notices, reported: 0, fuel_used: used, stop: None })
+            }
+            Err(e) => {
+                let used = match &e {
+                    Error::Trap(t) => t.fuel_used,
+                    _ => 0,
+                };
+                let report = report_of(&sink, &notices, used, Some(classify(&e)));
+                Err(Box::new(report))
+            }
+        }
+    }
+
+    /// Fuel used so far (`main` and every frame).
+    pub fn fuel_used(&self) -> u64 {
+        self.fuel_used
+    }
+
+    pub fn canvas(&self) -> &CanvasHandle {
+        &self.canvas
+    }
+
+    /// True when the program registered a frame callback and is still running.
+    pub fn animated(&self) -> bool {
+        self.stop.is_none() && self.rt.is_some() && self.canvas.wants_frames()
+    }
+
+    /// Log lines written since the last call (capped by the sink).
+    pub fn new_lines(&mut self) -> Vec<Line> {
+        let all = self.sink.lines();
+        let fresh: Vec<Line> = all.iter().skip(self.reported).map(|l| Line { level: l.level, msg: mark_cut(l.msg.clone()) }).collect();
+        self.reported = all.len();
+        fresh
+    }
+
+    /// Delivers one frame: `OnFrame(frame)` as its own guest entry. False when there is nothing to
+    /// run (no callback registered, or the program stopped); a trap sets [`CanvasSession::stop`].
+    pub fn step(&mut self) -> bool {
+        if self.stop.is_some() || !self.canvas.request_frame() {
+            return false;
+        }
+        let Some(rt) = self.rt.as_mut() else { return false };
+        // Releases first, then the frame event (the runtime delivers one event per pump here).
+        for _ in 0..4 {
+            match rt.pump() {
+                Ok(st) => {
+                    self.fuel_used = self.fuel_used.saturating_add(rt.last_fuel_used());
+                    if st.delivered > 0 {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let used = match &e {
+                        Error::Trap(t) => t.fuel_used,
+                        _ => 0,
+                    };
+                    self.fuel_used = self.fuel_used.saturating_add(used);
+                    self.stop = Some(classify(&e));
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// The final report (lines so far; `stop` when a frame trapped).
+    pub fn finish(mut self) -> RunReport {
+        if let Some(mut rt) = self.rt.take() {
+            let _ = rt.deinit();
+        }
+        report_of(&self.sink, &self.notices, self.fuel_used, self.stop.take())
+    }
+}
+
+fn report_of(sink: &LogSink, notices: &Notices, fuel_used: u64, stop: Option<StopReason>) -> RunReport {
     // The provider cuts at `MAX_LINE_BYTES + 4`, so a line over `MAX_LINE_BYTES` was (or may have been) cut: mark it.
     let lines = sink.lines().into_iter().map(|l| Line { level: l.level, msg: mark_cut(l.msg) }).collect();
     let notices = std::mem::take(&mut *notices.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
@@ -241,17 +368,8 @@ pub fn compile(src: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Compile and run `src`. `{ ok: false, stage, diagnostics }` when it does not compile (exactly the
-/// `check` shape); otherwise `{ ok: true, lines: [{level, msg}], dropped, fuelUsed, fuel, stop }` where
-/// `stop` is `null` or `{ reason, code, detail }`.
-pub fn run_json(src: &str, fuel: u64) -> String {
-    let wasm = match compile(src) {
-        Ok(w) => w,
-        Err(j) => return j,
-    };
-    let r = run_wasm(&wasm, fuel);
-    // A module without `export function main` compiles and "runs", but nothing is called: say so
-    // instead of reporting an empty, successful run, and list what the module exports.
+/// `(has main, exported names)` of the entry module.
+fn exports_of(src: &str) -> (bool, Vec<String>) {
     let (module, _) = oxiscript_syntax::parse_module(src);
     let mut has_main = false;
     let mut exported: Vec<String> = Vec::new();
@@ -266,6 +384,21 @@ pub fn run_json(src: &str, fuel: u64) -> String {
             }
         }
     }
+    (has_main, exported)
+}
+
+/// Compile and run `src`. `{ ok: false, stage, diagnostics }` when it does not compile (exactly the
+/// `check` shape); otherwise `{ ok: true, lines: [{level, msg}], dropped, fuelUsed, fuel, stop }` where
+/// `stop` is `null` or `{ reason, code, detail }`.
+pub fn run_json(src: &str, fuel: u64) -> String {
+    let wasm = match compile(src) {
+        Ok(w) => w,
+        Err(j) => return j,
+    };
+    let r = run_wasm(&wasm, fuel);
+    // A module without `export function main` compiles and "runs", but nothing is called: say so
+    // instead of reporting an empty, successful run, and list what the module exports.
+    let (has_main, exported) = exports_of(src);
     json!({
         "ok": true,
         "noMain": !has_main,
@@ -277,4 +410,88 @@ pub fn run_json(src: &str, fuel: u64) -> String {
         "stop": r.stop.map(|s| json!({ "reason": s.reason, "code": s.code, "detail": s.detail })),
     })
     .to_string()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Canvas session (host:canvas@1) for the playground page: stateful, one per worker.
+// ---------------------------------------------------------------------------------------------
+
+std::thread_local! {
+    static SESSION: std::cell::RefCell<Option<CanvasSession>> = const { std::cell::RefCell::new(None) };
+}
+
+fn lines_json(lines: &[Line]) -> Vec<Value> {
+    lines.iter().map(|l| json!({ "level": l.level, "msg": sanitize_log(&l.msg) })).collect()
+}
+
+fn stop_json(s: &StopReason) -> Value {
+    json!({ "reason": s.reason, "code": s.code, "detail": s.detail })
+}
+
+/// Compile `src` and run `main` with a canvas of `size` (clamped). Same JSON as [`run_json`] plus
+/// `canvas: { width, height, animated, hash }`; when the program registered a frame callback the
+/// session stays alive (also for a still picture) for [`canvas_step_json`] / [`canvas_pixels`] until [`canvas_stop`].
+pub fn canvas_start_json(src: &str, fuel: u64, size: (u32, u32)) -> String {
+    canvas_stop();
+    let wasm = match compile(src) {
+        Ok(w) => w,
+        Err(j) => return j,
+    };
+    let (w, h) = oxiscript_canvas::clamp_size(size.0, size.1);
+    let canvas = CanvasHandle::new(w, h).expect("clamped size is valid");
+    let (has_main, exported) = exports_of(src);
+    let mut sess = match CanvasSession::start(&wasm, fuel, PLAYGROUND_TARGET, canvas.clone()) {
+        Ok(s) => s,
+        Err(r) => {
+            return json!({ "ok": true, "noMain": !has_main, "exported": exported.iter().map(|n| sanitize_terminal(n)).collect::<Vec<_>>(), "lines": lines_json(&r.lines), "dropped": r.dropped,
+                "fuelUsed": r.fuel_used, "fuel": fuel, "stop": r.stop.as_ref().map(stop_json),
+                "canvas": { "width": w, "height": h, "animated": false, "hash": format!("{:016x}", canvas.hash()) } })
+            .to_string();
+        }
+    };
+    let lines = sess.new_lines();
+    let animated = sess.animated();
+    let out = json!({ "ok": true, "noMain": !has_main,
+        "exported": exported.iter().map(|n| sanitize_terminal(n)).collect::<Vec<_>>(),
+        "lines": lines_json(&lines), "dropped": sess.sink.dropped(), "fuelUsed": sess.fuel_used(), "fuel": fuel, "stop": Value::Null,
+        "canvas": { "width": w, "height": h, "animated": animated, "hash": format!("{:016x}", canvas.hash()) } });
+    // Kept even when not animated: the page reads the pixels of a still picture the same way.
+    SESSION.with(|s| *s.borrow_mut() = Some(sess));
+    out.to_string()
+}
+
+/// Delivers up to `n` frames (at most 16 per call). `{ ok, ran, animated, lines: [new], stop, hash }`.
+pub fn canvas_step_json(n: u32) -> String {
+    SESSION.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let Some(sess) = slot.as_mut() else {
+            return json!({ "ok": false, "ran": 0, "animated": false, "lines": [], "stop": Value::Null }).to_string();
+        };
+        let mut ran = 0;
+        for _ in 0..n.min(16) {
+            if !sess.step() {
+                break;
+            }
+            ran += 1;
+        }
+        let lines = sess.new_lines();
+        let stop = sess.stop.clone();
+        let animated = sess.animated();
+        let hash = format!("{:016x}", sess.canvas().hash());
+        let out = json!({ "ok": true, "ran": ran, "animated": animated, "lines": lines_json(&lines), "stop": stop.as_ref().map(stop_json), "hash": hash });
+        if stop.is_some() {
+            *slot = None;
+        }
+        out.to_string()
+    })
+}
+
+/// The live canvas as RGBA bytes (`width * height * 4`), empty when no session runs.
+pub fn canvas_pixels() -> Vec<u8> {
+    SESSION.with(|s| s.borrow().as_ref().map_or_else(Vec::new, |x| x.canvas().snapshot().into_rgba()))
+}
+
+/// Ends the session (the page also kills the worker).
+pub fn canvas_stop() {
+    SESSION.with(|s| *s.borrow_mut() = None);
 }

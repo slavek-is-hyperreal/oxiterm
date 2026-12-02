@@ -12,11 +12,12 @@ crate-type = ["cdylib", "rlib"]
 # `run` = compile + run (lowering, Wasm codegen, the wasmi runtime). On by default (native tests, `oxi`);
 # the website builds the small check/format bundle with `--no-default-features` and the runner bundle with defaults.
 default = ["run"]
-run = ["dep:oxiscript-lower", "dep:oxiscript-runtime"]
+run = ["dep:oxiscript-lower", "dep:oxiscript-runtime", "dep:oxiscript-canvas"]
 
 [dependencies]
 oxiscript-lower = { path = "../oxiscript-lower", optional = true }
 oxiscript-runtime = { path = "../oxiscript-runtime", optional = true }
+oxiscript-canvas = { path = "../oxiscript-canvas", optional = true }
 oxiscript-syntax = { path = "../oxiscript-syntax" }
 oxiscript-check = { path = "../oxiscript-check" }
 oxiscript-abi = { path = "../oxiscript-abi" }

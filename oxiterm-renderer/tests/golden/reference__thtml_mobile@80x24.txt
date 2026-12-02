@@ -1,13 +1,14 @@
 size 80x24
 == glyphs
 |                      ┌──────────────────────────────────┐|
-|                      │ 📄  THTML Ref (8 tags)     < Back │|
+|                      │ 📄  THTML Ref (11 tags)    < Back │|
 |                      └──────────────────────────────────┘|
 ||
-|                       8 THTML Tags:|
+|                       11 THTML Tags:|
 ||
 |                       box, text, input, button,|
-|                       img, video, for, style|
+|                       img, video, for, style,|
+|                       canvas, script, diagram|
 ||
 |                       Key Actions:|
 ||
@@ -22,24 +23,23 @@ size 80x24
 ||
 ||
 ||
-||
 |                       docs/thtml-reference.md|
 == skip
 == styles
 0: 0-21 fg=c15 bg=c0 | 22-57 fg=#1e293b bg=#0f172a | 58-79 fg=c15 bg=c0
-1: 0-21 fg=c15 bg=c0 | 22-22 fg=#1e293b bg=#0f172a | 23-23 fg=c15 bg=#0f172a | 24-44 fg=#38bdf8 bg=#0f172a | 45-49 fg=c15 bg=#0f172a | 50-55 fg=#475569 bg=#0f172a | 56-56 fg=c15 bg=#0f172a | 57-57 fg=#1e293b bg=#0f172a | 58-79 fg=c15 bg=c0
+1: 0-21 fg=c15 bg=c0 | 22-22 fg=#1e293b bg=#0f172a | 23-23 fg=c15 bg=#0f172a | 24-45 fg=#38bdf8 bg=#0f172a | 46-49 fg=c15 bg=#0f172a | 50-55 fg=#475569 bg=#0f172a | 56-56 fg=c15 bg=#0f172a | 57-57 fg=#1e293b bg=#0f172a | 58-79 fg=c15 bg=c0
 2: 0-21 fg=c15 bg=c0 | 22-57 fg=#1e293b bg=#0f172a | 58-79 fg=c15 bg=c0
 3: 0-21 fg=c15 bg=c0 | 22-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
-4: 0-21 fg=c15 bg=c0 | 22-22 fg=c15 bg=#080f1a | 23-35 fg=#94a3b8 bg=#080f1a | 36-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
+4: 0-21 fg=c15 bg=c0 | 22-22 fg=c15 bg=#080f1a | 23-36 fg=#94a3b8 bg=#080f1a | 37-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
 5: 0-21 fg=c15 bg=c0 | 22-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
 6: 0-21 fg=c15 bg=c0 | 22-22 fg=c15 bg=#080f1a | 23-47 fg=#475569 bg=#080f1a | 48-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
-7: 0-21 fg=c15 bg=c0 | 22-22 fg=c15 bg=#080f1a | 23-44 fg=#475569 bg=#080f1a | 45-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
-8: 0-21 fg=c15 bg=c0 | 22-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
-9: 0-21 fg=c15 bg=c0 | 22-22 fg=c15 bg=#080f1a | 23-34 fg=#94a3b8 bg=#080f1a | 35-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
-10: 0-21 fg=c15 bg=c0 | 22-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
-11: 0-21 fg=c15 bg=c0 | 22-22 fg=c15 bg=#080f1a | 23-47 fg=#a3e635 bg=#080f1a | 48-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
+7: 0-21 fg=c15 bg=c0 | 22-22 fg=c15 bg=#080f1a | 23-45 fg=#475569 bg=#080f1a | 46-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
+8: 0-21 fg=c15 bg=c0 | 22-22 fg=c15 bg=#080f1a | 23-45 fg=#475569 bg=#080f1a | 46-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
+9: 0-21 fg=c15 bg=c0 | 22-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
+10: 0-21 fg=c15 bg=c0 | 22-22 fg=c15 bg=#080f1a | 23-34 fg=#94a3b8 bg=#080f1a | 35-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
+11: 0-21 fg=c15 bg=c0 | 22-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
 12: 0-21 fg=c15 bg=c0 | 22-22 fg=c15 bg=#080f1a | 23-47 fg=#a3e635 bg=#080f1a | 48-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
-13: 0-21 fg=c15 bg=c0 | 22-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
+13: 0-21 fg=c15 bg=c0 | 22-22 fg=c15 bg=#080f1a | 23-47 fg=#a3e635 bg=#080f1a | 48-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
 14: 0-21 fg=c15 bg=c0 | 22-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
 15: 0-21 fg=c15 bg=c0 | 22-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0
 16: 0-21 fg=c15 bg=c0 | 22-57 fg=c15 bg=#080f1a | 58-79 fg=c15 bg=c0

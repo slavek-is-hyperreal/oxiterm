@@ -335,6 +335,32 @@ impl Renderer {
         }
     }
 
+    /// `<canvas>` (OxiScript `host:canvas@1`). Modern output (A0): the session's pixel buffer as
+    /// half blocks through the documented integer box-filter downsample (see `render::canvas`).
+    /// Archaic levels A1-A5: the node's text fallback, a `[canvas: alt]` label (printable ASCII
+    /// only, cut to the box), never a picture.
+    fn render_canvas(alt: Option<&str>, abs_x: i32, abs_y: i32, width: u16, height: u16, buffer: &mut CellBuffer, profile: &TerminalProfile) {
+        use oxiterm_proto::style::ArchaicLevel;
+        if profile.archaic_level != ArchaicLevel::A0 {
+            let name = alt.map(str::trim).filter(|a| !a.is_empty()).unwrap_or("drawing");
+            let label: String = format!("[canvas: {name}]").chars().map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' }).take(usize::from(width)).collect();
+            for (i, ch) in label.chars().enumerate() {
+                if height > 0 {
+                    Self::safe_set(buffer, abs_x + i as i32, abs_y, Cell { ch, ..Default::default() });
+                }
+            }
+            return;
+        }
+        let Some((tw, th, px)) = crate::render::canvas::cell_pixels(profile.playback_scope, u32::from(width), u32::from(height), false) else {
+            return;
+        };
+        let mut img = image::RgbaImage::new(tw.max(1), th.max(1));
+        for (i, p) in px.iter().enumerate() {
+            img.put_pixel(i as u32 % tw, i as u32 / tw, image::Rgba([p[0], p[1], p[2], 255]));
+        }
+        Self::image_cell_fallback(&img, abs_x, abs_y, width, height, buffer, profile.archaic_level);
+    }
+
     fn image_cell_fallback(
         img: &image::RgbaImage,
         abs_x: i32,
@@ -516,6 +542,10 @@ impl Renderer {
         app_base_dir: Option<&Path>,
     ) {
 
+        if node.attrs.src.as_deref() == Some(oxiterm_proto::dom::CANVAS_SRC) {
+            Self::render_canvas(node.attrs.alt.as_deref(), abs_x, abs_y, width, height, buffer, profile);
+            return;
+        }
         if let Some(ref src) = node.attrs.src {
             let Some(resolved_path) = Self::resolve_src(src, base_dir, app_base_dir) else {
                 return;

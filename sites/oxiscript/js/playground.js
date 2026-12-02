@@ -10,11 +10,14 @@ const EXAMPLES = JSON.parse($('pg-examples').textContent);
 const src = $('pg-src'), mirror = $('pg-mirror'), gutter = $('pg-gutter'), diagsEl = $('pg-diags'), statusEl = $('pg-status'), explainEl = $('pg-explain'), sel = $('pg-ex');
 const confirmEl = $('pg-confirm'), hintEl = $('pg-hint');
 const btnCheck = $('pg-check'), btnFormat = $('pg-format'), btnRun = $('pg-run'), btnStop = $('pg-stop');
-const outputEl = $('pg-output'), outEl = $('pg-out'), outNote = $('pg-out-note');
+const outputEl = $('pg-output'), outEl = $('pg-out'), outNote = $('pg-out-note'), canvasEl = $('pg-canvas');
 const FUEL = 0;                 // 0 = the runner's default budget (10 M instructions, the same default as `oxi run`)
 const TIMEOUT_MS = 5000;        // wall clock, counted from the moment the program starts
 const LOAD_TIMEOUT_MS = 20000;  // wall clock for downloading + compiling the runner (separate from TIMEOUT_MS)
 const MAX_PAINT_LINES = 10000;  // line numbers / error marks are drawn for at most this many lines (a huge paste must not freeze the tab)
+const FRAME_TIMEOUT_MS = 2000;  // wall clock for one animation frame (fuel bounds it too); a stuck frame kills the worker
+const MAX_FRAMES = 5400;        // an animation stops by itself after this many frames (3 minutes at 30 per second)
+const CANVAS_SIZE = [320, 200]; // host:canvas@1 size in the playground (the program reads it with width() / height())
 const MAX_SHOWN_LINES = 300;    // the runtime keeps at most 1000 lines; the page shows the first 300
 let seenProblems = false;      // the visitor has seen a check with diagnostics: the tip is no longer needed
 let wasm = null;
@@ -240,7 +243,56 @@ btnFormat.addEventListener('click', format);
 // ---- Run: compile + run in a Web Worker with fuel and time limits
 let worker = null, workerReady = false, running = false, runTimer = 0, loadTimer = 0, pendingSrc = null;
 
+// ---- host:canvas@1: a program that imports it runs through 'canvasRun'; a frame callback is stepped from here.
+let animating = false, frameTimer = 0, rafId = 0, lastStepAt = 0, framesShown = 0;
+function stopAnim() {
+  animating = false; clearTimeout(frameTimer); cancelAnimationFrame(rafId);
+  if (worker && workerReady) worker.postMessage({ type: 'canvasStop' });
+}
+function paintCanvas(pixels, w, h) {
+  if (!pixels || pixels.length !== w * h * 4) return;
+  if (canvasEl.width !== w || canvasEl.height !== h) { canvasEl.width = w; canvasEl.height = h; }
+  const ctx = canvasEl.getContext('2d');
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.length), w, h), 0, 0);
+}
+function animTick(t) {
+  if (!animating) return;
+  if (t - lastStepAt < 32) { rafId = requestAnimationFrame(animTick); return; }   // about 30 frames per second
+  lastStepAt = t;
+  frameTimer = setTimeout(() => {
+    animating = false; killWorker(); endRun();
+    const msg = L.timeout.replace('{s}', String(FRAME_TIMEOUT_MS / 1000));
+    outNote.textContent = msg; say(msg);
+  }, FRAME_TIMEOUT_MS);
+  worker.postMessage({ type: 'canvasStep', n: 1 });
+}
+function onCanvasFrame(m) {
+  clearTimeout(frameTimer);
+  if (!animating) return;
+  let r;
+  try { r = JSON.parse(m.json); } catch (e) { failRun(L.runFailed); return; }
+  paintCanvas(m.pixels, canvasEl.width, canvasEl.height);
+  framesShown += r.ran || 0;
+  if (r.lines && r.lines.length) appendLines(r.lines);
+  if (r.stop) {
+    const why = L['trap_' + r.stop.reason] || r.stop.detail;
+    const msg = L.stoppedBecause.replace('{why}', why) + ' [' + r.stop.code + ']';
+    animating = false; endRun(); outNote.textContent = msg; say(msg);
+    return;
+  }
+  if (!r.animated || framesShown >= MAX_FRAMES) { animating = false; endRun(); return; }
+  rafId = requestAnimationFrame(animTick);
+}
+function appendLines(lines) {
+  const have = outEl.textContent ? outEl.textContent.split('\n').length : 0;
+  if (have >= MAX_SHOWN_LINES) return;
+  const prefix = (l) => (l.level === 3 ? L.warning + ': ' : l.level >= 4 ? L.error + ': ' : '');
+  const add = lines.slice(0, MAX_SHOWN_LINES - have).map((l) => prefix(l) + l.msg).join('\n');
+  outEl.textContent += (outEl.textContent ? '\n' : '') + add;
+}
+
 function killWorker() {
+  animating = false; clearTimeout(frameTimer); cancelAnimationFrame(rafId);
   if (worker) { worker.onmessage = null; worker.onerror = null; worker.terminate(); }
   worker = null; workerReady = false; pendingSrc = null;
 }
@@ -258,6 +310,8 @@ function spawnWorker() {
     const m = e.data;
     if (m.type === 'ready') { clearTimeout(loadTimer); workerReady = true; if (pendingSrc !== null) postRun(); }
     else if (m.type === 'result') finishRun(m);
+    else if (m.type === 'canvasResult') finishRun(m, true);
+    else if (m.type === 'canvasFrame') onCanvasFrame(m);
     else if (m.type === 'error') failRun(L.runFailed + ' (' + m.message + ')');
   };
   w.onerror = (e) => failRun(L.runFailed + (e && e.message ? ' (' + e.message + ')' : ''));
@@ -279,13 +333,17 @@ function postRun() {
     outNote.textContent = L.timeout.replace('{s}', String(TIMEOUT_MS / 1000));
     say(L.timeout.replace('{s}', String(TIMEOUT_MS / 1000)));
   }, TIMEOUT_MS);
-  worker.postMessage({ type: 'run', src: text, fuel: FUEL });
+  if (usesCanvas(text)) worker.postMessage({ type: 'canvasRun', src: text, fuel: FUEL, w: CANVAS_SIZE[0], h: CANVAS_SIZE[1] });
+  else worker.postMessage({ type: 'run', src: text, fuel: FUEL });
 }
+const usesCanvas = (text) => /["']host:canvas["']/.test(text);
 
-function finishRun(m) {
+function finishRun(m, isCanvas) {
   let r;
   try { r = JSON.parse(m.json); } catch (e) { failRun(L.runFailed); return; }
   endRun();
+  animating = false; clearTimeout(frameTimer); cancelAnimationFrame(rafId);
+  canvasEl.hidden = !(isCanvas && r.ok);
   if (!r.ok) {            // compile diagnostics: shown exactly like Check
     current = (r.diagnostics || []).map(localise); seenProblems = true;
     render(); outputEl.hidden = true;
@@ -309,6 +367,14 @@ function finishRun(m) {
     say(L.ran.replace('{ms}', m.ms).replace('{fuel}', r.fuelUsed));
   }
   outNote.textContent = notes.join(' ');
+  if (isCanvas && r.ok && r.canvas) {
+    canvasEl.width = r.canvas.width; canvasEl.height = r.canvas.height;
+    paintCanvas(m.pixels, r.canvas.width, r.canvas.height);
+    if (r.canvas.animated && !r.stop) {
+      animating = true; framesShown = 0; lastStepAt = 0; btnStop.hidden = false;
+      rafId = requestAnimationFrame(animTick);
+    }
+  }
 }
 
 function startRun() {
@@ -321,6 +387,7 @@ function startRun() {
   if (current.length) seenProblems = true;
   render();
   if (current.some((d) => d.severity === 'error')) { say(L.cannotRun); diagsEl.firstElementChild.scrollIntoView({ block: 'nearest' }); return; }
+  animating = false; clearTimeout(frameTimer); cancelAnimationFrame(rafId);
   running = true; btnRun.disabled = true; btnStop.hidden = false;
   outputEl.hidden = false; outEl.textContent = ''; outNote.textContent = '';
   pendingSrc = src.value;
@@ -329,6 +396,7 @@ function startRun() {
 }
 btnRun.addEventListener('click', startRun);
 btnStop.addEventListener('click', () => {
+  if (animating) { stopAnim(); endRun(); outNote.textContent = L.stopped; say(L.stopped); return; }
   if (!running) return;
   killWorker(); endRun();
   outNote.textContent = L.stopped; say(L.stopped);

@@ -1020,6 +1020,10 @@
         function addMediaToLayer(hash, col, row, width, height, cfg) {
             const cached = mediaCache[hash];
             if (!cached) return;
+            // Rive bytes play only where the core sent a playback description, i.e. for a node whose
+            // src is a validated `.riv` (bytes that merely start with `RIVE` under another name never
+            // reach the player: BAD ACTOR U.Rive R-01).
+            if (cached.type === 'rive' && !cfg) return;
             // Strict motion in local mode (pages.json): a static frame and no input value, whatever
             // the core sent; in streamed mode the server already did that.
             if (cfg && localIdx && localIdx.strict_motion === true) { cfg = { ...cfg, x: 1 }; delete cfg.i; }

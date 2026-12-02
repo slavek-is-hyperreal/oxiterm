@@ -1,0 +1,40 @@
+// A turtle: walk forward, turn, repeat. Draws a growing, colour-shifting spiral and a title.
+// Level-0 material: variables, a loop, a struct. Runs the same on every canvas host.
+import { Canvas } from "host:canvas";
+import { sin, cos } from "std/math";
+
+struct Turtle {
+  x: f64;
+  y: f64;
+  angle: f64;
+  color: u32;
+
+  mutating forward(c: Canvas, dist: f64): void {
+    const nx = this.x + dist * cos(this.angle);
+    const ny = this.y + dist * sin(this.angle);
+    c.line(this.x, this.y, nx, ny, this.color);
+    this.x = nx;
+    this.y = ny;
+  }
+
+  mutating turn(degrees: f64): void {
+    this.angle = this.angle + degrees * 0.017453292519943295;
+  }
+}
+
+export function main(canvas: Canvas): void {
+  canvas.clear(canvas.rgb(16, 18, 32));
+  let t: Turtle = {
+    x: (canvas.width() / 2) as f64,
+    y: (canvas.height() / 2) as f64,
+    angle: 0.0,
+    color: 0,
+  };
+  for (let i = 0; i < 120; i++) {
+    const shade = (i * 2) as u8;
+    t.color = canvas.rgb(255 - shade, 120, shade);
+    t.forward(canvas, 2.0 + (i as f64) * 0.75);
+    t.turn(59.0);
+  }
+  canvas.text(6.0, 4.0, "turtle", canvas.rgb(255, 255, 255), 2);
+}

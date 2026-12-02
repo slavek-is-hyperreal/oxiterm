@@ -577,6 +577,7 @@ function playgroundHtml(site, lang, ctx) {
 <p class="pg-confirm" id="pg-confirm" role="alert" hidden></p>
 <div class="pg-output" id="pg-output" hidden>
 <h3>${esc(labels.outputTitle)}</h3>
+<canvas class="pg-canvas" id="pg-canvas" width="320" height="200" hidden role="img" aria-label="${esc(T(lang, 'oxiscript.playground.canvasLabel'))}"></canvas>
 <pre class="code" id="pg-out" tabindex="0"></pre>
 <p class="note" id="pg-out-note"></p>
 </div>

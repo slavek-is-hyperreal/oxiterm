@@ -386,6 +386,9 @@ pub struct THTMLParser;
 
 type ParseResult<'a, T> = IResult<&'a str, T, VerboseError<&'a str>>;
 
+/// Marks an author-written `src="canvas:"` (any case) until validation refuses the page.
+const RESERVED_CANVAS_SRC: &str = "\u{0}reserved:canvas:";
+
 impl THTMLParser {
     /// Parses a THTML string template into a DOM [`THTMLDocument`] structure.
     ///
@@ -432,6 +435,7 @@ impl THTMLParser {
         let stylesheet = crate::parser::tcss::parse_tcss(&style_content).unwrap_or_default();
         crate::parser::tcss::apply_styles_for_mode(&mut doc, &stylesheet, mode);
         
+        Self::default_canvas_boxes(&mut doc);
         Self::validate_media_nodes(&doc)?;
 
         Ok(doc)
@@ -452,7 +456,33 @@ impl THTMLParser {
         Ok(())
     }
 
+    /// A `<canvas>` without a TCSS size gets a cell box from its pixel size: one column per 4
+    /// pixels (8..=64), rows at half that ratio (a half-block cell is 1 x 2 pixels).
+    fn default_canvas_boxes(doc: &mut THTMLDocument) {
+        for (_id, node) in doc.arena.iter_mut() {
+            if node.tag != NodeTag::Img || node.attrs.src.as_deref() != Some(oxiterm_proto::dom::CANVAS_SRC) {
+                continue;
+            }
+            let (pw, ph) = oxiterm_proto::dom::canvas_px(node.attrs.px_width, node.attrs.px_height);
+            let cols = (pw / 4).clamp(8, 64);
+            let rows = ((cols * ph).div_ceil(pw * 2)).clamp(1, 64);
+            if node.style.width.is_none_or(|w| w <= 0.0) {
+                node.style.width = Some(cols as f32);
+            }
+            if node.style.height.is_none_or(|h| h <= 0.0) {
+                node.style.height = Some(rows as f32);
+            }
+        }
+    }
+
     fn validate_media_nodes(doc: &THTMLDocument) -> Result<()> {
+        if doc.arena.iter().any(|(_, n)| n.attrs.src.as_deref() == Some(RESERVED_CANVAS_SRC)) {
+            return Err(anyhow::anyhow!("THTML Validation Error: `canvas:` is a reserved src scheme; use the <canvas> element"));
+        }
+        let canvases = doc.arena.iter().filter(|(_, n)| n.tag == NodeTag::Img && n.attrs.src.as_deref() == Some(oxiterm_proto::dom::CANVAS_SRC)).count();
+        if canvases > 1 {
+            return Err(anyhow::anyhow!("THTML Validation Error: at most one <canvas> per page (the page script has one canvas)"));
+        }
         for (_node_id, node) in doc.arena.iter() {
             if node.tag == NodeTag::Diagram {
                 let src_opt = node.attrs.src.as_deref().filter(|s| !s.trim().is_empty());
@@ -571,8 +601,23 @@ impl THTMLParser {
     fn parse_element(input: &str) -> ParseResult<'_, ParsedNode> {
         let (input, _) = multispace0(input)?;
         let (input, _) = context("Opening bracket", nom_char('<'))(input)?;
-        let (input, tag_name) = context("Tag name", parse_tag_name)(input)?;
-        let (input, attrs) = context("Attributes", parse_attributes)(input)?;
+        // `<canvas>` (host:canvas@1) is an `<img>` whose source is the reserved `canvas:` scheme: it
+        // lays out and falls back like an image, and the renderer draws the session's canvas in it.
+        let is_canvas = input.starts_with("canvas") && !input[6..].starts_with(|c: char| c.is_alphanumeric() || c == '-');
+        let (input, tag_name) = if is_canvas {
+            (&input[6..], NodeTag::Img)
+        } else {
+            context("Tag name", parse_tag_name)(input)?
+        };
+        let (input, mut attrs) = context("Attributes", parse_attributes)(input)?;
+        if is_canvas {
+            attrs.src = Some(oxiterm_proto::dom::CANVAS_SRC.to_string());
+        } else if attrs.src.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(oxiterm_proto::dom::CANVAS_SRC)) {
+            // an author cannot ask an <img> (or any other element) for the canvas of the session:
+            // marked here (a child's parse error would only turn into text) and refused with a clear
+            // message by `validate_media_nodes`
+            attrs.src = Some(RESERVED_CANVAS_SRC.to_string());
+        }
 
         if tag_name == NodeTag::For && attrs.each.is_none() {
             return Err(nom::Err::Failure(VerboseError {
@@ -599,7 +644,7 @@ impl THTMLParser {
         let mut current_input = input;
 
         loop {
-            let close_tag_name = tag_name_to_str(tag_name);
+            let close_tag_name = if is_canvas { "canvas" } else { tag_name_to_str(tag_name) };
             if let Ok((rem, text)) = take_until::<&str, &str, VerboseError<&str>>("<")(current_input) {
                 if !text.is_empty() {
                     text_content.push_str(text);
@@ -709,6 +754,8 @@ fn parse_attributes(mut input: &str) -> ParseResult<'_, NodeAttributes> {
             "bind-left" => attrs.bind_left = Some(value),
             "bind-opacity" => attrs.bind_opacity = Some(value),
             "bind-z-index" => attrs.bind_z_index = Some(value),
+            "width" => attrs.px_width = value.trim().parse().ok(),
+            "height" => attrs.px_height = value.trim().parse().ok(),
             "artboard" => attrs.artboard = Some(value),
             "state-machine" => attrs.state_machine = Some(value),
             "animation" => attrs.animation = Some(value),

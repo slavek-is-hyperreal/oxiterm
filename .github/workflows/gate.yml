@@ -35,7 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         part:
-          - "version-check|test-oxiscript-syntax|test-oxiscript-abi|test-oxiscript-ir|test-oxiscript-check|test-oxiscript-cli|test-oxiscript-playground"
+          - "version-check|test-oxiscript-syntax|test-oxiscript-abi|test-oxiscript-canvas|test-oxiscript-ir|test-oxiscript-check|test-oxiscript-cli|test-oxiscript-playground"
           - "test-oxiscript-rc|test-oxiscript-runtime"
           - "test-oxiscript-wasm"
           - "test-oxiscript-lower"

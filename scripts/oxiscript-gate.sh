@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 export TMPDIR="${TMPDIR:-$(mktemp -d)}"
 
-CRATES=(oxiscript-syntax oxiscript-abi oxiscript-ir oxiscript-rc oxiscript-runtime
+CRATES=(oxiscript-syntax oxiscript-abi oxiscript-canvas oxiscript-ir oxiscript-rc oxiscript-runtime
         oxiscript-check oxiscript-wasm oxiscript-lower oxiscript-cli oxiscript-playground)
 FAILED=()
 step() { # name, command...

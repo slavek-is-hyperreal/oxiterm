@@ -984,6 +984,7 @@
       "compilerEnglish": "Komunikaty kompilatora są po angielsku.",
       "stop": "Zatrzymaj",
       "outputTitle": "Wynik",
+      "canvasLabel": "Rysunek wykonany przez program",
       "outputEmpty": "(program niczego nie wypisał)",
       "noMain": "(nic się nie wykonało: program nie ma `export function main(log: Log)`, więc Run nie miał czego wywołać. Eksportowane funkcje: {fns}. Dodaj main, który je wywoła, jak w przykładzie Hello.)",
       "noMainStatus": "Nic się nie wykonało: brak funkcji main.",

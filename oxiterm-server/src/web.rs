@@ -418,6 +418,13 @@ pub mod web_impl {
                             warn!("media file not sent (not a playable .riv): {:?}", item.full);
                         }
                     }
+                    // The browser picks the Rive player by the `RIVE` magic, not by the name: such
+                    // bytes under any other name would skip the validator (BAD ACTOR U.Rive R-01).
+                    Ok(file_bytes) if !is_riv && file_bytes.starts_with(b"RIVE") => {
+                        if self.warned_assets.insert(item.key) {
+                            warn!("media file not sent (Rive bytes under a non-.riv name): {:?}", item.full);
+                        }
+                    }
                     Ok(file_bytes) => {
                         let mut msg = vec![0x20];
                         msg.extend_from_slice(&item.key.to_le_bytes());
@@ -2086,6 +2093,48 @@ pub mod web_impl {
             assert_eq!(blobs, vec![juice.to_vec()], "only the valid .riv is sent");
             let tail = coords.iter().find(|m| m[1..9] == hash_path("ok.riv").to_le_bytes()).map(|m| String::from_utf8_lossy(&m[17..]).into_owned());
             assert_eq!(tail.as_deref(), Some(r#"{"s":"Switch","i":{"On":true}}"#), "the position of a .riv carries the playback description");
+        }
+
+        /// BAD ACTOR U.Rive R-01: the browser picks the Rive player by the `RIVE` magic of the bytes,
+        /// not by the file name. A file named like an image (an upload, say) whose bytes start with
+        /// `RIVE` skipped the header validator and the 4 MiB cap and still reached the Rive runtime.
+        /// The sender refuses such bytes for anything that is not a `.riv`.
+        #[tokio::test]
+        async fn bad_actor_r01_rive_bytes_under_another_name_are_not_sent() {
+            use crate::session::MediaRenderInfo;
+            let juice = include_bytes!("../../examples/assets/rive/juice.riv");
+            let root = std::env::temp_dir().join(format!("oxi_ws_riv_disguise_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("app")).unwrap();
+            let mut evil = b"RIVE".to_vec();
+            evil.extend_from_slice(&[0xff; 64]); // a header the validator refuses
+            std::fs::write(root.join("app/avatar.png"), &evil).unwrap();
+            std::fs::write(root.join("app/riv.png"), juice).unwrap(); // even a valid one: only as a .riv
+            std::fs::write(root.join("app/ok.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+
+            let reg = SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20);
+            let session = reg.create_session().unwrap();
+            let info = |path: &str| MediaRenderInfo { path: path.to_string(), x: 3, y: 4, width: 16, height: 8, rive: None };
+            {
+                let mut m = session.active_media.write();
+                m.push(info("avatar.png"));
+                m.push(info("riv.png"));
+                m.push(info("ok.png"));
+            }
+            *session.app_base_dir.write() = Some(root.join("app"));
+            let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+            *session.web_frame_tx.write() = Some((1, tx));
+            session.connection_epoch.store(1, std::sync::atomic::Ordering::SeqCst);
+            let mut sink = WsFrameSink::new(session.clone(), Some(root.join("app/p.thtml")));
+            let _ = sink.send_frame(&CellBuffer::new(80, 24), &CellBuffer::new(80, 24));
+            let mut blobs = Vec::new();
+            while let Ok(m) = rx.try_recv() {
+                if m[0] == 0x20 {
+                    blobs.push(m[9..].to_vec());
+                }
+            }
+            let _ = std::fs::remove_dir_all(&root);
+            assert_eq!(blobs, vec![b"\x89PNG\r\n\x1a\n".to_vec()], "only the real image is sent");
         }
 
         #[test]

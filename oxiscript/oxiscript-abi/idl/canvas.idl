@@ -1,0 +1,35 @@
+// `host:canvas@1`: immediate-mode 2D drawing on one pixel surface the host owns (OxiScript stage
+// 8.Draw). The same program gives the same pixels on every host that draws pixels: the rasteriser
+// is one integer-only implementation (crate `oxiscript-canvas`), colours are opaque `0xRRGGBB`, the
+// font is the bundled 8x16 bitmap atlas, there is no anti-aliasing.
+//
+// Nothing here fails and nothing traps: a call that is over a budget, has a NaN coordinate or an
+// unusable argument is dropped (counted: see `dropped`). Coordinates are `f64` (an `i32` widens
+// implicitly at a call), rounded once to whole pixels (`floor(v + 0.5)`) and clamped to
+// +-65536. Limits: canvas at most 640 x 640 and 307200 pixels; per frame (one guest entry) at most
+// 4096 calls and 16 x the canvas area in pixels charged; `text` draws at most 256 characters, scale
+// 1..8; the drawing cost is also charged as fuel. A canvas page or run picks the size
+// (`width`/`height` of the `<canvas>` element; 320 x 200 in the playground); the program only reads it.
+interface Canvas "host:canvas" @1 {
+    // Called by the host once per frame while a callback is registered. `frame` counts from 0 and
+    // is the only clock a deterministic program should use (one frame = one step of the simulation).
+    callback OnFrame(frame: i64);
+
+    fn width() -> i32;
+    fn height() -> i32;
+    // `0xRRGGBB` from three channels.
+    fn rgb(r: u8, g: u8, b: u8) -> u32;
+    fn clear(color: u32);
+    fn pixel(x: f64, y: f64, color: u32);
+    fn line(x0: f64, y0: f64, x1: f64, y1: f64, color: u32);
+    // Corner and size (a negative size extends the other way); `fill` false = a 1 px outline.
+    fn rect(x: f64, y: f64, w: f64, h: f64, color: u32, fill: bool);
+    // Centre and radius; `fill` false = a 1 px ring.
+    fn circle(cx: f64, cy: f64, r: f64, color: u32, fill: bool);
+    // Top-left of the first glyph; `scale` 1..8 makes each font pixel scale x scale. Only the ink is drawn.
+    fn text(x: f64, y: f64, s: str, color: u32, scale: i32);
+    // Calls dropped so far (over a budget, NaN, ...). A fixed, deterministic count.
+    fn dropped() -> i32;
+    // Registers the frame callback (a new call replaces the previous one).
+    fn on_frame(cb: OnFrame);
+}

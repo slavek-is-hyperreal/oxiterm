@@ -984,6 +984,7 @@
       "compilerEnglish": "",
       "stop": "Stop",
       "outputTitle": "Output",
+      "canvasLabel": "Drawing made by the program",
       "outputEmpty": "(the program wrote nothing)",
       "noMain": "(nothing ran: this program has no `export function main(log: Log)`, so Run had nothing to call. Exported functions: {fns}. Add a main that calls them, as in the Hello example.)",
       "noMainStatus": "Nothing ran: no main function.",

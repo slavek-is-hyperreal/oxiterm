@@ -38,6 +38,10 @@ fn every_example_runs_with_expected_output() {
         ("laws", &["add(2, 3) = 5", "add(3, 2) = 5"]),
         ("shapes", &["circle area x100 = 1256", "rect area x100 = 1350"]),
         ("structs", &["walk(4) x10 = 80"]),
+        // 8.Draw: they draw and log nothing (pixel goldens: draw_examples.rs)
+        ("turtle", &[]),
+        ("ball", &[]),
+        ("pong", &[]),
     ];
     for (name, expect) in want {
         assert_eq!(lines(&example(name)), *expect, "{name}");

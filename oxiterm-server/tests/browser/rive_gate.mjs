@@ -251,6 +251,39 @@ if (!REDUCED && !STRICT) {
   await ctx.close();
 }
 
+// R-01 (client half): the browser plays Rive only for a node the core described. Bytes that start with
+// `RIVE` and a coordinate message WITHOUT a playback description (what a node with another file name
+// would get) must reach neither the player nor the runtime fetch. Both messages are injected into the
+// real client through its WebSocket.
+if (!REDUCED && !STRICT && MODE !== 'local') {
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 640 } });
+  await ctx.addInitScript(() => {
+    const Orig = window.WebSocket;
+    window.WebSocket = function (...a) { const s = new Orig(...a); window.__sock = s; return s; };
+    window.WebSocket.prototype = Orig.prototype;
+    for (const k of ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']) window.WebSocket[k] = Orig[k];
+  });
+  const page = await ctx.newPage();
+  const reqs = [];
+  page.on('request', (r) => reqs.push(r.url()));
+  await page.goto(`${BASE}?page=demos/media.thtml&gui=1`);
+  await waitFor(page, () => document.getElementById('status-text')?.textContent?.toLowerCase().includes('connected') || null, 'connected');
+  await sleep(1500);
+  const injected = await page.evaluate(() => {
+    if (!window.__sock) return false;
+    const key = [0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03, 0x04];
+    const blob = new Uint8Array(9 + 64); blob[0] = 0x20; blob.set(key, 1); blob.set([0x52, 0x49, 0x56, 0x45], 9); // "RIVE" + zeros
+    const pos = new Uint8Array(17); pos[0] = 0x21; pos.set(key, 1); pos[9] = 2; pos[11] = 2; pos[13] = 20; pos[15] = 8;
+    for (const m of [blob, pos]) window.__sock.dispatchEvent(new MessageEvent('message', { data: m.buffer }));
+    return true;
+  });
+  ok(injected, 'R-01 client: the two messages reached the client socket handler');
+  await sleep(2000);
+  ok(await page.evaluate(() => document.querySelectorAll('#media-layer > .rive-slot').length) === 0, 'R-01 client: RIVE bytes without a playback description make no Rive slot');
+  ok(!reqs.some((u) => /\/oxiui\/vendor\/rive\.(js|wasm)/.test(u)), 'R-01 client: the Rive runtime was not even requested');
+  await ctx.close();
+}
+
 const results = [];
 for (const [name, q] of [['gui', 'gui=1'], ['local', 'local=1&gui=1']].filter(([n]) => MODE === 'both' || MODE === n)) {
   const r = await run(name, q);

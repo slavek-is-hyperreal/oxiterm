@@ -13,14 +13,15 @@ text { fg: #e2e8f0; }
 
 <box class="page-sans" style="flex-direction: column; width: 36; height: 24; bg: #080f1a;">
     <box style="height: 3; bg: #0f172a; align-items: center; justify-content: space-between; padding-left: 1; padding-right: 1; border-style: single; border-color: #1e293b;">
-        <text style="fg: #38bdf8; height: 1;">📄 THTML Ref (8 tags)</text>
+        <text style="fg: #38bdf8; height: 1;">📄 THTML Ref (11 tags)</text>
         <text class="muted" event-htmx="../index.thtml">&lt; Back</text>
     </box>
 
     <box style="flex-direction: column; padding: 1; flex: 1;">
-        <text style="fg: #94a3b8; height: 1; margin-bottom: 1;">8 THTML Tags:</text>
+        <text style="fg: #94a3b8; height: 1; margin-bottom: 1;">11 THTML Tags:</text>
         <text class="muted">box, text, input, button,</text>
-        <text class="muted">img, video, for, style</text>
+        <text class="muted">img, video, for, style,</text>
+        <text class="muted">canvas, script, diagram</text>
 
         <text style="fg: #94a3b8; height: 1; margin-top: 1; margin-bottom: 1;">Key Actions:</text>
         <text class="code mono">inc:, dec:, toggle:, set:</text>

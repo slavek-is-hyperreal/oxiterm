@@ -42,6 +42,8 @@ OxiTerm supports nine tags (`<screen>` root plus 8 child tags). Using an unknown
 | `<video>` | Video player | None | Play video files smoothly in the background. Requires `ffmpeg` in the system. |
 | `<for>` | Loop template | One template child | Repeats its child once per element of a `List` state value named by the `each` attribute (see §4). |
 | `<diagram>` | Diagram renderer | None | Renders Mermaid flowcharts as character cell grids with `minimap`, `crop`, or `fit` modes (see §12). |
+| `<canvas>` | Pixel drawing surface | None | A picture the page's OxiScript program draws (`host:canvas@1`). Parsed as an `<img>` with the reserved source `canvas:`. At most one per page (see §4b). |
+| `<script lang="oxs">` | Page script | None (source text or `src`) | Not a node: removed from the markup before parsing, never laid out or drawn. Runs an OxiScript program against the page's state (see §4c). |
 
 > [!NOTE]
 > Any tag can be self-closing (ending with `/>`, e.g. `<img />`, `<diagram />`, `<text bind-state="msg" />`). A self-closing tag contains no children or inner text content, so `<text />` is useful with `bind-state`, while `<for />` is semantically invalid because `<for>` requires a child template.
@@ -88,6 +90,9 @@ The following attributes can be applied to any node type:
 | `<input>` | `bind-value` | State key in `StateManager` where the typed text is saved **in real-time** (on every keystroke). |
 | `<input>` | `type` | Input type. When set to `"password"`, each character is displayed as a mask glyph (`*`) in the terminal. The actual value stored under `bind-value` is always the raw text, never masked. |
 | `<for>` | `each` | Name of a `List` state key. The `<for>` node's single template child is cloned once per list item; the literal `{item}` inside the template's text is replaced with that item's value. The list re-expands reactively when the state changes. |
+| `<canvas>` | `width`, `height` | Size of the drawing surface in **pixels**, not cells (default 160 x 100, see §4b). The box in cells comes from `style` / TCSS. |
+| `<canvas>` | `alt` | Accessible label, and the text fallback `[canvas: alt]` on archaic levels (default `drawing`). |
+| `<script>` | `lang`, `src`, `caps`, `state-keys`, `http-hosts` | Page script, see §4c. `lang="oxs"` is required; give `src` or an inline body. |
 
 ### 4a. Rive animations (`<img src="x.riv">`)
 
@@ -127,6 +132,148 @@ Rules and limits:
 * `prefers-reduced-motion: reduce` in the browser, or the operator's `OXITERM_STRICT_MOTION=1`, shows a static frame:
   nothing plays and no input value is applied (strict mode additionally sends none; in local mode the server puts the flag in `pages.json` and the page enforces it, since the core runs in the browser there).
 * Samples to try: `examples/assets/rive/` (rive-runtime test files, MIT; `examples/demos/rive.thtml` plays all four).
+
+### 4b. Canvas (`<canvas>`)
+
+A `<canvas>` is a picture the page's OxiScript program draws pixel by pixel (lines, rectangles, circles, text,
+single pixels) through the `host:canvas@1` interface; the full API is in `docs/oxiscript/abi.md` section 5.8 and
+`oxiscript/oxiscript-abi/idl/canvas.idl`. The page needs a script (§4c) whose `main` takes a `Canvas`.
+
+```html
+<script lang="oxs" src="canvas-ball.oxs" caps="canvas" />
+<canvas width="320" height="200" alt="A bouncing ball drawn by an OxiScript program"
+        style="width: 64; height: 25;" />
+```
+
+(The whole page is `examples/canvas-ball.thtml`, the program `examples/canvas-ball.oxs`.)
+
+| Attribute | Meaning |
+|---|---|
+| `width`, `height` | Size of the **drawing surface in pixels**, not cells. A missing or unparsable value is 160 (width) or 100 (height); each side is then clamped to 1..=640 (so `0` becomes `1`) and the area to 307200 pixels by shrinking the height (`640 x 640` becomes `640 x 480`). The program reads the result with `canvas.width()` / `canvas.height()`. |
+| `style` / TCSS `width`, `height` | Size of the **box in cells**, like an image. Each side you leave out is filled in from the pixel size (below), so a `<canvas>` never needs a TCSS size. |
+| `alt` | Accessible label (the node has role `img`, as for `<img>`) and the text fallback of archaic levels (default `drawing`). |
+
+Rules and limits:
+
+* **Pixels versus cells.** `width="320"` says how many pixels the program can draw on; `style="width: 64"` says how
+  many columns the picture takes on screen. They are independent: the surface is scaled to the box. Without a TCSS
+  size the box is one column per 4 pixels (`pixel width / 4`, clamped to 8..=64) and rows at half that ratio, because a
+  half-block cell shows 1 x 2 pixels: `ceil(cols * pixel height / (2 * pixel width))`, clamped to 1..=64. So a
+  `<canvas/>` is 40 x 13 cells, `320 x 200` is 64 x 20 and `640 x 640` (a 640 x 480 surface) is 64 x 24.
+* **One canvas per page.** A second `<canvas>` is a parse error (`at most one <canvas> per page`); the canvas belongs
+  to the page's one script. A page whose script never draws shows a black box.
+* **Only `<canvas>` names the canvas.** `canvas:` is a reserved `src` scheme. An author-written `src="canvas:"` on any
+  element (`<img>` or another tag) is refused when the page is validated: ``THTML Validation Error: `canvas:` is a
+  reserved src scheme; use the <canvas> element``.
+* **Not in a `<for each>`.** A `<canvas>` inside a `<for each>` template is refused when the template is expanded
+  (`a <canvas> cannot be repeated by a <for> template (one canvas per page)`); every clone would cost a full downsample
+  of the surface on each render.
+* **Capability.** Capabilities are asked for, never taken: the default set of a page script is `ui` and `log` only, so
+  a drawing page must name `canvas` in `caps` (for example `caps="ui, log, canvas"`). A script whose `main` takes a
+  `Canvas` on a tag without `canvas` in `caps` (no `caps` at all, or `caps="ui"`) is refused at load with `OXS-E0400`.
+  An explicit `caps` list replaces the default, so `caps="canvas"` alone (as in `canvas-ball.thtml`) leaves the script
+  without `ui` and `log`.
+* **Frames.** The program registers `canvas.on_frame(cb)`; the page host delivers a frame about every 33 ms (30 per
+  second), `frame` counting from 0, and republishes the picture only when something was drawn. Same program, same
+  pixels on every host.
+* **Limits per frame** (one guest entry: `main` or one callback): at most 4096 draw calls, 16 x the canvas area in
+  charged pixels, `text` at most 256 characters at scale 1..=8. Anything over is dropped and counted
+  (`canvas.dropped()`), never a trap. The pixel cost is also charged as fuel (one unit per 4 pixels) inside the page
+  script's normal budget (§4c).
+
+What each client shows:
+
+| Output | Result |
+|---|---|
+| SSH and the web clients (cell client, `?gui=1`, `?local=1`) at the modern level A0 | The surface reduced to `cols x 2*rows` pixels with an integer box filter and printed as half blocks (foreground = upper pixel, background = lower). The picture is part of the cells, so every client shows it. |
+| Archaic levels A1 to A5 (`docs/archaic.md`) | No picture: the text `[canvas: alt]` in printable ASCII, cut to the box (other characters become `?`). The page script keeps running. |
+| Before the first frame, or when nothing was drawn | A black box. |
+
+Pixel-exact output to a browser `<canvas>` is not provided yet; browsers receive the same half-block cells.
+
+### 4c. Page scripts (`<script lang="oxs">`)
+
+An OxiScript program attached to the page runs next to it, in the same session (in the browser in local mode),
+reads and writes page-state keys, answers `event-htmx` actions and runs timers. The language is documented under
+`docs/oxiscript/`; the page-side interface is `host:ui@1` (`docs/oxiscript/abi.md` section 5.5). The counter page
+`examples/oxs-counter.thtml` with `examples/oxs-counter.oxs` is a complete example.
+
+```html
+<script lang="oxs" src="clicks.oxs" caps="ui" state-keys="clicks" />
+<box event-htmx="click"><text bind-state="clicks">0</text></box>
+```
+
+```oxs
+import { Ui } from "host:ui";
+
+function bump(ui: Ui): void {
+  const cur = ui.get_i64("clicks");
+  let next: i64 = 1i64;
+  if (cur.kind === "ok") {
+    next = cur.value + 1i64;
+  }
+  ui.set_i64("clicks", next);
+  ui.request_render();
+}
+
+export function main(ui: Ui): void {
+  ui.set_i64("clicks", 0i64);
+  ui.on_action("click", (_action: string) => {
+    bump(ui);
+  });
+}
+```
+
+| Attribute | Meaning |
+|---|---|
+| `lang` | **Required**, must be `"oxs"` (anything else is a parse error). |
+| `src` | Path of the `.oxs` file, relative to the page; `.oxs` only, at most 512 KiB, no hidden path segments, no symlinks. Give `src` **or** an inline body (`<script lang="oxs">...</script>`), not both and not neither. A `</script>` inside a string, template or comment of the body does not end it. |
+| `caps` (alias `allow`) | Comma-separated capabilities the page grants: `ui`, `log`, `canvas`, `storage`, `http` (also `host:ui`, `host:ui@1`, ...). Omitted: `ui` and `log` only (a drawing page must name `canvas`). A list **replaces** that default, and a script whose `main` takes an interface that is not granted is refused at load with `OXS-E0400`. `storage` and `http` must always be named (local mode only, see below). |
+| `state-keys` (alias `keys`) | Comma-separated page-state keys the script may see and write beyond its own (see below). |
+| `http-hosts` (alias `hosts`) | Comma-separated hosts `host:http@1` may reach (see below). |
+| `rust` | Comma-separated Rust crate names the script may import with `rust:` (`rust="regex, json"`); letters, digits and `_ - . /` only (anything else fails the page parse). This is the page's conscious opt-in, like `[rust] crates` in `oxi.toml` (see `docs/oxiscript/grammar.md`); without it a `rust:` import is refused (`OXS-E0412`). The operator can forbid linked crates for every page with the environment variable `OXITERM_FORBID_RUST_CRATES` (any value but empty, `0`, `false`), whatever the tag says. |
+
+Attribute values must be quoted. Any other attribute (for example `limits=`) fails the whole page parse (`unknown
+attribute ... on <script> tag`), so a page cannot raise its own limits. At most **one** script per page: a second tag
+is not a parse error but shows the diagnostic banner `OXS-E0433: a page has 2 <script lang="oxs"> tags; at most one is
+supported` (the number is the tag count) and nothing runs.
+
+Rules and limits:
+
+* **State.** `ui.get_*` / `ui.set_*` (`i64`, `bool`, `str`) work on page-scoped keys, which are copied to the page
+  state so `bind-state`, `bind-show`, `bind-width` and `<for>` see them. State from outside (App Server patches,
+  `event-htmx` actions, `<input bind-value>`, drag keys) is **not** visible to the script unless `state-keys` lists
+  the key (the list also confines `set_*`; outside it the status is `2`, denied) or, when `state-keys` is omitted, the
+  script declares it with `ui.watch(key)` / `ui.on_change(key, cb)`. Keys that start with `_` (session metadata such
+  as `_username`, `_app_token`) are always denied. Quotas per page: 256 keys, 64 KiB of state, 16384-byte strings,
+  64 timers, 64 actions, 64 watchers; over a quota the status is `18`.
+* **Actions.** An element's `event-htmx="name"` goes to `ui.on_action("name", cb)` and/or an `@host export function
+  name()` of the script (optionally with one `string` argument), ahead of the App Server. If the page declares a
+  script that is not alive (it trapped, or failed to load) every action except page navigation is swallowed and the
+  banner stays: nothing falls through to the App Server with the page state.
+* **Timers and `on_change`.** `set_timeout`, `set_interval` (a nested re-arm waits at least 4 ms) and `on_change` are
+  delivered between turns, never inside another call; a turn runs at most 64 callbacks and 30,000,000 fuel.
+* **Write order.** The last write in the defined event order wins. Within a step, queued input events run first in
+  arrival order, then `tick` (`on_change` callbacks, then due timers). A script turn writes back only the keys it set,
+  never ones it did not touch, and `on_change` never fires for the script's own writes. Server and local mode run
+  the same sequence.
+* **Hot reload.** Editing the `.thtml` or the referenced `.oxs` reloads the script: the new program replaces the old
+  atomically (old timers, watchers and closures are dropped, page state is kept). If it does not compile or its
+  start-up fails, the previous program keeps running and a red banner (`#oxs-diagnostic-banner`) at the top of the
+  page shows the error. A trap at run time poisons the instance and shows the banner too; the session lives on.
+* **Budget (8.Lim).** A page script runs with the shared-host defaults: 10,000,000 fuel per call, 30,000,000 per
+  pump, 16 MiB of memory, no wall clock. `@limits(...)` on `main` may ask for **less**. Asking for more, or for
+  `fuel: "unlimited"`, is refused at load with `OXS-E0432` (on a reload the old instance stays). Page scripts never
+  get unlimited fuel.
+* **`storage` and `http` (browser local mode only).** `host:storage@1` keeps small strings in the browser's
+  `localStorage` (key at most 128 bytes, value 16 KiB, 64 keys and 64 KiB per page namespace). `host:http@1` sends
+  HTTPS requests to an allowlist: the operator's `OXITERM_HTTP_ALLOW` intersected with the page's `http-hosts`; a
+  page with no `http-hosts` reaches nothing, redirects are never followed, at most 4 requests are in flight, 30 per
+  minute, 64 KiB request and 512 KiB response. In a server session or over SSH both answer status `19`
+  (unavailable). See `docs/oxiscript/abi.md` sections 5.6 and 5.7 and `examples/demos/chat.thtml`.
+* **Where it runs.** In a server session the script runs in that session's core, in `?local=1` in the browser, with
+  the same state and frames. Local mode ships every page and script it indexes to the browser: keep secrets out of
+  scripts.
 
 ---
 

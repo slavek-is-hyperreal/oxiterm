@@ -51,6 +51,10 @@ fn validate_template_node(doc: &THTMLDocument, node_id: NodeId) -> Result<()> {
     if node.attrs.bind_state.is_some() || node.attrs.bind_value.is_some() || node.attrs.event_htmx.is_some() {
         bail!("Bindings in template are not supported in v1");
     }
+    // One `<canvas>` per page: a template would clone it per item (BAD ACTOR 8.Draw D-03).
+    if node.attrs.src.as_deref() == Some(oxiterm_proto::dom::CANVAS_SRC) {
+        bail!("a <canvas> cannot be repeated by a <for> template (one canvas per page)");
+    }
     let children = node.children.clone();
     for cid in children {
         validate_template_node(doc, cid)?;

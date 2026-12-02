@@ -75,6 +75,8 @@ pub const UI_IDL: &str = include_str!("../idl/ui.idl");
 pub const STORAGE_IDL: &str = include_str!("../idl/storage.idl");
 /// Built-in OxiUI capability interface (`host:http@1`): allowlisted HTTPS requests.
 pub const HTTP_IDL: &str = include_str!("../idl/http.idl");
+/// Built-in capability interface (`host:canvas@1`): immediate-mode 2D drawing (stage 8.Draw).
+pub const CANVAS_IDL: &str = include_str!("../idl/canvas.idl");
 
 /// Host call succeeded.
 pub const STATUS_OK: i32 = 0;
@@ -850,5 +852,26 @@ mod tests {
         let cbs = h.wasm_callback_exports();
         assert_eq!(cbs[0].name, "cb:host:http@1.Http.OnEvent");
         assert_eq!(cbs[0].params, vec![I32, I32, I32, I32]);
+    }
+    #[test]
+    fn canvas_idl_parses_with_expected_signatures() {
+        let ifs = parse(CANVAS_IDL).unwrap();
+        assert_eq!(ifs.len(), 1);
+        let c = &ifs[0];
+        assert_eq!(c.import_module(), "host:canvas@1");
+        let by = |n: &str| c.wasm_imports().into_iter().find(|i| i.name == n).unwrap();
+        assert_eq!(by("width").results, vec![I32]);
+        assert_eq!(by("rgb").params, vec![I32, I32, I32, I32]);
+        assert_eq!(by("rgb").results, vec![I32]);
+        assert_eq!(by("clear").results, Vec::<WasmTy>::new());
+        // self + 4 f64 + color + fill
+        assert_eq!(by("rect").params, vec![I32, F64, F64, F64, F64, I32, I32]);
+        assert_eq!(by("circle").params, vec![I32, F64, F64, F64, I32, I32]);
+        // self + 2 f64 + str (ptr, len) + color + scale
+        assert_eq!(by("text").params, vec![I32, F64, F64, I32, I32, I32, I32]);
+        assert_eq!(by("dropped").results, vec![I32]);
+        let cbs = c.wasm_callback_exports();
+        assert_eq!(cbs[0].name, "cb:host:canvas@1.Canvas.OnFrame");
+        assert_eq!(cbs[0].params, vec![I32, I64]);
     }
 }
