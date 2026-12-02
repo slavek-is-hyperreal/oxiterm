@@ -85,6 +85,8 @@ pub const E_UNSUPPORTED: &str = "OXS-E0601";
 pub const E_VERIFY: &str = "OXS-E0602";
 pub const E_LIMIT: &str = "OXS-E0603";
 pub const E_CONFIG: &str = "OXS-E0604";
+/// A bridge import of a Rust crate the caller did not opt in to (8.N slice 2; the checker's refusal, one level down).
+pub const E_RUST_OPT_IN: &str = "OXS-E0412";
 pub const I_INTERNAL: &str = "OXS-I0002";
 
 /// Wasm/host limits checked up front so the answer is a diagnostic, not an
@@ -187,6 +189,10 @@ pub struct CompileOptions {
     /// Code generator optimisation level (stage 8.Perf): 0 = the straightforward emission
     /// (reference for differential tests), 1 = local-variable peephole on every function body.
     pub opt: u8,
+    /// The bundled Rust crates (`regex`, `json`, `miniz`: names without `rust:`) the program may link (8.N slice 2).
+    /// Default empty: an `oxb_<crate>_*` import of a crate not listed is refused with `OXS-E0412`, whatever the
+    /// checker said (the IR text path has no checker). `oxb_take` needs at least one crate.
+    pub rust_crates: Vec<String>,
     /// The program's resource request (stage 8.Lim): written to the manifest as a `limits` line.
     /// `None` writes nothing, so the manifest of a program without a request is unchanged.
     pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
@@ -204,6 +210,7 @@ impl Default for CompileOptions {
             target: Target::Device,
             debug_runtime: false,
             opt: std::env::var("OXI_OPT").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+            rust_crates: Vec::new(),
             limits: None,
         }
     }
@@ -300,6 +307,20 @@ fn select_runtime(m: &Module, opts: &CompileOptions) -> Result<link::RtSel, Diag
         .any(|i| i.module == cx::RT_MODULE && i.field.starts_with("oxb_"));
     if !bridge {
         return Ok(if opts.debug_runtime { link::RtSel::Debug } else { link::RtSel::Plain });
+    }
+    // the opt-in, re-checked on the IR: every bridge import must belong to a crate the caller allowed
+    for imp in m.imports.iter().filter(|i| i.module == cx::RT_MODULE && i.field.starts_with("oxb_")) {
+        if let Some(krate) = oxiscript_ir::rt::bridge_crate(&imp.field) {
+            if !opts.rust_crates.iter().any(|c| c == krate) {
+                return Err(Diagnostic::new(
+                    E_RUST_OPT_IN,
+                    format!("import @{} links the Rust crate `{krate}`, which this build was not allowed to link (explicit opt-in missing or Rust crates forbidden here)", imp.name),
+                    None,
+                ));
+            }
+        } else if opts.rust_crates.is_empty() {
+            return Err(Diagnostic::new(E_RUST_OPT_IN, format!("import @{} needs the Rust bridge, and no Rust crate was allowed", imp.name), None));
+        }
     }
     if opts.runtime != RuntimeMode::Linked {
         return Err(Diagnostic::new(E_CONFIG, "`rust:` imports need the linked runtime (`RuntimeMode::Linked`)", None));

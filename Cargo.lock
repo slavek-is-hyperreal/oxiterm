@@ -3820,6 +3820,7 @@ dependencies = [
  "oxiscript-lower",
  "oxiscript-runtime",
  "oxiscript-syntax",
+ "oxiscript-wasm",
  "oxiterm-a11y",
  "oxiterm-proto",
  "oxiterm-renderer",

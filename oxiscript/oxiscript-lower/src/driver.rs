@@ -33,6 +33,9 @@ pub struct Options {
     /// (`oxiscript_ir::opt`). `Options::default()` reads the environment variable `OXI_OPT`
     /// (`0` or `1`) when set, so a whole test suite can run at either level.
     pub opt_level: u8,
+    /// The opt-in for linked Rust crates (8.N slice 2). Default: none allowed (`OXS-E0412` at the first `rust:`
+    /// import). `oxi` fills it from `oxi.toml`; `oxiterm-core` from the page's own attribute and the operator.
+    pub rust: oxiscript_check::RustPolicy,
     /// Resource request from the project manifest (`oxi.toml` `[limits]`, stage 8.Lim). A program
     /// that also carries `@limits` on `main` is refused (`OXS-E0431`): one place per program.
     pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
@@ -48,6 +51,7 @@ impl Default for Options {
             max_instantiations: crate::MAX_INSTANCES,
             debug_runtime: false,
             opt_level: default_opt_level(),
+            rust: oxiscript_check::RustPolicy::default(),
             limits: None,
         }
     }
@@ -655,6 +659,7 @@ pub fn compile_program(
         loader,
         &CheckOptions {
             hosts: interfaces.to_vec(),
+            rust: opts.rust.clone(),
         },
     );
     if !ck.ok() {
@@ -699,6 +704,7 @@ pub fn compile_program(
         target: opts.target,
         debug_runtime: opts.debug_runtime,
         opt: opts.opt_level,
+        rust_crates: oxiscript_check::rust_crates_allowed(src, &opts.rust),
         ..oxiscript_wasm::CompileOptions::default()
     };
     let wasm = oxiscript_wasm::compile(&module, &copts).map_err(|d| convert_wasm(&d))?;

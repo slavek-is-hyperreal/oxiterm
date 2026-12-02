@@ -435,6 +435,20 @@ title Module target exceeds the host
 message module targets `{target}`{detail}, the host allows at most `{max}`
 fix Rebuild with `oxi build --target device` (or a target the host allows), or run on a host configured for this target.
 
+code OXS-E0412
+severity error
+phase check
+title Rust crate not opted in
+message import of Rust crate `{crate}` needs an explicit opt-in (or is forbidden here): {detail}
+fix Name the crate in `oxi.toml` (`[rust] crates = ["regex"]`), put `@rust("regex")` on `main` of a single file, or add `rust="regex"` to the page's `<script lang="oxs">`; an operator may forbid linked crates.
+
+code OXS-E0413
+severity error
+phase check
+title Local Rust crate refused
+message the local Rust crate `{crate}` cannot be used: {detail}
+fix Keep the crate inside the project directory (no `..`, no symlink leaving it), give it a `Cargo.lock`, and use only the supported signature types.
+
 code OXS-E0420
 severity error
 phase runtime

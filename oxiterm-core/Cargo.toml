@@ -17,11 +17,19 @@ oxiscript-check = { path = "../oxiscript/oxiscript-check" }
 oxiscript-lower = { path = "../oxiscript/oxiscript-lower" }
 oxiscript-runtime = { path = "../oxiscript/oxiscript-runtime" }
 oxiscript-syntax = { path = "../oxiscript/oxiscript-syntax" }
+# only to switch the bridge blob on (see the `rust-bridge` feature); no code of this crate calls it
+oxiscript-wasm = { path = "../oxiscript/oxiscript-wasm", optional = true }
 tracing = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 parking_lot = { workspace = true }
+
+[features]
+default = []
+# Link the Rust-crate bridge blob (8.N slice 2). Off by default: a page script's `rust="..."` opt-in then ends in
+# OXS-E0604 ("cannot link Rust crates"). `oxiterm-server` turns it on explicitly; `oxiterm-web` (browser bundle) does not.
+rust-bridge = ["dep:oxiscript-wasm", "oxiscript-wasm/rust-bridge"]
 
 [dev-dependencies]
 url = "2"

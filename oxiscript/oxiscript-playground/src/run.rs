@@ -219,7 +219,7 @@ pub fn compile(src: &str) -> Result<Vec<u8>, String> {
         v["stage"] = json!("check");
         return Err(v.to_string());
     }
-    match compile_source_with_notes(src, &host_interfaces(), &Options { target: PLAYGROUND_TARGET, ..Options::default() }) {
+    match compile_source_with_notes(src, &host_interfaces(), &Options { target: PLAYGROUND_TARGET, rust: crate::rust_policy(), ..Options::default() }) {
         Ok((wasm, _)) => Ok(wasm),
         Err(ds) => {
             let li = LineIndex::new(src);

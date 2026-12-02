@@ -69,6 +69,7 @@ pub fn compile(src: &str) -> Vec<u8> {
             target: test_target(),
             runtime,
             debug_runtime,
+            rust: oxiscript_check::RustPolicy::allow(["regex", "miniz", "json"]),
             ..Options::default()
         },
     )
@@ -83,6 +84,7 @@ pub fn compile_with_mode(src: &str, runtime: oxiscript_wasm::RuntimeMode, debug_
             target: test_target(),
             runtime,
             debug_runtime,
+            rust: oxiscript_check::RustPolicy::allow(["regex", "miniz", "json"]),
             ..Options::default()
         },
     )
@@ -100,6 +102,7 @@ pub fn compile_full(src: &str) -> CompileOutput {
             target: test_target(),
             runtime,
             debug_runtime,
+            rust: oxiscript_check::RustPolicy::allow(["regex", "miniz", "json"]),
             ..Options::default()
         },
     )

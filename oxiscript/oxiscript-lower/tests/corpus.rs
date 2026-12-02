@@ -39,7 +39,7 @@ fn every_checked_corpus_program_compiles_and_loads() {
     for f in &files {
         let src = std::fs::read_to_string(f).unwrap();
         let name = f.file_name().unwrap().to_string_lossy().to_string();
-        let ck = check_program("main", &src, &mut loader(), &CheckOptions { hosts: ifaces.clone() });
+        let ck = check_program("main", &src, &mut loader(), &CheckOptions { hosts: ifaces.clone(), ..CheckOptions::default() });
         if !ck.ok() {
             skipped += 1;
             continue;

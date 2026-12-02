@@ -37,9 +37,28 @@ pub(crate) fn host_interfaces() -> Vec<Interface> {
     v
 }
 
+/// The playground's operator config for linked Rust crates (8.N slice 2): off unless the embedding Rust program
+/// calls `configure_rust` once at start-up. It is deliberately not a `wasm_bindgen` export and never read from
+/// the source being checked, so a playground page cannot grant itself `rust:` crates, and the main attribute
+/// `@rust(...)` does not count here.
+static RUST_POLICY: std::sync::OnceLock<oxiscript_check::RustPolicy> = std::sync::OnceLock::new();
+
+/// Allow the named Rust crates (`regex`, ...) in this process's playground. Returns false when already configured.
+pub fn configure_rust(crates: &[&str]) -> bool {
+    RUST_POLICY.set(oxiscript_check::RustPolicy::allow(crates.iter().copied())).is_ok()
+}
+
+pub(crate) fn rust_policy() -> oxiscript_check::RustPolicy {
+    RUST_POLICY.get().cloned().unwrap_or_else(|| oxiscript_check::RustPolicy {
+        deny_reason: Some("the playground does not link Rust crates unless its operator allows it".to_string()),
+        ..Default::default()
+    })
+}
+
 fn options() -> CheckOptions {
     CheckOptions {
         hosts: host_interfaces(),
+        rust: rust_policy(),
     }
 }
 

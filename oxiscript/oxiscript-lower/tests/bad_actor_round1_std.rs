@@ -50,7 +50,7 @@ function same<T extends Same<T>>(a: T, b: T): bool {
   return n;
 }
 "#;
-    let ck = oxiscript_check::check_source(src, &oxiscript_check::CheckOptions { hosts: interfaces() });
+    let ck = oxiscript_check::check_source(src, &oxiscript_check::CheckOptions { hosts: interfaces(), ..oxiscript_check::CheckOptions::default() });
     let checked = ck.ok();
     match try_compile(src) {
         Ok(w) => {

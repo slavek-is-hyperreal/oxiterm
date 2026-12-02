@@ -20,7 +20,7 @@ fn is_reserved_wasm_export(n: &str) -> bool {
     matches!(n, "main" | "memory" | "__heap_base" | "__data_end") || n.starts_with("oxi_") || n.starts_with("cb:")
 }
 
-const KNOWN_ATTRS: [&str; 9] = ["expect", "profile", "allow", "inline", "noinline", "export_name", "host", "intrinsic", "limits"];
+const KNOWN_ATTRS: [&str; 10] = ["expect", "profile", "allow", "inline", "noinline", "export_name", "host", "intrinsic", "rust", "limits"];
 
 impl<'a> Checker<'a> {
     // ---- environments -----------------------------------------------------
@@ -171,6 +171,7 @@ impl<'a> Checker<'a> {
         self.check_host_placement(item, local);
         self.check_intrinsic_placement(item, local);
         self.check_limits_placement(item, local);
+        self.check_rust_placement(item, local);
         let id = item.id;
         let sp = item.span;
         let d = match &item.kind {
@@ -339,6 +340,16 @@ impl<'a> Checker<'a> {
         self.err("OXS-E0430", a.span, &[("detail", detail)]);
     }
 
+    /// `@rust("crate")` means something only on the top-level `main` (BAD ACTOR 8.N slice 2, N2-04): anywhere else
+    /// it would be silently ignored, and a reader could take it for an opt-in that is not there.
+    fn check_rust_placement(&mut self, item: &'a Item, local: bool) {
+        let Some(a) = item.attrs.iter().find(|a| !a.inner && a.name.name == "rust") else { return };
+        let on_main = matches!(&item.kind, ItemKind::Fn(f) if f.name.name == "main") && !local;
+        if !on_main {
+            self.err("OXS-E0123", a.span, &[("detail", "`@rust(\"crate\")` applies only to `main`: `@rust(\"regex\") export function main(...)`")]);
+        }
+    }
+
     /// `@intrinsic("...")` is legal only on top-level non-generic functions in bundled std modules.
     fn check_intrinsic_placement(&mut self, item: &'a Item, local: bool) {
         let Some(a) = item.attrs.iter().find(|a| !a.inner && a.name.name == "intrinsic") else { return };
@@ -426,6 +437,12 @@ impl<'a> Checker<'a> {
                         self.err("OXS-E0123", a.span, &[("detail", "`@host` takes no arguments; the Wasm name comes from `@export_name(\"x\")`")]);
                     } else if what != "item" {
                         self.err("OXS-E0121", a.span, &[("detail", "`@host` applies only to an exported function of the entry module: `@host export function f(...)`")]);
+                    }
+                }
+                "rust" => {
+                    let all_str = a.args.iter().all(|x| x.key.is_none() && matches!(&x.value, AttrValue::Lit(l) if matches!(l.kind, LitKind::Str(_))));
+                    if a.args.is_empty() || !all_str || what != "item" {
+                        self.err("OXS-E0123", a.span, &[("detail", "`@rust` takes crate names and goes on `main`: `@rust(\"regex\", \"json\") export function main(...)`")]);
                     }
                 }
                 "limits" => {

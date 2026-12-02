@@ -14,7 +14,7 @@ use std::sync::{Arc, OnceLock};
 
 use oxiscript_abi::idl::{self, IdlFn, Interface, STATUS_DENIED};
 use oxiscript_abi::target::Target;
-use oxiscript_check::NoLoader;
+use oxiscript_check::{NoLoader, RustPolicy};
 use oxiscript_lower::{compile_program, CompileOutput, Diagnostics, Options};
 use oxiscript_runtime::{
     caps::log::{LogLimits, LogLine, LogProvider, LogSink},
@@ -938,12 +938,30 @@ fn builtin_page_interfaces() -> Vec<Interface> {
     v
 }
 
-fn compile_cached(src: &str) -> Result<CachedModule, String> {
-    let hash = fnv1a_64(src.as_bytes());
+/// A string that tells two opt-in policies apart (part of the compile cache key: the same source compiled under
+/// another policy is another module, never a cache hit; 8.N slice 2).
+fn rust_policy_fingerprint(p: &RustPolicy) -> String {
+    if p.deny_reason.is_some() {
+        return "deny".to_string();
+    }
+    let mut c: Vec<&str> = p.crates.iter().map(|c| RustPolicy::norm(c)).collect();
+    c.sort_unstable();
+    c.dedup();
+    // length-prefixed, so no crate text (whatever a caller of `PageScriptController` passes) can run into the source
+    // that follows the key's NUL (N2-03)
+    let parts: Vec<String> = c.iter().map(|n| format!("{}:{n}", n.len())).collect();
+    format!("allow:{}", parts.join(","))
+}
+
+fn compile_cached(src: &str, rust: &RustPolicy) -> Result<CachedModule, String> {
+    // the cache key is the opt-in policy plus the source: page A (opted in) must not hand its module to page B
+    // (same inline script, no opt-in)
+    let key = format!("{}\u{0}{src}", rust_policy_fingerprint(rust));
+    let hash = fnv1a_64(key.as_bytes());
     {
         let cache = compile_cache().lock();
         if let Some(bucket) = cache.get(&hash) {
-            if let Some((_, m)) = bucket.iter().find(|(s, _)| s == src) {
+            if let Some((_, m)) = bucket.iter().find(|(s, _)| *s == key) {
                 return Ok(m.clone());
             }
         }
@@ -952,6 +970,7 @@ fn compile_cached(src: &str) -> Result<CachedModule, String> {
     let interfaces = builtin_page_interfaces();
     let opts = Options {
         target: Target::Device,
+        rust: rust.clone(),
         ..Options::default()
     };
     let out: CompileOutput = compile_program("", src, &mut NoLoader, &interfaces, &opts)
@@ -973,7 +992,7 @@ fn compile_cached(src: &str) -> Result<CachedModule, String> {
     cache
         .entry(hash)
         .or_default()
-        .push((src.to_string(), module.clone()));
+        .push((key, module.clone()));
     Ok(module)
 }
 
@@ -1079,6 +1098,18 @@ pub struct PageScriptEnv {
     pub http_loopback_test: bool,
     /// Limits override (tests).
     pub http_limits: Option<HttpLimits>,
+    /// The operator forbids linked Rust crates for every page (8.N slice 2). Default `false`: a page's explicit
+    /// `rust="..."` attribute on its `<script lang="oxs">` is honoured. The environment variable
+    /// `OXITERM_FORBID_RUST_CRATES` (any value but empty, `0`, `false`) forbids them too, whatever this says.
+    pub forbid_rust: bool,
+}
+
+/// `OXITERM_FORBID_RUST_CRATES`: the operator's server-wide switch. It is read from the process environment at
+/// every page load, so it takes effect when the server starts with it set (nothing outside the process changes its
+/// environment later). Local (browser) mode cannot read it: the server sends it as `forbid_rust` in the page index
+/// (BAD ACTOR 8.N slice 2, N2-01).
+pub fn operator_forbids_rust_from_env() -> bool {
+    std::env::var("OXITERM_FORBID_RUST_CRATES").is_ok_and(|v| !v.is_empty() && v != "0" && v != "false")
 }
 
 struct LiveScript {
@@ -1208,6 +1239,16 @@ impl PageScriptController {
 
     /// The effective `host:http` policy for `tag`: the operator list narrowed by the page's
     /// `http-hosts`. `None` when the operator gave none (capability unavailable).
+    /// The Rust-crate opt-in of `tag`: exactly the crates its `rust` attribute names, unless the operator forbids
+    /// linked crates (then nothing, with the reason in the refusal). Never read from the script source, so a
+    /// script cannot grant itself (`honour_main_attribute` stays off); never turned on by a Cargo feature.
+    fn rust_policy_for(&self, tag: &ScriptTag) -> RustPolicy {
+        if self.env.forbid_rust || operator_forbids_rust_from_env() {
+            return RustPolicy { deny_reason: Some("the operator of this server forbids linked Rust crates".to_string()), ..RustPolicy::default() };
+        }
+        RustPolicy { crates: tag.rust.clone().unwrap_or_default(), honour_main_attribute: false, deny_reason: None }
+    }
+
     fn http_policy_for(&self, tag: &ScriptTag) -> Option<HttpPolicy> {
         let entries = self.env.http_allow.as_ref()?;
         let (op, rejected) = HttpPolicy::from_entries(entries, self.env.http_loopback_test);
@@ -1400,9 +1441,23 @@ impl PageScriptController {
             }
         };
 
-        let cached = match compile_cached(&src_text) {
+        let rust = self.rust_policy_for(tag);
+        if !rust.crates.is_empty() && rust.deny_reason.is_none() {
+            // the trust-model notice for this page (what a linked crate keeps and what the building machine risks)
+            tracing::warn!(
+                page = %page_id,
+                crates = %rust.crates.join(","),
+                "page script opts in to linked Rust crates: they run inside the Wasm sandbox (fuel-metered, only granted host: capabilities), but a crate's build script and proc-macros run natively with full access to the building machine, and unsafe code in them can corrupt the script's own memory (grammar.md 2.7)"
+            );
+        }
+        let cached = match compile_cached(&src_text, &rust) {
             Ok(c) => c,
             Err(e) => {
+                // N2-02 (BAD ACTOR 8.N slice 2): a failed hot reload keeps the previous instance, except when linked
+                // crates are now forbidden and that is why the compile failed: the old instance may link them
+                if rust.deny_reason.is_some() && e.contains("OXS-E0412") && self.live.as_ref().is_some_and(|l| l.page_id == page_id) {
+                    self.live = None;
+                }
                 self.set_error(e);
                 self.update_diagnostic_banner(doc);
                 return;

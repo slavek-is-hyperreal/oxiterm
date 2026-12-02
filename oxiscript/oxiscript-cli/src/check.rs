@@ -62,9 +62,13 @@ fn load_project(root: Option<&Path>) -> Result<Project, String> {
                 ));
             }
         }
-        return Ok(Project { opts: CheckOptions { hosts }, manifest: Some(m) });
+        // in a project the opt-in is the manifest's `[rust] crates` only: `oxi check .` treats every file as an entry,
+        // so a library file must not opt itself in with `@rust` (the attribute is for single files, below)
+        let rust = oxiscript_check::RustPolicy { crates: m.rust_crates.clone(), honour_main_attribute: false, deny_reason: None };
+        return Ok(Project { opts: CheckOptions { hosts, rust }, manifest: Some(m) });
     }
-    Ok(Project { opts: CheckOptions { hosts: project::load_hosts(None)? }, manifest: None })
+    let rust = oxiscript_check::RustPolicy { honour_main_attribute: true, ..Default::default() };
+    Ok(Project { opts: CheckOptions { hosts: project::load_hosts(None)?, rust }, manifest: None })
 }
 
 pub fn project_for<'c>(cache: &'c mut HostCache, file: &Path) -> Result<&'c Project, String> {
@@ -184,6 +188,8 @@ pub fn run(a: &Args) -> i32 {
 
     let mut requests: Vec<(String, oxiscript_abi::limits::LimitsRequest, crate::limits::Source)> = Vec::new();
     let mut file_targets: Vec<(String, oxiscript_abi::target::Target)> = Vec::new();
+    let mut rust_opt_in: std::collections::BTreeSet<String> = std::collections::BTreeSet::default();
+    let mut rust_linked: std::collections::BTreeSet<String> = std::collections::BTreeSet::default();
     let mut seen: HashSet<(String, u32, u32, String)> = HashSet::new();
     let mut sources: HashMap<String, String> = HashMap::new();
     for (path, src) in &entries {
@@ -196,6 +202,8 @@ pub fn run(a: &Args) -> i32 {
             sources.entry(f.display.clone()).or_insert_with(|| f.src.clone());
         }
         names.push(run.files[0].display.clone());
+        rust_opt_in.extend(oxiscript_check::rust_crates_allowed(src, &prj.opts.rust));
+        rust_linked.extend(run.files.iter().filter_map(|f| f.display.strip_prefix("rust:").map(str::to_string)));
         file_targets.push((
             run.files[0].display.clone(),
             a.target
@@ -221,6 +229,9 @@ pub fn run(a: &Args) -> i32 {
     diags.sort_by(|x, y| (&x.file, x.range.start.byte).cmp(&(&y.file, y.range.start.byte)));
 
     let errors = diags.iter().filter(|d| d.severity == "error" || d.severity == "internal").count();
+    for l in crate::rustnotice::lines(&rust_linked) {
+        project::note(l);
+    }
     if a.json {
         let fix = stats.as_ref().map(|s| {
             serde_json::json!({"applied": s.applied, "capped": s.capped, "reverted": s.reverted, "round_limit": s.round_limit})
@@ -241,6 +252,12 @@ pub fn run(a: &Args) -> i32 {
         let mut doc = report::document(&names, &diags, None, &project::notes(), fix, Some(target));
         if let (Some(o), Some(m)) = (doc.as_object_mut(), per_file) {
             o.insert("file_targets".to_string(), m);
+        }
+        // next to `needs`: the Rust crates the program opted in to and the ones it links (additive)
+        if let Some(o) = doc.as_object_mut() {
+            if !rust_opt_in.is_empty() || !rust_linked.is_empty() {
+                o.insert("rust".to_string(), crate::rustnotice::json(&rust_opt_in, &rust_linked));
+            }
         }
         if let (Some(o), false) = (doc.as_object_mut(), requests.is_empty()) {
             let m: serde_json::Map<String, serde_json::Value> = requests.iter().map(|(f, r, s)| (f.clone(), crate::limits::json(r, *s))).collect();
