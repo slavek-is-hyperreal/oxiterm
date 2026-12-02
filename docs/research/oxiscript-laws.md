@@ -31,7 +31,7 @@ Terms are explained where first used. A short glossary of the main ones:
    2. 8.S4a: `oxi test` with a **choice-sequence generator and integrated shrinking** (Hypothesis style), deterministic seeds, special-value pools, vacuity and give-up reporting, per-case fuel. Add the **exhaustive** mode for small domains in the same slice; it is nearly free and upgrades "tested" to "proved" for many std laws.
    3. Define an **evidence ladder** (tested < exhaustive < bounded-proved < proved < proof-checked) and print it in every law outcome, in the same JSON as the placement report. Only evidence at or above "proved" may change code generation (D-49). Tested evidence may only produce a report remark ("would be allowed").
    4. SMT (L3) with the 8.5 safety profile, restricted first to loop-free integer/bit-vector laws. Lean/hand proofs (L4) only after we have data on how many laws the solver cannot decide.
-   5. Measure before expanding: seeded-bug detection rate (mutation score), cases per second, vacuity rate, solver success rate and time (section 9).
+   5. Measure before expanding: seeded-bug detection rate (mutation score), cases per second, vacuity rate, solver success rate and time (section 8).
 
 ---
 
@@ -44,7 +44,7 @@ Terms are explained where first used. A short glossary of the main ones:
 | D-15 [R] | Interface laws, checked for every type satisfying the interface as a generic bound; "a comparator or hash is checked, not trusted" | Needs the two fixes in section 0.2 |
 | D-16 [R] | Bug shapes (8.S4c) | Separate; a failing law counterexample can be fed to shape generalisation later [P] |
 | D-32 [R] | No external auditor now; formal tools with permissive licences; claims about standards only after own research | Evidence must be machine-readable and honest; never say "certified". Z3 (MIT) and cvc5 (BSD) fit; Why3 (LGPL) excluded |
-| D-48 [R] | One budget unit on every target; same program uses exactly the same number of units on every executor | A reordered reduction must still charge the *reference* cost (section 7.4) |
+| D-48 [R] | One budget unit on every target; same program uses exactly the same number of units on every executor | A reordered reduction must still charge the *reference* cost (section 6.3, item 4) |
 | D-49 [R] | (4): "laws give the compiler permission to optimise (a law that a reduction is associative, or holds within a tolerance, allows reordering for SIMD/GPU that C may not do without -ffast-math)" | Sections 6 and 7 |
 | P-5 [R] | Report with stable codes; only language-defined facts are `@expect`-assertable; "the same assertions serve as certification evidence" | Law outcomes should be entries of the same report family |
 | P-9 [R] | No undefined behaviour, defined float behaviour, reproducible compiler output | The test runner itself must be deterministic: same seed, same cases, on every target |
@@ -71,7 +71,7 @@ Facts about the repository state, checked in this session:
 * *Hedgehog* generates a **tree** of values: the root is the generated value, the children are its shrinks, evaluated lazily. Shrinks obey the generator's invariants by construction [S: [Hedgehog README](https://hackage.haskell.org/package/hedgehog-1.1/candidate/src/README.md), [Haskell-Cafe description](https://mail.haskell.org/pipermail/haskell-cafe/2018-June/129271.html)]. A known limit is that bind (dependent generation) shrinks poorly in the tree model; the `falsify` library exists to address that [S: [falsify docs](https://hackage.haskell.org/package/falsify-0.2.0/docs/falsify.txt)].
 * *Hypothesis* shrinks the **sequence of random choices** the generator made, not the value. Any shrunk example is one the generator could have produced, so every generator gets a shrinker for free. The ECOOP 2020 paper by MacIver and Donaldson describes the reducer, reports that it works well, and also reports a scaling problem whose cause is not settled [S: [paper](https://www.doc.ic.ac.uk/~afd/papers/2020/ECOOP_Hypothesis.pdf), DOI 10.4230/LIPIcs.ECOOP.2020.13, [Hypothesis guide: strategies that shrink](https://github.com/HypothesisWorks/hypothesis/blob/master/guides/strategies-that-shrink.rst)].
 
-Rust's `proptest` follows the value-tree line [U: https://proptest-rs.github.io/proptest/]; `fast-check` (JavaScript) [U: https://fast-check.dev/] and `PropEr` (Erlang) [U: https://proper-testing.github.io/] are the other mature members. I did not compare their internals in this session.
+Test-case reduction as a field starts with delta debugging (Zeller and Hildebrandt, IEEE TSE 2002) [U: https://doi.org/10.1109/32.988498], which Hypothesis' reducer and C-Reduce-style tools build on. Rust's `proptest` follows the value-tree line [U: https://proptest-rs.github.io/proptest/]; `fast-check` (JavaScript) [U: https://fast-check.dev/] and `PropEr` (Erlang) [U: https://proper-testing.github.io/] are the other mature members. I did not compare their internals in this session.
 
 **Guided generation.** Pure random generation rarely reaches interesting inputs. Three families fix that:
 
@@ -91,7 +91,7 @@ Rust's `proptest` follows the value-tree line [U: https://proptest-rs.github.io/
 ### 2.3 From tests to proofs
 
 * *Bounded model checking.* CBMC unrolls loops to a bound and decides the result with a SAT/SMT solver on bit-precise integers [U: https://doi.org/10.1007/978-3-540-24730-2_15]. Kani brings this to Rust: harnesses (which look like tests with symbolic inputs) are compiled from MIR to CBMC; the 2026 paper adds function and loop contracts to go beyond bounded checking [S: [Kani: A Model Checker for Rust, arXiv 2607.01504](https://arxiv.org/abs/2607.01504), as reported by search; I did not read the PDF]. The relevant point for us is the **UX**: a Kani harness is "a test with symbolic inputs", which is almost exactly what a `law` is.
-* *SMT-based deductive verifiers.* Dafny (Boogie then Z3) [S: [Leino, arXiv 1412.4395](https://arxiv.org/pdf/1412.4395), [Microsoft Research page](https://www.microsoft.com/en-us/research/project/dafny-a-language-and-program-verifier-for-functional-correctness/)]; Verus (Rust, SMT, proofs written in Rust, modes separating spec from code) [S: [Verus, OOPSLA 2023](https://arxiv.org/pdf/2303.05491.pdf), DOI 10.1145/3586037]; Creusot (Rust to Why3) [U: https://doi.org/10.1007/978-3-031-17244-1_6]; Liquid Haskell/Liquid Types (refinement types checked by SMT) [U: https://doi.org/10.1145/1375581.1375602]; F* and Why3 [U, not read]. The Kani paper says Verus needs proof code where Kani needs only contracts and harnesses [S, same Kani result]. Annotation burden is the main cost reported everywhere.
+* *SMT-based deductive verifiers.* Dafny (Boogie then Z3) [S: [Leino, arXiv 1412.4395](https://arxiv.org/pdf/1412.4395), [Microsoft Research page](https://www.microsoft.com/en-us/research/project/dafny-a-language-and-program-verifier-for-functional-correctness/)]; Verus (Rust, SMT, proofs written in Rust, modes separating spec from code) [S: [Verus, OOPSLA 2023](https://arxiv.org/pdf/2303.05491.pdf), DOI 10.1145/3586037]; Prusti (Rust, built on the Viper verification infrastructure, specifications as attributes) [U: https://www.pm.inf.ethz.ch/research/prusti.html]; Creusot (Rust to Why3) [U: https://doi.org/10.1007/978-3-031-17244-1_6]; Liquid Haskell/Liquid Types (refinement types checked by SMT) [U: https://doi.org/10.1145/1375581.1375602]; F* and Why3 [U, not read]. The Kani paper says Verus needs proof code where Kani needs only contracts and harnesses [S, same Kani result]. Annotation burden is the main cost reported everywhere.
 * *Proof assistants.* Lean 4 is a proof assistant and programming language [U: https://doi.org/10.1007/978-3-030-79876-5_37, believed CADE-28 2021, not CAV]. Realistic only as a last resort and for an export path, not as a user-facing step [P].
 * *Solver engine.* Z3 [U: https://doi.org/10.1007/978-3-540-78800-3_24] and cvc5 support the SMT-LIB bit-vector and floating-point theories. A bit-vector formula for `a +% b === b +% a` over 64-bit integers is a classic easy instance for a solver; non-linear multiplication of wide integers (`a * (b + c) === a*b + a*c` at 64 bits) can be slow [P, general experience, not measured by us].
 
@@ -120,7 +120,7 @@ Rust's `proptest` follows the value-tree line [U: https://proptest-rs.github.io/
 
 * **Contracts as a language feature.** Eiffel's Design by Contract (preconditions, postconditions, class invariants) [U: https://doi.org/10.1109/2.161279]; Ada 2012 aspects (`Pre`, `Post`, `Type_Invariant`) and SPARK, which proves them with SMT-based tools [U: https://docs.adacore.com/spark2014-docs/html/ug/]; ACSL for C in Frama-C [U: https://frama-c.com/html/acsl.html]. Our `requires`/`ensures`/`invariant` are reserved words with a `contracts` field in the AST [R]; a `law` is the property *across inputs*, a contract is the property *at a call site*. They share the same expression language and the same checking levels, so the same machinery serves both.
 * **Evidence.** Standards (DO-178C and its formal-methods supplement, IEC 61508) accept test or proof as verification evidence depending on the level. I did not re-read them here [U]; D-32 already forbids claims about standards before our own research (Q-SAFE-2). What we can state without a standard: each law outcome should record *what was shown* (n cases, seed, domain exhausted, solver name and version, unwinding bound), so a reviewer can judge it.
-* **How good are the laws themselves?** A law that is too weak protects nothing (Bend 2 lesson recorded in D-11). **Mutation testing** measures this: inject small bugs (change `<` to `<=`, drop a branch) and count how many the tests catch; the survey is Jia and Harman, IEEE TSE 2011 [U: https://doi.org/10.1109/TSE.2010.62, [PDF copy](https://mutationtesting.uni.lu/survey.pdf)]. Google reports a deployed system that generates about one mutant per line and shows it in code review, with 75% of surfaced mutants judged useful in a study cited by a Facebook paper [S: [Practical Mutation Testing at Scale, arXiv 2102.11378](https://arxiv.org/pdf/2102.11378v1), [Facebook study](https://arxiv.org/pdf/2010.13464)]. For us, mutation score of the *law set* is the honest answer to "do the laws specify enough?" (section 9).
+* **How good are the laws themselves?** A law that is too weak protects nothing (Bend 2 lesson recorded in D-11). **Mutation testing** measures this: inject small bugs (change `<` to `<=`, drop a branch) and count how many the tests catch; the survey is Jia and Harman, IEEE TSE 2011 [U: https://doi.org/10.1109/TSE.2010.62, [PDF copy](https://mutationtesting.uni.lu/survey.pdf)]. Google reports a deployed system that generates about one mutant per line and shows it in code review, with 75% of surfaced mutants judged useful in a study cited by a Facebook paper [S: [Practical Mutation Testing at Scale, arXiv 2102.11378](https://arxiv.org/pdf/2102.11378v1), [Facebook study](https://arxiv.org/pdf/2010.13464)]. For us, mutation score of the *law set* is the honest answer to "do the laws specify enough?" (section 8).
 
 ### 2.6 AI-assisted laws
 
@@ -166,7 +166,7 @@ Specified in section 5.
 * Compute the **cardinality** of the parameter tuple: `bool` = 2, `u8` = 256, enum with k variants = k, union = sum of variant products, `T | null` = card(T)+1, struct = product of fields; `i32`/`f64`/`string`/arrays = unbounded for this purpose.
 * If the product is at most a limit (default 65,536 [P]) and the body is pure and total-or-trapping, run all of them. Result evidence E2 `exhausted`: this is a **proof**, given deterministic execution, and costs no solver.
 * For unbounded types, optionally enumerate by *size tiers* (SmallCheck/LeanCheck style: all arrays up to length 3 over a pool of 8 interesting values) as an extra phase of E1. This is stronger than random for small-structure bugs, and labelled `tested`, not `exhausted`.
-* Floats: enumerate `f32` over all 2^32 values is possible in a minute or two but not by default; a pool of special values plus random is E1.
+* Floats: enumerate `f32` over all 2^32 values is possible but probably takes tens of minutes in the interpreter [P, not measured]; not by default; a pool of special values plus random is E1.
 
 Why it matters: many std laws are over `bool`, small enums and `u8`-sized data; `i8`/`u8` arithmetic laws in the course (`Zero`, `Apprentice` levels) become real proofs at no solver cost.
 
@@ -180,7 +180,7 @@ Why it matters: many std laws are over `bool`, small enums and `u8`-sized data; 
 
 ### 4.4 L4: written proofs
 
-D-11 level 3: hints and lemmas next to the law, checked by the solver; later perhaps export to Lean 4 [P]. Recommendation: **do not design syntax now.** Count first how many safety-profile laws fall out at E3/E4 (section 9). If the solver covers most laws that people write, L4 stays a back-door for a few.
+D-11 level 3: hints and lemmas next to the law, checked by the solver; later perhaps export to Lean 4 [P]. Recommendation: **do not design syntax now.** Count first how many safety-profile laws fall out at E3/E4 (section 8). If the solver covers most laws that people write, L4 stays a back-door for a few.
 
 ---
 
@@ -233,18 +233,19 @@ Existing: `OXS-L0001` counterexample found (error), `OXS-L0002` not proven, only
 | `OXS-L0008` | warning | replay token stale (law changed) |
 | `OXS-L0009` | note | law proved (exhaustive or solver), with evidence |
 | `OXS-L0010` | error | a permission granted by a law (section 6) has too weak evidence |
-| `OXS-L0011` | error (internal) | solver counterexample did not reproduce in the interpreter |
 
 Needed spec change: class `L` accepts only `error` and `warning` today [R: `codes.rs`]; `L0009` needs `note` (or lives in class `P` with an `assertable` flag, since the placement report already uses notes). Decide once.
 
-**Counterexample format (human):**
+**Counterexample format (human)**, for a law that really fails (`+|` is saturating add, not associative):
 ```
-OXS-L0001 law `add_commutes` fails
-  a = -2147483648
-  b = 0
-  add(a, b) = -2147483648, add(b, a) = trap(overflow)
-  shrunk from 14 steps; seed 9; replay: oxi test --replay add_commutes@3f2a:9c1e07
+OXS-L0001 law `sat_add_assoc` fails
+  a = 100i8, b = 100i8, c = -100i8
+  lhs: (a +| b) +| c = 27
+  rhs: a +| (b +| c) = 100
+  shrunk in 14 steps from 3 larger inputs; seed 9; replay: oxi test --replay sat_add_assoc@3f2a:9c1e07
 ```
+Every counterexample satisfies `when` (grammar.md 2.6); a case that trapped prints `trap(overflow)` in place of a value.
+
 JSON: the same fields in the shared diagnostic schema (code, law, args as typed values, trap or lhs/rhs where the body is `x === y` and the checker can split it, replay token, evidence record). Showing both sides of a failing `===` is a cheap and valuable UX improvement over a bare "false" [P].
 
 ### 5.4 Interface laws (D-15) and the two defects
@@ -255,11 +256,11 @@ Defects found by experiment [R]:
 2. `interface Cmp<T> { compare(other: T): i32; law antisym(a: T, b: T) { true } }` gives `OXS-E0001`; the grammar `InterfaceDecl = "interface" Ident [TypeParams] ["extends" TypeList] "{" { MethodSig } "}"` has no law member.
 
 **Proposal [P]:**
-* *Step 1, no grammar change:* allow a generic law to call methods of its own bounds, and move the purity check to **instantiation time**: the checker already monomorphises generic functions, so each instance's concrete method gets its effect summary checked (an impure `compare` makes that instance fail with a law-purity error, which is exactly "8.T rejects impure interface laws"). Keep rejecting interface calls inside *non*-law functions' contribution to law purity only where the callee is truly unknown (a value of interface type; dynamic dispatch is not available anyway, grammar.md 2.4).
+* *Step 1, no grammar change:* allow a generic law to call methods of its own bounds, and move the purity check to **instantiation time**: monomorphisation is split: the checker records instance requests (`output.rs` lists "monomorphisation instances", `inst.rs` bounds their growth) and lowering instantiates them on a worklist [R]. The per-instance purity check should therefore run over the checker's instance list, resolving the bound method to the concrete method and reading its effect summary [P]; each instance's concrete method gets its effect summary checked (an impure `compare` makes that instance fail with a law-purity error, which is exactly "8.T rejects impure interface laws"). Keep rejecting interface calls inside *non*-law functions' contribution to law purity only where the callee is truly unknown (a value of interface type; dynamic dispatch is not available anyway, grammar.md 2.4).
 * *Step 2, grammar:* `law` as an interface member, with `Self`-like use of the interface's type parameter, e.g. `interface Ord<T> { compare(other: T): i32; law antisymmetric(a: T, b: T) { sign(a.compare(b)) === -sign(b.compare(a)) } }`. Equivalent to a generic law with a bound; this is sugar plus the rule "every satisfier is checked".
 * *Instances.* Interfaces are satisfied structurally. "Every type satisfying it" is therefore ill-defined for the whole universe of types. Define the **instance set** as: types that appear as type arguments to a bound of that interface anywhere in the program or its imports (monomorphisation set), plus types with an explicit `implements`, plus std types. `oxi test --instances` lists them; an empty set gives `OXS-L0006`.
 * *Law set for `Ord`-like (comparison returning negative/zero/positive):* antisymmetry (`sign(cmp(a,b)) === -sign(cmp(b,a))`), reflexivity (`cmp(a,a) === 0`), transitivity (needs 3 values: generate three from the same small pool, or generate two and derive a third from a pool of previously drawn values), consistency with `equals` (`cmp(a,b) === 0` iff `a.equals(b)`), and consistency with `hash` for `Eq`/`Hash`. Float instances will correctly fail on NaN unless the instance defines NaN placement; that is the behaviour you want, and `sortF64` in `std/array` is the place to look [P, I did not read `sortF64`].
-* *Seeded-bug gate for 8.S4a:* a comparator with `<=` instead of `<` (violates antisymmetry on equal elements), a comparator that overflows (`a - b` on `i32`), a hash that ignores a field. These three are the classic real-world bugs; Rust's own documentation of `Ord` and `Hash` is the specification of the first and third [S, section 2.2].
+* *Seeded-bug gate for 8.S4a:* a comparator with `<=` instead of `<` (violates antisymmetry on equal elements), a comparator that overflows (`a - b` on `i32`; in OxiScript this *traps*, so it surfaces as a trap counterexample, and the wrong-sign variant needs wrapping `-%`; the gate should include both), a hash that ignores a field. These three are the classic real-world bugs; Rust's own documentation of `Ord` and `Hash` is the specification of the first and third [S, section 2.2].
 
 ---
 
@@ -308,7 +309,7 @@ Phase 1 (with 8.S4a/b): no permission; report remarks only ("this reduction has 
 | Weak laws | under-specification (Bend 2 lesson, D-11) | mutation score of the law set; law review as code review; sanity law "the function is not constant" [P] |
 | Slow tests | pure interpreter, per-case fuel | caps per law and per run, time budget flag, tiered default (fast 100 cases on save, 1000 in CI), exhaustive only when small |
 | Floating point | NaN, `-0.0`, fusion on `wgsl` | pools with special values; float law outcomes marked with executor; no float permission by law |
-| Solver unsoundness or encoding bugs | the SMT encoding of our semantics is new code | replay every solver counterexample in the interpreter (`L0011`); differential tests of the encoder against the interpreter on random programs (reuse the existing fuzz corpus) [P] |
+| Solver unsoundness or encoding bugs | the SMT encoding of our semantics is new code | replay every solver counterexample in the interpreter (a mismatch is an internal error, a new `OXS-I` code); differential tests of the encoder against the interpreter on random programs (reuse the existing fuzz corpus) [P] |
 | Solver timeouts and unpredictable cost | 64-bit multiplies | fixed time limit, `unknown` stays at E1, never silently "pass" |
 | Generator gaps (classes, dependent inputs) | rejection sampling can starve | `@gen`-style hooks later; health check gives up loudly |
 | Impure instances breaking interface laws | `compare` with hidden state | per-instance purity check (section 5.4) |
