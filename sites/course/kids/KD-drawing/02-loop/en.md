@@ -21,8 +21,6 @@ for (const i of range(0, 4)) {
 * The instructions in the brackets `{ }` are the {{loopBody}}. The loop runs them in every round.
 * `i` counts the rounds: it is 0 in the first round, 1 in the second, and so on. We do not use it yet.
 
-Copy the loop into the editor and run it. It is the square of the last lesson, written in three lines.
-
 ## Predict
 
 :::predict
@@ -58,6 +56,10 @@ tag: range_end_excluded
 explain: The numbers are 2, 3 and 4. The number 5 is not counted. The number of rounds is 5 minus 2.
 whyWrong: If you typed 4 you counted 5 minus 2 plus 1, as if the end were included. The numbers are 2, 3 and 4: the last number of the range, 5, is not counted, so the loop runs 5 minus 2 times.
 :::
+
+## Run
+
+Copy the loop from the start of the lesson into the editor and press **Run**. It is the square of the last lesson, written in three lines. Does the picture match what you predicted?
 
 ## Trace the loop
 

@@ -11,8 +11,6 @@ A **{{turtle}}** is a little hero on the screen. It walks ahead and leaves a lin
 * `{{forward}}(50);` the turtle walks 50 steps ahead and draws a line.
 * `{{right}}();` the turtle turns right by 90 degrees, on the spot, and draws nothing.
 
-Copy these three lines into the editor at the bottom of the page and press **Run**. The orange dot with a short line is the turtle; the line shows where it looks.
-
 ```oxs
 {{forward}}(50);
 {{right}}();
@@ -65,6 +63,10 @@ tag: turn_moves
 explain: The first instruction moves the turtle right, so x grows to 70 and y stays 40. After the turn the turtle looks down, so the second instruction adds 20 to y.
 whyWrong: If you typed 40, you forgot the second line: after the turn it goes down, so y grows by 20. If you typed 70, you added the first line to y: it changes x, not y. Follow x, y and the direction line by line.
 :::
+
+## Run
+
+Now check it for real. Copy the program from the start of the lesson (the three lines) into the editor at the bottom of the page and press **Run**. The orange dot with a short line is the turtle; the line shows where it looks.
 
 ## Trace the program
 

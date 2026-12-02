@@ -42,7 +42,7 @@ export function main({{canvasVar}}: Canvas): void {
 }
 ```
 
-Funkcja strzałkowa w `on_frame` używa `{{ball}}` z `main`. `struct` jest wartością, ale zmienna `let` jest jedna i funkcja ją zmienia. Wpisz program, uruchom i patrz, jak piłka lata w prawo i w lewo.
+Funkcja strzałkowa w `on_frame` używa `{{ball}}` z `main`. `struct` jest wartością, ale zmienna `let` jest jedna i funkcja ją zmienia.
 
 ## Przewidź
 
@@ -73,6 +73,10 @@ tag: frame_rate
 explain: Mniej więcej tyle: 3 razy 30. Dokładna liczba nie jest ważna dla programu: ważny jest numer klatki.
 whyWrong: Klatek jest około 30 na sekundę, więc w 3 sekundy będzie ich około 3 razy 30, czyli 90. Jeśli wpisano 3 albo 30, policzono sekundy albo klatki z jednej sekundy: sekundy na klatki przelicza się mnożeniem.
 :::
+
+## Uruchom
+
+Wpisz program z początku lekcji, uruchom go i patrz, jak piłka lata w prawo i w lewo. Czy zgadza się to z tym, co przewidziano o `vx`?
 
 ## Śledź klatki
 

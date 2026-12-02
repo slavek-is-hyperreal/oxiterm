@@ -11,8 +11,6 @@ checks:
 * `{{forward}}(50);` żółw idzie 50 kroków przed siebie i rysuje linię.
 * `{{right}}();` żółw obraca się w prawo o 90 stopni, w miejscu, i nic nie rysuje.
 
-Przepisz te trzy linie do edytora na dole strony i naciśnij **Uruchom**. Pomarańczowa kropka z kreską to żółw, a kreska pokazuje, gdzie patrzy.
-
 ```oxs
 {{forward}}(50);
 {{right}}();
@@ -65,6 +63,10 @@ tag: turn_moves
 explain: Pierwsze polecenie przesuwa żółwia w prawo, więc x rośnie do 70, a y zostaje 40. Po skręcie żółw patrzy w dół, więc drugie polecenie zwiększa y o 20.
 whyWrong: Jeśli wpisano 40, pominięto drugą linię: po skręcie idzie ona w dół, więc y rośnie o 20. Jeśli wpisano 70, pierwszą linię dodano do y: ona zmienia x, a nie y. Prześledź x, y i kierunek linia po linii.
 :::
+
+## Uruchom
+
+Teraz sprawdź to samo naprawdę. Przepisz do edytora na dole strony program z początku lekcji (te trzy linie) i naciśnij **Uruchom**. Pomarańczowa kropka z kreską to żółw, a kreska pokazuje, gdzie patrzy.
 
 ## Śledź program
 

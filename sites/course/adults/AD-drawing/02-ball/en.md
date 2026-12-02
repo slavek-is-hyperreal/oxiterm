@@ -42,7 +42,7 @@ export function main({{canvasVar}}: Canvas): void {
 }
 ```
 
-The arrow function in `on_frame` uses `{{ball}}` from `main`. A `struct` is a value, but there is one `let` variable and the function changes it. Type the program, run it and watch the ball fly right and left.
+The arrow function in `on_frame` uses `{{ball}}` from `main`. A `struct` is a value, but there is one `let` variable and the function changes it.
 
 ## Predict
 
@@ -73,6 +73,10 @@ tag: frame_rate
 explain: About that many: 3 times 30. The exact number does not matter for the program: the frame number does.
 whyWrong: There are about 30 frames in a second, so in 3 seconds there are about 3 times 30, that is 90. If you typed 3 or 30, you counted seconds or one second of frames: convert seconds to frames by multiplying.
 :::
+
+## Run
+
+Type the program from the start of the lesson, run it and watch the ball fly right and left. Does it match what you predicted about `vx`?
 
 ## Trace the frames
 

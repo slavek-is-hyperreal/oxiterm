@@ -26,7 +26,7 @@ function {{square}}({{side}}: i32): void {
 
 Jest jeszcze jedno polecenie, `{{jump}}(50);`: żółw idzie 50 kroków tam, gdzie patrzy, ale niczego nie rysuje. Robi przerwę między dwoma kwadratami.
 
-Samo napisanie funkcji niczego nie rysuje. Rysuje dopiero wywołanie. Funkcja widzi tylko swoje parametry: zmiennej z zewnątrz, na przykład `let` przed funkcją, w niej nie użyjesz. Przepisz przykład i uruchom.
+Samo napisanie funkcji niczego nie rysuje. Rysuje dopiero wywołanie. Funkcja widzi tylko swoje parametry: zmiennej z zewnątrz, na przykład `let` przed funkcją, w niej nie użyjesz.
 
 ## Przewidź
 
@@ -68,6 +68,10 @@ tag: function_not_called
 explain: Funkcja rysuje tylko wtedy, gdy ktoś ją wywoła. Jedno wywołanie to jeden kwadrat.
 whyWrong: Funkcja rysuje tylko wtedy, gdy się ją wywoła: samo zapisanie niczego nie rysuje, a każde wywołanie to jeden kwadrat. Policz wywołania `{{square}}(...)` poza definicją.
 :::
+
+## Uruchom
+
+Przepisz przykład z początku lekcji do edytora i naciśnij **Uruchom**. Czy rysunek zgadza się z tym, co przewidziano?
 
 ## Śledź wywołania
 

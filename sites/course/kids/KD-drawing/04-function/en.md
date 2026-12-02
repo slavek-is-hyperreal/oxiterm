@@ -26,7 +26,7 @@ function {{square}}({{side}}: i32): void {
 
 There is one more command, `{{jump}}(50);`: the turtle goes 50 steps in the direction it looks, but draws nothing. It makes a gap between two squares.
 
-Writing a function draws nothing yet. The call draws. A function sees only its own parameters: a variable from outside, for example a `let` before the function, cannot be used in it. Copy the example and run it.
+Writing a function draws nothing yet. The call draws. A function sees only its own parameters: a variable from outside, for example a `let` before the function, cannot be used in it.
 
 ## Predict
 
@@ -68,6 +68,10 @@ tag: function_not_called
 explain: A function draws only when somebody calls it. One call is one square.
 whyWrong: A function draws only when it is called: writing it draws nothing, and every call is one square. Count the calls `{{square}}(...)` outside the definition.
 :::
+
+## Run
+
+Copy the example from the start of the lesson into the editor and press **Run**. Does the picture match what you predicted?
 
 ## Trace the calls
 

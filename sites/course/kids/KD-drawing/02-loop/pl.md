@@ -21,8 +21,6 @@ for (const i of range(0, 4)) {
 * Polecenia w nawiasach `{ }` to {{loopBody}}. Pętla wykonuje je przy każdym obiegu.
 * `i` to licznik obiegów: w pierwszym obiegu ma 0, w drugim 1, i tak dalej. Na razie go nie używamy.
 
-Przepisz pętlę do edytora i uruchom. To jest kwadrat z poprzedniej lekcji, ale zapisany w trzech liniach.
-
 ## Przewidź
 
 :::predict
@@ -58,6 +56,10 @@ tag: range_end_excluded
 explain: Liczby to 2, 3 i 4. Liczba 5 się nie liczy. Liczba obiegów to 5 minus 2.
 whyWrong: Jeśli wpisano 4, policzono 5 minus 2 plus 1, jakby koniec zakresu też się liczył. Liczby to 2, 3 i 4: ostatnia liczba zakresu, 5, się nie liczy, więc pętla robi 5 minus 2 obiegi.
 :::
+
+## Uruchom
+
+Przepisz pętlę z początku lekcji do edytora i naciśnij **Uruchom**. To jest kwadrat z poprzedniej lekcji, ale zapisany w trzech liniach. Czy rysunek zgadza się z tym, co przewidziano?
 
 ## Śledź pętlę
 
