@@ -293,8 +293,11 @@ Right after (as told to the owner on 2026-12-01; this list is the reference):
 
 Then, in order:
 1. full Are We Fast Yet in OxiScript with a Node row in OxiPerf (GitHub runners, never the owner's machine), plus a wasmi row without fuel to measure the cost of metering ([D-50](#d-50));
-2. [8.S5](#s-8-s5) Shakedown round 1 (about 10 small libraries, friction reports), further rounds interleaved below;
-3. [8.3c](#s-8-3c) compute GpuContext;
+2. and 3. interleaved in rounds (owner 2026-12-02: small sub-stages, the shakedown tells what to add or speed up, add it, check that it works, repeat): [8.S5](#s-8-s5) Shakedown and [8.3c](#s-8-3c) compute GpuContext.
+   - R1: port 3-4 small libraries incl. one compute-heavy one (image filter or matrices) and fix the AWFY findings F-1..F-4 (docs/stages/8.Bench/awfy-findings.md); checker and `std` gaps fixed; 8.3c foundation: compute tier negotiation and a first compute shader on lavapipe and the R7.
+   - R2: 3-4 more libraries; fixes from R1; the compute-heavy library as a hand-written GPU kernel measured in OxiPerf against the CPU version.
+   - R3: the remaining libraries; fixes; a written "worth it on the GPU / not worth it" list as input to [8.3a](#s-8-3a), [8.3d](#s-8-3d) and [8.Perf](#s-8-perf) slice 2.
+   - Every round ends with an OxiPerf run on GitHub and a short report; language-core fixes get their BAD ACTOR round as usual.
 4. [8.Bench](#s-8-bench) OxiPerf v0.1 incl. one real TS app;
 5. [8.S1b](#s-8-s1b) `host:app` (OxiScript and the page's App Server);
 6. [8.IO](#s-8-io) files, processes and network for programs (needed for real tools, App Servers in OxiScript and 8.Self);
