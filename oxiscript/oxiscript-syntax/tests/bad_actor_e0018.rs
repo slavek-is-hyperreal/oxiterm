@@ -313,11 +313,11 @@ fn held_positions_and_boundaries() {
         format!("export function f(): string {{ return `a\r\n{rlo}b`; }}\r\n"),
         format!("export function f(): string {{ return `a${{`b{rlo}c`}}d`; }}\n"),
         format!("export function f(x: i32): string {{ return `a${{x{rlo}}}d`; }}\n"),
-        format!("// x\n\u{feff}export function f(): i32 {{ return 1; }}\n"), // BOM after a comment
+        "// x\n\u{feff}export function f(): i32 { return 1; }\n".to_string(), // BOM after a comment
         "\u{feff}\u{feff}export function f(): i32 { return 1; }\n".to_string(),
         "#!/usr/bin/env oxi\n\u{feff}export function f(): i32 { return 1; }\n".to_string(),
-        format!("// note\u{2028}return 0;\nexport function f(): i32 {{ return 1; }}\n"),
-        format!("// note\u{85}x\nexport function f(): i32 {{ return 1; }}\n"),
+        "// note\u{2028}return 0;\nexport function f(): i32 { return 1; }\n".to_string(),
+        "// note\u{85}x\nexport function f(): i32 { return 1; }\n".to_string(),
     ] {
         let lx = lex(&src, FileId(0));
         assert!(lx.diags.iter().any(|d| d.code == "OXS-E0018"), "{src:?}");
@@ -334,7 +334,7 @@ fn held_literal_fix_keeps_the_meaning_next_to_escapes_and_dollar() {
         format!("`$${ZW}{{1}}`"),         // `$` + ZW + `{`: still text, not an interpolation
         format!("\"\\\\{ZW}\""),          // escaped backslash then ZW
         format!("`a${{1}}{ZW}${{2}}`"),   // between interpolations
-        format!("\"\u{1f469}\u{200d}\u{1f4bb}\""), // ZWJ sequence (stays an error, owner D-51)
+        "\"\u{1f469}\u{200d}\u{1f4bb}\"".to_string(), // ZWJ sequence (stays an error, owner D-51)
     ] {
         let src = format!("export function f(): string {{ return {lit}; }}\n");
         assert!(codes(&src).contains(&"OXS-E0018"), "{src:?}");

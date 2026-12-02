@@ -1034,7 +1034,10 @@ impl Lexer<'_> {
         let src = self.src;
         self.scan_runs(lo, hi, |c| template && matches!(c, '\n' | '\r'), |this, a, b, first, n| {
             let sp = this.span(a, b);
-            let esc: String = src[a..b].chars().map(|c| format!("\\u{{{:x}}}", c as u32)).collect();
+            let mut esc = String::with_capacity((b - a) * 8);
+            for c in src[a..b].chars() {
+                let _ = std::fmt::Write::write_fmt(&mut esc, format_args!("\\u{{{:x}}}", c as u32));
+            }
             let first_esc = format!("\\u{{{:x}}}", first as u32);
             let title = if n > 1 {
                 format!("write `{first_esc}` and the rest as escapes")
