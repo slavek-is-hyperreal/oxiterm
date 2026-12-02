@@ -1,4 +1,6 @@
 //! BAD ACTOR 7.1 findings (server side). Failing tests = findings.
+#[path = "../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 use oxiterm_server::local_mode as lm;
 use oxiterm_server::identity::UserIdentity;
 use std::io::{Read, Write};
@@ -197,7 +199,7 @@ fn held_asset_fuzz_never_leaks() {
     std::os::unix::fs::symlink(&root, app.join("ln")).unwrap();
     std::os::unix::fs::symlink(".", app.join("loop")).unwrap();
     let alpha = ["..", ".", "%2e%2e", "%2E", "%2f", "%5c", "%252e%252e", "%00", "/", "//", "\\", "sub", "ln", "loop", "secret.png", "pic.png", "%c0%ae%c0%ae", "%e2%80%ae", "a", "é", "%", "%zz", ":", " "];
-    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut x: u64 = fuzz_seed::seed("held_asset_fuzz_never_leaks", 0x9E37_79B9_7F4A_7C15);
     for _ in 0..200_000 {
         let mut s = String::new();
         x ^= x << 13; x ^= x >> 7; x ^= x << 17;

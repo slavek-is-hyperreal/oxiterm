@@ -2,6 +2,8 @@
 //! BAD ACTOR 8.L: seeded differential generator. Eval-while-generate: an AST of a small subset is both
 //! emitted as OxiScript and executed by a reference model in Rust. Oracles: log equals the model's, plain
 //! and metamorphically-wrapped variants agree, zero live objects after deinit, no trap.
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 use common::*;
 use std::collections::HashMap;
@@ -396,10 +398,12 @@ fn super_run(src: &str) -> Result<(Vec<String>, i32), String> {
     match r { Ok(x) => x, Err(_) => Err("PANIC in compile/run".into()) }
 }
 
-fn campaign(seeds: std::ops::Range<u64>, nfuncs: usize) -> (usize, Vec<String>) {
+fn campaign(seeds: std::ops::Range<u64>, nfuncs: usize, name: &str) -> (usize, Vec<String>) {
     let mut fails = Vec::new();
     let mut total = 0;
+    let off = fuzz_seed::offset(name);
     for seed in seeds {
+        let seed = seed + off;
         let p = make(seed, nfuncs);
         total += nfuncs;
         for (kind, src) in [("plain", &p.src_plain), ("meta", &p.src_meta)] {
@@ -418,7 +422,7 @@ fn campaign(seeds: std::ops::Range<u64>, nfuncs: usize) -> (usize, Vec<String>) 
 
 #[test]
 fn fuzz_short_seeded() {
-    let (n, fails) = campaign(0..200, 1);
+    let (n, fails) = campaign(0..200, 1, "fuzz_short_seeded");
     eprintln!("generated functions: {n} (x2 variants), failures: {}", fails.len());
     for f in fails.iter().take(2) { eprintln!("{f}"); }
     assert_eq!(fails.len(), 0, "{} failing programs (first shown above)", fails.len());
@@ -427,10 +431,10 @@ fn fuzz_short_seeded() {
 #[test]
 #[ignore = "long differential campaign (~minutes); run with --release -- --ignored"]
 fn fuzz_long_seeded() {
-    let (n, fails) = campaign(1000..1800, 12);
+    let (n, fails) = campaign(1000..1800, 12, "fuzz_long_seeded");
     eprintln!("generated functions: {n} (x2 variants), failures: {}", fails.len());
     for f in fails.iter() { eprintln!("{}", f.lines().next().unwrap_or("")); }
-    if let Some(f) = fails.first() { std::fs::write("/tmp/claude-1000/-vectorlegis-ssd-pool-oxiterm-oxiterm/6830e8c3-c411-43eb-ad3c-c468305978e8/scratchpad/badactor-8l/first_fail.txt", f).ok(); }
+    if let Some(f) = fails.first() { eprintln!("first failing program:\n{f}"); }
     assert_eq!(fails.len(), 0, "{} failing programs", fails.len());
 }
 

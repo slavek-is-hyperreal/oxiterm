@@ -2,6 +2,8 @@
 //! reference interpreter and, compiled, run in `oxiscript-runtime` (wasmi);
 //! results and trap kinds must agree.
 #![allow(clippy::pedantic)]
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 
 use common::gen::*;
@@ -116,7 +118,9 @@ fn random_programs_agree() {
         traps: 0,
         skipped: 0,
     };
+    let off = fuzz_seed::offset("random_programs_agree");
     for seed in 0..n as u64 {
+        let seed = seed + off;
         let m = gen_module(seed + 1, 3);
         if std::env::var("OXI_TRACE").is_ok() {
             eprintln!("seed {seed}");

@@ -3,6 +3,8 @@
 //! program static data, table bounds, no leftover `oxi:rt` imports, export hygiene) under stress
 //! layouts (huge literal, thousands of literals, hundreds of types), plus runtime integrity:
 //! static data must survive heavy allocation and a raw `oxi_rt_init` re-call matrix.
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 use common::*;
 use oxiscript_ir::parse_module;
@@ -455,7 +457,7 @@ fn f64_text_matches_documented_format_1e6() {
         edge.push(format!("1e{e}").parse().unwrap());
         edge.push(format!("-9.87654321e{e}").parse().unwrap());
     }
-    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    let mut x = fuzz_seed::seed("link_merge_float_text", 0x9E37_79B9_7F4A_7C15u64);
     let mut bad = vec![];
     let mut hash = 0u64;
     let n = fuzz_scale(1_000_000, 20_000);

@@ -7,6 +7,8 @@
 
 #![allow(clippy::all, clippy::pedantic)]
 
+#[path = "../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -744,7 +746,9 @@ fn run_hostile(seeds: u64, items: usize) {
     let t = Instant::now();
     let mut worst = Duration::ZERO;
     let mut bad = Vec::new();
+    let off = fuzz_seed::offset("run_hostile");
     for seed in 1..=seeds {
+        let seed = seed + off;
         let mut r = Xs(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
         let l = hostile_scene(&mut r, items);
         let scale = [0.25, 1.0, 1.5, 3.0][(seed % 4) as usize];
@@ -819,7 +823,9 @@ fn rand_scene(seed: u64, cols: u32, rows: u32) -> DisplayList {
 fn run_diff(seeds: u64, limit_px: u32) -> Vec<(u64, f64, (u32, u32, u32, u32))> {
     let Some(ctx) = ctx() else { return vec![] };
     let mut rows_out = Vec::new();
+    let off = fuzz_seed::offset("run_diff");
     for seed in 1..=seeds {
+        let seed = seed + off;
         let scale = [1.0, 1.5, 2.0][(seed % 3) as usize];
         let l = rand_scene(seed, 70, 20);
         let (w, h, agg, worst) = cpu_gpu_tiles(&ctx, &l, 70, 20, scale);

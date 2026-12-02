@@ -4,7 +4,9 @@
 #   merge  - quick + one unified run (same Cargo feature unification as CI)
 #            + release build with OXI_FULL_FUZZ=1 (full fuzz counts)
 #            + the long #[ignore]d fuzz campaigns with fixed seeds
-#   nightly- merge, with seeds taken from the date (new inputs every night),
+#   nightly- merge, with fresh seeds: OXI_FUZZ_SEED (the GitHub nightly sets it per run) or,
+#            when unset, the date; every generator derives its seed from it (new inputs every
+#            night; see docs/process/gates-and-ci.md, Nightly fuzzing),
 #            plus, with OXI_NIGHTLY_IGNORED=1 (set in the GitHub nightly workflow),
 #            every #[ignore]d heavy test in release
 # Usage: scripts/oxiscript-gate.sh [quick|merge|nightly]
@@ -14,6 +16,15 @@ LEVEL="${1:-merge}"
 cd "$(dirname "$0")/.."
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 export TMPDIR="${TMPDIR:-$(mktemp -d)}"
+# One seed convention for every randomized test (testsupport/fuzz_seed.rs): unset = the fixed
+# default seeds (reproducible), set = every generator derives its seed from it. Only the nightly
+# level sets it; quick/merge always run with it unset, even if the caller's shell exports it.
+if [ "$LEVEL" = nightly ]; then
+  export OXI_FUZZ_SEED="${OXI_FUZZ_SEED:-$(date +%Y%m%d)}"
+  echo "OXI_FUZZ_SEED=$OXI_FUZZ_SEED"
+else
+  unset OXI_FUZZ_SEED
+fi
 
 CRATES=(oxiscript-syntax oxiscript-abi oxiscript-canvas oxiscript-ir oxiscript-rc oxiscript-runtime
         oxiscript-check oxiscript-wasm oxiscript-lower oxiscript-cli oxiscript-playground)
@@ -51,7 +62,7 @@ if [ "$LEVEL" != quick ]; then
     -p oxiscript-syntax -p oxiscript-rc -p oxiscript-runtime -p oxiscript-check -p oxiscript-wasm -p oxiscript-lower
   # long campaigns
   SEED=1
-  if [ "$LEVEL" = nightly ]; then SEED=$(date +%Y%m%d); fi
+  if [ "$LEVEL" = nightly ]; then SEED="$OXI_FUZZ_SEED"; fi
   step lower-diff-campaign cargo test --release -p oxiscript-lower --test bad_actor_8l_fuzz \
     -- --ignored fuzz_long_seeded
   step parser-roundtrip-oracle env BA_SEED="$SEED" BA_ITERS=3000 BA_NOCOMMENTS=1 BA_NOIMPORT=1 \

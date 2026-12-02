@@ -7,6 +7,8 @@
 //!   3. the multiset of comments (trimmed text) is preserved;
 //!   4. comment text is not duplicated.
 //! Run with `BA_ITERS=20000 cargo test -p oxiscript-syntax --release --test bad_actor_8p_gen -- --nocapture`.
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 use common::shape;
 use oxiscript_syntax::*;
@@ -695,10 +697,7 @@ fn structured_roundtrip() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(1500);
-    let seed: u64 = std::env::var("BA_SEED")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0xBADA_C702);
+    let seed: u64 = fuzz_seed::seed_ov("BA_SEED", "structured_roundtrip", 0xBADA_C702);
     let with_comments = std::env::var("BA_NOCOMMENTS").is_err();
     let mut g = Gen {
         r: Rng(seed | 1),
@@ -745,10 +744,7 @@ fn fixit_sweep() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(1500);
-    let seed: u64 = std::env::var("BA_SEED")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0xF1F1_7001);
+    let seed: u64 = fuzz_seed::seed_ov("BA_SEED", "fixit_sweep", 0xF1F1_7001);
     let mut g = Gen {
         r: Rng(seed | 1),
         comments: false,
@@ -877,7 +873,9 @@ fn multi_seed_oracles() {
         0x5EED_0003,
         0x5EED_0004,
     ];
+    let off = fuzz_seed::offset("multi_seed_oracles");
     for &seed in SEEDS {
+        let seed = seed + off;
         let mut g = Gen {
             r: Rng(seed | 1),
             comments: true,

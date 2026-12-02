@@ -5,6 +5,8 @@
 //!   `cargo test --release -p oxiscript-lower --test std_math_ulp -- --nocapture`
 #![allow(clippy::pedantic)]
 
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 
 use common::Prog;
@@ -245,7 +247,7 @@ fn transcendentals_seeded_ulp_accuracy() {
     };
     let mut p = make_prog();
 
-    let mut rng = Rng(0x2026_1126_0008_57d0);
+    let mut rng = Rng(fuzz_seed::seed("transcendentals_seeded_ulp_accuracy", 0x2026_1126_0008_57d0));
     let mut report: Vec<(&str, u64, f64, f64)> = Vec::new();
 
     // Helper closure for unary functions (runs on a single instance with zero allocations).

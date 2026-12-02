@@ -3,7 +3,8 @@
 //!   cargo test -p oxiterm-fb --release --test bad_actor_fuzz --no-run
 //!   (ulimit -v 4000000; FUZZ_CASES=200000 FUZZ_SEED=1 FUZZ_KNOWN=0 <test binary> --ignored --nocapture)
 //! FUZZ_KNOWN=1 lets the already-reported classes through (huge border, NaN shaped y, huge size).
-use std::io::Write;
+#[path = "../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -136,7 +137,7 @@ static START_MS: AtomicU64 = AtomicU64::new(0);
 #[ignore]
 fn fuzz() {
     let cases: u64 = std::env::var("FUZZ_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(2000);
-    let seed0: u64 = std::env::var("FUZZ_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+    let seed0: u64 = fuzz_seed::seed_ov("FUZZ_SEED", "fuzz", 1);
     let known = std::env::var("FUZZ_KNOWN").map(|v| v == "1").unwrap_or(false);
     let t0 = Instant::now();
     std::thread::spawn(move || loop {
@@ -183,7 +184,7 @@ fn fuzz() {
             bad += 1;
             let m = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
             eprintln!("CRASH seed={seed} scale={scale} {m}");
-            let _ = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/claude-1000/-vectorlegis-ssd-pool-oxiterm-oxiterm/ea9c7764-805e-4a30-a817-028d63200a95/scratchpad/badactor-7.2/crash_seeds.txt").and_then(|mut f| writeln!(f, "{seed} {m}"));
+            // (crash seeds are in the CRASH line above)
             if bad > 40 { break; }
         }
     }

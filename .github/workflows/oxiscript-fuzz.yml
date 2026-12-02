@@ -1,8 +1,8 @@
 name: OxiScript fuzz (nightly)
 
 # The long fuzz campaigns are #[ignore]d in normal `cargo test` (too slow for every
-# push and for the owner's machine). They run here every night with seeds taken
-# from the date, and on demand from the Actions tab. Heavy tests marked
+# push and for the owner's machine). They run here every night with a fresh seed
+# (OXI_FUZZ_SEED = the run id, shown in the step summary; every generator derives its seed from it), and on demand from the Actions tab. Heavy tests marked
 # `#[cfg_attr(debug_assertions, ignore)]` already run in the release step. OXI_NIGHTLY_IGNORED=1
 # (every #[ignore]d test) is NOT used: #[ignore] also marks dump utilities, known-red BAD ACTOR
 # findings and tests needing extra targets (run 45842555455 went red on those, 2026-11-26).
@@ -27,11 +27,14 @@ env:
 jobs:
   # The nightly level of scripts/oxiscript-gate.sh, split into parallel parts exactly like the
   # merge gate (gate.yml): run in one job it took over three hours (2026-12-01) and neared the
-  # timeout. OXI_GATE_ONLY selects the steps; seeds still come from the date.
+  # timeout. OXI_GATE_ONLY selects the steps; all parts share OXI_FUZZ_SEED (set below).
   fuzz:
     name: fuzz ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    env:
+      # fresh per run, shared by all parts, kept on a re-run (re-run = same inputs)
+      OXI_FUZZ_SEED: ${{ github.run_id }}
     strategy:
       fail-fast: false
       matrix:
@@ -57,6 +60,13 @@ jobs:
     # (nightly red 2026-11-27..29).
     - name: Install wasm target
       run: rustup target add wasm32-unknown-unknown
+    - name: Show the fuzz seed
+      run: |
+        echo "OXI_FUZZ_SEED=$OXI_FUZZ_SEED"
+        {
+          echo "### fuzz ${{ matrix.part }}"
+          echo "Seed: \`OXI_FUZZ_SEED=$OXI_FUZZ_SEED\` (reproduce a failing test: \`OXI_FUZZ_SEED=$OXI_FUZZ_SEED cargo test -p <crate> --release --test <t> -- <name>\`)"
+        } >> "$GITHUB_STEP_SUMMARY"
     - name: OxiScript gate part (nightly level)
       env:
         OXI_GATE_ONLY: ${{ matrix.part }}

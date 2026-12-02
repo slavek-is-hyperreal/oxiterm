@@ -3,6 +3,8 @@
 //! docs/stages/8.M-link/bad-actor-2.md); passing tests document what held.
 #![allow(clippy::all, clippy::pedantic, dead_code)]
 
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 
 use common::{build_wasm, wasm_available, WasmGuest};
@@ -81,7 +83,9 @@ fn byte_allocator_fuzz_release_wasm() {
         return;
     }
     let mut total = 0;
+    let off = fuzz_seed::offset("byte_allocator_fuzz_release_wasm");
     for seed in 0..40 {
+        let seed = seed + off;
         total += byte_fuzz(release_wasm(), seed, 4000).0;
     }
     eprintln!("release byte fuzz: {total} allocations");
@@ -94,7 +98,9 @@ fn byte_allocator_fuzz_debug_wasm() {
         return;
     }
     let mut total = 0;
+    let off = fuzz_seed::offset("byte_allocator_fuzz_debug_wasm");
     for seed in 100..115 {
+        let seed = seed + off;
         total += byte_fuzz(dev_wasm(), seed, 3000).0;
     }
     eprintln!("debug byte fuzz: {total} allocations");
@@ -110,7 +116,9 @@ fn long_reference_model_fuzz_on_release_wasm() {
         return;
     }
     let (mut ops, mut collects, mut freed, mut aborts, mut max_live) = (0, 0, 0, 0, 0);
+    let off = fuzz_seed::offset("long_reference_model_fuzz_on_release_wasm");
     for seed in 20_000..20_012 {
+        let seed = seed + off;
         let mut g = WasmGuest::standard(release_wasm());
         let st = fuzz(&mut g, seed, 6000);
         ops += st.ops;
@@ -129,7 +137,9 @@ fn long_reference_model_fuzz_on_debug_wasm() {
         return;
     }
     let mut ops = 0;
+    let off = fuzz_seed::offset("long_reference_model_fuzz_on_debug_wasm");
     for seed in 30_000..30_006 {
+        let seed = seed + off;
         let mut g = WasmGuest::standard(dev_wasm());
         ops += fuzz(&mut g, seed, 4000).ops;
     }

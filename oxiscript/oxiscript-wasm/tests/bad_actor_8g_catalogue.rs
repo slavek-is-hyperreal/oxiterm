@@ -2,6 +2,8 @@
 //! oxiscript-known-attacks.md, "8.G") that are not already covered by the
 //! other bad_actor_8g_* files. Test names carry the catalogue row (cat NN).
 #![allow(clippy::pedantic)]
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 use common::gen::Rng;
 use common::*;
@@ -38,7 +40,7 @@ e:
     validate(&wasm).unwrap();
     let engine = Engine::default();
     Module::new(&engine, &wasm[..]).unwrap();
-    let mut r = Rng(99);
+    let mut r = Rng(fuzz_seed::seed("catalogue_fuzz", 99));
     let n = fuzz_scale(20_000, 1_500);
     let h = host();
     let mut accepted = 0;

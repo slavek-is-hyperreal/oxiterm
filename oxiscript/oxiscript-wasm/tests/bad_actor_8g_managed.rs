@@ -2,6 +2,8 @@
 //! (array of struct refs, sharing, copy-on-write, clone, global replacement)
 //! checked against a plain Rust value model, with exact leak accounting.
 #![allow(clippy::pedantic)]
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 use common::gen::Rng;
 use common::*;
@@ -107,7 +109,9 @@ fn shared_refs_cow_and_leak_accounting() {
     let wasm = build(&m);
     let h = host();
     let rounds = fuzz_scale(300, 40);
+    let off = fuzz_seed::offset("shared_refs_cow_and_leak_accounting");
     for seed in 0..rounds as u64 {
+        let seed = seed + off;
         let mut r = Rng(seed * 977 + 3);
         let mut rt = instantiate(&h, &wasm);
         call(&mut rt, "init", &[]);

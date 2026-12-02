@@ -2,6 +2,8 @@
 //! straight through wasmi (not through `oxiscript-runtime`, which would only
 //! ever deliver well-formed scratch payloads).
 #![allow(clippy::pedantic)]
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 
 use common::*;
@@ -219,7 +221,7 @@ fn utf8_validator_matches_std_exhaustively_for_short_sequences() {
 fn utf8_validator_random_matches_std() {
     let mut w = W::new(SRC);
     let (sp, _) = w.scratch();
-    let mut r = common::gen::Rng(0xDEADBEEF12345);
+    let mut r = common::gen::Rng(fuzz_seed::seed("utf8_validator_random_matches_std", 0xDEADBEEF12345));
     let alphabet: [&[u8]; 8] = [
         b"a", "é".as_bytes(), "€".as_bytes(), "😀".as_bytes(), &[0xed, 0xa0, 0x80], &[0xf4, 0x90, 0x80, 0x80], &[0xc0, 0x80], &[0xe0, 0x80, 0x80],
     ];

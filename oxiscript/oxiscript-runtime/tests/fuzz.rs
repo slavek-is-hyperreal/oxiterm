@@ -1,4 +1,6 @@
 #![allow(clippy::pedantic)]
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 
 use arbitrary::{Arbitrary, Unstructured};
@@ -25,7 +27,9 @@ fn bytes(seed: u64, n: usize) -> Vec<u8> {
 fn random_valid_modules_are_rejected_cleanly() {
     let e = env_with(Limits::default());
     let mut rejected = 0;
+    let off = fuzz_seed::offset("random_valid_modules_are_rejected_cleanly");
     for seed in 0..300u64 {
+        let seed = seed + off;
         let raw = bytes(seed, 2048);
         let mut u = Unstructured::new(&raw);
         let Ok(m) = wasm_smith::Module::arbitrary(&mut u) else {
@@ -60,7 +64,9 @@ fn mutated_conforming_module_never_panics() {
     });
     let good = app().bytes();
     let (mut ok, mut bad) = (0, 0);
+    let off = fuzz_seed::offset("mutated_conforming_module_never_panics");
     for seed in 0..1500u64 {
+        let seed = seed + off;
         let r = bytes(seed, 12);
         let mut w = good.clone();
         let n = 1 + (r[0] % 3) as usize;

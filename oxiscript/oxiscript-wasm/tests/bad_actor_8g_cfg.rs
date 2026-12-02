@@ -3,6 +3,8 @@
 //! unreachable blocks). Irreducible graphs must give OXS-E0600 (and nothing
 //! else); every accepted program must agree with the reference interpreter.
 #![allow(clippy::pedantic)]
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 
 use common::gen::Rng;
@@ -323,7 +325,9 @@ fn check(src: &str, m: &Module, rng: &mut Rng, st: &mut St, tag: &str) {
 
 fn run_range(lo: u64, hi: u64, n: usize, wide: bool, noparam: bool) -> St {
     let mut st = St::default();
+    let off = fuzz_seed::offset(&format!("run_range_{lo}_{hi}"));
     for seed in lo..hi {
+        let seed = seed + off;
         if std::env::var("OXI_TRACE").is_ok() {
             eprintln!("seed {seed}");
         }

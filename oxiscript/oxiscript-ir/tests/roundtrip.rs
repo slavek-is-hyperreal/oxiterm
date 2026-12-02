@@ -1,6 +1,8 @@
 #![allow(clippy::doc_markdown)]
 //! Round-trip, verifier and builder tests for the OxiIR text form.
 
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 use oxiscript_ir::build::{target, FuncBuilder};
 use oxiscript_ir::*;
 
@@ -120,7 +122,7 @@ fn float_constants_round_trip_bit_exactly() {
         0.1f32.to_bits(),
     ];
     // plus a deterministic pseudo-random sweep over all bit patterns
-    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut x: u64 = fuzz_seed::seed("float_constants_round_trip_bit_exactly", 0x9E37_79B9_7F4A_7C15);
     let mut next = || {
         x ^= x << 13;
         x ^= x >> 7;

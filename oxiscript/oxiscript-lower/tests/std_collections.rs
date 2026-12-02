@@ -1,6 +1,8 @@
 //! End-to-end tests and differential fuzzing for `std/collections` (`Map<K, V>` and `Set<T>`).
 #![allow(clippy::pedantic)]
 
+#[path = "../../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 mod common;
 
 use common::{run_log, Prog};
@@ -189,7 +191,7 @@ const gSet: Set<i32> = new Set<i32>();
     let mut p = Prog::from_wasm_limits(wasm, limits);
 
     // Deterministic xorshift64 PRNG
-    let mut seed: u64 = 0xdead_beef_cafe_1234;
+    let mut seed: u64 = fuzz_seed::seed("fuzz_map_and_set_against_rust_reference_model_zero_leaks", 0xdead_beef_cafe_1234);
     let mut next_u64 = || -> u64 {
         seed ^= seed << 13;
         seed ^= seed >> 7;

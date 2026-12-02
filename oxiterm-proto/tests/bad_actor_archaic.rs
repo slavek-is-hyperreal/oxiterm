@@ -1,6 +1,8 @@
 //! BAD ACTOR 2026-11-30 (U.Archaic): level detection, DA1/Kitty replies and the O-25 rule
 //! ("the server decides the level, the client may only ask").
 
+#[path = "../../testsupport/fuzz_seed.rs"]
+mod fuzz_seed;
 use oxiterm_proto::style::{ArchaicLevel, ArchaicPolicy, TerminalProfile};
 
 const LEVELS: [ArchaicLevel; 6] = [ArchaicLevel::A0, ArchaicLevel::A1, ArchaicLevel::A2, ArchaicLevel::A3, ArchaicLevel::A4, ArchaicLevel::A5];
@@ -35,7 +37,7 @@ fn check_within(p: &TerminalProfile, lvl: ArchaicLevel, ctx: &str) {
 /// level does not allow (20k random reply streams per level).
 #[test]
 fn bad_actor_archaic_forced_level_never_moves_fuzz() {
-    let mut seed = 0xDEAD_BEEF_1234_5678u64;
+    let mut seed = fuzz_seed::seed("bad_actor_archaic_forced_level_never_moves_fuzz", 0xDEAD_BEEF_1234_5678u64);
     for lvl in LEVELS {
         for i in 0..3000 {
             let mut p = TerminalProfile::default();
