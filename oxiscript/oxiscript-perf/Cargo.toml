@@ -18,7 +18,9 @@ wasmtime = ["dep:wasmtime"]
 
 [dependencies]
 oxiscript-lower = { path = "../oxiscript-lower" }
-oxiscript-runtime = { path = "../oxiscript-runtime" }
+# `bench-unmetered`: the measurement-only engine row `oxiscript-wasmi-nofuel` (D-50). OxiPerf is the only crate
+# that may enable it (oxiscript-runtime/tests/bad_actor_nofuel.rs checks the workspace).
+oxiscript-runtime = { path = "../oxiscript-runtime", features = ["bench-unmetered"] }
 # The w2c2 path (stage 8.2b): wasm -> C -> native executable; the engine rows `oxiscript-w2c2*` need the external w2c2 toolchain.
 oxiscript-native = { path = "../oxiscript-native" }
 serde_json = "1.0"

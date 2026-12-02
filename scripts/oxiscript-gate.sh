@@ -36,6 +36,10 @@ step version-check scripts/oxiscript-version.sh --check
 for c in "${CRATES[@]}"; do
   step "test-$c" cargo test -p "$c" --no-fail-fast
 done
+# The measurement-only switch (OxiPerf, D-50) exists only with this feature: its BAD ACTOR tests and the
+# harness that uses it (child deadline, nofuel row) run here (NF-01..NF-04).
+step test-oxiscript-runtime-bench cargo test -p oxiscript-runtime --features bench-unmetered --test bad_actor_nofuel --no-fail-fast
+step test-oxiscript-perf cargo test -p oxiscript-perf --no-fail-fast
 # Compilation targets: the loops above run the program suites for `device` (the default). Run the
 # same suites compiled for `web` and executed on a Web-configured host (OXI_TARGET is read by the
 # wasm/lower test helpers); identical results are required (docs/oxiscript/abi.md 3.6).

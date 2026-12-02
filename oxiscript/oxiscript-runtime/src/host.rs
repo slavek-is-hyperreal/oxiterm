@@ -84,7 +84,7 @@ fn check_wall(caller: &Caller<'_, Data>) -> Result<(), WasmiError> {
 }
 
 fn charge(caller: &mut Caller<'_, Data>, amount: u64) -> Result<(), WasmiError> {
-    if caller.data().cfg.bench_no_fuel_metering {
+    if caller.data().cfg.unmetered() {
         return Ok(());
     }
     let mut fuel = caller.get_fuel()?;
