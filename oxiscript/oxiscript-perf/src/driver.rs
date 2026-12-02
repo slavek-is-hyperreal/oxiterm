@@ -9,13 +9,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-/// OxiScript modules are compiled with `oxiscript_lower::Options::default()`, which links the real
+/// `OxiScript` modules are compiled with `oxiscript_lower::Options::default()`, which links the real
 /// runtime (`RuntimeMode::Linked`, `oxiscript-rc`: reference counting, memory is freed and reused).
 pub const RUNTIME_MODE: &str = "linked";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Engine {
     Wasmi,
+    /// wasmi built without fuel metering (D-50: what does metering cost). Measurement only.
+    WasmiNoFuel,
     Wasmtime,
     Native,
     Node,
@@ -27,10 +29,11 @@ pub enum Engine {
 }
 
 impl Engine {
-    pub const ALL: [Engine; 7] = [Engine::Wasmi, Engine::Wasmtime, Engine::W2c2, Engine::W2c2Unchecked, Engine::Native, Engine::Node, Engine::C];
+    pub const ALL: [Engine; 8] = [Engine::Wasmi, Engine::WasmiNoFuel, Engine::Wasmtime, Engine::W2c2, Engine::W2c2Unchecked, Engine::Native, Engine::Node, Engine::C];
     pub fn id(self) -> &'static str {
         match self {
             Engine::Wasmi => "oxiscript-wasmi",
+            Engine::WasmiNoFuel => "oxiscript-wasmi-nofuel",
             Engine::Wasmtime => "oxiscript-wasmtime",
             Engine::Native => "rust-native",
             Engine::Node => "js-node",
@@ -41,7 +44,7 @@ impl Engine {
     }
     pub fn language(self) -> &'static str {
         match self {
-            Engine::Wasmi | Engine::Wasmtime | Engine::W2c2 | Engine::W2c2Unchecked => "oxiscript",
+            Engine::Wasmi | Engine::WasmiNoFuel | Engine::Wasmtime | Engine::W2c2 | Engine::W2c2Unchecked => "oxiscript",
             Engine::Native => "rust",
             Engine::Node => "javascript",
             Engine::C => "c",
@@ -64,6 +67,53 @@ pub struct Config {
     pub quick: bool,
     pub pin_core: Option<usize>,
     pub tier: String,
+    /// Deadline of one child process (ms). A child past it is killed and its cell fails (BAD ACTOR
+    /// NF-04): the unmetered engine has neither fuel nor a wall-clock tick, and the metered rows run
+    /// with `u64::MAX / 4` fuel, so only this deadline stops a child that never finishes.
+    pub child_timeout_ms: u64,
+}
+
+/// Default of [`Config::child_timeout_ms`]: one hour, far above any measured child, far below the job timeout.
+pub const DEFAULT_CHILD_TIMEOUT_MS: u64 = 3_600_000;
+
+/// `cmd.output()` with a deadline: stdout and stderr are drained on their own threads (a chatty child
+/// cannot block on a full pipe), the child is polled, and past `timeout` it is killed and reaped.
+pub fn output_with_timeout(cmd: &mut Command, timeout: std::time::Duration) -> Result<std::process::Output, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let drain = |r: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut r) = r {
+                let _ = r.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let out_t = drain(child.stdout.take().map(|r| Box::new(r) as Box<dyn Read + Send>));
+    let err_t = drain(child.stderr.take().map(|r| Box::new(r) as Box<dyn Read + Send>));
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Ok(s),
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(format!("timed out after {} ms (killed)", timeout.as_millis()));
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(e.to_string());
+            }
+        }
+    };
+    // the pipes close when the child (and anything that inherited them) exits
+    let stdout = out_t.join().unwrap_or_default();
+    let stderr = err_t.join().unwrap_or_default();
+    Ok(std::process::Output { status: status?, stdout, stderr })
 }
 
 fn n_for(w: &Workload, cfg: &Config) -> i32 {
@@ -129,8 +179,8 @@ fn spawn(cfg: &Config, exe: &Path, e: Engine, w: &Workload, n: i32, art: &Artifa
         v.push(cfg.min_iter_ms.to_string());
     };
     let mut cmd = match e {
-        Engine::Wasmi | Engine::Wasmtime | Engine::Native => {
-            let mut a = vec!["exec".to_string(), "--engine".into(), if e == Engine::Wasmi { "wasmi" } else if e == Engine::Wasmtime { "wasmtime" } else { "native" }.into()];
+        Engine::Wasmi | Engine::WasmiNoFuel | Engine::Wasmtime | Engine::Native => {
+            let mut a = vec!["exec".to_string(), "--engine".into(), match e { Engine::Wasmi => "wasmi", Engine::WasmiNoFuel => "wasmi-nofuel", Engine::Wasmtime => "wasmtime", _ => "native" }.into()];
             a.push("--workload".into());
             a.push(w.id.into());
             if let Some(p) = &art.wasm {
@@ -166,7 +216,7 @@ fn spawn(cfg: &Config, exe: &Path, e: Engine, w: &Workload, n: i32, art: &Artifa
     };
     cmd.env("OXIPERF_ENV_PAD", "x".repeat(pad));
     let t = Instant::now();
-    let out = cmd.output().map_err(|er| format!("spawn {}: {er}", e.id()))?;
+    let out = output_with_timeout(&mut cmd, std::time::Duration::from_millis(cfg.child_timeout_ms.max(1))).map_err(|er| format!("{} {}: {er}", e.id(), w.id))?;
     let wall_ms = t.elapsed().as_secs_f64() * 1e3;
     if !out.status.success() {
         return Err(format!("{} {} exited with {}: {}", e.id(), w.id, out.status, String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")));
@@ -220,6 +270,7 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
     for e in Engine::ALL {
         let (ok, note) = match e {
             Engine::Wasmi | Engine::Native => (true, "built in"),
+            Engine::WasmiNoFuel => (true, "built in, wasmi without fuel metering (cost of metering, D-50)"),
             Engine::Wasmtime => (cfg!(feature = "wasmtime"), if cfg!(feature = "wasmtime") { "wasmtime crate" } else { "unavailable: built with --no-default-features" }),
             Engine::W2c2 | Engine::W2c2Unchecked => match &w2c2_tc {
                 Ok(_) => (true, "w2c2 + cc -O2 (wall time only, no fuel)"),
@@ -259,7 +310,7 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
         std::fs::write(&path, &wasm).map_err(|e| e.to_string())?;
         let t = times.clone();
         let steady = median_f(&mut t[1..].to_vec());
-        for e in [Engine::Wasmi, Engine::Wasmtime] {
+        for e in [Engine::Wasmi, Engine::WasmiNoFuel, Engine::Wasmtime] {
             emit(json!({ "kind": "artifact", "benchmark": w.id, "engine": e.id(), "artifact": "wasm", "artifact_bytes": wasm.len(), "compile_ms_first": times[0], "compile_ms_median": steady, "compile_note": "oxiscript compile_source in-process (check+lower+codegen+validate), first call and median of the rest" }))?;
         }
         let mut c_bin = None;
@@ -343,7 +394,7 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
     let mut plan_cells: Vec<Value> = vec![];
     for (wi, (w, art)) in arts.iter().enumerate() {
         for (ei, e) in engines.iter().enumerate() {
-            if (*e == Engine::C && art.c_bin.is_none()) || (*e == Engine::W2c2 && art.w2c2_bin.is_none()) || (*e == Engine::W2c2Unchecked && art.w2c2_unchecked_bin.is_none()) {
+            if (*e == Engine::C && art.c_bin.is_none()) || (*e == Engine::Native && !w.has_rust) || (*e == Engine::W2c2 && art.w2c2_bin.is_none()) || (*e == Engine::W2c2Unchecked && art.w2c2_unchecked_bin.is_none()) {
                 continue;
             }
             let cell = if let Some((inv, it)) = cfg.fixed { (inv, it) } else {
@@ -431,4 +482,29 @@ fn plan_json(cfg: &Config, cells: Option<&[Value]>) -> Value {
         "bounds": { "min_invocations": b.min_invocations, "max_invocations": b.max_invocations, "min_iters": b.min_iters, "max_iters": b.max_iters, "target_rel_halfwidth": b.target_rel_halfwidth },
         "cells": cells,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_child_past_its_deadline_is_killed_and_reaped() {
+        let t = Instant::now();
+        let mut cmd = Command::new("sleep");
+        cmd.arg("30");
+        let e = output_with_timeout(&mut cmd, std::time::Duration::from_millis(200)).expect_err("must time out");
+        assert!(e.contains("timed out"), "{e}");
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_child_within_its_deadline_returns_its_output() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo out; echo err >&2; exit 3"]);
+        let o = output_with_timeout(&mut cmd, std::time::Duration::from_secs(30)).expect("runs");
+        assert_eq!(o.status.code(), Some(3));
+        assert_eq!(String::from_utf8_lossy(&o.stdout), "out\n");
+        assert_eq!(String::from_utf8_lossy(&o.stderr), "err\n");
+    }
 }

@@ -40,3 +40,6 @@ oxiterm-skills.zip
 /fuzz/corpus/
 /fuzz/artifacts/
 /fuzz/coverage/
+# AWFY files with an unverified licence (fetched by bench/oxiperf/drivers/fetch_restricted_upstream.sh)
+/bench/oxiperf/suites/awfy_richards/upstream/*.js
+/bench/oxiperf/suites/awfy_deltablue/upstream/*.js

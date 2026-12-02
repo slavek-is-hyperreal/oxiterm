@@ -64,6 +64,31 @@ pub struct Limits {
     /// `pump_fuel.max(fuel_per_call)`. Set by the loader when fuel is unlimited, so housekeeping
     /// (plain bounded calls without a wall-clock tick) stays finite whatever the program asked for.
     pub gc_budget_fuel: u64,
+    /// MEASUREMENT ONLY (OxiPerf, D-50): build the engine without fuel metering at all, to measure what
+    /// metering costs. No call can run out of fuel, nothing is counted (`last_fuel_used` is 0) and there
+    /// is no wall-clock tick, so a host with this switch refuses every module (`OXS-E0432`) when
+    /// `call_wall_micros` or `unlimited_fuel` is set: it could not keep that promise. Exists only with
+    /// the `bench-unmetered` Cargo feature, which only `oxiscript-perf` enables; never deserialised,
+    /// never set by a request or a policy (BAD ACTOR NF-01..NF-03).
+    #[cfg(feature = "bench-unmetered")]
+    #[doc(hidden)]
+    pub bench_no_fuel_metering: bool,
+}
+
+impl Limits {
+    /// Whether the engine runs without fuel metering (always false without the `bench-unmetered` feature).
+    #[inline]
+    #[cfg_attr(not(feature = "bench-unmetered"), allow(clippy::unused_self))]
+    pub(crate) fn unmetered(&self) -> bool {
+        #[cfg(feature = "bench-unmetered")]
+        {
+            self.bench_no_fuel_metering
+        }
+        #[cfg(not(feature = "bench-unmetered"))]
+        {
+            false
+        }
+    }
 }
 
 impl Default for Limits {
@@ -88,6 +113,8 @@ impl Default for Limits {
             unlimited_fuel: false,
             unlimited_wall_micros: 60_000_000,
             gc_budget_fuel: 0,
+            #[cfg(feature = "bench-unmetered")]
+            bench_no_fuel_metering: false,
         }
     }
 }

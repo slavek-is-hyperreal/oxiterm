@@ -1,0 +1,48 @@
+// OxiPerf awfy_permute: port of the Are We Fast Yet Permute (upstream permute.js, pinned in upstream/PIN).
+// run(n) = n times benchmark(), each verified upstream-side to give 8660 calls; checksum = sum.
+// Deviation: none in the algorithm; `new Array(6).fill(0)` is six pushes, the benchmark object is created per run.
+
+class Permute {
+  count: i32 = 0;
+  v: i32[] = [];
+
+  benchmark(): i32 {
+    this.count = 0;
+    this.v = [];
+    for (let i = 0; i < 6; i++) {
+      this.v.push(0);
+    }
+    this.permute(6);
+    return this.count;
+  }
+
+  permute(n: i32): void {
+    this.count += 1;
+    if (n !== 0) {
+      const n1 = n - 1;
+      this.permute(n1);
+      for (let i = n1; i >= 0; i--) {
+        this.swap(n1, i);
+        this.permute(n1);
+        this.swap(n1, i);
+      }
+    }
+  }
+
+  swap(i: i32, j: i32): void {
+    const tmp = this.v[i];
+    this.v[i] = this.v[j];
+    this.v[j] = tmp;
+  }
+}
+
+@host export function run(n: i32): u32 {
+  let total: u32 = 0u32;
+  for (let i = 0; i < n; i++) {
+    const p = new Permute();
+    total = total +% (p.benchmark() as u32);
+  }
+  return total;
+}
+
+export function main(): void {}

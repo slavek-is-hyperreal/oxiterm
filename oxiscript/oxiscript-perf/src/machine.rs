@@ -12,9 +12,10 @@ fn read(path: &str) -> Option<String> {
     std::fs::read_to_string(path).ok().map(|s| s.trim().to_string())
 }
 
-/// Output of `cmd args` (stdout, falling back to stderr), first line.
+/// Output of `cmd args` (stdout, falling back to stderr), first line. A tool that does not answer
+/// within 10 s counts as absent (a hung probe must not hang the run, BAD ACTOR NF-04).
 pub fn tool_version(cmd: &str, args: &[&str]) -> Option<String> {
-    let o = Command::new(cmd).args(args).output().ok()?;
+    let o = crate::driver::output_with_timeout(Command::new(cmd).args(args), std::time::Duration::from_secs(10)).ok()?;
     if !o.status.success() {
         return None;
     }

@@ -1,6 +1,7 @@
 name: OxiPerf
 
-# Full OxiPerf runs on GitHub runners (owner 2026-12-01): 30 invocations per engine and workload,
+# Full OxiPerf runs on GitHub runners (owner 2026-12-01): 30 invocations per engine and workload (the full Are We Fast Yet
+# suite with a Node row and a wasmi row without fuel metering, owner 2026-12-02),
 # with the 8.Perf optimisations off (OXI_OPT=0) and on (OXI_OPT=1, the default), so the numbers do
 # not come from the owner's shared 4-core machine. Push a branch named `perf/<anything>` or start it
 # from the Actions tab. The report (report.md, summary.json, raw.jsonl) is uploaded as an artifact.
@@ -52,13 +53,21 @@ jobs:
         lscpu | head -20
         nproc
         gcc --version | head -1
-    - name: Run (30 invocations, OXI_OPT=0 then OXI_OPT=1, same machine)
+    - name: Fetch the AWFY files whose licence is not verified (Richards, DeltaBlue)
+      run: bench/oxiperf/drivers/fetch_restricted_upstream.sh
+    - name: Node
+      run: node --version
+    - name: Run (30 invocations, OXI_OPT=0 then OXI_OPT=1, same machine; a `perf/*smoke*` branch runs 2 invocations of 3 iterations at OXI_OPT=1 only)
+      env:
+        REF_NAME: ${{ github.ref_name }}
       run: |
         N="${{ inputs.invocations || '30' }}"
-        for opt in 0 1; do
+        ITERS=10; WARM=2; OPTS="0 1"
+        case "$REF_NAME" in *smoke*) N=2; ITERS=3; WARM=1; OPTS="1";; esac
+        for opt in $OPTS; do
           OXI_OPT=$opt target/release/oxiperf run --tier ci --out "$RUNNER_TEMP/oxiperf/opt$opt" \
-            --invocations "$N" --iters 10 --warmup 2 \
-            --engines oxiscript-wasmi,oxiscript-wasmtime,oxiscript-w2c2,oxiscript-w2c2-unchecked,rust-native,c-gcc
+            --invocations "$N" --iters "$ITERS" --warmup "$WARM" \
+            --engines oxiscript-wasmi,oxiscript-wasmi-nofuel,oxiscript-wasmtime,oxiscript-w2c2,oxiscript-w2c2-unchecked,rust-native,c-gcc,js-node
           { echo "## OXI_OPT=$opt"; cat "$RUNNER_TEMP/oxiperf/opt$opt/report.md"; } >> "$GITHUB_STEP_SUMMARY"
         done
     - name: Upload report

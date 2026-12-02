@@ -166,7 +166,7 @@ impl Host {
         // Exactly the ABI's feature set: MVP + multi-value + bulk-memory +
         // sign-extension, plus mutable globals (needed for the exported
         // `oxi_trap_kind`). Everything else is off.
-        c.consume_fuel(true)
+        c.consume_fuel(!limits.unmetered())
             .floats(true)
             .wasm_mutable_global(true)
             .wasm_sign_extension(true)
@@ -481,6 +481,17 @@ impl Instance {
         let plan = load::check(&module, limits, &host.policy, host.clock.is_some(), host.ignore_limit_requests, &providers, grants)?;
         // From here on: the limits this module was granted (the host's own unless it asked).
         let limits = &plan.limits;
+        // MEASUREMENT ONLY switch (OxiPerf, D-50, BAD ACTOR NF-01): without metering the engine never
+        // yields to the wall-clock slicing, so a wall-clock limit (asked, or implied by unlimited fuel)
+        // could not stop a loop. Refuse instead of promising it; before `oxi_init` and any notice.
+        // The engine was configured from `host.limits`, so the granted limits must agree with it.
+        let unmetered = host.limits.unmetered();
+        if unmetered != limits.unmetered() || (unmetered && (limits.call_wall_micros > 0 || limits.unlimited_fuel)) {
+            return Err(Error::reject(
+                "OXS-E0432",
+                "this host runs without fuel metering (a measurement-only build), so it cannot enforce a wall-clock limit or grant unlimited fuel",
+            ));
+        }
         let notices = plan.notices.clone();
         let needs: Vec<String> = plan
             .manifest
@@ -765,7 +776,8 @@ impl Instance {
             .unwrap_or(0)
             .saturating_add(self.store.data().fuel_reserve);
         self.store.data_mut().fuel_reserve = 0;
-        self.last_fuel_used = fuel.saturating_sub(left);
+        // Unmetered (measurement only): nothing was counted, so nothing is reported (NF-02).
+        self.last_fuel_used = if self.store.data().cfg.unmetered() { 0 } else { fuel.saturating_sub(left) };
         match r {
             Ok(()) => {
                 if wall_cap > 0 {
@@ -806,7 +818,7 @@ impl Instance {
         let ft = f.ty(&self.store);
         let mut results = Self::zero_results(&ft);
         let r = f.call(&mut self.store, args, &mut results);
-        let used = fuel_budget.saturating_sub(self.store.get_fuel().unwrap_or(0));
+        let used = if self.store.data().cfg.unmetered() { 0 } else { fuel_budget.saturating_sub(self.store.get_fuel().unwrap_or(0)) };
         match r {
             Ok(()) => Ok((results, used)),
             Err(e) => {

@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! oxiperf run [--out DIR] [--quick] [--invocations N --iters N: fixed plan instead of a derived one] [--max-invocations N] [--max-iters N] [--warmup N] [--min-iter-ms MS]
-//!             [--workloads a,b] [--engines x,y] [--pin-core C] [--tier dev|ci]
+//!             [--workloads a,b] [--engines x,y] [--pin-core C] [--tier dev|ci] [--child-timeout-ms MS (default 1 h)]
 //! oxiperf analyze --input DIR        # regenerate summary.json and report.md from raw.jsonl only
 //! oxiperf exec --engine wasmi|wasmtime|native ...   # internal: one measured child process
 //! ```
@@ -50,6 +50,7 @@ fn exec(args: &[String]) -> Result<(), String> {
     let out = match engine.as_str() {
         "native" => child::measure(&mut child::Native { id, n }, warmup, iters, min_ms)?,
         "wasmi" => child::measure(&mut child::Wasmi::new(wasm()?, n), warmup, iters, min_ms)?,
+        "wasmi-nofuel" => child::measure(&mut child::Wasmi::with_metering(wasm()?, n, false), warmup, iters, min_ms)?,
         #[cfg(feature = "wasmtime")]
         "wasmtime" => {
             let mut wt = child::Wt::new(&wasm()?, n)?;
@@ -99,6 +100,7 @@ fn real_main() -> Result<i32, String> {
                 quick,
                 pin_core: arg(&args, "--pin-core").map(|v| v.parse().map_err(|_| "--pin-core".to_string())).transpose()?,
                 tier: arg(&args, "--tier").unwrap_or_else(|| "dev".into()),
+                child_timeout_ms: num(&args, "--child-timeout-ms", driver::DEFAULT_CHILD_TIMEOUT_MS)?,
             };
             let bad = driver::run(&cfg)?;
             println!("report: {}/report.md", cfg.out.display());
