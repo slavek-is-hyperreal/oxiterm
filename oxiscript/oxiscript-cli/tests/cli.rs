@@ -644,6 +644,13 @@ fn every_oxs_block_in_agent_docs_is_checked() {
     assert!(total >= 20);
 }
 
+/// The page-script example of the THTML reference (`<script lang="oxs">`) is real OxiScript that passes the checker.
+#[test]
+fn thtml_reference_oxs_block_is_checked() {
+    let f = repo_root().join("docs/thtml-reference.md");
+    assert!(check_blocks(&f) >= 1, "{} has no checked oxs block", f.display());
+}
+
 /// The Polish page of differences from TypeScript carries exactly the code of the English one.
 #[test]
 fn differences_page_has_the_same_oxs_blocks_in_both_languages() {

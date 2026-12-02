@@ -18,6 +18,18 @@ Working notes written by the agents during each stage, kept as history: what was
 | [targets](targets/) | [8.2a](../roadmap/oxiscript.md#s-8-2a) | Compilation targets `device` / `web` / `server`: implementation, BAD ACTOR, fixes |
 | [8.Std](8.Std/) | [8.Std](../roadmap/oxiscript.md#s-8-std) | v0 standard library (`std/math`, `std/string`, `std/array`, `std/result`, `std/collections`): implementation, BAD ACTOR, fixes |
 | [showcase](showcase/) | Showcase (done, see [oxiui.md section 3](../roadmap/oxiui.md#3-done-verified)) | OxiUI versions of the three sites: implementation, BAD ACTOR, fixes |
+| [8.M-link](8.M-link/) | [8.M-link](../roadmap/oxiscript.md#s-8-m-link) | Real runtime linking: implementation, two BAD ACTOR rounds, fixes |
+| [8.Fix](8.Fix/), [8.Spec](8.Spec/), [8.Sec](8.Sec/) | [8.Fix](../roadmap/oxiscript.md#s-8-fix), [8.Spec](../roadmap/oxiscript.md#s-8-spec), [8.Sec](../roadmap/oxiscript.md#s-8-sec) | Closure lists (`closed.md`, one line per source id) |
+| [8.S1](8.S1/) | [8.S1](../roadmap/oxiscript.md#s-8-s1) | `<script lang="oxs">` in OxiUI pages: implementation, BAD ACTOR, fixes |
+| [8.Widen](8.Widen/) | [8.Widen](../roadmap/oxiscript.md#s-8-widen) | Implicit lossless numeric widening: implementation, BAD ACTOR |
+| [8.Perf](8.Perf/) | [8.Perf](../roadmap/oxiscript.md#s-8-perf) | Slice 1: implementation, BAD ACTOR, OxiPerf results from GitHub runners |
+| [8.2b](8.2b/) | [8.2b](../roadmap/oxiscript.md#s-8-2b) | Slice 1 (w2c2 native path): implementation, BAD ACTOR |
+| [8.N](8.N/) | [8.N](../roadmap/oxiscript.md#s-8-n) | Rust crates linked: slices 1 and 2, BAD ACTOR rounds |
+| [8.Lim](8.Lim/) | [8.Lim](../roadmap/oxiscript.md#s-8-lim) | Resource requests and unlimited fuel: BAD ACTOR |
+| [8.Draw](8.Draw/) | [8.Draw](../roadmap/oxiscript.md#s-8-draw), [U.Rive](../roadmap/oxiui.md#s-u-rive) | Combined BAD ACTOR round of `host:canvas@1` and real Rive playback |
+| [5.3](5.3/), [7.4](7.4/), [gui-fixes](gui-fixes/) | [5.3](../roadmap/oxiui.md#s-5-3), [7.4](../roadmap/oxiui.md#s-7-4) | Native window, touch and soft keyboard, GUI fixes |
+| [U.Archaic](U.Archaic/), [U.ChatDemo](U.ChatDemo/), [U.Hover](U.Hover/), [U.Idle](U.Idle/), [U.Scroll](U.Scroll/), [U.Stream](U.Stream/) | the `U.*` stages of [oxiui.md](../roadmap/oxiui.md) | Implementation notes, BAD ACTOR rounds, the U.Stream protocol draft |
+| [rounds](rounds/), [bad-actor-rounds.md](bad-actor-rounds.md), [backlog-report.md](backlog-report.md) | process | Collected BAD ACTOR rounds and the queue |
 
 Stages 8.C, 8.P, 8.R and 8.M (OxiScript) and 7.1 and 7.2 (OxiUI) have no stage directory: their notes were never archived, and for the four OxiScript stages they exist in no worktree either. Their results are in the wave log (section 11 of [oxiscript.md](../roadmap/oxiscript.md)); the OxiUI Phase 0-7 narratives are in [../history/oxi-ui-plan-history.md](../history/oxi-ui-plan-history.md).
 

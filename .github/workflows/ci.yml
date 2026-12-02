@@ -137,6 +137,8 @@ jobs:
       run: scripts/check-no-local-paths.sh
     - name: Committed wasm bundles are valid modules
       run: node scripts/check-wasm-bundles.mjs
+    - name: Documentation matches the roadmap tables, registry and repo (docs/process/documentation-is-done.md)
+      run: node scripts/check-docs.mjs
 
   coverage:
     if: github.event_name == 'workflow_dispatch' && inputs.coverage

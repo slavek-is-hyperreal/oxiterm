@@ -1,6 +1,6 @@
 # Stages 5.3 and 5.4: native window (thin client), native input and HiDPI
 
-Status: in review. Crate `oxiterm-gui`; changes in `oxiterm-gpu` are additive.
+Status: merged 2026-12-01 (f0025f6). Crate `oxiterm-gui`; changes in `oxiterm-gpu` are additive.
 
 ## What was built
 
