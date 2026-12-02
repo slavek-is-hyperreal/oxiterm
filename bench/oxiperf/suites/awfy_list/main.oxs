@@ -1,0 +1,76 @@
+// OxiPerf awfy_list: port of the Are We Fast Yet List (upstream list.js, pinned in upstream/PIN).
+// run(n) = n times benchmark(), each verified upstream-side to give a list of length 10; checksum = sum.
+// Deviation: none in the algorithm; upstream dereferences `x.next` on values that are never null there, OxiScript needs a null check (nextOf).
+
+class Element {
+  val: i32;
+  next: Element | null = null;
+
+  constructor(v: i32) {
+    this.val = v;
+  }
+
+  length(): i32 {
+    const nx = this.next;
+    if (nx === null) {
+      return 1;
+    }
+    return 1 + nx.length();
+  }
+}
+
+function makeList(length: i32): Element | null {
+  if (length === 0) {
+    return null;
+  }
+  const e = new Element(length);
+  e.next = makeList(length - 1);
+  return e;
+}
+
+function isShorterThan(x: Element | null, y: Element | null): bool {
+  let xTail = x;
+  let yTail = y;
+
+  while (yTail !== null) {
+    if (xTail === null) {
+      return true;
+    }
+    xTail = xTail.next;
+    yTail = yTail.next;
+  }
+  return false;
+}
+
+// upstream reads x.next on values that are never null at those calls (a null would be a TypeError)
+function nextOf(e: Element | null): Element | null {
+  if (e === null) {
+    return null;
+  }
+  return e.next;
+}
+
+function tail(x: Element | null, y: Element | null, z: Element | null): Element | null {
+  if (isShorterThan(y, x)) {
+    return tail(tail(nextOf(x), y, z), tail(nextOf(y), z, x), tail(nextOf(z), x, y));
+  }
+  return z;
+}
+
+function benchmark(): i32 {
+  const result = tail(makeList(15), makeList(10), makeList(6));
+  if (result === null) {
+    return 0;
+  }
+  return result.length();
+}
+
+@host export function run(n: i32): u32 {
+  let total: u32 = 0u32;
+  for (let i = 0; i < n; i++) {
+    total = total +% (benchmark() as u32);
+  }
+  return total;
+}
+
+export function main(): void {}

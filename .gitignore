@@ -34,3 +34,7 @@ oxiterm-skills.zip
 # oxiterm-gpu unblessed golden candidate outputs
 *.new.png
 .wrangler/
+
+# AWFY files with an unverified licence (fetched by bench/oxiperf/drivers/fetch_restricted_upstream.sh)
+/bench/oxiperf/suites/awfy_richards/upstream/*.js
+/bench/oxiperf/suites/awfy_deltablue/upstream/*.js

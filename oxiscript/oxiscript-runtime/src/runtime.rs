@@ -166,7 +166,7 @@ impl Host {
         // Exactly the ABI's feature set: MVP + multi-value + bulk-memory +
         // sign-extension, plus mutable globals (needed for the exported
         // `oxi_trap_kind`). Everything else is off.
-        c.consume_fuel(true)
+        c.consume_fuel(!limits.bench_no_fuel_metering)
             .floats(true)
             .wasm_mutable_global(true)
             .wasm_sign_extension(true)

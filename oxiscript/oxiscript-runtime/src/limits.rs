@@ -64,6 +64,10 @@ pub struct Limits {
     /// `pump_fuel.max(fuel_per_call)`. Set by the loader when fuel is unlimited, so housekeeping
     /// (plain bounded calls without a wall-clock tick) stays finite whatever the program asked for.
     pub gc_budget_fuel: u64,
+    /// MEASUREMENT ONLY (OxiPerf, D-50): build the engine without fuel metering at all, to measure what
+    /// metering costs. No call can run out of fuel, nothing is counted, `last_fuel_used` is meaningless and
+    /// there is no wall-clock tick. Never set by a host, the playground or the CLI; false everywhere else.
+    pub bench_no_fuel_metering: bool,
 }
 
 impl Default for Limits {
@@ -88,6 +92,7 @@ impl Default for Limits {
             unlimited_fuel: false,
             unlimited_wall_micros: 60_000_000,
             gc_budget_fuel: 0,
+            bench_no_fuel_metering: false,
         }
     }
 }

@@ -1,0 +1,56 @@
+// OxiPerf awfy_storage: port of the Are We Fast Yet Storage (upstream storage.js, pinned in upstream/PIN).
+// run(n) = n times benchmark(), each verified upstream-side to count 5461 nodes; checksum = sum.
+// Deviation: upstream builds nested JS arrays (an inner array holds 4 arrays, a leaf is an array of
+// (random % 10) + 1 empty slots). OxiScript has no array type that holds arrays of itself, so each array is a
+// Node class that owns one `Node | null` array: the same allocations plus one small wrapper per array.
+
+class Random {
+  seed: i32 = 74755;
+
+  next(): i32 {
+    this.seed = (this.seed * 1309 + 13849) & 65535;
+    return this.seed;
+  }
+}
+
+class Node {
+  items: (Node | null)[] = [];
+}
+
+class Storage {
+  count: i32 = 0;
+
+  benchmark(): i32 {
+    const random = new Random();
+    this.count = 0;
+    this.buildTreeDepth(7, random);
+    return this.count;
+  }
+
+  buildTreeDepth(depth: i32, random: Random): Node {
+    this.count += 1;
+    const node = new Node();
+    if (depth === 1) {
+      const len = (random.next() % 10) + 1;
+      for (let i = 0; i < len; i++) {
+        node.items.push(null);
+      }
+      return node;
+    }
+    for (let i = 0; i < 4; i++) {
+      node.items.push(this.buildTreeDepth(depth - 1, random));
+    }
+    return node;
+  }
+}
+
+@host export function run(n: i32): u32 {
+  let total: u32 = 0u32;
+  for (let i = 0; i < n; i++) {
+    const s = new Storage();
+    total = total +% (s.benchmark() as u32);
+  }
+  return total;
+}
+
+export function main(): void {}

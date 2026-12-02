@@ -1,0 +1,87 @@
+// OxiPerf awfy_towers: port of the Are We Fast Yet Towers (upstream towers.js, pinned in upstream/PIN).
+// run(n) = n times benchmark(), each verified upstream-side to give 8191 moves; checksum = sum.
+// Deviation: upstream throws on an illegal move; OxiScript has no exceptions, so the Towers object
+// records `failed` and benchmark() returns -1 (a failure never happens for the verified input).
+
+class TowersDisk {
+  size: i32;
+  next: TowersDisk | null = null;
+
+  constructor(size: i32) {
+    this.size = size;
+  }
+}
+
+class Towers {
+  piles: (TowersDisk | null)[] = [];
+  movesDone: i32 = 0;
+  failed: bool = false;
+
+  benchmark(): i32 {
+    this.piles = [null, null, null];
+    this.buildTowerAt(0, 13);
+    this.movesDone = 0;
+    this.moveDisks(13, 0, 1);
+    if (this.failed) {
+      return -1;
+    }
+    return this.movesDone;
+  }
+
+  pushDisk(disk: TowersDisk, pile: i32): void {
+    const top = this.piles[pile];
+    if (top !== null && disk.size >= top.size) {
+      this.failed = true;
+      return;
+    }
+    disk.next = top;
+    this.piles[pile] = disk;
+  }
+
+  popDiskFrom(pile: i32): TowersDisk | null {
+    const top = this.piles[pile];
+    if (top === null) {
+      this.failed = true;
+      return null;
+    }
+    this.piles[pile] = top.next;
+    top.next = null;
+    return top;
+  }
+
+  moveTopDisk(fromPile: i32, toPile: i32): void {
+    const d = this.popDiskFrom(fromPile);
+    if (d !== null) {
+      this.pushDisk(d, toPile);
+    }
+    this.movesDone += 1;
+  }
+
+  buildTowerAt(pile: i32, disks: i32): void {
+    for (let i = disks; i >= 0; i--) {
+      this.pushDisk(new TowersDisk(i), pile);
+    }
+  }
+
+  moveDisks(disks: i32, fromPile: i32, toPile: i32): void {
+    if (disks === 1) {
+      this.moveTopDisk(fromPile, toPile);
+    } else {
+      const otherPile = (3 - fromPile) - toPile;
+      this.moveDisks(disks - 1, fromPile, otherPile);
+      this.moveTopDisk(fromPile, toPile);
+      this.moveDisks(disks - 1, otherPile, toPile);
+    }
+  }
+}
+
+@host export function run(n: i32): u32 {
+  let total: u32 = 0u32;
+  for (let i = 0; i < n; i++) {
+    const t = new Towers();
+    total = total +% (t.benchmark() as u32);
+  }
+  return total;
+}
+
+export function main(): void {}

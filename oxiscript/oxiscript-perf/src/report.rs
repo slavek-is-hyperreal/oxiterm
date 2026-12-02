@@ -167,7 +167,7 @@ pub fn analyze(dir: &Path) -> Result<(), String> {
 
     // Order: workloads in suite order, engines in a fixed order.
     let order: Vec<&str> = crate::workloads::WORKLOADS.iter().map(|w| w.id).collect();
-    let eng_order = ["oxiscript-wasmi", "oxiscript-wasmtime", "oxiscript-w2c2", "oxiscript-w2c2-unchecked", "rust-native", "c-gcc", "js-node"];
+    let eng_order = ["oxiscript-wasmi", "oxiscript-wasmi-nofuel", "oxiscript-wasmtime", "oxiscript-w2c2", "oxiscript-w2c2-unchecked", "rust-native", "c-gcc", "js-node"];
     let mut keys: Vec<Key> = groups.keys().cloned().collect();
     keys.sort_by_key(|(b, e)| (order.iter().position(|x| x == b).unwrap_or(99), eng_order.iter().position(|x| x == e).unwrap_or(99)));
 
@@ -295,7 +295,7 @@ pub fn render(m: &Value, s: &Value) -> String {
     for w in crate::workloads::WORKLOADS {
         let _ = writeln!(o, "| {} | {} | {} | {} | {} | {} |", w.id, w.origin.as_str(), w.title, w.track.as_str(), w.n, w.n_meaning);
     }
-    let _ = writeln!(o, "\n`origin awfy` = Are We Fast Yet: the JavaScript twin is the **upstream file, vendored verbatim at a pinned commit** (`upstream/PIN`); the Rust, C and OxiScript twins are our ports of the same algorithm because no upstream port exists (so they are not independent of the OxiScript author). `origin own` = our own workload, every twin written here, **reported separately and never a headline**. `base` = identical algorithm in every language (sources in `bench/oxiperf/suites/<id>/`); `stdlib` = each language's built-in hash map/set (the C row is absent: C has none). Every executor returns a u32 checksum and all must agree.\n## Tools\n\n| Tool | Version | Flags |\n|---|---|---|");
+    let _ = writeln!(o, "\n`origin awfy` = Are We Fast Yet: the JavaScript twin is the **upstream file, vendored verbatim at a pinned commit** (`upstream/PIN`; Richards and DeltaBlue are fetched at run time from the same pinned commit instead, their licence is not verified); the Rust, C and OxiScript twins are our ports of the same algorithm because no upstream port exists (so they are not independent of the OxiScript author). `origin own` = our own workload, every twin written here, **reported separately and never a headline**. `base` = identical algorithm in every language (sources in `bench/oxiperf/suites/<id>/`); `stdlib` = each language's built-in hash map/set (the C row is absent: C has none). Every executor returns a u32 checksum and all must agree.\n## Tools\n\n| Tool | Version | Flags |\n|---|---|---|");
     for (name, t) in m["toolchains"].as_object().into_iter().flatten() {
         let ver = ["version", "crate_version", "status"].iter().find_map(|k| t.get(*k).filter(|v| !v.is_null())).map_or("-".to_string(), |v| v.to_string().trim_matches('"').to_string());
         let _ = writeln!(o, "| {name} | {ver} | {} |", t.get("flags").map_or(String::new(), |v| v.to_string().trim_matches('"').to_string()));
@@ -329,6 +329,27 @@ pub fn render(m: &Value, s: &Value) -> String {
     let _ = writeln!(o, "| origin | engine | benchmarks | geomean | min | max |\n|---|---|---:|---:|---:|---:|");
     for g in s["geomean_vs_rust_native"].as_array().into_iter().flatten() {
         let _ = writeln!(o, "| {} | {} | {} | {}x | {}x | {}x |", g["origin"].as_str().unwrap_or(""), g["engine"].as_str().unwrap_or(""), g["benchmarks"], sig(g["geomean"].as_f64().unwrap_or(f64::NAN)), sig(g["min"].as_f64().unwrap_or(f64::NAN)), sig(g["max"].as_f64().unwrap_or(f64::NAN)));
+    }
+    // D-50: the cost of fuel metering = wasmi with metering over wasmi without it, per workload (medians, no interval).
+    let med_of = |bench: &str, engine: &str| rows.iter().find(|r| r["benchmark"] == bench && r["engine"] == engine).and_then(|r| r["median_ms"].as_f64());
+    let mut metering: Vec<(String, f64, f64)> = vec![];
+    for r in &rows {
+        if r["engine"].as_str() == Some("oxiscript-wasmi") {
+            let b = r["benchmark"].as_str().unwrap_or("");
+            if let (Some(m), Some(n)) = (med_of(b, "oxiscript-wasmi"), med_of(b, "oxiscript-wasmi-nofuel")) {
+                metering.push((b.to_string(), m, n));
+            }
+        }
+    }
+    if !metering.is_empty() {
+        let _ = writeln!(o, "\n## Cost of fuel metering (D-50)\n");
+        let _ = writeln!(o, "`oxiscript-wasmi` over `oxiscript-wasmi-nofuel` (the same engine built without fuel metering; measurement only, never a runtime mode). Median ratio of the pooled iteration medians, no interval: use it to see the size, not to rank. D-50 keeps fuel always on if the overhead is below about 3%.\n");
+        let _ = writeln!(o, "| workload | wasmi ms | wasmi without fuel ms | metered / unmetered |\n|---|---:|---:|---:|");
+        for (b, m, n) in &metering {
+            let _ = writeln!(o, "| {b} | {} | {} | {:.3}x |", sig(*m), sig(*n), m / n);
+        }
+        let g = stats::geomean(&metering.iter().map(|(_, m, n)| m / n).collect::<Vec<_>>());
+        let _ = writeln!(o, "\nGeometric mean over {} workloads: {g:.3}x.", metering.len());
     }
     let _ = writeln!(o, "\n## Startup and compile latency\n");
     let _ = writeln!(o, "`cold process` = spawn to exit of a child that only runs the workload once (process start, engine start, load, first call). `load` = module load, validation/translation or compile, and instantiation of the first instance (Wasm engines). `first call` = the cold first execution. `compile` = source to artifact (OxiScript: in-process check, lowering, codegen and validation, median of 6 after a first call; C: gcc best of 3 with link; JS and the Rust baseline have no ahead-of-time step here).\n");

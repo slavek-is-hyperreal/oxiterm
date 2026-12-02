@@ -1,0 +1,901 @@
+// OxiPerf awfy_havlak: port of the Are We Fast Yet Havlak (upstream havlak.js, pinned in upstream/PIN).
+// run(n) = AWFY's innerBenchmarkLoop(n): LoopTesterApp.main(n, 50, 10, 10, 5), then upstream's own check of the
+// number of loops and nodes (verifiable for n = 1, 15, 150, 1500, 15000). Checksum 1 = verified, 0 = not.
+// Deviations (see the suite README):
+//  * no `===` on a type parameter: the identity collections are ported per element type (BBSet, LoopSet, IntSet,
+//    BBDict), som's Vector is generic and has no identity operations;
+//  * som's Vector/Set/IdentityDictionary are ported (AWFY's own collections), including Vector.atPut growth and
+//    the Dictionary resize/split; forEach/hasSome lambdas are written as loops;
+//  * the basic-block classification strings ('BB_SELF', ...) are integer constants;
+//  * upstream's `new Array(n)` holes are `null` slots; a hole in the block map (none occurs) is skipped.
+
+const INITIAL_SIZE: i32 = 10;
+const INITIAL_CAPACITY: i32 = 16;
+
+const UNVISITED: i32 = 2147483647;
+const MAXNONBACKPREDS: i32 = 32 * 1024;
+
+const BB_NONHEADER: i32 = 0;
+const BB_REDUCIBLE: i32 = 1;
+const BB_SELF: i32 = 2;
+const BB_IRREDUCIBLE: i32 = 3;
+const BB_DEAD: i32 = 4;
+
+// ---- som.Vector ----
+
+class Vector<T> {
+  storage: (T | null)[] = [];
+  firstIdx: i32 = 0;
+  lastIdx: i32 = 0;
+
+  constructor(size: i32) {
+    for (let i = 0; i < size; i++) {
+      this.storage.push(null);
+    }
+  }
+
+  at(idx: i32): T | null {
+    if (idx >= this.storage.length) {
+      return null;
+    }
+    return this.storage[idx];
+  }
+
+  atPut(idx: i32, val: T): void {
+    if (this.storage.length === 0) {
+      const len = idx + 1 > INITIAL_SIZE ? idx + 1 : INITIAL_SIZE;
+      for (let i = 0; i < len; i++) {
+        this.storage.push(null);
+      }
+    } else if (idx >= this.storage.length) {
+      let newLength = this.storage.length;
+      while (newLength <= idx) {
+        newLength *= 2;
+      }
+      const old = this.storage;
+      const copy: (T | null)[] = [];
+      for (let i = 0; i < newLength; i++) {
+        copy.push(i < old.length ? old[i] : null);
+      }
+      this.storage = copy;
+    }
+    this.storage[idx] = val;
+    if (this.lastIdx < idx + 1) {
+      this.lastIdx = idx + 1;
+    }
+  }
+
+  append(elem: T): void {
+    if (this.storage.length === 0) {
+      for (let i = 0; i < INITIAL_SIZE; i++) {
+        this.storage.push(null);
+      }
+    } else if (this.lastIdx >= this.storage.length) {
+      const old = this.storage;
+      const newLength = old.length * 2;
+      const copy: (T | null)[] = [];
+      for (let i = 0; i < newLength; i++) {
+        copy.push(i < old.length ? old[i] : null);
+      }
+      this.storage = copy;
+    }
+    this.storage[this.lastIdx] = elem;
+    this.lastIdx += 1;
+  }
+
+  isEmpty(): bool {
+    return this.lastIdx === this.firstIdx;
+  }
+
+  removeFirst(): T | null {
+    if (this.isEmpty()) {
+      return null;
+    }
+    this.firstIdx += 1;
+    return this.storage[this.firstIdx - 1];
+  }
+
+  removeAll(): void {
+    this.firstIdx = 0;
+    this.lastIdx = 0;
+    const len = this.storage.length;
+    const fresh: (T | null)[] = [];
+    for (let i = 0; i < len; i++) {
+      fresh.push(null);
+    }
+    this.storage = fresh;
+  }
+
+  size(): i32 {
+    return this.lastIdx - this.firstIdx;
+  }
+}
+
+// ---- basic blocks and the control flow graph ----
+
+class BasicBlock {
+  name: i32;
+  inEdges: Vector<BasicBlock> = new Vector<BasicBlock>(2);
+  outEdges: Vector<BasicBlock> = new Vector<BasicBlock>(2);
+
+  constructor(name: i32) {
+    this.name = name;
+  }
+
+  getNumPred(): i32 {
+    return this.inEdges.size();
+  }
+}
+
+class BasicBlockEdge {
+  from: BasicBlock;
+  to: BasicBlock;
+
+  constructor(from: BasicBlock, to: BasicBlock) {
+    this.from = from;
+    this.to = to;
+  }
+}
+
+class ControlFlowGraph {
+  startNode: BasicBlock | null = null;
+  basicBlockMap: Vector<BasicBlock> = new Vector<BasicBlock>(0);
+  edgeList: Vector<BasicBlockEdge> = new Vector<BasicBlockEdge>(0);
+
+  createNode(name: i32): BasicBlock {
+    const existing = this.basicBlockMap.at(name);
+    const node: BasicBlock = existing ?? new BasicBlock(name);
+    if (existing === null) {
+      this.basicBlockMap.atPut(name, node);
+    }
+    if (this.getNumNodes() === 1) {
+      this.startNode = node;
+    }
+    return node;
+  }
+
+  getNumNodes(): i32 {
+    return this.basicBlockMap.size();
+  }
+}
+
+function createEdge(cfg: ControlFlowGraph, fromName: i32, toName: i32): void {
+  const from = cfg.createNode(fromName);
+  const to = cfg.createNode(toName);
+  from.outEdges.append(to);
+  to.inEdges.append(from);
+  cfg.edgeList.append(new BasicBlockEdge(from, to));
+}
+
+// ---- loops ----
+
+class LoopSet {
+  items: Vector<SimpleLoop> = new Vector<SimpleLoop>(INITIAL_SIZE);
+
+  add(obj: SimpleLoop): void {
+    let found = false;
+    for (let i = this.items.firstIdx; i < this.items.lastIdx; i++) {
+      const e = this.items.storage[i];
+      if (e !== null && e === obj) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      this.items.append(obj);
+    }
+  }
+}
+
+class BBSet {
+  items: Vector<BasicBlock> = new Vector<BasicBlock>(INITIAL_SIZE);
+
+  add(obj: BasicBlock): void {
+    let found = false;
+    for (let i = this.items.firstIdx; i < this.items.lastIdx; i++) {
+      const e = this.items.storage[i];
+      if (e !== null && e === obj) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      this.items.append(obj);
+    }
+  }
+}
+
+class IntSet {
+  items: Vector<i32> = new Vector<i32>(INITIAL_SIZE);
+
+  add(obj: i32): void {
+    let found = false;
+    for (let i = this.items.firstIdx; i < this.items.lastIdx; i++) {
+      const e = this.items.storage[i];
+      if (e !== null && e === obj) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      this.items.append(obj);
+    }
+  }
+
+  size(): i32 {
+    return this.items.size();
+  }
+}
+
+class SimpleLoop {
+  isReducible: bool;
+  parent: SimpleLoop | null = null;
+  isRoot_: bool = false;
+  nestingLevel: i32 = 0;
+  depthLevel: i32 = 0;
+  counter: i32 = 0;
+  basicBlocks: BBSet = new BBSet();
+  children: LoopSet = new LoopSet();
+  header: BasicBlock | null;
+
+  constructor(bb: BasicBlock | null, isReducible: bool) {
+    this.isReducible = isReducible;
+    if (bb !== null) {
+      this.basicBlocks.add(bb);
+    }
+    this.header = bb;
+  }
+
+  addNode(bb: BasicBlock): void {
+    this.basicBlocks.add(bb);
+  }
+
+  setParent(parent: SimpleLoop): void {
+    this.parent = parent;
+    parent.children.add(this);
+  }
+
+  setNestingLevel(level: i32): void {
+    this.nestingLevel = level;
+    if (level === 0) {
+      this.isRoot_ = true;
+    }
+  }
+}
+
+class LoopStructureGraph {
+  loopCounter: i32 = 0;
+  loops: Vector<SimpleLoop> = new Vector<SimpleLoop>(0);
+  root: SimpleLoop;
+
+  constructor() {
+    this.root = new SimpleLoop(null, true);
+    this.root.setNestingLevel(0);
+    this.root.counter = this.loopCounter;
+    this.loopCounter += 1;
+    this.loops.append(this.root);
+  }
+
+  createNewLoop(bb: BasicBlock, isReducible: bool): SimpleLoop {
+    const loop = new SimpleLoop(bb, isReducible);
+    loop.counter = this.loopCounter;
+    this.loopCounter += 1;
+    this.loops.append(loop);
+    return loop;
+  }
+
+  calculateNestingLevel(): void {
+    // link up all 1st level loops to artificial root node
+    for (let i = this.loops.firstIdx; i < this.loops.lastIdx; i++) {
+      const liter = this.loops.storage[i];
+      if (liter !== null && !liter.isRoot_) {
+        if (liter.parent === null) {
+          liter.setParent(this.root);
+        }
+      }
+    }
+    // recursively traverse the tree and assign levels
+    this.calculateNestingLevelRec(this.root, 0);
+  }
+
+  calculateNestingLevelRec(loop: SimpleLoop, depth: i32): void {
+    loop.depthLevel = depth;
+    const ch = loop.children.items;
+    for (let i = ch.firstIdx; i < ch.lastIdx; i++) {
+      const liter = ch.storage[i];
+      if (liter !== null) {
+        this.calculateNestingLevelRec(liter, depth + 1);
+        const cand = 1 + liter.nestingLevel;
+        loop.setNestingLevel(loop.nestingLevel > cand ? loop.nestingLevel : cand);
+      }
+    }
+  }
+
+  getNumLoops(): i32 {
+    return this.loops.size();
+  }
+}
+
+// ---- union/find ----
+
+class UnionFindNode {
+  parent: UnionFindNode | null = null;
+  bb: BasicBlock | null = null;
+  dfsNumber: i32 = 0;
+  loop: SimpleLoop | null = null;
+
+  constructor() {
+    this.parent = this;
+  }
+
+  initNode(bb: BasicBlock, dfsNumber: i32): void {
+    this.parent = this;
+    this.bb = bb;
+    this.dfsNumber = dfsNumber;
+    this.loop = null;
+  }
+
+  // Union/Find Algorithm - the find routine, with path compression
+  findSet(): UnionFindNode {
+    const nodeList = new Vector<UnionFindNode>(0);
+    let node: UnionFindNode = this;
+
+    while (node !== node.up()) {
+      if (node.up() !== node.up().up()) {
+        nodeList.append(node);
+      }
+      node = node.up();
+    }
+
+    // path compression, all nodes' parents point to the 1st level parent
+    for (let i = nodeList.firstIdx; i < nodeList.lastIdx; i++) {
+      const iter = nodeList.storage[i];
+      if (iter !== null) {
+        iter.union(this.up());
+      }
+    }
+    return node;
+  }
+
+  // the parent pointer; a node that was never linked is its own parent
+  up(): UnionFindNode {
+    return this.parent ?? this;
+  }
+
+  union(basicBlock: UnionFindNode): void {
+    this.parent = basicBlock;
+  }
+}
+
+// ---- som.IdentityDictionary from BasicBlock to i32 ----
+
+class DictEntry {
+  hash: i32;
+  key: BasicBlock;
+  value: i32;
+  next: DictEntry | null;
+
+  constructor(hash: i32, key: BasicBlock, value: i32, next: DictEntry | null) {
+    this.hash = hash;
+    this.key = key;
+    this.value = value;
+    this.next = next;
+  }
+}
+
+function hashFn(key: BasicBlock): i32 {
+  const hash = key.name;
+  return hash ^ (hash >> 16);
+}
+
+function nullBuckets(n: i32): (DictEntry | null)[] {
+  const b: (DictEntry | null)[] = [];
+  for (let i = 0; i < n; i++) {
+    b.push(null);
+  }
+  return b;
+}
+
+class BBDict {
+  buckets: (DictEntry | null)[] = nullBuckets(INITIAL_CAPACITY);
+  size: i32 = 0;
+
+  getBucketIdx(hash: i32): i32 {
+    return (this.buckets.length - 1) & hash;
+  }
+
+  at(key: BasicBlock): i32 | null {
+    const hash = hashFn(key);
+    let e = this.buckets[this.getBucketIdx(hash)];
+    while (e !== null) {
+      if (e.hash === hash && e.key === key) {
+        return e.value;
+      }
+      e = e.next;
+    }
+    return null;
+  }
+
+  atPut(key: BasicBlock, value: i32): void {
+    const hash = hashFn(key);
+    const i = this.getBucketIdx(hash);
+    const current = this.buckets[i];
+    if (current === null) {
+      this.buckets[i] = new DictEntry(hash, key, value, null);
+      this.size += 1;
+    } else {
+      let cur: DictEntry = current;
+      let done = false;
+      while (!done) {
+        if (cur.hash === hash && cur.key === key) {
+          cur.value = value;
+          done = true;
+        } else {
+          const nx = cur.next;
+          if (nx === null) {
+            this.size += 1;
+            cur.next = new DictEntry(hash, key, value, null);
+            done = true;
+          } else {
+            cur = nx;
+          }
+        }
+      }
+    }
+    if (this.size > this.buckets.length) {
+      this.resize();
+    }
+  }
+
+  resize(): void {
+    const oldStorage = this.buckets;
+    this.buckets = nullBuckets(oldStorage.length * 2);
+    this.transferEntries(oldStorage);
+  }
+
+  transferEntries(oldStorage: (DictEntry | null)[]): void {
+    for (let i = 0; i < oldStorage.length; i++) {
+      const current = oldStorage[i];
+      if (current !== null) {
+        oldStorage[i] = null;
+        if (current.next === null) {
+          this.buckets[current.hash & (this.buckets.length - 1)] = current;
+        } else {
+          this.splitBucket(oldStorage, i, current);
+        }
+      }
+    }
+  }
+
+  splitBucket(oldStorage: (DictEntry | null)[], i: i32, head: DictEntry): void {
+    let loHead: DictEntry | null = null;
+    let loTail: DictEntry | null = null;
+    let hiHead: DictEntry | null = null;
+    let hiTail: DictEntry | null = null;
+    let current: DictEntry | null = head;
+
+    while (current !== null) {
+      if ((current.hash & oldStorage.length) === 0) {
+        if (loTail === null) {
+          loHead = current;
+        } else {
+          loTail.next = current;
+        }
+        loTail = current;
+      } else {
+        if (hiTail === null) {
+          hiHead = current;
+        } else {
+          hiTail.next = current;
+        }
+        hiTail = current;
+      }
+      current = current.next;
+    }
+
+    if (loTail !== null) {
+      loTail.next = null;
+      this.buckets[i] = loHead;
+    }
+    if (hiTail !== null) {
+      hiTail.next = null;
+      this.buckets[i + oldStorage.length] = hiHead;
+    }
+  }
+
+  removeAll(): void {
+    this.buckets = nullBuckets(this.buckets.length);
+    this.size = 0;
+  }
+}
+
+// ---- the loop finder ----
+
+const EMPTY_INT_SET: IntSet = new IntSet();
+const EMPTY_INT_VECTOR: Vector<i32> = new Vector<i32>(0);
+
+class HavlakLoopFinder {
+  nonBackPreds: Vector<IntSet> = new Vector<IntSet>(0);
+  backPreds: Vector<Vector<i32>> = new Vector<Vector<i32>>(0);
+  number: BBDict = new BBDict();
+  maxSize: i32 = 0;
+
+  header: i32[] = [];
+  type: i32[] = [];
+  last: i32[] = [];
+  nodes: UnionFindNode[] = [];
+
+  cfg: ControlFlowGraph;
+  lsg: LoopStructureGraph;
+
+  constructor(cfg: ControlFlowGraph, lsg: LoopStructureGraph) {
+    this.cfg = cfg;
+    this.lsg = lsg;
+  }
+
+  nbp(i: i32): IntSet {
+    return this.nonBackPreds.at(i) ?? EMPTY_INT_SET;
+  }
+
+  bp(i: i32): Vector<i32> {
+    return this.backPreds.at(i) ?? EMPTY_INT_VECTOR;
+  }
+
+  // is w a "true" ancestor of v (pre-order trick for depth-first spanning trees)
+  isAncestor(w: i32, v: i32): bool {
+    return w <= v && v <= this.last[w];
+  }
+
+  // depth-first traversal along out edges with node numbering
+  doDFS(currentNode: BasicBlock, current: i32): i32 {
+    this.nodes[current].initNode(currentNode, current);
+    this.number.atPut(currentNode, current);
+
+    let lastId = current;
+    const outerBlocks = currentNode.outEdges;
+
+    for (let i = 0; i < outerBlocks.size(); i++) {
+      const target = outerBlocks.at(i);
+      if (target !== null) {
+        const nv = this.number.at(target);
+        if (nv !== null && nv === UNVISITED) {
+          lastId = this.doDFS(target, lastId + 1);
+        }
+      }
+    }
+
+    this.last[current] = lastId;
+    return lastId;
+  }
+
+  initAllNodes(): void {
+    // step a: mark all nodes unvisited, then number them depth-first
+    const map = this.cfg.basicBlockMap;
+    for (let i = map.firstIdx; i < map.lastIdx; i++) {
+      const bb = map.storage[i];
+      if (bb !== null) {
+        this.number.atPut(bb, UNVISITED);
+      }
+    }
+    const start = this.cfg.startNode;
+    if (start !== null) {
+      this.doDFS(start, 0);
+    }
+  }
+
+  identifyEdges(size: i32): void {
+    // step b: classify incoming edges as back edges or non-back edges
+    for (let w = 0; w < size; w++) {
+      this.header[w] = 0;
+      this.type[w] = BB_NONHEADER;
+
+      const nodeW = this.nodes[w].bb;
+      if (nodeW === null) {
+        this.type[w] = BB_DEAD;
+      } else {
+        this.processEdges(nodeW, w);
+      }
+    }
+  }
+
+  processEdges(nodeW: BasicBlock, w: i32): void {
+    if (nodeW.getNumPred() > 0) {
+      const ins = nodeW.inEdges;
+      for (let i = ins.firstIdx; i < ins.lastIdx; i++) {
+        const nodeV = ins.storage[i];
+        if (nodeV !== null) {
+          const v = this.number.at(nodeV) ?? UNVISITED;
+          if (v !== UNVISITED) {
+            if (this.isAncestor(w, v)) {
+              this.bp(w).append(v);
+            } else {
+              this.nbp(w).add(v);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Havlak's algorithm (derived from Tarjan), names as in the paper
+  findLoops(): void {
+    if (this.cfg.startNode === null) {
+      return;
+    }
+
+    const size = this.cfg.getNumNodes();
+
+    this.nonBackPreds.removeAll();
+    this.backPreds.removeAll();
+    this.number.removeAll();
+    if (size > this.maxSize) {
+      this.header = [];
+      this.type = [];
+      this.last = [];
+      this.nodes = [];
+      for (let i = 0; i < size; i++) {
+        this.header.push(0);
+        this.type.push(0);
+        this.last.push(0);
+        this.nodes.push(new UnionFindNode());
+      }
+      this.maxSize = size;
+    }
+
+    for (let i = 0; i < size; i++) {
+      this.nonBackPreds.append(new IntSet());
+      this.backPreds.append(new Vector<i32>(0));
+      this.nodes[i] = new UnionFindNode();
+    }
+
+    this.initAllNodes();
+    this.identifyEdges(size);
+
+    // start node is root of all other loops
+    this.header[0] = 0;
+
+    // step c: run through the nodes in reverse DFST preorder, so inner loop headers come first
+    for (let w = size - 1; w >= 0; w--) {
+      // this is 'P' in Havlak's paper
+      const nodePool = new Vector<UnionFindNode>(0);
+
+      const nodeW = this.nodes[w].bb;
+      if (nodeW !== null) {
+        this.stepD(w, nodePool);
+
+        // copy nodePool to workList
+        const workList = new Vector<UnionFindNode>(0);
+        for (let i = nodePool.firstIdx; i < nodePool.lastIdx; i++) {
+          const niter = nodePool.storage[i];
+          if (niter !== null) {
+            workList.append(niter);
+          }
+        }
+
+        if (nodePool.size() !== 0) {
+          this.type[w] = BB_REDUCIBLE;
+        }
+
+        // work the list
+        while (!workList.isEmpty()) {
+          const x = workList.removeFirst();
+          if (x !== null) {
+            // step e: chase upwards from the sources of w's back edges; the algorithm may degenerate
+            const nonBackSize = this.nbp(x.dfsNumber).size();
+            if (nonBackSize > MAXNONBACKPREDS) {
+              return;
+            }
+            this.stepEProcessNonBackPreds(w, nodePool, workList, x);
+          }
+        }
+
+        // collapse the nodes of an SCC into one node, create a loop descriptor and link it in
+        if (nodePool.size() > 0 || this.type[w] === BB_SELF) {
+          const loop = this.lsg.createNewLoop(nodeW, this.type[w] !== BB_IRREDUCIBLE);
+          this.setLoopAttributes(w, nodePool, loop);
+        }
+      }
+    }
+  }
+
+  stepEProcessNonBackPreds(w: i32, nodePool: Vector<UnionFindNode>, workList: Vector<UnionFindNode>, x: UnionFindNode): void {
+    const set = this.nbp(x.dfsNumber).items;
+    for (let i = set.firstIdx; i < set.lastIdx; i++) {
+      const iter = set.storage[i];
+      if (iter !== null) {
+        const y = this.nodes[iter];
+        const ydash = y.findSet();
+
+        if (!this.isAncestor(w, ydash.dfsNumber)) {
+          this.type[w] = BB_IRREDUCIBLE;
+          this.nbp(w).add(ydash.dfsNumber);
+        } else if (ydash.dfsNumber !== w) {
+          let has = false;
+          for (let k = nodePool.firstIdx; k < nodePool.lastIdx; k++) {
+            const pk = nodePool.storage[k];
+            if (pk !== null && pk === ydash) {
+              has = true;
+              break;
+            }
+          }
+          if (!has) {
+            workList.append(ydash);
+            nodePool.append(ydash);
+          }
+        }
+      }
+    }
+  }
+
+  setLoopAttributes(w: i32, nodePool: Vector<UnionFindNode>, loop: SimpleLoop): void {
+    this.nodes[w].loop = loop;
+
+    for (let i = nodePool.firstIdx; i < nodePool.lastIdx; i++) {
+      const node = nodePool.storage[i];
+      if (node !== null) {
+        // add nodes to the loop descriptor
+        this.header[node.dfsNumber] = w;
+        node.union(this.nodes[w]);
+
+        // nested loops are not added, but linked together
+        const nl = node.loop;
+        if (nl !== null) {
+          nl.setParent(loop);
+        } else {
+          const bb = node.bb;
+          if (bb !== null) {
+            loop.addNode(bb);
+          }
+        }
+      }
+    }
+  }
+
+  stepD(w: i32, nodePool: Vector<UnionFindNode>): void {
+    const preds = this.bp(w);
+    for (let i = preds.firstIdx; i < preds.lastIdx; i++) {
+      const v = preds.storage[i];
+      if (v !== null) {
+        if (v !== w) {
+          nodePool.append(this.nodes[v].findSet());
+        } else {
+          this.type[w] = BB_SELF;
+        }
+      }
+    }
+  }
+}
+
+// ---- the test program ----
+
+class LoopTesterApp {
+  cfg: ControlFlowGraph = new ControlFlowGraph();
+  lsg: LoopStructureGraph = new LoopStructureGraph();
+  numLoops: i32 = 0;
+  numNodes: i32 = 0;
+
+  constructor() {
+    this.cfg.createNode(0);
+  }
+
+  // 4 basic blocks, an if/then/else clause with a CFG that looks like a diamond
+  buildDiamond(start: i32): i32 {
+    const bb0 = start;
+    createEdge(this.cfg, bb0, bb0 + 1);
+    createEdge(this.cfg, bb0, bb0 + 2);
+    createEdge(this.cfg, bb0 + 1, bb0 + 3);
+    createEdge(this.cfg, bb0 + 2, bb0 + 3);
+    return bb0 + 3;
+  }
+
+  buildConnect(start: i32, end: i32): void {
+    createEdge(this.cfg, start, end);
+  }
+
+  // a straight connected sequence of n basic blocks
+  buildStraight(start: i32, n: i32): i32 {
+    for (let i = 0; i < n; i++) {
+      this.buildConnect(start + i, start + i + 1);
+    }
+    return start + n;
+  }
+
+  // a simple loop with two diamonds in it
+  buildBaseLoop(from: i32): i32 {
+    const header = this.buildStraight(from, 1);
+    const diamond1 = this.buildDiamond(header);
+    const d11 = this.buildStraight(diamond1, 1);
+    const diamond2 = this.buildDiamond(d11);
+
+    let footer = this.buildStraight(diamond2, 1);
+    this.buildConnect(diamond2, d11);
+    this.buildConnect(diamond1, header);
+
+    this.buildConnect(footer, from);
+    footer = this.buildStraight(footer, 1);
+    return footer;
+  }
+
+  main(numDummyLoops: i32, findLoopIterations: i32, parLoops: i32, pparLoops: i32, ppparLoops: i32): void {
+    this.constructSimpleCFG();
+    this.addDummyLoops(numDummyLoops);
+    this.constructCFG(parLoops, pparLoops, ppparLoops);
+
+    // loop recognition: 1 iteration, then findLoopIterations more
+    this.findLoops(this.lsg);
+    for (let i = 0; i < findLoopIterations; i++) {
+      this.findLoops(new LoopStructureGraph());
+    }
+
+    this.lsg.calculateNestingLevel();
+    this.numLoops = this.lsg.getNumLoops();
+    this.numNodes = this.cfg.getNumNodes();
+  }
+
+  constructCFG(parLoops: i32, pparLoops: i32, ppparLoops: i32): void {
+    let n = 2;
+
+    for (let parlooptrees = 0; parlooptrees < parLoops; parlooptrees++) {
+      this.cfg.createNode(n + 1);
+      this.buildConnect(2, n + 1);
+      n += 1;
+
+      for (let i = 0; i < pparLoops; i++) {
+        const top = n;
+        n = this.buildStraight(n, 1);
+        for (let j = 0; j < ppparLoops; j++) {
+          n = this.buildBaseLoop(n);
+        }
+        const bottom = this.buildStraight(n, 1);
+        this.buildConnect(n, top);
+        n = bottom;
+      }
+      this.buildConnect(n, 1);
+    }
+  }
+
+  addDummyLoops(numDummyLoops: i32): void {
+    for (let dummyloop = 0; dummyloop < numDummyLoops; dummyloop++) {
+      this.findLoops(this.lsg);
+    }
+  }
+
+  findLoops(loopStructure: LoopStructureGraph): void {
+    const finder = new HavlakLoopFinder(this.cfg, loopStructure);
+    finder.findLoops();
+  }
+
+  constructSimpleCFG(): void {
+    this.cfg.createNode(0);
+    this.buildBaseLoop(0);
+    this.cfg.createNode(1);
+    createEdge(this.cfg, 0, 2);
+  }
+}
+
+function verify(loops: i32, nodes: i32, innerIterations: i32): bool {
+  if (innerIterations === 15000) {
+    return loops === 46602 && nodes === 5213;
+  }
+  if (innerIterations === 1500) {
+    return loops === 6102 && nodes === 5213;
+  }
+  if (innerIterations === 150) {
+    return loops === 2052 && nodes === 5213;
+  }
+  if (innerIterations === 15) {
+    return loops === 1647 && nodes === 5213;
+  }
+  if (innerIterations === 1) {
+    return loops === 1605 && nodes === 5213;
+  }
+  return false;
+}
+
+@host export function run(n: i32): u32 {
+  const app = new LoopTesterApp();
+  app.main(n, 50, 10, 10, 5);
+  return verify(app.numLoops, app.numNodes, n) ? 1u32 : 0u32;
+}
+
+export function main(): void {}

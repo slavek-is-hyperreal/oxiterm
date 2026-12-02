@@ -107,12 +107,18 @@ pub struct Wasmi {
     wasm: Vec<u8>,
     n: i32,
     rt: Option<oxiscript_runtime::Runtime>,
+    metered: bool,
 }
 
 impl Wasmi {
     pub fn new(wasm: Vec<u8>, n: i32) -> Wasmi {
-        let limits = oxiscript_runtime::Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: 8192, max_module_bytes: 16 << 20, ..Default::default() };
-        Wasmi { host: oxiscript_runtime::Host::new(limits), wasm, n, rt: None }
+        Wasmi::with_metering(wasm, n, true)
+    }
+
+    /// `metered = false`: the engine is built without fuel metering (D-50: the cost of metering).
+    pub fn with_metering(wasm: Vec<u8>, n: i32, metered: bool) -> Wasmi {
+        let limits = oxiscript_runtime::Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: 8192, max_module_bytes: 16 << 20, bench_no_fuel_metering: !metered, ..Default::default() };
+        Wasmi { host: oxiscript_runtime::Host::new(limits), wasm, n, rt: None, metered }
     }
 }
 
@@ -130,7 +136,7 @@ impl Runner for Wasmi {
         }
     }
     fn metrics(&mut self) -> Option<(u64, u64)> {
-        self.rt.as_ref().map(|r| (r.last_fuel_used(), r.memory_pages() as u64))
+        self.rt.as_ref().map(|r| (if self.metered { r.last_fuel_used() } else { 0 }, r.memory_pages() as u64))
     }
 }
 

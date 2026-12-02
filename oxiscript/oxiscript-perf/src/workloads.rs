@@ -50,19 +50,33 @@ pub struct Workload {
     pub n_quick: i32,
     /// There is a C twin (the stdlib-track map has none: C has no standard hash map).
     pub has_c: bool,
+    /// There is a Rust twin `main.rs` (our port; the AWFY macro benchmarks have none).
+    pub has_rust: bool,
     /// What `n` means.
     pub n_meaning: &'static str,
 }
 
 pub const WORKLOADS: &[Workload] = &[
-    Workload { id: "awfy_mandelbrot", origin: Origin::Awfy, title: "AWFY Mandelbrot", track: Track::Base, n: 500, n_quick: 50, has_c: true, n_meaning: "image size (upstream verifies 500 -> 191)" },
-    Workload { id: "awfy_sieve", origin: Origin::Awfy, title: "AWFY Sieve", track: Track::Base, n: 500, n_quick: 10, has_c: true, n_meaning: "sieves of 5000 (669 primes each)" },
-    Workload { id: "sort", origin: Origin::Own, title: "merge sort", track: Track::Base, n: 60_000, n_quick: 500, has_c: true, n_meaning: "i32 keys" },
-    Workload { id: "map_set", origin: Origin::Own, title: "Map/Set churn", track: Track::Stdlib, n: 20_000, n_quick: 200, has_c: false, n_meaning: "inserts, lookups, removals each" },
-    Workload { id: "string_template", origin: Origin::Own, title: "string template", track: Track::Base, n: 12_000, n_quick: 100, has_c: true, n_meaning: "rows" },
-    Workload { id: "json_tokenize", origin: Origin::Own, title: "JSON tokenizer", track: Track::Base, n: 6_000, n_quick: 50, has_c: true, n_meaning: "records (about 80 bytes each)" },
-    Workload { id: "tree", origin: Origin::Own, title: "tree alloc/walk", track: Track::Base, n: 13, n_quick: 6, has_c: true, n_meaning: "tree depth (8 trees)" },
-    Workload { id: "matmul", origin: Origin::Own, title: "matmul f64", track: Track::Base, n: 100, n_quick: 12, has_c: true, n_meaning: "matrix dimension" },
+    Workload { id: "awfy_mandelbrot", origin: Origin::Awfy, title: "AWFY Mandelbrot", track: Track::Base, n: 500, n_quick: 50, has_c: true, has_rust: true, n_meaning: "image size (upstream verifies 500 -> 191)" },
+    Workload { id: "awfy_sieve", origin: Origin::Awfy, title: "AWFY Sieve", track: Track::Base, n: 500, n_quick: 10, has_c: true, has_rust: true, n_meaning: "sieves of 5000 (669 primes each)" },
+    Workload { id: "awfy_bounce", origin: Origin::Awfy, title: "AWFY Bounce", track: Track::Base, n: 150, n_quick: 3, has_c: false, has_rust: false, n_meaning: "benchmark() runs (100 balls, 50 steps; upstream verifies 1331 bounces each)" },
+    Workload { id: "awfy_list", origin: Origin::Awfy, title: "AWFY List", track: Track::Base, n: 15, n_quick: 3, has_c: false, has_rust: false, n_meaning: "benchmark() runs (upstream verifies a list of length 10)" },
+    Workload { id: "awfy_nbody", origin: Origin::Awfy, title: "AWFY NBody", track: Track::Base, n: 250_000, n_quick: 1, has_c: false, has_rust: false, n_meaning: "advance steps (upstream verifies the energy for 1 and 250000 only; checksum 1 = verified)" },
+    Workload { id: "awfy_permute", origin: Origin::Awfy, title: "AWFY Permute", track: Track::Base, n: 150, n_quick: 3, has_c: false, has_rust: false, n_meaning: "benchmark() runs (upstream verifies 8660 calls each)" },
+    Workload { id: "awfy_queens", origin: Origin::Awfy, title: "AWFY Queens", track: Track::Base, n: 150, n_quick: 3, has_c: false, has_rust: false, n_meaning: "benchmark() runs (ten 8-queens solves each, verified true)" },
+    Workload { id: "awfy_storage", origin: Origin::Awfy, title: "AWFY Storage", track: Track::Base, n: 13, n_quick: 3, has_c: false, has_rust: false, n_meaning: "benchmark() runs (tree of 5461 arrays; upstream verifies the count)" },
+    Workload { id: "awfy_towers", origin: Origin::Awfy, title: "AWFY Towers", track: Track::Base, n: 20, n_quick: 3, has_c: false, has_rust: false, n_meaning: "benchmark() runs (13 disks, upstream verifies 8191 moves)" },
+    Workload { id: "awfy_richards", origin: Origin::Awfy, title: "AWFY Richards", track: Track::Base, n: 1, n_quick: 1, has_c: false, has_rust: false, n_meaning: "benchmark() runs (OS scheduler simulation, verified upstream-side)" },
+    Workload { id: "awfy_deltablue", origin: Origin::Awfy, title: "AWFY DeltaBlue", track: Track::Base, n: 2000, n_quick: 5, has_c: false, has_rust: false, n_meaning: "chain/projection test size (upstream innerBenchmarkLoop)" },
+    Workload { id: "awfy_havlak", origin: Origin::Awfy, title: "AWFY Havlak", track: Track::Base, n: 1, n_quick: 1, has_c: false, has_rust: false, n_meaning: "inner iterations (loop recognition)" },
+    Workload { id: "awfy_json", origin: Origin::Awfy, title: "AWFY Json", track: Track::Base, n: 10, n_quick: 1, has_c: false, has_rust: false, n_meaning: "benchmark() runs (parse a fixed document, verified)" },
+    Workload { id: "awfy_cd", origin: Origin::Awfy, title: "AWFY CD", track: Track::Base, n: 10, n_quick: 2, has_c: false, has_rust: false, n_meaning: "aircraft (collision detection frames)" },
+    Workload { id: "sort", origin: Origin::Own, title: "merge sort", track: Track::Base, n: 60_000, n_quick: 500, has_c: true, has_rust: true, n_meaning: "i32 keys" },
+    Workload { id: "map_set", origin: Origin::Own, title: "Map/Set churn", track: Track::Stdlib, n: 20_000, n_quick: 200, has_c: false, has_rust: true, n_meaning: "inserts, lookups, removals each" },
+    Workload { id: "string_template", origin: Origin::Own, title: "string template", track: Track::Base, n: 12_000, n_quick: 100, has_c: true, has_rust: true, n_meaning: "rows" },
+    Workload { id: "json_tokenize", origin: Origin::Own, title: "JSON tokenizer", track: Track::Base, n: 6_000, n_quick: 50, has_c: true, has_rust: true, n_meaning: "records (about 80 bytes each)" },
+    Workload { id: "tree", origin: Origin::Own, title: "tree alloc/walk", track: Track::Base, n: 13, n_quick: 6, has_c: true, has_rust: true, n_meaning: "tree depth (8 trees)" },
+    Workload { id: "matmul", origin: Origin::Own, title: "matmul f64", track: Track::Base, n: 100, n_quick: 12, has_c: true, has_rust: true, n_meaning: "matrix dimension" },
 ];
 
 pub fn find(id: &str) -> Option<&'static Workload> {
@@ -157,9 +171,10 @@ mod tests {
     #[test]
     fn every_workload_has_all_sources() {
         for w in WORKLOADS {
-            for f in ["main.oxs", "main.js", "main.rs"] {
+            for f in ["main.oxs", "main.js"] {
                 assert!(suite_file(w.id, f).exists(), "{} {}", w.id, f);
             }
+            assert_eq!(suite_file(w.id, "main.rs").exists(), w.has_rust, "{}", w.id);
             assert_eq!(suite_file(w.id, "main.c").exists(), w.has_c, "{}", w.id);
             if w.origin == Origin::Awfy {
                 assert!(suite_file(w.id, "upstream/PIN").exists(), "{}: vendored upstream JS must carry its PIN file", w.id);

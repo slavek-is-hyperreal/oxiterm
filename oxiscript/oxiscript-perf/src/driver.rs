@@ -16,6 +16,8 @@ pub const RUNTIME_MODE: &str = "linked";
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Engine {
     Wasmi,
+    /// wasmi built without fuel metering (D-50: what does metering cost). Measurement only.
+    WasmiNoFuel,
     Wasmtime,
     Native,
     Node,
@@ -27,10 +29,11 @@ pub enum Engine {
 }
 
 impl Engine {
-    pub const ALL: [Engine; 7] = [Engine::Wasmi, Engine::Wasmtime, Engine::W2c2, Engine::W2c2Unchecked, Engine::Native, Engine::Node, Engine::C];
+    pub const ALL: [Engine; 8] = [Engine::Wasmi, Engine::WasmiNoFuel, Engine::Wasmtime, Engine::W2c2, Engine::W2c2Unchecked, Engine::Native, Engine::Node, Engine::C];
     pub fn id(self) -> &'static str {
         match self {
             Engine::Wasmi => "oxiscript-wasmi",
+            Engine::WasmiNoFuel => "oxiscript-wasmi-nofuel",
             Engine::Wasmtime => "oxiscript-wasmtime",
             Engine::Native => "rust-native",
             Engine::Node => "js-node",
@@ -41,7 +44,7 @@ impl Engine {
     }
     pub fn language(self) -> &'static str {
         match self {
-            Engine::Wasmi | Engine::Wasmtime | Engine::W2c2 | Engine::W2c2Unchecked => "oxiscript",
+            Engine::Wasmi | Engine::WasmiNoFuel | Engine::Wasmtime | Engine::W2c2 | Engine::W2c2Unchecked => "oxiscript",
             Engine::Native => "rust",
             Engine::Node => "javascript",
             Engine::C => "c",
@@ -129,8 +132,8 @@ fn spawn(cfg: &Config, exe: &Path, e: Engine, w: &Workload, n: i32, art: &Artifa
         v.push(cfg.min_iter_ms.to_string());
     };
     let mut cmd = match e {
-        Engine::Wasmi | Engine::Wasmtime | Engine::Native => {
-            let mut a = vec!["exec".to_string(), "--engine".into(), if e == Engine::Wasmi { "wasmi" } else if e == Engine::Wasmtime { "wasmtime" } else { "native" }.into()];
+        Engine::Wasmi | Engine::WasmiNoFuel | Engine::Wasmtime | Engine::Native => {
+            let mut a = vec!["exec".to_string(), "--engine".into(), match e { Engine::Wasmi => "wasmi", Engine::WasmiNoFuel => "wasmi-nofuel", Engine::Wasmtime => "wasmtime", _ => "native" }.into()];
             a.push("--workload".into());
             a.push(w.id.into());
             if let Some(p) = &art.wasm {
@@ -220,6 +223,7 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
     for e in Engine::ALL {
         let (ok, note) = match e {
             Engine::Wasmi | Engine::Native => (true, "built in"),
+            Engine::WasmiNoFuel => (true, "built in, wasmi without fuel metering (cost of metering, D-50)"),
             Engine::Wasmtime => (cfg!(feature = "wasmtime"), if cfg!(feature = "wasmtime") { "wasmtime crate" } else { "unavailable: built with --no-default-features" }),
             Engine::W2c2 | Engine::W2c2Unchecked => match &w2c2_tc {
                 Ok(_) => (true, "w2c2 + cc -O2 (wall time only, no fuel)"),
@@ -259,7 +263,7 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
         std::fs::write(&path, &wasm).map_err(|e| e.to_string())?;
         let t = times.clone();
         let steady = median_f(&mut t[1..].to_vec());
-        for e in [Engine::Wasmi, Engine::Wasmtime] {
+        for e in [Engine::Wasmi, Engine::WasmiNoFuel, Engine::Wasmtime] {
             emit(json!({ "kind": "artifact", "benchmark": w.id, "engine": e.id(), "artifact": "wasm", "artifact_bytes": wasm.len(), "compile_ms_first": times[0], "compile_ms_median": steady, "compile_note": "oxiscript compile_source in-process (check+lower+codegen+validate), first call and median of the rest" }))?;
         }
         let mut c_bin = None;
@@ -343,7 +347,7 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
     let mut plan_cells: Vec<Value> = vec![];
     for (wi, (w, art)) in arts.iter().enumerate() {
         for (ei, e) in engines.iter().enumerate() {
-            if (*e == Engine::C && art.c_bin.is_none()) || (*e == Engine::W2c2 && art.w2c2_bin.is_none()) || (*e == Engine::W2c2Unchecked && art.w2c2_unchecked_bin.is_none()) {
+            if (*e == Engine::C && art.c_bin.is_none()) || (*e == Engine::Native && !w.has_rust) || (*e == Engine::W2c2 && art.w2c2_bin.is_none()) || (*e == Engine::W2c2Unchecked && art.w2c2_unchecked_bin.is_none()) {
                 continue;
             }
             let cell = if let Some((inv, it)) = cfg.fixed { (inv, it) } else {

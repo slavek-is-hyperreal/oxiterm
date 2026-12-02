@@ -1,0 +1,859 @@
+// OxiPerf awfy_deltablue: port of the Are We Fast Yet DeltaBlue (upstream deltablue.js, pinned in upstream/PIN,
+// fetched at run time, not committed: see PIN). run(n) = AWFY's innerBenchmarkLoop(n): chainTest(n) then
+// projectionTest(n), whose own checks decide the result. Checksum 1 = every check passed, 0 = one failed.
+// Deviations (see the suite README):
+//  * no `extends`, no interface-typed values: AbstractConstraint/BinaryConstraint/UnaryConstraint/
+//    EditConstraint/StayConstraint/EqualityConstraint/ScaleConstraint are ONE class Constraint with a `kind`
+//    and a `switch` in every method; unary constraints keep their output in `v1`; the unused variable slots hold
+//    a shared sentinel Variable instead of null; direction is 0 (null), 1 (forward), 2 (backward).
+//  * som's Vector is ported (generic, without `remove`: `===` is not defined on a type parameter, so removing a
+//    constraint is a function over Vector<Constraint>); Plan is a Vector<Constraint> plus a function.
+//  * som's IdentityDictionary is ported keyed by Sym (identity `===` on the concrete class); resize is omitted
+//    (8 entries never exceed the 16 buckets).
+//  * the lambdas upstream passes to forEach/inputsDo/inputsHasOne/constraintsConsuming are written as loops.
+//  * `throw` becomes the Planner's `failed` flag; unused propagateFrom is omitted; Vector.sort is ported with a
+//    real swap (upstream's swap throws "Not Implemented"; the benchmark never sorts more than one element).
+//  * variable values are f64, as JavaScript numbers.
+
+const INITIAL_SIZE: i32 = 10;
+const INITIAL_CAPACITY: i32 = 16;
+
+// ---- som.Vector ----
+
+class Vector<T> {
+  storage: (T | null)[] = [];
+  firstIdx: i32 = 0;
+  lastIdx: i32 = 0;
+
+  constructor(size: i32) {
+    for (let i = 0; i < size; i++) {
+      this.storage.push(null);
+    }
+  }
+
+  at(idx: i32): T | null {
+    if (idx >= this.storage.length) {
+      return null;
+    }
+    return this.storage[idx];
+  }
+
+  append(elem: T): void {
+    if (this.storage.length === 0) {
+      for (let i = 0; i < INITIAL_SIZE; i++) {
+        this.storage.push(null);
+      }
+    } else if (this.lastIdx >= this.storage.length) {
+      // copy storage to comply with the AWFY rules, doubling its length
+      const old = this.storage;
+      const newLength = old.length * 2;
+      const copy: (T | null)[] = [];
+      for (let i = 0; i < newLength; i++) {
+        copy.push(i < old.length ? old[i] : null);
+      }
+      this.storage = copy;
+    }
+    this.storage[this.lastIdx] = elem;
+    this.lastIdx += 1;
+  }
+
+  isEmpty(): bool {
+    return this.lastIdx === this.firstIdx;
+  }
+
+  removeFirst(): T | null {
+    if (this.isEmpty()) {
+      return null;
+    }
+    this.firstIdx += 1;
+    return this.storage[this.firstIdx - 1];
+  }
+
+  size(): i32 {
+    return this.lastIdx - this.firstIdx;
+  }
+
+  capacity(): i32 {
+    return this.storage.length;
+  }
+}
+
+function vectorWith<T>(elem: T): Vector<T> {
+  const v = new Vector<T>(1);
+  v.append(elem);
+  return v;
+}
+
+// ---- som.IdentityDictionary keyed by Sym ----
+
+class Sym {
+  hash: i32;
+
+  constructor(hash: i32) {
+    this.hash = hash;
+  }
+}
+
+class DictEntry<V> {
+  hash: i32;
+  key: Sym;
+  value: V;
+  next: DictEntry<V> | null;
+
+  constructor(hash: i32, key: Sym, value: V, next: DictEntry<V> | null) {
+    this.hash = hash;
+    this.key = key;
+    this.value = value;
+    this.next = next;
+  }
+}
+
+function hashFn(key: Sym): i32 {
+  const hash = key.hash;
+  return hash ^ (hash >> 16);
+}
+
+class Dict<V> {
+  buckets: (DictEntry<V> | null)[] = [];
+  size: i32 = 0;
+
+  constructor() {
+    for (let i = 0; i < INITIAL_CAPACITY; i++) {
+      this.buckets.push(null);
+    }
+  }
+
+  getBucketIdx(hash: i32): i32 {
+    return (this.buckets.length - 1) & hash;
+  }
+
+  at(key: Sym): V | null {
+    const hash = hashFn(key);
+    let e = this.buckets[this.getBucketIdx(hash)];
+    while (e !== null) {
+      if (e.hash === hash && e.key === key) {
+        return e.value;
+      }
+      e = e.next;
+    }
+    return null;
+  }
+
+  atPut(key: Sym, value: V): void {
+    const hash = hashFn(key);
+    const i = this.getBucketIdx(hash);
+    const current = this.buckets[i];
+    if (current === null) {
+      this.buckets[i] = new DictEntry<V>(hash, key, value, null);
+      this.size += 1;
+    } else {
+      let cur: DictEntry<V> = current;
+      let done = false;
+      while (!done) {
+        if (cur.hash === hash && cur.key === key) {
+          cur.value = value;
+          done = true;
+        } else {
+          const nx = cur.next;
+          if (nx === null) {
+            this.size += 1;
+            cur.next = new DictEntry<V>(hash, key, value, null);
+            done = true;
+          } else {
+            cur = nx;
+          }
+        }
+      }
+    }
+  }
+
+  getKeys(): Vector<Sym> {
+    const keys = new Vector<Sym>(this.size);
+    for (let i = 0; i < this.buckets.length; i++) {
+      let current = this.buckets[i];
+      while (current !== null) {
+        keys.append(current.key);
+        current = current.next;
+      }
+    }
+    return keys;
+  }
+}
+
+// ---- strengths ----
+
+const ABSOLUTE_STRONGEST: Sym = new Sym(0);
+const REQUIRED: Sym = new Sym(1);
+const STRONG_PREFERRED: Sym = new Sym(2);
+const PREFERRED: Sym = new Sym(3);
+const STRONG_DEFAULT: Sym = new Sym(4);
+const DEFAULT: Sym = new Sym(5);
+const WEAK_DEFAULT: Sym = new Sym(6);
+const ABSOLUTE_WEAKEST: Sym = new Sym(7);
+
+function createStrengthTable(): Dict<i32> {
+  const t = new Dict<i32>();
+  t.atPut(ABSOLUTE_STRONGEST, -10000);
+  t.atPut(REQUIRED, -800);
+  t.atPut(STRONG_PREFERRED, -600);
+  t.atPut(PREFERRED, -400);
+  t.atPut(STRONG_DEFAULT, -200);
+  t.atPut(DEFAULT, 0);
+  t.atPut(WEAK_DEFAULT, 500);
+  t.atPut(ABSOLUTE_WEAKEST, 10000);
+  return t;
+}
+
+const strengthTable: Dict<i32> = createStrengthTable();
+
+class Strength {
+  arithmeticValue: i32;
+
+  constructor(symbolicValue: Sym) {
+    this.arithmeticValue = strengthTable.at(symbolicValue) ?? 0;
+  }
+
+  sameAs(s: Strength): bool {
+    return this.arithmeticValue === s.arithmeticValue;
+  }
+
+  stronger(s: Strength): bool {
+    return this.arithmeticValue < s.arithmeticValue;
+  }
+
+  weaker(s: Strength): bool {
+    return this.arithmeticValue > s.arithmeticValue;
+  }
+
+  weakest(s: Strength): Strength {
+    return s.weaker(this) ? s : this;
+  }
+}
+
+function createStrengthConstants(): Dict<Strength> {
+  const c = new Dict<Strength>();
+  const keys = strengthTable.getKeys();
+  for (let i = keys.firstIdx; i < keys.lastIdx; i++) {
+    const k = keys.storage[i];
+    if (k !== null) {
+      c.atPut(k, new Strength(k));
+    }
+  }
+  return c;
+}
+
+const strengthConstant: Dict<Strength> = createStrengthConstants();
+
+function strengthOf(sym: Sym): Strength {
+  return strengthConstant.at(sym) ?? new Strength(sym);
+}
+
+const absoluteWeakest: Strength = strengthOf(ABSOLUTE_WEAKEST);
+const requiredStrength: Strength = strengthOf(REQUIRED);
+
+// ---- variables and constraints ----
+
+class Variable {
+  value: f64 = 0.0;
+  constraints: Vector<Constraint> = new Vector<Constraint>(2);
+  determinedBy: Constraint | null = null;
+  walkStrength: Strength = absoluteWeakest;
+  stay: bool = true;
+  mark: i32 = 0;
+
+  addConstraint(c: Constraint): void {
+    this.constraints.append(c);
+  }
+
+  removeConstraint(c: Constraint): void {
+    removeFrom(this.constraints, c);
+    const d = this.determinedBy;
+    if (d !== null && d === c) {
+      this.determinedBy = null;
+    }
+  }
+}
+
+function variableValue(aValue: f64): Variable {
+  const v = new Variable();
+  v.value = aValue;
+  return v;
+}
+
+// som's Vector.remove for constraints: a new array of the same capacity without the element
+function removeFrom(vec: Vector<Constraint>, obj: Constraint): bool {
+  if (vec.storage.length === 0 || vec.isEmpty()) {
+    return false;
+  }
+  const newArray: (Constraint | null)[] = [];
+  for (let i = 0; i < vec.capacity(); i++) {
+    newArray.push(null);
+  }
+  let newLast = 0;
+  let found = false;
+  for (let i = vec.firstIdx; i < vec.lastIdx; i++) {
+    const it = vec.storage[i];
+    if (it !== null) {
+      if (it === obj) {
+        found = true;
+      } else {
+        newArray[newLast] = it;
+        newLast += 1;
+      }
+    }
+  }
+  vec.storage = newArray;
+  vec.lastIdx = newLast;
+  vec.firstIdx = 0;
+  return found;
+}
+
+const NO_VAR: Variable = new Variable();
+
+const EDIT: i32 = 0;
+const STAY: i32 = 1;
+const EQUALITY: i32 = 2;
+const SCALE: i32 = 3;
+
+const FORWARD: i32 = 1;
+const BACKWARD: i32 = 2;
+
+class Constraint {
+  kind: i32;
+  strength: Strength;
+  v1: Variable;
+  v2: Variable;
+  scale: Variable;
+  offset: Variable;
+  direction: i32 = 0;
+  satisfied: bool = false;
+
+  constructor(kind: i32, v1: Variable, v2: Variable, scale: Variable, offset: Variable, strengthSym: Sym) {
+    this.kind = kind;
+    this.strength = strengthOf(strengthSym);
+    this.v1 = v1;
+    this.v2 = v2;
+    this.scale = scale;
+    this.offset = offset;
+  }
+
+  isUnary(): bool {
+    return this.kind === EDIT || this.kind === STAY;
+  }
+
+  isInput(): bool {
+    return this.kind === EDIT;
+  }
+
+  isSatisfied(): bool {
+    if (this.isUnary()) {
+      return this.satisfied;
+    }
+    return this.direction !== 0;
+  }
+
+  addConstraint(planner: Planner): void {
+    this.addToGraph();
+    planner.incrementalAdd(this);
+  }
+
+  destroyConstraint(planner: Planner): void {
+    if (this.isSatisfied()) {
+      planner.incrementalRemove(this);
+    }
+    this.removeFromGraph();
+  }
+
+  addToGraph(): void {
+    this.v1.addConstraint(this);
+    if (this.isUnary()) {
+      this.satisfied = false;
+      return;
+    }
+    this.v2.addConstraint(this);
+    if (this.kind === SCALE) {
+      this.scale.addConstraint(this);
+      this.offset.addConstraint(this);
+    }
+    this.direction = 0;
+  }
+
+  removeFromGraph(): void {
+    this.v1.removeConstraint(this);
+    if (this.isUnary()) {
+      this.satisfied = false;
+      return;
+    }
+    this.v2.removeConstraint(this);
+    if (this.kind === SCALE) {
+      this.scale.removeConstraint(this);
+      this.offset.removeConstraint(this);
+    }
+    this.direction = 0;
+  }
+
+  inputsKnown(mark: i32): bool {
+    if (this.isUnary()) {
+      return true;
+    }
+    const v = this.direction === FORWARD ? this.v1 : this.v2;
+    return v.mark === mark || v.stay || v.determinedBy === null;
+  }
+
+  chooseMethod(mark: i32): void {
+    if (this.isUnary()) {
+      this.satisfied = this.v1.mark !== mark && this.strength.stronger(this.v1.walkStrength);
+      return;
+    }
+    if (this.v1.mark === mark) {
+      if (this.v2.mark !== mark && this.strength.stronger(this.v2.walkStrength)) {
+        this.direction = FORWARD;
+      } else {
+        this.direction = 0;
+      }
+      return;
+    }
+    if (this.v2.mark === mark) {
+      if (this.v1.mark !== mark && this.strength.stronger(this.v1.walkStrength)) {
+        this.direction = BACKWARD;
+      } else {
+        this.direction = 0;
+      }
+      return;
+    }
+    // neither variable is marked, so we have a choice
+    if (this.v1.walkStrength.weaker(this.v2.walkStrength)) {
+      if (this.strength.stronger(this.v1.walkStrength)) {
+        this.direction = BACKWARD;
+      } else {
+        this.direction = 0;
+      }
+      return;
+    }
+    if (this.strength.stronger(this.v2.walkStrength)) {
+      this.direction = FORWARD;
+    } else {
+      this.direction = 0;
+    }
+  }
+
+  inputsMark(mark: i32): void {
+    if (this.isUnary()) {
+      return;
+    }
+    if (this.direction === FORWARD) {
+      this.v1.mark = mark;
+    } else {
+      this.v2.mark = mark;
+    }
+    if (this.kind === SCALE) {
+      this.scale.mark = mark;
+      this.offset.mark = mark;
+    }
+  }
+
+  markUnsatisfied(): void {
+    if (this.isUnary()) {
+      this.satisfied = false;
+    } else {
+      this.direction = 0;
+    }
+  }
+
+  getOutput(): Variable {
+    if (this.isUnary()) {
+      return this.v1;
+    }
+    return this.direction === FORWARD ? this.v2 : this.v1;
+  }
+
+  execute(): void {
+    if (this.kind === EQUALITY) {
+      if (this.direction === FORWARD) {
+        this.v2.value = this.v1.value;
+      } else {
+        this.v1.value = this.v2.value;
+      }
+    } else if (this.kind === SCALE) {
+      if (this.direction === FORWARD) {
+        this.v2.value = this.v1.value * this.scale.value + this.offset.value;
+      } else {
+        this.v1.value = (this.v2.value - this.offset.value) / this.scale.value;
+      }
+    }
+  }
+
+  recalculate(): void {
+    if (this.isUnary()) {
+      this.v1.walkStrength = this.strength;
+      this.v1.stay = !this.isInput();
+      if (this.v1.stay) {
+        this.execute();
+      }
+      return;
+    }
+    let ihn = this.v2;
+    let out = this.v1;
+    if (this.direction === FORWARD) {
+      ihn = this.v1;
+      out = this.v2;
+    }
+    out.walkStrength = this.strength.weakest(ihn.walkStrength);
+    if (this.kind === SCALE) {
+      out.stay = ihn.stay && this.scale.stay && this.offset.stay;
+    } else {
+      out.stay = ihn.stay;
+    }
+    if (out.stay) {
+      this.execute();
+    }
+  }
+
+  satisfy(mark: i32, planner: Planner): Constraint | null {
+    let overridden: Constraint | null = null;
+    this.chooseMethod(mark);
+
+    if (this.isSatisfied()) {
+      // constraint can be satisfied; mark inputs to allow cycle detection in addPropagate
+      this.inputsMark(mark);
+
+      const out = this.getOutput();
+      overridden = out.determinedBy;
+      if (overridden !== null) {
+        overridden.markUnsatisfied();
+      }
+      out.determinedBy = this;
+      if (!planner.addPropagate(this, mark)) {
+        planner.failed = true;
+      }
+      out.mark = mark;
+    } else {
+      overridden = null;
+      if (this.strength.sameAs(requiredStrength)) {
+        planner.failed = true;
+      }
+    }
+    return overridden;
+  }
+}
+
+function makeEdit(v: Variable, strength: Sym, planner: Planner): Constraint {
+  const c = new Constraint(EDIT, v, NO_VAR, NO_VAR, NO_VAR, strength);
+  c.addConstraint(planner);
+  return c;
+}
+
+function makeStay(v: Variable, strength: Sym, planner: Planner): Constraint {
+  const c = new Constraint(STAY, v, NO_VAR, NO_VAR, NO_VAR, strength);
+  c.addConstraint(planner);
+  return c;
+}
+
+function makeEquality(v1: Variable, v2: Variable, strength: Sym, planner: Planner): Constraint {
+  const c = new Constraint(EQUALITY, v1, v2, NO_VAR, NO_VAR, strength);
+  c.addConstraint(planner);
+  return c;
+}
+
+function makeScale(src: Variable, scale: Variable, offset: Variable, dest: Variable, strength: Sym, planner: Planner): Constraint {
+  const c = new Constraint(SCALE, src, dest, scale, offset, strength);
+  c.addConstraint(planner);
+  return c;
+}
+
+// som's Vector.sort (the quicksort variant), with a real swap
+function swapAt(v: Vector<Constraint>, i: i32, j: i32): void {
+  const t = v.storage[i];
+  v.storage[i] = v.storage[j];
+  v.storage[j] = t;
+}
+
+function strongerAt(a: Constraint | null, b: Constraint | null): bool {
+  if (a === null || b === null) {
+    return false;
+  }
+  return a.strength.stronger(b.strength);
+}
+
+function sortRange(v: Vector<Constraint>, i: i32, j: i32): void {
+  const n = j + 1 - i;
+  if (n <= 1) {
+    return;
+  }
+  let di = v.storage[i];
+  let dj = v.storage[j];
+
+  if (strongerAt(di, dj)) {
+    swapAt(v, i, j);
+    const tt = di;
+    di = dj;
+    dj = tt;
+  }
+
+  if (n > 2) {
+    const ij = (i + j) / 2;
+    let dij = v.storage[ij];
+
+    if (!strongerAt(di, dij)) {
+      if (!strongerAt(dij, dj)) {
+        swapAt(v, j, ij);
+        dij = dj;
+      }
+    } else {
+      swapAt(v, i, ij);
+      dij = di;
+    }
+
+    if (n > 3) {
+      let k = i;
+      let l = j - 1;
+      let going = true;
+      while (going) {
+        while (k <= l && strongerAt(dij, v.storage[l])) {
+          l -= 1;
+        }
+        k += 1;
+        while (k <= l && strongerAt(v.storage[k], dij)) {
+          k += 1;
+        }
+        if (k > l) {
+          going = false;
+        } else {
+          swapAt(v, k, l);
+        }
+      }
+      sortRange(v, i, l);
+      sortRange(v, k, j);
+    }
+  }
+}
+
+class Planner {
+  currentMark: i32 = 1;
+  failed: bool = false;
+
+  newMark(): i32 {
+    this.currentMark += 1;
+    return this.currentMark;
+  }
+
+  incrementalAdd(c: Constraint): void {
+    const mark = this.newMark();
+    let overridden = c.satisfy(mark, this);
+    while (overridden !== null) {
+      overridden = overridden.satisfy(mark, this);
+    }
+  }
+
+  incrementalRemove(c: Constraint): void {
+    const out = c.getOutput();
+    c.markUnsatisfied();
+    c.removeFromGraph();
+
+    const unsatisfied = this.removePropagateFrom(out);
+    for (let i = unsatisfied.firstIdx; i < unsatisfied.lastIdx; i++) {
+      const u = unsatisfied.storage[i];
+      if (u !== null) {
+        this.incrementalAdd(u);
+      }
+    }
+  }
+
+  extractPlanFromConstraints(constraints: Vector<Constraint>): Vector<Constraint> {
+    const sources = new Vector<Constraint>(0);
+    for (let i = constraints.firstIdx; i < constraints.lastIdx; i++) {
+      const c = constraints.storage[i];
+      if (c !== null && c.isInput() && c.isSatisfied()) {
+        sources.append(c);
+      }
+    }
+    return this.makePlan(sources);
+  }
+
+  makePlan(sources: Vector<Constraint>): Vector<Constraint> {
+    const mark = this.newMark();
+    const plan = new Vector<Constraint>(15);
+    const todo = sources;
+
+    while (!todo.isEmpty()) {
+      const c = todo.removeFirst();
+      if (c !== null && c.getOutput().mark !== mark && c.inputsKnown(mark)) {
+        // not in plan already and eligible for inclusion
+        plan.append(c);
+        c.getOutput().mark = mark;
+        this.addConstraintsConsumingTo(c.getOutput(), todo);
+      }
+    }
+    return plan;
+  }
+
+  addConstraintsConsumingTo(v: Variable, coll: Vector<Constraint>): void {
+    const determiningC = v.determinedBy;
+    const cs = v.constraints;
+    for (let i = cs.firstIdx; i < cs.lastIdx; i++) {
+      const c = cs.storage[i];
+      if (c !== null && (determiningC === null || c !== determiningC) && c.isSatisfied()) {
+        coll.append(c);
+      }
+    }
+  }
+
+  addPropagate(c: Constraint, mark: i32): bool {
+    const todo = vectorWith<Constraint>(c);
+    while (!todo.isEmpty()) {
+      const d = todo.removeFirst();
+      if (d !== null) {
+        if (d.getOutput().mark === mark) {
+          this.incrementalRemove(c);
+          return false;
+        }
+        d.recalculate();
+        this.addConstraintsConsumingTo(d.getOutput(), todo);
+      }
+    }
+    return true;
+  }
+
+  change(v: Variable, newValue: f64): void {
+    const editC = makeEdit(v, PREFERRED, this);
+    const editV = vectorWith<Constraint>(editC);
+    const plan = this.extractPlanFromConstraints(editV);
+
+    for (let i = 0; i < 10; i++) {
+      v.value = newValue;
+      for (let k = plan.firstIdx; k < plan.lastIdx; k++) {
+        const pc = plan.storage[k];
+        if (pc !== null) {
+          pc.execute();
+        }
+      }
+    }
+    editC.destroyConstraint(this);
+  }
+
+  removePropagateFrom(out: Variable): Vector<Constraint> {
+    const unsatisfied = new Vector<Constraint>(0);
+
+    out.determinedBy = null;
+    out.walkStrength = absoluteWeakest;
+    out.stay = true;
+
+    const todo = vectorWith<Variable>(out);
+
+    while (!todo.isEmpty()) {
+      const v = todo.removeFirst();
+      if (v !== null) {
+        const cs = v.constraints;
+        for (let i = cs.firstIdx; i < cs.lastIdx; i++) {
+          const c = cs.storage[i];
+          if (c !== null && !c.isSatisfied()) {
+            unsatisfied.append(c);
+          }
+        }
+        const determiningC = v.determinedBy;
+        for (let i = cs.firstIdx; i < cs.lastIdx; i++) {
+          const c = cs.storage[i];
+          if (c !== null && (determiningC === null || c !== determiningC) && c.isSatisfied()) {
+            c.recalculate();
+            todo.append(c.getOutput());
+          }
+        }
+      }
+    }
+
+    if (unsatisfied.size() > 0) {
+      sortRange(unsatisfied, unsatisfied.firstIdx, unsatisfied.lastIdx - 1);
+    }
+    return unsatisfied;
+  }
+}
+
+function chainTest(n: i32): bool {
+  const planner = new Planner();
+  const vars: Variable[] = [];
+
+  for (let i = 0; i < n + 1; i++) {
+    vars.push(new Variable());
+  }
+
+  // build chain of n equality constraints
+  for (let i = 0; i < n; i++) {
+    makeEquality(vars[i], vars[i + 1], REQUIRED, planner);
+  }
+
+  makeStay(vars[n], STRONG_DEFAULT, planner);
+
+  const editC = makeEdit(vars[0], PREFERRED, planner);
+  const editV = vectorWith<Constraint>(editC);
+  const plan = planner.extractPlanFromConstraints(editV);
+
+  let ok = true;
+  for (let i = 0; i < 100; i++) {
+    vars[0].value = i as f64;
+    for (let k = plan.firstIdx; k < plan.lastIdx; k++) {
+      const pc = plan.storage[k];
+      if (pc !== null) {
+        pc.execute();
+      }
+    }
+    if (vars[n].value !== (i as f64)) {
+      ok = false;
+    }
+  }
+  editC.destroyConstraint(planner);
+  return ok && !planner.failed;
+}
+
+function projectionTest(n: i32): bool {
+  const planner = new Planner();
+  const dests = new Vector<Variable>(0);
+  const scale = variableValue(10.0);
+  const offset = variableValue(1000.0);
+
+  let src = new Variable();
+  let dst = new Variable();
+
+  for (let i = 1; i <= n; i++) {
+    src = variableValue(i as f64);
+    dst = variableValue(i as f64);
+    dests.append(dst);
+    makeStay(src, DEFAULT, planner);
+    makeScale(src, scale, offset, dst, REQUIRED, planner);
+  }
+
+  let ok = true;
+  planner.change(src, 17.0);
+  if (dst.value !== 1170.0) {
+    ok = false;
+  }
+
+  planner.change(dst, 1050.0);
+  if (src.value !== 5.0) {
+    ok = false;
+  }
+
+  planner.change(scale, 5.0);
+  for (let i = 0; i < n - 1; i++) {
+    const d = dests.at(i);
+    if (d === null || d.value !== (((i + 1) * 5 + 1000) as f64)) {
+      ok = false;
+    }
+  }
+
+  planner.change(offset, 2000.0);
+  for (let i = 0; i < n - 1; i++) {
+    const d = dests.at(i);
+    if (d === null || d.value !== (((i + 1) * 5 + 2000) as f64)) {
+      ok = false;
+    }
+  }
+  return ok && !planner.failed;
+}
+
+@host export function run(n: i32): u32 {
+  const a = chainTest(n);
+  const b = projectionTest(n);
+  return a && b ? 1u32 : 0u32;
+}
+
+export function main(): void {}

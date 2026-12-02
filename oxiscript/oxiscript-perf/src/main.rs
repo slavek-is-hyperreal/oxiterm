@@ -50,6 +50,7 @@ fn exec(args: &[String]) -> Result<(), String> {
     let out = match engine.as_str() {
         "native" => child::measure(&mut child::Native { id, n }, warmup, iters, min_ms)?,
         "wasmi" => child::measure(&mut child::Wasmi::new(wasm()?, n), warmup, iters, min_ms)?,
+        "wasmi-nofuel" => child::measure(&mut child::Wasmi::with_metering(wasm()?, n, false), warmup, iters, min_ms)?,
         #[cfg(feature = "wasmtime")]
         "wasmtime" => {
             let mut wt = child::Wt::new(&wasm()?, n)?;

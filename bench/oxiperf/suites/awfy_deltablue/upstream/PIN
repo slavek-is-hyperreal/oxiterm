@@ -1,0 +1,11 @@
+Verbatim copies of the JavaScript port of Are We Fast Yet (Stefan Marr et al.), unmodified.
+Source:  https://github.com/smarr/are-we-fast-yet  benchmarks/JavaScript/
+Commit:  f35aed0a61171594804a44efe9d75f1f35360700 (same pin for every suite)
+The files are not edited; main.js (ours) adapts them to the OxiPerf protocol (run(n) -> u32).
+
+NOT VENDORED. deltablue.js carries no licence header; it points to the terms of Mario Wolczko's Java translation
+(Sun Labs, web.archive.org/web/20050825101121/http://www.sunlabs.com/people/mario/java_benchmarking/), which
+are behind an export-control click-through that cannot be read here. Until the owner clears them
+(roadmap 8.Bench: "DeltaBlue not copied until its old licence terms are cleared"), the file is not committed.
+scripts: `bench/oxiperf/drivers/fetch_restricted_upstream.sh` downloads benchmark.js, som.js and deltablue.js from the
+pinned commit into this directory (git-ignored) before a run; the workflow does this in a step.

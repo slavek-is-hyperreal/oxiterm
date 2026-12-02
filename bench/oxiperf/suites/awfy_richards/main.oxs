@@ -1,0 +1,370 @@
+// OxiPerf awfy_richards: port of the Are We Fast Yet Richards (upstream richards.js, pinned in upstream/PIN).
+// run(n) = n times benchmark() (one scheduler run, verified upstream-side: 23246 packets queued, 9297 holds);
+// the checksum counts the runs that verified.
+// Deviations (see the suite README): no `extends` and no interface-typed values, so the RBObject/TaskState/
+// TaskControlBlock chain is flattened (append is a function; the task-state flags live in TaskControlBlock;
+// TaskState is a plain three-flag value used only to initialise it), the four task data records are one
+// TaskData class holding the union of their fields, and upstream's `throw` in findTask becomes a null result.
+// The task functions stay closures over the scheduler, as upstream. Tracing (always off) is omitted.
+
+const IDLER: i32 = 0;
+const WORKER: i32 = 1;
+const HANDLER_A: i32 = 2;
+const HANDLER_B: i32 = 3;
+const DEVICE_A: i32 = 4;
+const DEVICE_B: i32 = 5;
+const NUM_TYPES: i32 = 6;
+
+const DEVICE_PACKET_KIND: i32 = 0;
+const WORK_PACKET_KIND: i32 = 1;
+
+const DATA_SIZE: i32 = 4;
+
+class Packet {
+  link: Packet | null;
+  identity: i32;
+  kind: i32;
+  datum: i32 = 0;
+  data: i32[] = [];
+
+  constructor(link: Packet | null, identity: i32, kind: i32) {
+    this.link = link;
+    this.identity = identity;
+    this.kind = kind;
+    for (let i = 0; i < DATA_SIZE; i++) {
+      this.data.push(0);
+    }
+  }
+}
+
+function append(packet: Packet, queueHead: Packet | null): Packet {
+  packet.link = null;
+  if (queueHead === null) {
+    return packet;
+  }
+  let mouse: Packet = queueHead;
+  let link = mouse.link;
+  while (link !== null) {
+    mouse = link;
+    link = mouse.link;
+  }
+  mouse.link = packet;
+  return queueHead;
+}
+
+class TaskState {
+  packetPending: bool = false;
+  taskWaiting: bool = false;
+  taskHolding: bool = false;
+}
+
+function createRunning(): TaskState {
+  return new TaskState();
+}
+
+function createWaiting(): TaskState {
+  const t = new TaskState();
+  t.taskWaiting = true;
+  return t;
+}
+
+function createWaitingWithPacket(): TaskState {
+  const t = new TaskState();
+  t.taskWaiting = true;
+  t.packetPending = true;
+  return t;
+}
+
+// the union of DeviceTaskDataRecord, HandlerTaskDataRecord, IdleTaskDataRecord and WorkerTaskDataRecord
+class TaskData {
+  pending: Packet | null = null;
+  workIn: Packet | null = null;
+  deviceIn: Packet | null = null;
+  control: i32 = 1;
+  count: i32 = 0;
+  destination: i32 = HANDLER_A;
+}
+
+class TaskControlBlock {
+  link: TaskControlBlock | null;
+  identity: i32;
+  priority: i32;
+  input: Packet | null;
+  packetPending: bool;
+  taskWaiting: bool;
+  taskHolding: bool;
+  handle: TaskData;
+  fn: (work: Packet | null, word: TaskData) => TaskControlBlock | null;
+
+  constructor(link: TaskControlBlock | null, identity: i32, priority: i32, initialWorkQueue: Packet | null, initialState: TaskState, privateData: TaskData, fn: (work: Packet | null, word: TaskData) => TaskControlBlock | null) {
+    this.link = link;
+    this.identity = identity;
+    this.priority = priority;
+    this.input = initialWorkQueue;
+    this.packetPending = initialState.packetPending;
+    this.taskWaiting = initialState.taskWaiting;
+    this.taskHolding = initialState.taskHolding;
+    this.handle = privateData;
+    this.fn = fn;
+  }
+
+  isTaskHoldingOrWaiting(): bool {
+    return this.taskHolding || (!this.packetPending && this.taskWaiting);
+  }
+
+  isWaitingWithPacket(): bool {
+    return this.packetPending && this.taskWaiting && !this.taskHolding;
+  }
+
+  addInputAndCheckPriority(packet: Packet, oldTask: TaskControlBlock): TaskControlBlock {
+    if (this.input === null) {
+      this.input = packet;
+      this.packetPending = true;
+      if (this.priority > oldTask.priority) {
+        return this;
+      }
+    } else {
+      this.input = append(packet, this.input);
+    }
+    return oldTask;
+  }
+
+  runTask(): TaskControlBlock | null {
+    let message: Packet | null = null;
+    if (this.isWaitingWithPacket()) {
+      message = this.input;
+      if (message !== null) {
+        this.input = message.link;
+      }
+      if (this.input === null) {
+        this.packetPending = false;
+        this.taskWaiting = false;
+        this.taskHolding = false;
+      } else {
+        this.packetPending = true;
+        this.taskWaiting = false;
+        this.taskHolding = false;
+      }
+    }
+    return this.fn(message, this.handle);
+  }
+}
+
+class Scheduler {
+  queuePacketCount: i32 = 0;
+  holdCount: i32 = 0;
+  taskTable: (TaskControlBlock | null)[] = [];
+  taskList: TaskControlBlock | null = null;
+  currentTask: TaskControlBlock | null = null;
+  currentTaskIdentity: i32 = 0;
+
+  constructor() {
+    for (let i = 0; i < NUM_TYPES; i++) {
+      this.taskTable.push(null);
+    }
+  }
+
+  createDevice(identity: i32, priority: i32, workPacket: Packet | null, state: TaskState): void {
+    const data = new TaskData();
+    this.createTask(identity, priority, workPacket, state, data, (workArg: Packet | null, wordArg: TaskData): TaskControlBlock | null => {
+      const dataRecord = wordArg;
+      if (workArg === null) {
+        const pending = dataRecord.pending;
+        if (pending === null) {
+          return this.markWaiting();
+        }
+        dataRecord.pending = null;
+        return this.queuePacket(pending);
+      }
+      dataRecord.pending = workArg;
+      return this.holdSelf();
+    });
+  }
+
+  createHandler(identity: i32, priority: i32, workPacket: Packet | null, state: TaskState): void {
+    const data = new TaskData();
+    this.createTask(identity, priority, workPacket, state, data, (work: Packet | null, word: TaskData): TaskControlBlock | null => this.handlerFn(work, word));
+  }
+
+  handlerFn(work: Packet | null, word: TaskData): TaskControlBlock | null {
+    {
+      const dataRecord = word;
+      if (work !== null) {
+        if (work.kind === WORK_PACKET_KIND) {
+          dataRecord.workIn = append(work, dataRecord.workIn);
+        } else {
+          dataRecord.deviceIn = append(work, dataRecord.deviceIn);
+        }
+      }
+      const workPacket_ = dataRecord.workIn;
+      if (workPacket_ === null) {
+        return this.markWaiting();
+      }
+      const count = workPacket_.datum;
+      if (count >= DATA_SIZE) {
+        dataRecord.workIn = workPacket_.link;
+        return this.queuePacket(workPacket_);
+      }
+      const devicePacket = dataRecord.deviceIn;
+      if (devicePacket === null) {
+        return this.markWaiting();
+      }
+      dataRecord.deviceIn = devicePacket.link;
+      devicePacket.datum = workPacket_.data[count];
+      workPacket_.datum = count + 1;
+      return this.queuePacket(devicePacket);
+    }
+  }
+
+  createIdler(identity: i32, priority: i32, work: Packet | null, state: TaskState): void {
+    const data = new TaskData();
+    data.count = 10000;
+    this.createTask(identity, priority, work, state, data, (workArg: Packet | null, wordArg: TaskData): TaskControlBlock | null => {
+      const dataRecord = wordArg;
+      dataRecord.count -= 1;
+      if (dataRecord.count === 0) {
+        return this.holdSelf();
+      }
+      if ((dataRecord.control & 1) === 0) {
+        dataRecord.control = dataRecord.control / 2;
+        return this.release(DEVICE_A);
+      }
+      dataRecord.control = (dataRecord.control / 2) ^ 53256;
+      return this.release(DEVICE_B);
+    });
+  }
+
+  createPacket(link: Packet | null, identity: i32, kind: i32): Packet {
+    return new Packet(link, identity, kind);
+  }
+
+  createTask(identity: i32, priority: i32, work: Packet | null, state: TaskState, data: TaskData, fn: (work: Packet | null, word: TaskData) => TaskControlBlock | null): void {
+    const t = new TaskControlBlock(this.taskList, identity, priority, work, state, data, fn);
+    this.taskList = t;
+    this.taskTable[identity] = t;
+  }
+
+  createWorker(identity: i32, priority: i32, workPacket: Packet | null, state: TaskState): void {
+    const dataRecord = new TaskData();
+    this.createTask(identity, priority, workPacket, state, dataRecord, (work: Packet | null, word: TaskData): TaskControlBlock | null => this.workerFn(work, word));
+  }
+
+  workerFn(work: Packet | null, word: TaskData): TaskControlBlock | null {
+    {
+      const data = word;
+      if (work === null) {
+        return this.markWaiting();
+      }
+      const w: Packet = work;
+      data.destination = data.destination === HANDLER_A ? HANDLER_B : HANDLER_A;
+      w.identity = data.destination;
+      w.datum = 0;
+      for (let i = 0; i < DATA_SIZE; i++) {
+        data.count += 1;
+        if (data.count > 26) {
+          data.count = 1;
+        }
+        w.data[i] = 65 + data.count - 1;
+      }
+      return this.queuePacket(w);
+    }
+  }
+
+  start(): bool {
+    let workQ: Packet | null;
+
+    this.createIdler(IDLER, 0, null, createRunning());
+    workQ = this.createPacket(null, WORKER, WORK_PACKET_KIND);
+    workQ = this.createPacket(workQ, WORKER, WORK_PACKET_KIND);
+
+    this.createWorker(WORKER, 1000, workQ, createWaitingWithPacket());
+    workQ = this.createPacket(null, DEVICE_A, DEVICE_PACKET_KIND);
+    workQ = this.createPacket(workQ, DEVICE_A, DEVICE_PACKET_KIND);
+    workQ = this.createPacket(workQ, DEVICE_A, DEVICE_PACKET_KIND);
+
+    this.createHandler(HANDLER_A, 2000, workQ, createWaitingWithPacket());
+    workQ = this.createPacket(null, DEVICE_B, DEVICE_PACKET_KIND);
+    workQ = this.createPacket(workQ, DEVICE_B, DEVICE_PACKET_KIND);
+    workQ = this.createPacket(workQ, DEVICE_B, DEVICE_PACKET_KIND);
+
+    this.createHandler(HANDLER_B, 3000, workQ, createWaitingWithPacket());
+    this.createDevice(DEVICE_A, 4000, null, createWaiting());
+    this.createDevice(DEVICE_B, 5000, null, createWaiting());
+
+    this.schedule();
+
+    return this.queuePacketCount === 23246 && this.holdCount === 9297;
+  }
+
+  holdSelf(): TaskControlBlock | null {
+    this.holdCount += 1;
+    const cur = this.currentTask;
+    if (cur === null) {
+      return null;
+    }
+    cur.taskHolding = true;
+    return cur.link;
+  }
+
+  queuePacket(packet: Packet): TaskControlBlock | null {
+    const t = this.taskTable[packet.identity];
+    const cur = this.currentTask;
+    if (t === null || cur === null) {
+      return null;
+    }
+    this.queuePacketCount += 1;
+
+    packet.link = null;
+    packet.identity = this.currentTaskIdentity;
+    return t.addInputAndCheckPriority(packet, cur);
+  }
+
+  release(identity: i32): TaskControlBlock | null {
+    const t = this.taskTable[identity];
+    const cur = this.currentTask;
+    if (t === null || cur === null) {
+      return null;
+    }
+    t.taskHolding = false;
+    if (t.priority > cur.priority) {
+      return t;
+    }
+    return cur;
+  }
+
+  markWaiting(): TaskControlBlock | null {
+    const cur = this.currentTask;
+    if (cur === null) {
+      return null;
+    }
+    cur.taskWaiting = true;
+    return cur;
+  }
+
+  schedule(): void {
+    this.currentTask = this.taskList;
+    let cur = this.currentTask;
+    while (cur !== null) {
+      if (cur.isTaskHoldingOrWaiting()) {
+        this.currentTask = cur.link;
+      } else {
+        this.currentTaskIdentity = cur.identity;
+        this.currentTask = cur.runTask();
+      }
+      cur = this.currentTask;
+    }
+  }
+}
+
+@host export function run(n: i32): u32 {
+  let total: u32 = 0u32;
+  for (let i = 0; i < n; i++) {
+    const s = new Scheduler();
+    if (s.start()) {
+      total = total +% 1u32;
+    }
+  }
+  return total;
+}
+
+export function main(): void {}
