@@ -89,7 +89,7 @@ fn held_no_fix_between_tokens() {
     ] {
         let lx = lex(&src, FileId(0));
         let d: Vec<_> = lx.diags.iter().filter(|d| d.code == "OXS-E0018").collect();
-        assert!(!d.is_empty(), "{src:?}");
+        assert_ne!(d.len(), 0, "{src:?}");
         assert!(d.iter().all(|d| d.fixes.is_empty()), "{d:?}");
     }
 }
@@ -386,7 +386,7 @@ fn property_fix_preserves_tokens_comments_and_literals() {
         '\u{fe0f}', '\u{e0100}', '\u{ad}', '\u{0}', '\u{7f}', '\u{85}', '\u{34f}',
     ];
     let files: Vec<String> = corpus().into_iter().filter(|s| codes(s).is_empty()).collect();
-    assert!(!files.is_empty());
+    assert_ne!(files.len(), 0, "no clean corpus file");
     let rounds = 400;
     let mut tried = 0;
     for _ in 0..rounds * 10 {
