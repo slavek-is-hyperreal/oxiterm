@@ -701,6 +701,7 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 #### 8.4a Async specification (todo; before more IR hardening)
 
 - Scope: a written spec of `async` as an inferred effect (state-machine transform, structured concurrency, cooperative cancellation) before the IR hardens further; the IR keeps its `Terminator::Await` slot; `async/await/spawn/isolate` stay reserved (`E0900`) [R3-137, R3-136, R3-05, R3-64].
+- Browser input (owner 2026-12-02): JavaScript Promise Integration (JSPI: a Wasm call can suspend on a JS promise and resume, so a host call that waits, such as `host:http` in browser local mode, needs no hand-written state machine) is reported to be available in all major browsers from Chrome/Edge 137, Firefox 153 and Safari 27 (source: a 2026-11-30 Better Stack video on the unkernel project, which requires JSPI; versions to be checked against each browser's release notes before the spec relies on them). The spec should say which host waits use JSPI in browsers and which fallback older browsers and wasmi get.
 - Gate: spec reviewed by the owner; a paper lowering of three examples to OxiIR without changing existing IR. Depends on: none. Status: todo (no document).
 
 <a id="s-8-4"></a>
