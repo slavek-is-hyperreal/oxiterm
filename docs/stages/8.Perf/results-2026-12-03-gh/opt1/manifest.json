@@ -1,0 +1,904 @@
+{
+  "engines": [
+    {
+      "id": "oxiscript-wasmi",
+      "note": "built in"
+    },
+    {
+      "id": "oxiscript-wasmi-nofuel",
+      "note": "built in, wasmi without fuel metering (cost of metering, D-50)"
+    },
+    {
+      "id": "oxiscript-wasmtime",
+      "note": "wasmtime crate"
+    },
+    {
+      "id": "oxiscript-w2c2",
+      "note": "w2c2 + cc -O2 (wall time only, no fuel)"
+    },
+    {
+      "id": "oxiscript-w2c2-unchecked",
+      "note": "w2c2 + cc -O2 (wall time only, no fuel)"
+    },
+    {
+      "id": "rust-native",
+      "note": "built in"
+    },
+    {
+      "id": "js-node",
+      "note": "node on PATH"
+    },
+    {
+      "id": "c-gcc",
+      "note": "gcc on PATH"
+    }
+  ],
+  "git": {
+    "commit": "aa03c3b9d2a7574be7cfb3a560a79b4e5f0e66aa",
+    "dirty": false
+  },
+  "harness_version": "0.0.5",
+  "host": {
+    "arch": "x86_64",
+    "aslr_mode": 2,
+    "cpu_model": "AMD EPYC 7763 64-Core Processor",
+    "cpus_logical": 4,
+    "end": {
+      "cpu0_mhz": null,
+      "loadavg_1m": 1.15,
+      "temp_c": null
+    },
+    "governor": null,
+    "os": "Linux version 7.0.0-1020-azure",
+    "pinned_core": null,
+    "ram_total_mib": 15983,
+    "start": {
+      "cpu0_mhz": null,
+      "loadavg_1m": 1.17,
+      "temp_c": null
+    },
+    "turbo_disabled": null,
+    "uncontrolled_dvfs": true
+  },
+  "invalid_invocations": 0,
+  "methodology_version": "oxiperf-v0 (harness; methodology draft v0.1 of docs/research/cross-language-benchmark-methodology.md)",
+  "plan": {
+    "bounds": {
+      "max_invocations": 10,
+      "max_iters": 50,
+      "min_invocations": 3,
+      "min_iters": 10,
+      "target_rel_halfwidth": 0.02
+    },
+    "cells": [
+      {
+        "benchmark": "awfy_mandelbrot",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_mandelbrot",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_mandelbrot",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_mandelbrot",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_mandelbrot",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_mandelbrot",
+        "engine": "rust-native",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_mandelbrot",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_mandelbrot",
+        "engine": "c-gcc",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_sieve",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_sieve",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_sieve",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_sieve",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_sieve",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_sieve",
+        "engine": "rust-native",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_sieve",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_sieve",
+        "engine": "c-gcc",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_bounce",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_bounce",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_bounce",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_bounce",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_bounce",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_bounce",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_list",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_list",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_list",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_list",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_list",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_list",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_nbody",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_nbody",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_nbody",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_nbody",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_nbody",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_nbody",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_permute",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_permute",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_permute",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_permute",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_permute",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_permute",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_queens",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_queens",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_queens",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_queens",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_queens",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_queens",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_storage",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_storage",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_storage",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_storage",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_storage",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_storage",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_towers",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_towers",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_towers",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_towers",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_towers",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_towers",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_richards",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_richards",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_richards",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_richards",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_richards",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_richards",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_deltablue",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_deltablue",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_deltablue",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_deltablue",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_deltablue",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_deltablue",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_json",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_json",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_json",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_json",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_json",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_json",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_cd",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_cd",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_cd",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_cd",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_cd",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "awfy_cd",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "sort",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "sort",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "sort",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "sort",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "sort",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "sort",
+        "engine": "rust-native",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "sort",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "sort",
+        "engine": "c-gcc",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "map_set",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "map_set",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "map_set",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "map_set",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "map_set",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "map_set",
+        "engine": "rust-native",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "map_set",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "string_template",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "string_template",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "string_template",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "string_template",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "string_template",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "string_template",
+        "engine": "rust-native",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "string_template",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "string_template",
+        "engine": "c-gcc",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "json_tokenize",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "json_tokenize",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "json_tokenize",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "json_tokenize",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "json_tokenize",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "json_tokenize",
+        "engine": "rust-native",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "json_tokenize",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "json_tokenize",
+        "engine": "c-gcc",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "tree",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "tree",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "tree",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "tree",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "tree",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "tree",
+        "engine": "rust-native",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "tree",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "tree",
+        "engine": "c-gcc",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "matmul",
+        "engine": "oxiscript-wasmi",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "matmul",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "matmul",
+        "engine": "oxiscript-wasmtime",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "matmul",
+        "engine": "oxiscript-w2c2",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "matmul",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "matmul",
+        "engine": "rust-native",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "matmul",
+        "engine": "js-node",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      },
+      {
+        "benchmark": "matmul",
+        "engine": "c-gcc",
+        "invocations": 30,
+        "iterations_per_invocation": 10
+      }
+    ],
+    "description": "fixed: 30 invocations x 10 iterations per cell",
+    "fixed": true,
+    "min_iter_ms": 10.0,
+    "warmup_iterations": 2
+  },
+  "publishable": false,
+  "publishable_reason": "dev tier: fewer invocations than R15 (10), no controlled DVFS, no isolated core; harness output, not a frozen report",
+  "run_id": "opt1",
+  "runtime_mode": "linked",
+  "schema_version": 1,
+  "size_profile": "server",
+  "suite": "8.Bench part 2 (cross-language suite), v0 subset: unfrozen dev report, gated on owner approval Q-OP-1",
+  "tier": "ci",
+  "toolchains": {
+    "gcc": {
+      "flags": "-O2 -ffp-contract=off -DNDEBUG",
+      "version": "gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0"
+    },
+    "node": {
+      "flags": "",
+      "v8": "13.6.233.17-node.63",
+      "version": "v24.22.3"
+    },
+    "oxiscript": {
+      "runtime_mode": "linked",
+      "target": "device",
+      "version": "0.0.5"
+    },
+    "rustc": {
+      "flags": "cargo release profile: opt-level=3, codegen-units=16, no LTO, panic=unwind",
+      "version": "rustc 1.100.0 (0ef1bc386 2026-11-09)"
+    },
+    "w2c2": {
+      "cc": "cc",
+      "cc_version": "cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+      "commit": "bc3fd9ac23ea176555e2530503fffed13de48228",
+      "flags": "cc -O2 -ffp-contract=off -fno-strict-aliasing, -DW2C2_RUNTIME_CHECKS=1 for oxiscript-w2c2 (not for -unchecked); w2c2 -f 150",
+      "fuel": false,
+      "host_lib": "/home/runner/work/oxiterm/oxiterm/target/release/liboxiscript_native_host.a",
+      "status": "available",
+      "translator": "/home/runner/work/_temp/w2c2-src/w2c2/w2c2"
+    },
+    "wasmi": {
+      "crate_version": "2.0.3",
+      "features": "oxiscript-runtime defaults (validate, deterministic)",
+      "fuel": true
+    },
+    "wasmtime": {
+      "cli_version": null,
+      "crate_version": "51.0.0",
+      "enabled": true,
+      "flags": "Engine::default() (Cranelift, opt_level speed), module compiled once per process"
+    }
+  },
+  "track": "base (+ one stdlib workload, labelled)"
+}
