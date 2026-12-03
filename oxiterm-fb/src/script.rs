@@ -133,8 +133,12 @@ fn parse(text: &str, sw: u32, sh: u32) -> Result<VecDeque<Cmd>, String> {
         match cmd {
             "key" => {
                 let (mut shift, mut ctrl, mut alt) = (false, false, false);
-                let mut parts: Vec<&str> = rest.split('+').collect();
-                let name = parts.pop().filter(|s| !s.is_empty()).unwrap_or("+");
+                // `key +` and `key ctrl++` name the plus key itself.
+                let (mods, name) = match rest.strip_suffix('+') {
+                    Some(m) if m.is_empty() || m.ends_with('+') => (m.strip_suffix('+').unwrap_or(m), "+"),
+                    _ => rest.rsplit_once('+').map_or(("", rest), |(m, n)| (m, n)),
+                };
+                let parts: Vec<&str> = if mods.is_empty() { vec![] } else { mods.split('+').collect() };
                 for p in parts {
                     match p {
                         "shift" => shift = true,
@@ -248,5 +252,12 @@ mod tests {
         assert_eq!(key_code("A"), Some((30, true)));
         assert_eq!(key_code("1"), Some((2, false)));
         assert_eq!(key_code("!"), Some((2, true)));
+        // BAD ACTOR 7.2b: the plus key, alone and with a modifier.
+        for k in ["key +", "key ctrl++", "key shift+a"] {
+            assert!(parse(k, 1, 1).is_ok(), "{k}");
+        }
+        for k in ["key ctrl+", "key ctrl+++", "key meta+a"] {
+            assert!(parse(k, 1, 1).is_err(), "{k}");
+        }
     }
 }

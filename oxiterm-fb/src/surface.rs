@@ -68,8 +68,25 @@ impl Surface {
     }
 
     /// Writes the surface as a PNG file.
+    ///
+    /// Only to a regular file (new or existing): a device node (`/dev/fb0`), a FIFO or a symlink to
+    /// one is refused, so `--png` / `snapshot` cannot write to a display behind the device guard.
     pub fn save_png(&self, path: &std::path::Path) -> Result<(), String> {
-        std::fs::write(path, self.to_png()?).map_err(|e| format!("{}: {e}", path.display()))
+        use std::io::Write;
+        let png = self.to_png()?;
+        let err = |e: std::io::Error| format!("{}: {e}", path.display());
+        let refuse = || Err(format!("{}: not a regular file; PNG output goes to files only", path.display()));
+        // Checked before opening (opening a FIFO for writing would block) and again on the opened
+        // file (the path may have changed in between).
+        if std::fs::metadata(path).is_ok_and(|m| !m.is_file()) {
+            return refuse();
+        }
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path).map_err(err)?;
+        if !f.metadata().map_err(err)?.is_file() {
+            return refuse();
+        }
+        f.set_len(0).map_err(err)?;
+        f.write_all(&png).map_err(err)
     }
 
     /// Decodes a PNG into a surface (goldens).
@@ -88,3 +105,4 @@ impl Surface {
         Ok(Self { pixmap })
     }
 }
+

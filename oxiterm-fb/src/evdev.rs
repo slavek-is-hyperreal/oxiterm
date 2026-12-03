@@ -33,6 +33,8 @@ pub const KEY_Q: u16 = 16;
 pub const KEY_A: u16 = 30;
 pub const KEY_ENTER: u16 = 28;
 pub const KEY_SPACE: u16 = 57;
+/// `KEY_MAX + 1`: key codes at or above this are not keys and are ignored.
+pub const KEY_CNT: usize = 0x300;
 
 /// One decoded evdev record (`input_event` without the timestamp).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,6 +197,9 @@ pub struct InputMapper {
     alt: bool,
     altgr: bool,
     caps: bool,
+    /// Keys whose press this mapper saw (codes below `KEY_CNT`): a release or autorepeat of a key
+    /// pressed before the device was opened (the Enter that started `oxide`) is ignored.
+    held: [u64; KEY_CNT / 64],
     /// Button held (wire code) and whether its press was dropped (outside the page).
     down: Option<u8>,
     press_dropped: bool,
@@ -209,7 +214,7 @@ pub struct InputMapper {
 
 impl InputMapper {
     pub fn new(geo: Geometry, keymap: Keymap) -> Self {
-        Self {
+        let mut m = Self {
             px: f64::from(geo.origin_x) + f64::from(geo.page_w) / 2.0,
             py: f64::from(geo.origin_y) + f64::from(geo.page_h) / 2.0,
             geo,
@@ -223,6 +228,7 @@ impl InputMapper {
             alt: false,
             altgr: false,
             caps: false,
+            held: [0; KEY_CNT / 64],
             down: None,
             press_dropped: false,
             abs_x: None,
@@ -230,7 +236,10 @@ impl InputMapper {
             abs_touch: false,
             tp_last: (None, None),
             out: Vec::new(),
-        }
+        };
+        // The page centre rounds onto the pixel past a 1-px screen: start on the screen too.
+        m.clamp();
+        m
     }
 
     /// The pointer position in screen px (for drawing the cursor).
@@ -299,14 +308,15 @@ impl InputMapper {
             match ev.code {
                 ABS_X => {
                     if let Some(l) = self.tp_last.0 {
-                        self.px += f64::from(ev.value - l) * per_px(x, self.geo.screen_w);
+                        // f64 difference: two raw i32 samples may be farther apart than i32 holds.
+                        self.px += (f64::from(ev.value) - f64::from(l)) * per_px(x, self.geo.screen_w);
                         self.moved = true;
                     }
                     self.tp_last.0 = Some(ev.value);
                 }
                 ABS_Y => {
                     if let Some(l) = self.tp_last.1 {
-                        self.py += f64::from(ev.value - l) * per_px(y, self.geo.screen_h);
+                        self.py += (f64::from(ev.value) - f64::from(l)) * per_px(y, self.geo.screen_h);
                         self.moved = true;
                     }
                     self.tp_last.1 = Some(ev.value);
@@ -432,6 +442,19 @@ impl InputMapper {
     // -- keyboard --
 
     fn key(&mut self, code: u16, value: i32) {
+        let idx = usize::from(code);
+        if idx >= KEY_CNT {
+            return;
+        }
+        let (word, mask) = (idx / 64, 1u64 << (idx % 64));
+        let seen = self.held[word] & mask != 0;
+        match value {
+            1 => self.held[word] |= mask,
+            0 if seen => self.held[word] &= !mask,
+            // Release or autorepeat of a key pressed before we were listening.
+            _ if !seen => return,
+            _ => {}
+        }
         let down = value != 0;
         match code {
             42 | 54 => self.shift = down,
@@ -482,7 +505,8 @@ impl InputMapper {
             82 => '0',
             _ => {
                 if self.keymap == Keymap::Pl && self.altgr {
-                    if let Some(c) = pl_altgr(code, self.shift) {
+                    // Caps Lock flips the case of the Polish letters too.
+                    if let Some(c) = pl_altgr(code, self.shift != self.caps) {
                         return Some(c);
                     }
                 }
@@ -731,5 +755,135 @@ mod tests {
         assert_eq!(acts, vec![(5, 2), (0, 0), (0, 1)], "hover to the spot, press, release");
         let (x, y, ..) = pointer(&w[1]);
         assert!((x - (511.5 - 8.0) / 9.6).abs() < 0.2 && (y - 299.5 / 20.0).abs() < 0.2, "{x} {y}");
+    }
+
+    // ---- BAD ACTOR 7.2b regressions ----
+
+    #[test]
+    fn ba_keys_held_before_start_do_not_repeat_into_the_page() {
+        // The Enter that launched `oxide` is still down when the grab starts: its autorepeat
+        // (value 2) and release must not activate anything.
+        let mut m = InputMapper::new(GEO, Keymap::Us);
+        assert!(typed(&mut m, &[RawEvent::key(28, 2), RawEvent::key(28, 2), RawEvent::key(28, 0)]).is_empty());
+        // A shift released that we never saw pressed leaves shift off.
+        assert!(typed(&mut m, &[RawEvent::key(42, 0)]).is_empty());
+        let w = wires(typed(&mut m, &[RawEvent::key(30, 1)]));
+        assert_eq!(cp(&w[0]), ('a' as u32, 0));
+        // After a real press, autorepeat works.
+        let w = wires(typed(&mut m, &[RawEvent::key(28, 1), RawEvent::key(28, 2), RawEvent::key(28, 0)]));
+        assert_eq!(w.len(), 2);
+    }
+
+    #[test]
+    fn ba_out_of_range_key_codes_and_values_are_ignored() {
+        let mut m = InputMapper::new(GEO, Keymap::Pl);
+        for code in [0x300u16, 0x2ff, 0x1000, u16::MAX] {
+            for v in [1, 2, 0, -1, i32::MIN, i32::MAX] {
+                let _ = typed(&mut m, &[RawEvent::key(code, v)]);
+            }
+        }
+        // Still sane afterwards.
+        let w = wires(typed(&mut m, &[RawEvent::key(30, 1)]));
+        assert_eq!(cp(&w[0]).0, 'a' as u32);
+    }
+
+    #[test]
+    fn ba_caps_lock_upper_cases_polish_letters_too() {
+        let mut m = InputMapper::new(GEO, Keymap::Pl);
+        let w = wires(typed(
+            &mut m,
+            &[RawEvent::key(58, 1), RawEvent::key(58, 0), RawEvent::key(100, 1), RawEvent::key(30, 1), RawEvent::key(30, 0), RawEvent::key(42, 1), RawEvent::key(30, 1)],
+        ));
+        let got: Vec<_> = w.iter().map(|x| char::from_u32(cp(x).0).unwrap()).collect();
+        assert_eq!(got, vec!['Ą', 'ą'], "caps: upper; caps + shift: lower");
+    }
+
+    #[test]
+    fn ba_touchpad_extreme_samples_do_not_wrap() {
+        // last = i32::MAX, next = i32::MIN: a huge move left (clamped to 0), never a wrapped +1.
+        let mut m = InputMapper::new(GEO, Keymap::Us);
+        let kind = DeviceKind::Touchpad { x: (0, 1023), y: (0, 599) };
+        for e in [RawEvent::new(EV_ABS, ABS_X, i32::MAX), RawEvent::new(EV_ABS, ABS_X, i32::MIN), RawEvent::syn()] {
+            m.feed(kind, e, 0.0);
+        }
+        assert_eq!(m.pointer().0, 0);
+        for e in [RawEvent::new(EV_ABS, ABS_Y, i32::MIN), RawEvent::new(EV_ABS, ABS_Y, i32::MAX), RawEvent::syn()] {
+            m.feed(kind, e, 50.0);
+        }
+        assert_eq!(m.pointer().1, 599);
+    }
+
+    /// A tiny deterministic generator (no dev-dependency needed).
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            self.0 >> 16
+        }
+        fn pick(&mut self, v: &[i32]) -> i32 {
+            v[(self.next() % v.len() as u64) as usize]
+        }
+    }
+
+    #[test]
+    fn ba_random_record_streams_keep_the_pointer_on_screen_and_messages_well_formed() {
+        let edge = [i32::MIN, i32::MIN + 1, -1, 0, 1, 2, 599, 1023, 4095, i32::MAX - 1, i32::MAX];
+        let ranges = [(0, 0), (5, 5), (-100, -200), (i32::MIN, i32::MAX), (-4096, 4095), (0, 1)];
+        let mut g = Lcg(7);
+        for round in 0..400u64 {
+            let geo = Geometry {
+                screen_w: [1u32, 2, 13, 1024][(round % 4) as usize],
+                screen_h: [1u32, 3, 600][(round % 3) as usize],
+                origin_x: 0,
+                origin_y: 0,
+                page_w: 1,
+                page_h: 1,
+                cell_w: 9.6,
+                cell_h: 20.0,
+            };
+            let geo = Geometry { page_w: geo.screen_w, page_h: geo.screen_h, ..geo };
+            let mut m = InputMapper::new(geo, if round % 2 == 0 { Keymap::Us } else { Keymap::Pl });
+            let r = |g: &mut Lcg| ranges[(g.next() % ranges.len() as u64) as usize];
+            let kinds = [
+                DeviceKind::Keyboard,
+                DeviceKind::Relative,
+                DeviceKind::Absolute { x: r(&mut g), y: r(&mut g) },
+                DeviceKind::Touchpad { x: r(&mut g), y: r(&mut g) },
+            ];
+            let mut t = 0.0;
+            for _ in 0..300 {
+                let kind = kinds[(g.next() % 4) as usize];
+                let ty = [EV_SYN, EV_KEY, EV_REL, EV_ABS, 4, 0x1f][(g.next() % 6) as usize];
+                let code = if g.next() % 3 == 0 { (g.next() & 0xffff) as u16 } else { (g.next() % 12) as u16 + [0u16, 0x110, 0x14a, 28, 100][(g.next() % 5) as usize] };
+                let value = if g.next() % 2 == 0 { g.pick(&edge) } else { (g.next() as i32) % 3 };
+                t += (g.next() % 40) as f64;
+                for o in m.feed(kind, RawEvent::new(ty, code, value), t).into_iter().chain(m.flush(t)) {
+                    if let Out::Wire(w) = o {
+                        match w[0] {
+                            0x01 => assert_eq!(w.len(), 6),
+                            0x03 => {
+                                let (x, y, b, a) = pointer(&w);
+                                assert!(x.is_finite() && y.is_finite() && x >= 0.0 && y >= 0.0, "{x} {y}");
+                                assert!(b <= 5 && a <= 2);
+                            }
+                            other => panic!("unexpected message {other:#x}"),
+                        }
+                    }
+                }
+                let (px, py) = m.pointer();
+                assert!(px >= 0 && py >= 0 && (px as u32) < geo.screen_w && (py as u32) < geo.screen_h, "pointer {px},{py} off a {}x{} screen", geo.screen_w, geo.screen_h);
+            }
+        }
+    }
+
+    #[test]
+    fn ba_random_byte_buffers_parse_without_panicking() {
+        let mut g = Lcg(11);
+        for len in 0..200usize {
+            let buf: Vec<u8> = (0..len).map(|_| g.next() as u8).collect();
+            for long in [4usize, 8] {
+                assert_eq!(parse_records(&buf, long).len(), len / record_size(long));
+            }
+        }
     }
 }

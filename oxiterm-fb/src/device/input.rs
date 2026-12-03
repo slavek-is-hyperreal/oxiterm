@@ -129,6 +129,19 @@ impl DeviceFeed {
     }
 }
 
+impl Drop for DeviceFeed {
+    fn drop(&mut self) {
+        // Release before the fds close, so the console restore never touches a reused fd number.
+        for d in &self.devices {
+            ConsoleGuard::ungrab(d.file.as_raw_fd());
+        }
+    }
+}
+
+/// Most `read`s per device per wake-up: a device that floods events cannot keep the loop from
+/// rendering (the rest is read on the next turn; `poll` reports it ready at once).
+const MAX_READS_PER_WAKE: usize = 16;
+
 impl EventFeed for DeviceFeed {
     fn now_ms(&mut self) -> f64 {
         self.clock.now_ms()
@@ -139,7 +152,7 @@ impl EventFeed for DeviceFeed {
             return Ok(vec![FeedEvent::Quit]);
         }
         let mut fds: Vec<libc::pollfd> = self.devices.iter().map(|d| libc::pollfd { fd: d.file.as_raw_fd(), events: libc::POLLIN, revents: 0 }).collect();
-        let t = timeout_ms.map_or(-1, |ms| ms.ceil().clamp(0.0, 3.6e6) as libc::c_int);
+        let t = crate::runner::poll_timeout(timeout_ms);
         // SAFETY: `fds` is a valid array of `len` pollfd structures.
         let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, t) };
         if n < 0 {
@@ -152,22 +165,37 @@ impl EventFeed for DeviceFeed {
         }
         let mut out = Vec::new();
         let long = std::mem::size_of::<libc::c_ulong>();
-        for (d, p) in self.devices.iter_mut().zip(&fds) {
+        let mut gone = Vec::new();
+        for (i, (d, p)) in self.devices.iter_mut().zip(&fds).enumerate() {
             if p.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
-                return Err(format!("{}: device went away", d.path));
+                // An unplugged mouse is dropped; the others keep working.
+                gone.push(i);
+                continue;
             }
             if p.revents & libc::POLLIN == 0 {
                 continue;
             }
-            loop {
+            for _ in 0..MAX_READS_PER_WAKE {
                 match d.file.read(&mut self.buf) {
                     Ok(0) => break,
                     Ok(got) => out.extend(evdev::parse_records(&self.buf[..got], long).into_iter().map(|r| FeedEvent::Input(d.kind, r))),
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) if e.raw_os_error() == Some(libc::ENODEV) => {
+                        gone.push(i);
+                        break;
+                    }
                     Err(e) => return Err(format!("{}: {e}", d.path)),
                 }
             }
+        }
+        for i in gone.into_iter().rev() {
+            let d = self.devices.remove(i);
+            ConsoleGuard::ungrab(d.file.as_raw_fd());
+            eprintln!("oxide: {} went away", d.path);
+        }
+        if self.devices.is_empty() {
+            return Err("every input device went away".into());
         }
         Ok(out)
     }

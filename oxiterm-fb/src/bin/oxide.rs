@@ -44,6 +44,15 @@ struct Args {
     no_grab: bool,
 }
 
+/// A duration in seconds: finite and not negative (`nan` would disable the `--max-secs` deadline
+/// and turn the device loop into a busy `poll(0)`).
+fn secs(flag: &str, v: &str) -> Result<f64, String> {
+    match v.parse::<f64>() {
+        Ok(x) if x.is_finite() && x >= 0.0 => Ok(x),
+        _ => Err(format!("{flag}: a non-negative number of seconds")),
+    }
+}
+
 fn parse() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     let mut a = Args { cmd: it.next().ok_or("missing command (run | restore-console)")?, ..Args::default() };
@@ -54,12 +63,16 @@ fn parse() -> Result<Args, String> {
             "--keymap" => a.keymap = Some(val("--keymap")?),
             "--script" => a.script = Some(val("--script")?.into()),
             "--realtime" => a.realtime = true,
-            "--hold-secs" => a.hold_secs = val("--hold-secs")?.parse().map_err(|e| format!("--hold-secs: {e}"))?,
-            "--max-secs" => a.max_secs = Some(val("--max-secs")?.parse().map_err(|e| format!("--max-secs: {e}"))?),
+            "--hold-secs" => a.hold_secs = secs("--hold-secs", &val("--hold-secs")?)?,
+            "--max-secs" => a.max_secs = Some(secs("--max-secs", &val("--max-secs")?)?),
             "--headless" => {
                 let v = val("--headless")?;
                 let (w, h) = v.split_once('x').ok_or("--headless WxH")?;
-                a.headless = Some((w.parse().map_err(|_| "--headless width")?, h.parse().map_err(|_| "--headless height")?));
+                let (w, h) = (w.parse().map_err(|_| "--headless width")?, h.parse().map_err(|_| "--headless height")?);
+                if !oxiterm_fb::surface::size_ok(w, h) {
+                    return Err(format!("--headless {w}x{h}: empty or over the surface caps"));
+                }
+                a.headless = Some((w, h));
             }
             "--png" => a.png = Some(val("--png")?.into()),
             "--stats" => a.stats = true,

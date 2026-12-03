@@ -43,12 +43,19 @@ does not switch consoles. Other pages of the same directory are reachable by the
 * Without `--really-write-device` AND `OXIDE_ALLOW_DEVICE=1` it refuses to start (same guard as `oxifb fbdev`).
 * The VT is switched to graphics mode (`KDSETMODE`) and keyboard and pointers are grabbed
   (`EVIOCGRAB`), so the shell's echo and the `gpm` cursor cannot draw over the picture.
-* Everything is restored on normal exit, on SIGINT / SIGTERM / SIGHUP and in a panic hook, by one
-  idempotent function. `SIGKILL` cannot be caught: if the console is left blank in graphics mode,
+* Everything is restored on normal exit, on SIGINT / SIGTERM / SIGHUP / SIGQUIT and in a panic
+  hook, by one idempotent, lock-free function: text mode, the text cursor, the grabs released, and
+  the keys that queued on the tty meanwhile discarded (without a grab, e.g. `--script` or
+  `--no-grab` on a console, typed keys would otherwise reach the shell after exit and run). A
+  second signal while the first is unanswered (a stuck loop) restores from the handler and exits. `SIGKILL` cannot be caught: if the console is left blank in graphics mode,
   log in over SSH and run `oxide restore-console --tty /dev/tty2` (the grabs die with the process,
   so typing it blind on the console also works).
 * Touchpads: the pad's buttons click; tap-to-click is not implemented.
-* Links only reach pages of the page's own directory (`../features.thtml` does nothing).
+* Links only reach pages of the page's own directory (`../features.thtml`, absolute paths and
+  symlinked pages do nothing).
+* `--tty` / `restore-console --tty` accept only a Linux VT (a character device answering
+  `KDGETMODE`); `--png` and the script's `snapshot` write regular files only (never `/dev/fb0`).
+* An unplugged input device is dropped; the runner stops only when none is left.
 * `--max-secs N` (also for `--script` runs) and SIGINT/SIGTERM end an unattended run within 100 ms; `--max-secs` makes an attended test end by itself.
 * Only fbdev is implemented. The DRM dumb-buffer loop and sending actions to an App Server
   (later a Unix socket) are follow-ups; actions the core handles itself (`inc:` `dec:` `clear:` ...)

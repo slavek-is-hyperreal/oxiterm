@@ -103,11 +103,16 @@ impl Mode {
         if !format.is_supported() || v.nonstd != 0 || v.grayscale != 0 {
             return Err(format!("unsupported fbdev pixel format: {} bpp, nonstd {}, grayscale {}", v.bits_per_pixel, v.nonstd, v.grayscale));
         }
+        let bpp = format.bytes_per_pixel() as u64;
+        if v.xres == 0 || v.yres == 0 || u64::from(f.line_length) < u64::from(v.xres) * bpp {
+            return Err(format!("unusable fbdev mode: {}x{} with a line length of {} bytes", v.xres, v.yres, f.line_length));
+        }
         Ok(Mode {
             width: v.xres as usize,
             height: v.yres as usize,
             stride: f.line_length as usize,
-            base: u64::from(v.yoffset) * u64::from(f.line_length),
+            // The visible window of a panned virtual screen starts at (xoffset, yoffset).
+            base: u64::from(v.yoffset) * u64::from(f.line_length) + u64::from(v.xoffset) * bpp,
             format,
         })
     }
@@ -170,16 +175,31 @@ impl crate::runner::Presenter for FbPresenter {
     fn present(&mut self, rgba: &[u8], width: u32, r: crate::runner::Rect) -> Result<(), String> {
         let bpp = self.mode.format.bytes_per_pixel();
         let w = width as usize;
-        let (x0, x1) = (r.x as usize, ((r.x + r.w) as usize).min(self.mode.width));
+        let Some((x0, x1, y0, y1)) = clip(r, self.mode.width.min(w), self.mode.height) else { return Ok(()) };
         self.row.resize((x1 - x0) * bpp, 0);
-        for y in r.y as usize..((r.y + r.h) as usize).min(self.mode.height) {
-            pixel::convert_row(&self.mode.format, &rgba[(y * w + x0) * 4..(y * w + x1) * 4], &mut self.row);
-            self.file
-                .write_all_at(&self.row, self.mode.base + y as u64 * self.mode.stride as u64 + (x0 * bpp) as u64)
-                .map_err(|e| format!("write row {y}: {e}"))?;
+        for y in y0..y1 {
+            let src = rgba.get((y * w + x0) * 4..(y * w + x1) * 4).ok_or("present: rectangle outside the picture")?;
+            pixel::convert_row(&self.mode.format, src, &mut self.row);
+            let off = row_offset(&self.mode, x0, y).ok_or_else(|| format!("write row {y}: offset overflows"))?;
+            self.file.write_all_at(&self.row, off).map_err(|e| format!("write row {y}: {e}"))?;
         }
         Ok(())
     }
+}
+
+/// `rect` cut to a `w` x `h` screen as `(x0, x1, y0, y1)`; `None` when nothing is left. u64 sums:
+/// `x + w` of a hostile rectangle may not fit u32.
+fn clip(r: crate::runner::Rect, w: usize, h: usize) -> Option<(usize, usize, usize, usize)> {
+    let end = |a: u32, b: u32, max: usize| usize::try_from((u64::from(a) + u64::from(b)).min(max as u64)).unwrap_or(max);
+    let (x0, y0) = (r.x as usize, r.y as usize);
+    let (x1, y1) = (end(r.x, r.w, w), end(r.y, r.h, h));
+    (x0 < x1 && y0 < y1).then_some((x0, x1, y0, y1))
+}
+
+/// Byte offset of pixel (`x`, `y`) in the device, `None` on overflow.
+fn row_offset(m: &Mode, x: usize, y: usize) -> Option<u64> {
+    let bpp = m.format.bytes_per_pixel() as u64;
+    (y as u64).checked_mul(m.stride as u64)?.checked_add(m.base)?.checked_add((x as u64).checked_mul(bpp)?)
 }
 
 fn query(file: &std::fs::File) -> Result<(VarScreenInfo, FixScreenInfo), String> {
@@ -207,6 +227,47 @@ mod tests {
         assert_eq!(std::mem::size_of::<VarScreenInfo>(), 160);
         #[cfg(target_pointer_width = "64")]
         assert_eq!(std::mem::size_of::<FixScreenInfo>(), 80);
+        // i386 `fb_fix_screeninfo`: 4-byte longs, `line_length` at 44 after 2 bytes of padding.
+        #[cfg(target_pointer_width = "32")]
+        assert_eq!(std::mem::size_of::<FixScreenInfo>(), 68);
+    }
+
+    #[test]
+    fn ba_rectangles_are_clipped_and_offsets_checked() {
+        use crate::runner::Rect;
+        assert_eq!(clip(Rect { x: 0, y: 0, w: 10, h: 10 }, 800, 480), Some((0, 10, 0, 10)));
+        assert_eq!(clip(Rect { x: 795, y: 475, w: 12, h: 18 }, 800, 480), Some((795, 800, 475, 480)), "cursor at the corner");
+        assert_eq!(clip(Rect { x: 800, y: 0, w: 1, h: 1 }, 800, 480), None);
+        assert_eq!(clip(Rect { x: u32::MAX, y: u32::MAX, w: u32::MAX, h: u32::MAX }, 800, 480), None, "no u32 overflow");
+        assert_eq!(clip(Rect { x: 0, y: 0, w: u32::MAX, h: u32::MAX }, 800, 480), Some((0, 800, 0, 480)));
+        let m = Mode { width: 800, height: 480, stride: 1600, base: u64::MAX - 10, format: PixelFormat::XRGB8888 };
+        assert_eq!(row_offset(&m, 0, 0), Some(u64::MAX - 10));
+        assert_eq!(row_offset(&m, 0, 1), None, "overflow is an error, not a wrap to offset 0");
+    }
+
+    #[test]
+    fn ba_odd_modes_are_refused_and_panning_is_honoured() {
+        let v = VarScreenInfo {
+            xres: 800,
+            yres: 480,
+            bits_per_pixel: 16,
+            red: FbBitfield { offset: 11, length: 5, msb_right: 0 },
+            green: FbBitfield { offset: 5, length: 6, msb_right: 0 },
+            blue: FbBitfield { offset: 0, length: 5, msb_right: 0 },
+            ..Default::default()
+        };
+        let f = FixScreenInfo { line_length: 1600, ..Default::default() };
+        assert!(Mode::from_info(&v, &f).is_ok(), "RGB565 is converted, not refused");
+        assert!(Mode::from_info(&v, &FixScreenInfo { line_length: 1599, ..f }).is_err(), "stride below width * bpp");
+        assert!(Mode::from_info(&v, &FixScreenInfo { line_length: 0, ..f }).is_err());
+        assert!(Mode::from_info(&VarScreenInfo { xres: 0, ..v }, &f).is_err());
+        assert!(Mode::from_info(&VarScreenInfo { bits_per_pixel: 15, ..v }, &f).is_err());
+        assert!(Mode::from_info(&VarScreenInfo { bits_per_pixel: 8, ..v }, &f).is_err());
+        let m = Mode::from_info(&VarScreenInfo { xoffset: 10, yoffset: 480, xres_virtual: 1600, ..v }, &FixScreenInfo { line_length: 3200, ..f }).unwrap();
+        assert_eq!(m.base, 480 * 3200 + 20);
+        // Extreme values stay in u64.
+        let m = Mode::from_info(&VarScreenInfo { xres: u32::MAX / 2, yoffset: u32::MAX, xoffset: u32::MAX, ..v }, &FixScreenInfo { line_length: u32::MAX, ..f }).unwrap();
+        assert_eq!(m.base, u64::from(u32::MAX) * u64::from(u32::MAX) + u64::from(u32::MAX) * 2);
     }
 
     #[test]

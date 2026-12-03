@@ -166,6 +166,9 @@ impl<P: Presenter> Runner<P> {
         cfg: RunConfig,
     ) -> Result<Self, String> {
         let (sw, sh) = presenter.screen_size();
+        if !crate::surface::size_ok(sw, sh) {
+            return Err(format!("screen {sw}x{sh} is empty or larger than the surface caps"));
+        }
         let raster = Rasterizer::new(cfg.scale);
         let (cw, ch) = raster.cell_px();
         let (max_c, max_r) = (oxiterm_proto::input::wire::MAX_COLS, oxiterm_proto::input::wire::MAX_ROWS);
@@ -439,7 +442,9 @@ pub struct MemPresenter {
 
 impl MemPresenter {
     pub fn new(w: u32, h: u32) -> Self {
-        Self { w, h, log: Vec::new(), screen: vec![0; (w * h * 4) as usize] }
+        // usize arithmetic: `w * h * 4` in u32 wraps for big sizes (and on 32-bit usize only the
+        // surface caps checked by `Runner::new` keep it small).
+        Self { w, h, log: Vec::new(), screen: vec![0; (w as usize).saturating_mul(h as usize).saturating_mul(4).min(4 * crate::surface::MAX_PIXELS as usize)] }
     }
 }
 
@@ -456,6 +461,16 @@ impl Presenter for MemPresenter {
         }
         self.log.push(r);
         Ok(())
+    }
+}
+
+/// A feed timeout in ms as `poll(2)` takes it: `None` = block (`-1`), otherwise rounded up and
+/// bounded to an hour. A NaN never becomes `0` (that would be a busy loop): it waits the hour.
+pub fn poll_timeout(timeout_ms: Option<f64>) -> i32 {
+    match timeout_ms {
+        None => -1,
+        Some(ms) if ms.is_nan() => 3_600_000,
+        Some(ms) => ms.ceil().clamp(0.0, 3.6e6) as i32,
     }
 }
 
@@ -483,6 +498,8 @@ impl Default for WallClock {
 pub fn load_pages(path: &Path) -> Result<(Vec<(String, String)>, Vec<(String, String)>, String), String> {
     const MAX_FILES: usize = 256;
     const MAX_BYTES: u64 = 4 << 20;
+    /// All pages and scripts together (the target machines have 1 GB of RAM).
+    const MAX_TOTAL: u64 = 32 << 20;
     let name = path.file_name().and_then(|n| n.to_str()).ok_or("bad page path")?.to_string();
     let dir = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
@@ -492,13 +509,20 @@ pub fn load_pages(path: &Path) -> Result<(Vec<(String, String)>, Vec<(String, St
     let mut scripts = Vec::new();
     let mut entries: Vec<_> = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten().collect();
     entries.sort_by_key(std::fs::DirEntry::file_name);
-    for e in entries.into_iter().take(MAX_FILES) {
+    // Filter by extension first, then cap: other files in the directory must not push the page
+    // out of the first MAX_FILES entries.
+    let wanted = |e: &std::fs::DirEntry| e.path().extension().and_then(|x| x.to_str()).is_some_and(|x| matches!(x, "thtml" | "oxs"));
+    let mut total = 0u64;
+    for e in entries.into_iter().filter(wanted).take(MAX_FILES) {
         let p = e.path();
         let (Some(n), Some(ext)) = (p.file_name().and_then(|n| n.to_str()), p.extension().and_then(|x| x.to_str())) else { continue };
-        if !matches!(ext, "thtml" | "oxs") || e.metadata().map_or(true, |m| !m.is_file() || m.len() > MAX_BYTES) {
+        // `DirEntry::metadata` does not follow symlinks: a link to a file outside is skipped.
+        let Ok(m) = e.metadata() else { continue };
+        if !m.is_file() || m.len() > MAX_BYTES || total + m.len() > MAX_TOTAL {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&p) else { continue };
+        total += text.len() as u64;
         if ext == "thtml" { pages.push((n.to_string(), text)) } else { scripts.push((n.to_string(), text)) }
     }
     if !pages.iter().any(|(n, _)| *n == name) {
