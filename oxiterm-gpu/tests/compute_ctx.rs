@@ -701,6 +701,7 @@ fn destroyed_device_returns_device_lost_everywhere() {
 /// `cargo test --release -p oxiterm-gpu --test compute_ctx -- --ignored bench_blur --nocapture`
 #[test]
 #[ignore = "measurement; run on demand"]
+#[allow(clippy::too_many_lines)]
 fn bench_blur_gpu_vs_cpu() {
     use std::time::Instant;
     let Some(ctx) = negotiated() else { return };
@@ -751,6 +752,8 @@ fn bench_blur_gpu_vs_cpu() {
         }
         let runs = if side > 2048 { 4 } else { 9 };
         let (mut naive_one, mut naive_all, mut fast_one, mut fast_all) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut warm_one, mut warm_all) = (Vec::new(), Vec::new());
+        let mut reused = vec![0u8; img.len()];
         let mut cpu_out = Vec::new();
         for run in 0..runs {
             let t0 = Instant::now();
@@ -776,21 +779,31 @@ fn bench_blur_gpu_vs_cpu() {
             let fnn = blur_fast(&img, side, side, threads);
             let m_fast_all = ms(t0);
             assert!(f1 == cpu_out && fnn == cpu_out, "optimised CPU differs from the reference");
+            let t0 = Instant::now();
+            blur_fast_into(&img, side, side, 1, &mut reused);
+            let m_warm_one = ms(t0);
+            let t0 = Instant::now();
+            blur_fast_into(&img, side, side, threads, &mut reused);
+            let m_warm_all = ms(t0);
+            assert!(reused == cpu_out, "optimised CPU (reused output) differs from the reference");
             if run >= 1 {
                 naive_one.push(m_naive_one);
                 naive_all.push(m_naive_all);
                 fast_one.push(m_fast_one);
                 fast_all.push(m_fast_all);
+                warm_one.push(m_warm_one);
+                warm_all.push(m_warm_all);
             }
         }
         assert_eq!(gpu_out, cpu_out, "GPU differs from CPU at {side}x{side}");
         let (up, kernel, pure, down) = (median(t_up), median(t_kernel), median(t_pure), median(t_down));
         let (naive_one, naive_all, fast_one, fast_all) = (median(naive_one), median(naive_all), median(fast_one), median(fast_all));
+        let (warm_one, warm_all) = (median(warm_one), median(warm_all));
         let total = up + pure + down;
         eprintln!(
             "{side}x{side}: GPU upload {up:.1} ms, kernel (pipeline per call) {kernel:.1} ms, kernel (pure dispatch) {pure:.1} ms, \
              readback {down:.1} ms, total with pure dispatch {total:.1} ms | CPU naive 1 thread {naive_one:.1} ms, {threads} threads {naive_all:.1} ms; \
-             optimised 1 thread {fast_one:.1} ms, {threads} threads {fast_all:.1} ms | pure dispatch vs optimised {threads} threads {:.1}x; \
+             optimised 1 thread {fast_one:.1} ms, {threads} threads {fast_all:.1} ms (reused output {warm_one:.1} / {warm_all:.1} ms) | pure dispatch vs optimised {threads} threads {:.1}x; \
              with transfers vs optimised {threads} threads {:.2}x",
             fast_all / pure,
             fast_all / total
@@ -855,19 +868,25 @@ fn blur_rows_fast(rgba: &[u8], width: usize, height: usize, first: usize, end: u
     }
 }
 
-/// `blur_rows_fast` over the whole image on `threads` threads (bands of rows, no per-band copy
-/// beyond the output slice each thread owns).
-fn blur_fast(rgba: &[u8], w: u32, h: u32, threads: usize) -> Vec<u8> {
-    let (w, h) = (w as usize, h as usize);
-    let mut out = vec![0u8; rgba.len()];
-    let band = h.div_ceil(threads.max(1)).max(1);
+/// `blur_rows_fast` over the whole image into `out` on `threads` threads (bands of rows, each
+/// thread owns its slice of `out`).
+fn blur_fast_into(rgba: &[u8], width: u32, height: u32, threads: usize, out: &mut [u8]) {
+    let (width, height) = (width as usize, height as usize);
+    let band = height.div_ceil(threads.max(1)).max(1);
     std::thread::scope(|scope| {
-        for (i, chunk) in out.chunks_mut(band * w * 4).enumerate() {
-            let y0 = i * band;
-            let y1 = y0 + chunk.len() / (w * 4);
-            scope.spawn(move || blur_rows_fast(rgba, w, h, y0, y1, chunk));
+        for (i, chunk) in out.chunks_mut(band * width * 4).enumerate() {
+            let first = i * band;
+            let end = first + chunk.len() / (width * 4);
+            scope.spawn(move || blur_rows_fast(rgba, width, height, first, end, chunk));
         }
     });
+}
+
+/// `blur_fast_into` into a fresh output (what a caller that needs a new image pays, first-touch
+/// page faults of the output included).
+fn blur_fast(rgba: &[u8], width: u32, height: u32, threads: usize) -> Vec<u8> {
+    let mut out = vec![0u8; rgba.len()];
+    blur_fast_into(rgba, width, height, threads, &mut out);
     out
 }
 
