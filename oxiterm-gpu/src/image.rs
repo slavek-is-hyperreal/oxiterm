@@ -43,6 +43,11 @@ pub struct ImageDiff {
 
 /// Images at least this large are unpadded on several threads (see [`unpad_rows`]).
 const PARALLEL_UNPAD_MIN_BYTES: usize = 8 << 20;
+/// Upper bound on the copy threads: page faults stop scaling well before a many-core machine's
+/// core count, and every thread costs a spawn (BAD ACTOR R-03).
+const PARALLEL_UNPAD_MAX_THREADS: usize = 8;
+/// Smallest band worth its own thread.
+const PARALLEL_UNPAD_MIN_BAND_BYTES: usize = 1 << 20;
 
 /// Copies `height` rows of `unpadded` bytes out of a mapped readback buffer whose rows are
 /// `padded` bytes apart into one tightly packed `Vec`.
@@ -51,33 +56,78 @@ const PARALLEL_UNPAD_MIN_BYTES: usize = 8 << 20;
 /// the time was in the destination, a freshly allocated `Vec` whose 16k pages are first touched
 /// by the copy (about 1.7 us per fault, 27 ms single-threaded). Page faults of different pages
 /// proceed in parallel, so large images are split into bands of rows over the available cores.
+///
+/// Threads are a speed-up, never a requirement: a thread the OS refuses (a container's pids
+/// limit, `RLIMIT_NPROC`, a target without threads) leaves its bands to the threads that did
+/// start, the calling thread included, so the result is always the same bytes (BAD ACTOR R-01).
 pub(crate) fn unpad_rows(mapped: &[u8], unpadded: usize, padded: usize, height: usize) -> Vec<u8> {
+    let total = unpadded.saturating_mul(height);
+    let threads = if total >= PARALLEL_UNPAD_MIN_BYTES {
+        std::thread::available_parallelism()
+            .map_or(1, std::num::NonZero::get)
+            .min(PARALLEL_UNPAD_MAX_THREADS)
+            .min(total / PARALLEL_UNPAD_MIN_BAND_BYTES)
+    } else {
+        1
+    };
+    unpad_rows_with(mapped, unpadded, padded, height, threads, None)
+}
+
+/// [`unpad_rows`] with an explicit thread count. `stack_size` is a test seam: an impossible
+/// stack makes every spawn fail the way a refused thread does.
+fn unpad_rows_with(
+    mapped: &[u8],
+    unpadded: usize,
+    padded: usize,
+    height: usize,
+    threads: usize,
+    stack_size: Option<usize>,
+) -> Vec<u8> {
     let mut out = vec![0u8; unpadded * height];
     if out.is_empty() {
         return out;
     }
+    // Checked here, on the calling thread, so a short buffer is a clear panic and never one
+    // re-raised from a band thread.
+    assert!(
+        padded >= unpadded && mapped.len() >= (height - 1) * padded + unpadded,
+        "unpad_rows: {} mapped bytes cannot hold {height} rows of {unpadded} bytes {padded} apart",
+        mapped.len()
+    );
     let copy_band = |first_row: usize, band: &mut [u8]| {
         for (r, dst) in band.chunks_exact_mut(unpadded).enumerate() {
             let src = (first_row + r) * padded;
             dst.copy_from_slice(&mapped[src..src + unpadded]);
         }
     };
-    let threads = if out.len() >= PARALLEL_UNPAD_MIN_BYTES {
-        std::thread::available_parallelism().map_or(1, std::num::NonZero::get).min(height)
-    } else {
-        1
-    };
-    if threads <= 1 {
+    let threads = threads.clamp(1, height);
+    if threads == 1 {
         copy_band(0, &mut out);
         return out;
     }
     let rows_per = height.div_ceil(threads);
-    std::thread::scope(|scope| {
-        for (i, band) in out.chunks_mut(rows_per * unpadded).enumerate() {
-            let copy_band = &copy_band;
-            scope.spawn(move || copy_band(i * rows_per, band));
-        }
-    });
+    {
+        // Bands are handed out one at a time, so a band never belongs to a thread that failed
+        // to start.
+        let bands = std::sync::Mutex::new(out.chunks_mut(rows_per * unpadded).enumerate());
+        let work = || loop {
+            let next = bands.lock().unwrap_or_else(std::sync::PoisonError::into_inner).next();
+            let Some((i, band)) = next else { break };
+            copy_band(i * rows_per, band);
+        };
+        std::thread::scope(|scope| {
+            for _ in 1..threads {
+                let mut builder = std::thread::Builder::new().name("oxiterm-gpu-unpad".into());
+                if let Some(bytes) = stack_size {
+                    builder = builder.stack_size(bytes);
+                }
+                if builder.spawn_scoped(scope, work).is_err() {
+                    break;
+                }
+            }
+            work();
+        });
+    }
     out
 }
 
@@ -266,5 +316,85 @@ mod tests {
         assert_eq!(d.differing_pixels, 1);
         assert_eq!(d.max_channel_diff, 10);
         assert!((d.differing_percent - 50.0).abs() < 1e-6);
+    }
+
+    /// The naive row copy the readback used before the parallel version.
+    fn naive(mapped: &[u8], unpadded: usize, padded: usize, height: usize) -> Vec<u8> {
+        let mut out = vec![0u8; unpadded * height];
+        for row in 0..height {
+            out[row * unpadded..(row + 1) * unpadded]
+                .copy_from_slice(&mapped[row * padded..row * padded + unpadded]);
+        }
+        out
+    }
+
+    fn pattern(len: usize) -> Vec<u8> {
+        (0..len).map(|i| (i.wrapping_mul(31) % 251) as u8).collect()
+    }
+
+    /// R-01/R-03: every thread count, including more threads than rows and counts that do not
+    /// divide the height, gives exactly the naive copy; padded rows and 1xN / Nx1 shapes too.
+    #[test]
+    fn r01_unpad_bands_equal_the_naive_copy() {
+        for (unpadded, padded, height) in
+            [(4, 256, 1), (4, 256, 37), (12, 256, 9), (256, 256, 13), (1024, 1280, 7), (4, 4, 101)]
+        {
+            let mapped = pattern((height - 1) * padded + unpadded);
+            let want = naive(&mapped, unpadded, padded, height);
+            for threads in 0..=height + 3 {
+                assert_eq!(
+                    unpad_rows_with(&mapped, unpadded, padded, height, threads, None),
+                    want,
+                    "{unpadded}/{padded}x{height} on {threads} threads"
+                );
+            }
+        }
+    }
+
+    /// R-01: at and around the parallel threshold, for a wide single row, a 1-pixel column and a
+    /// padded image (stride != width * 4), the public entry equals the naive copy.
+    #[test]
+    fn r01_unpad_threshold_shapes() {
+        let at = PARALLEL_UNPAD_MIN_BYTES;
+        for (unpadded, padded, height) in [
+            (at, at, 1),
+            (4, 8, at / 4),
+            (4, 8, at / 4 - 1),
+            (2048 * 4, 2048 * 4 + 256, 1024),
+            (2048 * 4, 2048 * 4 + 256, 1023),
+            (1000 * 4, 4096, 2099),
+        ] {
+            let mapped = pattern((height - 1) * padded + unpadded);
+            assert_eq!(
+                unpad_rows(&mapped, unpadded, padded, height),
+                naive(&mapped, unpadded, padded, height),
+                "{unpadded}/{padded}x{height}"
+            );
+        }
+    }
+
+    /// R-01: a thread the OS refuses must not panic the readback (it did: `scope.spawn` panics
+    /// with "failed to spawn thread", reproduced under `prlimit --nproc=1`). An impossible stack
+    /// size makes every spawn fail the same way; the calling thread copies every band.
+    #[test]
+    fn r01_unpad_survives_refused_threads() {
+        let (unpadded, padded, height) = (2048 * 4, 2048 * 4 + 256, 1024);
+        let mapped = pattern((height - 1) * padded + unpadded);
+        let refused = std::thread::Builder::new()
+            .stack_size(usize::MAX >> 2)
+            .spawn(|| ())
+            .is_err();
+        assert!(refused, "the test seam must make a spawn fail");
+        assert_eq!(
+            unpad_rows_with(&mapped, unpadded, padded, height, 8, Some(usize::MAX >> 2)),
+            naive(&mapped, unpadded, padded, height)
+        );
+    }
+
+    /// A mapped buffer too short for the rows is a clear panic on the calling thread.
+    #[test]
+    #[should_panic(expected = "unpad_rows")]
+    fn unpad_short_buffer_panics_clearly() {
+        let _ = unpad_rows_with(&[0u8; 100], 4, 256, 4, 4, None);
     }
 }

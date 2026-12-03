@@ -35,7 +35,10 @@ pub enum TextureUse {
 pub struct RegistryLimits {
     /// Most textures alive at once.
     pub max_textures: usize,
-    /// Most bytes (width * height * 4, summed) alive at once.
+    /// Most bytes (width * height * 4, summed) alive at once. On top of that the registry keeps
+    /// one readback staging buffer between [`GpuTextureRegistry::read_rgba8`] calls, at most
+    /// this large and freed when the last texture is removed; concurrent reads each allocate
+    /// their own while they run.
     pub max_bytes: u64,
     /// Longest side of one texture.
     pub max_dim: u32,
@@ -292,8 +295,16 @@ impl GpuTextureRegistry {
         }
         inner.bytes -= tex_bytes(entry.width, entry.height);
         inner.live -= 1;
+        let emptied = inner.live == 0;
         drop(inner);
         entry.texture.destroy();
+        // The cached readback buffer (up to `max_bytes`) is not worth keeping once nothing is
+        // left to read (BAD ACTOR R-04).
+        if emptied {
+            if let Some(buf) = self.staging.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                buf.destroy();
+            }
+        }
         true
     }
 
@@ -339,7 +350,7 @@ impl GpuTextureRegistry {
             let padded = unpadded.div_ceil(align) * align;
             let size = u64::from(padded) * u64::from(e.height);
             self.ctx.note_readback();
-            self.ctx.with_error_scopes(|gpu| {
+            let (rgba, buf) = self.ctx.with_error_scopes(|gpu| {
                 let cached = self.staging.lock().unwrap_or_else(PoisonError::into_inner).take();
                 let buf = match cached {
                     Some(b) if b.size() == size => b,
@@ -380,7 +391,7 @@ impl GpuTextureRegistry {
                     let _ = tx.send(r);
                 });
                 // From here on the buffer is unmapped on every exit path (the error paths then
-                // drop it; only a clean read puts it back into the cache).
+                // drop it).
                 let unmap = UnmapOnDrop(&buf);
                 gpu.wait_idle()?;
                 rx.recv()
@@ -396,11 +407,15 @@ impl GpuTextureRegistry {
                 );
                 drop(mapped);
                 drop(unmap);
-                if size <= self.limits.max_bytes {
-                    *self.staging.lock().unwrap_or_else(PoisonError::into_inner) = Some(buf);
-                }
-                FrameImage::from_rgba(e.width, e.height, rgba)
-            })
+                Ok((rgba, buf))
+            })?;
+            // Only a read the error scopes passed puts the buffer back: errors of the copy or
+            // the submit (a texture removed mid-read) and an invalid buffer (out of memory) are
+            // reported when the scopes pop, after the closure (BAD ACTOR R-02).
+            if size <= self.limits.max_bytes {
+                *self.staging.lock().unwrap_or_else(PoisonError::into_inner) = Some(buf);
+            }
+            FrameImage::from_rgba(e.width, e.height, rgba)
         })
     }
 
@@ -641,12 +656,68 @@ impl ImagePipeline {
 
 #[cfg(test)]
 mod tests {
-    use super::next_generation;
+    use super::*;
 
     #[test]
     fn generation_never_wraps() {
         assert_eq!(next_generation(0), Some(1));
         assert_eq!(next_generation(u32::MAX - 1), Some(u32::MAX));
         assert_eq!(next_generation(u32::MAX), None, "a slot at the last generation is retired");
+    }
+
+    fn ctx_or_skip() -> Option<Arc<GpuContext>> {
+        match GpuContext::new_negotiated(&crate::GpuContextOptions::default()) {
+            Ok(c) => Some(Arc::new(c)),
+            Err(GpuError::NoAdapter(m)) => {
+                assert!(
+                    !matches!(std::env::var("OXI_GPU_REQUIRED").as_deref(), Ok("1" | "true")),
+                    "no GPU adapter ({m}) but OXI_GPU_REQUIRED is set"
+                );
+                eprintln!("SKIP: no GPU adapter ({m})");
+                None
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    /// R-02: the staging buffer went back into the cache inside the closure, before the error
+    /// scopes reported the failed copy, so a read that returned `Err` still cached its buffer
+    /// (holding the previous texture's pixels; an invalid out-of-memory buffer would have been
+    /// reused by every later read of that size). A failed read must leave the cache empty and
+    /// never return another texture's pixels.
+    #[test]
+    fn r02_failed_read_does_not_fill_the_staging_cache() {
+        let Some(ctx) = ctx_or_skip() else { return };
+        let reg = GpuTextureRegistry::new(Arc::clone(&ctx));
+        let a = reg.create(64, 64, TextureUse::Sampled).unwrap();
+        let p1: Vec<u8> = (0..64 * 64 * 4).map(|i| (i % 253) as u8 | 1).collect();
+        reg.write_rgba8(a, &p1).unwrap();
+        assert_eq!(reg.read_rgba8(a).unwrap().rgba(), &p1[..]);
+        assert!(reg.staging.lock().unwrap().is_some(), "a clean read caches its buffer");
+        let b = reg.create(64, 64, TextureUse::Sampled).unwrap();
+        // A texture destroyed under a live id: what `remove` from another thread does mid-read.
+        reg.lock().slots[b.index as usize].entry.as_ref().unwrap().texture.destroy();
+        let before = ctx.readback_count();
+        let r = reg.read_rgba8(b);
+        assert!(r.is_err(), "a read of a destroyed texture succeeded: {:?}", r.map(|_| ()));
+        assert_eq!(ctx.readback_count(), before + 1, "a failed read is still counted once");
+        assert!(reg.staging.lock().unwrap().is_none(), "a failed read cached its buffer");
+        // The registry keeps working.
+        assert_eq!(reg.read_rgba8(a).unwrap().rgba(), &p1[..]);
+    }
+
+    /// R-04: the cached staging buffer outlived every texture (up to `max_bytes` of host-visible
+    /// memory held by an empty registry until it was dropped). Removing the last texture frees it.
+    #[test]
+    fn r04_removing_the_last_texture_frees_the_staging_buffer() {
+        let Some(ctx) = ctx_or_skip() else { return };
+        let reg = GpuTextureRegistry::new(Arc::clone(&ctx));
+        let a = reg.create(32, 32, TextureUse::Sampled).unwrap();
+        let b = reg.create(16, 16, TextureUse::Sampled).unwrap();
+        reg.read_rgba8(a).unwrap();
+        assert!(reg.remove(a));
+        assert!(reg.staging.lock().unwrap().is_some(), "kept while a texture is left");
+        assert!(reg.remove(b));
+        assert!(reg.staging.lock().unwrap().is_none(), "an empty registry holds no staging");
     }
 }
