@@ -121,9 +121,11 @@ pub struct GpuContextOptions {
     /// `Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())` (`GraphicsOnly`),
     /// or, in [`GpuContext::new_negotiated`] when compute is granted,
     /// `Limits::downlevel_defaults().or_worse_values_from(adapter.limits()).using_resolution(adapter.limits())`.
+    /// An override below the compute floor ([`MIN_COMPUTE_INVOCATIONS`]) makes
+    /// [`GpuContext::new_negotiated`] fall back to [`ComputeTier::GraphicsOnly`].
     pub required_limits: Option<wgpu::Limits>,
     /// Highest tier [`GpuContext::new_negotiated`] may select. `None` takes the best the adapter
-    /// offers; `Some(ComputeTier::GraphicsOnly)` forces the 5.2 baseline (used to prove the
+    /// offers (within the requested limits, see `required_limits`); `Some(ComputeTier::GraphicsOnly)` forces the 5.2 baseline (used to prove the
     /// goldens do not depend on compute support). Ignored by the non-negotiated constructors,
     /// which are always `GraphicsOnly`.
     pub max_tier: Option<ComputeTier>,
@@ -157,7 +159,8 @@ pub enum ComputeTier {
 pub struct GpuCapabilities {
     /// The tier this context runs at.
     pub tier: ComputeTier,
-    /// What the adapter alone could have given (equal to `tier` unless the caller capped it).
+    /// What the adapter alone could have given (equal to `tier` unless the caller capped it with
+    /// [`GpuContextOptions::max_tier`] or asked for limits below the compute floor).
     pub adapter_tier: ComputeTier,
     /// Why this context is not [`ComputeTier::Compute`] although compute was asked for: the
     /// adapter cannot (then `adapter_tier` is `GraphicsOnly` too) or the requested limits
@@ -297,7 +300,8 @@ impl GpuContext {
     /// Creates a headless context that asks the adapter for [`ComputeTier::Compute`]
     /// (compute shaders and `Rgba8Unorm` storage textures) and falls back to
     /// [`ComputeTier::GraphicsOnly`] (the exact limits of [`Self::new_headless`]) when the adapter
-    /// cannot. [`GpuContextOptions::max_tier`] can cap the result. See [`Self::capabilities`].
+    /// cannot, or when a [`GpuContextOptions::required_limits`] override is below the compute
+    /// floor (then with those limits). [`GpuContextOptions::max_tier`] can cap the result. See [`Self::capabilities`].
     pub fn new_negotiated(options: &GpuContextOptions) -> Result<Self, GpuError> {
         pollster::block_on(Self::new_negotiated_async(options))
     }
