@@ -22,3 +22,5 @@ Before compiling with `@place(auto)`, measure the target instead of guessing:
 - The run-time placement report (point 6 above) then corrects these starting figures over time.
 
 The GPU fields this needs belong in the Koval Hardware Profile (Koval owns the format); proposed there as an additive change.
+
+The profitability model these lessons call for (roofline per executor plus measured transfer curves, chains placed by a shortest path over residency, a build-time threshold with margin and hysteresis, offline correction from the placement report), the literature behind it, the minimal stress-test set mapped to the Koval GPU fields and a validation plan against this measurement: [gpu-offload-cost-model.md](gpu-offload-cost-model.md).
