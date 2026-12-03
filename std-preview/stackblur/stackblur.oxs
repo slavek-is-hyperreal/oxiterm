@@ -567,6 +567,10 @@ function px(pixels: u8[], i: i32): i32 {
 
 // radius must be an integer from 1 to 254 (the tables have 255 entries), `pixels` holds width * height RGBA pixels.
 export function imageDataRGBA(pixels: u8[], width: i32, height: i32, radius: i32): void {
+  // the original's public entry points (`canvasRGBA`, `image`) leave the image unchanged for a radius below 1
+  if (radius < 1) {
+    return;
+  }
   const div = 2 * radius + 1;
   const widthMinus1 = width - 1;
   const heightMinus1 = height - 1;

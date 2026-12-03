@@ -98,3 +98,36 @@ fn every_port_matches_the_original() {
     assert!(ran > 0);
     assert!(failures.is_empty(), "std-preview ports disagree with their originals:\n{}", failures.join("\n"));
 }
+
+/// BAD ACTOR 8.S5 R1b: StackBlur out of contract. A radius below 1 leaves the image unchanged (the original's
+/// public entry points return early; the port used to blur with a meaningless window), and a height of 1 or a
+/// radius of 255 traps with an index error instead of returning data (the original silently gives zeros).
+#[test]
+fn stackblur_out_of_contract() {
+    let dir = std::env::temp_dir().join(format!("ba-s5-r1b-stackblur-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(repo_root().join("std-preview/stackblur/stackblur.oxs"), dir.join("stackblur.oxs")).unwrap();
+    let main = |radius: i32, height: i32| {
+        format!(
+            "import {{ Log }} from \"host:log\";\nimport {{ imageDataRGBA }} from \"./stackblur\";\n\
+             export function main(log: Log): void {{\n  const px: u8[] = [];\n  for (let i = 0; i < 4 * {height} * 4; i++) {{\n    px.push(((i * 37) % 251) as u8);\n  }}\n\
+             const before = px.slice(0, px.length);\n  imageDataRGBA(px, 4, {height}, {radius});\n  let same = true;\n\
+             for (let i = 0; i < px.length; i++) {{\n    if (px[i] !== before[i]) {{\n      same = false;\n    }}\n  }}\n  log.write(2, `${{same}}`);\n}}\n"
+        )
+    };
+    for (r, h, want) in [(0, 3, Some("true")), (-5, 3, Some("true")), (1, 3, Some("false")), (255, 3, None), (3, 1, None)] {
+        std::fs::write(dir.join("main.oxs"), main(r, h)).unwrap();
+        let o = oxi(&dir, &["run", "main.oxs"]);
+        match want {
+            Some(w) => {
+                assert!(o.status.success(), "r={r} h={h}: {}", String::from_utf8_lossy(&o.stderr));
+                assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), w, "r={r} h={h}");
+            }
+            None => {
+                assert!(!o.status.success(), "r={r} h={h} must trap");
+                assert!(String::from_utf8_lossy(&o.stderr).contains("OXS-E0425"), "r={r} h={h}: {}", String::from_utf8_lossy(&o.stderr));
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

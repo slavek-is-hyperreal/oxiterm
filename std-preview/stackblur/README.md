@@ -44,6 +44,8 @@ blurred copy. `radius` is an integer from 1 to 254; `width >= 1`, `height >= 2`.
 * **Rounding:** every store into a byte is the Uint8ClampedArray conversion: NaN gives 0, clamp to 0..255, round half to even
   (`clampByte`). `a'` is stored clamped (a value of 256 becomes 255) but the un-premultiply factor uses the unclamped `a'`.
 * **Not defined by the original:** height 1 and radius 255 (reads past the array, JS gives zeros). Not in the fixtures.
+* **Radius below 1:** the image is left unchanged, as the original's public entry points (`canvasRGBA`, `image`) do; its
+  `imageDataRGBA` itself throws a `TypeError` for 0. A width of 0 traps in the port (the original returns without a change).
 
 ## Shared fixtures
 
