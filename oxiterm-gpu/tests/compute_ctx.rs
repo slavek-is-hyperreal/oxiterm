@@ -122,74 +122,95 @@ fn blur_cpu(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
 
 const SRC_SEED: u32 = 0x5eed_1234;
 
-fn run_blur_kernel(ctx: &GpuContext, reg: &GpuTextureRegistry, src: TextureId, dst: TextureId) -> Result<(), GpuError> {
-    let src_view = reg.view(src).expect("registered source");
-    let dst_view = reg.view(dst).expect("registered destination");
-    let (w, h) = reg.size(dst).unwrap();
-    ctx.with_error_scopes(|gpu| {
-        let module = gpu.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("blur"),
-            source: wgpu::ShaderSource::Wgsl(BLUR_WGSL.into()),
-        });
-        let bgl = gpu.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("blur-bgl"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: wgpu::TextureFormat::Rgba8Unorm,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                    },
-                    count: None,
-                },
-            ],
-        });
-        let pl = gpu.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("blur-pl"),
-            bind_group_layouts: &[Some(&bgl)],
-            immediate_size: 0,
-        });
-        let pipeline = gpu.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("blur"),
-            layout: Some(&pl),
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None,
-        })?;
-        let bg = gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("blur-bg"),
-            layout: &bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&src_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&dst_view) },
-            ],
-        });
-        let mut enc = gpu.create_command_encoder(Some("blur"));
-        {
-            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+/// The blur pipeline, built once (shader, layout, pipeline), so a measurement can time the pure
+/// dispatch separately from the setup.
+struct BlurPipeline {
+    bgl: wgpu::BindGroupLayout,
+    pipeline: wgpu::ComputePipeline,
+}
+
+impl BlurPipeline {
+    fn new(ctx: &GpuContext) -> Result<Self, GpuError> {
+        ctx.with_error_scopes(|gpu| {
+            let module = gpu.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("blur"),
-                timestamp_writes: None,
+                source: wgpu::ShaderSource::Wgsl(BLUR_WGSL.into()),
             });
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &bg, &[]);
-            pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
-        }
-        gpu.submit([enc.finish()]);
-        Ok(())
-    })
+            let bgl = gpu.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("blur-bgl"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::WriteOnly,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+            let pl = gpu.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("blur-pl"),
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
+            });
+            let pipeline = gpu.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("blur"),
+                layout: Some(&pl),
+                module: &module,
+                entry_point: Some("main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            })?;
+            Ok(Self { bgl, pipeline })
+        })
+    }
+
+    /// Records and submits one dispatch (does not wait).
+    fn dispatch(&self, ctx: &GpuContext, reg: &GpuTextureRegistry, src: TextureId, dst: TextureId) -> Result<(), GpuError> {
+        let src_view = reg.view(src).expect("registered source");
+        let dst_view = reg.view(dst).expect("registered destination");
+        let (w, h) = reg.size(dst).unwrap();
+        ctx.with_error_scopes(|gpu| {
+            let bg = gpu.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("blur-bg"),
+                layout: &self.bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&src_view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&dst_view) },
+                ],
+            });
+            let mut enc = gpu.create_command_encoder(Some("blur"));
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("blur"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, &bg, &[]);
+                pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+            }
+            gpu.submit([enc.finish()]);
+            Ok(())
+        })
+    }
+}
+
+/// Builds the pipeline and dispatches once (the per-call setup the tests use).
+fn run_blur_kernel(ctx: &GpuContext, reg: &GpuTextureRegistry, src: TextureId, dst: TextureId) -> Result<(), GpuError> {
+    BlurPipeline::new(ctx)?.dispatch(ctx, reg, src, dst)
 }
 
 fn golden_path() -> PathBuf {
@@ -377,6 +398,40 @@ fn blur_kernel_matches_cpu_on_odd_sizes_and_edges() {
 }
 
 // ------------------------------------------------------------------ registry
+
+/// `read_rgba8` returns exactly what `write_rgba8` stored, for sizes with and without row padding
+/// and on both sides of the multi-threaded unpadding threshold, reusing its staging buffer between
+/// calls of the same size and replacing it when the size changes; every call is counted once, and
+/// a failed read (stale id) leaves the cache usable.
+#[test]
+fn readback_roundtrips_reuses_staging_and_counts_each_call() {
+    let Some(ctx) = common::ctx_or_skip("readback", GpuContext::new_headless()).map(Arc::new) else {
+        return;
+    };
+    let reg = GpuTextureRegistry::with_limits(
+        Arc::clone(&ctx),
+        RegistryLimits { max_textures: 8, max_bytes: 1 << 28, max_dim: 4096 },
+    );
+    // 1x1 and 37x23 (padded rows), 256x16 (no padding), 2050x1030 and 2048x2048 (>= 8 MiB, with and
+    // without padding: the threaded path).
+    let sizes = [(1u32, 1u32), (37, 23), (256, 16), (2050, 1030), (2048, 2048), (37, 23), (2050, 1030)];
+    let before = ctx.readback_count();
+    for (i, &(w, h)) in sizes.iter().enumerate() {
+        let id = reg.create(w, h, TextureUse::Sampled).unwrap();
+        let img = seeded_image(SRC_SEED ^ (i as u32 + 1), w, h);
+        reg.write_rgba8(id, &img).unwrap();
+        for _ in 0..2 {
+            let frame = reg.read_rgba8(id).unwrap();
+            assert!(frame.rgba() == img.as_slice(), "{w}x{h} round trip differs");
+        }
+        assert!(reg.remove(id));
+        assert!(reg.read_rgba8(id).is_err(), "stale id must fail");
+    }
+    // Two reads per size plus the stale read, which counts too only if it reached the GPU path: it
+    // is refused by the lookup first, so exactly two per size.
+    assert_eq!(ctx.readback_count() - before, 2 * sizes.len() as u64);
+    assert_eq!(ctx.uncaptured_error_count(), 0);
+}
 
 #[test]
 fn registry_limits_stale_ids_and_foreign_contexts() {
@@ -636,14 +691,17 @@ fn destroyed_device_returns_device_lost_everywhere() {
     );
 }
 
-/// Measurement, not a gate (run on demand): the 3x3 blur on the GPU against the CPU reference, on a
-/// 1024x1024 and a 4096x4096 RGBA8 image. GPU times: upload (`write_rgba8`), kernel (dispatch and
-/// wait, with the pipeline set up per call as in the tests above), readback (`read_rgba8`). CPU: the
-/// naive reference (`blur_cpu`, one thread, no SIMD) and the same code split over all cores by rows.
-/// Medians after warm-up runs. Run:
+/// Measurement, not a gate (run on demand): the 3x3 blur on the GPU against the CPU, on a
+/// 1024x1024 and a 4096x4096 RGBA8 image. GPU times: upload (`write_rgba8`, then an empty submit
+/// and a wait so the copy to the card is included: wgpu only sends a `write_texture` with the next
+/// submit), kernel with the pipeline built per call (as the tests do), kernel as a pure dispatch of
+/// a pipeline built once, readback (`read_rgba8`). CPU: the naive reference (`blur_cpu`) and the
+/// optimised version (`blur_fast`), each on one thread and on all cores. Medians after warm-up
+/// runs; every result is checked equal to the reference. Run:
 /// `cargo test --release -p oxiterm-gpu --test compute_ctx -- --ignored bench_blur --nocapture`
 #[test]
 #[ignore = "measurement; run on demand"]
+#[allow(clippy::too_many_lines)]
 fn bench_blur_gpu_vs_cpu() {
     use std::time::Instant;
     let Some(ctx) = negotiated() else { return };
@@ -657,38 +715,50 @@ fn bench_blur_gpu_vs_cpu() {
     };
     let ms = |t0: Instant| t0.elapsed().as_secs_f64() * 1e3;
     let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let pipeline = BlurPipeline::new(&ctx).unwrap();
     for &side in &[1024u32, 4096] {
         let img = seeded_image(SRC_SEED, side, side);
         let src = reg.create(side, side, TextureUse::Sampled).unwrap();
         let dst = reg.create(side, side, TextureUse::Storage).unwrap();
-        let (mut t_up, mut t_kernel, mut t_down) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut t_up, mut t_kernel, mut t_pure, mut t_down) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut gpu_out = Vec::new();
         for run in 0..9 {
             let t0 = Instant::now();
             reg.write_rgba8(src, &img).unwrap();
-            ctx.with_error_scopes(|g| g.wait_idle()).unwrap();
+            ctx.with_error_scopes(|g| {
+                g.submit(std::iter::empty());
+                g.wait_idle()
+            })
+            .unwrap();
             let ms_up = ms(t0);
             let t0 = Instant::now();
             run_blur_kernel(&ctx, &reg, src, dst).unwrap();
             ctx.with_error_scopes(|g| g.wait_idle()).unwrap();
             let ms_kernel = ms(t0);
             let t0 = Instant::now();
+            pipeline.dispatch(&ctx, &reg, src, dst).unwrap();
+            ctx.with_error_scopes(|g| g.wait_idle()).unwrap();
+            let ms_pure = ms(t0);
+            let t0 = Instant::now();
             let frame = reg.read_rgba8(dst).unwrap();
             let ms_down = ms(t0);
             if run >= 2 {
                 t_up.push(ms_up);
                 t_kernel.push(ms_kernel);
+                t_pure.push(ms_pure);
                 t_down.push(ms_down);
             }
             gpu_out = frame.rgba().to_vec();
         }
-        let (mut t_cpu1, mut t_cpun) = (Vec::new(), Vec::new());
-        let mut cpu_out = Vec::new();
         let runs = if side > 2048 { 4 } else { 9 };
+        let (mut naive_one, mut naive_all, mut fast_one, mut fast_all) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut warm_one, mut warm_all) = (Vec::new(), Vec::new());
+        let mut reused = vec![0u8; img.len()];
+        let mut cpu_out = Vec::new();
         for run in 0..runs {
             let t0 = Instant::now();
             cpu_out = blur_cpu(&img, side, side);
-            let ms_cpu1 = ms(t0);
+            let m_naive_one = ms(t0);
             let t0 = Instant::now();
             let band = side.div_ceil(u32::try_from(threads).unwrap());
             let parts: Vec<Vec<u8>> = std::thread::scope(|scope| {
@@ -700,30 +770,49 @@ fn bench_blur_gpu_vs_cpu() {
                     .collect();
                 handles.into_iter().map(|h| h.join().unwrap()).collect()
             });
-            let ms_cpun = ms(t0);
+            let m_naive_all = ms(t0);
+            assert_eq!(parts.concat(), cpu_out, "parallel naive CPU differs from the reference");
+            let t0 = Instant::now();
+            let f1 = blur_fast(&img, side, side, 1);
+            let m_fast_one = ms(t0);
+            let t0 = Instant::now();
+            let fnn = blur_fast(&img, side, side, threads);
+            let m_fast_all = ms(t0);
+            assert!(f1 == cpu_out && fnn == cpu_out, "optimised CPU differs from the reference");
+            let t0 = Instant::now();
+            blur_fast_into(&img, side, side, 1, &mut reused);
+            let m_warm_one = ms(t0);
+            let t0 = Instant::now();
+            blur_fast_into(&img, side, side, threads, &mut reused);
+            let m_warm_all = ms(t0);
+            assert!(reused == cpu_out, "optimised CPU (reused output) differs from the reference");
             if run >= 1 {
-                t_cpu1.push(ms_cpu1);
-                t_cpun.push(ms_cpun);
+                naive_one.push(m_naive_one);
+                naive_all.push(m_naive_all);
+                fast_one.push(m_fast_one);
+                fast_all.push(m_fast_all);
+                warm_one.push(m_warm_one);
+                warm_all.push(m_warm_all);
             }
-            assert_eq!(parts.concat(), cpu_out, "parallel CPU differs from the reference");
         }
         assert_eq!(gpu_out, cpu_out, "GPU differs from CPU at {side}x{side}");
-        let (up, kernel, down) = (median(t_up), median(t_kernel), median(t_down));
-        let (cpu1, cpun) = (median(t_cpu1), median(t_cpun));
-        let total = up + kernel + down;
+        let (up, kernel, pure, down) = (median(t_up), median(t_kernel), median(t_pure), median(t_down));
+        let (naive_one, naive_all, fast_one, fast_all) = (median(naive_one), median(naive_all), median(fast_one), median(fast_all));
+        let (warm_one, warm_all) = (median(warm_one), median(warm_all));
+        let total = up + pure + down;
         eprintln!(
-            "{side}x{side}: GPU upload {up:.1} ms, kernel {kernel:.1} ms, readback {down:.1} ms, total {total:.1} ms | \
-             CPU 1 thread {cpu1:.1} ms, {threads} threads {cpun:.1} ms | kernel vs 1 thread {:.1}x, vs {threads} threads {:.1}x; \
-             with transfers vs {threads} threads {:.1}x",
-            cpu1 / kernel,
-            cpun / kernel,
-            cpun / total
+            "{side}x{side}: GPU upload {up:.1} ms, kernel (pipeline per call) {kernel:.1} ms, kernel (pure dispatch) {pure:.1} ms, \
+             readback {down:.1} ms, total with pure dispatch {total:.1} ms | CPU naive 1 thread {naive_one:.1} ms, {threads} threads {naive_all:.1} ms; \
+             optimised 1 thread {fast_one:.1} ms, {threads} threads {fast_all:.1} ms (reused output {warm_one:.1} / {warm_all:.1} ms) | pure dispatch vs optimised {threads} threads {:.1}x; \
+             with transfers vs optimised {threads} threads {:.2}x",
+            fast_all / pure,
+            fast_all / total
         );
         assert!(reg.remove(src) && reg.remove(dst));
     }
 }
 
-/// Rows `y0..y1` of the same blur as `blur_cpu` (for the parallel CPU measurement).
+/// Rows `y0..y1` of the same blur as `blur_cpu` (naive, for the parallel naive-CPU measurement).
 fn blur_rows(rgba: &[u8], side: u32, y0: u32, y1: u32) -> Vec<u8> {
     let w = i64::from(side);
     let mut out = vec![0u8; (y1.saturating_sub(y0) * side * 4) as usize];
@@ -743,4 +832,83 @@ fn blur_rows(rgba: &[u8], side: u32, y0: u32, y1: u32) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Optimised CPU blur of rows `y0..y1` into `out` (`(y1 - y0) * w * 4` bytes), equal to `blur_cpu`.
+/// Separable: a vertical pass sums the three clamped source rows into `u16` per byte (an
+/// auto-vectorisable loop over whole rows), then a horizontal pass adds the three neighbours (clamp
+/// only at the two edge pixels; the interior is a plain slice loop) and divides by 9 with a
+/// multiply-shift (`(s + 4) / 9 == ((s + 4) * 7282) >> 16` for `s + 4 <= 2299`, checked below).
+fn blur_rows_fast(rgba: &[u8], width: usize, height: usize, first: usize, end: usize, out: &mut [u8]) {
+    let row = width * 4;
+    let mut vsum = vec![0u16; row];
+    for y in first..end {
+        let up = &rgba[y.saturating_sub(1) * row..][..row];
+        let mid = &rgba[y * row..][..row];
+        let down = &rgba[(y + 1).min(height - 1) * row..][..row];
+        for (((v, &a), &b), &c) in vsum.iter_mut().zip(up).zip(mid).zip(down) {
+            *v = u16::from(a) + u16::from(b) + u16::from(c);
+        }
+        let dst = &mut out[(y - first) * row..][..row];
+        let div = |s: u16| -> u8 { (((u32::from(s) + 4) * 7282) >> 16) as u8 };
+        // x = 0 and x = width - 1 clamp; every channel `c` of pixel x reads vsum[x * 4 + c].
+        for c in 0..4 {
+            let right = vsum[1_usize.min(width - 1) * 4 + c];
+            dst[c] = div(vsum[c] * 2 + right);
+            let l = vsum[(width.saturating_sub(2)) * 4 + c];
+            dst[(width - 1) * 4 + c] = div(l + vsum[(width - 1) * 4 + c] * 2);
+        }
+        if width > 2 {
+            let len = (width - 2) * 4;
+            let (l, m, r) = (&vsum[..len], &vsum[4..4 + len], &vsum[8..8 + len]);
+            for (((d, &a), &b), &c) in dst[4..4 + len].iter_mut().zip(l).zip(m).zip(r) {
+                *d = div(a + b + c);
+            }
+        }
+    }
+}
+
+/// `blur_rows_fast` over the whole image into `out` on `threads` threads (bands of rows, each
+/// thread owns its slice of `out`).
+fn blur_fast_into(rgba: &[u8], width: u32, height: u32, threads: usize, out: &mut [u8]) {
+    let (width, height) = (width as usize, height as usize);
+    let band = height.div_ceil(threads.max(1)).max(1);
+    std::thread::scope(|scope| {
+        for (i, chunk) in out.chunks_mut(band * width * 4).enumerate() {
+            let first = i * band;
+            let end = first + chunk.len() / (width * 4);
+            scope.spawn(move || blur_rows_fast(rgba, width, height, first, end, chunk));
+        }
+    });
+}
+
+/// `blur_fast_into` into a fresh output (what a caller that needs a new image pays, first-touch
+/// page faults of the output included).
+fn blur_fast(rgba: &[u8], width: u32, height: u32, threads: usize) -> Vec<u8> {
+    let mut out = vec![0u8; rgba.len()];
+    blur_fast_into(rgba, width, height, threads, &mut out);
+    out
+}
+
+#[test]
+fn division_by_nine_multiply_shift_is_exact() {
+    for s in 0..=9 * 255u32 {
+        assert_eq!(((s + 4) * 7282) >> 16, (s + 4) / 9, "s = {s}");
+    }
+}
+
+#[test]
+fn fast_cpu_blur_equals_the_reference_byte_for_byte() {
+    for &(w, h) in &[(1u32, 1u32), (1, 9), (9, 1), (2, 2), (3, 3), (37, 23), (64, 3), (4096, 1), (1, 4096), (2, 4096)] {
+        let img = seeded_image(SRC_SEED ^ (w * 31 + h), w, h);
+        let want = blur_cpu(&img, w, h);
+        for threads in [1, 3, 4, 64] {
+            assert_eq!(blur_fast(&img, w, h, threads), want, "{w}x{h} on {threads} threads");
+        }
+    }
+    // Extremes: all 255 (sum 2295, the worst case of the multiply-shift) and all 0.
+    for v in [0u8, 255] {
+        let img = vec![v; 37 * 23 * 4];
+        assert_eq!(blur_fast(&img, 37, 23, 2), blur_cpu(&img, 37, 23));
+    }
 }

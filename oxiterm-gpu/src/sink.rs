@@ -704,15 +704,12 @@ impl GpuSink {
             let mapped = slice
                 .get_mapped_range()
                 .map_err(|e| GpuError::Readback(e.to_string()))?;
-            let unpadded = (target.width as usize) * 4;
-            let padded = target.padded_bytes_per_row as usize;
-            let mut rgba = vec![0u8; unpadded * (target.height as usize)];
-            for row in 0..(target.height as usize) {
-                let src_start = row * padded;
-                let dst_start = row * unpadded;
-                rgba[dst_start..dst_start + unpadded]
-                    .copy_from_slice(&mapped[src_start..src_start + unpadded]);
-            }
+            let mut rgba = crate::image::unpad_rows(
+                &mapped,
+                (target.width as usize) * 4,
+                target.padded_bytes_per_row as usize,
+                target.height as usize,
+            );
             drop(mapped);
             drop(unmap_guard);
             if self.format == wgpu::TextureFormat::Bgra8Unorm {

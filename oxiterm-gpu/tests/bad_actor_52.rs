@@ -219,7 +219,7 @@ fn b_readback_row_padding_exact() {
         for y in 0..h {
             for x in 0..w {
                 let p = img.pixel(x, y);
-                let want = [(x & 255) as u8, (x >> 8) as u8 * 16 + y as u8, 77];
+                let want = [(x & 255) as u8, ((x >> 8) as u8).wrapping_mul(16).wrapping_add(y as u8), 77];
                 if p != want {
                     bad += 1;
                     if bad < 4 {
