@@ -41,6 +41,46 @@ pub struct ImageDiff {
     pub max_channel_diff: u8,
 }
 
+/// Images at least this large are unpadded on several threads (see [`unpad_rows`]).
+const PARALLEL_UNPAD_MIN_BYTES: usize = 8 << 20;
+
+/// Copies `height` rows of `unpadded` bytes out of a mapped readback buffer whose rows are
+/// `padded` bytes apart into one tightly packed `Vec`.
+///
+/// Measured on the R7 260X (4096x4096, 64 MiB): reading the mapped memory runs at about 7 GB/s, so
+/// the time was in the destination, a freshly allocated `Vec` whose 16k pages are first touched
+/// by the copy (about 1.7 us per fault, 27 ms single-threaded). Page faults of different pages
+/// proceed in parallel, so large images are split into bands of rows over the available cores.
+pub(crate) fn unpad_rows(mapped: &[u8], unpadded: usize, padded: usize, height: usize) -> Vec<u8> {
+    let mut out = vec![0u8; unpadded * height];
+    if out.is_empty() {
+        return out;
+    }
+    let copy_band = |first_row: usize, band: &mut [u8]| {
+        for (r, dst) in band.chunks_exact_mut(unpadded).enumerate() {
+            let src = (first_row + r) * padded;
+            dst.copy_from_slice(&mapped[src..src + unpadded]);
+        }
+    };
+    let threads = if out.len() >= PARALLEL_UNPAD_MIN_BYTES {
+        std::thread::available_parallelism().map_or(1, std::num::NonZero::get).min(height)
+    } else {
+        1
+    };
+    if threads <= 1 {
+        copy_band(0, &mut out);
+        return out;
+    }
+    let rows_per = height.div_ceil(threads);
+    std::thread::scope(|scope| {
+        for (i, band) in out.chunks_mut(rows_per * unpadded).enumerate() {
+            let copy_band = &copy_band;
+            scope.spawn(move || copy_band(i * rows_per, band));
+        }
+    });
+    out
+}
+
 impl FrameImage {
     /// Wraps a tightly packed RGBA8 buffer (`rgba.len() == width * height * 4`).
     pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, GpuError> {

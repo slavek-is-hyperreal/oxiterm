@@ -11,7 +11,7 @@
 //! registry, is an error, never a crash.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::context::{ComputeTier, GpuContext, GpuError, ScopedGpu};
 use crate::image::{self, FrameImage};
@@ -94,6 +94,11 @@ pub struct GpuTextureRegistry {
     serial: u64,
     limits: RegistryLimits,
     inner: Mutex<Inner>,
+    /// One staging buffer kept between `read_rgba8` calls (creating a 64 MiB buffer costs about
+    /// 9 ms on the R7 260X, more than the copy itself). Never locked across a GPU wait: a reader
+    /// takes it out, uses it, and puts it back; a concurrent reader finds it empty and allocates.
+    /// At most `limits.max_bytes` large, so it at most doubles the registry's own bound.
+    staging: Mutex<Option<wgpu::Buffer>>,
 }
 
 fn tex_bytes(w: u32, h: u32) -> u64 {
@@ -112,6 +117,7 @@ impl GpuTextureRegistry {
             serial: NEXT_REGISTRY.fetch_add(1, Ordering::Relaxed),
             limits,
             inner: Mutex::new(Inner::default()),
+            staging: Mutex::new(None),
         }
     }
 
@@ -334,12 +340,21 @@ impl GpuTextureRegistry {
             let size = u64::from(padded) * u64::from(e.height);
             self.ctx.note_readback();
             self.ctx.with_error_scopes(|gpu| {
-                let buf = gpu.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("oxiterm-gpu-registry-readback"),
-                    size,
-                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                    mapped_at_creation: false,
-                });
+                let cached = self.staging.lock().unwrap_or_else(PoisonError::into_inner).take();
+                let buf = match cached {
+                    Some(b) if b.size() == size => b,
+                    other => {
+                        if let Some(old) = other {
+                            old.destroy();
+                        }
+                        gpu.create_buffer(&wgpu::BufferDescriptor {
+                            label: Some("oxiterm-gpu-registry-readback"),
+                            size,
+                            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                            mapped_at_creation: false,
+                        })
+                    }
+                };
                 let mut enc = gpu.create_command_encoder(Some("oxiterm-gpu-registry-readback"));
                 enc.copy_texture_to_buffer(
                     wgpu::TexelCopyTextureInfo {
@@ -364,21 +379,26 @@ impl GpuTextureRegistry {
                 slice.map_async(wgpu::MapMode::Read, move |r| {
                     let _ = tx.send(r);
                 });
+                // From here on the buffer is unmapped on every exit path (the error paths then
+                // drop it; only a clean read puts it back into the cache).
+                let unmap = UnmapOnDrop(&buf);
                 gpu.wait_idle()?;
                 rx.recv()
                     .map_err(|er| GpuError::Readback(er.to_string()))?
                     .map_err(|er| GpuError::Readback(er.to_string()))?;
                 let mapped =
                     slice.get_mapped_range().map_err(|er| GpuError::Readback(er.to_string()))?;
-                let mut rgba = vec![0u8; (unpadded as usize) * (e.height as usize)];
-                for row in 0..e.height as usize {
-                    let s = row * padded as usize;
-                    let d = row * unpadded as usize;
-                    rgba[d..d + unpadded as usize]
-                        .copy_from_slice(&mapped[s..s + unpadded as usize]);
-                }
+                let rgba = crate::image::unpad_rows(
+                    &mapped,
+                    unpadded as usize,
+                    padded as usize,
+                    e.height as usize,
+                );
                 drop(mapped);
-                buf.unmap();
+                drop(unmap);
+                if size <= self.limits.max_bytes {
+                    *self.staging.lock().unwrap_or_else(PoisonError::into_inner) = Some(buf);
+                }
                 FrameImage::from_rgba(e.width, e.height, rgba)
             })
         })
@@ -390,9 +410,21 @@ impl GpuTextureRegistry {
     }
 }
 
+/// Unmaps the buffer when dropped, so no exit path leaves it pending-mapped.
+struct UnmapOnDrop<'a>(&'a wgpu::Buffer);
+
+impl Drop for UnmapOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.unmap();
+    }
+}
+
 impl Drop for GpuTextureRegistry {
     fn drop(&mut self) {
         let inner = self.inner.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(buf) = self.staging.get_mut().unwrap_or_else(PoisonError::into_inner).take() {
+            buf.destroy();
+        }
         for slot in &mut inner.slots {
             if let Some(entry) = slot.entry.take() {
                 entry.texture.destroy();

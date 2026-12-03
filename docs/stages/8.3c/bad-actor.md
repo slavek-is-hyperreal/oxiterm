@@ -49,7 +49,7 @@ AMD Radeon R7 260X (`AMD Radeon R7 200 Series (RADV BONAIRE)`, driver radv, Mesa
 
 Still not testable here: a real driver out-of-memory and a hardware reset during a frame.
 
-## First GPU-versus-CPU measurement (2026-12-03, R7 260X)
+## First GPU-versus-CPU measurement (2026-12-03, R7 260X; superseded by the next section)
 
 `bench_blur_gpu_vs_cpu` in `oxiterm-gpu/tests/compute_ctx.rs` (ignored; run on demand), the 3x3 blur of this stage, medians, GPU and CPU results checked equal byte for byte. CPU = the naive reference (no SIMD), on the owner's 4-core machine; a SIMD CPU version would be several times faster, so the CPU columns are a ceiling, not a best effort.
 
@@ -59,3 +59,63 @@ Still not testable here: a real driver out-of-memory and a hardware reset during
 | 4096x4096 | 21.8 ms | 10.0 ms | 60.9 ms | 92.6 ms | 753.9 ms | 203.4 ms | 20.4x | 2.2x |
 
 The kernel time includes building the pipeline on every call. Moving the image to and from the card costs far more than the computation (at 4096x4096, 83 of 93 ms), so a one-off filter gains about 2x; the large gains need data that stays on the GPU between steps (the residency rule of 8.3d) or heavier per-pixel work. Round R2 repeats this with StackBlur against the OxiScript port.
+
+## Slow readback explained and fixed; fair CPU baseline (2026-12-03, R7 260X and lavapipe)
+
+### Why the readback took 61 ms for 64 MiB
+
+Phases of `read_rgba8` at 4096x4096 timed inside the call (temporary instrumentation, removed), plus A/B copies of the same 64 MiB:
+
+| phase | time | note |
+|---|---:|---|
+| `create_buffer` (64 MiB `MAP_READ`, every call) | 9 ms | fresh host memory from the kernel, every call |
+| GPU copy texture to buffer + wait | 6.6 ms | about 10 GB/s: the PCIe link is not the problem |
+| `map_async` / `get_mapped_range` | 0.003 ms | |
+| row copy into a fresh `vec![0; n]` | 40 ms | |
+| A/B: mapped buffer to an already touched `Vec` | 9 ms | about 7 GB/s: the mapped memory is host-cached and fast |
+| A/B: heap to a touched `Vec` | 11 ms | same cost, so the source is not slow |
+| A/B: fill of a fresh `Vec` (first touch only) | 27 ms | page faults, 16k pages, about 1.7 us each |
+
+Root cause: not the link and not an uncached mapping, but memory the CPU side had to obtain: about 27 ms of first-touch page faults of the new output `Vec` (single-threaded) and 9 ms of allocating a new staging buffer on every call. Row alignment is not involved (4096 * 4 bytes is already a multiple of 256, so there was no padding); `map_async` plus poll cost nothing.
+
+Fix (behaviour unchanged, still counted once per call in `readback_count`, still test/measurement-only):
+
+1. `image::unpad_rows` (used by `read_rgba8` and by the sink's frame readback) copies the rows into the output `Vec` in bands on all cores for images of 8 MiB and more (page faults of different pages run in parallel); small images stay on one thread.
+2. `GpuTextureRegistry` keeps one staging buffer between `read_rgba8` calls (reused when the size matches, replaced otherwise, destroyed with the registry). It is never locked across the GPU wait (a reader takes it out and puts it back; a concurrent reader allocates its own), it is unmapped on every exit path, an errored read drops it instead of caching it, and it is only kept when it is at most `limits.max_bytes`, so it at most doubles the registry's own byte bound.
+
+What remains of the 18 ms readback at 4096x4096: about 6.6 ms GPU copy and the rest first-touch of the output `Vec`, which the 4-core machine only partly parallelises (THP is `madvise`, and std has no `madvise`).
+
+Upload is not fixed and the old numbers misattributed it. `write_texture` only stages the data; wgpu sends it with the next `submit`. The old harness timed "upload" without a submit, so the 64 MiB DMA (about 6 ms) landed in "kernel", which looked like 10 ms. Now the upload includes an empty submit and a wait: 26.5 ms for 64 MiB (about 2.5 GB/s), made of wgpu's own staging buffer allocation and memcpy into fresh pages plus the DMA. Improving it would need a persistent staging buffer and `copy_buffer_to_texture` by hand; left as a candidate.
+
+### Measurement changes
+
+`bench_blur_gpu_vs_cpu` now reports: GPU upload (with flush), kernel with the pipeline built per call, kernel as a pure dispatch of a pipeline built once (`BlurPipeline`), readback; CPU naive and optimised (`blur_fast`) on 1 thread and on all cores. `blur_fast` is separable (a vertical pass summing three clamped rows into `u16` per byte, a horizontal pass over plain slices with clamping only at the two edge pixels), divides by 9 with a multiply-shift (`(s + 4) * 7282 >> 16`, exact for every possible sum, tested), is written for auto-vectorisation (no `std::arch`), and runs in bands of rows on all cores. It equals `blur_cpu` byte for byte on 1x1, 1x9, 9x1, 2x2, 3x3, 37x23, 64x3, 4096x1, 1x4096, 2x4096, on 1, 3, 4 and 64 threads, and on all-0 and all-255 images (tests `fast_cpu_blur_equals_the_reference_byte_for_byte`, `division_by_nine_multiply_shift_is_exact`). New test `readback_roundtrips_reuses_staging_and_counts_each_call`.
+
+### Numbers (medians, 4 cores; before = previous code with the new harness, after = this change; runs back to back on a machine with other builds running, so the CPU columns vary by about 20%)
+
+R7 260X (RADV), 4096x4096:
+
+| | upload | kernel, pipeline per call | kernel, pure dispatch | readback | total (pure dispatch) | naive CPU 1 / 4 threads | optimised CPU 1 / 4 threads |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| before | 26.8 ms | 5.2 ms | 4.7 ms | 61.3 ms | 92.8 ms | 758 / 237 ms | 70.6 / 22.7 ms |
+| after | 26.5 ms | 5.1 ms | 4.6 ms | 18.2 ms | 49.3 ms | 748 / 207 ms | 60.8 / 19.1 ms |
+
+R7 260X, 1024x1024 (after): upload 2.2, kernel 2.0 (per call) / 1.4 (pure), readback 1.5, total 5.2 ms; naive CPU 45.4 / 14.3 ms, optimised CPU 3.1 / 1.0 ms. (Before: readback 1.7 ms; nothing else moved.)
+
+lavapipe (llvmpipe, CPU "GPU"), 4096x4096:
+
+| | upload | kernel, pipeline per call | kernel, pure dispatch | readback | total (pure dispatch) | naive CPU 1 / 4 threads | optimised CPU 1 / 4 threads |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| before | 41.0 ms | 606 ms | 631 ms | 80.7 ms | 752 ms | 761 / 316 ms | 59.2 / 27.9 ms |
+| after | 41.1 ms | 587 ms | 568 ms | 24.0 ms | 633 ms | 749 / 215 ms | 61.6 / 15.9 ms |
+
+lavapipe 1024x1024 (after): kernel 43.5 / 40.4 ms, readback 1.6 ms, optimised CPU 2.4 / 1.1 ms.
+
+### What this changes in the conclusion
+
+The previous table compared the GPU with a naive CPU reference and said the CPU columns were a ceiling. With a fair CPU version the picture is different: at 4096x4096 the optimised CPU needs about 19 ms on 4 threads (61 ms on one), the R7's kernel alone 4.6 ms (4x faster), but kernel plus transfers is 49 ms, so a one-off filter on the R7 is about 2.6x slower than the CPU, and at 1024x1024 the CPU (1.0 ms) beats even the pure kernel (1.4 ms). Lavapipe is slower than the CPU in every case, as expected (it is the CPU). A GPU path pays off only when the data stays resident across several steps (8.3d) or the per-pixel work is much heavier than a 3x3 box. The naive 4-thread figure (207 ms) is not a fair baseline for round R2; use `blur_fast`-class code.
+
+### For a BAD ACTOR round
+
+- `unpad_rows` spawns scoped threads (panics only if the OS cannot create a thread) and runs on the sink's frame readback path too: check thread use under a sandbox, and that `available_parallelism` is sane in containers with CPU quotas.
+- The cached staging buffer is memory outside `max_bytes` (bounded by it, at most one buffer per registry); decide if that needs counting, and check concurrent `read_rgba8` on two threads (one gets the cached buffer, the other allocates) and a device lost in the middle of a read.
