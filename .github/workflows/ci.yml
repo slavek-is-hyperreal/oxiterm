@@ -89,6 +89,10 @@ jobs:
     - uses: Swatinem/rust-cache@v2.9.3
       with:
         shared-key: gpu-release
+    # oxiscript-wasm's build script compiles a wasm32 runtime blob, so the target must exist even here
+    # (a cold cache exposed it on 2026-12-03, the same fix as the gate's gpu job)
+    - name: Install wasm target
+      run: rustup target add wasm32-unknown-unknown
     - name: Install Mesa software Vulkan driver
       run: |
         sudo apt-get update
