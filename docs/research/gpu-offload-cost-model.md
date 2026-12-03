@@ -359,3 +359,9 @@ Predictions from these numbers with margin `m = 0.5` (each is a test for the mea
 | Hill, Janapa Reddi, Gables (HPCA 2019) | [10.1109/HPCA.2019.00047](https://doi.org/10.1109/HPCA.2019.00047) | the exact shared-bandwidth formula for 2.3 and 2.5 |
 | Stone (IEEE TSE 1977) | [10.1109/TSE.1977.233840](https://doi.org/10.1109/TSE.1977.233840) | the exact statement of the two-processor min-cut result cited in 2.4 |
 | Ilic, Pratas, Sousa (IEEE CAL 2014) | [10.1109/L-CA.2013.6](https://doi.org/10.1109/L-CA.2013.6) | the per-level ceilings as used for `beta_std(ws)` |
+
+## Owner decisions (2026-12-03, [D-54](../roadmap/oxiscript.md#d-54))
+
+- Q1: `auto` placement rests on measurement; no fixed per-edition thresholds as the basis.
+- Q3: in the browser the default is `standard`; the profile is measured on request by the user's tool, never by a page.
+- Q4: calibration is a step of compilation. The compiler runs the stress test itself on the build machine; the measurements stay inside the compiler (an internal cache at most) and never reach the program or its output; no trial first call during a normal run. Cross-compilation uses a hardware profile measured on the target (D-53). Reproducible builds reuse the previous build's placement.
