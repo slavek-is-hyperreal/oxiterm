@@ -79,6 +79,6 @@ export function main(log: Log): void {
     for (let j = 0; j < 8 && j < px.length; j++) {
       first = j === 0 ? `${px[j]}` : `${first},${px[j]}`;
     }
-    log.write(2, `${i} ${W[i]}x${H[i]} r${R[i]} k${K[i]} in${before} out${sum(px)} ${first}`);
+    log.write(2, `${ID[i]} ${W[i]}x${H[i]} r${R[i]} k${K[i]} in${before} out${sum(px)} ${first}`);
   }
 }
