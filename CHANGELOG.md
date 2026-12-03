@@ -5,8 +5,6 @@
 ### OxiScript (not released yet)
 - **`std-preview/` (stage 8.S5, round R1):** unstable ports of fastest-levenshtein, base64-js, hex-lite, color-convert (conversions), semver (core) and iso8601-duration, each tested against its original under node (about 14 000 compared results, `cargo test -p oxiscript-cli --test std_preview`). Not part of `std/*`, no compatibility promise. Friction log and health metrics: `docs/stages/8.S5/`.
 
-### OxiUI (not released yet)
-- **Real Rive playback (U.Rive):** the GUI web client and local mode play real `.riv` files with the official runtime (`@rive-app/canvas` 2.50.0, MIT, vendored same-origin with its wasm, loaded lazily only when a `.riv` node is on screen, no CDN, no network from the runtime). New `<img>` attributes `artboard`, `state-machine`, `animation`, `fit` and `rive-inputs="Input=key"`: state-machine inputs follow page-state keys, so the App Server, `event-htmx` replies and OxiScript drive the animation; pointer events reach the state machine. Cell mode and SSH keep the procedural toggle. Security: `.riv` files are served only from the app directory (4 MiB cap) after a Rust header validator (`oxiterm_proto::riv`, fuzzed with mutated real samples), a bound key is never `_`-reserved or a password key, only booleans and numbers are sent, reduced motion / `OXITERM_STRICT_MOTION=1` show a static frame. Real samples in `examples/assets/rive/` (rive-runtime, MIT); demo page `examples/demos/rive.thtml`.
 
 ## OxiScript 0.0.5 — 2026-12-02 (owner release)
 
@@ -149,6 +147,16 @@ First OxiScript release. **Nothing is guaranteed before 1.0.0**: syntax, semanti
 - Closure cycles leak until the cycle collector is linked; Wasm local reuse limits very large functions (about 6000 statements).
 - In the playground only `host:log` and `host:state` exist; nothing persists between runs.
 - Two parser/formatter oracles (comment re-attachment, an E0006 no-op fix) still need a multi-seed check.
+
+## [0.7.2] — OxiTerm / OxiUI — 2026-12-03
+
+Owner release (the sites need the real Rive showcase now). Git tag: `v0.7.2`; every crate `oxiterm-*` is 0.7.2. A `v*` tag also deploys oxiscript.slavekm.pl and slavekm.pl.
+
+- **Real Rive playback (U.Rive):** the GUI web client and local mode play real `.riv` files with the official runtime (`@rive-app/canvas` 2.50.0, MIT, vendored same-origin with its wasm, loaded lazily only when a `.riv` node is on screen, no CDN, no network from the runtime). New `<img>` attributes `artboard`, `state-machine`, `animation`, `fit` and `rive-inputs="Input=key"`: state-machine inputs follow page-state keys, so the App Server, `event-htmx` replies and OxiScript drive the animation; pointer events reach the state machine. Cell mode and SSH keep the procedural toggle. Security: `.riv` files are served only from the app directory (4 MiB cap) after a Rust header validator (`oxiterm_proto::riv`, fuzzed with mutated real samples), a bound key is never `_`-reserved or a password key, only booleans and numbers are sent, reduced motion / `OXITERM_STRICT_MOTION=1` show a static frame. Real samples in `examples/assets/rive/` (rive-runtime, MIT); demo page `examples/demos/rive.thtml`.
+- **The showcase plays real Rive:** the effects card of the OxiUI home page shows the walking knight (`death_knight.riv`, rive-runtime samples, MIT) with a [walk]/[stop] button bound to its state machine (`rive-inputs="isMoving=fx_walk"`), instead of the procedural toggle stub drawn in cells.
+- **OxiDE runner (stage 7.2b):** `oxide run page.thtml` shows an OxiUI page straight on a Linux framebuffer console with mouse, touchpad and keyboard (evdev, `--keymap pl`), takes over the console (`KD_GRAPHICS`, `EVIOCGRAB`) and restores it on every exit path, `oxide restore-console` after a crash, scripted runs for tests; device writes need both `--really-write-device` and `OXIDE_ALLOW_DEVICE=1`. BAD ACTOR round with 16 fixes (`docs/stages/7.2b/bad-actor-oxide-runner.md`). Measured on a 2008 netbook (i686, 900 MHz): 20 MB peak memory, about 32 ms per page render, no CPU when idle. Live console test with the owner still pending. Docs: `docs/oxide-runner.md`.
+- **`oxiterm-fb` builds on musl and 32-bit targets** (ioctl request casts).
+- **Unused dependencies removed:** `async-trait` (oxiterm-a11y, oxiterm-server), `anyhow` (oxiterm-proto), `ratatui` (workspace).
 
 ## [0.7.1] — OxiTerm / OxiUI — 2026-12-01
 
