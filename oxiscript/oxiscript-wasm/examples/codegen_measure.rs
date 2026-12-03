@@ -1,5 +1,5 @@
 #![allow(clippy::pedantic)]
-//! Codegen speed and output size. `cargo run --release -p oxiscript-wasm --example measure`
+//! Codegen speed and output size. `cargo run --release -p oxiscript-wasm --example codegen_measure`
 //!
 //! The corpus is the `.oxir` programs of `oxiscript-ir` plus seeded random
 //! modules (the differential-test generator is not available here, so a

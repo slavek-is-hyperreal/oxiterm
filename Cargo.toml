@@ -42,12 +42,10 @@ toml = "0.8"
 futures = "0.3"
 parking_lot = "0.12"
 taffy = "0.6"
-ratatui = "0.29"
 prometheus = "0.14"
 hyper = { version = "1", features = ["full"] }
 http-body-util = "0.1"
 hyper-util = { version = "0.1", features = ["full"] }
-async-trait = "0.1"
 nom = "7.1"
 regex = "1.10"
 unicode-width = "0.2"

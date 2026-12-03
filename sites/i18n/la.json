@@ -563,9 +563,11 @@
         "lottie": "Animatio Lottie",
         "lottieAlt": "Tintinnabulum sonans, animatio Lottie",
         "lottieHint": "Per se agitur.",
-        "rive": "Commutator proceduralis (locus pro Rive)",
-        "riveAlt": "Commutator a motore proceduraliter pictus; charta .riv est tantum exemplar provisorium, non vera pictura Rive",
-        "riveHint": "Commutatorem preme."
+        "rive": "Animatio Rive",
+        "riveAlt": "Eques: vera charta Rive (machina statuum) a runtime Rive acta",
+        "riveWalk": "[ ambula ]",
+        "riveStop": "[ siste ]",
+        "riveHint": "Bulla initium machinae statuum mutat."
       },
       "ssh": {
         "title": "Eadem pagina per SSH",

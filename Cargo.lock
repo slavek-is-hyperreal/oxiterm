@@ -3791,7 +3791,6 @@ name = "oxiterm-a11y"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "async-trait",
  "oxiterm-proto",
  "oxiterm-renderer",
  "serde",
@@ -3890,7 +3889,6 @@ dependencies = [
 name = "oxiterm-proto"
 version = "0.7.1"
 dependencies = [
- "anyhow",
  "libc",
  "serde",
  "serde_json",
@@ -3949,7 +3947,6 @@ name = "oxiterm-server"
 version = "0.7.1"
 dependencies = [
  "anyhow",
- "async-trait",
  "base64 0.22.1",
  "flate2",
  "futures",

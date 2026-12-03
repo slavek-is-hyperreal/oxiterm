@@ -57,18 +57,27 @@ jobs:
       run: bench/oxiperf/drivers/fetch_restricted_upstream.sh
     - name: Node
       run: node --version
-    - name: Run (30 invocations, OXI_OPT=0 then OXI_OPT=1, same machine; a `perf/*smoke*` branch runs 2 invocations of 3 iterations at OXI_OPT=1 only)
+    - name: Run (30 invocations, OXI_OPT=0 then OXI_OPT=1, same machine; Havlak separately with 5 invocations of 3 iterations; a `perf/*smoke*` branch runs 2 invocations of 3 iterations at OXI_OPT=1 only)
       env:
         REF_NAME: ${{ github.ref_name }}
       run: |
         N="${{ inputs.invocations || '30' }}"
         ITERS=10; WARM=2; OPTS="0 1"
-        case "$REF_NAME" in *smoke*) N=2; ITERS=3; WARM=1; OPTS="1";; esac
+        # Havlak costs ~17 s per iteration on wasmi (12e9 fuel); 30x12 of it per engine would take ~4 h per
+        # optimisation level (estimate from the 2026-12-02 smoke run), so it gets its own, smaller run.
+        HN=5; HITERS=3; HWARM=1
+        case "$REF_NAME" in *smoke*) N=2; ITERS=3; WARM=1; OPTS="1"; HN=2;; esac
+        ALL=$(grep -oP 'Workload \{ id: "\K[a-z0-9_]+' oxiscript/oxiscript-perf/src/workloads.rs)
+        REST=$(echo "$ALL" | grep -vx awfy_havlak | paste -sd, -)
+        [ -n "$REST" ] && echo "$ALL" | grep -qx awfy_havlak || { echo "::error::workload list not found"; exit 1; }
+        ENGINES=oxiscript-wasmi,oxiscript-wasmi-nofuel,oxiscript-wasmtime,oxiscript-w2c2,oxiscript-w2c2-unchecked,rust-native,c-gcc,js-node
         for opt in $OPTS; do
           OXI_OPT=$opt target/release/oxiperf run --tier ci --out "$RUNNER_TEMP/oxiperf/opt$opt" \
-            --invocations "$N" --iters "$ITERS" --warmup "$WARM" \
-            --engines oxiscript-wasmi,oxiscript-wasmi-nofuel,oxiscript-wasmtime,oxiscript-w2c2,oxiscript-w2c2-unchecked,rust-native,c-gcc,js-node
+            --invocations "$N" --iters "$ITERS" --warmup "$WARM" --workloads "$REST" --engines "$ENGINES"
           { echo "## OXI_OPT=$opt"; cat "$RUNNER_TEMP/oxiperf/opt$opt/report.md"; } >> "$GITHUB_STEP_SUMMARY"
+          OXI_OPT=$opt target/release/oxiperf run --tier ci --out "$RUNNER_TEMP/oxiperf/opt$opt-havlak" \
+            --invocations "$HN" --iters "$HITERS" --warmup "$HWARM" --workloads awfy_havlak --engines "$ENGINES"
+          { echo "## OXI_OPT=$opt, Havlak ($HN invocations x $HITERS iterations)"; cat "$RUNNER_TEMP/oxiperf/opt$opt-havlak/report.md"; } >> "$GITHUB_STEP_SUMMARY"
         done
     - name: Upload report
       if: always()

@@ -175,7 +175,7 @@ impl Parser<'_> {
                 self.parse_for(true, &mut allowed)
             }
             Tk::Reserved
-                if matches!(self.cur_text(), "arena" | "trusted") && self.nth(1) == Tk::LBrace =>
+                if matches!(self.cur_text(), "arena" | "trusted" | "defer") && self.nth(1) == Tk::LBrace =>
             {
                 let w = self.cur_text();
                 let sp = self.cur_span();
