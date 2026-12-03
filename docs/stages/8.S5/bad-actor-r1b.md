@@ -1,7 +1,7 @@
 # 8.S5 round R1 part b: BAD ACTOR report
 
 Reviewed: branch `worktree-agent-a476902cc51e8e6a8` at fd5878d (AWFY F-1 to F-4 fixed, S5-R1-22, the StackBlur port), 2026-12-03.
-Tests: `oxiscript/oxiscript-lower/tests/bad_actor_s5_r1b.rs` (8 tests, every program passes `oxi check` and must lower,
+Tests: `oxiscript/oxiscript-lower/tests/bad_actor_s5_r1b.rs` (7 tests, every program passes `oxi check` and must lower,
 run with the expected log and free every object; `run_log` also compares the Stub runtime) and
 `oxiscript/oxiscript-cli/tests/std_preview.rs` (`stackblur_out_of_contract`).
 
@@ -40,7 +40,7 @@ anywhere. No counter-example found: struct values cannot be aliased, class field
 are never narrowed.
 
 **3. `nullable_equality`.** A seeded differential fuzz (`fuzz_nullable_equality_against_model`, 12 programs x 24 comparisons by
-default, `OXI_FUZZ_SEED` for more; 6 extra seeds run locally) compares `T | null` / `T` / null-narrowed locals for classes (identity),
+default, `OXI_FUZZ_SEED` for more; 8 extra seeds run locally on the final generator) compares `T | null` / `T` / null-narrowed locals for classes (identity),
 `i32`, `f64` (NaN, -0.0), `string` (by content, owned concatenations), `bool`, enums, `===` and `!==`, either order, plain, inside
 `&&` and inside `?:`, against a Rust model; every operand logs a tag, so the test also checks that each side is evaluated exactly
 once, left to right. All equal, no leaks. Mixed types (`i64 | null === i32`, `B | null === C`, structs, unions, arrays, closures,
@@ -63,7 +63,9 @@ of the whole output per case: **74 of 74 identical** (radii 100, 137, 200 and 25
 width 1 with heights 2, 3, 7, 50 and 300 at radii 1, 5, 100 and 254; 40 random sizes up to 70x91 with random radii 1 to 254;
 6 random sizes up to 300x301 with radii 100 to 254), in a release build in 28 s. Out of contract: height 1 and radius 255 trap
 with `OXS-E0425` as the README says (the original returns zeros), a width of 0 traps (the original returns unchanged); see BA-6
-for a radius below 1.
+for a radius below 1. Recipe to rebuild the driver: a 32-bit LCG (`s = s * 1103515245 + 12345`, value `(s >>> 8) % n`, seed
+`0x2545F491`) draws the random groups in the order listed; the images are made with the generator of `test_main.oxs` (kinds 0
+and 1, ids from 5000); per case two hashes of the output bytes (`h = h * 31 + b` and FNV-1a, both mod 2^32).
 
 ## Commands
 
