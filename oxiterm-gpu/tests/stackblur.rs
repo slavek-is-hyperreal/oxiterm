@@ -14,7 +14,8 @@
 //! height >= 2 for the original. Height 1 is out of contract there (the original reads past the
 //! array and yields zeros); `direct`, `fast` and the GPU clamp instead, like every other edge.
 //! Radius 0 leaves the image unchanged (the original's public entry points); above 254 is an error.
-#![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
+// Measurement and reference code: pedantic style lints (casts, names, line counts) are not wanted here.
+#![allow(clippy::pedantic, clippy::needless_range_loop, clippy::too_many_arguments, clippy::type_complexity, clippy::chunks_exact_to_as_chunks)]
 
 mod common;
 mod stackblur_support;

@@ -1,7 +1,7 @@
 //! CPU side of the StackBlur work (stage 8.3c slice 2): the tables, the literal port of the
 //! original (`stackblur_reference`), the definition (`stackblur_direct`) and the optimised
 //! multi-threaded CPU blur (`stackblur_fast_into`). Shared by `tests/stackblur.rs`.
-#![allow(dead_code)]
+#![allow(dead_code, clippy::pedantic, clippy::needless_range_loop, clippy::too_many_arguments, clippy::type_complexity, clippy::chunks_exact_to_as_chunks)]
 
 use std::path::PathBuf;
 

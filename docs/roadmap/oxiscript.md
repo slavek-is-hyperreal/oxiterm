@@ -226,7 +226,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.2c | todo | — | Profiles v0 |
 | 8.3a | todo | — | Explicit SIMD |
 | 8.3b | todo | — | Auto-vectoriser v0 and layer-0 combinators |
-| 8.3c | in-progress (slice 1 merged 2026-12-03 with its BAD ACTOR round; browser size spike todo) | — | Compute-capable GpuContext |
+| 8.3c | in-progress (slice 1 merged 2026-12-03 with its BAD ACTOR round; slice 2 StackBlur kernel built and byte-exact, measured on the R7 and lavapipe at 512x384 and 2048x1536, 4096x4096 and a quiet-machine rerun queued for the night, [slice2-stackblur.md](../stages/8.3c/slice2-stackblur.md); browser size spike todo) | — | Compute-capable GpuContext |
 | 8.3d | todo | — | One source for CPU and GPU |
 | 8.3e | todo | — | Low-level `host:gpu`, `std/tensor`, AI demo |
 | 8.3f | todo | — | `std/json` with a GPU path |
@@ -571,7 +571,7 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Gate: 25-loop corpus gives identical codes in debug and release; auto-vectorised code reaches at least 80% of hand-written `Simd` throughput; differential fuzz; BAD ACTOR. Depends on: 8.3a, [8.S4b](#s-8-s4) (or a minimal shared `Remark` type, [Q-SIMD-3](#q-simd)). Status: todo.
 
 <a id="s-8-3c"></a>
-#### 8.3c Compute-capable GpuContext (in-progress: slice 1 built, browser spike todo; owner of the stage is this roadmap)
+#### 8.3c Compute-capable GpuContext (in-progress: slice 1 built, slice 2 StackBlur kernel built (measurements partly pending), browser spike todo; owner of the stage is this roadmap)
 
 - Scope in `oxiterm-gpu`: `ComputeTier{GraphicsOnly,Compute}`, `GpuCapabilities`, `new_negotiated[_async]` with `Limits::downlevel_defaults().or_worse_values_from(adapter)`, public `with_error_scopes` and async twin, no raw `device()/queue()` exposure, context-owned uncaptured-error handler and counter, `GpuTextureRegistry` and `image_pipeline`; browser `wgpu` versus a thin JS WebGPU bridge decided by a one-day size spike ([Q-SIMD-5](#q-simd)) [R4-03]. The sink side (5.2 done, 5.3-5.7) is [oxiui.md](oxiui.md#s-5-3); 5.3 must expose the device through this context without breaking this API.
 - Gate: lavapipe negotiates Compute and a compute shader writes an `Rgba8Unorm` storage texture drawn by `GpuSink` with zero readback matching a PNG golden; forced `GraphicsOnly` reproduces the 5.2 goldens; BAD ACTOR (handler replacement through every public API, `mem::forget` guard, OOM, device loss). Depends on: [5.2](oxiui.md#s-5-2) (done). Status: in-progress.
