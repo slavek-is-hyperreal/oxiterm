@@ -29,10 +29,29 @@ Every change goes through the gate, the full test suite on GitHub's machines. It
 
 The first full results of Are We Fast Yet, a suite used to compare the speed of languages, are in: 14 benchmarks plus 6 of our own, 30 repetitions each (the slowest one, Havlak, only 5). It ran on a shared GitHub machine, so it is an internal comparison, not a result to publish.
 
-- OxiScript compiled to machine code is 2.74 times slower than Node.js on average.
+- OxiScript compiled to machine code is 2.74 times slower than Node.js on average (geometric mean over 20 benchmarks: the 14 in the table below and 6 of our own).
 - On number crunching it matches Node or beats it: Mandelbrot 1.00, Sieve 0.93.
 - With many small objects it is 7 to 24 times slower. The time goes into reference counting, the bookkeeping of how many places point at an object. That is what the next optimisations address, one at a time, each measured.
 - Counting "fuel", the instruction limit that protects against programs stuck in an endless loop, costs 5.8 percent on average.
+
+Median time of one run of each benchmark, OxiScript compiled to machine code (through C) and Node.js on the same machine. A value below 1 means OxiScript was faster.
+
+| benchmark | OxiScript (ms) | Node.js (ms) | times slower |
+|---|---:|---:|---:|
+| Sieve | 12.4 | 13.4 | 0.93 |
+| Mandelbrot | 43 | 42.9 | 1.00 |
+| Permute | 8.37 | 7.8 | 1.07 |
+| Queens | 8.38 | 5.33 | 1.57 |
+| NBody | 42.4 | 25.3 | 1.68 |
+| Bounce | 10 | 3.35 | 2.99 |
+| Json | 19.3 | 6.38 | 3.03 |
+| DeltaBlue | 16.1 | 5 | 3.22 |
+| CD | 14.2 | 3.32 | 4.28 |
+| Towers | 12 | 1.79 | 6.70 |
+| Havlak | 725 | 91.2 | 7.95 |
+| Richards | 10.8 | 1.31 | 8.24 |
+| Storage | 14.7 | 1.03 | 14.27 |
+| List | 12.5 | 0.526 | 23.76 |
 
 ## A diagnosis of mine that was wrong
 

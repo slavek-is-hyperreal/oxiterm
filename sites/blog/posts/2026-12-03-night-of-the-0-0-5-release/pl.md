@@ -29,10 +29,29 @@ Każda zmiana przechodzi przez bramkę, czyli pełny zestaw testów na serwerach
 
 Są pierwsze pełne wyniki zestawu Are We Fast Yet, używanego do porównywania szybkości języków: 14 testów plus 6 naszych, 30 powtórzeń każdego (najwolniejszy test, Havlak, tylko 5). Mierzone na współdzielonej maszynie GitHuba, więc to porównanie wewnętrzne, nie wynik do publikacji.
 
-- OxiScript skompilowany do kodu maszynowego jest średnio 2,74 raza wolniejszy od Node.js.
+- OxiScript skompilowany do kodu maszynowego jest średnio 2,74 raza wolniejszy od Node.js (średnia geometryczna z 20 testów: 14 z tabeli poniżej i 6 naszych).
 - W rachunkach jest na poziomie Node albo szybszy: Mandelbrot 1,00, Sieve 0,93.
 - Przy wielu małych obiektach jest od 7 do 24 razy wolniejszy. Czas idzie na liczniki referencji, czyli śledzenie, ile miejsc wskazuje na dany obiekt. Tym zajmą się następne optymalizacje, wprowadzane po jednej i każda mierzona.
 - Liczenie „paliwa”, czyli limitu instrukcji, który chroni przed programami w nieskończonej pętli, kosztuje średnio 5,8 procent.
+
+Mediana czasu jednego przebiegu testu, OxiScript skompilowany do kodu maszynowego (przez C) i Node.js na tej samej maszynie. Wartość poniżej 1 oznacza, że OxiScript był szybszy.
+
+| test | OxiScript (ms) | Node.js (ms) | ile razy wolniej |
+|---|---:|---:|---:|
+| Sieve | 12,4 | 13,4 | 0,93 |
+| Mandelbrot | 43 | 42,9 | 1,00 |
+| Permute | 8,37 | 7,8 | 1,07 |
+| Queens | 8,38 | 5,33 | 1,57 |
+| NBody | 42,4 | 25,3 | 1,68 |
+| Bounce | 10 | 3,35 | 2,99 |
+| Json | 19,3 | 6,38 | 3,03 |
+| DeltaBlue | 16,1 | 5 | 3,22 |
+| CD | 14,2 | 3,32 | 4,28 |
+| Towers | 12 | 1,79 | 6,70 |
+| Havlak | 725 | 91,2 | 7,95 |
+| Richards | 10,8 | 1,31 | 8,24 |
+| Storage | 14,7 | 1,03 | 14,27 |
+| List | 12,5 | 0,526 | 23,76 |
 
 ## Moja błędna diagnoza
 
