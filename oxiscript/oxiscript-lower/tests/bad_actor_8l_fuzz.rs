@@ -2,6 +2,17 @@
 //! BAD ACTOR 8.L: seeded differential generator. Eval-while-generate: an AST of a small subset is both
 //! emitted as OxiScript and executed by a reference model in Rust. Oracles: log equals the model's, plain
 //! and metamorphically-wrapped variants agree, zero live objects after deinit, no trap.
+//!
+//! Resource limits are part of the model (a legitimate limit trap is not a failure, an unpredicted one is):
+//! * A log message over `LOG_MSG_LIMIT` (65536) bytes makes the host reject the write: the model predicts
+//!   `Tr::BadArg` at that `Obs` and the run must end with exactly that trap and the log lines before it.
+//! * The default memory budget is 16 MiB. The model tracks the longest string it ever builds (`Env::maxlen`).
+//!   Up to `SAFE_STR` bytes the program must run to the end (a few dozen such strings plus temporaries fit
+//!   the budget). From `OOM_STR` (the whole budget) the run must trap `out_of_memory` (`Tr::Oom`). In between
+//!   (`Env::ambig`) the outcome depends on allocator layout, so either the full run or `out_of_memory` with a
+//!   log that is a prefix of the model's is accepted, for each variant separately.
+//! * Outside that band every variant must match the model exactly; any other trap, a wrong trap kind, an
+//!   `out_of_memory` below the band, a log that differs, or a leak is a failure.
 #[path = "../../../testsupport/fuzz_seed.rs"]
 mod fuzz_seed;
 mod common;
@@ -45,6 +56,18 @@ struct Env {
     ints: HashMap<String, i64>, strs: HashMap<String, String>, arrs: Vec<Vec<i64>>, arrv: HashMap<String, usize>,
     sts: HashMap<String, Stv>, cls: HashMap<String, usize>, clh: Vec<(i64, Vec<String>, Stv)>, fs: HashMap<String, String>,
     out: Vec<String>,
+    maxlen: usize, trap: Option<Tr>, ambig: bool,
+}
+const LOG_MSG_LIMIT: usize = 65_536;
+const SAFE_STR: usize = 128 * 1024;
+const OOM_STR: usize = 16 * 1024 * 1024;
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tr { BadArg, Oom }
+/// The model built a string of `n` bytes: advance the resource model.
+fn note_len(env: &mut Env, n: usize) {
+    env.maxlen = env.maxlen.max(n);
+    if n > SAFE_STR { env.ambig = true; }
+    if n >= OOM_STR && env.trap.is_none() { env.trap = Some(Tr::Oom); }
 }
 #[derive(PartialEq)]
 enum Flow { Next, Break, Cont, Ret }
@@ -108,7 +131,7 @@ fn ms(e: &S, env: &mut Env) -> String {
     match e {
         S::Lit(s) => s.clone(),
         S::Var(v) => env.strs[v].clone(),
-        S::Cat(a, b) => { let x = ms(a, env); let y = ms(b, env); x + &y }
+        S::Cat(a, b) => { let x = ms(a, env); let y = ms(b, env); let r = x + &y; note_len(env, r.len()); r }
         S::OfInt(i) => mi(i, env).to_string(),
         S::Wrap(_, x) => ms(x, env),
         S::StS(s) => env.sts[s].s.clone(),
@@ -160,11 +183,12 @@ fn emit(st: &[St], meta: bool, d: usize, out: &mut String) {
 
 fn exec(st: &[St], env: &mut Env) -> Flow {
     for s in st {
+        if env.trap.is_some() { return Flow::Ret; }
         match s {
             St::DeclI(n, e) | St::SetI(n, e) => { let v = mi(e, env); env.ints.insert(n.clone(), v); }
             St::AddI(n, e) => { let old = env.ints[n]; let v = mi(e, env); env.ints.insert(n.clone(), old + v); }
             St::DeclS(n, e) | St::SetS(n, e) => { let v = ms(e, env); env.strs.insert(n.clone(), v); }
-            St::AppS(n, e) => { let old = env.strs[n].clone(); let v = ms(e, env); env.strs.insert(n.clone(), old + &v); }
+            St::AppS(n, e) => { let old = env.strs[n].clone(); let v = ms(e, env); let r = old + &v; note_len(env, r.len()); env.strs.insert(n.clone(), r); }
             St::DeclA(n, v) => { env.arrs.push(v.clone()); env.arrv.insert(n.clone(), env.arrs.len() - 1); }
             St::Push(n, e) => { let v = mi(e, env); let i = env.arrv[n]; env.arrs[i].push(v); }
             St::SetElem(n, i, e) => { let ix = mi(i, env); let v = mi(e, env); let a = env.arrv[n]; let l = env.arrs[a].len() as i64; env.arrs[a][(((ix % l) + l) % l) as usize] = v; }
@@ -185,7 +209,12 @@ fn exec(st: &[St], env: &mut Env) -> Flow {
             St::ClSetSt(c, s) => { let v = env.sts[s].clone(); let h = env.cls[c]; env.clh[h].2 = v; }
             St::DeclF(f, v) => { env.fs.insert(f.clone(), v.clone()); }
             St::CallF(f, e) => { let d = mi(e, env); let v = env.fs[f].clone(); let x = env.ints[&v] + d; env.ints.insert(v, x); }
-            St::Obs(e) => { let v = ms(e, env); env.out.push(v); }
+            St::Obs(e) => {
+                let v = ms(e, env);
+                if env.trap.is_some() { return Flow::Ret; }
+                if v.len() > LOG_MSG_LIMIT { env.trap = Some(Tr::BadArg); return Flow::Ret; }
+                env.out.push(v);
+            }
             St::If(c, k, t, e) => { let v = mi(c, env); let f = if v % 7 == *k { exec(t, env) } else { exec(e, env) }; if f != Flow::Next { return f; } }
             St::For(v, n, b) => { let _ = v; for _ in 0..*n { match exec(b, env) { Flow::Break => break, Flow::Ret => return Flow::Ret, _ => {} } } }
             St::BreakIf(e, m, r) => { let v = mi(e, env); if ((v % m) + m) % m == *r { return Flow::Break; } }
@@ -324,13 +353,14 @@ fn summary(sc: &Scope) -> S {
     e
 }
 
-pub struct Prog8 { pub src_plain: String, pub src_meta: String, pub want: Vec<String> }
+pub struct Prog8 { pub src_plain: String, pub src_meta: String, pub want: Vec<String>, pub trap: Option<Tr>, pub ambig: bool }
 
 fn make(seed: u64, nfuncs: usize) -> Prog8 {
     let mut want = Vec::new();
     let mut plain = String::from(PRELUDE);
     let mut meta = String::from(PRELUDE);
     let mut calls = String::new();
+    let (mut trap, mut ambig): (Option<Tr>, bool) = (None, false);
     for f in 0..nfuncs {
         let mut g = Gen { r: Rng(seed.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(f as u64 * 7919 + 1)), uid: 0, wrap_pct: 25 };
         let mut sc = Scope::default();
@@ -343,12 +373,17 @@ fn make(seed: u64, nfuncs: usize) -> Prog8 {
         // loop vars: declare in model. We emit the summary only over variables declared at function level (sc after block holds them).
         tail.push(St::Obs(summary(&sc)));
         fix_loops(&mut body);
-        let mut env = Env::default();
+        // a trap ends the whole program: later functions are emitted but not modelled
+        let mut env = Env { trap, ambig, ..Env::default() };
         // loop variables are defined per iteration by the model through DeclI("__loopvar_*") which is never read: harmless.
         // the real loop variable is read via I::Var(k): give it a value that the emitted code also has (the iteration index).
-        let fl = exec2(&body, &mut env);
-        if fl != Flow::Ret { let _ = exec(&tail, &mut env); }
-        want.extend(env.out.iter().cloned());
+        if trap.is_none() {
+            let fl = exec2(&body, &mut env);
+            if fl != Flow::Ret { let _ = exec(&tail, &mut env); }
+            want.extend(env.out.iter().cloned());
+            trap = env.trap;
+            ambig = env.ambig;
+        }
         for (m, buf) in [(false, &mut plain), (true, &mut meta)] {
             buf.push_str(&format!("function sc{f}(log: Log): void {{\n"));
             let mut o = String::new();
@@ -362,7 +397,7 @@ fn make(seed: u64, nfuncs: usize) -> Prog8 {
         calls.push_str(&format!("  sc{f}(log);\n"));
     }
     for buf in [&mut plain, &mut meta] { buf.push_str(&format!("export function main(log: Log): void {{\n{calls}}}\n")); }
-    Prog8 { src_plain: plain, src_meta: meta, want }
+    Prog8 { src_plain: plain, src_meta: meta, want, trap, ambig }
 }
 
 // For: the model must give the loop variable its iteration value; implemented by a dedicated executor wrapper.
@@ -383,19 +418,66 @@ fn exec2(st: &[St], env: &mut Env) -> Flow {
     Flow::Next
 }
 
-fn run_prog(src: &str) -> Result<Vec<String>, String> {
-    match super_run(src) { Ok((log, live)) => if live != 0 { Err(format!("LEAK {live}")) } else { Ok(log) }, Err(e) => Err(e) }
-}
-fn super_run(src: &str) -> Result<(Vec<String>, i32), String> {
+/// How one variant ended: ran to the end (log, live objects after deinit), stopped by a limit trap the
+/// model knows (log lines written before it), or anything else (a failure whatever the model says).
+enum Run { Done(Vec<String>, i32), Limit(Tr, Vec<String>), Other(String) }
+
+fn super_run(src: &str) -> Run {
     let r = std::panic::catch_unwind(|| {
-        let wasm = oxiscript_lower::compile_source(src, &interfaces(), &oxiscript_lower::Options::default()).map_err(|e| format!("REJECT {e}"))?;
+        let wasm = match oxiscript_lower::compile_source(src, &interfaces(), &oxiscript_lower::Options::default()) {
+            Ok(w) => w,
+            Err(e) => return Run::Other(format!("REJECT {e}")),
+        };
         let env = env();
-        let mut rt = env.host.instantiate(&wasm, oxiscript_runtime::Grants::all()).map_err(|e| format!("TRAP {e}"))?;
-        let log: Vec<String> = env.sink.lines().into_iter().map(|l| l.msg).collect();
-        let live = rt.deinit().map_err(|e| format!("deinit {e}"))?;
-        Ok::<_, String>((log, live))
+        let log = |env: &common::Env| -> Vec<String> { env.sink.lines().into_iter().map(|l| l.msg).collect() };
+        match env.host.instantiate(&wasm, oxiscript_runtime::Grants::all()) {
+            Ok(mut rt) => {
+                let l = log(&env);
+                match rt.deinit() { Ok(live) => Run::Done(l, live), Err(e) => Run::Other(format!("deinit {e}")) }
+            }
+            Err(e) => match &e {
+              oxiscript_runtime::Error::Trap(t) => match (t.guest_kind, &t.cause) {
+                (Some(k), _) if k.name() == "out_of_memory" => Run::Limit(Tr::Oom, log(&env)),
+                (None, oxiscript_runtime::TrapCause::HostBadArgument(m)) if m.contains("the limit is 65536") => Run::Limit(Tr::BadArg, log(&env)),
+                _ => Run::Other(format!("TRAP {e}")),
+              },
+              _ => Run::Other(format!("TRAP {e}")),
+            },
+        }
     });
-    match r { Ok(x) => x, Err(_) => Err("PANIC in compile/run".into()) }
+    r.unwrap_or_else(|_| Run::Other("PANIC in compile/run".into()))
+}
+
+fn same_log(got: &[String], want: &[String]) -> bool { got == want || truncated_equal(got, want) }
+
+/// The oracle (see the header): `None` = the variant behaved as the model allows.
+fn judge(run: Run, p: &Prog8) -> Option<String> {
+    match run {
+        Run::Other(e) => Some(e.chars().take(300).collect()),
+        Run::Done(log, live) => {
+            if p.trap.is_some() { return Some(format!("ran to the end, the model predicts {:?}", p.trap)); }
+            if live != 0 { return Some(format!("LEAK {live}")); }
+            if !same_log(&log, &p.want) { return Some(mismatch(&log, &p.want)); }
+            None
+        }
+        Run::Limit(Tr::BadArg, log) => {
+            if p.trap != Some(Tr::BadArg) { return Some(format!("trap HostBadArgument, the model predicts {:?}", p.trap)); }
+            if !same_log(&log, &p.want) { return Some(mismatch(&log, &p.want)); }
+            None
+        }
+        Run::Limit(Tr::Oom, log) => {
+            if !p.ambig { return Some(format!("out_of_memory although no model string exceeded {SAFE_STR} bytes")); }
+            let prefix = log.len() <= p.want.len() && same_log(&log, &p.want[..log.len()]);
+            if !prefix { return Some(format!("out_of_memory with a log that is not a prefix of the model's: {}", mismatch(&log, &p.want))); }
+            None
+        }
+    }
+}
+
+fn mismatch(log: &[String], want: &[String]) -> String {
+    let i = (0..log.len().max(want.len())).find(|&i| log.get(i) != want.get(i)).unwrap_or(0);
+    let c = |o: Option<&String>| o.map(|s| format!("len {} {:?}", s.len(), s.chars().take(60).collect::<String>())).unwrap_or("<none>".into());
+    format!("LOG mismatch at line {i}: got {} want {} (log lines {} vs {})", c(log.get(i)), c(want.get(i)), log.len(), want.len())
 }
 
 fn campaign(seeds: std::ops::Range<u64>, nfuncs: usize, name: &str) -> (usize, Vec<String>) {
@@ -406,15 +488,9 @@ fn campaign(seeds: std::ops::Range<u64>, nfuncs: usize, name: &str) -> (usize, V
         let seed = seed + off;
         let p = make(seed, nfuncs);
         total += nfuncs;
+        if p.trap.is_some() || p.ambig { eprintln!("seed {seed}: model trap {:?}, ambiguous band {}", p.trap, p.ambig); }
         for (kind, src) in [("plain", &p.src_plain), ("meta", &p.src_meta)] {
-            match run_prog(src) {
-                Ok(log) => if log != p.want && !truncated_equal(&log, &p.want) {
-                    let i = (0..log.len().max(p.want.len())).find(|&i| log.get(i) != p.want.get(i)).unwrap_or(0);
-                    let c = |o: Option<&String>| o.map(|s| format!("len {} {:?}", s.len(), s.chars().take(60).collect::<String>())).unwrap_or("<none>".into());
-                    fails.push(format!("seed {seed} {kind}: LOG mismatch at line {i}: got {} want {} (log lines {} vs {})\n{}", c(log.get(i)), c(p.want.get(i)), log.len(), p.want.len(), src));
-                },
-                Err(e) => fails.push(format!("seed {seed} {kind}: {}\n{}", e.chars().take(300).collect::<String>(), src)),
-            }
+            if let Some(e) = judge(super_run(src), &p) { fails.push(format!("seed {seed} {kind}: {e}\n{src}")); }
         }
     }
     (total, fails)
@@ -441,4 +517,26 @@ fn fuzz_long_seeded() {
 /// The host log caps a line at 1024 bytes (char boundary): treat a capped line as equal to its model.
 fn truncated_equal(got: &[String], want: &[String]) -> bool {
     got.len() == want.len() && got.iter().zip(want).all(|(g, w)| g == w || (g.len() >= 1000 && g.len() <= 1024 && w.starts_with(g.as_str())))
+}
+
+/// The oracle itself: the two legitimate limit traps are recognised, and a wrong outcome is still a failure.
+#[test]
+fn limit_model_oracle() {
+    const PRE: &str = "import { Log } from \"host:log\";\n";
+    let big_log = format!("{PRE}export function main(log: Log): void {{\n  let s = \"a\";\n  for (let i = 0; i < 17; i++) {{ s += s; }}\n  log.write(2, \"before\");\n  log.write(2, s);\n}}\n");
+    let big_mem = format!("{PRE}export function main(log: Log): void {{\n  log.write(2, \"before\");\n  let s = \"a\";\n  for (let i = 0; i < 25; i++) {{ s += s; }}\n  log.write(2, `${{s.byteLength}}`);\n}}\n");
+    let want = vec!["before".to_string()];
+    let p_bad = Prog8 { src_plain: String::new(), src_meta: String::new(), want: want.clone(), trap: Some(Tr::BadArg), ambig: true };
+    let p_oom = Prog8 { src_plain: String::new(), src_meta: String::new(), want: want.clone(), trap: Some(Tr::Oom), ambig: true };
+    match super_run(&big_log) { Run::Limit(Tr::BadArg, l) => assert_eq!(l, want), _ => panic!("expected the log-size trap") }
+    match super_run(&big_mem) { Run::Limit(Tr::Oom, l) => assert_eq!(l, want), _ => panic!("expected out_of_memory") }
+    assert_eq!(judge(super_run(&big_log), &p_bad), None);
+    assert_eq!(judge(super_run(&big_mem), &p_oom), None);
+    // the wrong prediction is reported
+    assert!(judge(super_run(&big_log), &p_oom).is_some_and(|e| e.contains("HostBadArgument")));
+    let p_none = Prog8 { trap: None, ambig: false, ..Prog8 { src_plain: String::new(), src_meta: String::new(), want: want.clone(), trap: None, ambig: false } };
+    assert!(judge(super_run(&big_mem), &p_none).is_some(), "out_of_memory below the band is a failure");
+    assert!(judge(Run::Done(want.clone(), 0), &p_oom).is_some(), "a run that should have trapped");
+    assert!(judge(Run::Done(vec!["x".into()], 0), &p_none).is_some(), "a log that differs");
+    assert!(judge(Run::Done(want.clone(), 3), &p_none).is_some(), "a leak");
 }
