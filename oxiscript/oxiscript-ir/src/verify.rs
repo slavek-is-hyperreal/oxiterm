@@ -1157,11 +1157,43 @@ impl<'a> Verifier<'a> {
             }
             Op::StrConst { data } => {
                 want_results!(1);
-                if !self.m.data.iter().any(|d| &d.name == data) {
-                    self.e(format!("{ctx}: unknown data @{data}"));
+                match self.m.data.iter().find(|d| &d.name == data) {
+                    None => self.e(format!("{ctx}: unknown data @{data}")),
+                    Some(d) if d.raw => self.e(format!("{ctx}: @{data} is a blob, not a string")),
+                    Some(_) => {}
                 }
                 if ty(&res[0]) != Ty::Str {
                     self.e(format!("{ctx}: str.const yields str"));
+                }
+            }
+            Op::ArrayConst { data } => {
+                want_results!(1);
+                let rt = ty(&res[0]);
+                let esz = match &rt {
+                    Ty::Array(e) => match &**e {
+                        Ty::Bool | Ty::I8 | Ty::U8 => Some(1usize),
+                        Ty::I16 | Ty::U16 => Some(2),
+                        Ty::I32 | Ty::U32 | Ty::F32 => Some(4),
+                        Ty::I64 | Ty::U64 | Ty::F64 => Some(8),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(esz) = esz else {
+                    self.e(format!("{ctx}: array.const yields an array of a scalar element type"));
+                    return;
+                };
+                match self.m.data.iter().find(|d| &d.name == data) {
+                    Some(d) if d.raw => {
+                        let b = d.bytes();
+                        if b.len() % esz != 0 || b.len() / esz > i32::MAX as usize {
+                            self.e(format!("{ctx}: blob @{data} is not a whole number of {esz}-byte elements"));
+                        } else if rt == Ty::Array(Box::new(Ty::Bool)) && b.iter().any(|x| *x > 1) {
+                            self.e(format!("{ctx}: blob @{data} holds a bool byte other than 0 or 1"));
+                        }
+                    }
+                    Some(_) => self.e(format!("{ctx}: @{data} is a string, not a blob")),
+                    None => self.e(format!("{ctx}: unknown blob @{data}")),
                 }
             }
             Op::StrLen { s } => {

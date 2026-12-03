@@ -907,6 +907,25 @@ impl<'c, 'a> FnGen<'c, 'a> {
                 self.call_rt("oxi_array_new");
                 self.set(res[0]);
             }
+            Op::ArrayConst { data } => {
+                let Ty::Array(e) = self.ty(res[0]) else {
+                    return self.err("array.const result is not an array");
+                };
+                let id = *self.cx.lay.array_ids.get(&ty_key(e)).expect("array type registered");
+                let ix = *self.cx.lay.data_ix.get(data).expect("verified");
+                let bytes = self.cx.m.data[ix].text.len() / 2;
+                let count = bytes >> mem_of(e).align_log2();
+                self.b.i32c(id as i32);
+                self.b.i32c(count as i32);
+                self.call_rt("oxi_array_new");
+                self.set(res[0]);
+                // copy the template: dst = the new array's data, src = the blob's bytes, n = its size
+                self.get(res[0]);
+                self.b.load(Mem::I32, layout::ARR_OFF_DATA);
+                self.b.i32c((self.cx.lay.str_addr[ix] + layout::STR_OFF_BYTES) as i32);
+                self.b.i32c(bytes as i32);
+                self.b.s().memory_copy(0, 0);
+            }
             Op::ArrayPop { arr } => {
                 let Ty::Array(e) = self.ty(*arr) else {
                     return self.err("array.pop on a non-array");

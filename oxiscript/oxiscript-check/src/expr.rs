@@ -1055,18 +1055,17 @@ impl<'a> Checker<'a> {
     /// BA-4: `x === y` where `x` is an local variable the flow analysis narrowed to `null` (not the literal `null`, not a field path) and `y`
     /// has a plain comparable type `T`: the answer is the constant `false` (`!==`: `true`), and `y` is still evaluated.
     fn null_vs_plain_ok(&mut self, l: Ty, r: Ty, lhs: &'a Expr, rhs: &'a Expr) -> bool {
-        let (nul, plain, pe) = if l == NULL && r != NULL { (lhs, r, rhs) } else if r == NULL && l != NULL { (rhs, l, lhs) } else { return false };
+        let (nul, plain) = if l == NULL && r != NULL { (lhs, r) } else if r == NULL && l != NULL { (rhs, l) } else { return false };
         // only a local variable: the lowering has no value for it (it reads nothing); a narrowed field read still
         // has the declared field type there, so a field path keeps the old `OXS-E0110`
-        let _ = pe;
-        if !matches!(&strip_paren(nul).kind, ExprKind::Ident(_)) {
+        let nul = strip_paren(nul);
+        if !matches!(&nul.kind, ExprKind::Ident(_)) {
             return false;
         }
-        match self.tys.kind(plain) {
-            TyKind::Num(_) | TyKind::Bool | TyKind::Str => true,
-            TyKind::Adt(d, _) => matches!(self.kind_of(*d), DefKind::Enum | DefKind::Class),
-            _ => false,
-        }
+        let Some(Res::Local(local)) = self.mods[self.cm].out.res.get(&nul.id).copied() else { return false };
+        // the comparison must have been legal before the narrowing: the declared `T | null` against `T`
+        let declared = self.mods[self.cm].out.locals[local.0 as usize].ty;
+        matches!(self.tys.kind(declared), TyKind::Nullable(_)) && self.eq_ok(declared, plain)
     }
 
     fn lhs_leaf_chain(e: &'a Expr) -> Vec<&'a Expr> {

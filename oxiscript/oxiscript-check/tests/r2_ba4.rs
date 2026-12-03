@@ -26,6 +26,10 @@ fn still_rejected() {
     e0110("function f(y: i32): bool {\n  return null === y;\n}", 2);
     // a narrowed field path keeps the old error (the lowering has no null value for it)
     e0110("struct S { f: string | null; }\nfunction f(s: S, y: string): bool {\n  if (s.f === null) {\n    return s.f === y;\n  }\n  return false;\n}", 4);
+    // mixed types: the declared `i32 | null` against an `i64`, a string against a number, two classes
+    e0110("function f(x: i32 | null, y: i64): bool {\n  if (x === null) {\n    return x === y;\n  }\n  return false;\n}", 3);
+    e0110("function f(x: string | null): bool {\n  if (x === null) {\n    return x === 5;\n  }\n  return false;\n}", 3);
+    e0110("class C {}\nclass D {}\nfunction f(x: C | null, y: D): bool {\n  if (x === null) {\n    return x !== y;\n  }\n  return false;\n}", 4);
     // no equality on a struct, narrowed null or not
     e0110("struct S { n: i32; }\nfunction f(x: S | null, y: S): bool {\n  if (x === null) {\n    return x === y;\n  }\n  return false;\n}", 4);
     // a non-null variable against a plain one of another type

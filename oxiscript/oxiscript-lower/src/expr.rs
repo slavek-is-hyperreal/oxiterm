@@ -6,6 +6,9 @@ use crate::fx::{strip, AssignScan, Fx, Key, Opnd, Slot, THIS_FIELD};
 use oxiscript_check::{Builtin, DefId, DefKind, Discr, LocalId, ParamId, Res, Ty, TyKind};
 use oxiscript_ir::{BinOp as IB, CmpOp, Const, FieldRef, Op, Ovf, Terminator, Ty as It, TypeRef, UnOp as IU, ValueId};
 use oxiscript_syntax::visit::Visitor;
+/// Array literals of at least this many constants lower to `array.const`.
+const ARRAY_CONST_MIN: usize = 32;
+
 use oxiscript_syntax::{BinOp, Expr, ExprKind, LitKind, ObjectField, TemplatePart, UnOp};
 
 impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
@@ -495,9 +498,55 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
 
     // ------------------------------------------------------------------ arrays and objects
 
+    /// The in-memory bytes of one constant element (a number or `bool` literal, possibly negated) of scalar IR
+    /// type `et`, or `None` when the element is anything else.
+    fn const_elem_bytes(x: &Expr, et: &It, out: &mut Vec<u8>) -> Option<()> {
+        let (neg, lit) = match &strip(x).kind {
+            ExprKind::Unary { op: UnOp::Neg, expr } => match &strip(expr).kind {
+                ExprKind::Lit(l) => (true, l),
+                _ => return None,
+            },
+            ExprKind::Lit(l) => (false, l),
+            _ => return None,
+        };
+        let f64_bits = |v: f64| v.to_bits().to_le_bytes();
+        match (&lit.kind, et) {
+            (LitKind::Bool(b), It::Bool) if !neg => out.push(u8::from(*b)),
+            (LitKind::Int { value, .. }, t) if t.is_int() => {
+                let v = if neg { -(*value as i128) } else { *value as i128 };
+                let n = (t.bits()? / 8) as usize;
+                out.extend_from_slice(&(v as u64).to_le_bytes()[..n]);
+            }
+            (LitKind::Int { value, .. }, It::F64) => out.extend_from_slice(&f64_bits(if neg { -(*value as f64) } else { *value as f64 })),
+            (LitKind::Int { value, .. }, It::F32) => out.extend_from_slice(&(if neg { -(*value as f32) } else { *value as f32 }).to_bits().to_le_bytes()),
+            (LitKind::Float { text, .. }, It::F64) => {
+                let f: f64 = text.parse().unwrap_or(0.0);
+                out.extend_from_slice(&f64_bits(if neg { -f } else { f }));
+            }
+            (LitKind::Float { text, .. }, It::F32) => {
+                let f: f32 = text.parse().unwrap_or(0.0);
+                out.extend_from_slice(&(if neg { -f } else { f }).to_bits().to_le_bytes());
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
     fn array_lit(&mut self, e: &Expr, xs: &[Expr]) -> Opnd {
         let t = self.ty_of(e.id);
         let at = self.lw.repr(t).unwrap_or(It::Array(Box::new(It::I32)));
+        // a literal of many numbers or bools is a template in the data segment (`array.const`): one Wasm local
+        // per element would hit the function limit (OXS-E0603), and the code would grow with every element
+        if xs.len() >= ARRAY_CONST_MIN {
+            if let It::Array(et) = &at {
+                let mut bytes = Vec::new();
+                if (et.is_int() || matches!(**et, It::Bool | It::F32 | It::F64)) && xs.iter().all(|x| Self::const_elem_bytes(x, et, &mut bytes).is_some()) {
+                    let data = self.lw.blob_data(&bytes);
+                    let arr = self.fb.emit1(Op::ArrayConst { data }, at);
+                    return Opnd::owned(arr);
+                }
+            }
+        }
         let arr = self.fb.emit1(Op::ArrayEmpty, at);
         self.hold(Opnd::owned(arr));
         for x in xs {

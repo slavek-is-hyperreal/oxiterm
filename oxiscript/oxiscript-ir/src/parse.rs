@@ -451,6 +451,19 @@ pub fn parse_module(src: &str) -> Result<Module, ParseError> {
             m.data.push(DataDecl {
                 name,
                 text: p.string()?,
+                raw: false,
+            });
+        } else if p.eat_kw("blob") {
+            let name = p.sym()?;
+            p.expect_p("=")?;
+            let text = p.string()?;
+            if hex_decode(&text).is_none() {
+                return p.err("a blob is a string of hex digit pairs".to_string());
+            }
+            m.data.push(DataDecl {
+                name,
+                text,
+                raw: true,
             });
         } else if p.eat_kw("global") {
             let name = p.sym()?;
@@ -1226,6 +1239,7 @@ impl Parser {
                 Op::ArrayPush { arr, val }
             }
             "str.const" => Op::StrConst { data: self.sym()? },
+            "array.const" => Op::ArrayConst { data: self.sym()? },
             "str.len" => Op::StrLen {
                 s: self.value(names)?,
             },

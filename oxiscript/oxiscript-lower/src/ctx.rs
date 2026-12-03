@@ -55,6 +55,8 @@ pub(crate) struct Lw<'c, 'a> {
     pub boxes: HashMap<String, String>,
     pub cells: HashMap<String, String>,
     pub data: HashMap<String, String>,
+    /// blob declarations of `array.const`, by their hex text
+    pub blobs: HashMap<String, String>,
     pub imports: HashMap<(String, String), String>,
     pub fn_syms: HashMap<(DefId, Vec<Ty>), String>,
     pub thunks: HashMap<String, String>,
@@ -150,6 +152,7 @@ impl<'c, 'a> Lw<'c, 'a> {
             boxes: HashMap::new(),
             cells: HashMap::new(),
             data: HashMap::new(),
+            blobs: HashMap::new(),
             imports: HashMap::new(),
             fn_syms: HashMap::new(),
             thunks: HashMap::new(),
@@ -236,8 +239,21 @@ impl<'c, 'a> Lw<'c, 'a> {
         self.out.data.push(ir::DataDecl {
             name: name.clone(),
             text: s.to_string(),
+            raw: false,
         });
         self.data.insert(s.to_string(), name.clone());
+        name
+    }
+
+    /// A binary data declaration (the template of an `array.const`); equal bytes share one declaration.
+    pub fn blob_data(&mut self, bytes: &[u8]) -> String {
+        let hex = ir::hex_encode(bytes);
+        if let Some(n) = self.blobs.get(&hex) {
+            return n.clone();
+        }
+        let name = format!("b{}", self.blobs.len());
+        self.out.data.push(ir::DataDecl { name: name.clone(), text: hex.clone(), raw: true });
+        self.blobs.insert(hex, name.clone());
         name
     }
 

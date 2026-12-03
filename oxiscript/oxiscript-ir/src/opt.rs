@@ -240,6 +240,7 @@ impl<'a> Model<'a> {
             | Op::Clone { .. }
             | Op::ArrayNew { .. }
             | Op::ArrayEmpty
+            | Op::ArrayConst { .. }
             | Op::ArrayPop { .. }
             | Op::StrFromUtf8 { .. }
             | Op::StrConcat { .. }

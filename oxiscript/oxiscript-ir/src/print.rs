@@ -63,7 +63,11 @@ pub fn print_module(m: &Module) -> String {
         s.push('\n');
     }
     for d in &m.data {
-        let _ = writeln!(s, "data @{} = {}", d.name, quote(&d.text));
+        if d.raw {
+            let _ = writeln!(s, "blob @{} = {}", d.name, quote(&d.text));
+        } else {
+            let _ = writeln!(s, "data @{} = {}", d.name, quote(&d.text));
+        }
     }
 
     if !m.globals.is_empty() {
@@ -446,6 +450,7 @@ fn op_text(op: &Op, n: &dyn Fn(&ValueId) -> String, ns: &dyn Fn(&[ValueId]) -> S
         Op::ArraySet { arr, idx, val } => format!("array.set {}, {}, {}", n(arr), n(idx), n(val)),
         Op::ArrayPush { arr, val } => format!("array.push {}, {}", n(arr), n(val)),
         Op::StrConst { data } => format!("str.const @{data}"),
+        Op::ArrayConst { data } => format!("array.const @{data}"),
         Op::StrLen { s } => format!("str.len {}", n(s)),
         Op::StrFromUtf8 { bytes, len } => format!("str.from_utf8 {}, {}", n(bytes), n(len)),
         Op::StrConcat { a, b } => format!("str.concat {}, {}", n(a), n(b)),
