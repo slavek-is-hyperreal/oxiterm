@@ -141,6 +141,7 @@ Each is stated in the plan rows, specs or commit messages of the date shown; wor
 | <a id="d-50"></a>D-50 | 2026-12-01 | **Host calls and I/O are charged in milliseconds; fuel on/off is decided by measurement.** (1) Fuel counts only the program's own instructions. Host calls and I/O (HTTP, files, storage, rendering done by the host) are measured and limited in wall-clock milliseconds for now, as a separate budget next to fuel, memory and time ([8.Lim](#s-8-lim)). (2) Optional conversion factors ms -> fuel per host interface, first set from measurements, changeable by the host administrator (policy) and by the programmer for local runs, so a host that bills in one unit can fold host time into fuel; the factors are reported, never hidden. (3) Fuel on/off: OxiPerf measures the cost of metering (wasmi with and without fuel now, the native budget checks of [8.2b](#s-8-2b) slice 2 when they land) on GitHub runners. If the overhead is below about 3%, fuel stays always on (one semantics, usage always reportable, "unlimited" means a limit nobody reaches, not no counting). If it is higher, an operator-only "fuel off" mode for trusted runs (`oxi run --fuel off`) is allowed; never on hosting, in the playground or in page scripts; time and memory limits always stay. The decision row is amended with the numbers. Priority (owner 2026-12-01): low; first find out whether "fuel off" is needed at all, and build nothing for it (no mode, no interrupt mechanism) until the measurement says so; the measurement rides along with runs that happen anyway. (4) Hosting as a product (functions billed per operation, identical on every machine and checkable locally) is an idea, see [Ideas](#s-ideas). | owner 2026-12-01 |
 | <a id="d-51"></a>D-51 | 2026-12-02 | **Answers to the docs audit (Q-AUD-1..7, `docs/process/doc-audit-2026-12-02.md`).** (1) Invisible and bidirectional-control characters in source (Trojan Source class) are an **error**, in literals and comments, with a new error code (the registry never changes a code's severity, so `OXS-W0003` stays for its old meaning and is no longer emitted for these); done before the 0.0.5 tag. (2) `defer` is **reserved now** (`OXS-E0900`), before programs can use it as a name; done before the 0.0.5 tag. (3) [D-45](#d-45) translated compiler messages get their own stage [8.Msg](#s-8-msg), before more Polish course lessons. (4) [O-25](oxiui.md#o-25) GUI as the browser default gets the stage [U.Mode](oxiui.md#s-u-mode) after U.Stream. (5) Telemetry: [D-35](#d-35) "manual only" is about the `oxi` tool; [D-46](#d-46) anonymous counters with opt-out are about the course website; both stand. (6) Who implements: Gemini when it has quota (its limit runs out until 2026-12-03, from then on again), otherwise Sonnet with the Opus advisor; BAD ACTOR rounds, security reviews and merges always stay with Claude (amends [D-31](#d-31)). (7) Renaming and the repository split are **one operation** (renaming layers 2 and 3 with [8.Repo](#s-8-repo) and [O-28](oxiui.md#o-28)); the separate layer-2 step is removed from the order. (8) Amended 2026-12-03 after the BAD ACTOR round ([docs/stages/8.Sec/bad-actor-e0018.md](../stages/8.Sec/bad-actor-e0018.md), finding E18-02): the error covers the whole Unicode `Default_Ignorable_Code_Point` set (Hangul fillers, U+034F, Khmer and Mongolian invisible characters, the tag block), not a hand-picked list; variation selectors are judged by context (one right after a visible character, as in `❤️` or a keycap, is allowed; a run of them or one after a space, escape or another invisible character is `OXS-E0018`). Raw ZWJ inside emoji and the UAX #31 joiner rules for Persian and Indic scripts are not planned for now. | owner 2026-12-02, (8) owner 2026-12-03 |
 | <a id="d-52"></a>D-52 | 2026-12-02 | **Measured limits with a warning before the stop.** (1) A measurement mode (`oxi run --measure` on a typical or maximal data set) reports fuel, wall time, memory and host milliseconds ([D-50](#d-50)) per call and per run (median, p95, max) and proposes a `[limits]` block with a margin. (2) `[limits]` / `@limits` gain a `warn` level per budget (a percentage or an absolute value) below the hard stop: crossing it does not stop the program; the host receives a standard event (which budget, how much, where in the program). (3) Delivering the event is the host's job, not the language's: `oxi run --notify` prints it locally; a host (e.g. the hosting idea 8.Host) forwards it to a channel the operator or programmer configured (e-mail, webhook, chat). Because the budget unit is the same on every executor ([D-48](#d-48)), limits measured on a laptop hold on the host. Stage [8.Lim2](#s-8-lim2), after [8.2b](#s-8-2b) slice 2 (the native path must count the same units first). | owner 2026-12-02 |
+| <a id="d-53"></a>D-53 | 2026-12-03 | **One hardware description format, owned by Koval.** The authoritative description of a machine (CPU flags, caches, memory bandwidth and latency, storage, GPU, NUMA) is the Koval Hardware Profile, specified in the Koval repository (https://github.com/slavek-is-hyperreal/KOVAL, `docs/hardware-profile.md` and `schema/hardware-profile.v0.schema.json`, format version 0). When it changes there, it changes for every reader. OxiScript does not define its own variant: [8.Lab Speedup Lab](#s-8-lab) (`@place(auto)` with measurement, [D-49](#d-49)) and [8.Mem Small-memory measurements and positioning](#s-8-mem) read KHP documents. OxiScript depends only on the published format, never on Koval code (same independence rule as [O-28](oxiui.md#o-28)). Also recorded with the 2026-12-03 Rust/C/OxiScript build plan of Koval (`dev_plans.md` there). | owner 2026-12-03 |
 
 ### 2.5 Superseded
 
@@ -184,74 +185,74 @@ Done, not a stage: 107 reason codes registered in `codes.txt` (91 `E`, 8 `W`, 4 
 
 One row per stage; the status column uses only `done`, `in-progress`, `todo`, `idea`; the last column is the merge hash or empty. The last cell is `date, hash` or an em dash. Input for the roadmap generator of the sites (owned by [U.Sites](oxiui.md#s-u-sites)).
 
-| Stage | Status | Merged |
-|---|---|---|
-| 8.C | done | 2026-11-25, 2ba1aa0 |
-| 8.P | done | 2026-11-25, 13b5987 |
-| 8.R | done | 2026-11-25, d007c74 |
-| 8.M | done | 2026-11-25, 5a5929d |
-| 8.T | done | 2026-11-25, 3cbf1b4 |
-| 8.G | done | 2026-11-25, bad1e94 |
-| 8.L | done | 2026-11-25, c792b4f |
-| 8.D0 | done | 2026-11-25, 148b8e8 |
-| 8.W1 | done | 2026-11-25, 0df8681 |
-| 8.Run | done | 2026-11-26, 6dda5de |
-| 8.Id | done | 2026-11-26, 6dda5de |
-| 8.HX | done | 2026-11-26, 1b08076 |
-| 8.Rel | done | 2026-11-26, eed8d35 |
-| 8.2a | done | 2026-11-26, d8fb0f8 |
-| 8.M-link | done | 2026-11-27, a17d1ef |
-| 8.Std | done | 2026-11-26, fd7bf41 |
-| 8.Perf | in-progress | slice 1 merged 2026-11-30, 32aff7a; slice 2 todo |
-| 8.Lab | todo | — |
-| 8.Mig | todo | — |
-| 8.Fix | done | 2026-11-27, 74bf3aa (release 0.0.3) |
-| 8.Widen | done | 2026-11-30, e240781 |
-| 8.Spec | done | 2026-11-27, 74bf3aa (release 0.0.3) |
-| 8.Sec | done | 2026-11-27, 74bf3aa (release 0.0.3) |
-| 8.0 | todo | — |
-| 8.S1 | done | 2026-11-30, bf955f8 |
-| 8.S1b | todo | — |
-| 8.S2 | todo | — |
-| 8.D1 | todo | — |
-| 8.D2 | todo | — |
-| 8.S4a | todo | — |
-| 8.S4b | todo | — |
-| 8.S4c | todo | — |
-| 8.N | in-progress (slices 1-2 merged, BAD ACTOR rounds done; slice 3: local crates, bindgen) | 2026-12-02, 87cbc33 |
-| 8.Bench | in-progress (harness v0 merged; v0.1 and the real TS app todo) | 2026-11-27, a1dd05d |
-| 8.2b | in-progress (slice 1 merged 2026-11-30, 5224098: w2c2 path on the host, native runner, differential tests; see docs/stages/8.2b/implementation-slice1.md) | 2026-11-30, 5224098 |
-| 8.2c | todo | — |
-| 8.3a | todo | — |
-| 8.3b | todo | — |
-| 8.3c | todo | — |
-| 8.3d | todo | — |
-| 8.3e | todo | — |
-| 8.3f | todo | — |
-| 8.Direct | todo | — |
-| 8.S3 | todo | — |
-| 8.S3w | todo | — |
-| 8.Mem | todo | — |
-| 8.S5 | in-progress | — |
-| 8.Self | todo | — |
-| 8.IO | todo | — |
-| 8.Lim | done | 2026-12-01, 15ac7d5 |
-| 8.Draw | done (BAD ACTOR round 2026-12-02, see docs/stages/8.Draw/bad-actor.md) | 2026-12-02, a3bef16 |
-| 8.Msg | todo | — |
-| 8.Lim2 | todo | — |
-| 8.Fuzz | done (cargo-fuzz, 6 targets, nightly fuzz-coverage.yml; first runs found nothing) | 2026-12-02, 8ba1001 |
-| 8.W2 | in-progress (old course done 2026-11-30, 398a9f3; course v2 slices 0-2 merged 2026-12-01, fb0b57a; more lessons todo) | 2026-12-01, fb0b57a |
-| 8.W2d | done (lessons KD.1-KD.4 and AD.1-AD.4 woven into course v2, image grading) | 2026-12-02, 25090a9 |
-| 8.W3 | todo | — |
-| 8.Blog | in-progress (merged 2026-12-01, fde8d35; no BAD ACTOR round recorded yet) | 2026-12-01, fde8d35 |
-| 8.Pub | todo | — |
-| 8.OB | todo (blocked on the owner) | — |
-| 8.4a | todo | — |
-| 8.4 | todo | — |
-| 8.5 | todo | — |
-| 8.6 | idea | — |
-| 8.Dom | idea | — |
-| 8.Repo | todo | — |
+| Stage | Status | Merged | Title |
+|---|---|---|---|
+| 8.C | done | 2026-11-25, 2ba1aa0 | Contracts |
+| 8.P | done | 2026-11-25, 13b5987 | Parser and formatter |
+| 8.R | done | 2026-11-25, d007c74 | Runtime |
+| 8.M | done | 2026-11-25, 5a5929d | Memory (crate) |
+| 8.T | done | 2026-11-25, 3cbf1b4 | Type checker |
+| 8.G | done | 2026-11-25, bad1e94 | Codegen |
+| 8.L | done | 2026-11-25, c792b4f | Lowering |
+| 8.D0 | done | 2026-11-25, 148b8e8 | DevKit v0 |
+| 8.W1 | done | 2026-11-25, 0df8681 | Websites step 1 |
+| 8.Run | done | 2026-11-26, 6dda5de | oxi run and oxi build wired to compile_source |
+| 8.Id | done | 2026-11-26, 6dda5de | Site identity |
+| 8.HX | done | 2026-11-26, 1b08076 | Host export |
+| 8.Rel | done | 2026-11-26, eed8d35 | Release 0.0.1 |
+| 8.2a | done | 2026-11-26, d8fb0f8 | Compilation targets |
+| 8.M-link | done | 2026-11-27, a17d1ef | Real runtime linking |
+| 8.Std | done | 2026-11-26, fd7bf41 | Standard library v0 |
+| 8.Perf | in-progress | slice 1 merged 2026-11-30, 32aff7a; slice 2 todo | RC elision and allocation fast path |
+| 8.Lab | todo | — | Speedup Lab |
+| 8.Mig | todo | — | `oxi migrate`: AI-assisted TS → OxiScript |
+| 8.Fix | done | 2026-11-27, 74bf3aa (release 0.0.3) | Language and compiler leftovers |
+| 8.Widen | done | 2026-11-30, e240781 | Implicit lossless numeric widening |
+| 8.Spec | done | 2026-11-27, 74bf3aa (release 0.0.3) | Specification and agent-doc repair |
+| 8.Sec | done | 2026-11-27, 74bf3aa (release 0.0.3) | Hardening backlog |
+| 8.0 | todo | — | Measurement spike |
+| 8.S1 | done | 2026-11-30, bf955f8 | First visible slice: `<script lang="oxs">` in OxiUI pages |
+| 8.S1b | todo | — | `host:app`: OxiScript ↔ the page's App Server |
+| 8.S2 | todo | — | Editor: LSP |
+| 8.D1 | todo | — | DevKit v1 |
+| 8.D2 | todo | — | DevKit v2 |
+| 8.S4a | todo | — | Laws level 1 (`oxi test`) |
+| 8.S4b | todo | — | Placement report v0 |
+| 8.S4c | todo | — | Bug shapes and signs |
+| 8.N | in-progress (slices 1-2 merged, BAD ACTOR rounds done; slice 3: local crates, bindgen) | 2026-12-02, 87cbc33 | Rust libraries linked, with bindgen |
+| 8.Bench | in-progress (harness v0 merged; v0.1 and the real TS app todo) | 2026-11-27, a1dd05d | OxiPerf: performance benchmark harness `oxiscript-perf` |
+| 8.2b | in-progress (slice 1 merged 2026-11-30, 5224098: w2c2 path on the host, native runner, differential tests; see docs/stages/8.2b/implementation-slice1.md) | 2026-11-30, 5224098 | AOT release path |
+| 8.2c | todo | — | Profiles v0 |
+| 8.3a | todo | — | Explicit SIMD |
+| 8.3b | todo | — | Auto-vectoriser v0 and layer-0 combinators |
+| 8.3c | todo | — | Compute-capable GpuContext |
+| 8.3d | todo | — | One source for CPU and GPU |
+| 8.3e | todo | — | Low-level `host:gpu`, `std/tensor`, AI demo |
+| 8.3f | todo | — | `std/json` with a GPU path |
+| 8.Direct | todo | — | Native code straight from OxiIR |
+| 8.S3 | todo | — | First board: ESP32 |
+| 8.S3w | todo | — | Web flasher |
+| 8.Mem | todo | — | Small-memory measurements and positioning |
+| 8.S5 | in-progress | — | Shakedown and preview std |
+| 8.Self | todo | — | The OxiScript compiler written in OxiScript |
+| 8.IO | todo | — | Files, processes and network for programs |
+| 8.Lim | done | 2026-12-01, 15ac7d5 | Resource requests and unlimited fuel |
+| 8.Draw | done (BAD ACTOR round 2026-12-02, see docs/stages/8.Draw/bad-actor.md) | 2026-12-02, a3bef16 | `host:canvas@1`: drawing from OxiScript |
+| 8.Msg | todo | — | Translated compiler messages |
+| 8.Lim2 | todo | — | Measured limits and a warning before the stop |
+| 8.Fuzz | done (cargo-fuzz, 6 targets, nightly fuzz-coverage.yml; first runs found nothing) | 2026-12-02, 8ba1001 | Coverage-guided fuzzing |
+| 8.W2 | in-progress (old course done 2026-11-30, 398a9f3; course v2 slices 0-2 merged 2026-12-01, fb0b57a; more lessons todo) | 2026-12-01, fb0b57a | Playground lessons and course levels 0-2 |
+| 8.W2d | done (lessons KD.1-KD.4 and AD.1-AD.4 woven into course v2, image grading) | 2026-12-02, 25090a9 | Course with drawing |
+| 8.W3 | todo | — | Course levels 3-5 and OxiScript driving an OxiUI page |
+| 8.Blog | in-progress (merged 2026-12-01, fde8d35; no BAD ACTOR round recorded yet) | 2026-12-01, fde8d35 | Dev blog |
+| 8.Pub | todo | — | VS Code extension publishing |
+| 8.OB | todo (blocked on the owner) | — | OxiBench: agent usability benchmark |
+| 8.4a | todo | — | Async specification |
+| 8.4 | todo | — | Concurrency and ecosystem |
+| 8.5 | todo | — | Safety profile |
+| 8.6 | idea | — | Wasm exception handling |
+| 8.Dom | idea | — | `host:dom` browser host |
+| 8.Repo | todo | — | Repository split |
 
 (`8.OB` is `todo` but blocked on the owner; see its stage block.)
 
@@ -289,38 +290,38 @@ Done since this order was agreed: [8.Lim](#s-8-lim) (15ac7d5), [8.Draw](#s-8-dra
 Right after (as told to the owner on 2026-12-01; this list is the reference):
 1. release OxiUI 0.7.1 and deploy the sites (course v2, blog, new docs pages); the owner's Approve (done 2026-12-01: tag `v0.7.1` at dc7003a, sites deployed);
 2. Opus BAD ACTOR: one combined round on U.Rive and 8.Draw; separate rounds on 8.Lim (done, L-01..L-08 fixed) and 8.N slice 2 (language core);
-3. release OxiScript 0.0.5 (after 8.Lim and 8.Draw are merged), prepared in this order (owner 2026-12-02): (a) merge 8.Draw; (b) a course agent weaves the drawing lessons ([8.W2d](#s-8-w2d): kids KD.1-KD.4, adults AD.1-AD.4) into the merged course v2 of both groups with its unified feedback rules and CI checks, and updates existing lessons where 8.Draw changed behaviour (page scripts need `caps="canvas"`); (c) a site-review agent goes over every site, not only the roadmap: home, OxiScript home, OxiUI gallery, docs and reference pages (THTML `<canvas>`/`<script>`, reason codes, `@limits`, `[rust]`), course index, blog, version footers and changelog, PL/EN parity, phones, links, so the sites say what 0.0.5 really brings; (d) tag `oxiscript-v0.0.5`, the sites deploy waits for the owner's Approve; the Are We Fast Yet port may start in parallel from (b), its measurement runs on 0.0.5;
+3. release OxiScript 0.0.5 (after 8.Lim and 8.Draw are merged), prepared in this order (owner 2026-12-02): (a) merge 8.Draw; (b) a course agent weaves the drawing lessons ([8.W2d Course with drawing](#s-8-w2d): kids KD.1-KD.4, adults AD.1-AD.4) into the merged course v2 of both groups with its unified feedback rules and CI checks, and updates existing lessons where 8.Draw changed behaviour (page scripts need `caps="canvas"`); (c) a site-review agent goes over every site, not only the roadmap: home, OxiScript home, OxiUI gallery, docs and reference pages (THTML `<canvas>`/`<script>`, reason codes, `@limits`, `[rust]`), course index, blog, version footers and changelog, PL/EN parity, phones, links, so the sites say what 0.0.5 really brings; (d) tag `oxiscript-v0.0.5`, the sites deploy waits for the owner's Approve; the Are We Fast Yet port may start in parallel from (b), its measurement runs on 0.0.5;
 4. renaming to OxiUI, layer 1 (names and a new README), see [O-27](oxiui.md);
-5. (one operation, owner 2026-12-02, [D-51](#d-51); timing after 0.0.5 as proposed) the repository split [8.Repo](#s-8-repo) together with a language-neutral OxiUI ([O-28](oxiui.md#o-28), [U.Polyglot](oxiui.md#s-u-polyglot) steps 2-3) and renaming layers 2 and 3 in one operation, once the open branches (8.Draw, 8.N slice 2, course v2, 8.W2d) are merged; owner inputs: GitHub organisation, sites repository or not, rename this repository to `oxiui` or start a new one.
+5. (one operation, owner 2026-12-02, [D-51](#d-51); timing after 0.0.5 as proposed) the repository split [8.Repo Repository split](#s-8-repo) together with a language-neutral OxiUI ([O-28](oxiui.md#o-28), [U.Polyglot](oxiui.md#s-u-polyglot) steps 2-3) and renaming layers 2 and 3 in one operation, once the open branches (8.Draw, 8.N slice 2, course v2, 8.W2d) are merged; owner inputs: GitHub organisation, sites repository or not, rename this repository to `oxiui` or start a new one.
 
 Then, in order:
 1. full Are We Fast Yet in OxiScript with a Node row in OxiPerf (GitHub runners, never the owner's machine), plus a wasmi row without fuel to measure the cost of metering ([D-50](#d-50));
-2. and 3. interleaved in rounds (owner 2026-12-02: small sub-stages, the shakedown tells what to add or speed up, add it, check that it works, repeat): [8.S5](#s-8-s5) Shakedown and [8.3c](#s-8-3c) compute GpuContext.
+2. and 3. interleaved in rounds (owner 2026-12-02: small sub-stages, the shakedown tells what to add or speed up, add it, check that it works, repeat): [8.S5 Shakedown and preview std](#s-8-s5) (rewriting real programs and libraries in OxiScript) and [8.3c Compute-capable GpuContext](#s-8-3c).
    - R1: port 3-4 small libraries incl. one compute-heavy one (image filter or matrices) and fix the AWFY findings F-1..F-4 (docs/stages/8.Bench/awfy-findings.md); checker and `std` gaps fixed; 8.3c foundation: compute tier negotiation and a first compute shader on lavapipe and the R7.
    - R2: 3-4 more libraries; fixes from R1; the compute-heavy library as a hand-written GPU kernel measured in OxiPerf against the CPU version.
-   - R3: the remaining libraries; fixes; a written "worth it on the GPU / not worth it" list as input to [8.3a](#s-8-3a), [8.3d](#s-8-3d) and [8.Perf](#s-8-perf) slice 2.
+   - R3: the remaining libraries; fixes; a written "worth it on the GPU / not worth it" list as input to [8.3a Explicit SIMD](#s-8-3a), [8.3d One source for CPU and GPU](#s-8-3d) and [8.Perf RC elision and allocation fast path](#s-8-perf) slice 2.
    - Every round ends with an OxiPerf run on GitHub and a short report; language-core fixes get their BAD ACTOR round as usual.
-4. [8.Bench](#s-8-bench) OxiPerf v0.1 incl. one real TS app;
-5. [8.S1b](#s-8-s1b) `host:app` (OxiScript and the page's App Server);
-6. [8.IO](#s-8-io) files, processes and network for programs (needed for real tools, App Servers in OxiScript and 8.Self);
-7. [8.2b](#s-8-2b) slice 2 (fuel and budget checks in the native C path, D-48 units, `@limits` honoured) and [8.Mem](#s-8-mem) on the owner's Raspberry Pi (`device` target) — moved before laws by the owner 2026-12-02: quick, practical gains (hosting, safety of native builds of untrusted code);
-7b. [8.Lim2](#s-8-lim2) measured limits and a warning before the stop ([D-52](#d-52));
-8. [8.S4a](#s-8-s4) laws level 1 (`oxi test`, also used by the course) (owner 2026-12-02: stays after SIMD/GPU/IO-related and fuel work in priority; the practical `oxi test` part first, proofs later);
-9. [8.Perf](#s-8-perf) slice 2 in the D-47 order: (a) byte loops without building an array and faster number formatting, (b) template strings in one allocation, (c) bounds checks hoisted out of loops, (d) 8.Lab cards; every change goes to BAD ACTOR with row 4.17 (simdjson-class bugs) in the brief; extended by the owner on 2026-12-02 with every optimisation of `docs/research/oxiscript-optimization-survey.md`, split into sub-stages applied ONE AT A TIME and cumulatively: apply one change, measure it (OxiPerf on GitHub, before/after per AWFY benchmark, plus the deterministic differential: identical results, traps and D-48 fuel units), run its BAD ACTOR round, only then start the next. Order from the survey's ranking (its appendix lists the sub-stages 8.Perf.2a, 2b, ...): native build flags (LTO/-O3, later PGO) -> OOM-collection fix then relaxing rule R5 (RC elision for class code) -> type-graph reachability for `dangerous`/`acyclic` -> borrowed block parameters / cursors (IR contract extension allowed by the owner: "nothing is guaranteed before 1.0; we can roll back") -> small-function inliner -> allocation fast path, array header+data in one block, drop specialisation -> escape analysis and scalar replacement -> bounds-check elimination -> Perceus-style frame-limited reuse -> closure-call specialisation -> `wasm-opt` (trap-preserving flags only) -> the remaining ideas as 8.Lab cards; the D-47 text items (a)-(d) are interleaved where the survey places them;
-10. [8.3a](#s-8-3a) explicit SIMD;
-11. [8.S2](#s-8-s2) LSP, then [8.D1](#s-8-d1) and [8.Pub](#s-8-pub);
+4. [8.Bench OxiPerf: performance benchmark harness `oxiscript-perf`](#s-8-bench): v0.1 incl. one real TS app;
+5. [8.S1b `host:app`: OxiScript ↔ the page's App Server](#s-8-s1b);
+6. [8.IO Files, processes and network for programs](#s-8-io) (needed for real tools, App Servers in OxiScript and 8.Self);
+7. [8.2b AOT release path](#s-8-2b) slice 2 (fuel and budget checks in the native C path, D-48 units, `@limits` honoured) and [8.Mem Small-memory measurements and positioning](#s-8-mem) on the owner's Raspberry Pi (`device` target) — moved before laws by the owner 2026-12-02: quick, practical gains (hosting, safety of native builds of untrusted code);
+7b. [8.Lim2 Measured limits and a warning before the stop](#s-8-lim2) ([D-52](#d-52));
+8. [8.S4a Laws level 1 (`oxi test`)](#s-8-s4) (also used by the course) (owner 2026-12-02: stays after SIMD/GPU/IO-related and fuel work in priority; the practical `oxi test` part first, proofs later);
+9. [8.Perf RC elision and allocation fast path](#s-8-perf) slice 2 in the D-47 order: (a) byte loops without building an array and faster number formatting, (b) template strings in one allocation, (c) bounds checks hoisted out of loops, (d) 8.Lab cards; every change goes to BAD ACTOR with row 4.17 (simdjson-class bugs) in the brief; extended by the owner on 2026-12-02 with every optimisation of `docs/research/oxiscript-optimization-survey.md`, split into sub-stages applied ONE AT A TIME and cumulatively: apply one change, measure it (OxiPerf on GitHub, before/after per AWFY benchmark, plus the deterministic differential: identical results, traps and D-48 fuel units), run its BAD ACTOR round, only then start the next. Order from the survey's ranking (its appendix lists the sub-stages 8.Perf.2a, 2b, ...): native build flags (LTO/-O3, later PGO) -> OOM-collection fix then relaxing rule R5 (RC elision for class code) -> type-graph reachability for `dangerous`/`acyclic` -> borrowed block parameters / cursors (IR contract extension allowed by the owner: "nothing is guaranteed before 1.0; we can roll back") -> small-function inliner -> allocation fast path, array header+data in one block, drop specialisation -> escape analysis and scalar replacement -> bounds-check elimination -> Perceus-style frame-limited reuse -> closure-call specialisation -> `wasm-opt` (trap-preserving flags only) -> the remaining ideas as 8.Lab cards; the D-47 text items (a)-(d) are interleaved where the survey places them;
+10. [8.3a Explicit SIMD](#s-8-3a);
+11. [8.S2 Editor: LSP](#s-8-s2), then [8.D1 DevKit v1](#s-8-d1) and [8.Pub VS Code extension publishing](#s-8-pub);
 12. (removed 2026-12-02, [D-51](#d-51): renaming layer 2 is part of the one operation in step 5 above)
-13. [8.S4b](#s-8-s4) placement report, then [8.3b](#s-8-3b);
-13b. [8.Msg](#s-8-msg) translated compiler messages ([D-45](#d-45), [D-51](#d-51)), before more Polish lessons;
-14. course content: 8.W2 v2 levels (kids K1-K5, adults survey + A0-A6), then [8.W2d](#s-8-w2d) and [8.W3](#s-8-w3);
-15. [8.Mig](#s-8-mig) `oxi migrate`;
-16. [8.2c](#s-8-2c) profiles;
-17. boards: [8.S3](#s-8-s3) ESP32 (hardware after 2026-12-10), [8.S3w](#s-8-s3w), [8.0](#s-8-0) board part;
-18. [8.4a](#s-8-4a) async spec, then [8.4](#s-8-4);
-19. [8.3d](#s-8-3d), then [8.3e](#s-8-3e) (GPU for the whole language, std/tensor, AI demo), then [8.3f](#s-8-3f) `std/json` with a GPU path;
-20. [8.S4c](#s-8-s4), then [8.5](#s-8-5) safety profile;
-21. [8.Self](#s-8-self) compiler in OxiScript (after 8.S5 rounds and 8.IO);
-22. [8.Direct](#s-8-direct) native code straight from OxiIR, no Wasm in between (owner 2026-12-01: at the very end).
+13. [8.S4b Placement report v0](#s-8-s4), then [8.3b Auto-vectoriser v0 and layer-0 combinators](#s-8-3b);
+13b. [8.Msg Translated compiler messages](#s-8-msg) ([D-45](#d-45), [D-51](#d-51)), before more Polish lessons;
+14. course content: 8.W2 v2 levels (kids K1-K5, adults survey + A0-A6), then [8.W2d Course with drawing](#s-8-w2d) and [8.W3 Course levels 3-5 and OxiScript driving an OxiUI page](#s-8-w3);
+15. [8.Mig `oxi migrate`: AI-assisted TS → OxiScript](#s-8-mig);
+16. [8.2c Profiles v0](#s-8-2c);
+17. boards: [8.S3 First board: ESP32](#s-8-s3) (hardware after 2026-12-10), [8.S3w Web flasher](#s-8-s3w), [8.0 Measurement spike](#s-8-0) board part;
+18. [8.4a Async specification](#s-8-4a), then [8.4 Concurrency and ecosystem](#s-8-4);
+19. [8.3d One source for CPU and GPU](#s-8-3d), then [8.3e Low-level `host:gpu`, `std/tensor`, AI demo](#s-8-3e) (GPU for the whole language), then [8.3f `std/json` with a GPU path](#s-8-3f);
+20. [8.S4c Bug shapes and signs](#s-8-s4), then [8.5 Safety profile](#s-8-5);
+21. [8.Self The OxiScript compiler written in OxiScript](#s-8-self) (after 8.S5 rounds and 8.IO);
+22. [8.Direct Native code straight from OxiIR](#s-8-direct), no Wasm in between (owner 2026-12-01: at the very end).
 
 In parallel all the time: 8.Blog (a post every day at 20:00); OxiUI queue (U.Stream, the Home Assistant bridge, U.Polyglot, the ESP32 client, native window memory and 5.5); from 2026-12-03 part of the implementation work returns to Gemini (course content, 8.S5 ports, U.Stream), review and BAD ACTOR always stay with Claude.
 

@@ -132,53 +132,53 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 
 #### Status table (machine-readable; same columns as the OxiScript roadmap)
 
-| Stage | Status | Merged |
-|---|---|---|
-| 5.3 | done | 2026-12-01, f0025f6 |
-| 5.4 | done | 2026-12-01, f0025f6 |
-| 5.5 | todo | — |
-| 5.6 | todo | — |
-| 5.7 | todo | — |
-| U.Hover | done | 2026-11-29, 1dc6529 |
-| U.WebGPU | todo, measure first | — |
-| U.KernelDraw | idea | — |
-| 7.2b | done (live console test pending) | 2026-12-03, fd97098 |
-| 7.3 | todo | — |
-| 7.4 | done | 2026-11-29, 1dc6529 |
-| 7.5 | todo | — |
-| U.OxiDE | idea | — |
-| U.IPC | idea | — |
-| U.Idle | done | 2026-11-29, 1dc6529 |
-| U.S1 | done | 2026-11-30, bf955f8 |
-| U.Rive | done (merged 2026-12-01 (f74ffe2); combined Opus BAD ACTOR round with 8.Draw 2026-12-02, finding R-01 fixed: `docs/stages/8.Draw/bad-actor.md`) | 2026-12-01, f74ffe2 |
-| U.Mix | todo | — |
-| U.Quirks | todo | — |
-| U.Cpu | todo | — |
-| U.Damage | conditional on 8.Mem | — |
-| U.Archaic | in-progress (A0-A5 merged; telnet, legacy SSH, serial planned) | 2026-12-01, f4cc281 |
-| U.Term | todo | — |
-| U.A11y | idea, owner to decide | — |
-| U.Media | todo | — |
-| U.Stream | todo | — |
-| U.Polyglot | todo | — |
-| U.Mode | todo | — |
-| U.Text | todo | — |
-| U.Scroll | done | 2026-12-01, d82883a |
-| U.Apps | idea | — |
-| U.ChatDemo | in-progress (BYOK Gemini chat demo and scroll boxes merged 2026-12-01, d82883a; phone, SSH and BAD ACTOR gate items open) | 2026-12-01, d82883a |
-| U.Secure | idea | — |
-| U.Screens | idea, waits for hardware | — |
-| 9.1 | idea | — |
-| 9.2 | idea | — |
-| 9.3 | idea | — |
-| 9.4 | idea | — |
-| U.CI | todo | — |
-| U.Sites | todo, partly owner-blocked | — |
-| U.Host | blocked on owner | — |
-| U.Bench | todo | — |
-| U.Ver | in-progress (0.7.0 and 0.7.1 released, tags `v0.7.0`, `v0.7.1`; the 5555-line rule for OxiUI is not set up yet) | 2026-12-01, dc7003a |
-| U.Docs | todo | — |
-| U.Hygiene | todo | — |
+| Stage | Status | Merged | Title |
+|---|---|---|---|
+| 5.3 | done | 2026-12-01, f0025f6 | Native window, thin-client mode |
+| 5.4 | done | 2026-12-01, f0025f6 | Native input and HiDPI |
+| 5.5 | todo | — | Native local mode |
+| 5.6 | todo | — | `Path` via lyon, images as textures |
+| 5.7 | todo | — | AccessKit and Raspberry Pi 4/5 run |
+| U.Hover | done | 2026-11-29, 1dc6529 | Hover, sub-cell drag, pointer caret |
+| U.WebGPU | todo, measure first | — | Browser performance and GPU painter |
+| U.KernelDraw | idea | — | "Paint with this kernel" |
+| 7.2b | done (live console test pending) | 2026-12-03, fd97098 | OxiDE runner `oxide run page.thtml` |
+| 7.3 | todo | — | Android shell |
+| 7.4 | done | 2026-11-29, 1dc6529 | Touch, IME, visualViewport |
+| 7.5 | todo | — | Close Phase 7 |
+| U.OxiDE | idea | — | OxiDE desktop shell |
+| U.IPC | idea | — | Unix socket patch transport and serial sink |
+| U.Idle | done | 2026-11-29, 1dc6529 | Idle wake-ups |
+| U.S1 | done | 2026-11-30, bf955f8 | OxiUI side of `<script lang="oxs">` |
+| U.Rive | done (merged 2026-12-01 (f74ffe2); combined Opus BAD ACTOR round with 8.Draw 2026-12-02, finding R-01 fixed: `docs/stages/8.Draw/bad-actor.md`) | 2026-12-01, f74ffe2 | Real Rive playback |
+| U.Mix | todo | — | Mixed server-rendered and browser-rendered pages |
+| U.Quirks | todo | — | Pinned quirks and filesystem users |
+| U.Cpu | todo | — | Remaining CPU-side wins |
+| U.Damage | conditional on 8.Mem | — | Damage tracking for display-list sinks |
+| U.Archaic | in-progress (A0-A5 merged; telnet, legacy SSH, serial planned) | 2026-12-01, f4cc281 | Archaic mode: from the 1960s/70s to today |
+| U.Term | todo | — | Terminal fidelity decisions |
+| U.A11y | idea, owner to decide | — | Accessibility beyond the web mirror |
+| U.Media | todo | — | 7.6 leftovers |
+| U.Stream | todo | — | One frame pipe: video, cameras, server-rendered scenes |
+| U.Polyglot | todo | — | OxiUI for every language |
+| U.Mode | todo | — | GUI as the browser default |
+| U.Text | todo | — | Proportional text follow-ups |
+| U.Scroll | done | 2026-12-01, d82883a | Box scrolling and bottom anchor |
+| U.Apps | idea | — | App Server and apps |
+| U.ChatDemo | in-progress (BYOK Gemini chat demo and scroll boxes merged 2026-12-01, d82883a; phone, SSH and BAD ACTOR gate items open) | 2026-12-01, d82883a | AI chat demo |
+| U.Secure | idea | — | Server-rendered high-risk surfaces |
+| U.Screens | idea, waits for hardware | — | OxiScreens (dumb networked screens) |
+| 9.1 | idea | — | Tier-2 server projection |
+| 9.2 | idea | — | Tier-3 mesh and camera |
+| 9.3 | idea | — | GPU path (local mode and native window) |
+| 9.4 | idea | — | OxiScript 3D API and kernel shaders |
+| U.CI | todo | — | CI and gates |
+| U.Sites | todo, partly owner-blocked | — | Sites infrastructure and deploy |
+| U.Host | blocked on owner | — | Public server |
+| U.Bench | todo | — | OxiUI measurements |
+| U.Ver | in-progress (0.7.0 and 0.7.1 released, tags `v0.7.0`, `v0.7.1`; the 5555-line rule for OxiUI is not set up yet) | 2026-12-01, dc7003a | OxiTerm/OxiUI versioning and releases |
+| U.Docs | todo | — | Documentation clean-up |
+| U.Hygiene | todo | — | Repository hygiene |
 
 Done stages are in section 3 (same convention: id in the first cell, `date, hash` in the last).
 
