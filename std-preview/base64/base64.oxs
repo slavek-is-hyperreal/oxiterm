@@ -22,7 +22,7 @@ function makeRevLookup(): u32[] {
   const rev: u32[] = fill(0u32, 65536);
   let i: u32 = 0u32;
   for (const b of CODE.bytes()) {
-    rev[b as i32] = i;
+    rev[b] = i;
     i++;
   }
   // URL-safe base64, as Node.js does: '-' is 62 and '_' is 63.
@@ -95,10 +95,10 @@ export function toByteArray(s: string): Result<u8[], string> {
   let i = 0;
   for (; i < len; i += 4) {
     const tmp: u32 =
-      (REV_LOOKUP[b64[i] as i32] << 18u32) |
-      (REV_LOOKUP[b64[i + 1] as i32] << 12u32) |
-      (REV_LOOKUP[b64[i + 2] as i32] << 6u32) |
-      REV_LOOKUP[b64[i + 3] as i32];
+      (REV_LOOKUP[b64[i]] << 18u32) |
+      (REV_LOOKUP[b64[i + 1]] << 12u32) |
+      (REV_LOOKUP[b64[i + 2]] << 6u32) |
+      REV_LOOKUP[b64[i + 3]];
     arr[curByte] = ((tmp >> 16u32) & 255u32) as u8;
     curByte++;
     arr[curByte] = ((tmp >> 8u32) & 255u32) as u8;
@@ -107,15 +107,15 @@ export function toByteArray(s: string): Result<u8[], string> {
     curByte++;
   }
   if (placeHoldersLen === 2) {
-    const tmp: u32 = (REV_LOOKUP[b64[i] as i32] << 2u32) | (REV_LOOKUP[b64[i + 1] as i32] >> 4u32);
+    const tmp: u32 = (REV_LOOKUP[b64[i]] << 2u32) | (REV_LOOKUP[b64[i + 1]] >> 4u32);
     arr[curByte] = (tmp & 255u32) as u8;
     curByte++;
   }
   if (placeHoldersLen === 1) {
     const tmp: u32 =
-      (REV_LOOKUP[b64[i] as i32] << 10u32) |
-      (REV_LOOKUP[b64[i + 1] as i32] << 4u32) |
-      (REV_LOOKUP[b64[i + 2] as i32] >> 2u32);
+      (REV_LOOKUP[b64[i]] << 10u32) |
+      (REV_LOOKUP[b64[i + 1]] << 4u32) |
+      (REV_LOOKUP[b64[i + 2]] >> 2u32);
     arr[curByte] = ((tmp >> 8u32) & 255u32) as u8;
     curByte++;
     arr[curByte] = (tmp & 255u32) as u8;
@@ -126,10 +126,10 @@ export function toByteArray(s: string): Result<u8[], string> {
 
 function tripletToBase64(num: u32): string {
   return (
-    LOOKUP[((num >> 18u32) & 63u32) as i32] +
-    LOOKUP[((num >> 12u32) & 63u32) as i32] +
-    LOOKUP[((num >> 6u32) & 63u32) as i32] +
-    LOOKUP[(num & 63u32) as i32]
+    LOOKUP[(num >> 18u32) & 63u32] +
+    LOOKUP[(num >> 12u32) & 63u32] +
+    LOOKUP[(num >> 6u32) & 63u32] +
+    LOOKUP[num & 63u32]
   );
 }
 
@@ -158,13 +158,13 @@ export function fromByteArray(uint8: u8[]): string {
   // pad the end with zeros, but make sure to not forget the extra bytes
   if (extraBytes === 1) {
     const tmp = uint8[len - 1] as u32;
-    parts.push(LOOKUP[(tmp >> 2u32) as i32] + LOOKUP[((tmp << 4u32) & 63u32) as i32] + "==");
+    parts.push(LOOKUP[tmp >> 2u32] + LOOKUP[(tmp << 4u32) & 63u32] + "==");
   } else if (extraBytes === 2) {
     const tmp = ((uint8[len - 2] as u32) << 8u32) + (uint8[len - 1] as u32);
     parts.push(
-      LOOKUP[(tmp >> 10u32) as i32] +
-      LOOKUP[((tmp >> 4u32) & 63u32) as i32] +
-      LOOKUP[((tmp << 2u32) & 63u32) as i32] +
+      LOOKUP[tmp >> 10u32] +
+      LOOKUP[(tmp >> 4u32) & 63u32] +
+      LOOKUP[(tmp << 2u32) & 63u32] +
       "=",
     );
   }

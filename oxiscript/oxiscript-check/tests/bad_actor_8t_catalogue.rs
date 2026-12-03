@@ -45,9 +45,10 @@ fn r1_4_any_leak() {
 }
 #[test]
 fn r1_5_index_oob() {
-    // result type is the element type (OOB is a defined `bounds` trap per grammar.md 19), index must be i32
-    all_rejected(&["function f(a: i32[]): i32 | null { const x: i32 = a[0]; return a[1.0]; }", "function f(a: i32[], i: i64): i32 { return a[i]; }"]);
+    // result type is the element type (OOB is a defined `bounds` trap per grammar.md 19), index must be an integer (any width, R2)
+    all_rejected(&["function f(a: i32[]): i32 | null { const x: i32 = a[0]; return a[1.0]; }", "function f(a: i32[], i: f64): i32 { return a[i]; }"]);
     assert_ok("function f(a: i32[]): i32 { return a[5]; }");
+    assert_ok("function f(a: i32[], i: i64): i32 { return a[i]; }");
 }
 #[test]
 fn r1_6_optional_properties() {
