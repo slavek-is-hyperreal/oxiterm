@@ -24,7 +24,7 @@ fn ports() -> Vec<PathBuf> {
     let dir = repo_root().join("std-preview");
     let mut out: Vec<PathBuf> = std::fs::read_dir(&dir)
         .expect("std-preview directory")
-        .filter_map(|e| e.ok())
+        .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|p| p.join("tests/expected.txt").is_file())
         .collect();
