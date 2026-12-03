@@ -52,3 +52,15 @@ unicode-width = "0.2"
 subtle = "2.6"
 url = "2"
 
+
+# Debug builds compile the wasmi interpreter optimised (owner 2026-12-03): unoptimised wasmi made debug
+# `cargo test` 100-200x slower than release, so heavy runtime tests needed --release. Only these crates are
+# affected; release builds, debug assertions and overflow checks of our own code do not change.
+[profile.dev.package.wasmi]
+opt-level = 3
+[profile.dev.package.wasmi_core]
+opt-level = 3
+[profile.dev.package.wasmi_ir]
+opt-level = 3
+[profile.dev.package.wasmi_collections]
+opt-level = 3
