@@ -10,6 +10,7 @@ Owner decisions collected on 2026-11-30 and 2026-12-01. They apply to the lead a
 
 ## Branch hygiene
 
+* **An OxiScript release is a full release** (owner 2026-12-03). Tagging `oxiscript-v*` also releases OxiUI: if any `oxiterm-*` crate or the OxiUI site changed since the last `v*` tag, bump the OxiUI version and tag `v*` in the same step; if nothing changed, OxiUI keeps its version. Either way the deploy of an `oxiscript-v*` tag publishes all three sites (OxiScript, OxiUI, home), so the OxiUI site is never left behind (on 2026-12-03 the Rive showcase sat on main for a day because only OxiScript was deployed).
 * **Site-only changes get a short gate** (owner 2026-12-03). The gate's `scope` job diffs the branch against `main`: when every changed file is under `sites/`, only the `sites` job (full `sites/build.sh`: wasm bundles, pages, site and course checks) and `licences` (paths, docs, licences) run, minutes instead of 1.5 hours. Anything outside `sites/`, an empty diff or a missing merge base runs the full gate, and the full gate now includes `sites` too. Blog posts need no gate at all: `blog-publish.yml` builds and checks the site itself.
 * A `gate/*` or `perf/*` branch exists only to trigger its run. Delete it on GitHub as soon as the run has finished and its result is recorded (`git push origin --delete gate/<name>`); at most one or two are visible at a time.
 * Merges use `git merge --no-ff <branch> -m "<message>"`; no message, file or commit text contains a path of the owner's machine (CI: `scripts/check-no-local-paths.sh`).

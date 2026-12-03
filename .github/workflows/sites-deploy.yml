@@ -67,7 +67,9 @@ jobs:
       id: pick
       run: |
         case "${GITHUB_REF_NAME}" in
-          oxiscript-v*) echo "sites=oxiscript home" >> "$GITHUB_OUTPUT" ;;
+          # owner 2026-12-03: an OxiScript release is always a full release, OxiUI site included
+          # (with a new OxiUI version if OxiUI changed, otherwise the same OxiUI version)
+          oxiscript-v*) echo "sites=oxiscript home oxiui" >> "$GITHUB_OUTPUT" ;;
           v*)           echo "sites=oxiui home oxiscript" >> "$GITHUB_OUTPUT" ;;   # an OxiUI release also refreshes the OxiScript site (roadmap, shared pages)
           *) echo "not a release tag: ${GITHUB_REF_NAME}"; exit 1 ;;
         esac
