@@ -44,6 +44,6 @@ runs the driver with `oxi run --fuel 4000000000`, comparing its output with the 
 Rust change. In a debug build the four heavy ports are checked but not run (the wasmi runtime is about 100 times slower
 there); they run in release and with `OXI_S5_FULL=1`.
 
-`host:log` keeps about 1000 lines per run and cuts a line at 1024 bytes, so large generated tests print a
+`oxi run` keeps at most 1000 lines and 64 KiB of log output per run and cuts a line at 1024 bytes, so large generated tests print a
 `name count checksum` line per group (the checksum is over the UTF-8 bytes of the group's case lines); the generators'
 `--verbose` flag prints every case instead.

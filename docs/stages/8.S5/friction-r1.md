@@ -5,9 +5,9 @@ the language, the checker, the standard library or the tooling got in the way. N
 helper, tolerance or deviation in a port is named here and in the port's README. Round metrics and the ranked
 "what to add next" list are in [r1-report.md](r1-report.md).
 
-Categories: missing std, language feature, checker message, performance, compiler bug, tooling. Severity: high (blocks or
-distorts real ports), medium (costs real code), low (annoyance or documented behaviour). **No compiler bug was hit in
-this round** (the AWFY bugs F-1 to F-4 of [awfy-findings](../8.Bench/awfy-findings.md) were not triggered and not
+Categories: missing std, language feature, checker message, performance, compiler limit, tooling. Severity: high (blocks or
+distorts real ports), medium (costs real code), low (annoyance or documented behaviour). **No compiler bug (miscompilation or wrong
+accept) was hit in this round; one compiler limit, S5-R1-06, rejects a valid program cleanly** (the AWFY bugs F-1 to F-4 of [awfy-findings](../8.Bench/awfy-findings.md) were not triggered and not
 re-tested; fixing them is a separate R1 item still open).
 
 Facts checked before an entry claims a gap: `docs/oxiscript/std.md`, `grammar.md`, `ir.md`, the `oxiscript/rustlib/`
@@ -20,7 +20,7 @@ shims and `oxiscript-abi/idl/`.
 | S5-R1-03 | levenshtein | checker message | low | shift count of the type width or more traps with an "index out of bounds" text |
 | S5-R1-04 | base64 (driver) | checker message | low | `xs.join(",")` gives no pointer to `std/array` `join` |
 | S5-R1-05 | hex, duration | checker message | low | `any` is a reserved word, also as a variable name |
-| S5-R1-06 | color (driver) | compiler bug | high | an array literal costs one Wasm local per element, 12000 per function and per module |
+| S5-R1-06 | color (driver) | compiler limit | high | an array literal costs one Wasm local per element, 12000 per function and per module |
 | S5-R1-07 | all | tooling | low | `host:log` cap on lines per run and bytes per line |
 | S5-R1-08 | duration | language feature | low | number text differs from JS for large values |
 | S5-R1-09 | color | missing std | low | `round` is ties-to-even, JS `Math.round` rounds halves up |
@@ -81,6 +81,7 @@ shims and `oxiscript-abi/idl/`.
 
 ## S5-R1-06 an array literal costs one Wasm local per element (limit 12000)
 
+* Category: compiler limit (the program is rejected with a code, nothing is miscompiled).
 * Library: color-convert test driver (4000 inputs as literals); would hit any library with a large table
   (Unicode data, CRC and S-box tables above 12000 entries, sample data).
 * Minimal repro: a module with one global `const T: i32[] = [0, 1, 2, ..., 12999];` (13000 literal elements, produced
@@ -97,8 +98,9 @@ shims and `oxiscript-abi/idl/`.
 ## S5-R1-07 `host:log` caps
 
 * Library: all (the first colour driver printed 4869 lines).
-* `oxi run` keeps about 1000 lines per run (the rest: `N log line(s) dropped (output cap)` on stderr) and cuts a line at
-  1024 bytes (`line truncated at 1024 bytes`). Both are announced, not silent, but a differential test cannot print one
+* `oxi run` keeps at most 1000 lines and 64 KiB of output per run (`MAX_LINES` and `MAX_OUTPUT_BYTES` in
+  `oxiscript-playground/src/run.rs`; the rest is counted: `N log line(s) dropped (output cap)` on stderr; the long
+  colour lines hit the byte cap first, at 883 lines) and cuts a line at 1024 bytes (`line truncated at 1024 bytes`). Both are announced, not silent, but a differential test cannot print one
   line per case. Workaround: generated drivers print one `name count checksum` line per group (checksum over UTF-8
   bytes), with `--verbose` in each generator for debugging.
 * Proposed fix: none for `host:log` (the caps are a security choice). A future `host:fs` (8.IO) or an `oxi run --stdout-limit`
@@ -191,7 +193,8 @@ shims and `oxiscript-abi/idl/`.
 
 * Library: base64 (`fromByteArray`: `join` per 3 bytes and per chunk), hex (`fromUint8Array`), semver (`sort`, `format`).
 * `std/array` `join` and `fill` are `while` loops that push one byte or element per step
-  (`oxiscript/std/array.oxs`). base64 of 40001 bytes costs most of the 0.37 s of the base64 fixture in release.
+  (`oxiscript/std/array.oxs`, read, not profiled). Suspected, not measured: this is where the 0.37 s of the base64
+  fixture (release, 40001-byte encodings) goes.
 * Proposed fix: intrinsics for array fill and string concatenation of an array (a memcpy-class operation); this is
   already the shape of 8.Perf item (b) "template strings in one allocation". Medium.
 

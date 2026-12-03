@@ -68,9 +68,10 @@ by design, announced) and in release (all six run, 3.9 s).
   0.11, colour 0.77 against 0.14, semver 1.3 against 0.26. Net of start-up and compile this is about 1.5x to 8x slower than
   V8 on these workloads; no number here is a benchmark (one machine, shared, three runs, best taken). A debug `oxi` is 100
   to 200 times slower than release ([S5-R1-18](friction-r1.md)). Proper numbers belong to an OxiPerf run.
-* **Compiler bugs found.** 0 miscompilations and 0 checker false accepts. One compiler limit that behaves like a bug
-  (array literals: one Wasm local per element, [S5-R1-06](friction-r1.md)). One upstream bug in the original (hex-lite `fast/`).
-* **Friction entries.** 20 (3 high, 4 medium, 13 low).
+* **Compiler bugs found.** 0 miscompilations and 0 checker false accepts (not looked for systematically: the ports were the
+  test). One compiler limit that rejects a valid program (array literals: one Wasm local per element,
+  [S5-R1-06](friction-r1.md)). One upstream bug in the original (hex-lite `fast/`).
+* **Friction entries.** 20 (3 high, 4 medium, 13 low; S5-R1-06 is a compiler limit, not a bug).
 
 ## What to add next (ranked)
 
