@@ -955,6 +955,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         }
         let idx = self.expr(index);
         let Some(iv) = idx.v else { return Opnd::void() };
+        let iv = self.index_i32(iv);
         if !simple {
             self.unhold(arr);
         }
@@ -969,6 +970,26 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         self.drop_o(arr);
         self.flush_pending();
         Opnd::owned(v)
+    }
+
+    /// An array index of any integer type as the `i32` the IR array ops take. A value that is not a valid
+    /// `i32` index (negative, or beyond `i32` for a 64-bit type) becomes `-1`, which the bounds check
+    /// traps like any out-of-range index; nothing wraps into range.
+    pub(crate) fn index_i32(&mut self, iv: ValueId) -> ValueId {
+        let t = self.fb.ty(iv).clone();
+        match t {
+            It::I32 => iv,
+            It::I64 | It::U64 => {
+                let v = if t == It::U64 { self.fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: iv }, It::I64) } else { iv };
+                let w = self.fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: v }, It::I32);
+                let back = self.fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: w }, It::I64);
+                let same = self.fb.emit1(Op::Cmp { op: CmpOp::Eq, a: back, b: v }, It::Bool);
+                let bad = self.fb.emit1(Op::Const(Const::Int(-1)), It::I32);
+                self.fb.emit1(Op::Select { cond: same, a: w, b: bad }, It::I32)
+            }
+            It::I8 | It::I16 | It::U8 | It::U16 | It::U32 => self.fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: iv }, It::I32),
+            _ => iv,
+        }
     }
 
     fn optional_index(&mut self, e: &Expr, obj: &Expr, index: &Expr) -> Opnd {
@@ -987,6 +1008,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             let idx = fx.expr(index);
             fx.unhold(un);
             let iv = idx.val();
+            let iv = fx.index_i32(iv);
             let et = match fx.fb.ty(uv).clone() {
                 It::Array(el) => *el,
                 _ => It::I32,

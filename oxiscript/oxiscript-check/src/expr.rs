@@ -1052,6 +1052,23 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// BA-4: `x === y` where `x` is an local variable the flow analysis narrowed to `null` (not the literal `null`, not a field path) and `y`
+    /// has a plain comparable type `T`: the answer is the constant `false` (`!==`: `true`), and `y` is still evaluated.
+    fn null_vs_plain_ok(&mut self, l: Ty, r: Ty, lhs: &'a Expr, rhs: &'a Expr) -> bool {
+        let (nul, plain, pe) = if l == NULL && r != NULL { (lhs, r, rhs) } else if r == NULL && l != NULL { (rhs, l, lhs) } else { return false };
+        // only a local variable: the lowering has no value for it (it reads nothing); a narrowed field read still
+        // has the declared field type there, so a field path keeps the old `OXS-E0110`
+        let _ = pe;
+        if !matches!(&strip_paren(nul).kind, ExprKind::Ident(_)) {
+            return false;
+        }
+        match self.tys.kind(plain) {
+            TyKind::Num(_) | TyKind::Bool | TyKind::Str => true,
+            TyKind::Adt(d, _) => matches!(self.kind_of(*d), DefKind::Enum | DefKind::Class),
+            _ => false,
+        }
+    }
+
     fn lhs_leaf_chain(e: &'a Expr) -> Vec<&'a Expr> {
         // spine of left-nested binary operators, outermost first
         let mut v = vec![e];
@@ -1340,7 +1357,7 @@ impl<'a> Checker<'a> {
         if lt == ERROR || rt == ERROR || lt == NEVER || rt == NEVER {
             return unconditional;
         }
-        if !self.eq_ok(lt, rt) {
+        if !self.eq_ok(lt, rt) && !self.null_vs_plain_ok(lt, rt, lhs, rhs) {
             let (sl, sr) = (self.show(lt), self.show(rt));
             self.err("OXS-E0110", e.span, &[("op", Self::op_str(op)), ("lhs", &sl), ("rhs", &sr)]);
             return unconditional;
@@ -2079,7 +2096,8 @@ impl<'a> Checker<'a> {
         }
         let elem = match self.tys.kind(base).clone() {
             TyKind::Array(x) => {
-                if it != I32 && it != ERROR && it != NEVER {
+                let is_num_int = matches!(self.tys.kind(it), TyKind::Num(n) if is_int(*n));
+                if it != I32 && it != ERROR && it != NEVER && !is_num_int {
                     self.mismatch_fix(index, I32, it);
                 }
                 x
