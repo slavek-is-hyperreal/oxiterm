@@ -1,0 +1,75 @@
+import { Log } from "host:log";
+
+class P {
+  v: i32 = 0;
+  d: i32[] = [0, 0];
+}
+
+class D {
+  count: i32 = 0;
+}
+
+struct S {
+  n: i32;
+}
+
+// F-3: a closure that writes a field of its own narrowed parameter.
+function closureField(p: P | null): i32 {
+  const f = (q: P | null): i32 => {
+    if (q === null) {
+      return 0;
+    }
+    q.v = 1;
+    q.d[0] = 2;
+    return q.v + q.d[0];
+  };
+  return f(p);
+}
+
+// F-3: a closure that writes a field of a captured narrowed parameter (the variable itself is never rebound).
+function outerGuard(p: P | null): i32 {
+  if (p === null) {
+    return 0;
+  }
+  const f = (): void => {
+    p.v = 5;
+  };
+  f();
+  return p.v;
+}
+
+// F-4: a loop that writes fields of the narrowed object and of another object.
+function loopField(work: P | null, data: D): i32 {
+  if (work === null) {
+    return 0;
+  }
+  work.v = 0;
+  for (let i = 0; i < 2; i++) {
+    data.count += 1;
+    work.d[i] = data.count;
+    work.v += 1;
+  }
+  return work.v + work.d[1];
+}
+
+// A field write through a narrowed struct variable does not change what the variable is.
+function structRoot(s: S | null): i32 {
+  if (s === null) {
+    return 0;
+  }
+  for (let i = 0; i < 2; i++) {
+    s.n += 1;
+  }
+  return s.n;
+}
+
+export function main(log: Log): void {
+  const p = new P();
+  log.write(2, `closureField ${closureField(p)} ${closureField(null)} ${p.v}`);
+  log.write(2, `outerGuard ${outerGuard(p)} ${outerGuard(null)}`);
+  const w = new P();
+  const d = new D();
+  log.write(2, `loopField ${loopField(w, d)} ${loopField(null, d)} ${d.count}`);
+  const s: S | null = { n: 10 };
+  log.write(2, `structRoot ${structRoot(s)} ${structRoot(null)}`);
+}

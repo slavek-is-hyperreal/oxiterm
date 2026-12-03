@@ -1,0 +1,49 @@
+same x x true
+same x y false
+same x null false
+both null null true
+both x null false
+both null x false
+both x x true
+both x y false
+differ x x false
+differ null x true
+ni 5 [5] true
+ni 5 [null] false
+ni 4 [5] false
+ns a a true
+ns a b false
+ns a null false
+nn null null true
+nn 3 null false
+nn null 3 false
+nn 3 3 true
+nn 3 4 false
+ne red red true
+ne green red false
+ne null red false
+nb true true true
+nb true null false
+nb false true false
+narrowedNull null null true
+narrowedNull null x false
+narrowedNull x x false
+narrowedBoth x x true
+narrowedBoth x y false
+narrowedBoth x null false
+narrowedBoth null null true
+narrowedBoth null x false
+reversed x x true
+reversed x null false
+inAnd x x 1 1 false
+inAnd null x 1 2 false
+inAnd y x null 2 true
+inCond same same
+inCond x x
+inCond other other
+inLoop 2
+inLoopOwned 5
+strNull null null true
+strNull a a true
+strNull a null false
+strNull null a false

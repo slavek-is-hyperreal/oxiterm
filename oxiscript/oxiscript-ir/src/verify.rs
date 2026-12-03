@@ -879,8 +879,9 @@ impl<'a> Verifier<'a> {
             }
             Op::Null => {
                 want_results!(1);
-                if !matches!(ty(&res[0]), Ty::Opt(_)) {
-                    self.e(format!("{ctx}: `null` needs a nullable result type"));
+                // a managed non-null type is the placeholder of `let x: T;` (never read before it is assigned)
+                if !ty(&res[0]).is_managed() {
+                    self.e(format!("{ctx}: `null` needs a nullable or reference result type"));
                 }
             }
             Op::Bin { op, ovf, a, b: bb } => {

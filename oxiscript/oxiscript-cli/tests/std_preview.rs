@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Ports whose driver takes longer than about ten seconds in a debug build (measured 2026-12-03).
-const HEAVY_IN_DEBUG: &[&str] = &["base64", "color", "semver", "duration"];
+const HEAVY_IN_DEBUG: &[&str] = &["base64", "color", "semver", "duration", "stackblur"];
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -48,7 +48,7 @@ fn name_of(port: &Path) -> String {
 #[test]
 fn there_are_ports() {
     let names: Vec<String> = ports().iter().map(|p| name_of(p)).collect();
-    for want in ["levenshtein", "base64", "hex", "color", "semver", "duration"] {
+    for want in ["levenshtein", "base64", "hex", "color", "semver", "duration", "stackblur"] {
         assert!(names.iter().any(|n| n == want), "port {want} missing from std-preview: {names:?}");
     }
 }

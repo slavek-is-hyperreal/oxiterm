@@ -2182,6 +2182,7 @@ impl<'a> Checker<'a> {
         let ctx = self.new_fnctx(true, exp_ret, "<closure>".to_string(), assigned, closure_assigned, tparams);
         let mut ctx = ctx;
         ctx.closure_recv = self.fnctx.last().map(|c| c.closure_recv.clone()).unwrap_or_default();
+        ctx.any_recv = self.fnctx.last().map(|c| c.any_recv.clone()).unwrap_or_default();
         ctx.is_law = is_law;
         ctx.def = self.fnctx.last().and_then(|c| c.def);
         self.fnctx.push(ctx);
@@ -2191,7 +2192,13 @@ impl<'a> Checker<'a> {
             for (p, t) in &self.flow.facts {
                 let root = self.paths.nodes[*p as usize].root;
                 let name = &self.mods[self.cm].out.locals[root as usize].name;
-                if !self.fnctx.last().is_some_and(|c| c.assigned.contains(name)) {
+                // a variable rebound anywhere in the function loses every fact; a field write or a method call
+                // on it anywhere (before or after the closure is created) loses the facts below it
+                let deep = self.paths.nodes[*p as usize].depth > 0;
+                let touched = self.fnctx.last().is_some_and(|c| {
+                    c.assigned.contains(name) || (deep && (c.any_recv.contains(name) || c.any_recv.contains("*")))
+                });
+                if !touched {
                     v.push((*p, *t));
                 }
             }

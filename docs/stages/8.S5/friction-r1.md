@@ -7,8 +7,9 @@ helper, tolerance or deviation in a port is named here and in the port's README.
 
 Categories: missing std, language feature, checker message, performance, compiler limit, tooling. Severity: high (blocks or
 distorts real ports), medium (costs real code), low (annoyance or documented behaviour). **No compiler bug (miscompilation or wrong
-accept) was hit in this round; one compiler limit, S5-R1-06, rejects a valid program cleanly** (the AWFY bugs F-1 to F-4 of [awfy-findings](../8.Bench/awfy-findings.md) were not triggered and not
-re-tested; fixing them is a separate R1 item still open).
+accept) was hit by the six ports of the first slice; one compiler limit, S5-R1-06, rejects a valid program cleanly.** The second
+slice (S5-R1-21 to S5-R1-25) fixed the AWFY bugs F-1 to F-4 of [awfy-findings](../8.Bench/awfy-findings.md), found one more
+lowering bug while testing them (S5-R1-22), and added the compute-heavy port `stackblur`.
 
 Facts checked before an entry claims a gap: `docs/oxiscript/std.md`, `grammar.md`, `ir.md`, the `oxiscript/rustlib/`
 shims and `oxiscript-abi/idl/`.
@@ -35,6 +36,11 @@ shims and `oxiscript-abi/idl/`.
 | S5-R1-18 | all | tooling | medium | a debug build runs the ports about 100 to 200 times slower than release |
 | S5-R1-19 | all | tooling | low | a run cannot say how much fuel it used |
 | S5-R1-20 | color | language feature | low | JS `-0` from `%` is lost on integers (note) |
+| S5-R1-21 | stackblur | language feature | medium | a class cannot hold a non-null field of its own type, so a ring needs `next ?? self` (AWFY F-7 again) |
+| S5-R1-22 | (found by the F-4 tests) | compiler bug, fixed | high | a field write through an `S \| null` struct variable narrowed to `S` failed in the lowering (`OXS-E0702`) |
+| S5-R1-23 | stackblur | missing std | medium | no clamping float-to-byte conversion (what a store into `Uint8ClampedArray` does) |
+| S5-R1-24 | stackblur | missing std | low | no `ToUint32` of a wide product, `>>>` on a double |
+| S5-R1-25 | stackblur | language feature | low | typed-array reads past the end give `undefined` in JS and trap here (note) |
 
 ## S5-R1-01 an import cannot leave the entry file's directory
 
@@ -232,3 +238,46 @@ shims and `oxiscript-abi/idl/`.
 * Things that worked first time and are worth keeping: module-level mutable arrays, `switch` on numbers with `default`,
   grouped `case` labels, generic helper functions with closures, exhaustive `switch` as the last statement of a function,
   `T | null` narrowing on locals, `?` propagation inside methods, classes with `Result`-returning mutating methods.
+
+## S5-R1-21 a ring of objects needs a nullable `next` and a fallback
+
+* Library: StackBlur (the sliding window is a circular linked list of `BlurStack` objects).
+* Original: `stack = stack.next` on a field that is `null` only until the ring is closed.
+* OxiScript: `class BlurStack { next: BlurStack | null = null; }` is the only way to build the ring (`OXS-E0115` for a
+  non-null field of its own type, `OXS-E0119` for `this` in a constructor, AWFY F-7), and every step is a helper
+  `nx(s) { return s.next ?? s; }` whose fallback never runs. One extra null test per step in the innermost loops.
+* Proposed fix: the F-7 item of the 8.S5 list (allow a class to refer to itself through a non-null field assigned after
+  construction, or an explicit `unsafe` initialiser for cyclic structures). Medium.
+
+## S5-R1-22 a field write through a narrowed `S | null` struct variable failed in the lowering
+
+* Found by: the regression tests for AWFY F-4 (the loop in the finding writes through a narrowed variable; with the
+  F-4 fix the checker accepts a `s.n += 1` on `s: S | null` after a null guard, and the lowering rejected it).
+* Repro: `struct S { n: i32; } function a(s: S | null): i32 { if (s === null) { return 0; } s.n += 1; return s.n; }`:
+  `oxi check` ok, `oxi build` `OXS-E0702: getfield on a value of type ref S_3?, expected ref S_3` (four errors, the
+  copy-on-write sequence of the struct was applied to the nullable slot). Not caused by the loop: the straight-line
+  version fails the same way on the commit before this round.
+* Fixed in the lowering (`place_unique` unwraps the slot, runs the copy-on-write sequence and stores the result back as
+  nullable). Regression tests: `oxiscript-lower/tests/s5_r1_findings.rs`. A checker-accepts-but-lowering-rejects bug of
+  this kind is exactly what the differential ports are meant to find; it needed a struct that is nullable and written to.
+
+## S5-R1-23 no clamping conversion from a float to a byte
+
+* Library: StackBlur: `pixels[i] = x` on a `Uint8ClampedArray` with `x` a double (NaN gives 0, the value is clamped to
+  0..255 and rounded half to even).
+* OxiScript: a local `clampByte(x: f64): u8` (14 lines: `floor`, the fraction, a parity test), because `as u8` on a
+  float is not allowed without a range proof and `saturating<u8>()` exists only for integers.
+* Proposed fix: `std/math` `clampToByte(x: f64): u8` (and `...F32`), documented as the WebIDL clamp conversion, next to
+  the existing `round` (ties-to-even). Medium for image and audio code.
+
+## S5-R1-24 no `ToUint32` of a double
+
+* Library: StackBlur: `(aSum * mulSum) >>> shgSum`, where the product exceeds 2^32 for a radius above about 128.
+* OxiScript: the product in `i64`, `& 4294967295i64`, then `>>`; correct and short (`scaled`), but a JS author must know the
+  product is reduced modulo 2^32 before the shift. Low; a `toUint32(x: f64)` in `std/math` would name it.
+
+## S5-R1-25 typed-array reads past the end (note)
+
+* Library: StackBlur. For a height of 1 or a radius of 255 the original reads outside the `Uint8ClampedArray`; JS gives
+  `undefined`, the sums become `NaN` and the output is silently all zeros. The port traps (`OXS-E0425`). Recorded in the
+  port README; the tests stay inside the contract. Not a defect of OxiScript: the trap is the intended behaviour.

@@ -1,0 +1,843 @@
+// Port of StackBlur 3.0.1 `processImageDataRGBA` (MIT, Mario Klingemann). See upstream/ and README.md.
+// The pixels are an RGBA byte array (what ImageData.data holds), blurred in place.
+
+import { floor } from "std/math";
+
+const MUL_TABLE: i32[] = [
+  512,
+  512,
+  456,
+  512,
+  328,
+  456,
+  335,
+  512,
+  405,
+  328,
+  271,
+  456,
+  388,
+  335,
+  292,
+  512,
+  454,
+  405,
+  364,
+  328,
+  298,
+  271,
+  496,
+  456,
+  420,
+  388,
+  360,
+  335,
+  312,
+  292,
+  273,
+  512,
+  482,
+  454,
+  428,
+  405,
+  383,
+  364,
+  345,
+  328,
+  312,
+  298,
+  284,
+  271,
+  259,
+  496,
+  475,
+  456,
+  437,
+  420,
+  404,
+  388,
+  374,
+  360,
+  347,
+  335,
+  323,
+  312,
+  302,
+  292,
+  282,
+  273,
+  265,
+  512,
+  497,
+  482,
+  468,
+  454,
+  441,
+  428,
+  417,
+  405,
+  394,
+  383,
+  373,
+  364,
+  354,
+  345,
+  337,
+  328,
+  320,
+  312,
+  305,
+  298,
+  291,
+  284,
+  278,
+  271,
+  265,
+  259,
+  507,
+  496,
+  485,
+  475,
+  465,
+  456,
+  446,
+  437,
+  428,
+  420,
+  412,
+  404,
+  396,
+  388,
+  381,
+  374,
+  367,
+  360,
+  354,
+  347,
+  341,
+  335,
+  329,
+  323,
+  318,
+  312,
+  307,
+  302,
+  297,
+  292,
+  287,
+  282,
+  278,
+  273,
+  269,
+  265,
+  261,
+  512,
+  505,
+  497,
+  489,
+  482,
+  475,
+  468,
+  461,
+  454,
+  447,
+  441,
+  435,
+  428,
+  422,
+  417,
+  411,
+  405,
+  399,
+  394,
+  389,
+  383,
+  378,
+  373,
+  368,
+  364,
+  359,
+  354,
+  350,
+  345,
+  341,
+  337,
+  332,
+  328,
+  324,
+  320,
+  316,
+  312,
+  309,
+  305,
+  301,
+  298,
+  294,
+  291,
+  287,
+  284,
+  281,
+  278,
+  274,
+  271,
+  268,
+  265,
+  262,
+  259,
+  257,
+  507,
+  501,
+  496,
+  491,
+  485,
+  480,
+  475,
+  470,
+  465,
+  460,
+  456,
+  451,
+  446,
+  442,
+  437,
+  433,
+  428,
+  424,
+  420,
+  416,
+  412,
+  408,
+  404,
+  400,
+  396,
+  392,
+  388,
+  385,
+  381,
+  377,
+  374,
+  370,
+  367,
+  363,
+  360,
+  357,
+  354,
+  350,
+  347,
+  344,
+  341,
+  338,
+  335,
+  332,
+  329,
+  326,
+  323,
+  320,
+  318,
+  315,
+  312,
+  310,
+  307,
+  304,
+  302,
+  299,
+  297,
+  294,
+  292,
+  289,
+  287,
+  285,
+  282,
+  280,
+  278,
+  275,
+  273,
+  271,
+  269,
+  267,
+  265,
+  263,
+  261,
+  259,
+];
+
+const SHG_TABLE: i32[] = [
+  9,
+  11,
+  12,
+  13,
+  13,
+  14,
+  14,
+  15,
+  15,
+  15,
+  15,
+  16,
+  16,
+  16,
+  16,
+  17,
+  17,
+  17,
+  17,
+  17,
+  17,
+  17,
+  18,
+  18,
+  18,
+  18,
+  18,
+  18,
+  18,
+  18,
+  18,
+  19,
+  19,
+  19,
+  19,
+  19,
+  19,
+  19,
+  19,
+  19,
+  19,
+  19,
+  19,
+  19,
+  19,
+  20,
+  20,
+  20,
+  20,
+  20,
+  20,
+  20,
+  20,
+  20,
+  20,
+  20,
+  20,
+  20,
+  20,
+  20,
+  20,
+  20,
+  20,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  21,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  22,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  23,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+  24,
+];
+
+// A ring of these is the sliding window. `next` is nullable only because a class cannot hold a
+// non-null field of its own type; the ring is closed before it is used and `nx` never takes the fallback.
+class BlurStack {
+  r: i32 = 0;
+  g: i32 = 0;
+  b: i32 = 0;
+  a: i32 = 0;
+  next: BlurStack | null = null;
+}
+
+function nx(s: BlurStack): BlurStack {
+  return s.next ?? s;
+}
+
+// Writing a number into a Uint8ClampedArray: NaN is 0, the value is clamped to 0..255 and rounded
+// half to even (WebIDL [Clamp] conversion), which is what `pixels[i] = x` does in the original.
+function clampByte(x: f64): u8 {
+  if (!(x > 0.0)) {
+    return 0u8;
+  }
+  if (x >= 255.0) {
+    return 255u8;
+  }
+  const f = floor(x);
+  const d = x - f;
+  let n = f as i32;
+  if (d > 0.5 || (d === 0.5 && n % 2 === 1)) {
+    n = n + 1;
+  }
+  return n as u8;
+}
+
+// `(sum * mul) >>> shg` with the product taken in doubles and reduced to 32 bits first, like JS.
+function scaled(sum: i32, mul: i32, shg: i32): i32 {
+  const prod = (sum as i64) * (mul as i64);
+  return ((prod & 4294967295i64) >> (shg as i64)) as i32;
+}
+
+function min32(a: i32, b: i32): i32 {
+  return a < b ? a : b;
+}
+
+function px(pixels: u8[], i: i32): i32 {
+  return pixels[i] as i32;
+}
+
+// radius must be an integer from 1 to 254 (the tables have 255 entries), `pixels` holds width * height RGBA pixels.
+export function imageDataRGBA(pixels: u8[], width: i32, height: i32, radius: i32): void {
+  const div = 2 * radius + 1;
+  const widthMinus1 = width - 1;
+  const heightMinus1 = height - 1;
+  const radiusPlus1 = radius + 1;
+  const sumFactor = (radiusPlus1 * (radiusPlus1 + 1)) / 2;
+
+  const stackStart = new BlurStack();
+  let stack = stackStart;
+  let stackEnd = stackStart;
+  for (let i = 1; i < div; i++) {
+    const n = new BlurStack();
+    stack.next = n;
+    stack = n;
+    if (i === radiusPlus1) {
+      stackEnd = stack;
+    }
+  }
+  stack.next = stackStart;
+
+  let stackIn = stackStart;
+  let stackOut = stackEnd;
+  let yw = 0;
+  let yi = 0;
+
+  const mulSum = MUL_TABLE[radius];
+  const shgSum = SHG_TABLE[radius];
+
+  for (let y = 0; y < height; y++) {
+    stack = stackStart;
+
+    const pr = px(pixels, yi);
+    const pg = px(pixels, yi + 1);
+    const pb = px(pixels, yi + 2);
+    const pa = px(pixels, yi + 3);
+
+    for (let i = 0; i < radiusPlus1; i++) {
+      stack.r = pr;
+      stack.g = pg;
+      stack.b = pb;
+      stack.a = pa;
+      stack = nx(stack);
+    }
+
+    let rInSum = 0;
+    let gInSum = 0;
+    let bInSum = 0;
+    let aInSum = 0;
+    let rOutSum = radiusPlus1 * pr;
+    let gOutSum = radiusPlus1 * pg;
+    let bOutSum = radiusPlus1 * pb;
+    let aOutSum = radiusPlus1 * pa;
+    let rSum = sumFactor * pr;
+    let gSum = sumFactor * pg;
+    let bSum = sumFactor * pb;
+    let aSum = sumFactor * pa;
+
+    for (let i = 1; i < radiusPlus1; i++) {
+      const p = yi + (min32(widthMinus1, i) << 2);
+      const r = px(pixels, p);
+      const g = px(pixels, p + 1);
+      const b = px(pixels, p + 2);
+      const a = px(pixels, p + 3);
+
+      const rbs = radiusPlus1 - i;
+      stack.r = r;
+      stack.g = g;
+      stack.b = b;
+      stack.a = a;
+      rSum += r * rbs;
+      gSum += g * rbs;
+      bSum += b * rbs;
+      aSum += a * rbs;
+
+      rInSum += r;
+      gInSum += g;
+      bInSum += b;
+      aInSum += a;
+
+      stack = nx(stack);
+    }
+
+    stackIn = stackStart;
+    stackOut = stackEnd;
+    for (let x = 0; x < width; x++) {
+      const paInitial = scaled(aSum, mulSum, shgSum);
+      pixels[yi + 3] = clampByte(paInitial as f64);
+      if (paInitial !== 0) {
+        const a = 255.0 / (paInitial as f64);
+        pixels[yi] = clampByte((scaled(rSum, mulSum, shgSum) as f64) * a);
+        pixels[yi + 1] = clampByte((scaled(gSum, mulSum, shgSum) as f64) * a);
+        pixels[yi + 2] = clampByte((scaled(bSum, mulSum, shgSum) as f64) * a);
+      } else {
+        pixels[yi] = 0u8;
+        pixels[yi + 1] = 0u8;
+        pixels[yi + 2] = 0u8;
+      }
+
+      rSum -= rOutSum;
+      gSum -= gOutSum;
+      bSum -= bOutSum;
+      aSum -= aOutSum;
+
+      rOutSum -= stackIn.r;
+      gOutSum -= stackIn.g;
+      bOutSum -= stackIn.b;
+      aOutSum -= stackIn.a;
+
+      let p = x + radius + 1;
+      p = (yw + min32(p, widthMinus1)) << 2;
+
+      stackIn.r = px(pixels, p);
+      stackIn.g = px(pixels, p + 1);
+      stackIn.b = px(pixels, p + 2);
+      stackIn.a = px(pixels, p + 3);
+      rInSum += stackIn.r;
+      gInSum += stackIn.g;
+      bInSum += stackIn.b;
+      aInSum += stackIn.a;
+
+      rSum += rInSum;
+      gSum += gInSum;
+      bSum += bInSum;
+      aSum += aInSum;
+
+      stackIn = nx(stackIn);
+
+      const r = stackOut.r;
+      const g = stackOut.g;
+      const b = stackOut.b;
+      const a = stackOut.a;
+
+      rOutSum += r;
+      gOutSum += g;
+      bOutSum += b;
+      aOutSum += a;
+
+      rInSum -= r;
+      gInSum -= g;
+      bInSum -= b;
+      aInSum -= a;
+
+      stackOut = nx(stackOut);
+
+      yi += 4;
+    }
+    yw += width;
+  }
+
+  for (let x = 0; x < width; x++) {
+    yi = x << 2;
+
+    let pr = px(pixels, yi);
+    let pg = px(pixels, yi + 1);
+    let pb = px(pixels, yi + 2);
+    let pa = px(pixels, yi + 3);
+    let rOutSum = radiusPlus1 * pr;
+    let gOutSum = radiusPlus1 * pg;
+    let bOutSum = radiusPlus1 * pb;
+    let aOutSum = radiusPlus1 * pa;
+    let rSum = sumFactor * pr;
+    let gSum = sumFactor * pg;
+    let bSum = sumFactor * pb;
+    let aSum = sumFactor * pa;
+
+    stack = stackStart;
+
+    for (let i = 0; i < radiusPlus1; i++) {
+      stack.r = pr;
+      stack.g = pg;
+      stack.b = pb;
+      stack.a = pa;
+      stack = nx(stack);
+    }
+
+    let yp = width;
+
+    let gInSum = 0;
+    let bInSum = 0;
+    let aInSum = 0;
+    let rInSum = 0;
+    for (let i = 1; i <= radius; i++) {
+      yi = (yp + x) << 2;
+
+      const rbs = radiusPlus1 - i;
+      pr = px(pixels, yi);
+      pg = px(pixels, yi + 1);
+      pb = px(pixels, yi + 2);
+      pa = px(pixels, yi + 3);
+      stack.r = pr;
+      stack.g = pg;
+      stack.b = pb;
+      stack.a = pa;
+      rSum += pr * rbs;
+      gSum += pg * rbs;
+      bSum += pb * rbs;
+      aSum += pa * rbs;
+
+      rInSum += pr;
+      gInSum += pg;
+      bInSum += pb;
+      aInSum += pa;
+
+      stack = nx(stack);
+
+      if (i < heightMinus1) {
+        yp += width;
+      }
+    }
+
+    yi = x;
+    stackIn = stackStart;
+    stackOut = stackEnd;
+    for (let y = 0; y < height; y++) {
+      let p = yi << 2;
+      pa = scaled(aSum, mulSum, shgSum);
+      pixels[p + 3] = clampByte(pa as f64);
+      if (pa > 0) {
+        const k = 255.0 / (pa as f64);
+        pixels[p] = clampByte((scaled(rSum, mulSum, shgSum) as f64) * k);
+        pixels[p + 1] = clampByte((scaled(gSum, mulSum, shgSum) as f64) * k);
+        pixels[p + 2] = clampByte((scaled(bSum, mulSum, shgSum) as f64) * k);
+      } else {
+        pixels[p] = 0u8;
+        pixels[p + 1] = 0u8;
+        pixels[p + 2] = 0u8;
+      }
+
+      rSum -= rOutSum;
+      gSum -= gOutSum;
+      bSum -= bOutSum;
+      aSum -= aOutSum;
+
+      rOutSum -= stackIn.r;
+      gOutSum -= stackIn.g;
+      bOutSum -= stackIn.b;
+      aOutSum -= stackIn.a;
+
+      p = (x + min32(y + radiusPlus1, heightMinus1) * width) << 2;
+
+      stackIn.r = px(pixels, p);
+      stackIn.g = px(pixels, p + 1);
+      stackIn.b = px(pixels, p + 2);
+      stackIn.a = px(pixels, p + 3);
+      rInSum += stackIn.r;
+      gInSum += stackIn.g;
+      bInSum += stackIn.b;
+      aInSum += stackIn.a;
+      rSum += rInSum;
+      gSum += gInSum;
+      bSum += bInSum;
+      aSum += aInSum;
+
+      stackIn = nx(stackIn);
+
+      pr = stackOut.r;
+      pg = stackOut.g;
+      pb = stackOut.b;
+      pa = stackOut.a;
+      rOutSum += pr;
+      gOutSum += pg;
+      bOutSum += pb;
+      aOutSum += pa;
+
+      rInSum -= pr;
+      gInSum -= pg;
+      bInSum -= pb;
+      aInSum -= pa;
+
+      stackOut = nx(stackOut);
+
+      yi += width;
+    }
+  }
+}

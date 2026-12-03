@@ -116,10 +116,21 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
 
     // ------------------------------------------------------------------ reads
 
+    /// A field's owner is never null; a variable that the checker narrowed from `S | null` still holds the nullable form.
+    fn unwrap_parent(&mut self, v: ValueId) -> ValueId {
+        match self.fb.ty(v).clone() {
+            It::Opt(inner) => self.fb.emit1(Op::Unopt { val: v }, *inner),
+            _ => v,
+        }
+    }
+
     fn parent_read(&mut self, p: &Parent) -> Option<ValueId> {
         match p {
             Parent::Obj(v) => Some(*v),
-            Parent::Val(inner) => self.place_borrow(inner),
+            Parent::Val(inner) => {
+                let v = self.place_borrow(inner)?;
+                Some(self.unwrap_parent(v))
+            }
         }
     }
 
@@ -317,10 +328,17 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         match p {
             Place::Var(key) => {
                 let slot = self.env.get(key).cloned()?;
-                if let Slot::Ssa { v, owned } = slot {
+                if let Slot::Ssa { v: sv, owned } = slot {
                     if !owned {
-                        self.retain(v);
+                        self.retain(sv);
                     }
+                    // a `S | null` variable that the checker narrowed to `S` (it is written through): the slot keeps its
+                    // nullable type, the copy-on-write sequence works on the unwrapped value
+                    let wrapped = matches!(self.fb.ty(sv), It::Opt(_));
+                    let v = match self.fb.ty(sv).clone() {
+                        It::Opt(inner) => self.fb.emit1(Op::Unopt { val: sv }, *inner),
+                        _ => sv,
+                    };
                     let ty = self.fb.ty(v).clone();
                     let u = self.fb.emit1(Op::IsUnique { obj: v }, It::Bool);
                     let copy = self.new_block("cow_copy");
@@ -336,7 +354,13 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                     self.release(v);
                     self.fb.term(Terminator::Br(tgt(jb, &[c])));
                     self.start_block(jb);
-                    self.env.insert(*key, Slot::Ssa { v: q, owned: true });
+                    let slot_v = if wrapped {
+                        let ot = It::Opt(Box::new(self.fb.ty(q).clone()));
+                        self.fb.emit1(Op::Opt { val: q }, ot)
+                    } else {
+                        q
+                    };
+                    self.env.insert(*key, Slot::Ssa { v: slot_v, owned: true });
                     return Some(q);
                 }
                 // cell or capture: clone through the cell

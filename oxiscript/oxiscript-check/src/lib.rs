@@ -597,6 +597,8 @@ pub(crate) struct FnCtx {
     pub assigned: Rc<HashSet<String>>,
     pub closure_assigned: Rc<HashSet<String>>,
     pub closure_recv: Rc<HashSet<String>>,
+    /// Roots of field writes and method-call receivers anywhere in the outermost function body (closures included).
+    pub any_recv: Rc<HashSet<String>>,
     pub has_ret_value: bool,
     pub exported: bool,
     /// The function whose effects this body contributes to (closures share their enclosing function).

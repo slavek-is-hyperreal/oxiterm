@@ -65,7 +65,7 @@ Floats print with Rust's shortest round-trip decimal (`-0.0`, `1e21`, `5e-324`);
 | Instruction | Operands -> result | Defined behaviour |
 |---|---|---|
 | `const c` | -> scalar | Constant must fit the result type (`i128` checked). |
-| `null` | -> `T?` | Null reference. |
+| `null` | -> `T?` (or any managed `T`) | Null reference. A non-null managed result type is the placeholder of a declaration without initialiser (`let x: T;`): the checker's definite assignment guarantees it is never read before it is assigned; releasing it is a no-op. |
 | `add sub mul` [.wrap/.sat] | `T,T -> T` (ints, floats; `ptr` for add/sub with .wrap) | Trap mode: overflow traps `overflow`; `.wrap` two's complement; `.sat` clamps (ints only). Floats: IEEE-754, round-to-nearest-even, **never fused** (no FMA contraction). |
 | `div` [.wrap] | `T,T -> T` | int: zero divisor traps `div_by_zero`; `MIN / -1` traps `overflow` (`.wrap`: `MIN`); rounds toward zero. float: IEEE. |
 | `rem` [.wrap] | int only | zero traps `div_by_zero`; `MIN % -1` traps `overflow` (`.wrap`: 0); sign of the dividend. |
