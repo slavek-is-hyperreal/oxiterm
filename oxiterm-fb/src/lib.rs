@@ -13,13 +13,18 @@
 //! - [`Surface`]: the RGBA8 buffer; PNG in and out.
 //! - [`page`]: THTML source to a GUI display list.
 //! - [`pixel`]: pure pixel-format conversion for scan-out backends.
+//! - [`evdev`], [`runner`], [`script`]: the OxiDE runner (Stage 7.2b): evdev records to input messages, the
+//!   core-in-local-mode loop, scripted input. Pure, tested headless.
 //! - `device` (feature `device`): `/dev/fb0` and DRM dumb-buffer output. Never run by tests.
 
 pub mod color;
+pub mod evdev;
 pub mod glyphs;
 pub mod page;
 pub mod pixel;
 pub mod raster;
+pub mod runner;
+pub mod script;
 pub mod surface;
 
 #[cfg(feature = "device")]

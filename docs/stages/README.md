@@ -25,6 +25,7 @@ Working notes written by the agents during each stage, kept as history: what was
 | [8.Perf](8.Perf/) | [8.Perf](../roadmap/oxiscript.md#s-8-perf) | Slice 1: implementation, BAD ACTOR, OxiPerf results from GitHub runners |
 | [8.2b](8.2b/) | [8.2b](../roadmap/oxiscript.md#s-8-2b) | Slice 1 (w2c2 native path): implementation, BAD ACTOR |
 | [8.N](8.N/) | [8.N](../roadmap/oxiscript.md#s-8-n) | Rust crates linked: slices 1 and 2, BAD ACTOR rounds |
+| [8.S5](8.S5/) | [8.S5](../roadmap/oxiscript.md#s-8-s5) | Shakedown round R1: friction log of six ports, health metrics, what to add next |
 | [8.Lim](8.Lim/) | [8.Lim](../roadmap/oxiscript.md#s-8-lim) | Resource requests and unlimited fuel: BAD ACTOR |
 | [8.Draw](8.Draw/) | [8.Draw](../roadmap/oxiscript.md#s-8-draw), [U.Rive](../roadmap/oxiui.md#s-u-rive) | Combined BAD ACTOR round of `host:canvas@1` and real Rive playback |
 | [5.3](5.3/), [7.4](7.4/), [gui-fixes](gui-fixes/) | [5.3](../roadmap/oxiui.md#s-5-3), [7.4](../roadmap/oxiui.md#s-7-4) | Native window, touch and soft keyboard, GUI fixes |

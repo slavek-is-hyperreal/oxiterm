@@ -231,7 +231,7 @@ OxiTerm manages connections separately from persistent interactive sessions:
 
 ## 9. Retro Hardware & Desktop Environment ("OxiDE")
 
-For a detailed blueprint on adapting OxiTerm as a standalone Desktop Environment (GUI/DE) for vintage and resource-constrained Linux hardware (direct `/dev/fb0`, DRM/KMS, raw TTY console, multi-window compositing, and D-Bus system integration), see [docs/retro-desktop-environment.md](retro-desktop-environment.md). The software sink `oxiterm-fb` is merged (stage 7.2); the console runner and the desktop shell are stages 7.2b and U.OxiDE in [roadmap/oxiui.md](roadmap/oxiui.md).
+For a detailed blueprint on adapting OxiTerm as a standalone Desktop Environment (GUI/DE) for vintage and resource-constrained Linux hardware (direct `/dev/fb0`, DRM/KMS, raw TTY console, multi-window compositing, and D-Bus system integration), see [docs/retro-desktop-environment.md](retro-desktop-environment.md). The software sink `oxiterm-fb` is merged (stage 7.2); the console runner `oxide run` (stage 7.2b, in review, see [oxide-runner.md](oxide-runner.md)) is built on it; the desktop shell is stage U.OxiDE in [roadmap/oxiui.md](roadmap/oxiui.md).
 
 
 ---
@@ -243,6 +243,7 @@ The session logic lives in **`oxiterm-core`**: state, events and actions, animat
 * **Server-driven mode** (the default): the core runs on the server; terminals get ANSI cell diffs, `?gui=1` browsers get the display list (§7b).
 * **Local mode** (phase 7.1, `--local-mode` / `OXITERM_LOCAL_MODE=1`, `?local=1` in the client): the core runs in the browser inside `oxiterm-web` (`src/local.rs`, `src/local_wasm.rs`); pages and assets come from an in-memory page source, timers drive the step API, and App Server actions are proxied. The static websites under `sites/` use this mode with no server at all.
 * **OxiDE** (phase 7.2, crate `oxiterm-fb`): a software rasterizer that draws a display list into RGBA (fills, rounded borders, paths, glyphs from the bundled fonts) and writes PNG, `/dev/fb0` or a DRM dumb buffer. Device output needs an explicit opt-in; tests only write PNG.
+* **OxiDE runner** (stage 7.2b, `oxide run page.thtml`, crate `oxiterm-fb`): the core in local mode (the glue of the browser's `?local=1`) drives the page, `evdev` records are mapped to the web protocol's input messages, the 7.2 sink draws, the result goes to `/dev/fb0` (fbdev only; a DRM loop is a follow-up). The console is put into graphics mode and the devices are grabbed, and restored on every exit path. See [oxide-runner.md](oxide-runner.md).
 
 Status, measurements and remaining stages (Android shell, native GPU window): [roadmap/oxiui.md](roadmap/oxiui.md); the measurement history is in [history/oxi-ui-plan-history.md](history/oxi-ui-plan-history.md).
 

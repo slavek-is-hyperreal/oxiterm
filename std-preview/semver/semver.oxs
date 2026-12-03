@@ -1,0 +1,849 @@
+// Port of the core of semver 7.8.6 (ISC, Isaac Z. Schlueter and Contributors): strict parsing,
+// compare, compareBuild, compareIdentifiers, inc, diff, sort and the comparison helpers. Not
+// ported: loose mode, includePrerelease, ranges (Range, satisfies, ...), coerce, cli. See README.md.
+//
+// The original throws TypeError / Error; every function that can throw returns a Result whose Err is
+// the original's message. A version is a class (SemVer), like in the original.
+
+import { sortBy } from "std/array";
+import { join } from "std/array";
+import { parseFloat } from "std/string";
+
+const MAX_LENGTH: i32 = 256;
+const MAX_SAFE_INTEGER_F: f64 = 9007199254740991.0;
+
+// A prerelease identifier is a number (digits that fit below MAX_SAFE_INTEGER) or a string.
+export type Ident = { kind: "num"; n: i64 } | { kind: "str"; s: string };
+
+function numIdent(n: i64): Ident {
+  return { kind: "num", n: n };
+}
+
+function strIdent(s: string): Ident {
+  return { kind: "str", s: s };
+}
+
+function identText(a: Ident): string {
+  switch (a.kind) {
+    case "num":
+      return a.n.toString();
+    case "str":
+      return a.s;
+  }
+}
+
+function allDigits(s: string): bool {
+  if (s.byteLength === 0) {
+    return false;
+  }
+  for (const b of s.bytes()) {
+    if (b < 48u8 || b > 57u8) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// `+id` in JS for a string of digits (correctly rounded)
+function digitsValue(s: string): f64 {
+  const r = parseFloat(s);
+  switch (r.kind) {
+    case "ok":
+      return r.value;
+    case "err":
+      return 0.0;
+  }
+}
+
+function identIsNumeric(a: Ident): bool {
+  switch (a.kind) {
+    case "num":
+      return true;
+    case "str":
+      return allDigits(a.s);
+  }
+}
+
+function identValue(a: Ident): f64 {
+  switch (a.kind) {
+    case "num":
+      return a.n as f64;
+    case "str":
+      return digitsValue(a.s);
+  }
+}
+
+// ---------------------------------------------------------------- internal/identifiers.js
+
+function compareIdents(a: Ident, b: Ident): i32 {
+  if (a.kind === "num" && b.kind === "num") {
+    return a.n === b.n ? 0 : a.n < b.n ? -1 : 1;
+  }
+  const anum = identIsNumeric(a);
+  const bnum = identIsNumeric(b);
+  if (anum && bnum) {
+    const x = identValue(a);
+    const y = identValue(b);
+    return x === y ? 0 : x < y ? -1 : 1;
+  }
+  if (anum && !bnum) {
+    return -1;
+  }
+  if (bnum && !anum) {
+    return 1;
+  }
+  // both non-numeric strings: code unit order (the identifiers are ASCII)
+  const x = identText(a);
+  const y = identText(b);
+  if (x === y) {
+    return 0;
+  }
+  return compareAscii(x, y);
+}
+
+function compareAscii(x: string, y: string): i32 {
+  const xb = x.bytes();
+  const yb = y.bytes();
+  const n = xb.length < yb.length ? xb.length : yb.length;
+  for (let i = 0; i < n; i++) {
+    if (xb[i] !== yb[i]) {
+      return xb[i] < yb[i] ? -1 : 1;
+    }
+  }
+  return xb.length < yb.length ? -1 : 1;
+}
+
+// compareIdentifiers(a, b) for two strings (a numeric string counts as a number)
+export function compareIdentifiers(a: string, b: string): i32 {
+  return compareIdents(strIdent(a), strIdent(b));
+}
+
+export function rcompareIdentifiers(a: string, b: string): i32 {
+  return compareIdentifiers(b, a);
+}
+
+// ---------------------------------------------------------------- parsing (internal/re.js FULL)
+
+// ECMAScript whitespace and line terminators, as String.prototype.trim and \s see them
+function isJsSpace(c: u32): bool {
+  return (
+    (c >= 9u32 && c <= 13u32) ||
+    c === 32u32 ||
+    c === 160u32 ||
+    c === 5760u32 ||
+    (c >= 8192u32 && c <= 8202u32) ||
+    c === 8232u32 ||
+    c === 8233u32 ||
+    c === 8239u32 ||
+    c === 8287u32 ||
+    c === 12288u32 ||
+    c === 65279u32
+  );
+}
+
+function utf8Len(cp: u32): i32 {
+  if (cp < 128u32) {
+    return 1;
+  }
+  if (cp < 2048u32) {
+    return 2;
+  }
+  if (cp < 65536u32) {
+    return 3;
+  }
+  return 4;
+}
+
+// version.trim()
+function trimJs(s: string): string {
+  let start = 0;
+  let end = 0;
+  let pos = 0;
+  let seenNonSpace = false;
+  for (const cp of s.chars()) {
+    const len = utf8Len(cp);
+    if (!isJsSpace(cp)) {
+      if (!seenNonSpace) {
+        start = pos;
+        seenNonSpace = true;
+      }
+      end = pos + len;
+    }
+    pos += len;
+  }
+  return seenNonSpace ? s.slice(start, end) : "";
+}
+
+// number of UTF-16 code units (version.length)
+function utf16Length(s: string): i32 {
+  let n = 0;
+  for (const cp of s.chars()) {
+    n += cp >= 65536u32 ? 2 : 1;
+  }
+  return n;
+}
+
+// `0|[1-9]\d*` at position p: the end position, or -1
+function numericIdEnd(b: u8[], p: i32): i32 {
+  if (p >= b.length) {
+    return -1;
+  }
+  if (b[p] === 48u8) {
+    return p + 1;
+  }
+  if (b[p] < 49u8 || b[p] > 57u8) {
+    return -1;
+  }
+  let q = p + 1;
+  while (q < b.length && b[q] >= 48u8 && b[q] <= 57u8) {
+    q++;
+  }
+  return q;
+}
+
+function isLetterDashDigit(c: u8): bool {
+  return (c >= 48u8 && c <= 57u8) ||
+    (c >= 65u8 && c <= 90u8) ||
+    (c >= 97u8 && c <= 122u8) ||
+    c === 45u8;
+}
+
+// 1 = numeric identifier (0|[1-9]\d*), 2 = non-numeric (\d*[a-zA-Z-][a-zA-Z0-9-]*), 0 = neither
+function classifyPre(id: string): i32 {
+  const b = id.bytes();
+  if (b.length === 0) {
+    return 0;
+  }
+  let nonDigit = false;
+  for (const c of b) {
+    if (!isLetterDashDigit(c)) {
+      return 0;
+    }
+    if (c < 48u8 || c > 57u8) {
+      nonDigit = true;
+    }
+  }
+  if (nonDigit) {
+    return 2;
+  }
+  return b.length > 1 && b[0] === 48u8 ? 0 : 1;
+}
+
+function splitDots(s: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  const b = s.bytes();
+  for (let i = 0; i < b.length; i++) {
+    if (b[i] === 46u8) {
+      out.push(s.slice(start, i));
+      start = i + 1;
+    }
+  }
+  out.push(s.slice(start, b.length));
+  return out;
+}
+
+// the three parts of a FULL match: main numbers, prerelease text, build text
+struct Match {
+  major: string;
+  minor: string;
+  patch: string;
+  pre: string;
+  hasPre: bool;
+  build: string;
+  hasBuild: bool;
+}
+
+// `^v?(0|[1-9]\d*)\.(…)\.(…)(?:-(pre))?(?:\+(build))?$` on the trimmed text, or null
+function matchFull(text: string): Match | null {
+  const b = text.bytes();
+  let p = 0;
+  if (p < b.length && b[p] === 118u8) {
+    p++;
+  }
+  const e1 = numericIdEnd(b, p);
+  if (e1 < 0 || e1 >= b.length || b[e1] !== 46u8) {
+    return null;
+  }
+  const e2 = numericIdEnd(b, e1 + 1);
+  if (e2 < 0 || e2 >= b.length || b[e2] !== 46u8) {
+    return null;
+  }
+  const e3 = numericIdEnd(b, e2 + 1);
+  if (e3 < 0) {
+    return null;
+  }
+  const major = text.slice(p, e1);
+  const minor = text.slice(e1 + 1, e2);
+  const patch = text.slice(e2 + 1, e3);
+  let q = e3;
+  let pre = "";
+  let hasPre = false;
+  if (q < b.length && b[q] === 45u8) {
+    let r = q + 1;
+    while (r < b.length && b[r] !== 43u8) {
+      r++;
+    }
+    pre = text.slice(q + 1, r);
+    hasPre = true;
+    for (const id of splitDots(pre)) {
+      if (classifyPre(id) === 0) {
+        return null;
+      }
+    }
+    q = r;
+  }
+  let build = "";
+  let hasBuild = false;
+  if (q < b.length && b[q] === 43u8) {
+    build = text.slice(q + 1, b.length);
+    hasBuild = true;
+    for (const id of splitDots(build)) {
+      const ib = id.bytes();
+      if (ib.length === 0) {
+        return null;
+      }
+      for (const c of ib) {
+        if (!isLetterDashDigit(c)) {
+          return null;
+        }
+      }
+    }
+    q = b.length;
+  }
+  if (q !== b.length) {
+    return null;
+  }
+  return {
+    major: major,
+    minor: minor,
+    patch: patch,
+    pre: pre,
+    hasPre: hasPre,
+    build: build,
+    hasBuild: hasBuild,
+  };
+}
+
+// ---------------------------------------------------------------- classes/semver.js
+
+function isPrereleaseIdentifier(prerelease: Ident[], identifier: string): bool {
+  const identifiers = splitDots(identifier);
+  if (identifiers.length > prerelease.length) {
+    return false;
+  }
+  for (let i = 0; i < identifiers.length; i++) {
+    if (compareIdents(prerelease[i], strIdent(identifiers[i])) !== 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// `isNaN(x)` for a string x, i.e. Number(x) is NaN. Only the forms the identifier alphabet
+// [A-Za-z0-9-] can spell are recognised: [-]digits[e[-]digits], [-]Infinity, 0x/0o/0b literals.
+function numberOfStringIsNaN(s: string): bool {
+  const b = s.bytes();
+  let p = 0;
+  let signed = false;
+  if (p < b.length && b[p] === 45u8) {
+    signed = true;
+    p++;
+  }
+  if (p >= b.length) {
+    return true;
+  }
+  if (s.slice(p, b.length) === "Infinity") {
+    return false;
+  }
+  if (!signed && b.length > 2 && b[0] === 48u8) {
+    const k = b[1];
+    const hex = k === 120u8 || k === 88u8;
+    const oct = k === 111u8 || k === 79u8;
+    const bin = k === 98u8 || k === 66u8;
+    if (hex || oct || bin) {
+      for (let i = 2; i < b.length; i++) {
+        const c = b[i];
+        const dec = c >= 48u8 && c <= 57u8;
+        const hexDigit = dec || (c >= 97u8 && c <= 102u8) || (c >= 65u8 && c <= 70u8);
+        const okDigit = hex ? hexDigit : oct ? c >= 48u8 && c <= 55u8 : c === 48u8 || c === 49u8;
+        if (!okDigit) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
+  // digits, optionally e/E, optional '-', digits
+  let q = p;
+  while (q < b.length && b[q] >= 48u8 && b[q] <= 57u8) {
+    q++;
+  }
+  if (q === p) {
+    return true;
+  }
+  if (q === b.length) {
+    return false;
+  }
+  if (b[q] !== 101u8 && b[q] !== 69u8) {
+    return true;
+  }
+  q++;
+  if (q < b.length && b[q] === 45u8) {
+    q++;
+  }
+  const e0 = q;
+  while (q < b.length && b[q] >= 48u8 && b[q] <= 57u8) {
+    q++;
+  }
+  return !(q > e0 && q === b.length);
+}
+
+export class SemVer {
+  raw: string = "";
+  major: i64 = 0;
+  minor: i64 = 0;
+  patch: i64 = 0;
+  prerelease: Ident[] = [];
+  build: string[] = [];
+  version: string = "";
+
+  format(): string {
+    this.version = `${this.major}.${this.minor}.${this.patch}`;
+    if (this.prerelease.length > 0) {
+      this.version =
+        this.version + "-" + join(this.prerelease.map((i: Ident): string => identText(i)), ".");
+    }
+    return this.version;
+  }
+
+  toString(): string {
+    return this.version;
+  }
+
+  compare(other: SemVer): i32 {
+    if (other.version === this.version) {
+      return 0;
+    }
+    const m = this.compareMain(other);
+    if (m !== 0) {
+      return m;
+    }
+    return this.comparePre(other);
+  }
+
+  compareMain(other: SemVer): i32 {
+    if (this.major < other.major) {
+      return -1;
+    }
+    if (this.major > other.major) {
+      return 1;
+    }
+    if (this.minor < other.minor) {
+      return -1;
+    }
+    if (this.minor > other.minor) {
+      return 1;
+    }
+    if (this.patch < other.patch) {
+      return -1;
+    }
+    if (this.patch > other.patch) {
+      return 1;
+    }
+    return 0;
+  }
+
+  comparePre(other: SemVer): i32 {
+    // NOT having a prerelease is > having one
+    if (this.prerelease.length > 0 && other.prerelease.length === 0) {
+      return -1;
+    } else if (this.prerelease.length === 0 && other.prerelease.length > 0) {
+      return 1;
+    } else if (this.prerelease.length === 0 && other.prerelease.length === 0) {
+      return 0;
+    }
+    let i = 0;
+    while (true) {
+      if (i >= this.prerelease.length && i >= other.prerelease.length) {
+        return 0;
+      } else if (i >= other.prerelease.length) {
+        return 1;
+      } else if (i >= this.prerelease.length) {
+        return -1;
+      }
+      const a = this.prerelease[i];
+      const b = other.prerelease[i];
+      // `a === b` in the original: same type and same value
+      if (a.kind === "num" && b.kind === "num" && a.n === b.n) {
+        i++;
+        continue;
+      }
+      if (a.kind === "str" && b.kind === "str" && a.s === b.s) {
+        i++;
+        continue;
+      }
+      return compareIdents(a, b);
+    }
+  }
+
+  compareBuild(other: SemVer): i32 {
+    let i = 0;
+    while (true) {
+      if (i >= this.build.length && i >= other.build.length) {
+        return 0;
+      } else if (i >= other.build.length) {
+        return 1;
+      } else if (i >= this.build.length) {
+        return -1;
+      }
+      if (this.build[i] === other.build[i]) {
+        i++;
+        continue;
+      }
+      return compareIdentifiers(this.build[i], other.build[i]);
+    }
+  }
+
+  // `identifier` is null for undefined/empty (both falsy in JS); `noBase` is identifierBase === false,
+  // otherwise `base` is Number(identifierBase) ? 1 : 0.
+  inc(release: string, identifier: string | null, noBase: bool, base: i32): Result<bool, string> {
+    let id = "";
+    let hasId = false;
+    if (identifier !== null) {
+      if (identifier.byteLength > 0) {
+        id = identifier;
+        hasId = true;
+      }
+    }
+    if (release.startsWith("pre")) {
+      if (!hasId && noBase) {
+        return Err("invalid increment argument: identifier is empty");
+      }
+      // avoid an invalid semver result
+      if (hasId) {
+        for (const part of splitDots(id)) {
+          if (classifyPre(part) === 0) {
+            return Err(`invalid identifier: ${id}`);
+          }
+        }
+      }
+    }
+    switch (release) {
+      case "premajor":
+        this.prerelease = [];
+        this.patch = 0;
+        this.minor = 0;
+        this.major++;
+        this.inc("pre", identifier, noBase, base)?;
+      case "preminor":
+        this.prerelease = [];
+        this.patch = 0;
+        this.minor++;
+        this.inc("pre", identifier, noBase, base)?;
+      case "prepatch":
+        // already a prerelease: bump to the next version, dropping the old prerelease
+        this.prerelease = [];
+        this.inc("patch", identifier, noBase, base)?;
+        this.inc("pre", identifier, noBase, base)?;
+      case "prerelease":
+        if (this.prerelease.length === 0) {
+          this.inc("patch", identifier, noBase, base)?;
+        }
+        this.inc("pre", identifier, noBase, base)?;
+      case "release":
+        if (this.prerelease.length === 0) {
+          return Err(`version ${this.raw} is not a prerelease`);
+        }
+        this.prerelease = [];
+      case "major":
+        // 1.0.0-5 bumps to 1.0.0, 1.1.0 bumps to 2.0.0
+        if (this.minor !== 0 || this.patch !== 0 || this.prerelease.length === 0) {
+          this.major++;
+        }
+        this.minor = 0;
+        this.patch = 0;
+        this.prerelease = [];
+      case "minor":
+        // 1.2.0-5 bumps to 1.2.0, 1.2.1 bumps to 1.3.0
+        if (this.patch !== 0 || this.prerelease.length === 0) {
+          this.minor++;
+        }
+        this.patch = 0;
+        this.prerelease = [];
+      case "patch":
+        // 1.2.0-5 patches to 1.2.0, 1.2.0 patches to 1.2.1
+        if (this.prerelease.length === 0) {
+          this.patch++;
+        }
+        this.prerelease = [];
+      case "pre":
+        this.incPre(id, hasId, noBase, base)?;
+      default:
+        return Err(`invalid increment argument: ${release}`);
+    }
+    this.raw = this.format();
+    if (this.build.length > 0) {
+      this.raw = this.raw + "+" + join(this.build, ".");
+    }
+    return Ok(true);
+  }
+
+  // the `case 'pre'` of inc()
+  incPre(id: string, hasId: bool, noBase: bool, base: i32): Result<bool, string> {
+    if (this.prerelease.length === 0) {
+      this.prerelease = [numIdent(base as i64)];
+    } else {
+      let i = this.prerelease.length;
+      let bumped = false;
+      while (i > 0 && !bumped) {
+        i--;
+        const cur = this.prerelease[i];
+        if (cur.kind === "num") {
+          this.prerelease[i] = numIdent(cur.n + 1);
+          bumped = true;
+        }
+      }
+      if (!bumped) {
+        // didn't increment anything
+        if (
+          hasId &&
+          id === join(this.prerelease.map((x: Ident): string => identText(x)), ".") &&
+          noBase
+        ) {
+          return Err("invalid increment argument: identifier already exists");
+        }
+        this.prerelease.push(numIdent(base as i64));
+      }
+    }
+    if (hasId) {
+      // 1.2.0-beta.1 bumps to 1.2.0-beta.2, 1.2.0-beta.fooblz or 1.2.0-beta bumps to 1.2.0-beta.0
+      let next: Ident[] = [strIdent(id), numIdent(base as i64)];
+      if (noBase) {
+        next = [strIdent(id)];
+      }
+      if (isPrereleaseIdentifier(this.prerelease, id)) {
+        const at = splitDots(id).length;
+        let baseIsNaN = true;
+        if (at < this.prerelease.length) {
+          const v = this.prerelease[at];
+          switch (v.kind) {
+            case "num":
+              baseIsNaN = false;
+            case "str":
+              baseIsNaN = numberOfStringIsNaN(v.s);
+          }
+        }
+        if (baseIsNaN) {
+          this.prerelease = next;
+        }
+      } else {
+        this.prerelease = next;
+      }
+    }
+    return Ok(true);
+  }
+}
+
+// `new SemVer(version)` (strict): the Err text is the TypeError message of the original
+export function parse(version: string): Result<SemVer, string> {
+  if (utf16Length(version) > MAX_LENGTH) {
+    return Err(`version is longer than ${MAX_LENGTH} characters`);
+  }
+  const m = matchFull(trimJs(version));
+  if (m === null) {
+    return Err(`Invalid Version: ${version}`);
+  }
+  const v = new SemVer();
+  v.raw = version;
+  const maj = digitsValue(m.major);
+  const min = digitsValue(m.minor);
+  const pat = digitsValue(m.patch);
+  if (maj > MAX_SAFE_INTEGER_F) {
+    return Err("Invalid major version");
+  }
+  if (min > MAX_SAFE_INTEGER_F) {
+    return Err("Invalid minor version");
+  }
+  if (pat > MAX_SAFE_INTEGER_F) {
+    return Err("Invalid patch version");
+  }
+  v.major = maj as i64;
+  v.minor = min as i64;
+  v.patch = pat as i64;
+  // numberify any prerelease numeric ids
+  if (m.hasPre) {
+    for (const id of splitDots(m.pre)) {
+      if (allDigits(id) && digitsValue(id) < MAX_SAFE_INTEGER_F) {
+        v.prerelease.push(numIdent(digitsValue(id) as i64));
+      } else {
+        v.prerelease.push(strIdent(id));
+      }
+    }
+  }
+  if (m.hasBuild) {
+    v.build = splitDots(m.build);
+  }
+  v.format();
+  return Ok(v);
+}
+
+// ---------------------------------------------------------------- functions/*.js
+
+// valid(version): the normalised version string, or null
+export function valid(version: string): string | null {
+  const r = parse(version);
+  switch (r.kind) {
+    case "ok":
+      return r.value.version;
+    case "err":
+      return null;
+  }
+}
+
+export function compare(a: string, b: string): Result<i32, string> {
+  const x = parse(a)?;
+  const y = parse(b)?;
+  return Ok(x.compare(y));
+}
+
+export function rcompare(a: string, b: string): Result<i32, string> {
+  return compare(b, a);
+}
+
+export function compareBuild(a: string, b: string): Result<i32, string> {
+  const x = parse(a)?;
+  const y = parse(b)?;
+  const c = x.compare(y);
+  return Ok(c !== 0 ? c : x.compareBuild(y));
+}
+
+export function gt(a: string, b: string): Result<bool, string> {
+  return Ok(compare(a, b)? > 0);
+}
+
+export function lt(a: string, b: string): Result<bool, string> {
+  return Ok(compare(a, b)? < 0);
+}
+
+export function gte(a: string, b: string): Result<bool, string> {
+  return Ok(compare(a, b)? >= 0);
+}
+
+export function lte(a: string, b: string): Result<bool, string> {
+  return Ok(compare(a, b)? <= 0);
+}
+
+export function eq(a: string, b: string): Result<bool, string> {
+  return Ok(compare(a, b)? === 0);
+}
+
+export function neq(a: string, b: string): Result<bool, string> {
+  return Ok(compare(a, b)? !== 0);
+}
+
+export function major(version: string): Result<i64, string> {
+  const v = parse(version)?;
+  return Ok(v.major);
+}
+
+export function minor(version: string): Result<i64, string> {
+  const v = parse(version)?;
+  return Ok(v.minor);
+}
+
+export function patch(version: string): Result<i64, string> {
+  const v = parse(version)?;
+  return Ok(v.patch);
+}
+
+// inc(version, release, identifier, identifierBase): the new version, or null when the original
+// would catch an exception and return null.
+export function inc(
+  version: string,
+  release: string,
+  identifier: string | null,
+  noBase: bool,
+  base: i32,
+): string | null {
+  const p = parse(version);
+  switch (p.kind) {
+    case "err":
+      return null;
+    case "ok": {
+      const done = p.value.inc(release, identifier, noBase, base);
+      switch (done.kind) {
+        case "err":
+          return null;
+        case "ok":
+          return p.value.version;
+      }
+    }
+  }
+}
+
+export function diff(version1: string, version2: string): Result<string | null, string> {
+  const v1 = parse(version1)?;
+  const v2 = parse(version2)?;
+  const comparison = v1.compare(v2);
+  if (comparison === 0) {
+    return Ok(null);
+  }
+  const v1Higher = comparison > 0;
+  const highVersion = v1Higher ? v1 : v2;
+  const lowVersion = v1Higher ? v2 : v1;
+  const highHasPre = highVersion.prerelease.length > 0;
+  const lowHasPre = lowVersion.prerelease.length > 0;
+  if (lowHasPre && !highHasPre) {
+    // going from prerelease -> no prerelease needs some special casing
+    // 1.0.0-1 -> 1.0.0, 1.0.0-1 -> 1.1.1, 1.0.0-1 -> 2.0.0
+    if (lowVersion.patch === 0 && lowVersion.minor === 0) {
+      return Ok("major");
+    }
+    // if the main part has no difference
+    if (lowVersion.compareMain(highVersion) === 0) {
+      if (lowVersion.minor !== 0 && lowVersion.patch === 0) {
+        return Ok("minor");
+      }
+      return Ok("patch");
+    }
+  }
+  // add the `pre` prefix if we are going to a prerelease version
+  const prefix = highHasPre ? "pre" : "";
+  if (v1.major !== v2.major) {
+    return Ok(prefix + "major");
+  }
+  if (v1.minor !== v2.minor) {
+    return Ok(prefix + "minor");
+  }
+  if (v1.patch !== v2.patch) {
+    return Ok(prefix + "patch");
+  }
+  // high and low are prereleases
+  return Ok("prerelease");
+}
+
+// sort(list): ascending by compareBuild (stable); Err on the first invalid version met
+export function sort(list: string[]): Result<string[], string> {
+  const parsed: SemVer[] = [];
+  for (const s of list) {
+    parsed.push(parse(s)?);
+  }
+  const sorted = sortBy(parsed, (a: SemVer, b: SemVer): i32 => {
+    const c = a.compare(b);
+    return c !== 0 ? c : a.compareBuild(b);
+  });
+  return Ok(sorted.map((v: SemVer): string => v.raw));
+}
+
+export function rsort(list: string[]): Result<string[], string> {
+  const parsed: SemVer[] = [];
+  for (const s of list) {
+    parsed.push(parse(s)?);
+  }
+  const sorted = sortBy(parsed, (a: SemVer, b: SemVer): i32 => {
+    const c = b.compare(a);
+    return c !== 0 ? c : b.compareBuild(a);
+  });
+  return Ok(sorted.map((v: SemVer): string => v.raw));
+}

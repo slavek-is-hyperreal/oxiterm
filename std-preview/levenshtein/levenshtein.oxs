@@ -1,0 +1,174 @@
+// Port of fastest-levenshtein 1.0.16 (MIT, Kasper Unn Weihe). See upstream/ and README.md.
+// Strings are compared as UTF-16 code units, like the original (charCodeAt).
+
+import { fill } from "std/array";
+
+// Like the original, one module-level table of match masks, zeroed again after every call.
+const PEQ: u32[] = fill(0u32, 65536);
+
+// UTF-16 code units of a string; a code point above U+FFFF becomes a surrogate pair.
+function utf16(s: string): u32[] {
+  const out: u32[] = [];
+  for (const cp of s.chars()) {
+    if (cp >= 65536u32) {
+      const v = cp - 65536u32;
+      out.push(55296u32 + (v >> 10u32));
+      out.push(56320u32 + (v & 1023u32));
+    } else {
+      out.push(cp);
+    }
+  }
+  return out;
+}
+
+function myers32(a: u32[], b: u32[]): i32 {
+  const n = a.length;
+  const m = b.length;
+  const lst: u32 = 1u32 << ((n - 1) as u32);
+  let pv: u32 = 4294967295u32;
+  let mv: u32 = 0u32;
+  let sc = n;
+  let i = n;
+  while (i > 0) {
+    i--;
+    PEQ[a[i] as i32] = PEQ[a[i] as i32] | (1u32 << (i as u32));
+  }
+  for (i = 0; i < m; i++) {
+    let eq = PEQ[b[i] as i32];
+    const xv = eq | mv;
+    eq = eq | (((eq & pv) +% pv) ^ pv);
+    mv = mv | ~(eq | pv);
+    pv = pv & eq;
+    if ((mv & lst) !== 0u32) {
+      sc++;
+    }
+    if ((pv & lst) !== 0u32) {
+      sc--;
+    }
+    mv = (mv << 1u32) | 1u32;
+    pv = (pv << 1u32) | ~(xv | mv);
+    mv = mv & xv;
+  }
+  i = n;
+  while (i > 0) {
+    i--;
+    PEQ[a[i] as i32] = 0u32;
+  }
+  return sc;
+}
+
+function myersX(b: u32[], a: u32[]): i32 {
+  const n = a.length;
+  const m = b.length;
+  const mhc: u32[] = [];
+  const phc: u32[] = [];
+  const hsize = (n + 31) / 32;
+  const vsize = (m + 31) / 32;
+  for (let i = 0; i < hsize; i++) {
+    phc.push(4294967295u32);
+    mhc.push(0u32);
+  }
+  let j = 0;
+  for (; j < vsize - 1; j++) {
+    let mv: u32 = 0u32;
+    let pv: u32 = 4294967295u32;
+    const start = j * 32;
+    const vlen = (m < 32 ? m : 32) + start;
+    for (let k = start; k < vlen; k++) {
+      PEQ[b[k] as i32] = PEQ[b[k] as i32] | (1u32 << ((k & 31) as u32));
+    }
+    for (let i = 0; i < n; i++) {
+      const eq = PEQ[a[i] as i32];
+      const sh = (i & 31) as u32;
+      const pb = (phc[i / 32] >> sh) & 1u32;
+      const mb = (mhc[i / 32] >> sh) & 1u32;
+      const xv = eq | mv;
+      const xh = ((((eq | mb) & pv) +% pv) ^ pv) | eq | mb;
+      let ph = mv | ~(xh | pv);
+      let mh = pv & xh;
+      if (((ph >> 31u32) ^ pb) !== 0u32) {
+        phc[i / 32] = phc[i / 32] ^ (1u32 << sh);
+      }
+      if (((mh >> 31u32) ^ mb) !== 0u32) {
+        mhc[i / 32] = mhc[i / 32] ^ (1u32 << sh);
+      }
+      ph = (ph << 1u32) | pb;
+      mh = (mh << 1u32) | mb;
+      pv = mh | ~(xv | ph);
+      mv = ph & xv;
+    }
+    for (let k = start; k < vlen; k++) {
+      PEQ[b[k] as i32] = 0u32;
+    }
+  }
+  let mv: u32 = 0u32;
+  let pv: u32 = 4294967295u32;
+  const start = j * 32;
+  const vlen = (m - start < 32 ? m - start : 32) + start;
+  for (let k = start; k < vlen; k++) {
+    PEQ[b[k] as i32] = PEQ[b[k] as i32] | (1u32 << ((k & 31) as u32));
+  }
+  let score = m;
+  const top = ((m - 1) as u32) & 31u32;
+  for (let i = 0; i < n; i++) {
+    const eq = PEQ[a[i] as i32];
+    const sh = (i & 31) as u32;
+    const pb = (phc[i / 32] >> sh) & 1u32;
+    const mb = (mhc[i / 32] >> sh) & 1u32;
+    const xv = eq | mv;
+    const xh = ((((eq | mb) & pv) +% pv) ^ pv) | eq | mb;
+    let ph = mv | ~(xh | pv);
+    let mh = pv & xh;
+    score += ((ph >> top) & 1u32) as i32;
+    score -= ((mh >> top) & 1u32) as i32;
+    if (((ph >> 31u32) ^ pb) !== 0u32) {
+      phc[i / 32] = phc[i / 32] ^ (1u32 << sh);
+    }
+    if (((mh >> 31u32) ^ mb) !== 0u32) {
+      mhc[i / 32] = mhc[i / 32] ^ (1u32 << sh);
+    }
+    ph = (ph << 1u32) | pb;
+    mh = (mh << 1u32) | mb;
+    pv = mh | ~(xv | ph);
+    mv = ph & xv;
+  }
+  for (let k = start; k < vlen; k++) {
+    PEQ[b[k] as i32] = 0u32;
+  }
+  return score;
+}
+
+export function distance(s1: string, s2: string): i32 {
+  let a = utf16(s1);
+  let b = utf16(s2);
+  if (a.length < b.length) {
+    const tmp = b;
+    b = a;
+    a = tmp;
+  }
+  if (b.length === 0) {
+    return a.length;
+  }
+  if (a.length <= 32) {
+    return myers32(a, b);
+  }
+  return myersX(b, a);
+}
+
+// Index of the first closest string (the original returns the string itself; for an empty
+// list it returns undefined, here -1).
+export function closestIndex(s: string, arr: string[]): i32 {
+  let minDistance = 2147483647;
+  let minIndex = 0;
+  if (arr.length === 0) {
+    return -1;
+  }
+  for (let i = 0; i < arr.length; i++) {
+    const dist = distance(s, arr[i]);
+    if (dist < minDistance) {
+      minDistance = dist;
+      minIndex = i;
+    }
+  }
+  return minIndex;
+}

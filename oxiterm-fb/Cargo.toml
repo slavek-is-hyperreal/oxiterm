@@ -20,8 +20,7 @@ tiny-skia = "0.12"
 # Glyph outlines to alpha masks (subpixel offset, synthetic bold/italic). MIT OR Apache-2.0.
 swash = "0.2.10"
 libc = { version = "0.2", optional = true }
+# The runner (7.2b) drives the core through the same glue the browser's local mode uses.
+oxiterm-web = { path = "../oxiterm-web" }
 
 [dev-dependencies]
-# Only the colour-agreement and border-geometry cross-checks against the browser painter's
-# pure planner (`oxiterm_web::paint::plan`).
-oxiterm-web = { path = "../oxiterm-web" }

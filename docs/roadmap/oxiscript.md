@@ -232,7 +232,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.S3 | todo | — |
 | 8.S3w | todo | — |
 | 8.Mem | todo | — |
-| 8.S5 | todo | — |
+| 8.S5 | in-progress | — |
 | 8.Self | todo | — |
 | 8.IO | todo | — |
 | 8.Lim | done | 2026-12-01, 15ac7d5 |
@@ -633,10 +633,10 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Gate: numbers table in `docs/research` (RSS, binary size, startup, frame time per scenario on the Pi and on x86); the positioning claim on the sites only with these numbers. Depends on: [7.2](oxiui.md#s-7-2) (done), [8.M-link](#s-8-m-link). Status: todo.
 
 <a id="s-8-s5"></a>
-#### 8.S5 Shakedown and preview std (todo)
+#### 8.S5 Shakedown and preview std (in progress: round R1 first slice done 2026-12-03)
 
 - Scope: port real programs and about 50 permissive libraries (JSON, dates, regex, colours, 2D/3D maths, physics, compression, image formats, ESP32 sensor drivers, real TypeScript code) with agents; every friction logged as a structured language issue (silent workarounds forbidden); differential tests against the original; every port a regression test; ports ship as unstable `std-preview`; tiny libraries (base64, hex, colour maths) preferred as ports so laws and effects cover them [R3-241]; the opt-in friction logger is a question ([Q-DX-8](#q-dx)); runs the variant analysis of [8.S4c](#s-8-s4) first.
-- Gate: health metrics per run (percentage ported without workaround, linked versus ported, compile errors per 100 lines on first try, TS-to-OxiScript length ratio, performance against the original, compiler bugs found). Depends on: [8.S1](#s-8-s1), [8.N](#s-8-n). Status: todo, **unblocked since 2026-12-01** (8.S1 done, 8.N slice 1 merged; owner reminded 2026-12-01 that this is the key stage where things start being rewritten in OxiScript).
+- Gate: health metrics per run (percentage ported without workaround, linked versus ported, compile errors per 100 lines on first try, TS-to-OxiScript length ratio, performance against the original, compiler bugs found). Depends on: [8.S1](#s-8-s1), [8.N](#s-8-n). Status: in-progress. **Round R1, first slice done 2026-12-03** (not yet merged): six ports (levenshtein, base64, hex, color, semver, duration) under [`std-preview/`](../../std-preview/README.md), about 14 000 results compared with the originals, 20 friction entries and the health metrics in [docs/stages/8.S5/r1-report.md](../stages/8.S5/r1-report.md) (log: [friction-r1.md](../stages/8.S5/friction-r1.md)). Still open in R1: the AWFY fixes F-1 to F-4, a compute-heavy port, the 8.3c foundation and the OxiPerf run. Unblocked since 2026-12-01 (8.S1 done, 8.N slice 1 merged; owner reminded 2026-12-01 that this is the key stage where things start being rewritten in OxiScript).
 - Owner origin (2026-11-25, transcript ea9c7764 lines 8205-8281): "a platform where agents rewrite the world, everything open source into OxiScript, checked and tested" refined to: ports are a **reagent**, not a product: thousands of real programs poured over the language to see where it breaks, each port a permanent regression test (like Crater), libraries the persona needs ship as `std-preview`; re-run after every larger language change.
 
 <a id="s-8-self"></a>
