@@ -53,54 +53,116 @@ fn compute_ctx(label: &str) -> Option<Arc<GpuContext>> {
     None
 }
 
-// ------------------------------------------------------------------ the pattern kernel
+// ------------------------------------------------------------------ the blur kernel
+//
+// First compute kernel: a 3x3 box blur on tightly packed RGBA8 (row-major, width x height x 4
+// bytes), the same data layout the image-filter ports use, so round R2 can swap the generated
+// input for their fixtures without touching the kernel or the harness.
+//
+// Contract (shared by the WGSL and `blur_cpu`, both integer arithmetic, so exact):
+// * edge handling: clamp-to-edge (a tap outside the image reads the nearest edge texel);
+// * per channel (alpha included): v = (sum of 9 taps + 4) / 9, integer division (round half up);
+// * input: `Sampled` registry texture filled with `write_rgba8`; output: `Storage` texture.
 
-const PATTERN_WGSL: &str = r"
-@group(0) @binding(0) var out_tex: texture_storage_2d<rgba8unorm, write>;
+const BLUR_WGSL: &str = r"
+@group(0) @binding(0) var src_tex: texture_2d<f32>;
+@group(0) @binding(1) var out_tex: texture_storage_2d<rgba8unorm, write>;
 
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    let r = (id.x * 4u) & 255u;
-    let g = (id.y * 4u) & 255u;
-    let b = ((id.x ^ id.y) * 4u) & 255u;
-    textureStore(out_tex, vec2<i32>(i32(id.x), i32(id.y)),
-        vec4<f32>(f32(r) / 255.0, f32(g) / 255.0, f32(b) / 255.0, 1.0));
+    let dims = vec2<i32>(textureDimensions(src_tex));
+    if (i32(id.x) >= dims.x || i32(id.y) >= dims.y) { return; }
+    var sum = vec4<u32>(0u, 0u, 0u, 0u);
+    for (var dy = -1; dy <= 1; dy = dy + 1) {
+        for (var dx = -1; dx <= 1; dx = dx + 1) {
+            let p = clamp(vec2<i32>(i32(id.x) + dx, i32(id.y) + dy), vec2<i32>(0, 0), dims - vec2<i32>(1, 1));
+            sum = sum + vec4<u32>(round(textureLoad(src_tex, p, 0) * 255.0));
+        }
+    }
+    let v = (sum + vec4<u32>(4u, 4u, 4u, 4u)) / vec4<u32>(9u, 9u, 9u, 9u);
+    textureStore(out_tex, vec2<i32>(i32(id.x), i32(id.y)), vec4<f32>(v) / 255.0);
 }
 ";
 
-/// What the kernel must write at `(x, y)`, computed on the CPU with integer arithmetic.
-fn pattern(x: u32, y: u32) -> [u8; 4] {
-    [((x * 4) & 255) as u8, ((y * 4) & 255) as u8, (((x ^ y) * 4) & 255) as u8, 255]
+/// Deterministic input: an xorshift generator from `seed`, alpha fixed at 255.
+fn seeded_image(seed: u32, w: u32, h: u32) -> Vec<u8> {
+    let mut state = seed | 1;
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
+    for _ in 0..w * h {
+        for _ in 0..3 {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            out.push((state >> 8) as u8);
+        }
+        out.push(255);
+    }
+    out
 }
 
-fn run_pattern_kernel(ctx: &GpuContext, reg: &GpuTextureRegistry, id: TextureId) -> Result<(), GpuError> {
-    let view = reg.view(id).expect("registered texture");
-    let (w, h) = reg.size(id).unwrap();
+/// CPU reference of the contract above.
+fn blur_cpu(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let mut out = vec![0u8; rgba.len()];
+    for y in 0..h as i64 {
+        for x in 0..w as i64 {
+            for c in 0..4usize {
+                let mut sum = 0u32;
+                for dy in -1..=1i64 {
+                    for dx in -1..=1i64 {
+                        let (sx, sy) = ((x + dx).clamp(0, i64::from(w) - 1), (y + dy).clamp(0, i64::from(h) - 1));
+                        sum += u32::from(rgba[((sy * i64::from(w) + sx) * 4) as usize + c]);
+                    }
+                }
+                out[((y * i64::from(w) + x) * 4) as usize + c] = ((sum + 4) / 9) as u8;
+            }
+        }
+    }
+    out
+}
+
+const SRC_SEED: u32 = 0x5eed_1234;
+
+fn run_blur_kernel(ctx: &GpuContext, reg: &GpuTextureRegistry, src: TextureId, dst: TextureId) -> Result<(), GpuError> {
+    let src_view = reg.view(src).expect("registered source");
+    let dst_view = reg.view(dst).expect("registered destination");
+    let (w, h) = reg.size(dst).unwrap();
     ctx.with_error_scopes(|gpu| {
         let module = gpu.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("pattern"),
-            source: wgpu::ShaderSource::Wgsl(PATTERN_WGSL.into()),
+            label: Some("blur"),
+            source: wgpu::ShaderSource::Wgsl(BLUR_WGSL.into()),
         });
         let bgl = gpu.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("pattern-bgl"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::StorageTexture {
-                    access: wgpu::StorageTextureAccess::WriteOnly,
-                    format: wgpu::TextureFormat::Rgba8Unorm,
-                    view_dimension: wgpu::TextureViewDimension::D2,
+            label: Some("blur-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+            ],
         });
         let pl = gpu.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("pattern-pl"),
+            label: Some("blur-pl"),
             bind_group_layouts: &[Some(&bgl)],
             immediate_size: 0,
         });
         let pipeline = gpu.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("pattern"),
+            label: Some("blur"),
             layout: Some(&pl),
             module: &module,
             entry_point: Some("main"),
@@ -108,14 +170,17 @@ fn run_pattern_kernel(ctx: &GpuContext, reg: &GpuTextureRegistry, id: TextureId)
             cache: None,
         })?;
         let bg = gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("pattern-bg"),
+            label: Some("blur-bg"),
             layout: &bgl,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&src_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&dst_view) },
+            ],
         });
-        let mut enc = gpu.create_command_encoder(Some("pattern"));
+        let mut enc = gpu.create_command_encoder(Some("blur"));
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("pattern"),
+                label: Some("blur"),
                 timestamp_writes: None,
             });
             pass.set_pipeline(&pipeline);
@@ -128,17 +193,19 @@ fn run_pattern_kernel(ctx: &GpuContext, reg: &GpuTextureRegistry, id: TextureId)
 }
 
 fn golden_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/compute_pattern.png")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/compute_blur.png")
 }
 
-/// The frame the gate expects: `DEFAULT_BG` everywhere, the 64x64 pattern at (16, 8) in a 96x80 target.
+/// The frame the gate expects: `DEFAULT_BG` everywhere, the blurred 64x64 image at (16, 8) in a 96x80 target.
 fn expected_frame() -> FrameImage {
     let (w, h) = (96u32, 80u32);
+    let blurred = blur_cpu(&seeded_image(SRC_SEED, 64, 64), 64, 64);
     let mut rgba = vec![0u8; (w * h * 4) as usize];
     for y in 0..h {
         for x in 0..w {
-            let px = if (16..80).contains(&x) && (8..72).contains(&y) {
-                pattern(x - 16, y - 8)
+            let px: [u8; 4] = if (16..80).contains(&x) && (8..72).contains(&y) {
+                let i = (((y - 8) * 64 + (x - 16)) * 4) as usize;
+                [blurred[i], blurred[i + 1], blurred[i + 2], blurred[i + 3]]
             } else {
                 [DEFAULT_BG[0], DEFAULT_BG[1], DEFAULT_BG[2], 255]
             };
@@ -192,7 +259,7 @@ fn forced_graphics_only_has_the_5_2_limits_and_refuses_compute() {
     let r = forced.with_error_scopes(|gpu| {
         let module = gpu.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
-            source: wgpu::ShaderSource::Wgsl(PATTERN_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(BLUR_WGSL.into()),
         });
         gpu.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: None,
@@ -222,11 +289,13 @@ fn negotiated_async_matches_sync() {
 fn compute_kernel_writes_storage_texture_drawn_by_sink_with_zero_readback() {
     let Some(ctx) = compute_ctx("compute golden") else { return };
     let reg = GpuTextureRegistry::new(Arc::clone(&ctx));
+    let src = reg.create(64, 64, TextureUse::Sampled).unwrap();
+    reg.write_rgba8(src, &seeded_image(SRC_SEED, 64, 64)).unwrap();
     let tex = reg.create(64, 64, TextureUse::Storage).unwrap();
     let mut sink = GpuSink::new(Arc::clone(&ctx), 1.0);
 
     let reads_before = ctx.readback_count();
-    run_pattern_kernel(&ctx, &reg, tex).unwrap();
+    run_blur_kernel(&ctx, &reg, src, tex).unwrap();
     assert_eq!(ctx.readback_count(), reads_before, "the kernel step reads nothing back");
 
     let draws = [TextureDraw { id: tex, dst: [16.0, 8.0, 64.0, 64.0] }];
@@ -252,7 +321,7 @@ fn compute_kernel_writes_storage_texture_drawn_by_sink_with_zero_readback() {
     if got != want {
         got.save_png(&golden_path().with_extension("new.png")).unwrap();
     }
-    // Zero tolerance: integers on a 1:1 copy are exact on every conforming driver.
+    // Zero tolerance: integer arithmetic and a 1:1 copy are exact on every conforming driver.
     assert_eq!(got.rgba(), want.rgba(), "GPU frame differs from the golden");
 }
 
@@ -285,6 +354,26 @@ fn image_pipeline_scales_nearest_and_blends_over_the_frame() {
         .render_with_textures(&DisplayList::new(), &reg, &[TextureDraw { id: tex, dst: [0.0, 0.0, 4.0, 4.0] }], 8, 8)
         .unwrap();
     assert_eq!(got.pixel(1, 1), [DEFAULT_BG[0], DEFAULT_BG[1], DEFAULT_BG[2]], "alpha 0 leaves the frame");
+}
+
+#[test]
+fn blur_kernel_matches_cpu_on_odd_sizes_and_edges() {
+    let Some(ctx) = compute_ctx("blur odd sizes") else { return };
+    let reg = GpuTextureRegistry::new(Arc::clone(&ctx));
+    // Sizes that are not multiples of the 8x8 workgroup, plus 1-pixel-wide and 1x1 edge cases.
+    for (w, h, seed) in [(37u32, 23u32, 1u32), (1, 1, 2), (1, 9, 3), (9, 1, 4), (64, 3, 5)] {
+        let input = seeded_image(seed, w, h);
+        let src = reg.create(w, h, TextureUse::Sampled).unwrap();
+        reg.write_rgba8(src, &input).unwrap();
+        let dst = reg.create(w, h, TextureUse::Storage).unwrap();
+        run_blur_kernel(&ctx, &reg, src, dst).unwrap();
+        // Output readback is for tests only; the draw path never reads back.
+        let got = reg.read_rgba8(dst).unwrap();
+        assert_eq!(got.rgba(), &blur_cpu(&input, w, h)[..], "{w}x{h}");
+        reg.remove(src);
+        reg.remove(dst);
+    }
+    assert_eq!(ctx.uncaptured_error_count(), 0);
 }
 
 // ------------------------------------------------------------------ registry
