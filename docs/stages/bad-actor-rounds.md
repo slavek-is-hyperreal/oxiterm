@@ -37,5 +37,6 @@ Everything listed here before 2026-11-27 was covered by round 2026-11-27-1 (belo
 | 8.S5 R1 part b | AWFY F-1..F-4 fixes, S5-R1-22, StackBlur port (fd5878d) | Opus | [8.S5/bad-actor-r1b.md](8.S5/bad-actor-r1b.md): 2 high (BA-1 `u?.kind`, BA-2 switch over `T \| null`, both pre-existing on main, fixed), 1 low fixed (BA-6 StackBlur radius below 1), 3 low open (BA-3..BA-5) |
 | 7.2b OxiDE runner | oxide-runner 8d1f29e | Opus | [7.2b/bad-actor-oxide-runner.md](7.2b/bad-actor-oxide-runner.md) (3 medium OX-01..03 and 13 low-medium/low/info OX-04..16, all fixed in 0e1c16b; OX-17..20 open/info) |
 | 8.3c slice 1 (compute-capable GpuContext) | gate/s83c 606dfbc | Opus | [8.3c/bad-actor.md](8.3c/bad-actor.md) (2026-12-03: 1 high C-01, 4 medium C-02/C-03/C-07/C-09, 6 low, 1 info; all fixed in 174c6d1 on branch ba-s83c, C-09 design part open for the owner) |
+| 8.3c readback speed-up (threaded unpad, cached staging) | worktree-agent-a93b2a1ab3e042c91 e96035d | Opus | [8.3c/bad-actor.md](8.3c/bad-actor.md#bad-actor-readback-speed-up-2026-12-03) (2026-12-03: 1 medium R-01 thread spawn failure panicked every readback >= 8 MiB, 3 low R-02..R-04, 1 info R-05; all fixed in 12b4e20 on branch ba-gpu-readback) |
 
 Not yet attacked: 8.Blog (merged fde8d35; see the status table), U.Stream and the OxiUI items still `todo`.
