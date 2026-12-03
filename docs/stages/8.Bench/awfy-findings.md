@@ -10,6 +10,12 @@ narrows wrongly); items 5 to 9 are language gaps for the 8.S5 list; items 10 to 
 
 ## Compiler bugs
 
+**Status 2026-12-03 (8.S5 round R1, branch `gate/s5-r1b`): F-1 to F-4 are fixed, with regression tests; one remaining
+imprecision is listed under F-4.** Decisions in short: F-1 and F-2 by supporting the program in the lowering (the checker
+was right to accept: `null` equals only `null`; definite assignment is proven), F-3 and F-4 by making the narrowing rule
+precise in the checker (a field write cannot change what a variable is) while keeping every rule that is needed for
+soundness. No new reason code: nothing that was rejected before is rejected differently, nothing is newly rejected.
+
 ### F-1. Equality between a nullable and a non-null value passes `oxi check` and fails in the lowering (`OXS-E0702`)
 
 Seen in: DeltaBlue, Havlak, CD, Json (the first three ports failed to build until every such comparison was
@@ -32,6 +38,13 @@ result`. Same with `(xs: (i32 | null)[], v: i32) => xs[0] === v` and `string ===
 Workaround: narrow first (`if (b !== null && a === b)`), or a helper such as `same(a, b)` that tests for null
 first. The red-black tree of CD needed a `same`/`sameNode` helper for 11 comparisons.
 Expected: either accept (null is never equal to a non-null value) or reject in the checker with a real code.
+
+**Status: fixed in the lowering (`oxiscript-lower`, `Fx::nullable_equality`).** The checker is right to accept: `===`
+between `T | null` and `T`, or between two nullable values, is well defined (a null equals only a null; otherwise the
+inner values are compared, by identity for classes). The lowering now branches on the null tests and compares the
+unwrapped values (also for a local that the checker narrowed to `null`). Tests: `oxiscript-lower/tests/s5_r1_findings.rs`
+(`f1_equality_with_nullable_operands`: class, string, numbers, bool, enum; one side narrowed, either order, inside `&&`,
+`?:` and loops; leak-free).
 
 ### F-2. `let x: T;` without an initialiser, assigned in both branches of an `if`, fails in the lowering (`OXS-E0700`)
 
@@ -64,6 +77,13 @@ export function main(): void {}
 (`oxiscript-lower/src/expr.rs`, `read_key`; the message names no function, a bisect over the 900-line Havlak file
 took most of an hour). Workaround: initialise at the declaration (`const node = existing ?? new B();`).
 
+**Status: fixed in the lowering.** The variable had no slot because a non-null reference has no value to start from.
+It now starts as a null of its own type (the IR verifier accepts `null` typed as a non-null `ref` or `fn` type; definite assignment,
+already proven by the checker, guarantees it is never read before the first assignment, and releasing null is a no-op).
+Tests: `uninit_decl.oxs` in `oxiscript-lower/tests/fixtures/s5_r1/` (class, struct, union, closure, string, array,
+captured by a closure); an assignment that happens only inside a loop body stays `OXS-E0118` at the use after the loop
+(`oxiscript-check/tests/s5_r1_narrowing.rs`, `uninit_assigned_only_in_a_loop_is_still_rejected`).
+
 ### F-3. Null narrowing is lost inside a closure that writes a field of the narrowed parameter (`OXS-E0105`)
 
 Seen in: Richards (the task functions are closures over the scheduler).
@@ -89,6 +109,15 @@ export function main(): void {}
 
 `q.v = 1` and the following `q.v` report "`q` may be null here" although the guard returns. Reading only
 (`return q.v`) is fine. Workaround: the closure only forwards to a method (`(w, d) => this.handlerFn(w, d)`).
+
+**Status: fixed in the checker.** The pre-pass that finds "names assigned in a closure" counted `q.v = 1` as an assignment
+to `q`. It now separates the variable being rebound (`q = ...`, every fact about it dies) from a write through it
+(`q.v = ...`, `q.d[i] = ...`: only facts about fields below `q` can change; a class reference, nullness and a union variant
+cannot, the discriminant is read-only `OXS-E0109`). Soundness kept and tested (`oxiscript-check/tests/s5_r1_narrowing.rs`):
+a closure or loop that rebinds the variable still loses the narrowing; a write to a narrowed struct field in a loop or in a
+closure called later still loses it; and a closure created while a struct-field fact holds no longer inherits it when the
+function writes that field (or calls a `mutating` method on the struct) anywhere, before or after the closure is created.
+That last case looks, by code inspection (not reproduced on the base commit), like it was already a hole for `mutating` calls before this round; it is closed.
 
 ### F-4. Null narrowing is lost after a loop whose body writes a field of another object (`OXS-E0105`)
 
@@ -121,6 +150,15 @@ export function main(): void {}
 
 Errors on `work.d[i]` and on `return work.v` (the version without the loop is accepted). Workaround: copy the
 narrowed value into a `const w: P = work;` after the guard.
+
+**Status: fixed in the checker** (same change as F-3: a field or element write at the loop head no longer counts as a
+rebinding of the root variable). Writing a field of a *different* object never touched the narrowed local; writing a field
+of the narrowed object cannot change whether the local is null. The fix made the lowering run into a separate bug,
+S5-R1-22 in [friction-r1.md](../8.S5/friction-r1.md) (a field write through an `S | null` struct variable narrowed to `S`),
+fixed too. **Remaining imprecision (not unsound, rejected before this round too):** for a *struct* variable, a field write in a
+loop or closure (`s.n += 1`) still drops the narrowing of every field path below the variable (`s.inner !== null` no longer
+holds after the loop) because the pre-pass tracks names, not field names; narrowing of the variable itself is kept. Per-field
+tracking is a possible later refinement.
 
 ## Language gaps
 

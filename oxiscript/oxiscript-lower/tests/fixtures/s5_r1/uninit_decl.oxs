@@ -1,0 +1,110 @@
+import { Log } from "host:log";
+
+class B {
+  n: i32 = 0;
+}
+
+struct P {
+  x: i32;
+  y: i32;
+}
+
+type Shape = { kind: "circle"; r: f64 } | { kind: "rect"; w: f64; h: f64 };
+
+class M {
+  items: (B | null)[] = [];
+
+  get(i: i32): B {
+    let node: B;
+    const existing = this.items[i];
+    if (existing !== null) {
+      node = existing;
+    } else {
+      node = new B();
+      node.n = 100 + i;
+    }
+    return node;
+  }
+}
+
+function pick(flag: bool): P {
+  let p: P;
+  if (flag) {
+    p = { x: 1, y: 2 };
+  } else {
+    p = { x: 3, y: 4 };
+  }
+  return p;
+}
+
+function shape(k: i32): Shape {
+  let s: Shape;
+  switch (k) {
+    case 0:
+      s = { kind: "circle", r: 1.5 };
+    default:
+      s = { kind: "rect", w: 2.0, h: 3.0 };
+  }
+  return s;
+}
+
+function fn(flag: bool): (n: i32) => i32 {
+  let f: (n: i32) => i32;
+  if (flag) {
+    f = (n: i32): i32 => n + 1;
+  } else {
+    f = (n: i32): i32 => n * 2;
+  }
+  return f;
+}
+
+function captured(flag: bool): () => i32 {
+  let b: B;
+  if (flag) {
+    b = new B();
+    b.n = 7;
+  } else {
+    b = new B();
+    b.n = 8;
+  }
+  const g = (): i32 => b.n;
+  return g;
+}
+
+function arr(flag: bool): i32[] {
+  let a: i32[];
+  if (flag) {
+    a = [1, 2];
+  } else {
+    a = [3];
+  }
+  return a;
+}
+
+function str(flag: bool): string {
+  let s: string;
+  if (flag) {
+    s = "yes";
+  } else {
+    s = "no";
+  }
+  return s;
+}
+
+export function main(log: Log): void {
+  const m = new M();
+  const b = new B();
+  b.n = 5;
+  m.items.push(b);
+  m.items.push(null);
+  log.write(2, `get0 ${m.get(0).n}`);
+  log.write(2, `get1 ${m.get(1).n}`);
+  log.write(2, `pick ${pick(true).x} ${pick(false).y}`);
+  const s0 = shape(0);
+  const s1 = shape(1);
+  log.write(2, `shape ${s0.kind} ${s1.kind}`);
+  log.write(2, `fn ${fn(true)(10)} ${fn(false)(10)}`);
+  log.write(2, `cap ${captured(true)()} ${captured(false)()}`);
+  log.write(2, `arr ${arr(true).length} ${arr(false).length}`);
+  log.write(2, `str ${str(true)} ${str(false)}`);
+}

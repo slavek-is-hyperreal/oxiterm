@@ -1,9 +1,9 @@
 # 8.S5 round R1: report and health metrics
 
 Date 2026-12-03. Scope of this round (a small first round, owner's "puść ten test"): six small permissively licensed
-libraries ported and tested against their originals, plus the friction log ([friction-r1.md](friction-r1.md)). **Not part of
-this round**, although the roadmap's R1 line lists them: the AWFY fixes F-1 to F-4, a compute-heavy port, and the 8.3c
-foundation. They stay open for the next R1 slice.
+libraries ported and tested against their originals, plus the friction log ([friction-r1.md](friction-r1.md)). The second
+slice of R1 (same day, see the end of this file) fixed the AWFY findings F-1 to F-4 and added the compute-heavy port. **Not part of
+this round:** the 8.3c foundation (a separate agent) and the OxiPerf run.
 
 ## What was ported
 
@@ -92,3 +92,16 @@ by design, announced) and in release (all six run, 3.9 s).
 The AWFY findings F-1 to F-4 (checker accepts what lowering rejects, null narrowing in closures and loops), a
 compute-heavy port (image filter or matrices) and the 8.3c compute foundation; the OxiPerf run that every round ends with;
 the BAD ACTOR round for any language-core change that follows from the list above (this round changed no compiler code).
+
+## Second slice: AWFY fixes and the compute-heavy port
+
+* **AWFY F-1 to F-4** ([awfy-findings.md](../8.Bench/awfy-findings.md)): F-1 (`T | null === T`) and F-2 (`let x: T;` without
+  initialiser) are supported in the lowering, F-3 and F-4 (narrowing lost across a field write in a closure or loop) by a more
+  precise rule in the checker; no new reason code. A fifth bug, S5-R1-22 (field write through a narrowed `S | null` struct
+  variable, `OXS-E0702`), was found by the F-4 tests and fixed. Regression tests: `oxiscript-lower/tests/s5_r1_findings.rs`
+  (run, leak-free), `oxiscript-check/tests/s5_r1_narrowing.rs` (accept and must-reject).
+* **`stackblur`** (StackBlur 3.0.1, MIT, `processImageDataRGBA`): 110 generated images (nine of them are the shared fixtures in `tests/fixtures/`), output checksums and first pixels
+  identical to the original under node. Non-blank, non-comment lines of the ported part: 239 in the original (tables included), 782 in the port, because the formatter prints a table one number per line (510 lines); without the two tables 205 against 272, ratio 1.33. Friction: S5-R1-21 (ring needs `next ?? self`), S5-R1-23 (no clamping float-to-byte conversion), S5-R1-24 (no `ToUint32`),
+  S5-R1-25 (typed-array out-of-range reads are `NaN` in JS, a trap here). Ported without a gap-filling helper: no (helpers `nx`,
+  `clampByte`, `scaled`, about 30 of the 272 lines, 11%). First-try compile errors of the port: 0. Run time (release `oxi`, one machine, compile included): 1.3 s for the 110-case driver against 0.13 s for `node tests/gen.mjs` (original plus input generation plus fixture writing), about 10x; in a debug build the driver takes about 6 minutes, so `std_preview.rs` runs it only in release or with `OXI_S5_FULL=1` (the merge gate does not necessarily build release for this test: the local release run is the verification, all 110 cases identical).
+* Friction entries after this slice: 25.

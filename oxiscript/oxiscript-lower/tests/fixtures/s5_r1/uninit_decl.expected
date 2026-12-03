@@ -1,0 +1,8 @@
+get0 5
+get1 101
+pick 1 4
+shape circle rect
+fn 11 20
+cap 7 8
+arr 2 1
+str yes no

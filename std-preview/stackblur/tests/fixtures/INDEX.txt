@@ -1,0 +1,9 @@
+noise_64x48_r3 64 48 3 id=1000 kind=0 out-checksum=2309622516
+noise_64x48_r12 64 48 12 id=1001 kind=0 out-checksum=2533877752
+alpha_64x48_r5 64 48 5 id=1002 kind=1 out-checksum=1216562967
+gradient_256x192_r8 256 192 8 id=1003 kind=3 out-checksum=2492467072
+noise_256x192_r25 256 192 25 id=1004 kind=0 out-checksum=3234728385
+odd_13x9_r4 13 9 4 id=1005 kind=0 out-checksum=1518224337
+odd_5x7_r2 5 7 2 id=1006 kind=1 out-checksum=3288131733
+narrow_1x6_r3 1 6 3 id=1007 kind=0 out-checksum=902217139
+flat_7x5_r9 7 5 9 id=1008 kind=2 out-checksum=4232393115

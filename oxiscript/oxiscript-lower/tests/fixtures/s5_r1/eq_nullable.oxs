@@ -1,0 +1,152 @@
+import { Log } from "host:log";
+
+class B {
+  next: B | null = null;
+}
+
+enum Color {
+  Red,
+  Green,
+}
+
+function same(a: B, b: B | null): bool {
+  return a === b;
+}
+
+function both(a: B | null, b: B | null): bool {
+  return a === b;
+}
+
+function differ(a: B | null, b: B): bool {
+  return a !== b;
+}
+
+function ni(v: i32, xs: (i32 | null)[], i: i32): bool {
+  return xs[i] === v;
+}
+
+function ns(a: string, b: string | null): bool {
+  return a === b;
+}
+
+function nn(a: i32 | null, b: i32 | null): bool {
+  return a === b;
+}
+
+function ne(a: Color | null, b: Color): bool {
+  return a === b;
+}
+
+function nb(a: bool, b: bool | null): bool {
+  return b === a;
+}
+
+function narrowedNull(a: B | null, b: B | null): bool {
+  if (a === null) {
+    return a === b;
+  }
+  return false;
+}
+
+function narrowedBoth(a: B | null, b: B | null): bool {
+  if (a !== null) {
+    return a === b;
+  }
+  return b === null;
+}
+
+function reversed(a: B, b: B | null): bool {
+  return b === a;
+}
+
+function inAnd(a: B | null, b: B, c: i32 | null, d: i32): bool {
+  return (a === b || a !== null) && c !== d;
+}
+
+function inCond(a: B | null, b: B, c: string | null): string {
+  return a === b ? "same" : c === "x" ? "x" : "other";
+}
+
+function inLoop(xs: (B | null)[], t: B): i32 {
+  let n = 0;
+  for (let i = 0; i < xs.length; i++) {
+    if (xs[i] === t) {
+      n += 1;
+    }
+  }
+  return n;
+}
+
+function inLoopOwned(n: i32): i32 {
+  let hits = 0;
+  for (let i = 0; i < n; i++) {
+    const a = new B();
+    const b: B | null = i % 2 === 0 ? a : new B();
+    if (a === b) {
+      hits += 1;
+    }
+  }
+  return hits;
+}
+
+function strNull(a: string | null, b: string | null): bool {
+  return a === b;
+}
+
+function line(log: Log, name: string, r: bool): void {
+  log.write(2, `${name} ${r}`);
+}
+
+export function main(log: Log): void {
+  const x = new B();
+  const y = new B();
+  line(log, "same x x", same(x, x));
+  line(log, "same x y", same(x, y));
+  line(log, "same x null", same(x, null));
+  line(log, "both null null", both(null, null));
+  line(log, "both x null", both(x, null));
+  line(log, "both null x", both(null, x));
+  line(log, "both x x", both(x, x));
+  line(log, "both x y", both(x, y));
+  line(log, "differ x x", differ(x, x));
+  line(log, "differ null x", differ(null, x));
+  line(log, "ni 5 [5]", ni(5, [5, null], 0));
+  line(log, "ni 5 [null]", ni(5, [5, null], 1));
+  line(log, "ni 4 [5]", ni(4, [5, null], 0));
+  line(log, "ns a a", ns("a", "a"));
+  line(log, "ns a b", ns("a", "b"));
+  line(log, "ns a null", ns("a", null));
+  line(log, "nn null null", nn(null, null));
+  line(log, "nn 3 null", nn(3, null));
+  line(log, "nn null 3", nn(null, 3));
+  line(log, "nn 3 3", nn(3, 3));
+  line(log, "nn 3 4", nn(3, 4));
+  line(log, "ne red red", ne(Color.Red, Color.Red));
+  line(log, "ne green red", ne(Color.Green, Color.Red));
+  line(log, "ne null red", ne(null, Color.Red));
+  line(log, "nb true true", nb(true, true));
+  line(log, "nb true null", nb(true, null));
+  line(log, "nb false true", nb(false, true));
+  line(log, "narrowedNull null null", narrowedNull(null, null));
+  line(log, "narrowedNull null x", narrowedNull(null, x));
+  line(log, "narrowedNull x x", narrowedNull(x, x));
+  line(log, "narrowedBoth x x", narrowedBoth(x, x));
+  line(log, "narrowedBoth x y", narrowedBoth(x, y));
+  line(log, "narrowedBoth x null", narrowedBoth(x, null));
+  line(log, "narrowedBoth null null", narrowedBoth(null, null));
+  line(log, "narrowedBoth null x", narrowedBoth(null, x));
+  line(log, "reversed x x", reversed(x, x));
+  line(log, "reversed x null", reversed(x, null));
+  line(log, "inAnd x x 1 1", inAnd(x, x, 1, 1));
+  line(log, "inAnd null x 1 2", inAnd(null, x, 1, 2));
+  line(log, "inAnd y x null 2", inAnd(y, x, null, 2));
+  log.write(2, `inCond same ${inCond(x, x, "x")}`);
+  log.write(2, `inCond x ${inCond(null, x, "x")}`);
+  log.write(2, `inCond other ${inCond(null, x, null)}`);
+  log.write(2, `inLoop ${inLoop([x, null, y, x], x)}`);
+  log.write(2, `inLoopOwned ${inLoopOwned(10)}`);
+  line(log, "strNull null null", strNull(null, null));
+  line(log, "strNull a a", strNull("a", "a"));
+  line(log, "strNull a null", strNull("a", null));
+  line(log, "strNull null a", strNull(null, "a"));
+}

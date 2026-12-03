@@ -9,7 +9,7 @@ use crate::*;
 struct AssignedNames {
     all: HashSet<String>,
     in_closure: HashSet<String>,
-    /// receivers of method calls (a `mutating` method can change fields, never the variable itself)
+    /// receivers of method calls and roots of field or element writes (they can change fields, never the variable itself)
     recv: HashSet<String>,
     recv_in_closure: HashSet<String>,
     closure_depth: u32,
@@ -56,10 +56,20 @@ impl AssignedNames {
         match &e.kind {
             ExprKind::Assign { target, .. } | ExprKind::Update { target, .. } => {
                 if let Some(n) = root_name(target) {
-                    if self.closure_depth > 0 {
-                        self.in_closure.insert(n.clone());
+                    if matches!(strip_paren(target).kind, ExprKind::Ident(_)) {
+                        // the variable itself is rebound: every fact about it dies
+                        if self.closure_depth > 0 {
+                            self.in_closure.insert(n.clone());
+                        }
+                        self.all.insert(n);
+                    } else {
+                        // `x.f = v`, `x.a[i] = v`: only fields below `x` can change, never what `x` is
+                        // (a class reference, a nullness or a union variant: the discriminant is read-only)
+                        if self.closure_depth > 0 {
+                            self.recv_in_closure.insert(n.clone());
+                        }
+                        self.recv.insert(n);
                     }
-                    self.all.insert(n);
                 }
             }
             ExprKind::Call { callee, .. } => {
@@ -129,6 +139,7 @@ impl<'a> Checker<'a> {
             assigned,
             closure_assigned,
             closure_recv: Rc::default(),
+            any_recv: Rc::default(),
             has_ret_value: false,
             exported: false,
             def: None,
@@ -972,10 +983,10 @@ impl<'a> Checker<'a> {
 
     // ---- functions -----------------------------------------------------------------------------
 
-    fn assigned_names(body: &'a Block) -> (Rc<HashSet<String>>, Rc<HashSet<String>>, Rc<HashSet<String>>) {
+    fn assigned_names(body: &'a Block) -> (Rc<HashSet<String>>, Rc<HashSet<String>>, Rc<HashSet<String>>, Rc<HashSet<String>>) {
         let mut v = AssignedNames::new();
         v.visit_block(body);
-        (Rc::new(v.all), Rc::new(v.in_closure), Rc::new(v.recv_in_closure))
+        (Rc::new(v.all), Rc::new(v.in_closure), Rc::new(v.recv_in_closure), Rc::new(v.recv))
     }
 
     pub fn check_fn_body(&mut self, d: DefId) {
@@ -1008,12 +1019,13 @@ impl<'a> Checker<'a> {
         let kind = self.kind_of(d);
         let is_ctor = kind == DefKind::Ctor;
         let infer = !is_ctor && decl.ret.is_none();
-        let (assigned, cassigned, crecv) = Self::assigned_names(body);
+        let (assigned, cassigned, crecv, arecv) = Self::assigned_names(body);
         let info = self.defs[d.0 as usize].info.clone();
         let mut ctx = self.new_fnctx(false, if infer { None } else { Some(sig.ret) }, info.name.clone(), assigned, cassigned, info.tparams.clone());
         ctx.is_ctor = is_ctor;
         ctx.def = Some(d);
         ctx.closure_recv = crecv;
+        ctx.any_recv = arecv;
         ctx.owner = info.owner;
         ctx.mutating = sig.mutating;
         ctx.exported = info.exported;

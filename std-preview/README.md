@@ -16,6 +16,7 @@ differential tests below. Use a port by copying its `.oxs` file next to your pro
 | [`color/`](color/) | color-convert (conversions) | 3.1.3 | MIT | R1 |
 | [`semver/`](semver/) | semver (core) | 7.8.6 | ISC | R1 |
 | [`duration/`](duration/) | iso8601-duration | 2.2.0 | MIT | R1 |
+| [`stackblur/`](stackblur/) | stackblur-canvas (RGBA blur) | 3.0.1 | MIT | R1 |
 
 Only MIT, Apache-2.0, BSD, zlib, ISC and 0BSD originals are ported. The upstream licence text sits next to the code it
 covers (`<port>/upstream/LICENSE*`), and each port's README names the upstream URL, the npm version and the upstream commit.
@@ -41,7 +42,7 @@ the original is vendored in `upstream/`); add `--verbose` to print one line per 
 `cargo test -p oxiscript-cli --test std_preview` (file `oxiscript/oxiscript-cli/tests/std_preview.rs`) finds every
 directory that has a `tests/expected.txt`, runs `oxi check` on the port and its driver, `oxi fmt --check` on the port, and
 runs the driver with `oxi run --fuel 4000000000`, comparing its output with the fixture line by line. A new port needs no
-Rust change. In a debug build the four heavy ports are checked but not run (the wasmi runtime is about 100 times slower
+Rust change. In a debug build the five heavy ports are checked but not run (the wasmi runtime is about 100 times slower
 there); they run in release and with `OXI_S5_FULL=1`.
 
 `oxi run` keeps at most 1000 lines and 64 KiB of log output per run and cuts a line at 1024 bytes, so large generated tests print a

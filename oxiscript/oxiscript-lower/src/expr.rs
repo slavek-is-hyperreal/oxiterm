@@ -804,6 +804,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 let v = self.fb.emit1(Op::Const(Const::Int(val)), crate::types::num_ir(repr));
                 Opnd::borrowed(v)
             }
+            Some(Res::Discriminant { union }) if optional => self.optional_discriminant(e, obj, union),
             Some(Res::Discriminant { union }) => self.discriminant(e, obj, union),
             Some(Res::Builtin(b @ (Builtin::ArrayLength | Builtin::StrByteLength))) if optional => self.optional_builtin_member(e, obj, b),
             Some(Res::Builtin(Builtin::ArrayLength)) => {
@@ -1002,11 +1003,27 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
     /// `u.kind` of a discriminated union.
     fn discriminant(&mut self, e: &Expr, obj: &Expr, union: DefId) -> Opnd {
         let b = self.expr(obj);
+        let dt = self.ty_of(e.id);
+        self.discriminant_of(b, union, dt)
+    }
+
+    /// `u?.kind`: the discriminant of a nullable union, `null` when `u` is null.
+    fn optional_discriminant(&mut self, e: &Expr, obj: &Expr, union: DefId) -> Opnd {
+        let rt = self.ty_of(e.id);
+        let rt = self.cty(rt);
+        let dt = match self.kind(rt) {
+            TyKind::Nullable(i) => i,
+            _ => rt,
+        };
+        self.optional_chain(e, obj, move |fx, un| (fx.discriminant_of(un, union, dt), dt))
+    }
+
+    /// The discriminant (of language type `dt`) of the union value `b`; drops `b`.
+    fn discriminant_of(&mut self, b: Opnd, union: DefId, dt: Ty) -> Opnd {
         let Some(bv) = b.v else { return Opnd::void() };
         let tag = self.fb.emit1(Op::Tag { obj: bv }, It::U32);
         self.drop_o(b);
         let sig = self.lw.ck.unions[&union].clone();
-        let dt = self.ty_of(e.id);
         let rr = self.repr(dt).unwrap_or(It::I32);
         match rr {
             It::Str => {
@@ -1154,6 +1171,11 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         self.hold(a);
         let b = self.expr(rhs);
         self.unhold(a);
+        if matches!(op, BinOp::Eq | BinOp::Ne) {
+            if let Some(r) = self.nullable_equality(e, op, lhs, rhs, a, b) {
+                return r;
+            }
+        }
         let (Some(av), Some(bv)) = (a.v, b.v) else {
             self.drop_o(a);
             self.drop_o(b);
@@ -1165,9 +1187,96 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         r
     }
 
+    /// `===` / `!==` where an operand is nullable (`T | null`) or a local narrowed to `null`: the checker accepts
+    /// `T | null === T`, `T | null === T | null` and `x === y` with `x` narrowed to `null`; `null` equals only `null`.
+    /// Returns `None` when both operands are plain values of one IR type (the ordinary comparison applies).
+    fn nullable_equality(&mut self, e: &Expr, op: BinOp, lhs: &Expr, rhs: &Expr, a: Opnd, b: Opnd) -> Option<Opnd> {
+        let is_opt = |s: &Self, o: Opnd| o.v.is_some_and(|v| matches!(s.fb.ty(v), It::Opt(_)));
+        let (an, bn) = (is_opt(self, a), is_opt(self, b));
+        let finish = |s: &mut Self, r: ValueId| {
+            let r = if op == BinOp::Ne { s.fb.emit1(Op::Un { op: IU::Not, ovf: Ovf::Trap, a: r }, It::Bool) } else { r };
+            s.drop_o(a);
+            s.drop_o(b);
+            Some(Opnd::borrowed(r))
+        };
+        // a side without a value is a local narrowed to `null`
+        match (a.v, b.v) {
+            (None, None) if !an && !bn => {
+                let lt = self.ty_of(strip(lhs).id);
+                let rt = self.ty_of(strip(rhs).id);
+                let (lc, rc) = (self.cty(lt), self.cty(rt));
+                if !(matches!(self.kind(lc), TyKind::Null) && matches!(self.kind(rc), TyKind::Null)) {
+                    return None;
+                }
+                let r = self.const_bool(true);
+                return finish(self, r);
+            }
+            (None, Some(v)) | (Some(v), None) => {
+                let (nul, other) = if a.v.is_none() { (lhs, rhs) } else { (rhs, lhs) };
+                let nt = self.ty_of(strip(nul).id);
+                let nc = self.cty(nt);
+                if !matches!(self.kind(nc), TyKind::Null) {
+                    return None;
+                }
+                let r = if matches!(self.fb.ty(v), It::Opt(_)) {
+                    self.fb.emit1(Op::IsNull { val: v }, It::Bool)
+                } else {
+                    self.const_bool(false)
+                };
+                let _ = other;
+                return finish(self, r);
+            }
+            _ => {}
+        }
+        let (Some(av), Some(bv)) = (a.v, b.v) else { return None };
+        if !an && !bn {
+            return None;
+        }
+        // unwrap targets: the checker types of the operands
+        let (lt, rt) = (self.ty_of(strip(lhs).id), self.ty_of(strip(rhs).id));
+        let (lt, rt) = (self.cty(lt), self.cty(rt));
+        let inner_of = |s: &Self, t: Ty| match s.kind(t) {
+            TyKind::Nullable(i) => i,
+            _ => t,
+        };
+        let (li, ri) = (inner_of(self, lt), inner_of(self, rt));
+        let mut j = self.new_join(Some(It::Bool), vec![]);
+        let cmp_blk = self.new_block("eqcmp");
+        let false_blk = self.new_block("eqnull");
+        // `a` null: equal exactly when `b` is null too
+        if an {
+            let a_null = self.new_block("eqanull");
+            let a_some = self.new_block("eqasome");
+            let isn = self.fb.emit1(Op::IsNull { val: av }, It::Bool);
+            self.fb.term(Terminator::BrIf { cond: isn, then: tgt(a_null, &[]), els: tgt(a_some, &[]) });
+            self.start_block(a_null);
+            let r = if bn { self.fb.emit1(Op::IsNull { val: bv }, It::Bool) } else { self.const_bool(false) };
+            self.jump_join(&mut j, Some(r));
+            self.start_block(a_some);
+        }
+        if bn {
+            let isn = self.fb.emit1(Op::IsNull { val: bv }, It::Bool);
+            self.fb.term(Terminator::BrIf { cond: isn, then: tgt(false_blk, &[]), els: tgt(cmp_blk, &[]) });
+        } else {
+            self.fb.term(Terminator::Br(tgt(cmp_blk, &[])));
+        }
+        self.start_block(false_blk);
+        let f = self.const_bool(false);
+        self.jump_join(&mut j, Some(f));
+        self.start_block(cmp_blk);
+        let x = if an { self.narrow(Opnd::borrowed(av), lt, li).val() } else { av };
+        let y = if bn { self.narrow(Opnd::borrowed(bv), rt, ri).val() } else { bv };
+        let c = self.binop_values(e, BinOp::Eq, x, y);
+        let cv = c.val();
+        self.jump_join(&mut j, Some(cv));
+        let r = self.enter_join(&j).expect("join result");
+        finish(self, r)
+    }
+
     /// `u.kind === "lit"` compares the tag directly.
     fn discr_compare(&mut self, op: BinOp, d: &Expr, l: &Expr) -> Option<Opnd> {
-        let ExprKind::Member { obj, .. } = &strip(d).kind else { return None };
+        // `u?.kind === "a"` goes through the general nullable comparison
+        let ExprKind::Member { obj, optional: false, .. } = &strip(d).kind else { return None };
         let Some(Res::Discriminant { union }) = self.res_of(strip(d).id) else { return None };
         let ExprKind::Lit(lit) = &strip(l).kind else { return None };
         let want = match &lit.kind {

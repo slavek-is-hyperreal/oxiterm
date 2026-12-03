@@ -34,6 +34,7 @@ Everything listed here before 2026-11-27 was covered by round 2026-11-27-1 (belo
 | 5.3 + 5.4 | 764a3cf (merged f0025f6) | Opus | [5.3/bad-actor-2026-12-01.md](5.3/bad-actor-2026-12-01.md) |
 | 8.N slice 2 | merged 87cbc33 | Opus | [8.N/bad-actor-slice2.md](8.N/bad-actor-slice2.md) (no bypass, five low findings fixed) |
 | 8.Draw + U.Rive (combined) | merged a3bef16 | Opus | [8.Draw/bad-actor.md](8.Draw/bad-actor.md) (2026-12-02: D-01..D-12, R-01) |
+| 8.S5 R1 part b | AWFY F-1..F-4 fixes, S5-R1-22, StackBlur port (fd5878d) | Opus | [8.S5/bad-actor-r1b.md](8.S5/bad-actor-r1b.md): 2 high (BA-1 `u?.kind`, BA-2 switch over `T \| null`, both pre-existing on main, fixed), 1 low fixed (BA-6 StackBlur radius below 1), 3 low open (BA-3..BA-5) |
 | 7.2b OxiDE runner | oxide-runner 8d1f29e | Opus | [7.2b/bad-actor-oxide-runner.md](7.2b/bad-actor-oxide-runner.md) (3 medium OX-01..03 and 13 low-medium/low/info OX-04..16, all fixed in 0e1c16b; OX-17..20 open/info) |
 | 8.3c slice 1 (compute-capable GpuContext) | gate/s83c 606dfbc | Opus | [8.3c/bad-actor.md](8.3c/bad-actor.md) (2026-12-03: 1 high C-01, 4 medium C-02/C-03/C-07/C-09, 6 low, 1 info; all fixed in 174c6d1 on branch ba-s83c, C-09 design part open for the owner) |
 
