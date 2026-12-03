@@ -635,3 +635,112 @@ fn destroyed_device_returns_device_lost_everywhere() {
         "a fresh context is independent of the lost one"
     );
 }
+
+/// Measurement, not a gate (run on demand): the 3x3 blur on the GPU against the CPU reference, on a
+/// 1024x1024 and a 4096x4096 RGBA8 image. GPU times: upload (`write_rgba8`), kernel (dispatch and
+/// wait, with the pipeline set up per call as in the tests above), readback (`read_rgba8`). CPU: the
+/// naive reference (`blur_cpu`, one thread, no SIMD) and the same code split over all cores by rows.
+/// Medians after warm-up runs. Run:
+/// `cargo test --release -p oxiterm-gpu --test compute_ctx -- --ignored bench_blur --nocapture`
+#[test]
+#[ignore = "measurement; run on demand"]
+fn bench_blur_gpu_vs_cpu() {
+    use std::time::Instant;
+    let Some(ctx) = negotiated() else { return };
+    let info = ctx.adapter_info();
+    eprintln!("adapter: {} ({:?})", info.name, info.backend);
+    let limits = RegistryLimits { max_textures: 8, max_bytes: 1 << 30, max_dim: 4096 };
+    let reg = GpuTextureRegistry::with_limits(Arc::clone(&ctx), limits);
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let ms = |t0: Instant| t0.elapsed().as_secs_f64() * 1e3;
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    for &side in &[1024u32, 4096] {
+        let img = seeded_image(SRC_SEED, side, side);
+        let src = reg.create(side, side, TextureUse::Sampled).unwrap();
+        let dst = reg.create(side, side, TextureUse::Storage).unwrap();
+        let (mut t_up, mut t_kernel, mut t_down) = (Vec::new(), Vec::new(), Vec::new());
+        let mut gpu_out = Vec::new();
+        for run in 0..9 {
+            let t0 = Instant::now();
+            reg.write_rgba8(src, &img).unwrap();
+            ctx.with_error_scopes(|g| g.wait_idle()).unwrap();
+            let ms_up = ms(t0);
+            let t0 = Instant::now();
+            run_blur_kernel(&ctx, &reg, src, dst).unwrap();
+            ctx.with_error_scopes(|g| g.wait_idle()).unwrap();
+            let ms_kernel = ms(t0);
+            let t0 = Instant::now();
+            let frame = reg.read_rgba8(dst).unwrap();
+            let ms_down = ms(t0);
+            if run >= 2 {
+                t_up.push(ms_up);
+                t_kernel.push(ms_kernel);
+                t_down.push(ms_down);
+            }
+            gpu_out = frame.rgba().to_vec();
+        }
+        let (mut t_cpu1, mut t_cpun) = (Vec::new(), Vec::new());
+        let mut cpu_out = Vec::new();
+        let runs = if side > 2048 { 4 } else { 9 };
+        for run in 0..runs {
+            let t0 = Instant::now();
+            cpu_out = blur_cpu(&img, side, side);
+            let ms_cpu1 = ms(t0);
+            let t0 = Instant::now();
+            let band = side.div_ceil(u32::try_from(threads).unwrap());
+            let parts: Vec<Vec<u8>> = std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..u32::try_from(threads).unwrap())
+                    .map(|part| {
+                        let img = &img;
+                        scope.spawn(move || blur_rows(img, side, part * band, ((part + 1) * band).min(side)))
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            let ms_cpun = ms(t0);
+            if run >= 1 {
+                t_cpu1.push(ms_cpu1);
+                t_cpun.push(ms_cpun);
+            }
+            assert_eq!(parts.concat(), cpu_out, "parallel CPU differs from the reference");
+        }
+        assert_eq!(gpu_out, cpu_out, "GPU differs from CPU at {side}x{side}");
+        let (up, kernel, down) = (median(t_up), median(t_kernel), median(t_down));
+        let (cpu1, cpun) = (median(t_cpu1), median(t_cpun));
+        let total = up + kernel + down;
+        eprintln!(
+            "{side}x{side}: GPU upload {up:.1} ms, kernel {kernel:.1} ms, readback {down:.1} ms, total {total:.1} ms | \
+             CPU 1 thread {cpu1:.1} ms, {threads} threads {cpun:.1} ms | kernel vs 1 thread {:.1}x, vs {threads} threads {:.1}x; \
+             with transfers vs {threads} threads {:.1}x",
+            cpu1 / kernel,
+            cpun / kernel,
+            cpun / total
+        );
+        assert!(reg.remove(src) && reg.remove(dst));
+    }
+}
+
+/// Rows `y0..y1` of the same blur as `blur_cpu` (for the parallel CPU measurement).
+fn blur_rows(rgba: &[u8], side: u32, y0: u32, y1: u32) -> Vec<u8> {
+    let w = i64::from(side);
+    let mut out = vec![0u8; (y1.saturating_sub(y0) * side * 4) as usize];
+    for y in y0..y1 {
+        for x in 0..side {
+            for channel in 0..4usize {
+                let mut sum = 0u32;
+                for dy in -1..=1i64 {
+                    for dx in -1..=1i64 {
+                        let sx = (i64::from(x) + dx).clamp(0, w - 1);
+                        let sy = (i64::from(y) + dy).clamp(0, w - 1);
+                        sum += u32::from(rgba[usize::try_from((sy * w + sx) * 4).unwrap() + channel]);
+                    }
+                }
+                out[(((y - y0) * side + x) * 4) as usize + channel] = ((sum + 4) / 9) as u8;
+            }
+        }
+    }
+    out
+}

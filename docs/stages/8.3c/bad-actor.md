@@ -48,3 +48,14 @@ AMD Radeon R7 260X (`AMD Radeon R7 200 Series (RADV BONAIRE)`, driver radv, Mesa
 - the golden tests stop by design on any adapter other than llvmpipe (`OXI_GPU_REQUIRED=1` turns that into a failure). With a temporary local override (not committed) that lets the comparison run on any adapter, all 8 golden comparisons pass within the same tolerance (`CHANNEL_TOLERANCE`, `MAX_DIFF_PERCENT`): counter, features, index, input, showcase, styles, and both 8.3c tier variants (forced GraphicsOnly and negotiated).
 
 Still not testable here: a real driver out-of-memory and a hardware reset during a frame.
+
+## First GPU-versus-CPU measurement (2026-12-03, R7 260X)
+
+`bench_blur_gpu_vs_cpu` in `oxiterm-gpu/tests/compute_ctx.rs` (ignored; run on demand), the 3x3 blur of this stage, medians, GPU and CPU results checked equal byte for byte. CPU = the naive reference (no SIMD), on the owner's 4-core machine; a SIMD CPU version would be several times faster, so the CPU columns are a ceiling, not a best effort.
+
+| image | GPU upload | GPU kernel | GPU readback | GPU total | CPU 1 thread | CPU 4 threads | kernel vs 4 threads | with transfers vs 4 threads |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1024x1024 | 1.0 ms | 3.4 ms | 1.6 ms | 5.9 ms | 46.2 ms | 15.7 ms | 4.6x | 2.6x |
+| 4096x4096 | 21.8 ms | 10.0 ms | 60.9 ms | 92.6 ms | 753.9 ms | 203.4 ms | 20.4x | 2.2x |
+
+The kernel time includes building the pipeline on every call. Moving the image to and from the card costs far more than the computation (at 4096x4096, 83 of 93 ms), so a one-off filter gains about 2x; the large gains need data that stays on the GPU between steps (the residency rule of 8.3d) or heavier per-pixel work. Round R2 repeats this with StackBlur against the OxiScript port.
