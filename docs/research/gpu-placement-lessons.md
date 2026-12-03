@@ -8,3 +8,17 @@ Source: the first GPU-versus-CPU measurement of stage 8.3c (3x3 blur, AMD R7 260
 4. **Small inputs stay on the CPU.** The size threshold follows from the model in point 1 (fixed launch and transfer costs against compute saved), not from a constant.
 5. **Compare against a good CPU.** A naive CPU baseline overstates the GPU; the model assumes an optimised CPU path (SIMD, all cores), otherwise it sends work to the GPU that the CPU would do faster.
 6. **Learn from the placement report.** 8.S4b records where each function or loop ran and how long it took; later runs can correct the model's estimates. D-49 stays in force: `@place` forces, `@expect` checks, `auto` is only the default.
+
+## Owner proposal 2026-12-03: a stress test of the target before an `auto` build
+
+Before compiling with `@place(auto)`, measure the target instead of guessing:
+
+- **Where:** on the target machine; for a build on another machine the measurement travels as a hardware-profile file (the Koval Hardware Profile, [D-53](../roadmap/oxiscript.md#d-53)), the way `koval-probe` works today. The compiler only reads the file.
+- **What** (seconds, under a hard time and memory limit): host-to-device and device-to-host bandwidth at a few sizes, kernel launch cost, GPU throughput for typical operation classes, CPU throughput on one core, all cores and with SIMD, plus the memory and cache figures the profile already has.
+- **Reproducible builds:** the same profile gives the same program; the build records the profile's hash next to its placement decisions (8.S4b report). Without a profile the static model with conservative thresholds applies.
+- **Noise:** repeated runs, medians, a margin (the GPU is chosen only with a clear advantage, e.g. over 1.5x) so that a noisy measurement does not flip placement back and forth.
+- **Caching:** once per machine; re-run when the hardware or driver version recorded in the profile changes, or on request; never on every build.
+- **Safety:** bounded in time and memory; run by the user's tool, never by a page script.
+- The run-time placement report (point 6 above) then corrects these starting figures over time.
+
+The GPU fields this needs belong in the Koval Hardware Profile (Koval owns the format); proposed there as an additive change.
