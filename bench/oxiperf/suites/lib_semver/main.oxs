@@ -1,0 +1,82 @@
+// OxiPerf lib_semver: the std-preview port of semver 7.8.6 (core: parse, compare, diff, inc, sort; imported as shipped) against the original.
+// run(n): n version strings from an xorshift32 stream (generated inside run() on both sides): "M.m.p" (M < 20, m < 20, p < 50),
+// one in three with a prerelease ("-alpha.N", "-beta.N" or "-rc.N", N < 10), one in four with build metadata ("+build.N", N < 100).
+// Work: valid() of every version; compare() and diff() of every neighbouring pair; inc() with "patch", "minor" or "prerelease"
+// (chosen by index mod 3, no identifier); then sort() of a copy of the whole list (compareBuild, stable).
+// Checksum: h = h * 31 + x over the results (lengths of strings, comparison results, every byte of the sorted list).
+import { valid, compare, diff, inc, sort } from "./semver";
+
+class Rng {
+  s: u32;
+  constructor(seed: u32) {
+    this.s = seed;
+  }
+  next(): u32 {
+    let y = this.s;
+    y = y ^ (y << 13u32);
+    y = y ^ (y >> 17u32);
+    y = y ^ (y << 5u32);
+    this.s = y;
+    return y;
+  }
+}
+
+function hashStr(h: u32, s: string): u32 {
+  let x = (h *% 31u32) +% (s.byteLength as u32);
+  for (const b of s.bytes()) {
+    x = (x *% 31u32) +% (b as u32);
+  }
+  return x;
+}
+
+@host export function run(n: i32): u32 {
+  const rng = new Rng(2463534242u32);
+  const pre: string[] = ["alpha", "beta", "rc"];
+  const rel: string[] = ["patch", "minor", "prerelease"];
+  const vs: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = rng.next();
+    const b = rng.next();
+    let v = `${a % 20u32}.${(a >> 8u32) % 20u32}.${(a >> 16u32) % 50u32}`;
+    if (b % 3u32 === 0u32) {
+      v = `${v}-${pre[((b >> 4u32) % 3u32) as i32]}.${(b >> 8u32) % 10u32}`;
+    }
+    if (((b >> 12u32) % 4u32) === 0u32) {
+      v = `${v}+build.${(b >> 16u32) % 100u32}`;
+    }
+    vs.push(v);
+  }
+  let h: u32 = 0u32;
+  for (let i = 0; i < n; i++) {
+    h = hashStr(h, valid(vs[i]) ?? "");
+    h = hashStr(h, inc(vs[i], rel[i % 3], null, false, 0) ?? "");
+    if (i > 0) {
+      const c = compare(vs[i - 1], vs[i]);
+      switch (c.kind) {
+        case "ok":
+          h = (h *% 31u32) +% c.value.wrapping<u32>();
+        case "err":
+          h = (h *% 31u32) +% 9u32;
+      }
+      const d = diff(vs[i - 1], vs[i]);
+      switch (d.kind) {
+        case "ok":
+          h = hashStr(h, d.value ?? "");
+        case "err":
+          h = (h *% 31u32) +% 9u32;
+      }
+    }
+  }
+  const sorted = sort(vs.slice(0, n));
+  switch (sorted.kind) {
+    case "ok":
+      for (const s of sorted.value) {
+        h = hashStr(h, s);
+      }
+    case "err":
+      h = (h *% 31u32) +% 9u32;
+  }
+  return h;
+}
+
+export function main(): void {}

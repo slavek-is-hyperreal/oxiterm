@@ -1,0 +1,59 @@
+// OxiPerf lib_color: the std-preview port of color-convert 3.1.3 (imported as shipped) against the original.
+// run(n): n colours (r, g, b = the top three bytes of one xorshift32 draw each, generated inside run() on both sides), each
+// through 10 conversions: rgb to hsl, hsv, hwb, cmyk, lab; lab to lch; hsl back to rgb; rgb to hex and the hex back to rgb; rgb to ansi256.
+// Checksum: h = h * 31 + x over every channel rounded like JavaScript Math.round (the public API rounds; the raw values of
+// the pow/sin/cos-based conversions differ in the last place between std/math and V8) and over the bytes of the hex strings.
+import { jsRound, rgbToHsl, rgbToHsv, rgbToHwb, rgbToCmyk, rgbToLab, labToLch, hslToRgb, rgbToHex, hexToRgb, rgbToAnsi256 } from "./color";
+
+class Rng {
+  s: u32;
+  constructor(seed: u32) {
+    this.s = seed;
+  }
+  next(): u32 {
+    let y = this.s;
+    y = y ^ (y << 13u32);
+    y = y ^ (y >> 17u32);
+    y = y ^ (y << 5u32);
+    this.s = y;
+    return y;
+  }
+}
+
+function fold(h: u32, v: f64[]): u32 {
+  let x = h;
+  for (const c of v) {
+    // NaN (a grey has no hue in some spaces) and out-of-range values count 0, as `Math.round(c) | 0` does for NaN and Infinity
+    const r = jsRound(c);
+    const k: i32 = r > -2000000000.0 && r < 2000000000.0 ? (r as i32) : 0;
+    x = (x *% 31u32) +% k.wrapping<u32>();
+  }
+  return x;
+}
+
+@host export function run(n: i32): u32 {
+  const rng = new Rng(2463534242u32);
+  let h: u32 = 0u32;
+  for (let i = 0; i < n; i++) {
+    const w = rng.next();
+    const rgb: f64[] = [(w >> 24u32) as f64, ((w >> 16u32) & 255u32) as f64, ((w >> 8u32) & 255u32) as f64];
+    const hsl = rgbToHsl(rgb);
+    h = fold(h, hsl);
+    h = fold(h, rgbToHsv(rgb));
+    h = fold(h, rgbToHwb(rgb));
+    h = fold(h, rgbToCmyk(rgb));
+    const lab = rgbToLab(rgb);
+    h = fold(h, lab);
+    h = fold(h, labToLch(lab));
+    h = fold(h, hslToRgb(hsl));
+    const hex = rgbToHex(rgb);
+    for (const b of hex.bytes()) {
+      h = (h *% 31u32) +% (b as u32);
+    }
+    h = fold(h, hexToRgb(hex));
+    h = fold(h, [rgbToAnsi256(rgb)]);
+  }
+  return h;
+}
+
+export function main(): void {}

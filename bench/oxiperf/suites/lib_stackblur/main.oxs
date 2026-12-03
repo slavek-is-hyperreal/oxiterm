@@ -1,0 +1,46 @@
+// OxiPerf lib_stackblur: the std-preview port of stackblur-canvas 3.0.1 (RGBA blur, imported as shipped) against the original.
+// run(n): a 512x384 RGBA image generated inside run() on both sides (one xorshift32 draw per pixel: R = top byte, G = second byte,
+// B = x * 255 / 511 gradient, A = 128 + 7 random bits), then n successive in-place blur passes of radius 12 over the same buffer.
+// Checksum: h = h * 31 + x over every 13th byte of the final image (the image is rebuilt on every call, so repeated calls agree).
+import { imageDataRGBA } from "./stackblur";
+
+class Rng {
+  s: u32;
+  constructor(seed: u32) {
+    this.s = seed;
+  }
+  next(): u32 {
+    let y = this.s;
+    y = y ^ (y << 13u32);
+    y = y ^ (y >> 17u32);
+    y = y ^ (y << 5u32);
+    this.s = y;
+    return y;
+  }
+}
+
+@host export function run(n: i32): u32 {
+  const rng = new Rng(2463534242u32);
+  const w = 512;
+  const hgt = 384;
+  const px: u8[] = [];
+  for (let y = 0; y < hgt; y++) {
+    for (let x = 0; x < w; x++) {
+      const r = rng.next();
+      px.push((r >> 24u32) as u8);
+      px.push(((r >> 16u32) & 255u32) as u8);
+      px.push(((x * 255) / 511) as u8);
+      px.push((128u32 + ((r >> 8u32) & 127u32)) as u8);
+    }
+  }
+  for (let p = 0; p < n; p++) {
+    imageDataRGBA(px, w, hgt, 12);
+  }
+  let h: u32 = 0u32;
+  for (let k = 0; k < px.length; k += 13) {
+    h = (h *% 31u32) +% (px[k] as u32);
+  }
+  return h;
+}
+
+export function main(): void {}

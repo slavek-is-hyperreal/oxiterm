@@ -28,6 +28,10 @@ pub enum Origin {
     Awfy,
     /// Our own workload, all twins written here. Reported separately, never a headline.
     Own,
+    /// A std-preview port against its ORIGINAL JavaScript library (8.S5): the `OxiScript` twin is the port as it ships in
+    /// `std-preview/<name>/`, the `js-node` twin runs the original library vendored in `std-preview/<name>/upstream/`.
+    /// Reported separately (port vs original, ratio to `js-node`), never a headline.
+    Lib,
 }
 
 impl Origin {
@@ -35,6 +39,7 @@ impl Origin {
         match self {
             Origin::Awfy => "awfy",
             Origin::Own => "own",
+            Origin::Lib => "lib",
         }
     }
 }
@@ -77,7 +82,24 @@ pub const WORKLOADS: &[Workload] = &[
     Workload { id: "json_tokenize", origin: Origin::Own, title: "JSON tokenizer", track: Track::Base, n: 6_000, n_quick: 50, has_c: true, has_rust: true, n_meaning: "records (about 80 bytes each)" },
     Workload { id: "tree", origin: Origin::Own, title: "tree alloc/walk", track: Track::Base, n: 13, n_quick: 6, has_c: true, has_rust: true, n_meaning: "tree depth (8 trees)" },
     Workload { id: "matmul", origin: Origin::Own, title: "matmul f64", track: Track::Base, n: 100, n_quick: 12, has_c: true, has_rust: true, n_meaning: "matrix dimension" },
+    Workload { id: "lib_levenshtein", origin: Origin::Lib, title: "levenshtein port vs fastest-levenshtein", track: Track::Base, n: 100, n_quick: 4, has_c: false, has_rust: false, n_meaning: "string pairs (100 to 999 bytes each) for distance(), one closest() per 8 pairs" },
+    Workload { id: "lib_base64", origin: Origin::Lib, title: "base64 port vs base64-js", track: Track::Base, n: 20, n_quick: 2, has_c: false, has_rust: false, n_meaning: "12 KiB chunks, each encoded and decoded" },
+    Workload { id: "lib_hex", origin: Origin::Lib, title: "hex port vs hex-lite", track: Track::Base, n: 15, n_quick: 2, has_c: false, has_rust: false, n_meaning: "8 KiB chunks, each encoded and decoded" },
+    Workload { id: "lib_color", origin: Origin::Lib, title: "color port vs color-convert", track: Track::Base, n: 3000, n_quick: 40, has_c: false, has_rust: false, n_meaning: "colours (10 conversions each)" },
+    Workload { id: "lib_semver", origin: Origin::Lib, title: "semver port vs semver", track: Track::Base, n: 400, n_quick: 20, has_c: false, has_rust: false, n_meaning: "version strings (parse, compare, diff, inc, then sort)" },
+    Workload { id: "lib_duration", origin: Origin::Lib, title: "duration port vs iso8601-duration", track: Track::Base, n: 2000, n_quick: 30, has_c: false, has_rust: false, n_meaning: "ISO 8601 duration strings (parse, end, toSeconds)" },
+    Workload { id: "lib_stackblur", origin: Origin::Lib, title: "stackblur port vs stackblur-canvas", track: Track::Base, n: 1, n_quick: 1, has_c: false, has_rust: false, n_meaning: "blur passes of radius 12 over a 512x384 RGBA image" },
 ];
+
+/// The std-preview port a `lib_*` workload is the `OxiScript` twin of (`lib_base64` -> `base64`).
+pub fn lib_port(id: &str) -> Option<&str> {
+    find(id).filter(|w| w.origin == Origin::Lib).and_then(|w| w.id.strip_prefix("lib_"))
+}
+
+/// `std-preview` of the repository this crate was built from.
+pub fn std_preview_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../std-preview")
+}
 
 pub fn find(id: &str) -> Option<&'static Workload> {
     WORKLOADS.iter().find(|w| w.id == id)
@@ -94,6 +116,11 @@ pub fn suite_file(id: &str, name: &str) -> PathBuf {
 
 pub fn oxs_source(id: &str) -> String {
     let p = suite_file(id, "main.oxs");
+    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+pub fn port_source(port: &str) -> String {
+    let p = std_preview_root().join(port).join(format!("{port}.oxs"));
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }
 
@@ -176,6 +203,17 @@ mod tests {
             }
             assert_eq!(suite_file(w.id, "main.rs").exists(), w.has_rust, "{}", w.id);
             assert_eq!(suite_file(w.id, "main.c").exists(), w.has_c, "{}", w.id);
+            if w.origin == Origin::Lib {
+                let port = lib_port(w.id).expect("lib port");
+                let dir = std_preview_root().join(port);
+                assert!(dir.join(format!("{port}.oxs")).exists(), "{}: port source", w.id);
+                let lic = std::fs::read_dir(dir.join("upstream")).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("LICENSE"));
+                assert!(lic, "{}: the vendored original must carry its licence", w.id);
+                let oxs = oxs_source(w.id);
+                assert!(oxs.contains(&format!("from \"./{port}\"")), "{}: main.oxs must import the port as shipped", w.id);
+                let js = std::fs::read_to_string(suite_file(w.id, "main.js")).unwrap();
+                assert!(js.contains(&format!("std-preview/{port}/upstream/")), "{}: main.js must run the vendored original", w.id);
+            }
             if w.origin == Origin::Awfy {
                 assert!(suite_file(w.id, "upstream/PIN").exists(), "{}: vendored upstream JS must carry its PIN file", w.id);
             }

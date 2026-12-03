@@ -3714,6 +3714,7 @@ dependencies = [
 name = "oxiscript-perf"
 version = "0.0.5"
 dependencies = [
+ "oxiscript-check",
  "oxiscript-lower",
  "oxiscript-native",
  "oxiscript-runtime",

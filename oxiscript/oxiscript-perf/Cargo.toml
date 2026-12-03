@@ -17,6 +17,7 @@ default = []
 wasmtime = ["dep:wasmtime"]
 
 [dependencies]
+oxiscript-check = { path = "../oxiscript-check" }
 oxiscript-lower = { path = "../oxiscript-lower" }
 # `bench-unmetered`: the measurement-only engine row `oxiscript-wasmi-nofuel` (D-50). OxiPerf is the only crate
 # that may enable it (oxiscript-runtime/tests/bad_actor_nofuel.rs checks the workspace).
