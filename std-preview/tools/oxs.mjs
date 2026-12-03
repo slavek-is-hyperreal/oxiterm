@@ -40,3 +40,45 @@ export function rng(seed) {
 export function write(path, text) {
   writeFileSync(path, text);
 }
+
+// host:log keeps about 900 lines per run, so large generated tests print "name count checksum"
+// per group instead of every case. The checksum runs over the UTF-8 bytes of the group's lines
+// joined with "\n"; `--verbose` on a generator prints every line (a debugging aid).
+export function lineSum(lines) {
+  let h = 0;
+  for (const b of Buffer.from(lines.join("\n"))) h = (Math.imul(h, 31) + b) >>> 0;
+  return h;
+}
+
+// OxiScript source of the accumulator used by the generated drivers (needs `import { Log } ...`).
+export const ACC_OXS = `class Acc {
+  log: Log;
+  verbose: bool;
+  n: i32 = 0;
+  h: u32 = 0u32;
+
+  constructor(log: Log, verbose: bool) {
+    this.log = log;
+    this.verbose = verbose;
+  }
+
+  add(line: string): void {
+    if (this.verbose) {
+      this.log.write(2, line);
+    }
+    if (this.n > 0) {
+      this.h = (this.h *% 31u32) +% 10u32;
+    }
+    for (const b of line.bytes()) {
+      this.h = (this.h *% 31u32) +% (b as u32);
+    }
+    this.n++;
+  }
+
+  finish(name: string): void {
+    if (!this.verbose) {
+      this.log.write(2, \`\${name} \${this.n} \${this.h}\`);
+    }
+  }
+}
+`;

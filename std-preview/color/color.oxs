@@ -375,7 +375,13 @@ export function rgbToAnsi16(rgb: f64[], saturation: f64 | null): f64 {
   if (value === 0.0) {
     return 30.0;
   }
-  let ansi = 30 + (((jsRound(rgb[2] / 255.0) as i32) << 2) | ((jsRound(rgb[1] / 255.0) as i32) << 1) | (jsRound(rgb[0] / 255.0) as i32));
+  let ansi =
+    30 +
+    (
+      ((jsRound(rgb[2] / 255.0) as i32) << 2) |
+      ((jsRound(rgb[1] / 255.0) as i32) << 1) |
+      (jsRound(rgb[0] / 255.0) as i32)
+    );
   if (value === 2.0) {
     ansi += 60;
   }
@@ -400,7 +406,10 @@ export function rgbToAnsi256(rgb: f64[]): f64 {
     }
     return jsRound(((r - 8.0) / 247.0) * 24.0) + 232.0;
   }
-  return 16.0 + 36.0 * jsRound((r / 255.0) * 5.0) + 6.0 * jsRound((g / 255.0) * 5.0) + jsRound((b / 255.0) * 5.0);
+  return 16.0 +
+    36.0 * jsRound((r / 255.0) * 5.0) +
+    6.0 * jsRound((g / 255.0) * 5.0) +
+    jsRound((b / 255.0) * 5.0);
 }
 
 export function ansi16ToRgb(code: i32): f64[] {
@@ -438,7 +447,10 @@ export function ansi256ToRgb(code: i32): f64[] {
 }
 
 export function rgbToHex(rgb: f64[]): string {
-  const integer = (((jsRound(rgb[0]) as i32) & 255) << 16) + (((jsRound(rgb[1]) as i32) & 255) << 8) + ((jsRound(rgb[2]) as i32) & 255);
+  const integer =
+    (((jsRound(rgb[0]) as i32) & 255) << 16) +
+    (((jsRound(rgb[1]) as i32) & 255) << 8) +
+    ((jsRound(rgb[2]) as i32) & 255);
   const text = toUpperAscii(toRadix(integer as i64, 16));
   return "000000".slice(text.byteLength, 6) + text;
 }
