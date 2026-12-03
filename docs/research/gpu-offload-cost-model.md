@@ -365,3 +365,4 @@ Predictions from these numbers with margin `m = 0.5` (each is a test for the mea
 - Q1: `auto` placement rests on measurement; no fixed per-edition thresholds as the basis.
 - Q3: in the browser the default is `standard`; the profile is measured on request by the user's tool, never by a page.
 - Q4: calibration is a step of compilation. The compiler runs the stress test itself on the build machine; the measurements stay inside the compiler (an internal cache at most) and never reach the program or its output; no trial first call during a normal run. Cross-compilation uses a hardware profile measured on the target (D-53). Reproducible builds reuse the previous build's placement.
+- Calibration levels (owner 2026-12-03): `--calibrate=quick|standard|thorough`, `standard` by default; a quicker level means wider confidence intervals and therefore a larger decision margin; the cache keeps the most exact result per hardware and driver.
