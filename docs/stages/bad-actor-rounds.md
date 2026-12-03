@@ -34,5 +34,6 @@ Everything listed here before 2026-11-27 was covered by round 2026-11-27-1 (belo
 | 5.3 + 5.4 | 764a3cf (merged f0025f6) | Opus | [5.3/bad-actor-2026-12-01.md](5.3/bad-actor-2026-12-01.md) |
 | 8.N slice 2 | merged 87cbc33 | Opus | [8.N/bad-actor-slice2.md](8.N/bad-actor-slice2.md) (no bypass, five low findings fixed) |
 | 8.Draw + U.Rive (combined) | merged a3bef16 | Opus | [8.Draw/bad-actor.md](8.Draw/bad-actor.md) (2026-12-02: D-01..D-12, R-01) |
+| 7.2b OxiDE runner | oxide-runner 8d1f29e | Opus | [7.2b/bad-actor-oxide-runner.md](7.2b/bad-actor-oxide-runner.md) (3 medium OX-01..03 and 13 low-medium/low/info OX-04..16, all fixed in 0e1c16b; OX-17..20 open/info) |
 
 Not yet attacked: 8.Blog (merged fde8d35; see the status table), U.Stream and the OxiUI items still `todo`.
