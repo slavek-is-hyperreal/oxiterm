@@ -221,6 +221,11 @@ impl App {
         }
         g.window.pre_present_notify();
         g.ctx.present(frame);
+        // Errors outside every scope (the frame view, present) used to panic; now they are
+        // counted by the context. Surface the latest one instead of running on silently.
+        if self.error.is_none() && g.ctx.uncaptured_error_count() > 0 {
+            self.error = g.ctx.last_uncaptured_error();
+        }
         self.presented += 1;
         if self.first_present_ms.is_none() && c.list().is_some() {
             self.first_present_ms = Some(self.started.elapsed().as_millis());
@@ -237,7 +242,7 @@ impl App {
         let mut j = String::from("{");
         let _ = write!(
             j,
-            "\"adapter\":{},\"backend\":\"{:?}\",\"device_type\":\"{:?}\",\"format\":\"{:?}\",\"scale\":{},\"width\":{},\"height\":{},\"cols\":{},\"rows\":{},\"frames_received\":{},\"presented\":{},\"first_frame_ms\":{},\"rss_kb\":{},\"rss_at_first_frame_kb\":{},\"hwm_kb\":{},\"closed\":{},\"error\":{},\"texts\":[",
+            "\"adapter\":{},\"backend\":\"{:?}\",\"device_type\":\"{:?}\",\"format\":\"{:?}\",\"scale\":{},\"width\":{},\"height\":{},\"cols\":{},\"rows\":{},\"frames_received\":{},\"presented\":{},\"first_frame_ms\":{},\"rss_kb\":{},\"rss_at_first_frame_kb\":{},\"hwm_kb\":{},\"closed\":{},\"error\":{},\"gpu_uncaptured_errors\":{},\"texts\":[",
             json_str(&info.name),
             info.backend,
             info.device_type,
@@ -255,6 +260,8 @@ impl App {
             status_kb("VmHWM:"),
             c.closed().map_or("null".into(), |x| json_str(&x.0)),
             self.error.as_deref().map_or("null".into(), json_str),
+            // Since 8.3c an error outside every scope is counted, not a panic: report it.
+            g.ctx.uncaptured_error_count(),
         );
         for (i, t) in texts.iter().enumerate() {
             if i > 0 {

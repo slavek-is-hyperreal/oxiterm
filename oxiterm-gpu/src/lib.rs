@@ -55,6 +55,23 @@
 //! let _ = ctx.with_error_scopes(|gpu| { let _g = gpu.push_error_scope(wgpu::ErrorFilter::Validation); Ok(()) });
 //! ```
 //!
+//! A [`ScopedGpu`] cannot leave the thread whose error scopes it stands for (BAD ACTOR 8.3c
+//! C-02): a call from a spawned thread would bypass every scope.
+//!
+//! ```compile_fail
+//! let ctx = oxiterm_gpu::GpuContext::new_headless().unwrap();
+//! let _ = ctx.with_error_scopes(|gpu| {
+//!     std::thread::scope(|s| { s.spawn(|| { let _ = gpu.limits(); }); });
+//!     Ok(())
+//! });
+//! ```
+//!
+//! ```compile_fail
+//! fn needs_send<T: Send>(_: T) {}
+//! let ctx = oxiterm_gpu::GpuContext::new_headless().unwrap();
+//! let _ = ctx.with_error_scopes(|gpu| { needs_send(gpu); Ok(()) });
+//! ```
+//!
 //! Positive control: the same scaffold compiles when the call exists, so the failures above are
 //! about the missing methods, not about the scaffold.
 //!

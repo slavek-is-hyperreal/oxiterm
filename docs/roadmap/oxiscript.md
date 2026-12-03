@@ -269,7 +269,7 @@ Rebuilt 2026-12-02 from the status table (section 3.1) and `git branch --no-merg
 | [8.Bench](#s-8-bench) | OxiPerf harness v0 and `oxiperf.yml` on `main`; v0.1 todo |
 | [8.W2](#s-8-w2), [8.W2d](#s-8-w2d) | course v2 slices 0-2 merged (fb0b57a); drawing lessons being woven in |
 | [8.Blog](#s-8-blog) | merged 2026-12-01 (fde8d35); its BAD ACTOR round is not recorded yet |
-| [8.3c](#s-8-3c) | slice 1 built (R1 of the interleaved order): compute tier, `ScopedGpu`, texture registry, image pipeline; waiting for its gate and an Opus BAD ACTOR; browser size spike todo |
+| [8.3c](#s-8-3c) | slice 1 built (R1 of the interleaved order): compute tier, `ScopedGpu`, texture registry, image pipeline; Opus BAD ACTOR done ([8.3c/bad-actor.md](../stages/8.3c/bad-actor.md), C-01..C-12 fixed on `ba-s83c`); browser size spike todo |
 
 ## 5. Roadmap
 

@@ -4,9 +4,13 @@
 //! generational [`TextureId`]s. A compute kernel writes a [`TextureUse::Storage`] texture
 //! (`Rgba8Unorm` storage binding); [`crate::GpuSink`] draws any registered texture with the
 //! image pipeline, on the same device, with no CPU readback in between. The registry has hard
-//! limits (texture count, total bytes, dimension) so a script cannot exhaust the device, and a
-//! removed or stale id is an error, never a crash.
+//! limits (texture count, total bytes, dimension, [`image::MAX_PIXELS`]) that bound what goes
+//! through THIS registry; they are not a device-wide quota (anyone with the context can create
+//! more registries, and [`ScopedGpu::create_texture`] is not counted), so give an untrusted
+//! script one registry and no [`ScopedGpu`]. A removed or stale id, or an id of another
+//! registry, is an error, never a crash.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::context::{ComputeTier, GpuContext, GpuError, ScopedGpu};
@@ -44,13 +48,25 @@ impl Default for RegistryLimits {
 }
 
 /// Handle to a registered texture. Generational: an id from a removed texture never matches a
-/// later one that reuses the slot.
+/// later one that reuses the slot (a slot whose generation would wrap is retired, never reused).
+/// It also names its registry: another registry, even on the same context, does not resolve it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TextureId {
+    registry: u64,
     index: u32,
     generation: u32,
 }
 
+/// Source of [`GpuTextureRegistry`] serial numbers (never reused within a process).
+static NEXT_REGISTRY: AtomicU64 = AtomicU64::new(1);
+
+/// The generation a slot gets after a removal, or `None` when it would wrap (the slot is then
+/// retired so no old id can ever match again).
+fn next_generation(g: u32) -> Option<u32> {
+    g.checked_add(1)
+}
+
+#[derive(Clone)]
 struct Entry {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
@@ -75,6 +91,7 @@ struct Inner {
 /// Textures shared between kernels and the sink on one [`GpuContext`].
 pub struct GpuTextureRegistry {
     ctx: Arc<GpuContext>,
+    serial: u64,
     limits: RegistryLimits,
     inner: Mutex<Inner>,
 }
@@ -90,7 +107,12 @@ impl GpuTextureRegistry {
     }
 
     pub fn with_limits(ctx: Arc<GpuContext>, limits: RegistryLimits) -> Self {
-        Self { ctx, limits, inner: Mutex::new(Inner::default()) }
+        Self {
+            ctx,
+            serial: NEXT_REGISTRY.fetch_add(1, Ordering::Relaxed),
+            limits,
+            inner: Mutex::new(Inner::default()),
+        }
     }
 
     /// The context this registry lives on.
@@ -130,7 +152,12 @@ impl GpuTextureRegistry {
     pub fn create(&self, width: u32, height: u32, usage: TextureUse) -> Result<TextureId, GpuError> {
         let dev_max = self.ctx.limits().max_texture_dimension_2d;
         let max_dim = self.limits.max_dim.min(dev_max).min(image::MAX_DIM);
-        if width == 0 || height == 0 || width > max_dim || height > max_dim {
+        if width == 0
+            || height == 0
+            || width > max_dim
+            || height > max_dim
+            || !image::size_ok(width, height)
+        {
             return Err(GpuError::InvalidSurfaceSize { width, height, max_dim });
         }
         if usage == TextureUse::Storage && self.ctx.tier() != ComputeTier::Compute {
@@ -189,28 +216,42 @@ impl GpuTextureRegistry {
         let id = if let Some(index) = inner.free.pop() {
             let slot = &mut inner.slots[index as usize];
             slot.entry = Some(entry);
-            TextureId { index, generation: slot.generation }
+            TextureId { registry: self.serial, index, generation: slot.generation }
         } else {
-            let index = inner.slots.len() as u32;
+            let Ok(index) = u32::try_from(inner.slots.len()) else {
+                inner.bytes -= want;
+                inner.live -= 1;
+                drop(inner);
+                entry.texture.destroy();
+                return Err(GpuError::LimitExceeded("registry slot table is full".into()));
+            };
             inner.slots.push(Slot { generation: 0, entry: Some(entry) });
-            TextureId { index, generation: 0 }
+            TextureId { registry: self.serial, index, generation: 0 }
         };
         Ok(id)
     }
 
+    /// Runs `f` on a snapshot of the entry. The registry lock is NOT held while `f` runs: `f`
+    /// may wait for the GPU, which runs every pending `map_async` callback, and a co-user's
+    /// callback that asks this registry anything would otherwise deadlock (BAD ACTOR 8.3c C-07).
+    /// A texture removed meanwhile is destroyed; using it is then a captured validation error.
     fn with_entry<T>(
         &self,
         id: TextureId,
         f: impl FnOnce(&Entry) -> Result<T, GpuError>,
     ) -> Result<T, GpuError> {
-        let inner = self.lock();
-        let entry = inner
-            .slots
-            .get(id.index as usize)
-            .filter(|s| s.generation == id.generation)
-            .and_then(|s| s.entry.as_ref())
-            .ok_or_else(|| GpuError::InvalidTarget(format!("unknown or removed texture {id:?}")))?;
-        f(entry)
+        let entry = {
+            let inner = self.lock();
+            inner
+                .slots
+                .get(id.index as usize)
+                .filter(|s| id.registry == self.serial && s.generation == id.generation)
+                .and_then(|s| s.entry.clone())
+                .ok_or_else(|| {
+                    GpuError::InvalidTarget(format!("unknown or removed texture {id:?}"))
+                })?
+        };
+        f(&entry)
     }
 
     /// Size in pixels, or `None` for an unknown id.
@@ -228,14 +269,21 @@ impl GpuTextureRegistry {
 
     /// Removes and destroys the texture. Returns whether the id was live.
     pub fn remove(&self, id: TextureId) -> bool {
+        if id.registry != self.serial {
+            return false;
+        }
         let mut inner = self.lock();
         let Some(slot) = inner.slots.get_mut(id.index as usize) else { return false };
         if slot.generation != id.generation {
             return false;
         }
         let Some(entry) = slot.entry.take() else { return false };
-        slot.generation = slot.generation.wrapping_add(1);
-        inner.free.push(id.index);
+        // A slot whose generation would wrap keeps its last generation and is retired (never
+        // freed), so an id from 2^32 removals ago cannot match a new texture (ABA).
+        if let Some(next) = next_generation(slot.generation) {
+            slot.generation = next;
+            inner.free.push(id.index);
+        }
         inner.bytes -= tex_bytes(entry.width, entry.height);
         inner.live -= 1;
         drop(inner);
@@ -357,10 +405,11 @@ impl std::fmt::Debug for GpuTextureRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let inner = self.lock();
         f.debug_struct("GpuTextureRegistry")
+            .field("serial", &self.serial)
             .field("live", &inner.live)
             .field("bytes", &inner.bytes)
             .field("limits", &self.limits)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -479,7 +528,9 @@ impl ImagePipeline {
         }
         for d in draws {
             let [x, y, w, h] = d.dst;
-            if !(x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite())
+            // The far edge is checked too: two finite halves can sum to infinity (C-04).
+            let finite = [x, y, w, h, x + w, y + h].iter().all(|v| v.is_finite());
+            if !finite
                 || w <= 0.0
                 || h <= 0.0
             {
@@ -553,5 +604,17 @@ impl ImagePipeline {
             queue.submit(std::iter::once(encoder.finish()));
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_generation;
+
+    #[test]
+    fn generation_never_wraps() {
+        assert_eq!(next_generation(0), Some(1));
+        assert_eq!(next_generation(u32::MAX - 1), Some(u32::MAX));
+        assert_eq!(next_generation(u32::MAX), None, "a slot at the last generation is retired");
     }
 }

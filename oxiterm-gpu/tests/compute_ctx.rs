@@ -361,7 +361,7 @@ fn blur_kernel_matches_cpu_on_odd_sizes_and_edges() {
     let Some(ctx) = compute_ctx("blur odd sizes") else { return };
     let reg = GpuTextureRegistry::new(Arc::clone(&ctx));
     // Sizes that are not multiples of the 8x8 workgroup, plus 1-pixel-wide and 1x1 edge cases.
-    for (w, h, seed) in [(37u32, 23u32, 1u32), (1, 1, 2), (1, 9, 3), (9, 1, 4), (64, 3, 5)] {
+    for (w, h, seed) in [(37u32, 23u32, 1u32), (1, 1, 2), (1, 9, 3), (9, 1, 4), (64, 3, 5), (4096, 1, 6), (1, 4096, 7), (2, 4096, 8)] {
         let input = seeded_image(seed, w, h);
         let src = reg.create(w, h, TextureUse::Sampled).unwrap();
         reg.write_rgba8(src, &input).unwrap();

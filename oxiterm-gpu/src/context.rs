@@ -9,10 +9,18 @@
 //!
 //! * **No raw device or queue.** The context never hands out `&wgpu::Device` or `&wgpu::Queue`.
 //!   A co-user holding the raw device could replace the uncaptured-error handler, push a scope it
-//!   never pops (`mem::forget`), replace the device-lost callback or destroy the device, and
-//!   every sink error would silently vanish. Co-users get [`ScopedGpu`] inside
-//!   [`GpuContext::with_error_scopes`] instead: it can create resources, record and submit work,
-//!   and nothing else. Resources themselves (`Texture`, `Buffer`, pipelines) are plain values.
+//!   never pops (`mem::forget`) or replace the device-lost callback, and every sink error would
+//!   silently vanish. Co-users get [`ScopedGpu`] inside [`GpuContext::with_error_scopes`]
+//!   instead: it can create resources, record and submit work, and nothing else, and only on
+//!   the thread that opened the scopes (it is `!Send` and `!Sync`). Resources themselves
+//!   (`Texture`, `Buffer`, pipelines) are plain values; what a co-user does with them after the
+//!   closure returns runs outside any scope and is only counted.
+//! * **Destroying is loud, not prevented.** Any holder of the `Arc<GpuContext>` can call
+//!   [`GpuContext::destroy`]; every later call on the context, its sinks and registries then
+//!   returns [`GpuError::DeviceLost`]. Hand a co-user that must not end the device for everyone
+//!   something narrower than the context.
+//! * **Device loss comes only from the device-lost callback**, never from the text of an error
+//!   (an ordinary validation error cannot mark the shared context lost).
 //! * **One handler, owned by the context.** Installed at creation by every constructor; counts
 //!   uncaptured errors ([`GpuContext::uncaptured_error_count`]) instead of wgpu's default (panic).
 //! * **Compute tier.** [`GpuContext::new_negotiated`] asks the adapter for compute shaders and
@@ -79,34 +87,19 @@ impl fmt::Display for GpuError {
 impl std::error::Error for GpuError {}
 
 fn map_wgpu_error(err: wgpu::Error, lost: &OnceLock<String>) -> GpuError {
+    // Loss comes only from the device-lost callback (the caller polls first). The error text is
+    // never trusted for it: wgpu prefixes almost every message with `In Device::...` and embeds
+    // resource labels, so an ordinary validation error ("... has been destroyed", a co-user's
+    // label "device lost") would otherwise mark the SHARED context lost for good (BAD ACTOR
+    // 8.3c C-01).
     if let Some(reason) = lost.get() {
         return GpuError::DeviceLost(reason.clone());
     }
     match err {
         wgpu::Error::OutOfMemory { source } => GpuError::OutOfMemory(source.to_string()),
-        wgpu::Error::Validation { description, .. } => {
-            if is_device_lost_message(&description) {
-                let _ = lost.set(description.clone());
-                GpuError::DeviceLost(description)
-            } else {
-                GpuError::Validation(description)
-            }
-        }
-        wgpu::Error::Internal { description, .. } => {
-            if is_device_lost_message(&description) {
-                let _ = lost.set(description.clone());
-                GpuError::DeviceLost(description)
-            } else {
-                GpuError::Internal(description)
-            }
-        }
+        wgpu::Error::Validation { description, .. } => GpuError::Validation(description),
+        wgpu::Error::Internal { description, .. } => GpuError::Internal(description),
     }
-}
-
-fn is_device_lost_message(msg: &str) -> bool {
-    let lower = msg.to_ascii_lowercase();
-    lower.contains("device")
-        && (lower.contains("lost") || lower.contains("destroyed") || lower.contains("invalid"))
 }
 
 /// Options for constructing a shared [`GpuContext`].
@@ -166,7 +159,10 @@ pub struct GpuCapabilities {
     pub tier: ComputeTier,
     /// What the adapter alone could have given (equal to `tier` unless the caller capped it).
     pub adapter_tier: ComputeTier,
-    /// Why the adapter does not offer [`ComputeTier::Compute`] (`None` when it does).
+    /// Why this context is not [`ComputeTier::Compute`] although compute was asked for: the
+    /// adapter cannot (then `adapter_tier` is `GraphicsOnly` too) or the requested limits
+    /// ([`GpuContextOptions::required_limits`]) are below the compute floor
+    /// ([`MIN_COMPUTE_INVOCATIONS`]). `None` when nothing refused compute.
     pub compute_refusal: Option<String>,
     /// The limits requested for the device (the device may report the same or tighter).
     pub limits: wgpu::Limits,
@@ -200,7 +196,39 @@ impl ErrorLog {
     }
 }
 
-/// Decides the tier for `adapter` (pure of the device, unit-tested through the constructors).
+/// Smallest compute limits [`ComputeTier::Compute`] promises: an 8x8 workgroup (what the
+/// kernels of this crate use), one storage texture and at least one workgroup per dimension.
+/// The WebGPU downlevel defaults are far above it; an adapter or an override below it is
+/// `GraphicsOnly` (BAD ACTOR 8.3c C-06).
+pub const MIN_COMPUTE_INVOCATIONS: u32 = 64;
+/// See [`MIN_COMPUTE_INVOCATIONS`].
+pub const MIN_COMPUTE_WORKGROUP_XY: u32 = 8;
+
+/// Why `limits` are too small for [`ComputeTier::Compute`] (`None` when they are enough). Pure,
+/// so odd adapter limits (zero, below downlevel) are unit-tested without a GPU.
+pub(crate) fn limits_compute_refusal(l: &wgpu::Limits) -> Option<String> {
+    if l.max_compute_invocations_per_workgroup < MIN_COMPUTE_INVOCATIONS
+        || l.max_compute_workgroup_size_x < MIN_COMPUTE_WORKGROUP_XY
+        || l.max_compute_workgroup_size_y < MIN_COMPUTE_WORKGROUP_XY
+        || l.max_compute_workgroup_size_z == 0
+        || l.max_compute_workgroups_per_dimension == 0
+        || l.max_storage_textures_per_shader_stage == 0
+    {
+        return Some(format!(
+            "compute limits too small (invocations {}, workgroup {}x{}x{}, workgroups per dimension {}, storage textures {}; \
+             need at least {MIN_COMPUTE_INVOCATIONS} invocations, {MIN_COMPUTE_WORKGROUP_XY}x{MIN_COMPUTE_WORKGROUP_XY}x1, 1, 1)",
+            l.max_compute_invocations_per_workgroup,
+            l.max_compute_workgroup_size_x,
+            l.max_compute_workgroup_size_y,
+            l.max_compute_workgroup_size_z,
+            l.max_compute_workgroups_per_dimension,
+            l.max_storage_textures_per_shader_stage,
+        ));
+    }
+    None
+}
+
+/// Why `adapter` cannot give [`ComputeTier::Compute`] (`None` when it can).
 fn adapter_compute_refusal(adapter: &wgpu::Adapter) -> Option<String> {
     let down = adapter.get_downlevel_capabilities();
     if !down.flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS) {
@@ -210,14 +238,7 @@ fn adapter_compute_refusal(adapter: &wgpu::Adapter) -> Option<String> {
     if !usages.contains(wgpu::TextureUsages::STORAGE_BINDING) {
         return Some("Rgba8Unorm is not usable as a storage texture".into());
     }
-    let l = adapter.limits();
-    if l.max_compute_invocations_per_workgroup == 0
-        || l.max_compute_workgroups_per_dimension == 0
-        || l.max_storage_textures_per_shader_stage == 0
-    {
-        return Some("adapter reports zero compute limits".into());
-    }
-    None
+    limits_compute_refusal(&adapter.limits()).map(|why| format!("adapter: {why}"))
 }
 
 /// Shared GPU context holding the `wgpu` instance, adapter, device, and queue.
@@ -336,10 +357,10 @@ impl GpuContext {
 
         let info = adapter.get_info();
 
-        let compute_refusal = adapter_compute_refusal(&adapter);
+        let mut compute_refusal = adapter_compute_refusal(&adapter);
         let adapter_tier =
             if compute_refusal.is_none() { ComputeTier::Compute } else { ComputeTier::GraphicsOnly };
-        let tier = if negotiate && options.max_tier != Some(ComputeTier::GraphicsOnly) {
+        let mut tier = if negotiate && options.max_tier != Some(ComputeTier::GraphicsOnly) {
             adapter_tier
         } else {
             ComputeTier::GraphicsOnly
@@ -354,6 +375,14 @@ impl GpuContext {
                 .or_worse_values_from(&adapter.limits())
                 .using_resolution(adapter.limits()),
         });
+        // The tier is a promise about the device that will exist, so it is checked against the
+        // limits finally requested (a caller's override included), not only the adapter's.
+        if tier == ComputeTier::Compute {
+            if let Some(why) = limits_compute_refusal(&required_limits) {
+                tier = ComputeTier::GraphicsOnly;
+                compute_refusal = Some(format!("requested limits: {why}"));
+            }
+        }
         let caps = GpuCapabilities {
             tier,
             adapter_tier,
@@ -423,7 +452,7 @@ impl GpuContext {
         &self,
         f: impl FnOnce(&ScopedGpu<'_>) -> Result<T, GpuError>,
     ) -> Result<T, GpuError> {
-        self.scoped(|| f(&ScopedGpu { ctx: self }))
+        self.scoped(|| f(&ScopedGpu::new(self)))
     }
 
     /// Asynchronous twin of [`Self::with_error_scopes`]: `f` runs synchronously between the push
@@ -437,7 +466,7 @@ impl GpuContext {
         let s_int = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
         let s_oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let s_val = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let res = f(&ScopedGpu { ctx: self });
+        let res = f(&ScopedGpu::new(self));
         // The pops take effect now, in LIFO order; only the answers are awaited.
         let val_fut = s_val.pop();
         let oom_fut = s_oom.pop();
@@ -459,8 +488,11 @@ impl GpuContext {
         }
         if res.is_err() {
             let _ = self.device.poll(wgpu::PollType::Poll);
-            self.check_device_lost()?;
         }
+        // A device lost while `f` ran (another thread's `destroy()`, a driver reset noticed by a
+        // poll inside `f`) means the work `f` submitted never ran: never report it as `Ok`
+        // (BAD ACTOR 8.3c C-11).
+        self.check_device_lost()?;
         res
     }
 
@@ -602,8 +634,20 @@ impl GpuContext {
 ///
 /// Compute entry points check the tier first: on a [`ComputeTier::GraphicsOnly`] context
 /// [`Self::create_compute_pipeline`] returns [`GpuError::Unsupported`] instead of reaching wgpu.
+///
+/// It is neither `Send` nor `Sync`: wgpu error scopes belong to one thread, so a call made from
+/// another thread (a `std::thread::scope` spawned inside the closure) would escape every scope,
+/// be counted by the context's handler and leave [`GpuContext::with_error_scopes`] returning
+/// `Ok` (BAD ACTOR 8.3c C-02).
 pub struct ScopedGpu<'a> {
     ctx: &'a GpuContext,
+    _one_thread: std::marker::PhantomData<*const ()>,
+}
+
+impl<'a> ScopedGpu<'a> {
+    fn new(ctx: &'a GpuContext) -> Self {
+        Self { ctx, _one_thread: std::marker::PhantomData }
+    }
 }
 
 impl ScopedGpu<'_> {
@@ -717,5 +761,58 @@ impl fmt::Debug for GpuContext {
             .field("device_type", &self.info.device_type)
             .field("tier", &self.caps.tier)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{limits_compute_refusal, map_wgpu_error, MIN_COMPUTE_INVOCATIONS};
+    use std::sync::OnceLock;
+
+    /// Odd adapter limits (zero, below downlevel) cannot be faked on lavapipe; the decision is a
+    /// pure function of the limits, tested here (BAD ACTOR 8.3c C-06).
+    #[test]
+    fn compute_floor_on_odd_limits() {
+        assert_eq!(limits_compute_refusal(&wgpu::Limits::downlevel_defaults()), None);
+        assert_eq!(limits_compute_refusal(&wgpu::Limits::default()), None);
+        assert!(limits_compute_refusal(&wgpu::Limits::downlevel_webgl2_defaults()).is_some());
+        let base = wgpu::Limits::downlevel_defaults();
+        let cases: [fn(&mut wgpu::Limits); 7] = [
+            |l| l.max_compute_invocations_per_workgroup = 0,
+            |l| l.max_compute_invocations_per_workgroup = MIN_COMPUTE_INVOCATIONS - 1,
+            |l| l.max_compute_workgroup_size_x = 4,
+            |l| l.max_compute_workgroup_size_y = 0,
+            |l| l.max_compute_workgroup_size_z = 0,
+            |l| l.max_compute_workgroups_per_dimension = 0,
+            |l| l.max_storage_textures_per_shader_stage = 0,
+        ];
+        for (i, edit) in cases.iter().enumerate() {
+            let mut l = base.clone();
+            edit(&mut l);
+            assert!(limits_compute_refusal(&l).is_some(), "case {i}");
+        }
+        // Exactly at the floor is enough.
+        let mut l = base;
+        l.max_compute_invocations_per_workgroup = MIN_COMPUTE_INVOCATIONS;
+        l.max_compute_workgroup_size_x = 8;
+        l.max_compute_workgroup_size_y = 8;
+        l.max_compute_workgroup_size_z = 1;
+        l.max_compute_workgroups_per_dimension = 1;
+        l.max_storage_textures_per_shader_stage = 1;
+        assert_eq!(limits_compute_refusal(&l), None);
+    }
+
+    /// C-01: error text never sets the lost flag.
+    #[test]
+    fn error_text_never_marks_the_device_lost() {
+        let lost = OnceLock::new();
+        for text in ["In Device::create_bind_group: texture has been destroyed", "device lost", "Device is invalid"] {
+            let err = wgpu::Error::Validation { source: Box::new(std::fmt::Error), description: text.into() };
+            assert!(matches!(map_wgpu_error(err, &lost), super::GpuError::Validation(_)), "{text}");
+            assert!(lost.get().is_none(), "{text}");
+        }
+        let _ = lost.set("Destroyed: gone".to_string());
+        let err = wgpu::Error::Validation { source: Box::new(std::fmt::Error), description: "x".into() };
+        assert!(matches!(map_wgpu_error(err, &lost), super::GpuError::DeviceLost(_)));
     }
 }
