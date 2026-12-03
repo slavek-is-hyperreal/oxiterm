@@ -39,3 +39,12 @@ Commit: 174c6d1 on branch `ba-s83c` (docs follow-up after it).
 - Adapters with odd limits (zero, below downlevel): covered by the pure `compute_floor_on_odd_limits`, not by a real adapter.
 - `oxiterm-gui` (C-10): compiled, not run. A window on the real display is not allowed on this machine.
 - The R7 260X (RADV): not run in this round. Only lavapipe locally plus the GitHub `gpu` job.
+
+## Run on real hardware (2026-12-03, owner's request)
+
+AMD Radeon R7 260X (`AMD Radeon R7 200 Series (RADV BONAIRE)`, driver radv, Mesa 25.2.8), Vulkan, headless (no window, display untouched), `cargo test --release -p oxiterm-gpu -- --test-threads=1` at d0780ce with only the RADV ICD visible:
+
+- every non-golden test passes: lib 8/8, `bad_actor_52` 20/20 (5 long ones ignored as usual), `bad_actor_83c` 8/8, `compute_ctx` 14/14 (the 3x3 blur equals the CPU formula byte for byte on the real GPU), `cpu_compare` 7/7;
+- the golden tests stop by design on any adapter other than llvmpipe (`OXI_GPU_REQUIRED=1` turns that into a failure). With a temporary local override (not committed) that lets the comparison run on any adapter, all 8 golden comparisons pass within the same tolerance (`CHANNEL_TOLERANCE`, `MAX_DIFF_PERCENT`): counter, features, index, input, showcase, styles, and both 8.3c tier variants (forced GraphicsOnly and negotiated).
+
+Still not testable here: a real driver out-of-memory and a hardware reset during a frame.
