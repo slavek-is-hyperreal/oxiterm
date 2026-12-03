@@ -2,14 +2,46 @@
 
 Headless `wgpu` GPU sink for OxiUI (Phase 5, Stage 5.2).
 
-Renders an OxiUI `DisplayList` into an RGBA8 `FrameImage` (and PNG) without a window, using a custom GLES 3.0 / WebGL2-level pipeline (vertex + fragment shaders only, no compute shaders):
+Renders an OxiUI `DisplayList` into an RGBA8 `FrameImage` (and PNG) without a window, using a custom GLES 3.0 / WebGL2-level pipeline (vertex + fragment shaders only in the sink itself; the shared context can also be compute-capable, see Stage 8.3c below):
 
-- **Shared `GpuContext`** (`src/context.rs`): owns `wgpu::Instance`, `wgpu::Adapter`, `wgpu::Device`, and `wgpu::Queue` separately from `GpuSink` (`Arc<GpuContext>`), following OxiUI's *"one device, several users"* rule so future OxiScript GPU kernels (Stage 8.3b), 3D rendering (Stage 9.3), and window swapchains (Stage 5.3) share one device without CPU round-trips.
+- **Shared `GpuContext`** (`src/context.rs`): owns `wgpu::Instance`, `wgpu::Adapter`, `wgpu::Device`, and `wgpu::Queue` separately from `GpuSink` (`Arc<GpuContext>`), following OxiUI's *"one device, several users"* rule so OxiScript GPU kernels (Stages 8.3d/8.3e), 3D rendering (Stage 9.3), and window swapchains (Stage 5.3) share one device without CPU round-trips.
 - **Instanced SDF pipeline** (`src/shaders/sdf.wgsl`): solid fills, rounded-rect fills (`border-radius`), rounded-border background ring cutouts, and single / rounded / double border strokes with 1 px analytic edge anti-aliasing and crisp miter joins for sharp corners.
 - **Instanced glyph-atlas pipeline** (`src/shaders/glyph.wgsl`, `src/atlas.rs`): CPU-rasterized alpha masks (`swash`, quarter-pixel horizontal subpixel phases, synthetic bold/italic, `oxiterm-renderer` `Shaper` for clusters/ligatures) packed with `etagere` into an `R8Unorm` texture (grows up to 2048×2048 and flushes + resets cleanly on overflow).
 - **Hardware scissor clips**: `PushClip` / `PopClip` and `DisplayItem::Text { clip, .. }` intersect cleanly on a clip stack and drive `RenderPass::set_scissor_rect`.
 - **`CellGrid` support**: renders cell-grid overlays and legacy placeholders respecting `skip` trailers and wide Unicode characters.
 - **`Path` items**: deferred to Stage 5.6 (ignored in 5.2).
+
+## Compute-capable shared context (Stage 8.3c)
+
+```rust
+use std::sync::Arc;
+use oxiterm_gpu::{ComputeTier, GpuContext, GpuContextOptions, GpuSink, GpuTextureRegistry, TextureDraw, TextureUse};
+
+let ctx = Arc::new(GpuContext::new_negotiated(&GpuContextOptions::default())?);
+if ctx.tier() == ComputeTier::Compute {
+    let reg = GpuTextureRegistry::new(Arc::clone(&ctx));
+    let tex = reg.create(64, 64, TextureUse::Storage)?;
+    let view = reg.view(tex).unwrap();
+    ctx.with_error_scopes(|gpu| {
+        // gpu.create_shader_module(..), gpu.create_compute_pipeline(..)?, record a pass that writes
+        // `view` as texture_storage_2d<rgba8unorm, write>, gpu.submit([encoder.finish()]);
+        Ok(())
+    })?;
+    // The sink draws the texture on the same device: no CPU readback of the kernel output.
+    let mut sink = GpuSink::new(Arc::clone(&ctx), 1.0);
+    let draws = [TextureDraw { id: tex, dst: [0.0, 0.0, 64.0, 64.0] }];
+    let frame = sink.render_with_textures(&Default::default(), &reg, &draws, 64, 64)?;
+}
+# Ok::<(), oxiterm_gpu::GpuError>(())
+```
+
+- `GpuContext::new_negotiated[_async]` asks for compute shaders and `Rgba8Unorm` storage textures and falls back to `GraphicsOnly` (the exact 5.2 limits). `GpuContextOptions::max_tier` caps the result; `new_headless*` and `new_for_surface` stay `GraphicsOnly`. The tier is checked against the limits finally requested (a `required_limits` override included): below the compute floor (`context::MIN_COMPUTE_INVOCATIONS` = 64, an 8x8 workgroup, one storage texture) the context is `GraphicsOnly`. `capabilities()` says what was granted and why compute was refused.
+- **No raw device or queue.** `device()` and `queue()` are crate-private. A co-user gets a `ScopedGpu` inside `with_error_scopes` (or `with_error_scopes_async`): resource creation, command recording, submit, wait, and nothing that could replace the error handler, leak an error scope or destroy the device. `ScopedGpu` is `!Send` and `!Sync`: wgpu error scopes are per thread, so it cannot be used from a thread spawned inside the closure. Errors come back as `GpuError`; device loss is taken only from the device-lost callback, never from an error's text. Resources taken out of the closure are plain wgpu values: errors from using them later are only counted.
+- **One error handler, owned by the context**, installed by every constructor. wgpu's default handler panics; this one counts (`uncaptured_error_count()`, `last_uncaptured_error()`). Healthy use keeps the count at zero. This is a behaviour change for window code (5.3): an error outside any scope is counted, not fatal.
+- `destroy()` releases the device on purpose; every later call returns `GpuError::DeviceLost`. Any holder of the `Arc<GpuContext>` can call it (loud, not silent): do not hand the context itself to code that must not end the device for everyone. `readback_count()` counts GPU-to-CPU copies.
+- `GpuTextureRegistry`: generational `TextureId`s bound to their registry (another registry does not resolve them; a slot is retired instead of wrapping its generation), limits on count, bytes, size and `image::MAX_PIXELS` per registry (not a device-wide quota: `ScopedGpu` allocations are not counted), `Storage` textures only on a `Compute` context. The registry lock is never held while waiting for the GPU. `GpuSink::draw_textures` and `render_with_textures` draw registered textures with the image pipeline (`textureLoad`, nearest, alpha blended, exact 1:1).
+- Window code (`oxiterm-gui`) uses `surface_capabilities`, `configure_surface` and `present` instead of the raw device.
+- Open: browser `wgpu` versus a thin JS WebGPU bridge (size spike, `docs/roadmap/oxiscript.md` section 8.3c).
 
 ## Example CLI
 
@@ -47,7 +79,7 @@ Measured on Mesa `llvmpipe (LLVM 20.1.2, 256 bits)` software Vulkan (`Vulkan/Cpu
 
 ```bash
 # Unit, primitive, and CPU-vs-GPU differential tests (against oxiterm-fb)
-cargo test -p oxiterm-gpu --lib --test primitives --test cpu_compare
+cargo test -p oxiterm-gpu --lib --test primitives --test cpu_compare --test compute_ctx
 
 # Tolerance-based PNG golden tests (6 example pages)
 cargo test -p oxiterm-gpu --test golden

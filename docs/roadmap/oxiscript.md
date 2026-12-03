@@ -225,7 +225,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.2c | todo | — | Profiles v0 |
 | 8.3a | todo | — | Explicit SIMD |
 | 8.3b | todo | — | Auto-vectoriser v0 and layer-0 combinators |
-| 8.3c | todo | — | Compute-capable GpuContext |
+| 8.3c | in-progress (slice 1 merged 2026-12-03 with its BAD ACTOR round; browser size spike todo) | — | Compute-capable GpuContext |
 | 8.3d | todo | — | One source for CPU and GPU |
 | 8.3e | todo | — | Low-level `host:gpu`, `std/tensor`, AI demo |
 | 8.3f | todo | — | `std/json` with a GPU path |
@@ -269,6 +269,7 @@ Rebuilt 2026-12-02 from the status table (section 3.1) and `git branch --no-merg
 | [8.Bench](#s-8-bench) | OxiPerf harness v0 and `oxiperf.yml` on `main`; v0.1 todo |
 | [8.W2](#s-8-w2), [8.W2d](#s-8-w2d) | course v2 slices 0-2 merged (fb0b57a); drawing lessons being woven in |
 | [8.Blog](#s-8-blog) | merged 2026-12-01 (fde8d35); its BAD ACTOR round is not recorded yet |
+| [8.3c](#s-8-3c) | slice 1 built (R1 of the interleaved order): compute tier, `ScopedGpu`, texture registry, image pipeline; Opus BAD ACTOR done ([8.3c/bad-actor.md](../stages/8.3c/bad-actor.md), C-01..C-12 fixed on `ba-s83c`); browser size spike todo |
 
 ## 5. Roadmap
 
@@ -569,10 +570,14 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Gate: 25-loop corpus gives identical codes in debug and release; auto-vectorised code reaches at least 80% of hand-written `Simd` throughput; differential fuzz; BAD ACTOR. Depends on: 8.3a, [8.S4b](#s-8-s4) (or a minimal shared `Remark` type, [Q-SIMD-3](#q-simd)). Status: todo.
 
 <a id="s-8-3c"></a>
-#### 8.3c Compute-capable GpuContext (todo; owner of the stage is this roadmap)
+#### 8.3c Compute-capable GpuContext (in-progress: slice 1 built, browser spike todo; owner of the stage is this roadmap)
 
 - Scope in `oxiterm-gpu`: `ComputeTier{GraphicsOnly,Compute}`, `GpuCapabilities`, `new_negotiated[_async]` with `Limits::downlevel_defaults().or_worse_values_from(adapter)`, public `with_error_scopes` and async twin, no raw `device()/queue()` exposure, context-owned uncaptured-error handler and counter, `GpuTextureRegistry` and `image_pipeline`; browser `wgpu` versus a thin JS WebGPU bridge decided by a one-day size spike ([Q-SIMD-5](#q-simd)) [R4-03]. The sink side (5.2 done, 5.3-5.7) is [oxiui.md](oxiui.md#s-5-3); 5.3 must expose the device through this context without breaking this API.
-- Gate: lavapipe negotiates Compute and a compute shader writes an `Rgba8Unorm` storage texture drawn by `GpuSink` with zero readback matching a PNG golden; forced `GraphicsOnly` reproduces the 5.2 goldens; BAD ACTOR (handler replacement through every public API, `mem::forget` guard, OOM, device loss). Depends on: [5.2](oxiui.md#s-5-2) (done). Status: todo (`context.rs` still `pub(crate) with_error_scopes`).
+- Gate: lavapipe negotiates Compute and a compute shader writes an `Rgba8Unorm` storage texture drawn by `GpuSink` with zero readback matching a PNG golden; forced `GraphicsOnly` reproduces the 5.2 goldens; BAD ACTOR (handler replacement through every public API, `mem::forget` guard, OOM, device loss). Depends on: [5.2](oxiui.md#s-5-2) (done). Status: in-progress.
+- Slice 1 (R1, built on `gate/s83c`, API in `oxiterm-gpu/README.md`): `ComputeTier`, `GpuCapabilities`, `GpuContext::new_negotiated[_async]` (compute needs `COMPUTE_SHADERS`, `Rgba8Unorm` as a storage texture and non-zero compute limits; limits `downlevel_defaults().or_worse_values_from(adapter).using_resolution(adapter)`; `GpuContextOptions::max_tier` caps it; `new_headless` is unchanged and always `GraphicsOnly`), public `with_error_scopes` and `with_error_scopes_async` handing out a `ScopedGpu` (resource creation, submit, no handler/scope/destroy), `device()` and `queue()` no longer public (`oxiterm-gui` goes through `surface_capabilities`, `configure_surface`, `present`), a context-owned uncaptured-error handler with `uncaptured_error_count()` (the old default panicked), `destroy()`, a readback counter, `GpuTextureRegistry` (generational ids, limits on count, bytes and size) and the sink's `image_pipeline` (`GpuSink::draw_textures`, `render_with_textures`). The display-list item that names a texture is not built here: it belongs to [U.KernelDraw](oxiui.md#s-u-kerneldraw).
+- Proven on lavapipe (`oxiterm-gpu/tests/compute_ctx.rs`, `golden.rs`): Compute negotiated; a compute kernel (a 3x3 box blur on tightly packed RGBA8, clamp-to-edge, integer rounding `(sum + 4) / 9`, seeded generated input; the data layout the 8.S5 image-filter ports use, so round R2 swaps in their fixtures) fills an `Rgba8Unorm` storage texture, the sink draws it, exactly one readback (the final frame), byte-exact PNG golden written from a CPU formula; a context forced to `GraphicsOnly` and a negotiated one both reproduce the six 5.2 goldens; handler ownership, scope isolation (panic, nesting, forgotten futures and resources), registry limits, hostile draw lists, destroyed device on every entry point. `compile_fail` doctests prove `device()`, `queue()` and `ScopedGpu` handler/scope calls do not exist.
+- Not provable on lavapipe: a real driver out-of-memory (the oversized request is a `Validation` error before any allocation; the `OutOfMemory` mapping is the 5.2 path) and a hardware device loss (only `destroy()`); the R7 run is manual. wgpu's `unsafe` `as_hal` on a resource is the one escape hatch left.
+- **Open: browser size spike ([Q-SIMD-5](#q-simd), one day, not started).** Decide `wgpu` in the browser against a thin JS WebGPU bridge. The spike needs: (1) the wasm size of `oxiterm-gpu` built for `wasm32-unknown-unknown` with the `webgpu` backend (gzip and brotli, with `wasm-opt`), against a bridge prototype that exposes only what `ScopedGpu`, the registry and the image pipeline call; (2) whether the error-scope and uncaptured-error semantics of this crate hold on the JS side (`pushErrorScope`, `onuncapturederror`, `device.lost`) and which part stays behind the `GpuContext` API so the choice can be reversed; (3) the async path only (`new_negotiated_async`, `with_error_scopes_async`; no `block_on` in a browser); (4) the readback and `mapAsync` cost on the main thread. Local mode (a WASM core) waits on this.
 
 <a id="s-8-3d"></a>
 #### 8.3d One source for CPU and GPU (todo)
