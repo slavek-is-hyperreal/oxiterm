@@ -100,7 +100,7 @@ the BAD ACTOR round for any language-core change that follows from the list abov
   precise rule in the checker; no new reason code. A fifth bug, S5-R1-22 (field write through a narrowed `S | null` struct
   variable, `OXS-E0702`), was found by the F-4 tests and fixed. Regression tests: `oxiscript-lower/tests/s5_r1_findings.rs`
   (run, leak-free), `oxiscript-check/tests/s5_r1_narrowing.rs` (accept and must-reject).
-* **`stackblur`** (StackBlur 3.0.1, MIT, `processImageDataRGBA`): 101 generated images, output checksums and first pixels
+* **`stackblur`** (StackBlur 3.0.1, MIT, `processImageDataRGBA`): 110 generated images (nine of them are the shared fixtures in `tests/fixtures/`), output checksums and first pixels
   identical to the original under node. Non-blank, non-comment lines of the ported part: 239 in the original (tables included), 782 in the port, because the formatter prints a table one number per line (510 lines); without the two tables 205 against 272, ratio 1.33. Friction: S5-R1-21 (ring needs `next ?? self`), S5-R1-23 (no clamping float-to-byte conversion), S5-R1-24 (no `ToUint32`),
   S5-R1-25 (typed-array out-of-range reads are `NaN` in JS, a trap here). Ported without a gap-filling helper: no (helpers `nx`,
   `clampByte`, `scaled`, about 30 of the 272 lines, 11%). First-try compile errors of the port: 0. Run time: see the note below.

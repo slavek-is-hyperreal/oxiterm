@@ -841,3 +841,10 @@ export function imageDataRGBA(pixels: u8[], width: i32, height: i32, radius: i32
     }
   }
 }
+
+// Convenience form for callers that keep the input: a blurred copy.
+export function blur(pixels: u8[], width: i32, height: i32, radius: i32): u8[] {
+  const out = pixels.slice(0, pixels.length);
+  imageDataRGBA(out, width, height, radius);
+  return out;
+}
