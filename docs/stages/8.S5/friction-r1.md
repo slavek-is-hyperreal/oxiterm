@@ -257,8 +257,9 @@ shims and `oxiscript-abi/idl/`.
   `oxi check` ok, `oxi build` `OXS-E0702: getfield on a value of type ref S_3?, expected ref S_3` (four errors, the
   copy-on-write sequence of the struct was applied to the nullable slot). Not caused by the loop: the straight-line
   version fails the same way on the commit before this round.
-* Fixed in the lowering (`place_unique` unwraps the slot, runs the copy-on-write sequence and stores the result back as
-  nullable). Regression tests: `oxiscript-lower/tests/s5_r1_findings.rs`. A checker-accepts-but-lowering-rejects bug of
+* Fixed in the lowering: the copy-on-write sequence (`cow_with`) and the field-owner reads (`parent_read`) unwrap a nullable
+  place, work on the value and store back the nullable form. The same bug class in a variable captured by a closure (a cell)
+  and in a narrowed struct *field* of type `Inner | null` (`t.inner.v = 5`) was found by probing and fixed in the same place. Regression tests: `oxiscript-lower/tests/s5_r1_findings.rs`. A checker-accepts-but-lowering-rejects bug of
   this kind is exactly what the differential ports are meant to find; it needed a struct that is nullable and written to.
 
 ## S5-R1-23 no clamping conversion from a float to a byte

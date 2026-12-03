@@ -475,6 +475,10 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         reload: impl Fn(&mut Self) -> Option<ValueId>,
         store: impl Fn(&mut Self, ValueId) -> Option<()>,
     ) -> Option<ValueId> {
+        // a place of type `S | null` that the checker narrowed to `S` (it is written through) holds the nullable form:
+        // the copy-on-write sequence works on the unwrapped value, stores the copy back wrapped and returns it unwrapped
+        let wrapped = matches!(self.fb.ty(cur), It::Opt(_));
+        let cur = if wrapped { self.unwrap_parent(cur) } else { cur };
         let ty = self.fb.ty(cur).clone();
         let u = self.fb.emit1(Op::IsUnique { obj: cur }, It::Bool);
         let copy = self.new_block("cow_copy");
@@ -485,11 +489,13 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             els: tgt(copy, &[]),
         });
         self.start_block(copy);
-        let c = self.fb.emit1(Op::Clone { obj: cur }, ty);
+        let c = self.fb.emit1(Op::Clone { obj: cur }, ty.clone());
+        let c = if wrapped { self.fb.emit1(Op::Opt { val: c }, It::Opt(Box::new(ty))) } else { c };
         store(self, c)?;
         self.fb.term(Terminator::Br(tgt(ok, &[])));
         self.start_block(ok);
-        reload(self)
+        let r = reload(self)?;
+        Some(if wrapped { self.unwrap_parent(r) } else { r })
     }
 
     // ------------------------------------------------------------------ assignment forms

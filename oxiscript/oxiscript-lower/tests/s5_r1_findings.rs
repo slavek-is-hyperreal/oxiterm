@@ -13,32 +13,22 @@ fn expected(text: &str) -> Vec<&str> {
 /// `&&` / `?:`, loops, and a local narrowed to `null`.
 #[test]
 fn f1_equality_with_nullable_operands() {
-    let src = include_str!("fixtures/s5_r1/eq_nullable.oxs");
-    let want = include_str!("fixtures/s5_r1/eq_nullable.expected");
-    let mut p = Prog::new(src);
-    assert_eq!(p.log(), expected(want));
-    p.finish();
+    // `run_log` also checks leaks and Stub-runtime parity
+    run_log(include_str!("fixtures/s5_r1/eq_nullable.oxs"), &expected(include_str!("fixtures/s5_r1/eq_nullable.expected")));
 }
 
 /// F-2: `let x: T;` without an initialiser, assigned on every path (class, struct, union, closure, string, array;
 /// captured by a closure).
 #[test]
 fn f2_declaration_without_initialiser() {
-    let src = include_str!("fixtures/s5_r1/uninit_decl.oxs");
-    let want = include_str!("fixtures/s5_r1/uninit_decl.expected");
-    let mut p = Prog::new(src);
-    assert_eq!(p.log(), expected(want));
-    p.finish();
+    run_log(include_str!("fixtures/s5_r1/uninit_decl.oxs"), &expected(include_str!("fixtures/s5_r1/uninit_decl.expected")));
 }
 
 /// F-3 and F-4: narrowing that the checker now keeps across a field write in a closure or a loop must lower and run,
 /// including a struct field write through a variable narrowed from `S | null`.
 #[test]
 fn f3_f4_narrowing_survives_field_writes() {
-    let src = include_str!("fixtures/s5_r1/narrow_ok.oxs");
-    let mut p = Prog::new(src);
-    assert_eq!(p.log(), vec!["closureField 3 0 1", "outerGuard 5 0", "loopField 4 0 2", "structRoot 12 0"]);
-    p.finish();
+    run_log(include_str!("fixtures/s5_r1/narrow_ok.oxs"), &["closureField 3 0 1", "outerGuard 5 0", "loopField 4 0 2", "structRoot 12 0"]);
 }
 
 /// Writing a field of a nullable struct variable narrowed to non-null used to fail in the lowering (`OXS-E0702`).
@@ -70,4 +60,40 @@ export function main(log: Log): void {
 }
 "#;
     run_log(src, &["4 0 105 10 -1"]);
+}
+
+/// The same bug class through the other place kinds: a variable captured and written by a closure (a cell), and a
+/// struct field of type `Inner | null` narrowed and written through.
+#[test]
+fn write_through_narrowed_nullable_in_cells_and_fields() {
+    let src = r#"
+import { Log } from "host:log";
+struct S { n: i32; }
+struct Inner { v: i32; }
+struct T { inner: Inner | null; }
+function viaClosure(s: S | null): i32 {
+  if (s === null) {
+    return 0;
+  }
+  const g = (): void => {
+    s.n = 1;
+  };
+  g();
+  return s.n;
+}
+function viaField(t: T): i32 {
+  if (t.inner === null) {
+    return 0;
+  }
+  t.inner.v = 5;
+  t.inner.v += 1;
+  return t.inner.v;
+}
+export function main(log: Log): void {
+  const a: T = { inner: { v: 1 } };
+  const b: T = { inner: null };
+  log.write(2, `${viaClosure({ n: 5 })} ${viaClosure(null)} ${viaField(a)} ${viaField(b)} ${a.inner === null ? -1 : 0}`);
+}
+"#;
+    run_log(src, &["1 0 6 0 0"]);
 }

@@ -880,7 +880,7 @@ impl<'a> Verifier<'a> {
             Op::Null => {
                 want_results!(1);
                 // a managed non-null type is the placeholder of `let x: T;` (never read before it is assigned)
-                if !ty(&res[0]).is_managed() {
+                if !matches!(ty(&res[0]), Ty::Opt(_) | Ty::Ref(_) | Ty::Fn(_)) {
                     self.e(format!("{ctx}: `null` needs a nullable or reference result type"));
                 }
             }

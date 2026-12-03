@@ -78,7 +78,7 @@ export function main(): void {}
 took most of an hour). Workaround: initialise at the declaration (`const node = existing ?? new B();`).
 
 **Status: fixed in the lowering.** The variable had no slot because a non-null reference has no value to start from.
-It now starts as a null of its own type (the IR verifier accepts `null` typed as any managed type; definite assignment,
+It now starts as a null of its own type (the IR verifier accepts `null` typed as a non-null `ref` or `fn` type; definite assignment,
 already proven by the checker, guarantees it is never read before the first assignment, and releasing null is a no-op).
 Tests: `uninit_decl.oxs` in `oxiscript-lower/tests/fixtures/s5_r1/` (class, struct, union, closure, string, array,
 captured by a closure); an assignment that happens only inside a loop body stays `OXS-E0118` at the use after the loop
@@ -117,7 +117,7 @@ cannot, the discriminant is read-only `OXS-E0109`). Soundness kept and tested (`
 a closure or loop that rebinds the variable still loses the narrowing; a write to a narrowed struct field in a loop or in a
 closure called later still loses it; and a closure created while a struct-field fact holds no longer inherits it when the
 function writes that field (or calls a `mutating` method on the struct) anywhere, before or after the closure is created.
-That last case was already a hole for `mutating` calls before this round and is closed.
+That last case looks, by code inspection (not reproduced on the base commit), like it was already a hole for `mutating` calls before this round; it is closed.
 
 ### F-4. Null narrowing is lost after a loop whose body writes a field of another object (`OXS-E0105`)
 
