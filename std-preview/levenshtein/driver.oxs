@@ -1,0 +1,7 @@
+import { Log } from "host:log";
+import { Levenshtein } from "./levenshtein";
+
+export function main(log: Log): void {
+  const l = new Levenshtein();
+  log.write(2, `${l.distance("kitten", "sitting")}`);
+}

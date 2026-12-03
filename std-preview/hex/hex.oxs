@@ -1,0 +1,110 @@
+// Port of the browser build of hex-lite 1.5.0 (MIT, Ken Elkabany; upstream dist/hex-lite.mjs).
+// The `fast/` build of the same package is NOT ported: it writes with setUint32(s / 8, ...) where
+// s / 2 is meant, so its toUint8Array is wrong for 16 or more hex digits (see README.md).
+//
+// The original reads digit pairs with JS parseInt(pair, 16), which is lenient: it skips leading
+// whitespace, accepts a sign and a "0x" prefix, stops at the first non-digit and returns NaN
+// (stored as 0 in a Uint8Array) when there is no digit. The port reproduces that.
+
+import { join } from "std/array";
+
+const DIGITS: string = "0123456789abcdef";
+
+// UTF-16 code units of a string (a code point above U+FFFF is a surrogate pair).
+function utf16(s: string): u32[] {
+  const out: u32[] = [];
+  for (const cp of s.chars()) {
+    if (cp >= 65536u32) {
+      const v = cp - 65536u32;
+      out.push(55296u32 + (v >> 10u32));
+      out.push(56320u32 + (v & 1023u32));
+    } else {
+      out.push(cp);
+    }
+  }
+  return out;
+}
+
+// JS whitespace (WhiteSpace and LineTerminator of ECMAScript)
+function isJsSpace(c: u32): bool {
+  return (
+    (c >= 9u32 && c <= 13u32) ||
+    c === 32u32 ||
+    c === 160u32 ||
+    c === 5760u32 ||
+    (c >= 8192u32 && c <= 8202u32) ||
+    c === 8232u32 ||
+    c === 8233u32 ||
+    c === 8239u32 ||
+    c === 8287u32 ||
+    c === 12288u32 ||
+    c === 65279u32
+  );
+}
+
+// value of a hex digit unit, or -1
+function digitValue(c: u32): i32 {
+  if (c >= 48u32 && c <= 57u32) {
+    return (c - 48u32) as i32;
+  }
+  if (c >= 97u32 && c <= 102u32) {
+    return (c - 87u32) as i32;
+  }
+  if (c >= 65u32 && c <= 70u32) {
+    return (c - 55u32) as i32;
+  }
+  return -1;
+}
+
+// parseInt(units, 16) as a JS Uint8Array element sees it (NaN becomes 0, a value wraps modulo 256).
+function parseInt16AsByte(u: u32[]): u8 {
+  let i = 0;
+  while (i < u.length && isJsSpace(u[i])) {
+    i++;
+  }
+  let neg = false;
+  if (i < u.length && (u[i] === 43u32 || u[i] === 45u32)) {
+    neg = u[i] === 45u32;
+    i++;
+  }
+  if (i + 1 < u.length && u[i] === 48u32 && (u[i + 1] === 120u32 || u[i + 1] === 88u32)) {
+    i += 2;
+  }
+  let v: i32 = 0;
+  let seen = false;
+  while (i < u.length) {
+    const d = digitValue(u[i]);
+    if (d < 0) {
+      break;
+    }
+    v = v * 16 + d;
+    seen = true;
+    i++;
+  }
+  if (!seen) {
+    return 0u8;
+  }
+  const signed = neg ? 0 - v : v;
+  return (signed & 255) as u8;
+}
+
+export function fromUint8Array(bytes: u8[]): string {
+  const parts: string[] = [];
+  for (const v of bytes) {
+    const n = v as i32;
+    parts.push(DIGITS.slice(n >> 4, (n >> 4) + 1) + DIGITS.slice(n & 15, (n & 15) + 1));
+  }
+  return join(parts, "");
+}
+
+export function toUint8Array(s: string): Result<u8[], string> {
+  const u = utf16(s);
+  if (u.length % 2 > 0) {
+    return Err(`invalid hex:${s}`);
+  }
+  const bytes: u8[] = [];
+  for (let i = 0; i < u.length; i += 2) {
+    bytes.push(parseInt16AsByte(u.slice(i, i + 2)));
+  }
+  return Ok(bytes);
+}

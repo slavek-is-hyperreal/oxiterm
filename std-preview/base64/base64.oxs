@@ -1,0 +1,172 @@
+// Port of base64-js 1.5.1 (MIT, Jameson Little). See upstream/ and README.md.
+// The original decodes through charCodeAt (UTF-16 units) and treats a character that is not
+// in the alphabet as the value 0 (`undefined << n` is 0 in JS). The port does the same.
+
+import { fill, join } from "std/array";
+
+const CODE: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+// LOOKUP[i] is the character of the 6-bit value i; REV_LOOKUP maps a UTF-16 unit back (0 if unknown).
+const LOOKUP: string[] = makeLookup();
+const REV_LOOKUP: u32[] = makeRevLookup();
+
+function makeLookup(): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < 64; i++) {
+    out.push(CODE.slice(i, i + 1));
+  }
+  return out;
+}
+
+function makeRevLookup(): u32[] {
+  const rev: u32[] = fill(0u32, 65536);
+  let i: u32 = 0u32;
+  for (const b of CODE.bytes()) {
+    rev[b as i32] = i;
+    i++;
+  }
+  // URL-safe base64, as Node.js does: '-' is 62 and '_' is 63.
+  rev[45] = 62u32;
+  rev[95] = 63u32;
+  return rev;
+}
+
+// UTF-16 code units of a string (a code point above U+FFFF is a surrogate pair), as charCodeAt sees it.
+function utf16(s: string): u32[] {
+  const out: u32[] = [];
+  for (const cp of s.chars()) {
+    if (cp >= 65536u32) {
+      const v = cp - 65536u32;
+      out.push(55296u32 + (v >> 10u32));
+      out.push(56320u32 + (v & 1023u32));
+    } else {
+      out.push(cp);
+    }
+  }
+  return out;
+}
+
+struct Lens {
+  validLen: i32;
+  placeHoldersLen: i32;
+}
+
+function getLens(b64: u32[]): Result<Lens, string> {
+  const len = b64.length;
+  if (len % 4 > 0) {
+    return Err("Invalid string. Length must be a multiple of 4");
+  }
+  // Trim off extra bytes after placeholder bytes are found
+  let validLen = len;
+  for (let i = 0; i < len; i++) {
+    if (b64[i] === 61u32) {
+      validLen = i;
+      break;
+    }
+  }
+  const placeHoldersLen = validLen === len ? 0 : 4 - (validLen % 4);
+  return Ok({ validLen: validLen, placeHoldersLen: placeHoldersLen });
+}
+
+// base64 is 4/3 + up to two characters of the original data
+function byteLengthOf(validLen: i32, placeHoldersLen: i32): i32 {
+  return ((validLen + placeHoldersLen) * 3) / 4 - placeHoldersLen;
+}
+
+export function byteLength(s: string): Result<i32, string> {
+  const lens = getLens(utf16(s))?;
+  return Ok(byteLengthOf(lens.validLen, lens.placeHoldersLen));
+}
+
+// `new Uint8Array(-1)` throws a RangeError in the original (input "===="); here an Err("range").
+export function toByteArray(s: string): Result<u8[], string> {
+  const b64 = utf16(s);
+  const lens = getLens(b64)?;
+  const validLen = lens.validLen;
+  const placeHoldersLen = lens.placeHoldersLen;
+  const size = byteLengthOf(validLen, placeHoldersLen);
+  if (size < 0) {
+    return Err("range");
+  }
+  const arr: u8[] = fill(0u8, size);
+  let curByte = 0;
+  // if there are placeholders, only get up to the last complete 4 chars
+  const len = placeHoldersLen > 0 ? validLen - 4 : validLen;
+  let i = 0;
+  for (; i < len; i += 4) {
+    const tmp: u32 =
+      (REV_LOOKUP[b64[i] as i32] << 18u32) |
+      (REV_LOOKUP[b64[i + 1] as i32] << 12u32) |
+      (REV_LOOKUP[b64[i + 2] as i32] << 6u32) |
+      REV_LOOKUP[b64[i + 3] as i32];
+    arr[curByte] = ((tmp >> 16u32) & 255u32) as u8;
+    curByte++;
+    arr[curByte] = ((tmp >> 8u32) & 255u32) as u8;
+    curByte++;
+    arr[curByte] = (tmp & 255u32) as u8;
+    curByte++;
+  }
+  if (placeHoldersLen === 2) {
+    const tmp: u32 = (REV_LOOKUP[b64[i] as i32] << 2u32) | (REV_LOOKUP[b64[i + 1] as i32] >> 4u32);
+    arr[curByte] = (tmp & 255u32) as u8;
+    curByte++;
+  }
+  if (placeHoldersLen === 1) {
+    const tmp: u32 =
+      (REV_LOOKUP[b64[i] as i32] << 10u32) |
+      (REV_LOOKUP[b64[i + 1] as i32] << 4u32) |
+      (REV_LOOKUP[b64[i + 2] as i32] >> 2u32);
+    arr[curByte] = ((tmp >> 8u32) & 255u32) as u8;
+    curByte++;
+    arr[curByte] = (tmp & 255u32) as u8;
+    curByte++;
+  }
+  return Ok(arr);
+}
+
+function tripletToBase64(num: u32): string {
+  return (
+    LOOKUP[((num >> 18u32) & 63u32) as i32] +
+    LOOKUP[((num >> 12u32) & 63u32) as i32] +
+    LOOKUP[((num >> 6u32) & 63u32) as i32] +
+    LOOKUP[(num & 63u32) as i32]
+  );
+}
+
+function encodeChunk(uint8: u8[], start: i32, end: i32): string {
+  const output: string[] = [];
+  for (let i = start; i < end; i += 3) {
+    const tmp: u32 =
+      (((uint8[i] as u32) << 16u32) & 16711680u32) +
+      (((uint8[i + 1] as u32) << 8u32) & 65280u32) +
+      ((uint8[i + 2] as u32) & 255u32);
+    output.push(tripletToBase64(tmp));
+  }
+  return join(output, "");
+}
+
+export function fromByteArray(uint8: u8[]): string {
+  const len = uint8.length;
+  const extraBytes = len % 3; // if we have 1 byte left, pad 2 bytes
+  const parts: string[] = [];
+  const maxChunkLength = 16383; // must be multiple of 3
+  // go through the array every three bytes, we'll deal with trailing stuff later
+  const len2 = len - extraBytes;
+  for (let i = 0; i < len2; i += maxChunkLength) {
+    parts.push(encodeChunk(uint8, i, i + maxChunkLength > len2 ? len2 : i + maxChunkLength));
+  }
+  // pad the end with zeros, but make sure to not forget the extra bytes
+  if (extraBytes === 1) {
+    const tmp = uint8[len - 1] as u32;
+    parts.push(LOOKUP[(tmp >> 2u32) as i32] + LOOKUP[((tmp << 4u32) & 63u32) as i32] + "==");
+  } else if (extraBytes === 2) {
+    const tmp = ((uint8[len - 2] as u32) << 8u32) + (uint8[len - 1] as u32);
+    parts.push(
+      LOOKUP[(tmp >> 10u32) as i32] +
+        LOOKUP[((tmp >> 4u32) & 63u32) as i32] +
+        LOOKUP[((tmp << 2u32) & 63u32) as i32] +
+        "=",
+    );
+  }
+  return join(parts, "");
+}
