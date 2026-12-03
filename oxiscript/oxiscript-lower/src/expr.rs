@@ -804,6 +804,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 let v = self.fb.emit1(Op::Const(Const::Int(val)), crate::types::num_ir(repr));
                 Opnd::borrowed(v)
             }
+            Some(Res::Discriminant { union }) if optional => self.optional_discriminant(e, obj, union),
             Some(Res::Discriminant { union }) => self.discriminant(e, obj, union),
             Some(Res::Builtin(b @ (Builtin::ArrayLength | Builtin::StrByteLength))) if optional => self.optional_builtin_member(e, obj, b),
             Some(Res::Builtin(Builtin::ArrayLength)) => {
@@ -1002,11 +1003,27 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
     /// `u.kind` of a discriminated union.
     fn discriminant(&mut self, e: &Expr, obj: &Expr, union: DefId) -> Opnd {
         let b = self.expr(obj);
+        let dt = self.ty_of(e.id);
+        self.discriminant_of(b, union, dt)
+    }
+
+    /// `u?.kind`: the discriminant of a nullable union, `null` when `u` is null.
+    fn optional_discriminant(&mut self, e: &Expr, obj: &Expr, union: DefId) -> Opnd {
+        let rt = self.ty_of(e.id);
+        let rt = self.cty(rt);
+        let dt = match self.kind(rt) {
+            TyKind::Nullable(i) => i,
+            _ => rt,
+        };
+        self.optional_chain(e, obj, move |fx, un| (fx.discriminant_of(un, union, dt), dt))
+    }
+
+    /// The discriminant (of language type `dt`) of the union value `b`; drops `b`.
+    fn discriminant_of(&mut self, b: Opnd, union: DefId, dt: Ty) -> Opnd {
         let Some(bv) = b.v else { return Opnd::void() };
         let tag = self.fb.emit1(Op::Tag { obj: bv }, It::U32);
         self.drop_o(b);
         let sig = self.lw.ck.unions[&union].clone();
-        let dt = self.ty_of(e.id);
         let rr = self.repr(dt).unwrap_or(It::I32);
         match rr {
             It::Str => {
@@ -1258,7 +1275,8 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
 
     /// `u.kind === "lit"` compares the tag directly.
     fn discr_compare(&mut self, op: BinOp, d: &Expr, l: &Expr) -> Option<Opnd> {
-        let ExprKind::Member { obj, .. } = &strip(d).kind else { return None };
+        // `u?.kind === "a"` goes through the general nullable comparison
+        let ExprKind::Member { obj, optional: false, .. } = &strip(d).kind else { return None };
         let Some(Res::Discriminant { union }) = self.res_of(strip(d).id) else { return None };
         let ExprKind::Lit(lit) = &strip(l).kind else { return None };
         let want = match &lit.kind {

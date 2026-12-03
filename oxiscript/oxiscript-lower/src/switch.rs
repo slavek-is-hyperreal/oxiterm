@@ -3,7 +3,7 @@
 
 use crate::fb::tgt;
 use crate::fx::{strip, Frame, Fx, Key, Opnd, Slot};
-use oxiscript_check::{CaseLabel, DefKind, Res, SwitchInfo, SwitchKind, TyKind};
+use oxiscript_check::{CaseLabel, DefKind, Res, SwitchInfo, SwitchKind, Ty, TyKind};
 use oxiscript_ir::{CmpOp, Const, Op, Terminator, Ty as It, ValueId};
 use oxiscript_syntax::visit::Visitor;
 use oxiscript_syntax::{Expr, ExprKind, LitKind, Stmt, SwitchExpr, SwitchStmt, UnOp};
@@ -88,6 +88,8 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         let skey = self.tmp_key();
         let s_expr = strip(scrut);
         let is_union = info.kind == SwitchKind::Union;
+        let sty = self.ty_of(s_expr.id);
+        let sty = self.cty(sty);
         let sv: ValueId = if is_union {
             let ExprKind::Member { obj, .. } = &s_expr.kind else {
                 self.unsupported("a union switch on this expression", scrut.span);
@@ -133,7 +135,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                         }
                     }
                 }
-            } else if matches!(info.kind, SwitchKind::Enum | SwitchKind::Int) {
+            } else if matches!(info.kind, SwitchKind::Enum | SwitchKind::Int) && !matches!(self.fb.ty(sv), It::Opt(_)) {
                 for (i, c) in clauses.iter().enumerate() {
                     for l in c.labels {
                         match self.const_label(l) {
@@ -164,7 +166,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             // if-chain over the labels in clause order
             for (i, c) in clauses.iter().enumerate() {
                 for (j, l) in c.labels.iter().enumerate() {
-                    let cond = self.label_test(&info, i, j, l, sv);
+                    let cond = self.label_test(&info, i, j, l, sv, sty);
                     let next = self.new_block("test");
                     self.terminate(Terminator::BrIf {
                         cond,
@@ -233,7 +235,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
     }
 
     /// Condition "the scrutinee matches label `j` of clause `i`".
-    fn label_test(&mut self, info: &SwitchInfo, i: usize, j: usize, l: &Expr, sv: ValueId) -> ValueId {
+    fn label_test(&mut self, info: &SwitchInfo, i: usize, j: usize, l: &Expr, sv: ValueId, sty: Ty) -> ValueId {
         match info.labels.get(i).and_then(|v| v.get(j)) {
             Some(CaseLabel::Null) => self.fb.emit1(Op::IsNull { val: sv }, It::Bool),
             Some(CaseLabel::Variant(v)) => {
@@ -245,15 +247,65 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 // a value label: compare for equality
                 let o = self.expr(l);
                 let Some(lv) = o.v else { return self.const_bool(false) };
-                let st = self.fb.ty(sv).clone();
-                let r = if st == It::Str {
-                    self.fb.emit1(Op::StrEq { a: sv, b: lv }, It::Bool)
-                } else {
-                    self.fb.emit1(Op::Cmp { op: CmpOp::Eq, a: sv, b: lv }, It::Bool)
-                };
+                let lty = self.ty_of(strip(l).id);
+                let lty = self.cty(lty);
+                let r = self.label_eq(sv, sty, lv, lty);
                 self.drop_o(o);
                 r
             }
+        }
+    }
+
+    /// `scrutinee === label` where either side may be `T | null` (a value label of a nullable switch is typed
+    /// `T | null` by the checker's coercion): null equals only null, otherwise the inner values are compared.
+    fn label_eq(&mut self, sv: ValueId, sty: Ty, lv: ValueId, lty: Ty) -> ValueId {
+        let (st, lt) = (self.fb.ty(sv).clone(), self.fb.ty(lv).clone());
+        let (s_opt, l_opt) = (matches!(st, It::Opt(_)), matches!(lt, It::Opt(_)));
+        if !s_opt && !l_opt {
+            return self.value_eq(sv, lv, &st);
+        }
+        let mut j = self.new_join(Some(It::Bool), Vec::new());
+        let cmp = self.new_block("lcmp");
+        if s_opt {
+            let snull = self.new_block("lsnull");
+            let ssome = self.new_block("lssome");
+            let isn = self.fb.emit1(Op::IsNull { val: sv }, It::Bool);
+            self.fb.term(Terminator::BrIf { cond: isn, then: tgt(snull, &[]), els: tgt(ssome, &[]) });
+            self.start_block(snull);
+            let r = if l_opt { self.fb.emit1(Op::IsNull { val: lv }, It::Bool) } else { self.const_bool(false) };
+            self.jump_join(&mut j, Some(r));
+            self.start_block(ssome);
+        }
+        if l_opt {
+            let lnull = self.new_block("llnull");
+            let isn = self.fb.emit1(Op::IsNull { val: lv }, It::Bool);
+            self.fb.term(Terminator::BrIf { cond: isn, then: tgt(lnull, &[]), els: tgt(cmp, &[]) });
+            self.start_block(lnull);
+            let f = self.const_bool(false);
+            self.jump_join(&mut j, Some(f));
+        } else {
+            self.fb.term(Terminator::Br(tgt(cmp, &[])));
+        }
+        self.start_block(cmp);
+        // unwrap through the checker types (a nullable scalar is a boxed reference in the IR)
+        let inner_of = |s: &Self, t: Ty| match s.kind(t) {
+            TyKind::Nullable(i) => i,
+            _ => t,
+        };
+        let (si, li) = (inner_of(self, sty), inner_of(self, lty));
+        let x = if s_opt { self.narrow(Opnd::borrowed(sv), sty, si).val() } else { sv };
+        let y = if l_opt { self.narrow(Opnd::borrowed(lv), lty, li).val() } else { lv };
+        let xt = self.fb.ty(x).clone();
+        let c = self.value_eq(x, y, &xt);
+        self.jump_join(&mut j, Some(c));
+        self.enter_join(&j).expect("join result")
+    }
+
+    fn value_eq(&mut self, a: ValueId, b: ValueId, t: &It) -> ValueId {
+        if *t == It::Str {
+            self.fb.emit1(Op::StrEq { a, b }, It::Bool)
+        } else {
+            self.fb.emit1(Op::Cmp { op: CmpOp::Eq, a, b }, It::Bool)
         }
     }
 
