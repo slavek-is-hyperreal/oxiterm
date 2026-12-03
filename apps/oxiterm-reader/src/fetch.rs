@@ -206,7 +206,7 @@ impl Budget {
     }
     fn take(&self) -> bool {
         self.0
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1))
             .is_ok()
     }
 }
@@ -227,7 +227,7 @@ impl Gate {
     }
     /// Takes a slot or fails with [`FetchError::Busy`].
     pub fn acquire(&self) -> Result<Permit<'_>, FetchError> {
-        let ok = self.cur.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| (v < self.max).then_some(v + 1));
+        let ok = self.cur.try_update(Ordering::SeqCst, Ordering::SeqCst, |v| (v < self.max).then_some(v + 1));
         match ok {
             Ok(_) => Ok(Permit(self)),
             Err(_) => Err(FetchError::Busy),

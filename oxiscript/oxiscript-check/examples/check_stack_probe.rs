@@ -1,5 +1,5 @@
 //! Native stack needed for the deepest parseable nestings.
-//! `cargo run -p oxiscript-check --example stack_probe -- <case> <stack_kb>` exits 0 when the
+//! `cargo run -p oxiscript-check --example check_stack_probe -- <case> <stack_kb>` exits 0 when the
 //! check completes on a thread with that stack (a stack overflow aborts the process).
 use oxiscript_check::{check_source, CheckOptions};
 

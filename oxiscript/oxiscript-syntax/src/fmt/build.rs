@@ -3,7 +3,7 @@
 use super::doc::{concat, group, if_break, indent, join, render_flat, text, Doc};
 use super::{comment_kind_is_line, FormatOptions};
 use crate::ast::*;
-use crate::lexer::is_invisible;
+use crate::lexer::{is_invisible, needs_escape};
 use crate::lexer::{Comment, CommentKind};
 
 pub(crate) struct Builder<'a> {
@@ -63,6 +63,9 @@ fn t(s: &str) -> Doc {
 pub(crate) fn quote_str(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('"');
+    // the raw character written just before (`None` after an escape): a variation selector
+    // stays raw only right after a visible raw character (`needs_escape`)
+    let mut prev: Option<char> = None;
     for c in s.chars() {
         match c {
             '\\' => o.push_str("\\\\"),
@@ -74,9 +77,14 @@ pub(crate) fn quote_str(s: &str) -> String {
             c if c.is_ascii_control() => {
                 o.push_str(&format!("\\x{:02x}", c as u32));
             }
-            c if is_invisible(c) => o.push_str(&format!("\\u{{{:x}}}", c as u32)),
-            c => o.push(c),
+            c if needs_escape(prev, c) => o.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c => {
+                o.push(c);
+                prev = Some(c);
+                continue;
+            }
         }
+        prev = None;
     }
     o.push('"');
     o
@@ -85,6 +93,8 @@ pub(crate) fn quote_str(s: &str) -> String {
 fn template_chunk(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     let mut it = s.chars().peekable();
+    // as in `quote_str`: the raw character written just before, `None` after an escape
+    let mut prev: Option<char> = None;
     while let Some(c) = it.next() {
         match c {
             '\\' => o.push_str("\\\\"),
@@ -95,11 +105,16 @@ fn template_chunk(s: &str) -> String {
             c if c.is_ascii_control() && c != '\n' && c != '\t' => {
                 o.push_str(&format!("\\x{:02x}", c as u32));
             }
-            c if c != '\n' && c != '\t' && is_invisible(c) => {
+            c if c != '\n' && c != '\t' && needs_escape(prev, c) => {
                 o.push_str(&format!("\\u{{{:x}}}", c as u32));
             }
-            c => o.push(c),
+            c => {
+                o.push(c);
+                prev = Some(c);
+                continue;
+            }
         }
+        prev = None;
     }
     o
 }

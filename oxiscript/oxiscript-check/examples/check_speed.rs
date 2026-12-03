@@ -1,6 +1,6 @@
 #![allow(clippy::format_push_string)]
 //! Checking speed on a large generated program (structs, unions, generics, closures, switches).
-//! `cargo run --release -p oxiscript-check --example speed -- [modules=2000]`
+//! `cargo run --release -p oxiscript-check --example check_speed -- [modules=2000]`
 use oxiscript_check::{check_source, CheckOptions};
 use std::time::Instant;
 
