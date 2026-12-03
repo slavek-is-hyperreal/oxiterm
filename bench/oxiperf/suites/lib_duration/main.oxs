@@ -1,0 +1,88 @@
+// OxiPerf lib_duration: the std-preview port of iso8601-duration 2.2.0 (imported as shipped) against the original.
+// run(n): n valid ISO 8601 duration strings from an xorshift32 stream (generated inside run() on both sides): any of
+// Y (< 30), M (< 12), W (< 8), D (< 28) and, after a T, H (< 24), M (< 60), S (< 60, half with a fraction ".N", N from 1 to 1000);
+// "P0D" when nothing was drawn. Each is parsed, then end() and toSeconds() run from a start instant of
+// 1600000000000 + (draw % 100000000) * 7 ms (UTC). The original has no formatter, so nothing is formatted.
+// Checksum: h = h * 31 + x over the low 32 bits of every end() result and of every toSeconds() result truncated to an integer.
+import { parse, end, toSeconds } from "./duration";
+
+class Rng {
+  s: u32;
+  constructor(seed: u32) {
+    this.s = seed;
+  }
+  next(): u32 {
+    let y = this.s;
+    y = y ^ (y << 13u32);
+    y = y ^ (y >> 17u32);
+    y = y ^ (y << 5u32);
+    this.s = y;
+    return y;
+  }
+}
+
+@host export function run(n: i32): u32 {
+  const rng = new Rng(2463534242u32);
+  let h: u32 = 0u32;
+  for (let i = 0; i < n; i++) {
+    const a = rng.next();
+    const b = rng.next();
+    const c = rng.next();
+    let date = "";
+    if ((a & 1u32) !== 0u32) {
+      date = `${date}${(a >> 4u32) % 30u32}Y`;
+    }
+    if ((a & 2u32) !== 0u32) {
+      date = `${date}${(a >> 9u32) % 12u32}M`;
+    }
+    if ((a & 4u32) !== 0u32) {
+      date = `${date}${(a >> 14u32) % 8u32}W`;
+    }
+    if ((a & 8u32) !== 0u32) {
+      date = `${date}${(a >> 19u32) % 28u32}D`;
+    }
+    let time = "";
+    if ((b & 2u32) !== 0u32) {
+      time = `${time}${(b >> 4u32) % 24u32}H`;
+    }
+    if ((b & 4u32) !== 0u32) {
+      time = `${time}${(b >> 9u32) % 60u32}M`;
+    }
+    if ((b & 8u32) !== 0u32) {
+      const frac = (b & 16u32) !== 0u32 ? `.${((b >> 18u32) % 1000u32) + 1u32}` : "";
+      time = `${time}${(b >> 14u32) % 60u32}${frac}S`;
+    }
+    let s = `P${date}`;
+    if (time.byteLength > 0) {
+      s = `${s}T${time}`;
+    }
+    if (s.byteLength === 1) {
+      s = "P0D";
+    }
+    const start: i64 = 1600000000000 + ((c % 100000000u32) as i64) * 7;
+    const d = parse(s);
+    switch (d.kind) {
+      case "ok": {
+        const e = end(d.value, start);
+        switch (e.kind) {
+          case "ok":
+            h = (h *% 31u32) +% ((e.value % 4294967296) as u32);
+          case "err":
+            h = (h *% 31u32) +% 5u32;
+        }
+        const t = toSeconds(d.value, start);
+        switch (t.kind) {
+          case "ok":
+            h = (h *% 31u32) +% (((t.value as i64) % 4294967296) as u32);
+          case "err":
+            h = (h *% 31u32) +% 5u32;
+        }
+      }
+      case "err":
+        h = (h *% 31u32) +% 3u32;
+    }
+  }
+  return h;
+}
+
+export function main(): void {}

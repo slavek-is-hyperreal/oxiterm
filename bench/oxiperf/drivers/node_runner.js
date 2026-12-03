@@ -2,9 +2,13 @@
 // OxiPerf Node driver. Usage: node node_runner.js <workload.js> <n> <warmup> <iters> <min_iter_ms>
 // Prints one JSON line (the child protocol shared by every executor).
 const [, , file, nArg, wArg, iArg, msArg] = process.argv;
-const { run } = require(require("path").resolve(file));
+const mod = require(require("path").resolve(file));
+const { run } = mod;
 const n = parseInt(nArg, 10), warmup = parseInt(wArg, 10), iters = parseInt(iArg, 10), minMs = parseFloat(msArg);
 const now = () => process.hrtime.bigint();
+// A workload that loads an ES module (the OxiPerf `lib_*` originals) exports `ready`, a Promise awaited before any timing.
+(mod.ready || Promise.resolve()).then(main).catch((e) => { console.error(e); process.exit(1); });
+function main() {
 let t0 = now();
 const expect = run(n);
 const cold = Number(now() - t0);
@@ -28,3 +32,4 @@ console.log(JSON.stringify({
   peak_rss_kib: ru.maxRSS, heap_used_kib: Math.round(process.memoryUsage().heapUsed / 1024),
   iter_ns: ns.map((x) => Math.round(x * 10) / 10),
 }));
+}

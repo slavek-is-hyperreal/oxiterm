@@ -135,7 +135,15 @@ pub fn compile_oxs(id: &str, reps: usize) -> Result<(Vec<u8>, Vec<f64>), String>
     let mut times = Vec::new();
     for _ in 0..reps {
         let t = Instant::now();
-        wasm = oxiscript_lower::compile_source(&src, &[], &oxiscript_lower::Options::default()).map_err(|e| format!("{id}: compile failed:\n{e}"))?;
+        wasm = if let Some(port) = workloads::lib_port(id) {
+            // a lib workload imports the std-preview port exactly as it ships (`import ... from "./<port>"`)
+            let psrc = workloads::port_source(port);
+            let mut loader = oxiscript_check::MapLoader([(port.to_string(), psrc)].into_iter().collect());
+            oxiscript_lower::compile_program("main", &src, &mut loader, &[], &oxiscript_lower::Options::default()).map(|o| o.wasm)
+        } else {
+            oxiscript_lower::compile_source(&src, &[], &oxiscript_lower::Options::default())
+        }
+        .map_err(|e| format!("{id}: compile failed:\n{e}"))?;
         times.push(t.elapsed().as_secs_f64() * 1e3);
     }
     Ok((wasm, times))
@@ -506,5 +514,13 @@ mod tests {
         assert_eq!(o.status.code(), Some(3));
         assert_eq!(String::from_utf8_lossy(&o.stdout), "out\n");
         assert_eq!(String::from_utf8_lossy(&o.stderr), "err\n");
+    }
+
+    #[test]
+    fn every_lib_workload_compiles_with_its_port() {
+        for w in workloads::WORKLOADS.iter().filter(|w| w.origin == workloads::Origin::Lib) {
+            let (wasm, _) = compile_oxs(w.id, 1).unwrap_or_else(|e| panic!("{e}"));
+            assert!(wasm.len() > 1000, "{}", w.id);
+        }
     }
 }

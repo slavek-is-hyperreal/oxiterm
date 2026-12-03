@@ -9,6 +9,8 @@ use std::path::Path;
 
 pub const BOOTSTRAP_RESAMPLES: usize = 10_000;
 pub const BASELINE: &str = "rust-native";
+/// The row that runs the ORIGINAL library of a `lib` workload (the baseline of the "port against original" section).
+pub const ORIGINAL: &str = "js-node";
 /// Minimum practical effect for an external cross-language claim (R18).
 pub const MPES: f64 = 0.10;
 
@@ -193,6 +195,16 @@ pub fn analyze(dir: &Path) -> Result<(), String> {
         statuses.dedup();
         let a = art.get(key);
         let w = crate::workloads::find(&key.0);
+        // `lib` workloads (std-preview port against the original library): ratio to the `js-node` row, which runs the original
+        let ratio_original = if row_digest_ok && w.is_some_and(|w| w.origin == crate::workloads::Origin::Lib) && key.1 != ORIGINAL {
+            groups.get(&(key.0.clone(), ORIGINAL.to_string())).map(|b| {
+                let r = stats::median(&pooled) / stats::median(&b.iter().flatten().copied().collect::<Vec<_>>());
+                let (rl, rh) = stats::bootstrap_ratio_ci(g, b, BOOTSTRAP_RESAMPLES, 3);
+                json!({ "ratio": r, "ci95": [rl, rh], "verdict": verdict(r, rl, rh) })
+            })
+        } else {
+            None
+        };
         rows.push(json!({
             "benchmark": key.0, "origin": w.map(|w| w.origin.as_str()), "engine": key.1, "language": m["language"], "track": m["track"], "n": m["n"], "runtime_mode": m["runtime_mode"],
             "invocations": g.len(), "iterations_per_invocation": g[0].len(), "excluded_invalid": excluded.get(key).copied().unwrap_or(0),
@@ -204,6 +216,7 @@ pub fn analyze(dir: &Path) -> Result<(), String> {
             "warmup_status": statuses.join("+"),
             "inner_reps_median": med(inner.get(key).map_or(&[][..], |v| v)),
             "ratio_vs_rust_native": ratio,
+            "ratio_vs_original": ratio_original,
             "fuel": m.get("fuel"), "wasm_pages": m.get("wasm_pages"),
             "peak_rss_mib_median": med(rss.get(key).map_or(&[][..], |v| v)).map(|k| k / 1024.0),
             "cold_process_ms_median": med(cold_proc.get(key).map_or(&[][..], |v| v)),
@@ -295,7 +308,7 @@ pub fn render(m: &Value, s: &Value) -> String {
     for w in crate::workloads::WORKLOADS {
         let _ = writeln!(o, "| {} | {} | {} | {} | {} | {} |", w.id, w.origin.as_str(), w.title, w.track.as_str(), w.n, w.n_meaning);
     }
-    let _ = writeln!(o, "\n`origin awfy` = Are We Fast Yet: the JavaScript twin is the **upstream file, vendored verbatim at a pinned commit** (`upstream/PIN`; Richards and DeltaBlue are fetched at run time from the same pinned commit instead, their licence is not verified); the Rust, C and OxiScript twins are our ports of the same algorithm because no upstream port exists (so they are not independent of the OxiScript author). `origin own` = our own workload, every twin written here, **reported separately and never a headline**. `base` = identical algorithm in every language (sources in `bench/oxiperf/suites/<id>/`); `stdlib` = each language's built-in hash map/set (the C row is absent: C has none). Every executor returns a u32 checksum and all must agree.\n## Tools\n\n| Tool | Version | Flags |\n|---|---|---|");
+    let _ = writeln!(o, "\n`origin awfy` = Are We Fast Yet: the JavaScript twin is the **upstream file, vendored verbatim at a pinned commit** (`upstream/PIN`; Richards and DeltaBlue are fetched at run time from the same pinned commit instead, their licence is not verified); the Rust, C and OxiScript twins are our ports of the same algorithm because no upstream port exists (so they are not independent of the OxiScript author). `origin own` = our own workload, every twin written here, **reported separately and never a headline**. `origin lib` = a std-preview port (8.S5) against the **original JavaScript library** it was ported from: the OxiScript twin is the port as it ships, the `js-node` twin runs the original (vendored under `std-preview/<port>/upstream/`) on the same deterministic input; reported in its own section (ratio to `js-node`), has no `rust-native` row and no geomean group. `base` = identical algorithm in every language (sources in `bench/oxiperf/suites/<id>/`); `stdlib` = each language's built-in hash map/set (the C row is absent: C has none). Every executor returns a u32 checksum and all must agree.\n## Tools\n\n| Tool | Version | Flags |\n|---|---|---|");
     for (name, t) in m["toolchains"].as_object().into_iter().flatten() {
         let ver = ["version", "crate_version", "status"].iter().find_map(|k| t.get(*k).filter(|v| !v.is_null())).map_or("-".to_string(), |v| v.to_string().trim_matches('"').to_string());
         let _ = writeln!(o, "| {name} | {ver} | {} |", t.get("flags").map_or(String::new(), |v| v.to_string().trim_matches('"').to_string()));
@@ -329,6 +342,25 @@ pub fn render(m: &Value, s: &Value) -> String {
     let _ = writeln!(o, "| origin | engine | benchmarks | geomean | min | max |\n|---|---|---:|---:|---:|---:|");
     for g in s["geomean_vs_rust_native"].as_array().into_iter().flatten() {
         let _ = writeln!(o, "| {} | {} | {} | {}x | {}x | {}x |", g["origin"].as_str().unwrap_or(""), g["engine"].as_str().unwrap_or(""), g["benchmarks"], sig(g["geomean"].as_f64().unwrap_or(f64::NAN)), sig(g["min"].as_f64().unwrap_or(f64::NAN)), sig(g["max"].as_f64().unwrap_or(f64::NAN)));
+    }
+    // `lib` workloads: the std-preview port against the original JavaScript library (the `js-node` row), ratio with its bootstrap interval.
+    let lib_rows: Vec<&Value> = rows.iter().filter(|r| r["origin"].as_str() == Some("lib") && !r["ratio_vs_original"].is_null()).collect();
+    if !lib_rows.is_empty() {
+        let _ = writeln!(o, "\n## Ports against the original libraries (`origin lib`)\n");
+        let _ = writeln!(o, "Each `lib_*` workload runs one std-preview port (OxiScript, engines as in the table above) and the **original JavaScript library** it was ported from (`{ORIGINAL}`, node, the vendored `std-preview/<port>/upstream/` files), on the same deterministic input with the same checksum. Ratio = engine median / `{ORIGINAL}` median with the 95% bootstrap interval of the ratio; above 1 the port is slower than the original. Node is a JIT with a very mature engine, so a ratio above 1 for the interpreter rows is expected; the `w2c2` and `wasmtime` rows are the ones that show what the port's code costs.\n");
+        let _ = writeln!(o, "| workload | engine | port median ms | original ({ORIGINAL}) median ms | port / original | verdict |\n|---|---|---:|---:|---|---|");
+        for r in lib_rows {
+            let rv = &r["ratio_vs_original"];
+            let bench = r["benchmark"].as_str().unwrap_or("");
+            let orig = rows.iter().find(|x| x["benchmark"] == bench && x["engine"] == ORIGINAL).and_then(|x| x["median_ms"].as_f64()).map_or("-".to_string(), sig);
+            let _ = writeln!(
+                o,
+                "| {} | {} | {} | {} | {:.2}x [{:.2}, {:.2}] | {} |",
+                bench, r["engine"].as_str().unwrap_or(""), sig(r["median_ms"].as_f64().unwrap_or(f64::NAN)), orig,
+                rv["ratio"].as_f64().unwrap_or(f64::NAN), rv["ci95"][0].as_f64().unwrap_or(f64::NAN), rv["ci95"][1].as_f64().unwrap_or(f64::NAN),
+                rv["verdict"].as_str().unwrap_or("-"),
+            );
+        }
     }
     // D-50: the cost of fuel metering = wasmi with metering over wasmi without it, per workload (medians, no interval).
     let med_of = |bench: &str, engine: &str| rows.iter().find(|r| r["benchmark"] == bench && r["engine"] == engine).and_then(|r| r["median_ms"].as_f64());

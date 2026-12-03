@@ -1,0 +1,53 @@
+// OxiPerf lib_hex: the std-preview port of hex-lite 1.5.0 (browser build, imported as shipped) against the original.
+// run(n): one 8192-byte buffer from an xorshift32 stream (generated once per call); for each of n chunks the first 8 bytes
+// are shifted by the chunk number, then fromUint8Array() encodes the chunk (16384 characters) and toUint8Array() decodes it again.
+// Checksum: h = h * 31 + x over the encoded length, every 8th encoded character, the decoded length and every 16th decoded byte.
+import { fromUint8Array, toUint8Array } from "./hex";
+
+class Rng {
+  s: u32;
+  constructor(seed: u32) {
+    this.s = seed;
+  }
+  next(): u32 {
+    let y = this.s;
+    y = y ^ (y << 13u32);
+    y = y ^ (y >> 17u32);
+    y = y ^ (y << 5u32);
+    this.s = y;
+    return y;
+  }
+}
+
+@host export function run(n: i32): u32 {
+  const rng = new Rng(2463534242u32);
+  const data: u8[] = [];
+  for (let i = 0; i < 8192; i++) {
+    data.push((rng.next() >> 24u32) as u8);
+  }
+  let h: u32 = 0u32;
+  for (let c = 0; c < n; c++) {
+    for (let j = 0; j < 8; j++) {
+      data[j] = ((data[j] as u32 + (c as u32)) & 255u32) as u8;
+    }
+    const enc = fromUint8Array(data);
+    const eb = enc.bytes();
+    h = (h *% 31u32) +% (eb.length as u32);
+    for (let k = 0; k < eb.length; k += 8) {
+      h = (h *% 31u32) +% (eb[k] as u32);
+    }
+    const r = toUint8Array(enc);
+    switch (r.kind) {
+      case "ok":
+        h = (h *% 31u32) +% (r.value.length as u32);
+        for (let k = 0; k < r.value.length; k += 16) {
+          h = (h *% 31u32) +% (r.value[k] as u32);
+        }
+      case "err":
+        h = (h *% 31u32) +% 7u32;
+    }
+  }
+  return h;
+}
+
+export function main(): void {}
