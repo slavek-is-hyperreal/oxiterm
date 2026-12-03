@@ -55,6 +55,15 @@
 //! let _ = ctx.with_error_scopes(|gpu| { let _g = gpu.push_error_scope(wgpu::ErrorFilter::Validation); Ok(()) });
 //! ```
 //!
+//! Positive control: the same scaffold compiles when the call exists, so the failures above are
+//! about the missing methods, not about the scaffold.
+//!
+//! ```no_run
+//! let ctx = oxiterm_gpu::GpuContext::new_headless().unwrap();
+//! let _ = ctx.with_error_scopes(|gpu| { let _ = gpu.limits(); Ok(()) });
+//! let _ = ctx.uncaptured_error_count();
+//! ```
+//!
 //! The one escape hatch is wgpu's own `unsafe` `as_hal` on a resource, which reaches the
 //! backend, not this crate's device handle.
 

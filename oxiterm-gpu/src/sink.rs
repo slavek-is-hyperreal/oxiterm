@@ -4,7 +4,8 @@
 //! and glyph fallback), [`DisplayItem::Text`] (both default monospace runs and shaped proportional
 //! runs with clusters/ligatures/bold/italic/underline), [`DisplayItem::CellGrid`], and
 //! [`DisplayItem::PushClip`]/[`DisplayItem::PopClip`] using two GLES 3.0 / WebGL2-compatible
-//! instanced pipelines (vertex + fragment only, no compute shaders).
+//! instanced pipelines plus the textured-quad image pipeline of Stage 8.3c (vertex + fragment only;
+//! compute lives in the shared context, not in the sink).
 //!
 //! `DisplayItem::Path` and `DisplayItem::Legacy` are ignored in Stage 5.2 (`Path` arrives in 5.6).
 

@@ -392,7 +392,7 @@ fn handler_is_context_owned_and_counts_what_no_scope_catches() {
     let _ = reg.read_rgba8(t).unwrap();
     let mut sink = GpuSink::new(Arc::clone(&ctx), 1.0);
     let _ = sink.render_cells(&DisplayList::new(), 4, 2).unwrap();
-    let _ = pollster::block_on(ctx.with_error_scopes_async(|_| Ok(()))).unwrap();
+    pollster::block_on(ctx.with_error_scopes_async(|_| Ok(()))).unwrap();
     assert_eq!(ctx.uncaptured_error_count(), 0);
     assert_eq!(ctx.last_uncaptured_error(), None);
 
@@ -427,7 +427,10 @@ fn a_panic_inside_a_scope_closure_pops_the_scopes() {
     // the next scope sees only its own errors.
     assert_eq!(ctx.uncaptured_error_count(), 0);
     assert_scopes_healthy(&ctx);
-    assert!(ctx.with_error_scopes(|gpu| Ok(drop(good_texture(gpu)))).is_ok(), "no stale error leaks in");
+    assert!(ctx.with_error_scopes(|gpu| {
+            drop(good_texture(gpu));
+            Ok(())
+        }).is_ok(), "no stale error leaks in");
 }
 
 #[test]
@@ -449,8 +452,9 @@ fn nested_scopes_each_catch_their_own_errors() {
 fn forgotten_values_do_not_poison_the_context() {
     let Some(ctx) = negotiated() else { return };
     // The only way to leak an error scope is a forgotten `ErrorScopeGuard`, which nobody outside
-    // the crate can create. What a co-user *can* forget: the async future (before and after one
-    // poll), resources, a registry, a sink.
+    // the crate can create. What a co-user *can* forget: the async future (never polled here; the
+    // scopes are pushed and popped synchronously inside its first poll, so a future forgotten
+    // after one poll holds no scope either), resources, a registry, a sink.
     std::mem::forget(ctx.with_error_scopes_async(|_| Ok::<(), GpuError>(())));
     let reg = GpuTextureRegistry::new(Arc::clone(&ctx));
     let _ = reg.create(16, 16, TextureUse::Sampled).unwrap();
@@ -468,7 +472,10 @@ fn forgotten_values_do_not_poison_the_context() {
 #[test]
 fn async_twin_behaves_like_the_sync_call() {
     let Some(ctx) = negotiated() else { return };
-    let ok = pollster::block_on(ctx.with_error_scopes_async(|gpu| Ok(drop(good_texture(gpu)))));
+    let ok = pollster::block_on(ctx.with_error_scopes_async(|gpu| {
+            drop(good_texture(gpu));
+            Ok(())
+        }));
     assert!(ok.is_ok());
     let bad = pollster::block_on(ctx.with_error_scopes_async(|gpu| {
         let _ = bad_texture(gpu);
@@ -531,5 +538,11 @@ fn destroyed_device_returns_device_lost_everywhere() {
     let r = sink.render_with_textures(&DisplayList::new(), &reg, &[TextureDraw { id: t, dst: [0.0, 0.0, 1.0, 1.0] }], 8, 8);
     assert!(matches!(r, Err(GpuError::DeviceLost(_))), "{r:?}");
     // Teardown of the registry after the loss must not panic.
+    let _ = reg.view(t);
+    assert!(reg.remove(t), "bookkeeping still works on a lost device");
     drop(reg);
+    assert!(
+        pollster::block_on(GpuContext::new_negotiated_async(&GpuContextOptions::default())).is_ok(),
+        "a fresh context is independent of the lost one"
+    );
 }
