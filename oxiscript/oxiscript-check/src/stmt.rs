@@ -686,6 +686,8 @@ impl<'a> Checker<'a> {
         let mut seen: HashSet<u32> = HashSet::new();
         let mut seen_keys: HashSet<String> = HashSet::new();
         let mut has_default = false;
+        // BA-5: the non-null values of an `enum | null` / `bool | null` scrutinee that the labels name
+        let mut nn_seen: HashSet<u32> = HashSet::new();
         for (exprs, is_default) in clauses {
             let mut ls = Vec::new();
             for l in *exprs {
@@ -780,6 +782,23 @@ impl<'a> Checker<'a> {
                                     self.err("OXS-E0116", l.span, &[("detail", "Duplicate case label")]);
                                 }
                             }
+                            if t == inner {
+                                match (self.tys.kind(inner).clone(), &strip_paren(l).kind) {
+                                    (TyKind::Bool, ExprKind::Lit(x)) => {
+                                        if let LitKind::Bool(b) = x.kind {
+                                            nn_seen.insert(u32::from(b));
+                                        }
+                                    }
+                                    (TyKind::Adt(d, _), _) if self.kind_of(d) == DefKind::Enum => {
+                                        if let Some(Res::EnumMember { def, index }) = self.mods[self.cm].out.res.get(&strip_paren(l).id).copied() {
+                                            if def == d {
+                                                nn_seen.insert(index);
+                                            }
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
                             ls.push(CaseLabel::Value);
                         }
                     }
@@ -808,6 +827,17 @@ impl<'a> Checker<'a> {
                 rows.push(Pat::Wild);
             }
             labels.push(ls);
+        }
+        if sc.kind == SwitchKind::Nullable {
+            let inner = sc.inner.unwrap_or(ERROR);
+            let total = match self.tys.kind(inner).clone() {
+                TyKind::Bool => 2,
+                TyKind::Adt(d, _) if self.kind_of(d) == DefKind::Enum => self.enums.get(&d).map_or(u32::MAX, |s| s.members.len() as u32),
+                _ => u32::MAX,
+            };
+            if total != u32::MAX && nn_seen.len() as u32 == total {
+                rows.push(Pat::Ctor(1, vec![]));
+            }
         }
         // narrowing per clause
         let mut narrow = Vec::new();
