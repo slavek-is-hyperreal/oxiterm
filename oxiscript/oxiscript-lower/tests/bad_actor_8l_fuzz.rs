@@ -11,7 +11,11 @@
 //!   the budget). From `OOM_STR` (the whole budget) the run must trap `out_of_memory` (`Tr::Oom`). In between
 //!   (`Env::ambig`) the outcome depends on allocator layout, so either the full run or `out_of_memory` with a
 //!   log that is a prefix of the model's is accepted, for each variant separately.
-//! * Outside that band every variant must match the model exactly; any other trap, a wrong trap kind, an
+//! * The band must not hide a leak or a plain/meta disagreement, so every program that touched it is run a
+//!   second time with `BIG_MIB` of memory (model re-made with that budget): there each variant must match
+//!   the model exactly (full log, zero live objects, or the predicted log-size trap); `out_of_memory` is a
+//!   failure. A leak that only shows as a memory shortage in the first run shows as a failure in the second.
+//! * Outside the band every variant must match the model exactly; any other trap, a wrong trap kind, an
 //!   `out_of_memory` below the band, a log that differs, or a leak is a failure.
 #[path = "../../../testsupport/fuzz_seed.rs"]
 mod fuzz_seed;
@@ -56,18 +60,20 @@ struct Env {
     ints: HashMap<String, i64>, strs: HashMap<String, String>, arrs: Vec<Vec<i64>>, arrv: HashMap<String, usize>,
     sts: HashMap<String, Stv>, cls: HashMap<String, usize>, clh: Vec<(i64, Vec<String>, Stv)>, fs: HashMap<String, String>,
     out: Vec<String>,
-    maxlen: usize, trap: Option<Tr>, ambig: bool,
+    maxlen: usize, trap: Option<Tr>, ambig: bool, oom_str: usize,
 }
 const LOG_MSG_LIMIT: usize = 65_536;
 const SAFE_STR: usize = 128 * 1024;
 const OOM_STR: usize = 16 * 1024 * 1024;
+/// Memory of the second run of a program that touched the band (MiB); its model's `out_of_memory` threshold.
+const BIG_MIB: u32 = 512;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tr { BadArg, Oom }
 /// The model built a string of `n` bytes: advance the resource model.
 fn note_len(env: &mut Env, n: usize) {
     env.maxlen = env.maxlen.max(n);
     if n > SAFE_STR { env.ambig = true; }
-    if n >= OOM_STR && env.trap.is_none() { env.trap = Some(Tr::Oom); }
+    if n >= env.oom_str && env.trap.is_none() { env.trap = Some(Tr::Oom); }
 }
 #[derive(PartialEq)]
 enum Flow { Next, Break, Cont, Ret }
@@ -353,9 +359,10 @@ fn summary(sc: &Scope) -> S {
     e
 }
 
+#[derive(Clone)]
 pub struct Prog8 { pub src_plain: String, pub src_meta: String, pub want: Vec<String>, pub trap: Option<Tr>, pub ambig: bool }
 
-fn make(seed: u64, nfuncs: usize) -> Prog8 {
+fn make(seed: u64, nfuncs: usize, oom_str: usize) -> Prog8 {
     let mut want = Vec::new();
     let mut plain = String::from(PRELUDE);
     let mut meta = String::from(PRELUDE);
@@ -374,7 +381,7 @@ fn make(seed: u64, nfuncs: usize) -> Prog8 {
         tail.push(St::Obs(summary(&sc)));
         fix_loops(&mut body);
         // a trap ends the whole program: later functions are emitted but not modelled
-        let mut env = Env { trap, ambig, ..Env::default() };
+        let mut env = Env { trap, ambig, oom_str, ..Env::default() };
         // loop variables are defined per iteration by the model through DeclI("__loopvar_*") which is never read: harmless.
         // the real loop variable is read via I::Var(k): give it a value that the emitted code also has (the iteration index).
         if trap.is_none() {
@@ -422,13 +429,18 @@ fn exec2(st: &[St], env: &mut Env) -> Flow {
 /// model knows (log lines written before it), or anything else (a failure whatever the model says).
 enum Run { Done(Vec<String>, i32), Limit(Tr, Vec<String>), Other(String) }
 
-fn super_run(src: &str) -> Run {
+fn super_run(src: &str) -> Run { super_run_in(src, None) }
+/// `mib`: memory (and a matching fuel budget) of the run; `None` = the host defaults.
+fn super_run_in(src: &str, mib: Option<u32>) -> Run {
     let r = std::panic::catch_unwind(|| {
         let wasm = match oxiscript_lower::compile_source(src, &interfaces(), &oxiscript_lower::Options::default()) {
             Ok(w) => w,
             Err(e) => return Run::Other(format!("REJECT {e}")),
         };
-        let env = env();
+        let env = match mib {
+            None => env(),
+            Some(m) => env_with_limits(oxiscript_runtime::Limits { max_memory_pages: m * 16, fuel_per_call: 4_000_000_000, ..oxiscript_runtime::Limits::default() }),
+        };
         let log = |env: &common::Env| -> Vec<String> { env.sink.lines().into_iter().map(|l| l.msg).collect() };
         match env.host.instantiate(&wasm, oxiscript_runtime::Grants::all()) {
             Ok(mut rt) => {
@@ -436,12 +448,12 @@ fn super_run(src: &str) -> Run {
                 match rt.deinit() { Ok(live) => Run::Done(l, live), Err(e) => Run::Other(format!("deinit {e}")) }
             }
             Err(e) => match &e {
-              oxiscript_runtime::Error::Trap(t) => match (t.guest_kind, &t.cause) {
-                (Some(k), _) if k.name() == "out_of_memory" => Run::Limit(Tr::Oom, log(&env)),
-                (None, oxiscript_runtime::TrapCause::HostBadArgument(m)) if m.contains("the limit is 65536") => Run::Limit(Tr::BadArg, log(&env)),
+                oxiscript_runtime::Error::Trap(t) => match (t.guest_kind, &t.cause) {
+                    (Some(k), _) if k.name() == "out_of_memory" => Run::Limit(Tr::Oom, log(&env)),
+                    (None, oxiscript_runtime::TrapCause::HostBadArgument(m)) if m.contains("the limit is 65536") => Run::Limit(Tr::BadArg, log(&env)),
+                    _ => Run::Other(format!("TRAP {e}")),
+                },
                 _ => Run::Other(format!("TRAP {e}")),
-              },
-              _ => Run::Other(format!("TRAP {e}")),
             },
         }
     });
@@ -466,7 +478,7 @@ fn judge(run: Run, p: &Prog8) -> Option<String> {
             None
         }
         Run::Limit(Tr::Oom, log) => {
-            if !p.ambig { return Some(format!("out_of_memory although no model string exceeded {SAFE_STR} bytes")); }
+            if p.trap != Some(Tr::Oom) && !p.ambig { return Some(format!("out_of_memory although no model string exceeded {SAFE_STR} bytes")); }
             let prefix = log.len() <= p.want.len() && same_log(&log, &p.want[..log.len()]);
             if !prefix { return Some(format!("out_of_memory with a log that is not a prefix of the model's: {}", mismatch(&log, &p.want))); }
             None
@@ -486,11 +498,18 @@ fn campaign(seeds: std::ops::Range<u64>, nfuncs: usize, name: &str) -> (usize, V
     let off = fuzz_seed::offset(name);
     for seed in seeds {
         let seed = seed + off;
-        let p = make(seed, nfuncs);
+        let p = make(seed, nfuncs, OOM_STR);
         total += nfuncs;
         if p.trap.is_some() || p.ambig { eprintln!("seed {seed}: model trap {:?}, ambiguous band {}", p.trap, p.ambig); }
         for (kind, src) in [("plain", &p.src_plain), ("meta", &p.src_meta)] {
             if let Some(e) = judge(super_run(src), &p) { fails.push(format!("seed {seed} {kind}: {e}\n{src}")); }
+        }
+        if p.ambig {
+            // second run with a budget the model's strings cannot exhaust: exact match required
+            let big = make(seed, nfuncs, (BIG_MIB as usize) << 20);
+            for (kind, src) in [("plain", &big.src_plain), ("meta", &big.src_meta)] {
+                if let Some(e) = judge(super_run_in(src, Some(BIG_MIB)), &Prog8 { ambig: false, ..big.clone() }) { fails.push(format!("seed {seed} {kind} at {BIG_MIB} MiB: {e}\n{src}")); }
+            }
         }
     }
     (total, fails)
@@ -532,6 +551,8 @@ fn limit_model_oracle() {
     match super_run(&big_mem) { Run::Limit(Tr::Oom, l) => assert_eq!(l, want), _ => panic!("expected out_of_memory") }
     assert_eq!(judge(super_run(&big_log), &p_bad), None);
     assert_eq!(judge(super_run(&big_mem), &p_oom), None);
+    // with the big budget the same program runs on (the second run of the campaign)
+    match super_run_in(&big_mem, Some(BIG_MIB)) { Run::Done(l, 0) => assert_eq!(l.len(), 2), _ => panic!("expected a full run at {BIG_MIB} MiB") }
     // the wrong prediction is reported
     assert!(judge(super_run(&big_log), &p_oom).is_some_and(|e| e.contains("HostBadArgument")));
     let p_none = Prog8 { trap: None, ambig: false, ..Prog8 { src_plain: String::new(), src_meta: String::new(), want: want.clone(), trap: None, ambig: false } };
