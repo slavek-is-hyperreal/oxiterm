@@ -48,3 +48,7 @@ there); they run in release and with `OXI_S5_FULL=1`.
 `oxi run` keeps at most 1000 lines and 64 KiB of log output per run and cuts a line at 1024 bytes, so large generated tests print a
 `name count checksum` line per group (the checksum is over the UTF-8 bytes of the group's case lines); the generators'
 `--verbose` flag prints every case instead.
+
+## Performance against the originals
+
+OxiPerf measures every port here against its original library under node (workloads `lib_<port>`, `bench/oxiperf/suites/lib_*/`): the OxiScript side imports the port from this directory, the node side runs `<port>/upstream/`. See `docs/bench/oxiperf.md` (origin `lib`).

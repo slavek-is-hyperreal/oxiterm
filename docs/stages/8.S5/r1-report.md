@@ -68,6 +68,7 @@ by design, announced) and in release (all six run, 3.9 s).
   0.11, colour 0.77 against 0.14, semver 1.3 against 0.26. Net of start-up and compile this is about 1.5x to 8x slower than
   V8 on these workloads; no number here is a benchmark (one machine, shared, three runs, best taken). A debug `oxi` is 100
   to 200 times slower than release ([S5-R1-18](friction-r1.md)). Proper numbers belong to an OxiPerf run.
+  **Update (2026-12-03, later):** performance against the originals is now measured by OxiPerf (`origin lib`, workloads `lib_levenshtein`, `lib_base64`, `lib_hex`, `lib_color`, `lib_semver`, `lib_duration`, `lib_stackblur`: each runs the port on every OxiScript engine and the original library under node on the same deterministic input with the same checksum; see [docs/bench/oxiperf.md](../../bench/oxiperf.md)). The rough whole-driver numbers above are superseded and kept only as the historical record.
 * **Compiler bugs found.** 0 miscompilations and 0 checker false accepts (not looked for systematically: the ports were the
   test). One compiler limit that rejects a valid program (array literals: one Wasm local per element,
   [S5-R1-06](friction-r1.md)). One upstream bug in the original (hex-lite `fast/`).

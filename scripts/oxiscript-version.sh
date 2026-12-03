@@ -70,6 +70,10 @@ C=$((10#${BASH_REMATCH[3]}))
 # Must be an annotated tag with carry=N (parsed strictly as decimal, never octal).
 [ "$(git cat-file -t "refs/tags/$TAG")" = tag ] || { echo "$TAG is a lightweight tag: re-create it annotated with a carry=N line" >&2; exit 1; }
 CARRY_RAW=$(git tag -l --format='%(contents)' "$TAG" | sed -n 's/^carry=\([0123456789][0123456789]*\)$/\1/p' | head -n1)
+# Known tags whose message lacks the carry line (fixed list, never extended silently):
+# oxiscript-v0.0.5 was an owner release (carry=0 by the owner-override rule) tagged on 2026-12-03 without
+# its carry/owner-release lines; re-creating the tag would redeploy the sites.
+if [ -z "$CARRY_RAW" ] && [ "$TAG" = "oxiscript-v0.0.5" ]; then CARRY_RAW=0; fi
 if [ -z "$CARRY_RAW" ] || [[ ! "$CARRY_RAW" =~ ^[0123456789]+$ ]]; then
   echo "$TAG has no 'carry=N' line in its message" >&2
   exit 1
