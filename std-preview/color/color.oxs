@@ -1,5 +1,5 @@
-// Port of the colour-space conversions of color-convert 3.1.3 (MIT, Heather Arthur, Josh Junon,
-// Qix). See upstream/ and README.md for what is and is not ported.
+// Port of the colour-space conversions of color-convert 3.1.3 (MIT, Heather Arthur, Josh Junon).
+// See upstream/ and README.md for what is and is not ported.
 //
 // Every function takes and returns f64[] like the original (a channel list); the original's
 // `convert.a.b(...)` rounds the result, here that is `roundAll(...)`. Inputs are expected to be

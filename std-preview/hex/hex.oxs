@@ -1,4 +1,4 @@
-// Port of the browser build of hex-lite 1.5.0 (MIT, Ken Elkabany; upstream dist/hex-lite.mjs).
+// Port of the browser build of hex-lite 1.5.0 (MIT, Len Boyette; upstream dist/hex-lite.mjs).
 // The `fast/` build of the same package is NOT ported: it writes with setUint32(s / 8, ...) where
 // s / 2 is meant, so its toUint8Array is wrong for 16 or more hex digits (see README.md).
 //
