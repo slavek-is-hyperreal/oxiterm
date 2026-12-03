@@ -830,7 +830,7 @@ function buildMedia(site, out) {
   const brandDir = path.join(HERE, 'shared/brand');
   for (const f of ['oxi-axolotl.svg', 'oxi-axolotl-small.svg']) files[f] = fs.readFileSync(path.join(brandDir, f));
   if (site === 'oxiui') {
-    for (const f of ['bell.json', 'toggle.riv']) files[f] = fs.readFileSync(path.join(HERE, 'shared/showcase', f));
+    for (const f of ['bell.json']) files[f] = fs.readFileSync(path.join(HERE, 'shared/showcase', f));
     // the vendored Lottie player (MIT) and its licence, from the server client's vendor directory
     for (const f of ['lottie_light.min.js', 'LICENSE-lottie-web.txt', 'rive.js', 'rive.wasm', 'LICENSE-rive-canvas.txt']) files[f] = fs.readFileSync(path.join(REPO, 'oxiterm-server/assets/vendor', f));
     // the four sample .riv files of the Rive demo (+ their licence note); the demo page points at them through riveDemoSource()

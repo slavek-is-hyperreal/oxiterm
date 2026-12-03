@@ -563,9 +563,11 @@
         "lottie": "Animacja Lottie",
         "lottieAlt": "Dzwoniący dzwonek, animacja Lottie",
         "lottieHint": "Gra sama.",
-        "rive": "Przełącznik proceduralny (miejsce na Rive)",
-        "riveAlt": "Przełącznik rysowany proceduralnie przez silnik; plik .riv to tymczasowy zalążek, nie prawdziwa grafika Rive",
-        "riveHint": "Kliknij przełącznik."
+        "rive": "Animacja Rive",
+        "riveAlt": "Rycerz: prawdziwy plik Rive (maszyna stanów) odtwarzany przez runtime Rive",
+        "riveWalk": "[ idź ]",
+        "riveStop": "[ stój ]",
+        "riveHint": "Przycisk zmienia wejście maszyny stanów."
       },
       "ssh": {
         "title": "Ta sama strona przez SSH",

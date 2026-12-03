@@ -186,7 +186,11 @@ function oxiui(ctx) {
     text('p', S('fx.bold'), 'font-weight: bold; margin-top: 1;') + text('p', S('fx.italic'), 'font-style: italic; margin-top: 0;') + text('p', S('fx.plain'), 'margin-top: 0;'));
   const svg = fxCard(S('fx.svg'), img('oxi-axolotl.svg', S('fx.svgAlt'), 19, 8, 'margin-top: 1;'));
   const lottie = fxCard(S('fx.lottie'), img('bell.json', S('fx.lottieAlt'), 16, 8, 'margin-top: 1;') + text('s-note', S('fx.lottieHint'), 'margin-top: 0;'));
-  const rive = fxCard(S('fx.rive'), img('toggle.riv', S('fx.riveAlt'), 14, 3, 'margin-top: 2;') + text('s-note', S('fx.riveHint'), 'margin-top: 1;'));
+  // a real Rive file played by the official runtime (U.Rive): the button flips a page-state key bound to the
+  // state machine's input, as in examples/demos/rive.thtml; cell clients get the header-parsed fallback
+  const riveImg = `<img src="${media.src('death_knight.riv')}" artboard="MC Main Artboard" state-machine="State Machine 1" rive-inputs="isMoving=fx_walk" fit="contain" alt="${tx(S('fx.riveAlt'))}" style="width: 14; height: 5; margin-top: 1;" />`;
+  const riveBtn = `<box style="flex-direction: row; margin-top: 1;" event-htmx="toggle:fx_walk"><text class="s-ok mono" style="width: 10; height: 1;" bind-show="fx_walk=false">${tx(S('fx.riveWalk'))}</text><text class="s-ok mono" style="width: 10; height: 1;" bind-show="fx_walk=true">${tx(S('fx.riveStop'))}</text></box>`;
+  const rive = fxCard(S('fx.rive'), riveImg + riveBtn + text('s-note', S('fx.riveHint'), 'margin-top: 1;'));
   if (mobile) parts.push(borders + colours + svg + lottie + rive);
   else {
     parts.push(row(borders + colours + svg.replace('margin-right: 1; ', ''), 'align-items: stretch;'));
