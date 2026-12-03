@@ -376,6 +376,8 @@ mod tests {
     /// R-01: a thread the OS refuses must not panic the readback (it did: `scope.spawn` panics
     /// with "failed to spawn thread", reproduced under `prlimit --nproc=1`). An impossible stack
     /// size makes every spawn fail the same way; the calling thread copies every band.
+    // The seam relies on a 4 EiB stack failing to map (64-bit Linux); elsewhere it may spawn.
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     #[test]
     fn r01_unpad_survives_refused_threads() {
         let (unpadded, padded, height) = (2048 * 4, 2048 * 4 + 256, 1024);

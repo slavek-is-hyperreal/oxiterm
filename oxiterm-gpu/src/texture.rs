@@ -37,8 +37,8 @@ pub struct RegistryLimits {
     pub max_textures: usize,
     /// Most bytes (width * height * 4, summed) alive at once. On top of that the registry keeps
     /// one readback staging buffer between [`GpuTextureRegistry::read_rgba8`] calls, at most
-    /// this large and freed when the last texture is removed; concurrent reads each allocate
-    /// their own while they run.
+    /// this large and freed when the last texture is removed (a read still running then may cache
+    /// its buffer once more); concurrent reads each allocate their own while they run.
     pub max_bytes: u64,
     /// Longest side of one texture.
     pub max_dim: u32,
