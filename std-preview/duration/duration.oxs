@@ -1,0 +1,337 @@
+// Port of iso8601-duration 2.2.0 (MIT, Tobias Lundin "tolu"): parse a PnYnMnWnDTnHnMnS duration and add it
+// to a date. See upstream/ and README.md.
+//
+// There is no Date in OxiScript, so a date is epoch milliseconds (i64) and this file carries the
+// small calendar arithmetic the original gets from `Date`. It follows the original's `end` step by
+// step, in UTC (the original uses the local zone of the machine). `toISOString` is the helper that
+// shows a date the way `Date.prototype.toISOString` does.
+//
+// The original's pattern is an unanchored regular expression, so a duration is found anywhere in
+// the text ("xxP1Dyy" parses as P1D); `parse` does the same without a regex engine.
+
+import { parseFloat } from "std/string";
+import { trunc, abs } from "std/math";
+
+const MS_PER_DAY: i64 = 86400000;
+const MAX_TIME: f64 = 8640000000000000.0;
+// marks a day count whose millisecond value would overflow: clipOk() rejects it like TimeClip
+const OUT_OF_RANGE: i64 = -9000000000000000000;
+
+export struct Duration {
+  years: f64;
+  months: f64;
+  weeks: f64;
+  days: f64;
+  hours: f64;
+  minutes: f64;
+  seconds: f64;
+}
+
+export function zeroDuration(): Duration {
+  return { years: 0.0, months: 0.0, weeks: 0.0, days: 0.0, hours: 0.0, minutes: 0.0, seconds: 0.0 };
+}
+
+// ---------------------------------------------------------------- parse
+
+function isDigit(c: u8): bool {
+  return c >= 48u8 && c <= 57u8;
+}
+
+// `\d+` at p: the end position, or p when there is no digit
+function digitsEnd(b: u8[], p: i32): i32 {
+  let q = p;
+  while (q < b.length && isDigit(b[q])) {
+    q++;
+  }
+  return q;
+}
+
+// `(\d+<unit>)?` (frac = false) or `(\d+(?:[.,]\d+)?<unit>)?` (frac = true) at p. Returns the end
+// position and sets text to the number text; -1 when the group is absent.
+function unitAt(s: string, b: u8[], p: i32, unit: u8, frac: bool, found: string[]): i32 {
+  const e1 = digitsEnd(b, p);
+  if (e1 === p) {
+    return -1;
+  }
+  if (e1 < b.length && b[e1] === unit) {
+    found.push(s.slice(p, e1));
+    return e1 + 1;
+  }
+  if (frac && e1 < b.length && b[e1] === 46u8) {
+    const e2 = digitsEnd(b, e1 + 1);
+    if (e2 > e1 + 1 && e2 < b.length && b[e2] === unit) {
+      found.push(s.slice(p, e2));
+      return e2 + 1;
+    }
+  }
+  return -1;
+}
+
+function replaceCommas(s: string): string {
+  const b = s.bytes();
+  let out = "";
+  let start = 0;
+  for (let i = 0; i < b.length; i++) {
+    if (b[i] === 44u8) {
+      out = out + s.slice(start, i) + ".";
+      start = i + 1;
+    }
+  }
+  return out + s.slice(start, b.length);
+}
+
+function numberOf(text: string): f64 {
+  const r = parseFloat(text);
+  switch (r.kind) {
+    case "ok":
+      return r.value;
+    case "err":
+      return 0.0;
+  }
+}
+
+// parse("P3Y6M4DT12H30M5S"); Err carries the RangeError message of the original
+export function parse(durationString: string): Result<Duration, string> {
+  const text = replaceCommas(durationString);
+  const b = text.bytes();
+  // first 'P' (the pattern is not anchored and every part after it is optional)
+  let p = -1;
+  for (let i = 0; i < b.length; i++) {
+    if (b[i] === 80u8) {
+      p = i;
+      break;
+    }
+  }
+  if (p < 0) {
+    return Err(`invalid duration: ${durationString}`);
+  }
+  p++;
+  // seven slots: years months weeks days hours minutes seconds; "" = absent
+  const slots: string[] = ["", "", "", "", "", "", ""];
+  const present: bool[] = [false, false, false, false, false, false, false];
+  const units: u8[] = [89u8, 77u8, 87u8, 68u8];
+  for (let k = 0; k < 4; k++) {
+    const found: string[] = [];
+    const e = unitAt(text, b, p, units[k], false, found);
+    if (e >= 0) {
+      slots[k] = found[0];
+      present[k] = true;
+      p = e;
+    }
+  }
+  if (p < b.length && b[p] === 84u8) {
+    p++;
+    const tunits: u8[] = [72u8, 77u8, 83u8];
+    for (let k = 0; k < 3; k++) {
+      const found: string[] = [];
+      const e = unitAt(text, b, p, tunits[k], true, found);
+      if (e >= 0) {
+        slots[4 + k] = found[0];
+        present[4 + k] = true;
+        p = e;
+      }
+    }
+  }
+  let somePresent = false;
+  for (const x of present) {
+    if (x) {
+      somePresent = true;
+    }
+  }
+  if (!somePresent) {
+    return Err(`invalid duration: ${durationString}`);
+  }
+  // a fraction is only allowed on the last present (smallest) unit
+  let fractionalIdx = -1;
+  for (let k = 0; k < 7; k++) {
+    if (fractionalIdx < 0 && slots[k].includes(".")) {
+      fractionalIdx = k;
+    }
+  }
+  if (fractionalIdx !== -1) {
+    let lastPresentIdx = -1;
+    for (let k = 0; k < 7; k++) {
+      if (present[k]) {
+        lastPresentIdx = k;
+      }
+    }
+    if (fractionalIdx !== lastPresentIdx) {
+      return Err("only the smallest unit can be fractional");
+    }
+  }
+  const v: f64[] = [];
+  for (let k = 0; k < 7; k++) {
+    v.push(present[k] ? numberOf(slots[k]) : 0.0);
+  }
+  return Ok({
+    years: v[0],
+    months: v[1],
+    weeks: v[2],
+    days: v[3],
+    hours: v[4],
+    minutes: v[5],
+    seconds: v[6],
+  });
+}
+
+// ---------------------------------------------------------------- calendar (what Date gives the original)
+
+function floorDiv(a: i64, b: i64): i64 {
+  const q = a / b;
+  return (a % b !== 0 && (a < 0) !== (b < 0)) ? q - 1 : q;
+}
+
+function floorMod(a: i64, b: i64): i64 {
+  return a - floorDiv(a, b) * b;
+}
+
+// days since 1970-01-01 of the proleptic Gregorian date; m is 1..12, d any integer (overflow is fine)
+function daysFromCivil(y: i64, m: i64, d: i64): i64 {
+  const yy = m <= 2 ? y - 1 : y;
+  const era = floorDiv(yy, 400);
+  const yoe = yy - era * 400;
+  const doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+  const doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 719468;
+}
+
+struct Civil {
+  y: i64;
+  m: i64;
+  d: i64;
+}
+
+function civilFromDays(days: i64): Civil {
+  const z = days + 719468;
+  const era = floorDiv(z, 146097);
+  const doe = z - era * 146097;
+  const yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  const y = yoe + era * 400;
+  const doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const mp = (5 * doy + 2) / 153;
+  const d = doy - (153 * mp + 2) / 5 + 1;
+  const m = mp < 10 ? mp + 3 : mp - 9;
+  return { y: m <= 2 ? y + 1 : y, m: m, d: d };
+}
+
+// MakeDay(year, month0, date) * msPerDay: month0 may be any integer
+function makeDays(year: i64, month0: i64, date: i64): i64 {
+  const y = year + floorDiv(month0, 12);
+  const m = floorMod(month0, 12) + 1;
+  return daysFromCivil(y, m, 1) + (date - 1);
+}
+
+// a JS argument (the sum is converted with ToIntegerOrInfinity) as an integer, or null when it
+// cannot stay a valid date (the original's Date becomes Invalid Date)
+function toInt(x: f64): i64 | null {
+  if (x !== x || abs(x) > 1e15) {
+    return null;
+  }
+  return trunc(x) as i64;
+}
+
+// days * msPerDay + time of day, or OUT_OF_RANGE when that cannot be a valid date
+function atDay(days: i64, tod: i64): i64 {
+  if (days > 200000000 || days < -200000000) {
+    return OUT_OF_RANGE;
+  }
+  return days * MS_PER_DAY + tod;
+}
+
+// TimeClip
+function clipOk(t: i64): bool {
+  return (t as f64) >= 0.0 - MAX_TIME && (t as f64) <= MAX_TIME;
+}
+
+// `end(duration, startDate)` in UTC: epoch milliseconds, or Err("Invalid Date")
+export function end(d: Duration, startMs: i64): Result<i64, string> {
+  const bad: Result<i64, string> = Err("Invalid Date");
+  const c0 = civilFromDays(floorDiv(startMs, MS_PER_DAY));
+  const tod = floorMod(startMs, MS_PER_DAY);
+  const dayOfMonth = c0.d;
+  // setDate(1), then setFullYear(getFullYear() + years)
+  const yearArg = toInt((c0.y as f64) + d.years);
+  if (yearArg === null) {
+    return bad;
+  }
+  let t = atDay(makeDays(yearArg, c0.m - 1, 1), tod);
+  if (!clipOk(t)) {
+    return bad;
+  }
+  // setMonth(getMonth() + months)
+  const c1 = civilFromDays(floorDiv(t, MS_PER_DAY));
+  const monthArg = toInt(((c1.m - 1) as f64) + d.months);
+  if (monthArg === null) {
+    return bad;
+  }
+  t = atDay(makeDays(c1.y, monthArg, 1), tod);
+  if (!clipOk(t)) {
+    return bad;
+  }
+  // days in that month, then setDate(min(dayOfMonth, daysInMonth) + days)
+  const c2 = civilFromDays(floorDiv(t, MS_PER_DAY));
+  const daysInMonth = makeDays(c2.y, c2.m, 1) - makeDays(c2.y, c2.m - 1, 1);
+  const minDay = dayOfMonth < daysInMonth ? dayOfMonth : daysInMonth;
+  const dateArg = toInt((minDay as f64) + d.days);
+  if (dateArg === null) {
+    return bad;
+  }
+  t = atDay(makeDays(c2.y, c2.m - 1, dateArg), tod);
+  if (!clipOk(t)) {
+    return bad;
+  }
+  // setMilliseconds(getMilliseconds() + seconds * 1000 + hoursInMs + minutesInMs): same evaluation order
+  const hoursInMs = d.hours * 3600.0 * 1000.0;
+  const minutesInMs = d.minutes * 60.0 * 1000.0;
+  const msArg = toInt(((tod % 1000) as f64) + d.seconds * 1000.0 + hoursInMs + minutesInMs);
+  if (msArg === null) {
+    return bad;
+  }
+  t = t - (tod % 1000) + msArg;
+  if (!clipOk(t)) {
+    return bad;
+  }
+  // weeks: setDate(getDate() + weeks * 7)
+  const c3 = civilFromDays(floorDiv(t, MS_PER_DAY));
+  const tod3 = floorMod(t, MS_PER_DAY);
+  const weekArg = toInt((c3.d as f64) + d.weeks * 7.0);
+  if (weekArg === null) {
+    return bad;
+  }
+  t = atDay(makeDays(c3.y, c3.m - 1, weekArg), tod3);
+  if (!clipOk(t)) {
+    return bad;
+  }
+  return Ok(t);
+}
+
+// toSeconds(duration, startDate) in UTC (no zone offset to correct for)
+export function toSeconds(d: Duration, startMs: i64): Result<f64, string> {
+  const e = end(d, startMs)?;
+  return Ok(((e - startMs) as f64) / 1000.0);
+}
+
+// ---------------------------------------------------------------- Date.prototype.toISOString
+
+function pad(n: i64, width: i32): string {
+  let s = n.toString();
+  while (s.byteLength < width) {
+    s = "0" + s;
+  }
+  return s;
+}
+
+// "2020-02-29T12:34:56.789Z" (years 0..9999) or "+010000-01-01T00:00:00.000Z" outside
+export function toISOString(ms: i64): string {
+  const c = civilFromDays(floorDiv(ms, MS_PER_DAY));
+  const tod = floorMod(ms, MS_PER_DAY);
+  let year = "";
+  if (c.y >= 0 && c.y <= 9999) {
+    year = pad(c.y, 4);
+  } else if (c.y < 0) {
+    year = "-" + pad(0 - c.y, 6);
+  } else {
+    year = "+" + pad(c.y, 6);
+  }
+  return `${year}-${pad(c.m, 2)}-${pad(c.d, 2)}T${pad(tod / 3600000, 2)}:${pad((tod / 60000) % 60, 2)}:${pad((tod / 1000) % 60, 2)}.${pad(tod % 1000, 3)}Z`;
+}

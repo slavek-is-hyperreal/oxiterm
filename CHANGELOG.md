@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### OxiScript (not released yet)
+- **`std-preview/` (stage 8.S5, round R1):** unstable ports of fastest-levenshtein, base64-js, hex-lite, color-convert (conversions), semver (core) and iso8601-duration, each tested against its original under node (about 14 000 compared results, `cargo test -p oxiscript-cli --test std_preview`). Not part of `std/*`, no compatibility promise. Friction log and health metrics: `docs/stages/8.S5/`.
+
 ### OxiUI (not released yet)
 - **Real Rive playback (U.Rive):** the GUI web client and local mode play real `.riv` files with the official runtime (`@rive-app/canvas` 2.50.0, MIT, vendored same-origin with its wasm, loaded lazily only when a `.riv` node is on screen, no CDN, no network from the runtime). New `<img>` attributes `artboard`, `state-machine`, `animation`, `fit` and `rive-inputs="Input=key"`: state-machine inputs follow page-state keys, so the App Server, `event-htmx` replies and OxiScript drive the animation; pointer events reach the state machine. Cell mode and SSH keep the procedural toggle. Security: `.riv` files are served only from the app directory (4 MiB cap) after a Rust header validator (`oxiterm_proto::riv`, fuzzed with mutated real samples), a bound key is never `_`-reserved or a password key, only booleans and numbers are sent, reduced motion / `OXITERM_STRICT_MOTION=1` show a static frame. Real samples in `examples/assets/rive/` (rive-runtime, MIT); demo page `examples/demos/rive.thtml`.
 

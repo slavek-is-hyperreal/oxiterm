@@ -1,0 +1,501 @@
+// Port of the colour-space conversions of color-convert 3.1.3 (MIT, Heather Arthur, Josh Junon).
+// See upstream/ and README.md for what is and is not ported.
+//
+// Every function takes and returns f64[] like the original (a channel list); the original's
+// `convert.a.b(...)` rounds the result, here that is `roundAll(...)`. Inputs are expected to be
+// in range (rgb 0..255, h 0..360, s/l/v/w/b 0..100), like the original's documentation.
+
+import { floor, min, max, pow, sqrt, atan2, cos, sin, PI, copysign } from "std/math";
+import { toRadix, toUpperAscii } from "std/string";
+
+const LAB_FT: f64 = pow(6.0 / 29.0, 3.0);
+
+// JS Math.round: halves round up (std/math `round` rounds ties to even); -0 for -0.5 <= x < 0.
+export function jsRound(x: f64): f64 {
+  const f = floor(x);
+  const r = x - f >= 0.5 ? f + 1.0 : f;
+  if (r === 0.0 && (x < 0.0 || copysign(1.0, x) < 0.0)) {
+    return copysign(0.0, -1.0);
+  }
+  return r;
+}
+
+export function roundAll(v: f64[]): f64[] {
+  return v.map((x: f64): f64 => jsRound(x));
+}
+
+function min3(a: f64, b: f64, c: f64): f64 {
+  return min(a, min(b, c));
+}
+
+function max3(a: f64, b: f64, c: f64): f64 {
+  return max(a, max(b, c));
+}
+
+function srgbNonlinearTransform(c: f64): f64 {
+  const cc = c > 0.0031308 ? 1.055 * pow(c, 1.0 / 2.4) - 0.055 : c * 12.92;
+  return min(max(0.0, cc), 1.0);
+}
+
+function srgbNonlinearTransformInv(c: f64): f64 {
+  return c > 0.04045 ? pow((c + 0.055) / 1.055, 2.4) : c / 12.92;
+}
+
+export function rgbToHsl(rgb: f64[]): f64[] {
+  const r = rgb[0] / 255.0;
+  const g = rgb[1] / 255.0;
+  const b = rgb[2] / 255.0;
+  const mn = min3(r, g, b);
+  const mx = max3(r, g, b);
+  const delta = mx - mn;
+  let h: f64 = 0.0;
+  if (mx === mn) {
+    h = 0.0;
+  } else if (mx === r) {
+    h = (g - b) / delta;
+  } else if (mx === g) {
+    h = 2.0 + (b - r) / delta;
+  } else if (mx === b) {
+    h = 4.0 + (r - g) / delta;
+  }
+  h = min(h * 60.0, 360.0);
+  if (h < 0.0) {
+    h += 360.0;
+  }
+  const l = (mn + mx) / 2.0;
+  let s: f64 = 0.0;
+  if (mx === mn) {
+    s = 0.0;
+  } else if (l <= 0.5) {
+    s = delta / (mx + mn);
+  } else {
+    s = delta / (2.0 - mx - mn);
+  }
+  return [h, s * 100.0, l * 100.0];
+}
+
+export function rgbToHsv(rgb: f64[]): f64[] {
+  const r = rgb[0] / 255.0;
+  const g = rgb[1] / 255.0;
+  const b = rgb[2] / 255.0;
+  const v = max3(r, g, b);
+  const diff = v - min3(r, g, b);
+  let h: f64 = 0.0;
+  let s: f64 = 0.0;
+  if (diff !== 0.0) {
+    s = diff / v;
+    const rdif = (v - r) / 6.0 / diff + 1.0 / 2.0;
+    const gdif = (v - g) / 6.0 / diff + 1.0 / 2.0;
+    const bdif = (v - b) / 6.0 / diff + 1.0 / 2.0;
+    if (v === r) {
+      h = bdif - gdif;
+    } else if (v === g) {
+      h = 1.0 / 3.0 + rdif - bdif;
+    } else if (v === b) {
+      h = 2.0 / 3.0 + gdif - rdif;
+    }
+    if (h < 0.0) {
+      h += 1.0;
+    } else if (h > 1.0) {
+      h -= 1.0;
+    }
+  }
+  return [h * 360.0, s * 100.0, v * 100.0];
+}
+
+export function rgbToHwb(rgb: f64[]): f64[] {
+  const r = rgb[0];
+  const g = rgb[1];
+  let b = rgb[2];
+  const h = rgbToHsl(rgb)[0];
+  const w = (1.0 / 255.0) * min(r, min(g, b));
+  b = 1.0 - (1.0 / 255.0) * max(r, max(g, b));
+  return [h, w * 100.0, b * 100.0];
+}
+
+// `x || 0` in the original turns NaN into 0 (black: 1 - k is 0).
+function orZero(x: f64): f64 {
+  return x !== x ? 0.0 : x;
+}
+
+export function rgbToCmyk(rgb: f64[]): f64[] {
+  const r = rgb[0] / 255.0;
+  const g = rgb[1] / 255.0;
+  const b = rgb[2] / 255.0;
+  const k = min3(1.0 - r, 1.0 - g, 1.0 - b);
+  const c = orZero((1.0 - r - k) / (1.0 - k));
+  const m = orZero((1.0 - g - k) / (1.0 - k));
+  const y = orZero((1.0 - b - k) / (1.0 - k));
+  return [c * 100.0, m * 100.0, y * 100.0, k * 100.0];
+}
+
+export function rgbToXyz(rgb: f64[]): f64[] {
+  const r = srgbNonlinearTransformInv(rgb[0] / 255.0);
+  const g = srgbNonlinearTransformInv(rgb[1] / 255.0);
+  const b = srgbNonlinearTransformInv(rgb[2] / 255.0);
+  const x = r * 0.4124564 + g * 0.3575761 + b * 0.1804375;
+  const y = r * 0.2126729 + g * 0.7151522 + b * 0.072175;
+  const z = r * 0.0193339 + g * 0.119192 + b * 0.9503041;
+  return [x * 100.0, y * 100.0, z * 100.0];
+}
+
+export function xyzToLab(xyz: f64[]): f64[] {
+  let x = xyz[0];
+  let y = xyz[1];
+  let z = xyz[2];
+  x /= 95.047;
+  y /= 100.0;
+  z /= 108.883;
+  x = x > LAB_FT ? pow(x, 1.0 / 3.0) : 7.787 * x + 16.0 / 116.0;
+  y = y > LAB_FT ? pow(y, 1.0 / 3.0) : 7.787 * y + 16.0 / 116.0;
+  z = z > LAB_FT ? pow(z, 1.0 / 3.0) : 7.787 * z + 16.0 / 116.0;
+  const l = 116.0 * y - 16.0;
+  const a = 500.0 * (x - y);
+  const b = 200.0 * (y - z);
+  return [l, a, b];
+}
+
+export function rgbToLab(rgb: f64[]): f64[] {
+  return xyzToLab(rgbToXyz(rgb));
+}
+
+export function hslToRgb(hsl: f64[]): f64[] {
+  const h = hsl[0] / 360.0;
+  const s = hsl[1] / 100.0;
+  const l = hsl[2] / 100.0;
+  if (s === 0.0) {
+    const value = l * 255.0;
+    return [value, value, value];
+  }
+  const t2 = l < 0.5 ? l * (1.0 + s) : l + s - l * s;
+  const t1 = 2.0 * l - t2;
+  const rgb: f64[] = [0.0, 0.0, 0.0];
+  for (let i = 0; i < 3; i++) {
+    let t3 = h + (1.0 / 3.0) * -((i - 1) as f64);
+    if (t3 < 0.0) {
+      t3 += 1.0;
+    }
+    if (t3 > 1.0) {
+      t3 -= 1.0;
+    }
+    let value: f64 = 0.0;
+    if (6.0 * t3 < 1.0) {
+      value = t1 + (t2 - t1) * 6.0 * t3;
+    } else if (2.0 * t3 < 1.0) {
+      value = t2;
+    } else if (3.0 * t3 < 2.0) {
+      value = t1 + (t2 - t1) * (2.0 / 3.0 - t3) * 6.0;
+    } else {
+      value = t1;
+    }
+    rgb[i] = value * 255.0;
+  }
+  return rgb;
+}
+
+export function hslToHsv(hsl: f64[]): f64[] {
+  const h = hsl[0];
+  let s = hsl[1] / 100.0;
+  let l = hsl[2] / 100.0;
+  let smin = s;
+  const lmin = max(l, 0.01);
+  l *= 2.0;
+  s *= l <= 1.0 ? l : 2.0 - l;
+  smin *= lmin <= 1.0 ? lmin : 2.0 - lmin;
+  const v = (l + s) / 2.0;
+  const sv = l === 0.0 ? (2.0 * smin) / (lmin + smin) : (2.0 * s) / (l + s);
+  return [h, sv * 100.0, v * 100.0];
+}
+
+// The original returns undefined for a hue below 0 (a negative `floor(h) % 6`); here an empty list.
+export function hsvToRgb(hsv: f64[]): f64[] {
+  const h = hsv[0] / 60.0;
+  const s = hsv[1] / 100.0;
+  let v = hsv[2] / 100.0;
+  const hi = (floor(h) as i32) % 6;
+  const f = h - floor(h);
+  const p = 255.0 * v * (1.0 - s);
+  const q = 255.0 * v * (1.0 - s * f);
+  const t = 255.0 * v * (1.0 - s * (1.0 - f));
+  v *= 255.0;
+  switch (hi) {
+    case 0:
+      return [v, t, p];
+    case 1:
+      return [q, v, p];
+    case 2:
+      return [p, v, t];
+    case 3:
+      return [p, q, v];
+    case 4:
+      return [t, p, v];
+    case 5:
+      return [v, p, q];
+    default:
+      return [];
+  }
+}
+
+export function hsvToHsl(hsv: f64[]): f64[] {
+  const h = hsv[0];
+  const s = hsv[1] / 100.0;
+  const v = hsv[2] / 100.0;
+  const vmin = max(v, 0.01);
+  let l = (2.0 - s) * v;
+  const lmin = (2.0 - s) * vmin;
+  let sl = s * vmin;
+  sl /= lmin <= 1.0 ? lmin : 2.0 - lmin;
+  sl = orZero(sl);
+  l /= 2.0;
+  return [h, sl * 100.0, l * 100.0];
+}
+
+// http://dev.w3.org/csswg/css-color/#hwb-to-rgb
+export function hwbToRgb(hwb: f64[]): f64[] {
+  const h = hwb[0] / 360.0;
+  let wh = hwb[1] / 100.0;
+  let bl = hwb[2] / 100.0;
+  const ratio = wh + bl;
+  // wh + bl can't be > 1
+  if (ratio > 1.0) {
+    wh /= ratio;
+    bl /= ratio;
+  }
+  const i = floor(6.0 * h);
+  const v = 1.0 - bl;
+  let f = 6.0 * h - i;
+  if (((i as i32) & 1) !== 0) {
+    f = 1.0 - f;
+  }
+  const n = wh + f * (v - wh); // linear interpolation
+  let r: f64 = v;
+  let g: f64 = n;
+  let b: f64 = wh;
+  switch (i as i32) {
+    case 1:
+      r = n;
+      g = v;
+      b = wh;
+    case 2:
+      r = wh;
+      g = v;
+      b = n;
+    case 3:
+      r = wh;
+      g = n;
+      b = v;
+    case 4:
+      r = n;
+      g = wh;
+      b = v;
+    case 5:
+      r = v;
+      g = wh;
+      b = n;
+    default:
+      r = v;
+      g = n;
+      b = wh;
+  }
+  return [r * 255.0, g * 255.0, b * 255.0];
+}
+
+export function cmykToRgb(cmyk: f64[]): f64[] {
+  const c = cmyk[0] / 100.0;
+  const m = cmyk[1] / 100.0;
+  const y = cmyk[2] / 100.0;
+  const k = cmyk[3] / 100.0;
+  const r = 1.0 - min(1.0, c * (1.0 - k) + k);
+  const g = 1.0 - min(1.0, m * (1.0 - k) + k);
+  const b = 1.0 - min(1.0, y * (1.0 - k) + k);
+  return [r * 255.0, g * 255.0, b * 255.0];
+}
+
+export function xyzToRgb(xyz: f64[]): f64[] {
+  const x = xyz[0] / 100.0;
+  const y = xyz[1] / 100.0;
+  const z = xyz[2] / 100.0;
+  let r = x * 3.2404542 + y * -1.5371385 + z * -0.4985314;
+  let g = x * -0.969266 + y * 1.8760108 + z * 0.041556;
+  let b = x * 0.0556434 + y * -0.2040259 + z * 1.0572252;
+  // assume sRGB
+  r = srgbNonlinearTransform(r);
+  g = srgbNonlinearTransform(g);
+  b = srgbNonlinearTransform(b);
+  return [r * 255.0, g * 255.0, b * 255.0];
+}
+
+export function labToXyz(lab: f64[]): f64[] {
+  const l = lab[0];
+  const a = lab[1];
+  const b = lab[2];
+  let y = (l + 16.0) / 116.0;
+  let x = a / 500.0 + y;
+  let z = y - b / 200.0;
+  const y2 = pow(y, 3.0);
+  const x2 = pow(x, 3.0);
+  const z2 = pow(z, 3.0);
+  y = y2 > LAB_FT ? y2 : (y - 16.0 / 116.0) / 7.787;
+  x = x2 > LAB_FT ? x2 : (x - 16.0 / 116.0) / 7.787;
+  z = z2 > LAB_FT ? z2 : (z - 16.0 / 116.0) / 7.787;
+  // Illuminant D65 XYZ tristimulus values
+  x *= 95.047;
+  y *= 100.0;
+  z *= 108.883;
+  return [x, y, z];
+}
+
+export function labToLch(lab: f64[]): f64[] {
+  const l = lab[0];
+  const a = lab[1];
+  const b = lab[2];
+  const hr = atan2(b, a);
+  let h = (hr * 360.0) / 2.0 / PI;
+  if (h < 0.0) {
+    h += 360.0;
+  }
+  const c = sqrt(a * a + b * b);
+  return [l, c, h];
+}
+
+export function lchToLab(lch: f64[]): f64[] {
+  const l = lch[0];
+  const c = lch[1];
+  const h = lch[2];
+  const hr = (h / 360.0) * 2.0 * PI;
+  const a = c * cos(hr);
+  const b = c * sin(hr);
+  return [l, a, b];
+}
+
+// `saturation` is the hsv value when the caller already knows it (an optimisation of the original).
+export function rgbToAnsi16(rgb: f64[], saturation: f64 | null): f64 {
+  const hsvValue = saturation ?? rgbToHsv(rgb)[2];
+  const value = jsRound(hsvValue / 50.0);
+  if (value === 0.0) {
+    return 30.0;
+  }
+  let ansi =
+    30 +
+    (
+      ((jsRound(rgb[2] / 255.0) as i32) << 2) |
+      ((jsRound(rgb[1] / 255.0) as i32) << 1) |
+      (jsRound(rgb[0] / 255.0) as i32)
+    );
+  if (value === 2.0) {
+    ansi += 60;
+  }
+  return ansi as f64;
+}
+
+export function hsvToAnsi16(hsv: f64[]): f64 {
+  return rgbToAnsi16(hsvToRgb(hsv), hsv[2]);
+}
+
+export function rgbToAnsi256(rgb: f64[]): f64 {
+  const r = rgb[0];
+  const g = rgb[1];
+  const b = rgb[2];
+  // extended greyscale palette, except black and white
+  if (((r as i32) >> 4) === ((g as i32) >> 4) && ((g as i32) >> 4) === ((b as i32) >> 4)) {
+    if (r < 8.0) {
+      return 16.0;
+    }
+    if (r > 248.0) {
+      return 231.0;
+    }
+    return jsRound(((r - 8.0) / 247.0) * 24.0) + 232.0;
+  }
+  return 16.0 +
+    36.0 * jsRound((r / 255.0) * 5.0) +
+    6.0 * jsRound((g / 255.0) * 5.0) +
+    jsRound((b / 255.0) * 5.0);
+}
+
+export function ansi16ToRgb(code: i32): f64[] {
+  let color = (code % 10) as f64;
+  // greyscale
+  if (color === 0.0 || color === 7.0) {
+    if (code > 50) {
+      color += 3.5;
+    }
+    color = (color / 10.5) * 255.0;
+    return [color, color, color];
+  }
+  const mult = ((code > 50 ? 1.0 : 0.0) + 1.0) * 0.5;
+  const c = color as i32;
+  const r = ((c & 1) as f64) * mult * 255.0;
+  const g = (((c >> 1) & 1) as f64) * mult * 255.0;
+  const b = (((c >> 2) & 1) as f64) * mult * 255.0;
+  return [r, g, b];
+}
+
+export function ansi256ToRgb(code: i32): f64[] {
+  // greyscale
+  if (code >= 232) {
+    const c = ((code - 232) * 10 + 8) as f64;
+    return [c, c, c];
+  }
+  // f64 arithmetic on purpose: JS `%` of a negative number gives -0 (codes below 16 are out of range,
+  // and the original returns negative channels for them)
+  const a = (code - 16) as f64;
+  const rem = a % 36.0;
+  const r = (floor(a / 36.0) / 5.0) * 255.0;
+  const g = (floor(rem / 6.0) / 5.0) * 255.0;
+  const b = ((rem % 6.0) / 5.0) * 255.0;
+  return [r, g, b];
+}
+
+export function rgbToHex(rgb: f64[]): string {
+  const integer =
+    (((jsRound(rgb[0]) as i32) & 255) << 16) +
+    (((jsRound(rgb[1]) as i32) & 255) << 8) +
+    ((jsRound(rgb[2]) as i32) & 255);
+  const text = toUpperAscii(toRadix(integer as i64, 16));
+  return "000000".slice(text.byteLength, 6) + text;
+}
+
+function isHexDigit(c: u8): bool {
+  return (c >= 48u8 && c <= 57u8) || (c >= 97u8 && c <= 102u8) || (c >= 65u8 && c <= 70u8);
+}
+
+function hexValue(c: u8): i32 {
+  if (c >= 97u8) {
+    return (c - 87u8) as i32;
+  }
+  if (c >= 65u8) {
+    return (c - 55u8) as i32;
+  }
+  return (c - 48u8) as i32;
+}
+
+// `s.match(/[a-f\d]{6}|[a-f\d]{3}/i)`: the leftmost run of 6 hex digits, else of 3 (at the same
+// start position the 6-digit alternative wins); no match is black.
+export function hexToRgb(s: string): f64[] {
+  const bytes = s.bytes();
+  const n = bytes.length;
+  let start = -1;
+  let len = 0;
+  for (let i = 0; i < n && start < 0; i++) {
+    let run = 0;
+    while (i + run < n && run < 6 && isHexDigit(bytes[i + run])) {
+      run++;
+    }
+    if (run === 6) {
+      start = i;
+      len = 6;
+    } else if (run >= 3) {
+      start = i;
+      len = 3;
+    }
+  }
+  if (start < 0) {
+    return [0.0, 0.0, 0.0];
+  }
+  let integer = 0;
+  for (let k = 0; k < 6; k++) {
+    const d = hexValue(bytes[start + (len === 3 ? k / 2 : k)]);
+    integer = integer * 16 + d;
+  }
+  return [((integer >> 16) & 255) as f64, ((integer >> 8) & 255) as f64, (integer & 255) as f64];
+}
