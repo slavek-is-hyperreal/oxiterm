@@ -68,8 +68,9 @@ The test user has no `input` group and no VT over SSH, so these were verified by
    mouse/touchpad and keyboard work, Ctrl+Alt+F1 does not switch while running, Esc returns to a working text console.
 2. Type a few letters and Enter while a `--script ... --realtime --hold-secs 5` run holds the console (no grab); after it ends
    the shell must not run them (OX-01).
-3. From SSH: `kill -TERM <pid>` once (clean exit), and on a run made stuck (e.g. `kill -STOP`, then `kill -CONT` + two
-   `kill -TERM`): the console comes back in text mode (OX-03).
+3. From SSH: `kill -TERM <pid>` once (clean exit). Then the second-signal path on a fresh run: `kill -STOP <pid>`,
+   `kill -TERM <pid>`, `kill -INT <pid>`, `kill -CONT <pid>` (two different signals stay pending separately and arrive back
+   to back, so the handler restores and exits): the console is in text mode with a cursor and an empty input line (OX-03).
 4. Hold Enter a moment when starting `oxide`: the page must not activate anything (OX-05).
 5. Unplug the USB mouse while running: the runner keeps going on the touchpad/keyboard (OX-10).
 6. `--keymap pl` with Caps Lock: AltGr+a gives `Ą` (OX-06).
