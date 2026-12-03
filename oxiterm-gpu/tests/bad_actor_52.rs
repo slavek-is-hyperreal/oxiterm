@@ -236,16 +236,19 @@ fn b_readback_row_padding_exact() {
 // ---------------------------------------------------------------- 3. render_into_view (F-13)
 
 fn mk_tex(ctx: &GpuContext, w: u32, h: u32, fmt: wgpu::TextureFormat, usage: wgpu::TextureUsages, samples: u32) -> wgpu::Texture {
-    ctx.device().create_texture(&wgpu::TextureDescriptor {
-        label: Some("bad-actor"),
-        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: samples,
-        dimension: wgpu::TextureDimension::D2,
-        format: fmt,
-        usage,
-        view_formats: &[],
+    ctx.with_error_scopes(|gpu| {
+        Ok(gpu.create_texture(&wgpu::TextureDescriptor {
+            label: Some("bad-actor"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: samples,
+            dimension: wgpu::TextureDimension::D2,
+            format: fmt,
+            usage,
+            view_formats: &[],
+        }))
     })
+    .expect("create texture")
 }
 
 /// F-13 confirmation: each bad view is a panic (uncaptured error handler), not an `Err`.
@@ -275,22 +278,8 @@ fn b_render_into_view_bad_views_panic_or_err() {
     assert_eq!(panics, 0, "{panics} invalid-view cases panic instead of returning Err (F-13)");
 }
 
-/// A co-user's pushed-and-never-popped error scope swallows the sink's validation errors:
-/// the sink returns `Ok(())` for a render that did nothing.
-#[test]
-fn b_foreign_error_scope_swallows_sink_errors() {
-    let Some(ctx) = ctx() else { return };
-    let mut sink = GpuSink::new(ctx.clone(), 1.0);
-    let tex = mk_tex(&ctx, 64, 64, wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureUsages::RENDER_ATTACHMENT, 1);
-    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
-    let list = lst(vec![fill(1.0, 1.0, 3.0, 2.0, 0.0, tc(200, 10, 10))]);
-    let r = outcome(|| sink.render_into_view(&list, &view, 64, 64));
-    let captured = pollster::block_on(scope.pop());
-    eprintln!("with foreign scope: sink says {r}; scope captured: {}", captured.is_some());
-    // The sink reported success although the frame was rejected by wgpu.
-    assert!(r != "OK" || captured.is_none(), "sink returned Ok(()) while wgpu rejected the pass (error hidden in foreign scope)");
-}
+// The old `b_foreign_error_scope_swallows_sink_errors` attack needed `ctx.device()`; since 8.3c
+// no public API hands out the device, so a foreign scope cannot be pushed (see `tests/compute_ctx.rs`).
 
 // ---------------------------------------------------------------- 3. device lost / destroyed
 
@@ -301,7 +290,7 @@ fn b_render_after_device_destroy() {
     let list = lst(vec![fill(1.0, 1.0, 3.0, 2.0, 0.0, tc(200, 10, 10)), mono(1.0, 1.0, "hi", no_mods(), tc(255, 255, 255), AnsiColor::Reset)]);
     let ok = sink.render_cells(&list, 10, 4).is_ok();
     assert!(ok);
-    ctx.device().destroy();
+    ctx.destroy();
     let r = outcome(|| sink.render_cells(&list, 10, 4));
     eprintln!("render after device.destroy(): {r}");
     let r2 = outcome(|| sink.render_cells(&list, 11, 4)); // new offscreen target on dead device
@@ -951,24 +940,8 @@ fn b_diff_attribution() {
     }
 }
 
-/// A co-user that replaces the device-wide uncaptured-error handler (legal on a shared device)
-/// makes every sink validation failure invisible: `render_into_view` returns `Ok(())`.
-#[test]
-fn b_foreign_uncaptured_handler_hides_sink_errors() {
-    let Some(ctx) = ctx() else { return };
-    let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let s2 = seen.clone();
-    ctx.device().on_uncaptured_error(Arc::new(move |_e: wgpu::Error| {
-        s2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    }));
-    let mut sink = GpuSink::new(ctx.clone(), 1.0);
-    let tex = mk_tex(&ctx, 64, 64, wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureUsages::RENDER_ATTACHMENT, 1);
-    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-    let list = lst(vec![fill(1.0, 1.0, 3.0, 2.0, 0.0, tc(200, 10, 10))]);
-    let r = outcome(|| sink.render_into_view(&list, &view, 64, 64));
-    eprintln!("foreign handler: sink says {r}; handler saw {} errors", seen.load(std::sync::atomic::Ordering::SeqCst));
-    assert!(r != "OK" || seen.load(std::sync::atomic::Ordering::SeqCst) == 0, "sink reports Ok(()) although wgpu rejected the frame");
-}
+// The old `b_foreign_uncaptured_handler_hides_sink_errors` attack needed `ctx.device()`; see
+// `tests/compute_ctx.rs` for the handler-ownership tests.
 
 /// Is the rounded-edge divergence AA noise or geometry? Prints diff histogram for single shapes.
 #[test]

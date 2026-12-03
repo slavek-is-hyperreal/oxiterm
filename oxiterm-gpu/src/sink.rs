@@ -24,6 +24,7 @@ use crate::atlas::{self, AtlasEntry, AtlasLookup, GlyphAtlas, MAX_CLUSTER_CHARS,
 use crate::color::{self, Rgb, DEFAULT_BG};
 use crate::context::{GpuContext, GpuError};
 use crate::image::{self, FrameImage};
+use crate::texture::{GpuTextureRegistry, ImagePipeline, TextureDraw};
 
 /// Target format for headless rendering. Straight sRGB byte values (`Rgba8Unorm`, not `*Srgb`) so
 /// alpha blending matches `oxiterm-fb` and `Canvas2D` (`fg * a + bg * (1 - a)` in sRGB space).
@@ -296,6 +297,7 @@ pub struct GpuSink {
 
     sdf_pipeline: wgpu::RenderPipeline,
     glyph_pipeline: wgpu::RenderPipeline,
+    image_pipeline: ImagePipeline,
     globals_buffer: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
     atlas_bind_group_layout: wgpu::BindGroupLayout,
@@ -356,6 +358,7 @@ impl GpuSink {
                 atlas_bind_group_layout,
                 sdf_pipeline,
                 glyph_pipeline,
+                image_pipeline,
                 atlas,
             ),
             init_error,
@@ -366,6 +369,7 @@ impl GpuSink {
             let sdf_pipeline = create_sdf_pipeline(device, &globals_bgl, format);
             let glyph_pipeline =
                 create_glyph_pipeline(device, &globals_bgl, &atlas_bind_group_layout, format);
+            let image_pipeline = ImagePipeline::new(device, format);
             let atlas = GlyphAtlas::new(device, &atlas_bind_group_layout);
             (
                 globals_buffer,
@@ -373,6 +377,7 @@ impl GpuSink {
                 atlas_bind_group_layout,
                 sdf_pipeline,
                 glyph_pipeline,
+                image_pipeline,
                 atlas,
             )
         });
@@ -393,6 +398,7 @@ impl GpuSink {
             init_error,
             sdf_pipeline,
             glyph_pipeline,
+            image_pipeline,
             globals_buffer,
             globals_bind_group,
             atlas_bind_group_layout,
@@ -551,7 +557,7 @@ impl GpuSink {
         validate_target_view(view, width, height, self.format)?;
 
         let ctx = Arc::clone(&self.ctx);
-        ctx.with_error_scopes(|| {
+        ctx.scoped(|| {
             let globals = GlobalsUniform { viewport: [width as f32, height as f32, 0.0, 0.0] };
             self.ctx
                 .queue()
@@ -585,6 +591,52 @@ impl GpuSink {
         })
     }
 
+    /// Draws registered textures over what `view` already holds, in order, after
+    /// [`Self::render_into_view`] (or any other pass into the same view). This is the image
+    /// pipeline: each texture is copied (nearest neighbour when scaled, alpha blended) into its
+    /// destination rectangle on the GPU, so a texture written by a compute kernel reaches the
+    /// frame without any CPU readback. `registry` must live on this sink's context.
+    pub fn draw_textures(
+        &mut self,
+        registry: &GpuTextureRegistry,
+        draws: &[TextureDraw],
+        view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+    ) -> Result<(), GpuError> {
+        self.check_ready()?;
+        let max_dim = self.ctx.device().limits().max_texture_dimension_2d.min(image::MAX_DIM);
+        if width == 0 || height == 0 || width > max_dim || height > max_dim {
+            return Err(GpuError::InvalidSurfaceSize { width, height, max_dim });
+        }
+        validate_target_view(view, width, height, self.format)?;
+        self.image_pipeline.draw(&self.ctx, registry, draws, view, width, height)
+    }
+
+    /// [`Self::render`] plus `draws` on top, into a read-back [`FrameImage`]. The only readback
+    /// is the final frame; the textures are never copied to the CPU.
+    pub fn render_with_textures(
+        &mut self,
+        list: &DisplayList,
+        registry: &GpuTextureRegistry,
+        draws: &[TextureDraw],
+        width: u32,
+        height: u32,
+    ) -> Result<FrameImage, GpuError> {
+        self.check_ready()?;
+        self.ensure_offscreen(width, height)?;
+        let target = self.offscreen.take().expect("offscreen target just ensured");
+        let res = self
+            .render_into_view(list, &target.view, width, height)
+            .and_then(|()| self.draw_textures(registry, draws, &target.view, width, height));
+        let out = match res {
+            Ok(()) => self.readback_target(&target),
+            Err(e) => Err(e),
+        };
+        self.offscreen = Some(target);
+        out
+    }
+
     fn ensure_offscreen(&mut self, width: u32, height: u32) -> Result<(), GpuError> {
         if let Some(target) = &self.offscreen {
             if target.width == width && target.height == height {
@@ -592,7 +644,7 @@ impl GpuSink {
             }
         }
         let ctx = Arc::clone(&self.ctx);
-        let target = ctx.with_error_scopes(|| OffscreenTarget::new(ctx.device(), width, height, self.format))?;
+        let target = ctx.scoped(|| OffscreenTarget::new(ctx.device(), width, height, self.format))?;
         if let Some(old) = self.offscreen.replace(target) {
             old.texture.destroy();
             old.readback.destroy();
@@ -601,7 +653,8 @@ impl GpuSink {
     }
 
     fn readback_target(&self, target: &OffscreenTarget) -> Result<FrameImage, GpuError> {
-        self.ctx.with_error_scopes(|| {
+        self.ctx.note_readback();
+        self.ctx.scoped(|| {
             let device = self.ctx.device();
             let queue = self.ctx.queue();
 
@@ -1851,7 +1904,7 @@ fn validate_target_view(
     Ok(())
 }
 
-fn alpha_blend_state() -> wgpu::BlendState {
+pub(crate) fn alpha_blend_state() -> wgpu::BlendState {
     wgpu::BlendState {
         color: wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::SrcAlpha,

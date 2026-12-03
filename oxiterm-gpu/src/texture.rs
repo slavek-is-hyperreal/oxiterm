@@ -1,0 +1,557 @@
+//! Texture registry and the image pipeline (Stage 8.3c).
+//!
+//! [`GpuTextureRegistry`] owns RGBA8 textures on a shared [`GpuContext`] and hands out
+//! generational [`TextureId`]s. A compute kernel writes a [`TextureUse::Storage`] texture
+//! (`Rgba8Unorm` storage binding); [`crate::GpuSink`] draws any registered texture with the
+//! image pipeline, on the same device, with no CPU readback in between. The registry has hard
+//! limits (texture count, total bytes, dimension) so a script cannot exhaust the device, and a
+//! removed or stale id is an error, never a crash.
+
+use std::sync::{Arc, Mutex};
+
+use crate::context::{ComputeTier, GpuContext, GpuError, ScopedGpu};
+use crate::image::{self, FrameImage};
+
+/// Format of every registered texture (the only storage-capable 8-bit colour format in the
+/// WebGPU core feature set, and what the sink's targets use).
+pub const REGISTRY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// How a registered texture will be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextureUse {
+    /// Filled by the CPU ([`GpuTextureRegistry::write_rgba8`]) and drawn.
+    Sampled,
+    /// Written by a compute kernel as a storage texture, then drawn. Needs
+    /// [`ComputeTier::Compute`].
+    Storage,
+}
+
+/// Hard limits of one registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegistryLimits {
+    /// Most textures alive at once.
+    pub max_textures: usize,
+    /// Most bytes (width * height * 4, summed) alive at once.
+    pub max_bytes: u64,
+    /// Longest side of one texture.
+    pub max_dim: u32,
+}
+
+impl Default for RegistryLimits {
+    fn default() -> Self {
+        Self { max_textures: 256, max_bytes: 256 << 20, max_dim: 4096 }
+    }
+}
+
+/// Handle to a registered texture. Generational: an id from a removed texture never matches a
+/// later one that reuses the slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TextureId {
+    index: u32,
+    generation: u32,
+}
+
+struct Entry {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    width: u32,
+    height: u32,
+    usage: TextureUse,
+}
+
+struct Slot {
+    generation: u32,
+    entry: Option<Entry>,
+}
+
+#[derive(Default)]
+struct Inner {
+    slots: Vec<Slot>,
+    free: Vec<u32>,
+    bytes: u64,
+    live: usize,
+}
+
+/// Textures shared between kernels and the sink on one [`GpuContext`].
+pub struct GpuTextureRegistry {
+    ctx: Arc<GpuContext>,
+    limits: RegistryLimits,
+    inner: Mutex<Inner>,
+}
+
+fn tex_bytes(w: u32, h: u32) -> u64 {
+    u64::from(w) * u64::from(h) * 4
+}
+
+impl GpuTextureRegistry {
+    /// Registry with [`RegistryLimits::default`].
+    pub fn new(ctx: Arc<GpuContext>) -> Self {
+        Self::with_limits(ctx, RegistryLimits::default())
+    }
+
+    pub fn with_limits(ctx: Arc<GpuContext>, limits: RegistryLimits) -> Self {
+        Self { ctx, limits, inner: Mutex::new(Inner::default()) }
+    }
+
+    /// The context this registry lives on.
+    pub fn context(&self) -> &Arc<GpuContext> {
+        &self.ctx
+    }
+
+    pub fn limits(&self) -> RegistryLimits {
+        self.limits
+    }
+
+    /// Number of live textures.
+    pub fn len(&self) -> usize {
+        self.lock().live
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Bytes held by live textures.
+    pub fn bytes_used(&self) -> u64 {
+        self.lock().bytes
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        // A poisoned lock only means a panic elsewhere; the table itself stays consistent
+        // because every mutation is a single assignment after the fallible work.
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Creates a `width` x `height` [`REGISTRY_FORMAT`] texture.
+    ///
+    /// Errors: [`GpuError::InvalidSurfaceSize`] (zero or above the limits),
+    /// [`GpuError::LimitExceeded`] (count or bytes), [`GpuError::Unsupported`] (`Storage` on a
+    /// `GraphicsOnly` context), plus anything wgpu reports.
+    pub fn create(&self, width: u32, height: u32, usage: TextureUse) -> Result<TextureId, GpuError> {
+        let dev_max = self.ctx.limits().max_texture_dimension_2d;
+        let max_dim = self.limits.max_dim.min(dev_max).min(image::MAX_DIM);
+        if width == 0 || height == 0 || width > max_dim || height > max_dim {
+            return Err(GpuError::InvalidSurfaceSize { width, height, max_dim });
+        }
+        if usage == TextureUse::Storage && self.ctx.tier() != ComputeTier::Compute {
+            return Err(GpuError::Unsupported(
+                "storage textures need a ComputeTier::Compute context".into(),
+            ));
+        }
+        let want = tex_bytes(width, height);
+        {
+            let inner = self.lock();
+            if inner.live >= self.limits.max_textures {
+                return Err(GpuError::LimitExceeded(format!(
+                    "{} textures alive (limit {})",
+                    inner.live, self.limits.max_textures
+                )));
+            }
+            if inner.bytes.saturating_add(want) > self.limits.max_bytes {
+                return Err(GpuError::LimitExceeded(format!(
+                    "{} + {want} bytes of textures (limit {})",
+                    inner.bytes, self.limits.max_bytes
+                )));
+            }
+        }
+        let mut tex_usage = wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST;
+        if usage == TextureUse::Storage {
+            tex_usage |= wgpu::TextureUsages::STORAGE_BINDING;
+        }
+        let (texture, view) = self.ctx.with_error_scopes(|gpu: &ScopedGpu<'_>| {
+            let texture = gpu.create_texture(&wgpu::TextureDescriptor {
+                label: Some("oxiterm-gpu-registry-texture"),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: REGISTRY_FORMAT,
+                usage: tex_usage,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            Ok((texture, view))
+        })?;
+        let entry = Entry { texture, view, width, height, usage };
+        let mut inner = self.lock();
+        // Re-check under the lock: another thread may have filled the registry meanwhile.
+        if inner.live >= self.limits.max_textures
+            || inner.bytes.saturating_add(want) > self.limits.max_bytes
+        {
+            drop(inner);
+            entry.texture.destroy();
+            return Err(GpuError::LimitExceeded("registry filled concurrently".into()));
+        }
+        inner.bytes += want;
+        inner.live += 1;
+        let id = if let Some(index) = inner.free.pop() {
+            let slot = &mut inner.slots[index as usize];
+            slot.entry = Some(entry);
+            TextureId { index, generation: slot.generation }
+        } else {
+            let index = inner.slots.len() as u32;
+            inner.slots.push(Slot { generation: 0, entry: Some(entry) });
+            TextureId { index, generation: 0 }
+        };
+        Ok(id)
+    }
+
+    fn with_entry<T>(
+        &self,
+        id: TextureId,
+        f: impl FnOnce(&Entry) -> Result<T, GpuError>,
+    ) -> Result<T, GpuError> {
+        let inner = self.lock();
+        let entry = inner
+            .slots
+            .get(id.index as usize)
+            .filter(|s| s.generation == id.generation)
+            .and_then(|s| s.entry.as_ref())
+            .ok_or_else(|| GpuError::InvalidTarget(format!("unknown or removed texture {id:?}")))?;
+        f(entry)
+    }
+
+    /// Size in pixels, or `None` for an unknown id.
+    pub fn size(&self, id: TextureId) -> Option<(u32, u32)> {
+        self.with_entry(id, |e| Ok((e.width, e.height))).ok()
+    }
+
+    /// A view of the texture (for a compute bind group, [`TextureUse::Storage`] textures can be
+    /// bound as `texture_storage_2d<rgba8unorm, write>`). `None` for an unknown id. The view
+    /// stays valid memory-wise after [`Self::remove`], but using it then is a wgpu validation
+    /// error (captured, not a panic, inside [`GpuContext::with_error_scopes`]).
+    pub fn view(&self, id: TextureId) -> Option<wgpu::TextureView> {
+        self.with_entry(id, |e| Ok(e.view.clone())).ok()
+    }
+
+    /// Removes and destroys the texture. Returns whether the id was live.
+    pub fn remove(&self, id: TextureId) -> bool {
+        let mut inner = self.lock();
+        let Some(slot) = inner.slots.get_mut(id.index as usize) else { return false };
+        if slot.generation != id.generation {
+            return false;
+        }
+        let Some(entry) = slot.entry.take() else { return false };
+        slot.generation = slot.generation.wrapping_add(1);
+        inner.free.push(id.index);
+        inner.bytes -= tex_bytes(entry.width, entry.height);
+        inner.live -= 1;
+        drop(inner);
+        entry.texture.destroy();
+        true
+    }
+
+    /// Fills a texture from tightly packed RGBA8 rows (`width * height * 4` bytes).
+    pub fn write_rgba8(&self, id: TextureId, rgba: &[u8]) -> Result<(), GpuError> {
+        self.with_entry(id, |e| {
+            let expect = tex_bytes(e.width, e.height);
+            if rgba.len() as u64 != expect {
+                return Err(GpuError::Readback(format!(
+                    "write_rgba8: {} bytes given, {}x{} needs {expect}",
+                    rgba.len(),
+                    e.width,
+                    e.height
+                )));
+            }
+            self.ctx.with_error_scopes(|gpu| {
+                gpu.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &e.texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    rgba,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(e.width * 4),
+                        rows_per_image: Some(e.height),
+                    },
+                    wgpu::Extent3d { width: e.width, height: e.height, depth_or_array_layers: 1 },
+                );
+                Ok(())
+            })
+        })
+    }
+
+    /// Reads the texture back to the CPU (counted by [`GpuContext::readback_count`]). For tests
+    /// and debugging; the draw path never calls it.
+    pub fn read_rgba8(&self, id: TextureId) -> Result<FrameImage, GpuError> {
+        self.with_entry(id, |e| {
+            let unpadded = e.width * 4;
+            let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+            let padded = unpadded.div_ceil(align) * align;
+            let size = u64::from(padded) * u64::from(e.height);
+            self.ctx.note_readback();
+            self.ctx.with_error_scopes(|gpu| {
+                let buf = gpu.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("oxiterm-gpu-registry-readback"),
+                    size,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                let mut enc = gpu.create_command_encoder(Some("oxiterm-gpu-registry-readback"));
+                enc.copy_texture_to_buffer(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &e.texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &buf,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(padded),
+                            rows_per_image: Some(e.height),
+                        },
+                    },
+                    wgpu::Extent3d { width: e.width, height: e.height, depth_or_array_layers: 1 },
+                );
+                gpu.submit([enc.finish()]);
+                let slice = buf.slice(..);
+                let (tx, rx) = std::sync::mpsc::channel();
+                slice.map_async(wgpu::MapMode::Read, move |r| {
+                    let _ = tx.send(r);
+                });
+                gpu.wait_idle()?;
+                rx.recv()
+                    .map_err(|er| GpuError::Readback(er.to_string()))?
+                    .map_err(|er| GpuError::Readback(er.to_string()))?;
+                let mapped =
+                    slice.get_mapped_range().map_err(|er| GpuError::Readback(er.to_string()))?;
+                let mut rgba = vec![0u8; (unpadded as usize) * (e.height as usize)];
+                for row in 0..e.height as usize {
+                    let s = row * padded as usize;
+                    let d = row * unpadded as usize;
+                    rgba[d..d + unpadded as usize]
+                        .copy_from_slice(&mapped[s..s + unpadded as usize]);
+                }
+                drop(mapped);
+                buf.unmap();
+                FrameImage::from_rgba(e.width, e.height, rgba)
+            })
+        })
+    }
+
+    /// What kind of texture `id` is.
+    pub fn usage(&self, id: TextureId) -> Option<TextureUse> {
+        self.with_entry(id, |e| Ok(e.usage)).ok()
+    }
+}
+
+impl Drop for GpuTextureRegistry {
+    fn drop(&mut self) {
+        let inner = self.inner.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for slot in &mut inner.slots {
+            if let Some(entry) = slot.entry.take() {
+                entry.texture.destroy();
+            }
+        }
+    }
+}
+
+impl std::fmt::Debug for GpuTextureRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let inner = self.lock();
+        f.debug_struct("GpuTextureRegistry")
+            .field("live", &inner.live)
+            .field("bytes", &inner.bytes)
+            .field("limits", &self.limits)
+            .finish()
+    }
+}
+
+/// One texture drawn into a rectangle of the target.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextureDraw {
+    pub id: TextureId,
+    /// Destination `(x, y, width, height)` in target pixels (top-left origin). Must be finite
+    /// with positive width and height; the part outside the target is clipped.
+    pub dst: [f32; 4],
+}
+
+/// Most draws one call accepts (a hostile list cannot allocate unbounded bind groups).
+pub const MAX_TEXTURE_DRAWS: usize = 1024;
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ImageParams {
+    dst: [f32; 4],
+    sizes: [f32; 4],
+}
+
+/// The textured-quad pipeline (`image.wgsl`) of one target format.
+pub(crate) struct ImagePipeline {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+}
+
+impl ImagePipeline {
+    pub(crate) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("oxiterm-gpu-image-shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/image.wgsl").into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oxiterm-gpu-image-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("oxiterm-gpu-image-pl"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("oxiterm-gpu-image-pipeline"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(crate::sink::alpha_blend_state()),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        Self { pipeline, layout }
+    }
+
+    /// Records one pass that draws `draws` over what `view` already holds (`LoadOp::Load`).
+    pub(crate) fn draw(
+        &self,
+        ctx: &Arc<GpuContext>,
+        registry: &GpuTextureRegistry,
+        draws: &[TextureDraw],
+        view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+    ) -> Result<(), GpuError> {
+        if !Arc::ptr_eq(&registry.ctx, ctx) {
+            return Err(GpuError::InvalidTarget(
+                "texture registry belongs to a different GpuContext".into(),
+            ));
+        }
+        if draws.len() > MAX_TEXTURE_DRAWS {
+            return Err(GpuError::LimitExceeded(format!(
+                "{} texture draws (limit {MAX_TEXTURE_DRAWS})",
+                draws.len()
+            )));
+        }
+        for d in draws {
+            let [x, y, w, h] = d.dst;
+            if !(x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite())
+                || w <= 0.0
+                || h <= 0.0
+            {
+                return Err(GpuError::InvalidTarget(format!(
+                    "texture draw rectangle {:?} must be finite with positive size",
+                    d.dst
+                )));
+            }
+        }
+        if draws.is_empty() {
+            return Ok(());
+        }
+        ctx.scoped(|| {
+            let device = ctx.device();
+            let queue = ctx.queue();
+            let mut groups = Vec::with_capacity(draws.len());
+            for d in draws {
+                let bg = registry.with_entry(d.id, |e| {
+                    let [x, y, w, h] = d.dst;
+                    let params = ImageParams {
+                        dst: [x, y, x + w, y + h],
+                        sizes: [width as f32, height as f32, e.width as f32, e.height as f32],
+                    };
+                    let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("oxiterm-gpu-image-params"),
+                        size: std::mem::size_of::<ImageParams>() as u64,
+                        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    });
+                    queue.write_buffer(&buf, 0, bytemuck::bytes_of(&params));
+                    Ok(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("oxiterm-gpu-image-bg"),
+                        layout: &self.layout,
+                        entries: &[
+                            wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(&e.view),
+                            },
+                        ],
+                    }))
+                })?;
+                groups.push(bg);
+            }
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("oxiterm-gpu-image-encoder"),
+            });
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("oxiterm-gpu-image-pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.pipeline);
+                for bg in &groups {
+                    pass.set_bind_group(0, bg, &[]);
+                    pass.draw(0..6, 0..1);
+                }
+            }
+            queue.submit(std::iter::once(encoder.finish()));
+            Ok(())
+        })
+    }
+}

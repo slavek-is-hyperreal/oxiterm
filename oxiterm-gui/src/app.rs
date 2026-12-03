@@ -144,7 +144,7 @@ impl App {
             GpuContext::new_for_surface(instance, &surface, &GpuContextOptions::default())
                 .map_err(|e| e.to_string())?,
         );
-        let caps = surface.get_capabilities(ctx.adapter());
+        let caps = ctx.surface_capabilities(&surface);
         // The shaders write straight sRGB bytes: a non-sRGB format, Bgra first (what X11 and
         // Wayland swapchains list first on most drivers).
         let format = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm]
@@ -162,7 +162,7 @@ impl App {
             view_formats: vec![],
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
-        surface.configure(ctx.device(), &config);
+        ctx.configure_surface(&surface, &config).map_err(|e| e.to_string())?;
         let sink = GpuSink::try_new_with_format(Arc::clone(&ctx), scale, format).map_err(|e| e.to_string())?;
 
         let proxy = self.proxy.clone();
@@ -188,7 +188,9 @@ impl App {
         }
         g.config.width = size.width;
         g.config.height = size.height;
-        g.surface.configure(g.ctx.device(), &g.config);
+        if let Err(e) = g.ctx.configure_surface(&g.surface, &g.config) {
+            self.error = Some(e.to_string());
+        }
         let scale = g.window.scale_factor();
         if c.resize((size.width, size.height), scale) {
             match GpuSink::try_new_with_format(Arc::clone(&g.ctx), scale, g.config.format) {
@@ -205,7 +207,9 @@ impl App {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             _ => {
                 // Lost, outdated, timeout, occluded: reconfigure and try again on the next event.
-                g.surface.configure(g.ctx.device(), &g.config);
+                if let Err(e) = g.ctx.configure_surface(&g.surface, &g.config) {
+                    self.error = Some(e.to_string());
+                }
                 g.window.request_redraw();
                 return;
             }
@@ -216,7 +220,7 @@ impl App {
             self.error = Some(e.to_string());
         }
         g.window.pre_present_notify();
-        g.ctx.queue().present(frame);
+        g.ctx.present(frame);
         self.presented += 1;
         if self.first_present_ms.is_none() && c.list().is_some() {
             self.first_present_ms = Some(self.started.elapsed().as_millis());

@@ -5,7 +5,6 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use oxiterm_gpu::color::DEFAULT_BG;
@@ -550,19 +549,23 @@ fn try_new_and_render_on_lost_device_return_device_lost() {
     let list = DisplayList { items: vec![fill(RectF::new(0.0, 0.0, 2.0, 1.0), 0.0, RED)] };
     let _ = sink.render_cells(&list, 4, 2).expect("initial render");
 
-    let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
-        label: Some("lost-device-test"),
-        size: wgpu::Extent3d { width: 32, height: 32, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: oxiterm_gpu::TARGET_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
+    let tex = ctx
+        .with_error_scopes(|gpu| {
+            Ok(gpu.create_texture(&wgpu::TextureDescriptor {
+                label: Some("lost-device-test"),
+                size: wgpu::Extent3d { width: 32, height: 32, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: oxiterm_gpu::TARGET_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            }))
+        })
+        .unwrap();
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-    ctx.device().destroy();
+    ctx.destroy();
     assert!(matches!(sink.render_cells(&list, 4, 2), Err(GpuError::DeviceLost(_))));
     assert!(matches!(sink.render_into_view(&list, &view, 32, 32), Err(GpuError::DeviceLost(_))));
     assert!(matches!(GpuSink::try_new(Arc::clone(&ctx), 1.0), Err(GpuError::DeviceLost(_))));
@@ -571,43 +574,38 @@ fn try_new_and_render_on_lost_device_return_device_lost() {
 }
 
 #[test]
-fn error_scopes_isolate_destroyed_target_from_foreign_scope_and_handler() {
+fn error_scopes_keep_destroyed_target_error_out_of_the_uncaptured_handler() {
     let Some(ctx) =
         common::ctx_or_skip("error_scopes_isolate_destroyed_target", GpuContext::new_headless())
     else {
         return;
     };
     let ctx = Arc::new(ctx);
-    let handler_count = Arc::new(AtomicUsize::new(0));
-    let hc = Arc::clone(&handler_count);
-    ctx.device().on_uncaptured_error(Arc::new(move |_err| {
-        hc.fetch_add(1, Ordering::SeqCst);
-    }));
-
     let mut sink = GpuSink::new(Arc::clone(&ctx), 1.0);
-    let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
-        label: Some("destroyed-target"),
-        size: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: oxiterm_gpu::TARGET_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
+    let tex = ctx
+        .with_error_scopes(|gpu| {
+            Ok(gpu.create_texture(&wgpu::TextureDescriptor {
+                label: Some("destroyed-target"),
+                size: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: oxiterm_gpu::TARGET_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            }))
+        })
+        .unwrap();
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
     // Destroy the texture so it passes metadata checks in `validate_target_view` and triggers a
     // real wgpu Validation error inside the render pass.
     tex.destroy();
 
-    let foreign_scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let list = DisplayList { items: vec![fill(RectF::new(0.0, 0.0, 2.0, 1.0), 0.0, RED)] };
     let res = sink.render_into_view(&list, &view, 64, 64);
-    let foreign_captured = pollster::block_on(foreign_scope.pop());
 
     assert!(matches!(res, Err(GpuError::Validation(_))), "expected Validation error, got {res:?}");
-    assert!(foreign_captured.is_none(), "sink error leaked into foreign error scope");
-    assert_eq!(handler_count.load(Ordering::SeqCst), 0, "sink error leaked to uncaptured handler");
+    assert_eq!(ctx.uncaptured_error_count(), 0, "sink error leaked to the uncaptured handler");
 }
 
 #[test]

@@ -16,7 +16,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use oxiterm_gpu::{page, FrameImage, GpuContext, GpuSink};
+use oxiterm_gpu::{page, ComputeTier, FrameImage, GpuContext, GpuContextOptions, GpuSink};
 
 /// Allowed absolute per-channel difference (out of 255) before a pixel counts as differing.
 const CHANNEL_TOLERANCE: u8 = 2;
@@ -77,10 +77,41 @@ fn golden_gate(name: &str, driver_info: &str, required: bool, any_version: bool)
     ))
 }
 
-fn shared_ctx() -> Option<Arc<GpuContext>> {
-    static CTX: OnceLock<Option<Arc<GpuContext>>> = OnceLock::new();
-    CTX.get_or_init(|| {
-        let ctx = common::ctx_or_skip("golden tests", GpuContext::new_headless())?;
+/// Which constructor a golden run uses (Stage 8.3c: the goldens must not depend on the tier).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// `GpuContext::new_headless()`, the 5.2 baseline; the only mode allowed to bless.
+    Plain,
+    /// `new_negotiated` capped at `GraphicsOnly`.
+    ForcedGraphicsOnly,
+    /// `new_negotiated` taking whatever the adapter offers (`Compute` on lavapipe).
+    Negotiated,
+}
+
+fn shared_ctx_for(mode: Mode) -> Option<Arc<GpuContext>> {
+    static PLAIN: OnceLock<Option<Arc<GpuContext>>> = OnceLock::new();
+    static FORCED: OnceLock<Option<Arc<GpuContext>>> = OnceLock::new();
+    static NEGOTIATED: OnceLock<Option<Arc<GpuContext>>> = OnceLock::new();
+    let cell = match mode {
+        Mode::Plain => &PLAIN,
+        Mode::ForcedGraphicsOnly => &FORCED,
+        Mode::Negotiated => &NEGOTIATED,
+    };
+    cell.get_or_init(|| {
+        let created = match mode {
+            Mode::Plain => GpuContext::new_headless(),
+            Mode::ForcedGraphicsOnly => GpuContext::new_negotiated(&GpuContextOptions {
+                max_tier: Some(ComputeTier::GraphicsOnly),
+                ..GpuContextOptions::default()
+            }),
+            Mode::Negotiated => GpuContext::new_negotiated(&GpuContextOptions::default()),
+        };
+        let ctx = common::ctx_or_skip("golden tests", created)?;
+        match mode {
+            Mode::ForcedGraphicsOnly => assert_eq!(ctx.tier(), ComputeTier::GraphicsOnly),
+            Mode::Negotiated => eprintln!("golden negotiated tier: {:?}", ctx.tier()),
+            Mode::Plain => {}
+        }
         let info = ctx.adapter_info();
         eprintln!(
             "golden tests adapter: name={:?} driver={:?} driver_info={:?} backend={:?}",
@@ -124,7 +155,11 @@ fn should_bless() -> bool {
 }
 
 fn check_golden_page(name: &str, rel_page: &str) {
-    let Some(ctx) = shared_ctx() else {
+    check_golden_page_on(name, rel_page, Mode::Plain);
+}
+
+fn check_golden_page_on(name: &str, rel_page: &str, mode: Mode) {
+    let Some(ctx) = shared_ctx_for(mode) else {
         eprintln!("SKIP golden {name}: see the earlier note (no adapter, or goldens gated off)");
         return;
     };
@@ -140,7 +175,7 @@ fn check_golden_page(name: &str, rel_page: &str) {
     let golden_path = dir.join(format!("{name}.png"));
     let new_path = dir.join(format!("{name}.new.png"));
 
-    if should_bless() {
+    if should_bless() && mode == Mode::Plain {
         std::fs::create_dir_all(&dir).unwrap();
         got.save_png(&golden_path).unwrap();
         let _ = std::fs::remove_file(&new_path);
@@ -214,6 +249,32 @@ fn golden_styles() {
 #[test]
 fn golden_input() {
     check_golden_page("input", "examples/demos/input.thtml");
+}
+
+const ALL_PAGES: [(&str, &str); 6] = [
+    ("index", "examples/index.thtml"),
+    ("features", "examples/features.thtml"),
+    ("counter", "examples/demos/counter.thtml"),
+    ("showcase", "examples/demos/showcase.thtml"),
+    ("styles", "examples/demos/styles.thtml"),
+    ("input", "examples/demos/input.thtml"),
+];
+
+/// 8.3c gate: a context forced to `GraphicsOnly` through `new_negotiated` reproduces the 5.2
+/// goldens (same limits as `new_headless`, so nothing may change).
+#[test]
+fn golden_forced_graphics_only_reproduces_the_5_2_goldens() {
+    for (name, page) in ALL_PAGES {
+        check_golden_page_on(name, page, Mode::ForcedGraphicsOnly);
+    }
+}
+
+/// The compute-tier context (downlevel limits, compute enabled) draws the same pixels.
+#[test]
+fn golden_negotiated_tier_reproduces_the_5_2_goldens() {
+    for (name, page) in ALL_PAGES {
+        check_golden_page_on(name, page, Mode::Negotiated);
+    }
 }
 
 #[cfg(test)]
