@@ -402,6 +402,10 @@ pub enum Op {
     Const(Const),
     /// The null value of an `Opt` result type.
     Null,
+    /// The placeholder of a declaration without initialiser (`let x: T;`) of a non-null `Ref` or `Fn` type: the
+    /// zero reference. The lowering guarantees (definite assignment) that it is only ever released or overwritten,
+    /// never read through; releasing it is a no-op. Only this op may produce a null of a non-null reference type.
+    Uninit,
     Bin {
         op: BinOp,
         ovf: Ovf,
@@ -670,6 +674,7 @@ impl Op {
         match self {
             Op::Const(_)
             | Op::Null
+            | Op::Uninit
             | Op::Alloc(_)
             | Op::StrConst { .. }
             | Op::GlobalGet { .. }
@@ -717,6 +722,7 @@ impl Op {
         match self {
             Op::Const(_)
             | Op::Null
+            | Op::Uninit
             | Op::Alloc(_)
             | Op::StrConst { .. }
             | Op::GlobalGet { .. }

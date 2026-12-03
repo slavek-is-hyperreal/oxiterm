@@ -624,7 +624,7 @@ impl<'c, 'a> FnGen<'c, 'a> {
                 }
                 self.set(r);
             }
-            Op::Null => {
+            Op::Null | Op::Uninit => {
                 self.b.i32c(0);
                 self.set(res[0]);
             }

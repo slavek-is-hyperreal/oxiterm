@@ -1164,6 +1164,7 @@ impl Parser {
                 Op::Const(self.constant(&ty)?)
             }
             "null" => Op::Null,
+            "uninit" => Op::Uninit,
             "bitcast" => Op::Bitcast {
                 a: self.value(names)?,
             },

@@ -412,6 +412,7 @@ fn op_text(op: &Op, n: &dyn Fn(&ValueId) -> String, ns: &dyn Fn(&[ValueId]) -> S
     match op {
         Op::Const(c) => format!("const {}", const_text(c)),
         Op::Null => "null".into(),
+        Op::Uninit => "uninit".into(),
         Op::Bin { op, ovf, a, b } => {
             format!("{}{} {}, {}", binop_name(*op), ovf_suffix(*ovf), n(a), n(b))
         }

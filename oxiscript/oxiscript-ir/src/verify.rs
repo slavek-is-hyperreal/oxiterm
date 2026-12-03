@@ -879,9 +879,14 @@ impl<'a> Verifier<'a> {
             }
             Op::Null => {
                 want_results!(1);
-                // a managed non-null type is the placeholder of `let x: T;` (never read before it is assigned)
-                if !matches!(ty(&res[0]), Ty::Opt(_) | Ty::Ref(_) | Ty::Fn(_)) {
-                    self.e(format!("{ctx}: `null` needs a nullable or reference result type"));
+                if !matches!(ty(&res[0]), Ty::Opt(_)) {
+                    self.e(format!("{ctx}: `null` needs a nullable result type (a declaration placeholder is `uninit`)"));
+                }
+            }
+            Op::Uninit => {
+                want_results!(1);
+                if !matches!(ty(&res[0]), Ty::Ref(_) | Ty::Fn(_)) {
+                    self.e(format!("{ctx}: `uninit` needs a non-null `ref` or `fn` result type"));
                 }
             }
             Op::Bin { op, ovf, a, b: bb } => {
