@@ -61,7 +61,14 @@ export struct ParseOptions {
 
   toFormatOptions(): FormatOptions {
     const nl = this.newline === CsvNewline.Auto ? CsvNewline.CrLf : this.newline;
-    return formatOptions(this.delimiter, this.quoteChar, nl, false, this.skipEmptyLines);
+    return formatOptions(
+      this.delimiter,
+      this.quoteChar,
+      nl,
+      false,
+      this.skipEmptyLines,
+      this.comment,
+    );
   }
 }
 
@@ -93,6 +100,7 @@ export struct FormatOptions {
   newline: CsvNewline;
   quoteAll: bool;
   skipEmptyLines: SkipEmptyLines;
+  comment: string;
 }
 
 export function formatOptions(
@@ -101,6 +109,7 @@ export function formatOptions(
   newline: CsvNewline = CsvNewline.CrLf,
   quoteAll: bool = false,
   skipEmptyLines: SkipEmptyLines = SkipEmptyLines.None,
+  comment: string = "",
 ): FormatOptions {
   return {
     delimiter: delimiter,
@@ -108,6 +117,7 @@ export function formatOptions(
     newline: newline,
     quoteAll: quoteAll,
     skipEmptyLines: skipEmptyLines,
+    comment: comment,
   };
 }
 
@@ -141,6 +151,61 @@ function patternsOverlap(a: string, b: string): bool {
   return a.startsWith(b) || b.startsWith(a);
 }
 
+// True when a non-empty suffix of `a` equals a prefix of `b` (byte-wise).
+function suffixPrefixOverlap(a: string, b: string): bool {
+  const la = a.byteLength;
+  const lb = b.byteLength;
+  const maxK = la < lb ? la : lb;
+  let k: i32 = 1;
+  while (k <= maxK) {
+    let same = true;
+    let t: i32 = 0;
+    while (t < k) {
+      if (byteAt(a, la - k + t) !== byteAt(b, t)) {
+        same = false;
+        break;
+      }
+      t++;
+    }
+    if (same) {
+      return true;
+    }
+    k++;
+  }
+  return false;
+}
+
+// Delimiter and quote must not be able to form each other across a field
+// boundary: neither contains the other and no suffix of one is a prefix of the
+// other (with `","` and `"x,"` the cell `ax` followed by `,` reads as a quote;
+// 8.Std2 BA wave 1, finding CSV-2).
+function patternsConflict(a: string, b: string): bool {
+  return a.includes(b) || b.includes(a) || suffixPrefixOverlap(a, b) || suffixPrefixOverlap(b, a);
+}
+
+// True when a proper non-empty prefix of `s` equals a suffix of `s` (`aa`, `aba`).
+// A quote like that cannot be escaped by doubling without ambiguity.
+function hasBorder(s: string): bool {
+  const n = s.byteLength;
+  let k: i32 = 1;
+  while (k < n) {
+    let same = true;
+    let t: i32 = 0;
+    while (t < k) {
+      if (byteAt(s, t) !== byteAt(s, n - k + t)) {
+        same = false;
+        break;
+      }
+      t++;
+    }
+    if (same) {
+      return true;
+    }
+    k++;
+  }
+  return false;
+}
+
 function validateParseOptions(options: ParseOptions): Result<bool, CsvError> {
   if (options.delimiter.byteLength === 0) {
     return Err(configErr("delimiter must not be empty"));
@@ -152,8 +217,11 @@ function validateParseOptions(options: ParseOptions): Result<bool, CsvError> {
     if (containsCrOrLf(options.quoteChar)) {
       return Err(configErr("quoteChar must not contain CR or LF"));
     }
-    if (patternsOverlap(options.delimiter, options.quoteChar)) {
+    if (patternsConflict(options.delimiter, options.quoteChar)) {
       return Err(configErr("delimiter and quoteChar must not overlap"));
+    }
+    if (hasBorder(options.quoteChar)) {
+      return Err(configErr("quoteChar must not begin with its own suffix"));
     }
   }
   if (options.comment.byteLength > 0) {
@@ -181,11 +249,25 @@ function validateFormatOptions(options: FormatOptions): Result<bool, CsvError> {
     if (containsCrOrLf(options.quoteChar)) {
       return Err(configErr("quoteChar must not contain CR or LF"));
     }
-    if (patternsOverlap(options.delimiter, options.quoteChar)) {
+    if (patternsConflict(options.delimiter, options.quoteChar)) {
       return Err(configErr("delimiter and quoteChar must not overlap"));
+    }
+    if (hasBorder(options.quoteChar)) {
+      return Err(configErr("quoteChar must not begin with its own suffix"));
     }
   } else if (options.quoteAll) {
     return Err(configErr("quoteAll requires a non-empty quoteChar"));
+  }
+  if (options.comment.byteLength > 0) {
+    if (containsCrOrLf(options.comment)) {
+      return Err(configErr("comment prefix must not contain CR or LF"));
+    }
+    if (patternsOverlap(options.delimiter, options.comment)) {
+      return Err(configErr("delimiter and comment prefix must not overlap"));
+    }
+    if (options.quoteChar.byteLength > 0 && patternsOverlap(options.quoteChar, options.comment)) {
+      return Err(configErr("quoteChar and comment prefix must not overlap"));
+    }
   }
   return Ok(true);
 }
@@ -233,6 +315,18 @@ function matchNewlineLen(s: string, pos: i32, n: i32, mode: CsvNewline): i32 {
     case CsvNewline.Cr:
       return b === 13u8 ? 1 : 0;
   }
+}
+
+// Advances past a CR that is field data (not a record terminator in this mode).
+// A CR LF pair is skipped as one physical line break, except in `Lf` mode, where
+// the LF ends the record: there only the CR is consumed and the LF is left for
+// the caller (8.Std2 BA wave 1, finding CSV-1).
+function skipDataCr(s: string, pos: i32, n: i32, mode: CsvNewline): i32 {
+  const isCrLf = pos + 1 < n && byteAt(s, pos + 1) === 10u8;
+  if (isCrLf && mode !== CsvNewline.Lf) {
+    return pos + 2;
+  }
+  return pos + 1;
 }
 
 function isAsciiSpaceOrTab(b: u8): bool {
@@ -394,9 +488,13 @@ function parseCore(
         }
         const b = byteAt(input, pos);
         if (b === 13u8) {
-          pos += (pos + 1 < n && byteAt(input, pos + 1) === 10u8) ? 2 : 1;
-          line++;
-          lineStart = pos;
+          pos = skipDataCr(input, pos, n, nlMode);
+          if (pos < n && byteAt(input, pos) === 10u8 && nlMode === CsvNewline.Lf) {
+            // The LF of this CRLF ends the comment line on the next iteration.
+          } else {
+            line++;
+            lineStart = pos;
+          }
         } else if (b === 10u8) {
           pos++;
           line++;
@@ -591,9 +689,11 @@ function parseCore(
                 rowEndedByNewline = true;
                 break;
               }
-              pos += isCrLf ? 2 : 1;
-              line++;
-              lineStart = pos;
+              pos = skipDataCr(input, pos, n, nlMode);
+              if (!(isCrLf && nlMode === CsvNewline.Lf)) {
+                line++;
+                lineStart = pos;
+              }
             } else if (hasQuote && b === qB0) {
               return Err({
                 code: CsvErrorCode.UnexpectedQuote,
@@ -642,9 +742,13 @@ function parseCore(
             }
             const b = byteAt(input, pos);
             if (b === 13u8) {
-              pos += (pos + 1 < n && byteAt(input, pos + 1) === 10u8) ? 2 : 1;
-              line++;
-              lineStart = pos;
+              const crLfInLf =
+                nlMode === CsvNewline.Lf && pos + 1 < n && byteAt(input, pos + 1) === 10u8;
+              pos = skipDataCr(input, pos, n, nlMode);
+              if (!crLfInLf) {
+                line++;
+                lineStart = pos;
+              }
             } else if (b === 10u8) {
               pos++;
               line++;
@@ -698,11 +802,17 @@ function parseCore(
 // UTF-8 byte error location helper
 // -----------------------------------------------------------------------------
 
-function findBadUtf8Pos(bytes: u8[]): Pos {
+function findBadUtf8Pos(bytes: u8[], stripBom: bool): Pos {
   const n = bytes.length;
   let i: i32 = 0;
   let line: i32 = 1;
   let lineStart: i32 = 0;
+  // Same column convention as the parser: a stripped BOM is not part of line 1
+  // (8.Std2 BA wave 1, finding CSV-4).
+  if (stripBom && n >= 3 && bytes[0] === 0xefu8 && bytes[1] === 0xbbu8 && bytes[2] === 0xbfu8) {
+    i = 3;
+    lineStart = 3;
+  }
   while (i < n) {
     const b0 = bytes[i];
     if (b0 < 0x80u8) {
@@ -773,7 +883,7 @@ export function parseBytes(
     case "ok":
       return parse(decoded.value, options);
     case "err": {
-      const p = findBadUtf8Pos(bytes);
+      const p = findBadUtf8Pos(bytes, options.stripBom);
       return Err({
         code: CsvErrorCode.InvalidUtf8,
         message: decoded.error,
@@ -851,7 +961,7 @@ export function parseTableBytes(
     case "ok":
       return parseTable(decoded.value, options);
     case "err": {
-      const p = findBadUtf8Pos(bytes);
+      const p = findBadUtf8Pos(bytes, options.stripBom);
       return Err({
         code: CsvErrorCode.InvalidUtf8,
         message: decoded.error,
@@ -990,20 +1100,89 @@ function writeCell(
   const hasSpecial =
     containsCrOrLf(cell) || cell.includes(delimiter) || (hasQuote && cell.includes(quoteChar));
   if (!hasQuote) {
-    if (hasSpecial) {
+    if (hasSpecial || forceQuoteEmpty) {
       return Err(
-        configErr("cannot serialize field containing delimiter or line break without quoteChar"),
+        configErr(
+          "cannot serialize field containing delimiter, line break, a leading BOM or comment prefix without quoteChar",
+        ),
       );
     }
     pushStrBytes(buf, cell);
-    return Ok(true);
+    return Ok(false);
   }
   if (quoteAll || forceQuoteEmpty || hasSpecial) {
     writeEscapedQuoted(buf, cell, quoteChar);
-  } else {
-    pushStrBytes(buf, cell);
+    return Ok(true);
   }
-  return Ok(true);
+  pushStrBytes(buf, cell);
+  return Ok(false);
+}
+
+function startsWithBom(s: string): bool {
+  return (
+    s.byteLength >= 3 &&
+    byteAt(s, 0) === 0xefu8 &&
+    byteAt(s, 1) === 0xbbu8 &&
+    byteAt(s, 2) === 0xbfu8
+  );
+}
+
+function bufStartsWithAt(buf: u8[], start: i32, pat: string): bool {
+  const pl = pat.byteLength;
+  if (pl === 0 || buf.length - start < pl) {
+    return false;
+  }
+  let k: i32 = 0;
+  while (k < pl) {
+    if (buf[start + k] !== byteAt(pat, k)) {
+      return false;
+    }
+    k++;
+  }
+  return true;
+}
+
+// Writes one record. Returns whether the first cell was quoted. A cell is also
+// quoted when the parser would otherwise misread it (8.Std2 BA wave 1, CSV-3):
+// a first cell of the first record that starts with U+FEFF (stripped as a BOM),
+// and, for a multi-byte delimiter, a cell whose end and the following delimiter
+// contain an earlier delimiter match (`a:` followed by `::`).
+function writeRow(
+  buf: u8[],
+  row: string[],
+  options: FormatOptions,
+  isFirstRecord: bool,
+  isLastRecord: bool,
+  forceFirst: bool,
+): Result<bool, CsvError> {
+  const delim = options.delimiter;
+  const quoteChar = options.quoteChar;
+  const forceEmptyLast =
+    isLastRecord && row.length === 1 && row[0].byteLength === 0 && quoteChar.byteLength > 0;
+  let quotedFirst = false;
+  let cIdx: i32 = 0;
+  while (cIdx < row.length) {
+    if (cIdx > 0) {
+      pushStrBytes(buf, delim);
+    }
+    const cell = row[cIdx];
+    let force = forceEmptyLast;
+    if (cIdx === 0 && (forceFirst || (isFirstRecord && startsWithBom(cell)))) {
+      force = true;
+    }
+    if (delim.byteLength > 1 && cIdx < row.length - 1 && cell.byteLength > 0) {
+      const glued = cell + delim;
+      if (glued.indexOf(delim) < cell.byteLength) {
+        force = true;
+      }
+    }
+    const quoted = writeCell(buf, cell, delim, quoteChar, options.quoteAll, force)?;
+    if (cIdx === 0) {
+      quotedFirst = quoted;
+    }
+    cIdx++;
+  }
+  return Ok(quotedFirst);
 }
 
 export function unparse(
@@ -1012,8 +1191,6 @@ export function unparse(
 ): Result<string, CsvError> {
   validateFormatOptions(options)?;
 
-  const delim = options.delimiter;
-  const quoteChar = options.quoteChar;
   const nl = newlineString(options.newline);
   const buf: u8[] = [];
 
@@ -1041,18 +1218,17 @@ export function unparse(
       if (emittedRows > 0) {
         pushStrBytes(buf, nl);
       }
-      const forceEmptyLast =
-        rIdx === lastKeptIdx &&
-        row.length === 1 &&
-        row[0].byteLength === 0 &&
-        quoteChar.byteLength > 0;
-      let cIdx: i32 = 0;
-      while (cIdx < row.length) {
-        if (cIdx > 0) {
-          pushStrBytes(buf, delim);
+      const rowStart = buf.length;
+      const isFirst = emittedRows === 0;
+      const isLast = rIdx === lastKeptIdx;
+      const quotedFirst = writeRow(buf, row, options, isFirst, isLast, false)?;
+      // A record whose text starts with the comment prefix would be dropped by
+      // the parser: write it again with the first cell quoted (CSV-3).
+      if (!quotedFirst && bufStartsWithAt(buf, rowStart, options.comment)) {
+        while (buf.length > rowStart) {
+          buf.pop();
         }
-        writeCell(buf, row[cIdx], delim, quoteChar, options.quoteAll, forceEmptyLast)?;
-        cIdx++;
+        writeRow(buf, row, options, isFirst, isLast, true)?;
       }
       emittedRows++;
     }

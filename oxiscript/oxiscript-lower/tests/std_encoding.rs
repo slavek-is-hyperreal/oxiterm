@@ -36,9 +36,7 @@ fn ref_b64_encode(bytes: &[u8], url_safe: bool, padded: bool) -> String {
         out.push(alpha[((acc << (6 - bits)) & 0x3f) as usize]);
         if padded {
             let rem_chars = if bits == 2 { 2 } else { 1 };
-            for _ in 0..rem_chars {
-                out.push(b'=');
-            }
+            out.resize(out.len() + rem_chars, b'=');
         }
     }
     String::from_utf8(out).unwrap()
@@ -56,7 +54,7 @@ fn ref_b64_decode(s: &str, url_safe: bool, padded: bool) -> Option<Vec<u8>> {
         return Some(Vec::new());
     }
     let data = if padded {
-        if raw.len() % 4 != 0 {
+        if !raw.len().is_multiple_of(4) {
             return None;
         }
         if raw.ends_with(b"==") {
@@ -109,11 +107,11 @@ fn ref_hex_encode(bytes: &[u8], upper: bool) -> String {
 
 fn ref_hex_decode(s: &str) -> Option<Vec<u8>> {
     let bytes = s.as_bytes();
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return None;
     }
     let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let hi = (pair[0] as char).to_digit(16)?;
         let lo = (pair[1] as char).to_digit(16)?;
         out.push(((hi << 4) | lo) as u8);
@@ -737,7 +735,7 @@ fn differential_fuzz_base64_hex_utf16_and_offsets() {
             if !want_enc.is_empty() {
                 let mut mutated = want_enc.into_bytes();
                 let idx = rng.below(mutated.len() as u64) as usize;
-                let noise = [b'=', b'+', b'/', b'-', b'_', b' ', b'\n', b'!', b'A', b'Z'];
+                let noise = *b"=+/-_ \n!AZ";
                 mutated[idx] = noise[rng.below(noise.len() as u64) as usize];
                 if let Ok(ms) = String::from_utf8(mutated) {
                     let want_m = ref_b64_decode(&ms, url_safe, padded);
