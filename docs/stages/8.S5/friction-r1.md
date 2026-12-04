@@ -285,6 +285,9 @@ shims and `oxiscript-abi/idl/`.
 ## S5-R1-24 no `ToUint32` of a double
 
 * Library: StackBlur: `(aSum * mulSum) >>> shgSum`, where the product exceeds 2^32 for a radius above about 128.
+* Correction (8.3c slice 2 BAD ACTOR S2-12): the product never reaches 2^32; its maximum, 255 (r + 1)^2 mulTable[r], is
+  4,294,576,125 at r = 254. It passes 2^31 from r = 181, which is why JavaScript needs `>>>` rather than a signed `>>`; in
+  the port's `i64` the mask is a no-op.
 * OxiScript: the product in `i64`, `& 4294967295i64`, then `>>`; correct and short (`scaled`), but a JS author must know the
   product is reduced modulo 2^32 before the shift. Low; a `toUint32(x: f64)` in `std/math` would name it.
 
