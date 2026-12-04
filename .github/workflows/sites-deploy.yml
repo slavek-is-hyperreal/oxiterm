@@ -10,7 +10,10 @@ name: Sites deploy
 # unless `deploy` is set; the environment still enforces the tag rule and the approval.
 on:
   push:
-    tags: [ "oxiscript-v*", "v*" ]
+    # sites-v* = a site-only release from dev (owner 2026-12-04: the sites need to change faster than the
+    # libraries): pages from the tagged commit, the playground/runner wasm from the last released oxiscript-v*
+    # tag, so the site never ships an unreleased compiler; same owner approval (environment Cloudflare).
+    tags: [ "oxiscript-v*", "v*", "sites-v*" ]
   workflow_dispatch:
     inputs:
       deploy:
@@ -35,13 +38,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        fetch-depth: 0
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
     - name: Install wasm target
       run: rustup target add wasm32-unknown-unknown
     - name: Install wasm-pack
       uses: taiki-e/install-action@227955246ad60c3108fd48f0559ba9a647315c6e # wasm-pack
     - name: Build and check the sites
+      if: ${{ !startsWith(github.ref_name, 'sites-v') }}
       run: sites/build.sh
+    - name: Build a site-only release (pages of this tag, wasm of the last OxiScript release)
+      if: ${{ startsWith(github.ref_name, 'sites-v') }}
+      run: |
+        rel=$(git describe --tags --match 'oxiscript-v*' --abbrev=0 HEAD)
+        echo "Site-only release ${GITHUB_REF_NAME}: wasm from $rel" >> "$GITHUB_STEP_SUMMARY"
+        git worktree add --detach "$RUNNER_TEMP/rel" "$rel"
+        (cd "$RUNNER_TEMP/rel" && sites/build.sh)
+        ln -s "$RUNNER_TEMP/rel/sites/.build" sites/.build
+        sites/build.sh --pages
     - name: Upload the built sites
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
@@ -70,6 +85,7 @@ jobs:
           # owner 2026-12-03: an OxiScript release is always a full release, OxiUI site included
           # (with a new OxiUI version if OxiUI changed, otherwise the same OxiUI version)
           oxiscript-v*) echo "sites=oxiscript home oxiui" >> "$GITHUB_OUTPUT" ;;
+          sites-v*)     echo "sites=oxiscript home oxiui" >> "$GITHUB_OUTPUT" ;;   # site-only release from dev
           v*)           echo "sites=oxiui home oxiscript" >> "$GITHUB_OUTPUT" ;;   # an OxiUI release also refreshes the OxiScript site (roadmap, shared pages)
           *) echo "not a release tag: ${GITHUB_REF_NAME}"; exit 1 ;;
         esac
