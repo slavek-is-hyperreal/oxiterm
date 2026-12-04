@@ -1,0 +1,1280 @@
+// OxiScript standard library: std/date
+// UTC proleptic Gregorian Date, DateTime (millisecond precision), and ISO 8601 Duration.
+//
+// Design notes:
+// - Calendar: proleptic Gregorian with astronomical year numbering (year 0 = 1 BCE,
+//   year -1 = 2 BCE) and fixed 86,400,000 ms/day UTC (no leap seconds, no timezones/DST).
+// - Date and DateTime are value types (`struct`) with private fields so invalid calendar
+//   values (such as 2024-02-30) cannot be constructed outside validated constructors.
+// - Month/year arithmetic clamps the day of month to the target month's length
+//   (e.g. 2024-01-31 + 1 month -> 2024-02-29; 2023-01-31 + 1 month -> 2023-02-28).
+
+import { I32_MIN, I32_MAX, I64_MIN, I64_MAX } from "std/math";
+import { byteAt } from "std/string";
+import { HashEq, hashCombine } from "std/collections";
+
+export const MS_PER_SECOND: i64 = 1000;
+export const MS_PER_MINUTE: i64 = 60000;
+export const MS_PER_HOUR: i64 = 3600000;
+export const MS_PER_DAY: i64 = 86400000;
+
+const MIN_YEAR: i32 = -999999999;
+const MAX_YEAR: i32 = 999999999;
+
+// -----------------------------------------------------------------------------
+// Checked integer & floor division helpers (trap-free across full i64 range)
+// -----------------------------------------------------------------------------
+
+// Requires divisor b > 0; never overflows even at I64_MIN.
+function floorDiv(a: i64, b: i64): i64 {
+  const q = a / b;
+  const r = a % b;
+  return r < 0 ? q - 1 : q;
+}
+
+// Requires divisor b > 0; result is always in [0, b - 1].
+function floorMod(a: i64, b: i64): i64 {
+  const r = a % b;
+  return r < 0 ? r + b : r;
+}
+
+function checkedAddI64(a: i64, b: i64): i64 | null {
+  if (b > 0 && a > I64_MAX - b) {
+    return null;
+  }
+  if (b < 0 && a < I64_MIN - b) {
+    return null;
+  }
+  return a + b;
+}
+
+function checkedSubI64(a: i64, b: i64): i64 | null {
+  if (b < 0 && a > I64_MAX + b) {
+    return null;
+  }
+  if (b > 0 && a < I64_MIN + b) {
+    return null;
+  }
+  return a - b;
+}
+
+function checkedMulI64(a: i64, b: i64): i64 | null {
+  if (a === 0 || b === 0) {
+    return 0;
+  }
+  if ((a === I64_MIN && b === -1) || (b === I64_MIN && a === -1)) {
+    return null;
+  }
+  const prod = a *% b;
+  if (prod / b !== a) {
+    return null;
+  }
+  return prod;
+}
+
+// Combines day count since 1970-01-01 and time-of-day in [0, MS_PER_DAY - 1]
+// into epoch milliseconds, returning null if outside [I64_MIN, I64_MAX].
+function combineDaysAndTod(days: i64, tod: i64): i64 | null {
+  if (days >= 0) {
+    const base = checkedMulI64(days, MS_PER_DAY);
+    if (base === null) {
+      return null;
+    }
+    return checkedAddI64(base, tod);
+  }
+  // Shift by +1 day before multiplying so the I64_MIN day (-106751991168) does
+  // not overflow before adding positive tod.
+  const base = checkedMulI64(days + 1, MS_PER_DAY);
+  if (base === null) {
+    return null;
+  }
+  return checkedSubI64(base, MS_PER_DAY - tod);
+}
+
+// -----------------------------------------------------------------------------
+// Calendar core (Howard Hinnant civil-from-days / days-from-civil)
+// -----------------------------------------------------------------------------
+
+export function isLeapYear(year: i32): bool {
+  const y = year as i64;
+  return y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+}
+
+export function daysInYear(year: i32): i32 {
+  return isLeapYear(year) ? 366 : 365;
+}
+
+function daysInMonthRaw(year: i32, month: i32): i32 {
+  switch (month) {
+    case 1, 3, 5, 7, 8, 10, 12:
+      return 31;
+    case 4, 6, 9, 11:
+      return 30;
+    case 2:
+      return isLeapYear(year) ? 29 : 28;
+    default:
+      return 0;
+  }
+}
+
+export function daysInMonth(year: i32, month: i32): Result<i32, string> {
+  if (month < 1 || month > 12) {
+    return Err(`month out of range (expected 1..12, got ${month})`);
+  }
+  return Ok(daysInMonthRaw(year, month));
+}
+
+function validateYMD(year: i32, month: i32, day: i32): Result<i32, string> {
+  if (year < MIN_YEAR || year > MAX_YEAR) {
+    return Err(`year out of range: ${year}`);
+  }
+  if (month < 1 || month > 12) {
+    return Err(`month out of range (expected 1..12, got ${month})`);
+  }
+  const maxDay = daysInMonthRaw(year, month);
+  if (day < 1 || day > maxDay) {
+    return Err(`day out of range for ${year}-${month} (expected 1..${maxDay}, got ${day})`);
+  }
+  return Ok(maxDay);
+}
+
+// Howard Hinnant's days_from_civil: valid m in 1..12, d in 1..31 -> days since 1970-01-01.
+function daysFromCivilRaw(y: i64, m: i64, d: i64): i64 {
+  const yy = m <= 2 ? y - 1 : y;
+  const era = floorDiv(yy, 400);
+  const yoe = yy - era * 400;
+  const doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+  const doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 719468;
+}
+
+// Howard Hinnant's civil_from_days: days since 1970-01-01 -> validated Date.
+function civilFromDaysChecked(days: i64): Result<Date, string> {
+  if (days > 400000000000 || days < -400000000000) {
+    return Err("day count out of Date range");
+  }
+  const z = days + 719468;
+  const era = floorDiv(z, 146097);
+  const doe = z - era * 146097;
+  const yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  const yBase = yoe + era * 400;
+  const doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const mp = (5 * doy + 2) / 153;
+  const d = (doy - (153 * mp + 2) / 5 + 1) as i32;
+  const m = (mp < 10 ? mp + 3 : mp - 9) as i32;
+  const y64 = m <= 2 ? yBase + 1 : yBase;
+  return Date.fromYMD(y64 as i32, m, d);
+}
+
+export function daysFromCivil(year: i32, month: i32, day: i32): Result<i64, string> {
+  validateYMD(year, month, day)?;
+  return Ok(daysFromCivilRaw(year as i64, month as i64, day as i64));
+}
+
+export function civilFromDays(days: i64): Result<Date, string> {
+  return civilFromDaysChecked(days);
+}
+
+// -----------------------------------------------------------------------------
+// Formatting helpers
+// -----------------------------------------------------------------------------
+
+function padUint(n: i64, width: i32): string {
+  let s = n.toString();
+  while (s.byteLength < width) {
+    s = "0" + s;
+  }
+  return s;
+}
+
+function formatYear(y: i32): string {
+  if (y >= 0 && y <= 9999) {
+    return padUint(y as i64, 4);
+  }
+  if (y < 0) {
+    return "-" + padUint(0i64 - (y as i64), 6);
+  }
+  return "+" + padUint(y as i64, 6);
+}
+
+// -----------------------------------------------------------------------------
+// Date struct (value type)
+// -----------------------------------------------------------------------------
+
+export struct Date implements HashEq<Date> {
+  private y: i32;
+  private m: i32;
+  private d: i32;
+
+  static fromYMD(year: i32, month: i32, day: i32): Result<Date, string> {
+    validateYMD(year, month, day)?;
+    return Ok({ y: year, m: month, d: day });
+  }
+
+  static epoch(): Date {
+    return { y: 1970, m: 1, d: 1 };
+  }
+
+  year(): i32 {
+    return this.y;
+  }
+
+  month(): i32 {
+    return this.m;
+  }
+
+  day(): i32 {
+    return this.d;
+  }
+
+  isLeapYear(): bool {
+    return isLeapYear(this.y);
+  }
+
+  daysInMonth(): i32 {
+    return daysInMonthRaw(this.y, this.m);
+  }
+
+  daysInYear(): i32 {
+    return daysInYear(this.y);
+  }
+
+  // ISO 8601 day of week: 1 = Monday .. 7 = Sunday.
+  dayOfWeek(): i32 {
+    const days = this.toDays();
+    return (floorMod(days + 3, 7) + 1) as i32;
+  }
+
+  // 1-based ordinal day within the year (1..365, or 1..366 in leap years).
+  dayOfYear(): i32 {
+    const start = daysFromCivilRaw(this.y as i64, 1, 1);
+    return (this.toDays() - start + 1) as i32;
+  }
+
+  toDays(): i64 {
+    return daysFromCivilRaw(this.y as i64, this.m as i64, this.d as i64);
+  }
+
+  toDateTime(): Result<DateTime, string> {
+    return this.atTime(0, 0, 0, 0);
+  }
+
+  atTime(hour: i32, minute: i32, second: i32, millisecond: i32 = 0): Result<DateTime, string> {
+    if (hour < 0 || hour > 23) {
+      return Err(`hour out of range (expected 0..23, got ${hour})`);
+    }
+    if (minute < 0 || minute > 59) {
+      return Err(`minute out of range (expected 0..59, got ${minute})`);
+    }
+    if (second < 0 || second > 59) {
+      return Err(`second out of range (expected 0..59, got ${second})`);
+    }
+    if (millisecond < 0 || millisecond > 999) {
+      return Err(`millisecond out of range (expected 0..999, got ${millisecond})`);
+    }
+    const tod =
+      (hour as i64) * MS_PER_HOUR +
+      (minute as i64) * MS_PER_MINUTE +
+      (second as i64) * MS_PER_SECOND +
+      (millisecond as i64);
+    const ms = combineDaysAndTod(this.toDays(), tod);
+    if (ms === null) {
+      return Err("datetime out of i64 millisecond range");
+    }
+    return Ok(DateTime.fromEpochMs(ms));
+  }
+
+  addDays(days: i64): Result<Date, string> {
+    const next = checkedAddI64(this.toDays(), days);
+    if (next === null) {
+      return Err("date out of range");
+    }
+    return civilFromDaysChecked(next);
+  }
+
+  // Adds `months` (positive or negative), clamping `day` to the last day of the
+  // resulting month when the original day exceeds it (e.g. Jan 31 + 1M -> Feb 28/29).
+  addMonths(months: i64): Result<Date, string> {
+    return addMonthsRaw(this.y, this.m, this.d, months);
+  }
+
+  // Adds `years` (positive or negative), clamping Feb 29 to Feb 28 on non-leap years.
+  addYears(years: i64): Result<Date, string> {
+    const months = checkedMulI64(years, 12);
+    if (months === null) {
+      return Err("year out of range");
+    }
+    return addMonthsRaw(this.y, this.m, this.d, months);
+  }
+
+  // Signed number of days from `other` to `this` (`this.toDays() - other.toDays()`).
+  diffDays(other: Date): i64 {
+    return this.toDays() - other.toDays();
+  }
+
+  compare(other: Date): i32 {
+    if (this.y !== other.y) {
+      return this.y < other.y ? -1 : 1;
+    }
+    if (this.m !== other.m) {
+      return this.m < other.m ? -1 : 1;
+    }
+    if (this.d !== other.d) {
+      return this.d < other.d ? -1 : 1;
+    }
+    return 0;
+  }
+
+  isBefore(other: Date): bool {
+    return this.compare(other) < 0;
+  }
+
+  isAfter(other: Date): bool {
+    return this.compare(other) > 0;
+  }
+
+  equals(other: Date): bool {
+    return this.y === other.y && this.m === other.m && this.d === other.d;
+  }
+
+  hash(): u64 {
+    return hashCombine(hashCombine(this.y.hash(), this.m.hash()), this.d.hash());
+  }
+
+  toISOString(): string {
+    return `${formatYear(this.y)}-${padUint(this.m as i64, 2)}-${padUint(this.d as i64, 2)}`;
+  }
+
+  toString(): string {
+    return this.toISOString();
+  }
+}
+
+function addMonthsRaw(y: i32, m: i32, d: i32, months: i64): Result<Date, string> {
+  const total0 = checkedAddI64((y as i64) * 12 + ((m - 1) as i64), months);
+  if (total0 === null) {
+    return Err("year out of range");
+  }
+  const ny64 = floorDiv(total0, 12);
+  if (ny64 < (MIN_YEAR as i64) || ny64 > (MAX_YEAR as i64)) {
+    return Err("year out of range");
+  }
+  const ny = ny64 as i32;
+  const nm = (floorMod(total0, 12) + 1) as i32;
+  const maxDay = daysInMonthRaw(ny, nm);
+  const nd = d < maxDay ? d : maxDay;
+  return Date.fromYMD(ny, nm, nd);
+}
+
+export function date(year: i32, month: i32, day: i32): Result<Date, string> {
+  return Date.fromYMD(year, month, day);
+}
+
+export function dayOfWeek(d: Date): i32 {
+  return d.dayOfWeek();
+}
+
+export function dayOfYear(d: Date): i32 {
+  return d.dayOfYear();
+}
+
+export function addDays(d: Date, days: i64): Result<Date, string> {
+  return d.addDays(days);
+}
+
+export function addMonths(d: Date, months: i64): Result<Date, string> {
+  return d.addMonths(months);
+}
+
+export function addYears(d: Date, years: i64): Result<Date, string> {
+  return d.addYears(years);
+}
+
+export function diffDays(a: Date, b: Date): i64 {
+  return a.diffDays(b);
+}
+
+export function compareDates(a: Date, b: Date): i32 {
+  return a.compare(b);
+}
+
+export function formatDate(d: Date): string {
+  return d.toISOString();
+}
+
+// -----------------------------------------------------------------------------
+// DateTime struct (value type, UTC epoch milliseconds)
+// -----------------------------------------------------------------------------
+
+export struct DateTime implements HashEq<DateTime> {
+  private ms: i64;
+
+  static fromEpochMs(ms: i64): DateTime {
+    return { ms: ms };
+  }
+
+  toEpochMs(): i64 {
+    return this.ms;
+  }
+
+  date(): Date {
+    const days = floorDiv(this.ms, MS_PER_DAY);
+    const z = days + 719468;
+    const era = floorDiv(z, 146097);
+    const doe = z - era * 146097;
+    const yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const yBase = yoe + era * 400;
+    const doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const mp = (5 * doy + 2) / 153;
+    const d = (doy - (153 * mp + 2) / 5 + 1) as i32;
+    const m = (mp < 10 ? mp + 3 : mp - 9) as i32;
+    const y = (m <= 2 ? yBase + 1 : yBase) as i32;
+    // `days` from an i64 millisecond value is always within [-106751991168, 106751991167],
+    // so (y, m, d) is guaranteed valid; unwrap via Result without trapping.
+    const r = Date.fromYMD(y, m, d);
+    switch (r.kind) {
+      case "ok":
+        return r.value;
+      case "err":
+        return Date.epoch();
+    }
+  }
+
+  year(): i32 {
+    return this.date().year();
+  }
+
+  month(): i32 {
+    return this.date().month();
+  }
+
+  day(): i32 {
+    return this.date().day();
+  }
+
+  hour(): i32 {
+    return (floorMod(this.ms, MS_PER_DAY) / MS_PER_HOUR) as i32;
+  }
+
+  minute(): i32 {
+    return ((floorMod(this.ms, MS_PER_DAY) / MS_PER_MINUTE) % 60) as i32;
+  }
+
+  second(): i32 {
+    return ((floorMod(this.ms, MS_PER_DAY) / MS_PER_SECOND) % 60) as i32;
+  }
+
+  millisecond(): i32 {
+    return (floorMod(this.ms, MS_PER_DAY) % 1000) as i32;
+  }
+
+  dayOfWeek(): i32 {
+    const days = floorDiv(this.ms, MS_PER_DAY);
+    return (floorMod(days + 3, 7) + 1) as i32;
+  }
+
+  dayOfYear(): i32 {
+    return this.date().dayOfYear();
+  }
+
+  addMilliseconds(ms: i64): Result<DateTime, string> {
+    const next = checkedAddI64(this.ms, ms);
+    if (next === null) {
+      return Err("datetime out of i64 millisecond range");
+    }
+    return Ok(DateTime.fromEpochMs(next));
+  }
+
+  addSeconds(seconds: i64): Result<DateTime, string> {
+    const delta = checkedMulI64(seconds, MS_PER_SECOND);
+    if (delta === null) {
+      return Err("datetime out of i64 millisecond range");
+    }
+    return this.addMilliseconds(delta);
+  }
+
+  addMinutes(minutes: i64): Result<DateTime, string> {
+    const delta = checkedMulI64(minutes, MS_PER_MINUTE);
+    if (delta === null) {
+      return Err("datetime out of i64 millisecond range");
+    }
+    return this.addMilliseconds(delta);
+  }
+
+  addHours(hours: i64): Result<DateTime, string> {
+    const delta = checkedMulI64(hours, MS_PER_HOUR);
+    if (delta === null) {
+      return Err("datetime out of i64 millisecond range");
+    }
+    return this.addMilliseconds(delta);
+  }
+
+  addDays(days: i64): Result<DateTime, string> {
+    const delta = checkedMulI64(days, MS_PER_DAY);
+    if (delta === null) {
+      return Err("datetime out of i64 millisecond range");
+    }
+    return this.addMilliseconds(delta);
+  }
+
+  addMonths(months: i64): Result<DateTime, string> {
+    const tod = floorMod(this.ms, MS_PER_DAY);
+    const nextDate = this.date().addMonths(months)?;
+    const nextMs = combineDaysAndTod(nextDate.toDays(), tod);
+    if (nextMs === null) {
+      return Err("datetime out of i64 millisecond range");
+    }
+    return Ok(DateTime.fromEpochMs(nextMs));
+  }
+
+  addYears(years: i64): Result<DateTime, string> {
+    const tod = floorMod(this.ms, MS_PER_DAY);
+    const nextDate = this.date().addYears(years)?;
+    const nextMs = combineDaysAndTod(nextDate.toDays(), tod);
+    if (nextMs === null) {
+      return Err("datetime out of i64 millisecond range");
+    }
+    return Ok(DateTime.fromEpochMs(nextMs));
+  }
+
+  addDuration(d: Duration): Result<DateTime, string> {
+    return addDuration(this, d);
+  }
+
+  diffMs(other: DateTime): Result<i64, string> {
+    const d = checkedSubI64(this.ms, other.ms);
+    if (d === null) {
+      return Err("millisecond difference out of i64 range");
+    }
+    return Ok(d);
+  }
+
+  compare(other: DateTime): i32 {
+    if (this.ms < other.ms) {
+      return -1;
+    }
+    if (this.ms > other.ms) {
+      return 1;
+    }
+    return 0;
+  }
+
+  isBefore(other: DateTime): bool {
+    return this.ms < other.ms;
+  }
+
+  isAfter(other: DateTime): bool {
+    return this.ms > other.ms;
+  }
+
+  equals(other: DateTime): bool {
+    return this.ms === other.ms;
+  }
+
+  hash(): u64 {
+    return this.ms.hash();
+  }
+
+  toISOString(): string {
+    const c = this.date();
+    const tod = floorMod(this.ms, MS_PER_DAY);
+    const hh = padUint(tod / MS_PER_HOUR, 2);
+    const mm = padUint((tod / MS_PER_MINUTE) % 60, 2);
+    const ss = padUint((tod / MS_PER_SECOND) % 60, 2);
+    const mmm = padUint(tod % 1000, 3);
+    return `${formatYear(c.year())}-${padUint(c.month() as i64, 2)}-${padUint(c.day() as i64, 2)}T${hh}:${mm}:${ss}.${mmm}Z`;
+  }
+
+  toString(): string {
+    return this.toISOString();
+  }
+}
+
+export function dateTime(
+  year: i32,
+  month: i32,
+  day: i32,
+  hour: i32 = 0,
+  minute: i32 = 0,
+  second: i32 = 0,
+  millisecond: i32 = 0,
+): Result<DateTime, string> {
+  const d = date(year, month, day)?;
+  return d.atTime(hour, minute, second, millisecond);
+}
+
+export function fromEpochMs(ms: i64): DateTime {
+  return DateTime.fromEpochMs(ms);
+}
+
+export function toEpochMs(dt: DateTime): i64 {
+  return dt.toEpochMs();
+}
+
+export function diffMs(a: DateTime, b: DateTime): Result<i64, string> {
+  return a.diffMs(b);
+}
+
+export function compareDateTimes(a: DateTime, b: DateTime): i32 {
+  return a.compare(b);
+}
+
+export function formatDateTime(dt: DateTime): string {
+  return dt.toISOString();
+}
+
+// -----------------------------------------------------------------------------
+// ISO 8601 parsing for Date and DateTime
+// -----------------------------------------------------------------------------
+
+function isAsciiDigit(b: u8): bool {
+  return b >= 48u8 && b <= 57u8;
+}
+
+// Parses exactly `count` ASCII digits starting at `pos` into an i32, or returns -1.
+function parseDigitsExact(s: string, pos: i32, count: i32): i32 {
+  if (pos + count > s.byteLength) {
+    return -1;
+  }
+  let acc: i32 = 0;
+  for (let i = 0; i < count; i++) {
+    const b = byteAt(s, pos + i);
+    if (!isAsciiDigit(b)) {
+      return -1;
+    }
+    acc = acc * 10 + ((b - 48u8) as i32);
+  }
+  return acc;
+}
+
+struct ParsedDatePrefix {
+  d: Date;
+  nextPos: i32;
+}
+
+function parseIsoDatePrefix(s: string): Result<ParsedDatePrefix, string> {
+  const n = s.byteLength;
+  if (n < 10) {
+    return Err(`invalid ISO 8601 date: ${s}`);
+  }
+  let pos: i32 = 0;
+  let y: i32 = 0;
+  const first = byteAt(s, 0);
+  if (first === 43u8 || first === 45u8) {
+    if (n < 13) {
+      return Err(`invalid ISO 8601 expanded date: ${s}`);
+    }
+    const mag = parseDigitsExact(s, 1, 6);
+    if (mag < 0) {
+      return Err(`invalid ISO 8601 expanded year: ${s}`);
+    }
+    if (first === 45u8 && mag === 0) {
+      return Err("invalid ISO 8601 year -000000");
+    }
+    y = first === 45u8 ? -mag : mag;
+    pos = 7;
+  } else {
+    y = parseDigitsExact(s, 0, 4);
+    if (y < 0) {
+      return Err(`invalid ISO 8601 year: ${s}`);
+    }
+    pos = 4;
+  }
+  if (byteAt(s, pos) !== 45u8) {
+    return Err(`expected '-' after year in ISO 8601 date: ${s}`);
+  }
+  const m = parseDigitsExact(s, pos + 1, 2);
+  if (m < 0 || byteAt(s, pos + 3) !== 45u8) {
+    return Err(`invalid month in ISO 8601 date: ${s}`);
+  }
+  const day = parseDigitsExact(s, pos + 4, 2);
+  if (day < 0) {
+    return Err(`invalid day in ISO 8601 date: ${s}`);
+  }
+  const validated = date(y, m, day)?;
+  return Ok({ d: validated, nextPos: pos + 6 });
+}
+
+export function parseDate(s: string): Result<Date, string> {
+  const parsed = parseIsoDatePrefix(s)?;
+  if (parsed.nextPos !== s.byteLength) {
+    return Err(`unexpected trailing characters in ISO 8601 date: ${s}`);
+  }
+  return Ok(parsed.d);
+}
+
+export function parseDateTime(s: string): Result<DateTime, string> {
+  const parsed = parseIsoDatePrefix(s)?;
+  const n = s.byteLength;
+  let pos = parsed.nextPos;
+  if (pos >= n) {
+    return Err(`expected 'T' time separator in ISO 8601 datetime: ${s}`);
+  }
+  const sep = byteAt(s, pos);
+  if (sep !== 84u8 && sep !== 116u8) {
+    return Err(`expected 'T' time separator in ISO 8601 datetime: ${s}`);
+  }
+  pos++;
+  // HH:MM:SS
+  if (pos + 8 > n) {
+    return Err(`incomplete time in ISO 8601 datetime: ${s}`);
+  }
+  const hh = parseDigitsExact(s, pos, 2);
+  if (hh < 0 || byteAt(s, pos + 2) !== 58u8) {
+    return Err(`invalid hour in ISO 8601 datetime: ${s}`);
+  }
+  const mm = parseDigitsExact(s, pos + 3, 2);
+  if (mm < 0 || byteAt(s, pos + 5) !== 58u8) {
+    return Err(`invalid minute in ISO 8601 datetime: ${s}`);
+  }
+  const ss = parseDigitsExact(s, pos + 6, 2);
+  if (ss < 0) {
+    return Err(`invalid second in ISO 8601 datetime: ${s}`);
+  }
+  pos += 8;
+
+  // Optional fractional seconds (.sss...)
+  let ms: i32 = 0;
+  if (pos < n && byteAt(s, pos) === 46u8) {
+    pos++;
+    const fracStart = pos;
+    let scale: i32 = 100;
+    while (pos < n && isAsciiDigit(byteAt(s, pos))) {
+      if (scale >= 1) {
+        ms += ((byteAt(s, pos) - 48u8) as i32) * scale;
+        scale /= 10;
+      }
+      pos++;
+    }
+    if (pos === fracStart) {
+      return Err(`empty fractional seconds in ISO 8601 datetime: ${s}`);
+    }
+  }
+
+  // Required timezone designator: Z / z / ±HH:MM / ±HHMM
+  if (pos >= n) {
+    return Err(`missing timezone designator in ISO 8601 datetime: ${s}`);
+  }
+  let offsetMs: i64 = 0;
+  const tz = byteAt(s, pos);
+  if (tz === 90u8 || tz === 122u8) {
+    pos++;
+  } else if (tz === 43u8 || tz === 45u8) {
+    const sign: i64 = tz === 45u8 ? -1 : 1;
+    pos++;
+    const oh = parseDigitsExact(s, pos, 2);
+    if (oh < 0) {
+      return Err(`invalid timezone offset hour in ISO 8601 datetime: ${s}`);
+    }
+    pos += 2;
+    if (pos < n && byteAt(s, pos) === 58u8) {
+      pos++;
+    }
+    const om = parseDigitsExact(s, pos, 2);
+    if (om < 0) {
+      return Err(`invalid timezone offset minute in ISO 8601 datetime: ${s}`);
+    }
+    pos += 2;
+    if (oh > 23 || om > 59) {
+      return Err(`timezone offset out of range in ISO 8601 datetime: ${s}`);
+    }
+    offsetMs = sign * (((oh as i64) * 60 + (om as i64)) * MS_PER_MINUTE);
+  } else {
+    return Err(`invalid timezone designator in ISO 8601 datetime: ${s}`);
+  }
+
+  if (pos !== n) {
+    return Err(`unexpected trailing characters in ISO 8601 datetime: ${s}`);
+  }
+
+  const localDt = parsed.d.atTime(hh, mm, ss, ms)?;
+  if (offsetMs === 0) {
+    return Ok(localDt);
+  }
+  // Local wall time = UTC + offset, so UTC = local - offset.
+  const utcMs = checkedSubI64(localDt.toEpochMs(), offsetMs);
+  if (utcMs === null) {
+    return Err("datetime out of i64 millisecond range");
+  }
+  return Ok(DateTime.fromEpochMs(utcMs));
+}
+
+// -----------------------------------------------------------------------------
+// Duration struct & ISO 8601 parsing / formatting / addition
+// -----------------------------------------------------------------------------
+
+export struct Duration implements HashEq<Duration> {
+  years: i64;
+  months: i64;
+  weeks: i64;
+  days: i64;
+  hours: i64;
+  minutes: i64;
+  seconds: i64;
+  milliseconds: i64;
+
+  isZero(): bool {
+    return (
+      this.years === 0 &&
+      this.months === 0 &&
+      this.weeks === 0 &&
+      this.days === 0 &&
+      this.hours === 0 &&
+      this.minutes === 0 &&
+      this.seconds === 0 &&
+      this.milliseconds === 0
+    );
+  }
+
+  equals(other: Duration): bool {
+    return (
+      this.years === other.years &&
+      this.months === other.months &&
+      this.weeks === other.weeks &&
+      this.days === other.days &&
+      this.hours === other.hours &&
+      this.minutes === other.minutes &&
+      this.seconds === other.seconds &&
+      this.milliseconds === other.milliseconds
+    );
+  }
+
+  hash(): u64 {
+    let h = this.years.hash();
+    h = hashCombine(h, this.months.hash());
+    h = hashCombine(h, this.weeks.hash());
+    h = hashCombine(h, this.days.hash());
+    h = hashCombine(h, this.hours.hash());
+    h = hashCombine(h, this.minutes.hash());
+    h = hashCombine(h, this.seconds.hash());
+    h = hashCombine(h, this.milliseconds.hash());
+    return h;
+  }
+
+  toISOString(): string {
+    return formatDuration(this);
+  }
+
+  toString(): string {
+    return formatDuration(this);
+  }
+}
+
+export function zeroDuration(): Duration {
+  return {
+    years: 0,
+    months: 0,
+    weeks: 0,
+    days: 0,
+    hours: 0,
+    minutes: 0,
+    seconds: 0,
+    milliseconds: 0,
+  };
+}
+
+export function duration(
+  years: i64 = 0,
+  months: i64 = 0,
+  weeks: i64 = 0,
+  days: i64 = 0,
+  hours: i64 = 0,
+  minutes: i64 = 0,
+  seconds: i64 = 0,
+  milliseconds: i64 = 0,
+): Duration {
+  return {
+    years: years,
+    months: months,
+    weeks: weeks,
+    days: days,
+    hours: hours,
+    minutes: minutes,
+    seconds: seconds,
+    milliseconds: milliseconds,
+  };
+}
+
+export function addDuration(dt: DateTime, dur: Duration): Result<DateTime, string> {
+  const d0 = dt.date();
+  const tod = floorMod(dt.toEpochMs(), MS_PER_DAY);
+  // 1. Add combined calendar months (years * 12 + months), clamping the day
+  //    of month to the target month's length.
+  const yMonths = checkedMulI64(dur.years, 12);
+  if (yMonths === null) {
+    return Err("duration year overflow");
+  }
+  const ymMonths = checkedAddI64(yMonths, dur.months);
+  if (ymMonths === null) {
+    return Err("duration month overflow");
+  }
+  const d1 = d0.addMonths(ymMonths)?;
+  // 2. Add weeks (* 7) and days.
+  const weekDays = checkedMulI64(dur.weeks, 7);
+  if (weekDays === null) {
+    return Err("duration week overflow");
+  }
+  const totalDays = checkedAddI64(weekDays, dur.days);
+  if (totalDays === null) {
+    return Err("duration day overflow");
+  }
+  const targetDays = checkedAddI64(d1.toDays(), totalDays);
+  if (targetDays === null) {
+    return Err("date out of range");
+  }
+  const baseMs = combineDaysAndTod(targetDays, tod);
+  if (baseMs === null) {
+    return Err("datetime out of i64 millisecond range");
+  }
+  // 3. Add time components in milliseconds.
+  const hMs = checkedMulI64(dur.hours, MS_PER_HOUR);
+  const mMs = checkedMulI64(dur.minutes, MS_PER_MINUTE);
+  const sMs = checkedMulI64(dur.seconds, MS_PER_SECOND);
+  if (hMs === null || mMs === null || sMs === null) {
+    return Err("duration time overflow");
+  }
+  const hmMs = checkedAddI64(hMs, mMs);
+  if (hmMs === null) {
+    return Err("duration time overflow");
+  }
+  const hmsMs = checkedAddI64(hmMs, sMs);
+  if (hmsMs === null) {
+    return Err("duration time overflow");
+  }
+  const timeMs = checkedAddI64(hmsMs, dur.milliseconds);
+  if (timeMs === null) {
+    return Err("duration time overflow");
+  }
+  const finalMs = checkedAddI64(baseMs, timeMs);
+  if (finalMs === null) {
+    return Err("datetime out of i64 millisecond range");
+  }
+  return Ok(DateTime.fromEpochMs(finalMs));
+}
+
+struct ParsedNum {
+  intPart: i64;
+  fracVal: i64;
+  fracDenom: i64;
+  hasFrac: bool;
+  nextPos: i32;
+}
+
+// Parses `<digits>` (or `<digits>[.,]<digits>` when `allowFrac` is true) at `pos`.
+// Returns null if no leading digit, or Err via `ok: false` wrapper? Uses Result for overflow.
+function parseDurNumber(s: string, pos: i32, allowFrac: bool): Result<ParsedNum | null, string> {
+  const n = s.byteLength;
+  let p = pos;
+  let intVal: i64 = 0;
+  let digits: i32 = 0;
+  while (p < n && isAsciiDigit(byteAt(s, p))) {
+    const d = (byteAt(s, p) - 48u8) as i64;
+    if (intVal > (I64_MAX - d) / 10) {
+      return Err(`duration component overflows i64: ${s}`);
+    }
+    intVal = intVal * 10 + d;
+    digits++;
+    p++;
+  }
+  if (digits === 0) {
+    return Ok(null);
+  }
+  if (allowFrac && p < n && (byteAt(s, p) === 46u8 || byteAt(s, p) === 44u8)) {
+    p++;
+    let fracVal: i64 = 0;
+    let fracDenom: i64 = 1;
+    let fracDigits: i32 = 0;
+    while (p < n && isAsciiDigit(byteAt(s, p))) {
+      // Keep up to 9 fractional digits (fits in i64 even when multiplied by 3,600,000).
+      if (fracDigits < 9) {
+        fracVal = fracVal * 10 + ((byteAt(s, p) - 48u8) as i64);
+        fracDenom *= 10;
+      }
+      fracDigits++;
+      p++;
+    }
+    if (fracDigits === 0) {
+      return Err(`empty fractional part in duration: ${s}`);
+    }
+    return Ok({
+      intPart: intVal,
+      fracVal: fracVal,
+      fracDenom: fracDenom,
+      hasFrac: true,
+      nextPos: p,
+    });
+  }
+  return Ok({ intPart: intVal, fracVal: 0, fracDenom: 1, hasFrac: false, nextPos: p });
+}
+
+function negateI64Checked(v: i64): Result<i64, string> {
+  if (v === I64_MIN) {
+    return Err("duration component overflows i64 on negation");
+  }
+  return Ok(-v);
+}
+
+export function parseDuration(s: string): Result<Duration, string> {
+  const n = s.byteLength;
+  if (n < 2) {
+    return Err(`invalid ISO 8601 duration: ${s}`);
+  }
+  let pos: i32 = 0;
+  let negative = false;
+  const c0 = byteAt(s, 0);
+  if (c0 === 45u8) {
+    negative = true;
+    pos = 1;
+  } else if (c0 === 43u8) {
+    pos = 1;
+  }
+  if (pos >= n || byteAt(s, pos) !== 80u8) {
+    return Err(`expected 'P' in ISO 8601 duration: ${s}`);
+  }
+  pos++;
+
+  let years: i64 = 0;
+  let months: i64 = 0;
+  let weeks: i64 = 0;
+  let days: i64 = 0;
+  let hours: i64 = 0;
+  let minutes: i64 = 0;
+  let seconds: i64 = 0;
+  let milliseconds: i64 = 0;
+
+  // Date components: Y, M, W, D in strict order (integer only).
+  let dateMask: i32 = 0;
+  let anyPresent = false;
+  while (pos < n && byteAt(s, pos) !== 84u8) {
+    const num = parseDurNumber(s, pos, false)?;
+    if (num === null) {
+      return Err(`unexpected token in ISO 8601 duration date part: ${s}`);
+    }
+    const unitPos = num.nextPos;
+    if (unitPos >= n) {
+      return Err(`missing unit designator in ISO 8601 duration: ${s}`);
+    }
+    const u = byteAt(s, unitPos);
+    let bit: i32 = 0;
+    if (u === 89u8 && dateMask < 1) {
+      bit = 1;
+      years = num.intPart;
+    } else if (u === 77u8 && dateMask < 2) {
+      bit = 2;
+      months = num.intPart;
+    } else if (u === 87u8 && dateMask < 4) {
+      bit = 4;
+      weeks = num.intPart;
+    } else if (u === 68u8 && dateMask < 8) {
+      bit = 8;
+      days = num.intPart;
+    } else {
+      return Err(`invalid or out-of-order date unit in ISO 8601 duration: ${s}`);
+    }
+    dateMask = bit;
+    anyPresent = true;
+    pos = unitPos + 1;
+  }
+
+  // Optional 'T' time section: H, M, S in strict order (fraction allowed on smallest unit only).
+  if (pos < n && byteAt(s, pos) === 84u8) {
+    pos++;
+    let timeMask: i32 = 0;
+    let timePresent = false;
+    let fracSeen = false;
+    while (pos < n) {
+      if (fracSeen) {
+        return Err(`only the smallest unit can be fractional in ISO 8601 duration: ${s}`);
+      }
+      const num = parseDurNumber(s, pos, true)?;
+      if (num === null) {
+        return Err(`unexpected token in ISO 8601 duration time part: ${s}`);
+      }
+      const unitPos = num.nextPos;
+      if (unitPos >= n) {
+        return Err(`missing time unit designator in ISO 8601 duration: ${s}`);
+      }
+      const u = byteAt(s, unitPos);
+      if (u === 72u8 && timeMask < 1) {
+        timeMask = 1;
+        hours = num.intPart;
+        if (num.hasFrac) {
+          const extraMs = (num.fracVal * MS_PER_HOUR) / num.fracDenom;
+          minutes = extraMs / MS_PER_MINUTE;
+          seconds = (extraMs % MS_PER_MINUTE) / MS_PER_SECOND;
+          milliseconds = extraMs % MS_PER_SECOND;
+          fracSeen = true;
+        }
+      } else if (u === 77u8 && timeMask < 2) {
+        timeMask = 2;
+        minutes = num.intPart;
+        if (num.hasFrac) {
+          const extraMs = (num.fracVal * MS_PER_MINUTE) / num.fracDenom;
+          seconds = extraMs / MS_PER_SECOND;
+          milliseconds = extraMs % MS_PER_SECOND;
+          fracSeen = true;
+        }
+      } else if (u === 83u8 && timeMask < 4) {
+        timeMask = 4;
+        seconds = num.intPart;
+        if (num.hasFrac) {
+          milliseconds = (num.fracVal * MS_PER_SECOND) / num.fracDenom;
+          fracSeen = true;
+        }
+      } else {
+        return Err(`invalid or out-of-order time unit in ISO 8601 duration: ${s}`);
+      }
+      timePresent = true;
+      anyPresent = true;
+      pos = unitPos + 1;
+    }
+    if (!timePresent) {
+      return Err(`empty time section after 'T' in ISO 8601 duration: ${s}`);
+    }
+  }
+
+  if (!anyPresent || pos !== n) {
+    return Err(`invalid ISO 8601 duration: ${s}`);
+  }
+
+  if (negative) {
+    years = negateI64Checked(years)?;
+    months = negateI64Checked(months)?;
+    weeks = negateI64Checked(weeks)?;
+    days = negateI64Checked(days)?;
+    hours = negateI64Checked(hours)?;
+    minutes = negateI64Checked(minutes)?;
+    seconds = negateI64Checked(seconds)?;
+    milliseconds = negateI64Checked(milliseconds)?;
+  }
+
+  return Ok({
+    years: years,
+    months: months,
+    weeks: weeks,
+    days: days,
+    hours: hours,
+    minutes: minutes,
+    seconds: seconds,
+    milliseconds: milliseconds,
+  });
+}
+
+function absToString(v: i64): string {
+  if (v >= 0) {
+    return v.toString();
+  }
+  if (v === I64_MIN) {
+    return "9223372036854775808";
+  }
+  return (0 - v).toString();
+}
+
+function formatUnit(v: i64, suffix: string, uniformSign: bool): string {
+  if (v === 0) {
+    return "";
+  }
+  if (uniformSign) {
+    return `${absToString(v)}${suffix}`;
+  }
+  return `${v}${suffix}`;
+}
+
+function formatSecondsPart(sec: i64, ms: i64, uniformSign: bool): string {
+  if (sec === 0 && ms === 0) {
+    return "";
+  }
+  if (ms === 0) {
+    return formatUnit(sec, "S", uniformSign);
+  }
+  // Fold sec and ms together into total milliseconds when signs are compatible.
+  let totalMs: i64 | null = null;
+  const sMs = checkedMulI64(sec, MS_PER_SECOND);
+  if (sMs !== null) {
+    totalMs = checkedAddI64(sMs, ms);
+  }
+  if (totalMs !== null) {
+    const absMs = totalMs < 0 ? (totalMs === I64_MIN ? null : -totalMs) : totalMs;
+    if (absMs !== null) {
+      const whole = absMs / 1000;
+      const frac = absMs % 1000;
+      const signPrefix = (!uniformSign && totalMs < 0) ? "-" : "";
+      if (frac === 0) {
+        return `${signPrefix}${whole}S`;
+      }
+      let fracStr = padUint(frac, 3);
+      // Trim trailing zeros cleanly
+      if (frac % 100 === 0) {
+        fracStr = fracStr.slice(0, 1);
+      } else if (frac % 10 === 0) {
+        fracStr = fracStr.slice(0, 2);
+      }
+      return `${signPrefix}${whole}.${fracStr}S`;
+    }
+  }
+  return `${formatUnit(sec, "S", uniformSign)}${formatUnit(ms, "ms", uniformSign)}`;
+}
+
+export function formatDuration(dur: Duration): string {
+  if (dur.isZero()) {
+    return "PT0S";
+  }
+  const hasNeg = (
+    dur.years < 0 ||
+    dur.months < 0 ||
+    dur.weeks < 0 ||
+    dur.days < 0 ||
+    dur.hours < 0 ||
+    dur.minutes < 0 ||
+    dur.seconds < 0 ||
+    dur.milliseconds < 0
+  );
+  const hasPos = (
+    dur.years > 0 ||
+    dur.months > 0 ||
+    dur.weeks > 0 ||
+    dur.days > 0 ||
+    dur.hours > 0 ||
+    dur.minutes > 0 ||
+    dur.seconds > 0 ||
+    dur.milliseconds > 0
+  );
+  const allNeg = hasNeg && !hasPos;
+  const uniformSign = !hasNeg || allNeg;
+  const prefix = allNeg ? "-P" : "P";
+  const datePart = (
+    formatUnit(dur.years, "Y", uniformSign) +
+    formatUnit(dur.months, "M", uniformSign) +
+    formatUnit(dur.weeks, "W", uniformSign) +
+    formatUnit(dur.days, "D", uniformSign)
+  );
+  const timePart = (
+    formatUnit(dur.hours, "H", uniformSign) +
+    formatUnit(dur.minutes, "M", uniformSign) +
+    formatSecondsPart(dur.seconds, dur.milliseconds, uniformSign)
+  );
+  if (timePart.byteLength === 0) {
+    return `${prefix}${datePart}`;
+  }
+  return `${prefix}${datePart}T${timePart}`;
+}
+
+// -----------------------------------------------------------------------------
+// Value-type laws (checked at compile time)
+// -----------------------------------------------------------------------------
+
+law epoch_ms_roundtrip(ms: i64) {
+  fromEpochMs(ms).toEpochMs() === ms
+}
+
+law date_hash_eq(a: Date, b: Date) {
+  !a.equals(b) || a.hash() === b.hash()
+}
+
+law datetime_hash_eq(a: DateTime, b: DateTime) {
+  !a.equals(b) || a.hash() === b.hash()
+}
+
+law duration_hash_eq(a: Duration, b: Duration) {
+  !a.equals(b) || a.hash() === b.hash()
+}
