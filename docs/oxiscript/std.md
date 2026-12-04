@@ -4,7 +4,7 @@ Stage `8.Std v0`. All standard-library modules are bundled into the toolchain at
 
 ## Module resolution and `@intrinsic`
 
-* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`.
+* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`.
 * Importing an unknown `std/...` module reports `OXS-E0302` with the list of available standard-library modules.
 * User projects cannot shadow `std/...` modules.
 * **Compiler intrinsics (`@intrinsic("name")`):** functions in bundled `std/*.oxs` files that map 1:1 to OxiIR/Wasm instructions (`abs`, `sqrt`, `floor`, `ceil`, `trunc`, `nearest`, `min`, `max`, `clz`, `ctz`, `popcnt`, `bitcast`, `str_byte`, `str_cmp`, `str_from_utf8`) are marked `@intrinsic("...")`. The checker accepts `@intrinsic` **only** inside bundled `std` modules; using `@intrinsic` in user code is rejected with `OXS-E0123`.
@@ -357,6 +357,84 @@ export function countPoints(xs: Point[]): i32 {
     seen.add(`${p.x},${p.y}`);
   }
   return counts.size() + seen.size();
+}
+```
+
+---
+
+## `std/date`
+
+Pure OxiScript UTC proleptic Gregorian calendar (`Date`, `DateTime`, and ISO 8601 `Duration`), with astronomical year numbering (year `0` = 1 BCE, negative years `-1`, `-2`, ...), fixed 86,400,000 ms/day (no leap seconds, no local timezones/DST), and value-type (`struct`) semantics.
+
+### Constants
+
+| Name | Type | Description |
+|---|---|---|
+| `MS_PER_SECOND` | `i64` | `1000` |
+| `MS_PER_MINUTE` | `i64` | `60000` |
+| `MS_PER_HOUR` | `i64` | `3600000` |
+| `MS_PER_DAY` | `i64` | `86400000` |
+
+### `Date` (value `struct implements HashEq<Date>`)
+
+Fields are `private` so invalid calendar dates (such as `2024-02-30`) can never be constructed outside validated constructors. Valid years span `-999_999_999..=999_999_999`.
+
+* Construction & civil conversions:
+  * `date(year: i32, month: i32, day: i32): Result<Date, string>` (and `Date.fromYMD(...)`, `Date.epoch()` for `1970-01-01`).
+  * `daysFromCivil(year: i32, month: i32, day: i32): Result<i64, string>` — Howard Hinnant's algorithm returning signed days since `1970-01-01` (`0`).
+  * `civilFromDays(days: i64): Result<Date, string>` — inverse Howard Hinnant conversion.
+  * `parseDate(s: string): Result<Date, string>` — strict ISO 8601 `YYYY-MM-DD` (years `0000..9999`) or `±YYYYYY-MM-DD` (expanded years with a sign and 6 to 9 digits, so every year `toISOString` writes parses back; `-000000` is rejected, a 4-digit year with a sign is rejected).
+  * `formatDate(d: Date): string`, `d.toISOString(): string`, `d.toString(): string` — formats as `YYYY-MM-DD` or `±YYYYYY-MM-DD` (at least 6 year digits, up to 9 outside `±999999`).
+* Accessors & calendar queries:
+  * `d.year(): i32`, `d.month(): i32` (`1..12`), `d.day(): i32` (`1..31`).
+  * `isLeapYear(year: i32): bool`, `d.isLeapYear(): bool` — proleptic Gregorian rule (`y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)`).
+  * `daysInMonth(year: i32, month: i32): Result<i32, string>`, `d.daysInMonth(): i32`.
+  * `daysInYear(year: i32): i32`, `d.daysInYear(): i32` (`365` or `366`).
+  * `dayOfWeek(d: Date): i32`, `d.dayOfWeek(): i32` — ISO 8601 weekday (`1` = Monday .. `7` = Sunday).
+  * `dayOfYear(d: Date): i32`, `d.dayOfYear(): i32` (`1..366`).
+  * `d.toDays(): i64`, `d.toDateTime(): Result<DateTime, string>`, `d.atTime(hour: i32, minute: i32, second: i32, millisecond: i32 = 0): Result<DateTime, string>`.
+* Arithmetic & comparisons:
+  * `addDays(d: Date, days: i64): Result<Date, string>`, `d.addDays(days: i64): Result<Date, string>`.
+  * `addMonths(d: Date, months: i64): Result<Date, string>`, `d.addMonths(months: i64): Result<Date, string>` — **end-of-month clamping rule:** computes the target `(year, month)` and clamps `day` to `min(day, daysInMonth(targetYear, targetMonth))` (e.g. `2024-01-31` + `1` month = `2024-02-29`; `2023-01-31` + `1` month = `2023-02-28`; `2024-01-31` + `2` months = `2024-03-31`).
+  * `addYears(d: Date, years: i64): Result<Date, string>`, `d.addYears(years: i64): Result<Date, string>` — clamps `Feb 29` to `Feb 28` on non-leap target years.
+  * `diffDays(a: Date, b: Date): i64`, `d.diffDays(other: Date): i64` (`a.toDays() - b.toDays()`).
+  * `compareDates(a: Date, b: Date): i32`, `d.compare(other: Date): i32` (`-1`, `0`, `1`), `d.isBefore(other: Date): bool`, `d.isAfter(other: Date): bool`, `d.equals(other: Date): bool`, `d.hash(): u64`.
+
+### `DateTime` (value `struct implements HashEq<DateTime>`)
+
+Represents a UTC instant with millisecond precision backed by a single `i64` epoch millisecond value (`private ms: i64`). Every `i64` value in `[I64_MIN, I64_MAX]` is a valid `DateTime`.
+
+* Construction & conversions:
+  * `dateTime(year: i32, month: i32, day: i32, hour: i32 = 0, minute: i32 = 0, second: i32 = 0, millisecond: i32 = 0): Result<DateTime, string>`.
+  * `fromEpochMs(ms: i64): DateTime` (and `DateTime.fromEpochMs(ms)`), `toEpochMs(dt: DateTime): i64`, `dt.toEpochMs(): i64`.
+  * `parseDateTime(s: string): Result<DateTime, string>` — strict ISO 8601 `YYYY-MM-DDTHH:MM:SS(.fff...)Z` (or `±YYYYYY-...`), lowercase `t`/`z`, or timezone offsets `±HH:MM` / `±HHMM` (up to `±23:59`) converted to UTC. `24:00:00` and leap seconds (`:60`) are rejected; fraction digits beyond milliseconds are truncated. The offset is applied before the range check, so any UTC instant in `i64` milliseconds parses, also when its local wall time would be outside that range.
+  * `formatDateTime(dt: DateTime): string`, `dt.toISOString(): string`, `dt.toString(): string` — always formats in UTC as `YYYY-MM-DDTHH:MM:SS.sssZ` (or `±YYYYYY-...` outside `0..9999`); `parseDateTime(dt.toISOString())` returns `dt` for every `i64` value.
+* Accessors & arithmetic:
+  * `dt.date(): Date`, `dt.year(): i32`, `dt.month(): i32`, `dt.day(): i32`, `dt.hour(): i32`, `dt.minute(): i32`, `dt.second(): i32`, `dt.millisecond(): i32`, `dt.dayOfWeek(): i32`, `dt.dayOfYear(): i32`.
+  * `dt.addMilliseconds(ms: i64): Result<DateTime, string>`, `dt.addSeconds(s: i64): Result<DateTime, string>`, `dt.addMinutes(m: i64): Result<DateTime, string>`, `dt.addHours(h: i64): Result<DateTime, string>`, `dt.addDays(d: i64): Result<DateTime, string>`, `dt.addMonths(m: i64): Result<DateTime, string>`, `dt.addYears(y: i64): Result<DateTime, string>`.
+  * `diffMs(a: DateTime, b: DateTime): Result<i64, string>`, `dt.diffMs(other: DateTime): Result<i64, string>` — returns `Err` instead of trapping if `a - b` overflows `i64`.
+  * `compareDateTimes(a: DateTime, b: DateTime): i32`, `dt.compare(other: DateTime): i32`, `dt.isBefore(other: DateTime): bool`, `dt.isAfter(other: DateTime): bool`, `dt.equals(other: DateTime): bool`, `dt.hash(): u64`.
+
+### `Duration` (value `struct implements HashEq<Duration>`)
+
+Fields: `years`, `months`, `weeks`, `days`, `hours`, `minutes`, `seconds`, `milliseconds` (all `i64`).
+
+* `zeroDuration(): Duration`, `duration(years: i64 = 0, months: i64 = 0, weeks: i64 = 0, days: i64 = 0, hours: i64 = 0, minutes: i64 = 0, seconds: i64 = 0, milliseconds: i64 = 0): Duration`.
+* `parseDuration(s: string): Result<Duration, string>` — anchored ISO 8601 `[+|-]PnYnMnWnDTnHnMnS` parser; date components are integers, time components allow decimal `.`/`,` on the smallest present unit (converted to exact milliseconds), and `-` negates all components.
+* `formatDuration(dur: Duration): string`, `dur.toISOString(): string`, `dur.toString(): string` (`"PT0S"` when zero). Seconds and milliseconds are folded into one decimal `S` value. Anything `parseDuration` returns formats back to an equal `Duration`, except when `seconds * 1000 + milliseconds` overflows `i64`. ISO 8601 cannot express some values a `Duration` can hold, and for those the output does not parse back: mixed signs (`P1Y-1D`), a field equal to `I64_MIN`, and the overflow case above (`PT9223372036854775807S1ms`). Milliseconds of 1000 or more come back normalised into seconds (`seconds: 1, milliseconds: 1500` formats as `PT2.5S` and parses as `2` and `500`), the same span but not `equals`.
+* `dur.isZero(): bool`, `dur.equals(other: Duration): bool`, `dur.hash(): u64`.
+* `addDuration(dt: DateTime, dur: Duration): Result<DateTime, string>`, `dt.addDuration(dur: Duration): Result<DateTime, string>` — adds combined `(years * 12 + months)` months first with end-of-month clamping, then `weeks * 7 + days` days, then `hours`, `minutes`, `seconds`, and `milliseconds`.
+
+```oxs
+import { parseDate, parseDateTime, parseDuration, addDuration, diffDays } from "std/date";
+
+export function scheduleSummary(): Result<string, string> {
+  const start = parseDateTime("2024-01-31T10:00:00+02:00")?;
+  const dur = parseDuration("P1M2DT1H30M")?;
+  const end = addDuration(start, dur)?;
+  const d0 = parseDate("2024-01-31")?;
+  const days = diffDays(end.date(), d0);
+  return Ok(`${end.toISOString()}|days=${days}`);
 }
 ```
 

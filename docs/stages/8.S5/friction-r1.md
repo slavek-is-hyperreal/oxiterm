@@ -198,6 +198,7 @@ shims and `oxiscript-abi/idl/`.
 * Proposed fix: `std/date` with civil-from-days, days-from-civil, `isLeap`, `daysInMonth`, `toISOString`/`parseISO` on
   epoch milliseconds (pure, no zone), plus a `host:clock` capability for "now" (8.IO). High: dates are in nearly every
   application library.
+* **Status (updated for `std/date` v0):** the pure calendar/UTC part is now resolved by `std/date` (`oxiscript/std/date.oxs`, documented in `docs/oxiscript/std.md`), providing value `struct` types `Date`, `DateTime` (`i64` epoch milliseconds), and `Duration`, Howard Hinnant `daysFromCivil`/`civilFromDays`, `isLeapYear`, `daysInMonth`, `daysInYear`, `dayOfWeek`, `dayOfYear`, strict ISO 8601 parsing and formatting (including `±HH:MM` conversion to UTC and `PnYnMnWnDTnHnMnS` duration parsing/addition), and end-of-month-clamped `addMonths`/`addYears`. Remaining open outside pure `std/date` v0: `host:clock` for wall-clock "now" (8.IO) and local/IANA timezones. (The `std-preview/duration` port keeps its JS-compatible `MakeDay` month-overflow / `TimeClip` / unanchored regex-like behaviour untouched.)
 
 ## S5-R1-15 `f()?.field`
 
