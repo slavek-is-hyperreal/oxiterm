@@ -2,12 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, dev ]
     # A commit that only adds or edits blog posts does not need the full CI (owner 2026-12-02);
     # blog-publish.yml builds and checks the site for it.
     paths-ignore: [ "sites/blog/posts/**" ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, dev ]
   # Security audit also runs weekly, so new advisories surface without a push.
   schedule:
     - cron: "0 6 * * 1"

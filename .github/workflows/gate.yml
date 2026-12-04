@@ -9,7 +9,8 @@ name: Gate (merge)
 # (`sites`) and the cheap repo checks (`licences`); every other change runs everything, `sites` included.
 on:
   push:
-    branches: [ "gate/**" ]
+    # release/** = the release tests of the branching model (dev -> release/<version> -> main + tag), docs/process/gates-and-ci.md
+    branches: [ "gate/**", "release/**" ]
   workflow_dispatch:
     inputs:
       ref:
