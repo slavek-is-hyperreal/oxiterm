@@ -212,3 +212,54 @@ fn a_link_to_a_page_that_is_not_loaded_is_a_silent_no_op() {
     r.step(&mut feed).unwrap();
     assert_eq!(counter(&r), "Some(Int(1))", "the runner is still alive and interactive");
 }
+
+#[test]
+fn input_demo_footer_line_glyph_i_has_pixels() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/demos/input.thtml");
+    let (pages, scripts, start) = load_pages(&path).unwrap();
+    let mut cfg = RunConfig::default();
+    cfg.cursor = false;
+    let mut r = Runner::new(pages, scripts, &start, MemPresenter::new(1024, 600), cfg).unwrap();
+    r.start(1000.0).unwrap();
+
+    use oxiterm_renderer::render::display_list::DisplayItem;
+    let list = r.last_list().expect("display list rendered");
+    let (cell_x, cell_y) = list
+        .items
+        .iter()
+        .find_map(|item| match item {
+            DisplayItem::CellGrid { rect, cells } => {
+                let text: String = cells.iter().map(|c| c.ch).collect();
+                let pos = text.find("line 1/")?;
+                Some((rect.x + (pos + 1) as f32, rect.y))
+            }
+            _ => None,
+        })
+        .expect("scroll footer with 'line 1/' in CellGrid");
+
+    // 1024x600 at scale 1.0 gives 106x30 cells (1018x600 px), centred at ox=3, oy=0.
+    let raster = oxiterm_fb::Rasterizer::new(1.0);
+    let (cw, ch) = raster.cell_px();
+    let (sw, sh) = r.screen();
+    let page = raster.surface_for(106, 30).unwrap();
+    let (ox, oy) = ((sw - page.width()) / 2, (sh - page.height()) / 2);
+    let x0 = ox + (f64::from(cell_x) * cw).floor() as u32;
+    let x1 = (ox + (f64::from(cell_x + 1.0) * cw).ceil() as u32).min(sw);
+    let y0 = oy + (f64::from(cell_y) * ch).floor() as u32;
+    let y1 = (oy + (f64::from(cell_y + 1.0) * ch).ceil() as u32).min(sh);
+
+    let view = r.view();
+    let mut lit_pixels = 0usize;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let off = ((y * sw + x) * 4) as usize;
+            if view[off] > 180 && view[off + 1] > 180 && view[off + 2] > 180 {
+                lit_pixels += 1;
+            }
+        }
+    }
+    assert!(
+        lit_pixels >= 8,
+        "bold 'i' in footer 'line 1/' must have foreground pixels, found {lit_pixels} in ({x0}..{x1}, {y0}..{y1})"
+    );
+}

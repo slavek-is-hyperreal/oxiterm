@@ -12,8 +12,9 @@ use etagere::{size2, AtlasAllocator};
 use oxiterm_renderer::render::display_list::{FACE_MONO, FACE_SANS};
 use oxiterm_renderer::text::bundle::{FontBundle, MONO_ID, SANS_ID};
 use oxiterm_renderer::text::shaping::Shaper;
+use swash::scale::outline::Outline;
 use swash::scale::{image::Image, Render, ScaleContext, Source};
-use swash::zeno::{Angle, Format, Transform, Vector};
+use swash::zeno::{Angle, Format, Mask, Origin, Placement, Point, Transform, Vector, Verb};
 use swash::FontRef;
 
 /// Subpixel phases of the x origin (quarter pixels), matching `oxiterm-fb`.
@@ -358,33 +359,11 @@ impl GlyphAtlas {
         }
 
         // Rasterize with swash identically to oxiterm-fb.
-        let font = self.fonts[face as usize];
-        let mut scaler = self.scale_ctx.builder(font).size(size_px).hint(false).build();
-        let mut render = Render::new(&[Source::Outline]);
-        render
-            .format(Format::Alpha)
-            .offset(Vector::new(f32::from(sub) / f32::from(SUBPIXEL_STEPS), 0.0));
-        if bold {
-            render.embolden(size_px * BOLD_STRENGTH);
-        }
-        if italic {
-            render.transform(Some(Transform::skew(
-                Angle::from_degrees(ITALIC_DEGREES),
-                Angle::from_degrees(0.0),
-            )));
-        }
-        let mut image = Image::new();
-        if !render.render_into(&mut scaler, gid, &mut image) {
+        let Some((p, data)) = rasterize_glyph(&mut self.scale_ctx, self.fonts[face as usize], gid, size_px, bold, italic, sub) else {
             self.misses += 1;
             self.remember_empty(key);
             return AtlasLookup::Empty;
-        }
-        let p = image.placement;
-        if p.width == 0 || p.height == 0 {
-            self.misses += 1;
-            self.remember_empty(key);
-            return AtlasLookup::Empty;
-        }
+        };
 
         let padded_w = p.width.saturating_add(GLYPH_PAD * 2);
         let padded_h = p.height.saturating_add(GLYPH_PAD * 2);
@@ -423,7 +402,7 @@ impl GlyphAtlas {
                 origin: wgpu::Origin3d { x: atlas_x, y: atlas_y, z: 0 },
                 aspect: wgpu::TextureAspect::All,
             },
-            &image.data,
+            &data,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(p.width),
@@ -444,6 +423,189 @@ impl GlyphAtlas {
         self.entry_bytes = self.entry_bytes.saturating_add(MASK_ENTRY_OVERHEAD);
         self.entries.insert(key, entry);
         AtlasLookup::Hit(entry)
+    }
+}
+
+fn rasterize_glyph(
+    scale_ctx: &mut ScaleContext,
+    font: FontRef<'_>,
+    gid: u16,
+    size_px: f32,
+    bold: bool,
+    italic: bool,
+    sub: u8,
+) -> Option<(Placement, Vec<u8>)> {
+    let mut scaler = scale_ctx.builder(font).size(size_px).hint(false).build();
+    let offset = Vector::new(f32::from(sub) / f32::from(SUBPIXEL_STEPS), 0.0);
+    if bold {
+        // swash's `LayerMut::embolden` computes a single winding across the flat point buffer, so
+        // cross-contour jumps can flip the sign on narrow multi-part glyphs (e.g. Mono 'i') and
+        // shrink them inward. Embolden per contour using the summed closed-contour signed area.
+        let mut outline = Outline::new();
+        if !scaler.scale_outline_into(gid, &mut outline) {
+            return None;
+        }
+        embolden_outline(&mut outline, size_px * BOLD_STRENGTH);
+        if italic {
+            outline.transform(&Transform::skew(
+                Angle::from_degrees(ITALIC_DEGREES),
+                Angle::from_degrees(0.0),
+            ));
+        }
+        let mut data = Vec::new();
+        let p = Mask::new(outline.path())
+            .format(Format::Alpha)
+            .origin(Origin::BottomLeft)
+            .offset(offset)
+            .render_offset(offset)
+            .inspect(|fmt, w, h| data.resize(fmt.buffer_size(w, h), 0))
+            .render_into(&mut data[..], None);
+        return (p.width > 0 && p.height > 0).then_some((p, data));
+    }
+    let mut render = Render::new(&[Source::Outline]);
+    render.format(Format::Alpha).offset(offset);
+    if italic {
+        render.transform(Some(Transform::skew(
+            Angle::from_degrees(ITALIC_DEGREES),
+            Angle::from_degrees(0.0),
+        )));
+    }
+    let mut image = Image::new();
+    if !render.render_into(&mut scaler, gid, &mut image) {
+        return None;
+    }
+    let p = image.placement;
+    (p.width > 0 && p.height > 0).then_some((p, image.data))
+}
+
+fn contour_signed_area(points: &[Point]) -> f32 {
+    if points.is_empty() {
+        return 0.0;
+    }
+    let mut area = 0.0f32;
+    let mut prev = points[points.len() - 1];
+    for &cur in points {
+        area += (cur.y - prev.y) * (cur.x + prev.x);
+        prev = cur;
+    }
+    area
+}
+
+fn embolden_contour(points: &mut [Point], winding: u8, strength: f32) {
+    if points.is_empty() || strength == 0.0 {
+        return;
+    }
+    let last = points.len() - 1;
+    let mut i = last;
+    let mut j = 0;
+    let mut k = usize::MAX;
+    let mut out_len;
+    let mut in_len = 0.0f32;
+    let mut anchor_len = 0.0f32;
+    let mut anchor = Point::ZERO;
+    let mut out;
+    let mut in_ = Point::ZERO;
+    while j != i && i != k {
+        if j != k {
+            out = points[j] - points[i];
+            out_len = out.length();
+            if out_len == 0.0 {
+                j = if j < last { j + 1 } else { 0 };
+                continue;
+            }
+            let s = 1.0 / out_len;
+            out.x *= s;
+            out.y *= s;
+        } else {
+            out = anchor;
+            out_len = anchor_len;
+        }
+        if in_len != 0.0 {
+            if k == usize::MAX {
+                k = i;
+                anchor = in_;
+                anchor_len = in_len;
+            }
+            let mut d = (in_.x * out.x) + (in_.y * out.y);
+            let shift = if d > -0.9396 {
+                d += 1.0;
+                let mut sx = in_.y + out.y;
+                let mut sy = in_.x + out.x;
+                if winding == 0 {
+                    sx = -sx;
+                } else {
+                    sy = -sy;
+                }
+                let mut q = (out.x * in_.y) - (out.y * in_.x);
+                if winding == 0 {
+                    q = -q;
+                }
+                let l = in_len.min(out_len);
+                if strength * q <= l * d {
+                    sx = sx * strength / d;
+                    sy = sy * strength / d;
+                } else {
+                    sx = sx * l / q;
+                    sy = sy * l / q;
+                }
+                Point::new(sx, sy)
+            } else {
+                Point::ZERO
+            };
+            while i != j {
+                points[i].x += strength + shift.x;
+                points[i].y += strength + shift.y;
+                i = if i < last { i + 1 } else { 0 };
+            }
+        } else {
+            i = j;
+        }
+        in_ = out;
+        in_len = out_len;
+        j = if j < last { j + 1 } else { 0 };
+    }
+}
+
+fn embolden_outline(outline: &mut Outline, strength: f32) {
+    let mut ranges = Vec::new();
+    for layer_idx in 0..outline.len() {
+        let Some(mut layer) = outline.get_mut(layer_idx) else {
+            continue;
+        };
+        ranges.clear();
+        let mut start = 0usize;
+        let mut pos = 0usize;
+        for &verb in layer.verbs() {
+            match verb {
+                Verb::MoveTo | Verb::Close => {
+                    if start < pos {
+                        ranges.push((start, pos));
+                    }
+                    start = pos;
+                    if verb == Verb::MoveTo {
+                        pos += 1;
+                    }
+                }
+                Verb::LineTo => pos += 1,
+                Verb::QuadTo => pos += 2,
+                Verb::CurveTo => pos += 3,
+            }
+        }
+        if pos > start {
+            ranges.push((start, pos));
+        }
+        let pts = layer.points_mut();
+        let total_area: f32 = ranges
+            .iter()
+            .filter_map(|&(s, e)| pts.get(s..e))
+            .map(contour_signed_area)
+            .sum();
+        let winding = u8::from(total_area > 0.0);
+        for &(s, e) in &ranges {
+            if let Some(contour) = pts.get_mut(s..e) {
+                embolden_contour(contour, winding, strength);
+            }
+        }
     }
 }
 

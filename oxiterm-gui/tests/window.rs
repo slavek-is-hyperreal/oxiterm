@@ -127,8 +127,41 @@ fn spawn_gui(url: &str, scale: f64, dir: &Path) -> Gui {
     Gui { child, report, wid }
 }
 
+fn real_display() -> bool {
+    std::env::var("OXI_GUI_REAL_DISPLAY").as_deref() == Ok("1")
+}
+
+fn real_display_pos() -> (String, String) {
+    let raw = std::env::var("OXI_GUI_REAL_DISPLAY_POS").ok();
+    let Some(raw) = raw.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return ("40".into(), "40".into());
+    };
+    let parts: Vec<&str> = raw
+        .split(|c: char| c.is_whitespace() || c == ',' || c == 'x')
+        .filter(|s| !s.is_empty())
+        .collect();
+    assert_eq!(
+        parts.len(),
+        2,
+        "OXI_GUI_REAL_DISPLAY_POS must have two coordinates (e.g. \"40 40\"), got {raw:?}"
+    );
+    for p in &parts {
+        p.parse::<i32>()
+            .unwrap_or_else(|e| panic!("OXI_GUI_REAL_DISPLAY_POS coordinate {p:?}: {e}"));
+    }
+    (parts[0].to_string(), parts[1].to_string())
+}
+
 /// Window pixels of the whole page, as the compositor shows it.
 fn screenshot(g: &Gui, dir: &Path, name: &str) -> FrameImage {
+    if real_display() {
+        // On a composited desktop `import -window` captures whatever covers the window, so move
+        // it to a free spot and raise it before grabbing.
+        let (x, y) = real_display_pos();
+        xdo(&["windowmove", &g.wid, &x, &y]);
+        xdo(&["windowraise", &g.wid]);
+        std::thread::sleep(Duration::from_millis(250));
+    }
     let p = dir.join(format!("{name}.png"));
     let st = Command::new("import").args(["-window", &g.wid, p.to_str().unwrap()]).status().expect("import (imagemagick)");
     assert!(st.success());

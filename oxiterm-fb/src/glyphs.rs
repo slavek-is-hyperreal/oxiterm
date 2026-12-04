@@ -18,8 +18,9 @@ use std::rc::Rc;
 use oxiterm_renderer::render::display_list::{FACE_MONO, FACE_SANS};
 use oxiterm_renderer::text::bundle::{FontBundle, MONO_ID, SANS_ID};
 use oxiterm_renderer::text::shaping::Shaper;
+use swash::scale::outline::Outline;
 use swash::scale::{image::Image, Render, ScaleContext, Source};
-use swash::zeno::{Angle, Format, Transform, Vector};
+use swash::zeno::{Angle, Format, Mask, Origin, Point, Transform, Vector, Verb};
 use swash::FontRef;
 
 /// Subpixel phases of the x origin (quarter pixels).
@@ -219,11 +220,34 @@ impl GlyphCache {
         let font = self.fonts[(key.face as usize).min(1)];
         let size = f32::from_bits(key.size_bits);
         let mut scaler = self.ctx.builder(font).size(size).hint(false).build();
-        let mut render = Render::new(&[Source::Outline]);
-        render.format(Format::Alpha).offset(Vector::new(f32::from(key.sub) / f32::from(SUBPIXEL_STEPS), 0.0));
+        let offset = Vector::new(f32::from(key.sub) / f32::from(SUBPIXEL_STEPS), 0.0);
         if key.bold {
-            render.embolden(size * BOLD_STRENGTH);
+            // swash's `LayerMut::embolden` computes a single winding across all contours of a
+            // glyph, so cross-contour jumps can flip the sign on narrow multi-part glyphs like
+            // Mono 'i' and shrink them inward instead of thickening them. Embolden per contour.
+            let mut outline = Outline::new();
+            if !scaler.scale_outline_into(key.gid, &mut outline) {
+                return None;
+            }
+            embolden_outline(&mut outline, size * BOLD_STRENGTH);
+            if key.italic {
+                outline.transform(&Transform::skew(Angle::from_degrees(ITALIC_DEGREES), Angle::from_degrees(0.0)));
+            }
+            let mut data = Vec::new();
+            let p = Mask::new(outline.path())
+                .format(Format::Alpha)
+                .origin(Origin::BottomLeft)
+                .offset(offset)
+                .render_offset(offset)
+                .inspect(|fmt, w, h| data.resize(fmt.buffer_size(w, h), 0))
+                .render_into(&mut data[..], None);
+            if p.width == 0 || p.height == 0 {
+                return None;
+            }
+            return Some(Rc::new(GlyphImage { left: p.left, top: p.top, width: p.width, height: p.height, data }));
         }
+        let mut render = Render::new(&[Source::Outline]);
+        render.format(Format::Alpha).offset(offset);
         if key.italic {
             render.transform(Some(Transform::skew(Angle::from_degrees(ITALIC_DEGREES), Angle::from_degrees(0.0))));
         }
@@ -239,8 +263,186 @@ impl GlyphCache {
     }
 }
 
+fn contour_signed_area(points: &[Point]) -> f32 {
+    if points.is_empty() {
+        return 0.0;
+    }
+    let mut area = 0.0f32;
+    let mut prev = points[points.len() - 1];
+    for &cur in points {
+        area += (cur.y - prev.y) * (cur.x + prev.x);
+        prev = cur;
+    }
+    area
+}
+
+fn embolden_contour(points: &mut [Point], winding: u8, strength: f32) {
+    if points.is_empty() || strength == 0.0 {
+        return;
+    }
+    let last = points.len() - 1;
+    let mut i = last;
+    let mut j = 0;
+    let mut k = usize::MAX;
+    let mut out_len;
+    let mut in_len = 0.0f32;
+    let mut anchor_len = 0.0f32;
+    let mut anchor = Point::ZERO;
+    let mut out;
+    let mut in_ = Point::ZERO;
+    while j != i && i != k {
+        if j != k {
+            out = points[j] - points[i];
+            out_len = out.length();
+            if out_len == 0.0 {
+                j = if j < last { j + 1 } else { 0 };
+                continue;
+            }
+            let s = 1.0 / out_len;
+            out.x *= s;
+            out.y *= s;
+        } else {
+            out = anchor;
+            out_len = anchor_len;
+        }
+        if in_len != 0.0 {
+            if k == usize::MAX {
+                k = i;
+                anchor = in_;
+                anchor_len = in_len;
+            }
+            let mut d = (in_.x * out.x) + (in_.y * out.y);
+            let shift = if d > -0.9396 {
+                d += 1.0;
+                let mut sx = in_.y + out.y;
+                let mut sy = in_.x + out.x;
+                if winding == 0 {
+                    sx = -sx;
+                } else {
+                    sy = -sy;
+                }
+                let mut q = (out.x * in_.y) - (out.y * in_.x);
+                if winding == 0 {
+                    q = -q;
+                }
+                let l = in_len.min(out_len);
+                if strength * q <= l * d {
+                    sx = sx * strength / d;
+                    sy = sy * strength / d;
+                } else {
+                    sx = sx * l / q;
+                    sy = sy * l / q;
+                }
+                Point::new(sx, sy)
+            } else {
+                Point::ZERO
+            };
+            while i != j {
+                points[i].x += strength + shift.x;
+                points[i].y += strength + shift.y;
+                i = if i < last { i + 1 } else { 0 };
+            }
+        } else {
+            i = j;
+        }
+        in_ = out;
+        in_len = out_len;
+        j = if j < last { j + 1 } else { 0 };
+    }
+}
+
+fn embolden_outline(outline: &mut Outline, strength: f32) {
+    let mut ranges = Vec::new();
+    for layer_idx in 0..outline.len() {
+        let Some(mut layer) = outline.get_mut(layer_idx) else {
+            continue;
+        };
+        ranges.clear();
+        let mut start = 0usize;
+        let mut pos = 0usize;
+        for &verb in layer.verbs() {
+            match verb {
+                Verb::MoveTo | Verb::Close => {
+                    if start < pos {
+                        ranges.push((start, pos));
+                    }
+                    start = pos;
+                    if verb == Verb::MoveTo {
+                        pos += 1;
+                    }
+                }
+                Verb::LineTo => pos += 1,
+                Verb::QuadTo => pos += 2,
+                Verb::CurveTo => pos += 3,
+            }
+        }
+        if pos > start {
+            ranges.push((start, pos));
+        }
+        let pts = layer.points_mut();
+        // Sum each closed contour's signed area separately so cross-contour jumps never corrupt
+        // the glyph's overall outer winding (swash computes shoelace over the flat buffer).
+        let total_area: f32 = ranges
+            .iter()
+            .filter_map(|&(s, e)| pts.get(s..e))
+            .map(contour_signed_area)
+            .sum();
+        let winding = u8::from(total_area > 0.0);
+        for &(s, e) in &ranges {
+            if let Some(contour) = pts.get_mut(s..e) {
+                embolden_contour(contour, winding, strength);
+            }
+        }
+    }
+}
+
 impl Default for GlyphCache {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mask_alpha_sum(m: &Option<Rc<GlyphImage>>) -> u64 {
+        m.as_ref().map_or(0, |img| img.data.iter().map(|&a| u64::from(a)).sum())
+    }
+
+    #[test]
+    fn bold_multi_contour_glyphs_thicken_instead_of_shrinking() {
+        let mut cache = GlyphCache::new();
+        for face in [FACE_MONO, FACE_SANS] {
+            for b in 0x21u8..=0x7e {
+                let ch = b as char;
+                let (f, gid) = cache.char_glyph(face, ch).expect("ascii glyph");
+                let reg = cache.mask(f, gid, 16.0, false, false, 0);
+                let bold = cache.mask(f, gid, 16.0, true, false, 0);
+                let rs = mask_alpha_sum(&reg);
+                let bs = mask_alpha_sum(&bold);
+                assert!(bs > rs, "face {face} ch {ch:?} shrank under embolden: reg={rs} bold={bs}");
+            }
+        }
+        // Multi-contour glyphs whose cross-contour jump flips swash's naive flat-buffer winding:
+        for ch in ['i', 'j', '0', 'o', '░'] {
+            let (f, gid) = cache.char_glyph(FACE_MONO, ch).expect("mono glyph");
+            for sub in 0..SUBPIXEL_STEPS {
+                let rs = mask_alpha_sum(&cache.mask(f, gid, 16.0, false, false, sub));
+                let bs = mask_alpha_sum(&cache.mask(f, gid, 16.0, true, false, sub));
+                assert!(bs > rs, "ch {ch:?} sub {sub} shrank: reg={rs} bold={bs}");
+            }
+        }
+    }
+
+    #[test]
+    fn bold_italic_glyphs_render_non_empty() {
+        let mut cache = GlyphCache::new();
+        for face in [FACE_MONO, FACE_SANS] {
+            for ch in ['i', 'l'] {
+                let (f, gid) = cache.char_glyph(face, ch).expect("glyph");
+                assert!(mask_alpha_sum(&cache.mask(f, gid, 16.0, true, true, 0)) > 0);
+            }
+        }
     }
 }
