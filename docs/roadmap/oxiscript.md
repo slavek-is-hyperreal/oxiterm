@@ -226,7 +226,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.2c | todo | — | Profiles v0 |
 | 8.3a | todo | — | Explicit SIMD |
 | 8.3b | todo | — | Auto-vectoriser v0 and layer-0 combinators |
-| 8.3c | in-progress (slice 1 merged 2026-12-03 with its BAD ACTOR round; slice 2 StackBlur kernel built and byte-exact, measured on the R7 and lavapipe at 512x384 and 2048x1536, 4096x4096 and a quiet-machine rerun queued for the night, [slice2-stackblur.md](../stages/8.3c/slice2-stackblur.md); browser size spike todo) | — | Compute-capable GpuContext |
+| 8.3c | in-progress (slice 1 merged 2026-12-03 with its BAD ACTOR round; slice 2 StackBlur kernel built and byte-exact, measured on the R7 at 512x384, 2048x1536 and 4096x4096 and on lavapipe at 512x384, 4096x4096 on the R7 under load, a quiet-machine rerun still to do, [slice2-stackblur.md](../stages/8.3c/slice2-stackblur.md); browser size spike todo) | — | Compute-capable GpuContext |
 | 8.3d | todo | — | One source for CPU and GPU |
 | 8.3e | todo | — | Low-level `host:gpu`, `std/tensor`, AI demo |
 | 8.3f | todo | — | `std/json` with a GPU path |

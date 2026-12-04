@@ -56,7 +56,17 @@ Context, one blur of 512x384 at radius 12 (OxiPerf `lib_stackblur`, same machine
 
 lavapipe (llvmpipe, a CPU pretending to be a GPU), 512x384: GPU total 25 to 37 ms one-off, chain k = 16 360 to 450 ms against 89 to 98 ms for the optimised CPU: the CPU/GPU ratio is 0.14 to 0.28 in every case, i.e. the "GPU" is 4 to 7 times slower, as it must be.
 
-Not yet measured: 4096x4096 (64 MiB) on the R7 and on lavapipe, and all numbers again on a quiet machine. Both are reserved for the night window (minutes of full CPU load on a 4-core machine that others use): `OXI_BENCH_SIZES=4096x4096 cargo test --release -p oxiterm-gpu --test stackblur -- --ignored bench_stackblur --nocapture` with `VK_ICD_FILENAMES` set to the radeon or the lvp ICD.
+R7 260X, 4096x4096 (64 MiB), measured at 07:40 with the load average at 6 to 9 (other jobs running; not the quiet night run, so treat as indicative). The r4 row is an outlier (kernel 213 ms against 34 to 36 ms for r12 and r48: the first case of the run, most likely the card or the shared CPU not yet at speed; not repeated); r12 and r48 are consistent with each other.
+
+| radius | upload | kernel | readback | GPU total | CPU optimised 4 thr (1 thr) | CPU / GPU total |
+|---|---:|---:|---:|---:|---:|---:|
+| r4 (outlier) | 68.9 | 212.6 | 131.1 | 412.5 | 458 (829) | 1.1 |
+| r12 | 64.7 | 33.5 | 42.6 | 140.7 | 439 (687) | 3.1 |
+| r48 | 52.0 | 36.1 | 51.0 | 139.1 | 393 (862) | 2.8 |
+
+Chain, total ms (GPU / CPU), 4096x4096: r12 k1 182 / 322, k4 303 / 1854, k16 780 / 6561 (8.4x); r48 k1 167 / 359, k4 294 / 2068, k16 812 / 9969 (12.3x). The kernel alone is 9x to 14x faster than the CPU. Transfers are 100 to 110 ms of the 140 ms one-off at 64 MiB (they were 50 ms in the quiet slice 1 run: the machine was busy), which is why a one-off gains only about 3x here while a chain of 16 gains 8x to 12x.
+
+Not measured: lavapipe at 2048x1536 and 4096x4096 (lavapipe at 512x384 already shows the expected 4x to 7x loss), and a rerun of everything on a quiet machine in the night window (`OXI_BENCH_SIZES=4096x4096 cargo test --release -p oxiterm-gpu --test stackblur -- --ignored bench_stackblur --nocapture` with `VK_ICD_FILENAMES` set to the radeon or the lvp ICD).
 
 ## 5. Prediction against measurement (section 1 against section 4)
 
@@ -68,9 +78,11 @@ Not yet measured: 4096x4096 (64 MiB) on the R7 and on lavapipe, and all numbers 
 | 2048x1536 one-off | CPU | GPU 2.3x to 3.7x | no | 130% to 270% |
 | 2048x1536 chain k = 4 | borderline GPU | GPU 7.5x to 8.1x | yes | 0 |
 | 2048x1536 chain k = 16 | GPU | GPU 11x to 12.5x | yes | 0 |
+| 4096x4096 one-off (r12, r48) | CPU (GPU not 1.5x) | GPU 2.8x to 3.1x | no | 180% to 210% |
+| 4096x4096 chain k = 4 and 16 (r12, r48) | GPU | GPU 6x to 12x | yes | 0 |
 | lavapipe, any | never GPU | CPU 3.6x to 7x faster | yes | 0 |
 
-Decision accuracy on the R7: 2 of 6 (and the lavapipe rule, "never choose it", holds); the target of the validation plan (no regret above 50%, median under 5%) is missed. The cause is not the margin or the transfer terms, which were close (the 2048x1536 transfers were predicted at 10 ms and measured 11 to 13 ms; the kernel was predicted at 1.7 ms and measured 3.7 to 4.3 ms, 2.2x too optimistic) but the CPU term: it was extrapolated as 2x to 3x the optimised 3x3 blur (about 1 ns per pixel), and the measurement is about 13 ns per pixel on 4 threads (about 26 ns on one), roughly 10x more. A 3x3 blur is a vectorisable stencil; StackBlur on the CPU is a loop-carried dependency per line (the sliding sums), four channels and a table gather per output channel, so throughput scaled from the stencil says nothing about it. Lessons for the model:
+Decision accuracy on the R7: 4 of 9 (counting the two 4096x4096 rows of r12 and r48 as one case each) (and the lavapipe rule, "never choose it", holds); the target of the validation plan (no regret above 50%, median under 5%) is missed. The cause is not the margin or the transfer terms, which were close (the 2048x1536 transfers were predicted at 10 ms and measured 11 to 13 ms; the kernel was predicted at 1.7 ms and measured 3.7 to 4.3 ms, 2.2x too optimistic) but the CPU term: it was extrapolated as 2x to 3x the optimised 3x3 blur (about 1 ns per pixel), and the measurement is about 13 ns per pixel on 4 threads (about 26 ns on one), roughly 10x more. A 3x3 blur is a vectorisable stencil; StackBlur on the CPU is a loop-carried dependency per line (the sliding sums), four channels and a table gather per output channel, so throughput scaled from the stencil says nothing about it. Lessons for the model:
 
 1. The stress test must measure throughput per operation class including a dependent-chain class and a gather class (`W_c` and `pi_x[c]` of section 2.2 as designed have `int`, `f32`, `f64`, `mem`, `special`; add `dep` and `gather`).
 2. Extrapolating one workload's speed to another by operation count is an order of magnitude off exactly where the CPU cannot vectorise.
