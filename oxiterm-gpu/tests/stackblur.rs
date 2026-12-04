@@ -27,8 +27,9 @@ use oxiterm_gpu::{
     GpuContext, GpuContextOptions, GpuError, GpuTextureRegistry, RegistryLimits, TextureUse,
 };
 use stackblur_support::{
-    checksum, gen_image, stackblur_dir, stackblur_direct, stackblur_fast, stackblur_fast_into,
-    stackblur_reference, unpremul_exact, unpremul_table, MAX_RADIUS, MUL_TABLE, SHG_TABLE,
+    checksum, fast_cols_into, fast_rows_into, gen_image, stackblur_dir, stackblur_direct,
+    stackblur_fast, stackblur_fast_into, stackblur_reference, unpremul_exact, unpremul_table,
+    MAX_RADIUS, MUL_TABLE, SHG_TABLE,
 };
 
 // ---------------------------------------------------------------------------- the GPU kernel host
@@ -54,6 +55,20 @@ struct Pass {
 /// enough that seeding the sums (2r + 2 reads) is a minor cost, short enough to fill the machine.
 fn default_chunk(radius: usize) -> u32 {
     (4 * (radius as u32 + 1)).max(512)
+}
+
+/// WebGPU's guaranteed `maxComputeWorkgroupsPerDimension`.
+const MAX_GROUPS: u32 = 65_535;
+
+/// Effective chunk and workgroup counts for `lines` lines of `len` pixels. The chunk is clamped to
+/// 1..=len (a chunk of 2^31 or more turned negative in the kernel and wrote nothing, BAD ACTOR
+/// S2-01) and raised until `len / chunk` fits the 65535 groups limit.
+fn dispatch_geometry(lines: u32, len: u32, chunk: u32) -> (u32, (u32, u32)) {
+    assert!(lines >= 1 && len >= 1, "empty image");
+    let chunk = chunk.clamp(1, len).max(len.div_ceil(MAX_GROUPS));
+    let groups = (lines.div_ceil(WORKGROUP), len.div_ceil(chunk));
+    assert!(groups.0 <= MAX_GROUPS && groups.1 <= MAX_GROUPS);
+    (chunk, groups)
 }
 
 /// `Ok(None)`: radius 0, nothing to do. `Err`: radius above 254.
@@ -158,13 +173,25 @@ impl StackBlurGpu {
     ) -> Result<Pass, GpuError> {
         let (mul, shg) = check_radius(radius)?
             .ok_or_else(|| GpuError::Unsupported("radius 0 has no pass".into()))?;
-        let chunk = chunk.max(1);
         let (lines, len) = if vertical {
             (width, height)
         } else {
             (height, width)
         };
+        let (chunk, groups) = dispatch_geometry(lines, len, chunk);
         let words = [radius as u32, mul, shg, u32::from(vertical), chunk, 0, 0, 0];
+        self.pass_words(ctx, src, dst, words, groups)
+    }
+
+    /// A pass with the uniform words as given (the BAD ACTOR tests forge them).
+    fn pass_words(
+        &self,
+        ctx: &GpuContext,
+        src: &wgpu::TextureView,
+        dst: &wgpu::TextureView,
+        words: [u32; 8],
+        groups: (u32, u32),
+    ) -> Result<Pass, GpuError> {
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         ctx.with_error_scopes(|gpu| {
             let params = gpu.create_buffer(&wgpu::BufferDescriptor {
@@ -199,7 +226,7 @@ impl StackBlurGpu {
             Ok(Pass {
                 bg,
                 _params: params,
-                groups: (lines.div_ceil(WORKGROUP), len.div_ceil(chunk)),
+                groups,
             })
         })
     }
@@ -233,22 +260,42 @@ impl ResidentBlur {
         radius: usize,
         chunk: u32,
     ) -> Result<Self, GpuError> {
-        let make = || reg.create(size.0, size.1, TextureUse::Storage);
-        let ids = [make()?, make()?, make()?];
-        let v = |i: usize| reg.view(ids[i]).expect("registered");
-        let (a, m, b) = (v(0), v(1), v(2));
-        let c = chunk;
-        Ok(Self {
-            ab: [
-                sb.pass(ctx, &a, &m, size, radius, false, c)?,
-                sb.pass(ctx, &m, &b, size, radius, true, c)?,
-            ],
-            ba: [
-                sb.pass(ctx, &b, &m, size, radius, false, c)?,
-                sb.pass(ctx, &m, &a, size, radius, true, c)?,
-            ],
-            ids,
-        })
+        // Textures are created only after the radius is known to be valid and are removed again
+        // if a later step fails (BAD ACTOR S2-07).
+        check_radius(radius)?
+            .ok_or_else(|| GpuError::Unsupported("radius 0 has no pass".into()))?;
+        let mut made = Vec::with_capacity(3);
+        let built = (|| {
+            for _ in 0..3 {
+                made.push(reg.create(size.0, size.1, TextureUse::Storage)?);
+            }
+            let v = |i: usize| reg.view(made[i]).expect("registered");
+            let (a, m, b) = (v(0), v(1), v(2));
+            let c = chunk;
+            Ok((
+                [
+                    sb.pass(ctx, &a, &m, size, radius, false, c)?,
+                    sb.pass(ctx, &m, &b, size, radius, true, c)?,
+                ],
+                [
+                    sb.pass(ctx, &b, &m, size, radius, false, c)?,
+                    sb.pass(ctx, &m, &a, size, radius, true, c)?,
+                ],
+            ))
+        })();
+        match built {
+            Ok((ab, ba)) => Ok(Self {
+                ab,
+                ba,
+                ids: [made[0], made[1], made[2]],
+            }),
+            Err(e) => {
+                for id in made {
+                    reg.remove(id);
+                }
+                Err(e)
+            }
+        }
     }
 
     /// Records and submits `k` blurs back to back in one submit; does not wait. Returns the
@@ -298,11 +345,15 @@ fn blur_gpu(
         return Ok(img.to_vec());
     }
     let rb = ResidentBlur::new(ctx, reg, sb, size, radius, chunk)?;
-    reg.write_rgba8(rb.ids[0], img)?;
-    let done = rb.submit(ctx, sb, 1)?;
-    let out = reg.read_rgba8(done)?.rgba().to_vec();
+    // Free the three textures on the error paths too (BAD ACTOR S2-07: an error leaked them, and
+    // the registry of these tests holds 16).
+    let out = (|| {
+        reg.write_rgba8(rb.ids[0], img)?;
+        let done = rb.submit(ctx, sb, 1)?;
+        Ok(reg.read_rgba8(done)?.rgba().to_vec())
+    })();
     rb.remove(reg);
-    Ok(out)
+    out
 }
 
 fn gpu_or_skip(label: &str) -> Option<(Arc<GpuContext>, GpuTextureRegistry, StackBlurGpu)> {
@@ -639,6 +690,208 @@ fn gpu_chunk_sizes_agree_and_match_the_fast_cpu_on_a_bigger_image() {
     }
 }
 
+/// BAD ACTOR S2-01: a chunk of 2^31 or more became negative in the kernel's `i32(params.chunk)`, so
+/// no pixel was written and the output kept whatever the texture held. Chunk 0 and chunks at and
+/// past the line length are covered too.
+#[test]
+fn gpu_extreme_chunk_values_still_blur_every_pixel() {
+    let Some((ctx, reg, sb)) = gpu_or_skip("stackblur chunk extremes") else {
+        return;
+    };
+    let (w, h) = (13usize, 9usize);
+    let img = gen_image(77, w, h, 1);
+    for r in [1usize, 5, 40] {
+        let want = reference_blur(&img, w, h, r);
+        for chunk in [0u32, 8, 9, 13, 14, 1 << 31, (1 << 31) + 5, u32::MAX] {
+            let got = blur_gpu(&ctx, &reg, &sb, &img, (w as u32, h as u32), r, chunk).unwrap();
+            assert_eq!(got, want, "r{r} chunk {chunk}");
+        }
+    }
+}
+
+#[test]
+fn dispatch_geometry_clamps_the_chunk_and_respects_the_group_limit() {
+    assert_eq!(dispatch_geometry(1, 1, 0), (1, (1, 1)));
+    assert_eq!(dispatch_geometry(13, 9, u32::MAX), (9, (1, 1)));
+    assert_eq!(dispatch_geometry(13, 9, 1 << 31), (9, (1, 1)));
+    assert_eq!(dispatch_geometry(65, 9, 2), (2, (2, 5)));
+    // Not reachable through a texture today (2D textures stop at 16384 or less), but a line of
+    // 200000 pixels with chunk 1 would ask for 200000 groups: the chunk grows instead.
+    let (chunk, groups) = dispatch_geometry(4, 200_000, 1);
+    assert_eq!(chunk, 4);
+    assert!(groups.1 <= MAX_GROUPS && u64::from(groups.1) * u64::from(chunk) >= 200_000);
+    for len in 1..300u32 {
+        for chunk in [0, 1, 2, 7, len - 1, len, len + 1, u32::MAX] {
+            let (c, (_, g)) = dispatch_geometry(1, len, chunk);
+            assert!(
+                (1..=len).contains(&c) && g == len.div_ceil(c),
+                "len {len} chunk {chunk}"
+            );
+        }
+    }
+}
+
+/// BAD ACTOR S2-02: the kernel trusted `params.radius`; a made-up radius of 10^9 made every
+/// invocation seed its sums for 10^9 steps (a hang or a lost device). Now it is clamped to 254 in
+/// the kernel. Run on lavapipe only: never feed made-up parameters to the display GPU.
+#[test]
+fn gpu_kernel_defends_itself_against_made_up_params() {
+    let Some((ctx, reg, sb)) = gpu_or_skip("stackblur forged params") else {
+        return;
+    };
+    if !ctx
+        .adapter_info()
+        .name
+        .to_ascii_lowercase()
+        .contains("llvmpipe")
+    {
+        eprintln!("SKIP forged params: only on lavapipe");
+        return;
+    }
+    let (w, h) = (31usize, 5usize);
+    let img = gen_image(4711, w, h, 1);
+    let want = reference_blur(&img, w, h, MAX_RADIUS);
+    let size = (w as u32, h as u32);
+    let run = |words_h: [u32; 8], words_v: [u32; 8], groups_h: (u32, u32), groups_v: (u32, u32)| {
+        let make = || reg.create(size.0, size.1, TextureUse::Storage).unwrap();
+        let ids = [make(), make(), make()];
+        let v = |i: usize| reg.view(ids[i]).unwrap();
+        reg.write_rgba8(ids[0], &img).unwrap();
+        let ph = sb
+            .pass_words(&ctx, &v(0), &v(1), words_h, groups_h)
+            .unwrap();
+        let pv = sb
+            .pass_words(&ctx, &v(1), &v(2), words_v, groups_v)
+            .unwrap();
+        ctx.with_error_scopes(|gpu| {
+            let mut enc = gpu.create_command_encoder(Some("forged"));
+            sb.record(&mut enc, &ph);
+            sb.record(&mut enc, &pv);
+            gpu.submit([enc.finish()]);
+            Ok(())
+        })
+        .unwrap();
+        let got = reg.read_rgba8(ids[2]).unwrap().rgba().to_vec();
+        for id in ids {
+            assert!(reg.remove(id));
+        }
+        got
+    };
+    let (mul, shg) = (MUL_TABLE[MAX_RADIUS], SHG_TABLE[MAX_RADIUS]);
+    // Radius 10^9 with the multiplier of 254: clamped to 254, so it equals the radius-254 blur
+    // (chunk 2^32 - 1 in the row pass and 0 in the column pass are clamped to the line and to 1).
+    let t0 = Instant::now();
+    let got = run(
+        [1_000_000_000, mul, shg, 0, u32::MAX, 0, 0, 0],
+        [1_000_000_000, mul, shg, 1, 0, 0, 0, 0],
+        (1, 1),
+        (1, 5),
+    );
+    assert_eq!(got, want, "forged radius");
+    assert!(
+        t0.elapsed().as_secs() < 30,
+        "forged radius took {:?}",
+        t0.elapsed()
+    );
+    // A shift of 40 and a multiplier of 2^32 - 1: garbage, but no fault and every index in range.
+    let got = run(
+        [7, u32::MAX, 40, 0, 3, 0, 0, 0],
+        [7, u32::MAX, 40, 1, 3, 0, 0, 0],
+        (1, 11),
+        (1, 2),
+    );
+    assert_eq!(got.len(), img.len());
+}
+
+/// BAD ACTOR S2-03: the shapes above are fixed; this draws 200 random ones (seeded), with random
+/// radius and chunk, for the GPU and the fast CPU against the reference.
+#[test]
+fn gpu_and_fast_cpu_equal_the_reference_on_random_shapes() {
+    let Some((ctx, reg, sb)) = gpu_or_skip("stackblur random shapes") else {
+        return;
+    };
+    let mut seed = 0x5eed_2026_u64;
+    let mut rnd = |n: u64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % n
+    };
+    for case in 0..200 {
+        let w = 1 + rnd(80) as usize;
+        let h = 1 + rnd(80) as usize;
+        let r = 1 + rnd(MAX_RADIUS as u64) as usize;
+        let kind = [0, 1, 4][rnd(3) as usize];
+        let chunk = rnd(w.max(h) as u64 + 6) as u32;
+        let threads = 1 + rnd(9) as usize;
+        let img = gen_image(20_000 + case, w, h, kind);
+        let want = if h >= 2 {
+            reference_blur(&img, w, h, r)
+        } else {
+            stackblur_direct(&img, w, h, r)
+        };
+        let what = format!("case {case}: {w}x{h} r{r} k{kind} chunk {chunk} threads {threads}");
+        assert_eq!(stackblur_fast(&img, w, h, r, threads), want, "fast {what}");
+        let got = blur_gpu(&ctx, &reg, &sb, &img, (w as u32, h as u32), r, chunk).unwrap();
+        assert_eq!(got, want, "GPU {what}");
+    }
+}
+
+/// BAD ACTOR S2-04: every thread count 1..=64 (bands of columns that do not divide the width, more
+/// threads than columns or rows, 1xN and Nx1).
+#[test]
+fn fast_cpu_equals_the_reference_for_every_thread_count_1_to_64() {
+    for &(w, h, r) in &[
+        (63usize, 5usize, 3usize),
+        (65, 3, 9),
+        (127, 2, 1),
+        (1, 70, 20),
+        (70, 1, 20),
+        (5, 64, 254),
+    ] {
+        let img = gen_image(31_000 + (w * 7 + h) as u32, w, h, 1);
+        let want = if h >= 2 {
+            reference_blur(&img, w, h, r)
+        } else {
+            stackblur_direct(&img, w, h, r)
+        };
+        for threads in 0..=64 {
+            assert_eq!(
+                stackblur_fast(&img, w, h, r, threads),
+                want,
+                "{w}x{h} r{r} threads {threads}"
+            );
+        }
+    }
+}
+
+/// BAD ACTOR S2-06: an image with no pixels panicked inside a worker thread.
+#[test]
+fn fast_cpu_accepts_an_empty_image() {
+    for (w, h) in [(0usize, 0usize), (0, 5), (5, 0)] {
+        for threads in [1, 4] {
+            assert!(stackblur_fast(&[], w, h, 3, threads).is_empty());
+        }
+    }
+}
+
+/// BAD ACTOR S2-07: a failed blur (here: wrong input length) leaked its three textures, so the
+/// sixth failure exhausted the registry of 16 and every later blur failed.
+#[test]
+fn gpu_failed_blurs_do_not_leak_textures() {
+    let Some((ctx, reg, sb)) = gpu_or_skip("stackblur leak") else {
+        return;
+    };
+    let img = gen_image(3, 8, 8, 0);
+    for _ in 0..10 {
+        assert!(blur_gpu(&ctx, &reg, &sb, &img[..12], (8, 8), 2, 4).is_err());
+    }
+    assert_eq!(
+        blur_gpu(&ctx, &reg, &sb, &img, (8, 8), 2, 4).unwrap(),
+        reference_blur(&img, 8, 8, 2)
+    );
+}
+
 #[test]
 fn resident_chain_equals_repeated_reference_blurs() {
     let Some((ctx, reg, sb)) = gpu_or_skip("stackblur chain") else {
@@ -850,5 +1103,52 @@ fn bench_stackblur_gpu_vs_cpu() {
             line.push_str(&format!(" {chunk}: {t:.2}"));
         }
         eprintln!("{line}");
+    }
+}
+
+/// On-demand (not CI): the two passes of the optimised CPU blur timed separately, to see whether
+/// the row pass (a clamped load per tap, a scalar update per row) dominates. Needs no GPU.
+/// `OXI_BENCH_SIZES=2048x1536 cargo test --release -p oxiterm-gpu --test stackblur -- --ignored bench_cpu_passes --nocapture`
+#[test]
+#[ignore = "measurement; run on demand"]
+fn bench_cpu_passes() {
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let sizes: Vec<(usize, usize)> = match std::env::var("OXI_BENCH_SIZES") {
+        Ok(s) => s
+            .split(',')
+            .map(|p| {
+                p.split_once('x')
+                    .map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap()))
+                    .unwrap()
+            })
+            .collect(),
+        Err(_) => vec![(512, 384), (2048, 1536), (4096, 4096)],
+    };
+    let table = unpremul_table();
+    for &(w, h) in &sizes {
+        let img = gen_image(1234, w, h, 1);
+        let (mut mid, mut out) = (vec![0u8; img.len()], vec![0u8; img.len()]);
+        for &r in &[4usize, 12, 48] {
+            let runs = if w * h > 4_000_000 { 5 } else { 9 };
+            for t in [1, threads] {
+                let rows = time_median(runs, || {
+                    fast_rows_into(&img, w, h, r, t, &table, &mut mid);
+                });
+                let cols = time_median(runs, || {
+                    fast_cols_into(&mid, w, h, r, t, &table, &mut out);
+                });
+                assert_eq!(
+                    out,
+                    stackblur_fast(&img, w, h, r, t),
+                    "passes differ from the whole"
+                );
+                let mpx = (w * h) as f64 / 1e6;
+                eprintln!(
+                    "CPU PASSES {w}x{h} r{r} {t} threads: rows {rows:.2} ms ({:.1} ns/px), columns {cols:.2} ms ({:.1} ns/px)",
+                    rows / mpx,
+                    cols / mpx
+                );
+            }
+        }
     }
 }

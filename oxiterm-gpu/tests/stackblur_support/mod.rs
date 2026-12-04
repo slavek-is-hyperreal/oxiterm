@@ -399,7 +399,8 @@ fn cols_pass(
 
 /// Optimised CPU StackBlur: `src` to `out` through the scratch `mid`, on `threads` threads (bands
 /// of rows for the horizontal pass, bands of pixel columns for the vertical one). Equal byte for
-/// byte to `stackblur_reference` (radius 1..=254, any height >= 1); radius 0 copies.
+/// byte to `stackblur_reference` (radius 1..=254, any height >= 1); radius 0 copies; an image with
+/// no pixels (width or height 0) is left as it is.
 pub fn stackblur_fast_into(
     src: &[u8],
     width: usize,
@@ -410,16 +411,34 @@ pub fn stackblur_fast_into(
     mid: &mut [u8],
     out: &mut [u8],
 ) {
-    if radius == 0 {
-        out.copy_from_slice(src);
-        return;
-    }
     assert!(
         radius <= MAX_RADIUS
             && src.len() == width * height * 4
             && mid.len() == src.len()
             && out.len() == src.len()
     );
+    // Width or height 0 panicked inside `chunks_mut(0)` or with an underflow in a worker thread
+    // (BAD ACTOR S2-06); nothing to blur.
+    if radius == 0 || src.is_empty() {
+        out.copy_from_slice(src);
+        return;
+    }
+    fast_rows_into(src, width, height, radius, threads, table, mid);
+    fast_cols_into(mid, width, height, radius, threads, table, out);
+}
+
+/// The horizontal pass of `stackblur_fast_into` alone (`src` to `mid`), for `bench_cpu_passes`.
+pub fn fast_rows_into(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    threads: usize,
+    table: &[u8],
+    mid: &mut [u8],
+) {
+    assert!(width >= 1 && height >= 1 && (1..=MAX_RADIUS).contains(&radius));
+    assert!(src.len() == width * height * 4 && mid.len() == src.len());
     let threads = threads.max(1);
     let band = height.div_ceil(threads).max(1);
     std::thread::scope(|scope| {
@@ -429,10 +448,24 @@ pub fn stackblur_fast_into(
             scope.spawn(move || rows_pass(src, width, first, end, radius, table, chunk));
         }
     });
+}
+
+/// The vertical pass of `stackblur_fast_into` alone (`mid` to `out`), for `bench_cpu_passes`.
+pub fn fast_cols_into(
+    mid: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    threads: usize,
+    table: &[u8],
+    out: &mut [u8],
+) {
+    assert!(width >= 1 && height >= 1 && (1..=MAX_RADIUS).contains(&radius));
+    assert!(mid.len() == width * height * 4 && out.len() == mid.len());
+    let threads = threads.max(1);
     let cband = width.div_ceil(threads).max(1);
     let shared = SharedOut(out.as_mut_ptr());
     let shared = &shared;
-    let mid: &[u8] = mid;
     std::thread::scope(|scope| {
         for c0 in (0..width).step_by(cband) {
             let c1 = (c0 + cband).min(width);

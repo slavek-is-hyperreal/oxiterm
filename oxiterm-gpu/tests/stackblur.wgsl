@@ -59,10 +59,14 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let lines = select(dims.y, dims.x, vertical);
     let line = i32(id.x);
     if (line >= lines) { return; }
-    let x0 = i32(id.y * params.chunk);
+    // The host already clamps both (`dispatch_geometry`, `check_radius`); the kernel does not trust
+    // it: a chunk of 2^31 or more turned negative in `i32(...)` and wrote nothing (BAD ACTOR S2-01),
+    // and a made-up radius of 10^9 made every invocation seed for 10^9 steps (S2-02).
+    let chunk = clamp(params.chunk, 1u, u32(n));
+    let x0 = i32(id.y * chunk);
     if (x0 >= n) { return; }
-    let x1 = min(x0 + i32(params.chunk), n);
-    let r = i32(params.radius);
+    let x1 = min(x0 + i32(chunk), n);
+    let r = i32(min(params.radius, 254u));
     let rp1 = u32(r + 1);
 
     let c0 = ld(line, x0);
