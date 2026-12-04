@@ -1,0 +1,934 @@
+// Port of snarkdown 2.0.0 (MIT, Jason Miller). See upstream/ and README.md.
+// The original is built around a single regular expression with 17 capture groups and /gm;
+// OxiScript has no pure regex engine with captures (S5-R1-13), so the port implements the
+// exact same 11-branch leftmost-first scanner and reference-link pre-pass.
+
+import { Map } from "std/collections";
+import { byteAt, replace, replaceAll, toLowerAscii } from "std/string";
+
+struct Match {
+  ok: bool;
+  start: i32;
+  end: i32;
+  kind: i32;
+  g1: string;
+  g2: string;
+}
+
+function noMatch(): Match {
+  return { ok: false, start: 0, end: 0, kind: 0, g1: "", g2: "" };
+}
+
+function utf8SeqLen(lead: u8): i32 {
+  if (lead < 0x80u8) {
+    return 1;
+  }
+  if (lead < 0xe0u8) {
+    return 2;
+  }
+  if (lead < 0xf0u8) {
+    return 3;
+  }
+  return 4;
+}
+
+function lineTermLen(s: string, i: i32): i32 {
+  const n = s.byteLength;
+  if (i >= n) {
+    return 0;
+  }
+  const b = byteAt(s, i);
+  if (b === 10u8 || b === 13u8) {
+    return 1;
+  }
+  if (b === 0xe2u8 && i + 2 < n && byteAt(s, i + 1) === 0x80u8) {
+    const b2 = byteAt(s, i + 2);
+    if (b2 === 0xa8u8 || b2 === 0xa9u8) {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+function isAtLineStart(s: string, i: i32): bool {
+  if (i === 0) {
+    return true;
+  }
+  const prev = byteAt(s, i - 1);
+  if (prev === 10u8 || prev === 13u8) {
+    return true;
+  }
+  if (i >= 3 && byteAt(s, i - 3) === 0xe2u8 && byteAt(s, i - 2) === 0x80u8) {
+    if (prev === 0xa8u8 || prev === 0xa9u8) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isAtLineEnd(s: string, i: i32): bool {
+  return i === s.byteLength || lineTermLen(s, i) > 0;
+}
+
+function jsSpaceLen(s: string, i: i32): i32 {
+  const n = s.byteLength;
+  if (i >= n) {
+    return 0;
+  }
+  const b = byteAt(s, i);
+  if (b === 32u8 || b === 9u8 || b === 10u8 || b === 11u8 || b === 12u8 || b === 13u8) {
+    return 1;
+  }
+  if (b === 0xc2u8 && i + 1 < n && byteAt(s, i + 1) === 0xa0u8) {
+    return 2;
+  }
+  if (b === 0xe2u8 && i + 2 < n && byteAt(s, i + 1) === 0x80u8) {
+    const b2 = byteAt(s, i + 2);
+    if (b2 === 0xa8u8 || b2 === 0xa9u8) {
+      return 3;
+    }
+  }
+  if (b === 0xefu8 && i + 2 < n && byteAt(s, i + 1) === 0xbbu8 && byteAt(s, i + 2) === 0xbfu8) {
+    return 3;
+  }
+  return 0;
+}
+
+function isWordByte(b: u8): bool {
+  return (
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b === 95u8
+  );
+}
+
+function isDigitByte(b: u8): bool {
+  return b >= 48u8 && b <= 57u8;
+}
+
+function startsWithAt(s: string, idx: i32, pat: string): bool {
+  const m = pat.byteLength;
+  if (idx + m > s.byteLength) {
+    return false;
+  }
+  for (let k = 0; k < m; k++) {
+    if (byteAt(s, idx + k) !== byteAt(pat, k)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function skipToLineEnd(s: string, i: i32): i32 {
+  const n = s.byteLength;
+  let p = i;
+  while (p < n && lineTermLen(s, p) === 0) {
+    p += utf8SeqLen(byteAt(s, p));
+  }
+  return p;
+}
+
+function stripNewlines(s: string): string {
+  const n = s.byteLength;
+  let lo = 0;
+  while (lo < n && byteAt(s, lo) === 10u8) {
+    lo++;
+  }
+  let hi = n;
+  while (hi > lo && byteAt(s, hi - 1) === 10u8) {
+    hi--;
+  }
+  return s.slice(lo, hi);
+}
+
+function encodeAttr(s: string): string {
+  let out = replaceAll(s, "\"", "&quot;");
+  out = replaceAll(out, "<", "&lt;");
+  out = replaceAll(out, ">", "&gt;");
+  return out;
+}
+
+// Reproduces `e.replace(RegExp("^" + (e.match(/^(\t| )+/) || "")[0], "gm"), "")`.
+function outdent(s: string): string {
+  const n = s.byteLength;
+  let plen = 0;
+  while (plen < n && (byteAt(s, plen) === 9u8 || byteAt(s, plen) === 32u8)) {
+    plen++;
+  }
+  const prefix = plen > 0 ? s.slice(0, plen) : "undefined";
+  const m = prefix.byteLength;
+  let out = "";
+  let i = 0;
+  let chunkStart = 0;
+  while (i <= n) {
+    if (isAtLineStart(s, i) && startsWithAt(s, i, prefix)) {
+      out = out + s.slice(chunkStart, i);
+      i += m;
+      chunkStart = i;
+      if (i === n) {
+        break;
+      }
+      continue;
+    }
+    if (i === n) {
+      break;
+    }
+    i += utf8SeqLen(byteAt(s, i));
+  }
+  return out + s.slice(chunkStart, n);
+}
+
+// Extracts `[name]: url` reference link definitions (`/^\[(.+?)\]:\s*(.+)$/gm`).
+function extractRefLinks(s: string, links: Map<string, string>): string {
+  const n = s.byteLength;
+  let out = "";
+  let last = 0;
+  let i = 0;
+  while (i < n) {
+    if (isAtLineStart(s, i) && byteAt(s, i) === 91u8) {
+      // Find earliest `]:` on the same line with at least 1 char inside `[...]`.
+      let j = i + 1;
+      let foundClose = -1;
+      while (j + 1 < n && lineTermLen(s, j) === 0) {
+        if (byteAt(s, j) === 93u8 && byteAt(s, j + 1) === 58u8 && j > i + 1) {
+          foundClose = j;
+          break;
+        }
+        j += utf8SeqLen(byteAt(s, j));
+      }
+      if (foundClose >= 0) {
+        let p = foundClose + 2;
+        while (p < n) {
+          const sl = jsSpaceLen(s, p);
+          if (sl === 0) {
+            break;
+          }
+          p += sl;
+        }
+        // If `\s*` consumed up to line end, backtrack 1 ASCII space if possible so `(.+)` matches.
+        if (p === n || lineTermLen(s, p) > 0) {
+          if (p > foundClose + 2 && lineTermLen(s, p - 1) === 0) {
+            const pb = byteAt(s, p - 1);
+            if (pb === 32u8 || pb === 9u8 || pb === 11u8 || pb === 12u8) {
+              p--;
+            }
+          }
+        }
+        if (p < n && lineTermLen(s, p) === 0) {
+          const valEnd = skipToLineEnd(s, p);
+          const key = toLowerAscii(s.slice(i + 1, foundClose));
+          const val = s.slice(p, valEnd);
+          links.set(key, val);
+          out = out + s.slice(last, i);
+          last = valEnd;
+          i = valEnd;
+          continue;
+        }
+      }
+    }
+    i += utf8SeqLen(byteAt(s, i));
+  }
+  return out + s.slice(last, n);
+}
+
+// Reproduces `l.match(/[^\\](\\\\)*\\$/)`: true if `l` ends with an odd count of `\`
+// preceded by at least one non-`\` character.
+function endsWithOddEscapedBackslash(l: string): bool {
+  const n = l.byteLength;
+  if (n < 2 || byteAt(l, n - 1) !== 92u8) {
+    return false;
+  }
+  let count = 0;
+  let i = n - 1;
+  while (i >= 0 && byteAt(l, i) === 92u8) {
+    count++;
+    i--;
+  }
+  return i >= 0 && (count % 2 === 1);
+}
+
+function matchHrBody(s: string, pos: i32): i32 {
+  const n = s.byteLength;
+  if (pos + 4 <= n && byteAt(s, pos) === 10u8) {
+    let p = pos + 1;
+    while (p < n && byteAt(s, p) === 45u8) {
+      p++;
+    }
+    if (p - (pos + 1) >= 3 && p < n && byteAt(s, p) === 10u8) {
+      return p + 1;
+    }
+  }
+  if (pos + 5 <= n && startsWithAt(s, pos, "* *")) {
+    let p = pos + 3;
+    let stars = 0;
+    while (p + 1 < n && byteAt(s, p) === 32u8 && byteAt(s, p + 1) === 42u8) {
+      p += 2;
+      stars++;
+    }
+    if (stars >= 1 && p < n && byteAt(s, p) === 10u8) {
+      return p + 1;
+    }
+  }
+  return -1;
+}
+
+// Branch 1: `((?:^|\n+)(?:\n---+|\* \*(?: \*)+)\n)`
+function tryBranch1(s: string, idx: i32): Match {
+  const n = s.byteLength;
+  if (isAtLineStart(s, idx)) {
+    const e1 = matchHrBody(s, idx);
+    if (e1 >= 0) {
+      return { ok: true, start: idx, end: e1, kind: 1, g1: "", g2: "" };
+    }
+  }
+  if (byteAt(s, idx) === 10u8) {
+    let p = idx;
+    while (p < n && byteAt(s, p) === 10u8) {
+      p++;
+    }
+    // Try longest `\n+` first, backtracking down to `idx + 1` so `\n---+` can consume one `\n`.
+    while (p > idx) {
+      const e2 = matchHrBody(s, p);
+      if (e2 >= 0) {
+        return { ok: true, start: idx, end: e2, kind: 1, g1: "", g2: "" };
+      }
+      p--;
+    }
+  }
+  return noMatch();
+}
+
+// Branch 2: `(?:^``` *(\w*)\n([\s\S]*?)\n```$)`
+function tryBranch2(s: string, idx: i32): Match {
+  const n = s.byteLength;
+  if (!isAtLineStart(s, idx) || !startsWithAt(s, idx, "```")) {
+    return noMatch();
+  }
+  let p = idx + 3;
+  while (p < n && byteAt(s, p) === 32u8) {
+    p++;
+  }
+  const langStart = p;
+  while (p < n && isWordByte(byteAt(s, p))) {
+    p++;
+  }
+  const lang = s.slice(langStart, p);
+  if (p >= n || byteAt(s, p) !== 10u8) {
+    return noMatch();
+  }
+  p++;
+  const bodyStart = p;
+  while (p <= n) {
+    if (startsWithAt(s, p, "\n```") && isAtLineEnd(s, p + 4)) {
+      return { ok: true, start: idx, end: p + 4, kind: 2, g1: lang, g2: s.slice(bodyStart, p) };
+    }
+    if (p === n) {
+      break;
+    }
+    p += utf8SeqLen(byteAt(s, p));
+  }
+  return noMatch();
+}
+
+// One line of Branch 3: `(?:^|\n+)(?:\t|  {2,}).+`
+function matchIndentLine(s: string, pos: i32, allowBol: bool): i32 {
+  const n = s.byteLength;
+  let p = pos;
+  let matchedPrefix = false;
+  if (allowBol && isAtLineStart(s, p)) {
+    matchedPrefix = true;
+  } else if (p < n && byteAt(s, p) === 10u8) {
+    while (p < n && byteAt(s, p) === 10u8) {
+      p++;
+    }
+    matchedPrefix = true;
+  }
+  if (!matchedPrefix || p >= n) {
+    return -1;
+  }
+  if (byteAt(s, p) === 9u8) {
+    p++;
+  } else if (startsWithAt(s, p, "   ")) {
+    while (p < n && byteAt(s, p) === 32u8) {
+      p++;
+    }
+  } else {
+    return -1;
+  }
+  if (p >= n || lineTermLen(s, p) > 0) {
+    return -1;
+  }
+  return skipToLineEnd(s, p);
+}
+
+// Branch 3: `((?:(?:^|\n+)(?:\t|  {2,}).+)+\n*)`
+function tryBranch3(s: string, idx: i32): Match {
+  const firstEnd = matchIndentLine(s, idx, true);
+  if (firstEnd < 0) {
+    return noMatch();
+  }
+  let end = firstEnd;
+  while (true) {
+    const nextEnd = matchIndentLine(s, end, false);
+    if (nextEnd < 0) {
+      break;
+    }
+    end = nextEnd;
+  }
+  const n = s.byteLength;
+  while (end < n && byteAt(s, end) === 10u8) {
+    end++;
+  }
+  return { ok: true, start: idx, end: end, kind: 3, g1: "", g2: "" };
+}
+
+// Returns marker end index (or -1) for `([>*+-]|\d+\.)` at `pos`.
+function matchListMarker(s: string, pos: i32): i32 {
+  const n = s.byteLength;
+  if (pos >= n) {
+    return -1;
+  }
+  const b = byteAt(s, pos);
+  if (b === 62u8 || b === 42u8 || b === 43u8 || b === 45u8) {
+    return pos + 1;
+  }
+  if (isDigitByte(b)) {
+    let p = pos;
+    while (p < n && isDigitByte(byteAt(s, p))) {
+      p++;
+    }
+    if (p < n && byteAt(s, p) === 46u8) {
+      return p + 1;
+    }
+  }
+  return -1;
+}
+
+// One item of Branch 4: `(?:^|\n)([>*+-]|\d+\.)\s+.*`
+// Returns `{ end, marker }` encoded via out-params array `[end, markerStart, markerEnd]`.
+function matchListItem(s: string, pos: i32, allowBol: bool): i32[] {
+  const n = s.byteLength;
+  let p = pos;
+  if (allowBol && isAtLineStart(s, p)) {
+    // ok
+  } else if (p < n && byteAt(s, p) === 10u8) {
+    p++;
+  } else {
+    return [];
+  }
+  const mEnd = matchListMarker(s, p);
+  if (mEnd < 0) {
+    return [];
+  }
+  let q = mEnd;
+  const sl0 = jsSpaceLen(s, q);
+  if (sl0 === 0) {
+    return [];
+  }
+  while (q < n) {
+    const sl = jsSpaceLen(s, q);
+    if (sl === 0) {
+      break;
+    }
+    q += sl;
+  }
+  // In `(?:^|\n)([>*+-]|\d+\.)\s+.*`, if `\s+` crossed a `\n` into a line that starts
+  // another list item, greedy repetition prefers matching the next line as another item.
+  // Specifically, backtrack `\s+` if it crossed `\n` and there is another `\s` before it,
+  // or check up to line end when `\s+` didn't cross `\n`.
+  if (q > mEnd + 1 && lineTermLen(s, q - 1) === 0) {
+    // Check if there was a `\n` inside `[mEnd, q)`.
+    let nlPos = -1;
+    for (let k = mEnd; k < q; k++) {
+      if (byteAt(s, k) === 10u8) {
+        nlPos = k;
+        break;
+      }
+    }
+    if (nlPos > mEnd) {
+      // If the line starting at nlPos+1 could be another list item, stop at nlPos!
+      const nextCheck = matchListMarker(s, nlPos + 1);
+      if (nextCheck >= 0 && jsSpaceLen(s, nextCheck) > 0) {
+        return [nlPos, p, mEnd];
+      }
+    }
+  }
+  const end = skipToLineEnd(s, q);
+  return [end, p, mEnd];
+}
+
+// Branch 4: `((?:(?:^|\n)([>*+-]|\d+\.)\s+.*)+)`
+function tryBranch4(s: string, idx: i32): Match {
+  const first = matchListItem(s, idx, true);
+  if (first.length === 0) {
+    return noMatch();
+  }
+  let end = first[0];
+  let lastMarker = s.slice(first[1], first[2]);
+  while (true) {
+    const next = matchListItem(s, end, false);
+    if (next.length === 0) {
+      break;
+    }
+    end = next[0];
+    lastMarker = s.slice(next[1], next[2]);
+  }
+  return { ok: true, start: idx, end: end, kind: 4, g1: lastMarker, g2: "" };
+}
+
+// Branch 5: `(?:!\[([^\]]*?)\]\(([^)]+?)\))`
+function tryBranch5(s: string, idx: i32): Match {
+  const n = s.byteLength;
+  if (idx + 2 > n || byteAt(s, idx) !== 33u8 || byteAt(s, idx + 1) !== 91u8) {
+    return noMatch();
+  }
+  let p = idx + 2;
+  while (p < n) {
+    const b = byteAt(s, p);
+    if (b === 93u8) {
+      break;
+    }
+    p += utf8SeqLen(b);
+  }
+  if (p + 1 >= n || byteAt(s, p) !== 93u8 || byteAt(s, p + 1) !== 40u8) {
+    return noMatch();
+  }
+  const alt = s.slice(idx + 2, p);
+  const urlStart = p + 2;
+  let q = urlStart;
+  while (q < n) {
+    const b = byteAt(s, q);
+    if (b === 41u8) {
+      break;
+    }
+    q += utf8SeqLen(b);
+  }
+  if (q >= n || byteAt(s, q) !== 41u8 || q === urlStart) {
+    return noMatch();
+  }
+  return { ok: true, start: idx, end: q + 1, kind: 5, g1: alt, g2: s.slice(urlStart, q) };
+}
+
+// Branch 6: `(\[)`
+function tryBranch6(s: string, idx: i32): Match {
+  if (byteAt(s, idx) === 91u8) {
+    return { ok: true, start: idx, end: idx + 1, kind: 6, g1: "", g2: "" };
+  }
+  return noMatch();
+}
+
+// Branch 7: `(\](?:\(([^)]+?)\))?)`
+function tryBranch7(s: string, idx: i32): Match {
+  const n = s.byteLength;
+  if (byteAt(s, idx) !== 93u8) {
+    return noMatch();
+  }
+  if (idx + 1 < n && byteAt(s, idx + 1) === 40u8) {
+    const urlStart = idx + 2;
+    let q = urlStart;
+    while (q < n && byteAt(s, q) !== 41u8) {
+      q += utf8SeqLen(byteAt(s, q));
+    }
+    if (q < n && byteAt(s, q) === 41u8 && q > urlStart) {
+      return { ok: true, start: idx, end: q + 1, kind: 7, g1: s.slice(urlStart, q), g2: "" };
+    }
+  }
+  return { ok: true, start: idx, end: idx + 1, kind: 7, g1: "", g2: "" };
+}
+
+// Branch 8: `(?:(?:^|\n+)([^\s].*)\n(-{3,}|={3,})(?:\n+|$))`
+function tryBranch8(s: string, idx: i32): Match {
+  const n = s.byteLength;
+  let p = idx;
+  if (isAtLineStart(s, p)) {
+    // ok
+  } else if (p < n && byteAt(s, p) === 10u8) {
+    while (p < n && byteAt(s, p) === 10u8) {
+      p++;
+    }
+  } else {
+    return noMatch();
+  }
+  if (p >= n || jsSpaceLen(s, p) > 0 || lineTermLen(s, p) > 0) {
+    return noMatch();
+  }
+  const titleStart = p;
+  const titleEnd = skipToLineEnd(s, p);
+  if (titleEnd >= n || byteAt(s, titleEnd) !== 10u8) {
+    return noMatch();
+  }
+  const underStart = titleEnd + 1;
+  if (underStart >= n) {
+    return noMatch();
+  }
+  const ch = byteAt(s, underStart);
+  if (ch !== 45u8 && ch !== 61u8) {
+    return noMatch();
+  }
+  let q = underStart;
+  while (q < n && byteAt(s, q) === ch) {
+    q++;
+  }
+  if (q - underStart < 3) {
+    return noMatch();
+  }
+  let end = q;
+  if (end < n && byteAt(s, end) === 10u8) {
+    while (end < n && byteAt(s, end) === 10u8) {
+      end++;
+    }
+  } else if (!isAtLineEnd(s, end)) {
+    return noMatch();
+  }
+  return {
+    ok: true,
+    start: idx,
+    end: end,
+    kind: 8,
+    g1: s.slice(titleStart, titleEnd),
+    g2: s.slice(underStart, q),
+  };
+}
+
+// Branch 9: `(?:(?:^|\n+)(#{1,6})\s*(.+)(?:\n+|$))`
+function tryBranch9(s: string, idx: i32): Match {
+  const n = s.byteLength;
+  let p = idx;
+  if (isAtLineStart(s, p)) {
+    // ok
+  } else if (p < n && byteAt(s, p) === 10u8) {
+    while (p < n && byteAt(s, p) === 10u8) {
+      p++;
+    }
+  } else {
+    return noMatch();
+  }
+  const hashStart = p;
+  while (p < n && byteAt(s, p) === 35u8 && p - hashStart < 6) {
+    p++;
+  }
+  const level = p - hashStart;
+  if (level === 0) {
+    return noMatch();
+  }
+  const afterHashes = p;
+  while (p < n) {
+    const sl = jsSpaceLen(s, p);
+    if (sl === 0) {
+      break;
+    }
+    p += sl;
+  }
+  if (p === n || lineTermLen(s, p) > 0) {
+    if (p > afterHashes && lineTermLen(s, p - 1) === 0) {
+      const pb = byteAt(s, p - 1);
+      if (pb === 32u8 || pb === 9u8 || pb === 11u8 || pb === 12u8) {
+        p--;
+      }
+    }
+  }
+  if (p >= n || lineTermLen(s, p) > 0) {
+    return noMatch();
+  }
+  const textEnd = skipToLineEnd(s, p);
+  let end = textEnd;
+  if (end < n && byteAt(s, end) === 10u8) {
+    while (end < n && byteAt(s, end) === 10u8) {
+      end++;
+    }
+  } else if (!isAtLineEnd(s, end)) {
+    return noMatch();
+  }
+  return {
+    ok: true,
+    start: idx,
+    end: end,
+    kind: 9,
+    g1: s.slice(hashStart, afterHashes),
+    g2: s.slice(p, textEnd),
+  };
+}
+
+// Branch 10: `(?:`([^`].*?)`)`
+function tryBranch10(s: string, idx: i32): Match {
+  const n = s.byteLength;
+  if (byteAt(s, idx) !== 96u8 || idx + 1 >= n) {
+    return noMatch();
+  }
+  const firstB = byteAt(s, idx + 1);
+  if (firstB === 96u8) {
+    return noMatch();
+  }
+  let p = idx + 1 + utf8SeqLen(firstB);
+  while (p < n && lineTermLen(s, p) === 0) {
+    if (byteAt(s, p) === 96u8) {
+      return { ok: true, start: idx, end: p + 1, kind: 10, g1: s.slice(idx + 1, p), g2: "" };
+    }
+    p += utf8SeqLen(byteAt(s, p));
+  }
+  return noMatch();
+}
+
+// Branch 11: `(  \n\n*|\n{2,}|__|\*\*|[_*]|~~)`
+function tryBranch11(s: string, idx: i32): Match {
+  const n = s.byteLength;
+  if (startsWithAt(s, idx, "  \n")) {
+    let p = idx + 3;
+    while (p < n && byteAt(s, p) === 10u8) {
+      p++;
+    }
+    return { ok: true, start: idx, end: p, kind: 11, g1: s.slice(idx, p), g2: "" };
+  }
+  if (idx + 2 <= n && byteAt(s, idx) === 10u8 && byteAt(s, idx + 1) === 10u8) {
+    let p = idx + 2;
+    while (p < n && byteAt(s, p) === 10u8) {
+      p++;
+    }
+    return { ok: true, start: idx, end: p, kind: 11, g1: s.slice(idx, p), g2: "" };
+  }
+  if (startsWithAt(s, idx, "__") || startsWithAt(s, idx, "**") || startsWithAt(s, idx, "~~")) {
+    return { ok: true, start: idx, end: idx + 2, kind: 11, g1: s.slice(idx, idx + 2), g2: "" };
+  }
+  const b = byteAt(s, idx);
+  if (b === 95u8 || b === 42u8) {
+    return { ok: true, start: idx, end: idx + 1, kind: 11, g1: s.slice(idx, idx + 1), g2: "" };
+  }
+  return noMatch();
+}
+
+function matchAt(s: string, idx: i32): Match {
+  let m = tryBranch1(s, idx);
+  if (m.ok) {
+    return m;
+  }
+  m = tryBranch2(s, idx);
+  if (m.ok) {
+    return m;
+  }
+  m = tryBranch3(s, idx);
+  if (m.ok) {
+    return m;
+  }
+  m = tryBranch4(s, idx);
+  if (m.ok) {
+    return m;
+  }
+  m = tryBranch5(s, idx);
+  if (m.ok) {
+    return m;
+  }
+  m = tryBranch6(s, idx);
+  if (m.ok) {
+    return m;
+  }
+  m = tryBranch7(s, idx);
+  if (m.ok) {
+    return m;
+  }
+  m = tryBranch8(s, idx);
+  if (m.ok) {
+    return m;
+  }
+  m = tryBranch9(s, idx);
+  if (m.ok) {
+    return m;
+  }
+  m = tryBranch10(s, idx);
+  if (m.ok) {
+    return m;
+  }
+  return tryBranch11(s, idx);
+}
+
+function execNext(s: string, fromIdx: i32): Match {
+  const n = s.byteLength;
+  let i = fromIdx;
+  while (i < n) {
+    const m = matchAt(s, i);
+    if (m.ok) {
+      return m;
+    }
+    i += utf8SeqLen(byteAt(s, i));
+  }
+  return noMatch();
+}
+
+function tagOpenClose(tok: string, stack: string[]): string {
+  const key = tok.byteLength >= 2 ? tok.slice(1, 2) : "";
+  let open = "";
+  let close = "";
+  if (key === "") {
+    open = "<em>";
+    close = "</em>";
+  } else if (key === "_" || key === "*") {
+    open = "<strong>";
+    close = "</strong>";
+  } else if (key === "~") {
+    open = "<s>";
+    close = "</s>";
+  } else if (key === "\n" || key === " ") {
+    return "<br />";
+  } else if (key === "-") {
+    return "<hr />";
+  } else {
+    return tok;
+  }
+  if (stack.length > 0 && stack[stack.length - 1] === tok) {
+    stack.pop();
+    return close;
+  }
+  stack.push(tok);
+  return open;
+}
+
+function flushStack(stack: string[]): string {
+  let out = "";
+  while (stack.length > 0) {
+    out = out + tagOpenClose(stack[stack.length - 1], stack);
+  }
+  return out;
+}
+
+function stripLeadingDigitsPerLine(s: string): string {
+  const n = s.byteLength;
+  let out = "";
+  let chunkStart = 0;
+  let i = 0;
+  while (i < n) {
+    if (isAtLineStart(s, i) && isDigitByte(byteAt(s, i))) {
+      out = out + s.slice(chunkStart, i);
+      while (i < n && isDigitByte(byteAt(s, i))) {
+        i++;
+      }
+      chunkStart = i;
+      continue;
+    }
+    i += utf8SeqLen(byteAt(s, i));
+  }
+  return out + s.slice(chunkStart, n);
+}
+
+// Reproduces `g[5].replace(/^\s*[>*+.-]/gm, "")`.
+function stripListPrefixes(s: string): string {
+  const n = s.byteLength;
+  let out = "";
+  let chunkStart = 0;
+  let i = 0;
+  while (i < n) {
+    if (isAtLineStart(s, i)) {
+      let p = i;
+      while (p < n) {
+        const sl = jsSpaceLen(s, p);
+        if (sl === 0) {
+          break;
+        }
+        p += sl;
+      }
+      if (p < n) {
+        const b = byteAt(s, p);
+        if (b === 62u8 || b === 42u8 || b === 43u8 || b === 46u8 || b === 45u8) {
+          out = out + s.slice(chunkStart, i);
+          i = p + 1;
+          chunkStart = i;
+          continue;
+        }
+      }
+    }
+    i += utf8SeqLen(byteAt(s, i));
+  }
+  return out + s.slice(chunkStart, n);
+}
+
+// Reproduces `s.replace(/^(.*)(\n|$)/gm, "<li>$1</li>")`.
+function wrapListItems(s: string): string {
+  const n = s.byteLength;
+  let out = "";
+  let i = 0;
+  while (true) {
+    const lineEnd = skipToLineEnd(s, i);
+    out = out + "<li>" + s.slice(i, lineEnd) + "</li>";
+    if (lineEnd === n) {
+      break;
+    }
+    if (byteAt(s, lineEnd) === 10u8) {
+      i = lineEnd + 1;
+      if (i === n) {
+        out = out + "<li></li>";
+        break;
+      }
+    } else {
+      const tl = lineTermLen(s, lineEnd);
+      out = out + s.slice(lineEnd, lineEnd + tl);
+      i = lineEnd + tl;
+    }
+  }
+  return out;
+}
+
+function parseInner(md: string, links: Map<string, string>): string {
+  let a = extractRefLinks(md, links);
+  a = stripNewlines(a);
+  const stack: string[] = [];
+  let h = "";
+  let d = 0;
+  while (true) {
+    const g = execNext(a, d);
+    if (!g.ok) {
+      break;
+    }
+    const l = a.slice(d, g.start);
+    d = g.end;
+    let o = a.slice(g.start, g.end);
+    if (!endsWithOddEscapedBackslash(l)) {
+      if (g.kind === 2 || g.kind === 3) {
+        const isPoetry = g.kind === 3;
+        const lang = isPoetry ? "poetry" : toLowerAscii(g.g1);
+        const langAttr = g.kind === 2 && g.g1.byteLength > 0 ? ` class="language-${lang}"` : "";
+        const rawCode = g.kind === 2 ? g.g2 : o;
+        const inner = outdent(stripNewlines(encodeAttr(rawCode)));
+        o = `<pre class="code ${lang}"><code${langAttr}>${inner}</code></pre>`;
+      } else if (g.kind === 4) {
+        const marker = g.g1;
+        const isOrdered = marker.includes(".");
+        let body = o;
+        if (isOrdered) {
+          body = stripLeadingDigitsPerLine(body);
+        }
+        let inner = parseInner(outdent(stripListPrefixes(body)), links);
+        if (marker === ">") {
+          o = `<blockquote>${inner}</blockquote>`;
+        } else {
+          const tag = isOrdered ? "ol" : "ul";
+          inner = wrapListItems(inner);
+          o = `<${tag}>${inner}</${tag}>`;
+        }
+      } else if (g.kind === 5) {
+        o = `<img src="${encodeAttr(g.g2)}" alt="${encodeAttr(g.g1)}">`;
+      } else if (g.kind === 7) {
+        const href = g.g1.byteLength > 0 ? g.g1 : links.getOr(toLowerAscii(l), "undefined");
+        h = replace(h, "<a>", `<a href="${encodeAttr(href)}">`);
+        o = flushStack(stack) + "</a>";
+      } else if (g.kind === 6) {
+        o = "<a>";
+      } else if (g.kind === 8 || g.kind === 9) {
+        const level = g.kind === 9 ? g.g1.byteLength : (byteAt(g.g2, 0) > 61u8 ? 1 : 2);
+        // Note: `g[13] > "="`: '-' is 45 (<= 61 -> h2), '=' is 61 (and len >= 3 > len 1 -> h1!).
+        const hLevel = g.kind === 9 ? level : (byteAt(g.g2, 0) === 61u8 ? 1 : 2);
+        const content = g.kind === 9 ? g.g2 : g.g1;
+        const tag = `h${hLevel}`;
+        o = `<${tag}>${parseInner(content, links)}</${tag}>`;
+      } else if (g.kind === 10) {
+        o = `<code>${encodeAttr(g.g1)}</code>`;
+      } else if (g.kind === 11 || g.kind === 1) {
+        const tok = g.kind === 11 ? g.g1 : "--";
+        o = tagOpenClose(tok, stack);
+      }
+    }
+    h = h + l + o;
+  }
+  return stripNewlines(h + a.slice(d, a.byteLength) + flushStack(stack));
+}
+
+/// Converts Markdown text to HTML, matching snarkdown 2.0.0.
+export function parse(md: string, prevLinks: Map<string, string> | null = null): string {
+  const links = prevLinks ?? new Map<string, string>();
+  return parseInner(md, links);
+}
