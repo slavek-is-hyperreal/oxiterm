@@ -358,6 +358,9 @@ fn csv3_unparse_guards_comment_bom_and_bordered_delimiter() {
     assert_eq!(int(&p.call("rt", &[Value::Str("#a".into()), Value::I32(0)])), 1);
     set_dialect(&mut p, ",", "", "");
     assert_eq!(int(&p.call("rt", &[Value::Str("\u{feff}a".into()), Value::I32(0)])), 1);
+    // CSV-8: a trailing `[""]` record without a quote character was silently dropped.
+    assert_eq!(int(&p.call("rt", &[Value::Str("#a~".into()), Value::I32(1)])), 1);
+    assert_eq!(int(&p.call("rt", &[Value::Str("~".into()), Value::I32(0)])), 1);
     // A BOM-led cell after the first record needs no quotes.
     p.call("u", &[Value::Str("a~\u{feff}b".into()), Value::I32(2)]);
     assert_eq!(out_str(&mut p), "a\n\u{feff}b");

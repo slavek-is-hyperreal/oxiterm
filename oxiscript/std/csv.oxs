@@ -1157,8 +1157,9 @@ function writeRow(
 ): Result<bool, CsvError> {
   const delim = options.delimiter;
   const quoteChar = options.quoteChar;
-  const forceEmptyLast =
-    isLastRecord && row.length === 1 && row[0].byteLength === 0 && quoteChar.byteLength > 0;
+  // A trailing `[""]` record must be written as `""`: an empty last line is no
+  // record. Without a quote character it cannot be written (Err, CSV-8).
+  const forceEmptyLast = isLastRecord && row.length === 1 && row[0].byteLength === 0;
   let quotedFirst = false;
   let cIdx: i32 = 0;
   while (cIdx < row.length) {

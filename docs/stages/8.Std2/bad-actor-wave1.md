@@ -11,6 +11,8 @@ The expectations do **not** come from the in-tree references of the wave. Those 
 - published PRNG vectors. For xoshiro256** from state (1, 2, 3, 4): 11520, 0, 1509978240, ..., the test vector of the `rand_xoshiro` crate. For SplitMix64 with seed 1234567: 6457827717110365317, ..., from `splitmix64.c`. Line-by-line ports of the reference C reproduce both, and so does `std/random`;
 - the `std-preview` PapaParse, base64-js and hex ports.
 
+The wave's own Rust reference in `std_csv.rs` (`ref_parse_dfa`, `ref_unparse`) now follows the CSV-1, CSV-2, CSV-3 and CSV-8 rules too, so its differential fuzz checks the new behaviour. `std_csv` and this file pass with `OXI_FUZZ_SEED` set to 1 through 18.
+
 ## Findings
 
 | Id | Severity | Module | Input | Fix | Test |
@@ -21,7 +23,8 @@ The expectations do **not** come from the in-tree references of the wave. Those 
 | CSV-4 | low | csv | With a BOM, `parseBytes` reported the `InvalidUtf8` column counting the 3 BOM bytes (`1:6`), while every parse error on line 1 excludes them (`1:3`). | `findBadUtf8Pos(bytes, stripBom)` uses the parser's convention. Documented in std.md. | `csv4_invalid_utf8_column_matches_parser_after_bom`, `csv_parse_bytes_error_offset_matches_rust_valid_up_to` |
 | CSV-5 | info | csv | `Cr` mode with CR LF input counts the LF as one more line, so line numbers drift by one per record. This is a misconfiguration: `Auto` handles CR LF. | Documented in std.md (`CsvNewline`). | none |
 | CSV-6 | info | csv | `[]` and `[""]` are the same CSV text (an empty line), so `[]` does not round-trip. This is inherent in CSV. | Documented in std.md (`unparse`). The fuzz leaves zero-cell rows out. | none |
-| CSV-7 | info | csv | Fuel for hostile shapes is linear but not small. 100 000 empty columns (`,` repeated) cost about 73 M fuel (about 730 per field). A 1 000-column `parseTable` costs about 24 M. All of these fit only with a raised `@limits` fuel. | No change: linear, measured (ratio 2.1 when n doubles). Recorded for the 8.Perf list. | `csv_hostile_shapes_and_fuel` |
+| CSV-7 | info | csv | Fuel for hostile shapes is linear but not small. 100 000 empty columns (`,` repeated) cost about 73 M fuel (about 730 per field). 50 000 escaped `""` pairs cost about 31 M, and an unterminated 200 000-byte quoted field about 36 M. The default budget is 10 M fuel per call (`Limits::default().fuel_per_call`), so inputs of this size need a raised `@limits` fuel. The `parseTable` column test (23.7 M at 1 000 columns, 34.1 M at 2 000) includes the harness building its input, so it is no per-cell parser figure; its ratio of 1.43 shows no quadratic growth. | No change: linear, measured (ratio about 2.1 when n doubles). Recorded for the 8.Perf list. | `csv_hostile_shapes_and_fuel` |
+| CSV-8 | low | csv | With an empty `quoteChar`, a trailing `[""]` record (for example `[["#a"], [""]]`) was written as `#a\r\n`, which reads back as one record. The row was silently dropped, while every other unwritable cell is `Err`. Found by `csv_random_round_trip_all_dialects` under `OXI_FUZZ_SEED=2` and `6`. | The trailing `[""]` record is always forced to `""`, so without a quote character the result is `Err(InvalidOptions)`. | `csv3_unparse_guards_comment_bom_and_bordered_delimiter` |
 | GATE-1 | low | encoding tests | `gate/std-encoding` failed the gate's `cargo clippy --all-targets -D warnings` with 5 lints in `tests/std_encoding.rs` (`is_multiple_of`, `as_chunks`, byte string, repeated push). | Fixed the lints; clippy for all 11 gate crates is clean on the combined branch. | the gate clippy step |
 
 No finding in `std/encoding` or `std/random`. What was checked, and passed:

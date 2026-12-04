@@ -99,6 +99,7 @@ struct RefFormatOpts {
     newline: RefNewline,
     quote_all: bool,
     skip_empty: RefSkip,
+    comment: String,
 }
 
 impl Default for RefFormatOpts {
@@ -109,6 +110,7 @@ impl Default for RefFormatOpts {
             newline: RefNewline::CrLf,
             quote_all: false,
             skip_empty: RefSkip::None,
+            comment: String::new(),
         }
     }
 }
@@ -131,6 +133,30 @@ fn ref_overlap(a: &str, b: &str) -> bool {
     a.starts_with(b) || b.starts_with(a)
 }
 
+/// Delimiter/quote conflict (BA 8.Std2 wave 1, CSV-2): containment, or a suffix of
+/// one equal to a prefix of the other.
+fn ref_conflict(a: &str, b: &str) -> bool {
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    let sp = |p: &[u8], q: &[u8]| (1..=p.len().min(q.len())).any(|k| p[p.len() - k..] == q[..k]);
+    a.contains(b) || b.contains(a) || sp(x, y) || sp(y, x)
+}
+
+/// A quote that begins with its own suffix cannot be escaped by doubling (CSV-2).
+fn ref_has_border(q: &str) -> bool {
+    let b = q.as_bytes();
+    (1..b.len()).any(|k| b[..k] == b[b.len() - k..])
+}
+
+/// In `Lf` mode the LF of a CR LF ends the record (CSV-1): a data CR consumes one byte.
+fn ref_data_cr_step(bytes: &[u8], i: usize, mode: RefNewline) -> (usize, bool) {
+    let crlf = i + 1 < bytes.len() && bytes[i + 1] == b'\n';
+    if crlf && mode == RefNewline::Lf {
+        (1, false)
+    } else {
+        (if crlf { 2 } else { 1 }, true)
+    }
+}
+
 fn ref_validate_parse(opts: &RefParseOpts) -> Result<(), RefError> {
     if opts.delimiter.is_empty() || opts.delimiter.contains(['\r', '\n']) {
         return Err(RefError {
@@ -141,7 +167,9 @@ fn ref_validate_parse(opts: &RefParseOpts) -> Result<(), RefError> {
         });
     }
     if !opts.quote_char.is_empty()
-        && (opts.quote_char.contains(['\r', '\n']) || ref_overlap(&opts.delimiter, &opts.quote_char))
+        && (opts.quote_char.contains(['\r', '\n'])
+            || ref_conflict(&opts.delimiter, &opts.quote_char)
+            || ref_has_border(&opts.quote_char))
     {
         return Err(RefError {
             code: RefErrCode::InvalidOptions,
@@ -298,9 +326,12 @@ fn ref_parse_dfa(input: &str, opts: &RefParseOpts) -> Result<RefParsedMeta, RefE
                     line_start = i;
                     state = DfaState::RecordStart;
                 } else if bytes[i] == b'\r' {
-                    i += if i + 1 < bytes.len() && bytes[i + 1] == b'\n' { 2 } else { 1 };
-                    line += 1;
-                    line_start = i;
+                    let (step, counts) = ref_data_cr_step(bytes, i, opts.newline);
+                    i += step;
+                    if counts {
+                        line += 1;
+                        line_start = i;
+                    }
                 } else if bytes[i] == b'\n' {
                     i += 1;
                     line += 1;
@@ -352,11 +383,13 @@ fn ref_parse_dfa(input: &str, opts: &RefParseOpts) -> Result<RefParsedMeta, RefE
                             offset: i,
                         });
                     } else if bytes[i] == b'\r' {
-                        let step = if i + 1 < bytes.len() && bytes[i + 1] == b'\n' { 2 } else { 1 };
+                        let (step, counts) = ref_data_cr_step(bytes, i, opts.newline);
                         field_buf.extend_from_slice(&bytes[i..i + step]);
                         i += step;
-                        line += 1;
-                        line_start = i;
+                        if counts {
+                            line += 1;
+                            line_start = i;
+                        }
                     } else if bytes[i] == b'\n' {
                         field_buf.push(b'\n');
                         i += 1;
@@ -532,7 +565,9 @@ fn ref_unparse(rows: &[Vec<String>], opts: &RefFormatOpts) -> Result<String, Ref
         });
     }
     if !opts.quote_char.is_empty() {
-        if opts.quote_char.contains(['\r', '\n']) || ref_overlap(&opts.delimiter, &opts.quote_char)
+        if opts.quote_char.contains(['\r', '\n'])
+            || ref_conflict(&opts.delimiter, &opts.quote_char)
+            || ref_has_border(&opts.quote_char)
         {
             return Err(RefError {
                 code: RefErrCode::InvalidOptions,
@@ -568,19 +603,27 @@ fn ref_unparse(rows: &[Vec<String>], opts: &RefFormatOpts) -> Result<String, Ref
         if r_idx > 0 {
             out.push_str(nl);
         }
-        let force_empty_last = r_idx + 1 == kept.len()
-            && row.len() == 1
-            && row[0].is_empty()
-            && !opts.quote_char.is_empty();
+        let force_empty_last = r_idx + 1 == kept.len() && row.len() == 1 && row[0].is_empty();
+        // CSV-3: quote the first cell when the record text would start with the
+        // comment prefix (decided on the unquoted text).
+        let unquoted_text = row.join(&opts.delimiter);
+        let comment_guard = !opts.comment.is_empty() && unquoted_text.starts_with(&opts.comment);
         for (c_idx, cell) in row.iter().enumerate() {
             if c_idx > 0 {
                 out.push_str(&opts.delimiter);
             }
+            let bordered = opts.delimiter.len() > 1
+                && c_idx + 1 < row.len()
+                && !cell.is_empty()
+                && format!("{cell}{}", opts.delimiter).find(&opts.delimiter).unwrap() < cell.len();
+            let forced = force_empty_last
+                || (c_idx == 0 && (comment_guard || (r_idx == 0 && cell.starts_with('\u{feff}'))))
+                || bordered;
             let has_special = cell.contains(['\r', '\n'])
                 || cell.contains(&opts.delimiter)
                 || (!opts.quote_char.is_empty() && cell.contains(&opts.quote_char));
             if opts.quote_char.is_empty() {
-                if has_special {
+                if has_special || forced {
                     return Err(RefError {
                         code: RefErrCode::InvalidOptions,
                         line: 0,
@@ -589,7 +632,7 @@ fn ref_unparse(rows: &[Vec<String>], opts: &RefFormatOpts) -> Result<String, Ref
                     });
                 }
                 out.push_str(cell);
-            } else if opts.quote_all || force_empty_last || has_special {
+            } else if opts.quote_all || forced || has_special {
                 out.push_str(&opts.quote_char);
                 let doubled = format!("{}{}", opts.quote_char, opts.quote_char);
                 out.push_str(&cell.replace(&opts.quote_char, &doubled));
@@ -1524,6 +1567,7 @@ fn differential_fuzz_against_independent_rust_state_machine() {
             newline: nl,
             quote_all,
             skip_empty: skip,
+            comment: String::new(),
         };
         let want = match ref_unparse(&rows, &f_opts) {
             Err(e) => format!("UERR:{}", e.code.as_tag()),
