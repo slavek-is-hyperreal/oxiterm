@@ -351,9 +351,13 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 if matches!(self.res_of(e.id), Some(Res::This(_))) && self.ctor.as_ref().is_some_and(|c| c.materialised.is_none()) {
                     self.materialise_ctor_this();
                 }
+                let actual = self.ty_of(e.id);
+                let ac = self.cty(actual);
+                if matches!(self.kind(ac), TyKind::Never) {
+                    return self.narrowed_path_value(actual).unwrap_or_else(Opnd::void);
+                }
                 let o = self.read_local(l);
                 let declared = self.local_info(l).ty;
-                let actual = self.ty_of(e.id);
                 let declared = self.cty(declared);
                 let actual_c = self.cty(actual);
                 if matches!(self.kind(actual_c), TyKind::Null) && matches!(self.kind(declared), TyKind::Nullable(_)) {
@@ -368,6 +372,23 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 self.unsupported("this identifier", e.span);
                 Opnd::void()
             }
+        }
+    }
+
+    /// A path whose flow type is exactly `null` (`None`'s counterpart: a void operand, the typed null of the
+    /// nullable context) or `never` (the code is unreachable: trap and continue in a dead block; a coercion the
+    /// checker recorded supplies a dummy of the type the context needs).
+    fn narrowed_path_value(&mut self, actual: Ty) -> Option<Opnd> {
+        let c = self.cty(actual);
+        match self.kind(c) {
+            TyKind::Null => Some(Opnd::void()),
+            TyKind::Never => {
+                if !self.dead {
+                    self.terminate(Terminator::Trap(oxiscript_ir::TrapKind::Unreachable));
+                }
+                Some(Opnd::void())
+            }
+            _ => None,
         }
     }
 
@@ -803,6 +824,11 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             Some(Res::Field { owner, index }) => {
                 let declared = self.field_decl_ty(obj, owner, index);
                 let actual = self.ty_of(e.id);
+                // a field path narrowed to exactly `null` (or to `never`, in unreachable code) reads nothing: it
+                // behaves like a local narrowed the same way (paths have no side effects)
+                if let Some(o) = self.narrowed_path_value(actual) {
+                    return o;
+                }
                 // virtual `this` of a constructor
                 if self.is_ctor_this(obj) {
                     let o = self.read_key(THIS_FIELD | index, true);
@@ -1247,7 +1273,12 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 return r;
             }
         }
-        let (Some(av), Some(bv)) = (a.v, b.v) else {
+        // a `never` result (an operand that does not return): unreachable, the coercion of the context
+        // supplies a dummy of the type it needs
+        let et = self.ty_of(e.id);
+        let et = self.cty(et);
+        let never = matches!(self.kind(et), TyKind::Never);
+        let (Some(av), Some(bv), false) = (a.v, b.v, never) else {
             self.drop_o(a);
             self.drop_o(b);
             return Opnd::void();

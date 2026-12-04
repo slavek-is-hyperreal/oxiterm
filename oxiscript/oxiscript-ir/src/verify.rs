@@ -550,6 +550,48 @@ impl<'a> Verifier<'a> {
             }
         }
 
+        // BA-R2-03: the `uninit` placeholder is never read. Its result may only be released (the first assignment
+        // drops the placeholder), passed on as a branch argument (the variable's slot at a join) or written as a field
+        // value (the cell of a captured variable, overwritten before any read); any other use (a field read, a call
+        // argument, a retain, a return) reads through the zero reference.
+        let uninit: HashSet<ValueId> = f
+            .blocks
+            .iter()
+            .flat_map(|b| b.insts.iter())
+            .filter(|i| matches!(i.op, Op::Uninit))
+            .flat_map(|i| i.results.iter().copied())
+            .collect();
+        if !uninit.is_empty() {
+            for b in &f.blocks {
+                for inst in &b.insts {
+                    if matches!(inst.op, Op::Release { .. }) {
+                        continue;
+                    }
+                    // the value of a field write is moved, not read (the cell of a captured `let x: T;`)
+                    let read = match &inst.op {
+                        Op::SetField { obj, .. } => vec![*obj],
+                        op => op.operands(),
+                    };
+                    for v in read {
+                        if uninit.contains(&v) {
+                            self.e(format!("block `{}`: the `uninit` placeholder %{} is read", b.label, f.value(v).name));
+                        }
+                    }
+                }
+                let read = match &b.term {
+                    Terminator::Ret(vs) => vs.clone(),
+                    Terminator::BrIf { cond, .. } => vec![*cond],
+                    Terminator::Switch { value, .. } => vec![*value],
+                    Terminator::Br(_) | Terminator::Trap(_) => vec![],
+                };
+                for v in read {
+                    if uninit.contains(&v) {
+                        self.e(format!("block `{}`: the `uninit` placeholder %{} is read", b.label, f.value(v).name));
+                    }
+                }
+            }
+        }
+
         // dominators: Cooper-Harvey-Kennedy over reverse postorder (linear memory)
         let n = f.blocks.len();
         let succs: Vec<Vec<usize>> = f

@@ -66,7 +66,7 @@ Floats print with Rust's shortest round-trip decimal (`-0.0`, `1e21`, `5e-324`);
 |---|---|---|
 | `const c` | -> scalar | Constant must fit the result type (`i128` checked). |
 | `null` | -> `T?` | Null reference; the result type must be nullable (the verifier rejects `null` of a non-null `ref`, `fn`, `str` or array type). |
-| `uninit` | -> `ref T` / `fn` (non-null) | The placeholder of a declaration without initialiser (`let x: T;`): the zero reference. The checker's definite assignment guarantees it is never read before it is assigned; it is only released (a no-op) or overwritten. The only way to make a null of a non-null reference type. |
+| `uninit` | -> `ref T` / `fn` (non-null) | The placeholder of a declaration without initialiser (`let x: T;`): the zero reference. The checker's definite assignment guarantees it is never read before it is assigned; it is only released (a no-op) or overwritten. The verifier enforces the direct part: the result of `uninit` may only be an operand of `release`, a branch argument or the value of a `setfield` (the cell of a captured variable); any other use (a field read, `retain`, a call argument, `ret`) is rejected. The only way to make a null of a non-null reference type. |
 | `add sub mul` [.wrap/.sat] | `T,T -> T` (ints, floats; `ptr` for add/sub with .wrap) | Trap mode: overflow traps `overflow`; `.wrap` two's complement; `.sat` clamps (ints only). Floats: IEEE-754, round-to-nearest-even, **never fused** (no FMA contraction). |
 | `div` [.wrap] | `T,T -> T` | int: zero divisor traps `div_by_zero`; `MIN / -1` traps `overflow` (`.wrap`: `MIN`); rounds toward zero. float: IEEE. |
 | `rem` [.wrap] | int only | zero traps `div_by_zero`; `MIN % -1` traps `overflow` (`.wrap`: 0); sign of the dividend. |

@@ -37,3 +37,24 @@ fn uninit_round_trips() {
     assert!(text.contains("%a: ref P = uninit"), "{text}");
     assert_eq!(print_module(&parse_module(&text).expect("reparse")), text);
 }
+
+/// BAD ACTOR R2: the placeholder may only be released or passed on as a branch argument; any read is rejected.
+#[test]
+fn uninit_is_never_read() {
+    let cell = format!("{HEAD}type C = struct {{ v: ref P }}\nfunc @f() -> void {{\nentry:\n  %a: ref P = uninit\n  %c: ref C = alloc C\n  setfield.init C.v %c, %a\n  release %c\n  ret\n}}\n");
+    assert!(!msgs(&cell).iter().any(|x| x.contains("placeholder")), "{:#?}", msgs(&cell));
+    let ok = format!("{HEAD}func @f(%c: bool) -> i32 {{\nentry:\n  %a: ref P = uninit\n  br_if %c, j(%a), k()\nk:\n  release %a\n  %b: ref P = alloc P\n  br j(%b)\nj(%x: ref P):\n  release %x\n  %r: i32 = const 0\n  ret %r\n}}\n");
+    assert!(!msgs(&ok).iter().any(|x| x.contains("placeholder")), "{:#?}", msgs(&ok));
+    for body in [
+        "  %v: i32 = getfield P.x %a\n  release %a\n  ret",
+        "  retain %a\n  release %a\n  release %a\n  ret",
+        "  %z: i32 = const 1\n  setfield P.x %a, %z\n  ret",
+        "  call @g(%a)\n  ret",
+    ] {
+        let src = format!("{HEAD}func @g(%p: ref P) -> void {{\nentry:\n  ret\n}}\nfunc @f() -> void {{\nentry:\n  %a: ref P = uninit\n{body}\n}}\n");
+        let m = msgs(&src);
+        assert!(m.iter().any(|x| x.contains("placeholder %a is read")), "{body}: {m:#?}");
+    }
+    let src = format!("{HEAD}func @f() -> ref P {{\nentry:\n  %a: ref P = uninit\n  ret %a\n}}\n");
+    assert!(msgs(&src).iter().any(|x| x.contains("placeholder %a is read")), "{:#?}", msgs(&src));
+}

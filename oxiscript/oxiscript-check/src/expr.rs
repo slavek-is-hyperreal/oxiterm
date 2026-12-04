@@ -80,6 +80,16 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A `never` operand (a call that does not return, a path narrowed to `never` in unreachable code) where a
+    /// value of type `to` is used: record the coercion so that the lowering gives the context a dummy of that
+    /// type after the trap, instead of an operand of the wrong type (BAD ACTOR R2).
+    pub fn never_to(&mut self, e: &'a Expr, to: Ty) {
+        if to == NEVER || to == ERROR || to == VOID || to == NULL || self.mods[self.cm].out.coercions.contains_key(&e.id) {
+            return;
+        }
+        self.record_coercion(e.id, NEVER, to);
+    }
+
     pub fn record_coercion(&mut self, id: NodeId, from: Ty, to: Ty) {
         if from != to && from != ERROR && to != ERROR {
             self.mods[self.cm].out.coercions.insert(id, Coercion { from, to });
@@ -312,6 +322,11 @@ impl<'a> Checker<'a> {
         let t = self.expr_inner(e, exp);
         self.depth -= 1;
         self.set_ty(e.id, t);
+        if t == NEVER {
+            if let Some(x) = exp {
+                self.never_to(e, x);
+            }
+        }
         if matches!(self.tys.kind(t), TyKind::Adt(d, _) if self.kind_of(*d) == DefKind::Host) {
             self.note_effect(1);
             if self.in_law() {
@@ -483,6 +498,9 @@ impl<'a> Checker<'a> {
         for p in parts {
             if let TemplatePart::Expr(x) = p {
                 let t = self.expr(x, None);
+                if t == NEVER {
+                    self.never_to(x, STR);
+                }
                 let ok = matches!(self.tys.kind(t), TyKind::Num(_) | TyKind::Bool | TyKind::Str | TyKind::Error | TyKind::Never);
                 if !ok {
                     let s = self.show(t);
@@ -1148,6 +1166,13 @@ impl<'a> Checker<'a> {
             let res = if acc == ERROR || rt == ERROR {
                 if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) { BOOL } else { ERROR }
             } else if acc == NEVER || rt == NEVER {
+                if acc == NEVER && rt != NEVER {
+                    if let Some(l) = lhs_e {
+                        self.never_to(l, rt);
+                    }
+                } else if rt == NEVER && acc != NEVER {
+                    self.never_to(rhs, acc);
+                }
                 if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) { BOOL } else { NEVER }
             } else if let Some(t) = self.binary_result(*op, acc, rt) {
                 if matches!(op, BinOp::Shl | BinOp::Shr) {
@@ -1353,6 +1378,11 @@ impl<'a> Checker<'a> {
             rt = self.expr(rhs, Some(lt));
         }
         let unconditional = (self.flow.clone(), self.flow.clone());
+        if lt == NEVER && rt != NEVER {
+            self.never_to(lhs, rt);
+        } else if rt == NEVER && lt != NEVER {
+            self.never_to(rhs, lt);
+        }
         if lt == ERROR || rt == ERROR || lt == NEVER || rt == NEVER {
             return unconditional;
         }
