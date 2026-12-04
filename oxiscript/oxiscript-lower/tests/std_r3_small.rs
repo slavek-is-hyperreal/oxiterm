@@ -72,11 +72,8 @@ fn ref_clamp_to_byte(x: f64) -> u8 {
     let lo = x.floor();
     let diff = x - lo;
     let base = lo as u8;
-    if diff < 0.5 {
-        base
-    } else if diff > 0.5 {
-        base + 1
-    } else if base & 1 == 1 {
+    let round_up = diff > 0.5 || (diff == 0.5 && base & 1 == 1);
+    if round_up {
         base + 1
     } else {
         base
@@ -217,8 +214,7 @@ import { indexOfFrom, repeat } from "std/string";
 }
 "#;
     let wasm = common::compile(src);
-    let mut lim = Limits::default();
-    lim.fuel_per_call = 50_000_000;
+    let lim = Limits { fuel_per_call: 50_000_000, ..Limits::default() };
     let mut p = Prog::from_wasm_limits(wasm, lim);
 
     let r_small = p.call("search_miss", &[Value::I32(2_000), Value::I32(1_000)]);
