@@ -38,7 +38,7 @@ Stages: 8.C, 8.P, 8.T, 8.G, 8.L, 8.HX, 8.2a, 8.Fix, 8.Widen, 8.Lim, 8.Spec
 
 ### Środowisko uruchomieniowe, pamięć i biblioteka standardowa
 Bezpieczne uruchamianie programów, zarządzanie pamięcią i wbudowane funkcje.
-Stages: 8.R, 8.M, 8.M-link, 8.Std
+Stages: 8.R, 8.M, 8.M-link, 8.Std, 8.Std2
 
 ### Szybkie programy
 Mierzenie szybkości i przyspieszanie programów bez zmiany tego, co robią.
@@ -88,6 +88,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.2a | Cele budowania | Programy można zbudować dla małych urządzeń, sieci lub serwerów, a każdy cel dopuszcza tylko to, co potrafi uruchomić. |
 | 8.M-link | Zarządca pamięci dołączony | Każdy program niesie teraz prawdziwego zarządcę pamięci, więc działają teksty z liczb dziesiętnych i sprzątanie cykli odwołań. |
 | 8.Std | Biblioteka standardowa | Matematyka, teksty, tablice, wyniki, mapy i zbiory, które zachowują się tak samo na każdym celu. |
+| 8.Std2 | Biblioteka standardowa: formaty na co dzień | JSON, CSV, wyrażenia regularne, daty, base64 i hex oraz liczby losowe z ziarnem, wbudowane we własną bibliotekę języka i działające tak samo na każdym celu. |
 | 8.Perf | Mniej księgowania pamięci | Szybsze programy dzięki pomijaniu zbędnego zliczania odwołań i przyspieszeniu przydzielania pamięci. |
 | 8.Lab | Laboratorium przyspieszeń | Cotygodniowy proces, który bada sztuczki przyspieszające programy i wypuszcza każdą jako eksperymentalny przełącznik, tylko jeśli wyniki zostają identyczne. |
 | 8.Mig | Migracja z TypeScriptu | Narzędzie, które zamienia kod TypeScript na OxiScript z pomocą agenta AI. |

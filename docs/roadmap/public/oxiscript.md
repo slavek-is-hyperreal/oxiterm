@@ -38,7 +38,7 @@ Stages: 8.C, 8.P, 8.T, 8.G, 8.L, 8.HX, 8.2a, 8.Fix, 8.Widen, 8.Lim, 8.Spec
 
 ### Runtime, memory and standard library
 Running programs safely, managing memory, and the built-in functions.
-Stages: 8.R, 8.M, 8.M-link, 8.Std
+Stages: 8.R, 8.M, 8.M-link, 8.Std, 8.Std2
 
 ### Making programs fast
 Measuring speed and making programs quicker without changing what they do.
@@ -88,6 +88,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.2a | Build targets | Programs can be built for small devices, the web or servers, and each target only allows what it can run. |
 | 8.M-link | Memory manager linked in | Every program now carries the real memory manager, so text from decimal numbers and cleaning up reference cycles work. |
 | 8.Std | Standard library | Maths, strings, arrays, results, maps and sets that behave identically on every target. |
+| 8.Std2 | Standard library: everyday formats | JSON, CSV, regular expressions, dates, base64 and hex, and seeded random numbers, built into the language's own library and working the same on every target. |
 | 8.Perf | Less memory bookkeeping | Faster programs by skipping reference counting that is not needed and by speeding up memory allocation. |
 | 8.Lab | Speedup lab | A weekly pipeline that researches speed-up tricks and ships each one as an experimental switch, only if results stay identical. |
 | 8.Mig | Migrate from TypeScript | A tool that converts TypeScript code into OxiScript with the help of an AI agent. |
