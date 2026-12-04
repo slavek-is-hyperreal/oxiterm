@@ -211,6 +211,7 @@ const p = { x: 1.0, y: 2.0 };
   * `std/result`: `isOk`, `isErr`, `unwrapOr`, `unwrapOrElse`, `unwrapErrOr`, `okValue`, `errValue`, `map`, `mapErr`, `mapOr`, `andThen`, `orElse`, `flatten`, `all`.
   * `std/collections`: `Hash`, `Eq<T>`, `HashEq<T>`, `hashCombine`, `MapEntry<K, V>`, insertion-ordered `Map<K, V>` and `Set<T>` (`size`, `isEmpty`, `has`, `get`, `getOr`, `set`/`add`, `remove`, `clear`, `keys`, `values`, `entries`, `forEach`).
   * `std/date`: UTC proleptic Gregorian `Date`, `DateTime` (millisecond precision), and ISO 8601 `Duration` (`date`, `dateTime`, `fromEpochMs`, `toEpochMs`, `daysFromCivil`, `civilFromDays`, `parseDate`, `parseDateTime`, `parseDuration`, `formatDate`, `formatDateTime`, `formatDuration`, `isLeapYear`, `daysInMonth`, `daysInYear`, `dayOfWeek`, `dayOfYear`, `addDays`, `addMonths`, `addYears`, `addDuration`, `diffDays`, `diffMs`, `compareDates`, `compareDateTimes`).
+  * `std/random`: deterministic seeded `xoshiro256**` + `SplitMix64` PRNG (`Rng`, `RngState`, `seedRng`, `fromState`, `nextU32`, `nextU64`, `nextF64`, `nextF32`, `nextBool`, `chance`, `nextBytes`, `below*`, `range*`, `shuffle`, `shuffled`, `pick`, `sample`, `fork`, `split`, `clone`).
 
 ## Diagnostic codes oxi check emits
 

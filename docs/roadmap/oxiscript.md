@@ -390,7 +390,7 @@ Owner decision [D-56](#d-56): formats that a new generation of programmers takes
 | `std/regex` | linear time, modelled on the Rust `regex` crate family (Pike VM first, literal prefilters), captures, `replaceAll` with a callback | design note running |
 | `std/csv` | RFC 4180 plus delimiter, quote and header-row options | todo (the papaparse port in `std-preview/csv` is the oracle) |
 | `std/encoding` | base64, hex, UTF-16 interop helpers | todo (ports in `std-preview/base64`, `std-preview/hex`) |
-| `std/random` | seeded, deterministic generator (same sequence on every target), ranges, shuffle; no hidden entropy, a seed from the host comes later through a capability (8.IO) | todo |
+| `std/random` | seeded, deterministic generator (same sequence on every target), ranges, shuffle; no hidden entropy, a seed from the host comes later through a capability (8.IO) | v0 written (2026-12-04), pending BAD ACTOR |
 
 - Gate per module: documented in `docs/oxiscript/std.md` with checked examples; a BAD ACTOR round with hostile input (depth, size, invalid UTF-8, huge numbers; no input may hang or exhaust memory beyond its limits); OxiPerf against the original libraries (for `std/json`: `JSON.parse` in node, `serde_json`, `simd-json` on the nativejson-benchmark files).
 - Later, by owner decision: `std/url`, `std/uuid`, `std/hash`, `std/toml`; compiler-derived typed JSON decoding through the same mechanism as [D-57](#d-57).

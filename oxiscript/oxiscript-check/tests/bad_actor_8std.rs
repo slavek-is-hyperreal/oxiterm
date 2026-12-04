@@ -7,7 +7,7 @@ fn opts() -> CheckOptions { CheckOptions::default() }
 
 #[test]
 fn std_sources_do_not_reach_host_modules() {
-    for name in ["math", "string", "array", "result", "collections", "date"] {
+    for name in ["math", "string", "array", "result", "collections", "date", "random"] {
         let src = std::fs::read_to_string(format!("{}/../std/{name}.oxs", env!("CARGO_MANIFEST_DIR"))).unwrap();
         assert!(!src.contains("host:"), "std/{name} mentions host:");
     }
@@ -81,7 +81,7 @@ fn std_md_and_sources_agree() {
     let root = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));
     let md = std::fs::read_to_string(format!("{root}/docs/oxiscript/std.md")).unwrap();
     let mut exports = BTreeSet::new();
-    for name in ["math", "string", "array", "result", "collections", "date"] {
+    for name in ["math", "string", "array", "result", "collections", "date", "random"] {
         exports.extend(exported_fns(&std::fs::read_to_string(format!("{root}/oxiscript/std/{name}.oxs")).unwrap()));
     }
     let mut missing_in_md = vec![];
