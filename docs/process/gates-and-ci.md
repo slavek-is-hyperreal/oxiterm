@@ -14,6 +14,7 @@ Owner decisions collected on 2026-11-30 and 2026-12-01. They apply to the lead a
 - `main` holds releases only: what was released and tagged (`oxiscript-v*`, `v*`). It is the default branch, so visitors see the released state.
 - A release: branch `release/<version>` from `dev`, push it. The push runs the release tests: the full gate (`gate.yml`) and OxiPerf (`oxiperf.yml`). When both are green: merge `release/<version>` into `main`, tag on `main` (the tag starts `sites-deploy.yml` as before), merge `main` back into `dev`, delete `release/<version>`.
 - CI (`ci.yml`) runs on pushes to `main` and `dev`. The nightly fuzz workflows check out `dev` on their scheduled runs.
+- Site-only release (the sites change faster than the libraries): tag a `dev` commit `sites-v<YYYY.MM.DD>.<n>` after its gate is green. `sites-deploy.yml` builds the pages of that commit with the playground and runner wasm of the last `oxiscript-v*` release (the site never ships an unreleased compiler; course examples are checked against the released compiler), and deploys all three sites after the owner's approval in the `Cloudflare` environment (one click, also from the phone).
 - Exception: blog posts (`sites/blog/posts/**`) are committed to `main` directly, because the blog publishes from `main` (the `OxiBlog` environment allows only `main`), and then merged into `dev`.
 - Agents branch from `dev` and are merged into `dev`.
 
