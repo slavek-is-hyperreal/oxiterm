@@ -383,8 +383,8 @@ Fields are `private` so invalid calendar dates (such as `2024-02-30`) can never 
   * `date(year: i32, month: i32, day: i32): Result<Date, string>` (and `Date.fromYMD(...)`, `Date.epoch()` for `1970-01-01`).
   * `daysFromCivil(year: i32, month: i32, day: i32): Result<i64, string>` — Howard Hinnant's algorithm returning signed days since `1970-01-01` (`0`).
   * `civilFromDays(days: i64): Result<Date, string>` — inverse Howard Hinnant conversion.
-  * `parseDate(s: string): Result<Date, string>` — strict ISO 8601 `YYYY-MM-DD` (years `0000..9999`) or `±YYYYYY-MM-DD` (6-digit expanded years, rejecting `-000000`).
-  * `formatDate(d: Date): string`, `d.toISOString(): string`, `d.toString(): string` — formats as `YYYY-MM-DD` or `±YYYYYY-MM-DD`.
+  * `parseDate(s: string): Result<Date, string>` — strict ISO 8601 `YYYY-MM-DD` (years `0000..9999`) or `±YYYYYY-MM-DD` (expanded years with a sign and 6 to 9 digits, so every year `toISOString` writes parses back; `-000000` is rejected, a 4-digit year with a sign is rejected).
+  * `formatDate(d: Date): string`, `d.toISOString(): string`, `d.toString(): string` — formats as `YYYY-MM-DD` or `±YYYYYY-MM-DD` (at least 6 year digits, up to 9 outside `±999999`).
 * Accessors & calendar queries:
   * `d.year(): i32`, `d.month(): i32` (`1..12`), `d.day(): i32` (`1..31`).
   * `isLeapYear(year: i32): bool`, `d.isLeapYear(): bool` — proleptic Gregorian rule (`y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)`).
@@ -407,8 +407,8 @@ Represents a UTC instant with millisecond precision backed by a single `i64` epo
 * Construction & conversions:
   * `dateTime(year: i32, month: i32, day: i32, hour: i32 = 0, minute: i32 = 0, second: i32 = 0, millisecond: i32 = 0): Result<DateTime, string>`.
   * `fromEpochMs(ms: i64): DateTime` (and `DateTime.fromEpochMs(ms)`), `toEpochMs(dt: DateTime): i64`, `dt.toEpochMs(): i64`.
-  * `parseDateTime(s: string): Result<DateTime, string>` — strict ISO 8601 `YYYY-MM-DDTHH:MM:SS(.fff...)Z` (or `±YYYYYY-...`), lowercase `t`/`z`, or timezone offsets `±HH:MM` / `±HHMM` converted to UTC.
-  * `formatDateTime(dt: DateTime): string`, `dt.toISOString(): string`, `dt.toString(): string` — always formats in UTC as `YYYY-MM-DDTHH:MM:SS.sssZ` (or `±YYYYYY-...` outside `0..9999`).
+  * `parseDateTime(s: string): Result<DateTime, string>` — strict ISO 8601 `YYYY-MM-DDTHH:MM:SS(.fff...)Z` (or `±YYYYYY-...`), lowercase `t`/`z`, or timezone offsets `±HH:MM` / `±HHMM` (up to `±23:59`) converted to UTC. `24:00:00` and leap seconds (`:60`) are rejected; fraction digits beyond milliseconds are truncated. The offset is applied before the range check, so any UTC instant in `i64` milliseconds parses, also when its local wall time would be outside that range.
+  * `formatDateTime(dt: DateTime): string`, `dt.toISOString(): string`, `dt.toString(): string` — always formats in UTC as `YYYY-MM-DDTHH:MM:SS.sssZ` (or `±YYYYYY-...` outside `0..9999`); `parseDateTime(dt.toISOString())` returns `dt` for every `i64` value.
 * Accessors & arithmetic:
   * `dt.date(): Date`, `dt.year(): i32`, `dt.month(): i32`, `dt.day(): i32`, `dt.hour(): i32`, `dt.minute(): i32`, `dt.second(): i32`, `dt.millisecond(): i32`, `dt.dayOfWeek(): i32`, `dt.dayOfYear(): i32`.
   * `dt.addMilliseconds(ms: i64): Result<DateTime, string>`, `dt.addSeconds(s: i64): Result<DateTime, string>`, `dt.addMinutes(m: i64): Result<DateTime, string>`, `dt.addHours(h: i64): Result<DateTime, string>`, `dt.addDays(d: i64): Result<DateTime, string>`, `dt.addMonths(m: i64): Result<DateTime, string>`, `dt.addYears(y: i64): Result<DateTime, string>`.
@@ -421,7 +421,7 @@ Fields: `years`, `months`, `weeks`, `days`, `hours`, `minutes`, `seconds`, `mill
 
 * `zeroDuration(): Duration`, `duration(years: i64 = 0, months: i64 = 0, weeks: i64 = 0, days: i64 = 0, hours: i64 = 0, minutes: i64 = 0, seconds: i64 = 0, milliseconds: i64 = 0): Duration`.
 * `parseDuration(s: string): Result<Duration, string>` — anchored ISO 8601 `[+|-]PnYnMnWnDTnHnMnS` parser; date components are integers, time components allow decimal `.`/`,` on the smallest present unit (converted to exact milliseconds), and `-` negates all components.
-* `formatDuration(dur: Duration): string`, `dur.toISOString(): string`, `dur.toString(): string` (`"PT0S"` when zero).
+* `formatDuration(dur: Duration): string`, `dur.toISOString(): string`, `dur.toString(): string` (`"PT0S"` when zero). Seconds and milliseconds are folded into one decimal `S` value. Anything `parseDuration` returns formats back to an equal `Duration`, except when `seconds * 1000 + milliseconds` overflows `i64`. ISO 8601 cannot express some values a `Duration` can hold, and for those the output does not parse back: mixed signs (`P1Y-1D`), a field equal to `I64_MIN`, and the overflow case above (`PT9223372036854775807S1ms`). Milliseconds of 1000 or more come back normalised into seconds (`seconds: 1, milliseconds: 1500` formats as `PT2.5S` and parses as `2` and `500`), the same span but not `equals`.
 * `dur.isZero(): bool`, `dur.equals(other: Duration): bool`, `dur.hash(): u64`.
 * `addDuration(dt: DateTime, dur: Duration): Result<DateTime, string>`, `dt.addDuration(dur: Duration): Result<DateTime, string>` — adds combined `(years * 12 + months)` months first with end-of-month clamping, then `weeks * 7 + days` days, then `hours`, `minutes`, `seconds`, and `milliseconds`.
 

@@ -661,10 +661,17 @@ function parseIsoDatePrefix(s: string): Result<ParsedDatePrefix, string> {
   let y: i32 = 0;
   const first = byteAt(s, 0);
   if (first === 43u8 || first === 45u8) {
-    if (n < 13) {
-      return Err(`invalid ISO 8601 expanded date: ${s}`);
+    // Expanded year: sign and 6 to 9 digits, so every year `formatYear` writes for a
+    // valid Date (up to +-999_999_999, all DateTime years included) parses back.
+    // Nine digits at most also keeps `parseDigitsExact` inside i32.
+    let digits: i32 = 0;
+    while (1 + digits < n && digits < 10 && isAsciiDigit(byteAt(s, 1 + digits))) {
+      digits++;
     }
-    const mag = parseDigitsExact(s, 1, 6);
+    if (digits < 6 || digits > 9) {
+      return Err(`invalid ISO 8601 expanded year (expected 6 to 9 digits): ${s}`);
+    }
+    const mag = parseDigitsExact(s, 1, digits);
     if (mag < 0) {
       return Err(`invalid ISO 8601 expanded year: ${s}`);
     }
@@ -672,7 +679,10 @@ function parseIsoDatePrefix(s: string): Result<ParsedDatePrefix, string> {
       return Err("invalid ISO 8601 year -000000");
     }
     y = first === 45u8 ? -mag : mag;
-    pos = 7;
+    pos = 1 + digits;
+    if (pos + 6 > n) {
+      return Err(`invalid ISO 8601 expanded date: ${s}`);
+    }
   } else {
     y = parseDigitsExact(s, 0, 4);
     if (y < 0) {
@@ -787,12 +797,22 @@ export function parseDateTime(s: string): Result<DateTime, string> {
     return Err(`unexpected trailing characters in ISO 8601 datetime: ${s}`);
   }
 
-  const localDt = parsed.d.atTime(hh, mm, ss, ms)?;
-  if (offsetMs === 0) {
-    return Ok(localDt);
+  if (hh > 23 || mm > 59 || ss > 59) {
+    return Err(`time of day out of range in ISO 8601 datetime: ${s}`);
   }
-  // Local wall time = UTC + offset, so UTC = local - offset.
-  const utcMs = checkedSubI64(localDt.toEpochMs(), offsetMs);
+  // Local wall time = UTC + offset, so UTC = local - offset. Apply the offset to the
+  // time of day before combining with the day count: building the local instant first
+  // would reject valid instants within one offset of I64_MIN / I64_MAX.
+  const localTod =
+    (hh as i64) * MS_PER_HOUR +
+    (mm as i64) * MS_PER_MINUTE +
+    (ss as i64) * MS_PER_SECOND +
+    (ms as i64);
+  const shifted = localTod - offsetMs;
+  const utcMs = combineDaysAndTod(
+    parsed.d.toDays() + floorDiv(shifted, MS_PER_DAY),
+    floorMod(shifted, MS_PER_DAY),
+  );
   if (utcMs === null) {
     return Err("datetime out of i64 millisecond range");
   }

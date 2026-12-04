@@ -1,9 +1,9 @@
 //! End-to-end tests, boundary checks, and property tests for `std/date`.
 #![allow(clippy::pedantic)]
 
+mod common;
 #[path = "../../../testsupport/fuzz_seed.rs"]
 mod fuzz_seed;
-mod common;
 
 use common::{run_log, Prog};
 use oxiscript_runtime::{Limits, Value};
@@ -480,8 +480,8 @@ import {
         case "ok": {
           if (back.value !== days) { return 1; }
           if (d.toDays() !== days) { return 2; }
-          // ISO string round-trip for years in 4-digit and 6-digit expanded forms
-          if (d.year() >= -999999 && d.year() <= 999999) {
+          // ISO string round trip for every year (4-digit and 6..9-digit expanded forms)
+          {
             const p = parseDate(d.toISOString());
             switch (p.kind) {
               case "ok":
@@ -588,7 +588,14 @@ export function main(log: Log): void {
         let r = (next_u64() % 600_000_001) as i64 - 300_000_000;
         day_samples.push(r);
     }
-    for exp in [1_000_000i64, 10_000_000, 100_000_000, 1_000_000_000, 100_000_000_000, 300_000_000_000] {
+    for exp in [
+        1_000_000i64,
+        10_000_000,
+        100_000_000,
+        1_000_000_000,
+        100_000_000_000,
+        300_000_000_000,
+    ] {
         day_samples.push(exp);
         day_samples.push(-exp);
     }
@@ -599,13 +606,22 @@ export function main(log: Log): void {
 
         let (ry, rm, rd) = ref_civil_from_days(n);
         let rdow = ref_iso_weekday(n);
-        let expected_packed = ((ry as i64) << 20) ^ ((rm as i64) << 12) ^ ((rd as i64) << 6) ^ (rdow as i64);
+        let expected_packed =
+            ((ry as i64) << 20) ^ ((rm as i64) << 12) ^ ((rd as i64) << 6) ^ (rdow as i64);
         let got_packed = p.call("get_civil_packed", &[Value::I64(n)]);
-        assert_eq!(got_packed, vec![Value::I64(expected_packed)], "civil mismatch at n={n} (want {ry}-{rm}-{rd} dow={rdow})");
+        assert_eq!(
+            got_packed,
+            vec![Value::I64(expected_packed)],
+            "civil mismatch at n={n} (want {ry}-{rm}-{rd} dow={rdow})"
+        );
 
         let rdoy = ref_day_of_year(ry, rm, rd);
         let got_doy = p.call("get_doy", &[Value::I64(n)]);
-        assert_eq!(got_doy, vec![Value::I32(rdoy)], "doy mismatch at n={n} ({ry}-{rm}-{rd})");
+        assert_eq!(
+            got_doy,
+            vec![Value::I32(rdoy)],
+            "doy mismatch at n={n} ({ry}-{rm}-{rd})"
+        );
     }
 
     // 3. Epoch ms roundtrip + ISO roundtrip (including I64_MIN and I64_MAX)
@@ -621,7 +637,7 @@ export function main(log: Log): void {
         1i64,
         86_399_999i64,
         86_400_000i64,
-        1_709_251_199_999i64, // 2024-02-29T23:59:59.999Z
+        1_709_251_199_999i64,   // 2024-02-29T23:59:59.999Z
         253_402_300_799_999i64, // 9999-12-31T23:59:59.999Z
         i64::MAX - 86_400_000,
         i64::MAX - 1,
@@ -632,29 +648,1250 @@ export function main(log: Log): void {
         let m = (next_u64() % (2 * span as u64 + 1)) as i64 - span;
         ms_samples.push(m);
     }
-    // Also test exact ISO roundtrip on 6-digit expanded range [-999999..999999]
+    // Exact ISO round trip over the whole i64 range, 9-digit years included (BA-1).
     for &ms in &ms_samples {
         let r = p.call("check_epoch_ms_roundtrip", &[Value::I64(ms)]);
-        // Note: I64_MIN/I64_MAX have 9-digit years (+/-292_278_994), which format with 9 digits
-        // (+292278994), while parseIsoDatePrefix expects 4 or 6 digits; verify behavior explicitly.
-        let (y, _, _) = ref_civil_from_days(ms.div_euclid(86_400_000));
-        if (-999_999..=999_999).contains(&y) {
-            assert_eq!(r, vec![Value::I32(0)], "epoch ms roundtrip failed at ms={ms} (year={y})");
-        } else {
-            // toEpochMs() still roundtrips even for 9-digit years (would only fail at parseDateTime step 3)
-            assert!(r == vec![Value::I32(0)] || r == vec![Value::I32(3)], "unexpected rc={r:?} at ms={ms}");
-        }
+        assert_eq!(
+            r,
+            vec![Value::I32(0)],
+            "epoch ms roundtrip failed at ms={ms}"
+        );
     }
 
     // 4. Leap year & daysInMonth differential check across century and negative boundaries
-    for y in [-400, -100, -4, -1, 0, 1, 4, 100, 400, 1600, 1700, 1800, 1900, 2000, 2023, 2024, 2100, 2400, 9999] {
+    for y in [
+        -400, -100, -4, -1, 0, 1, 4, 100, 400, 1600, 1700, 1800, 1900, 2000, 2023, 2024, 2100,
+        2400, 9999,
+    ] {
         let want_leap = if ref_is_leap(y) { 1 } else { 0 };
         for m in 1..=12 {
             let want_dim = ref_days_in_month(y, m);
             let got = p.call("check_leap_and_dim", &[Value::I32(y), Value::I32(m)]);
-            assert_eq!(got, vec![Value::I32(want_leap * 100 + want_dim)], "y={y}, m={m}");
+            assert_eq!(
+                got,
+                vec![Value::I32(want_leap * 100 + want_dim)],
+                "y={y}, m={m}"
+            );
         }
     }
 
     p.finish();
+}
+
+// -----------------------------------------------------------------------------
+// BAD ACTOR (8.S5 R2): differential fuzz against an independent reference.
+//
+// The reference below deliberately does not reuse Hinnant's era arithmetic: it counts
+// days before a year with signed leap-year counting, adds a month table, inverts by
+// adjusting a year estimate, and does all instant arithmetic in i128, so an overflow in
+// the guest shows up as a disagreement instead of a matching wrap.
+// -----------------------------------------------------------------------------
+
+const BA_DAY: i128 = 86_400_000;
+const BA_MAX_YEAR: i128 = 999_999_999;
+
+/// Signed number of leap years in [0, y).
+fn ba_leaps_before(y: i128) -> i128 {
+    let f = |x: i128| x.div_euclid(4) - x.div_euclid(100) + x.div_euclid(400);
+    f(y - 1) - f(-1)
+}
+
+fn ba_is_leap(y: i128) -> bool {
+    ba_leaps_before(y + 1) - ba_leaps_before(y) == 1
+}
+
+/// Days from 0000-01-01 to y-01-01.
+fn ba_days_before_year(y: i128) -> i128 {
+    365 * y + ba_leaps_before(y)
+}
+
+const BA_CUM: [i128; 13] = [0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+const BA_DIM: [i128; 13] = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+/// 1970-01-01 counted from 0000-01-01.
+const BA_EPOCH: i128 = 719_528;
+
+fn ba_dim(y: i128, m: i128) -> i128 {
+    if m == 2 && ba_is_leap(y) {
+        29
+    } else {
+        BA_DIM[m as usize]
+    }
+}
+
+fn ba_valid(y: i128, m: i128, d: i128) -> bool {
+    (-BA_MAX_YEAR..=BA_MAX_YEAR).contains(&y)
+        && (1..=12).contains(&m)
+        && d >= 1
+        && d <= ba_dim(y, m)
+}
+
+fn ba_days(y: i128, m: i128, d: i128) -> i128 {
+    let leap = if m > 2 && ba_is_leap(y) { 1 } else { 0 };
+    ba_days_before_year(y) + BA_CUM[m as usize] + leap + d - 1 - BA_EPOCH
+}
+
+fn ba_civil(days: i128) -> (i128, i128, i128) {
+    let z = days + BA_EPOCH;
+    let mut y = (z * 400).div_euclid(146_097);
+    while ba_days_before_year(y) > z {
+        y -= 1;
+    }
+    while ba_days_before_year(y + 1) <= z {
+        y += 1;
+    }
+    let mut rest = z - ba_days_before_year(y);
+    let mut m = 1;
+    while rest >= ba_dim(y, m) {
+        rest -= ba_dim(y, m);
+        m += 1;
+    }
+    (y, m, rest + 1)
+}
+
+fn ba_weekday(days: i128) -> i128 {
+    // 2024-01-01 was a Monday.
+    (days - ba_days(2024, 1, 1)).rem_euclid(7) + 1
+}
+
+fn ba_fmt_year(y: i128) -> String {
+    if (0..=9999).contains(&y) {
+        format!("{y:04}")
+    } else if y < 0 {
+        format!("-{:06}", -y)
+    } else {
+        format!("+{y:06}")
+    }
+}
+
+fn ba_fmt_dt(ms: i64) -> String {
+    let ms = ms as i128;
+    let days = ms.div_euclid(BA_DAY);
+    let tod = ms.rem_euclid(BA_DAY);
+    let (y, m, d) = ba_civil(days);
+    format!(
+        "{}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        ba_fmt_year(y),
+        m,
+        d,
+        tod / 3_600_000,
+        tod / 60_000 % 60,
+        tod / 1000 % 60,
+        tod % 1000
+    )
+}
+
+fn ba_fits(v: i128) -> Option<i128> {
+    if v >= i64::MIN as i128 && v <= i64::MAX as i128 {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+/// Reads exactly `n` ASCII digits at `*p`.
+fn ba_digits(b: &[u8], p: &mut usize, n: usize) -> Option<i128> {
+    if *p + n > b.len() || !b[*p..*p + n].iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let v = b[*p..*p + n]
+        .iter()
+        .fold(0i128, |a, c| a * 10 + (c - b'0') as i128);
+    *p += n;
+    Some(v)
+}
+
+/// Documented grammar: `YYYY-MM-DD` or `[+-]Y{6,9}-MM-DD` (no `-000000`). Returns days.
+fn ba_parse_date_prefix(b: &[u8], p: &mut usize) -> Option<i128> {
+    let y = if !b.is_empty() && (b[0] == b'+' || b[0] == b'-') {
+        let mut e = 1;
+        while e < b.len() && b[e].is_ascii_digit() {
+            e += 1;
+        }
+        let n = e - 1;
+        if !(6..=9).contains(&n) {
+            return None;
+        }
+        *p = 1;
+        let mag = ba_digits(b, p, n)?;
+        if b[0] == b'-' {
+            if mag == 0 {
+                return None;
+            }
+            -mag
+        } else {
+            mag
+        }
+    } else {
+        ba_digits(b, p, 4)?
+    };
+    if b.get(*p) != Some(&b'-') {
+        return None;
+    }
+    *p += 1;
+    let m = ba_digits(b, p, 2)?;
+    if b.get(*p) != Some(&b'-') {
+        return None;
+    }
+    *p += 1;
+    let d = ba_digits(b, p, 2)?;
+    if !ba_valid(y, m, d) {
+        return None;
+    }
+    Some(ba_days(y, m, d))
+}
+
+fn ba_parse_date(s: &str) -> Option<i128> {
+    let b = s.as_bytes();
+    let mut p = 0;
+    let days = ba_parse_date_prefix(b, &mut p)?;
+    if p != b.len() {
+        return None;
+    }
+    Some(days)
+}
+
+/// Documented grammar: date `T|t` `HH:MM:SS` [`.` digits+] (`Z|z` | `[+-]HH[:]MM`), UTC in i64.
+fn ba_parse_dt(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    let mut p = 0;
+    let days = ba_parse_date_prefix(b, &mut p)?;
+    if !matches!(b.get(p), Some(b'T' | b't')) {
+        return None;
+    }
+    p += 1;
+    let hh = ba_digits(b, &mut p, 2)?;
+    if b.get(p) != Some(&b':') {
+        return None;
+    }
+    p += 1;
+    let mi = ba_digits(b, &mut p, 2)?;
+    if b.get(p) != Some(&b':') {
+        return None;
+    }
+    p += 1;
+    let ss = ba_digits(b, &mut p, 2)?;
+    let mut ms = 0i128;
+    if b.get(p) == Some(&b'.') {
+        p += 1;
+        let start = p;
+        let mut scale = 100;
+        while p < b.len() && b[p].is_ascii_digit() {
+            ms += (b[p] - b'0') as i128 * scale;
+            scale /= 10;
+            p += 1;
+        }
+        if p == start {
+            return None;
+        }
+    }
+    let off = match b.get(p) {
+        Some(b'Z' | b'z') => {
+            p += 1;
+            0
+        }
+        Some(&c @ (b'+' | b'-')) => {
+            p += 1;
+            let oh = ba_digits(b, &mut p, 2)?;
+            if b.get(p) == Some(&b':') {
+                p += 1;
+            }
+            let om = ba_digits(b, &mut p, 2)?;
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            let v = (oh * 60 + om) * 60_000;
+            if c == b'-' {
+                -v
+            } else {
+                v
+            }
+        }
+        _ => return None,
+    };
+    if p != b.len() || hh > 23 || mi > 59 || ss > 59 {
+        return None;
+    }
+    let tod = hh * 3_600_000 + mi * 60_000 + ss * 1000 + ms;
+    ba_fits(days * BA_DAY + tod - off).map(|v| v as i64)
+}
+
+/// Documented ISO 8601 duration grammar; fields in declaration order.
+fn ba_parse_dur(s: &str) -> Option<[i64; 8]> {
+    let b = s.as_bytes();
+    let mut p = 0;
+    let neg = match b.first() {
+        Some(b'-') => {
+            p = 1;
+            true
+        }
+        Some(b'+') => {
+            p = 1;
+            false
+        }
+        _ => false,
+    };
+    if b.get(p) != Some(&b'P') {
+        return None;
+    }
+    p += 1;
+    let mut f = [0i128; 8];
+    let mut any = false;
+    let read_int = |p: &mut usize| -> Result<Option<i128>, ()> {
+        let start = *p;
+        let mut v: i128 = 0;
+        while *p < b.len() && b[*p].is_ascii_digit() {
+            v = v * 10 + (b[*p] - b'0') as i128;
+            if v > i64::MAX as i128 {
+                return Err(());
+            }
+            *p += 1;
+        }
+        Ok(if *p == start { None } else { Some(v) })
+    };
+    let mut last = 0;
+    while p < b.len() && b[p] != b'T' {
+        let v = read_int(&mut p).ok()??;
+        let slot = match b.get(p)? {
+            b'Y' => 1,
+            b'M' => 2,
+            b'W' => 3,
+            b'D' => 4,
+            _ => return None,
+        };
+        if slot <= last {
+            return None;
+        }
+        last = slot;
+        f[slot - 1] = v;
+        any = true;
+        p += 1;
+    }
+    if b.get(p) == Some(&b'T') {
+        p += 1;
+        let mut last = 0;
+        let mut frac_seen = false;
+        let mut present = false;
+        while p < b.len() {
+            if frac_seen {
+                return None;
+            }
+            let v = read_int(&mut p).ok()??;
+            let mut frac: Option<(i128, i128)> = None;
+            if matches!(b.get(p), Some(b'.' | b',')) {
+                p += 1;
+                let (mut fv, mut fd, mut n) = (0i128, 1i128, 0);
+                while p < b.len() && b[p].is_ascii_digit() {
+                    if n < 9 {
+                        fv = fv * 10 + (b[p] - b'0') as i128;
+                        fd *= 10;
+                    }
+                    n += 1;
+                    p += 1;
+                }
+                if n == 0 {
+                    return None;
+                }
+                frac = Some((fv, fd));
+            }
+            let slot = match b.get(p)? {
+                b'H' => 1,
+                b'M' => 2,
+                b'S' => 3,
+                _ => return None,
+            };
+            if slot <= last {
+                return None;
+            }
+            last = slot;
+            match slot {
+                1 => {
+                    f[4] = v;
+                    if let Some((fv, fd)) = frac {
+                        let x = fv * 3_600_000 / fd;
+                        f[5] = x / 60_000;
+                        f[6] = x % 60_000 / 1000;
+                        f[7] = x % 1000;
+                    }
+                }
+                2 => {
+                    f[5] = v;
+                    if let Some((fv, fd)) = frac {
+                        let x = fv * 60_000 / fd;
+                        f[6] = x / 1000;
+                        f[7] = x % 1000;
+                    }
+                }
+                _ => {
+                    f[6] = v;
+                    if let Some((fv, fd)) = frac {
+                        f[7] = fv * 1000 / fd;
+                    }
+                }
+            }
+            frac_seen = frac.is_some();
+            present = true;
+            any = true;
+            p += 1;
+        }
+        if !present {
+            return None;
+        }
+    }
+    if !any || p != b.len() {
+        return None;
+    }
+    let mut out = [0i64; 8];
+    for i in 0..8 {
+        out[i] = (if neg { -f[i] } else { f[i] }) as i64;
+    }
+    Some(out)
+}
+
+/// addMonths on a day count with end-of-month clamp, years limited to +-999_999_999.
+fn ba_add_months(days: i128, months: i128) -> Option<i128> {
+    let (y, m, d) = ba_civil(days);
+    let total = ba_fits(ba_fits(y * 12 + m - 1)? + months)?;
+    let ny = total.div_euclid(12);
+    let nm = total.rem_euclid(12) + 1;
+    if !(-BA_MAX_YEAR..=BA_MAX_YEAR).contains(&ny) {
+        return None;
+    }
+    Some(ba_days(ny, nm, d.min(ba_dim(ny, nm))))
+}
+
+fn ba_add_dur(ms: i64, f: [i64; 8]) -> Option<i64> {
+    let f = f.map(|v| v as i128);
+    let ms = ms as i128;
+    let days = ms.div_euclid(BA_DAY);
+    let tod = ms.rem_euclid(BA_DAY);
+    let months = ba_fits(ba_fits(f[0] * 12)? + f[1])?;
+    let d1 = ba_add_months(days, months)?;
+    let total_days = ba_fits(ba_fits(f[2] * 7)? + f[3])?;
+    let target = ba_fits(d1 + total_days)?;
+    let base = ba_fits(target * BA_DAY + tod)?;
+    let hm = ba_fits(ba_fits(f[4] * 3_600_000)? + ba_fits(f[5] * 60_000)?)?;
+    let t = ba_fits(ba_fits(hm + ba_fits(f[6] * 1000)?)? + f[7])?;
+    ba_fits(base + t).map(|v| v as i64)
+}
+
+const BA_SRC: &str = r#"
+import { Log } from "host:log";
+import {
+  Date, DateTime, Duration, civilFromDays, daysFromCivil, fromEpochMs, parseDate,
+  parseDateTime, parseDuration, formatDuration, addDuration
+} from "std/date";
+import { I64_MIN } from "std/math";
+
+@host export function pdt(s: string): i64 {
+  const r = parseDateTime(s);
+  switch (r.kind) {
+    case "ok": return r.value.toEpochMs();
+    case "err": return I64_MIN;
+  }
+}
+
+@host export function pdt_ok(s: string): i32 {
+  const r = parseDateTime(s);
+  switch (r.kind) {
+    case "ok": return 1;
+    case "err": return 0;
+  }
+}
+
+@host export function pd(s: string): i64 {
+  const r = parseDate(s);
+  switch (r.kind) {
+    case "ok": return r.value.toDays();
+    case "err": return I64_MIN;
+  }
+}
+
+@host export function fmt_dt_is(ms: i64, want: string): i32 {
+  return fromEpochMs(ms).toISOString().equals(want) ? 1 : 0;
+}
+
+// 0 = format/parse round trip exact and hashes agree.
+@host export function dt_rt(ms: i64): i32 {
+  const dt = fromEpochMs(ms);
+  const r = parseDateTime(dt.toISOString());
+  switch (r.kind) {
+    case "ok":
+      if (!r.value.equals(dt)) { return 1; }
+      if (r.value.hash() !== dt.hash()) { return 2; }
+      return 0;
+    case "err":
+      return 3;
+  }
+}
+
+// 0 = civil date of `days` survives toISOString/parseDate and the hash agrees.
+@host export function date_rt(days: i64): i32 {
+  const c = civilFromDays(days);
+  switch (c.kind) {
+    case "ok": {
+      const r = parseDate(c.value.toISOString());
+      switch (r.kind) {
+        case "ok":
+          if (!r.value.equals(c.value)) { return 1; }
+          if (r.value.hash() !== c.value.hash()) { return 2; }
+          if (r.value.compare(c.value) !== 0) { return 4; }
+          return 0;
+        case "err":
+          return 3;
+      }
+    }
+    case "err":
+      return 5;
+  }
+}
+
+// y << 16 | m << 8 | d, or I64_MIN.
+@host export function civ(days: i64): i64 {
+  const r = civilFromDays(days);
+  switch (r.kind) {
+    case "ok":
+      return ((r.value.year() as i64) << 16i64) | ((r.value.month() as i64) << 8i64) | (r.value.day() as i64);
+    case "err":
+      return I64_MIN;
+  }
+}
+
+@host export function dow_doy(days: i64): i32 {
+  const r = civilFromDays(days);
+  switch (r.kind) {
+    case "ok": return r.value.dayOfWeek() * 1000 + r.value.dayOfYear();
+    case "err": return -1;
+  }
+}
+
+@host export function dt_dow_doy(ms: i64): i32 {
+  const dt = fromEpochMs(ms);
+  return dt.dayOfWeek() * 1000 + dt.dayOfYear();
+}
+
+@host export function dfc(y: i32, m: i32, d: i32): i64 {
+  const r = daysFromCivil(y, m, d);
+  switch (r.kind) {
+    case "ok": return r.value;
+    case "err": return I64_MIN;
+  }
+}
+
+// op: 0 addDays, 1 addMonths, 2 addYears on the Date of `days`; result day count or I64_MIN.
+@host export function date_add(op: i32, days: i64, n: i64): i64 {
+  const c = civilFromDays(days);
+  switch (c.kind) {
+    case "ok": {
+      let r = c.value.addDays(n);
+      if (op === 1) {
+        r = c.value.addMonths(n);
+      } else if (op === 2) {
+        r = c.value.addYears(n);
+      }
+      switch (r.kind) {
+        case "ok": return r.value.toDays();
+        case "err": return I64_MIN;
+      }
+    }
+    case "err":
+      return I64_MIN;
+  }
+}
+
+// op: 0 ms, 1 s, 2 min, 3 h, 4 days, 5 months, 6 years, 7 diffMs; result or I64_MIN.
+@host export function dt_op(op: i32, ms: i64, n: i64): i64 {
+  const dt = fromEpochMs(ms);
+  let r = dt.addMilliseconds(n);
+  if (op === 1) {
+    r = dt.addSeconds(n);
+  } else if (op === 2) {
+    r = dt.addMinutes(n);
+  } else if (op === 3) {
+    r = dt.addHours(n);
+  } else if (op === 4) {
+    r = dt.addDays(n);
+  } else if (op === 5) {
+    r = dt.addMonths(n);
+  } else if (op === 6) {
+    r = dt.addYears(n);
+  } else if (op === 7) {
+    const d = dt.diffMs(fromEpochMs(n));
+    switch (d.kind) {
+      case "ok": return d.value;
+      case "err": return I64_MIN;
+    }
+  }
+  switch (r.kind) {
+    case "ok": return r.value.toEpochMs();
+    case "err": return I64_MIN;
+  }
+}
+
+@host export function dur_ok(s: string): i32 {
+  const r = parseDuration(s);
+  switch (r.kind) {
+    case "ok": return 1;
+    case "err": return 0;
+  }
+}
+
+function field(d: Duration, idx: i32): i64 {
+  switch (idx) {
+    case 0: return d.years;
+    case 1: return d.months;
+    case 2: return d.weeks;
+    case 3: return d.days;
+    case 4: return d.hours;
+    case 5: return d.minutes;
+    case 6: return d.seconds;
+    default: return d.milliseconds;
+  }
+}
+
+@host export function dur_field(idx: i32, s: string): i64 {
+  const r = parseDuration(s);
+  switch (r.kind) {
+    case "ok": return field(r.value, idx);
+    case "err": return I64_MIN;
+  }
+}
+
+// 0 = parse(format(parse(s))) equals parse(s) with the same hash; 1 differs; 2 unparseable; 9 s invalid.
+@host export function dur_rt(s: string): i32 {
+  const r = parseDuration(s);
+  switch (r.kind) {
+    case "ok": {
+      const again = parseDuration(formatDuration(r.value));
+      switch (again.kind) {
+        case "ok":
+          if (!again.value.equals(r.value)) { return 1; }
+          if (again.value.hash() !== r.value.hash()) { return 3; }
+          return 0;
+        case "err": return 2;
+      }
+    }
+    case "err": return 9;
+  }
+}
+
+@host export function add_dur(ms: i64, s: string): i64 {
+  const r = parseDuration(s);
+  switch (r.kind) {
+    case "ok": {
+      const a = addDuration(fromEpochMs(ms), r.value);
+      switch (a.kind) {
+        case "ok": return a.value.toEpochMs();
+        case "err": return I64_MIN;
+      }
+    }
+    case "err": return I64_MIN;
+  }
+}
+
+export function main(log: Log): void {
+  log.write(2, "ready");
+}
+"#;
+
+struct BaRng(u64);
+impl BaRng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+    fn range(&mut self, lo: i128, hi: i128) -> i128 {
+        lo + (self.next() as u128 % ((hi - lo + 1) as u128)) as i128
+    }
+    /// An i64 biased towards the interesting extremes.
+    fn wild_i64(&mut self) -> i64 {
+        match self.below(8) {
+            0 => i64::MAX - self.below(100_000_000_000) as i64,
+            1 => i64::MIN + self.below(100_000_000_000) as i64,
+            2 => self.next() as i64,
+            3 => (self.next() as i64) >> self.below(63),
+            4 => self.range(-1000, 1000) as i64,
+            5 => [i64::MIN, i64::MAX, i64::MIN + 1, i64::MAX - 1, 0, -1, 1][self.below(7) as usize],
+            _ => self.range(-63_000_000_000_000, 253_402_300_800_000) as i64,
+        }
+    }
+    fn wild_year(&mut self) -> i128 {
+        match self.below(6) {
+            0 => self.range(0, 9999),
+            1 => self.range(-999_999, 999_999),
+            2 => self.range(-999_999_999, 999_999_999),
+            3 => self.range(-292_275_056, -292_275_054),
+            4 => self.range(292_278_993, 292_278_995),
+            _ => [
+                0,
+                -1,
+                1,
+                9999,
+                10_000,
+                -999_999,
+                999_999,
+                1_000_000,
+                -1_000_000,
+                999_999_999,
+                -999_999_999,
+            ][self.below(11) as usize],
+        }
+    }
+}
+
+fn ba_prog() -> Prog {
+    // Default limits on purpose: one date call must fit the ordinary per-call budget.
+    Prog::from_wasm_limits(common::compile(BA_SRC), Limits::default())
+}
+
+fn ba_i64(v: Vec<Value>) -> i64 {
+    match v.as_slice() {
+        [Value::I64(x)] => *x,
+        other => panic!("expected one i64, got {other:?}"),
+    }
+}
+
+fn ba_i32(v: Vec<Value>) -> i32 {
+    match v.as_slice() {
+        [Value::I32(x)] => *x,
+        other => panic!("expected one i32, got {other:?}"),
+    }
+}
+
+fn ba_str(s: &str) -> Value {
+    Value::Str(s.to_string())
+}
+
+fn ba_gen_dt_string(r: &mut BaRng) -> String {
+    let y = r.wild_year();
+    let y_s = if r.below(10) == 0 {
+        // Off-grammar year widths.
+        let w = r.range(1, 11) as u32;
+        let sign = ["", "+", "-"][r.below(3) as usize];
+        format!(
+            "{sign}{:0w$}",
+            y.unsigned_abs() % 10u128.pow(w),
+            w = w as usize
+        )
+    } else {
+        ba_fmt_year(y)
+    };
+    let m = if r.below(20) == 0 {
+        r.range(0, 13)
+    } else {
+        r.range(1, 12)
+    };
+    let d = if r.below(20) == 0 {
+        r.range(0, 32)
+    } else {
+        r.range(1, 31)
+    };
+    let hh = if r.below(20) == 0 {
+        r.range(23, 25)
+    } else {
+        r.range(0, 23)
+    };
+    let mi = if r.below(20) == 0 {
+        r.range(59, 60)
+    } else {
+        r.range(0, 59)
+    };
+    let ss = if r.below(20) == 0 {
+        r.range(59, 61)
+    } else {
+        r.range(0, 59)
+    };
+    let t = ["T", "t"][r.below(2) as usize];
+    let mut s = format!("{y_s}-{m:02}-{d:02}{t}{hh:02}:{mi:02}:{ss:02}");
+    if r.below(2) == 0 {
+        let n = r.range(0, 14) as usize;
+        s.push('.');
+        for _ in 0..n {
+            s.push((b'0' + r.below(10) as u8) as char);
+        }
+    }
+    match r.below(4) {
+        0 => s.push('Z'),
+        1 => s.push('z'),
+        _ => {
+            let sign = ["+", "-"][r.below(2) as usize];
+            let oh = if r.below(10) == 0 {
+                r.range(23, 25)
+            } else {
+                r.range(0, 14)
+            };
+            let om = if r.below(10) == 0 {
+                r.range(59, 60)
+            } else {
+                [0, 30, 45][r.below(3) as usize]
+            };
+            let colon = if r.below(2) == 0 { ":" } else { "" };
+            s.push_str(&format!("{sign}{oh:02}{colon}{om:02}"));
+        }
+    }
+    s
+}
+
+const BA_NOISE: [&str; 22] = [
+    "0", "9", "-", "+", ":", "T", "t", "Z", "z", ".", ",", " ", "P", "Y", "M", "W", "D", "H", "S",
+    "\u{0663}", "\u{00e9}", "\u{ff11}",
+];
+
+fn ba_mutate(r: &mut BaRng, s: &str) -> String {
+    let mut chars: Vec<String> = s.chars().map(|c| c.to_string()).collect();
+    for _ in 0..=r.below(3) {
+        let at = if chars.is_empty() {
+            0
+        } else {
+            r.below(chars.len() as u64 + 1) as usize
+        };
+        match r.below(4) {
+            0 if at < chars.len() => {
+                chars.remove(at);
+            }
+            1 => chars.truncate(at),
+            2 if at < chars.len() => {
+                chars[at] = BA_NOISE[r.below(BA_NOISE.len() as u64) as usize].to_string()
+            }
+            _ => chars.insert(
+                at,
+                BA_NOISE[r.below(BA_NOISE.len() as u64) as usize].to_string(),
+            ),
+        }
+    }
+    chars.concat()
+}
+
+fn ba_check_dt(p: &mut Prog, s: &str) {
+    let want = ba_parse_dt(s);
+    let ok = ba_i32(p.call("pdt_ok", &[ba_str(s)]));
+    let got = ba_i64(p.call("pdt", &[ba_str(s)]));
+    match want {
+        Some(v) => {
+            assert_eq!(ok, 1, "parseDateTime rejected valid {s:?} (want {v})");
+            assert_eq!(got, v, "parseDateTime({s:?})");
+        }
+        None => assert_eq!(ok, 0, "parseDateTime accepted invalid {s:?} as {got}"),
+    }
+    let want_d = ba_parse_date(s).map(|d| d as i64).unwrap_or(i64::MIN);
+    assert_eq!(
+        ba_i64(p.call("pd", &[ba_str(s)])),
+        want_d,
+        "parseDate({s:?})"
+    );
+}
+
+#[test]
+fn ba_datetime_parse_differential_and_mutation_fuzz() {
+    let mut p = ba_prog();
+    let mut r = BaRng(fuzz_seed::seed("std_date_ba_parse", 0xba5e_da7e_0000_0002) | 1);
+    for _ in 0..1500 {
+        let s = ba_gen_dt_string(&mut r);
+        ba_check_dt(&mut p, &s);
+        let m = ba_mutate(&mut r, &s);
+        ba_check_dt(&mut p, &m);
+        let d = s.split(['T', 't']).next().unwrap_or("").to_string();
+        ba_check_dt(&mut p, &d);
+        let dm = ba_mutate(&mut r, &d);
+        ba_check_dt(&mut p, &dm);
+    }
+    for s in [
+        "",
+        "2",
+        "2024-01-0",
+        "2024-01-01T",
+        "2024-01-01T00:00:00",
+        "2024-01-01T00:00:00+05",
+        "2024-01-01T00:00:00+05:",
+        "2024-01-01T00:00:00+05:3",
+        "-0000-01-01",
+        "+2024-01-01",
+        "-000000-01-01",
+        "+000000-01-01",
+        "-0000000-01-01",
+        "+0000000002-01-01",
+        "+9999999999-01-01",
+        "-2147483648-01-01",
+        "+1000000000-01-01",
+        "2024-01-01T24:00:00Z",
+        "2024-12-31T23:59:60Z",
+        "2024-01-01T00:00:00+24:00",
+        "2024-01-01T00:00:00-23:59",
+        "2024-01-01T00:00:00.0000000000000Z",
+        "\u{0662}024-01-01",
+        "2024-01-01T00:00:00Z\u{0}",
+        "+",
+        // Year of I64_MAX / I64_MIN, with offsets that keep the UTC instant in range.
+        "+292278994-08-17T07:12:55.807Z",
+        "+292278994-08-17T08:12:55.807+01:00",
+        "+292278994-08-17T08:12:55.808+01:00",
+        "-292275055-05-16T16:47:04.192Z",
+        "-292275055-05-16T15:47:04.192-01:00",
+        "-292275055-05-16T15:47:04.191-01:00",
+    ] {
+        ba_check_dt(&mut p, s);
+    }
+    p.finish();
+}
+
+#[test]
+fn ba_format_round_trip_and_calendar_whole_range() {
+    let mut p = ba_prog();
+    let mut r = BaRng(fuzz_seed::seed("std_date_ba_range", 0xba5e_da7e_0000_0003) | 1);
+    let mut ms_samples: Vec<i64> = vec![i64::MIN, i64::MAX, i64::MIN + 1, i64::MAX - 1, 0, -1];
+    for _ in 0..2000 {
+        ms_samples.push(r.wild_i64());
+    }
+    for &ms in &ms_samples {
+        let want = ba_fmt_dt(ms);
+        assert_eq!(
+            ba_i32(p.call("fmt_dt_is", &[Value::I64(ms), ba_str(&want)])),
+            1,
+            "toISOString({ms}) != {want}"
+        );
+        assert_eq!(
+            ba_i32(p.call("dt_rt", &[Value::I64(ms)])),
+            0,
+            "parse(format) round trip at ms={ms} ({want})"
+        );
+        let days = (ms as i128).div_euclid(BA_DAY);
+        let (y, _, _) = ba_civil(days);
+        let want_dd = ba_weekday(days) * 1000 + (days - ba_days(y, 1, 1) + 1);
+        assert_eq!(
+            ba_i32(p.call("dt_dow_doy", &[Value::I64(ms)])) as i128,
+            want_dd,
+            "DateTime dow/doy at ms={ms}"
+        );
+    }
+    // Day counts over the whole Date range (+-999_999_999 years, about +-3.65e11 days) and past it.
+    let lo = ba_days(-BA_MAX_YEAR, 1, 1);
+    let hi = ba_days(BA_MAX_YEAR, 12, 31);
+    let mut day_samples: Vec<i128> = vec![
+        lo,
+        hi,
+        lo - 1,
+        hi + 1,
+        0,
+        -1,
+        -719_528,
+        -719_529,
+        400_000_000_000,
+        -400_000_000_001,
+    ];
+    for _ in 0..2000 {
+        day_samples.push(match r.below(3) {
+            0 => r.range(lo, hi),
+            1 => r.range(-3_000_000, 3_000_000),
+            _ => r.range(-450_000_000_000, 450_000_000_000),
+        });
+    }
+    for &days in &day_samples {
+        let in_range = days >= lo && days <= hi;
+        let got = ba_i64(p.call("civ", &[Value::I64(days as i64)]));
+        if !in_range {
+            assert_eq!(
+                got,
+                i64::MIN,
+                "civilFromDays({days}) out of Date range must be Err"
+            );
+            continue;
+        }
+        let (y, m, d) = ba_civil(days);
+        assert_eq!(
+            got as i128,
+            (y << 16) | (m << 8) | d,
+            "civilFromDays({days}) want {y}-{m}-{d}"
+        );
+        let want_dd = ba_weekday(days) * 1000 + (days - ba_days(y, 1, 1) + 1);
+        assert_eq!(
+            ba_i32(p.call("dow_doy", &[Value::I64(days as i64)])) as i128,
+            want_dd,
+            "dow/doy of {y}-{m}-{d}"
+        );
+        assert_eq!(
+            ba_i64(p.call(
+                "dfc",
+                &[
+                    Value::I32(y as i32),
+                    Value::I32(m as i32),
+                    Value::I32(d as i32)
+                ]
+            )) as i128,
+            days,
+            "daysFromCivil({y}, {m}, {d})"
+        );
+        assert_eq!(
+            ba_i32(p.call("date_rt", &[Value::I64(days as i64)])),
+            0,
+            "Date ISO round trip of {y}-{m}-{d}"
+        );
+    }
+    p.finish();
+}
+
+#[test]
+fn ba_arithmetic_extremes_never_trap_and_match_reference() {
+    let mut p = ba_prog();
+    let mut r = BaRng(fuzz_seed::seed("std_date_ba_arith", 0xba5e_da7e_0000_0004) | 1);
+    let lo = ba_days(-BA_MAX_YEAR, 1, 1);
+    let hi = ba_days(BA_MAX_YEAR, 12, 31);
+    for _ in 0..1500 {
+        let days = if r.below(4) == 0 {
+            [lo, hi, 0][r.below(3) as usize]
+        } else {
+            r.range(lo, hi)
+        };
+        let n_wild = r.wild_i64();
+        let n_small = r.range(-30_000_000_000, 30_000_000_000) as i64;
+        for n in [n_wild, n_small] {
+            let n128 = n as i128;
+            let want_add_days = ba_fits(days + n128).filter(|t| *t >= lo && *t <= hi);
+            let want_months = ba_add_months(days, n128);
+            let want_years = ba_fits(n128 * 12).and_then(|mm| ba_add_months(days, mm));
+            for (op, want) in [(0, want_add_days), (1, want_months), (2, want_years)] {
+                let got = ba_i64(p.call(
+                    "date_add",
+                    &[Value::I32(op), Value::I64(days as i64), Value::I64(n)],
+                ));
+                assert_eq!(
+                    got as i128,
+                    want.unwrap_or(i64::MIN as i128),
+                    "date op {op} on day {days} with n={n}"
+                );
+            }
+        }
+        let ms = r.wild_i64();
+        let msi = ms as i128;
+        for op in 0..8i32 {
+            let n = if r.below(2) == 0 {
+                r.wild_i64()
+            } else {
+                r.range(-1_000_000, 1_000_000) as i64
+            };
+            let n128 = n as i128;
+            let unit = [1i128, 1000, 60_000, 3_600_000, BA_DAY][op.min(4) as usize];
+            let want = match op {
+                0..=4 => ba_fits(n128 * unit).and_then(|d| ba_fits(msi + d)),
+                5 | 6 => {
+                    let months = if op == 5 {
+                        Some(n128)
+                    } else {
+                        ba_fits(n128 * 12)
+                    };
+                    months
+                        .and_then(|mm| ba_add_months(msi.div_euclid(BA_DAY), mm))
+                        .and_then(|d| ba_fits(d * BA_DAY + msi.rem_euclid(BA_DAY)))
+                }
+                _ => ba_fits(msi - n128),
+            };
+            let got = ba_i64(p.call("dt_op", &[Value::I32(op), Value::I64(ms), Value::I64(n)]));
+            if want == Some(i64::MIN as i128) {
+                continue;
+            }
+            assert_eq!(
+                got as i128,
+                want.unwrap_or(i64::MIN as i128),
+                "DateTime op {op} on ms={ms} with n={n}"
+            );
+        }
+    }
+    p.finish();
+}
+
+fn ba_gen_dur(r: &mut BaRng) -> String {
+    let mut s = String::from(["", "-", "+"][r.below(3) as usize]);
+    s.push('P');
+    let num = |r: &mut BaRng| -> String {
+        match r.below(6) {
+            0 => format!("{}", r.below(10)),
+            1 => format!("{}", r.below(100_000)),
+            2 => {
+                let sh = r.below(64);
+                format!("{}", r.next() >> sh)
+            }
+            3 => format!("{}", i64::MAX),
+            4 => "9223372036854775808".to_string(),
+            _ => format!("{}", r.below(1000)),
+        }
+    };
+    for u in ["Y", "M", "W", "D"] {
+        if r.below(3) == 0 {
+            s.push_str(&num(r));
+            s.push_str(u);
+        }
+    }
+    if r.below(2) == 0 {
+        s.push('T');
+        for u in ["H", "M", "S"] {
+            if r.below(2) == 0 {
+                s.push_str(&num(r));
+                if r.below(4) == 0 {
+                    s.push(['.', ','][r.below(2) as usize]);
+                    for _ in 0..r.range(1, 12) {
+                        s.push((b'0' + r.below(10) as u8) as char);
+                    }
+                }
+                s.push_str(u);
+            }
+        }
+    }
+    s
+}
+
+#[test]
+fn ba_duration_parse_add_and_round_trip_fuzz() {
+    let mut p = ba_prog();
+    let mut r = BaRng(fuzz_seed::seed("std_date_ba_duration", 0xba5e_da7e_0000_0005) | 1);
+    let fixed = [
+        "P",
+        "PT",
+        "-P",
+        "+P",
+        "P1Y2W",
+        "P1W1D",
+        "PT0S",
+        "-PT0S",
+        "P1YT",
+        "PT1.5H",
+        "PT1,5M",
+        "PT0.0001S",
+        "PT1.5H30M",
+        "PT1.S",
+        "PT.5S",
+        "P1.5D",
+        "P9223372036854775807Y",
+        "P9223372036854775808Y",
+        "-P9223372036854775807D",
+        "PT9223372036854775807.999999999999S",
+        "pT1S",
+        "P1y",
+        "P1Y1Y",
+        "PT1M1H",
+        "P\u{0661}D",
+        "PT1H\u{0}",
+        "P00000000000000000000000000001D",
+    ];
+    let mut inputs: Vec<String> = fixed.iter().map(|s| s.to_string()).collect();
+    for _ in 0..1200 {
+        let s = ba_gen_dur(&mut r);
+        let m = ba_mutate(&mut r, &s);
+        inputs.push(s);
+        inputs.push(m);
+    }
+    for s in &inputs {
+        let want = ba_parse_dur(s);
+        let ok = ba_i32(p.call("dur_ok", &[ba_str(s)]));
+        match want {
+            None => assert_eq!(ok, 0, "parseDuration accepted invalid {s:?}"),
+            Some(f) => {
+                assert_eq!(ok, 1, "parseDuration rejected valid {s:?}");
+                for (i, want_f) in f.iter().enumerate() {
+                    let got = ba_i64(p.call("dur_field", &[Value::I32(i as i32), ba_str(s)]));
+                    assert_eq!(got, *want_f, "parseDuration({s:?}) field {i}");
+                }
+                // Parsed values share one sign, so format must round-trip unless
+                // seconds + milliseconds overflow when folded (documented limitation).
+                let folds = ba_fits(f[6] as i128 * 1000 + f[7] as i128).is_some();
+                if folds {
+                    assert_eq!(
+                        ba_i32(p.call("dur_rt", &[ba_str(s)])),
+                        0,
+                        "formatDuration round trip of {s:?} ({f:?})"
+                    );
+                }
+                for _ in 0..2 {
+                    let ms = r.wild_i64();
+                    let got = ba_i64(p.call("add_dur", &[Value::I64(ms), ba_str(s)]));
+                    let want_a = ba_add_dur(ms, f);
+                    if want_a == Some(i64::MIN) {
+                        continue;
+                    }
+                    assert_eq!(got, want_a.unwrap_or(i64::MIN), "addDuration({ms}, {s:?})");
+                }
+            }
+        }
+    }
+    p.finish();
+}
+
+#[test]
+fn ba_single_call_fuel_is_linear_and_within_default_budget() {
+    let mut p = ba_prog();
+    let fuel = |p: &mut Prog, f: &str, s: &str| -> u64 {
+        p.call(f, &[ba_str(s)]);
+        p.rt.last_fuel_used()
+    };
+    let frac = |n: usize| format!("2024-01-01T00:00:00.{}Z", "7".repeat(n));
+    let f1k = fuel(&mut p, "pdt", &frac(100));
+    let f100k = fuel(&mut p, "pdt", &frac(4000));
+    assert!(
+        f100k < f1k * 80,
+        "fraction parse is not linear: 100 digits {f1k}, 4000 digits {f100k}"
+    );
+    let d1k = fuel(&mut p, "dur_ok", &format!("PT1.{}S", "7".repeat(100)));
+    let d100k = fuel(&mut p, "dur_ok", &format!("PT1.{}S", "7".repeat(4000)));
+    assert!(
+        d100k < d1k * 80,
+        "duration fraction parse is not linear: {d1k} vs {d100k}"
+    );
+    let z1k = fuel(&mut p, "dur_ok", &format!("P{}1D", "0".repeat(100)));
+    let z100k = fuel(&mut p, "dur_ok", &format!("P{}1D", "0".repeat(4000)));
+    assert!(
+        z100k < z1k * 80,
+        "leading-zero parse is not linear: {z1k} vs {z100k}"
+    );
+    let typical = fuel(&mut p, "pdt", "+292278994-08-17T07:12:55.807+00:00");
+    p.call("dt_rt", &[Value::I64(i64::MIN)]);
+    let rt = p.rt.last_fuel_used();
+    eprintln!(
+        "[ba-fuel] frac 100={f1k} 4000={f100k}; dur frac 100={d1k} 4000={d100k}; zeros 100={z1k} 4000={z100k}; parse={typical}; format+parse I64_MIN={rt}"
+    );
+    assert!(
+        typical < 100_000 && rt < 100_000,
+        "a single ordinary call costs too much: parse {typical}, round trip {rt}"
+    );
+    p.finish();
+}
+
+/// BA-3..BA-5: `formatDuration` output that ISO 8601 cannot express is documented, not silent:
+/// mixed signs, a field equal to I64_MIN, and seconds + milliseconds that overflow when folded
+/// do not parse back; non-normalised milliseconds parse back as different (equivalent) fields.
+#[test]
+fn ba_duration_format_limits_are_pinned() {
+    let src = r#"
+import { Log } from "host:log";
+import { duration, formatDuration, parseDuration } from "std/date";
+import { isErr } from "std/result";
+import { I64_MIN, I64_MAX } from "std/math";
+
+export function main(log: Log): void {
+  const mixed = formatDuration(duration(1, 0, 0, -1));
+  const minY = formatDuration(duration(I64_MIN));
+  const huge = formatDuration(duration(0, 0, 0, 0, 0, 0, I64_MAX, 1));
+  const loose = duration(0, 0, 0, 0, 0, 0, 1, 1500);
+  const back = parseDuration(formatDuration(loose));
+  switch (back.kind) {
+    case "ok":
+      log.write(2, `${formatDuration(loose)},${back.value.seconds},${back.value.milliseconds},${back.value.equals(loose)}`);
+    case "err":
+      log.write(2, "err");
+  }
+  log.write(2, `${mixed},${isErr(parseDuration(mixed))}`);
+  log.write(2, `${minY},${isErr(parseDuration(minY))}`);
+  log.write(2, `${huge},${isErr(parseDuration(huge))}`);
+}
+"#;
+    run_log(
+        src,
+        &[
+            "PT2.5S,2,500,false",
+            "P1Y-1D,true",
+            "-P9223372036854775808Y,true",
+            "PT9223372036854775807S1ms,true",
+        ],
+    );
 }
