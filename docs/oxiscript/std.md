@@ -4,7 +4,7 @@ Stage `8.Std v0`. All standard-library modules are bundled into the toolchain at
 
 ## Module resolution and `@intrinsic`
 
-* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`.
+* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`, `std/csv`.
 * Importing an unknown `std/...` module reports `OXS-E0302` with the list of available standard-library modules.
 * User projects cannot shadow `std/...` modules.
 * **Compiler intrinsics (`@intrinsic("name")`):** functions in bundled `std/*.oxs` files that map 1:1 to OxiIR/Wasm instructions (`abs`, `sqrt`, `floor`, `ceil`, `trunc`, `nearest`, `min`, `max`, `clz`, `ctz`, `popcnt`, `bitcast`, `str_byte`, `str_cmp`, `str_from_utf8`) are marked `@intrinsic("...")`. The checker accepts `@intrinsic` **only** inside bundled `std` modules; using `@intrinsic` in user code is rejected with `OXS-E0123`.
@@ -435,6 +435,86 @@ export function scheduleSummary(): Result<string, string> {
   const d0 = parseDate("2024-01-31")?;
   const days = diffDays(end.date(), d0);
   return Ok(`${end.toISOString()}|days=${days}`);
+}
+```
+
+---
+
+## `std/csv`
+
+Pure OxiScript RFC 4180 CSV parser and serializer with practical dialect options (`delimiter`, `quoteChar`, `newline`, `skipEmptyLines`, `trimFields`, `strictColumns`, `stripBom`, `comment`), header-mapped tables (`Map<string, string>`), UTF-8 byte validation (`parseBytes`, `parseTableBytes`), and $O(n)$ byte-buffer serialization (`unparse`, `unparseTable`).
+
+### Enums & error reporting
+
+* `enum SkipEmptyLines { None, Simple, Greedy }`:
+  * `None`: keeps all rows (trailing line break at EOF still terminates the final record per RFC 4180).
+  * `Simple`: skips blank rows (`[]` or `[""]`).
+  * `Greedy`: skips rows where every cell contains only ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`, `'\v'`, `'\f'`).
+* `enum CsvNewline { Auto, CrLf, Lf, Cr }`:
+  * On parse: `Auto` recognizes `\r\n`, `\n`, and `\r` (including mixed endings); `CrLf`, `Lf`, and `Cr` match only the named sequence.
+  * On unparse: `Auto` and `CrLf` emit `\r\n` (RFC 4180); `Lf` emits `\n`; `Cr` emits `\r`.
+* `enum CsvErrorCode { InvalidOptions, InvalidUtf8, UnterminatedQuote, UnexpectedQuote, UnexpectedCharAfterQuote, DuplicateHeader, FieldCountMismatch }`.
+* `struct CsvError` — fields `code: CsvErrorCode`, `message: string`, `line: i32` (1-based physical line, `0` for `InvalidOptions`), `column: i32` (1-based byte column within that line, `0` for `InvalidOptions`), `offset: i32` (0-based UTF-8 byte offset), and method `err.toString(): string`.
+
+### Options & table types
+
+* `struct ParseOptions` — fields `delimiter: string`, `quoteChar: string`, `skipEmptyLines: SkipEmptyLines`, `newline: CsvNewline`, `trimFields: bool`, `strictColumns: bool`, `stripBom: bool`, `comment: string`, and method `opts.toFormatOptions(): FormatOptions`.
+* `parseOptions(delimiter: string = ",", quoteChar: string = "\"", skipEmptyLines: SkipEmptyLines = SkipEmptyLines.None, newline: CsvNewline = CsvNewline.Auto, trimFields: bool = false, strictColumns: bool = false, stripBom: bool = true, comment: string = ""): ParseOptions` — builds parse options with RFC 4180 defaults.
+* `struct FormatOptions` — fields `delimiter: string`, `quoteChar: string`, `newline: CsvNewline`, `quoteAll: bool`, `skipEmptyLines: SkipEmptyLines`.
+* `formatOptions(delimiter: string = ",", quoteChar: string = "\"", newline: CsvNewline = CsvNewline.CrLf, quoteAll: bool = false, skipEmptyLines: SkipEmptyLines = SkipEmptyLines.None): FormatOptions` — builds serializer options with RFC 4180 defaults.
+* `struct CsvTable` — fields `headers: string[]`, `rows: Map<string, string>[]` (column-name to value maps in header insertion order).
+
+### Parsing & serialization
+
+* `parse(input: string, options: ParseOptions = parseOptions()): Result<string[][], CsvError>` — parses CSV text into rows of strings.
+* `parseBytes(bytes: u8[], options: ParseOptions = parseOptions()): Result<string[][], CsvError>` — validates UTF-8 bytes and parses CSV, returning `CsvErrorCode.InvalidUtf8` with exact `line`, `column`, and `offset` on malformed UTF-8.
+* `parseTable(input: string, options: ParseOptions = parseOptions()): Result<CsvTable, CsvError>` — parses the first non-skipped row as column headers and maps each subsequent row into a `Map<string, string>`. Rejects duplicate headers (`DuplicateHeader`) and row width mismatches (`FieldCountMismatch`).
+* `parseTableBytes(bytes: u8[], options: ParseOptions = parseOptions()): Result<CsvTable, CsvError>` — validates UTF-8 bytes and parses a `CsvTable`.
+* `detectDelimiter(input: string, quoteChar: string = "\""): string` — inspects up to 10 rows (within the first 64 KiB, outside quotes) to choose among `,`, `\t`, `;`, and `|`, defaulting to `,`.
+* `unparse(rows: string[][], options: FormatOptions = formatOptions()): Result<string, CsvError>` — serializes rows in $O(n)$ via a single `u8[]` buffer, quoting fields that contain `delimiter`, `quoteChar` (escaped by doubling), `\r`, `\n`, or when `quoteAll` is `true` (and quoting a trailing `[""]` row so single-column empty rows round-trip under RFC 4180).
+* `unparseTable(table: CsvTable, options: FormatOptions = formatOptions(), includeHeader: bool = true): Result<string, CsvError>` — serializes a `CsvTable` using `table.headers` order.
+
+Differences from the `std-preview/csv` (PapaParse) oracle: `std/csv` returns `Result<..., CsvError>` instead of collecting partial data alongside `errors[]`, splits `parse` (`string[][]`) from `parseTable` (`CsvTable`), rejects unescaped quotes inside unquoted fields (`UnexpectedQuote`) and trailing characters after a closing quote (`UnexpectedCharAfterQuote`), treats a trailing line break at EOF as terminating the final record per RFC 4180 (rather than adding a trailing `[""]`), handles mixed CRLF/LF/CR in `CsvNewline.Auto`, rejects duplicate headers and row width mismatches in `parseTable`, reports 1-based physical `line` and byte `column`, omits PapaParse's `escapeChar`/`escapeFormulae`/`quoteCols`/`fastMode`/`preview`, and quotes trailing `[""]` rows in `unparse` for lossless round-tripping.
+
+```oxs
+import {
+  parse,
+  parseTable,
+  unparse,
+  parseOptions,
+  formatOptions,
+  CsvNewline,
+  SkipEmptyLines,
+} from "std/csv";
+
+export function summarizeCsv(): Result<string, string> {
+  const raw = "name;score\r\nAlice;10\r\n\r\nBob;\"20;30\"\r\n";
+  const opts = parseOptions(";", "\"", SkipEmptyLines.Simple);
+  const rowsRes = parse(raw, opts);
+  const tableRes = parseTable(raw, opts);
+  switch (rowsRes.kind) {
+    case "err":
+      return Err(rowsRes.error.toString());
+    case "ok":
+      switch (tableRes.kind) {
+        case "err":
+          return Err(tableRes.error.toString());
+        case "ok": {
+          const t = tableRes.value;
+          const bobScore = t.rows[1].get("score") ?? "";
+          const outRes = unparse(
+            [t.headers, ["Bob", bobScore]],
+            formatOptions(",", "\"", CsvNewline.Lf),
+          );
+          switch (outRes.kind) {
+            case "err":
+              return Err(outRes.error.toString());
+            case "ok":
+              return Ok(`${rowsRes.value.length}|${t.rows.length}|${bobScore}|${outRes.value}`);
+          }
+        }
+      }
+  }
 }
 ```
 
