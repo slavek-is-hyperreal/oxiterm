@@ -198,6 +198,7 @@ fn f18_local_struct_captures_outer_type_parameter() {
 
 // F19 quadratic work in the number of parameters / type parameters / enum members
 fn cpu_now_secs() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     {
         #[repr(C)]
@@ -211,11 +212,10 @@ fn cpu_now_secs() -> f64 {
         const CLOCK_THREAD_CPUTIME_ID: std::ffi::c_int = 3;
         let mut ts = Timespec { tv_sec: 0, tv_nsec: 0 };
         // SAFETY: `ts` is a valid, aligned out-pointer for `clock_gettime`.
-        if unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut ts) } == 0 {
+        if unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &raw mut ts) } == 0 {
             return ts.tv_sec as f64 + (ts.tv_nsec as f64) * 1e-9;
         }
     }
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
 }
 
@@ -228,7 +228,8 @@ fn assert_linear(small: usize, gen: impl Fn(usize) -> String) {
     // Serialize the timing tests against each other so parallel `cargo test` runs cannot contend
     // on memory bandwidth or allocator/cache state while timing.
     static TIMING_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = TIMING_GATE.lock().unwrap_or_else(|e| e.into_inner());
+    const SAMPLES: usize = 5;
+    let _guard = TIMING_GATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
     // Measure on one 1 MiB-stack worker using per-thread CPU time on 64-bit Linux (so OS
     // preemption on a loaded CI runner does not inflate wall-clock samples) with `Instant`
@@ -250,7 +251,6 @@ fn assert_linear(small: usize, gen: impl Fn(usize) -> String) {
             let _ = measure(&small_src);
             let _ = measure(&large_src);
 
-            const SAMPLES: usize = 5;
             let mut small_times = Vec::with_capacity(SAMPLES);
             let mut large_times = Vec::with_capacity(SAMPLES);
             for _ in 0..SAMPLES {
