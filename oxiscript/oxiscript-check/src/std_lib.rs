@@ -80,3 +80,59 @@ pub fn is_known_intrinsic(name: &str) -> bool {
             .strip_prefix(RUST_INTRINSIC_PREFIX)
             .is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
 }
+
+fn exported_fn_names(src: &'static str) -> impl Iterator<Item = &'static str> {
+    src.lines().filter_map(|line| {
+        let rest = line.trim_start().strip_prefix("export function ")?;
+        let end = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(rest.len());
+        (end > 0).then_some(&rest[..end])
+    })
+}
+
+fn std_exports(spec: &str) -> Option<&'static str> {
+    STD_MODULES
+        .iter()
+        .find(|(name, _)| *name == spec)
+        .map(|(_, src)| *src)
+}
+
+/// If a missing member `method` on a built-in receiver (`"array"`, `"string"`, or `"result"`)
+/// exists as a free function in the matching `std/*` module, return an advice message with the import.
+pub fn std_method_hint(receiver_kind: &str, method: &str) -> Option<String> {
+    let spec = match receiver_kind {
+        "array" => "std/array",
+        "string" => "std/string",
+        "result" => "std/result",
+        _ => return None,
+    };
+    if receiver_kind == "array" && method == "sort" {
+        return Some(
+            "Use `sortI32`, `sortF64`, `sortString`, or `sortBy` from `std/array`: `import { sortBy } from \"std/array\";`"
+                .to_string(),
+        );
+    }
+    let src = std_exports(spec)?;
+    if exported_fn_names(src).any(|n| n == method) {
+        let recv = match receiver_kind {
+            "array" => "xs",
+            "string" => "s",
+            "result" => "r",
+            _ => "x",
+        };
+        return Some(format!(
+            "`{method}` is a function in `{spec}`: `import {{ {method} }} from \"{spec}\";` and call `{method}({recv}, ...)`"
+        ));
+    }
+    None
+}
+
+/// Bundled `std/*` modules that export a function named `name`.
+pub fn std_modules_for_fn(name: &str) -> Vec<&'static str> {
+    STD_MODULES
+        .iter()
+        .filter(|(_, src)| exported_fn_names(src).any(|n| n == name))
+        .map(|(spec, _)| *spec)
+        .collect()
+}

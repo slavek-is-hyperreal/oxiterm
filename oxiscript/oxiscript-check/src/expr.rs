@@ -572,7 +572,25 @@ impl<'a> Checker<'a> {
     fn ident(&mut self, e: &'a Expr, id: &'a Ident) -> Ty {
         match self.lookup(&id.name) {
             None => {
-                self.err("OXS-E0300", id.span, &[("name", &id.name)]);
+                let mods = crate::std_lib::std_modules_for_fn(&id.name);
+                if mods.is_empty() {
+                    self.err("OXS-E0300", id.span, &[("name", &id.name)]);
+                } else {
+                    let from = mods
+                        .iter()
+                        .map(|m| format!("\"{m}\""))
+                        .collect::<Vec<_>>()
+                        .join(" or ");
+                    self.err_fix(
+                        "OXS-E0300",
+                        id.span,
+                        &[("name", &id.name)],
+                        Some(Fix {
+                            title: format!("Import `{}` from the standard library: `import {{ {} }} from {from};`", id.name, id.name),
+                            edits: Vec::new(),
+                        }),
+                    );
+                }
                 ERROR
             }
             Some(Binding::Local(l)) => self.use_local(e.id, l, id.span),

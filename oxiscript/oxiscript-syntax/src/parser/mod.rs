@@ -859,7 +859,15 @@ impl<'a> Parser<'a> {
                 let t = self.bump();
                 let name = self.tok_text(&t).to_string();
                 let sp = mk_span(self.file, t.lo as usize, t.hi as usize);
-                self.reserved_error(&name, sp);
+                if name == "any" && !matches!(what, "a type name" | "a type parameter name") {
+                    self.error(
+                        "OXS-E0900",
+                        sp,
+                        "`any` is a reserved word: rename the variable",
+                    );
+                } else {
+                    self.reserved_error(&name, sp);
+                }
                 self.mk_ident(name, sp)
             }
             Tk::Kw(_) if !self.cur_nl() => {

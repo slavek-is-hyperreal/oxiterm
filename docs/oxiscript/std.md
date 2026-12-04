@@ -13,7 +13,7 @@ Stage `8.Std v0`. All standard-library modules are bundled into the toolchain at
 
 * **Arrays `T[]`:** `length`, `push(v)`, `pop()` (`T | null`), `map(f)`, `filter(f)`, `reduce(f, init)`, `forEach(f)`, `slice(lo, hi)`, `some(f)`, `every(f)`, `concat(other)`
 * **Strings `string`:** `byteLength`, `bytes()`, `chars()`, `slice(lo, hi)`, `startsWith(p)`, `endsWith(p)`, `includes(p)`, `indexOf(p)`, `hash()` (`u64`), `equals(other)` (`bool`)
-* **Numbers (`i8..u64`, `f32`, `f64`):** `toString()` (floats: see "Number text" in grammar.md 1.2), `wrapping<T>()`, `saturating<T>()`, `hash()` (`u64`), `equals(other)` (`bool`)
+* **Numbers (`i8..u64`, `f32`, `f64`):** `toString()` (floats print the shortest decimal that parses back to the same bits via Rust `{:?}` with trailing `.0` stripped, switching to scientific notation when $0 < |x| < 10^{-4}$ or $|x| \ge 10^{16}$; see "Number text" in grammar.md 1.2), `wrapping<T>()`, `saturating<T>()`, `hash()` (`u64`), `equals(other)` (`bool`)
 * **Booleans `bool`:** `toString()`, `hash()` (`u64`), `equals(other)` (`bool`)
 * **Unions:** `downcast<Variant>()`
 * **Prelude:** `Result<T, E>`, `Ok(v)`, `Err(e)`, `range(a, b)`
@@ -43,7 +43,10 @@ Hardware-mapped float/integer intrinsics, numeric constants, bit rotations, inte
 * `floor(x: f64): f64`, `floorF32(x: f32): f32` — round toward $-\infty$ (Wasm `floor`).
 * `ceil(x: f64): f64`, `ceilF32(x: f32): f32` — round toward $+\infty$ (Wasm `ceil`).
 * `trunc(x: f64): f64`, `truncF32(x: f32): f32` — round toward zero (Wasm `trunc`).
-* `round(x: f64): f64`, `roundF32(x: f32): f32` — round to nearest, ties to even (Wasm `nearest`).
+* `round(x: f64): f64`, `roundF32(x: f32): f32` — round to nearest, ties to even (Wasm `nearest`; NOT JavaScript's `Math.round` — use `roundHalfUp` for JS semantics).
+* `roundHalfUp(x: f64): f64` — round to nearest integer with ties rounded toward $+\infty$ (matching JavaScript `Math.round`, including `-0.5` $\to$ `-0.0`).
+* `clampToByte(x: f64): u8` — WebIDL `[Clamp]` octet conversion (`NaN` $\to$ `0u8`, clamps to `[0, 255]`, rounds ties to even).
+* `toUint32Wrapping(x: f64): u32` — ECMAScript `ToUint32` (`NaN`, `0`, `±Infinity` $\to$ `0u32`; truncates toward zero and reduces modulo $2^{32}$).
 * `min(a: f64, b: f64): f64`, `minF32(a: f32, b: f32): f32` — IEEE minimum, NaN-propagating (Wasm `min`).
 * `max(a: f64, b: f64): f64`, `maxF32(a: f32, b: f32): f32` — IEEE maximum, NaN-propagating (Wasm `max`).
 * `copysign(x: f64, y: f64): f64`, `copysignF32(x: f32, y: f32): f32` — magnitude of `x` with sign of `y`.
@@ -167,6 +170,8 @@ UTF-8 string utilities, parsing (`Result`), and deterministic number formatting.
 * `padEnd(s: string, targetLen: i32, pad: string = " "): string` — pads on the right to `targetLen` code points.
 * `toUpperAscii(s: string): string`, `toLowerAscii(s: string): string` — ASCII case conversion (preserves non-ASCII UTF-8 bytes).
 * `lastIndexOf(s: string, needle: string): i32` — byte index of last occurrence or `-1`.
+* `indexOfFrom(s: string, needle: string, fromByte: i32): i32` — byte index of first occurrence at or after `fromByte`, or `-1` (`fromByte < 0` clamps to `0`; byte-safe across UTF-8 without trapping mid-codepoint; linear $O(n+m)$ time on long needles).
+* `startsWithAt(s: string, byteIdx: i32, pat: string): bool` — true if `s` has bytes `pat` at byte offset `byteIdx` (returns `false` when `byteIdx` is out of range or mid-codepoint; never traps like `s.slice`).
 * `parseInt(s: string, radix: i32 = 10): Result<i64, string>` — parses signed 64-bit integer in base `2..36`.
 * `parseInt32(s: string, radix: i32 = 10): Result<i32, string>` — parses signed 32-bit integer in base `2..36`.
 * `parseFloat(s: string): Result<f64, string>` — correctly-rounded (IEEE-754 round-to-nearest-even) decimal floating-point parser (trims leading/trailing ASCII whitespace; accepts optional `+`/`-`, case-insensitive `NaN`, `Inf`, `Infinity`, and decimal mantissa with optional fractional part and `e`/`E` exponent; uses Clinger + Eisel-Lemire 128-bit fast paths with an exact big-integer fallback capped at 768 significant digits plus a sticky bit so results agree bit-for-bit with OxiScript literals and Rust `f64` parsing).
@@ -232,6 +237,8 @@ Stable deterministic merge sort, searching, reversing, and joining.
 * `join(xs: string[], sep: string): string` — joins strings with separator `sep`.
 * `fill<T>(value: T, count: i32): T[]` — creates an array of `count` copies of `value`.
 * `flatMap<T, U>(xs: T[], f: (x: T) => U[]): U[]` — maps and flattens one level.
+* `insertAt<T>(xs: T[], i: i32, v: T): Result<void, string>` — inserts `v` at index `i` (`0..=xs.length`) in place, returning `Err` if `i` is out of range.
+* `removeAt<T>(xs: T[], i: i32): Result<T, string>` — removes and returns the element at index `i` (`0..xs.length`) in place, returning `Err` if `i` is out of range (uses `Result` rather than `T | null` so `(U | null)[]` elements equal to `null` remain distinguishable from out-of-bounds errors).
 
 ### Practical fuel costs (`std/array`)
 
@@ -438,6 +445,8 @@ export function scheduleSummary(): Result<string, string> {
 }
 ```
 
-## Rounding of `toFixed` and `round`
+## Rounding of `toFixed` and `round`, and float `toString` formatting
 
-`toFixed` and `round` round halfway cases to the even neighbour (round-half-even on the exact binary value), unlike JavaScript's `Number.prototype.toFixed` and `Math.round`: `toFixed(0.125, 2)` is `"0.12"`, `round(2.5)` is `2`.
+`toFixed` and `round` round halfway cases to the even neighbour (round-half-even on the exact binary value), unlike JavaScript's `Number.prototype.toFixed` and `Math.round`: `toFixed(0.125, 2)` is `"0.12"`, `round(2.5)` is `2`. When JavaScript `Math.round` behaviour is needed (halfway cases toward $+\infty$, `-0.5` $\to$ `-0.0`), use `roundHalfUp` from `std/math`.
+
+`f64.toString()` (and `${x}` template interpolation, implemented in `oxiscript-rc` via Rust's shortest round-trip `{:?}` with trailing `.0` stripped) uses positional notation for $0$ and $10^{-4} \le |x| < 10^{16}$ and switches to scientific notation below `1e-4` and from `1e16` upward (unlike JavaScript, which switches at `1e-6` and `1e21`).

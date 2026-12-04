@@ -537,7 +537,7 @@ impl<'a> Checker<'a> {
         m.top.insert(name.to_string(), Binding::Def(d));
     }
 
-    fn result_def(&self) -> Option<DefId> {
+    pub(crate) fn result_def(&self) -> Option<DefId> {
         match self.mods[self.prelude].top.get("Result") {
             Some(Binding::Def(d)) => Some(*d),
             _ => None,

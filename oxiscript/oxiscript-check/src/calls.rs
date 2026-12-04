@@ -400,7 +400,26 @@ impl<'a> Checker<'a> {
                     }
                     return MemberOut::Err;
                 }
-                self.err("OXS-E0108", name.span, &[("name", &name.name), ("ty", &s)]);
+                let hint = if base == STR {
+                    crate::std_lib::std_method_hint("string", &name.name)
+                } else if matches!(self.tys.kind(base), TyKind::Array(_)) {
+                    crate::std_lib::std_method_hint("array", &name.name)
+                } else {
+                    None
+                };
+                if let Some(title) = hint {
+                    self.err_fix(
+                        "OXS-E0108",
+                        name.span,
+                        &[("name", &name.name), ("ty", &s)],
+                        Some(Fix {
+                            title,
+                            edits: Vec::new(),
+                        }),
+                    );
+                } else {
+                    self.err("OXS-E0108", name.span, &[("name", &name.name), ("ty", &s)]);
+                }
                 MemberOut::Err
             }
         }
@@ -408,6 +427,25 @@ impl<'a> Checker<'a> {
 
     fn union_member_err(&mut self, base: Ty, name: &'a Ident) {
         let s = self.show(base);
+        let is_result = match self.tys.kind(base) {
+            TyKind::Adt(d, _) => Some(*d) == self.result_def(),
+            TyKind::Variants(u, _, _) => Some(*u) == self.result_def(),
+            _ => false,
+        };
+        if is_result {
+            if let Some(title) = crate::std_lib::std_method_hint("result", &name.name) {
+                self.err_fix(
+                    "OXS-E0108",
+                    name.span,
+                    &[("name", &name.name), ("ty", &s)],
+                    Some(Fix {
+                        title,
+                        edits: Vec::new(),
+                    }),
+                );
+                return;
+            }
+        }
         self.err("OXS-E0108", name.span, &[("name", &name.name), ("ty", &s)]);
     }
 
