@@ -212,6 +212,7 @@ const p = { x: 1.0, y: 2.0 };
   * `std/collections`: `Hash`, `Eq<T>`, `HashEq<T>`, `hashCombine`, `MapEntry<K, V>`, insertion-ordered `Map<K, V>` and `Set<T>` (`size`, `isEmpty`, `has`, `get`, `getOr`, `set`/`add`, `remove`, `clear`, `keys`, `values`, `entries`, `forEach`).
   * `std/date`: UTC proleptic Gregorian `Date`, `DateTime` (millisecond precision), and ISO 8601 `Duration` (`date`, `dateTime`, `fromEpochMs`, `toEpochMs`, `daysFromCivil`, `civilFromDays`, `parseDate`, `parseDateTime`, `parseDuration`, `formatDate`, `formatDateTime`, `formatDuration`, `isLeapYear`, `daysInMonth`, `daysInYear`, `dayOfWeek`, `dayOfYear`, `addDays`, `addMonths`, `addYears`, `addDuration`, `diffDays`, `diffMs`, `compareDates`, `compareDateTimes`).
   * `std/csv`: RFC 4180 CSV parser and serializer (`parse`, `parseBytes`, `parseTable`, `parseTableBytes`, `unparse`, `unparseTable`, `parseOptions`, `formatOptions`, `detectDelimiter`, `CsvTable`, `CsvError`, `CsvErrorCode`, `CsvNewline`, `SkipEmptyLines`).
+  * `std/encoding`: RFC 4648 Base64/Base64URL (`base64Encode`, `base64Decode`, `base64UrlEncode`, `base64UrlDecode`), hex (`hexEncode`, `hexDecode`), and UTF-16 interop (`utf16Length`, `utf16Units`, `fromUtf16`, `fromUtf16Lossy`, `utf8ToUtf16Offset`, `utf16ToUtf8Offset`).
 
 ## Diagnostic codes oxi check emits
 

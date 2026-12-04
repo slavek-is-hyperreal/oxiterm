@@ -4,7 +4,7 @@ Stage `8.Std v0`. All standard-library modules are bundled into the toolchain at
 
 ## Module resolution and `@intrinsic`
 
-* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`, `std/csv`.
+* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`, `std/csv`, `std/encoding`.
 * Importing an unknown `std/...` module reports `OXS-E0302` with the list of available standard-library modules.
 * User projects cannot shadow `std/...` modules.
 * **Compiler intrinsics (`@intrinsic("name")`):** functions in bundled `std/*.oxs` files that map 1:1 to OxiIR/Wasm instructions (`abs`, `sqrt`, `floor`, `ceil`, `trunc`, `nearest`, `min`, `max`, `clz`, `ctz`, `popcnt`, `bitcast`, `str_byte`, `str_cmp`, `str_from_utf8`) are marked `@intrinsic("...")`. The checker accepts `@intrinsic` **only** inside bundled `std` modules; using `@intrinsic` in user code is rejected with `OXS-E0123`.
@@ -515,6 +515,56 @@ export function summarizeCsv(): Result<string, string> {
         }
       }
   }
+}
+```
+
+## `std/encoding`
+
+Pure OxiScript RFC 4648 Base64 (standard and URL-safe, padded and unpadded), RFC 4648 Base16 (hex), and UTF-16 interoperability helpers for JavaScript ports. Byte buffers use `u8[]`, strings are validated UTF-8, and decoders return `Result<_, string>` on malformed input rather than ignoring invalid characters or truncating silently.
+
+### Base64 (RFC 4648 §4 & §5)
+
+* `base64Encode(bytes: u8[], padded: bool = true): string` — encodes bytes using the standard alphabet (`+`, `/`), emitting `=` padding when `padded` is `true` (default) or omitting it when `false`.
+* `base64Decode(s: string, padded: bool = true): Result<u8[], string>` — strictly decodes standard Base64. When `padded` is `true`, requires `s.byteLength % 4 === 0`, allows `=` only as 1 or 2 trailing pad bytes in the final quartet, rejects non-alphabet bytes (including whitespace, `-`, `_`, and non-ASCII), and rejects non-zero unused trailing bits (canonical RFC 4648 §3.5). When `padded` is `false`, rejects any `=` byte and `s.byteLength % 4 === 1`, while still enforcing canonical zero trailing bits.
+* `base64UrlEncode(bytes: u8[], padded: bool = true): string` — encodes bytes using the URL-safe alphabet (`-`, `_`), with optional `=` padding.
+* `base64UrlDecode(s: string, padded: bool = true): Result<u8[], string>` — strictly decodes URL-safe Base64 (`-`, `_`), rejecting `+` and `/` and enforcing the same length, padding, and canonical-trailing-bit rules as `base64Decode`.
+
+### Hex (RFC 4648 Base16)
+
+* `hexEncode(bytes: u8[], upper: bool = false): string` — encodes each byte as two lowercase (`0-9a-f`, default) or uppercase (`0-9A-F`, `upper = true`) ASCII hex digits.
+* `hexDecode(s: string): Result<u8[], string>` — strictly decodes even-length hex strings (case-insensitive `0-9a-fA-F`). Rejects odd lengths, whitespace, prefixes (`0x`), signs, and any non-hex character.
+
+### UTF-16 interoperability (`u16[]` and offset mapping)
+
+UTF-16 code units are represented as `u16[]` rather than `u32[]`: every UTF-16 code unit is strictly 16 bits (`0x0000..=0xFFFF`), so `u16[]` halves linear memory usage and makes out-of-range units unrepresentable in `fromUtf16` at the type level (leaving lone surrogates as the only failure mode), while `u16` still widens losslessly to `u32`/`i32` and indexes arrays directly.
+
+* `utf16Length(s: string): i32` — number of UTF-16 code units (`1` per BMP scalar, `2` per supplementary scalar `>= U+10000`) in `s`, without allocating.
+* `utf16Units(s: string): u16[]` — converts UTF-8 `s` into its sequence of UTF-16 code units (splitting scalars above `U+FFFF` into high/low surrogate pairs).
+* `fromUtf16(units: u16[]): Result<string, string>` — strictly decodes `u16[]` into validated UTF-8 `string`, returning `Err` on any unpaired high surrogate (`0xD800..=0xDBFF`) or unpaired low surrogate (`0xDC00..=0xDFFF`).
+* `fromUtf16Lossy(units: u16[]): string` — decodes `u16[]` into a UTF-8 `string`, replacing each unpaired high or low surrogate with `U+FFFD` (matching Rust `String::from_utf16_lossy` and WHATWG UTF-16 decoding).
+* `utf8ToUtf16Offset(s: string, byteOffset: i32): Result<i32, string>` — converts a UTF-8 byte offset in `0..=s.byteLength` to a UTF-16 code-unit index; returns `Err` if out of range or inside a multi-byte UTF-8 sequence.
+* `utf16ToUtf8Offset(s: string, utf16Offset: i32): Result<i32, string>` — converts a UTF-16 code-unit index in `0..=utf16Length(s)` to a UTF-8 byte offset; returns `Err` if out of range or if `utf16Offset` splits a surrogate pair.
+
+```oxs
+import {
+  base64UrlEncode,
+  base64UrlDecode,
+  hexEncode,
+  utf16Length,
+  utf16Units,
+  fromUtf16,
+  utf8ToUtf16Offset,
+} from "std/encoding";
+
+export function encodeAndInspect(s: string): Result<string, string> {
+  const units = utf16Units(s);
+  const back = fromUtf16(units)?;
+  const u16Len = utf16Length(back);
+  const b64 = base64UrlEncode([0xdeu8, 0xadu8, 0xbeu8, 0xefu8], false);
+  const raw = base64UrlDecode(b64, false)?;
+  const hx = hexEncode(raw, true);
+  const off = utf8ToUtf16Offset(back, back.byteLength)?;
+  return Ok(`${b64}:${hx}:u16=${u16Len}:off=${off}`);
 }
 ```
 
