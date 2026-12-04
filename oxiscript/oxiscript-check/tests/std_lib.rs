@@ -17,6 +17,7 @@ import * as c from "std/collections";
 import * as dt from "std/date";
 import * as csv from "std/csv";
 import * as enc from "std/encoding";
+import * as rnd from "std/random";
 
 export function test(x: f64): f64 {
   const _a = s.isEmpty("");
@@ -25,6 +26,7 @@ export function test(x: f64): f64 {
   const _d = dt.isLeapYear(2024);
   const _e = csv.detectDelimiter("a,b\n1,2");
   const _enc = enc.utf16Length("ok");
+  const _rnd = rnd.seedRng(1u64);
   return m.sqrt(m.abs(x)) + m.PI;
 }
 "#;

@@ -4,7 +4,7 @@ Stage `8.Std v0`. All standard-library modules are bundled into the toolchain at
 
 ## Module resolution and `@intrinsic`
 
-* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`, `std/csv`, `std/encoding`.
+* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`, `std/csv`, `std/encoding`, `std/random`.
 * Importing an unknown `std/...` module reports `OXS-E0302` with the list of available standard-library modules.
 * User projects cannot shadow `std/...` modules.
 * **Compiler intrinsics (`@intrinsic("name")`):** functions in bundled `std/*.oxs` files that map 1:1 to OxiIR/Wasm instructions (`abs`, `sqrt`, `floor`, `ceil`, `trunc`, `nearest`, `min`, `max`, `clz`, `ctz`, `popcnt`, `bitcast`, `str_byte`, `str_cmp`, `str_from_utf8`) are marked `@intrinsic("...")`. The checker accepts `@intrinsic` **only** inside bundled `std` modules; using `@intrinsic` in user code is rejected with `OXS-E0123`.
@@ -565,6 +565,59 @@ export function encodeAndInspect(s: string): Result<string, string> {
   const hx = hexEncode(raw, true);
   const off = utf8ToUtf16Offset(back, back.byteLength)?;
   return Ok(`${b64}:${hx}:u16=${u16Len}:off=${off}`);
+}
+```
+
+## `std/random`
+
+Pure OxiScript deterministic seeded PRNG (`xoshiro256**` with 256-bit state, period $2^{256} - 1$, seeded and forked via `SplitMix64`), producing identical sequences on every target (`micro`, `device`, `web`, `server`).
+
+**No hidden entropy:** `std/random` has no unseeded constructor and reads no ambient OS/clock entropy. Every generator must be seeded explicitly by the program; host-provided entropy will arrive later through a capability in stage `8.IO`.
+
+**Why `Rng` is a `class` (reference type):** in OxiScript, `mutating` methods on a value `struct` cannot be called on `const` bindings, function parameters, or from closures, and passing a `struct` copies it by value so the caller's stream would silently fail to advance. Making `Rng` a `class` gives shared stream identity across calls and closures, while `r.fork()`, `r.split()`, and `r.clone()` make stream branching or snapshotting explicit.
+
+### `RngState` (value `struct implements HashEq<RngState>`)
+
+Fields: `s0`, `s1`, `s2`, `s3` (all `u64`). Value snapshot returned by `r.state()`, supporting `equals(other: RngState): bool` and `hash(): u64` for `Map`/`Set` keys.
+
+### `Rng` (reference `class`)
+
+* Construction & state management:
+  * `new Rng(seed: u64)`, `seedRng(seed: u64): Rng`, `Rng.fromSeed(seed: u64): Rng` — expands any 64-bit `seed` via 4 SplitMix64 steps into a guaranteed non-zero 256-bit `xoshiro256**` state.
+  * `fromState(s0: u64, s1: u64, s2: u64, s3: u64): Result<Rng, string>`, `Rng.fromState(...)` — restores an explicit 256-bit state (rejects the all-zero state `(0, 0, 0, 0)` with `Err`).
+  * `r.state(): RngState` — returns a value snapshot of the current 256-bit state.
+  * `r.clone(): Rng` — creates an exact copy of `r` producing the same future sequence.
+  * `r.fork(): Rng`, `r.split(): Rng` — advances `r` by 4 draws and mixes them via SplitMix64 into a distinct, independent child `Rng` stream.
+* Uniform raw draws & booleans:
+  * `r.nextU64(): u64` — 64-bit `xoshiro256**` output.
+  * `r.nextU32(): u32` — upper 32 bits of `r.nextU64()`.
+  * `r.nextBool(): bool` — unbiased boolean from the top bit of `r.nextU64()`.
+  * `r.chance(probability: f64): Result<bool, string>` — Bernoulli trial returning `true` with `probability` in `[0.0, 1.0]` (`Err` for `NaN` or outside `[0.0, 1.0]`).
+  * `r.nextBytes(len: i32): Result<u8[], string>` — fills `len` deterministic bytes (`Err` if `len < 0`; 8 bytes per `r.nextU64()` draw in little-endian order).
+* Unbiased floats (`[0.0, 1.0)`):
+  * `r.nextF64(): f64` — 53-bit dyadic scaling `(r.nextU64() >> 11) * 2^-53` (exact IEEE-754 power-of-two scale, zero rounding bias, strictly `< 1.0`).
+  * `r.nextF32(): f32` — 24-bit dyadic scaling `(r.nextU64() >> 40) * 2^-24`.
+  * `r.rangeF64(lo: f64, hi: f64): Result<f64, string>` — uniform float in `[lo, hi)` (`Err` if non-finite or `lo >= hi`; handles wide opposite-sign intervals without overflow and clamps rounding at `hi` down by 1 ULP).
+* Unbiased bounded integers (Lemire's nearly divisionless method, no modulo bias):
+  * `r.belowU32(bound: u32): Result<u32, string>`, `r.belowU64(bound: u64): Result<u64, string>`, `r.belowI32(bound: i32): Result<i32, string>`, `r.belowI64(bound: i64): Result<i64, string>` — uniform in `[0, bound)` (`Err` if `bound <= 0`). `u64`/`i64` intervals use exact 128-bit multiplication in pure OxiScript.
+  * `r.rangeI32(lo: i32, hi: i32): Result<i32, string>`, `r.rangeI64(lo: i64, hi: i64): Result<i64, string>`, `r.rangeU32(lo: u32, hi: u32): Result<u32, string>`, `r.rangeU64(lo: u64, hi: u64): Result<u64, string>` — uniform in half-open `[lo, hi)` (`Err` if `lo >= hi`; works across the full `[I32_MIN, I32_MAX)` and `[I64_MIN, I64_MAX)` spans without signed overflow traps).
+* Arrays (Fisher-Yates & selection):
+  * `r.shuffle<T>(xs: T[]): void` — in-place Durstenfeld Fisher-Yates shuffle using unbiased `u32` bounds.
+  * `r.shuffled<T>(xs: T[]): T[]` — non-mutating copy + Fisher-Yates shuffle.
+  * `r.pick<T>(xs: T[]): T | null` — uniformly picks one element, or `null` if `xs` is empty.
+  * `r.sample<T>(xs: T[], count: i32): Result<T[], string>` — uniformly samples `count` elements without replacement (`Err` if `count < 0` or `count > xs.length`).
+
+```oxs
+import { Rng } from "std/random";
+
+export function rollAndPick(): Result<string, string> {
+  const rng = new Rng(42u64);
+  const die = rng.rangeI32(1, 7)?;
+  const branch = rng.fork();
+  const deck = ["a", "b", "c", "d"];
+  branch.shuffle(deck);
+  const card = branch.pick(deck) ?? "";
+  return Ok(`${die}:${card}:${rng.nextF64() >= 0.0}`);
 }
 ```
 
