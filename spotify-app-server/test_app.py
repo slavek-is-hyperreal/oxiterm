@@ -201,6 +201,21 @@ def test_11_callback_unknown_state_returns_400_and_no_session_created():
     assert active_oxiterm_sessions[7][0] == "existing_token"
 
 
+def _event(action, session_id, state=None, app_token=None):
+    return client.post(
+        "/events",
+        json={"action": action, "state": state or {}, "session_id": session_id, "app_token": app_token},
+        headers={"Authorization": "Bearer test_secret_token_123"},
+    )
+
+
+def _code_from_page(text):
+    import re
+    m = re.search(r">([A-Z2-9]{4})-([A-Z2-9]{4})<", text)
+    assert m, "link code missing from the callback page"
+    return m.group(1) + m.group(2)
+
+
 def test_12_callback_binds_token_only_to_state_session():
     state = "valid_state_123"
     pending_oauth_states[state] = (42, time.time())
@@ -215,12 +230,77 @@ def test_12_callback_binds_token_only_to_state_session():
         r = client.get(f"/callback?code=valid_code&state={state}")
         assert r.status_code == 200
         assert "Zalogowano pomyślnie" in r.text
+        # NEON-01: the callback alone binds nothing; the code typed in session 42 does.
+        assert 42 not in active_oxiterm_sessions
+        code = _code_from_page(r.text)
+        r2 = _event("confirm_link", 42, {"link_code": code.lower()[:4] + "-" + code.lower()[4:]})
+        assert r2.status_code == 200
+        assert r2.json().get("is_authenticated") == "true"
+        assert r2.json().get("set_app_token")
 
         # Session 42 must now be registered.
         assert 42 in active_oxiterm_sessions
 
         # Session 43 must be completely unchanged.
         assert active_oxiterm_sessions[43][0] == token_before
+
+
+def test_neon01_login_link_sent_to_someone_else_does_not_bind_their_account():
+    """Security review 2026-12-04 (NEON-01): the attacker starts a login in session 7 and sends
+    the link to a victim, who completes the Spotify consent. Without the code (shown only in the
+    victim's browser) session 7 gets nothing; guessing is cut off after 5 tries."""
+    r = _event("trigger_login", 7)
+    state = r.json()["auth_url"].split("state=")[1].split("&")[0]
+    with patch("requests.post") as mock_post, patch("requests.get") as mock_get:
+        _mock_spotify(mock_post, mock_get, user_id="victim", display_name="Victim")
+        page = client.get(f"/callback?code=c&state={state}")
+    assert page.status_code == 200
+    assert 7 not in active_oxiterm_sessions
+    for guess in ["AAAAAAAA", "BBBBBBBB", "CCCCCCCC", "DDDDDDDD"]:
+        out = _event("confirm_link", 7, {"link_code": guess}).json()
+        assert out.get("is_authenticated") != "true" and "set_app_token" not in out
+    out = _event("confirm_link", 7, {"link_code": "EEEEEEEE"}).json()
+    assert "Za dużo" in out["link_status"]
+    # even the right code is now useless: the pending login is gone
+    out = _event("confirm_link", 7, {"link_code": _code_from_page(page.text)}).json()
+    assert "set_app_token" not in out
+    assert 7 not in active_oxiterm_sessions
+    # and the code is bound to the session that started the login
+    assert "set_app_token" not in _event("confirm_link", 8, {"link_code": _code_from_page(page.text)}).json()
+
+
+def test_neon01_unauthenticated_login_endpoint_is_gone():
+    r = client.get("/login?session_id=3")
+    assert r.status_code in (404, 405)
+    assert not pending_oauth_states
+
+
+def test_neon01_session_token_expires(isolated_db):
+    with sqlite3.connect(isolated_db) as conn:
+        conn.execute("""
+            INSERT INTO users (spotify_user_id, display_name, access_token, refresh_token, expires_at, session_token, last_seen, token_issued_at)
+            VALUES ('old', 'Old', 'a', 'r', 9999999999, 'old_token', 0, ?)
+        """, (time.time() - app_module.SESSION_TOKEN_TTL_S - 10,))
+        conn.execute("""
+            INSERT INTO users (spotify_user_id, display_name, access_token, refresh_token, expires_at, session_token, last_seen)
+            VALUES ('new', 'New', 'a', 'r', 9999999999, 'new_token', 0)
+        """)
+        conn.commit()
+    assert app_module.get_user_by_session_token("old_token") is None
+    assert app_module.get_user_by_session_token("new_token")["spotify_user_id"] == "new"
+
+
+def test_neon01_old_database_gets_expiry_column(tmp_path, monkeypatch):
+    db = str(tmp_path / "legacy.db")
+    with sqlite3.connect(db) as conn:
+        conn.execute("""CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, spotify_user_id TEXT UNIQUE NOT NULL,
+            display_name TEXT, access_token TEXT NOT NULL, refresh_token TEXT NOT NULL, expires_at REAL NOT NULL,
+            session_token TEXT UNIQUE NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+        conn.execute("INSERT INTO users (spotify_user_id, display_name, access_token, refresh_token, expires_at, session_token) VALUES ('u', 'U', 'a', 'r', 9999999999, 'tok')")
+        conn.commit()
+    monkeypatch.setattr(app_module, "DB_PATH", db)
+    init_db()
+    assert app_module.get_user_by_session_token("tok")["spotify_user_id"] == "u"
 
 
 def test_13_callback_expired_state_returns_400():
@@ -394,7 +474,7 @@ def test_t15_events_without_app_token_returns_unauthenticated():
     assert data.get("is_authenticated") == "false"
 
 
-def test_t16_relogin_same_spotify_user_id_keeps_existing_session_token(isolated_db):
+def test_t16_relogin_same_spotify_user_id_rotates_session_token(isolated_db):
     state1 = "state_relogin_1"
     pending_oauth_states[state1] = (10, time.time())
 
@@ -421,7 +501,15 @@ def test_t16_relogin_same_spotify_user_id_keeps_existing_session_token(isolated_
         cursor.execute("SELECT session_token FROM users WHERE spotify_user_id = 'same_user_1'")
         token_after_relogin = cursor.fetchone()[0]
 
-    assert token_after_relogin == initial_token, "session_token must NOT be overwritten on relogin"
+    # NEON-01: a login does not hand out the stored token; the confirmed login issues a new one
+    # (the poller passes it to the account's other sessions).
+    assert token_after_relogin == initial_token, "an unconfirmed login must not change the token"
+    out = _event("confirm_link", 11, {"link_code": _code_from_page(r2.text)}).json()
+    assert out["set_app_token"] != initial_token
+    with sqlite3.connect(isolated_db) as conn:
+        rotated = conn.execute("SELECT session_token FROM users WHERE spotify_user_id = 'same_user_1'").fetchone()[0]
+    assert rotated == out["set_app_token"]
+    assert app_module.get_user_by_session_token(initial_token) is None
 
 
 def test_t17_new_spotify_user_id_generates_new_nonempty_session_token(isolated_db):

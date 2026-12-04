@@ -20,6 +20,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// Frames the embedder may have queued at once.
 pub const MAX_PENDING_FRAMES: u32 = 8;
 
+/// Replaced frame callbacks waiting to be released (see `on_frame`).
+pub const MAX_PENDING_RELEASES: usize = 256;
+
 struct Shared {
     surface: Surface,
     frame_cb: Option<u32>,
@@ -217,6 +220,12 @@ impl Capability for CanvasCap {
             "on_frame" => {
                 let cb = n(args, 0)? as u32;
                 let mine = s.owner == self.id;
+                if mine && s.releases.len() >= MAX_PENDING_RELEASES {
+                    // Replaced callbacks wait for the next turn to be released; a program that
+                    // keeps replacing its callback within one turn would grow this list without
+                    // bound in host memory.
+                    return Err(HostError::Trap(format!("canvas: on_frame replaced {MAX_PENDING_RELEASES} times without a turn in between")));
+                }
                 if let Some(old) = s.frame_cb.replace(cb) {
                     // another instance's closure is not ours to release
                     if mine {
@@ -306,6 +315,23 @@ mod tests {
         call(&mut c, &itf, "pixel", &[Value::F64(2.0), Value::F64(2.0), Value::I32(7)]);
         assert_eq!(h.snapshot().get(2, 2), Some(7));
         assert!(c.take_fuel_cost() > 0 || h.stats().cost_frame < 4);
+    }
+
+    /// Security review 2026-12-04 (NEON-12): replacing the frame callback in a loop cannot grow
+    /// host memory without bound.
+    #[test]
+    fn replaced_callbacks_are_bounded() {
+        let (_h, mut c, itf) = cap(8, 8);
+        let func = itf.fns.iter().find(|f| f.name == "on_frame").unwrap();
+        let mut trapped = false;
+        for i in 0..10_000 {
+            if c.call(func, &[Value::I32(i)]).is_err() {
+                trapped = true;
+                break;
+            }
+        }
+        assert!(trapped);
+        assert!(c.take_releases(100_000).len() <= MAX_PENDING_RELEASES);
     }
 
     #[test]
