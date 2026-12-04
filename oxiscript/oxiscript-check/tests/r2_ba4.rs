@@ -29,7 +29,7 @@ fn still_rejected() {
     // mixed types: the declared `i32 | null` against an `i64`, a string against a number, two classes
     e0110("function f(x: i32 | null, y: i64): bool {\n  if (x === null) {\n    return x === y;\n  }\n  return false;\n}", 3);
     e0110("function f(x: string | null): bool {\n  if (x === null) {\n    return x === 5;\n  }\n  return false;\n}", 3);
-    e0110("class C {}\nclass D {}\nfunction f(x: C | null, y: D): bool {\n  if (x === null) {\n    return x !== y;\n  }\n  return false;\n}", 4);
+    e0110("class C {}\nclass D {}\nfunction f(x: C | null, y: D): bool {\n  if (x === null) {\n    return x !== y;\n  }\n  return false;\n}", 5);
     // no equality on a struct, narrowed null or not
     e0110("struct S { n: i32; }\nfunction f(x: S | null, y: S): bool {\n  if (x === null) {\n    return x === y;\n  }\n  return false;\n}", 4);
     // a non-null variable against a plain one of another type

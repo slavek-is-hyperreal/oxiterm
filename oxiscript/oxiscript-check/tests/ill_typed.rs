@@ -281,7 +281,7 @@ law l(log: Log) { log.write(1, "x"); true } //! E0125 E0125"#),
   return !a; //! E0128
 }"),
     ("index_with_wrong_type", r"function f(a: i32[]): i32 {
-  const i: i64 = 1;
+  const i: f64 = 1.0;
   return a[i]; //! E0100
 }"),
     ("string_index", r"function f(s: string): string {
