@@ -220,7 +220,7 @@ impl DataDecl {
 /// Lowercase or uppercase hex to bytes; `None` for an odd length or a non-hex digit.
 pub fn hex_decode(t: &str) -> Option<Vec<u8>> {
     let b = t.as_bytes();
-    if b.len() % 2 != 0 {
+    if !b.len().is_multiple_of(2) {
         return None;
     }
     let d = |c: u8| match c {

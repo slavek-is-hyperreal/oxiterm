@@ -16,10 +16,10 @@ fn constant_literals_of_every_scalar_type_equal_pushed_arrays() {
     let u8s = list((0..n).map(|i| (i * 5 % 256) as u32));
     let i16s = list((0..n).map(|i| i as i32 * 900 - 32768));
     let u16s = list((0..n).map(|i| (i * 1009 % 65536) as u32));
-    let i32s = list((0..n).map(|i| (i as i64 * 61_000_000 - 2_147_483_648)));
-    let u32s = list((0..n).map(|i| (i as u64 * 61_000_000)));
-    let i64s = list((0..n).map(|i| (i as i128 * 131_000_000_000_000_000 - 9_223_372_036_854_775_808)));
-    let u64s = list((0..n).map(|i| (i as u128 * 262_000_000_000_000_000)));
+    let i32s = list((0..n).map(|i| i as i64 * 61_000_000 - 2_147_483_648));
+    let u32s = list((0..n).map(|i| i as u64 * 61_000_000));
+    let i64s = list((0..n).map(|i| i as i128 * 131_000_000_000_000_000 - 9_223_372_036_854_775_808));
+    let u64s = list((0..n).map(|i| i as u128 * 262_000_000_000_000_000));
     let bools = list((0..n).map(|i| i % 3 == 0));
     let mut f64s: Vec<String> = (0..n).map(|i| format!("{}.25", i)).collect();
     f64s[3] = "-0.0".into();
@@ -79,8 +79,7 @@ export function main(log: Log): void {{
                 let (ty, vals) = rest.split_once(" = [").unwrap();
                 let vals = vals.trim_end_matches("];");
                 let pushes: String = vals.split(", ").map(|v| format!("a.push({v});")).collect::<Vec<_>>().join(" ");
-                let elem = ty.trim_end_matches("[]");
-                return format!("function mk_{name}(): {ty} {{ const a: {ty} = []; {pushes} return a; }}\nconst {name}: {ty} = mk_{name}();").replace("const a: ", "const a: ").replace(&format!("{elem}[] = []"), &format!("{elem}[] = []"));
+                return format!("function mk_{name}(): {ty} {{ const a: {ty} = []; {pushes} return a; }}\nconst {name}: {ty} = mk_{name}();");
             }
             l.to_string()
         })
