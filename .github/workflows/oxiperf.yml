@@ -9,7 +9,7 @@ name: OxiPerf
 # Runner noise is real (shared VMs): compare rows of the same run, not runs with each other.
 on:
   push:
-    branches: [ "perf/**" ]
+    branches: [ "perf/**", "release/**" ]
   workflow_dispatch:
     inputs:
       invocations:

@@ -8,6 +8,15 @@ Owner decisions collected on 2026-11-30 and 2026-12-01. They apply to the lead a
 * Locally only quick checks before pushing: the crate you changed (`cargo test -p <crate>`), `scripts/check-no-local-paths.sh`, `sites/build.sh --pages` for site changes.
 * Performance measurements (OxiPerf) run only on GitHub runners (`.github/workflows/oxiperf.yml`, branches `perf/<date>`), never locally. Compare rows of one run only: runners differ.
 
+## Branches: dev and main (owner 2026-12-04)
+
+- `dev` holds the current work. Every finished and gated piece of work (agent results, fixes, docs) is merged into `dev` and pushed. Nothing stays only on the local machine.
+- `main` holds releases only: what was released and tagged (`oxiscript-v*`, `v*`). It is the default branch, so visitors see the released state.
+- A release: branch `release/<version>` from `dev`, push it. The push runs the release tests: the full gate (`gate.yml`) and OxiPerf (`oxiperf.yml`). When both are green: merge `release/<version>` into `main`, tag on `main` (the tag starts `sites-deploy.yml` as before), merge `main` back into `dev`, delete `release/<version>`.
+- CI (`ci.yml`) runs on pushes to `main` and `dev`. The nightly fuzz workflows check out `dev` on their scheduled runs.
+- Exception: blog posts (`sites/blog/posts/**`) are committed to `main` directly, because the blog publishes from `main` (the `OxiBlog` environment allows only `main`), and then merged into `dev`.
+- Agents branch from `dev` and are merged into `dev`.
+
 ## Branch hygiene
 
 * **Local measurements at night only** (owner 2026-12-03). OxiPerf and the GPU measurements normally run on GitHub. Exception: while the owner sleeps (start after 02:00, done by 05:30) they may run on his machine under control: a quiet machine (load average below about 0.5, no builds or agents running, otherwise the night is skipped), runs pinned to cores, warm-up, medians and confidence intervals, load, CPU temperature and governor recorded at start and end (a noisy run is marked unreliable), GPU work headless only (never a window or the display), hard time limits, raw data outside the repository and only the numeric report committed. The same hardware every night makes nights comparable with each other, which GitHub runs are not.
