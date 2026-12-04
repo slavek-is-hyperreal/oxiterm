@@ -24,6 +24,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege (as in the other workflows); only the release job writes (the GitHub release).
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -32,14 +36,14 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v7
-    - uses: Swatinem/rust-cache@v2.9.3
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
     # oxiterm-server embeds the web client bundle with include_bytes!, and the bundle is
     # generated (gitignored), so it must be built before the workspace.
     - name: Install wasm target
       run: rustup target add wasm32-unknown-unknown
     - name: Install wasm-pack
-      uses: taiki-e/install-action@wasm-pack
+      uses: taiki-e/install-action@227955246ad60c3108fd48f0559ba9a647315c6e # wasm-pack
     - name: Build web client bundle
       run: |
         wasm-pack build --target web --release --out-dir ../oxiterm-server/assets/pkg oxiterm-web -- --no-default-features
@@ -64,7 +68,7 @@ jobs:
     - name: Install wasm32-wasip1 target
       run: rustup target add wasm32-wasip1
     - name: Install wasmtime
-      uses: taiki-e/install-action@v2
+      uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
       with:
         tool: wasmtime@51.0.0
     - name: Text pipeline determinism on wasm32 (wasmtime)
@@ -85,8 +89,8 @@ jobs:
       WGPU_BACKEND: vulkan
       OXI_GPU_REQUIRED: "1"
     steps:
-    - uses: actions/checkout@v7
-    - uses: Swatinem/rust-cache@v2.9.3
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         shared-key: gpu-release
     # oxiscript-wasm's build script compiles a wasm32 runtime blob, so the target must exist even here
@@ -119,7 +123,7 @@ jobs:
       run: cargo test --release -p oxiterm-gpu --test golden -- --test-threads=1 --nocapture
     - name: Upload rendered images
       if: always()
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: gpu-new-pngs
         path: oxiterm-gpu/tests/golden/*.new.png
@@ -129,12 +133,12 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || !inputs.coverage
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
     # Plain cargo-audit against the committed Cargo.lock: fails on vulnerabilities, reports
     # unmaintained crates as warnings. (rustsec/audit-check needed check-run write access and
     # failed with "Resource not accessible by integration" even with a clean audit.)
     - name: Install cargo-audit
-      uses: taiki-e/install-action@cargo-audit
+      uses: taiki-e/install-action@b8517f9c521584aa9e64a84b03c6b521dd042e55 # cargo-audit
     - name: Run audit
       run: cargo audit
     - name: No local machine paths in tracked files
@@ -148,18 +152,18 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.coverage
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v7
-    - uses: Swatinem/rust-cache@v2.9.3
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
     - name: Install wasm target
       run: rustup target add wasm32-unknown-unknown
     - name: Install wasm-pack
-      uses: taiki-e/install-action@wasm-pack
+      uses: taiki-e/install-action@227955246ad60c3108fd48f0559ba9a647315c6e # wasm-pack
     - name: Build web client bundle
       run: |
         wasm-pack build --target web --release --out-dir ../oxiterm-server/assets/pkg oxiterm-web -- --no-default-features
         wasm-pack build --target web --release --out-dir ../oxiterm-server/assets/pkg --out-name oxiterm_local oxiterm-web -- --features local
     - name: Install tarpaulin
-      uses: taiki-e/install-action@cargo-tarpaulin
+      uses: taiki-e/install-action@5b8c2c51adcb2afd7350326327ee85a932a74abf # cargo-tarpaulin
     - name: Run tarpaulin
       run: cargo tarpaulin --workspace --out xml
 
@@ -168,12 +172,14 @@ jobs:
     needs: [build, audit]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install wasm target
         run: rustup target add wasm32-unknown-unknown
       - name: Install wasm-pack
-        uses: taiki-e/install-action@wasm-pack
+        uses: taiki-e/install-action@227955246ad60c3108fd48f0559ba9a647315c6e # wasm-pack
       - name: Build web client bundle
         run: |
           wasm-pack build --target web --release --out-dir ../oxiterm-server/assets/pkg oxiterm-web -- --no-default-features
@@ -181,7 +187,7 @@ jobs:
       - name: Build
         run: cargo build --release
       - name: Create Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           files: |
             target/release/oxiterm-cli
