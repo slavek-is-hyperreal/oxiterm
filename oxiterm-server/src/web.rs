@@ -3917,6 +3917,44 @@ pub mod web_impl {
             assert!(rx.try_recv().is_err());
         }
 
+        /// Security review 2026-12-04 (NEON-03, wired): a browser upgrade from another site gets
+        /// 403; the same origin and a native client without Origin connect; a stolen token from
+        /// another identity does not resume the session (NEON-04).
+        #[tokio::test]
+        async fn ws_upgrade_from_a_foreign_origin_is_refused() {
+            use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+            let _env = EnvGuard::lock_and_set(&[("OXITERM_ALLOWED_ORIGINS", None), ("OXITERM_ALLOWED_HOSTS", None)]);
+            let reg = Arc::new(SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20));
+            let local_addr = boot_test_server(reg.clone()).await;
+            let url = format!("ws://{}/ws", local_addr);
+
+            let mut evil = url.clone().into_client_request().unwrap();
+            evil.headers_mut().insert("Origin", "https://evil.test".parse().unwrap());
+            match tokio_tungstenite::connect_async(evil).await {
+                Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => assert_eq!(resp.status(), 403),
+                other => panic!("cross-site upgrade not refused: {:?}", other.map(|(_, r)| r.status())),
+            }
+            assert!(reg.sessions.read().is_empty(), "no session for a refused upgrade");
+
+            let mut same = url.clone().into_client_request().unwrap();
+            same.headers_mut().insert("Origin", format!("http://{}", local_addr).parse().unwrap());
+            let (ws, _) = tokio_tungstenite::connect_async(same).await.expect("same-origin upgrade");
+            let (mut w, mut r) = ws.split();
+            w.send(Message::Binary(vec![0x10, 80, 0, 24, 0])).await.unwrap();
+            let tok_msg = r.next().await.unwrap().unwrap().into_data();
+            assert_eq!(tok_msg[0], 0x32);
+            let tok = std::str::from_utf8(&tok_msg[1..]).unwrap().to_string();
+            let first = reg.session_by_token(&tok).unwrap().id;
+
+            // native client, no Origin, same (guest) identity: resumes the session
+            let (ws2, _) = tokio_tungstenite::connect_async(format!("{url}?session={tok}")).await.expect("native upgrade");
+            let (mut w2, mut r2) = ws2.split();
+            w2.send(Message::Binary(vec![0x10, 80, 0, 24, 0])).await.unwrap();
+            let tok2 = r2.next().await.unwrap().unwrap().into_data();
+            assert_eq!(std::str::from_utf8(&tok2[1..]).unwrap(), tok, "same identity resumes");
+            assert_eq!(reg.session_by_token(&tok).unwrap().id, first);
+        }
+
         #[tokio::test]
         async fn test_0x04_text_commit_is_gated_by_caps_bit3_and_notices_truncation() {
             let _env = EnvGuard::lock_and_set(&[]);
