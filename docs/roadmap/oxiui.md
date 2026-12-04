@@ -142,7 +142,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Hover | done | 2026-11-29, 1dc6529 | Hover, sub-cell drag, pointer caret |
 | U.WebGPU | todo, measure first | — | Browser performance and GPU painter |
 | U.KernelDraw | idea | — | "Paint with this kernel" |
-| 7.2b | done (live console test pending) | 2026-12-03, fd97098 | OxiDE runner `oxide run page.thtml` |
+| 7.2b | done (live console test passed 2026-12-04) | 2026-12-03, fd97098 | OxiDE runner `oxide run page.thtml` |
 | 7.3 | todo | — | Android shell |
 | 7.4 | done | 2026-11-29, 1dc6529 | Touch, IME, visualViewport |
 | 7.5 | todo | — | Close Phase 7 |
@@ -239,7 +239,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 #### 7.2b OxiDE runner `oxide run page.thtml`
 - Scope: core in local mode on the Linux console without X11/Wayland: output through the 7.2 sink to `/dev/fb0` or DRM, keyboard/mouse/touch from evdev (none in the repo today; `grep evdev` in `oxiterm-fb` finds nothing), step-API loop, actions to an App Server (later a Unix socket). Raw TTY runner on `/dev/tty1`.
 - Gate: runs a demo page full screen in a VM or on spare hardware with the owner's OK (never by an agent on the owner's display, O-16); input mapping tested with recorded evdev events.
-- Depends: 7.1, 7.2 (done). Status: done, merged 2026-12-03 with its BAD ACTOR round ([report](../stages/7.2b/bad-actor-oxide-runner.md), OX-01..16 fixed); fbdev only, the DRM loop and the App Server socket are follow-ups; live console test with the owner pending). Docs: [oxide-runner.md](../oxide-runner.md). Sources: R2-46; R4-37; R1-75,79.
+- Depends: 7.1, 7.2 (done). Status: done, merged 2026-12-03 with its BAD ACTOR round ([report](../stages/7.2b/bad-actor-oxide-runner.md), OX-01..16 fixed); fbdev only, the DRM loop and the App Server socket are follow-ups; live console test on the netbook passed 2026-12-04, [report](../stages/7.2b/live-console-test.md)). Docs: [oxide-runner.md](../oxide-runner.md). Sources: R2-46; R4-37; R1-75,79.
 
 <a id="s-7-3"></a>
 #### 7.3 Android shell
