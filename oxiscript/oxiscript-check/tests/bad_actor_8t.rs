@@ -197,36 +197,88 @@ fn f18_local_struct_captures_outer_type_parameter() {
 }
 
 // F19 quadratic work in the number of parameters / type parameters / enum members
-fn time(src: String) -> f64 {
-    std::thread::Builder::new()
+fn cpu_now_secs() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    {
+        #[repr(C)]
+        struct Timespec {
+            tv_sec: i64,
+            tv_nsec: i64,
+        }
+        extern "C" {
+            fn clock_gettime(clk_id: std::ffi::c_int, tp: *mut Timespec) -> std::ffi::c_int;
+        }
+        const CLOCK_THREAD_CPUTIME_ID: std::ffi::c_int = 3;
+        let mut ts = Timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: `ts` is a valid, aligned out-pointer for `clock_gettime`.
+        if unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &raw mut ts) } == 0 {
+            return ts.tv_sec as f64 + (ts.tv_nsec as f64) * 1e-9;
+        }
+    }
+    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+
+fn median(mut samples: Vec<f64>) -> f64 {
+    samples.sort_by(f64::total_cmp);
+    samples[samples.len() / 2]
+}
+
+fn assert_linear(small: usize, gen: impl Fn(usize) -> String) {
+    // Serialize the timing tests against each other so parallel `cargo test` runs cannot contend
+    // on memory bandwidth or allocator/cache state while timing.
+    static TIMING_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    const SAMPLES: usize = 5;
+    let _guard = TIMING_GATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    // Measure on one 1 MiB-stack worker using per-thread CPU time on 64-bit Linux (so OS
+    // preemption on a loaded CI runner does not inflate wall-clock samples) with `Instant`
+    // fallback elsewhere. Warm up both sizes to fault in pages and warm allocator bins, then
+    // interleave 5 (small, 4*small) pairs and take the median so transient noise cannot skew the
+    // ratio. `small` is chosen per case so even the fast case runs for tens of milliseconds.
+    let small_src = gen(small);
+    let large_src = gen(small * 4);
+    let (a, b) = std::thread::Builder::new()
         .stack_size(1 << 20)
         .spawn(move || {
             let h = hosts();
-            let t = std::time::Instant::now();
-            std::hint::black_box(oxiscript_check::check_source(&src, &h));
-            t.elapsed().as_secs_f64()
+            let measure = |src: &str| {
+                let t0 = cpu_now_secs();
+                std::hint::black_box(oxiscript_check::check_source(src, &h));
+                (cpu_now_secs() - t0).max(0.0)
+            };
+            // Warmup both inputs before sampling.
+            let _ = measure(&small_src);
+            let _ = measure(&large_src);
+
+            let mut small_times = Vec::with_capacity(SAMPLES);
+            let mut large_times = Vec::with_capacity(SAMPLES);
+            for _ in 0..SAMPLES {
+                small_times.push(measure(&small_src));
+                large_times.push(measure(&large_src));
+            }
+            (median(small_times), median(large_times))
         })
         .unwrap()
         .join()
-        .unwrap()
-}
-fn assert_linear(gen: impl Fn(usize) -> String) {
-    let best = |n: usize| (0..3).map(|_| time(gen(n))).fold(f64::MAX, f64::min);
-    let (a, b) = (best(6_000), best(24_000));
-    // linear => ratio ~4, quadratic => ~16; generous margin for a loaded machine
+        .unwrap();
+    // linear => ratio ~4, quadratic => ~16; 9.0 keeps the quadratic detector intact with margin
+    // for a loaded CI runner.
     assert!(b / a.max(1e-4) < 9.0, "super-linear growth: {a:.4}s -> {b:.4}s for 4x the input");
 }
 #[test]
 fn f19_params_quadratic() {
-    assert_linear(|n| format!("function f({}): void {{}}", (0..n).map(|i| format!("a{i}: i32")).collect::<Vec<_>>().join(", ")));
+    assert_linear(6_000, |n| format!("function f({}): void {{}}", (0..n).map(|i| format!("a{i}: i32")).collect::<Vec<_>>().join(", ")));
 }
 #[test]
 fn f19b_type_params_quadratic() {
-    assert_linear(|n| format!("function f<{}>(): void {{}}", (0..n).map(|i| format!("T{i}")).collect::<Vec<_>>().join(", ")));
+    // Type parameter checking is lighter per item than value parameters/enum members, so use
+    // a larger baseline (10k -> 40k) to keep measurements around tens of milliseconds (~45 ms).
+    assert_linear(10_000, |n| format!("function f<{}>(): void {{}}", (0..n).map(|i| format!("T{i}")).collect::<Vec<_>>().join(", ")));
 }
 #[test]
 fn f19c_enum_members_quadratic() {
-    assert_linear(|n| format!("enum E: u32 {{ {} }}", (0..n).map(|i| format!("M{i}")).collect::<Vec<_>>().join(", ")));
+    assert_linear(6_000, |n| format!("enum E: u32 {{ {} }}", (0..n).map(|i| format!("M{i}")).collect::<Vec<_>>().join(", ")));
 }
 
 // F6b a law that writes through an element of a shared array
