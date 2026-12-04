@@ -115,7 +115,10 @@ function inline(site, lang, s) {
   out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, href) => {
-    const u = resolveLink(site, lang, href.replace(/&amp;/g, '&'));
+    const raw = href.replace(/&amp;/g, '&');
+    // only web, mail and in-site links: no javascript:, data: or other schemes in content (NEON-02 hardening)
+    if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(raw) && !/^(https?:|mailto:)/i.test(raw)) throw new Error(`link scheme not allowed: ${raw.slice(0, 40)}`);
+    const u = resolveLink(site, lang, raw);
     const ext = isExternal(u) && !u.startsWith(ORIGIN[site]);
     return `<a href="${esc(u)}"${ext ? ' rel="noopener"' : ''}>${text}</a>`;
   });
