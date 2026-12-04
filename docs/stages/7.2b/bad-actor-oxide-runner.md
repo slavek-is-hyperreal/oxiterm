@@ -60,7 +60,7 @@ tests also as i686 musl binaries).
   (`idle_runner_blocks_without_a_timeout`), which `DeviceFeed` turns into `poll(-1)`. Scripted realtime waits sleep in
   100 ms slices: 0 CPU ticks over 3 s on the netbook, `--max-secs 6` ended at 6.14 s, SIGTERM in 35 ms.
 
-## Needs the owner's live test on the netbook console
+## Needs the owner's live test on the netbook console (done 2026-12-04 with virtual input devices, see [live-console-test.md](live-console-test.md))
 
 The test user has no `input` group and no VT over SSH, so these were verified by reading the code and by unit tests only:
 
