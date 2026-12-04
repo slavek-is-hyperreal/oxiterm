@@ -15,12 +15,14 @@ import * as a from "std/array";
 import * as r from "std/result";
 import * as c from "std/collections";
 import * as dt from "std/date";
+import * as csv from "std/csv";
 
 export function test(x: f64): f64 {
   const _a = s.isEmpty("");
   const _b = a.isEmpty([1, 2]);
   const _c = r.isOk(Ok<i32, string>(1));
   const _d = dt.isLeapYear(2024);
+  const _e = csv.detectDelimiter("a,b\n1,2");
   return m.sqrt(m.abs(x)) + m.PI;
 }
 "#;
