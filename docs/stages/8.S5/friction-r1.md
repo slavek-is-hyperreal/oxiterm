@@ -21,7 +21,7 @@ shims and `oxiscript-abi/idl/`.
 | S5-R1-03 | levenshtein | checker message | low | shift count of the type width or more traps with an "index out of bounds" text |
 | S5-R1-04 | base64 (driver) | checker message | low | `xs.join(",")` gives no pointer to `std/array` `join` |
 | S5-R1-05 | hex, duration | checker message | low | `any` is a reserved word, also as a variable name |
-| S5-R1-06 | color (driver) | compiler limit | high | an array literal costs one Wasm local per element, 12000 per function and per module |
+| S5-R1-06 | color (driver) | compiler limit | high | an array literal costs one Wasm local per element, 12000 per function and per module (**resolved in R2**) |
 | S5-R1-07 | all | tooling | low | `host:log` cap on lines per run and bytes per line |
 | S5-R1-08 | duration | language feature | low | number text differs from JS for large values |
 | S5-R1-09 | color | missing std | low | `round` is ties-to-even, JS `Math.round` rounds halves up |
@@ -31,7 +31,7 @@ shims and `oxiscript-abi/idl/`.
 | S5-R1-13 | semver, duration, color | missing std | high | no regex in pure OxiScript; `rust:regex` is a linked crate with three functions |
 | S5-R1-14 | duration | missing std | high | no date or calendar type |
 | S5-R1-15 | semver | checker message | low | `f()?.field` is read as optional chaining |
-| S5-R1-16 | levenshtein | language feature | medium | unsigned integers cannot index an array |
+| S5-R1-16 | levenshtein | language feature | medium | unsigned integers cannot index an array (**resolved in R2**) |
 | S5-R1-17 | base64, hex, semver | performance | medium | `join`, `fill` and string building push one byte at a time |
 | S5-R1-18 | all | tooling | medium | a debug build runs the ports about 100 to 200 times slower than release |
 | S5-R1-19 | all | tooling | low | a run cannot say how much fuel it used |
@@ -106,6 +106,14 @@ shims and `oxiscript-abi/idl/`.
   `OXS-E0603: @init.globals: function needs 13003 Wasm locals; the limit is 12000`. The same literal returned from an
   ordinary `function` gives the same error for that function. In a module the limit is shared by **all** globals (two
   arrays of 9000 elements give 18005 locals in `@init.globals`), and the message names no source constant.
+* **Resolved in round R2 (2026-12-03):** a literal of 32 or more numbers or `bool`s (every element a literal, possibly negated)
+  lowers to the new IR op `array.const`: the bytes live in a `blob` declaration of the data segment and a fresh array is
+  copied from it (`memory.copy`) on every evaluation, so there is no Wasm local per element and the code does not grow with the
+  table. The 13 000-element global, two 9 000-element globals and a 40 000-element literal inside a function compile and run.
+  Measured on the colour test driver (183 KB of source, release build of `oxi`): Wasm 1 505 585 to 195 593 bytes, `oxi build`
+  0.33 s to 0.17 s, peak memory 44 MB to 29 MB; the colour port itself is unchanged (78 656 bytes) and the driver output is
+  byte-identical to `tests/expected.txt`. Limit that remains: a literal with a non-constant element (a variable, a call, a
+  string, an object) keeps one local per element. Tests: `oxiscript-lower/tests/r2_arrays.rs`, `oxiscript-ir/tests/blob.rs`.
 * Workaround used (in the generated test driver, not in a port): each input table is a function returning its literal
   (limit is per function), at most about 3000 elements each.
 * Proposed fix: lower array literals to a data segment or a loop of stores instead of one local per element (a table of
@@ -205,6 +213,11 @@ shims and `oxiscript-abi/idl/`.
 * Cost: noise in every table-lookup port (levenshtein, base64, color). Index by `u32` or `u8` loses nothing: the
   bounds check already rejects out-of-range values.
 * Proposed fix: allow any integer type as an index (a negative signed value still traps). Medium for readability.
+
+* **Resolved in round R2 (2026-12-03):** any integer type (`i8` to `i64`, `u8` to `u64`) indexes an array. A negative value, a
+  value beyond the array and an `i64`/`u64` value outside the `i32` range all trap `bounds` (nothing wraps into range). The
+  casts were removed from `std-preview/levenshtein` (9 places) and `std-preview/base64` (19 places); the differential tests
+  are unchanged. Tests: `oxiscript-lower/tests/r2_lang.rs`, `oxiscript-check/tests/r2_lang.rs`.
 
 ## S5-R1-17 `join`, `fill` and string building push one byte at a time
 

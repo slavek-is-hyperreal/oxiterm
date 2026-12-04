@@ -112,7 +112,7 @@ fn probe_widen_no_implicit_in_nullable_assignment_or_compound() {
         ("nullable_assign", "function f(x: i32, p: i64 | null): void {\n  let y: i64 | null = p;\n  y = x; //! E0100\n}"),
         ("nullable_arg", "function g(a: i64 | null): void {}\nfunction f(x: i32): void {\n  g(x); //! E0100\n}"),
         ("compound_array", "function f(a: i64[], n: i32): void {\n  a[0] += n; //! E0110\n}"),
-        ("index_position", "function f(a: i64[], u: u8): i64 {\n  return a[u]; //! E0100\n}"),
+        ("index_position", "function f(a: i64[], u: f32): i64 {\n  return a[u]; //! E0100\n}"),
         ("enum_to_int", "enum Color { Red, Green }\nfunction f(c: Color): i64 {\n  return c; //! E0100\n}"),
         ("iface_ret", "interface I { m(): i64; }\nclass C implements I { //! E0117\n  m(): i32 { return 1; }\n}"),
         ("iface_param", "interface J { m(x: i32): void; }\nclass D implements J { //! E0117\n  m(x: i64): void {}\n}"),

@@ -65,7 +65,8 @@ Floats print with Rust's shortest round-trip decimal (`-0.0`, `1e21`, `5e-324`);
 | Instruction | Operands -> result | Defined behaviour |
 |---|---|---|
 | `const c` | -> scalar | Constant must fit the result type (`i128` checked). |
-| `null` | -> `T?` (or a `ref` / `fn` type) | Null reference. A non-null `ref` or `fn` result type is the placeholder of a declaration without initialiser (`let x: T;`): the checker's definite assignment guarantees it is never read before it is assigned; releasing it is a no-op. |
+| `null` | -> `T?` | Null reference; the result type must be nullable (the verifier rejects `null` of a non-null `ref`, `fn`, `str` or array type). |
+| `uninit` | -> `ref T` / `fn` (non-null) | The placeholder of a declaration without initialiser (`let x: T;`): the zero reference. The checker's definite assignment guarantees it is never read before it is assigned; it is only released (a no-op) or overwritten. The verifier enforces the direct part: the result of `uninit` may only be an operand of `release`, a branch argument or the value of a `setfield` (the cell of a captured variable); any other use (a field read, `retain`, a call argument, `ret`) is rejected. The only way to make a null of a non-null reference type. |
 | `add sub mul` [.wrap/.sat] | `T,T -> T` (ints, floats; `ptr` for add/sub with .wrap) | Trap mode: overflow traps `overflow`; `.wrap` two's complement; `.sat` clamps (ints only). Floats: IEEE-754, round-to-nearest-even, **never fused** (no FMA contraction). |
 | `div` [.wrap] | `T,T -> T` | int: zero divisor traps `div_by_zero`; `MIN / -1` traps `overflow` (`.wrap`: `MIN`); rounds toward zero. float: IEEE. |
 | `rem` [.wrap] | int only | zero traps `div_by_zero`; `MIN % -1` traps `overflow` (`.wrap`: 0); sign of the dividend. |
@@ -100,6 +101,7 @@ Floats print with Rust's shortest round-trip decimal (`-0.0`, `1e21`, `5e-324`);
 | `str.slice s, lo, hi` | `str, i32, i32 -> str` | New owned string of the **byte** range `lo..hi`. Traps `bounds` if `lo < 0`, `hi > len` or `lo > hi`, and `bad_utf8` if `lo` or `hi` lies inside a code point (so the result is always valid UTF-8). `s` borrowed. |
 | `str.byte s, i` | `str, i32 -> u8` | Byte `i` of the string; traps `bounds` unless `0 <= i < len`. Pure scalar result, no ownership effect. |
 | `str.from_f64 x` | `f64 -> str` | New owned string with the shortest round-trip decimal text (`NaN`, `Infinity`, `-Infinity`; NaN payload and sign unobservable). Needs a runtime that implements `oxi_str_from_f64`: the 8.G Stub runtime traps `unreachable`; `oxiscript-rc` (8.M) implements `oxi_str_from_f64` (default feature `float-fmt`), linked into programs by stage `8.M-link` (`gemini-rtlink`). |
+| `array.const @b` | `-> [T]` | `T` a scalar (`bool`, `i8`..`u64`, `f32`, `f64`). New owned array whose contents are the bytes of the `blob @b = "hex"` declaration, in memory format (little endian, `bool` as `0`/`1`, floats as IEEE bits); the length is the blob size divided by the element size (the verifier requires a whole number, and `0`/`1` bytes for `bool`). A fresh array on every execution (the blob is a template; `memory.copy` from the data segment). Traps only `out_of_memory`. Emitted by the lowering for constant literals of 32 or more elements. |
 | `array.empty` | `-> [T]` | New owned array of length 0 for any element type, **including non-null references** (unlike `array.new`, which only exists for scalar and nullable elements and fills with zeros). Cannot trap except `out_of_memory`. |
 | `array.pop a` | `[T] -> T` | Removes and returns the last element; traps `bounds` on an empty array. The result is **owned**: the array's reference moves out to the result (no retain, no release of the element; the array's length drops by one). Unlike `array.get`, the result is not a borrow from `a`. |
 | `is_null x` | `T? -> bool` | |
@@ -127,7 +129,7 @@ Every SSA value of managed type carries a **static owned count** `c`, a non-nega
 | owned function parameter (`own`) | 1 |
 | borrowed function parameter | 0 |
 | block parameter of managed type | 1 (arguments passed to it are consumed) |
-| result of `alloc`, `clone`, `array.new`, `array.empty`, `array.pop`, `str.from_utf8`, `str.concat`, `str.slice`, `str.from_f64`, `closure.new`, `call`, `call_closure` | 1 |
+| result of `alloc`, `clone`, `array.new`, `array.const`, `array.empty`, `array.pop`, `str.from_utf8`, `str.concat`, `str.slice`, `str.from_f64`, `closure.new`, `call`, `call_closure` | 1 |
 | result of `getfield`, `array.get`, `global.get`, `str.const` | 0 (borrowed) |
 | result of `opt` / `unopt` | the operand's count, which moves (operand count becomes 0) |
 

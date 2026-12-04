@@ -95,6 +95,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 self.hold(a);
                 let i = self.expr(index);
                 let (av, iv) = (a.v?, i.v?);
+                let iv = self.index_i32(iv);
                 let ety = match self.fb.ty(av).clone() {
                     It::Array(e) => *e,
                     _ => It::I32,

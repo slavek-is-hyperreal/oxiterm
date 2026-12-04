@@ -31,10 +31,10 @@ function myers32(a: u32[], b: u32[]): i32 {
   let i = n;
   while (i > 0) {
     i--;
-    PEQ[a[i] as i32] = PEQ[a[i] as i32] | (1u32 << (i as u32));
+    PEQ[a[i]] = PEQ[a[i]] | (1u32 << (i as u32));
   }
   for (i = 0; i < m; i++) {
-    let eq = PEQ[b[i] as i32];
+    let eq = PEQ[b[i]];
     const xv = eq | mv;
     eq = eq | (((eq & pv) +% pv) ^ pv);
     mv = mv | ~(eq | pv);
@@ -52,7 +52,7 @@ function myers32(a: u32[], b: u32[]): i32 {
   i = n;
   while (i > 0) {
     i--;
-    PEQ[a[i] as i32] = 0u32;
+    PEQ[a[i]] = 0u32;
   }
   return sc;
 }
@@ -75,10 +75,10 @@ function myersX(b: u32[], a: u32[]): i32 {
     const start = j * 32;
     const vlen = (m < 32 ? m : 32) + start;
     for (let k = start; k < vlen; k++) {
-      PEQ[b[k] as i32] = PEQ[b[k] as i32] | (1u32 << ((k & 31) as u32));
+      PEQ[b[k]] = PEQ[b[k]] | (1u32 << ((k & 31) as u32));
     }
     for (let i = 0; i < n; i++) {
-      const eq = PEQ[a[i] as i32];
+      const eq = PEQ[a[i]];
       const sh = (i & 31) as u32;
       const pb = (phc[i / 32] >> sh) & 1u32;
       const mb = (mhc[i / 32] >> sh) & 1u32;
@@ -98,7 +98,7 @@ function myersX(b: u32[], a: u32[]): i32 {
       mv = ph & xv;
     }
     for (let k = start; k < vlen; k++) {
-      PEQ[b[k] as i32] = 0u32;
+      PEQ[b[k]] = 0u32;
     }
   }
   let mv: u32 = 0u32;
@@ -106,12 +106,12 @@ function myersX(b: u32[], a: u32[]): i32 {
   const start = j * 32;
   const vlen = (m - start < 32 ? m - start : 32) + start;
   for (let k = start; k < vlen; k++) {
-    PEQ[b[k] as i32] = PEQ[b[k] as i32] | (1u32 << ((k & 31) as u32));
+    PEQ[b[k]] = PEQ[b[k]] | (1u32 << ((k & 31) as u32));
   }
   let score = m;
   const top = ((m - 1) as u32) & 31u32;
   for (let i = 0; i < n; i++) {
-    const eq = PEQ[a[i] as i32];
+    const eq = PEQ[a[i]];
     const sh = (i & 31) as u32;
     const pb = (phc[i / 32] >> sh) & 1u32;
     const mb = (mhc[i / 32] >> sh) & 1u32;
@@ -133,7 +133,7 @@ function myersX(b: u32[], a: u32[]): i32 {
     mv = ph & xv;
   }
   for (let k = start; k < vlen; k++) {
-    PEQ[b[k] as i32] = 0u32;
+    PEQ[b[k]] = 0u32;
   }
   return score;
 }

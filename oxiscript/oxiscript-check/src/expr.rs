@@ -80,6 +80,16 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A `never` operand (a call that does not return, a path narrowed to `never` in unreachable code) where a
+    /// value of type `to` is used: record the coercion so that the lowering gives the context a dummy of that
+    /// type after the trap, instead of an operand of the wrong type (BAD ACTOR R2).
+    pub fn never_to(&mut self, e: &'a Expr, to: Ty) {
+        if to == NEVER || to == ERROR || to == VOID || to == NULL || self.mods[self.cm].out.coercions.contains_key(&e.id) {
+            return;
+        }
+        self.record_coercion(e.id, NEVER, to);
+    }
+
     pub fn record_coercion(&mut self, id: NodeId, from: Ty, to: Ty) {
         if from != to && from != ERROR && to != ERROR {
             self.mods[self.cm].out.coercions.insert(id, Coercion { from, to });
@@ -312,6 +322,11 @@ impl<'a> Checker<'a> {
         let t = self.expr_inner(e, exp);
         self.depth -= 1;
         self.set_ty(e.id, t);
+        if t == NEVER {
+            if let Some(x) = exp {
+                self.never_to(e, x);
+            }
+        }
         if matches!(self.tys.kind(t), TyKind::Adt(d, _) if self.kind_of(*d) == DefKind::Host) {
             self.note_effect(1);
             if self.in_law() {
@@ -483,6 +498,9 @@ impl<'a> Checker<'a> {
         for p in parts {
             if let TemplatePart::Expr(x) = p {
                 let t = self.expr(x, None);
+                if t == NEVER {
+                    self.never_to(x, STR);
+                }
                 let ok = matches!(self.tys.kind(t), TyKind::Num(_) | TyKind::Bool | TyKind::Str | TyKind::Error | TyKind::Never);
                 if !ok {
                     let s = self.show(t);
@@ -1052,6 +1070,22 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// BA-4: `x === y` where `x` is an local variable the flow analysis narrowed to `null` (not the literal `null`, not a field path) and `y`
+    /// has a plain comparable type `T`: the answer is the constant `false` (`!==`: `true`), and `y` is still evaluated.
+    fn null_vs_plain_ok(&mut self, l: Ty, r: Ty, lhs: &'a Expr, rhs: &'a Expr) -> bool {
+        let (nul, plain) = if l == NULL && r != NULL { (lhs, r) } else if r == NULL && l != NULL { (rhs, l) } else { return false };
+        // only a local variable: the lowering has no value for it (it reads nothing); a narrowed field read still
+        // has the declared field type there, so a field path keeps the old `OXS-E0110`
+        let nul = strip_paren(nul);
+        if !matches!(&nul.kind, ExprKind::Ident(_)) {
+            return false;
+        }
+        let Some(Res::Local(local)) = self.mods[self.cm].out.res.get(&nul.id).copied() else { return false };
+        // the comparison must have been legal before the narrowing: the declared `T | null` against `T`
+        let declared = self.mods[self.cm].out.locals[local.0 as usize].ty;
+        matches!(self.tys.kind(declared), TyKind::Nullable(_)) && self.eq_ok(declared, plain)
+    }
+
     fn lhs_leaf_chain(e: &'a Expr) -> Vec<&'a Expr> {
         // spine of left-nested binary operators, outermost first
         let mut v = vec![e];
@@ -1132,6 +1166,13 @@ impl<'a> Checker<'a> {
             let res = if acc == ERROR || rt == ERROR {
                 if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) { BOOL } else { ERROR }
             } else if acc == NEVER || rt == NEVER {
+                if acc == NEVER && rt != NEVER {
+                    if let Some(l) = lhs_e {
+                        self.never_to(l, rt);
+                    }
+                } else if rt == NEVER && acc != NEVER {
+                    self.never_to(rhs, acc);
+                }
                 if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) { BOOL } else { NEVER }
             } else if let Some(t) = self.binary_result(*op, acc, rt) {
                 if matches!(op, BinOp::Shl | BinOp::Shr) {
@@ -1337,10 +1378,15 @@ impl<'a> Checker<'a> {
             rt = self.expr(rhs, Some(lt));
         }
         let unconditional = (self.flow.clone(), self.flow.clone());
+        if lt == NEVER && rt != NEVER {
+            self.never_to(lhs, rt);
+        } else if rt == NEVER && lt != NEVER {
+            self.never_to(rhs, lt);
+        }
         if lt == ERROR || rt == ERROR || lt == NEVER || rt == NEVER {
             return unconditional;
         }
-        if !self.eq_ok(lt, rt) {
+        if !self.eq_ok(lt, rt) && !self.null_vs_plain_ok(lt, rt, lhs, rhs) {
             let (sl, sr) = (self.show(lt), self.show(rt));
             self.err("OXS-E0110", e.span, &[("op", Self::op_str(op)), ("lhs", &sl), ("rhs", &sr)]);
             return unconditional;
@@ -2079,7 +2125,8 @@ impl<'a> Checker<'a> {
         }
         let elem = match self.tys.kind(base).clone() {
             TyKind::Array(x) => {
-                if it != I32 && it != ERROR && it != NEVER {
+                let is_num_int = matches!(self.tys.kind(it), TyKind::Num(n) if is_int(*n));
+                if it != I32 && it != ERROR && it != NEVER && !is_num_int {
                     self.mismatch_fix(index, I32, it);
                 }
                 x

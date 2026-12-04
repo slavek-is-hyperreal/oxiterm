@@ -200,7 +200,46 @@ pub struct Import {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataDecl {
     pub name: String,
+    /// The string, or (when `raw`) the lowercase hex of arbitrary bytes.
     pub text: String,
+    /// A binary blob for `array.const` (printed `blob @n = "hex"`), not a string constant.
+    pub raw: bool,
+}
+
+impl DataDecl {
+    /// The bytes placed in the data segment.
+    pub fn bytes(&self) -> Vec<u8> {
+        if self.raw {
+            hex_decode(&self.text).unwrap_or_default()
+        } else {
+            self.text.as_bytes().to_vec()
+        }
+    }
+}
+
+/// Lowercase or uppercase hex to bytes; `None` for an odd length or a non-hex digit.
+pub fn hex_decode(t: &str) -> Option<Vec<u8>> {
+    let b = t.as_bytes();
+    if !b.len().is_multiple_of(2) {
+        return None;
+    }
+    let d = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    };
+    b.chunks(2).map(|p| Some(d(p[0])? << 4 | d(p[1])?)).collect()
+}
+
+/// Bytes to lowercase hex.
+pub fn hex_encode(b: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut s = String::with_capacity(b.len() * 2);
+    for x in b {
+        let _ = write!(s, "{x:02x}");
+    }
+    s
 }
 
 /// Module-level mutable state (module-local: it resets on reload).
@@ -402,6 +441,10 @@ pub enum Op {
     Const(Const),
     /// The null value of an `Opt` result type.
     Null,
+    /// The placeholder of a declaration without initialiser (`let x: T;`) of a non-null `Ref` or `Fn` type: the
+    /// zero reference. The lowering guarantees (definite assignment) that it is only ever released or overwritten,
+    /// never read through; releasing it is a no-op. Only this op may produce a null of a non-null reference type.
+    Uninit,
     Bin {
         op: BinOp,
         ovf: Ovf,
@@ -544,6 +587,12 @@ pub enum Op {
     },
     /// New empty array (`len 0`, owned) of any element type, including non-null references.
     ArrayEmpty,
+    /// New owned array of a scalar element type whose contents are the bytes of the `blob` declaration `data`, in
+    /// the in-memory element format (little endian, `bool` as one byte `0` or `1`, floats as their IEEE bits).
+    /// A fresh array on every execution (the blob is only the template); traps `out_of_memory` like `array.new`.
+    ArrayConst {
+        data: String,
+    },
     /// Remove and return the last element (traps `bounds` when empty); the result is
     /// **owned** (the array's reference moves out).
     ArrayPop {
@@ -637,7 +686,8 @@ impl Op {
             | Op::StrSlice { .. }
             | Op::StrByte { .. }
             | Op::ArrayPop { .. }
-            | Op::ArrayEmpty => true,
+            | Op::ArrayEmpty
+            | Op::ArrayConst { .. } => true,
             Op::Unopt { .. } | Op::Load { .. } | Op::Store { .. } => true,
             Op::Call { .. } | Op::CallClosure { .. } | Op::Intrinsic { .. } | Op::Clone { .. } => {
                 true
@@ -661,6 +711,7 @@ impl Op {
                 | Op::StrFromF64 { .. }
                 | Op::StrFromF32 { .. }
                 | Op::ArrayEmpty
+                | Op::ArrayConst { .. }
         )
     }
 
@@ -670,8 +721,10 @@ impl Op {
         match self {
             Op::Const(_)
             | Op::Null
+            | Op::Uninit
             | Op::Alloc(_)
             | Op::StrConst { .. }
+            | Op::ArrayConst { .. }
             | Op::GlobalGet { .. }
             | Op::ArrayEmpty => {
                 vec![]
@@ -717,8 +770,10 @@ impl Op {
         match self {
             Op::Const(_)
             | Op::Null
+            | Op::Uninit
             | Op::Alloc(_)
             | Op::StrConst { .. }
+            | Op::ArrayConst { .. }
             | Op::GlobalGet { .. }
             | Op::ArrayEmpty => {
                 vec![]

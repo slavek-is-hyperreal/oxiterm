@@ -6,6 +6,9 @@ use crate::fx::{strip, AssignScan, Fx, Key, Opnd, Slot, THIS_FIELD};
 use oxiscript_check::{Builtin, DefId, DefKind, Discr, LocalId, ParamId, Res, Ty, TyKind};
 use oxiscript_ir::{BinOp as IB, CmpOp, Const, FieldRef, Op, Ovf, Terminator, Ty as It, TypeRef, UnOp as IU, ValueId};
 use oxiscript_syntax::visit::Visitor;
+/// Array literals of at least this many constants lower to `array.const`.
+const ARRAY_CONST_MIN: usize = 32;
+
 use oxiscript_syntax::{BinOp, Expr, ExprKind, LitKind, ObjectField, TemplatePart, UnOp};
 
 impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
@@ -348,9 +351,13 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 if matches!(self.res_of(e.id), Some(Res::This(_))) && self.ctor.as_ref().is_some_and(|c| c.materialised.is_none()) {
                     self.materialise_ctor_this();
                 }
+                let actual = self.ty_of(e.id);
+                let ac = self.cty(actual);
+                if matches!(self.kind(ac), TyKind::Never) {
+                    return self.narrowed_path_value(actual).unwrap_or_else(Opnd::void);
+                }
                 let o = self.read_local(l);
                 let declared = self.local_info(l).ty;
-                let actual = self.ty_of(e.id);
                 let declared = self.cty(declared);
                 let actual_c = self.cty(actual);
                 if matches!(self.kind(actual_c), TyKind::Null) && matches!(self.kind(declared), TyKind::Nullable(_)) {
@@ -365,6 +372,23 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 self.unsupported("this identifier", e.span);
                 Opnd::void()
             }
+        }
+    }
+
+    /// A path whose flow type is exactly `null` (`None`'s counterpart: a void operand, the typed null of the
+    /// nullable context) or `never` (the code is unreachable: trap and continue in a dead block; a coercion the
+    /// checker recorded supplies a dummy of the type the context needs).
+    fn narrowed_path_value(&mut self, actual: Ty) -> Option<Opnd> {
+        let c = self.cty(actual);
+        match self.kind(c) {
+            TyKind::Null => Some(Opnd::void()),
+            TyKind::Never => {
+                if !self.dead {
+                    self.terminate(Terminator::Trap(oxiscript_ir::TrapKind::Unreachable));
+                }
+                Some(Opnd::void())
+            }
+            _ => None,
         }
     }
 
@@ -495,9 +519,55 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
 
     // ------------------------------------------------------------------ arrays and objects
 
+    /// The in-memory bytes of one constant element (a number or `bool` literal, possibly negated) of scalar IR
+    /// type `et`, or `None` when the element is anything else.
+    fn const_elem_bytes(x: &Expr, et: &It, out: &mut Vec<u8>) -> Option<()> {
+        let (neg, lit) = match &strip(x).kind {
+            ExprKind::Unary { op: UnOp::Neg, expr } => match &strip(expr).kind {
+                ExprKind::Lit(l) => (true, l),
+                _ => return None,
+            },
+            ExprKind::Lit(l) => (false, l),
+            _ => return None,
+        };
+        let f64_bits = |v: f64| v.to_bits().to_le_bytes();
+        match (&lit.kind, et) {
+            (LitKind::Bool(b), It::Bool) if !neg => out.push(u8::from(*b)),
+            (LitKind::Int { value, .. }, t) if t.is_int() => {
+                let v = if neg { -(*value as i128) } else { *value as i128 };
+                let n = (t.bits()? / 8) as usize;
+                out.extend_from_slice(&(v as u64).to_le_bytes()[..n]);
+            }
+            (LitKind::Int { value, .. }, It::F64) => out.extend_from_slice(&f64_bits(if neg { -(*value as f64) } else { *value as f64 })),
+            (LitKind::Int { value, .. }, It::F32) => out.extend_from_slice(&(if neg { -(*value as f32) } else { *value as f32 }).to_bits().to_le_bytes()),
+            (LitKind::Float { text, .. }, It::F64) => {
+                let f: f64 = text.parse().unwrap_or(0.0);
+                out.extend_from_slice(&f64_bits(if neg { -f } else { f }));
+            }
+            (LitKind::Float { text, .. }, It::F32) => {
+                let f: f32 = text.parse().unwrap_or(0.0);
+                out.extend_from_slice(&(if neg { -f } else { f }).to_bits().to_le_bytes());
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
     fn array_lit(&mut self, e: &Expr, xs: &[Expr]) -> Opnd {
         let t = self.ty_of(e.id);
         let at = self.lw.repr(t).unwrap_or(It::Array(Box::new(It::I32)));
+        // a literal of many numbers or bools is a template in the data segment (`array.const`): one Wasm local
+        // per element would hit the function limit (OXS-E0603), and the code would grow with every element
+        if xs.len() >= ARRAY_CONST_MIN {
+            if let It::Array(et) = &at {
+                let mut bytes = Vec::new();
+                if (et.is_int() || matches!(**et, It::Bool | It::F32 | It::F64)) && xs.iter().all(|x| Self::const_elem_bytes(x, et, &mut bytes).is_some()) {
+                    let data = self.lw.blob_data(&bytes);
+                    let arr = self.fb.emit1(Op::ArrayConst { data }, at);
+                    return Opnd::owned(arr);
+                }
+            }
+        }
         let arr = self.fb.emit1(Op::ArrayEmpty, at);
         self.hold(Opnd::owned(arr));
         for x in xs {
@@ -754,6 +824,11 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             Some(Res::Field { owner, index }) => {
                 let declared = self.field_decl_ty(obj, owner, index);
                 let actual = self.ty_of(e.id);
+                // a field path narrowed to exactly `null` (or to `never`, in unreachable code) reads nothing: it
+                // behaves like a local narrowed the same way (paths have no side effects)
+                if let Some(o) = self.narrowed_path_value(actual) {
+                    return o;
+                }
                 // virtual `this` of a constructor
                 if self.is_ctor_this(obj) {
                     let o = self.read_key(THIS_FIELD | index, true);
@@ -955,6 +1030,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         }
         let idx = self.expr(index);
         let Some(iv) = idx.v else { return Opnd::void() };
+        let iv = self.index_i32(iv);
         if !simple {
             self.unhold(arr);
         }
@@ -969,6 +1045,26 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         self.drop_o(arr);
         self.flush_pending();
         Opnd::owned(v)
+    }
+
+    /// An array index of any integer type as the `i32` the IR array ops take. A value that is not a valid
+    /// `i32` index (negative, or beyond `i32` for a 64-bit type) becomes `-1`, which the bounds check
+    /// traps like any out-of-range index; nothing wraps into range.
+    pub(crate) fn index_i32(&mut self, iv: ValueId) -> ValueId {
+        let t = self.fb.ty(iv).clone();
+        match t {
+            It::I32 => iv,
+            It::I64 | It::U64 => {
+                let v = if t == It::U64 { self.fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: iv }, It::I64) } else { iv };
+                let w = self.fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: v }, It::I32);
+                let back = self.fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: w }, It::I64);
+                let same = self.fb.emit1(Op::Cmp { op: CmpOp::Eq, a: back, b: v }, It::Bool);
+                let bad = self.fb.emit1(Op::Const(Const::Int(-1)), It::I32);
+                self.fb.emit1(Op::Select { cond: same, a: w, b: bad }, It::I32)
+            }
+            It::I8 | It::I16 | It::U8 | It::U16 | It::U32 => self.fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: iv }, It::I32),
+            _ => iv,
+        }
     }
 
     fn optional_index(&mut self, e: &Expr, obj: &Expr, index: &Expr) -> Opnd {
@@ -987,6 +1083,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             let idx = fx.expr(index);
             fx.unhold(un);
             let iv = idx.val();
+            let iv = fx.index_i32(iv);
             let et = match fx.fb.ty(uv).clone() {
                 It::Array(el) => *el,
                 _ => It::I32,
@@ -1176,7 +1273,12 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 return r;
             }
         }
-        let (Some(av), Some(bv)) = (a.v, b.v) else {
+        // a `never` result (an operand that does not return): unreachable, the coercion of the context
+        // supplies a dummy of the type it needs
+        let et = self.ty_of(e.id);
+        let et = self.cty(et);
+        let never = matches!(self.kind(et), TyKind::Never);
+        let (Some(av), Some(bv), false) = (a.v, b.v, never) else {
             self.drop_o(a);
             self.drop_o(b);
             return Opnd::void();

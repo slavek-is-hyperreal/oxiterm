@@ -109,6 +109,8 @@ pub(crate) struct SwitchPlan {
     pub rows: Vec<Pat>,
     pub narrow: Vec<Option<(u32, Ty)>>,
     pub has_default: bool,
+    /// `enum | null` / `bool | null`: the inner values the labels name (BA-5), for the E0101 text
+    pub nn_seen: HashSet<u32>,
 }
 
 impl<'a> Checker<'a> {
@@ -686,6 +688,8 @@ impl<'a> Checker<'a> {
         let mut seen: HashSet<u32> = HashSet::new();
         let mut seen_keys: HashSet<String> = HashSet::new();
         let mut has_default = false;
+        // BA-5: the non-null values of an `enum | null` / `bool | null` scrutinee that the labels name
+        let mut nn_seen: HashSet<u32> = HashSet::new();
         for (exprs, is_default) in clauses {
             let mut ls = Vec::new();
             for l in *exprs {
@@ -770,6 +774,9 @@ impl<'a> Checker<'a> {
                         let inner = sc.inner.unwrap_or(ERROR);
                         if matches!(&strip_paren(l).kind, ExprKind::Lit(x) if matches!(x.kind, LitKind::Null)) {
                             self.expr(l, None);
+                            if !seen_keys.insert("null".to_string()) {
+                                self.err("OXS-E0116", l.span, &[("detail", "Duplicate case label null")]);
+                            }
                             rows.push(Pat::Ctor(0, vec![]));
                             ls.push(CaseLabel::Null);
                         } else {
@@ -778,6 +785,23 @@ impl<'a> Checker<'a> {
                             if let Some(k) = Self::lit_key(l) {
                                 if !seen_keys.insert(k) {
                                     self.err("OXS-E0116", l.span, &[("detail", "Duplicate case label")]);
+                                }
+                            }
+                            if t == inner {
+                                match (self.tys.kind(inner).clone(), &strip_paren(l).kind) {
+                                    (TyKind::Bool, ExprKind::Lit(x)) => {
+                                        if let LitKind::Bool(b) = x.kind {
+                                            nn_seen.insert(u32::from(b));
+                                        }
+                                    }
+                                    (TyKind::Adt(d, _), _) if self.kind_of(d) == DefKind::Enum => {
+                                        if let Some(Res::EnumMember { def, index }) = self.mods[self.cm].out.res.get(&strip_paren(l).id).copied() {
+                                            if def == d && !nn_seen.insert(index) {
+                                                self.err("OXS-E0116", l.span, &[("detail", "Duplicate case label")]);
+                                            }
+                                        }
+                                    }
+                                    _ => {}
                                 }
                             }
                             ls.push(CaseLabel::Value);
@@ -808,6 +832,17 @@ impl<'a> Checker<'a> {
                 rows.push(Pat::Wild);
             }
             labels.push(ls);
+        }
+        if sc.kind == SwitchKind::Nullable {
+            let inner = sc.inner.unwrap_or(ERROR);
+            let total = match self.tys.kind(inner).clone() {
+                TyKind::Bool => 2,
+                TyKind::Adt(d, _) if self.kind_of(d) == DefKind::Enum => self.enums.get(&d).map_or(u32::MAX, |s| s.members.len() as u32),
+                _ => u32::MAX,
+            };
+            if total != u32::MAX && nn_seen.len() as u32 == total {
+                rows.push(Pat::Ctor(1, vec![]));
+            }
         }
         // narrowing per clause
         let mut narrow = Vec::new();
@@ -848,7 +883,7 @@ impl<'a> Checker<'a> {
             };
             narrow.push(n);
         }
-        SwitchPlan { labels, rows, narrow, has_default }
+        SwitchPlan { labels, rows, narrow, has_default, nn_seen }
     }
 
     pub(crate) fn switch_exhaustive(&mut self, sc: &SwitchScrut, plan: &SwitchPlan, span: Span, required: bool, stmt_close: Option<Span>) -> bool {
@@ -873,7 +908,25 @@ impl<'a> Checker<'a> {
                 (ColSig::Finite(names.len() as u32), names)
             }
             SwitchKind::Bool => (ColSig::Finite(2), vec!["false".into(), "true".into()]),
-            SwitchKind::Nullable => (ColSig::Finite(2), vec!["null".into(), "non-null values".into()]),
+            SwitchKind::Nullable => {
+                // BA-5: name the inner `enum` members or `bool` values that no label covers
+                let inner = sc.inner.unwrap_or(ERROR);
+                let all: Option<Vec<String>> = match self.tys.kind(inner).clone() {
+                    TyKind::Bool => Some(vec!["false".into(), "true".into()]),
+                    TyKind::Adt(d, _) if self.kind_of(d) == DefKind::Enum => {
+                        self.enums.get(&d).map(|s| s.members.iter().map(|(n, _)| format!("{}.{n}", self.defs[d.0 as usize].info.name)).collect())
+                    }
+                    _ => None,
+                };
+                let non_null = match all {
+                    Some(all) => {
+                        let miss: Vec<String> = all.into_iter().enumerate().filter(|(i, _)| !plan.nn_seen.contains(&(*i as u32))).map(|(_, n)| n).collect();
+                        if miss.is_empty() { "non-null values".to_string() } else { miss.join(", ") }
+                    }
+                    None => "non-null values".to_string(),
+                };
+                (ColSig::Finite(2), vec!["null".into(), non_null])
+            }
             SwitchKind::Int | SwitchKind::Str => (ColSig::Infinite, vec![]),
         };
         self.finish_exhaust(&plan.rows, sig, &names, sc, span, required, stmt_close)

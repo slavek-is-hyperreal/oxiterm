@@ -161,7 +161,8 @@ impl Layout {
         let mut data_ix = HashMap::new();
         for (i, d) in m.data.iter().enumerate() {
             align_to(&mut seg, 8);
-            let len = u32::try_from(d.text.len())
+            let bytes = d.bytes();
+            let len = u32::try_from(bytes.len())
                 .map_err(|_| Diagnostic::new(E_LIMIT, "string constant too large", None))?;
             let payload = layout::checked_string_payload_size(len)
                 .ok_or_else(|| Diagnostic::new(E_LIMIT, "string constant too large", None))?;
@@ -172,7 +173,7 @@ impl Layout {
             data_ix.insert(d.name.clone(), i);
             seg.extend_from_slice(&len.to_le_bytes());
             seg.extend_from_slice(&0u32.to_le_bytes());
-            seg.extend_from_slice(d.text.as_bytes());
+            seg.extend_from_slice(&bytes);
             seg.push(0);
             let used = layout::object_alloc_size(payload).unwrap_or(0) - HEADER_SIZE;
             while (seg_addr(base, &seg)? - at) < used {

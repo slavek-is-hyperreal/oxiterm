@@ -550,6 +550,48 @@ impl<'a> Verifier<'a> {
             }
         }
 
+        // BA-R2-03: the `uninit` placeholder is never read. Its result may only be released (the first assignment
+        // drops the placeholder), passed on as a branch argument (the variable's slot at a join) or written as a field
+        // value (the cell of a captured variable, overwritten before any read); any other use (a field read, a call
+        // argument, a retain, a return) reads through the zero reference.
+        let uninit: HashSet<ValueId> = f
+            .blocks
+            .iter()
+            .flat_map(|b| b.insts.iter())
+            .filter(|i| matches!(i.op, Op::Uninit))
+            .flat_map(|i| i.results.iter().copied())
+            .collect();
+        if !uninit.is_empty() {
+            for b in &f.blocks {
+                for inst in &b.insts {
+                    if matches!(inst.op, Op::Release { .. }) {
+                        continue;
+                    }
+                    // the value of a field write is moved, not read (the cell of a captured `let x: T;`)
+                    let read = match &inst.op {
+                        Op::SetField { obj, .. } => vec![*obj],
+                        op => op.operands(),
+                    };
+                    for v in read {
+                        if uninit.contains(&v) {
+                            self.e(format!("block `{}`: the `uninit` placeholder %{} is read", b.label, f.value(v).name));
+                        }
+                    }
+                }
+                let read = match &b.term {
+                    Terminator::Ret(vs) => vs.clone(),
+                    Terminator::BrIf { cond, .. } => vec![*cond],
+                    Terminator::Switch { value, .. } => vec![*value],
+                    Terminator::Br(_) | Terminator::Trap(_) => vec![],
+                };
+                for v in read {
+                    if uninit.contains(&v) {
+                        self.e(format!("block `{}`: the `uninit` placeholder %{} is read", b.label, f.value(v).name));
+                    }
+                }
+            }
+        }
+
         // dominators: Cooper-Harvey-Kennedy over reverse postorder (linear memory)
         let n = f.blocks.len();
         let succs: Vec<Vec<usize>> = f
@@ -879,9 +921,14 @@ impl<'a> Verifier<'a> {
             }
             Op::Null => {
                 want_results!(1);
-                // a managed non-null type is the placeholder of `let x: T;` (never read before it is assigned)
-                if !matches!(ty(&res[0]), Ty::Opt(_) | Ty::Ref(_) | Ty::Fn(_)) {
-                    self.e(format!("{ctx}: `null` needs a nullable or reference result type"));
+                if !matches!(ty(&res[0]), Ty::Opt(_)) {
+                    self.e(format!("{ctx}: `null` needs a nullable result type (a declaration placeholder is `uninit`)"));
+                }
+            }
+            Op::Uninit => {
+                want_results!(1);
+                if !matches!(ty(&res[0]), Ty::Ref(_) | Ty::Fn(_)) {
+                    self.e(format!("{ctx}: `uninit` needs a non-null `ref` or `fn` result type"));
                 }
             }
             Op::Bin { op, ovf, a, b: bb } => {
@@ -1152,11 +1199,43 @@ impl<'a> Verifier<'a> {
             }
             Op::StrConst { data } => {
                 want_results!(1);
-                if !self.m.data.iter().any(|d| &d.name == data) {
-                    self.e(format!("{ctx}: unknown data @{data}"));
+                match self.m.data.iter().find(|d| &d.name == data) {
+                    None => self.e(format!("{ctx}: unknown data @{data}")),
+                    Some(d) if d.raw => self.e(format!("{ctx}: @{data} is a blob, not a string")),
+                    Some(_) => {}
                 }
                 if ty(&res[0]) != Ty::Str {
                     self.e(format!("{ctx}: str.const yields str"));
+                }
+            }
+            Op::ArrayConst { data } => {
+                want_results!(1);
+                let rt = ty(&res[0]);
+                let esz = match &rt {
+                    Ty::Array(e) => match &**e {
+                        Ty::Bool | Ty::I8 | Ty::U8 => Some(1usize),
+                        Ty::I16 | Ty::U16 => Some(2),
+                        Ty::I32 | Ty::U32 | Ty::F32 => Some(4),
+                        Ty::I64 | Ty::U64 | Ty::F64 => Some(8),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(esz) = esz else {
+                    self.e(format!("{ctx}: array.const yields an array of a scalar element type"));
+                    return;
+                };
+                match self.m.data.iter().find(|d| &d.name == data) {
+                    Some(d) if d.raw => {
+                        let b = d.bytes();
+                        if b.len() % esz != 0 || b.len() / esz > i32::MAX as usize {
+                            self.e(format!("{ctx}: blob @{data} is not a whole number of {esz}-byte elements"));
+                        } else if rt == Ty::Array(Box::new(Ty::Bool)) && b.iter().any(|x| *x > 1) {
+                            self.e(format!("{ctx}: blob @{data} holds a bool byte other than 0 or 1"));
+                        }
+                    }
+                    Some(_) => self.e(format!("{ctx}: @{data} is a string, not a blob")),
+                    None => self.e(format!("{ctx}: unknown blob @{data}")),
                 }
             }
             Op::StrLen { s } => {

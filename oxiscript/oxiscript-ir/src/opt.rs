@@ -126,7 +126,7 @@ impl<'a> Model<'a> {
                             parent[r.0 as usize] = val.0;
                         }
                     }
-                    Op::Null | Op::StrConst { .. } => {
+                    Op::Null | Op::Uninit | Op::StrConst { .. } => {
                         for r in &i.results {
                             immortal[r.0 as usize] = true;
                         }
@@ -240,6 +240,7 @@ impl<'a> Model<'a> {
             | Op::Clone { .. }
             | Op::ArrayNew { .. }
             | Op::ArrayEmpty
+            | Op::ArrayConst { .. }
             | Op::ArrayPop { .. }
             | Op::StrFromUtf8 { .. }
             | Op::StrConcat { .. }

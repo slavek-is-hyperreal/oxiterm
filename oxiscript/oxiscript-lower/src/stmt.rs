@@ -210,9 +210,9 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             }
             It::Array(_) => Some(self.fb.emit1(Op::ArrayEmpty, t.clone())),
             It::Opt(_) => Some(self.fb.emit1(Op::Null, t.clone())),
-            // a non-null reference or closure: a null of that type, which definite assignment guarantees is
-            // never read (the placeholder is released by the first assignment; releasing null is a no-op)
-            x if x.is_managed() => Some(self.fb.emit1(Op::Null, x.clone())),
+            // a non-null reference or closure: the `uninit` placeholder, which definite assignment guarantees is
+            // never read (it is released by the first assignment; releasing the zero reference is a no-op)
+            x if x.is_managed() => Some(self.fb.emit1(Op::Uninit, x.clone())),
             x => Some(self.dummy(x)),
         }
     }
