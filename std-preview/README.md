@@ -17,6 +17,10 @@ differential tests below. Use a port by copying its `.oxs` file next to your pro
 | [`semver/`](semver/) | semver (core) | 7.8.6 | ISC | R1 |
 | [`duration/`](duration/) | iso8601-duration | 2.2.0 | MIT | R1 |
 | [`stackblur/`](stackblur/) | stackblur-canvas (RGBA blur) | 3.0.1 | MIT | R1 |
+| [`snarkdown/`](snarkdown/) | snarkdown | 2.0.0 | MIT | R2 |
+| [`dayjs/`](dayjs/) | dayjs (UTC core) | 1.11.13 | MIT | R2 |
+| [`csv/`](csv/) | papaparse (text parse/unparse) | 5.4.1 | MIT | R2 |
+| [`jsonpatch/`](jsonpatch/) | fast-json-patch | 3.1.1 | MIT | R2 |
 
 Only MIT, Apache-2.0, BSD, zlib, ISC and 0BSD originals are ported. The upstream licence text sits next to the code it
 covers (`<port>/upstream/LICENSE*`), and each port's README names the upstream URL, the npm version and the upstream commit.

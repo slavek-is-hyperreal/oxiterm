@@ -1,0 +1,1174 @@
+// Port of fast-json-patch 3.1.1 (MIT, Joachim Wester). See upstream/ and README.md.
+// Implements RFC 6901 (JSON Pointer), RFC 6902 (applyPatch / applyOperation / validate),
+// and compare() over an explicit OxiScript `JsonValue` discriminated union.
+
+import { Map } from "std/collections";
+import { abs, isNaN } from "std/math";
+import { byteAt, fromCodePoint, parseFloat, parseInt, replaceAll, split } from "std/string";
+
+export type JsonValue =
+  | { kind: "null" }
+  | { kind: "bool"; value: bool }
+  | { kind: "number"; value: f64 }
+  | { kind: "string"; value: string }
+  | { kind: "array"; items: JsonValue[] }
+  | { kind: "object"; entries: Map<string, JsonValue> };
+
+export function jNull(): JsonValue {
+  return { kind: "null" };
+}
+
+export function jBool(v: bool): JsonValue {
+  return { kind: "bool", value: v };
+}
+
+export function jNum(v: f64): JsonValue {
+  return { kind: "number", value: v };
+}
+
+export function jStr(v: string): JsonValue {
+  return { kind: "string", value: v };
+}
+
+export function jArr(items: JsonValue[]): JsonValue {
+  return { kind: "array", items: items };
+}
+
+export function jObj(): JsonValue {
+  return { kind: "object", entries: new Map<string, JsonValue>() };
+}
+
+export type PatchOp =
+  | { kind: "add"; path: string; value: JsonValue }
+  | { kind: "remove"; path: string }
+  | { kind: "replace"; path: string; value: JsonValue }
+  | { kind: "move"; from: string; path: string }
+  | { kind: "copy"; from: string; path: string }
+  | { kind: "test"; path: string; value: JsonValue };
+
+export struct PatchError {
+  name: string;
+  message: string;
+  index: i32;
+}
+
+export struct OpResult {
+  newDocument: JsonValue;
+  removed: JsonValue | null;
+  test: bool | null;
+}
+
+export struct PatchResult {
+  newDocument: JsonValue;
+  results: OpResult[];
+}
+
+export function escapePathComponent(path: string): string {
+  if (!path.includes("/") && !path.includes("~")) {
+    return path;
+  }
+  return replaceAll(replaceAll(path, "~", "~0"), "/", "~1");
+}
+
+export function unescapePathComponent(path: string): string {
+  if (!path.includes("~")) {
+    return path;
+  }
+  return replaceAll(replaceAll(path, "~1", "/"), "~0", "~");
+}
+
+export function isInteger(str: string): bool {
+  const len = str.byteLength;
+  for (let i = 0; i < len; i++) {
+    const b = byteAt(str, i);
+    if (b < 48u8 || b > 57u8) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function parseArrayIndex(str: string): i32 {
+  if (str.byteLength === 0) {
+    return 0;
+  }
+  const r = parseInt(str, 10);
+  switch (r.kind) {
+    case "ok":
+      return r.value as i32;
+    case "err":
+      return 0;
+  }
+}
+
+export function deepClone(v: JsonValue): JsonValue {
+  switch (v.kind) {
+    case "null":
+      return { kind: "null" };
+    case "bool":
+      return { kind: "bool", value: v.value };
+    case "number":
+      return { kind: "number", value: v.value };
+    case "string":
+      return { kind: "string", value: v.value };
+    case "array": {
+      const out: JsonValue[] = [];
+      for (const item of v.items) {
+        out.push(deepClone(item));
+      }
+      return { kind: "array", items: out };
+    }
+    case "object": {
+      const m = new Map<string, JsonValue>();
+      for (const e of v.entries.entries()) {
+        m.set(e.key, deepClone(e.value));
+      }
+      return { kind: "object", entries: m };
+    }
+  }
+}
+
+export function areEquals(a: JsonValue, b: JsonValue): bool {
+  switch (a.kind) {
+    case "null":
+      return b.kind === "null";
+    case "bool":
+      return b.kind === "bool" && a.value === b.value;
+    case "number":
+      if (b.kind !== "number") {
+        return false;
+      }
+      if (isNaN(a.value) && isNaN(b.value)) {
+        return true;
+      }
+      return a.value === b.value;
+    case "string":
+      return b.kind === "string" && a.value === b.value;
+    case "array":
+      if (b.kind !== "array" || a.items.length !== b.items.length) {
+        return false;
+      }
+      for (let i = 0; i < a.items.length; i++) {
+        if (!areEquals(a.items[i], b.items[i])) {
+          return false;
+        }
+      }
+      return true;
+    case "object":
+      if (b.kind !== "object" || a.entries.size() !== b.entries.size()) {
+        return false;
+      }
+      for (const e of a.entries.entries()) {
+        const bv = b.entries.get(e.key);
+        if (bv === null || !areEquals(e.value, bv)) {
+          return false;
+        }
+      }
+      return true;
+  }
+}
+
+function patchErr(name: string, message: string, index: i32): PatchError {
+  return { name: name, message: message, index: index };
+}
+
+function opPath(op: PatchOp): string {
+  switch (op.kind) {
+    case "add":
+      return op.path;
+    case "remove":
+      return op.path;
+    case "replace":
+      return op.path;
+    case "move":
+      return op.path;
+    case "copy":
+      return op.path;
+    case "test":
+      return op.path;
+  }
+}
+
+function joinPrefix(keys: string[], count: i32): string {
+  if (count <= 0) {
+    return "";
+  }
+  let out = keys[0];
+  for (let i = 1; i < count; i++) {
+    out = out + "/" + keys[i];
+  }
+  return out;
+}
+
+function validateAgainstExisting(
+  op: PatchOp,
+  index: i32,
+  document: JsonValue,
+  existingPathFragment: string,
+): Result<bool, PatchError> {
+  const path = opPath(op);
+  switch (op.kind) {
+    case "add": {
+      const pathLen = split(path, "/").length;
+      const existingLen = split(existingPathFragment, "/").length;
+      if (pathLen !== existingLen + 1 && pathLen !== existingLen) {
+        return Err(
+          patchErr(
+            "OPERATION_PATH_CANNOT_ADD",
+            "Cannot perform an `add` operation at the desired path",
+            index,
+          ),
+        );
+      }
+      return Ok(true);
+    }
+    case "replace": {
+      if (path !== existingPathFragment) {
+        return Err(
+          patchErr(
+            "OPERATION_PATH_UNRESOLVABLE",
+            "Cannot perform the operation at a path that does not exist",
+            index,
+          ),
+        );
+      }
+      return Ok(true);
+    }
+    case "remove": {
+      if (path !== existingPathFragment) {
+        return Err(
+          patchErr(
+            "OPERATION_PATH_UNRESOLVABLE",
+            "Cannot perform the operation at a path that does not exist",
+            index,
+          ),
+        );
+      }
+      return Ok(true);
+    }
+    case "move": {
+      const g = getValueByPointerChecked(document, op.from, index);
+      switch (g.kind) {
+        case "err":
+          return Err(
+            patchErr(
+              "OPERATION_FROM_UNRESOLVABLE",
+              "Cannot perform the operation from a path that does not exist",
+              index,
+            ),
+          );
+        case "ok":
+          return Ok(true);
+      }
+    }
+    case "copy": {
+      const g = getValueByPointerChecked(document, op.from, index);
+      switch (g.kind) {
+        case "err":
+          return Err(
+            patchErr(
+              "OPERATION_FROM_UNRESOLVABLE",
+              "Cannot perform the operation from a path that does not exist",
+              index,
+            ),
+          );
+        case "ok":
+          return Ok(true);
+      }
+    }
+    case "test":
+      return Ok(true);
+  }
+}
+
+function getValueByPointerChecked(
+  document: JsonValue,
+  pointer: string,
+  index: i32,
+): Result<JsonValue, PatchError> {
+  if (pointer.byteLength === 0) {
+    return Ok(document);
+  }
+  if (byteAt(pointer, 0) !== 47u8) {
+    return Err(
+      patchErr("OPERATION_PATH_INVALID", "Operation `path` property must start with \"/\"", index),
+    );
+  }
+  const keys = split(pointer, "/");
+  let cur = document;
+  for (let t = 1; t < keys.length; t++) {
+    const key = unescapePathComponent(keys[t]);
+    switch (cur.kind) {
+      case "array":
+        if (!isInteger(key)) {
+          return Err(
+            patchErr(
+              "OPERATION_PATH_ILLEGAL_ARRAY_INDEX",
+              "Expected an unsigned base-10 integer value",
+              index,
+            ),
+          );
+        }
+        const idx = parseArrayIndex(key);
+        if (idx < 0 || idx >= cur.items.length) {
+          return Err(
+            patchErr(
+              "OPERATION_PATH_UNRESOLVABLE",
+              "Cannot perform the operation at a path that does not exist",
+              index,
+            ),
+          );
+        }
+        cur = cur.items[idx];
+      case "object":
+        const next = cur.entries.get(key);
+        if (next === null) {
+          return Err(
+            patchErr(
+              "OPERATION_PATH_UNRESOLVABLE",
+              "Cannot perform the operation at a path that does not exist",
+              index,
+            ),
+          );
+        }
+        cur = next;
+      default:
+        return Err(
+          patchErr(
+            "OPERATION_PATH_UNRESOLVABLE",
+            "Cannot perform operation at the desired path",
+            index,
+          ),
+        );
+    }
+  }
+  return Ok(cur);
+}
+
+export function getValueByPointer(
+  document: JsonValue,
+  pointer: string,
+): Result<JsonValue, PatchError> {
+  return getValueByPointerChecked(document, pointer, 0);
+}
+
+export function tryGetValueByPointer(document: JsonValue, pointer: string): JsonValue | null {
+  return tryGetOptional(document, pointer);
+}
+
+function arrayInsert(items: JsonValue[], idx: i32, val: JsonValue): void {
+  const pos = idx < 0 ? 0 : (idx > items.length ? items.length : idx);
+  items.push(val);
+  let i = items.length - 1;
+  while (i > pos) {
+    items[i] = items[i - 1];
+    i--;
+  }
+  items[pos] = val;
+}
+
+function arrayRemove(items: JsonValue[], idx: i32): JsonValue | null {
+  if (idx < 0 || idx >= items.length) {
+    return null;
+  }
+  const removed = items[idx];
+  for (let i = idx; i + 1 < items.length; i++) {
+    items[i] = items[i + 1];
+  }
+  items.pop();
+  return removed;
+}
+
+function tryGetOptional(document: JsonValue, pointer: string): JsonValue | null {
+  const r = getValueByPointerChecked(document, pointer, 0);
+  switch (r.kind) {
+    case "ok":
+      return r.value;
+    case "err":
+      return null;
+  }
+}
+
+export function applyOperation(
+  docIn: JsonValue,
+  op: PatchOp,
+  validateOperation: bool = false,
+  mutateDocument: bool = true,
+  index: i32 = 0,
+): Result<OpResult, PatchError> {
+  const path = opPath(op);
+  if (validateOperation && path.byteLength > 0 && byteAt(path, 0) !== 47u8) {
+    return Err(
+      patchErr("OPERATION_PATH_INVALID", "Operation `path` property must start with \"/\"", index),
+    );
+  }
+
+  let document = mutateDocument ? docIn : deepClone(docIn);
+
+  if (path === "") {
+    switch (op.kind) {
+      case "add":
+        return Ok({ newDocument: op.value, removed: null, test: null });
+      case "replace":
+        return Ok({ newDocument: op.value, removed: document, test: null });
+      case "move": {
+        if (validateOperation) {
+          if (op.from.byteLength > 0 && byteAt(op.from, 0) !== 47u8) {
+            return Err(
+              patchErr("OPERATION_PATH_INVALID", "Operation `from` must start with \"/\"", index),
+            );
+          }
+          getValueByPointerChecked(document, op.from, index)?;
+        }
+        const got = getValueByPointerChecked(document, op.from, index)?;
+        return Ok({ newDocument: got, removed: document, test: null });
+      }
+      case "copy": {
+        if (validateOperation) {
+          if (op.from.byteLength > 0 && byteAt(op.from, 0) !== 47u8) {
+            return Err(
+              patchErr("OPERATION_PATH_INVALID", "Operation `from` must start with \"/\"", index),
+            );
+          }
+          getValueByPointerChecked(document, op.from, index)?;
+        }
+        const got = getValueByPointerChecked(document, op.from, index)?;
+        return Ok({ newDocument: deepClone(got), removed: null, test: null });
+      }
+      case "test": {
+        const ok = areEquals(document, op.value);
+        if (!ok) {
+          return Err(patchErr("TEST_OPERATION_FAILED", "Test operation failed", index));
+        }
+        return Ok({ newDocument: document, removed: null, test: true });
+      }
+      case "remove":
+        return Ok({ newDocument: jNull(), removed: document, test: null });
+    }
+  }
+
+  const keys = split(path, "/");
+  const len = keys.length;
+  let obj = document;
+  let t = 1;
+  let validatedFragment = false;
+
+  while (true) {
+    const key = unescapePathComponent(keys[t]);
+
+    if (validateOperation && !validatedFragment) {
+      let hasKey = false;
+      switch (obj.kind) {
+        case "array":
+          if (key !== "-" && isInteger(key)) {
+            const idx = parseArrayIndex(key);
+            hasKey = idx >= 0 && idx < obj.items.length;
+          }
+        case "object":
+          hasKey = obj.entries.has(key);
+        default:
+          hasKey = false;
+      }
+      if (!hasKey) {
+        const frag = joinPrefix(keys, t);
+        validatedFragment = true;
+        validateAgainstExisting(op, index, document, frag)?;
+      } else if (t === len - 1) {
+        validatedFragment = true;
+        validateAgainstExisting(op, index, document, path)?;
+      }
+    }
+
+    t++;
+    switch (obj.kind) {
+      case "array": {
+        let idx = 0;
+        if (key === "-") {
+          idx = obj.items.length;
+        } else {
+          if (validateOperation && !isInteger(key)) {
+            return Err(
+              patchErr(
+                "OPERATION_PATH_ILLEGAL_ARRAY_INDEX",
+                "Expected an unsigned base-10 integer value",
+                index,
+              ),
+            );
+          }
+          if (!isInteger(key)) {
+            return Err(
+              patchErr(
+                "OPERATION_PATH_ILLEGAL_ARRAY_INDEX",
+                "Expected an unsigned base-10 integer value",
+                index,
+              ),
+            );
+          }
+          idx = parseArrayIndex(key);
+        }
+
+        if (t >= len) {
+          switch (op.kind) {
+            case "add":
+              if (validateOperation && idx > obj.items.length) {
+                return Err(
+                  patchErr(
+                    "OPERATION_VALUE_OUT_OF_BOUNDS",
+                    "The specified index MUST NOT be greater than the number of elements in the array",
+                    index,
+                  ),
+                );
+              }
+              arrayInsert(obj.items, idx, op.value);
+              return Ok({ newDocument: document, removed: null, test: null });
+            case "remove": {
+              const rem = arrayRemove(obj.items, idx);
+              return Ok({ newDocument: document, removed: rem, test: null });
+            }
+            case "replace": {
+              if (idx < 0 || idx >= obj.items.length) {
+                if (validateOperation) {
+                  return Err(
+                    patchErr(
+                      "OPERATION_PATH_UNRESOLVABLE",
+                      "Cannot perform the operation at a path that does not exist",
+                      index,
+                    ),
+                  );
+                }
+                while (obj.items.length <= idx) {
+                  obj.items.push(jNull());
+                }
+                obj.items[idx] = op.value;
+                return Ok({ newDocument: document, removed: null, test: null });
+              }
+              const rem = obj.items[idx];
+              obj.items[idx] = op.value;
+              return Ok({ newDocument: document, removed: rem, test: null });
+            }
+            case "move": {
+              const prev = tryGetOptional(document, op.path);
+              const removedAtTarget = prev !== null ? deepClone(prev) : null;
+              const remRes = applyOperation(
+                document,
+                { kind: "remove", path: op.from },
+                validateOperation,
+                true,
+                index,
+              )?;
+              const orig = remRes.removed ?? jNull();
+              applyOperation(
+                document,
+                { kind: "add", path: op.path, value: orig },
+                validateOperation,
+                true,
+                index,
+              )?;
+              return Ok({ newDocument: document, removed: removedAtTarget, test: null });
+            }
+            case "copy": {
+              const src = getValueByPointerChecked(document, op.from, index)?;
+              applyOperation(
+                document,
+                { kind: "add", path: op.path, value: deepClone(src) },
+                validateOperation,
+                true,
+                index,
+              )?;
+              return Ok({ newDocument: document, removed: null, test: null });
+            }
+            case "test": {
+              const curVal = idx >= 0 && idx < obj.items.length ? obj.items[idx] : jNull();
+              const ok = idx >= 0 && idx < obj.items.length && areEquals(curVal, op.value);
+              if (!ok) {
+                return Err(patchErr("TEST_OPERATION_FAILED", "Test operation failed", index));
+              }
+              return Ok({ newDocument: document, removed: null, test: true });
+            }
+          }
+        }
+        if (idx < 0 || idx >= obj.items.length) {
+          return Err(
+            patchErr(
+              "OPERATION_PATH_UNRESOLVABLE",
+              "Cannot perform operation at the desired path",
+              index,
+            ),
+          );
+        }
+        obj = obj.items[idx];
+      }
+      case "object": {
+        if (t >= len) {
+          switch (op.kind) {
+            case "add":
+              obj.entries.set(key, op.value);
+              return Ok({ newDocument: document, removed: null, test: null });
+            case "remove": {
+              const rem = obj.entries.get(key);
+              obj.entries.remove(key);
+              return Ok({ newDocument: document, removed: rem, test: null });
+            }
+            case "replace": {
+              const rem = obj.entries.get(key);
+              obj.entries.set(key, op.value);
+              return Ok({ newDocument: document, removed: rem, test: null });
+            }
+            case "move": {
+              const prev = tryGetOptional(document, op.path);
+              const removedAtTarget = prev !== null ? deepClone(prev) : null;
+              const remRes = applyOperation(
+                document,
+                { kind: "remove", path: op.from },
+                validateOperation,
+                true,
+                index,
+              )?;
+              const orig = remRes.removed ?? jNull();
+              applyOperation(
+                document,
+                { kind: "add", path: op.path, value: orig },
+                validateOperation,
+                true,
+                index,
+              )?;
+              return Ok({ newDocument: document, removed: removedAtTarget, test: null });
+            }
+            case "copy": {
+              const src = getValueByPointerChecked(document, op.from, index)?;
+              applyOperation(
+                document,
+                { kind: "add", path: op.path, value: deepClone(src) },
+                validateOperation,
+                true,
+                index,
+              )?;
+              return Ok({ newDocument: document, removed: null, test: null });
+            }
+            case "test": {
+              const curVal = obj.entries.get(key);
+              const ok = curVal !== null && areEquals(curVal, op.value);
+              if (!ok) {
+                return Err(patchErr("TEST_OPERATION_FAILED", "Test operation failed", index));
+              }
+              return Ok({ newDocument: document, removed: null, test: true });
+            }
+          }
+        }
+        const child = obj.entries.get(key);
+        if (child === null) {
+          return Err(
+            patchErr(
+              "OPERATION_PATH_UNRESOLVABLE",
+              "Cannot perform operation at the desired path",
+              index,
+            ),
+          );
+        }
+        obj = child;
+      }
+      default:
+        return Err(
+          patchErr(
+            "OPERATION_PATH_UNRESOLVABLE",
+            "Cannot perform operation at the desired path",
+            index,
+          ),
+        );
+    }
+
+    if (t < len) {
+      const isContainer = obj.kind === "array" || obj.kind === "object";
+      if (!isContainer) {
+        return Err(
+          patchErr(
+            "OPERATION_PATH_UNRESOLVABLE",
+            "Cannot perform operation at the desired path",
+            index,
+          ),
+        );
+      }
+    }
+  }
+}
+
+export function applyPatch(
+  docIn: JsonValue,
+  patch: PatchOp[],
+  validateOperation: bool = false,
+  mutateDocument: bool = true,
+): Result<PatchResult, PatchError> {
+  let doc = mutateDocument ? docIn : deepClone(docIn);
+  const results: OpResult[] = [];
+  for (let i = 0; i < patch.length; i++) {
+    const res = applyOperation(doc, patch[i], validateOperation, true, i)?;
+    results.push(res);
+    doc = res.newDocument;
+  }
+  return Ok({ newDocument: doc, results: results });
+}
+
+export function applyReducer(
+  docIn: JsonValue,
+  op: PatchOp,
+  index: i32 = 0,
+): Result<JsonValue, PatchError> {
+  const res = applyOperation(docIn, op, false, true, index)?;
+  return Ok(res.newDocument);
+}
+
+export function validate(sequence: PatchOp[], document: JsonValue | null = null): PatchError
+| null {
+  if (document !== null) {
+    const clonedPatch: PatchOp[] = [];
+    for (const op of sequence) {
+      switch (op.kind) {
+        case "add":
+          clonedPatch.push({ kind: "add", path: op.path, value: deepClone(op.value) });
+        case "remove":
+          clonedPatch.push({ kind: "remove", path: op.path });
+        case "replace":
+          clonedPatch.push({ kind: "replace", path: op.path, value: deepClone(op.value) });
+        case "move":
+          clonedPatch.push({ kind: "move", from: op.from, path: op.path });
+        case "copy":
+          clonedPatch.push({ kind: "copy", from: op.from, path: op.path });
+        case "test":
+          clonedPatch.push({ kind: "test", path: op.path, value: deepClone(op.value) });
+      }
+    }
+    const r = applyPatch(deepClone(document), clonedPatch, true, true);
+    switch (r.kind) {
+      case "ok":
+        return null;
+      case "err":
+        return r.error;
+    }
+  }
+  for (let i = 0; i < sequence.length; i++) {
+    const p = opPath(sequence[i]);
+    if (p.byteLength > 0 && byteAt(p, 0) !== 47u8) {
+      return patchErr(
+        "OPERATION_PATH_INVALID",
+        "Operation `path` property must start with \"/\"",
+        i,
+      );
+    }
+  }
+  return null;
+}
+
+function keysOf(v: JsonValue): string[] {
+  switch (v.kind) {
+    case "array": {
+      const ks: string[] = [];
+      for (let k = 0; k < v.items.length; k++) {
+        ks.push(k.toString());
+      }
+      return ks;
+    }
+    case "object":
+      return v.entries.keys();
+    default:
+      return [];
+  }
+}
+
+function hasKey(v: JsonValue, k: string): bool {
+  switch (v.kind) {
+    case "array":
+      if (!isInteger(k)) {
+        return false;
+      }
+      const idx = parseArrayIndex(k);
+      return idx >= 0 && idx < v.items.length;
+    case "object":
+      return v.entries.has(k);
+    default:
+      return false;
+  }
+}
+
+function getKey(v: JsonValue, k: string): JsonValue {
+  switch (v.kind) {
+    case "array":
+      return v.items[parseArrayIndex(k)];
+    case "object":
+      return v.entries.get(k) ?? jNull();
+    default:
+      return jNull();
+  }
+}
+
+function isSameContainer(a: JsonValue, b: JsonValue): bool {
+  return (a.kind === "array" && b.kind === "array") || (a.kind === "object" && b.kind === "object");
+}
+
+function isSamePrimitiveOrIdentity(a: JsonValue, b: JsonValue): bool {
+  if (a.kind !== b.kind) {
+    return false;
+  }
+  switch (a.kind) {
+    case "null":
+      return true;
+    case "bool":
+      return b.kind === "bool" && a.value === b.value;
+    case "number":
+      return b.kind === "number" && a.value === b.value;
+    case "string":
+      return b.kind === "string" && a.value === b.value;
+    default:
+      return false;
+  }
+}
+
+function generateDiff(
+  mirror: JsonValue,
+  obj: JsonValue,
+  patches: PatchOp[],
+  path: string,
+  invertible: bool,
+): void {
+  const newKeys = keysOf(obj);
+  const oldKeys = keysOf(mirror);
+  let deleted = false;
+
+  for (let t = oldKeys.length - 1; t >= 0; t--) {
+    const key = oldKeys[t];
+    const oldVal = getKey(mirror, key);
+    if (hasKey(obj, key)) {
+      const newVal = getKey(obj, key);
+      if (isSameContainer(oldVal, newVal)) {
+        generateDiff(oldVal, newVal, patches, path + "/" + escapePathComponent(key), invertible);
+      } else if (!isSamePrimitiveOrIdentity(oldVal, newVal)) {
+        const p = path + "/" + escapePathComponent(key);
+        if (invertible) {
+          patches.push({ kind: "test", path: p, value: deepClone(oldVal) });
+        }
+        patches.push({ kind: "replace", path: p, value: deepClone(newVal) });
+      }
+    } else if (isSameContainer(mirror, obj)) {
+      const p = path + "/" + escapePathComponent(key);
+      if (invertible) {
+        patches.push({ kind: "test", path: p, value: deepClone(oldVal) });
+      }
+      patches.push({ kind: "remove", path: p });
+      deleted = true;
+    } else {
+      if (invertible) {
+        patches.push({ kind: "test", path: path, value: deepClone(mirror) });
+      }
+      patches.push({ kind: "replace", path: path, value: deepClone(obj) });
+    }
+  }
+
+  if (!deleted && newKeys.length === oldKeys.length) {
+    return;
+  }
+  for (let t = 0; t < newKeys.length; t++) {
+    const key = newKeys[t];
+    if (!hasKey(mirror, key)) {
+      const p = path + "/" + escapePathComponent(key);
+      patches.push({ kind: "add", path: p, value: deepClone(getKey(obj, key)) });
+    }
+  }
+}
+
+export function compare(tree1: JsonValue, tree2: JsonValue, invertible: bool = false): PatchOp[] {
+  const patches: PatchOp[] = [];
+  generateDiff(tree1, tree2, patches, "", invertible);
+  return patches;
+}
+
+// -----------------------------------------------------------------------------
+// Compact JSON serialisation and parsing for JsonValue
+// -----------------------------------------------------------------------------
+
+function jsonQuote(s: string): string {
+  const n = s.byteLength;
+  const hex = "0123456789abcdef";
+  let out = "\"";
+  let i = 0;
+  while (i < n) {
+    const start = i;
+    while (i < n) {
+      const b = byteAt(s, i);
+      if (b < 32u8 || b === 34u8 || b === 92u8) {
+        break;
+      }
+      i++;
+    }
+    if (i > start) {
+      out = out + s.slice(start, i);
+    }
+    if (i < n) {
+      const b = byteAt(s, i);
+      if (b === 34u8) {
+        out = out + "\\\"";
+      } else if (b === 92u8) {
+        out = out + "\\\\";
+      } else if (b === 8u8) {
+        out = out + "\\b";
+      } else if (b === 12u8) {
+        out = out + "\\f";
+      } else if (b === 10u8) {
+        out = out + "\\n";
+      } else if (b === 13u8) {
+        out = out + "\\r";
+      } else if (b === 9u8) {
+        out = out + "\\t";
+      } else {
+        const hi = ((b >> 4u8) & 15u8) as i32;
+        const lo = (b & 15u8) as i32;
+        out = out + "\\u00" + hex.slice(hi, hi + 1) + hex.slice(lo, lo + 1);
+      }
+      i++;
+    }
+  }
+  return out + "\"";
+}
+
+export function toJsonString(v: JsonValue): string {
+  switch (v.kind) {
+    case "null":
+      return "null";
+    case "bool":
+      return v.value ? "true" : "false";
+    case "number": {
+      const x = v.value;
+      if (isNaN(x) || abs(x) > 1e308) {
+        return "null";
+      }
+      return x === 0.0 ? "0" : x.toString();
+    }
+    case "string":
+      return jsonQuote(v.value);
+    case "array": {
+      let out = "[";
+      for (let i = 0; i < v.items.length; i++) {
+        if (i > 0) {
+          out = out + ",";
+        }
+        out = out + toJsonString(v.items[i]);
+      }
+      return out + "]";
+    }
+    case "object": {
+      let out = "{";
+      let first = true;
+      for (const e of v.entries.entries()) {
+        if (!first) {
+          out = out + ",";
+        }
+        first = false;
+        out = out + jsonQuote(e.key) + ":" + toJsonString(e.value);
+      }
+      return out + "}";
+    }
+  }
+}
+
+class JsonParser {
+  s: string;
+  n: i32;
+  p: i32 = 0;
+
+  constructor(s: string) {
+    this.s = s;
+    this.n = s.byteLength;
+  }
+
+  private skipWs(): void {
+    while (this.p < this.n) {
+      const b = byteAt(this.s, this.p);
+      if (b === 32u8 || b === 9u8 || b === 10u8 || b === 13u8) {
+        this.p++;
+      } else {
+        break;
+      }
+    }
+  }
+
+  parseTop(): Result<JsonValue, string> {
+    this.skipWs();
+    const v = this.parseVal()?;
+    this.skipWs();
+    if (this.p !== this.n) {
+      return Err("trailing characters in JSON");
+    }
+    return Ok(v);
+  }
+
+  private parseVal(): Result<JsonValue, string> {
+    this.skipWs();
+    if (this.p >= this.n) {
+      return Err("unexpected EOF");
+    }
+    const b = byteAt(this.s, this.p);
+    if (b === 110u8 && this.p + 4 <= this.n && this.s.slice(this.p, this.p + 4) === "null") {
+      this.p += 4;
+      return Ok(jNull());
+    }
+    if (b === 116u8 && this.p + 4 <= this.n && this.s.slice(this.p, this.p + 4) === "true") {
+      this.p += 4;
+      return Ok(jBool(true));
+    }
+    if (b === 102u8 && this.p + 5 <= this.n && this.s.slice(this.p, this.p + 5) === "false") {
+      this.p += 5;
+      return Ok(jBool(false));
+    }
+    if (b === 34u8) {
+      const str = this.parseStr()?;
+      return Ok(jStr(str));
+    }
+    if (b === 91u8) {
+      return this.parseArr();
+    }
+    if (b === 123u8) {
+      return this.parseObj();
+    }
+    if (b === 45u8 || (b >= 48u8 && b <= 57u8)) {
+      return this.parseNum();
+    }
+    return Err("unexpected token in JSON");
+  }
+
+  private parseStr(): Result<string, string> {
+    this.p++;
+    let out = "";
+    let chunkStart = this.p;
+    while (this.p < this.n) {
+      const b = byteAt(this.s, this.p);
+      if (b === 34u8) {
+        out = out + this.s.slice(chunkStart, this.p);
+        this.p++;
+        return Ok(out);
+      }
+      if (b === 92u8) {
+        out = out + this.s.slice(chunkStart, this.p);
+        this.p++;
+        if (this.p >= this.n) {
+          return Err("unterminated escape");
+        }
+        const esc = byteAt(this.s, this.p);
+        this.p++;
+        if (esc === 34u8) {
+          out = out + "\"";
+        } else if (esc === 92u8) {
+          out = out + "\\";
+        } else if (esc === 47u8) {
+          out = out + "/";
+        } else if (esc === 98u8) {
+          out = out + "\x08";
+        } else if (esc === 102u8) {
+          out = out + "\x0c";
+        } else if (esc === 110u8) {
+          out = out + "\n";
+        } else if (esc === 114u8) {
+          out = out + "\r";
+        } else if (esc === 116u8) {
+          out = out + "\t";
+        } else if (esc === 117u8) {
+          if (this.p + 4 > this.n) {
+            return Err("invalid unicode escape");
+          }
+          const hex4 = this.s.slice(this.p, this.p + 4);
+          this.p += 4;
+          const cp = parseInt(hex4, 16)? as u32;
+          const ch = fromCodePoint(cp)?;
+          out = out + ch;
+        } else {
+          return Err("invalid escape sequence");
+        }
+        chunkStart = this.p;
+        continue;
+      }
+      const step = b < 0x80u8 ? 1 : (b < 0xe0u8 ? 2 : (b < 0xf0u8 ? 3 : 4));
+      this.p += step;
+    }
+    return Err("unterminated string");
+  }
+
+  private parseNum(): Result<JsonValue, string> {
+    const start = this.p;
+    while (this.p < this.n) {
+      const b = byteAt(this.s, this.p);
+      if (
+        (b >= 48u8 && b <= 57u8) ||
+        b === 45u8 ||
+        b === 43u8 ||
+        b === 46u8 ||
+        b === 101u8 ||
+        b === 69u8
+      ) {
+        this.p++;
+      } else {
+        break;
+      }
+    }
+    const num = parseFloat(this.s.slice(start, this.p))?;
+    return Ok(jNum(num));
+  }
+
+  private parseArr(): Result<JsonValue, string> {
+    this.p++;
+    this.skipWs();
+    const items: JsonValue[] = [];
+    if (this.p < this.n && byteAt(this.s, this.p) === 93u8) {
+      this.p++;
+      return Ok(jArr(items));
+    }
+    while (true) {
+      items.push(this.parseVal()?);
+      this.skipWs();
+      if (this.p < this.n && byteAt(this.s, this.p) === 44u8) {
+        this.p++;
+        continue;
+      }
+      if (this.p < this.n && byteAt(this.s, this.p) === 93u8) {
+        this.p++;
+        return Ok(jArr(items));
+      }
+      return Err("expected ',' or ']'");
+    }
+  }
+
+  private parseObj(): Result<JsonValue, string> {
+    this.p++;
+    this.skipWs();
+    const entries = new Map<string, JsonValue>();
+    if (this.p < this.n && byteAt(this.s, this.p) === 125u8) {
+      this.p++;
+      return Ok({ kind: "object", entries: entries });
+    }
+    while (true) {
+      this.skipWs();
+      if (this.p >= this.n || byteAt(this.s, this.p) !== 34u8) {
+        return Err("expected object key");
+      }
+      const k = this.parseStr()?;
+      this.skipWs();
+      if (this.p >= this.n || byteAt(this.s, this.p) !== 58u8) {
+        return Err("expected ':'");
+      }
+      this.p++;
+      const val = this.parseVal()?;
+      entries.set(k, val);
+      this.skipWs();
+      if (this.p < this.n && byteAt(this.s, this.p) === 44u8) {
+        this.p++;
+        continue;
+      }
+      if (this.p < this.n && byteAt(this.s, this.p) === 125u8) {
+        this.p++;
+        return Ok({ kind: "object", entries: entries });
+      }
+      return Err("expected ',' or '}'");
+    }
+  }
+}
+
+export function parseJson(s: string): Result<JsonValue, string> {
+  const p = new JsonParser(s);
+  return p.parseTop();
+}
