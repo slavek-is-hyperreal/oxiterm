@@ -1,0 +1,859 @@
+// Port of PapaParse 5.4.1 (MIT, Matt Holt). See upstream/ and README.md.
+// Scope: Papa.parse for text (delimiter, quotes, escape, CRLF/LF/CR, header true/false,
+// dynamicTyping: false, comments, skipEmptyLines, preview, fastMode; no files or workers)
+// and Papa.unparse for string arrays (with optional header fields).
+
+import { join } from "std/array";
+import { Map } from "std/collections";
+import { byteAt, replaceAll, split, trim } from "std/string";
+
+const BOM: string = "\u{feff}";
+const RECORD_SEP: string = "\x1e";
+const UNIT_SEP: string = "\x1f";
+
+export enum SkipEmptyLines {
+  None,
+  Simple,
+  Greedy,
+}
+
+export struct ParseConfig {
+  delimiter: string;
+  newline: string;
+  quoteChar: string;
+  escapeChar: string | null;
+  header: bool;
+  comments: string;
+  skipEmptyLines: SkipEmptyLines;
+  preview: i32;
+  fastMode: bool | null;
+}
+
+export function defaultParseConfig(): ParseConfig {
+  return {
+    delimiter: "",
+    newline: "",
+    quoteChar: "\"",
+    escapeChar: null,
+    header: false,
+    comments: "",
+    skipEmptyLines: SkipEmptyLines.None,
+    preview: 0,
+    fastMode: null,
+  };
+}
+
+export struct CsvError {
+  errorType: string;
+  code: string;
+  message: string;
+  row: i32;
+  index: i32;
+}
+
+export struct CsvMeta {
+  delimiter: string;
+  linebreak: string;
+  aborted: bool;
+  truncated: bool;
+  cursor: i32;
+  fields: string[];
+}
+
+export struct HeaderRow {
+  values: Map<string, string>;
+  extra: string[];
+}
+
+export struct ParseResult {
+  data: string[][];
+  rows: HeaderRow[];
+  errors: CsvError[];
+  meta: CsvMeta;
+}
+
+export struct UnparseConfig {
+  quotes: bool;
+  quoteCols: bool[];
+  header: bool;
+  delimiter: string;
+  newline: string;
+  quoteChar: string;
+  escapeChar: string | null;
+  skipEmptyLines: SkipEmptyLines;
+  escapeFormulae: bool;
+}
+
+export function defaultUnparseConfig(): UnparseConfig {
+  return {
+    quotes: false,
+    quoteCols: [],
+    header: true,
+    delimiter: ",",
+    newline: "\r\n",
+    quoteChar: "\"",
+    escapeChar: null,
+    skipEmptyLines: SkipEmptyLines.None,
+    escapeFormulae: false,
+  };
+}
+
+function startsWithAt(s: string, idx: i32, pat: string): bool {
+  const m = pat.byteLength;
+  if (idx < 0 || idx + m > s.byteLength) {
+    return false;
+  }
+  for (let k = 0; k < m; k++) {
+    if (byteAt(s, idx + k) !== byteAt(pat, k)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function indexOfFrom(s: string, pat: string, from: i32): i32 {
+  const n = s.byteLength;
+  const m = pat.byteLength;
+  if (from < 0) {
+    return indexOfFrom(s, pat, 0);
+  }
+  if (m === 0) {
+    return from <= n ? from : -1;
+  }
+  if (from + m > n) {
+    return -1;
+  }
+  const first = byteAt(pat, 0);
+  const limit = n - m;
+  for (let i = from; i <= limit; i++) {
+    if (byteAt(s, i) === first) {
+      let matched = true;
+      for (let k = 1; k < m; k++) {
+        if (byteAt(s, i + k) !== byteAt(pat, k)) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) {
+        return i;
+      }
+    }
+  }
+  return -1;
+}
+
+function isBadDelimiter(s: string): bool {
+  return (s.includes("\r") || s.includes("\n") || s.includes("\"") || s.includes(BOM));
+}
+
+function isBadDelimiterExact(s: string): bool {
+  return s === "\r" || s === "\n" || s === "\"" || s === BOM;
+}
+
+function stripBom(s: string): string {
+  if (startsWithAt(s, 0, BOM)) {
+    return s.slice(BOM.byteLength, s.byteLength);
+  }
+  return s;
+}
+
+function isEmptyRow(row: string[], mode: SkipEmptyLines): bool {
+  switch (mode) {
+    case SkipEmptyLines.None:
+      return false;
+    case SkipEmptyLines.Simple:
+      return row.length === 1 && row[0].byteLength === 0;
+    case SkipEmptyLines.Greedy:
+      return trim(join(row, "")).byteLength === 0;
+  }
+}
+
+function stripQuotedForLineEnding(input: string, quoteChar: string): string {
+  if (quoteChar.byteLength === 0) {
+    return input;
+  }
+  const n = input.byteLength;
+  const qLen = quoteChar.byteLength;
+  let out = "";
+  let pos = 0;
+  while (pos < n) {
+    const open = indexOfFrom(input, quoteChar, pos);
+    if (open < 0) {
+      out = out + input.slice(pos, n);
+      break;
+    }
+    const close = indexOfFrom(input, quoteChar, open + qLen);
+    if (close < 0) {
+      out = out + input.slice(pos, n);
+      break;
+    }
+    out = out + input.slice(pos, open);
+    pos = close + qLen;
+  }
+  return out;
+}
+
+function utf8Prefix(s: string, maxBytes: i32): string {
+  if (s.byteLength <= maxBytes) {
+    return s;
+  }
+  let end = maxBytes;
+  while (end > 0 && (byteAt(s, end) & 0xc0u8) === 0x80u8) {
+    end--;
+  }
+  return s.slice(0, end);
+}
+
+function guessLineEndings(input: string, quoteChar: string): string {
+  const sample = stripQuotedForLineEnding(utf8Prefix(input, 1048576), quoteChar);
+  const r = split(sample, "\r");
+  const n = split(sample, "\n");
+  const nAppearsFirst = n.length > 1 && n[0].byteLength < r[0].byteLength;
+  if (r.length === 1 || nAppearsFirst) {
+    return "\n";
+  }
+  let numWithN = 0;
+  for (let i = 0; i < r.length; i++) {
+    if (r[i].byteLength > 0 && byteAt(r[i], 0) === 10u8) {
+      numWithN++;
+    }
+  }
+  return (numWithN as f64) >= (r.length as f64) / 2.0 ? "\r\n" : "\r";
+}
+
+function renameDuplicateHeaders(input: string, delim: string, newline: string): string {
+  const nlPos = indexOfFrom(input, newline, 0);
+  const firstLine = nlPos >= 0 ? input.slice(0, nlPos) : input;
+  const headers = split(firstLine, delim);
+  const headerMap: string[] = [];
+  const headerCount = new Map<string, i32>();
+  let duplicateHeaders = false;
+  for (let j = 0; j < headers.length; j++) {
+    const header = headers[j];
+    let headerName = header;
+    const count = headerCount.getOr(header, 0);
+    if (count > 0) {
+      duplicateHeaders = true;
+      headerName = `${header}_${count}`;
+    }
+    headerCount.set(header, count + 1);
+    while (true) {
+      let exists = false;
+      for (let k = 0; k < headerMap.length; k++) {
+        if (headerMap[k] === headerName) {
+          exists = true;
+          break;
+        }
+      }
+      if (!exists) {
+        break;
+      }
+      headerName = `${headerName}_${count}`;
+    }
+    headerMap.push(headerName);
+  }
+  if (!duplicateHeaders) {
+    return input;
+  }
+  const rest = nlPos >= 0 ? input.slice(nlPos, input.byteLength) : "";
+  return join(headerMap, delim) + rest;
+}
+
+struct RawParseResult {
+  data: string[][];
+  errors: CsvError[];
+  delimiter: string;
+  linebreak: string;
+  truncated: bool;
+  cursor: i32;
+}
+
+function coreParse(
+  rawInput: string,
+  delimIn: string,
+  newlineIn: string,
+  quoteChar: string,
+  escapeChar: string,
+  commentsIn: string,
+  preview: i32,
+  fastModeIn: bool | null,
+  header: bool,
+): Result<RawParseResult, string> {
+  let delim = delimIn;
+  if (delim.byteLength === 0 || isBadDelimiterExact(delim)) {
+    delim = ",";
+  }
+  if (commentsIn.byteLength > 0 && commentsIn === delim) {
+    return Err("Comment character same as delimiter");
+  }
+  const comments = commentsIn.byteLength > 0 && !isBadDelimiterExact(commentsIn) ? commentsIn : "";
+  const newline = newlineIn === "\n" || newlineIn === "\r" || newlineIn === "\r\n"
+    ? newlineIn
+    : "\n";
+
+  let input = rawInput;
+  const data: string[][] = [];
+  const errors: CsvError[] = [];
+  if (input.byteLength === 0) {
+    return Ok({
+      data: data,
+      errors: errors,
+      delimiter: delim,
+      linebreak: newline,
+      truncated: false,
+      cursor: 0,
+    });
+  }
+
+  if (header) {
+    input = renameDuplicateHeaders(input, delim, newline);
+  }
+
+  const inputLen = input.byteLength;
+  const delimLen = delim.byteLength;
+  const newlineLen = newline.byteLength;
+  const commentsLen = comments.byteLength;
+
+  const useFast =
+    fastModeIn === true ||
+    (fastModeIn !== false && quoteChar.byteLength > 0 && !input.includes(quoteChar));
+
+  let cursor = 0;
+  let lastCursor = 0;
+
+  if (useFast) {
+    const rows = split(input, newline);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      cursor += r.byteLength;
+      if (i !== rows.length - 1) {
+        cursor += newlineLen;
+      }
+      if (commentsLen > 0 && startsWithAt(r, 0, comments)) {
+        continue;
+      }
+      data.push(split(r, delim));
+      lastCursor = cursor;
+      if (preview > 0 && i >= preview) {
+        return Ok({
+          data: data.slice(0, preview),
+          errors: errors,
+          delimiter: delim,
+          linebreak: newline,
+          truncated: true,
+          cursor: lastCursor,
+        });
+      }
+    }
+    return Ok({
+      data: data,
+      errors: errors,
+      delimiter: delim,
+      linebreak: newline,
+      truncated: false,
+      cursor: lastCursor,
+    });
+  }
+
+  let row: string[] = [];
+  let nextDelim = indexOfFrom(input, delim, cursor);
+  let nextNewline = indexOfFrom(input, newline, cursor);
+  const escQuote = escapeChar + quoteChar;
+  const qLen = quoteChar.byteLength;
+  let quoteSearch = qLen > 0 ? indexOfFrom(input, quoteChar, cursor) : -1;
+
+  while (true) {
+    if (qLen > 0 && startsWithAt(input, cursor, quoteChar)) {
+      quoteSearch = cursor;
+      cursor += qLen;
+      let doneAll = false;
+      let finishWithValue = false;
+      let finishValue = "";
+
+      while (true) {
+        quoteSearch = indexOfFrom(input, quoteChar, quoteSearch + qLen);
+        if (quoteSearch === -1) {
+          errors.push({
+            errorType: "Quotes",
+            code: "MissingQuotes",
+            message: "Quoted field unterminated",
+            row: data.length,
+            index: cursor,
+          });
+          doneAll = true;
+          break;
+        }
+        if (quoteSearch === inputLen - qLen) {
+          finishValue = replaceAll(input.slice(cursor, quoteSearch), escQuote, quoteChar);
+          finishWithValue = true;
+          doneAll = true;
+          break;
+        }
+        if (quoteChar === escapeChar && startsWithAt(input, quoteSearch + qLen, escapeChar)) {
+          quoteSearch += qLen;
+          continue;
+        }
+        if (
+          quoteChar !== escapeChar &&
+          escapeChar.byteLength > 0 &&
+          quoteSearch >= escapeChar.byteLength &&
+          startsWithAt(input, quoteSearch - escapeChar.byteLength, escapeChar)
+        ) {
+          continue;
+        }
+        if (nextDelim !== -1 && nextDelim < quoteSearch + qLen) {
+          nextDelim = indexOfFrom(input, delim, quoteSearch + qLen);
+        }
+        if (nextNewline !== -1 && nextNewline < quoteSearch + qLen) {
+          nextNewline = indexOfFrom(input, newline, quoteSearch + qLen);
+        }
+        const checkUpTo = nextNewline === -1
+          ? nextDelim
+          : (nextDelim < nextNewline ? nextDelim : nextNewline);
+        let spacesBetweenQuoteAndDelimiter = 0;
+        if (checkUpTo !== -1 && checkUpTo >= quoteSearch + qLen) {
+          const between = input.slice(quoteSearch + qLen, checkUpTo);
+          if (between.byteLength > 0 && trim(between).byteLength === 0) {
+            spacesBetweenQuoteAndDelimiter = between.byteLength;
+          }
+        }
+        const afterDelimPos = quoteSearch + qLen + spacesBetweenQuoteAndDelimiter;
+        if (startsWithAt(input, afterDelimPos, delim)) {
+          row.push(replaceAll(input.slice(cursor, quoteSearch), escQuote, quoteChar));
+          cursor = afterDelimPos + delimLen;
+          if (!startsWithAt(input, cursor, quoteChar)) {
+            quoteSearch = indexOfFrom(input, quoteChar, cursor);
+          }
+          nextDelim = indexOfFrom(input, delim, cursor);
+          nextNewline = indexOfFrom(input, newline, cursor);
+          break;
+        }
+        let spacesBetweenQuoteAndNewLine = 0;
+        if (nextNewline !== -1 && nextNewline >= quoteSearch + qLen) {
+          const betweenNl = input.slice(quoteSearch + qLen, nextNewline);
+          if (betweenNl.byteLength > 0 && trim(betweenNl).byteLength === 0) {
+            spacesBetweenQuoteAndNewLine = betweenNl.byteLength;
+          }
+        }
+        const afterNlPos = quoteSearch + qLen + spacesBetweenQuoteAndNewLine;
+        if (startsWithAt(input, afterNlPos, newline)) {
+          row.push(replaceAll(input.slice(cursor, quoteSearch), escQuote, quoteChar));
+          cursor = afterNlPos + newlineLen;
+          data.push(row);
+          lastCursor = cursor;
+          row = [];
+          nextNewline = indexOfFrom(input, newline, cursor);
+          nextDelim = indexOfFrom(input, delim, cursor);
+          quoteSearch = indexOfFrom(input, quoteChar, cursor);
+          if (preview > 0 && data.length >= preview) {
+            return Ok({
+              data: data,
+              errors: errors,
+              delimiter: delim,
+              linebreak: newline,
+              truncated: true,
+              cursor: lastCursor,
+            });
+          }
+          break;
+        }
+        errors.push({
+          errorType: "Quotes",
+          code: "InvalidQuotes",
+          message: "Trailing quote on quoted field is malformed",
+          row: data.length,
+          index: cursor,
+        });
+        quoteSearch += qLen;
+      }
+
+      if (doneAll) {
+        if (finishWithValue) {
+          row.push(finishValue);
+        } else {
+          row.push(input.slice(cursor, inputLen));
+        }
+        cursor = inputLen;
+        data.push(row);
+        lastCursor = cursor;
+        return Ok({
+          data: data,
+          errors: errors,
+          delimiter: delim,
+          linebreak: newline,
+          truncated: false,
+          cursor: lastCursor,
+        });
+      }
+      continue;
+    }
+
+    if (commentsLen > 0 && row.length === 0 && startsWithAt(input, cursor, comments)) {
+      if (nextNewline === -1) {
+        return Ok({
+          data: data,
+          errors: errors,
+          delimiter: delim,
+          linebreak: newline,
+          truncated: false,
+          cursor: lastCursor,
+        });
+      }
+      cursor = nextNewline + newlineLen;
+      nextNewline = indexOfFrom(input, newline, cursor);
+      nextDelim = indexOfFrom(input, delim, cursor);
+      continue;
+    }
+
+    if (nextDelim !== -1 && (nextDelim < nextNewline || nextNewline === -1)) {
+      row.push(input.slice(cursor, nextDelim));
+      cursor = nextDelim + delimLen;
+      nextDelim = indexOfFrom(input, delim, cursor);
+      continue;
+    }
+
+    if (nextNewline !== -1) {
+      row.push(input.slice(cursor, nextNewline));
+      cursor = nextNewline + newlineLen;
+      data.push(row);
+      lastCursor = cursor;
+      row = [];
+      nextNewline = indexOfFrom(input, newline, cursor);
+      if (preview > 0 && data.length >= preview) {
+        return Ok({
+          data: data,
+          errors: errors,
+          delimiter: delim,
+          linebreak: newline,
+          truncated: true,
+          cursor: lastCursor,
+        });
+      }
+      continue;
+    }
+
+    break;
+  }
+
+  row.push(input.slice(cursor, inputLen));
+  cursor = inputLen;
+  data.push(row);
+  lastCursor = cursor;
+  return Ok({
+    data: data,
+    errors: errors,
+    delimiter: delim,
+    linebreak: newline,
+    truncated: false,
+    cursor: lastCursor,
+  });
+}
+
+struct DelimGuess {
+  successful: bool;
+  bestDelimiter: string;
+}
+
+function guessDelimiter(
+  input: string,
+  newline: string,
+  skipEmptyLines: SkipEmptyLines,
+  comments: string,
+): Result<DelimGuess, string> {
+  const candidates: string[] = [",", "\t", "|", ";", RECORD_SEP, UNIT_SEP];
+  let bestDelim = "";
+  let hasBestDelta = false;
+  let bestDelta = 0;
+  let hasMaxFieldCount = false;
+  let maxFieldCount = 0.0;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const delim = candidates[i];
+    let delta = 0;
+    let avgFieldCount = 0.0;
+    let emptyLinesCount = 0;
+    let hasPrev = false;
+    let fieldCountPrevRow = 0;
+
+    const preview = coreParse(input, delim, newline, "\"", "\"", comments, 10, null, false)?;
+    for (let j = 0; j < preview.data.length; j++) {
+      if (isEmptyRow(preview.data[j], skipEmptyLines)) {
+        emptyLinesCount++;
+        continue;
+      }
+      const fieldCount = preview.data[j].length;
+      avgFieldCount += fieldCount as f64;
+      if (!hasPrev) {
+        fieldCountPrevRow = fieldCount;
+        hasPrev = true;
+        continue;
+      } else if (fieldCount > 0) {
+        const diff = fieldCount - fieldCountPrevRow;
+        delta += diff < 0 ? -diff : diff;
+        fieldCountPrevRow = fieldCount;
+      }
+    }
+    if (preview.data.length > 0) {
+      avgFieldCount /= (preview.data.length - emptyLinesCount) as f64;
+    }
+    if (
+      (!hasBestDelta || delta <= bestDelta) &&
+      (!hasMaxFieldCount || avgFieldCount > maxFieldCount) &&
+      avgFieldCount > 1.99
+    ) {
+      hasBestDelta = true;
+      bestDelta = delta;
+      bestDelim = delim;
+      hasMaxFieldCount = true;
+      maxFieldCount = avgFieldCount;
+    }
+  }
+  return Ok({ successful: bestDelim.byteLength > 0, bestDelimiter: bestDelim });
+}
+
+export function parse(
+  rawInput: string,
+  config: ParseConfig = defaultParseConfig(),
+): Result<ParseResult, string> {
+  const input = stripBom(rawInput);
+  const qForLineEndings = config.quoteChar.byteLength > 0 ? config.quoteChar : "\"";
+  const newline = config.newline.byteLength > 0
+    ? config.newline
+    : guessLineEndings(input, qForLineEndings);
+
+  let delimiter = config.delimiter;
+  let delimiterError = false;
+  if (delimiter.byteLength === 0) {
+    const guess = guessDelimiter(input, newline, config.skipEmptyLines, config.comments)?;
+    if (guess.successful) {
+      delimiter = guess.bestDelimiter;
+    } else {
+      delimiterError = true;
+      delimiter = ",";
+    }
+  }
+
+  const previewLimit = config.preview > 0 && config.header ? config.preview + 1 : config.preview;
+  const esc = config.escapeChar ?? config.quoteChar;
+  const raw = coreParse(
+    input,
+    delimiter,
+    newline,
+    config.quoteChar,
+    esc,
+    config.comments,
+    previewLimit,
+    config.fastMode,
+    config.header,
+  )?;
+
+  const errors: CsvError[] = [];
+  for (let i = 0; i < raw.errors.length; i++) {
+    errors.push(raw.errors[i]);
+  }
+  if (delimiterError) {
+    errors.push({
+      errorType: "Delimiter",
+      code: "UndetectableDelimiter",
+      message: "Unable to auto-detect delimiting character; defaulted to ','",
+      row: -1,
+      index: -1,
+    });
+  }
+
+  let data = raw.data;
+  if (config.skipEmptyLines !== SkipEmptyLines.None) {
+    const filtered: string[][] = [];
+    for (let i = 0; i < data.length; i++) {
+      if (!isEmptyRow(data[i], config.skipEmptyLines)) {
+        filtered.push(data[i]);
+      }
+    }
+    data = filtered;
+  }
+
+  const fields: string[] = [];
+  const rows: HeaderRow[] = [];
+  if (config.header) {
+    if (data.length > 0) {
+      for (let i = 0; i < data[0].length; i++) {
+        fields.push(data[0][i]);
+      }
+      data = data.slice(1, data.length);
+    }
+    for (let i = 0; i < data.length; i++) {
+      const rowSrc = data[i];
+      const map = new Map<string, string>();
+      const extra: string[] = [];
+      for (let j = 0; j < rowSrc.length; j++) {
+        if (j >= fields.length) {
+          extra.push(rowSrc[j]);
+        } else {
+          map.set(fields[j], rowSrc[j]);
+        }
+      }
+      if (rowSrc.length > fields.length) {
+        errors.push({
+          errorType: "FieldMismatch",
+          code: "TooManyFields",
+          message: `Too many fields: expected ${fields.length} fields but parsed ${rowSrc.length}`,
+          row: i,
+          index: -1,
+        });
+      } else if (rowSrc.length < fields.length) {
+        errors.push({
+          errorType: "FieldMismatch",
+          code: "TooFewFields",
+          message: `Too few fields: expected ${fields.length} fields but parsed ${rowSrc.length}`,
+          row: i,
+          index: -1,
+        });
+      }
+      rows.push({ values: map, extra: extra });
+    }
+    data = [];
+  }
+
+  return Ok({
+    data: data,
+    rows: rows,
+    errors: errors,
+    meta: {
+      delimiter: raw.delimiter,
+      linebreak: raw.linebreak,
+      aborted: false,
+      truncated: raw.truncated,
+      cursor: raw.cursor,
+      fields: fields,
+    },
+  });
+}
+
+function isFormulaStart(s: string): bool {
+  if (s.byteLength === 0) {
+    return false;
+  }
+  const b = byteAt(s, 0);
+  return b === 61u8 || b === 43u8 || b === 45u8 || b === 64u8 || b === 9u8 || b === 13u8;
+}
+
+function safeCell(
+  cell: string,
+  col: i32,
+  delimiter: string,
+  quoteChar: string,
+  escapedQuote: string,
+  quotes: bool,
+  quoteCols: bool[],
+  escapeFormulae: bool,
+): string {
+  let s = cell;
+  let needsQuotes = false;
+  if (escapeFormulae && isFormulaStart(s)) {
+    s = "'" + s;
+    needsQuotes = true;
+  }
+  const escaped = replaceAll(s, quoteChar, escapedQuote);
+  const colQuoted = col < quoteCols.length && quoteCols[col];
+  const n = escaped.byteLength;
+  const edgeSpace = n > 0 && (byteAt(escaped, 0) === 32u8 || byteAt(escaped, n - 1) === 32u8);
+  needsQuotes =
+    needsQuotes ||
+    quotes ||
+    colQuoted ||
+    isBadDelimiter(escaped) ||
+    escaped.includes(delimiter) ||
+    edgeSpace;
+  return needsQuotes ? `${quoteChar}${escaped}${quoteChar}` : escaped;
+}
+
+function serializeCsv(fields: string[], data: string[][], config: UnparseConfig): string {
+  const delimiter = config.delimiter.byteLength > 0 && !isBadDelimiter(config.delimiter)
+    ? config.delimiter
+    : ",";
+  const newline = config.newline.byteLength > 0 ? config.newline : "\r\n";
+  const quoteChar = config.quoteChar;
+  const esc = config.escapeChar ?? quoteChar;
+  const escapedQuote = esc + quoteChar;
+
+  let csv = "";
+  const hasHeader = fields.length > 0;
+  if (hasHeader && config.header) {
+    for (let i = 0; i < fields.length; i++) {
+      if (i > 0) {
+        csv = csv + delimiter;
+      }
+      csv =
+        csv +
+        safeCell(
+          fields[i],
+          i,
+          delimiter,
+          quoteChar,
+          escapedQuote,
+          config.quotes,
+          config.quoteCols,
+          config.escapeFormulae,
+        );
+    }
+    if (data.length > 0 || hasHeader) {
+      csv = csv + newline;
+    }
+  }
+
+  for (let r = 0; r < data.length; r++) {
+    const row = data[r];
+    const maxCol = hasHeader ? fields.length : row.length;
+    const nullLine = row.length === 0;
+    let emptyLine = false;
+    if (!hasHeader && config.skipEmptyLines !== SkipEmptyLines.None) {
+      emptyLine = isEmptyRow(row, config.skipEmptyLines);
+    }
+    if (config.skipEmptyLines === SkipEmptyLines.Greedy && hasHeader) {
+      const cells: string[] = [];
+      for (let c = 0; c < maxCol; c++) {
+        cells.push(c < row.length ? row[c] : "");
+      }
+      emptyLine = trim(join(cells, "")).byteLength === 0;
+    }
+    if (!emptyLine) {
+      for (let col = 0; col < maxCol; col++) {
+        if (col > 0 && !nullLine) {
+          csv = csv + delimiter;
+        }
+        const cellVal = col < row.length ? row[col] : "";
+        csv =
+          csv +
+          safeCell(
+            cellVal,
+            col,
+            delimiter,
+            quoteChar,
+            escapedQuote,
+            config.quotes,
+            config.quoteCols,
+            config.escapeFormulae,
+          );
+      }
+      if (
+        r < data.length - 1 &&
+        (config.skipEmptyLines === SkipEmptyLines.None || (maxCol > 0 && !nullLine))
+      ) {
+        csv = csv + newline;
+      }
+    }
+  }
+  return csv;
+}
+
+export function unparse(data: string[][], config: UnparseConfig = defaultUnparseConfig()): string {
+  return serializeCsv([], data, config);
+}
+
+export function unparseWithFields(
+  fields: string[],
+  data: string[][],
+  config: UnparseConfig = defaultUnparseConfig(),
+): string {
+  return serializeCsv(fields, data, config);
+}

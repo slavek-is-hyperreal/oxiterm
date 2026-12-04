@@ -1,0 +1,903 @@
+// Port of dayjs 1.11.13 core + UTC plugin (MIT, iamkun). See upstream/ and README.md.
+// UTC-only: no local timezone or locales. Calendar arithmetic uses proleptic Gregorian days.
+
+import { abs, ceil, floor, NAN, round, trunc } from "std/math";
+import { byteAt, parseInt, toLowerAscii } from "std/string";
+
+const MS_PER_SECOND: i64 = 1000;
+const MS_PER_MINUTE: i64 = 60000;
+const MS_PER_HOUR: i64 = 3600000;
+const MS_PER_DAY: i64 = 86400000;
+const MS_PER_WEEK: i64 = 604800000;
+const MAX_TIME: i64 = 8640000000000000;
+
+function isDigit(b: u8): bool {
+  return b >= 48u8 && b <= 57u8;
+}
+
+function isJsSpace(b: u8): bool {
+  return b === 32u8 || b === 9u8 || b === 10u8 || b === 11u8 || b === 12u8 || b === 13u8;
+}
+
+function floorDiv(a: i64, b: i64): i64 {
+  const q = a / b;
+  return (a % b !== 0 && (a < 0) !== (b < 0)) ? q - 1 : q;
+}
+
+function floorMod(a: i64, b: i64): i64 {
+  return a - floorDiv(a, b) * b;
+}
+
+// Proleptic Gregorian days since 1970-01-01; m is 1..12, d any integer.
+function daysFromCivil(y: i64, m: i64, d: i64): i64 {
+  const yy = m <= 2 ? y - 1 : y;
+  const era = floorDiv(yy, 400);
+  const yoe = yy - era * 400;
+  const doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+  const doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 719468;
+}
+
+struct Civil {
+  y: i64;
+  m: i64;
+  d: i64;
+}
+
+function civilFromDays(days: i64): Civil {
+  const z = days + 719468;
+  const era = floorDiv(z, 146097);
+  const doe = z - era * 146097;
+  const yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  const y = yoe + era * 400;
+  const doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const mp = (5 * doy + 2) / 153;
+  const d = doy - (153 * mp + 2) / 5 + 1;
+  const m = mp < 10 ? mp + 3 : mp - 9;
+  return { y: m <= 2 ? y + 1 : y, m: m, d: d };
+}
+
+function makeDay(year: i64, month0: i64, date: i64): i64 {
+  const y = year + floorDiv(month0, 12);
+  const m = floorMod(month0, 12) + 1;
+  return daysFromCivil(y, m, 1) + (date - 1);
+}
+
+function makeDateUTC(
+  year: i64,
+  month0: i64,
+  day: i64,
+  hour: i64,
+  minute: i64,
+  second: i64,
+  ms: i64,
+  twoDigitFix: bool,
+): i64 | null {
+  const yy = twoDigitFix && year >= 0 && year <= 99 ? 1900 + year : year;
+  const days = makeDay(yy, month0, day);
+  if (days > 110000000 || days < -110000000) {
+    return null;
+  }
+  const t =
+    days * MS_PER_DAY + hour * MS_PER_HOUR + minute * MS_PER_MINUTE + second * MS_PER_SECOND + ms;
+  if (t < -MAX_TIME || t > MAX_TIME) {
+    return null;
+  }
+  return t;
+}
+
+function padZero(n: i32, width: i32): string {
+  let s = n.toString();
+  while (s.byteLength < width) {
+    s = "0" + s;
+  }
+  return s;
+}
+
+function prettyUnit(u: string): string {
+  if (u === "M") {
+    return "month";
+  }
+  if (u === "y") {
+    return "year";
+  }
+  if (u === "w") {
+    return "week";
+  }
+  if (u === "d") {
+    return "day";
+  }
+  if (u === "D") {
+    return "date";
+  }
+  if (u === "h") {
+    return "hour";
+  }
+  if (u === "m") {
+    return "minute";
+  }
+  if (u === "s") {
+    return "second";
+  }
+  if (u === "ms") {
+    return "millisecond";
+  }
+  if (u === "Q") {
+    return "quarter";
+  }
+  const lo = toLowerAscii(u);
+  if (lo.byteLength > 0 && byteAt(lo, lo.byteLength - 1) === 115u8) {
+    return lo.slice(0, lo.byteLength - 1);
+  }
+  return lo;
+}
+
+function absFloor(n: f64): f64 {
+  const r = n < 0.0 ? ceil(n) : floor(n);
+  return r === 0.0 ? 0.0 : r;
+}
+
+function jsRound(x: f64): f64 {
+  if (x !== x) {
+    return NAN;
+  }
+  const f = floor(x);
+  const diff = x - f;
+  if (diff < 0.5) {
+    return f;
+  }
+  return f + 1.0;
+}
+
+function parseSmallInt(s: string): i64 {
+  if (s.byteLength === 0) {
+    return 0;
+  }
+  const r = parseInt(s, 10);
+  switch (r.kind) {
+    case "ok":
+      return r.value;
+    case "err":
+      return 0;
+  }
+}
+
+function matchRegexParse(s: string): i64 | null {
+  const n = s.byteLength;
+  if (n < 4) {
+    return null;
+  }
+  // ^(\d{4})
+  for (let k = 0; k < 4; k++) {
+    if (!isDigit(byteAt(s, k))) {
+      return null;
+    }
+  }
+  const y = parseSmallInt(s.slice(0, 4));
+  let p = 4;
+  // [-/]?
+  if (p < n && (byteAt(s, p) === 45u8 || byteAt(s, p) === 47u8)) {
+    p++;
+  }
+  // (\d{1,2})?
+  const mStart = p;
+  if (p < n && isDigit(byteAt(s, p))) {
+    p++;
+    if (p < n && isDigit(byteAt(s, p))) {
+      p++;
+    }
+  }
+  const mStr = s.slice(mStart, p);
+  // [-/]?
+  if (p < n && (byteAt(s, p) === 45u8 || byteAt(s, p) === 47u8)) {
+    p++;
+  }
+  // (\d{0,2})
+  const dStart = p;
+  if (p < n && isDigit(byteAt(s, p))) {
+    p++;
+    if (p < n && isDigit(byteAt(s, p))) {
+      p++;
+    }
+  }
+  const dStr = s.slice(dStart, p);
+  // [Tt\s]*
+  while (p < n && (byteAt(s, p) === 84u8 || byteAt(s, p) === 116u8 || isJsSpace(byteAt(s, p)))) {
+    p++;
+  }
+  // (\d{1,2})?
+  const hStart = p;
+  if (p < n && isDigit(byteAt(s, p))) {
+    p++;
+    if (p < n && isDigit(byteAt(s, p))) {
+      p++;
+    }
+  }
+  const hStr = s.slice(hStart, p);
+  // :?
+  if (p < n && byteAt(s, p) === 58u8) {
+    p++;
+  }
+  // (\d{1,2})?
+  const minStart = p;
+  if (p < n && isDigit(byteAt(s, p))) {
+    p++;
+    if (p < n && isDigit(byteAt(s, p))) {
+      p++;
+    }
+  }
+  const minStr = s.slice(minStart, p);
+  // :?
+  if (p < n && byteAt(s, p) === 58u8) {
+    p++;
+  }
+  // (\d{1,2})?
+  const secStart = p;
+  if (p < n && isDigit(byteAt(s, p))) {
+    p++;
+    if (p < n && isDigit(byteAt(s, p))) {
+      p++;
+    }
+  }
+  const secStr = s.slice(secStart, p);
+  // [.:]?
+  if (p < n && (byteAt(s, p) === 46u8 || byteAt(s, p) === 58u8)) {
+    p++;
+  }
+  // (\d+)?$
+  const msStart = p;
+  while (p < n && isDigit(byteAt(s, p))) {
+    p++;
+  }
+  if (p !== n) {
+    return null;
+  }
+  const msStr = s.slice(msStart, p);
+  const m0 = mStr.byteLength > 0 ? parseSmallInt(mStr) - 1 : 0;
+  const day = dStr.byteLength > 0 ? parseSmallInt(dStr) : 1;
+  const hh = parseSmallInt(hStr);
+  const mm = parseSmallInt(minStr);
+  const ss = parseSmallInt(secStr);
+  const ms = msStr.byteLength > 0
+    ? parseSmallInt(msStr.slice(0, msStr.byteLength < 3 ? msStr.byteLength : 3))
+    : 0;
+  return makeDateUTC(y, m0, day, hh, mm, ss, ms, true);
+}
+
+function daysInMonthOf(y: i64, m0: i64): i64 {
+  return makeDay(y, m0 + 1, 1) - makeDay(y, m0, 1);
+}
+
+// Parses standard ISO 8601 strings (with Z or ±HH:mm / ±HHmm offset) like JS `Date.parse`.
+function parseIsoFallback(s: string): i64 | null {
+  const n = s.byteLength;
+  if (n === 0) {
+    return null;
+  }
+  let p = 0;
+  // Optional leading +/- 6-digit extended year or 4-digit year
+  let sign: i64 = 1;
+  let hasSign = false;
+  if (byteAt(s, p) === 43u8 || byteAt(s, p) === 45u8) {
+    hasSign = true;
+    sign = byteAt(s, p) === 45u8 ? -1 : 1;
+    p++;
+  }
+  const yDigits = hasSign ? 6 : 4;
+  if (p + yDigits > n) {
+    return null;
+  }
+  for (let k = 0; k < yDigits; k++) {
+    if (!isDigit(byteAt(s, p + k))) {
+      return null;
+    }
+  }
+  const year = sign * parseSmallInt(s.slice(p, p + yDigits));
+  if (hasSign && sign < 0 && year === 0) {
+    return null;
+  }
+  p += yDigits;
+
+  let month: i64 = 1;
+  let day: i64 = 1;
+  if (p < n && byteAt(s, p) === 45u8) {
+    p++;
+    if (p + 2 > n || !isDigit(byteAt(s, p)) || !isDigit(byteAt(s, p + 1))) {
+      return null;
+    }
+    month = parseSmallInt(s.slice(p, p + 2));
+    if (month < 1 || month > 12) {
+      return null;
+    }
+    p += 2;
+    if (p < n && byteAt(s, p) === 45u8) {
+      p++;
+      if (p + 2 > n || !isDigit(byteAt(s, p)) || !isDigit(byteAt(s, p + 1))) {
+        return null;
+      }
+      day = parseSmallInt(s.slice(p, p + 2));
+      if (day < 1 || day > 31) {
+        return null;
+      }
+      p += 2;
+    }
+  }
+
+  let hh: i64 = 0;
+  let mm: i64 = 0;
+  let ss: i64 = 0;
+  let ms: i64 = 0;
+  if (p < n && (byteAt(s, p) === 84u8 || byteAt(s, p) === 116u8)) {
+    p++;
+    if (
+      p + 5 > n ||
+      !isDigit(byteAt(s, p)) ||
+      !isDigit(byteAt(s, p + 1)) ||
+      byteAt(s, p + 2) !== 58u8 ||
+      !isDigit(byteAt(s, p + 3)) ||
+      !isDigit(byteAt(s, p + 4))
+    ) {
+      return null;
+    }
+    hh = parseSmallInt(s.slice(p, p + 2));
+    mm = parseSmallInt(s.slice(p + 3, p + 5));
+    p += 5;
+    if (p < n && byteAt(s, p) === 58u8) {
+      p++;
+      if (p + 2 > n || !isDigit(byteAt(s, p)) || !isDigit(byteAt(s, p + 1))) {
+        return null;
+      }
+      ss = parseSmallInt(s.slice(p, p + 2));
+      p += 2;
+      if (p < n && byteAt(s, p) === 46u8) {
+        p++;
+        const fStart = p;
+        while (p < n && isDigit(byteAt(s, p))) {
+          p++;
+        }
+        if (p === fStart) {
+          return null;
+        }
+        let frac = s.slice(fStart, p);
+        if (frac.byteLength > 3) {
+          frac = frac.slice(0, 3);
+        }
+        while (frac.byteLength < 3) {
+          frac = frac + "0";
+        }
+        ms = parseSmallInt(frac);
+      }
+    }
+    if (hh > 24 || mm > 59 || ss > 59 || (hh === 24 && (mm !== 0 || ss !== 0 || ms !== 0))) {
+      return null;
+    }
+  }
+
+  let tzOffsetMin: i64 = 0;
+  if (p < n) {
+    const tz = byteAt(s, p);
+    if (tz === 90u8 || tz === 122u8) {
+      p++;
+    } else if (tz === 43u8 || tz === 45u8) {
+      const tzSign: i64 = tz === 45u8 ? -1 : 1;
+      p++;
+      if (p + 2 > n || !isDigit(byteAt(s, p)) || !isDigit(byteAt(s, p + 1))) {
+        return null;
+      }
+      const tzH = parseSmallInt(s.slice(p, p + 2));
+      p += 2;
+      let tzM: i64 = 0;
+      if (p < n) {
+        if (byteAt(s, p) === 58u8) {
+          p++;
+        }
+        if (p + 2 > n || !isDigit(byteAt(s, p)) || !isDigit(byteAt(s, p + 1))) {
+          return null;
+        }
+        tzM = parseSmallInt(s.slice(p, p + 2));
+        p += 2;
+      }
+      if (tzH > 23 || tzM > 59) {
+        return null;
+      }
+      tzOffsetMin = tzSign * (tzH * 60 + tzM);
+    } else {
+      return null;
+    }
+  }
+  if (p !== n) {
+    return null;
+  }
+  return makeDateUTC(year, month - 1, day, hh, mm - tzOffsetMin, ss, ms, false);
+}
+
+export class Dayjs {
+  valid: bool = false;
+  ms: i64 = 0;
+  y: i32 = 0;
+  M: i32 = 0;
+  D: i32 = 0;
+  W: i32 = 0;
+  H: i32 = 0;
+  m: i32 = 0;
+  s: i32 = 0;
+  msPart: i32 = 0;
+
+  constructor(valid: bool, ms: i64) {
+    this.valid = valid;
+    this.ms = ms;
+    if (valid) {
+      const days = floorDiv(ms, MS_PER_DAY);
+      const tod = floorMod(ms, MS_PER_DAY);
+      const c = civilFromDays(days);
+      this.y = c.y as i32;
+      this.M = (c.m - 1) as i32;
+      this.D = c.d as i32;
+      this.W = floorMod(days + 4, 7) as i32;
+      this.H = (tod / MS_PER_HOUR) as i32;
+      this.m = ((tod / MS_PER_MINUTE) % 60) as i32;
+      this.s = ((tod / MS_PER_SECOND) % 60) as i32;
+      this.msPart = (tod % 1000) as i32;
+    }
+  }
+
+  isValid(): bool {
+    return this.valid;
+  }
+
+  valueOf(): f64 {
+    return this.valid ? (this.ms as f64) : NAN;
+  }
+
+  msValue(): Result<i64, string> {
+    if (!this.valid) {
+      return Err("Invalid Date");
+    }
+    return Ok(this.ms);
+  }
+
+  unix(): f64 {
+    return this.valid ? floor((this.ms as f64) / 1000.0) : NAN;
+  }
+
+  year(): i32 {
+    return this.y;
+  }
+
+  month(): i32 {
+    return this.M;
+  }
+
+  date(): i32 {
+    return this.D;
+  }
+
+  day(): i32 {
+    return this.W;
+  }
+
+  hour(): i32 {
+    return this.H;
+  }
+
+  minute(): i32 {
+    return this.m;
+  }
+
+  second(): i32 {
+    return this.s;
+  }
+
+  millisecond(): i32 {
+    return this.msPart;
+  }
+
+  daysInMonth(): i32 {
+    if (!this.valid) {
+      return 0;
+    }
+    return this.endOf("month").D;
+  }
+
+  clone(): Dayjs {
+    return new Dayjs(this.valid, this.ms);
+  }
+
+  private withFields(y: i64, m0: i64, d: i64, hh: i64, mm: i64, ss: i64, ms: i64): Dayjs {
+    const t = makeDateUTC(y, m0, d, hh, mm, ss, ms, false);
+    if (t === null) {
+      return invalidDayjs();
+    }
+    return new Dayjs(true, t);
+  }
+
+  startOf(units: string): Dayjs {
+    return this.startOrEndOf(units, true);
+  }
+
+  endOf(units: string): Dayjs {
+    return this.startOrEndOf(units, false);
+  }
+
+  private startOrEndOf(units: string, isStart: bool): Dayjs {
+    if (!this.valid) {
+      return invalidDayjs();
+    }
+    const unit = prettyUnit(units);
+    if (unit === "year") {
+      return isStart
+        ? this.withFields(this.y, 0, 1, 0, 0, 0, 0)
+        : this.withFields(this.y, 11, 31, 23, 59, 59, 999);
+    }
+    if (unit === "month") {
+      return isStart
+        ? this.withFields(this.y, this.M, 1, 0, 0, 0, 0)
+        : this.withFields(this.y, (this.M as i64) + 1, 0, 23, 59, 59, 999);
+    }
+    if (unit === "week") {
+      const gap = this.W;
+      const d = isStart ? this.D - gap : this.D + (6 - gap);
+      return isStart
+        ? this.withFields(this.y, this.M, d, 0, 0, 0, 0)
+        : this.withFields(this.y, this.M, d, 23, 59, 59, 999);
+    }
+    if (unit === "day" || unit === "date") {
+      return isStart
+        ? this.withFields(this.y, this.M, this.D, 0, 0, 0, 0)
+        : this.withFields(this.y, this.M, this.D, 23, 59, 59, 999);
+    }
+    if (unit === "hour") {
+      return isStart
+        ? this.withFields(this.y, this.M, this.D, this.H, 0, 0, 0)
+        : this.withFields(this.y, this.M, this.D, this.H, 59, 59, 999);
+    }
+    if (unit === "minute") {
+      return isStart
+        ? this.withFields(this.y, this.M, this.D, this.H, this.m, 0, 0)
+        : this.withFields(this.y, this.M, this.D, this.H, this.m, 59, 999);
+    }
+    if (unit === "second") {
+      return isStart
+        ? this.withFields(this.y, this.M, this.D, this.H, this.m, this.s, 0)
+        : this.withFields(this.y, this.M, this.D, this.H, this.m, this.s, 999);
+    }
+    return this.clone();
+  }
+
+  private setMonthOrYear(isYear: bool, val: i64): Dayjs {
+    if (!this.valid) {
+      return invalidDayjs();
+    }
+    const targetY = isYear ? val : (this.y as i64);
+    const targetM0 = isYear ? (this.M as i64) : val;
+    const ny = targetY + floorDiv(targetM0, 12);
+    const nm0 = floorMod(targetM0, 12);
+    const dim = daysInMonthOf(ny, nm0);
+    const nd = (this.D as i64) < dim ? (this.D as i64) : dim;
+    return this.withFields(ny, nm0, nd, this.H, this.m, this.s, this.msPart);
+  }
+
+  add(amount: f64, units: string): Dayjs {
+    if (!this.valid || amount !== amount) {
+      return invalidDayjs();
+    }
+    const unit = prettyUnit(units);
+    if (unit === "month") {
+      return this.setMonthOrYear(false, (this.M as i64) + (trunc(amount) as i64));
+    }
+    if (unit === "year") {
+      return this.setMonthOrYear(true, (this.y as i64) + (trunc(amount) as i64));
+    }
+    if (unit === "day") {
+      const d = jsRound(amount) as i64;
+      return this.withFields(
+        this.y,
+        this.M,
+        (this.D as i64) + d,
+        this.H,
+        this.m,
+        this.s,
+        this.msPart,
+      );
+    }
+    if (unit === "week") {
+      const d = jsRound(7.0 * amount) as i64;
+      return this.withFields(
+        this.y,
+        this.M,
+        (this.D as i64) + d,
+        this.H,
+        this.m,
+        this.s,
+        this.msPart,
+      );
+    }
+    let step = 1.0;
+    if (unit === "minute") {
+      step = MS_PER_MINUTE as f64;
+    } else if (unit === "hour") {
+      step = MS_PER_HOUR as f64;
+    } else if (unit === "second") {
+      step = MS_PER_SECOND as f64;
+    }
+    const nextMs = (this.ms as f64) + amount * step;
+    if (nextMs !== nextMs || abs(nextMs) > (MAX_TIME as f64)) {
+      return invalidDayjs();
+    }
+    return new Dayjs(true, trunc(nextMs) as i64);
+  }
+
+  subtract(amount: f64, units: string): Dayjs {
+    return this.add(-amount, units);
+  }
+
+  private monthDiff(other: Dayjs): f64 {
+    if (this.D < other.D) {
+      return -other.monthDiff(this);
+    }
+    const wholeMonthDiff =
+      ((other.y as i64) - (this.y as i64)) * 12 + ((other.M as i64) - (this.M as i64));
+    const anchor = this.add(wholeMonthDiff as f64, "month");
+    const c = (other.ms - anchor.ms) < 0;
+    const anchor2 = this.add((wholeMonthDiff + (c ? -1 : 1)) as f64, "month");
+    const num = (other.ms - anchor.ms) as f64;
+    const den = (c ? (anchor.ms - anchor2.ms) : (anchor2.ms - anchor.ms)) as f64;
+    const res = -((wholeMonthDiff as f64) + num / den);
+    return res === 0.0 ? 0.0 : res;
+  }
+
+  diff(other: Dayjs, units: string = "millisecond", asFloat: bool = false): f64 {
+    if (!this.valid || !other.valid) {
+      return NAN;
+    }
+    const unit = prettyUnit(units);
+    const dMs = (this.ms - other.ms) as f64;
+    let result = dMs;
+    if (unit === "year") {
+      result = this.monthDiff(other) / 12.0;
+    } else if (unit === "month") {
+      result = this.monthDiff(other);
+    } else if (unit === "quarter") {
+      result = this.monthDiff(other) / 3.0;
+    } else if (unit === "week") {
+      result = dMs / (MS_PER_WEEK as f64);
+    } else if (unit === "day") {
+      result = dMs / (MS_PER_DAY as f64);
+    } else if (unit === "hour") {
+      result = dMs / (MS_PER_HOUR as f64);
+    } else if (unit === "minute") {
+      result = dMs / (MS_PER_MINUTE as f64);
+    } else if (unit === "second") {
+      result = dMs / (MS_PER_SECOND as f64);
+    }
+    return asFloat ? result : absFloor(result);
+  }
+
+  isBefore(other: Dayjs, units: string = ""): bool {
+    if (!this.valid || !other.valid) {
+      return false;
+    }
+    const s = units.byteLength > 0 ? this.endOf(units) : this;
+    return s.ms < other.ms;
+  }
+
+  isAfter(other: Dayjs, units: string = ""): bool {
+    if (!this.valid || !other.valid) {
+      return false;
+    }
+    const s = units.byteLength > 0 ? this.startOf(units) : this;
+    return other.ms < s.ms;
+  }
+
+  isSame(other: Dayjs, units: string = ""): bool {
+    if (!this.valid || !other.valid) {
+      return false;
+    }
+    const lo = units.byteLength > 0 ? this.startOf(units) : this;
+    const hi = units.byteLength > 0 ? this.endOf(units) : this;
+    return lo.ms <= other.ms && other.ms <= hi.ms;
+  }
+
+  format(formatStr: string = "YYYY-MM-DDTHH:mm:ss[Z]"): string {
+    if (!this.valid) {
+      return "Invalid Date";
+    }
+    const str = formatStr.byteLength === 0 ? "YYYY-MM-DDTHH:mm:ss[Z]" : formatStr;
+    const n = str.byteLength;
+    let out = "";
+    let i = 0;
+    while (i < n) {
+      const b = byteAt(str, i);
+      if (b === 91u8) {
+        // `[escaped]`
+        let j = i + 1;
+        while (j < n && byteAt(str, j) !== 93u8) {
+          j++;
+        }
+        if (j < n && j > i + 1) {
+          out = out + str.slice(i + 1, j);
+          i = j + 1;
+          continue;
+        }
+      }
+      if (b === 89u8) {
+        // Y{1,4}
+        let k = 1;
+        while (i + k < n && k < 4 && byteAt(str, i + k) === 89u8) {
+          k++;
+        }
+        if (k === 4) {
+          out = out + padZero(this.y, 4);
+          i += 4;
+          continue;
+        }
+        if (k === 2) {
+          const ys = this.y.toString();
+          out = out + (ys.byteLength >= 2 ? ys.slice(ys.byteLength - 2, ys.byteLength) : ys);
+          i += 2;
+          continue;
+        }
+        out = out + str.slice(i, i + k);
+        i += k;
+        continue;
+      }
+      if (b === 77u8) {
+        let k = 1;
+        while (i + k < n && k < 4 && byteAt(str, i + k) === 77u8) {
+          k++;
+        }
+        if (k === 2) {
+          out = out + padZero(this.M + 1, 2);
+          i += 2;
+          continue;
+        }
+        if (k === 1) {
+          out = out + (this.M + 1).toString();
+          i += 1;
+          continue;
+        }
+        out = out + str.slice(i, i + k);
+        i += k;
+        continue;
+      }
+      if (b === 68u8) {
+        let k = 1;
+        while (i + k < n && k < 2 && byteAt(str, i + k) === 68u8) {
+          k++;
+        }
+        out = out + (k === 2 ? padZero(this.D, 2) : this.D.toString());
+        i += k;
+        continue;
+      }
+      if (b === 100u8) {
+        let k = 1;
+        while (i + k < n && k < 4 && byteAt(str, i + k) === 100u8) {
+          k++;
+        }
+        if (k === 1) {
+          out = out + this.W.toString();
+          i += 1;
+          continue;
+        }
+        out = out + str.slice(i, i + k);
+        i += k;
+        continue;
+      }
+      if (b === 72u8) {
+        let k = 1;
+        while (i + k < n && k < 2 && byteAt(str, i + k) === 72u8) {
+          k++;
+        }
+        out = out + (k === 2 ? padZero(this.H, 2) : this.H.toString());
+        i += k;
+        continue;
+      }
+      if (b === 104u8) {
+        let k = 1;
+        while (i + k < n && k < 2 && byteAt(str, i + k) === 104u8) {
+          k++;
+        }
+        const h12 = this.H % 12 === 0 ? 12 : this.H % 12;
+        out = out + (k === 2 ? padZero(h12, 2) : h12.toString());
+        i += k;
+        continue;
+      }
+      if (b === 97u8 || b === 65u8) {
+        const isPm = this.H >= 12;
+        out = out + (b === 97u8 ? (isPm ? "pm" : "am") : (isPm ? "PM" : "AM"));
+        i += 1;
+        continue;
+      }
+      if (b === 109u8) {
+        let k = 1;
+        while (i + k < n && k < 2 && byteAt(str, i + k) === 109u8) {
+          k++;
+        }
+        out = out + (k === 2 ? padZero(this.m, 2) : this.m.toString());
+        i += k;
+        continue;
+      }
+      if (b === 115u8) {
+        let k = 1;
+        while (i + k < n && k < 2 && byteAt(str, i + k) === 115u8) {
+          k++;
+        }
+        out = out + (k === 2 ? padZero(this.s, 2) : this.s.toString());
+        i += k;
+        continue;
+      }
+      if (b === 83u8 && i + 2 < n && byteAt(str, i + 1) === 83u8 && byteAt(str, i + 2) === 83u8) {
+        out = out + padZero(this.msPart, 3);
+        i += 3;
+        continue;
+      }
+      if (b === 90u8) {
+        if (i + 1 < n && byteAt(str, i + 1) === 90u8) {
+          out = out + "+0000";
+          i += 2;
+        } else {
+          out = out + "+00:00";
+          i += 1;
+        }
+        continue;
+      }
+      let step = 1;
+      if (b >= 0xf0u8) {
+        step = 4;
+      } else if (b >= 0xe0u8) {
+        step = 3;
+      } else if (b >= 0xc0u8) {
+        step = 2;
+      }
+      out = out + str.slice(i, i + step);
+      i += step;
+    }
+    return out;
+  }
+
+  toISOString(): string {
+    if (!this.valid) {
+      return "Invalid Date";
+    }
+    if (this.y >= 0 && this.y <= 9999) {
+      return this.format("YYYY-MM-DDTHH:mm:ss.SSS[Z]");
+    }
+    const sign = this.y < 0 ? "-" : "+";
+    const absY = this.y < 0 ? -this.y : this.y;
+    return `${sign}${padZero(absY, 6)}-${padZero(this.M + 1, 2)}-${padZero(this.D, 2)}T${padZero(this.H, 2)}:${padZero(this.m, 2)}:${padZero(this.s, 2)}.${padZero(this.msPart, 3)}Z`;
+  }
+}
+
+export function invalidDayjs(): Dayjs {
+  return new Dayjs(false, 0);
+}
+
+export function utcMs(ms: i64): Dayjs {
+  if (ms < -MAX_TIME || ms > MAX_TIME) {
+    return invalidDayjs();
+  }
+  return new Dayjs(true, ms);
+}
+
+export function utcUnix(sec: i64): Dayjs {
+  if (sec < -8640000000000 || sec > 8640000000000) {
+    return invalidDayjs();
+  }
+  return utcMs(sec * 1000);
+}
+
+export function utc(input: string): Dayjs {
+  const n = input.byteLength;
+  const endsWithZ = n > 0 && (byteAt(input, n - 1) === 90u8 || byteAt(input, n - 1) === 122u8);
+  if (!endsWithZ) {
+    const t = matchRegexParse(input);
+    if (t !== null) {
+      return new Dayjs(true, t);
+    }
+  }
+  const iso = parseIsoFallback(input);
+  if (iso !== null) {
+    return new Dayjs(true, iso);
+  }
+  return invalidDayjs();
+}

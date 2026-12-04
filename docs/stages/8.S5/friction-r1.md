@@ -41,6 +41,17 @@ shims and `oxiscript-abi/idl/`.
 | S5-R1-23 | stackblur | missing std | medium | no clamping float-to-byte conversion (what a store into `Uint8ClampedArray` does) |
 | S5-R1-24 | stackblur | missing std | low | no `ToUint32` of a wide product, `>>>` on a double |
 | S5-R1-25 | stackblur | language feature | low | typed-array reads past the end give `undefined` in JS and trap here (note) |
+| S5-R2-01 | snarkdown, dayjs, csv | missing std | high | no regex engine with capture groups, `/gm` flags, or callback `replace` (`S5-R1-13`) |
+| S5-R2-02 | dayjs | missing std | high | no `std/date` calendar arithmetic (`daysFromCivil`, `civilFromDays`, `MakeDay`) (`S5-R1-14`) |
+| S5-R2-03 | snarkdown, csv | missing std | medium | no `indexOfFrom(s, needle, from)` or non-allocating `startsWithAt(s, byteIdx, pat)` in `std/string` |
+| S5-R2-04 | jsonpatch | missing std | medium | no `std/json` AST (`JsonValue`), `parse`, or `stringify` (`rust:json` is host-only/string-only) |
+| S5-R2-05 | jsonpatch | missing std | medium | no `insertAt` / `removeAt` / `splice` on arrays (`T[]`) in `std/array` or built-ins |
+| S5-R2-06 | jsonpatch | language feature | medium | no structural `===` on unions/arrays and shared mutable references across cloned patches |
+| S5-R2-07 | csv, jsonpatch | tooling / language feature | low | `Map` keeps insertion order while JS object keys sort integer indices first; test drivers need raw escaping |
+| S5-R2-08 | dayjs | checker message | low | `OXS-W0006` implicit widening warnings on `i32` arithmetic passed to `i64`/`f64` params |
+| S5-R2-09 | dayjs | missing std | low | ties-to-even `round` vs JS `Math.round` (`S5-R1-09`) and `1e-4` vs `1e-6` float output (`S5-R1-08`) |
+| S5-R2-10 | snarkdown, csv | language feature | low | `s.slice` traps on mid-codepoint UTF-8 boundaries (`OXS-E0425`) and UTF-8 vs UTF-16 `cursor` (`S5-R1-02`) |
+| S5-R2-11 | dayjs | tooling | low | vendored ESM directory uses extensionless imports requiring a custom Node loader hook |
 
 ## S5-R1-01 an import cannot leave the entry file's directory
 
@@ -287,6 +298,9 @@ shims and `oxiscript-abi/idl/`.
 ## S5-R1-24 no `ToUint32` of a double
 
 * Library: StackBlur: `(aSum * mulSum) >>> shgSum`, where the product exceeds 2^32 for a radius above about 128.
+* Correction (8.3c slice 2 BAD ACTOR S2-12): the product never reaches 2^32; its maximum, 255 (r + 1)^2 mulTable[r], is
+  4,294,576,125 at r = 254. It passes 2^31 from r = 181, which is why JavaScript needs `>>>` rather than a signed `>>`; in
+  the port's `i64` the mask is a no-op.
 * OxiScript: the product in `i64`, `& 4294967295i64`, then `>>`; correct and short (`scaled`), but a JS author must know the
   product is reduced modulo 2^32 before the shift. Low; a `toUint32(x: f64)` in `std/math` would name it.
 
@@ -295,3 +309,97 @@ shims and `oxiscript-abi/idl/`.
 * Library: StackBlur. For a height of 1 or a radius of 255 the original reads outside the `Uint8ClampedArray`; JS gives
   `undefined`, the sums become `NaN` and the output is silently all zeros. The port traps (`OXS-E0425`). Recorded in the
   port README; the tests stay inside the contract. Not a defect of OxiScript: the trap is the intended behaviour.
+
+## S5-R2-01 no regex engine with captures, flags, or callback `replace`
+
+* Library: Snarkdown, Day.js, PapaParse (`S5-R1-13` revisited).
+* Original: Snarkdown runs one global alternation regex with `/gm`, backreferences (`\2`), non-greedy wildcards, and a recursive `tokenize` loop calling `tokenizer.exec(md)`; Day.js parses ISO 8601 with `/^(\d{4})[-/]?(\d{1,2})?...$/` and formats tokens via `formatStr.replace(REGEX_FORMAT, (match, $1) => ...)`.
+* OxiScript: 468 lines of hand-written UTF-8 byte/line scanner helpers in `std-preview/snarkdown/snarkdown.oxs` (`lineTermLen`, `isAtLineStart`, per-branch matchers returning `Match { ok, start, end, kind, g1, g2 }`) and 179 lines of manual digit/separator scanning in `std-preview/dayjs/dayjs.oxs`.
+* Category: `missing std`. Severity: `high`.
+* Proposed fix: add a pure-OxiScript `std/regex` (finite-state matcher with capture groups, `^`/`$` multiline mode, `execFrom`, and `replaceAllWith` callback), or a deterministic host-independent regex primitive compiled into Wasm.
+
+## S5-R2-02 no `std/date` calendar and civil-date arithmetic
+
+* Library: Day.js (`S5-R1-14` revisited).
+* Original: relies on `new Date(Date.UTC(...))`, `getUTCFullYear`, `getUTCMonth`, `getUTCDate`, `getUTCDay`, `setUTCDate`, and V8's epoch math.
+* OxiScript: 61 lines in `std-preview/dayjs/dayjs.oxs` implementing `floorDiv`, `floorMod`, `daysFromCivil`, `civilFromDays`, `makeDay`, `makeDate`, and `timeClip` (Howard Hinnant's civil calendar algorithm).
+* Category: `missing std`. Severity: `high`.
+* Proposed fix: add `std/date` with proleptic Gregorian UTC civil conversions, epoch-millisecond decomposition (`year`, `month`, `day`, `weekday`, `hour`, `minute`, `second`, `ms`), and month/year clamping helpers.
+
+## S5-R2-03 no `indexOfFrom` or `startsWithAt` in `std/string`
+
+* Library: Snarkdown, PapaParse.
+* Original: `input.indexOf(delim, cursor)`, `input.indexOf(quoteChar, nextSearch)`, and `md.slice(i)` prefix checks.
+* OxiScript: `s.indexOf(needle)` in built-ins accepts no start offset, and `s.slice(i, i + k)` traps with `OXS-E0425` if `i + k` falls mid-codepoint (triggered on UTF-8 inputs containing `'ś'`). Each library re-implemented `startsWithAt(s, idx, pat)` and `indexOfFrom(s, pat, from)` (~30–50 lines using `byteAt`).
+* Category: `missing std`. Severity: `medium`.
+* Proposed fix: add `indexOfFrom(s, needle, fromByte)` and `startsWithAt(s, byteIdx, pat)` (with safe bounds/prefix byte checks) to `std/string`.
+
+## S5-R2-04 no `std/json` AST, parser, or serializer
+
+* Library: fast-json-patch.
+* Original: JavaScript objects, arrays, numbers, booleans, strings, `null`, and `JSON.parse` / `JSON.stringify` are built in.
+* OxiScript: `oxiscript/rustlib/json.oxs` exposes only string-based host queries via `@rust("json")`, with no pure-OxiScript AST. `std-preview/jsonpatch/jsonpatch.oxs` had to define `type JsonValue` plus 230 lines of recursive-descent `parseJson` / `fmtJson` and 89 lines of AST constructors / `deepClone` / `areEquals`.
+* Category: `missing std`. Severity: `medium`.
+* Proposed fix: promote a canonical `JsonValue` discriminated union plus pure-OxiScript `parse` and `stringify` into `std/json` so JSON-manipulating libraries share one representation.
+
+## S5-R2-05 no `insertAt` / `removeAt` on `T[]`
+
+* Library: fast-json-patch.
+* Original: `obj.splice(index, 0, val)` and `obj.splice(index, 1)`.
+* OxiScript: 18 lines in `std-preview/jsonpatch/jsonpatch.oxs` (`arrayInsert` using `items.push(val)` + backward element shift loop; `arrayRemove` using forward shift loop + `items.pop()`).
+* Category: `missing std`. Severity: `medium`.
+* Proposed fix: add built-in `insert(idx, val)` / `remove(idx)` on `T[]` or generic `insertAt<T>` / `removeAt<T>` in `std/array`.
+
+## S5-R2-06 no structural `===` on unions/arrays and aliasing under mutation
+
+* Library: fast-json-patch.
+* Original: custom recursive `areEquals` over JS values, while object literals and `deepClone` keep object identity explicit.
+* OxiScript: `===` is disallowed on structs, arrays, and unions (`OXS-E0110`), requiring a 45-line recursive `areEquals` over `JsonValue`. Moreover, because `JsonValue`'s `"array"` holds `JsonValue[]` and `"object"` holds `Map<string, JsonValue>` (reference types), formatting a `PatchOp[]` log after `applyPatch` observed later in-place mutations from subsequent `add` ops until `fmtPatch` ran before mutation (or ops were cloned with `deepClone`).
+* Category: `language feature`. Severity: `medium`.
+* Proposed fix: derive/provide structural `equals` helpers or document clearly in std conventions where containers are reference types that require `clone()`.
+
+## S5-R2-07 `Map` insertion order vs JS integer-key sorting, plus test escaping
+
+* Library: PapaParse, fast-json-patch.
+* Original: `Object.keys(obj)` in JS enumerates non-negative array-index integer keys (`"0"`, `"1"`, ...) in ascending numeric order before string keys; `JSON.stringify` escapes control characters cleanly.
+* OxiScript: `std/collections` `Map<string, V>` preserves pure insertion order, so RFC 6902 `compare()` / `header: true` rows differ if tests iterate `keys()` naively without matching JS's key enumeration order. Additionally, printing raw `\n`/`\r`/`\t` through `host:log` formats differently unless drivers implement `quoteJsStr` (`~40` lines).
+* Category: `tooling / language feature`. Severity: `low`.
+* Proposed fix: note the `Object.keys` integer-key nuance for JS ports in testing docs, and expose standard string escaping in `std/json`.
+
+## S5-R2-08 `OXS-W0006` implicit widening warnings inside `i32` expressions
+
+* Library: Day.js.
+* Original: `(other.y - this.y) * 12 + (other.M - this.M)` and `this.M + 1` operate on IEEE-754 `number`.
+* OxiScript: `startOrEndOf` and `monthDiff` passed `i32` expressions directly where `i64`/`f64` was expected, triggering 2 `OXS-W0006` warnings on first check (`this.M + 1` and `(other.y - this.y) * 12 + (other.M - this.M)`). Fixed immediately with `(this.M + 1) as i64` and `((other.y - this.y) * 12 + (other.M - this.M)) as f64`.
+* Category: `checker message`. Severity: `low`.
+* Proposed fix: keep `OXS-W0006` (it caught exact truncation risk); already clear and actionable.
+
+## S5-R2-09 `round` tie-breaking and float formatting threshold vs JS
+
+* Library: Day.js (`S5-R1-08`, `S5-R1-09` revisited).
+* Original: `Math.round(months)` rounds `+0.5` towards `+Infinity` (`Math.floor(x + 0.5)` / asymmetric half-up); JS `Number.prototype.toString()` switches to scientific notation below `1e-6`.
+* OxiScript: `std/math` `round` rounds half to even, requiring a 9-line `jsRound(x)` in `dayjs.oxs`; built-in `f64.toString()` switches to scientific notation below `1e-4` (mismatching on `1.6667e-5` vs `0.000016667`), worked around in test formatting via fixed integer scaling (`trunc(v * 1e6)`).
+* Category: `missing std`. Severity: `low`.
+* Proposed fix: add `roundHalfUp` / `truncTo` in `std/math` and align `f64.toString()` scientific-notation threshold documentation (`1e-4` vs JS `1e-6`).
+
+## S5-R2-10 UTF-8 slice traps and UTF-8 vs UTF-16 cursor offsets
+
+* Library: Snarkdown, PapaParse (`S5-R1-02` revisited).
+* Original: `str.slice(i, i + 2)` and `result.meta.cursor` count UTF-16 code units; arbitrary slice indices never fail.
+* OxiScript: `snarkdown.oxs` initially trapped at runtime (`invalid UTF-8 text [OXS-E0425]`) when `slice(idx, idx + 2)` landed inside 2-byte `'ś'`; fixed via byte-wise `startsWithAt`. In `csv.oxs`, `meta.cursor` and `error.index` needed a `utf16Off(s, byteIdx)` helper to convert UTF-8 byte offsets into UTF-16 code-unit indices.
+* Category: `language feature`. Severity: `low`.
+* Proposed fix: add UTF-16 index conversion helpers to `std/string` for JS interop ports and prefer byte-safe `startsWithAt`.
+
+## S5-R2-11 vendored ESM directory without `.js` extensions in Node
+
+* Library: Day.js.
+* Original: `std-preview/dayjs/upstream/esm/index.js` imports `'./constant'` and `'./utils'` without file extensions (meant for Rollup/Babel).
+* OxiScript: Node 20 refuses extensionless relative ESM imports by default, so `std-preview/dayjs/tests/gen.mjs` registers an inline `node:module` resolve hook appending `.js` to load upstream unmodified under `node`.
+* Category: `tooling`. Severity: `low`.
+* Proposed fix: none needed in OxiScript; document the `node:module` hook pattern for R2+ `tests/gen.mjs` drivers when upstream ships unbundled ESM.
+
+## Upstream bugs found in R2 (not friction)
+
+* **PapaParse 5.4.1 duplicate header `inputLen`:** in `upstream/papaparse.js`, `var inputLen = input.length;` is cached before `renameDuplicateHeaders` appends `_1`, `_2`, ..., dropping trailing columns when headers collide. Both upstream and `csv.oxs` match on this behaviour (tested in `tests/gen.mjs` so both fail/pass identically; documented in `std-preview/csv/README.md`).
+* **PapaParse 5.4.1 `escapeFormulae: false`:** in `upstream/papaparse.js`, checking `typeof _config.escapeFormulae === "boolean"` treats boolean `false` as enabling default formula escaping (`=`, `+`, `-`, `@`). Tested explicitly in `std-preview/csv/tests/gen.mjs` so `csv.oxs` stays bug-for-bug compatible.
+
