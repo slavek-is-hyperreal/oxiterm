@@ -443,3 +443,31 @@ export function main(log: Log): void {
 "#;
     run_log(src, &["3 4 5 8 -1 3 11"]);
 }
+
+/// The flow facts BA-R2-01 and BA-R2-02 now trust (a path narrowed to `null` is not read, one narrowed to `never`
+/// traps): writes through aliases, calls, closures and `mutating` methods invalidate them; a loop assigning after an
+/// `x !== null` test reaches the non-null branch on later iterations.
+#[test]
+fn narrowed_paths_invalidated_by_writes() {
+    let src = r#"
+import { Log } from "host:log";
+class C { f: string | null = null; }
+struct S { f: i32 | null; mutating set(): void { this.f = 8; } }
+function g(c: C): void { c.f = "g"; }
+export function main(log: Log): void {
+  const a = new C();
+  const b = a;
+  if (a.f === null) { b.f = "x"; const z: string | null = a.f; log.write(2, z ?? "null"); }
+  const a2 = new C();
+  if (a2.f === null) { g(a2); const z: string | null = a2.f; log.write(2, z ?? "null"); }
+  let s: S = { f: null };
+  const t = (): void => { s.f = 4; };
+  if (s.f === null) { t(); const z: i32 | null = s.f; log.write(2, `${z ?? -1}`); }
+  let s2: S = { f: null };
+  if (s2.f === null) { s2.set(); const z: i32 | null = s2.f; log.write(2, `${z ?? -1}`); }
+  let x: i32 | null = null;
+  for (const i of range(0, 3)) { if (x !== null) { log.write(2, `${x + 1}`); } x = i; }
+}
+"#;
+    run_log(src, &["x", "g", "4", "8", "1", "2"]);
+}
