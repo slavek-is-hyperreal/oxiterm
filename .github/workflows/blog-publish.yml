@@ -2,7 +2,7 @@ name: Blog publish
 
 # Blog posts go live without the owner's site approval (owner 2026-12-01), and nothing else does:
 # sites/blog-publish.sh rebuilds the OxiScript site from the last release tag that "Sites deploy"
-# deployed (approved by the owner), taking only the posts and the blog renderer (sites/blog/blog.mjs) from main. The author allow-list,
+# deployed (approved by the owner), taking only the posts (data: .md and .jpg) from main; no code (NEON-02). The author allow-list,
 # templates, course and wasm stay as approved. Runs on pushes to main that touch the posts.
 #
 # The deploy job uses the GitHub environment "OxiBlog" (owner sets it up once): deployment branches
@@ -11,7 +11,7 @@ name: Blog publish
 on:
   push:
     branches: [ main ]
-    paths: [ "sites/blog/posts/**", "sites/blog/blog.mjs" ]
+    paths: [ "sites/blog/posts/**" ]
   workflow_dispatch:
 
 permissions:
