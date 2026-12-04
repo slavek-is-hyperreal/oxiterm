@@ -259,13 +259,39 @@ You can configure the server behavior using the following environment variables:
 | `OXITERM_PASSWORD` | (none) | SSH login password (if set, enables password authentication) |
 | `OXITERM_NO_AUTH` | `false` | Disables SSH authentication (required in dev mode when authorized_keys are missing) |
 | `OXITERM_WEB_PORT` | `8080` | HTTP/WebSocket server port for web browser access |
-| `OXITERM_APP_SERVER` | (none) | URL of the external application server for event-htmx actions |
+| `OXITERM_APP_SERVER` | (none) | URL of the external application server for event-htmx actions. `http`/`https` only; a host that is or resolves to a link-local or cloud-metadata address (`169.254.0.0/16`, `fe80::/10`, `100.100.100.200`, `fd00:ec2::254`, also as IPv4-mapped IPv6) is refused, and redirects are not followed. Loopback and private addresses are allowed (the App Server usually runs next to OxiTerm). Responses above 1 MiB are dropped. |
 | `OXITERM_APP_TOKEN` | (none) | **Circuit breaker for the `/patch` push endpoint.** When set to a non-empty value, OxiTerm includes `Authorization: Bearer <token>` in every outgoing `/events` POST, and enables `POST /sessions/{id}/patch` for push patches from the App Server. **Unset or empty ⇒ the `/patch` endpoint returns 404 (disabled).** |
 | `OXITERM_MAX_SESSIONS` | (config default) | Maximum number of concurrent sessions the server will hold |
 | `OXITERM_MEDIA_BASE_URL` | (none) | Base path/URL used to resolve media (`src`) resources |
-| `OXITERM_METRICS_HOST` | (config default) | Bind host for the Prometheus metrics endpoint |
+| `OXITERM_METRICS_HOST` | `127.0.0.1` | Bind host for the Prometheus metrics endpoint (standalone `oxiterm-server`) |
 | `OXITERM_TRUSTED_PROXY` | (none) | IP of a trusted reverse proxy allowed to forward the authenticated user identity |
 | `OXITERM_ALLOW_GUEST` | `false` | Allow unauthenticated ("guest") web access |
 | `OXITERM_LOCAL_MODE` | `false` | Enable browser local mode (`?local=1`); same as `serve --local-mode` |
+| `OXITERM_ALLOWED_HOSTS` | (none) | Comma-separated `host[:port]` values the `Host` header must match on `/ws` and the local-mode routes. Set it for a server on loopback or a LAN address: it is the defence against DNS rebinding. |
+| `OXITERM_ALLOWED_ORIGINS` | (none) | Comma-separated full origins (`https://term.example.com`) whose pages may open `/ws` although they are not served by this server. See "WebSocket origin check" below. |
 | `RUST_LOG` | `warn` | Server logging level (e.g. `debug`, `info`, `warn`, `error`) |
+
+### WebSocket origin check
+
+A browser lets any web page open a WebSocket to any server, carrying the user's cookies or the
+login a reverse proxy adds. So `/ws` accepts a browser connection only from a page of the same
+origin: the `Origin` header must name the same host and port as the `Host` header, and
+`Sec-Fetch-Site` (when the browser sends it) must be `same-origin` or `none`. Otherwise the
+upgrade gets `403`.
+
+- The page served by OxiTerm itself (`/`) always passes.
+- Native clients (`oxiterm-gui`, scripts) send no `Origin` and pass.
+- A reverse proxy must pass the original `Host` header on (nginx: `proxy_set_header Host $host;`;
+  Caddy and Cloudflare Tunnel do this by default). If it cannot, list the public origin in
+  `OXITERM_ALLOWED_ORIGINS`, for example `OXITERM_ALLOWED_ORIGINS=https://term.example.com`.
+- A page served from another origin that should drive OxiTerm goes into
+  `OXITERM_ALLOWED_ORIGINS` too.
+- `OXITERM_ALLOWED_ORIGINS=*` turns the check off. Do not use it on a server that users reach
+  with a browser login: any site they visit could then type into their session.
+- The origin check does not stop DNS rebinding (a rebound page has a matching `Host`). On
+  loopback or a LAN address, also set `OXITERM_ALLOWED_HOSTS`.
+
+A reattach token (`?session=` on `/ws`, kept by the browser in `sessionStorage`) only resumes a
+web session for the same identity that opened it (same user name and authentication method); any
+other caller gets a new session. SSH sessions are never resumed over `/ws`.
 

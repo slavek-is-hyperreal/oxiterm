@@ -55,7 +55,7 @@ impl PageSource for FsPageSource {
             Some(b) => b.base.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| root.clone()),
             None => root.clone(),
         };
-        if !target_is_well_formed(target) {
+        if !target_is_well_formed(target) || !oxiterm_core::page_source::is_client_page_name(target) {
             return Err(PageError::Unavailable);
         }
         // Same id normalisation as `MemPageSource` (`.`/empty segments dropped, `..` kept).
@@ -146,6 +146,24 @@ mod tests {
         // relative to the current page's directory, and the page id is not normalised
         let back = src.resolve(Some(&rel), "../index.thtml", false).unwrap();
         assert_eq!(back.page, "sub/../index.thtml");
+    }
+
+    /// Security review 2026-12-04 (NEON-08): files that are not `.thtml` pages, and hidden
+    /// names, are never loaded as pages even inside the app directory.
+    #[test]
+    fn fs_refuses_hidden_and_non_page_files() {
+        let (_t, app, src) = fs_fixture("hidden");
+        std::fs::write(app.join(".env"), "SECRET=1").unwrap();
+        std::fs::write(app.join("host_key"), "KEY").unwrap();
+        std::fs::write(app.join(".hidden.thtml"), PAGE).unwrap();
+        std::fs::create_dir_all(app.join(".git")).unwrap();
+        std::fs::write(app.join(".git/x.thtml"), PAGE).unwrap();
+        for c in [".env", "host_key", ".hidden.thtml", ".git/x.thtml", "sub/../.env"] {
+            assert_eq!(src.resolve(None, c, false), Err(PageError::Unavailable), "{c}");
+        }
+        assert!(src.resolve(None, "./index.thtml", false).is_ok());
+        assert!(oxiterm_core::page_source::is_client_page_name("sub/../index.thtml"));
+        assert!(!oxiterm_core::page_source::is_client_page_name("index.thtml.bak"));
     }
 
     #[test]
