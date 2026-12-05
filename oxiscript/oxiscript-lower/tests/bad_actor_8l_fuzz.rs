@@ -12,9 +12,12 @@
 //!   (`Env::ambig`) the outcome depends on allocator layout, so either the full run or `out_of_memory` with a
 //!   log that is a prefix of the model's is accepted, for each variant separately.
 //! * The band must not hide a leak or a plain/meta disagreement, so every program that touched it is run a
-//!   second time with `BIG_MIB` of memory (model re-made with that budget): there each variant must match
-//!   the model exactly (full log, zero live objects, or the predicted log-size trap); `out_of_memory` is a
-//!   failure. A leak that only shows as a memory shortage in the first run shows as a failure in the second.
+//!   second time with `BIG_MIB` of memory (model re-made with that budget and its proportional safe ceiling
+//!   `BIG_SAFE_STR`): there every program whose strings stay within `BIG_SAFE_STR` must match the model
+//!   exactly (full log, zero live objects, or the predicted log-size trap); `out_of_memory` is a failure.
+//!   Only strings between `BIG_SAFE_STR` and `BIG_MIB` remain in the ambiguous band (because doubling
+//!   `s = s + s` and `dlmalloc` fragmentation need >1.5x–2x the largest string's size). A leak that only
+//!   shows as a memory shortage in the first run shows as a failure in the second.
 //! * Outside the band every variant must match the model exactly; any other trap, a wrong trap kind, an
 //!   `out_of_memory` below the band, a log that differs, or a leak is a failure.
 #[path = "../../../testsupport/fuzz_seed.rs"]
@@ -60,19 +63,24 @@ struct Env {
     ints: HashMap<String, i64>, strs: HashMap<String, String>, arrs: Vec<Vec<i64>>, arrv: HashMap<String, usize>,
     sts: HashMap<String, Stv>, cls: HashMap<String, usize>, clh: Vec<(i64, Vec<String>, Stv)>, fs: HashMap<String, String>,
     out: Vec<String>,
-    maxlen: usize, trap: Option<Tr>, ambig: bool, oom_str: usize,
+    maxlen: usize, trap: Option<Tr>, ambig: bool, safe_str: usize, oom_str: usize,
 }
 const LOG_MSG_LIMIT: usize = 65_536;
 const SAFE_STR: usize = 128 * 1024;
 const OOM_STR: usize = 16 * 1024 * 1024;
 /// Memory of the second run of a program that touched the band (MiB); its model's `out_of_memory` threshold.
 const BIG_MIB: u32 = 512;
+/// Safe string ceiling for `BIG_MIB`: `s + s` holds the old and the new string at once (3x the old one) and
+/// `dlmalloc` growth can leave about as much again in holes, so a string can legitimately exhaust `BIG_MIB`
+/// only above a quarter of it. Anything <= `BIG_SAFE_STR` must never OOM in the second run (a tighter band
+/// than the first run's 1/128, so a leak still shows; nightly seed 47258930116 reached 448 MiB legitimately).
+const BIG_SAFE_STR: usize = ((BIG_MIB as usize) << 20) / 4;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tr { BadArg, Oom }
 /// The model built a string of `n` bytes: advance the resource model.
 fn note_len(env: &mut Env, n: usize) {
     env.maxlen = env.maxlen.max(n);
-    if n > SAFE_STR { env.ambig = true; }
+    if n > env.safe_str { env.ambig = true; }
     if n >= env.oom_str && env.trap.is_none() { env.trap = Some(Tr::Oom); }
 }
 #[derive(PartialEq)]
@@ -360,9 +368,9 @@ fn summary(sc: &Scope) -> S {
 }
 
 #[derive(Clone)]
-pub struct Prog8 { pub src_plain: String, pub src_meta: String, pub want: Vec<String>, pub trap: Option<Tr>, pub ambig: bool }
+pub struct Prog8 { pub src_plain: String, pub src_meta: String, pub want: Vec<String>, pub trap: Option<Tr>, pub ambig: bool, pub safe_str: usize }
 
-fn make(seed: u64, nfuncs: usize, oom_str: usize) -> Prog8 {
+fn make(seed: u64, nfuncs: usize, safe_str: usize, oom_str: usize) -> Prog8 {
     let mut want = Vec::new();
     let mut plain = String::from(PRELUDE);
     let mut meta = String::from(PRELUDE);
@@ -381,7 +389,7 @@ fn make(seed: u64, nfuncs: usize, oom_str: usize) -> Prog8 {
         tail.push(St::Obs(summary(&sc)));
         fix_loops(&mut body);
         // a trap ends the whole program: later functions are emitted but not modelled
-        let mut env = Env { trap, ambig, oom_str, ..Env::default() };
+        let mut env = Env { trap, ambig, safe_str, oom_str, ..Env::default() };
         // loop variables are defined per iteration by the model through DeclI("__loopvar_*") which is never read: harmless.
         // the real loop variable is read via I::Var(k): give it a value that the emitted code also has (the iteration index).
         if trap.is_none() {
@@ -404,7 +412,7 @@ fn make(seed: u64, nfuncs: usize, oom_str: usize) -> Prog8 {
         calls.push_str(&format!("  sc{f}(log);\n"));
     }
     for buf in [&mut plain, &mut meta] { buf.push_str(&format!("export function main(log: Log): void {{\n{calls}}}\n")); }
-    Prog8 { src_plain: plain, src_meta: meta, want, trap, ambig }
+    Prog8 { src_plain: plain, src_meta: meta, want, trap, ambig, safe_str }
 }
 
 // For: the model must give the loop variable its iteration value; implemented by a dedicated executor wrapper.
@@ -478,7 +486,7 @@ fn judge(run: Run, p: &Prog8) -> Option<String> {
             None
         }
         Run::Limit(Tr::Oom, log) => {
-            if p.trap != Some(Tr::Oom) && !p.ambig { return Some(format!("out_of_memory although no model string exceeded {SAFE_STR} bytes")); }
+            if p.trap != Some(Tr::Oom) && !p.ambig { return Some(format!("out_of_memory although no model string exceeded {} bytes", p.safe_str)); }
             let prefix = log.len() <= p.want.len() && same_log(&log, &p.want[..log.len()]);
             if !prefix { return Some(format!("out_of_memory with a log that is not a prefix of the model's: {}", mismatch(&log, &p.want))); }
             None
@@ -492,25 +500,29 @@ fn mismatch(log: &[String], want: &[String]) -> String {
     format!("LOG mismatch at line {i}: got {} want {} (log lines {} vs {})", c(log.get(i)), c(want.get(i)), log.len(), want.len())
 }
 
+fn run_seed(seed: u64, nfuncs: usize, fails: &mut Vec<String>) {
+    let p = make(seed, nfuncs, SAFE_STR, OOM_STR);
+    if p.trap.is_some() || p.ambig { eprintln!("seed {seed}: model trap {:?}, ambiguous band {}", p.trap, p.ambig); }
+    for (kind, src) in [("plain", &p.src_plain), ("meta", &p.src_meta)] {
+        if let Some(e) = judge(super_run(src), &p) { fails.push(format!("seed {seed} {kind}: {e}\n{src}")); }
+    }
+    if p.ambig {
+        // second run with `BIG_MIB` (its safe ceiling is `BIG_SAFE_STR`, not `BIG_MIB`)
+        let big = make(seed, nfuncs, BIG_SAFE_STR, (BIG_MIB as usize) << 20);
+        for (kind, src) in [("plain", &big.src_plain), ("meta", &big.src_meta)] {
+            if let Some(e) = judge(super_run_in(src, Some(BIG_MIB)), &big) { fails.push(format!("seed {seed} {kind} at {BIG_MIB} MiB: {e}\n{src}")); }
+        }
+    }
+}
+
 fn campaign(seeds: std::ops::Range<u64>, nfuncs: usize, name: &str) -> (usize, Vec<String>) {
     let mut fails = Vec::new();
     let mut total = 0;
     let off = fuzz_seed::offset(name);
     for seed in seeds {
         let seed = seed + off;
-        let p = make(seed, nfuncs, OOM_STR);
         total += nfuncs;
-        if p.trap.is_some() || p.ambig { eprintln!("seed {seed}: model trap {:?}, ambiguous band {}", p.trap, p.ambig); }
-        for (kind, src) in [("plain", &p.src_plain), ("meta", &p.src_meta)] {
-            if let Some(e) = judge(super_run(src), &p) { fails.push(format!("seed {seed} {kind}: {e}\n{src}")); }
-        }
-        if p.ambig {
-            // second run with a budget the model's strings cannot exhaust: exact match required
-            let big = make(seed, nfuncs, (BIG_MIB as usize) << 20);
-            for (kind, src) in [("plain", &big.src_plain), ("meta", &big.src_meta)] {
-                if let Some(e) = judge(super_run_in(src, Some(BIG_MIB)), &Prog8 { ambig: false, ..big.clone() }) { fails.push(format!("seed {seed} {kind} at {BIG_MIB} MiB: {e}\n{src}")); }
-            }
-        }
+        run_seed(seed, nfuncs, &mut fails);
     }
     (total, fails)
 }
@@ -545,8 +557,8 @@ fn limit_model_oracle() {
     let big_log = format!("{PRE}export function main(log: Log): void {{\n  let s = \"a\";\n  for (let i = 0; i < 17; i++) {{ s += s; }}\n  log.write(2, \"before\");\n  log.write(2, s);\n}}\n");
     let big_mem = format!("{PRE}export function main(log: Log): void {{\n  log.write(2, \"before\");\n  let s = \"a\";\n  for (let i = 0; i < 25; i++) {{ s += s; }}\n  log.write(2, `${{s.byteLength}}`);\n}}\n");
     let want = vec!["before".to_string()];
-    let p_bad = Prog8 { src_plain: String::new(), src_meta: String::new(), want: want.clone(), trap: Some(Tr::BadArg), ambig: true };
-    let p_oom = Prog8 { src_plain: String::new(), src_meta: String::new(), want: want.clone(), trap: Some(Tr::Oom), ambig: true };
+    let p_bad = Prog8 { src_plain: String::new(), src_meta: String::new(), want: want.clone(), trap: Some(Tr::BadArg), ambig: true, safe_str: SAFE_STR };
+    let p_oom = Prog8 { src_plain: String::new(), src_meta: String::new(), want: want.clone(), trap: Some(Tr::Oom), ambig: true, safe_str: SAFE_STR };
     match super_run(&big_log) { Run::Limit(Tr::BadArg, l) => assert_eq!(l, want), _ => panic!("expected the log-size trap") }
     match super_run(&big_mem) { Run::Limit(Tr::Oom, l) => assert_eq!(l, want), _ => panic!("expected out_of_memory") }
     assert_eq!(judge(super_run(&big_log), &p_bad), None);
@@ -555,9 +567,20 @@ fn limit_model_oracle() {
     match super_run_in(&big_mem, Some(BIG_MIB)) { Run::Done(l, 0) => assert_eq!(l.len(), 2), _ => panic!("expected a full run at {BIG_MIB} MiB") }
     // the wrong prediction is reported
     assert!(judge(super_run(&big_log), &p_oom).is_some_and(|e| e.contains("HostBadArgument")));
-    let p_none = Prog8 { trap: None, ambig: false, ..Prog8 { src_plain: String::new(), src_meta: String::new(), want: want.clone(), trap: None, ambig: false } };
+    let p_none = Prog8 { trap: None, ambig: false, ..Prog8 { src_plain: String::new(), src_meta: String::new(), want: want.clone(), trap: None, ambig: false, safe_str: SAFE_STR } };
     assert!(judge(super_run(&big_mem), &p_none).is_some(), "out_of_memory below the band is a failure");
+    let p_big_none = Prog8 { safe_str: BIG_SAFE_STR, ..p_none.clone() };
+    assert!(judge(Run::Limit(Tr::Oom, want.clone()), &p_big_none).is_some_and(|e| e.contains(&BIG_SAFE_STR.to_string())), "out_of_memory below BIG_SAFE_STR must fail and report BIG_SAFE_STR");
     assert!(judge(Run::Done(want.clone(), 0), &p_oom).is_some(), "a run that should have trapped");
     assert!(judge(Run::Done(vec!["x".into()], 0), &p_none).is_some(), "a log that differs");
     assert!(judge(Run::Done(want.clone(), 3), &p_none).is_some(), "a leak");
+}
+
+#[test]
+fn nightly_47258930116_oom_seeds() {
+    let mut fails = Vec::new();
+    for seed in [3059827313u64, 3059827503, 3059827553] {
+        run_seed(seed, 12, &mut fails);
+    }
+    assert_eq!(fails.len(), 0, "failing seeds: {fails:?}");
 }
