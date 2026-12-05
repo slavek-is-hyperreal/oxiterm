@@ -4,7 +4,7 @@ Stage `8.Std v0`. All standard-library modules are bundled into the toolchain at
 
 ## Module resolution and `@intrinsic`
 
-* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`, `std/csv`, `std/encoding`, `std/random`.
+* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`, `std/csv`, `std/encoding`, `std/random`, `std/regex`.
 * Importing an unknown `std/...` module reports `OXS-E0302` with the list of available standard-library modules.
 * User projects cannot shadow `std/...` modules.
 * **Compiler intrinsics (`@intrinsic("name")`):** functions in bundled `std/*.oxs` files that map 1:1 to OxiIR/Wasm instructions (`abs`, `sqrt`, `floor`, `ceil`, `trunc`, `nearest`, `min`, `max`, `clz`, `ctz`, `popcnt`, `bitcast`, `str_byte`, `str_cmp`, `str_from_utf8`) are marked `@intrinsic("...")`. The checker accepts `@intrinsic` **only** inside bundled `std` modules; using `@intrinsic` in user code is rejected with `OXS-E0123`.
@@ -626,6 +626,73 @@ export function rollAndPick(): Result<string, string> {
   branch.shuffle(deck);
   const card = branch.pick(deck) ?? "";
   return Ok(`${die}:${card}:${rng.nextF64() >= 0.0}`);
+}
+```
+
+## `std/regex`
+
+Pure OxiScript linear-time regular expression engine modeled on the Rust `regex` crate family (`regex-syntax` / `regex-automata`). Compiles patterns to a Thompson NFA and executes with a Pike VM (`O(m * n)` worst-case time, zero backtracking, ReDoS-free) matching on UTF-8 Unicode scalar values while reporting spans in UTF-8 byte offsets.
+
+### Supported syntax (v0)
+
+* **Literals & escapes:** ordinary UTF-8 characters, `\n`, `\r`, `\t`, `\f`, `\v`, `\a`, escaped metacharacters (`\\`, `\.`, `\+`, `\*`, `\?`, `\(`, `\)`, `\[`, `\]`, `\{`, `\}`, `\|`, `\^`, `\$`), `\xNN`, `\uNNNN`, `\UNNNNNNNN`, `\u{...}`.
+* **Wildcard & character classes:** `.` (any scalar value except `\n`, or any scalar value with `(?s)`), `[abc]`, `[^abc]`, `[a-z0-9]`, `[]a]`, `[-a]`, `[a-]`, and ASCII Perl classes `\d`, `\D`, `\w`, `\W`, `\s`, `\S` (outside and inside `[...]`).
+* **Anchors & boundaries:** `^`, `$` (whole text by default, or line boundaries with `(?m)`), `\A`, `\z`, and ASCII word boundaries `\b`, `\B`.
+* **Grouping & alternation:** `a|b`, `(exp)` numbered capture, `(?:exp)` non-capturing, `(?P<name>exp)` and `(?<name>exp)` named capture.
+* **Quantifiers (greedy & lazy):** `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}` and lazy `*?`, `+?`, `??`, `{n}?`, `{n,}?`, `{n,m}?`.
+* **Flags:** `RegexOptions` (`i`, `m`, `s`, `U`) and inline flag directives `(?imsU-imsU)` and `(?imsU-imsU:exp)`. A directive without a body lasts to the end of the enclosing group, across `|` (`(?i)a|b` matches `B`). A repeated flag or a dangling `-` is an error. `i` folds ASCII letters only, like `\w` and `\b`: `(?i)ą` does not match `Ą` (full Unicode case folding is planned with the Unicode tables).
+* **Compatibility with the `regex` crate:** matches, captures, `findAll`, `replaceAll` and `split` agree with the crate on this syntax subset (seeded differential fuzz, `(?-u)` on the crate side because classes are ASCII). One deliberate difference: a group under `{0}` keeps its number (`(a){0}` has `re.capturesLen() === 2`; the crate drops it when no group follows).
+* **Explicit compile-time rejections (`Result<Regex, RegexError>`):** nested character classes and class set operations (`[a[bc]]`, `[a-z&&[^aeiou]]`, `[a--b]`, `[a~~b]`, `[[:alpha:]]`), backreferences (`\1`, `\2`, ...), look-around (`(?=...)`, `(?!...)`, `(?<=...)`, `(?<!...)`), and Unicode property classes (`\p{...}`, `\P{...}`) are rejected at compile time with a clear `RegexError`. Full Unicode `\d`/`\w`/`\s`/`\b` and `\p{...}` property tables, as well as a Lazy DFA / OnePass fast path (`docs/research/regex-design.md`), are planned as next steps so v0 carries zero Unicode table bloat on embedded targets.
+
+### Safety limits
+
+| Constant | Type | Value | Description |
+|---|---|---|---|
+| `MAX_PATTERN_BYTES` | `i32` | `16384` | Maximum input pattern length in UTF-8 bytes |
+| `MAX_NFA_STATES` | `i32` | `4096` | Maximum compiled NFA states per pattern. The size is computed from the parsed pattern before any state is built, so `((a{100}){100}){100}` is refused for about 40K fuel |
+| `MAX_CAPTURE_GROUPS` | `i32` | `64` | Maximum explicit capture groups per pattern |
+| `MAX_NESTING_DEPTH` | `i32` | `64` | Maximum group nesting depth |
+| `MAX_REPEAT_COUNT` | `i32` | `1000` | Maximum `{n}` / `{n,m}` repetition bound |
+| `MAX_CLASS_RANGES` | `i32` | `512` | Maximum ranges per `[...]` character class |
+
+### Cost
+
+Measured with the linked runtime (fuel = Wasm instructions; the default budget is 10M per call). The Pike VM is linear in the text and in the program size, never exponential.
+
+* Compiling costs about 40K fuel for the smallest pattern plus about 3.9K per pattern byte (1.7K parsing, 2.2K building the program; `a|` branches cost twice that), so the default budget compiles a pattern of up to about 2300 bytes and runs out of fuel on a longer one even though `MAX_PATTERN_BYTES` is 16384 (raise `@limits(fuel: ...)` for such patterns). Compile once and keep the `Regex`: the first search of a `Regex` builds its work buffers (about 600 fuel per NFA state) and every later search reuses them.
+* A search that never finds a start costs about 60 fuel per byte when the pattern starts with a literal byte (it skips to that byte), about 2K fuel per byte otherwise (`(?i)needle`, `\d{4}-\d{2}`), and 2K to 6K fuel per byte per few active threads for patterns like `(?P<k>[a-z]+)=(?P<v>\d+)` or `(a+)+$`. A fixed ~5K fuel per call comes on top.
+* So the default budget scans from about 1 KB (heavy patterns) to 150 KB (literal start) of text; raise `@limits(fuel: ...)` for bigger inputs.
+
+### Types, functions & methods
+
+* **`RegexError`** (`struct { message: string; offset: i32; }`): `err.toString(): string`.
+* **`RegexOptions`** (`struct { caseInsensitive: bool; multiLine: bool; dotMatchesNewLine: bool; ungreedy: bool; }`):
+  * `RegexOptions.defaults(): RegexOptions`
+  * `regexOptions(caseInsensitive: bool = false, multiLine: bool = false, dotMatchesNewLine: bool = false, ungreedy: bool = false): RegexOptions`
+* **`Match`** (`struct implements HashEq<Match> { start: i32; end: i32; }`):
+  * `m.len(): i32`, `m.isEmpty(): bool`, `m.slice(text: string): string`, `m.equals(other: Match): bool`, `m.hash(): u64`.
+* **`Captures`** (`class`):
+  * `caps.len(): i32`, `caps.span(group: i32): Match | null`, `caps.get(group: i32): string | null`, `caps.namedSpan(name: string): Match | null`, `caps.named(name: string): string | null`, `caps.expand(replacement: string): string`.
+* **`Regex`** (`struct`; uses `compile` rather than `new` because `new` is a reserved keyword in OxiScript):
+  * Construction: `Regex.compile(pattern: string): Result<Regex, RegexError>`, `Regex.compileWith(pattern: string, options: RegexOptions): Result<Regex, RegexError>`, and top-level `compile(pattern: string): Result<Regex, RegexError>`, `compileWith(pattern: string, options: RegexOptions): Result<Regex, RegexError>`.
+  * Metadata: `re.pattern(): string`, `re.capturesLen(): i32`, `re.captureNames(): (string | null)[]`.
+  * Matching & spans: `re.isMatch(text: string): bool`, `re.isMatchAt(text: string, byteOffset: i32): bool`, `re.find(text: string): Match | null`, `re.findAt(text: string, byteOffset: i32): Match | null`, `re.findIter(text: string): RegexMatches`, `re.findAll(text: string): Match[]` (`isMatchAt`/`findAt`/`capturesAt` safely return `false`/`null` if `byteOffset` is out of bounds or not on a UTF-8 code-point boundary).
+  * Captures: `re.captures(text: string): Captures | null`, `re.capturesAt(text: string, byteOffset: i32): Captures | null`, `re.capturesIter(text: string): RegexCaptures`.
+  * Replacement (`$0`/`$1`/`$name`/`${name}`/`$$` templates or callbacks): `re.replace(text: string, replacement: string): string`, `re.replaceAll(text: string, replacement: string): string`, `re.replaceWith(text: string, replacer: (caps: Captures) => string): string`, `re.replaceAllWith(text: string, replacer: (caps: Captures) => string): string`.
+  * Splitting: `re.split(text: string): string[]`, `re.splitN(text: string, limit: i32): string[]`.
+* **Iterators & escaping:**
+  * `RegexMatches`: `it.next(): Match | null`, `it.collect(): Match[]`.
+  * `RegexCaptures`: `it.next(): Captures | null`, `it.collect(): Captures[]`.
+  * `escape(text: string): string` — escapes all regex metacharacters in `text`.
+
+```oxs
+import { compile, RegexError, Captures } from "std/regex";
+
+export function reformatDates(text: string): Result<string, RegexError> {
+  const re = compile("(?P<y>\\d{4})-(?P<m>\\d{2})-(?P<d>\\d{2})")?;
+  const swapped = re.replaceAll(text, "$d/$m/$y");
+  const tagged = re.replaceAllWith(swapped, (c: Captures): string => `[${c.get(0) ?? ""}]`);
+  return Ok(tagged);
 }
 ```
 

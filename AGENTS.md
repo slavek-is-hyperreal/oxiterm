@@ -217,6 +217,7 @@ const p = { x: 1.0, y: 2.0 };
   * `std/csv`: RFC 4180 CSV parser and serializer (`parse`, `parseBytes`, `parseTable`, `parseTableBytes`, `unparse`, `unparseTable`, `parseOptions`, `formatOptions`, `detectDelimiter`, `CsvTable`, `CsvError`, `CsvErrorCode`, `CsvNewline`, `SkipEmptyLines`).
   * `std/encoding`: RFC 4648 Base64/Base64URL (`base64Encode`, `base64Decode`, `base64UrlEncode`, `base64UrlDecode`), hex (`hexEncode`, `hexDecode`), and UTF-16 interop (`utf16Length`, `utf16Units`, `fromUtf16`, `fromUtf16Lossy`, `utf8ToUtf16Offset`, `utf16ToUtf8Offset`).
   * `std/random`: deterministic seeded `xoshiro256**` + `SplitMix64` PRNG (`Rng`, `RngState`, `seedRng`, `fromState`, `nextU32`, `nextU64`, `nextF64`, `nextF32`, `nextBool`, `chance`, `nextBytes`, `below*`, `range*`, `shuffle`, `shuffled`, `pick`, `sample`, `fork`, `split`, `clone`).
+  * `std/regex`: linear-time Thompson NFA + Pike VM regular expressions over UTF-8 code points with byte-offset `Match`/`Captures` spans, ASCII classes `\d`/`\w`/`\s`, `^`/`$`/`\b`, named/numbered captures, greedy/lazy quantifiers, flags `i`/`m`/`s`/`U`, `Regex.compile`, `compileWith`, `regexOptions`, `isMatch`, `find`, `findAt`, `findIter`, `findAll`, `captures`, `capturesAt`, `capturesIter`, `replace`, `replaceAll`, `replaceWith`, `replaceAllWith`, `split`, `splitN`, `escape`.
 <!-- oxs-core:end -->
 
 ## Rules for changing the compiler crates
