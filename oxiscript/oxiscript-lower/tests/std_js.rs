@@ -124,8 +124,8 @@ impl Big {
     fn sub_big(&self, other: &Self) -> Self {
         let mut out = Vec::with_capacity(self.0.len());
         let mut borrow = 0i64;
-        for i in 0..self.0.len() {
-            let a = self.0[i] as i64;
+        for (i, &limb) in self.0.iter().enumerate() {
+            let a = limb as i64;
             let b = other.0.get(i).copied().unwrap_or(0) as i64;
             let d = a - b - borrow;
             if d < 0 {
