@@ -16,3 +16,4 @@ oxiscript-wasm = { path = "../oxiscript-wasm" }
 oxiscript-runtime = { path = "../oxiscript-runtime" }
 oxiscript-wasm = { path = "../oxiscript-wasm", features = ["debug-runtime", "rust-bridge"] }
 wasmprinter = "0.263"
+regex = { workspace = true }

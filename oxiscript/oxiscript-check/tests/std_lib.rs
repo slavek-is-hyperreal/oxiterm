@@ -18,6 +18,7 @@ import * as dt from "std/date";
 import * as csv from "std/csv";
 import * as enc from "std/encoding";
 import * as rnd from "std/random";
+import * as re from "std/regex";
 
 export function test(x: f64): f64 {
   const _a = s.isEmpty("");
@@ -27,6 +28,7 @@ export function test(x: f64): f64 {
   const _e = csv.detectDelimiter("a,b\n1,2");
   const _enc = enc.utf16Length("ok");
   const _rnd = rnd.seedRng(1u64);
+  const _re = re.escape("a+b");
   return m.sqrt(m.abs(x)) + m.PI;
 }
 "#;
