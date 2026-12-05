@@ -1,0 +1,2097 @@
+// OxiScript standard library: std/json
+// Strict RFC 8259 JSON parser, validator, serializer, and value utilities.
+//
+// Design notes:
+// - Discriminated union `JsonValue` distinguishes exact `i64` integers (`"int"`)
+//   from IEEE-754 `f64` floats (`"float"`), preserving 64-bit integer precision.
+// - Parser, validator, `stringify`, `clone`, and `equals` are iterative (explicit
+//   heap work stacks) so deeply nested inputs never overflow the Wasm call stack.
+// - Single-pass scanning with fast paths for whitespace, unescaped strings
+//   (`s.slice` in one allocation), integers, and Clinger exact `f64` numbers;
+//   arbitrary precision / long floats delegate to `std/string.parseFloat`.
+
+import { Map } from "std/collections";
+import { I64_MIN, isFinite, isNaN } from "std/math";
+import { byteAt, parseFloat } from "std/string";
+
+@intrinsic("str_from_utf8")
+function strFromUtf8Raw(bytes: u8[], len: i32): string {
+  return "";
+}
+
+export enum DuplicateKeys {
+  LastWins,
+  FirstWins,
+  Error,
+}
+
+export struct ParseOptions {
+  maxDepth: i32;
+  duplicateKeys: DuplicateKeys;
+}
+
+export enum JsonErrorCode {
+  UnexpectedEof,
+  UnexpectedToken,
+  TrailingData,
+  InvalidNumber,
+  NumberOverflow,
+  InvalidEscape,
+  InvalidSurrogate,
+  UnescapedControlChar,
+  InvalidUtf8,
+  DepthExceeded,
+  DuplicateKey,
+  InvalidOptions,
+}
+
+export struct JsonError {
+  code: JsonErrorCode;
+  message: string;
+  offset: i32;
+  line: i32;
+  col: i32;
+}
+
+export type JsonValue =
+  | { kind: "null" }
+  | { kind: "bool"; value: bool }
+  | { kind: "int"; value: i64 }
+  | { kind: "float"; value: f64 }
+  | { kind: "string"; value: string }
+  | { kind: "array"; items: JsonValue[] }
+  | { kind: "object"; entries: Map<string, JsonValue> };
+
+export function defaultOptions(): ParseOptions {
+  return { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins };
+}
+
+// -----------------------------------------------------------------------------
+// Constructors & typed accessors
+// -----------------------------------------------------------------------------
+
+export function jNull(): JsonValue {
+  return { kind: "null" };
+}
+
+export function jBool(v: bool): JsonValue {
+  return { kind: "bool", value: v };
+}
+
+export function jInt(v: i64): JsonValue {
+  return { kind: "int", value: v };
+}
+
+export function jFloat(v: f64): JsonValue {
+  return { kind: "float", value: v };
+}
+
+export function jStr(v: string): JsonValue {
+  return { kind: "string", value: v };
+}
+
+export function jArr(items: JsonValue[]): JsonValue {
+  return { kind: "array", items: items };
+}
+
+export function jObj(): JsonValue {
+  return { kind: "object", entries: new Map<string, JsonValue>() };
+}
+
+export function jObjFrom(entries: Map<string, JsonValue>): JsonValue {
+  return { kind: "object", entries: entries };
+}
+
+export function isNull(v: JsonValue): bool {
+  return v.kind === "null";
+}
+
+export function asBool(v: JsonValue): bool | null {
+  switch (v.kind) {
+    case "bool":
+      return v.value;
+    default:
+      return null;
+  }
+}
+
+export function asInt(v: JsonValue): i64 | null {
+  switch (v.kind) {
+    case "int":
+      return v.value;
+    default:
+      return null;
+  }
+}
+
+export function asFloat(v: JsonValue): f64 | null {
+  switch (v.kind) {
+    case "float":
+      return v.value;
+    default:
+      return null;
+  }
+}
+
+export function asNumber(v: JsonValue): f64 | null {
+  switch (v.kind) {
+    case "int":
+      return v.value as f64;
+    case "float":
+      return v.value;
+    default:
+      return null;
+  }
+}
+
+export function asString(v: JsonValue): string | null {
+  switch (v.kind) {
+    case "string":
+      return v.value;
+    default:
+      return null;
+  }
+}
+
+export function asArray(v: JsonValue): JsonValue[] | null {
+  switch (v.kind) {
+    case "array":
+      return v.items;
+    default:
+      return null;
+  }
+}
+
+export function asObject(v: JsonValue): Map<string, JsonValue> | null {
+  switch (v.kind) {
+    case "object":
+      return v.entries;
+    default:
+      return null;
+  }
+}
+
+export function getField(v: JsonValue, key: string): JsonValue | null {
+  switch (v.kind) {
+    case "object":
+      return v.entries.get(key);
+    default:
+      return null;
+  }
+}
+
+export function getIndex(v: JsonValue, idx: i32): JsonValue | null {
+  switch (v.kind) {
+    case "array":
+      if (idx < 0 || idx >= v.items.length) {
+        return null;
+      }
+      return v.items[idx];
+    default:
+      return null;
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Cold error construction (1-based line and Unicode scalar column)
+// -----------------------------------------------------------------------------
+
+function makeErrorFromString(
+  s: string,
+  offset: i32,
+  code: JsonErrorCode,
+  message: string,
+): JsonError {
+  const lim = offset < 0 ? 0 : (offset > s.byteLength ? s.byteLength : offset);
+  let line: i32 = 1;
+  let lineStart: i32 = 0;
+  let i: i32 = 0;
+  while (i < lim) {
+    if (byteAt(s, i) === 10u8) {
+      line = line +% 1;
+      lineStart = i +% 1;
+    }
+    i = i +% 1;
+  }
+  let col: i32 = 1;
+  let j = lineStart;
+  while (j < lim) {
+    if ((byteAt(s, j) & 0xc0u8) !== 0x80u8) {
+      col = col +% 1;
+    }
+    j = j +% 1;
+  }
+  return { code: code, message: message, offset: lim, line: line, col: col };
+}
+
+function makeErrorFromBytes(
+  bytes: u8[],
+  offset: i32,
+  code: JsonErrorCode,
+  message: string,
+): JsonError {
+  const lim = offset < 0 ? 0 : (offset > bytes.length ? bytes.length : offset);
+  let line: i32 = 1;
+  let lineStart: i32 = 0;
+  let i: i32 = 0;
+  while (i < lim) {
+    if (bytes[i] === 10u8) {
+      line = line +% 1;
+      lineStart = i +% 1;
+    }
+    i = i +% 1;
+  }
+  let col: i32 = 1;
+  let j = lineStart;
+  while (j < lim) {
+    if ((bytes[j] & 0xc0u8) !== 0x80u8) {
+      col = col +% 1;
+    }
+    j = j +% 1;
+  }
+  return { code: code, message: message, offset: lim, line: line, col: col };
+}
+
+// -----------------------------------------------------------------------------
+// Shared lexical helpers
+// -----------------------------------------------------------------------------
+
+function skipWs(s: string, n: i32, pos: i32): i32 {
+  let p = pos;
+  while (p < n) {
+    const b = byteAt(s, p);
+    if (b > 32u8) {
+      break;
+    }
+    if (b === 32u8 || b === 10u8 || b === 13u8 || b === 9u8) {
+      p = p +% 1;
+    } else {
+      break;
+    }
+  }
+  return p;
+}
+
+function hexVal(b: u8): i32 {
+  if (b >= 48u8 && b <= 57u8) {
+    return (b - 48u8) as i32;
+  }
+  if (b >= 65u8 && b <= 70u8) {
+    return ((b - 65u8) as i32) + 10;
+  }
+  if (b >= 97u8 && b <= 102u8) {
+    return ((b - 97u8) as i32) + 10;
+  }
+  return -1;
+}
+
+function pushUtf8CodePoint(buf: u8[], cp: u32): void {
+  if (cp < 0x80u32) {
+    buf.push(cp as u8);
+  } else if (cp < 0x800u32) {
+    buf.push((0xc0u32 | (cp >> 6u32)) as u8);
+    buf.push((0x80u32 | (cp & 0x3fu32)) as u8);
+  } else if (cp < 0x10000u32) {
+    buf.push((0xe0u32 | (cp >> 12u32)) as u8);
+    buf.push((0x80u32 | ((cp >> 6u32) & 0x3fu32)) as u8);
+    buf.push((0x80u32 | (cp & 0x3fu32)) as u8);
+  } else {
+    buf.push((0xf0u32 | (cp >> 18u32)) as u8);
+    buf.push((0x80u32 | ((cp >> 12u32) & 0x3fu32)) as u8);
+    buf.push((0x80u32 | ((cp >> 6u32) & 0x3fu32)) as u8);
+    buf.push((0x80u32 | (cp & 0x3fu32)) as u8);
+  }
+}
+
+function pushSliceBytes(buf: u8[], s: string, lo: i32, hi: i32): void {
+  let i = lo;
+  while (i < hi) {
+    buf.push(byteAt(s, i));
+    i = i +% 1;
+  }
+}
+
+function pow10Exact(e: i32): f64 {
+  switch (e) {
+    case 0:
+      return 1.0;
+    case 1:
+      return 1e1;
+    case 2:
+      return 1e2;
+    case 3:
+      return 1e3;
+    case 4:
+      return 1e4;
+    case 5:
+      return 1e5;
+    case 6:
+      return 1e6;
+    case 7:
+      return 1e7;
+    case 8:
+      return 1e8;
+    case 9:
+      return 1e9;
+    case 10:
+      return 1e10;
+    case 11:
+      return 1e11;
+    case 12:
+      return 1e12;
+    case 13:
+      return 1e13;
+    case 14:
+      return 1e14;
+    case 15:
+      return 1e15;
+    case 16:
+      return 1e16;
+    case 17:
+      return 1e17;
+    case 18:
+      return 1e18;
+    case 19:
+      return 1e19;
+    case 20:
+      return 1e20;
+    case 21:
+      return 1e21;
+    default:
+      return 1e22;
+  }
+}
+
+struct StrScan {
+  value: string;
+  nextPos: i32;
+}
+
+// Parses a JSON string starting at the opening `"` (`pos`).
+// If `materialize` is false, returns `""` without allocating when valid.
+function parseStringImpl(
+  s: string,
+  n: i32,
+  pos: i32,
+  materialize: bool,
+): Result<StrScan, JsonError> {
+  let p = pos +% 1;
+  const start = p;
+  while (p < n) {
+    const b = byteAt(s, p);
+    if (b === 34u8) {
+      const val = materialize ? (p === start ? "" : s.slice(start, p)) : "";
+      return Ok({ value: val, nextPos: p +% 1 });
+    }
+    if (b === 92u8) {
+      break;
+    }
+    if (b < 32u8) {
+      return Err(
+        makeErrorFromString(
+          s,
+          p,
+          JsonErrorCode.UnescapedControlChar,
+          "unescaped control character in string",
+        ),
+      );
+    }
+    p = p +% 1;
+  }
+  if (p >= n) {
+    return Err(
+      makeErrorFromString(s, n, JsonErrorCode.UnexpectedEof, "unterminated string literal"),
+    );
+  }
+  // Escaped path: accumulate into a single byte buffer.
+  const buf: u8[] = [];
+  if (materialize && p > start) {
+    pushSliceBytes(buf, s, start, p);
+  }
+  let chunkStart = p;
+  while (p < n) {
+    const b = byteAt(s, p);
+    if (b === 34u8) {
+      if (materialize && p > chunkStart) {
+        pushSliceBytes(buf, s, chunkStart, p);
+      }
+      const val = materialize ? strFromUtf8Raw(buf, buf.length) : "";
+      return Ok({ value: val, nextPos: p +% 1 });
+    }
+    if (b < 32u8) {
+      return Err(
+        makeErrorFromString(
+          s,
+          p,
+          JsonErrorCode.UnescapedControlChar,
+          "unescaped control character in string",
+        ),
+      );
+    }
+    if (b !== 92u8) {
+      p = p +% 1;
+      continue;
+    }
+    if (materialize && p > chunkStart) {
+      pushSliceBytes(buf, s, chunkStart, p);
+    }
+    const escStart = p;
+    p = p +% 1;
+    if (p >= n) {
+      return Err(
+        makeErrorFromString(s, n, JsonErrorCode.UnexpectedEof, "unterminated escape sequence"),
+      );
+    }
+    const esc = byteAt(s, p);
+    p = p +% 1;
+    if (esc === 34u8) {
+      if (materialize) {
+        buf.push(34u8);
+      }
+    } else if (esc === 92u8) {
+      if (materialize) {
+        buf.push(92u8);
+      }
+    } else if (esc === 47u8) {
+      if (materialize) {
+        buf.push(47u8);
+      }
+    } else if (esc === 98u8) {
+      if (materialize) {
+        buf.push(8u8);
+      }
+    } else if (esc === 102u8) {
+      if (materialize) {
+        buf.push(12u8);
+      }
+    } else if (esc === 110u8) {
+      if (materialize) {
+        buf.push(10u8);
+      }
+    } else if (esc === 114u8) {
+      if (materialize) {
+        buf.push(13u8);
+      }
+    } else if (esc === 116u8) {
+      if (materialize) {
+        buf.push(9u8);
+      }
+    } else if (esc === 117u8) {
+      let u1: u32 = 0u32;
+      let k: i32 = 0;
+      while (k < 4) {
+        if (p >= n) {
+          return Err(
+            makeErrorFromString(
+              s,
+              n,
+              JsonErrorCode.UnexpectedEof,
+              "unterminated unicode escape sequence",
+            ),
+          );
+        }
+        const d = hexVal(byteAt(s, p));
+        if (d < 0) {
+          return Err(
+            makeErrorFromString(
+              s,
+              p,
+              JsonErrorCode.InvalidEscape,
+              "invalid hex digit in unicode escape",
+            ),
+          );
+        }
+        u1 = (u1 << 4u32) | (d as u32);
+        p = p +% 1;
+        k = k +% 1;
+      }
+      if (u1 >= 0xd800u32 && u1 <= 0xdbffu32) {
+        // High surrogate must be followed immediately by a low surrogate \uDC00..\uDFFF.
+        if (p >= n) {
+          return Err(
+            makeErrorFromString(
+              s,
+              escStart,
+              JsonErrorCode.InvalidSurrogate,
+              "lone high surrogate in unicode escape",
+            ),
+          );
+        }
+        if (byteAt(s, p) !== 92u8) {
+          return Err(
+            makeErrorFromString(
+              s,
+              escStart,
+              JsonErrorCode.InvalidSurrogate,
+              "lone high surrogate in unicode escape",
+            ),
+          );
+        }
+        const lowEscStart = p;
+        if (p + 1 >= n) {
+          return Err(
+            makeErrorFromString(
+              s,
+              n,
+              JsonErrorCode.UnexpectedEof,
+              "unterminated escape after high surrogate",
+            ),
+          );
+        }
+        if (byteAt(s, p + 1) !== 117u8) {
+          return Err(
+            makeErrorFromString(
+              s,
+              escStart,
+              JsonErrorCode.InvalidSurrogate,
+              "lone high surrogate in unicode escape",
+            ),
+          );
+        }
+        p = p +% 2;
+        let u2: u32 = 0u32;
+        let k2: i32 = 0;
+        while (k2 < 4) {
+          if (p >= n) {
+            return Err(
+              makeErrorFromString(
+                s,
+                n,
+                JsonErrorCode.UnexpectedEof,
+                "unterminated unicode escape sequence",
+              ),
+            );
+          }
+          const d2 = hexVal(byteAt(s, p));
+          if (d2 < 0) {
+            return Err(
+              makeErrorFromString(
+                s,
+                p,
+                JsonErrorCode.InvalidEscape,
+                "invalid hex digit in unicode escape",
+              ),
+            );
+          }
+          u2 = (u2 << 4u32) | (d2 as u32);
+          p = p +% 1;
+          k2 = k2 +% 1;
+        }
+        if (u2 < 0xdc00u32 || u2 > 0xdfffu32) {
+          return Err(
+            makeErrorFromString(
+              s,
+              lowEscStart,
+              JsonErrorCode.InvalidSurrogate,
+              "high surrogate not followed by low surrogate",
+            ),
+          );
+        }
+        if (materialize) {
+          const cp = 0x10000u32 + (((u1 - 0xd800u32) << 10u32) | (u2 - 0xdc00u32));
+          pushUtf8CodePoint(buf, cp);
+        }
+      } else if (u1 >= 0xdc00u32 && u1 <= 0xdfffu32) {
+        return Err(
+          makeErrorFromString(
+            s,
+            escStart,
+            JsonErrorCode.InvalidSurrogate,
+            "lone low surrogate in unicode escape",
+          ),
+        );
+      } else if (materialize) {
+        pushUtf8CodePoint(buf, u1);
+      }
+    } else {
+      return Err(
+        makeErrorFromString(s, escStart, JsonErrorCode.InvalidEscape, "invalid escape sequence"),
+      );
+    }
+    chunkStart = p;
+  }
+  return Err(makeErrorFromString(s, n, JsonErrorCode.UnexpectedEof, "unterminated string literal"));
+}
+
+struct NumScan {
+  value: JsonValue;
+  nextPos: i32;
+}
+
+function parseNumberImpl(
+  s: string,
+  n: i32,
+  pos: i32,
+  materialize: bool,
+): Result<NumScan, JsonError> {
+  const start = pos;
+  let p = pos;
+  let neg = false;
+  if (byteAt(s, p) === 45u8) {
+    neg = true;
+    p = p +% 1;
+    if (p >= n) {
+      return Err(
+        makeErrorFromString(s, n, JsonErrorCode.UnexpectedEof, "unexpected end of input in number"),
+      );
+    }
+  }
+  let mant: u64 = 0u64;
+  let sigDigits: i32 = 0;
+  let decExp: i64 = 0i64;
+  let truncated = false;
+  let extraIntDigits: i32 = 0;
+
+  const d0 = byteAt(s, p);
+  if (d0 === 48u8) {
+    p = p +% 1;
+    if (p < n) {
+      const next = byteAt(s, p);
+      if ((next -% 48u8) <= 9u8) {
+        return Err(
+          makeErrorFromString(
+            s,
+            p,
+            JsonErrorCode.InvalidNumber,
+            "leading zeros are not allowed in JSON numbers",
+          ),
+        );
+      }
+    }
+  } else if (d0 >= 49u8 && d0 <= 57u8) {
+    mant = (d0 - 48u8) as u64;
+    sigDigits = 1;
+    p = p +% 1;
+    while (p < n) {
+      const b = byteAt(s, p);
+      if ((b -% 48u8) > 9u8) {
+        break;
+      }
+      if (sigDigits < 19) {
+        mant = mant *% 10u64 +% ((b - 48u8) as u64);
+        sigDigits = sigDigits +% 1;
+      } else {
+        if (b !== 48u8) {
+          truncated = true;
+        }
+        extraIntDigits = extraIntDigits +% 1;
+        decExp = decExp + 1i64;
+      }
+      p = p +% 1;
+    }
+  } else {
+    return Err(makeErrorFromString(s, p, JsonErrorCode.InvalidNumber, "invalid number literal"));
+  }
+
+  let hasDotOrExp = false;
+
+  // Optional fractional part
+  if (p < n && byteAt(s, p) === 46u8) {
+    hasDotOrExp = true;
+    p = p +% 1;
+    if (p >= n) {
+      return Err(
+        makeErrorFromString(
+          s,
+          n,
+          JsonErrorCode.UnexpectedEof,
+          "unexpected end of input after decimal point",
+        ),
+      );
+    }
+    const f0 = byteAt(s, p);
+    if ((f0 -% 48u8) > 9u8) {
+      return Err(
+        makeErrorFromString(
+          s,
+          p,
+          JsonErrorCode.InvalidNumber,
+          "expected digit after decimal point",
+        ),
+      );
+    }
+    if (sigDigits === 0) {
+      while (p < n && byteAt(s, p) === 48u8) {
+        decExp = decExp - 1i64;
+        p = p +% 1;
+      }
+    }
+    while (p < n && sigDigits < 19) {
+      const b = byteAt(s, p);
+      if ((b -% 48u8) > 9u8) {
+        break;
+      }
+      mant = mant *% 10u64 +% ((b - 48u8) as u64);
+      sigDigits = sigDigits +% 1;
+      decExp = decExp - 1i64;
+      p = p +% 1;
+    }
+    while (p < n) {
+      const b = byteAt(s, p);
+      if ((b -% 48u8) > 9u8) {
+        break;
+      }
+      if (b !== 48u8) {
+        truncated = true;
+      }
+      p = p +% 1;
+    }
+  }
+
+  // Optional exponent part
+  if (p < n && (byteAt(s, p) === 101u8 || byteAt(s, p) === 69u8)) {
+    hasDotOrExp = true;
+    p = p +% 1;
+    if (p >= n) {
+      return Err(
+        makeErrorFromString(
+          s,
+          n,
+          JsonErrorCode.UnexpectedEof,
+          "unexpected end of input in exponent",
+        ),
+      );
+    }
+    let expNeg = false;
+    const signCh = byteAt(s, p);
+    if (signCh === 45u8) {
+      expNeg = true;
+      p = p +% 1;
+    } else if (signCh === 43u8) {
+      p = p +% 1;
+    }
+    if (p >= n) {
+      return Err(
+        makeErrorFromString(
+          s,
+          n,
+          JsonErrorCode.UnexpectedEof,
+          "unexpected end of input in exponent",
+        ),
+      );
+    }
+    const e0 = byteAt(s, p);
+    if ((e0 -% 48u8) > 9u8) {
+      return Err(makeErrorFromString(s, p, JsonErrorCode.InvalidNumber, "expected exponent digit"));
+    }
+    let expVal: i64 = (e0 - 48u8) as i64;
+    p = p +% 1;
+    while (p < n) {
+      const b = byteAt(s, p);
+      if ((b -% 48u8) > 9u8) {
+        break;
+      }
+      if (expVal < 1000000000i64) {
+        expVal = expVal * 10i64 + ((b - 48u8) as i64);
+      }
+      p = p +% 1;
+    }
+    decExp = expNeg ? (decExp - expVal) : (decExp + expVal);
+  }
+
+  // Integer path (no `.` and no `e`/`E`)
+  if (!hasDotOrExp) {
+    if (neg && mant === 0u64) {
+      return Ok({
+        value: materialize ? { kind: "float", value: -0.0 } : { kind: "null" },
+        nextPos: p,
+      });
+    }
+    if (extraIntDigits === 0) {
+      if (!neg && mant <= 9223372036854775807u64) {
+        return Ok({
+          value: materialize ? { kind: "int", value: mant as i64 } : { kind: "null" },
+          nextPos: p,
+        });
+      }
+      if (neg && mant <= 9223372036854775808u64) {
+        const iv = mant === 9223372036854775808u64 ? I64_MIN : -(mant as i64);
+        return Ok({
+          value: materialize ? { kind: "int", value: iv } : { kind: "null" },
+          nextPos: p,
+        });
+      }
+    }
+  }
+
+  // Zero float
+  if (mant === 0u64) {
+    return Ok({
+      value: materialize ? { kind: "float", value: neg ? -0.0 : 0.0 } : { kind: "null" },
+      nextPos: p,
+    });
+  }
+
+  const sciExp: i64 = decExp + (sigDigits as i64) - 1i64;
+  if (sciExp > 309i64) {
+    return Err(
+      makeErrorFromString(
+        s,
+        start,
+        JsonErrorCode.NumberOverflow,
+        "number overflows IEEE-754 f64 range",
+      ),
+    );
+  }
+  if (sciExp < -325i64) {
+    return Ok({
+      value: materialize ? { kind: "float", value: neg ? -0.0 : 0.0 } : { kind: "null" },
+      nextPos: p,
+    });
+  }
+
+  // Clinger (1990) exact fast path: <= 53-bit significand and exact 10^|e| in f64.
+  if (!truncated && mant <= 9007199254740991u64 && decExp >= -22i64 && decExp <= 22i64) {
+    if (!materialize) {
+      return Ok({ value: { kind: "null" }, nextPos: p });
+    }
+    const e32 = decExp as i32;
+    const p10 = pow10Exact(e32 < 0 ? -e32 : e32);
+    const val = e32 >= 0 ? ((mant as f64) * p10) : ((mant as f64) / p10);
+    return Ok({ value: { kind: "float", value: neg ? -val : val }, nextPos: p });
+  }
+
+  if (!materialize && sciExp <= 307i64) {
+    return Ok({ value: { kind: "null" }, nextPos: p });
+  }
+
+  // Exact Eisel-Lemire + BigUint fallback via std/string.parseFloat
+  const parsed = parseFloat(s.slice(start, p));
+  switch (parsed.kind) {
+    case "err":
+      return Err(makeErrorFromString(s, start, JsonErrorCode.InvalidNumber, parsed.error));
+    case "ok": {
+      const f = parsed.value;
+      if (!isFinite(f)) {
+        return Err(
+          makeErrorFromString(
+            s,
+            start,
+            JsonErrorCode.NumberOverflow,
+            "number overflows IEEE-754 f64 range",
+          ),
+        );
+      }
+      return Ok({
+        value: materialize ? { kind: "float", value: f } : { kind: "null" },
+        nextPos: p,
+      });
+    }
+  }
+}
+
+function matchKeyword(s: string, n: i32, pos: i32, b1: u8, b2: u8, b3: u8): Result<i32, JsonError> {
+  if (pos + 1 >= n) {
+    return Err(makeErrorFromString(s, n, JsonErrorCode.UnexpectedEof, "unexpected end of input"));
+  }
+  if (byteAt(s, pos + 1) !== b1) {
+    return Err(makeErrorFromString(s, pos + 1, JsonErrorCode.UnexpectedToken, "unexpected token"));
+  }
+  if (pos + 2 >= n) {
+    return Err(makeErrorFromString(s, n, JsonErrorCode.UnexpectedEof, "unexpected end of input"));
+  }
+  if (byteAt(s, pos + 2) !== b2) {
+    return Err(makeErrorFromString(s, pos + 2, JsonErrorCode.UnexpectedToken, "unexpected token"));
+  }
+  if (pos + 3 >= n) {
+    return Err(makeErrorFromString(s, n, JsonErrorCode.UnexpectedEof, "unexpected end of input"));
+  }
+  if (byteAt(s, pos + 3) !== b3) {
+    return Err(makeErrorFromString(s, pos + 3, JsonErrorCode.UnexpectedToken, "unexpected token"));
+  }
+  return Ok(pos + 4);
+}
+
+function matchFalse(s: string, n: i32, pos: i32): Result<i32, JsonError> {
+  if (pos + 1 >= n) {
+    return Err(makeErrorFromString(s, n, JsonErrorCode.UnexpectedEof, "unexpected end of input"));
+  }
+  if (byteAt(s, pos + 1) !== 97u8) {
+    return Err(makeErrorFromString(s, pos + 1, JsonErrorCode.UnexpectedToken, "unexpected token"));
+  }
+  if (pos + 2 >= n) {
+    return Err(makeErrorFromString(s, n, JsonErrorCode.UnexpectedEof, "unexpected end of input"));
+  }
+  if (byteAt(s, pos + 2) !== 108u8) {
+    return Err(makeErrorFromString(s, pos + 2, JsonErrorCode.UnexpectedToken, "unexpected token"));
+  }
+  if (pos + 3 >= n) {
+    return Err(makeErrorFromString(s, n, JsonErrorCode.UnexpectedEof, "unexpected end of input"));
+  }
+  if (byteAt(s, pos + 3) !== 115u8) {
+    return Err(makeErrorFromString(s, pos + 3, JsonErrorCode.UnexpectedToken, "unexpected token"));
+  }
+  if (pos + 4 >= n) {
+    return Err(makeErrorFromString(s, n, JsonErrorCode.UnexpectedEof, "unexpected end of input"));
+  }
+  if (byteAt(s, pos + 4) !== 101u8) {
+    return Err(makeErrorFromString(s, pos + 4, JsonErrorCode.UnexpectedToken, "unexpected token"));
+  }
+  return Ok(pos + 5);
+}
+
+// -----------------------------------------------------------------------------
+// Iterative DOM parser
+// -----------------------------------------------------------------------------
+
+type ParseFrame =
+  | { kind: "array"; items: JsonValue[] }
+  | { kind: "object"; entries: Map<string, JsonValue> };
+
+export function parse(
+  text: string,
+  opts: ParseOptions = { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins },
+): Result<JsonValue, JsonError> {
+  if (opts.maxDepth < 0) {
+    return Err(
+      makeErrorFromString(text, 0, JsonErrorCode.InvalidOptions, "maxDepth must be non-negative"),
+    );
+  }
+  const n = text.byteLength;
+  const maxDepth = opts.maxDepth;
+  const dupPolicy = opts.duplicateKeys;
+  const stack: ParseFrame[] = [];
+  const keyStack: string[] = [];
+  let p = skipWs(text, n, 0);
+  if (p >= n) {
+    return Err(
+      makeErrorFromString(text, n, JsonErrorCode.UnexpectedEof, "unexpected end of JSON input"),
+    );
+  }
+
+  let root: JsonValue = { kind: "null" };
+  let hasRoot = false;
+
+  while (true) {
+    p = skipWs(text, n, p);
+    if (p >= n) {
+      return Err(
+        makeErrorFromString(text, n, JsonErrorCode.UnexpectedEof, "unexpected end of JSON input"),
+      );
+    }
+
+    const b = byteAt(text, p);
+    let val: JsonValue = { kind: "null" };
+    let produced = true;
+
+    if (b === 123u8) {
+      // '{'
+      if (stack.length >= maxDepth) {
+        return Err(
+          makeErrorFromString(text, p, JsonErrorCode.DepthExceeded, "maximum JSON depth exceeded"),
+        );
+      }
+      p = skipWs(text, n, p +% 1);
+      if (p >= n) {
+        return Err(
+          makeErrorFromString(text, n, JsonErrorCode.UnexpectedEof, "unterminated JSON object"),
+        );
+      }
+      const entries = new Map<string, JsonValue>();
+      if (byteAt(text, p) === 125u8) {
+        p = p +% 1;
+        val = { kind: "object", entries: entries };
+      } else {
+        if (byteAt(text, p) !== 34u8) {
+          return Err(
+            makeErrorFromString(
+              text,
+              p,
+              JsonErrorCode.UnexpectedToken,
+              "expected string key in object",
+            ),
+          );
+        }
+        const kScan = parseStringImpl(text, n, p, true)?;
+        p = skipWs(text, n, kScan.nextPos);
+        if (p >= n) {
+          return Err(
+            makeErrorFromString(
+              text,
+              n,
+              JsonErrorCode.UnexpectedEof,
+              "expected ':' after object key",
+            ),
+          );
+        }
+        if (byteAt(text, p) !== 58u8) {
+          return Err(
+            makeErrorFromString(
+              text,
+              p,
+              JsonErrorCode.UnexpectedToken,
+              "expected ':' after object key",
+            ),
+          );
+        }
+        p = p +% 1;
+        stack.push({ kind: "object", entries: entries });
+        keyStack.push(kScan.value);
+        produced = false;
+      }
+    } else if (b === 91u8) {
+      // '['
+      if (stack.length >= maxDepth) {
+        return Err(
+          makeErrorFromString(text, p, JsonErrorCode.DepthExceeded, "maximum JSON depth exceeded"),
+        );
+      }
+      p = skipWs(text, n, p +% 1);
+      if (p >= n) {
+        return Err(
+          makeErrorFromString(text, n, JsonErrorCode.UnexpectedEof, "unterminated JSON array"),
+        );
+      }
+      const items: JsonValue[] = [];
+      if (byteAt(text, p) === 93u8) {
+        p = p +% 1;
+        val = { kind: "array", items: items };
+      } else {
+        stack.push({ kind: "array", items: items });
+        produced = false;
+      }
+    } else if (b === 34u8) {
+      const strScan = parseStringImpl(text, n, p, true)?;
+      p = strScan.nextPos;
+      val = { kind: "string", value: strScan.value };
+    } else if (b === 45u8 || (b >= 48u8 && b <= 57u8)) {
+      const numScan = parseNumberImpl(text, n, p, true)?;
+      p = numScan.nextPos;
+      val = numScan.value;
+    } else if (b === 116u8) {
+      p = matchKeyword(text, n, p, 114u8, 117u8, 101u8)?;
+      val = { kind: "bool", value: true };
+    } else if (b === 102u8) {
+      p = matchFalse(text, n, p)?;
+      val = { kind: "bool", value: false };
+    } else if (b === 110u8) {
+      p = matchKeyword(text, n, p, 117u8, 108u8, 108u8)?;
+      val = { kind: "null" };
+    } else {
+      return Err(
+        makeErrorFromString(text, p, JsonErrorCode.UnexpectedToken, "unexpected character in JSON"),
+      );
+    }
+
+    if (!produced) {
+      continue;
+    }
+
+    // Attach completed `val` up the container stack.
+    while (true) {
+      if (stack.length === 0) {
+        root = val;
+        hasRoot = true;
+        break;
+      }
+      const topIdx = stack.length - 1;
+      const top = stack[topIdx];
+      switch (top.kind) {
+        case "array": {
+          top.items.push(val);
+          p = skipWs(text, n, p);
+          if (p >= n) {
+            return Err(
+              makeErrorFromString(text, n, JsonErrorCode.UnexpectedEof, "unterminated JSON array"),
+            );
+          }
+          const sep = byteAt(text, p);
+          if (sep === 44u8) {
+            p = p +% 1;
+            break;
+          }
+          if (sep === 93u8) {
+            p = p +% 1;
+            const _ = stack.pop();
+            val = { kind: "array", items: top.items };
+            continue;
+          }
+          return Err(
+            makeErrorFromString(
+              text,
+              p,
+              JsonErrorCode.UnexpectedToken,
+              "expected ',' or ']' in array",
+            ),
+          );
+        }
+        case "object": {
+          const key = keyStack[keyStack.length - 1];
+          const _pk = keyStack.pop();
+          switch (dupPolicy) {
+            case DuplicateKeys.LastWins:
+              top.entries.set(key, val);
+            case DuplicateKeys.FirstWins:
+              if (!top.entries.has(key)) {
+                top.entries.set(key, val);
+              }
+            case DuplicateKeys.Error:
+              top.entries.set(key, val);
+          }
+          p = skipWs(text, n, p);
+          if (p >= n) {
+            return Err(
+              makeErrorFromString(text, n, JsonErrorCode.UnexpectedEof, "unterminated JSON object"),
+            );
+          }
+          const sep = byteAt(text, p);
+          if (sep === 44u8) {
+            p = skipWs(text, n, p +% 1);
+            if (p >= n) {
+              return Err(
+                makeErrorFromString(
+                  text,
+                  n,
+                  JsonErrorCode.UnexpectedEof,
+                  "unterminated JSON object",
+                ),
+              );
+            }
+            if (byteAt(text, p) !== 34u8) {
+              return Err(
+                makeErrorFromString(
+                  text,
+                  p,
+                  JsonErrorCode.UnexpectedToken,
+                  "expected string key after ',' in object",
+                ),
+              );
+            }
+            const keyOffset = p;
+            const nkScan = parseStringImpl(text, n, p, true)?;
+            if (dupPolicy === DuplicateKeys.Error && top.entries.has(nkScan.value)) {
+              return Err(
+                makeErrorFromString(
+                  text,
+                  keyOffset,
+                  JsonErrorCode.DuplicateKey,
+                  `duplicate object key "${nkScan.value}"`,
+                ),
+              );
+            }
+            p = skipWs(text, n, nkScan.nextPos);
+            if (p >= n) {
+              return Err(
+                makeErrorFromString(
+                  text,
+                  n,
+                  JsonErrorCode.UnexpectedEof,
+                  "expected ':' after object key",
+                ),
+              );
+            }
+            if (byteAt(text, p) !== 58u8) {
+              return Err(
+                makeErrorFromString(
+                  text,
+                  p,
+                  JsonErrorCode.UnexpectedToken,
+                  "expected ':' after object key",
+                ),
+              );
+            }
+            p = p +% 1;
+            keyStack.push(nkScan.value);
+            break;
+          }
+          if (sep === 125u8) {
+            p = p +% 1;
+            const _ps = stack.pop();
+            val = { kind: "object", entries: top.entries };
+            continue;
+          }
+          return Err(
+            makeErrorFromString(
+              text,
+              p,
+              JsonErrorCode.UnexpectedToken,
+              "expected ',' or '}' in object",
+            ),
+          );
+        }
+      }
+      break;
+    }
+
+    if (hasRoot) {
+      break;
+    }
+  }
+
+  p = skipWs(text, n, p);
+  if (p < n) {
+    return Err(
+      makeErrorFromString(
+        text,
+        p,
+        JsonErrorCode.TrailingData,
+        "unexpected trailing data after JSON value",
+      ),
+    );
+  }
+  return Ok(root);
+}
+
+// -----------------------------------------------------------------------------
+// UTF-8 validation + parseBytes
+// -----------------------------------------------------------------------------
+
+function validateUtf8Bytes(bytes: u8[]): JsonError | null {
+  const n = bytes.length;
+  let i: i32 = 0;
+  while (i < n) {
+    const b0 = bytes[i];
+    if (b0 < 0x80u8) {
+      i = i +% 1;
+    } else if (b0 >= 0xc2u8 && b0 <= 0xdfu8) {
+      if (i + 1 >= n) {
+        return makeErrorFromBytes(bytes, i, JsonErrorCode.InvalidUtf8, "truncated UTF-8 sequence");
+      }
+      if ((bytes[i + 1] & 0xc0u8) !== 0x80u8) {
+        return makeErrorFromBytes(
+          bytes,
+          i,
+          JsonErrorCode.InvalidUtf8,
+          "invalid UTF-8 continuation byte",
+        );
+      }
+      i = i +% 2;
+    } else if (b0 >= 0xe0u8 && b0 <= 0xefu8) {
+      if (i + 1 >= n) {
+        return makeErrorFromBytes(bytes, i, JsonErrorCode.InvalidUtf8, "truncated UTF-8 sequence");
+      }
+      const b1 = bytes[i + 1];
+      if ((b1 & 0xc0u8) !== 0x80u8) {
+        return makeErrorFromBytes(
+          bytes,
+          i,
+          JsonErrorCode.InvalidUtf8,
+          "invalid UTF-8 continuation byte",
+        );
+      }
+      if (b0 === 0xe0u8 && b1 < 0xa0u8) {
+        return makeErrorFromBytes(bytes, i, JsonErrorCode.InvalidUtf8, "overlong UTF-8 sequence");
+      }
+      if (b0 === 0xedu8 && b1 >= 0xa0u8) {
+        return makeErrorFromBytes(
+          bytes,
+          i,
+          JsonErrorCode.InvalidUtf8,
+          "UTF-8 surrogate code point",
+        );
+      }
+      if (i + 2 >= n) {
+        return makeErrorFromBytes(bytes, i, JsonErrorCode.InvalidUtf8, "truncated UTF-8 sequence");
+      }
+      if ((bytes[i + 2] & 0xc0u8) !== 0x80u8) {
+        return makeErrorFromBytes(
+          bytes,
+          i,
+          JsonErrorCode.InvalidUtf8,
+          "invalid UTF-8 continuation byte",
+        );
+      }
+      i = i +% 3;
+    } else if (b0 >= 0xf0u8 && b0 <= 0xf4u8) {
+      if (i + 1 >= n) {
+        return makeErrorFromBytes(bytes, i, JsonErrorCode.InvalidUtf8, "truncated UTF-8 sequence");
+      }
+      const b1 = bytes[i + 1];
+      if ((b1 & 0xc0u8) !== 0x80u8) {
+        return makeErrorFromBytes(
+          bytes,
+          i,
+          JsonErrorCode.InvalidUtf8,
+          "invalid UTF-8 continuation byte",
+        );
+      }
+      if (b0 === 0xf0u8 && b1 < 0x90u8) {
+        return makeErrorFromBytes(bytes, i, JsonErrorCode.InvalidUtf8, "overlong UTF-8 sequence");
+      }
+      if (b0 === 0xf4u8 && b1 >= 0x90u8) {
+        return makeErrorFromBytes(
+          bytes,
+          i,
+          JsonErrorCode.InvalidUtf8,
+          "UTF-8 code point above U+10FFFF",
+        );
+      }
+      if (i + 2 >= n) {
+        return makeErrorFromBytes(bytes, i, JsonErrorCode.InvalidUtf8, "truncated UTF-8 sequence");
+      }
+      if ((bytes[i + 2] & 0xc0u8) !== 0x80u8) {
+        return makeErrorFromBytes(
+          bytes,
+          i,
+          JsonErrorCode.InvalidUtf8,
+          "invalid UTF-8 continuation byte",
+        );
+      }
+      if (i + 3 >= n) {
+        return makeErrorFromBytes(bytes, i, JsonErrorCode.InvalidUtf8, "truncated UTF-8 sequence");
+      }
+      if ((bytes[i + 3] & 0xc0u8) !== 0x80u8) {
+        return makeErrorFromBytes(
+          bytes,
+          i,
+          JsonErrorCode.InvalidUtf8,
+          "invalid UTF-8 continuation byte",
+        );
+      }
+      i = i +% 4;
+    } else {
+      return makeErrorFromBytes(bytes, i, JsonErrorCode.InvalidUtf8, "invalid UTF-8 leading byte");
+    }
+  }
+  return null;
+}
+
+export function parseBytes(
+  bytes: u8[],
+  opts: ParseOptions = { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins },
+): Result<JsonValue, JsonError> {
+  if (opts.maxDepth < 0) {
+    return Err(
+      makeErrorFromBytes(bytes, 0, JsonErrorCode.InvalidOptions, "maxDepth must be non-negative"),
+    );
+  }
+  const utf8Err = validateUtf8Bytes(bytes);
+  if (utf8Err !== null) {
+    return Err(utf8Err);
+  }
+  const s = strFromUtf8Raw(bytes, bytes.length);
+  return parse(s, opts);
+}
+
+// -----------------------------------------------------------------------------
+// Zero-DOM validator (exact error parity with `parse`)
+// -----------------------------------------------------------------------------
+
+export function validate(
+  text: string,
+  opts: ParseOptions = { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins },
+): JsonError | null {
+  if (opts.maxDepth < 0) {
+    return makeErrorFromString(
+      text,
+      0,
+      JsonErrorCode.InvalidOptions,
+      "maxDepth must be non-negative",
+    );
+  }
+  const n = text.byteLength;
+  const maxDepth = opts.maxDepth;
+  const checkDups = opts.duplicateKeys === DuplicateKeys.Error;
+  // 0u8 = array, 1u8 = object
+  const stack: u8[] = [];
+  const objKeys: Map<string, bool>[] = [];
+  let p = skipWs(text, n, 0);
+  if (p >= n) {
+    return makeErrorFromString(
+      text,
+      n,
+      JsonErrorCode.UnexpectedEof,
+      "unexpected end of JSON input",
+    );
+  }
+
+  let doneRoot = false;
+  while (true) {
+    p = skipWs(text, n, p);
+    if (p >= n) {
+      return makeErrorFromString(
+        text,
+        n,
+        JsonErrorCode.UnexpectedEof,
+        "unexpected end of JSON input",
+      );
+    }
+
+    const b = byteAt(text, p);
+    let produced = true;
+
+    if (b === 123u8) {
+      if (stack.length >= maxDepth) {
+        return makeErrorFromString(
+          text,
+          p,
+          JsonErrorCode.DepthExceeded,
+          "maximum JSON depth exceeded",
+        );
+      }
+      p = skipWs(text, n, p +% 1);
+      if (p >= n) {
+        return makeErrorFromString(
+          text,
+          n,
+          JsonErrorCode.UnexpectedEof,
+          "unterminated JSON object",
+        );
+      }
+      if (byteAt(text, p) === 125u8) {
+        p = p +% 1;
+      } else {
+        if (byteAt(text, p) !== 34u8) {
+          return makeErrorFromString(
+            text,
+            p,
+            JsonErrorCode.UnexpectedToken,
+            "expected string key in object",
+          );
+        }
+        const kRes = parseStringImpl(text, n, p, checkDups);
+        switch (kRes.kind) {
+          case "err":
+            return kRes.error;
+          case "ok": {
+            p = skipWs(text, n, kRes.value.nextPos);
+            if (p >= n) {
+              return makeErrorFromString(
+                text,
+                n,
+                JsonErrorCode.UnexpectedEof,
+                "expected ':' after object key",
+              );
+            }
+            if (byteAt(text, p) !== 58u8) {
+              return makeErrorFromString(
+                text,
+                p,
+                JsonErrorCode.UnexpectedToken,
+                "expected ':' after object key",
+              );
+            }
+            p = p +% 1;
+            stack.push(1u8);
+            if (checkDups) {
+              const m = new Map<string, bool>();
+              m.set(kRes.value.value, true);
+              objKeys.push(m);
+            }
+            produced = false;
+          }
+        }
+      }
+    } else if (b === 91u8) {
+      if (stack.length >= maxDepth) {
+        return makeErrorFromString(
+          text,
+          p,
+          JsonErrorCode.DepthExceeded,
+          "maximum JSON depth exceeded",
+        );
+      }
+      p = skipWs(text, n, p +% 1);
+      if (p >= n) {
+        return makeErrorFromString(text, n, JsonErrorCode.UnexpectedEof, "unterminated JSON array");
+      }
+      if (byteAt(text, p) === 93u8) {
+        p = p +% 1;
+      } else {
+        stack.push(0u8);
+        produced = false;
+      }
+    } else if (b === 34u8) {
+      const sRes = parseStringImpl(text, n, p, false);
+      switch (sRes.kind) {
+        case "err":
+          return sRes.error;
+        case "ok":
+          p = sRes.value.nextPos;
+      }
+    } else if (b === 45u8 || (b >= 48u8 && b <= 57u8)) {
+      const nRes = parseNumberImpl(text, n, p, false);
+      switch (nRes.kind) {
+        case "err":
+          return nRes.error;
+        case "ok":
+          p = nRes.value.nextPos;
+      }
+    } else if (b === 116u8) {
+      const kRes = matchKeyword(text, n, p, 114u8, 117u8, 101u8);
+      switch (kRes.kind) {
+        case "err":
+          return kRes.error;
+        case "ok":
+          p = kRes.value;
+      }
+    } else if (b === 102u8) {
+      const kRes = matchFalse(text, n, p);
+      switch (kRes.kind) {
+        case "err":
+          return kRes.error;
+        case "ok":
+          p = kRes.value;
+      }
+    } else if (b === 110u8) {
+      const kRes = matchKeyword(text, n, p, 117u8, 108u8, 108u8);
+      switch (kRes.kind) {
+        case "err":
+          return kRes.error;
+        case "ok":
+          p = kRes.value;
+      }
+    } else {
+      return makeErrorFromString(
+        text,
+        p,
+        JsonErrorCode.UnexpectedToken,
+        "unexpected character in JSON",
+      );
+    }
+
+    if (!produced) {
+      continue;
+    }
+
+    while (true) {
+      if (stack.length === 0) {
+        doneRoot = true;
+        break;
+      }
+      const topKind = stack[stack.length - 1];
+      if (topKind === 0u8) {
+        p = skipWs(text, n, p);
+        if (p >= n) {
+          return makeErrorFromString(
+            text,
+            n,
+            JsonErrorCode.UnexpectedEof,
+            "unterminated JSON array",
+          );
+        }
+        const sep = byteAt(text, p);
+        if (sep === 44u8) {
+          p = p +% 1;
+          break;
+        }
+        if (sep === 93u8) {
+          p = p +% 1;
+          const _ = stack.pop();
+          continue;
+        }
+        return makeErrorFromString(
+          text,
+          p,
+          JsonErrorCode.UnexpectedToken,
+          "expected ',' or ']' in array",
+        );
+      } else {
+        p = skipWs(text, n, p);
+        if (p >= n) {
+          return makeErrorFromString(
+            text,
+            n,
+            JsonErrorCode.UnexpectedEof,
+            "unterminated JSON object",
+          );
+        }
+        const sep = byteAt(text, p);
+        if (sep === 44u8) {
+          p = skipWs(text, n, p +% 1);
+          if (p >= n) {
+            return makeErrorFromString(
+              text,
+              n,
+              JsonErrorCode.UnexpectedEof,
+              "unterminated JSON object",
+            );
+          }
+          if (byteAt(text, p) !== 34u8) {
+            return makeErrorFromString(
+              text,
+              p,
+              JsonErrorCode.UnexpectedToken,
+              "expected string key after ',' in object",
+            );
+          }
+          const keyOffset = p;
+          const kRes = parseStringImpl(text, n, p, checkDups);
+          switch (kRes.kind) {
+            case "err":
+              return kRes.error;
+            case "ok": {
+              if (checkDups) {
+                const seen = objKeys[objKeys.length - 1];
+                const nk = kRes.value.value;
+                if (seen.has(nk)) {
+                  return makeErrorFromString(
+                    text,
+                    keyOffset,
+                    JsonErrorCode.DuplicateKey,
+                    `duplicate object key "${nk}"`,
+                  );
+                }
+                seen.set(nk, true);
+              }
+              p = skipWs(text, n, kRes.value.nextPos);
+              if (p >= n) {
+                return makeErrorFromString(
+                  text,
+                  n,
+                  JsonErrorCode.UnexpectedEof,
+                  "expected ':' after object key",
+                );
+              }
+              if (byteAt(text, p) !== 58u8) {
+                return makeErrorFromString(
+                  text,
+                  p,
+                  JsonErrorCode.UnexpectedToken,
+                  "expected ':' after object key",
+                );
+              }
+              p = p +% 1;
+              break;
+            }
+          }
+          break;
+        }
+        if (sep === 125u8) {
+          p = p +% 1;
+          const _ps = stack.pop();
+          if (checkDups) {
+            const _pm = objKeys.pop();
+          }
+          continue;
+        }
+        return makeErrorFromString(
+          text,
+          p,
+          JsonErrorCode.UnexpectedToken,
+          "expected ',' or '}' in object",
+        );
+      }
+    }
+
+    if (doneRoot) {
+      break;
+    }
+  }
+
+  p = skipWs(text, n, p);
+  if (p < n) {
+    return makeErrorFromString(
+      text,
+      p,
+      JsonErrorCode.TrailingData,
+      "unexpected trailing data after JSON value",
+    );
+  }
+  return null;
+}
+
+// -----------------------------------------------------------------------------
+// String escaping & iterative serialization (`stringify`, `stringifyStrict`)
+// -----------------------------------------------------------------------------
+
+function lowerHexByte(nibble: u8): u8 {
+  return nibble < 10u8 ? (48u8 + nibble) : (87u8 + nibble);
+}
+
+function appendEscapedBytes(buf: u8[], s: string, from: i32 = 0): void {
+  const n = s.byteLength;
+  let i = from;
+  while (i < n) {
+    const start = i;
+    while (i < n) {
+      const b = byteAt(s, i);
+      if (b < 32u8 || b === 34u8 || b === 92u8) {
+        break;
+      }
+      i = i +% 1;
+    }
+    if (i > start) {
+      pushSliceBytes(buf, s, start, i);
+    }
+    if (i < n) {
+      const b = byteAt(s, i);
+      if (b === 34u8) {
+        buf.push(92u8);
+        buf.push(34u8);
+      } else if (b === 92u8) {
+        buf.push(92u8);
+        buf.push(92u8);
+      } else if (b === 10u8) {
+        buf.push(92u8);
+        buf.push(110u8);
+      } else if (b === 13u8) {
+        buf.push(92u8);
+        buf.push(114u8);
+      } else if (b === 9u8) {
+        buf.push(92u8);
+        buf.push(116u8);
+      } else if (b === 8u8) {
+        buf.push(92u8);
+        buf.push(98u8);
+      } else if (b === 12u8) {
+        buf.push(92u8);
+        buf.push(102u8);
+      } else {
+        buf.push(92u8);
+        buf.push(117u8);
+        buf.push(48u8);
+        buf.push(48u8);
+        buf.push(lowerHexByte((b >> 4u8) & 15u8));
+        buf.push(lowerHexByte(b & 15u8));
+      }
+      i = i +% 1;
+    }
+  }
+}
+
+export function escapeString(s: string): string {
+  const n = s.byteLength;
+  let i: i32 = 0;
+  while (i < n) {
+    const b = byteAt(s, i);
+    if (b < 32u8 || b === 34u8 || b === 92u8) {
+      break;
+    }
+    i = i +% 1;
+  }
+  if (i === n) {
+    return s;
+  }
+  const buf: u8[] = [];
+  pushSliceBytes(buf, s, 0, i);
+  appendEscapedBytes(buf, s, i);
+  return strFromUtf8Raw(buf, buf.length);
+}
+
+export function quoteString(s: string): string {
+  const buf: u8[] = [34u8];
+  appendEscapedBytes(buf, s);
+  buf.push(34u8);
+  return strFromUtf8Raw(buf, buf.length);
+}
+
+function appendI64Bytes(buf: u8[], v: i64): void {
+  if (v === 0i64) {
+    buf.push(48u8);
+    return;
+  }
+  let mag: u64 = 0u64;
+  if (v < 0i64) {
+    buf.push(45u8);
+    mag = (0i64 -% v).wrapping<u64>();
+  } else {
+    mag = v as u64;
+  }
+  const start = buf.length;
+  while (mag > 0u64) {
+    buf.push((48u64 + (mag % 10u64)) as u8);
+    mag = mag / 10u64;
+  }
+  let lo = start;
+  let hi = buf.length - 1;
+  while (lo < hi) {
+    const tmp = buf[lo];
+    buf[lo] = buf[hi];
+    buf[hi] = tmp;
+    lo = lo +% 1;
+    hi = hi -% 1;
+  }
+}
+
+function appendF64Bytes(buf: u8[], x: f64, strict: bool): bool {
+  if (!isFinite(x)) {
+    if (strict) {
+      return false;
+    }
+    buf.push(110u8);
+    buf.push(117u8);
+    buf.push(108u8);
+    buf.push(108u8);
+    return true;
+  }
+  const txt = x.toString();
+  const tn = txt.byteLength;
+  let hasFracOrExp = false;
+  let i: i32 = 0;
+  while (i < tn) {
+    const b = byteAt(txt, i);
+    if (b === 46u8 || b === 101u8 || b === 69u8) {
+      hasFracOrExp = true;
+    }
+    buf.push(b);
+    i = i +% 1;
+  }
+  if (!hasFracOrExp) {
+    buf.push(46u8);
+    buf.push(48u8);
+  }
+  return true;
+}
+
+function appendIndent(buf: u8[], spaces: i32): void {
+  buf.push(10u8);
+  let k: i32 = 0;
+  while (k < spaces) {
+    buf.push(32u8);
+    k = k +% 1;
+  }
+}
+
+type SerTask =
+  | { kind: "val"; v: JsonValue }
+  | { kind: "comma_nl"; depth: i32 }
+  | { kind: "close"; b: u8; depth: i32 }
+  | { kind: "key"; k: string };
+
+function stringifyImpl(value: JsonValue, indent: i32, strict: bool): Result<string, JsonError> {
+  const step = indent <= 0 ? 0 : (indent > 32 ? 32 : indent);
+  const pretty = step > 0;
+  const buf: u8[] = [];
+  const tasks: SerTask[] = [{ kind: "val", v: value }];
+  let depth: i32 = 0;
+
+  while (tasks.length > 0) {
+    const t = tasks[tasks.length - 1];
+    const _pt = tasks.pop();
+    switch (t.kind) {
+      case "comma_nl":
+        buf.push(44u8);
+        if (pretty) {
+          appendIndent(buf, t.depth * step);
+        }
+      case "close":
+        if (pretty) {
+          appendIndent(buf, t.depth * step);
+        }
+        buf.push(t.b);
+        depth = t.depth;
+      case "key":
+        buf.push(34u8);
+        appendEscapedBytes(buf, t.k);
+        buf.push(34u8);
+        buf.push(58u8);
+        if (pretty) {
+          buf.push(32u8);
+        }
+      case "val": {
+        const v = t.v;
+        switch (v.kind) {
+          case "null":
+            buf.push(110u8);
+            buf.push(117u8);
+            buf.push(108u8);
+            buf.push(108u8);
+          case "bool":
+            if (v.value) {
+              buf.push(116u8);
+              buf.push(114u8);
+              buf.push(117u8);
+              buf.push(101u8);
+            } else {
+              buf.push(102u8);
+              buf.push(97u8);
+              buf.push(108u8);
+              buf.push(115u8);
+              buf.push(101u8);
+            }
+          case "int":
+            appendI64Bytes(buf, v.value);
+          case "float":
+            if (!appendF64Bytes(buf, v.value, strict)) {
+              return Err(
+                makeErrorFromString(
+                  "",
+                  0,
+                  JsonErrorCode.NumberOverflow,
+                  "cannot serialize non-finite f64 in strict JSON",
+                ),
+              );
+            }
+          case "string":
+            buf.push(34u8);
+            appendEscapedBytes(buf, v.value);
+            buf.push(34u8);
+          case "array": {
+            const items = v.items;
+            const len = items.length;
+            if (len === 0) {
+              buf.push(91u8);
+              buf.push(93u8);
+            } else {
+              buf.push(91u8);
+              const parentDepth = depth;
+              depth = depth +% 1;
+              if (pretty) {
+                appendIndent(buf, depth * step);
+              }
+              tasks.push({ kind: "close", b: 93u8, depth: parentDepth });
+              let i = len - 1;
+              while (i >= 0) {
+                tasks.push({ kind: "val", v: items[i] });
+                if (i > 0) {
+                  tasks.push({ kind: "comma_nl", depth: depth });
+                }
+                i = i -% 1;
+              }
+            }
+          }
+          case "object": {
+            const entries = v.entries.entries();
+            const len = entries.length;
+            if (len === 0) {
+              buf.push(123u8);
+              buf.push(125u8);
+            } else {
+              buf.push(123u8);
+              const parentDepth = depth;
+              depth = depth +% 1;
+              if (pretty) {
+                appendIndent(buf, depth * step);
+              }
+              tasks.push({ kind: "close", b: 125u8, depth: parentDepth });
+              let i = len - 1;
+              while (i >= 0) {
+                const e = entries[i];
+                tasks.push({ kind: "val", v: e.value });
+                tasks.push({ kind: "key", k: e.key });
+                if (i > 0) {
+                  tasks.push({ kind: "comma_nl", depth: depth });
+                }
+                i = i -% 1;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return Ok(strFromUtf8Raw(buf, buf.length));
+}
+
+export function stringify(value: JsonValue, indent: i32 = 0): string {
+  const r = stringifyImpl(value, indent, false);
+  switch (r.kind) {
+    case "ok":
+      return r.value;
+    case "err":
+      return "null";
+  }
+}
+
+export function stringifyStrict(value: JsonValue, indent: i32 = 0): Result<string, JsonError> {
+  return stringifyImpl(value, indent, true);
+}
+
+// -----------------------------------------------------------------------------
+// Iterative structural equality and deep clone
+// -----------------------------------------------------------------------------
+
+struct EqPair {
+  a: JsonValue;
+  b: JsonValue;
+}
+
+export function equals(a: JsonValue, b: JsonValue): bool {
+  const work: EqPair[] = [{ a: a, b: b }];
+  while (work.length > 0) {
+    const pair = work[work.length - 1];
+    const _ = work.pop();
+    const x = pair.a;
+    const y = pair.b;
+    if (x.kind !== y.kind) {
+      return false;
+    }
+    switch (x.kind) {
+      case "null":
+        continue;
+      case "bool":
+        if (y.kind !== "bool" || x.value !== y.value) {
+          return false;
+        }
+      case "int":
+        if (y.kind !== "int" || x.value !== y.value) {
+          return false;
+        }
+      case "float":
+        if (y.kind !== "float") {
+          return false;
+        }
+        if (!(x.value === y.value || (isNaN(x.value) && isNaN(y.value)))) {
+          return false;
+        }
+      case "string":
+        if (y.kind !== "string" || x.value !== y.value) {
+          return false;
+        }
+      case "array": {
+        if (y.kind !== "array" || x.items.length !== y.items.length) {
+          return false;
+        }
+        let i: i32 = 0;
+        while (i < x.items.length) {
+          work.push({ a: x.items[i], b: y.items[i] });
+          i = i +% 1;
+        }
+      }
+      case "object": {
+        if (y.kind !== "object" || x.entries.size() !== y.entries.size()) {
+          return false;
+        }
+        for (const e of x.entries.entries()) {
+          const yv = y.entries.get(e.key);
+          if (yv === null) {
+            return false;
+          }
+          work.push({ a: e.value, b: yv });
+        }
+      }
+    }
+  }
+  return true;
+}
+
+type CloneTask =
+  | { kind: "push_arr"; dst: JsonValue[]; v: JsonValue }
+  | { kind: "put_obj"; dst: Map<string, JsonValue>; k: string; v: JsonValue };
+
+function cloneShallowOrEnqueue(v: JsonValue, queue: CloneTask[]): JsonValue {
+  switch (v.kind) {
+    case "null":
+      return { kind: "null" };
+    case "bool":
+      return { kind: "bool", value: v.value };
+    case "int":
+      return { kind: "int", value: v.value };
+    case "float":
+      return { kind: "float", value: v.value };
+    case "string":
+      return { kind: "string", value: v.value };
+    case "array": {
+      const dst: JsonValue[] = [];
+      for (const item of v.items) {
+        queue.push({ kind: "push_arr", dst: dst, v: item });
+      }
+      return { kind: "array", items: dst };
+    }
+    case "object": {
+      const dst = new Map<string, JsonValue>();
+      for (const e of v.entries.entries()) {
+        queue.push({ kind: "put_obj", dst: dst, k: e.key, v: e.value });
+      }
+      return { kind: "object", entries: dst };
+    }
+  }
+}
+
+export function clone(v: JsonValue): JsonValue {
+  const queue: CloneTask[] = [];
+  const root = cloneShallowOrEnqueue(v, queue);
+  let i: i32 = 0;
+  while (i < queue.length) {
+    const t = queue[i];
+    i = i +% 1;
+    switch (t.kind) {
+      case "push_arr":
+        t.dst.push(cloneShallowOrEnqueue(t.v, queue));
+      case "put_obj":
+        t.dst.set(t.k, cloneShallowOrEnqueue(t.v, queue));
+    }
+  }
+  return root;
+}

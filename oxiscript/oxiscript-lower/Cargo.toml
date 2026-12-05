@@ -15,5 +15,6 @@ oxiscript-wasm = { path = "../oxiscript-wasm" }
 [dev-dependencies]
 oxiscript-runtime = { path = "../oxiscript-runtime" }
 oxiscript-wasm = { path = "../oxiscript-wasm", features = ["debug-runtime", "rust-bridge"] }
+serde_json = "1.0"
 wasmprinter = "0.263"
 regex = { workspace = true }

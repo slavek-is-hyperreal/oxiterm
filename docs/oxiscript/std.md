@@ -4,7 +4,7 @@ Stage `8.Std v0`. All standard-library modules are bundled into the toolchain at
 
 ## Module resolution and `@intrinsic`
 
-* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`, `std/csv`, `std/encoding`, `std/random`, `std/regex`, `std/js`.
+* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`, `std/csv`, `std/encoding`, `std/random`, `std/regex`, `std/js`, `std/json`.
 * Importing an unknown `std/...` module reports `OXS-E0302` with the list of available standard-library modules.
 * User projects cannot shadow `std/...` modules.
 * **Compiler intrinsics (`@intrinsic("name")`):** functions in bundled `std/*.oxs` files that map 1:1 to OxiIR/Wasm instructions (`abs`, `sqrt`, `floor`, `ceil`, `trunc`, `nearest`, `min`, `max`, `clz`, `ctz`, `popcnt`, `bitcast`, `str_byte`, `str_cmp`, `str_from_utf8`) are marked `@intrinsic("...")`. The checker accepts `@intrinsic` **only** inside bundled `std` modules; using `@intrinsic` in user code is rejected with `OXS-E0123`.
@@ -522,6 +522,69 @@ export function summarizeCsv(): Result<string, string> {
           }
         }
       }
+  }
+}
+```
+
+## `std/json`
+
+Strict RFC 8259 JSON parser, validator, serializer, and value helpers in pure OxiScript (single-pass scanning with iterative container stacks so deep nesting never overflows the Wasm call stack).
+
+### Types & options
+
+* `JsonValue` — discriminated union preserving exact 64-bit integers separately from IEEE-754 `f64` floats:
+  * `{ kind: "null" }`
+  * `{ kind: "bool"; value: bool }`
+  * `{ kind: "int"; value: i64 }` (exact integer tokens in `[-9223372036854775808, 9223372036854775807]`, except `-0` which parses as `{ kind: "float"; value: -0.0 }`; integer tokens outside `i64` range promote to `{ kind: "float" }` up to `f64::MAX`, or fail with `NumberOverflow`)
+  * `{ kind: "float"; value: f64 }` (correctly rounded via Clinger fast path and `std/string.parseFloat` Eisel-Lemire + exact `BigUint` fallback)
+  * `{ kind: "string"; value: string }`
+  * `{ kind: "array"; items: JsonValue[] }`
+  * `{ kind: "object"; entries: Map<string, JsonValue> }` (insertion-ordered `Map` from `std/collections`)
+* `enum DuplicateKeys { LastWins, FirstWins, Error }` — object key collision policy (`LastWins` by default).
+* `struct ParseOptions { maxDepth: i32; duplicateKeys: DuplicateKeys; }` and `defaultOptions(): ParseOptions` (`maxDepth: 128`, `duplicateKeys: DuplicateKeys.LastWins`).
+* `enum JsonErrorCode` — `UnexpectedEof`, `UnexpectedToken`, `TrailingData`, `InvalidNumber`, `NumberOverflow`, `InvalidEscape`, `InvalidSurrogate`, `UnescapedControlChar`, `InvalidUtf8`, `DepthExceeded`, `DuplicateKey`, `InvalidOptions`.
+* `struct JsonError { code: JsonErrorCode; message: string; offset: i32; line: i32; col: i32; }` — 0-based UTF-8 byte `offset` and 1-based `line` and Unicode scalar `col`.
+
+### Parsing, validation & serialization
+
+* `parse(text: string, opts: ParseOptions = { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins }): Result<JsonValue, JsonError>` — strict RFC 8259 parser (rejects comments, trailing commas, leading `+` or leading zeros, `NaN`/`Infinity`, overflow outside `f64`, unescaped control characters `0x00..=0x1f`, invalid escapes, lone UTF-16 surrogates, and trailing data; decodes valid surrogate pairs `\uD800..\uDBFF` + `\uDC00..\uDFFF`).
+* `parseBytes(bytes: u8[], opts: ParseOptions = ...): Result<JsonValue, JsonError>` — validates `opts`, then validates UTF-8 and returns `Err(JsonError)` with `InvalidUtf8` at the byte offset where the first invalid UTF-8 sequence begins (never trapping `T_BAD_UTF8`), then parses.
+* `validate(text: string, opts: ParseOptions = ...): JsonError | null` — zero-DOM validator with exact error parity against `parse`.
+* `stringify(value: JsonValue, indent: i32 = 0): string` — compact (`indent <= 0`) or space-indented (`indent > 0`, capped at 32) serializer using a single output buffer (no quadratic concatenation); preserves float distinction (emitting `.0` when `f64.toString()` has no `.` or `e`) and maps non-finite `f64` (`NaN`, `±Infinity`) to `null`.
+* `stringifyStrict(value: JsonValue, indent: i32 = 0): Result<string, JsonError>` — same as `stringify`, but returns `Err(NumberOverflow)` if any `float` is `NaN` or `±Infinity`.
+* Cost caveat: parsing an object whose keys are chosen by an attacker can cost O(n^2) fuel, because `Map` uses an unkeyed deterministic string hash and colliding keys degrade linear probing (about 36 times the fuel of benign keys at 4000 keys, 28 KB of input); the fuel limit turns this into a refusal. Tracked as JSON-5 in `docs/stages/8.Std2/bad-actor-std-json.md`.
+* `escapeString(s: string): string` — returns JSON-escaped string contents without surrounding quotes (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `\u00xx` for `0x00..=0x1f`; `U+007F`, `U+2028`/`U+2029`, and non-ASCII UTF-8 pass through raw per RFC 8259).
+* `quoteString(s: string): string` — returns `s` wrapped in double quotes as a valid JSON string literal.
+
+### Constructors, accessors & structural helpers
+
+* Constructors: `jNull()`, `jBool(v)`, `jInt(v)`, `jFloat(v)`, `jStr(v)`, `jArr(items)`, `jObj()`, `jObjFrom(entries)`.
+* Typed accessors: `isNull(v)`, `asBool(v)`, `asInt(v)`, `asFloat(v)`, `asNumber(v)` (converts both `int` and `float` to `f64`), `asString(v)`, `asArray(v)`, `asObject(v)`, `getField(v, key)`, `getIndex(v, idx)`.
+* Structural utilities (iterative): `equals(a, b): bool` (`int` and `float` are distinct variants; `float` uses `===` with `NaN` equal to `NaN`) and `clone(v): JsonValue`.
+
+### Practical fuel costs (`std/json`)
+
+Measured in `wasmi` (optimisation level 1) on synthetic datasets generated in-guest (`oxiscript-lower/tests/std_json.rs`):
+
+| Workload | `parse` fuel / byte | `validate` fuel / byte | `stringify` fuel / byte |
+|---|---|---|---|
+| `twitter_like` (67 KB: nested objects, 64-bit ints, UTF-8 + escapes) | ~600 | ~279 | ~567 |
+| `canada_like` (36 KB: nested coordinate arrays of `f64`) | ~585 | ~360 | ~674 |
+| `citm_like` (60 KB: indented objects, repeated keys, arrays, ints) | ~539 | ~306 | ~793 |
+
+```oxs
+import { parse, stringify, getField, asInt, asString, jNull } from "std/json";
+
+export function summarizeUser(raw: string): Result<string, string> {
+  const res = parse(raw);
+  switch (res.kind) {
+    case "err":
+      return Err(`${res.error.message} at ${res.error.line}:${res.error.col}`);
+    case "ok": {
+      const id = asInt(getField(res.value, "id") ?? jNull()) ?? 0;
+      const name = asString(getField(res.value, "name") ?? jNull()) ?? "anon";
+      return Ok(`${name}#${id}|${stringify(res.value)}`);
+    }
   }
 }
 ```

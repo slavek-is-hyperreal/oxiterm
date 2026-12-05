@@ -3686,7 +3686,7 @@ dependencies = [
  "oxiscript-runtime",
  "oxiscript-syntax",
  "oxiscript-wasm",
- "regex",
+ "serde_json",
  "wasmprinter",
 ]
 
