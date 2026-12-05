@@ -98,7 +98,7 @@ pub fn lib_port(id: &str) -> Option<&str> {
 
 /// `std-preview` of the repository this crate was built from.
 pub fn std_preview_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../std-preview")
+    repo_root().join("std-preview")
 }
 
 pub fn find(id: &str) -> Option<&'static Workload> {
@@ -107,7 +107,13 @@ pub fn find(id: &str) -> Option<&'static Workload> {
 
 /// `bench/oxiperf` of the repository this crate was built from.
 pub fn bench_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../bench/oxiperf")
+    repo_root().join("bench/oxiperf")
+}
+
+/// The repository root: `OXI_PERF_REPO` when set (a bundle copied to a remote test machine, built elsewhere), else the
+/// checkout this crate was built from.
+fn repo_root() -> PathBuf {
+    std::env::var_os("OXI_PERF_REPO").map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."), PathBuf::from)
 }
 
 pub fn suite_file(id: &str, name: &str) -> PathBuf {

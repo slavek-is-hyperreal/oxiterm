@@ -243,7 +243,9 @@ fn gcc_build(w: &Workload, dir: &Path) -> Result<(PathBuf, f64, u64), String> {
     for _ in 0..3 {
         let t = Instant::now();
         let st = Command::new("gcc")
-            .args(["-O2", "-ffp-contract=off", "-DNDEBUG", "-o"])
+            .args(["-O2", "-ffp-contract=off", "-DNDEBUG"])
+            .args(oxiscript_native::tool::float_flags())
+            .arg("-o")
             .arg(&bin)
             .arg(workloads::suite_file(w.id, "main.c"))
             .status()

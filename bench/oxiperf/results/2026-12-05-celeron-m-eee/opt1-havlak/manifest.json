@@ -1,0 +1,154 @@
+{
+  "engines": [
+    {
+      "id": "oxiscript-wasmi",
+      "note": "built in"
+    },
+    {
+      "id": "oxiscript-wasmi-nofuel",
+      "note": "built in, wasmi without fuel metering (cost of metering, D-50)"
+    },
+    {
+      "id": "oxiscript-wasmtime",
+      "note": "not selected"
+    },
+    {
+      "id": "oxiscript-w2c2",
+      "note": "w2c2 + cc -O2 (wall time only, no fuel)"
+    },
+    {
+      "id": "oxiscript-w2c2-unchecked",
+      "note": "w2c2 + cc -O2 (wall time only, no fuel)"
+    },
+    {
+      "id": "rust-native",
+      "note": "built in"
+    },
+    {
+      "id": "js-node",
+      "note": "not selected"
+    },
+    {
+      "id": "c-gcc",
+      "note": "gcc on PATH"
+    }
+  ],
+  "git": {
+    "commit": null,
+    "dirty": false
+  },
+  "harness_version": "0.0.5",
+  "host": {
+    "arch": "x86",
+    "aslr_mode": 2,
+    "cpu_model": "Intel(R) Celeron(R) M processor          900MHz",
+    "cpus_logical": 1,
+    "end": {
+      "cpu0_mhz": null,
+      "loadavg_1m": 1.1,
+      "temp_c": 67.0
+    },
+    "governor": null,
+    "os": "Linux version 5.10.224-antix.1-486-smp",
+    "pinned_core": null,
+    "ram_total_mib": 989,
+    "start": {
+      "cpu0_mhz": null,
+      "loadavg_1m": 1.01,
+      "temp_c": 66.0
+    },
+    "turbo_disabled": null,
+    "uncontrolled_dvfs": true
+  },
+  "invalid_invocations": 0,
+  "methodology_version": "oxiperf-v0 (harness; methodology draft v0.1 of docs/research/cross-language-benchmark-methodology.md)",
+  "plan": {
+    "bounds": {
+      "max_invocations": 10,
+      "max_iters": 50,
+      "min_invocations": 3,
+      "min_iters": 10,
+      "target_rel_halfwidth": 0.02
+    },
+    "cells": [
+      {
+        "benchmark": "awfy_havlak",
+        "engine": "oxiscript-wasmi",
+        "invocations": 2,
+        "iterations_per_invocation": 2
+      },
+      {
+        "benchmark": "awfy_havlak",
+        "engine": "oxiscript-wasmi-nofuel",
+        "invocations": 2,
+        "iterations_per_invocation": 2
+      },
+      {
+        "benchmark": "awfy_havlak",
+        "engine": "oxiscript-w2c2",
+        "invocations": 2,
+        "iterations_per_invocation": 2
+      },
+      {
+        "benchmark": "awfy_havlak",
+        "engine": "oxiscript-w2c2-unchecked",
+        "invocations": 2,
+        "iterations_per_invocation": 2
+      }
+    ],
+    "description": "fixed: 2 invocations x 2 iterations per cell",
+    "fixed": true,
+    "min_iter_ms": 10.0,
+    "warmup_iterations": 1
+  },
+  "publishable": false,
+  "publishable_reason": "dev tier: fewer invocations than R15 (10), no controlled DVFS, no isolated core; harness output, not a frozen report",
+  "run_id": "opt1-havlak",
+  "runtime_mode": "linked",
+  "schema_version": 1,
+  "size_profile": "server",
+  "suite": "8.Bench part 2 (cross-language suite), v0 subset: unfrozen dev report, gated on owner approval Q-OP-1",
+  "tier": "ci",
+  "toolchains": {
+    "gcc": {
+      "flags": "-O2 -ffp-contract=off -DNDEBUG",
+      "version": "gcc (Debian 12.2.0-14+deb12u1) 12.2.0"
+    },
+    "node": {
+      "flags": "",
+      "v8": null,
+      "version": null
+    },
+    "oxiscript": {
+      "runtime_mode": "linked",
+      "target": "device",
+      "version": "0.0.5"
+    },
+    "rustc": {
+      "flags": "cargo release profile: opt-level=3, codegen-units=16, no LTO, panic=unwind",
+      "version": null
+    },
+    "w2c2": {
+      "cc": "~/oxiperf-bundle/bin/gcc",
+      "cc_version": "gcc (Debian 12.2.0-14+deb12u1) 12.2.0",
+      "commit": "unknown",
+      "flags": "cc -O2 -ffp-contract=off -fno-strict-aliasing, -DW2C2_RUNTIME_CHECKS=1 for oxiscript-w2c2 (not for -unchecked); w2c2 -f 150",
+      "fuel": false,
+      "host_lib": "~/oxiperf-bundle/liboxiscript_native_host.a",
+      "status": "available",
+      "translator": "~/oxiperf-bundle/w2c2-src/w2c2/w2c2"
+    },
+    "wasmi": {
+      "crate_version": null,
+      "features": "oxiscript-runtime defaults (validate, deterministic)",
+      "fuel": true
+    },
+    "wasmtime": {
+      "cli_version": null,
+      "crate_version": null,
+      "enabled": false,
+      "flags": "Engine::default() (Cranelift, opt_level speed), module compiled once per process"
+    }
+  },
+  "track": "base (+ one stdlib workload, labelled)"
+}
