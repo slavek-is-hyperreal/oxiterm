@@ -396,7 +396,7 @@ impl<'a> Checker<'a> {
         for l in laws {
             if self.eff.get(&l).is_some_and(|r| r.mask & 0x18 != 0) {
                 let sp = self.defs[l.0 as usize].info.span;
-                self.err("OXS-E0125", sp, &[("detail", "a law cannot mutate arrays or objects or call interface-bound methods (their effects are unknown)")]);
+                self.err("OXS-E0125", sp, &[("detail", "a law cannot mutate arrays or objects, call interface-bound methods or call function values that come from module state, fields or elements (their effects are unknown)")]);
             }
             let edges = self.eff.get(&l).map(|r| r.edges.clone()).unwrap_or_default();
             for (c, span) in edges {
@@ -405,9 +405,70 @@ impl<'a> Checker<'a> {
                     self.err(
                         "OXS-E0125",
                         span,
-                        &[("detail", &format!("a law may only call pure functions; `{n}` uses host capabilities, module-level state, mutates arrays or objects, or calls interface-bound methods"))],
+                        &[("detail", &format!("a law may only call pure functions; `{n}` uses host capabilities, module-level state, mutates arrays or objects, or calls interface-bound methods or function values of unknown origin"))],
                     );
                 }
+            }
+        }
+    }
+
+    /// A write (or a `mutating` call) whose receiver chain contains an index or a class-typed member base is visible
+    /// to every alias of that array or object: record the heap effect (laws must be pure).
+    pub fn note_write_through(&mut self, t: &'a Expr) {
+        let mut cur: &Expr = t;
+        let mut depth = 0;
+        loop {
+            depth += 1;
+            match &strip_paren(cur).kind {
+                ExprKind::Index { .. } => {
+                    self.note_effect(8);
+                    break;
+                }
+                ExprKind::Member { obj, .. } => {
+                    let o = strip_paren(obj);
+                    let ot = self.memo.get(&o.id).copied().or_else(|| self.mods[self.cm].out.expr_ty.get(o.id.0 as usize).copied());
+                    if ot.is_none_or(|x| matches!(self.tys.kind(self.non_null(x)), TyKind::Adt(d, _) if self.kind_of(*d) != DefKind::Struct)) {
+                        self.note_effect(8);
+                        break;
+                    }
+                    cur = obj;
+                }
+                _ => break,
+            }
+            if depth > 64 {
+                self.note_effect(8);
+                break;
+            }
+        }
+    }
+
+    /// Does a value of this type hold a function (directly, in an array, a nullable or a record field)?
+    pub fn ty_has_fn(&self, t: Ty, depth: u32) -> bool {
+        if depth > 4 {
+            return true;
+        }
+        match self.tys.kind(t) {
+            TyKind::Fn(..) => true,
+            TyKind::Array(i) | TyKind::Nullable(i) => self.ty_has_fn(*i, depth + 1),
+            TyKind::Adt(d, args) => {
+                args.iter().any(|a| self.ty_has_fn(*a, depth + 1))
+                    || self.records.get(d).is_some_and(|r| r.fields.iter().any(|f| self.ty_has_fn(f.ty, depth + 1)))
+            }
+            _ => false,
+        }
+    }
+
+    /// Reading a module-level `let` (also through a namespace import) is a state effect.
+    pub fn note_mutable_global_read(&mut self, d: DefId, span: Span) {
+        self.note_global_read(crate::inst::GKey::Global(d), span);
+        if self.globals.get(&d).is_some_and(|g| self.ty_has_fn(g.ty, 0)) {
+            // the function values were built by the module initialiser, whose effects are attributed to nobody
+            self.note_effect(16);
+        }
+        if self.globals.get(&d).is_some_and(|g| g.mutable) {
+            self.note_effect(2);
+            if self.in_law() {
+                self.err("OXS-E0125", span, &[("detail", "a law cannot read module-level `let` state")]);
             }
         }
     }
@@ -608,19 +669,15 @@ impl<'a> Checker<'a> {
                     return ERROR;
                 }
                 self.set_res(e.id, Res::Def(d));
+                // a function used as a value may be called anywhere it flows to: its effects belong to the referrer
+                self.note_call(d, e.span);
                 let ps: Vec<Ty> = sig.params.iter().map(|p| p.ty).collect();
                 self.tys.func(&ps, sig.ret)
             }
             DefKind::Global => {
                 self.ensure_global(d);
                 self.set_res(e.id, Res::Def(d));
-                self.note_global_read(crate::inst::GKey::Global(d), e.span);
-                if self.globals.get(&d).is_some_and(|g| g.mutable) {
-                    self.note_effect(2);
-                    if self.in_law() {
-                        self.err("OXS-E0125", e.span, &[("detail", "a law cannot read module-level `let` state")]);
-                    }
-                }
+                self.note_mutable_global_read(d, e.span);
                 self.globals.get(&d).map_or(ERROR, |g| g.ty)
             }
             DefKind::Struct | DefKind::Class | DefKind::Enum | DefKind::Union | DefKind::Variant { .. } | DefKind::Interface | DefKind::Alias | DefKind::Host | DefKind::Handle => {
@@ -1662,33 +1719,7 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 self.check_place_mutable(t)?;
-                // writing through an array or a class reference is visible to every alias (laws must be pure):
-                // any link of the receiver chain that is an index, or a class-typed member base, counts
-                let mut cur: &Expr = t;
-                let mut depth = 0;
-                loop {
-                    depth += 1;
-                    match &strip_paren(cur).kind {
-                        ExprKind::Index { .. } => {
-                            self.note_effect(8);
-                            break;
-                        }
-                        ExprKind::Member { obj, .. } => {
-                            let o = strip_paren(obj);
-                            let ot = self.memo.get(&o.id).copied().or_else(|| self.mods[self.cm].out.expr_ty.get(o.id.0 as usize).copied());
-                            if ot.is_none_or(|x| matches!(self.tys.kind(self.non_null(x)), TyKind::Adt(d, _) if self.kind_of(*d) != DefKind::Struct)) {
-                                self.note_effect(8);
-                                break;
-                            }
-                            cur = obj;
-                        }
-                        _ => break,
-                    }
-                    if depth > 64 {
-                        self.note_effect(8);
-                        break;
-                    }
-                }
+                self.note_write_through(t);
                 let write_ty = self.declared_member_ty(t).unwrap_or(ty);
                 Some((ty, write_ty))
             }

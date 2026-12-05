@@ -355,3 +355,75 @@ fn std_non_intrinsic_modules_pass_oxi_test_cli() {
     assert_eq!(v["summary"]["failed"], 0);
     assert!(v["summary"]["passed"].as_u64().unwrap() >= 18);
 }
+
+// ---- BAD ACTOR round (8.S4a) -------------------------------------------------------------------
+
+#[test]
+fn ba_reproduce_command_carries_fuel_and_quotes_the_path() {
+    let d = tmp("ba_repro");
+    std::fs::write(
+        d.join("my laws.oxs"),
+        r"
+function work(x: i32): i32 {
+  let n = 0;
+  for (const i of range(0, 3000)) { n = n +% i; }
+  return n;
+}
+law needs_fuel(x: i32) { work(x) >= 0 }
+",
+    )
+    .unwrap();
+    // passes at the default fuel ...
+    let ok = oxi(&["test", "my laws.oxs", "--json"], &d);
+    assert_eq!(ok.status.code(), Some(0), "{}", String::from_utf8_lossy(&ok.stdout));
+    // ... and fails at a small one; the reproduction must replay that fuel
+    let o = oxi(&["test", "my laws.oxs", "--fuel", "20000", "--json"], &d);
+    assert_eq!(o.status.code(), Some(1));
+    let v = json(&o);
+    let repro = v["laws"][0]["reproduce"].as_str().unwrap().to_string();
+    assert!(repro.contains("--fuel 20000"), "{repro}");
+    assert!(repro.contains("'my laws.oxs'"), "{repro}");
+    let o = oxi(&["test", "my laws.oxs", "--fuel", "20000"], &d);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("reproduce with: --seed 20261204 --cases 100 --fuel 20000"), "{err}");
+}
+
+#[test]
+fn ba_shrinking_keeps_the_kind_of_failure() {
+    let d = tmp("ba_kind");
+    // fails with `false` for a >= 10 and b >= 10 with a + b >= 1000; with b = MAX it would trap on overflow instead
+    std::fs::write(
+        d.join("kind.oxs"),
+        "law sum(a: i32, b: i32) when a > 0 { a + b < 1000 || a < 10 || b < 10 }\n",
+    )
+    .unwrap();
+    let o = oxi(&["test", "kind.oxs", "--json"], &d);
+    assert_eq!(o.status.code(), Some(1));
+    let v = json(&o);
+    let cx = &v["laws"][0]["counterexample"];
+    if cx["reason"] == "false" {
+        assert!(cx["trap"].is_null(), "{cx}");
+    } else {
+        // the first failure was a trap: the shrunk one must be a trap of the same reason
+        assert_eq!(cx["reason"], "trap");
+        assert_eq!(cx["trap"]["reason"], "overflow", "{cx}");
+    }
+}
+
+#[test]
+fn ba_starved_precondition_is_a_warning_not_a_silent_pass() {
+    let d = tmp("ba_starved");
+    std::fs::write(
+        d.join("starved.oxs"),
+        "law rare(x: u8) when x === 7u8 { true }\nlaw never(x: i32) when x !== x { true }\nlaw fine(x: i32) when x > 0 { x > 0 }\n",
+    )
+    .unwrap();
+    let o = oxi(&["test", "starved.oxs", "--json"], &d);
+    assert_eq!(o.status.code(), Some(0), "a warning must not fail the run");
+    let v = json(&o);
+    let diags = v["diagnostics"].as_array().unwrap();
+    let l3: Vec<_> = diags.iter().filter(|x| x["code"] == "OXS-L0003").collect();
+    assert_eq!(l3.len(), 2, "{diags:?}");
+    assert!(l3.iter().all(|x| x["severity"] == "warning"));
+    assert_eq!(v["summary"]["warnings"], 2);
+}

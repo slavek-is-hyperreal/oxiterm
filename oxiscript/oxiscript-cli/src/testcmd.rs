@@ -1008,6 +1008,14 @@ fn classify_runtime_err(e: &Error) -> (&'static str, String, String) {
     (reason, e.code().to_string(), e.to_string())
 }
 
+fn same_failure(a: &FailKind, b: &FailKind) -> bool {
+    match (a, b) {
+        (FailKind::False, FailKind::False) => true,
+        (FailKind::Trap { reason: x, .. }, FailKind::Trap { reason: y, .. }) => x == y,
+        _ => false,
+    }
+}
+
 fn shrink_failure(
     rt: &mut Runtime,
     export: &str,
@@ -1035,7 +1043,11 @@ fn shrink_failure(
                     continue;
                 }
                 evals += 1;
+                // a smaller input must fail the same way: `false` stays `false`, a trap keeps its reason
                 if let EvalOutcome::Fail(kind) = eval_case(rt, export, &trial) {
+                    if !same_failure(&best_fail, &kind) {
+                        continue;
+                    }
                     best = trial;
                     best_fail = kind;
                     steps += 1;
@@ -1124,6 +1136,24 @@ fn file_diag(path: &std::path::Path, e: &ReadError) -> Diag {
     }
 }
 
+/// The flags that replay a run: the fuel limit changes which cases trap, so it is part of the reproduction.
+fn repro_flags(seed: u64, cases: u32, fuel: u64) -> String {
+    let mut s = format!("--seed {seed} --cases {cases}");
+    if fuel != DEFAULT_FUEL {
+        s.push_str(&format!(" --fuel {fuel}"));
+    }
+    s
+}
+
+/// A path as a shell word: quoted when it holds anything but plain path characters.
+fn shell_word(p: &str) -> String {
+    if !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || "._-/+@:,".contains(c)) {
+        p.to_string()
+    } else {
+        format!("'{}'", p.replace('\'', "'\\''"))
+    }
+}
+
 fn run_one_law(
     rt: &mut Runtime,
     law: &LawMeta,
@@ -1131,6 +1161,7 @@ fn run_one_law(
     file_display: &str,
     base_seed: u64,
     target_cases: u32,
+    fuel: u64,
 ) -> (LawReport, Option<(String, String)>) {
     let Some(export) = law.export_name.as_deref() else {
         return (
@@ -1251,8 +1282,9 @@ fn run_one_law(
 
     let diag_msg = format!("law `{}` fails for {args_str}{trap_suffix}", law.name);
     let repro = format!(
-        "oxi test {} --seed {base_seed} --cases {target_cases}",
-        sanitize_terminal(file_display)
+        "oxi test {} {}",
+        shell_word(&sanitize_terminal(file_display)),
+        repro_flags(base_seed, target_cases, fuel)
     );
     let cx_args: Vec<JsonValue> = law
         .params
@@ -1439,7 +1471,7 @@ pub fn run(a: &Args) -> i32 {
 
         for law in &compiled.laws {
             let (rep, fail_diag) = match rt_opt.as_mut() {
-                Some(rt) => run_one_law(rt, law, &compiled.types, &entry_display, base_seed, cases),
+                Some(rt) => run_one_law(rt, law, &compiled.types, &entry_display, base_seed, cases, fuel),
                 None => (
                     LawReport {
                         name: law.name.clone(),
@@ -1456,6 +1488,22 @@ pub fn run(a: &Args) -> i32 {
                     None,
                 ),
             };
+            if rep.status != "failed" && law.export_name.is_some() && !law.params.is_empty() && rep.cases_run < cases {
+                let detail = if rep.cases_run == 0 {
+                    format!(
+                        "law `{}` was not tested: its `when` precondition rejected all {} generated inputs",
+                        law.name, rep.cases_discarded
+                    )
+                } else {
+                    format!(
+                        "law `{}` ran only {} of {cases} cases: its `when` precondition rejected {} generated inputs",
+                        law.name, rep.cases_run, rep.cases_discarded
+                    )
+                };
+                if let Some(diag) = report::diag_at(&check_run.files, law.span, "OXS-L0003", detail, Vec::new()) {
+                    diags.push(diag);
+                }
+            }
             if let Some((msg, repro)) = fail_diag {
                 let advice = vec![FixOut {
                     title: format!("reproduce with `{repro}`"),
@@ -1580,7 +1628,7 @@ pub fn run(a: &Args) -> i32 {
             eprintln!("note: {}", sanitize_terminal(n));
         }
         if !ok {
-            eprintln!("reproduce with: --seed {base_seed} --cases {cases}");
+            eprintln!("reproduce with: {}", repro_flags(base_seed, cases, fuel));
         }
         let outcome = if ok { "ok" } else { "FAILED" };
         println!(
