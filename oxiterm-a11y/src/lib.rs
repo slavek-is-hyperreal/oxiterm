@@ -538,7 +538,10 @@ fn fallback_recursive(doc: &THTMLDocument, node_id: NodeId, out: &mut String) {
 
 /// Outputs text buffer formatted with clear screen ANSI operations.
 pub fn emit_linear_stream(text: &str, writer: &mut impl Write) -> anyhow::Result<()> {
-    write!(writer, "\x1B[2J\x1B[H{}", text)?;
+    // Page text may carry App Server or script data: no control character other than a line
+    // break reaches the terminal (an ESC would start an escape sequence there).
+    let safe: String = text.chars().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).collect();
+    write!(writer, "\x1B[2J\x1B[H{}", safe)?;
     writer.flush()?;
     Ok(())
 }
@@ -596,6 +599,18 @@ impl<W: Write + Send> oxiterm_renderer::FrameSink for LinearFrameSink<W> {
 mod tests {
     use super::*;
     use oxiterm_renderer::parser::thtml::THTMLParser;
+
+    /// Security review 2026-12-04 (NEON-05): the linear stream carries no escape sequence from
+    /// page text.
+    #[test]
+    fn linear_stream_strips_control_characters() {
+        let mut out = Vec::new();
+        emit_linear_stream("a\x1b]52;c;SGVsbG8=\x07b\u{9b}31mc\nd", &mut out).unwrap();
+        let body = &out[b"\x1B[2J\x1B[H".len()..];
+        assert!(!body.contains(&0x1b) && !body.contains(&0x07), "{body:?}");
+        assert!(!body.windows(2).any(|w| w == [0xC2, 0x9B]));
+        assert_eq!(String::from_utf8_lossy(body), "a ]52;c;SGVsbG8= b 31mc\nd");
+    }
 
     #[test]
     fn test_detect_a11y_mode() {

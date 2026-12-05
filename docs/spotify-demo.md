@@ -60,6 +60,7 @@ Set these in `spotify-app-server/.env` (copy from `.env.example`):
 | `SPOTIFY_CLIENT_ID` | Your Spotify application client ID (32-character hex). Create at [developer.spotify.com](https://developer.spotify.com/dashboard). |
 | `SPOTIFY_CLIENT_SECRET` | Your Spotify client secret. **Rotate immediately if ever committed to version control.** |
 | `SPOTIFY_REDIRECT_URI` | Must exactly match a URI registered in your Spotify app dashboard. Example: `https://your-host/callback`. |
+| `SPOTIFY_SESSION_TTL_DAYS` | Optional. Days a session token (`_app_token`) stays valid after the login that issued it (default 30). |
 | `OXITERM_APP_TOKEN` | Shared secret between OxiTerm and the App Server. Generate with `openssl rand -hex 32`. |
 | `OXITERM_URL` | Base URL of the OxiTerm server (used by the background task to push patches). Example: `http://localhost:8080`. |
 | `OXITERM_APP_SERVER` | URL of the App Server's `/events` endpoint. Example: `http://localhost:8889/events`. |
@@ -86,11 +87,23 @@ Set these in `spotify-app-server/.env` (copy from `.env.example`):
    └────────────────────────────────────────────────────────┘
 6. User authorises in Spotify, browser redirects to /callback
 7. App Server validates state (single-use, TTL 600 s)
-8. App Server exchanges code for access + refresh tokens
-9. Tokens stored in SQLite, session_id bound to Spotify user
-10. OxiTerm receives patch: {"is_authenticated": "true", "display_name": "..."}
-11. Panel switches to player view
+8. App Server exchanges code for access + refresh tokens, stores them in SQLite
+9. The callback page shows a link code (XXXX-XXXX, valid 600 s); nothing is bound yet
+10. User types the code into the panel → event-htmx="confirm_link" (state: link_code)
+11. App Server checks the code for THIS session_id (5 tries), issues a new session token
+    and returns {"set_app_token": "...", "is_authenticated": "true"}
+12. Panel switches to player view
 ```
+
+Why the code: the login link can be opened by anyone, so a link sent to someone else would
+otherwise attach their Spotify account to the sender's OxiTerm session. The code appears only in
+the browser that did the Spotify consent and works only in the session that started the login.
+There is no `GET /login?session_id=N` endpoint (removed 2026-12-04): a login starts only from
+OxiTerm through the authenticated `/events`.
+
+Session tokens (`_app_token`) expire after `SPOTIFY_SESSION_TTL_DAYS` (default 30) and are
+replaced by every confirmed login; the poller hands the new token to the other OxiTerm sessions
+already linked to the same Spotify account.
 
 > [!IMPORTANT]
 > The `state` parameter in the OAuth flow is a single-use, time-limited token (TTL 600 seconds). It is consumed via `pop()` on first use. A second `/callback` call with the same state returns `400 Bad Request`.
