@@ -902,8 +902,9 @@ fn parse_color(value: &str) -> AnsiColor {
         _ => {}
     }
 
-    // is_ascii: byte slicing below must not split a multi-byte character ("#a😀b" is 7 bytes)
-    if value.starts_with('#') && value.len() == 7 && value.is_ascii() {
+    // all six digits must be ASCII hex: a multi-byte character would make the byte slices below split a char
+    // and panic (nightly fuzz thtml_parse, 2026-12-04)
+    if value.len() == 7 && value.starts_with('#') && value.bytes().skip(1).all(|c| c.is_ascii_hexdigit()) {
         let r = u8::from_str_radix(&value[1..3], 16).unwrap_or(0);
         let g = u8::from_str_radix(&value[3..5], 16).unwrap_or(0);
         let b = u8::from_str_radix(&value[5..7], 16).unwrap_or(0);
@@ -1186,6 +1187,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn hex_colour_with_a_multibyte_char_does_not_panic() {
+        // nightly fuzz thtml_parse 2026-12-04: "#" plus 6 bytes holding a 2-byte char panicked in the byte slices
+        assert!(matches!(parse_color("#ab\u{99}cd"), AnsiColor::Reset));
+        assert!(matches!(parse_color("#\u{99}\u{99}\u{99}"), AnsiColor::Reset));
+        assert!(matches!(parse_color("#e2e8f0"), AnsiColor::TrueColor(0xe2, 0xe8, 0xf0)));
+        assert!(matches!(parse_color("#zzzzzz"), AnsiColor::Reset));
+    }
 
     fn radius_of(v: &str) -> Option<f32> {
         let decls = parse_inline_tcss(&format!("border-radius: {v};")).unwrap();
