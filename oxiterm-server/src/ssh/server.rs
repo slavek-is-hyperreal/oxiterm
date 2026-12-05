@@ -11,6 +11,9 @@ use tracing::{info, warn};
 use crate::session::{SessionRegistry, SessionId, THTMLDocument};
 use crate::ssh::keys::AuthorizedKeys;
 
+/// Session channels one SSH connection may hold at once.
+pub const MAX_CHANNELS_PER_CONNECTION: usize = 4;
+
 /// SSH Handler managing channel open, input loop coordination, and auth states.
 #[derive(Clone)]
 pub struct OxiServer {
@@ -126,6 +129,13 @@ impl Handler for OxiServer {
         info!("Opening session on channel: {}", channel.id());
         
         // Rate limit checks are delegated to the TCP connection listener layer to reject overloads early.
+        // One connection holds at most MAX_CHANNELS_PER_CONNECTION sessions, so a single client
+        // cannot fill the registry over one TCP connection.
+        if self.channels.lock().len() >= MAX_CHANNELS_PER_CONNECTION {
+            warn!("Rejecting SSH channel from {}: {} channels already open on this connection", self.peer_addr, MAX_CHANNELS_PER_CONNECTION);
+            drop(reply);
+            return Ok(());
+        }
         if let Some(client_session) = self.registry.create_session() {
             client_session
                 .terminal_profile
@@ -207,6 +217,14 @@ impl Handler for OxiServer {
         crate::ssh::negotiator::negotiate_capabilities_for(channel, session, &profile_for_neg)?;
         if let Some(sid) = sid {
             let client_session = self.registry.sessions.read().get(&sid).cloned();
+            // One event loop (and its threads) per channel: a repeated shell request is ignored.
+            let client_session = client_session.filter(|s| {
+                let again = s.event_loop_running.swap(true, std::sync::atomic::Ordering::SeqCst);
+                if again {
+                    warn!("Ignoring a repeated shell request on channel {channel:?}");
+                }
+                !again
+            });
             if let Some(client_session) = client_session {
                 // Determine identity
                 let identity = {

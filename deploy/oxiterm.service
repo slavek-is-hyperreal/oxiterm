@@ -4,15 +4,31 @@ After=network.target
 
 [Service]
 Type=simple
-User=slavekm
+# A dedicated system account (create it once: useradd --system --home /opt/oxiterm oxiterm).
+User=oxiterm
 WorkingDirectory=/opt/oxiterm
-Environment=OXITERM_PASSWORD=krakow
+# Secrets (OXITERM_PASSWORD, OXITERM_APP_TOKEN, ...) live in a root-owned 0600 file, never in
+# this unit: one VAR=value per line.
+EnvironmentFile=/etc/oxiterm/oxiterm.env
 Environment=RUST_LOG=info
 ExecStart=/opt/oxiterm/oxiterm-server
 Restart=always
 RestartSec=5
-StandardOutput=append:/tmp/oxiterm.log
-StandardError=append:/tmp/oxiterm.log
+# Logs go to the journal (journalctl -u oxiterm), not to a world-readable file.
+
+# Sandboxing
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/oxiterm
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
 [Install]
 WantedBy=multi-user.target

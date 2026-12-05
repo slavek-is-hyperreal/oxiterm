@@ -4,7 +4,7 @@ Stage `8.Std v0`. All standard-library modules are bundled into the toolchain at
 
 ## Module resolution and `@intrinsic`
 
-* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`, `std/js`.
+* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`, `std/csv`, `std/encoding`, `std/random`, `std/js`.
 * Importing an unknown `std/...` module reports `OXS-E0302` with the list of available standard-library modules.
 * User projects cannot shadow `std/...` modules.
 * **Compiler intrinsics (`@intrinsic("name")`):** functions in bundled `std/*.oxs` files that map 1:1 to OxiIR/Wasm instructions (`abs`, `sqrt`, `floor`, `ceil`, `trunc`, `nearest`, `min`, `max`, `clz`, `ctz`, `popcnt`, `bitcast`, `str_byte`, `str_cmp`, `str_from_utf8`) are marked `@intrinsic("...")`. The checker accepts `@intrinsic` **only** inside bundled `std` modules; using `@intrinsic` in user code is rejected with `OXS-E0123`.
@@ -439,6 +439,188 @@ export function scheduleSummary(): Result<string, string> {
 ```
 
 ---
+
+## `std/csv`
+
+Pure OxiScript RFC 4180 CSV parser and serializer with practical dialect options (`delimiter`, `quoteChar`, `newline`, `skipEmptyLines`, `trimFields`, `strictColumns`, `stripBom`, `comment`), header-mapped tables (`Map<string, string>`), UTF-8 byte validation (`parseBytes`, `parseTableBytes`), and $O(n)$ byte-buffer serialization (`unparse`, `unparseTable`).
+
+### Enums & error reporting
+
+* `enum SkipEmptyLines { None, Simple, Greedy }`:
+  * `None`: keeps all rows (trailing line break at EOF still terminates the final record per RFC 4180).
+  * `Simple`: skips blank rows (`[]` or `[""]`).
+  * `Greedy`: skips rows where every cell contains only ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`, `'\v'`, `'\f'`).
+* `enum CsvNewline { Auto, CrLf, Lf, Cr }`:
+  * On parse: `Auto` recognizes `\r\n`, `\n`, and `\r` (including mixed endings); `CrLf`, `Lf`, and `Cr` match only the named sequence. Any other CR or LF is field data: in `Lf` mode the CR of `\r\n` stays at the end of the field and the LF ends the record (`a\r\nb` is `[["a\r"], ["b"]]`).
+  * Error `line` numbers count physical lines (CR, LF and CR LF each end one), except that in `Cr` mode a CR LF counts as two lines (the CR ends the record, the LF is data on the next line).
+  * On unparse: `Auto` and `CrLf` emit `\r\n` (RFC 4180); `Lf` emits `\n`; `Cr` emits `\r`.
+* `enum CsvErrorCode { InvalidOptions, InvalidUtf8, UnterminatedQuote, UnexpectedQuote, UnexpectedCharAfterQuote, DuplicateHeader, FieldCountMismatch }`.
+* `struct CsvError` — fields `code: CsvErrorCode`, `message: string`, `line: i32` (1-based physical line, `0` for `InvalidOptions`), `column: i32` (1-based byte column within that line, `0` for `InvalidOptions`; with `stripBom` a stripped BOM is not counted in line 1's columns, in `parse` and `parseBytes` alike), `offset: i32` (0-based UTF-8 byte offset), and method `err.toString(): string`.
+
+### Options & table types
+
+* `struct ParseOptions` — fields `delimiter: string`, `quoteChar: string`, `skipEmptyLines: SkipEmptyLines`, `newline: CsvNewline`, `trimFields: bool`, `strictColumns: bool`, `stripBom: bool`, `comment: string`, and method `opts.toFormatOptions(): FormatOptions`.
+* `parseOptions(delimiter: string = ",", quoteChar: string = "\"", skipEmptyLines: SkipEmptyLines = SkipEmptyLines.None, newline: CsvNewline = CsvNewline.Auto, trimFields: bool = false, strictColumns: bool = false, stripBom: bool = true, comment: string = ""): ParseOptions` — builds parse options with RFC 4180 defaults. `InvalidOptions` when `delimiter` is empty or contains CR/LF, when `delimiter` and `quoteChar` can form each other across a field boundary (one contains the other, or a suffix of one is a prefix of the other, e.g. `","` with `"x,"`), when `quoteChar` begins with its own suffix (`"''"`, `"aba"`: doubling cannot escape it unambiguously), or when `comment` is a prefix of `delimiter`/`quoteChar` or the other way round.
+* `struct FormatOptions` — fields `delimiter: string`, `quoteChar: string`, `newline: CsvNewline`, `quoteAll: bool`, `skipEmptyLines: SkipEmptyLines`, `comment: string` (the comment prefix the reader will use; `""` for none). `parseOptions(...).toFormatOptions()` carries the delimiter, quote, newline (`Auto` becomes `CrLf`), empty-line mode and comment prefix, so its output parses back to the same rows.
+* `formatOptions(delimiter: string = ",", quoteChar: string = "\"", newline: CsvNewline = CsvNewline.CrLf, quoteAll: bool = false, skipEmptyLines: SkipEmptyLines = SkipEmptyLines.None, comment: string = ""): FormatOptions` — builds serializer options with RFC 4180 defaults and the same option checks as `parseOptions`.
+* `struct CsvTable` — fields `headers: string[]`, `rows: Map<string, string>[]` (column-name to value maps in header insertion order).
+
+### Parsing & serialization
+
+* `parse(input: string, options: ParseOptions = parseOptions()): Result<string[][], CsvError>` — parses CSV text into rows of strings.
+* `parseBytes(bytes: u8[], options: ParseOptions = parseOptions()): Result<string[][], CsvError>` — validates UTF-8 bytes and parses CSV, returning `CsvErrorCode.InvalidUtf8` with exact `line`, `column`, and `offset` on malformed UTF-8.
+* `parseTable(input: string, options: ParseOptions = parseOptions()): Result<CsvTable, CsvError>` — parses the first non-skipped row as column headers and maps each subsequent row into a `Map<string, string>`. Rejects duplicate headers (`DuplicateHeader`) and row width mismatches (`FieldCountMismatch`).
+* `parseTableBytes(bytes: u8[], options: ParseOptions = parseOptions()): Result<CsvTable, CsvError>` — validates UTF-8 bytes and parses a `CsvTable`.
+* `detectDelimiter(input: string, quoteChar: string = "\""): string` — inspects up to 10 rows (within the first 64 KiB, outside quotes) to choose among `,`, `\t`, `;`, and `|`, defaulting to `,`.
+* `unparse(rows: string[][], options: FormatOptions = formatOptions()): Result<string, CsvError>` — serializes rows in $O(n)$ via a single `u8[]` buffer, quoting fields that contain `delimiter`, `quoteChar` (escaped by doubling), `\r`, `\n`, or when `quoteAll` is `true` (and quoting a trailing `[""]` row so single-column empty rows round-trip under RFC 4180; without a `quoteChar` such a row is `Err(InvalidOptions)`). It also quotes the first cell of a record whose text would start with `comment`, a first cell of the first record that starts with U+FEFF (the reader strips a BOM), and, for a multi-byte delimiter such as `::`, a cell whose end plus the delimiter would match the delimiter early (`a:`). When such a cell needs quotes and `quoteChar` is empty, the result is `Err(InvalidOptions)`, never silently different text. A zero-cell row `[]` and a one-empty-cell row `[""]` are the same CSV text (an empty line) and both read back as `[""]`.
+* `unparseTable(table: CsvTable, options: FormatOptions = formatOptions(), includeHeader: bool = true): Result<string, CsvError>` — serializes a `CsvTable` using `table.headers` order.
+
+Differences from the `std-preview/csv` (PapaParse) oracle: `std/csv` returns `Result<..., CsvError>` instead of collecting partial data alongside `errors[]`, splits `parse` (`string[][]`) from `parseTable` (`CsvTable`), rejects unescaped quotes inside unquoted fields (`UnexpectedQuote`) and trailing characters after a closing quote (`UnexpectedCharAfterQuote`), treats a trailing line break at EOF as terminating the final record per RFC 4180 (rather than adding a trailing `[""]`), handles mixed CRLF/LF/CR in `CsvNewline.Auto`, rejects duplicate headers and row width mismatches in `parseTable`, reports 1-based physical `line` and byte `column`, omits PapaParse's `escapeChar`/`escapeFormulae`/`quoteCols`/`fastMode`/`preview`, and quotes trailing `[""]` rows in `unparse` for lossless round-tripping.
+
+```oxs
+import {
+  parse,
+  parseTable,
+  unparse,
+  parseOptions,
+  formatOptions,
+  CsvNewline,
+  SkipEmptyLines,
+} from "std/csv";
+
+export function summarizeCsv(): Result<string, string> {
+  const raw = "name;score\r\nAlice;10\r\n\r\nBob;\"20;30\"\r\n";
+  const opts = parseOptions(";", "\"", SkipEmptyLines.Simple);
+  const rowsRes = parse(raw, opts);
+  const tableRes = parseTable(raw, opts);
+  switch (rowsRes.kind) {
+    case "err":
+      return Err(rowsRes.error.toString());
+    case "ok":
+      switch (tableRes.kind) {
+        case "err":
+          return Err(tableRes.error.toString());
+        case "ok": {
+          const t = tableRes.value;
+          const bobScore = t.rows[1].get("score") ?? "";
+          const outRes = unparse(
+            [t.headers, ["Bob", bobScore]],
+            formatOptions(",", "\"", CsvNewline.Lf),
+          );
+          switch (outRes.kind) {
+            case "err":
+              return Err(outRes.error.toString());
+            case "ok":
+              return Ok(`${rowsRes.value.length}|${t.rows.length}|${bobScore}|${outRes.value}`);
+          }
+        }
+      }
+  }
+}
+```
+
+## `std/encoding`
+
+Pure OxiScript RFC 4648 Base64 (standard and URL-safe, padded and unpadded), RFC 4648 Base16 (hex), and UTF-16 interoperability helpers for JavaScript ports. Byte buffers use `u8[]`, strings are validated UTF-8, and decoders return `Result<_, string>` on malformed input rather than ignoring invalid characters or truncating silently.
+
+### Base64 (RFC 4648 §4 & §5)
+
+* `base64Encode(bytes: u8[], padded: bool = true): string` — encodes bytes using the standard alphabet (`+`, `/`), emitting `=` padding when `padded` is `true` (default) or omitting it when `false`.
+* `base64Decode(s: string, padded: bool = true): Result<u8[], string>` — strictly decodes standard Base64. When `padded` is `true`, requires `s.byteLength % 4 === 0`, allows `=` only as 1 or 2 trailing pad bytes in the final quartet, rejects non-alphabet bytes (including whitespace, `-`, `_`, and non-ASCII), and rejects non-zero unused trailing bits (canonical RFC 4648 §3.5). When `padded` is `false`, rejects any `=` byte and `s.byteLength % 4 === 1`, while still enforcing canonical zero trailing bits.
+* `base64UrlEncode(bytes: u8[], padded: bool = true): string` — encodes bytes using the URL-safe alphabet (`-`, `_`), with optional `=` padding.
+* `base64UrlDecode(s: string, padded: bool = true): Result<u8[], string>` — strictly decodes URL-safe Base64 (`-`, `_`), rejecting `+` and `/` and enforcing the same length, padding, and canonical-trailing-bit rules as `base64Decode`.
+
+### Hex (RFC 4648 Base16)
+
+* `hexEncode(bytes: u8[], upper: bool = false): string` — encodes each byte as two lowercase (`0-9a-f`, default) or uppercase (`0-9A-F`, `upper = true`) ASCII hex digits.
+* `hexDecode(s: string): Result<u8[], string>` — strictly decodes even-length hex strings (case-insensitive `0-9a-fA-F`). Rejects odd lengths, whitespace, prefixes (`0x`), signs, and any non-hex character.
+
+### UTF-16 interoperability (`u16[]` and offset mapping)
+
+UTF-16 code units are represented as `u16[]` rather than `u32[]`: every UTF-16 code unit is strictly 16 bits (`0x0000..=0xFFFF`), so `u16[]` halves linear memory usage and makes out-of-range units unrepresentable in `fromUtf16` at the type level (leaving lone surrogates as the only failure mode), while `u16` still widens losslessly to `u32`/`i32` and indexes arrays directly.
+
+* `utf16Length(s: string): i32` — number of UTF-16 code units (`1` per BMP scalar, `2` per supplementary scalar `>= U+10000`) in `s`, without allocating.
+* `utf16Units(s: string): u16[]` — converts UTF-8 `s` into its sequence of UTF-16 code units (splitting scalars above `U+FFFF` into high/low surrogate pairs).
+* `fromUtf16(units: u16[]): Result<string, string>` — strictly decodes `u16[]` into validated UTF-8 `string`, returning `Err` on any unpaired high surrogate (`0xD800..=0xDBFF`) or unpaired low surrogate (`0xDC00..=0xDFFF`).
+* `fromUtf16Lossy(units: u16[]): string` — decodes `u16[]` into a UTF-8 `string`, replacing each unpaired high or low surrogate with `U+FFFD` (matching Rust `String::from_utf16_lossy` and WHATWG UTF-16 decoding).
+* `utf8ToUtf16Offset(s: string, byteOffset: i32): Result<i32, string>` — converts a UTF-8 byte offset in `0..=s.byteLength` to a UTF-16 code-unit index; returns `Err` if out of range or inside a multi-byte UTF-8 sequence.
+* `utf16ToUtf8Offset(s: string, utf16Offset: i32): Result<i32, string>` — converts a UTF-16 code-unit index in `0..=utf16Length(s)` to a UTF-8 byte offset; returns `Err` if out of range or if `utf16Offset` splits a surrogate pair.
+
+```oxs
+import {
+  base64UrlEncode,
+  base64UrlDecode,
+  hexEncode,
+  utf16Length,
+  utf16Units,
+  fromUtf16,
+  utf8ToUtf16Offset,
+} from "std/encoding";
+
+export function encodeAndInspect(s: string): Result<string, string> {
+  const units = utf16Units(s);
+  const back = fromUtf16(units)?;
+  const u16Len = utf16Length(back);
+  const b64 = base64UrlEncode([0xdeu8, 0xadu8, 0xbeu8, 0xefu8], false);
+  const raw = base64UrlDecode(b64, false)?;
+  const hx = hexEncode(raw, true);
+  const off = utf8ToUtf16Offset(back, back.byteLength)?;
+  return Ok(`${b64}:${hx}:u16=${u16Len}:off=${off}`);
+}
+```
+
+## `std/random`
+
+Pure OxiScript deterministic seeded PRNG (`xoshiro256**` with 256-bit state, period $2^{256} - 1$, seeded and forked via `SplitMix64`), producing identical sequences on every target (`micro`, `device`, `web`, `server`).
+
+**No hidden entropy:** `std/random` has no unseeded constructor and reads no ambient OS/clock entropy. Every generator must be seeded explicitly by the program; host-provided entropy will arrive later through a capability in stage `8.IO`.
+
+**Why `Rng` is a `class` (reference type):** in OxiScript, `mutating` methods on a value `struct` cannot be called on `const` bindings, function parameters, or from closures, and passing a `struct` copies it by value so the caller's stream would silently fail to advance. Making `Rng` a `class` gives shared stream identity across calls and closures, while `r.fork()`, `r.split()`, and `r.clone()` make stream branching or snapshotting explicit.
+
+### `RngState` (value `struct implements HashEq<RngState>`)
+
+Fields: `s0`, `s1`, `s2`, `s3` (all `u64`). Value snapshot returned by `r.state()`, supporting `equals(other: RngState): bool` and `hash(): u64` for `Map`/`Set` keys.
+
+### `Rng` (reference `class`)
+
+* Construction & state management:
+  * `new Rng(seed: u64)`, `seedRng(seed: u64): Rng`, `Rng.fromSeed(seed: u64): Rng` — expands any 64-bit `seed` via 4 SplitMix64 steps into a guaranteed non-zero 256-bit `xoshiro256**` state.
+  * `fromState(s0: u64, s1: u64, s2: u64, s3: u64): Result<Rng, string>`, `Rng.fromState(...)` — restores an explicit 256-bit state (rejects the all-zero state `(0, 0, 0, 0)` with `Err`).
+  * `r.state(): RngState` — returns a value snapshot of the current 256-bit state.
+  * `r.clone(): Rng` — creates an exact copy of `r` producing the same future sequence.
+  * `r.fork(): Rng`, `r.split(): Rng` — advances `r` by 4 draws and mixes them via SplitMix64 into a distinct, independent child `Rng` stream.
+* Uniform raw draws & booleans:
+  * `r.nextU64(): u64` — 64-bit `xoshiro256**` output.
+  * `r.nextU32(): u32` — upper 32 bits of `r.nextU64()`.
+  * `r.nextBool(): bool` — unbiased boolean from the top bit of `r.nextU64()`.
+  * `r.chance(probability: f64): Result<bool, string>` — Bernoulli trial returning `true` with `probability` in `[0.0, 1.0]` (`Err` for `NaN` or outside `[0.0, 1.0]`).
+  * `r.nextBytes(len: i32): Result<u8[], string>` — fills `len` deterministic bytes (`Err` if `len < 0`; 8 bytes per `r.nextU64()` draw in little-endian order).
+* Unbiased floats (`[0.0, 1.0)`):
+  * `r.nextF64(): f64` — 53-bit dyadic scaling `(r.nextU64() >> 11) * 2^-53` (exact IEEE-754 power-of-two scale, zero rounding bias, strictly `< 1.0`).
+  * `r.nextF32(): f32` — 24-bit dyadic scaling `(r.nextU64() >> 40) * 2^-24`.
+  * `r.rangeF64(lo: f64, hi: f64): Result<f64, string>` — uniform float in `[lo, hi)` (`Err` if non-finite or `lo >= hi`; handles wide opposite-sign intervals without overflow and clamps rounding at `hi` down by 1 ULP).
+* Unbiased bounded integers (Lemire's nearly divisionless method, no modulo bias):
+  * `r.belowU32(bound: u32): Result<u32, string>`, `r.belowU64(bound: u64): Result<u64, string>`, `r.belowI32(bound: i32): Result<i32, string>`, `r.belowI64(bound: i64): Result<i64, string>` — uniform in `[0, bound)` (`Err` if `bound <= 0`). `u64`/`i64` intervals use exact 128-bit multiplication in pure OxiScript.
+  * `r.rangeI32(lo: i32, hi: i32): Result<i32, string>`, `r.rangeI64(lo: i64, hi: i64): Result<i64, string>`, `r.rangeU32(lo: u32, hi: u32): Result<u32, string>`, `r.rangeU64(lo: u64, hi: u64): Result<u64, string>` — uniform in half-open `[lo, hi)` (`Err` if `lo >= hi`; works across the full `[I32_MIN, I32_MAX)` and `[I64_MIN, I64_MAX)` spans without signed overflow traps).
+* Arrays (Fisher-Yates & selection):
+  * `r.shuffle<T>(xs: T[]): void` — in-place Durstenfeld Fisher-Yates shuffle using unbiased `u32` bounds.
+  * `r.shuffled<T>(xs: T[]): T[]` — non-mutating copy + Fisher-Yates shuffle.
+  * `r.pick<T>(xs: T[]): T | null` — uniformly picks one element, or `null` if `xs` is empty.
+  * `r.sample<T>(xs: T[], count: i32): Result<T[], string>` — uniformly samples `count` elements without replacement (`Err` if `count < 0` or `count > xs.length`).
+
+```oxs
+import { Rng } from "std/random";
+
+export function rollAndPick(): Result<string, string> {
+  const rng = new Rng(42u64);
+  const die = rng.rangeI32(1, 7)?;
+  const branch = rng.fork();
+  const deck = ["a", "b", "c", "d"];
+  branch.shuffle(deck);
+  const card = branch.pick(deck) ?? "";
+  return Ok(`${die}:${card}:${rng.nextF64() >= 0.0}`);
+}
+```
 
 ## `std/js`
 

@@ -21,6 +21,8 @@ pub struct HttpActionHandler {
 impl HttpActionHandler {
     /// Default total time for one action request.
     pub const DEFAULT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+    /// Largest App Server response body read (a state patch); anything larger is dropped.
+    pub const MAX_RESPONSE_BYTES: u64 = 1 << 20;
 
     /// Creates a new handler targeting the given URL (30 s total, 5 s to connect).
     pub fn new(app_server_url: String) -> Self {
@@ -41,11 +43,19 @@ impl ActionHandler for HttpActionHandler {
         let timeout = self.timeout;
         std::thread::spawn(move || {
             info!("HttpActionHandler: POST {} action={}", url, payload.action);
+            // Every outbound App Server request is checked here, whoever configured the URL:
+            // no link-local or metadata target (also after DNS), no redirects.
+            if let Err(e) = crate::url_validator::validate_app_server_url(&url) {
+                warn!("HttpActionHandler: App Server URL refused: {}", e);
+                return;
+            }
             let agent = ureq::AgentBuilder::new()
                 .timeout_connect(timeout.min(std::time::Duration::from_secs(5)))
                 .timeout_read(timeout)
                 .timeout_write(timeout)
                 .timeout(timeout)
+                .redirects(0)
+                .resolver(|netloc: &str| crate::url_validator::resolve_allowed(netloc))
                 .build();
             let mut req = agent.post(&url);
             if let Ok(token) = std::env::var("OXITERM_APP_TOKEN") {
@@ -57,7 +67,14 @@ impl ActionHandler for HttpActionHandler {
                 Ok(resp) => {
                     info!("HttpActionHandler: response {}", resp.status());
                     if resp.status() == 200 {
-                        match resp.into_json::<serde_json::Value>() {
+                        use std::io::Read;
+                        let mut body = Vec::new();
+                        let read = resp.into_reader().take(Self::MAX_RESPONSE_BYTES + 1).read_to_end(&mut body);
+                        if read.is_err() || body.len() as u64 > Self::MAX_RESPONSE_BYTES {
+                            warn!("HttpActionHandler: response unreadable or larger than {} bytes; dropped", Self::MAX_RESPONSE_BYTES);
+                            return;
+                        }
+                        match serde_json::from_slice::<serde_json::Value>(&body) {
                             Ok(json) => {
                                 info!("HttpActionHandler: successfully parsed state patch JSON");
                                 reply.send(json);
@@ -235,6 +252,45 @@ mod tests {
         let (stream, _req) = accept_request(&listener);
         respond_json(stream, "not json");
         assert!(rx.recv_timeout(std::time::Duration::from_secs(2)).is_err());
+    }
+
+    /// Security review 2026-12-04 (NEON-06): a redirect from the App Server is not followed
+    /// (the second listener must never see a request).
+    #[test]
+    fn redirects_are_not_followed() {
+        let first = TcpListener::bind("127.0.0.1:0").unwrap();
+        let second = TcpListener::bind("127.0.0.1:0").unwrap();
+        second.set_nonblocking(true).unwrap();
+        let d = HttpActionHandler::new(format!("http://127.0.0.1:{}/events", first.local_addr().unwrap().port()));
+        let (reply, rx) = capture_reply();
+        d.dispatch(make_payload("click", 1), reply);
+        let (mut stream, _req) = accept_request(&first);
+        let loc = format!("http://127.0.0.1:{}/x", second.local_addr().unwrap().port());
+        stream
+            .write_all(format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {loc}\r\nContent-Length: 0\r\n\r\n").as_bytes())
+            .unwrap();
+        drop(stream);
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(2)).is_err());
+        assert!(second.accept().is_err(), "the redirect was followed");
+    }
+
+    /// NEON-06: metadata targets are refused before any connection; NEON-09 (4): an oversized
+    /// response is dropped, not buffered.
+    #[test]
+    fn metadata_url_and_oversized_response_deliver_nothing() {
+        let d = HttpActionHandler::new("http://[::ffff:169.254.169.254]/latest".to_string());
+        let (reply, rx) = capture_reply();
+        d.dispatch(make_payload("click", 1), reply);
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(2)).is_err());
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let d = HttpActionHandler::new(format!("http://127.0.0.1:{}/events", listener.local_addr().unwrap().port()));
+        let (reply, rx) = capture_reply();
+        d.dispatch(make_payload("click", 1), reply);
+        let (mut stream, _req) = accept_request(&listener);
+        let big = format!("{{\"k\":\"{}\"}}", "a".repeat(HttpActionHandler::MAX_RESPONSE_BYTES as usize));
+        let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}", big.len(), big).as_bytes());
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(3)).is_err());
     }
 
     #[test]

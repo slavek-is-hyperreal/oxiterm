@@ -33,6 +33,20 @@ pub enum AnsiCommand {
     Reset,
 }
 
+/// The one gate between cell text and the terminal: a C0 or C1 control character (`ESC`, `BEL`,
+/// `CSI` U+009B, `OSC` U+009D, ... and `DEL`) inside a cell would start an escape sequence in the
+/// user's terminal (clipboard writes, title or hyperlink spoofing), so it is written as a space.
+/// Cell text can come from App Server patches, scripts and file names; every encoder that writes
+/// a cell's character (here and in `archaic`) goes through this function.
+#[inline]
+pub fn terminal_safe_char(ch: char) -> char {
+    if ch.is_control() {
+        ' '
+    } else {
+        ch
+    }
+}
+
 /// Computes differences between two cell buffers to produce drawing commands.
 pub struct DiffEngine;
 
@@ -160,7 +174,7 @@ impl DiffEngine {
                 }
                 AnsiCommand::WriteChar(ch) => {
                     let mut b = [0; 4];
-                    buf.extend_from_slice(ch.encode_utf8(&mut b).as_bytes());
+                    buf.extend_from_slice(terminal_safe_char(*ch).encode_utf8(&mut b).as_bytes());
                 }
                 AnsiCommand::SetModifiers { bold, underline, italic } => {
                     buf.extend_from_slice(b"\x1b[0m");
@@ -367,6 +381,45 @@ mod tests {
     use super::*;
     use crate::render::buffer::CellBuffer;
     use oxiterm_proto::style::AnsiColor;
+
+    fn assert_no_escape_from_cells(out: &[u8]) {
+        // The only ESC bytes allowed are the encoder's own cursor and SGR sequences (`ESC [`
+        // followed by digits/`;` and a final `H` or `m`).
+        let mut i = 0;
+        while i < out.len() {
+            if out[i] == 0x1b {
+                assert_eq!(out.get(i + 1), Some(&b'['), "non-CSI escape at {i}: {out:?}");
+                let mut j = i + 2;
+                while j < out.len() && (out[j].is_ascii_digit() || out[j] == b';') {
+                    j += 1;
+                }
+                assert!(matches!(out.get(j), Some(b'H') | Some(b'm')), "foreign CSI at {i}: {out:?}");
+                i = j;
+            }
+            assert_ne!(out[i], 0x07, "BEL reached the terminal");
+            i += 1;
+        }
+        assert!(!out.windows(2).any(|w| w[0] == 0xC2 && (0x80..=0x9F).contains(&w[1])), "C1 control reached the terminal");
+    }
+
+    /// Security review 2026-12-04 (NEON-05): control characters in cells (from App Server
+    /// patches, scripts or file names) never reach the terminal as escape sequences.
+    #[test]
+    fn encode_ansi_never_emits_control_characters_from_cells() {
+        let prev = CellBuffer::new(40, 1);
+        let mut next = CellBuffer::new(40, 1);
+        let evil = "\x1b]52;c;SGVsbG8=\x07\u{9b}2J\u{9d}0;t\u{9c}\x1bP\x7f\0";
+        for (i, ch) in evil.chars().enumerate() {
+            next.cells[i].ch = ch;
+        }
+        let out = DiffEngine::encode_ansi(&DiffEngine::diff(&prev, &next));
+        assert_no_escape_from_cells(&out);
+        assert!(String::from_utf8_lossy(&out).contains("]52;c;SGVsbG8="), "printable text is kept");
+        assert_eq!(terminal_safe_char('\u{1b}'), ' ');
+        assert_eq!(terminal_safe_char('\u{9b}'), ' ');
+        assert_eq!(terminal_safe_char('é'), 'é');
+        assert_eq!(terminal_safe_char('🚀'), '🚀');
+    }
 
     #[test]
     fn test_diff_empty() {
