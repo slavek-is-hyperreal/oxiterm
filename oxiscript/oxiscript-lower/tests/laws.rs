@@ -4,7 +4,6 @@
 
 mod common;
 
-use oxiscript_abi::target::Target;
 use oxiscript_check::{std_lib, NoLoader};
 use oxiscript_lower::{compile_laws_program, compile_laws_source, LawsCompiled, Options};
 use oxiscript_runtime::{Grants, Host, HostOptions, Limits, Runtime, Value};
@@ -18,7 +17,7 @@ fn instantiate_laws(compiled: &LawsCompiled, fuel: u64) -> Runtime {
         limits,
         HostOptions {
             no_clock: true,
-            max_target: Target::Device,
+            max_target: common::test_target(),
             ..HostOptions::default()
         },
     );

@@ -1484,8 +1484,7 @@ pub fn run(a: &Args) -> i32 {
                         let why = rep
                             .skip_reason
                             .as_deref()
-                            .map(sanitize_terminal)
-                            .unwrap_or_default();
+                            .map_or_else(String::new, sanitize_terminal);
                         println!("SKIP {safe_file}: {safe_name} ({why})");
                     }
                     "failed" => {
