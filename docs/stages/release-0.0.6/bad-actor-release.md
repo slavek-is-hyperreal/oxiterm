@@ -6,6 +6,8 @@ wasmi portable dispatch on 32-bit x86). Every component already had its own roun
 what the single-component rounds could not see: interactions between features merged in parallel, the native float fix as a
 whole, regressions of the 2026-12-04 security fixes after later merges, and the release mechanics. Time box about 2.5 hours.
 
+Commits: `7d599f5` (REL-01, CHANGELOG, security doc), `951069b` and `fd1c652` (REL-02), `b8f63ff` (report, REL-05 docs). Gate: run 47574657260 at `fd1c652`, green (the first run, 47573915343, failed on clippy 1.100 `map_unwrap_or` in the new test).
+
 ## Findings
 
 | Id | Severity | Area | Input | Fix | Test |
