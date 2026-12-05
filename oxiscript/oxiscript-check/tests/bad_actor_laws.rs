@@ -331,3 +331,51 @@ law l(x: i32) { const g = fs[0]; g() }
 "#;
     assert!(has_e0125(arr), "function value taken from a global array must be rejected with OXS-E0125");
 }
+
+#[test]
+fn purity_bypass_via_function_in_a_global_union_value() {
+    let src = r#"
+let counter: i32 = 0;
+function impure(): bool { counter = counter + 1; return true; }
+type Act = { kind: "run"; f: () => bool } | { kind: "none" };
+const act: Act = { kind: "run", f: impure };
+law l(x: i32) {
+  let ok = true;
+  const a = act;
+  if (a.kind === "run") {
+    const g = a.f;
+    ok = g();
+  }
+  ok
+}
+"#;
+    assert!(has_e0125(src), "function value hidden in a global union must be rejected with OXS-E0125");
+}
+
+#[test]
+fn purity_allows_reading_deeply_nested_constant_data() {
+    // no function anywhere in the type: a recursive record read by a helper must stay allowed
+    let src = r#"
+struct Node { v: i32; next: Node | null; }
+struct Wrap { n: Node; ws: Wrap[]; }
+const HEAD: Node = { v: 1, next: null };
+const ROOT: Wrap = { n: { v: 2, next: null }, ws: [] };
+function hv(): i32 { return HEAD.v + ROOT.n.v; }
+law l(x: i32) { hv() === 3 }
+"#;
+    let ck = check_source(src, &opts());
+    assert!(ck.ok(), "constant data without functions is pure; diags: {:?}", ck.diagnostics);
+}
+
+#[test]
+fn naming_a_function_in_a_global_initialiser_adds_no_init_order_dependency() {
+    // `h` is stored, not called, while the table is initialised: reading `later` is fine at call time
+    let src = r#"
+function h(): i32 { return later; }
+const tbl: (() => i32)[] = [h];
+const later: i32 = 5;
+export function twice(): i32 { return tbl[0]() + h(); }
+"#;
+    let ck = check_source(src, &opts());
+    assert!(ck.ok(), "a function value in an initialiser must not count as a call; diags: {:?}", ck.diagnostics);
+}

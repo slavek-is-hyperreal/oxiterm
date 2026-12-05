@@ -155,7 +155,7 @@ impl<'a> Checker<'a> {
                         self.err("OXS-E0119", name.span, &[("detail", &format!("Property '{}' is private and only accessible within class '{}'", name.name, self.def_name(d)))]);
                     }
                     self.note_effect(2);
-                    if self.ty_has_fn(f.ty, 0) {
+                    if self.ty_has_fn(f.ty) {
                         self.note_effect(16);
                     }
                     self.note_global_read(crate::inst::GKey::Static(d, i as u32), name.span);

@@ -442,17 +442,48 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Does a value of this type hold a function (directly, in an array, a nullable or a record field)?
-    pub fn ty_has_fn(&self, t: Ty, depth: u32) -> bool {
-        if depth > 4 {
-            return true;
+    /// Does a value of this type hold a function (directly, in an array, a nullable, a record field or a union variant)?
+    pub fn ty_has_fn(&mut self, t: Ty) -> bool {
+        let mut seen = HashSet::new();
+        self.ty_has_fn_in(t, &mut seen)
+    }
+
+    fn ty_has_fn_in(&mut self, t: Ty, seen: &mut HashSet<Ty>) -> bool {
+        if !seen.insert(t) {
+            return false;
         }
-        match self.tys.kind(t) {
+        match self.tys.kind(t).clone() {
             TyKind::Fn(..) => true,
-            TyKind::Array(i) | TyKind::Nullable(i) => self.ty_has_fn(*i, depth + 1),
+            TyKind::Array(i) | TyKind::Nullable(i) => self.ty_has_fn_in(i, seen),
+            TyKind::Variants(u, args, _) => {
+                let ut = self.tys.adt(u, &args);
+                self.ty_has_fn_in(ut, seen)
+            }
             TyKind::Adt(d, args) => {
-                args.iter().any(|a| self.ty_has_fn(*a, depth + 1))
-                    || self.records.get(d).is_some_and(|r| r.fields.iter().any(|f| self.ty_has_fn(f.ty, depth + 1)))
+                if args.iter().any(|a| self.ty_has_fn_in(*a, seen)) {
+                    return true;
+                }
+                let mut fields: Vec<Ty> = Vec::new();
+                match self.kind_of(d) {
+                    DefKind::Struct | DefKind::Class => {
+                        self.ensure_record(d);
+                        fields.extend(self.records.get(&d).iter().flat_map(|r| r.fields.iter().map(|f| f.ty)));
+                    }
+                    DefKind::Union => {
+                        self.ensure_union(d);
+                        let vs: Vec<DefId> = self.unions.get(&d).map(|u| u.variants.iter().map(|v| v.def).collect()).unwrap_or_default();
+                        for v in vs {
+                            self.ensure_variant(v);
+                            fields.extend(self.records.get(&v).iter().flat_map(|r| r.fields.iter().map(|f| f.ty)));
+                        }
+                    }
+                    DefKind::Variant { union: Some(u), .. } => {
+                        let ut = self.tys.adt(u, &[]);
+                        return self.ty_has_fn_in(ut, seen);
+                    }
+                    _ => {}
+                }
+                fields.into_iter().any(|f| self.ty_has_fn_in(f, seen))
             }
             _ => false,
         }
@@ -461,7 +492,8 @@ impl<'a> Checker<'a> {
     /// Reading a module-level `let` (also through a namespace import) is a state effect.
     pub fn note_mutable_global_read(&mut self, d: DefId, span: Span) {
         self.note_global_read(crate::inst::GKey::Global(d), span);
-        if self.globals.get(&d).is_some_and(|g| self.ty_has_fn(g.ty, 0)) {
+        let gty = self.globals.get(&d).map(|g| g.ty);
+        if gty.is_some_and(|t| self.ty_has_fn(t)) {
             // the function values were built by the module initialiser, whose effects are attributed to nobody
             self.note_effect(16);
         }
@@ -670,7 +702,9 @@ impl<'a> Checker<'a> {
                 }
                 self.set_res(e.id, Res::Def(d));
                 // a function used as a value may be called anywhere it flows to: its effects belong to the referrer
-                self.note_call(d, e.span);
+                if self.fnctx.last().is_some_and(|c| c.def.is_some()) {
+                    self.note_call(d, e.span);
+                }
                 let ps: Vec<Ty> = sig.params.iter().map(|p| p.ty).collect();
                 self.tys.func(&ps, sig.ret)
             }

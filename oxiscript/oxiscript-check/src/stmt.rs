@@ -1187,7 +1187,7 @@ impl<'a> Checker<'a> {
                 if matches!(s.tys.kind(ty), TyKind::Adt(h, _) if s.kind_of(*h) == DefKind::Host) {
                     s.err("OXS-E0125", p.span, &[("detail", "a law cannot take a host capability as a parameter")]);
                 }
-                if s.ty_has_fn(ty, 0) {
+                if s.ty_has_fn(ty) {
                     s.err("OXS-E0125", p.span, &[("detail", "a law cannot take a function as a parameter (no input can be generated for it)")]);
                 }
                 let loc = s.new_local(&p.name.name, ty, LocalKind::Param, p.name.span, p.name.id);

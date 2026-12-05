@@ -705,8 +705,18 @@ fn shrink_signed_i128(x: i128) -> Vec<i128> {
     if half != 0 && half != x {
         out.push(half);
     }
+    // approach `x` from below by halving the distance (x - x/4, x - x/8, ...): a boundary such as `x >= 990`
+    // is then found in O(log x) evaluations instead of one decrement per evaluation
+    let mut d = half / 2;
+    while d != 0 {
+        let cand = x - d;
+        if cand != 0 && !out.contains(&cand) {
+            out.push(cand);
+        }
+        d /= 2;
+    }
     let step = if x > 0 { x - 1 } else { x + 1 };
-    if step != 0 && step != half {
+    if step != 0 && !out.contains(&step) {
         out.push(step);
     }
     out
@@ -721,8 +731,16 @@ fn shrink_unsigned_u64(x: u64) -> Vec<u64> {
     if half != 0 && half != x {
         out.push(half);
     }
+    let mut d = half / 2;
+    while d != 0 {
+        let cand = x - d;
+        if cand != 0 && !out.contains(&cand) {
+            out.push(cand);
+        }
+        d /= 2;
+    }
     let step = x - 1;
-    if step != 0 && step != half {
+    if step != 0 && !out.contains(&step) {
         out.push(step);
     }
     out
@@ -1491,12 +1509,12 @@ pub fn run(a: &Args) -> i32 {
             if rep.status != "failed" && law.export_name.is_some() && !law.params.is_empty() && rep.cases_run < cases {
                 let detail = if rep.cases_run == 0 {
                     format!(
-                        "law `{}` was not tested: its `when` precondition rejected all {} generated inputs",
+                        "law `{}` was not tested: all {} generated inputs were discarded (a `when` precondition or an oversized input)",
                         law.name, rep.cases_discarded
                     )
                 } else {
                     format!(
-                        "law `{}` ran only {} of {cases} cases: its `when` precondition rejected {} generated inputs",
+                        "law `{}` ran only {} of {cases} cases: {} generated inputs were discarded (a `when` precondition or an oversized input)",
                         law.name, rep.cases_run, rep.cases_discarded
                     )
                 };

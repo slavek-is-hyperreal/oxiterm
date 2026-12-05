@@ -391,23 +391,21 @@ law needs_fuel(x: i32) { work(x) >= 0 }
 #[test]
 fn ba_shrinking_keeps_the_kind_of_failure() {
     let d = tmp("ba_kind");
-    // fails with `false` for a >= 10 and b >= 10 with a + b >= 1000; with b = MAX it would trap on overflow instead
+    // fails with `false` for a >= 10, b >= 10, a + b >= 1000; with a huge `a` it traps on overflow instead
     std::fs::write(
         d.join("kind.oxs"),
         "law sum(a: i32, b: i32) when a > 0 { a + b < 1000 || a < 10 || b < 10 }\n",
     )
     .unwrap();
-    let o = oxi(&["test", "kind.oxs", "--json"], &d);
+    // seed 1 first fails with `false`: the shrunk counterexample must still be `false` (and minimal)
+    let o = oxi(&["test", "kind.oxs", "--seed", "1", "--json"], &d);
     assert_eq!(o.status.code(), Some(1));
     let v = json(&o);
     let cx = &v["laws"][0]["counterexample"];
-    if cx["reason"] == "false" {
-        assert!(cx["trap"].is_null(), "{cx}");
-    } else {
-        // the first failure was a trap: the shrunk one must be a trap of the same reason
-        assert_eq!(cx["reason"], "trap");
-        assert_eq!(cx["trap"]["reason"], "overflow", "{cx}");
-    }
+    assert_eq!(cx["reason"], "false", "{cx}");
+    assert!(cx["trap"].is_null(), "{cx}");
+    assert_eq!(cx["args"][0]["value"], "10", "{cx}");
+    assert_eq!(cx["args"][1]["value"], "990", "{cx}");
 }
 
 #[test]
