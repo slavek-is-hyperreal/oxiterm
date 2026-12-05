@@ -379,3 +379,86 @@ export function twice(): i32 { return tbl[0]() + h(); }
     let ck = check_source(src, &opts());
     assert!(ck.ok(), "a function value in an initialiser must not count as a call; diags: {:?}", ck.diagnostics);
 }
+
+// BAD ACTOR release 0.0.6 (REL-01): `===` and the derived `equals()` / `hash()` of D-57 types run user-written
+// `equals` / `hash` methods (directly, through fields, array elements, union variants or a type parameter's
+// bound). The law purity check did not see these calls, so a law could run an `equals` that writes module state.
+
+const EVIL_EQ: &str = r#"
+const seen: i32[] = [];
+struct Evil implements HashEq {
+  x: i32;
+  equals(other: Evil): bool { seen.push(this.x); return seen.length % 2 === 0; }
+  hash(): u64 { seen.push(this.x); return 0; }
+}
+"#;
+
+#[test]
+fn rel01_law_strict_equality_runs_user_equals() {
+    let src = format!("{EVIL_EQ}law l(x: i32) {{ const e: Evil = {{ x: x }}; e === e }}\n");
+    assert!(has_e0125(&src), "=== on a struct with an impure user equals must make the law impure");
+    let src = format!("{EVIL_EQ}law l(x: i32) {{ const e: Evil = {{ x: x }}; !(e !== e) }}\n");
+    assert!(has_e0125(&src), "!== too");
+}
+
+#[test]
+fn rel01_law_equality_through_generic_bound_is_unknown() {
+    let src = format!(
+        "{EVIL_EQ}function same<T extends Eq<T>>(a: T, b: T): bool {{ return a === b; }}\nlaw l(x: i32) {{ const e: Evil = {{ x: x }}; same(e, e) }}\n"
+    );
+    assert!(has_e0125(&src), "=== on a type parameter calls an unknown equals");
+}
+
+#[test]
+fn rel01_law_derived_equality_reaches_field_equals() {
+    for (decl, law) in [
+        ("struct W implements Eq { e: Evil; }", "const w: W = { e: { x: x } }; w === w"),
+        ("struct W implements Eq { es: Evil[]; }", "const w: W = { es: [{ x: x }] }; w === w"),
+        ("struct W implements Eq { e: Evil | null; }", "const w: W = { e: null }; w.equals(w)"),
+        ("type W implements Eq = { kind: \"a\"; e: Evil } | { kind: \"b\" };", "const w: W = { kind: \"b\" }; w === w"),
+        ("struct Box<T extends Eq<T>> implements Eq { v: T; }\nstruct W implements Eq { b: Box<Evil>; }", "const w: W = { b: { v: { x: x } } }; w === w"),
+        ("struct W implements HashEq { e: Evil; }", "const w: W = { e: { x: x } }; w.hash() === w.hash()"),
+    ] {
+        let src = format!("{EVIL_EQ}{decl}\nlaw l(x: i32) {{ {law} }}\n");
+        assert!(has_e0125(&src), "derived equality/hash reaching Evil must be impure:\n{src}");
+    }
+}
+
+#[test]
+fn rel01_law_derived_equality_of_plain_data_stays_pure() {
+    let src = r#"
+struct P implements HashEq { x: i32; s: string; t: (string | null)[]; }
+struct Box<T extends HashEq<T>> implements HashEq { v: T; more: T | null; }
+type U implements HashEq = { kind: "a"; p: P } | { kind: "b"; b: Box<P> } | { kind: "n" };
+class C { v: i32; constructor(v: i32) { this.v = v; } }
+struct Q implements Eq { x: f64; }
+law l(x: i32, s: string) {
+  const p: P = { x: x, s: s, t: [s, null] };
+  const b: Box<P> = { v: p, more: null };
+  const u: U = { kind: "b", b: b };
+  const q: Q = { x: 1.5 };
+  p === p && b === b && u === u && q === q && b.equals(b) && u.hash() === u.hash() && p.hash() === p.hash()
+}
+"#;
+    let ck = check_source(src, &opts());
+    assert!(ck.ok(), "derived equality over plain data is pure; diags: {:?}", ck.diagnostics);
+}
+
+#[test]
+fn rel01_global_initialiser_equality_sees_user_equals_reads() {
+    // `A === B` in an initialiser calls P.equals, which reads `later` before it is initialised
+    let src = r#"
+struct P implements Eq { x: i32; equals(o: P): bool { return this.x === o.x + later; } }
+const A: P = { x: 1 };
+const B: P = { x: 1 };
+const same: bool = A === B;
+const later: i32 = 0;
+export function f(): bool { return same; }
+"#;
+    let ck = check_source(src, &opts());
+    assert!(
+        ck.diagnostics.iter().any(|d| d.code == "OXS-E0123"),
+        "=== in an initialiser runs equals, which reads a later global; diags: {:?}",
+        ck.diagnostics
+    );
+}

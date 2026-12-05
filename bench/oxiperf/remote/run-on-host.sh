@@ -10,8 +10,9 @@ export TMPDIR="$BUNDLE/tmp" OXI_PERF_REPO="$BUNDLE/repo" OXI_W2C2_SRC="$BUNDLE/w
 OXIPERF="$BUNDLE/oxiperf"
 # C compiler flags of the machine (CC_FLAGS): a 32-bit x86 gcc defaults to x87 arithmetic (80-bit intermediates), whose
 # results differ from the WebAssembly/IEEE double semantics of wasmi and from Rust (SSE2): without `-msse2 -mfpmath=sse`
-# the float workloads (mandelbrot, nbody, lib_color) fail the checksum comparison. A wrapper first on PATH covers the
-# harness' own `gcc` calls (c-gcc row) and OXI_CC (the w2c2 rows).
+# the float workloads (mandelbrot, nbody, lib_color) fail the checksum comparison. The harness and the native toolchain
+# now pass those flags themselves (oxiscript_native::tool::float_flags), so CC_FLAGS is normally empty; when set, a
+# wrapper first on PATH adds them to the harness' own `gcc` calls (c-gcc row) and OXI_CC (the w2c2 rows).
 REALCC=$(command -v gcc)
 if [ -n "${CC_FLAGS:-}" ]; then
   mkdir -p "$BUNDLE/bin"
