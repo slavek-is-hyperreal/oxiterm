@@ -49,6 +49,7 @@ pub(crate) struct Lw<'c, 'a> {
     pub defast: HashMap<DefId, DefAst<'a>>,
     pub interfaces: Vec<Interface>,
     pub repr_cache: HashMap<Ty, Option<It>>,
+    pub ir_cost_cache: HashMap<Ty, usize>,
     pub struct_names: HashMap<(DefId, Vec<Ty>), String>,
     pub union_names: HashMap<(DefId, Vec<Ty>), String>,
     pub union_variants: HashMap<String, Vec<String>>,
@@ -68,6 +69,7 @@ pub(crate) struct Lw<'c, 'a> {
     pub max_instances: usize,
     pub helper_done: HashSet<String>,
     pub budget_hit: bool,
+    pub ty_budget_hit: bool,
     pub lower_all: bool,
 }
 
@@ -149,6 +151,7 @@ impl<'c, 'a> Lw<'c, 'a> {
             defast,
             interfaces,
             repr_cache: HashMap::new(),
+            ir_cost_cache: HashMap::new(),
             struct_names: HashMap::new(),
             union_names: HashMap::new(),
             union_variants: HashMap::new(),
@@ -167,6 +170,7 @@ impl<'c, 'a> Lw<'c, 'a> {
             max_instances: MAX_INSTANCES,
             helper_done: HashSet::new(),
             budget_hit: false,
+            ty_budget_hit: false,
             lower_all: false,
         }
     }

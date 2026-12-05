@@ -729,7 +729,27 @@ impl<'a> Checker<'a> {
     /// One-way structural matching of a parameter type against an argument type,
     /// binding the type parameters in `solve`.
     pub(crate) fn match_ty(&mut self, p: Ty, a: Ty, solve: &[ParamId], map: &mut [Option<Ty>]) {
-        if a == ERROR || a == NEVER {
+        let mut seen: HashSet<(Ty, Ty)> = HashSet::new();
+        let mut steps = 0usize;
+        self.match_ty_dag(p, a, solve, map, &mut seen, &mut steps);
+    }
+
+    fn match_ty_dag(
+        &mut self,
+        p: Ty,
+        a: Ty,
+        solve: &[ParamId],
+        map: &mut [Option<Ty>],
+        seen: &mut HashSet<(Ty, Ty)>,
+        steps: &mut usize,
+    ) {
+        if a == ERROR || a == NEVER || !self.tys.has_param(p) || self.tys.overflowed {
+            return;
+        }
+        if !seen.insert((p, a)) {
+            return;
+        }
+        if !self.tys.charge_step(steps) {
             return;
         }
         match self.tys.kind(p).clone() {
@@ -756,13 +776,13 @@ impl<'a> Checker<'a> {
             }
             TyKind::Array(pe) => {
                 if let TyKind::Array(ae) = self.tys.kind(a).clone() {
-                    self.match_ty(pe, ae, solve, map);
+                    self.match_ty_dag(pe, ae, solve, map, seen, steps);
                 }
             }
             TyKind::Nullable(pi) => match self.tys.kind(a).clone() {
-                TyKind::Nullable(ai) => self.match_ty(pi, ai, solve, map),
+                TyKind::Nullable(ai) => self.match_ty_dag(pi, ai, solve, map, seen, steps),
                 TyKind::Null => {}
-                _ => self.match_ty(pi, a, solve, map),
+                _ => self.match_ty_dag(pi, a, solve, map, seen, steps),
             },
             TyKind::Adt(pd, pargs) => {
                 if pargs.is_empty() {
@@ -773,14 +793,14 @@ impl<'a> Checker<'a> {
                     if let Some((u, uargs, _)) = aview {
                         if u == pd {
                             for (x, y) in pargs.iter().zip(uargs.iter()) {
-                                self.match_ty(*x, *y, solve, map);
+                                self.match_ty_dag(*x, *y, solve, map, seen, steps);
                             }
                         }
                     }
                 } else if let TyKind::Adt(ad, aargs) = self.tys.kind(a).clone() {
                     if ad == pd {
                         for (x, y) in pargs.iter().zip(aargs.iter()) {
-                            self.match_ty(*x, *y, solve, map);
+                            self.match_ty_dag(*x, *y, solve, map, seen, steps);
                         }
                     }
                 }
@@ -788,9 +808,9 @@ impl<'a> Checker<'a> {
             TyKind::Fn(pps, pr) => {
                 if let TyKind::Fn(aps, ar) = self.tys.kind(a).clone() {
                     for (x, y) in pps.iter().zip(aps.iter()) {
-                        self.match_ty(*x, *y, solve, map);
+                        self.match_ty_dag(*x, *y, solve, map, seen, steps);
                     }
-                    self.match_ty(pr, ar, solve, map);
+                    self.match_ty_dag(pr, ar, solve, map, seen, steps);
                 }
             }
             _ => {}

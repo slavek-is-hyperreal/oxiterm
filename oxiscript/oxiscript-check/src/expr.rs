@@ -42,42 +42,89 @@ impl<'a> Checker<'a> {
 
     /// Representation-preserving subtyping (used inside function types).
     pub fn sub_norepr(&mut self, a: Ty, b: Ty) -> bool {
+        let mut memo = HashMap::new();
+        let mut steps = 0usize;
+        self.sub_norepr_dag(a, b, &mut memo, &mut steps)
+    }
+
+    fn sub_norepr_dag(
+        &mut self,
+        a: Ty,
+        b: Ty,
+        memo: &mut HashMap<(Ty, Ty), bool>,
+        steps: &mut usize,
+    ) -> bool {
         if a == b || a == ERROR || b == ERROR || a == NEVER {
             return true;
         }
-        match (self.tys.kind(a).clone(), self.tys.kind(b).clone()) {
-            (TyKind::Nullable(x), TyKind::Nullable(y)) => self.sub_norepr(x, y),
-            (_, TyKind::Nullable(y)) if self.is_managed(a) => self.sub_norepr(a, y),
+        if let Some(&r) = memo.get(&(a, b)) {
+            return r;
+        }
+        if !self.tys.charge_step(steps) {
+            return false;
+        }
+        let res = match (self.tys.kind(a).clone(), self.tys.kind(b).clone()) {
+            (TyKind::Nullable(x), TyKind::Nullable(y)) => self.sub_norepr_dag(x, y, memo, steps),
+            (_, TyKind::Nullable(y)) if self.is_managed(a) => self.sub_norepr_dag(a, y, memo, steps),
             _ => {
                 if let (Some(ua), Some(ub)) = (self.union_view(a), self.union_view(b)) {
-                    return ua.0 == ub.0 && ua.1 == ub.1 && ua.2 & !ub.2 == 0;
+                    ua.0 == ub.0 && ua.1 == ub.1 && ua.2 & !ub.2 == 0
+                } else {
+                    false
                 }
-                false
             }
-        }
+        };
+        memo.insert((a, b), res);
+        res
     }
 
     pub fn assignable(&mut self, from: Ty, to: Ty) -> bool {
+        let mut memo = HashMap::new();
+        let mut steps = 0usize;
+        self.assignable_dag(from, to, &mut memo, &mut steps)
+    }
+
+    fn assignable_dag(
+        &mut self,
+        from: Ty,
+        to: Ty,
+        memo: &mut HashMap<(Ty, Ty), bool>,
+        steps: &mut usize,
+    ) -> bool {
         if from == to || from == ERROR || to == ERROR || from == NEVER {
             return true;
         }
+        if let Some(&r) = memo.get(&(from, to)) {
+            return r;
+        }
+        if !self.tys.charge_step(steps) {
+            return false;
+        }
         let (fk, tk) = (self.tys.kind(from).clone(), self.tys.kind(to).clone());
-        match (&fk, &tk) {
+        let res = match (&fk, &tk) {
             (TyKind::Null, TyKind::Nullable(_)) => true,
-            (TyKind::Nullable(a), TyKind::Nullable(b)) => self.assignable(*a, *b),
-            (_, TyKind::Nullable(b)) if !matches!(fk, TyKind::Null | TyKind::Nullable(_)) => self.assignable(from, *b),
+            (TyKind::Nullable(a), TyKind::Nullable(b)) => self.assignable_dag(*a, *b, memo, steps),
+            (_, TyKind::Nullable(b)) if !matches!(fk, TyKind::Null | TyKind::Nullable(_)) => {
+                self.assignable_dag(from, *b, memo, steps)
+            }
             (TyKind::Fn(pa, ra), TyKind::Fn(pb, rb)) => {
                 pa.len() == pb.len()
-                    && pa.iter().zip(pb.iter()).all(|(x, y)| self.sub_norepr(*y, *x))
-                    && self.sub_norepr(*ra, *rb)
+                    && pa
+                        .iter()
+                        .zip(pb.iter())
+                        .all(|(x, y)| self.sub_norepr_dag(*y, *x, memo, steps))
+                    && self.sub_norepr_dag(*ra, *rb, memo, steps)
             }
             _ => {
                 if let (Some(ua), Some(ub)) = (self.union_view(from), self.union_view(to)) {
-                    return ua.0 == ub.0 && ua.1 == ub.1 && ua.2 & !ub.2 == 0;
+                    ua.0 == ub.0 && ua.1 == ub.1 && ua.2 & !ub.2 == 0
+                } else {
+                    false
                 }
-                false
             }
-        }
+        };
+        memo.insert((from, to), res);
+        res
     }
 
     /// A `never` operand (a call that does not return, a path narrowed to `never` in unreachable code) where a

@@ -638,6 +638,13 @@ title Function too large for the code generator
 message function `{detail}` is too large to lower
 fix Split the function into smaller functions.
 
+code OXS-E0705
+severity error
+phase lower
+title Type too large to lower
+message type exceeds lowering size budget ({detail})
+fix Simplify the nested function or generic type.
+
 code OXS-E0900
 severity error
 phase parse

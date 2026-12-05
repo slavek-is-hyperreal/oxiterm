@@ -550,3 +550,92 @@ fn guarded_definitions_can_still_be_used() {
     s.push_str("type U0 = { kind: \"z\" };\n");
     lenient_chain("union chain used in a switch", s, max);
 }
+
+#[test]
+fn dag_type_chains_n24_and_n64_stay_fast() {
+    let cap = Duration::from_secs(1);
+
+    // Function type alias DAG: T_i = (a: T_{i-1}, b: T_{i-1}) => T_{i-1}
+    for (n, expect_ok) in [(24usize, true), (64, false)] {
+        let mut s = String::from("type T0 = (a: i32, b: i32) => i32;\n");
+        for i in 1..=n {
+            s.push_str(&format!("type T{i} = (a: T{}, b: T{}) => T{};\n", i - 1, i - 1, i - 1));
+        }
+        s.push_str(&format!(
+            "function id<T>(x: T): T {{ return x; }}\nexport function f(x: T{n}): T{n} {{ return id(x); }}\n"
+        ));
+        let (ok, errs, took) = on_small_stack(s);
+        assert!(took < cap, "fn alias DAG n={n} took {took:?}");
+        if expect_ok {
+            assert!(ok, "fn alias DAG n={n} failed: {errs:?}");
+        } else {
+            assert!(!ok && errs.iter().all(|c| c == "OXS-E0113"), "fn alias DAG n={n}: {errs:?}");
+        }
+    }
+
+    // Function type mismatch error display on T24 must not blow up `show`.
+    {
+        let mut s = String::from("type T0 = (a: i32, b: i32) => i32;\n");
+        for i in 1..=24 {
+            s.push_str(&format!("type T{i} = (a: T{}, b: T{}) => T{};\n", i - 1, i - 1, i - 1));
+        }
+        s.push_str("export function f(x: T24): i32 { return x; }\n");
+        let (ok, errs, took) = on_small_stack(s);
+        assert!(took < cap, "fn alias mismatch n=24 took {took:?}");
+        assert!(!ok && errs.iter().any(|c| c == "OXS-E0100"), "expected OXS-E0100: {errs:?}");
+    }
+
+    // Generic doubling alias chain: G_i<X> = G_{i-1}<G_{i-1}<X>>
+    for n in [24usize, 64] {
+        let mut s = String::from("type G0<X> = (a: X, b: X) => X;\n");
+        for i in 1..=n {
+            s.push_str(&format!("type G{i}<X> = G{}<G{}<X>>;\n", i - 1, i - 1));
+        }
+        s.push_str(&format!("export function f(x: G{n}<i32>): void {{}}\n"));
+        let (ok, errs, took) = on_small_stack(s);
+        assert!(took < cap, "generic doubling n={n} took {took:?}");
+        assert!(!ok && errs.iter().any(|c| c == "OXS-E0113"), "generic doubling n={n}: {errs:?}");
+    }
+
+    // Generic fn alias DAG, Box<Box<...>>, struct Pair<S, S>, and union DAG
+    for (n, expect_depth_ok) in [(24usize, true), (64, false)] {
+        let mut g = String::from("type G0<X> = (a: X, b: X) => X;\n");
+        for i in 1..=n {
+            g.push_str(&format!("type G{i}<X> = (a: G{}<X>, b: G{}<X>) => G{}<X>;\n", i - 1, i - 1, i - 1));
+        }
+        g.push_str(&format!("export function f(x: G{n}<i32>): G{n}<i32> {{ return x; }}\n"));
+        let (ok, errs, took) = on_small_stack(g);
+        assert!(took < cap, "generic fn DAG n={n} took {took:?}");
+        assert_eq!(ok, expect_depth_ok, "generic fn DAG n={n}: {errs:?}");
+        assert!(ok || errs.iter().all(|c| c == "OXS-E0113"), "generic fn DAG n={n}: {errs:?}");
+
+        let mut b = String::from("struct Box<T> { v: T; }\ntype B0 = Box<i32>;\n");
+        for i in 1..=n {
+            b.push_str(&format!("type B{i} = Box<B{}>;\n", i - 1));
+        }
+        b.push_str(&format!("export function f(x: B{n}): B{n} {{ return x; }}\n"));
+        let (ok, errs, took) = on_small_stack(b);
+        assert!(took < cap, "Box chain n={n} took {took:?}");
+        assert_eq!(ok, expect_depth_ok, "Box chain n={n}: {errs:?}");
+        assert!(ok || errs.iter().all(|c| c == "OXS-E0113"), "Box chain n={n}: {errs:?}");
+
+        let mut st = String::from("struct Pair<A, B> { a: A; b: B; }\ntype S0 = Pair<i32, i32>;\n");
+        for i in 1..=n {
+            st.push_str(&format!("type S{i} = Pair<S{}, S{}>;\n", i - 1, i - 1));
+        }
+        st.push_str(&format!("export function f(x: S{n}): S{n} {{ return x; }}\n"));
+        let (ok, errs, took) = on_small_stack(st);
+        assert!(took < cap, "Struct DAG n={n} took {took:?}");
+        assert_eq!(ok, expect_depth_ok, "Struct DAG n={n}: {errs:?}");
+        assert!(ok || errs.iter().all(|c| c == "OXS-E0113"), "Struct DAG n={n}: {errs:?}");
+
+        let mut un = String::from("type U0 = { kind: \"a\"; v: i32 } | { kind: \"b\" };\n");
+        for i in 1..=n {
+            un.push_str(&format!("type U{i} = {{ kind: \"a\"; l: U{}; r: U{} }} | {{ kind: \"b\" }};\n", i - 1, i - 1));
+        }
+        un.push_str(&format!("export function f(x: U{n}): U{n} {{ return x; }}\n"));
+        let (ok, errs, took) = on_small_stack(un);
+        assert!(took < cap, "Union DAG n={n} took {took:?}");
+        assert!(ok, "Union DAG n={n} failed: {errs:?}");
+    }
+}

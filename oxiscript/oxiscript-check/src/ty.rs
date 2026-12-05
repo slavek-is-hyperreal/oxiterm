@@ -1,7 +1,7 @@
 //! Interned types. `Ty` is a `Copy` handle; equality is handle equality.
 
 use oxiscript_syntax::NumTy;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Ty(pub u32);
@@ -49,6 +49,10 @@ const NUM_BASE: u32 = 6;
 
 pub const MAX_TY_DEPTH: u32 = 32;
 pub const MAX_TY_COUNT: usize = 400_000;
+/// Maximum DAG steps allowed for a single type traversal (substitution, matching, subtyping).
+pub const MAX_TY_OP_STEPS: usize = 50_000;
+/// Cumulative DAG step budget across all type traversals in a single check run.
+pub const MAX_TY_TOTAL_STEPS: usize = 5_000_000;
 
 pub fn num_index(n: NumTy) -> u32 {
     match n {
@@ -88,8 +92,13 @@ pub const U8: Ty = Ty(NUM_BASE + 4);
 pub struct Interner {
     kinds: Vec<TyKind>,
     depth: Vec<u8>,
+    has_error: Vec<bool>,
+    has_param: Vec<bool>,
+    tree_size: Vec<u64>,
     map: HashMap<TyKind, Ty>,
-    /// Set when a type was refused for being too deep or the table too big.
+    /// Cumulative DAG traversal steps charged against [`MAX_TY_TOTAL_STEPS`].
+    pub total_steps: usize,
+    /// Set when a type was refused for being too deep, the table too big, or a step budget exceeded.
     pub overflowed: bool,
 }
 
@@ -104,7 +113,11 @@ impl Interner {
         let mut i = Interner {
             kinds: Vec::new(),
             depth: Vec::new(),
+            has_error: Vec::new(),
+            has_param: Vec::new(),
+            tree_size: Vec::new(),
             map: HashMap::new(),
+            total_steps: 0,
             overflowed: false,
         };
         for k in [
@@ -123,10 +136,20 @@ impl Interner {
         i
     }
     fn raw(&mut self, k: TyKind) -> Ty {
-        let d = match &k {
-            TyKind::Array(t) | TyKind::Nullable(t) => u32::from(self.depth[t.0 as usize]) + 1,
+        let (d, err, param, size) = match &k {
+            TyKind::Error => (0, true, false, 1u64),
+            TyKind::Param(_) => (0, false, true, 1u64),
+            TyKind::Array(t) | TyKind::Nullable(t) => {
+                let i = t.0 as usize;
+                (
+                    u32::from(self.depth[i]) + 1,
+                    self.has_error[i],
+                    self.has_param[i],
+                    1u64.saturating_add(self.tree_size[i]),
+                )
+            }
             TyKind::Adt(_, a) | TyKind::Variants(_, a, _) => {
-                if a.is_empty() {
+                let d = if a.is_empty() {
                     0
                 } else {
                     a.iter()
@@ -134,20 +157,38 @@ impl Interner {
                         .max()
                         .unwrap_or(0)
                         + 1
-                }
+                };
+                let err = a.iter().any(|t| self.has_error[t.0 as usize]);
+                let param = a.iter().any(|t| self.has_param[t.0 as usize]);
+                let size = a
+                    .iter()
+                    .fold(1u64, |acc, t| acc.saturating_add(self.tree_size[t.0 as usize]));
+                (d, err, param, size)
             }
             TyKind::Fn(p, r) => {
-                p.iter()
+                let d = p
+                    .iter()
                     .map(|t| u32::from(self.depth[t.0 as usize]))
                     .max()
                     .unwrap_or(0)
                     .max(u32::from(self.depth[r.0 as usize]))
-                    + 1
+                    + 1;
+                let ri = r.0 as usize;
+                let err = p.iter().any(|t| self.has_error[t.0 as usize]) || self.has_error[ri];
+                let param = p.iter().any(|t| self.has_param[t.0 as usize]) || self.has_param[ri];
+                let size = p
+                    .iter()
+                    .fold(1u64, |acc, t| acc.saturating_add(self.tree_size[t.0 as usize]))
+                    .saturating_add(self.tree_size[ri]);
+                (d, err, param, size)
             }
-            _ => 0,
+            _ => (0, false, false, 1u64),
         };
         let t = Ty(u32::try_from(self.kinds.len()).unwrap_or(u32::MAX));
         self.depth.push(u8::try_from(d.min(255)).unwrap_or(255));
+        self.has_error.push(err);
+        self.has_param.push(param);
+        self.tree_size.push(size);
         self.kinds.push(k.clone());
         self.map.insert(k, t);
         t
@@ -173,11 +214,25 @@ impl Interner {
     pub fn depth(&self, t: Ty) -> u32 {
         u32::from(self.depth[t.0 as usize])
     }
+    pub fn tree_size(&self, t: Ty) -> u64 {
+        self.tree_size[t.0 as usize]
+    }
     pub fn len(&self) -> usize {
         self.kinds.len()
     }
     pub fn is_empty(&self) -> bool {
         self.kinds.is_empty()
+    }
+    /// Charge one DAG traversal step against both the per-operation and cumulative budgets.
+    pub fn charge_step(&mut self, op_steps: &mut usize) -> bool {
+        *op_steps += 1;
+        self.total_steps += 1;
+        if *op_steps > MAX_TY_OP_STEPS || self.total_steps > MAX_TY_TOTAL_STEPS {
+            self.overflowed = true;
+            false
+        } else {
+            true
+        }
     }
     pub fn array(&mut self, t: Ty) -> Ty {
         if t == ERROR {
@@ -201,15 +256,41 @@ impl Interner {
     pub fn func(&mut self, p: &[Ty], r: Ty) -> Ty {
         self.mk(TyKind::Fn(p.into(), r))
     }
-    /// Replace type parameters. Linear in the size of `t`.
+    /// Replace type parameters. Linear in the DAG size of `t` (memoized by `Ty` handle).
     pub fn subst(&mut self, t: Ty, map: &[(ParamId, Ty)]) -> Ty {
-        if map.is_empty() {
+        if map.is_empty() || !self.has_param(t) {
             return t;
         }
-        match self.kind(t).clone() {
+        if self.overflowed {
+            return ERROR;
+        }
+        let mut memo: HashMap<Ty, Ty> = HashMap::new();
+        let mut steps = 0usize;
+        self.subst_dag(t, map, &mut memo, &mut steps)
+    }
+    fn subst_dag(
+        &mut self,
+        t: Ty,
+        map: &[(ParamId, Ty)],
+        memo: &mut HashMap<Ty, Ty>,
+        steps: &mut usize,
+    ) -> Ty {
+        if self.overflowed {
+            return ERROR;
+        }
+        if !self.has_param(t) {
+            return t;
+        }
+        if let Some(&cached) = memo.get(&t) {
+            return cached;
+        }
+        if !self.charge_step(steps) {
+            return ERROR;
+        }
+        let out = match self.kind(t).clone() {
             TyKind::Param(p) => map.iter().find(|(q, _)| *q == p).map_or(t, |(_, r)| *r),
             TyKind::Array(e) => {
-                let e2 = self.subst(e, map);
+                let e2 = self.subst_dag(e, map, memo, steps);
                 if e2 == e {
                     t
                 } else {
@@ -217,7 +298,7 @@ impl Interner {
                 }
             }
             TyKind::Nullable(e) => {
-                let e2 = self.subst(e, map);
+                let e2 = self.subst_dag(e, map, memo, steps);
                 if e2 == e {
                     t
                 } else {
@@ -225,7 +306,13 @@ impl Interner {
                 }
             }
             TyKind::Adt(d, a) => {
-                let na: Vec<Ty> = a.iter().map(|x| self.subst(*x, map)).collect();
+                let mut na = Vec::with_capacity(a.len());
+                for x in &a {
+                    na.push(self.subst_dag(*x, map, memo, steps));
+                    if self.overflowed {
+                        return ERROR;
+                    }
+                }
                 if *na == *a {
                     t
                 } else {
@@ -233,7 +320,13 @@ impl Interner {
                 }
             }
             TyKind::Variants(d, a, m) => {
-                let na: Vec<Ty> = a.iter().map(|x| self.subst(*x, map)).collect();
+                let mut na = Vec::with_capacity(a.len());
+                for x in &a {
+                    na.push(self.subst_dag(*x, map, memo, steps));
+                    if self.overflowed {
+                        return ERROR;
+                    }
+                }
                 if *na == *a || na.contains(&ERROR) {
                     t
                 } else {
@@ -241,8 +334,17 @@ impl Interner {
                 }
             }
             TyKind::Fn(p, r) => {
-                let np: Vec<Ty> = p.iter().map(|x| self.subst(*x, map)).collect();
-                let nr = self.subst(r, map);
+                let mut np = Vec::with_capacity(p.len());
+                for x in &p {
+                    np.push(self.subst_dag(*x, map, memo, steps));
+                    if self.overflowed {
+                        return ERROR;
+                    }
+                }
+                let nr = self.subst_dag(r, map, memo, steps);
+                if self.overflowed {
+                    return ERROR;
+                }
                 if *np == *p && nr == r {
                     t
                 } else {
@@ -250,38 +352,47 @@ impl Interner {
                 }
             }
             _ => t,
-        }
+        };
+        memo.insert(t, out);
+        out
     }
     pub fn contains_param(&self, t: Ty, p: ParamId) -> bool {
-        match self.kind(t) {
-            TyKind::Param(q) => *q == p,
-            TyKind::Array(e) | TyKind::Nullable(e) => self.contains_param(*e, p),
-            TyKind::Adt(_, a) | TyKind::Variants(_, a, _) => {
-                a.iter().any(|x| self.contains_param(*x, p))
-            }
-            TyKind::Fn(ps, r) => {
-                ps.iter().any(|x| self.contains_param(*x, p)) || self.contains_param(*r, p)
-            }
-            _ => false,
+        if !self.has_param(t) {
+            return false;
         }
+        let mut seen: HashSet<Ty> = HashSet::new();
+        let mut stack = vec![t];
+        let mut steps = 0usize;
+        while let Some(cur) = stack.pop() {
+            if !self.has_param(cur) || !seen.insert(cur) {
+                continue;
+            }
+            steps += 1;
+            if steps > MAX_TY_OP_STEPS {
+                return false;
+            }
+            match self.kind(cur) {
+                TyKind::Param(q) => {
+                    if *q == p {
+                        return true;
+                    }
+                }
+                TyKind::Array(e) | TyKind::Nullable(e) => stack.push(*e),
+                TyKind::Adt(_, a) | TyKind::Variants(_, a, _) => stack.extend(a.iter().copied()),
+                TyKind::Fn(ps, r) => {
+                    stack.extend(ps.iter().copied());
+                    stack.push(*r);
+                }
+                _ => {}
+            }
+        }
+        false
     }
     pub fn has_param(&self, t: Ty) -> bool {
-        match self.kind(t) {
-            TyKind::Param(_) => true,
-            TyKind::Array(e) | TyKind::Nullable(e) => self.has_param(*e),
-            TyKind::Adt(_, a) | TyKind::Variants(_, a, _) => a.iter().any(|x| self.has_param(*x)),
-            TyKind::Fn(ps, r) => ps.iter().any(|x| self.has_param(*x)) || self.has_param(*r),
-            _ => false,
-        }
+        self.has_param[t.0 as usize]
     }
     pub fn has_error(&self, t: Ty) -> bool {
-        match self.kind(t) {
-            TyKind::Error => true,
-            TyKind::Array(e) | TyKind::Nullable(e) => self.has_error(*e),
-            TyKind::Adt(_, a) | TyKind::Variants(_, a, _) => a.iter().any(|x| self.has_error(*x)),
-            TyKind::Fn(ps, r) => ps.iter().any(|x| self.has_error(*x)) || self.has_error(*r),
-            _ => false,
-        }
+        self.has_error[t.0 as usize]
     }
 }
 
@@ -338,5 +449,56 @@ pub fn widens_losslessly(from: NumTy, to: NumTy) -> bool {
         (true, true) | (false, false) => tb > fb,
         (false, true) => tb > fb,
         (true, false) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn dag_subst_and_predicates_stay_linear_on_ternary_fn_chain() {
+        let mut tys = Interner::new();
+        let p = ParamId(0);
+        let tp = tys.mk(TyKind::Param(p));
+        let mut cur = tys.func(&[tp, tp], tp);
+        for _ in 1..=24 {
+            cur = tys.func(&[cur, cur], cur);
+        }
+        assert!(!tys.overflowed, "n=24 ternary fn DAG should fit MAX_TY_DEPTH");
+        assert!(tys.has_param(cur), "expected parameter in generic DAG");
+        assert!(tys.contains_param(cur, p), "expected ParamId(0) in generic DAG");
+        assert!(!tys.contains_param(cur, ParamId(1)), "unexpected ParamId(1)");
+        assert!(!tys.has_error(cur), "unexpected error flag on clean DAG");
+
+        let t0 = Instant::now();
+        let inst = tys.subst(cur, &[(p, I32)]);
+        assert!(t0.elapsed() < Duration::from_millis(100), "subst took {:?}", t0.elapsed());
+        assert!(!tys.overflowed, "subst on n=24 DAG should not overflow");
+        assert!(!tys.has_param(inst), "substituted DAG must have no free params");
+        assert!(tys.tree_size(inst) > 1_000_000_000, "expected huge tree_size");
+    }
+
+    #[test]
+    fn shallow_wide_dag_hits_step_budget_without_depth_overflow() {
+        let mut tys = Interner::new();
+        let p = ParamId(0);
+        let tp = tys.mk(TyKind::Param(p));
+        // Build MAX_TY_OP_STEPS + 5 distinct depth-1 Adt(DefId(i), [tp]) nodes, then wrap in depth-2 Fn.
+        let count = MAX_TY_OP_STEPS + 5;
+        let mut params = Vec::with_capacity(count);
+        for i in 0..count {
+            params.push(tys.adt(DefId(i as u32), &[tp]));
+        }
+        let big = tys.func(&params, tp);
+        assert_eq!(tys.depth(big), 2);
+        assert!(!tys.overflowed, "construction of depth-2 wide DAG fits MAX_TY_COUNT");
+
+        let t0 = Instant::now();
+        let out = tys.subst(big, &[(p, I32)]);
+        assert!(t0.elapsed() < Duration::from_secs(1), "step-budgeted subst took {:?}", t0.elapsed());
+        assert_eq!(out, ERROR, "expected ERROR when step budget is exceeded");
+        assert!(tys.overflowed, "expected overflowed flag on step budget exhaustion");
     }
 }

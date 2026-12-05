@@ -853,12 +853,16 @@ impl<'a> Checker<'a> {
 
     pub fn show(&self, t: Ty) -> String {
         let mut s = String::new();
-        self.show_into(t, &mut s, 0);
+        let mut steps = 0usize;
+        self.show_into(t, &mut s, 0, &mut steps);
         s
     }
 
-    fn show_into(&self, t: Ty, out: &mut String, depth: u32) {
-        if depth > 12 {
+    fn show_into(&self, t: Ty, out: &mut String, depth: u32, steps: &mut usize) {
+        const MAX_SHOW_STEPS: usize = 512;
+        const MAX_SHOW_BYTES: usize = 1024;
+        *steps += 1;
+        if depth > 12 || *steps > MAX_SHOW_STEPS || out.len() > MAX_SHOW_BYTES {
             out.push_str("...");
             return;
         }
@@ -875,14 +879,14 @@ impl<'a> Checker<'a> {
                 if paren {
                     out.push('(');
                 }
-                self.show_into(*e, out, depth + 1);
+                self.show_into(*e, out, depth + 1, steps);
                 if paren {
                     out.push(')');
                 }
                 out.push_str("[]");
             }
             TyKind::Nullable(e) => {
-                self.show_into(*e, out, depth + 1);
+                self.show_into(*e, out, depth + 1, steps);
                 out.push_str(" | null");
             }
             TyKind::Adt(d, a) => {
@@ -895,11 +899,11 @@ impl<'a> Checker<'a> {
                     out.push_str(&info.name);
                     // variants print without arguments unless they have their own
                     if !a.is_empty() && union.is_none() {
-                        self.show_args(a, out, depth);
+                        self.show_args(a, out, depth, steps);
                     }
                 } else {
                     out.push_str(&info.name);
-                    self.show_args(a, out, depth);
+                    self.show_args(a, out, depth, steps);
                 }
             }
             TyKind::Variants(d, a, m) => {
@@ -934,16 +938,20 @@ impl<'a> Checker<'a> {
                     if i > 0 {
                         out.push_str(", ");
                     }
+                    if *steps > MAX_SHOW_STEPS || out.len() > MAX_SHOW_BYTES {
+                        out.push_str("...");
+                        break;
+                    }
                     out.push_str(&format!("p{i}: "));
-                    self.show_into(*x, out, depth + 1);
+                    self.show_into(*x, out, depth + 1, steps);
                 }
                 out.push_str(") => ");
-                self.show_into(*r, out, depth + 1);
+                self.show_into(*r, out, depth + 1, steps);
             }
         }
     }
 
-    fn show_args(&self, a: &[Ty], out: &mut String, depth: u32) {
+    fn show_args(&self, a: &[Ty], out: &mut String, depth: u32, steps: &mut usize) {
         if a.is_empty() {
             return;
         }
@@ -952,7 +960,11 @@ impl<'a> Checker<'a> {
             if i > 0 {
                 out.push_str(", ");
             }
-            self.show_into(*x, out, depth + 1);
+            if *steps > 512 || out.len() > 1024 {
+                out.push_str("...");
+                break;
+            }
+            self.show_into(*x, out, depth + 1, steps);
         }
         out.push('>');
     }

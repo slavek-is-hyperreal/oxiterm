@@ -5,6 +5,11 @@ use crate::ctx::{sanitize, Lw};
 use oxiscript_check::{DefId, DefKind, Discr, ParamId, Ty, TyKind};
 use oxiscript_ir::{self as ir, Field, Ty as It, TypeDecl, TypeKind};
 use oxiscript_syntax::NumTy;
+use std::collections::HashSet;
+
+/// Maximum expanded IR type nodes (`It::Fn`, `It::Array`, `It::Opt`) allowed for a single type.
+pub(crate) const MAX_IR_TYPE_NODES: usize = 8192;
+const MAX_BIND_STEPS: usize = 50_000;
 
 pub(crate) fn num_ir(n: NumTy) -> It {
     match n {
@@ -50,10 +55,46 @@ pub(crate) fn mangle(t: &It) -> String {
 }
 
 impl<'c, 'a> Lw<'c, 'a> {
+    /// Expanded IR type node count of `t`, memoized by `Ty` handle so it runs in O(|DAG|).
+    pub(crate) fn ir_type_cost(&mut self, t: Ty) -> usize {
+        if let Some(&c) = self.ir_cost_cache.get(&t) {
+            return c;
+        }
+        let c = match self.ck.tys.kind(t).clone() {
+            TyKind::Array(e) => 1usize.saturating_add(self.ir_type_cost(e)),
+            TyKind::Nullable(inner) => 2usize.saturating_add(self.ir_type_cost(inner)),
+            TyKind::Fn(ps, r) => {
+                let mut total = 1usize;
+                for p in ps.iter() {
+                    total = total.saturating_add(self.ir_type_cost(*p));
+                }
+                total.saturating_add(self.ir_type_cost(r))
+            }
+            _ => 1,
+        };
+        self.ir_cost_cache.insert(t, c);
+        c
+    }
+
     /// IR type of a (concrete) language type; `None` for `void`/`never`.
     pub fn repr(&mut self, t: Ty) -> Option<It> {
         if let Some(r) = self.repr_cache.get(&t) {
             return r.clone();
+        }
+        if self.ty_budget_hit {
+            return None;
+        }
+        let cost = self.ir_type_cost(t);
+        if cost > MAX_IR_TYPE_NODES {
+            self.ty_budget_hit = true;
+            self.budget_hit = true;
+            self.err(
+                "OXS-E0705",
+                format!("expanded IR type exceeds {MAX_IR_TYPE_NODES} nodes ({cost})"),
+                None,
+            );
+            self.repr_cache.insert(t, None);
+            return None;
         }
         let r = self.repr_uncached(t);
         self.repr_cache.insert(t, r.clone());
@@ -150,15 +191,31 @@ impl<'c, 'a> Lw<'c, 'a> {
             return vargs.to_vec();
         }
         let mut binds: Vec<(ParamId, Ty)> = Vec::new();
+        let mut seen: HashSet<(Ty, Ty)> = HashSet::new();
+        let mut steps = 0usize;
         for (p, a) in pats.iter().zip(vargs) {
-            self.bind_pattern(*p, *a, &mut binds);
+            self.bind_pattern(*p, *a, &mut binds, &mut seen, &mut steps);
         }
         tps.iter()
             .map(|q| binds.iter().find(|(x, _)| x == q).map(|(_, t)| *t).unwrap_or(crate::types::err_ty()))
             .collect()
     }
 
-    fn bind_pattern(&mut self, pat: Ty, conc: Ty, binds: &mut Vec<(ParamId, Ty)>) {
+    fn bind_pattern(
+        &mut self,
+        pat: Ty,
+        conc: Ty,
+        binds: &mut Vec<(ParamId, Ty)>,
+        seen: &mut HashSet<(Ty, Ty)>,
+        steps: &mut usize,
+    ) {
+        if !seen.insert((pat, conc)) {
+            return;
+        }
+        *steps += 1;
+        if *steps > MAX_BIND_STEPS {
+            return;
+        }
         match (self.ck.tys.kind(pat).clone(), self.ck.tys.kind(conc).clone()) {
             (TyKind::Param(p), _) => {
                 if !binds.iter().any(|(q, _)| *q == p) {
@@ -166,18 +223,18 @@ impl<'c, 'a> Lw<'c, 'a> {
                 }
             }
             (TyKind::Array(a), TyKind::Array(b)) | (TyKind::Nullable(a), TyKind::Nullable(b)) => {
-                self.bind_pattern(a, b, binds);
+                self.bind_pattern(a, b, binds, seen, steps);
             }
             (TyKind::Adt(_, a), TyKind::Adt(_, b)) => {
                 for (x, y) in a.iter().zip(b.iter()) {
-                    self.bind_pattern(*x, *y, binds);
+                    self.bind_pattern(*x, *y, binds, seen, steps);
                 }
             }
             (TyKind::Fn(pa, ra), TyKind::Fn(pb, rb)) => {
                 for (x, y) in pa.iter().zip(pb.iter()) {
-                    self.bind_pattern(*x, *y, binds);
+                    self.bind_pattern(*x, *y, binds, seen, steps);
                 }
-                self.bind_pattern(ra, rb, binds);
+                self.bind_pattern(ra, rb, binds, seen, steps);
             }
             _ => {}
         }
