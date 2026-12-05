@@ -1,0 +1,756 @@
+// OxiScript standard library: std/js
+// ECMAScript interoperability helpers for porting JavaScript code.
+// UTF-16 conversions belong in std/encoding (not duplicated here).
+
+import {
+  INF,
+  NEG_INF,
+  NAN,
+  I64_MIN,
+  bitsOf,
+  fromBits,
+  floor,
+  copysign,
+  clz32,
+  ctz64,
+} from "std/math";
+import { byteAt, parseFloat } from "std/string";
+
+@intrinsic("str_from_utf8")
+function strFromUtf8Raw(bytes: u8[], len: i32): string {
+  return "";
+}
+
+// -----------------------------------------------------------------------------
+// ECMAScript whitespace (ECMA-262 12.2 WhiteSpace + 12.3 LineTerminator)
+// -----------------------------------------------------------------------------
+
+// Returns true iff `cp` is an ECMAScript WhiteSpace or LineTerminator code point:
+// U+0009..U+000D, U+0020, U+00A0, U+1680, U+2000..U+200A, U+2028, U+2029,
+// U+202F, U+205F, U+3000, U+FEFF.
+export function isJsSpace(cp: u32): bool {
+  return (
+    (cp >= 0x0009u32 && cp <= 0x000du32) ||
+    cp === 0x0020u32 ||
+    cp === 0x00a0u32 ||
+    cp === 0x1680u32 ||
+    (cp >= 0x2000u32 && cp <= 0x200au32) ||
+    cp === 0x2028u32 ||
+    cp === 0x2029u32 ||
+    cp === 0x202fu32 ||
+    cp === 0x205fu32 ||
+    cp === 0x3000u32 ||
+    cp === 0xfeffu32
+  );
+}
+
+// Byte length (1, 2, or 3) of an ECMAScript whitespace code point at `i`, or 0.
+function jsSpaceByteLenAt(s: string, i: i32, limit: i32): i32 {
+  const b0 = byteAt(s, i);
+  if (b0 < 0x80u8) {
+    if ((b0 >= 9u8 && b0 <= 13u8) || b0 === 32u8) {
+      return 1;
+    }
+    return 0;
+  }
+  if (b0 === 0xc2u8) {
+    if (i + 1 < limit && byteAt(s, i + 1) === 0xa0u8) {
+      return 2;
+    }
+    return 0;
+  }
+  if (i + 2 >= limit) {
+    return 0;
+  }
+  const b1 = byteAt(s, i + 1);
+  const b2 = byteAt(s, i + 2);
+  if (b0 === 0xe1u8) {
+    return b1 === 0x9au8 && b2 === 0x80u8 ? 3 : 0;
+  }
+  if (b0 === 0xe2u8) {
+    if (b1 === 0x80u8) {
+      if ((b2 >= 0x80u8 && b2 <= 0x8au8) || b2 === 0xa8u8 || b2 === 0xa9u8 || b2 === 0xafu8) {
+        return 3;
+      }
+      return 0;
+    }
+    return b1 === 0x81u8 && b2 === 0x9fu8 ? 3 : 0;
+  }
+  if (b0 === 0xe3u8) {
+    return b1 === 0x80u8 && b2 === 0x80u8 ? 3 : 0;
+  }
+  if (b0 === 0xefu8) {
+    return b1 === 0xbbu8 && b2 === 0xbfu8 ? 3 : 0;
+  }
+  return 0;
+}
+
+function skipJsSpaceFront(s: string, lo: i32, hi: i32): i32 {
+  let i = lo;
+  while (i < hi) {
+    const step = jsSpaceByteLenAt(s, i, hi);
+    if (step === 0) {
+      break;
+    }
+    i += step;
+  }
+  return i;
+}
+
+function skipJsSpaceBack(s: string, lo: i32, hi: i32): i32 {
+  let end = hi;
+  while (end > lo) {
+    const last = byteAt(s, end - 1);
+    if (last < 0x80u8) {
+      if ((last >= 9u8 && last <= 13u8) || last === 32u8) {
+        end--;
+        continue;
+      }
+      break;
+    }
+    let start = end - 1;
+    let back: i32 = 0;
+    while (start > lo && back < 3 && (byteAt(s, start) & 0xc0u8) === 0x80u8) {
+      start--;
+      back++;
+    }
+    const step = jsSpaceByteLenAt(s, start, end);
+    if (step > 0 && start + step === end) {
+      end = start;
+    } else {
+      break;
+    }
+  }
+  return end;
+}
+
+// Trims leading ECMAScript whitespace (ECMA-262 22.1.3.33 trimStart).
+export function trimJsStart(s: string): string {
+  const n = s.byteLength;
+  const lo = skipJsSpaceFront(s, 0, n);
+  if (lo === 0) {
+    return s;
+  }
+  return s.slice(lo, n);
+}
+
+// Trims trailing ECMAScript whitespace (ECMA-262 22.1.3.32 trimEnd).
+export function trimJsEnd(s: string): string {
+  const n = s.byteLength;
+  const hi = skipJsSpaceBack(s, 0, n);
+  if (hi === n) {
+    return s;
+  }
+  return s.slice(0, hi);
+}
+
+// Trims leading and trailing ECMAScript whitespace (ECMA-262 22.1.3.31 String.prototype.trim).
+export function trimJs(s: string): string {
+  const n = s.byteLength;
+  const lo = skipJsSpaceFront(s, 0, n);
+  const hi = skipJsSpaceBack(s, lo, n);
+  if (lo === 0 && hi === n) {
+    return s;
+  }
+  return s.slice(lo, hi);
+}
+
+// -----------------------------------------------------------------------------
+// Number formatting: toJsString (ECMA-262 6.1.6.1.20 Number::toString base 10)
+// -----------------------------------------------------------------------------
+
+// Returns -1 or +1 if `x` is an exact binary64 midpoint between `(sVal +/- 1) * 10^p` and
+// `sVal * 10^p` where `sVal` is odd, so ECMA-262 6.1.6.1.20 step 5 selects the even significand.
+function tieAdjustOddSignificand(x: f64, sVal: u64, p: i32): i32 {
+  const u = bitsOf(x) & 0x7fff_ffff_ffff_ffffu64;
+  const rawExp: i32 = ((u >> 52u64) & 0x7ffu64) as i32;
+  const rawMant = u & 0x000f_ffff_ffff_ffffu64;
+  const mant = rawExp === 0 ? rawMant : (rawMant | 0x0010_0000_0000_0000u64);
+  const exp2 = rawExp === 0 ? -1074 : (rawExp - 1075);
+  const tz = ctz64(mant) as i32;
+  const oddMant = mant >> (tz as u64);
+  const oddExp2 = exp2 + tz;
+  if (p < 0) {
+    const q = -p;
+    if (oddExp2 + 1 + q === 0 && q <= 24) {
+      let p5: u64 = 1u64;
+      let qi: i32 = 0;
+      while (qi < q) {
+        p5 = p5 * 5u64;
+        qi++;
+      }
+      const hiTarget = 2u64 * sVal + 1u64;
+      if (oddMant <= hiTarget / p5) {
+        const prod = oddMant * p5;
+        if (prod === 2u64 * sVal - 1u64) {
+          return -1;
+        }
+        if (prod === hiTarget) {
+          return 1;
+        }
+      }
+    }
+  } else if (oddExp2 + 1 === p && p <= 3) {
+    let p5: u64 = 1u64;
+    let pi: i32 = 0;
+    while (pi < p) {
+      p5 = p5 * 5u64;
+      pi++;
+    }
+    if (oddMant === (2u64 * sVal - 1u64) * p5) {
+      return -1;
+    }
+    if (oddMant === (2u64 * sVal + 1u64) * p5) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// Formats `x` identically to JavaScript `Number.prototype.toString()` / `String(x)`:
+// - -0.0 -> "0"
+// - positional notation for 1e-6 <= |x| < 1e21 (scientific for < 1e-6 and >= 1e21)
+// - explicit '+' on non-negative scientific exponents (e.g. 1e21 -> "1e+21")
+export function toJsString(x: f64): string {
+  if (x !== x) {
+    return "NaN";
+  }
+  if (x === 0.0) {
+    return "0";
+  }
+  if (x === INF) {
+    return "Infinity";
+  }
+  if (x === NEG_INF) {
+    return "-Infinity";
+  }
+  const raw = x.toString();
+  const len = raw.byteLength;
+  let ePos: i32 = -1;
+  let i: i32 = 0;
+  while (i < len) {
+    if (byteAt(raw, i) === 101u8) {
+      ePos = i;
+      break;
+    }
+    i++;
+  }
+  if (ePos < 0) {
+    // Rust Debug formats [1e-4, 1e16) positionally, which lies strictly inside JS's [1e-6, 1e21).
+    if (((byteAt(raw, len - 1) - 48u8) & 1u8) === 1u8) {
+      let sVal: u64 = 0u64;
+      let sigCount: i32 = 0;
+      let dotPos: i32 = len;
+      let j: i32 = byteAt(raw, 0) === 45u8 ? 1 : 0;
+      while (j < len) {
+        const b = byteAt(raw, j);
+        if (b === 46u8) {
+          dotPos = j;
+        } else if (sigCount > 0 || b !== 48u8) {
+          sVal = sVal * 10u64 + ((b - 48u8) as u64);
+          sigCount++;
+        }
+        j++;
+      }
+      if (sigCount >= 16) {
+        const p = dotPos < len ? -(len - 1 - dotPos) : 0;
+        const adj = tieAdjustOddSignificand(x, sVal, p);
+        if (adj !== 0) {
+          const out: u8[] = [];
+          let k: i32 = 0;
+          while (k < len - 1) {
+            out.push(byteAt(raw, k));
+            k++;
+          }
+          out.push(((byteAt(raw, len - 1) as i32) + adj) as u8);
+          return strFromUtf8Raw(out, out.length);
+        }
+      }
+    }
+    return raw;
+  }
+  // Parse exponent after 'e'.
+  let ei = ePos + 1;
+  let expNeg = false;
+  if (ei < len && byteAt(raw, ei) === 45u8) {
+    expNeg = true;
+    ei++;
+  }
+  let expVal: i32 = 0;
+  while (ei < len) {
+    expVal = expVal * 10 + ((byteAt(raw, ei) - 48u8) as i32);
+    ei++;
+  }
+  const exp = expNeg ? -expVal : expVal;
+  const neg = byteAt(raw, 0) === 45u8;
+  const digits: u8[] = [];
+  let di = neg ? 1 : 0;
+  while (di < ePos) {
+    const b = byteAt(raw, di);
+    if (b !== 46u8) {
+      digits.push(b);
+    }
+    di++;
+  }
+  const n = exp + 1;
+  let k = digits.length;
+  if (k >= 16 && ((digits[k - 1] - 48u8) & 1u8) === 1u8) {
+    let sVal: u64 = 0u64;
+    let si: i32 = 0;
+    while (si < k) {
+      sVal = sVal * 10u64 + ((digits[si] - 48u8) as u64);
+      si++;
+    }
+    const adj = tieAdjustOddSignificand(x, sVal, exp - (k - 1));
+    if (adj !== 0) {
+      digits[k - 1] = ((digits[k - 1] as i32) + adj) as u8;
+    }
+  }
+  if (exp >= 21) {
+    // JS includes '+' after 'e' for positive scientific exponents (n > 21 => exp >= 21).
+    const out: u8[] = [];
+    if (neg) {
+      out.push(45u8);
+    }
+    out.push(digits[0]);
+    if (k > 1) {
+      out.push(46u8);
+      let j: i32 = 1;
+      while (j < k) {
+        out.push(digits[j]);
+        j++;
+      }
+    }
+    out.push(101u8);
+    out.push(43u8);
+    let ej = ePos + 1;
+    while (ej < len) {
+      out.push(byteAt(raw, ej));
+      ej++;
+    }
+    return strFromUtf8Raw(out, out.length);
+  }
+  if (exp <= -7) {
+    // JS uses scientific notation for n <= -6 (exp <= -7), matching raw (after tie fix).
+    const out: u8[] = [];
+    if (neg) {
+      out.push(45u8);
+    }
+    out.push(digits[0]);
+    if (k > 1) {
+      out.push(46u8);
+      let j: i32 = 1;
+      while (j < k) {
+        out.push(digits[j]);
+        j++;
+      }
+    }
+    let ej = ePos;
+    while (ej < len) {
+      out.push(byteAt(raw, ej));
+      ej++;
+    }
+    return strFromUtf8Raw(out, out.length);
+  }
+  const out: u8[] = [];
+  if (neg) {
+    out.push(45u8);
+  }
+  if (exp >= 16) {
+    // 16 <= exp <= 20 => 17 <= n <= 21: positional integer/decimal.
+    if (n >= k) {
+      let j: i32 = 0;
+      while (j < k) {
+        out.push(digits[j]);
+        j++;
+      }
+      let z = n - k;
+      while (z > 0) {
+        out.push(48u8);
+        z--;
+      }
+    } else {
+      let j: i32 = 0;
+      while (j < n) {
+        out.push(digits[j]);
+        j++;
+      }
+      out.push(46u8);
+      while (j < k) {
+        out.push(digits[j]);
+        j++;
+      }
+    }
+    return strFromUtf8Raw(out, out.length);
+  }
+  // -6 <= exp <= -5 => -5 <= n <= -4: "0." followed by -n zeros and digits.
+  out.push(48u8);
+  out.push(46u8);
+  let leadZeros = -n;
+  while (leadZeros > 0) {
+    out.push(48u8);
+    leadZeros--;
+  }
+  let j: i32 = 0;
+  while (j < k) {
+    out.push(digits[j]);
+    j++;
+  }
+  return strFromUtf8Raw(out, out.length);
+}
+
+// -----------------------------------------------------------------------------
+// Numeric parsing: jsNumber, parseIntPrefix, parseFloatPrefix
+// -----------------------------------------------------------------------------
+
+function isAsciiDigit(b: u8): bool {
+  return b >= 48u8 && b <= 57u8;
+}
+
+function matchesAsciiAt(s: string, pos: i32, limit: i32, pat: string): bool {
+  const m = pat.byteLength;
+  if (pos + m > limit) {
+    return false;
+  }
+  let j: i32 = 0;
+  while (j < m) {
+    if (byteAt(s, pos + j) !== byteAt(pat, j)) {
+      return false;
+    }
+    j++;
+  }
+  return true;
+}
+
+function digitVal(b: u8): i32 {
+  if (b >= 48u8 && b <= 57u8) {
+    return (b - 48u8) as i32;
+  }
+  if (b >= 65u8 && b <= 90u8) {
+    return ((b - 65u8) as i32) + 10;
+  }
+  if (b >= 97u8 && b <= 122u8) {
+    return ((b - 97u8) as i32) + 10;
+  }
+  return -1;
+}
+
+// Parses an unsigned integer in base 2^bpd (bpd in {1, 3, 4}) into exact IEEE-754 f64
+// with round-to-nearest-even; returns NAN on empty or invalid digits.
+function parsePrefixedRadixFloat(s: string, start: i32, end: i32, bpd: i32): f64 {
+  if (start >= end) {
+    return NAN;
+  }
+  const radix = 1 << bpd;
+  let i = start;
+  // Skip leading zeros while verifying every digit.
+  while (i < end) {
+    const d = digitVal(byteAt(s, i));
+    if (d < 0 || d >= radix) {
+      return NAN;
+    }
+    if (d !== 0) {
+      break;
+    }
+    i++;
+  }
+  if (i === end) {
+    return 0.0;
+  }
+  const firstD = digitVal(byteAt(s, i)) as u32;
+  let acc: u64 = firstD as u64;
+  let bits: i32 = 32 - (clz32(firstD) as i32);
+  let extraBits: i32 = 0;
+  let sticky = false;
+  const bpdU: u64 = bpd as u64;
+  i++;
+  while (i < end) {
+    const d = digitVal(byteAt(s, i));
+    if (d < 0 || d >= radix) {
+      return NAN;
+    }
+    const du: u64 = d as u64;
+    if (bits + bpd <= 64) {
+      acc = (acc << bpdU) | du;
+      bits += bpd;
+    } else if (bits < 64) {
+      const take = 64 - bits;
+      const drop = bpd - take;
+      acc = (acc << (take as u64)) | (du >> (drop as u64));
+      if ((du & ((1u64 << (drop as u64)) - 1u64)) !== 0u64) {
+        sticky = true;
+      }
+      bits = 64;
+      if (extraBits <= 2000) {
+        extraBits += drop;
+      }
+    } else {
+      if (du !== 0u64) {
+        sticky = true;
+      }
+      if (extraBits <= 2000) {
+        extraBits += bpd;
+      }
+    }
+    i++;
+  }
+  const bitLen = bits + extraBits;
+  if (bitLen <= 53) {
+    return acc as f64;
+  }
+  if (bitLen > 1024) {
+    return INF;
+  }
+  const drop = bits - 53;
+  const dropU: u64 = drop as u64;
+  let sig = acc >> dropU;
+  const half = 1u64 << (dropU - 1u64);
+  const rem = acc & ((1u64 << dropU) - 1u64);
+  if (rem > half || (rem === half && (sticky || (sig & 1u64) !== 0u64))) {
+    sig = sig + 1u64;
+  }
+  let exp2 = bitLen - 1;
+  if (sig === (1u64 << 53u64)) {
+    sig = sig >> 1u64;
+    exp2++;
+  }
+  if (exp2 >= 1024) {
+    return INF;
+  }
+  const biased: u64 = (exp2 + 1023) as u64;
+  return fromBits((biased << 52u64) | (sig & 0x000f_ffff_ffff_ffffu64));
+}
+
+function isValidStrDecimalLiteral(s: string, lo: i32, hi: i32): bool {
+  let i = lo;
+  if (i < hi && (byteAt(s, i) === 43u8 || byteAt(s, i) === 45u8)) {
+    i++;
+  }
+  let seenDigit = false;
+  while (i < hi && isAsciiDigit(byteAt(s, i))) {
+    seenDigit = true;
+    i++;
+  }
+  if (i < hi && byteAt(s, i) === 46u8) {
+    i++;
+    while (i < hi && isAsciiDigit(byteAt(s, i))) {
+      seenDigit = true;
+      i++;
+    }
+  }
+  if (!seenDigit) {
+    return false;
+  }
+  if (i < hi && (byteAt(s, i) === 101u8 || byteAt(s, i) === 69u8)) {
+    i++;
+    if (i < hi && (byteAt(s, i) === 43u8 || byteAt(s, i) === 45u8)) {
+      i++;
+    }
+    let expDigits = false;
+    while (i < hi && isAsciiDigit(byteAt(s, i))) {
+      expDigits = true;
+      i++;
+    }
+    if (!expDigits) {
+      return false;
+    }
+  }
+  return i === hi;
+}
+
+// Converts a string to `f64` according to ECMAScript `ToNumber` (ECMA-262 7.1.4.1):
+// trims ECMAScript whitespace; empty -> +0.0; accepts `0x`/`0o`/`0b` (unsigned only),
+// case-sensitive `Infinity`/`+Infinity`/`-Infinity`, and decimal literals; invalid -> NaN.
+export function jsNumber(s: string): f64 {
+  const n = s.byteLength;
+  const lo = skipJsSpaceFront(s, 0, n);
+  const hi = skipJsSpaceBack(s, lo, n);
+  if (lo === hi) {
+    return 0.0;
+  }
+  const len = hi - lo;
+  const first = byteAt(s, lo);
+  if (first === 43u8 || first === 45u8) {
+    if (len === 9 && matchesAsciiAt(s, lo + 1, hi, "Infinity")) {
+      return first === 45u8 ? NEG_INF : INF;
+    }
+  } else {
+    if (len === 8 && matchesAsciiAt(s, lo, hi, "Infinity")) {
+      return INF;
+    }
+    if (len >= 2 && first === 48u8) {
+      const b1 = byteAt(s, lo + 1);
+      if (b1 === 120u8 || b1 === 88u8) {
+        return parsePrefixedRadixFloat(s, lo + 2, hi, 4);
+      }
+      if (b1 === 111u8 || b1 === 79u8) {
+        return parsePrefixedRadixFloat(s, lo + 2, hi, 3);
+      }
+      if (b1 === 98u8 || b1 === 66u8) {
+        return parsePrefixedRadixFloat(s, lo + 2, hi, 1);
+      }
+    }
+  }
+  if (!isValidStrDecimalLiteral(s, lo, hi)) {
+    return NAN;
+  }
+  const r = parseFloat(s.slice(lo, hi));
+  switch (r.kind) {
+    case "ok":
+      return r.value;
+    case "err":
+      return NAN;
+  }
+}
+
+// Parses the longest valid signed integer prefix after leading ECMAScript whitespace
+// (ECMA-262 19.2.5 `parseInt` rules: radix 0 auto-detects `0x`/`0X` as 16 else 10;
+// radix 16 strips optional `0x`/`0X`; radix outside `2..36` returns `null`).
+// Returns `null` if no valid digits are found or if the value overflows `i64`.
+export function parseIntPrefix(s: string, radix: i32 = 0): i64 | null {
+  const n = s.byteLength;
+  let i = skipJsSpaceFront(s, 0, n);
+  let neg = false;
+  if (i < n) {
+    const c = byteAt(s, i);
+    if (c === 45u8) {
+      neg = true;
+      i++;
+    } else if (c === 43u8) {
+      i++;
+    }
+  }
+  let r = radix;
+  let stripPrefix = true;
+  if (r !== 0) {
+    if (r < 2 || r > 36) {
+      return null;
+    }
+    if (r !== 16) {
+      stripPrefix = false;
+    }
+  } else {
+    r = 10;
+  }
+  if (
+    stripPrefix &&
+    i + 1 < n &&
+    byteAt(s, i) === 48u8 &&
+    (byteAt(s, i + 1) === 120u8 || byteAt(s, i + 1) === 88u8)
+  ) {
+    i += 2;
+    r = 16;
+  }
+  const limit: u64 = neg ? 9223372036854775808u64 : 9223372036854775807u64;
+  const base: u64 = r as u64;
+  let acc: u64 = 0u64;
+  let seen = false;
+  while (i < n) {
+    const d = digitVal(byteAt(s, i));
+    if (d < 0 || d >= r) {
+      break;
+    }
+    seen = true;
+    const du: u64 = d as u64;
+    if (acc > (limit - du) / base) {
+      return null;
+    }
+    acc = acc * base + du;
+    i++;
+  }
+  if (!seen) {
+    return null;
+  }
+  if (neg) {
+    if (acc === 9223372036854775808u64) {
+      return I64_MIN;
+    }
+    return -(acc as i64);
+  }
+  return acc as i64;
+}
+
+// Parses the longest valid decimal `StrDecimalLiteral` prefix after leading ECMAScript
+// whitespace (ECMA-262 19.2.4 `parseFloat`). Returns `null` when no valid prefix exists
+// (use `parseFloatPrefix(s) ?? NAN` to obtain JavaScript's `NaN` sentinel).
+export function parseFloatPrefix(s: string): f64 | null {
+  const n = s.byteLength;
+  let i = skipJsSpaceFront(s, 0, n);
+  if (i >= n) {
+    return null;
+  }
+  const start = i;
+  let neg = false;
+  const c0 = byteAt(s, i);
+  if (c0 === 45u8) {
+    neg = true;
+    i++;
+  } else if (c0 === 43u8) {
+    i++;
+  }
+  if (matchesAsciiAt(s, i, n, "Infinity")) {
+    return neg ? NEG_INF : INF;
+  }
+  let seenDigit = false;
+  while (i < n && isAsciiDigit(byteAt(s, i))) {
+    seenDigit = true;
+    i++;
+  }
+  if (i < n && byteAt(s, i) === 46u8) {
+    i++;
+    while (i < n && isAsciiDigit(byteAt(s, i))) {
+      seenDigit = true;
+      i++;
+    }
+  }
+  if (!seenDigit) {
+    return null;
+  }
+  let end = i;
+  if (i < n && (byteAt(s, i) === 101u8 || byteAt(s, i) === 69u8)) {
+    let e = i + 1;
+    if (e < n && (byteAt(s, e) === 43u8 || byteAt(s, e) === 45u8)) {
+      e++;
+    }
+    let hasExpDigits = false;
+    while (e < n && isAsciiDigit(byteAt(s, e))) {
+      hasExpDigits = true;
+      e++;
+    }
+    if (hasExpDigits) {
+      end = e;
+    }
+  }
+  const r = parseFloat(s.slice(start, end));
+  switch (r.kind) {
+    case "ok":
+      return r.value;
+    case "err":
+      return null;
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Rounding and remainder: jsRound, jsMod
+// -----------------------------------------------------------------------------
+
+// Rounds `x` like JavaScript `Math.round(x)` (ECMA-262 21.3.2.28): ties round towards
+// +Infinity (unlike `std/math` `round`, which rounds ties to even), and `-0.5 <= x < 0`
+// as well as `-0.0` return `-0.0`.
+export function jsRound(x: f64): f64 {
+  if (x !== x || x === 0.0 || (bitsOf(x) & 0x7ff0_0000_0000_0000u64) === 0x7ff0_0000_0000_0000u64) {
+    return x;
+  }
+  const f = floor(x);
+  const r = (x - f) >= 0.5 ? (f + 1.0) : f;
+  if (r === 0.0 && x < 0.0) {
+    return copysign(0.0, -1.0);
+  }
+  return r;
+}
+
+// IEEE-754 floating-point remainder like JavaScript `x % y` (ECMA-262 6.1.6.1.6):
+// preserves `-0.0` (e.g. `jsMod(-4.0, 2.0)` is `-0.0`, `jsMod(-0.0, 5.0)` is `-0.0`).
+export function jsMod(x: f64, y: f64): f64 {
+  return x % y;
+}

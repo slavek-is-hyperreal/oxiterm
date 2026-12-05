@@ -4,7 +4,7 @@ Stage `8.Std v0`. All standard-library modules are bundled into the toolchain at
 
 ## Module resolution and `@intrinsic`
 
-* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`.
+* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`, `std/js`.
 * Importing an unknown `std/...` module reports `OXS-E0302` with the list of available standard-library modules.
 * User projects cannot shadow `std/...` modules.
 * **Compiler intrinsics (`@intrinsic("name")`):** functions in bundled `std/*.oxs` files that map 1:1 to OxiIR/Wasm instructions (`abs`, `sqrt`, `floor`, `ceil`, `trunc`, `nearest`, `min`, `max`, `clz`, `ctz`, `popcnt`, `bitcast`, `str_byte`, `str_cmp`, `str_from_utf8`) are marked `@intrinsic("...")`. The checker accepts `@intrinsic` **only** inside bundled `std` modules; using `@intrinsic` in user code is rejected with `OXS-E0123`.
@@ -438,6 +438,47 @@ export function scheduleSummary(): Result<string, string> {
 }
 ```
 
+---
+
+## `std/js`
+
+ECMAScript interoperability helpers for porting JavaScript libraries (kept separate from `std/string` and `std/math` so ordinary OxiScript programs do not pull in JS coercion rules). UTF-16 code-unit conversions belong in `std/encoding` and are not duplicated here.
+
+* **ECMAScript whitespace (ECMA-262 12.2, 12.3, 22.1.3.31):**
+  * `isJsSpace(cp: u32): bool` — `true` for the 25 ECMAScript `WhiteSpace` and `LineTerminator` code points (`U+0009..U+000D`, `U+0020`, `U+00A0`, `U+1680`, `U+2000..U+200A`, `U+2028`, `U+2029`, `U+202F`, `U+205F`, `U+3000`, `U+FEFF`). `U+180E` is not included.
+  * `trimJs(s: string): string`, `trimJsStart(s: string): string`, `trimJsEnd(s: string): string` — trims leading/trailing ECMAScript whitespace.
+* **Number formatting & coercion:**
+  * `toJsString(x: f64): string` — formats `x` identically to JavaScript `Number.prototype.toString()` (ECMA-262 6.1.6.1.20 base 10): `-0.0` prints `"0"`, positional notation covers `[1e-6, 1e21)`, and scientific notation outside `[1e-6, 1e21)` uses explicit `e+` for positive exponents (`1e21` -> `"1e+21"`, `1e-6` -> `"0.000001"`, `1e-7` -> `"1e-7"`).
+  * `jsNumber(s: string): f64` — ECMAScript `ToNumber` (ECMA-262 7.1.4.1): trims ECMAScript whitespace, maps empty/whitespace-only to `+0.0`, parses unsigned `0x`/`0o`/`0b` integers with exact IEEE-754 rounding, case-sensitive `Infinity`/`+Infinity`/`-Infinity`, and strict decimal literals (`-0` -> `-0.0`); returns `NAN` on invalid input.
+* **Prefix parsing:**
+  * `parseIntPrefix(s: string, radix: i32 = 0): i64 | null` — ECMAScript `parseInt` prefix rules (ECMA-262 19.2.5): skips leading JS whitespace, reads optional `+`/`-`, auto-detects `0x`/`0X` as radix 16 when `radix === 0` (else 10), strips optional `0x`/`0X` when `radix === 16`, parses the longest valid digit prefix, and returns `null` when no digits match, `radix` is outside `2..36`, or the value overflows `i64`.
+  * `parseFloatPrefix(s: string): f64 | null` — ECMAScript `parseFloat` prefix rules (ECMA-262 19.2.4): skips leading JS whitespace and parses the longest valid `StrDecimalLiteral` or `Infinity` prefix (`"0x10"` -> `0.0`, `"12e+abc"` -> `12.0`); returns `null` when no valid prefix matches (use `parseFloatPrefix(s) ?? NAN` for JS `NaN`).
+* **Rounding & remainder:**
+  * `jsRound(x: f64): f64` — ECMAScript `Math.round` (ECMA-262 21.3.2.28): rounds halfway values towards $+\infty$ and preserves `-0.0` for `-0.5 <= x < 0` and `-0.0`.
+  * `jsMod(x: f64, y: f64): f64` — ECMAScript `x % y` (`Number::remainder`, ECMA-262 6.1.6.1.6): IEEE-754 floating-point remainder preserving `-0.0` (`jsMod(-4.0, 2.0)` is `-0.0`).
+
+```oxs
+import {
+  trimJs,
+  toJsString,
+  jsNumber,
+  parseIntPrefix,
+  parseFloatPrefix,
+  jsRound,
+  jsMod,
+} from "std/js";
+
+export function jsInteropExample(): string {
+  const cleaned = trimJs("\t1e21\u{feff}");
+  const n = jsNumber(cleaned);
+  const hex = parseIntPrefix("  -0x1fpx") ?? 0;
+  const flt = parseFloatPrefix("12.5e+bad") ?? 0.0;
+  const rnd = jsRound(-0.5);
+  const rem = jsMod(-4.0, 2.0);
+  return `${toJsString(n)}|${hex}|${toJsString(flt)}|${rnd}|${rem}`;
+}
+```
+
 ## Rounding of `toFixed` and `round`
 
-`toFixed` and `round` round halfway cases to the even neighbour (round-half-even on the exact binary value), unlike JavaScript's `Number.prototype.toFixed` and `Math.round`: `toFixed(0.125, 2)` is `"0.12"`, `round(2.5)` is `2`.
+`toFixed` and `round` round halfway cases to the even neighbour (round-half-even on the exact binary value), unlike JavaScript's `Number.prototype.toFixed` and `Math.round`: `toFixed(0.125, 2)` is `"0.12"`, `round(2.5)` is `2`. For JavaScript `Math.round` semantics, use `jsRound` from `std/js`.
