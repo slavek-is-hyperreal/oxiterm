@@ -8,7 +8,7 @@
 # <ssh-host> is whatever `ssh` accepts (user@address or an alias). It is never written to a tracked file or a report.
 # The machine is described in bench/oxiperf/machines.toml (profile = table name under [machines.*]).
 # Options: --invocations N --iters N --warmup N --heavy-invocations N --heavy-iters N --heavy-warmup N
-#          --engines a,b --opt 0,1 --smoke (1 invocation x 2 iterations, no warm-up wait: a cost probe) --skip-build
+#          --engines a,b --opt 0,1 --only w1,w2 --smoke (1 invocation x 2 iterations, no warm-up wait: a cost probe) --skip-build
 #          --run-id ID (default: UTC timestamp) --out DIR (where --collect puts the results; default bench/oxiperf/results/<date>-<profile>-<run-id>)
 # Rules: nothing is fetched by the remote machine. The sysroot, w2c2 and the bundle all travel over the LAN from here.
 # Needs here: rustup target for the machine, python3 (>= 3.11), rsync, gcc, git; network only for scripts/w2c2/fetch.sh.
@@ -29,7 +29,7 @@ while [ $# -gt 0 ]; do
     --out) OUT="$2"; shift 2;;
     --skip-build) SKIP_BUILD=1; shift;;
     --smoke) SMOKE=1; shift;;
-    --invocations|--iters|--warmup|--heavy-invocations|--heavy-iters|--heavy-warmup|--engines|--opt) OV[${1#--}]="$2"; shift 2;;
+    --invocations|--iters|--warmup|--heavy-invocations|--heavy-iters|--heavy-warmup|--engines|--opt|--only) OV[${1#--}]="$2"; shift 2;;
     *) echo "unknown option $1" >&2; exit 2;;
   esac
 done
@@ -123,7 +123,7 @@ rsync -a --delete --exclude='*.o' --exclude='w2c2/w2c2' "$SCRATCH/w2c2-src/" "$H
 [ "$SMOKE" = 1 ] && RUN_ID="smoke-$RUN_ID"
 "${SSH[@]}" "mkdir -p $REMOTE_RUNS/$RUN_ID && cd $REMOTE_BUNDLE && \
   ENGINES='$ENGINES' OPT_LEVELS='$OPTS' INVOCATIONS=$INV ITERS=$ITERS WARMUP=$WARM HEAVY_INVOCATIONS=$HINV HEAVY_ITERS=$HITERS HEAVY_WARMUP=$HWARM \
-  WORKLOADS_SKIP='$P_skip_workloads' TASKSET_CPU='$P_taskset_cpu' CHILD_TIMEOUT_MS=$P_child_timeout_ms \
+  WORKLOADS_ONLY='${OV[only]:-}' CC_FLAGS='$P_cc_flags' WORKLOADS_SKIP='$P_skip_workloads' TASKSET_CPU='$P_taskset_cpu' CHILD_TIMEOUT_MS=$P_child_timeout_ms \
   nohup bash repo/bench/oxiperf/remote/run-on-host.sh . $REMOTE_RUNS/$RUN_ID >$REMOTE_RUNS/$RUN_ID.nohup 2>&1 </dev/null &"
 echo "started run $RUN_ID on the machine (profile $PROFILE: $INV x $ITERS, heavy $HINV x $HITERS, opt $OPTS, engines $ENGINES)"
 echo "status:  scripts/oxiperf-remote.sh <ssh-host> --status"

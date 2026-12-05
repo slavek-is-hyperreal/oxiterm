@@ -28,11 +28,13 @@ has_node = false
 engines = ["oxiscript-wasmi", "oxiscript-wasmi-nofuel", "oxiscript-w2c2", "oxiscript-w2c2-unchecked", "rust-native", "c-gcc"]
 opt_levels = [1]
 invocations = 5
-iters = 5
+iters = 4
 warmup = 1
 heavy_invocations = 2
 heavy_iters = 2
 heavy_warmup = 1
 skip_workloads = []
 taskset_cpu = 0
+# C flags added to every gcc call on the machine: 32-bit x86 gcc defaults to x87 floats, which breaks checksum parity.
+cc_flags = "-msse2 -mfpmath=sse"
 child_timeout_ms = 7200000

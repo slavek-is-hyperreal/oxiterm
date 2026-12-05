@@ -8,13 +8,21 @@ ulimit -c 0
 mkdir -p "$RUN" "$BUNDLE/tmp"
 export TMPDIR="$BUNDLE/tmp" OXI_PERF_REPO="$BUNDLE/repo" OXI_W2C2_SRC="$BUNDLE/w2c2-src" OXI_NATIVE_HOST_LIB="$BUNDLE/liboxiscript_native_host.a" XDG_CACHE_HOME="$BUNDLE/cache"
 OXIPERF="$BUNDLE/oxiperf"
+# C compiler flags of the machine (CC_FLAGS): a 32-bit x86 gcc defaults to x87 arithmetic (80-bit intermediates), whose
+# results differ from the WebAssembly/IEEE double semantics of wasmi and from Rust (SSE2): without `-msse2 -mfpmath=sse`
+# the float workloads (mandelbrot, nbody, lib_color) fail the checksum comparison. A wrapper first on PATH covers the
+# harness' own `gcc` calls (c-gcc row) and OXI_CC (the w2c2 rows).
+mkdir -p "$BUNDLE/bin"
+REALCC=$(command -v gcc)
+printf '#!/bin/sh\nexec %s %s "$@"\n' "$REALCC" "${CC_FLAGS:-}" > "$BUNDLE/bin/gcc"; chmod +x "$BUNDLE/bin/gcc"
+export PATH="$BUNDLE/bin:$PATH" OXI_CC="$BUNDLE/bin/gcc"
 PIN=""; [ -n "${TASKSET_CPU:-}" ] && command -v taskset >/dev/null && PIN="taskset -c $TASKSET_CPU"
 
 # Measurement hygiene: what the machine looked like when the run started (a report that cannot show it is not trusted).
 {
   echo "started: $(date -u +%FT%TZ)"
   echo "kernel: $(uname -srm)"
-  echo "gcc: $(gcc --version | head -1)"
+  echo "gcc: $($REALCC --version | head -1); flags added by the harness wrapper: ${CC_FLAGS:-none}"
   echo "loadavg: $(cat /proc/loadavg)"
   echo "cpu: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ //'), $(grep -c '^processor' /proc/cpuinfo) logical CPU(s), $(grep -m1 'cpu MHz' /proc/cpuinfo | cut -d: -f2- | sed 's/^ //') MHz"
   g=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
@@ -29,6 +37,7 @@ echo running > "$RUN/STATE"
 
 ALL=$(grep -oP 'Workload \{ id: "\K[a-z0-9_]+' "$BUNDLE/repo/oxiscript/oxiscript-perf/src/workloads.rs")
 skip="${WORKLOADS_SKIP:-}"
+[ -n "${WORKLOADS_ONLY:-}" ] && ALL=$(echo "$ALL" | grep -xF -f <(echo "$WORKLOADS_ONLY" | tr ',' '\n'))
 MAIN=$(echo "$ALL" | grep -vx -e awfy_havlak -e lib_stackblur | { [ -n "$skip" ] && grep -vxF -f <(echo "$skip" | tr ',' '\n') || cat; } | paste -sd, -)
 rc=0
 for opt in $OPT_LEVELS; do
@@ -38,6 +47,8 @@ for opt in $OPT_LEVELS; do
     echo "$(date -u +%T) finished opt$opt-$1 (rc so far $rc)" >> "$RUN/progress.txt"
   }
   [ -n "$MAIN" ] && run main "$INVOCATIONS" "$ITERS" "$WARMUP" "$MAIN"
+  echo "$ALL" | grep -qx awfy_havlak || skip="$skip,awfy_havlak"
+  echo "$ALL" | grep -qx lib_stackblur || skip="$skip,lib_stackblur"
   case ",$skip," in *,awfy_havlak,*) ;; *) run havlak "$HEAVY_INVOCATIONS" "$HEAVY_ITERS" "$HEAVY_WARMUP" awfy_havlak;; esac
   case ",$skip," in *,lib_stackblur,*) ;; *) run stackblur "$HEAVY_INVOCATIONS" "$HEAVY_ITERS" "$HEAVY_WARMUP" lib_stackblur;; esac
 done
