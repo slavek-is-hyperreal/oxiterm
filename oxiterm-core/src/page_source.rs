@@ -84,6 +84,14 @@ pub trait PageSource: Send + Sync {
     }
 }
 
+/// A page a client may ask for by name (`?page=`, navigation): a `.thtml` file, with no hidden
+/// segment (`.env`, `.git/config`, `sub/.x.thtml`; `.` and `..` are path steps, not names).
+/// Other files under the app directory are never loaded as pages.
+pub fn is_client_page_name(target: &str) -> bool {
+    target.ends_with(".thtml")
+        && target.split('/').all(|seg| seg == "." || seg == ".." || !seg.starts_with('.'))
+}
+
 /// Appends the `.thtml` extension if missing (relative navigation targets).
 pub fn with_thtml_ext(target: &str) -> String {
     let mut t = target.to_string();

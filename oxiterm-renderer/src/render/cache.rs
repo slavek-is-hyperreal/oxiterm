@@ -530,6 +530,93 @@ impl Drop for VideoPlayer {
     }
 }
 
+/// Most `ffmpeg` video players running at once (one process and one reader thread each).
+#[cfg(feature = "native-media")]
+pub const MAX_VIDEO_PLAYERS: usize = 8;
+
+/// Largest decoded video frame, in pixels (16 MiB of RGBA). Callers scale the target size
+/// down to this with [`capped_video_dims`] before asking for frames.
+#[cfg(feature = "native-media")]
+pub const MAX_VIDEO_PIXELS: u64 = 4 * 1024 * 1024;
+
+/// Container extensions handed to `ffmpeg`. Playlists (`.m3u8`), concat lists and anything
+/// else that can make `ffmpeg` open further files or URLs are not on it.
+#[cfg(feature = "native-media")]
+pub const VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv", "avi", "gif", "ogv"];
+
+/// Demuxers `ffmpeg` may use for a page video (`-format_whitelist`): a file whose content is
+/// really an HLS playlist or concat list is refused even under a video extension.
+#[cfg(feature = "native-media")]
+const VIDEO_DEMUXERS: &str = "mov,matroska,webm,avi,gif,ogg";
+
+/// `(w, h)` scaled down, aspect kept, so `w * h <= MAX_VIDEO_PIXELS`; `None` for an empty size.
+#[cfg(feature = "native-media")]
+pub fn capped_video_dims(w: u32, h: u32) -> Option<(u32, u32)> {
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let px = u64::from(w) * u64::from(h);
+    if px <= MAX_VIDEO_PIXELS {
+        return Some((w, h));
+    }
+    let f = (MAX_VIDEO_PIXELS as f64 / px as f64).sqrt();
+    let (mut cw, mut ch) = (((f64::from(w) * f) as u32).max(1), ((f64::from(h) * f) as u32).max(1));
+    // float rounding can leave the product a hair above the cap
+    while u64::from(cw) * u64::from(ch) > MAX_VIDEO_PIXELS {
+        if cw >= ch { cw -= 1 } else { ch -= 1 }
+    }
+    Some((cw, ch))
+}
+
+/// Bytes of one RGBA frame, `None` if the size is empty or above [`MAX_VIDEO_PIXELS`].
+#[cfg(feature = "native-media")]
+pub fn video_frame_bytes(w: u32, h: u32) -> Option<usize> {
+    let px = u64::from(w).checked_mul(u64::from(h))?;
+    if px == 0 || px > MAX_VIDEO_PIXELS {
+        return None;
+    }
+    usize::try_from(px * 4).ok()
+}
+
+/// The `ffmpeg` command line for one looping page video, or `None` when the file may not be
+/// played: wrong extension, or a size outside [`video_frame_bytes`]. The input goes through the
+/// `file:` protocol only (`-protocol_whitelist file`, so no network, and a name like `-` is a
+/// file, not stdin), through the container demuxers in [`VIDEO_DEMUXERS`] only, with stdin off.
+#[cfg(feature = "native-media")]
+pub fn ffmpeg_video_args(path: &Path, width: u32, height: u32, fps: u32) -> Option<Vec<std::ffi::OsString>> {
+    use std::ffi::OsString;
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !VIDEO_EXTENSIONS.contains(&ext.as_str()) {
+        return None;
+    }
+    video_frame_bytes(width, height)?;
+    let mut input = OsString::from("file:");
+    input.push(path.as_os_str());
+    let fps = fps.clamp(1, 60);
+    let mut args: Vec<OsString> = [
+        "-nostdin", "-hide_banner", "-loglevel", "error",
+        "-protocol_whitelist", "file",
+        "-format_whitelist", VIDEO_DEMUXERS,
+        "-stream_loop", "-1", // Loop input infinitely.
+        "-i",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    args.push(input);
+    for a in [
+        "-r".to_string(), fps.to_string(),
+        "-vf".to_string(), format!("scale={}:{}", width, height),
+        "-f".to_string(), "image2pipe".to_string(),
+        "-pix_fmt".to_string(), "rgba".to_string(),
+        "-vcodec".to_string(), "rawvideo".to_string(),
+        "-".to_string(),
+    ] {
+        args.push(OsString::from(a));
+    }
+    Some(args)
+}
+
 /// Registry managing active background FFmpeg subprocess streams.
 #[cfg(feature = "native-media")]
 pub struct VideoPlayerRegistry {
@@ -572,9 +659,13 @@ impl VideoPlayerRegistry {
             now.duration_since(player.last_accessed) <= std::time::Duration::from_secs(5)
         });
 
-        // 2. Lookup or create player
+        // 2. Lookup or create player (a bounded number of ffmpeg processes at once)
         let key = (path.to_path_buf(), width, height, fps);
         if !players.contains_key(&key) {
+            if players.len() >= MAX_VIDEO_PLAYERS {
+                tracing::warn!("video: {} players already running; {:?} not started", players.len(), path);
+                return None;
+            }
             if let Some(player) = Self::spawn_player(path, width, height, fps) {
                 players.insert(key.clone(), player);
             } else {
@@ -591,27 +682,23 @@ impl VideoPlayerRegistry {
     }
 
     fn spawn_player(path: &Path, width: u32, height: u32, fps: u32) -> Option<VideoPlayer> {
+        let Some(args) = ffmpeg_video_args(path, width, height, fps) else {
+            tracing::warn!("video: {:?} refused (extension or size)", path);
+            return None;
+        };
+        let frame_size = video_frame_bytes(width, height)?;
         let child = Command::new("ffmpeg")
-            .args(&[
-                "-stream_loop", "-1", // Loop input infinitely.
-                "-i", &path.to_string_lossy(),
-                "-r", &fps.to_string(),
-                "-vf", &format!("scale={}:{}", width, height),
-                "-f", "image2pipe",
-                "-pix_fmt", "rgba",
-                "-vcodec", "rawvideo",
-                "-"
-            ])
+            .args(&args)
+            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn();
 
         match child {
             Ok(mut child) => {
-                let mut stdout = child.stdout.take().unwrap();
+                let mut stdout = child.stdout.take()?;
                 let frame_buffer: Arc<RwLock<Option<Arc<Vec<u8>>>>> = Arc::new(RwLock::new(None));
                 let frame_buffer_clone = Arc::clone(&frame_buffer);
-                let frame_size = (width * height * 4) as usize;
 
                 thread::spawn(move || {
                     loop {
@@ -643,6 +730,49 @@ impl VideoPlayerRegistry {
     pub fn cleanup(&self) {
         let mut players = self.players.lock().unwrap();
         players.clear();
+    }
+}
+
+/// Security review 2026-12-04 (NEON-07): what `ffmpeg` is allowed to open and how large a
+/// frame may be.
+#[cfg(all(test, feature = "native-media"))]
+mod video_guard_tests {
+    use super::*;
+
+    fn joined(a: &[std::ffi::OsString]) -> Vec<String> {
+        a.iter().map(|s| s.to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn ffmpeg_reads_only_local_files_through_container_demuxers() {
+        let a = joined(&ffmpeg_video_args(Path::new("/app/clip.mp4"), 640, 480, 10).unwrap());
+        let i = a.iter().position(|x| x == "-i").unwrap();
+        assert_eq!(a[i + 1], "file:/app/clip.mp4");
+        let pw = a.iter().position(|x| x == "-protocol_whitelist").unwrap();
+        assert!(pw < i && a[pw + 1] == "file");
+        let fw = a.iter().position(|x| x == "-format_whitelist").unwrap();
+        assert!(fw < i && !a[fw + 1].contains("hls") && !a[fw + 1].contains("concat"));
+        assert!(a.contains(&"-nostdin".to_string()));
+        // a file literally named "-" is still a file
+        assert_eq!(joined(&ffmpeg_video_args(Path::new("/app/-.mp4"), 8, 8, 2).unwrap())[i + 1], "file:/app/-.mp4");
+        for bad in ["/app/list.m3u8", "/app/x.txt", "/app/x.ffconcat", "/app/noext", "/app/x.sdp"] {
+            assert!(ffmpeg_video_args(Path::new(bad), 8, 8, 2).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn frame_sizes_are_capped_without_overflow() {
+        assert_eq!(video_frame_bytes(655_350, 1_310_700), None, "used to overflow u32");
+        assert_eq!(video_frame_bytes(0, 10), None);
+        assert_eq!(video_frame_bytes(100, 50), Some(20_000));
+        assert!(ffmpeg_video_args(Path::new("/a/b.mp4"), 65_535 * 10, 65_535 * 20, 30).is_none());
+        let (w, h) = capped_video_dims(5000, 4000).unwrap();
+        assert!(u64::from(w) * u64::from(h) <= MAX_VIDEO_PIXELS && w > 0 && h > 0);
+        assert!((f64::from(w) / f64::from(h) - 1.25).abs() < 0.01, "aspect kept: {w}x{h}");
+        let (w, h) = capped_video_dims(655_350, 1_310_700).unwrap();
+        assert!(video_frame_bytes(w, h).is_some());
+        assert_eq!(capped_video_dims(800, 600), Some((800, 600)));
+        assert_eq!(capped_video_dims(0, 600), None);
     }
 }
 
