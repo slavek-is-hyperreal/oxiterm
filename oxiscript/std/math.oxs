@@ -2063,3 +2063,27 @@ export function pow(x: f64, y: f64): f64 {
   const mag = scalbn(expFrac, k2);
   return negRes ? -mag : mag;
 }
+
+// -----------------------------------------------------------------------------
+// Property laws
+// -----------------------------------------------------------------------------
+
+law abs_f64_nonneg(x: f64) when !isNaN(x) {
+  abs(x) >= 0.0 && abs(abs(x)) === abs(x)
+}
+
+law bits_roundtrip_f64(x: f64) {
+  isNaN(x) ? isNaN(fromBits(bitsOf(x))) : bitsOf(fromBits(bitsOf(x))) === bitsOf(x)
+}
+
+law rotl_rotr_u32_inverse(x: u32, n: u32) {
+  rotr32(rotl32(x, n), n) === x
+}
+
+law popcnt_clz_ctz_u32_bounds(x: u32) {
+  popcnt32(x) <= 32u32 && clz32(x) <= 32u32 && ctz32(x) <= 32u32
+}
+
+law wrapping_add_commutes_i32(a: i32, b: i32) {
+  wrappingAddI32(a, b) === wrappingAddI32(b, a)
+}

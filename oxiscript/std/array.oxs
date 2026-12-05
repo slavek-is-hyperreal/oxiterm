@@ -812,3 +812,22 @@ export function flatMap<T, U>(xs: T[], f: (x: T) => U[]): U[] {
   }
   return out;
 }
+
+// -----------------------------------------------------------------------------
+// Property laws
+// -----------------------------------------------------------------------------
+
+law is_empty_matches_length(xs: i32[]) {
+  isEmpty(xs) === (xs.length === 0)
+}
+
+law first_last_array_matches_ends(xs: i32[]) {
+  const f = first(xs);
+  const l = last(xs);
+  xs.length === 0 ? (f === null && l === null) : (f === xs[0] && l === xs[xs.length - 1])
+}
+
+law first_last_singleton(x: i32) {
+  const xs: i32[] = [x];
+  first(xs) === x && last(xs) === x
+}

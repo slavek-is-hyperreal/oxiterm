@@ -28,12 +28,13 @@ mod project;
 mod report;
 mod runcmd;
 mod rustnotice;
+mod testcmd;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(name = "oxi", version, long_version = concat!(env!("CARGO_PKG_VERSION"), "\nOxiScript 0.0.x: nothing is guaranteed before 1.0.0 (docs/oxiscript/VERSIONING.md)"), about = "The OxiScript toolchain: check, fmt, explain, new, run, build")]
+#[command(name = "oxi", version, long_version = concat!(env!("CARGO_PKG_VERSION"), "\nOxiScript 0.0.x: nothing is guaranteed before 1.0.0 (docs/oxiscript/VERSIONING.md)"), about = "The OxiScript toolchain: check, fmt, explain, new, run, build, test")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -121,6 +122,22 @@ enum Cmd {
         #[arg(long, value_name = "TARGET", value_parser = ["device", "web", "server"])]
         target: Option<String>,
     },
+    /// Run `law` declarations as property tests (default: the current directory).
+    Test {
+        paths: Vec<PathBuf>,
+        /// Deterministic PRNG seed (default: 20261204).
+        #[arg(long, value_name = "N")]
+        seed: Option<u64>,
+        /// Number of passing cases per law (default: 100).
+        #[arg(long, value_name = "N")]
+        cases: Option<u32>,
+        /// Instruction fuel limit per test case (default: 10000000).
+        #[arg(long, value_name = "N")]
+        fuel: Option<u64>,
+        /// Machine-readable output (schema in SCHEMA.md).
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() {
@@ -132,6 +149,7 @@ fn main() {
         Cmd::New { name, template } => newcmd::run(&name, &template),
         Cmd::Run { file, fuel, allow_unlimited, limits_mode, max_memory, time_limit, target, frames, canvas_out } => runcmd::run(&runcmd::Args { file, fuel, output: None, build: false, target, allow_unlimited, limits_mode, max_memory, time_limit, frames, canvas_out }),
         Cmd::Build { file, output, target } => runcmd::run(&runcmd::Args { file, fuel: None, output, build: true, target, allow_unlimited: false, limits_mode: "refuse".into(), max_memory: None, time_limit: None, frames: 0, canvas_out: None }),
+        Cmd::Test { paths, seed, cases, fuel, json } => testcmd::run(&testcmd::Args { paths, seed, cases, fuel, json }),
     };
     std::process::exit(code);
 }

@@ -7,12 +7,13 @@ use oxiscript_abi::idl::{IdlFn, Interface};
 use oxiscript_check::{Checked, DefId, DefKind, ParamId, Ty};
 use oxiscript_ir::{self as ir, Ty as It};
 use oxiscript_syntax::visit::{walk_item, walk_member, Visitor};
-use oxiscript_syntax::{FieldDecl, FnDecl, Item, ItemKind, Member, MemberKind, Module, RecordDecl, Span};
+use oxiscript_syntax::{FieldDecl, FnDecl, Item, ItemKind, LawDecl, Member, MemberKind, Module, RecordDecl, Span};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Clone, Copy)]
 pub(crate) enum DefAst<'a> {
     Fn(&'a FnDecl),
+    Law(&'a LawDecl),
     Var,
     Record(&'a RecordDecl),
     #[allow(dead_code)]
@@ -93,6 +94,9 @@ impl<'a, 'c> Visitor<'a> for Indexer<'a, 'c> {
             match &i.kind {
                 ItemKind::Fn(f) => {
                     self.out.insert(d, DefAst::Fn(f));
+                }
+                ItemKind::Law(l) => {
+                    self.out.insert(d, DefAst::Law(l));
                 }
                 ItemKind::Var(_) => {
                     self.out.insert(d, DefAst::Var);

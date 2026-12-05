@@ -1540,3 +1540,28 @@ export function toFixed(x: f64, digits: i32 = 0): string {
   }
   return formatU128Fixed(qHi, qLo, digits, neg);
 }
+
+// -----------------------------------------------------------------------------
+// Property laws
+// -----------------------------------------------------------------------------
+
+law trim_idempotent(s: string) {
+  trim(trim(s)) === trim(s)
+}
+
+law compare_antisymmetric(a: string, b: string) {
+  compare(a, b) === -compare(b, a)
+}
+
+law char_count_le_byte_length(s: string) {
+  const c = charCount(s);
+  c >= 0 && c <= s.byteLength
+}
+
+law trim_start_end_consistent(s: string) {
+  trim(s) === trimEnd(trimStart(s)) && trim(s) === trimStart(trimEnd(s))
+}
+
+law last_index_of_self(s: string) {
+  lastIndexOf(s, s) === 0 && lastIndexOf(s, "") === s.byteLength
+}
