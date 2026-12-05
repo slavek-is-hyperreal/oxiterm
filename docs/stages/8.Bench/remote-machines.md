@@ -28,6 +28,24 @@ scripts/oxiperf-remote.sh <ssh-host> --collect                # copy the results
 over the LAN from the build host. Do not run `scripts/w2c2/fetch.sh` or `bench/oxiperf/drivers/fetch_restricted_upstream.sh` on it (the
 second one only supplies JavaScript files for the `js-node` row, so a machine without Node does not need it).
 
+After `--collect`, `python3 -I bench/oxiperf/remote/machine_report.py <collected dir>` prints the per-workload tables (times, ratios
+between engines, fuel) for the machine report (`docs/stages/8.Bench/machines/<machine>-<date>.md`).
+
+Time budget on the Eee (900 MHz Celeron M): the C compiler needs about 35 minutes for the w2c2 builds of the 25 main workloads
+(cached afterwards), Havlak costs about 4 minutes per iteration on wasmi, a full round of all workloads about 4 minutes on wasmi.
+The profile's counts (5 invocations x 4 iterations, heavy workloads 2 x 2) give a run of roughly three to four hours.
+
+## Findings of the first Eee run (2026-12-05)
+
+* **wasmi aborted with "stack overflow" on every module.** wasmi 2 dispatches with tail calls and assumes LLVM lowers them on
+  `x86`; on i686 it does not (handlers take their arguments on the stack), so each Wasm instruction nested a native frame.
+  `oxiscript-runtime` now selects wasmi's `portable-dispatch` on 32-bit x86 (slower, correct).
+* **The native path computed doubles on the x87 FPU.** `gcc` for i686 defaults to x87 with 80-bit intermediates: AWFY Mandelbrot
+  gave 255 natively where wasmi (correct) gives 191, also `awfy_nbody` and `lib_color`. The native toolchain now passes
+  `-msse2 -mfpmath=sse` on 32-bit x86 (`oxiscript_native::tool::float_flags`); for a CPU without SSE2 `-ffloat-store
+  -fexcess-precision=standard` is used, which is slower and still not exactly IEEE (the x87 exponent range stays). Test:
+  `float_steps_are_ieee_double_not_x87`.
+
 ## Adding a machine
 
 Add one table to `bench/oxiperf/machines.toml`: architecture and Rust target, CPU and RAM (for the report), the engines the machine
