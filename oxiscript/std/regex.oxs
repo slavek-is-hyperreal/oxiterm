@@ -1,0 +1,2932 @@
+// OxiScript standard library: std/regex
+// Linear-time regular expression engine modeled on the Rust `regex` crate family
+// (regex-syntax / regex-automata): Thompson NFA + Pike VM with UTF-8 code-point
+// matching, capture groups, lazy/greedy quantifiers, ASCII character/Perl classes,
+// inline flags, and zero backtracking (ReDoS-free).
+
+import { I32_MAX } from "std/math";
+import { byteAt } from "std/string";
+import { join } from "std/array";
+import { HashEq, hashCombine } from "std/collections";
+
+// -----------------------------------------------------------------------------
+// Safety limits (prevent hostile pattern bombs and fuel exhaustion)
+// -----------------------------------------------------------------------------
+
+export const MAX_PATTERN_BYTES: i32 = 16384;
+export const MAX_NFA_STATES: i32 = 4096;
+export const MAX_CAPTURE_GROUPS: i32 = 64;
+export const MAX_NESTING_DEPTH: i32 = 64;
+export const MAX_REPEAT_COUNT: i32 = 1000;
+export const MAX_CLASS_RANGES: i32 = 512;
+
+// -----------------------------------------------------------------------------
+// Public types & options
+// -----------------------------------------------------------------------------
+
+export struct RegexError {
+  message: string;
+  offset: i32;
+
+  toString(): string {
+    return `regex error at byte ${this.offset}: ${this.message}`;
+  }
+}
+
+export struct RegexOptions {
+  caseInsensitive: bool;
+  multiLine: bool;
+  dotMatchesNewLine: bool;
+  ungreedy: bool;
+
+  static defaults(): RegexOptions {
+    return { caseInsensitive: false, multiLine: false, dotMatchesNewLine: false, ungreedy: false };
+  }
+}
+
+export function regexOptions(
+  caseInsensitive: bool = false,
+  multiLine: bool = false,
+  dotMatchesNewLine: bool = false,
+  ungreedy: bool = false,
+): RegexOptions {
+  return {
+    caseInsensitive: caseInsensitive,
+    multiLine: multiLine,
+    dotMatchesNewLine: dotMatchesNewLine,
+    ungreedy: ungreedy,
+  };
+}
+
+export struct Match implements HashEq<Match> {
+  start: i32;
+  end: i32;
+
+  len(): i32 {
+    return this.end - this.start;
+  }
+
+  isEmpty(): bool {
+    return this.start === this.end;
+  }
+
+  slice(text: string): string {
+    return text.slice(this.start, this.end);
+  }
+
+  equals(other: Match): bool {
+    return this.start === other.start && this.end === other.end;
+  }
+
+  hash(): u64 {
+    return hashCombine(this.start.hash(), this.end.hash());
+  }
+}
+
+export class Captures {
+  private text: string;
+  private slots: i32[];
+  private names: (string | null)[];
+
+  constructor(text: string, slots: i32[], names: (string | null)[]) {
+    this.text = text;
+    this.slots = slots;
+    this.names = names;
+  }
+
+  len(): i32 {
+    return this.slots.length / 2;
+  }
+
+  span(group: i32): Match | null {
+    if (group < 0 || group * 2 + 1 >= this.slots.length) {
+      return null;
+    }
+    const s = this.slots[group * 2];
+    const e = this.slots[group * 2 + 1];
+    if (
+      s < 0 ||
+      e < s ||
+      e > this.text.byteLength ||
+      !isUtf8Boundary(this.text, s) ||
+      !isUtf8Boundary(this.text, e)
+    ) {
+      return null;
+    }
+    return { start: s, end: e };
+  }
+
+  get(group: i32): string | null {
+    const m = this.span(group);
+    if (m === null) {
+      return null;
+    }
+    return this.text.slice(m.start, m.end);
+  }
+
+  namedSpan(name: string): Match | null {
+    let i: i32 = 1;
+    const n = this.names.length;
+    while (i < n) {
+      const candidate = this.names[i];
+      if (candidate !== null && candidate === name) {
+        return this.span(i);
+      }
+      i++;
+    }
+    return null;
+  }
+
+  named(name: string): string | null {
+    const m = this.namedSpan(name);
+    if (m === null) {
+      return null;
+    }
+    return this.text.slice(m.start, m.end);
+  }
+
+  expand(replacement: string): string {
+    return expandReplacement(this, replacement);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// UTF-8 helpers (valid UTF-8 invariant on OxiScript `string`)
+// -----------------------------------------------------------------------------
+
+function isUtf8Boundary(s: string, pos: i32): bool {
+  if (pos < 0 || pos > s.byteLength) {
+    return false;
+  }
+  if (pos === 0 || pos === s.byteLength) {
+    return true;
+  }
+  return (byteAt(s, pos) & 0xc0u8) !== 0x80u8;
+}
+
+function nextCharBoundary(s: string, pos: i32): i32 {
+  const n = s.byteLength;
+  if (pos >= n) {
+    return n;
+  }
+  const b0 = byteAt(s, pos);
+  if (b0 < 0x80u8) {
+    return pos + 1;
+  }
+  if (b0 < 0xe0u8) {
+    return pos + 2 <= n ? pos + 2 : n;
+  }
+  if (b0 < 0xf0u8) {
+    return pos + 3 <= n ? pos + 3 : n;
+  }
+  return pos + 4 <= n ? pos + 4 : n;
+}
+
+// Returns packed `(byteLen << 24) | codePoint` so decoding one scalar value
+// allocates nothing on the heap.
+function decodeUtf8Packed(s: string, pos: i32): i32 {
+  const b0 = byteAt(s, pos);
+  if (b0 < 0x80u8) {
+    return (1 << 24) | (b0 as i32);
+  }
+  const n = s.byteLength;
+  if (b0 < 0xe0u8 && pos + 1 < n) {
+    const b1 = byteAt(s, pos + 1);
+    const cp = (((b0 & 0x1fu8) as i32) << 6) | ((b1 & 0x3fu8) as i32);
+    return (2 << 24) | cp;
+  }
+  if (b0 < 0xf0u8 && pos + 2 < n) {
+    const b1 = byteAt(s, pos + 1);
+    const b2 = byteAt(s, pos + 2);
+    const cp =
+      (((b0 & 0x0fu8) as i32) << 12) | (((b1 & 0x3fu8) as i32) << 6) | ((b2 & 0x3fu8) as i32);
+    return (3 << 24) | cp;
+  }
+  if (pos + 3 < n) {
+    const b1 = byteAt(s, pos + 1);
+    const b2 = byteAt(s, pos + 2);
+    const b3 = byteAt(s, pos + 3);
+    const cp =
+      (((b0 & 0x07u8) as i32) << 18) |
+      (((b1 & 0x3fu8) as i32) << 12) |
+      (((b2 & 0x3fu8) as i32) << 6) |
+      ((b3 & 0x3fu8) as i32);
+    return (4 << 24) | cp;
+  }
+  return (1 << 24) | (b0 as i32);
+}
+
+function decodePrevCp(s: string, pos: i32): i32 {
+  if (pos <= 0) {
+    return -1;
+  }
+  let p = pos - 1;
+  while (p > 0 && (byteAt(s, p) & 0xc0u8) === 0x80u8) {
+    p--;
+  }
+  return decodeUtf8Packed(s, p) & 0x00ff_ffff;
+}
+
+// -----------------------------------------------------------------------------
+// Character classification helpers (ASCII)
+// -----------------------------------------------------------------------------
+
+function isAsciiDigit(cp: i32): bool {
+  return cp >= 48 && cp <= 57;
+}
+
+function isAsciiUpper(cp: i32): bool {
+  return cp >= 65 && cp <= 90;
+}
+
+function isAsciiLower(cp: i32): bool {
+  return cp >= 97 && cp <= 122;
+}
+
+function isAsciiLetter(cp: i32): bool {
+  return isAsciiUpper(cp) || isAsciiLower(cp);
+}
+
+function isAsciiWord(cp: i32): bool {
+  return isAsciiDigit(cp) || isAsciiUpper(cp) || isAsciiLower(cp) || cp === 95;
+}
+
+function isAsciiSpace(cp: i32): bool {
+  return (cp >= 9 && cp <= 13) || cp === 32;
+}
+
+function toAsciiLowerCp(cp: i32): i32 {
+  return isAsciiUpper(cp) ? cp + 32 : cp;
+}
+
+function hexVal(cp: i32): i32 {
+  if (cp >= 48 && cp <= 57) {
+    return cp - 48;
+  }
+  if (cp >= 65 && cp <= 70) {
+    return cp - 55;
+  }
+  if (cp >= 97 && cp <= 102) {
+    return cp - 87;
+  }
+  return -1;
+}
+
+function isValidScalar(cp: i32): bool {
+  return cp >= 0 && cp <= 0x10_ffff && (cp < 0xd800 || cp > 0xdfff);
+}
+
+// -----------------------------------------------------------------------------
+// Character classes (sorted disjoint ranges + optional negation)
+// -----------------------------------------------------------------------------
+
+struct CharClass {
+  negated: bool;
+  los: i32[];
+  his: i32[];
+}
+
+function pushRange(los: i32[], his: i32[], lo: i32, hi: i32): void {
+  los.push(lo);
+  his.push(hi);
+}
+
+function expandAsciiCase(los: i32[], his: i32[]): void {
+  const n = los.length;
+  let i: i32 = 0;
+  while (i < n) {
+    const lo = los[i];
+    const hi = his[i];
+    if (lo <= 90 && hi >= 65) {
+      const ovLo = lo > 65 ? lo : 65;
+      const ovHi = hi < 90 ? hi : 90;
+      pushRange(los, his, ovLo + 32, ovHi + 32);
+    }
+    if (lo <= 122 && hi >= 97) {
+      const ovLo = lo > 97 ? lo : 97;
+      const ovHi = hi < 122 ? hi : 122;
+      pushRange(los, his, ovLo - 32, ovHi - 32);
+    }
+    i++;
+  }
+}
+
+function normalizeRanges(los: i32[], his: i32[]): void {
+  const n = los.length;
+  if (n <= 1) {
+    return;
+  }
+  // Insertion sort by (lo, hi): class range counts are small (<= MAX_CLASS_RANGES).
+  let i: i32 = 1;
+  while (i < n) {
+    const klo = los[i];
+    const khi = his[i];
+    let j = i - 1;
+    while (j >= 0 && (los[j] > klo || (los[j] === klo && his[j] > khi))) {
+      los[j + 1] = los[j];
+      his[j + 1] = his[j];
+      j--;
+    }
+    los[j + 1] = klo;
+    his[j + 1] = khi;
+    i++;
+  }
+  // Merge overlapping or adjacent ranges in place.
+  let outLen: i32 = 1;
+  let k: i32 = 1;
+  while (k < n) {
+    const curLo = los[k];
+    const curHi = his[k];
+    if (curLo <= his[outLen - 1] + 1) {
+      if (curHi > his[outLen - 1]) {
+        his[outLen - 1] = curHi;
+      }
+    } else {
+      los[outLen] = curLo;
+      his[outLen] = curHi;
+      outLen++;
+    }
+    k++;
+  }
+  while (los.length > outLen) {
+    los.pop();
+    his.pop();
+  }
+}
+
+function classMatches(cls: CharClass, cp: i32): bool {
+  const los = cls.los;
+  const his = cls.his;
+  const n = los.length;
+  let found = false;
+  if (n <= 8) {
+    let i: i32 = 0;
+    while (i < n) {
+      if (cp < los[i]) {
+        break;
+      }
+      if (cp <= his[i]) {
+        found = true;
+        break;
+      }
+      i++;
+    }
+  } else {
+    let lo: i32 = 0;
+    let hi: i32 = n - 1;
+    while (lo <= hi) {
+      const mid = lo + (hi - lo) / 2;
+      if (cp < los[mid]) {
+        hi = mid - 1;
+      } else if (cp > his[mid]) {
+        lo = mid + 1;
+      } else {
+        found = true;
+        break;
+      }
+    }
+  }
+  return cls.negated ? !found : found;
+}
+
+// -----------------------------------------------------------------------------
+// AST representation (arena arrays for cycle-free RC and bounded depth)
+// -----------------------------------------------------------------------------
+
+const AST_EMPTY: i32 = 0;
+const AST_CHAR: i32 = 1;
+const AST_CHAR_CI: i32 = 2;
+const AST_DOT: i32 = 3;
+const AST_DOT_ALL: i32 = 4;
+const AST_CLASS: i32 = 5;
+const AST_PERL: i32 = 6;
+const AST_ASSERT: i32 = 7;
+const AST_CONCAT: i32 = 8;
+const AST_ALT: i32 = 9;
+const AST_REPEAT: i32 = 10;
+const AST_CAPTURE: i32 = 11;
+
+const PERL_D: i32 = 0;
+const PERL_NOT_D: i32 = 1;
+const PERL_W: i32 = 2;
+const PERL_NOT_W: i32 = 3;
+const PERL_S: i32 = 4;
+const PERL_NOT_S: i32 = 5;
+
+const ASSERT_START_TEXT: i32 = 0; // \A, or ^ when !m
+const ASSERT_END_TEXT: i32 = 1; // \z, or $ when !m
+const ASSERT_START_LINE: i32 = 2; // ^ when m
+const ASSERT_END_LINE: i32 = 3; // $ when m
+const ASSERT_WORD_BOUND: i32 = 4; // \b
+const ASSERT_NOT_WORD_BOUND: i32 = 5; // \B
+
+class AstArena {
+  kinds: i32[] = [];
+  a: i32[] = [];
+  b: i32[] = [];
+  c: i32[] = [];
+  lists: i32[][] = [];
+  classes: CharClass[] = [];
+
+  addNode(kind: i32, a: i32, b: i32, c: i32): i32 {
+    const id = this.kinds.length;
+    this.kinds.push(kind);
+    this.a.push(a);
+    this.b.push(b);
+    this.c.push(c);
+    return id;
+  }
+
+  addListNode(kind: i32, items: i32[]): i32 {
+    const listIdx = this.lists.length;
+    this.lists.push(items);
+    return this.addNode(kind, listIdx, 0, 0);
+  }
+
+  addClass(cls: CharClass): i32 {
+    const idx = this.classes.length;
+    this.classes.push(cls);
+    return this.addNode(AST_CLASS, idx, 0, 0);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Parser (subset of `regex-syntax`)
+// -----------------------------------------------------------------------------
+
+class Parser {
+  pat: string;
+  len: i32;
+  pos: i32 = 0;
+  depth: i32 = 0;
+  ast: AstArena = new AstArena();
+  captureNames: (string | null)[] = [null];
+  flagI: bool;
+  flagM: bool;
+  flagS: bool;
+  flagU: bool;
+
+  constructor(pat: string, opts: RegexOptions) {
+    this.pat = pat;
+    this.len = pat.byteLength;
+    this.flagI = opts.caseInsensitive;
+    this.flagM = opts.multiLine;
+    this.flagS = opts.dotMatchesNewLine;
+    this.flagU = opts.ungreedy;
+  }
+
+  private err<T>(msg: string, offset: i32): Result<T, RegexError> {
+    return Err({ message: msg, offset: offset });
+  }
+
+  private atEnd(): bool {
+    return this.pos >= this.len;
+  }
+
+  private peekByte(): u8 {
+    return byteAt(this.pat, this.pos);
+  }
+
+  private peekCp(): i32 {
+    return decodeUtf8Packed(this.pat, this.pos) & 0x00ff_ffff;
+  }
+
+  private nextCp(): i32 {
+    const packed = decodeUtf8Packed(this.pat, this.pos);
+    this.pos += packed >> 24;
+    return packed & 0x00ff_ffff;
+  }
+
+  private hasDuplicateName(name: string): bool {
+    let i: i32 = 1;
+    while (i < this.captureNames.length) {
+      const existing = this.captureNames[i];
+      if (existing !== null && existing === name) {
+        return true;
+      }
+      i++;
+    }
+    return false;
+  }
+
+  parse(): Result<i32, RegexError> {
+    const root = this.parseAlt()?;
+    if (!this.atEnd()) {
+      const ch = this.pat.slice(this.pos, nextCharBoundary(this.pat, this.pos));
+      return this.err(`unexpected character '${ch}'`, this.pos);
+    }
+    return Ok(root);
+  }
+
+  private parseAlt(): Result<i32, RegexError> {
+    const branches: i32[] = [];
+    branches.push(this.parseConcat()?);
+    while (!this.atEnd() && this.peekByte() === 124u8) {
+      // '|'
+      this.pos += 1;
+      branches.push(this.parseConcat()?);
+    }
+    if (branches.length === 1) {
+      return Ok(branches[0]);
+    }
+    return Ok(this.ast.addListNode(AST_ALT, branches));
+  }
+
+  private parseConcat(): Result<i32, RegexError> {
+    // Save flags so inline (?i) inside a branch does not leak outside this concat/group.
+    const savedI = this.flagI;
+    const savedM = this.flagM;
+    const savedS = this.flagS;
+    const savedU = this.flagU;
+    const items: i32[] = [];
+
+    while (!this.atEnd()) {
+      const b = this.peekByte();
+      if (b === 124u8 || b === 41u8) {
+        // '|' or ')'
+        break;
+      }
+      if (b === 42u8 || b === 43u8 || b === 63u8 || b === 123u8) {
+        // '* + ? {'
+        return this.err("repetition operator missing expression", this.pos);
+      }
+      if (b === 40u8 && this.pos + 1 < this.len && byteAt(this.pat, this.pos + 1) === 63u8) {
+        // Check if this is a flag-setting group `(?flags)` (without `:`)
+        const flagRes = this.tryParseInlineFlags()?;
+        if (flagRes >= 0) {
+          // flagRes >= 0 means standalone `(?flags)` already updated flags; continue concat.
+          continue;
+        }
+        // flagRes === -1 means it has a body like `(?:...)`, `(?i:...)`, `(?<name>...)`, etc.
+      }
+      let node = this.parseAtom()?;
+      node = this.parseQuantifiers(node)?;
+      items.push(node);
+    }
+
+    this.flagI = savedI;
+    this.flagM = savedM;
+    this.flagS = savedS;
+    this.flagU = savedU;
+
+    if (items.length === 0) {
+      return Ok(this.ast.addNode(AST_EMPTY, 0, 0, 0));
+    }
+    if (items.length === 1) {
+      return Ok(items[0]);
+    }
+    return Ok(this.ast.addListNode(AST_CONCAT, items));
+  }
+
+  // Returns >= 0 if standalone `(?flags)` was consumed; -1 if caller should parse group body.
+  private tryParseInlineFlags(): Result<i32, RegexError> {
+    const start = this.pos;
+    let p = start + 2; // skip "(?"
+    if (p >= this.len) {
+      return this.err("unclosed group", start);
+    }
+    const first = byteAt(this.pat, p);
+    // Reject lookaround explicitly with clear error matching `regex` crate.
+    if (first === 61u8 || first === 33u8) {
+      // '=' or '!'
+      return this.err("look-around, including look-ahead and look-behind, is not supported", start);
+    }
+    if (first === 60u8) {
+      // '<'
+      if (p + 1 < this.len) {
+        const second = byteAt(this.pat, p + 1);
+        if (second === 61u8 || second === 33u8) {
+          // "<=" or "<!"
+          return this.err(
+            "look-around, including look-ahead and look-behind, is not supported",
+            start,
+          );
+        }
+      }
+      return Ok(-1); // named group (?<name>...)
+    }
+    if (first === 58u8 || first === 80u8) {
+      // ':' or 'P'
+      return Ok(-1);
+    }
+    // Parse flags [imsU-]+ until ':' or ')'
+    let curI = this.flagI;
+    let curM = this.flagM;
+    let curS = this.flagS;
+    let curU = this.flagU;
+    let neg = false;
+    let sawFlag = false;
+    let sawMinus = false;
+    while (p < this.len) {
+      const fb = byteAt(this.pat, p);
+      if (fb === 41u8) {
+        // ')'
+        if (!sawFlag) {
+          return this.err("empty flag directive", start);
+        }
+        this.flagI = curI;
+        this.flagM = curM;
+        this.flagS = curS;
+        this.flagU = curU;
+        this.pos = p + 1;
+        return Ok(1);
+      }
+      if (fb === 58u8) {
+        // ':'
+        if (!sawFlag) {
+          return this.err("empty flag directive before ':'", start);
+        }
+        return Ok(-1);
+      }
+      if (fb === 45u8) {
+        // '-'
+        if (sawMinus) {
+          return this.err("duplicate '-' in flag directive", p);
+        }
+        neg = true;
+        sawMinus = true;
+        p++;
+      } else if (fb === 105u8) {
+        // 'i'
+        curI = !neg;
+        sawFlag = true;
+        p++;
+      } else if (fb === 109u8) {
+        // 'm'
+        curM = !neg;
+        sawFlag = true;
+        p++;
+      } else if (fb === 115u8) {
+        // 's'
+        curS = !neg;
+        sawFlag = true;
+        p++;
+      } else if (fb === 85u8) {
+        // 'U'
+        curU = !neg;
+        sawFlag = true;
+        p++;
+      } else {
+        return this.err(`unsupported or unrecognized flag at byte ${p}`, p);
+      }
+    }
+    return this.err("unclosed flag group", start);
+  }
+
+  private parseAtom(): Result<i32, RegexError> {
+    const start = this.pos;
+    const b = this.peekByte();
+    if (b === 40u8) {
+      // '('
+      return this.parseGroup();
+    }
+    if (b === 91u8) {
+      // '['
+      return this.parseClass();
+    }
+    if (b === 46u8) {
+      // '.'
+      this.pos += 1;
+      return Ok(this.ast.addNode(this.flagS ? AST_DOT_ALL : AST_DOT, 0, 0, 0));
+    }
+    if (b === 94u8) {
+      // '^'
+      this.pos += 1;
+      return Ok(
+        this.ast.addNode(AST_ASSERT, this.flagM ? ASSERT_START_LINE : ASSERT_START_TEXT, 0, 0),
+      );
+    }
+    if (b === 36u8) {
+      // '$'
+      this.pos += 1;
+      return Ok(this.ast.addNode(AST_ASSERT, this.flagM ? ASSERT_END_LINE : ASSERT_END_TEXT, 0, 0));
+    }
+    if (b === 92u8) {
+      // '\'
+      return this.parseOutsideEscape();
+    }
+    if (b === 125u8) {
+      // '}'
+      return this.err("unmatched closing brace '}'", start);
+    }
+    const cp = this.nextCp();
+    return Ok(this.makeLiteral(cp));
+  }
+
+  private makeLiteral(cp: i32): i32 {
+    if (this.flagI && isAsciiLetter(cp)) {
+      return this.ast.addNode(AST_CHAR_CI, toAsciiLowerCp(cp), 0, 0);
+    }
+    return this.ast.addNode(AST_CHAR, cp, 0, 0);
+  }
+
+  private parseGroup(): Result<i32, RegexError> {
+    const start = this.pos;
+    if (this.depth >= MAX_NESTING_DEPTH) {
+      return this.err("pattern exceeds maximum nesting depth", start);
+    }
+    this.pos += 1; // skip '('
+    this.depth += 1;
+
+    const savedI = this.flagI;
+    const savedM = this.flagM;
+    const savedS = this.flagS;
+    const savedU = this.flagU;
+
+    let captureIdx: i32 = -1;
+    if (!this.atEnd() && this.peekByte() === 63u8) {
+      // '?'
+      this.pos += 1;
+      if (this.atEnd()) {
+        return this.err("unclosed group", start);
+      }
+      const nb = this.peekByte();
+      if (nb === 58u8) {
+        // ':'
+        this.pos += 1;
+      } else if (nb === 80u8 || nb === 60u8) {
+        // 'P' or '<'
+        if (nb === 80u8) {
+          this.pos += 1;
+          if (this.atEnd() || this.peekByte() !== 60u8) {
+            return this.err("expected '<' in named capture group", this.pos);
+          }
+        }
+        this.pos += 1; // skip '<'
+        const nameStart = this.pos;
+        while (!this.atEnd() && this.peekByte() !== 62u8) {
+          // '>'
+          const cb = this.peekByte();
+          const c = cb as i32;
+          if (!(isAsciiLetter(c) || isAsciiDigit(c) || c === 95)) {
+            return this.err("invalid character in capture group name", this.pos);
+          }
+          if (this.pos === nameStart && isAsciiDigit(c)) {
+            return this.err("capture group name cannot start with a digit", this.pos);
+          }
+          this.pos += 1;
+        }
+        if (this.atEnd()) {
+          return this.err("unclosed capture group name", nameStart);
+        }
+        if (this.pos === nameStart) {
+          return this.err("empty capture group name", nameStart);
+        }
+        const name = this.pat.slice(nameStart, this.pos);
+        this.pos += 1; // skip '>'
+        if (this.hasDuplicateName(name)) {
+          return this.err(`duplicate capture group name '${name}'`, nameStart);
+        }
+        if (this.captureNames.length > MAX_CAPTURE_GROUPS) {
+          return this.err("too many capture groups", start);
+        }
+        captureIdx = this.captureNames.length;
+        this.captureNames.push(name);
+      } else {
+        // Scoped flags `(?imsU-imsU:...)`
+        let neg = false;
+        let sawMinus = false;
+        while (!this.atEnd() && this.peekByte() !== 58u8) {
+          const fb = this.peekByte();
+          if (fb === 45u8) {
+            if (sawMinus) {
+              return this.err("duplicate '-' in flag directive", this.pos);
+            }
+            neg = true;
+            sawMinus = true;
+          } else if (fb === 105u8) {
+            this.flagI = !neg;
+          } else if (fb === 109u8) {
+            this.flagM = !neg;
+          } else if (fb === 115u8) {
+            this.flagS = !neg;
+          } else if (fb === 85u8) {
+            this.flagU = !neg;
+          } else {
+            return this.err("unsupported flag or group syntax", this.pos);
+          }
+          this.pos += 1;
+        }
+        if (this.atEnd()) {
+          return this.err("unclosed flag group", start);
+        }
+        this.pos += 1; // skip ':'
+      }
+    } else {
+      if (this.captureNames.length > MAX_CAPTURE_GROUPS) {
+        return this.err("too many capture groups", start);
+      }
+      captureIdx = this.captureNames.length;
+      this.captureNames.push(null);
+    }
+
+    const inner = this.parseAlt()?;
+    if (this.atEnd() || this.peekByte() !== 41u8) {
+      return this.err("unclosed group", start);
+    }
+    this.pos += 1; // skip ')'
+    this.depth -= 1;
+
+    this.flagI = savedI;
+    this.flagM = savedM;
+    this.flagS = savedS;
+    this.flagU = savedU;
+
+    if (captureIdx >= 1) {
+      return Ok(this.ast.addNode(AST_CAPTURE, captureIdx, inner, 0));
+    }
+    return Ok(inner);
+  }
+
+  private parseQuantifiers(node: i32): Result<i32, RegexError> {
+    if (this.atEnd()) {
+      return Ok(node);
+    }
+    const b = this.peekByte();
+    let minRep: i32 = 0;
+    let maxRep: i32 = -1; // -1 means unbounded
+    let hasQuant = false;
+    const qPos = this.pos;
+
+    if (b === 42u8) {
+      // '*'
+      this.pos += 1;
+      minRep = 0;
+      maxRep = -1;
+      hasQuant = true;
+    } else if (b === 43u8) {
+      // '+'
+      this.pos += 1;
+      minRep = 1;
+      maxRep = -1;
+      hasQuant = true;
+    } else if (b === 63u8) {
+      // '?'
+      this.pos += 1;
+      minRep = 0;
+      maxRep = 1;
+      hasQuant = true;
+    } else if (b === 123u8) {
+      // '{'
+      this.pos += 1;
+      const r = this.parseBracedCount(qPos)?;
+      minRep = r.start;
+      maxRep = r.end;
+      hasQuant = true;
+    }
+
+    if (!hasQuant) {
+      return Ok(node);
+    }
+
+    let rawLazy = false;
+    if (!this.atEnd() && this.peekByte() === 63u8) {
+      // '?'
+      this.pos += 1;
+      rawLazy = true;
+    }
+
+    // Reject stacked quantifiers like `a**`, `a+?+`, `a{1,2}*`.
+    if (!this.atEnd()) {
+      const nb = this.peekByte();
+      if (nb === 42u8 || nb === 43u8 || nb === 63u8 || nb === 123u8) {
+        return this.err("nested quantifier is not allowed", this.pos);
+      }
+    }
+
+    const lazy = rawLazy !== this.flagU;
+    // Pack minRep in a, maxRep in b, lazy (0/1) in c? No, repeat needs child id too!
+    // Store child in `a`, pack (minRep, maxRep) via list or store child + min + max:
+    // Use lists[listIdx] = [child, minRep, maxRep, lazy ? 1 : 0] for AST_REPEAT.
+    const meta: i32[] = [node, minRep, maxRep, lazy ? 1 : 0];
+    return Ok(this.ast.addListNode(AST_REPEAT, meta));
+  }
+
+  private parseBracedCount(start: i32): Result<Match, RegexError> {
+    const n = this.parseRepDecimal()?;
+    if (n < 0) {
+      return this.err("counted repetition expects a decimal integer", start);
+    }
+    if (this.atEnd()) {
+      return this.err("unclosed counted repetition", start);
+    }
+    const b = this.peekByte();
+    if (b === 125u8) {
+      // '}'
+      this.pos += 1;
+      return Ok({ start: n, end: n });
+    }
+    if (b !== 44u8) {
+      // ','
+      return this.err("expected ',' or '}' in counted repetition", this.pos);
+    }
+    this.pos += 1;
+    if (this.atEnd()) {
+      return this.err("unclosed counted repetition", start);
+    }
+    if (this.peekByte() === 125u8) {
+      // '}'
+      this.pos += 1;
+      return Ok({ start: n, end: -1 });
+    }
+    const m = this.parseRepDecimal()?;
+    if (m < 0) {
+      return this.err("counted repetition expects a decimal integer", this.pos);
+    }
+    if (this.atEnd() || this.peekByte() !== 125u8) {
+      return this.err("unclosed counted repetition", start);
+    }
+    this.pos += 1;
+    if (m < n) {
+      return this.err("invalid repetition range: min > max", start);
+    }
+    return Ok({ start: n, end: m });
+  }
+
+  private parseRepDecimal(): Result<i32, RegexError> {
+    const start = this.pos;
+    let val: i32 = 0;
+    let saw = false;
+    while (!this.atEnd()) {
+      const b = this.peekByte();
+      if (b < 48u8 || b > 57u8) {
+        break;
+      }
+      saw = true;
+      const d = (b - 48u8) as i32;
+      if (val > (MAX_REPEAT_COUNT - d) / 10) {
+        return this.err(`repetition count exceeds limit (${MAX_REPEAT_COUNT})`, start);
+      }
+      val = val * 10 + d;
+      this.pos += 1;
+    }
+    if (!saw) {
+      return Ok(-1);
+    }
+    return Ok(val);
+  }
+
+  private parseOutsideEscape(): Result<i32, RegexError> {
+    const start = this.pos;
+    this.pos += 1; // skip '\'
+    if (this.atEnd()) {
+      return this.err("incomplete escape sequence", start);
+    }
+    const b = this.peekByte();
+    if (b >= 48u8 && b <= 57u8) {
+      return this.err("backreferences are not supported", start);
+    }
+    if (b === 112u8 || b === 80u8) {
+      // 'p' or 'P'
+      return this.err(
+        "Unicode character property classes (\\p{...}) are not supported in std/regex v0",
+        start,
+      );
+    }
+    if (b === 65u8) {
+      // 'A'
+      this.pos += 1;
+      return Ok(this.ast.addNode(AST_ASSERT, ASSERT_START_TEXT, 0, 0));
+    }
+    if (b === 122u8) {
+      // 'z'
+      this.pos += 1;
+      return Ok(this.ast.addNode(AST_ASSERT, ASSERT_END_TEXT, 0, 0));
+    }
+    if (b === 98u8) {
+      // 'b'
+      this.pos += 1;
+      return Ok(this.ast.addNode(AST_ASSERT, ASSERT_WORD_BOUND, 0, 0));
+    }
+    if (b === 66u8) {
+      // 'B'
+      this.pos += 1;
+      return Ok(this.ast.addNode(AST_ASSERT, ASSERT_NOT_WORD_BOUND, 0, 0));
+    }
+    if (b === 100u8) {
+      // 'd'
+      this.pos += 1;
+      return Ok(this.ast.addNode(AST_PERL, PERL_D, 0, 0));
+    }
+    if (b === 68u8) {
+      // 'D'
+      this.pos += 1;
+      return Ok(this.ast.addNode(AST_PERL, PERL_NOT_D, 0, 0));
+    }
+    if (b === 119u8) {
+      // 'w'
+      this.pos += 1;
+      return Ok(this.ast.addNode(AST_PERL, PERL_W, 0, 0));
+    }
+    if (b === 87u8) {
+      // 'W'
+      this.pos += 1;
+      return Ok(this.ast.addNode(AST_PERL, PERL_NOT_W, 0, 0));
+    }
+    if (b === 115u8) {
+      // 's'
+      this.pos += 1;
+      return Ok(this.ast.addNode(AST_PERL, PERL_S, 0, 0));
+    }
+    if (b === 83u8) {
+      // 'S'
+      this.pos += 1;
+      return Ok(this.ast.addNode(AST_PERL, PERL_NOT_S, 0, 0));
+    }
+    const cp = this.parseCharEscape(start)?;
+    return Ok(this.makeLiteral(cp));
+  }
+
+  private parseCharEscape(escStart: i32): Result<i32, RegexError> {
+    if (this.atEnd()) {
+      return this.err("incomplete escape sequence", escStart);
+    }
+    const b = this.peekByte();
+    if (b === 110u8) {
+      // 'n'
+      this.pos += 1;
+      return Ok(10);
+    }
+    if (b === 114u8) {
+      // 'r'
+      this.pos += 1;
+      return Ok(13);
+    }
+    if (b === 116u8) {
+      // 't'
+      this.pos += 1;
+      return Ok(9);
+    }
+    if (b === 102u8) {
+      // 'f'
+      this.pos += 1;
+      return Ok(12);
+    }
+    if (b === 118u8) {
+      // 'v'
+      this.pos += 1;
+      return Ok(11);
+    }
+    if (b === 97u8) {
+      // 'a'
+      this.pos += 1;
+      return Ok(7);
+    }
+    if (b === 120u8) {
+      // 'x'
+      this.pos += 1;
+      return this.parseHexEscape(escStart, 2);
+    }
+    if (b === 117u8) {
+      // 'u'
+      this.pos += 1;
+      return this.parseHexEscape(escStart, 4);
+    }
+    if (b === 85u8) {
+      // 'U'
+      this.pos += 1;
+      return this.parseHexEscape(escStart, 8);
+    }
+    if (b >= 48u8 && b <= 57u8) {
+      return this.err("backreferences and octal escapes are not supported", escStart);
+    }
+    if (isAsciiLetter(b as i32)) {
+      const ch = this.pat.slice(this.pos, this.pos + 1);
+      return this.err(`unrecognized escape sequence '\\${ch}'`, escStart);
+    }
+    return Ok(this.nextCp());
+  }
+
+  private parseHexEscape(escStart: i32, fixedDigits: i32): Result<i32, RegexError> {
+    if (!this.atEnd() && this.peekByte() === 123u8) {
+      // '{'
+      this.pos += 1;
+      let val: i32 = 0;
+      let count: i32 = 0;
+      while (!this.atEnd() && this.peekByte() !== 125u8) {
+        const d = hexVal(this.peekByte() as i32);
+        if (d < 0) {
+          return this.err("invalid hexadecimal escape digit", this.pos);
+        }
+        if (count >= 6) {
+          return this.err("hexadecimal escape out of Unicode range", escStart);
+        }
+        val = (val << 4) | d;
+        count++;
+        this.pos += 1;
+      }
+      if (this.atEnd() || this.peekByte() !== 125u8 || count === 0) {
+        return this.err("invalid braced hexadecimal escape", escStart);
+      }
+      this.pos += 1;
+      if (!isValidScalar(val)) {
+        return this.err("invalid Unicode scalar value in escape", escStart);
+      }
+      return Ok(val);
+    }
+    let val: i32 = 0;
+    let i: i32 = 0;
+    while (i < fixedDigits) {
+      if (this.atEnd()) {
+        return this.err("incomplete hexadecimal escape", escStart);
+      }
+      const d = hexVal(this.peekByte() as i32);
+      if (d < 0) {
+        return this.err("invalid hexadecimal escape digit", this.pos);
+      }
+      val = (val << 4) | d;
+      this.pos += 1;
+      i++;
+    }
+    if (!isValidScalar(val)) {
+      return this.err("invalid Unicode scalar value in escape", escStart);
+    }
+    return Ok(val);
+  }
+
+  private parseClass(): Result<i32, RegexError> {
+    const start = this.pos;
+    this.pos += 1; // skip '['
+    let negated = false;
+    if (!this.atEnd() && this.peekByte() === 94u8) {
+      // '^'
+      negated = true;
+      this.pos += 1;
+    }
+
+    const los: i32[] = [];
+    const his: i32[] = [];
+    let first = true;
+    let pendingCp: i32 = -1; // >= 0 when a single literal can start a `lo-hi` range
+
+    while (!this.atEnd()) {
+      const b = this.peekByte();
+      if (b === 93u8 && !first) {
+        // ']'
+        if (pendingCp >= 0) {
+          pushRange(los, his, pendingCp, pendingCp);
+        }
+        this.pos += 1;
+        if (los.length > MAX_CLASS_RANGES) {
+          return this.err("character class exceeds maximum range count", start);
+        }
+        if (this.flagI) {
+          expandAsciiCase(los, his);
+        }
+        normalizeRanges(los, his);
+        return Ok(this.ast.addClass({ negated: negated, los: los, his: his }));
+      }
+      first = false;
+
+      // Range operator '-' when we have a pending single literal and the next char is not ']'
+      if (
+        b === 45u8 &&
+        pendingCp >= 0 &&
+        this.pos + 1 < this.len &&
+        byteAt(this.pat, this.pos + 1) !== 93u8
+      ) {
+        const dashPos = this.pos;
+        this.pos += 1; // skip '-'
+        const endItem = this.parseClassSingleItem(dashPos)?;
+        if (endItem < 0) {
+          return this.err("invalid character class range", dashPos);
+        }
+        if (endItem < pendingCp) {
+          return this.err("invalid character class range: start > end", dashPos);
+        }
+        pushRange(los, his, pendingCp, endItem);
+        pendingCp = -1;
+        continue;
+      }
+
+      if (pendingCp >= 0) {
+        pushRange(los, his, pendingCp, pendingCp);
+        pendingCp = -1;
+      }
+
+      if (b === 92u8) {
+        // '\'
+        const escStart = this.pos;
+        this.pos += 1;
+        if (this.atEnd()) {
+          return this.err("unclosed character class", start);
+        }
+        const eb = this.peekByte();
+        if (eb === 100u8) {
+          // \d
+          this.pos += 1;
+          pushRange(los, his, 48, 57);
+        } else if (eb === 68u8) {
+          // \D
+          this.pos += 1;
+          pushRange(los, his, 0, 47);
+          pushRange(los, his, 58, 0x10_ffff);
+        } else if (eb === 119u8) {
+          // \w
+          this.pos += 1;
+          pushRange(los, his, 48, 57);
+          pushRange(los, his, 65, 90);
+          pushRange(los, his, 95, 95);
+          pushRange(los, his, 97, 122);
+        } else if (eb === 87u8) {
+          // \W
+          this.pos += 1;
+          pushRange(los, his, 0, 47);
+          pushRange(los, his, 58, 64);
+          pushRange(los, his, 91, 94);
+          pushRange(los, his, 96, 96);
+          pushRange(los, his, 123, 0x10_ffff);
+        } else if (eb === 115u8) {
+          // \s
+          this.pos += 1;
+          pushRange(los, his, 9, 13);
+          pushRange(los, his, 32, 32);
+        } else if (eb === 83u8) {
+          // \S
+          this.pos += 1;
+          pushRange(los, his, 0, 8);
+          pushRange(los, his, 14, 31);
+          pushRange(los, his, 33, 0x10_ffff);
+        } else if (eb === 98u8) {
+          // \b inside [...] is backspace 0x08
+          this.pos += 1;
+          pendingCp = 8;
+        } else if (eb === 112u8 || eb === 80u8) {
+          return this.err(
+            "Unicode character property classes (\\p{...}) are not supported in std/regex v0",
+            escStart,
+          );
+        } else {
+          pendingCp = this.parseCharEscape(escStart)?;
+        }
+      } else {
+        pendingCp = this.nextCp();
+      }
+      if (los.length > MAX_CLASS_RANGES) {
+        return this.err("character class exceeds maximum range count", start);
+      }
+    }
+    return this.err("unclosed character class", start);
+  }
+
+  // Returns >= 0 for a single code point, or -1 if a Perl class (\d, \w, \s, ...) was seen.
+  private parseClassSingleItem(ctxPos: i32): Result<i32, RegexError> {
+    if (this.atEnd()) {
+      return this.err("unclosed character class", ctxPos);
+    }
+    if (this.peekByte() !== 92u8) {
+      return Ok(this.nextCp());
+    }
+    const escStart = this.pos;
+    this.pos += 1;
+    if (this.atEnd()) {
+      return this.err("incomplete escape sequence", escStart);
+    }
+    const eb = this.peekByte();
+    if (eb === 100u8 || eb === 68u8 || eb === 119u8 || eb === 87u8 || eb === 115u8 || eb === 83u8) {
+      this.pos += 1;
+      return Ok(-1);
+    }
+    if (eb === 98u8) {
+      this.pos += 1;
+      return Ok(8);
+    }
+    if (eb === 112u8 || eb === 80u8) {
+      return this.err(
+        "Unicode character property classes (\\p{...}) are not supported in std/regex v0",
+        escStart,
+      );
+    }
+    return this.parseCharEscape(escStart);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Thompson NFA Compiler
+// -----------------------------------------------------------------------------
+
+const OP_FAIL: i32 = 0;
+const OP_MATCH: i32 = 1;
+const OP_SPLIT: i32 = 2;
+const OP_JUMP: i32 = 3;
+const OP_CAPTURE: i32 = 4;
+const OP_ASSERT: i32 = 5;
+const OP_CHAR: i32 = 6;
+const OP_CHAR_CI: i32 = 7;
+const OP_DOT: i32 = 8;
+const OP_DOT_ALL: i32 = 9;
+const OP_CLASS: i32 = 10;
+const OP_PERL: i32 = 11;
+
+struct Frag {
+  start: i32;
+  singleExit: i32;
+  exits: i32[] | null;
+}
+
+function makeSingleFrag(start: i32, exitCode: i32): Frag {
+  return { start: start, singleExit: exitCode, exits: null };
+}
+
+class Compiler {
+  ast: AstArena;
+  ops: i32[] = [];
+  args: i32[] = [];
+  out1: i32[] = [];
+  out2: i32[] = [];
+  hasAsserts: bool = false;
+  err: RegexError | null = null;
+
+  constructor(ast: AstArena) {
+    this.ast = ast;
+  }
+
+  private emit(op: i32, arg: i32, o1: i32, o2: i32): i32 {
+    if (this.err !== null) {
+      return -1;
+    }
+    if (this.ops.length >= MAX_NFA_STATES) {
+      this.err = {
+        message: `compiled regex exceeds maximum NFA state limit (${MAX_NFA_STATES})`,
+        offset: 0,
+      };
+      return -1;
+    }
+    const id = this.ops.length;
+    this.ops.push(op);
+    this.args.push(arg);
+    this.out1.push(o1);
+    this.out2.push(o2);
+    return id;
+  }
+
+  private patchCode(code: i32, target: i32): void {
+    if (code < 0 || target < 0) {
+      return;
+    }
+    const st = code >> 1;
+    if ((code & 1) === 0) {
+      this.out1[st] = target;
+    } else {
+      this.out2[st] = target;
+    }
+  }
+
+  private patch(frag: Frag, target: i32): void {
+    if (target < 0) {
+      return;
+    }
+    if (frag.singleExit >= 0) {
+      this.patchCode(frag.singleExit, target);
+      return;
+    }
+    const ex = frag.exits;
+    if (ex === null) {
+      return;
+    }
+    let i: i32 = 0;
+    const n = ex.length;
+    while (i < n) {
+      this.patchCode(ex[i], target);
+      i++;
+    }
+  }
+
+  private appendFragExits(dst: i32[], f: Frag): void {
+    if (f.singleExit >= 0) {
+      dst.push(f.singleExit);
+      return;
+    }
+    const ex = f.exits;
+    if (ex === null) {
+      return;
+    }
+    let i: i32 = 0;
+    const n = ex.length;
+    while (i < n) {
+      dst.push(ex[i]);
+      i++;
+    }
+  }
+
+  private mergeExits(a: Frag, b: Frag): i32[] {
+    const out: i32[] = [];
+    this.appendFragExits(out, a);
+    this.appendFragExits(out, b);
+    return out;
+  }
+
+  compile(rootId: i32): Result<i32, RegexError> {
+    const f = this.compileNode(rootId);
+    const e1 = this.err;
+    if (e1 !== null) {
+      return Err(e1);
+    }
+    const matchId = this.emit(OP_MATCH, 0, -1, -1);
+    const e2 = this.err;
+    if (e2 !== null) {
+      return Err(e2);
+    }
+    this.patch(f, matchId);
+    return Ok(f.start);
+  }
+
+  private compileNode(nodeId: i32): Frag {
+    if (this.err !== null) {
+      return makeSingleFrag(-1, -1);
+    }
+    const kind = this.ast.kinds[nodeId];
+    const a = this.ast.a[nodeId];
+    const b = this.ast.b[nodeId];
+
+    switch (kind) {
+      case AST_EMPTY: {
+        const s = this.emit(OP_JUMP, 0, -1, -1);
+        return makeSingleFrag(s, s * 2);
+      }
+      case AST_CHAR: {
+        const s = this.emit(OP_CHAR, a, -1, -1);
+        return makeSingleFrag(s, s * 2);
+      }
+      case AST_CHAR_CI: {
+        const s = this.emit(OP_CHAR_CI, a, -1, -1);
+        return makeSingleFrag(s, s * 2);
+      }
+      case AST_DOT: {
+        const s = this.emit(OP_DOT, 0, -1, -1);
+        return makeSingleFrag(s, s * 2);
+      }
+      case AST_DOT_ALL: {
+        const s = this.emit(OP_DOT_ALL, 0, -1, -1);
+        return makeSingleFrag(s, s * 2);
+      }
+      case AST_CLASS: {
+        const s = this.emit(OP_CLASS, a, -1, -1);
+        return makeSingleFrag(s, s * 2);
+      }
+      case AST_PERL: {
+        const s = this.emit(OP_PERL, a, -1, -1);
+        return makeSingleFrag(s, s * 2);
+      }
+      case AST_ASSERT: {
+        this.hasAsserts = true;
+        const s = this.emit(OP_ASSERT, a, -1, -1);
+        return makeSingleFrag(s, s * 2);
+      }
+      case AST_CAPTURE: {
+        // Explicit group index g >= 1 maps to slots 2*(g-1) and 2*(g-1)+1.
+        const slotBase = (a - 1) * 2;
+        const open = this.emit(OP_CAPTURE, slotBase, -1, -1);
+        if (open < 0) {
+          return makeSingleFrag(-1, -1);
+        }
+        const inner = this.compileNode(b);
+        if (this.err !== null) {
+          return makeSingleFrag(-1, -1);
+        }
+        const close = this.emit(OP_CAPTURE, slotBase + 1, -1, -1);
+        if (close < 0) {
+          return makeSingleFrag(-1, -1);
+        }
+        this.out1[open] = inner.start;
+        this.patch(inner, close);
+        return makeSingleFrag(open, close * 2);
+      }
+      case AST_CONCAT: {
+        const items = this.ast.lists[a];
+        const first = this.compileNode(items[0]);
+        if (this.err !== null) {
+          return makeSingleFrag(-1, -1);
+        }
+        const start = first.start;
+        let tail = first;
+        let i: i32 = 1;
+        while (i < items.length) {
+          const next = this.compileNode(items[i]);
+          if (this.err !== null) {
+            return makeSingleFrag(-1, -1);
+          }
+          this.patch(tail, next.start);
+          tail = next;
+          i++;
+        }
+        return { start: start, singleExit: tail.singleExit, exits: tail.exits };
+      }
+      case AST_ALT: {
+        const branches = this.ast.lists[a];
+        let acc = this.compileNode(branches[0]);
+        if (this.err !== null) {
+          return makeSingleFrag(-1, -1);
+        }
+        let i: i32 = 1;
+        while (i < branches.length) {
+          const rhs = this.compileNode(branches[i]);
+          if (this.err !== null) {
+            return makeSingleFrag(-1, -1);
+          }
+          const sp = this.emit(OP_SPLIT, 0, acc.start, rhs.start);
+          if (sp < 0) {
+            return makeSingleFrag(-1, -1);
+          }
+          acc = { start: sp, singleExit: -1, exits: this.mergeExits(acc, rhs) };
+          i++;
+        }
+        return acc;
+      }
+      case AST_REPEAT: {
+        const meta = this.ast.lists[a];
+        const child = meta[0];
+        const minRep = meta[1];
+        const maxRep = meta[2];
+        const lazy = meta[3] !== 0;
+        return this.compileRepeat(child, minRep, maxRep, lazy);
+      }
+      default: {
+        const s = this.emit(OP_FAIL, 0, -1, -1);
+        return { start: s, singleExit: -1, exits: null };
+      }
+    }
+  }
+
+  private compileOpt(child: i32, lazy: bool): Frag {
+    const inner = this.compileNode(child);
+    if (this.err !== null) {
+      return makeSingleFrag(-1, -1);
+    }
+    const sp = this.emit(OP_SPLIT, 0, -1, -1);
+    if (sp < 0) {
+      return makeSingleFrag(-1, -1);
+    }
+    if (lazy) {
+      // out1 (preferred) = skip, out2 = enter
+      this.out2[sp] = inner.start;
+      return {
+        start: sp,
+        singleExit: -1,
+        exits: this.mergeExits(makeSingleFrag(sp, sp * 2), inner),
+      };
+    }
+    // greedy: out1 (preferred) = enter, out2 = skip
+    this.out1[sp] = inner.start;
+    return {
+      start: sp,
+      singleExit: -1,
+      exits: this.mergeExits(inner, makeSingleFrag(sp, sp * 2 + 1)),
+    };
+  }
+
+  private compileStar(child: i32, lazy: bool): Frag {
+    const inner = this.compileNode(child);
+    if (this.err !== null) {
+      return makeSingleFrag(-1, -1);
+    }
+    const sp = this.emit(OP_SPLIT, 0, -1, -1);
+    if (sp < 0) {
+      return makeSingleFrag(-1, -1);
+    }
+    this.patch(inner, sp);
+    if (lazy) {
+      this.out2[sp] = inner.start;
+      return makeSingleFrag(sp, sp * 2);
+    }
+    this.out1[sp] = inner.start;
+    return makeSingleFrag(sp, sp * 2 + 1);
+  }
+
+  private compilePlus(child: i32, lazy: bool): Frag {
+    const inner = this.compileNode(child);
+    if (this.err !== null) {
+      return makeSingleFrag(-1, -1);
+    }
+    const sp = this.emit(OP_SPLIT, 0, -1, -1);
+    if (sp < 0) {
+      return makeSingleFrag(-1, -1);
+    }
+    this.patch(inner, sp);
+    if (lazy) {
+      this.out2[sp] = inner.start;
+      return makeSingleFrag(inner.start, sp * 2);
+    }
+    this.out1[sp] = inner.start;
+    return makeSingleFrag(inner.start, sp * 2 + 1);
+  }
+
+  private compileRepeat(child: i32, minRep: i32, maxRep: i32, lazy: bool): Frag {
+    if (maxRep === 0) {
+      const s = this.emit(OP_JUMP, 0, -1, -1);
+      return makeSingleFrag(s, s * 2);
+    }
+    if (maxRep < 0) {
+      if (minRep === 0) {
+        return this.compileStar(child, lazy);
+      }
+      let acc = this.compileNode(child);
+      if (this.err !== null) {
+        return makeSingleFrag(-1, -1);
+      }
+      const start = acc.start;
+      let i: i32 = 1;
+      while (i < minRep - 1) {
+        const next = this.compileNode(child);
+        if (this.err !== null) {
+          return makeSingleFrag(-1, -1);
+        }
+        this.patch(acc, next.start);
+        acc = next;
+        i++;
+      }
+      if (minRep === 1) {
+        // Rewrite `child+` directly using a single copy + back-edge split.
+        const sp = this.emit(OP_SPLIT, 0, -1, -1);
+        if (sp < 0) {
+          return makeSingleFrag(-1, -1);
+        }
+        this.patch(acc, sp);
+        if (lazy) {
+          this.out2[sp] = start;
+          return makeSingleFrag(start, sp * 2);
+        }
+        this.out1[sp] = start;
+        return makeSingleFrag(start, sp * 2 + 1);
+      }
+      const tail = this.compilePlus(child, lazy);
+      if (this.err !== null) {
+        return makeSingleFrag(-1, -1);
+      }
+      this.patch(acc, tail.start);
+      return { start: start, singleExit: tail.singleExit, exits: tail.exits };
+    }
+
+    // Bounded {minRep, maxRep}
+    let hasAcc = false;
+    let accStart: i32 = -1;
+    let accTail: Frag = makeSingleFrag(-1, -1);
+
+    let i: i32 = 0;
+    while (i < minRep) {
+      const part = this.compileNode(child);
+      if (this.err !== null) {
+        return makeSingleFrag(-1, -1);
+      }
+      if (!hasAcc) {
+        accStart = part.start;
+        accTail = part;
+        hasAcc = true;
+      } else {
+        this.patch(accTail, part.start);
+        accTail = part;
+      }
+      i++;
+    }
+
+    let j: i32 = minRep;
+    while (j < maxRep) {
+      const opt = this.compileOpt(child, lazy);
+      if (this.err !== null) {
+        return makeSingleFrag(-1, -1);
+      }
+      if (!hasAcc) {
+        accStart = opt.start;
+        accTail = opt;
+        hasAcc = true;
+      } else {
+        this.patch(accTail, opt.start);
+        accTail = opt;
+      }
+      j++;
+    }
+
+    if (!hasAcc) {
+      const s = this.emit(OP_JUMP, 0, -1, -1);
+      return makeSingleFrag(s, s * 2);
+    }
+    return { start: accStart, singleExit: accTail.singleExit, exits: accTail.exits };
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Static NFA analyses (start-anchor & ASCII prefix-byte prefilter)
+// -----------------------------------------------------------------------------
+
+function computeStartAnchored(
+  ops: i32[],
+  args: i32[],
+  out1: i32[],
+  out2: i32[],
+  startId: i32,
+): bool {
+  const n = ops.length;
+  const seen: bool[] = [];
+  let i: i32 = 0;
+  while (i < n) {
+    seen.push(false);
+    i++;
+  }
+  const stack: i32[] = [startId];
+  while (stack.length > 0) {
+    const s = stack[stack.length - 1];
+    stack.pop();
+    if (s < 0 || seen[s]) {
+      continue;
+    }
+    seen[s] = true;
+    const op = ops[s];
+    if (op === OP_FAIL) {
+      continue;
+    }
+    if (op === OP_JUMP || op === OP_CAPTURE) {
+      stack.push(out1[s]);
+    } else if (op === OP_SPLIT) {
+      stack.push(out1[s]);
+      stack.push(out2[s]);
+    } else if (op === OP_ASSERT) {
+      if (args[s] !== ASSERT_START_TEXT) {
+        stack.push(out1[s]);
+      }
+    } else {
+      // Reached OP_MATCH or a consuming op without hitting ASSERT_START_TEXT.
+      return false;
+    }
+  }
+  return true;
+}
+
+function computePrefixByte(ops: i32[], args: i32[], out1: i32[], out2: i32[], startId: i32): i32 {
+  const n = ops.length;
+  const seen: bool[] = [];
+  let i: i32 = 0;
+  while (i < n) {
+    seen.push(false);
+    i++;
+  }
+  let candidate: i32 = -1;
+  const stack: i32[] = [startId];
+  while (stack.length > 0) {
+    const s = stack[stack.length - 1];
+    stack.pop();
+    if (s < 0 || seen[s]) {
+      continue;
+    }
+    seen[s] = true;
+    const op = ops[s];
+    if (op === OP_FAIL) {
+      continue;
+    }
+    if (op === OP_JUMP || op === OP_CAPTURE) {
+      stack.push(out1[s]);
+    } else if (op === OP_SPLIT) {
+      stack.push(out1[s]);
+      stack.push(out2[s]);
+    } else if (op === OP_CHAR) {
+      const cp = args[s];
+      if (cp < 0 || cp >= 128) {
+        return -1;
+      }
+      if (candidate < 0) {
+        candidate = cp;
+      } else if (candidate !== cp) {
+        return -1;
+      }
+    } else {
+      // OP_MATCH, OP_ASSERT, OP_CHAR_CI, OP_DOT, OP_CLASS, OP_PERL -> no single ASCII byte prefilter.
+      return -1;
+    }
+  }
+  return candidate;
+}
+
+// -----------------------------------------------------------------------------
+// Pike VM Execution Engine (O(m * n) guaranteed, zero backtracking)
+// -----------------------------------------------------------------------------
+
+function checkAssert(kind: i32, bytePos: i32, textLen: i32, prevCp: i32, currCp: i32): bool {
+  switch (kind) {
+    case ASSERT_START_TEXT:
+      return bytePos === 0;
+    case ASSERT_END_TEXT:
+      return bytePos === textLen;
+    case ASSERT_START_LINE:
+      return bytePos === 0 || prevCp === 10;
+    case ASSERT_END_LINE:
+      return bytePos === textLen || currCp === 10;
+    case ASSERT_WORD_BOUND: {
+      const prevW = prevCp >= 0 && isAsciiWord(prevCp);
+      const currW = currCp >= 0 && isAsciiWord(currCp);
+      return prevW !== currW;
+    }
+    case ASSERT_NOT_WORD_BOUND: {
+      const prevW = prevCp >= 0 && isAsciiWord(prevCp);
+      const currW = currCp >= 0 && isAsciiWord(currCp);
+      return prevW === currW;
+    }
+    default:
+      return false;
+  }
+}
+
+function checkPerl(kind: i32, cp: i32): bool {
+  switch (kind) {
+    case PERL_D:
+      return isAsciiDigit(cp);
+    case PERL_NOT_D:
+      return !isAsciiDigit(cp);
+    case PERL_W:
+      return isAsciiWord(cp);
+    case PERL_NOT_W:
+      return !isAsciiWord(cp);
+    case PERL_S:
+      return isAsciiSpace(cp);
+    case PERL_NOT_S:
+      return !isAsciiSpace(cp);
+    default:
+      return false;
+  }
+}
+
+function cloneI32(xs: i32[]): i32[] {
+  const out: i32[] = [];
+  let i: i32 = 0;
+  const n = xs.length;
+  while (i < n) {
+    out.push(xs[i]);
+    i++;
+  }
+  return out;
+}
+
+function emptySlots(count: i32): i32[] {
+  const out: i32[] = [];
+  let i: i32 = 0;
+  while (i < count) {
+    out.push(-1);
+    i++;
+  }
+  return out;
+}
+
+function allocI32(len: i32, val: i32): i32[] {
+  const out: i32[] = [];
+  let i: i32 = 0;
+  while (i < len) {
+    out.push(val);
+    i++;
+  }
+  return out;
+}
+
+function allocBool(len: i32, val: bool): bool[] {
+  const out: bool[] = [];
+  let i: i32 = 0;
+  while (i < len) {
+    out.push(val);
+    i++;
+  }
+  return out;
+}
+
+function allocSlots(len: i32, base: i32[]): i32[][] {
+  const out: i32[][] = [];
+  let i: i32 = 0;
+  while (i < len) {
+    out.push(base);
+    i++;
+  }
+  return out;
+}
+
+function epsilonClosure(
+  ops: i32[],
+  args: i32[],
+  out1: i32[],
+  out2: i32[],
+  entryState: i32,
+  entryStart: i32,
+  entrySlots: i32[],
+  entryUnique: bool,
+  needCaptures: bool,
+  bytePos: i32,
+  textLen: i32,
+  prevCp: i32,
+  currCp: i32,
+  visited: i32[],
+  gen: i32,
+  stStack: i32[],
+  startStack: i32[],
+  slotStack: i32[][],
+  slotUniqueStack: bool[],
+  phaseStack: i32[],
+  outStates: i32[],
+  outStarts: i32[],
+  outSlots: i32[][],
+  outSlotUnique: bool[],
+  outLenInit: i32,
+): i32 {
+  let outLen = outLenInit;
+  let sp: i32 = 0;
+  stStack[0] = entryState;
+  startStack[0] = entryStart;
+  if (needCaptures) {
+    slotStack[0] = entrySlots;
+    slotUniqueStack[0] = entryUnique;
+    phaseStack[0] = 0;
+  }
+  sp = 1;
+
+  while (sp > 0) {
+    sp--;
+    const s = stStack[sp];
+    const st = startStack[sp];
+    let sl = entrySlots;
+    let su = false;
+    let ph: i32 = 0;
+    if (needCaptures) {
+      sl = slotStack[sp];
+      su = slotUniqueStack[sp];
+      ph = phaseStack[sp];
+    }
+
+    if (s < 0) {
+      continue;
+    }
+
+    if (needCaptures) {
+      if (ph === 1) {
+        if (visited[s] === gen) {
+          continue;
+        }
+        visited[s] = gen;
+        stStack[sp] = out2[s];
+        startStack[sp] = st;
+        slotStack[sp] = sl;
+        slotUniqueStack[sp] = su;
+        phaseStack[sp] = 0;
+        sp++;
+        continue;
+      }
+      const op0 = ops[s];
+      if (op0 === OP_SPLIT) {
+        const v = visited[s];
+        if (v === gen) {
+          continue;
+        }
+        if (v === -gen) {
+          visited[s] = gen;
+          stStack[sp] = out2[s];
+          startStack[sp] = st;
+          slotStack[sp] = sl;
+          slotUniqueStack[sp] = su;
+          phaseStack[sp] = 0;
+          sp++;
+          continue;
+        }
+        visited[s] = -gen;
+        stStack[sp] = s;
+        startStack[sp] = st;
+        slotStack[sp] = sl;
+        slotUniqueStack[sp] = false;
+        phaseStack[sp] = 1;
+        sp++;
+        stStack[sp] = out1[s];
+        startStack[sp] = st;
+        slotStack[sp] = sl;
+        slotUniqueStack[sp] = false;
+        phaseStack[sp] = 0;
+        sp++;
+        continue;
+      }
+    }
+
+    if (visited[s] === gen) {
+      continue;
+    }
+    visited[s] = gen;
+
+    const op = ops[s];
+    if (op === OP_FAIL) {
+      continue;
+    } else if (op === OP_JUMP) {
+      stStack[sp] = out1[s];
+      startStack[sp] = st;
+      if (needCaptures) {
+        slotStack[sp] = sl;
+        slotUniqueStack[sp] = su;
+        phaseStack[sp] = 0;
+      }
+      sp++;
+    } else if (op === OP_SPLIT) {
+      // Push fallback out2 first so preferred out1 is popped first (leftmost-first).
+      stStack[sp] = out2[s];
+      startStack[sp] = st;
+      sp++;
+      stStack[sp] = out1[s];
+      startStack[sp] = st;
+      sp++;
+    } else if (op === OP_CAPTURE) {
+      if (needCaptures) {
+        if (su) {
+          sl[args[s]] = bytePos;
+          stStack[sp] = out1[s];
+          startStack[sp] = st;
+          slotStack[sp] = sl;
+          slotUniqueStack[sp] = true;
+          phaseStack[sp] = 0;
+          sp++;
+        } else {
+          const ns = cloneI32(sl);
+          ns[args[s]] = bytePos;
+          stStack[sp] = out1[s];
+          startStack[sp] = st;
+          slotStack[sp] = ns;
+          slotUniqueStack[sp] = true;
+          phaseStack[sp] = 0;
+          sp++;
+        }
+      } else {
+        stStack[sp] = out1[s];
+        startStack[sp] = st;
+        sp++;
+      }
+    } else if (op === OP_ASSERT) {
+      if (checkAssert(args[s], bytePos, textLen, prevCp, currCp)) {
+        stStack[sp] = out1[s];
+        startStack[sp] = st;
+        if (needCaptures) {
+          slotStack[sp] = sl;
+          slotUniqueStack[sp] = su;
+          phaseStack[sp] = 0;
+        }
+        sp++;
+      }
+    } else {
+      outStates[outLen] = s;
+      outStarts[outLen] = st;
+      if (needCaptures) {
+        outSlots[outLen] = sl;
+        outSlotUnique[outLen] = su;
+      }
+      outLen++;
+    }
+  }
+  return outLen;
+}
+
+function matchesConsumingOp(op: i32, arg: i32, classes: CharClass[], cp: i32): bool {
+  switch (op) {
+    case OP_CHAR:
+      return cp === arg;
+    case OP_CHAR_CI:
+      return toAsciiLowerCp(cp) === arg;
+    case OP_DOT:
+      return cp !== 10;
+    case OP_DOT_ALL:
+      return true;
+    case OP_CLASS:
+      return classMatches(classes[arg], cp);
+    case OP_PERL:
+      return checkPerl(arg, cp);
+    default:
+      return false;
+  }
+}
+
+// Executes PikeVM from `startByte` on `text`.
+// Returns packed slots `[g0_start, g0_end, g1_start, g1_end, ...]` or `null`.
+// When `onlyMatch` is true, returns `[0, 0]` as soon as any match is observed.
+function runPikeVm(
+  ops: i32[],
+  args: i32[],
+  out1: i32[],
+  out2: i32[],
+  classes: CharClass[],
+  startId: i32,
+  numCaptures: i32,
+  isStartAnchored: bool,
+  prefixByte: i32,
+  hasAsserts: bool,
+  text: string,
+  startByte: i32,
+  onlyMatch: bool,
+  wantCaptures: bool,
+): i32[] | null {
+  const n = text.byteLength;
+  if (!isUtf8Boundary(text, startByte)) {
+    return null;
+  }
+  if (isStartAnchored && startByte > 0) {
+    return null;
+  }
+
+  const numStates = ops.length;
+  const visited = allocI32(numStates, 0);
+
+  const needCaptures = wantCaptures && numCaptures > 1;
+  const subSlotCount = needCaptures ? (numCaptures - 1) * 2 : 0;
+  const baseEmptySlots: i32[] = needCaptures ? allocI32(subSlotCount, -1) : [];
+
+  const stackCap = numStates * 3 + 4;
+  const stStack = allocI32(stackCap, 0);
+  const startStack = allocI32(stackCap, 0);
+  const slotStack: i32[][] = needCaptures ? allocSlots(stackCap, baseEmptySlots) : [];
+  const slotUniqueStack: bool[] = needCaptures ? allocBool(stackCap, false) : [];
+  const phaseStack: i32[] = needCaptures ? allocI32(stackCap, 0) : [];
+
+  let currStates = allocI32(numStates, 0);
+  let currStarts = allocI32(numStates, 0);
+  let currLen: i32 = 0;
+  let currSlots: i32[][] = needCaptures ? allocSlots(numStates, baseEmptySlots) : [];
+  let currSlotUnique: bool[] = needCaptures ? allocBool(numStates, false) : [];
+  let nextStates = allocI32(numStates, 0);
+  let nextStarts = allocI32(numStates, 0);
+  let nextLen: i32 = 0;
+  let nextSlots: i32[][] = needCaptures ? allocSlots(numStates, baseEmptySlots) : [];
+  let nextSlotUnique: bool[] = needCaptures ? allocBool(numStates, false) : [];
+
+  let gen: i32 = 1;
+  let pos = startByte;
+  let prevCp = hasAsserts ? decodePrevCp(text, pos) : -1;
+  let foundMatch = false;
+  let bestStart: i32 = -1;
+  let bestEnd: i32 = -1;
+  let bestSubSlots: i32[] = [];
+
+  while (true) {
+    const atEnd = pos >= n;
+
+    // Prefilter jump when no active threads and no match found yet.
+    if (currLen === 0 && !foundMatch && prefixByte >= 0) {
+      const target = prefixByte as u8;
+      while (pos < n && byteAt(text, pos) !== target) {
+        pos++;
+      }
+      if (pos >= n) {
+        break;
+      }
+      if (hasAsserts) {
+        prevCp = decodePrevCp(text, pos);
+      }
+    }
+
+    const packed = pos < n ? decodeUtf8Packed(text, pos) : 0;
+    const currCp = pos < n ? (packed & 0x00ff_ffff) : -1;
+    const nextPos = pos < n ? pos + (packed >> 24) : n;
+
+    // Start a fresh match candidate at `pos` (lowest priority among active threads).
+    if (!foundMatch && (!isStartAnchored || pos === 0)) {
+      currLen = epsilonClosure(
+        ops,
+        args,
+        out1,
+        out2,
+        startId,
+        pos,
+        baseEmptySlots,
+        false,
+        needCaptures,
+        pos,
+        n,
+        prevCp,
+        currCp,
+        visited,
+        gen,
+        stStack,
+        startStack,
+        slotStack,
+        slotUniqueStack,
+        phaseStack,
+        currStates,
+        currStarts,
+        currSlots,
+        currSlotUnique,
+        currLen,
+      );
+    }
+
+    if (currLen === 0) {
+      if (foundMatch || isStartAnchored || pos >= n) {
+        break;
+      }
+      gen += 1;
+      prevCp = currCp;
+      pos = nextPos;
+      continue;
+    }
+
+    const nextGen = gen + 1;
+    const nextPrevCp = currCp;
+    const nextCurrCp = hasAsserts && nextPos < n
+      ? (decodeUtf8Packed(text, nextPos) & 0x00ff_ffff)
+      : -1;
+
+    let ti: i32 = 0;
+    while (ti < currLen) {
+      const s = currStates[ti];
+      const op = ops[s];
+      if (op === OP_MATCH) {
+        if (onlyMatch) {
+          return [0, 0];
+        }
+        foundMatch = true;
+        bestStart = currStarts[ti];
+        bestEnd = pos;
+        if (needCaptures) {
+          bestSubSlots = currSlots[ti];
+        }
+        // Higher-priority threads (j < ti) already stepped into `next`;
+        // lower-priority threads (j > ti) lose under leftmost-first.
+        break;
+      }
+      if (!atEnd && matchesConsumingOp(op, args[s], classes, currCp)) {
+        const threadSlots = needCaptures ? currSlots[ti] : baseEmptySlots;
+        const threadUnique = needCaptures ? currSlotUnique[ti] : false;
+        nextLen = epsilonClosure(
+          ops,
+          args,
+          out1,
+          out2,
+          out1[s],
+          currStarts[ti],
+          threadSlots,
+          threadUnique,
+          needCaptures,
+          nextPos,
+          n,
+          nextPrevCp,
+          nextCurrCp,
+          visited,
+          nextGen,
+          stStack,
+          startStack,
+          slotStack,
+          slotUniqueStack,
+          phaseStack,
+          nextStates,
+          nextStarts,
+          nextSlots,
+          nextSlotUnique,
+          nextLen,
+        );
+      }
+      ti++;
+    }
+
+    if (atEnd) {
+      break;
+    }
+
+    // Swap thread buffers and reset `nextLen` in O(1).
+    const tmpStates = currStates;
+    const tmpStarts = currStarts;
+    currStates = nextStates;
+    currStarts = nextStarts;
+    nextStates = tmpStates;
+    nextStarts = tmpStarts;
+    currLen = nextLen;
+    nextLen = 0;
+    if (needCaptures) {
+      const tmpSlots = currSlots;
+      const tmpUnique = currSlotUnique;
+      currSlots = nextSlots;
+      currSlotUnique = nextSlotUnique;
+      nextSlots = tmpSlots;
+      nextSlotUnique = tmpUnique;
+    }
+    gen = nextGen;
+    prevCp = currCp;
+    pos = nextPos;
+
+    if (foundMatch && currLen === 0) {
+      break;
+    }
+  }
+
+  if (!foundMatch) {
+    return null;
+  }
+  const out: i32[] = [bestStart, bestEnd];
+  if (needCaptures) {
+    let k: i32 = 0;
+    while (k < bestSubSlots.length) {
+      out.push(bestSubSlots[k]);
+      k++;
+    }
+  } else {
+    let g: i32 = 1;
+    while (g < numCaptures) {
+      out.push(-1);
+      out.push(-1);
+      g++;
+    }
+  }
+  return out;
+}
+
+// -----------------------------------------------------------------------------
+// Replacement template expansion ($0, $1, ${1}, ${name}, $name, $$)
+// -----------------------------------------------------------------------------
+
+function expandReplacement(caps: Captures, rep: string): string {
+  const n = rep.byteLength;
+  const parts: string[] = [];
+  let literalStart: i32 = 0;
+  let i: i32 = 0;
+  while (i < n) {
+    if (byteAt(rep, i) !== 36u8) {
+      // '$'
+      i++;
+      continue;
+    }
+    if (i + 1 >= n) {
+      break;
+    }
+    const b1 = byteAt(rep, i + 1);
+    if (b1 === 36u8) {
+      // '$$' -> '$'
+      if (i > literalStart) {
+        parts.push(rep.slice(literalStart, i));
+      }
+      parts.push("$");
+      i += 2;
+      literalStart = i;
+    } else if (b1 === 123u8) {
+      // '${...}'
+      let j = i + 2;
+      while (j < n && byteAt(rep, j) !== 125u8) {
+        j++;
+      }
+      if (j >= n || j === i + 2) {
+        i += 1;
+        continue;
+      }
+      const inside = rep.slice(i + 2, j);
+      let allDigits = true;
+      let validName = true;
+      let k: i32 = 0;
+      const m = inside.byteLength;
+      while (k < m) {
+        const ch = byteAt(inside, k) as i32;
+        if (!isAsciiDigit(ch)) {
+          allDigits = false;
+        }
+        if (!(isAsciiDigit(ch) || isAsciiLetter(ch) || ch === 95)) {
+          validName = false;
+        }
+        k++;
+      }
+      if (!validName) {
+        i += 1;
+        continue;
+      }
+      if (i > literalStart) {
+        parts.push(rep.slice(literalStart, i));
+      }
+      if (allDigits) {
+        const idx = parseSmallIndex(inside);
+        const val = idx >= 0 ? caps.get(idx) : null;
+        if (val !== null) {
+          parts.push(val);
+        }
+      } else {
+        const val = caps.named(inside);
+        if (val !== null) {
+          parts.push(val);
+        }
+      }
+      i = j + 1;
+      literalStart = i;
+    } else if (isAsciiDigit(b1 as i32) || isAsciiLetter(b1 as i32) || b1 === 95u8) {
+      let j = i + 1;
+      let allDigits = true;
+      while (j < n) {
+        const cb = byteAt(rep, j) as i32;
+        if (!(isAsciiDigit(cb) || isAsciiLetter(cb) || cb === 95)) {
+          break;
+        }
+        if (!isAsciiDigit(cb)) {
+          allDigits = false;
+        }
+        j++;
+      }
+      if (i > literalStart) {
+        parts.push(rep.slice(literalStart, i));
+      }
+      const token = rep.slice(i + 1, j);
+      if (allDigits) {
+        const idx = parseSmallIndex(token);
+        const val = idx >= 0 ? caps.get(idx) : null;
+        if (val !== null) {
+          parts.push(val);
+        }
+      } else {
+        const val = caps.named(token);
+        if (val !== null) {
+          parts.push(val);
+        }
+      }
+      i = j;
+      literalStart = i;
+    } else {
+      i += 1;
+    }
+  }
+  if (literalStart === 0) {
+    return rep;
+  }
+  if (literalStart < n) {
+    parts.push(rep.slice(literalStart, n));
+  }
+  return join(parts, "");
+}
+
+function parseSmallIndex(s: string): i32 {
+  const n = s.byteLength;
+  let val: i32 = 0;
+  let i: i32 = 0;
+  while (i < n) {
+    const d = (byteAt(s, i) - 48u8) as i32;
+    if (val > (I32_MAX - d) / 10) {
+      return -1;
+    }
+    val = val * 10 + d;
+    i++;
+  }
+  return val;
+}
+
+// -----------------------------------------------------------------------------
+// Regex, RegexMatches, RegexCaptures
+// -----------------------------------------------------------------------------
+
+export class RegexMatches {
+  private re: Regex;
+  private text: string;
+  private pos: i32 = 0;
+  private lastMatchEnd: i32 = -1;
+  private done: bool = false;
+
+  constructor(re: Regex, text: string) {
+    this.re = re;
+    this.text = text;
+  }
+
+  next(): Match | null {
+    if (this.done) {
+      return null;
+    }
+    const len = this.text.byteLength;
+    while (this.pos <= len) {
+      const m = this.re.findAt(this.text, this.pos);
+      if (m === null) {
+        this.done = true;
+        return null;
+      }
+      if (m.start === m.end && m.end === this.lastMatchEnd) {
+        if (this.pos >= len) {
+          this.done = true;
+          return null;
+        }
+        this.pos = nextCharBoundary(this.text, m.end);
+        continue;
+      }
+      this.lastMatchEnd = m.end;
+      if (m.start === m.end) {
+        if (m.end >= len) {
+          this.done = true;
+        } else {
+          this.pos = nextCharBoundary(this.text, m.end);
+        }
+      } else {
+        this.pos = m.end;
+      }
+      return m;
+    }
+    this.done = true;
+    return null;
+  }
+
+  collect(): Match[] {
+    const out: Match[] = [];
+    while (true) {
+      const m = this.next();
+      if (m === null) {
+        break;
+      }
+      out.push(m);
+    }
+    return out;
+  }
+}
+
+export class RegexCaptures {
+  private re: Regex;
+  private text: string;
+  private pos: i32 = 0;
+  private lastMatchEnd: i32 = -1;
+  private done: bool = false;
+
+  constructor(re: Regex, text: string) {
+    this.re = re;
+    this.text = text;
+  }
+
+  next(): Captures | null {
+    if (this.done) {
+      return null;
+    }
+    const len = this.text.byteLength;
+    while (this.pos <= len) {
+      const caps = this.re.capturesAt(this.text, this.pos);
+      if (caps === null) {
+        this.done = true;
+        return null;
+      }
+      const m = caps.span(0);
+      if (m === null) {
+        this.done = true;
+        return null;
+      }
+      if (m.start === m.end && m.end === this.lastMatchEnd) {
+        if (this.pos >= len) {
+          this.done = true;
+          return null;
+        }
+        this.pos = nextCharBoundary(this.text, m.end);
+        continue;
+      }
+      this.lastMatchEnd = m.end;
+      if (m.start === m.end) {
+        if (m.end >= len) {
+          this.done = true;
+        } else {
+          this.pos = nextCharBoundary(this.text, m.end);
+        }
+      } else {
+        this.pos = m.end;
+      }
+      return caps;
+    }
+    this.done = true;
+    return null;
+  }
+
+  collect(): Captures[] {
+    const out: Captures[] = [];
+    while (true) {
+      const c = this.next();
+      if (c === null) {
+        break;
+      }
+      out.push(c);
+    }
+    return out;
+  }
+}
+
+export struct Regex {
+  private pat: string;
+  private ops: i32[];
+  private args: i32[];
+  private out1: i32[];
+  private out2: i32[];
+  private classes: CharClass[];
+  private startId: i32;
+  private names: (string | null)[];
+  private startAnchored: bool;
+  private prefixByte: i32;
+  private hasAsserts: bool;
+
+  static compile(pattern: string): Result<Regex, RegexError> {
+    return Regex.compileWith(pattern, RegexOptions.defaults());
+  }
+
+  static compileWith(pattern: string, options: RegexOptions): Result<Regex, RegexError> {
+    if (pattern.byteLength > MAX_PATTERN_BYTES) {
+      return Err({
+        message: `pattern length (${pattern.byteLength} bytes) exceeds limit (${MAX_PATTERN_BYTES})`,
+        offset: MAX_PATTERN_BYTES,
+      });
+    }
+    const parser = new Parser(pattern, options);
+    const rootId = parser.parse()?;
+    const compiler = new Compiler(parser.ast);
+    const startId = compiler.compile(rootId)?;
+    const startAnchored = computeStartAnchored(
+      compiler.ops,
+      compiler.args,
+      compiler.out1,
+      compiler.out2,
+      startId,
+    );
+    const prefixByte = startAnchored
+      ? -1
+      : computePrefixByte(compiler.ops, compiler.args, compiler.out1, compiler.out2, startId);
+    return Ok({
+      pat: pattern,
+      ops: compiler.ops,
+      args: compiler.args,
+      out1: compiler.out1,
+      out2: compiler.out2,
+      classes: parser.ast.classes,
+      startId: startId,
+      names: parser.captureNames,
+      startAnchored: startAnchored,
+      prefixByte: prefixByte,
+      hasAsserts: compiler.hasAsserts,
+    });
+  }
+
+  pattern(): string {
+    return this.pat;
+  }
+
+  capturesLen(): i32 {
+    return this.names.length;
+  }
+
+  captureNames(): (string | null)[] {
+    const out: (string | null)[] = [];
+    let i: i32 = 0;
+    const n = this.names.length;
+    while (i < n) {
+      out.push(this.names[i]);
+      i++;
+    }
+    return out;
+  }
+
+  isMatch(text: string): bool {
+    return this.isMatchAt(text, 0);
+  }
+
+  isMatchAt(text: string, byteOffset: i32): bool {
+    const res = runPikeVm(
+      this.ops,
+      this.args,
+      this.out1,
+      this.out2,
+      this.classes,
+      this.startId,
+      this.names.length,
+      this.startAnchored,
+      this.prefixByte,
+      this.hasAsserts,
+      text,
+      byteOffset,
+      true,
+      false,
+    );
+    return res !== null;
+  }
+
+  find(text: string): Match | null {
+    return this.findAt(text, 0);
+  }
+
+  findAt(text: string, byteOffset: i32): Match | null {
+    const slots = runPikeVm(
+      this.ops,
+      this.args,
+      this.out1,
+      this.out2,
+      this.classes,
+      this.startId,
+      this.names.length,
+      this.startAnchored,
+      this.prefixByte,
+      this.hasAsserts,
+      text,
+      byteOffset,
+      false,
+      false,
+    );
+    if (slots === null) {
+      return null;
+    }
+    return { start: slots[0], end: slots[1] };
+  }
+
+  findIter(text: string): RegexMatches {
+    return new RegexMatches(this, text);
+  }
+
+  findAll(text: string): Match[] {
+    return this.findIter(text).collect();
+  }
+
+  captures(text: string): Captures | null {
+    return this.capturesAt(text, 0);
+  }
+
+  capturesAt(text: string, byteOffset: i32): Captures | null {
+    const slots = runPikeVm(
+      this.ops,
+      this.args,
+      this.out1,
+      this.out2,
+      this.classes,
+      this.startId,
+      this.names.length,
+      this.startAnchored,
+      this.prefixByte,
+      this.hasAsserts,
+      text,
+      byteOffset,
+      false,
+      true,
+    );
+    if (slots === null) {
+      return null;
+    }
+    return new Captures(text, slots, this.names);
+  }
+
+  capturesIter(text: string): RegexCaptures {
+    return new RegexCaptures(this, text);
+  }
+
+  replace(text: string, replacement: string): string {
+    if (!replacement.includes("$")) {
+      const m = this.find(text);
+      if (m === null) {
+        return text;
+      }
+      return join([text.slice(0, m.start), replacement, text.slice(m.end, text.byteLength)], "");
+    }
+    const caps = this.captures(text);
+    if (caps === null) {
+      return text;
+    }
+    const m = caps.span(0);
+    if (m === null) {
+      return text;
+    }
+    return join(
+      [
+        text.slice(0, m.start),
+        expandReplacement(caps, replacement),
+        text.slice(m.end, text.byteLength),
+      ],
+      "",
+    );
+  }
+
+  replaceAll(text: string, replacement: string): string {
+    const hasDollar = replacement.includes("$");
+    const parts: string[] = [];
+    let last: i32 = 0;
+    if (!hasDollar) {
+      const it = this.findIter(text);
+      while (true) {
+        const m = it.next();
+        if (m === null) {
+          break;
+        }
+        if (m.start > last) {
+          parts.push(text.slice(last, m.start));
+        }
+        parts.push(replacement);
+        last = m.end;
+      }
+    } else {
+      const it = this.capturesIter(text);
+      while (true) {
+        const caps = it.next();
+        if (caps === null) {
+          break;
+        }
+        const m = caps.span(0);
+        if (m === null) {
+          break;
+        }
+        if (m.start > last) {
+          parts.push(text.slice(last, m.start));
+        }
+        parts.push(expandReplacement(caps, replacement));
+        last = m.end;
+      }
+    }
+    if (last === 0 && parts.length === 0) {
+      return text;
+    }
+    if (last < text.byteLength) {
+      parts.push(text.slice(last, text.byteLength));
+    }
+    return join(parts, "");
+  }
+
+  replaceWith(text: string, replacer: (caps: Captures) => string): string {
+    const caps = this.captures(text);
+    if (caps === null) {
+      return text;
+    }
+    const m = caps.span(0);
+    if (m === null) {
+      return text;
+    }
+    return join([text.slice(0, m.start), replacer(caps), text.slice(m.end, text.byteLength)], "");
+  }
+
+  replaceAllWith(text: string, replacer: (caps: Captures) => string): string {
+    const parts: string[] = [];
+    let last: i32 = 0;
+    const it = this.capturesIter(text);
+    while (true) {
+      const caps = it.next();
+      if (caps === null) {
+        break;
+      }
+      const m = caps.span(0);
+      if (m === null) {
+        break;
+      }
+      if (m.start > last) {
+        parts.push(text.slice(last, m.start));
+      }
+      parts.push(replacer(caps));
+      last = m.end;
+    }
+    if (last === 0 && parts.length === 0) {
+      return text;
+    }
+    if (last < text.byteLength) {
+      parts.push(text.slice(last, text.byteLength));
+    }
+    return join(parts, "");
+  }
+
+  split(text: string): string[] {
+    const out: string[] = [];
+    let last: i32 = 0;
+    const it = this.findIter(text);
+    while (true) {
+      const m = it.next();
+      if (m === null) {
+        break;
+      }
+      out.push(text.slice(last, m.start));
+      last = m.end;
+    }
+    out.push(text.slice(last, text.byteLength));
+    return out;
+  }
+
+  splitN(text: string, limit: i32): string[] {
+    if (limit <= 0) {
+      return [];
+    }
+    if (limit === 1) {
+      return [text];
+    }
+    const out: string[] = [];
+    let last: i32 = 0;
+    const it = this.findIter(text);
+    while (out.length < limit - 1) {
+      const m = it.next();
+      if (m === null) {
+        break;
+      }
+      out.push(text.slice(last, m.start));
+      last = m.end;
+    }
+    out.push(text.slice(last, text.byteLength));
+    return out;
+  }
+}
+
+export function compile(pattern: string): Result<Regex, RegexError> {
+  return Regex.compile(pattern);
+}
+
+export function compileWith(pattern: string, options: RegexOptions): Result<Regex, RegexError> {
+  return Regex.compileWith(pattern, options);
+}
+
+function isRegexMeta(b: u8): bool {
+  switch (b) {
+    case 92u8, 46u8, 43u8, 42u8, 63u8, 40u8, 41u8, 124u8, 91u8, 93u8, 123u8, 125u8, 94u8, 36u8, 35u8, 38u8, 45u8, 126u8:
+      return true;
+    default:
+      return false;
+  }
+}
+
+export function escape(text: string): string {
+  const n = text.byteLength;
+  const parts: string[] = [];
+  let last: i32 = 0;
+  let i: i32 = 0;
+  while (i < n) {
+    if (isRegexMeta(byteAt(text, i))) {
+      if (i > last) {
+        parts.push(text.slice(last, i));
+      }
+      parts.push("\\");
+      last = i;
+    }
+    i++;
+  }
+  if (parts.length === 0) {
+    return text;
+  }
+  parts.push(text.slice(last, n));
+  return join(parts, "");
+}
