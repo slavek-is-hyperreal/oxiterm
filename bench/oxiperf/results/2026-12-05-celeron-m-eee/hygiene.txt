@@ -1,0 +1,19 @@
+started: 2026-12-05T16:36:15Z
+kernel: Linux 5.10.224-antix.1-486-smp i686
+gcc: gcc (Debian 12.2.0-14+deb12u1) 12.2.0; flags added by the harness wrapper: none
+loadavg: 0.49 0.87 0.58 1/104 19393
+cpu: Intel(R) Celeron(R) M processor          900MHz, 1 logical CPU(s), 897.837 MHz
+governor: none (no cpufreq driver)
+mem: MemTotal: 1013076 kB;MemAvailable: 821240 kB;SwapTotal: 1012732 kB;
+ac_online: 1 
+taskset: taskset -c 0
+ulimit -c: 0
+top processes before the run:
+%CPU %MEM COMMAND
+ 200  0.3 ps
+25.0  0.7 sshd
+ 9.0  0.3 bash
+ 0.7  0.3 conky
+ 0.6  1.1 Xorg
+finished: 2026-12-05T20:46:28Z
+loadavg at end: 1.01 1.05 1.12 1/104 26842
