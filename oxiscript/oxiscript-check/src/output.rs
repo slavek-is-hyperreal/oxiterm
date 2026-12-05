@@ -105,6 +105,12 @@ pub struct RecordSig {
     pub methods: Vec<(String, DefId)>,
     pub ctor: Option<DefId>,
     pub implements: Vec<Ty>,
+    /// Declared `implements Eq` / `HashEq<Self>` (or an interface extending `Eq<Self>`).
+    pub wants_eq: bool,
+    /// Compiler-derived `equals(other: Self): bool` (true when `wants_eq` and no user `equals`).
+    pub derived_eq: bool,
+    /// Compiler-derived `hash(): u64` (true when `implements Hash`/`HashEq` and no user `hash`).
+    pub derived_hash: bool,
     /// For union variants: the discriminant field name and value.
     pub discr: Option<(String, Discr)>,
 }
@@ -124,6 +130,10 @@ pub struct UnionSig {
     /// `string`, `i32` or `bool`: the type of reading `u.kind`.
     pub discr_ty: Ty,
     pub variants: Vec<UnionVariant>,
+    pub implements: Vec<Ty>,
+    pub wants_eq: bool,
+    pub derived_eq: bool,
+    pub derived_hash: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -162,6 +172,8 @@ pub struct IfaceMethod {
 pub struct IfaceSig {
     /// Own methods plus those of `extends` interfaces (flattened, own first).
     pub methods: Vec<IfaceMethod>,
+    /// Interfaces extended directly or transitively (resolved with this interface's args).
+    pub extends: Vec<Ty>,
 }
 
 #[derive(Clone, Debug)]
@@ -195,6 +207,7 @@ pub enum Builtin {
     ArraySome,
     ArrayEvery,
     ArrayConcat,
+    ArrayClone,
     StrByteLength,
     StrBytes,
     StrChars,
@@ -217,6 +230,10 @@ pub enum Builtin {
     PrimHash,
     /// Value equality on primitives and `string` (satisfies `Eq<Self>`).
     PrimEquals,
+    /// Compiler-derived structural `equals(other: Self): bool` on `struct`/`union`.
+    DerivedEquals,
+    /// Compiler-derived structural `hash(): u64` on `struct`/`union`.
+    DerivedHash,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

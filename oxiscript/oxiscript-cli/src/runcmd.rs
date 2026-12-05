@@ -39,7 +39,7 @@ pub struct Args {
 }
 
 /// Plain-English reason for a stop id from the runtime.
-fn explain(reason: &str) -> &'static str {
+pub(crate) fn explain(reason: &str) -> &'static str {
     match reason {
         "overflow" => "an integer operation overflowed (use `+%` to wrap or `+|` to saturate)",
         "div_by_zero" => "division by zero",

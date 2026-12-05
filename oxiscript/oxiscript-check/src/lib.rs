@@ -121,6 +121,9 @@ pub const PRELUDE_SRC: &str = "\
 type Result<T, E> = { kind: \"ok\"; value: T } | { kind: \"err\"; error: E };
 function Ok<T, E>(value: T): Result<T, E> { return { kind: \"ok\", value }; }
 function Err<T, E>(error: E): Result<T, E> { return { kind: \"err\", error }; }
+interface Hash { hash(): u64; }
+interface Eq<T> { equals(other: T): bool; }
+interface HashEq<T> extends Hash, Eq<T> {}
 ";
 
 /// Options for a check.

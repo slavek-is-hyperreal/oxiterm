@@ -858,3 +858,41 @@ export function removeAt<T>(xs: T[], i: i32): Result<T, string> {
   xs.pop();
   return Ok(removed);
 }
+
+// -----------------------------------------------------------------------------
+// Property laws
+// -----------------------------------------------------------------------------
+
+law is_empty_matches_length(xs: i32[]) {
+  isEmpty(xs) === (xs.length === 0)
+}
+
+law first_last_array_matches_ends(xs: i32[]) {
+  const f = first(xs);
+  const l = last(xs);
+  xs.length === 0 ? (f === null && l === null) : (f === xs[0] && l === xs[xs.length - 1])
+}
+
+law first_last_singleton(x: i32) {
+  const xs: i32[] = [x];
+  first(xs) === x && last(xs) === x
+}
+
+export function clone<T>(xs: T[]): T[] {
+  return xs.clone();
+}
+
+export function equals<T extends Eq<T>>(a: T[], b: T[]): bool {
+  if (a.length !== b.length) {
+    return false;
+  }
+  const n = a.length;
+  let i: i32 = 0;
+  while (i < n) {
+    if (!a[i].equals(b[i])) {
+      return false;
+    }
+    i++;
+  }
+  return true;
+}

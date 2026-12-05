@@ -46,7 +46,7 @@ Stages: 8.0, 8.Perf, 8.Lab, 8.Bench, 8.2b, 8.2c
 
 ### Narzędzia dla programistów
 Wiersz poleceń, obsługa edytorów i narzędzia testowe.
-Stages: 8.D0, 8.Run, 8.Rel, 8.S2, 8.D1, 8.D2, 8.S4a, 8.S4b, 8.S4c, 8.Mig, 8.Pub, 8.Sec, 8.Lim2, 8.Msg, 8.Fuzz
+Stages: 8.D0, 8.Run, 8.Rel, 8.S2, 8.D1, 8.D2, 8.S4a, 8.S4b, 8.S4c, 8.S4d, 8.Mig, 8.Pub, 8.Sec, 8.Lim2, 8.Msg, 8.Fuzz
 
 ### Współpraca z OxiUI i innym kodem
 Używanie OxiScriptu wewnątrz stron OxiUI i wywoływanie kodu napisanego w innych językach.
@@ -109,6 +109,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.S4a | Testy własności | Piszesz regułę, która zawsze musi być prawdziwa (prawo), a narzędzie sprawdza ją na wielu wygenerowanych danych i upraszcza przypadki, w których zawodzi. |
 | 8.S4b | Raport o umiejscowieniu | Raport mówiący, gdzie działa każda część programu i dlaczego została albo nie została przyspieszona, ze stałymi kodami przyczyn. |
 | 8.S4c | Wzorce błędów | Kompilator szuka w programie znanych kształtów błędów, poznanych na błędach znalezionych w samym projekcie. |
+| 8.S4d | Prawa jako umowa z AI | Mówisz zwykłymi słowami, czego chcesz; AI pisze kod z prawami, tłumaczy każde prawo na zwykły język i pyta, czy dobrze Cię zrozumiało; zatwierdzasz reguły, a nie kod, a narzędzie sprawdza kod względem nich. |
 | 8.N | Biblioteki Rusta | Importowanie bibliotek napisanych w Ruście i wywoływanie ich z OxiScriptu, z wygenerowanymi powiązaniami. |
 | 8.Bench | Testy szybkości | Zestaw, który mierzy, jak szybko działają programy w OxiScripcie, i porównuje je z innymi językami. |
 | 8.2b | Kompilacja wydaniowa | Kompiluje programy z góry do kodu maszynowego albo do C dla maleńkich płytek, zamiast je interpretować. |

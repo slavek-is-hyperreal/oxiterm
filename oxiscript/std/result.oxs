@@ -130,3 +130,22 @@ export function all<T, E>(rs: Result<T, E>[]): Result<T[], E> {
   }
   return Ok(out);
 }
+
+// -----------------------------------------------------------------------------
+// Property laws
+// -----------------------------------------------------------------------------
+
+law result_ok_err_exclusive(r: Result<i32, string>) {
+  isOk(r) !== isErr(r)
+}
+
+law result_unwrap_or_matches(r: Result<i32, string>, fallback: i32) {
+  let ok = false;
+  switch (r.kind) {
+    case "ok":
+      ok = unwrapOr(r, fallback) === r.value;
+    case "err":
+      ok = unwrapOr(r, fallback) === fallback;
+  }
+  ok
+}

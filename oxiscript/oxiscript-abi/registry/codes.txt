@@ -330,6 +330,13 @@ title Invalid operand type
 message operator `{op}` cannot be applied to type `{ty}`
 fix Use a value of a type the operator supports.
 
+code OXS-E0129
+severity error
+phase check
+title Cannot derive Hash for float field
+message cannot derive `Hash` for `{ty}`: field `{field}` has floating-point type `{field_ty}` (floats have `NaN !== NaN` and cannot safely key a `Map` or `Set`)
+fix Write `hash()` and `equals()` by hand (for example canonicalising `-0.0` and `NaN` with `bitsOf` from `std/math`), or use `implements Eq` instead of `Hash` / `HashEq`.
+
 code OXS-E0300
 severity error
 phase check
@@ -679,6 +686,13 @@ phase law
 title Law not proven
 message law `{law}` could not be proven automatically and was only tested
 fix Add hints or lemmas next to the law, or accept the tested level outside the safety profile.
+
+code OXS-L0003
+severity warning
+phase law
+title Law precondition starved
+message {detail}
+fix Make the `when` precondition easier to satisfy or state the input with a narrower type; a law that tests few cases proves little.
 
 code OXS-P0101
 severity note

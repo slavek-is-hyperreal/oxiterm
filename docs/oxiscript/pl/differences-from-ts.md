@@ -91,7 +91,7 @@ Poszerzenie całkowitego `a / b` lub `a * b` nadal liczy działanie w wąskim ty
 Jest jedna równość i żadnego rzutowania, więc `==` nie istnieje.
 
 - `==` jest błędem ([`OXS-E0005`](/reference/codes/OXS-E0005/)). Pewnie i tak piszesz `===`.
-- `===` nie jest zdefiniowane dla struktur, tablic i unii: porównuj ich pola.
+- Klasy porównują tożsamość referencji (`===`). Struktury i unie z dyskryminatorem dostają strukturalne `===` oraz generowane `equals`/`hash` po dopisaniu `implements Eq` (lub `HashEq`); bez tego `===` zgłasza [`OXS-E0110`](/reference/codes/OXS-E0110/). Tablice używają `equals(a, b)` z `std/array`.
 
 :::compare
 ```ts

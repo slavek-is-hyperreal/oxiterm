@@ -304,7 +304,8 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         let ExprKind::Member { obj, .. } = &c.kind else { return Opnd::void() };
         let name = self.lw.ck.ifaces[&iface].methods[index as usize].name.clone();
         let ot = self.ty_of(strip(obj).id);
-        let TyKind::Adt(owner, oargs) = self.kind(ot) else {
+        let norm_ot = self.lw.canonical_eq_ty(ot);
+        let TyKind::Adt(owner, oargs) = self.kind(norm_ot) else {
             if matches!(self.kind(ot), TyKind::Num(_) | TyKind::Bool | TyKind::Str) {
                 if name == "hash" && args.is_empty() {
                     let recv = self.expr(obj);
@@ -333,29 +334,61 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             return Opnd::void();
         };
         let oargs: Vec<Ty> = oargs.to_vec();
-        let Some(&(_, md)) = self.lw.ck.records.get(&owner).and_then(|r| r.methods.iter().find(|(n, _)| *n == name)) else {
-            self.unsupported("a missing method of the bound's implementation", e.span);
-            return Opnd::void();
-        };
-        let sig = self.lw.ck.fns[&md].clone();
-        let map: Vec<(ParamId, Ty)> = sig.tparams.iter().copied().zip(oargs.iter().copied()).collect();
-        let ptys: Vec<Ty> = sig.params.iter().map(|p| self.lw.subst(p.ty, &map)).collect();
-        let ret = self.lw.subst(sig.ret, &map);
-        let sym = self.lw.fn_sym(md, oargs);
-        if sig.mutating {
-            self.unsupported("a `mutating` method called through an interface bound", e.span);
-            return Opnd::void();
+        if let Some(&(_, md)) = self.lw.ck.records.get(&owner).and_then(|r| r.methods.iter().find(|(n, _)| *n == name)) {
+            let sig = self.lw.ck.fns[&md].clone();
+            let map: Vec<(ParamId, Ty)> = sig.tparams.iter().copied().zip(oargs.iter().copied()).collect();
+            let ptys: Vec<Ty> = sig.params.iter().map(|p| self.lw.subst(p.ty, &map)).collect();
+            let ret = self.lw.subst(sig.ret, &map);
+            let sym = self.lw.fn_sym(md, oargs);
+            if sig.mutating {
+                self.unsupported("a `mutating` method called through an interface bound", e.span);
+                return Opnd::void();
+            }
+            let recv = self.expr(obj);
+            self.hold(recv);
+            let ops = self.eval_args(e, Some(md), args, &ptys, &map);
+            let mut argv: Vec<ValueId> = recv.v.into_iter().collect();
+            argv.extend(ops.iter().filter_map(|o| o.v));
+            let r = self.emit_call_result(sym, argv, ret);
+            self.finish_args(&ops);
+            self.unhold(recv);
+            self.drop_o(recv);
+            return r;
         }
-        let recv = self.expr(obj);
-        self.hold(recv);
-        let ops = self.eval_args(e, Some(md), args, &ptys, &map);
-        let mut argv: Vec<ValueId> = recv.v.into_iter().collect();
-        argv.extend(ops.iter().filter_map(|o| o.v));
-        let r = self.emit_call_result(sym, argv, ret);
-        self.finish_args(&ops);
-        self.unhold(recv);
-        self.drop_o(recv);
-        r
+        let is_derived_eq = name == "equals"
+            && args.len() == 1
+            && (self.lw.ck.records.get(&owner).is_some_and(|r| r.derived_eq)
+                || self.lw.ck.unions.get(&owner).is_some_and(|u| u.derived_eq));
+        if is_derived_eq {
+            let recv = self.expr(obj);
+            let Some(rv) = recv.v else { return Opnd::void() };
+            self.hold(recv);
+            let other = self.expr(&args[0]);
+            self.hold(other);
+            let sym = self.lw.ensure_derived_eq(norm_ot);
+            let r = self.fb.emit1(Op::Call { callee: sym, args: vec![rv, other.val()] }, It::Bool);
+            self.unhold(other);
+            self.drop_o(other);
+            self.unhold(recv);
+            self.drop_o(recv);
+            return Opnd::borrowed(r);
+        }
+        let is_derived_hash = name == "hash"
+            && args.is_empty()
+            && (self.lw.ck.records.get(&owner).is_some_and(|r| r.derived_hash)
+                || self.lw.ck.unions.get(&owner).is_some_and(|u| u.derived_hash));
+        if is_derived_hash {
+            let recv = self.expr(obj);
+            let Some(rv) = recv.v else { return Opnd::void() };
+            self.hold(recv);
+            let sym = self.lw.ensure_derived_hash(norm_ot);
+            let r = self.fb.emit1(Op::Call { callee: sym, args: vec![rv] }, It::U64);
+            self.unhold(recv);
+            self.drop_o(recv);
+            return Opnd::borrowed(r);
+        }
+        self.unsupported("a missing method of the bound's implementation", e.span);
+        Opnd::void()
     }
 
     // ------------------------------------------------------------------ closures
@@ -1072,6 +1105,10 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 self.drop_o(o);
                 Opnd::owned(r)
             }
+            Builtin::ArrayClone => {
+                let r = self.fb.emit1(Op::Clone { obj: rv }, self.fb.ty(rv).clone());
+                Opnd::owned(r)
+            }
             Builtin::StrSlice => {
                 let lo = self.expr(&args[0]);
                 let hi = self.expr(&args[1]);
@@ -1135,6 +1172,22 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 self.unhold(other);
                 self.drop_o(other);
                 r
+            }
+            Builtin::DerivedHash => {
+                let oty = self.ty_of(strip(obj).id);
+                let sym = self.lw.ensure_derived_hash(oty);
+                let r = self.fb.emit1(Op::Call { callee: sym, args: vec![rv] }, It::U64);
+                Opnd::borrowed(r)
+            }
+            Builtin::DerivedEquals => {
+                let oty = self.ty_of(strip(obj).id);
+                let other = self.expr(&args[0]);
+                self.hold(other);
+                let sym = self.lw.ensure_derived_eq(oty);
+                let r = self.fb.emit1(Op::Call { callee: sym, args: vec![rv, other.val()] }, It::Bool);
+                self.unhold(other);
+                self.drop_o(other);
+                Opnd::borrowed(r)
             }
             _ => {
                 self.unsupported("this builtin", e.span);

@@ -166,6 +166,11 @@ pub const EXAMPLES: &[(&str, &str, &str)] = &[
         "export function f(a: i32): i32 {\n  return -a;\n}\n",
     ),
     (
+        "OXS-E0129",
+        "struct Pt implements HashEq {\n  x: f64;\n  y: f64;\n}\n",
+        "struct Pt implements Eq {\n  x: f64;\n  y: f64;\n}\n",
+    ),
+    (
         "OXS-E0300",
         "export function half(x: number): number {\n  return x / 2;\n}\n",
         "export function half(x: f64): f64 {\n  return x / 2.0;\n}\n",

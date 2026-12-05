@@ -209,6 +209,7 @@ fn build() -> Module {
         ItemKind::TypeAlias(TypeAliasDecl {
             name,
             type_params: vec![],
+            implements: vec![],
             ty: union,
         }),
     ));

@@ -80,14 +80,19 @@ impl<'a> Checker<'a> {
     // ---- types ------------------------------------------------------------
 
     pub fn lower_type(&mut self, t: &'a TypeExpr) -> Ty {
-        let r = self.lower_type_inner(t, false);
+        let r = self.lower_type_inner(t, false, None);
         self.check_overflow(t.span);
         r
     }
 
     /// A type that may name an interface (bounds, `implements`, `extends`).
     pub fn lower_bound_type(&mut self, t: &'a TypeExpr) -> Ty {
-        self.lower_type_inner(t, true)
+        self.lower_type_inner(t, true, None)
+    }
+
+    /// Like [`Self::lower_bound_type`], defaulting bare `Eq` / `HashEq` to `Eq<self_ty>` / `HashEq<self_ty>`.
+    pub fn lower_bound_type_with_self(&mut self, t: &'a TypeExpr, self_ty: Option<Ty>) -> Ty {
+        self.lower_type_inner(t, true, self_ty)
     }
 
     pub fn check_overflow(&mut self, span: Span) {
@@ -101,24 +106,24 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn lower_type_inner(&mut self, t: &'a TypeExpr, iface_ok: bool) -> Ty {
+    fn lower_type_inner(&mut self, t: &'a TypeExpr, iface_ok: bool, self_ty: Option<Ty>) -> Ty {
         self.depth += 1;
         if self.depth > MAX_EXPR_DEPTH {
             self.depth -= 1;
             self.err("OXS-E0113", t.span, &[("detail", "type is nested too deeply")]);
             return ERROR;
         }
-        let r = self.lower_type_body(t, iface_ok);
+        let r = self.lower_type_body(t, iface_ok, self_ty);
         self.depth -= 1;
         r
     }
 
-    fn lower_type_body(&mut self, t: &'a TypeExpr, iface_ok: bool) -> Ty {
+    fn lower_type_body(&mut self, t: &'a TypeExpr, iface_ok: bool, self_ty: Option<Ty>) -> Ty {
         match &t.kind {
-            TypeExprKind::Paren(i) => self.lower_type_inner(i, iface_ok),
+            TypeExprKind::Paren(i) => self.lower_type_inner(i, iface_ok, self_ty),
             TypeExprKind::Null => NULL,
             TypeExprKind::Array(e) => {
-                let et = self.lower_type_inner(e, false);
+                let et = self.lower_type_inner(e, false, None);
                 if et == VOID || et == NEVER {
                     self.err("OXS-E0115", t.span, &[("detail", "arrays of `void` or `never` are not allowed")]);
                     return ERROR;
@@ -126,8 +131,8 @@ impl<'a> Checker<'a> {
                 self.tys.array(et)
             }
             TypeExprKind::Fn { params, ret } => {
-                let ps: Vec<Ty> = params.iter().map(|p| self.lower_type_inner(&p.ty, false)).collect();
-                let r = self.lower_type_inner(ret, false);
+                let ps: Vec<Ty> = params.iter().map(|p| self.lower_type_inner(&p.ty, false, None)).collect();
+                let r = self.lower_type_inner(ret, false, None);
                 self.tys.func(&ps, r)
             }
             TypeExprKind::Lit(_) => {
@@ -150,7 +155,7 @@ impl<'a> Checker<'a> {
                 let mut nonnull: Vec<Ty> = Vec::new();
                 let mut has_null = false;
                 for m in ms {
-                    let mt = self.lower_type_inner(m, false);
+                    let mt = self.lower_type_inner(m, false, None);
                     if mt == NULL {
                         has_null = true;
                     } else if mt != ERROR {
@@ -178,7 +183,7 @@ impl<'a> Checker<'a> {
                 );
                 ERROR
             }
-            TypeExprKind::Path { segments, args } => self.lower_path_type(t, segments, args, iface_ok),
+            TypeExprKind::Path { segments, args } => self.lower_path_type(t, segments, args, iface_ok, self_ty),
         }
     }
 
@@ -188,6 +193,7 @@ impl<'a> Checker<'a> {
         segments: &'a [Ident],
         args: &'a [TypeExpr],
         iface_ok: bool,
+        self_ty: Option<Ty>,
     ) -> Ty {
         // resolve to a binding
         let first = &segments[0];
@@ -219,7 +225,7 @@ impl<'a> Checker<'a> {
             self.err("OXS-E0300", first.span, &[("name", &first.name)]);
             return ERROR;
         };
-        let argtys: Vec<Ty> = args.iter().map(|a| self.lower_type_inner(a, false)).collect();
+        let mut argtys: Vec<Ty> = args.iter().map(|a| self.lower_type_inner(a, false, None)).collect();
         if argtys.contains(&ERROR) {
             return ERROR;
         }
@@ -259,7 +265,20 @@ impl<'a> Checker<'a> {
                 self.tys.mk(TyKind::Param(p))
             }
             Binding::Local(_) | Binding::BuiltinFn(_) => ERROR,
-            Binding::Def(d) => self.type_of_def(d, argtys, t.span, iface_ok),
+            Binding::Def(d) => {
+                if iface_ok && argtys.is_empty() && self.kind_of(d) == DefKind::Interface {
+                    let info = &self.defs[d.0 as usize].info;
+                    let is_builtin_eq = (info.module as usize == self.prelude || self.mods[info.module as usize].is_std)
+                        && matches!(info.name.as_str(), "Eq" | "HashEq")
+                        && info.tparams.len() == 1;
+                    if is_builtin_eq {
+                        if let Some(st) = self_ty {
+                            argtys.push(st);
+                        }
+                    }
+                }
+                self.type_of_def(d, argtys, t.span, iface_ok)
+            }
         }
     }
 
@@ -341,13 +360,18 @@ impl<'a> Checker<'a> {
 
     /// Verify queued `T extends I` constraints of generic type applications.
     pub fn flush_bounds(&mut self) {
-        let pend = std::mem::take(&mut self.pending_bounds);
-        for (d, args, span, m) in pend {
-            let saved = self.cm;
-            self.cm = m;
-            let tps = self.defs[d.0 as usize].info.tparams.clone();
-            self.check_bounds(&tps, &args, span);
-            self.cm = saved;
+        while !self.pending_bounds.is_empty() {
+            let pend = std::mem::take(&mut self.pending_bounds);
+            for (d, args, span, m) in pend {
+                let saved = self.cm;
+                self.cm = m;
+                let tps = self.defs[d.0 as usize].info.tparams.clone();
+                let ok = self.check_bounds(&tps, &args, span);
+                if ok {
+                    self.check_derived_instantiation(d, &args, span);
+                }
+                self.cm = saved;
+            }
         }
     }
 
@@ -453,8 +477,18 @@ impl<'a> Checker<'a> {
             .collect()
     }
 
-    /// Signature `(params, ret, mutating)` of a method of a struct/class type (or a primitive/string builtin), instantiated.
+    /// Signature `(params, ret, mutating)` of a method of a struct/class/union type (or a primitive/string builtin), instantiated.
     pub fn find_method_sig(&mut self, t: Ty, name: &str) -> Option<(Vec<Ty>, Ty, bool)> {
+        if let Some((u, uargs, _)) = self.union_view(t) {
+            self.ensure_union(u);
+            let sig = self.unions.get(&u)?;
+            let ut = self.tys.adt(u, &uargs);
+            return match name {
+                "equals" if sig.derived_eq => Some((vec![ut], BOOL, false)),
+                "hash" if sig.derived_hash => Some((vec![], num(NumTy::U64), false)),
+                _ => None,
+            };
+        }
         let TyKind::Adt(d, args) = self.tys.kind(t).clone() else {
             if matches!(self.tys.kind(t), TyKind::Num(_) | TyKind::Bool | TyKind::Str) {
                 if let Some(crate::calls::MemberOut::Callable(c, _)) = self.builtin_member(t, name) {
@@ -469,17 +503,26 @@ impl<'a> Checker<'a> {
             return None;
         }
         self.ensure_record(d);
-        let rec = self.records.get(&d)?;
-        let (_, m) = rec.methods.iter().find(|(n, _)| n == name).cloned()?;
-        self.ensure_fn(m);
-        let sig = self.fns.get(&m)?.clone();
-        if sig.private || sig.is_static || !sig.tparams.is_empty() && sig.tparams.len() > args.len() {
-            return None;
+        let rec = self.records.get(&d)?.clone();
+        if let Some((_, m)) = rec.methods.iter().find(|(n, _)| n == name).cloned() {
+            self.ensure_fn(m);
+            let sig = self.fns.get(&m)?.clone();
+            if sig.private || sig.is_static || !sig.tparams.is_empty() && sig.tparams.len() > args.len() {
+                return None;
+            }
+            let tps = self.defs[d.0 as usize].info.tparams.clone();
+            let map: Vec<(ParamId, Ty)> = tps.into_iter().zip(args.iter().copied()).collect();
+            let ps = sig.params.iter().map(|p| self.tys.subst(p.ty, &map)).collect();
+            let r = self.tys.subst(sig.ret, &map);
+            return Some((ps, r, sig.mutating));
         }
-        let tps = self.defs[d.0 as usize].info.tparams.clone();
-        let map: Vec<(ParamId, Ty)> = tps.into_iter().zip(args.iter().copied()).collect();
-        let ps = sig.params.iter().map(|p| self.tys.subst(p.ty, &map)).collect();
-        let r = self.tys.subst(sig.ret, &map);
-        Some((ps, r, sig.mutating))
+        if !rec.is_class {
+            match name {
+                "equals" if rec.derived_eq => return Some((vec![t], BOOL, false)),
+                "hash" if rec.derived_hash => return Some((vec![], num(NumTy::U64), false)),
+                _ => {}
+            }
+        }
+        None
     }
 }

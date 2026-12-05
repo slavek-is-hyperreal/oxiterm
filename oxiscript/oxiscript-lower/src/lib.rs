@@ -78,11 +78,13 @@
 
 mod call;
 mod ctx;
+mod derive;
 mod driver;
 mod expr;
 mod fb;
 mod fx;
 mod helpers;
+pub mod laws;
 mod place;
 mod stmt;
 mod switch;
@@ -92,6 +94,7 @@ use oxiscript_syntax::Span;
 use std::fmt;
 
 pub use driver::{compile_program, compile_source, compile_source_with_notes, lower, lower_full, lower_with, lower_with_budget, CompileOutput, Lowered, Options};
+pub use laws::{compile_laws_program, compile_laws_source, LawMeta, LawParam, LawTypeId, LawTypeNode, LawTypeTable, LawVariant, LawsCompiled};
 
 /// A lowering (or pipeline) diagnostic. `code` is a registry code (`OXS-E07xx` for the
 /// lowering itself; check and code generator codes are passed through).

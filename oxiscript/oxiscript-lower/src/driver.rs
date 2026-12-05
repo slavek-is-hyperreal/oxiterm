@@ -88,7 +88,7 @@ pub struct Lowered {
     pub instantiations: usize,
 }
 
-fn check_diags(ck: &Checked) -> Diagnostics {
+pub(crate) fn check_diags(ck: &Checked) -> Diagnostics {
     Diagnostics(
         ck.errors()
             .map(|d| Diagnostic::new(d.code, d.message.clone(), Some(d.span)))
@@ -134,6 +134,22 @@ pub fn lower_with_budget(
 }
 
 impl<'c, 'a> Lw<'c, 'a> {
+    /// Drain the queued function/method/constructor lowering worklist.
+    pub(crate) fn drain_jobs(&mut self) {
+        while let Some(job) = self.jobs.pop_front() {
+            if self.diags.len() >= 100 || self.budget_hit {
+                break;
+            }
+            match job {
+                Job::Fn { def, targs, sym } => {
+                    if let Some(f) = self.lower_fn_job(def, targs, &sym) {
+                        self.out.funcs.push(f);
+                    }
+                }
+            }
+        }
+    }
+
     fn run(&mut self) -> Result<Lowered, Diagnostics> {
         // module initialisers first: they queue the functions they call
         let init = self.lower_init();
@@ -157,18 +173,7 @@ impl<'c, 'a> Lw<'c, 'a> {
             self.queue_all_roots();
         }
         // statics and classes without explicit constructors are lowered on demand; run the worklist
-        while let Some(job) = self.jobs.pop_front() {
-            if self.diags.len() >= 100 || self.budget_hit {
-                break;
-            }
-            match job {
-                Job::Fn { def, targs, sym } => {
-                    if let Some(f) = self.lower_fn_job(def, targs, &sym) {
-                        self.out.funcs.push(f);
-                    }
-                }
-            }
-        }
+        self.drain_jobs();
         if !self.diags.is_empty() {
             return Err(Diagnostics(std::mem::take(&mut self.diags)));
         }
@@ -284,7 +289,7 @@ impl<'c, 'a> Lw<'c, 'a> {
 
     // ------------------------------------------------------------------ initialisers
 
-    fn lower_init(&mut self) -> ir::Func {
+    pub(crate) fn lower_init(&mut self) -> ir::Func {
         let order: Vec<u32> = self.ck.order.clone();
         let mut fx = Fx::new(self, "init.globals", 0, Vec::new());
         for m in order {
@@ -640,7 +645,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
 
 // ------------------------------------------------------------------------------ pipeline
 
-fn convert_wasm(d: &oxiscript_wasm::Diagnostics) -> Diagnostics {
+pub(crate) fn convert_wasm(d: &oxiscript_wasm::Diagnostics) -> Diagnostics {
     Diagnostics(
         d.0.iter()
             .map(|x| Diagnostic::new(x.code, x.to_string(), None))

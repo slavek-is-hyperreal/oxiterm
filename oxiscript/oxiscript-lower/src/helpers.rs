@@ -375,6 +375,22 @@ done:
 }
 "#;
 
+const HASH_COMBINE: &str = r#"
+func @lw.hash_combine(%seed: u64, %val: u64) -> u64 {
+entry:
+  %c1: u64 = const 11400714819323198485
+  %c6: u64 = const 6
+  %c2: u64 = const 2
+  %s1: u64 = shl.wrap %seed, %c6
+  %s2: u64 = shr.wrap %seed, %c2
+  %t1: u64 = add.wrap %val, %c1
+  %t2: u64 = add.wrap %t1, %s1
+  %t3: u64 = add.wrap %t2, %s2
+  %r: u64 = xor %seed, %t3
+  ret %r
+}
+"#;
+
 const FMOD_F64: &str = r#"
 func @lw.fmod_f64(%x: f64, %y: f64) -> f64 {
 entry:
@@ -637,6 +653,7 @@ impl<'c, 'a> Lw<'c, 'a> {
             "range" => ("lw.range", RANGE, &[]),
             "hash_u64" => ("lw.hash_u64", HASH_U64, &[]),
             "hash_str" => ("lw.hash_str", HASH_STR, &[]),
+            "hash_combine" => ("lw.hash_combine", HASH_COMBINE, &[]),
             "fmod_f64" => ("lw.fmod_f64", FMOD_F64, &[]),
             "fmod_f32" => ("lw.fmod_f32", FMOD_F32, &[]),
             other => panic!("unknown helper {other}"),

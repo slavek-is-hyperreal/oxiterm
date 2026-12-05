@@ -4,14 +4,14 @@ Stage `8.Std v0`. All standard-library modules are bundled into the toolchain at
 
 ## Module resolution and `@intrinsic`
 
-* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`, `std/csv`, `std/encoding`, `std/random`.
+* Available modules: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, `std/date`, `std/csv`, `std/encoding`, `std/random`, `std/regex`, `std/js`, `std/json`.
 * Importing an unknown `std/...` module reports `OXS-E0302` with the list of available standard-library modules.
 * User projects cannot shadow `std/...` modules.
 * **Compiler intrinsics (`@intrinsic("name")`):** functions in bundled `std/*.oxs` files that map 1:1 to OxiIR/Wasm instructions (`abs`, `sqrt`, `floor`, `ceil`, `trunc`, `nearest`, `min`, `max`, `clz`, `ctz`, `popcnt`, `bitcast`, `str_byte`, `str_cmp`, `str_from_utf8`) are marked `@intrinsic("...")`. The checker accepts `@intrinsic` **only** inside bundled `std` modules; using `@intrinsic` in user code is rejected with `OXS-E0123`.
 
 ## Built-in members (always available without imports)
 
-* **Arrays `T[]`:** `length`, `push(v)`, `pop()` (`T | null`), `map(f)`, `filter(f)`, `reduce(f, init)`, `forEach(f)`, `slice(lo, hi)`, `some(f)`, `every(f)`, `concat(other)`
+* **Arrays `T[]`:** `length`, `push(v)`, `pop()` (`T | null`), `map(f)`, `filter(f)`, `reduce(f, init)`, `forEach(f)`, `slice(lo, hi)`, `some(f)`, `every(f)`, `concat(other)`, `clone()`
 * **Strings `string`:** `byteLength`, `bytes()`, `chars()`, `slice(lo, hi)`, `startsWith(p)`, `endsWith(p)`, `includes(p)`, `indexOf(p)`, `hash()` (`u64`), `equals(other)` (`bool`)
 * **Numbers (`i8..u64`, `f32`, `f64`):** `toString()` (floats print the shortest decimal that parses back to the same bits via Rust `{:?}` with trailing `.0` stripped, switching to scientific notation when $0 < |x| < 10^{-4}$ or $|x| \ge 10^{16}$; see "Number text" in grammar.md 1.2), `wrapping<T>()`, `saturating<T>()`, `hash()` (`u64`), `equals(other)` (`bool`)
 * **Booleans `bool`:** `toString()`, `hash()` (`u64`), `equals(other)` (`bool`)
@@ -239,6 +239,8 @@ Stable deterministic merge sort, searching, reversing, and joining.
 * `flatMap<T, U>(xs: T[], f: (x: T) => U[]): U[]` — maps and flattens one level.
 * `insertAt<T>(xs: T[], i: i32, v: T): Result<void, string>` — inserts `v` at index `i` (`0..=xs.length`) in place, returning `Err` if `i` is out of range.
 * `removeAt<T>(xs: T[], i: i32): Result<T, string>` — removes and returns the element at index `i` (`0..xs.length`) in place, returning `Err` if `i` is out of range (uses `Result` rather than `T | null` so `(U | null)[]` elements equal to `null` remain distinguishable from out-of-bounds errors).
+* `clone<T>(xs: T[]): T[]` — shallow copy of `xs` (same as `xs.clone()`).
+* `equals<T extends Eq<T>>(a: T[], b: T[]): bool` — element-wise equality (`a.length === b.length` and `a[i].equals(b[i])` for every index; visibly $O(n)$, uses `Eq<T>` so `f32`/`f64` follow SameValueZero).
 
 ### Practical fuel costs (`std/array`)
 
@@ -308,6 +310,7 @@ Deterministic open-addressing hash collections (`Map<K, V>` and `Set<T>`) with e
 * `interface Eq<T> { equals(other: T): bool; }`
 * `interface HashEq<T> extends Hash, Eq<T> {}`
 * `hashCombine(seed: u64, value: u64): u64` — mixes two 64-bit hashes for composite structs/classes.
+* **Compiler-derived `Eq` / `Hash` / `HashEq`:** a `struct` or discriminated `union` that declares `implements Eq` or `implements HashEq` (and does not write `equals`/`hash` by hand) gets them generated field by field; float fields (`f32`/`f64`) are allowed for `Eq` (with IEEE `===` semantics) but rejected for derived `Hash` (`OXS-E0129`).
 * All primitive numeric types (`i8..u64`, `f32`, `f64`), `bool`, and `string` natively provide `.hash(): u64` and `.equals(other): bool` satisfying `HashEq<Self>`:
   * Integers, `bool`, and `string`: `.equals(other)` matches `===`, and `.hash()` is consistent with `===`.
   * Floats (`f32`, `f64`): `.equals(other)` uses **SameValueZero** (matching JS `Map`/`Set`: `NaN.equals(NaN)` is `true` for all NaN bit patterns, and `(-0.0).equals(0.0)` is `true`). `.hash()` canonicalises `-0.0` to `+0.0` and all NaNs to the canonical quiet NaN bit pattern, so `a.equals(b)` always implies `a.hash() === b.hash()` (asserted by laws in `std/collections.oxs`).
@@ -526,6 +529,69 @@ export function summarizeCsv(): Result<string, string> {
 }
 ```
 
+## `std/json`
+
+Strict RFC 8259 JSON parser, validator, serializer, and value helpers in pure OxiScript (single-pass scanning with iterative container stacks so deep nesting never overflows the Wasm call stack).
+
+### Types & options
+
+* `JsonValue` — discriminated union preserving exact 64-bit integers separately from IEEE-754 `f64` floats:
+  * `{ kind: "null" }`
+  * `{ kind: "bool"; value: bool }`
+  * `{ kind: "int"; value: i64 }` (exact integer tokens in `[-9223372036854775808, 9223372036854775807]`, except `-0` which parses as `{ kind: "float"; value: -0.0 }`; integer tokens outside `i64` range promote to `{ kind: "float" }` up to `f64::MAX`, or fail with `NumberOverflow`)
+  * `{ kind: "float"; value: f64 }` (correctly rounded via Clinger fast path and `std/string.parseFloat` Eisel-Lemire + exact `BigUint` fallback)
+  * `{ kind: "string"; value: string }`
+  * `{ kind: "array"; items: JsonValue[] }`
+  * `{ kind: "object"; entries: Map<string, JsonValue> }` (insertion-ordered `Map` from `std/collections`)
+* `enum DuplicateKeys { LastWins, FirstWins, Error }` — object key collision policy (`LastWins` by default).
+* `struct ParseOptions { maxDepth: i32; duplicateKeys: DuplicateKeys; }` and `defaultOptions(): ParseOptions` (`maxDepth: 128`, `duplicateKeys: DuplicateKeys.LastWins`).
+* `enum JsonErrorCode` — `UnexpectedEof`, `UnexpectedToken`, `TrailingData`, `InvalidNumber`, `NumberOverflow`, `InvalidEscape`, `InvalidSurrogate`, `UnescapedControlChar`, `InvalidUtf8`, `DepthExceeded`, `DuplicateKey`, `InvalidOptions`.
+* `struct JsonError { code: JsonErrorCode; message: string; offset: i32; line: i32; col: i32; }` — 0-based UTF-8 byte `offset` and 1-based `line` and Unicode scalar `col`.
+
+### Parsing, validation & serialization
+
+* `parse(text: string, opts: ParseOptions = { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins }): Result<JsonValue, JsonError>` — strict RFC 8259 parser (rejects comments, trailing commas, leading `+` or leading zeros, `NaN`/`Infinity`, overflow outside `f64`, unescaped control characters `0x00..=0x1f`, invalid escapes, lone UTF-16 surrogates, and trailing data; decodes valid surrogate pairs `\uD800..\uDBFF` + `\uDC00..\uDFFF`).
+* `parseBytes(bytes: u8[], opts: ParseOptions = ...): Result<JsonValue, JsonError>` — validates `opts`, then validates UTF-8 and returns `Err(JsonError)` with `InvalidUtf8` at the byte offset where the first invalid UTF-8 sequence begins (never trapping `T_BAD_UTF8`), then parses.
+* `validate(text: string, opts: ParseOptions = ...): JsonError | null` — zero-DOM validator with exact error parity against `parse`.
+* `stringify(value: JsonValue, indent: i32 = 0): string` — compact (`indent <= 0`) or space-indented (`indent > 0`, capped at 32) serializer using a single output buffer (no quadratic concatenation); preserves float distinction (emitting `.0` when `f64.toString()` has no `.` or `e`) and maps non-finite `f64` (`NaN`, `±Infinity`) to `null`.
+* `stringifyStrict(value: JsonValue, indent: i32 = 0): Result<string, JsonError>` — same as `stringify`, but returns `Err(NumberOverflow)` if any `float` is `NaN` or `±Infinity`.
+* Cost caveat: parsing an object whose keys are chosen by an attacker can cost O(n^2) fuel, because `Map` uses an unkeyed deterministic string hash and colliding keys degrade linear probing (about 36 times the fuel of benign keys at 4000 keys, 28 KB of input); the fuel limit turns this into a refusal. Tracked as JSON-5 in `docs/stages/8.Std2/bad-actor-std-json.md`.
+* `escapeString(s: string): string` — returns JSON-escaped string contents without surrounding quotes (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `\u00xx` for `0x00..=0x1f`; `U+007F`, `U+2028`/`U+2029`, and non-ASCII UTF-8 pass through raw per RFC 8259).
+* `quoteString(s: string): string` — returns `s` wrapped in double quotes as a valid JSON string literal.
+
+### Constructors, accessors & structural helpers
+
+* Constructors: `jNull()`, `jBool(v)`, `jInt(v)`, `jFloat(v)`, `jStr(v)`, `jArr(items)`, `jObj()`, `jObjFrom(entries)`.
+* Typed accessors: `isNull(v)`, `asBool(v)`, `asInt(v)`, `asFloat(v)`, `asNumber(v)` (converts both `int` and `float` to `f64`), `asString(v)`, `asArray(v)`, `asObject(v)`, `getField(v, key)`, `getIndex(v, idx)`.
+* Structural utilities (iterative): `equals(a, b): bool` (`int` and `float` are distinct variants; `float` uses `===` with `NaN` equal to `NaN`) and `clone(v): JsonValue`.
+
+### Practical fuel costs (`std/json`)
+
+Measured in `wasmi` (optimisation level 1) on synthetic datasets generated in-guest (`oxiscript-lower/tests/std_json.rs`):
+
+| Workload | `parse` fuel / byte | `validate` fuel / byte | `stringify` fuel / byte |
+|---|---|---|---|
+| `twitter_like` (67 KB: nested objects, 64-bit ints, UTF-8 + escapes) | ~600 | ~279 | ~567 |
+| `canada_like` (36 KB: nested coordinate arrays of `f64`) | ~585 | ~360 | ~674 |
+| `citm_like` (60 KB: indented objects, repeated keys, arrays, ints) | ~539 | ~306 | ~793 |
+
+```oxs
+import { parse, stringify, getField, asInt, asString, jNull } from "std/json";
+
+export function summarizeUser(raw: string): Result<string, string> {
+  const res = parse(raw);
+  switch (res.kind) {
+    case "err":
+      return Err(`${res.error.message} at ${res.error.line}:${res.error.col}`);
+    case "ok": {
+      const id = asInt(getField(res.value, "id") ?? jNull()) ?? 0;
+      const name = asString(getField(res.value, "name") ?? jNull()) ?? "anon";
+      return Ok(`${name}#${id}|${stringify(res.value)}`);
+    }
+  }
+}
+```
+
 ## `std/encoding`
 
 Pure OxiScript RFC 4648 Base64 (standard and URL-safe, padded and unpadded), RFC 4648 Base16 (hex), and UTF-16 interoperability helpers for JavaScript ports. Byte buffers use `u8[]`, strings are validated UTF-8, and decoders return `Result<_, string>` on malformed input rather than ignoring invalid characters or truncating silently.
@@ -626,6 +692,112 @@ export function rollAndPick(): Result<string, string> {
   branch.shuffle(deck);
   const card = branch.pick(deck) ?? "";
   return Ok(`${die}:${card}:${rng.nextF64() >= 0.0}`);
+}
+```
+
+## `std/regex`
+
+Pure OxiScript linear-time regular expression engine modeled on the Rust `regex` crate family (`regex-syntax` / `regex-automata`). Compiles patterns to a Thompson NFA and executes with a Pike VM (`O(m * n)` worst-case time, zero backtracking, ReDoS-free) matching on UTF-8 Unicode scalar values while reporting spans in UTF-8 byte offsets.
+
+### Supported syntax (v0)
+
+* **Literals & escapes:** ordinary UTF-8 characters, `\n`, `\r`, `\t`, `\f`, `\v`, `\a`, escaped metacharacters (`\\`, `\.`, `\+`, `\*`, `\?`, `\(`, `\)`, `\[`, `\]`, `\{`, `\}`, `\|`, `\^`, `\$`), `\xNN`, `\uNNNN`, `\UNNNNNNNN`, `\u{...}`.
+* **Wildcard & character classes:** `.` (any scalar value except `\n`, or any scalar value with `(?s)`), `[abc]`, `[^abc]`, `[a-z0-9]`, `[]a]`, `[-a]`, `[a-]`, and ASCII Perl classes `\d`, `\D`, `\w`, `\W`, `\s`, `\S` (outside and inside `[...]`).
+* **Anchors & boundaries:** `^`, `$` (whole text by default, or line boundaries with `(?m)`), `\A`, `\z`, and ASCII word boundaries `\b`, `\B`.
+* **Grouping & alternation:** `a|b`, `(exp)` numbered capture, `(?:exp)` non-capturing, `(?P<name>exp)` and `(?<name>exp)` named capture.
+* **Quantifiers (greedy & lazy):** `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}` and lazy `*?`, `+?`, `??`, `{n}?`, `{n,}?`, `{n,m}?`.
+* **Flags:** `RegexOptions` (`i`, `m`, `s`, `U`) and inline flag directives `(?imsU-imsU)` and `(?imsU-imsU:exp)`. A directive without a body lasts to the end of the enclosing group, across `|` (`(?i)a|b` matches `B`). A repeated flag or a dangling `-` is an error. `i` folds ASCII letters only, like `\w` and `\b`: `(?i)ą` does not match `Ą` (full Unicode case folding is planned with the Unicode tables).
+* **Compatibility with the `regex` crate:** matches, captures, `findAll`, `replaceAll` and `split` agree with the crate on this syntax subset (seeded differential fuzz, `(?-u)` on the crate side because classes are ASCII). One deliberate difference: a group under `{0}` keeps its number (`(a){0}` has `re.capturesLen() === 2`; the crate drops it when no group follows).
+* **Explicit compile-time rejections (`Result<Regex, RegexError>`):** nested character classes and class set operations (`[a[bc]]`, `[a-z&&[^aeiou]]`, `[a--b]`, `[a~~b]`, `[[:alpha:]]`), backreferences (`\1`, `\2`, ...), look-around (`(?=...)`, `(?!...)`, `(?<=...)`, `(?<!...)`), and Unicode property classes (`\p{...}`, `\P{...}`) are rejected at compile time with a clear `RegexError`. Full Unicode `\d`/`\w`/`\s`/`\b` and `\p{...}` property tables, as well as a Lazy DFA / OnePass fast path (`docs/research/regex-design.md`), are planned as next steps so v0 carries zero Unicode table bloat on embedded targets.
+
+### Safety limits
+
+| Constant | Type | Value | Description |
+|---|---|---|---|
+| `MAX_PATTERN_BYTES` | `i32` | `16384` | Maximum input pattern length in UTF-8 bytes |
+| `MAX_NFA_STATES` | `i32` | `4096` | Maximum compiled NFA states per pattern. The size is computed from the parsed pattern before any state is built, so `((a{100}){100}){100}` is refused for about 40K fuel |
+| `MAX_CAPTURE_GROUPS` | `i32` | `64` | Maximum explicit capture groups per pattern |
+| `MAX_NESTING_DEPTH` | `i32` | `64` | Maximum group nesting depth |
+| `MAX_REPEAT_COUNT` | `i32` | `1000` | Maximum `{n}` / `{n,m}` repetition bound |
+| `MAX_CLASS_RANGES` | `i32` | `512` | Maximum ranges per `[...]` character class |
+
+### Cost
+
+Measured with the linked runtime (fuel = Wasm instructions; the default budget is 10M per call). The Pike VM is linear in the text and in the program size, never exponential.
+
+* Compiling costs about 40K fuel for the smallest pattern plus about 3.9K per pattern byte (1.7K parsing, 2.2K building the program; `a|` branches cost twice that), so the default budget compiles a pattern of up to about 2300 bytes and runs out of fuel on a longer one even though `MAX_PATTERN_BYTES` is 16384 (raise `@limits(fuel: ...)` for such patterns). Compile once and keep the `Regex`: the first search of a `Regex` builds its work buffers (about 600 fuel per NFA state) and every later search reuses them.
+* A search that never finds a start costs about 60 fuel per byte when the pattern starts with a literal byte (it skips to that byte), about 2K fuel per byte otherwise (`(?i)needle`, `\d{4}-\d{2}`), and 2K to 6K fuel per byte per few active threads for patterns like `(?P<k>[a-z]+)=(?P<v>\d+)` or `(a+)+$`. A fixed ~5K fuel per call comes on top.
+* So the default budget scans from about 1 KB (heavy patterns) to 150 KB (literal start) of text; raise `@limits(fuel: ...)` for bigger inputs.
+
+### Types, functions & methods
+
+* **`RegexError`** (`struct { message: string; offset: i32; }`): `err.toString(): string`.
+* **`RegexOptions`** (`struct { caseInsensitive: bool; multiLine: bool; dotMatchesNewLine: bool; ungreedy: bool; }`):
+  * `RegexOptions.defaults(): RegexOptions`
+  * `regexOptions(caseInsensitive: bool = false, multiLine: bool = false, dotMatchesNewLine: bool = false, ungreedy: bool = false): RegexOptions`
+* **`Match`** (`struct implements HashEq<Match> { start: i32; end: i32; }`):
+  * `m.len(): i32`, `m.isEmpty(): bool`, `m.slice(text: string): string`, `m.equals(other: Match): bool`, `m.hash(): u64`.
+* **`Captures`** (`class`):
+  * `caps.len(): i32`, `caps.span(group: i32): Match | null`, `caps.get(group: i32): string | null`, `caps.namedSpan(name: string): Match | null`, `caps.named(name: string): string | null`, `caps.expand(replacement: string): string`.
+* **`Regex`** (`struct`; uses `compile` rather than `new` because `new` is a reserved keyword in OxiScript):
+  * Construction: `Regex.compile(pattern: string): Result<Regex, RegexError>`, `Regex.compileWith(pattern: string, options: RegexOptions): Result<Regex, RegexError>`, and top-level `compile(pattern: string): Result<Regex, RegexError>`, `compileWith(pattern: string, options: RegexOptions): Result<Regex, RegexError>`.
+  * Metadata: `re.pattern(): string`, `re.capturesLen(): i32`, `re.captureNames(): (string | null)[]`.
+  * Matching & spans: `re.isMatch(text: string): bool`, `re.isMatchAt(text: string, byteOffset: i32): bool`, `re.find(text: string): Match | null`, `re.findAt(text: string, byteOffset: i32): Match | null`, `re.findIter(text: string): RegexMatches`, `re.findAll(text: string): Match[]` (`isMatchAt`/`findAt`/`capturesAt` safely return `false`/`null` if `byteOffset` is out of bounds or not on a UTF-8 code-point boundary).
+  * Captures: `re.captures(text: string): Captures | null`, `re.capturesAt(text: string, byteOffset: i32): Captures | null`, `re.capturesIter(text: string): RegexCaptures`.
+  * Replacement (`$0`/`$1`/`$name`/`${name}`/`$$` templates or callbacks): `re.replace(text: string, replacement: string): string`, `re.replaceAll(text: string, replacement: string): string`, `re.replaceWith(text: string, replacer: (caps: Captures) => string): string`, `re.replaceAllWith(text: string, replacer: (caps: Captures) => string): string`.
+  * Splitting: `re.split(text: string): string[]`, `re.splitN(text: string, limit: i32): string[]`.
+* **Iterators & escaping:**
+  * `RegexMatches`: `it.next(): Match | null`, `it.collect(): Match[]`.
+  * `RegexCaptures`: `it.next(): Captures | null`, `it.collect(): Captures[]`.
+  * `escape(text: string): string` — escapes all regex metacharacters in `text`.
+
+```oxs
+import { compile, RegexError, Captures } from "std/regex";
+
+export function reformatDates(text: string): Result<string, RegexError> {
+  const re = compile("(?P<y>\\d{4})-(?P<m>\\d{2})-(?P<d>\\d{2})")?;
+  const swapped = re.replaceAll(text, "$d/$m/$y");
+  const tagged = re.replaceAllWith(swapped, (c: Captures): string => `[${c.get(0) ?? ""}]`);
+  return Ok(tagged);
+}
+```
+
+## `std/js`
+
+ECMAScript interoperability helpers for porting JavaScript libraries (kept separate from `std/string` and `std/math` so ordinary OxiScript programs do not pull in JS coercion rules). UTF-16 code-unit conversions belong in `std/encoding` and are not duplicated here.
+
+* **ECMAScript whitespace (ECMA-262 12.2, 12.3, 22.1.3.31):**
+  * `isJsSpace(cp: u32): bool` — `true` for the 25 ECMAScript `WhiteSpace` and `LineTerminator` code points (`U+0009..U+000D`, `U+0020`, `U+00A0`, `U+1680`, `U+2000..U+200A`, `U+2028`, `U+2029`, `U+202F`, `U+205F`, `U+3000`, `U+FEFF`). `U+180E` is not included.
+  * `trimJs(s: string): string`, `trimJsStart(s: string): string`, `trimJsEnd(s: string): string` — trims leading/trailing ECMAScript whitespace.
+* **Number formatting & coercion:**
+  * `toJsString(x: f64): string` — formats `x` identically to JavaScript `Number.prototype.toString()` (ECMA-262 6.1.6.1.20 base 10): `-0.0` prints `"0"`, positional notation covers `[1e-6, 1e21)`, and scientific notation outside `[1e-6, 1e21)` uses explicit `e+` for positive exponents (`1e21` -> `"1e+21"`, `1e-6` -> `"0.000001"`, `1e-7` -> `"1e-7"`). The digits are the shortest that convert back to `x`; among equally short candidates the closest wins, and an exact tie goes to the even digit only when both candidates convert back to `x` (so `2^-24` prints `5.960464477539063e-8`).
+  * `jsNumber(s: string): f64` — ECMAScript `ToNumber` (ECMA-262 7.1.4.1): trims ECMAScript whitespace, maps empty/whitespace-only to `+0.0`, parses unsigned `0x`/`0o`/`0b` integers with exact IEEE-754 rounding, case-sensitive `Infinity`/`+Infinity`/`-Infinity`, and strict decimal literals (`-0` -> `-0.0`); returns `NAN` on invalid input.
+* **Prefix parsing:**
+  * `parseIntPrefix(s: string, radix: i32 = 0): i64 | null` — ECMAScript `parseInt` prefix rules (ECMA-262 19.2.5): skips leading JS whitespace, reads optional `+`/`-`, auto-detects `0x`/`0X` as radix 16 when `radix === 0` (else 10), strips optional `0x`/`0X` when `radix === 16`, parses the longest valid digit prefix, and returns `null` when no digits match, `radix` is outside `2..36`, or the value overflows `i64`.
+  * `parseFloatPrefix(s: string): f64 | null` — ECMAScript `parseFloat` prefix rules (ECMA-262 19.2.4): skips leading JS whitespace and parses the longest valid `StrDecimalLiteral` or `Infinity` prefix (`"0x10"` -> `0.0`, `"12e+abc"` -> `12.0`); returns `null` when no valid prefix matches (use `parseFloatPrefix(s) ?? NAN` for JS `NaN`).
+* **Rounding & remainder:**
+  * `jsRound(x: f64): f64` — ECMAScript `Math.round` (ECMA-262 21.3.2.28): rounds halfway values towards $+\infty$ and preserves `-0.0` for `-0.5 <= x < 0` and `-0.0`.
+  * `jsMod(x: f64, y: f64): f64` — ECMAScript `x % y` (`Number::remainder`, ECMA-262 6.1.6.1.6): IEEE-754 floating-point remainder preserving `-0.0` (`jsMod(-4.0, 2.0)` is `-0.0`).
+
+```oxs
+import {
+  trimJs,
+  toJsString,
+  jsNumber,
+  parseIntPrefix,
+  parseFloatPrefix,
+  jsRound,
+  jsMod,
+} from "std/js";
+
+export function jsInteropExample(): string {
+  const cleaned = trimJs("\t1e21\u{feff}");
+  const n = jsNumber(cleaned);
+  const hex = parseIntPrefix("  -0x1fpx") ?? 0;
+  const flt = parseFloatPrefix("12.5e+bad") ?? 0.0;
+  const rnd = jsRound(-0.5);
+  const rem = jsMod(-4.0, 2.0);
+  return `${toJsString(n)}|${hex}|${toJsString(flt)}|${rnd}|${rem}`;
 }
 ```
 

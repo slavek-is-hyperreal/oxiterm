@@ -18,6 +18,9 @@ import * as dt from "std/date";
 import * as csv from "std/csv";
 import * as enc from "std/encoding";
 import * as rnd from "std/random";
+import * as re from "std/regex";
+import * as js from "std/js";
+import * as j from "std/json";
 
 export function test(x: f64): f64 {
   const _a = s.isEmpty("");
@@ -27,7 +30,10 @@ export function test(x: f64): f64 {
   const _e = csv.detectDelimiter("a,b\n1,2");
   const _enc = enc.utf16Length("ok");
   const _rnd = rnd.seedRng(1u64);
-  return m.sqrt(m.abs(x)) + m.PI;
+  const _re = re.escape("a+b");
+  const _json = j.escapeString("hi");
+  const _js = js.jsRound(x);
+  return m.sqrt(m.abs(x)) + m.PI + _js;
 }
 "#;
     let ck = check_source(src, &opts());

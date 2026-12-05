@@ -443,7 +443,7 @@ impl<'a> Checker<'a> {
         for l in laws {
             if self.eff.get(&l).is_some_and(|r| r.mask & 0x18 != 0) {
                 let sp = self.defs[l.0 as usize].info.span;
-                self.err("OXS-E0125", sp, &[("detail", "a law cannot mutate arrays or objects or call interface-bound methods (their effects are unknown)")]);
+                self.err("OXS-E0125", sp, &[("detail", "a law cannot mutate arrays or objects, call interface-bound methods or call function values that come from module state, fields or elements (their effects are unknown)")]);
             }
             let edges = self.eff.get(&l).map(|r| r.edges.clone()).unwrap_or_default();
             for (c, span) in edges {
@@ -452,9 +452,102 @@ impl<'a> Checker<'a> {
                     self.err(
                         "OXS-E0125",
                         span,
-                        &[("detail", &format!("a law may only call pure functions; `{n}` uses host capabilities, module-level state, mutates arrays or objects, or calls interface-bound methods"))],
+                        &[("detail", &format!("a law may only call pure functions; `{n}` uses host capabilities, module-level state, mutates arrays or objects, or calls interface-bound methods or function values of unknown origin"))],
                     );
                 }
+            }
+        }
+    }
+
+    /// A write (or a `mutating` call) whose receiver chain contains an index or a class-typed member base is visible
+    /// to every alias of that array or object: record the heap effect (laws must be pure).
+    pub fn note_write_through(&mut self, t: &'a Expr) {
+        let mut cur: &Expr = t;
+        let mut depth = 0;
+        loop {
+            depth += 1;
+            match &strip_paren(cur).kind {
+                ExprKind::Index { .. } => {
+                    self.note_effect(8);
+                    break;
+                }
+                ExprKind::Member { obj, .. } => {
+                    let o = strip_paren(obj);
+                    let ot = self.memo.get(&o.id).copied().or_else(|| self.mods[self.cm].out.expr_ty.get(o.id.0 as usize).copied());
+                    if ot.is_none_or(|x| matches!(self.tys.kind(self.non_null(x)), TyKind::Adt(d, _) if self.kind_of(*d) != DefKind::Struct)) {
+                        self.note_effect(8);
+                        break;
+                    }
+                    cur = obj;
+                }
+                _ => break,
+            }
+            if depth > 64 {
+                self.note_effect(8);
+                break;
+            }
+        }
+    }
+
+    /// Does a value of this type hold a function (directly, in an array, a nullable, a record field or a union variant)?
+    pub fn ty_has_fn(&mut self, t: Ty) -> bool {
+        let mut seen = HashSet::new();
+        self.ty_has_fn_in(t, &mut seen)
+    }
+
+    fn ty_has_fn_in(&mut self, t: Ty, seen: &mut HashSet<Ty>) -> bool {
+        if !seen.insert(t) {
+            return false;
+        }
+        match self.tys.kind(t).clone() {
+            TyKind::Fn(..) => true,
+            TyKind::Array(i) | TyKind::Nullable(i) => self.ty_has_fn_in(i, seen),
+            TyKind::Variants(u, args, _) => {
+                let ut = self.tys.adt(u, &args);
+                self.ty_has_fn_in(ut, seen)
+            }
+            TyKind::Adt(d, args) => {
+                if args.iter().any(|a| self.ty_has_fn_in(*a, seen)) {
+                    return true;
+                }
+                let mut fields: Vec<Ty> = Vec::new();
+                match self.kind_of(d) {
+                    DefKind::Struct | DefKind::Class => {
+                        self.ensure_record(d);
+                        fields.extend(self.records.get(&d).iter().flat_map(|r| r.fields.iter().map(|f| f.ty)));
+                    }
+                    DefKind::Union => {
+                        self.ensure_union(d);
+                        let vs: Vec<DefId> = self.unions.get(&d).map(|u| u.variants.iter().map(|v| v.def).collect()).unwrap_or_default();
+                        for v in vs {
+                            self.ensure_variant(v);
+                            fields.extend(self.records.get(&v).iter().flat_map(|r| r.fields.iter().map(|f| f.ty)));
+                        }
+                    }
+                    DefKind::Variant { union: Some(u), .. } => {
+                        let ut = self.tys.adt(u, &[]);
+                        return self.ty_has_fn_in(ut, seen);
+                    }
+                    _ => {}
+                }
+                fields.into_iter().any(|f| self.ty_has_fn_in(f, seen))
+            }
+            _ => false,
+        }
+    }
+
+    /// Reading a module-level `let` (also through a namespace import) is a state effect.
+    pub fn note_mutable_global_read(&mut self, d: DefId, span: Span) {
+        self.note_global_read(crate::inst::GKey::Global(d), span);
+        let gty = self.globals.get(&d).map(|g| g.ty);
+        if gty.is_some_and(|t| self.ty_has_fn(t)) {
+            // the function values were built by the module initialiser, whose effects are attributed to nobody
+            self.note_effect(16);
+        }
+        if self.globals.get(&d).is_some_and(|g| g.mutable) {
+            self.note_effect(2);
+            if self.in_law() {
+                self.err("OXS-E0125", span, &[("detail", "a law cannot read module-level `let` state")]);
             }
         }
     }
@@ -673,19 +766,17 @@ impl<'a> Checker<'a> {
                     return ERROR;
                 }
                 self.set_res(e.id, Res::Def(d));
+                // a function used as a value may be called anywhere it flows to: its effects belong to the referrer
+                if self.fnctx.last().is_some_and(|c| c.def.is_some()) {
+                    self.note_call(d, e.span);
+                }
                 let ps: Vec<Ty> = sig.params.iter().map(|p| p.ty).collect();
                 self.tys.func(&ps, sig.ret)
             }
             DefKind::Global => {
                 self.ensure_global(d);
                 self.set_res(e.id, Res::Def(d));
-                self.note_global_read(crate::inst::GKey::Global(d), e.span);
-                if self.globals.get(&d).is_some_and(|g| g.mutable) {
-                    self.note_effect(2);
-                    if self.in_law() {
-                        self.err("OXS-E0125", e.span, &[("detail", "a law cannot read module-level `let` state")]);
-                    }
-                }
+                self.note_mutable_global_read(d, e.span);
                 self.globals.get(&d).map_or(ERROR, |g| g.ty)
             }
             DefKind::Struct | DefKind::Class | DefKind::Enum | DefKind::Union | DefKind::Variant { .. } | DefKind::Interface | DefKind::Alias | DefKind::Host | DefKind::Handle => {
@@ -1125,12 +1216,30 @@ impl<'a> Checker<'a> {
         if l == NULL || r == NULL {
             return nullish(l, &lk) && nullish(r, &rk) || (l == NULL && nullish(r, &rk)) || (r == NULL && nullish(l, &lk));
         }
+        if let (Some((u1, a1, _)), Some((u2, a2, _))) = (self.union_view(ln), self.union_view(rn)) {
+            if u1 != u2 || a1 != a2 {
+                return false;
+            }
+            self.ensure_union(u1);
+            return self.unions.get(&u1).is_some_and(|s| s.wants_eq);
+        }
         if ln != rn {
             return false;
         }
-        match self.tys.kind(ln) {
+        match self.tys.kind(ln).clone() {
             TyKind::Num(_) | TyKind::Bool | TyKind::Str => true,
-            TyKind::Adt(d, _) => matches!(self.kind_of(*d), DefKind::Enum | DefKind::Class),
+            TyKind::Adt(d, _) => match self.kind_of(d) {
+                DefKind::Enum | DefKind::Class => true,
+                DefKind::Struct => {
+                    self.ensure_record(d);
+                    self.records.get(&d).is_some_and(|rec| rec.wants_eq)
+                }
+                _ => false,
+            },
+            TyKind::Param(p) => {
+                let pt = self.tys.mk(TyKind::Param(p));
+                self.prelude_eq_of(pt).is_some_and(|eq| self.satisfies(pt, eq).is_ok())
+            }
             _ => false,
         }
     }
@@ -1453,7 +1562,8 @@ impl<'a> Checker<'a> {
         }
         if !self.eq_ok(lt, rt) && !self.null_vs_plain_ok(lt, rt, lhs, rhs) {
             let (sl, sr) = (self.show(lt), self.show(rt));
-            self.err("OXS-E0110", e.span, &[("op", Self::op_str(op)), ("lhs", &sl), ("rhs", &sr)]);
+            let fix = self.eq_mismatch_fix(lt, rt);
+            self.err_fix("OXS-E0110", e.span, &[("op", Self::op_str(op)), ("lhs", &sl), ("rhs", &sr)], fix);
             return unconditional;
         }
         // narrowing: `x === null` and `p.kind === "lit"`
@@ -1508,6 +1618,89 @@ impl<'a> Checker<'a> {
             }
         }
         if op == BinOp::Eq { (tf, ff) } else { (ff, tf) }
+    }
+
+    fn eq_mismatch_fix(&mut self, l: Ty, r: Ty) -> Option<Fix> {
+        let (ln, rn) = (self.non_null(l), self.non_null(r));
+        if let (Some((u1, a1, _)), Some((u2, a2, _))) = (self.union_view(ln), self.union_view(rn)) {
+            if u1 == u2 && a1 == a2 {
+                self.ensure_union(u1);
+                if self.unions.get(&u1).is_some_and(|s| !s.wants_eq) {
+                    return self.add_implements_eq_fix(u1);
+                }
+            }
+            return None;
+        }
+        if ln != rn {
+            return None;
+        }
+        match self.tys.kind(ln).clone() {
+            TyKind::Adt(d, _) if self.kind_of(d) == DefKind::Struct => {
+                self.ensure_record(d);
+                if self.records.get(&d).is_some_and(|rec| !rec.wants_eq) {
+                    return self.add_implements_eq_fix(d);
+                }
+                None
+            }
+            TyKind::Array(_) => Some(Fix {
+                title: "Use `equals(a, b)` from `\"std/array\"` to compare arrays element by element.".into(),
+                edits: Vec::new(),
+            }),
+            _ => None,
+        }
+    }
+
+    fn add_implements_eq_fix(&self, d: DefId) -> Option<Fix> {
+        let name = self.def_name(d);
+        let Ast::Item(item) = self.defs[d.0 as usize].ast else { return None };
+        let title = format!("Add `implements Eq` to `{name}` for structural equality");
+        match &item.kind {
+            ItemKind::Record(r) => {
+                let file = r.name.span.file;
+                let src = self.srcs.get(file.0 as usize).copied()?;
+                if let Some(last) = r.implements.last() {
+                    let at = Span::new(file, last.span.hi, last.span.hi);
+                    return Some(Fix::insert(title, at, ", Eq"));
+                }
+                let start = r.name.span.hi as usize;
+                let end = (item.span.hi as usize).min(src.len());
+                let slice = src.get(start..end)?;
+                let mut depth = 0u32;
+                let mut brace_rel = None;
+                for (i, ch) in slice.char_indices() {
+                    match ch {
+                        '<' => depth += 1,
+                        '>' => depth = depth.saturating_sub(1),
+                        '{' if depth == 0 => {
+                            brace_rel = Some(i);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                let brace_pos = start + brace_rel?;
+                let pos = src[..brace_pos].trim_end_matches(|c: char| c.is_ascii_whitespace()).len();
+                let at = Span::new(file, pos as u32, pos as u32);
+                Some(Fix::insert(title, at, " implements Eq"))
+            }
+            ItemKind::TypeAlias(a) => {
+                let file = a.name.span.file;
+                let src = self.srcs.get(file.0 as usize).copied()?;
+                if let Some(last) = a.implements.last() {
+                    let at = Span::new(file, last.span.hi, last.span.hi);
+                    return Some(Fix::insert(title, at, ", Eq"));
+                }
+                let start = a.name.span.hi as usize;
+                let end = (a.ty.span.lo as usize).min(src.len());
+                let slice = src.get(start..end)?;
+                let eq_rel = slice.rfind('=')?;
+                let eq_pos = start + eq_rel;
+                let pos = src[..eq_pos].trim_end_matches(|c: char| c.is_ascii_whitespace()).len();
+                let at = Span::new(file, pos as u32, pos as u32);
+                Some(Fix::insert(title, at, " implements Eq"))
+            }
+            _ => None,
+        }
     }
 
     /// The narrowing path of an already checked expression, if it has one.
@@ -1727,33 +1920,7 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 self.check_place_mutable(t)?;
-                // writing through an array or a class reference is visible to every alias (laws must be pure):
-                // any link of the receiver chain that is an index, or a class-typed member base, counts
-                let mut cur: &Expr = t;
-                let mut depth = 0;
-                loop {
-                    depth += 1;
-                    match &strip_paren(cur).kind {
-                        ExprKind::Index { .. } => {
-                            self.note_effect(8);
-                            break;
-                        }
-                        ExprKind::Member { obj, .. } => {
-                            let o = strip_paren(obj);
-                            let ot = self.memo.get(&o.id).copied().or_else(|| self.mods[self.cm].out.expr_ty.get(o.id.0 as usize).copied());
-                            if ot.is_none_or(|x| matches!(self.tys.kind(self.non_null(x)), TyKind::Adt(d, _) if self.kind_of(*d) != DefKind::Struct)) {
-                                self.note_effect(8);
-                                break;
-                            }
-                            cur = obj;
-                        }
-                        _ => break,
-                    }
-                    if depth > 64 {
-                        self.note_effect(8);
-                        break;
-                    }
-                }
+                self.note_write_through(t);
                 let write_ty = self.declared_member_ty(t).unwrap_or(ty);
                 Some((ty, write_ty))
             }
