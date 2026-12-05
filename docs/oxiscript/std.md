@@ -528,7 +528,7 @@ Strict RFC 8259 JSON parser, validator, serializer, and value helpers in pure Ox
 * `JsonValue` — discriminated union preserving exact 64-bit integers separately from IEEE-754 `f64` floats:
   * `{ kind: "null" }`
   * `{ kind: "bool"; value: bool }`
-  * `{ kind: "int"; value: i64 }` (exact integer tokens in `[-9223372036854775808, 9223372036854775807]`, except `-0` which parses as `{ kind: "float"; value: -0.0 }`)
+  * `{ kind: "int"; value: i64 }` (exact integer tokens in `[-9223372036854775808, 9223372036854775807]`, except `-0` which parses as `{ kind: "float"; value: -0.0 }`; integer tokens outside `i64` range promote to `{ kind: "float" }` up to `f64::MAX`, or fail with `NumberOverflow`)
   * `{ kind: "float"; value: f64 }` (correctly rounded via Clinger fast path and `std/string.parseFloat` Eisel-Lemire + exact `BigUint` fallback)
   * `{ kind: "string"; value: string }`
   * `{ kind: "array"; items: JsonValue[] }`
@@ -541,11 +541,11 @@ Strict RFC 8259 JSON parser, validator, serializer, and value helpers in pure Ox
 ### Parsing, validation & serialization
 
 * `parse(text: string, opts: ParseOptions = { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins }): Result<JsonValue, JsonError>` — strict RFC 8259 parser (rejects comments, trailing commas, leading `+` or leading zeros, `NaN`/`Infinity`, overflow outside `f64`, unescaped control characters `0x00..=0x1f`, invalid escapes, lone UTF-16 surrogates, and trailing data; decodes valid surrogate pairs `\uD800..\uDBFF` + `\uDC00..\uDFFF`).
-* `parseBytes(bytes: u8[], opts: ParseOptions = ...): Result<JsonValue, JsonError>` — validates UTF-8 first and returns `Err(JsonError)` with `InvalidUtf8` (never trapping `T_BAD_UTF8`), then parses.
+* `parseBytes(bytes: u8[], opts: ParseOptions = ...): Result<JsonValue, JsonError>` — validates `opts`, then validates UTF-8 and returns `Err(JsonError)` with `InvalidUtf8` at the byte offset where the first invalid UTF-8 sequence begins (never trapping `T_BAD_UTF8`), then parses.
 * `validate(text: string, opts: ParseOptions = ...): JsonError | null` — zero-DOM validator with exact error parity against `parse`.
 * `stringify(value: JsonValue, indent: i32 = 0): string` — compact (`indent <= 0`) or space-indented (`indent > 0`, capped at 32) serializer using a single output buffer (no quadratic concatenation); preserves float distinction (emitting `.0` when `f64.toString()` has no `.` or `e`) and maps non-finite `f64` (`NaN`, `±Infinity`) to `null`.
 * `stringifyStrict(value: JsonValue, indent: i32 = 0): Result<string, JsonError>` — same as `stringify`, but returns `Err(NumberOverflow)` if any `float` is `NaN` or `±Infinity`.
-* `escapeString(s: string): string` — returns JSON-escaped string contents without surrounding quotes (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `\u00xx`).
+* `escapeString(s: string): string` — returns JSON-escaped string contents without surrounding quotes (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `\u00xx` for `0x00..=0x1f`; `U+007F`, `U+2028`/`U+2029`, and non-ASCII UTF-8 pass through raw per RFC 8259).
 * `quoteString(s: string): string` — returns `s` wrapped in double quotes as a valid JSON string literal.
 
 ### Constructors, accessors & structural helpers

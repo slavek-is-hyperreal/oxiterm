@@ -1250,7 +1250,7 @@ function validateUtf8Bytes(bytes: u8[]): JsonError | null {
       if ((bytes[i + 1] & 0xc0u8) !== 0x80u8) {
         return makeErrorFromBytes(
           bytes,
-          i + 1,
+          i,
           JsonErrorCode.InvalidUtf8,
           "invalid UTF-8 continuation byte",
         );
@@ -1264,7 +1264,7 @@ function validateUtf8Bytes(bytes: u8[]): JsonError | null {
       if ((b1 & 0xc0u8) !== 0x80u8) {
         return makeErrorFromBytes(
           bytes,
-          i + 1,
+          i,
           JsonErrorCode.InvalidUtf8,
           "invalid UTF-8 continuation byte",
         );
@@ -1286,7 +1286,7 @@ function validateUtf8Bytes(bytes: u8[]): JsonError | null {
       if ((bytes[i + 2] & 0xc0u8) !== 0x80u8) {
         return makeErrorFromBytes(
           bytes,
-          i + 2,
+          i,
           JsonErrorCode.InvalidUtf8,
           "invalid UTF-8 continuation byte",
         );
@@ -1300,7 +1300,7 @@ function validateUtf8Bytes(bytes: u8[]): JsonError | null {
       if ((b1 & 0xc0u8) !== 0x80u8) {
         return makeErrorFromBytes(
           bytes,
-          i + 1,
+          i,
           JsonErrorCode.InvalidUtf8,
           "invalid UTF-8 continuation byte",
         );
@@ -1322,7 +1322,7 @@ function validateUtf8Bytes(bytes: u8[]): JsonError | null {
       if ((bytes[i + 2] & 0xc0u8) !== 0x80u8) {
         return makeErrorFromBytes(
           bytes,
-          i + 2,
+          i,
           JsonErrorCode.InvalidUtf8,
           "invalid UTF-8 continuation byte",
         );
@@ -1333,7 +1333,7 @@ function validateUtf8Bytes(bytes: u8[]): JsonError | null {
       if ((bytes[i + 3] & 0xc0u8) !== 0x80u8) {
         return makeErrorFromBytes(
           bytes,
-          i + 3,
+          i,
           JsonErrorCode.InvalidUtf8,
           "invalid UTF-8 continuation byte",
         );
@@ -1350,6 +1350,11 @@ export function parseBytes(
   bytes: u8[],
   opts: ParseOptions = { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins },
 ): Result<JsonValue, JsonError> {
+  if (opts.maxDepth < 0) {
+    return Err(
+      makeErrorFromBytes(bytes, 0, JsonErrorCode.InvalidOptions, "maxDepth must be non-negative"),
+    );
+  }
   const utf8Err = validateUtf8Bytes(bytes);
   if (utf8Err !== null) {
     return Err(utf8Err);
@@ -1830,7 +1835,6 @@ function appendIndent(buf: u8[], spaces: i32): void {
 
 type SerTask =
   | { kind: "val"; v: JsonValue }
-  | { kind: "raw"; b: u8 }
   | { kind: "comma_nl"; depth: i32 }
   | { kind: "close"; b: u8; depth: i32 }
   | { kind: "key"; k: string };
@@ -1846,8 +1850,6 @@ function stringifyImpl(value: JsonValue, indent: i32, strict: bool): Result<stri
     const t = tasks[tasks.length - 1];
     const _pt = tasks.pop();
     switch (t.kind) {
-      case "raw":
-        buf.push(t.b);
       case "comma_nl":
         buf.push(44u8);
         if (pretty) {
