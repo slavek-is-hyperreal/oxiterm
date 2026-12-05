@@ -34,6 +34,8 @@ pub struct Args {
     pub frames: u32,
     /// `run`: write the canvas here as a PNG.
     pub canvas_out: Option<PathBuf>,
+    /// `run`: print run statistics (fuel used) on stderr.
+    pub verbose: bool,
 }
 
 /// Plain-English reason for a stop id from the runtime.
@@ -41,7 +43,7 @@ fn explain(reason: &str) -> &'static str {
     match reason {
         "overflow" => "an integer operation overflowed (use `+%` to wrap or `+|` to saturate)",
         "div_by_zero" => "division by zero",
-        "bounds" => "an array or string index was out of bounds",
+        "bounds" => "an array or string index was out of bounds, or shift amount out of range",
         "bad_cast" => "a checked downcast failed",
         "null_deref" => "a null value was used",
         "out_of_memory" => "the program ran out of memory",
@@ -224,7 +226,12 @@ pub fn run(a: &Args) -> i32 {
         let _ = emit(true, &format!("oxi run: {} log line(s) dropped (output cap)", report.dropped));
     }
     match report.stop {
-        None => 0,
+        None => {
+            if a.verbose {
+                let _ = emit(true, &format!("oxi run: fuel used: {}", report.fuel_used));
+            }
+            0
+        }
         Some(s) if s.reason == "rejected" => {
             let _ = emit(true, &format!("error: {} (`oxi run` provides host:log@1, host:state@1 and host:canvas@1; use `oxi build` for other interfaces)", sanitize_terminal(&s.detail)));
             EXIT_FATAL
@@ -235,6 +242,9 @@ pub fn run(a: &Args) -> i32 {
             EXIT_FATAL
         }
         Some(s) => {
+            if a.verbose {
+                let _ = emit(true, &format!("oxi run: fuel used: {}", report.fuel_used));
+            }
             if s.reason == "host_error" || s.reason == "limit" {
                 let _ = emit(true, &format!("oxi run: {}", sanitize_terminal(&s.detail)));
             }

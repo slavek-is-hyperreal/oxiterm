@@ -361,3 +361,32 @@ fn too_many_errors_stops() {
     assert!(d.len() <= 202, "{}", d.len());
     assert!(d.iter().any(|x| x.code == "OXS-E0017"));
 }
+
+#[test]
+fn any_as_variable_name_says_rename_the_variable() {
+    let (_, d_var) = parse_module("export function f(): bool { let any = false; return any; }\n");
+    assert_eq!(d_var.len(), 2, "{d_var:#?}");
+    for diag in &d_var {
+        assert_eq!(diag.code, "OXS-E0900");
+        assert!(
+            diag.message.contains("is a reserved word: rename the variable"),
+            "unexpected message for variable `any`: {}",
+            diag.message
+        );
+        assert!(
+            !diag.message.contains("concrete type"),
+            "variable `any` must not suggest concrete type: {}",
+            diag.message
+        );
+    }
+
+    let (_, d_param) = parse_module("export function f(any: i32): i32 { return any; }\n");
+    assert!(!d_param.is_empty(), "the any-as-name diagnostic is reported");
+    assert!(d_param.iter().all(|x| x.code == "OXS-E0900" && x.message.contains("rename the variable")));
+
+    // As a type annotation, `any` still explains the type replacement.
+    let (_, d_ty) = parse_module("const x: any = 1;\n");
+    assert_eq!(d_ty.len(), 1);
+    assert_eq!(d_ty[0].code, "OXS-E0900");
+    assert!(d_ty[0].message.contains("use a concrete type"), "{}", d_ty[0].message);
+}

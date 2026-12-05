@@ -1,7 +1,19 @@
 // OxiScript standard library: std/string
 // UTF-8 string manipulation, parsing, and deterministic number formatting.
 
-import { INF, NEG_INF, NAN, I32_MIN, I32_MAX, I64_MIN, I64_MAX, bitsOf, fromBits, clz32, clz64 } from "std/math";
+import {
+  INF,
+  NEG_INF,
+  NAN,
+  I32_MIN,
+  I32_MAX,
+  I64_MIN,
+  I64_MAX,
+  bitsOf,
+  fromBits,
+  clz32,
+  clz64,
+} from "std/math";
 
 @intrinsic("str_byte")
 export function byteAt(s: string, idx: i32): u8 {
@@ -162,6 +174,22 @@ export function trim(s: string): string {
   return s.slice(lo, hi);
 }
 
+export function startsWithAt(s: string, byteIdx: i32, pat: string): bool {
+  const n = s.byteLength;
+  const m = pat.byteLength;
+  if (byteIdx < 0 || byteIdx > n || m > n - byteIdx) {
+    return false;
+  }
+  let j: i32 = 0;
+  while (j < m) {
+    if (byteAt(s, byteIdx + j) !== byteAt(pat, j)) {
+      return false;
+    }
+    j++;
+  }
+  return true;
+}
+
 function matchAt(s: string, pos: i32, needle: string): bool {
   const m = needle.byteLength;
   if (pos + m > s.byteLength) {
@@ -177,17 +205,81 @@ function matchAt(s: string, pos: i32, needle: string): bool {
   return true;
 }
 
-function indexOfFrom(s: string, needle: string, start: i32): i32 {
+function indexOfFromKmp(s: string, needle: string, start: i32, n: i32, m: i32): i32 {
+  const lps: i32[] = [];
+  lps.push(0);
+  let len: i32 = 0;
+  let k: i32 = 1;
+  while (k < m) {
+    const bk = byteAt(needle, k);
+    while (len > 0 && byteAt(needle, len) !== bk) {
+      len = lps[len - 1];
+    }
+    if (byteAt(needle, len) === bk) {
+      len++;
+    }
+    lps.push(len);
+    k++;
+  }
+  let i = start;
+  let j: i32 = 0;
+  while (i < n) {
+    const bi = byteAt(s, i);
+    while (j > 0 && byteAt(needle, j) !== bi) {
+      j = lps[j - 1];
+    }
+    if (byteAt(needle, j) === bi) {
+      j++;
+      if (j === m) {
+        return i - m + 1;
+      }
+    }
+    i++;
+  }
+  return -1;
+}
+
+export function indexOfFrom(s: string, needle: string, fromByte: i32): i32 {
   const n = s.byteLength;
   const m = needle.byteLength;
+  const start = fromByte < 0 ? 0 : fromByte;
   if (m === 0) {
     return start <= n ? start : -1;
   }
+  if (m > n || start > n - m) {
+    return -1;
+  }
+  if (m === 1) {
+    const b0 = byteAt(needle, 0);
+    let i = start;
+    while (i < n) {
+      if (byteAt(s, i) === b0) {
+        return i;
+      }
+      i++;
+    }
+    return -1;
+  }
+  if (m > 16) {
+    return indexOfFromKmp(s, needle, start, n, m);
+  }
+  const first = byteAt(needle, 0);
   const lim = n - m;
   let i = start;
   while (i <= lim) {
-    if (matchAt(s, i, needle)) {
-      return i;
+    if (byteAt(s, i) === first) {
+      let j: i32 = 1;
+      let ok = true;
+      while (j < m) {
+        if (byteAt(s, i + j) !== byteAt(needle, j)) {
+          ok = false;
+          break;
+        }
+        j++;
+      }
+      if (ok) {
+        return i;
+      }
     }
     i++;
   }
@@ -499,55 +591,99 @@ function mul64Hi(a: u64, b: u64): u64 {
 
 function pow5Small(r: i32): u64 {
   switch (r) {
-    case 0: return 1u64;
-    case 1: return 5u64;
-    case 2: return 25u64;
-    case 3: return 125u64;
-    case 4: return 625u64;
-    case 5: return 3125u64;
-    case 6: return 15625u64;
-    case 7: return 78125u64;
-    case 8: return 390625u64;
-    case 9: return 1953125u64;
-    case 10: return 9765625u64;
-    case 11: return 48828125u64;
-    case 12: return 244140625u64;
-    case 13: return 1220703125u64;
-    case 14: return 6103515625u64;
-    case 15: return 30517578125u64;
-    case 16: return 152587890625u64;
-    case 17: return 762939453125u64;
-    case 18: return 3814697265625u64;
-    case 19: return 19073486328125u64;
-    default: return 95367431640625u64;
+    case 0:
+      return 1u64;
+    case 1:
+      return 5u64;
+    case 2:
+      return 25u64;
+    case 3:
+      return 125u64;
+    case 4:
+      return 625u64;
+    case 5:
+      return 3125u64;
+    case 6:
+      return 15625u64;
+    case 7:
+      return 78125u64;
+    case 8:
+      return 390625u64;
+    case 9:
+      return 1953125u64;
+    case 10:
+      return 9765625u64;
+    case 11:
+      return 48828125u64;
+    case 12:
+      return 244140625u64;
+    case 13:
+      return 1220703125u64;
+    case 14:
+      return 6103515625u64;
+    case 15:
+      return 30517578125u64;
+    case 16:
+      return 152587890625u64;
+    case 17:
+      return 762939453125u64;
+    case 18:
+      return 3814697265625u64;
+    case 19:
+      return 19073486328125u64;
+    default:
+      return 95367431640625u64;
   }
 }
 
 function pow10Exact(e: i32): f64 {
   switch (e) {
-    case 0: return 1.0;
-    case 1: return 1e1;
-    case 2: return 1e2;
-    case 3: return 1e3;
-    case 4: return 1e4;
-    case 5: return 1e5;
-    case 6: return 1e6;
-    case 7: return 1e7;
-    case 8: return 1e8;
-    case 9: return 1e9;
-    case 10: return 1e10;
-    case 11: return 1e11;
-    case 12: return 1e12;
-    case 13: return 1e13;
-    case 14: return 1e14;
-    case 15: return 1e15;
-    case 16: return 1e16;
-    case 17: return 1e17;
-    case 18: return 1e18;
-    case 19: return 1e19;
-    case 20: return 1e20;
-    case 21: return 1e21;
-    default: return 1e22;
+    case 0:
+      return 1.0;
+    case 1:
+      return 1e1;
+    case 2:
+      return 1e2;
+    case 3:
+      return 1e3;
+    case 4:
+      return 1e4;
+    case 5:
+      return 1e5;
+    case 6:
+      return 1e6;
+    case 7:
+      return 1e7;
+    case 8:
+      return 1e8;
+    case 9:
+      return 1e9;
+    case 10:
+      return 1e10;
+    case 11:
+      return 1e11;
+    case 12:
+      return 1e12;
+    case 13:
+      return 1e13;
+    case 14:
+      return 1e14;
+    case 15:
+      return 1e15;
+    case 16:
+      return 1e16;
+    case 17:
+      return 1e17;
+    case 18:
+      return 1e18;
+    case 19:
+      return 1e19;
+    case 20:
+      return 1e20;
+    case 21:
+      return 1e21;
+    default:
+      return 1e22;
   }
 }
 
@@ -555,148 +691,280 @@ function pow10Exact(e: i32): f64 {
 // (hi * 2^64 + lo) * 2^exp <= 5^(-352 + 16*k) < (hi * 2^64 + lo + 1) * 2^exp.
 function pow5CoarseHi(k: i32): u64 {
   switch (k) {
-    case 0: return 0xcd42a11346f34f7du64;
-    case 1: return 0xe3e27a444d8d98b7u64;
-    case 2: return 0xfd00b897478238d0u64;
-    case 3: return 0x8c71dcd9ba0b4925u64;
-    case 4: return 0x9becce62836ac577u64;
-    case 5: return 0xad1c8eab5ee43b66u64;
-    case 6: return 0xc0314325637a1939u64;
-    case 7: return 0xd5605fcdcf32e1d6u64;
-    case 8: return 0xece53cec4a314ebdu64;
-    case 9: return 0x8380dea93da4bc60u64;
-    case 10: return 0x91ff83775423cc06u64;
-    case 11: return 0xa21727db38cb002fu64;
-    case 12: return 0xb3f4e093db73a093u64;
-    case 13: return 0xc7caba6e7c5382c8u64;
-    case 14: return 0xddd0467c64bce4a0u64;
-    case 15: return 0xf64335bcf065d37du64;
-    case 16: return 0x88b402f7fd75539bu64;
-    case 17: return 0x97c560ba6b0919a5u64;
-    case 18: return 0xa87fea27a539e9a5u64;
-    case 19: return 0xbb127c53b17ec159u64;
-    case 20: return 0xcfb11ead453994bau64;
-    case 21: return 0xe69594bec44de15bu64;
-    case 22: return 0x8000000000000000u64;
-    case 23: return 0x8e1bc9bf04000000u64;
-    case 24: return 0x9dc5ada82b70b59du64;
-    case 25: return 0xaf298d050e4395d6u64;
-    case 26: return 0xc2781f49ffcfa6d5u64;
-    case 27: return 0xd7e77a8f87daf7fbu64;
-    case 28: return 0xefb3ab16c59b14a2u64;
-    case 29: return 0x850fadc09923329eu64;
-    case 30: return 0x93ba47c980e98cdfu64;
-    case 31: return 0xa402b9c5a8d3a6e7u64;
-    case 32: return 0xb616a12b7fe617aau64;
-    case 33: return 0xca28a291859bbf93u64;
-    case 34: return 0xe070f78d3927556au64;
-    case 35: return 0xf92e0c3537826145u64;
-    case 36: return 0x8a5296ffe33cc92fu64;
-    case 37: return 0x9991a6f3d6bf1765u64;
-    case 38: return 0xaa7eebfb9df9de8du64;
-    case 39: return 0xbd49d14aa79dbc82u64;
-    case 40: return 0xd226fc195c6a2f8cu64;
-    case 41: return 0xe950df20247c83fdu64;
-    case 42: return 0x81842f29f2cce375u64;
-    default: return 0x8fcac257558ee4e6u64;
+    case 0:
+      return 0xcd42a11346f34f7du64;
+    case 1:
+      return 0xe3e27a444d8d98b7u64;
+    case 2:
+      return 0xfd00b897478238d0u64;
+    case 3:
+      return 0x8c71dcd9ba0b4925u64;
+    case 4:
+      return 0x9becce62836ac577u64;
+    case 5:
+      return 0xad1c8eab5ee43b66u64;
+    case 6:
+      return 0xc0314325637a1939u64;
+    case 7:
+      return 0xd5605fcdcf32e1d6u64;
+    case 8:
+      return 0xece53cec4a314ebdu64;
+    case 9:
+      return 0x8380dea93da4bc60u64;
+    case 10:
+      return 0x91ff83775423cc06u64;
+    case 11:
+      return 0xa21727db38cb002fu64;
+    case 12:
+      return 0xb3f4e093db73a093u64;
+    case 13:
+      return 0xc7caba6e7c5382c8u64;
+    case 14:
+      return 0xddd0467c64bce4a0u64;
+    case 15:
+      return 0xf64335bcf065d37du64;
+    case 16:
+      return 0x88b402f7fd75539bu64;
+    case 17:
+      return 0x97c560ba6b0919a5u64;
+    case 18:
+      return 0xa87fea27a539e9a5u64;
+    case 19:
+      return 0xbb127c53b17ec159u64;
+    case 20:
+      return 0xcfb11ead453994bau64;
+    case 21:
+      return 0xe69594bec44de15bu64;
+    case 22:
+      return 0x8000000000000000u64;
+    case 23:
+      return 0x8e1bc9bf04000000u64;
+    case 24:
+      return 0x9dc5ada82b70b59du64;
+    case 25:
+      return 0xaf298d050e4395d6u64;
+    case 26:
+      return 0xc2781f49ffcfa6d5u64;
+    case 27:
+      return 0xd7e77a8f87daf7fbu64;
+    case 28:
+      return 0xefb3ab16c59b14a2u64;
+    case 29:
+      return 0x850fadc09923329eu64;
+    case 30:
+      return 0x93ba47c980e98cdfu64;
+    case 31:
+      return 0xa402b9c5a8d3a6e7u64;
+    case 32:
+      return 0xb616a12b7fe617aau64;
+    case 33:
+      return 0xca28a291859bbf93u64;
+    case 34:
+      return 0xe070f78d3927556au64;
+    case 35:
+      return 0xf92e0c3537826145u64;
+    case 36:
+      return 0x8a5296ffe33cc92fu64;
+    case 37:
+      return 0x9991a6f3d6bf1765u64;
+    case 38:
+      return 0xaa7eebfb9df9de8du64;
+    case 39:
+      return 0xbd49d14aa79dbc82u64;
+    case 40:
+      return 0xd226fc195c6a2f8cu64;
+    case 41:
+      return 0xe950df20247c83fdu64;
+    case 42:
+      return 0x81842f29f2cce375u64;
+    default:
+      return 0x8fcac257558ee4e6u64;
   }
 }
 
 function pow5CoarseLo(k: i32): u64 {
   switch (k) {
-    case 0: return 0x0092757bf2623727u64;
-    case 1: return 0xfd1b1b2308169b25u64;
-    case 2: return 0x8920b098955522b4u64;
-    case 3: return 0x9ff0c08b7f1d0b14u64;
-    case 4: return 0x4ee367f9430aec32u64;
-    case 5: return 0xda3243650005eecfu64;
-    case 6: return 0xfa911155fefb5308u64;
-    case 7: return 0xfb1e4a9a90880a64u64;
-    case 8: return 0xa4f8bf5635246428u64;
-    case 9: return 0x4247cb9e59f71e6du64;
-    case 10: return 0x7b6306a34627ddcfu64;
-    case 11: return 0xb8ada00e5a506a7cu64;
-    case 12: return 0x59ed216765690f56u64;
-    case 13: return 0xfe64a52ee96b8fc0u64;
-    case 14: return 0xac7cb3f6d05ddbdeu64;
-    case 15: return 0x4d4617b5ff4a16d5u64;
-    case 16: return 0x11dbcb0218ebb414u64;
-    case 17: return 0xdccd879fc967d41au64;
-    case 18: return 0x3f2398d747b36224u64;
-    case 19: return 0x5560c018580d5d52u64;
-    case 20: return 0x67de18eda5814af2u64;
-    case 21: return 0x4c2ebe687989a9b3u64;
-    case 22: return 0x0000000000000000u64;
-    case 23: return 0x0000000000000000u64;
-    case 24: return 0xf020000000000000u64;
-    case 25: return 0x9670b12b7f410000u64;
-    case 26: return 0x3cbf6b71c76b25fbu64;
-    case 27: return 0xdc33745ec97be906u64;
-    case 28: return 0xc5cfe94ef3ea101eu64;
-    case 29: return 0x03e2cf6bc604ddb0u64;
-    case 30: return 0xc66f336c36b10137u64;
-    case 31: return 0x5f16206c9c6209a6u64;
-    case 32: return 0x577b986b314d6009u64;
-    case 33: return 0x7d7b8f7503cfdcfeu64;
-    case 34: return 0x85bbe253f47b1417u64;
-    case 35: return 0xa7709a56ccdf8a82u64;
-    case 36: return 0x82bd6b70d99aaa6fu64;
-    case 37: return 0xacca6da1e0a8ef29u64;
-    case 38: return 0xddbb901b98feeab7u64;
-    case 39: return 0x4b2d8644d8a74e18u64;
-    case 40: return 0x73832eec6fff3111u64;
-    case 41: return 0x47c6b82ef32a2069u64;
-    case 42: return 0xe6a1158300d46640u64;
-    default: return 0x213a4f0aa5e8a7b1u64;
+    case 0:
+      return 0x0092757bf2623727u64;
+    case 1:
+      return 0xfd1b1b2308169b25u64;
+    case 2:
+      return 0x8920b098955522b4u64;
+    case 3:
+      return 0x9ff0c08b7f1d0b14u64;
+    case 4:
+      return 0x4ee367f9430aec32u64;
+    case 5:
+      return 0xda3243650005eecfu64;
+    case 6:
+      return 0xfa911155fefb5308u64;
+    case 7:
+      return 0xfb1e4a9a90880a64u64;
+    case 8:
+      return 0xa4f8bf5635246428u64;
+    case 9:
+      return 0x4247cb9e59f71e6du64;
+    case 10:
+      return 0x7b6306a34627ddcfu64;
+    case 11:
+      return 0xb8ada00e5a506a7cu64;
+    case 12:
+      return 0x59ed216765690f56u64;
+    case 13:
+      return 0xfe64a52ee96b8fc0u64;
+    case 14:
+      return 0xac7cb3f6d05ddbdeu64;
+    case 15:
+      return 0x4d4617b5ff4a16d5u64;
+    case 16:
+      return 0x11dbcb0218ebb414u64;
+    case 17:
+      return 0xdccd879fc967d41au64;
+    case 18:
+      return 0x3f2398d747b36224u64;
+    case 19:
+      return 0x5560c018580d5d52u64;
+    case 20:
+      return 0x67de18eda5814af2u64;
+    case 21:
+      return 0x4c2ebe687989a9b3u64;
+    case 22:
+      return 0x0000000000000000u64;
+    case 23:
+      return 0x0000000000000000u64;
+    case 24:
+      return 0xf020000000000000u64;
+    case 25:
+      return 0x9670b12b7f410000u64;
+    case 26:
+      return 0x3cbf6b71c76b25fbu64;
+    case 27:
+      return 0xdc33745ec97be906u64;
+    case 28:
+      return 0xc5cfe94ef3ea101eu64;
+    case 29:
+      return 0x03e2cf6bc604ddb0u64;
+    case 30:
+      return 0xc66f336c36b10137u64;
+    case 31:
+      return 0x5f16206c9c6209a6u64;
+    case 32:
+      return 0x577b986b314d6009u64;
+    case 33:
+      return 0x7d7b8f7503cfdcfeu64;
+    case 34:
+      return 0x85bbe253f47b1417u64;
+    case 35:
+      return 0xa7709a56ccdf8a82u64;
+    case 36:
+      return 0x82bd6b70d99aaa6fu64;
+    case 37:
+      return 0xacca6da1e0a8ef29u64;
+    case 38:
+      return 0xddbb901b98feeab7u64;
+    case 39:
+      return 0x4b2d8644d8a74e18u64;
+    case 40:
+      return 0x73832eec6fff3111u64;
+    case 41:
+      return 0x47c6b82ef32a2069u64;
+    case 42:
+      return 0xe6a1158300d46640u64;
+    default:
+      return 0x213a4f0aa5e8a7b1u64;
   }
 }
 
 function pow5CoarseExp(k: i32): i32 {
   switch (k) {
-    case 0: return -945;
-    case 1: return -908;
-    case 2: return -871;
-    case 3: return -833;
-    case 4: return -796;
-    case 5: return -759;
-    case 6: return -722;
-    case 7: return -685;
-    case 8: return -648;
-    case 9: return -610;
-    case 10: return -573;
-    case 11: return -536;
-    case 12: return -499;
-    case 13: return -462;
-    case 14: return -425;
-    case 15: return -388;
-    case 16: return -350;
-    case 17: return -313;
-    case 18: return -276;
-    case 19: return -239;
-    case 20: return -202;
-    case 21: return -165;
-    case 22: return -127;
-    case 23: return -90;
-    case 24: return -53;
-    case 25: return -16;
-    case 26: return 21;
-    case 27: return 58;
-    case 28: return 95;
-    case 29: return 133;
-    case 30: return 170;
-    case 31: return 207;
-    case 32: return 244;
-    case 33: return 281;
-    case 34: return 318;
-    case 35: return 355;
-    case 36: return 393;
-    case 37: return 430;
-    case 38: return 467;
-    case 39: return 504;
-    case 40: return 541;
-    case 41: return 578;
-    case 42: return 616;
-    default: return 653;
+    case 0:
+      return -945;
+    case 1:
+      return -908;
+    case 2:
+      return -871;
+    case 3:
+      return -833;
+    case 4:
+      return -796;
+    case 5:
+      return -759;
+    case 6:
+      return -722;
+    case 7:
+      return -685;
+    case 8:
+      return -648;
+    case 9:
+      return -610;
+    case 10:
+      return -573;
+    case 11:
+      return -536;
+    case 12:
+      return -499;
+    case 13:
+      return -462;
+    case 14:
+      return -425;
+    case 15:
+      return -388;
+    case 16:
+      return -350;
+    case 17:
+      return -313;
+    case 18:
+      return -276;
+    case 19:
+      return -239;
+    case 20:
+      return -202;
+    case 21:
+      return -165;
+    case 22:
+      return -127;
+    case 23:
+      return -90;
+    case 24:
+      return -53;
+    case 25:
+      return -16;
+    case 26:
+      return 21;
+    case 27:
+      return 58;
+    case 28:
+      return 95;
+    case 29:
+      return 133;
+    case 30:
+      return 170;
+    case 31:
+      return 207;
+    case 32:
+      return 244;
+    case 33:
+      return 281;
+    case 34:
+      return 318;
+    case 35:
+      return 355;
+    case 36:
+      return 393;
+    case 37:
+      return 430;
+    case 38:
+      return 467;
+    case 39:
+      return 504;
+    case 40:
+      return 541;
+    case 41:
+      return 578;
+    case 42:
+      return 616;
+    default:
+      return 653;
   }
 }
 
@@ -874,7 +1142,14 @@ function bigDivRemU32(a: u32[], d: u32): u32 {
   return rem as u32;
 }
 
-function parseFloatBigInt(t: string, firstSigPos: i32, dotPos: i32, mantEnd: i32, expSigned: i32, neg: bool): f64 {
+function parseFloatBigInt(
+  t: string,
+  firstSigPos: i32,
+  dotPos: i32,
+  mantEnd: i32,
+  expSigned: i32,
+  neg: bool,
+): f64 {
   // Parse up to 768 significant decimal digits starting at firstSigPos into bigD,
   // collapsing any remaining non-zero digits into a single sticky digit (Gay / Clinger 1990).
   const bigD: u32[] = [];
@@ -1265,7 +1540,9 @@ export function parseFloat(s: string): Result<f64, string> {
           if (biased >= 2047) {
             return Ok(neg ? NEG_INF : INF);
           }
-          return Ok(fromBits(signBit | (((biased as u64) << 52u64) | (sig & 0x000f_ffff_ffff_ffffu64))));
+          return Ok(
+            fromBits(signBit | (((biased as u64) << 52u64) | (sig & 0x000f_ffff_ffff_ffffu64))),
+          );
         }
       }
     }

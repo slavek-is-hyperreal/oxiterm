@@ -86,3 +86,44 @@ fn intrinsic_attribute_cannot_be_forged_by_entry_name() {
     assert!(!ck.ok(), "entry module named std/math must not be trusted for @intrinsic");
     assert!(ck.errors().any(|d| d.code == "OXS-E0123"));
 }
+
+#[test]
+fn missing_method_existing_in_std_suggests_import() {
+    // S5-R1-04: xs.join(",") points to std/array, xs.sort() points to std/array sort*,
+    // s.padStart(...) points to std/string, r.unwrapOr(...) points to std/result,
+    // and bare parseInt("1") points to std/string.
+    let c_join = check_source("export function f(xs: string[]): string { return xs.join(\",\"); }\n", &opts());
+    let d_join = c_join.errors().find(|d| d.code == "OXS-E0108").expect("OXS-E0108");
+    assert!(
+        d_join.fixes.iter().any(|fx| fx.title.contains("std/array") && fx.title.contains("import { join }")),
+        "missing std/array import hint: {d_join:?}"
+    );
+
+    let c_sort = check_source("export function f(xs: i32[]): i32[] { return xs.sort(); }\n", &opts());
+    let d_sort = c_sort.errors().find(|d| d.code == "OXS-E0108").expect("OXS-E0108");
+    assert!(
+        d_sort.fixes.iter().any(|fx| fx.title.contains("std/array") && fx.title.contains("sortBy")),
+        "missing std/array sort hint: {d_sort:?}"
+    );
+
+    let c_pad = check_source("export function f(s: string): string { return s.padStart(4, \"0\"); }\n", &opts());
+    let d_pad = c_pad.errors().find(|d| d.code == "OXS-E0108").expect("OXS-E0108");
+    assert!(
+        d_pad.fixes.iter().any(|fx| fx.title.contains("std/string") && fx.title.contains("import { padStart }")),
+        "missing std/string import hint: {d_pad:?}"
+    );
+
+    let c_res = check_source("export function f(r: Result<i32, string>): i32 { return r.unwrapOr(0); }\n", &opts());
+    let d_res = c_res.errors().find(|d| d.code == "OXS-E0108").expect("OXS-E0108");
+    assert!(
+        d_res.fixes.iter().any(|fx| fx.title.contains("std/result") && fx.title.contains("import { unwrapOr }")),
+        "missing std/result import hint: {d_res:?}"
+    );
+
+    let c_pi = check_source("export function f(s: string): Result<i64, string> { return parseInt(s); }\n", &opts());
+    let d_pi = c_pi.errors().find(|d| d.code == "OXS-E0300").expect("OXS-E0300");
+    assert!(
+        d_pi.fixes.iter().any(|fx| fx.title.contains("std/string") && fx.title.contains("import { parseInt }")),
+        "missing std/string parseInt hint: {d_pi:?}"
+    );
+}

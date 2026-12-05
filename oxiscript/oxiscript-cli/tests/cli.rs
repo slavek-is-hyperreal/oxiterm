@@ -762,3 +762,55 @@ fn fix_reverts_a_round_that_does_not_reduce_syntax_errors() {
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "const s = \"abc;\n", "file must be left as written");
 }
+
+#[test]
+fn r3_small_cli_shift_trap_verbose_fuel_and_hints() {
+    let w = tmp("r3_small");
+
+    // S5-R1-19: `oxi run -v` prints fuel used on stderr without altering stdout.
+    std::fs::write(w.join("main.oxs"), HELLO).unwrap();
+    let o_quiet = oxi(&["run", "main.oxs"], &w, None);
+    assert_eq!(o_quiet.status.code(), Some(0), "{}", text(&o_quiet));
+    assert_eq!(String::from_utf8_lossy(&o_quiet.stdout), "hi\n");
+    assert!(!String::from_utf8_lossy(&o_quiet.stderr).contains("fuel used:"), "{}", text(&o_quiet));
+
+    let o_verb = oxi(&["run", "-v", "main.oxs"], &w, None);
+    assert_eq!(o_verb.status.code(), Some(0), "{}", text(&o_verb));
+    assert_eq!(String::from_utf8_lossy(&o_verb.stdout), "hi\n");
+    let err_verb = String::from_utf8_lossy(&o_verb.stderr);
+    let fuel_line = err_verb
+        .lines()
+        .find(|l| l.starts_with("oxi run: fuel used: "))
+        .unwrap_or_else(|| panic!("expected fuel used line in stderr: {err_verb}"));
+    let fuel_num: u64 = fuel_line["oxi run: fuel used: ".len()..].trim().parse().expect("u64 fuel");
+    assert!(fuel_num > 0, "expected non-zero fuel, got {fuel_num}");
+
+    // S5-R1-03: shift by >= type width reports "shift amount out of range" (and -v still prints fuel on trap).
+    std::fs::write(
+        w.join("shift_trap.oxs"),
+        "import { Log } from \"host:log\";\nfunction shl(x: i32, k: i32): i32 { return x << k; }\nexport function main(log: Log): void { log.write(2, `${shl(1, 32)}`); }\n",
+    )
+    .unwrap();
+    let o_shift = oxi(&["run", "-v", "shift_trap.oxs"], &w, None);
+    assert_eq!(o_shift.status.code(), Some(4), "{}", text(&o_shift));
+    let err_shift = String::from_utf8_lossy(&o_shift.stderr);
+    assert!(err_shift.contains("shift amount out of range"), "expected shift trap text: {err_shift}");
+    assert!(err_shift.contains("OXS-E0425"), "{err_shift}");
+    assert!(err_shift.contains("oxi run: fuel used: "), "{err_shift}");
+
+    // S5-R1-04 & S5-R1-05 in `oxi check --json`:
+    std::fs::write(
+        w.join("hints.oxs"),
+        "export function f(xs: string[]): string {\n  let any = false;\n  return any ? xs.join(\",\") : \"\";\n}\n",
+    )
+    .unwrap();
+    let o_chk = oxi(&["check", "--json", "hints.oxs"], &w, None);
+    assert_eq!(o_chk.status.code(), Some(1), "{}", text(&o_chk));
+    let v: Value = serde_json::from_slice(&o_chk.stdout).unwrap();
+    let diags = v["diagnostics"].as_array().unwrap();
+    assert!(diags.iter().any(|d| d["code"] == "OXS-E0900" && d["message"].as_str().unwrap().contains("rename the variable")), "{v}");
+    let o_join = oxi(&["check", "--json", "--stdin"], &w, Some("export function f(xs: string[]): string { return xs.join(\",\"); }\n"));
+    let vj: Value = serde_json::from_slice(&o_join.stdout).unwrap();
+    let fix_title = vj["diagnostics"][0]["fixes"][0]["title"].as_str().unwrap_or("");
+    assert!(fix_title.contains("std/array") && fix_title.contains("import { join }"), "{vj}");
+}
