@@ -122,6 +122,8 @@ function codeName(c: JsonErrorCode): string {
     case JsonErrorCode.InvalidUtf8: return "InvalidUtf8";
     case JsonErrorCode.DepthExceeded: return "DepthExceeded";
     case JsonErrorCode.DuplicateKey: return "DuplicateKey";
+    case JsonErrorCode.KeyLimitExceeded: return "KeyLimitExceeded";
+    case JsonErrorCode.TooManyKeyCollisions: return "TooManyKeyCollisions";
     case JsonErrorCode.InvalidOptions: return "InvalidOptions";
   }
 }
@@ -134,7 +136,7 @@ function mkOpts(maxDepth: i32, dupMode: i32): ParseOptions {
   let d = DuplicateKeys.LastWins;
   if (dupMode === 1) { d = DuplicateKeys.FirstWins; }
   if (dupMode === 2) { d = DuplicateKeys.Error; }
-  return { maxDepth: maxDepth, duplicateKeys: d };
+  return { maxDepth: maxDepth, duplicateKeys: d, maxObjectKeys: 4096, maxTotalKeys: 65536 };
 }
 
 // Parse + validate parity check on a UTF-8 string.
@@ -1077,11 +1079,11 @@ import { DuplicateKeys, parse, parseBytes, validate, stringify } from "std/json"
   b.push(49u8);
   i = 0;
   while (i < 100000) { b.push(93u8); i = i +% 1; }
-  const r = parseBytes(b, { maxDepth: 200000, duplicateKeys: DuplicateKeys.LastWins });
+  const r = parseBytes(b, { maxDepth: 200000, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 4096, maxTotalKeys: 65536 });
   switch (r.kind) {
     case "ok": {
       const s = stringify(r.value);
-      const v = validate(s, { maxDepth: 200000, duplicateKeys: DuplicateKeys.LastWins });
+      const v = validate(s, { maxDepth: 200000, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 4096, maxTotalKeys: 65536 });
       return v === null ? s.byteLength : -2;
     }
     case "err":
@@ -1577,13 +1579,13 @@ function genPayload(kind: i32, n: i32): string {
 
 @host export function bench_validate(kind: i32, n: i32): i32 {
   const s = genPayload(kind, n);
-  const e = validate(s, { maxDepth: 20000, duplicateKeys: DuplicateKeys.LastWins });
+  const e = validate(s, { maxDepth: 20000, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 4096, maxTotalKeys: 65536 });
   return e === null ? s.byteLength : -1;
 }
 
 @host export function bench_parse(kind: i32, n: i32): i32 {
   const s = genPayload(kind, n);
-  const r = parse(s, { maxDepth: 20000, duplicateKeys: DuplicateKeys.LastWins });
+  const r = parse(s, { maxDepth: 20000, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 4096, maxTotalKeys: 65536 });
   switch (r.kind) {
     case "ok": return s.byteLength;
     case "err": return -1;
@@ -1592,7 +1594,7 @@ function genPayload(kind: i32, n: i32): string {
 
 @host export function bench_parse_stringify(kind: i32, n: i32): i32 {
   const s = genPayload(kind, n);
-  const r = parse(s, { maxDepth: 20000, duplicateKeys: DuplicateKeys.LastWins });
+  const r = parse(s, { maxDepth: 20000, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 4096, maxTotalKeys: 65536 });
   switch (r.kind) {
     case "ok": return stringify(r.value).byteLength;
     case "err": return -1;
@@ -1779,7 +1781,7 @@ function build(open: u8[], close: u8, mid: u8, n: i32): u8[] {
 // kind 0 = arrays, 1 = objects {"a":...}
 @host export function run_deep(kind: i32, n: i32): i32 {
   const b = kind === 0 ? build([91u8], 93u8, 49u8, n) : build([123u8, 34u8, 97u8, 34u8, 58u8], 125u8, 49u8, n);
-  const r = parseBytes(b, { maxDepth: 1000000, duplicateKeys: DuplicateKeys.LastWins });
+  const r = parseBytes(b, { maxDepth: 1000000, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 4096, maxTotalKeys: 0 });
   switch (r.kind) {
     case "ok": {
       const c = clone(r.value);
@@ -1837,17 +1839,111 @@ fn flood_key(mut n: u64) -> String {
 
 const FLOOD_SRC: &str = r#"
 import { Log } from "host:log";
-import { parse } from "std/json";
+import { byteAt } from "std/string";
+import {
+  DuplicateKeys, JsonError, JsonErrorCode, ParseOptions,
+  defaultOptions, parse, parseBytes, validate
+} from "std/json";
 
 let gDoc: string = "";
+let gErrMsg: string = "";
+let gErrTag: string = "";
+
+function codeName(c: JsonErrorCode): string {
+  switch (c) {
+    case JsonErrorCode.UnexpectedEof: return "UnexpectedEof";
+    case JsonErrorCode.UnexpectedToken: return "UnexpectedToken";
+    case JsonErrorCode.TrailingData: return "TrailingData";
+    case JsonErrorCode.InvalidNumber: return "InvalidNumber";
+    case JsonErrorCode.NumberOverflow: return "NumberOverflow";
+    case JsonErrorCode.InvalidEscape: return "InvalidEscape";
+    case JsonErrorCode.InvalidSurrogate: return "InvalidSurrogate";
+    case JsonErrorCode.UnescapedControlChar: return "UnescapedControlChar";
+    case JsonErrorCode.InvalidUtf8: return "InvalidUtf8";
+    case JsonErrorCode.DepthExceeded: return "DepthExceeded";
+    case JsonErrorCode.DuplicateKey: return "DuplicateKey";
+    case JsonErrorCode.KeyLimitExceeded: return "KeyLimitExceeded";
+    case JsonErrorCode.TooManyKeyCollisions: return "TooManyKeyCollisions";
+    case JsonErrorCode.InvalidOptions: return "InvalidOptions";
+  }
+}
+
+function fmtErr(e: JsonError): string {
+  return `${codeName(e.code)}@${e.offset}:${e.line}:${e.col}`;
+}
 
 @host export function doc_clear(): void { gDoc = ""; }
 @host export function doc_append(s: string): void { gDoc = gDoc + s; }
+@host export function err_len(): i32 { return gErrTag.byteLength; }
+@host export function err_byte(i: i32): u8 { return byteAt(gErrTag, i); }
+@host export function msg_len(): i32 { return gErrMsg.byteLength; }
+@host export function msg_byte(i: i32): u8 { return byteAt(gErrMsg, i); }
+
+// Returns 1 on Ok, 0 on Err (with parse/validate parity verified), -1 on parity mismatch.
+@host export function doc_parse_opts(maxObjKeys: i32, maxTotKeys: i32, dupMode: i32): i32 {
+  let dup = DuplicateKeys.LastWins;
+  if (dupMode === 1) { dup = DuplicateKeys.FirstWins; }
+  if (dupMode === 2) { dup = DuplicateKeys.Error; }
+  const def = defaultOptions();
+  const opts: ParseOptions = {
+    maxDepth: def.maxDepth,
+    duplicateKeys: dup,
+    maxObjectKeys: maxObjKeys,
+    maxTotalKeys: maxTotKeys,
+  };
+  const v = validate(gDoc, opts);
+  const r = parse(gDoc, opts);
+  switch (r.kind) {
+    case "ok": {
+      if (v !== null) {
+        gErrTag = `MISMATCH_OK_VALERR:${fmtErr(v)}`;
+        gErrMsg = v.message;
+        return -1;
+      }
+      gErrTag = "";
+      gErrMsg = "";
+      return 1;
+    }
+    case "err": {
+      if (v === null) {
+        gErrTag = `MISMATCH_ERR_VALOK:${fmtErr(r.error)}`;
+        gErrMsg = r.error.message;
+        return -1;
+      }
+      const pe = r.error;
+      if (pe.code !== v.code || pe.offset !== v.offset || pe.line !== v.line || pe.col !== v.col || pe.message !== v.message) {
+        gErrTag = `MISMATCH_DETAIL:parse=${fmtErr(pe)}|val=${fmtErr(v)}`;
+        gErrMsg = pe.message;
+        return -1;
+      }
+      gErrTag = fmtErr(pe);
+      gErrMsg = pe.message;
+      return 0;
+    }
+  }
+}
+
 @host export function doc_parse(): i32 {
-  const r = parse(gDoc);
+  const def = defaultOptions();
+  return doc_parse_opts(def.maxObjectKeys, def.maxTotalKeys, 0);
+}
+
+@host export function parse_bytes_bad_opts(maxObjKeys: i32, maxTotKeys: i32): i32 {
+  const bytes: u8[] = [0x80u8];
+  const opts: ParseOptions = {
+    maxDepth: 128,
+    duplicateKeys: DuplicateKeys.LastWins,
+    maxObjectKeys: maxObjKeys,
+    maxTotalKeys: maxTotKeys,
+  };
+  const r = parseBytes(bytes, opts);
   switch (r.kind) {
     case "ok": return 1;
-    case "err": return 0;
+    case "err": {
+      gErrTag = fmtErr(r.error);
+      gErrMsg = r.error.message;
+      return 0;
+    }
   }
 }
 
@@ -1856,8 +1952,15 @@ export function main(log: Log): void {
 }
 "#;
 
-/// Fuel of `parse` on a flat object with the given keys.
-fn parse_object_fuel(p: &mut Prog, keys: &[String]) -> u64 {
+fn read_flood_str(p: &mut Prog, len_fn: &str, byte_fn: &str) -> String {
+    let n = as_i32(&p.call(len_fn, &[]));
+    let bytes: Vec<u8> = (0..n)
+        .map(|i| as_i32(&p.call(byte_fn, &[Value::I32(i)])) as u8)
+        .collect();
+    String::from_utf8(bytes).expect("utf8")
+}
+
+fn load_object_doc(p: &mut Prog, keys: &[String]) {
     p.call("doc_clear", &[]);
     let mut chunk = String::from("{");
     for (i, k) in keys.iter().enumerate() {
@@ -1871,9 +1974,44 @@ fn parse_object_fuel(p: &mut Prog, keys: &[String]) -> u64 {
     }
     chunk.push('}');
     p.call("doc_append", &[Value::Str(chunk)]);
+}
+
+fn load_array_of_objects_doc(p: &mut Prog, obj_count: usize, keys_per_obj: usize) {
+    p.call("doc_clear", &[]);
+    let mut chunk = String::from("[");
+    for o in 0..obj_count {
+        if o > 0 {
+            chunk.push(',');
+        }
+        chunk.push('{');
+        for k in 0..keys_per_obj {
+            if k > 0 {
+                chunk.push(',');
+            }
+            chunk.push_str(&format!("\"k{k}\":1"));
+        }
+        chunk.push('}');
+        if chunk.len() > 2000 {
+            p.call("doc_append", &[Value::Str(std::mem::take(&mut chunk))]);
+        }
+    }
+    chunk.push(']');
+    p.call("doc_append", &[Value::Str(chunk)]);
+}
+
+/// Fuel of `parse` on a flat object with the given keys.
+fn parse_object_fuel(p: &mut Prog, keys: &[String], expect_ok: bool) -> (u64, String, String) {
+    load_object_doc(p, keys);
     let rc = as_i32(&p.call("doc_parse", &[]));
-    assert_eq!(rc, 1, "flat object must parse");
-    p.rt.last_fuel_used()
+    let fuel = p.rt.last_fuel_used();
+    let tag = read_flood_str(p, "err_len", "err_byte");
+    let msg = read_flood_str(p, "msg_len", "msg_byte");
+    if expect_ok {
+        assert_eq!(rc, 1, "flat object must parse cleanly: {tag} {msg}");
+    } else {
+        assert_eq!(rc, 0, "colliding object must fail cleanly (not trap or succeed)");
+    }
+    (fuel, tag, msg)
 }
 
 #[test]
@@ -1888,25 +2026,96 @@ fn ba_object_key_hash_flooding_cost_is_measured() {
             colliding.push(k);
         }
     }
-    let benign: Vec<String> = (0..4000u64).map(|i| flood_key(i * 7_919 + 13)).collect();
+    let benign: Vec<String> = (0..5000u64).map(|i| flood_key(i * 7_919 + 13)).collect();
 
     let mut p = prog_big(FLOOD_SRC);
     let mut rows = Vec::new();
     for count in [1000usize, 4000] {
-        let f_bad = parse_object_fuel(&mut p, &colliding[..count]);
-        let f_ok = parse_object_fuel(&mut p, &benign[..count]);
-        eprintln!("[BA-FLOOD] keys={count} colliding={f_bad} benign={f_ok} ratio={:.1}", f_bad as f64 / f_ok as f64);
+        let (f_bad, bad_tag, bad_msg) = parse_object_fuel(&mut p, &colliding[..count], false);
+        assert!(
+            bad_tag.starts_with("TooManyKeyCollisions@"),
+            "colliding {count} keys must return TooManyKeyCollisions, got {bad_tag}: {bad_msg}"
+        );
+        assert_eq!(bad_msg, "too many key collisions");
+        let (f_ok, _, _) = parse_object_fuel(&mut p, &benign[..count], true);
+        eprintln!(
+            "[BA-FLOOD] keys={count} colliding={f_bad} ({bad_tag}) benign={f_ok} ratio={:.2}",
+            f_bad as f64 / f_ok as f64
+        );
         rows.push((count, f_bad, f_ok));
     }
     let (_, bad1, ok1) = rows[0];
     let (_, bad4, ok4) = rows[1];
     // Benign cost is linear in the key count (4x keys => at most ~5x fuel).
     assert!(ok4 < ok1 * 5, "benign object parse must stay linear");
-    // Documented behaviour, not a pass/fail on the hash: colliding keys grow super-linearly.
-    eprintln!(
-        "[BA-FLOOD] colliding growth for 4x keys: {:.1}x (benign {:.1}x)",
-        bad4 as f64 / bad1 as f64,
-        ok4 as f64 / ok1 as f64
+    // Colliding cost is capped early by the probe-collision fuse (bounded/linear, not O(n^2)).
+    assert!(
+        bad4 <= bad1 * 2 && bad4 < 40_000_000,
+        "colliding 4000 keys must stop early with bounded fuel: bad1={bad1}, bad4={bad4}"
     );
+
+    // Even with maxObjectKeys=0 and maxTotalKeys=0, and DuplicateKeys.Error, colliding keys fail cleanly.
+    load_object_doc(&mut p, &colliding[..4000]);
+    for dup_mode in [0i32, 2i32] {
+        let rc = as_i32(&p.call(
+            "doc_parse_opts",
+            &[Value::I32(0), Value::I32(0), Value::I32(dup_mode)],
+        ));
+        assert_eq!(rc, 0, "colliding keys with limit=0 dup={dup_mode} must fail cleanly");
+        let tag = read_flood_str(&mut p, "err_len", "err_byte");
+        let msg = read_flood_str(&mut p, "msg_len", "msg_byte");
+        assert!(tag.starts_with("TooManyKeyCollisions@"), "got {tag}");
+        assert_eq!(msg, "too many key collisions");
+    }
+
+    p.finish();
+}
+
+#[test]
+fn ba_object_and_total_key_limits_and_zero_unlimited() {
+    let benign: Vec<String> = (0..5000u64).map(|i| flood_key(i * 7_919 + 13)).collect();
+    let mut p = prog_big(FLOOD_SRC);
+
+    // Negative options must fail with InvalidOptions before UTF-8 validation in parseBytes.
+    for (mo, mt) in [(-1, 65536), (4096, -1)] {
+        assert_eq!(
+            as_i32(&p.call("parse_bytes_bad_opts", &[Value::I32(mo), Value::I32(mt)])),
+            0
+        );
+        let tag = read_flood_str(&mut p, "err_len", "err_byte");
+        assert_eq!(tag, "InvalidOptions@0:1:1", "({mo},{mt}) -> {tag}");
+    }
+
+    // 5000 benign keys in one object: default maxObjectKeys=4096 rejects at key 4097 with linear fuel.
+    load_object_doc(&mut p, &benign[..5000]);
+    let rc_def = as_i32(&p.call("doc_parse", &[]));
+    let f_rej = p.rt.last_fuel_used();
+    assert_eq!(rc_def, 0, "5000 keys must fail default maxObjectKeys=4096");
+    let tag_def = read_flood_str(&mut p, "err_len", "err_byte");
+    assert!(
+        tag_def.starts_with("KeyLimitExceeded@"),
+        "expected KeyLimitExceeded, got {tag_def}"
+    );
+    // Exact byte offset of key #4097: "{" + 4096 * ("\"xxxxx\":1,") = 1 + 4096 * 10 = 40961
+    assert_eq!(tag_def, "KeyLimitExceeded@40961:1:40962");
+    assert!(f_rej < 150_000_000, "5000-key rejection fuel too high: {f_rej}");
+
+    // maxObjectKeys = 0 disables the per-object limit: all 5000 benign keys succeed.
+    let rc_unlim = as_i32(&p.call("doc_parse_opts", &[Value::I32(0), Value::I32(65536), Value::I32(0)]));
+    assert_eq!(rc_unlim, 1, "maxObjectKeys=0 must allow 5000 benign keys");
+
+    // 70,000 total keys across 700 objects of 100 keys each:
+    // default maxTotalKeys=65536 fails cleanly with KeyLimitExceeded, while maxTotalKeys=0 succeeds.
+    load_array_of_objects_doc(&mut p, 700, 100);
+    let rc_tot_def = as_i32(&p.call("doc_parse", &[]));
+    assert_eq!(rc_tot_def, 0, "70000 total keys must fail default maxTotalKeys=65536");
+    let tag_tot = read_flood_str(&mut p, "err_len", "err_byte");
+    assert!(
+        tag_tot.starts_with("KeyLimitExceeded@"),
+        "expected KeyLimitExceeded for maxTotalKeys, got {tag_tot}"
+    );
+    let rc_tot_unlim = as_i32(&p.call("doc_parse_opts", &[Value::I32(4096), Value::I32(0), Value::I32(0)]));
+    assert_eq!(rc_tot_unlim, 1, "maxTotalKeys=0 must allow 70000 total keys across objects");
+
     p.finish();
 }
