@@ -140,8 +140,8 @@ impl DecBig {
         };
         let mut out = Vec::with_capacity(hi.0.len());
         let mut borrow = 0i64;
-        for i in 0..hi.0.len() {
-            let a = i64::from(hi.0[i]);
+        for (i, limb) in hi.0.iter().enumerate() {
+            let a = i64::from(*limb);
             let b = i64::from(lo.0.get(i).copied().unwrap_or(0));
             let mut d = a - b - borrow;
             if d < 0 {
