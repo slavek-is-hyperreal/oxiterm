@@ -43,6 +43,11 @@ fn mem_total_mib() -> u64 {
         .map_or(0, |kb| kb / 1024)
 }
 
+/// The float flags the native toolchain adds on 32-bit x86 (empty elsewhere), for the recorded flag strings.
+fn float_suffix() -> String {
+    oxiscript_native::tool::float_flags().iter().fold(String::new(), |a, f| a + " " + f)
+}
+
 pub fn loadavg() -> f64 {
     read("/proc/loadavg").and_then(|s| s.split_whitespace().next().and_then(|v| v.parse().ok())).unwrap_or(f64::NAN)
 }
@@ -134,7 +139,7 @@ pub fn build_manifest(info: &RunInfo, start: &Value) -> Value {
                 "enabled": cfg!(feature = "wasmtime"),
             },
             "node": { "version": tool_version("node", &["--version"]), "v8": tool_version("node", &["-p", "process.versions.v8"]), "flags": "" },
-            "gcc": { "version": tool_version("gcc", &["--version"]), "flags": "-O2 -ffp-contract=off -DNDEBUG" },
+            "gcc": { "version": tool_version("gcc", &["--version"]), "flags": format!("-O2 -ffp-contract=off -DNDEBUG{}", float_suffix()) },
             "w2c2": match oxiscript_native::Toolchain::discover() {
                 Ok(t) => json!({
                     "status": "available",
@@ -142,7 +147,7 @@ pub fn build_manifest(info: &RunInfo, start: &Value) -> Value {
                     "translator": t.w2c2.display().to_string(),
                     "cc": t.cc,
                     "cc_version": tool_version(&t.cc, &["--version"]),
-                    "flags": "cc -O2 -ffp-contract=off -fno-strict-aliasing, -DW2C2_RUNTIME_CHECKS=1 for oxiscript-w2c2 (not for -unchecked); w2c2 -f 150",
+                    "flags": format!("cc -O2 -ffp-contract=off -fno-strict-aliasing{}, -DW2C2_RUNTIME_CHECKS=1 for oxiscript-w2c2 (not for -unchecked); w2c2 -f 150", float_suffix()),
                     "host_lib": t.host_lib.display().to_string(),
                     "fuel": false,
                 }),
