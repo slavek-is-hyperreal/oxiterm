@@ -214,6 +214,7 @@ const p = { x: 1.0, y: 2.0 };
   * `std/result`: `isOk`, `isErr`, `unwrapOr`, `unwrapOrElse`, `unwrapErrOr`, `okValue`, `errValue`, `map`, `mapErr`, `mapOr`, `andThen`, `orElse`, `flatten`, `all`.
   * `std/collections`: `Hash`, `Eq<T>`, `HashEq<T>`, `hashCombine`, `MapEntry<K, V>`, insertion-ordered `Map<K, V>` and `Set<T>` (`size`, `isEmpty`, `has`, `get`, `getOr`, `set`/`add`, `remove`, `clear`, `keys`, `values`, `entries`, `forEach`).
   * `std/date`: UTC proleptic Gregorian `Date`, `DateTime` (millisecond precision), and ISO 8601 `Duration` (`date`, `dateTime`, `fromEpochMs`, `toEpochMs`, `daysFromCivil`, `civilFromDays`, `parseDate`, `parseDateTime`, `parseDuration`, `formatDate`, `formatDateTime`, `formatDuration`, `isLeapYear`, `daysInMonth`, `daysInYear`, `dayOfWeek`, `dayOfYear`, `addDays`, `addMonths`, `addYears`, `addDuration`, `diffDays`, `diffMs`, `compareDates`, `compareDateTimes`).
+  * `std/json`: strict RFC 8259 JSON parser (`parse`, `parseBytes`, `validate`), typed `JsonValue` (`null`, `bool`, `int` `i64`, `float` `f64`, `string`, `array`, insertion-ordered `Map` `object`), `JsonError` (`code`, `message`, `offset`, `line`, `col`), `ParseOptions` (`maxDepth`, `duplicateKeys`: `LastWins`/`FirstWins`/`Error`), `stringify` (compact and indented), `stringifyStrict`, `escapeString`, `quoteString`, constructors/accessors, `equals`, `clone`.
 <!-- oxs-core:end -->
 
 ## Rules for changing the compiler crates
