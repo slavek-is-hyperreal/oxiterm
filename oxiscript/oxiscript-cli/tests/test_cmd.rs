@@ -455,7 +455,7 @@ fn ba_rel02_exponential_parameter_type_is_skipped_quickly() {
     assert!(took < std::time::Duration::from_secs(60), "oxi test took {took:?}");
     let v = json(&o);
     let laws = v["laws"].as_array().unwrap_or_else(|| panic!("no laws array: {v}"));
-    let status = |name: &str| laws.iter().find(|l| l["name"] == name).map(|l| l["status"].clone()).unwrap_or_default();
+    let status = |name: &str| laws.iter().find(|l| l["name"] == name).map_or(Value::Null, |l| l["status"].clone());
     assert_eq!(status("huge"), "skipped", "{v}");
     assert_eq!(status("huge_alias"), "skipped", "{v}");
     assert_eq!(status("fits"), "passed", "{v}");
