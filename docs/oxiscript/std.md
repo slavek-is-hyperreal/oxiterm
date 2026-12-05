@@ -633,19 +633,28 @@ Pure OxiScript linear-time regular expression engine modeled on the Rust `regex`
 * **Anchors & boundaries:** `^`, `$` (whole text by default, or line boundaries with `(?m)`), `\A`, `\z`, and ASCII word boundaries `\b`, `\B`.
 * **Grouping & alternation:** `a|b`, `(exp)` numbered capture, `(?:exp)` non-capturing, `(?P<name>exp)` and `(?<name>exp)` named capture.
 * **Quantifiers (greedy & lazy):** `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}` and lazy `*?`, `+?`, `??`, `{n}?`, `{n,}?`, `{n,m}?`.
-* **Flags:** `RegexOptions` (`i`, `m`, `s`, `U`) and inline flag directives `(?imsU-imsU)` and `(?imsU-imsU:exp)`.
-* **Explicit compile-time rejections (`Result<Regex, RegexError>`):** backreferences (`\1`, `\2`, ...), look-around (`(?=...)`, `(?!...)`, `(?<=...)`, `(?<!...)`), and Unicode property classes (`\p{...}`, `\P{...}`) are rejected at compile time with a clear `RegexError`. Full Unicode `\d`/`\w`/`\s`/`\b` and `\p{...}` property tables, as well as a Lazy DFA / OnePass fast path (`docs/research/regex-design.md`), are planned as next steps so v0 carries zero Unicode table bloat on embedded targets.
+* **Flags:** `RegexOptions` (`i`, `m`, `s`, `U`) and inline flag directives `(?imsU-imsU)` and `(?imsU-imsU:exp)`. A directive without a body lasts to the end of the enclosing group, across `|` (`(?i)a|b` matches `B`). A repeated flag or a dangling `-` is an error. `i` folds ASCII letters only, like `\w` and `\b`: `(?i)ą` does not match `Ą` (full Unicode case folding is planned with the Unicode tables).
+* **Compatibility with the `regex` crate:** matches, captures, `findAll`, `replaceAll` and `split` agree with the crate on this syntax subset (seeded differential fuzz, `(?-u)` on the crate side because classes are ASCII). One deliberate difference: a group under `{0}` keeps its number (`(a){0}` has `capturesLen() === 2`; the crate drops it when no group follows).
+* **Explicit compile-time rejections (`Result<Regex, RegexError>`):** nested character classes and class set operations (`[a[bc]]`, `[a-z&&[^aeiou]]`, `[a--b]`, `[a~~b]`, `[[:alpha:]]`), backreferences (`\1`, `\2`, ...), look-around (`(?=...)`, `(?!...)`, `(?<=...)`, `(?<!...)`), and Unicode property classes (`\p{...}`, `\P{...}`) are rejected at compile time with a clear `RegexError`. Full Unicode `\d`/`\w`/`\s`/`\b` and `\p{...}` property tables, as well as a Lazy DFA / OnePass fast path (`docs/research/regex-design.md`), are planned as next steps so v0 carries zero Unicode table bloat on embedded targets.
 
 ### Safety limits
 
 | Constant | Type | Value | Description |
 |---|---|---|---|
 | `MAX_PATTERN_BYTES` | `i32` | `16384` | Maximum input pattern length in UTF-8 bytes |
-| `MAX_NFA_STATES` | `i32` | `4096` | Maximum compiled NFA states per pattern |
+| `MAX_NFA_STATES` | `i32` | `4096` | Maximum compiled NFA states per pattern. The size is computed from the parsed pattern before any state is built, so `((a{100}){100}){100}` is refused for about 40K fuel |
 | `MAX_CAPTURE_GROUPS` | `i32` | `64` | Maximum explicit capture groups per pattern |
 | `MAX_NESTING_DEPTH` | `i32` | `64` | Maximum group nesting depth |
 | `MAX_REPEAT_COUNT` | `i32` | `1000` | Maximum `{n}` / `{n,m}` repetition bound |
 | `MAX_CLASS_RANGES` | `i32` | `512` | Maximum ranges per `[...]` character class |
+
+### Cost
+
+Measured with the linked runtime (fuel = Wasm instructions; the default budget is 10M per call). The Pike VM is linear in the text and in the program size, never exponential.
+
+* Compiling costs about 4.4K fuel per pattern byte (4.3K for `aaaa`, 8.6K per `a|` branch) and about 75K for the smallest pattern, so the default budget compiles a pattern of roughly 2000 bytes. Compile once and keep the `Regex`; one `Regex` reuses its work buffers across searches.
+* A search that never finds a start costs about 60 fuel per byte when the pattern starts with a literal byte (it skips to that byte), about 2K fuel per byte otherwise (`(?i)needle`, `\d{4}-\d{2}`), and 2K to 6K fuel per byte per few active threads for patterns like `(?P<k>[a-z]+)=(?P<v>\d+)` or `(a+)+$`. A fixed ~5K fuel per call comes on top.
+* So the default budget scans from about 1 KB (heavy patterns) to 150 KB (literal start) of text; raise `@limits(fuel: ...)` for bigger inputs.
 
 ### Types, functions & methods
 

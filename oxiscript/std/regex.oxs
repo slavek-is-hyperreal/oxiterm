@@ -99,7 +99,7 @@ export class Captures {
   }
 
   span(group: i32): Match | null {
-    if (group < 0 || group * 2 + 1 >= this.slots.length) {
+    if (group < 0 || group >= this.slots.length / 2) {
       return null;
     }
     const s = this.slots[group * 2];
@@ -533,11 +533,8 @@ class Parser {
   }
 
   private parseConcat(): Result<i32, RegexError> {
-    // Save flags so inline (?i) inside a branch does not leak outside this concat/group.
-    const savedI = this.flagI;
-    const savedM = this.flagM;
-    const savedS = this.flagS;
-    const savedU = this.flagU;
+    // An inline `(?i)` lasts to the end of the enclosing group, across `|` (the
+    // group restores the flags in `parseGroup`), exactly like the `regex` crate.
     const items: i32[] = [];
 
     while (!this.atEnd()) {
@@ -563,11 +560,6 @@ class Parser {
       node = this.parseQuantifiers(node)?;
       items.push(node);
     }
-
-    this.flagI = savedI;
-    this.flagM = savedM;
-    this.flagS = savedS;
-    this.flagU = savedU;
 
     if (items.length === 0) {
       return Ok(this.ast.addNode(AST_EMPTY, 0, 0, 0));
@@ -617,12 +609,17 @@ class Parser {
     let neg = false;
     let sawFlag = false;
     let sawMinus = false;
+    let flagAfterMinus = false;
+    let seenMask: i32 = 0;
     while (p < this.len) {
       const fb = byteAt(this.pat, p);
       if (fb === 41u8) {
         // ')'
         if (!sawFlag) {
           return this.err("empty flag directive", start);
+        }
+        if (sawMinus && !flagAfterMinus) {
+          return this.err("dangling flag negation operator", p);
         }
         this.flagI = curI;
         this.flagM = curM;
@@ -636,6 +633,9 @@ class Parser {
         if (!sawFlag) {
           return this.err("empty flag directive before ':'", start);
         }
+        if (sawMinus && !flagAfterMinus) {
+          return this.err("dangling flag negation operator", p);
+        }
         return Ok(-1);
       }
       if (fb === 45u8) {
@@ -647,21 +647,41 @@ class Parser {
         sawMinus = true;
         p++;
       } else if (fb === 105u8) {
+        if ((seenMask & 1) !== 0) {
+          return this.err("duplicate flag", p);
+        }
+        seenMask = seenMask | 1;
+        flagAfterMinus = neg;
         // 'i'
         curI = !neg;
         sawFlag = true;
         p++;
       } else if (fb === 109u8) {
+        if ((seenMask & 2) !== 0) {
+          return this.err("duplicate flag", p);
+        }
+        seenMask = seenMask | 2;
+        flagAfterMinus = neg;
         // 'm'
         curM = !neg;
         sawFlag = true;
         p++;
       } else if (fb === 115u8) {
+        if ((seenMask & 4) !== 0) {
+          return this.err("duplicate flag", p);
+        }
+        seenMask = seenMask | 4;
+        flagAfterMinus = neg;
         // 's'
         curS = !neg;
         sawFlag = true;
         p++;
       } else if (fb === 85u8) {
+        if ((seenMask & 8) !== 0) {
+          return this.err("duplicate flag", p);
+        }
+        seenMask = seenMask | 8;
+        flagAfterMinus = neg;
         // 'U'
         curU = !neg;
         sawFlag = true;
@@ -704,10 +724,6 @@ class Parser {
     if (b === 92u8) {
       // '\'
       return this.parseOutsideEscape();
-    }
-    if (b === 125u8) {
-      // '}'
-      return this.err("unmatched closing brace '}'", start);
     }
     const cp = this.nextCp();
     return Ok(this.makeLiteral(cp));
@@ -1094,6 +1110,9 @@ class Parser {
       const ch = this.pat.slice(this.pos, this.pos + 1);
       return this.err(`unrecognized escape sequence '\\${ch}'`, escStart);
     }
+    if (b >= 128u8) {
+      return this.err("unrecognized escape sequence", escStart);
+    }
     return Ok(this.nextCp());
   }
 
@@ -1108,7 +1127,7 @@ class Parser {
         if (d < 0) {
           return this.err("invalid hexadecimal escape digit", this.pos);
         }
-        if (count >= 6) {
+        if (count >= 8) {
           return this.err("hexadecimal escape out of Unicode range", escStart);
         }
         val = (val << 4) | d;
@@ -1157,11 +1176,19 @@ class Parser {
     const los: i32[] = [];
     const his: i32[] = [];
     let first = true;
+    let afterPerl = false; // the previous item was `\d`, `\w`, ...: it cannot start a range
     let pendingCp: i32 = -1; // >= 0 when a single literal can start a `lo-hi` range
 
     while (!this.atEnd()) {
       const b = this.peekByte();
-      if (b === 93u8 && !first) {
+      if (b === 93u8 && first) {
+        // A leading `]` is a literal that never starts a range (`[]-a]` is `]`, `-`, `a`).
+        first = false;
+        this.pos += 1;
+        pushRange(los, his, 93, 93);
+        continue;
+      }
+      if (b === 93u8) {
         // ']'
         if (pendingCp >= 0) {
           pushRange(los, his, pendingCp, pendingCp);
@@ -1178,12 +1205,34 @@ class Parser {
       }
       first = false;
 
+      if (b === 91u8) {
+        return this.err("nested character classes are not supported in std/regex v0", this.pos);
+      }
+      if (this.pos + 1 < this.len) {
+        const n1 = byteAt(this.pat, this.pos + 1);
+        if ((b === 38u8 && n1 === 38u8) || (b === 126u8 && n1 === 126u8) || (b === 45u8 && n1 === 45u8)) {
+          // `&&`, `~~` and `--` are set operations in the `regex` crate; refusing them is
+          // better than reading them as literals and matching something else.
+          return this.err("character class set operations (&&, --, ~~) are not supported in std/regex v0", this.pos);
+        }
+      }
+      if (
+        b === 45u8 &&
+        afterPerl &&
+        this.pos + 1 < this.len &&
+        byteAt(this.pat, this.pos + 1) !== 93u8
+      ) {
+        return this.err("invalid character class range: a Perl class cannot start a range", this.pos);
+      }
+      afterPerl = false;
+
       // Range operator '-' when we have a pending single literal and the next char is not ']'
       if (
         b === 45u8 &&
         pendingCp >= 0 &&
         this.pos + 1 < this.len &&
-        byteAt(this.pat, this.pos + 1) !== 93u8
+        byteAt(this.pat, this.pos + 1) !== 93u8 &&
+        byteAt(this.pat, this.pos + 1) !== 45u8
       ) {
         const dashPos = this.pos;
         this.pos += 1; // skip '-'
@@ -1214,15 +1263,18 @@ class Parser {
         const eb = this.peekByte();
         if (eb === 100u8) {
           // \d
+          afterPerl = true;
           this.pos += 1;
           pushRange(los, his, 48, 57);
         } else if (eb === 68u8) {
           // \D
+          afterPerl = true;
           this.pos += 1;
           pushRange(los, his, 0, 47);
           pushRange(los, his, 58, 0x10_ffff);
         } else if (eb === 119u8) {
           // \w
+          afterPerl = true;
           this.pos += 1;
           pushRange(los, his, 48, 57);
           pushRange(los, his, 65, 90);
@@ -1230,6 +1282,7 @@ class Parser {
           pushRange(los, his, 97, 122);
         } else if (eb === 87u8) {
           // \W
+          afterPerl = true;
           this.pos += 1;
           pushRange(los, his, 0, 47);
           pushRange(los, his, 58, 64);
@@ -1238,11 +1291,13 @@ class Parser {
           pushRange(los, his, 123, 0x10_ffff);
         } else if (eb === 115u8) {
           // \s
+          afterPerl = true;
           this.pos += 1;
           pushRange(los, his, 9, 13);
           pushRange(los, his, 32, 32);
         } else if (eb === 83u8) {
           // \S
+          afterPerl = true;
           this.pos += 1;
           pushRange(los, his, 0, 8);
           pushRange(los, his, 14, 31);
@@ -1304,6 +1359,119 @@ class Parser {
 // -----------------------------------------------------------------------------
 // Thompson NFA Compiler
 // -----------------------------------------------------------------------------
+
+// `true` when the node can match the empty string (the `regex` crate's `minimum_len == 0`).
+function astCanBeEmpty(ast: AstArena, id: i32): bool {
+  const kind = ast.kinds[id];
+  const a = ast.a[id];
+  switch (kind) {
+    case AST_EMPTY:
+      return true;
+    case AST_ASSERT:
+      return true;
+    case AST_CONCAT: {
+      const items = ast.lists[a];
+      let i: i32 = 0;
+      while (i < items.length) {
+        if (!astCanBeEmpty(ast, items[i])) {
+          return false;
+        }
+        i++;
+      }
+      return true;
+    }
+    case AST_ALT: {
+      const items = ast.lists[a];
+      let i: i32 = 0;
+      while (i < items.length) {
+        if (astCanBeEmpty(ast, items[i])) {
+          return true;
+        }
+        i++;
+      }
+      return false;
+    }
+    case AST_REPEAT: {
+      const meta = ast.lists[a];
+      if (meta[1] === 0 || meta[2] === 0) {
+        return true;
+      }
+      return astCanBeEmpty(ast, meta[0]);
+    }
+    case AST_CAPTURE:
+      return astCanBeEmpty(ast, ast.b[id]);
+    default:
+      return false;
+  }
+}
+
+const NFA_SIZE_CAP: i64 = 1_000_000_000;
+
+function satMul(a: i64, b: i64): i64 {
+  if (a > NFA_SIZE_CAP || b > NFA_SIZE_CAP) {
+    return NFA_SIZE_CAP + 1;
+  }
+  const r = a * b;
+  return r > NFA_SIZE_CAP ? NFA_SIZE_CAP + 1 : r;
+}
+
+function satAdd(a: i64, b: i64): i64 {
+  const r = a + b;
+  return r > NFA_SIZE_CAP ? NFA_SIZE_CAP + 1 : r;
+}
+
+// Exact number of NFA states `Compiler` emits for `id` (saturating), computed from the AST
+// alone in O(AST size) so a pattern bomb such as `((a{1000}){1000}){1000}` is refused
+// before a single copy of its body is built.
+function astNfaSize(ast: AstArena, id: i32): i64 {
+  const kind = ast.kinds[id];
+  const a = ast.a[id];
+  switch (kind) {
+    case AST_CAPTURE:
+      return satAdd(2, astNfaSize(ast, ast.b[id]));
+    case AST_CONCAT: {
+      const items = ast.lists[a];
+      let total: i64 = 0;
+      let i: i32 = 0;
+      while (i < items.length) {
+        total = satAdd(total, astNfaSize(ast, items[i]));
+        i++;
+      }
+      return total;
+    }
+    case AST_ALT: {
+      const items = ast.lists[a];
+      let total: i64 = (items.length - 1) as i64;
+      let i: i32 = 0;
+      while (i < items.length) {
+        total = satAdd(total, astNfaSize(ast, items[i]));
+        i++;
+      }
+      return total;
+    }
+    case AST_REPEAT: {
+      const meta = ast.lists[a];
+      const minRep = meta[1] as i64;
+      const maxRep = meta[2] as i64;
+      if (maxRep === 0) {
+        return 1;
+      }
+      const c = astNfaSize(ast, meta[0]);
+      if (maxRep < 0) {
+        if (minRep === 0) {
+          return satAdd(c, astCanBeEmpty(ast, meta[0]) ? 2 : 1);
+        }
+        return satAdd(satMul(c, minRep), 1);
+      }
+      if (minRep === maxRep) {
+        return satMul(c, minRep);
+      }
+      return satAdd(satMul(c, minRep), satMul(satAdd(c, 1), maxRep - minRep));
+    }
+    default:
+      return 1;
+  }
+}
 
 const OP_FAIL: i32 = 0;
 const OP_MATCH: i32 = 1;
@@ -1513,25 +1681,32 @@ class Compiler {
         return { start: start, singleExit: tail.singleExit, exits: tail.exits };
       }
       case AST_ALT: {
+        // Compile every branch, then chain the splits right to left (`a | (b | (c | d))`):
+        // same priority order as a left fold, but the exits are gathered once, in O(K).
         const branches = this.ast.lists[a];
-        let acc = this.compileNode(branches[0]);
-        if (this.err !== null) {
-          return makeSingleFrag(-1, -1);
-        }
-        let i: i32 = 1;
+        const frags: Frag[] = [];
+        const allExits: i32[] = [];
+        let i: i32 = 0;
         while (i < branches.length) {
-          const rhs = this.compileNode(branches[i]);
+          const f = this.compileNode(branches[i]);
           if (this.err !== null) {
             return makeSingleFrag(-1, -1);
           }
-          const sp = this.emit(OP_SPLIT, 0, acc.start, rhs.start);
+          this.appendFragExits(allExits, f);
+          frags.push(f);
+          i++;
+        }
+        let startId = frags[branches.length - 1].start;
+        i = branches.length - 2;
+        while (i >= 0) {
+          const sp = this.emit(OP_SPLIT, 0, frags[i].start, startId);
           if (sp < 0) {
             return makeSingleFrag(-1, -1);
           }
-          acc = { start: sp, singleExit: -1, exits: this.mergeExits(acc, rhs) };
-          i++;
+          startId = sp;
+          i--;
         }
-        return acc;
+        return { start: startId, singleExit: -1, exits: allExits };
       }
       case AST_REPEAT: {
         const meta = this.ast.lists[a];
@@ -1548,33 +1723,6 @@ class Compiler {
     }
   }
 
-  private compileOpt(child: i32, lazy: bool): Frag {
-    const inner = this.compileNode(child);
-    if (this.err !== null) {
-      return makeSingleFrag(-1, -1);
-    }
-    const sp = this.emit(OP_SPLIT, 0, -1, -1);
-    if (sp < 0) {
-      return makeSingleFrag(-1, -1);
-    }
-    if (lazy) {
-      // out1 (preferred) = skip, out2 = enter
-      this.out2[sp] = inner.start;
-      return {
-        start: sp,
-        singleExit: -1,
-        exits: this.mergeExits(makeSingleFrag(sp, sp * 2), inner),
-      };
-    }
-    // greedy: out1 (preferred) = enter, out2 = skip
-    this.out1[sp] = inner.start;
-    return {
-      start: sp,
-      singleExit: -1,
-      exits: this.mergeExits(inner, makeSingleFrag(sp, sp * 2 + 1)),
-    };
-  }
-
   private compileStar(child: i32, lazy: bool): Frag {
     const inner = this.compileNode(child);
     if (this.err !== null) {
@@ -1585,6 +1733,28 @@ class Compiler {
       return makeSingleFrag(-1, -1);
     }
     this.patch(inner, sp);
+    if (astCanBeEmpty(this.ast, child)) {
+      // `x*` over an expression that can match the empty string is compiled as `(x+)?`,
+      // like the `regex` crate: the exit taken after an empty iteration then has the
+      // priority of that iteration, not the lowest one (`(a*?)*` matches "" first).
+      const q = this.emit(OP_SPLIT, 0, -1, -1);
+      if (q < 0) {
+        return makeSingleFrag(-1, -1);
+      }
+      const exits: i32[] = [];
+      if (lazy) {
+        this.out2[sp] = inner.start;
+        this.out2[q] = inner.start;
+        exits.push(sp * 2);
+        exits.push(q * 2);
+      } else {
+        this.out1[sp] = inner.start;
+        this.out1[q] = inner.start;
+        exits.push(sp * 2 + 1);
+        exits.push(q * 2 + 1);
+      }
+      return { start: q, singleExit: -1, exits: exits };
+    }
     if (lazy) {
       this.out2[sp] = inner.start;
       return makeSingleFrag(sp, sp * 2);
@@ -1679,21 +1849,44 @@ class Compiler {
       i++;
     }
 
-    let j: i32 = minRep;
-    while (j < maxRep) {
-      const opt = this.compileOpt(child, lazy);
-      if (this.err !== null) {
-        return makeSingleFrag(-1, -1);
+    if (maxRep > minRep) {
+      // `x{n,m}` is `x^n (x (x (...)?)?)?`: skipping an optional copy skips all the later
+      // ones, as in the `regex` crate (a chain of independent `x?` would add lower-priority
+      // paths that run an empty `x` after a skip and so change captures).
+      const exits: i32[] = [];
+      let lastInner: Frag = makeSingleFrag(-1, -1);
+      let k: i32 = minRep;
+      while (k < maxRep) {
+        const sp = this.emit(OP_SPLIT, 0, -1, -1);
+        if (sp < 0) {
+          return makeSingleFrag(-1, -1);
+        }
+        const inner = this.compileNode(child);
+        if (this.err !== null) {
+          return makeSingleFrag(-1, -1);
+        }
+        if (lazy) {
+          this.out2[sp] = inner.start;
+          exits.push(sp * 2);
+        } else {
+          this.out1[sp] = inner.start;
+          exits.push(sp * 2 + 1);
+        }
+        if (k === minRep) {
+          if (hasAcc) {
+            this.patch(accTail, sp);
+          } else {
+            accStart = sp;
+            hasAcc = true;
+          }
+        } else {
+          this.patch(lastInner, sp);
+        }
+        lastInner = inner;
+        k++;
       }
-      if (!hasAcc) {
-        accStart = opt.start;
-        accTail = opt;
-        hasAcc = true;
-      } else {
-        this.patch(accTail, opt.start);
-        accTail = opt;
-      }
-      j++;
+      this.appendFragExits(exits, lastInner);
+      return { start: accStart, singleExit: -1, exits: exits };
     }
 
     if (!hasAcc) {
@@ -1914,7 +2107,6 @@ function epsilonClosure(
   startStack: i32[],
   slotStack: i32[][],
   slotUniqueStack: bool[],
-  phaseStack: i32[],
   outStates: i32[],
   outStarts: i32[],
   outSlots: i32[][],
@@ -1928,7 +2120,6 @@ function epsilonClosure(
   if (needCaptures) {
     slotStack[0] = entrySlots;
     slotUniqueStack[0] = entryUnique;
-    phaseStack[0] = 0;
   }
   sp = 1;
 
@@ -1938,62 +2129,13 @@ function epsilonClosure(
     const st = startStack[sp];
     let sl = entrySlots;
     let su = false;
-    let ph: i32 = 0;
     if (needCaptures) {
       sl = slotStack[sp];
       su = slotUniqueStack[sp];
-      ph = phaseStack[sp];
     }
 
     if (s < 0) {
       continue;
-    }
-
-    if (needCaptures) {
-      if (ph === 1) {
-        if (visited[s] === gen) {
-          continue;
-        }
-        visited[s] = gen;
-        stStack[sp] = out2[s];
-        startStack[sp] = st;
-        slotStack[sp] = sl;
-        slotUniqueStack[sp] = su;
-        phaseStack[sp] = 0;
-        sp++;
-        continue;
-      }
-      const op0 = ops[s];
-      if (op0 === OP_SPLIT) {
-        const v = visited[s];
-        if (v === gen) {
-          continue;
-        }
-        if (v === -gen) {
-          visited[s] = gen;
-          stStack[sp] = out2[s];
-          startStack[sp] = st;
-          slotStack[sp] = sl;
-          slotUniqueStack[sp] = su;
-          phaseStack[sp] = 0;
-          sp++;
-          continue;
-        }
-        visited[s] = -gen;
-        stStack[sp] = s;
-        startStack[sp] = st;
-        slotStack[sp] = sl;
-        slotUniqueStack[sp] = false;
-        phaseStack[sp] = 1;
-        sp++;
-        stStack[sp] = out1[s];
-        startStack[sp] = st;
-        slotStack[sp] = sl;
-        slotUniqueStack[sp] = false;
-        phaseStack[sp] = 0;
-        sp++;
-        continue;
-      }
     }
 
     if (visited[s] === gen) {
@@ -2010,16 +2152,26 @@ function epsilonClosure(
       if (needCaptures) {
         slotStack[sp] = sl;
         slotUniqueStack[sp] = su;
-        phaseStack[sp] = 0;
       }
       sp++;
     } else if (op === OP_SPLIT) {
       // Push fallback out2 first so preferred out1 is popped first (leftmost-first).
+      // A state is explored once per position, by the first (highest priority) path that
+      // reaches it, exactly as in the `regex` crate's Pike VM; both arms share the slots,
+      // so neither may write them in place.
       stStack[sp] = out2[s];
       startStack[sp] = st;
+      if (needCaptures) {
+        slotStack[sp] = sl;
+        slotUniqueStack[sp] = false;
+      }
       sp++;
       stStack[sp] = out1[s];
       startStack[sp] = st;
+      if (needCaptures) {
+        slotStack[sp] = sl;
+        slotUniqueStack[sp] = false;
+      }
       sp++;
     } else if (op === OP_CAPTURE) {
       if (needCaptures) {
@@ -2029,7 +2181,6 @@ function epsilonClosure(
           startStack[sp] = st;
           slotStack[sp] = sl;
           slotUniqueStack[sp] = true;
-          phaseStack[sp] = 0;
           sp++;
         } else {
           const ns = cloneI32(sl);
@@ -2038,7 +2189,6 @@ function epsilonClosure(
           startStack[sp] = st;
           slotStack[sp] = ns;
           slotUniqueStack[sp] = true;
-          phaseStack[sp] = 0;
           sp++;
         }
       } else {
@@ -2053,7 +2203,6 @@ function epsilonClosure(
         if (needCaptures) {
           slotStack[sp] = sl;
           slotUniqueStack[sp] = su;
-          phaseStack[sp] = 0;
         }
         sp++;
       }
@@ -2092,7 +2241,51 @@ function matchesConsumingOp(op: i32, arg: i32, classes: CharClass[], cp: i32): b
 // Executes PikeVM from `startByte` on `text`.
 // Returns packed slots `[g0_start, g0_end, g1_start, g1_end, ...]` or `null`.
 // When `onlyMatch` is true, returns `[0, 0]` as soon as any match is observed.
+// Work buffers of one compiled regex, allocated once at compile time and reused by every
+// search (a search used to rebuild ~12 arrays of `numStates` entries: ~3000 fuel per state
+// per call, i.e. ~100K fuel for a 35-state pattern before it looked at one byte). `visited`
+// is never cleared: `gen` only grows, across searches too, and is rebased before it can
+// overflow. Safe because a search never calls user code and OxiScript is single-threaded.
+class PikeScratch {
+  visited: i32[];
+  stStack: i32[];
+  startStack: i32[];
+  slotStack: i32[][];
+  slotUniqueStack: bool[];
+  currStates: i32[];
+  currStarts: i32[];
+  currSlots: i32[][];
+  currSlotUnique: bool[];
+  nextStates: i32[];
+  nextStarts: i32[];
+  nextSlots: i32[][];
+  nextSlotUnique: bool[];
+  baseEmptySlots: i32[];
+  gen: i32 = 1;
+
+  constructor(numStates: i32, numCaptures: i32) {
+    const caps = numCaptures > 1;
+    const base: i32[] = caps ? allocI32((numCaptures - 1) * 2, -1) : [];
+    const stackCap = numStates * 3 + 4;
+    this.visited = allocI32(numStates, 0);
+    this.stStack = allocI32(stackCap, 0);
+    this.startStack = allocI32(stackCap, 0);
+    this.slotStack = caps ? allocSlots(stackCap, base) : [];
+    this.slotUniqueStack = caps ? allocBool(stackCap, false) : [];
+    this.currStates = allocI32(numStates, 0);
+    this.currStarts = allocI32(numStates, 0);
+    this.currSlots = caps ? allocSlots(numStates, base) : [];
+    this.currSlotUnique = caps ? allocBool(numStates, false) : [];
+    this.nextStates = allocI32(numStates, 0);
+    this.nextStarts = allocI32(numStates, 0);
+    this.nextSlots = caps ? allocSlots(numStates, base) : [];
+    this.nextSlotUnique = caps ? allocBool(numStates, false) : [];
+    this.baseEmptySlots = base;
+  }
+}
+
 function runPikeVm(
+  sc: PikeScratch,
   ops: i32[],
   args: i32[],
   out1: i32[],
@@ -2116,32 +2309,37 @@ function runPikeVm(
     return null;
   }
 
-  const numStates = ops.length;
-  const visited = allocI32(numStates, 0);
-
+  if (sc.gen > 0x3fff_0000) {
+    // Rebase the generation counter (once per ~10^9 positions searched).
+    let z: i32 = 0;
+    while (z < sc.visited.length) {
+      sc.visited[z] = 0;
+      z++;
+    }
+    sc.gen = 1;
+  }
+  const visited = sc.visited;
   const needCaptures = wantCaptures && numCaptures > 1;
-  const subSlotCount = needCaptures ? (numCaptures - 1) * 2 : 0;
-  const baseEmptySlots: i32[] = needCaptures ? allocI32(subSlotCount, -1) : [];
+  const baseEmptySlots: i32[] = sc.baseEmptySlots;
 
-  const stackCap = numStates * 3 + 4;
-  const stStack = allocI32(stackCap, 0);
-  const startStack = allocI32(stackCap, 0);
-  const slotStack: i32[][] = needCaptures ? allocSlots(stackCap, baseEmptySlots) : [];
-  const slotUniqueStack: bool[] = needCaptures ? allocBool(stackCap, false) : [];
-  const phaseStack: i32[] = needCaptures ? allocI32(stackCap, 0) : [];
+  const stStack = sc.stStack;
+  const startStack = sc.startStack;
+  const slotStack = sc.slotStack;
+  const slotUniqueStack = sc.slotUniqueStack;
 
-  let currStates = allocI32(numStates, 0);
-  let currStarts = allocI32(numStates, 0);
+  let currStates = sc.currStates;
+  let currStarts = sc.currStarts;
   let currLen: i32 = 0;
-  let currSlots: i32[][] = needCaptures ? allocSlots(numStates, baseEmptySlots) : [];
-  let currSlotUnique: bool[] = needCaptures ? allocBool(numStates, false) : [];
-  let nextStates = allocI32(numStates, 0);
-  let nextStarts = allocI32(numStates, 0);
+  let currSlots = sc.currSlots;
+  let currSlotUnique = sc.currSlotUnique;
+  let nextStates = sc.nextStates;
+  let nextStarts = sc.nextStarts;
   let nextLen: i32 = 0;
-  let nextSlots: i32[][] = needCaptures ? allocSlots(numStates, baseEmptySlots) : [];
-  let nextSlotUnique: bool[] = needCaptures ? allocBool(numStates, false) : [];
+  let nextSlots = sc.nextSlots;
+  let nextSlotUnique = sc.nextSlotUnique;
 
-  let gen: i32 = 1;
+  let gen: i32 = sc.gen + 1;
+  sc.gen = gen;
   let pos = startByte;
   let prevCp = hasAsserts ? decodePrevCp(text, pos) : -1;
   let foundMatch = false;
@@ -2192,7 +2390,6 @@ function runPikeVm(
         startStack,
         slotStack,
         slotUniqueStack,
-        phaseStack,
         currStates,
         currStarts,
         currSlots,
@@ -2206,12 +2403,14 @@ function runPikeVm(
         break;
       }
       gen += 1;
+      sc.gen = gen;
       prevCp = currCp;
       pos = nextPos;
       continue;
     }
 
     const nextGen = gen + 1;
+    sc.gen = nextGen;
     const nextPrevCp = currCp;
     const nextCurrCp = hasAsserts && nextPos < n
       ? (decodeUtf8Packed(text, nextPos) & 0x00ff_ffff)
@@ -2258,8 +2457,7 @@ function runPikeVm(
           startStack,
           slotStack,
           slotUniqueStack,
-          phaseStack,
-          nextStates,
+            nextStates,
           nextStarts,
           nextSlots,
           nextSlotUnique,
@@ -2353,28 +2551,22 @@ function expandReplacement(caps: Captures, rep: string): string {
       while (j < n && byteAt(rep, j) !== 125u8) {
         j++;
       }
-      if (j >= n || j === i + 2) {
+      if (j >= n) {
+        // No closing brace: the `$` is literal text, like the `regex` crate.
         i += 1;
         continue;
       }
+      // Anything between the braces is the group reference (`${}`, `${a$1}`,
+      // `${a-b}` are names that match no group and expand to nothing).
       const inside = rep.slice(i + 2, j);
-      let allDigits = true;
-      let validName = true;
+      let allDigits = inside.byteLength > 0;
       let k: i32 = 0;
       const m = inside.byteLength;
       while (k < m) {
-        const ch = byteAt(inside, k) as i32;
-        if (!isAsciiDigit(ch)) {
+        if (!isAsciiDigit(byteAt(inside, k) as i32)) {
           allDigits = false;
         }
-        if (!(isAsciiDigit(ch) || isAsciiLetter(ch) || ch === 95)) {
-          validName = false;
-        }
         k++;
-      }
-      if (!validName) {
-        i += 1;
-        continue;
       }
       if (i > literalStart) {
         parts.push(rep.slice(literalStart, i));
@@ -2593,6 +2785,7 @@ export struct Regex {
   private startAnchored: bool;
   private prefixByte: i32;
   private hasAsserts: bool;
+  private scratch: PikeScratch;
 
   static compile(pattern: string): Result<Regex, RegexError> {
     return Regex.compileWith(pattern, RegexOptions.defaults());
@@ -2607,6 +2800,12 @@ export struct Regex {
     }
     const parser = new Parser(pattern, options);
     const rootId = parser.parse()?;
+    if (astNfaSize(parser.ast, rootId) >= (MAX_NFA_STATES as i64)) {
+      return Err({
+        message: `compiled regex exceeds maximum NFA state limit (${MAX_NFA_STATES})`,
+        offset: 0,
+      });
+    }
     const compiler = new Compiler(parser.ast);
     const startId = compiler.compile(rootId)?;
     const startAnchored = computeStartAnchored(
@@ -2631,6 +2830,7 @@ export struct Regex {
       startAnchored: startAnchored,
       prefixByte: prefixByte,
       hasAsserts: compiler.hasAsserts,
+      scratch: new PikeScratch(compiler.ops.length, parser.captureNames.length),
     });
   }
 
@@ -2659,6 +2859,7 @@ export struct Regex {
 
   isMatchAt(text: string, byteOffset: i32): bool {
     const res = runPikeVm(
+      this.scratch,
       this.ops,
       this.args,
       this.out1,
@@ -2683,6 +2884,7 @@ export struct Regex {
 
   findAt(text: string, byteOffset: i32): Match | null {
     const slots = runPikeVm(
+      this.scratch,
       this.ops,
       this.args,
       this.out1,
@@ -2718,6 +2920,7 @@ export struct Regex {
 
   capturesAt(text: string, byteOffset: i32): Captures | null {
     const slots = runPikeVm(
+      this.scratch,
       this.ops,
       this.args,
       this.out1,
