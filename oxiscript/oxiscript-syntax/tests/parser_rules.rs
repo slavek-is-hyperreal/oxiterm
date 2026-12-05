@@ -381,7 +381,7 @@ fn any_as_variable_name_says_rename_the_variable() {
     }
 
     let (_, d_param) = parse_module("export function f(any: i32): i32 { return any; }\n");
-    assert!(!d_param.is_empty());
+    assert!(!d_param.is_empty(), "the any-as-name diagnostic is reported");
     assert!(d_param.iter().all(|x| x.code == "OXS-E0900" && x.message.contains("rename the variable")));
 
     // As a type annotation, `any` still explains the type replacement.
