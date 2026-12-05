@@ -302,6 +302,21 @@ export function main(_log: Log): void {}
   }
 }
 
+// Compile `a` repeated n times, built inside the guest (a host payload is capped at 4 KiB).
+@host export function compile_repeat(n: i32): i32 {
+  const r = Regex.compile(repeat("a", n));
+  switch (r.kind) {
+    case "ok": {
+      gOut = `OK:${r.value.capturesLen()}`;
+      return 0;
+    }
+    case "err": {
+      gOut = `ERR:${r.error.offset}:${r.error.message}`;
+      return 1;
+    }
+  }
+}
+
 @host export function eval_span_overflow(): i32 {
   const r = Regex.compile("(a)");
   switch (r.kind) {
@@ -1501,4 +1516,44 @@ fn ba_regressions_after_fixes() {
     assert_eq!(int(&p.call("compile_status", &[ox_str(&big)])), 1);
 
     p.finish();
+}
+
+/// Do the documented limits hold under the DEFAULT fuel budget (10M), not the generous budgets
+/// the other tests use? Bombs and mid-size patterns do. A pattern of more than about 2300 bytes
+/// runs out of fuel while it is still being parsed and compiled (RE-13 in the report, open:
+/// the 16384-byte cap of `MAX_PATTERN_BYTES` is not reachable with the default budget).
+#[test]
+fn ba_limits_under_default_fuel() {
+    let default_fuel = Limits::default().fuel_per_call;
+    let mut p = make_prog(default_fuel);
+    for n in [1000, 2000] {
+        assert_eq!(int(&p.call("compile_repeat", &[Value::I32(n)])), 0, "a x {n}");
+        let fuel = p.rt.last_fuel_used();
+        eprintln!("[default-fuel] a x {n:<6} fuel={fuel}");
+        assert!(fuel < default_fuel, "a x {n}");
+    }
+    for pat in ["(a{1000}){1000}", "((a{100}){100}){100}", "(a{0,100}){100}", "a{1000}{1000}"] {
+        assert_eq!(int(&p.call("compile_status", &[ox_str(pat)])), 1, "{pat}");
+        eprintln!("[default-fuel] {pat:<22} refused, fuel={}", p.rt.last_fuel_used());
+    }
+    let cases = [
+        ("class x 100", format!("[{}]", "a-b".repeat(100))),
+        ("(a) x 64", "(a)".repeat(64)),
+        ("(?:a){1000}", "(?:a){1000}".to_string()),
+    ];
+    for (label, pat) in &cases {
+        assert_eq!(int(&p.call("compile_status", &[ox_str(pat)])), 0, "{label}");
+        eprintln!("[default-fuel] {label:<22} ok, fuel={}", p.rt.last_fuel_used());
+    }
+    p.finish();
+
+    // The open finding, recorded and not asserted: where the default budget runs out.
+    let mut q = make_prog(default_fuel);
+    for n in [2500, 3000] {
+        let outcome = q.rt.call_export("compile_repeat", &[Value::I32(n)]);
+        eprintln!("[default-fuel] a x {n:<6} -> {}", if outcome.is_ok() { "compiled" } else { "OutOfFuel trap" });
+        if outcome.is_err() {
+            break;
+        }
+    }
 }

@@ -2247,25 +2247,38 @@ function matchesConsumingOp(op: i32, arg: i32, classes: CharClass[], cp: i32): b
 // is never cleared: `gen` only grows, across searches too, and is rebased before it can
 // overflow. Safe because a search never calls user code and OxiScript is single-threaded.
 class PikeScratch {
-  visited: i32[];
-  stStack: i32[];
-  startStack: i32[];
-  slotStack: i32[][];
-  slotUniqueStack: bool[];
-  currStates: i32[];
-  currStarts: i32[];
-  currSlots: i32[][];
-  currSlotUnique: bool[];
-  nextStates: i32[];
-  nextStarts: i32[];
-  nextSlots: i32[][];
-  nextSlotUnique: bool[];
-  baseEmptySlots: i32[];
+  numStates: i32;
+  numCaptures: i32;
+  visited: i32[] = [];
+  stStack: i32[] = [];
+  startStack: i32[] = [];
+  slotStack: i32[][] = [];
+  slotUniqueStack: bool[] = [];
+  currStates: i32[] = [];
+  currStarts: i32[] = [];
+  currSlots: i32[][] = [];
+  currSlotUnique: bool[] = [];
+  nextStates: i32[] = [];
+  nextStarts: i32[] = [];
+  nextSlots: i32[][] = [];
+  nextSlotUnique: bool[] = [];
+  baseEmptySlots: i32[] = [];
   gen: i32 = 1;
 
   constructor(numStates: i32, numCaptures: i32) {
-    const caps = numCaptures > 1;
-    const base: i32[] = caps ? allocI32((numCaptures - 1) * 2, -1) : [];
+    this.numStates = numStates;
+    this.numCaptures = numCaptures;
+  }
+
+  // Built on the first search, not in `compile`: compiling a pattern that is never run
+  // (validation, or a limit check) then does not pay for the buffers.
+  prepare(): void {
+    if (this.visited.length > 0) {
+      return;
+    }
+    const numStates = this.numStates;
+    const caps = this.numCaptures > 1;
+    const base: i32[] = caps ? allocI32((this.numCaptures - 1) * 2, -1) : [];
     const stackCap = numStates * 3 + 4;
     this.visited = allocI32(numStates, 0);
     this.stStack = allocI32(stackCap, 0);
@@ -2309,6 +2322,7 @@ function runPikeVm(
     return null;
   }
 
+  sc.prepare();
   if (sc.gen > 0x3fff_0000) {
     // Rebase the generation counter (once per ~10^9 positions searched).
     let z: i32 = 0;
