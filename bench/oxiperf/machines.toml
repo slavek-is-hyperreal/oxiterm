@@ -35,6 +35,7 @@ heavy_iters = 2
 heavy_warmup = 1
 skip_workloads = []
 taskset_cpu = 0
-# C flags added to every gcc call on the machine: 32-bit x86 gcc defaults to x87 floats, which breaks checksum parity.
-cc_flags = "-msse2 -mfpmath=sse"
+# Extra C flags added to every gcc call on the machine (a wrapper first on PATH). Empty here: the toolchain itself passes
+# -msse2 -mfpmath=sse on 32-bit x86 (oxiscript_native::tool::float_flags), so no wrapper flags are needed.
+cc_flags = ""
 child_timeout_ms = 7200000
