@@ -1,0 +1,8 @@
+struct Point implements Eq {
+  x: i32;
+  y: i32;
+}
+
+export function samePlace(a: Point, b: Point): bool {
+  return a === b;
+}

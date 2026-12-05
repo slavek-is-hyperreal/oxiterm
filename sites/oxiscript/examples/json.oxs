@@ -1,0 +1,14 @@
+import { parse, stringify, getField, asInt, asString, jNull } from "std/json";
+
+export function summarizeUser(raw: string): Result<string, string> {
+  const res = parse(raw);
+  switch (res.kind) {
+    case "err":
+      return Err(`${res.error.message} at ${res.error.line}:${res.error.col}`);
+    case "ok": {
+      const id = asInt(getField(res.value, "id") ?? jNull()) ?? 0;
+      const name = asString(getField(res.value, "name") ?? jNull()) ?? "anon";
+      return Ok(`${name}#${id}|${stringify(res.value)}`);
+    }
+  }
+}
