@@ -425,3 +425,40 @@ fn ba_starved_precondition_is_a_warning_not_a_silent_pass() {
     assert!(l3.iter().all(|x| x["severity"] == "warning"));
     assert_eq!(v["summary"]["warnings"], 2);
 }
+
+/// BAD ACTOR release 0.0.6, REL-02: a parameter type that doubles per level (`S{n}` holds two `S{n-1}`) made the
+/// host-side generator build 2^n nodes per attempt (and up to 2000 attempts) before discarding the oversized input:
+/// a 1 KB file hung `oxi test` for hours (n = 24) or ran it out of memory. Generation is now bounded by a node
+/// budget: such a law is skipped at once with `OXS-L0003`, and a law over a large but fitting type still runs.
+#[test]
+fn ba_rel02_exponential_parameter_type_is_skipped_quickly() {
+    use std::fmt::Write as _;
+    let d = tmp("ba_rel02");
+    let mut src = String::from("struct S0 implements Eq { v: i32; }\n");
+    for i in 1..=40 {
+        let _ = writeln!(src, "struct S{i} implements Eq {{ a: S{p}; b: S{p}; }}", p = i - 1);
+    }
+    src.push_str("law huge(x: S40) { x === x }\n");
+    // the same doubling through generic aliases: the type name alone would be 2^n characters
+    src.push_str("struct Pair<A extends Eq<A>, B extends Eq<B>> implements Eq { a: A; b: B; }\ntype T0 = Pair<i32, i32>;\n");
+    for i in 1..=24 {
+        let _ = writeln!(src, "type T{i} = Pair<T{p}, T{p}>;", p = i - 1);
+    }
+    src.push_str("law huge_alias(x: T24) { x === x }\n");
+    // 2^8 leaves fit the budget: still tested, with arrays and unions of big elements inside
+    src.push_str("type U implements Eq = { kind: \"a\"; s: S6[] } | { kind: \"b\"; n: S6 | null };\n");
+    src.push_str("law fits(x: S8, u: U) { x === x && u === u }\n");
+    std::fs::write(d.join("huge.oxs"), src).unwrap();
+    let t0 = std::time::Instant::now();
+    let o = oxi(&["test", "huge.oxs", "--json"], &d);
+    let took = t0.elapsed();
+    assert!(took < std::time::Duration::from_secs(60), "oxi test took {took:?}");
+    let v = json(&o);
+    let laws = v["laws"].as_array().unwrap_or_else(|| panic!("no laws array: {v}"));
+    let status = |name: &str| laws.iter().find(|l| l["name"] == name).map_or(Value::Null, |l| l["status"].clone());
+    assert_eq!(status("huge"), "skipped", "{v}");
+    assert_eq!(status("huge_alias"), "skipped", "{v}");
+    assert_eq!(status("fits"), "passed", "{v}");
+    let diags = v["diagnostics"].as_array().unwrap();
+    assert!(diags.iter().any(|x| x["code"] == "OXS-L0003"), "{diags:?}");
+}

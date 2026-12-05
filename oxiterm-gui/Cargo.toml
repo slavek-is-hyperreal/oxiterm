@@ -1,6 +1,6 @@
 [package]
 name = "oxiterm-gui"
-version = "0.7.2"
+version = "0.7.3"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "OxiUI native window, thin-client mode (Phase 5.3/5.4): paints the 0x36 display-list stream with oxiterm-gpu on a winit window."
@@ -21,7 +21,7 @@ tls = ["tungstenite/rustls-tls-native-roots", "dep:rustls"]
 flate2 = { version = "1.1", features = ["miniz_oxide"] }
 oxiterm-gpu = { path = "../oxiterm-gpu" }
 oxiterm-proto = { path = "../oxiterm-proto" }
-oxiterm-renderer = { version = "0.7.2", path = "../oxiterm-renderer", default-features = false, features = ["text-shaping"] }
+oxiterm-renderer = { version = "0.7.3", path = "../oxiterm-renderer", default-features = false, features = ["text-shaping"] }
 pollster = "1.0.3"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
