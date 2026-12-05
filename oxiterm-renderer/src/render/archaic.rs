@@ -860,11 +860,11 @@ fn encode_downgraded_diff(prev: &CellBuffer, next: &CellBuffer, level: ArchaicLe
                             in_dec_graphics = false;
                         }
                         let mut b = [0u8; 4];
-                        buf.extend_from_slice(next_cell.ch.encode_utf8(&mut b).as_bytes());
+                        buf.extend_from_slice(crate::render::diff::terminal_safe_char(next_cell.ch).encode_utf8(&mut b).as_bytes());
                     }
                 } else {
                     let mut b = [0u8; 4];
-                    buf.extend_from_slice(next_cell.ch.encode_utf8(&mut b).as_bytes());
+                    buf.extend_from_slice(crate::render::diff::terminal_safe_char(next_cell.ch).encode_utf8(&mut b).as_bytes());
                 }
 
                 cur_x = Some(x + char_w);
@@ -952,6 +952,23 @@ fn encode_level_color(buf: &mut Vec<u8>, color: AnsiColor, is_fg: bool, level: A
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Security review 2026-12-04 (NEON-05): the downgraded encoders (A1..A4) also write
+    /// control characters from cells as spaces.
+    #[test]
+    fn downgraded_diff_never_emits_control_characters_from_cells() {
+        for level in [ArchaicLevel::A1, ArchaicLevel::A2, ArchaicLevel::A3, ArchaicLevel::A4] {
+            let prev = CellBuffer::new(30, 1);
+            let mut next = CellBuffer::new(30, 1);
+            for (i, ch) in "\x1b]52;c;QQ==\x07\u{9b}2J\u{9d}x".chars().enumerate() {
+                next.cells[i].ch = ch;
+            }
+            let out = encode_downgraded_diff(&prev, &next, level);
+            assert!(!out.contains(&0x07), "{level:?}: BEL");
+            assert!(!out.windows(2).any(|w| w == [0x1b, b']']), "{level:?}: OSC");
+            assert!(!out.windows(2).any(|w| w[0] == 0xC2 && (0x80..=0x9F).contains(&w[1])), "{level:?}: C1");
+        }
+    }
 
     #[test]
     fn test_quantize_256_deterministic_and_exact_cube_hits() {

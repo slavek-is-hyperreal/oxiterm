@@ -23,7 +23,7 @@ pub struct OxiTermConfig {
 }
 
 /// Server network binding and authentication configuration.
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct ServerConfig {
     /// Bind address (IP or hostname).
     pub host: String,
@@ -48,6 +48,24 @@ pub struct ServerConfig {
     /// Expose detailed script compile/trap diagnostics in the page banner (`OXITERM_DEV=1`).
     #[serde(default)]
     pub dev_mode: bool,
+}
+
+/// `Debug` without the password: the configuration is logged at start-up.
+impl std::fmt::Debug for ServerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServerConfig")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("host_key_path", &self.host_key_path)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("no_auth", &self.no_auth)
+            .field("web_port", &self.web_port)
+            .field("a11y_mode", &self.a11y_mode)
+            .field("archaic_policy", &self.archaic_policy)
+            .field("app_server_url", &self.app_server_url)
+            .field("dev_mode", &self.dev_mode)
+            .finish()
+    }
 }
 
 /// Dynamic session configuration limits.
@@ -91,7 +109,9 @@ impl Default for OxiTermConfig {
             },
             metrics: MetricsConfig {
                 enabled: true,
-                host: "0.0.0.0".to_string(),
+                // loopback by default: the metrics carry per-session labels and are not for the
+                // public network (OXITERM_METRICS_HOST opts in to another address)
+                host: "127.0.0.1".to_string(),
                 port: 9090,
             },
             app_server_url: None,
@@ -185,6 +205,16 @@ mod tests {
         let config = OxiTermConfig::from_env().unwrap();
         assert_eq!(config.media_base_url, Some("/tmp/media_test".to_string()));
         std::env::remove_var("OXITERM_MEDIA_BASE_URL");
+    }
+
+    /// Security review 2026-12-04 (NEON-15): the logged configuration carries no password.
+    #[test]
+    fn debug_output_redacts_the_password() {
+        let mut c = OxiTermConfig::default();
+        c.server.password = Some("hunter2-secret".into());
+        let shown = format!("{c:?}");
+        assert!(!shown.contains("hunter2-secret"), "{shown}");
+        assert!(shown.contains("<redacted>"));
     }
 
     #[test]
