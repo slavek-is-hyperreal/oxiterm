@@ -42,6 +42,21 @@ DB_PATH = os.path.join(CACHE_DIR, "spotify_app.db")
 
 # In-memory map for transient OAuth state -> (session_id, timestamp)
 pending_oauth_states: Dict[str, Tuple[int, float]] = {}
+MAX_PENDING_OAUTH_STATES = 1000
+
+# OAuth logins waiting for the user to type the link code into the OxiTerm session that started
+# them: session_id -> {"code", "spotify_user_id", "ts", "attempts"}. The callback never binds a
+# Spotify account to a session by itself: whoever completes the Spotify consent must also prove
+# control of that session (security review 2026-12-04, NEON-01: a login link sent to someone
+# else used to attach their account to the sender's session).
+pending_links: Dict[int, Dict[str, Any]] = {}
+LINK_CODE_TTL_S = 600
+LINK_CODE_MAX_ATTEMPTS = 5
+LINK_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+LINK_CODE_LEN = 8
+
+# A session token (`_app_token` in OxiTerm) is good for this long after the login that issued it.
+SESSION_TOKEN_TTL_S = int(os.getenv("SPOTIFY_SESSION_TTL_DAYS", "30")) * 86400
 # Active session_id -> (session_token, timestamp) mapping (exactly 2 elements)
 active_oxiterm_sessions: Dict[int, Tuple[str, float]] = {}
 # Active session_id -> last_sent_app_token mapping
@@ -60,9 +75,15 @@ def init_db():
                 expires_at REAL NOT NULL,
                 session_token TEXT UNIQUE NOT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                token_issued_at REAL DEFAULT (strftime('%s','now'))
             )
         """)
+        # Databases created before token expiry existed: add the column, start their clock now.
+        cols = [r[1] for r in cursor.execute("PRAGMA table_info(users)").fetchall()]
+        if "token_issued_at" not in cols:
+            cursor.execute("ALTER TABLE users ADD COLUMN token_issued_at REAL")
+            cursor.execute("UPDATE users SET token_issued_at = ? WHERE token_issued_at IS NULL", (time.time(),))
         conn.commit()
     try:
         os.chmod(DB_PATH, 0o600)
@@ -76,6 +97,18 @@ def cleanup_pending_oauth_states():
     stale = [st for st, (_, ts) in list(pending_oauth_states.items()) if now - ts > 600]
     for st in stale:
         pending_oauth_states.pop(st, None)
+    for sid in [sid for sid, p in list(pending_links.items()) if now - p["ts"] > LINK_CODE_TTL_S]:
+        pending_links.pop(sid, None)
+
+def session_token_expired(user: Dict[str, Any]) -> bool:
+    issued = user.get("token_issued_at")
+    return issued is None or time.time() - float(issued) > SESSION_TOKEN_TTL_S
+
+def new_link_code() -> str:
+    return "".join(secrets.choice(LINK_CODE_ALPHABET) for _ in range(LINK_CODE_LEN))
+
+def normalize_link_code(code: Any) -> str:
+    return "".join(ch for ch in str(code or "").upper() if ch in LINK_CODE_ALPHABET)[:64]
 
 def get_user_by_session_token(session_token: str) -> Optional[Dict[str, Any]]:
     if not session_token:
@@ -88,6 +121,9 @@ def get_user_by_session_token(session_token: str) -> Optional[Dict[str, Any]]:
             row = cursor.fetchone()
             if row:
                 user = dict(row)
+                if session_token_expired(user):
+                    logger.info(f"Session token of user {user['id']} expired; a new login is needed.")
+                    return None
                 if time.time() > user["expires_at"] - 60:
                     refreshed = refresh_spotify_user_token(user["id"], user["refresh_token"])
                     if refreshed:
@@ -173,16 +209,9 @@ class OxiEventPayload(BaseModel):
     auth_method: Optional[str] = None
     app_token: Optional[str] = None
 
-@app.get("/login")
-def login(session_id: int = 0):
-    oauth_state = secrets.token_hex(16)
-    pending_oauth_states[oauth_state] = (session_id, time.time())
-    auth_url = (
-        f"https://accounts.spotify.com/authorize?client_id={CLIENT_ID}"
-        f"&response_type=code&redirect_uri={quote(REDIRECT_URI)}"
-        f"&scope={quote(SCOPE)}&state={oauth_state}&show_dialog=true"
-    )
-    return HTMLResponse(content=f'<script>window.location.href="{auth_url}";</script>')
+# There is no unauthenticated `GET /login?session_id=...` (removed in the security review of
+# 2026-12-04, NEON-01): it let anyone start a login for any session id. A login starts only from
+# OxiTerm (`trigger_login` / `trigger_open` on the authenticated `/events`).
 
 @app.get("/callback")
 def callback(code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
@@ -222,30 +251,28 @@ def callback(code: Optional[str] = None, state: Optional[str] = None, error: Opt
         spotify_user_id = me_data["id"]
         display_name = me_data.get("display_name") or spotify_user_id
 
-        session_token = secrets.token_hex(24)
-
+        # The account is not attached to the session yet: the user types the code shown below
+        # into the OxiTerm session that started the login (action `confirm_link`). Until then the
+        # session token stays unknown to every session.
         with sqlite3.connect(DB_PATH) as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT session_token FROM users WHERE spotify_user_id = ?", (spotify_user_id,))
-            row = cursor.fetchone()
-            if row:
-                session_token = row[0]
+            cursor.execute("SELECT id FROM users WHERE spotify_user_id = ?", (spotify_user_id,))
+            if cursor.fetchone():
                 cursor.execute("""
                     UPDATE users SET display_name = ?, access_token = ?, refresh_token = ?, expires_at = ?, last_seen = ?
                     WHERE spotify_user_id = ?
                 """, (display_name, access_token, refresh_token, expires_at, time.time(), spotify_user_id))
             else:
                 cursor.execute("""
-                    INSERT INTO users (spotify_user_id, display_name, access_token, refresh_token, expires_at, session_token, last_seen)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, (spotify_user_id, display_name, access_token, refresh_token, expires_at, session_token, time.time()))
+                    INSERT INTO users (spotify_user_id, display_name, access_token, refresh_token, expires_at, session_token, last_seen, token_issued_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, (spotify_user_id, display_name, access_token, refresh_token, expires_at, secrets.token_hex(24), time.time(), time.time()))
             conn.commit()
 
-        active_oxiterm_sessions[session_id] = (session_token, time.time())
-        poller_manager.register_session(session_id, spotify_user_id, access_token, session_token)
-        poller_manager.reset_ladder(spotify_user_id)
-
-        logger.info(f"Successfully authenticated Spotify user (ID: {spotify_user_id}) for session {session_id}!")
+        link_code = new_link_code()
+        pending_links[session_id] = {"code": link_code, "spotify_user_id": spotify_user_id, "ts": time.time(), "attempts": 0}
+        logger.info(f"Spotify user (ID: {spotify_user_id}) authorized; waiting for the link code in session {session_id}")
+        shown_code = f"{link_code[:4]}-{link_code[4:]}"
 
         safe_display_name = html.escape(display_name)
         html_content = f"""
@@ -266,7 +293,9 @@ def callback(code: Optional[str] = None, state: Optional[str] = None, error: Opt
                 <h1>✅ Zalogowano pomyślnie!</h1>
                 <p>Witaj w OxiTerm Spotify Control</p>
                 <div class="badge">Zalogowano jako: {safe_display_name}</div>
-                <p>Możesz teraz zamknąć tę kartę i powrócić do konsoli OxiTerm.</p>
+                <p>Ostatni krok: wpisz ten kod w panelu Spotify w swoim oknie OxiTerm:</p>
+                <div class="badge" style="font-size: 1.6rem; letter-spacing: 0.2rem;">{shown_code}</div>
+                <p>Kod jest ważny 10 minut. Nie podawaj go nikomu: kto go wpisze, dostaje dostęp do Twojego konta Spotify. Jeśli to nie Ty zaczynałeś logowanie, zamknij tę kartę.</p>
             </div>
         </body>
         </html>
@@ -277,9 +306,55 @@ def callback(code: Optional[str] = None, state: Optional[str] = None, error: Opt
         return HTMLResponse(content="<h2>Błąd autoryzacji OAuth</h2>", status_code=400)
 
 def generate_auth_url(session_id: int) -> str:
+    cleanup_pending_oauth_states()
+    while len(pending_oauth_states) >= MAX_PENDING_OAUTH_STATES:
+        oldest = min(pending_oauth_states.items(), key=lambda kv: kv[1][1])[0]
+        pending_oauth_states.pop(oldest, None)
     oauth_state = secrets.token_hex(16)
     pending_oauth_states[oauth_state] = (session_id, time.time())
     return f"https://accounts.spotify.com/authorize?client_id={CLIENT_ID}&response_type=code&redirect_uri={quote(REDIRECT_URI)}&scope={quote(SCOPE)}&state={oauth_state}&show_dialog=true"
+
+def confirm_link(session_id: int, typed: Any) -> Dict[str, str]:
+    """Attaches the Spotify account of a finished OAuth login to `session_id` when `typed` is the
+    code its callback page showed. Each success issues a new session token (the previous one stops
+    working; the poller hands the new one to the other sessions of that account)."""
+    pending = pending_links.get(session_id)
+    if not pending:
+        return {"link_status": "Brak logowania do potwierdzenia (albo kod wygasł). Zacznij od linku autoryzacji.", "link_code": ""}
+    code = normalize_link_code(typed)
+    if not secrets.compare_digest(code.encode(), pending["code"].encode()):
+        pending["attempts"] += 1
+        if pending["attempts"] >= LINK_CODE_MAX_ATTEMPTS:
+            pending_links.pop(session_id, None)
+            return {"link_status": "Za dużo błędnych prób. Zacznij logowanie od nowa.", "link_code": ""}
+        return {"link_status": "Nieprawidłowy kod.", "link_code": ""}
+    pending_links.pop(session_id, None)
+    sp_id = pending["spotify_user_id"]
+    new_token = secrets.token_hex(24)
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute("UPDATE users SET session_token = ?, token_issued_at = ?, last_seen = ? WHERE spotify_user_id = ?",
+                       (new_token, time.time(), time.time(), sp_id))
+        conn.commit()
+        cursor.execute("SELECT * FROM users WHERE spotify_user_id = ?", (sp_id,))
+        row = cursor.fetchone()
+    if not row:
+        return {"link_status": "Konto zniknęło w międzyczasie. Zaloguj się ponownie.", "link_code": ""}
+    user = dict(row)
+    active_oxiterm_sessions[session_id] = (new_token, time.time())
+    poller_manager.register_session(session_id, sp_id, user["access_token"], new_token)
+    poller_manager.reset_ladder(sp_id)
+    last_sent_app_token[session_id] = new_token
+    poller_manager.last_sent_app_token[session_id] = new_token
+    logger.info(f"Spotify user (ID: {sp_id}) linked to session {session_id}")
+    return {
+        "set_app_token": new_token,
+        "is_authenticated": "true",
+        "auth_status": f"Zalogowano: {sp_id[:20]}",
+        "link_status": "",
+        "link_code": "",
+    }
 
 @app.on_event("startup")
 async def start_background_loop():
@@ -329,6 +404,14 @@ async def handle_oxiterm_event(payload: OxiEventPayload, request: Request):
     elif action == "trigger_open":
         auth_url = generate_auth_url(session_id)
         patch["open_url"] = auth_url
+
+    # 2a. Action: confirm_link (the code from the OAuth callback page, typed into this session)
+    elif action == "confirm_link":
+        cleanup_pending_oauth_states()
+        linked = confirm_link(session_id, state_vars.get("link_code"))
+        patch.update(linked)
+        if linked.get("set_app_token"):
+            user = get_user_by_session_token(linked["set_app_token"])
 
     # 2b. Action: logout
     elif action == "logout":

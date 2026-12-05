@@ -61,6 +61,17 @@
                 <text class="txt-green mono" bind-state="auth_url" style="margin-top: 1; wrap: word;"></text>
             </box>
 
+            <!-- After the Spotify consent the browser shows a code; the account is attached to
+                 this session only when the code is typed here (confirm_link). -->
+            <text class="txt-muted" style="margin-top: 1;">Kod z przeglądarki:</text>
+            <input class="mono" bind-value="link_code" placeholder="XXXX-XXXX" event-htmx="confirm_link" style="height: 3; border-style: single; border-color: #1DB954; padding-left: 1;"/>
+            <box style="flex-direction: row;">
+                <box class="btn" event-htmx="confirm_link">
+                    <text class="txt-green">[ Potwierdź kod ]</text>
+                </box>
+            </box>
+            <text class="txt-muted" bind-state="link_status"></text>
+
         </box>
     </box>
 

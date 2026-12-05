@@ -31,7 +31,9 @@ async fn main() -> anyhow::Result<()> {
         .try_init()
         .ok();
 
-    let config = OxiTermConfig::from_env().unwrap_or_default();
+    // A configuration error (a bad port, a refused App Server URL, ...) stops the server; it
+    // used to fall back to the defaults silently.
+    let config = OxiTermConfig::from_env()?;
     info!("Starting OxiTerm server with config: {:?}", config);
     if config.server.no_auth {
         warn!("⚠️ SECURITY WARNING: SSH authentication is disabled! Anyone can connect without a password.");
