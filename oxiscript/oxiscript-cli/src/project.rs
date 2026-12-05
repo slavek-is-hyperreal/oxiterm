@@ -394,6 +394,22 @@ pub fn compile_entry(entry: &Entry<'_>, opts: &CheckOptions, target: oxiscript_a
     oxiscript_lower::compile_program(&name, &entry.src, &mut loader, &opts.hosts, &oxiscript_lower::Options { target, rust: opts.rust.clone(), limits, ..oxiscript_lower::Options::default() }).map(|o| o.wasm)
 }
 
+/// Check, lower and compile all testable `law` declarations of one entry file to a Wasm test module.
+pub fn compile_laws_entry(entry: &Entry<'_>, opts: &CheckOptions, target: oxiscript_abi::target::Target) -> Result<oxiscript_lower::LawsCompiled, oxiscript_lower::Diagnostics> {
+    let (mut loader, name) = entry_loader(entry);
+    oxiscript_lower::compile_laws_program(
+        &name,
+        &entry.src,
+        &mut loader,
+        &opts.hosts,
+        &oxiscript_lower::Options {
+            target,
+            rust: opts.rust.clone(),
+            ..oxiscript_lower::Options::default()
+        },
+    )
+}
+
 /// Check one entry file with its imports. `hosts` come from [`load_hosts`].
 pub fn check_entry(entry: &Entry<'_>, opts: &CheckOptions) -> Run {
     let (mut loader, name) = entry_loader(entry);

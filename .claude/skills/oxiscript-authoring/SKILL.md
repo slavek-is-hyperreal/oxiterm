@@ -15,6 +15,7 @@ oxi check --fix             # applies every machine-applicable fix, rewrites fil
 oxi fmt                     # canonical format, no options
 oxi run [file] [--fuel N]   # compile and run main in the sandboxed wasmi runtime
 oxi build [file] [-o out]   # compile to a .wasm module
+oxi test [paths] [--seed N] # run `law` declarations as property tests
 oxi explain OXS-E0100       # meaning, example and fix for any code
 ```
 

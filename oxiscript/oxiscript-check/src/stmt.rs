@@ -1187,6 +1187,9 @@ impl<'a> Checker<'a> {
                 if matches!(s.tys.kind(ty), TyKind::Adt(h, _) if s.kind_of(*h) == DefKind::Host) {
                     s.err("OXS-E0125", p.span, &[("detail", "a law cannot take a host capability as a parameter")]);
                 }
+                if s.ty_has_fn(ty) {
+                    s.err("OXS-E0125", p.span, &[("detail", "a law cannot take a function as a parameter (no input can be generated for it)")]);
+                }
                 let loc = s.new_local(&p.name.name, ty, LocalKind::Param, p.name.span, p.name.id);
                 s.bind_scope(&p.name.name, Binding::Local(loc), p.name.span);
             }
@@ -1291,7 +1294,10 @@ impl<'a> Checker<'a> {
                             },
                         );
                         self.with_def_env(d, |s| {
-                            let ctx = s.new_fnctx(false, None, "<field>".into(), Rc::default(), Rc::default(), vec![]);
+                            let mut ctx = s.new_fnctx(false, None, "<field>".into(), Rc::default(), Rc::default(), vec![]);
+                            if fidx.is_some_and(|i| !rec.fields[i].is_static) {
+                                ctx.def = Some(d);
+                            }
                             s.fnctx.push(ctx);
                             let saved = std::mem::take(&mut s.flow);
                             s.push_scope();

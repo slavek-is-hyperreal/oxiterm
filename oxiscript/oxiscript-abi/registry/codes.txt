@@ -673,6 +673,13 @@ title Law not proven
 message law `{law}` could not be proven automatically and was only tested
 fix Add hints or lemmas next to the law, or accept the tested level outside the safety profile.
 
+code OXS-L0003
+severity warning
+phase law
+title Law precondition starved
+message {detail}
+fix Make the `when` precondition easier to satisfy or state the input with a narrower type; a law that tests few cases proves little.
+
 code OXS-P0101
 severity note
 phase place
