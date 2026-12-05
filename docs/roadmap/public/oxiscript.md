@@ -46,7 +46,7 @@ Stages: 8.0, 8.Perf, 8.Lab, 8.Bench, 8.2b, 8.2c
 
 ### Tools for developers
 The command line, editor support and testing tools.
-Stages: 8.D0, 8.Run, 8.Rel, 8.S2, 8.D1, 8.D2, 8.S4a, 8.S4b, 8.S4c, 8.Mig, 8.Pub, 8.Sec, 8.Lim2, 8.Msg, 8.Fuzz
+Stages: 8.D0, 8.Run, 8.Rel, 8.S2, 8.D1, 8.D2, 8.S4a, 8.S4b, 8.S4c, 8.S4d, 8.Mig, 8.Pub, 8.Sec, 8.Lim2, 8.Msg, 8.Fuzz
 
 ### Working with OxiUI and other code
 Using OxiScript inside OxiUI pages and calling code written in other languages.
@@ -109,6 +109,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.S4a | Property tests | Write a rule that must always hold (a law) and the tool tests it with many generated inputs and shrinks failures. |
 | 8.S4b | Placement report | A report that says where each part of your program runs and why it was or was not sped up, with stable reason codes. |
 | 8.S4c | Bug patterns | The compiler searches your program for known bug shapes, learned from bugs found in the project itself. |
+| 8.S4d | Laws as a contract with an AI | You say what you want in plain words; an AI writes the code with laws, explains each law back in plain language and asks whether it understood you; you approve the rules, not the code, and the tool checks the code against them. |
 | 8.N | Use Rust libraries | Import libraries written in Rust and call them from OxiScript, with generated bindings. |
 | 8.Bench | Speed benchmarks | A harness that measures how fast OxiScript programs run, and compares them to other languages. |
 | 8.2b | Release builds | Compiles programs ahead of time to machine code, or to C for tiny boards, instead of interpreting them. |
