@@ -66,6 +66,7 @@ impl Checker<'_> {
                         self.bcallee(Builtin::ArrayEvery, vec![], vec![f], BOOL)
                     }
                     "concat" => self.bcallee(Builtin::ArrayConcat, vec![], vec![a], a),
+                    "clone" => self.bcallee(Builtin::ArrayClone, vec![], vec![], a),
                     _ => return None,
                 })
             }

@@ -862,12 +862,18 @@ impl<'a> Builder<'a> {
     }
 
     fn type_alias(&mut self, a: &TypeAliasDecl) -> Doc {
-        let head = concat(vec![
+        let mut head_parts = vec![
             t("type "),
             t(&a.name.name),
             self.type_params(&a.type_params),
-            t(" ="),
-        ]);
+        ];
+        if !a.implements.is_empty() {
+            let ds: Vec<Doc> = a.implements.iter().map(|x| self.ty(x)).collect();
+            head_parts.push(t(" implements "));
+            head_parts.push(join(|| t(", "), ds));
+        }
+        head_parts.push(t(" ="));
+        let head = concat(head_parts);
         let rhs = match &a.ty.kind {
             TypeExprKind::Union(ms) => {
                 let docs: Vec<Doc> = ms.iter().map(|m| self.ty(m)).collect();

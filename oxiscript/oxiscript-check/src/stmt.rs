@@ -113,6 +113,12 @@ pub(crate) struct SwitchPlan {
     pub nn_seen: HashSet<u32>,
 }
 
+pub(crate) enum DeriveErr {
+    FloatHash(Ty),
+    NoBound { param: String },
+    Unsupported { ty: Ty, reason: &'static str },
+}
+
 impl<'a> Checker<'a> {
     pub(crate) fn new_fnctx(
         &self,
@@ -340,6 +346,7 @@ impl<'a> Checker<'a> {
                 match self.kind_of(d) {
                     DefKind::Fn => self.check_fn_body(d),
                     DefKind::Struct | DefKind::Class => self.check_record_bodies(d),
+                    DefKind::Union => self.check_union_bodies(d),
                     DefKind::Global => {}
                     _ => {}
                 }
@@ -1325,17 +1332,474 @@ impl<'a> Checker<'a> {
         for f in rec.fields.iter().filter(|f| f.is_static && !f.has_init) {
             self.err("OXS-E0123", f.span, &[("detail", &format!("static field '{}' needs an initializer", f.name))]);
         }
-        // `implements` is checked structurally
+        // `implements` is checked structurally; derived `Eq` / `Hash` are validated per field first
         let targs: Vec<Ty> = self.defs[d.0 as usize].info.tparams.iter().map(|p| self.tys.mk(TyKind::Param(*p))).collect();
         let me = self.tys.adt(d, &targs);
+        let (eq_ok, hash_ok) = if !rec.is_class && (rec.derived_eq || rec.derived_hash) {
+            self.validate_derived_struct(d, me, &r.implements, r.name.span)
+        } else {
+            (true, true)
+        };
+        if !eq_ok {
+            if let Some(rc) = self.records.get_mut(&d) {
+                rc.derived_eq = false;
+            }
+        }
+        if !hash_ok {
+            if let Some(rc) = self.records.get_mut(&d) {
+                rc.derived_hash = false;
+            }
+        }
+        let who = if rec.is_class { "Class" } else { "Struct" };
         for (i, iface) in rec.implements.iter().enumerate() {
+            let (wants_eq, wants_hash) = self.iface_eq_hash_flags(*iface, me);
+            if (wants_eq && !eq_ok) || (wants_hash && !hash_ok) {
+                continue;
+            }
             if let Err(why) = self.satisfies(me, *iface) {
                 let (a, b) = (self.show(me), self.show(*iface));
                 let sp = r.implements.get(i).map_or(r.name.span, |t| t.span);
-                self.err("OXS-E0117", sp, &[("detail", &format!("Class '{a}' incorrectly implements interface '{b}': {why}"))]);
+                self.err("OXS-E0117", sp, &[("detail", &format!("{who} '{a}' incorrectly implements interface '{b}': {why}"))]);
             }
         }
         self.flush_bounds();
+    }
+
+    pub fn check_union_bodies(&mut self, d: DefId) {
+        self.ensure_union(d);
+        let Some(sig) = self.unions.get(&d).cloned() else { return };
+        let Ast::Item(item) = self.defs[d.0 as usize].ast else { return };
+        let ItemKind::TypeAlias(a) = &item.kind else { return };
+        let targs: Vec<Ty> = self.defs[d.0 as usize].info.tparams.iter().map(|p| self.tys.mk(TyKind::Param(*p))).collect();
+        let me = self.tys.adt(d, &targs);
+        let (eq_ok, hash_ok) = if sig.derived_eq || sig.derived_hash {
+            self.validate_derived_union(d, me, &a.implements, a.name.span)
+        } else {
+            (true, true)
+        };
+        if !eq_ok {
+            if let Some(us) = self.unions.get_mut(&d) {
+                us.derived_eq = false;
+            }
+        }
+        if !hash_ok {
+            if let Some(us) = self.unions.get_mut(&d) {
+                us.derived_hash = false;
+            }
+        }
+        for (i, iface) in sig.implements.iter().enumerate() {
+            let (wants_eq, wants_hash) = self.iface_eq_hash_flags(*iface, me);
+            if (wants_eq && !eq_ok) || (wants_hash && !hash_ok) {
+                continue;
+            }
+            if let Err(why) = self.satisfies(me, *iface) {
+                let (a_s, b_s) = (self.show(me), self.show(*iface));
+                let sp = a.implements.get(i).map_or(a.name.span, |t| t.span);
+                self.err("OXS-E0117", sp, &[("detail", &format!("Union '{a_s}' incorrectly implements interface '{b_s}': {why}"))]);
+            }
+        }
+        self.flush_bounds();
+    }
+
+    fn validate_derived_struct(
+        &mut self,
+        d: DefId,
+        me: Ty,
+        impl_nodes: &'a [TypeExpr],
+        fallback_span: Span,
+    ) -> (bool, bool) {
+        let Some(rec) = self.records.get(&d).cloned() else { return (true, true) };
+        let me_s = self.show(me);
+        let eq_span = self.impl_span_for(&rec.implements, impl_nodes, me, true, fallback_span);
+        let hash_span = self.impl_span_for(&rec.implements, impl_nodes, me, false, fallback_span);
+        let mut eq_ok = true;
+        let mut hash_ok = true;
+        if rec.derived_eq {
+            for f in rec.fields.iter().filter(|f| !f.is_static) {
+                let mut vis = HashSet::new();
+                vis.insert(me);
+                if let Err(err) = self.can_derive_eq(f.ty, &mut vis) {
+                    eq_ok = false;
+                    self.emit_derive_err("Struct", &me_s, &f.name, f.ty, f.span, eq_span, "Eq", err);
+                }
+            }
+        }
+        if rec.derived_hash {
+            for f in rec.fields.iter().filter(|f| !f.is_static) {
+                let mut vis = HashSet::new();
+                vis.insert(me);
+                if let Err(err) = self.can_derive_hash(f.ty, &mut vis) {
+                    hash_ok = false;
+                    self.emit_derive_err("Struct", &me_s, &f.name, f.ty, f.span, hash_span, "Hash", err);
+                }
+            }
+        }
+        (eq_ok, hash_ok)
+    }
+
+    fn validate_derived_union(
+        &mut self,
+        d: DefId,
+        me: Ty,
+        impl_nodes: &'a [TypeExpr],
+        fallback_span: Span,
+    ) -> (bool, bool) {
+        let Some(sig) = self.unions.get(&d).cloned() else { return (true, true) };
+        let me_s = self.show(me);
+        let eq_span = self.impl_span_for(&sig.implements, impl_nodes, me, true, fallback_span);
+        let hash_span = self.impl_span_for(&sig.implements, impl_nodes, me, false, fallback_span);
+        let mut eq_ok = true;
+        let mut hash_ok = true;
+        for v in &sig.variants {
+            self.ensure_variant(v.def);
+            let Some(vrec) = self.records.get(&v.def).cloned() else { continue };
+            let vtps = self.defs[v.def.0 as usize].info.tparams.clone();
+            let vmap: Vec<(ParamId, Ty)> = vtps.into_iter().zip(v.args.iter().copied()).collect();
+            for f in vrec.fields.iter().filter(|f| !f.is_static) {
+                let fty = self.tys.subst(f.ty, &vmap);
+                if sig.derived_eq {
+                    let mut vis = HashSet::new();
+                    vis.insert(me);
+                    if let Err(err) = self.can_derive_eq(fty, &mut vis) {
+                        eq_ok = false;
+                        self.emit_derive_err("Union", &me_s, &f.name, fty, f.span, eq_span, "Eq", err);
+                    }
+                }
+                if sig.derived_hash {
+                    let mut vis = HashSet::new();
+                    vis.insert(me);
+                    if let Err(err) = self.can_derive_hash(fty, &mut vis) {
+                        hash_ok = false;
+                        self.emit_derive_err("Union", &me_s, &f.name, fty, f.span, hash_span, "Hash", err);
+                    }
+                }
+            }
+        }
+        (eq_ok, hash_ok)
+    }
+
+    fn impl_span_for(
+        &mut self,
+        implements: &[Ty],
+        nodes: &'a [TypeExpr],
+        me: Ty,
+        want_eq: bool,
+        fallback: Span,
+    ) -> Span {
+        for (i, iface) in implements.iter().enumerate() {
+            let (e, h) = self.iface_eq_hash_flags(*iface, me);
+            if (want_eq && e) || (!want_eq && h) {
+                return nodes.get(i).map_or(fallback, |t| t.span);
+            }
+        }
+        fallback
+    }
+
+    fn emit_derive_err(
+        &mut self,
+        who: &str,
+        me_s: &str,
+        field: &str,
+        field_ty: Ty,
+        field_span: Span,
+        impl_span: Span,
+        kind: &str,
+        err: DeriveErr,
+    ) {
+        let ft_s = self.show(field_ty);
+        match err {
+            DeriveErr::FloatHash(inner_ft) => {
+                let inner_s = self.show(inner_ft);
+                let shown_ft = if inner_ft == field_ty {
+                    inner_s
+                } else {
+                    format!("{ft_s} (containing {inner_s})")
+                };
+                self.err(
+                    "OXS-E0129",
+                    field_span,
+                    &[("ty", me_s), ("field", field), ("field_ty", &shown_ft)],
+                );
+            }
+            DeriveErr::NoBound { param } => {
+                self.err(
+                    "OXS-E0117",
+                    impl_span,
+                    &[(
+                        "detail",
+                        &format!(
+                            "{who} '{me_s}' cannot derive '{kind}': field '{field}' has type '{ft_s}' which uses type parameter '{param}' without an '{kind}' bound (write '<{param} extends {kind}>')"
+                        ),
+                    )],
+                );
+            }
+            DeriveErr::Unsupported { ty, reason } => {
+                let bad_s = self.show(ty);
+                let msg = if bad_s == ft_s {
+                    format!("{who} '{me_s}' cannot derive '{kind}': field '{field}' has type '{ft_s}', which {reason}")
+                } else {
+                    format!("{who} '{me_s}' cannot derive '{kind}': field '{field}' has type '{ft_s}' containing '{bad_s}', which {reason}")
+                };
+                self.err("OXS-E0117", impl_span, &[("detail", &msg)]);
+            }
+        }
+    }
+
+    pub(crate) fn can_derive_eq(&mut self, t: Ty, vis: &mut HashSet<Ty>) -> Result<(), DeriveErr> {
+        match self.tys.kind(t).clone() {
+            TyKind::Error | TyKind::Never | TyKind::Void | TyKind::Null | TyKind::Bool | TyKind::Num(_) | TyKind::Str => Ok(()),
+            TyKind::Array(e) | TyKind::Nullable(e) => self.can_derive_eq(e, vis),
+            TyKind::Param(p) => {
+                let pt = self.tys.mk(TyKind::Param(p));
+                let ok = self.prelude_eq_of(pt).is_some_and(|eq| self.satisfies(pt, eq).is_ok());
+                if ok {
+                    Ok(())
+                } else {
+                    Err(DeriveErr::NoBound { param: self.params[p.0 as usize].name.clone() })
+                }
+            }
+            TyKind::Variants(u, args, _) => {
+                let ut = self.tys.adt(u, &args);
+                self.can_derive_union_eq(u, &args, ut, vis)
+            }
+            TyKind::Adt(d, args) => match self.kind_of(d) {
+                DefKind::Enum => Ok(()),
+                DefKind::Struct => {
+                    self.ensure_record(d);
+                    let Some(rec) = self.records.get(&d).cloned() else { return Ok(()) };
+                    if rec.methods.iter().any(|(n, _)| n == "equals") {
+                        let ok = self.prelude_eq_of(t).is_some_and(|eq| self.satisfies(t, eq).is_ok());
+                        return if ok {
+                            Ok(())
+                        } else {
+                            Err(DeriveErr::Unsupported { ty: t, reason: "does not implement `Eq`" })
+                        };
+                    }
+                    if !rec.derived_eq {
+                        return Err(DeriveErr::Unsupported { ty: t, reason: "does not implement `Eq`" });
+                    }
+                    if !vis.insert(t) {
+                        return Ok(());
+                    }
+                    let tps = self.defs[d.0 as usize].info.tparams.clone();
+                    let map: Vec<(ParamId, Ty)> = tps.into_iter().zip(args.iter().copied()).collect();
+                    for f in rec.fields.iter().filter(|f| !f.is_static) {
+                        let ft = self.tys.subst(f.ty, &map);
+                        self.can_derive_eq(ft, vis)?;
+                    }
+                    Ok(())
+                }
+                DefKind::Union => self.can_derive_union_eq(d, &args, t, vis),
+                DefKind::Variant { union: Some(u), .. } => {
+                    let uargs = if self.defs[u.0 as usize].info.tparams.is_empty() {
+                        Vec::new()
+                    } else {
+                        args.to_vec()
+                    };
+                    let ut = self.tys.adt(u, &uargs);
+                    self.can_derive_union_eq(u, &uargs, ut, vis)
+                }
+                DefKind::Class => {
+                    let ok = self.prelude_eq_of(t).is_some_and(|eq| self.satisfies(t, eq).is_ok());
+                    if ok {
+                        Ok(())
+                    } else {
+                        Err(DeriveErr::Unsupported { ty: t, reason: "is a class without an `equals` method (classes compare by identity)" })
+                    }
+                }
+                _ => Err(DeriveErr::Unsupported { ty: t, reason: "does not implement `Eq`" }),
+            },
+            TyKind::Fn(..) => Err(DeriveErr::Unsupported { ty: t, reason: "is a function type and does not implement `Eq`" }),
+        }
+    }
+
+    fn can_derive_union_eq(&mut self, u: DefId, uargs: &[Ty], ut: Ty, vis: &mut HashSet<Ty>) -> Result<(), DeriveErr> {
+        self.ensure_union(u);
+        let Some(sig) = self.unions.get(&u).cloned() else { return Ok(()) };
+        if !sig.derived_eq {
+            return Err(DeriveErr::Unsupported { ty: ut, reason: "does not implement `Eq`" });
+        }
+        if !vis.insert(ut) {
+            return Ok(());
+        }
+        let utps = self.defs[u.0 as usize].info.tparams.clone();
+        let umap: Vec<(ParamId, Ty)> = utps.into_iter().zip(uargs.iter().copied()).collect();
+        for v in &sig.variants {
+            self.ensure_variant(v.def);
+            let Some(vrec) = self.records.get(&v.def).cloned() else { continue };
+            let vtps = self.defs[v.def.0 as usize].info.tparams.clone();
+            let vargs: Vec<Ty> = v.args.iter().map(|a| self.tys.subst(*a, &umap)).collect();
+            let vmap: Vec<(ParamId, Ty)> = vtps.into_iter().zip(vargs).collect();
+            for f in vrec.fields.iter().filter(|f| !f.is_static) {
+                let ft = self.tys.subst(f.ty, &vmap);
+                self.can_derive_eq(ft, vis)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn can_derive_hash(&mut self, t: Ty, vis: &mut HashSet<Ty>) -> Result<(), DeriveErr> {
+        match self.tys.kind(t).clone() {
+            TyKind::Num(n) if n.is_float() => Err(DeriveErr::FloatHash(t)),
+            TyKind::Error | TyKind::Never | TyKind::Void | TyKind::Null | TyKind::Bool | TyKind::Num(_) | TyKind::Str => Ok(()),
+            TyKind::Array(e) | TyKind::Nullable(e) => self.can_derive_hash(e, vis),
+            TyKind::Param(p) => {
+                let pt = self.tys.mk(TyKind::Param(p));
+                let ok = self.prelude_hash().is_some_and(|h| self.satisfies(pt, h).is_ok());
+                if ok {
+                    Ok(())
+                } else {
+                    Err(DeriveErr::NoBound { param: self.params[p.0 as usize].name.clone() })
+                }
+            }
+            TyKind::Variants(u, args, _) => {
+                let ut = self.tys.adt(u, &args);
+                self.can_derive_union_hash(u, &args, ut, vis)
+            }
+            TyKind::Adt(d, args) => match self.kind_of(d) {
+                DefKind::Enum => Ok(()),
+                DefKind::Struct => {
+                    self.ensure_record(d);
+                    let Some(rec) = self.records.get(&d).cloned() else { return Ok(()) };
+                    if rec.methods.iter().any(|(n, _)| n == "hash") {
+                        let ok = self.prelude_hash().is_some_and(|h| self.satisfies(t, h).is_ok());
+                        return if ok {
+                            Ok(())
+                        } else {
+                            Err(DeriveErr::Unsupported { ty: t, reason: "does not implement `Hash`" })
+                        };
+                    }
+                    if !rec.derived_hash {
+                        return Err(DeriveErr::Unsupported { ty: t, reason: "does not implement `Hash`" });
+                    }
+                    if !vis.insert(t) {
+                        return Ok(());
+                    }
+                    let tps = self.defs[d.0 as usize].info.tparams.clone();
+                    let map: Vec<(ParamId, Ty)> = tps.into_iter().zip(args.iter().copied()).collect();
+                    for f in rec.fields.iter().filter(|f| !f.is_static) {
+                        let ft = self.tys.subst(f.ty, &map);
+                        self.can_derive_hash(ft, vis)?;
+                    }
+                    Ok(())
+                }
+                DefKind::Union => self.can_derive_union_hash(d, &args, t, vis),
+                DefKind::Variant { union: Some(u), .. } => {
+                    let uargs = if self.defs[u.0 as usize].info.tparams.is_empty() {
+                        Vec::new()
+                    } else {
+                        args.to_vec()
+                    };
+                    let ut = self.tys.adt(u, &uargs);
+                    self.can_derive_union_hash(u, &uargs, ut, vis)
+                }
+                DefKind::Class => {
+                    let ok = self.prelude_hash().is_some_and(|h| self.satisfies(t, h).is_ok());
+                    if ok {
+                        Ok(())
+                    } else {
+                        Err(DeriveErr::Unsupported { ty: t, reason: "does not implement `Hash`" })
+                    }
+                }
+                _ => Err(DeriveErr::Unsupported { ty: t, reason: "does not implement `Hash`" }),
+            },
+            TyKind::Fn(..) => Err(DeriveErr::Unsupported { ty: t, reason: "is a function type and does not implement `Hash`" }),
+        }
+    }
+
+    fn can_derive_union_hash(&mut self, u: DefId, uargs: &[Ty], ut: Ty, vis: &mut HashSet<Ty>) -> Result<(), DeriveErr> {
+        self.ensure_union(u);
+        let Some(sig) = self.unions.get(&u).cloned() else { return Ok(()) };
+        if !sig.derived_hash {
+            return Err(DeriveErr::Unsupported { ty: ut, reason: "does not implement `Hash`" });
+        }
+        if !vis.insert(ut) {
+            return Ok(());
+        }
+        let utps = self.defs[u.0 as usize].info.tparams.clone();
+        let umap: Vec<(ParamId, Ty)> = utps.into_iter().zip(uargs.iter().copied()).collect();
+        for v in &sig.variants {
+            self.ensure_variant(v.def);
+            let Some(vrec) = self.records.get(&v.def).cloned() else { continue };
+            let vtps = self.defs[v.def.0 as usize].info.tparams.clone();
+            let vargs: Vec<Ty> = v.args.iter().map(|a| self.tys.subst(*a, &umap)).collect();
+            let vmap: Vec<(ParamId, Ty)> = vtps.into_iter().zip(vargs).collect();
+            for f in vrec.fields.iter().filter(|f| !f.is_static) {
+                let ft = self.tys.subst(f.ty, &vmap);
+                self.can_derive_hash(ft, vis)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_derived_instantiation(&mut self, d: DefId, args: &[Ty], span: Span) {
+        match self.kind_of(d) {
+            DefKind::Struct => {
+                self.ensure_record(d);
+                let Some(rec) = self.records.get(&d).cloned() else { return };
+                if !rec.derived_hash {
+                    return;
+                }
+                let me = self.tys.adt(d, args);
+                let me_s = self.show(me);
+                let tps = self.defs[d.0 as usize].info.tparams.clone();
+                let map: Vec<(ParamId, Ty)> = tps.into_iter().zip(args.iter().copied()).collect();
+                for f in rec.fields.iter().filter(|f| !f.is_static) {
+                    let fty = self.tys.subst(f.ty, &map);
+                    let mut vis = HashSet::new();
+                    vis.insert(me);
+                    if let Err(err) = self.can_derive_hash(fty, &mut vis) {
+                        self.emit_derive_err("Struct", &me_s, &f.name, fty, span, span, "Hash", err);
+                    }
+                }
+            }
+            DefKind::Union => {
+                self.check_derived_union_instantiation(d, args, span);
+            }
+            DefKind::Variant { union: Some(u), .. } => {
+                if !self.defs[u.0 as usize].info.tparams.is_empty() {
+                    self.check_derived_union_instantiation(u, args, span);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn check_derived_union_instantiation(&mut self, u: DefId, args: &[Ty], span: Span) {
+        self.ensure_union(u);
+        let Some(sig) = self.unions.get(&u).cloned() else { return };
+        if !sig.derived_hash {
+            return;
+        }
+        let me = self.tys.adt(u, args);
+        let me_s = self.show(me);
+        let utps = self.defs[u.0 as usize].info.tparams.clone();
+        let umap: Vec<(ParamId, Ty)> = utps.into_iter().zip(args.iter().copied()).collect();
+        for v in &sig.variants {
+            self.ensure_variant(v.def);
+            let Some(vrec) = self.records.get(&v.def).cloned() else { continue };
+            let vtps = self.defs[v.def.0 as usize].info.tparams.clone();
+            let vargs: Vec<Ty> = v.args.iter().map(|a| self.tys.subst(*a, &umap)).collect();
+            let vmap: Vec<(ParamId, Ty)> = vtps.into_iter().zip(vargs).collect();
+            for f in vrec.fields.iter().filter(|f| !f.is_static) {
+                let fty = self.tys.subst(f.ty, &vmap);
+                let mut vis = HashSet::new();
+                vis.insert(me);
+                if let Err(err) = self.can_derive_hash(fty, &mut vis) {
+                    self.emit_derive_err("Union", &me_s, &f.name, fty, span, span, "Hash", err);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn prelude_eq_of(&mut self, target: Ty) -> Option<Ty> {
+        let Binding::Def(d) = self.mods[self.prelude].top.get("Eq").copied()? else { return None };
+        Some(self.tys.adt(d, &[target]))
+    }
+
+    pub(crate) fn prelude_hash(&mut self) -> Option<Ty> {
+        let Binding::Def(d) = self.mods[self.prelude].top.get("Hash").copied()? else { return None };
+        Some(self.tys.adt(d, &[]))
     }
 
     pub fn check_module_bodies(&mut self, k: usize) {
@@ -1349,6 +1813,7 @@ impl<'a> Checker<'a> {
                     self.check_export_sig(d);
                 }
                 DefKind::Struct | DefKind::Class => self.check_record_bodies(d),
+                DefKind::Union => self.check_union_bodies(d),
                 DefKind::Global => self.ensure_global(d),
                 DefKind::Law => self.check_law(d),
                 _ => {}

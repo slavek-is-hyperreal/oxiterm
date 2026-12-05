@@ -78,6 +78,7 @@
 
 mod call;
 mod ctx;
+mod derive;
 mod driver;
 mod expr;
 mod fb;

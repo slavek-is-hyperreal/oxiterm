@@ -1060,12 +1060,30 @@ impl<'a> Checker<'a> {
         if l == NULL || r == NULL {
             return nullish(l, &lk) && nullish(r, &rk) || (l == NULL && nullish(r, &rk)) || (r == NULL && nullish(l, &lk));
         }
+        if let (Some((u1, a1, _)), Some((u2, a2, _))) = (self.union_view(ln), self.union_view(rn)) {
+            if u1 != u2 || a1 != a2 {
+                return false;
+            }
+            self.ensure_union(u1);
+            return self.unions.get(&u1).is_some_and(|s| s.wants_eq);
+        }
         if ln != rn {
             return false;
         }
-        match self.tys.kind(ln) {
+        match self.tys.kind(ln).clone() {
             TyKind::Num(_) | TyKind::Bool | TyKind::Str => true,
-            TyKind::Adt(d, _) => matches!(self.kind_of(*d), DefKind::Enum | DefKind::Class),
+            TyKind::Adt(d, _) => match self.kind_of(d) {
+                DefKind::Enum | DefKind::Class => true,
+                DefKind::Struct => {
+                    self.ensure_record(d);
+                    self.records.get(&d).is_some_and(|rec| rec.wants_eq)
+                }
+                _ => false,
+            },
+            TyKind::Param(p) => {
+                let pt = self.tys.mk(TyKind::Param(p));
+                self.prelude_eq_of(pt).is_some_and(|eq| self.satisfies(pt, eq).is_ok())
+            }
             _ => false,
         }
     }
@@ -1388,7 +1406,8 @@ impl<'a> Checker<'a> {
         }
         if !self.eq_ok(lt, rt) && !self.null_vs_plain_ok(lt, rt, lhs, rhs) {
             let (sl, sr) = (self.show(lt), self.show(rt));
-            self.err("OXS-E0110", e.span, &[("op", Self::op_str(op)), ("lhs", &sl), ("rhs", &sr)]);
+            let fix = self.eq_mismatch_fix(lt, rt);
+            self.err_fix("OXS-E0110", e.span, &[("op", Self::op_str(op)), ("lhs", &sl), ("rhs", &sr)], fix);
             return unconditional;
         }
         // narrowing: `x === null` and `p.kind === "lit"`
@@ -1443,6 +1462,89 @@ impl<'a> Checker<'a> {
             }
         }
         if op == BinOp::Eq { (tf, ff) } else { (ff, tf) }
+    }
+
+    fn eq_mismatch_fix(&mut self, l: Ty, r: Ty) -> Option<Fix> {
+        let (ln, rn) = (self.non_null(l), self.non_null(r));
+        if let (Some((u1, a1, _)), Some((u2, a2, _))) = (self.union_view(ln), self.union_view(rn)) {
+            if u1 == u2 && a1 == a2 {
+                self.ensure_union(u1);
+                if self.unions.get(&u1).is_some_and(|s| !s.wants_eq) {
+                    return self.add_implements_eq_fix(u1);
+                }
+            }
+            return None;
+        }
+        if ln != rn {
+            return None;
+        }
+        match self.tys.kind(ln).clone() {
+            TyKind::Adt(d, _) if self.kind_of(d) == DefKind::Struct => {
+                self.ensure_record(d);
+                if self.records.get(&d).is_some_and(|rec| !rec.wants_eq) {
+                    return self.add_implements_eq_fix(d);
+                }
+                None
+            }
+            TyKind::Array(_) => Some(Fix {
+                title: "Use `equals(a, b)` from `\"std/array\"` to compare arrays element by element.".into(),
+                edits: Vec::new(),
+            }),
+            _ => None,
+        }
+    }
+
+    fn add_implements_eq_fix(&self, d: DefId) -> Option<Fix> {
+        let name = self.def_name(d);
+        let Ast::Item(item) = self.defs[d.0 as usize].ast else { return None };
+        let title = format!("Add `implements Eq` to `{name}` for structural equality");
+        match &item.kind {
+            ItemKind::Record(r) => {
+                let file = r.name.span.file;
+                let src = self.srcs.get(file.0 as usize).copied()?;
+                if let Some(last) = r.implements.last() {
+                    let at = Span::new(file, last.span.hi, last.span.hi);
+                    return Some(Fix::insert(title, at, ", Eq"));
+                }
+                let start = r.name.span.hi as usize;
+                let end = (item.span.hi as usize).min(src.len());
+                let slice = src.get(start..end)?;
+                let mut depth = 0u32;
+                let mut brace_rel = None;
+                for (i, ch) in slice.char_indices() {
+                    match ch {
+                        '<' => depth += 1,
+                        '>' => depth = depth.saturating_sub(1),
+                        '{' if depth == 0 => {
+                            brace_rel = Some(i);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                let brace_pos = start + brace_rel?;
+                let pos = src[..brace_pos].trim_end_matches(|c: char| c.is_ascii_whitespace()).len();
+                let at = Span::new(file, pos as u32, pos as u32);
+                Some(Fix::insert(title, at, " implements Eq"))
+            }
+            ItemKind::TypeAlias(a) => {
+                let file = a.name.span.file;
+                let src = self.srcs.get(file.0 as usize).copied()?;
+                if let Some(last) = a.implements.last() {
+                    let at = Span::new(file, last.span.hi, last.span.hi);
+                    return Some(Fix::insert(title, at, ", Eq"));
+                }
+                let start = a.name.span.hi as usize;
+                let end = (a.ty.span.lo as usize).min(src.len());
+                let slice = src.get(start..end)?;
+                let eq_rel = slice.rfind('=')?;
+                let eq_pos = start + eq_rel;
+                let pos = src[..eq_pos].trim_end_matches(|c: char| c.is_ascii_whitespace()).len();
+                let at = Span::new(file, pos as u32, pos as u32);
+                Some(Fix::insert(title, at, " implements Eq"))
+            }
+            _ => None,
+        }
     }
 
     /// The narrowing path of an already checked expression, if it has one.

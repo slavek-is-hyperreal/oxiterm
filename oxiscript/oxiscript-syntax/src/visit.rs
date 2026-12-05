@@ -125,6 +125,7 @@ pub fn walk_item<'a, V: Visitor<'a>>(v: &mut V, i: &'a Item) {
         ItemKind::TypeAlias(d) => {
             v.visit_ident(&d.name);
             d.type_params.iter().for_each(|p| v.visit_type_param(p));
+            d.implements.iter().for_each(|t| v.visit_type(t));
             v.visit_type(&d.ty);
         }
         ItemKind::Law(d) => {
