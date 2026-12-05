@@ -290,7 +290,7 @@ impl<'a> Checker<'a> {
                             return MemberOut::Callable(callee, Res::Method(*m));
                         }
                         if dk == DefKind::Struct {
-                            if let Some(r) = self.derived_member(base, rec.derived_eq, rec.derived_hash, &name.name) {
+                            if let Some(r) = self.derived_member(base, rec.derived_eq, rec.derived_hash, &name.name, name.span) {
                                 return r;
                             }
                         } else if let DefKind::Variant { union: Some(u), .. } = dk {
@@ -302,7 +302,7 @@ impl<'a> Checker<'a> {
                                     args.to_vec()
                                 };
                                 let ut = self.tys.adt(u, &uargs);
-                                if let Some(r) = self.derived_member(ut, sig.derived_eq, sig.derived_hash, &name.name) {
+                                if let Some(r) = self.derived_member(ut, sig.derived_eq, sig.derived_hash, &name.name, name.span) {
                                     return r;
                                 }
                             }
@@ -317,7 +317,7 @@ impl<'a> Checker<'a> {
                             if sig.discr_field == name.name {
                                 return MemberOut::Value(sig.discr_ty, Res::Discriminant { union: d });
                             }
-                            if let Some(r) = self.derived_member(base, sig.derived_eq, sig.derived_hash, &name.name) {
+                            if let Some(r) = self.derived_member(base, sig.derived_eq, sig.derived_hash, &name.name, name.span) {
                                 return r;
                             }
                         }
@@ -365,7 +365,7 @@ impl<'a> Checker<'a> {
                         return MemberOut::Value(sig.discr_ty, Res::Discriminant { union: u });
                     }
                     let ut = self.tys.adt(u, &uargs);
-                    if let Some(r) = self.derived_member(ut, sig.derived_eq, sig.derived_hash, &name.name) {
+                    if let Some(r) = self.derived_member(ut, sig.derived_eq, sig.derived_hash, &name.name, name.span) {
                         return r;
                     }
                 }
@@ -455,12 +455,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn derived_member(&mut self, self_ty: Ty, derived_eq: bool, derived_hash: bool, name: &str) -> Option<MemberOut> {
+    fn derived_member(&mut self, self_ty: Ty, derived_eq: bool, derived_hash: bool, name: &str, span: Span) -> Option<MemberOut> {
         let (b, params, ret) = match name {
             "equals" if derived_eq => (Builtin::DerivedEquals, vec![self_ty], BOOL),
             "hash" if derived_hash => (Builtin::DerivedHash, vec![], num(NumTy::U64)),
             _ => return None,
         };
+        // the derived method runs the fields' own `equals` / `hash` (REL-01)
+        self.note_eq_calls(self_ty, span, name == "hash");
         let n = params.len();
         Some(MemberOut::Callable(
             Callee { tparams: vec![], params, defaults: vec![false; n], ret, def: None, owner_args: vec![], mutating: false, builtin: Some(b) },

@@ -1244,6 +1244,81 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `===` / `!==` and the derived `equals()` / `hash()` on a type that implements `Eq` / `Hash` may run user-written
+    /// `equals` / `hash` methods: directly (a struct with its own `equals`) or through the derived ones of fields,
+    /// array elements and union variants, or, inside a generic body, through a type parameter's bound. Record them as
+    /// calls (an unknown callee for a type parameter) so the law purity check (`OXS-E0125`) and the initialisation-order
+    /// check see them (BAD ACTOR release 0.0.6, REL-01: a law comparing values whose `equals` writes module state passed).
+    pub fn note_eq_calls(&mut self, t: Ty, span: Span, hash: bool) {
+        let mut seen: HashSet<Ty> = HashSet::new();
+        let mut steps = 0usize;
+        self.note_eq_calls_in(t, span, hash, true, &mut seen, &mut steps);
+    }
+
+    fn note_eq_calls_in(&mut self, t: Ty, span: Span, hash: bool, top: bool, seen: &mut HashSet<Ty>, steps: &mut usize) {
+        const MAX_EQ_WALK: usize = 10_000;
+        if !seen.insert(t) {
+            return;
+        }
+        *steps += 1;
+        if *steps > MAX_EQ_WALK {
+            // too large to follow: treat as an unknown callee (conservative)
+            self.note_effect(16);
+            return;
+        }
+        let method = if hash { "hash" } else { "equals" };
+        match self.tys.kind(t).clone() {
+            TyKind::Param(_) => self.note_effect(16),
+            TyKind::Array(e) | TyKind::Nullable(e) => self.note_eq_calls_in(e, span, hash, false, seen, steps),
+            TyKind::Adt(d, args) if self.kind_of(d) == DefKind::Struct || self.kind_of(d) == DefKind::Class => {
+                let is_class = self.kind_of(d) == DefKind::Class;
+                // `===` on a class is identity; inside a derived equals/hash a class field uses its own method if any
+                if is_class && top {
+                    return;
+                }
+                self.ensure_record(d);
+                let Some(rec) = self.records.get(&d).cloned() else { return };
+                if let Some((_, md)) = rec.methods.iter().find(|(n, _)| n == method) {
+                    self.note_call(*md, span);
+                    return;
+                }
+                let derived = if hash { rec.derived_hash } else { rec.derived_eq };
+                if is_class || !derived {
+                    return;
+                }
+                let tps = self.defs[d.0 as usize].info.tparams.clone();
+                let map: Vec<(ParamId, Ty)> = tps.into_iter().zip(args.iter().copied()).collect();
+                for f in rec.fields.iter().filter(|f| !f.is_static) {
+                    let fty = self.tys.subst(f.ty, &map);
+                    self.note_eq_calls_in(fty, span, hash, false, seen, steps);
+                }
+            }
+            TyKind::Adt(..) | TyKind::Variants(..) => {
+                let Some((u, uargs, _)) = self.union_view(t) else { return };
+                self.ensure_union(u);
+                let Some(sig) = self.unions.get(&u).cloned() else { return };
+                let derived = if hash { sig.derived_hash } else { sig.derived_eq };
+                if !derived {
+                    return;
+                }
+                let utps = self.defs[u.0 as usize].info.tparams.clone();
+                let umap: Vec<(ParamId, Ty)> = utps.into_iter().zip(uargs.iter().copied()).collect();
+                for v in &sig.variants {
+                    self.ensure_variant(v.def);
+                    let Some(vrec) = self.records.get(&v.def).cloned() else { continue };
+                    let vtps = self.defs[v.def.0 as usize].info.tparams.clone();
+                    let vmap: Vec<(ParamId, Ty)> = vtps.into_iter().zip(v.args.iter().copied()).collect();
+                    for f in vrec.fields.iter().filter(|f| !f.is_static) {
+                        let fty = self.tys.subst(f.ty, &vmap);
+                        let fty = self.tys.subst(fty, &umap);
+                        self.note_eq_calls_in(fty, span, hash, false, seen, steps);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// BA-4: `x === y` where `x` is an local variable the flow analysis narrowed to `null` (not the literal `null`, not a field path) and `y`
     /// has a plain comparable type `T`: the answer is the constant `false` (`!==`: `true`), and `y` is still evaluated.
     fn null_vs_plain_ok(&mut self, l: Ty, r: Ty, lhs: &'a Expr, rhs: &'a Expr) -> bool {
@@ -1565,6 +1640,10 @@ impl<'a> Checker<'a> {
             let fix = self.eq_mismatch_fix(lt, rt);
             self.err_fix("OXS-E0110", e.span, &[("op", Self::op_str(op)), ("lhs", &sl), ("rhs", &sr)], fix);
             return unconditional;
+        }
+        if lt != NULL && rt != NULL {
+            let t = self.non_null(lt);
+            self.note_eq_calls(t, e.span, false);
         }
         // narrowing: `x === null` and `p.kind === "lit"`
         let mut tf = self.flow.clone();
