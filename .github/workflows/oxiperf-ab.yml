@@ -1,0 +1,71 @@
+name: OxiPerf A/B (native flags)
+
+# Before/after of a native-build change on ONE runner (owner 2026-12-06: both sides on the same machine).
+# Push a branch named `perf-ab/<anything>`. A = the previous native flags (OXI_NATIVE_CC_OPT=2,
+# OXI_NATIVE_LTO=0), B = the current defaults. The two run alternately in rounds (A, B, A, B, ...) so a
+# slow phase of the runner hits both sides alike. Only the native engines run; the others do not depend
+# on these flags.
+on:
+  push:
+    branches: [ "perf-ab/**" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oxiperf-ab-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  ab:
+    name: native flags A/B on one runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: oxiperf
+    - name: Install wasm target
+      run: rustup target add wasm32-unknown-unknown
+    - name: Fetch and build w2c2 (pinned, licence-checked)
+      run: |
+        scripts/w2c2/fetch.sh "$RUNNER_TEMP/w2c2-src"
+        echo "OXI_W2C2_SRC=$RUNNER_TEMP/w2c2-src" >> "$GITHUB_ENV"
+    - name: Build OxiPerf and the native host
+      run: cargo build --release -p oxiscript-native-host -p oxiscript-perf
+    - name: Machine
+      run: |
+        lscpu | head -20
+        nproc
+        gcc --version | head -1
+    - name: Run A/B in alternating rounds (OXI_OPT=1)
+      run: |
+        ALL=$(grep -oP 'Workload \{ id: "\K[a-z0-9_]+' oxiscript/oxiscript-perf/src/workloads.rs)
+        REST=$(echo "$ALL" | grep -vx -e awfy_havlak -e lib_stackblur | paste -sd, -)
+        ENGINES=oxiscript-w2c2,oxiscript-w2c2-unchecked
+        for round in 1 2 3; do
+          for side in A B; do
+            if [ "$side" = A ]; then export OXI_NATIVE_CC_OPT=2 OXI_NATIVE_LTO=0; else unset OXI_NATIVE_CC_OPT OXI_NATIVE_LTO; fi
+            OXI_OPT=1 target/release/oxiperf run --tier ci --out "$RUNNER_TEMP/ab/$side-r$round" \
+              --invocations 10 --iters 10 --warmup 2 --workloads "$REST" --engines "$ENGINES"
+            OXI_OPT=1 target/release/oxiperf run --tier ci --out "$RUNNER_TEMP/ab/$side-r$round-heavy" \
+              --invocations 3 --iters 3 --warmup 1 --workloads awfy_havlak,lib_stackblur --engines "$ENGINES"
+          done
+        done
+        unset OXI_NATIVE_CC_OPT OXI_NATIVE_LTO
+        ls -R "$RUNNER_TEMP/ab" | head -40
+    - name: Upload results
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: oxiperf-ab
+        path: ${{ runner.temp }}/ab
+        if-no-files-found: warn
