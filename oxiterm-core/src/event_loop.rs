@@ -128,33 +128,19 @@ fn collect_text_fields(nodes: &[oxiterm_a11y::AriaNode], focus: Option<u32>, col
 }
 use oxiterm_renderer::render::renderer::Renderer;
 
-/// Collects active DOM-overlay media placements with screen-cell clip rectangles.
-///
-/// Clips every media node to the scrollable viewport (`0..viewport_h`, excluding the bottom
-/// scroll status bar when the page scrolls), any enclosing `overflow-y` clip box, and any
-/// opaque `Position::Fixed` bar painted on top of the node.
-#[allow(clippy::too_many_arguments)]
-fn collect_active_media(
+/// Paint position of every node and the opaque `position: fixed` bars (paint index and screen-cell
+/// rectangle `x0, y0, x1, y1`) that can cover media painted before them.
+type MediaBars = (HashMap<NodeId, usize>, Vec<(usize, i32, i32, i32, i32)>);
+
+fn media_bars(
     doc: &THTMLDocument,
     layout: &oxiterm_renderer::layout::types::LayoutResult,
-    dims: crate::session_state::PtyDimensions,
-    viewport_h: u16,
-    scroll_offset: u16,
+    offset_x: u16,
+    offset_y: u16,
     static_draggable: bool,
-    rive_overlay_client: bool,
-    rive_base_dir: Option<&std::path::Path>,
-    rive_app_base: Option<&std::path::Path>,
-    state_guard: &crate::state::StateManager,
-    password_keys: &std::collections::HashSet<String>,
-    strict_motion: bool,
-) -> Vec<MediaRenderInfo> {
+) -> MediaBars {
     use oxiterm_proto::style::{AnsiColor, Position};
     use oxiterm_renderer::layout::types::to_cells;
-
-    let (offset_x, offset_y) = layout.get_centering_offset(doc, dims.cols, dims.rows);
-    let start_x = i32::from(offset_x);
-    let start_y = i32::from(offset_y) - i32::from(scroll_offset);
-
     let paint_pos: HashMap<NodeId, usize> =
         layout.paint_order.iter().enumerate().map(|(i, &id)| (id, i)).collect();
     let fixed_bars: Vec<(usize, i32, i32, i32, i32)> = layout
@@ -185,6 +171,40 @@ fn collect_active_media(
             Some((paint_idx, fx0, fy0, fx0 + fw, fy0 + fh))
         })
         .collect();
+
+    (paint_pos, fixed_bars)
+}
+
+/// Collects active DOM-overlay media placements with screen-cell clip rectangles.
+///
+/// Clips every media node to the scrollable viewport (`0..viewport_h`, excluding the bottom
+/// scroll status bar when the page scrolls), any enclosing `overflow-y` clip box, and any
+/// opaque `Position::Fixed` bar painted on top of the node.
+#[allow(clippy::too_many_arguments)]
+fn collect_active_media(
+    doc: &THTMLDocument,
+    layout: &oxiterm_renderer::layout::types::LayoutResult,
+    dims: crate::session_state::PtyDimensions,
+    viewport_h: u16,
+    scroll_offset: u16,
+    static_draggable: bool,
+    rive_overlay_client: bool,
+    rive_base_dir: Option<&std::path::Path>,
+    rive_app_base: Option<&std::path::Path>,
+    state_guard: &crate::state::StateManager,
+    password_keys: &std::collections::HashSet<String>,
+    strict_motion: bool,
+) -> Vec<MediaRenderInfo> {
+    use oxiterm_proto::style::Position;
+    use oxiterm_renderer::layout::types::to_cells;
+
+    let (offset_x, offset_y) = layout.get_centering_offset(doc, dims.cols, dims.rows);
+    let start_x = i32::from(offset_x);
+    let start_y = i32::from(offset_y) - i32::from(scroll_offset);
+
+    // Built on the first media node only: most frames (and every SSH session) have none, and the
+    // paint-order map and the bar list cost a pass over the whole tree.
+    let mut bars: Option<(HashMap<NodeId, usize>, Vec<(usize, i32, i32, i32, i32)>)> = None;
 
     let mut active = Vec::new();
     let mut stack = vec![doc.root];
@@ -246,8 +266,9 @@ fn collect_active_media(
                 let media_x1 = content_x + i32::from(content_w);
                 let media_y1 = content_y + i32::from(content_h);
 
+                let (paint_pos, fixed_bars) = bars.get_or_insert_with(|| media_bars(doc, layout, offset_x, offset_y, static_draggable));
                 if let Some(&media_idx) = paint_pos.get(&node_id) {
-                    for &(bar_idx, bx0, by0, bx1, by1) in &fixed_bars {
+                    for &(bar_idx, bx0, by0, bx1, by1) in fixed_bars.iter() {
                         if bar_idx <= media_idx {
                             continue;
                         }
@@ -7068,5 +7089,67 @@ mod tests {
         assert_eq!(media.len(), 1, "partially visible media inside scroll box must stay active: {media:?}");
         assert_eq!(media[0].y, 7);
         assert_eq!(media[0].clip, Some(crate::session_state::MediaClip { x: 1, y: 3, width: 37, height: 8 }));
+    }
+
+    fn media_for(src: &str, scroll: u16, rows: u16) -> Vec<MediaRenderInfo> {
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        *session.app_base_dir.write() = Some(std::path::PathBuf::new());
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.scroll_offset = scroll;
+        el.render_frame();
+        let media = session.active_media.read().clone();
+        media
+    }
+
+    /// BAD ACTOR media-clip: a fixed bar that fully covers the media hides it (no overlay at all),
+    /// a bar that does not cover the visible span leaves it unclipped, a taller image than the
+    /// viewport is clipped to the viewport, and fully scrolled-out media is dropped.
+    #[test]
+    fn media_clip_bar_cover_oversize_and_scrolled_out() {
+        let pre = r#"<box style="width: 80; flex-direction: column;"><box style="height: 40;"><text>x</text></box><img src="bell.json" style="width: 20; height: 8;" /><box style="height: 60;"><text>y</text></box>"#;
+        let wrap = |inner: &str| format!(r#"{pre}<box style="position: absolute; top: 0; left: 0; width: 80; height: 24; flex-direction: column; justify-content: space-between;">{inner}</box></box>"#);
+        // Left-hand fixed side bar (30 cols, full height) covers the image (cols 0..20) entirely.
+        let side = wrap(r#"<box style="position: fixed; width: 30; height: 24; bg: #222222; z-index: 5;"><text>side</text></box>"#);
+        assert!(media_for(&side, 39, 24).is_empty(), "media wholly under a fixed bar must not be emitted");
+        // A header leaves the image clipped from its bottom edge only.
+        let head = wrap(r#"<box style="position: fixed; width: 80; height: 3; bg: #222222; z-index: 5;"><text>h</text></box>"#);
+        let m = media_for(&head, 39, 24);
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0].clip, Some(crate::session_state::MediaClip { x: 0, y: 3, width: 80, height: 20 }));
+        // Oversized: taller than the viewport, still one clipped overlay; scrolled out: none.
+        let big = r#"<box style="width: 80; flex-direction: column;"><img src="bell.json" style="width: 20; height: 40;" /><box style="height: 30;"><text>x</text></box></box>"#;
+        let m = media_for(big, 5, 24);
+        assert_eq!((m.len(), m[0].y, m[0].height), (1, -5, 40));
+        assert_eq!(m[0].clip, Some(crate::session_state::MediaClip { x: 0, y: 0, width: 80, height: 23 }));
+        assert!(media_for(big, 999, 24).is_empty());
+    }
+
+    /// BAD ACTOR media-clip: a resize changes the clip, so the position is re-sent (the clip is
+    /// part of `MediaRenderInfo` equality) and a page that stops scrolling loses the clip.
+    #[test]
+    fn media_clip_follows_resize() {
+        let src = r#"<box style="width: 80; flex-direction: column;"><img src="bell.json" style="width: 20; height: 10;" /><box style="height: 20;"><text>x</text></box></box>"#;
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        *session.app_base_dir.write() = Some(std::path::PathBuf::new());
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.render_frame();
+        let before = session.active_media.read().clone();
+        assert_eq!(before[0].clip, Some(crate::session_state::MediaClip { x: 0, y: 0, width: 80, height: 23 }));
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 40 };
+        el.render_frame();
+        let after = session.active_media.read().clone();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].clip, None, "30 rows fit 40 rows: no status bar, no clip");
+        assert_ne!(before, after, "a changed clip must make the web sink re-send the position");
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 12 };
+        el.render_frame();
+        let small = session.active_media.read().clone();
+        assert_eq!(small[0].clip, Some(crate::session_state::MediaClip { x: 0, y: 0, width: 80, height: 11 }));
     }
 }
