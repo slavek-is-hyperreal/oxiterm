@@ -19,6 +19,7 @@ import * as csv from "std/csv";
 import * as enc from "std/encoding";
 import * as rnd from "std/random";
 import * as re from "std/regex";
+import * as js from "std/js";
 
 export function test(x: f64): f64 {
   const _a = s.isEmpty("");
@@ -30,6 +31,8 @@ export function test(x: f64): f64 {
   const _rnd = rnd.seedRng(1u64);
   const _re = re.escape("a+b");
   return m.sqrt(m.abs(x)) + m.PI;
+  const _js = js.jsRound(x);
+  return m.sqrt(m.abs(x)) + m.PI + _js;
 }
 "#;
     let ck = check_source(src, &opts());
