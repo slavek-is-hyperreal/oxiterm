@@ -396,6 +396,7 @@ Owner decision [D-56](#d-56): formats that a new generation of programmers takes
 | `std/random` | seeded, deterministic generator (same sequence on every target), ranges, shuffle; no hidden entropy, a seed from the host comes later through a capability (8.IO) | v0 written (2026-12-04), pending BAD ACTOR |
 
 - Gate per module: documented in `docs/oxiscript/std.md` with checked examples; a BAD ACTOR round with hostile input (depth, size, invalid UTF-8, huge numbers; no input may hang or exhaust memory beyond its limits); OxiPerf against the original libraries (for `std/json`: `JSON.parse` in node, `serde_json`, `simd-json` on the nativejson-benchmark files).
+- After 0.0.6 (owner 2026-12-05, std/json BAD ACTOR JSON-5): `std/collections.Map` gets a bounded worst case, so keys chosen by an attacker (all colliding in the unkeyed FNV-1a hash) cannot turn inserts into O(n^2) fuel (switch a bucket to an ordered structure past a probe threshold, as Java HashMap does; no random seed, so deterministic replay stays). Until then `std/json` limits keys per object and per document and stops on too many collisions with a clean error.
 - Later, by owner decision: `std/url`, `std/uuid`, `std/hash`, `std/toml`; compiler-derived typed JSON decoding through the same mechanism as [D-57](#d-57).
 - Depends on: [8.Std](#s-8-std), 8.S5 friction ([friction-summary.md](../stages/8.S5/friction-summary.md)).
 
