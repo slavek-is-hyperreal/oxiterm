@@ -28,6 +28,8 @@ export enum DuplicateKeys {
 export struct ParseOptions {
   maxDepth: i32;
   duplicateKeys: DuplicateKeys;
+  maxObjectKeys: i32;
+  maxTotalKeys: i32;
 }
 
 export enum JsonErrorCode {
@@ -42,6 +44,8 @@ export enum JsonErrorCode {
   InvalidUtf8,
   DepthExceeded,
   DuplicateKey,
+  KeyLimitExceeded,
+  TooManyKeyCollisions,
   InvalidOptions,
 }
 
@@ -63,7 +67,25 @@ export type JsonValue =
   | { kind: "object"; entries: Map<string, JsonValue> };
 
 export function defaultOptions(): ParseOptions {
-  return { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins };
+  return {
+    maxDepth: 128,
+    duplicateKeys: DuplicateKeys.LastWins,
+    maxObjectKeys: 4096,
+    maxTotalKeys: 65536,
+  };
+}
+
+function validateOptionsMessage(opts: ParseOptions): string | null {
+  if (opts.maxDepth < 0) {
+    return "maxDepth must be non-negative";
+  }
+  if (opts.maxObjectKeys < 0) {
+    return "maxObjectKeys must be non-negative";
+  }
+  if (opts.maxTotalKeys < 0) {
+    return "maxTotalKeys must be non-negative";
+  }
+  return null;
 }
 
 // -----------------------------------------------------------------------------
@@ -931,6 +953,94 @@ function matchFalse(s: string, n: i32, pos: i32): Result<i32, JsonError> {
 }
 
 // -----------------------------------------------------------------------------
+// Hash-flooding collision fuse (local to std/json object parsing)
+// -----------------------------------------------------------------------------
+
+const PROBE_GUARD_START: i32 = 64;
+const PROBE_BUDGET_PER_KEY: i64 = 64i64;
+
+class KeyProbeGuard {
+  private keys: string[] = [];
+  private hashes: u64[] = [];
+  private buckets: i32[] = [];
+  private count: i32 = 0;
+  private cap: i32 = 0;
+  private probeSteps: i64 = 0i64;
+
+  constructor() {}
+
+  private initBuckets(n: i32): void {
+    const b: i32[] = [];
+    let i: i32 = 0;
+    while (i < n) {
+      b.push(-1);
+      i = i +% 1;
+    }
+    this.buckets = b;
+    this.cap = n;
+  }
+
+  private rehash(newCap: i32): void {
+    const b: i32[] = [];
+    let i: i32 = 0;
+    while (i < newCap) {
+      b.push(-1);
+      i = i +% 1;
+    }
+    const mask: u64 = (newCap - 1) as u64;
+    const len = this.keys.length;
+    let k: i32 = 0;
+    while (k < len) {
+      let slot: i32 = (this.hashes[k] & mask) as i32;
+      while (b[slot] !== -1) {
+        slot = (slot + 1) & (newCap - 1);
+      }
+      b[slot] = k;
+      k = k +% 1;
+    }
+    this.buckets = b;
+    this.cap = newCap;
+  }
+
+  insert(key: string, objectKeyCount: i32): bool {
+    const h = key.hash();
+    if (this.cap === 0) {
+      this.initBuckets(128);
+    } else if (
+      ((this.count as i64) + 1i64) * 10i64 >= (this.cap as i64) * 7i64 && this.cap < 1073741824
+    ) {
+      this.rehash(this.cap * 2);
+    }
+    const cap = this.cap;
+    const mask: u64 = (cap - 1) as u64;
+    const budget: i64 = (objectKeyCount as i64) * PROBE_BUDGET_PER_KEY;
+    let slot: i32 = (h & mask) as i32;
+    let probed: i32 = 0;
+    while (probed < cap) {
+      const idx = this.buckets[slot];
+      if (idx === -1) {
+        const entryIdx = this.keys.length;
+        this.keys.push(key);
+        this.hashes.push(h);
+        this.buckets[slot] = entryIdx;
+        this.count = this.count +% 1;
+        return true;
+      }
+      if (this.hashes[idx] === h && this.keys[idx] === key) {
+        return true;
+      }
+      this.probeSteps = this.probeSteps +% 1i64;
+      if (this.probeSteps > budget) {
+        return false;
+      }
+      slot = (slot + 1) & (cap - 1);
+      probed = probed +% 1;
+    }
+    return true;
+  }
+}
+
+// -----------------------------------------------------------------------------
 // Iterative DOM parser
 // -----------------------------------------------------------------------------
 
@@ -940,18 +1050,22 @@ type ParseFrame =
 
 export function parse(
   text: string,
-  opts: ParseOptions = { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins },
+  opts: ParseOptions = defaultOptions(),
 ): Result<JsonValue, JsonError> {
-  if (opts.maxDepth < 0) {
-    return Err(
-      makeErrorFromString(text, 0, JsonErrorCode.InvalidOptions, "maxDepth must be non-negative"),
-    );
+  const optErr = validateOptionsMessage(opts);
+  if (optErr !== null) {
+    return Err(makeErrorFromString(text, 0, JsonErrorCode.InvalidOptions, optErr));
   }
   const n = text.byteLength;
   const maxDepth = opts.maxDepth;
   const dupPolicy = opts.duplicateKeys;
+  const maxObjectKeys = opts.maxObjectKeys;
+  const maxTotalKeys = opts.maxTotalKeys;
+  let totalKeys: i32 = 0;
   const stack: ParseFrame[] = [];
   const keyStack: string[] = [];
+  const objCounts: i32[] = [];
+  const objGuards: (KeyProbeGuard | null)[] = [];
   let p = skipWs(text, n, 0);
   if (p >= n) {
     return Err(
@@ -1002,6 +1116,17 @@ export function parse(
             ),
           );
         }
+        totalKeys = totalKeys +% 1;
+        if (maxTotalKeys > 0 && totalKeys > maxTotalKeys) {
+          return Err(
+            makeErrorFromString(
+              text,
+              p,
+              JsonErrorCode.KeyLimitExceeded,
+              "maximum total JSON key count exceeded",
+            ),
+          );
+        }
         const kScan = parseStringImpl(text, n, p, true)?;
         p = skipWs(text, n, kScan.nextPos);
         if (p >= n) {
@@ -1027,6 +1152,8 @@ export function parse(
         p = p +% 1;
         stack.push({ kind: "object", entries: entries });
         keyStack.push(kScan.value);
+        objCounts.push(1);
+        objGuards.push(null);
         produced = false;
       }
     } else if (b === 91u8) {
@@ -1158,7 +1285,48 @@ export function parse(
               );
             }
             const keyOffset = p;
+            const oi = objCounts.length - 1;
+            const nextObjKeys = objCounts[oi] +% 1;
+            if (maxObjectKeys > 0 && nextObjKeys > maxObjectKeys) {
+              return Err(
+                makeErrorFromString(
+                  text,
+                  keyOffset,
+                  JsonErrorCode.KeyLimitExceeded,
+                  "maximum object key count exceeded",
+                ),
+              );
+            }
+            totalKeys = totalKeys +% 1;
+            if (maxTotalKeys > 0 && totalKeys > maxTotalKeys) {
+              return Err(
+                makeErrorFromString(
+                  text,
+                  keyOffset,
+                  JsonErrorCode.KeyLimitExceeded,
+                  "maximum total JSON key count exceeded",
+                ),
+              );
+            }
+            objCounts[oi] = nextObjKeys;
             const nkScan = parseStringImpl(text, n, p, true)?;
+            if (nextObjKeys > PROBE_GUARD_START) {
+              let g = objGuards[oi];
+              if (g === null) {
+                g = new KeyProbeGuard();
+                objGuards[oi] = g;
+              }
+              if (!g.insert(nkScan.value, nextObjKeys)) {
+                return Err(
+                  makeErrorFromString(
+                    text,
+                    keyOffset,
+                    JsonErrorCode.TooManyKeyCollisions,
+                    "too many key collisions",
+                  ),
+                );
+              }
+            }
             if (dupPolicy === DuplicateKeys.Error && top.entries.has(nkScan.value)) {
               return Err(
                 makeErrorFromString(
@@ -1197,6 +1365,8 @@ export function parse(
           if (sep === 125u8) {
             p = p +% 1;
             const _ps = stack.pop();
+            const _oc = objCounts.pop();
+            const _og = objGuards.pop();
             val = { kind: "object", entries: top.entries };
             continue;
           }
@@ -1348,12 +1518,11 @@ function validateUtf8Bytes(bytes: u8[]): JsonError | null {
 
 export function parseBytes(
   bytes: u8[],
-  opts: ParseOptions = { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins },
+  opts: ParseOptions = defaultOptions(),
 ): Result<JsonValue, JsonError> {
-  if (opts.maxDepth < 0) {
-    return Err(
-      makeErrorFromBytes(bytes, 0, JsonErrorCode.InvalidOptions, "maxDepth must be non-negative"),
-    );
+  const optErr = validateOptionsMessage(opts);
+  if (optErr !== null) {
+    return Err(makeErrorFromBytes(bytes, 0, JsonErrorCode.InvalidOptions, optErr));
   }
   const utf8Err = validateUtf8Bytes(bytes);
   if (utf8Err !== null) {
@@ -1367,24 +1536,22 @@ export function parseBytes(
 // Zero-DOM validator (exact error parity with `parse`)
 // -----------------------------------------------------------------------------
 
-export function validate(
-  text: string,
-  opts: ParseOptions = { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins },
-): JsonError | null {
-  if (opts.maxDepth < 0) {
-    return makeErrorFromString(
-      text,
-      0,
-      JsonErrorCode.InvalidOptions,
-      "maxDepth must be non-negative",
-    );
+export function validate(text: string, opts: ParseOptions = defaultOptions()): JsonError | null {
+  const optErr = validateOptionsMessage(opts);
+  if (optErr !== null) {
+    return makeErrorFromString(text, 0, JsonErrorCode.InvalidOptions, optErr);
   }
   const n = text.byteLength;
   const maxDepth = opts.maxDepth;
   const checkDups = opts.duplicateKeys === DuplicateKeys.Error;
+  const maxObjectKeys = opts.maxObjectKeys;
+  const maxTotalKeys = opts.maxTotalKeys;
+  let totalKeys: i32 = 0;
   // 0u8 = array, 1u8 = object
   const stack: u8[] = [];
   const objKeys: Map<string, bool>[] = [];
+  const objCounts: i32[] = [];
+  const objGuards: (KeyProbeGuard | null)[] = [];
   let p = skipWs(text, n, 0);
   if (p >= n) {
     return makeErrorFromString(
@@ -1439,6 +1606,15 @@ export function validate(
             "expected string key in object",
           );
         }
+        totalKeys = totalKeys +% 1;
+        if (maxTotalKeys > 0 && totalKeys > maxTotalKeys) {
+          return makeErrorFromString(
+            text,
+            p,
+            JsonErrorCode.KeyLimitExceeded,
+            "maximum total JSON key count exceeded",
+          );
+        }
         const kRes = parseStringImpl(text, n, p, checkDups);
         switch (kRes.kind) {
           case "err":
@@ -1463,6 +1639,8 @@ export function validate(
             }
             p = p +% 1;
             stack.push(1u8);
+            objCounts.push(1);
+            objGuards.push(null);
             if (checkDups) {
               const m = new Map<string, bool>();
               m.set(kRes.value.value, true);
@@ -1606,14 +1784,50 @@ export function validate(
             );
           }
           const keyOffset = p;
-          const kRes = parseStringImpl(text, n, p, checkDups);
+          const oi = objCounts.length - 1;
+          const nextObjKeys = objCounts[oi] +% 1;
+          if (maxObjectKeys > 0 && nextObjKeys > maxObjectKeys) {
+            return makeErrorFromString(
+              text,
+              keyOffset,
+              JsonErrorCode.KeyLimitExceeded,
+              "maximum object key count exceeded",
+            );
+          }
+          totalKeys = totalKeys +% 1;
+          if (maxTotalKeys > 0 && totalKeys > maxTotalKeys) {
+            return makeErrorFromString(
+              text,
+              keyOffset,
+              JsonErrorCode.KeyLimitExceeded,
+              "maximum total JSON key count exceeded",
+            );
+          }
+          objCounts[oi] = nextObjKeys;
+          const needKey = checkDups || nextObjKeys > PROBE_GUARD_START;
+          const kRes = parseStringImpl(text, n, p, needKey);
           switch (kRes.kind) {
             case "err":
               return kRes.error;
             case "ok": {
+              const nk = kRes.value.value;
+              if (nextObjKeys > PROBE_GUARD_START) {
+                let g = objGuards[oi];
+                if (g === null) {
+                  g = new KeyProbeGuard();
+                  objGuards[oi] = g;
+                }
+                if (!g.insert(nk, nextObjKeys)) {
+                  return makeErrorFromString(
+                    text,
+                    keyOffset,
+                    JsonErrorCode.TooManyKeyCollisions,
+                    "too many key collisions",
+                  );
+                }
+              }
               if (checkDups) {
                 const seen = objKeys[objKeys.length - 1];
-                const nk = kRes.value.value;
                 if (seen.has(nk)) {
                   return makeErrorFromString(
                     text,
@@ -1650,6 +1864,8 @@ export function validate(
         if (sep === 125u8) {
           p = p +% 1;
           const _ps = stack.pop();
+          const _oc = objCounts.pop();
+          const _og = objGuards.pop();
           if (checkDups) {
             const _pm = objKeys.pop();
           }

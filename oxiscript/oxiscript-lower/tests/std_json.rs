@@ -186,11 +186,11 @@ fn strict_rfc8259_errors_positions_depth_duplicates_and_parse_bytes() {
 import { Log } from "host:log";
 import {
   DuplicateKeys, JsonErrorCode, ParseOptions,
-  parse, parseBytes, validate, stringify, asInt, getField, jNull
+  defaultOptions, parse, parseBytes, validate, stringify, asInt, getField, jNull
 } from "std/json";
 import { isOk } from "std/result";
 
-function errTag(s: string, opts: ParseOptions = { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins }): string {
+function errTag(s: string, opts: ParseOptions = defaultOptions()): string {
   const r = parse(s, opts);
   const v = validate(s, opts);
   switch (r.kind) {
@@ -217,6 +217,8 @@ function errTag(s: string, opts: ParseOptions = { maxDepth: 128, duplicateKeys: 
         case JsonErrorCode.InvalidUtf8: cname = "UTF8";
         case JsonErrorCode.DepthExceeded: cname = "DEPTH";
         case JsonErrorCode.DuplicateKey: cname = "DUP";
+        case JsonErrorCode.KeyLimitExceeded: cname = "KEYLIM";
+        case JsonErrorCode.TooManyKeyCollisions: cname = "COLL";
         case JsonErrorCode.InvalidOptions: cname = "OPT";
       }
       return `${cname}@${e.offset}:${e.line}:${e.col}`;
@@ -257,12 +259,18 @@ export function main(log: Log): void {
   }
   const ok128 = `${d128}1${d128c}`;
   const fail129 = `[${ok128}]`;
-  log.write(2, `depth=${errTag(ok128)}|${errTag(fail129)}|${errTag("42", { maxDepth: 0, duplicateKeys: DuplicateKeys.LastWins })}|${errTag("[]", { maxDepth: 0, duplicateKeys: DuplicateKeys.LastWins })}|${errTag("1", { maxDepth: -1, duplicateKeys: DuplicateKeys.LastWins })}`);
+  log.write(2, `depth=${errTag(ok128)}|${errTag(fail129)}|${errTag("42", { maxDepth: 0, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 4096, maxTotalKeys: 65536 })}|${errTag("[]", { maxDepth: 0, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 4096, maxTotalKeys: 65536 })}|${errTag("1", { maxDepth: -1, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 4096, maxTotalKeys: 65536 })}`);
+
+  // Key count limits: maxObjectKeys, maxTotalKeys, 0 = unlimited, negative = InvalidOptions
+  log.write(
+    2,
+    `keys=${errTag("{\"a\":1,\"b\":2}", { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 2, maxTotalKeys: 65536 })}|${errTag("{\"a\":1,\"b\":2,\"c\":3}", { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 2, maxTotalKeys: 65536 })}|${errTag("{\"a\":1,\"b\":2,\"c\":3}", { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 0, maxTotalKeys: 65536 })}|${errTag("[{\"a\":1,\"b\":2},{\"c\":3}]", { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 4096, maxTotalKeys: 3 })}|${errTag("[{\"a\":1,\"b\":2},{\"c\":3,\"d\":4}]", { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 4096, maxTotalKeys: 3 })}|${errTag("[{\"a\":1,\"b\":2},{\"c\":3,\"d\":4}]", { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 4096, maxTotalKeys: 0 })}|${errTag("1", { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: -1, maxTotalKeys: 65536 })}|${errTag("1", { maxDepth: 128, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 4096, maxTotalKeys: -1 })}`
+  );
 
   // Duplicate key policies: LastWins (default), FirstWins, Error
   const dupInput = "{\"a\":1,\"b\":2,\"a\":3}";
   const rLast = parse(dupInput);
-  const rFirst = parse(dupInput, { maxDepth: 128, duplicateKeys: DuplicateKeys.FirstWins });
+  const rFirst = parse(dupInput, { maxDepth: 128, duplicateKeys: DuplicateKeys.FirstWins, maxObjectKeys: 4096, maxTotalKeys: 65536 });
   let lastVal: i64 = -1;
   let firstVal: i64 = -1;
   let lastOut = "";
@@ -278,7 +286,7 @@ export function main(log: Log): void {
       firstVal = asInt(getField(rFirst.value, "a") ?? jNull()) ?? -1;
     case "err": {}
   }
-  const dupErr = errTag("{\"a\":1,\"a\":BAD}", { maxDepth: 128, duplicateKeys: DuplicateKeys.Error });
+  const dupErr = errTag("{\"a\":1,\"a\":BAD}", { maxDepth: 128, duplicateKeys: DuplicateKeys.Error, maxObjectKeys: 4096, maxTotalKeys: 65536 });
   log.write(2, `dup=${lastVal},${lastOut}|${firstVal}|${dupErr}`);
 
   // parseBytes: valid UTF-8 and invalid UTF-8 without trapping
@@ -299,6 +307,7 @@ export function main(log: Log): void {
             "num=TOK@0:1:1|NUM@1:1:2|NUM@2:1:3|TOK@0:1:1|EOF@2:1:3|EOF@2:1:3|EOF@3:1:4|OVF@0:1:1|TOK@0:1:1|TOK@0:1:1|EOF@1:1:2",
             "str=CTRL@1:1:2|CTRL@1:1:2|OK|ESC@1:1:2|ESC@6:1:7|EOF@6:1:7|ESC@6:1:7|SUR@1:1:2|SUR@1:1:2|SUR@1:1:2|SUR@7:1:8",
             "depth=OK|DEPTH@128:1:129|OK|DEPTH@0:1:1|OPT@0:1:1",
+            "keys=OK|KEYLIM@13:1:14|OK|OK|KEYLIM@22:1:23|OK|OPT@0:1:1|OPT@0:1:1",
             "dup=3,{\"a\":3,\"b\":2}|1|DUP@7:1:8",
             "pb=true|UTF8@1:1:2|UTF8@1:1:2|UTF8@1:1:2|UTF8@2:2:2|UTF8@1:1:2",
         ],
@@ -316,7 +325,7 @@ export function main(log: Log): void {
   for (let i = 0; i < 2500; i++) { ob.push(91u8); }
   ob.push(49u8);
   for (let i = 0; i < 2500; i++) { ob.push(93u8); }
-  const r = parseBytes(ob, { maxDepth: 3000, duplicateKeys: DuplicateKeys.LastWins });
+  const r = parseBytes(ob, { maxDepth: 3000, duplicateKeys: DuplicateKeys.LastWins, maxObjectKeys: 4096, maxTotalKeys: 65536 });
   switch (r.kind) {
     case "ok": {
       const s = stringify(r.value);
@@ -974,12 +983,14 @@ function codeName(c: JsonErrorCode): string {
     case JsonErrorCode.InvalidUtf8: return "UTF8";
     case JsonErrorCode.DepthExceeded: return "DEPTH";
     case JsonErrorCode.DuplicateKey: return "DUP";
+    case JsonErrorCode.KeyLimitExceeded: return "KEYLIM";
+    case JsonErrorCode.TooManyKeyCollisions: return "COLL";
     case JsonErrorCode.InvalidOptions: return "OPT";
   }
 }
 
 function parityTag(s: string, dup: DuplicateKeys = DuplicateKeys.LastWins): string {
-  const opts: ParseOptions = { maxDepth: 128, duplicateKeys: dup };
+  const opts: ParseOptions = { maxDepth: 128, duplicateKeys: dup, maxObjectKeys: 4096, maxTotalKeys: 65536 };
   const r = parse(s, opts);
   const v = validate(s, opts);
   switch (r.kind) {
@@ -997,7 +1008,7 @@ function parityTag(s: string, dup: DuplicateKeys = DuplicateKeys.LastWins): stri
 
 export function main(log: Log): void {
   const def = defaultOptions();
-  log.write(2, `def=${def.maxDepth},${def.duplicateKeys === DuplicateKeys.LastWins}`);
+  log.write(2, `def=${def.maxDepth},${def.duplicateKeys === DuplicateKeys.LastWins},${def.maxObjectKeys},${def.maxTotalKeys}`);
 
   // Accessors on mismatched types & bounds
   const m = new Map<string, JsonValue>();
@@ -1074,7 +1085,7 @@ export function main(log: Log): void {
     run_log(
         src,
         &[
-            "def=128,true",
+            "def=128,true,4096,65536",
             "acc=true,false,true,true,true,true,true,true,true,true,true,10",
             "eq=false,true,true,true,false,false",
             "ints=[0,-1,1,-9223372036854775808,9223372036854775807]",
