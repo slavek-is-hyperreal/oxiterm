@@ -18,7 +18,7 @@ on:
   # Only the test branch of the stage: a workflow that is not on the default branch yet cannot be
   # dispatched, so the branch itself starts a short run (120 s per target).
   push:
-    branches: [ "fuzz/coverage-test" ]
+    branches: [ "fuzz/coverage-test", "test" ]
 
 permissions:
   contents: read
@@ -48,7 +48,7 @@ jobs:
           - { target: riv_validate, max_len: 65536, dict: riv.dict }
           - { target: thtml_parse,  max_len: 16384, dict: thtml.dict }
     env:
-      MAX_TIME: ${{ inputs.max_total_time || (github.event_name == 'push' && '120') || '1200' }}
+      MAX_TIME: ${{ inputs.max_total_time || (github.event_name == 'push' && github.ref != 'refs/heads/test' && '120') || '1200' }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [ main, dev ]
+    branches: [ main, dev, test ]
     # A commit that only changes plans, notes or blog posts needs no build (owner 2026-12-02 for posts,
     # 2026-12-04 for docs): the lead runs scripts/check-docs.mjs before pushing, and the gate, the site
     # build and blog-publish.yml check these files where they are used. Docs whose code blocks are
@@ -16,7 +16,7 @@ on:
       - "docs/history/**"
       - "docs/security/**"
   pull_request:
-    branches: [ main, dev ]
+    branches: [ main, dev, test ]
   # Security audit also runs weekly, so new advisories surface without a push.
   schedule:
     - cron: "0 6 * * 1"
