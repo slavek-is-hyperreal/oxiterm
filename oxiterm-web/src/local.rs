@@ -417,16 +417,7 @@ impl LocalSession {
                 req.extend_from_slice(rel.as_bytes());
                 self.messages.push(req);
             }
-            let mut msg = vec![TAG_MEDIA_COORDS];
-            msg.extend_from_slice(&h.to_le_bytes());
-            msg.extend_from_slice(&m.x.to_le_bytes());
-            msg.extend_from_slice(&m.y.to_le_bytes());
-            msg.extend_from_slice(&m.width.to_le_bytes());
-            msg.extend_from_slice(&m.height.to_le_bytes());
-            if let Some(rive) = &m.rive {
-                msg.extend_from_slice(rive.as_bytes());
-            }
-            self.messages.push(msg);
+            self.messages.push(m.encode_coords_message(h));
         }
     }
 

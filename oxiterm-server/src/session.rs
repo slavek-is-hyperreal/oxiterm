@@ -12,7 +12,8 @@ use tracing::{info, warn, debug};
 
 pub use crate::loop_io::{EventPush, EventSource, LoopHandles, LoopHost, WaitResult};
 pub use crate::session_state::{
-    MediaRenderInfo, PredictiveEcho, PtyDimensions, ResizeDebouncer, SessionId, SessionState,
+    MediaClip, MediaRenderInfo, PredictiveEcho, PtyDimensions, ResizeDebouncer, SessionId,
+    SessionState,
 };
 
 pub use oxiterm_renderer::document::THTMLDocument;

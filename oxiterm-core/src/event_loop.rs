@@ -11,7 +11,7 @@ use std::sync::Arc;
 use tracing::{info, warn};
 
 use crate::loop_io::{EventPush, EventSource, LoopHandles, LoopHost, WaitResult};
-use crate::session_state::{MediaRenderInfo, SessionState};
+use crate::session_state::{MediaClip, MediaRenderInfo, SessionState};
 use oxiterm_proto::dom::NodeId;
 use oxiterm_proto::input::InputEvent;
 use oxiterm_renderer::document::THTMLDocument;
@@ -127,6 +127,189 @@ fn collect_text_fields(nodes: &[oxiterm_a11y::AriaNode], focus: Option<u32>, col
     }
 }
 use oxiterm_renderer::render::renderer::Renderer;
+
+/// Collects active DOM-overlay media placements with screen-cell clip rectangles.
+///
+/// Clips every media node to the scrollable viewport (`0..viewport_h`, excluding the bottom
+/// scroll status bar when the page scrolls), any enclosing `overflow-y` clip box, and any
+/// opaque `Position::Fixed` bar painted on top of the node.
+#[allow(clippy::too_many_arguments)]
+fn collect_active_media(
+    doc: &THTMLDocument,
+    layout: &oxiterm_renderer::layout::types::LayoutResult,
+    dims: crate::session_state::PtyDimensions,
+    viewport_h: u16,
+    scroll_offset: u16,
+    static_draggable: bool,
+    rive_overlay_client: bool,
+    rive_base_dir: Option<&std::path::Path>,
+    rive_app_base: Option<&std::path::Path>,
+    state_guard: &crate::state::StateManager,
+    password_keys: &std::collections::HashSet<String>,
+    strict_motion: bool,
+) -> Vec<MediaRenderInfo> {
+    use oxiterm_proto::style::{AnsiColor, Position};
+    use oxiterm_renderer::layout::types::to_cells;
+
+    let (offset_x, offset_y) = layout.get_centering_offset(doc, dims.cols, dims.rows);
+    let start_x = i32::from(offset_x);
+    let start_y = i32::from(offset_y) - i32::from(scroll_offset);
+
+    let paint_pos: HashMap<NodeId, usize> =
+        layout.paint_order.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    let fixed_bars: Vec<(usize, i32, i32, i32, i32)> = layout
+        .paint_order
+        .iter()
+        .enumerate()
+        .filter_map(|(paint_idx, &fid)| {
+            if fid == doc.root {
+                return None;
+            }
+            let fnode = doc.arena.get(fid)?;
+            if fnode.style.position != Position::Fixed
+                || (static_draggable && fnode.attrs.draggable.unwrap_or(false))
+            {
+                return None;
+            }
+            if fnode.style.bg == AnsiColor::Reset && fnode.style.border.is_none() {
+                return None;
+            }
+            let frect = layout.nodes.get(&fid)?;
+            let fw = i32::from(to_cells(frect.width));
+            let fh = i32::from(to_cells(frect.height));
+            if fw <= 0 || fh <= 0 {
+                return None;
+            }
+            let fx0 = i32::from(offset_x) + frect.x.round().clamp(-1.0e6, 1.0e6) as i32;
+            let fy0 = i32::from(offset_y) + frect.y.round().clamp(-1.0e6, 1.0e6) as i32;
+            Some((paint_idx, fx0, fy0, fx0 + fw, fy0 + fh))
+        })
+        .collect();
+
+    let mut active = Vec::new();
+    let mut stack = vec![doc.root];
+    while let Some(node_id) = stack.pop() {
+        let Some(node) = doc.arena.get(node_id) else { continue };
+        if node.tag == oxiterm_proto::dom::NodeTag::Img || node.tag == oxiterm_proto::dom::NodeTag::Video {
+            if let Some(layout_rect) = layout.nodes.get(&node_id) {
+            let is_fixed = node.style.position == Position::Fixed
+                && !(static_draggable && node.attrs.draggable.unwrap_or(false));
+            let (origin_x, origin_y) = if is_fixed {
+                (i32::from(offset_x), i32::from(offset_y))
+            } else {
+                (start_x, start_y)
+            };
+            let abs_x = origin_x + layout_rect.x.round().clamp(-1.0e6, 1.0e6) as i32;
+            let abs_y = origin_y + layout_rect.y.round().clamp(-1.0e6, 1.0e6) as i32;
+            let rect_w = to_cells(layout_rect.width);
+            let rect_h = to_cells(layout_rect.height);
+
+            let has_border = node.style.border.is_some();
+            let content_x = if has_border { abs_x + 1 } else { abs_x };
+            let content_y = if has_border { abs_y + 1 } else { abs_y };
+            let content_w = if has_border { rect_w.saturating_sub(2) } else { rect_w };
+            let content_h = if has_border { rect_h.saturating_sub(2) } else { rect_h };
+
+            let riv_ok = |s: &String| {
+                rive_overlay_client
+                    && node.tag == oxiterm_proto::dom::NodeTag::Img
+                    && content_w > 0
+                    && content_h > 0
+                    && node.attrs.bind_show.as_deref().is_none_or(|c| {
+                        use oxiterm_proto::dom::StateEvaluator;
+                        state_guard.evaluate_bind_show(c)
+                    })
+                    && Renderer::rive_overlay_playable(s, rive_base_dir, rive_app_base)
+            };
+            if let Some(src) = node.attrs.src.as_ref().filter(|s| {
+                (!s.to_ascii_lowercase().ends_with(".riv") || riv_ok(s))
+                    && s.as_str() != oxiterm_proto::dom::CANVAS_SRC
+            }) {
+                let mut clip_x0: i32 = 0;
+                let mut clip_y0: i32 = 0;
+                let mut clip_x1: i32 = i32::from(dims.cols);
+                let mut clip_y1: i32 = i32::from(viewport_h);
+
+                if let Some(c) = layout.clips.get(&node_id) {
+                    let cx0 = origin_x + c.x.round().clamp(-1.0e6, 1.0e6) as i32;
+                    let cy0 = origin_y + c.y.round().clamp(-1.0e6, 1.0e6) as i32;
+                    let cx1 = cx0 + i32::from(to_cells(c.width));
+                    let cy1 = cy0 + i32::from(to_cells(c.height));
+                    clip_x0 = clip_x0.max(cx0);
+                    clip_y0 = clip_y0.max(cy0);
+                    clip_x1 = clip_x1.min(cx1);
+                    clip_y1 = clip_y1.min(cy1);
+                }
+
+                let media_x0 = content_x;
+                let media_y0 = content_y;
+                let media_x1 = content_x + i32::from(content_w);
+                let media_y1 = content_y + i32::from(content_h);
+
+                if let Some(&media_idx) = paint_pos.get(&node_id) {
+                    for &(bar_idx, bx0, by0, bx1, by1) in &fixed_bars {
+                        if bar_idx <= media_idx {
+                            continue;
+                        }
+                        let vis_span_x0 = media_x0.max(clip_x0);
+                        let vis_span_x1 = media_x1.min(clip_x1);
+                        let vis_span_y0 = media_y0.max(clip_y0);
+                        let vis_span_y1 = media_y1.min(clip_y1);
+                        if bx0 <= vis_span_x0 && bx1 >= vis_span_x1 {
+                            if by0 <= clip_y0 && by1 > clip_y0 {
+                                clip_y0 = clip_y0.max(by1);
+                            } else if by0 < clip_y1 && by1 >= clip_y1 {
+                                clip_y1 = clip_y1.min(by0);
+                            }
+                        }
+                        if by0 <= vis_span_y0 && by1 >= vis_span_y1 {
+                            if bx0 <= clip_x0 && bx1 > clip_x0 {
+                                clip_x0 = clip_x0.max(bx1);
+                            } else if bx0 < clip_x1 && bx1 >= clip_x1 {
+                                clip_x1 = clip_x1.min(bx0);
+                            }
+                        }
+                    }
+                }
+
+                let vis_x0 = media_x0.max(clip_x0);
+                let vis_y0 = media_y0.max(clip_y0);
+                let vis_x1 = media_x1.min(clip_x1);
+                let vis_y1 = media_y1.min(clip_y1);
+                if vis_x0 < vis_x1 && vis_y0 < vis_y1 {
+                    let full_screen = clip_x0 == 0
+                        && clip_y0 == 0
+                        && clip_x1 == i32::from(dims.cols)
+                        && clip_y1 == i32::from(dims.rows);
+                    let clip = (!full_screen).then(|| MediaClip {
+                        x: clip_x0.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                        y: clip_y0.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                        width: (clip_x1 - clip_x0).clamp(0, i32::from(u16::MAX)) as u16,
+                        height: (clip_y1 - clip_y0).clamp(0, i32::from(u16::MAX)) as u16,
+                    });
+                    let rive = src
+                        .to_ascii_lowercase()
+                        .ends_with(".riv")
+                        .then(|| rive_config(&node.attrs, state_guard, password_keys, strict_motion));
+                    active.push(MediaRenderInfo {
+                        path: src.clone(),
+                        x: content_x.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                        y: content_y.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                        width: content_w,
+                        height: content_h,
+                        rive,
+                        clip,
+                    });
+                }
+            }
+            }
+        }
+        for &child in &node.children {
+            stack.push(child);
+        }
+    }
+    active
+}
 
 /// Where a state patch came from; selects the transport policy in `EventLoop::apply_app_patch`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2501,80 +2684,24 @@ impl EventLoop {
         self.scroll_offset = self.scroll_offset.min(max_scroll);
 
         {
-            let (offset_x, offset_y) = layout.get_centering_offset(&self.doc, dims.cols, dims.rows);
-            let start_x = offset_x as i32;
-            let start_y = (offset_y as i32) - (self.scroll_offset as i32);
-
-            let mut active = Vec::new();
             let rive_overlay_client = self.session.display_list_client.load(std::sync::atomic::Ordering::SeqCst);
             let rive_base_dir = self.source_path.as_ref().and_then(|p| p.parent());
             let rive_app_base = self.session.app_base_dir.read().clone();
-            let mut stack = vec![(self.doc.root, start_x, start_y)];
-            while let Some((node_id, parent_x, parent_y)) = stack.pop() {
-                if let Some(node) = self.doc.arena.get(node_id) {
-                    let rect = layout.nodes.get(&node_id).copied().unwrap_or_default().cells();
-                    let abs_x = parent_x + rect.x as i32;
-                    let abs_y = parent_y + rect.y as i32;
-                                
-                    let has_border = node.style.border.is_some();
-                    let content_x = if has_border { abs_x + 1 } else { abs_x };
-                    let content_y = if has_border { abs_y + 1 } else { abs_y };
-                    let content_w = if has_border { rect.width.saturating_sub(2) } else { rect.width };
-                    let content_h = if has_border { rect.height.saturating_sub(2) } else { rect.height };
-
-                    if node.tag == oxiterm_proto::dom::NodeTag::Img || node.tag == oxiterm_proto::dom::NodeTag::Video {
-                        // `.riv`: a display-list client with the Rive runtime plays a file that
-                        // passes the header validator in its own overlay (U.Rive); every other
-                        // client, and any file that fails the check, gets the procedural widget
-                        // the renderer draws into the cells itself.
-                        let riv_ok = |s: &String| {
-                            rive_overlay_client
-                                && node.tag == oxiterm_proto::dom::NodeTag::Img
-                                && content_w > 0
-                                && content_h > 0
-                                && node.attrs.bind_show.as_deref().is_none_or(|c| {
-                                    use oxiterm_proto::dom::StateEvaluator;
-                                    state_guard.evaluate_bind_show(c)
-                                })
-                                && Renderer::rive_overlay_playable(s, rive_base_dir, rive_app_base.as_deref())
-                        };
-                        if let Some(src) = node.attrs.src.as_ref().filter(|s| (!s.to_ascii_lowercase().ends_with(".riv") || riv_ok(s)) && s.as_str() != oxiterm_proto::dom::CANVAS_SRC) {
-                            // Keep the true (possibly negative) position so media
-                            // scrolled partly out of view is clipped by the client
-                            // instead of sticking to row/column 0; skip media that
-                            // is entirely outside the viewport.
-                            // Media inside a scroll box must lie wholly in the box: the browser
-                            // overlay is not clipped by the display list.
-                            let in_box = layout.nodes.get(&node_id).is_some_and(|r| {
-                                layout.clips.get(&node_id).is_none_or(|c| {
-                                    r.x >= c.x && r.y >= c.y && r.x + r.width <= c.x + c.width && r.y + r.height <= c.y + c.height
-                                })
-                            });
-                            let visible = in_box && content_y + i32::from(content_h) > 0
-                                && content_y < i32::from(dims.rows)
-                                && content_x + i32::from(content_w) > 0
-                                && content_x < i32::from(dims.cols);
-                            if visible {
-                                let rive = src.to_ascii_lowercase().ends_with(".riv").then(|| {
-                                    rive_config(&node.attrs, &state_guard, &self.password_keys, self.session.strict_motion.load(std::sync::atomic::Ordering::SeqCst))
-                                });
-                                active.push(MediaRenderInfo {
-                                    path: src.clone(),
-                                    x: content_x.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
-                                    y: content_y.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
-                                    width: content_w,
-                                    height: content_h,
-                                    rive,
-                                });
-                            }
-                        }
-                    }
-                                
-                    for &child in &node.children {
-                        stack.push((child, parent_x, parent_y));
-                    }
-                }
-            }
+            let strict_motion = self.session.strict_motion.load(std::sync::atomic::Ordering::SeqCst);
+            let active = collect_active_media(
+                &self.doc,
+                &layout,
+                dims,
+                viewport_h,
+                self.scroll_offset,
+                !archaic_level.allows_mouse(),
+                rive_overlay_client,
+                rive_base_dir,
+                rive_app_base.as_deref(),
+                &state_guard,
+                &self.password_keys,
+                strict_motion,
+            );
             *self.session.active_media.write() = active;
         }
 
@@ -6835,5 +6962,111 @@ mod tests {
             }
             assert!(w.x >= p.x - 0.01 && w.y >= p.y - 0.01, "case {i}: left/top escaped");
         }
+    }
+
+    #[test]
+    fn media_clip_excludes_bottom_scroll_bar_and_clips_top_edge() {
+        let src = r#"<box style="width: 80; flex-direction: column;">
+            <box style="height: 19;"><text>header</text></box>
+            <img src="bell.json" style="width: 16; height: 8;" />
+            <box style="height: 20;"><text>below</text></box>
+            <img src="hidden_below.json" style="width: 16; height: 6;" />
+        </box>"#;
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        *session.app_base_dir.write() = Some(std::path::PathBuf::new());
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.render_frame();
+
+        // At scroll=0, total_height = 53 > 24 so row 23 is the scroll status bar (viewport_h = 23).
+        // `bell.json` sits at rows 19..27 (partially under the status bar at row 23);
+        // `hidden_below.json` is at rows 47..53 and must not be emitted.
+        let media = session.active_media.read().clone();
+        assert_eq!(media.len(), 1, "only the visible bell.json should be active: {media:?}");
+        assert_eq!(media[0].path, "bell.json");
+        assert_eq!(media[0].y, 19);
+        assert_eq!(media[0].height, 8);
+        assert_eq!(media[0].clip, Some(crate::session_state::MediaClip { x: 0, y: 0, width: 80, height: 23 }));
+
+        // Scroll down so bell.json is partially scrolled above row 0 (y = -3, visible rows 0..5).
+        el.scroll_offset = 22;
+        el.render_frame();
+        let media = session.active_media.read().clone();
+        assert_eq!(media.len(), 1);
+        assert_eq!(media[0].y, -3);
+        assert_eq!(media[0].clip, Some(crate::session_state::MediaClip { x: 0, y: 0, width: 80, height: 23 }));
+    }
+
+    #[test]
+    fn media_clip_is_none_on_non_scrolling_page_without_bars() {
+        let src = r#"<box style="width: 80; height: 24; flex-direction: column;">
+            <img src="bell.json" style="width: 16; height: 8;" />
+        </box>"#;
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        *session.app_base_dir.write() = Some(std::path::PathBuf::new());
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.render_frame();
+
+        let media = session.active_media.read().clone();
+        assert_eq!(media.len(), 1);
+        assert_eq!(media[0].clip, None);
+    }
+
+    #[test]
+    fn media_clip_respects_fixed_top_and_bottom_bars() {
+        let src = r#"<box style="width: 80; flex-direction: column;">
+            <box style="height: 3;"><text>spacer</text></box>
+            <img src="bell.json" style="width: 16; height: 22;" />
+            <box style="height: 20;"><text>tail</text></box>
+            <box style="position: absolute; top: 0; left: 0; width: 80; height: 24; flex-direction: column; justify-content: space-between;">
+                <box style="position: fixed; width: 80; height: 2; bg: #111111; z-index: 5;"><text>Top</text></box>
+                <box style="position: fixed; width: 80; height: 3; bg: #222222; z-index: 5;"><text>Bot</text></box>
+            </box>
+        </box>"#;
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        *session.app_base_dir.write() = Some(std::path::PathBuf::new());
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.scroll_offset = 2; // bell.json is at y=1..23, overlapping both top bar (0..2) and bottom bar (21..24) + scroll bar (23..24)
+        el.render_frame();
+
+        let media = session.active_media.read().clone();
+        assert_eq!(media.len(), 1);
+        assert_eq!(media[0].y, 1);
+        // Top bar covers y=0..2 -> clip starts at y=2; bottom fixed bar covers y=21..24 -> clip ends at y=21 -> height=19.
+        assert_eq!(media[0].clip, Some(crate::session_state::MediaClip { x: 0, y: 2, width: 80, height: 19 }));
+    }
+
+    #[test]
+    fn media_inside_scroll_box_clips_to_box_viewport() {
+        let src = r#"<box style="width: 80; height: 24; flex-direction: column;">
+            <box style="height: 2;"><text>top</text></box>
+            <box style="width: 40; height: 10; border-style: single; overflow-y: scroll; flex-direction: column;">
+                <box style="height: 4;"><text>lead</text></box>
+                <img src="bell.json" style="width: 16; height: 8;" />
+                <box style="height: 10;"><text>after</text></box>
+            </box>
+        </box>"#;
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        *session.app_base_dir.write() = Some(std::path::PathBuf::new());
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.render_frame();
+
+        // Scroll box outer rect is x=0..40, y=2..12 -> inner viewport is x=1..38 (1 col border + 1 col scrollbar), y=3..11 (height 8).
+        // `bell.json` starts at y = 3 + 4 = 7, height = 8 (rows 7..15), partially clipped by box bottom y=11.
+        let media = session.active_media.read().clone();
+        assert_eq!(media.len(), 1, "partially visible media inside scroll box must stay active: {media:?}");
+        assert_eq!(media[0].y, 7);
+        assert_eq!(media[0].clip, Some(crate::session_state::MediaClip { x: 1, y: 3, width: 37, height: 8 }));
     }
 }

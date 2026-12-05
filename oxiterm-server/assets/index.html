@@ -244,7 +244,7 @@
             overflow: hidden;
         }
 
-        #media-layer > * { position: absolute; }
+        #media-layer > * { position: absolute; overflow: hidden; }
 
         /* GUI mode ARIA mirror (0x37): transparent but present in the accessibility tree
            (NOT display:none / visibility:hidden). Never intercepts the pointer. */
@@ -714,14 +714,46 @@
             return riveLoading;
         }
         const RIVE_FITS = { 'contain': 'Contain', 'cover': 'Cover', 'fill': 'Fill', 'fit-width': 'FitWidth', 'fit-height': 'FitHeight', 'none': 'None', 'scale-down': 'ScaleDown' };
-        // The JSON tail of a 0x21 message (bytes after the 17 fixed ones): artboard "a", state
-        // machine "s", animation "m", fit "f", bound input values "i", static frame "x".
-        function parseRiveCfg(bytes, off) {
-            if (!bytes || bytes.length <= off) return {};
+        // The JSON tail of a 0x21 message (bytes after the 17 fixed ones): Rive playback fields
+        // ("a" artboard, "s" state machine, "m" animation, "f" fit, "i" inputs, "x" static, "r" flag)
+        // and/or optional viewport clip rectangle "c": [x, y, width, height] in screen cells.
+        function parseMediaTail(bytes, off) {
+            if (!bytes || bytes.length <= off) return null;
             try {
                 const c = JSON.parse(new TextDecoder().decode(bytes.subarray(off)));
-                return (c && typeof c === 'object' && !Array.isArray(c)) ? c : {};
-            } catch (e) { return {}; }
+                return (c && typeof c === 'object' && !Array.isArray(c)) ? c : null;
+            } catch (e) { return null; }
+        }
+        function isRiveTail(tail) {
+            if (!tail) return false;
+            for (const k of Object.keys(tail)) if (k !== 'c') return true;
+            return Object.keys(tail).length === 0;
+        }
+        function parseMediaClip(tail) {
+            const c = tail && tail.c;
+            if (!Array.isArray(c) || c.length < 4) return null;
+            const x = Number(c[0]), y = Number(c[1]), w = Number(c[2]), h = Number(c[3]);
+            if (![x, y, w, h].every(Number.isFinite) || w < 0 || h < 0) return null;
+            return { x, y, w, h };
+        }
+        function mediaClipPath(col, row, w, h, clip, cw, ch) {
+            if (!clip) return '';
+            const eLeft = col * cw, eTop = row * ch;
+            const eRight = (col + w) * cw, eBottom = (row + h) * ch;
+            const cLeft = clip.x * cw, cTop = clip.y * ch;
+            const cRight = (clip.x + clip.w) * cw, cBottom = (clip.y + clip.h) * ch;
+            const top = Math.max(0, cTop - eTop);
+            const right = Math.max(0, eRight - cRight);
+            const bottom = Math.max(0, eBottom - cBottom);
+            const left = Math.max(0, cLeft - eLeft);
+            if (top === 0 && right === 0 && bottom === 0 && left === 0) return '';
+            return `inset(${top}px ${right}px ${bottom}px ${left}px)`;
+        }
+        function mediaBoxCss(col, row, w, h, clip) {
+            const l = col * cellW, t = row * cellH;
+            const pw = w * cellW, ph = h * cellH;
+            const cp = mediaClipPath(col, row, w, h, clip, cellW, cellH);
+            return `left:${l}px;top:${t}px;width:${pw}px;height:${ph}px;` + (cp ? `clip-path:${cp};` : '');
         }
         // What identifies a Rive instance (a change rebuilds it); input values only update it.
         function riveShape(cfg) { return JSON.stringify([cfg.a || null, cfg.s || null, cfg.m || null, cfg.f || null, cfg.x ? 1 : 0]); }
@@ -984,10 +1016,8 @@
             setTextFields(tf);
         }
 
-        function spawnMediaElement(cached, col, row, w, h, cfg) {
-            const l = col * cellW, t = row * cellH;
-            const pw = w * cellW, ph = h * cellH;
-            const css = `left:${l}px;top:${t}px;width:${pw}px;height:${ph}px;`;
+        function spawnMediaElement(cached, col, row, w, h, cfg, clip) {
+            const css = mediaBoxCss(col, row, w, h, clip);
             if (cached.type === 'rive') {
                 return spawnRiveElement(cached, css, cfg || {});
             } else if (cached.type === 'lottie') {
@@ -1017,7 +1047,7 @@
             }
         }
 
-        function addMediaToLayer(hash, col, row, width, height, cfg) {
+        function addMediaToLayer(hash, col, row, width, height, cfg, clip) {
             const cached = mediaCache[hash];
             if (!cached) return;
             // Rive bytes play only where the core sent a playback description, i.e. for a node whose
@@ -1038,22 +1068,23 @@
             }
             if (at >= 0) {
                 el = pooled.splice(at, 1)[0];
-                el.style.cssText = `left:${col * cellW}px;top:${row * cellH}px;width:${width * cellW}px;height:${height * cellH}px;`;
+                el.style.cssText = mediaBoxCss(col, row, width, height, clip);
                 if (cached.type === 'rive') applyRiveInputs(el, cfg || {});
             } else {
-                el = spawnMediaElement(cached, col, row, width, height, cfg);
+                el = spawnMediaElement(cached, col, row, width, height, cfg, clip);
                 mediaLayer.appendChild(el);
             }
-            activeMedia.push({ hash, col, row, width, height, element: el });
+            activeMedia.push({ hash, col, row, width, height, clip: clip || null, element: el });
         }
 
         function repositionMedia() {
             for (const m of activeMedia) {
                 if (!m.element) continue;
-                m.element.style.left   = m.col   * cellW + 'px';
-                m.element.style.top    = m.row   * cellH + 'px';
-                m.element.style.width  = m.width * cellW + 'px';
-                m.element.style.height = m.height * cellH + 'px';
+                m.element.style.left     = m.col   * cellW + 'px';
+                m.element.style.top      = m.row   * cellH + 'px';
+                m.element.style.width    = m.width * cellW + 'px';
+                m.element.style.height   = m.height * cellH + 'px';
+                m.element.style.clipPath = mediaClipPath(m.col, m.row, m.width, m.height, m.clip, cellW, cellH);
             }
             if (guiMode && lastA11y) renderA11y(lastA11y, false);
         }
@@ -1510,12 +1541,16 @@
                 } else if (bytes.length >= 17) {
                     const hash   = mediaKey(bytes, 1);
                     // col/row are signed (i16): media scrolled partly off the top or left edge
-                    // keeps its true position and is clipped by #media-layer (overflow: hidden).
+                    // keeps its true position and is clipped by #media-layer (overflow: hidden)
+                    // and any per-item viewport/bar clip `c` from the JSON tail.
                     const col    = ((bytes[9] | (bytes[10] << 8)) << 16) >> 16;
                     const row    = ((bytes[11] | (bytes[12] << 8)) << 16) >> 16;
                     const width  = bytes[13] | (bytes[14] << 8);
                     const height = bytes[15] | (bytes[16] << 8);
-                    addMediaToLayer(hash, col, row, width, height, bytes.length > 17 ? parseRiveCfg(bytes, 17) : null);
+                    const tail   = bytes.length > 17 ? parseMediaTail(bytes, 17) : null;
+                    const clip   = parseMediaClip(tail);
+                    const cfg    = tail && isRiveTail(tail) ? tail : null;
+                    addMediaToLayer(hash, col, row, width, height, cfg, clip);
                 }
                 return;
             }
