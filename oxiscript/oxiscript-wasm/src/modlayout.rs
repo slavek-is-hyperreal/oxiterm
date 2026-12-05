@@ -69,22 +69,39 @@ pub(crate) fn ty_key(t: &Ty) -> String {
     format!("{t:?}")
 }
 
-fn visit_ty(t: &Ty, out: &mut Vec<Ty>, seen: &mut BTreeMap<String, ()>) {
+const MAX_LAYOUT_TY_STEPS: usize = 200_000;
+
+fn visit_ty(
+    t: &Ty,
+    out: &mut Vec<Ty>,
+    seen: &mut BTreeMap<String, ()>,
+    steps: &mut usize,
+) -> Result<(), Diagnostic> {
+    *steps += 1;
+    if *steps > MAX_LAYOUT_TY_STEPS {
+        return Err(Diagnostic::new(
+            E_LIMIT,
+            "type traversal exceeded layout budget",
+            None,
+        ));
+    }
     match t {
         Ty::Array(e) => {
             let k = ty_key(e);
             if seen.insert(k, ()).is_none() {
                 out.push((**e).clone());
             }
-            visit_ty(e, out, seen);
+            visit_ty(e, out, seen, steps)?;
         }
-        Ty::Opt(i) => visit_ty(i, out, seen),
+        Ty::Opt(i) => visit_ty(i, out, seen, steps)?,
         Ty::Fn(sig) => {
-            sig.params.iter().for_each(|p| visit_ty(p, out, seen));
-            sig.rets.iter().for_each(|p| visit_ty(p, out, seen));
+            for p in sig.params.iter().chain(sig.rets.iter()) {
+                visit_ty(p, out, seen, steps)?;
+            }
         }
         _ => {}
     }
+    Ok(())
 }
 
 fn align_to(v: &mut Vec<u8>, a: usize) {
@@ -260,25 +277,36 @@ impl Layout {
         // 3. array element types (first-appearance order)
         let mut elems: Vec<Ty> = Vec::new();
         let mut seen = BTreeMap::new();
+        let mut ty_steps = 0usize;
         for t in &m.types {
             match &t.kind {
                 IrKind::Struct { fields } | IrKind::Closure { captures: fields } => {
-                    fields.iter().for_each(|f| visit_ty(&f.ty, &mut elems, &mut seen));
+                    for f in fields {
+                        visit_ty(&f.ty, &mut elems, &mut seen, &mut ty_steps)?;
+                    }
                 }
-                IrKind::Union { variants } => variants
-                    .iter()
-                    .flat_map(|v| v.fields.iter())
-                    .for_each(|f| visit_ty(&f.ty, &mut elems, &mut seen)),
+                IrKind::Union { variants } => {
+                    for f in variants.iter().flat_map(|v| v.fields.iter()) {
+                        visit_ty(&f.ty, &mut elems, &mut seen, &mut ty_steps)?;
+                    }
+                }
             }
         }
         for i in &m.imports {
-            i.sig.params.iter().for_each(|p| visit_ty(p, &mut elems, &mut seen));
-            i.sig.rets.iter().for_each(|p| visit_ty(p, &mut elems, &mut seen));
+            for p in i.sig.params.iter().chain(i.sig.rets.iter()) {
+                visit_ty(p, &mut elems, &mut seen, &mut ty_steps)?;
+            }
         }
-        m.globals.iter().for_each(|g| visit_ty(&g.ty, &mut elems, &mut seen));
+        for g in &m.globals {
+            visit_ty(&g.ty, &mut elems, &mut seen, &mut ty_steps)?;
+        }
         for f in &m.funcs {
-            f.values.iter().for_each(|v| visit_ty(&v.ty, &mut elems, &mut seen));
-            f.rets.iter().for_each(|v| visit_ty(v, &mut elems, &mut seen));
+            for v in &f.values {
+                visit_ty(&v.ty, &mut elems, &mut seen, &mut ty_steps)?;
+            }
+            for v in &f.rets {
+                visit_ty(v, &mut elems, &mut seen, &mut ty_steps)?;
+            }
         }
         let mut array_ids = BTreeMap::new();
         for e in &elems {

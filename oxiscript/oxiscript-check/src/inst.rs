@@ -101,9 +101,7 @@ fn scc(adj: &[Vec<usize>]) -> Vec<usize> {
 
 impl Checker<'_> {
     fn ty_has_param(&self, t: Ty) -> bool {
-        let mut found = false;
-        walk(&self.tys, t, &mut HashSet::new(), &mut |k| found |= matches!(k, TyKind::Param(_)));
-        found
+        self.tys.has_param(t)
     }
 
     /// Record that the definition being checked instantiates `to` with `args`.

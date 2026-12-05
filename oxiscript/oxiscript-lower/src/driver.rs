@@ -190,6 +190,9 @@ impl<'c, 'a> Lw<'c, 'a> {
     fn queue_all_roots(&mut self) {
         let n = self.ck.defs.len();
         for i in 0..n {
+            if self.diags.len() >= 100 || self.budget_hit {
+                break;
+            }
             let d = DefId(i as u32);
             let info = &self.ck.defs[i];
             if !info.tparams.is_empty() || info.local {
