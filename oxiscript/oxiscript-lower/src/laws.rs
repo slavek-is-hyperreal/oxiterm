@@ -168,6 +168,7 @@ pub fn compile_laws_program(
         ck: &mut ck,
         table: LawTypeTable::default(),
         cache: HashMap::new(),
+        checked: HashSet::new(),
     };
 
     let mut laws_meta: Vec<LawMeta> = Vec::with_capacity(law_defs.len());
@@ -375,11 +376,15 @@ struct TypeExtractor<'c> {
     ck: &'c mut Checked,
     table: LawTypeTable,
     cache: HashMap<Ty, LawTypeId>,
+    /// Types `check_supported` already accepted: a type DAG (`S2 { a: S1; b: S1 }` ...) is walked once per type,
+    /// not once per path (BAD ACTOR release 0.0.6, REL-02: 2^n before). Cleared when a check fails, because an
+    /// entry may have assumed a type still on the stack to be supported.
+    checked: HashSet<Ty>,
 }
 
 impl<'c> TypeExtractor<'c> {
     fn check_supported(&mut self, ty: Ty, visiting: &mut HashSet<Ty>) -> Result<(), String> {
-        if self.cache.contains_key(&ty) || !visiting.insert(ty) {
+        if self.cache.contains_key(&ty) || self.checked.contains(&ty) || !visiting.insert(ty) {
             return Ok(());
         }
         let kind = self.ck.tys.kind(ty).clone();
@@ -423,12 +428,18 @@ impl<'c> TypeExtractor<'c> {
             _ => Err(format!("parameter type `{}` is not supported by `oxi test`", show_ty(self.ck, ty))),
         };
         visiting.remove(&ty);
+        if res.is_ok() {
+            self.checked.insert(ty);
+        }
         res
     }
 
     fn extract(&mut self, ty: Ty) -> Result<LawTypeId, String> {
         let mut visiting = HashSet::new();
-        self.check_supported(ty, &mut visiting)?;
+        if let Err(e) = self.check_supported(ty, &mut visiting) {
+            self.checked.clear();
+            return Err(e);
+        }
         Ok(self.extract_unchecked(ty))
     }
 
@@ -537,31 +548,63 @@ impl<'c> TypeExtractor<'c> {
     }
 }
 
+/// A type as text for law reports, at most about 1 KiB: an alias DAG (`type T2 = Pair<T1, T1>` ...) would otherwise
+/// print 2^n characters (BAD ACTOR release 0.0.6, REL-02).
 fn show_ty(ck: &Checked, ty: Ty) -> String {
+    let mut out = String::new();
+    show_ty_into(ck, ty, &mut out);
+    out
+}
+
+fn show_ty_into(ck: &Checked, ty: Ty, out: &mut String) {
+    const MAX_SHOW_BYTES: usize = 1024;
+    if out.len() > MAX_SHOW_BYTES {
+        if !out.ends_with("...") {
+            out.push_str("...");
+        }
+        return;
+    }
     match ck.tys.kind(ty) {
-        TyKind::Error => "<error>".into(),
-        TyKind::Never => "never".into(),
-        TyKind::Void => "void".into(),
-        TyKind::Bool => "bool".into(),
-        TyKind::Str => "string".into(),
-        TyKind::Null => "null".into(),
-        TyKind::Num(n) => format!("{n:?}").to_ascii_lowercase(),
-        TyKind::Array(t) => format!("{}[]", show_ty(ck, *t)),
-        TyKind::Nullable(t) => format!("{} | null", show_ty(ck, *t)),
+        TyKind::Error => out.push_str("<error>"),
+        TyKind::Never => out.push_str("never"),
+        TyKind::Void => out.push_str("void"),
+        TyKind::Bool => out.push_str("bool"),
+        TyKind::Str => out.push_str("string"),
+        TyKind::Null => out.push_str("null"),
+        TyKind::Num(n) => out.push_str(&format!("{n:?}").to_ascii_lowercase()),
+        TyKind::Array(t) => {
+            show_ty_into(ck, *t, out);
+            out.push_str("[]");
+        }
+        TyKind::Nullable(t) => {
+            show_ty_into(ck, *t, out);
+            out.push_str(" | null");
+        }
         TyKind::Adt(d, args) => {
-            let name = &ck.defs[d.0 as usize].name;
-            if args.is_empty() {
-                name.clone()
-            } else {
-                let ps: Vec<String> = args.iter().map(|a| show_ty(ck, *a)).collect();
-                format!("{name}<{}>", ps.join(", "))
+            out.push_str(&ck.defs[d.0 as usize].name);
+            if !args.is_empty() {
+                out.push('<');
+                for (k, a) in args.iter().enumerate() {
+                    if k > 0 {
+                        out.push_str(", ");
+                    }
+                    show_ty_into(ck, *a, out);
+                }
+                out.push('>');
             }
         }
-        TyKind::Variants(d, _, _) => ck.defs[d.0 as usize].name.clone(),
-        TyKind::Param(p) => ck.params[p.0 as usize].name.clone(),
+        TyKind::Variants(d, _, _) => out.push_str(&ck.defs[d.0 as usize].name),
+        TyKind::Param(p) => out.push_str(&ck.params[p.0 as usize].name),
         TyKind::Fn(ps, r) => {
-            let xs: Vec<String> = ps.iter().map(|p| show_ty(ck, *p)).collect();
-            format!("({}) => {}", xs.join(", "), show_ty(ck, *r))
+            out.push('(');
+            for (k, p) in ps.iter().enumerate() {
+                if k > 0 {
+                    out.push_str(", ");
+                }
+                show_ty_into(ck, *p, out);
+            }
+            out.push_str(") => ");
+            show_ty_into(ck, *r, out);
         }
     }
 }

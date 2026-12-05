@@ -22,6 +22,10 @@ pub const DEFAULT_SEED: u64 = 20_261_204;
 pub const DEFAULT_CASES: u32 = 100;
 const MAX_SHRINK_EVALS: usize = 250;
 const MAX_GEN_DEPTH: usize = 4;
+/// Most value nodes one generated argument list may have. The encoded arguments must fit `HOST_PAYLOAD_MAX`
+/// (4096 bytes) anyway, so a bigger input is discarded; the bound stops generation from building it first
+/// (BAD ACTOR release 0.0.6, REL-02: `struct S{n} { a: S{n-1}; b: S{n-1}; }` doubled per level and hung `oxi test`).
+const MAX_GEN_NODES: usize = 4096;
 
 pub struct Args {
     pub paths: Vec<PathBuf>,
@@ -500,8 +504,60 @@ fn gen_string(case_idx: usize, exact_edge: bool, rng: &mut Rng) -> String {
     s
 }
 
+/// The fewest value nodes a value of each law type can have (`usize::MAX` for a type with no finite value).
+/// A fixpoint over the type table, so recursive unions get the size of their smallest variant.
+#[must_use]
+pub fn min_nodes(table: &LawTypeTable) -> Vec<usize> {
+    let n = table.defs.len();
+    let mut m = vec![usize::MAX; n];
+    let sum = |m: &[usize], fields: &[(String, LawTypeId)]| {
+        fields.iter().fold(1usize, |acc, (_, f)| acc.saturating_add(m[f.0]))
+    };
+    // every round fixes at least one more node, so `n + 1` rounds reach the fixpoint
+    for _ in 0..=n {
+        let mut changed = false;
+        for (i, def) in table.defs.iter().enumerate() {
+            let v = match def {
+                LawTypeNode::Struct { fields, .. } => sum(&m, fields),
+                LawTypeNode::Union { variants, .. } => {
+                    variants.iter().map(|v| sum(&m, &v.fields)).min().unwrap_or(1)
+                }
+                _ => 1,
+            };
+            if v < m[i] {
+                m[i] = v;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    m
+}
+
+/// Generation context: the type table, the minimum sizes of its types and the node budget left beyond
+/// the minimum of everything still to be generated.
+pub struct GenCtx<'t> {
+    pub table: &'t LawTypeTable,
+    pub mins: &'t [usize],
+    pub slack: usize,
+}
+
+impl GenCtx<'_> {
+    /// Spend `extra` nodes beyond the minimum, if the budget allows.
+    fn take(&mut self, extra: usize) -> bool {
+        if extra <= self.slack {
+            self.slack -= extra;
+            true
+        } else {
+            false
+        }
+    }
+}
+
 pub fn generate_val(
-    table: &LawTypeTable,
+    cx: &mut GenCtx<'_>,
     id: LawTypeId,
     rng: &mut Rng,
     case_idx: usize,
@@ -509,6 +565,7 @@ pub fn generate_val(
     exact_edge: bool,
 ) -> TestVal {
     let ee = exact_edge && depth == 0;
+    let table = cx.table;
     match &table.defs[id.0] {
         LawTypeNode::Bool => {
             if ee && case_idx < 2 {
@@ -558,10 +615,10 @@ pub fn generate_val(
             }
         }
         LawTypeNode::Nullable(inner) => {
-            if depth >= MAX_GEN_DEPTH || (ee && case_idx == 0) || (!ee && rng.gen_range(100) < 25) {
+            if depth >= MAX_GEN_DEPTH || (ee && case_idx == 0) || (!ee && rng.gen_range(100) < 25) || !cx.take(cx.mins[inner.0]) {
                 TestVal::Null
             } else {
-                TestVal::Some(Box::new(generate_val(table, *inner, rng, case_idx, depth + 1, false)))
+                TestVal::Some(Box::new(generate_val(cx, *inner, rng, case_idx, depth + 1, false)))
             }
         }
         LawTypeNode::Array(elem) => {
@@ -579,7 +636,10 @@ pub fn generate_val(
             };
             let mut xs = Vec::with_capacity(len);
             for i in 0..len {
-                xs.push(generate_val(table, *elem, rng, case_idx.wrapping_add(i), depth + 1, false));
+                if !cx.take(cx.mins[elem.0]) {
+                    break;
+                }
+                xs.push(generate_val(cx, *elem, rng, case_idx.wrapping_add(i), depth + 1, false));
             }
             TestVal::Array(xs)
         }
@@ -588,7 +648,7 @@ pub fn generate_val(
             for (fname, fid) in fields {
                 out.push((
                     fname.clone(),
-                    generate_val(table, *fid, rng, case_idx, depth + 1, false),
+                    generate_val(cx, *fid, rng, case_idx, depth + 1, false),
                 ));
             }
             TestVal::Struct { fields: out }
@@ -615,12 +675,17 @@ pub fn generate_val(
             } else {
                 rng.gen_range(variants.len())
             };
+            // a variant bigger than the smallest one spends budget; without enough, take the smallest
+            let vsize = |v: &oxiscript_lower::LawVariant| v.fields.iter().fold(1usize, |a, (_, f)| a.saturating_add(cx.mins[f.0]));
+            let smallest = variants.iter().enumerate().min_by_key(|(_, v)| vsize(v)).map_or(0, |(i, _)| i);
+            let extra = vsize(&variants[vi]).saturating_sub(vsize(&variants[smallest]));
+            let vi = if cx.take(extra) { vi } else { smallest };
             let v = &variants[vi];
             let mut out = Vec::with_capacity(v.fields.len());
             for (fname, fid) in &v.fields {
                 out.push((
                     fname.clone(),
-                    generate_val(table, *fid, rng, case_idx, depth + 1, false),
+                    generate_val(cx, *fid, rng, case_idx, depth + 1, false),
                 ));
             }
             TestVal::Union {
@@ -633,16 +698,29 @@ pub fn generate_val(
     }
 }
 
+/// The fewest value nodes the arguments of `params` can have together (saturating).
+#[must_use]
+pub fn min_args_nodes(mins: &[usize], params: &[LawParam]) -> usize {
+    params.iter().fold(0usize, |a, p| a.saturating_add(mins[p.ty.0]))
+}
+
+/// Generate one argument list, or `None` when even the smallest one exceeds [`MAX_GEN_NODES`].
 pub fn generate_args(
     table: &LawTypeTable,
+    mins: &[usize],
     params: &[LawParam],
     rng: &mut Rng,
     case_idx: usize,
-) -> Vec<TestVal> {
+) -> Option<Vec<TestVal>> {
+    let need = min_args_nodes(mins, params);
+    if need > MAX_GEN_NODES {
+        return None;
+    }
+    let mut cx = GenCtx { table, mins, slack: MAX_GEN_NODES - need };
     let mut args: Vec<TestVal> = params
         .iter()
         .enumerate()
-        .map(|(pi, p)| generate_val(table, p.ty, rng, case_idx, 0, pi == 0))
+        .map(|(pi, p)| generate_val(&mut cx, p.ty, rng, case_idx, 0, pi == 0))
         .collect();
     // Ensure encoded payload always fits ABI 1.0 scratch limit (HOST_PAYLOAD_MAX = 4096 bytes).
     while encode_args(&args).len() > HOST_PAYLOAD_MAX as usize {
@@ -657,7 +735,7 @@ pub fn generate_args(
             break;
         }
     }
-    args
+    Some(args)
 }
 
 fn shrink_for_budget(v: &mut TestVal) -> bool {
@@ -1206,10 +1284,17 @@ fn run_one_law(
     let max_attempts = effective_target.saturating_mul(20).max(200);
     let mut cases_run = 0u32;
     let mut cases_discarded = 0u32;
+    let mut too_big = false;
     let mut found_fail: Option<(Vec<TestVal>, FailKind)> = None;
 
+    let mins = min_nodes(types);
     for attempt in 0..max_attempts {
-        let args = generate_args(types, &law.params, &mut rng, attempt as usize);
+        let Some(args) = generate_args(types, &mins, &law.params, &mut rng, attempt as usize) else {
+            // even the smallest input is too large to pass: every attempt would be discarded
+            cases_discarded = max_attempts;
+            too_big = true;
+            break;
+        };
         match eval_case(rt, export, &args) {
             EvalOutcome::Discard => {
                 cases_discarded += 1;
@@ -1239,7 +1324,11 @@ fn run_one_law(
                     cases_discarded,
                     seed: base_seed,
                     shrink_steps: 0,
-                    skip_reason: Some("all generated inputs were rejected by `when` precondition".to_string()),
+                    skip_reason: Some(if too_big {
+                        format!("the smallest input of this law has more than {MAX_GEN_NODES} value nodes (generator budget)")
+                    } else {
+                        "all generated inputs were rejected by `when` precondition".to_string()
+                    }),
                     reproduce: None,
                     counterexample: None,
                 },
