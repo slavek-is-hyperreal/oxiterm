@@ -1,0 +1,73 @@
+// `host:fs@1`: files inside directories the operator granted (OxiScript stage 8.IO, slice 1).
+// The capability is a set of directory handles (`Dir`), one per grant (`oxi run --allow-fs=DIR`),
+// in grant order. A path is always a RELATIVE path under a `Dir`: components separated by `/`,
+// no absolute path, no empty, `.` or `..` component, no NUL or backslash, at most 4096 bytes, at
+// most 255 bytes per component and 64 components. Every component is opened with `O_NOFOLLOW`
+// one directory at a time starting from the granted directory, so a symlink anywhere on the path
+// (also one swapped in later) is refused and nothing outside the grant can be reached. The
+// interface can create no symlink, hard link or rename. Only regular files and directories are
+// read or written; devices, FIFOs, sockets and symlinks are refused.
+//
+// Statuses (host codes, >= 16):
+//   16 not found          17 bad path (syntax, length, or "" where a name is needed)
+//   18 denied             the grant is read-only, or the operating system refused (permissions)
+//   19 refused            a symlink, device or other special file, or the wrong kind (a directory
+//                         where a file is needed and the reverse)
+//   20 already exists     21 directory not empty
+//   22 limit              file larger than the size limit, quota or per-turn budget used up,
+//                         directory with too many entries, disk full
+//   23 I/O error          24 not valid UTF-8 at that offset (`read_str`)
+//   25 bad argument       no such root, negative offset or length
+// A bad or foreign `Dir` handle is status 2 (denied) as for every capability.
+//
+// Limits (host enforced, see docs/oxiscript/abi.md): a file is read only while it is at most
+// 64 MiB (`--fs-max-file-mib`), one call moves at most 64 KiB, at most 8192 calls and 64 MiB of
+// data per turn, 256 MiB written per run, 100000 entries per listed directory. Calls are charged
+// as host calls plus the bytes moved and the entries scanned. A call blocked inside the operating
+// system (a hung network file system) is not interrupted by the time limit.
+interface Fs "host:fs" @1 {
+    handle Dir;
+
+    // How many directories were granted, and their names (the last path component of the
+    // directory, or the `NAME` of `--allow-fs=NAME=DIR`).
+    fn root_count() -> i32;
+    fn root_name(index: i32) -> result<str>;
+    // The handle of grant `index` (0-based). The same handle every time.
+    fn root(index: i32) -> result<Dir>;
+    // True when the grant is read-only (`--allow-fs=DIR:ro`).
+    fn is_read_only(dir: Dir) -> bool;
+
+    // At most `len` (<= 65536) bytes of the file from byte `offset`; empty at or past the end.
+    // A file over the size limit is status 22.
+    fn read(dir: Dir, path: str, offset: i64, len: i32) -> result<bytes>;
+    // Like `read` for text: at most `len` bytes ending on a character boundary (so it may be
+    // shorter); an `offset` inside a character, or text that is not UTF-8, is status 24.
+    fn read_str(dir: Dir, path: str, offset: i64, len: i32) -> result<str>;
+    // Creates the file or replaces it, atomically (a temporary file in the same directory, then a
+    // rename). At most 64 KiB per call: a larger file is `write_file` of the first chunk and
+    // `append` of the rest. Parent directories must exist.
+    fn write_file(dir: Dir, path: str, data: bytes) -> result<void>;
+    // Adds to the end of a regular file, creating it when missing. The file may not grow past the
+    // size limit.
+    fn append(dir: Dir, path: str, data: bytes) -> result<void>;
+
+    // 1 regular file, 2 directory, 3 symlink (reported, never followed), 4 anything else. Path ""
+    // is the granted directory (kind 2). A symlink or special file as the LAST component is
+    // reported; a symlink in the middle of the path is status 19.
+    fn kind(dir: Dir, path: str) -> result<i32>;
+    // Size in bytes of a regular file (status 19 for anything else).
+    fn size(dir: Dir, path: str) -> result<i64>;
+    // False when nothing is there (also when a directory on the path is missing); a bad path or a
+    // refused symlink on the way is an error, not "false".
+    fn exists(dir: Dir, path: str) -> result<bool>;
+    // Entries of a directory sorted by name (bytes), from entry number `offset`, as many as fit in
+    // about 32 KiB: records separated by one NUL character, each record `<kind><size> <name>`
+    // (kind `f` file, `d` directory, `l` symlink, `o` other; size in decimal bytes, 0 unless a
+    // regular file). Names that are not UTF-8 are left out. An empty result means the end. Path ""
+    // lists the granted directory.
+    fn list(dir: Dir, path: str, offset: i32) -> result<str>;
+    // Creates one directory (the parent must exist).
+    fn mkdir(dir: Dir, path: str) -> result<void>;
+    // Removes a file, a symlink or an EMPTY directory (never recursive, never the granted directory).
+    fn remove(dir: Dir, path: str) -> result<void>;
+}

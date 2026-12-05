@@ -1,0 +1,16 @@
+// `host:clock@1`: the time of day and a monotonic stopwatch (OxiScript stage 8.IO, slice 1).
+// Only `oxi run` hands it out (and other native embedders that register it); the playground, OxiUI
+// page scripts and `oxi test` laws never receive it.
+//
+// Determinism: a program that reads the clock is not reproducible. Differential tests, laws and
+// graded lessons must treat a reading as an outside input, like `host:budget` (D-55). The calls
+// never fail and never trap.
+interface Clock "host:clock" @1 {
+    // Wall-clock milliseconds since 1970-01-01T00:00:00Z (UTC, no leap seconds). May jump
+    // (NTP, the operator changing the time) and is negative before 1970. For "now" with the
+    // `std/date` module: `fromEpochMs(clock.now())`.
+    fn now() -> i64;
+    // Nanoseconds on a stopwatch that never goes backwards and never jumps (the origin is
+    // arbitrary: only differences mean something). Use it for durations.
+    fn monotonic() -> u64;
+}

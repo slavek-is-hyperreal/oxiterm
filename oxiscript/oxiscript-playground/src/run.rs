@@ -12,7 +12,7 @@ use oxiscript_lower::{compile_source_with_notes, Options};
 use oxiscript_runtime::caps::canvas::{CanvasHandle, CanvasProvider};
 use oxiscript_runtime::caps::log::{LogLimits, LogProvider, LogSink};
 use oxiscript_runtime::caps::state::{StateLimits, StateProvider, StateStore};
-use oxiscript_runtime::{Error, Grants, Host, HostOptions, Limits, LimitsPolicy, NoticeLevel, PolicyMode, TrapCause};
+use oxiscript_runtime::{CapabilityProvider, Error, Grants, Host, HostOptions, Limits, LimitsPolicy, NoticeLevel, PolicyMode, TrapCause};
 use oxiscript_syntax::LineIndex;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -85,11 +85,16 @@ pub struct RunConfig {
     pub wall_micros: Option<u64>,
     /// Called with each ready-to-print limits notice before the program starts (`oxi run` prints it).
     pub on_notice: Option<NoticeFn>,
+    /// Extra capabilities a NATIVE embedder grants (stage 8.IO: `oxi run` puts `host:clock@1` and
+    /// `host:fs@1` here). Registering a provider is the only way a capability is granted, so the
+    /// playground (empty list, and no way to fill it from a page) and `OxiUI` page scripts (their own
+    /// host, not this one) can never have these.
+    pub extra_providers: Vec<Arc<dyn CapabilityProvider>>,
 }
 
 impl RunConfig {
     pub fn new(fuel: u64, max_target: Target) -> RunConfig {
-        RunConfig { fuel, max_target, use_clock: false, unlimited_fuel: false, allow_unlimited: false, mode: PolicyMode::Refuse, max_memory_mib: None, wall_micros: None, on_notice: None }
+        RunConfig { fuel, max_target, use_clock: false, unlimited_fuel: false, allow_unlimited: false, mode: PolicyMode::Refuse, max_memory_mib: None, wall_micros: None, on_notice: None, extra_providers: Vec::new() }
     }
 }
 
@@ -187,6 +192,9 @@ fn make_host(cfg: &RunConfig) -> (Host, Arc<LogSink>, Notices) {
     let store = StateStore::new(StateLimits::default());
     host.register(Arc::new(LogProvider::new(Arc::clone(&sink), log_limits))).expect("log registers once");
     host.register(Arc::new(StateProvider::new(store))).expect("state registers once");
+    for p in &cfg.extra_providers {
+        host.register(Arc::clone(p)).expect("an extra capability is registered once and is not a built-in one");
+    }
     (host, sink, notices)
 }
 

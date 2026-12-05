@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### OxiScript (not released yet)
+- **`host:clock@1` and `host:fs@1` for programs run by `oxi run` (stage 8.IO, slice 1):** `clock.now()` (wall-clock milliseconds, `i64`) and `clock.monotonic()` (nanoseconds, `u64`); `fs` gives directory handles for the directories the operator grants with `oxi run --allow-fs=DIR[:ro]` (repeatable; `NAME=DIR` names a grant; `--fs-max-file-mib`), with ranged `read` / `read_str`, atomic `write_file`, `append`, `kind`, `size`, `exists`, sorted `list`, `mkdir` and `remove`, always under a relative path. Paths with `..`, an absolute path, NUL or a symlink on the way are refused (every component is opened with `O_NOFOLLOW` below the granted directory descriptor, no check-then-use gap), devices and FIFOs are never opened, writes into a read-only grant are refused, and calls are limited per turn and charged fuel. The capabilities live in the new crate `oxiscript-hostio`, linked only by `oxi`: the playground, the browser bundles, OxiUI page scripts and `oxi test` laws can never receive them (tests scan for it). Grants come only from the command line, never from `oxi.toml`. Not done in this slice: processes, network, `host:datastream`, the millisecond budget of D-50 (`docs/stages/8.IO/slice1.md`). The `blink` template's placeholder interface `host:clock` is now `host:delay` (the name is taken by the real clock). `docs/oxiscript/abi.md` 5.9.
+
 ## OxiScript 0.0.6 — 2026-12-06 (owner release; 17,988 counted lines since 0.0.5)
 
 ### OxiScript
