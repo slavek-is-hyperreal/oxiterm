@@ -203,3 +203,27 @@ fn rive_page_is_requested_validated_mounted_and_driven_by_page_keys() {
     assert_eq!(rive_tail(&msgs, "assets/rive/light_switch.riv").unwrap()["i"], serde_json::json!({ "On": true }));
     assert_eq!(rive_tail(&msgs, "assets/rive/death_knight.riv").unwrap()["i"], serde_json::json!({ "isMoving": true, "Direction": 2 }));
 }
+
+#[test]
+fn scrollable_local_page_sends_viewport_clip_excluding_scroll_bar() {
+    let page = r#"<box style="width: 80; flex-direction: column;">
+        <box style="height: 20;"><text>top</text></box>
+        <img src="assets/bell.json" style="width: 16; height: 8;" />
+        <box style="height: 20;"><text>bottom</text></box>
+    </box>"#;
+    let pages = vec![("index.thtml".to_string(), page.to_string())];
+    let cfg = LocalConfig { start_page: "index.thtml".into(), cols: 80, rows: 24, mobile: false, actions: false, app_token: String::new() };
+    let mut s = LocalSession::new(&cfg, pages, 0.0).unwrap();
+    s.pump(0.0);
+    let msgs = messages(&mut s);
+    let bell_hash = hash_path("assets/bell.json");
+    let coord = msgs
+        .iter()
+        .rev()
+        .find(|m| m[0] == 0x21 && m.len() >= 17 && u64::from_le_bytes(m[1..9].try_into().unwrap()) == bell_hash)
+        .expect("0x21 coordinate for bell.json");
+    let row = i16::from_le_bytes(coord[11..13].try_into().unwrap());
+    assert_eq!(row, 20);
+    let tail: serde_json::Value = serde_json::from_slice(&coord[17..]).expect("clip JSON tail");
+    assert_eq!(tail["c"], serde_json::json!([0, 0, 80, 23]));
+}

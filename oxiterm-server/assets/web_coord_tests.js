@@ -224,6 +224,88 @@
       "IME bridge and visualViewport handlers are defined", "missing handler");
   }
 
+  // 6. Media viewport clipping (0x21 tail "c" and CSS clip-path).
+  {
+    assert(mediaClipPath(2, 20, 16, 8, { x: 0, y: 0, w: 80, h: 23 }, 10, 20) === "inset(0px 0px 100px 0px)",
+      "mediaClipPath clips bottom overflow above the scroll status bar",
+      "got: " + mediaClipPath(2, 20, 16, 8, { x: 0, y: 0, w: 80, h: 23 }, 10, 20));
+    assert(mediaClipPath(2, -2, 16, 8, { x: 0, y: 3, w: 80, h: 20 }, 10, 20) === "inset(100px 0px 0px 0px)",
+      "mediaClipPath clips top overflow under a fixed header",
+      "got: " + mediaClipPath(2, -2, 16, 8, { x: 0, y: 3, w: 80, h: 20 }, 10, 20));
+    assert(mediaClipPath(2, 4, 16, 8, { x: 0, y: 0, w: 80, h: 23 }, 10, 20) === "",
+      "mediaClipPath is empty when element is fully inside the clip rect", "unexpected inset");
+    assert(mediaClipPath(-1, -1, 40, 26, { x: 1, y: 2, w: 37, h: 20 }, 10, 20) === "inset(60px 10px 60px 20px)",
+      "mediaClipPath clips all four edges inside a scroll box",
+      "got: " + mediaClipPath(-1, -1, 40, 26, { x: 1, y: 2, w: 37, h: 20 }, 10, 20));
+    assert(mediaClipPath(2, 20, 16, 8, null, 10, 20) === "",
+      "mediaClipPath is empty when clip is null (older server fallback)", "unexpected inset");
+
+    const mk0x21 = (keyBytes, col, row, w, h, tailStr) => {
+      const tb = tailStr ? new TextEncoder().encode(tailStr) : new Uint8Array(0);
+      const b = new Uint8Array(17 + tb.length);
+      const dv = new DataView(b.buffer);
+      b[0] = 0x21;
+      b.set(keyBytes, 1);
+      dv.setInt16(9, col, true);
+      dv.setInt16(11, row, true);
+      dv.setUint16(13, w, true);
+      dv.setUint16(15, h, true);
+      b.set(tb, 17);
+      return b;
+    };
+
+    // Tail parsing & Rive R-01 compatibility.
+    const tPlain = mk0x21(new Uint8Array(8), 2, 20, 16, 8, "");
+    const tClip = mk0x21(new Uint8Array(8), 2, 20, 16, 8, '{"c":[0,0,80,23]}');
+    const tRiveDefaultClip = mk0x21(new Uint8Array(8), 2, 20, 16, 8, '{"r":1,"c":[0,0,80,23]}');
+    const tRiveFull = mk0x21(new Uint8Array(8), 2, 20, 16, 8, '{"s":"Switch","c":[0,2,80,21]}');
+    assert(parseMediaTail(tPlain, 17) === null && parseMediaClip(null) === null,
+      "legacy 17-byte 0x21 has no tail and no clip", "bad legacy 0x21 parse");
+    const cOnly = parseMediaTail(tClip, 17);
+    assert(JSON.stringify(parseMediaClip(cOnly)) === '{"x":0,"y":0,"w":80,"h":23}' && !isRiveTail(cOnly),
+      "clip-only JSON tail parses clip and does not satisfy the Rive playback guard", "bad clip-only tail");
+    const rDef = parseMediaTail(tRiveDefaultClip, 17);
+    assert(isRiveTail(rDef) && JSON.stringify(parseMediaClip(rDef)) === '{"x":0,"y":0,"w":80,"h":23}',
+      "clipped default Rive tail preserves both Rive flag and clip", "bad default rive clip tail");
+    const rFull = parseMediaTail(tRiveFull, 17);
+    assert(isRiveTail(rFull) && rFull.s === "Switch" && JSON.stringify(parseMediaClip(rFull)) === '{"x":0,"y":2,"w":80,"h":21}',
+      "clipped Rive tail preserves playback config and clip", "bad rive clip tail");
+
+    // Dispatching 0x21 and calling repositionMedia() updates clipPath with the active cell size.
+    const keyBytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+    const hash = mediaKey(keyBytes, 0);
+    const savedCw = cellW, savedCh = cellH, savedActive = activeMedia;
+    mediaCache[hash] = { url: "blob:clip-test", type: "image/png", json: null };
+    activeMedia = [];
+    cellW = 10; cellH = 20;
+    try {
+      const msg = mk0x21(keyBytes, 4, 19, 16, 8, '{"c":[0,0,80,23]}');
+      onMessage({ data: msg.buffer });
+      const st = activeMedia[0] && activeMedia[0].element.style;
+      assert(activeMedia.length === 1 && (st.clipPath === "inset(0px 0px 80px 0px)" || (st.cssText && /clip-path:\s*inset\(0px 0px 80px 0px\)/.test(st.cssText))),
+        "0x21 message with clip sets clip-path: inset(...) on the media element",
+        "cssText was: " + (st && st.cssText));
+      cellW = 12; cellH = 24;
+      repositionMedia();
+      assert(activeMedia[0].element.style.clipPath === "inset(0px 0px 96px 0px)",
+        "repositionMedia recomputes clipPath using the new cell dimensions",
+        "clipPath was: " + activeMedia[0].element.style.clipPath);
+      // Soft clear + unclipped 0x21 reuses the pooled element and removes clip-path.
+      onMessage({ data: new Uint8Array([0x21]).buffer });
+      onMessage({ data: mk0x21(keyBytes, 4, 5, 16, 8, "").buffer });
+      assert(activeMedia.length === 1 && !activeMedia[0].clip &&
+        !/clip-path\s*:/.test(activeMedia[0].element.style.cssText || ""),
+        "soft-clear + unclipped 0x21 clears clip-path on pooled element",
+        "cssText was: " + (activeMedia[0] && activeMedia[0].element.style.cssText));
+    } finally {
+      for (const m of activeMedia) { if (m.element && m.element.remove) m.element.remove(); }
+      delete mediaCache[hash];
+      activeMedia = savedActive;
+      cellW = savedCw;
+      cellH = savedCh;
+    }
+  }
+
   // Report: console, a page banner, and a global for any automated harness.
   const failed = results.filter((r) => !r.pass);
   window.__OXITERM_WEB_TEST_RESULT__ = { passed: results.length - failed.length, failed: failed.length, results };

@@ -183,6 +183,7 @@ Every media node reaches the screen in every output; which part draws it is fixe
   accepted: the overlay always sits *above* the canvas, so a `z-index` window drawn over a media node does not
   hide it; and `0x21` positions are whole cells while the GUI layout is fractional (the overlay snaps to the
   rounded content rect).
+* **Media coordinate & clip wire format (`0x21`):** `[0x21]` (1 byte) soft-clears `#media-layer` before a coordinate refresh; `[0x21][key:u64le][x:i16le][y:i16le][width:u16le][height:u16le]` (17 bytes, screen cells) positions an overlay, optionally followed by a UTF-8 JSON tail (`MediaRenderInfo::encode_coords_message`). When the visible viewport for a media item is narrower than the full canvas — because the page scroll status bar occupies row `rows - 1` (`total_height > rows`), the node sits inside an `overflow-y` clip box (`layout.clips`), or an opaque `position: fixed` bar paints over part of it — the JSON tail carries `"c": [clip_x, clip_y, clip_w, clip_h]` in screen cells (omitted when full-canvas, keeping non-scrolling frames byte-identical). The client applies `"c"` via CSS `clip-path: inset(...)` on the overlay element so partially scrolled media never covers the status bar or fixed bars, and updates it on resize/DPR changes. Backwards-compatible both ways: older clients ignore `"c"` in the JSON tail, and newer clients without `"c"` fall back to full-canvas `#media-layer` (`overflow: hidden`) clipping.
 * **Local mode** (`native-media` off, no file system): the core's app base is the empty path (a virtual root,
   lexical checks only). `LocalSession` emits `0xE0` fetch requests for media `src` and `<diagram src>`; the page
   fetches `/oxiui/local/asset/<rel>` and hands `.mmd` text to the core (`mount_asset`, kept in `VIRTUAL_FS`),
@@ -201,8 +202,7 @@ Every media node reaches the screen in every output; which part draws it is fixe
   (`TerminalProfile::rive_overlay`). Cell-mode web clients and SSH keep the procedural toggle, as does a GUI client
   for a file that fails the check. Wire: the `0x20` blob is the file (detected by the `RIVE` magic); the `0x21`
   position message of a `.riv` node carries, after its 17 fixed bytes, a UTF-8 JSON tail (`event_loop::rive_config`):
-  `{"a": artboard, "s": state machine, "m": animation, "f": fit, "i": {input: value}, "x": 1}` (older clients ignore
-  the tail). Input values come from the `rive-inputs` page keys and are part of the node's `MediaRenderInfo`, so a changed
+  `{"a": artboard, "s": state machine, "m": animation, "f": fit, "i": {input: value}, "x": 1}` (plus `"c"` when clipped, and `"r": 1` when a clipped `.riv` node has no other playback fields; older clients ignore unknown keys and the non-`.riv` tail). Input values come from the `rive-inputs` page keys and are part of the node's `MediaRenderInfo`, so a changed
   key re-sends the position; the client keeps the pooled Rive instance (same artboard/machine/fit) and applies only the
   values that changed. The runtime gets `RuntimeLoader.setWasmUrl(<same origin>)`, no fallback, no threads, no script
   fetch, `enableRiveAssetCDN: false`; `connect-src 'self'` backs that up. Pointer events reach the runtime because the

@@ -448,17 +448,7 @@ pub mod web_impl {
                 self.sent_coordinates.clear();
                 for item in &items {
                     let media = &item.media;
-                    let mut msg = vec![0x21];
-                    msg.extend_from_slice(&item.key.to_le_bytes());
-                    msg.extend_from_slice(&media.x.to_le_bytes());
-                    msg.extend_from_slice(&media.y.to_le_bytes());
-                    msg.extend_from_slice(&media.width.to_le_bytes());
-                    msg.extend_from_slice(&media.height.to_le_bytes());
-                    // `.riv` nodes: the playback description (JSON) follows the 17 fixed bytes.
-                    if let Some(rive) = &media.rive {
-                        msg.extend_from_slice(rive.as_bytes());
-                    }
-                    let _ = self.send_bytes(msg);
+                    let _ = self.send_bytes(media.encode_coords_message(item.key));
                     self.sent_coordinates.insert(item.key, media.clone());
                 }
             }
@@ -2082,7 +2072,7 @@ pub mod web_impl {
 
             let reg = SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20);
             let session = reg.create_session().unwrap();
-            let info = |path: &str, rive: Option<&str>| MediaRenderInfo { path: path.to_string(), x: 3, y: 4, width: 16, height: 8, rive: rive.map(str::to_string) };
+            let info = |path: &str, rive: Option<&str>| MediaRenderInfo { path: path.to_string(), x: 3, y: 4, width: 16, height: 8, rive: rive.map(str::to_string), ..Default::default() };
             {
                 let mut m = session.active_media.write();
                 m.push(info("ok.riv", Some(r#"{"s":"Switch","i":{"On":true}}"#)));
@@ -2112,6 +2102,57 @@ pub mod web_impl {
             assert_eq!(tail.as_deref(), Some(r#"{"s":"Switch","i":{"On":true}}"#), "the position of a .riv carries the playback description");
         }
 
+        #[tokio::test]
+        async fn test_ws_frame_sink_sends_media_clip_rect_and_resends_on_clip_change() {
+            use crate::session::{MediaClip, MediaRenderInfo};
+            let root = std::env::temp_dir().join(format!("oxi_ws_clip_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("app")).unwrap();
+            std::fs::write(root.join("app/a.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+
+            let reg = SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20);
+            let session = reg.create_session().unwrap();
+            session.active_media.write().push(MediaRenderInfo {
+                path: "a.png".to_string(),
+                x: 2,
+                y: 19,
+                width: 16,
+                height: 8,
+                rive: None,
+                clip: Some(MediaClip { x: 0, y: 0, width: 80, height: 23 }),
+            });
+            *session.app_base_dir.write() = Some(root.join("app"));
+            let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+            *session.web_frame_tx.write() = Some((1, tx));
+            session.connection_epoch.store(1, std::sync::atomic::Ordering::SeqCst);
+            let mut sink = WsFrameSink::new(session.clone(), Some(root.join("app/p.thtml")));
+            let _ = sink.send_frame(&CellBuffer::new(80, 24), &CellBuffer::new(80, 24));
+
+            let mut coords = Vec::new();
+            while let Ok(m) = rx.try_recv() {
+                if m[0] == 0x21 && m.len() > 1 {
+                    coords.push(m);
+                }
+            }
+            assert_eq!(coords.len(), 1);
+            let tail: serde_json::Value = serde_json::from_slice(&coords[0][17..]).unwrap();
+            assert_eq!(tail["c"], serde_json::json!([0, 0, 80, 23]));
+
+            // Changing only the clip rect must re-emit 0x21 coordinates.
+            session.active_media.write()[0].clip = Some(MediaClip { x: 0, y: 2, width: 80, height: 21 });
+            let _ = sink.send_frame(&CellBuffer::new(80, 24), &CellBuffer::new(80, 24));
+            let mut updated = Vec::new();
+            while let Ok(m) = rx.try_recv() {
+                if m[0] == 0x21 && m.len() > 1 {
+                    updated.push(m);
+                }
+            }
+            let _ = std::fs::remove_dir_all(&root);
+            assert_eq!(updated.len(), 1);
+            let tail2: serde_json::Value = serde_json::from_slice(&updated[0][17..]).unwrap();
+            assert_eq!(tail2["c"], serde_json::json!([0, 2, 80, 21]));
+        }
+
         /// BAD ACTOR U.Rive R-01: the browser picks the Rive player by the `RIVE` magic of the bytes,
         /// not by the file name. A file named like an image (an upload, say) whose bytes start with
         /// `RIVE` skipped the header validator and the 4 MiB cap and still reached the Rive runtime.
@@ -2131,7 +2172,7 @@ pub mod web_impl {
 
             let reg = SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20);
             let session = reg.create_session().unwrap();
-            let info = |path: &str| MediaRenderInfo { path: path.to_string(), x: 3, y: 4, width: 16, height: 8, rive: None };
+            let info = |path: &str| MediaRenderInfo { path: path.to_string(), x: 3, y: 4, width: 16, height: 8, rive: None, ..Default::default() };
             {
                 let mut m = session.active_media.write();
                 m.push(info("avatar.png"));
