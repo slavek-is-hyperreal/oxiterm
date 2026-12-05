@@ -1125,6 +1125,15 @@ impl<'a> Checker<'a> {
             let has_user_hash = methods.iter().any(|(n, _)| n == "hash");
             let derived_eq = !is_class && wants_eq && !has_user_eq;
             let derived_hash = !is_class && wants_hash && !has_user_hash;
+            if !is_class && wants_hash && has_user_eq && !has_user_hash {
+                // a derived hash covers every field: it would disagree with a hand-written `equals` that ignores some
+                let n = s.defs[d.0 as usize].info.name.clone();
+                s.err(
+                    "OXS-E0117",
+                    r.name.span,
+                    &[("detail", &format!("Struct '{n}' writes `equals` by hand but derives `hash`: equal values could hash differently and break `Map` and `Set`; write `hash()` as well"))],
+                );
+            }
             RecordSig {
                 is_class,
                 fields,
