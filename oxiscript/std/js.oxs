@@ -159,6 +159,27 @@ export function trimJs(s: string): string {
 // Number formatting: toJsString (ECMA-262 6.1.6.1.20 Number::toString base 10)
 // -----------------------------------------------------------------------------
 
+// True iff the decimal `(sVal - 1) * 10^p` still converts back to `x`. It can fail only when `x` is
+// a power of two above the subnormal boundary: the gap below such an `x` is half the gap above it,
+// so the lower half of an exact decimal tie lies outside the rounding interval and is not a
+// candidate for ECMA-262 6.1.6.1.20 step 5 (for example 2^-24, whose shortest form is
+// 5.960464477539063e-8, not ...062e-8).
+function lowerTieCandidateKeepsValue(x: f64, sVal: u64, p: i32): bool {
+  const u = bitsOf(x) & 0x7fff_ffff_ffff_ffffu64;
+  const rawExp: i32 = ((u >> 52u64) & 0x7ffu64) as i32;
+  const rawMant = u & 0x000f_ffff_ffff_ffffu64;
+  if (rawMant !== 0u64 || rawExp <= 1) {
+    return true;
+  }
+  const r = parseFloat(`${sVal - 1u64}e${p}`);
+  switch (r.kind) {
+    case "ok":
+      return r.value === fromBits(u);
+    case "err":
+      return false;
+  }
+}
+
 // Returns -1 or +1 if `x` is an exact binary64 midpoint between `(sVal +/- 1) * 10^p` and
 // `sVal * 10^p` where `sVal` is odd, so ECMA-262 6.1.6.1.20 step 5 selects the even significand.
 function tieAdjustOddSignificand(x: f64, sVal: u64, p: i32): i32 {
@@ -183,7 +204,7 @@ function tieAdjustOddSignificand(x: f64, sVal: u64, p: i32): i32 {
       if (oddMant <= hiTarget / p5) {
         const prod = oddMant * p5;
         if (prod === 2u64 * sVal - 1u64) {
-          return -1;
+          return lowerTieCandidateKeepsValue(x, sVal, p) ? -1 : 0;
         }
         if (prod === hiTarget) {
           return 1;
@@ -198,7 +219,7 @@ function tieAdjustOddSignificand(x: f64, sVal: u64, p: i32): i32 {
       pi++;
     }
     if (oddMant === (2u64 * sVal - 1u64) * p5) {
-      return -1;
+      return lowerTieCandidateKeepsValue(x, sVal, p) ? -1 : 0;
     }
     if (oddMant === (2u64 * sVal + 1u64) * p5) {
       return 1;
