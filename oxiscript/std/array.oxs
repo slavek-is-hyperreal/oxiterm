@@ -876,6 +876,8 @@ law first_last_array_matches_ends(xs: i32[]) {
 law first_last_singleton(x: i32) {
   const xs: i32[] = [x];
   first(xs) === x && last(xs) === x
+}
+
 export function clone<T>(xs: T[]): T[] {
   return xs.clone();
 }
