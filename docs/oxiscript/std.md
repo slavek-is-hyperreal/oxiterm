@@ -545,6 +545,7 @@ Strict RFC 8259 JSON parser, validator, serializer, and value helpers in pure Ox
 * `validate(text: string, opts: ParseOptions = ...): JsonError | null` — zero-DOM validator with exact error parity against `parse`.
 * `stringify(value: JsonValue, indent: i32 = 0): string` — compact (`indent <= 0`) or space-indented (`indent > 0`, capped at 32) serializer using a single output buffer (no quadratic concatenation); preserves float distinction (emitting `.0` when `f64.toString()` has no `.` or `e`) and maps non-finite `f64` (`NaN`, `±Infinity`) to `null`.
 * `stringifyStrict(value: JsonValue, indent: i32 = 0): Result<string, JsonError>` — same as `stringify`, but returns `Err(NumberOverflow)` if any `float` is `NaN` or `±Infinity`.
+* Cost caveat: parsing an object whose keys are chosen by an attacker can cost O(n^2) fuel, because `Map` uses an unkeyed deterministic string hash and colliding keys degrade linear probing (about 36 times the fuel of benign keys at 4000 keys, 28 KB of input); the fuel limit turns this into a refusal. Tracked as JSON-5 in `docs/stages/8.Std2/bad-actor-std-json.md`.
 * `escapeString(s: string): string` — returns JSON-escaped string contents without surrounding quotes (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `\u00xx` for `0x00..=0x1f`; `U+007F`, `U+2028`/`U+2029`, and non-ASCII UTF-8 pass through raw per RFC 8259).
 * `quoteString(s: string): string` — returns `s` wrapped in double quotes as a valid JSON string literal.
 
