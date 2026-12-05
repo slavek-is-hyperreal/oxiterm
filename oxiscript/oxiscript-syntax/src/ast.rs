@@ -400,6 +400,8 @@ pub struct EnumVariant {
 pub struct TypeAliasDecl {
     pub name: Ident,
     pub type_params: Vec<TypeParam>,
+    /// `implements A, B` (supported on discriminated unions, e.g. `implements Eq`).
+    pub implements: Vec<TypeExpr>,
     pub ty: TypeExpr,
 }
 

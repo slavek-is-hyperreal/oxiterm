@@ -330,6 +330,13 @@ title Invalid operand type
 message operator `{op}` cannot be applied to type `{ty}`
 fix Use a value of a type the operator supports.
 
+code OXS-E0129
+severity error
+phase check
+title Cannot derive Hash for float field
+message cannot derive `Hash` for `{ty}`: field `{field}` has floating-point type `{field_ty}` (floats have `NaN !== NaN` and cannot safely key a `Map` or `Set`)
+fix Write `hash()` and `equals()` by hand (for example canonicalising `-0.0` and `NaN` with `bitsOf` from `std/math`), or use `implements Eq` instead of `Hash` / `HashEq`.
+
 code OXS-E0300
 severity error
 phase check

@@ -289,15 +289,36 @@ impl<'a> Checker<'a> {
                             };
                             return MemberOut::Callable(callee, Res::Method(*m));
                         }
+                        if dk == DefKind::Struct {
+                            if let Some(r) = self.derived_member(base, rec.derived_eq, rec.derived_hash, &name.name) {
+                                return r;
+                            }
+                        } else if let DefKind::Variant { union: Some(u), .. } = dk {
+                            self.ensure_union(u);
+                            if let Some(sig) = self.unions.get(&u).cloned() {
+                                let uargs = if self.defs[u.0 as usize].info.tparams.is_empty() {
+                                    Vec::new()
+                                } else {
+                                    args.to_vec()
+                                };
+                                let ut = self.tys.adt(u, &uargs);
+                                if let Some(r) = self.derived_member(ut, sig.derived_eq, sig.derived_hash, &name.name) {
+                                    return r;
+                                }
+                            }
+                        }
                         let s = self.show(base);
                         self.err("OXS-E0108", name.span, &[("name", &name.name), ("ty", &s)]);
                         MemberOut::Err
                     }
                     DefKind::Union => {
                         self.ensure_union(d);
-                        if let Some(sig) = self.unions.get(&d) {
+                        if let Some(sig) = self.unions.get(&d).cloned() {
                             if sig.discr_field == name.name {
                                 return MemberOut::Value(sig.discr_ty, Res::Discriminant { union: d });
+                            }
+                            if let Some(r) = self.derived_member(base, sig.derived_eq, sig.derived_hash, &name.name) {
+                                return r;
                             }
                         }
                         if let Some(r) = self.builtin_member(base, &name.name) {
@@ -337,10 +358,15 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            TyKind::Variants(u, _, _) => {
-                if let Some(sig) = self.unions.get(&u) {
+            TyKind::Variants(u, uargs, _) => {
+                self.ensure_union(u);
+                if let Some(sig) = self.unions.get(&u).cloned() {
                     if sig.discr_field == name.name {
                         return MemberOut::Value(sig.discr_ty, Res::Discriminant { union: u });
+                    }
+                    let ut = self.tys.adt(u, &uargs);
+                    if let Some(r) = self.derived_member(ut, sig.derived_eq, sig.derived_hash, &name.name) {
+                        return r;
                     }
                 }
                 if let Some(r) = self.builtin_member(base, &name.name) {
@@ -427,6 +453,19 @@ impl<'a> Checker<'a> {
                 MemberOut::Err
             }
         }
+    }
+
+    fn derived_member(&mut self, self_ty: Ty, derived_eq: bool, derived_hash: bool, name: &str) -> Option<MemberOut> {
+        let (b, params, ret) = match name {
+            "equals" if derived_eq => (Builtin::DerivedEquals, vec![self_ty], BOOL),
+            "hash" if derived_hash => (Builtin::DerivedHash, vec![], num(NumTy::U64)),
+            _ => return None,
+        };
+        let n = params.len();
+        Some(MemberOut::Callable(
+            Callee { tparams: vec![], params, defaults: vec![false; n], ret, def: None, owner_args: vec![], mutating: false, builtin: Some(b) },
+            Res::Builtin(b),
+        ))
     }
 
     fn union_member_err(&mut self, base: Ty, name: &'a Ident) {

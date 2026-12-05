@@ -91,7 +91,7 @@ Widening an integer `a / b` or `a * b` still computes it in the narrow type: `co
 There is one equality and no coercion, so `==` does not exist.
 
 - `==` is an error ([`OXS-E0005`](/reference/codes/OXS-E0005/)). You probably write `===` already.
-- `===` is not defined on structs, arrays or unions: compare their fields.
+- Classes compare by reference identity (`===`). Structs and discriminated unions opt into structural `===` and compiler-generated `equals`/`hash` via `implements Eq` (or `HashEq`); without it `===` is [`OXS-E0110`](/reference/codes/OXS-E0110/). Arrays use `equals(a, b)` from `std/array`.
 
 :::compare
 ```ts

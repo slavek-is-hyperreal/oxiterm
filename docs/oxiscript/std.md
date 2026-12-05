@@ -11,7 +11,7 @@ Stage `8.Std v0`. All standard-library modules are bundled into the toolchain at
 
 ## Built-in members (always available without imports)
 
-* **Arrays `T[]`:** `length`, `push(v)`, `pop()` (`T | null`), `map(f)`, `filter(f)`, `reduce(f, init)`, `forEach(f)`, `slice(lo, hi)`, `some(f)`, `every(f)`, `concat(other)`
+* **Arrays `T[]`:** `length`, `push(v)`, `pop()` (`T | null`), `map(f)`, `filter(f)`, `reduce(f, init)`, `forEach(f)`, `slice(lo, hi)`, `some(f)`, `every(f)`, `concat(other)`, `clone()`
 * **Strings `string`:** `byteLength`, `bytes()`, `chars()`, `slice(lo, hi)`, `startsWith(p)`, `endsWith(p)`, `includes(p)`, `indexOf(p)`, `hash()` (`u64`), `equals(other)` (`bool`)
 * **Numbers (`i8..u64`, `f32`, `f64`):** `toString()` (floats print the shortest decimal that parses back to the same bits via Rust `{:?}` with trailing `.0` stripped, switching to scientific notation when $0 < |x| < 10^{-4}$ or $|x| \ge 10^{16}$; see "Number text" in grammar.md 1.2), `wrapping<T>()`, `saturating<T>()`, `hash()` (`u64`), `equals(other)` (`bool`)
 * **Booleans `bool`:** `toString()`, `hash()` (`u64`), `equals(other)` (`bool`)
@@ -239,6 +239,8 @@ Stable deterministic merge sort, searching, reversing, and joining.
 * `flatMap<T, U>(xs: T[], f: (x: T) => U[]): U[]` — maps and flattens one level.
 * `insertAt<T>(xs: T[], i: i32, v: T): Result<void, string>` — inserts `v` at index `i` (`0..=xs.length`) in place, returning `Err` if `i` is out of range.
 * `removeAt<T>(xs: T[], i: i32): Result<T, string>` — removes and returns the element at index `i` (`0..xs.length`) in place, returning `Err` if `i` is out of range (uses `Result` rather than `T | null` so `(U | null)[]` elements equal to `null` remain distinguishable from out-of-bounds errors).
+* `clone<T>(xs: T[]): T[]` — shallow copy of `xs` (same as `xs.clone()`).
+* `equals<T extends Eq<T>>(a: T[], b: T[]): bool` — element-wise equality (`a.length === b.length` and `a[i].equals(b[i])` for every index; visibly $O(n)$, uses `Eq<T>` so `f32`/`f64` follow SameValueZero).
 
 ### Practical fuel costs (`std/array`)
 
@@ -308,6 +310,7 @@ Deterministic open-addressing hash collections (`Map<K, V>` and `Set<T>`) with e
 * `interface Eq<T> { equals(other: T): bool; }`
 * `interface HashEq<T> extends Hash, Eq<T> {}`
 * `hashCombine(seed: u64, value: u64): u64` — mixes two 64-bit hashes for composite structs/classes.
+* **Compiler-derived `Eq` / `Hash` / `HashEq`:** a `struct` or discriminated `union` that declares `implements Eq` or `implements HashEq` (and does not write `equals`/`hash` by hand) gets them generated field by field; float fields (`f32`/`f64`) are allowed for `Eq` (with IEEE `===` semantics) but rejected for derived `Hash` (`OXS-E0129`).
 * All primitive numeric types (`i8..u64`, `f32`, `f64`), `bool`, and `string` natively provide `.hash(): u64` and `.equals(other): bool` satisfying `HashEq<Self>`:
   * Integers, `bool`, and `string`: `.equals(other)` matches `===`, and `.hash()` is consistent with `===`.
   * Floats (`f32`, `f64`): `.equals(other)` uses **SameValueZero** (matching JS `Map`/`Set`: `NaN.equals(NaN)` is `true` for all NaN bit patterns, and `(-0.0).equals(0.0)` is `true`). `.hash()` canonicalises `-0.0` to `+0.0` and all NaNs to the canonical quiet NaN bit pattern, so `a.equals(b)` always implies `a.hash() === b.hash()` (asserted by laws in `std/collections.oxs`).

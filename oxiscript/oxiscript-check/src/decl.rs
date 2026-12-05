@@ -671,13 +671,13 @@ impl<'a> Checker<'a> {
                 self.globals.insert(d, GlobalSig { ty: ERROR, mutable: false });
             }
             DefKind::Interface => {
-                self.ifaces.insert(d, IfaceSig { methods: vec![] });
+                self.ifaces.insert(d, IfaceSig { methods: vec![], extends: vec![] });
             }
             DefKind::Struct | DefKind::Class | DefKind::Variant { .. } => {
-                self.records.insert(d, RecordSig { is_class: kind == DefKind::Class, fields: vec![], methods: vec![], ctor: None, implements: vec![], discr: None });
+                self.records.insert(d, RecordSig { is_class: kind == DefKind::Class, fields: vec![], methods: vec![], ctor: None, implements: vec![], wants_eq: false, derived_eq: false, derived_hash: false, discr: None });
             }
             DefKind::Union => {
-                self.unions.insert(d, UnionSig { discr_field: "kind".into(), discr_ty: ERROR, variants: vec![] });
+                self.unions.insert(d, UnionSig { discr_field: "kind".into(), discr_ty: ERROR, variants: vec![], implements: vec![], wants_eq: false, derived_eq: false, derived_hash: false });
             }
             DefKind::Enum => {
                 self.enums.insert(d, EnumSig { repr: NumTy::I32, members: vec![] });
@@ -816,6 +816,9 @@ impl<'a> Checker<'a> {
             return;
         };
         let ItemKind::TypeAlias(a) = &item.kind else { return };
+        if !a.implements.is_empty() {
+            self.err("OXS-E0123", a.implements[0].span, &[("detail", "`implements` on a `type` declaration is only supported on discriminated unions")]);
+        }
         self.defs[d.0 as usize].sig = Sig::InProgress;
         let t = self.with_def_env(d, |s| {
             s.resolve_bounds(d, &a.type_params);
@@ -832,7 +835,8 @@ impl<'a> Checker<'a> {
         let base = all.len() - tps.len();
         for (i, tp) in tps.iter().enumerate() {
             if let Some(b) = &tp.bound {
-                let bt = self.lower_bound_type(b);
+                let pty = self.tys.mk(TyKind::Param(all[base + i]));
+                let bt = self.lower_bound_type_with_self(b, Some(pty));
                 let ok = matches!(self.tys.kind(bt), TyKind::Adt(bd, _) if self.kind_of(*bd) == DefKind::Interface);
                 if bt != ERROR && !ok {
                     let s = self.show(bt);
@@ -995,10 +999,12 @@ impl<'a> Checker<'a> {
                     methods.push(IfaceMethod { name: m.name.name.clone(), params: ps, ret: r, tparams: own });
                 }
             }
+            let mut extends: Vec<Ty> = Vec::new();
             for ex in &i.extends {
                 let t = s.lower_bound_type(ex);
                 if let TyKind::Adt(ed, eargs) = s.tys.kind(t).clone() {
                     if s.kind_of(ed) == DefKind::Interface {
+                        extends.push(t);
                         s.ensure_iface(ed);
                         let Some(sig) = s.ifaces.get(&ed).cloned() else { continue };
                         let tps = s.defs[ed.0 as usize].info.tparams.clone();
@@ -1026,7 +1032,7 @@ impl<'a> Checker<'a> {
                     s.err("OXS-E0117", ex.span, &[("detail", "an interface can only extend interfaces")]);
                 }
             }
-            s.ifaces.insert(d, IfaceSig { methods });
+            s.ifaces.insert(d, IfaceSig { methods, extends });
         });
         self.defs[d.0 as usize].sig = Sig::Done;
     }
@@ -1098,20 +1104,89 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            let targs: Vec<Ty> = s.defs[d.0 as usize].info.tparams.iter().map(|p| s.tys.mk(TyKind::Param(*p))).collect();
+            let me = s.tys.adt(d, &targs);
             let mut implements = Vec::new();
+            let mut wants_eq = false;
+            let mut wants_hash = false;
             for ty in &r.implements {
-                let t = s.lower_bound_type(ty);
+                let t = s.lower_bound_type_with_self(ty, Some(me));
                 let ok = matches!(s.tys.kind(t), TyKind::Adt(id, _) if s.kind_of(*id) == DefKind::Interface);
                 if ok {
+                    let (eq, hash) = s.iface_eq_hash_flags(t, me);
+                    wants_eq |= eq;
+                    wants_hash |= hash;
                     implements.push(t);
                 } else if t != ERROR {
                     s.err("OXS-E0117", ty.span, &[("detail", "`implements` needs an interface")]);
                 }
             }
-            RecordSig { is_class, fields, methods, ctor, implements, discr: None }
+            let has_user_eq = methods.iter().any(|(n, _)| n == "equals");
+            let has_user_hash = methods.iter().any(|(n, _)| n == "hash");
+            let derived_eq = !is_class && wants_eq && !has_user_eq;
+            let derived_hash = !is_class && wants_hash && !has_user_hash;
+            if !is_class && wants_hash && has_user_eq && !has_user_hash {
+                // a derived hash covers every field: it would disagree with a hand-written `equals` that ignores some
+                let n = s.defs[d.0 as usize].info.name.clone();
+                s.err(
+                    "OXS-E0117",
+                    r.name.span,
+                    &[("detail", &format!("Struct '{n}' writes `equals` by hand but derives `hash`: equal values could hash differently and break `Map` and `Set`; write `hash()` as well"))],
+                );
+            }
+            RecordSig {
+                is_class,
+                fields,
+                methods,
+                ctor,
+                implements,
+                wants_eq: !is_class && wants_eq,
+                derived_eq,
+                derived_hash,
+                discr: None,
+            }
         });
         self.records.insert(d, sig);
         self.defs[d.0 as usize].sig = Sig::Done;
+    }
+
+    /// Whether interface `iface` (directly or via `extends`) is `Eq<self_ty>` / `Hash` / `HashEq<self_ty>`.
+    pub(crate) fn iface_eq_hash_flags(&mut self, iface: Ty, self_ty: Ty) -> (bool, bool) {
+        let mut eq = false;
+        let mut hash = false;
+        let mut stack = vec![iface];
+        let mut seen = HashSet::new();
+        while let Some(cur) = stack.pop() {
+            if !seen.insert(cur) {
+                continue;
+            }
+            let TyKind::Adt(id, args) = self.tys.kind(cur).clone() else { continue };
+            if self.kind_of(id) != DefKind::Interface {
+                continue;
+            }
+            self.ensure_iface(id);
+            let info = &self.defs[id.0 as usize].info;
+            let is_std_eq_hash = info.module as usize == self.prelude || self.mods[info.module as usize].is_std;
+            if is_std_eq_hash {
+                match info.name.as_str() {
+                    "Eq" if args.len() == 1 && args[0] == self_ty => eq = true,
+                    "Hash" if args.is_empty() => hash = true,
+                    "HashEq" if args.len() == 1 && args[0] == self_ty => {
+                        eq = true;
+                        hash = true;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(sig) = self.ifaces.get(&id).cloned() {
+                let tps = self.defs[id.0 as usize].info.tparams.clone();
+                let map: Vec<(ParamId, Ty)> = tps.into_iter().zip(args.iter().copied()).collect();
+                for ex in sig.extends {
+                    stack.push(self.tys.subst(ex, &map));
+                }
+            }
+        }
+        (eq, hash)
     }
 
     fn lit_discr(&self, l: &Lit) -> Option<Discr> {
@@ -1148,6 +1223,13 @@ impl<'a> Checker<'a> {
             return;
         }
         self.defs[d.0 as usize].sig = Sig::InProgress;
+        if let Ast::Item(item) = self.defs[d.0 as usize].ast {
+            if let ItemKind::TypeAlias(a) = &item.kind {
+                if !a.implements.is_empty() {
+                    self.err("OXS-E0123", a.implements[0].span, &[("detail", "`implements` on a `type` declaration is only supported on discriminated unions")]);
+                }
+            }
+        }
         let Some(obj) = self.variant_object(d) else {
             self.defs[d.0 as usize].sig = Sig::Done;
             return;
@@ -1190,7 +1272,7 @@ impl<'a> Checker<'a> {
                     span: f.name.span,
                 });
             }
-            RecordSig { is_class: false, fields, methods: vec![], ctor: None, implements: vec![], discr }
+            RecordSig { is_class: false, fields, methods: vec![], ctor: None, implements: vec![], wants_eq: false, derived_eq: false, derived_hash: false, discr }
         });
         self.records.insert(d, sig);
         self.defs[d.0 as usize].sig = Sig::Done;
@@ -1212,6 +1294,27 @@ impl<'a> Checker<'a> {
             members = ms.as_slice();
         }
         let utps = self.defs[d.0 as usize].info.tparams.clone();
+        let (implements, wants_eq, wants_hash) = self.with_def_env(d, |s| {
+            s.resolve_bounds(d, &a.type_params);
+            let targs: Vec<Ty> = utps.iter().map(|p| s.tys.mk(TyKind::Param(*p))).collect();
+            let me = s.tys.adt(d, &targs);
+            let mut imps = Vec::new();
+            let mut weq = false;
+            let mut whash = false;
+            for ty in &a.implements {
+                let lt = s.lower_bound_type_with_self(ty, Some(me));
+                let ok = matches!(s.tys.kind(lt), TyKind::Adt(id, _) if s.kind_of(*id) == DefKind::Interface);
+                if ok {
+                    let (eq, hash) = s.iface_eq_hash_flags(lt, me);
+                    weq |= eq;
+                    whash |= hash;
+                    imps.push(lt);
+                } else if lt != ERROR {
+                    s.err("OXS-E0117", ty.span, &[("detail", "`implements` needs an interface")]);
+                }
+            }
+            (imps, weq, whash)
+        });
         let uname = self.def_name(d).to_string();
         let mut vars: Vec<(DefId, Vec<Ty>)> = Vec::new();
         if members.len() > 64 {
@@ -1331,7 +1434,15 @@ impl<'a> Checker<'a> {
         let _ = full_mask(0);
         self.unions.insert(
             d,
-            UnionSig { discr_field: field.unwrap_or_else(|| "kind".into()), discr_ty: dty, variants: out },
+            UnionSig {
+                discr_field: field.unwrap_or_else(|| "kind".into()),
+                discr_ty: dty,
+                variants: out,
+                implements,
+                wants_eq,
+                derived_eq: wants_eq,
+                derived_hash: wants_hash,
+            },
         );
         self.defs[d.0 as usize].sig = Sig::Done;
     }
