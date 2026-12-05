@@ -55,29 +55,31 @@ OPTS="${OV[opt]:-$P_opt_levels}"; OPTS="${OPTS//,/ }"
 INV="${OV[invocations]:-$P_invocations}"; ITERS="${OV[iters]:-$P_iters}"; WARM="${OV[warmup]:-$P_warmup}"
 HINV="${OV[heavy-invocations]:-$P_heavy_invocations}"; HITERS="${OV[heavy-iters]:-$P_heavy_iters}"; HWARM="${OV[heavy-warmup]:-$P_heavy_warmup}"
 if [ "$SMOKE" = 1 ]; then INV=1; ITERS=2; WARM=1; HINV=1; HITERS=2; HWARM=1; OPTS="${OPTS%% *}"; fi
-[ -n "$RUN_ID" ] || RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
 REMOTE_BUNDLE='$HOME/oxiperf-bundle'       # expanded by the remote shell
 REMOTE_RUNS='$HOME/oxiperf-runs'
 SSH=(ssh -o BatchMode=yes "$HOST")
 
-latest_run() { "${SSH[@]}" "cd $REMOTE_RUNS 2>/dev/null && ls -1d */ | tail -1 | tr -d /"; }
+latest_run() { "${SSH[@]}" "cd $REMOTE_RUNS 2>/dev/null && ls -1td */ | head -1 | tr -d /"; }
 
 if [ "$ACTION" = status ]; then
-  R="$(latest_run)"; echo "run: $R"
+  R="${RUN_ID:-$(latest_run)}"; echo "run: $R"
   "${SSH[@]}" "cd $REMOTE_RUNS/$R && cat STATE; cat progress.txt 2>/dev/null; tail -2 opt*.log 2>/dev/null; cat /proc/loadavg"
   exit 0
 fi
 
 if [ "$ACTION" = collect ]; then
-  R="$(latest_run)"
+  R="${RUN_ID:-$(latest_run)}"
   DEST="${OUT:-$HERE/bench/oxiperf/results/$(date -u +%F)-$PROFILE-$R}"
   mkdir -p "$DEST"
-  rsync -a --exclude='*.o' --exclude='*.wasm' "$HOST:oxiperf-runs/$R/" "$DEST/"
+  rsync -a --exclude='artifacts/' --exclude='*.o' --exclude='*.wasm' "$HOST:oxiperf-runs/$R/" "$DEST/"
+  # the run directories name the machine's home directory in the manifests and logs: never commit that
+  grep -rlI "/home/" "$DEST" 2>/dev/null | while read -r f; do sed -i -E 's#/home/[^/ "]+#~#g' "$f"; done
   echo "collected $R -> $DEST (STATE: $(cat "$DEST/STATE"))"
   echo "next: write docs/stages/8.Bench/machines/<machine>-<date>.md from $DEST/*/report.md and $DEST/hygiene.txt"
   exit 0
 fi
 
+[ -n "$RUN_ID" ] || RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
 # --- build (cross-compile here) ---------------------------------------------------------------------------------------
 TARGET="$P_rust_target"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$SCRATCH/target-$P_arch}"

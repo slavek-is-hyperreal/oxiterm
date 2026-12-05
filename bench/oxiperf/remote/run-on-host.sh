@@ -12,10 +12,12 @@ OXIPERF="$BUNDLE/oxiperf"
 # results differ from the WebAssembly/IEEE double semantics of wasmi and from Rust (SSE2): without `-msse2 -mfpmath=sse`
 # the float workloads (mandelbrot, nbody, lib_color) fail the checksum comparison. A wrapper first on PATH covers the
 # harness' own `gcc` calls (c-gcc row) and OXI_CC (the w2c2 rows).
-mkdir -p "$BUNDLE/bin"
 REALCC=$(command -v gcc)
-printf '#!/bin/sh\nexec %s %s "$@"\n' "$REALCC" "${CC_FLAGS:-}" > "$BUNDLE/bin/gcc"; chmod +x "$BUNDLE/bin/gcc"
-export PATH="$BUNDLE/bin:$PATH" OXI_CC="$BUNDLE/bin/gcc"
+if [ -n "${CC_FLAGS:-}" ]; then
+  mkdir -p "$BUNDLE/bin"
+  printf '#!/bin/sh\nexec %s %s "$@"\n' "$REALCC" "$CC_FLAGS" > "$BUNDLE/bin/gcc"; chmod +x "$BUNDLE/bin/gcc"
+  export PATH="$BUNDLE/bin:$PATH" OXI_CC="$BUNDLE/bin/gcc"
+fi
 PIN=""; [ -n "${TASKSET_CPU:-}" ] && command -v taskset >/dev/null && PIN="taskset -c $TASKSET_CPU"
 
 # Measurement hygiene: what the machine looked like when the run started (a report that cannot show it is not trusted).

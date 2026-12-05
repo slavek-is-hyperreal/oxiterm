@@ -27,6 +27,9 @@ def load(run):
                 n_inv[(r["benchmark"], r["engine"])] += 1
                 if r["engine"] == "oxiscript-wasmi" and "fuel" in r:
                     fuel[r["benchmark"]] = r["fuel"]
+    bad = {b for b, _ in invalid}
+    for b in bad:  # a workload with any failed cell or checksum disagreement is not reported at all
+        med.pop(b, None)
     return med, fuel, invalid, n_inv
 
 
