@@ -4,7 +4,7 @@ Date: 2026-12-05. Attacked branch `gemini-laws` (commits 9bfb070, f5771cd). The 
 
 ## Result
 
-0 high, 4 medium, 3 low fixed; 5 open (gaps and info). The generator and shrinker held up: every seeded bug listed in "What was attacked and held" was found at the default 100 cases.
+0 high, 7 medium (L-01..L-07), 3 low (L-08..L-10) fixed; 5 open (gaps and info). The generator and shrinker held up: every seeded bug listed in "What was attacked and held" was found at the default 100 cases.
 
 | Id | Weight | Input | Expected | Was | Fix | Test |
 |---|---|---|---|---|---|---|
