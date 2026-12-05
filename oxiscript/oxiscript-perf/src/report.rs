@@ -402,7 +402,7 @@ pub fn render(m: &Value, s: &Value) -> String {
     }
     let _ = writeln!(o, "\n## Not measured yet (TODO, nothing here is faked)\n");
     for t in [
-        "`oxiscript-w2c2*` rows (slice 1 of 8.2b): wall time only, no fuel (no engine metering; budget checks are slice 2, R3-166); `oxiscript-w2c2` is built with `W2C2_RUNTIME_CHECKS=1` (memory/table/call checks, trap parity with wasmi), `-unchecked` without them (not safe for untrusted code); both `cc -O2 -ffp-contract=off`; Wasmtime AOT, wasm-opt, Raspberry Pi and micro targets are still open.",
+        "`oxiscript-w2c2*` rows (slice 1 of 8.2b): wall time only, no fuel (no engine metering; budget checks are slice 2, R3-166); `oxiscript-w2c2` is built with `W2C2_RUNTIME_CHECKS=1` (memory/table/call checks, trap parity with wasmi), `-unchecked` without them (not safe for untrusted code); both use `oxiscript-native` release flags (default `cc -O3 -flto -ffp-contract=off -fno-strict-aliasing`, overrideable via `OXI_NATIVE_*`); Wasmtime AOT, wasm-opt, Raspberry Pi and micro targets are still open.",
         "wasmi executed-op count (diagnostic mode of R11).",
         "Warm-up changepoint classification (Barrett et al.): only a first-third versus last-third drift check is done.",
         "R15 release sample sizes (10 invocations), controlled DVFS, isolated core, live-object count after cycle collection, PSS.",
