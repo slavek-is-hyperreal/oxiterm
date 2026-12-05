@@ -24,7 +24,6 @@ pub struct SessionRegistry {
     pub sessions: RwLock<HashMap<SessionId, Arc<ClientSession>>>,
     /// Active tokens map.
     pub tokens: RwLock<HashMap<String, SessionId>>,
-    next_id: RwLock<SessionId>,
     prometheus_registry: Arc<prometheus::Registry>,
     max_sessions: usize,
 }
@@ -148,66 +147,99 @@ impl ClientSession {
 
 }
 
+/// Fills `buf` from the OS CSPRNG (`/dev/urandom`); `None` if it cannot be read in full.
+fn os_random(buf: &mut [u8]) -> Option<()> {
+    use std::io::Read;
+    let mut f = std::fs::File::open("/dev/urandom").ok()?;
+    f.read_exact(buf).ok()
+}
+
 impl SessionRegistry {
     /// Creates a new SessionRegistry with configured limits.
     pub fn new(prometheus_registry: Arc<prometheus::Registry>, max_sessions: usize) -> Self {
         Self {
             sessions: RwLock::new(HashMap::new()),
             tokens: RwLock::new(HashMap::new()),
-            next_id: RwLock::new(0),
             prometheus_registry,
             max_sessions,
         }
     }
 
-    fn generate_token() -> String {
-        use std::io::Read;
+    /// 128 bits from the OS CSPRNG, hex. `None` when the CSPRNG cannot be read: the caller
+    /// refuses the session instead of falling back to a predictable value.
+    fn generate_token() -> Option<String> {
         let mut bytes = [0u8; 16];
-        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-            let _ = f.read_exact(&mut bytes);
-        } else {
-            let duration = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-            let mut seed = duration.as_nanos();
-            for byte in bytes.iter_mut() {
-                *byte = (seed & 0xFF) as u8;
-                seed >>= 8;
-                if seed == 0 {
-                    seed = duration.as_nanos();
-                }
-            }
-        }
-        bytes.iter().map(|b| format!("{:02x}", b)).collect()
+        os_random(&mut bytes)?;
+        Some(bytes.iter().map(|b| format!("{:02x}", b)).collect())
     }
 
-    /// Returns the live session if the token is valid, else None.
-    pub fn reattach(&self, token: &str) -> Option<Arc<ClientSession>> {
-        let tokens_lock = self.tokens.read();
-        let sid = tokens_lock.get(token)?;
-        let sessions_lock = self.sessions.read();
-        sessions_lock.get(sid).cloned()
+    /// A fresh session id: random, never in the local-mode namespace
+    /// ([`crate::local_mode::LOCAL_ID_BASE`]), below 2^53 so a JavaScript App Server reads it
+    /// exactly, and not in use. Ids are not credentials (`/sessions/{id}/patch` needs the App
+    /// token), but an App Server must not be able to guess another user's id from its own.
+    /// On a 32-bit `usize` the range holds about 31 bits.
+    fn random_session_id(taken: &HashMap<SessionId, Arc<ClientSession>>) -> Option<SessionId> {
+        let lo: u64 = (crate::local_mode::LOCAL_ID_BASE + crate::local_mode::LOCAL_ID_SPAN) as u64;
+        let hi: u64 = (usize::MAX as u64).min((1u64 << 53) - 1);
+        for _ in 0..16 {
+            let mut b = [0u8; 8];
+            os_random(&mut b)?;
+            let id = (lo + u64::from_le_bytes(b) % (hi - lo)) as SessionId;
+            if !taken.contains_key(&id) {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    /// Returns the live session for `token` if the caller may take it over: the session is a
+    /// web session and `who` is the identity it was opened with (same user name, same
+    /// authentication method). Anything else (an SSH session, another user, a guest holding a
+    /// signed-in user's token) gets `None` and the caller opens a new session instead.
+    pub fn reattach(&self, token: &str, who: &crate::identity::UserIdentity) -> Option<Arc<ClientSession>> {
+        let sid = *self.tokens.read().get(token)?;
+        let session = self.sessions.read().get(&sid).cloned()?;
+        if !session.is_web_client.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
+        let owner_ok = session
+            .identity
+            .read()
+            .as_ref()
+            .is_some_and(|id| id.username == who.username && id.auth_method == who.auth_method);
+        owner_ok.then_some(session)
+    }
+
+    /// Token lookup without the ownership check, for tests.
+    #[cfg(test)]
+    pub(crate) fn session_by_token(&self, token: &str) -> Option<Arc<ClientSession>> {
+        let sid = *self.tokens.read().get(token)?;
+        self.sessions.read().get(&sid).cloned()
     }
 
     /// Allocates and spawns a new ClientSession, respecting capacity thresholds.
     pub fn create_session(&self) -> Option<Arc<ClientSession>> {
-        {
-            let count = self.sessions.read().len();
-            if count >= self.max_sessions {
-                warn!("Session limit reached ({}/{})", count, self.max_sessions);
-                return None;
-            }
+        let Some(token) = Self::generate_token() else {
+            warn!("Refusing a session: the OS random source could not be read");
+            return None;
+        };
+        // The capacity check and the insert happen under one write lock, so concurrent
+        // connections cannot overshoot `max_sessions`.
+        let mut sessions = self.sessions.write();
+        if sessions.len() >= self.max_sessions {
+            warn!("Session limit reached ({}/{})", sessions.len(), self.max_sessions);
+            return None;
         }
-
-        let mut id_lock = self.next_id.write();
-        let id = *id_lock;
-        *id_lock += 1;
+        let Some(id) = Self::random_session_id(&sessions) else {
+            warn!("Refusing a session: no session id available");
+            return None;
+        };
 
         let (raw_tx, raw_rx) = mpsc::channel();
         let (event_tx, event_rx) = crate::backpressure::InputChannel::new(128);
 
         // Spawn the RRT (Resilient Reactor Thread)
         crate::ssh::reactor::ReactorThread::spawn(raw_rx, event_tx.clone());
-
-        let token = Self::generate_token();
 
         let session = Arc::new(ClientSession {
             state_half: Arc::new(SessionState::new(id, Arc::new(crate::host_clock::SystemClock::new()))),
@@ -222,7 +254,7 @@ impl SessionRegistry {
             connection_epoch: std::sync::atomic::AtomicUsize::new(0),
             event_loop_running: std::sync::atomic::AtomicBool::new(false),
         });
-        self.sessions.write().insert(id, session.clone());
+        sessions.insert(id, session.clone());
         self.tokens.write().insert(token, id);
         Some(session)
     }
@@ -780,10 +812,73 @@ mod tests {
         let session = reg.create_session().unwrap();
         let token = session.token.clone();
 
-        let reattached = reg.reattach(&token).unwrap();
+        let reattached = reg.session_by_token(&token).unwrap();
         assert_eq!(reattached.id, session.id);
     }
 
+
+    /// Security review 2026-12-04 (NEON-04): a token is only good for the identity that opened
+    /// the web session; SSH sessions are never taken over through `/ws`.
+    #[test]
+    fn reattach_requires_same_identity_and_a_web_session() {
+        use crate::identity::UserIdentity;
+        let reg = SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20);
+        let s = reg.create_session().unwrap();
+        s.is_web_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        s.attach_identity(UserIdentity { username: "alice".into(), auth_method: crate::identity::AuthMethod::TrustedHeader });
+        let tok = s.token.clone();
+        assert!(reg.reattach(&tok, &UserIdentity::guest()).is_none(), "a guest took over alice's session");
+        assert!(reg.reattach(&tok, &UserIdentity::ssh_key("alice")).is_none(), "another auth method took over");
+        assert!(reg.reattach(&tok, &UserIdentity { username: "bob".into(), auth_method: crate::identity::AuthMethod::TrustedHeader }).is_none());
+        let back = reg.reattach(&tok, &UserIdentity { username: "alice".into(), auth_method: crate::identity::AuthMethod::TrustedHeader });
+        assert_eq!(back.map(|b| b.id), Some(s.id));
+
+        // an SSH session (never a web client) is not reattachable, even by its own user
+        let ssh = reg.create_session().unwrap();
+        ssh.attach_identity(UserIdentity::ssh_key("alice"));
+        assert!(reg.reattach(&ssh.token.clone(), &UserIdentity::ssh_key("alice")).is_none());
+        // a session whose identity is not attached yet is not reattachable
+        let fresh = reg.create_session().unwrap();
+        fresh.is_web_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(reg.reattach(&fresh.token.clone(), &UserIdentity::guest()).is_none());
+    }
+
+    /// NEON-01/NEON-04: ids are random (not 0, 1, 2, ...), outside the local-mode namespace and
+    /// exact in a JavaScript number; tokens are 128-bit hex and distinct.
+    #[test]
+    fn session_ids_are_random_and_tokens_unique() {
+        let reg = SessionRegistry::new(Arc::new(prometheus::Registry::new()), 64);
+        let sessions: Vec<_> = (0..32).map(|_| reg.create_session().unwrap()).collect();
+        let ids: std::collections::HashSet<_> = sessions.iter().map(|s| s.id).collect();
+        let toks: std::collections::HashSet<_> = sessions.iter().map(|s| s.token.clone()).collect();
+        assert_eq!(ids.len(), 32);
+        assert_eq!(toks.len(), 32);
+        for s in &sessions {
+            assert!(s.id >= crate::local_mode::LOCAL_ID_BASE + crate::local_mode::LOCAL_ID_SPAN, "id {} not above the local namespace", s.id);
+            assert!(!crate::local_mode::is_local_session_id(s.id));
+            assert!((s.id as u64) < (1u64 << 53));
+            assert_eq!(s.token.len(), 32);
+            assert!(s.token.bytes().all(|b| b.is_ascii_hexdigit()));
+        }
+        let mut sorted: Vec<_> = sessions.iter().map(|s| s.id).collect();
+        sorted.sort_unstable();
+        assert!(sorted.windows(2).any(|w| w[1] - w[0] != 1), "ids look sequential");
+    }
+
+    /// NEON-09 (5): the capacity check and the insert are one critical section.
+    #[test]
+    fn concurrent_create_session_respects_max_sessions() {
+        let reg = Arc::new(SessionRegistry::new(Arc::new(prometheus::Registry::new()), 8));
+        let handles: Vec<_> = (0..32)
+            .map(|_| {
+                let r = reg.clone();
+                std::thread::spawn(move || r.create_session().is_some())
+            })
+            .collect();
+        let made = handles.into_iter().map(|h| h.join().unwrap()).filter(|ok| *ok).count();
+        assert_eq!(made, 8);
+        assert_eq!(reg.sessions.read().len(), 8);
+    }
 
     #[test]
     fn test_18_reopen_channel() {

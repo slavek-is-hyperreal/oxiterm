@@ -56,7 +56,7 @@ On every `event-htmx` event, OxiTerm sends an asynchronous HTTP POST to the URL 
 |---|---|---|
 | `action` | string | The raw value of the `event-htmx` attribute (e.g. `"login"`, `"save_record"`) that triggered the event. |
 | `state` | object | A key-value dictionary representing active session state values referenced on the current page. All state values are sent as strings. |
-| `session_id` | integer | The unique identifier assigned to the given SSH or WebSocket session. Used to distinguish between individual connected users. |
+| `session_id` | integer | The unique identifier assigned to the given SSH or WebSocket session. Used to distinguish between individual connected users. Ids are random (below 2^53, so exact in JavaScript), not 0, 1, 2, ...; never treat an id as proof of anything: a request that carries one from a browser (a login link, a form) needs its own check that the browser belongs to that session. |
 | `username` | string \| null | Optional. The authenticated user's name, when the session was authenticated (SSH key / proxy-forwarded identity); `null` for anonymous/guest sessions. |
 | `auth_method` | string \| null | Optional. How the session authenticated (e.g. the SSH/identity method), when known. |
 | `app_token` | string \| null | Optional. Permanent application session token presented by the web client via APC on connection. |

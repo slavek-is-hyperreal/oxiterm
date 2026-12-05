@@ -119,13 +119,68 @@ pub fn host_allowed(headers: &hyper::HeaderMap) -> bool {
     }
 }
 
+/// `OXITERM_ALLOWED_ORIGINS`: comma-separated full origins (`https://term.example.com`) that may
+/// open `/ws` from a page served elsewhere. Unset or empty = only same-origin pages. `*` turns
+/// the Origin check off (not recommended: any web page the user visits can then drive their
+/// session).
+pub fn allowed_origins() -> Vec<String> {
+    std::env::var("OXITERM_ALLOWED_ORIGINS")
+        .ok()
+        .map(|v| v.split(',').map(|o| o.trim().trim_end_matches('/').to_ascii_lowercase()).filter(|o| !o.is_empty()).collect())
+        .unwrap_or_default()
+}
+
+/// The browser says the request came from this server's own origin: `Origin` (when present)
+/// names the same authority as `Host`, and `Sec-Fetch-Site` (when present) is `same-origin` or
+/// `none`. `Origin: null` (sandboxed frames, `file:` pages) never matches.
+fn same_origin(headers: &hyper::HeaderMap) -> bool {
+    let get = |n: &str| headers.get(n).and_then(|v| v.to_str().ok());
+    if let Some(site) = get("sec-fetch-site") {
+        if site != "same-origin" && site != "none" {
+            return false;
+        }
+    }
+    if let Some(origin) = get("origin") {
+        let host = get("host").unwrap_or("");
+        let Some((_, authority)) = origin.split_once("://") else {
+            return false;
+        };
+        if host.is_empty() || !authority.eq_ignore_ascii_case(host) {
+            return false;
+        }
+    }
+    true
+}
+
+/// May this WebSocket upgrade proceed? Defends against cross-site WebSocket hijacking: a page on
+/// another site can open `wss://this-server/ws` with the user's cookies or proxy login, so the
+/// browser's `Origin` must be this server's own (same authority as `Host`) or on
+/// [`allowed_origins`]. A request without `Origin` and without a cross-site `Sec-Fetch-Site`
+/// passes: browsers always send `Origin` on a WebSocket handshake, native clients
+/// (`oxiterm-gui`) do not. This is not a DNS-rebinding defence (a rebound page has a matching
+/// `Host`); for that, set `OXITERM_ALLOWED_HOSTS`.
+pub fn ws_origin_allowed(headers: &hyper::HeaderMap) -> bool {
+    let allowed = allowed_origins();
+    if allowed.iter().any(|o| o == "*") {
+        return true;
+    }
+    if let Some(origin) = headers.get("origin").and_then(|v| v.to_str().ok()) {
+        let o = origin.trim_end_matches('/').to_ascii_lowercase();
+        if o != "null" && allowed.contains(&o) {
+            return true;
+        }
+    }
+    same_origin(headers)
+}
+
 // ---- session ids ---------------------------------------------------------------------------
 
-/// Local clients get ids from `LOCAL_ID_BASE..LOCAL_ID_BASE + 2^27`. Registry ids count up from 0,
-/// so the namespaces cannot meet before 268 million real sessions; the range still fits a
-/// 32-bit `usize`.
+/// Local clients get ids from `LOCAL_ID_BASE..LOCAL_ID_BASE + LOCAL_ID_SPAN`. Registry ids are
+/// random and drawn from above this range (`SessionRegistry`), so the namespaces never meet; the
+/// range still fits a 32-bit `usize`.
 pub const LOCAL_ID_BASE: usize = 1 << 28;
-const LOCAL_ID_SPAN: usize = 1 << 27;
+/// Size of the local-mode id namespace.
+pub const LOCAL_ID_SPAN: usize = 1 << 27;
 
 static SID_COUNTER: AtomicUsize = AtomicUsize::new(0);
 static SID_KEY: OnceLock<std::collections::hash_map::RandomState> = OnceLock::new();
@@ -1220,6 +1275,42 @@ mod tests {
             (h(&[json, ("origin", "http://a.test")]), 403),
         ] {
             assert_eq!(check_same_origin_json(&headers), Err(code), "{headers:?}");
+        }
+    }
+
+    /// Security review 2026-12-04 (NEON-03): `/ws` refuses cross-site pages.
+    #[test]
+    fn ws_upgrade_needs_same_origin_or_allowlisted_origin() {
+        fn h(pairs: &[(&str, &str)]) -> hyper::HeaderMap {
+            let mut m = hyper::HeaderMap::new();
+            for (k, v) in pairs {
+                m.insert(hyper::header::HeaderName::from_bytes(k.as_bytes()).unwrap(), v.parse().unwrap());
+            }
+            m
+        }
+        {
+            let _env = EnvGuard::lock_and_set(&[("OXITERM_ALLOWED_ORIGINS", None)]);
+            // same origin, and native clients without Origin
+            assert!(ws_origin_allowed(&h(&[("host", "term.test"), ("origin", "https://term.test"), ("sec-fetch-site", "same-origin")])));
+            assert!(ws_origin_allowed(&h(&[("host", "term.test:8080"), ("origin", "http://TERM.test:8080")])));
+            assert!(ws_origin_allowed(&h(&[("host", "term.test")])));
+            // cross-site pages
+            assert!(!ws_origin_allowed(&h(&[("host", "term.test"), ("origin", "https://evil.test")])));
+            assert!(!ws_origin_allowed(&h(&[("host", "term.test"), ("origin", "https://term.test.evil.test")])));
+            assert!(!ws_origin_allowed(&h(&[("host", "term.test"), ("origin", "null")])));
+            assert!(!ws_origin_allowed(&h(&[("host", "term.test"), ("origin", "https://term.test"), ("sec-fetch-site", "cross-site")])));
+            assert!(!ws_origin_allowed(&h(&[("host", "term.test"), ("sec-fetch-site", "same-site")])));
+            assert!(!ws_origin_allowed(&h(&[("origin", "https://term.test")])), "no Host to compare with");
+        }
+        {
+            let _env = EnvGuard::lock_and_set(&[("OXITERM_ALLOWED_ORIGINS", Some("https://app.example.com/, https://other.example.com"))]);
+            assert!(ws_origin_allowed(&h(&[("host", "127.0.0.1:8087"), ("origin", "https://app.example.com"), ("sec-fetch-site", "cross-site")])));
+            assert!(ws_origin_allowed(&h(&[("host", "127.0.0.1:8087"), ("origin", "https://other.example.com")])));
+            assert!(!ws_origin_allowed(&h(&[("host", "127.0.0.1:8087"), ("origin", "https://evil.test")])));
+        }
+        {
+            let _env = EnvGuard::lock_and_set(&[("OXITERM_ALLOWED_ORIGINS", Some("*"))]);
+            assert!(ws_origin_allowed(&h(&[("host", "term.test"), ("origin", "https://evil.test")])));
         }
     }
 

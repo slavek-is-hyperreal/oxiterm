@@ -671,23 +671,28 @@ pub mod web_impl {
                 };
 
                 let limit_res = rate_limiter.check_and_record(peer_addr.ip());
-                match limit_res {
+                // A throttled client waits in its own task: sleeping here would stop the accept
+                // loop for every other client.
+                let throttle = match limit_res {
                     crate::ratelimit::RateResult::Deny => {
                         warn!("Web rate limit DENY for client: {}", peer_addr);
                         continue;
                     }
                     crate::ratelimit::RateResult::Throttle(delay) => {
                         warn!("Web rate limit THROTTLE ({:?}) for client: {}", delay, peer_addr);
-                        tokio::time::sleep(delay).await;
+                        Some(delay)
                     }
-                    crate::ratelimit::RateResult::Allow => {}
-                }
+                    crate::ratelimit::RateResult::Allow => None,
+                };
 
                 let registry = registry.clone();
                 let initial_doc = initial_doc.clone();
                 let source_path = source_path.clone();
 
                 tokio::spawn(async move {
+                    if let Some(delay) = throttle {
+                        tokio::time::sleep(delay).await;
+                    }
                     let io = hyper_util::rt::TokioIo::new(stream);
                     let service = service_fn(move |req| {
                         let registry = registry.clone();
@@ -1137,6 +1142,10 @@ pub mod web_impl {
             if !crate::local_mode::host_allowed(req.headers()) {
                 return Ok(Response::builder().status(StatusCode::FORBIDDEN).body(Full::new(Bytes::from("Forbidden"))).unwrap());
             }
+            if !crate::local_mode::ws_origin_allowed(req.headers()) {
+                warn!("WebSocket upgrade refused: cross-site Origin {:?}", req.headers().get("origin"));
+                return Ok(Response::builder().status(StatusCode::FORBIDDEN).body(Full::new(Bytes::from("Forbidden"))).unwrap());
+            }
             let identity: Option<crate::identity::UserIdentity> = match resolve_identity(req.headers(), peer_addr) {
                 Some(id) => Some(id),
                 None => return Ok(http_401()),
@@ -1306,9 +1315,12 @@ pub mod web_impl {
             .and_then(|p| p.parent().map(|d| d.to_path_buf()))
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
 
+        let user_identity = identity.unwrap_or_else(crate::identity::UserIdentity::guest);
         let client_session = if let Some(ref tok) = session_param {
-            if let Some(s) = registry.reattach(tok) {
-                info!("Reattaching to existing session {} with token {}", s.id, tok);
+            // Only the identity that opened a web session may take it over; any other token
+            // holder gets a fresh session. The token itself is never logged.
+            if let Some(s) = registry.reattach(tok, &user_identity) {
+                info!("Reattaching to existing session {}", s.id);
                 s.reopen();
                 s.active_connections.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 s
@@ -1350,7 +1362,6 @@ pub mod web_impl {
             let _ = client_session.event_tx.try_send(InputEvent::SetDisplayList(false));
         }
 
-        let user_identity = identity.unwrap_or_else(crate::identity::UserIdentity::guest);
         client_session.attach_identity(user_identity);
 
         let new_epoch = client_session.connection_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
@@ -1479,8 +1490,14 @@ pub mod web_impl {
 
             if let Some(ref page) = page_param {
                 let target_path = app_base_dir.join(page);
-                if crate::pathsafe::is_within_base(&app_base_dir, &target_path) {
-                    let actual = crate::pathsafe::resolve_variant(&target_path, client_session.is_mobile.load(std::sync::atomic::Ordering::SeqCst));
+                let actual = crate::pathsafe::resolve_variant(&target_path, client_session.is_mobile.load(std::sync::atomic::Ordering::SeqCst));
+                // `.thtml` pages only, no hidden names, and the file actually opened (the
+                // `_mobile` variant) is checked too, not just the name asked for.
+                if oxiterm_core::page_source::is_client_page_name(page)
+                    && crate::pathsafe::is_within_base(&app_base_dir, &target_path)
+                    && crate::pathsafe::is_within_base(&app_base_dir, &actual)
+                    && !crate::pathsafe::is_multi_linked(&actual)
+                {
                     resolved_source_path = Some(actual);
                     base_source_path = Some(target_path);
                     // 2.5/R4: Set current_page before spawning so the K3 guard in the
@@ -3279,7 +3296,7 @@ pub mod web_impl {
 
             // Check session exists and event_loop_running is true (sleep to ensure spawned)
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            let session = reg.reattach(&token).unwrap();
+            let session = reg.session_by_token(&token).unwrap();
             assert!(session.event_loop_running.load(std::sync::atomic::Ordering::SeqCst));
 
             // Connect 2 (reattach): should not spawn another event loop
@@ -3885,7 +3902,7 @@ pub mod web_impl {
             assert_eq!(bytes[0], 0x32);
             let token = String::from_utf8(bytes[1..].to_vec()).unwrap();
 
-            let session = reg.reattach(&token).unwrap();
+            let session = reg.session_by_token(&token).unwrap();
             assert!(
                 wait_until(timeout, || session.current_page.read().as_deref() == Some("hello.thtml")).await,
                 "start page never became current: {:?}",
@@ -3941,6 +3958,44 @@ pub mod web_impl {
             assert!(rx.try_recv().is_err());
         }
 
+        /// Security review 2026-12-04 (NEON-03, wired): a browser upgrade from another site gets
+        /// 403; the same origin and a native client without Origin connect; a stolen token from
+        /// another identity does not resume the session (NEON-04).
+        #[tokio::test]
+        async fn ws_upgrade_from_a_foreign_origin_is_refused() {
+            use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+            let _env = EnvGuard::lock_and_set(&[("OXITERM_ALLOWED_ORIGINS", None), ("OXITERM_ALLOWED_HOSTS", None)]);
+            let reg = Arc::new(SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20));
+            let local_addr = boot_test_server(reg.clone()).await;
+            let url = format!("ws://{}/ws", local_addr);
+
+            let mut evil = url.clone().into_client_request().unwrap();
+            evil.headers_mut().insert("Origin", "https://evil.test".parse().unwrap());
+            match tokio_tungstenite::connect_async(evil).await {
+                Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => assert_eq!(resp.status(), 403),
+                other => panic!("cross-site upgrade not refused: {:?}", other.map(|(_, r)| r.status())),
+            }
+            assert!(reg.sessions.read().is_empty(), "no session for a refused upgrade");
+
+            let mut same = url.clone().into_client_request().unwrap();
+            same.headers_mut().insert("Origin", format!("http://{}", local_addr).parse().unwrap());
+            let (ws, _) = tokio_tungstenite::connect_async(same).await.expect("same-origin upgrade");
+            let (mut w, mut r) = ws.split();
+            w.send(Message::Binary(vec![0x10, 80, 0, 24, 0])).await.unwrap();
+            let tok_msg = r.next().await.unwrap().unwrap().into_data();
+            assert_eq!(tok_msg[0], 0x32);
+            let tok = std::str::from_utf8(&tok_msg[1..]).unwrap().to_string();
+            let first = reg.session_by_token(&tok).unwrap().id;
+
+            // native client, no Origin, same (guest) identity: resumes the session
+            let (ws2, _) = tokio_tungstenite::connect_async(format!("{url}?session={tok}")).await.expect("native upgrade");
+            let (mut w2, mut r2) = ws2.split();
+            w2.send(Message::Binary(vec![0x10, 80, 0, 24, 0])).await.unwrap();
+            let tok2 = r2.next().await.unwrap().unwrap().into_data();
+            assert_eq!(std::str::from_utf8(&tok2[1..]).unwrap(), tok, "same identity resumes");
+            assert_eq!(reg.session_by_token(&tok).unwrap().id, first);
+        }
+
         #[tokio::test]
         async fn test_0x04_text_commit_is_gated_by_caps_bit3_and_notices_truncation() {
             let _env = EnvGuard::lock_and_set(&[]);
@@ -3956,7 +4011,7 @@ pub mod web_impl {
             let tok_msg = ws_read.next().await.unwrap().unwrap().into_data();
             assert_eq!(tok_msg[0], 0x32);
             let tok = std::str::from_utf8(&tok_msg[1..]).unwrap().to_string();
-            let sess = reg.reattach(&tok).unwrap();
+            let sess = reg.session_by_token(&tok).unwrap();
             assert!(!sess.text_commit_client.load(std::sync::atomic::Ordering::SeqCst));
             ws_write.send(Message::Binary(b"\x04ignored".to_vec())).await.unwrap();
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;

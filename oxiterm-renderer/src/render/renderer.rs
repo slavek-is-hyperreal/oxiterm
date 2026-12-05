@@ -864,6 +864,12 @@ impl Renderer {
             if pixel_w == 0 || pixel_h == 0 {
                 return;
             }
+            // One decoded frame stays within MAX_VIDEO_PIXELS; the kitty, sixel and cell paths
+            // below all use this (possibly smaller) size.
+            #[cfg(feature = "native-media")]
+            let Some((pixel_w, pixel_h)) = crate::render::cache::capped_video_dims(pixel_w, pixel_h) else {
+                return;
+            };
 
             let filename = resolved_path.file_name().and_then(|n| n.to_str()).unwrap_or("Video");
             if !Self::is_virtual_root(app_base_dir) && !Self::asset_exists(&resolved_path) {
