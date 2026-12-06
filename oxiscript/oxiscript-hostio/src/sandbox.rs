@@ -233,9 +233,8 @@ impl Root {
         let mut cur = self.dup()?;
         for c in comps {
             cur = rustix::fs::openat(&cur, *c, DIR_FLAGS, Mode::empty())?;
-        }
-        // a procfs mount below the grant (a container's root file system, say) is not entered
-        if !comps.is_empty() {
+            // a procfs mount below the grant (a container's root file system, say) is not entered,
+            // not even to pass through it to another mount below
             not_procfs(&cur)?;
         }
         Ok(cur)
@@ -325,7 +324,8 @@ impl Root {
     }
 
     /// `write_file`: atomic create or replace (temporary file in the same directory, then rename).
-    pub fn write_file(&self, path: &str, data: &[u8]) -> R<()> {
+    /// Returns whether the name was new (nothing was there before).
+    pub fn write_file(&self, path: &str, data: &[u8]) -> R<bool> {
         self.writable()?;
         if data.len() > MAX_CHUNK || data.len() as u64 > self.max_file {
             return Err(FsErr::Limit);
@@ -333,10 +333,11 @@ impl Root {
         let comps = split_path(path, false)?;
         let (parent, name) = self.parent(&comps)?;
         // an existing regular file keeps its permission bits when it is replaced
-        let keep_mode = match rustix::fs::statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+        let (keep_mode, existed) = match rustix::fs::statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(st) if kind_of(&st) == Kind::Dir => return Err(FsErr::Refused),
-            Ok(st) if kind_of(&st) == Kind::File => Some(Mode::from_raw_mode(st.st_mode as RawMode & 0o777)),
-            Ok(_) | Err(Errno::NOENT) => None,
+            Ok(st) if kind_of(&st) == Kind::File => (Some(Mode::from_raw_mode(st.st_mode as RawMode & 0o777)), true),
+            Ok(_) => (None, true),
+            Err(Errno::NOENT) => (None, false),
             Err(e) => return Err(e.into()),
         };
         let tmp = format!(".oxs-tmp-{}-{}", std::process::id(), TMP_COUNTER.fetch_add(1, Ordering::Relaxed));
@@ -352,7 +353,7 @@ impl Root {
         if done.is_err() {
             let _ = rustix::fs::unlinkat(&parent, tmp.as_str(), AtFlags::empty());
         }
-        done
+        done.map(|()| !existed)
     }
 
     /// `append`: add to the end of a regular file, creating it when missing. A file with more than

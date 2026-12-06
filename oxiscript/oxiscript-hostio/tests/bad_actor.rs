@@ -102,6 +102,8 @@ fn racing_a_directory_for_a_symlink_between_components_never_escapes() {
     let f = Fx::new();
     std::fs::create_dir(f.g().join("d_real")).unwrap();
     std::fs::write(f.g().join("d_real/inner.txt"), "inside").unwrap();
+    // a name only the outside directory has, and the program never creates
+    std::fs::write(f.out().join("only-outside.marker"), "m").unwrap();
     symlink(f.out(), f.g().join("d_link")).unwrap();
     let r = f.root();
     let stop = Arc::new(AtomicBool::new(false));
@@ -122,11 +124,11 @@ fn racing_a_directory_for_a_symlink_between_components_never_escapes() {
             swaps
         })
     };
-    let deadline = Instant::now() + Duration::from_millis(1500);
-    let mut inside_seen = 0u64;
-    while Instant::now() < deadline {
+    // at least 1.5 s, and on a busy machine until the real directory was reached (at most 15 s)
+    let (start, mut inside_seen) = (Instant::now(), 0u64);
+    while start.elapsed() < Duration::from_millis(1500) || (inside_seen == 0 && start.elapsed() < Duration::from_secs(15)) {
         // the program's own writes below may create `d_real/secret.txt` (one byte): legal; the
-        // outside file is the only one that starts with "TOP" and has 10 bytes
+        // outside file is the only one that starts with "TOP"
         if let Ok(b) = r.read("d/secret.txt", 0, 64) {
             assert!(!b.starts_with(b"TOP"), "read through a swapped symlink: {:?}", String::from_utf8_lossy(&b));
         }
@@ -134,9 +136,11 @@ fn racing_a_directory_for_a_symlink_between_components_never_escapes() {
             inside_seen += 1;
         }
         if let Ok((page, _)) = r.list("d", 0) {
-            assert!(!page.contains("f10 secret.txt"), "listed the outside directory: {page:?}");
+            assert!(!page.contains("only-outside.marker"), "listed the outside directory: {page:?}");
         }
-        assert_ne!(r.size("d/secret.txt"), Ok(SECRET.len() as u64), "size through the symlink");
+        let m = "d/only-outside.marker";
+        assert!(r.size(m).is_err() && r.read(m, 0, 4).is_err(), "reached the outside marker");
+        assert!(r.kind(m).is_err() && r.exists(m) != Ok(true), "saw the outside marker");
         let _ = r.append("d/secret.txt", b"X");
         let _ = r.write_file("d/secret.txt", b"X");
         let _ = r.remove("d/secret.txt");
@@ -147,6 +151,7 @@ fn racing_a_directory_for_a_symlink_between_components_never_escapes() {
     let swaps = swapper.join().unwrap();
     assert!(swaps > 100, "the race never ran ({swaps} swaps)");
     assert!(inside_seen > 0, "the real directory was never reached: the test raced nothing");
+    std::fs::remove_file(f.out().join("only-outside.marker")).unwrap();
     f.intact();
 }
 
@@ -177,9 +182,8 @@ fn racing_the_last_component_never_reads_writes_or_blocks() {
             n
         })
     };
-    let deadline = Instant::now() + Duration::from_millis(1500);
-    let mut ok_reads = 0u64;
-    while Instant::now() < deadline {
+    let (start, mut ok_reads) = (Instant::now(), 0u64);
+    while start.elapsed() < Duration::from_millis(1500) || (ok_reads == 0 && start.elapsed() < Duration::from_secs(15)) {
         match r.read("f", 0, 64) {
             Ok(b) => {
                 assert!(!b.starts_with(b"TOP"), "read the secret: {:?}", String::from_utf8_lossy(&b));
@@ -284,7 +288,7 @@ fn lookalike_and_odd_names_are_plain_names_inside_the_grant() {
         assert_eq!(r.remove(bad), Err(FsErr::BadPath), "{bad:?}");
     }
     // the root itself is only for kind / exists / list
-    for op in [r.remove(""), r.mkdir(""), r.write_file("", b"x"), r.append("", b"x").map(|_| ())] {
+    for op in [r.remove(""), r.mkdir(""), r.write_file("", b"x").map(|_| ()), r.append("", b"x").map(|_| ())] {
         assert_eq!(op, Err(FsErr::BadPath));
     }
     f.intact();
@@ -426,12 +430,18 @@ fn empty_files_and_directories_cannot_exhaust_the_inodes() {
     // before the fix an empty `write_file` and every `mkdir` were free: unlimited inodes per run
     assert!(stopped, "{made} empty entries and the quota never stopped the program");
     assert!(made <= limit, "made {made} entries");
-    // appending to an existing file does not pay for an entry
+    // replacing a file, appending to one and "make sure the directory exists" make no new entry
+    // and never pay for one: more of each than the quota has entries
     let b2 = scratch("append");
     let mut r2 = Rig::new(&[format!("{}", b2.display())], b2.clone());
-    r2.c("append", &[s("log"), Value::Bytes(b"x".to_vec())]).unwrap();
-    for _ in 0..1000 {
-        r2.c("append", &[s("log"), Value::Bytes(b"x".to_vec())]).unwrap();
+    r2.c("mkdir", &[s("d")]).unwrap();
+    for i in 0..=limit {
+        if i.is_multiple_of(u64::from(MAX_OPS_PER_TURN / 4)) {
+            r2.cap.begin_turn();
+        }
+        r2.c("write_file", &[s("state"), Value::Bytes(b"s".to_vec())]).unwrap_or_else(|e| panic!("save {i}: {e:?}"));
+        r2.c("append", &[s("log"), Value::Bytes(b"x".to_vec())]).unwrap_or_else(|e| panic!("append {i}: {e:?}"));
+        assert_eq!(r2.c("mkdir", &[s("d")]), Err(HostError::Status(20)), "mkdir {i}");
     }
 }
 

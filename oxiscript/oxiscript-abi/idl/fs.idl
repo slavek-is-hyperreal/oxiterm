@@ -23,7 +23,7 @@
 //
 // Limits (host enforced, see docs/oxiscript/abi.md): a file is read only while it is at most
 // 64 MiB (`--fs-max-file-mib`), one call moves at most 64 KiB, at most 8192 calls and 64 MiB of
-// data per turn, 256 MiB written per run (every new file or directory counts 4 KiB more), 100000
+// data per turn, 256 MiB written per run (every NEW file or directory counts 4 KiB more), 100000
 // entries per listed directory. Calls are charged
 // as host calls plus the bytes moved and the entries scanned. A call blocked inside the operating
 // system (a hung network file system) is not interrupted by the time limit.

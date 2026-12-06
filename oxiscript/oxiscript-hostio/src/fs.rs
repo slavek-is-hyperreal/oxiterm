@@ -16,8 +16,8 @@ pub const MAX_OPS_PER_TURN: u32 = 8192;
 pub const MAX_BYTES_PER_TURN: u64 = 64 * 1024 * 1024;
 /// Most bytes written in one provider's lifetime (one `oxi run`).
 pub const MAX_WRITE_TOTAL: u64 = 256 * 1024 * 1024;
-/// What creating a directory entry (`mkdir`, `write_file`, an `append` that creates the file)
-/// counts against the run's write quota besides its bytes, so empty files and directories cannot
+/// What creating a directory entry (`mkdir`, a `write_file` or `append` that creates the file)
+/// counts against the run's write quota besides its bytes (replacing or growing a file does not), so empty files and directories cannot
 /// fill a file system's inodes: at most 65536 of them per run.
 pub const CREATE_COST: u64 = 4096;
 /// Most grants (directory handles) per run.
@@ -265,11 +265,10 @@ impl Capability for FsCap {
                             return Err(st(FsErr::Denied));
                         }
                         self.moved(data.len())?;
-                        // reserve the cost of a new entry too; an append to an existing file gets it back
+                        // reserve the cost of a new entry too; a call that made no new entry gets it back
                         self.quota(data.len() as u64 + CREATE_COST)?;
-                        if name == "write_file" {
-                            root.write_file(path, data).map_err(st)?;
-                        } else if !root.append(path, data).map_err(st)? {
+                        let created = if name == "write_file" { root.write_file(path, data) } else { root.append(path, data) }.map_err(st)?;
+                        if !created {
                             self.written.fetch_sub(CREATE_COST, Ordering::Relaxed);
                         }
                         Ok(None)
@@ -298,7 +297,12 @@ impl Capability for FsCap {
                             return Err(st(FsErr::Denied));
                         }
                         self.quota(CREATE_COST)?;
-                        root.mkdir(path).map(|()| None).map_err(st)
+                        let r = root.mkdir(path);
+                        // "make sure the directory exists" every turn costs nothing
+                        if r == Err(FsErr::Exists) {
+                            self.written.fetch_sub(CREATE_COST, Ordering::Relaxed);
+                        }
+                        r.map(|()| None).map_err(st)
                     }
                     "remove" => root.remove(path).map(|()| None).map_err(st),
                     other => Err(HostError::Trap(format!("fs: unexpected call `{other}`"))),
