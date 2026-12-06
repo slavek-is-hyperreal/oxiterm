@@ -954,11 +954,11 @@ entry:
     assert_eq!(a, b);
 }
 
-/// Side observation (not caused by 8.Perf, identical at opt 0 and opt 1): garbage cycles through a
+/// Side observation (not caused by 8.Perf, identical at opt 0 and opt 1; fixed in 8.Perf.2b, now a regression test): garbage cycles through a
 /// self-capturing closure are not reclaimed by the in-call out-of-memory collection, while plain
 /// self-cycles of the same class are. Reported for 8.M (P-04).
 #[test]
-#[ignore = "pre-existing (8.M), identical at opt 0 and opt 1; see bad-actor.md P-04"]
+#[cfg_attr(debug_assertions, ignore = "heavy: run with --release")]
 fn r_perf_side_self_capturing_closure_cycles_defeat_oom_collection() {
     let mut bad = Vec::new();
     for (n, pages) in [(5_000u32, 16u32), (20_000, 16), (20_000, 64), (200_000, 64)] {
