@@ -46,7 +46,7 @@ pub struct HostPort {
 
 fn split_host_port(spec: &str, flag: &str) -> Result<(String, u16), String> {
     let (host, port) = spec.rsplit_once(':').ok_or_else(|| format!("{flag}={spec}: expected HOST:PORT"))?;
-    let port: u16 = port.parse().map_err(|_| format!("{flag}={spec}: the port must be a number from 1 to 65535"))?;
+    let port: u16 = Some(port).filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())).and_then(|p| p.parse().ok()).ok_or_else(|| format!("{flag}={spec}: the port must be a number from 1 to 65535"))?;
     if port == 0 {
         return Err(format!("{flag}={spec}: port 0 is not a grant"));
     }
