@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### OxiScript (not released yet)
+- **Native build flags (`8.Perf.2a`, `oxiscript-native` / `oxiscript-perf`):** the w2c2 -> C -> native pipeline now defaults to `-O3` and link-time optimization (`-flto` in both `cc_flags` and `link_flags`, keeping `-ffp-contract=off`, `-fno-strict-aliasing`, and target `float_flags()` across LTO codegen) so split-file `oxiscript-rc` runtime fast paths (`oxi_retain`, `oxi_release`, allocator) can inline into user code without dropping parallel `w2c2 -f 150` compilation. Added `BuildOptions::lto`, `BuildOptions::release()`, `BuildOptions::legacy_o2()`, `oxi-native` `--lto`/`--no-lto`/`--split`, and `OXI_NATIVE_CC_OPT`/`OXI_NATIVE_LTO`/`OXI_NATIVE_SPLIT` environment overrides (also used by `oxiscript-perf`, removing its hardcoded `-O2`) for before/after comparisons.
+
 ## OxiScript 0.0.6 — 2026-12-06 (owner release; 17,988 counted lines since 0.0.5)
 
 ### OxiScript

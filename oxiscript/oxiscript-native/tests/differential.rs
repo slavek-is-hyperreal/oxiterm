@@ -36,7 +36,40 @@ fn compile(src: &str) -> Result<Vec<u8>, String> {
 
 fn build(tc: &Toolchain, wasm: &[u8]) -> Result<NativeExe, String> {
     let _g = BUILD_LOCK.lock().unwrap();
-    build_exe(tc, wasm, &BuildOptions { opt: "1".into(), ..Default::default() })
+    build_exe(tc, wasm, &BuildOptions::default())
+}
+
+#[test]
+fn release_flags_and_legacy_flags_produce_identical_transcripts() {
+    let Some(tc) = toolchain() else { return };
+    let wasm = compile(OBJECTS).unwrap();
+    let legacy = {
+        let _g = BUILD_LOCK.lock().unwrap();
+        build_exe(&tc, &wasm, &BuildOptions::legacy_o2()).unwrap()
+    };
+    let release_lto = {
+        let _g = BUILD_LOCK.lock().unwrap();
+        build_exe(&tc, &wasm, &BuildOptions::release()).unwrap()
+    };
+    let single_file = {
+        let _g = BUILD_LOCK.lock().unwrap();
+        build_exe(&tc, &wasm, &BuildOptions { lto: false, split: 0, ..BuildOptions::release() }).unwrap()
+    };
+    let scripts = vec![script(&[("cycle", vec![i(100)]), ("shapes", vec![i(2)]), ("shapes", vec![i(0)]), ("fibo", vec![i(20)]), ("words", vec![i(50)]), ("closure", vec![i(3)])])];
+    for (label, exe) in [("legacy -O2", &legacy), ("release -O3 -flto", &release_lto), ("single-file -O3 -f 0", &single_file)] {
+        diff(exe, &wasm, &scripts).unwrap_or_else(|e| panic!("{label}: {e}"));
+    }
+    let float_wasm = compile(IEEE_STEPS).unwrap();
+    let float_exe = {
+        let _g = BUILD_LOCK.lock().unwrap();
+        build_exe(&tc, &float_wasm, &BuildOptions::release()).unwrap()
+    };
+    let float_scripts = vec![
+        script(&[("mulDiv", vec![Arg::f64(1e308), Arg::f64(10.0)])]),
+        script(&[("mulMul", vec![Arg::f64(1e-200), Arg::f64(1e-200), Arg::f64(1e200)])]),
+        script(&[("sumDiff", vec![Arg::f64(1e16), Arg::f64(1.0)]), ("sumDiff", vec![Arg::f64(0.1), Arg::f64(1e-20)])]),
+    ];
+    diff(&float_exe, &float_wasm, &float_scripts).unwrap_or_else(|e| panic!("float -O3 -flto: {e}"));
 }
 
 /// Run `scripts` on both sides; `Err` describes the first difference.
@@ -438,7 +471,7 @@ fn runaway_programs_are_stopped_without_fuel() {
 }
 
 /// The OxiPerf workloads, compiled exactly like `compile_oxs` (no interfaces, default options): `run(n_quick)`
-/// then deinit, wasmi against native, at -O1. (OxiPerf itself checks the checksums at -O2.)
+/// then deinit, wasmi against native, with default `BuildOptions` (`-O3 -flto`).
 #[test]
 fn oxiperf_workloads_run_identically() {
     let Some(tc) = toolchain() else { return };

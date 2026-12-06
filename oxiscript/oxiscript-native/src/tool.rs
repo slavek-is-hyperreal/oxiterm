@@ -69,14 +69,46 @@ impl Toolchain {
     }
 }
 
-#[derive(Clone, Debug)]
+/// Default C optimization level for release native builds (`-O3`).
+pub const DEFAULT_CC_OPT: &str = "3";
+/// Default LTO setting (`-flto` in compile and link) so split-file runtime fast paths inline.
+pub const DEFAULT_LTO: bool = true;
+/// Default functions per generated C file (`w2c2 -f`; `0` emits a single C file).
+pub const DEFAULT_SPLIT: usize = 150;
+
+fn parse_cc_opt(v: &str) -> Option<String> {
+    match v.trim() {
+        "0" | "1" | "2" | "3" | "s" | "z" => Some(v.trim().to_string()),
+        _ => None,
+    }
+}
+
+fn parse_lto(v: &str) -> Option<bool> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" => Some(true),
+        "0" | "false" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_split(v: &str) -> Option<usize> {
+    v.trim().parse::<usize>().ok()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildOptions {
-    /// `-O` level of the C compiler for the generated code and the driver (`"2"`, `"1"`, `"0"`).
+    /// `-O` level of the C compiler for the generated code and the driver (`"3"`, `"2"`, `"1"`, `"0"`, `"s"`, `"z"`).
+    /// `BuildOptions::default()` reads `OXI_NATIVE_CC_OPT` when set (default `"3"`).
     pub opt: String,
+    /// Enable link-time optimization (`-flto` at compile and link time) so runtime fast paths
+    /// (`oxi_retain`, `oxi_release`, allocator) across split translation units inline into user code.
+    /// `BuildOptions::default()` reads `OXI_NATIVE_LTO` (`0`/`1`, `false`/`true`, `off`/`on`) when set (default `true`).
+    pub lto: bool,
     /// `W2C2_RUNTIME_CHECKS=1`: memory, table and indirect-call checks trap instead of being UB.
     /// Needed for trap parity with wasmi; `false` is the unchecked speed variant (reported separately).
     pub checks: bool,
-    /// Functions per generated C file (`w2c2 -f`), compiled in parallel.
+    /// Functions per generated C file (`w2c2 -f`; `0` = single C file), compiled in parallel.
+    /// `BuildOptions::default()` reads `OXI_NATIVE_SPLIT` when set (default `150`).
     pub split: usize,
     /// Parallel `cc` processes.
     pub jobs: usize,
@@ -85,9 +117,40 @@ pub struct BuildOptions {
     pub cache_dir: Option<PathBuf>,
 }
 
+impl BuildOptions {
+    /// Release native build options (`-O3`, LTO enabled, split `150`), independent of environment overrides.
+    #[must_use]
+    pub fn release() -> Self {
+        BuildOptions {
+            opt: DEFAULT_CC_OPT.into(),
+            lto: DEFAULT_LTO,
+            checks: true,
+            split: DEFAULT_SPLIT,
+            jobs: 3,
+            cache_dir: None,
+        }
+    }
+
+    /// Pre-8.Perf.2a baseline build options (`-O2`, LTO disabled, split `150`) for before/after comparison.
+    #[must_use]
+    pub fn legacy_o2() -> Self {
+        BuildOptions {
+            opt: "2".into(),
+            lto: false,
+            checks: true,
+            split: DEFAULT_SPLIT,
+            jobs: 3,
+            cache_dir: None,
+        }
+    }
+}
+
 impl Default for BuildOptions {
     fn default() -> Self {
-        BuildOptions { opt: "2".into(), checks: true, split: 150, jobs: 3, cache_dir: None }
+        let opt = std::env::var("OXI_NATIVE_CC_OPT").ok().and_then(|v| parse_cc_opt(&v)).unwrap_or_else(|| DEFAULT_CC_OPT.into());
+        let lto = std::env::var("OXI_NATIVE_LTO").ok().and_then(|v| parse_lto(&v)).unwrap_or(DEFAULT_LTO);
+        let split = std::env::var("OXI_NATIVE_SPLIT").ok().and_then(|v| parse_split(&v)).unwrap_or(DEFAULT_SPLIT);
+        BuildOptions { opt, lto, checks: true, split, jobs: 3, cache_dir: None }
     }
 }
 
@@ -244,8 +307,12 @@ pub fn float_flags() -> Vec<String> {
 }
 
 /// Everything that decides what `cc` is asked to do, in one place: the key and the build use the same list.
-fn cc_flags(tc: &Toolchain, o: &BuildOptions) -> Vec<String> {
+#[must_use]
+pub fn cc_flags(tc: &Toolchain, o: &BuildOptions) -> Vec<String> {
     let mut f: Vec<String> = vec![format!("-O{}", o.opt), "-ffp-contract=off".into(), "-fno-strict-aliasing".into(), "-w".into(), "-I".into(), tc.include.display().to_string(), "-I.".into()];
+    if o.lto {
+        f.push("-flto".into());
+    }
     f.extend(float_flags());
     if o.checks {
         f.push("-DW2C2_RUNTIME_CHECKS=1".into());
@@ -253,7 +320,23 @@ fn cc_flags(tc: &Toolchain, o: &BuildOptions) -> Vec<String> {
     f
 }
 
-const LINK_FLAGS: [&str; 5] = ["-lpthread", "-ldl", "-lm", "-Wl,--gc-sections", "-o"];
+/// Linker flags for `cc` when linking object files with `host_lib`.
+///
+/// With `o.lto`, `-flto`, `-O<opt>`, `-ffp-contract=off`, `-fno-strict-aliasing` and [`float_flags`]
+/// are repeated at link time so LTO code generation preserves optimization level and IEEE-754 float semantics.
+#[must_use]
+pub fn link_flags(o: &BuildOptions) -> Vec<String> {
+    let mut f = Vec::new();
+    if o.lto {
+        f.push("-flto".into());
+        f.push(format!("-O{}", o.opt));
+        f.push("-ffp-contract=off".into());
+        f.push("-fno-strict-aliasing".into());
+        f.extend(float_flags());
+    }
+    f.extend(["-lpthread", "-ldl", "-lm", "-Wl,--gc-sections", "-o"].into_iter().map(str::to_string));
+    f
+}
 
 /// The version of the generator: the sources that decide the shape of the C and of the checks.
 const GENERATOR_SOURCES: [&str; 3] = [include_str!("glue.rs"), include_str!("inspect.rs"), include_str!("tool.rs")];
@@ -276,7 +359,7 @@ fn cache_key(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<String, St
     };
     part("wasm", wasm);
     part("flags", cc_flags(tc, o).join("\u{1}").as_bytes());
-    part("link", LINK_FLAGS.join("\u{1}").as_bytes());
+    part("link", link_flags(o).join("\u{1}").as_bytes());
     part("split", o.split.to_string().as_bytes());
     part("w2c2-commit", tc.w2c2_commit.as_bytes());
     part("w2c2-binary", &std::fs::read(&tc.w2c2).map_err(|e| format!("{}: {e}", tc.w2c2.display()))?);
@@ -416,7 +499,8 @@ fn build_in(tc: &Toolchain, wasm: &[u8], info: &inspect::ModuleInfo, o: &BuildOp
     while !running.is_empty() {
         wait_one(&mut running)?;
     }
-    run(Command::new(&tc.cc).args(&objs).arg(&tc.host_lib).args(LINK_FLAGS).arg("oxi-native-exe").current_dir(work), "link")?;
+    let lflags = link_flags(o);
+    run(Command::new(&tc.cc).args(&objs).arg(&tc.host_lib).args(&lflags).arg("oxi-native-exe").current_dir(work), "link")?;
     Ok(())
 }
 
@@ -435,5 +519,139 @@ impl ChildExt for std::process::Child {
         }
         let st = self.wait().map_err(|e| e.to_string())?;
         Ok((st.success(), err))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn dummy_toolchain(dir: &Path) -> Toolchain {
+        let include = dir.join("include");
+        std::fs::create_dir_all(&include).unwrap();
+        std::fs::write(include.join("w2c2_base.h"), b"/* test */\n").unwrap();
+        let w2c2 = dir.join("w2c2");
+        std::fs::write(&w2c2, b"fake-w2c2").unwrap();
+        let host_lib = dir.join("liboxiscript_native_host.a");
+        std::fs::write(&host_lib, b"fake-host-lib").unwrap();
+        Toolchain { w2c2, include, host_lib, cc: "cc".into(), w2c2_commit: "deadbeef".into() }
+    }
+
+    struct EnvGuard(&'static str, Option<std::ffi::OsString>);
+    impl EnvGuard {
+        fn set(key: &'static str, val: Option<&str>) -> Self {
+            let prev = std::env::var_os(key);
+            match val {
+                Some(v) => std::env::set_var(key, v),
+                None => std::env::remove_var(key),
+            }
+            Self(key, prev)
+        }
+    }
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match &self.1 {
+                Some(v) => std::env::set_var(self.0, v),
+                None => std::env::remove_var(self.0),
+            }
+        }
+    }
+
+    #[test]
+    fn release_and_legacy_options_match_expected_defaults() {
+        let rel = BuildOptions::release();
+        assert_eq!(rel.opt, "3");
+        assert!(rel.lto);
+        assert!(rel.checks);
+        assert_eq!(rel.split, 150);
+
+        let leg = BuildOptions::legacy_o2();
+        assert_eq!(leg.opt, "2");
+        assert!(!leg.lto);
+        assert!(leg.checks);
+        assert_eq!(leg.split, 150);
+    }
+
+    #[test]
+    fn cc_flags_and_link_flags_carry_o3_lto_and_preserve_fp_safety() {
+        let dir = std::env::temp_dir().join(format!("oxiscript-native-flags-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tc = dummy_toolchain(&dir);
+
+        let rel = BuildOptions::release();
+        let cc_rel = cc_flags(&tc, &rel);
+        assert!(cc_rel.contains(&"-O3".to_string()), "{cc_rel:?}");
+        assert!(cc_rel.contains(&"-flto".to_string()), "{cc_rel:?}");
+        assert!(cc_rel.contains(&"-ffp-contract=off".to_string()), "{cc_rel:?}");
+        assert!(cc_rel.contains(&"-fno-strict-aliasing".to_string()), "{cc_rel:?}");
+        assert!(cc_rel.contains(&"-DW2C2_RUNTIME_CHECKS=1".to_string()), "{cc_rel:?}");
+        for ff in float_flags() {
+            assert!(cc_rel.contains(&ff), "missing float flag {ff} in {cc_rel:?}");
+        }
+
+        let ln_rel = link_flags(&rel);
+        assert!(ln_rel.contains(&"-flto".to_string()), "{ln_rel:?}");
+        assert!(ln_rel.contains(&"-O3".to_string()), "{ln_rel:?}");
+        assert!(ln_rel.contains(&"-ffp-contract=off".to_string()), "{ln_rel:?}");
+        assert!(ln_rel.contains(&"-fno-strict-aliasing".to_string()), "{ln_rel:?}");
+        for ff in float_flags() {
+            assert!(ln_rel.contains(&ff), "missing float flag {ff} in {ln_rel:?}");
+        }
+
+        let leg = BuildOptions::legacy_o2();
+        let cc_leg = cc_flags(&tc, &leg);
+        assert!(cc_leg.contains(&"-O2".to_string()), "{cc_leg:?}");
+        assert!(!cc_leg.contains(&"-flto".to_string()), "{cc_leg:?}");
+        assert!(cc_leg.contains(&"-ffp-contract=off".to_string()), "{cc_leg:?}");
+        assert!(cc_leg.contains(&"-fno-strict-aliasing".to_string()), "{cc_leg:?}");
+        let ln_leg = link_flags(&leg);
+        assert!(!ln_leg.contains(&"-flto".to_string()), "{ln_leg:?}");
+
+        let unchk = BuildOptions { checks: false, ..BuildOptions::release() };
+        assert!(!cc_flags(&tc, &unchk).contains(&"-DW2C2_RUNTIME_CHECKS=1".to_string()));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn env_overrides_allow_comparing_old_and_new_flags() {
+        let _g = ENV_LOCK.lock().unwrap();
+        let _e1 = EnvGuard::set("OXI_NATIVE_CC_OPT", Some("2"));
+        let _e2 = EnvGuard::set("OXI_NATIVE_LTO", Some("0"));
+        let _e3 = EnvGuard::set("OXI_NATIVE_SPLIT", Some("0"));
+        let opts = BuildOptions::default();
+        assert_eq!(opts.opt, "2");
+        assert!(!opts.lto);
+        assert_eq!(opts.split, 0);
+
+        // unsafe fast-math levels and garbage are ignored
+        assert_eq!(parse_cc_opt("fast"), None);
+        assert_eq!(parse_cc_opt("3"), Some("3".into()));
+        assert_eq!(parse_lto("off"), Some(false));
+        assert_eq!(parse_lto("true"), Some(true));
+        assert_eq!(parse_lto("maybe"), None);
+    }
+
+    #[test]
+    fn cache_key_separates_opt_lto_split_and_checks() {
+        let dir = std::env::temp_dir().join(format!("oxiscript-native-cachekey-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tc = dummy_toolchain(&dir);
+        let wasm = b"\0asm\x01\0\0\0";
+
+        let k_rel = cache_key(&tc, wasm, &BuildOptions::release()).unwrap();
+        let k_leg = cache_key(&tc, wasm, &BuildOptions::legacy_o2()).unwrap();
+        let k_single = cache_key(&tc, wasm, &BuildOptions { lto: false, split: 0, ..BuildOptions::release() }).unwrap();
+        let k_unchk = cache_key(&tc, wasm, &BuildOptions { checks: false, ..BuildOptions::release() }).unwrap();
+
+        assert_ne!(k_rel, k_leg);
+        assert_ne!(k_rel, k_single);
+        assert_ne!(k_rel, k_unchk);
+        assert_ne!(k_leg, k_single);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
