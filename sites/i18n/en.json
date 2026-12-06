@@ -668,7 +668,9 @@
             "items": [
               "Parser, formatter and type checker (the same code you are using above, compiled to WebAssembly).",
               "A registry of stable error codes, each with an explanation and, often, a mechanical fix.",
-              "A standard library (`std/math`, `std/string`, `std/array`, `std/result`, `std/collections`) and host capability interfaces (`log`, `state`) that programs import with `host:` modules.",
+              "A standard library written in OxiScript itself: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, and since 0.0.6 `std/date`, `std/csv`, `std/json`, `std/regex` (linear time, so no pattern can hang a program), `std/encoding` (base64, hex, UTF-16), `std/random` (seeded, the same numbers on every target) and `std/js` (helpers for porting JavaScript). Host capability interfaces (`log`, `state`) are imported with `host:` modules.",
+              "**Comparing structs (0.0.6).** `struct Point implements Eq` makes the compiler write a field-by-field comparison, so `a === b` works on that type; on other structs `===` stays an error, so the cost of a deep comparison is visible in the type.",
+              "**Laws as tests (0.0.6).** `oxi test` runs every `law` as a property test: it generates input itself, edge cases included (zero, MIN/MAX, NaN, empty text, multi-byte UTF-8), and shrinks a failure to the smallest counterexample. Command line only for now, not in the playground.",
               "**Running programs.** Run compiles the program and runs it in your browser, in a worker, with an instruction limit (fuel) and a 5 second time limit; `log`, `state` and `canvas` are available (`state` lives in memory for that one run; a program that imports `host:canvas` draws on a canvas under the output). Output appears when the program stops.",
               "**Drawing.** `host:canvas` gives programs a small 2D canvas drawn by one integer-only rasteriser, so the same program gives the same picture. The playground has a turtle, a bouncing ball and a self-playing Pong.",
               "**Asking for resources.** A program may state how much fuel and memory it needs (`@limits` on `main`, or `[limits]` in `oxi.toml`); whoever runs it decides. The playground keeps its own caps and refuses a larger request."
@@ -682,7 +684,7 @@
             "t": "ul",
             "items": [
               "**Limits of Run.** Other host interfaces (such as `host:ui`) are not available in the playground, and nothing is kept between runs or page loads.",
-              "Packages, the language server and devices such as ESP32 boards. All planned, none ready."
+              "Files, processes and the network for programs (stage 8.IO, being built), packages, the language server and devices such as ESP32 boards. All planned, none ready."
             ]
           },
           {
@@ -898,11 +900,47 @@
           },
           {
             "t": "p",
-            "x": "A law is a property the program must keep. Today laws are parsed and type-checked; running them as tests is planned, proving them later."
+            "x": "A law is a property the program must keep. Since 0.0.6 `oxi test` runs laws as tests on generated input and shrinks a failure to the smallest counterexample; proving them is planned for later."
           },
           {
             "t": "code",
             "oxs": "laws"
+          },
+          {
+            "t": "h2",
+            "x": "Comparing structs"
+          },
+          {
+            "t": "p",
+            "x": "`implements Eq` asks the compiler to write the comparison field by field; without it `===` on a struct is an error."
+          },
+          {
+            "t": "code",
+            "oxs": "equality"
+          },
+          {
+            "t": "h2",
+            "x": "Standard library: JSON"
+          },
+          {
+            "t": "p",
+            "x": "`std/json` parses strictly (RFC 8259), keeps integers and floats apart without losing precision, and reports the line and column of an error."
+          },
+          {
+            "t": "code",
+            "oxs": "json"
+          },
+          {
+            "t": "h2",
+            "x": "Standard library: regular expressions"
+          },
+          {
+            "t": "p",
+            "x": "`std/regex` runs in linear time, so no pattern can hang a program. Named groups and a callback in `replaceAllWith` work as you would expect."
+          },
+          {
+            "t": "code",
+            "oxs": "regex"
           },
           {
             "t": "links",

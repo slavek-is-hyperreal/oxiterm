@@ -1,0 +1,19 @@
+import { Log } from "host:log";
+import { compile, RegexError, Captures } from "std/regex";
+
+export function reformatDates(text: string): Result<string, RegexError> {
+  const re = compile("(?P<y>\\d{4})-(?P<m>\\d{2})-(?P<d>\\d{2})")?;
+  const swapped = re.replaceAll(text, "$d/$m/$y");
+  const tagged = re.replaceAllWith(swapped, (c: Captures): string => `[${c.get(0) ?? ""}]`);
+  return Ok(tagged);
+}
+
+export function main(log: Log): void {
+  const r = reformatDates("2026-12-06");
+  switch (r.kind) {
+    case "ok":
+      log.write(2, r.value);
+    case "err":
+      log.write(4, "error");
+  }
+}
