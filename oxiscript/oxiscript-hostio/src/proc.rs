@@ -95,6 +95,17 @@ struct Granted {
     path: PathBuf,
     dev: u64,
     ino: u64,
+    /// Size, modification and change times at start: a file changed IN PLACE (same inode, for
+    /// example appended to through a read-write `--allow-fs` grant) is "changed" too (BA-IO2-06).
+    size: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+
+impl Granted {
+    fn same_file(&self, m: &std::fs::Metadata) -> bool {
+        m.is_file() && m.dev() == self.dev && m.ino() == self.ino && m.size() == self.size && (m.mtime(), m.mtime_nsec()) == self.mtime && (m.ctime(), m.ctime_nsec()) == self.ctime && m.permissions().mode() & 0o111 != 0
+    }
 }
 
 pub struct ProcProvider {
@@ -108,11 +119,14 @@ pub struct ProcProvider {
 }
 
 const META_EXECUTORS: &[&str] = &[
-    "sh", "bash", "dash", "zsh", "ksh", "fish", "csh", "tcsh", "env", "xargs", "find", "ssh", "sudo", "doas", "su", "nice", "nohup", "timeout", "busybox", "lua", "php", "awk", "gawk", "make", "git", "tar", "vim", "vi", "less", "man", "gdb", "strace", "script", "watch", "docker", "podman", "systemd-run", "nsenter", "chroot", "unshare", "setsid", "flock", "stdbuf", "ionice", "taskset", "deno", "bun",
+    "sh", "bash", "dash", "zsh", "ksh", "fish", "csh", "tcsh", "env", "xargs", "find", "ssh", "sudo", "doas", "su", "nice", "nohup", "timeout", "busybox", "lua", "php", "awk", "gawk", "mawk", "make", "git", "tar", "vim", "vi", "nvim", "emacs", "ed", "less", "more", "man", "gdb", "strace", "ltrace", "valgrind", "script", "watch", "docker", "podman", "systemd-run", "nsenter", "chroot", "unshare", "setsid", "flock", "stdbuf", "ionice", "taskset", "chrt", "prlimit", "deno", "bun", "sed", "tclsh", "wish", "expect", "julia", "java", "Rscript", "R", "sqlite3", "psql", "mysql", "rsync", "scp", "sftp", "pkexec", "runuser", "start-stop-daemon", "run-parts", "parallel", "screen", "tmux", "oxi",
 ];
+/// Tools that open network connections of their own: they reach past `--allow-net`.
+const NETWORK_TOOLS: &[&str] = &["curl", "wget", "nc", "ncat", "netcat", "socat", "telnet", "ftp", "openssl"];
 
 fn is_meta_executor(file: &str) -> bool {
-    META_EXECUTORS.contains(&file) || ["python", "pypy", "ruby", "node", "perl"].iter().any(|p| file.starts_with(p))
+    // the dynamic loader runs any program it is given as its first argument
+    META_EXECUTORS.contains(&file) || ["python", "pypy", "ruby", "node", "perl", "ld-linux", "ld.so", "ld-musl", "ld64.so"].iter().any(|p| file.starts_with(p))
 }
 
 impl ProcProvider {
@@ -142,13 +156,18 @@ impl ProcProvider {
             if granted.iter().any(|g| g.dev == md.dev() && g.ino == md.ino()) {
                 return Err(format!("--allow-proc={p}: the same file is granted twice"));
             }
-            for f in [path.file_name(), std::path::Path::new(p).file_name()].into_iter().flatten() {
-                if is_meta_executor(&f.to_string_lossy()) {
-                    warnings.push(format!("--allow-proc: `{p}` runs whatever program or script it is told to (a shell, interpreter or launcher): the program can run anything the operator can"));
-                    break;
-                }
+            let names: Vec<String> = [path.file_name(), std::path::Path::new(p).file_name()].into_iter().flatten().map(|f| f.to_string_lossy().into_owned()).collect();
+            // `oxi` itself under any name: running it lets the program grant itself everything
+            let is_self = std::env::current_exe().ok().and_then(|e| std::fs::metadata(e).ok()).is_some_and(|m| m.dev() == md.dev() && m.ino() == md.ino());
+            if is_self || names.iter().any(|f| is_meta_executor(f)) {
+                warnings.push(format!("--allow-proc: `{p}` runs whatever program or script it is told to (a shell, interpreter, loader or launcher): the program can run anything the operator can"));
+            } else if names.iter().any(|f| NETWORK_TOOLS.contains(&f.as_str())) {
+                warnings.push(format!("--allow-proc: `{p}` opens network connections of its own: the program can reach hosts that --allow-net does not grant"));
             }
-            granted.push(Granted { name: p.clone(), path, dev: md.dev(), ino: md.ino() });
+            if md.permissions().mode() & 0o6000 != 0 {
+                warnings.push(format!("--allow-proc: `{p}` is set-user-ID or set-group-ID: it runs with rights the operator may not have"));
+            }
+            granted.push(Granted { name: p.clone(), path, dev: md.dev(), ino: md.ino(), size: md.size(), mtime: (md.mtime(), md.mtime_nsec()), ctime: (md.ctime(), md.ctime_nsec()) });
         }
         let mut env = Vec::new();
         for n in &cfg.env {
@@ -269,22 +288,34 @@ struct Sink {
     data: Vec<u8>,
     truncated: bool,
     eof: bool,
+    /// The run is over and its output was taken: the reader stops and closes the pipe, so a
+    /// descendant that escaped the process group gets EPIPE instead of a reader that keeps a full
+    /// buffer and a thread alive forever (BA-IO2-05).
+    abandoned: bool,
 }
 
 fn lock(s: &Mutex<Sink>) -> std::sync::MutexGuard<'_, Sink> {
     s.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn drain(mut r: impl Read + Send + 'static, cap: usize) -> Arc<Mutex<Sink>> {
+/// A host thread; `None` when the system cannot create one (never a panic: BA-IO2-07).
+fn spawn(f: impl FnOnce() + Send + 'static) -> Option<()> {
+    std::thread::Builder::new().name("oxi-proc-io".into()).spawn(f).ok().map(drop)
+}
+
+fn drain(mut r: impl Read + Send + 'static, cap: usize) -> Option<Arc<Mutex<Sink>>> {
     let sink = Arc::new(Mutex::new(Sink::default()));
     let s2 = Arc::clone(&sink);
-    std::thread::spawn(move || {
+    spawn(move || {
         let mut buf = [0u8; 8192];
         loop {
             match r.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     let mut s = lock(&s2);
+                    if s.abandoned {
+                        break;
+                    }
                     let take = cap.saturating_sub(s.data.len()).min(n);
                     s.data.extend_from_slice(&buf[..take]);
                     if take < n {
@@ -294,8 +325,17 @@ fn drain(mut r: impl Read + Send + 'static, cap: usize) -> Arc<Mutex<Sink>> {
             }
         }
         lock(&s2).eof = true;
-    });
-    sink
+    })?;
+    Some(sink)
+}
+
+/// Whether the child has exited, WITHOUT reaping it: while it is an unreaped zombie its pid (and so
+/// its process group id) cannot be given to another process, so a group kill can only hit the
+/// child's own group (BA-IO2-04).
+fn exited_unreaped(pid: u32) -> bool {
+    use rustix::process::{waitid, WaitId, WaitIdOptions};
+    let Some(p) = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw) else { return false };
+    matches!(waitid(WaitId::Pid(p), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG), Ok(Some(_)))
 }
 
 fn kill_group(pid: u32) {
@@ -316,10 +356,15 @@ impl ProcCap {
 
     fn run_cmd(&self, cmd: Cmd, timeout_ms: i32) -> Result<Done, HostError> {
         let g = &self.programs[cmd.prog];
-        // The file must still be the one granted at start.
+        // The file must still be the one granted at start, unchanged.
         match std::fs::metadata(&g.path) {
-            Ok(m) if m.is_file() && m.dev() == g.dev && m.ino() == g.ino && m.permissions().mode() & 0o111 != 0 => {}
+            Ok(m) if g.same_file(&m) => {}
             _ => return Err(st(CHANGED)),
+        }
+        // No descriptor oxi inherited may reach the child (BA-IO2-02). If this process cannot even
+        // list its descriptors, it does not start a child that could inherit unknown ones.
+        if !crate::fdclean::mark_inherited_cloexec() {
+            return Err(st(CANNOT_START));
         }
         let limit = self.cfg.timeout;
         let timeout = if timeout_ms == 0 { limit } else { Duration::from_millis(u64::try_from(timeout_ms).unwrap_or(0)).min(limit) };
@@ -331,19 +376,39 @@ impl ProcCap {
         }
         let mut child = c.spawn().map_err(|_| st(CANNOT_START))?;
         let pid = child.id();
+        let abort = |child: &mut std::process::Child| {
+            kill_group(pid);
+            let _ = child.kill();
+            let _ = child.wait();
+            st(CANNOT_START)
+        };
         if let Some(mut sin) = child.stdin.take() {
             let data = cmd.stdin;
             // its own thread: a child that never reads must not block us (it is killed at the deadline)
-            std::thread::spawn(move || {
+            let started = spawn(move || {
                 let _ = sin.write_all(&data);
             });
+            if started.is_none() {
+                return Err(abort(&mut child));
+            }
         }
         let cap = self.cfg.max_output;
-        let out = drain(child.stdout.take().expect("piped"), cap);
-        let err = drain(child.stderr.take().expect("piped"), cap);
+        let (Some(out), Some(err)) = (child.stdout.take().and_then(|o| drain(o, cap)), child.stderr.take().and_then(|e| drain(e, cap))) else {
+            return Err(abort(&mut child));
+        };
         let deadline = Instant::now() + timeout;
         let mut nap = Duration::from_micros(200);
         let (code, outcome) = loop {
+            // The child is only reaped AFTER its exit was seen without reaping and what is left of
+            // its group was killed: an unreaped zombie keeps its pid, so the group id cannot have
+            // been given to an unrelated process (BA-IO2-04).
+            if exited_unreaped(pid) {
+                kill_group(pid);
+            } else if Instant::now() < deadline {
+                std::thread::sleep(nap);
+                nap = (nap * 2).min(Duration::from_millis(10));
+                continue;
+            }
             match child.try_wait() {
                 Ok(Some(s)) => break (s.code().unwrap_or(-1), i32::from(s.code().is_none() && s.signal().is_some())),
                 Ok(None) => {
@@ -364,14 +429,15 @@ impl ProcCap {
                 }
             }
         };
-        // anything the child left running in its group goes too, so the pipes close
-        kill_group(pid);
+        // (anything the child left running in its group was killed before the child was reaped; no
+        // kill after reaping, when the group id may already belong to someone else: BA-IO2-04)
         let grace = Instant::now() + DRAIN_GRACE;
         while Instant::now() < grace && !(lock(&out).eof && lock(&err).eof) {
             std::thread::sleep(Duration::from_millis(1));
         }
         let take = |s: &Arc<Mutex<Sink>>| {
             let mut g = lock(s);
+            g.abandoned = true;
             (std::mem::take(&mut g.data), g.truncated)
         };
         let (o, ot) = take(&out);
@@ -399,9 +465,10 @@ impl Capability for ProcCap {
                 let g = usize::try_from(i).ok().and_then(|i| self.programs.get(i)).ok_or_else(|| st(BAD_ARG))?;
                 return Ok(Some(Value::Str(g.name.clone())));
             }
-            _ => {}
+            // freeing is never refused by the call budget (it is still charged)
+            "release" | "discard" => self.fuel = self.fuel.saturating_add(OP_FUEL),
+            _ => self.op()?,
         }
-        self.op()?;
         let h = arg_i32(args, 0)?;
         match name {
             "command" => {

@@ -5,10 +5,13 @@
 //! `host:fs@1` or `host:clock@1` there is rejected at compile time (unknown module) and, as a
 //! hand-built module, by the runtime (`OXS-E0400`: nothing registered). A test scans the manifests
 //! of those crates (`tests/not_linked.rs`).
-#![forbid(unsafe_code)]
+// One audited `unsafe` block, in `fdclean` (BA-IO2-02); a test counts them.
+#![deny(unsafe_code)]
 #![allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::doc_markdown, clippy::many_single_char_names, clippy::similar_names, clippy::too_many_lines)]
 
 pub mod clock;
+#[cfg(unix)]
+pub mod fdclean;
 #[cfg(unix)]
 pub mod fs;
 #[cfg(unix)]

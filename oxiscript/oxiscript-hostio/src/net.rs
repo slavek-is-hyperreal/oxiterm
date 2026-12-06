@@ -27,6 +27,8 @@ pub const MAX_BYTES_PER_RUN: u64 = 1024 * 1024 * 1024;
 pub const MAX_CHUNK: usize = 65536;
 pub const MAX_TIMEOUT_MS: i32 = 30_000;
 const OP_FUEL: u64 = 300;
+/// Fuel for every byte moved (read or written), on every connection.
+const BYTE_FUEL: u64 = 1;
 
 const BAD_ARG: i32 = 16;
 const REFUSED: i32 = 17;
@@ -88,6 +90,21 @@ fn norm(a: SocketAddr) -> SocketAddr {
     }
 }
 
+/// What kind of non-public address `ip` is, or `None` for an ordinary global address.
+fn address_class(ip: IpAddr) -> Option<&'static str> {
+    match ip {
+        IpAddr::V4(v) if v.is_unspecified() => Some("unspecified (connects to this machine)"),
+        IpAddr::V4(v) if v.is_multicast() || v.is_broadcast() => Some("multicast or broadcast"),
+        IpAddr::V4(v) if v.is_loopback() => Some("this machine (loopback)"),
+        IpAddr::V4(v) if v.is_private() || v.is_link_local() || v.octets()[0] == 100 && (v.octets()[1] & 0xc0) == 64 => Some("a private or link-local address"),
+        IpAddr::V6(v) if v.is_unspecified() => Some("unspecified (connects to this machine)"),
+        IpAddr::V6(v) if v.is_multicast() => Some("multicast or broadcast"),
+        IpAddr::V6(v) if v.is_loopback() => Some("this machine (loopback)"),
+        IpAddr::V6(v) if (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xffc0) == 0xfe80 => Some("a private or link-local address"),
+        _ => None,
+    }
+}
+
 struct Connect {
     /// As the operator typed it.
     name: String,
@@ -138,6 +155,19 @@ impl NetProvider {
             }
             if addrs.iter().any(|a| a.port() != hp.port) {
                 return Err(format!("--allow-net={spec}: the resolver answered with another port"));
+            }
+            // The answer of a lookup comes from whoever runs the name's DNS: a public name that leads
+            // to this machine or the local network is worth a line (BA-IO2-09). A literal that is
+            // not a destination at all is reported even when typed.
+            let literal = hp.host.parse::<IpAddr>().is_ok();
+            let localhost = hp.host.eq_ignore_ascii_case("localhost") || hp.host.to_ascii_lowercase().ends_with(".localhost");
+            for a in &addrs {
+                match address_class(a.ip()) {
+                    Some(what @ ("unspecified (connects to this machine)" | "multicast or broadcast")) => warnings.push(format!("--allow-net={spec}: {} is {what}", a.ip())),
+                    Some("this machine (loopback)") if localhost => {}
+                    Some(what) if !literal => warnings.push(format!("--allow-net={spec}: `{}` resolved to {}, which is {what}", hp.host, a.ip())),
+                    _ => {}
+                }
             }
             if cs.iter().any(|c| c.name == *spec) {
                 return Err(format!("--allow-net={spec}: granted twice"));
@@ -202,6 +232,11 @@ impl CapabilityProvider for NetProvider {
 struct Conn {
     stream: TcpStream,
     last: Vec<u8>,
+    /// Made by `connect` (true) or by `accept` (false). The call, byte and connection budgets
+    /// protect the hosts the program connects to; a listener's connections are bounded by fuel,
+    /// the live-connection limit and the timeouts, so a peer cannot use up a budget that stops a
+    /// server (BA-IO2-01).
+    outgoing: bool,
 }
 
 struct Lis {
@@ -268,6 +303,7 @@ fn map_io(e: &std::io::Error) -> HostError {
 }
 
 impl NetCap {
+    /// One budgeted call: charged fuel and counted against the per-turn call limit.
     fn op(&mut self) -> Result<(), HostError> {
         self.ops += 1;
         self.fuel = self.fuel.saturating_add(OP_FUEL);
@@ -277,7 +313,23 @@ impl NetCap {
         Ok(())
     }
 
-    fn moved(&mut self, n: usize) -> Result<(), HostError> {
+    /// Whether a call on handle `h` counts against the budgets: everything except calls on a
+    /// listener and on an accepted connection (those are charged fuel only, see `Conn::outgoing`).
+    /// An unknown handle is budgeted, so junk calls still hit the per-turn limit.
+    fn budgeted(&self, name: &str, h: i32) -> bool {
+        match name {
+            "accept" | "local_port" => self.lis.get(h as u32).is_none(),
+            "recv" | "chunk" | "write" => self.conns.get(h as u32).is_none_or(|c| c.outgoing),
+            _ => true,
+        }
+    }
+
+    /// Counts `n` bytes moved: fuel always, the budgets only on an outgoing connection.
+    fn moved(&mut self, n: usize, outgoing: bool) -> Result<(), HostError> {
+        self.fuel = self.fuel.saturating_add(BYTE_FUEL.saturating_mul(n as u64));
+        if !outgoing {
+            return Ok(());
+        }
         self.bytes = self.bytes.saturating_add(n as u64);
         let total = self.bytes_moved.fetch_add(n as u64, Ordering::Relaxed).saturating_add(n as u64);
         if self.bytes > MAX_BYTES_PER_TURN || total > MAX_BYTES_PER_RUN {
@@ -288,8 +340,8 @@ impl NetCap {
 
     /// Whether `n` more bytes fit in the budgets, without counting them: checked BEFORE a read, so a
     /// refusal never comes after bytes were taken off the socket.
-    fn room_for(&self, n: usize) -> Result<(), HostError> {
-        if self.bytes.saturating_add(n as u64) > MAX_BYTES_PER_TURN || self.bytes_moved.load(Ordering::Relaxed).saturating_add(n as u64) > MAX_BYTES_PER_RUN {
+    fn room_for(&self, n: usize, outgoing: bool) -> Result<(), HostError> {
+        if outgoing && (self.bytes.saturating_add(n as u64) > MAX_BYTES_PER_TURN || self.bytes_moved.load(Ordering::Relaxed).saturating_add(n as u64) > MAX_BYTES_PER_RUN) {
             return Err(st(LIMIT));
         }
         Ok(())
@@ -353,7 +405,6 @@ impl NetCap {
                 Ok((s, _peer)) => {
                     let _ = s.set_nonblocking(false);
                     let _ = s.set_nodelay(true);
-                    self.new_conn()?;
                     return Ok(s);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::Interrupted => {
@@ -394,13 +445,19 @@ impl Capability for NetCap {
             }
             _ => {}
         }
-        self.op()?;
         let h = arg_i32(args, 0)?;
+        // freeing is never refused (a program at its budget must still be able to close), and
+        // calls on a listener or an accepted connection are charged fuel only (BA-IO2-01)
+        if matches!(name, "close" | "close_listener") || !self.budgeted(name, h) {
+            self.fuel = self.fuel.saturating_add(OP_FUEL);
+        } else {
+            self.op()?;
+        }
         match name {
             "connect" => {
                 let t = timeout_of(args, 1)?;
                 let s = self.connect(h, t)?;
-                Ok(Some(Value::I32(self.conns.insert(Conn { stream: s, last: Vec::new() }).ok_or_else(|| st(LIMIT))? as i32)))
+                Ok(Some(Value::I32(self.conns.insert(Conn { stream: s, last: Vec::new(), outgoing: true }).ok_or_else(|| st(LIMIT))? as i32)))
             }
             "listen" => {
                 let g = usize::try_from(h).ok().filter(|i| *i < self.listens.len()).ok_or_else(|| st(BAD_ARG))?;
@@ -426,13 +483,14 @@ impl Capability for NetCap {
             "accept" => {
                 let t = timeout_of(args, 1)?;
                 let s = self.accept(h as u32, t)?;
-                Ok(Some(Value::I32(self.conns.insert(Conn { stream: s, last: Vec::new() }).ok_or_else(|| st(LIMIT))? as i32)))
+                Ok(Some(Value::I32(self.conns.insert(Conn { stream: s, last: Vec::new(), outgoing: false }).ok_or_else(|| st(LIMIT))? as i32)))
             }
             "recv" => {
                 let max = arg_i32(args, 1)?;
                 let t = timeout_of(args, 2)?;
                 let max = usize::try_from(max).ok().filter(|m| (1..=MAX_CHUNK).contains(m)).ok_or_else(|| st(BAD_ARG))?;
-                self.room_for(max)?;
+                let outgoing = self.conns.get(h as u32).ok_or(HostError::Denied)?.outgoing;
+                self.room_for(max, outgoing)?;
                 let c = self.conns.get_mut(h as u32).ok_or(HostError::Denied)?;
                 c.stream.set_read_timeout(Some(t)).map_err(|e| map_io(&e))?;
                 let mut buf = vec![0u8; max];
@@ -446,7 +504,7 @@ impl Capability for NetCap {
                 buf.truncate(n);
                 c.last = buf;
                 // cannot fail: `room_for(max)` held and `n <= max`
-                self.moved(n)?;
+                self.moved(n, outgoing)?;
                 Ok(Some(Value::I32(n as i32)))
             }
             "chunk" => {
@@ -459,24 +517,38 @@ impl Capability for NetCap {
                 if data.len() > MAX_CHUNK {
                     return Err(st(BAD_ARG));
                 }
-                self.moved(data.len())?;
+                let outgoing = self.conns.get(h as u32).ok_or(HostError::Denied)?.outgoing;
+                self.moved(data.len(), outgoing)?;
                 let s = &mut self.conns.get_mut(h as u32).ok_or(HostError::Denied)?.stream;
                 let deadline = Instant::now() + t;
                 let mut rest = data;
-                while !rest.is_empty() {
+                let r = loop {
+                    if rest.is_empty() {
+                        break Ok(None);
+                    }
                     let left = deadline.saturating_duration_since(Instant::now());
                     if left.is_zero() {
-                        return Err(st(TIMED_OUT));
+                        break Err(st(TIMED_OUT));
                     }
-                    s.set_write_timeout(Some(left)).map_err(|e| map_io(&e))?;
+                    if let Err(e) = s.set_write_timeout(Some(left)) {
+                        break Err(map_io(&e));
+                    }
                     match s.write(rest) {
-                        Ok(0) => return Err(st(CLOSED)),
+                        Ok(0) => break Err(st(CLOSED)),
                         Ok(n) => rest = &rest[n..],
                         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                        Err(e) => return Err(map_io(&e)),
+                        Err(e) => break Err(map_io(&e)),
                     }
+                };
+                // Part of the data went out and the rest did not: the stream is now cut mid-message,
+                // and a program that retries would send the first part twice. "A timeout changes
+                // nothing" can no longer hold, so the connection is shut down and the answer is
+                // "closed" (BA-IO2-03).
+                if r.is_err() && rest.len() < data.len() {
+                    let _ = s.shutdown(std::net::Shutdown::Both);
+                    return Err(st(CLOSED));
                 }
-                Ok(None)
+                r
             }
             "close" => {
                 self.conns.remove(h as u32).ok_or(HostError::Denied)?;

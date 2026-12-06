@@ -115,12 +115,12 @@ fn without_a_grant_the_program_does_not_run_and_bad_grants_are_operator_errors()
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
     let t = text(&o);
     assert!(t.contains("OXS-E0400") && t.contains("host:proc@1") && t.contains("--allow-proc"), "{t}");
-    assert!(stdout(&o).is_empty(), "the program must not have run: {t}");
+    assert_eq!(stdout(&o), "", "the program must not have run: {t}");
     // the grants of the OTHER capabilities do not unlock it
     for flag in ["--allow-fs=.", "--allow-listen=127.0.0.1:9", "--allow-net=127.0.0.1:9"] {
         let o = oxi(&["run", "main.oxs", flag], &w);
         assert_eq!(o.status.code(), Some(2), "{flag}: {}", text(&o));
-        assert!(stdout(&o).is_empty(), "{flag}");
+        assert_eq!(stdout(&o), "", "{flag}");
     }
     // the program still checks and builds: the grant is the operator's, at run time
     assert_eq!(oxi(&["check", "main.oxs"], &w).status.code(), Some(0));
@@ -130,7 +130,7 @@ fn without_a_grant_the_program_does_not_run_and_bad_grants_are_operator_errors()
         let args: Vec<&str> = if bad.starts_with("--allow-proc") { vec!["run", "main.oxs", bad] } else { vec!["run", "main.oxs", "--allow-proc=/bin/true", bad] };
         let o = oxi(&args, &w);
         assert_eq!(o.status.code(), Some(2), "{bad}: {}", text(&o));
-        assert!(stdout(&o).is_empty(), "{bad}: {}", text(&o));
+        assert_eq!(stdout(&o), "", "{bad}: {}", text(&o));
     }
     let o = oxi(&["run", "main.oxs", &format!("--allow-proc={}", w.join("plain.txt").display())], &w);
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
@@ -143,7 +143,7 @@ fn a_manifest_cannot_grant_a_program() {
     std::fs::write(w.join("oxi.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2026\"\nneeds = [\"host:log@1\", \"host:proc@1\"]\n[grants]\nproc = [\"/bin/echo\"]\n[limits]\nfuel = 1000000\n").unwrap();
     let o = oxi(&["run"], &w);
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
-    assert!(stdout(&o).is_empty(), "{}", text(&o));
+    assert_eq!(stdout(&o), "", "{}", text(&o));
     let o = oxi(&["run", "--allow-proc=/bin/echo"], &w);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
 }
@@ -339,13 +339,13 @@ fn without_a_grant_the_program_does_not_run_and_bad_net_grants_are_operator_erro
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
     let t = text(&o);
     assert!(t.contains("OXS-E0400") && t.contains("host:net@1") && t.contains("--allow-net"), "{t}");
-    assert!(stdout(&o).is_empty(), "{t}");
+    assert_eq!(stdout(&o), "", "{t}");
     let o = oxi(&["run", "main.oxs", "--allow-proc=/bin/true", "--allow-fs=."], &w);
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
     for bad in ["--allow-net=", "--allow-net=host", "--allow-net=127.0.0.1:0", "--allow-net=127.0.0.1:70000", "--allow-net=a b:80", "--allow-net=http://x:80", "--allow-listen=localhost:80", "--allow-listen=127.0.0.1", "--allow-listen=127.0.0.1:0"] {
         let o = oxi(&["run", "main.oxs", bad], &w);
         assert_eq!(o.status.code(), Some(2), "{bad}: {}", text(&o));
-        assert!(stdout(&o).is_empty(), "{bad}: {}", text(&o));
+        assert_eq!(stdout(&o), "", "{bad}: {}", text(&o));
     }
     // only listening was granted: connecting by index 0 is refused by the host
     let o = oxi(&["run", "main.oxs", &format!("--allow-listen=127.0.0.1:{}", free_port())], &w);

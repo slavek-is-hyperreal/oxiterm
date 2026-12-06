@@ -31,8 +31,30 @@ struct Out {
     err: Vec<u8>,
 }
 
+/// The programs to grant. Where two of them are the same file (merged `/usr`, or a multi-call
+/// coreutils where `true`, `false` and `echo` are one binary chosen by argv[0]), the later one is
+/// granted as a private copy under the same base name: the provider refuses the same file twice,
+/// and argv[0] (the name as typed) still picks the right tool.
+fn distinct(progs: &[&str]) -> Vec<String> {
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let mut out = Vec::new();
+    for p in progs {
+        let canon = std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
+        if seen.contains(&canon) {
+            let base = std::path::Path::new(p).file_name().unwrap();
+            let copy = tmp("dup").join(base);
+            std::fs::copy(&canon, &copy).unwrap();
+            out.push(copy.to_str().unwrap().to_string());
+        } else {
+            seen.push(canon);
+            out.push((*p).to_string());
+        }
+    }
+    out
+}
+
 fn rig_with(progs: &[&str], cfg: ProcConfig) -> Rig {
-    let programs: Vec<String> = progs.iter().map(ToString::to_string).collect();
+    let programs = distinct(progs);
     let p = ProcProvider::new(&programs, cfg).unwrap();
     let itf = p.interface().clone();
     let cap = p.instantiate(&InstanceCtx { namespace: "t".into(), seed: 0x1234_5678 });
@@ -128,7 +150,9 @@ fn grants_are_absolute_regular_executable_and_unique() {
         assert!(e.contains(why), "{bad}: {e}");
     }
     assert!(ProcProvider::new(&[], c()).is_err());
-    assert!(ProcProvider::new(&["/bin/true".to_string(), "/usr/bin/true".to_string()], c()).is_err(), "the same file twice");
+    let twice = d.join("true-again");
+    std::os::unix::fs::symlink("/bin/true", &twice).unwrap();
+    assert!(ProcProvider::new(&["/bin/true".to_string(), twice.to_str().unwrap().to_string()], c()).is_err(), "the same file twice");
     assert!(oxiscript_hostio::parse_programs(&["/bin/true,,/bin/false".to_string()]).is_err());
     assert_eq!(oxiscript_hostio::parse_programs(&["/bin/true,/bin/false".to_string(), "/bin/echo".to_string()]).unwrap().len(), 3);
     // a symlink is resolved at start; the program sees the name as typed
@@ -148,7 +172,7 @@ fn meta_executors_and_loader_variables_are_warned_about() {
     }
     let w = ProcProvider::new(&["/bin/true".to_string()], cfg(5, 4, &["LD_PRELOAD"])).unwrap();
     assert!(w.warnings().iter().any(|m| m.contains("LD_PRELOAD")), "{:?}", w.warnings());
-    assert!(ProcProvider::new(&["/bin/true".to_string()], ProcConfig::default()).unwrap().warnings().is_empty());
+    assert_eq!(ProcProvider::new(&["/bin/true".to_string()], ProcConfig::default()).unwrap().warnings(), &[] as &[String]);
     for bad in ["", "1X", "A B", "A=B", "A-B"] {
         assert!(ProcConfig::new(5, 4, vec![bad.to_string()]).is_err(), "{bad}");
     }
@@ -165,7 +189,7 @@ fn exit_codes_and_output_are_returned() {
     assert_eq!((f.code, f.outcome), (1, 0));
     let e = r.go(2, &["hello", "wörld"], b"", 0).unwrap();
     assert_eq!(text(&e.out), "hello wörld\n");
-    assert!(e.err.is_empty());
+    assert_eq!(e.err, b"");
 }
 
 #[test]
