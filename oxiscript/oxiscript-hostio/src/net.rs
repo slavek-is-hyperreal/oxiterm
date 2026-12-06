@@ -126,13 +126,12 @@ impl NetProvider {
         let mut warnings = Vec::new();
         for spec in connects {
             let hp = parse_connect_grant(spec)?;
-            let addrs: Vec<SocketAddr> = match hp.host.parse::<IpAddr>() {
-                Ok(ip) => vec![norm(SocketAddr::new(ip, hp.port))],
-                Err(_) => {
-                    let mut v: Vec<SocketAddr> = resolve(&hp.host, hp.port).map_err(|e| format!("--allow-net={spec}: cannot resolve `{}` ({})", hp.host, e.kind()))?.into_iter().map(norm).collect();
-                    v.dedup();
-                    v
-                }
+            let addrs: Vec<SocketAddr> = if let Ok(ip) = hp.host.parse::<IpAddr>() {
+                vec![norm(SocketAddr::new(ip, hp.port))]
+            } else {
+                let mut v: Vec<SocketAddr> = resolve(&hp.host, hp.port).map_err(|e| format!("--allow-net={spec}: cannot resolve `{}` ({})", hp.host, e.kind()))?.into_iter().map(norm).collect();
+                v.dedup();
+                v
             };
             if addrs.is_empty() {
                 return Err(format!("--allow-net={spec}: `{}` resolved to no address", hp.host));
@@ -287,6 +286,15 @@ impl NetCap {
         Ok(())
     }
 
+    /// Whether `n` more bytes fit in the budgets, without counting them: checked BEFORE a read, so a
+    /// refusal never comes after bytes were taken off the socket.
+    fn room_for(&self, n: usize) -> Result<(), HostError> {
+        if self.bytes.saturating_add(n as u64) > MAX_BYTES_PER_TURN || self.bytes_moved.load(Ordering::Relaxed).saturating_add(n as u64) > MAX_BYTES_PER_RUN {
+            return Err(st(LIMIT));
+        }
+        Ok(())
+    }
+
     fn new_conn(&self) -> Result<(), HostError> {
         if self.conns_made.fetch_add(1, Ordering::Relaxed) >= MAX_CONNS_PER_RUN {
             return Err(st(LIMIT));
@@ -424,6 +432,7 @@ impl Capability for NetCap {
                 let max = arg_i32(args, 1)?;
                 let t = timeout_of(args, 2)?;
                 let max = usize::try_from(max).ok().filter(|m| (1..=MAX_CHUNK).contains(m)).ok_or_else(|| st(BAD_ARG))?;
+                self.room_for(max)?;
                 let c = self.conns.get_mut(h as u32).ok_or(HostError::Denied)?;
                 c.stream.set_read_timeout(Some(t)).map_err(|e| map_io(&e))?;
                 let mut buf = vec![0u8; max];
@@ -436,6 +445,7 @@ impl Capability for NetCap {
                 };
                 buf.truncate(n);
                 c.last = buf;
+                // cannot fail: `room_for(max)` held and `n <= max`
                 self.moved(n)?;
                 Ok(Some(Value::I32(n as i32)))
             }

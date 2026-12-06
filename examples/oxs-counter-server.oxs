@@ -154,7 +154,12 @@ function read_request(net: Net, conn: Conn): Result<Request, i32> {
   const body = fromUtf8(buf.slice(end + 4, need));
   switch (body.kind) {
     case "ok":
-      return Ok({ method: first[0], path: first[1], authorization: header_value(lines, "authorization:"), body: body.value });
+      return Ok({
+        method: first[0],
+        path: first[1],
+        authorization: header_value(lines, "authorization:"),
+        body: body.value,
+      });
     case "err":
       return Err(400);
   }
@@ -173,7 +178,12 @@ function same_secret(a: string, b: string): bool {
 }
 
 function reply(net: Net, conn: Conn, status: i32, reason: string, body: string): void {
-  const head = `HTTP/1.1 ${status} ${reason}\r\nContent-Type: application/json\r\nContent-Length: ${body.byteLength}\r\nConnection: close\r\n\r\n`;
+  const head = `HTTP/1.1 ${status} ${reason}\r
+Content-Type: application/json\r
+Content-Length: ${body.byteLength}\r
+Connection: close\r
+\r
+`;
   // a client that went away is not our problem
   net.write(conn, `${head}${body}`.bytes(), IO_MS);
 }

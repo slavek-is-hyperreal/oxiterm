@@ -1,7 +1,7 @@
 //! Stage 8.IO slice 2: `host:proc@1` and `host:net@1` through the real `oxi` binary, and the
 //! counter App Server written in OxiScript. Loopback and ephemeral ports only.
 #![cfg(unix)]
-#![allow(clippy::doc_markdown, clippy::too_many_lines, clippy::many_single_char_names, clippy::needless_pass_by_value)]
+#![allow(clippy::many_single_char_names, clippy::struct_field_names, clippy::cloned_ref_to_slice_refs, clippy::similar_names, clippy::doc_markdown, clippy::too_many_lines, clippy::needless_pass_by_value)]
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

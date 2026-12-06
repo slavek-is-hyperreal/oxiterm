@@ -1,7 +1,7 @@
 //! `host:net@1`: grants, pinned resolution, limits and escape attempts. Loopback and ephemeral
 //! ports only; nothing here touches the network (stage 8.IO slice 2).
 #![cfg(unix)]
-#![allow(clippy::doc_markdown, clippy::too_many_lines, clippy::cast_possible_wrap, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#![allow(clippy::many_single_char_names, clippy::struct_field_names, clippy::cloned_ref_to_slice_refs, clippy::similar_names, clippy::doc_markdown, clippy::too_many_lines, clippy::cast_possible_wrap, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 
 use oxiscript_abi::idl::Interface;
 use oxiscript_hostio::net::{MAX_CONNS, MAX_OPS_PER_TURN};
@@ -345,12 +345,8 @@ fn calls_per_turn_are_limited_and_refusals_cost_fuel() {
     assert_eq!(r.cap.take_fuel_cost(), 0);
     let mut refused = None;
     for i in 0..(MAX_OPS_PER_TURN + 5) {
-        if r.c("recv", &[Value::I32(7), Value::I32(1), Value::I32(1)]).is_ok() {
-            panic!("a forged handle read something");
-        }
-        if r.cap.take_fuel_cost() == 0 {
-            panic!("a refused call at {i} was free");
-        }
+        assert!(r.c("recv", &[Value::I32(7), Value::I32(1), Value::I32(1)]).is_err(), "a forged handle read something");
+        assert!(r.cap.take_fuel_cost() != 0, "a refused call at {i} was free");
         if matches!(r.c("connect", &[Value::I32(5), Value::I32(1)]), Err(HostError::Status(20))) {
             refused = Some(i);
             break;
@@ -475,4 +471,46 @@ fn an_accepted_connection_waits_for_late_data() {
     assert_eq!(r.read(c, 100, 2000).unwrap(), b"late");
     assert!(t.elapsed() >= Duration::from_millis(100), "the read did not wait: {:?}", t.elapsed());
     client.join().unwrap();
+}
+
+#[test]
+fn a_refused_read_never_takes_bytes_off_the_socket() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let p = grants(&[addr.to_string()], &[]);
+    let mut r = rig(&p);
+    let c = r.connect(0).unwrap();
+    let (peer, _) = l.accept().unwrap();
+    // use up the per-turn budget of 16 MiB with reads of 64 KiB each
+    let block = vec![9u8; 65536];
+    let sender = {
+        let mut peer2 = peer.try_clone().unwrap();
+        std::thread::spawn(move || {
+            for _ in 0..(16 * 16) {
+                peer2.write_all(&block).unwrap();
+            }
+            peer2.write_all(b"precious").unwrap();
+        })
+    };
+    // read until the per-turn budget refuses a read
+    let mut got: Vec<u8> = Vec::new();
+    loop {
+        match r.read(c, 65536, 2000) {
+            Ok(b) => got.extend(b),
+            Err(e) => {
+                assert_eq!(e, 20);
+                break;
+            }
+        }
+    }
+    assert!(got.len() <= 16 * 1024 * 1024);
+    // nothing was lost by the refusal: the next turn gets every remaining byte, in order
+    r.cap.begin_turn();
+    sender.join().unwrap();
+    while got.len() < 16 * 1024 * 1024 + 8 {
+        got.extend(r.read(c, 65536, 2000).unwrap());
+    }
+    assert_eq!(got.len(), 16 * 1024 * 1024 + 8);
+    assert!(got.starts_with(&[9u8; 16]) && got.ends_with(b"precious"));
+    assert!(got[..16 * 1024 * 1024].iter().all(|b| *b == 9));
 }

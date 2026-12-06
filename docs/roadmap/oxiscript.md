@@ -243,7 +243,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.Mem | todo | — | Small-memory measurements and positioning |
 | 8.S5 | in-progress | — | Shakedown and preview std |
 | 8.Self | todo | — | The OxiScript compiler written in OxiScript |
-| 8.IO | in-progress | — | Files, processes and network for programs (slice 1: clock and files) |
+| 8.IO | in-progress | — | Files, processes and network for programs (slices 1-2: clock, files, processes, TCP) |
 | 8.Lim | done | 2026-12-01, 15ac7d5 | Resource requests and unlimited fuel |
 | 8.Draw | done (BAD ACTOR round 2026-12-02, see docs/stages/8.Draw/bad-actor.md) | 2026-12-02, a3bef16 | `host:canvas@1`: drawing from OxiScript |
 | 8.Msg | todo | — | Translated compiler messages |

@@ -1,6 +1,6 @@
 //! `host:proc@1`: grants, argument handling, environment, limits and escape attempts (stage 8.IO slice 2).
 #![cfg(unix)]
-#![allow(clippy::doc_markdown, clippy::too_many_lines, clippy::cast_possible_wrap, clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::type_complexity)]
+#![allow(clippy::many_single_char_names, clippy::struct_field_names, clippy::cloned_ref_to_slice_refs, clippy::similar_names, clippy::doc_markdown, clippy::too_many_lines, clippy::cast_possible_wrap, clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::type_complexity)]
 
 use oxiscript_abi::idl::Interface;
 use oxiscript_hostio::{ProcConfig, ProcProvider};
