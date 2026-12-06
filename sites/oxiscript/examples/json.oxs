@@ -1,3 +1,4 @@
+import { Log } from "host:log";
 import { parse, stringify, getField, asInt, asString, jNull } from "std/json";
 
 export function summarizeUser(raw: string): Result<string, string> {
@@ -10,5 +11,15 @@ export function summarizeUser(raw: string): Result<string, string> {
       const name = asString(getField(res.value, "name") ?? jNull()) ?? "anon";
       return Ok(`${name}#${id}|${stringify(res.value)}`);
     }
+  }
+}
+
+export function main(log: Log): void {
+  const r = summarizeUser("{\"id\": 7, \"name\": \"Ada\"}");
+  switch (r.kind) {
+    case "ok":
+      log.write(2, r.value);
+    case "err":
+      log.write(4, "error");
   }
 }
