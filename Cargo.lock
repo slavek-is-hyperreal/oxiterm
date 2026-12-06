@@ -3661,6 +3661,7 @@ dependencies = [
  "clap",
  "oxiscript-abi",
  "oxiscript-check",
+ "oxiscript-hostio",
  "oxiscript-lower",
  "oxiscript-playground",
  "oxiscript-runtime",
@@ -3668,6 +3669,15 @@ dependencies = [
  "oxiscript-wasm",
  "serde_json",
  "toml",
+]
+
+[[package]]
+name = "oxiscript-hostio"
+version = "0.0.6"
+dependencies = [
+ "oxiscript-abi",
+ "oxiscript-runtime",
+ "rustix 1.1.6",
 ]
 
 [[package]]

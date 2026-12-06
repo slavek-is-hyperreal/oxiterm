@@ -1,0 +1,15 @@
+[package]
+name = "oxiscript-hostio"
+version = "0.0.6"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Native-only host capabilities for OxiScript programs run by `oxi run` (stage 8.IO): host:clock@1 and host:fs@1. Never linked into the playground, the browser bundle or OxiUI page scripts."
+
+[dependencies]
+oxiscript-abi = { path = "../oxiscript-abi" }
+oxiscript-runtime = { path = "../oxiscript-runtime" }
+
+# openat / fstatat / mkdirat / unlinkat / renameat without an unsafe line of our own. Apache-2.0 WITH
+# LLVM-exception OR Apache-2.0 OR MIT; already in the dependency tree.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }

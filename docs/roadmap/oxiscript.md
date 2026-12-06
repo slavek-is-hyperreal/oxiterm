@@ -243,7 +243,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.Mem | todo | — | Small-memory measurements and positioning |
 | 8.S5 | in-progress | — | Shakedown and preview std |
 | 8.Self | todo | — | The OxiScript compiler written in OxiScript |
-| 8.IO | todo | — | Files, processes and network for programs |
+| 8.IO | in-progress | — | Files, processes and network for programs (slice 1: clock and files) |
 | 8.Lim | done | 2026-12-01, 15ac7d5 | Resource requests and unlimited fuel |
 | 8.Draw | done (BAD ACTOR round 2026-12-02, see docs/stages/8.Draw/bad-actor.md) | 2026-12-02, a3bef16 | `host:canvas@1`: drawing from OxiScript |
 | 8.Msg | todo | — | Translated compiler messages |
@@ -686,12 +686,12 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - The companion idea of the same day, **a real TypeScript program ported to OxiScript and compared for speed**, lives in [8.Bench](#s-8-bench) part (2): the Are We Fast Yet suite, plus one real TS app (a 2D physics engine such as planck.js or matter-js, both MIT) in two categories: general code and data-parallel code (where SIMD/GPU from 8.3 should win).
 
 <a id="s-8-io"></a>
-#### 8.IO Files, processes and network for programs (todo; added 2026-12-01)
+#### 8.IO Files, processes and network for programs (in progress, slice 1 done on a branch; added 2026-12-01)
 
 - Why: today a program sees `host:log`, `host:state`, `host:ui`, `host:http` (client) and `host:storage`; real tools, App Servers written in OxiScript, the 8.S5 ports and [8.Self](#s-8-self) need files, processes and a server socket.
 - Scope: `host:fs@1` (read/write/list inside directories the runner grants, never outside: capability = a directory handle passed to `main`), `host:proc@1` (spawn only commands the runner allows, arguments as a list, no shell), `host:net@1` (listen on ports the runner allows, HTTP server helper), all through `main` parameters and `needs`; `oxi run --allow-fs=DIR --allow-net=PORT ...` grants; never available to OxiUI page scripts or the playground.
 - Gate: path escapes (`..`, symlinks, absolute paths) refused; ungranted capability = compile-time `needs` error and run-time refusal; an App Server for the counter demo written in OxiScript; BAD ACTOR (Opus).
-- Depends on: [8.Lim](#s-8-lim). Status: todo.
+- Depends on: [8.Lim](#s-8-lim). Status: in progress. Slice 1 (`host:clock@1`, `host:fs@1`, `oxi run --allow-fs`) is on branch `io-slice1`, waiting for the lead's merge and the BAD ACTOR round: [slice note](../stages/8.IO/slice1.md). Open: `host:proc`, `host:net`, the counter-demo App Server, the D-50 millisecond budget.
 
 <a id="s-8-lim"></a>
 #### 8.Lim Resource requests and unlimited fuel (done 2026-12-01, 15ac7d5; owner 2026-11-30, D-44)

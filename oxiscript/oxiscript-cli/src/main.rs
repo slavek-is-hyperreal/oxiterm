@@ -114,6 +114,12 @@ enum Cmd {
         /// Print run statistics (such as fuel used) on stderr.
         #[arg(short, long)]
         verbose: bool,
+        /// Grant a directory to the program's `host:fs@1` (repeatable, at most 16): `DIR`, `DIR:ro` (read-only) or `NAME=DIR[:ro]`. The program sees only relative paths below it (never `..`, absolute paths or symlinks that lead out). Without this flag a program that imports `host:fs` is not run.
+        #[arg(long = "allow-fs", value_name = "DIR[:ro]")]
+        allow_fs: Vec<String>,
+        /// Largest file `host:fs@1` reads or grows a file to, in MiB (default 64, at most 4096).
+        #[arg(long, value_name = "MIB", default_value_t = 64)]
+        fs_max_file_mib: u64,
     },
     /// Compile a program to a Wasm module (default entry: main.oxs; default output: <name>.wasm).
     Build {
@@ -150,8 +156,8 @@ fn main() {
         Cmd::Fmt { paths, check, stdin } => fmtcmd::run(&fmtcmd::Args { paths, check, stdin }),
         Cmd::Explain { code } => explain::run(&code),
         Cmd::New { name, template } => newcmd::run(&name, &template),
-        Cmd::Run { file, fuel, allow_unlimited, limits_mode, max_memory, time_limit, target, frames, canvas_out, verbose } => runcmd::run(&runcmd::Args { file, fuel, output: None, build: false, target, allow_unlimited, limits_mode, max_memory, time_limit, frames, canvas_out, verbose }),
-        Cmd::Build { file, output, target } => runcmd::run(&runcmd::Args { file, fuel: None, output, build: true, target, allow_unlimited: false, limits_mode: "refuse".into(), max_memory: None, time_limit: None, frames: 0, canvas_out: None, verbose: false }),
+        Cmd::Run { file, fuel, allow_unlimited, limits_mode, max_memory, time_limit, target, frames, canvas_out, verbose, allow_fs, fs_max_file_mib } => runcmd::run(&runcmd::Args { file, fuel, output: None, build: false, target, allow_unlimited, limits_mode, max_memory, time_limit, frames, canvas_out, verbose, allow_fs, fs_max_file_mib }),
+        Cmd::Build { file, output, target } => runcmd::run(&runcmd::Args { file, fuel: None, output, build: true, target, allow_unlimited: false, limits_mode: "refuse".into(), max_memory: None, time_limit: None, frames: 0, canvas_out: None, verbose: false, allow_fs: Vec::new(), fs_max_file_mib: 64 }),
         Cmd::Test { paths, seed, cases, fuel, json } => testcmd::run(&testcmd::Args { paths, seed, cases, fuel, json }),
     };
     std::process::exit(code);

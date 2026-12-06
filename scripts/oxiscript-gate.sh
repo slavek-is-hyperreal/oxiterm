@@ -26,7 +26,7 @@ else
   unset OXI_FUZZ_SEED
 fi
 
-CRATES=(oxiscript-syntax oxiscript-abi oxiscript-canvas oxiscript-ir oxiscript-rc oxiscript-runtime
+CRATES=(oxiscript-syntax oxiscript-abi oxiscript-canvas oxiscript-hostio oxiscript-ir oxiscript-rc oxiscript-runtime
         oxiscript-check oxiscript-wasm oxiscript-lower oxiscript-cli oxiscript-playground)
 FAILED=()
 step() { # name, command...

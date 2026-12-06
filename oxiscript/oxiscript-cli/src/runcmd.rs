@@ -36,6 +36,9 @@ pub struct Args {
     pub canvas_out: Option<PathBuf>,
     /// `run`: print run statistics (fuel used) on stderr.
     pub verbose: bool,
+    /// `run`: `--allow-fs` grants for `host:fs@1` (stage 8.IO).
+    pub allow_fs: Vec<String>,
+    pub fs_max_file_mib: u64,
 }
 
 /// Plain-English reason for a stop id from the runtime.
@@ -89,6 +92,28 @@ fn emit(to_err: bool, line: &str) -> Sink {
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Sink::Closed,
         Err(e) => Sink::Failed(e.to_string()),
     }
+}
+
+/// The `host:fs` provider, a one-line description of the grants and the warnings about them.
+type FsGrant = (std::sync::Arc<dyn oxiscript_runtime::CapabilityProvider>, String, Vec<String>);
+
+/// The `host:fs` provider for the operator's `--allow-fs` grants, a one-line description of them
+/// and the warnings about them (a read-only grant inside a read-write one).
+#[cfg(unix)]
+fn fs_provider(specs: &[String], max_file_mib: u64) -> Result<FsGrant, String> {
+    if !(1..=4096).contains(&max_file_mib) {
+        return Err("--fs-max-file-mib must be between 1 and 4096".to_string());
+    }
+    let grants: Result<Vec<_>, String> = specs.iter().map(|s| oxiscript_hostio::parse_grant(s)).collect();
+    let p = oxiscript_hostio::FsProvider::new(&grants?, max_file_mib)?;
+    let what = p.describe().join(", ");
+    let warnings = p.warnings().to_vec();
+    Ok((std::sync::Arc::new(p), what, warnings))
+}
+
+#[cfg(not(unix))]
+fn fs_provider(_specs: &[String], _max_file_mib: u64) -> Result<FsGrant, String> {
+    Err("--allow-fs is not supported on this platform".to_string())
 }
 
 pub fn run(a: &Args) -> i32 {
@@ -189,9 +214,29 @@ pub fn run(a: &Args) -> i32 {
     }
     cfg.wall_micros = a.time_limit.map(|s| s.min(86_400).saturating_mul(1_000_000));
     // The wall clock is needed whenever unlimited fuel could be granted (the timer is what stops a
-    // runaway loop); plain `oxi run` stays clockless and deterministic.
+    // runaway loop); plain `oxi run` runs without the runtime's timer, so fuel alone decides where a
+    // program stops. (The program-visible `host:clock@1` below is separate: a program that reads
+    // it is not reproducible.)
     cfg.use_clock = unlimited || a.allow_unlimited;
     // the loader's own notices (partial grant, unlimited fuel) are printed as they happen, before the program starts
+    // Native-only capabilities (stage 8.IO). The clock is always there (a program that reads it is not
+    // reproducible: documented); the file system only for directories the operator names.
+    cfg.extra_providers.push(std::sync::Arc::new(oxiscript_hostio::ClockProvider::new()));
+    if !a.allow_fs.is_empty() {
+        match fs_provider(&a.allow_fs, a.fs_max_file_mib) {
+            Ok((p, what, warnings)) => {
+                project::note(format!("host:fs granted: {}", sanitize_terminal(&what)));
+                for w in &warnings {
+                    errln!("warning: {}", sanitize_terminal(w));
+                }
+                cfg.extra_providers.push(p);
+            }
+            Err(e) => {
+                errln!("error: {}", sanitize_terminal(&e));
+                return EXIT_FATAL;
+            }
+        }
+    }
     cfg.on_notice = Some(std::sync::Arc::new(|line: &str| errln!("{}", sanitize_terminal(line))));
     let (report, canvas) = run_wasm_cfg_canvas(&wasm, &cfg, a.frames, DEFAULT_CANVAS);
 
@@ -233,7 +278,7 @@ pub fn run(a: &Args) -> i32 {
             0
         }
         Some(s) if s.reason == "rejected" => {
-            let _ = emit(true, &format!("error: {} (`oxi run` provides host:log@1, host:state@1 and host:canvas@1; use `oxi build` for other interfaces)", sanitize_terminal(&s.detail)));
+            let _ = emit(true, &format!("error: {} (`oxi run` provides host:log@1, host:state@1, host:canvas@1 and host:clock@1, and host:fs@1 only with `--allow-fs=DIR`; use `oxi build` for other interfaces)", sanitize_terminal(&s.detail)));
             EXIT_FATAL
         }
         Some(s) if s.reason == "limits_refused" => {
