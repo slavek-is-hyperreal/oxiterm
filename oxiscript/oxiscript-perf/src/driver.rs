@@ -22,7 +22,7 @@ pub enum Engine {
     Native,
     Node,
     C,
-    /// wasm -> w2c2 -> C -> cc -O2, runtime checks on (trap parity with wasmi). Wall time only: no fuel.
+    /// wasm -> w2c2 -> C -> cc (default -O3 -flto), runtime checks on (trap parity with wasmi). Wall time only: no fuel.
     W2c2,
     /// Same without `W2C2_RUNTIME_CHECKS` (memory/table/call checks off): the speed ceiling, unsafe for untrusted code.
     W2c2Unchecked,
@@ -275,25 +275,27 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
     let node_ok = which("node", "--version");
     let gcc_ok = which("gcc", "--version");
     let w2c2_tc = oxiscript_native::Toolchain::discover();
+    let native_opts = oxiscript_native::BuildOptions::default();
+    let native_lto = if native_opts.lto { " -flto" } else { "" };
     let mut engines: Vec<Engine> = vec![];
     let mut notes: Vec<(String, String)> = vec![];
     for e in Engine::ALL {
-        let (ok, note) = match e {
-            Engine::Wasmi | Engine::Native => (true, "built in"),
-            Engine::WasmiNoFuel => (true, "built in, wasmi without fuel metering (cost of metering, D-50)"),
-            Engine::Wasmtime => (cfg!(feature = "wasmtime"), if cfg!(feature = "wasmtime") { "wasmtime crate" } else { "unavailable: built with --no-default-features" }),
+        let (ok, note): (bool, String) = match e {
+            Engine::Wasmi | Engine::Native => (true, "built in".into()),
+            Engine::WasmiNoFuel => (true, "built in, wasmi without fuel metering (cost of metering, D-50)".into()),
+            Engine::Wasmtime => (cfg!(feature = "wasmtime"), if cfg!(feature = "wasmtime") { "wasmtime crate".into() } else { "unavailable: built with --no-default-features".into() }),
             Engine::W2c2 | Engine::W2c2Unchecked => match &w2c2_tc {
-                Ok(_) => (true, "w2c2 + cc -O2 (wall time only, no fuel)"),
-                Err(_) => (false, "unavailable: w2c2 toolchain not found (scripts/w2c2/fetch.sh, OXI_W2C2_SRC)"),
+                Ok(_) => (true, format!("w2c2 -f {} + cc -O{}{native_lto} (wall time only, no fuel)", native_opts.split, native_opts.opt)),
+                Err(_) => (false, "unavailable: w2c2 toolchain not found (scripts/w2c2/fetch.sh, OXI_W2C2_SRC)".into()),
             },
-            Engine::Node => (node_ok, if node_ok { "node on PATH" } else { "unavailable: node not found" }),
-            Engine::C => (gcc_ok, if gcc_ok { "gcc on PATH" } else { "unavailable: gcc not found" }),
+            Engine::Node => (node_ok, if node_ok { "node on PATH".into() } else { "unavailable: node not found".into() }),
+            Engine::C => (gcc_ok, if gcc_ok { "gcc on PATH".into() } else { "unavailable: gcc not found".into() }),
         };
         let wanted = cfg.only_engines.is_empty() || cfg.only_engines.iter().any(|x| x == e.id());
         if ok && wanted {
             engines.push(e);
         }
-        notes.push((e.id().to_string(), if wanted { note.to_string() } else { "not selected".into() }));
+        notes.push((e.id().to_string(), if wanted { note } else { "not selected".into() }));
     }
 
     let manifest_path = cfg.out.join("manifest.json");
@@ -337,9 +339,11 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
                 if !engines.contains(&e) {
                     continue;
                 }
-                let o = oxiscript_native::BuildOptions { opt: "2".into(), checks: e == Engine::W2c2, ..Default::default() };
+                let o = oxiscript_native::BuildOptions { checks: e == Engine::W2c2, ..oxiscript_native::BuildOptions::default() };
                 let exe = oxiscript_native::build_exe(tc, &wasm, &o).map_err(|er| format!("{}: {er}", w.id))?;
-                emit(json!({ "kind": "artifact", "benchmark": w.id, "engine": e.id(), "artifact": "executable", "artifact_bytes": exe.bytes, "compile_ms_median": exe.build_ms, "compile_note": "w2c2 + cc -O2 -ffp-contract=off + link, one build (time recorded at the original build when cached); the same .wasm as wasmi; the executable includes the Rust host library (debug or release as built), so its size is not the program size" }))?;
+                let lto = if o.lto { " -flto" } else { "" };
+                let compile_note = format!("w2c2 -f {} + cc -O{}{lto} -ffp-contract=off + link, one build (time recorded at the original build when cached); the same .wasm as wasmi; the executable includes the Rust host library (debug or release as built), so its size is not the program size", o.split, o.opt);
+                emit(json!({ "kind": "artifact", "benchmark": w.id, "engine": e.id(), "artifact": "executable", "artifact_bytes": exe.bytes, "compile_ms_median": exe.build_ms, "compile_note": compile_note }))?;
                 w2c2_bins[k] = Some(exe.path);
             }
         }

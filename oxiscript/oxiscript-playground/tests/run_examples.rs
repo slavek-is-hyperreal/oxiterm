@@ -42,6 +42,10 @@ fn every_example_runs_with_expected_output() {
         ("turtle", &[]),
         ("ball", &[]),
         ("pong", &[]),
+        // 0.0.6 tour: struct comparison (D-57), std/json, std/regex
+        ("equality", &["p === q: true", "p === r: false"]),
+        ("json", &["Ada#7|{\"id\":7,\"name\":\"Ada\"}"]),
+        ("regex", &["06/12/2026"]),
     ];
     for (name, expect) in want {
         assert_eq!(lines(&example(name)), *expect, "{name}");

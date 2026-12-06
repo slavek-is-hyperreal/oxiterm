@@ -668,7 +668,9 @@
             "items": [
               "Analysator, formator et examinator typorum (idem codex quem supra adhibes, in WebAssembly compilatus).",
               "Index stabilis codicum errorum, quisque cum explicatione et saepe cum remedio mechanico.",
-              "Interfacies facultatum hospitis (`log`, `state`), quas programmata per moduli `host:` important.",
+              "Bibliotheca norma in ipso OxiScript scripta: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, et ab 0.0.6 `std/date`, `std/csv`, `std/json`, `std/regex` (tempore lineari, ita ut nullum exemplar programma suspendat), `std/encoding`, `std/random` et `std/js`. Interfacies facultatum hospitis (`log`, `state`) per moduli `host:` importantur.",
+              "**Structuras comparare (0.0.6).** `struct Point implements Eq` compilatorem comparationem per singula membra scribere iubet.",
+              "**Leges ut probationes (0.0.6).** `oxi test` quamque `law` probat in datis generatis et errorem ad minimum exemplum contrarium reducit.",
               "**Programmata currere.** Curre programma compilat et in pervagatore currit, in opere separato, cum termino instructionum (combustibilis) et termino temporis quinque secundorum; `log`, `state` et `canvas` praesto sunt (`state` in memoria unius cursus manet; programma quod `host:canvas` importat in tabula sub exitu pingit). Exitus apparet cum programma sistit.",
               "**Pingere.** `host:canvas` programmatis tabulam bidimensionalem parvam dat, una rasterizatione numerorum integrorum pictam, itaque idem programma eandem imaginem reddit. Palaestra testudinem, pilam resilientem et Pong per se ludentem habet.",
               "**Facultates petere.** Programma scribere potest quantum combustibilis et memoriae egeat (`@limits` in `main`, aut `[limits]` in `oxi.toml`); qui currit decernit. Palaestra fines suos servat et maiorem petitionem recusat."
@@ -682,7 +684,7 @@
             "t": "ul",
             "items": [
               "**Fines Curre.** Aliae interfaces hospitis (ut `host:ui`) in palaestra non praesto sunt, et nihil inter cursus neque inter renovationes paginae servatur.",
-              "Bibliotheca communis, fasciculi, servus linguae, instrumenta. Omnia destinata, nihil paratum."
+              "Fasciculi, processus et rete pro programmatis (gradus 8.IO, in aedificatione), sarcinae, minister linguae et machinae ut tabulae ESP32. Omnia proposita, nihil adhuc paratum."
             ]
           },
           {
@@ -898,11 +900,47 @@
           },
           {
             "t": "p",
-            "x": "Lex est proprietas quam programma servare debet. Hodie leges analysantur et typis examinantur; eas ut probationes currere destinatum est, demonstrare postea."
+            "x": "Lex est proprietas quam programma servare debet. Ab 0.0.6 `oxi test` leges in datis generatis probat; demonstratio postea venit."
           },
           {
             "t": "code",
             "oxs": "laws"
+          },
+          {
+            "t": "h2",
+            "x": "Structuras comparare"
+          },
+          {
+            "t": "p",
+            "x": "`implements Eq` compilatorem comparationem per singula membra scribere iubet."
+          },
+          {
+            "t": "code",
+            "oxs": "equality"
+          },
+          {
+            "t": "h2",
+            "x": "Bibliotheca norma: JSON"
+          },
+          {
+            "t": "p",
+            "x": "`std/json` stricte secundum RFC 8259 legit."
+          },
+          {
+            "t": "code",
+            "oxs": "json"
+          },
+          {
+            "t": "h2",
+            "x": "Bibliotheca norma: expressiones regulares"
+          },
+          {
+            "t": "p",
+            "x": "`std/regex` tempore lineari currit."
+          },
+          {
+            "t": "code",
+            "oxs": "regex"
           },
           {
             "t": "links",

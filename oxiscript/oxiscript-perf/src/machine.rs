@@ -141,16 +141,20 @@ pub fn build_manifest(info: &RunInfo, start: &Value) -> Value {
             "node": { "version": tool_version("node", &["--version"]), "v8": tool_version("node", &["-p", "process.versions.v8"]), "flags": "" },
             "gcc": { "version": tool_version("gcc", &["--version"]), "flags": format!("-O2 -ffp-contract=off -DNDEBUG{}", float_suffix()) },
             "w2c2": match oxiscript_native::Toolchain::discover() {
-                Ok(t) => json!({
-                    "status": "available",
-                    "commit": t.w2c2_commit,
-                    "translator": t.w2c2.display().to_string(),
-                    "cc": t.cc,
-                    "cc_version": tool_version(&t.cc, &["--version"]),
-                    "flags": format!("cc -O2 -ffp-contract=off -fno-strict-aliasing{}, -DW2C2_RUNTIME_CHECKS=1 for oxiscript-w2c2 (not for -unchecked); w2c2 -f 150", float_suffix()),
-                    "host_lib": t.host_lib.display().to_string(),
-                    "fuel": false,
-                }),
+                Ok(t) => {
+                    let o = oxiscript_native::BuildOptions::default();
+                    let lto = if o.lto { " -flto" } else { "" };
+                    json!({
+                        "status": "available",
+                        "commit": t.w2c2_commit,
+                        "translator": t.w2c2.display().to_string(),
+                        "cc": t.cc,
+                        "cc_version": tool_version(&t.cc, &["--version"]),
+                        "flags": format!("cc -O{}{lto} -ffp-contract=off -fno-strict-aliasing{}, -DW2C2_RUNTIME_CHECKS=1 for oxiscript-w2c2 (not for -unchecked); w2c2 -f {}", o.opt, float_suffix(), o.split),
+                        "host_lib": t.host_lib.display().to_string(),
+                        "fuel": false,
+                    })
+                }
                 Err(e) => json!({ "status": format!("unavailable: {e}") }),
             },
         },
