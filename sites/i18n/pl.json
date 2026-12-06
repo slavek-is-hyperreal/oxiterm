@@ -668,7 +668,9 @@
             "items": [
               "Parser, formater i sprawdzanie typów (ten sam kod, którego używasz powyżej, skompilowany do WebAssembly).",
               "Rejestr stałych kodów błędów, każdy z wyjaśnieniem i często z mechaniczną poprawką.",
-              "Biblioteka standardowa (`std/math`, `std/string`, `std/array`, `std/result`, `std/collections`) i interfejsy możliwości hosta (`log`, `state`), które programy importują przez moduły `host:`.",
+              "Biblioteka standardowa napisana w samym OxiScript: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, a od 0.0.6 także `std/date`, `std/csv`, `std/json`, `std/regex` (czas liniowy, więc żaden wzorzec nie zawiesi programu), `std/encoding` (base64, hex, UTF-16), `std/random` (z ziarnem, te same liczby na każdym celu) i `std/js` (pomoce do przenoszenia kodu z JavaScriptu). Interfejsy możliwości hosta (`log`, `state`) importuje się przez moduły `host:`.",
+              "**Porównywanie struktur (0.0.6).** `struct Point implements Eq` sprawia, że kompilator sam pisze porównanie pole po polu, więc `a === b` działa dla tego typu; dla innych struktur `===` nadal jest błędem, więc koszt głębokiego porównania widać w typie.",
+              "**Prawa jako testy (0.0.6).** `oxi test` uruchamia każde `law` jako test własności: sam wymyśla dane, także brzegowe (zero, MIN/MAX, NaN, pusty tekst, wielobajtowy UTF-8), i upraszcza błąd do najmniejszego kontrprzykładu. Na razie z wiersza poleceń, jeszcze nie w placu zabaw.",
               "**Uruchamianie programów.** Uruchom kompiluje program i uruchamia go w przeglądarce, w osobnym wątku, z limitem instrukcji (paliwa) i limitem czasu 5 sekund; dostępne są `log`, `state` i `canvas` (`state` żyje w pamięci przez jedno uruchomienie; program importujący `host:canvas` rysuje na płótnie pod wynikiem). Wynik pojawia się, gdy program się zatrzyma.",
               "**Rysowanie.** `host:canvas` daje programom małe płótno 2D rysowane jednym rasteryzerem na samych liczbach całkowitych, więc ten sam program daje ten sam obraz. Plac zabaw ma żółwia, odbijającą się piłkę i Ponga, który gra sam ze sobą.",
               "**Prośba o zasoby.** Program może zapisać, ile paliwa i pamięci potrzebuje (`@limits` na `main` albo `[limits]` w `oxi.toml`); decyduje ten, kto go uruchamia. Plac zabaw zachowuje własne limity i odrzuca większą prośbę."
@@ -682,7 +684,7 @@
             "t": "ul",
             "items": [
               "**Ograniczenia Uruchom.** Inne interfejsy hosta (np. `host:ui`) nie są dostępne na placu zabaw, a nic nie jest zachowywane między uruchomieniami ani przeładowaniami strony.",
-              "Pakiety, serwer języka i urządzenia, np. płytki ESP32. Wszystko planowane, nic gotowe."
+              "Pliki, procesy i sieć dla programów (etap 8.IO, w budowie), pakiety, serwer języka i urządzenia takie jak płytki ESP32. Wszystko zaplanowane, nic jeszcze nie jest gotowe."
             ]
           },
           {
@@ -898,11 +900,47 @@
           },
           {
             "t": "p",
-            "x": "Prawo to własność, którą program musi zachować. Dziś prawa są parsowane i sprawdzane typami; uruchamianie ich jako testów jest planowane, dowodzenie dopiero później."
+            "x": "Prawo to właściwość, której program musi dotrzymać. Od 0.0.6 `oxi test` uruchamia prawa jako testy na wygenerowanych danych i upraszcza błąd do najmniejszego kontrprzykładu; dowodzenie praw jest zaplanowane na później."
           },
           {
             "t": "code",
             "oxs": "laws"
+          },
+          {
+            "t": "h2",
+            "x": "Porównywanie struktur"
+          },
+          {
+            "t": "p",
+            "x": "`implements Eq` prosi kompilator o napisanie porównania pole po polu; bez tego `===` na strukturze jest błędem."
+          },
+          {
+            "t": "code",
+            "oxs": "equality"
+          },
+          {
+            "t": "h2",
+            "x": "Biblioteka standardowa: JSON"
+          },
+          {
+            "t": "p",
+            "x": "`std/json` czyta ściśle według RFC 8259, rozdziela liczby całkowite i zmiennoprzecinkowe bez utraty dokładności i podaje wiersz i kolumnę błędu."
+          },
+          {
+            "t": "code",
+            "oxs": "json"
+          },
+          {
+            "t": "h2",
+            "x": "Biblioteka standardowa: wyrażenia regularne"
+          },
+          {
+            "t": "p",
+            "x": "`std/regex` działa w czasie liniowym, więc żaden wzorzec nie zawiesi programu. Grupy nazwane i funkcja w `replaceAllWith` działają tak, jak można się spodziewać."
+          },
+          {
+            "t": "code",
+            "oxs": "regex"
           },
           {
             "t": "links",
