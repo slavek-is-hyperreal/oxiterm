@@ -479,8 +479,10 @@ entry:
     }
 }
 
+/// 8.Perf.2b: rule R5 is gone. A cycle-capable class goes through the same rules R1-R4 as every
+/// other type: the last-use move `retain; store; release` of an owned value is a plain move.
 #[test]
-fn pass_keeps_moves_of_cycle_capable_types() {
+fn pass_moves_cycle_capable_types_like_any_other() {
     let m = ir(r#"oxiir 1
 module "t"
 type N = struct { next: ref N? }
@@ -493,8 +495,130 @@ entry:
 }
 "#);
     let mut o = m.clone();
+    let st = oxiscript_ir::opt::optimize(&mut o, 1);
+    assert_eq!(st.funcs_skipped, 0, "{st:?}");
+    assert_eq!(
+        oxiscript_ir::opt::count_rc(&o),
+        (0, 0),
+        "{}",
+        oxiscript_ir::print_module(&o)
+    );
+    assert!(oxiscript_ir::opt::check_module(&o).is_empty());
+}
+
+/// A borrow pair around a pure read of a class value goes; one around a call stays.
+#[test]
+fn pass_removes_class_borrow_pair_without_barrier_and_keeps_it_across_a_call() {
+    let m = ir(r#"oxiir 1
+module "t"
+type N = struct { next: ref N?, v: i32 }
+func @touch(%n: ref N) -> void {
+entry:
+  ret
+}
+func @keep(%o: ref N) -> i32 {
+entry:
+  %a: ref N? = getfield N.next %o
+  retain %a
+  %z: i32 = const 0
+  release %a
+  ret %z
+}
+func @barrier(%o: ref N) -> i32 {
+entry:
+  %a: ref N? = getfield N.next %o
+  retain %a
+  %b: ref N = unopt %a
+  call @touch(%b)
+  release %a
+  %z: i32 = const 0
+  ret %z
+}
+"#);
+    let mut o = m.clone();
+    let st = oxiscript_ir::opt::optimize(&mut o, 1);
+    assert_eq!(st.funcs_skipped, 0, "{st:?}");
+    assert!(oxiscript_ir::opt::check_module(&o).is_empty());
+    assert_eq!(
+        oxiscript_ir::opt::count_rc(&o),
+        (1, 1),
+        "first pair removed, the one around the call kept:
+{}",
+        oxiscript_ir::print_module(&o)
+    );
+}
+
+/// NEGATIVE: the pair protects `%a`, a borrowed field of `%o`, against the overwrite of that very
+/// field by a managed store: it must stay (the store drops the last reference to `%a`).
+#[test]
+fn pass_keeps_class_borrow_pair_across_a_managed_store_that_can_drop_it() {
+    let m = ir(r#"oxiir 1
+module "t"
+type N = struct { next: ref N?, v: i32 }
+func @f(%o: ref N, %other: ref N?) -> i32 {
+entry:
+  %a: ref N? = getfield N.next %o
+  retain %a
+  retain %other
+  setfield N.next %o, %other
+  %b: ref N = unopt %a
+  %v: i32 = getfield N.v %b
+  release %a
+  ret %v
+}
+"#);
+    let mut o = m.clone();
     oxiscript_ir::opt::optimize(&mut o, 1);
-    assert_eq!(oxiscript_ir::opt::count_rc(&o), (1, 1));
+    let text = oxiscript_ir::print_module(&o);
+    assert!(oxiscript_ir::opt::check_module(&o).is_empty(), "{text}");
+    assert_eq!(text.matches("retain %a").count(), 1, "{text}");
+    assert_eq!(text.matches("release %a").count(), 1, "{text}");
+}
+
+/// NEGATIVE (escape): a value that is stored into another object and used afterwards keeps its
+/// pair: the store consumes the only owned count, the later read would be a borrow without one.
+#[test]
+fn pass_keeps_class_pair_when_the_value_escapes_into_a_field_and_is_used_after() {
+    let m = ir(r#"oxiir 1
+module "t"
+type N = struct { next: ref N?, v: i32 }
+func @f(%o: ref N, %x: own ref N) -> i32 {
+entry:
+  retain %x
+  %xo: ref N? = opt %x
+  setfield N.next %o, %xo
+  %v: i32 = getfield N.v %x
+  release %x
+  ret %v
+}
+"#);
+    let mut o = m.clone();
+    oxiscript_ir::opt::optimize(&mut o, 1);
+    let text = oxiscript_ir::print_module(&o);
+    assert!(oxiscript_ir::opt::check_module(&o).is_empty(), "{text}");
+    assert_eq!(oxiscript_ir::opt::count_rc(&o), (1, 1), "{text}");
+}
+
+/// NEGATIVE (escape into an array): same shape with `array.push`.
+#[test]
+fn pass_keeps_class_pair_when_the_value_escapes_into_an_array_and_is_used_after() {
+    let m = ir(r#"oxiir 1
+module "t"
+type N = struct { next: ref N?, v: i32 }
+func @f(%arr: [ref N], %x: own ref N) -> i32 {
+entry:
+  retain %x
+  array.push %arr, %x
+  %v: i32 = getfield N.v %x
+  release %x
+  ret %v
+}
+"#);
+    let mut o = m.clone();
+    oxiscript_ir::opt::optimize(&mut o, 1);
+    let text = oxiscript_ir::print_module(&o);
+    assert!(oxiscript_ir::opt::check_module(&o).is_empty(), "{text}");
+    assert_eq!(oxiscript_ir::opt::count_rc(&o), (1, 1), "{text}");
 }
 
 #[test]

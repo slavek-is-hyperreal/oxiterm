@@ -306,7 +306,49 @@ fn new_slab() -> u32 {
         dl_free(p, SLAB_REQ);
     }
     // SAFETY: single-threaded; power-of-two alignment.
-    unsafe { (*addr_of_mut!(DL)).malloc(SLAB_REQ as usize, SLAB_SIZE as usize) as usize as u32 }
+    let q = unsafe {
+        (*addr_of_mut!(DL)).malloc(SLAB_REQ as usize, SLAB_SIZE as usize) as usize as u32
+    };
+    if q != 0 {
+        return q;
+    }
+    new_slab_from_free_chunks()
+}
+
+/// Upper bound of unaligned chunks `new_slab_from_free_chunks` sets aside while it looks for an aligned one.
+const SLAB_SEARCH: u32 = 64;
+
+/// Last resort of `new_slab` when the heap cannot grow (8.Perf.2b). Slabs that became empty went
+/// back to `dlmalloc` as aligned 4096-byte chunks, but the plain request above hands out the first
+/// chunk of that size, which may be an unaligned one (it is freed again and comes back first every
+/// time), and an aligned request needs more than one chunk of room. So a heap full of free,
+/// aligned slabs could still fail the allocation although memory was available. Here unaligned
+/// chunks are held (not freed) until an aligned one turns up, then all held chunks go back.
+#[cold]
+#[inline(never)]
+fn new_slab_from_free_chunks() -> u32 {
+    let mut held = 0u32; // chain through the first word of each held chunk
+    let mut found = 0u32;
+    let mut tries = 0;
+    while tries < SLAB_SEARCH {
+        let p = dl_malloc(SLAB_REQ);
+        if p == 0 {
+            break;
+        }
+        if p & (SLAB_SIZE - 1) == 0 {
+            found = p;
+            break;
+        }
+        st(p, held);
+        held = p;
+        tries += 1;
+    }
+    while held != 0 {
+        let nx = ld(held);
+        dl_free(held, SLAB_REQ);
+        held = nx;
+    }
+    found
 }
 
 #[cold]
