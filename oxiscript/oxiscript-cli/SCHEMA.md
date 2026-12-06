@@ -4,8 +4,8 @@
 
 | Code | Meaning |
 |---|---|
-| 0 | success (`check`: no errors, warnings allowed; `fmt --check`: nothing would change) |
-| 1 | findings: errors reported by `check`, a syntax error in `fmt`, or `fmt --check` would change a file |
+| 0 | success (`check`: no errors, warnings allowed; `fmt --check`: nothing would change; `test`: all testable laws pass) |
+| 1 | findings: errors reported by `check`, a syntax error in `fmt`, `fmt --check` would change a file, or `test` found a failing law (`OXS-L0001`) or check/compile error |
 | 2 | usage, I/O or configuration error (missing path, unreadable or broken `oxi.toml` / `idl/*.idl`, unknown code, bad `new` arguments) |
 | 3 | reserved (it once meant "not merged yet"); never reused |
 | 4 | `run` only: the program started and stopped on a trap (integer overflow, bounds, division by zero, out of fuel, stack overflow, ...) |
@@ -121,3 +121,76 @@ Both type-check the entry (default `main.oxs`) exactly like `oxi check` (errors:
 * Resource requests (stage 8.Lim): the program's `@limits` / `[limits]` request is compared with the host policy of `oxi run`: the maxima are `--fuel N` (default 10000000; also the most a program may ask for), `--max-memory MIB` (default 16; the operator's memory maximum in both directions: it bounds a program's request and the memory of a program that asks for nothing; 0 is a usage error) and the default pump budget; `--limits-mode refuse|grant-less|grant` says what happens above them (default `refuse`: nothing runs, stderr names the requested and the allowed value, `OXS-E0432`, exit 2; `grant-less` runs with the maximum and prints `warning[OXS-W0430]`; `grant` runs with the maximum). `--fuel` of 2^50 or more is treated like `unlimited`. `--fuel unlimited` switches the instruction budget off for the run and `--allow-unlimited` lets a program's own `fuel: "unlimited"` request be granted (without either, unlimited is refused); either prints a start-up `notice:` on stderr, starts a wall clock and ends a runaway program after `--time-limit SECONDS` (default 60) per call with exit 4. Time and memory limits always stay.
 * Note: the JSON `"version"` field always reflects `CARGO_PKG_VERSION` and advances with releases (`docs/oxiscript/VERSIONING.md`).
 * `${x}` and `x.toString()` with an `f32`/`f64` give the shortest round-trip text (`0.1`, `1e21`, `NaN`, `-0`; exact rule in `docs/oxiscript/grammar.md` 1.2). Only the test-only Stub runtime traps as "unreachable" there; `oxi run` and `oxi build` use the linked runtime.
+
+## `oxi test [paths] [--seed N] [--cases N] [--fuel N] [--json]`
+
+Runs every `law` declaration in the target `.oxs` files (default `.`, walked the same way as `oxi check`) as a property-based test in `oxiscript-runtime` (wasmi), with no host capabilities required (`laws` are pure).
+
+* `--seed N` sets the deterministic PRNG seed (default `20261204`); failing runs print the seed and a reproduction command.
+* `--cases N` sets how many passing cases (satisfying any `when` precondition) to run per law (default `100`; `0` is exit `2`). Laws with 0 parameters run 1 case.
+* `--fuel N` sets the instruction fuel limit per case evaluation (default `10000000`, matching `oxi run`; `0` is exit `2`).
+* Parameter values are generated deterministically by type: integers with `MIN`/`MAX`/`0`/`-1`/`1` boundaries, `f32`/`f64` with `NaN`/`+0`/`-0`/`+Infinity`/`-Infinity`/denormals, `bool`, UTF-8 `string`s (including empty and multibyte sequences), `enum`s, `T | null`, `struct`s, discriminated `union`s, and arrays `T[]`.
+* On failure (`false` or a runtime trap such as `overflow`, `bounds`, `out_of_fuel`), `oxi test` shrinks the counterexample (numbers toward `0`, strings and arrays shorter, struct/union fields recursively), prints the shrunk counterexample and reproduction command, and emits `OXS-L0001` (exit `1`). Generic laws and laws with unsupported parameter types (classes) are skipped (`"status": "skipped"`); a law parameter whose type holds a function is `OXS-E0125`. The reproduction command carries `--fuel` when it differs from the default, and shrinking keeps the kind of failure (a `false` counterexample never turns into an overflow trap). A law that ran fewer than `--cases` cases because its `when` precondition discarded the inputs (or that was not tested at all) gets the warning `OXS-L0003`; warnings do not change the exit code. Generated inputs are bounded (4096 value nodes per argument list, the encoded arguments at most 4096 bytes): a law whose smallest possible input is larger is skipped at once with `OXS-L0003`.
+
+### `--json` document (schema 1)
+
+```json
+{
+  "schema": 1,
+  "tool": "oxi",
+  "version": "0.0.5",
+  "ok": false,
+  "fatal": null,
+  "seed": 20261204,
+  "cases": 100,
+  "fuel": 10000000,
+  "files": ["main.oxs"],
+  "summary": {
+    "laws": 2,
+    "passed": 1,
+    "failed": 1,
+    "skipped": 0,
+    "errors": 1,
+    "warnings": 0
+  },
+  "laws": [
+    {
+      "name": "positive_square",
+      "file": "main.oxs",
+      "status": "passed",
+      "cases_run": 100,
+      "cases_discarded": 0,
+      "seed": 20261204,
+      "shrink_steps": 0,
+      "counterexample": null
+    },
+    {
+      "name": "bad_add",
+      "file": "main.oxs",
+      "status": "failed",
+      "cases_run": 1,
+      "cases_discarded": 0,
+      "seed": 20261204,
+      "shrink_steps": 2,
+      "reproduce": "oxi test main.oxs --seed 20261204 --cases 100",
+      "counterexample": {
+        "args": [{ "name": "a", "type": "i32", "value": "0" }],
+        "reason": "false",
+        "trap": null
+      }
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "OXS-L0001",
+      "severity": "error",
+      "message": "law `bad_add` fails for a = 0",
+      "file": "main.oxs",
+      "range": { "start": { "...": 0 }, "end": { "...": 0 } },
+      "fixes": [{ "title": "reproduce with `oxi test main.oxs --seed 20261204 --cases 100`", "applicability": "advice", "edits": [] }]
+    }
+  ]
+}
+```
+
+`diagnostics[]` uses the same shape as `oxi check --json` (including check/lowering errors if a file does not compile, and optional `notes` when non-empty). `fatal` is set (and exit is `2`) on missing paths, invalid `--cases`/`--fuel`, or broken `oxi.toml` / IDL files.

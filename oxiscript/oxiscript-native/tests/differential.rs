@@ -116,6 +116,28 @@ fn arithmetic_and_traps() {
     eprintln!("arithmetic_and_traps: {} scripts, {traps} traps compared", scripts.len());
 }
 
+/// x87 excess precision (32-bit x86 gcc without SSE flags): the intermediate of `a * b / b` or `a * b * c` lives in an 80-bit
+/// register with a 15-bit exponent, so 1e308 * 10 / 10 stays 1e308 instead of overflowing to infinity and 1e-200 * 1e-200 * 1e200
+/// stays 1e-200 instead of underflowing to 0. WebAssembly (wasmi) is IEEE double at every step. Found on the Eee PC
+/// (2026-12-05): AWFY Mandelbrot gave 255 natively and 191 under wasmi. Run on a 32-bit x86 machine to cover the regression;
+/// on 64-bit hosts it passes trivially.
+const IEEE_STEPS: &str = r#"
+@host export function mulDiv(a: f64, b: f64): f64 { return a * b / b; }
+@host export function mulMul(a: f64, b: f64, c: f64): f64 { return a * b * c; }
+@host export function sumDiff(a: f64, b: f64): f64 { return (a + b) - a; }
+export function main(): void {}
+"#;
+
+#[test]
+fn float_steps_are_ieee_double_not_x87() {
+    let scripts = vec![
+        script(&[("mulDiv", vec![Arg::f64(1e308), Arg::f64(10.0)])]),
+        script(&[("mulMul", vec![Arg::f64(1e-200), Arg::f64(1e-200), Arg::f64(1e200)])]),
+        script(&[("sumDiff", vec![Arg::f64(1e16), Arg::f64(1.0)]), ("sumDiff", vec![Arg::f64(0.1), Arg::f64(1e-20)])]),
+    ];
+    one(IEEE_STEPS, &scripts);
+}
+
 const FLOAT_TEXT: &str = r#"
 import { Log } from "host:log";
 export function main(log: Log): void {

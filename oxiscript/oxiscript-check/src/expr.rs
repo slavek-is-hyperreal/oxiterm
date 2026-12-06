@@ -42,42 +42,89 @@ impl<'a> Checker<'a> {
 
     /// Representation-preserving subtyping (used inside function types).
     pub fn sub_norepr(&mut self, a: Ty, b: Ty) -> bool {
+        let mut memo = HashMap::new();
+        let mut steps = 0usize;
+        self.sub_norepr_dag(a, b, &mut memo, &mut steps)
+    }
+
+    fn sub_norepr_dag(
+        &mut self,
+        a: Ty,
+        b: Ty,
+        memo: &mut HashMap<(Ty, Ty), bool>,
+        steps: &mut usize,
+    ) -> bool {
         if a == b || a == ERROR || b == ERROR || a == NEVER {
             return true;
         }
-        match (self.tys.kind(a).clone(), self.tys.kind(b).clone()) {
-            (TyKind::Nullable(x), TyKind::Nullable(y)) => self.sub_norepr(x, y),
-            (_, TyKind::Nullable(y)) if self.is_managed(a) => self.sub_norepr(a, y),
+        if let Some(&r) = memo.get(&(a, b)) {
+            return r;
+        }
+        if !self.tys.charge_step(steps) {
+            return false;
+        }
+        let res = match (self.tys.kind(a).clone(), self.tys.kind(b).clone()) {
+            (TyKind::Nullable(x), TyKind::Nullable(y)) => self.sub_norepr_dag(x, y, memo, steps),
+            (_, TyKind::Nullable(y)) if self.is_managed(a) => self.sub_norepr_dag(a, y, memo, steps),
             _ => {
                 if let (Some(ua), Some(ub)) = (self.union_view(a), self.union_view(b)) {
-                    return ua.0 == ub.0 && ua.1 == ub.1 && ua.2 & !ub.2 == 0;
+                    ua.0 == ub.0 && ua.1 == ub.1 && ua.2 & !ub.2 == 0
+                } else {
+                    false
                 }
-                false
             }
-        }
+        };
+        memo.insert((a, b), res);
+        res
     }
 
     pub fn assignable(&mut self, from: Ty, to: Ty) -> bool {
+        let mut memo = HashMap::new();
+        let mut steps = 0usize;
+        self.assignable_dag(from, to, &mut memo, &mut steps)
+    }
+
+    fn assignable_dag(
+        &mut self,
+        from: Ty,
+        to: Ty,
+        memo: &mut HashMap<(Ty, Ty), bool>,
+        steps: &mut usize,
+    ) -> bool {
         if from == to || from == ERROR || to == ERROR || from == NEVER {
             return true;
         }
+        if let Some(&r) = memo.get(&(from, to)) {
+            return r;
+        }
+        if !self.tys.charge_step(steps) {
+            return false;
+        }
         let (fk, tk) = (self.tys.kind(from).clone(), self.tys.kind(to).clone());
-        match (&fk, &tk) {
+        let res = match (&fk, &tk) {
             (TyKind::Null, TyKind::Nullable(_)) => true,
-            (TyKind::Nullable(a), TyKind::Nullable(b)) => self.assignable(*a, *b),
-            (_, TyKind::Nullable(b)) if !matches!(fk, TyKind::Null | TyKind::Nullable(_)) => self.assignable(from, *b),
+            (TyKind::Nullable(a), TyKind::Nullable(b)) => self.assignable_dag(*a, *b, memo, steps),
+            (_, TyKind::Nullable(b)) if !matches!(fk, TyKind::Null | TyKind::Nullable(_)) => {
+                self.assignable_dag(from, *b, memo, steps)
+            }
             (TyKind::Fn(pa, ra), TyKind::Fn(pb, rb)) => {
                 pa.len() == pb.len()
-                    && pa.iter().zip(pb.iter()).all(|(x, y)| self.sub_norepr(*y, *x))
-                    && self.sub_norepr(*ra, *rb)
+                    && pa
+                        .iter()
+                        .zip(pb.iter())
+                        .all(|(x, y)| self.sub_norepr_dag(*y, *x, memo, steps))
+                    && self.sub_norepr_dag(*ra, *rb, memo, steps)
             }
             _ => {
                 if let (Some(ua), Some(ub)) = (self.union_view(from), self.union_view(to)) {
-                    return ua.0 == ub.0 && ua.1 == ub.1 && ua.2 & !ub.2 == 0;
+                    ua.0 == ub.0 && ua.1 == ub.1 && ua.2 & !ub.2 == 0
+                } else {
+                    false
                 }
-                false
             }
-        }
+        };
+        memo.insert((from, to), res);
+        res
     }
 
     /// A `never` operand (a call that does not return, a path narrowed to `never` in unreachable code) where a
@@ -396,7 +443,7 @@ impl<'a> Checker<'a> {
         for l in laws {
             if self.eff.get(&l).is_some_and(|r| r.mask & 0x18 != 0) {
                 let sp = self.defs[l.0 as usize].info.span;
-                self.err("OXS-E0125", sp, &[("detail", "a law cannot mutate arrays or objects or call interface-bound methods (their effects are unknown)")]);
+                self.err("OXS-E0125", sp, &[("detail", "a law cannot mutate arrays or objects, call interface-bound methods or call function values that come from module state, fields or elements (their effects are unknown)")]);
             }
             let edges = self.eff.get(&l).map(|r| r.edges.clone()).unwrap_or_default();
             for (c, span) in edges {
@@ -405,9 +452,102 @@ impl<'a> Checker<'a> {
                     self.err(
                         "OXS-E0125",
                         span,
-                        &[("detail", &format!("a law may only call pure functions; `{n}` uses host capabilities, module-level state, mutates arrays or objects, or calls interface-bound methods"))],
+                        &[("detail", &format!("a law may only call pure functions; `{n}` uses host capabilities, module-level state, mutates arrays or objects, or calls interface-bound methods or function values of unknown origin"))],
                     );
                 }
+            }
+        }
+    }
+
+    /// A write (or a `mutating` call) whose receiver chain contains an index or a class-typed member base is visible
+    /// to every alias of that array or object: record the heap effect (laws must be pure).
+    pub fn note_write_through(&mut self, t: &'a Expr) {
+        let mut cur: &Expr = t;
+        let mut depth = 0;
+        loop {
+            depth += 1;
+            match &strip_paren(cur).kind {
+                ExprKind::Index { .. } => {
+                    self.note_effect(8);
+                    break;
+                }
+                ExprKind::Member { obj, .. } => {
+                    let o = strip_paren(obj);
+                    let ot = self.memo.get(&o.id).copied().or_else(|| self.mods[self.cm].out.expr_ty.get(o.id.0 as usize).copied());
+                    if ot.is_none_or(|x| matches!(self.tys.kind(self.non_null(x)), TyKind::Adt(d, _) if self.kind_of(*d) != DefKind::Struct)) {
+                        self.note_effect(8);
+                        break;
+                    }
+                    cur = obj;
+                }
+                _ => break,
+            }
+            if depth > 64 {
+                self.note_effect(8);
+                break;
+            }
+        }
+    }
+
+    /// Does a value of this type hold a function (directly, in an array, a nullable, a record field or a union variant)?
+    pub fn ty_has_fn(&mut self, t: Ty) -> bool {
+        let mut seen = HashSet::new();
+        self.ty_has_fn_in(t, &mut seen)
+    }
+
+    fn ty_has_fn_in(&mut self, t: Ty, seen: &mut HashSet<Ty>) -> bool {
+        if !seen.insert(t) {
+            return false;
+        }
+        match self.tys.kind(t).clone() {
+            TyKind::Fn(..) => true,
+            TyKind::Array(i) | TyKind::Nullable(i) => self.ty_has_fn_in(i, seen),
+            TyKind::Variants(u, args, _) => {
+                let ut = self.tys.adt(u, &args);
+                self.ty_has_fn_in(ut, seen)
+            }
+            TyKind::Adt(d, args) => {
+                if args.iter().any(|a| self.ty_has_fn_in(*a, seen)) {
+                    return true;
+                }
+                let mut fields: Vec<Ty> = Vec::new();
+                match self.kind_of(d) {
+                    DefKind::Struct | DefKind::Class => {
+                        self.ensure_record(d);
+                        fields.extend(self.records.get(&d).iter().flat_map(|r| r.fields.iter().map(|f| f.ty)));
+                    }
+                    DefKind::Union => {
+                        self.ensure_union(d);
+                        let vs: Vec<DefId> = self.unions.get(&d).map(|u| u.variants.iter().map(|v| v.def).collect()).unwrap_or_default();
+                        for v in vs {
+                            self.ensure_variant(v);
+                            fields.extend(self.records.get(&v).iter().flat_map(|r| r.fields.iter().map(|f| f.ty)));
+                        }
+                    }
+                    DefKind::Variant { union: Some(u), .. } => {
+                        let ut = self.tys.adt(u, &[]);
+                        return self.ty_has_fn_in(ut, seen);
+                    }
+                    _ => {}
+                }
+                fields.into_iter().any(|f| self.ty_has_fn_in(f, seen))
+            }
+            _ => false,
+        }
+    }
+
+    /// Reading a module-level `let` (also through a namespace import) is a state effect.
+    pub fn note_mutable_global_read(&mut self, d: DefId, span: Span) {
+        self.note_global_read(crate::inst::GKey::Global(d), span);
+        let gty = self.globals.get(&d).map(|g| g.ty);
+        if gty.is_some_and(|t| self.ty_has_fn(t)) {
+            // the function values were built by the module initialiser, whose effects are attributed to nobody
+            self.note_effect(16);
+        }
+        if self.globals.get(&d).is_some_and(|g| g.mutable) {
+            self.note_effect(2);
+            if self.in_law() {
+                self.err("OXS-E0125", span, &[("detail", "a law cannot read module-level `let` state")]);
             }
         }
     }
@@ -572,7 +712,25 @@ impl<'a> Checker<'a> {
     fn ident(&mut self, e: &'a Expr, id: &'a Ident) -> Ty {
         match self.lookup(&id.name) {
             None => {
-                self.err("OXS-E0300", id.span, &[("name", &id.name)]);
+                let mods = crate::std_lib::std_modules_for_fn(&id.name);
+                if mods.is_empty() {
+                    self.err("OXS-E0300", id.span, &[("name", &id.name)]);
+                } else {
+                    let from = mods
+                        .iter()
+                        .map(|m| format!("\"{m}\""))
+                        .collect::<Vec<_>>()
+                        .join(" or ");
+                    self.err_fix(
+                        "OXS-E0300",
+                        id.span,
+                        &[("name", &id.name)],
+                        Some(Fix {
+                            title: format!("Import `{}` from the standard library: `import {{ {} }} from {from};`", id.name, id.name),
+                            edits: Vec::new(),
+                        }),
+                    );
+                }
                 ERROR
             }
             Some(Binding::Local(l)) => self.use_local(e.id, l, id.span),
@@ -608,19 +766,17 @@ impl<'a> Checker<'a> {
                     return ERROR;
                 }
                 self.set_res(e.id, Res::Def(d));
+                // a function used as a value may be called anywhere it flows to: its effects belong to the referrer
+                if self.fnctx.last().is_some_and(|c| c.def.is_some()) {
+                    self.note_call(d, e.span);
+                }
                 let ps: Vec<Ty> = sig.params.iter().map(|p| p.ty).collect();
                 self.tys.func(&ps, sig.ret)
             }
             DefKind::Global => {
                 self.ensure_global(d);
                 self.set_res(e.id, Res::Def(d));
-                self.note_global_read(crate::inst::GKey::Global(d), e.span);
-                if self.globals.get(&d).is_some_and(|g| g.mutable) {
-                    self.note_effect(2);
-                    if self.in_law() {
-                        self.err("OXS-E0125", e.span, &[("detail", "a law cannot read module-level `let` state")]);
-                    }
-                }
+                self.note_mutable_global_read(d, e.span);
                 self.globals.get(&d).map_or(ERROR, |g| g.ty)
             }
             DefKind::Struct | DefKind::Class | DefKind::Enum | DefKind::Union | DefKind::Variant { .. } | DefKind::Interface | DefKind::Alias | DefKind::Host | DefKind::Handle => {
@@ -1060,13 +1216,106 @@ impl<'a> Checker<'a> {
         if l == NULL || r == NULL {
             return nullish(l, &lk) && nullish(r, &rk) || (l == NULL && nullish(r, &rk)) || (r == NULL && nullish(l, &lk));
         }
+        if let (Some((u1, a1, _)), Some((u2, a2, _))) = (self.union_view(ln), self.union_view(rn)) {
+            if u1 != u2 || a1 != a2 {
+                return false;
+            }
+            self.ensure_union(u1);
+            return self.unions.get(&u1).is_some_and(|s| s.wants_eq);
+        }
         if ln != rn {
             return false;
         }
-        match self.tys.kind(ln) {
+        match self.tys.kind(ln).clone() {
             TyKind::Num(_) | TyKind::Bool | TyKind::Str => true,
-            TyKind::Adt(d, _) => matches!(self.kind_of(*d), DefKind::Enum | DefKind::Class),
+            TyKind::Adt(d, _) => match self.kind_of(d) {
+                DefKind::Enum | DefKind::Class => true,
+                DefKind::Struct => {
+                    self.ensure_record(d);
+                    self.records.get(&d).is_some_and(|rec| rec.wants_eq)
+                }
+                _ => false,
+            },
+            TyKind::Param(p) => {
+                let pt = self.tys.mk(TyKind::Param(p));
+                self.prelude_eq_of(pt).is_some_and(|eq| self.satisfies(pt, eq).is_ok())
+            }
             _ => false,
+        }
+    }
+
+    /// `===` / `!==` and the derived `equals()` / `hash()` on a type that implements `Eq` / `Hash` may run user-written
+    /// `equals` / `hash` methods: directly (a struct with its own `equals`) or through the derived ones of fields,
+    /// array elements and union variants, or, inside a generic body, through a type parameter's bound. Record them as
+    /// calls (an unknown callee for a type parameter) so the law purity check (`OXS-E0125`) and the initialisation-order
+    /// check see them (BAD ACTOR release 0.0.6, REL-01: a law comparing values whose `equals` writes module state passed).
+    pub fn note_eq_calls(&mut self, t: Ty, span: Span, hash: bool) {
+        let mut seen: HashSet<Ty> = HashSet::new();
+        let mut steps = 0usize;
+        self.note_eq_calls_in(t, span, hash, true, &mut seen, &mut steps);
+    }
+
+    fn note_eq_calls_in(&mut self, t: Ty, span: Span, hash: bool, top: bool, seen: &mut HashSet<Ty>, steps: &mut usize) {
+        const MAX_EQ_WALK: usize = 10_000;
+        if !seen.insert(t) {
+            return;
+        }
+        *steps += 1;
+        if *steps > MAX_EQ_WALK {
+            // too large to follow: treat as an unknown callee (conservative)
+            self.note_effect(16);
+            return;
+        }
+        let method = if hash { "hash" } else { "equals" };
+        match self.tys.kind(t).clone() {
+            TyKind::Param(_) => self.note_effect(16),
+            TyKind::Array(e) | TyKind::Nullable(e) => self.note_eq_calls_in(e, span, hash, false, seen, steps),
+            TyKind::Adt(d, args) if self.kind_of(d) == DefKind::Struct || self.kind_of(d) == DefKind::Class => {
+                let is_class = self.kind_of(d) == DefKind::Class;
+                // `===` on a class is identity; inside a derived equals/hash a class field uses its own method if any
+                if is_class && top {
+                    return;
+                }
+                self.ensure_record(d);
+                let Some(rec) = self.records.get(&d).cloned() else { return };
+                if let Some((_, md)) = rec.methods.iter().find(|(n, _)| n == method) {
+                    self.note_call(*md, span);
+                    return;
+                }
+                let derived = if hash { rec.derived_hash } else { rec.derived_eq };
+                if is_class || !derived {
+                    return;
+                }
+                let tps = self.defs[d.0 as usize].info.tparams.clone();
+                let map: Vec<(ParamId, Ty)> = tps.into_iter().zip(args.iter().copied()).collect();
+                for f in rec.fields.iter().filter(|f| !f.is_static) {
+                    let fty = self.tys.subst(f.ty, &map);
+                    self.note_eq_calls_in(fty, span, hash, false, seen, steps);
+                }
+            }
+            TyKind::Adt(..) | TyKind::Variants(..) => {
+                let Some((u, uargs, _)) = self.union_view(t) else { return };
+                self.ensure_union(u);
+                let Some(sig) = self.unions.get(&u).cloned() else { return };
+                let derived = if hash { sig.derived_hash } else { sig.derived_eq };
+                if !derived {
+                    return;
+                }
+                let utps = self.defs[u.0 as usize].info.tparams.clone();
+                let umap: Vec<(ParamId, Ty)> = utps.into_iter().zip(uargs.iter().copied()).collect();
+                for v in &sig.variants {
+                    self.ensure_variant(v.def);
+                    let Some(vrec) = self.records.get(&v.def).cloned() else { continue };
+                    let vtps = self.defs[v.def.0 as usize].info.tparams.clone();
+                    let vmap: Vec<(ParamId, Ty)> = vtps.into_iter().zip(v.args.iter().copied()).collect();
+                    for f in vrec.fields.iter().filter(|f| !f.is_static) {
+                        let fty = self.tys.subst(f.ty, &vmap);
+                        let fty = self.tys.subst(fty, &umap);
+                        self.note_eq_calls_in(fty, span, hash, false, seen, steps);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1388,8 +1637,13 @@ impl<'a> Checker<'a> {
         }
         if !self.eq_ok(lt, rt) && !self.null_vs_plain_ok(lt, rt, lhs, rhs) {
             let (sl, sr) = (self.show(lt), self.show(rt));
-            self.err("OXS-E0110", e.span, &[("op", Self::op_str(op)), ("lhs", &sl), ("rhs", &sr)]);
+            let fix = self.eq_mismatch_fix(lt, rt);
+            self.err_fix("OXS-E0110", e.span, &[("op", Self::op_str(op)), ("lhs", &sl), ("rhs", &sr)], fix);
             return unconditional;
+        }
+        if lt != NULL && rt != NULL {
+            let t = self.non_null(lt);
+            self.note_eq_calls(t, e.span, false);
         }
         // narrowing: `x === null` and `p.kind === "lit"`
         let mut tf = self.flow.clone();
@@ -1443,6 +1697,89 @@ impl<'a> Checker<'a> {
             }
         }
         if op == BinOp::Eq { (tf, ff) } else { (ff, tf) }
+    }
+
+    fn eq_mismatch_fix(&mut self, l: Ty, r: Ty) -> Option<Fix> {
+        let (ln, rn) = (self.non_null(l), self.non_null(r));
+        if let (Some((u1, a1, _)), Some((u2, a2, _))) = (self.union_view(ln), self.union_view(rn)) {
+            if u1 == u2 && a1 == a2 {
+                self.ensure_union(u1);
+                if self.unions.get(&u1).is_some_and(|s| !s.wants_eq) {
+                    return self.add_implements_eq_fix(u1);
+                }
+            }
+            return None;
+        }
+        if ln != rn {
+            return None;
+        }
+        match self.tys.kind(ln).clone() {
+            TyKind::Adt(d, _) if self.kind_of(d) == DefKind::Struct => {
+                self.ensure_record(d);
+                if self.records.get(&d).is_some_and(|rec| !rec.wants_eq) {
+                    return self.add_implements_eq_fix(d);
+                }
+                None
+            }
+            TyKind::Array(_) => Some(Fix {
+                title: "Use `equals(a, b)` from `\"std/array\"` to compare arrays element by element.".into(),
+                edits: Vec::new(),
+            }),
+            _ => None,
+        }
+    }
+
+    fn add_implements_eq_fix(&self, d: DefId) -> Option<Fix> {
+        let name = self.def_name(d);
+        let Ast::Item(item) = self.defs[d.0 as usize].ast else { return None };
+        let title = format!("Add `implements Eq` to `{name}` for structural equality");
+        match &item.kind {
+            ItemKind::Record(r) => {
+                let file = r.name.span.file;
+                let src = self.srcs.get(file.0 as usize).copied()?;
+                if let Some(last) = r.implements.last() {
+                    let at = Span::new(file, last.span.hi, last.span.hi);
+                    return Some(Fix::insert(title, at, ", Eq"));
+                }
+                let start = r.name.span.hi as usize;
+                let end = (item.span.hi as usize).min(src.len());
+                let slice = src.get(start..end)?;
+                let mut depth = 0u32;
+                let mut brace_rel = None;
+                for (i, ch) in slice.char_indices() {
+                    match ch {
+                        '<' => depth += 1,
+                        '>' => depth = depth.saturating_sub(1),
+                        '{' if depth == 0 => {
+                            brace_rel = Some(i);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                let brace_pos = start + brace_rel?;
+                let pos = src[..brace_pos].trim_end_matches(|c: char| c.is_ascii_whitespace()).len();
+                let at = Span::new(file, pos as u32, pos as u32);
+                Some(Fix::insert(title, at, " implements Eq"))
+            }
+            ItemKind::TypeAlias(a) => {
+                let file = a.name.span.file;
+                let src = self.srcs.get(file.0 as usize).copied()?;
+                if let Some(last) = a.implements.last() {
+                    let at = Span::new(file, last.span.hi, last.span.hi);
+                    return Some(Fix::insert(title, at, ", Eq"));
+                }
+                let start = a.name.span.hi as usize;
+                let end = (a.ty.span.lo as usize).min(src.len());
+                let slice = src.get(start..end)?;
+                let eq_rel = slice.rfind('=')?;
+                let eq_pos = start + eq_rel;
+                let pos = src[..eq_pos].trim_end_matches(|c: char| c.is_ascii_whitespace()).len();
+                let at = Span::new(file, pos as u32, pos as u32);
+                Some(Fix::insert(title, at, " implements Eq"))
+            }
+            _ => None,
+        }
     }
 
     /// The narrowing path of an already checked expression, if it has one.
@@ -1662,33 +1999,7 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 self.check_place_mutable(t)?;
-                // writing through an array or a class reference is visible to every alias (laws must be pure):
-                // any link of the receiver chain that is an index, or a class-typed member base, counts
-                let mut cur: &Expr = t;
-                let mut depth = 0;
-                loop {
-                    depth += 1;
-                    match &strip_paren(cur).kind {
-                        ExprKind::Index { .. } => {
-                            self.note_effect(8);
-                            break;
-                        }
-                        ExprKind::Member { obj, .. } => {
-                            let o = strip_paren(obj);
-                            let ot = self.memo.get(&o.id).copied().or_else(|| self.mods[self.cm].out.expr_ty.get(o.id.0 as usize).copied());
-                            if ot.is_none_or(|x| matches!(self.tys.kind(self.non_null(x)), TyKind::Adt(d, _) if self.kind_of(*d) != DefKind::Struct)) {
-                                self.note_effect(8);
-                                break;
-                            }
-                            cur = obj;
-                        }
-                        _ => break,
-                    }
-                    if depth > 64 {
-                        self.note_effect(8);
-                        break;
-                    }
-                }
+                self.note_write_through(t);
                 let write_ty = self.declared_member_ty(t).unwrap_or(ty);
                 Some((ty, write_ty))
             }

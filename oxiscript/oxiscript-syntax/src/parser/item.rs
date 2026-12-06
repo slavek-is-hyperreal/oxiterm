@@ -154,12 +154,18 @@ impl Parser<'_> {
                 self.bump();
                 let name = self.parse_ident("a type name");
                 let type_params = self.parse_type_params();
+                let implements = if self.eat_kw(Kw::Implements) {
+                    self.parse_type_list()
+                } else {
+                    Vec::new()
+                };
                 self.expect(Tk::Assign, "`=`");
                 let ty = self.parse_type();
                 self.expect_semi();
                 ItemKind::TypeAlias(TypeAliasDecl {
                     name,
                     type_params,
+                    implements,
                     ty,
                 })
             }

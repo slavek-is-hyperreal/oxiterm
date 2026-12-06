@@ -115,6 +115,7 @@ oxi check --fix            # apply every machine-applicable fix, rewrite the fil
 oxi fmt [--check] [paths]  # canonical formatter, no options
 oxi run [file] [--fuel N|unlimited]  # compile and run main in the sandboxed wasmi runtime (--allow-unlimited, --limits-mode, --time-limit)
 oxi build [file] [-o out]  # compile to a .wasm module
+oxi test [paths] [--seed N] [--cases N] [--fuel N] [--json]  # run `law` declarations as property tests
 oxi explain OXS-E0100      # a code's meaning, example and fix
 oxi new NAME --template blink|touch-button|sensor-dashboard|oxiui-page
 ```

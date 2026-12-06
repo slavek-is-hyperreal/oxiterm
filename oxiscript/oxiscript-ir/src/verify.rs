@@ -128,9 +128,17 @@ impl<'a> Verifier<'a> {
     /// of range (including through callee signatures).
     fn ids_prepass(&mut self) {
         let m = self.m;
-        // depth first: later checks recurse over types (compare, clone, print)
+        // depth and size first: later checks recurse over types (compare, clone, print)
         let mut deep = false;
-        let mut chk = |t: &Ty| deep |= too_deep(t, 1);
+        let mut huge = false;
+        let mut chk = |t: &Ty| {
+            let mut budget = MAX_TYPE_NODES;
+            match type_complexity(t, 1, &mut budget) {
+                TypeLimit::Ok => {}
+                TypeLimit::TooDeep => deep = true,
+                TypeLimit::TooLarge => huge = true,
+            }
+        };
         for d in &m.types {
             match &d.kind {
                 TypeKind::Struct { fields } => fields.iter().for_each(|f| chk(&f.ty)),
@@ -155,6 +163,10 @@ impl<'a> Verifier<'a> {
         }
         if deep {
             self.e(format!("a type nests deeper than {MAX_TYPE_DEPTH} levels"));
+            return;
+        }
+        if huge {
+            self.e(format!("a type exceeds {MAX_TYPE_NODES} nodes"));
             return;
         }
         for f in &m.funcs {
@@ -453,11 +465,21 @@ impl<'a> Verifier<'a> {
     }
 
     fn ty_valid(&mut self, t: &Ty, ctx: &str) {
-        if too_deep(t, 1) {
-            self.e(format!(
-                "{ctx}: type nests deeper than {MAX_TYPE_DEPTH} levels"
-            ));
-            return;
+        let mut budget = MAX_TYPE_NODES;
+        match type_complexity(t, 1, &mut budget) {
+            TypeLimit::Ok => {}
+            TypeLimit::TooDeep => {
+                self.e(format!(
+                    "{ctx}: type nests deeper than {MAX_TYPE_DEPTH} levels"
+                ));
+                return;
+            }
+            TypeLimit::TooLarge => {
+                self.e(format!(
+                    "{ctx}: type exceeds {MAX_TYPE_NODES} nodes"
+                ));
+                return;
+            }
         }
         self.ty_valid_rec(t, ctx);
     }
@@ -1532,19 +1554,34 @@ fn const_matches(c: &Const, t: &Ty) -> bool {
     }
 }
 
-/// Bounded-recursion depth test (at most `MAX_TYPE_DEPTH + 1` frames).
-fn too_deep(t: &Ty, d: u32) -> bool {
+#[derive(Clone, Copy)]
+enum TypeLimit {
+    Ok,
+    TooDeep,
+    TooLarge,
+}
+
+/// Bounded-recursion depth and node-count check (at most `MAX_TYPE_DEPTH + 1` frames and `MAX_TYPE_NODES` steps).
+fn type_complexity(t: &Ty, d: u32, budget: &mut usize) -> TypeLimit {
     if d > MAX_TYPE_DEPTH {
-        return true;
+        return TypeLimit::TooDeep;
     }
+    if *budget == 0 {
+        return TypeLimit::TooLarge;
+    }
+    *budget -= 1;
     match t {
-        Ty::Array(e) | Ty::Opt(e) => too_deep(e, d + 1),
-        Ty::Fn(s) => s
-            .params
-            .iter()
-            .chain(s.rets.iter())
-            .any(|x| too_deep(x, d + 1)),
-        _ => false,
+        Ty::Array(e) | Ty::Opt(e) => type_complexity(e, d + 1, budget),
+        Ty::Fn(s) => {
+            for x in s.params.iter().chain(s.rets.iter()) {
+                match type_complexity(x, d + 1, budget) {
+                    TypeLimit::Ok => {}
+                    err => return err,
+                }
+            }
+            TypeLimit::Ok
+        }
+        _ => TypeLimit::Ok,
     }
 }
 

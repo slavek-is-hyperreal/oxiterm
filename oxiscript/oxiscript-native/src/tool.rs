@@ -220,9 +220,33 @@ fn sha_file_memo(p: &Path) -> Result<String, String> {
     Ok(h)
 }
 
+/// C flags that make `double` and `float` arithmetic IEEE-754 at every step, as WebAssembly requires (D-48).
+///
+/// 32-bit x86 `gcc` computes on the x87 FPU by default: intermediates have 80 bits (a 15-bit exponent and a 64-bit mantissa),
+/// so results differ from wasmi (and from Rust, which uses SSE2) in overflow, underflow and double rounding; AWFY Mandelbrot
+/// gave 255 where 191 is right (found on the Eee PC, 2026-12-05). With SSE2 (every x86 CPU since the Pentium 4 and Pentium M
+/// Dothan) `-msse2 -mfpmath=sse` is exact and as fast as before. Without SSE2 `-ffloat-store -fexcess-precision=standard`
+/// only rounds the mantissa to the declared type at stores, several times slower, and still keeps the x87 exponent range in
+/// registers (checked on the Eee: `1e308 * 10 / 10` stays 1e308, IEEE says infinity), so the result is NOT fully
+/// IEEE-conformant: an x86 CPU without SSE2 cannot run the native path with full determinism. 64-bit targets need nothing (SSE is the ABI).
+#[must_use]
+pub fn float_flags() -> Vec<String> {
+    #[cfg(target_arch = "x86")]
+    {
+        let sse2 = std::fs::read_to_string("/proc/cpuinfo").map(|s| s.lines().any(|l| l.starts_with("flags") && l.split_whitespace().any(|f| f == "sse2"))).unwrap_or(false);
+        if sse2 {
+            return vec!["-msse2".into(), "-mfpmath=sse".into()];
+        }
+        return vec!["-ffloat-store".into(), "-fexcess-precision=standard".into()];
+    }
+    #[cfg(not(target_arch = "x86"))]
+    Vec::new()
+}
+
 /// Everything that decides what `cc` is asked to do, in one place: the key and the build use the same list.
 fn cc_flags(tc: &Toolchain, o: &BuildOptions) -> Vec<String> {
     let mut f: Vec<String> = vec![format!("-O{}", o.opt), "-ffp-contract=off".into(), "-fno-strict-aliasing".into(), "-w".into(), "-I".into(), tc.include.display().to_string(), "-I.".into()];
+    f.extend(float_flags());
     if o.checks {
         f.push("-DW2C2_RUNTIME_CHECKS=1".into());
     }

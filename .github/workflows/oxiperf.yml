@@ -9,7 +9,7 @@ name: OxiPerf
 # Runner noise is real (shared VMs): compare rows of the same run, not runs with each other.
 on:
   push:
-    branches: [ "perf/**", "release/**" ]
+    branches: [ "perf/**", "test" ]
   workflow_dispatch:
     inputs:
       invocations:
@@ -61,8 +61,11 @@ jobs:
     - name: Run (30 invocations, OXI_OPT=0 then OXI_OPT=1, same machine; Havlak separately with 5 invocations of 3 iterations and lib_stackblur with 10 of 5; a `perf/*smoke*` branch runs 2 invocations of 3 iterations at OXI_OPT=1 only)
       env:
         REF_NAME: ${{ github.ref_name }}
+        # through the environment, never spliced into the script text
+        INVOCATIONS: ${{ inputs.invocations || '30' }}
       run: |
-        N="${{ inputs.invocations || '30' }}"
+        N="$INVOCATIONS"
+        case "$N" in ''|*[!0-9]*) echo "invocations must be a number: $N" >&2; exit 1 ;; esac
         ITERS=10; WARM=2; OPTS="0 1"
         # Havlak costs ~17 s per iteration on wasmi (12e9 fuel); 30x12 of it per engine would take ~4 h per
         # optimisation level (estimate from the 2026-12-02 smoke run), so it gets its own, smaller run.

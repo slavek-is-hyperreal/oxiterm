@@ -15,6 +15,7 @@ oxi check --fix             # applies every machine-applicable fix, rewrites fil
 oxi fmt                     # canonical format, no options
 oxi run [file] [--fuel N]   # compile and run main in the sandboxed wasmi runtime
 oxi build [file] [-o out]   # compile to a .wasm module
+oxi test [paths] [--seed N] # run `law` declarations as property tests
 oxi explain OXS-E0100       # meaning, example and fix for any code
 ```
 
@@ -33,7 +34,7 @@ Full list with reasons: `docs/oxiscript/grammar.md` section 6. The ones that fai
 | You would write (TypeScript) | OxiScript | Code |
 |---|---|---|
 | `let n: number` | `i32` / `i64` / `u8` / `f64` ... (no `number`) | E0300 |
-| `a == b` | `a === b` | E0005 (fixable) |
+| `a == b`, `struct`/`union` `===` | `a === b`; structs and unions need `implements Eq` for structural `===`; arrays use `equals(a, b)` from `std/array` | E0005 / E0110 (fixable) |
 | a statement without `;` | `;` is mandatory | E0004 (fixable) |
 | `throw` / `try` / `catch` | return `Result<T, E>`, propagate with `e?` | E0004 then more |
 | `s.length`, `s[i]` | `s.byteLength`, `s.chars()`, `s.bytes()` | E0108 / E0128 |
@@ -49,7 +50,7 @@ Full list with reasons: `docs/oxiscript/grammar.md` section 6. The ones that fai
 
 Numbers: integer literals take the type their context needs (default `i32`), floats default to `f64`, suffixes fix it (`200u8`, `1.5f32`, never `1f32`). Overflow traps; `+%` wraps, `+|` saturates. Implicit widening (D-37, grammar.md section 6 row 21) only for: `i8→i16→i32→i64`, `u8→u16→u32→u64`, unsigned to strictly wider signed, `f32→f64`, `i8 i16 u8 u16→f32`, `i8 i16 i32 u8 u16 u32→f64`, and only at an assignment/initialiser, a call argument or a `return`; never in operators, array element types, `T | null`, `{ x: n }`, `[n]`, `Ok(n)`, or into a type parameter inferred from the call's own arguments (`pick(a, b)`). The widened value is computed first: `const m: f64 = a / b` with `i32` operands is an integer division (warning W0006); write `(a as f64) / (b as f64)`.
 
-`struct` = value (copied; methods that assign `this.x` are `mutating`), `class` = reference (`new C()`), sum types are discriminated unions with a `kind` literal, and a `switch` over them must be exhaustive with no fall-through.
+`struct` = value (copied; methods that assign `this.x` are `mutating`), `class` = reference (`new C()`, `===` compares identity), sum types are discriminated unions with a `kind` literal, and a `switch` over them must be exhaustive with no fall-through. Adding `implements Eq` (or `HashEq`) to a `struct` or `type U implements Eq = ...` union generates `equals`/`hash` field by field and enables `===`/`!==` (float fields allow `Eq` with IEEE `NaN !== NaN`, while derived `Hash` refuses float fields with `OXS-E0129`).
 
 ## 3. Shapes to copy
 
@@ -126,7 +127,7 @@ export function same(a: i32, b: i32): bool {
 * `oxi new <name> --template blink|touch-button|sensor-dashboard|oxiui-page` creates a project that already passes `oxi check`.
 * `oxi.toml`: `[package]` name/version/edition and `needs = ["host:log@1", ...]`, the host interfaces `main` receives, in parameter order.
 * Host interfaces are IDL files: built in are `host:log` and `host:state`; a project adds its own in `idl/*.idl` (the UI, GPIO and sensor ones in the templates are placeholders until their slices land). Never call a method that is not in an IDL.
-* Built-in members: array `length push pop map filter reduce forEach slice some every concat`; string `byteLength bytes chars slice startsWith endsWith includes indexOf`; number `toString wrapping<T> saturating<T>`; numbers, `bool` and `string` also `hash() equals()`; union `downcast<T>`; `Result Ok Err`. Everything else comes from the standard library by import: `std/math`, `std/string`, `std/array`, `std/collections` (`Map`, `Set`), `std/result`, `std/date` (see `docs/oxiscript/std.md`).
+* Built-in members: array `length push pop map filter reduce forEach slice some every concat`; string `byteLength bytes chars slice startsWith endsWith includes indexOf`; number `toString wrapping<T> saturating<T>`; numbers, `bool` and `string` also `hash() equals()`; union `downcast<T>`; `Result Ok Err`. Everything else comes from the standard library by import: `std/math`, `std/string`, `std/array`, `std/collections` (`Map`, `Set`), `std/result`, `std/date`, `std/csv`, `std/encoding`, `std/random`, `std/regex`, `std/js`, `std/json` (see `docs/oxiscript/std.md`, `length push pop map filter reduce forEach slice some every concat clone`, `equals`, `clone`).
 
 ## 5. What not to do
 

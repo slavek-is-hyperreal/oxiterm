@@ -1,6 +1,6 @@
 [package]
 name = "oxiscript-runtime"
-version = "0.0.5"
+version = "0.0.6"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "OxiScript execution runtime: wasmi host, capabilities, fuel, hot reload (Phase 8)."
@@ -29,6 +29,13 @@ wasmi = { version = "2.0.3", default-features = false, features = ["validate", "
 
 # Export-section scan (re-exports of imports); the same version wasmi pulls in.
 wasmparser = { version = "0.228", default-features = false, features = ["std", "validate", "features", "simd"] }
+
+# 32-bit x86 (i686: the Eee PC and the Core 2 test machines): wasmi's default tail-call dispatch is not lowered to real tail
+# calls there (handlers take their arguments on the stack), so every Wasm instruction nests a native frame and ANY module aborts
+# with "stack overflow" (found by the first OxiPerf run on the Eee, 2026-12-05). `portable-dispatch` = the loop dispatcher;
+# it is slower, so it is chosen for this architecture only. Cargo unifies the feature with the dependency above.
+[target.'cfg(target_arch = "x86")'.dependencies]
+wasmi = { version = "2.0.3", default-features = false, features = ["portable-dispatch"] }
 
 [dev-dependencies]
 # Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; tests only.

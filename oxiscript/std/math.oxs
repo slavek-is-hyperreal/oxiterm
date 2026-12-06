@@ -309,6 +309,54 @@ export function sign(x: f64): f64 {
   return x < 0.0 ? -1.0 : 1.0;
 }
 
+export function roundHalfUp(x: f64): f64 {
+  if (x !== x || x === 0.0 || !isFinite(x)) {
+    return x;
+  }
+  if (abs(x) >= 4503599627370496.0) {
+    return x;
+  }
+  if (x > 0.0) {
+    if (x < 0.5) {
+      return 0.0;
+    }
+    const f = floor(x);
+    return (x - f) >= 0.5 ? f + 1.0 : f;
+  }
+  if (x >= -0.5) {
+    return -0.0;
+  }
+  const f = floor(x);
+  return (x - f) >= 0.5 ? f + 1.0 : f;
+}
+
+export function clampToByte(x: f64): u8 {
+  if (x !== x || x <= 0.0) {
+    return 0u8;
+  }
+  if (x >= 255.0) {
+    return 255u8;
+  }
+  return round(x) as u8;
+}
+
+export function toUint32Wrapping(x: f64): u32 {
+  const bits = bitsOf(x);
+  const exp = (((bits >> 52u64) & 0x7ffu64) as i32) - 1023;
+  if (exp < 0 || exp >= 84) {
+    return 0u32;
+  }
+  if (exp <= 52) {
+    return (trunc(x) as i64).wrapping<u32>();
+  }
+  const low = (bits & 0xffff_ffffu64) as u32;
+  const mag = low << ((exp - 52) as u32);
+  if ((bits >> 63u64) !== 0u64) {
+    return 0u32 -% mag;
+  }
+  return mag;
+}
+
 // -----------------------------------------------------------------------------
 // Bit rotations
 // -----------------------------------------------------------------------------
@@ -874,86 +922,161 @@ export function log10(x: f64): f64 {
 // 24-bit words of 2/pi (Sun FDLIBM / musl two_over_pi table, 66 words = 1584 bits).
 function twoOverPiWord(i: i32): i32 {
   switch (i) {
-    case 0: return 0xa2f983;
-    case 1: return 0x6e4e44;
-    case 2: return 0x1529fc;
-    case 3: return 0x2757d1;
-    case 4: return 0xf534dd;
-    case 5: return 0xc0db62;
-    case 6: return 0x95993c;
-    case 7: return 0x439041;
-    case 8: return 0xfe5163;
-    case 9: return 0xabdebb;
-    case 10: return 0xc561b7;
-    case 11: return 0x246e3a;
-    case 12: return 0x424dd2;
-    case 13: return 0xe00649;
-    case 14: return 0x2eea09;
-    case 15: return 0xd1921c;
-    case 16: return 0xfe1deb;
-    case 17: return 0x1cb129;
-    case 18: return 0xa73ee8;
-    case 19: return 0x8235f5;
-    case 20: return 0x2ebb44;
-    case 21: return 0x84e99c;
-    case 22: return 0x7026b4;
-    case 23: return 0x5f7e41;
-    case 24: return 0x3991d6;
-    case 25: return 0x398353;
-    case 26: return 0x39f49c;
-    case 27: return 0x845f8b;
-    case 28: return 0xbdf928;
-    case 29: return 0x3b1ff8;
-    case 30: return 0x97ffde;
-    case 31: return 0x05980f;
-    case 32: return 0xef2f11;
-    case 33: return 0x8b5a0a;
-    case 34: return 0x6d1f6d;
-    case 35: return 0x367ecf;
-    case 36: return 0x27cb09;
-    case 37: return 0xb74f46;
-    case 38: return 0x3f669e;
-    case 39: return 0x5fea2d;
-    case 40: return 0x7527ba;
-    case 41: return 0xc7ebe5;
-    case 42: return 0xf17b3d;
-    case 43: return 0x0739f7;
-    case 44: return 0x8a5292;
-    case 45: return 0xea6bfb;
-    case 46: return 0x5fb11f;
-    case 47: return 0x8d5d08;
-    case 48: return 0x560330;
-    case 49: return 0x46fc7b;
-    case 50: return 0x6babf0;
-    case 51: return 0xcfbc20;
-    case 52: return 0x9af436;
-    case 53: return 0x1da9e3;
-    case 54: return 0x91615e;
-    case 55: return 0xe61b08;
-    case 56: return 0x659985;
-    case 57: return 0x5f14a0;
-    case 58: return 0x68408d;
-    case 59: return 0xffd880;
-    case 60: return 0x4d7327;
-    case 61: return 0x310606;
-    case 62: return 0x1556ca;
-    case 63: return 0x73a8c9;
-    case 64: return 0x60e27b;
-    case 65: return 0xc08c6b;
-    default: return 0;
+    case 0:
+      return 0xa2f983;
+    case 1:
+      return 0x6e4e44;
+    case 2:
+      return 0x1529fc;
+    case 3:
+      return 0x2757d1;
+    case 4:
+      return 0xf534dd;
+    case 5:
+      return 0xc0db62;
+    case 6:
+      return 0x95993c;
+    case 7:
+      return 0x439041;
+    case 8:
+      return 0xfe5163;
+    case 9:
+      return 0xabdebb;
+    case 10:
+      return 0xc561b7;
+    case 11:
+      return 0x246e3a;
+    case 12:
+      return 0x424dd2;
+    case 13:
+      return 0xe00649;
+    case 14:
+      return 0x2eea09;
+    case 15:
+      return 0xd1921c;
+    case 16:
+      return 0xfe1deb;
+    case 17:
+      return 0x1cb129;
+    case 18:
+      return 0xa73ee8;
+    case 19:
+      return 0x8235f5;
+    case 20:
+      return 0x2ebb44;
+    case 21:
+      return 0x84e99c;
+    case 22:
+      return 0x7026b4;
+    case 23:
+      return 0x5f7e41;
+    case 24:
+      return 0x3991d6;
+    case 25:
+      return 0x398353;
+    case 26:
+      return 0x39f49c;
+    case 27:
+      return 0x845f8b;
+    case 28:
+      return 0xbdf928;
+    case 29:
+      return 0x3b1ff8;
+    case 30:
+      return 0x97ffde;
+    case 31:
+      return 0x05980f;
+    case 32:
+      return 0xef2f11;
+    case 33:
+      return 0x8b5a0a;
+    case 34:
+      return 0x6d1f6d;
+    case 35:
+      return 0x367ecf;
+    case 36:
+      return 0x27cb09;
+    case 37:
+      return 0xb74f46;
+    case 38:
+      return 0x3f669e;
+    case 39:
+      return 0x5fea2d;
+    case 40:
+      return 0x7527ba;
+    case 41:
+      return 0xc7ebe5;
+    case 42:
+      return 0xf17b3d;
+    case 43:
+      return 0x0739f7;
+    case 44:
+      return 0x8a5292;
+    case 45:
+      return 0xea6bfb;
+    case 46:
+      return 0x5fb11f;
+    case 47:
+      return 0x8d5d08;
+    case 48:
+      return 0x560330;
+    case 49:
+      return 0x46fc7b;
+    case 50:
+      return 0x6babf0;
+    case 51:
+      return 0xcfbc20;
+    case 52:
+      return 0x9af436;
+    case 53:
+      return 0x1da9e3;
+    case 54:
+      return 0x91615e;
+    case 55:
+      return 0xe61b08;
+    case 56:
+      return 0x659985;
+    case 57:
+      return 0x5f14a0;
+    case 58:
+      return 0x68408d;
+    case 59:
+      return 0xffd880;
+    case 60:
+      return 0x4d7327;
+    case 61:
+      return 0x310606;
+    case 62:
+      return 0x1556ca;
+    case 63:
+      return 0x73a8c9;
+    case 64:
+      return 0x60e27b;
+    case 65:
+      return 0xc08c6b;
+    default:
+      return 0;
   }
 }
 
 function pio2Table(i: i32): f64 {
   switch (i) {
-    case 0: return 1.57079625129699707031e+00;
-    case 1: return 7.54978941586159635335e-08;
-    case 2: return 5.39030252995776476554e-15;
-    case 3: return 3.28200341580791294123e-22;
-    case 4: return 1.27065575308067607349e-29;
-    case 5: return 1.22933308981111328932e-36;
-    case 6: return 2.73370053816464559624e-44;
-    default: return 2.16741683877804819444e-51;
+    case 0:
+      return 1.57079625129699707031e+00;
+    case 1:
+      return 7.54978941586159635335e-08;
+    case 2:
+      return 5.39030252995776476554e-15;
+    case 3:
+      return 3.28200341580791294123e-22;
+    case 4:
+      return 1.27065575308067607349e-29;
+    case 5:
+      return 1.22933308981111328932e-36;
+    case 6:
+      return 2.73370053816464559624e-44;
+    default:
+      return 2.16741683877804819444e-51;
   }
 }
 
@@ -1047,18 +1170,30 @@ function remPio2Large(x: f64, mode: i32): f64 {
       const fw = floor(twon24 * z);
       const iv: i32 = (z - two24 * fw) as i32;
       switch (ii) {
-        case 0: iq00 = iv;
-        case 1: iq01 = iv;
-        case 2: iq02 = iv;
-        case 3: iq03 = iv;
-        case 4: iq04 = iv;
-        case 5: iq05 = iv;
-        case 6: iq06 = iv;
-        case 7: iq07 = iv;
-        case 8: iq08 = iv;
-        case 9: iq09 = iv;
-        case 10: iq10 = iv;
-        default: iq11 = iv;
+        case 0:
+          iq00 = iv;
+        case 1:
+          iq01 = iv;
+        case 2:
+          iq02 = iv;
+        case 3:
+          iq03 = iv;
+        case 4:
+          iq04 = iv;
+        case 5:
+          iq05 = iv;
+        case 6:
+          iq06 = iv;
+        case 7:
+          iq07 = iv;
+        case 8:
+          iq08 = iv;
+        case 9:
+          iq09 = iv;
+        case 10:
+          iq10 = iv;
+        default:
+          iq11 = iv;
       }
       const prevQ: f64 = switch (jj - 1) {
         case 0: q00,
@@ -1105,18 +1240,30 @@ function remPio2Large(x: f64, mode: i32): f64 {
       n += carry;
       topIq = topIq - (carry << shift);
       switch (topIdx) {
-        case 0: iq00 = topIq;
-        case 1: iq01 = topIq;
-        case 2: iq02 = topIq;
-        case 3: iq03 = topIq;
-        case 4: iq04 = topIq;
-        case 5: iq05 = topIq;
-        case 6: iq06 = topIq;
-        case 7: iq07 = topIq;
-        case 8: iq08 = topIq;
-        case 9: iq09 = topIq;
-        case 10: iq10 = topIq;
-        default: iq11 = topIq;
+        case 0:
+          iq00 = topIq;
+        case 1:
+          iq01 = topIq;
+        case 2:
+          iq02 = topIq;
+        case 3:
+          iq03 = topIq;
+        case 4:
+          iq04 = topIq;
+        case 5:
+          iq05 = topIq;
+        case 6:
+          iq06 = topIq;
+        case 7:
+          iq07 = topIq;
+        case 8:
+          iq08 = topIq;
+        case 9:
+          iq09 = topIq;
+        case 10:
+          iq10 = topIq;
+        default:
+          iq11 = topIq;
       }
       ih = topIq >> (shift - 1);
     } else if (q0 === 0) {
@@ -1153,18 +1300,30 @@ function remPio2Large(x: f64, mode: i32): f64 {
           nv = 0xff_ffff - jv2;
         }
         switch (k) {
-          case 0: iq00 = nv;
-          case 1: iq01 = nv;
-          case 2: iq02 = nv;
-          case 3: iq03 = nv;
-          case 4: iq04 = nv;
-          case 5: iq05 = nv;
-          case 6: iq06 = nv;
-          case 7: iq07 = nv;
-          case 8: iq08 = nv;
-          case 9: iq09 = nv;
-          case 10: iq10 = nv;
-          default: iq11 = nv;
+          case 0:
+            iq00 = nv;
+          case 1:
+            iq01 = nv;
+          case 2:
+            iq02 = nv;
+          case 3:
+            iq03 = nv;
+          case 4:
+            iq04 = nv;
+          case 5:
+            iq05 = nv;
+          case 6:
+            iq06 = nv;
+          case 7:
+            iq07 = nv;
+          case 8:
+            iq08 = nv;
+          case 9:
+            iq09 = nv;
+          case 10:
+            iq10 = nv;
+          default:
+            iq11 = nv;
         }
         k++;
       }
@@ -1189,18 +1348,30 @@ function remPio2Large(x: f64, mode: i32): f64 {
           masked = masked & 0x3f_ffff;
         }
         switch (topIdx) {
-          case 0: iq00 = masked;
-          case 1: iq01 = masked;
-          case 2: iq02 = masked;
-          case 3: iq03 = masked;
-          case 4: iq04 = masked;
-          case 5: iq05 = masked;
-          case 6: iq06 = masked;
-          case 7: iq07 = masked;
-          case 8: iq08 = masked;
-          case 9: iq09 = masked;
-          case 10: iq10 = masked;
-          default: iq11 = masked;
+          case 0:
+            iq00 = masked;
+          case 1:
+            iq01 = masked;
+          case 2:
+            iq02 = masked;
+          case 3:
+            iq03 = masked;
+          case 4:
+            iq04 = masked;
+          case 5:
+            iq05 = masked;
+          case 6:
+            iq06 = masked;
+          case 7:
+            iq07 = masked;
+          case 8:
+            iq08 = masked;
+          case 9:
+            iq09 = masked;
+          case 10:
+            iq10 = masked;
+          default:
+            iq11 = masked;
         }
       }
       if (ih === 2) {
@@ -1252,13 +1423,20 @@ function remPio2Large(x: f64, mode: i32): f64 {
         while (kk <= jz + extra && kk < 11) {
           const fw = remPio2Dot(jv, kk, tx0, tx1, tx2);
           switch (kk) {
-            case 5: q05 = fw;
-            case 6: q06 = fw;
-            case 7: q07 = fw;
-            case 8: q08 = fw;
-            case 9: q09 = fw;
-            case 10: q10 = fw;
-            default: q11 = fw;
+            case 5:
+              q05 = fw;
+            case 6:
+              q06 = fw;
+            case 7:
+              q07 = fw;
+            case 8:
+              q08 = fw;
+            case 9:
+              q09 = fw;
+            case 10:
+              q10 = fw;
+            default:
+              q11 = fw;
           }
           newJz = kk;
           kk++;
@@ -1299,51 +1477,87 @@ function remPio2Large(x: f64, mode: i32): f64 {
         const fw = floor(twon24 * z);
         const iv0: i32 = (z - two24 * fw) as i32;
         switch (jz) {
-          case 0: iq00 = iv0;
-          case 1: iq01 = iv0;
-          case 2: iq02 = iv0;
-          case 3: iq03 = iv0;
-          case 4: iq04 = iv0;
-          case 5: iq05 = iv0;
-          case 6: iq06 = iv0;
-          case 7: iq07 = iv0;
-          case 8: iq08 = iv0;
-          case 9: iq09 = iv0;
-          case 10: iq10 = iv0;
-          default: iq11 = iv0;
+          case 0:
+            iq00 = iv0;
+          case 1:
+            iq01 = iv0;
+          case 2:
+            iq02 = iv0;
+          case 3:
+            iq03 = iv0;
+          case 4:
+            iq04 = iv0;
+          case 5:
+            iq05 = iv0;
+          case 6:
+            iq06 = iv0;
+          case 7:
+            iq07 = iv0;
+          case 8:
+            iq08 = iv0;
+          case 9:
+            iq09 = iv0;
+          case 10:
+            iq10 = iv0;
+          default:
+            iq11 = iv0;
         }
         jz += 1;
         q0 += 24;
         const iv1: i32 = fw as i32;
         switch (jz) {
-          case 0: iq00 = iv1;
-          case 1: iq01 = iv1;
-          case 2: iq02 = iv1;
-          case 3: iq03 = iv1;
-          case 4: iq04 = iv1;
-          case 5: iq05 = iv1;
-          case 6: iq06 = iv1;
-          case 7: iq07 = iv1;
-          case 8: iq08 = iv1;
-          case 9: iq09 = iv1;
-          case 10: iq10 = iv1;
-          default: iq11 = iv1;
+          case 0:
+            iq00 = iv1;
+          case 1:
+            iq01 = iv1;
+          case 2:
+            iq02 = iv1;
+          case 3:
+            iq03 = iv1;
+          case 4:
+            iq04 = iv1;
+          case 5:
+            iq05 = iv1;
+          case 6:
+            iq06 = iv1;
+          case 7:
+            iq07 = iv1;
+          case 8:
+            iq08 = iv1;
+          case 9:
+            iq09 = iv1;
+          case 10:
+            iq10 = iv1;
+          default:
+            iq11 = iv1;
         }
       } else {
         const iv0: i32 = z as i32;
         switch (jz) {
-          case 0: iq00 = iv0;
-          case 1: iq01 = iv0;
-          case 2: iq02 = iv0;
-          case 3: iq03 = iv0;
-          case 4: iq04 = iv0;
-          case 5: iq05 = iv0;
-          case 6: iq06 = iv0;
-          case 7: iq07 = iv0;
-          case 8: iq08 = iv0;
-          case 9: iq09 = iv0;
-          case 10: iq10 = iv0;
-          default: iq11 = iv0;
+          case 0:
+            iq00 = iv0;
+          case 1:
+            iq01 = iv0;
+          case 2:
+            iq02 = iv0;
+          case 3:
+            iq03 = iv0;
+          case 4:
+            iq04 = iv0;
+          case 5:
+            iq05 = iv0;
+          case 6:
+            iq06 = iv0;
+          case 7:
+            iq07 = iv0;
+          case 8:
+            iq08 = iv0;
+          case 9:
+            iq09 = iv0;
+          case 10:
+            iq10 = iv0;
+          default:
+            iq11 = iv0;
         }
       }
     }
@@ -1367,18 +1581,30 @@ function remPio2Large(x: f64, mode: i32): f64 {
       };
       const qv = fw * (iv as f64);
       switch (kk) {
-        case 0: q00 = qv;
-        case 1: q01 = qv;
-        case 2: q02 = qv;
-        case 3: q03 = qv;
-        case 4: q04 = qv;
-        case 5: q05 = qv;
-        case 6: q06 = qv;
-        case 7: q07 = qv;
-        case 8: q08 = qv;
-        case 9: q09 = qv;
-        case 10: q10 = qv;
-        default: q11 = qv;
+        case 0:
+          q00 = qv;
+        case 1:
+          q01 = qv;
+        case 2:
+          q02 = qv;
+        case 3:
+          q03 = qv;
+        case 4:
+          q04 = qv;
+        case 5:
+          q05 = qv;
+        case 6:
+          q06 = qv;
+        case 7:
+          q07 = qv;
+        case 8:
+          q08 = qv;
+        case 9:
+          q09 = qv;
+        case 10:
+          q10 = qv;
+        default:
+          q11 = qv;
       }
       fw = fw * twon24;
       kk--;
@@ -1482,14 +1708,18 @@ function trigEval(x: f64, mode: i32): f64 {
     let y0 = r - w;
     const uax = bitsOf(ax);
     const uy0 = bitsOf(y0);
-    const exDiff: i32 = ((((uax >> 52u64) & 0x7ffu64) as i32) - (((uy0 >> 52u64) & 0x7ffu64) as i32));
+    const exDiff: i32 = (
+      (((uax >> 52u64) & 0x7ffu64) as i32) - (((uy0 >> 52u64) & 0x7ffu64) as i32)
+    );
     if (exDiff > 16) {
       const t = r;
       w = fn0 * PIO2_2;
       r = t - w;
       w = fn0 * PIO2_2T - ((t - r) - w);
       y0 = r - w;
-      const exDiff2: i32 = ((((uax >> 52u64) & 0x7ffu64) as i32) - (((bitsOf(y0) >> 52u64) & 0x7ffu64) as i32));
+      const exDiff2: i32 = (
+        (((uax >> 52u64) & 0x7ffu64) as i32) - (((bitsOf(y0) >> 52u64) & 0x7ffu64) as i32)
+      );
       if (exDiff2 > 49) {
         const t2 = r;
         w = fn0 * PIO2_3;
@@ -2000,7 +2230,13 @@ export function pow(x: f64, y: f64): f64 {
   const L7: f64 = 3.0 / 17.0;
   const L8: f64 = 3.0 / 19.0;
   const L9: f64 = 1.0 / 7.0;
-  let r = s2 * s2 * (L1 + s2 * (L2 + s2 * (L3 + s2 * (L4 + s2 * (L5 + s2 * (L6 + s2 * (L7 + s2 * (L8 + s2 * L9))))))));
+  let r =
+    s2 *
+    s2 *
+    (
+      L1 +
+      s2 * (L2 + s2 * (L3 + s2 * (L4 + s2 * (L5 + s2 * (L6 + s2 * (L7 + s2 * (L8 + s2 * L9)))))))
+    );
   r = r + sLo * (sHi + ss);
   const s2Hi = sHi * sHi;
   const t3Hi = fromBits(bitsOf(3.0 + s2Hi + r) & 0xffff_ffff_0000_0000u64);
@@ -2062,4 +2298,28 @@ export function pow(x: f64, y: f64): f64 {
   const expFrac = 1.0 - (((-tLo2) - (t * c) / (2.0 - c)) - tHi2);
   const mag = scalbn(expFrac, k2);
   return negRes ? -mag : mag;
+}
+
+// -----------------------------------------------------------------------------
+// Property laws
+// -----------------------------------------------------------------------------
+
+law abs_f64_nonneg(x: f64) when !isNaN(x) {
+  abs(x) >= 0.0 && abs(abs(x)) === abs(x)
+}
+
+law bits_roundtrip_f64(x: f64) {
+  isNaN(x) ? isNaN(fromBits(bitsOf(x))) : bitsOf(fromBits(bitsOf(x))) === bitsOf(x)
+}
+
+law rotl_rotr_u32_inverse(x: u32, n: u32) {
+  rotr32(rotl32(x, n), n) === x
+}
+
+law popcnt_clz_ctz_u32_bounds(x: u32) {
+  popcnt32(x) <= 32u32 && clz32(x) <= 32u32 && ctz32(x) <= 32u32
+}
+
+law wrapping_add_commutes_i32(a: i32, b: i32) {
+  wrappingAddI32(a, b) === wrappingAddI32(b, a)
 }

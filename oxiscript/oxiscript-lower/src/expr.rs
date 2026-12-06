@@ -1283,7 +1283,9 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             self.drop_o(b);
             return Opnd::void();
         };
-        let r = self.binop_values(e, op, av, bv);
+        let lt = self.ty_of(strip(lhs).id);
+        let lt = self.cty(lt);
+        let r = self.binop_values_ty(e, op, av, bv, lt);
         self.drop_o(a);
         self.drop_o(b);
         r
@@ -1368,7 +1370,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         self.start_block(cmp_blk);
         let x = if an { self.narrow(Opnd::borrowed(av), lt, li).val() } else { av };
         let y = if bn { self.narrow(Opnd::borrowed(bv), rt, ri).val() } else { bv };
-        let c = self.binop_values(e, BinOp::Eq, x, y);
+        let c = self.binop_values_ty(e, BinOp::Eq, x, y, li);
         let cv = c.val();
         self.jump_join(&mut j, Some(cv));
         let r = self.enter_join(&j).expect("join result");
@@ -1404,6 +1406,10 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
 
     /// Apply a binary operator to two lowered operands of the same IR type.
     pub fn binop_values(&mut self, e: &Expr, op: BinOp, av: ValueId, bv: ValueId) -> Opnd {
+        self.binop_values_ty(e, op, av, bv, oxiscript_check::ty::ERROR)
+    }
+
+    pub fn binop_values_ty(&mut self, e: &Expr, op: BinOp, av: ValueId, bv: ValueId, ty: Ty) -> Opnd {
         let t = self.fb.ty(av).clone();
         // strings
         if t == It::Str {
@@ -1433,6 +1439,39 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                     Opnd::void()
                 }
             };
+        }
+        if matches!(op, BinOp::Eq | BinOp::Ne) && matches!(t, It::Ref(_)) {
+            let norm = self.lw.canonical_eq_ty(ty);
+            if let TyKind::Adt(d, args) = self.kind(norm) {
+                match self.def_kind(d) {
+                    DefKind::Struct => {
+                        let args: Vec<Ty> = args.to_vec();
+                        let sym = if let Some(md) = self.lw.user_method(d, "equals") {
+                            self.lw.fn_sym(md, args)
+                        } else {
+                            self.lw.ensure_derived_eq(norm)
+                        };
+                        let eq = self.fb.emit1(Op::Call { callee: sym, args: vec![av, bv] }, It::Bool);
+                        let r = if op == BinOp::Ne {
+                            self.fb.emit1(Op::Un { op: IU::Not, ovf: Ovf::Trap, a: eq }, It::Bool)
+                        } else {
+                            eq
+                        };
+                        return Opnd::borrowed(r);
+                    }
+                    DefKind::Union => {
+                        let sym = self.lw.ensure_derived_eq(norm);
+                        let eq = self.fb.emit1(Op::Call { callee: sym, args: vec![av, bv] }, It::Bool);
+                        let r = if op == BinOp::Ne {
+                            self.fb.emit1(Op::Un { op: IU::Not, ovf: Ovf::Trap, a: eq }, It::Bool)
+                        } else {
+                            eq
+                        };
+                        return Opnd::borrowed(r);
+                    }
+                    _ => {}
+                }
+            }
         }
         if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
             let r = self.fb.emit1(Op::Cmp { op: cmp_of(op), a: av, b: bv }, It::Bool);

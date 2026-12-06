@@ -7,12 +7,13 @@ use oxiscript_abi::idl::{IdlFn, Interface};
 use oxiscript_check::{Checked, DefId, DefKind, ParamId, Ty};
 use oxiscript_ir::{self as ir, Ty as It};
 use oxiscript_syntax::visit::{walk_item, walk_member, Visitor};
-use oxiscript_syntax::{FieldDecl, FnDecl, Item, ItemKind, Member, MemberKind, Module, RecordDecl, Span};
+use oxiscript_syntax::{FieldDecl, FnDecl, Item, ItemKind, LawDecl, Member, MemberKind, Module, RecordDecl, Span};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Clone, Copy)]
 pub(crate) enum DefAst<'a> {
     Fn(&'a FnDecl),
+    Law(&'a LawDecl),
     Var,
     Record(&'a RecordDecl),
     #[allow(dead_code)]
@@ -48,6 +49,7 @@ pub(crate) struct Lw<'c, 'a> {
     pub defast: HashMap<DefId, DefAst<'a>>,
     pub interfaces: Vec<Interface>,
     pub repr_cache: HashMap<Ty, Option<It>>,
+    pub ir_cost_cache: HashMap<Ty, usize>,
     pub struct_names: HashMap<(DefId, Vec<Ty>), String>,
     pub union_names: HashMap<(DefId, Vec<Ty>), String>,
     pub union_variants: HashMap<String, Vec<String>>,
@@ -67,6 +69,7 @@ pub(crate) struct Lw<'c, 'a> {
     pub max_instances: usize,
     pub helper_done: HashSet<String>,
     pub budget_hit: bool,
+    pub ty_budget_hit: bool,
     pub lower_all: bool,
 }
 
@@ -93,6 +96,9 @@ impl<'a, 'c> Visitor<'a> for Indexer<'a, 'c> {
             match &i.kind {
                 ItemKind::Fn(f) => {
                     self.out.insert(d, DefAst::Fn(f));
+                }
+                ItemKind::Law(l) => {
+                    self.out.insert(d, DefAst::Law(l));
                 }
                 ItemKind::Var(_) => {
                     self.out.insert(d, DefAst::Var);
@@ -145,6 +151,7 @@ impl<'c, 'a> Lw<'c, 'a> {
             defast,
             interfaces,
             repr_cache: HashMap::new(),
+            ir_cost_cache: HashMap::new(),
             struct_names: HashMap::new(),
             union_names: HashMap::new(),
             union_variants: HashMap::new(),
@@ -163,6 +170,7 @@ impl<'c, 'a> Lw<'c, 'a> {
             max_instances: MAX_INSTANCES,
             helper_done: HashSet::new(),
             budget_hit: false,
+            ty_budget_hit: false,
             lower_all: false,
         }
     }

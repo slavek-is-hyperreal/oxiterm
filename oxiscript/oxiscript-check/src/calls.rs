@@ -155,6 +155,9 @@ impl<'a> Checker<'a> {
                         self.err("OXS-E0119", name.span, &[("detail", &format!("Property '{}' is private and only accessible within class '{}'", name.name, self.def_name(d)))]);
                     }
                     self.note_effect(2);
+                    if self.ty_has_fn(f.ty) {
+                        self.note_effect(16);
+                    }
                     self.note_global_read(crate::inst::GKey::Static(d, i as u32), name.span);
                     if self.in_law() {
                         self.err("OXS-E0125", name.span, &[("detail", "a law cannot read static state")]);
@@ -213,6 +216,7 @@ impl<'a> Checker<'a> {
                     }
                     DefKind::Global => {
                         self.ensure_global(t);
+                        self.note_mutable_global_read(t, name.span);
                         MemberOut::Value(self.globals.get(&t).map_or(ERROR, |g| g.ty), Res::Def(t))
                     }
                     _ => {
@@ -285,15 +289,36 @@ impl<'a> Checker<'a> {
                             };
                             return MemberOut::Callable(callee, Res::Method(*m));
                         }
+                        if dk == DefKind::Struct {
+                            if let Some(r) = self.derived_member(base, rec.derived_eq, rec.derived_hash, &name.name, name.span) {
+                                return r;
+                            }
+                        } else if let DefKind::Variant { union: Some(u), .. } = dk {
+                            self.ensure_union(u);
+                            if let Some(sig) = self.unions.get(&u).cloned() {
+                                let uargs = if self.defs[u.0 as usize].info.tparams.is_empty() {
+                                    Vec::new()
+                                } else {
+                                    args.to_vec()
+                                };
+                                let ut = self.tys.adt(u, &uargs);
+                                if let Some(r) = self.derived_member(ut, sig.derived_eq, sig.derived_hash, &name.name, name.span) {
+                                    return r;
+                                }
+                            }
+                        }
                         let s = self.show(base);
                         self.err("OXS-E0108", name.span, &[("name", &name.name), ("ty", &s)]);
                         MemberOut::Err
                     }
                     DefKind::Union => {
                         self.ensure_union(d);
-                        if let Some(sig) = self.unions.get(&d) {
+                        if let Some(sig) = self.unions.get(&d).cloned() {
                             if sig.discr_field == name.name {
                                 return MemberOut::Value(sig.discr_ty, Res::Discriminant { union: d });
+                            }
+                            if let Some(r) = self.derived_member(base, sig.derived_eq, sig.derived_hash, &name.name, name.span) {
+                                return r;
                             }
                         }
                         if let Some(r) = self.builtin_member(base, &name.name) {
@@ -333,10 +358,15 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            TyKind::Variants(u, _, _) => {
-                if let Some(sig) = self.unions.get(&u) {
+            TyKind::Variants(u, uargs, _) => {
+                self.ensure_union(u);
+                if let Some(sig) = self.unions.get(&u).cloned() {
                     if sig.discr_field == name.name {
                         return MemberOut::Value(sig.discr_ty, Res::Discriminant { union: u });
+                    }
+                    let ut = self.tys.adt(u, &uargs);
+                    if let Some(r) = self.derived_member(ut, sig.derived_eq, sig.derived_hash, &name.name, name.span) {
+                        return r;
                     }
                 }
                 if let Some(r) = self.builtin_member(base, &name.name) {
@@ -400,14 +430,67 @@ impl<'a> Checker<'a> {
                     }
                     return MemberOut::Err;
                 }
-                self.err("OXS-E0108", name.span, &[("name", &name.name), ("ty", &s)]);
+                let hint = if base == STR {
+                    crate::std_lib::std_method_hint("string", &name.name)
+                } else if matches!(self.tys.kind(base), TyKind::Array(_)) {
+                    crate::std_lib::std_method_hint("array", &name.name)
+                } else {
+                    None
+                };
+                if let Some(title) = hint {
+                    self.err_fix(
+                        "OXS-E0108",
+                        name.span,
+                        &[("name", &name.name), ("ty", &s)],
+                        Some(Fix {
+                            title,
+                            edits: Vec::new(),
+                        }),
+                    );
+                } else {
+                    self.err("OXS-E0108", name.span, &[("name", &name.name), ("ty", &s)]);
+                }
                 MemberOut::Err
             }
         }
     }
 
+    fn derived_member(&mut self, self_ty: Ty, derived_eq: bool, derived_hash: bool, name: &str, span: Span) -> Option<MemberOut> {
+        let (b, params, ret) = match name {
+            "equals" if derived_eq => (Builtin::DerivedEquals, vec![self_ty], BOOL),
+            "hash" if derived_hash => (Builtin::DerivedHash, vec![], num(NumTy::U64)),
+            _ => return None,
+        };
+        // the derived method runs the fields' own `equals` / `hash` (REL-01)
+        self.note_eq_calls(self_ty, span, name == "hash");
+        let n = params.len();
+        Some(MemberOut::Callable(
+            Callee { tparams: vec![], params, defaults: vec![false; n], ret, def: None, owner_args: vec![], mutating: false, builtin: Some(b) },
+            Res::Builtin(b),
+        ))
+    }
+
     fn union_member_err(&mut self, base: Ty, name: &'a Ident) {
         let s = self.show(base);
+        let is_result = match self.tys.kind(base) {
+            TyKind::Adt(d, _) => Some(*d) == self.result_def(),
+            TyKind::Variants(u, _, _) => Some(*u) == self.result_def(),
+            _ => false,
+        };
+        if is_result {
+            if let Some(title) = crate::std_lib::std_method_hint("result", &name.name) {
+                self.err_fix(
+                    "OXS-E0108",
+                    name.span,
+                    &[("name", &name.name), ("ty", &s)],
+                    Some(Fix {
+                        title,
+                        edits: Vec::new(),
+                    }),
+                );
+                return;
+            }
+        }
         self.err("OXS-E0108", name.span, &[("name", &name.name), ("ty", &s)]);
     }
 
@@ -536,6 +619,7 @@ impl<'a> Checker<'a> {
         self.set_ty(c.id, ERROR_PLACEHOLDER_FN);
         let (ret, solved) = self.apply_call(e, cal.clone(), targs, args, exp);
         if let Some(obj) = recv_mutating {
+            self.note_write_through(obj);
             self.after_mutating_call(obj);
         }
         if let (Some(b), ExprKind::Member { obj, .. }) = (cal.builtin, &c.kind) {
@@ -603,6 +687,11 @@ impl<'a> Checker<'a> {
             let s = self.show(t);
             self.err("OXS-E0127", callee_e.span, &[("expr", self.span_text(callee_e.span)), ("ty", &s)]);
         }
+        // a function value taken from a global, a field, an element or a call result may be any function: unknown effects
+        let local_callee = matches!(&strip_paren(callee_e).kind, ExprKind::Ident(id) if matches!(self.lookup(&id.name), Some(Binding::Local(_))));
+        if !local_callee {
+            self.note_effect(16);
+        }
         match self.tys.kind(ft).clone() {
             TyKind::Fn(ps, r) => {
                 let cal = Callee {
@@ -642,7 +731,27 @@ impl<'a> Checker<'a> {
     /// One-way structural matching of a parameter type against an argument type,
     /// binding the type parameters in `solve`.
     pub(crate) fn match_ty(&mut self, p: Ty, a: Ty, solve: &[ParamId], map: &mut [Option<Ty>]) {
-        if a == ERROR || a == NEVER {
+        let mut seen: HashSet<(Ty, Ty)> = HashSet::new();
+        let mut steps = 0usize;
+        self.match_ty_dag(p, a, solve, map, &mut seen, &mut steps);
+    }
+
+    fn match_ty_dag(
+        &mut self,
+        p: Ty,
+        a: Ty,
+        solve: &[ParamId],
+        map: &mut [Option<Ty>],
+        seen: &mut HashSet<(Ty, Ty)>,
+        steps: &mut usize,
+    ) {
+        if a == ERROR || a == NEVER || !self.tys.has_param(p) || self.tys.overflowed {
+            return;
+        }
+        if !seen.insert((p, a)) {
+            return;
+        }
+        if !self.tys.charge_step(steps) {
             return;
         }
         match self.tys.kind(p).clone() {
@@ -669,13 +778,13 @@ impl<'a> Checker<'a> {
             }
             TyKind::Array(pe) => {
                 if let TyKind::Array(ae) = self.tys.kind(a).clone() {
-                    self.match_ty(pe, ae, solve, map);
+                    self.match_ty_dag(pe, ae, solve, map, seen, steps);
                 }
             }
             TyKind::Nullable(pi) => match self.tys.kind(a).clone() {
-                TyKind::Nullable(ai) => self.match_ty(pi, ai, solve, map),
+                TyKind::Nullable(ai) => self.match_ty_dag(pi, ai, solve, map, seen, steps),
                 TyKind::Null => {}
-                _ => self.match_ty(pi, a, solve, map),
+                _ => self.match_ty_dag(pi, a, solve, map, seen, steps),
             },
             TyKind::Adt(pd, pargs) => {
                 if pargs.is_empty() {
@@ -686,14 +795,14 @@ impl<'a> Checker<'a> {
                     if let Some((u, uargs, _)) = aview {
                         if u == pd {
                             for (x, y) in pargs.iter().zip(uargs.iter()) {
-                                self.match_ty(*x, *y, solve, map);
+                                self.match_ty_dag(*x, *y, solve, map, seen, steps);
                             }
                         }
                     }
                 } else if let TyKind::Adt(ad, aargs) = self.tys.kind(a).clone() {
                     if ad == pd {
                         for (x, y) in pargs.iter().zip(aargs.iter()) {
-                            self.match_ty(*x, *y, solve, map);
+                            self.match_ty_dag(*x, *y, solve, map, seen, steps);
                         }
                     }
                 }
@@ -701,9 +810,9 @@ impl<'a> Checker<'a> {
             TyKind::Fn(pps, pr) => {
                 if let TyKind::Fn(aps, ar) = self.tys.kind(a).clone() {
                     for (x, y) in pps.iter().zip(aps.iter()) {
-                        self.match_ty(*x, *y, solve, map);
+                        self.match_ty_dag(*x, *y, solve, map, seen, steps);
                     }
-                    self.match_ty(pr, ar, solve, map);
+                    self.match_ty_dag(pr, ar, solve, map, seen, steps);
                 }
             }
             _ => {}
@@ -990,6 +1099,8 @@ impl<'a> Checker<'a> {
         if let Some(c) = ctor {
             self.set_res(e.id, Res::Method(c));
         }
+        // the field initialisers run on every construction: their effects belong to the caller
+        self.note_call(d, e.span);
         ret
     }
 }

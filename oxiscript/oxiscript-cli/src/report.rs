@@ -58,7 +58,9 @@ pub fn severity_of(code: &str) -> &'static str {
         Some(b'E') => "error",
         Some(b'W') => "warning",
         Some(b'P') => "note",
-        Some(b'L') => "error",
+        // law codes: L0001 is a counterexample (error); L0002 and later are warnings in the registry
+        Some(b'L') if code == "OXS-L0001" => "error",
+        Some(b'L') => "warning",
         _ => "internal",
     }
 }

@@ -104,7 +104,7 @@ impl Parser<'_> {
             Tk::Ident => {
                 (self.cur_text() == "type"
                     && self.nth(1) == Tk::Ident
-                    && matches!(self.nth(2), Tk::Assign | Tk::Lt))
+                    && matches!(self.nth(2), Tk::Assign | Tk::Lt | Tk::Kw(Kw::Implements)))
                     || (self.cur_text() == "law"
                         && self.nth(1) == Tk::Ident
                         && matches!(self.nth(2), Tk::LParen | Tk::Lt))

@@ -200,12 +200,13 @@ export function buildBlog(env) {
     for (const lang of avail) {
       const v = post.text[lang];
       const crumbs = `<p class="crumbs"><a href="${pagePath(lang, 'blog')}">${esc(B(lang, 'title'))}</a></p>`;
-      const ai = v.ai ? `<p class="ai-note" role="note"><strong>${esc(B(lang, 'aiTag'))}.</strong> ${esc(B(lang, 'aiNote'))}</p>` : '';
+      // AI note: small and grey, at the end of the post (owner 2026-12-04)
+      const ai = v.ai ? `<p class="ai-note" role="note">${esc(B(lang, 'aiTag'))}. ${esc(B(lang, 'aiNote'))}</p>` : '';
       const tags = v.tags.length ? `<p class="note tags">${v.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join(' ')}</p>` : '';
       const back = `<p class="links lesson-nav"><a class="btn" href="${pagePath(lang, 'blog')}">${esc(B(lang, 'back'))}</a> <a class="btn" href="${feedHref(lang)}">${esc(B(lang, 'feed'))}</a></p>`;
       emit(lang, postId(post), {
         title: v.title, h1: v.title, lead: '', desc: v.summary,
-        blocks: [html(crumbs), html(bylineHtml(lang, v) + ai + tags), html(`<article class="post-body doc">${bodyHtml(post, v.body, (b) => mdToHtml(b, { shift: 0, fence }))}</article>`), html(back)],
+        blocks: [html(crumbs), html(bylineHtml(lang, v) + tags), html(`<article class="post-body doc">${bodyHtml(post, v.body, (b) => mdToHtml(b, { shift: 0, fence }))}</article>`), html(ai + back)],
       }, avail);
     }
   }

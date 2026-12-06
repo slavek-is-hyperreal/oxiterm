@@ -129,6 +129,19 @@ impl ResizeDebouncer {
     }
 }
 
+/// Clip rectangle for a DOM media overlay in screen cell coordinates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct MediaClip {
+    /// Left column of the visible viewport/clip rectangle.
+    pub x: i16,
+    /// Top row of the visible viewport/clip rectangle.
+    pub y: i16,
+    /// Width of the clip rectangle in cells.
+    pub width: u16,
+    /// Height of the clip rectangle in cells.
+    pub height: u16,
+}
+
 /// Info details for active media elements.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct MediaRenderInfo {
@@ -147,6 +160,47 @@ pub struct MediaRenderInfo {
     /// `oxiterm_core::event_loop` `rive_config`): artboard, state machine, fit and the values of
     /// the bound state keys. Part of the equality, so a changed input value re-sends the position.
     pub rive: Option<String>,
+    /// Screen-cell clip rectangle when narrower than the full canvas (page scroll status bar,
+    /// enclosing scroll box, or fixed bars). `None` means full-canvas clipping.
+    pub clip: Option<MediaClip>,
+}
+
+impl MediaRenderInfo {
+    /// Encodes a `0x21` media coordinate frame (`[0x21][key:u64le][x:i16le][y:i16le][w:u16le][h:u16le][optional JSON tail]`).
+    ///
+    /// When `clip` is `None`, the message is byte-identical to older servers. When `clip` is
+    /// `Some(c)`, `"c":[x,y,width,height]` is placed in the JSON tail (merged into `rive` when
+    /// present); older clients ignore `"c"`, and newer clients without `"c"` clip to the canvas.
+    pub fn encode_coords_message(&self, key: u64) -> Vec<u8> {
+        let mut msg = Vec::with_capacity(17);
+        msg.push(0x21);
+        msg.extend_from_slice(&key.to_le_bytes());
+        msg.extend_from_slice(&self.x.to_le_bytes());
+        msg.extend_from_slice(&self.y.to_le_bytes());
+        msg.extend_from_slice(&self.width.to_le_bytes());
+        msg.extend_from_slice(&self.height.to_le_bytes());
+        match (&self.rive, self.clip) {
+            (None, None) => {}
+            (Some(rive), None) => msg.extend_from_slice(rive.as_bytes()),
+            (None, Some(c)) => {
+                let tail = format!(r#"{{"c":[{},{},{},{}]}}"#, c.x, c.y, c.width, c.height);
+                msg.extend_from_slice(tail.as_bytes());
+            }
+            (Some(rive), Some(c)) => {
+                let mut obj = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(rive)
+                    .unwrap_or_default();
+                if obj.is_empty() {
+                    // Distinguish a clipped `.riv` node with default settings from a non-Rive clip tail.
+                    obj.insert("r".into(), serde_json::json!(1));
+                }
+                obj.insert("c".into(), serde_json::json!([c.x, c.y, c.width, c.height]));
+                if let Ok(tail) = serde_json::to_string(&obj) {
+                    msg.extend_from_slice(tail.as_bytes());
+                }
+            }
+        }
+        msg
+    }
 }
 
 
@@ -390,5 +444,35 @@ mod resize_debouncer_tests {
         assert_eq!(d.due_at(), Some(due), "still pending after an early poll");
         assert_eq!(d.poll(due).map(|x| (x.cols, x.rows)), Some((10, 5)));
         assert_eq!(d.due_at(), None, "drained");
+    }
+
+    #[test]
+    fn media_coords_encoding_preserves_legacy_and_encodes_clip() {
+        let key = 0x1122_3344_5566_7788u64;
+        let base = MediaRenderInfo { path: "a.json".into(), x: 2, y: -3, width: 16, height: 8, rive: None, clip: None };
+        let raw_plain = base.encode_coords_message(key);
+        assert_eq!(raw_plain.len(), 17);
+        assert_eq!(raw_plain[0], 0x21);
+        assert_eq!(i16::from_le_bytes(raw_plain[11..13].try_into().unwrap()), -3);
+
+        let clip = MediaClip { x: 0, y: 2, width: 80, height: 21 };
+        let with_clip = MediaRenderInfo { clip: Some(clip), ..base.clone() };
+        let raw_clip = with_clip.encode_coords_message(key);
+        let tail: serde_json::Value = serde_json::from_slice(&raw_clip[17..]).unwrap();
+        assert_eq!(tail, serde_json::json!({ "c": [0, 2, 80, 21] }));
+
+        let rive_no_clip = MediaRenderInfo { rive: Some(r#"{"s":"Switch"}"#.into()), ..base.clone() };
+        let raw_rive = rive_no_clip.encode_coords_message(key);
+        assert_eq!(&raw_rive[17..], br#"{"s":"Switch"}"#);
+
+        let rive_with_clip = MediaRenderInfo { clip: Some(clip), ..rive_no_clip };
+        let raw_rive_clip = rive_with_clip.encode_coords_message(key);
+        let tail: serde_json::Value = serde_json::from_slice(&raw_rive_clip[17..]).unwrap();
+        assert_eq!(tail, serde_json::json!({ "s": "Switch", "c": [0, 2, 80, 21] }));
+
+        let empty_rive_with_clip = MediaRenderInfo { rive: Some("{}".into()), clip: Some(clip), ..base };
+        let raw_empty_rive = empty_rive_with_clip.encode_coords_message(key);
+        let tail: serde_json::Value = serde_json::from_slice(&raw_empty_rive[17..]).unwrap();
+        assert_eq!(tail, serde_json::json!({ "r": 1, "c": [0, 2, 80, 21] }));
     }
 }

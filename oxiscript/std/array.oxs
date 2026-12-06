@@ -133,7 +133,15 @@ function makeZeroCounts(k: i32): i32[] {
   return c;
 }
 
-function radixPassI32(src: i32[], dst: i32[], counts: i32[], n: i32, shift: i32, numB: i32, xorMask: i32): bool {
+function radixPassI32(
+  src: i32[],
+  dst: i32[],
+  counts: i32[],
+  n: i32,
+  shift: i32,
+  numB: i32,
+  xorMask: i32,
+): bool {
   const mask = numB - 1;
   let b: i32 = 0;
   while (b < numB) {
@@ -217,7 +225,14 @@ export function sortI32(xs: i32[]): i32[] {
   return bufReady ? src : dst;
 }
 
-function radixPassI64(src: i64[], dst: i64[], counts: i32[], n: i32, shift: i64, xorMask: i32): bool {
+function radixPassI64(
+  src: i64[],
+  dst: i64[],
+  counts: i32[],
+  n: i32,
+  shift: i64,
+  xorMask: i32,
+): bool {
   let b: i32 = 0;
   while (b < 256) {
     counts[b] = 0;
@@ -811,4 +826,73 @@ export function flatMap<T, U>(xs: T[], f: (x: T) => U[]): U[] {
     i++;
   }
   return out;
+}
+
+export function insertAt<T>(xs: T[], i: i32, v: T): Result<void, string> {
+  const n = xs.length;
+  if (i < 0 || i > n) {
+    return Err(`insertAt index ${i} out of bounds for length ${n}`);
+  }
+  xs.push(v);
+  let k = n;
+  while (k > i) {
+    xs[k] = xs[k - 1];
+    k--;
+  }
+  xs[i] = v;
+  return Ok();
+}
+
+export function removeAt<T>(xs: T[], i: i32): Result<T, string> {
+  const n = xs.length;
+  if (i < 0 || i >= n) {
+    return Err(`removeAt index ${i} out of bounds for length ${n}`);
+  }
+  const removed = xs[i];
+  const lastIdx = n - 1;
+  let k = i;
+  while (k < lastIdx) {
+    xs[k] = xs[k + 1];
+    k++;
+  }
+  xs.pop();
+  return Ok(removed);
+}
+
+// -----------------------------------------------------------------------------
+// Property laws
+// -----------------------------------------------------------------------------
+
+law is_empty_matches_length(xs: i32[]) {
+  isEmpty(xs) === (xs.length === 0)
+}
+
+law first_last_array_matches_ends(xs: i32[]) {
+  const f = first(xs);
+  const l = last(xs);
+  xs.length === 0 ? (f === null && l === null) : (f === xs[0] && l === xs[xs.length - 1])
+}
+
+law first_last_singleton(x: i32) {
+  const xs: i32[] = [x];
+  first(xs) === x && last(xs) === x
+}
+
+export function clone<T>(xs: T[]): T[] {
+  return xs.clone();
+}
+
+export function equals<T extends Eq<T>>(a: T[], b: T[]): bool {
+  if (a.length !== b.length) {
+    return false;
+  }
+  const n = a.length;
+  let i: i32 = 0;
+  while (i < n) {
+    if (!a[i].equals(b[i])) {
+      return false;
+    }
+    i++;
+  }
+  return true;
 }

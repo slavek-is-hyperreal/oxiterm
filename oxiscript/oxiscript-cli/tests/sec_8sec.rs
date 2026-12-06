@@ -170,3 +170,31 @@ fn cli_fix_only_semicolons_skips_line_before_template_literal() {
     assert!(out.contains("const a = b\n  `t`;"), "must not insert `;` before template literal:\n{out}");
     assert!(out.contains("const c = 1;\n"), "must still fix safe missing `;`:\n{out}");
 }
+
+#[test]
+fn cli_check_fn_alias_dag_n24_and_n64_stay_fast() {
+    use std::fmt::Write as _;
+    use std::time::{Duration, Instant};
+
+    for (n, want_code) in [(24usize, 0), (64, 1)] {
+        let mut src = String::from("type T0 = (a: i32, b: i32) => i32;\n");
+        for i in 1..=n {
+            let _ = writeln!(src, "type T{i} = (a: T{}, b: T{}) => T{};", i - 1, i - 1, i - 1);
+        }
+        let _ = writeln!(src, "export function f(x: T{n}): T{n} {{ return x; }}");
+        let t0 = Instant::now();
+        let o = oxi(&["check", "--stdin"], &crate_dir(), Some(&src));
+        let took = t0.elapsed();
+        assert!(took < Duration::from_secs(1), "oxi check n={n} took {took:?}");
+        assert_eq!(o.status.code(), Some(want_code), "{}", String::from_utf8_lossy(&o.stdout));
+        if want_code == 1 {
+            let out = String::from_utf8_lossy(&o.stdout);
+            assert!(out.contains("OXS-E0113"), "expected OXS-E0113 for n={n}:\n{out}");
+        }
+    }
+
+    let ex = oxi(&["explain", "OXS-E0705"], &crate_dir(), None);
+    assert_eq!(ex.status.code(), Some(0), "oxi explain OXS-E0705 failed");
+    let ex_out = String::from_utf8_lossy(&ex.stdout);
+    assert!(ex_out.contains("OXS-E0705"), "missing OXS-E0705 in explain output:\n{ex_out}");
+}

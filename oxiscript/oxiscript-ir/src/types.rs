@@ -13,6 +13,8 @@ pub use oxiscript_abi::trap::TrapKind;
 /// Maximum nesting depth of a [`Ty`] accepted by the parser and the verifier
 /// (`[[[...]]]`, `fn() -> fn() -> ...`). Bounds recursion everywhere.
 pub const MAX_TYPE_DEPTH: u32 = 64;
+/// Maximum AST nodes in a single [`Ty`] accepted by the verifier.
+pub const MAX_TYPE_NODES: usize = 16_384;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ValueId(pub u32);

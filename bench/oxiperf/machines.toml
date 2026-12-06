@@ -1,0 +1,41 @@
+# OxiPerf test machines (owner 2026-12-04: "OxiPerf also tests on the Eee PC and later on the other machines we add").
+#
+# One table per machine profile. The SSH host (user, address) is NOT stored here: it goes on the command line of
+# scripts/oxiperf-remote.sh (or in an untracked local file). To add a machine (Core 2 Duo desktop, Raspberry Pi, ...)
+# add one table, then run `scripts/oxiperf-remote.sh <ssh-host> --profile <name>`.
+#
+# rust_target        rustup target the harness is cross-compiled for (the build host is x86_64 Linux).
+# sysroot            "host": copy the machine's own libc/libgcc over the LAN and link against it (no cross gcc needed here).
+# engines            engine ids passed to `oxiperf run --engines`; only what the machine can run. No `js-node` without node,
+#                    no `oxiscript-wasmtime` where Cranelift has no backend (i686) or no wasmtime build exists.
+#                    PLANNED (owner 2026-12-04): `rust-iso`, a Rust port isomorphic to the OxiScript program (same algorithm,
+#                    data structures, allocation pattern and checks), per workload in bench/oxiperf/suites/<id>/iso.rs, so a
+#                    machine without node still has a reference. Adding it = add the id here once the harness knows it.
+# invocations/iters/warmup    main set; havlak_* and stackblur_* the two heavy workloads that get their own, smaller run
+#                    (as in .github/workflows/oxiperf.yml). All overridable on the command line.
+# skip_workloads     workloads not run on this machine (e.g. too much memory).
+# opt_levels         OXI_OPT values, run one after the other.
+
+[machines.eee]
+description = "Asus Eee PC 1000HD"
+arch = "i686"
+rust_target = "i686-unknown-linux-gnu"
+sysroot = "host"
+cpu = "Intel Celeron M 900 MHz (Dothan, 1 core, no frequency scaling driver)"
+ram_mib = 989
+os = "antiX 23 (Debian 12), 32-bit"
+has_node = false
+engines = ["oxiscript-wasmi", "oxiscript-wasmi-nofuel", "oxiscript-w2c2", "oxiscript-w2c2-unchecked", "rust-native", "c-gcc"]
+opt_levels = [1]
+invocations = 5
+iters = 4
+warmup = 1
+heavy_invocations = 2
+heavy_iters = 2
+heavy_warmup = 1
+skip_workloads = []
+taskset_cpu = 0
+# Extra C flags added to every gcc call on the machine (a wrapper first on PATH). Empty here: the toolchain itself passes
+# -msse2 -mfpmath=sse on 32-bit x86 (oxiscript_native::tool::float_flags), so no wrapper flags are needed.
+cc_flags = ""
+child_timeout_ms = 7200000

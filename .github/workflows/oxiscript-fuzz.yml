@@ -9,6 +9,9 @@ name: OxiScript fuzz (nightly)
 on:
   schedule:
     - cron: "30 2 * * *"
+  # a push to the release candidate branch `test` runs the same nightly-level fuzzing on it
+  push:
+    branches: [ "test" ]
   workflow_dispatch:
 
 permissions:

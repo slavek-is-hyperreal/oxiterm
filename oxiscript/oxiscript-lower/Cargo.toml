@@ -1,6 +1,6 @@
 [package]
 name = "oxiscript-lower"
-version = "0.0.5"
+version = "0.0.6"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "OxiScript lowering: checked AST -> OxiIR (Phase 8, slice 8.L)."
@@ -15,4 +15,6 @@ oxiscript-wasm = { path = "../oxiscript-wasm" }
 [dev-dependencies]
 oxiscript-runtime = { path = "../oxiscript-runtime" }
 oxiscript-wasm = { path = "../oxiscript-wasm", features = ["debug-runtime", "rust-bridge"] }
+serde_json = "1.0"
 wasmprinter = "0.263"
+regex = { workspace = true }

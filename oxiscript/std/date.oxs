@@ -1298,3 +1298,70 @@ law datetime_hash_eq(a: DateTime, b: DateTime) {
 law duration_hash_eq(a: Duration, b: Duration) {
   !a.equals(b) || a.hash() === b.hash()
 }
+
+law date_format_parse_roundtrip(days: i64) when days >= -365000000000 && days <= 365000000000 {
+  const r = civilFromDays(days);
+  let ok = false;
+  switch (r.kind) {
+    case "err":
+      ok = false;
+    case "ok":
+      const d = r.value;
+      const back = parseDate(formatDate(d));
+      switch (back.kind) {
+        case "err":
+          ok = false;
+        case "ok":
+          const p = back.value;
+          ok = p.year() === d.year() && p.month() === d.month() && p.day() === d.day();
+      }
+  }
+  ok
+}
+
+law datetime_format_parse_roundtrip(ms: i64) {
+  const dt = fromEpochMs(ms);
+  const back = parseDateTime(formatDateTime(dt));
+  let ok = false;
+  switch (back.kind) {
+    case "err":
+      ok = false;
+    case "ok":
+      ok = back.value.toEpochMs() === dt.toEpochMs();
+  }
+  ok
+}
+
+law date_add_days_diff_roundtrip(days: i64, delta: i64) when days >= -365000000000 && days <= 365000000000 {
+  const r = civilFromDays(days);
+  let ok = false;
+  switch (r.kind) {
+    case "err":
+      ok = false;
+    case "ok":
+      const d = r.value;
+      const moved = d.addDays(delta);
+      switch (moved.kind) {
+        case "err":
+          ok = true;
+        case "ok":
+          ok = moved.value.diffDays(d) === delta;
+      }
+  }
+  ok
+}
+
+law date_calendar_invariants(days: i64) when days >= -365000000000 && days <= 365000000000 {
+  const r = civilFromDays(days);
+  let ok = false;
+  switch (r.kind) {
+    case "err":
+      ok = false;
+    case "ok":
+      const d = r.value;
+      const dow = d.dayOfWeek();
+      const doy = d.dayOfYear();
+      ok = d.toDays() === days && dow >= 1 && dow <= 7 && doy >= 1 && doy <= d.daysInYear() && d.day() >= 1 && d.day() <= d.daysInMonth();
+  }
+  ok
+}
