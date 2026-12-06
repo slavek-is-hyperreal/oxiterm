@@ -16,7 +16,8 @@
 //   16 bad argument       index out of range, NUL or over-long text, too many arguments, bad length
 //   17 limit              too many live handles, too many runs, too many bytes, per-turn budget
 //   18 cannot start       the operating system refused to start the file (not executable, gone)
-//   19 changed            the file is no longer the one the operator granted (replaced since start)
+//   19 changed            the file is no longer the one the operator granted (replaced since start,
+//                         or changed in place: size, modification or change time differ)
 // A bad or foreign `Cmd` or `Run` handle is status 2 (denied) as for every capability.
 //
 // Limits (operator knobs in brackets): at most 256 arguments of 4096 bytes and 128 KiB in all, at
@@ -25,7 +26,9 @@
 // request from the program is lowered to it], captured output of at most 1 MiB per stream
 // [`--proc-max-output-kib`]; more is dropped (the child keeps running and its output is
 // discarded), and `outcome`/`truncated` say so. Each run is charged host-call fuel plus the bytes
-// of arguments, stdin and the output kept. The child is NOT confined: it runs with the operator's
+// of arguments, stdin and the output kept. `release` and `discard` are never refused by the per-turn
+// call limit. The time limit is enforced by `oxi`: if `oxi` itself is killed during a run, the
+// child's process group is not. The child is NOT confined: it runs with the operator's
 // rights, so grant only programs that are safe to run with hostile arguments (an interpreter or
 // `sh`, `env`, `find`, `xargs`, `ssh` and similar run anything the program asks).
 interface Proc "host:proc" @1 {

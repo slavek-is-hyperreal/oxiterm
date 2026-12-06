@@ -10,7 +10,8 @@
 // (DNS rebinding changes nothing); after connecting, the peer address is checked against them again.
 //
 // All waiting calls take a timeout in milliseconds (1..=30000); a call that times out is status 18
-// and changes nothing. Connection and listener handles are freed with `close` / `close_listener`.
+// and changes nothing. A `write` cut part way (some bytes went out, then a timeout or an error)
+// shuts the connection down and is status 19: retrying it would send the first part twice. Connection and listener handles are freed with `close` / `close_listener`.
 //
 // Statuses (host codes, >= 16):
 //   16 bad argument       index out of range, length or timeout out of range
@@ -21,10 +22,14 @@
 //   21 I/O error          any other operating system error
 // A bad or foreign handle is status 2 (denied) as for every capability.
 //
-// Limits: at most 16 open connections and 4 listeners, 4096 calls and 16 MiB moved per guest entry
-// (turn), 1024 connections made or accepted and 1 GiB moved per `oxi run`; one read or write moves
-// at most 64 KiB. Calls are charged host-call fuel and the bytes moved. A server loop inside one
-// `main` call is bound by the fuel and the time limit of that call (`oxi run --fuel`).
+// Limits: at most 16 open connections and 4 listeners; one read or write moves at most 64 KiB. Every
+// call is charged host-call fuel and every byte moved one unit of fuel. The budgets that protect
+// the hosts the program connects TO apply to `connect` and to connections made by it: 4096 calls
+// and 16 MiB moved per guest entry (turn), 1024 connections and 1 GiB moved per `oxi run`. Calls
+// on a listener and on its accepted connections are bounded by fuel, the timeouts and the 16 open
+// connections only, so clients cannot use up a budget that stops a server (a server loop inside
+// one `main` call is one turn, bound by the fuel and time limit of that call: `oxi run --fuel`).
+// `close` and `close_listener` are never refused.
 interface Net "host:net" @1 {
     handle Conn;
     handle Listener;

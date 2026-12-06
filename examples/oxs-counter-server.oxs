@@ -23,12 +23,19 @@
 import { Log } from "host:log";
 import { Net, Listener, Conn } from "host:net";
 import { Fs } from "host:fs";
+import { Clock } from "host:clock";
 import { Map } from "std/collections";
 import { parse, getField, asString, asInt, JsonValue } from "std/json";
 import { fromUtf8, split, trim, toLowerAscii, parseInt32 } from "std/string";
 
 const MAX_REQUEST: i32 = 65536;
 const IO_MS: i32 = 2000;
+// a whole request must arrive within this time, in at most this many reads: a client that sends a
+// byte now and then cannot hold the (single-threaded) server
+const REQUEST_NS: u64 = 5000000000;
+const MAX_READS: i32 = 256;
+// the token file is a secret of a sane size, never silently cut
+const MAX_TOKEN: i32 = 1024;
 const POLL_MS: i32 = 1000;
 // stop after this many seconds without any connection
 const IDLE_LIMIT: i32 = 120;
@@ -42,7 +49,10 @@ struct Request {
 
 function read_token(fs: Fs): Result<string, i32> {
   const dir = fs.root(0)?;
-  const bytes = fs.read(dir, "app-token", 0, 256)?;
+  const bytes = fs.read(dir, "app-token", 0, MAX_TOKEN + 1)?;
+  if (bytes.length > MAX_TOKEN) {
+    return Err(26);
+  }
   const text = fromUtf8(bytes);
   switch (text.kind) {
     case "ok":
@@ -52,10 +62,12 @@ function read_token(fs: Fs): Result<string, i32> {
   }
 }
 
-// Index of the first "\r\n\r\n" in `buf`, or -1.
-function header_end(buf: u8[]): i32 {
+// Index of the first "\r\n\r\n" in `buf` at or after `from`, or -1. Only the new bytes (and the
+// three before them) are scanned after each read, never the whole buffer again.
+function header_end(buf: u8[], from: i32): i32 {
   const n = buf.length;
-  for (const i of range(0, n - 3)) {
+  const start = from > 3 ? from - 3 : 0;
+  for (const i of range(start, n - 3)) {
     if (buf[i] === 13u8 && buf[i + 1] === 10u8 && buf[i + 2] === 13u8 && buf[i + 3] === 10u8) {
       return i;
     }
@@ -100,15 +112,27 @@ function read_some(net: Net, conn: Conn): Result<u8[], i32> {
   return net.chunk(conn);
 }
 
+// Whether this request has used up its time or its reads.
+function too_slow(clock: Clock, started: u64, reads: i32): bool {
+  return reads >= MAX_READS || clock.monotonic() - started > REQUEST_NS;
+}
+
 // Reads one HTTP request (headers and body, at most 64 KiB in all). `Err` is a status for the
-// answer: 400 bad request, 411 length needed, 413 too large.
-function read_request(net: Net, conn: Conn): Result<Request, i32> {
+// answer: 400 bad request, 408 too slow, 413 too large.
+function read_request(net: Net, conn: Conn, clock: Clock): Result<Request, i32> {
+  const started = clock.monotonic();
+  let reads: i32 = 0;
   const buf: u8[] = [];
   let end = -1;
   while (end < 0) {
     if (buf.length > MAX_REQUEST) {
       return Err(413);
     }
+    if (too_slow(clock, started, reads)) {
+      return Err(408);
+    }
+    const before = buf.length;
+    reads = reads + 1;
     const chunk = read_some(net, conn);
     switch (chunk.kind) {
       case "ok":
@@ -119,7 +143,7 @@ function read_request(net: Net, conn: Conn): Result<Request, i32> {
       case "err":
         return Err(400);
     }
-    end = header_end(buf);
+    end = header_end(buf, before);
   }
   const head = fromUtf8(buf.slice(0, end));
   let headText = "";
@@ -140,6 +164,10 @@ function read_request(net: Net, conn: Conn): Result<Request, i32> {
   }
   const need = end + 4 + len;
   while (buf.length < need) {
+    if (too_slow(clock, started, reads)) {
+      return Err(408);
+    }
+    reads = reads + 1;
     const chunk = read_some(net, conn);
     switch (chunk.kind) {
       case "ok":
@@ -165,14 +193,16 @@ function read_request(net: Net, conn: Conn): Result<Request, i32> {
   }
 }
 
-// Compares without stopping at the first difference.
-function same_secret(a: string, b: string): bool {
-  const x = a.bytes();
-  const y = b.bytes();
+// Compares without stopping at the first difference. The loop always runs over the EXPECTED
+// value, so the time depends neither on where the first wrong byte is nor on how long the guess
+// is (a loop over the shorter of the two would tell a client the length of the secret).
+function same_secret(given: string, expected: string): bool {
+  const x = given.bytes();
+  const y = expected.bytes();
   let diff: i32 = x.length === y.length ? 0 : 1;
-  const n = x.length < y.length ? x.length : y.length;
-  for (const i of range(0, n)) {
-    diff = diff | ((x[i] as i32) ^ (y[i] as i32));
+  for (const i of range(0, y.length)) {
+    const a: i32 = i < x.length ? (x[i] as i32) : 256;
+    diff = diff | (a ^ (y[i] as i32));
   }
   return diff === 0;
 }
@@ -189,8 +219,8 @@ Connection: close\r
 }
 
 // Handles one connection. `Ok(true)` asks the server to stop.
-function serve(net: Net, conn: Conn, token: string, counters: Map<i64, i64>, log: Log): bool {
-  const req = read_request(net, conn);
+function serve(net: Net, conn: Conn, token: string, counters: Map<i64, i64>, log: Log, clock: Clock): bool {
+  const req = read_request(net, conn, clock);
   switch (req.kind) {
     case "err":
       reply(net, conn, req.error, "Error", "{}");
@@ -251,8 +281,18 @@ function serve(net: Net, conn: Conn, token: string, counters: Map<i64, i64>, log
   return stop;
 }
 
-function run(log: Log, net: Net, fs: Fs): Result<i32, i32> {
-  const token = read_token(fs)?;
+function run(log: Log, net: Net, fs: Fs, clock: Clock): Result<i32, i32> {
+  const read = read_token(fs);
+  let token = "";
+  switch (read.kind) {
+    case "ok":
+      token = read.value;
+    case "err":
+      if (read.error === 26) {
+        log.write(4, `the token in app-token is longer than ${MAX_TOKEN} bytes: refusing to serve`);
+      }
+      return Err(read.error);
+  }
   if (token.byteLength < 8) {
     log.write(4, "the token in app-token is shorter than 8 bytes: refusing to serve");
     return Err(25);
@@ -273,7 +313,7 @@ function run(log: Log, net: Net, fs: Fs): Result<i32, i32> {
         idle = idle + 1;
       case "ok":
         idle = 0;
-        stop = serve(net, accepted.value, token, counters, log);
+        stop = serve(net, accepted.value, token, counters, log, clock);
         net.close(accepted.value)?;
     }
   }
@@ -281,8 +321,8 @@ function run(log: Log, net: Net, fs: Fs): Result<i32, i32> {
   return Ok(counters.size());
 }
 
-export function main(log: Log, net: Net, fs: Fs): void {
-  const r = run(log, net, fs);
+export function main(log: Log, net: Net, fs: Fs, clock: Clock): void {
+  const r = run(log, net, fs, clock);
   switch (r.kind) {
     case "ok":
       log.write(2, `stopped; ${r.value} session(s) served`);
