@@ -1,0 +1,105 @@
+8.3c slice 2, R7 260X (RADV), CLEAN night run 2026-12-06 03:25-03:27 CET: nothing else running, load average 0.51 at start (the rise to 2.2 is the benchmark's own 4 CPU threads), CPU 44 C, headless. Commit of dev at the time: 0b87d82+ (oxiscript-v0.0.6 candidate). Supersedes the provisional daytime tables of 2026-12-04.
+== start 03:25:02 load 0.51 0.59 0.41
+running 21 tests
+test bench_cpu_passes ... ignored, measurement; run on demand
+test bench_stackblur_gpu_vs_cpu ... ignored, measurement; run on demand
+test direct_and_fast_cpu_equal_the_reference_on_every_radius_and_shape ... ok
+test dispatch_geometry_clamps_the_chunk_and_respects_the_group_limit ... ok
+test fast_cpu_accepts_an_empty_image ... ok
+test fast_cpu_equals_the_reference_for_every_thread_count_1_to_64 ... ok
+test fast_cpu_equals_the_reference_on_larger_images_and_height_one ... ok
+test gpu_and_fast_cpu_equal_the_reference_on_random_shapes ... ok
+test gpu_chunk_sizes_agree_and_match_the_fast_cpu_on_a_bigger_image ... ok
+test gpu_equals_the_original_on_the_110_generated_cases ... ok
+test gpu_equals_the_original_on_the_nine_fixtures_for_every_chunk_size ... ok
+test gpu_equals_the_reference_on_every_radius_1_to_254_and_awkward_shapes ... ok
+test gpu_extreme_chunk_values_still_blur_every_pixel ... ok
+test gpu_failed_blurs_do_not_leak_textures ... ok
+test gpu_height_one_and_radius_limits ... ok
+test gpu_kernel_defends_itself_against_made_up_params ... ok
+test reference_equals_the_nine_shared_fixtures ... ok
+test reference_equals_the_original_on_the_110_generated_cases ... ok
+test resident_chain_equals_repeated_reference_blurs ... ok
+test tables_equal_the_original_and_never_wrap ... ok
+test unpremultiply_table_is_the_double_expression_and_rounding_differs_from_the_exact_rational ... ok
+test result: ok. 19 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 13.98s
+== bench_cpu_passes 03:25:17 load 1.50 0.79 0.48
+running 1 test
+test bench_cpu_passes ... CPU PASSES 512x384 r4 1 threads: rows 4.35 ms (22.1 ns/px), columns 2.34 ms (11.9 ns/px)
+CPU PASSES 512x384 r4 4 threads: rows 0.95 ms (4.8 ns/px), columns 0.54 ms (2.8 ns/px)
+CPU PASSES 512x384 r12 1 threads: rows 3.51 ms (17.9 ns/px), columns 2.08 ms (10.6 ns/px)
+CPU PASSES 512x384 r12 4 threads: rows 1.95 ms (9.9 ns/px), columns 1.18 ms (6.0 ns/px)
+CPU PASSES 512x384 r48 1 threads: rows 3.61 ms (18.4 ns/px), columns 2.09 ms (10.6 ns/px)
+CPU PASSES 512x384 r48 4 threads: rows 1.02 ms (5.2 ns/px), columns 0.56 ms (2.9 ns/px)
+CPU PASSES 2048x1536 r4 1 threads: rows 57.51 ms (18.3 ns/px), columns 35.59 ms (11.3 ns/px)
+CPU PASSES 2048x1536 r4 4 threads: rows 13.89 ms (4.4 ns/px), columns 8.41 ms (2.7 ns/px)
+CPU PASSES 2048x1536 r12 1 threads: rows 57.71 ms (18.3 ns/px), columns 35.05 ms (11.1 ns/px)
+CPU PASSES 2048x1536 r12 4 threads: rows 13.47 ms (4.3 ns/px), columns 8.14 ms (2.6 ns/px)
+CPU PASSES 2048x1536 r48 1 threads: rows 57.68 ms (18.3 ns/px), columns 35.87 ms (11.4 ns/px)
+CPU PASSES 2048x1536 r48 4 threads: rows 14.66 ms (4.7 ns/px), columns 15.35 ms (4.9 ns/px)
+CPU PASSES 4096x4096 r4 1 threads: rows 278.15 ms (16.6 ns/px), columns 159.90 ms (9.5 ns/px)
+CPU PASSES 4096x4096 r4 4 threads: rows 72.01 ms (4.3 ns/px), columns 44.99 ms (2.7 ns/px)
+CPU PASSES 4096x4096 r12 1 threads: rows 273.14 ms (16.3 ns/px), columns 157.47 ms (9.4 ns/px)
+CPU PASSES 4096x4096 r12 4 threads: rows 74.06 ms (4.4 ns/px), columns 54.42 ms (3.2 ns/px)
+CPU PASSES 4096x4096 r48 1 threads: rows 274.14 ms (16.3 ns/px), columns 158.18 ms (9.4 ns/px)
+CPU PASSES 4096x4096 r48 4 threads: rows 77.54 ms (4.6 ns/px), columns 41.96 ms (2.5 ns/px)
+ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 16.73s
+== bench 512x384 03:25:35 load 1.50 0.84 0.50
+running 1 test
+test bench_stackblur_gpu_vs_cpu ... adapter: AMD Radeon R7 200 Series (RADV BONAIRE) (Vulkan), 4 CPU threads
+ONEOFF 512x384 r4: GPU upload 0.57 kernel 1.74 readback 0.46 total 2.76 ms | CPU optimised 4 threads 1.55 (fresh buffers 1.94), 1 thread 5.35 | plain reference 1 thread 13.6 ms
+CHAIN 512x384 r4 k1: GPU kernels 1.49 ms, GPU total with one upload + one readback 2.37 ms | CPU optimised 4 threads 2.88 ms | CPU/GPU total 1.22x, CPU/GPU kernels only 1.93x
+CHAIN 512x384 r4 k4: GPU kernels 5.29 ms, GPU total with one upload + one readback 6.34 ms | CPU optimised 4 threads 11.66 ms | CPU/GPU total 1.84x, CPU/GPU kernels only 2.20x
+CHAIN 512x384 r4 k16: GPU kernels 23.53 ms, GPU total with one upload + one readback 25.02 ms | CPU optimised 4 threads 48.60 ms | CPU/GPU total 1.94x, CPU/GPU kernels only 2.07x
+ONEOFF 512x384 r12: GPU upload 0.37 kernel 1.50 readback 0.41 total 2.28 ms | CPU optimised 4 threads 1.47 (fresh buffers 1.87), 1 thread 5.44 | plain reference 1 thread 13.5 ms
+CHAIN 512x384 r12 k1: GPU kernels 1.48 ms, GPU total with one upload + one readback 2.33 ms | CPU optimised 4 threads 2.05 ms | CPU/GPU total 0.88x, CPU/GPU kernels only 1.38x
+CHAIN 512x384 r12 k4: GPU kernels 5.19 ms, GPU total with one upload + one readback 6.09 ms | CPU optimised 4 threads 6.51 ms | CPU/GPU total 1.07x, CPU/GPU kernels only 1.26x
+CHAIN 512x384 r12 k16: GPU kernels 19.28 ms, GPU total with one upload + one readback 20.38 ms | CPU optimised 4 threads 26.75 ms | CPU/GPU total 1.31x, CPU/GPU kernels only 1.39x
+ONEOFF 512x384 r48: GPU upload 0.43 kernel 1.52 readback 0.49 total 2.44 ms | CPU optimised 4 threads 1.55 (fresh buffers 1.93), 1 thread 7.40 | plain reference 1 thread 13.9 ms
+CHAIN 512x384 r48 k1: GPU kernels 1.55 ms, GPU total with one upload + one readback 2.45 ms | CPU optimised 4 threads 1.66 ms | CPU/GPU total 0.68x, CPU/GPU kernels only 1.07x
+CHAIN 512x384 r48 k4: GPU kernels 6.23 ms, GPU total with one upload + one readback 7.25 ms | CPU optimised 4 threads 5.97 ms | CPU/GPU total 0.82x, CPU/GPU kernels only 0.96x
+CHAIN 512x384 r48 k16: GPU kernels 19.70 ms, GPU total with one upload + one readback 20.80 ms | CPU optimised 4 threads 25.32 ms | CPU/GPU total 1.22x, CPU/GPU kernels only 1.29x
+CHUNK 512x384 r12 (kernel ms, pure dispatch): 16: 0.44 32: 1.91 64: 1.19 128: 1.04 256: 1.27 512: 1.77 1024: 1.78 100000: 1.76
+CHUNK 512x384 r48 (kernel ms, pure dispatch): 16: 2.29 32: 1.74 64: 0.55 128: 0.69 256: 1.02 512: 1.51 1024: 1.53 100000: 1.53
+ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 1.90s
+== bench 2048x1536 03:25:37 load 1.50 0.84 0.50
+running 1 test
+test bench_stackblur_gpu_vs_cpu ... adapter: AMD Radeon R7 200 Series (RADV BONAIRE) (Vulkan), 4 CPU threads
+ONEOFF 2048x1536 r4: GPU upload 5.36 kernel 3.97 readback 4.91 total 14.24 ms | CPU optimised 4 threads 21.73 (fresh buffers 32.25), 1 thread 89.46 | plain reference 1 thread n/a
+CHAIN 2048x1536 r4 k1: GPU kernels 4.01 ms, GPU total with one upload + one readback 15.85 ms | CPU optimised 4 threads 23.54 ms | CPU/GPU total 1.49x, CPU/GPU kernels only 5.87x
+CHAIN 2048x1536 r4 k4: GPU kernels 13.72 ms, GPU total with one upload + one readback 23.82 ms | CPU optimised 4 threads 90.25 ms | CPU/GPU total 3.79x, CPU/GPU kernels only 6.58x
+CHAIN 2048x1536 r4 k16: GPU kernels 46.73 ms, GPU total with one upload + one readback 59.82 ms | CPU optimised 4 threads 354.21 ms | CPU/GPU total 5.92x, CPU/GPU kernels only 7.58x
+ONEOFF 2048x1536 r12: GPU upload 5.41 kernel 3.80 readback 5.23 total 14.45 ms | CPU optimised 4 threads 21.50 (fresh buffers 41.67), 1 thread 92.95 | plain reference 1 thread n/a
+CHAIN 2048x1536 r12 k1: GPU kernels 3.83 ms, GPU total with one upload + one readback 15.40 ms | CPU optimised 4 threads 22.83 ms | CPU/GPU total 1.48x, CPU/GPU kernels only 5.96x
+CHAIN 2048x1536 r12 k4: GPU kernels 12.66 ms, GPU total with one upload + one readback 24.72 ms | CPU optimised 4 threads 89.84 ms | CPU/GPU total 3.63x, CPU/GPU kernels only 7.10x
+CHAIN 2048x1536 r12 k16: GPU kernels 46.97 ms, GPU total with one upload + one readback 60.20 ms | CPU optimised 4 threads 354.24 ms | CPU/GPU total 5.88x, CPU/GPU kernels only 7.54x
+ONEOFF 2048x1536 r48: GPU upload 6.43 kernel 3.44 readback 4.77 total 14.64 ms | CPU optimised 4 threads 22.97 (fresh buffers 24.72), 1 thread 90.68 | plain reference 1 thread n/a
+CHAIN 2048x1536 r48 k1: GPU kernels 3.39 ms, GPU total with one upload + one readback 13.02 ms | CPU optimised 4 threads 21.90 ms | CPU/GPU total 1.68x, CPU/GPU kernels only 6.46x
+CHAIN 2048x1536 r48 k4: GPU kernels 12.07 ms, GPU total with one upload + one readback 21.49 ms | CPU optimised 4 threads 88.19 ms | CPU/GPU total 4.10x, CPU/GPU kernels only 7.31x
+CHAIN 2048x1536 r48 k16: GPU kernels 46.84 ms, GPU total with one upload + one readback 59.69 ms | CPU optimised 4 threads 396.34 ms | CPU/GPU total 6.64x, CPU/GPU kernels only 8.46x
+CHUNK 2048x1536 r12 (kernel ms, pure dispatch): 16: 5.81 32: 6.62 64: 6.46 128: 5.97 256: 5.74 512: 3.81 1024: 3.69 100000: 5.51
+CHUNK 2048x1536 r48 (kernel ms, pure dispatch): 16: 8.97 32: 8.50 64: 7.67 128: 6.78 256: 6.03 512: 3.37 1024: 3.61 100000: 5.44
+ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 14.63s
+== bench 4096x4096 03:25:52 load 1.91 0.96 0.55
+running 1 test
+test bench_stackblur_gpu_vs_cpu ... adapter: AMD Radeon R7 200 Series (RADV BONAIRE) (Vulkan), 4 CPU threads
+ONEOFF 4096x4096 r4: GPU upload 26.61 kernel 29.68 readback 17.83 total 74.12 ms | CPU optimised 4 threads 142.87 (fresh buffers 134.49), 1 thread 431.24 | plain reference 1 thread n/a
+CHAIN 4096x4096 r4 k1: GPU kernels 29.77 ms, GPU total with one upload + one readback 73.39 ms | CPU optimised 4 threads 110.79 ms | CPU/GPU total 1.51x, CPU/GPU kernels only 3.72x
+CHAIN 4096x4096 r4 k4: GPU kernels 111.91 ms, GPU total with one upload + one readback 156.41 ms | CPU optimised 4 threads 456.24 ms | CPU/GPU total 2.92x, CPU/GPU kernels only 4.08x
+CHAIN 4096x4096 r4 k16: GPU kernels 487.08 ms, GPU total with one upload + one readback 534.62 ms | CPU optimised 4 threads 1880.07 ms | CPU/GPU total 3.52x, CPU/GPU kernels only 3.86x
+ONEOFF 4096x4096 r12: GPU upload 26.54 kernel 31.42 readback 18.22 total 76.18 ms | CPU optimised 4 threads 115.89 (fresh buffers 134.06), 1 thread 429.01 | plain reference 1 thread n/a
+CHAIN 4096x4096 r12 k1: GPU kernels 31.39 ms, GPU total with one upload + one readback 75.57 ms | CPU optimised 4 threads 110.53 ms | CPU/GPU total 1.46x, CPU/GPU kernels only 3.52x
+CHAIN 4096x4096 r12 k4: GPU kernels 137.27 ms, GPU total with one upload + one readback 181.79 ms | CPU optimised 4 threads 448.79 ms | CPU/GPU total 2.47x, CPU/GPU kernels only 3.27x
+CHAIN 4096x4096 r12 k16: GPU kernels 619.59 ms, GPU total with one upload + one readback 666.32 ms | CPU optimised 4 threads 1858.85 ms | CPU/GPU total 2.79x, CPU/GPU kernels only 3.00x
+ONEOFF 4096x4096 r48: GPU upload 26.59 kernel 33.96 readback 18.22 total 78.77 ms | CPU optimised 4 threads 111.54 (fresh buffers 135.52), 1 thread 432.52 | plain reference 1 thread n/a
+CHAIN 4096x4096 r48 k1: GPU kernels 34.10 ms, GPU total with one upload + one readback 78.54 ms | CPU optimised 4 threads 111.31 ms | CPU/GPU total 1.42x, CPU/GPU kernels only 3.26x
+CHAIN 4096x4096 r48 k4: GPU kernels 155.49 ms, GPU total with one upload + one readback 200.22 ms | CPU optimised 4 threads 455.83 ms | CPU/GPU total 2.28x, CPU/GPU kernels only 2.93x
+CHAIN 4096x4096 r48 k16: GPU kernels 646.22 ms, GPU total with one upload + one readback 691.71 ms | CPU optimised 4 threads 1833.41 ms | CPU/GPU total 2.65x, CPU/GPU kernels only 2.84x
+CHUNK 4096x4096 r12 (kernel ms, pure dispatch): 16: 31.16 32: 33.13 64: 34.55 128: 33.00 256: 31.92 512: 31.06 1024: 29.74 100000: 17.59
+CHUNK 4096x4096 r48 (kernel ms, pure dispatch): 16: 45.23 32: 47.11 64: 40.87 128: 38.20 256: 36.30 512: 33.82 1024: 30.99 100000: 16.65
+ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 69.33s
+== end 03:27:01 load 2.16 1.24 0.67
