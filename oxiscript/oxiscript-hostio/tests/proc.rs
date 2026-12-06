@@ -36,17 +36,20 @@ struct Out {
 /// granted as a private copy under the same base name: the provider refuses the same file twice,
 /// and argv[0] (the name as typed) still picks the right tool.
 fn distinct(progs: &[&str]) -> Vec<String> {
-    let mut seen: Vec<PathBuf> = Vec::new();
+    use std::os::unix::fs::MetadataExt;
+    // the provider compares device and inode, so hard links (not only symlinks) are the same file
+    let mut seen: Vec<(u64, u64)> = Vec::new();
     let mut out = Vec::new();
     for p in progs {
         let canon = std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
-        if seen.contains(&canon) {
+        let id = std::fs::metadata(&canon).map_or((0, 0), |m| (m.dev(), m.ino()));
+        if seen.contains(&id) {
             let base = std::path::Path::new(p).file_name().unwrap();
             let copy = tmp("dup").join(base);
             std::fs::copy(&canon, &copy).unwrap();
             out.push(copy.to_str().unwrap().to_string());
         } else {
-            seen.push(canon);
+            seen.push(id);
             out.push((*p).to_string());
         }
     }
