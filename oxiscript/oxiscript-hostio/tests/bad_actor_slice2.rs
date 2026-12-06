@@ -220,7 +220,7 @@ fn ba_io2_09_names_that_lead_inside_are_reported() {
     assert_eq!(p.warnings(), &[] as &[String]);
     // a literal the operator typed is taken at its word, except an address that is no destination
     assert_eq!(NetProvider::new(&["127.0.0.1:9".to_string()], &[]).unwrap().warnings(), &[] as &[String]);
-    assert!(!NetProvider::new(&["0.0.0.0:9".to_string()], &[]).unwrap().warnings().is_empty());
+    assert_ne!(NetProvider::new(&["0.0.0.0:9".to_string()], &[]).unwrap().warnings(), &[] as &[String]);
     let p = NetProvider::with_resolver(&["localhost:8080".to_string()], &[], &answer("127.0.0.1")).unwrap();
     assert_eq!(p.warnings(), &[] as &[String], "localhost is expected to be local");
 }
@@ -270,29 +270,32 @@ fn ba_io2_06_a_program_changed_in_place_is_not_run() {
 
 /// BA-IO2-05: a descendant that leaves the process group keeps the output pipe. After the run
 /// returns, the host stops reading and closes its end, so the escapee gets EPIPE instead of a host
-/// thread that reads (and buffers) for it forever.
+/// thread that reads (and buffers) for it forever. Two escapees: one that writes without pause,
+/// and one that stays silent first (a reader blocked in `read` would never notice the run ended).
 #[test]
 fn ba_io2_05_an_escaped_descendant_loses_its_reader() {
     let Some(setsid) = ["/usr/bin/setsid", "/bin/setsid"].into_iter().find(|p| std::path::Path::new(p).exists()) else { return };
-    let d = tmp("escape");
-    let pidfile = d.join("pid");
-    let body = format!("{setsid} /bin/sh -c 'echo $$ > {}; while :; do echo x || exit 0; done' &\nsleep 0.3", pidfile.display());
-    let tool = script(&d, "tool", &body);
-    let cfg = ProcConfig::new(5, 4, vec![]).unwrap();
-    let p = ProcProvider::new(&[tool.to_str().unwrap().to_string()], cfg).unwrap();
-    let mut r = Rig::proc(&p);
-    let _ = run(&mut r, 0, &[]).unwrap();
-    let pid: i32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
-    let alive = |pid: i32| std::path::Path::new(&format!("/proc/{pid}")).exists() && !std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default().contains(") Z");
-    let end = Instant::now() + Duration::from_secs(3);
-    while alive(pid) && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(20));
+    for (tag, behaviour) in [("busy", "while :; do echo x || exit 0; done"), ("silent", "sleep 1; echo x; sleep 30")] {
+        let d = tmp(tag);
+        let pidfile = d.join("pid");
+        let body = format!("{setsid} /bin/sh -c 'echo $$ > {}; {behaviour}' &\nsleep 0.3", pidfile.display());
+        let tool = script(&d, "tool", &body);
+        let cfg = ProcConfig::new(5, 4, vec![]).unwrap();
+        let p = ProcProvider::new(&[tool.to_str().unwrap().to_string()], cfg).unwrap();
+        let mut r = Rig::proc(&p);
+        let _ = run(&mut r, 0, &[]).unwrap();
+        let pid: i32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
+        let alive = |pid: i32| std::path::Path::new(&format!("/proc/{pid}")).exists() && !std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default().contains(") Z");
+        let end = Instant::now() + Duration::from_secs(4);
+        while alive(pid) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let survived = alive(pid);
+        if survived {
+            let _ = std::process::Command::new("/bin/kill").args(["-9", &pid.to_string()]).status();
+        }
+        assert!(!survived, "{tag}: the escaped writer {pid} still had a reader");
     }
-    let survived = alive(pid);
-    if survived {
-        let _ = std::process::Command::new("/bin/kill").args(["-9", &pid.to_string()]).status();
-    }
-    assert!(!survived, "the escaped writer {pid} still had a reader");
 }
 
 /// BA-IO2-10: the start-up warning also covers the dynamic loader, `oxi` itself (by device and
@@ -348,18 +351,37 @@ fn ba_io2_01_releasing_a_run_is_never_refused() {
 /// approved under "inform, don't forbid"). A second one must be a conscious decision.
 #[test]
 fn ba_io2_02_the_crate_has_exactly_one_unsafe_block() {
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut found = Vec::new();
-    for e in std::fs::read_dir(&src).unwrap() {
-        let path = e.unwrap().path();
-        let text = std::fs::read_to_string(&path).unwrap();
+    fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    let (mut found, mut allows) = (Vec::new(), Vec::new());
+    for path in &files {
+        let text = std::fs::read_to_string(path).unwrap();
         for (n, line) in text.lines().enumerate() {
             let code = line.split("//").next().unwrap_or("");
+            let at = format!("{}:{}", path.file_name().unwrap().to_string_lossy(), n + 1);
             if code.contains("unsafe {") || code.contains("unsafe fn") || code.contains("unsafe impl") {
-                found.push(format!("{}:{}", path.file_name().unwrap().to_string_lossy(), n + 1));
+                found.push(at.clone());
+            }
+            if code.contains("allow(unsafe_code)") {
+                allows.push(at);
             }
         }
     }
     assert_eq!(found.len(), 1, "unsafe blocks: {found:?}");
     assert!(found[0].starts_with("fdclean.rs:"), "{found:?}");
+    // with `deny(unsafe_code)` at the crate root, each `allow` is a place unsafe code may appear
+    assert_eq!(allows.len(), 1, "allow(unsafe_code): {allows:?}");
+    assert!(allows[0].starts_with("fdclean.rs:"), "{allows:?}");
+    let lib = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs")).unwrap();
+    assert!(lib.contains("#![deny(unsafe_code)]"));
 }

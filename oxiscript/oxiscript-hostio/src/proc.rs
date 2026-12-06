@@ -18,7 +18,8 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::os::fd::AsFd;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -119,7 +120,7 @@ pub struct ProcProvider {
 }
 
 const META_EXECUTORS: &[&str] = &[
-    "sh", "bash", "dash", "zsh", "ksh", "fish", "csh", "tcsh", "env", "xargs", "find", "ssh", "sudo", "doas", "su", "nice", "nohup", "timeout", "busybox", "lua", "php", "awk", "gawk", "mawk", "make", "git", "tar", "vim", "vi", "nvim", "emacs", "ed", "less", "more", "man", "gdb", "strace", "ltrace", "valgrind", "script", "watch", "docker", "podman", "systemd-run", "nsenter", "chroot", "unshare", "setsid", "flock", "stdbuf", "ionice", "taskset", "chrt", "prlimit", "deno", "bun", "sed", "tclsh", "wish", "expect", "julia", "java", "Rscript", "R", "sqlite3", "psql", "mysql", "rsync", "scp", "sftp", "pkexec", "runuser", "start-stop-daemon", "run-parts", "parallel", "screen", "tmux", "oxi",
+    "sh", "bash", "dash", "zsh", "ksh", "fish", "csh", "tcsh", "env", "xargs", "find", "ssh", "sudo", "doas", "su", "nice", "nohup", "timeout", "busybox", "lua", "php", "awk", "gawk", "mawk", "make", "git", "tar", "vim", "vi", "nvim", "emacs", "ed", "less", "more", "man", "gdb", "strace", "ltrace", "valgrind", "script", "watch", "docker", "podman", "systemd-run", "nsenter", "chroot", "unshare", "setsid", "flock", "stdbuf", "ionice", "taskset", "chrt", "prlimit", "deno", "bun", "sed", "tclsh", "wish", "expect", "julia", "java", "Rscript", "R", "sqlite3", "psql", "mysql", "rsync", "scp", "sftp", "pkexec", "runuser", "start-stop-daemon", "run-parts", "parallel", "screen", "tmux", "oxi", "coreutils",
 ];
 /// Tools that open network connections of their own: they reach past `--allow-net`.
 const NETWORK_TOOLS: &[&str] = &["curl", "wget", "nc", "ncat", "netcat", "socat", "telnet", "ftp", "openssl"];
@@ -135,6 +136,9 @@ impl ProcProvider {
     pub fn new(programs: &[String], cfg: ProcConfig) -> Result<ProcProvider, String> {
         if programs.is_empty() || programs.len() > MAX_PROGRAMS {
             return Err(format!("host:proc needs between 1 and {MAX_PROGRAMS} programs, not {}", programs.len()));
+        }
+        if !crate::fdclean::can_list() {
+            return Err("--allow-proc: this system lists the open descriptors of a process in neither /proc/self/fd nor /dev/fd, so a child could inherit descriptors of oxi; host:proc is not available here".to_string());
         }
         let mut granted: Vec<Granted> = Vec::new();
         let mut warnings = Vec::new();
@@ -303,12 +307,28 @@ fn spawn(f: impl FnOnce() + Send + 'static) -> Option<()> {
     std::thread::Builder::new().name("oxi-proc-io".into()).spawn(f).ok().map(drop)
 }
 
-fn drain(mut r: impl Read + Send + 'static, cap: usize) -> Option<Arc<Mutex<Sink>>> {
+/// How often a pipe thread looks up from a silent pipe to see whether the run is over.
+const PIPE_POLL: rustix::event::Timespec = rustix::event::Timespec { tv_sec: 0, tv_nsec: 100_000_000 };
+
+/// Waits until `fd` is ready for `flags` or `PIPE_POLL` passes. `false` on a timeout.
+fn ready(fd: &impl AsFd, flags: rustix::event::PollFlags) -> bool {
+    let mut fds = [rustix::event::PollFd::new(fd, flags)];
+    !matches!(rustix::event::poll(&mut fds, Some(&PIPE_POLL)), Ok(0) | Err(rustix::io::Errno::INTR))
+}
+
+fn drain(mut r: impl Read + AsFd + Send + 'static, cap: usize) -> Option<Arc<Mutex<Sink>>> {
     let sink = Arc::new(Mutex::new(Sink::default()));
     let s2 = Arc::clone(&sink);
     spawn(move || {
         let mut buf = [0u8; 8192];
         loop {
+            // a silent pipe held by an escaped descendant must not keep this thread forever
+            if !ready(&r, rustix::event::PollFlags::IN) {
+                if lock(&s2).abandoned {
+                    break;
+                }
+                continue;
+            }
             match r.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
@@ -382,11 +402,27 @@ impl ProcCap {
             let _ = child.wait();
             st(CANNOT_START)
         };
+        let finished = Arc::new(AtomicBool::new(false));
         if let Some(mut sin) = child.stdin.take() {
             let data = cmd.stdin;
-            // its own thread: a child that never reads must not block us (it is killed at the deadline)
+            let fin = Arc::clone(&finished);
+            // its own thread: a child that never reads must not block us (it is killed at the
+            // deadline), and a descendant that escaped the group and holds the pipe without
+            // reading must not keep this thread after the run (BA-IO2-05). After POLLOUT a pipe
+            // takes at least PIPE_BUF (4096) bytes without blocking.
             let started = spawn(move || {
-                let _ = sin.write_all(&data);
+                let mut rest = &data[..];
+                while !rest.is_empty() && !fin.load(Ordering::Relaxed) {
+                    if !ready(&sin, rustix::event::PollFlags::OUT) {
+                        continue;
+                    }
+                    match sin.write(&rest[..rest.len().min(4096)]) {
+                        Ok(0) => break,
+                        Ok(n) => rest = &rest[n..],
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(_) => break,
+                    }
+                }
             });
             if started.is_none() {
                 return Err(abort(&mut child));
@@ -399,35 +435,27 @@ impl ProcCap {
         let deadline = Instant::now() + timeout;
         let mut nap = Duration::from_micros(200);
         let (code, outcome) = loop {
-            // The child is only reaped AFTER its exit was seen without reaping and what is left of
-            // its group was killed: an unreaped zombie keeps its pid, so the group id cannot have
-            // been given to an unrelated process (BA-IO2-04).
-            if exited_unreaped(pid) {
-                kill_group(pid);
-            } else if Instant::now() < deadline {
+            // The child is only reaped AFTER what is left of its group was killed, and the group is
+            // only killed while the child is unreaped (running, or an exited zombie): an unreaped
+            // child keeps its pid, so the group id cannot have been given to an unrelated process
+            // (BA-IO2-04). Nothing in this loop reaps before `kill_group`.
+            let exited = exited_unreaped(pid);
+            if !exited && Instant::now() < deadline {
                 std::thread::sleep(nap);
                 nap = (nap * 2).min(Duration::from_millis(10));
                 continue;
             }
-            match child.try_wait() {
-                Ok(Some(s)) => break (s.code().unwrap_or(-1), i32::from(s.code().is_none() && s.signal().is_some())),
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        // kill the group BEFORE reaping: the pid cannot be reused while it is a zombie
-                        kill_group(pid);
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break (-1, 2);
-                    }
-                    std::thread::sleep(nap);
-                    nap = (nap * 2).min(Duration::from_millis(10));
-                }
-                Err(_) => {
-                    kill_group(pid);
-                    let _ = child.wait();
-                    break (-1, 1);
+            kill_group(pid);
+            if exited {
+                match child.wait() {
+                    Ok(s) => break (s.code().unwrap_or(-1), i32::from(s.code().is_none() && s.signal().is_some())),
+                    Err(_) => break (-1, 1),
                 }
             }
+            // the time limit: the group (the child included) was killed above
+            let _ = child.kill();
+            let _ = child.wait();
+            break (-1, 2);
         };
         // (anything the child left running in its group was killed before the child was reaped; no
         // kill after reaping, when the group id may already belong to someone else: BA-IO2-04)
@@ -435,6 +463,7 @@ impl ProcCap {
         while Instant::now() < grace && !(lock(&out).eof && lock(&err).eof) {
             std::thread::sleep(Duration::from_millis(1));
         }
+        finished.store(true, Ordering::Relaxed);
         let take = |s: &Arc<Mutex<Sink>>| {
             let mut g = lock(s);
             g.abandoned = true;

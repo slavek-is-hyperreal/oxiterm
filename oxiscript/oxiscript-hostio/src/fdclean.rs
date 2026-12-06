@@ -20,6 +20,12 @@ pub fn mark_inherited_cloexec() -> bool {
     true
 }
 
+/// Whether this process can list its descriptors at all (checked when the grant is made, so the
+/// operator hears about it at start rather than as a failed run).
+pub fn can_list() -> bool {
+    list("/proc/self/fd").or_else(|| list("/dev/fd")).is_some()
+}
+
 fn list(dir: &str) -> Option<Vec<i32>> {
     let rd = std::fs::read_dir(dir).ok()?;
     let v: Vec<i32> = rd.filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok()).collect();
