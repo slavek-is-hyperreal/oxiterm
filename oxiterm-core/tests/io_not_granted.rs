@@ -89,14 +89,22 @@ const CLOCK_SCRIPT: &str = r#"import { Clock } from "host:clock";
 export function main(c: Clock): void { }
 "#;
 
+const PROC_SCRIPT: &str = r#"import { Proc } from "host:proc";
+export function main(p: Proc): void { }
+"#;
+
+const NET_SCRIPT: &str = r#"import { Net } from "host:net";
+export function main(n: Net): void { }
+"#;
+
 fn page(caps: &str) -> String {
     format!(r#"<screen><script lang="oxs" src="p.oxs" caps="{caps}" /><text>x</text></screen>"#)
 }
 
 #[test]
 fn page_scripts_never_get_fs_or_clock_whatever_caps_say() {
-    for (script, what) in [(FS_SCRIPT, "host:fs"), (CLOCK_SCRIPT, "host:clock")] {
-        for caps in ["fs", "Fs", "host:fs", "host:fs@1", "clock", "host:clock@1", "ui, log, fs, clock", "*", "all", "ui,log,host:fs@1,host:clock@1"] {
+    for (script, what) in [(FS_SCRIPT, "host:fs"), (CLOCK_SCRIPT, "host:clock"), (PROC_SCRIPT, "host:proc"), (NET_SCRIPT, "host:net")] {
+        for caps in ["fs", "Fs", "host:fs", "host:fs@1", "clock", "host:clock@1", "ui, log, fs, clock", "*", "all", "ui,log,host:fs@1,host:clock@1", "proc", "host:proc@1", "net", "host:net@1", "listen", "ui,proc,net"] {
             let (el, _) = rig(8_401, src(&[("p.thtml", &page(caps))], &[("p.oxs", script)]), "p.thtml");
             let err = el.script.last_error().map(str::to_string).unwrap_or_default();
             assert!(!err.is_empty(), "a page script with caps=\"{caps}\" importing {what} must fail, but ran");

@@ -52,7 +52,15 @@ impl Rig {
         }
     }
     fn read(&mut self, h: i32, max: i32, ms: i32) -> Result<Vec<u8>, i32> {
-        match self.c("read", &[Value::I32(h), Value::I32(max), Value::I32(ms)]) {
+        match self.c("recv", &[Value::I32(h), Value::I32(max), Value::I32(ms)]) {
+            Ok(Some(Value::I32(_))) => {}
+            other => return Err(st(&other)),
+        }
+        // `chunk` is idempotent: asking twice gives the same bytes
+        let a = self.c("chunk", &[Value::I32(h)]);
+        let b = self.c("chunk", &[Value::I32(h)]);
+        assert_eq!(a, b);
+        match a {
             Ok(Some(Value::Bytes(b))) => Ok(b),
             other => Err(st(&other)),
         }
@@ -337,7 +345,7 @@ fn calls_per_turn_are_limited_and_refusals_cost_fuel() {
     assert_eq!(r.cap.take_fuel_cost(), 0);
     let mut refused = None;
     for i in 0..(MAX_OPS_PER_TURN + 5) {
-        if r.c("read", &[Value::I32(7), Value::I32(1), Value::I32(1)]).is_ok() {
+        if r.c("recv", &[Value::I32(7), Value::I32(1), Value::I32(1)]).is_ok() {
             panic!("a forged handle read something");
         }
         if r.cap.take_fuel_cost() == 0 {
@@ -448,4 +456,23 @@ fn a_connection_from_a_listener_hits_the_connection_limit_too() {
     }
     clients.push(TcpStream::connect(("127.0.0.1", port)).unwrap());
     assert_eq!(st(&r.c("accept", &[Value::I32(l), Value::I32(500)])), 20);
+}
+
+#[test]
+fn an_accepted_connection_waits_for_late_data() {
+    let port = free_port();
+    let p = grants(&[], &[format!("127.0.0.1:{port}")]);
+    let mut r = rig(&p);
+    let l = r.i("listen", &[Value::I32(0)]);
+    let client = std::thread::spawn(move || {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        s.write_all(b"late").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+    });
+    let c = r.i("accept", &[Value::I32(l), Value::I32(5000)]);
+    let t = Instant::now();
+    assert_eq!(r.read(c, 100, 2000).unwrap(), b"late");
+    assert!(t.elapsed() >= Duration::from_millis(100), "the read did not wait: {:?}", t.elapsed());
+    client.join().unwrap();
 }

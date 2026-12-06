@@ -199,6 +199,12 @@ impl CapabilityProvider for NetProvider {
     }
 }
 
+/// An open connection and the bytes of its last `recv`.
+struct Conn {
+    stream: TcpStream,
+    last: Vec<u8>,
+}
+
 struct Lis {
     l: TcpListener,
     grant: usize,
@@ -209,7 +215,7 @@ struct NetCap {
     listens: Arc<Vec<Listen>>,
     conns_made: Arc<AtomicU64>,
     bytes_moved: Arc<AtomicU64>,
-    conns: HandleTable<TcpStream>,
+    conns: HandleTable<Conn>,
     lis: HandleTable<Lis>,
     ops: u32,
     bytes: u64,
@@ -386,7 +392,7 @@ impl Capability for NetCap {
             "connect" => {
                 let t = timeout_of(args, 1)?;
                 let s = self.connect(h, t)?;
-                Ok(Some(Value::I32(self.conns.insert(s).ok_or_else(|| st(LIMIT))? as i32)))
+                Ok(Some(Value::I32(self.conns.insert(Conn { stream: s, last: Vec::new() }).ok_or_else(|| st(LIMIT))? as i32)))
             }
             "listen" => {
                 let g = usize::try_from(h).ok().filter(|i| *i < self.listens.len()).ok_or_else(|| st(BAD_ARG))?;
@@ -412,25 +418,30 @@ impl Capability for NetCap {
             "accept" => {
                 let t = timeout_of(args, 1)?;
                 let s = self.accept(h as u32, t)?;
-                Ok(Some(Value::I32(self.conns.insert(s).ok_or_else(|| st(LIMIT))? as i32)))
+                Ok(Some(Value::I32(self.conns.insert(Conn { stream: s, last: Vec::new() }).ok_or_else(|| st(LIMIT))? as i32)))
             }
-            "read" => {
+            "recv" => {
                 let max = arg_i32(args, 1)?;
                 let t = timeout_of(args, 2)?;
                 let max = usize::try_from(max).ok().filter(|m| (1..=MAX_CHUNK).contains(m)).ok_or_else(|| st(BAD_ARG))?;
-                let s = self.conns.get_mut(h as u32).ok_or(HostError::Denied)?;
-                s.set_read_timeout(Some(t)).map_err(|e| map_io(&e))?;
+                let c = self.conns.get_mut(h as u32).ok_or(HostError::Denied)?;
+                c.stream.set_read_timeout(Some(t)).map_err(|e| map_io(&e))?;
                 let mut buf = vec![0u8; max];
                 let n = loop {
-                    match s.read(&mut buf) {
+                    match c.stream.read(&mut buf) {
                         Ok(n) => break n,
                         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                         Err(e) => return Err(map_io(&e)),
                     }
                 };
                 buf.truncate(n);
+                c.last = buf;
                 self.moved(n)?;
-                Ok(Some(Value::Bytes(buf)))
+                Ok(Some(Value::I32(n as i32)))
+            }
+            "chunk" => {
+                let c = self.conns.get(h as u32).ok_or(HostError::Denied)?;
+                Ok(Some(Value::Bytes(c.last.clone())))
             }
             "write" => {
                 let data = arg_bytes(args, 1)?;
@@ -439,7 +450,7 @@ impl Capability for NetCap {
                     return Err(st(BAD_ARG));
                 }
                 self.moved(data.len())?;
-                let s = self.conns.get_mut(h as u32).ok_or(HostError::Denied)?;
+                let s = &mut self.conns.get_mut(h as u32).ok_or(HostError::Denied)?.stream;
                 let deadline = Instant::now() + t;
                 let mut rest = data;
                 while !rest.is_empty() {
