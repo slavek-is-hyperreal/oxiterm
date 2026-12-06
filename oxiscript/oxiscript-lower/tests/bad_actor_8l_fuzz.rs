@@ -18,6 +18,10 @@
 //!   Only strings between `BIG_SAFE_STR` and `BIG_MIB` remain in the ambiguous band (because doubling
 //!   `s = s + s` and `dlmalloc` fragmentation need >1.5x–2x the largest string's size). A leak that only
 //!   shows as a memory shortage in the first run shows as a failure in the second.
+//! * Integer overflow traps (every int in the generated programs is an `i32`): the model checks each `+`,
+//!   `-`, `*` and compound assignment against the `i32` range and predicts `Tr::Overflow` at the first one
+//!   out of range; the run must end with exactly that trap and the log lines before it (nightly seed
+//!   47599094409: a class field doubled 36 times, the model computed it in `i64` and predicted no trap).
 //! * Outside the band every variant must match the model exactly; any other trap, a wrong trap kind, an
 //!   `out_of_memory` below the band, a log that differs, or a leak is a failure.
 #[path = "../../../testsupport/fuzz_seed.rs"]
@@ -76,12 +80,21 @@ const BIG_MIB: u32 = 512;
 /// than the first run's 1/128, so a leak still shows; nightly seed 47258930116 reached 448 MiB legitimately).
 const BIG_SAFE_STR: usize = ((BIG_MIB as usize) << 20) / 4;
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Tr { BadArg, Oom }
+pub enum Tr { BadArg, Oom, Overflow }
 /// The model built a string of `n` bytes: advance the resource model.
 fn note_len(env: &mut Env, n: usize) {
     env.maxlen = env.maxlen.max(n);
     if n > env.safe_str { env.ambig = true; }
     if n >= env.oom_str && env.trap.is_none() { env.trap = Some(Tr::Oom); }
+}
+/// An `i32` result of the program: out of range, the compiled code traps `overflow` (the model records it
+/// once and returns 0; `exec` stops at the next statement and `Obs` does not log after a trap).
+fn ck(env: &mut Env, v: i64) -> i64 {
+    if v < i64::from(i32::MIN) || v > i64::from(i32::MAX) {
+        if env.trap.is_none() { env.trap = Some(Tr::Overflow); }
+        return 0;
+    }
+    v
 }
 #[derive(PartialEq)]
 enum Flow { Next, Break, Cont, Ret }
@@ -125,23 +138,25 @@ fn es(e: &S, meta: bool) -> String {
 }
 
 fn mi(e: &I, env: &mut Env) -> i64 {
+    if env.trap.is_some() { return 0; }
     match e {
         I::Lit(n) => *n,
         I::Var(v) => env.ints[v],
-        I::Add(a, b) => { let x = mi(a, env); let y = mi(b, env); x + y }
-        I::Sub(a, b) => { let x = mi(a, env); let y = mi(b, env); x - y }
-        I::MulMod(a, k) => (mi(a, env) * k) % 997,
+        I::Add(a, b) => { let x = mi(a, env); let y = mi(b, env); ck(env, x + y) }
+        I::Sub(a, b) => { let x = mi(a, env); let y = mi(b, env); ck(env, x - y) }
+        I::MulMod(a, k) => { let x = mi(a, env); ck(env, x * k) % 997 }
         I::ArrLen(a) => env.arrs[env.arrv[a]].len() as i64,
         I::ArrGet(a, i) => { let a_idx = env.arrv[a]; let n = env.arrs[a_idx].len() as i64; let ix = mi(i, env); let j = ((ix % n) + n) % n; env.arrs[a_idx][j as usize] }
         I::StrLen(s) => env.strs[s].len() as i64,
         I::StA(s) => env.sts[s].a,
         I::ClN(c) => env.clh[env.cls[c]].0,
         I::ClStA(c) => env.clh[env.cls[c]].2.a,
-        I::Call(f, a) => { let d = mi(a, env); let v = env.fs[f].clone(); let x = env.ints[&v] + d; env.ints.insert(v, x); x }
+        I::Call(f, a) => { let d = mi(a, env); let v = env.fs[f].clone(); let x = ck(env, env.ints[&v] + d); env.ints.insert(v, x); x }
         I::Wrap(_, x) => mi(x, env),
     }
 }
 fn ms(e: &S, env: &mut Env) -> String {
+    if env.trap.is_some() { return String::new(); }
     match e {
         S::Lit(s) => s.clone(),
         S::Var(v) => env.strs[v].clone(),
@@ -200,7 +215,7 @@ fn exec(st: &[St], env: &mut Env) -> Flow {
         if env.trap.is_some() { return Flow::Ret; }
         match s {
             St::DeclI(n, e) | St::SetI(n, e) => { let v = mi(e, env); env.ints.insert(n.clone(), v); }
-            St::AddI(n, e) => { let old = env.ints[n]; let v = mi(e, env); env.ints.insert(n.clone(), old + v); }
+            St::AddI(n, e) => { let old = env.ints[n]; let v = mi(e, env); let r = ck(env, old + v); env.ints.insert(n.clone(), r); }
             St::DeclS(n, e) | St::SetS(n, e) => { let v = ms(e, env); env.strs.insert(n.clone(), v); }
             St::AppS(n, e) => { let old = env.strs[n].clone(); let v = ms(e, env); let r = old + &v; note_len(env, r.len()); env.strs.insert(n.clone(), r); }
             St::DeclA(n, v) => { env.arrs.push(v.clone()); env.arrv.insert(n.clone(), env.arrs.len() - 1); }
@@ -210,19 +225,19 @@ fn exec(st: &[St], env: &mut Env) -> Flow {
             St::DeclSt(n, a, s) => { let a = mi(a, env); let s = ms(s, env); env.arrs.push(vec![1, 2]); let xs = env.arrs.len() - 1; env.sts.insert(n.clone(), Stv { a, xs, s }); }
             St::CopySt(n, src) => { let v = env.sts[src].clone(); env.sts.insert(n.clone(), v); }
             St::StSetA(n, e) => { let v = mi(e, env); env.sts.get_mut(n).unwrap().a = v; }
-            St::StAddA(n, e) => { let old = env.sts[n].a; let v = mi(e, env); env.sts.get_mut(n).unwrap().a = old + v; }
+            St::StAddA(n, e) => { let old = env.sts[n].a; let v = mi(e, env); let r = ck(env, old + v); env.sts.get_mut(n).unwrap().a = r; }
             St::StPush(n, e) => { let v = mi(e, env); let x = env.sts[n].xs; env.arrs[x].push(v); }
             St::StSetS(n, e) => { let v = ms(e, env); env.sts.get_mut(n).unwrap().s = v; }
-            St::StBump(n, e) => { let old = env.sts[n].a; let v = mi(e, env); env.sts.get_mut(n).unwrap().a = old + v; }
+            St::StBump(n, e) => { let old = env.sts[n].a; let v = mi(e, env); let r = ck(env, old + v); env.sts.get_mut(n).unwrap().a = r; }
             St::DeclCl(n, e) => { let v = mi(e, env); env.arrs.push(vec![1, 2]); let xs = env.arrs.len() - 1; env.clh.push((v, vec!["i".to_string()], Stv { a: 100, xs, s: "cs".into() })); env.cls.insert(n.clone(), env.clh.len() - 1); }
             St::AliasCl(n, src) => { let h = env.cls[src]; env.cls.insert(n.clone(), h); }
-            St::ClAdd(n, e) => { let h = env.cls[n]; let old = env.clh[h].0; let v = mi(e, env); env.clh[h].0 = old + v; }
+            St::ClAdd(n, e) => { let h = env.cls[n]; let old = env.clh[h].0; let v = mi(e, env); env.clh[h].0 = ck(env, old + v); }
             St::ClPushItem(n, e) => { let h = env.cls[n]; let v = ms(e, env); env.clh[h].1.push(v); }
-            St::ClStAdd(n, e) => { let h = env.cls[n]; let old = env.clh[h].2.a; let v = mi(e, env); env.clh[h].2.a = old + v; }
+            St::ClStAdd(n, e) => { let h = env.cls[n]; let old = env.clh[h].2.a; let v = mi(e, env); env.clh[h].2.a = ck(env, old + v); }
             St::SnapSt(n, c) => { let v = env.clh[env.cls[c]].2.clone(); env.sts.insert(n.clone(), v); }
             St::ClSetSt(c, s) => { let v = env.sts[s].clone(); let h = env.cls[c]; env.clh[h].2 = v; }
             St::DeclF(f, v) => { env.fs.insert(f.clone(), v.clone()); }
-            St::CallF(f, e) => { let d = mi(e, env); let v = env.fs[f].clone(); let x = env.ints[&v] + d; env.ints.insert(v, x); }
+            St::CallF(f, e) => { let d = mi(e, env); let v = env.fs[f].clone(); let x = ck(env, env.ints[&v] + d); env.ints.insert(v, x); }
             St::Obs(e) => {
                 let v = ms(e, env);
                 if env.trap.is_some() { return Flow::Ret; }
@@ -458,6 +473,7 @@ fn super_run_in(src: &str, mib: Option<u32>) -> Run {
             Err(e) => match &e {
                 oxiscript_runtime::Error::Trap(t) => match (t.guest_kind, &t.cause) {
                     (Some(k), _) if k.name() == "out_of_memory" => Run::Limit(Tr::Oom, log(&env)),
+                    (Some(k), _) if k.name() == "overflow" => Run::Limit(Tr::Overflow, log(&env)),
                     (None, oxiscript_runtime::TrapCause::HostBadArgument(m)) if m.contains("the limit is 65536") => Run::Limit(Tr::BadArg, log(&env)),
                     _ => Run::Other(format!("TRAP {e}")),
                 },
@@ -477,6 +493,11 @@ fn judge(run: Run, p: &Prog8) -> Option<String> {
         Run::Done(log, live) => {
             if p.trap.is_some() { return Some(format!("ran to the end, the model predicts {:?}", p.trap)); }
             if live != 0 { return Some(format!("LEAK {live}")); }
+            if !same_log(&log, &p.want) { return Some(mismatch(&log, &p.want)); }
+            None
+        }
+        Run::Limit(Tr::Overflow, log) => {
+            if p.trap != Some(Tr::Overflow) { return Some(format!("trap overflow, the model predicts {:?}", p.trap)); }
             if !same_log(&log, &p.want) { return Some(mismatch(&log, &p.want)); }
             None
         }
@@ -583,4 +604,31 @@ fn nightly_47258930116_oom_seeds() {
         run_seed(seed, 12, &mut fails);
     }
     assert_eq!(fails.len(), 0, "failing seeds: {fails:?}");
+}
+
+/// Nightly seed 47599094409: `c.n += c.n` 36 times from 6 overflows `i32`; the compiled code traps
+/// `overflow` and the model must predict it (it used to compute in `i64` and expect a full run).
+#[test]
+fn nightly_47599094409_overflow_seed() {
+    let p = make(3394671184, 12, SAFE_STR, OOM_STR);
+    assert_eq!(p.trap, Some(Tr::Overflow), "the model predicts the overflow trap");
+    let mut fails = Vec::new();
+    run_seed(3394671184, 12, &mut fails);
+    assert_eq!(fails.len(), 0, "failing seeds: {fails:?}");
+}
+
+/// The overflow oracle: a predicted overflow with the right log passes, an unpredicted one or a full run
+/// where the model predicts it fails.
+#[test]
+fn overflow_model_oracle() {
+    const PRE: &str = "import { Log } from \"host:log\";\n";
+    let src = format!("{PRE}class C {{ n: i32; constructor(n: i32) {{ this.n = n; }} }}\nexport function main(log: Log): void {{\n  log.write(2, \"before\");\n  const c = new C(6);\n  for (let i = 0; i < 40; i++) {{ c.n += c.n; }}\n  log.write(2, `${{c.n}}`);\n}}\n");
+    let want = vec!["before".to_string()];
+    match super_run(&src) { Run::Limit(Tr::Overflow, l) => assert_eq!(l, want), _ => panic!("expected the overflow trap") }
+    let p_ovf = Prog8 { src_plain: String::new(), src_meta: String::new(), want: want.clone(), trap: Some(Tr::Overflow), ambig: false, safe_str: SAFE_STR };
+    let p_none = Prog8 { src_plain: String::new(), src_meta: String::new(), want: want.clone(), trap: None, ambig: false, safe_str: SAFE_STR };
+    assert!(judge(Run::Limit(Tr::Overflow, want.clone()), &p_ovf).is_none(), "a predicted overflow");
+    assert!(judge(Run::Limit(Tr::Overflow, want.clone()), &p_none).is_some(), "an unpredicted overflow");
+    assert!(judge(Run::Done(want.clone(), 0), &p_ovf).is_some(), "a full run where the model predicts overflow");
+    assert!(judge(Run::Limit(Tr::Overflow, vec![]), &p_ovf).is_some(), "an overflow with a different log");
 }
