@@ -12,9 +12,14 @@
 //! device and inode as before (so a device or FIFO is never opened for I/O, and one swapped in
 //! between is refused).
 //!
+//! procfs is refused wherever it is met (the grant itself, a directory reached by the walk, an
+//! opened file): `/proc/<pid>/mem` and `environ` are regular files there, and reading them would
+//! show the memory of the host process. `append` refuses a file with more than one name (a hard
+//! link may lead outside the grant).
+//!
 //! Not covered (documented in `docs/oxiscript/abi.md`): a hard link that already exists inside the
-//! grant and points at a file outside it (a hard link is the same file), a mount point below the
-//! grant, and a call blocked inside the kernel (NFS, FUSE).
+//! grant and points at a file outside it is the same file for `read` (a hard link is the same
+//! file), a mount point below the grant, and a call blocked inside the kernel (NFS, FUSE).
 
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, RawMode, Stat};
 use rustix::io::Errno;
@@ -168,6 +173,29 @@ fn dir_mode() -> Mode {
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// The mode a `write_file` temporary file is created with: never wider than the mode the file will
+/// have, so a replaced private file is never readable by others while the new bytes go in.
+pub fn temp_mode(keep: Option<Mode>) -> Mode {
+    keep.map_or(file_mode(), |m| m & file_mode())
+}
+
+/// Refuses a descriptor on procfs: its regular files include the memory and the environment of
+/// the host process (`/proc/self/mem`, `/proc/<pid>/environ`), and its symlinks are not the only
+/// way out. Linux and Android only; elsewhere there is no such file system to meet.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn not_procfs(fd: &impl std::os::fd::AsFd) -> R<()> {
+    let st = rustix::fs::fstatfs(fd)?;
+    if st.f_type == rustix::fs::PROC_SUPER_MAGIC {
+        return Err(FsErr::Refused);
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn not_procfs(_fd: &impl std::os::fd::AsFd) -> R<()> {
+    Ok(())
+}
+
 /// A directory the operator granted: its descriptor, name and mode.
 #[derive(Debug)]
 pub struct Root {
@@ -190,6 +218,9 @@ impl Root {
             return Err(format!("{}: the file-system root cannot be granted", dir.display()));
         }
         let fd = rustix::fs::open(&canon, DIR_FLAGS & !OFlags::NOFOLLOW, Mode::empty()).map_err(|e| format!("{}: {e}", dir.display()))?;
+        if not_procfs(&fd).is_err() {
+            return Err(format!("{}: a directory on procfs cannot be granted (its files include the memory of this process)", dir.display()));
+        }
         Ok(Arc::new(Root { fd, name: name.to_string(), read_only, max_file }))
     }
 
@@ -202,6 +233,10 @@ impl Root {
         let mut cur = self.dup()?;
         for c in comps {
             cur = rustix::fs::openat(&cur, *c, DIR_FLAGS, Mode::empty())?;
+        }
+        // a procfs mount below the grant (a container's root file system, say) is not entered
+        if !comps.is_empty() {
+            not_procfs(&cur)?;
         }
         Ok(cur)
     }
@@ -221,7 +256,8 @@ impl Root {
     }
 
     /// Opens a regular file for I/O. `pre` is the `fstatat` taken before, `fd` must be the same file.
-    fn open_regular(parent: &OwnedFd, name: &str, flags: OFlags, create: bool) -> R<(File, Stat)> {
+    /// The flag is true when there was no file before (it was created).
+    fn open_regular(parent: &OwnedFd, name: &str, flags: OFlags, create: bool) -> R<(File, Stat, bool)> {
         let pre = match rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(st) => {
                 if kind_of(&st) != Kind::File {
@@ -238,19 +274,21 @@ impl Root {
         if kind_of(&st) != Kind::File {
             return Err(FsErr::Refused);
         }
-        if let Some(p) = pre {
+        // a single procfs file bind-mounted into the grant
+        not_procfs(&fd)?;
+        if let Some(p) = &pre {
             if (p.st_dev, p.st_ino) != (st.st_dev, st.st_ino) {
                 return Err(FsErr::Refused);
             }
         }
-        Ok((File::from(fd), st))
+        Ok((File::from(fd), st, pre.is_none()))
     }
 
     /// `read`: at most `len` bytes from `offset`.
     pub fn read(&self, path: &str, offset: u64, len: usize) -> R<Vec<u8>> {
         let comps = split_path(path, false)?;
         let (parent, name) = self.parent(&comps)?;
-        let (file, st) = Root::open_regular(&parent, name, OFlags::RDONLY, false)?;
+        let (file, st, _) = Root::open_regular(&parent, name, OFlags::RDONLY, false)?;
         if st.st_size as u64 > self.max_file {
             return Err(FsErr::Limit);
         }
@@ -302,7 +340,7 @@ impl Root {
             Err(e) => return Err(e.into()),
         };
         let tmp = format!(".oxs-tmp-{}-{}", std::process::id(), TMP_COUNTER.fetch_add(1, Ordering::Relaxed));
-        let fd = rustix::fs::openat(&parent, tmp.as_str(), OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC, file_mode())?;
+        let fd = rustix::fs::openat(&parent, tmp.as_str(), OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC, temp_mode(keep_mode))?;
         let file = File::from(fd);
         let done = (|| -> R<()> {
             std::io::Write::write_all(&mut &file, data)?;
@@ -317,20 +355,26 @@ impl Root {
         done
     }
 
-    /// `append`: add to the end of a regular file, creating it when missing.
-    pub fn append(&self, path: &str, data: &[u8]) -> R<()> {
+    /// `append`: add to the end of a regular file, creating it when missing. A file with more than
+    /// one name is refused: a hard link may be the same file as one outside the grant, and a
+    /// write must never land there (`write_file` replaces the name instead). Returns whether the
+    /// file was created.
+    pub fn append(&self, path: &str, data: &[u8]) -> R<bool> {
         self.writable()?;
         if data.len() > MAX_CHUNK {
             return Err(FsErr::Limit);
         }
         let comps = split_path(path, false)?;
         let (parent, name) = self.parent(&comps)?;
-        let (file, st) = Root::open_regular(&parent, name, OFlags::WRONLY | OFlags::APPEND, true)?;
+        let (file, st, created) = Root::open_regular(&parent, name, OFlags::WRONLY | OFlags::APPEND, true)?;
+        if st.st_nlink > 1 {
+            return Err(FsErr::Refused);
+        }
         if (st.st_size as u64).saturating_add(data.len() as u64) > self.max_file {
             return Err(FsErr::Limit);
         }
         std::io::Write::write_all(&mut &file, data)?;
-        Ok(())
+        Ok(created)
     }
 
     /// `kind`: what is at `path` (a symlink or special file is reported, not followed).

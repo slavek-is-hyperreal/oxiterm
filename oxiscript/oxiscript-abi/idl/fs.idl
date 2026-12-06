@@ -6,7 +6,8 @@
 // one directory at a time starting from the granted directory, so a symlink anywhere on the path
 // (also one swapped in later) is refused and nothing outside the grant can be reached. The
 // interface can create no symlink, hard link or rename. Only regular files and directories are
-// read or written; devices, FIFOs, sockets and symlinks are refused.
+// read or written; devices, FIFOs, sockets and symlinks are refused. procfs is refused wherever
+// it is met (its regular files include the memory of the host process).
 //
 // Statuses (host codes, >= 16):
 //   16 not found          17 bad path (syntax, length, or "" where a name is needed)
@@ -22,14 +23,15 @@
 //
 // Limits (host enforced, see docs/oxiscript/abi.md): a file is read only while it is at most
 // 64 MiB (`--fs-max-file-mib`), one call moves at most 64 KiB, at most 8192 calls and 64 MiB of
-// data per turn, 256 MiB written per run, 100000 entries per listed directory. Calls are charged
+// data per turn, 256 MiB written per run (every new file or directory counts 4 KiB more), 100000
+// entries per listed directory. Calls are charged
 // as host calls plus the bytes moved and the entries scanned. A call blocked inside the operating
 // system (a hung network file system) is not interrupted by the time limit.
 interface Fs "host:fs" @1 {
     handle Dir;
 
     // How many directories were granted, and their names (the last path component of the
-    // directory, or the `NAME` of `--allow-fs=NAME=DIR`).
+    // directory as the operator wrote it, or the `NAME` of `--allow-fs=NAME=DIR`).
     fn root_count() -> i32;
     fn root_name(index: i32) -> result<str>;
     // The handle of grant `index` (0-based). The same handle every time.
@@ -48,7 +50,8 @@ interface Fs "host:fs" @1 {
     // `append` of the rest. Parent directories must exist.
     fn write_file(dir: Dir, path: str, data: bytes) -> result<void>;
     // Adds to the end of a regular file, creating it when missing. The file may not grow past the
-    // size limit.
+    // size limit. A file with more than one name (a hard link) is status 19: it may be the same
+    // file as one outside the grant (`write_file` replaces the name instead).
     fn append(dir: Dir, path: str, data: bytes) -> result<void>;
 
     // 1 regular file, 2 directory, 3 symlink (reported, never followed), 4 anything else. Path ""

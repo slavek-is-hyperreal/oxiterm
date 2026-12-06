@@ -94,20 +94,25 @@ fn emit(to_err: bool, line: &str) -> Sink {
     }
 }
 
-/// The `host:fs` provider for the operator's `--allow-fs` grants and a one-line description of them.
+/// The `host:fs` provider, a one-line description of the grants and the warnings about them.
+type FsGrant = (std::sync::Arc<dyn oxiscript_runtime::CapabilityProvider>, String, Vec<String>);
+
+/// The `host:fs` provider for the operator's `--allow-fs` grants, a one-line description of them
+/// and the warnings about them (a read-only grant inside a read-write one).
 #[cfg(unix)]
-fn fs_provider(specs: &[String], max_file_mib: u64) -> Result<(std::sync::Arc<dyn oxiscript_runtime::CapabilityProvider>, String), String> {
+fn fs_provider(specs: &[String], max_file_mib: u64) -> Result<FsGrant, String> {
     if !(1..=4096).contains(&max_file_mib) {
         return Err("--fs-max-file-mib must be between 1 and 4096".to_string());
     }
     let grants: Result<Vec<_>, String> = specs.iter().map(|s| oxiscript_hostio::parse_grant(s)).collect();
     let p = oxiscript_hostio::FsProvider::new(&grants?, max_file_mib)?;
     let what = p.describe().join(", ");
-    Ok((std::sync::Arc::new(p), what))
+    let warnings = p.warnings().to_vec();
+    Ok((std::sync::Arc::new(p), what, warnings))
 }
 
 #[cfg(not(unix))]
-fn fs_provider(_specs: &[String], _max_file_mib: u64) -> Result<(std::sync::Arc<dyn oxiscript_runtime::CapabilityProvider>, String), String> {
+fn fs_provider(_specs: &[String], _max_file_mib: u64) -> Result<FsGrant, String> {
     Err("--allow-fs is not supported on this platform".to_string())
 }
 
@@ -209,7 +214,9 @@ pub fn run(a: &Args) -> i32 {
     }
     cfg.wall_micros = a.time_limit.map(|s| s.min(86_400).saturating_mul(1_000_000));
     // The wall clock is needed whenever unlimited fuel could be granted (the timer is what stops a
-    // runaway loop); plain `oxi run` stays clockless and deterministic.
+    // runaway loop); plain `oxi run` runs without the runtime's timer, so fuel alone decides where a
+    // program stops. (The program-visible `host:clock@1` below is separate: a program that reads
+    // it is not reproducible.)
     cfg.use_clock = unlimited || a.allow_unlimited;
     // the loader's own notices (partial grant, unlimited fuel) are printed as they happen, before the program starts
     // Native-only capabilities (stage 8.IO). The clock is always there (a program that reads it is not
@@ -217,8 +224,11 @@ pub fn run(a: &Args) -> i32 {
     cfg.extra_providers.push(std::sync::Arc::new(oxiscript_hostio::ClockProvider::new()));
     if !a.allow_fs.is_empty() {
         match fs_provider(&a.allow_fs, a.fs_max_file_mib) {
-            Ok((p, what)) => {
+            Ok((p, what, warnings)) => {
                 project::note(format!("host:fs granted: {}", sanitize_terminal(&what)));
+                for w in &warnings {
+                    errln!("warning: {}", sanitize_terminal(w));
+                }
                 cfg.extra_providers.push(p);
             }
             Err(e) => {

@@ -347,3 +347,27 @@ fn the_playground_does_not_compile_host_fs_or_host_clock() {
         assert!(first.starts_with("OXS-E0"), "{name}: {v}");
     }
 }
+
+/// BAD ACTOR 8.IO slice 1 (BA-IO-01, BA-IO-06): procfs is never granted, and a read-only grant
+/// inside a read-write grant is reported to the operator before the program starts.
+#[test]
+fn procfs_is_refused_and_overlapping_grants_are_reported() {
+    let w = world("ba-grants", ROUND_TRIP);
+    if Path::new("/proc/self").exists() {
+        for spec in ["--allow-fs=/proc:ro", "--allow-fs=p=/proc/self:ro"] {
+            let o = oxi(&["run", "main.oxs", spec], &w);
+            assert_eq!(o.status.code(), Some(2), "{spec}: {}", text(&o));
+            assert!(text(&o).contains("procfs"), "{spec}: {}", text(&o));
+            assert!(stdout(&o).is_empty(), "{spec}: the program ran: {}", text(&o));
+        }
+    }
+    std::fs::create_dir_all(w.join("grant/sub")).unwrap();
+    let o = oxi(&["run", "main.oxs", "--allow-fs=all=grant", "--allow-fs=ro=grant/sub:ro"], &w);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let t = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(t.contains("warning:") && t.contains("`ro`") && t.contains("`all`"), "{t}");
+    let o = oxi(&["run", "main.oxs", "--allow-fs=grant"], &w);
+    assert!(!String::from_utf8_lossy(&o.stderr).contains("warning:"), "{}", text(&o));
+    secret_intact(&w);
+    let _ = std::fs::remove_dir_all(&w);
+}

@@ -1,6 +1,6 @@
 //! `host:fs@1`: the capability around the [`Root`] sandbox: directory handles, budgets, fuel.
 
-use crate::sandbox::{FsErr, Root, MAX_CHUNK};
+use crate::sandbox::{FsErr, Root, MAX_CHUNK, MAX_DIR_ENTRIES};
 use oxiscript_abi::idl::{self, IdlFn, Interface};
 use oxiscript_runtime::capability::{Capability, CapabilityProvider, HostError, InstanceCtx, Value};
 use oxiscript_runtime::HandleTable;
@@ -16,6 +16,10 @@ pub const MAX_OPS_PER_TURN: u32 = 8192;
 pub const MAX_BYTES_PER_TURN: u64 = 64 * 1024 * 1024;
 /// Most bytes written in one provider's lifetime (one `oxi run`).
 pub const MAX_WRITE_TOTAL: u64 = 256 * 1024 * 1024;
+/// What creating a directory entry (`mkdir`, `write_file`, an `append` that creates the file)
+/// counts against the run's write quota besides its bytes, so empty files and directories cannot
+/// fill a file system's inodes: at most 65536 of them per run.
+pub const CREATE_COST: u64 = 4096;
 /// Most grants (directory handles) per run.
 pub const MAX_GRANTS: usize = 16;
 /// Extra fuel charged per path operation (a few system calls) and per directory entry scanned.
@@ -55,11 +59,13 @@ pub struct FsProvider {
     itf: Interface,
     roots: Vec<Arc<Root>>,
     written: Arc<AtomicU64>,
+    warnings: Vec<String>,
 }
 
 impl FsProvider {
-    /// Opens every grant. A name defaults to the last component of the directory; names must be
-    /// unique.
+    /// Opens every grant. A name defaults to the last component of the directory as the operator
+    /// wrote it (not of the directory a symlink leads to: the program never learns more of the
+    /// host's paths than the operator typed); names must be unique.
     pub fn new(grants: &[Grant], max_file_mib: u64) -> Result<FsProvider, String> {
         if grants.is_empty() || grants.len() > MAX_GRANTS {
             return Err(format!("host:fs needs between 1 and {MAX_GRANTS} grants, not {}", grants.len()));
@@ -70,26 +76,48 @@ impl FsProvider {
             let path = Path::new(&g.dir);
             let name = match &g.name {
                 Some(n) => n.clone(),
-                None => path
-                    .canonicalize()
-                    .ok()
-                    .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "root".to_string()),
+                None => match path.components().next_back() {
+                    Some(std::path::Component::Normal(s)) => s.to_string_lossy().into_owned(),
+                    _ => "root".to_string(),
+                },
             };
             if roots.iter().any(|r| r.name == name) {
                 return Err(format!("--allow-fs: two grants are named `{name}`; give one a NAME (--allow-fs=NAME=DIR)"));
             }
             roots.push(Root::open(path, &name, g.read_only, max_file)?);
         }
+        let warnings = overlaps(grants, &roots);
         let itf = idl::parse(idl::FS_IDL).expect("bundled fs.idl parses").remove(0);
-        Ok(FsProvider { itf, roots, written: Arc::new(AtomicU64::new(0)) })
+        Ok(FsProvider { itf, roots, written: Arc::new(AtomicU64::new(0)), warnings })
+    }
+
+    /// Start-up warnings for the operator: a read-only grant that lies inside (or is) a read-write
+    /// grant is writable through the read-write one.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// The granted names and modes, for the start-up notice.
     pub fn describe(&self) -> Vec<String> {
         self.roots.iter().map(|r| format!("{} ({})", r.name, if r.read_only { "read-only" } else { "read-write" })).collect()
     }
+}
+
+/// A read-only grant at or below a read-write grant (compared as canonical paths; a bind mount of
+/// the same directory elsewhere is not seen).
+fn overlaps(grants: &[Grant], roots: &[Arc<Root>]) -> Vec<String> {
+    let canon: Vec<Option<std::path::PathBuf>> = grants.iter().map(|g| Path::new(&g.dir).canonicalize().ok()).collect();
+    let mut out = Vec::new();
+    for (i, ro) in roots.iter().enumerate().filter(|(_, r)| r.read_only) {
+        for (j, rw) in roots.iter().enumerate().filter(|(_, r)| !r.read_only) {
+            if let (Some(a), Some(b)) = (&canon[i], &canon[j]) {
+                if a.starts_with(b) {
+                    out.push(format!("--allow-fs: the read-only grant `{}` lies inside the read-write grant `{}`: the program can write it through `{}`", ro.name, rw.name, rw.name));
+                }
+            }
+        }
+    }
+    out
 }
 
 impl CapabilityProvider for FsProvider {
@@ -175,10 +203,10 @@ impl FsCap {
     }
 
     /// The run-wide write quota, reserved before the write (a failed write still counts).
-    fn quota(&mut self, n: usize) -> Result<(), HostError> {
-        let before = self.written.fetch_add(n as u64, Ordering::Relaxed);
-        if before.saturating_add(n as u64) > MAX_WRITE_TOTAL {
-            self.written.fetch_sub(n as u64, Ordering::Relaxed);
+    fn quota(&mut self, n: u64) -> Result<(), HostError> {
+        let before = self.written.fetch_add(n, Ordering::Relaxed);
+        if before.saturating_add(n) > MAX_WRITE_TOTAL {
+            self.written.fetch_sub(n, Ordering::Relaxed);
             return Err(st(FsErr::Limit));
         }
         Ok(())
@@ -237,11 +265,12 @@ impl Capability for FsCap {
                             return Err(st(FsErr::Denied));
                         }
                         self.moved(data.len())?;
-                        self.quota(data.len())?;
+                        // reserve the cost of a new entry too; an append to an existing file gets it back
+                        self.quota(data.len() as u64 + CREATE_COST)?;
                         if name == "write_file" {
                             root.write_file(path, data).map_err(st)?;
-                        } else {
-                            root.append(path, data).map_err(st)?;
+                        } else if !root.append(path, data).map_err(st)? {
+                            self.written.fetch_sub(CREATE_COST, Ordering::Relaxed);
                         }
                         Ok(None)
                     }
@@ -250,12 +279,27 @@ impl Capability for FsCap {
                     "exists" => Ok(Some(Value::I32(i32::from(root.exists(path).map_err(st)?)))),
                     "list" => {
                         let off = usize::try_from(arg_i32(args, 2)?).map_err(|_| st(FsErr::BadArg))?;
-                        let (page, scanned) = root.list(path, off).map_err(st)?;
+                        let (page, scanned) = match root.list(path, off) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                // a directory over the entry limit was scanned to the limit first
+                                if e == FsErr::Limit {
+                                    self.fuel = self.fuel.saturating_add(ENTRY_FUEL * MAX_DIR_ENTRIES as u64);
+                                }
+                                return Err(st(e));
+                            }
+                        };
                         self.fuel = self.fuel.saturating_add(ENTRY_FUEL * scanned as u64);
                         self.moved(page.len())?;
                         Ok(Some(Value::Str(page)))
                     }
-                    "mkdir" => root.mkdir(path).map(|()| None).map_err(st),
+                    "mkdir" => {
+                        if root.read_only {
+                            return Err(st(FsErr::Denied));
+                        }
+                        self.quota(CREATE_COST)?;
+                        root.mkdir(path).map(|()| None).map_err(st)
+                    }
                     "remove" => root.remove(path).map(|()| None).map_err(st),
                     other => Err(HostError::Trap(format!("fs: unexpected call `{other}`"))),
                 }

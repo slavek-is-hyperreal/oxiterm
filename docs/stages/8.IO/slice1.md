@@ -29,4 +29,4 @@ Status: slice 1 done on branch `io-slice1` (not merged by the author). Scope of 
 * A time limit does not interrupt a call blocked inside the kernel (a hung NFS or FUSE mount); it is checked between host calls.
 * Known residue, the operator's side: a hard link inside a grant to a file outside it, and a mount point below a grant. Only Unix (`--allow-fs` is refused elsewhere).
 * Subdirectory handles, rename, symlink creation, file locking, permissions and timestamps, recursive remove, a whole-file read helper in `std` (a program loops over ranged reads).
-* The BAD ACTOR round (Opus) the stage gate asks for is not run here.
+* The BAD ACTOR round: [bad-actor-slice1.md](bad-actor-slice1.md) (2026-12-06; 2 medium, 5 low, 1 docs, all fixed on branch `ba-io-slice1`).
