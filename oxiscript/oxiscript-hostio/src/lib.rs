@@ -1,4 +1,4 @@
-//! Native-only host capabilities of OxiScript (stage 8.IO): `host:clock@1` and, on Unix, `host:fs@1`.
+//! Native-only host capabilities of OxiScript (stage 8.IO): `host:clock@1` and, on Unix, `host:fs@1`, `host:proc@1` and `host:net@1`.
 //!
 //! This crate is linked by `oxi` and by nothing else. The playground, the browser bundle and OxiUI
 //! page scripts never depend on it, so they cannot register these providers; a program that imports
@@ -12,8 +12,16 @@ pub mod clock;
 #[cfg(unix)]
 pub mod fs;
 #[cfg(unix)]
+pub mod net;
+#[cfg(unix)]
+pub mod proc;
+#[cfg(unix)]
 pub mod sandbox;
 
 pub use clock::ClockProvider;
 #[cfg(unix)]
 pub use fs::{parse_grant, FsProvider, Grant};
+#[cfg(unix)]
+pub use net::{parse_connect_grant, parse_listen_grant, NetProvider};
+#[cfg(unix)]
+pub use proc::{parse_programs, ProcConfig, ProcProvider};

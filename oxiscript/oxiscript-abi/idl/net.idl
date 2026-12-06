@@ -1,0 +1,53 @@
+// `host:net@1`: TCP for programs, only to and from addresses the operator granted (OxiScript stage
+// 8.IO, slice 2). Two kinds of grant, both exact and both from the command line, never from the
+// program or `oxi.toml`:
+//   `--allow-net=HOST:PORT[,HOST:PORT]`     outgoing connections to exactly that host and port
+//   `--allow-listen=ADDR:PORT[,ADDR:PORT]`  listening on exactly that address (an IP literal) and port
+// The program picks a grant by INDEX. It never supplies a host name, an address or a port: so it
+// cannot make the host do a DNS lookup (a lookup is a way to leak data), cannot reach any other
+// port or host, and a name cannot be re-pointed at another address later. A `HOST` that is a name
+// is resolved ONCE, when `oxi run` starts, and only the addresses found then are ever connected to
+// (DNS rebinding changes nothing); after connecting, the peer address is checked against them again.
+//
+// All waiting calls take a timeout in milliseconds (1..=30000); a call that times out is status 18
+// and changes nothing. Connection and listener handles are freed with `close` / `close_listener`.
+//
+// Statuses (host codes, >= 16):
+//   16 bad argument       index out of range, length or timeout out of range
+//   17 refused            the connection was refused, or the connection or its peer is not allowed
+//   18 timed out          nothing happened within `timeout_ms`
+//   19 closed             the peer closed the connection, or the connection was reset (write, read)
+//   20 limit              too many open connections or listeners, per-turn or per-run budget used up
+//   21 I/O error          any other operating system error
+// A bad or foreign handle is status 2 (denied) as for every capability.
+//
+// Limits: at most 16 open connections and 4 listeners, 4096 calls and 16 MiB moved per guest entry
+// (turn), 1024 connections made or accepted and 1 GiB moved per `oxi run`; one read or write moves
+// at most 64 KiB. Calls are charged host-call fuel and the bytes moved. A server loop inside one
+// `main` call is bound by the fuel and the time limit of that call (`oxi run --fuel`).
+interface Net "host:net" @1 {
+    handle Conn;
+    handle Listener;
+
+    // Outgoing grants: how many, and each as the operator typed it (`localhost:8080`).
+    fn connect_count() -> i32;
+    fn connect_name(index: i32) -> result<str>;
+    // Listening grants: how many, and each as typed.
+    fn listen_count() -> i32;
+    fn listen_name(index: i32) -> result<str>;
+
+    // Connects to outgoing grant `index`.
+    fn connect(index: i32, timeout_ms: i32) -> result<Conn>;
+    // Starts listening on listening grant `index` (one listener per grant at a time).
+    fn listen(index: i32) -> result<Listener>;
+    // The port a listener is bound to.
+    fn local_port(listener: Listener) -> result<i32>;
+    // Waits for one incoming connection.
+    fn accept(listener: Listener, timeout_ms: i32) -> result<Conn>;
+    // At most `max` (1..=65536) bytes, as soon as some arrive; EMPTY means the peer closed.
+    fn read(conn: Conn, max: i32, timeout_ms: i32) -> result<bytes>;
+    // Writes ALL of `data` (<= 65536 bytes) or fails.
+    fn write(conn: Conn, data: bytes, timeout_ms: i32) -> result<void>;
+    fn close(conn: Conn) -> result<void>;
+    fn close_listener(listener: Listener) -> result<void>;
+}
