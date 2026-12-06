@@ -81,6 +81,10 @@ pub const CANVAS_IDL: &str = include_str!("../idl/canvas.idl");
 pub const CLOCK_IDL: &str = include_str!("../idl/clock.idl");
 /// Native-embedder capability interface (`host:fs@1`): files inside operator-granted directories (stage 8.IO).
 pub const FS_IDL: &str = include_str!("../idl/fs.idl");
+/// Native-embedder capability interface (`host:proc@1`): run operator-allowed programs (stage 8.IO slice 2).
+pub const PROC_IDL: &str = include_str!("../idl/proc.idl");
+/// Native-embedder capability interface (`host:net@1`): TCP to and from operator-granted addresses (stage 8.IO slice 2).
+pub const NET_IDL: &str = include_str!("../idl/net.idl");
 
 /// Host call succeeded.
 pub const STATUS_OK: i32 = 0;
@@ -894,5 +898,19 @@ mod tests {
         assert_eq!(by(fs, "write_file").results, vec![I32]);
         assert_eq!(by(fs, "root").results, vec![I32, I32]);
         assert_eq!(by(fs, "is_read_only").results, vec![I32]);
+    }
+    #[test]
+    fn proc_and_net_idl_parse_with_expected_signatures() {
+        let p = &parse(PROC_IDL).unwrap()[0];
+        assert_eq!(p.import_module(), "host:proc@1");
+        let by = |i: &Interface, n: &str| i.wasm_imports().into_iter().find(|w| w.name == n).unwrap();
+        // self + cmd + value (ptr, len)
+        assert_eq!(by(p, "arg").params, vec![I32, I32, I32, I32]);
+        assert_eq!(by(p, "run").results, vec![I32, I32]);
+        let n = &parse(NET_IDL).unwrap()[0];
+        assert_eq!(n.import_module(), "host:net@1");
+        // self + conn + data (ptr, len) + timeout
+        assert_eq!(by(n, "write").params, vec![I32, I32, I32, I32, I32]);
+        assert_eq!(by(n, "connect").results, vec![I32, I32]);
     }
 }

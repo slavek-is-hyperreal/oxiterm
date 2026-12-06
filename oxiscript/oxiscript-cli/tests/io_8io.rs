@@ -339,6 +339,8 @@ fn a_compiled_program_that_imports_the_fs_is_rejected_by_the_playground_runtime(
 fn the_playground_does_not_compile_host_fs_or_host_clock() {
     for (name, src) in [
         ("fs", "import { Fs } from \"host:fs\";\nexport function main(f: Fs): void { }\n"),
+        ("proc", "import { Proc } from \"host:proc\";\nexport function main(p: Proc): void { }\n"),
+        ("net", "import { Net } from \"host:net\";\nexport function main(n: Net): void { }\n"),
         ("clock", "import { Clock } from \"host:clock\";\nimport { Log } from \"host:log\";\nexport function main(log: Log, c: Clock): void { log.write(2, `${c.now()}`); }\n"),
     ] {
         let v: serde_json::Value = serde_json::from_str(&oxiscript_playground::run::run_json(src, 1_000_000)).unwrap();

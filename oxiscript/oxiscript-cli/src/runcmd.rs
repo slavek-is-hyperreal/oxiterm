@@ -39,6 +39,24 @@ pub struct Args {
     /// `run`: `--allow-fs` grants for `host:fs@1` (stage 8.IO).
     pub allow_fs: Vec<String>,
     pub fs_max_file_mib: u64,
+    /// `run`: the process and network grants (stage 8.IO slice 2).
+    pub io: IoGrants,
+}
+
+/// The operator's `--allow-proc`, `--allow-net` and `--allow-listen` grants and their knobs.
+pub struct IoGrants {
+    pub allow_proc: Vec<String>,
+    pub proc_timeout: u64,
+    pub proc_max_output_kib: usize,
+    pub proc_env: Vec<String>,
+    pub allow_net: Vec<String>,
+    pub allow_listen: Vec<String>,
+}
+
+impl Default for IoGrants {
+    fn default() -> Self {
+        IoGrants { allow_proc: Vec::new(), proc_timeout: 10, proc_max_output_kib: 1024, proc_env: Vec::new(), allow_net: Vec::new(), allow_listen: Vec::new() }
+    }
 }
 
 /// Plain-English reason for a stop id from the runtime.
@@ -114,6 +132,55 @@ fn fs_provider(specs: &[String], max_file_mib: u64) -> Result<FsGrant, String> {
 #[cfg(not(unix))]
 fn fs_provider(_specs: &[String], _max_file_mib: u64) -> Result<FsGrant, String> {
     Err("--allow-fs is not supported on this platform".to_string())
+}
+
+/// A provider for one granted capability, the one-line description of it for the start notice, and
+/// its warnings.
+type Granted = (std::sync::Arc<dyn oxiscript_runtime::CapabilityProvider>, String, Vec<String>);
+
+/// `host:proc` for the operator's `--allow-proc` programs. A program inside a read-write
+/// `--allow-fs` grant could be rewritten by the program that is allowed to run it: that is warned.
+#[cfg(unix)]
+fn proc_provider(io: &IoGrants, fs_specs: &[String]) -> Result<Granted, String> {
+    let programs = oxiscript_hostio::parse_programs(&io.allow_proc)?;
+    let cfg = oxiscript_hostio::ProcConfig::new(io.proc_timeout, io.proc_max_output_kib, io.proc_env.clone())?;
+    let p = oxiscript_hostio::ProcProvider::new(&programs, cfg)?;
+    let mut warnings = p.warnings().to_vec();
+    for spec in fs_specs {
+        if let Ok(g) = oxiscript_hostio::parse_grant(spec) {
+            if g.read_only {
+                continue;
+            }
+            if let Ok(dir) = std::fs::canonicalize(&g.dir) {
+                for exe in p.paths() {
+                    if exe.starts_with(&dir) {
+                        warnings.push(format!("--allow-proc: `{}` lies inside the read-write file grant `{}`: the program can replace or change it", exe.display(), g.dir));
+                    }
+                }
+            }
+        }
+    }
+    let what = p.describe().join(", ");
+    Ok((std::sync::Arc::new(p), what, warnings))
+}
+
+#[cfg(not(unix))]
+fn proc_provider(_io: &IoGrants, _fs_specs: &[String]) -> Result<Granted, String> {
+    Err("--allow-proc is not supported on this platform".to_string())
+}
+
+/// `host:net` for the operator's `--allow-net` and `--allow-listen` grants.
+#[cfg(unix)]
+fn net_provider(io: &IoGrants) -> Result<Granted, String> {
+    let p = oxiscript_hostio::NetProvider::new(&io.allow_net, &io.allow_listen)?;
+    let what = p.describe().join(", ");
+    let warnings = p.warnings().to_vec();
+    Ok((std::sync::Arc::new(p), what, warnings))
+}
+
+#[cfg(not(unix))]
+fn net_provider(_io: &IoGrants) -> Result<Granted, String> {
+    Err("--allow-net and --allow-listen are not supported on this platform".to_string())
 }
 
 pub fn run(a: &Args) -> i32 {
@@ -237,6 +304,36 @@ pub fn run(a: &Args) -> i32 {
             }
         }
     }
+    if !a.io.allow_proc.is_empty() || !a.io.proc_env.is_empty() {
+        match proc_provider(&a.io, &a.allow_fs) {
+            Ok((p, what, warnings)) => {
+                project::note(format!("host:proc granted: {}", sanitize_terminal(&what)));
+                for w in &warnings {
+                    errln!("warning: {}", sanitize_terminal(w));
+                }
+                cfg.extra_providers.push(p);
+            }
+            Err(e) => {
+                errln!("error: {}", sanitize_terminal(&e));
+                return EXIT_FATAL;
+            }
+        }
+    }
+    if !a.io.allow_net.is_empty() || !a.io.allow_listen.is_empty() {
+        match net_provider(&a.io) {
+            Ok((p, what, warnings)) => {
+                project::note(format!("host:net granted: {}", sanitize_terminal(&what)));
+                for w in &warnings {
+                    errln!("warning: {}", sanitize_terminal(w));
+                }
+                cfg.extra_providers.push(p);
+            }
+            Err(e) => {
+                errln!("error: {}", sanitize_terminal(&e));
+                return EXIT_FATAL;
+            }
+        }
+    }
     cfg.on_notice = Some(std::sync::Arc::new(|line: &str| errln!("{}", sanitize_terminal(line))));
     let (report, canvas) = run_wasm_cfg_canvas(&wasm, &cfg, a.frames, DEFAULT_CANVAS);
 
@@ -278,7 +375,7 @@ pub fn run(a: &Args) -> i32 {
             0
         }
         Some(s) if s.reason == "rejected" => {
-            let _ = emit(true, &format!("error: {} (`oxi run` provides host:log@1, host:state@1, host:canvas@1 and host:clock@1, and host:fs@1 only with `--allow-fs=DIR`; use `oxi build` for other interfaces)", sanitize_terminal(&s.detail)));
+            let _ = emit(true, &format!("error: {} (`oxi run` provides host:log@1, host:state@1, host:canvas@1 and host:clock@1, and host:fs@1, host:proc@1 and host:net@1 only with `--allow-fs=DIR`, `--allow-proc=PROGRAM` and `--allow-net=HOST:PORT` / `--allow-listen=IP:PORT`; use `oxi build` for other interfaces)", sanitize_terminal(&s.detail)));
             EXIT_FATAL
         }
         Some(s) if s.reason == "limits_refused" => {
