@@ -540,21 +540,8 @@ let gT2: Tree = { kind: "leaf", v: 0 };
     let mut tree_fuels = Vec::new();
     for &depth in &[50i32, 100, 200, 400] {
         p.call("prep_trees", &[Value::I32(depth)]);
-        // The first calls after `prep_trees` also pay a share of the deferred destruction of the
-        // previous, smaller tree (the bounded drain of their `release` calls works through it): the
-        // work is the same whatever the optimiser does, but its attribution to one call depends on
-        // how many `release` calls that call makes. Measure the steady state: call until the fuel
-        // of two consecutive calls is equal.
-        let mut last = u64::MAX;
-        for _ in 0..64 {
-            let res = p.call("cmp_trees", &[]);
-            assert_eq!(res, vec![Value::I32(1)]);
-            let f = p.rt.last_fuel_used();
-            if f == last {
-                break;
-            }
-            last = f;
-        }
+        let res = p.call("cmp_trees", &[]);
+        assert_eq!(res, vec![Value::I32(1)]);
         tree_fuels.push((depth, p.rt.last_fuel_used()));
     }
     // Fuel for recursive Tree equality grows linearly with depth (8x depth => <= 9x fuel)

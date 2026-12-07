@@ -1134,7 +1134,9 @@ impl Runtime {
     ///
     /// After a successful turn the host looks at the collector's candidate buffer. It
     /// collects when the buffer reached the collector's threshold, when memory grew
-    /// since the last pass, or under memory pressure; and it keeps going on the
+    /// since the last pass, under memory pressure, or when the turn left deferred
+    /// destruction in the queue (then the first step gets the whole budget, so the
+    /// next guest call does not pay for it: BA-P2b-01); and it keeps going on the
     /// following turns while a step reports more work. Every step is bounded by work
     /// units (visits, so edges count), a pass by the housekeeping budget
     /// `pump_fuel.max(fuel_per_call)`, and nothing in it is charged to the guest call
@@ -1153,22 +1155,26 @@ impl Runtime {
         let max_pages = self.limits().max_memory_pages as usize;
         let mem_pressure = max_pages > 0 && pages * 2 >= max_pages;
         let grown = pages > self.inst.last_gc_pages.saturating_add(GC_PAGE_GROWTH);
+        // BA-P2b-01 (8.Perf.2b): deferred destruction the call left in the queue is paid for
+        // here, by housekeeping, not by the next guest call. How much of the queue a call drains
+        // itself depends on how many `release` calls it makes, which the optimiser changes; left
+        // to the next call, opt 1 could run out of fuel in a call where opt 0 does not.
+        let pending = self.collect_stat(stat_f, STAT_PENDING)?;
         if self.inst.hk_cooldown > 0 {
             self.inst.hk_cooldown -= 1;
-            if !(grown || mem_pressure) {
+            if !(grown || mem_pressure || pending > 0) {
                 return Ok(());
             }
         }
         if !self.inst.hk_active {
             let wanted = self.collect_stat(stat_f, STAT_GC_WANTED)? != 0;
             if !wanted {
-                if !(grown || mem_pressure) {
+                if !(grown || mem_pressure || pending > 0) {
                     return Ok(());
                 }
-                // Growth or pressure without a full candidate buffer: only worth a pass
-                // if there is something to examine or reclaim.
+                // Growth, pressure or a pending queue without a full candidate buffer: only
+                // worth a pass if there is something to examine or reclaim.
                 let cands = self.collect_stat(stat_f, STAT_CANDIDATES)?;
-                let pending = self.collect_stat(stat_f, STAT_PENDING)?;
                 if cands == 0 && pending == 0 {
                     self.inst.last_gc_pages = pages;
                     return Ok(());
@@ -1182,6 +1188,11 @@ impl Runtime {
         let cap_units = u32::try_from(budget / GC_FUEL_PER_UNIT).unwrap_or(u32::MAX).max(GC_UNITS_MIN);
         let mut spent = 0u64;
         self.inst.hk_active = false;
+        if pending > 0 {
+            // BA-P2b-01: drain the whole queue in this turn if the budget allows (a step drains
+            // before it examines candidates), instead of ramping up from the minimum step.
+            self.inst.hk_units = cap_units;
+        }
         let mut cands = self.collect_stat(stat_f, STAT_CANDIDATES)?;
         let mut productive = false;
         for _round in 0..GC_MAX_STEPS_PER_TURN {
