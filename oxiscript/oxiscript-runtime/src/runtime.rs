@@ -1129,18 +1129,24 @@ impl Runtime {
         })
     }
 
-    /// BA-P2b-01: drain the deferred destruction queue with full-budget collector steps (a step
-    /// drains before it examines candidates) until it is empty or `budget` is spent. Returns the
-    /// fuel used. Charged to housekeeping, never to the guest call.
+    /// BA-P2b-01: drain the deferred destruction queue with collector steps (a step drains before
+    /// it examines candidates) until it is empty or `budget` is spent. Steps are sized to the queue
+    /// (`max(64, pending)` units, doubling while objects remain, at most `cap_units`), so a small
+    /// queue does not turn into a full-budget collection pass below the collector's threshold.
+    /// Returns the fuel used. Charged to housekeeping, never to the guest call.
     fn drain_pending(&mut self, stat_f: Func, budget: u64, cap_units: u32) -> Result<u64> {
         let mut spent = 0u64;
-        while self.collect_stat(stat_f, STAT_PENDING)? > 0 {
+        let mut pending = self.collect_stat(stat_f, STAT_PENDING)?;
+        let mut units = pending.max(64);
+        while pending > 0 {
             let left_units = u32::try_from(budget.saturating_sub(spent) / GC_FUEL_PER_UNIT).unwrap_or(u32::MAX);
             if left_units < 64 {
                 break;
             }
-            let Some(r) = self.collect_step(left_units.min(cap_units))? else { break };
+            let Some(r) = self.collect_step(units.min(left_units).min(cap_units))? else { break };
             spent = spent.saturating_add(r.fuel_used);
+            pending = self.collect_stat(stat_f, STAT_PENDING)?;
+            units = units.saturating_mul(2);
         }
         Ok(spent)
     }
@@ -1158,7 +1164,7 @@ impl Runtime {
     /// retried with 4x bigger steps (up to the budget), then left alone for 64 turns.
     /// The pass never runs the unbounded `oxi_collect_cycles`, so it cannot run out
     /// of fuel half-way through a trial. Before all of this, a turn that left deferred
-    /// destruction in the queue has it drained with full-budget steps from the same budget,
+    /// destruction in the queue has it drained with steps sized to the queue, from the same budget,
     /// so the next guest call does not pay for it (BA-P2b-01).
     fn maybe_collect_cycles(&mut self) -> Result<()> {
         if self.inst.poisoned {
@@ -1179,8 +1185,8 @@ impl Runtime {
         // BA-P2b-01 (8.Perf.2b): deferred destruction the turn left in the queue is paid for
         // here, by housekeeping, not by the next guest call. How much of the queue a call drains
         // itself depends on how many `release` calls it makes, which the optimiser changes; left
-        // to the next call, opt 1 could run out of fuel in a call where opt 0 does not. Full-budget
-        // steps until the queue is empty; this phase leaves the collection policy below (cooldown,
+        // to the next call, opt 1 could run out of fuel in a call where opt 0 does not. Steps sized
+        // to the queue until it is empty; this phase leaves the collection policy below (cooldown,
         // backoff, step size) alone and only shares its budget.
         let mut spent = self.drain_pending(stat_f, budget, cap_units)?;
         if self.inst.hk_cooldown > 0 {

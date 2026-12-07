@@ -589,6 +589,7 @@ fn probe_p2b_fuel_is_the_same_on_every_target() {
     for (src, calls) in [(&d57, &d57_calls[..]), (&shift, &shift_calls[..])] {
         for opt in [0u8, 1] {
             let dev = fuel_on_target(src, opt, oxiscript_wasm::Target::Device, calls);
+            eprintln!("D48 opt {opt}: {dev:?}");
             for t in [oxiscript_wasm::Target::Web, oxiscript_wasm::Target::Server] {
                 assert_eq!(fuel_on_target(src, opt, t, calls), dev, "opt {opt} target {t:?}");
             }
