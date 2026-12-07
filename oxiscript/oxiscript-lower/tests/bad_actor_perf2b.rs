@@ -314,7 +314,8 @@ fn measure_p2b_workloads() {
                 fuels.push(rt.last_fuel_used());
                 if std::env::var_os("OXI_BA_TRACE").is_some() {
                     let p = rt.collector_stat(0).unwrap().unwrap_or(0);
-                    eprintln!("TRACE {id} opt{opt} fuel {} pending {p} pages {}", rt.last_fuel_used(), rt.memory_pages());
+                    let g = rt.collector_stats();
+                    eprintln!("TRACE {id} opt{opt} fuel {} pending {p} pages {} hk_steps {} hk_fuel {}", rt.last_fuel_used(), rt.memory_pages(), g.steps, g.fuel_total);
                 }
             }
             let st = |rt: &mut oxiscript_runtime::Runtime, k: u32| rt.collector_stat(k).unwrap().unwrap_or(9999);
@@ -553,5 +554,44 @@ fn r_p2b_03_one_elided_candidate_flips_oom_survival() {
     for pages in [16u32, 18, 20, 22, 24] {
         let (ok0, ok1) = gen_ok(P2B_03_BODY, pages, 20_000);
         assert!(!ok0 || ok1, "pages {pages}: opt 0 survives, opt 1 traps out_of_memory");
+    }
+}
+
+// ------------------------------------------------------------------ D-48: same fuel on every target
+
+/// Per-call fuel of `calls` for `src` (no host imports) compiled at `opt` for `target`.
+fn fuel_on_target(src: &str, opt: u8, target: oxiscript_wasm::Target, calls: &[(&str, i32)]) -> Vec<u64> {
+    let o = Options { target, opt_level: opt, ..Options::default() };
+    let wasm = compile_program("main", src, &mut MapLoader::default(), &[], &o).unwrap_or_else(|e| panic!("{e}")).wasm;
+    let host = oxiscript_runtime::Host::with_options(
+        Limits { fuel_per_call: u64::MAX / 4, ..Limits::default() },
+        oxiscript_runtime::HostOptions { max_target: oxiscript_wasm::Target::Server, ..Default::default() },
+    );
+    let mut rt = host.instantiate(&wasm, Grants::all()).unwrap();
+    calls
+        .iter()
+        .map(|(name, a)| {
+            let args: Vec<Value> = if name.starts_with("cmp") { vec![] } else { vec![Value::I32(*a)] };
+            rt.call_export(name, &args).unwrap();
+            rt.last_fuel_used()
+        })
+        .collect()
+}
+
+/// The programs of BA-P2b-01 (with the housekeeping fix) give the same per-call fuel for the
+/// device, web and server targets at both opt levels.
+#[test]
+fn probe_p2b_fuel_is_the_same_on_every_target() {
+    let d57 = format!("{D57_TREES}\nexport function main(): void {{}}\n");
+    let shift = format!("{SHIFT_PROG}\nexport function main(): void {{}}\n");
+    let d57_calls: Vec<(&str, i32)> = [50, 400].iter().flat_map(|&d| [("prep_trees", d), ("cmp_trees", 0), ("cmp_trees", 0)]).collect();
+    let shift_calls = [("build", 15_000), ("build", 15_000), ("work", 1), ("drop", 4000), ("work", 4000)];
+    for (src, calls) in [(&d57, &d57_calls[..]), (&shift, &shift_calls[..])] {
+        for opt in [0u8, 1] {
+            let dev = fuel_on_target(src, opt, oxiscript_wasm::Target::Device, calls);
+            for t in [oxiscript_wasm::Target::Web, oxiscript_wasm::Target::Server] {
+                assert_eq!(fuel_on_target(src, opt, t, calls), dev, "opt {opt} target {t:?}");
+            }
+        }
     }
 }

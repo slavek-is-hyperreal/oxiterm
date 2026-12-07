@@ -48,3 +48,7 @@ Deterministic, from the `oxiperf` AWFY ports and three own workloads. Each cell 
 | awfy_permute, awfy_queens, map_set, tree, sort, mandelbrot, sieve | unchanged | | | 0 |
 
 Reading: the static gain is real on object-heavy code (CD, Havlak, DeltaBlue, Richards lose a third to a half of their pairs), small on List and Towers. List keeps most of its RC because its remaining pairs are protected by rule R2 (calls and managed stores in the window), which needs the type-graph reachability of sub-stage 2c, not R5. `run(1)` fuel per port was not recorded (the measurement belongs to the A/B run). These are static counts, not time.
+
+## BAD ACTOR
+
+See [bad-actor-perf2b.md](bad-actor-perf2b.md). Two corrections to the text above: the per-call fuel claim did not hold (BA-P2b-01: deferred destruction moved into a later call; fixed in the host housekeeping, and the original single-call d57 test is restored instead of the steady-state reading), and the one-directional out-of-memory rule is violated by a generated program (BA-P2b-03, open for a lead decision).

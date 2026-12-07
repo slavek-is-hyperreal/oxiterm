@@ -1129,21 +1129,37 @@ impl Runtime {
         })
     }
 
+    /// BA-P2b-01: drain the deferred destruction queue with full-budget collector steps (a step
+    /// drains before it examines candidates) until it is empty or `budget` is spent. Returns the
+    /// fuel used. Charged to housekeeping, never to the guest call.
+    fn drain_pending(&mut self, stat_f: Func, budget: u64, cap_units: u32) -> Result<u64> {
+        let mut spent = 0u64;
+        while self.collect_stat(stat_f, STAT_PENDING)? > 0 {
+            let left_units = u32::try_from(budget.saturating_sub(spent) / GC_FUEL_PER_UNIT).unwrap_or(u32::MAX);
+            if left_units < 64 {
+                break;
+            }
+            let Some(r) = self.collect_step(left_units.min(cap_units))? else { break };
+            spent = spent.saturating_add(r.fuel_used);
+        }
+        Ok(spent)
+    }
+
     /// Incremental cycle collection between host turns (BL08, reworked for BL2-02 and
     /// BL2-03; `docs/oxiscript/abi.md` section 4).
     ///
     /// After a successful turn the host looks at the collector's candidate buffer. It
     /// collects when the buffer reached the collector's threshold, when memory grew
-    /// since the last pass, under memory pressure, or when the turn left deferred
-    /// destruction in the queue (then the first step gets the whole budget, so the
-    /// next guest call does not pay for it: BA-P2b-01); and it keeps going on the
+    /// since the last pass, or under memory pressure; and it keeps going on the
     /// following turns while a step reports more work. Every step is bounded by work
     /// units (visits, so edges count), a pass by the housekeeping budget
     /// `pump_fuel.max(fuel_per_call)`, and nothing in it is charged to the guest call
     /// that just returned. A candidate whose subgraph exceeds the step budget is
     /// retried with 4x bigger steps (up to the budget), then left alone for 64 turns.
     /// The pass never runs the unbounded `oxi_collect_cycles`, so it cannot run out
-    /// of fuel half-way through a trial.
+    /// of fuel half-way through a trial. Before all of this, a turn that left deferred
+    /// destruction in the queue has it drained with full-budget steps from the same budget,
+    /// so the next guest call does not pay for it (BA-P2b-01).
     fn maybe_collect_cycles(&mut self) -> Result<()> {
         if self.inst.poisoned {
             return Ok(());
@@ -1155,44 +1171,41 @@ impl Runtime {
         let max_pages = self.limits().max_memory_pages as usize;
         let mem_pressure = max_pages > 0 && pages * 2 >= max_pages;
         let grown = pages > self.inst.last_gc_pages.saturating_add(GC_PAGE_GROWTH);
-        // BA-P2b-01 (8.Perf.2b): deferred destruction the call left in the queue is paid for
+        let budget = match self.limits().gc_budget_fuel {
+            0 => self.limits().pump_fuel.max(self.limits().fuel_per_call),
+            b => b,
+        };
+        let cap_units = u32::try_from(budget / GC_FUEL_PER_UNIT).unwrap_or(u32::MAX).max(GC_UNITS_MIN);
+        // BA-P2b-01 (8.Perf.2b): deferred destruction the turn left in the queue is paid for
         // here, by housekeeping, not by the next guest call. How much of the queue a call drains
         // itself depends on how many `release` calls it makes, which the optimiser changes; left
-        // to the next call, opt 1 could run out of fuel in a call where opt 0 does not.
-        let pending = self.collect_stat(stat_f, STAT_PENDING)?;
+        // to the next call, opt 1 could run out of fuel in a call where opt 0 does not. Full-budget
+        // steps until the queue is empty; this phase leaves the collection policy below (cooldown,
+        // backoff, step size) alone and only shares its budget.
+        let mut spent = self.drain_pending(stat_f, budget, cap_units)?;
         if self.inst.hk_cooldown > 0 {
             self.inst.hk_cooldown -= 1;
-            if !(grown || mem_pressure || pending > 0) {
+            if !(grown || mem_pressure) {
                 return Ok(());
             }
         }
         if !self.inst.hk_active {
             let wanted = self.collect_stat(stat_f, STAT_GC_WANTED)? != 0;
             if !wanted {
-                if !(grown || mem_pressure || pending > 0) {
+                if !(grown || mem_pressure) {
                     return Ok(());
                 }
-                // Growth, pressure or a pending queue without a full candidate buffer: only
-                // worth a pass if there is something to examine or reclaim.
+                // Growth or pressure without a full candidate buffer: only worth a pass
+                // if there is something to examine or reclaim.
                 let cands = self.collect_stat(stat_f, STAT_CANDIDATES)?;
+                let pending = self.collect_stat(stat_f, STAT_PENDING)?;
                 if cands == 0 && pending == 0 {
                     self.inst.last_gc_pages = pages;
                     return Ok(());
                 }
             }
         }
-        let budget = match self.limits().gc_budget_fuel {
-            0 => self.limits().pump_fuel.max(self.limits().fuel_per_call),
-            b => b,
-        };
-        let cap_units = u32::try_from(budget / GC_FUEL_PER_UNIT).unwrap_or(u32::MAX).max(GC_UNITS_MIN);
-        let mut spent = 0u64;
         self.inst.hk_active = false;
-        if pending > 0 {
-            // BA-P2b-01: drain the whole queue in this turn if the budget allows (a step drains
-            // before it examines candidates), instead of ramping up from the minimum step.
-            self.inst.hk_units = cap_units;
-        }
         let mut cands = self.collect_stat(stat_f, STAT_CANDIDATES)?;
         let mut productive = false;
         for _round in 0..GC_MAX_STEPS_PER_TURN {
