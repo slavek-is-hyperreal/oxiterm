@@ -21,7 +21,7 @@ Two resource-rule violations were found. BA-P2b-01 (a later call can cost more f
 |---|---|---|---|
 | BA-P2b-01 | P2 | Deferred destruction moves into a later call: opt 1 runs out of fuel where opt 0 completes; the d57 test change hid it | Fixed (`oxiscript-runtime` housekeeping), d57 test restored |
 | BA-P2b-02 | P3 | The collector's candidate buffer is allocated one call later at opt 1 (about 2,200 fuel, once per instance) | Residual, documented |
-| BA-P2b-03 | P2 | Opt 1 traps `out_of_memory` where opt 0 survives (18 and 20 pages); one elided candidate decides | Open: lead decision (restore R5 or relax the rule) |
+| BA-P2b-03 | P2 | Opt 1 traps `out_of_memory` where opt 0 survives (18 and 20 pages); one elided candidate decides | Decided (owner 2026-12-08): the rule is relaxed in `ir.md` (best effort at the memory limit); robust recovery is an 8.M follow-up |
 | BA-P2b-04 | P3 | The d57 steady-state loop accepted a non-converged reading (no assert after 64 calls) | Moot: the original single-call test is restored |
 
 ## Where the speedup comes from
@@ -82,7 +82,7 @@ Residual: the drain is bounded by the housekeeping budget `pump_fuel.max(fuel_pe
 
 At depth 50 the first `cmp_trees` costs 8,405 at opt 1 against 7,111 at opt 0 (later calls 6,197 vs 7,111). `prep_trees` at opt 0 buffers 100 candidates and allocates the collector's candidate vector (`STAT_INTERNAL_BYTES` 512 after the call); at opt 1 its balanced pairs are elided, nothing is buffered (internal bytes 0) and the vector is allocated by the first candidate in `cmp_trees`. A one-time cost of about 2,200 fuel per instance, the same family as P-01 (first use of a size class) in [bad-actor.md](bad-actor.md); the rule's "first call never costs more" holds, a later call can cost this much more once. `probe_p2b_d57_every_call_at_most_opt0` allows exactly this (at most 4,096 extra fuel in total). Fix if wanted: allocate a small candidate buffer in `oxi_rt_init` at both levels (changes the init fuel and `internal_bytes` of every program, so it was not done here).
 
-### BA-P2b-03 P2 (open, lead decision): opt 1 traps out_of_memory where opt 0 survives
+### BA-P2b-03 P2 (decided 2026-12-08: rule relaxed, 8.M follow-up): opt 1 traps out_of_memory where opt 0 survives
 
 Found by `probe_p2b_generated_class_graphs_at_the_memory_limit` (seed 56, 20 pages, 20,000 iterations). Minimised (`r_p2b_03_one_elided_candidate_flips_oom_survival`):
 

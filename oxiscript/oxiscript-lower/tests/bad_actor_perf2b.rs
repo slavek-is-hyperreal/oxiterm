@@ -498,7 +498,7 @@ fn probe_p2b_generated_class_graphs() {
 /// The same programs at a tight memory limit: opt 1 may survive where opt 0 traps out of memory,
 /// never the other way round. Fails on seed 56 (BA-P2b-03), so it is ignored until that is decided.
 #[test]
-#[ignore = "BA-P2b-03 residual: seed 56 traps out_of_memory at opt 1 only (lead decision)"]
+#[ignore = "BA-P2b-03: survival at the memory limit is best effort (ir.md, owner 2026-12-08); enable with the 8.M recovery follow-up"]
 fn probe_p2b_generated_class_graphs_at_the_memory_limit() {
     let count: u64 = std::env::var("OXI_BA_GEN_OOM").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
     for seed in 0..count {
@@ -549,7 +549,7 @@ x2 = x2;";
 /// cannot grow, and one bounded collection frees no slot) depends on incidental candidates, and
 /// without rule R5 opt 0 and opt 1 no longer buffer the same ones.
 #[test]
-#[ignore = "BA-P2b-03 residual: opt 1 traps out_of_memory where opt 0 survives (lead decision)"]
+#[ignore = "BA-P2b-03: survival at the memory limit is best effort (ir.md, owner 2026-12-08); enable with the 8.M recovery follow-up"]
 fn r_p2b_03_one_elided_candidate_flips_oom_survival() {
     for pages in [16u32, 18, 20, 22, 24] {
         let (ok0, ok1) = gen_ok(P2B_03_BODY, pages, 20_000);
