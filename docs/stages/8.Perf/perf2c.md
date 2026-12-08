@@ -71,3 +71,7 @@ Reading: `awfy_towers` loses the two protective `piles` retains around `array.se
 * `8.Perf.2d` (cursors / borrowed block parameters) for `awfy_list`'s `isShorterThan` walk loop.
 * `8.Perf.2e` (small-function IR inliner) for `awfy_havlak` / `awfy_richards` / `awfy_deltablue`.
 * GitHub `oxiperf-ab.yml` wall-clock measurement.
+
+## After the BAD ACTOR round
+
+See [bad-actor-perf2c.md](bad-actor-perf2c.md). Three P3 fixes: drop summaries are refreshed per strongly connected component of the call graph instead of a whole-module fixpoint after every changed function, and the optimiser no longer builds a callee map per function (compile time was quadratic in the number of functions); `TypeGraph` falls back to a conservative two-node graph past 8,192 nodes; a pointer-free type is green whatever its `#cyclic`/`#acyclic` hints (opt 0 colours are exactly the pre-2c ones). The static counts in the table above are unchanged.
