@@ -28,7 +28,7 @@ Working notes written by the agents during each stage, kept as history: what was
 | [8.S5](8.S5/) | [8.S5](../roadmap/oxiscript.md#s-8-s5) | Shakedown round R1: friction log of six ports, health metrics, what to add next |
 | [8.Lim](8.Lim/) | [8.Lim](../roadmap/oxiscript.md#s-8-lim) | Resource requests and unlimited fuel: BAD ACTOR |
 | [8.Draw](8.Draw/) | [8.Draw](../roadmap/oxiscript.md#s-8-draw), [U.Rive](../roadmap/oxiui.md#s-u-rive) | Combined BAD ACTOR round of `host:canvas@1` and real Rive playback |
-| [8.IO](8.IO/) | [8.IO](../roadmap/oxiscript.md#s-8-io) | Slice 1: `host:clock@1` and `host:fs@1` for `oxi run` (what is done and what is not) |
+| [8.IO](8.IO/) | [8.IO](../roadmap/oxiscript.md#s-8-io) | Slices 1-2: `host:clock@1`, `host:fs@1`, `host:proc@1`, `host:net@1` for `oxi run` and the counter App Server (what is done and what is not) |
 | [5.3](5.3/), [7.4](7.4/), [gui-fixes](gui-fixes/) | [5.3](../roadmap/oxiui.md#s-5-3), [7.4](../roadmap/oxiui.md#s-7-4) | Native window, touch and soft keyboard, GUI fixes |
 | [U.Archaic](U.Archaic/), [U.ChatDemo](U.ChatDemo/), [U.Hover](U.Hover/), [U.Idle](U.Idle/), [U.Scroll](U.Scroll/), [U.Stream](U.Stream/) | the `U.*` stages of [oxiui.md](../roadmap/oxiui.md) | Implementation notes, BAD ACTOR rounds, the U.Stream protocol draft |
 | [rounds](rounds/), [bad-actor-rounds.md](bad-actor-rounds.md), [backlog-report.md](backlog-report.md) | process | Collected BAD ACTOR rounds and the queue |

@@ -943,6 +943,18 @@
             "oxs": "regex"
           },
           {
+            "t": "h2",
+            "x": "Overflow and wrap-around"
+          },
+          {
+            "t": "p",
+            "x": "`+%` wrap, `+|` saturate."
+          },
+          {
+            "t": "code",
+            "oxs": "overflow"
+          },
+          {
             "t": "links",
             "items": [
               {

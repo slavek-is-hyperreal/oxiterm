@@ -65,7 +65,7 @@ Stages: 9.1, 9.2, 9.3, 9.4
 
 ### Project infrastructure and the website
 Testing, releases, measurements, documentation and the public site and server.
-Stages: U.CI, U.Sites, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
+Stages: U.CI, U.Sites, U.Blog, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 
 ## Stages
 
@@ -130,6 +130,7 @@ Stages: U.CI, U.Sites, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 | 9.4 | 3D from OxiScript | An idea: control 3D scenes and shaders from OxiScript programs. |
 | U.CI | Automated checks | Tighter automated tests and release rules, so a tag for one project can never publish the other. |
 | U.Sites | Websites and publishing | Finish the publishing setup for all three project sites and check their headers and speed. |
+| U.Blog | OxiUI blog and the OxiUI view of the blogs | A separate OxiUI dev blog, posted at bigger changes, and a switch on every post of both blogs that shows the same post drawn with THTML and TCSS. |
 | U.Host | Public demo server | A public server you can connect to with SSH and the browser, once it is running. |
 | U.Bench | OxiUI measurements | Replace every unmeasured claim about memory, startup and speed with measured numbers. |
 | U.Ver | Versions and releases | Decide how OxiUI is versioned, and create proper release tags and a changelog. |

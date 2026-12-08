@@ -943,6 +943,18 @@
             "oxs": "regex"
           },
           {
+            "t": "h2",
+            "x": "Overflow and wrap-around"
+          },
+          {
+            "t": "p",
+            "x": "Plain `+ - *` stop the program when a result does not fit its type, instead of silently giving a wrong number. Code that relies on wrap-around, such as the `rand()` of the C standard or the checksums and generators from old magazines, says so with `+% -% *%`; `+| -| *|` saturate at the type's limit. In C and BASIC wrapping was the default; here you write it where you mean it."
+          },
+          {
+            "t": "code",
+            "oxs": "overflow"
+          },
+          {
             "t": "links",
             "items": [
               {

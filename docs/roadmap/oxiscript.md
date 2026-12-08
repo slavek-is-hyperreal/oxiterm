@@ -243,7 +243,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.Mem | todo | — | Small-memory measurements and positioning |
 | 8.S5 | in-progress | — | Shakedown and preview std |
 | 8.Self | todo | — | The OxiScript compiler written in OxiScript |
-| 8.IO | in-progress | — | Files, processes and network for programs (slice 1: clock and files) |
+| 8.IO | in-progress | — | Files, processes and network for programs (slices 1-2: clock, files, processes, TCP) |
 | 8.Lim | done | 2026-12-01, 15ac7d5 | Resource requests and unlimited fuel |
 | 8.Draw | done (BAD ACTOR round 2026-12-02, see docs/stages/8.Draw/bad-actor.md) | 2026-12-02, a3bef16 | `host:canvas@1`: drawing from OxiScript |
 | 8.Msg | todo | — | Translated compiler messages |
@@ -688,12 +688,16 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - The companion idea of the same day, **a real TypeScript program ported to OxiScript and compared for speed**, lives in [8.Bench](#s-8-bench) part (2): the Are We Fast Yet suite, plus one real TS app (a 2D physics engine such as planck.js or matter-js, both MIT) in two categories: general code and data-parallel code (where SIMD/GPU from 8.3 should win).
 
 <a id="s-8-io"></a>
-#### 8.IO Files, processes and network for programs (in progress, slice 1 done on a branch; added 2026-12-01)
+#### 8.IO Files, processes and network for programs (in progress, slices 1 and 2 merged; added 2026-12-01)
 
 - Why: today a program sees `host:log`, `host:state`, `host:ui`, `host:http` (client) and `host:storage`; real tools, App Servers written in OxiScript, the 8.S5 ports and [8.Self](#s-8-self) need files, processes and a server socket.
 - Scope: `host:fs@1` (read/write/list inside directories the runner grants, never outside: capability = a directory handle passed to `main`), `host:proc@1` (spawn only commands the runner allows, arguments as a list, no shell), `host:net@1` (listen on ports the runner allows, HTTP server helper), all through `main` parameters and `needs`; `oxi run --allow-fs=DIR --allow-net=PORT ...` grants; never available to OxiUI page scripts or the playground.
+- Slice 3, grants file and permission prompts (owner 2026-12-06; starts after the BAD ACTOR round of slice 2 is closed): with more than one or two grants, typing `--allow-*` flags on every run does not scale. Two files, the same split as `@limits` (the program asks, the host decides):
+  - **Request in the program.** `oxi.toml` `[requests]` lists exactly what the program asks for and why (`net`, `listen`, `fs` with name, access and a `why` text, `proc` with absolute paths). A request grants nothing; the rule "a manifest never grants" stays.
+  - **Grant by the operator, outside the program.** A grants file (`oxi run --grants FILE`, or a per-user store keyed by program) written by the operator or by `oxi` after the operator confirms. A grant is pinned to the program's hash: a changed program that asks for more is asked about again, never granted silently. Flags stay for scripts and tests and override nothing silently (a flag and the file disagreeing is reported).
+  - **Prompts, Android-style (later, no date).** Because requests are explicit and a refused host call is an `Err`, the host can ask a person instead of reading a file: at start (all requests at once, with each `why`) or at first use; choices "only this time", "always for this version", "deny"; the host may grant less than asked (one directory instead of a tree), since the program only picks grants by index. Order: grants file and a text prompt in `oxi run` first, a dialog in OxiTerm/OxiUI later. Rules: the prompt is drawn by the host in an area the program cannot paint (no spoofed dialogs); few and specific questions against prompt fatigue, the dangerous ones (`proc`, writable `fs`) marked more strongly; a list where grants can be revoked; the playground and OxiUI page scripts never prompt and never get these capabilities.
 - Gate: path escapes (`..`, symlinks, absolute paths) refused; ungranted capability = compile-time `needs` error and run-time refusal; an App Server for the counter demo written in OxiScript; BAD ACTOR (Opus).
-- Depends on: [8.Lim](#s-8-lim). Status: in progress. Slice 1 (`host:clock@1`, `host:fs@1`, `oxi run --allow-fs`) is on branch `io-slice1`, waiting for the lead's merge and the BAD ACTOR round: [slice note](../stages/8.IO/slice1.md). Open: `host:proc`, `host:net`, the counter-demo App Server, the D-50 millisecond budget.
+- Depends on: [8.Lim](#s-8-lim). Status: in progress. Slice 1 (`host:clock@1`, `host:fs@1`, `oxi run --allow-fs`) merged with its BAD ACTOR round ([slice note](../stages/8.IO/slice1.md), [round](../stages/8.IO/bad-actor-slice1.md)); slice 2 (`host:proc@1`, `host:net@1`, `--allow-proc`, `--allow-net`, `--allow-listen`, the counter App Server in OxiScript) merged 2026-12-06 with its BAD ACTOR round BA-IO2-01..12 ([slice note](../stages/8.IO/slice2.md), [round](../stages/8.IO/bad-actor-slice2.md)). Open: slice 3 (above), the D-50 millisecond budget, granting two names of one multi-call binary (`/bin/echo`, `/bin/cat`), an HTTP server helper in `std`, TLS, UDP.
 
 <a id="s-8-lim"></a>
 #### 8.Lim Resource requests and unlimited fuel (done 2026-12-01, 15ac7d5; owner 2026-11-30, D-44)

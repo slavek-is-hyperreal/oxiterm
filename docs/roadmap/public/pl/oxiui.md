@@ -65,7 +65,7 @@ Stages: 9.1, 9.2, 9.3, 9.4
 
 ### Infrastruktura projektu i strona internetowa
 Testy, wydania, pomiary, dokumentacja oraz publiczna strona i serwer.
-Stages: U.CI, U.Sites, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
+Stages: U.CI, U.Sites, U.Blog, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 
 ## Stages
 
@@ -130,6 +130,7 @@ Stages: U.CI, U.Sites, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 | 9.4 | 3D z OxiScriptu | Pomysł: sterowanie scenami 3D i programami do rysowania na karcie graficznej (shaderami) z programów w OxiScripcie. |
 | U.CI | Zautomatyzowane kontrole | Ostrzejsze testy automatyczne i zasady wydań, tak aby tag jednego projektu nigdy nie opublikował drugiego. |
 | U.Sites | Strony i publikowanie | Dokończenie konfiguracji publikowania wszystkich trzech stron projektu oraz sprawdzenie ich nagłówków i szybkości. |
+| U.Blog | Blog OxiUI i widok OxiUI blogów | Osobny blog deweloperski OxiUI, z wpisami przy większych zmianach, oraz przełącznik przy każdym wpisie obu blogów, który pokazuje ten sam wpis narysowany w THTML i TCSS. |
 | U.Host | Publiczny serwer demonstracyjny | Publiczny serwer, z którym można połączyć się przez SSH i przeglądarkę, gdy już działa. |
 | U.Bench | Pomiary OxiUI | Zastąpienie każdego niezmierzonego twierdzenia o pamięci, uruchamianiu i szybkości zmierzonymi liczbami. |
 | U.Ver | Wersje i wydania | Ustalenie, jak wersjonowany jest OxiUI, oraz utworzenie właściwych tagów wydań i listy zmian. |

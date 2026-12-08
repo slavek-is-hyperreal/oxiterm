@@ -46,6 +46,8 @@ fn every_example_runs_with_expected_output() {
         ("equality", &["p === q: true", "p === r: false"]),
         ("json", &["Ada#7|{\"id\":7,\"name\":\"Ada\"}"]),
         ("regex", &["06/12/2026"]),
+        // overflow and wrap-around: the C standard rand() with `*%` / `+%`, saturation with `+|`
+        ("overflow", &["rand = 16838", "rand = 5758", "rand = 10113", "250 +| 10 = 255"]),
     ];
     for (name, expect) in want {
         assert_eq!(lines(&example(name)), *expect, "{name}");
