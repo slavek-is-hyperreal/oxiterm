@@ -529,6 +529,46 @@ fn probe_p2c_generator_colours() {
     }
 }
 
+/// How much of the generator's elision is due to the type graph: every program's opt 0 module is
+/// optimised as is, and once padded with 8,200 pointer-free types (which forces the conservative
+/// graph: every managed type but `str` reaches everything, roughly the pre-2c strictness). Prints
+/// the programs and pairs that only the type graph removes.
+#[test]
+#[ignore = "measurement: pairs elided only thanks to the type graph in generated programs"]
+fn measure_p2c_generator_elisions_due_to_the_graph() {
+    use oxiscript_ir::{opt, Field, TypeDecl, TypeKind, Ty};
+    let n: u64 = std::env::var("OXI_BA_GEN").ok().and_then(|v| v.parse().ok()).unwrap_or(50);
+    let (mut progs, mut pairs, mut total) = (0, 0usize, 0usize);
+    let (mut helpers_full, mut helpers_cons) = (0usize, 0usize);
+    for seed in 0..n {
+        let src = gen2c_prog(seed * 7919 + 23);
+        let Ok(o) = compile_program("main", &src, &mut MapLoader::default(), &interfaces(), &opts(0, false)) else { continue };
+        let mut full = o.module.clone();
+        opt::optimize(&mut full, 1);
+        let mut cons = o.module.clone();
+        for k in 0..8200 {
+            cons.types.push(TypeDecl { name: format!("Pad{k}"), attrs: Vec::new(), kind: TypeKind::Struct { fields: vec![Field { name: "x".into(), ty: Ty::I32 }] } });
+        }
+        assert!(oxiscript_ir::type_graph::TypeGraph::build(&cons).is_conservative());
+        opt::optimize(&mut cons, 1);
+        // retains of the generated body only (the exported `f`), and of the whole module
+        let body = |m: &oxiscript_ir::Module| {
+            let mut only = m.clone();
+            only.funcs.retain(|f| f.name.starts_with("f."));
+            opt::count_rc(&only).0
+        };
+        let (a, b, r0) = (body(&full), body(&cons), body(&o.module));
+        total += r0 - a;
+        if b > a {
+            progs += 1;
+            pairs += b - a;
+        }
+        helpers_cons += opt::count_rc(&cons).0 - b;
+        helpers_full += opt::count_rc(&full).0 - a;
+    }
+    eprintln!("{n} programs, generated body: {progs} have pairs elided only thanks to the type graph, {pairs} such pairs, {total} pairs elided in all; helpers' retains summed over programs: {helpers_full} with the graph, {helpers_cons} conservative");
+}
+
 /// Per-call fuel of `calls` for `src` (no host imports) compiled at `opt` for `target`.
 fn fuel_on_target(src: &str, opt: u8, target: oxiscript_wasm::Target, calls: &[(&str, i32)]) -> Vec<u64> {
     let o = Options { target, opt_level: opt, ..Options::default() };

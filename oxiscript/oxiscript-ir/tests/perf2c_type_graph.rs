@@ -388,7 +388,7 @@ entry:
 /// in `@even`/`@odd` go first, so the caller's borrow across `@even` is elided; once one member
 /// really drops `Elem` (`@odd2`), the caller keeps its pair.
 #[test]
-fn r_p2c_01_recursive_component_summaries_stay_exact() {
+fn probe_p2c_01_recursive_component_summaries_stay_exact() {
     let src = |odd_body: &str| {
         format!(
             r#"oxiir 1
@@ -453,7 +453,7 @@ entry:
 /// BA-P2c-01: past the size budget the type graph is the conservative one (constant memory): no
 /// declared type is acyclic and a borrow across a release of an unrelated type is kept.
 #[test]
-fn r_p2c_01_huge_module_uses_the_conservative_graph() {
+fn probe_p2c_01_huge_module_uses_the_conservative_graph() {
     let mut src = String::from("oxiir 1\nmodule \"huge\"\n\ntype Elem = struct { v: i32, next: ref Elem? }\ntype Box = struct { e: ref Elem }\ntype Other = struct { s: str }\n");
     for k in 0..oxiscript_ir::type_graph::MAX_GRAPH_NODES {
         writeln!(src, "type T{k} = struct {{ s: str }}").unwrap();
