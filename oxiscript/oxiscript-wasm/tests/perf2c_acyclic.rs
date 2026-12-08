@@ -82,13 +82,45 @@ entry:
     assert_ne!(u(1).flags & TYPE_FLAG_ACYCLIC, 0, "BoxStr");
     assert_eq!(u(2).flags & TYPE_FLAG_ACYCLIC, 0, "Node");
     assert_eq!(u(3).flags & TYPE_FLAG_ACYCLIC, 0, "ArrCyc");
-    assert_eq!(u(4).flags & TYPE_FLAG_ACYCLIC, 0, "Manual #cyclic");
+    // BA-P2c-02: a pointer-free type is green whatever its hints (as before 8.Perf.2c).
+    assert_ne!(u(4).flags & TYPE_FLAG_ACYCLIC, 0, "Manual #cyclic (pointer-free)");
     assert_ne!(u(5).flags & TYPE_FLAG_ACYCLIC, 0, "EnvScalar");
     assert_eq!(u(6).flags & TYPE_FLAG_ACYCLIC, 0, "EnvFn");
     // Arrays (first-appearance order: m.types before m.funcs): [ref ArrCyc], [str], [ref Node?]
     assert_eq!(u(7).flags & TYPE_FLAG_ACYCLIC, 0, "[ref ArrCyc]");
     assert_ne!(u(8).flags & TYPE_FLAG_ACYCLIC, 0, "[str]");
     assert_ne!(u(9).flags & TYPE_FLAG_ACYCLIC, 0, "[ref Node?]");
+}
+
+/// BA-P2c-02: at opt 0 the descriptor flags are exactly the pre-8.Perf.2c rule (`#acyclic` or no
+/// pointer slots), so a pointer-free `#cyclic` type stays green and nothing with pointers is green.
+#[test]
+fn r_p2c_02_opt0_colours_are_unchanged() {
+    let src = r#"oxiir 1
+module "flags0"
+
+type Pt = struct { x: i32 }
+type BoxStr = struct { s: str, p: ref Pt }
+type Manual #cyclic = struct { v: i32 }
+type Hinted #acyclic = struct { p: ref Pt }
+
+export func @touch(%a: [str], %b: [i32]) -> i32 {
+entry:
+  %z: i32 = const 0
+  ret %z
+}
+"#;
+    let m = parse_module(src).unwrap();
+    let wasm = compile(&m, &CompileOptions { runtime: RuntimeMode::Linked, allow_raw_exports: true, opt: 0, ..opts() }).unwrap();
+    let descs = read_typedescs(&wasm);
+    let u = |idx: usize| -> &TypeDesc { &descs[1 + idx] };
+    assert_ne!(u(0).flags & TYPE_FLAG_ACYCLIC, 0, "Pt");
+    assert_eq!(u(1).flags & TYPE_FLAG_ACYCLIC, 0, "BoxStr (pointers, opt 0)");
+    assert_ne!(u(2).flags & TYPE_FLAG_ACYCLIC, 0, "Manual #cyclic (pointer-free)");
+    assert_ne!(u(3).flags & TYPE_FLAG_ACYCLIC, 0, "Hinted #acyclic");
+    // arrays: [str] has a pointer slot (not green at opt 0), [i32] none
+    assert_eq!(u(4).flags & TYPE_FLAG_ACYCLIC, 0, "[str] at opt 0");
+    assert_ne!(u(5).flags & TYPE_FLAG_ACYCLIC, 0, "[i32]");
 }
 
 #[test]

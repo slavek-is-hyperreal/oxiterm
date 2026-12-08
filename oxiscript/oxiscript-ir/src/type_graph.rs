@@ -41,7 +41,14 @@ pub struct TypeGraph {
     reach1: Vec<Vec<u64>>,
     /// Bitset of nodes reachable from `u` in `>= 0` steps (reflexive-transitive).
     reach0: Vec<Vec<u64>>,
+    /// Size budget exceeded: only `TOP` and `STR` exist (see [`TypeGraph::conservative`]).
+    conservative: bool,
 }
+
+/// Most graph nodes (declared types + array types + 2): two reach matrices of 8 MiB each.
+pub const MAX_GRAPH_NODES: usize = 8192;
+/// Most `u64` words of one per-function drop summary table (functions x words), 16 MiB.
+pub const MAX_SUMMARY_WORDS: usize = 1 << 21;
 
 /// Strip outer `Ty::Opt` wrappers (nullability does not change heap object identity).
 pub fn strip_opt(mut t: &Ty) -> &Ty {
@@ -123,6 +130,12 @@ impl TypeGraph {
 
         let num_nodes = base_array + array_elems.len();
         let words = num_nodes.div_ceil(64).max(1);
+        // BA-P2c-01: the reach sets are `num_nodes` squared bits and the optimiser keeps two
+        // bitsets per function; past the budget use the conservative graph (every managed type
+        // but `str` is `TOP`, nothing is acyclic but what has no pointers).
+        if num_nodes > MAX_GRAPH_NODES || m.funcs.len().saturating_mul(words) > MAX_SUMMARY_WORDS {
+            return Self::conservative(decl_count, decl_ix, decl_has_cyclic_attr);
+        }
         let mut edges: Vec<Vec<usize>> = vec![Vec::new(); num_nodes];
 
         // TOP (0) can reach everything, handled directly during closure.
@@ -201,7 +214,29 @@ impl TypeGraph {
             array_ix,
             reach1,
             reach0,
+            conservative: false,
         }
+    }
+
+    /// The graph used past the size budget: only `TOP` (reaches everything, itself included) and
+    /// the `str` leaf. Every query answers conservatively and in constant memory.
+    fn conservative(decl_count: usize, decl_ix: BTreeMap<String, usize>, decl_has_cyclic_attr: Vec<bool>) -> TypeGraph {
+        TypeGraph {
+            num_nodes: 2,
+            words: 1,
+            decl_count,
+            decl_ix,
+            decl_has_cyclic_attr,
+            array_ix: BTreeMap::new(),
+            reach1: vec![vec![0b11], vec![0]],
+            reach0: vec![vec![0b11], vec![0b10]],
+            conservative: true,
+        }
+    }
+
+    /// True if the module exceeded the size budget and the graph is the conservative one.
+    pub fn is_conservative(&self) -> bool {
+        self.conservative
     }
 
     /// Number of nodes in the graph (including `TOP` and `STR`).
@@ -223,6 +258,7 @@ impl TypeGraph {
         }
         Some(match s {
             Ty::Str => NodeId::STR,
+            Ty::Ref(_) if self.conservative => NodeId::TOP,
             Ty::Ref(name) => self
                 .decl_ix
                 .get(name)
@@ -263,7 +299,7 @@ impl TypeGraph {
     /// (neither self-reachable in `>= 1` step nor reaching `TOP`/closures, and
     /// not explicitly marked `#cyclic`).
     pub fn is_acyclic_decl(&self, idx: usize) -> bool {
-        if idx >= self.decl_count || self.decl_has_cyclic_attr[idx] {
+        if self.conservative || idx >= self.decl_count || self.decl_has_cyclic_attr[idx] {
             return false;
         }
         let u = 2 + idx;

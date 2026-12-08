@@ -209,7 +209,6 @@ impl Layout {
         for (ti, t) in m.types.iter().enumerate() {
             type_ix.insert(t.name.clone(), ti);
             let acyc_attr = t.attrs.iter().any(|a| a.name == "acyclic");
-            let cyc_attr = t.attrs.iter().any(|a| a.name == "cyclic");
             match &t.kind {
                 IrKind::Struct { fields } | IrKind::Closure { captures: fields } => {
                     let prefix = if matches!(t.kind, IrKind::Closure { .. }) {
@@ -228,10 +227,11 @@ impl Layout {
                     } else {
                         TypeKind::Closure
                     };
+                    // BA-P2c-02: a pointer-free type is green whatever its hints (as before
+                    // 8.Perf.2c, so opt 0 is unchanged); `is_acyclic_decl` already honours `#cyclic`.
                     let acyclic = acyc_attr
-                        || (!cyc_attr
-                            && (l.ptr_slots.is_empty()
-                                || tg.as_ref().is_some_and(|g| g.is_acyclic_decl(ti))));
+                        || l.ptr_slots.is_empty()
+                        || tg.as_ref().is_some_and(|g| g.is_acyclic_decl(ti));
                     descs.insert(
                         id,
                         TypeDesc {
@@ -261,9 +261,8 @@ impl Layout {
                             &format!("{}::{}", t.name, v.name),
                         )?;
                         let acyclic = acyc_attr
-                            || (!cyc_attr
-                                && (l.ptr_slots.is_empty()
-                                    || tg.as_ref().is_some_and(|g| g.is_acyclic_decl(ti))));
+                            || l.ptr_slots.is_empty()
+                            || tg.as_ref().is_some_and(|g| g.is_acyclic_decl(ti));
                         descs.insert(
                             id,
                             TypeDesc {

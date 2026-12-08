@@ -128,7 +128,18 @@ struct CallGraphDrops<'a> {
     direct: Vec<Vec<u64>>,
     drops: Vec<Vec<u64>>,
     order: Vec<usize>,
+    /// Strongly connected component of every function, and the members of every component
+    /// (ascending function index).
+    scc: Vec<usize>,
+    scc_members: Vec<Vec<usize>>,
+    /// Component summaries already refreshed against the final summaries of their callees.
+    scc_fresh: Vec<bool>,
 }
+
+/// Recursive components larger than this keep the conservative summary of the unoptimised module
+/// (still a superset of what they can drop): bounds the summary maintenance per optimised function
+/// (BA-P2c-01, previously a whole-module fixpoint after every changed function).
+const SCC_REFRESH_MAX: usize = 64;
 
 impl<'a> CallGraphDrops<'a> {
     fn build(m: &Module, tg: &'a TypeGraph) -> CallGraphDrops<'a> {
@@ -145,6 +156,8 @@ impl<'a> CallGraphDrops<'a> {
         }
         let drops = vec![vec![0u64; words]; nf];
         let order = Self::compute_post_order(&edges);
+        let (scc, scc_members) = Self::compute_sccs(&edges);
+        let scc_fresh = vec![false; scc_members.len()];
         let mut cg = CallGraphDrops {
             tg,
             func_ix,
@@ -152,6 +165,9 @@ impl<'a> CallGraphDrops<'a> {
             direct,
             drops,
             order,
+            scc,
+            scc_members,
+            scc_fresh,
         };
         cg.recompute_closure();
         cg
@@ -265,6 +281,116 @@ impl<'a> CallGraphDrops<'a> {
         }
     }
 
+    /// Strongly connected components (iterative Tarjan, deterministic: roots and edges in index
+    /// order). Returns the component of every node and the sorted members of every component.
+    fn compute_sccs(edges: &[Vec<usize>]) -> (Vec<usize>, Vec<Vec<usize>>) {
+        const UNSEEN: usize = usize::MAX;
+        let n = edges.len();
+        let mut index = vec![UNSEEN; n];
+        let mut low = vec![0usize; n];
+        let mut on_stack = vec![false; n];
+        let mut comp = vec![UNSEEN; n];
+        let mut members: Vec<Vec<usize>> = Vec::new();
+        let mut stack: Vec<usize> = Vec::new();
+        let mut call: Vec<(usize, usize)> = Vec::new();
+        let mut next = 0usize;
+        for start in 0..n {
+            if index[start] != UNSEEN {
+                continue;
+            }
+            index[start] = next;
+            low[start] = next;
+            next += 1;
+            stack.push(start);
+            on_stack[start] = true;
+            call.push((start, 0));
+            while let Some(&mut (u, ref mut ei)) = call.last_mut() {
+                if *ei < edges[u].len() {
+                    let v = edges[u][*ei];
+                    *ei += 1;
+                    if index[v] == UNSEEN {
+                        index[v] = next;
+                        low[v] = next;
+                        next += 1;
+                        stack.push(v);
+                        on_stack[v] = true;
+                        call.push((v, 0));
+                    } else if on_stack[v] {
+                        low[u] = low[u].min(index[v]);
+                    }
+                } else {
+                    call.pop();
+                    if let Some(&(p, _)) = call.last() {
+                        low[p] = low[p].min(low[u]);
+                    }
+                    if low[u] == index[u] {
+                        let id = members.len();
+                        let mut ms = Vec::new();
+                        while let Some(w) = stack.pop() {
+                            on_stack[w] = false;
+                            comp[w] = id;
+                            ms.push(w);
+                            if w == u {
+                                break;
+                            }
+                        }
+                        ms.sort_unstable();
+                        members.push(ms);
+                    }
+                }
+            }
+        }
+        (comp, members)
+    }
+
+    /// Least fixpoint of the summaries of one component, given the current summaries of its
+    /// callees outside it (all final: callees are optimised first). Large components are left
+    /// at their conservative initial summary.
+    fn refresh_scc(&mut self, s: usize) {
+        let members = &self.scc_members[s];
+        if members.len() > SCC_REFRESH_MAX {
+            return;
+        }
+        for &u in members {
+            let mut bits = self.direct[u].clone();
+            for &v in &self.edges[u] {
+                if self.scc[v] != s {
+                    or_bits(&mut bits, &self.drops[v]);
+                }
+            }
+            self.drops[u] = bits;
+        }
+        let mut changed = members.len() > 1;
+        while changed {
+            changed = false;
+            for &u in members {
+                for &v in &self.edges[u] {
+                    if v == u || self.scc[v] != s {
+                        continue;
+                    }
+                    for w in 0..self.drops[u].len() {
+                        let new = self.drops[u][w] | self.drops[v][w];
+                        if new != self.drops[u][w] {
+                            self.drops[u][w] = new;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Before optimising `fi`: the first member of a component refreshes the component's
+    /// summaries against its (already optimised) callees.
+    fn before_func(&mut self, fi: usize) {
+        let s = self.scc[fi];
+        if !self.scc_fresh[s] {
+            self.scc_fresh[s] = true;
+            self.refresh_scc(s);
+        }
+    }
+
+    /// After `fi` changed: rescan it and refresh its component.
     fn update_func(&mut self, m: &Module, fi: usize) {
         let words = self.tg.words();
         let mut new_bits = vec![0u64; words];
@@ -277,16 +403,24 @@ impl<'a> CallGraphDrops<'a> {
             &mut new_bits,
             &mut new_edges,
         );
-        if new_bits != self.direct[fi] || new_edges != self.edges[fi] {
+        if new_bits != self.direct[fi] {
             self.direct[fi] = new_bits;
-            self.edges[fi] = new_edges;
-            self.recompute_closure();
+            // Pair elision never adds or removes calls; keep the edges (and components) of the
+            // initial scan, a superset if it ever did.
+            debug_assert_eq!(new_edges, self.edges[fi]);
+            self.refresh_scc(self.scc[fi]);
         }
     }
 }
 
 impl<'a> Model<'a> {
     fn new(m: &'a Module, f: &'a Func) -> Model<'a> {
+        Self::with_funcs(m, f, m.funcs.iter().map(|g| (g.name.as_str(), g)).collect())
+    }
+
+    /// `funcs` maps callee names for the count model; empty when `drop_info` provides the index
+    /// (building the map per function made optimisation quadratic in the number of functions).
+    fn with_funcs(m: &'a Module, f: &'a Func, funcs: HashMap<&'a str, &'a Func>) -> Model<'a> {
         let n = f.values.len();
         let mut parent: Vec<u32> = (0..n as u32).collect();
         let mut immortal = vec![false; n];
@@ -327,7 +461,7 @@ impl<'a> Model<'a> {
         Model {
             m,
             f,
-            funcs: m.funcs.iter().map(|g| (g.name.as_str(), g)).collect(),
+            funcs,
             root,
             immortal,
             is_param_borrowed,
@@ -342,13 +476,21 @@ impl<'a> Model<'a> {
         func_ix: &'a BTreeMap<String, usize>,
         drops: &'a [Vec<u64>],
     ) -> Model<'a> {
-        let mut model = Self::new(m, f);
+        let mut model = Self::with_funcs(m, f, HashMap::new());
         model.drop_info = Some(DropInfo { tg, func_ix, drops });
         model
     }
 
     fn r(&self, v: ValueId) -> u32 {
         self.root[v.0 as usize]
+    }
+
+    /// The internal function called `name`, if any.
+    fn callee(&self, name: &str) -> Option<&'a Func> {
+        match &self.drop_info {
+            Some(info) => info.func_ix.get(name).map(|&i| &self.m.funcs[i]),
+            None => self.funcs.get(name).copied(),
+        }
     }
 
     /// Tracked (managed, not immortal) root of an operand.
@@ -381,7 +523,7 @@ impl<'a> Model<'a> {
                 }
             }
             Op::Call { callee, args } => {
-                if let Some(g) = self.funcs.get(callee.as_str()) {
+                if let Some(g) = self.callee(callee) {
                     if g.params.len() != args.len() {
                         return None;
                     }
@@ -662,6 +804,7 @@ pub fn optimize(m: &mut Module, level: u8) -> OptStats {
     let order = cg.order.clone();
     for fi in order {
         stats.funcs += 1;
+        cg.before_func(fi);
         let opt_g = {
             let mref: &Module = m;
             let f = &mref.funcs[fi];
