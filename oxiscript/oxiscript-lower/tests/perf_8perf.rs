@@ -506,7 +506,7 @@ entry:
     assert!(oxiscript_ir::opt::check_module(&o).is_empty());
 }
 
-/// A borrow pair around a pure read of a class value goes; one around a call stays.
+/// A borrow pair around a pure read of a class value goes; one around a call that can drop `N` stays.
 #[test]
 fn pass_removes_class_borrow_pair_without_barrier_and_keeps_it_across_a_call() {
     let m = ir(r#"oxiir 1
@@ -514,6 +514,8 @@ module "t"
 type N = struct { next: ref N?, v: i32 }
 func @touch(%n: ref N) -> void {
 entry:
+  %nl: ref N? = null
+  setfield N.next %n, %nl
   ret
 }
 func @keep(%o: ref N) -> i32 {
@@ -542,7 +544,41 @@ entry:
     assert_eq!(
         oxiscript_ir::opt::count_rc(&o),
         (1, 1),
-        "first pair removed, the one around the call kept:
+        "first pair removed, the one around the dropping call kept:
+{}",
+        oxiscript_ir::print_module(&o)
+    );
+}
+
+/// 8.Perf.2c: a call to an empty/non-dropping function is no longer a barrier.
+#[test]
+fn pass_removes_class_borrow_pair_across_non_dropping_call() {
+    let m = ir(r#"oxiir 1
+module "t"
+type N = struct { next: ref N?, v: i32 }
+func @touch(%n: ref N) -> void {
+entry:
+  ret
+}
+func @non_barrier(%o: ref N) -> i32 {
+entry:
+  %a: ref N? = getfield N.next %o
+  retain %a
+  %b: ref N = unopt %a
+  call @touch(%b)
+  release %a
+  %z: i32 = const 0
+  ret %z
+}
+"#);
+    let mut o = m.clone();
+    let st = oxiscript_ir::opt::optimize(&mut o, 1);
+    assert_eq!(st.funcs_skipped, 0, "{st:?}");
+    assert!(oxiscript_ir::opt::check_module(&o).is_empty());
+    assert_eq!(
+        oxiscript_ir::opt::count_rc(&o),
+        (0, 0),
+        "non-dropping call is not a barrier, so the borrow pair is removed:
 {}",
         oxiscript_ir::print_module(&o)
     );

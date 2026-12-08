@@ -737,3 +737,8 @@ pub fn compile_source(src: &str, interfaces: &[Interface], opts: &Options) -> Re
 pub fn compile_source_with_notes(src: &str, interfaces: &[Interface], opts: &Options) -> Result<(Vec<u8>, Vec<Diagnostic>), Diagnostics> {
     compile_program("", src, &mut NoLoader, interfaces, opts).map(|o| (o.wasm, o.notes))
 }
+
+/// Like [`compile_source`], returning the full [`CompileOutput`] (Wasm, IR module, and stats).
+pub fn compile_source_output(src: &str, interfaces: &[Interface], opts: &Options) -> Result<CompileOutput, Diagnostics> {
+    compile_program("", src, &mut NoLoader, interfaces, opts)
+}
