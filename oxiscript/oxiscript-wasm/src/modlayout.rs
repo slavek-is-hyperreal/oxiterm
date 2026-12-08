@@ -164,11 +164,12 @@ fn rec_layout(
 }
 
 impl Layout {
-    pub(crate) fn build(m: &Module) -> Result<Layout, Diagnostic> {
-        Self::build_at(m, RESERVED_LOW_BYTES)
+    pub(crate) fn build(m: &Module, opt: u8) -> Result<Layout, Diagnostic> {
+        Self::build_at(m, RESERVED_LOW_BYTES, opt)
     }
 
-    pub(crate) fn build_at(m: &Module, base: u32) -> Result<Layout, Diagnostic> {
+    pub(crate) fn build_at(m: &Module, base: u32, opt: u8) -> Result<Layout, Diagnostic> {
+        let tg = (opt >= 1).then(|| oxiscript_ir::type_graph::TypeGraph::build(m));
         let mut seg: Vec<u8> = Vec::new();
         let mut descs: BTreeMap<u32, TypeDesc> = BTreeMap::new();
         let mut ptr_maps: Vec<(u32, Vec<u32>)> = Vec::new(); // (type id, slots)
@@ -208,6 +209,7 @@ impl Layout {
         for (ti, t) in m.types.iter().enumerate() {
             type_ix.insert(t.name.clone(), ti);
             let acyc_attr = t.attrs.iter().any(|a| a.name == "acyclic");
+            let cyc_attr = t.attrs.iter().any(|a| a.name == "cyclic");
             match &t.kind {
                 IrKind::Struct { fields } | IrKind::Closure { captures: fields } => {
                     let prefix = if matches!(t.kind, IrKind::Closure { .. }) {
@@ -226,7 +228,10 @@ impl Layout {
                     } else {
                         TypeKind::Closure
                     };
-                    let acyclic = acyc_attr || l.ptr_slots.is_empty();
+                    let acyclic = acyc_attr
+                        || (!cyc_attr
+                            && (l.ptr_slots.is_empty()
+                                || tg.as_ref().is_some_and(|g| g.is_acyclic_decl(ti))));
                     descs.insert(
                         id,
                         TypeDesc {
@@ -255,7 +260,10 @@ impl Layout {
                             id,
                             &format!("{}::{}", t.name, v.name),
                         )?;
-                        let acyclic = acyc_attr || l.ptr_slots.is_empty();
+                        let acyclic = acyc_attr
+                            || (!cyc_attr
+                                && (l.ptr_slots.is_empty()
+                                    || tg.as_ref().is_some_and(|g| g.is_acyclic_decl(ti))));
                         descs.insert(
                             id,
                             TypeDesc {
@@ -313,12 +321,13 @@ impl Layout {
             let id = alloc_id(&mut next_id, "array element types")?;
             let fk = field_kind(e);
             let slots: Vec<u32> = if fk == FieldKind::Ref { vec![0] } else { vec![] };
+            let acyclic = slots.is_empty() || tg.as_ref().is_some_and(|g| g.is_acyclic_array(e));
             descs.insert(
                 id,
                 TypeDesc {
                     size_or_elem: fk.size(),
                     kind: TypeKind::Array,
-                    flags: if slots.is_empty() { TYPE_FLAG_ACYCLIC } else { 0 },
+                    flags: if acyclic { TYPE_FLAG_ACYCLIC } else { 0 },
                     ptr_count: ptr_count_u16(slots.len(), "array element")?,
                     ptr_map_addr: 0,
                 },
