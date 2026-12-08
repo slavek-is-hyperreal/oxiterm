@@ -113,6 +113,10 @@ pub const OOM_STEP_UNITS: u32 = 2048;
 pub const OOM_COLLECT_UNITS: u32 = 8192;
 /// Bytes an allocation-failure collection tries to return at least.
 const OOM_MIN_TARGET: u32 = 64 * 1024;
+/// Candidates the first trial of an allocation-failure collection examines. `gc_step` doubles the
+/// batch after every cheap trial, so this only fixes where the search starts; it must not depend on
+/// how many candidates the program happened to buffer (see `Rt::oom_collect`).
+const OOM_FIRST_BATCH: u32 = 32;
 
 /// `oxi_gc_step` result bits.
 pub const STEP_MORE: u32 = 1;
@@ -1736,6 +1740,7 @@ impl<H: Heap> Rt<H> {
     fn oom_collect(&mut self, target: u32, need_root_slot: bool, limit: u32) -> u32 {
         let start = self.live_bytes;
         let mut spent = 0u32;
+        self.batch = self.batch.min(OOM_FIRST_BATCH);
         let mut step = OOM_STEP_UNITS.min(limit);
         loop {
             let r = self.gc_step(step);

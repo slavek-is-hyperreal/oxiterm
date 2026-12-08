@@ -162,18 +162,6 @@ impl<'a> Model<'a> {
         }
     }
 
-    /// A type whose objects cannot be on a cycle: strings, scalar arrays, records without managed fields.
-    fn acyclic(&self, t: &Ty) -> bool {
-        match t {
-            Ty::Opt(i) => self.acyclic(i),
-            Ty::Ref(n) => match self.m.type_decl(n).map(|d| &d.kind) {
-                Some(TypeKind::Struct { fields }) => fields.iter().all(|f| !f.ty.is_managed()),
-                _ => false,
-            },
-            t => leaf_ty(t),
-        }
-    }
-
     fn r(&self, v: ValueId) -> u32 {
         self.root[v.0 as usize]
     }
@@ -632,13 +620,6 @@ fn try_pair(model: &Model<'_>, st0: &State, insts: &[Inst], removed: &[bool], i:
             danger_since = true;
         }
         a += delta(model, ins, x);
-    }
-    // R5 cycle collector: a move of a value whose type can be part of a cycle drops the
-    // dec-to-nonzero that would have made it a collection candidate. That is sound but changes
-    // which objects the bounded out-of-memory collection sees (a 2-cycle stress test at the
-    // memory limit traps where the unoptimised program survives), so such moves are kept.
-    if !model.acyclic(model.f.ty(ValueId(x))) {
-        return None;
     }
     Some(j)
 }

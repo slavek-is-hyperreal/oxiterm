@@ -438,9 +438,10 @@ fn probe_perf_cycle_shapes_at_the_memory_limit() {
 }
 
 #[test]
-fn probe_perf_r5_keeps_every_cycle_capable_pair() {
-    // a function that only moves/borrows a cycle-capable class must keep all its pairs;
-    // strings / scalar arrays / scalar-only structs may lose theirs
+fn probe_perf_r5_relaxed_cycle_capable_pairs_are_elided() {
+    // 8.Perf.2b: rule R5 is gone (the bounded out-of-memory collection no longer depends on the
+    // candidate distribution): a function that only moves/borrows a cycle-capable class loses
+    // its balanced pairs like any other type
     let p = prog(
         r#"class N { next: N | null; constructor() { this.next = null; } }
 struct Pt { x: i32; y: i32; }
@@ -475,7 +476,7 @@ struct Pt { x: i32; y: i32; }
             .count()
     };
     assert!(rc_of(f0, true) > 0);
-    assert_eq!(rc_of(f0, true), rc_of(f1, true), "pairs on the cyclic class N must all stay:\n{}", oxiscript_ir::print_module(&o1.module));
+    assert!(rc_of(f1, true) < rc_of(f0, true), "pairs on the cyclic class N must now be elided:\n{}", oxiscript_ir::print_module(&o1.module));
 }
 
 // ------------------------------------------------------------------ 3. peephole: generated programs
@@ -953,11 +954,11 @@ entry:
     assert_eq!(a, b);
 }
 
-/// Side observation (not caused by 8.Perf, identical at opt 0 and opt 1): garbage cycles through a
+/// Side observation (not caused by 8.Perf, identical at opt 0 and opt 1; fixed in 8.Perf.2b, now a regression test): garbage cycles through a
 /// self-capturing closure are not reclaimed by the in-call out-of-memory collection, while plain
 /// self-cycles of the same class are. Reported for 8.M (P-04).
 #[test]
-#[ignore = "pre-existing (8.M), identical at opt 0 and opt 1; see bad-actor.md P-04"]
+#[cfg_attr(debug_assertions, ignore = "heavy: run with --release")]
 fn r_perf_side_self_capturing_closure_cycles_defeat_oom_collection() {
     let mut bad = Vec::new();
     for (n, pages) in [(5_000u32, 16u32), (20_000, 16), (20_000, 64), (200_000, 64)] {
@@ -973,4 +974,130 @@ fn r_perf_side_self_capturing_closure_cycles_defeat_oom_collection() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+// ------------------------------------------------------------------ 2b. 8.Perf.2b: R5 relaxed
+
+/// One opt-0 / opt-1 pair per (shape, pages, n): opt 1 may survive where opt 0 traps out of memory,
+/// never the other way round. The grid is the one that exposed the candidate-order dependence of
+/// the bounded out-of-memory collection (43 of 144 runs trapped before the fix) and the slab
+/// allocation that failed with free, aligned slabs available.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "heavy: run with --release")]
+fn probe_perf2b_oom_grid_opt1_survives_wherever_opt0_does() {
+    let shapes = [
+        ("self", "const a = new P(); a.other = a;"),
+        (
+            "2cyc",
+            "const a = new P(); const b = new P(); a.other = b; b.other = a;",
+        ),
+        (
+            "self-closure",
+            "const a = new P(); a.f = (): i32 => a.pad as i32; kept += 1;",
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (name, body) in shapes {
+        for pages in [24u32, 40, 56, 64, 96] {
+            for n in [20_000u32, 60_000, 200_000] {
+                let src = cyc_prog(body, n);
+                let o0 = run_with(&src, 0, false, small_limits(pages), &[]);
+                let o1 = run_with(&src, 1, false, small_limits(pages), &[]);
+                if o0.load.is_empty() && (o0 != o1) {
+                    bad.push(format!(
+                        "{name} pages {pages} n {n}: opt0 survives ({:?}), opt1 {:?} {:?}",
+                        o0.log, o1.load, o1.log
+                    ));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The first allocation failure with a large buffered candidate set must not depend on how many
+/// candidates there are: 200k self-cycles at 64 pages traps at opt 0 and opt 1 on the old runtime.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "heavy: run with --release")]
+fn probe_perf2b_self_cycles_at_64_pages_survive_at_both_levels() {
+    let src = cyc_prog("const a = new P(); a.other = a;", 200_000);
+    for opt in [0u8, 1] {
+        let o = run_with(&src, opt, false, small_limits(64), &[]);
+        assert_eq!(o.load, "", "opt {opt}: {o:?}");
+        assert_eq!(o.live, 0, "opt {opt} leaks after deinit");
+    }
+}
+
+/// Class graphs through the relaxed rule: results, traps and leak counts (`live` after deinit)
+/// agree with opt 0, and nothing is stale in the debug runtime (`same` checks all of it).
+#[test]
+fn probe_perf2b_class_graphs_agree_with_opt0() {
+    let progs = [
+        // ring built by moves, then dropped (cycle: needs the collector, `deinit` reclaims it)
+        r#"class N { next: N | null; v: i32; constructor(v: i32) { this.next = null; this.v = v; } }
+@host export function f(n: i32): i32 {
+  const head = new N(0);
+  let cur = head;
+  for (const i of range(1, n % 40 + 2)) { const x = new N(i); cur.next = x; cur = x; }
+  cur.next = head;
+  let s = 0;
+  let p: N | null = head;
+  for (let k = 0; k < 7; k++) { if (p !== null) { s = s + p.v; p = p.next; } }
+  return s;
+}"#,
+        // doubly linked pairs: back pointer + forward pointer, one side moved, the other used after
+        r#"class D { a: D | null; b: D | null; v: i32; constructor(v: i32) { this.a = null; this.b = null; this.v = v; } }
+@host export function f(n: i32): i32 {
+  const x = new D(n);
+  const y = new D(n + 1);
+  x.a = y;
+  y.b = x;
+  y.a = x;
+  const z = y.b;
+  if (z !== null) { return z.v + y.v + x.v; }
+  return -1;
+}"#,
+        // value escapes into an array and a field and is read after both
+        r#"class E { v: i32; o: E | null; constructor(v: i32) { this.v = v; this.o = null; } }
+@host export function f(n: i32): i32 {
+  const arr: E[] = [];
+  const holder = new E(0);
+  const x = new E(n);
+  arr.push(x);
+  holder.o = x;
+  x.o = holder;
+  const y = arr[0];
+  y.v = y.v + 1;
+  const hv = holder.o;
+  return x.v + (hv !== null ? hv.v : 0) + arr.length;
+}"#,
+        // overwrite the field that a borrowed local came from, then read the local
+        r#"class F { c: F | null; v: i32; constructor(v: i32) { this.c = null; this.v = v; } }
+function swap(o: F, other: F): i32 {
+  const old = o.c;
+  o.c = other;
+  if (old !== null) { return old.v; }
+  return -1;
+}
+@host export function f(n: i32): i32 {
+  const o = new F(1);
+  o.c = new F(n);
+  const r = swap(o, new F(5));
+  const c = o.c;
+  return r + (c !== null ? c.v : 0);
+}"#,
+        // self-capturing closure: a cycle through the closure environment
+        r#"class G { f: (() => i32) | null; v: i32; constructor(v: i32) { this.f = null; this.v = v; } }
+@host export function f(n: i32): i32 {
+  const g = new G(n);
+  g.f = (): i32 => g.v + 1;
+  const h = g.f;
+  if (h !== null) { return h(); }
+  return 0;
+}"#,
+    ];
+    for p in progs {
+        let o = same(&prog(p));
+        assert_eq!(o.live, 0, "leak after deinit:\n{p}");
+    }
 }

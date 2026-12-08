@@ -5,10 +5,21 @@ name: OxiPerf A/B (native flags)
 # OXI_NATIVE_LTO=0), B = the current defaults. The two run alternately in rounds (A, B, A, B, ...) so a
 # slow phase of the runner hits both sides alike. Only the native engines run; the others do not depend
 # on these flags.
+#
+# Compiler mode (8.Perf.2b and later): dispatch the workflow by hand with `base_ref` set to a branch, tag
+# or commit. Then A = the compiler (and runtime) built from `base_ref`, B = the checked-out branch, both with
+# the default native flags, and both run the workload sources of the checked-out branch (`OXI_PERF_REPO`),
+# so only the compiler differs. Without `base_ref` the flags mode above runs unchanged.
 on:
   push:
     branches: [ "perf-ab/**" ]
   workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Compiler mode: git ref (branch, tag or commit) built as side A. Empty = native flags mode."
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -41,25 +52,53 @@ jobs:
         echo "OXI_W2C2_SRC=$RUNNER_TEMP/w2c2-src" >> "$GITHUB_ENV"
     - name: Build OxiPerf and the native host
       run: cargo build --release -p oxiscript-native-host -p oxiscript-perf
+    - name: Check out the base ref (compiler mode)
+      if: ${{ inputs.base_ref != '' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        ref: ${{ inputs.base_ref }}
+        path: base
+        persist-credentials: false
+    - name: Build OxiPerf of the base ref (compiler mode)
+      if: ${{ inputs.base_ref != '' }}
+      working-directory: base
+      run: |
+        git log -1 --format='base ref: %H %s'
+        cargo build --release -p oxiscript-native-host -p oxiscript-perf
     - name: Machine
       run: |
         lscpu | head -20
         nproc
         gcc --version | head -1
+        git log -1 --format='this ref: %H %s'
     - name: Run A/B in alternating rounds (OXI_OPT=1)
+      env:
+        BASE_REF: ${{ inputs.base_ref }}
       run: |
         ALL=$(grep -oP 'Workload \{ id: "\K[a-z0-9_]+' oxiscript/oxiscript-perf/src/workloads.rs)
         REST=$(echo "$ALL" | grep -vx -e awfy_havlak -e lib_stackblur | paste -sd, -)
         ENGINES=oxiscript-w2c2,oxiscript-w2c2-unchecked
+        if [ -n "$BASE_REF" ]; then MODE=compiler; else MODE=flags; fi
+        echo "mode: $MODE"
         for round in 1 2 3; do
           for side in A B; do
-            if [ "$side" = A ]; then export OXI_NATIVE_CC_OPT=2 OXI_NATIVE_LTO=0; else unset OXI_NATIVE_CC_OPT OXI_NATIVE_LTO; fi
-            OXI_OPT=1 target/release/oxiperf run --tier ci --out "$RUNNER_TEMP/ab/$side-r$round" \
+            PERF=target/release/oxiperf
+            if [ "$MODE" = flags ]; then
+              if [ "$side" = A ]; then export OXI_NATIVE_CC_OPT=2 OXI_NATIVE_LTO=0; else unset OXI_NATIVE_CC_OPT OXI_NATIVE_LTO; fi
+            elif [ "$side" = A ]; then
+              # compiler mode: A is the base ref's compiler on this branch's workload sources
+              PERF="$GITHUB_WORKSPACE/base/target/release/oxiperf"
+              export OXI_PERF_REPO="$GITHUB_WORKSPACE"
+            else
+              unset OXI_PERF_REPO
+            fi
+            OXI_OPT=1 "$PERF" run --tier ci --out "$RUNNER_TEMP/ab/$side-r$round" \
               --invocations 10 --iters 10 --warmup 2 --workloads "$REST" --engines "$ENGINES"
-            OXI_OPT=1 target/release/oxiperf run --tier ci --out "$RUNNER_TEMP/ab/$side-r$round-heavy" \
+            OXI_OPT=1 "$PERF" run --tier ci --out "$RUNNER_TEMP/ab/$side-r$round-heavy" \
               --invocations 3 --iters 3 --warmup 1 --workloads awfy_havlak,lib_stackblur --engines "$ENGINES"
           done
         done
+        unset OXI_PERF_REPO
         unset OXI_NATIVE_CC_OPT OXI_NATIVE_LTO
         ls -R "$RUNNER_TEMP/ab" | head -40
     - name: Upload results
