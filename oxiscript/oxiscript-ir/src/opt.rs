@@ -419,10 +419,6 @@ impl<'a> CallGraphDrops<'a> {
 }
 
 impl<'a> Model<'a> {
-    fn new(m: &'a Module, f: &'a Func) -> Model<'a> {
-        Self::with_funcs(m, f, m.funcs.iter().map(|g| (g.name.as_str(), g)).collect())
-    }
-
     /// `funcs` maps callee names for the count model; empty when `drop_info` provides the index
     /// (building the map per function made optimisation quadratic in the number of functions).
     fn with_funcs(m: &'a Module, f: &'a Func, funcs: HashMap<&'a str, &'a Func>) -> Model<'a> {
