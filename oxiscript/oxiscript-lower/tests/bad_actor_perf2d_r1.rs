@@ -48,7 +48,6 @@ fn run(src: &str, opt_level: u8, debug: bool, args: &[(&str, i32)]) -> (Obs, u64
     let env = env_with_limits(Limits {
         fuel_per_call: u64::MAX / 4,
         max_memory_pages: 4096,
-        max_module_bytes: 16 << 20,
         ..Limits::default()
     });
     let mut rt = env.host.instantiate(&wasm, Grants::all()).expect("instantiate");
@@ -286,7 +285,6 @@ fn run_suite(wasm: &[u8], calls: &[i32], counted: bool) -> (Vec<String>, Vec<u64
     let env = env_with_limits(Limits {
         fuel_per_call: u64::MAX / 4,
         max_memory_pages: 4096,
-        max_module_bytes: 16 << 20,
         ..Limits::default()
     });
     let mut rt = env.host.instantiate(wasm, Grants::all()).expect("instantiate");

@@ -135,3 +135,37 @@ fn open_refuses_what_it_does_not_provide() {
     let rc = unsafe { oxih_open(np.as_ptr(), 1, std::ptr::null(), std::ptr::null(), 0, h.as_mut_ptr(), ids.as_mut_ptr()) };
     assert_ne!(rc, 0);
 }
+
+#[test]
+fn unlimited_mode_prevents_host_call_out_of_fuel_trap() {
+    let o = open();
+    let mut mem = vec![0u8; 65536];
+    mem[2048..2053].copy_from_slice(b"hello");
+    let mut budget: i64 = 0;
+    let mut unlimited: i32 = 0;
+    oxih_set_budget_ptr(&raw mut budget);
+    oxih_set_unlimited_ptr(&raw mut unlimited);
+
+    // Finite mode with tiny budget traps OutOfFuel.
+    oxih_reset_budget(10);
+    oxih_set_unlimited(0);
+    assert_eq!(unlimited, 0);
+    oxih_begin_turn();
+    let (rc, _) = call(LOG_WRITE, &mut mem, &[u64::from(o.handles[0]), 2, 2048, 5], 0);
+    assert_eq!(rc, 1);
+    assert_eq!(trap_line(), "trap OXS-E0420 out_of_fuel");
+    oxih_end_turn();
+
+    // Unlimited mode with small remaining budget refills instead of trapping.
+    oxih_reset_budget(10);
+    oxih_set_unlimited(1);
+    assert_eq!(unlimited, 1);
+    oxih_begin_turn();
+    let (rc, _) = call(LOG_WRITE, &mut mem, &[u64::from(o.handles[0]), 2, 2048, 5], 0);
+    assert_eq!(rc, 0);
+    oxih_end_turn();
+    assert!(budget > 10, "budget should be refilled in unlimited mode, got {budget}");
+
+    oxih_set_budget_ptr(std::ptr::null_mut());
+    oxih_set_unlimited_ptr(std::ptr::null_mut());
+}

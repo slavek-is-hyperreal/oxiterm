@@ -347,7 +347,7 @@ fn rejects_scratch_and_limit_violations() {
     }
     // module size
     let e2 = env_with(Limits {
-        max_module_bytes: 100,
+        max_module_bytes: Some(100),
         ..Limits::default()
     });
     assert_eq!(code_of(load(&e2, &Fixture::new(&[]))), "OXS-E0409");

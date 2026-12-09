@@ -19,6 +19,8 @@ use std::sync::Arc;
 
 /// Fuel the playground and `oxi run` grant when nothing else is asked for (the runtime default).
 pub const DEFAULT_FUEL: u64 = 10_000_000;
+/// Default module size ceiling for the playground (8 MiB, D-61).
+pub use crate::DEFAULT_MAX_MODULE_BYTES;
 /// Most log lines and bytes one run may produce; more are dropped and counted.
 pub const MAX_LINES: usize = 1000;
 pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
@@ -92,11 +94,33 @@ pub struct RunConfig {
     pub extra_providers: Vec<Arc<dyn CapabilityProvider>>,
     /// Real-clock `host:timer@1` control for `oxi run` (`None` in the playground).
     pub timer_control: Option<oxiscript_runtime::caps::timer::TimerControl>,
+    /// Maximum `.wasm` size in bytes (`None` = no limit). `RunConfig::new` defaults to the
+    /// playground's 8 MiB ceiling (`Some(DEFAULT_MAX_MODULE_BYTES)`) or whatever
+    /// [`crate::configure_max_module_bytes`] set; `oxi run` defaults to `None`.
+    pub max_module_bytes: Option<usize>,
+    /// Host identity / switch hint shown in `OXS-E0409` when `max_module_bytes` is exceeded.
+    pub module_limit_hint: Option<String>,
 }
 
 impl RunConfig {
     pub fn new(fuel: u64, max_target: Target) -> RunConfig {
-        RunConfig { fuel, max_target, use_clock: false, unlimited_fuel: false, allow_unlimited: false, mode: PolicyMode::Refuse, max_memory_mib: None, wall_micros: None, on_notice: None, extra_providers: Vec::new(), timer_control: None }
+        RunConfig {
+            fuel,
+            max_target,
+            use_clock: false,
+            unlimited_fuel: false,
+            allow_unlimited: false,
+            mode: PolicyMode::Refuse,
+            max_memory_mib: None,
+            wall_micros: None,
+            on_notice: None,
+            extra_providers: Vec::new(),
+            timer_control: None,
+            max_module_bytes: crate::default_max_module_bytes(),
+            module_limit_hint: Some(
+                "rejected by the OxiScript playground; raise or disable via `RunConfig::max_module_bytes` or `configure_max_module_bytes`".to_string(),
+            ),
+        }
     }
 }
 
@@ -155,7 +179,12 @@ fn make_host(cfg: &RunConfig) -> (Host, Arc<LogSink>, Notices) {
     // A finite budget at or above the largest request (2^50) is unlimited in practice: it gets the
     // same treatment as `unlimited` (clock, forced wall cap, start-up notice), whoever set it.
     let huge = cfg.fuel >= oxiscript_abi::limits::MAX_REQUEST_FUEL;
-    let mut limits = Limits { fuel_per_call: cfg.fuel.max(1), unlimited_fuel: cfg.unlimited_fuel || huge, ..Limits::default() };
+    let mut limits = Limits {
+        fuel_per_call: cfg.fuel.max(1),
+        unlimited_fuel: cfg.unlimited_fuel || huge,
+        max_module_bytes: cfg.max_module_bytes,
+        ..Limits::default()
+    };
     if let Some(w) = cfg.wall_micros {
         limits.unlimited_wall_micros = w.max(1);
     }
@@ -187,7 +216,14 @@ fn make_host(cfg: &RunConfig) -> (Host, Arc<LogSink>, Notices) {
     };
     let host = Host::with_options(
         limits,
-        HostOptions { no_clock: !(cfg.use_clock || huge), max_target: cfg.max_target, limits_policy: Some(policy), notice_sink: Some(sink), ..HostOptions::default() },
+        HostOptions {
+            no_clock: !(cfg.use_clock || huge),
+            max_target: cfg.max_target,
+            limits_policy: Some(policy),
+            notice_sink: Some(sink),
+            module_limit_hint: cfg.module_limit_hint.clone(),
+            ..HostOptions::default()
+        },
     );
     let sink = LogSink::new(MAX_LINES);
     let log_limits = LogLimits { max_line: MAX_LINE_BYTES + 4, max_lines_per_turn: MAX_LINES, max_bytes_per_turn: MAX_OUTPUT_BYTES };

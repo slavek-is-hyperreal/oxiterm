@@ -35,6 +35,7 @@ use crate::capability::{CallbackEvent, CapabilityProvider, Grants, InstanceCtx, 
 use crate::error::{Error, Result, TrapCause, TrapInfo};
 use crate::handle::{mix, HandleTable};
 use crate::host::{make_import, CapSlot, Data, HostTrap};
+use crate::housekeeping::{HkOp, Housekeeping, GC_STEP_FUEL_BASE};
 use crate::limits::{LimitNotice, Limits, LimitsPolicy};
 use crate::load::{self, val_ty};
 use oxiscript_abi::exports;
@@ -58,6 +59,10 @@ const WALL_FUEL_SLICE: u64 = 10_000;
 /// Slice size when fuel is unlimited ([`Limits::unlimited_fuel`]): the engine only counts to tick
 /// the wall clock, so ticks can be far apart (about a millisecond of guest work) and cost little.
 const UNLIMITED_FUEL_SLICE: u64 = 2_000_000;
+/// Secondary wasmi safety backstop multiplier when the module is already instrumented with
+/// `oxi_budget` (so `oxi_budget` always governs deterministic fuel counting and exhaustion first,
+/// while wasmi fuel acts as wall-clock slicing + backstop against corrupt/uninstrumented inputs).
+const BUDGET_WASMI_BACKSTOP_MULT: u64 = 32;
 
 struct HostInner {
     /// One `Engine` per instance (built from this config): wasmi's engine
@@ -81,6 +86,8 @@ struct HostInner {
     clock: Option<Clock>,
     /// The largest compilation target this host runs (docs/oxiscript/abi.md 3.6).
     max_target: Target,
+    /// Optional host identity and operator switch hint for `OXS-E0409` module-size refusals (D-61).
+    module_limit_hint: Option<String>,
 }
 
 /// A monotonic clock in microseconds, supplied by the embedder.
@@ -119,6 +126,9 @@ pub struct HostOptions {
     /// construction (nothing above the host's own limits is ever granted); it is not a way to honour
     /// operator intent, use `limits_policy` for that. Default false.
     pub ignore_limit_requests: bool,
+    /// Optional host description and operator switch shown in `OXS-E0409` when a module exceeds
+    /// [`Limits::max_module_bytes`] (D-61).
+    pub module_limit_hint: Option<String>,
 }
 
 /// See [`HostOptions::notice_sink`].
@@ -208,6 +218,7 @@ impl Host {
                 notice_sink: opts.notice_sink.clone(),
                 ignore_limit_requests: opts.ignore_limit_requests,
                 max_target: opts.max_target,
+                module_limit_hint: opts.module_limit_hint.clone(),
                 limits: Arc::new(limits),
                 providers: Mutex::new(Vec::new()),
                 live: AtomicUsize::new(0),
@@ -306,6 +317,9 @@ struct Instance {
     instance: wasmi::Instance,
     memory: Memory,
     trap_kind: Global,
+    budget: Option<Global>,
+    depth: Option<Global>,
+    unlimited: Option<Global>,
     scratch_ptr: u32,
     scratch_cap: u32,
     cap_handles: Vec<u32>,
@@ -320,18 +334,7 @@ struct Instance {
     /// host->guest turns (`call_export`, `tick`, `pump`) so cyclic garbage
     /// cannot accumulate unboundedly in long-running instances without stalling
     /// steady-state turns.
-    /// Pages at the last housekeeping pass (growth trigger).
-    last_gc_pages: usize,
-    /// A step returned `STEP_MORE` / escalation pending: continue next turn.
-    hk_active: bool,
-    /// Work units of the next housekeeping step (grows while only over-budget
-    /// candidates remain).
-    hk_units: u32,
-    /// Turns to wait before trying again after a step at the cap left candidates
-    /// that are still too big.
-    hk_cooldown: u32,
-    /// Next cooldown length: doubles while passes find nothing they can collect.
-    hk_backoff: u32,
+    hk: Housekeeping,
     /// Housekeeping accounting (see [`Runtime::collector_stats`]).
     gc_stats: CollectorStats,
     /// Closure pointers the host dropped, waiting for `oxi_release`.
@@ -368,27 +371,6 @@ pub struct CollectStep {
     /// Fuel the step used.
     pub fuel_used: u64,
 }
-
-/// Fuel the host assumes one collector work unit (an edge visit) may cost, in the
-/// worst case of the linked runtime including its debug flavour; measured in
-/// `oxiscript-lower/tests/fixes_link2.rs` with a safety factor (docs section 4).
-pub const GC_FUEL_PER_UNIT: u64 = 700;
-/// Fixed fuel added to every collector call (entry, stat queries).
-const GC_STEP_FUEL_BASE: u64 = 10_000;
-/// Smallest / first step size in work units.
-const GC_UNITS_MIN: u32 = 4096;
-/// Turns to leave over-budget candidates alone after a full-budget step failed.
-const GC_COOLDOWN_TURNS: u32 = 64;
-const GC_COOLDOWN_MAX: u32 = 1024;
-/// Steps of one housekeeping turn (the fuel budget usually ends it sooner).
-const GC_MAX_STEPS_PER_TURN: u32 = 64;
-/// The fuel limit of a step is a backstop this many times the planned `units * GC_FUEL_PER_UNIT`.
-const GC_BACKSTOP_FACTOR: u64 = 4;
-/// Linear-memory growth (pages) since the last pass that triggers a pass.
-const GC_PAGE_GROWTH: usize = 4;
-const STAT_PENDING: u32 = 0;
-const STAT_CANDIDATES: u32 = 1;
-const STAT_GC_WANTED: u32 = 5;
 
 /// Counters from one [`Runtime::pump`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -455,15 +437,23 @@ impl Instance {
         allowed_needs: Option<&[String]>,
     ) -> Result<Instance> {
         let limits = &host.limits;
-        if wasm.len() > limits.max_module_bytes {
-            return Err(Error::reject(
-                "OXS-E0409",
-                format!(
-                    "module is {} bytes, the limit is {}",
-                    wasm.len(),
-                    limits.max_module_bytes
-                ),
-            ));
+        if let Some(max) = limits.max_module_bytes {
+            if wasm.len() > max {
+                #[allow(clippy::cast_precision_loss)]
+                let mib = wasm.len() as f64 / 1_048_576.0;
+                #[allow(clippy::cast_precision_loss)]
+                let max_mib = max as f64 / 1_048_576.0;
+                let hint = host.module_limit_hint.as_deref().unwrap_or(
+                    "rejected by host; raise or unset `Limits::max_module_bytes` in the embedder configuration",
+                );
+                return Err(Error::reject(
+                    "OXS-E0409",
+                    format!(
+                        "module is {} bytes ({mib:.2} MiB), the limit is {max} bytes ({max_mib:.2} MiB) ({hint})",
+                        wasm.len(),
+                    ),
+                ));
+            }
         }
         let guard = Guard::acquire(host)?;
         let engine = Engine::new(&host.config);
@@ -566,6 +556,8 @@ impl Instance {
                 clock: host.clock.clone(),
                 call_start_us: None,
                 fuel_reserve: 0,
+                budget: None,
+                unlimited_active: false,
             },
         );
         store.limiter(|d| &mut d.limits);
@@ -650,7 +642,11 @@ impl Instance {
                 ),
             ));
         }
+        let budget = instance.get_global(&store, exports::BUDGET);
+        let depth = instance.get_global(&store, exports::DEPTH);
+        let unlimited = instance.get_global(&store, exports::UNLIMITED);
         store.data_mut().memory = Some(memory);
+        store.data_mut().budget = budget;
 
         let init_pages = memory.data_size(&store) / PAGE;
         let mut inst = Instance {
@@ -658,6 +654,9 @@ impl Instance {
             instance,
             memory,
             trap_kind,
+            budget,
+            depth,
+            unlimited,
             scratch_ptr,
             scratch_cap,
             cap_handles,
@@ -666,11 +665,7 @@ impl Instance {
             poisoned: false,
             last_fuel_used: 0,
             dropped_events: 0,
-            last_gc_pages: init_pages,
-            hk_active: false,
-            hk_units: GC_UNITS_MIN,
-            hk_cooldown: 0,
-            hk_backoff: GC_COOLDOWN_TURNS,
+            hk: Housekeeping::new(init_pages),
             gc_stats: CollectorStats::default(),
             pending_releases: std::collections::VecDeque::new(),
             pending_events: std::collections::VecDeque::new(),
@@ -710,7 +705,35 @@ impl Instance {
         if self.poisoned {
             return Err(Error::Poisoned);
         }
+        let unmetered = self.store.data().cfg.unmetered();
+        let unlimited = self.store.data().cfg.unlimited_fuel;
         let fuel = self.store.data().cfg.fuel_per_call;
+        let start_budget = if unmetered || unlimited {
+            (i64::MAX / 2) as u64
+        } else {
+            fuel.min(i64::MAX as u64)
+        };
+        if let Some(bg) = self.budget {
+            let _ = bg.set(&mut self.store, Val::I64(start_budget as i64));
+        }
+        if let Some(dg) = self.depth {
+            let _ = dg.set(&mut self.store, Val::I32(0));
+        }
+        let unl = unmetered || unlimited;
+        if let Some(ug) = self.unlimited {
+            let _ = ug.set(&mut self.store, Val::I32(i32::from(unl)));
+        }
+        self.store.data_mut().unlimited_active = unl;
+        let wasmi_fuel = if self.budget.is_some() {
+            if unmetered || unlimited {
+                u64::MAX / 4
+            } else {
+                fuel.saturating_mul(BUDGET_WASMI_BACKSTOP_MULT)
+                    .clamp(100_000, u64::MAX / 4)
+            }
+        } else {
+            fuel
+        };
         for c in &mut self.store.data_mut().caps {
             if let Some(imp) = c.imp.as_mut() {
                 imp.begin_turn();
@@ -732,9 +755,9 @@ impl Instance {
         };
         self.store.data_mut().call_start_us = t0;
         let r = if wall_cap > 0 && t0.is_some() {
-            let slice_size = if self.store.data().cfg.unlimited_fuel { UNLIMITED_FUEL_SLICE } else { WALL_FUEL_SLICE };
-            let slice = fuel.min(slice_size);
-            self.store.data_mut().fuel_reserve = fuel - slice;
+            let slice_size = if unlimited { UNLIMITED_FUEL_SLICE } else { WALL_FUEL_SLICE };
+            let slice = wasmi_fuel.min(slice_size);
+            self.store.data_mut().fuel_reserve = wasmi_fuel - slice;
             let _ = self.store.set_fuel(slice);
             let mut step = f.call_resumable(&mut self.store, args, &mut results);
             loop {
@@ -766,7 +789,7 @@ impl Instance {
             }
         } else {
             self.store.data_mut().fuel_reserve = 0;
-            let _ = self.store.set_fuel(fuel);
+            let _ = self.store.set_fuel(wasmi_fuel);
             f.call(&mut self.store, args, &mut results)
         };
         self.store.data_mut().call_start_us = None;
@@ -777,7 +800,17 @@ impl Instance {
             .saturating_add(self.store.data().fuel_reserve);
         self.store.data_mut().fuel_reserve = 0;
         // Unmetered (measurement only): nothing was counted, so nothing is reported (NF-02).
-        self.last_fuel_used = if self.store.data().cfg.unmetered() { 0 } else { fuel.saturating_sub(left) };
+        self.last_fuel_used = if unmetered {
+            0
+        } else if let Some(bg) = self.budget {
+            match bg.get(&self.store) {
+                Val::I64(rem) if rem < 0 => start_budget,
+                Val::I64(rem) => start_budget.saturating_sub(rem as u64),
+                _ => start_budget,
+            }
+        } else {
+            wasmi_fuel.saturating_sub(left)
+        };
         match r {
             Ok(()) => {
                 if wall_cap > 0 {
@@ -814,11 +847,44 @@ impl Instance {
         if self.poisoned {
             return Err(Error::Poisoned);
         }
-        let _ = self.store.set_fuel(fuel_budget);
+        let unmetered = self.store.data().cfg.unmetered();
+        let start_budget = if unmetered {
+            (i64::MAX / 2) as u64
+        } else {
+            fuel_budget.min(i64::MAX as u64)
+        };
+        if let Some(bg) = self.budget {
+            let _ = bg.set(&mut self.store, Val::I64(start_budget as i64));
+        }
+        if let Some(dg) = self.depth {
+            let _ = dg.set(&mut self.store, Val::I32(0));
+        }
+        if let Some(ug) = self.unlimited {
+            let _ = ug.set(&mut self.store, Val::I32(i32::from(unmetered)));
+        }
+        self.store.data_mut().unlimited_active = unmetered;
+        let wasmi_fuel = if self.budget.is_some() {
+            fuel_budget
+                .saturating_mul(BUDGET_WASMI_BACKSTOP_MULT)
+                .clamp(100_000, u64::MAX / 4)
+        } else {
+            fuel_budget
+        };
+        let _ = self.store.set_fuel(wasmi_fuel);
         let ft = f.ty(&self.store);
         let mut results = Self::zero_results(&ft);
         let r = f.call(&mut self.store, args, &mut results);
-        let used = if self.store.data().cfg.unmetered() { 0 } else { fuel_budget.saturating_sub(self.store.get_fuel().unwrap_or(0)) };
+        let used = if unmetered {
+            0
+        } else if let Some(bg) = self.budget {
+            match bg.get(&self.store) {
+                Val::I64(rem) if rem < 0 => start_budget,
+                Val::I64(rem) => start_budget.saturating_sub(rem as u64),
+                _ => start_budget,
+            }
+        } else {
+            fuel_budget.saturating_sub(self.store.get_fuel().unwrap_or(0))
+        };
         match r {
             Ok(()) => Ok((results, used)),
             Err(e) => {
@@ -833,7 +899,7 @@ impl Instance {
             Val::I32(x) => x as u32,
             _ => 0,
         };
-        let cause = if let Some(h) = e.downcast_ref::<HostTrap>() {
+        let mut cause = if let Some(h) = e.downcast_ref::<HostTrap>() {
             h.0.clone()
         } else {
             match e.as_trap_code() {
@@ -845,6 +911,19 @@ impl Instance {
                 None => TrapCause::Engine(e.to_string()),
             }
         };
+        if cause == TrapCause::Unreachable && raw == 0 {
+            if self
+                .depth
+                .is_some_and(|dg| matches!(dg.get(&self.store), Val::I32(v) if v < 0))
+            {
+                cause = TrapCause::StackOverflow;
+            } else if self
+                .budget
+                .is_some_and(|bg| matches!(bg.get(&self.store), Val::I64(v) if v < 0))
+            {
+                cause = TrapCause::OutOfFuel;
+            }
+        }
         // `oxi_trap_kind` is guest-writable: believe it only when the guest
         // actually stopped with `unreachable` (what `oxi_trap` does).
         let raw = if cause == TrapCause::Unreachable {
@@ -1087,7 +1166,7 @@ impl Runtime {
         };
         // The unit bound is the real limit; fuel is a backstop with a wide margin so a
         // step is never cut off half-way (that would leave the collector mid-trial).
-        let fuel = u64::from(units).saturating_mul(GC_FUEL_PER_UNIT).saturating_mul(GC_BACKSTOP_FACTOR) + GC_STEP_FUEL_BASE;
+        let fuel = Housekeeping::step_fuel_budget(units);
         let (res, used) = self.inst.invoke_internal_args(f, &[Val::I32(units as i32)], fuel)?;
         let bits = match res.first() {
             Some(Val::I32(n)) => *n as u32,
@@ -1129,43 +1208,10 @@ impl Runtime {
         })
     }
 
-    /// BA-P2b-01: drain the deferred destruction queue with collector steps (a step drains before
-    /// it examines candidates) until it is empty or `budget` is spent. Steps are sized to the queue
-    /// (`max(64, pending)` units, doubling while objects remain, at most `cap_units`), so a small
-    /// queue does not turn into a full-budget collection pass below the collector's threshold.
-    /// Returns the fuel used. Charged to housekeeping, never to the guest call.
-    fn drain_pending(&mut self, stat_f: Func, budget: u64, cap_units: u32) -> Result<u64> {
-        let mut spent = 0u64;
-        let mut pending = self.collect_stat(stat_f, STAT_PENDING)?;
-        let mut units = pending.max(64);
-        while pending > 0 {
-            let left_units = u32::try_from(budget.saturating_sub(spent) / GC_FUEL_PER_UNIT).unwrap_or(u32::MAX);
-            if left_units < 64 {
-                break;
-            }
-            let Some(r) = self.collect_step(units.min(left_units).min(cap_units))? else { break };
-            spent = spent.saturating_add(r.fuel_used);
-            pending = self.collect_stat(stat_f, STAT_PENDING)?;
-            units = units.saturating_mul(2);
-        }
-        Ok(spent)
-    }
-
-    /// Incremental cycle collection between host turns (BL08, reworked for BL2-02 and
-    /// BL2-03; `docs/oxiscript/abi.md` section 4).
+    /// Incremental cycle collection between host turns (BL08, reworked for BL2-02,
+    /// BL2-03, and BA-2b2-09; `docs/oxiscript/abi.md` section 4).
     ///
-    /// After a successful turn the host looks at the collector's candidate buffer. It
-    /// collects when the buffer reached the collector's threshold, when memory grew
-    /// since the last pass, or under memory pressure; and it keeps going on the
-    /// following turns while a step reports more work. Every step is bounded by work
-    /// units (visits, so edges count), a pass by the housekeeping budget
-    /// `pump_fuel.max(fuel_per_call)`, and nothing in it is charged to the guest call
-    /// that just returned. A candidate whose subgraph exceeds the step budget is
-    /// retried with 4x bigger steps (up to the budget), then left alone for 64 turns.
-    /// The pass never runs the unbounded `oxi_collect_cycles`, so it cannot run out
-    /// of fuel half-way through a trial. Before all of this, a turn that left deferred
-    /// destruction in the queue has it drained with steps sized to the queue, from the same budget,
-    /// so the next guest call does not pay for it (BA-P2b-01).
+    /// Uses [`Housekeeping`] shared with `oxiscript-native-host`.
     fn maybe_collect_cycles(&mut self) -> Result<()> {
         if self.inst.poisoned {
             return Ok(());
@@ -1173,91 +1219,19 @@ impl Runtime {
         let (Some(_), Some(stat_f)) = (self.opt_func(exports::COLLECT_STEP), self.opt_func(exports::COLLECT_STAT)) else {
             return Ok(());
         };
-        let pages = self.memory_pages();
-        let max_pages = self.limits().max_memory_pages as usize;
-        let mem_pressure = max_pages > 0 && pages * 2 >= max_pages;
-        let grown = pages > self.inst.last_gc_pages.saturating_add(GC_PAGE_GROWTH);
-        let budget = match self.limits().gc_budget_fuel {
-            0 => self.limits().pump_fuel.max(self.limits().fuel_per_call),
-            b => b,
-        };
-        let cap_units = u32::try_from(budget / GC_FUEL_PER_UNIT).unwrap_or(u32::MAX).max(GC_UNITS_MIN);
-        // BA-P2b-01 (8.Perf.2b): deferred destruction the turn left in the queue is paid for
-        // here, by housekeeping, not by the next guest call. How much of the queue a call drains
-        // itself depends on how many `release` calls it makes, which the optimiser changes; left
-        // to the next call, opt 1 could run out of fuel in a call where opt 0 does not. Steps sized
-        // to the queue until it is empty; this phase leaves the collection policy below (cooldown,
-        // backoff, step size) alone and only shares its budget.
-        let mut spent = self.drain_pending(stat_f, budget, cap_units)?;
-        if self.inst.hk_cooldown > 0 {
-            self.inst.hk_cooldown -= 1;
-            if !(grown || mem_pressure) {
-                return Ok(());
-            }
-        }
-        if !self.inst.hk_active {
-            let wanted = self.collect_stat(stat_f, STAT_GC_WANTED)? != 0;
-            if !wanted {
-                if !(grown || mem_pressure) {
-                    return Ok(());
+        let limits = Arc::clone(&self.inst.store.data().cfg);
+        let mut next = self.inst.hk.begin_turn(self.memory_pages(), &limits);
+        while let Some(op) = next {
+            let (ret, used) = match op {
+                HkOp::Stat { key, .. } => (self.collect_stat(stat_f, key)? as i32, 0),
+                HkOp::Step { units, .. } => {
+                    let Some(r) = self.collect_step(units)? else { break };
+                    let bits = i32::from(r.more) | (i32::from(r.deferred) << 1);
+                    (bits, r.fuel_used)
                 }
-                // Growth or pressure without a full candidate buffer: only worth a pass
-                // if there is something to examine or reclaim.
-                let cands = self.collect_stat(stat_f, STAT_CANDIDATES)?;
-                let pending = self.collect_stat(stat_f, STAT_PENDING)?;
-                if cands == 0 && pending == 0 {
-                    self.inst.last_gc_pages = pages;
-                    return Ok(());
-                }
-            }
+            };
+            next = self.inst.hk.advance(ret, used, self.memory_pages());
         }
-        self.inst.hk_active = false;
-        let mut cands = self.collect_stat(stat_f, STAT_CANDIDATES)?;
-        let mut productive = false;
-        for _round in 0..GC_MAX_STEPS_PER_TURN {
-            let left_units = u32::try_from(budget.saturating_sub(spent) / GC_FUEL_PER_UNIT).unwrap_or(u32::MAX);
-            if left_units < 64 {
-                // budget spent: resume next turn
-                self.inst.hk_active = true;
-                break;
-            }
-            let units = self.inst.hk_units.min(left_units).min(cap_units);
-            let Some(r) = self.collect_step(units)? else { break };
-            spent = spent.saturating_add(r.fuel_used);
-            let now = self.collect_stat(stat_f, STAT_CANDIDATES)?;
-            let shrank = now < cands;
-            cands = now;
-            productive |= shrank;
-            if r.more || r.deferred {
-                // A step that burned most of its budget without shrinking the candidate
-                // buffer hit a candidate (graph) bigger than the step: retry with 4x bigger
-                // steps instead of aborting candidate after candidate at the same size.
-                let burned = r.fuel_used >= u64::from(units) * GC_FUEL_PER_UNIT / 2;
-                if (!shrank && burned) || (r.deferred && !r.more) {
-                    if units >= cap_units {
-                        // even a full-budget step cannot take these candidates: leave them to
-                        // out-of-memory recovery / `collect_cycles`, back off
-                        self.inst.hk_cooldown = self.inst.hk_backoff;
-                        self.inst.hk_backoff = (self.inst.hk_backoff.saturating_mul(2)).min(GC_COOLDOWN_MAX);
-                        self.inst.hk_units = GC_UNITS_MIN;
-                        break;
-                    }
-                    self.inst.hk_units = units.saturating_mul(4).min(cap_units);
-                    if r.deferred && !r.more {
-                        self.inst.hk_active = true; // retry bigger next turn
-                        break;
-                    }
-                }
-                continue;
-            }
-            // idle: nothing left to examine
-            self.inst.hk_units = GC_UNITS_MIN;
-            break;
-        }
-        if productive {
-            self.inst.hk_backoff = GC_COOLDOWN_TURNS;
-        }
-        self.inst.last_gc_pages = self.memory_pages();
         Ok(())
     }
 
@@ -1279,7 +1253,7 @@ impl Runtime {
             Some(Val::I32(n)) => *n,
             _ => 0,
         };
-        self.inst.last_gc_pages = self.memory_pages();
+        self.inst.hk.set_last_gc_pages(self.memory_pages());
         Ok(n)
     }
 

@@ -2,39 +2,83 @@
 //! `oxi-native`: build and run OxiScript modules through w2c2.
 //!
 //! ```text
-//! oxi-native build FILE.(oxs|wasm) [-o EXE] [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked]
-//! oxi-native run   FILE.(oxs|wasm) [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked] [--call NAME [i32:N ...]]... [--no-deinit] [--max-pages N] [--diff]
+//! oxi-native build  FILE.(oxs|wasm) [-o EXE] [--fuel-mode on|off] [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked]
+//! oxi-native run    FILE.(oxs|wasm) [--fuel-mode on|off] [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked] [--call NAME [i32:N ...]]... [--no-deinit] [--max-pages N] [--diff]
+//! oxi-native emit-c FILE.(oxs|wasm) -o DIR [--fuel-mode on|off] [--split N]
 //! ```
+//! `emit-c` writes the C sources (w2c2 output, glue, driver) and stops: for a target with its own C compiler (scripts/boards/esp32s3).
+//! It honours `--fuel-mode` like `build`: `off` (default) emits uninstrumented C (an instrumented `.wasm` is verified and
+//! stripped first) with `oxi_fuel_enabled = 0`; `on` verifies the meter's counters and emits metered C with
+//! `oxi_fuel_enabled = 1`, and the embedding firmware must then set the budget through `oxi_glue_budget_ptr` before each call
+//! (the budget starts at 0, so a firmware that never sets it traps `out_of_fuel` at once: fail-closed). Before writing, the
+//! files a previous `emit-c` left in DIR (`oxi.wasm`, `oxi.h`, `oxi.c`, `oxi_glue.c`, w2c2's `*.sNNNNNNNNNN.c`, `oxihost.*`) are removed, so a changed `--split` never
+//! leaves stale sources for a build that globs `*.c`; a symlink among them is refused.
 //! `run --diff` runs the module on wasmi too and exits 1 when the transcripts differ.
 
 use oxiscript_native::{build_exe, compare, run_native, run_reference, Arg, BuildOptions, Call, Script, Toolchain};
 use std::path::PathBuf;
 
-fn load(path: &str) -> Result<Vec<u8>, String> {
+fn load(path: &str, instrument_fuel: bool) -> Result<Vec<u8>, String> {
     if path.ends_with(".oxs") {
         let src = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
         let ifaces = oxiscript_native_host::provided_interfaces();
-        oxiscript_lower::compile_source(&src, &ifaces, &oxiscript_lower::Options::default()).map_err(|e| format!("{path}: compile failed:\n{e}"))
+        oxiscript_lower::compile_source(
+            &src,
+            &ifaces,
+            &oxiscript_lower::Options {
+                instrument_fuel,
+                ..oxiscript_lower::Options::default()
+            },
+        )
+        .map_err(|e| format!("{path}: compile failed:\n{e}"))
     } else {
         std::fs::read(path).map_err(|e| format!("{path}: {e}"))
     }
 }
 
-fn real_main() -> Result<i32, String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let cmd = args.first().map(String::as_str).ok_or("usage: oxi-native build|run FILE ...")?;
-    let file = args.get(1).ok_or("missing FILE")?;
-    let wasm = load(file)?;
-    let tc = Toolchain::discover()?;
+fn fuel_arg(v: Option<&String>) -> Option<u64> {
+    v.and_then(|v| v.parse::<u64>().ok()).filter(|n| (1..=i64::MAX as u64).contains(n))
+}
+
+fn parse_fuel_mode(v: &str) -> Result<bool, String> {
+    match v {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(format!("--fuel-mode needs `on` or `off`, got `{v}`")),
+    }
+}
+
+struct ParsedArgs {
+    cmd: String,
+    file: String,
+    opts: BuildOptions,
+    script: Script,
+    out: Option<String>,
+    diff: bool,
+}
+
+fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
+    let cmd = args.first().map(String::as_str).ok_or("usage: oxi-native build|run|emit-c FILE ...")?.to_string();
+    let file = args.get(1).ok_or("missing FILE")?.clone();
     let mut opts = BuildOptions::default();
     let mut script = Script::default();
     let (mut out, mut diff) = (None, false);
     let mut i = 2;
     while i < args.len() {
+        if let Some(val) = args[i].strip_prefix("--fuel-mode=") {
+            opts.fuel = parse_fuel_mode(val)?;
+            i += 1;
+            continue;
+        }
         match args[i].as_str() {
             "-o" => {
                 i += 1;
                 out = args.get(i).cloned();
+            }
+            "--fuel-mode" => {
+                i += 1;
+                let v = args.get(i).ok_or("--fuel-mode needs `on` or `off`")?;
+                opts.fuel = parse_fuel_mode(v)?;
             }
             "--opt" => {
                 i += 1;
@@ -49,9 +93,30 @@ fn real_main() -> Result<i32, String> {
             "--unchecked" => opts.checks = false,
             "--no-deinit" => script.deinit = false,
             "--diff" => diff = true,
+            "--report-fuel" => script.report_fuel = true,
+            "--allow-unlimited" => script.allow_unlimited = true,
+            "--unlimited-fuel" => script.unlimited_fuel = true,
+            "--ignore-limits" => script.honour_limits = false,
+            // BA-2b2-07: the same range as the C driver (1..=i64::MAX), checked before anything is built
+            "--fuel" => {
+                i += 1;
+                script.fuel = Some(fuel_arg(args.get(i)).ok_or("--fuel needs a positive number up to 9223372036854775807")?);
+            }
+            "--max-fuel" => {
+                i += 1;
+                script.max_fuel = Some(fuel_arg(args.get(i)).ok_or("--max-fuel needs a positive number up to 9223372036854775807")?);
+            }
             "--max-pages" => {
                 i += 1;
                 script.max_pages = args.get(i).and_then(|v| v.parse().ok()).ok_or("--max-pages needs a number")?;
+            }
+            "--max-module-mib" => {
+                i += 1;
+                let mib: usize = args.get(i).and_then(|v| v.parse().ok()).ok_or("--max-module-mib needs a positive integer")?;
+                if mib == 0 {
+                    return Err("--max-module-mib must be > 0".into());
+                }
+                script.max_module_bytes = Some(mib.saturating_mul(1024 * 1024));
             }
             "--call" => {
                 i += 1;
@@ -67,9 +132,32 @@ fn real_main() -> Result<i32, String> {
         }
         i += 1;
     }
+    if cmd == "run" && !opts.fuel && (script.fuel.is_some() || script.max_fuel.is_some() || script.report_fuel) {
+        return Err("--fuel, --max-fuel and --report-fuel require `--fuel-mode on`".into());
+    }
+    if cmd == "run" {
+        script.fuel_mode = Some(opts.fuel);
+        // the command line opts in to the board simulators' OXI_NATIVE_RUNNER / OXI_NATIVE_TIMEOUT_SCALE (BA-2b2r2-05)
+        script = script.with_board_env()?;
+    }
+    Ok(ParsedArgs { cmd, file, opts, script, out, diff })
+}
+
+fn real_main() -> Result<i32, String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let ParsedArgs { cmd, file, opts, script, out, diff } = parse_args(&args)?;
+    let wasm = load(&file, opts.fuel)?;
+    let tc = Toolchain::discover()?;
+    if cmd == "emit-c" {
+        let dir = PathBuf::from(out.ok_or("emit-c needs -o DIR")?);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        oxiscript_native::tool::emit_c(&tc, &wasm, &opts, &dir)?;
+        println!("{}", dir.display());
+        return Ok(0);
+    }
     let exe = build_exe(&tc, &wasm, &opts)?;
-    eprintln!("oxi-native: {} ({} bytes, {}{})", exe.path.display(), exe.bytes, if exe.cached { "cached" } else { "built" }, if exe.cached { String::new() } else { format!(" in {:.1} s", exe.build_ms / 1e3) });
-    match cmd {
+    eprintln!("oxi-native: {} ({} bytes, fuel={}, {}{})", exe.path.display(), exe.bytes, if exe.fuel { "on" } else { "off" }, if exe.cached { "cached" } else { "built" }, if exe.cached { String::new() } else { format!(" in {:.1} s", exe.build_ms / 1e3) });
+    match cmd.as_str() {
         "build" => {
             if let Some(o) = out {
                 std::fs::copy(&exe.path, PathBuf::from(&o)).map_err(|e| format!("{o}: {e}"))?;
@@ -114,5 +202,32 @@ fn main() {
             eprintln!("oxi-native: {e}");
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fuel_mode_defaults_off_and_accepts_on_off() {
+        let p = parse_args(&["build".into(), "a.oxs".into()]).unwrap();
+        assert!(!p.opts.fuel);
+
+        let p_on = parse_args(&["run".into(), "a.oxs".into(), "--fuel-mode".into(), "on".into(), "--fuel".into(), "5000".into()]).unwrap();
+        assert!(p_on.opts.fuel);
+        assert_eq!(p_on.script.fuel_mode, Some(true));
+        assert_eq!(p_on.script.fuel, Some(5000));
+
+        let p_eq = parse_args(&["build".into(), "a.oxs".into(), "--fuel-mode=on".into()]).unwrap();
+        assert!(p_eq.opts.fuel);
+
+        let p_off = parse_args(&["run".into(), "a.oxs".into(), "--fuel-mode".into(), "off".into()]).unwrap();
+        assert!(!p_off.opts.fuel);
+        assert_eq!(p_off.script.fuel_mode, Some(false));
+
+        assert!(parse_args(&["build".into(), "a.oxs".into(), "--fuel-mode".into(), "yes".into()]).is_err());
+        assert!(parse_args(&["run".into(), "a.oxs".into(), "--fuel".into(), "5000".into()]).is_err());
+        assert!(parse_args(&["run".into(), "a.oxs".into(), "--report-fuel".into()]).is_err());
     }
 }

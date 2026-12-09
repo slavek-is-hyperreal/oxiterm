@@ -18,6 +18,8 @@ path = "src/bin/oxi-native.rs"
 oxiscript-abi = { path = "../oxiscript-abi" }
 oxiscript-runtime = { path = "../oxiscript-runtime" }
 oxiscript-lower = { path = "../oxiscript-lower" }
+# The D-48 meter: `build_exe` verifies that a module's fuel/depth counters are exactly the meter's.
+oxiscript-wasm = { path = "../oxiscript-wasm" }
 # Links the Rust host library into the executables (and builds liboxiscript_native_host.a).
 oxiscript-native-host = { path = "../oxiscript-native-host" }
 wasmparser = { version = "0.228", default-features = false, features = ["std", "validate", "features"] }

@@ -30,7 +30,7 @@ fn the_attribute_reaches_the_manifest() {
     let w = compile("@limits(fuel: 123456, pump_fuel: 654321, memory: 3)\nexport function main(): void {}\n");
     assert_eq!(
         manifest_of(&w).limits,
-        Some(LimitsRequest { fuel: Some(FuelRequest::Finite(123_456)), pump_fuel: Some(654_321), memory_mib: Some(3) })
+        Some(LimitsRequest { fuel: Some(FuelRequest::Finite(123_456)), pump_fuel: Some(654_321), memory_mib: Some(3), module_mib: None })
     );
     let w = compile("@limits(fuel: \"unlimited\")\nexport function main(): void {}\n");
     assert_eq!(manifest_of(&w).limits, Some(LimitsRequest { fuel: Some(FuelRequest::Unlimited), ..Default::default() }));
@@ -69,4 +69,35 @@ fn a_linked_rust_crate_cannot_add_a_request() {
     assert_eq!(manifest_of(&w).limits, None);
     let w = compile("import { isMatch } from \"rust:regex\";\n@limits(fuel: 5)\nexport function main(): void { const b = isMatch(\"a\", \"a\"); }\n");
     assert_eq!(manifest_of(&w).limits.and_then(|l| l.fuel), Some(FuelRequest::Finite(5)));
+}
+
+#[test]
+fn module_budget_warns_in_notes_without_blocking_and_is_not_in_manifest() {
+    use oxiscript_lower::compile_source_with_notes;
+    // Linked rust:regex + runtime exceeds 1 MiB, stays well under 8 MiB.
+    let src_over = "import { isMatch } from \"rust:regex\";\n@limits(module: 1)\nexport function main(): void { const b = isMatch(\"a\", \"a\"); }\n";
+    let (wasm, notes) = compile_source_with_notes(
+        src_over,
+        &interfaces(),
+        &Options {
+            rust: oxiscript_check::RustPolicy::allow(["regex"]),
+            ..Options::default()
+        },
+    )
+    .expect("budget warning never blocks compilation");
+    assert!(wasm.len() > (1 << 20), "expected > 1 MiB, got {}", wasm.len());
+    assert_eq!(manifest_of(&wasm).limits, None, "module budget must not enter oxi.manifest");
+    assert!(notes.iter().any(|n| n.code == "OXS-W0432"), "{notes:?}");
+
+    let src_under = "import { isMatch } from \"rust:regex\";\n@limits(module: 8)\nexport function main(): void { const b = isMatch(\"a\", \"a\"); }\n";
+    let (_, notes_ok) = compile_source_with_notes(
+        src_under,
+        &interfaces(),
+        &Options {
+            rust: oxiscript_check::RustPolicy::allow(["regex"]),
+            ..Options::default()
+        },
+    )
+    .expect("compiles");
+    assert!(!notes_ok.iter().any(|n| n.code == "OXS-W0432"), "{notes_ok:?}");
 }

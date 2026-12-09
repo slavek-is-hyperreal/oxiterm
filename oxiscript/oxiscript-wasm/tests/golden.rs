@@ -27,6 +27,7 @@ fn golden_dumps() {
                 runtime: RuntimeMode::Import,
                 allow_raw_exports: true, // the IR corpus exports raw `ref` signatures
                 target: oxiscript_wasm::Target::Device, // code shape and manifest text are pinned for device
+                instrument_fuel: false, // golden dumps inspect uninstrumented codegen shape
                 ..opts()
             },
         )

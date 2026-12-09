@@ -541,3 +541,44 @@ fn memory_refusal_names_the_real_allowed_value() {
     let msg = refused(h.instantiate(&module(Some("limits memory=2")), Grants::none()).err().unwrap());
     assert!(msg.contains("at most 1280 KiB"), "{msg}");
 }
+
+#[test]
+fn default_limits_have_no_module_size_ceiling_and_custom_ceiling_names_host_and_switch() {
+    assert_eq!(Limits::default().max_module_bytes, None);
+    // A valid module > 8 MiB (padded via a custom section) loads cleanly under Limits::default().
+    let mut big = module(None);
+    let pad_len = (8 << 20) + 1024;
+    let mut sec = Vec::with_capacity(pad_len + 16);
+    let name = b"pad";
+    sec.push(name.len() as u8);
+    sec.extend_from_slice(name);
+    sec.resize(sec.len() + pad_len, 0);
+    big.push(0); // custom section id
+    let mut n = sec.len();
+    loop {
+        let mut b = (n & 0x7f) as u8;
+        n >>= 7;
+        if n != 0 {
+            b |= 0x80;
+        }
+        big.push(b);
+        if n == 0 {
+            break;
+        }
+    }
+    big.extend_from_slice(&sec);
+
+    let h_default = Host::new(Limits::default());
+    assert!(h_default.instantiate(&big, Grants::none()).is_ok());
+
+    let h_capped = Host::with_options(
+        Limits { max_module_bytes: Some(8 << 20), ..Limits::default() },
+        HostOptions {
+            module_limit_hint: Some("rejected by test-host; pass --max-module-mib".into()),
+            ..HostOptions::default()
+        },
+    );
+    let (code, msg) = rejected_code(h_capped.instantiate(&big, Grants::none()).err().unwrap());
+    assert_eq!(code, "OXS-E0409");
+    assert!(msg.contains("test-host") && msg.contains("--max-module-mib"), "{msg}");
+}

@@ -3,8 +3,10 @@
 
 #[derive(Clone, Debug)]
 pub struct Limits {
-    /// Largest accepted `.wasm` (bytes), checked before any parsing.
-    pub max_module_bytes: usize,
+    /// Largest accepted `.wasm` (bytes), checked before any parsing (`None` = no limit).
+    /// Embedders default to `None` (off, D-61); shared hosts such as the playground and
+    /// OxiUI page scripts set an explicit ceiling (default 8 MiB).
+    pub max_module_bytes: Option<usize>,
     /// Fuel for every guest entry (`oxi_init`, a callback, an export, a tick,
     /// a release). Fuel is reset at each entry, never carried over.
     pub fuel_per_call: u64,
@@ -94,7 +96,7 @@ impl Limits {
 impl Default for Limits {
     fn default() -> Self {
         Limits {
-            max_module_bytes: 4 << 20,
+            max_module_bytes: None,
             fuel_per_call: 10_000_000,
             host_call_fuel: 200,
             bytes_per_fuel: 16,

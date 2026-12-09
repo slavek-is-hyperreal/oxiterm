@@ -40,7 +40,7 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 fn opts(cache: &Path) -> BuildOptions {
-    BuildOptions { opt: "1".into(), cache_dir: Some(cache.to_path_buf()), ..Default::default() }
+    BuildOptions { opt: "1".into(), cache_dir: Some(cache.to_path_buf()), fuel: true, ..Default::default() }
 }
 
 fn compile(src: &str) -> Vec<u8> {
@@ -69,6 +69,12 @@ impl Drop for Built {
 fn build(tc: &Toolchain, wasm: &[u8], tag: &str) -> Built {
     let dir = scratch(tag);
     let exe = build_exe(tc, wasm, &opts(&dir)).unwrap_or_else(|e| panic!("native build failed: {e}"));
+    Built { exe, dir }
+}
+
+fn build_fueled(tc: &Toolchain, wasm: &[u8], tag: &str) -> Built {
+    let dir = scratch(tag);
+    let exe = build_exe(tc, wasm, &BuildOptions { fuel: true, ..opts(&dir) }).unwrap_or_else(|e| panic!("native build failed: {e}"));
     Built { exe, dir }
 }
 
@@ -167,7 +173,11 @@ fn module(w: &Wat) -> Vec<u8> {
         }
     }
     m.push(')');
-    wat::parse_str(&m).unwrap_or_else(|e| panic!("wat: {e}\n{m}"))
+    let raw = wat::parse_str(&m).unwrap_or_else(|e| panic!("wat: {e}\n{m}"));
+    // Slice 2 (BA-2b2-01): native builds refuse modules without the meter's fuel counters, so the
+    // hand-made modules go through the compiler's meter like compiled programs (a module the meter
+    // cannot take stays raw: the native build then refuses it, which `native_outcome` accepts).
+    oxiscript_wasm::meter::instrument(&raw).unwrap_or(raw)
 }
 
 #[test]
@@ -290,22 +300,43 @@ fn probe_native_data_segment_out_of_bounds_is_rejected_alike() {
 
 // ---------------------------------------------------------------- 5. recursion that returns
 
-/// Not a crash: a recursion of 600 frames RETURNS natively (exit 0) and traps on wasmi (512 frames).
-/// Different output, not just a different trap class (section 7.5 of the slice document).
+/// Fixed in slice 2 (N5): compiler inserts `oxi_depth` matching wasmi's 512-frame limit so
+/// `depth(510)` returns 510, `depth(511)` and `depth(600)` trap `OXS-E0421 stack_overflow` at
+/// the exact same frame with identical prior logs and identical fuel consumption on both sides.
 #[test]
-#[ignore = "slice 2 (N5): needs the depth counter (512 frames) inserted by the compiler together with the budget checks (R3-166); documented as the recursion divergence"]
 fn r_native_moderate_recursion_gives_the_same_result() {
     let Some(tc) = toolchain() else { return };
     let src = r#"
+import { Log } from "host:log";
+function depth(log: Log, n: i32): i32 {
+  if (n <= 2) { log.write(2, `near ${n}`); }
+  if (n === 0) { return 0; }
+  return depth(log, n - 1) + 1;
+}
+@host export function d(n: i32): i32 { return 0; }
+export function main(log: Log): void {
+  log.write(2, `d510=${depth(log, 509)}`);
+}
+"#;
+    let rec_src = r#"
 function depth(n: i32): i32 { if (n === 0) { return 0; } return depth(n - 1) + 1; }
 @host export function d(n: i32): i32 { return depth(n); }
 export function main(): void {}
 "#;
-    let wasm = compile(src);
-    let exe = build(&tc, &wasm, "rec");
-    let (r, n, code, _) = both(&exe, &wasm, &script(&[("d", vec![i(600)])]));
-    eprintln!("wasmi: {r:?}\nnative (exit {code:?}): {n:?}");
-    assert_eq!(r, n, "depth 600");
+    let wasm = compile(rec_src);
+    let exe = build_fueled(&tc, &wasm, "rec");
+    for n_arg in [510, 511, 600] {
+        let s = Script { calls: vec![Call { name: "d".into(), args: vec![i(n_arg)] }], report_fuel: true, ..Script::default() };
+        let (r, n, code, err) = both(&exe, &wasm, &s);
+        assert_eq!(code, Some(0), "d({n_arg}) exit {code:?}: {err}");
+        assert_eq!(r, n, "d({n_arg})");
+    }
+    let wasm_log = compile(src);
+    let exe_log = build_fueled(&tc, &wasm_log, "reclog");
+    let s_log = Script { report_fuel: true, ..Script::default() };
+    let (r, n, code, err) = both(&exe_log, &wasm_log, &s_log);
+    assert_eq!(code, Some(0), "reclog exit {code:?}: {err}");
+    assert_eq!(r, n, "reclog");
 }
 
 // ---------------------------------------------------------------- 6. NaN sign
@@ -492,7 +523,8 @@ fn r_native_acceptance_rule_does_not_accept_a_non_stack_crash() {
       (else (i32.add (call $f (i32.sub (local.get 0) (i32.const 1))) (i32.const 1)))))"#;
     let wasm = module(&Wat { user, ..Wat::default() });
     let c = scratch("rule");
-    let exe = build_exe(&tc, &wasm, &BuildOptions { checks: false, ..opts(&c) }).unwrap();
+    // BA-2b2r2-11: slice-1 test deliberately builds unchecked with `opts(&c)` (`fuel: true`).
+    let exe = build_exe(&tc, &wasm, &BuildOptions { checks: false, allow_unchecked_untrusted: true, ..opts(&c) }).unwrap();
     let s = script(&[("f", vec![i(600)])]);
     let r = reference(&wasm, &s);
     let n = run_native(&exe.path, &s).unwrap();

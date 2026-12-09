@@ -45,6 +45,10 @@ pub struct Options {
     /// Resource request from the project manifest (`oxi.toml` `[limits]`, stage 8.Lim). A program
     /// that also carries `@limits` on `main` is refused (`OXS-E0431`): one place per program.
     pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
+    /// Instrument the compiled Wasm module with in-module D-48 fuel and depth accounting (`oxi_budget`,
+    /// `oxi_depth`). Default `true` (required for `wasmi`, playground, page scripts, and `fuel: on`
+    /// native builds); `oxi-native` sets `false` when building in default `fuel: off` mode.
+    pub instrument_fuel: bool,
 }
 
 impl Default for Options {
@@ -61,6 +65,7 @@ impl Default for Options {
             inline_rust_unavailable_reason: None,
             custom_runtime: None,
             limits: None,
+            instrument_fuel: true,
         }
     }
 }
@@ -675,6 +680,22 @@ pub(crate) fn convert_wasm(d: &oxiscript_wasm::Diagnostics) -> Diagnostics {
     )
 }
 
+/// Span of `@limits` on `export function main` (or `main`'s name span when budget comes from `oxi.toml`).
+fn main_limits_span(src: &str) -> Option<oxiscript_syntax::Span> {
+    let (m, _) = oxiscript_syntax::parse_module(src);
+    for it in &m.items {
+        if let ItemKind::Fn(f) = &it.kind {
+            if f.name.name == "main" && it.export {
+                if let Some(a) = it.attrs.iter().find(|a| !a.inner && a.name.name == "limits") {
+                    return Some(a.span);
+                }
+                return Some(f.name.span);
+            }
+        }
+    }
+    None
+}
+
 /// Check, lower, verify and compile a program with imports.
 pub fn compile_program(
     entry_name: &str,
@@ -741,10 +762,45 @@ pub fn compile_program(
         debug_runtime: opts.debug_runtime,
         opt: opts.opt_level,
         rust_crates: oxiscript_check::rust_crates_allowed(src, &opts.rust),
+        instrument_fuel: opts.instrument_fuel,
         custom_runtime: opts.custom_runtime.clone(),
         ..oxiscript_wasm::CompileOptions::default()
     };
+    let mut notes = notes;
     let wasm = oxiscript_wasm::compile(&module, &copts).map_err(|d| convert_wasm(&d))?;
+    if let Some(budget_mib) = limits.and_then(|l| l.module_mib) {
+        let budget_bytes = (budget_mib as usize).saturating_mul(1024 * 1024);
+        if wasm.len() > budget_bytes {
+            let excess_bytes = wasm.len() - budget_bytes;
+            #[allow(clippy::cast_precision_loss)]
+            let mib = format!("{:.2}", wasm.len() as f64 / 1_048_576.0);
+            #[allow(clippy::cast_precision_loss)]
+            let excess_mib = format!("{:.2}", excess_bytes as f64 / 1_048_576.0);
+            let bytes_s = wasm.len().to_string();
+            let budget_s = budget_mib.to_string();
+            let excess_s = excess_bytes.to_string();
+            let msg = oxiscript_abi::codes::lookup("OXS-W0432").map_or_else(
+                || {
+                    format!(
+                        "module size is {bytes_s} bytes ({mib} MiB), exceeding the {budget_s} MiB budget by {excess_s} bytes ({excess_mib} MiB)"
+                    )
+                },
+                |c| {
+                    oxiscript_abi::codes::render(
+                        &c.message,
+                        &[
+                            ("bytes", &bytes_s),
+                            ("mib", &mib),
+                            ("budget_mib", &budget_s),
+                            ("excess_bytes", &excess_s),
+                            ("excess_mib", &excess_mib),
+                        ],
+                    )
+                },
+            );
+            notes.push(Diagnostic::new("OXS-W0432", msg, main_limits_span(src)));
+        }
+    }
     Ok(CompileOutput {
         wasm,
         module,

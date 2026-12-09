@@ -169,7 +169,7 @@ pub fn analyze(dir: &Path) -> Result<(), String> {
 
     // Order: workloads in suite order, engines in a fixed order.
     let order: Vec<&str> = crate::workloads::WORKLOADS.iter().map(|w| w.id).collect();
-    let eng_order = ["oxiscript-wasmi", "oxiscript-wasmi-nofuel", "oxiscript-wasmtime", "oxiscript-w2c2", "oxiscript-w2c2-unchecked", "rust-native", "c-gcc", "js-node"];
+    let eng_order = ["oxiscript-wasmi", "oxiscript-wasmi-nofuel", "oxiscript-wasmtime", "oxiscript-w2c2", "oxiscript-w2c2-fuel", "oxiscript-w2c2-unchecked", "rust-native", "c-gcc", "js-node"];
     let mut keys: Vec<Key> = groups.keys().cloned().collect();
     keys.sort_by_key(|(b, e)| (order.iter().position(|x| x == b).unwrap_or(99), eng_order.iter().position(|x| x == e).unwrap_or(99)));
 
@@ -314,7 +314,7 @@ pub fn render(m: &Value, s: &Value) -> String {
         let _ = writeln!(o, "| {name} | {ver} | {} |", t.get("flags").map_or(String::new(), |v| v.to_string().trim_matches('"').to_string()));
     }
     let _ = writeln!(o, "\n## Wall time (warm, steady state)\n");
-    let _ = writeln!(o, "Median over all measured iterations of all invocations, 95% hierarchical bootstrap interval of the median ({} resamples), p95, and the ratio to `{BASELINE}` with its interval. `verdict` follows R18: a difference counts only if the interval excludes 1.0 and the point estimate is at least {:.0}% away. `n` is the problem size. Fuel is wasmi's deterministic metering and is **not** comparable across engines.\n", BOOTSTRAP_RESAMPLES, MPES * 100.0);
+    let _ = writeln!(o, "Median over all measured iterations of all invocations, 95% hierarchical bootstrap interval of the median ({} resamples), p95, and the ratio to `{BASELINE}` with its interval. `verdict` follows R18: a difference counts only if the interval excludes 1.0 and the point estimate is at least {:.0}% away. `n` is the problem size. Fuel is the D-48 deterministic unit count (identical on `oxiscript-wasmi` and `oxiscript-w2c2-fuel`; other rows do not report fuel).\n", BOOTSTRAP_RESAMPLES, MPES * 100.0);
     let _ = writeln!(o, "| workload (origin, track, n) | engine | median ms | 95% CI ms | p95 ms | vs rust-native | verdict | fuel | warm-up drift |\n|---|---|---:|---|---:|---|---|---:|---|");
     let rows = s["rows"].as_array().cloned().unwrap_or_default();
     for r in &rows {
@@ -383,6 +383,25 @@ pub fn render(m: &Value, s: &Value) -> String {
         let g = stats::geomean(&metering.iter().map(|(_, m, n)| m / n).collect::<Vec<_>>());
         let _ = writeln!(o, "\nGeometric mean over {} workloads: {g:.3}x.", metering.len());
     }
+    let mut native_metering: Vec<(String, f64, f64)> = vec![];
+    for r in &rows {
+        if r["engine"].as_str() == Some("oxiscript-w2c2-fuel") {
+            let b = r["benchmark"].as_str().unwrap_or("");
+            if let (Some(m), Some(n)) = (med_of(b, "oxiscript-w2c2-fuel"), med_of(b, "oxiscript-w2c2")) {
+                native_metering.push((b.to_string(), m, n));
+            }
+        }
+    }
+    if !native_metering.is_empty() {
+        let _ = writeln!(o, "\n## Cost of native fuel metering (D-50, w2c2)\n");
+        let _ = writeln!(o, "`oxiscript-w2c2-fuel` (`fuel: on`) over `oxiscript-w2c2` (`fuel: off`, default uninstrumented native build). Both rows use `W2C2_RUNTIME_CHECKS=1` and the same compiler flags.\n");
+        let _ = writeln!(o, "| workload | w2c2-fuel ms | w2c2 (fuel off) ms | metered / unmetered |\n|---|---:|---:|---:|");
+        for (b, m, n) in &native_metering {
+            let _ = writeln!(o, "| {b} | {} | {} | {:.3}x |", sig(*m), sig(*n), m / n);
+        }
+        let g = stats::geomean(&native_metering.iter().map(|(_, m, n)| m / n).collect::<Vec<_>>());
+        let _ = writeln!(o, "\nGeometric mean over {} workloads: {g:.3}x.", native_metering.len());
+    }
     let _ = writeln!(o, "\n## Startup and compile latency\n");
     let _ = writeln!(o, "`cold process` = spawn to exit of a child that only runs the workload once (process start, engine start, load, first call). `load` = module load, validation/translation or compile, and instantiation of the first instance (Wasm engines). `first call` = the cold first execution. `compile` = source to artifact (OxiScript: in-process check, lowering, codegen and validation, median of 6 after a first call; C: gcc best of 3 with link; JS and the Rust baseline have no ahead-of-time step here).\n");
     let _ = writeln!(o, "| workload | engine | cold process ms | load ms | first call ms | compile ms (first / median) |\n|---|---|---:|---:|---:|---|");
@@ -402,7 +421,7 @@ pub fn render(m: &Value, s: &Value) -> String {
     }
     let _ = writeln!(o, "\n## Not measured yet (TODO, nothing here is faked)\n");
     for t in [
-        "`oxiscript-w2c2*` rows (slice 1 of 8.2b): wall time only, no fuel (no engine metering; budget checks are slice 2, R3-166); `oxiscript-w2c2` is built with `W2C2_RUNTIME_CHECKS=1` (memory/table/call checks, trap parity with wasmi), `-unchecked` without them (not safe for untrusted code); both use `oxiscript-native` release flags (default `cc -O3 -flto -ffp-contract=off -fno-strict-aliasing`, overrideable via `OXI_NATIVE_*`); Wasmtime AOT, wasm-opt, Raspberry Pi and micro targets are still open.",
+        "`oxiscript-w2c2` (`fuel: off`, default) and `oxiscript-w2c2-unchecked` run uninstrumented native code (wall-clock, memory, and C-stack limits); `oxiscript-w2c2-fuel` (`fuel: on`) enables D-48 in-module fuel and 512-frame depth metering; `oxiscript-w2c2` and `oxiscript-w2c2-fuel` build with `W2C2_RUNTIME_CHECKS=1` (memory/table/call checks, trap parity with wasmi), `-unchecked` without them (not safe for untrusted code); all use `oxiscript-native` release flags (default `cc -O3 -flto -ffp-contract=off -fno-strict-aliasing`, overrideable via `OXI_NATIVE_*`); Wasmtime AOT, wasm-opt, Raspberry Pi and micro targets are still open.",
         "wasmi executed-op count (diagnostic mode of R11).",
         "Warm-up changepoint classification (Barrett et al.): only a first-third versus last-third drift check is done.",
         "R15 release sample sizes (10 invocations), controlled DVFS, isolated core, live-object count after cycle collection, PSS.",
@@ -482,5 +501,50 @@ mod tests {
             assert!(rows.iter().all(|r| r["ratio_vs_rust_native"].is_null()), "{tag}: no verdict when digest failed");
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn analyze_renders_w2c2_and_w2c2_fuel_with_native_metering_cost_table() {
+        let dir = std::env::temp_dir().join(format!("oxiperf-report-w2c2-fuel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let engines = vec![
+            ("oxiscript-w2c2".to_string(), "w2c2 (fuel: off)".to_string()),
+            ("oxiscript-w2c2-fuel".to_string(), "w2c2 (fuel: on)".to_string()),
+        ];
+        let info = crate::machine::RunInfo {
+            run_id: "test-w2c2-fuel",
+            tier: "dev",
+            runtime_mode: "linked",
+            plan: json!({ "description": "fixed", "fixed": true, "warmup_iterations": 1, "min_iter_ms": 1.0, "bounds": {}, "cells": [] }),
+            pinned_core: None,
+            engines: &engines,
+        };
+        let manifest = crate::machine::build_manifest(&info, &crate::machine::snapshot());
+        crate::driver::write_json(&dir.join("manifest.json"), &manifest).unwrap();
+        let r_rust = json!({
+            "kind": "steady", "benchmark": "matmul", "origin": "own", "language": "rust",
+            "engine": "rust-native", "track": "base", "n": 12, "runtime_mode": "linked", "invocation_idx": 0,
+            "checksum": 42, "checksum_stable": true, "valid": true, "iter_ns": [100_000.0, 100_000.0, 100_000.0]
+        });
+        let r_off = json!({
+            "kind": "steady", "benchmark": "matmul", "origin": "own", "language": "oxiscript",
+            "engine": "oxiscript-w2c2", "track": "base", "n": 12, "runtime_mode": "linked", "invocation_idx": 0,
+            "checksum": 42, "checksum_stable": true, "valid": true, "iter_ns": [200_000.0, 200_000.0, 200_000.0]
+        });
+        let r_on = json!({
+            "kind": "steady", "benchmark": "matmul", "origin": "own", "language": "oxiscript",
+            "engine": "oxiscript-w2c2-fuel", "track": "base", "n": 12, "runtime_mode": "linked", "invocation_idx": 0,
+            "checksum": 42, "checksum_stable": true, "fuel": 12345, "fuel_stable": true, "valid": true, "iter_ns": [220_000.0, 220_000.0, 220_000.0]
+        });
+        std::fs::write(dir.join("raw.jsonl"), format!("{r_rust}\n{r_off}\n{r_on}\n")).unwrap();
+        analyze(&dir).unwrap();
+        let report = std::fs::read_to_string(dir.join("report.md")).unwrap();
+        assert!(report.contains("oxiscript-w2c2"), "{report}");
+        assert!(report.contains("oxiscript-w2c2-fuel"), "{report}");
+        assert!(report.contains("12345"), "{report}");
+        assert!(report.contains("## Cost of native fuel metering (D-50, w2c2)"), "{report}");
+        assert!(report.contains("1.100x"), "{report}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
