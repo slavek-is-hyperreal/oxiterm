@@ -30,8 +30,10 @@ scripts/boards/run-esp32.sh suite        # smoke program (one run per trap) + th
   package (hash equal to the SHA256 field of the bookworm `Packages` index; trixie moved the static binaries into a dynamic package),
   `-cpu arm1176`, so an ARMv7-only instruction is a SIGILL. The built executables are `ELF32 ARM`, `Tag_CPU_arch: v6KZ`, `Tag_FP_arch: VFPv2`.
 * **Rust host library:** `oxiscript-native-host` for `arm-unknown-linux-gnueabihf` (the Rust target is ARMv6 + VFPv2), linked by `arm-cc.sh`.
-* **No new test code.** `oxiscript-native` got one hook: `OXI_NATIVE_RUNNER` (a command that runs the executable; `run_native` calls it
-  with the executable first) and `OXI_NATIVE_TIMEOUT_SCALE` (multiplies the wall-clock timeout of the driver). With
+* **No new test code.** `oxiscript-native` got one hook: `OXI_NATIVE_RUNNER` (a command that runs the executable, with the executable
+  first) and `OXI_NATIVE_TIMEOUT_SCALE` (an integer 1..=1000 that multiplies the wall-clock timeout of the driver). Since the 8.2b
+  BAD ACTOR round 2 (BA-2b2r2-05) the library does not read them itself: they are `Script::runner` / `Script::timeout_scale`, filled
+  from the environment only by `Script::with_board_env()`, which the `oxi-native` command line and the `differential.rs` harness call. With
   `OXI_CC`, `OXI_NATIVE_HOST_LIB`, `OXI_NATIVE_RUNNER` set (`scripts/boards/armv6-env.sh`) the existing `differential.rs` compares, line
   for line, the transcript of the ARMv6 executable under qemu with the wasmi reference of the real `oxiscript-runtime` on the PC.
 * **Result (2026-12-09), `scripts/boards/run-armv6.sh suite`:** 13 of 13 tests pass.

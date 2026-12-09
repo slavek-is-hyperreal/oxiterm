@@ -8,7 +8,7 @@
  *         [--allow-unlimited] [--limits-mode refuse|grant-less|grant] [--ignore-limits]
  *         [--report-fuel] [--call NAME [TY:VAL ...]]... [--deinit]
  *         instantiate, resolve @limits, oxi_init, call exports, print the transcript.
- *   bench [--max-pages N] [--timeout-ms N] EXPORT N WARMUP ITERS MIN_ITER_MS
+ *   bench [--max-pages N] [--timeout-ms N] [--fuel-mode on|off] EXPORT N WARMUP ITERS MIN_ITER_MS
  *         the measuring loop of oxiperf's child.rs (cold call, warm-up, timed iterations of
  *         inner_reps calls; a fresh instance, untimed, before every call); one JSON line.
  *
@@ -30,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/time.h>
 #include <time.h>
 #include <pthread.h>
@@ -145,10 +146,36 @@ static void on_fault(int sig, siginfo_t* si, void* uc) {
     _exit(126);
 }
 
+/* BA-2b2r2-04: an inherited `ulimit -s unlimited` let a runaway recursion of a fuel=off build grow the C stack
+ * to gigabytes (outside --max-pages) before the guard fired. Only an infinite soft limit is lowered; a finite
+ * one the operator chose is kept. Must run before find_stack: glibc derives the main thread's stack bounds from
+ * the limit, and the kernel checks it on every stack growth. */
+#define OXI_STACK_CAP ((rlim_t)64 << 20)
+static void clamp_stack(void) {
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur == RLIM_INFINITY) {
+        rl.rlim_cur = OXI_STACK_CAP;
+        if (setrlimit(RLIMIT_STACK, &rl) == 0) {
+            static const char msg[] = "oxinative: unlimited stack size inherited; the C stack is capped at 64 MiB\n";
+            if (write(2, msg, sizeof msg - 1) < 0) { /* nothing to do */ }
+        }
+    }
+}
+
 static void install_signals(long timeout_ms) {
     static char altstack[1 << 16];
     stack_t ss;
     struct sigaction sa;
+    sigset_t unblock;
+    /* BA-2b2r2-03: the signal mask survives exec. A launcher that blocks SIGALRM (a server that handles signals
+     * on one thread, `sigprocmask` before `exec`) disabled the wall clock, the only bound of a fuel=off build
+     * and of granted unlimited fuel; blocked SIGSEGV/SIGBUS turned exit 125 into a plain kill. */
+    sigemptyset(&unblock);
+    sigaddset(&unblock, SIGALRM);
+    sigaddset(&unblock, SIGSEGV);
+    sigaddset(&unblock, SIGBUS);
+    sigprocmask(SIG_UNBLOCK, &unblock, NULL);
+    clamp_stack();
     ss.ss_sp = altstack;
     ss.ss_size = sizeof altstack;
     ss.ss_flags = 0;
@@ -162,7 +189,8 @@ static void install_signals(long timeout_ms) {
     sigaction(SIGBUS, &sa, NULL);
     if (timeout_ms > 0) {
         struct itimerval it;
-        sa.sa_flags = 0;
+        /* on the alternate stack: an alarm that lands on a nearly exhausted C stack must still end in 124, not 125 */
+        sa.sa_flags = SA_ONSTACK;
         sa.sa_handler = on_alarm;
         sigaction(SIGALRM, &sa, NULL);
         it.it_interval.tv_sec = 0;
@@ -709,8 +737,13 @@ static int bench_mode(int argc, char** argv) {
         if (lr == 1) return usage_error("unknown option", argv[pos]);
         pos++;
     }
+    /* BA-2b2r2-07: a measurement says which mode it measured; the artifact must agree */
+    if (opts.req_fuel_mode >= 0 && opts.req_fuel_mode != (int)oxi_fuel_enabled) {
+        fprintf(stderr, "oxinative: executable was built with fuel=%s; refusing --fuel-mode %s\n", oxi_fuel_enabled ? "on" : "off", opts.req_fuel_mode ? "on" : "off");
+        return 2;
+    }
     if (argc - pos != 5) {
-        fputs("usage: bench [--max-pages N] [--timeout-ms N] EXPORT N WARMUP ITERS MIN_ITER_MS\n", stderr);
+        fputs("usage: bench [--max-pages N] [--timeout-ms N] [--fuel-mode on|off] EXPORT N WARMUP ITERS MIN_ITER_MS\n", stderr);
         return 2;
     }
     name = argv[pos];
@@ -779,7 +812,7 @@ int main(int argc, char** argv) {
     if (argc >= 2 && strcmp(argv[1], "run") == 0) return run_mode(argc, argv);
     if (argc >= 2 && strcmp(argv[1], "bench") == 0) return bench_mode(argc, argv);
     fputs("usage: <exe> run [--max-pages N] [--timeout-ms N] [--call NAME [TY:VAL ...]]... [--deinit]\n"
-          "       <exe> bench [--max-pages N] [--timeout-ms N] EXPORT N WARMUP ITERS MIN_ITER_MS\n",
+          "       <exe> bench [--max-pages N] [--timeout-ms N] [--fuel-mode on|off] EXPORT N WARMUP ITERS MIN_ITER_MS\n",
           stderr);
     return 2;
 }

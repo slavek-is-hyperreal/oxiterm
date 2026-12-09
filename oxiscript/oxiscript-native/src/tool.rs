@@ -526,6 +526,7 @@ pub fn build_exe(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<Native
 /// a build that globs `*.c` never picks up a stale `oxi_N.c` of another `--split`; a symlink under one of those names is refused.
 pub fn emit_c(tc: &Toolchain, wasm: &[u8], o: &BuildOptions, dir: &Path) -> Result<(), String> {
     let (effective_wasm, info) = prepare(wasm, o)?;
+    check_out_dir(dir)?;
     clear_generated(dir)?;
     emit_in(tc, &effective_wasm, &info, o, dir)
 }
@@ -536,6 +537,24 @@ fn is_generated_name(name: &str) -> bool {
     // w2c2's split files are `<prefix>.s<10 digits>.c`
     let split_part = name.strip_suffix(".c").and_then(|n| n.rsplit_once(".s")).is_some_and(|(p, d)| !p.is_empty() && d.len() == 10 && d.bytes().all(|b| b.is_ascii_digit()));
     split_part || name == format!("{stem}.wasm") || name == format!("{stem}.c") || name == format!("{stem}.h") || name == format!("{stem}_glue.c") || name == "oxihost.c" || name == "oxihost.h"
+}
+
+/// The output directory of `emit_c` must be ours and not world-writable (BA-2b2r2-02): otherwise another user
+/// could swap a generated file for a symlink between the clean-up and the writes. A symlink to a directory is fine.
+fn check_out_dir(dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let m = std::fs::metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if !m.is_dir() {
+        return Err(format!("{} is not a directory", dir.display()));
+    }
+    if m.uid() != euid() {
+        return Err(format!("{} is owned by uid {}, not by this user", dir.display(), m.uid()));
+    }
+    let mode = m.permissions().mode() & 0o777;
+    if mode & 0o002 != 0 {
+        return Err(format!("{} is world-writable (mode {mode:o}); refusing to write C sources there", dir.display()));
+    }
+    Ok(())
 }
 
 fn clear_generated(dir: &Path) -> Result<(), String> {

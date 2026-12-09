@@ -129,6 +129,8 @@ fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
     }
     if cmd == "run" {
         script.fuel_mode = Some(opts.fuel);
+        // the command line opts in to the board simulators' OXI_NATIVE_RUNNER / OXI_NATIVE_TIMEOUT_SCALE (BA-2b2r2-05)
+        script = script.with_board_env()?;
     }
     Ok(ParsedArgs { cmd, file, opts, script, out, diff })
 }

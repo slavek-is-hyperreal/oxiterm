@@ -6,8 +6,14 @@
 //! Needs the w2c2 toolchain (`scripts/w2c2/fetch.sh`, `OXI_W2C2_SRC`). Without it the tests SKIP
 //! loudly; a skip is not gate evidence. `OXI_REQUIRE_W2C2=1` turns a missing toolchain into a failure.
 
-use oxiscript_native::{build_exe, compare, run_native, run_reference, Arg, BuildOptions, Call, NativeExe, Script, Toolchain};
+use oxiscript_native::{build_exe, compare, run_reference, Arg, BuildOptions, Call, NativeExe, Script, Toolchain};
 use std::sync::Mutex;
+
+/// The board simulators run this suite through `OXI_NATIVE_RUNNER` / `OXI_NATIVE_TIMEOUT_SCALE` (scripts/boards/run-armv6.sh):
+/// the harness opts in explicitly, the library never reads them.
+fn run_native(exe: &std::path::Path, s: &Script) -> Result<oxiscript_native::NativeRun, String> {
+    oxiscript_native::run_native(exe, &s.clone().with_board_env()?)
+}
 
 static BUILD_LOCK: Mutex<()> = Mutex::new(());
 

@@ -230,7 +230,9 @@ fn spawn(cfg: &Config, exe: &Path, e: Engine, w: &Workload, n: i32, art: &Artifa
                 _ => &art.w2c2_unchecked_bin,
             };
             // same memory ceiling as `child::Wasmi` (8192 pages); --timeout-ms 900000 ceiling (and D-48 fuel on W2c2Fuel)
-            let mut a = vec!["bench".to_string(), "--max-pages".into(), "8192".into(), "--timeout-ms".into(), "900000".into(), "run".into()];
+            // BA-2b2r2-07: the driver refuses an executable whose fuel mode is not the one this row reports
+            let mode = if e == Engine::W2c2Fuel { "on" } else { "off" };
+            let mut a = vec!["bench".to_string(), "--max-pages".into(), "8192".into(), "--timeout-ms".into(), "900000".into(), "--fuel-mode".into(), mode.into(), "run".into()];
             nums(&mut a);
             child_cmd(cfg, &exe_path.as_ref().ok_or("no w2c2 binary")?.display().to_string(), a)
         }
