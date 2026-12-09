@@ -717,6 +717,7 @@ fn inspect_cargo_metadata(
     spec: &str,
 ) -> Result<CrateAudit, String> {
     let out = Command::new("cargo")
+        .current_dir(cargo_cwd())
         .arg("metadata")
         .arg("--manifest-path")
         .arg(crate_dir.join("Cargo.toml"))
@@ -1898,6 +1899,79 @@ fn generate_inline_crate_src(
     (src, map)
 }
 
+/// The working directory of every `cargo` the toolchain starts (BA-8N3-04). Cargo reads
+/// `.cargo/config.toml` from the working directory and all its parents, so the project directory
+/// (whose config could set `build.rustc-wrapper`, `build.rustc`, `[source]` replacement or `[env]`)
+/// and a shared temporary directory (`/tmp/.cargo/config.toml`, writable by any local user) must
+/// never be it. The home directory's parents are system directories; its own `.cargo` is the user's.
+fn cargo_cwd() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|h| h.is_absolute() && h.is_dir())
+        .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// The effective user id, without a libc dependency: the owner of a file this process creates.
+#[cfg(unix)]
+fn current_uid(base: &Path) -> Result<u32, String> {
+    use std::os::unix::fs::MetadataExt;
+    if let Ok(md) = fs::metadata("/proc/self") {
+        return Ok(md.uid());
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let probe = base.join(format!(".oxi-uid-probe-{}-{nanos}", std::process::id()));
+    let f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+        .map_err(|e| format!("cannot determine the user id for the Rust build cache: {e}"))?;
+    let uid = f.metadata().map(|m| m.uid());
+    drop(f);
+    let _ = fs::remove_file(&probe);
+    uid.map_err(|e| format!("cannot determine the user id for the Rust build cache: {e}"))
+}
+
+/// The Rust build cache root (BA-8N3-02): a directory private to this user under the temporary
+/// directory (`TMPDIR`). A fixed shared name (`/tmp/oxi-rust-cache`) let another local user create it
+/// first and then plant symlinks (the generated files are written through them) or replace cached
+/// build-script binaries in the shared target directory, which cargo runs natively as the builder.
+/// The directory is created with mode 0700; an existing one must be a real directory owned by this
+/// user with no group or other permissions, or the build is refused.
+pub(crate) fn rust_cache_root() -> Result<PathBuf, String> {
+    let base = std::env::temp_dir();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+        let uid = current_uid(&base)?;
+        let root = base.join(format!("oxi-rust-cache-{uid}"));
+        match fs::DirBuilder::new().mode(0o700).create(&root) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => {
+                return Err(format!("cannot create the Rust build cache `{}`: {e}", root.display()));
+            }
+        }
+        let md = fs::symlink_metadata(&root)
+            .map_err(|e| format!("cannot inspect the Rust build cache `{}`: {e}", root.display()))?;
+        if !md.file_type().is_dir() || md.uid() != uid || md.permissions().mode() & 0o077 != 0 {
+            return Err(format!(
+                "the Rust build cache `{}` is not a private directory of this user (it must be a real directory owned by uid {uid} with mode 0700); remove it, or set TMPDIR to a private directory",
+                root.display()
+            ));
+        }
+        Ok(root)
+    }
+    #[cfg(not(unix))]
+    {
+        let root = base.join("oxi-rust-cache");
+        fs::create_dir_all(&root)
+            .map_err(|e| format!("cannot create the Rust build cache `{}`: {e}", root.display()))?;
+        Ok(root)
+    }
+}
+
 fn materialize_vendor(vendor_dir: &Path, bundled_features: &[String]) -> Result<(), String> {
     let rc_dir = vendor_dir.join("oxiscript-rc");
     write_if_changed(&rc_dir.join("Cargo.toml"), &strip_dev_deps(RC_CARGO_TOML))?;
@@ -2001,16 +2075,33 @@ pub fn check_or_build(
     }
     let build_key = fnv1a_64_bytes(&hash_inputs);
 
-    let cache_root = std::env::temp_dir().join("oxi-rust-cache");
-    let ws_dir = cache_root.join(format!("ws_{build_key}"));
-    let target_dir = cache_root.join("target");
-
     let wrap_err = |msg: String| {
         let fallback_file = inline_fns
             .first()
             .map_or_else(|| "main.oxs".to_string(), |f| f.file_display.clone());
         (vec![simple_diag(&fallback_file, msg)], extra_sources.clone())
     };
+
+    if let Some(d) = refuse_host_reads_in_inline(inline_fns, oxs_sources) {
+        return Err((d, extra_sources));
+    }
+
+    let cache_root = rust_cache_root().map_err(wrap_err)?;
+    let ws_dir = cache_root.join(format!("ws_{build_key}"));
+    let target_dir = cache_root.join("target");
+    // BA-8N3-03: every build shares `target_dir`, and the bridge lands at one fixed path in it. Hold an
+    // exclusive lock from writing the workspace until the built module is read, so a concurrent build
+    // (another `oxi` or a parallel test) cannot overwrite it in between and hand this program its bridge.
+    let lock_path = cache_root.join("build.lock");
+    let build_lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|e| wrap_err(format!("cannot open `{}`: {e}", lock_path.display())))?;
+    build_lock
+        .lock()
+        .map_err(|e| wrap_err(format!("cannot lock `{}`: {e}", lock_path.display())))?;
 
     materialize_vendor(&ws_dir.join("vendor"), bundled_features).map_err(wrap_err)?;
 
@@ -2019,27 +2110,34 @@ pub fn check_or_build(
         let mut inline_cargo = String::from(
             "[package]\nname = \"oxiscript-inline-rust\"\nversion = \"0.0.1\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\n",
         );
+        // BA-8N3-12: `json` + `serde_json` (or `miniz` + `miniz_oxide`) name the same dependency; one line each
+        let mut inline_deps: Vec<&str> = Vec::new();
         for b in bundled_features {
             match b.as_str() {
-                "miniz" | "miniz_oxide" => inline_cargo.push_str("miniz_oxide = { version = \"0.8\", default-features = false, features = [\"with-alloc\"] }\n"),
-                "regex" => inline_cargo.push_str("regex = { version = \"1.13\", default-features = false, features = [\"unicode\", \"perf\"] }\n"),
-                "json" => inline_cargo.push_str("serde_json = { version = \"1\", default-features = false, features = [\"alloc\"] }\n"),
+                "miniz" | "miniz_oxide" => inline_deps.push("miniz_oxide = { version = \"0.8\", default-features = false, features = [\"with-alloc\"] }\n"),
+                "regex" => inline_deps.push("regex = { version = \"1.13\", default-features = false, features = [\"unicode\", \"perf\"] }\n"),
+                "json" => inline_deps.push("serde_json = { version = \"1\", default-features = false, features = [\"alloc\"] }\n"),
                 "serde_json" => {
-                    inline_cargo.push_str("serde_json = { version = \"1\", default-features = false, features = [\"alloc\"] }\n");
-                    inline_cargo.push_str("serde = { version = \"1\", default-features = false, features = [\"derive\", \"alloc\"] }\n");
+                    inline_deps.push("serde_json = { version = \"1\", default-features = false, features = [\"alloc\"] }\n");
+                    inline_deps.push("serde = { version = \"1\", default-features = false, features = [\"derive\", \"alloc\"] }\n");
                 }
-                "jiff" => inline_cargo.push_str("jiff = { version = \"0.2\", default-features = false, features = [\"alloc\", \"tzdb-bundle-always\"] }\n"),
-                "image" => inline_cargo.push_str("image = { version = \"0.25\", default-features = false, features = [\"png\", \"jpeg\", \"gif\", \"bmp\"] }\n"),
-                "glam" => inline_cargo.push_str("glam = { version = \"0.29\", default-features = false, features = [\"nostd-libm\"] }\n"),
-                "unicode_segmentation" => inline_cargo.push_str("unicode-segmentation = \"1.13\"\n"),
-                "semver" => inline_cargo.push_str("semver = { version = \"1.0\", default-features = false }\n"),
-                "base64" => inline_cargo.push_str("base64 = { version = \"0.22\", default-features = false, features = [\"alloc\"] }\n"),
-                "hex" => inline_cargo.push_str("hex = { version = \"0.4\", default-features = false, features = [\"alloc\"] }\n"),
-                "sha2" => inline_cargo.push_str("sha2 = { version = \"0.10\", default-features = false }\n"),
-                "crc32fast" => inline_cargo.push_str("crc32fast = { version = \"1.5\", default-features = false }\n"),
-                "url" => inline_cargo.push_str("url = { version = \"2.5\", default-features = false }\n"),
+                "jiff" => inline_deps.push("jiff = { version = \"0.2\", default-features = false, features = [\"alloc\", \"tzdb-bundle-always\"] }\n"),
+                "image" => inline_deps.push("image = { version = \"0.25\", default-features = false, features = [\"png\", \"jpeg\", \"gif\", \"bmp\"] }\n"),
+                "glam" => inline_deps.push("glam = { version = \"0.29\", default-features = false, features = [\"nostd-libm\"] }\n"),
+                "unicode_segmentation" => inline_deps.push("unicode-segmentation = \"1.13\"\n"),
+                "semver" => inline_deps.push("semver = { version = \"1.0\", default-features = false }\n"),
+                "base64" => inline_deps.push("base64 = { version = \"0.22\", default-features = false, features = [\"alloc\"] }\n"),
+                "hex" => inline_deps.push("hex = { version = \"0.4\", default-features = false, features = [\"alloc\"] }\n"),
+                "sha2" => inline_deps.push("sha2 = { version = \"0.10\", default-features = false }\n"),
+                "crc32fast" => inline_deps.push("crc32fast = { version = \"1.5\", default-features = false }\n"),
+                "url" => inline_deps.push("url = { version = \"2.5\", default-features = false }\n"),
                 _ => {}
             }
+        }
+        inline_deps.sort_unstable();
+        inline_deps.dedup();
+        for line in inline_deps {
+            inline_cargo.push_str(line);
         }
         for lc in local_crates {
             let p_slash = lc.dir.slash();
@@ -2186,6 +2284,7 @@ pub fn check_or_build(
             .env("CARGO_PROFILE_RELEASE_STRIP", "symbols");
     }
     let out = cmd
+        .current_dir(cargo_cwd())
         .arg("--manifest-path")
         .arg(ws_dir.join("Cargo.toml"))
         .arg("--target-dir")
@@ -2210,10 +2309,17 @@ pub fn check_or_build(
         });
     }
 
+    if !inline_fns.is_empty() {
+        if let Some(why) = inline_dep_info_violation(&out.stdout, &ws_dir) {
+            return Err(wrap_err(why));
+        }
+    }
+
     if build_wasm {
         let wasm_path = target_dir.join("wasm32-unknown-unknown/release/oxiscript_user_bridge.wasm");
         let mut wasm = fs::read(&wasm_path)
             .map_err(|e| wrap_err(format!("cannot read compiled bridge `{}`: {e}", wasm_path.display())))?;
+        drop(build_lock);
         scrub_precompiled_rustc_paths(&mut wasm);
         Ok((Some(CustomRuntime { wasm, exports }), extra_sources))
     } else {
@@ -2448,6 +2554,11 @@ fn parse_cargo_error_output(
                 });
                 continue;
             }
+            // BA-8N3-05: a primary span in a file that belongs to neither the inline block nor the project is
+            // what a smuggled `#[path = "/etc/..."] mod m;` produces; its message would quote that file
+            if !inline_map.is_empty() && !fname.is_empty() {
+                text = "rustc reported an error in a file outside this program and its crates (the message is not shown, as it may quote that file); an inline `rust function` may only use its own code and opted-in crates".to_string();
+            }
         }
 
         let fallback = inline_map
@@ -2459,7 +2570,16 @@ fn parse_cargo_error_output(
     }
 
     if diags.is_empty() {
-        let stderr_str = String::from_utf8_lossy(stderr).trim().to_string();
+        // the private cache path is no business of the diagnostics (JSON output, logs)
+        let mut stderr_str = String::from_utf8_lossy(stderr).trim().to_string();
+        for (from, to) in [
+            (ws_dir.to_string_lossy().into_owned(), "<rust-build>".to_string()),
+            (canon_root.to_string_lossy().into_owned(), ".".to_string()),
+        ] {
+            if !from.is_empty() {
+                stderr_str = stderr_str.replace(&from, &to);
+            }
+        }
         if !stderr_str.is_empty() {
             let fallback = oxs_sources
                 .keys()
@@ -2522,6 +2642,172 @@ fn map_inline_span(
         },
         fixes: Vec::new(),
     })
+}
+
+/// Macros that read the building machine at compile time: a file (`include*!`) or an environment
+/// variable (`env!`, `option_env!`).
+const HOST_READ_MACROS: &[&str] = &["include", "include_str", "include_bytes", "option_env", "env"];
+
+/// BA-8N3-05: an inline `rust function` is advertised as code that does nothing on the building
+/// machine (`#![forbid(unsafe_code)]`, no build script, no proc-macro). `include_str!("/home/u/.ssh/id_rsa")`,
+/// `env!("TOKEN")` and `#[path = "/abs/file.rs"] mod m;` would still read any file or variable the
+/// builder can read and bake it into the module. Refuse them (also when the name is passed to a
+/// `macro_rules!` helper, which is how `m!(include_str)` would hide the call).
+fn refuse_host_reads_in_inline(
+    inline_fns: &[InlineRustFn],
+    oxs_sources: &HashMap<String, crate::project::SourceFile>,
+) -> Option<Vec<Diag>> {
+    use proc_macro2::{Delimiter, TokenStream, TokenTree};
+
+    fn ident_name(i: &proc_macro2::Ident) -> String {
+        let s = i.to_string();
+        s.strip_prefix("r#").map_or(s.clone(), str::to_string)
+    }
+    fn is_colon(t: Option<&TokenTree>) -> bool {
+        matches!(t, Some(TokenTree::Punct(p)) if p.as_char() == ':')
+    }
+    fn walk(ts: TokenStream, hits: &mut Vec<(proc_macro2::Span, String)>) {
+        let toks: Vec<TokenTree> = ts.into_iter().collect();
+        for (k, t) in toks.iter().enumerate() {
+            match t {
+                TokenTree::Ident(id) => {
+                    let name = ident_name(id);
+                    if !HOST_READ_MACROS.contains(&name.as_str()) {
+                        continue;
+                    }
+                    let bang = matches!(toks.get(k + 1), Some(TokenTree::Punct(p)) if p.as_char() == '!');
+                    // `env` is also a path segment (`std::env::var`): allowed there
+                    let in_path = is_colon(toks.get(k + 1)) || (k > 0 && is_colon(toks.get(k - 1)));
+                    if name == "env" && !bang && in_path {
+                        continue;
+                    }
+                    hits.push((id.span(), format!("`{name}`")));
+                }
+                TokenTree::Punct(p) if p.as_char() == '#' => {
+                    let mut j = k + 1;
+                    if matches!(toks.get(j), Some(TokenTree::Punct(q)) if q.as_char() == '!') {
+                        j += 1;
+                    }
+                    if let Some(TokenTree::Group(g)) = toks.get(j) {
+                        if g.delimiter() == Delimiter::Bracket && attr_has_path(g.stream()) {
+                            hits.push((g.span(), "the `path` attribute".to_string()));
+                        }
+                    }
+                }
+                TokenTree::Group(g) => walk(g.stream(), hits),
+                _ => {}
+            }
+        }
+    }
+    fn attr_has_path(ts: TokenStream) -> bool {
+        let toks: Vec<TokenTree> = ts.into_iter().collect();
+        toks.iter().enumerate().any(|(k, t)| match t {
+            TokenTree::Ident(id) => {
+                ident_name(id) == "path"
+                    && matches!(toks.get(k + 1), Some(TokenTree::Punct(p)) if p.as_char() == '=')
+            }
+            TokenTree::Group(g) => attr_has_path(g.stream()),
+            _ => false,
+        })
+    }
+
+    let mut diags = Vec::new();
+    for f in inline_fns {
+        let Ok(ts) = f.body_code.parse::<TokenStream>() else {
+            continue; // rustc reports the syntax error with its own mapping
+        };
+        let mut hits = Vec::new();
+        walk(ts, &mut hits);
+        for (span, what) in hits {
+            // the body is ASCII (OXS-E0018), so columns are bytes
+            let lc = span.start();
+            let off: usize = f
+                .body_code
+                .split_inclusive('\n')
+                .take(lc.line.saturating_sub(1))
+                .map(str::len)
+                .sum::<usize>()
+                + lc.column;
+            let lo = f.body_span.lo + 1 + off as u32;
+            let hi = lo + what.trim_matches('`').len().min(64) as u32;
+            let pos_at = |b: u32| -> Pos {
+                oxs_sources.get(&f.file_display).map_or(
+                    Pos { byte: b, line: 1, col: 1, utf16: 1 },
+                    |sf| {
+                        let (line, col, utf16) = sf.pos(b);
+                        Pos { byte: b, line, col, utf16 }
+                    },
+                )
+            };
+            diags.push(Diag {
+                code: "OXS-E0414".to_string(),
+                severity: "error",
+                message: format!(
+                    "in `rust function {}`: {what} reads files or environment variables of the building machine at compile time, which an inline `rust function` may not do; pass the data in as a parameter (or move the code into a local crate, whose notice says what it runs)",
+                    f.fn_name
+                ),
+                file: f.file_display.clone(),
+                range: Range { start: pos_at(lo), end: pos_at(hi) },
+                fixes: Vec::new(),
+            });
+        }
+    }
+    (!diags.is_empty()).then_some(diags)
+}
+
+/// BA-8N3-05, the complete check: rustc's dep-info of the inline crate lists every file it read and every
+/// environment variable `env!` / `option_env!` looked at, whatever macro produced the read (the token filter
+/// above misses a `path` attribute assembled by `macro_rules!` from forwarded tokens). The inline crate may
+/// depend on its own `src/lib.rs` only. Returns the refusal text.
+fn inline_dep_info_violation(cargo_stdout: &[u8], ws_dir: &Path) -> Option<String> {
+    let inline_src = fs::canonicalize(ws_dir.join("inline/src")).unwrap_or_else(|_| ws_dir.join("inline/src"));
+    let mut found_dep_info = false;
+    for line in String::from_utf8_lossy(cargo_stdout).lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if v.get("reason").and_then(serde_json::Value::as_str) != Some("compiler-artifact")
+            || v.pointer("/target/name").and_then(serde_json::Value::as_str) != Some("oxiscript_inline_rust")
+        {
+            continue;
+        }
+        let files = v.get("filenames").and_then(serde_json::Value::as_array).map_or(&[][..], Vec::as_slice);
+        for f in files.iter().filter_map(serde_json::Value::as_str) {
+            let p = Path::new(f);
+            let Some(stem) = p.file_stem().and_then(|x| x.to_str()) else { continue };
+            let d = p.with_file_name(format!("{}.d", stem.strip_prefix("lib").unwrap_or(stem)));
+            let Ok(text) = fs::read_to_string(&d) else { continue };
+            found_dep_info = true;
+            for l in text.lines() {
+                if let Some(rest) = l.strip_prefix("# env-dep:") {
+                    let name = rest.split('=').next().unwrap_or(rest);
+                    return Some(format!(
+                        "an inline `rust function` read the environment variable `{name}` of the building machine at compile time (`env!` / `option_env!`, possibly through a macro); pass the value in as a parameter"
+                    ));
+                }
+                if l.starts_with('#') || l.trim().is_empty() {
+                    continue;
+                }
+                let Some((_, deps)) = l.split_once(": ") else { continue };
+                for dep in deps.split_whitespace() {
+                    // rustc runs in the workspace root, so its own sources are listed relative to it
+                    let dp = if Path::new(dep).is_absolute() { PathBuf::from(dep) } else { ws_dir.join(dep) };
+                    let ok = dp.starts_with("/oxi-bridge/inline/src")
+                        || fs::canonicalize(&dp).is_ok_and(|c| c.starts_with(&inline_src));
+                    if !ok {
+                        return Some(
+                            "an inline `rust function` made the compiler read a file outside the block (`include*!` or a `#[path]` module, possibly built by a macro); pass the data in as a parameter or move the code into a local crate".to_string(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    if found_dep_info {
+        None
+    } else {
+        Some("cannot verify what the inline `rust function` crate read at compile time (no dep-info from cargo); refusing to link it".to_string())
+    }
 }
 
 /// Format trust-model detail lines for local crates and `"inline"`.

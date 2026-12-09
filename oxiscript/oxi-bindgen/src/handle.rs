@@ -1,6 +1,7 @@
 //! Generational, borrow-checked object handle table (`HandleTable<T>`) for Rust objects
 //! exposed to OxiScript as RC-managed `class`es with `deinit(): void`.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 
@@ -8,7 +9,9 @@ use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 struct Slot<T> {
-    val: Option<T>,
+    /// Boxed so the value's address is stable while Rust holds `&T` / `&mut T` across a
+    /// callback that grows `slots` (BA-8N3-01: an inline `Option<T>` moved on reallocation).
+    val: Option<Box<T>>,
     gen: u16,
     /// `0` = unborrowed, `> 0` = active shared borrows, `-1` = active mutable borrow.
     borrows: i32,
@@ -102,7 +105,7 @@ impl<T> HandleTable<T> {
         self.with_lock(|inner| {
             for (i, slot) in inner.slots.iter_mut().enumerate() {
                 if slot.val.is_none() && slot.borrows == 0 {
-                    slot.val = Some(v);
+                    slot.val = Some(Box::new(v));
                     slot.drop_pending = false;
                     inner.live += 1;
                     return ((i32::from(slot.gen)) << 16) | ((i as i32) + 1);
@@ -112,7 +115,7 @@ impl<T> HandleTable<T> {
             assert!(idx < 65535, "oxi-bindgen: handle table full");
             let gen = 1u16;
             inner.slots.push(Slot {
-                val: Some(v),
+                val: Some(Box::new(v)),
                 gen,
                 borrows: 0,
                 drop_pending: false,
@@ -128,7 +131,7 @@ impl<T> HandleTable<T> {
         enum DropAction<T> {
             None,
             Deferred,
-            Dropped(Option<T>),
+            Dropped(Option<Box<T>>),
         }
         let Some((idx, gen)) = Self::decode(handle) else {
             return 0;
@@ -185,7 +188,7 @@ impl<T> HandleTable<T> {
             };
             assert!(slot.borrows >= 0, "oxi-bindgen: handle is already mutably borrowed");
             slot.borrows += 1;
-            core::ptr::from_ref::<T>(val)
+            core::ptr::from_ref::<T>(&**val)
         });
 
         struct Guard<'a, T> {
@@ -210,8 +213,9 @@ impl<T> HandleTable<T> {
             }
         }
         let _guard = Guard { table: self, idx };
-        // SAFETY: slot holds `val` pinned in `Option<T>` while `borrows != 0`, and `borrows > 0`
-        // prevents both `&mut` aliasing and early removal (`drop_pending` defers drop until Drop).
+        // SAFETY: `val` lives in its own heap box, so growing `slots` (a callback creating objects)
+        // does not move it; `borrows > 0` prevents both `&mut` aliasing and early removal
+        // (`drop_pending` defers the drop until the guard's Drop).
         f(unsafe { &*ptr })
     }
 
@@ -233,7 +237,7 @@ impl<T> HandleTable<T> {
             };
             assert!(slot.borrows == 0, "oxi-bindgen: re-entrant borrow of mutably borrowed handle");
             slot.borrows = -1;
-            core::ptr::from_mut::<T>(val)
+            core::ptr::from_mut::<T>(&mut **val)
         });
 
         struct Guard<'a, T> {
@@ -258,7 +262,8 @@ impl<T> HandleTable<T> {
             }
         }
         let _guard = Guard { table: self, idx };
-        // SAFETY: `borrows == -1` grants exclusive access and defers `drop_handle` until guard drop.
+        // SAFETY: the boxed value does not move when `slots` grows; `borrows == -1` grants exclusive
+        // access and defers `drop_handle` until guard drop.
         f(unsafe { &mut *ptr })
     }
 }
