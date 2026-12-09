@@ -1,6 +1,6 @@
 [package]
 name = "oxiscript-hostio"
-version = "0.0.6"
+version = "0.0.70"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Native-only host capabilities for OxiScript programs run by `oxi run` (stage 8.IO): host:clock@1, host:fs@1, host:proc@1 and host:net@1. Never linked into the playground, the browser bundle or OxiUI page scripts."
