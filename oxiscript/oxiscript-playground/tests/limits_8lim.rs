@@ -92,3 +92,61 @@ fn a_plain_program_still_loads_under_a_one_mib_operator_maximum() {
     assert!(r.stop.is_none(), "{:?}", r.stop);
     assert_eq!(r.lines[0].msg, "hello");
 }
+
+fn pad_wasm_over(base: &[u8], target_bytes: usize) -> Vec<u8> {
+    let mut out = base.to_vec();
+    if out.len() >= target_bytes {
+        return out;
+    }
+    let pad = target_bytes - out.len() + 32;
+    let mut sec = Vec::with_capacity(pad + 8);
+    let name = b"pad";
+    sec.push(name.len() as u8);
+    sec.extend_from_slice(name);
+    sec.resize(sec.len() + pad, 0);
+    out.push(0); // custom section id
+    let mut n = sec.len();
+    loop {
+        let mut b = (n & 0x7f) as u8;
+        n >>= 7;
+        if n != 0 {
+            b |= 0x80;
+        }
+        out.push(b);
+        if n == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(&sec);
+    out
+}
+
+#[test]
+fn playground_defaults_to_8_mib_ceiling_and_can_be_disabled_or_raised() {
+    use oxiscript_playground::run::{compile, run_wasm_cfg, RunConfig, DEFAULT_MAX_MODULE_BYTES, PLAYGROUND_TARGET};
+    assert_eq!(DEFAULT_MAX_MODULE_BYTES, 8 << 20);
+    let small = compile(&prog("", HELLO)).unwrap();
+    let big = pad_wasm_over(&small, (8 << 20) + 1024);
+
+    // Default playground config rejects > 8 MiB with OXS-E0409 naming the playground and its switch.
+    let cfg = RunConfig::new(DEFAULT_FUEL, PLAYGROUND_TARGET);
+    assert_eq!(cfg.max_module_bytes, Some(8 << 20));
+    let r = run_wasm_cfg(&big, &cfg);
+    let stop = r.stop.as_ref().expect("must reject > 8 MiB");
+    assert_eq!(stop.code, "OXS-E0409");
+    assert!(stop.detail.contains("playground") && stop.detail.contains("max_module_bytes"), "{}", stop.detail);
+
+    // Turning the limit off (`None`) accepts the same > 8 MiB module.
+    let mut off = RunConfig::new(DEFAULT_FUEL, PLAYGROUND_TARGET);
+    off.max_module_bytes = None;
+    let r_off = run_wasm_cfg(&big, &off);
+    assert!(r_off.stop.is_none(), "{:?}", r_off.stop);
+    assert_eq!(r_off.lines[0].msg, "hello");
+
+    // Raising the limit above the module size accepts it too.
+    let mut raised = RunConfig::new(DEFAULT_FUEL, PLAYGROUND_TARGET);
+    raised.max_module_bytes = Some(16 << 20);
+    let r_raised = run_wasm_cfg(&big, &raised);
+    assert!(r_raised.stop.is_none(), "{:?}", r_raised.stop);
+    assert_eq!(r_raised.lines[0].msg, "hello");
+}

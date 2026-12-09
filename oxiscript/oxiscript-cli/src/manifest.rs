@@ -148,7 +148,7 @@ pub fn parse_table(t: &toml::Table) -> Result<Option<LimitsRequest>, String> {
             toml::Value::Array(_) => RawValue::Other("an array"),
             toml::Value::Table(_) => RawValue::Other("a table"),
         };
-        r.set(k, &raw).map_err(|e| format!("OXS-E0430: [limits]: {e}"))?;
+        r.set_manifest_key(k, &raw).map_err(|e| format!("OXS-E0430: [limits]: {e}"))?;
     }
     r.validate().map_err(|e| format!("OXS-E0430: [limits]: {e}"))?;
     Ok(Some(r).filter(|r| !r.is_empty()))

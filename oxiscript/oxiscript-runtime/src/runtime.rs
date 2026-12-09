@@ -86,6 +86,8 @@ struct HostInner {
     clock: Option<Clock>,
     /// The largest compilation target this host runs (docs/oxiscript/abi.md 3.6).
     max_target: Target,
+    /// Optional host identity and operator switch hint for `OXS-E0409` module-size refusals (D-61).
+    module_limit_hint: Option<String>,
 }
 
 /// A monotonic clock in microseconds, supplied by the embedder.
@@ -124,6 +126,9 @@ pub struct HostOptions {
     /// construction (nothing above the host's own limits is ever granted); it is not a way to honour
     /// operator intent, use `limits_policy` for that. Default false.
     pub ignore_limit_requests: bool,
+    /// Optional host description and operator switch shown in `OXS-E0409` when a module exceeds
+    /// [`Limits::max_module_bytes`] (D-61).
+    pub module_limit_hint: Option<String>,
 }
 
 /// See [`HostOptions::notice_sink`].
@@ -213,6 +218,7 @@ impl Host {
                 notice_sink: opts.notice_sink.clone(),
                 ignore_limit_requests: opts.ignore_limit_requests,
                 max_target: opts.max_target,
+                module_limit_hint: opts.module_limit_hint.clone(),
                 limits: Arc::new(limits),
                 providers: Mutex::new(Vec::new()),
                 live: AtomicUsize::new(0),
@@ -431,15 +437,23 @@ impl Instance {
         allowed_needs: Option<&[String]>,
     ) -> Result<Instance> {
         let limits = &host.limits;
-        if wasm.len() > limits.max_module_bytes {
-            return Err(Error::reject(
-                "OXS-E0409",
-                format!(
-                    "module is {} bytes, the limit is {}",
-                    wasm.len(),
-                    limits.max_module_bytes
-                ),
-            ));
+        if let Some(max) = limits.max_module_bytes {
+            if wasm.len() > max {
+                #[allow(clippy::cast_precision_loss)]
+                let mib = wasm.len() as f64 / 1_048_576.0;
+                #[allow(clippy::cast_precision_loss)]
+                let max_mib = max as f64 / 1_048_576.0;
+                let hint = host.module_limit_hint.as_deref().unwrap_or(
+                    "rejected by host; raise or unset `Limits::max_module_bytes` in the embedder configuration",
+                );
+                return Err(Error::reject(
+                    "OXS-E0409",
+                    format!(
+                        "module is {} bytes ({mib:.2} MiB), the limit is {max} bytes ({max_mib:.2} MiB) ({hint})",
+                        wasm.len(),
+                    ),
+                ));
+            }
         }
         let guard = Guard::acquire(host)?;
         let engine = Engine::new(&host.config);

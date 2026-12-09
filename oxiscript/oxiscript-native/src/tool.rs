@@ -126,6 +126,8 @@ pub struct BuildOptions {
     /// Cache root (default: `$TMPDIR/oxi-native-cache`, else `$XDG_CACHE_HOME`/`~/.cache` + `oxiscript/native`; never `/tmp`).
     /// Must be a real directory owned by this user; a world-writable one is refused, a group-writable one is set to 0700.
     pub cache_dir: Option<PathBuf>,
+    /// Optional host ceiling for input `.wasm` module size in bytes (`None` = disabled for local builds).
+    pub max_module_bytes: Option<usize>,
 }
 
 impl BuildOptions {
@@ -141,6 +143,7 @@ impl BuildOptions {
             split: DEFAULT_SPLIT,
             jobs: 3,
             cache_dir: None,
+            max_module_bytes: None,
         }
     }
 
@@ -166,6 +169,7 @@ impl BuildOptions {
             split: DEFAULT_SPLIT,
             jobs: 3,
             cache_dir: None,
+            max_module_bytes: None,
         }
     }
 }
@@ -175,7 +179,7 @@ impl Default for BuildOptions {
         let opt = std::env::var("OXI_NATIVE_CC_OPT").ok().and_then(|v| parse_cc_opt(&v)).unwrap_or_else(|| DEFAULT_CC_OPT.into());
         let lto = std::env::var("OXI_NATIVE_LTO").ok().and_then(|v| parse_lto(&v)).unwrap_or(DEFAULT_LTO);
         let split = std::env::var("OXI_NATIVE_SPLIT").ok().and_then(|v| parse_split(&v)).unwrap_or(DEFAULT_SPLIT);
-        BuildOptions { opt, lto, checks: true, fuel: false, allow_unchecked_untrusted: false, split, jobs: 3, cache_dir: None }
+        BuildOptions { opt, lto, checks: true, fuel: false, allow_unchecked_untrusted: false, split, jobs: 3, cache_dir: None, max_module_bytes: None }
     }
 }
 
@@ -215,13 +219,21 @@ fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
 /// module before any C is written, so the native path can never be laxer than wasmi. `oxi_init` runs under a
 /// fuel of 1 and stops at once: only a *rejection* counts. The memory ceiling is the module's own initial size
 /// (capped), so nothing big is allocated here.
-fn loader_preflight(wasm: &[u8], info: &inspect::ModuleInfo) -> Result<(), String> {
+fn loader_preflight(wasm: &[u8], info: &inspect::ModuleInfo, max_module_bytes: Option<usize>) -> Result<(), String> {
     use oxiscript_runtime::{Error, Grants, Host, HostOptions, Limits};
     if info.initial_pages > 8192 {
         return Err("OXS-E0409: initial memory above 8192 pages (512 MiB)".into());
     }
-    let limits = Limits { fuel_per_call: 1, max_memory_pages: info.initial_pages.max(1), max_module_bytes: 16 << 20, ..Limits::default() };
-    let host = Host::with_options(limits, HostOptions { max_target: oxiscript_abi::target::Target::Server, ignore_limit_requests: true, ..HostOptions::default() });
+    let limits = Limits { fuel_per_call: 1, max_memory_pages: info.initial_pages.max(1), max_module_bytes, ..Limits::default() };
+    let host = Host::with_options(
+        limits,
+        HostOptions {
+            max_target: oxiscript_abi::target::Target::Server,
+            ignore_limit_requests: true,
+            module_limit_hint: Some("host: oxiscript-native loader preflight (set BuildOptions::max_module_bytes to raise or None to disable)".into()),
+            ..HostOptions::default()
+        },
+    );
     let caps = oxiscript_native_host::Caps::new();
     host.register(caps.log.clone())?;
     host.register(caps.state.clone())?;
@@ -461,7 +473,7 @@ fn prepare<'a>(wasm: &'a [u8], o: &BuildOptions) -> Result<(std::borrow::Cow<'a,
     }
     let raw_info = inspect::inspect(wasm)?;
     inspect::check_supported(&raw_info, &oxiscript_native_host::provided_interfaces())?;
-    loader_preflight(wasm, &raw_info)?;
+    loader_preflight(wasm, &raw_info, o.max_module_bytes)?;
     Ok(if o.fuel {
         // BA-2b2-01/02: in fuel=on mode, refuse modules without genuine meter counters before the
         // cache is consulted so a cached executable cannot skip verification.

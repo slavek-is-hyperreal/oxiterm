@@ -545,7 +545,7 @@ severity error
 phase check
 title Invalid resource request
 message invalid resource request: {detail}
-fix Use the keys `fuel` (an integer or "unlimited"), `pump_fuel` and `memory` (MiB) once each, with positive values within the documented maximum, on `main` or in `oxi.toml` `[limits]`.
+fix Use the keys `fuel` (an integer or "unlimited"), `pump_fuel`, `memory` (MiB) and `module` (`module_mib` in `oxi.toml`, MiB) once each, with positive values within the documented maximum, on `main` or in `oxi.toml` `[limits]`.
 
 code OXS-E0431
 severity error
@@ -788,6 +788,13 @@ phase runtime
 title Fuel request ignored in native fuel-off build
 message fuel not enforced in this native build
 fix Rebuild with `--fuel-mode on` (or `BuildOptions { fuel: true, .. }`) to enforce fuel budgets natively, or remove the fuel request.
+
+code OXS-W0432
+severity warning
+phase link
+title Module exceeds programmer size budget
+message module size is {bytes} bytes ({mib} MiB), exceeding the {budget_mib} MiB budget by {excess_bytes} bytes ({excess_mib} MiB)
+fix Raise `[limits] module_mib` / `@limits(module: N)`, or reduce linked crates and static data; this is an informational warning and never blocks the build.
 
 code OXS-W0700
 severity warning

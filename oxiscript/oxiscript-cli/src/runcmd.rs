@@ -26,6 +26,7 @@ pub struct Args {
     pub allow_unlimited: bool,
     pub limits_mode: String,
     pub max_memory: Option<u32>,
+    pub max_module_mib: Option<u32>,
     pub time_limit: Option<u64>,
     pub output: Option<PathBuf>,
     pub build: bool,
@@ -238,8 +239,8 @@ pub fn run(a: &Args) -> i32 {
             return EXIT_FINDINGS;
         }
     };
-    let wasm = match project::compile_entry_with_runtime(&ent, &prj.opts, target, prj.manifest.as_ref().and_then(|m| m.limits), custom_runtime) {
-        Ok(w) => w,
+    let (wasm, notes) = match project::compile_entry_with_runtime_diagnostics(&ent, &prj.opts, target, prj.manifest.as_ref().and_then(|m| m.limits), custom_runtime) {
+        Ok(res) => res,
         Err(ds) => {
             for d in &ds.0 {
                 errln!("error[{}]: {}", d.code, sanitize_terminal(&d.message));
@@ -248,6 +249,13 @@ pub fn run(a: &Args) -> i32 {
             return EXIT_FINDINGS;
         }
     };
+    for d in &notes {
+        if let Some(diag) = d.span.and_then(|sp| report::diag_at(&checked.files, sp, &d.code, d.message.clone(), Vec::new())) {
+            errln!("{}", report::render_human(&diag, &|f| sources.get(f).cloned(), false));
+        } else {
+            errln!("warning[{}]: {}", d.code, sanitize_terminal(&d.message));
+        }
+    }
     if a.build {
         let out = if let Some(o) = a.output.clone() {
             o
@@ -291,6 +299,12 @@ pub fn run(a: &Args) -> i32 {
         return EXIT_FATAL;
     }
     cfg.max_memory_mib = a.max_memory;
+    if a.max_module_mib == Some(0) {
+        errln!("error: --max-module-mib must be at least 1 MiB");
+        return EXIT_FATAL;
+    }
+    cfg.max_module_bytes = a.max_module_mib.map(|m| (m as usize).saturating_mul(1024 * 1024));
+    cfg.module_limit_hint = Some("host: oxi run (raise `--max-module-mib N` or omit it to disable)".into());
     if a.time_limit == Some(0) {
         errln!("error: --time-limit must be at least 1 second");
         return EXIT_FATAL;
@@ -389,6 +403,10 @@ pub fn run(a: &Args) -> i32 {
                 let _ = emit(true, &format!("oxi run: fuel used: {}", report.fuel_used));
             }
             0
+        }
+        Some(s) if s.reason == "rejected" && s.code == "OXS-E0409" => {
+            let _ = emit(true, &format!("error[{}]: {}", s.code, sanitize_terminal(&s.detail)));
+            EXIT_FATAL
         }
         Some(s) if s.reason == "rejected" => {
             let _ = emit(true, &format!("error: {} (`oxi run` provides host:log@1, host:state@1, host:canvas@1 and host:clock@1, and host:fs@1, host:proc@1 and host:net@1 only with `--allow-fs=DIR`, `--allow-proc=PROGRAM` and `--allow-net=HOST:PORT` / `--allow-listen=IP:PORT`; use `oxi build` for other interfaces)", sanitize_terminal(&s.detail)));

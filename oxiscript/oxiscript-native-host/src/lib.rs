@@ -1024,6 +1024,7 @@ pub unsafe extern "C" fn oxih_resolve_limits(
                 fuel: None,
                 pump_fuel: None,
                 memory_mib: if req_has_mem_mib != 0 { Some(req_mem_mib) } else { None },
+                module_mib: None,
             };
             if r.is_empty() {
                 None
@@ -1039,6 +1040,7 @@ pub unsafe extern "C" fn oxih_resolve_limits(
                 },
                 pump_fuel: if req_has_pump != 0 { Some(req_pump) } else { None },
                 memory_mib: if req_has_mem_mib != 0 { Some(req_mem_mib) } else { None },
+                module_mib: None,
             };
             if r.is_empty() {
                 None

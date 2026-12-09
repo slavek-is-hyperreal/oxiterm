@@ -32,6 +32,7 @@ pub struct Args {
     pub seed: Option<u64>,
     pub cases: Option<u32>,
     pub fuel: Option<u64>,
+    pub max_module_mib: Option<u32>,
     pub json: bool,
 }
 
@@ -1435,6 +1436,9 @@ pub fn run(a: &Args) -> i32 {
     if fuel == 0 {
         return fatal(a.json, base_seed, cases, fuel, "--fuel must be at least 1");
     }
+    if a.max_module_mib == Some(0) {
+        return fatal(a.json, base_seed, cases, fuel, "--max-module-mib must be at least 1 MiB");
+    }
 
     let paths = if a.paths.is_empty() {
         vec![PathBuf::from(".")]
@@ -1552,6 +1556,7 @@ pub fn run(a: &Args) -> i32 {
         } else {
             let limits = Limits {
                 fuel_per_call: fuel,
+                max_module_bytes: a.max_module_mib.map(|m| (m as usize).saturating_mul(1024 * 1024)),
                 ..Limits::default()
             };
             let host = Host::with_options(
@@ -1559,6 +1564,7 @@ pub fn run(a: &Args) -> i32 {
                 HostOptions {
                     no_clock: true,
                     max_target: Target::Device,
+                    module_limit_hint: Some("host: oxi test (raise `--max-module-mib N` or omit it to disable)".into()),
                     ..HostOptions::default()
                 },
             );

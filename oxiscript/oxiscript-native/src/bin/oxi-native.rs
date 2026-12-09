@@ -110,6 +110,14 @@ fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
                 i += 1;
                 script.max_pages = args.get(i).and_then(|v| v.parse().ok()).ok_or("--max-pages needs a number")?;
             }
+            "--max-module-mib" => {
+                i += 1;
+                let mib: usize = args.get(i).and_then(|v| v.parse().ok()).ok_or("--max-module-mib needs a positive integer")?;
+                if mib == 0 {
+                    return Err("--max-module-mib must be > 0".into());
+                }
+                script.max_module_bytes = Some(mib.saturating_mul(1024 * 1024));
+            }
             "--call" => {
                 i += 1;
                 let name = args.get(i).cloned().ok_or("--call needs a name")?;

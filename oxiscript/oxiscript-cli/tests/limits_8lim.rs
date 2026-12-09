@@ -394,3 +394,121 @@ fn a_huge_finite_fuel_is_treated_as_unlimited_with_a_notice_and_the_timer() {
     assert!(text(&o).contains("UNLIMITED") && text(&o).contains("wall-clock limit exceeded"), "{}", text(&o));
     assert!(t.elapsed() < Duration::from_secs(20));
 }
+
+// ---- D-61: optional host module size limit & programmer module_mib budget ----
+
+#[test]
+fn module_budget_validation_and_json_report() {
+    // @limits(module: N) and [limits] module_mib = N appear in `check --json` as `module_mib`.
+    let d = single("modrep1", &prog("@limits(module: 2)", HELLO));
+    let o = oxi(&d).args(["check", "--json", "main.oxs"]).output().unwrap();
+    assert_eq!(code(&o), 0, "{}", text(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["limits"]["main.oxs"]["module_mib"], 2);
+
+    let d = project("modrep2", "\n[limits]\nmodule_mib = 3\n", &prog("", HELLO));
+    let o = oxi(&d).args(["check", "--json", "main.oxs"]).output().unwrap();
+    assert_eq!(code(&o), 0, "{}", text(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["limits"]["main.oxs"]["module_mib"], 3);
+
+    // Malformed attribute values -> OXS-E0430, exit 1.
+    for attr in [
+        "@limits(module: 0)",
+        "@limits(module: 4096)",
+        "@limits(module: \"1\")",
+        "@limits(module: 1, module: 2)",
+        "@limits(module_mib: 1)",
+    ] {
+        let d = single("modbad", &prog(attr, HELLO));
+        let o = oxi(&d).args(["check", "main.oxs"]).output().unwrap();
+        assert_eq!(code(&o), 1, "{attr}: {}", text(&o));
+        assert!(text(&o).contains("OXS-E0430"), "{attr}: {}", text(&o));
+    }
+
+    // Malformed manifest values -> OXS-E0430, exit 2.
+    for extra in [
+        "\n[limits]\nmodule_mib = 0\n",
+        "\n[limits]\nmodule_mib = 4096\n",
+        "\n[limits]\nmodule_mib = \"1\"\n",
+        "\n[limits]\nmodule = 1\n",
+    ] {
+        let d = project("modbadtoml", extra, &prog("", HELLO));
+        let o = oxi(&d).args(["check", "main.oxs"]).output().unwrap();
+        assert_eq!(code(&o), 2, "{extra:?}: {}", text(&o));
+        assert!(text(&o).contains("OXS-E0430"), "{extra:?}: {}", text(&o));
+    }
+
+    // Attribute and manifest together -> OXS-E0431, exit 1.
+    let d = project("modboth", "\n[limits]\nmodule_mib = 2\n", &prog("@limits(module: 2)", HELLO));
+    let o = oxi(&d).args(["check", "main.oxs"]).output().unwrap();
+    assert_eq!(code(&o), 1, "{}", text(&o));
+    assert!(text(&o).contains("OXS-E0431"), "{}", text(&o));
+}
+
+#[test]
+fn build_warns_with_w0432_when_module_budget_exceeded_without_blocking() {
+    let big = "a".repeat(1_200_000);
+    let body = format!("  const s: string = \"{big}\";\n  log.write(2, s.byteLength.toString());");
+
+    // Over 1 MiB budget via @limits(module: 1): `oxi build` warns OXS-W0432 and still succeeds (exit 0).
+    let d = single("w0432attr", &prog("@limits(module: 1)", &body));
+    let o = oxi(&d).args(["build", "main.oxs"]).output().unwrap();
+    assert_eq!(code(&o), 0, "{}", text(&o));
+    let t = text(&o);
+    assert!(t.contains("OXS-W0432") && t.contains("bytes") && t.contains("MiB") && t.contains("exceeding the 1 MiB budget"), "{t}");
+    assert!(d.join("main.wasm").exists());
+
+    // Over 1 MiB budget via oxi.toml [limits] module_mib = 1: `oxi build` warns OXS-W0432 and writes p.wasm.
+    let d2 = project("w0432toml", "\n[limits]\nmodule_mib = 1\n", &prog("", &body));
+    let o2 = oxi(&d2).args(["build", "main.oxs"]).output().unwrap();
+    assert_eq!(code(&o2), 0, "{}", text(&o2));
+    assert!(text(&o2).contains("OXS-W0432"), "{}", text(&o2));
+    assert!(d2.join("p.wasm").exists());
+
+    // Under budget (module_mib = 4): no OXS-W0432 warning.
+    let d3 = project("w0432ok", "\n[limits]\nmodule_mib = 4\n", &prog("", &body));
+    let o3 = oxi(&d3).args(["build", "main.oxs"]).output().unwrap();
+    assert_eq!(code(&o3), 0, "{}", text(&o3));
+    assert!(!text(&o3).contains("OXS-W0432"), "{}", text(&o3));
+
+    // `explain OXS-W0432` succeeds.
+    let e = oxi(&d).args(["explain", "OXS-W0432"]).output().unwrap();
+    assert_eq!(code(&e), 0, "{}", text(&e));
+    assert!(text(&e).contains("OXS-W0432") && text(&e).contains("How to fix"), "{}", text(&e));
+}
+
+#[test]
+fn oxi_run_accepts_over_8mib_module_by_default_and_enforces_max_module_mib_flag() {
+    let d = tmp("run8mib");
+    let chunk1 = "x".repeat(4_500_000);
+    let chunk2 = "y".repeat(4_500_000);
+    std::fs::write(d.join("m1.oxs"), format!("export function a(): string {{ return \"{chunk1}\"; }}\n")).unwrap();
+    std::fs::write(d.join("m2.oxs"), format!("export function b(): string {{ return \"{chunk2}\"; }}\n")).unwrap();
+    std::fs::write(
+        d.join("main.oxs"),
+        "import { Log } from \"host:log\";\nimport { a } from \"./m1\";\nimport { b } from \"./m2\";\nexport function main(log: Log): void {\n  log.write(2, `${a().byteLength + b().byteLength}`);\n}\n",
+    )
+    .unwrap();
+
+    // Build first to verify the compiled module is strictly > 8 MiB.
+    let b = oxi(&d).args(["build", "main.oxs", "-o", "big.wasm"]).output().unwrap();
+    assert_eq!(code(&b), 0, "{}", text(&b));
+    let bytes = std::fs::metadata(d.join("big.wasm")).unwrap().len();
+    assert!(bytes > 8 * 1024 * 1024, "expected > 8 MiB module, got {bytes} bytes");
+
+    // Default `oxi run`: no ceiling, succeeds and runs the > 8 MiB module.
+    let r = oxi(&d).args(["run", "main.oxs"]).output().unwrap();
+    assert_eq!(code(&r), 0, "{}", text(&r));
+    assert!(text(&r).contains("9000000"), "{}", text(&r));
+
+    // Opt-in `--max-module-mib 8`: rejects with OXS-E0409 naming `oxi run` and `--max-module-mib`.
+    let r_cap = oxi(&d).args(["run", "main.oxs", "--max-module-mib", "8"]).output().unwrap();
+    assert_eq!(code(&r_cap), 2, "{}", text(&r_cap));
+    let rt = text(&r_cap);
+    assert!(rt.contains("OXS-E0409") && rt.contains("oxi run") && rt.contains("--max-module-mib"), "{rt}");
+
+    // `--max-module-mib 0` is a usage error (exit 2).
+    let r_zero = oxi(&d).args(["run", "main.oxs", "--max-module-mib", "0"]).output().unwrap();
+    assert_eq!(code(&r_zero), 2, "{}", text(&r_zero));
+}

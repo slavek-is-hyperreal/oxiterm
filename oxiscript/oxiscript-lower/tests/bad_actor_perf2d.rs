@@ -67,7 +67,6 @@ fn run_obs(src: &str, opt_level: u8, debug: bool, args: &[(&str, i32)]) -> (Obs,
     let env = env_with_limits(Limits {
         fuel_per_call: u64::MAX / 4,
         max_memory_pages: 4096,
-        max_module_bytes: 16 << 20,
         ..Limits::default()
     });
     let mut rt = match env.host.instantiate(&out.wasm, Grants::all()) {

@@ -88,6 +88,8 @@ pub struct Script {
     pub runner: Option<std::path::PathBuf>,
     /// Multiplier of `timeout_ms` for a slow runner (`1` = none; `0` is refused by [`run_native`]).
     pub timeout_scale: u64,
+    /// Optional module byte size limit (`None` = disabled for local operator scripts).
+    pub max_module_bytes: Option<usize>,
 }
 
 /// Largest accepted `timeout_scale` (QEMU user mode is 5-30x slower than the board).
@@ -128,6 +130,7 @@ impl Default for Script {
             fuel_mode: None,
             runner: None,
             timeout_scale: 1,
+            max_module_bytes: None,
         }
     }
 }
@@ -169,7 +172,7 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
         max_memory_pages: script.max_pages,
         unlimited_fuel: script.unlimited_fuel,
         call_wall_micros,
-        max_module_bytes: 16 << 20,
+        max_module_bytes: script.max_module_bytes,
         ..def
     };
     let mut policy = LimitsPolicy::from_limits(&limits);
@@ -191,6 +194,7 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
             ignore_limit_requests: !script.honour_limits,
             limits_policy: Some(policy),
             clock,
+            module_limit_hint: Some("host: oxi-native (raise --max-module-mib N or omit it to disable)".into()),
             ..HostOptions::default()
         },
     );

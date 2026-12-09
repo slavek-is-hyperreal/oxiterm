@@ -1,7 +1,7 @@
 //! Stage 8.Lim (D-44) in OxiUI: a page script is a shared-host program. It may ask for less than
 //! the caps, never for more, never for unlimited fuel; a `limits` attribute on `<script>` raises
 //! nothing. The operator's policy is the only thing that decides.
-#![allow(clippy::too_many_lines)]
+#![allow(clippy::doc_markdown, clippy::too_many_lines)]
 
 use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -140,4 +140,68 @@ fn a_malformed_request_in_a_page_script_is_a_compile_error() {
         assert!(!live, "{attr}");
         assert!(err.is_some(), "{attr}");
     }
+}
+
+fn load_with_env(script: &str, env: oxiterm_core::script::PageScriptEnv) -> (bool, Option<String>, oxiterm_core::script::PageScriptController) {
+    let page = "<screen><script lang=\"oxs\" src=\"a.oxs\" /><text>ok</text></screen>";
+    let src: Arc<dyn PageSource> = Arc::new(Src(StdMutex::new(MemPageSource::with_dirs_and_assets(
+        [("index.thtml", page)],
+        std::iter::empty::<&str>(),
+        [("a.oxs", script)],
+    ))));
+    let clock = FakeClock::new();
+    let session = Arc::new(SessionState::new(1, Arc::new(clock.clone())));
+    *session.dims.write() = PtyDimensions::clamped(80, 24);
+    let pr = src.resolve(None, "index.thtml", false).unwrap();
+    let doc = src.load(&pr, RenderMode::Tui).unwrap();
+    let q = MemoryQueue::new(64);
+    let handles = LoopHandles {
+        state: Arc::clone(&session),
+        events_in: Arc::new(Mutex::new(q.clone())),
+        events_out: Arc::new(q),
+        host: Arc::new(NoopHost),
+    };
+    let mut el = EventLoop::new(handles, Arc::new(EventBus::new()), Box::new(NullSink), src, doc);
+    el.clock = Arc::new(clock);
+    el.source_path = Some(pr.actual);
+    el.base_source_path = Some(pr.base);
+    el.script.set_env(env);
+    el.prepare_session();
+    (el.script.has_live_instance(), el.script.last_error().map(str::to_string), el.script)
+}
+
+#[test]
+fn page_script_module_limit_defaults_to_8mib_and_is_configurable() {
+    use oxiterm_core::script::{parse_max_module_bytes_env, PageScriptEnv, DEFAULT_PAGE_MAX_MODULE_BYTES};
+
+    assert_eq!(DEFAULT_PAGE_MAX_MODULE_BYTES, 8 << 20);
+    assert_eq!(PageScriptEnv::default().max_module_bytes, Some(8 << 20));
+    assert_eq!(parse_max_module_bytes_env("off"), Some(None));
+    assert_eq!(parse_max_module_bytes_env("0"), Some(None));
+    assert_eq!(parse_max_module_bytes_env("12"), Some(Some(12 << 20)));
+    assert_eq!(parse_max_module_bytes_env(""), None);
+
+    // Lowering the cap below the compiled size triggers OXS-E0409 naming the host & switches.
+    let (live, err, ctrl) = load_with_env(
+        &script("", OK),
+        PageScriptEnv {
+            max_module_bytes: Some(1024),
+            ..Default::default()
+        },
+    );
+    assert!(!live);
+    assert_eq!(ctrl.effective_max_module_bytes(), Some(1024));
+    let e = err.expect("expected OXS-E0409");
+    assert!(e.contains("OXS-E0409") && e.contains("OxiUI page script") && e.contains("OXITERM_MAX_SCRIPT_MIB"), "{e}");
+
+    // Turning the limit off (`None`) accepts the script again.
+    let (live_off, err_off, ctrl_off) = load_with_env(
+        &script("", OK),
+        PageScriptEnv {
+            max_module_bytes: None,
+            ..Default::default()
+        },
+    );
+    assert!(live_off, "{err_off:?}");
+    assert_eq!(ctrl_off.effective_max_module_bytes(), None);
 }
