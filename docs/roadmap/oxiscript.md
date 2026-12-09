@@ -255,7 +255,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.Blog | in-progress (merged 2026-12-01, fde8d35; no BAD ACTOR round recorded yet) | 2026-12-01, fde8d35 | Dev blog |
 | 8.Pub | todo | — | VS Code extension publishing |
 | 8.OB | todo (blocked on the owner) | — | OxiBench: agent usability benchmark |
-| 8.4a | todo | — | Async specification |
+| 8.4a | in-progress (spec written by an Opus agent from 2026-12-09, owner review is the gate) | — | Async specification |
 | 8.4 | todo | — | Concurrency and ecosystem |
 | 8.Capsule | idea | — | OxiCapsule: code in any language in a sealed capsule |
 | 8.5 | todo | — | Safety profile |
@@ -356,7 +356,7 @@ Parallel to it, in order of unblocking value:
 8.Perf slice 2 + 8.3a + 8.2b slice 2 --> 8.Direct (scheduled last, owner 2026-12-01)
 8.Bench + 8.Perf --> 8.Lab (weekly speedup alpha, then promotion into the language)
 8.3c (needs oxiui 5.2, done) 
-8.4a (async spec, before more IR hardening) --> 8.4 (needs 8.3b, 8.2b) --> 8.Dom (needs 8.S1)
+8.4a (async spec, before more IR hardening) --> 8.4 (needs 8.2b) --> 8.Dom (needs 8.S1)
 ```
 
 Waves (historical, from 2026-11-26; the order above is the reference, and 8.M-link, 8.Std, 8.Fix, 8.Spec, 8.Sec and 8.S1 named below are merged). The old parallel schedule (waves 1-6) is stale: waves 1-4 are done or overtaken, and it never listed 8.Std, 8.Mem, 8.Perf, 8.3a-e or 8.Dom [R4-64]:
@@ -786,7 +786,7 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - State blocks and fast hibernation (owner 2026-12-09, a recommendation, never a requirement): a program that keeps its long-lived state (a game's save, an editor's document, a server's sessions) in exchange-style blocks without pointers out can be snapshotted by writing exactly those blocks to SSD/HDD and resumed by mapping them back: "micro saves" and quick hibernation for free when the recommendation is followed; programs that do not follow it lose nothing. Prior art to study: orthogonal persistence (KeyKOS/EROS, Smalltalk and Lisp images), CRIU, game save systems. Same research note.
 - Owner decisions on the research questions (2026-12-09, [research](../research/concurrency-exchange-blocks.md)): (1) exchange blocks may form **trees** from v1 (child blocks owned by their parent; still no cycles, no pointers into a private heap). (3) Channel capacity is **declared** by the programmer; overflow rules: a block's size is fixed when it is allocated (writing past it is the ordinary bounds trap); `send` on a full channel waits (backpressure, never a silent drop), and a non-blocking `trySend` returns `Err(Busy)` (like the MERA-400 bus answering "busy" instead of OK); a stream that declares its total length and sends more is an error at the extra `send`, one that closes early (or sends nothing) gives the receiver `Err(Truncated)`; a network where every isolate waits is a deterministic `deadlock` trap with a report of who waits on what (never a timeout). (4) The `select` choice log is controlled by the programmer, available by default. (6) Snapshots are authenticated by default with a host key the program never sees: generated per user on first use and kept by the host (an OS keyring or the user's config directory natively, a non-extractable WebCrypto key in the browser), with a monotonic counter next to it so an older snapshot is detected (restoring one needs an explicit operator choice). (7) Hibernation is **declared** by the programmer at compile time (`oxi.toml` / an annotation on `main`); only then does the host offer snapshots, and for a declaring program state outside `StateBlock`s is a compile error; a program that does not declare it simply has no hibernation.
 - Design cue (owner 2026-12-09): the MERA-400 minicomputer (asynchronous, self-timed; one bus with five transfer kinds and a request/answer handshake, "busy" and parity answers, a sender-side timeout, a priority reservation chain, a drawer that detaches only between transfers when its power fails, a test-and-set instruction for two processors). Mapped here: speed independence = results and fuel independent of timing (Kahn networks, D-48); detach only between transfers = snapshots only at message boundaries (a consistent cut); "busy" answer = `Err(Busy)`; test-and-set = the owner state of a block.
-- Gate: parallel results identical to sequential on the corpus; BAD ACTOR on isolate escape. Depends on: 8.3b, [8.2b](#s-8-2b), [8.4a](#s-8-4a). Status: todo (no row, gate or deps before this roadmap).
+- Gate: parallel results identical to sequential on the corpus; BAD ACTOR on isolate escape. Depends on: [8.2b](#s-8-2b), [8.4a](#s-8-4a) (owner 2026-12-09: the dependency on 8.3b, the auto-vectoriser, is removed: isolates and channels do not need vectorisation). Status: todo.
 
 <a id="s-8-capsule"></a>
 #### 8.Capsule OxiCapsule: code in any language in a sealed capsule (idea, owner 2026-12-09)
