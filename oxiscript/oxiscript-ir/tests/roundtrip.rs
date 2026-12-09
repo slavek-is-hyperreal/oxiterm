@@ -51,6 +51,7 @@ fn programs_verify() {
         let m = parse_module(text).unwrap();
         let opts = VerifyOptions {
             allow_raw_memory: *name == "raw",
+            ..VerifyOptions::default()
         };
         let errs = verify_with(&m, opts);
         assert_eq!(errs.len(), 0, "{name}: {errs:#?}");

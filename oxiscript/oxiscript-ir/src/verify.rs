@@ -34,6 +34,9 @@ pub struct VerifyOptions {
     /// ABI itself (slice 8.M). A module declaring `#raw_memory` is rejected
     /// unless this is set, and setting it does not need the attribute.
     pub allow_raw_memory: bool,
+    /// Permit custom 8.N user-bridge `oxi:rt` imports (`oxb_u_*` and
+    /// `oxb_take_{i32,i64,f32,f64}`) linked from local/inline Rust crates.
+    pub allow_user_bridge: bool,
 }
 
 /// Verify with default (untrusted) options.
@@ -371,7 +374,9 @@ impl<'a> Verifier<'a> {
             ));
         }
         if i.module == "oxi:rt" {
-            if let Some(why) = crate::rt::check_rt_import(&i.field, &i.sig) {
+            if let Some(why) =
+                crate::rt::check_rt_import_with(&i.field, &i.sig, self.opts.allow_user_bridge)
+            {
                 self.e(format!("{ctx}: {why}"));
             }
         }

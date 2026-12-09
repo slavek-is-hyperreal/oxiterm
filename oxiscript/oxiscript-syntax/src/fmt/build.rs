@@ -710,6 +710,9 @@ impl<'a> Builder<'a> {
         if f.mods.kernel {
             v.push(t("kernel "));
         }
+        if f.mods.is_rust {
+            v.push(t("rust "));
+        }
         v.push(t(kw));
         v.push(t(&f.name.name));
         v.push(self.type_params(&f.type_params));
@@ -730,6 +733,10 @@ impl<'a> Builder<'a> {
 
     fn fn_decl(&mut self, f: &FnDecl, kw: &str) -> Doc {
         let head = self.fn_head(f, kw);
+        if let Some(rb) = &f.rust_body {
+            let pre = self.pre(rb.span.lo);
+            return concat(vec![head, t(" "), pre, t("{"), t(&rb.code), t("}")]);
+        }
         match &f.body {
             Some(b) => concat(vec![head, t(" "), self.block(b)]),
             None => concat(vec![head, t(";")]),

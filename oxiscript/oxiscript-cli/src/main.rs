@@ -27,6 +27,7 @@ mod newcmd;
 mod project;
 mod report;
 mod runcmd;
+mod rust_bridge;
 mod rustnotice;
 mod testcmd;
 
@@ -80,7 +81,7 @@ enum Cmd {
     /// Create a project.
     New {
         name: String,
-        /// blink | touch-button | sensor-dashboard | oxiui-page
+        /// blink | touch-button | sensor-dashboard | oxiui-page | rust-crate
         #[arg(long, default_value = "blink")]
         template: String,
     },

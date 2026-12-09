@@ -65,10 +65,24 @@ fn load_project(root: Option<&Path>) -> Result<Project, String> {
         // in a project the opt-in is the manifest's `[rust] crates` only: `oxi check .` treats every file as an entry,
         // so a library file must not opt itself in with `@rust` (the attribute is for single files, below)
         let rust = oxiscript_check::RustPolicy { crates: m.rust_crates.clone(), honour_main_attribute: false, deny_reason: None };
-        return Ok(Project { opts: CheckOptions { hosts, rust }, manifest: Some(m) });
+        return Ok(Project {
+            opts: CheckOptions {
+                hosts,
+                rust,
+                inline_rust_unavailable_reason: None,
+            },
+            manifest: Some(m),
+        });
     }
     let rust = oxiscript_check::RustPolicy { honour_main_attribute: true, ..Default::default() };
-    Ok(Project { opts: CheckOptions { hosts: project::load_hosts(None)?, rust }, manifest: None })
+    Ok(Project {
+        opts: CheckOptions {
+            hosts: project::load_hosts(None)?,
+            rust,
+            inline_rust_unavailable_reason: None,
+        },
+        manifest: None,
+    })
 }
 
 pub fn project_for<'c>(cache: &'c mut HostCache, file: &Path) -> Result<&'c Project, String> {
@@ -190,6 +204,8 @@ pub fn run(a: &Args) -> i32 {
     let mut file_targets: Vec<(String, oxiscript_abi::target::Target)> = Vec::new();
     let mut rust_opt_in: std::collections::BTreeSet<String> = std::collections::BTreeSet::default();
     let mut rust_linked: std::collections::BTreeSet<String> = std::collections::BTreeSet::default();
+    let mut all_local_crates: Vec<crate::rust_bridge::LocalCrateSpec> = Vec::new();
+    let mut rust_runs: Vec<(project::Run, CheckOptions)> = Vec::new();
     let mut seen: HashSet<(String, u32, u32, String)> = HashSet::new();
     let mut sources: HashMap<String, String> = HashMap::new();
     for (path, src) in &entries {
@@ -204,6 +220,14 @@ pub fn run(a: &Args) -> i32 {
         names.push(run.files[0].display.clone());
         rust_opt_in.extend(oxiscript_check::rust_crates_allowed(src, &prj.opts.rust));
         rust_linked.extend(run.files.iter().filter_map(|f| f.display.strip_prefix("rust:").map(str::to_string)));
+        if run.checked.has_inline_rust() {
+            rust_linked.insert("inline".to_string());
+        }
+        for lc in &run.local_crates {
+            if !all_local_crates.iter().any(|x| x.spec == lc.spec) {
+                all_local_crates.push(lc.clone());
+            }
+        }
         file_targets.push((
             run.files[0].display.clone(),
             a.target
@@ -220,16 +244,32 @@ pub fn run(a: &Args) -> i32 {
         if let Some((req, src)) = crate::limits::request(&run, prj.manifest.as_ref()) {
             requests.push((run.files[0].display.clone(), req, src));
         }
+        let has_err = found.iter().any(|d| d.severity == "error" || d.severity == "internal");
         for d in found {
             if seen.insert((d.file.clone(), d.range.start.byte, d.range.end.byte, d.code.clone())) {
                 diags.push(d);
+            }
+        }
+        if !has_err && (!run.local_crates.is_empty() || run.checked.has_inline_rust()) {
+            rust_runs.push((run, prj.opts.clone()));
+        }
+    }
+    for (run, opts) in rust_runs {
+        if let Err((r_diags, rs_sources)) = project::build_custom_runtime_for_run(&run, &opts, false) {
+            for (k, v) in rs_sources {
+                sources.entry(k).or_insert(v);
+            }
+            for d in r_diags {
+                if seen.insert((d.file.clone(), d.range.start.byte, d.range.end.byte, d.code.clone())) {
+                    diags.push(d);
+                }
             }
         }
     }
     diags.sort_by(|x, y| (&x.file, x.range.start.byte).cmp(&(&y.file, y.range.start.byte)));
 
     let errors = diags.iter().filter(|d| d.severity == "error" || d.severity == "internal").count();
-    for l in crate::rustnotice::lines(&rust_linked) {
+    for l in crate::rustnotice::lines_with_locals(&rust_linked, &all_local_crates) {
         project::note(l);
     }
     if a.json {

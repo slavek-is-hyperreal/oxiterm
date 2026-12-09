@@ -197,6 +197,9 @@ impl<'a> Checker<'a> {
                 let tps = self.new_tparams(&f.type_params, d, &[]);
                 self.defs[d.0 as usize].info.tparams = tps;
                 self.reserved_fn(f);
+                if f.mods.is_rust {
+                    self.check_rust_fn_decl(f, sp, local);
+                }
                 self.bind_item(&f.name, d, ex, local);
                 d
             }
@@ -1511,6 +1514,8 @@ impl<'a> Checker<'a> {
                 s.tys.adt(od, &args)
             } else if let Some(r) = &decl.ret {
                 s.lower_type(r)
+            } else if decl.mods.is_rust && !exported {
+                VOID
             } else if exported {
                 s.err("OXS-E0103", decl.name.span, &[("what", "return type of an exported function")]);
                 ERROR
@@ -1527,6 +1532,9 @@ impl<'a> Checker<'a> {
                 private: decl.mods.private,
             }
         });
+        if decl.mods.is_rust {
+            self.check_rust_fn_boundary(decl, &sig);
+        }
         let infer = !is_ctor && decl.ret.is_none() && !exported && decl.body.is_some();
         self.fns.insert(d, sig);
         if infer {
@@ -1555,6 +1563,85 @@ impl<'a> Checker<'a> {
         self.defs[d.0 as usize].sig = Sig::InProgress;
         self.check_global(d);
         self.defs[d.0 as usize].sig = Sig::Done;
+    }
+
+    fn check_rust_fn_decl(&mut self, f: &'a FnDecl, sp: Span, local: bool) {
+        self.mods[self.cm].out.has_inline_rust = true;
+        if local {
+            self.err("OXS-E0123", sp, &[("detail", "`rust function` must be a top-level declaration")]);
+        }
+        if !f.type_params.is_empty() {
+            self.err("OXS-E0123", f.name.span, &[("detail", "`rust function` cannot be generic")]);
+        }
+        if f.params.iter().any(|p| p.default.is_some()) {
+            self.err("OXS-E0123", f.name.span, &[("detail", "`rust function` parameters cannot have default values")]);
+        }
+        if f.name.name == "main" {
+            self.err("OXS-E0121", f.name.span, &[("detail", "`main` cannot be a `rust function`")]);
+        }
+        if let Some(why) = self.inline_rust_unavailable {
+            self.err("OXS-E0413", f.name.span, &[("crate", "inline"), ("detail", why)]);
+            return;
+        }
+        let attr_ok = self.rust_policy.honour_main_attribute
+            && self.rust_policy.deny_reason.is_none()
+            && self.entry_main_attr.iter().any(|c| c == "inline");
+        if !(self.rust_policy.names("inline") || attr_ok) {
+            let attr_names_it = self.entry_main_attr.iter().any(|c| c == "inline");
+            let msg = crate::rust_refusal("inline", self.rust_policy, attr_names_it);
+            self.diags.push(Diagnostic::new("OXS-E0412", f.name.span, msg));
+        }
+    }
+
+    fn is_rust_boundary_val(&self, t: Ty) -> bool {
+        match self.tys.kind(t) {
+            TyKind::Bool | TyKind::Num(_) | TyKind::Str | TyKind::Error => true,
+            TyKind::Array(e) => matches!(self.tys.kind(*e), TyKind::Num(NumTy::U8) | TyKind::Error),
+            _ => false,
+        }
+    }
+
+    fn check_rust_fn_boundary(&mut self, decl: &'a FnDecl, sig: &FnSig) {
+        for (p, ps) in decl.params.iter().zip(&sig.params) {
+            if !self.is_rust_boundary_val(ps.ty) {
+                let s = self.show(ps.ty);
+                self.err(
+                    "OXS-E0413",
+                    p.span,
+                    &[
+                        ("crate", "inline"),
+                        (
+                            "detail",
+                            &format!("unsupported parameter type `{s}` in `rust function` (supported: numbers, bool, string, u8[])"),
+                        ),
+                    ],
+                );
+            }
+        }
+        let ret_ok = match self.tys.kind(sig.ret) {
+            TyKind::Void | TyKind::Error => true,
+            TyKind::Adt(d, args) if Some(*d) == self.result_def() && args.len() == 2 => {
+                let ok_ok = matches!(self.tys.kind(args[0]), TyKind::Void) || self.is_rust_boundary_val(args[0]);
+                let err_ok = matches!(self.tys.kind(args[1]), TyKind::Str | TyKind::Error);
+                ok_ok && err_ok
+            }
+            _ => self.is_rust_boundary_val(sig.ret),
+        };
+        if !ret_ok {
+            let s = self.show(sig.ret);
+            let sp = decl.ret.as_ref().map_or(decl.name.span, |r| r.span);
+            self.err(
+                "OXS-E0413",
+                sp,
+                &[
+                    ("crate", "inline"),
+                    (
+                        "detail",
+                        &format!("unsupported return type `{s}` in `rust function` (supported: void, numbers, bool, string, u8[], Result<T, string>)"),
+                    ),
+                ],
+            );
+        }
     }
 
     fn abi_scalar_ok(&self, t: Ty) -> bool {

@@ -58,7 +58,8 @@ fn set_pending(v: Vec<u8>) -> usize {
     n
 }
 
-fn clear_pending() {
+#[inline]
+pub fn clear_pending() {
     with_pending(|buf| *buf = Vec::new());
 }
 
@@ -119,7 +120,7 @@ pub unsafe fn raw_prim_slice<'a, T: Copy>(ptr: u32, len: u32) -> &'a [T] {
 }
 
 #[inline]
-fn ret_err(mut e: String) -> i32 {
+pub fn ret_err(mut e: String) -> i32 {
     if e.len() > 1024 {
         let mut cut = 1024;
         while !e.is_char_boundary(cut) {

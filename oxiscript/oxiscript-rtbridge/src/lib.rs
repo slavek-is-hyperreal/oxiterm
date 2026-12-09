@@ -2,9 +2,10 @@
 //!
 //! Every `rust:<crate>` binding module uses `#[oxi_bindgen::module]` and `#[oxi_bindgen::export]`
 //! so both the Rust Wasm glue (`oxb_<crate>_*`) and the `OxiScript` `.oxs` shims stay generated from
-//! one Rust source of truth.
+//! one Rust source of truth. Feature `std-bridge` also exposes [`glue`] for 8.N part 3a user crates
+//! and inline `rust` blocks sharing `oxi_bindgen`'s allocator and `oxb_take` pending buffer.
 
-#![cfg_attr(all(target_arch = "wasm32", not(feature = "std")), no_std)]
+#![cfg_attr(all(target_arch = "wasm32", not(any(feature = "std", feature = "std-bridge"))), no_std)]
 #![allow(
     clippy::missing_safety_doc,
     clippy::cast_possible_truncation,
@@ -57,6 +58,9 @@ pub mod crc32_mod;
 pub mod url_mod;
 #[cfg(feature = "oxi_algo")]
 pub mod oxi_algo_mod;
+
+#[cfg(feature = "std-bridge")]
+pub mod glue;
 
 #[cfg(feature = "selftest")]
 pub mod selftest;
