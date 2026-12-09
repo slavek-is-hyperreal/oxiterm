@@ -91,8 +91,13 @@ fn module_generates_valid_shim_and_export_meta() {
     assert!(demo::OXS_EXPORTS.iter().any(|e| e.field == "oxb_demo_counter_drop"));
 }
 
+/// The two tests below share the static `Counter` handle table (live count) and the pending buffer:
+/// run them one at a time (BA-8N3-13, a flaky `live() == 1` under parallel tests).
+static SHARED_STATICS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn handle_table_deinit_borrow_and_deferred_drop() {
+    let _serial = SHARED_STATICS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     unsafe {
         let h = demo::oxb_demo_counter_new(10);
         assert!(h > 0);
@@ -148,6 +153,7 @@ fn wire_roundtrip_flat_and_nested() {
 
 #[test]
 fn native_raw_calls_roundtrip_pending() {
+    let _serial = SHARED_STATICS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     unsafe {
         let h = demo::oxb_demo_counter_new(4);
         assert_eq!(demo::oxb_demo_counter_value(h), 4);
