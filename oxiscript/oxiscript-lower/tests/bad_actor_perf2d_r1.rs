@@ -546,6 +546,42 @@ function show(log: Log, p: P, h: Holder): i32 {{
     }
 }
 
+fn fuel_on_target(src: &str, opt_level: u8, target: oxiscript_wasm::Target, calls: &[(&str, i32)]) -> Vec<u64> {
+    let o = Options { target, opt_level, ..Options::default() };
+    let wasm = compile_program("main", src, &mut MapLoader::default(), &[], &o).unwrap_or_else(|e| panic!("{e}")).wasm;
+    let host = oxiscript_runtime::Host::with_options(
+        Limits { fuel_per_call: u64::MAX / 4, ..Limits::default() },
+        oxiscript_runtime::HostOptions { max_target: oxiscript_wasm::Target::Server, ..Default::default() },
+    );
+    let mut rt = host.instantiate(&wasm, Grants::all()).unwrap();
+    calls
+        .iter()
+        .map(|(name, a)| {
+            rt.call_export(name, &[Value::I32(*a)]).unwrap();
+            rt.last_fuel_used()
+        })
+        .collect()
+}
+
+/// Cursor programs cost the same fuel per call on the device, web and server targets at both
+/// levels, and the first call at opt 1 never costs more than at opt 0 (D-48, ir.md 6).
+#[test]
+fn ba_p2d_fuel_same_on_every_target_and_first_call_not_dearer() {
+    let calls = [("f", 0), ("f", 1), ("f", 2), ("f", 5)];
+    for seed in 0..24u64 {
+        let src = gen_chain_prog(seed * 7919 + 23).replacen(H, "export function main(): void {}\n", 1);
+        let mut first = Vec::new();
+        for opt_level in [0u8, 1] {
+            let dev = fuel_on_target(&src, opt_level, oxiscript_wasm::Target::Device, &calls);
+            for t in [oxiscript_wasm::Target::Web, oxiscript_wasm::Target::Server] {
+                assert_eq!(fuel_on_target(&src, opt_level, t, &calls), dev, "seed {seed} opt {opt_level} target {t:?}\n{src}");
+            }
+            first.push(dev[0]);
+        }
+        assert!(first[1] <= first[0], "seed {seed}: first call opt1 {} > opt0 {}\n{src}", first[1], first[0]);
+    }
+}
+
 /// Timing table for the report (`--ignored --nocapture`).
 #[test]
 #[ignore]
