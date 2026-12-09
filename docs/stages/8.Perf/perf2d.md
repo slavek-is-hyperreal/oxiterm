@@ -113,3 +113,17 @@ Notice that beyond `awfy_list`, cursors also reduced static RC instructions in `
 
 See [bad-actor-perf2d.md](bad-actor-perf2d.md). One P0 fixed: inference passed a cursor uncounted as a borrowed argument to a call that could drop the walked structure (use-after-free in the callee; `awfy_richards::Scheduler.schedule` had this shape, so most of richards' gain in the table above is gone: richards opt 1 is now 54/72 and `run(1)` 115.9M fuel). Also fixed: the model now rejects any uncounted load passed to such a call (P1), and inference is no longer cubic in the number of rejected loops (P2). `awfy_list`, `awfy_havlak` and `awfy_deltablue` keep every cursor listed above; the `awfy_list` gain is shown to be retain/release elision by counting executed RC instructions (91,885 -> 8,449 per `run(1)`).
 
+
+## A/B measurement after the BAD ACTOR round (GitHub, one runner)
+
+Workflow `oxiperf-ab.yml` with `base_ref` (run 48210608224): A = `dev` with 8.Perf.2c, B = `ba-perf2d` (cursors after the BA-P2d-01..03 fixes), native `oxiscript-w2c2`, three alternating rounds, per-call steady-state medians, ratio B/A:
+
+| workload | B/A |
+|---|---|
+| awfy_list | **0.176** (5.7x faster) |
+| awfy_deltablue | 0.966 |
+| awfy_richards | 0.987 |
+| the other 24 | 0.998 - 1.004 |
+| geometric mean (27) | 0.937 (almost all of it from List) |
+
+The first measurement before the BAD ACTOR round (run 48197522551) showed richards 0.878: that gain came from the unsound cursor of BA-P2d-01 and is gone. Program checksums are identical on both sides.
