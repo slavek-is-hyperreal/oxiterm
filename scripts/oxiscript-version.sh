@@ -31,6 +31,13 @@ manifests_check() {
   v=$(sed -n '/^    "": {$/,/^    },\{0,1\}$/s/^      "version": "\(.*\)",$/\1/p' editors/vscode-oxiscript/package-lock.json | head -n1)
   versions="${versions}editors/vscode-oxiscript/package-lock.json(root) $v
 "
+  # Lock files of both workspaces: the fuzz workspace has its own (it stayed at the old version
+  # after the 0.0.70 bump, BAD ACTOR REL70-04). Each oxiscript-* package entry is `name` then `version`.
+  for f in Cargo.lock fuzz/Cargo.lock; do
+    [ -f "$f" ] || continue
+    versions="$versions$(awk -v f="$f" '/^name = "oxiscript-/{n=$3; gsub(/"/,"",n); getline; v=$3; gsub(/"/,"",v); printf "%s(%s) %s\n", f, n, v}' "$f")
+"
+  done
   # The playground page reads the CLI manifest at build time (sites/build.mjs): no separate literal.
   local distinct count
   distinct=$(printf '%s' "$versions" | awk 'NF==2{print $2}' | sort -u)

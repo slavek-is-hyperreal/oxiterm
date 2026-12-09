@@ -1476,6 +1476,38 @@ fn ba_seeded_differential_fuzz_vs_serde_json() {
 // 7. Huge strings, huge digit counts, fuel-per-byte linearity & cost profiling
 // =============================================================================
 
+/// REL70-05 (BAD ACTOR release 0.0.70): the nightly seed 48266217795 made the serde_json differential
+/// fail on `26.344230e-17`. std/json was right: the token is 0x3CB2FBA71672DB94 (`2.634423e-16`, as
+/// `str::parse::<f64>` says), while serde_json's default float parser gave the next f64 up
+/// (`2.6344230000000003e-16`). The reference now uses `float_roundtrip`; this test pins the value and
+/// checks that the reference agrees with `str::parse` on the generator's own float shapes.
+#[test]
+fn rel70_05_json_reference_floats_are_correctly_rounded() {
+    let mut p = prog_big(JSON_HARNESS);
+    for tok in ["26.344230e-17", "2.634423e-16", "2.6344230000000003e-16"] {
+        let want: f64 = tok.parse().unwrap();
+        let got = as_u64(&p.call("num_float_bits", &[Value::Str(tok.into())]));
+        assert_eq!(got, want.to_bits(), "std/json parse of {tok}");
+        let sj: f64 = serde_json::from_str(tok).unwrap();
+        assert_eq!(sj.to_bits(), want.to_bits(), "serde_json reference of {tok}");
+        let _ = as_u64(&p.call("float_roundtrip_bits", &[Value::I64(want.to_bits() as i64)]));
+        assert_eq!(read_g_out(&mut p), format!("{want:?}"), "std/json stringify of {tok}");
+    }
+    assert_eq!("26.344230e-17".parse::<f64>().unwrap().to_bits(), 0x3CB2_FBA7_1672_DB94);
+    // the float shapes of gen_fuzz_json: `M.Fe(+-E)` and `1.Fe-5`
+    let mut rng = TRng(0x5EED_0000_0070_0005);
+    for _ in 0..20_000 {
+        let tok = if rng.next() & 1 == 0 {
+            format!("{}.{}e{}", rng.next() % 999, rng.next() % 999_999, (rng.next() % 40) as i32 - 20)
+        } else {
+            format!("1.{}e-5", rng.next() % 1_000_000)
+        };
+        let want: f64 = tok.parse().unwrap();
+        let sj: f64 = serde_json::from_str(&tok).unwrap();
+        assert_eq!(sj.to_bits(), want.to_bits(), "serde_json reference is not correctly rounded on {tok}");
+    }
+}
+
 #[test]
 fn ba_fuel_linearity_and_cost_profile() {
     let src = r#"
