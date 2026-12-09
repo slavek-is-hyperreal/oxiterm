@@ -20,6 +20,7 @@ scripts/boards/run-armv6.sh suite        # tests/differential.rs, cross-built fo
 scripts/boards/run-armv6.sh prog scripts/boards/programs/board_smoke.oxs --call fibo i32:20 --call divide i32:1 i32:0
 scripts/boards/run-esp32.sh hello        # plain ESP-IDF hello_world in QEMU (esp32s3, PSRAM)
 scripts/boards/run-esp32.sh prog bench/oxiperf/suites/awfy_sieve/main.oxs --call run i32:10
+scripts/boards/run-esp32.sh suite        # smoke program (one run per trap) + the 8 workloads, ~25 min
 ```
 
 ## Raspberry Pi 1 (ARMv6, armhf): user-mode QEMU
@@ -56,7 +57,7 @@ scripts/boards/run-esp32.sh prog bench/oxiperf/suites/awfy_sieve/main.oxs --call
 
 * **Tools:** ESP-IDF v5.5.6 (commit pinned in `fetch-tools.sh`), the Xtensa gcc that `idf_tools.py` installs under `IDF_TOOLS_PATH`
   (hashes from IDF's own `tools.json`), `qemu-system-xtensa` from the Espressif release `esp-develop-9.2.2-20261109` (QEMU 9.2.2; SHA-256 pinned).
-  ESP32-S3 is supported (since 20240606; this release adds PSRAM, octal flash, SDMMC, virtual RGB LCD and TIE vector instructions).
+  ESP32-S3 is supported (initial S3 support in release 20240606; virtual RGB LCD and octal flash/PSRAM in 20250228, PSRAM fixes in 20250817, SDMMC and TIE vector instructions in 20260417; the release used here is 20261109).
   All env (`IDF_TOOLS_PATH`, `PIP_CACHE_DIR`, `XDG_CACHE_HOME`, ccache off) stays under the tools dir: no `~/.espressif`.
 * **Hello world:** `run-esp32.sh hello` builds ESP-IDF's `hello_world` for `esp32s3` (4 MB flash, 8 MB octal PSRAM in `sdkconfig.defaults`) and
   boots it in QEMU (`-machine esp32s3 -m 8M -global driver=ssi_psram,property=is_octal,value=true`): bootloader, 2 cores, "Hello world!".
@@ -64,11 +65,11 @@ scripts/boards/run-esp32.sh prog bench/oxiperf/suites/awfy_sieve/main.oxs --call
   `oxi_glue.c`) writes the C sources; `scripts/boards/esp32s3/` is an ESP-IDF app that compiles them with the IDF gcc
   (`-DW2C2_RUNTIME_CHECKS=1`, `-ffp-contract=off`, as on the PC) with a 150-line C replacement of the Rust host library (`oxih_min.c`: `host:log` only, same
   transcript lines) and a driver (`main.c`: the run flow of `oxihost.c` without signals/timers; w2c2's `trap` longjmps back). The wasm memory (2 pages here) is
-  allocated by `calloc`; with `CONFIG_SPIRAM_USE_MALLOC` it lands in PSRAM. `run-esp32.sh prog` builds, boots QEMU, waits for the sentinel
+  allocated by `calloc`; with `CONFIG_SPIRAM_USE_MALLOC` and a 4 KiB internal threshold it lands in PSRAM: the driver prints the free heap around instantiation, and for the 2-page module free PSRAM drops by 131 076 bytes (128 KiB + block header) while free internal RAM drops by 324 bytes. `run-esp32.sh prog` builds, boots QEMU, waits for the sentinel
   line and diffs the transcript with the reference transcript of the same program on the PC (`oxi-native run --diff` first proves that one equal
   to wasmi, so the chain is wasmi = x86 native = ESP32-S3 QEMU).
 * **Result (2026-12-09):** `scripts/boards/programs/board_smoke.oxs` (fib, integer division and a division-by-zero trap, floats, f32, objects with a
-  cycle and `deinit live=0`, string templates, arrays, log lines) is identical; and all 8 OxiPerf workloads at the differential test sizes (`awfy_mandelbrot 50`, `awfy_sieve 10`, `sort 500`, `tree 6`,
+  cycle and `deinit live=0`, string templates, arrays, log lines) is identical, including one run per trap kind (`divide 1/0` = `div_by_zero`, `at 5` = bounds `unreachable guest=bounds`, `checkedAdd i32::MAX+1` = `int_overflow`, `mulDiv 1e308*10/10` = f64 overflow to infinity), and all 8 OxiPerf workloads at the differential test sizes (`awfy_mandelbrot 50`, `awfy_sieve 10`, `sort 500`, `tree 6`,
   `matmul 12`, `map_set 200`, `string_template 100`, `json_tokenize 50`, `run(n)` + deinit) are identical to the reference. Each QEMU run takes 1-3 minutes of wall time.
 * **What `oxi build --target micro` still needs** (this was the smallest manual path):
   1. an `emit-c` / `micro` backend in the compiler that does what `emit-c` does but also generates the ESP-IDF component (CMake, `script`-less `app_main` that
@@ -80,7 +81,7 @@ scripts/boards/run-esp32.sh prog bench/oxiperf/suites/awfy_sieve/main.oxs --call
      placement decision (PSRAM vs internal RAM) and a check against what is free, which the driver prints today only as information.
   4. other host interfaces (`host:state`, display, touch, GPIO) and the log sanitiser/budget of `oxiscript-abi` (the shim cuts at 1024 bytes and replaces control characters; no per-turn line budget).
   5. flashing and the 4.3" 800x480 display: QEMU has a virtual RGB LCD (`esp_lcd_qemu_rgb` component) that could host a first OxiUI frame test; not tried.
-* **Limits:** QEMU does not model timing or the real PSRAM/cache behaviour; a pass says the generated C is correct on the Xtensa LX7 ISA and the IDF libc, not that it is fast enough or fits.
+* **Limits:** QEMU emulates the LX7 single-precision FPU to the letter of the spec; whether the real S3 flushes f32 denormals or differs in NaN payloads is a question for the real board. QEMU does not model timing or the real PSRAM/cache behaviour; a pass says the generated C is correct on the Xtensa LX7 ISA and the IDF libc, not that it is fast enough or fits.
 
 ## Wokwi (reconnaissance only, nothing signed up for)
 
@@ -102,6 +103,10 @@ Raspberry Pi 1 and the real N16R8 board.
 
 Tools dir (outside the repo): about 3.3 GB (IDF Xtensa/RISC-V/gdb/openocd tools 2.2 GB, ESP-IDF checkout 346 MB, Bootlin toolchain 212 MB, download cache 163 MB, w2c2 checkout 153 MB, qemu-user 130 MB, Espressif QEMU 36 MB, pip cache 26 MB).
 Scratch: the native cache of the ARM and x86 builds of the suite is several GB (`TMPDIR/oxi-native-cache`); the ESP work dir 26 MB; cargo target for the ARM host library and the tests a few hundred MB.
+
+## Default path unchanged
+
+With none of the board variables set, `cargo test --release -p oxiscript-native` (unit tests, `bad_actor_8_2b`, `bad_actor_8lim`, `bad_actor_perf2b_native`, `bad_actor_perf2c`, `bad_actor_perf2d`, `differential` 13/13) passes after the `emit_in`/`compile_in` split and the runner hook. `cargo fmt --check` already reports differences in this crate on `origin/dev` (long lines), so the new code follows the surrounding style instead.
 
 ## Notes for the lead
 

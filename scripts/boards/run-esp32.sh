@@ -4,6 +4,7 @@
 # the build machine (oxi-native run, itself checked against wasmi by --diff). Not in CI.
 #
 #   scripts/boards/run-esp32.sh hello                         plain ESP-IDF hello_world in QEMU (checks the tool chain)
+#   scripts/boards/run-esp32.sh suite                         the smoke program (all calls, one run per trapping call) + the 8 OxiPerf workloads; non-zero on any difference, ~25 min
 #   scripts/boards/run-esp32.sh prog FILE.oxs [--call NAME [i32:N ...]]...
 #
 # Needs scripts/boards/fetch-tools.sh esp and armv6 (for the w2c2 translator), TMPDIR (never /tmp) and a roomy CARGO_TARGET_DIR.
@@ -59,5 +60,18 @@ case "${1:-}" in
     tr -d '\r' < "$WORK/serial.txt" | sed -n '/^OXI-ESP-BEGIN/,/^OXI-ESP-DONE/p' | grep -vE "^OXI-ESP-(BEGIN|DONE)$|^oxiesp:" > "$WORK/esp.txt"
     grep "^oxiesp:" "$WORK/serial.txt" || true
     if diff "$WORK/reference.txt" "$WORK/esp.txt" >/dev/null; then echo "ESP32-S3 (QEMU) transcript IDENTICAL to the reference ($(wc -l < "$WORK/esp.txt") lines)"; else echo "DIFFERENT:"; diff "$WORK/reference.txt" "$WORK/esp.txt" | head -20; exit 1; fi ;;
-  *) sed -n '2,9p' "$0"; exit 2;;
+  suite)
+    S="$HERE_BOARDS/programs/board_smoke.oxs"; fail=0
+    # a trap ends a run, so every trapping call gets its own run
+    "$0" prog "$S" --call fibo i32:20 --call divide i32:7 i32:2 --call cycle i32:100 --call words i32:50 --call sorted i32:200 --call wrapAdd i32:2147483647 i32:1 \
+      --call sumDiff f64:0x4341c37937e08000 f64:0x3ff0000000000000 --call third i32:10 || fail=1
+    "$0" prog "$S" --call divide i32:1 i32:0 || fail=1
+    "$0" prog "$S" --call at i32:5 || fail=1
+    "$0" prog "$S" --call checkedAdd i32:2147483647 i32:1 || fail=1
+    "$0" prog "$S" --call mulDiv f64:0x7fe1ccf385ebc8a0 f64:0x4024000000000000 || fail=1
+    for w in "awfy_mandelbrot 50" "awfy_sieve 10" "sort 500" "tree 6" "matmul 12" "map_set 200" "string_template 100" "json_tokenize 50"; do
+      set -- $w; echo "== $1"; "$0" prog "$REPO_ROOT/bench/oxiperf/suites/$1/main.oxs" --call run "i32:$2" || fail=1
+    done
+    exit $fail ;;
+  *) sed -n '2,10p' "$0"; exit 2;;
 esac

@@ -93,6 +93,7 @@ static void oxi_task(void* unused) {
         oxih_t_reject("OXS-E0409");
         goto done;
     }
+    printf("oxiesp: after instantiate: free internal %u, free PSRAM %u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     if (run_guarded(do_init, inst)) {
         report_trap(inst);
         goto done;
