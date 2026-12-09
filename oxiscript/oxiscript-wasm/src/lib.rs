@@ -58,12 +58,14 @@
     clippy::return_self_not_must_use
 )]
 
+pub mod cost;
 mod body;
 mod cfg;
 mod cx;
 mod func;
 mod helpers;
 mod link;
+mod meter;
 mod modlayout;
 mod peephole;
 mod stubrt;
@@ -196,6 +198,9 @@ pub struct CompileOptions {
     /// The program's resource request (stage 8.Lim): written to the manifest as a `limits` line.
     /// `None` writes nothing, so the manifest of a program without a request is unchanged.
     pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
+    /// Instrument generated Wasm basic blocks with in-module fuel accounting (`oxi_budget`,
+    /// stage 8.2b part 2, D-48). Default `true`.
+    pub instrument_fuel: bool,
 }
 
 impl Default for CompileOptions {
@@ -212,6 +217,7 @@ impl Default for CompileOptions {
             opt: std::env::var("OXI_OPT").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             rust_crates: Vec::new(),
             limits: None,
+            instrument_fuel: true,
         }
     }
 }
@@ -358,6 +364,11 @@ fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic
         merged
     } else {
         raw_wasm
+    };
+    let wasm = if opts.instrument_fuel {
+        meter::instrument(&wasm)?
+    } else {
+        wasm
     };
     if opts.validate_output {
         validate_for(&wasm, opts.target).map_err(|e| {

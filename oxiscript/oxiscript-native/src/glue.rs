@@ -6,6 +6,7 @@
 //! `[A-Za-z0-9_]`) and numbers; no free text of the module is ever pasted into C.
 
 use crate::inspect::{ModuleInfo, Sig};
+use oxiscript_abi::limits::FuelRequest;
 use oxiscript_abi::WasmTy;
 use std::fmt::Write;
 
@@ -110,7 +111,27 @@ pub fn generate(info: &ModuleInfo) -> String {
     let _ = writeln!(c, "const char* const oxi_imp_mod[] = {{{}}};", if info.imports.is_empty() { "0".to_string() } else { info.imports.iter().map(|(m, _, _)| format!("\"{m}\"")).collect::<Vec<_>>().join(", ") });
     let _ = writeln!(c, "const char* const oxi_imp_name[] = {{{}}};", if info.imports.is_empty() { "0".to_string() } else { info.imports.iter().map(|(_, n, _)| format!("\"{n}\"")).collect::<Vec<_>>().join(", ") });
     let _ = writeln!(c, "uint32_t oxi_imp_id[{}];", info.imports.len().max(1));
-    let _ = writeln!(c, "const uint32_t oxi_initial_pages = {};\n", info.initial_pages);
+    let _ = writeln!(c, "const uint32_t oxi_initial_pages = {};", info.initial_pages);
+    let req = info.manifest.limits;
+    let (req_has_fuel, req_fuel) = match req.and_then(|l| l.fuel) {
+        None => (0u8, 0u64),
+        Some(FuelRequest::Finite(n)) => (1u8, n),
+        Some(FuelRequest::Unlimited) => (2u8, 0u64),
+    };
+    let (req_has_pump, req_pump) = match req.and_then(|l| l.pump_fuel) {
+        None => (0u8, 0u64),
+        Some(n) => (1u8, n),
+    };
+    let (req_has_mem, req_mem) = match req.and_then(|l| l.memory_mib) {
+        None => (0u8, 0u32),
+        Some(n) => (1u8, n),
+    };
+    let _ = writeln!(c, "const uint8_t oxi_req_has_fuel = {req_has_fuel};");
+    let _ = writeln!(c, "const uint64_t oxi_req_fuel = {req_fuel}ULL;");
+    let _ = writeln!(c, "const uint8_t oxi_req_has_pump_fuel = {req_has_pump};");
+    let _ = writeln!(c, "const uint64_t oxi_req_pump_fuel = {req_pump}ULL;");
+    let _ = writeln!(c, "const uint8_t oxi_req_has_memory_mib = {req_has_mem};");
+    let _ = writeln!(c, "const uint32_t oxi_req_memory_mib = {req_mem}U;\n");
 
     // import wrappers
     for (k, (m, n, sig)) in info.imports.iter().enumerate() {
@@ -151,7 +172,19 @@ pub fn generate(info: &ModuleInfo) -> String {
     let _ = writeln!(c, "void oxi_glue_init(void* p, const uint32_t* h) {{ (void)h; {}(({PREFIX}Instance*)p{init_args}); }}", export_symbol("oxi_init"));
     let _ = writeln!(c, "uint32_t oxi_glue_memory_pages(void* p) {{ return (({PREFIX}Instance*)p)->m0->pages; }}");
     let _ = writeln!(c, "void oxi_glue_clamp_memory(void* p, uint32_t max) {{ wasmMemory* m = (({PREFIX}Instance*)p)->m0; if (m->maxPages > max) m->maxPages = max; }}");
-    let _ = writeln!(c, "uint32_t oxi_glue_trap_kind(void* p) {{ return *{}(({PREFIX}Instance*)p); }}\n", export_symbol(oxiscript_abi::exports::TRAP_KIND));
+    let _ = writeln!(c, "uint32_t oxi_glue_trap_kind(void* p) {{ return *{}(({PREFIX}Instance*)p); }}", export_symbol(oxiscript_abi::exports::TRAP_KIND));
+    if info.exports_budget {
+        let _ = writeln!(c, "int oxi_glue_has_budget(void* p) {{ (void)p; return 1; }}");
+        let _ = writeln!(c, "int64_t* oxi_glue_budget_ptr(void* p) {{ return (int64_t*){}(({PREFIX}Instance*)p); }}", export_symbol(oxiscript_abi::exports::BUDGET));
+    } else {
+        c.push_str("int oxi_glue_has_budget(void* p) { (void)p; return 0; }\nint64_t* oxi_glue_budget_ptr(void* p) { (void)p; return NULL; }\n");
+    }
+    if info.exports_depth {
+        let _ = writeln!(c, "int oxi_glue_has_depth(void* p) {{ (void)p; return 1; }}");
+        let _ = writeln!(c, "int32_t* oxi_glue_depth_ptr(void* p) {{ return (int32_t*){}(({PREFIX}Instance*)p); }}\n", export_symbol(oxiscript_abi::exports::DEPTH));
+    } else {
+        c.push_str("int oxi_glue_has_depth(void* p) { (void)p; return 0; }\nint32_t* oxi_glue_depth_ptr(void* p) { (void)p; return NULL; }\n\n");
+    }
 
     // export dispatch
     c.push_str("int oxi_glue_call(void* p, const char* name, const OxiArg* args, uint32_t nargs, uint8_t* ty, uint64_t* bits) {\n");

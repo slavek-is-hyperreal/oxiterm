@@ -58,6 +58,10 @@ const WALL_FUEL_SLICE: u64 = 10_000;
 /// Slice size when fuel is unlimited ([`Limits::unlimited_fuel`]): the engine only counts to tick
 /// the wall clock, so ticks can be far apart (about a millisecond of guest work) and cost little.
 const UNLIMITED_FUEL_SLICE: u64 = 2_000_000;
+/// Secondary wasmi safety backstop multiplier when the module is already instrumented with
+/// `oxi_budget` (so `oxi_budget` always governs deterministic fuel counting and exhaustion first,
+/// while wasmi fuel acts as wall-clock slicing + backstop against corrupt/uninstrumented inputs).
+const BUDGET_WASMI_BACKSTOP_MULT: u64 = 32;
 
 struct HostInner {
     /// One `Engine` per instance (built from this config): wasmi's engine
@@ -306,6 +310,8 @@ struct Instance {
     instance: wasmi::Instance,
     memory: Memory,
     trap_kind: Global,
+    budget: Option<Global>,
+    depth: Option<Global>,
     scratch_ptr: u32,
     scratch_cap: u32,
     cap_handles: Vec<u32>,
@@ -372,7 +378,7 @@ pub struct CollectStep {
 /// Fuel the host assumes one collector work unit (an edge visit) may cost, in the
 /// worst case of the linked runtime including its debug flavour; measured in
 /// `oxiscript-lower/tests/fixes_link2.rs` with a safety factor (docs section 4).
-pub const GC_FUEL_PER_UNIT: u64 = 700;
+pub const GC_FUEL_PER_UNIT: u64 = 500;
 /// Fixed fuel added to every collector call (entry, stat queries).
 const GC_STEP_FUEL_BASE: u64 = 10_000;
 /// Smallest / first step size in work units.
@@ -566,6 +572,7 @@ impl Instance {
                 clock: host.clock.clone(),
                 call_start_us: None,
                 fuel_reserve: 0,
+                budget: None,
             },
         );
         store.limiter(|d| &mut d.limits);
@@ -650,7 +657,10 @@ impl Instance {
                 ),
             ));
         }
+        let budget = instance.get_global(&store, exports::BUDGET);
+        let depth = instance.get_global(&store, exports::DEPTH);
         store.data_mut().memory = Some(memory);
+        store.data_mut().budget = budget;
 
         let init_pages = memory.data_size(&store) / PAGE;
         let mut inst = Instance {
@@ -658,6 +668,8 @@ impl Instance {
             instance,
             memory,
             trap_kind,
+            budget,
+            depth,
             scratch_ptr,
             scratch_cap,
             cap_handles,
@@ -710,7 +722,30 @@ impl Instance {
         if self.poisoned {
             return Err(Error::Poisoned);
         }
+        let unmetered = self.store.data().cfg.unmetered();
+        let unlimited = self.store.data().cfg.unlimited_fuel;
         let fuel = self.store.data().cfg.fuel_per_call;
+        let start_budget = if unmetered || unlimited {
+            (i64::MAX / 2) as u64
+        } else {
+            fuel.min(i64::MAX as u64)
+        };
+        if let Some(bg) = self.budget {
+            let _ = bg.set(&mut self.store, Val::I64(start_budget as i64));
+        }
+        if let Some(dg) = self.depth {
+            let _ = dg.set(&mut self.store, Val::I32(0));
+        }
+        let wasmi_fuel = if self.budget.is_some() {
+            if unmetered || unlimited {
+                u64::MAX / 4
+            } else {
+                fuel.saturating_mul(BUDGET_WASMI_BACKSTOP_MULT)
+                    .clamp(100_000, u64::MAX / 4)
+            }
+        } else {
+            fuel
+        };
         for c in &mut self.store.data_mut().caps {
             if let Some(imp) = c.imp.as_mut() {
                 imp.begin_turn();
@@ -732,9 +767,9 @@ impl Instance {
         };
         self.store.data_mut().call_start_us = t0;
         let r = if wall_cap > 0 && t0.is_some() {
-            let slice_size = if self.store.data().cfg.unlimited_fuel { UNLIMITED_FUEL_SLICE } else { WALL_FUEL_SLICE };
-            let slice = fuel.min(slice_size);
-            self.store.data_mut().fuel_reserve = fuel - slice;
+            let slice_size = if unlimited { UNLIMITED_FUEL_SLICE } else { WALL_FUEL_SLICE };
+            let slice = wasmi_fuel.min(slice_size);
+            self.store.data_mut().fuel_reserve = wasmi_fuel - slice;
             let _ = self.store.set_fuel(slice);
             let mut step = f.call_resumable(&mut self.store, args, &mut results);
             loop {
@@ -766,7 +801,7 @@ impl Instance {
             }
         } else {
             self.store.data_mut().fuel_reserve = 0;
-            let _ = self.store.set_fuel(fuel);
+            let _ = self.store.set_fuel(wasmi_fuel);
             f.call(&mut self.store, args, &mut results)
         };
         self.store.data_mut().call_start_us = None;
@@ -777,7 +812,17 @@ impl Instance {
             .saturating_add(self.store.data().fuel_reserve);
         self.store.data_mut().fuel_reserve = 0;
         // Unmetered (measurement only): nothing was counted, so nothing is reported (NF-02).
-        self.last_fuel_used = if self.store.data().cfg.unmetered() { 0 } else { fuel.saturating_sub(left) };
+        self.last_fuel_used = if unmetered {
+            0
+        } else if let Some(bg) = self.budget {
+            match bg.get(&self.store) {
+                Val::I64(rem) if rem < 0 => start_budget,
+                Val::I64(rem) => start_budget.saturating_sub(rem as u64),
+                _ => start_budget,
+            }
+        } else {
+            wasmi_fuel.saturating_sub(left)
+        };
         match r {
             Ok(()) => {
                 if wall_cap > 0 {
@@ -814,11 +859,40 @@ impl Instance {
         if self.poisoned {
             return Err(Error::Poisoned);
         }
-        let _ = self.store.set_fuel(fuel_budget);
+        let unmetered = self.store.data().cfg.unmetered();
+        let start_budget = if unmetered {
+            (i64::MAX / 2) as u64
+        } else {
+            fuel_budget.min(i64::MAX as u64)
+        };
+        if let Some(bg) = self.budget {
+            let _ = bg.set(&mut self.store, Val::I64(start_budget as i64));
+        }
+        if let Some(dg) = self.depth {
+            let _ = dg.set(&mut self.store, Val::I32(0));
+        }
+        let wasmi_fuel = if self.budget.is_some() {
+            fuel_budget
+                .saturating_mul(BUDGET_WASMI_BACKSTOP_MULT)
+                .clamp(100_000, u64::MAX / 4)
+        } else {
+            fuel_budget
+        };
+        let _ = self.store.set_fuel(wasmi_fuel);
         let ft = f.ty(&self.store);
         let mut results = Self::zero_results(&ft);
         let r = f.call(&mut self.store, args, &mut results);
-        let used = if self.store.data().cfg.unmetered() { 0 } else { fuel_budget.saturating_sub(self.store.get_fuel().unwrap_or(0)) };
+        let used = if unmetered {
+            0
+        } else if let Some(bg) = self.budget {
+            match bg.get(&self.store) {
+                Val::I64(rem) if rem < 0 => start_budget,
+                Val::I64(rem) => start_budget.saturating_sub(rem as u64),
+                _ => start_budget,
+            }
+        } else {
+            fuel_budget.saturating_sub(self.store.get_fuel().unwrap_or(0))
+        };
         match r {
             Ok(()) => Ok((results, used)),
             Err(e) => {
@@ -833,7 +907,7 @@ impl Instance {
             Val::I32(x) => x as u32,
             _ => 0,
         };
-        let cause = if let Some(h) = e.downcast_ref::<HostTrap>() {
+        let mut cause = if let Some(h) = e.downcast_ref::<HostTrap>() {
             h.0.clone()
         } else {
             match e.as_trap_code() {
@@ -845,6 +919,19 @@ impl Instance {
                 None => TrapCause::Engine(e.to_string()),
             }
         };
+        if cause == TrapCause::Unreachable && raw == 0 {
+            if self
+                .depth
+                .is_some_and(|dg| matches!(dg.get(&self.store), Val::I32(v) if v < 0))
+            {
+                cause = TrapCause::StackOverflow;
+            } else if self
+                .budget
+                .is_some_and(|bg| matches!(bg.get(&self.store), Val::I64(v) if v < 0))
+            {
+                cause = TrapCause::OutOfFuel;
+            }
+        }
         // `oxi_trap_kind` is guest-writable: believe it only when the guest
         // actually stopped with `unreachable` (what `oxi_trap` does).
         let raw = if cause == TrapCause::Unreachable {

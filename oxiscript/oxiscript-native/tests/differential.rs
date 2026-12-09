@@ -78,14 +78,6 @@ fn diff(exe: &NativeExe, wasm: &[u8], scripts: &[Script]) -> Result<usize, Strin
     for (k, s) in scripts.iter().enumerate() {
         let r = run_reference(wasm, s).map_err(|e| format!("reference: {e}"))?;
         let n = run_native(&exe.path, s)?;
-        // Documented divergence (slice 1, no frame counter; BAD ACTOR N4): runaway recursion is `OXS-E0421` on wasmi
-        // at 512 frames and a clean stack-overflow exit (125) natively. Accepted only when ALL hold: a checked
-        // build, native exit 125 (a fault anywhere else is 126), everything before the end identical, and wasmi's
-        // last line exactly `trap OXS-E0421 stack_overflow`. (The driver prints transcript lines as they happen.)
-        if exe.checked && n.exit_code == Some(125) && r.last().is_some_and(|l| l == "trap OXS-E0421 stack_overflow") && n.lines[..] == r[..r.len() - 1] {
-            eprintln!("  known divergence: stack overflow (wasmi trap OXS-E0421, native exit 125) in script {k}");
-            continue;
-        }
         if n.exit_code != Some(0) {
             return Err(format!("script {k}: native exit {:?}: {} (checked={}, wasmi: {r:?}, native: {:?})", n.exit_code, n.stderr.trim(), exe.checked, n.lines));
         }
@@ -449,25 +441,37 @@ function deep(n: i32): i32 { return deep(n + 1) * 3 - n; }
 export function main(): void {}
 "#;
 
-/// Slice 1 has no fuel: a runaway loop is stopped by the wall-clock timer, and runaway recursion by
-/// the C stack (SIGSEGV handler). Both are documented divergences from wasmi (fuel, 512 frames).
+/// Stage 8.2b part 2: under finite fuel, a runaway loop stops with `OXS-E0420 out_of_fuel`
+/// matching wasmi (including consumed units). Under `unlimited_fuel`, the wall-clock timer still
+/// stops the runaway loop (`124`), and runaway recursion is stopped deterministically at 512 frames
+/// with `OXS-E0421 stack_overflow` matching wasmi (including log lines and consumed fuel).
 #[test]
 fn runaway_programs_are_stopped_without_fuel() {
     let Some(tc) = toolchain() else { return };
     let wasm = compile(RUNAWAY).unwrap();
     let exe = build(&tc, &wasm).unwrap();
+    // Finite fuel stops spin cleanly with OXS-E0420 out_of_fuel (exact parity with wasmi).
+    let s_fuel = Script { calls: vec![Call { name: "spin".into(), args: vec![i(1)] }], fuel: Some(50_000), report_fuel: true, ..Script::default() };
+    let r = run_reference(&wasm, &s_fuel).unwrap();
+    let n = run_native(&exe.path, &s_fuel).unwrap();
+    assert_eq!(n.exit_code, Some(0), "native finite fuel trap: {n:?}");
+    compare(&r, &n.lines).unwrap_or_else(|e| panic!("spin finite fuel: {e}\nwasmi: {r:?}\nnative: {:?}", n.lines));
+    assert!(n.lines.iter().any(|l| l == "trap OXS-E0420 out_of_fuel"), "expected out_of_fuel: {:?}", n.lines);
+    // Unlimited fuel: wall-clock timeout stops spin cleanly (124).
     let t = std::time::Instant::now();
     let mut s = script(&[("spin", vec![i(1)])]);
+    s.unlimited_fuel = true;
     s.timeout_ms = 500;
     let n = run_native(&exe.path, &s).unwrap();
     assert_eq!(n.exit_code, Some(124), "wall-clock timeout: {n:?}");
     assert!(t.elapsed().as_secs_f64() < 10.0);
-    // the same program under wasmi stops by fuel (reference side with a small budget is not available through
-    // `run_reference`, which uses huge fuel on purpose), so only the native side is asserted here
-    let mut s = script(&[("recurse", vec![i(0)])]);
-    s.timeout_ms = 20_000;
-    let n = run_native(&exe.path, &s).unwrap();
-    assert!(matches!(n.exit_code, Some(125 | 124)), "native stack overflow must end the process cleanly, not hang: {n:?}");
+    // Runaway recursion stops deterministically at 512 frames with OXS-E0421 stack_overflow on both engines.
+    let s_rec = Script { calls: vec![Call { name: "recurse".into(), args: vec![i(0)] }], fuel: Some(50_000_000), report_fuel: true, ..Script::default() };
+    let r = run_reference(&wasm, &s_rec).unwrap();
+    let n = run_native(&exe.path, &s_rec).unwrap();
+    assert_eq!(n.exit_code, Some(0), "native deterministic stack overflow trap: {n:?}");
+    compare(&r, &n.lines).unwrap_or_else(|e| panic!("recurse stack overflow: {e}\nwasmi: {r:?}\nnative: {:?}", n.lines));
+    assert!(n.lines.iter().any(|l| l == "trap OXS-E0421 stack_overflow"), "expected stack_overflow: {:?}", n.lines);
 }
 
 /// The OxiPerf workloads, compiled exactly like `compile_oxs` (no interfaces, default options): `run(n_quick)`

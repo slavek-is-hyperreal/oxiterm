@@ -45,6 +45,20 @@ void oxih_t_deinit(int32_t live);
 void oxih_t_reject(const char* code);
 void oxih_t_print(void);
 void oxih_set_mode(int stream, int collect);
+void oxih_set_budget_ptr(int64_t* ptr);
+void oxih_reset_budget(int64_t budget);
+void oxih_set_depth_ptr(int32_t* ptr);
+void oxih_reset_depth(void);
+uint64_t oxih_take_fuel_used(void);
+void oxih_set_report_fuel(int enable);
+void oxih_t_fuel(const char* what, uint64_t used);
+int oxih_resolve_limits(
+    uint8_t req_has_fuel, uint64_t req_fuel,
+    uint8_t req_has_pump, uint64_t req_pump,
+    uint8_t req_has_mem_mib, uint32_t req_mem_mib,
+    uint64_t host_fuel, uint32_t host_max_pages, uint64_t host_max_fuel,
+    int allow_unlimited, int unlimited_fuel, int policy_mode, int ignore_limits, int has_timeout,
+    uint64_t* out_fuel, uint64_t* out_pump_fuel, int* out_unlimited, uint32_t* out_max_pages);
 
 /* ---- driver (oxihost.c), called by the glue's import wrappers ---- */
 void oxi_trap_host(void) __attribute__((noreturn));
@@ -57,6 +71,12 @@ extern const char* const oxi_imp_name[];
 extern const uint32_t oxi_n_imps;
 extern uint32_t oxi_imp_id[];
 extern const uint32_t oxi_initial_pages; /* initial size of the module's memory, checked before allocating */
+extern const uint8_t oxi_req_has_fuel;
+extern const uint64_t oxi_req_fuel;
+extern const uint8_t oxi_req_has_pump_fuel;
+extern const uint64_t oxi_req_pump_fuel;
+extern const uint8_t oxi_req_has_memory_mib;
+extern const uint32_t oxi_req_memory_mib;
 
 struct OxiInst; /* opaque: the glue casts to m3_oxiInstance */
 void* oxi_glue_new(void);                                   /* calloc'd instance */
@@ -66,6 +86,10 @@ void oxi_glue_init(void* inst, const uint32_t* handles);    /* oxi_init(handles.
 uint32_t oxi_glue_memory_pages(void* inst);
 void oxi_glue_clamp_memory(void* inst, uint32_t max_pages); /* memory.grow stops at max_pages */
 uint32_t oxi_glue_trap_kind(void* inst);                    /* value of the exported global oxi_trap_kind */
+int oxi_glue_has_budget(void* inst);                        /* 1 when module exports mutable i64 oxi_budget */
+int64_t* oxi_glue_budget_ptr(void* inst);                   /* pointer to oxi_budget inside instance, or NULL */
+int oxi_glue_has_depth(void* inst);                         /* 1 when module exports mutable i32 oxi_depth */
+int32_t* oxi_glue_depth_ptr(void* inst);                    /* pointer to oxi_depth inside instance, or NULL */
 /* 0 ok, 1 no such exported function, 2 argument types/count do not match */
 int oxi_glue_call(void* inst, const char* name, const OxiArg* args, uint32_t nargs, uint8_t* ty, uint64_t* bits);
 /* Deinit sequence of Runtime::deinit, one guest entry per step: 0 oxi_deinit, 1 oxi_collect_cycles,

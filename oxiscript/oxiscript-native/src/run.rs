@@ -3,9 +3,11 @@
 
 use crate::inspect;
 use oxiscript_native_host::{describe_trap, format_value, log_line, Caps};
-use oxiscript_runtime::{Error, Grants, Host, Limits, Value};
+use oxiscript_runtime::{Error, Grants, Host, HostOptions, Limits, LimitsPolicy, PolicyMode, Value};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::Instant;
 
 /// `ty` 0 i32, 1 i64, 2 f32, 3 f64; `bits` as in the transcript (floats as bit patterns).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +58,7 @@ pub struct Call {
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Script {
     pub calls: Vec<Call>,
     pub deinit: bool,
@@ -63,11 +66,37 @@ pub struct Script {
     pub max_pages: u32,
     /// Wall-clock timeout of the native run (ms), 0 = none.
     pub timeout_ms: u64,
+    /// Per-call fuel limit (`None` -> `Limits::default().fuel_per_call`).
+    pub fuel: Option<u64>,
+    /// Policy ceiling for `@limits(fuel: ...)` (`None` -> `fuel`).
+    pub max_fuel: Option<u64>,
+    /// Allow `@limits(fuel: "unlimited")` requests (requires `timeout_ms > 0`).
+    pub allow_unlimited: bool,
+    /// Operator unlimited fuel override.
+    pub unlimited_fuel: bool,
+    /// Resource policy mode when a program requests more than host maxima.
+    pub limits_mode: PolicyMode,
+    /// Honour `@limits` / manifest limits (default `true` in stage 8.2b part 2).
+    pub honour_limits: bool,
+    /// Emit `fuel <phase> <units>` lines in transcripts for exact differential unit checks.
+    pub report_fuel: bool,
 }
 
 impl Default for Script {
     fn default() -> Self {
-        Script { calls: vec![], deinit: true, max_pages: Limits::default().max_memory_pages, timeout_ms: 20_000 }
+        Script {
+            calls: vec![],
+            deinit: true,
+            max_pages: Limits::default().max_memory_pages,
+            timeout_ms: 20_000,
+            fuel: None,
+            max_fuel: None,
+            allow_unlimited: false,
+            unlimited_fuel: false,
+            limits_mode: PolicyMode::Refuse,
+            honour_limits: true,
+            report_fuel: false,
+        }
     }
 }
 
@@ -90,13 +119,49 @@ fn from_value(v: &Value) -> Option<(u8, u64)> {
     })
 }
 
-/// The transcript of running `script` on wasmi under the real runtime (huge fuel: only the native
-/// side has no fuel, so a fuel trap must never decide a comparison).
+/// The transcript of running `script` on wasmi under the real runtime.
 pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String> {
     // the native path may refuse a module the loader also refuses (start section, huge table): `info` is then absent
     let info = inspect::inspect(wasm).ok();
-    let limits = Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: script.max_pages, max_module_bytes: 16 << 20, ..Limits::default() };
-    let host = Host::with_options(limits, oxiscript_runtime::HostOptions { ignore_limit_requests: true, ..oxiscript_runtime::HostOptions::default() });
+    let def = Limits::default();
+    let fuel_per_call = script.fuel.unwrap_or(def.fuel_per_call);
+    let pump_fuel = def.pump_fuel.max(fuel_per_call);
+    let call_wall_micros = if script.timeout_ms > 0 {
+        script.timeout_ms.saturating_mul(1000)
+    } else {
+        0
+    };
+    let limits = Limits {
+        fuel_per_call,
+        pump_fuel,
+        max_memory_pages: script.max_pages,
+        unlimited_fuel: script.unlimited_fuel,
+        call_wall_micros,
+        max_module_bytes: 16 << 20,
+        ..def
+    };
+    let mut policy = LimitsPolicy::from_limits(&limits);
+    if let Some(mf) = script.max_fuel {
+        policy.max_fuel_per_call = policy.max_fuel_per_call.max(mf);
+        policy.max_pump_fuel = policy.max_pump_fuel.max(mf);
+    }
+    policy.allow_unlimited = script.allow_unlimited;
+    policy.mode = script.limits_mode;
+    let clock: Option<oxiscript_runtime::Clock> = if script.timeout_ms > 0 {
+        let t0 = Instant::now();
+        Some(Arc::new(move || t0.elapsed().as_micros() as u64))
+    } else {
+        None
+    };
+    let host = Host::with_options(
+        limits,
+        HostOptions {
+            ignore_limit_requests: !script.honour_limits,
+            limits_policy: Some(policy),
+            clock,
+            ..HostOptions::default()
+        },
+    );
     let caps = Caps::new();
     host.register(caps.log.clone()).map_err(|e| e.to_string())?;
     host.register(caps.state.clone()).map_err(|e| e.to_string())?;
@@ -118,10 +183,18 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
         Err(e) => {
             drain(&mut out);
             out.push(trap_line(&e));
+            if script.report_fuel {
+                if let Error::Trap(t) = &e {
+                    out.push(format!("fuel init {}", t.fuel_used));
+                }
+            }
             return Ok(out);
         }
     };
     drain(&mut out);
+    if script.report_fuel {
+        out.push(format!("fuel init {}", rt.last_fuel_used()));
+    }
     for c in &script.calls {
         let args: Vec<Value> = c.args.iter().map(to_value).collect();
         match rt.call_export(&c.name, &args) {
@@ -132,10 +205,18 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
                     Some(Some((ty, bits))) => out.push(format!("ret {} {}", c.name, format_value(ty, bits))),
                     Some(None) => return Err("unexpected result type".into()),
                 }
+                if script.report_fuel {
+                    out.push(format!("fuel {} {}", c.name, rt.last_fuel_used()));
+                }
             }
             Err(e @ Error::Trap(_)) => {
                 drain(&mut out);
                 out.push(trap_line(&e));
+                if script.report_fuel {
+                    if let Error::Trap(t) = &e {
+                        out.push(format!("fuel {} {}", c.name, t.fuel_used));
+                    }
+                }
                 return Ok(out);
             }
             Err(e) => return Err(format!("call `{}`: {e}", c.name)),
@@ -170,6 +251,33 @@ pub fn run_native(exe: &Path, script: &Script) -> Result<NativeRun, String> {
     cmd.arg("run").args(["--max-pages", &script.max_pages.to_string()]);
     if script.timeout_ms > 0 {
         cmd.args(["--timeout-ms", &script.timeout_ms.to_string()]);
+    }
+    if let Some(f) = script.fuel {
+        cmd.args(["--fuel", &f.to_string()]);
+    }
+    if let Some(mf) = script.max_fuel {
+        cmd.args(["--max-fuel", &mf.to_string()]);
+    }
+    if script.allow_unlimited {
+        cmd.arg("--allow-unlimited");
+    }
+    if script.unlimited_fuel {
+        cmd.arg("--unlimited-fuel");
+    }
+    match script.limits_mode {
+        PolicyMode::Refuse => {}
+        PolicyMode::GrantLess => {
+            cmd.args(["--limits-mode", "grant-less"]);
+        }
+        PolicyMode::Grant => {
+            cmd.args(["--limits-mode", "grant"]);
+        }
+    }
+    if !script.honour_limits {
+        cmd.arg("--ignore-limits");
+    }
+    if script.report_fuel {
+        cmd.arg("--report-fuel");
     }
     for c in &script.calls {
         cmd.args(["--call", &c.name]);

@@ -290,22 +290,43 @@ fn probe_native_data_segment_out_of_bounds_is_rejected_alike() {
 
 // ---------------------------------------------------------------- 5. recursion that returns
 
-/// Not a crash: a recursion of 600 frames RETURNS natively (exit 0) and traps on wasmi (512 frames).
-/// Different output, not just a different trap class (section 7.5 of the slice document).
+/// Fixed in slice 2 (N5): compiler inserts `oxi_depth` matching wasmi's 512-frame limit so
+/// `depth(510)` returns 510, `depth(511)` and `depth(600)` trap `OXS-E0421 stack_overflow` at
+/// the exact same frame with identical prior logs and identical fuel consumption on both sides.
 #[test]
-#[ignore = "slice 2 (N5): needs the depth counter (512 frames) inserted by the compiler together with the budget checks (R3-166); documented as the recursion divergence"]
 fn r_native_moderate_recursion_gives_the_same_result() {
     let Some(tc) = toolchain() else { return };
     let src = r#"
+import { Log } from "host:log";
+function depth(log: Log, n: i32): i32 {
+  if (n <= 2) { log.write(2, `near ${n}`); }
+  if (n === 0) { return 0; }
+  return depth(log, n - 1) + 1;
+}
+@host export function d(n: i32): i32 { return 0; }
+export function main(log: Log): void {
+  log.write(2, `d510=${depth(log, 509)}`);
+}
+"#;
+    let rec_src = r#"
 function depth(n: i32): i32 { if (n === 0) { return 0; } return depth(n - 1) + 1; }
 @host export function d(n: i32): i32 { return depth(n); }
 export function main(): void {}
 "#;
-    let wasm = compile(src);
+    let wasm = compile(rec_src);
     let exe = build(&tc, &wasm, "rec");
-    let (r, n, code, _) = both(&exe, &wasm, &script(&[("d", vec![i(600)])]));
-    eprintln!("wasmi: {r:?}\nnative (exit {code:?}): {n:?}");
-    assert_eq!(r, n, "depth 600");
+    for n_arg in [510, 511, 600] {
+        let s = Script { calls: vec![Call { name: "d".into(), args: vec![i(n_arg)] }], report_fuel: true, ..Script::default() };
+        let (r, n, code, err) = both(&exe, &wasm, &s);
+        assert_eq!(code, Some(0), "d({n_arg}) exit {code:?}: {err}");
+        assert_eq!(r, n, "d({n_arg})");
+    }
+    let wasm_log = compile(src);
+    let exe_log = build(&tc, &wasm_log, "reclog");
+    let s_log = Script { report_fuel: true, ..Script::default() };
+    let (r, n, code, err) = both(&exe_log, &wasm_log, &s_log);
+    assert_eq!(code, Some(0), "reclog exit {code:?}: {err}");
+    assert_eq!(r, n, "reclog");
 }
 
 // ---------------------------------------------------------------- 6. NaN sign

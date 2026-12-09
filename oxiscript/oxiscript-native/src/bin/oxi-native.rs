@@ -49,6 +49,18 @@ fn real_main() -> Result<i32, String> {
             "--unchecked" => opts.checks = false,
             "--no-deinit" => script.deinit = false,
             "--diff" => diff = true,
+            "--report-fuel" => script.report_fuel = true,
+            "--allow-unlimited" => script.allow_unlimited = true,
+            "--unlimited-fuel" => script.unlimited_fuel = true,
+            "--ignore-limits" => script.honour_limits = false,
+            "--fuel" => {
+                i += 1;
+                script.fuel = Some(args.get(i).and_then(|v| v.parse().ok()).ok_or("--fuel needs a positive number")?);
+            }
+            "--max-fuel" => {
+                i += 1;
+                script.max_fuel = Some(args.get(i).and_then(|v| v.parse().ok()).ok_or("--max-fuel needs a positive number")?);
+            }
             "--max-pages" => {
                 i += 1;
                 script.max_pages = args.get(i).and_then(|v| v.parse().ok()).ok_or("--max-pages needs a number")?;
