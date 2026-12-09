@@ -495,6 +495,57 @@ fn ba_p2d_03_cursor_inference_is_not_cubic_in_rejected_loops() {
     );
 }
 
+/// The BA-P2d-02 rule (no uncounted borrow into a call that can drop it) must not make the
+/// optimiser skip ordinary lowering output: borrowed field loads passed to host imports, closures,
+/// methods and dropping helpers, in and out of loops.
+#[test]
+fn ba_p2d_02_rule_skips_no_lowered_function() {
+    let src = format!(
+        r#"{H}{GEN_DECL}
+class P {{
+  name: string;
+  kid: Node | null = null;
+  constructor(name: string) {{ this.name = name; }}
+}}
+function show(log: Log, p: P, h: Holder): i32 {{
+  log.write(2, p.name);
+  const k = p.kid;
+  let s = 0;
+  if (k !== null) {{
+    s = s +% clearRead(h, k);
+    s = s +% readOnly(k);
+  }}
+  const cb = h.cb;
+  const hd = h.head;
+  if (cb !== null && hd !== null) {{ s = s +% cb(hd); }}
+  let c = h.head;
+  while (c !== null) {{
+    log.write(2, p.name);
+    s = s +% readOnly(c);
+    c = c.next;
+  }}
+  return s;
+}}
+@host export function f(n: i32): i32 {{
+  const h = new Holder();
+  build(h, n, 0);
+  return n;
+}}
+"#
+    );
+    let out = oxiscript_lower::compile_source_output(&src, &interfaces(), &opts(1, false)).unwrap();
+    assert_eq!(out.opt_stats.funcs_skipped, 0);
+    assert_eq!(opt::check_module(&out.module), Vec::<String>::new());
+    for s in [
+        "awfy_bounce", "awfy_cd", "awfy_deltablue", "awfy_havlak", "awfy_json", "awfy_list", "awfy_nbody",
+        "awfy_permute", "awfy_queens", "awfy_richards", "awfy_storage", "awfy_towers", "json_tokenize", "map_set",
+        "string_template", "tree",
+    ] {
+        let out = oxiscript_lower::compile_source_output(&suite(s), &interfaces(), &opts(1, false)).unwrap();
+        assert_eq!(out.opt_stats.funcs_skipped, 0, "{s}");
+    }
+}
+
 /// Timing table for the report (`--ignored --nocapture`).
 #[test]
 #[ignore]
