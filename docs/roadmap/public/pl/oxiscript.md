@@ -54,7 +54,7 @@ Stages: 8.S1, 8.S1b, 8.N, 8.Dom
 
 ### Obliczenia równoległe i karty graficzne
 SIMD (jedna instrukcja na kilku liczbach naraz), wiele rdzeni i GPU.
-Stages: 8.3a, 8.3b, 8.3c, 8.3d, 8.3e, 8.3f, 8.4a, 8.4, 8.Direct
+Stages: 8.3a, 8.3b, 8.3c, 8.3d, 8.3e, 8.3f, 8.4a, 8.4, 8.Capsule, 8.Direct
 
 ### Praca na małych urządzeniach
 OxiScript na tanich płytkach z małą ilością pamięci.
@@ -136,6 +136,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.OB | Test użyteczności dla agentów | Test mierzący, jak dobrze agenci AI piszą poprawny OxiScript; wyniki są publikowane dopiero po zamrożeniu. |
 | 8.4a | Projekt programowania asynchronicznego | Spisany projekt programowania asynchronicznego, zanim wnętrze kompilatora utrwali się wokół innych rozwiązań. |
 | 8.4 | Współbieżność | Zadania i odizolowani pracownicy, którzy działają równolegle i wysyłają sobie wiadomości. |
+| 8.Capsule | OxiCapsule | Kod w dowolnym języku (C, Rust, Zig, Lua, JavaScript, Python) zamknięty w kapsule z własną pamięcią, który rozmawia z programem tylko przez kanały i tylko z uprawnieniami, które dostał. |
 | 8.5 | Profil bezpieczeństwa | Silniejsze kontrole i pakiet dowodów dla oprogramowania, w którym błędy są kosztowne. |
 | 8.6 | Wyjątki w WebAssembly | Opcjonalne użycie własnego mechanizmu wyjątków WebAssembly dla bibliotek, które go potrzebują, przy zachowaniu typu Result. |
 | 8.Dom | Dostęp do strony w przeglądarce | Opcjonalny, kontrolowany dostęp do struktury strony w przeglądarce dla aplikacji natywnych dla przeglądarki. |
