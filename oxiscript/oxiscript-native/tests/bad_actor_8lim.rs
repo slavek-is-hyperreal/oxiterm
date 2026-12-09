@@ -74,23 +74,27 @@ fn bad_actor_8lim_native_build_refuses_programs_that_make_a_request() {
     assert!(refused.is_empty(), "the native build must ignore a request (no fuel there), but refused:\n{}", refused.join("\n"));
 }
 
-/// L-01 (second half): the wasmi reference of the differential tests applies the request, so a
-/// fuel request turns its "huge fuel" into a small budget (a false out-of-fuel divergence against
-/// native, which has no fuel) and a memory request above `Script::max_pages` refuses the module.
+/// L-01 (second half, updated for stage 8.2b part 2): BOTH the wasmi reference runner and the
+/// native executable now enforce manifest `@limits` by default (`Script::default().honour_limits
+/// == true`). With explicit `--ignore-limits` (`honour_limits: false`) and a large budget, the
+/// same request is ignored when an unconstrained differential test needs it.
 #[test]
 fn bad_actor_8lim_differential_reference_applies_the_request() {
     let body = "  let i: i64 = 0;\n  while (i < 20000) {\n    i = i + 1;\n  }\n  log.write(2, \"done\");";
     // control: without a request the reference finishes
     let t = run_reference(&compile(&prog("", body)), &Script::default()).unwrap();
     assert!(t.iter().any(|l| l.contains("done")) && !t.iter().any(|l| l.starts_with("trap") || l.starts_with("reject")), "control: {t:?}");
-    let mut bad = Vec::new();
+    // With honour_limits = true (default in 8.2b part 2), requests are enforced identically.
+    let tf = run_reference(&compile(&prog("@limits(fuel: 5000)", body)), &Script::default()).unwrap();
+    assert!(tf.iter().any(|l| l == "trap OXS-E0420 out_of_fuel"), "expected out_of_fuel: {tf:?}");
+    let tm = run_reference(&compile(&prog("@limits(memory: 64)", body)), &Script::default()).unwrap();
+    assert!(tm.iter().any(|l| l == "reject OXS-E0432"), "expected OXS-E0432: {tm:?}");
+    // With explicit honour_limits = false, requests are ignored.
+    let ign = Script { honour_limits: false, fuel: Some(50_000_000), ..Script::default() };
     for attr in ["@limits(fuel: 5000)", "@limits(memory: 64)"] {
-        let t = run_reference(&compile(&prog(attr, body)), &Script::default()).unwrap_or_else(|e| vec![format!("error {e}")]);
-        if t.iter().any(|l| l.starts_with("trap") || l.starts_with("reject") || l.starts_with("error")) {
-            bad.push(format!("{attr}: {t:?}"));
-        }
+        let t = run_reference(&compile(&prog(attr, body)), &ign).unwrap();
+        assert!(t.iter().any(|l| l.contains("done")), "{attr} with honour_limits=false: {t:?}");
     }
-    assert!(bad.is_empty(), "the reference runner changed behaviour because of a request:\n{}", bad.join("\n"));
 }
 
 /// L-01 (guard for the fix): the preflight must ignore the request AND keep its own 1-fuel budget.

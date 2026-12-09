@@ -128,7 +128,8 @@ export function main(log: Log): void {
 fn ba_8n3_rust_crates_identical_under_wasmi_and_w2c2() {
     let Some(tc) = toolchain() else { return };
     let wasm = compile(SRC);
-    let exe = build_exe(&tc, &wasm, &BuildOptions::default()).unwrap_or_else(|e| panic!("native build failed: {e}"));
+    // fuel: on, like wasmi (BA-2b2r2-14): with the default `fuel: off` a call that runs out of fuel on wasmi runs on natively
+    let exe = build_exe(&tc, &wasm, &BuildOptions { fuel: true, ..BuildOptions::default() }).unwrap_or_else(|e| panic!("native build failed: {e}"));
     let nan = Arg::f32(f32::NAN);
     let calls: Vec<(&str, Vec<Arg>)> = vec![
         ("glamStep", vec![Arg::f32(1.0), Arg::f32(2.0), Arg::f32(3.0)]),

@@ -101,7 +101,7 @@ fn probe_p2b_native_generated_class_graphs() {
     for seed in 0..count {
         let src = prog(seed * 7919 + 17);
         let wasm = oxiscript_lower::compile_source(&src, &oxiscript_native_host::provided_interfaces(), &opts).unwrap_or_else(|e| panic!("compile: {e}\n{src}"));
-        let exe = build_exe(&tc, &wasm, &BuildOptions::default()).unwrap_or_else(|e| panic!("native build: {e}"));
+        let exe = build_exe(&tc, &wasm, &BuildOptions { fuel: true, ..BuildOptions::default() }).unwrap_or_else(|e| panic!("native build: {e}"));
         let r = run_reference(&wasm, &script).unwrap_or_else(|e| panic!("reference: {e}"));
         let n = run_native(&exe.path, &script).unwrap_or_else(|e| panic!("native run: {e}"));
         assert_eq!(n.exit_code, Some(0), "seed {seed}: native exit {:?}: {}\n{src}", n.exit_code, n.stderr);

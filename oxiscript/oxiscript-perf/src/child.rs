@@ -117,7 +117,7 @@ impl Wasmi {
 
     /// `metered = false`: the engine is built without fuel metering (D-50: the cost of metering).
     pub fn with_metering(wasm: Vec<u8>, n: i32, metered: bool) -> Wasmi {
-        let limits = oxiscript_runtime::Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: 8192, max_module_bytes: 16 << 20, bench_no_fuel_metering: !metered, ..Default::default() };
+        let limits = oxiscript_runtime::Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: 8192, bench_no_fuel_metering: !metered, ..Default::default() };
         Wasmi { host: oxiscript_runtime::Host::new(limits), wasm, n, rt: None, metered }
     }
 }
@@ -166,6 +166,12 @@ impl Runner for Wt {
     fn prepare(&mut self) -> Result<(), String> {
         let mut store = wasmtime::Store::new(&self.engine, ());
         let instance = wasmtime::Instance::new(&mut store, &self.module, &[]).map_err(|e| format!("instantiate: {e}"))?;
+        if let Some(bg) = instance.get_global(&mut store, oxiscript_abi::exports::BUDGET) {
+            let _ = bg.set(&mut store, wasmtime::Val::I64(i64::MAX / 4));
+        }
+        if let Some(dg) = instance.get_global(&mut store, oxiscript_abi::exports::DEPTH) {
+            let _ = dg.set(&mut store, wasmtime::Val::I32(0));
+        }
         let init_fn = instance.get_typed_func::<(), ()>(&mut store, "oxi_init").map_err(|e| format!("oxi_init: {e}"))?;
         init_fn.call(&mut store, ()).map_err(|e| format!("oxi_init call: {e}"))?;
         self.cur = Some((store, instance));
@@ -173,6 +179,12 @@ impl Runner for Wt {
     }
     fn call(&mut self) -> Result<u32, String> {
         let (store, inst) = self.cur.as_mut().ok_or("not prepared")?;
+        if let Some(bg) = inst.get_global(&mut *store, oxiscript_abi::exports::BUDGET) {
+            let _ = bg.set(&mut *store, wasmtime::Val::I64(i64::MAX / 4));
+        }
+        if let Some(dg) = inst.get_global(&mut *store, oxiscript_abi::exports::DEPTH) {
+            let _ = dg.set(&mut *store, wasmtime::Val::I32(0));
+        }
         let f = inst.get_typed_func::<i32, i32>(&mut *store, "run").map_err(|e| format!("run export: {e}"))?;
         f.call(&mut *store, self.n).map(|v| v as u32).map_err(|e| format!("run: {e}"))
     }

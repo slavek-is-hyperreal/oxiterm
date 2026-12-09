@@ -1,0 +1,92 @@
+// Smoke program for the board simulators (scripts/boards/run-armv6.sh, run-esp32.sh): host:log only, integers, floats,
+// strings, objects with a cycle, a closure, and the trapping operations. Every export is a @host function so a script can call it.
+import { Log } from "host:log";
+
+class Node {
+  next: Node | null;
+  value: i32;
+  constructor(value: i32) {
+    this.next = null;
+    this.value = value;
+  }
+}
+
+function fib(n: i32): i32 {
+  if (n < 2) {
+    return n;
+  }
+  return fib(n - 1) + fib(n - 2);
+}
+
+@host export function fibo(n: i32): i32 {
+  return fib(n);
+}
+
+@host export function divide(a: i32, b: i32): i32 {
+  return a / b;
+}
+
+@host export function wrapAdd(a: i32, b: i32): i32 {
+  return a +% b;
+}
+
+@host export function checkedAdd(a: i32, b: i32): i32 {
+  return a + b;
+}
+
+@host export function mulDiv(a: f64, b: f64): f64 {
+  return a * b / b;
+}
+
+@host export function sumDiff(a: f64, b: f64): f64 {
+  return (a + b) - a;
+}
+
+@host export function third(n: i32): f32 {
+  return (n as f32) / 3.0f32;
+}
+
+@host export function cycle(n: i32): i32 {
+  let total: i32 = 0;
+  for (const i of range(0, n)) {
+    const a = new Node(i);
+    const b = new Node(i + 1);
+    a.next = b;
+    b.next = a;
+    total = total + a.value + b.value;
+  }
+  return total;
+}
+
+@host export function words(n: i32): i32 {
+  let total: i32 = 0;
+  for (const i of range(0, n)) {
+    const s = `item-${i}-${i * 7}`;
+    total = total + s.byteLength;
+  }
+  return total;
+}
+
+@host export function sorted(n: i32): i32 {
+  const xs: i32[] = [];
+  for (const i of range(0, n)) {
+    xs.push((i * 7919) % 1000);
+  }
+  let best: i32 = 0;
+  for (const x of xs) {
+    if (x > best) {
+      best = x;
+    }
+  }
+  return best;
+}
+
+@host export function at(i: i32): i32 {
+  const a: i32[] = [10, 20, 30];
+  return a[i];
+}
+
+export function main(log: Log): void {
+  log.write(2, `boot: fib(10) = ${fib(10)}`);
+  log.write(3, "warning level line");
+}

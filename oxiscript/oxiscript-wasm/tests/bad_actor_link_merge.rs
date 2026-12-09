@@ -218,6 +218,12 @@ impl W {
         W { store, inst }
     }
     fn call(&mut self, name: &str, args: &[Val], nres: usize) -> Result<Vec<Val>, wasmi::Error> {
+        if let Some(bg) = self.inst.get_global(&self.store, oxiscript_abi::exports::BUDGET) {
+            let _ = bg.set(&mut self.store, Val::I64(i64::MAX / 4));
+        }
+        if let Some(dg) = self.inst.get_global(&self.store, oxiscript_abi::exports::DEPTH) {
+            let _ = dg.set(&mut self.store, Val::I32(0));
+        }
         let f = self.inst.get_func(&self.store, name).unwrap_or_else(|| panic!("no export {name}"));
         let mut res = vec![Val::I32(0); nres];
         f.call(&mut self.store, args, &mut res)?;

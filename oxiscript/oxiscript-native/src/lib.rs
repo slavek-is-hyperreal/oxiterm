@@ -1,14 +1,15 @@
-//! OxiScript native build path, stage 8.2b slice 1: a `.wasm` module (with the linked runtime) goes
+//! OxiScript native build path, stage 8.2b: a `.wasm` module (with the linked runtime) goes
 //! through w2c2 to C, through the system C compiler to an executable that links the Rust host
 //! library (`oxiscript-native-host`), and runs the same programs as wasmi with the same transcript.
 //!
-//! Slice 1 has no fuel: a runaway loop is stopped by a wall-clock timeout only (roadmap R3-166 for
-//! compiler budget checks). See `docs/stages/8.2b/implementation-slice1.md`.
-//!
-//! Resource requests (`@limits`, `[limits]`, stage 8.Lim / D-44) are IGNORED by native builds until
-//! 8.2b slice 2 (the D-48 budget counters): the loader preflight and the differential reference runner
-//! set `HostOptions::ignore_limit_requests`, so a program that asks for resources builds and runs
-//! exactly like one that does not, bounded only by the wall-clock timeout.
+//! Per owner decision D-50, native fuel metering (`BuildOptions::fuel`, `--fuel-mode on|off`) is
+//! opt-in and defaults to `off`:
+//! * `fuel: off` (default): uninstrumented native code at full speed; wall-clock timeout (default
+//!   60 s), linear-memory ceiling, and OS C-stack guard (exit 125) remain active; `@limits` fuel
+//!   requests emit `warning[OXS-W0431]: fuel not enforced in this native build`.
+//! * `fuel: on` (required for hosting and untrusted native code): D-48 in-module `oxi_budget` and
+//!   512-frame `oxi_depth` metering verified via `oxiscript_wasm::meter::verify`, `@limits`
+//!   enforcement, and exact 1:1 fuel parity with `wasmi`. See `docs/stages/8.2b/implementation-slice2.md`.
 
 #![allow(clippy::format_collect, clippy::match_same_arms, clippy::implicit_clone, clippy::map_unwrap_or, clippy::case_sensitive_file_extension_comparisons, clippy::redundant_closure_for_method_calls, clippy::used_underscore_binding, clippy::doc_markdown, clippy::needless_pass_by_value, clippy::must_use_candidate, clippy::missing_panics_doc, clippy::missing_errors_doc, clippy::similar_names, clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss, clippy::too_many_lines)]
 

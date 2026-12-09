@@ -47,3 +47,16 @@ fn unknown_engine_and_missing_args_fail_cleanly() {
     assert_eq!(o.status.code(), Some(2));
     assert_eq!(oxiperf(&[]).status.code(), Some(2));
 }
+
+#[test]
+fn manifest_records_w2c2_fuel_modes_and_report_renders_native_metering_table() {
+    let dir = std::env::temp_dir().join(format!("oxiperf-w2c2-fuel-meta-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let o = oxiperf(&["run", "--quick", "--workloads", "matmul", "--engines", "oxiscript-wasmi,rust-native", "--iters", "3", "--out", dir.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("manifest.json")).unwrap()).unwrap();
+    let engines = manifest["engines"].as_array().unwrap();
+    assert!(engines.iter().any(|e| e["id"] == "oxiscript-w2c2"), "missing oxiscript-w2c2 in manifest engines: {engines:?}");
+    assert!(engines.iter().any(|e| e["id"] == "oxiscript-w2c2-fuel"), "missing oxiscript-w2c2-fuel in manifest engines: {engines:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -117,6 +117,12 @@ entry:
     let mut store = Store::new(&engine, ());
     let linker = <Linker<()>>::new(&engine);
     let inst = linker.instantiate_and_start(&mut store, &module).unwrap();
+    if let Some(bg) = inst.get_global(&store, oxiscript_abi::exports::BUDGET) {
+        let _ = bg.set(&mut store, Val::I64(i64::MAX / 4));
+    }
+    if let Some(dg) = inst.get_global(&store, oxiscript_abi::exports::DEPTH) {
+        let _ = dg.set(&mut store, Val::I32(0));
+    }
     inst.get_func(&store, "oxi_init")
         .unwrap()
         .call(&mut store, &[], &mut [])

@@ -449,14 +449,15 @@ pub fn build_custom_runtime_for_run(
     )
 }
 
-/// Check, lower and compile one entry file with an optional pre-built [`oxiscript_wasm::CustomRuntime`].
-pub fn compile_entry_with_runtime(
+/// Check, lower and compile one entry file with an optional pre-built [`oxiscript_wasm::CustomRuntime`],
+/// returning both the Wasm module bytes and non-blocking compiler/linker notes (such as `OXS-W0432`).
+pub fn compile_entry_with_runtime_diagnostics(
     entry: &Entry<'_>,
     opts: &CheckOptions,
     target: oxiscript_abi::target::Target,
     limits: Option<oxiscript_abi::limits::LimitsRequest>,
     custom_runtime: Option<oxiscript_wasm::CustomRuntime>,
-) -> Result<Vec<u8>, oxiscript_lower::Diagnostics> {
+) -> Result<(Vec<u8>, Vec<oxiscript_lower::Diagnostic>), oxiscript_lower::Diagnostics> {
     let (mut loader, name) = entry_loader(entry);
     oxiscript_lower::compile_program(
         &name,
@@ -472,7 +473,7 @@ pub fn compile_entry_with_runtime(
             ..oxiscript_lower::Options::default()
         },
     )
-    .map(|o| o.wasm)
+    .map(|o| (o.wasm, o.notes))
 }
 
 /// Check, lower and compile all testable `law` declarations of one entry file to a Wasm test module.

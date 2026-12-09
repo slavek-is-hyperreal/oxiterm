@@ -77,7 +77,7 @@ jobs:
         ALL=$(grep -oP 'Workload \{ id: "\K[a-z0-9_]+' oxiscript/oxiscript-perf/src/workloads.rs)
         REST=$(echo "$ALL" | grep -vx -e awfy_havlak -e lib_stackblur | paste -sd, -)
         [ -n "$REST" ] && echo "$ALL" | grep -qx awfy_havlak && echo "$ALL" | grep -qx lib_stackblur || { echo "::error::workload list not found"; exit 1; }
-        ENGINES=oxiscript-wasmi,oxiscript-wasmi-nofuel,oxiscript-wasmtime,oxiscript-w2c2,oxiscript-w2c2-unchecked,rust-native,c-gcc,js-node
+        ENGINES=oxiscript-wasmi,oxiscript-wasmi-nofuel,oxiscript-wasmtime,oxiscript-w2c2,oxiscript-w2c2-fuel,oxiscript-w2c2-unchecked,rust-native,c-gcc,js-node
         for opt in $OPTS; do
           OXI_OPT=$opt target/release/oxiperf run --tier ci --out "$RUNNER_TEMP/oxiperf/opt$opt" \
             --invocations "$N" --iters "$ITERS" --warmup "$WARM" --workloads "$REST" --engines "$ENGINES"

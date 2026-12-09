@@ -1092,10 +1092,13 @@ fn format_runtime_error(err: &oxiscript_runtime::Error) -> String {
     }
 }
 
+/// Default compiled `.wasm` module size ceiling for OxiUI page scripts (8 MiB, D-61).
+pub const DEFAULT_PAGE_MAX_MODULE_BYTES: usize = 8 << 20;
+
 /// What the embedder gives page scripts beyond `host:ui` (stage U.ChatDemo). The default is
 /// nothing: `host:storage` and `host:http` then answer status 19 (unavailable). Only the browser
 /// local mode sets it; server-driven and SSH sessions never do.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct PageScriptEnv {
     /// Backend of `host:storage@1` (`None` = unavailable).
     pub storage: Option<Arc<dyn StorageBackend>>,
@@ -1109,6 +1112,42 @@ pub struct PageScriptEnv {
     /// `rust="..."` attribute on its `<script lang="oxs">` is honoured. The environment variable
     /// `OXITERM_FORBID_RUST_CRATES` (any value but empty, `0`, `false`) forbids them too, whatever this says.
     pub forbid_rust: bool,
+    /// Optional module size ceiling for page scripts in bytes (D-61). Default `Some(8 << 20)` (8 MiB);
+    /// set to `None` to disable the ceiling or `Some(n)` to change it. Overridden by `OXITERM_MAX_SCRIPT_MIB`.
+    pub max_module_bytes: Option<usize>,
+}
+
+impl Default for PageScriptEnv {
+    fn default() -> Self {
+        Self {
+            storage: None,
+            http_allow: None,
+            http_loopback_test: false,
+            http_limits: None,
+            forbid_rust: false,
+            max_module_bytes: Some(DEFAULT_PAGE_MAX_MODULE_BYTES),
+        }
+    }
+}
+
+/// Parse `OXITERM_MAX_SCRIPT_MIB`: `"0"`, `"off"`, `"none"`, or `"unlimited"` disables the page
+/// script module size ceiling (`Some(None)`); a positive integer sets `Some(Some(n * 1 MiB))`.
+pub fn parse_max_module_bytes_env(raw: &str) -> Option<Option<usize>> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if s == "0" || s.eq_ignore_ascii_case("off") || s.eq_ignore_ascii_case("none") || s.eq_ignore_ascii_case("unlimited") {
+        return Some(None);
+    }
+    let mib: usize = s.parse().ok()?;
+    mib.checked_mul(1024 * 1024).map(Some)
+}
+
+/// `OXITERM_MAX_SCRIPT_MIB`: operator override for the OxiUI page-script module size ceiling (D-61).
+pub fn operator_max_module_bytes_from_env() -> Option<Option<usize>> {
+    let raw = std::env::var("OXITERM_MAX_SCRIPT_MIB").ok()?;
+    parse_max_module_bytes_env(&raw)
 }
 
 /// `OXITERM_FORBID_RUST_CRATES`: the operator's server-wide switch. It is read from the process environment at
@@ -1136,8 +1175,10 @@ pub struct PageScriptController {
     store: Arc<PageStateStore>,
     log_sink: Arc<LogSink>,
     ui_provider: Arc<UiProvider>,
+    log_provider: Arc<LogProvider>,
     storage_provider: Arc<StorageProvider>,
     http_provider: Arc<HttpProvider>,
+    canvas_provider: Arc<CanvasProvider>,
     env: PageScriptEnv,
     /// `host:canvas@1`: the surface of this session's page (sized from its `<canvas>`).
     canvas: CanvasHandle,
@@ -1157,20 +1198,18 @@ pub struct PageScriptController {
 }
 
 impl PageScriptController {
-    pub fn new(now_ms: i64) -> Self {
-        let store = Arc::new(PageStateStore::default());
-        let log_sink = LogSink::new(128);
-        let ifs = builtin_page_interfaces();
-        let ui_itf = ifs[0].clone();
-        let ui_provider = UiProvider::new(ui_itf, Arc::clone(&store), now_ms);
-        let log_provider = Arc::new(LogProvider::new(
-            Arc::clone(&log_sink),
-            LogLimits::default(),
-        ));
-
+    fn build_host(
+        ui_provider: &Arc<UiProvider>,
+        log_provider: &Arc<LogProvider>,
+        storage_provider: &Arc<StorageProvider>,
+        http_provider: &Arc<HttpProvider>,
+        canvas_provider: &Arc<CanvasProvider>,
+        max_module_bytes: Option<usize>,
+    ) -> Host {
         let mut limits = Limits::default();
         // Keep pumps deterministic in both server-driven and browser-local WASM modes.
         limits.pump_wall_micros = 0;
+        limits.max_module_bytes = max_module_bytes;
 
         let host = Host::with_options(
             limits,
@@ -1184,30 +1223,57 @@ impl PageScriptController {
                 limits_policy: None,
                 notice_sink: None,
                 ignore_limit_requests: false,
+                module_limit_hint: Some("host: OxiUI page script (set OXITERM_MAX_SCRIPT_MIB=N|off or PageScriptEnv::max_module_bytes to change or disable)".into()),
             },
         );
         host.register(ui_provider.clone())
             .expect("built-in UiProvider interface is valid");
-        host.register(log_provider)
+        host.register(log_provider.clone())
             .expect("built-in LogProvider interface is valid");
-        let storage_provider = StorageProvider::new(ifs[2].clone());
-        let http_provider = HttpProvider::new(ifs[3].clone());
         host.register(storage_provider.clone())
             .expect("built-in StorageProvider interface is valid");
         host.register(http_provider.clone())
             .expect("built-in HttpProvider interface is valid");
-        let canvas = CanvasHandle::new(160, 100).expect("default canvas size is valid");
-        host.register(Arc::new(CanvasProvider::new(canvas.clone())))
+        host.register(canvas_provider.clone())
             .expect("built-in CanvasProvider interface is valid");
+        host
+    }
+
+    pub fn new(now_ms: i64) -> Self {
+        let store = Arc::new(PageStateStore::default());
+        let log_sink = LogSink::new(128);
+        let ifs = builtin_page_interfaces();
+        let ui_itf = ifs[0].clone();
+        let ui_provider = UiProvider::new(ui_itf, Arc::clone(&store), now_ms);
+        let log_provider = Arc::new(LogProvider::new(
+            Arc::clone(&log_sink),
+            LogLimits::default(),
+        ));
+        let storage_provider = StorageProvider::new(ifs[2].clone());
+        let http_provider = HttpProvider::new(ifs[3].clone());
+        let canvas = CanvasHandle::new(160, 100).expect("default canvas size is valid");
+        let canvas_provider = Arc::new(CanvasProvider::new(canvas.clone()));
+        let env = PageScriptEnv::default();
+        let max_bytes = operator_max_module_bytes_from_env().unwrap_or(env.max_module_bytes);
+        let host = Self::build_host(
+            &ui_provider,
+            &log_provider,
+            &storage_provider,
+            &http_provider,
+            &canvas_provider,
+            max_bytes,
+        );
 
         Self {
             host,
             store,
             log_sink,
             ui_provider,
+            log_provider,
             storage_provider,
             http_provider,
-            env: PageScriptEnv::default(),
+            canvas_provider,
+            env,
             canvas,
             canvas_present: false,
             canvas_scope: 0,
@@ -1230,15 +1296,33 @@ impl PageScriptController {
         self.dev_diagnostics
     }
 
-    /// Plugs in what `host:storage` / `host:http` may use. Call before the first page loads
-    /// (the browser local mode does); a live instance keeps the environment it started with.
+    /// Effective module size ceiling in bytes for new page script instantiations (`None` = disabled).
+    #[must_use]
+    pub fn effective_max_module_bytes(&self) -> Option<usize> {
+        operator_max_module_bytes_from_env().unwrap_or(self.env.max_module_bytes)
+    }
+
+    /// Plugs in what `host:storage` / `host:http` may use and host module size policy. Call before
+    /// the first page loads (the browser local mode does); a live instance keeps the environment it started with.
     pub fn set_env(&mut self, env: PageScriptEnv) {
         self.local_env = env.storage.is_some() || env.http_allow.is_some();
         self.storage_provider.set_backend(env.storage.clone());
         if let Some(l) = env.http_limits {
             self.http_provider.set_limits(l);
         }
+        let prev_max = self.effective_max_module_bytes();
         self.env = env;
+        let next_max = self.effective_max_module_bytes();
+        if next_max != prev_max {
+            self.host = Self::build_host(
+                &self.ui_provider,
+                &self.log_provider,
+                &self.storage_provider,
+                &self.http_provider,
+                &self.canvas_provider,
+                next_max,
+            );
+        }
     }
 
     /// Work for the embedder's HTTP transport (the browser's `fetch`): new requests and aborts,
