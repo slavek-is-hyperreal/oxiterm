@@ -1,50 +1,10 @@
-//! `OxiScript` runtime plus linked Rust libraries (stage 8.N, slice 1).
+//! `OxiScript` runtime plus linked Rust libraries (stage 8.N): generated via `oxi-bindgen`.
 //!
-//! This crate is the **guest side** of `import { f } from "rust:<crate>"`. Built for
-//! `wasm32-unknown-unknown` as a `cdylib` it is the memory runtime (`oxiscript-rc`, which
-//! provides every ABI export, the allocator and the panic handler) **plus** the bindings of
-//! the selected Rust crates, in one Wasm module. `oxiscript-wasm` links the compiled program
-//! with that module exactly as it links the plain runtime (8.M-link): the bindings are
-//! reached through the same `oxi:rt` import mechanism and none of them is exported by the
-//! final module. See `docs/stages/8.N/implementation-slice1.md`.
-//!
-//! # Binding format (slice 1, hand-written)
-//!
-//! One binding = three small things that must agree (the end-to-end tests check it):
-//!
-//! 1. a pure Rust function over Rust types (`miniz::zlib_compress(&[u8], i32) -> Vec<u8>`),
-//!    which is also what the native differential tests call;
-//! 2. an `extern "C"` export `oxb_<crate>_<fn>` (wasm32 only): numbers are plain Wasm
-//!    values, `string`/`u8[]` arrive as `(ptr, len)` pointing at the program's own bytes
-//!    (borrowed, never freed here), the result is one `i32` following the *result protocol*
-//!    below;
-//! 3. the bundled `OxiScript` shim `oxiscript/rustlib/<crate>.oxs`, which declares the
-//!    export with `@intrinsic("rust:oxb_<crate>_<fn>")` and wraps it in the
-//!    `Result<T, string>` the program sees.
-//!
-//! # Result protocol
-//!
-//! A binding returns an `i32` `r`. `r >= 0`: success; for bindings that produce bytes `r` is
-//! their length and the bytes are *pending* (kept in this module) until the shim calls
-//! `oxb_take(out_ptr, out_len)` with a buffer of exactly `r` bytes it allocated in
-//! `OxiScript`; a scalar result (for example a `bool`) is `r` itself and nothing is pending.
-//! `r == NONE` (`i32::MIN`): "no value" (`T | null`). Any other `r < 0`: error, the UTF-8
-//! message of length `-(r + 1)` is pending and fetched the same way. Pending bytes never
-//! survive past `oxb_take` and never accumulate: the next result replaces them.
-//!
-//! # Allocator
-//!
-//! `#[global_allocator]` is [`glue::OxiAlloc`], which calls the runtime's own
-//! `oxi_alloc_bytes` / `oxi_free_bytes`: one heap, one allocator (no `dlmalloc` of Rust's
-//! `std`: this crate and every bridged crate are `no_std` + `alloc`, a `std` dependency would
-//! clash with the runtime's `#[panic_handler]` at link time).
-//!
-//! # Panics
-//!
-//! The runtime's `#[panic_handler]` stores trap kind 10 (`panic`) in `oxi_trap_kind` and
-//! executes `unreachable`: a Rust panic anywhere in a bridged crate is a deterministic trap
-//! of the instance with that reason, never undefined behaviour.
-#![cfg_attr(target_arch = "wasm32", no_std)]
+//! Every `rust:<crate>` binding module uses `#[oxi_bindgen::module]` and `#[oxi_bindgen::export]`
+//! so both the Rust Wasm glue (`oxb_<crate>_*`) and the `OxiScript` `.oxs` shims stay generated from
+//! one Rust source of truth.
+
+#![cfg_attr(all(target_arch = "wasm32", not(feature = "std")), no_std)]
 #![allow(
     clippy::missing_safety_doc,
     clippy::cast_possible_truncation,
@@ -57,7 +17,14 @@ extern crate alloc;
 #[allow(unused_extern_crates)]
 extern crate oxiscript_rc;
 
-pub mod glue;
+// Single global allocator forwarding to `oxiscript-rc`'s `oxi_alloc_bytes` / `oxi_free_bytes`.
+oxi_bindgen::install_wasm_allocator!();
+
+// Retain shared bridge symbols (`oxb_take`, and `oxi_ensure_panic_hook` under `std`).
+#[cfg(target_arch = "wasm32")]
+pub use oxi_bindgen::rt::oxb_take;
+#[cfg(all(target_arch = "wasm32", feature = "std"))]
+pub use oxi_bindgen::alloc_glue::oxi_ensure_panic_hook;
 
 #[cfg(feature = "json")]
 pub mod json;
@@ -66,8 +33,33 @@ pub mod miniz;
 #[cfg(feature = "regex")]
 pub mod rx;
 
+#[cfg(feature = "serde_json_ext")]
+pub mod serde_json_mod;
+#[cfg(feature = "jiff")]
+pub mod jiff_mod;
+#[cfg(feature = "image")]
+pub mod image_mod;
+#[cfg(feature = "glam")]
+pub mod glam_mod;
+#[cfg(feature = "unicode_segmentation")]
+pub mod unicode_seg_mod;
+#[cfg(feature = "semver")]
+pub mod semver_mod;
+#[cfg(feature = "base64")]
+pub mod base64_mod;
+#[cfg(feature = "hex")]
+pub mod hex_mod;
+#[cfg(feature = "sha2")]
+pub mod sha2_mod;
+#[cfg(feature = "crc32fast")]
+pub mod crc32_mod;
+#[cfg(feature = "url")]
+pub mod url_mod;
+#[cfg(feature = "oxi_algo")]
+pub mod oxi_algo_mod;
+
 #[cfg(feature = "selftest")]
 pub mod selftest;
 
 /// Result code for "no value".
-pub const NONE: i32 = i32::MIN;
+pub const NONE: i32 = oxi_bindgen::rt::NONE;

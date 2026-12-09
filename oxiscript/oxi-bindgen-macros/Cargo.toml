@@ -1,0 +1,18 @@
+[package]
+name = "oxi-bindgen-macros"
+version = "0.0.70"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Procedural macros (#[oxi::module], #[oxi::export]) for oxi-bindgen"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+# MIT OR Apache-2.0
+proc-macro2 = "1"
+# MIT OR Apache-2.0
+quote = "1"
+# MIT OR Apache-2.0
+syn = { version = "2", features = ["full"] }
+oxi-bindgen-schema = { path = "../oxi-bindgen-schema" }

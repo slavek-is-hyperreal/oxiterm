@@ -140,14 +140,25 @@ fn build_rc(
     encoded_flags: &str,
     debug_profile: bool,
 ) {
-    build_wasm_lib(rc_dir, "oxiscript_rc", &[], target_dir, out_dir, encoded_flags, debug_profile);
+    build_wasm_lib(
+        rc_dir,
+        "oxiscript_rc",
+        "oxiscript_rc",
+        &[],
+        target_dir,
+        out_dir,
+        encoded_flags,
+        debug_profile,
+    );
 }
 
 /// Build one `wasm32-unknown-unknown` cdylib of the workspace (the runtime, or the 8.N bridge blob) and copy it
-/// to `OUT_DIR` (`<lib>.wasm`, `<lib>_debug.wasm` for the debug profile).
+/// to `OUT_DIR` (`<dest_stem>.wasm`, `<dest_stem>_debug.wasm` for the debug profile).
+#[allow(clippy::too_many_arguments)]
 fn build_wasm_lib(
     rc_dir: &Path,
     lib: &str,
+    dest_stem: &str,
     features: &[&str],
     target_dir: &Path,
     out_dir: &Path,
@@ -227,9 +238,9 @@ fn build_wasm_lib(
         .join(subdir)
         .join(format!("{lib}.wasm"));
     let dest_name = if debug_profile {
-        format!("{lib}_debug.wasm")
+        format!("{dest_stem}_debug.wasm")
     } else {
-        format!("{lib}.wasm")
+        format!("{dest_stem}.wasm")
     };
     let dest = out_dir.join(dest_name);
     let mut bytes = std::fs::read(&built).unwrap_or_else(|e| {
@@ -336,6 +347,11 @@ fn main() {
         println!("cargo:rerun-if-changed={}", bridge_dir.join("Cargo.toml").display());
         println!("cargo:rerun-if-changed={}", bridge_dir.join("build.rs").display());
         emit_rerun_dir(&bridge_dir.join("src"));
+        for bg in ["oxi-bindgen", "oxi-bindgen-macros", "oxi-bindgen-schema"] {
+            let d = manifest_dir.join("..").join(bg);
+            println!("cargo:rerun-if-changed={}", d.join("Cargo.toml").display());
+            emit_rerun_dir(&d.join("src"));
+        }
         // The build notice (docs/stages/8.N/implementation-slice1.md, "Trust model"): per linked crate, what runs where.
         // Versions come from the committed Cargo.lock, so the text names what is really linked (cargo replays the
         // warnings of a cached build script on every build of this package).
@@ -344,10 +360,12 @@ fn main() {
             .unwrap_or_default();
         let v = |name: &str| format!("{name} {}", locked_version(&lock, name));
         println!("cargo:warning=rust-bridge: linked Rust crates run inside the Wasm sandbox (no syscalls; only granted host: capabilities; unsafe can corrupt only this module's memory; fuel meters CPU)");
-        println!("cargo:warning=rust-bridge: at BUILD time a crate's build script runs natively with full access to this machine. Build scripts in the linked graph: {}, {}, {} (rust:json), and oxiscript-rc (this repo: linker flags only); rust:miniz and rust:regex crates have none; no proc-macros", v("serde_json"), v("serde_core"), v("zmij"));
-        println!("cargo:warning=rust-bridge: rust:miniz = {}, {} (no unsafe outside the crates that forbid it)", v("miniz_oxide"), v("adler2"));
+        println!("cargo:warning=rust-bridge: at BUILD time a crate's build script and proc-macros run natively with full access to this machine. Build scripts in the linked graph: {}, {}, {}, {}, {}, and oxiscript-rc (linker flags only); proc-macros: serde_derive, oxi-bindgen-macros", v("serde_json"), v("serde_core"), v("serde"), v("zmij"), v("crc32fast"));
+        println!("cargo:warning=rust-bridge: rust:miniz/miniz_oxide = {}, {} (no unsafe outside the crates that forbid it)", v("miniz_oxide"), v("adler2"));
         println!("cargo:warning=rust-bridge: rust:regex = {}, {}, {}, {}, {} (unsafe in regex, regex-automata, aho-corasick, memchr; regex-syntax forbids it)", v("regex"), v("regex-automata"), v("regex-syntax"), v("aho-corasick"), v("memchr"));
-        println!("cargo:warning=rust-bridge: rust:json = {}, {}, {}, {}, {} (unsafe in all of them)", v("serde_json"), v("serde_core"), v("itoa"), v("zmij"), v("memchr"));
+        println!("cargo:warning=rust-bridge: rust:json/serde_json = {}, {}, {}, {}, {}, {} (serde_derive proc-macro)", v("serde_json"), v("serde"), v("serde_core"), v("itoa"), v("zmij"), v("memchr"));
+        println!("cargo:warning=rust-bridge: extended 8.N crates = {}, {}, {}, {}, {}, {}, {}, {}, {}", v("jiff"), v("image"), v("glam"), v("unicode-segmentation"), v("semver"), v("base64"), v("hex"), v("sha2"), v("crc32fast"));
+        println!("cargo:warning=rust-bridge: url crate = {}", v("url"));
         println!("cargo:warning=rust-bridge: every blob also links oxiscript-rc and {} (unsafe: they are the runtime and its allocator)", v("dlmalloc"));
         let flags = encoded_rustflags(&bridge_dir, &workspace_root);
         let mut profiles = vec![false];
@@ -359,7 +377,18 @@ fn main() {
             build_wasm_lib(
                 &bridge_dir,
                 "oxiscript_rtbridge",
+                "oxiscript_rtbridge_core",
                 &["miniz", "regex", "json"],
+                &out_dir.join("bridge-core-target"),
+                &out_dir,
+                &flags,
+                debug,
+            );
+            build_wasm_lib(
+                &bridge_dir,
+                "oxiscript_rtbridge",
+                "oxiscript_rtbridge",
+                &["full"],
                 &out_dir.join("bridge-target"),
                 &out_dir,
                 &flags,

@@ -52,14 +52,22 @@ pub(crate) const RUNTIME_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "
 pub(crate) const RUNTIME_WASM_DEBUG: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/oxiscript_rc_debug.wasm"));
 
-/// Embedded 8.N bridge blob: the runtime plus the linked Rust crates (`oxiscript-rtbridge`,
-/// features `miniz,regex,json`), built by `build.rs` under the `rust-bridge` Cargo feature.
+/// Embedded 8.N compact core bridge blob (`miniz`, `regex`, `json`; `no_std`, <= 8 pages).
+#[cfg(feature = "rust-bridge")]
+pub(crate) const RUNTIME_WASM_BRIDGE_CORE: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/oxiscript_rtbridge_core.wasm"));
+
+/// Debug build of the compact core bridge blob.
+#[cfg(all(feature = "rust-bridge", feature = "debug-runtime"))]
+pub(crate) const RUNTIME_WASM_BRIDGE_CORE_DEBUG: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/oxiscript_rtbridge_core_debug.wasm"));
+
+/// Embedded 8.N full bridge blob (`oxiscript-rtbridge`, feature `full` = all 15 bound modules).
 #[cfg(feature = "rust-bridge")]
 pub(crate) const RUNTIME_WASM_BRIDGE: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/oxiscript_rtbridge.wasm"));
 
-/// Debug build of the bridge blob (`debug_assertions`: stale-object trap 65, `0xDD` poisoning), built when both
-/// the `rust-bridge` and `debug-runtime` features are on.
+/// Debug build of the full bridge blob (`debug_assertions`: stale-object trap 65, `0xDD` poisoning).
 #[cfg(all(feature = "rust-bridge", feature = "debug-runtime"))]
 pub(crate) const RUNTIME_WASM_BRIDGE_DEBUG: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/oxiscript_rtbridge_debug.wasm"));
@@ -69,9 +77,13 @@ pub(crate) const RUNTIME_WASM_BRIDGE_DEBUG: &[u8] =
 pub(crate) enum RtSel {
     Plain,
     Debug,
-    /// The runtime plus linked Rust crates (the program imports `oxb_*` functions).
+    /// Compact core bridge (`miniz`, `regex`, `json`; `no_std`).
+    BridgeCore,
+    /// Debug build of the compact core bridge.
+    BridgeCoreDebug,
+    /// Full bridge blob with all 15 bound Rust modules.
     Bridge,
-    /// The bridge blob built with debug assertions.
+    /// Full bridge blob built with debug assertions.
     BridgeDebug,
 }
 
@@ -346,14 +358,18 @@ struct CachedRuntime {
 }
 
 fn inspect_and_cache(wasm: &'static [u8]) -> Result<CachedRuntime, String> {
-    // `libcore` in modern Rust toolchains may emit reference-types-encoded
-    // element/table metadata; the merger normalizes sections and `compile_inner`
-    // validates the final merged module with strict `allowed_features()`.
-    let rt_feats = crate::allowed_features() | wasmparser::WasmFeatures::REFERENCE_TYPES;
+    // `libcore` / `libstd` in modern Rust toolchains may emit reference-types-encoded
+    // element/table metadata or `trunc_sat` float-to-int conversions; the merger
+    // normalizes sections and lowers any `trunc_sat` instructions into explicit core Wasm
+    // helper functions, then `compile_inner` validates the final merged module with
+    // strict `allowed_features()`.
+    let rt_feats = crate::allowed_features()
+        | wasmparser::WasmFeatures::REFERENCE_TYPES
+        | wasmparser::WasmFeatures::SATURATING_FLOAT_TO_INT;
     wasmparser::Validator::new_with_features(rt_feats)
         .validate_all(wasm)
         .map_err(|e| format!("embedded runtime failed validation: {e}"))?;
-    let r = parse_module(wasm).map_err(|d| d.message)?;
+    let mut r = parse_module(wasm).map_err(|d| d.message)?;
     if r.func_imports.len() != 1
         || r.func_imports[0].0 != RT_MODULE
         || r.func_imports[0].1 != "oxi_set_trap"
@@ -435,6 +451,7 @@ fn inspect_and_cache(wasm: &'static [u8]) -> Result<CachedRuntime, String> {
         }
         bodies.push(PreparsedBody { locals, ops });
     }
+    lower_trunc_sat(&mut r, &mut bodies);
 
     let p_data_base = ((rt_heap_base + 15) & !15).max(RESERVED_LOW_BYTES);
     let layout = RuntimeLayout {
@@ -450,6 +467,42 @@ fn inspect_and_cache(wasm: &'static [u8]) -> Result<CachedRuntime, String> {
 }
 
 fn cached_runtime(sel: RtSel) -> Result<&'static CachedRuntime, Diagnostic> {
+    if sel == RtSel::BridgeCore {
+        #[cfg(feature = "rust-bridge")]
+        {
+            static CORE_INFO: OnceLock<Result<CachedRuntime, String>> = OnceLock::new();
+            return CORE_INFO
+                .get_or_init(|| inspect_and_cache(RUNTIME_WASM_BRIDGE_CORE))
+                .as_ref()
+                .map_err(|e| err(e.clone()));
+        }
+        #[cfg(not(feature = "rust-bridge"))]
+        {
+            return Err(Diagnostic::new(
+                crate::E_CONFIG,
+                "this build of the compiler cannot link Rust crates (`rust:` imports): the `rust-bridge` Cargo feature of `oxiscript-wasm` is off",
+                None,
+            ));
+        }
+    }
+    if sel == RtSel::BridgeCoreDebug {
+        #[cfg(all(feature = "rust-bridge", feature = "debug-runtime"))]
+        {
+            static CORE_DEBUG_INFO: OnceLock<Result<CachedRuntime, String>> = OnceLock::new();
+            return CORE_DEBUG_INFO
+                .get_or_init(|| inspect_and_cache(RUNTIME_WASM_BRIDGE_CORE_DEBUG))
+                .as_ref()
+                .map_err(|e| err(e.clone()));
+        }
+        #[cfg(not(all(feature = "rust-bridge", feature = "debug-runtime")))]
+        {
+            return Err(Diagnostic::new(
+                crate::E_CONFIG,
+                "debug_runtime with `rust:` imports requires the `rust-bridge` and `debug-runtime` Cargo features of `oxiscript-wasm`",
+                None,
+            ));
+        }
+    }
     if sel == RtSel::Bridge {
         #[cfg(feature = "rust-bridge")]
         {
@@ -508,6 +561,261 @@ fn cached_runtime(sel: RtSel) -> Result<&'static CachedRuntime, Diagnostic> {
     INFO.get_or_init(|| inspect_and_cache(RUNTIME_WASM))
         .as_ref()
         .map_err(|e| err(e.clone()))
+}
+
+fn lower_trunc_sat(r: &mut ParsedModule<'_>, bodies: &mut Vec<PreparsedBody>) {
+    use wasmparser::{BlockType, Ieee32, Ieee64};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum TruncKind {
+        I32F32S,
+        I32F32U,
+        I32F64S,
+        I32F64U,
+        I64F32S,
+        I64F32U,
+        I64F64S,
+        I64F64U,
+    }
+
+    let kind_of = |op: &Operator<'_>| -> Option<TruncKind> {
+        Some(match op {
+            Operator::I32TruncSatF32S => TruncKind::I32F32S,
+            Operator::I32TruncSatF32U => TruncKind::I32F32U,
+            Operator::I32TruncSatF64S => TruncKind::I32F64S,
+            Operator::I32TruncSatF64U => TruncKind::I32F64U,
+            Operator::I64TruncSatF32S => TruncKind::I64F32S,
+            Operator::I64TruncSatF32U => TruncKind::I64F32U,
+            Operator::I64TruncSatF64S => TruncKind::I64F64S,
+            Operator::I64TruncSatF64U => TruncKind::I64F64U,
+            _ => return None,
+        })
+    };
+
+    let f32c = |v: f32| Ieee32::from(v);
+    let f64c = |v: f64| Ieee64::from(v);
+
+    let build_body = |k: TruncKind| -> ((Vec<ValType>, Vec<ValType>), PreparsedBody) {
+        let mut ops: Vec<Operator<'static>> = Vec::new();
+        let (sig, trunc_op) = match k {
+            TruncKind::I32F32S => {
+                ops.extend([
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F32Ne,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I32Const { value: 0 },
+                    Operator::Return,
+                    Operator::End,
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F32Const { value: f32c(2_147_483_648.0) },
+                    Operator::F32Ge,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I32Const { value: i32::MAX },
+                    Operator::Return,
+                    Operator::End,
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F32Const { value: f32c(-2_147_483_648.0) },
+                    Operator::F32Le,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I32Const { value: i32::MIN },
+                    Operator::Return,
+                    Operator::End,
+                ]);
+                ((vec![ValType::F32], vec![ValType::I32]), Operator::I32TruncF32S)
+            }
+            TruncKind::I32F32U => {
+                ops.extend([
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F32Const { value: f32c(0.0) },
+                    Operator::F32Gt,
+                    Operator::I32Eqz,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I32Const { value: 0 },
+                    Operator::Return,
+                    Operator::End,
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F32Const { value: f32c(4_294_967_296.0) },
+                    Operator::F32Ge,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I32Const { value: -1 },
+                    Operator::Return,
+                    Operator::End,
+                ]);
+                ((vec![ValType::F32], vec![ValType::I32]), Operator::I32TruncF32U)
+            }
+            TruncKind::I32F64S => {
+                ops.extend([
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F64Ne,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I32Const { value: 0 },
+                    Operator::Return,
+                    Operator::End,
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F64Const { value: f64c(2_147_483_648.0) },
+                    Operator::F64Ge,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I32Const { value: i32::MAX },
+                    Operator::Return,
+                    Operator::End,
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F64Const { value: f64c(-2_147_483_649.0) },
+                    Operator::F64Le,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I32Const { value: i32::MIN },
+                    Operator::Return,
+                    Operator::End,
+                ]);
+                ((vec![ValType::F64], vec![ValType::I32]), Operator::I32TruncF64S)
+            }
+            TruncKind::I32F64U => {
+                ops.extend([
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F64Const { value: f64c(1.0) },
+                    Operator::F64Ge,
+                    Operator::I32Eqz,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I32Const { value: 0 },
+                    Operator::Return,
+                    Operator::End,
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F64Const { value: f64c(4_294_967_296.0) },
+                    Operator::F64Ge,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I32Const { value: -1 },
+                    Operator::Return,
+                    Operator::End,
+                ]);
+                ((vec![ValType::F64], vec![ValType::I32]), Operator::I32TruncF64U)
+            }
+            TruncKind::I64F32S => {
+                ops.extend([
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F32Ne,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I64Const { value: 0 },
+                    Operator::Return,
+                    Operator::End,
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F32Const { value: f32c(9_223_372_036_854_775_808.0) },
+                    Operator::F32Ge,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I64Const { value: i64::MAX },
+                    Operator::Return,
+                    Operator::End,
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F32Const { value: f32c(-9_223_372_036_854_775_808.0) },
+                    Operator::F32Lt,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I64Const { value: i64::MIN },
+                    Operator::Return,
+                    Operator::End,
+                ]);
+                ((vec![ValType::F32], vec![ValType::I64]), Operator::I64TruncF32S)
+            }
+            TruncKind::I64F32U => {
+                ops.extend([
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F32Const { value: f32c(1.0) },
+                    Operator::F32Ge,
+                    Operator::I32Eqz,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I64Const { value: 0 },
+                    Operator::Return,
+                    Operator::End,
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F32Const { value: f32c(18_446_744_073_709_551_616.0) },
+                    Operator::F32Ge,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I64Const { value: -1 },
+                    Operator::Return,
+                    Operator::End,
+                ]);
+                ((vec![ValType::F32], vec![ValType::I64]), Operator::I64TruncF32U)
+            }
+            TruncKind::I64F64S => {
+                ops.extend([
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F64Ne,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I64Const { value: 0 },
+                    Operator::Return,
+                    Operator::End,
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F64Const { value: f64c(9_223_372_036_854_775_808.0) },
+                    Operator::F64Ge,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I64Const { value: i64::MAX },
+                    Operator::Return,
+                    Operator::End,
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F64Const { value: f64c(-9_223_372_036_854_775_808.0) },
+                    Operator::F64Lt,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I64Const { value: i64::MIN },
+                    Operator::Return,
+                    Operator::End,
+                ]);
+                ((vec![ValType::F64], vec![ValType::I64]), Operator::I64TruncF64S)
+            }
+            TruncKind::I64F64U => {
+                ops.extend([
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F64Const { value: f64c(1.0) },
+                    Operator::F64Ge,
+                    Operator::I32Eqz,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I64Const { value: 0 },
+                    Operator::Return,
+                    Operator::End,
+                    Operator::LocalGet { local_index: 0 },
+                    Operator::F64Const { value: f64c(18_446_744_073_709_551_616.0) },
+                    Operator::F64Ge,
+                    Operator::If { blockty: BlockType::Empty },
+                    Operator::I64Const { value: -1 },
+                    Operator::Return,
+                    Operator::End,
+                ]);
+                ((vec![ValType::F64], vec![ValType::I64]), Operator::I64TruncF64U)
+            }
+        };
+        ops.push(Operator::LocalGet { local_index: 0 });
+        ops.push(trunc_op);
+        ops.push(Operator::End);
+        (sig, PreparsedBody { locals: Vec::new(), ops })
+    };
+
+    let n_imports = r.func_imports.len() as u32;
+    let mut cache: [Option<u32>; 8] = [None; 8];
+    let slot_idx = |k: TruncKind| -> usize { k as usize };
+
+    let n_orig = bodies.len();
+    for bi in 0..n_orig {
+        let mut idx = 0;
+        while idx < bodies[bi].ops.len() {
+            if let Some(k) = kind_of(&bodies[bi].ops[idx]) {
+                let s = slot_idx(k);
+                let target_func = if let Some(fidx) = cache[s] {
+                    fidx
+                } else {
+                    let (sig, pbody) = build_body(k);
+                    let ti = r.types.len() as u32;
+                    r.types.push(sig);
+                    let fidx = n_imports + r.def_func_types.len() as u32;
+                    r.def_func_types.push(ti);
+                    bodies.push(pbody);
+                    cache[s] = Some(fidx);
+                    fidx
+                };
+                bodies[bi].ops[idx] = Operator::Call { function_index: target_func };
+            }
+            idx += 1;
+        }
+    }
 }
 
 pub(crate) fn runtime_layout(sel: RtSel) -> Result<RuntimeLayout, Diagnostic> {

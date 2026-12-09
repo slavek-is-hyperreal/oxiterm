@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### OxiScript (not released yet)
+- **`oxi-bindgen` and 10+ linked Rust gate crates (`8.N`, slice 3b):** Added `oxi-bindgen-schema`, `oxi-bindgen-macros` (`#[oxi::module]`, `#[oxi::export]`, `#[oxi::constructor]`), and `oxi-bindgen` (`OxiAlloc`, `HandleTable<T>` with generational handles and deferred `deinit`, `Oxi<'a>`/`OxiFn` callback borrow safety, `OxiWire` struct/enum/Vec codecs, monomorphized `types(...)` and `index_generic` callbacks). Migrated `rust:miniz` (`miniz_oxide 0.8` + `rust:miniz_oxide` alias), `rust:regex` (adding `CompiledRegex` class + `visitMatches`), and `rust:json` onto `oxi-bindgen` with auto-generated `oxiscript/rustlib/*.oxs` and `oxiscript-ir/src/rt_bridge_gen.rs` (`16` shims, `125` `oxb_*` exports). Added 10 new crates (`rust:jiff`, `rust:serde_json` + `serde` derive + `JsonValue`, `rust:image` for PNG/JPEG/GIF/BMP decode/encode/resize/blur, `rust:glam`, `rust:unicode_segmentation`, `rust:semver`, `rust:base64`, `rust:hex`, `rust:sha2`, `rust:crc32fast`, `rust:url`, plus `rust:oxi_algo`). `oxiscript-wasm` splits `BridgeCore` (`miniz`/`regex`/`json`, `no_std`, `1,073,866` B, <= 8 pages) and `Bridge` (full 15 modules, `2,628,336` B) and lowers `trunc_sat` ops from prebuilt `libstd` into Core Wasm polyfills (`oxiscript-rc` keeps strict `wasm_saturating_float_to_int(false)`). Scalar boundary overhead measured at `4` extra `wasmi` fuel units per call. Spec & local-crate contract: `docs/stages/8.N/implementation-slice3-bindgen.md`.
+
 ## OxiScript 0.0.70 — 2026-12-09 (owner release; 4,448 counted lines since 0.0.6)
 
 ### OxiScript
