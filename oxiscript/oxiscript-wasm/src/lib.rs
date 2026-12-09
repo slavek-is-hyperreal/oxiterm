@@ -345,10 +345,10 @@ fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic
     let sel = select_runtime(m, opts)?;
     let (lay, table_base, scratch_ptr) = if opts.runtime == RuntimeMode::Linked {
         let rt = link::runtime_layout(sel)?;
-        let lay = modlayout::Layout::build_at(m, rt.p_data_base)?;
+        let lay = modlayout::Layout::build_at(m, rt.p_data_base, opts.opt)?;
         (lay, rt.table_len, rt.scratch_ptr)
     } else {
-        let lay = modlayout::Layout::build(m)?;
+        let lay = modlayout::Layout::build(m, opts.opt)?;
         let sp = lay.static_end;
         (lay, 0, sp)
     };

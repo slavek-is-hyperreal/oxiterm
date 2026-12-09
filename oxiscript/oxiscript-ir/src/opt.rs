@@ -38,6 +38,7 @@
 
 #![allow(clippy::needless_range_loop, clippy::collapsible_if, clippy::unused_self, clippy::too_many_arguments, clippy::type_complexity)]
 
+use crate::type_graph::{strip_opt, NodeId, TypeGraph};
 use crate::types::*;
 use std::collections::{BTreeMap, HashMap};
 
@@ -89,6 +90,12 @@ const MAX_WINDOW: usize = 400;
 
 type State = BTreeMap<u32, i32>;
 
+struct DropInfo<'a> {
+    tg: &'a TypeGraph,
+    func_ix: &'a BTreeMap<String, usize>,
+    drops: &'a [Vec<u64>],
+}
+
 struct Model<'a> {
     m: &'a Module,
     f: &'a Func,
@@ -97,24 +104,323 @@ struct Model<'a> {
     root: Vec<u32>,
     immortal: Vec<bool>,
     is_param_borrowed: Vec<bool>,
+    drop_info: Option<DropInfo<'a>>,
 }
 
 fn managed(f: &Func, v: ValueId) -> bool {
     f.ty(v).is_managed()
 }
 
-/// A type whose release cannot drop any other object.
-fn leaf_ty(t: &Ty) -> bool {
-    match t {
-        Ty::Str => true,
-        Ty::Array(e) => e.is_scalar(),
-        Ty::Opt(i) => leaf_ty(i),
-        _ => false,
+fn has_bit(bits: &[u64], idx: usize) -> bool {
+    (bits[idx / 64] >> (idx % 64)) & 1 != 0
+}
+
+fn or_bits(dst: &mut [u64], src: &[u64]) {
+    for (d, s) in dst.iter_mut().zip(src.iter()) {
+        *d |= *s;
+    }
+}
+
+struct CallGraphDrops<'a> {
+    tg: &'a TypeGraph,
+    func_ix: BTreeMap<String, usize>,
+    edges: Vec<Vec<usize>>,
+    direct: Vec<Vec<u64>>,
+    drops: Vec<Vec<u64>>,
+    order: Vec<usize>,
+    /// Strongly connected component of every function, and the members of every component
+    /// (ascending function index).
+    scc: Vec<usize>,
+    scc_members: Vec<Vec<usize>>,
+    /// Component summaries already refreshed against the final summaries of their callees.
+    scc_fresh: Vec<bool>,
+}
+
+/// Recursive components larger than this keep the conservative summary of the unoptimised module
+/// (still a superset of what they can drop): bounds the summary maintenance per optimised function
+/// (BA-P2c-01, previously a whole-module fixpoint after every changed function).
+const SCC_REFRESH_MAX: usize = 64;
+
+impl<'a> CallGraphDrops<'a> {
+    fn build(m: &Module, tg: &'a TypeGraph) -> CallGraphDrops<'a> {
+        let nf = m.funcs.len();
+        let words = tg.words();
+        let mut func_ix = BTreeMap::new();
+        for (i, f) in m.funcs.iter().enumerate() {
+            func_ix.insert(f.name.clone(), i);
+        }
+        let mut edges = vec![Vec::new(); nf];
+        let mut direct = vec![vec![0u64; words]; nf];
+        for (i, f) in m.funcs.iter().enumerate() {
+            Self::scan_func(m, f, tg, &func_ix, &mut direct[i], &mut edges[i]);
+        }
+        let drops = vec![vec![0u64; words]; nf];
+        let order = Self::compute_post_order(&edges);
+        let (scc, scc_members) = Self::compute_sccs(&edges);
+        let scc_fresh = vec![false; scc_members.len()];
+        let mut cg = CallGraphDrops {
+            tg,
+            func_ix,
+            edges,
+            direct,
+            drops,
+            order,
+            scc,
+            scc_members,
+            scc_fresh,
+        };
+        cg.recompute_closure();
+        cg
+    }
+
+    fn scan_func(
+        m: &Module,
+        f: &Func,
+        tg: &TypeGraph,
+        func_ix: &BTreeMap<String, usize>,
+        bits: &mut [u64],
+        edges: &mut Vec<usize>,
+    ) {
+        for b in &f.blocks {
+            for inst in &b.insts {
+                match &inst.op {
+                    Op::Release { val }
+                    | Op::SetField { val, init: false, .. }
+                    | Op::ArraySet { val, .. } => {
+                        if let Some(node) = tg.node_of_ty(f.ty(*val)) {
+                            or_bits(bits, tg.reach_set(node));
+                        }
+                    }
+                    Op::GlobalSet { name, val } => {
+                        let gty = m.global(name).map_or_else(|| f.ty(*val), |g| &g.ty);
+                        if let Some(node) = tg.node_of_ty(gty) {
+                            or_bits(bits, tg.reach_set(node));
+                        }
+                    }
+                    Op::ArrayPop { arr } => {
+                        if let Ty::Array(e) = strip_opt(f.ty(*arr)) {
+                            if let Some(node) = tg.node_of_ty(e) {
+                                or_bits(bits, tg.reach_set(node));
+                            }
+                        }
+                    }
+                    Op::Call { callee, .. } => {
+                        if let Some(&ci) = func_ix.get(callee.as_str()) {
+                            edges.push(ci);
+                        } else {
+                            or_bits(bits, tg.reach_set(NodeId::TOP));
+                        }
+                    }
+                    Op::CallClosure { .. }
+                    | Op::Intrinsic { .. }
+                    | Op::Load { .. }
+                    | Op::Store { .. } => {
+                        or_bits(bits, tg.reach_set(NodeId::TOP));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        edges.sort_unstable();
+        edges.dedup();
+    }
+
+    fn compute_post_order(edges: &[Vec<usize>]) -> Vec<usize> {
+        let n = edges.len();
+        let mut state = vec![0u8; n];
+        let mut order = Vec::with_capacity(n);
+        let mut stack: Vec<(usize, usize)> = Vec::new();
+        for start in 0..n {
+            if state[start] != 0 {
+                continue;
+            }
+            state[start] = 1;
+            stack.push((start, 0));
+            while let Some((u, ei)) = stack.last_mut() {
+                let u = *u;
+                if *ei < edges[u].len() {
+                    let v = edges[u][*ei];
+                    *ei += 1;
+                    if state[v] == 0 {
+                        state[v] = 1;
+                        stack.push((v, 0));
+                    }
+                } else {
+                    stack.pop();
+                    state[u] = 2;
+                    order.push(u);
+                }
+            }
+        }
+        order
+    }
+
+    fn recompute_closure(&mut self) {
+        for (d, s) in self.drops.iter_mut().zip(self.direct.iter()) {
+            d.copy_from_slice(s);
+        }
+        let words = self.tg.words();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &u in &self.order {
+                for &v in &self.edges[u] {
+                    if u == v {
+                        continue;
+                    }
+                    for w in 0..words {
+                        let old = self.drops[u][w];
+                        let new = old | self.drops[v][w];
+                        if new != old {
+                            self.drops[u][w] = new;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Strongly connected components (iterative Tarjan, deterministic: roots and edges in index
+    /// order). Returns the component of every node and the sorted members of every component.
+    fn compute_sccs(edges: &[Vec<usize>]) -> (Vec<usize>, Vec<Vec<usize>>) {
+        const UNSEEN: usize = usize::MAX;
+        let n = edges.len();
+        let mut index = vec![UNSEEN; n];
+        let mut low = vec![0usize; n];
+        let mut on_stack = vec![false; n];
+        let mut comp = vec![UNSEEN; n];
+        let mut members: Vec<Vec<usize>> = Vec::new();
+        let mut stack: Vec<usize> = Vec::new();
+        let mut call: Vec<(usize, usize)> = Vec::new();
+        let mut next = 0usize;
+        for start in 0..n {
+            if index[start] != UNSEEN {
+                continue;
+            }
+            index[start] = next;
+            low[start] = next;
+            next += 1;
+            stack.push(start);
+            on_stack[start] = true;
+            call.push((start, 0));
+            while let Some(&mut (u, ref mut ei)) = call.last_mut() {
+                if *ei < edges[u].len() {
+                    let v = edges[u][*ei];
+                    *ei += 1;
+                    if index[v] == UNSEEN {
+                        index[v] = next;
+                        low[v] = next;
+                        next += 1;
+                        stack.push(v);
+                        on_stack[v] = true;
+                        call.push((v, 0));
+                    } else if on_stack[v] {
+                        low[u] = low[u].min(index[v]);
+                    }
+                } else {
+                    call.pop();
+                    if let Some(&(p, _)) = call.last() {
+                        low[p] = low[p].min(low[u]);
+                    }
+                    if low[u] == index[u] {
+                        let id = members.len();
+                        let mut ms = Vec::new();
+                        while let Some(w) = stack.pop() {
+                            on_stack[w] = false;
+                            comp[w] = id;
+                            ms.push(w);
+                            if w == u {
+                                break;
+                            }
+                        }
+                        ms.sort_unstable();
+                        members.push(ms);
+                    }
+                }
+            }
+        }
+        (comp, members)
+    }
+
+    /// Least fixpoint of the summaries of one component, given the current summaries of its
+    /// callees outside it (all final: callees are optimised first). Large components are left
+    /// at their conservative initial summary.
+    fn refresh_scc(&mut self, s: usize) {
+        let members = &self.scc_members[s];
+        if members.len() > SCC_REFRESH_MAX {
+            return;
+        }
+        for &u in members {
+            let mut bits = self.direct[u].clone();
+            for &v in &self.edges[u] {
+                if self.scc[v] != s {
+                    or_bits(&mut bits, &self.drops[v]);
+                }
+            }
+            self.drops[u] = bits;
+        }
+        let mut changed = members.len() > 1;
+        while changed {
+            changed = false;
+            for &u in members {
+                for &v in &self.edges[u] {
+                    if v == u || self.scc[v] != s {
+                        continue;
+                    }
+                    for w in 0..self.drops[u].len() {
+                        let new = self.drops[u][w] | self.drops[v][w];
+                        if new != self.drops[u][w] {
+                            self.drops[u][w] = new;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Before optimising `fi`: the first member of a component refreshes the component's
+    /// summaries against its (already optimised) callees.
+    fn before_func(&mut self, fi: usize) {
+        let s = self.scc[fi];
+        if !self.scc_fresh[s] {
+            self.scc_fresh[s] = true;
+            self.refresh_scc(s);
+        }
+    }
+
+    /// After `fi` changed: rescan it and refresh its component.
+    fn update_func(&mut self, m: &Module, fi: usize) {
+        let words = self.tg.words();
+        let mut new_bits = vec![0u64; words];
+        let mut new_edges = Vec::new();
+        Self::scan_func(
+            m,
+            &m.funcs[fi],
+            self.tg,
+            &self.func_ix,
+            &mut new_bits,
+            &mut new_edges,
+        );
+        if new_bits != self.direct[fi] {
+            self.direct[fi] = new_bits;
+            // Pair elision never adds or removes calls; keep the edges (and components) of the
+            // initial scan, a superset if it ever did.
+            debug_assert_eq!(new_edges, self.edges[fi]);
+            self.refresh_scc(self.scc[fi]);
+        }
     }
 }
 
 impl<'a> Model<'a> {
     fn new(m: &'a Module, f: &'a Func) -> Model<'a> {
+        Self::with_funcs(m, f, m.funcs.iter().map(|g| (g.name.as_str(), g)).collect())
+    }
+
+    /// `funcs` maps callee names for the count model; empty when `drop_info` provides the index
+    /// (building the map per function made optimisation quadratic in the number of functions).
+    fn with_funcs(m: &'a Module, f: &'a Func, funcs: HashMap<&'a str, &'a Func>) -> Model<'a> {
         let n = f.values.len();
         let mut parent: Vec<u32> = (0..n as u32).collect();
         let mut immortal = vec![false; n];
@@ -155,15 +461,36 @@ impl<'a> Model<'a> {
         Model {
             m,
             f,
-            funcs: m.funcs.iter().map(|g| (g.name.as_str(), g)).collect(),
+            funcs,
             root,
             immortal,
             is_param_borrowed,
+            drop_info: None,
         }
+    }
+
+    fn with_drops(
+        m: &'a Module,
+        f: &'a Func,
+        tg: &'a TypeGraph,
+        func_ix: &'a BTreeMap<String, usize>,
+        drops: &'a [Vec<u64>],
+    ) -> Model<'a> {
+        let mut model = Self::with_funcs(m, f, HashMap::new());
+        model.drop_info = Some(DropInfo { tg, func_ix, drops });
+        model
     }
 
     fn r(&self, v: ValueId) -> u32 {
         self.root[v.0 as usize]
+    }
+
+    /// The internal function called `name`, if any.
+    fn callee(&self, name: &str) -> Option<&'a Func> {
+        match &self.drop_info {
+            Some(info) => info.func_ix.get(name).map(|&i| &self.m.funcs[i]),
+            None => self.funcs.get(name).copied(),
+        }
     }
 
     /// Tracked (managed, not immortal) root of an operand.
@@ -196,7 +523,7 @@ impl<'a> Model<'a> {
                 }
             }
             Op::Call { callee, args } => {
-                if let Some(g) = self.funcs.get(callee.as_str()) {
+                if let Some(g) = self.callee(callee) {
                     if g.params.len() != args.len() {
                         return None;
                     }
@@ -242,30 +569,54 @@ impl<'a> Model<'a> {
         }
     }
 
-    /// Can `op` drop a reference that protects a value of type `xty`? A release of a value of the
-    /// same type may release the protected object itself under another root (alias through
-    /// `array.pop` / `array.get`), and `array.pop` of managed elements moves a reference out.
+    /// Can `op` drop a reference that protects a value of type `xty`? Uses
+    /// type-graph reachability and transitive call-graph drop sets: a store,
+    /// release, `array.pop`, or call that cannot reach `xty` cannot drop it.
     fn dangerous(&self, op: &Op, xty: &Ty) -> bool {
-        let strip = |t: &Ty| match t {
-            Ty::Opt(i) => (**i).clone(),
-            o => o.clone(),
+        let Some(info) = &self.drop_info else {
+            return true;
         };
-        if let Op::ArrayPop { arr } = op {
-            if let Ty::Array(e) = self.f.ty(*arr) {
-                if e.is_managed() {
-                    return true;
+        let Some(xnode) = info.tg.node_of_ty(xty) else {
+            return false;
+        };
+        match op {
+            Op::Call { callee, .. } => {
+                if let Some(&ci) = info.func_ix.get(callee.as_str()) {
+                    has_bit(&info.drops[ci], xnode.0)
+                } else {
+                    true
                 }
             }
-        }
-        if let Op::Release { val } = op {
-            if strip(self.f.ty(*val)) == strip(xty) {
-                return true;
+            Op::CallClosure { .. }
+            | Op::Intrinsic { .. }
+            | Op::Clone { .. }
+            | Op::Load { .. }
+            | Op::Store { .. } => true,
+            Op::SetField {
+                val, init: false, ..
             }
-        }
-        match op {
-            Op::Call { .. } | Op::CallClosure { .. } | Op::Intrinsic { .. } | Op::Clone { .. } => true,
-            Op::SetField { val, .. } | Op::ArraySet { val, .. } | Op::ArrayPush { val, .. } | Op::GlobalSet { val, .. } => managed(self.f, *val),
-            Op::Release { val } => !leaf_ty(self.f.ty(*val)),
+            | Op::ArraySet { val, .. }
+            // `array.push` never drops an old element, but if `val` can reach
+            // `xty` it can close a reference cycle; eliding a borrow pair on the
+            // receiver when `val` was moved would leave zero `release` calls on
+            // the cycle and prevent Bacon-Rajan from buffering any candidate.
+            | Op::ArrayPush { val, .. } => {
+                managed(self.f, *val) && info.tg.can_reach_ty(self.f.ty(*val), xty)
+            }
+            Op::GlobalSet { name, val } => {
+                let gty = self.m.global(name).map_or_else(|| self.f.ty(*val), |g| &g.ty);
+                gty.is_managed() && info.tg.can_reach_ty(gty, xty)
+            }
+            Op::ArrayPop { arr } => {
+                if let Ty::Array(e) = strip_opt(self.f.ty(*arr)) {
+                    e.is_managed() && info.tg.can_reach_ty(e, xty)
+                } else {
+                    false
+                }
+            }
+            Op::Release { val } => {
+                managed(self.f, *val) && info.tg.can_reach_ty(self.f.ty(*val), xty)
+            }
             _ => false,
         }
     }
@@ -448,28 +799,46 @@ pub fn optimize(m: &mut Module, level: u8) -> OptStats {
         stats.funcs = m.funcs.len();
         return stats;
     }
-    let mut new_funcs = Vec::with_capacity(m.funcs.len());
-    {
-        let mref: &Module = m;
-        for f in &mref.funcs {
-            stats.funcs += 1;
-            let model = Model::new(mref, f);
+    let tg = TypeGraph::build(m);
+    let mut cg = CallGraphDrops::build(m, &tg);
+    let order = cg.order.clone();
+    for fi in order {
+        stats.funcs += 1;
+        cg.before_func(fi);
+        let opt_g = {
+            let mref: &Module = m;
+            let f = &mref.funcs[fi];
+            let model = Model::with_drops(mref, f, &tg, &cg.func_ix, &cg.drops);
             match model.entry_states() {
                 Err(_) => {
                     stats.funcs_skipped += 1;
-                    new_funcs.push(None);
+                    None
                 }
                 Ok(entry) => {
                     let mut g = f.clone();
-                    opt_func(&model, &entry, &mut g);
-                    new_funcs.push(Some(g));
+                    if opt_func(&model, &entry, &mut g) {
+                        Some(g)
+                    } else {
+                        None
+                    }
                 }
             }
+        };
+        if let Some(g) = opt_g {
+            m.funcs[fi] = g;
+            cg.update_func(m, fi);
         }
     }
-    for (slot, g) in m.funcs.iter_mut().zip(new_funcs) {
-        if let Some(g) = g {
-            *slot = g;
+    for (i, t) in m.types.iter_mut().enumerate() {
+        let has_hint = t
+            .attrs
+            .iter()
+            .any(|a| a.name == "acyclic" || a.name == "cyclic");
+        if !has_hint && tg.is_acyclic_decl(i) {
+            t.attrs.push(Attr {
+                name: "acyclic".to_string(),
+                args: Vec::new(),
+            });
         }
     }
     for f in &mut m.funcs {
@@ -481,7 +850,8 @@ pub fn optimize(m: &mut Module, level: u8) -> OptStats {
     stats
 }
 
-fn opt_func(model: &Model<'_>, entry: &[Option<State>], g: &mut Func) {
+fn opt_func(model: &Model<'_>, entry: &[Option<State>], g: &mut Func) -> bool {
+    let mut any_removed = false;
     for bi in 0..g.blocks.len() {
         let Some(st0) = entry[bi].as_ref() else { continue };
         let insts = &g.blocks[bi].insts;
@@ -516,10 +886,12 @@ fn opt_func(model: &Model<'_>, entry: &[Option<State>], g: &mut Func) {
             }
         }
         if removed.iter().any(|r| *r) {
+            any_removed = true;
             let old = std::mem::take(&mut g.blocks[bi].insts);
             g.blocks[bi].insts = old.into_iter().zip(removed).filter(|(_, r)| !*r).map(|(i, _)| i).collect();
         }
     }
+    any_removed
 }
 
 /// Count of root `x` before instruction `upto` (exclusive), from the block entry state.
