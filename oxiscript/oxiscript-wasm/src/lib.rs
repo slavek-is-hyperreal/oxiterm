@@ -432,8 +432,7 @@ fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic
     let custom_export_names: Vec<&str> = opts
         .custom_runtime
         .as_ref()
-        .map(|cr| cr.exports.iter().map(|(s, _, _)| s.as_str()).collect())
-        .unwrap_or_default();
+        .map_or_default(|cr| cr.exports.iter().map(|(s, _, _)| s.as_str()).collect());
     let wasm = if opts.runtime == RuntimeMode::Linked {
         let (merged, n_fns) = link::merge(&raw_wasm, static_end, sel, &custom_export_names)?;
         functions = n_fns;
