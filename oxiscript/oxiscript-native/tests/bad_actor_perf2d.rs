@@ -15,6 +15,9 @@
 //! Needs the w2c2 toolchain (`OXI_W2C2_SRC`); `OXI_REQUIRE_W2C2=1` turns a missing toolchain into a
 //! failure. `OXI_BA_NATIVE_N` overrides the generated program count (default 12).
 
+#[path = "../../oxiscript-lower/tests/common/perf2d_gen.rs"]
+mod perf2d_gen;
+
 use oxiscript_native::{
     build_exe, compare, run_native, run_reference, Arg, BuildOptions, Call, Script, Toolchain,
 };
@@ -415,5 +418,33 @@ fn probe_p2d_native_generated_cursor_loops() {
             1,
             &script,
         );
+    }
+}
+
+/// BAD ACTOR round 1 (BA-P2d-01..03): the single-owner chain generator (chains freed while being
+/// walked, freed slots reused, stale nodes retained) at opt 1 on wasmi and w2c2, release and debug
+/// runtime. `OXI_BA2D_NATIVE_N` sets the program count (default 16).
+#[test]
+fn ba_p2d_native_single_owner_chain_walks() {
+    if toolchain().is_none() {
+        return;
+    }
+    let count: u64 = std::env::var("OXI_BA2D_NATIVE_N")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(16);
+    let script = Script {
+        calls: [0, 1, 2, 5]
+            .iter()
+            .map(|&a| Call {
+                name: "f".into(),
+                args: vec![Arg::i32(a)],
+            })
+            .collect(),
+        ..Script::default()
+    };
+    for seed in 0..count {
+        let src = perf2d_gen::gen_chain_prog(seed);
+        check_native_vs_ref(&format!("chain_seed_{seed}"), &src, seed % 2 == 1, 1, &script);
     }
 }
