@@ -595,3 +595,222 @@ fn probe_where_native_metering_cost_goes() {
         }
     }
 }
+
+// ---------------------------------------------------------------- BA-2b2r2-10: loop-free descent overrun
+
+fn work(n: usize) -> String {
+    "(local.set 0 (i32.add (local.get 0) (i32.const 1)))\n".repeat(n)
+}
+
+fn work_local1(n: usize) -> String {
+    "(local.set 1 (i32.add (local.get 1) (i32.const 1)))\n".repeat(n)
+}
+
+/// BA-2b2r2-10 (P2): the call-site guard combines `(depth >= 511) | (b < 0)`, so a loop-free
+/// recursive descent cannot run ~511 frames (~16.7M units) after `b` becomes negative.
+/// Checks both the private-note repro and a deterministic depth-bounded trap (`div_by_zero` at
+/// frame 20, which cannot be reached once `b < 0` stops the descent at frame 3), plus unlimited-mode
+/// refill at a call site (`depth < 511`).
+#[test]
+fn probe_loop_free_descent_overrun() {
+    let user = format!(
+        "(func $rec (export \"rec\") (param i32) (result i32)\n{}\n(if (i32.lt_u (local.get 0) (i32.const 500000)) (then (drop (call $rec (local.get 0)))))\n(local.get 0))
+         (func $bound (export \"bound\") (param i32) (result i32) (local i32)\n{}\n(if (i32.ge_u (local.get 0) (i32.const 20)) (then (drop (i32.div_s (i32.const 1) (i32.const 0)))) (else (drop (call $bound (i32.add (local.get 0) (i32.const 1))))))\n(local.get 0))
+         (func $fin (export \"fin\") (param i32) (result i32) (local i32)\n{}\n(if (result i32) (i32.gt_s (local.get 0) (i32.const 0)) (then (i32.add (call $fin (i32.sub (local.get 0) (i32.const 1))) (i32.const 1))) (else (i32.const 0))))",
+        work(80),
+        work_local1(80),
+        work_local1(80),
+    );
+    let wasm = metered(&Wat { user: &user, ..Wat::default() });
+    let s_repro = fueled(&[("rec", vec![i(0)])], 1000);
+    let s_bound = fueled(&[("bound", vec![i(0)])], 1000);
+    let s_fin_unl = Script {
+        calls: vec![Call { name: "fin".into(), args: vec![i(50)] }],
+        fuel: Some(500),
+        unlimited_fuel: true,
+        report_fuel: true,
+        ..Script::default()
+    };
+
+    // Always verify wasmi reference first (even when w2c2 is unavailable).
+    let r_repro = run_reference(&wasm, &s_repro).unwrap();
+    assert_eq!(r_repro, vec!["fuel init 0", "trap OXS-E0420 out_of_fuel", "fuel rec 1000"]);
+    let r_bound = run_reference(&wasm, &s_bound).unwrap();
+    assert_eq!(r_bound, vec!["fuel init 0", "trap OXS-E0420 out_of_fuel", "fuel bound 1000"], "descent reached div_by_zero at frame 20 instead of stopping at b < 0");
+    let r_fin_unl = run_reference(&wasm, &s_fin_unl).unwrap();
+    assert!(r_fin_unl.iter().any(|l| l == "ret fin i32:50"), "unlimited refill at call site failed: {r_fin_unl:?}");
+
+    let Some(tc) = toolchain() else { return };
+    let dir = scratch("descent");
+    let exe = build_exe(&tc, &wasm, &opts(&dir)).unwrap();
+    for (label, s) in [("repro", &s_repro), ("bound", &s_bound), ("unlimited", &s_fin_unl)] {
+        let (r, n, code, err) = both(&exe, &wasm, s);
+        assert_eq!(code, Some(0), "{label}: native exit {code:?}: {err}");
+        assert_eq!(r, n, "{label}: wasmi={r:?} native={n:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------- BA-2b2r2-11: fuel: on requires checks: true by default
+
+/// BA-2b2r2-11 (P2): `fuel: on` with `checks: false` disables `W2C2_RUNTIME_CHECKS`, turning OOB
+/// memory/table accesses into C UB. `build_exe` and `emit_c` refuse it unless `allow_unchecked_untrusted`
+/// is explicitly set; `NativeExe` exposes `checked` / `is_checked()`.
+#[test]
+fn r_fuel_on_with_checks_false_is_refused_without_opt_in() {
+    let dir = scratch("ba11");
+    let nowhere = dir.join("missing");
+    let fake_tc = Toolchain {
+        w2c2: nowhere.join("w2c2"),
+        include: nowhere.join("include"),
+        host_lib: nowhere.join("liboxiscript_native_host.a"),
+        cc: nowhere.join("cc").display().to_string(),
+        w2c2_commit: "none".into(),
+    };
+    let wasm = metered(&Wat { user: "(func (export \"id\") (param i32) (result i32) (local.get 0))", ..Wat::default() });
+    let refused = BuildOptions { fuel: true, checks: false, cache_dir: Some(dir.clone()), ..BuildOptions::default() };
+    assert!(!BuildOptions::default().allow_unchecked_untrusted);
+    assert!(!BuildOptions::hosting().allow_unchecked_untrusted);
+    let err = build_exe(&fake_tc, &wasm, &refused).unwrap_err();
+    assert!(err.contains("allow_unchecked_untrusted"), "{err}");
+    let err_emit = oxiscript_native::tool::emit_c(&fake_tc, &wasm, &refused, &dir).unwrap_err();
+    assert!(err_emit.contains("allow_unchecked_untrusted"), "{err_emit}");
+
+    let Some(tc) = toolchain() else {
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    };
+    let exe_checked = build_exe(&tc, &wasm, &BuildOptions { cache_dir: Some(dir.clone()), ..BuildOptions::hosting() }).unwrap();
+    assert!(exe_checked.checked && exe_checked.is_checked() && exe_checked.fuel);
+    let exe_unchecked_off = build_exe(&tc, &wasm, &BuildOptions { fuel: false, checks: false, cache_dir: Some(dir.clone()), ..BuildOptions::default() }).unwrap();
+    assert!(!exe_unchecked_off.checked && !exe_unchecked_off.is_checked() && !exe_unchecked_off.fuel);
+    let exe_unchecked_on = build_exe(&tc, &wasm, &BuildOptions { allow_unchecked_untrusted: true, ..refused }).unwrap();
+    assert!(!exe_unchecked_on.checked && !exe_unchecked_on.is_checked() && exe_unchecked_on.fuel);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------- BA-2b2r2-13: bench wall clock for fuel: off
+
+/// BA-2b2r2-13 (P3): `bench` mode of a `fuel: off` executable gets the same 60 s default wall clock
+/// as `run` when `--timeout-ms` is omitted (while `fuel: on` has no timer unless requested).
+/// Compiled directly via `cc` with a mock `oxi.h` that reads `getitimer(ITIMER_REAL)` — no w2c2 needed.
+#[test]
+fn r_bench_fuel_off_gets_default_wall_clock() {
+    use oxiscript_native::{glue, inspect};
+    let dir = scratch("bench-timer");
+    let host_lib = if let Ok(p) = std::env::var("OXI_NATIVE_HOST_LIB") {
+        PathBuf::from(p)
+    } else {
+        let exe = std::env::current_exe().unwrap();
+        let target_dir = exe.parent().unwrap().parent().unwrap();
+        let is_release = target_dir.file_name().is_some_and(|n| n == "release");
+        let cand = target_dir.join("liboxiscript_native_host.a");
+        if !cand.is_file() {
+            let mut cmd = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+            cmd.args(["build", "-p", "oxiscript-native-host"]);
+            if is_release {
+                cmd.arg("--release");
+            }
+            let _ = cmd.status();
+        }
+        cand
+    };
+    assert!(host_lib.is_file(), "liboxiscript_native_host.a not found at {}", host_lib.display());
+
+    let wasm = compile("export function main(): void {}\n@host export function timer_sec(n: i32): i32 { return n; }\n@host export function spin(n: i32): i32 { while (true) {} return n; }\n");
+    let info_on = inspect::inspect(&wasm).unwrap();
+    let stripped = oxiscript_wasm::meter::strip(&wasm).unwrap();
+    let info_off = inspect::inspect(&stripped).unwrap();
+
+    std::fs::write(
+        dir.join("w2c2_base.h"),
+        "#ifndef MOCK_W2C2_BASE_H\n#define MOCK_W2C2_BASE_H\n#include <stdint.h>\n#include <stdlib.h>\ntypedef uint32_t U32;\ntypedef uint64_t U64;\ntypedef float F32;\ntypedef double F64;\ntypedef struct wasmMemory { uint8_t* data; uint64_t size; uint32_t pages; uint32_t maxPages; } wasmMemory;\ntypedef enum Trap { trapUnreachable = 0, trapDivByZero = 1, trapIntOverflow = 2, trapInvalidConversion = 3, trapAllocationFailed = 4, trapMemoryOutOfBounds = 6, trapTableOutOfBounds = 7, trapUninitializedElement = 8, trapIndirectCallTypeMismatch = 9 } Trap;\nvoid trap(Trap t) __attribute__((noreturn));\ntypedef void wasmModuleInstance;\n#endif\n",
+    ).unwrap();
+
+    let sym = |name: &str| format!("m3_oxiExport{}", glue::mangle(name));
+    std::fs::write(
+        dir.join("oxi.h"),
+        format!(
+            "#ifndef MOCK_OXI_H\n#define MOCK_OXI_H\n#include <sys/time.h>\n#include \"w2c2_base.h\"\n\
+             typedef struct m3_oxiInstance {{ wasmMemory* m0; U32 tk; int64_t b; int32_t d; int32_t u; }} m3_oxiInstance;\n\
+             static inline void m3_oxiInstantiate(m3_oxiInstance* i, void* env) {{ (void)env; i->m0 = (wasmMemory*)calloc(1, sizeof(wasmMemory)); i->m0->pages = 1; i->m0->maxPages = 256; i->m0->size = 65536u; i->m0->data = (uint8_t*)calloc(1, 65536u); }}\n\
+             static inline void m3_oxiFreeInstance(m3_oxiInstance* i) {{ if (i->m0) {{ free(i->m0->data); free(i->m0); }} }}\n\
+             static inline U32* {}(m3_oxiInstance* i) {{ return &i->tk; }}\n\
+             static inline int64_t* {}(m3_oxiInstance* i) {{ return &i->b; }}\n\
+             static inline int32_t* {}(m3_oxiInstance* i) {{ return &i->d; }}\n\
+             static inline int32_t* {}(m3_oxiInstance* i) {{ return &i->u; }}\n\
+             static inline void {}(m3_oxiInstance* i) {{ (void)i; }}\n\
+             static inline void {}(m3_oxiInstance* i) {{ (void)i; }}\n\
+             static inline U32 {}(m3_oxiInstance* i) {{ (void)i; return 0; }}\n\
+             static inline U32 {}(m3_oxiInstance* i) {{ (void)i; return 0; }}\n\
+             static inline U32 {}(m3_oxiInstance* i, U32 u) {{ (void)i; (void)u; return 0; }}\n\
+             static inline U32 {}(m3_oxiInstance* i, U32 k) {{ (void)i; (void)k; return 0; }}\n\
+             static inline U32 {}(m3_oxiInstance* i, U32 n) {{ (void)i; (void)n; struct itimerval it; if (getitimer(ITIMER_REAL, &it) != 0) return 9999; return (U32)it.it_value.tv_sec; }}\n\
+             static inline U32 {}(m3_oxiInstance* i, U32 n) {{ volatile U32 k = n; (void)i; while (1) {{ k = k + 1u; }} return k; }}\n\
+             #endif\n",
+            sym("oxi_trap_kind"),
+            sym("oxi_budget"),
+            sym("oxi_depth"),
+            sym("oxi_unlimited"),
+            sym("oxi_init"),
+            sym("oxi_deinit"),
+            sym("oxi_collect_cycles"),
+            sym("oxi_live_objects"),
+            sym("oxi_collect_step"),
+            sym("oxi_collect_stat"),
+            sym("timer_sec"),
+            sym("spin"),
+        ),
+    ).unwrap();
+
+    let host_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("host");
+    std::fs::write(dir.join("oxihost.h"), std::fs::read_to_string(host_dir.join("oxihost.h")).unwrap()).unwrap();
+    std::fs::write(dir.join("oxihost.c"), std::fs::read_to_string(host_dir.join("oxihost.c")).unwrap()).unwrap();
+    let cc = std::env::var("OXI_CC").or_else(|_| std::env::var("CC")).unwrap_or_else(|_| "cc".into());
+
+    let build_mock = |fuel: bool, info: &inspect::ModuleInfo, name: &str| -> PathBuf {
+        std::fs::write(dir.join("oxi_glue.c"), glue::generate(info, fuel)).unwrap();
+        let out = dir.join(name);
+        let st = Command::new(&cc)
+            .current_dir(&dir)
+            .args(["-O2", "-Wall", "-Wextra", "-Wno-unused-function", "-Wno-unused-variable", "-Werror", "-I."])
+            .arg("oxihost.c")
+            .arg("oxi_glue.c")
+            .arg(&host_lib)
+            .args(["-lpthread", "-ldl", "-lm", "-o"])
+            .arg(&out)
+            .status()
+            .unwrap();
+        assert!(st.success(), "cc failed for {name}");
+        out
+    };
+
+    let exe_off = build_mock(false, &info_off, "bench_off");
+    let exe_on = build_mock(true, &info_on, "bench_on");
+
+    // 1. fuel: off bench without --timeout-ms arms 60 s ITIMER_REAL.
+    let o_def = Command::new(&exe_off).args(["bench", "timer_sec", "0", "0", "1", "0"]).output().unwrap();
+    assert!(o_def.status.success(), "{}", String::from_utf8_lossy(&o_def.stderr));
+    let j_def = String::from_utf8_lossy(&o_def.stdout);
+    let sec_def: u32 = j_def.split("\"checksum\":").nth(1).unwrap().split(',').next().unwrap().parse().unwrap();
+    assert!((50..=60).contains(&sec_def), "fuel=off bench without --timeout-ms did not set 60 s timer: {j_def}");
+
+    // 2. Explicit --timeout-ms overrides the 60 s default.
+    let o_exp = Command::new(&exe_off).args(["bench", "--timeout-ms", "5000", "timer_sec", "0", "0", "1", "0"]).output().unwrap();
+    assert!(o_exp.status.success(), "{}", String::from_utf8_lossy(&o_exp.stderr));
+    let j_exp = String::from_utf8_lossy(&o_exp.stdout);
+    let sec_exp: u32 = j_exp.split("\"checksum\":").nth(1).unwrap().split(',').next().unwrap().parse().unwrap();
+    assert!((3..=5).contains(&sec_exp), "fuel=off bench with --timeout-ms 5000 got {sec_exp}: {j_exp}");
+
+    // 3. Spin under --timeout-ms 250 terminates with exit 124.
+    let o_spin = Command::new(&exe_off).args(["bench", "--timeout-ms", "250", "spin", "0", "0", "1", "0"]).output().unwrap();
+    assert_eq!(o_spin.status.code(), Some(124), "stderr={}", String::from_utf8_lossy(&o_spin.stderr));
+
+    // 4. fuel: on bench without --timeout-ms does not arm ITIMER_REAL.
+    let o_on = Command::new(&exe_on).args(["bench", "timer_sec", "0", "0", "1", "0"]).output().unwrap();
+    assert!(o_on.status.success(), "{}", String::from_utf8_lossy(&o_on.stderr));
+    let j_on = String::from_utf8_lossy(&o_on.stdout);
+    assert!(j_on.contains("\"checksum\":0,"), "fuel=on bench without --timeout-ms should have no timer: {j_on}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

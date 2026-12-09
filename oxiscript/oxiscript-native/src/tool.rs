@@ -113,6 +113,11 @@ pub struct BuildOptions {
     /// native speed, keeping wall-clock, memory, and C-stack limits. Untrusted code (hosting,
     /// shared servers) MUST set `fuel: true` (`BuildOptions::hosting()`).
     pub fuel: bool,
+    /// Explicit opt-in required to combine `fuel: true` (the hosting / untrusted-code mode) with
+    /// `checks: false` (`W2C2_RUNTIME_CHECKS` off, which makes out-of-bounds memory and table
+    /// accesses undefined behaviour in C). Default `false`: `build_exe` and `emit_c` refuse
+    /// `fuel && !checks` unless this field is `true` (BA-2b2r2-11).
+    pub allow_unchecked_untrusted: bool,
     /// Functions per generated C file (`w2c2 -f`; `0` = single C file), compiled in parallel.
     /// `BuildOptions::default()` reads `OXI_NATIVE_SPLIT` when set (default `150`).
     pub split: usize,
@@ -132,6 +137,7 @@ impl BuildOptions {
             lto: DEFAULT_LTO,
             checks: true,
             fuel: false,
+            allow_unchecked_untrusted: false,
             split: DEFAULT_SPLIT,
             jobs: 3,
             cache_dir: None,
@@ -156,6 +162,7 @@ impl BuildOptions {
             lto: false,
             checks: true,
             fuel: false,
+            allow_unchecked_untrusted: false,
             split: DEFAULT_SPLIT,
             jobs: 3,
             cache_dir: None,
@@ -168,7 +175,7 @@ impl Default for BuildOptions {
         let opt = std::env::var("OXI_NATIVE_CC_OPT").ok().and_then(|v| parse_cc_opt(&v)).unwrap_or_else(|| DEFAULT_CC_OPT.into());
         let lto = std::env::var("OXI_NATIVE_LTO").ok().and_then(|v| parse_lto(&v)).unwrap_or(DEFAULT_LTO);
         let split = std::env::var("OXI_NATIVE_SPLIT").ok().and_then(|v| parse_split(&v)).unwrap_or(DEFAULT_SPLIT);
-        BuildOptions { opt, lto, checks: true, fuel: false, split, jobs: 3, cache_dir: None }
+        BuildOptions { opt, lto, checks: true, fuel: false, allow_unchecked_untrusted: false, split, jobs: 3, cache_dir: None }
     }
 }
 
@@ -179,10 +186,18 @@ pub struct NativeExe {
     /// Wall time of w2c2 + cc + link (the recorded time of the original build when cached).
     pub build_ms: f64,
     pub cached: bool,
-    /// Built with `W2C2_RUNTIME_CHECKS=1` (the only kind a differential comparison may accept a stack-overflow divergence for).
+    /// Built with `W2C2_RUNTIME_CHECKS=1` (required for untrusted/hosting code and differential parity).
     pub checked: bool,
     /// Built with D-48 fuel and depth metering enabled (`true` = `on`, `false` = `off`).
     pub fuel: bool,
+}
+
+impl NativeExe {
+    /// Whether the executable was built with `W2C2_RUNTIME_CHECKS=1` (`self.checked`).
+    #[must_use]
+    pub fn is_checked(&self) -> bool {
+        self.checked
+    }
 }
 
 fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
@@ -441,6 +456,9 @@ fn cached(dir: &Path, checked: bool, fuel: bool) -> Result<NativeExe, String> {
 /// only genuine meter output (`meter::verify`), `fuel: off` verifies and strips instrumented input and refuses forged or partial
 /// counters.
 fn prepare<'a>(wasm: &'a [u8], o: &BuildOptions) -> Result<(std::borrow::Cow<'a, [u8]>, inspect::ModuleInfo), String> {
+    if o.fuel && !o.checks && !o.allow_unchecked_untrusted {
+        return Err("refusing fuel=on with checks=false (disabling W2C2_RUNTIME_CHECKS makes out-of-bounds memory/table accesses undefined behaviour in C; set allow_unchecked_untrusted: true to override)".into());
+    }
     let raw_info = inspect::inspect(wasm)?;
     inspect::check_supported(&raw_info, &oxiscript_native_host::provided_interfaces())?;
     loader_preflight(wasm, &raw_info)?;
@@ -688,13 +706,16 @@ mod tests {
         assert!(rel.lto);
         assert!(rel.checks);
         assert!(!rel.fuel);
+        assert!(!rel.allow_unchecked_untrusted);
         assert_eq!(rel.split, 150);
 
         let host = BuildOptions::hosting();
         assert!(host.fuel);
         assert!(host.checks);
+        assert!(!host.allow_unchecked_untrusted);
 
         let leg = BuildOptions::legacy_o2();
+        assert!(!leg.allow_unchecked_untrusted);
         assert_eq!(leg.opt, "2");
         assert!(!leg.lto);
         assert!(leg.checks);
@@ -808,6 +829,33 @@ mod tests {
         std::fs::write(&fuel_file, "on\n").unwrap();
         assert!(entry_ok(&entry_dir, true));
         assert!(!entry_ok(&entry_dir, false), "fuel=on entry must not satisfy fuel=off");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fuel_on_with_checks_false_requires_allow_unchecked_untrusted() {
+        let dir = std::env::temp_dir().join(format!("oxiscript-native-ba11-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tc = dummy_toolchain(&dir);
+        let wasm = b"\0asm\x01\0\0\0";
+
+        let refused = BuildOptions { fuel: true, checks: false, ..BuildOptions::release() };
+        let err_build = build_exe(&tc, wasm, &refused).unwrap_err();
+        assert!(err_build.contains("allow_unchecked_untrusted"), "{err_build}");
+        let err_emit = emit_c(&tc, wasm, &refused, &dir).unwrap_err();
+        assert!(err_emit.contains("allow_unchecked_untrusted"), "{err_emit}");
+
+        let allowed = BuildOptions { allow_unchecked_untrusted: true, ..refused };
+        // Gets past the checks=false gate (fails later on minimal dummy wasm inspection).
+        let err_past = build_exe(&tc, wasm, &allowed).unwrap_err();
+        assert!(!err_past.contains("allow_unchecked_untrusted"), "{err_past}");
+
+        let exe_checked = NativeExe { path: dir.join("a"), bytes: 0, build_ms: 0.0, cached: false, checked: true, fuel: true };
+        let exe_unchecked = NativeExe { path: dir.join("b"), bytes: 0, build_ms: 0.0, cached: false, checked: false, fuel: true };
+        assert!(exe_checked.checked && exe_checked.is_checked());
+        assert!(!exe_unchecked.checked && !exe_unchecked.is_checked());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

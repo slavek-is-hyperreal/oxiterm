@@ -523,7 +523,8 @@ fn r_native_acceptance_rule_does_not_accept_a_non_stack_crash() {
       (else (i32.add (call $f (i32.sub (local.get 0) (i32.const 1))) (i32.const 1)))))"#;
     let wasm = module(&Wat { user, ..Wat::default() });
     let c = scratch("rule");
-    let exe = build_exe(&tc, &wasm, &BuildOptions { checks: false, ..opts(&c) }).unwrap();
+    // BA-2b2r2-11: slice-1 test deliberately builds unchecked with `opts(&c)` (`fuel: true`).
+    let exe = build_exe(&tc, &wasm, &BuildOptions { checks: false, allow_unchecked_untrusted: true, ..opts(&c) }).unwrap();
     let s = script(&[("f", vec![i(600)])]);
     let r = reference(&wasm, &s);
     let n = run_native(&exe.path, &s).unwrap();

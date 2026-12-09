@@ -6,9 +6,11 @@
 //! each segment's exact cost without branching (`b -= cost`).
 //!
 //! Checks `b < 0` with a single signed comparison and a cold `unreachable` trap block (`oxi_budget = -1`)
-//! only at loop headers, once before the first branch/trap-prone op in a function, at function exits
-//! (`return` / `return_call` / `unreachable` / reachable body `end`), before `memory.grow`, and inside
-//! the cold `oxi_depth >= 511` path of call sites. The local budget is synchronized with the global
+//! only at loop headers, once before the first `global.set` in a function, at function exits
+//! (`return` / `return_call` / `unreachable` / reachable body `end`), before `memory.grow`, every
+//! `32_768` unchecked units, and in a single combined `(depth >= 511) | (b < 0)` guard at
+//! non-import call sites (running the fuel check first on the cold path, then trapping on depth
+//! only if `depth >= 511`). The local budget is synchronized with the global
 //! `oxi_budget` only at function entry, around `call` / `call_indirect`, at returns/tail calls, and
 //! on traps — eliminating `global.get`/`global.set` and per-block branches from hot loops while
 //! preserving exact unit counts and deterministic trap points across `wasmi`, `wasmtime`, and `w2c2`.
@@ -177,9 +179,9 @@ const SYNC_LEN: usize = 2;
 const RELOAD_LEN: usize = 2;
 const DYN_CHARGE_LEN: usize = 22;
 const GROW_LEN: usize = 29;
-const CACHED_GUARD_PRE_LEN: usize = 26;
+const CACHED_GUARD_PRE_LEN: usize = 35;
 const CACHED_GUARD_POST_LEN: usize = 4;
-const UNCACHED_GUARD_PRE_LEN: usize = 28;
+const UNCACHED_GUARD_PRE_LEN: usize = 37;
 const UNCACHED_GUARD_POST_LEN: usize = 6;
 
 /// Per-function instrumentation context.
@@ -242,18 +244,31 @@ fn emit_depth_guard_and_call(
     op: Operator<'_>,
 ) -> Result<(), Diagnostic> {
     let max_nested = i32::try_from(MAX_RECURSION_DEPTH.saturating_sub(1)).unwrap_or(i32::MAX);
-    if cx.use_depth_local {
-        func.instruction(&Instruction::LocalGet(cx.d_local));
-    } else {
-        func.instruction(&Instruction::GlobalGet(cx.depth));
-    }
-    func.instruction(&Instruction::I32Const(max_nested));
-    func.instruction(&Instruction::I32GeU);
+    let emit_depth_ge = |func: &mut Function| {
+        if cx.use_depth_local {
+            func.instruction(&Instruction::LocalGet(cx.d_local));
+        } else {
+            func.instruction(&Instruction::GlobalGet(cx.depth));
+        }
+        func.instruction(&Instruction::I32Const(max_nested));
+        func.instruction(&Instruction::I32GeU);
+    };
+    // BA-2b2r2-10: one combined register branch `(depth >= 511) | (b < 0)` bounds loop-free
+    // call-chain overrun to a single linear segment per exhausted call. On the cold path, check
+    // fuel first (`OXS-E0420` or unlimited refill), then trap `OXS-E0421` only if `depth >= 511`.
+    emit_depth_ge(func);
+    func.instruction(&Instruction::LocalGet(cx.b_local));
+    func.instruction(&Instruction::I64Const(0));
+    func.instruction(&Instruction::I64LtS);
+    func.instruction(&Instruction::I32Or);
     func.instruction(&Instruction::If(BlockType::Empty));
     emit_check(func, cx);
+    emit_depth_ge(func);
+    func.instruction(&Instruction::If(BlockType::Empty));
     func.instruction(&Instruction::I32Const(-1));
     func.instruction(&Instruction::GlobalSet(cx.depth));
     func.instruction(&Instruction::Unreachable);
+    func.instruction(&Instruction::End);
     func.instruction(&Instruction::End);
 
     emit_sync(func, cx);
@@ -539,6 +554,7 @@ fn instrument_body(
                     emit_sub(&mut func, cx, std::mem::take(&mut pending_cost), &mut unchecked_cost);
                     if is_depth_checked_call(&op, cx.imported_funcs) {
                         emit_depth_guard_and_call(&mut func, cx, op)?;
+                        unchecked_cost = 0;
                     } else {
                         emit_sync(&mut func, cx);
                         emit_reencoded(&mut func, op)?;

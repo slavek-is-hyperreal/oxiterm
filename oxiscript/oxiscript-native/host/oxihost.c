@@ -756,6 +756,9 @@ static int bench_mode(int argc, char** argv) {
     iters = (int)v;
     min_ms = strtod(argv[pos + 4], NULL);
     if (!(min_ms >= 0.0 && min_ms < 1e9)) return usage_error("bad MIN_ITER_MS", argv[pos + 4]);
+    /* BA-2b2r2-13: bench of a fuel=off executable gets the same 60 s default wall clock as run
+     * when --timeout-ms is omitted (or 0). */
+    if (!oxi_fuel_enabled && opts.timeout_ms == 0) opts.timeout_ms = 60000;
     install_signals(opts.timeout_ms);
     rc = open_host();
     if (rc) return rc;
