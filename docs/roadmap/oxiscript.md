@@ -257,6 +257,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.OB | todo (blocked on the owner) | — | OxiBench: agent usability benchmark |
 | 8.4a | todo | — | Async specification |
 | 8.4 | todo | — | Concurrency and ecosystem |
+| 8.Capsule | idea | — | OxiCapsule: code in any language in a sealed capsule |
 | 8.5 | todo | — | Safety profile |
 | 8.6 | idea | — | Wasm exception handling |
 | 8.Dom | idea | — | `host:dom` browser host |
@@ -785,6 +786,16 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Owner decisions on the research questions (2026-12-09, [research](../research/concurrency-exchange-blocks.md)): (1) exchange blocks may form **trees** from v1 (child blocks owned by their parent; still no cycles, no pointers into a private heap). (3) Channel capacity is **declared** by the programmer; overflow rules: a block's size is fixed when it is allocated (writing past it is the ordinary bounds trap); `send` on a full channel waits (backpressure, never a silent drop), and a non-blocking `trySend` returns `Err(Busy)` (like the MERA-400 bus answering "busy" instead of OK); a stream that declares its total length and sends more is an error at the extra `send`, one that closes early (or sends nothing) gives the receiver `Err(Truncated)`; a network where every isolate waits is a deterministic `deadlock` trap with a report of who waits on what (never a timeout). (4) The `select` choice log is controlled by the programmer, available by default. (6) Snapshots are authenticated by default with a host key the program never sees: generated per user on first use and kept by the host (an OS keyring or the user's config directory natively, a non-extractable WebCrypto key in the browser), with a monotonic counter next to it so an older snapshot is detected (restoring one needs an explicit operator choice). (7) Hibernation is **declared** by the programmer at compile time (`oxi.toml` / an annotation on `main`); only then does the host offer snapshots, and for a declaring program state outside `StateBlock`s is a compile error; a program that does not declare it simply has no hibernation.
 - Design cue (owner 2026-12-09): the MERA-400 minicomputer (asynchronous, self-timed; one bus with five transfer kinds and a request/answer handshake, "busy" and parity answers, a sender-side timeout, a priority reservation chain, a drawer that detaches only between transfers when its power fails, a test-and-set instruction for two processors). Mapped here: speed independence = results and fuel independent of timing (Kahn networks, D-48); detach only between transfers = snapshots only at message boundaries (a consistent cut); "busy" answer = `Err(Busy)`; test-and-set = the owner state of a block.
 - Gate: parallel results identical to sequential on the corpus; BAD ACTOR on isolate escape. Depends on: 8.3b, [8.2b](#s-8-2b), [8.4a](#s-8-4a). Status: todo (no row, gate or deps before this roadmap).
+
+<a id="s-8-capsule"></a>
+#### 8.Capsule OxiCapsule: code in any language in a sealed capsule (idea, owner 2026-12-09)
+
+- Why: OxiScript as the safe glue for code from the whole ecosystem, not only Rust ([8.N](#s-8-n) links Rust into one module: fast, but one shared memory). A capsule is a hard boundary: broken or hostile code inside cannot damage the rest of the program.
+- Shape: a capsule is an isolate of [8.4](#s-8-4) with its own memory, talking only through channels that move exchange blocks (`FREE` / `OWNED(A)` / `OWNED(B)`, Kahn-network rules), holding only the capabilities passed to it, with its own fuel, memory and time limits.
+- Build on standards, not a private format: a capsule is a Wasm component with its interface described in WIT (Wasm Component Model); OxiScript generates its types from WIT the way `oxi-bindgen` does for Rust, so capsules work with other toolchains too.
+- Order: (1) capsules from modules compiled to Wasm (C, C++, Rust, Zig, Go via TinyGo); (2) capsules with an interpreter inside (Lua, QuickJS, MicroPython or CPython; permissive licences only); (3) optional host virtual machines for code that cannot be compiled to Wasm, outside determinism and marked as host access like `host:proc`.
+- Known costs: every channel crossing costs, so capsules suit large pieces of work, not millions of tiny calls (that is 8.N); a capsule is deterministic only if its language runtime is made so (fixed hash seeds, clock only through a capability); interpreter size (Lua or QuickJS hundreds of KB, Python several MB) limits what fits on `micro`.
+- Depends on: [8.4](#s-8-4) (isolates, channels, exchange blocks), [8.N](#s-8-n) (bindgen experience). Status: idea, no date.
 
 <a id="s-8-5"></a>
 #### 8.5 Safety profile (todo)
