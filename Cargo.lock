@@ -3689,7 +3689,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-bindgen"
-version = "0.1.0"
+version = "0.0.70"
 dependencies = [
  "oxi-bindgen-macros",
  "oxi-bindgen-schema",
@@ -3697,7 +3697,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-bindgen-macros"
-version = "0.1.0"
+version = "0.0.70"
 dependencies = [
  "oxi-bindgen-schema",
  "proc-macro2",
@@ -3707,7 +3707,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-bindgen-schema"
-version = "0.0.6"
+version = "0.0.70"
 dependencies = [
  "proc-macro2",
  "syn 2.0.119",

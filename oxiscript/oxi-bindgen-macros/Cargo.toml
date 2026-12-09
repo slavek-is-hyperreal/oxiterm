@@ -1,6 +1,6 @@
 [package]
 name = "oxi-bindgen-macros"
-version = "0.1.0"
+version = "0.0.70"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Procedural macros (#[oxi::module], #[oxi::export]) for oxi-bindgen"
