@@ -27,6 +27,9 @@ members = [
     "oxiscript/oxiscript-rtbridge",
     "oxiscript/oxiscript-native-host",
     "oxiscript/oxiscript-native",
+    "oxiscript/oxi-bindgen-schema",
+    "oxiscript/oxi-bindgen-macros",
+    "oxiscript/oxi-bindgen",
 ]
 resolver = "2"
 

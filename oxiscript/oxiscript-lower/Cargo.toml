@@ -18,3 +18,4 @@ oxiscript-wasm = { path = "../oxiscript-wasm", features = ["debug-runtime", "rus
 serde_json = "1.0"
 wasmprinter = "0.263"
 regex = { workspace = true }
+oxiscript-rtbridge = { path = "../oxiscript-rtbridge", features = ["full"] }

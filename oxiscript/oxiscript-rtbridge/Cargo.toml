@@ -3,7 +3,7 @@ name = "oxiscript-rtbridge"
 version = "0.0.6"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "OxiScript runtime plus linked Rust libraries (8.N slice 1): the guest side of `import ... from \"rust:<crate>\"`."
+description = "OxiScript runtime plus linked Rust libraries (8.N): generated via oxi-bindgen."
 publish = false
 
 [lib]
@@ -11,22 +11,81 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
-# One feature per bridged crate. A blob is the runtime plus exactly the selected bindings.
+# Required when linking `image` (uses `std::io`), routing panics via `oxi_ensure_panic_hook`.
+std = ["oxi-bindgen/std", "oxiscript-rc/no-panic-handler"]
+# Core slice-1 no_std crates (keeps the core bridge <= 8 linear memory pages).
 miniz = ["dep:miniz_oxide"]
 regex = ["dep:regex"]
 json = ["dep:serde_json"]
+# Extended 8.N gate crates.
+serde_json_ext = ["dep:serde_json", "dep:serde"]
+jiff = ["dep:jiff"]
+image = ["dep:image", "std"]
+glam = ["dep:glam"]
+unicode_segmentation = ["dep:unicode-segmentation"]
+semver = ["dep:semver"]
+base64 = ["dep:base64"]
+hex = ["dep:hex"]
+sha2 = ["dep:sha2"]
+crc32fast = ["dep:crc32fast"]
+url = ["dep:url"]
+oxi_algo = []
+# Convenience feature enabling all 8.N linked crates.
+full = [
+    "miniz",
+    "regex",
+    "json",
+    "serde_json_ext",
+    "jiff",
+    "image",
+    "glam",
+    "unicode_segmentation",
+    "semver",
+    "base64",
+    "hex",
+    "sha2",
+    "crc32fast",
+    "url",
+    "oxi_algo",
+]
+# Enables `oxi-bindgen::schema` AST/shim generator helper for tooling/tests.
+schema = ["oxi-bindgen/schema"]
 # Test hooks (panic probe, allocator probe). Only in the test blobs, never shipped.
 selftest = []
 
 [dependencies]
-# The memory runtime (its `#[no_mangle]` ABI exports, allocator and panic handler end up in this cdylib).
+# MIT OR Apache-2.0. Memory runtime (`oxi_alloc_bytes`, RC/GC, panic handler).
 oxiscript-rc = { path = "../oxiscript-rc", features = ["no-default-stack"] }
-# MIT OR Zlib OR Apache-2.0. no_std + alloc.
-miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"], optional = true }
-# MIT OR Apache-2.0. no_std + alloc; only the crate's own unicode tables, no std, no threads.
+# MIT OR Apache-2.0. Proc-macro bindings and Wasm ABI glue.
+oxi-bindgen = { path = "../oxi-bindgen" }
+# MIT OR Zlib OR Apache-2.0. no_std + alloc. Unified on 0.8 (shared with `png`).
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"], optional = true }
+# MIT OR Apache-2.0. no_std + alloc; linear-time automata.
 regex = { version = "1.13", default-features = false, features = ["unicode", "perf"], optional = true }
-# MIT OR Apache-2.0. no_std + alloc; `BTreeMap` objects (sorted keys: deterministic).
+# MIT OR Apache-2.0. no_std + alloc (`BTreeMap` objects for determinism).
 serde_json = { version = "1", default-features = false, features = ["alloc"], optional = true }
+# MIT OR Apache-2.0. no_std + alloc + derive.
+serde = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }
+# Unlicense OR MIT. no_std + alloc + statically bundled tzdb (zero OS calls).
+jiff = { version = "0.2", default-features = false, features = ["alloc", "tzdb-bundle-always"], optional = true }
+# MIT OR Apache-2.0. PNG/JPEG/GIF/BMP without default codecs/threads.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp"], optional = true }
+# MIT OR Apache-2.0. no_std deterministic vector/matrix math via libm.
+glam = { version = "0.29", default-features = false, features = ["nostd-libm"], optional = true }
+# MIT OR Apache-2.0. no_std grapheme/word/sentence segmentation.
+unicode-segmentation = { version = "1.13", optional = true }
+# MIT OR Apache-2.0. no_std semantic version parser & requirement matcher.
+semver = { version = "1.0", default-features = false, optional = true }
+# MIT OR Apache-2.0. no_std Base64 codecs.
+base64 = { version = "0.22", default-features = false, features = ["alloc"], optional = true }
+# MIT OR Apache-2.0. no_std hex codec.
+hex = { version = "0.4", default-features = false, features = ["alloc"], optional = true }
+# MIT OR Apache-2.0. no_std SHA-256 / SHA-512 digests.
+sha2 = { version = "0.10", default-features = false, optional = true }
+# MIT OR Apache-2.0. no_std CRC-32 IEEE checksums.
+crc32fast = { version = "1.5", default-features = false, optional = true }
+# MIT OR Apache-2.0. no_std WHATWG URL parser.
+url = { version = "2.5", default-features = false, optional = true }
 
 [dev-dependencies]
 wasmi = { version = "2.0.3", default-features = false, features = ["validate", "deterministic", "stable", "auto-dispatch", "simd", "memory64"] }

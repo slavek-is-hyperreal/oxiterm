@@ -2,58 +2,83 @@
 //!
 //! `oxi:rt` is the linked runtime, resolved by the linker, not a host capability. A program
 //! (IR text, or the lowering of a `rust:` shim) may import only the `oxb_*` bridge exports
-//! below, with exactly these signatures. Every other runtime export (`oxi_free_bytes`,
-//! `oxi_release`, ...) is reserved for the code generator's own imports and is a verifier
-//! error in a program. The linker re-checks the same table against the blob's export types.
+//! listed in `rt_bridge_gen.rs` (generated directly from `oxi-bindgen` module metadata),
+//! with exactly these signatures.
 
 use crate::types::{Sig, Ty};
 
-/// `(export name, parameter types, result type)` as seen at the IR level: `str` and `u8[]`
-/// parameters flatten to `(ptr, len)` on the Wasm side, matching the blob's `u32` pairs.
-pub const BRIDGE_IMPORTS: &[(&str, &[RtTy], RtTy)] = &[
-    ("oxb_take", &[RtTy::Bytes], RtTy::I32),
-    ("oxb_miniz_deflate", &[RtTy::Bytes, RtTy::I32], RtTy::I32),
-    ("oxb_miniz_zlib_compress", &[RtTy::Bytes, RtTy::I32], RtTy::I32),
-    ("oxb_miniz_inflate", &[RtTy::Bytes, RtTy::I32], RtTy::I32),
-    ("oxb_miniz_zlib_decompress", &[RtTy::Bytes, RtTy::I32], RtTy::I32),
-    ("oxb_regex_is_match", &[RtTy::Str, RtTy::Str], RtTy::I32),
-    ("oxb_regex_find", &[RtTy::Str, RtTy::Str], RtTy::I32),
-    ("oxb_regex_replace_all", &[RtTy::Str, RtTy::Str, RtTy::Str], RtTy::I32),
-    ("oxb_json_validate", &[RtTy::Str], RtTy::I32),
-    ("oxb_json_pretty", &[RtTy::Str], RtTy::I32),
-    ("oxb_json_get", &[RtTy::Str, RtTy::Str], RtTy::I32),
-];
+include!("rt_bridge_gen.rs");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RtTy {
+    Void,
+    Bool,
+    I8,
+    U8,
+    I16,
+    U16,
     I32,
+    U32,
+    I64,
+    U64,
+    F32,
+    F64,
     Str,
     Bytes,
+    Array(&'static RtTy),
+    Fn(&'static [RtTy], &'static [RtTy]),
 }
 
 impl RtTy {
     fn ty(self) -> Ty {
         match self {
+            RtTy::Void => Ty::I32,
+            RtTy::Bool => Ty::Bool,
+            RtTy::I8 => Ty::I8,
+            RtTy::U8 => Ty::U8,
+            RtTy::I16 => Ty::I16,
+            RtTy::U16 => Ty::U16,
             RtTy::I32 => Ty::I32,
+            RtTy::U32 => Ty::U32,
+            RtTy::I64 => Ty::I64,
+            RtTy::U64 => Ty::U64,
+            RtTy::F32 => Ty::F32,
+            RtTy::F64 => Ty::F64,
             RtTy::Str => Ty::Str,
             RtTy::Bytes => Ty::Array(Box::new(Ty::U8)),
+            RtTy::Array(elem) => Ty::Array(Box::new(elem.ty())),
+            RtTy::Fn(ps, rs) => Ty::Fn(Box::new(Sig {
+                params: ps.iter().map(|p| p.ty()).collect(),
+                rets: rs
+                    .iter()
+                    .filter(|r| **r != RtTy::Void)
+                    .map(|r| r.ty())
+                    .collect(),
+            })),
         }
     }
 }
 
-/// The bundled crate a bridge export belongs to (`oxb_regex_find` -> `regex`); `None` for the shared `oxb_take`
-/// and for names that are not bridge exports.
-pub fn bridge_crate(field: &str) -> Option<&str> {
-    let rest = field.strip_prefix("oxb_")?;
-    let (krate, _) = rest.split_once('_')?;
-    BRIDGE_IMPORTS.iter().any(|(n, _, _)| *n == field).then_some(krate)
+/// Canonical crate names a bridge export belongs to (`oxb_regex_find` -> `&["regex"]`,
+/// `oxb_miniz_deflate` -> `&["miniz", "miniz_oxide"]`); empty slice for `oxb_take`, `None` if unknown.
+pub fn bridge_crates(field: &str) -> Option<&'static [&'static str]> {
+    BRIDGE_IMPORTS
+        .iter()
+        .find(|(n, _, _, _)| *n == field)
+        .map(|(_, ks, _, _)| *ks)
+}
+
+/// Primary bundled crate a bridge export belongs to (`oxb_regex_find` -> `regex`); `None` for
+/// the shared `oxb_take` and for names that are not bridge exports.
+pub fn bridge_crate(field: &str) -> Option<&'static str> {
+    bridge_crates(field).and_then(|ks| ks.first().copied())
 }
 
 /// The exact IR signature of an allow-listed `oxi:rt` import, `None` for any other name.
 pub fn bridge_sig(field: &str) -> Option<Sig> {
-    BRIDGE_IMPORTS.iter().find(|(n, _, _)| *n == field).map(|(_, ps, r)| Sig {
+    BRIDGE_IMPORTS.iter().find(|(n, _, _, _)| *n == field).map(|(_, _, ps, r)| Sig {
         params: ps.iter().map(|p| p.ty()).collect(),
-        rets: vec![r.ty()],
+        rets: if *r == RtTy::Void { Vec::new() } else { vec![r.ty()] },
     })
 }
 

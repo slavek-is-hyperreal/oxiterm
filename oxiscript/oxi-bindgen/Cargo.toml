@@ -1,0 +1,17 @@
+[package]
+name = "oxi-bindgen"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "PyO3-style proc-macro bindings and runtime glue between Rust crates and OxiScript Wasm modules"
+
+[features]
+default = []
+# Enable std panic hook (for crates such as `image` that require std).
+std = []
+# Enable AST schema analysis and `.oxs` shim generation API (for tooling & local crates).
+schema = ["dep:oxi-bindgen-schema"]
+
+[dependencies]
+oxi-bindgen-macros = { path = "../oxi-bindgen-macros" }
+oxi-bindgen-schema = { path = "../oxi-bindgen-schema", optional = true }

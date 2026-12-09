@@ -483,6 +483,7 @@ impl Heap for WasmHeap {
     }
 }
 
+#[cfg(not(feature = "no-panic-handler"))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     // SAFETY: single-threaded. 10 = TrapKind::Panic
@@ -616,6 +617,17 @@ pub extern "C" fn oxi_rt_init(base: u32, count: u32, heap_base: u32) {
     // SAFETY: single-threaded.
     unsafe {
         *addr_of_mut!(RT_INITED) = true;
+    }
+    #[cfg(feature = "no-panic-handler")]
+    {
+        static HOOK: core::sync::atomic::AtomicBool =
+            core::sync::atomic::AtomicBool::new(false);
+        if !HOOK.swap(true, core::sync::atomic::Ordering::SeqCst) {
+            std::panic::set_hook(std::boxed::Box::new(|_| {
+                // SAFETY: single-threaded; 10 = TrapKind::Panic.
+                unsafe { oxi_set_trap(10) };
+            }));
+        }
     }
 }
 

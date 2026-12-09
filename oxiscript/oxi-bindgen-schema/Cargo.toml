@@ -1,0 +1,13 @@
+[package]
+name = "oxi-bindgen-schema"
+version = "0.0.6"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Shared Rust-to-OxiScript schema analysis and .oxs declaration generator for oxi-bindgen."
+publish = false
+
+[dependencies]
+# MIT OR Apache-2.0
+proc-macro2 = "1"
+# MIT OR Apache-2.0
+syn = { version = "2", features = ["full"] }
