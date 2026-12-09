@@ -65,7 +65,7 @@ mod cx;
 mod func;
 mod helpers;
 mod link;
-mod meter;
+pub mod meter;
 mod modlayout;
 mod peephole;
 mod stubrt;

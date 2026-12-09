@@ -167,7 +167,11 @@ fn module(w: &Wat) -> Vec<u8> {
         }
     }
     m.push(')');
-    wat::parse_str(&m).unwrap_or_else(|e| panic!("wat: {e}\n{m}"))
+    let raw = wat::parse_str(&m).unwrap_or_else(|e| panic!("wat: {e}\n{m}"));
+    // Slice 2 (BA-2b2-01): native builds refuse modules without the meter's fuel counters, so the
+    // hand-made modules go through the compiler's meter like compiled programs (a module the meter
+    // cannot take stays raw: the native build then refuses it, which `native_outcome` accepts).
+    oxiscript_wasm::meter::instrument(&raw).unwrap_or(raw)
 }
 
 #[test]

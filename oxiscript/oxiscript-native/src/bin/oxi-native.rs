@@ -20,6 +20,10 @@ fn load(path: &str) -> Result<Vec<u8>, String> {
     }
 }
 
+fn fuel_arg(v: Option<&String>) -> Option<u64> {
+    v.and_then(|v| v.parse::<u64>().ok()).filter(|n| (1..=i64::MAX as u64).contains(n))
+}
+
 fn real_main() -> Result<i32, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).ok_or("usage: oxi-native build|run FILE ...")?;
@@ -53,13 +57,14 @@ fn real_main() -> Result<i32, String> {
             "--allow-unlimited" => script.allow_unlimited = true,
             "--unlimited-fuel" => script.unlimited_fuel = true,
             "--ignore-limits" => script.honour_limits = false,
+            // BA-2b2-07: the same range as the C driver (1..=i64::MAX), checked before anything is built
             "--fuel" => {
                 i += 1;
-                script.fuel = Some(args.get(i).and_then(|v| v.parse().ok()).ok_or("--fuel needs a positive number")?);
+                script.fuel = Some(fuel_arg(args.get(i)).ok_or("--fuel needs a positive number up to 9223372036854775807")?);
             }
             "--max-fuel" => {
                 i += 1;
-                script.max_fuel = Some(args.get(i).and_then(|v| v.parse().ok()).ok_or("--max-fuel needs a positive number")?);
+                script.max_fuel = Some(fuel_arg(args.get(i)).ok_or("--max-fuel needs a positive number up to 9223372036854775807")?);
             }
             "--max-pages" => {
                 i += 1;

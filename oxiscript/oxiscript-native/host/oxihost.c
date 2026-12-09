@@ -412,6 +412,9 @@ static int run_mode(int argc, char** argv) {
             return usage_error("unknown option", argv[i]);
         }
     }
+    /* BA-2b2-08: the operator's --unlimited-fuel never runs without a wall clock (the runtime forces
+     * Limits::unlimited_wall_micros, 60 s, when its call_wall_micros is 0) */
+    if (opts.unlimited_fuel && opts.timeout_ms == 0) opts.timeout_ms = 60000;
     install_signals(opts.timeout_ms);
     st = open_host();
     if (st) return st;
@@ -428,7 +431,9 @@ static int run_mode(int argc, char** argv) {
     }
     g_max_pages = eff_max_pages;
     turn_budget = eff_unlimited ? (INT64_MAX / 2) : clamp_budget(eff_fuel);
-    deinit_budget = eff_unlimited ? (INT64_MAX / 2) : clamp_budget(eff_pump_fuel > eff_fuel ? eff_pump_fuel : eff_fuel);
+    /* BA-2b2-06: Runtime::deinit enters oxi_deinit, oxi_collect_cycles and oxi_live_objects through
+     * `invoke`, each with the per-call budget (not the pump budget) */
+    deinit_budget = turn_budget;
     st = make_instance(&inst, turn_budget, 1);
     if (st == 1) goto done;
     if (st == 2) {

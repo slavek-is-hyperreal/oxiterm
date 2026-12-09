@@ -11,7 +11,23 @@ use wasmparser::Operator;
 /// Version of the Wasm operation cost table.
 ///
 /// Bump this constant whenever any cost weight in [`op_cost`] changes.
-pub const COST_TABLE_VERSION: u32 = 1;
+pub const COST_TABLE_VERSION: u32 = 2;
+
+/// Bytes per budget unit of the length-dependent part of `memory.copy`, `memory.fill` and
+/// `memory.init` (and of `memory.grow`, per 64 KiB page): the meter charges `len / 64` at run time
+/// on top of the static [`op_cost`] (BA-2b2-03). 64 is also wasmi's own default, so the interpreter's
+/// fuel never outruns the budget on bulk work.
+pub const BULK_BYTES_PER_UNIT_SHIFT: u32 = 6;
+
+/// Declared (non-parameter) locals per budget unit charged once at function entry (BA-2b2-04): the
+/// engines zero them on every call (wasmi charges `ceil(locals / 8)` fuel for it).
+pub const LOCALS_PER_UNIT: u32 = 8;
+
+/// Static budget charged at entry for zeroing `declared_locals` locals.
+#[must_use]
+pub fn locals_entry_cost(declared_locals: u64) -> u64 {
+    declared_locals.div_ceil(u64::from(LOCALS_PER_UNIT))
+}
 
 /// Deterministic budget cost of a single Wasm operator.
 ///
@@ -23,20 +39,18 @@ pub const COST_TABLE_VERSION: u32 = 1;
 #[must_use]
 pub fn op_cost(op: &Operator<'_>) -> u64 {
     match op {
-        // Pure block structure delimiters and local-write/stack-drop plumbing have cost `0`:
-        // control flow work is paid by `br`, `br_if`, `br_table`, `if`, `return`, `call`,
-        // `call_indirect`, ALU ops, loads/stores, and `local.get`/`global.*`/consts. Because every
-        // reachable cycle in structured Wasm must traverse at least one `br`/`br_if`/`br_table`
-        // back-edge (cost `>= 1`) or `call`/`call_indirect` (cost `>= 2`), every loop iteration and
+        // Pure block structure delimiters have cost `0`: control flow work is paid by `br`,
+        // `br_if`, `br_table`, `if`, `return`, `call`, `call_indirect`. Because every reachable
+        // cycle in structured Wasm must traverse at least one `br`/`br_if`/`br_table` back-edge
+        // (cost `>= 1`) or `call`/`call_indirect` (cost `>= 2`), every loop iteration and
         // recursive call pays a strictly positive cost.
-        Operator::Block { .. }
-        | Operator::Loop { .. }
-        | Operator::Else
-        | Operator::End
-        | Operator::Nop
-        | Operator::Drop
-        | Operator::LocalSet { .. }
-        | Operator::LocalTee { .. } => 0,
+        //
+        // Cost table v2 (BA-2b2-05): only the four structural delimiters are free; `nop`, `drop`,
+        // `local.set` and `local.tee` cost 1 like every other executed instruction, so no
+        // instruction stream (compiler output or a hand-made module put through the meter) can
+        // execute an unbounded amount of work per budget unit.
+        Operator::Block { .. } | Operator::Loop { .. } | Operator::Else | Operator::End => 0,
+        Operator::Nop | Operator::Drop | Operator::LocalSet { .. } | Operator::LocalTee { .. } => 1,
 
         // Direct/indirect calls & control transfer.
         Operator::Call { .. } | Operator::ReturnCall { .. } => 2,
@@ -84,7 +98,9 @@ pub fn op_cost(op: &Operator<'_>) -> u64 {
         | Operator::I64Store16 { .. }
         | Operator::I64Store32 { .. } => 1,
 
-        // Linear memory sizing & bulk operations.
+        // Linear memory sizing & bulk operations. `memory.grow`, `memory.copy`, `memory.fill` and
+        // `memory.init` also pay a length-dependent part at run time, inserted by the meter
+        // (`len >> BULK_BYTES_PER_UNIT_SHIFT`, for `memory.grow` `pages << (16 - shift)`).
         Operator::MemorySize { .. } => 1,
         Operator::MemoryGrow { .. } => 16,
         Operator::MemoryCopy { .. }

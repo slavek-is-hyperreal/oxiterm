@@ -485,9 +485,12 @@ fn oxiperf_workloads_run_identically() {
         let src = std::fs::read_to_string(root.join(id).join("main.oxs")).unwrap();
         let wasm = oxiscript_lower::compile_source(&src, &[], &oxiscript_lower::Options::default()).unwrap_or_else(|e| panic!("{id}: {e}"));
         let exe = build(&tc, &wasm).unwrap_or_else(|e| panic!("{id}: {e}"));
-        let t = diff(&exe, &wasm, &[script(&[("run", vec![i(n)])])]).unwrap_or_else(|e| panic!("{id}: DIFFERENT: {e}"));
+        // cost table v2 (BA-2b2-05) charges `local.set`/`local.tee`/`drop`/`nop`: these sizes need more than the
+        // default 10M units, so the comparison runs with 50M (both engines, same budget)
+        let s = Script { fuel: Some(50_000_000), ..script(&[("run", vec![i(n)])]) };
+        let t = diff(&exe, &wasm, std::slice::from_ref(&s)).unwrap_or_else(|e| panic!("{id}: DIFFERENT: {e}"));
         assert_eq!(t, 0, "{id} must not trap");
-        let r = run_reference(&wasm, &script(&[("run", vec![i(n)])])).unwrap();
+        let r = run_reference(&wasm, &s).unwrap();
         assert!(r.iter().any(|l| l.starts_with("ret run i32:")) && r.last().is_some_and(|l| l == "deinit live=0"), "{id}: {r:?}");
     }
 }

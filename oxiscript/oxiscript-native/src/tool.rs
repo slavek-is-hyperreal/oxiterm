@@ -417,6 +417,11 @@ pub fn build_exe(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<Native
     let info = inspect::inspect(wasm)?;
     inspect::check_supported(&info, &oxiscript_native_host::provided_interfaces())?;
     loader_preflight(wasm, &info)?;
+    // BA-2b2-01/02: the executable has no fuel of its own, only the module's `oxi_budget` and
+    // `oxi_depth`. A module without them, or with counters that are not exactly the meter's
+    // (a hand-made export that is never charged, a tampered block cost), is refused, before the
+    // cache is consulted, so a cached executable cannot skip the check.
+    oxiscript_wasm::meter::verify(wasm).map_err(|e| format!("refused for a native build (D-48 fuel counters): {e}"))?;
     let root = match &o.cache_dir {
         Some(r) => r.clone(),
         None => default_root()?,

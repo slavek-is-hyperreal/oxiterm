@@ -12,7 +12,16 @@ use wasmparser::{Operator, Parser, Payload};
 
 #[test]
 fn cost_table_has_version_and_deterministic_block_costs() {
-    assert_eq!(COST_TABLE_VERSION, 1);
+    // v2 (BA-2b2-05): every executed instruction costs at least 1; bulk ops add a length part
+    assert_eq!(COST_TABLE_VERSION, 2);
+    for op in [
+        Operator::Nop,
+        Operator::Drop,
+        Operator::LocalSet { local_index: 0 },
+        Operator::LocalTee { local_index: 0 },
+    ] {
+        assert!(op_cost(&op) >= 1, "{op:?} must not be free");
+    }
     assert_eq!(op_cost(&Operator::Block { blockty: wasmparser::BlockType::Empty }), 0);
     assert_eq!(op_cost(&Operator::Loop { blockty: wasmparser::BlockType::Empty }), 0);
     assert_eq!(op_cost(&Operator::Else), 0);
@@ -248,4 +257,43 @@ fn instrumentation_preserves_results_at_opt0_and_opt1() {
             }
         }
     }
+}
+
+/// BA-2b2-02: `meter::verify` accepts exactly the meter's output and refuses an uninstrumented
+/// module, a second instrumentation, and meter output with one block cost edited.
+#[test]
+fn verify_accepts_only_genuine_meter_output() {
+    let ir = parse_module(
+        r#"oxiir 1
+module "v"
+export func @work(%n: i32) -> i32 {
+e:
+  %z: i32 = const 0
+  %one: i32 = const 1
+  br l(%z, %z)
+l(%i: i32, %acc: i32):
+  %done: bool = ge %i, %n
+  br_if %done, exit(%acc), body(%i, %acc)
+body(%i2: i32, %acc2: i32):
+  %acc3: i32 = add %acc2, %i2
+  %i3: i32 = add %i2, %one
+  br l(%i3, %acc3)
+exit(%out: i32):
+  ret %out
+}
+"#,
+    )
+    .unwrap();
+    let wasm = build(&ir);
+    oxiscript_wasm::meter::verify(&wasm).expect("compiled module verifies");
+    let raw = compile(&ir, &CompileOptions { instrument_fuel: false, ..opts() }).unwrap();
+    assert!(oxiscript_wasm::meter::verify(&raw).is_err(), "uninstrumented module accepted");
+    assert!(oxiscript_wasm::meter::instrument(&wasm).is_err(), "instrumenting twice must be refused");
+    let mut tampered = wasm.clone();
+    let lt = tampered
+        .windows(3)
+        .position(|w| w[0] == 0x42 && w[1] > 1 && w[1] < 0x40 && w[2] == 0x53)
+        .expect("a charge");
+    tampered[lt + 1] -= 1;
+    assert!(oxiscript_wasm::meter::verify(&tampered).is_err(), "edited block cost accepted");
 }
