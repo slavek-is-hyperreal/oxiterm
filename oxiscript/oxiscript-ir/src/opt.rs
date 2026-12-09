@@ -763,6 +763,20 @@ impl<'a> Model<'a> {
                             self.f.value(ValueId(r)).name
                         ));
                         blame.insert(r);
+                    } else if total > consumed
+                        && self.is_block_param_borrowed[r as usize]
+                        && st.get(&r).copied().unwrap_or(0) < 1
+                        && matches!(inst.op, Op::Call { .. } | Op::CallClosure { .. })
+                        && self.invalidates_borrow(&inst.op, self.f.ty(ValueId(r)))
+                    {
+                        // BA-P2d-01: a callee relies on its borrowed arguments staying alive for
+                        // the whole call, but a cursor holds no count of its own: a call that can
+                        // drop the cursor's referent must not receive the cursor uncounted.
+                        errs.push(format!(
+                            "cursor %{} passed to a call that can drop it",
+                            self.f.value(ValueId(r)).name
+                        ));
+                        blame.insert(r);
                     }
                 }
                 let container_alive = match &inst.op {
@@ -1113,6 +1127,7 @@ pub fn optimize_with_cursors(m: &mut Module, level: u8, cursors: bool) -> OptSta
                 Ok(entry) => {
                     let mut g = f.clone();
                     let mut changed = opt_func(&model, &entry, &mut g);
+                    let before_cursors = g.clone();
                     if cursors
                         && infer_cursors(mref, &tg, &cg.func_ix, &cg.drops, &mut g)
                     {
@@ -1123,6 +1138,16 @@ pub fn optimize_with_cursors(m: &mut Module, level: u8, cursors: bool) -> OptSta
                             if opt_func(&model2, &entry2, &mut g2) {
                                 g = g2;
                             }
+                        }
+                        // The cleanup pass after cursor promotion is pair elision with the cursor
+                        // rules of `try_pair`; keep the model as the final word on the result
+                        // (BAD ACTOR 8.Perf.2d hardening): anything it cannot explain falls back
+                        // to the form before cursor inference.
+                        if Model::with_drops(mref, &g, &tg, &cg.func_ix, &cg.drops)
+                            .entry_states()
+                            .is_err()
+                        {
+                            g = before_cursors;
                         }
                     }
                     if changed {
