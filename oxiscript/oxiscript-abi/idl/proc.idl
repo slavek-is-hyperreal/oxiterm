@@ -1,0 +1,65 @@
+// `host:proc@1`: run a program the operator allowed (OxiScript stage 8.IO, slice 2).
+// The capability is a list of allowed executables, named by the operator on the command line
+// (`oxi run --allow-proc=PROGRAM[,PROGRAM]`, repeatable). The program picks one by INDEX and can
+// never name a path: there is no shell, no PATH lookup (the operator's entries were resolved to
+// one absolute file at start and the file is checked again, device and inode, at every launch),
+// and the arguments are a list built one `arg` call at a time, so no argument is ever split,
+// quoted, globbed or expanded. The child gets an EMPTY environment (only the variables the
+// operator listed with `--proc-env=NAME`, copied from the operator's environment), no inherited
+// descriptors and its own process group, which is killed with it. Its standard input is the bytes
+// given with `stdin` (nothing otherwise). Output is captured, never shown.
+//
+// A run is synchronous: `run` returns when the child has exited or the time limit has killed it.
+// Results are read afterwards from the `Run` handle, which must be released.
+//
+// Statuses (host codes, >= 16):
+//   16 bad argument       index out of range, NUL or over-long text, too many arguments, bad length
+//   17 limit              too many live handles, too many runs, too many bytes, per-turn budget
+//   18 cannot start       the operating system refused to start the file (not executable, gone)
+//   19 changed            the file is no longer the one the operator granted (replaced since start,
+//                         or changed in place: size, modification or change time differ)
+// A bad or foreign `Cmd` or `Run` handle is status 2 (denied) as for every capability.
+//
+// Limits (operator knobs in brackets): at most 256 arguments of 4096 bytes and 128 KiB in all, at
+// most 1 MiB of stdin, 8 live commands and 8 live runs, 8 runs per guest entry (turn) and 256 per
+// `oxi run`, a time limit per run [`--proc-timeout=SECONDS`, default 10, at most 600; a longer
+// request from the program is lowered to it], captured output of at most 1 MiB per stream
+// [`--proc-max-output-kib`]; more is dropped (the child keeps running and its output is
+// discarded), and `outcome`/`truncated` say so. Each run is charged host-call fuel plus the bytes
+// of arguments, stdin and the output kept. `release` and `discard` are never refused by the per-turn
+// call limit. The time limit is enforced by `oxi`: if `oxi` itself is killed during a run, the
+// child's process group is not. The child is NOT confined: it runs with the operator's
+// rights, so grant only programs that are safe to run with hostile arguments (an interpreter or
+// `sh`, `env`, `find`, `xargs`, `ssh` and similar run anything the program asks).
+interface Proc "host:proc" @1 {
+    handle Cmd;
+    handle Run;
+
+    // How many executables were granted, and their names (as the operator typed them).
+    fn program_count() -> i32;
+    fn program_name(index: i32) -> result<str>;
+    // Starts a command line for granted program `index` (0-based; argument 0 is set by the host).
+    fn command(index: i32) -> result<Cmd>;
+    // Appends one argument. No NUL byte; at most 4096 bytes.
+    fn arg(cmd: Cmd, value: str) -> result<void>;
+    // Appends bytes to the standard input of the child.
+    fn stdin(cmd: Cmd, data: bytes) -> result<void>;
+    // Runs the command to completion and consumes the `Cmd` (also when it fails to start).
+    // `timeout_ms` of 0 means the operator's limit.
+    fn run(cmd: Cmd, timeout_ms: i32) -> result<Run>;
+    // Exit code of the child, or -1 when it did not exit by itself (see `outcome`).
+    fn exit_code(run: Run) -> result<i32>;
+    // 0 exited, 1 killed by a signal, 2 stopped by the time limit.
+    fn outcome(run: Run) -> result<i32>;
+    // Bit 0: standard output was cut at the limit, bit 1: standard error was.
+    fn truncated(run: Run) -> result<i32>;
+    // Bytes captured on each stream.
+    fn stdout_size(run: Run) -> result<i32>;
+    fn stderr_size(run: Run) -> result<i32>;
+    // At most `len` (<= 65536) bytes of the captured stream from `offset`.
+    fn stdout(run: Run, offset: i32, len: i32) -> result<bytes>;
+    fn stderr(run: Run, offset: i32, len: i32) -> result<bytes>;
+    // Frees the results of a run. A `Cmd` that was never run is freed with `discard`.
+    fn release(run: Run) -> result<void>;
+    fn discard(cmd: Cmd) -> result<void>;
+}

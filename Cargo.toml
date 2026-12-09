@@ -19,6 +19,7 @@ members = [
     "oxiscript/oxiscript-ir",
     "oxiscript/oxiscript-abi",
     "oxiscript/oxiscript-canvas",
+    "oxiscript/oxiscript-hostio",
     "oxiscript/oxiscript-wasm",
     "oxiscript/oxiscript-rc",
     "oxiscript/oxiscript-runtime",

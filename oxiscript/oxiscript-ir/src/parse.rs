@@ -803,6 +803,7 @@ impl Parser {
             }
             defined.insert(label.clone(), f.blocks.len());
             let mut bparams = Vec::new();
+            let mut bborrowed = Vec::new();
             if self.eat_p("(") {
                 while !self.eat_p(")") {
                     let vname = match self.bump() {
@@ -815,8 +816,10 @@ impl Parser {
                         }
                     };
                     self.expect_p(":")?;
+                    let borrow = self.eat_kw("borrow");
                     let ty = self.ty()?;
                     bparams.push(self.define(&mut f, &names, vname, ty)?);
+                    bborrowed.push(borrow);
                     if !self.eat_p(",") {
                         self.expect_p(")")?;
                         break;
@@ -837,6 +840,7 @@ impl Parser {
             f.blocks.push(Block {
                 label,
                 params: bparams,
+                borrowed: bborrowed,
                 insts,
                 term,
                 term_loc,

@@ -943,6 +943,18 @@
             "oxs": "regex"
           },
           {
+            "t": "h2",
+            "x": "Przepełnienie i zawijanie"
+          },
+          {
+            "t": "p",
+            "x": "Zwykłe `+ - *` zatrzymują program, gdy wynik nie mieści się w typie, zamiast po cichu dać złą liczbę. Kod, który liczy na przekręcenie licznika, jak `rand()` ze standardu C albo sumy kontrolne i generatory ze starych czasopism, mówi to wprost przez `+% -% *%`; `+| -| *|` zatrzymują się na granicy typu. W C i BASIC-u zawijanie było domyślne; tu zapisujesz je tam, gdzie go chcesz."
+          },
+          {
+            "t": "code",
+            "oxs": "overflow"
+          },
+          {
             "t": "links",
             "items": [
               {

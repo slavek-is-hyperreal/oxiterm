@@ -551,6 +551,23 @@ impl<'a> Verifier<'a> {
             if !valid_ident(&b.label) {
                 self.e(format!("invalid block label `{}`", b.label));
             }
+            if b.borrowed.len() != b.params.len() {
+                self.e(format!(
+                    "block `{}`: `borrowed` flags length ({}) does not match block parameter count ({})",
+                    b.label,
+                    b.borrowed.len(),
+                    b.params.len()
+                ));
+            }
+            for (p, &bor) in b.params.iter().zip(&b.borrowed) {
+                if bor && !f.ty(*p).is_managed() {
+                    self.e(format!(
+                        "block `{}` parameter %{}: `borrow` applies to managed (reference-counted) types only",
+                        b.label,
+                        f.value(*p).name
+                    ));
+                }
+            }
         }
         if !f.blocks[0].params.is_empty() {
             self.e("entry block must not have parameters");

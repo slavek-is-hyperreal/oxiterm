@@ -2,8 +2,8 @@
 //! `oxi-native`: build and run OxiScript modules through w2c2.
 //!
 //! ```text
-//! oxi-native build FILE.(oxs|wasm) [-o EXE] [--opt 0|1|2] [--unchecked]
-//! oxi-native run   FILE.(oxs|wasm) [--call NAME [i32:N ...]]... [--no-deinit] [--max-pages N] [--diff]
+//! oxi-native build FILE.(oxs|wasm) [-o EXE] [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked]
+//! oxi-native run   FILE.(oxs|wasm) [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked] [--call NAME [i32:N ...]]... [--no-deinit] [--max-pages N] [--diff]
 //! ```
 //! `run --diff` runs the module on wasmi too and exits 1 when the transcripts differ.
 
@@ -39,6 +39,12 @@ fn real_main() -> Result<i32, String> {
             "--opt" => {
                 i += 1;
                 opts.opt = args.get(i).cloned().ok_or("--opt needs a value")?;
+            }
+            "--lto" => opts.lto = true,
+            "--no-lto" => opts.lto = false,
+            "--split" => {
+                i += 1;
+                opts.split = args.get(i).and_then(|v| v.parse().ok()).ok_or("--split needs a number")?;
             }
             "--unchecked" => opts.checks = false,
             "--no-deinit" => script.deinit = false,

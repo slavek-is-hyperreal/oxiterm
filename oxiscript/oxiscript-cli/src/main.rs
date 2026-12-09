@@ -114,6 +114,30 @@ enum Cmd {
         /// Print run statistics (such as fuel used) on stderr.
         #[arg(short, long)]
         verbose: bool,
+        /// Grant a directory to the program's `host:fs@1` (repeatable, at most 16): `DIR`, `DIR:ro` (read-only) or `NAME=DIR[:ro]`. The program sees only relative paths below it (never `..`, absolute paths or symlinks that lead out). Without this flag a program that imports `host:fs` is not run.
+        #[arg(long = "allow-fs", value_name = "DIR[:ro]")]
+        allow_fs: Vec<String>,
+        /// Largest file `host:fs@1` reads or grows a file to, in MiB (default 64, at most 4096).
+        #[arg(long, value_name = "MIB", default_value_t = 64)]
+        fs_max_file_mib: u64,
+        /// Allow the program's `host:proc@1` to run these programs (`PROGRAM[,PROGRAM]`, repeatable, at most 16). Each is an ABSOLUTE path to an executable file (never looked up in PATH); the program picks one by index and gives arguments as a list (no shell). The child gets an empty environment, no inherited descriptors and its own process group. Without this flag a program that imports `host:proc` is not run.
+        #[arg(long = "allow-proc", value_name = "PROGRAM", value_delimiter = ',')]
+        allow_proc: Vec<String>,
+        /// Time limit of one child process in seconds (default 10, at most 600).
+        #[arg(long, value_name = "SECONDS", default_value_t = 10)]
+        proc_timeout: u64,
+        /// Captured standard output and standard error of a child, each, in KiB (default 1024); more is dropped.
+        #[arg(long, value_name = "KIB", default_value_t = 1024)]
+        proc_max_output_kib: usize,
+        /// Copy these variables from the operator's environment into every child (`NAME[,NAME]`); nothing else is passed on.
+        #[arg(long = "proc-env", value_name = "NAME", value_delimiter = ',')]
+        proc_env: Vec<String>,
+        /// Allow the program's `host:net@1` to connect to exactly these `HOST:PORT` (repeatable). A name is resolved ONCE at start and only those addresses are used; the program picks a grant by index and never names a host.
+        #[arg(long = "allow-net", value_name = "HOST:PORT", value_delimiter = ',')]
+        allow_net: Vec<String>,
+        /// Allow the program's `host:net@1` to listen on exactly these `IP:PORT` (repeatable; an IP literal, `[::1]:8080` for IPv6). A non-loopback address gets a warning.
+        #[arg(long = "allow-listen", value_name = "IP:PORT", value_delimiter = ',')]
+        allow_listen: Vec<String>,
     },
     /// Compile a program to a Wasm module (default entry: main.oxs; default output: <name>.wasm).
     Build {
@@ -150,8 +174,8 @@ fn main() {
         Cmd::Fmt { paths, check, stdin } => fmtcmd::run(&fmtcmd::Args { paths, check, stdin }),
         Cmd::Explain { code } => explain::run(&code),
         Cmd::New { name, template } => newcmd::run(&name, &template),
-        Cmd::Run { file, fuel, allow_unlimited, limits_mode, max_memory, time_limit, target, frames, canvas_out, verbose } => runcmd::run(&runcmd::Args { file, fuel, output: None, build: false, target, allow_unlimited, limits_mode, max_memory, time_limit, frames, canvas_out, verbose }),
-        Cmd::Build { file, output, target } => runcmd::run(&runcmd::Args { file, fuel: None, output, build: true, target, allow_unlimited: false, limits_mode: "refuse".into(), max_memory: None, time_limit: None, frames: 0, canvas_out: None, verbose: false }),
+        Cmd::Run { file, fuel, allow_unlimited, limits_mode, max_memory, time_limit, target, frames, canvas_out, verbose, allow_fs, fs_max_file_mib, allow_proc, proc_timeout, proc_max_output_kib, proc_env, allow_net, allow_listen } => runcmd::run(&runcmd::Args { file, fuel, output: None, build: false, target, allow_unlimited, limits_mode, max_memory, time_limit, frames, canvas_out, verbose, allow_fs, fs_max_file_mib, io: runcmd::IoGrants { allow_proc, proc_timeout, proc_max_output_kib, proc_env, allow_net, allow_listen } }),
+        Cmd::Build { file, output, target } => runcmd::run(&runcmd::Args { file, fuel: None, output, build: true, target, allow_unlimited: false, limits_mode: "refuse".into(), max_memory: None, time_limit: None, frames: 0, canvas_out: None, verbose: false, allow_fs: Vec::new(), fs_max_file_mib: 64, io: runcmd::IoGrants::default() }),
         Cmd::Test { paths, seed, cases, fuel, json } => testcmd::run(&testcmd::Args { paths, seed, cases, fuel, json }),
     };
     std::process::exit(code);

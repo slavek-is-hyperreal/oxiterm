@@ -1,0 +1,17 @@
+import { Log } from "host:log";
+
+// The rand() of the C standard (and of many magazines of the 80s) relies on wrap-around:
+// in OxiScript the wrap is written out with `*%` and `+%`.
+function nextRand(state: u32): u32 {
+  return state *% 1103515245 +% 12345;
+}
+
+export function main(log: Log): void {
+  let s: u32 = 1;
+  for (let i = 0; i < 3; i++) {
+    s = nextRand(s);
+    log.write(2, `rand = ${(s / 65536) % 32768}`);
+  }
+  const loud: u8 = 250u8 +| 10u8;
+  log.write(2, `250 +| 10 = ${loud}`);
+}

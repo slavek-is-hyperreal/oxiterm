@@ -174,6 +174,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | 9.4 | idea | — | OxiScript 3D API and kernel shaders |
 | U.CI | todo | — | CI and gates |
 | U.Sites | todo, partly owner-blocked | — | Sites infrastructure and deploy |
+| U.Blog | todo | — | OxiUI dev blog and the OxiUI view of both blogs |
 | U.Host | blocked on owner | — | Public server |
 | U.Bench | todo | — | OxiUI measurements |
 | U.Ver | in-progress (0.7.0 and 0.7.1 released, tags `v0.7.0`, `v0.7.1`; the 5555-line rule for OxiUI is not set up yet) | 2026-12-01, dc7003a | OxiTerm/OxiUI versioning and releases |
@@ -439,6 +440,16 @@ Owned jointly: language part in [8.3d](oxiscript.md#s-8-3d). Status: idea. Sourc
 #### U.CI CI and gates
 - Scope: pin `runs-on: ubuntu-24.04` for golden stability (the `gpu` job and the others use `ubuntu-latest`); make the `release` job depend on `gpu` and add a tag trigger `v*` with `startsWith(github.ref,'refs/tags/v')` so an `oxiscript-v*` tag can never publish an `oxiterm-cli` release (today there is no `tags:` trigger and the release job is unreachable); `cargo deny check licenses` (allow-list MIT, Apache-2.0, BSD-2/3, Zlib, ISC, Unicode-3.0, MPL-2.0 flagged) and SBOM export (no `deny.toml` exists; wgpu is already a dependency; `cargo audit` checks vulnerabilities, not licences; covers the OxiScript crates too, [8.Sec](oxiscript.md#s-8-sec) links here); `csp_browser.mjs` and `media_matrix.mjs` in CI, the 500 ms Stop assertion flake in `csp_browser.mjs:217`; clippy `-D warnings` without `--no-deps` fails in `oxiterm-proto/src/pathsafe.rs` (check whether still true); watch `chrono` and `paste` advisories; advisory check of the wasm build prerequisites (wasm-pack before `cargo build`, documented in README only).
 - Gate: CI green on a fresh push; a deliberately wrong tag does not release. Depends: none. Status: todo. Sources: R2-17,95,135,146,147,154,169; R1-41,55; R3-215.
+
+<a id="s-u-blog"></a>
+#### U.Blog OxiUI dev blog and the OxiUI view of both blogs (owner 2026-12-02 and 2026-12-06)
+- Why: OxiUI gets its own dev blog, separate from the OxiScript one (owner 2026-12-02: posts only at bigger changes, "if nothing happens, why write"; same mechanism and authors as [8.Blog](oxiscript.md#s-8-blog): only the owner and the lead, each signing as themselves). Both blogs also show THTML/TCSS at work (owner 2026-12-06).
+- Scope:
+  - **OxiUI blog, plain version:** posts for `oxiui.slavekm.pl/blog/` (a per-site posts directory or a `site:` field in the post), index and feed, Polish and English, published by the same token-based mechanism as the OxiScript blog (no owner Approve per post). Move the guest post "OxiUI on a 2008 netbook" there, with a redirect from its old address.
+  - **OxiUI view of both blogs:** every post on both blogs (OxiScript and OxiUI) has a "show the OxiUI version" switch next to the plain HTML version: the same post rendered as THTML/TCSS by the web renderer (canvas), generated from the same Markdown source, with a link to view its THTML/TCSS source. The plain HTML version stays the default and the one search engines, screen readers and feeds see.
+  - Daily rhythm unchanged: the OxiScript blog keeps the 20:00 post and the morning short; the OxiUI blog posts only at bigger changes.
+- Gate: both versions of a post carry the same text (a build check compares them); the OxiUI view loads without network access beyond the site and runs no page script with capabilities (THTML/TCSS only); sites gate green.
+- Depends on: [U.Sites](#s-u-sites); best done together with or after [8.Repo](oxiscript.md#s-8-repo) (the OxiUI blog lives with OxiUI). Status: todo.
 
 <a id="s-u-sites"></a>
 #### U.Sites Sites infrastructure and deploy

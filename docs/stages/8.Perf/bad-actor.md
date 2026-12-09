@@ -70,7 +70,7 @@ Every later call is cheaper at opt 1: 716 vs 917, 2,805 vs 2,902, and 792k vs 1,
 
 `class P { f: (() => i32) | null ... }`, with `a.f = () => a.pad` repeated 20,000 times at 16 pages, traps out_of_memory at **both** opt levels. Plain self-cycles of the same class survive at the same size. 5,000 at 16 pages, 20,000 at 64 pages and 200,000 at 64 pages all succeed, and deinit reclaims everything. So the collector does find these cycles, but the bounded OOM recovery fails on a small, fragmented heap. This is the same family as 8.M-link BL2-02 and risk 1 of the implementation notes, and is for 8.M.
 
-Ignored test: `r_perf_side_self_capturing_closure_cycles_defeat_oom_collection`.
+Ignored test: `r_perf_side_self_capturing_closure_cycles_defeat_oom_collection`. Fixed in 8.Perf.2b ([perf2b.md](perf2b.md)): the cause was the slab allocator failing to find an aligned slab among free chunks; the test passes now.
 
 ## What held
 
