@@ -267,6 +267,7 @@ fn ir_verifier_rejects_oversized_fn_tree_quickly() {
             blocks: vec![ir::Block {
                 label: "entry".into(),
                 params: vec![],
+                borrowed: vec![],
                 insts: vec![],
                 term: ir::Terminator::Ret(vec![]),
                 term_loc: None,

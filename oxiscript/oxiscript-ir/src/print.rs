@@ -281,7 +281,13 @@ fn print_func(s: &mut String, f: &Func) {
                     s.push_str(", ");
                 }
                 let v = f.value(*p);
-                let _ = write!(s, "%{}: {}", v.name, ty_text(&v.ty));
+                let _ = write!(
+                    s,
+                    "%{}: {}{}",
+                    v.name,
+                    if b.is_param_borrowed(i) { "borrow " } else { "" },
+                    ty_text(&v.ty)
+                );
             }
             s.push(')');
         }
