@@ -71,3 +71,23 @@ Reading: `awfy_towers` loses the two protective `piles` retains around `array.se
 * `8.Perf.2d` (cursors / borrowed block parameters) for `awfy_list`'s `isShorterThan` walk loop.
 * `8.Perf.2e` (small-function IR inliner) for `awfy_havlak` / `awfy_richards` / `awfy_deltablue`.
 * GitHub `oxiperf-ab.yml` wall-clock measurement.
+
+## After the BAD ACTOR round
+
+See [bad-actor-perf2c.md](bad-actor-perf2c.md). Three P3 fixes: drop summaries are refreshed per strongly connected component of the call graph instead of a whole-module fixpoint after every changed function, and the optimiser no longer builds a callee map per function (compile time was quadratic in the number of functions); `TypeGraph` falls back to a conservative two-node graph past 8,192 nodes; a pointer-free type is green whatever its `#cyclic`/`#acyclic` hints (opt 0 colours are exactly the pre-2c ones). The static counts in the table above are unchanged.
+
+## A/B measurement (GitHub, one runner)
+
+Workflow `oxiperf-ab.yml` with `base_ref` (run 48180338486): A = `dev` with 8.Perf.2b, B = this stage before the BAD ACTOR fixes (the fixes change compile time and opt-0 colours only; static RC counts are identical), native `oxiscript-w2c2`, three alternating rounds, per-call steady-state medians, ratio B/A:
+
+| workload | B/A |
+|---|---|
+| awfy_towers | 0.750 |
+| awfy_cd | 0.842 |
+| awfy_havlak | 0.855 |
+| awfy_deltablue | 0.938 |
+| awfy_richards | 0.974 |
+| the other 22 | 0.968 - 1.007 |
+| geometric mean (27) | **0.972** |
+
+`awfy_list` is unchanged (1.002): its walk loop waits for 8.Perf.2d (cursors). Program checksums are identical on both sides.

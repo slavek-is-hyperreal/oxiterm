@@ -1,6 +1,7 @@
 //! Stage 8.Perf.2c: unit tests for `TypeGraph` reachability, `acyclic`,
 //! and type-graph-aware R2 (`dangerous`) in `opt::optimize`.
 
+use std::fmt::Write as _;
 use oxiscript_ir::type_graph::{NodeId, TypeGraph};
 use oxiscript_ir::{opt, parse_module, print_module, verify_ok, Module, Ty};
 
@@ -381,6 +382,106 @@ entry:
     assert_eq!(st.funcs_skipped, 0);
     assert_eq!(opt::check_module(&m), Vec::<String>::new());
     assert_eq!(opt::count_rc(&m), (0, 0), "{}", print_module(&m));
+}
+
+/// BA-P2c-01: summaries of a recursive component are refreshed inside the component only. The pairs
+/// in `@even`/`@odd` go first, so the caller's borrow across `@even` is elided; once one member
+/// really drops `Elem` (`@odd2`), the caller keeps its pair.
+#[test]
+fn probe_p2c_01_recursive_component_summaries_stay_exact() {
+    let src = |odd_body: &str| {
+        format!(
+            r#"oxiir 1
+module "scc"
+
+type Elem = struct {{ v: i32, next: ref Elem? }}
+type Box = struct {{ e: ref Elem }}
+
+func @even(%e: ref Elem, %b: ref Box, %n: i32) -> i32 {{
+entry:
+  retain %e
+  %v: i32 = getfield Elem.v %e
+  release %e
+  %z: i32 = const 0
+  %c: bool = le %n, %z
+  br_if %c, done(), more()
+done:
+  ret %v
+more:
+  %one: i32 = const 1
+  %m: i32 = sub %n, %one
+  %r: i32 = call @odd(%e, %b, %m)
+  ret %r
+}}
+
+func @odd(%e: ref Elem, %b: ref Box, %n: i32) -> i32 {{
+entry:
+{odd_body}
+  %r: i32 = call @even(%e, %b, %n)
+  ret %r
+}}
+
+func @caller(%b: ref Box) -> i32 {{
+entry:
+  %e: ref Elem = getfield Box.e %b
+  retain %e
+  %k: i32 = const 3
+  %v: i32 = call @even(%e, %b, %k)
+  %v2: i32 = getfield Elem.v %e
+  release %e
+  %sum: i32 = add %v, %v2
+  ret %sum
+}}
+"#
+        )
+    };
+    let pair = "  retain %e\n  %w: i32 = getfield Elem.v %e\n  release %e";
+    let mut m = ir(&src(pair));
+    opt::optimize(&mut m, 1);
+    assert_eq!(opt::check_module(&m), Vec::<String>::new());
+    assert_eq!(opt::count_rc(&m), (0, 0), "{}", print_module(&m));
+
+    let drop = "  %e2: ref Elem = alloc Elem\n  %nl: ref Elem? = null\n  setfield.init Elem.next %e2, %nl\n  setfield Box.e %b, %e2";
+    let mut m = ir(&src(drop));
+    opt::optimize(&mut m, 1);
+    assert_eq!(opt::check_module(&m), Vec::<String>::new());
+    let caller = print_module(&m);
+    let caller = &caller[caller.find("func @caller").unwrap()..];
+    assert!(caller.contains("retain %e") && caller.contains("release %e"), "{caller}");
+}
+
+/// BA-P2c-01: past the size budget the type graph is the conservative one (constant memory): no
+/// declared type is acyclic and a borrow across a release of an unrelated type is kept.
+#[test]
+fn probe_p2c_01_huge_module_uses_the_conservative_graph() {
+    let mut src = String::from("oxiir 1\nmodule \"huge\"\n\ntype Elem = struct { v: i32, next: ref Elem? }\ntype Box = struct { e: ref Elem }\ntype Other = struct { s: str }\n");
+    for k in 0..oxiscript_ir::type_graph::MAX_GRAPH_NODES {
+        writeln!(src, "type T{k} = struct {{ s: str }}").unwrap();
+    }
+    src.push_str(
+        "
+func @f(%b: ref Box, %o: own ref Other) -> i32 {
+entry:
+  %e: ref Elem = getfield Box.e %b
+  retain %e
+  release %o
+  %v: i32 = getfield Elem.v %e
+  release %e
+  ret %v
+}
+",
+    );
+    let mut m = ir(&src);
+    let tg = TypeGraph::build(&m);
+    assert!(tg.is_conservative());
+    assert!(!tg.is_acyclic_decl_name("T0"));
+    assert!(!tg.is_acyclic_decl_name("Other"));
+    assert!(tg.can_reach_ty(&Ty::Ref("Other".into()), &Ty::Ref("Elem".into())));
+    assert!(!tg.can_reach_ty(&Ty::Str, &Ty::Ref("Elem".into())));
+    opt::optimize(&mut m, 1);
+    assert_eq!(opt::check_module(&m), Vec::<String>::new());
+    assert_eq!(opt::count_rc(&m), (1, 2), "{}", &print_module(&m)[print_module(&m).len().saturating_sub(400)..]);
+    assert!(!m.types.iter().any(|t| t.attrs.iter().any(|a| a.name == "acyclic")));
 }
 
 // ------------------------------------------------------------------ opt: negative (must keep pair!)
