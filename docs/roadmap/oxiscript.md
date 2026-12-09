@@ -255,7 +255,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.Blog | in-progress (merged 2026-12-01, fde8d35; no BAD ACTOR round recorded yet) | 2026-12-01, fde8d35 | Dev blog |
 | 8.Pub | todo | — | VS Code extension publishing |
 | 8.OB | todo (blocked on the owner) | — | OxiBench: agent usability benchmark |
-| 8.4a | in-progress (spec written by an Opus agent from 2026-12-09, owner review is the gate) | — | Async specification |
+| 8.4a | in-progress | — | Async specification |
 | 8.4 | todo | — | Concurrency and ecosystem |
 | 8.Capsule | idea | — | OxiCapsule: code in any language in a sealed capsule |
 | 8.5 | todo | — | Safety profile |
@@ -771,11 +771,11 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Gate: methodology approved by the owner, a freeze commit, API keys, the first frozen report. Depends on: owner approval ([Q-OB-1](#q-ob)), [8.D1](#s-8-d1) for MCP tools. Status: blocked (no `bench/` directory).
 
 <a id="s-8-4a"></a>
-#### 8.4a Async specification (todo; before more IR hardening)
+#### 8.4a Async specification (in-progress; before more IR hardening)
 
 - Scope: a written spec of `async` as an inferred effect (state-machine transform, structured concurrency, cooperative cancellation) before the IR hardens further; the IR keeps its `Terminator::Await` slot; `async/await/spawn/isolate` stay reserved (`E0900`) [R3-137, R3-136, R3-05, R3-64].
 - Browser input (owner 2026-12-02): JavaScript Promise Integration (JSPI: a Wasm call can suspend on a JS promise and resume, so a host call that waits, such as `host:http` in browser local mode, needs no hand-written state machine) is reported to be available in all major browsers from Chrome/Edge 137, Firefox 153 and Safari 27 (source: a 2026-11-30 Better Stack video on the unkernel project, which requires JSPI; versions to be checked against each browser's release notes before the spec relies on them). The spec should say which host waits use JSPI in browsers and which fallback older browsers and wasmi get.
-- Gate: spec reviewed by the owner; a paper lowering of three examples to OxiIR without changing existing IR. Depends on: none. Status: todo (no document).
+- Gate: spec reviewed by the owner; a paper lowering of three examples to OxiIR without changing existing IR. Depends on: none. Status: in-progress (spec written by an Opus agent from 2026-12-09; owner review is the gate).
 
 <a id="s-8-4"></a>
 #### 8.4 Concurrency and ecosystem (todo)
