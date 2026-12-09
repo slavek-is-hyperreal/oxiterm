@@ -65,6 +65,7 @@ impl FuncBuilder {
         self.f.blocks.push(Block {
             label: label.into(),
             params: vec![],
+            borrowed: vec![],
             insts: vec![],
             term: Terminator::Trap(TrapKind::Unreachable),
             term_loc: None,
@@ -74,7 +75,18 @@ impl FuncBuilder {
 
     pub fn block_param(&mut self, b: BlockId, name: &str, ty: Ty) -> ValueId {
         let v = self.new_value(name, ty);
-        self.f.blocks[b.0 as usize].params.push(v);
+        let blk = &mut self.f.blocks[b.0 as usize];
+        blk.params.push(v);
+        blk.borrowed.push(false);
+        v
+    }
+
+    /// Add a borrowed block parameter (`borrow`, cursor).
+    pub fn block_param_borrowed(&mut self, b: BlockId, name: &str, ty: Ty) -> ValueId {
+        let v = self.new_value(name, ty);
+        let blk = &mut self.f.blocks[b.0 as usize];
+        blk.params.push(v);
+        blk.borrowed.push(true);
         v
     }
 
