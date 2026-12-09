@@ -165,11 +165,24 @@ pub struct NativeRun {
 }
 
 /// Run the native executable on `script` and collect its transcript.
+///
+/// `OXI_NATIVE_RUNNER` (a command, e.g. `scripts/boards/qemu-armv6.sh`) runs the executable through an emulator or a
+/// remote shim for a cross-built executable (board simulators, `scripts/boards/`): the runner gets the executable as its
+/// first argument and the driver arguments after it. The wall-clock timeout is multiplied by `OXI_NATIVE_TIMEOUT_SCALE`
+/// (default 1).
 pub fn run_native(exe: &Path, script: &Script) -> Result<NativeRun, String> {
-    let mut cmd = Command::new(exe);
+    let mut cmd = match std::env::var("OXI_NATIVE_RUNNER").ok().filter(|r| !r.is_empty()) {
+        Some(r) => {
+            let mut c = Command::new(r);
+            c.arg(exe);
+            c
+        }
+        None => Command::new(exe),
+    };
+    let scale: u64 = std::env::var("OXI_NATIVE_TIMEOUT_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
     cmd.arg("run").args(["--max-pages", &script.max_pages.to_string()]);
     if script.timeout_ms > 0 {
-        cmd.args(["--timeout-ms", &script.timeout_ms.to_string()]);
+        cmd.args(["--timeout-ms", &(script.timeout_ms.saturating_mul(scale).min(2_000_000_000)).to_string()]);
     }
     for c in &script.calls {
         cmd.args(["--call", &c.name]);

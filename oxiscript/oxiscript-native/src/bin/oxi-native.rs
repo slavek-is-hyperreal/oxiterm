@@ -4,7 +4,9 @@
 //! ```text
 //! oxi-native build FILE.(oxs|wasm) [-o EXE] [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked]
 //! oxi-native run   FILE.(oxs|wasm) [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked] [--call NAME [i32:N ...]]... [--no-deinit] [--max-pages N] [--diff]
+//! oxi-native emit-c FILE.(oxs|wasm) -o DIR [--split N] [--unchecked]
 //! ```
+//! `emit-c` writes the C sources (w2c2 output, glue, driver) and stops: for a target with its own C compiler (scripts/boards/esp32s3).
 //! `run --diff` runs the module on wasmi too and exits 1 when the transcripts differ.
 
 use oxiscript_native::{build_exe, compare, run_native, run_reference, Arg, BuildOptions, Call, Script, Toolchain};
@@ -66,6 +68,13 @@ fn real_main() -> Result<i32, String> {
             other => return Err(format!("unknown option `{other}`")),
         }
         i += 1;
+    }
+    if cmd == "emit-c" {
+        let dir = PathBuf::from(out.ok_or("emit-c needs -o DIR")?);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        oxiscript_native::tool::emit_c(&tc, &wasm, &opts, &dir)?;
+        println!("{}", dir.display());
+        return Ok(0);
     }
     let exe = build_exe(&tc, &wasm, &opts)?;
     eprintln!("oxi-native: {} ({} bytes, {}{})", exe.path.display(), exe.bytes, if exe.cached { "cached" } else { "built" }, if exe.cached { String::new() } else { format!(" in {:.1} s", exe.build_ms / 1e3) });

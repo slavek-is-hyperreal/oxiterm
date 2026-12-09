@@ -461,13 +461,33 @@ pub fn build_exe(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<Native
     Ok(NativeExe { path: dir.join("oxi-native-exe"), bytes, build_ms, cached: false, checked: o.checks })
 }
 
+/// Write the C sources of a module into `dir` (which must exist) and stop there: `oxi.wasm`, w2c2's output (`oxi.h`, `oxi.c` or
+/// `oxi_*.c` per `o.split`), the per-module glue `oxi_glue.c` and the fixed driver `oxihost.c`/`oxihost.h`. This is the front half
+/// of `build_exe` for a target that has its own C compiler and runtime (a microcontroller firmware: scripts/boards/esp32s3); the
+/// back half (compile, link with the host library) is the caller's. The module is vetted exactly like `build_exe` does.
+pub fn emit_c(tc: &Toolchain, wasm: &[u8], o: &BuildOptions, dir: &Path) -> Result<(), String> {
+    let info = inspect::inspect(wasm)?;
+    inspect::check_supported(&info, &oxiscript_native_host::provided_interfaces())?;
+    loader_preflight(wasm, &info)?;
+    emit_in(tc, wasm, &info, o, dir)
+}
+
 fn build_in(tc: &Toolchain, wasm: &[u8], info: &inspect::ModuleInfo, o: &BuildOptions, work: &Path) -> Result<(), String> {
+    emit_in(tc, wasm, info, o, work)?;
+    compile_in(tc, o, work)
+}
+
+fn emit_in(tc: &Toolchain, wasm: &[u8], info: &inspect::ModuleInfo, o: &BuildOptions, work: &Path) -> Result<(), String> {
     let wasm_path = work.join(format!("{}.wasm", glue::STEM));
     std::fs::write(&wasm_path, wasm).map_err(|e| e.to_string())?;
     std::fs::write(work.join("oxihost.c"), HOST_C).map_err(|e| e.to_string())?;
     std::fs::write(work.join("oxihost.h"), HOST_H).map_err(|e| e.to_string())?;
     std::fs::write(work.join("oxi_glue.c"), glue::generate(info)).map_err(|e| e.to_string())?;
     run(Command::new(&tc.w2c2).args(["-f", &o.split.to_string(), "-t", "1"]).arg(format!("{}.wasm", glue::STEM)).arg(format!("{}.c", glue::STEM)).current_dir(work), "w2c2")?;
+    Ok(())
+}
+
+fn compile_in(tc: &Toolchain, o: &BuildOptions, work: &Path) -> Result<(), String> {
     let mut sources: Vec<String> = std::fs::read_dir(work)
         .map_err(|e| e.to_string())?
         .filter_map(Result::ok)
