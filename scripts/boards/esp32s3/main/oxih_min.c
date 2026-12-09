@@ -22,7 +22,7 @@ int oxih_open(const char* const* needs, uint32_t n_needs, const char* const* imp
         handles[i] = 0x1001u + i;                          /* any non-zero value: the shim checks it in oxih_call */
     }
     for (i = 0; i < n_imps; i++) {
-        if (strcmp(imp_mod[i], "host:log") != 0 || strcmp(imp_name[i], "write") != 0) return 5;
+        if (strcmp(imp_mod[i], "host:log@1") != 0 || strcmp(imp_name[i], "write") != 0) return 5;
         g_log_imp = (int)i;
         imp_ids[i] = i;
     }

@@ -85,7 +85,7 @@ static void oxi_task(void* unused) {
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     puts("OXI-ESP-BEGIN");
     if (oxih_open(oxi_needs, oxi_n_needs, oxi_imp_mod, oxi_imp_name, oxi_n_imps, g_handles, oxi_imp_id) != 0) {
-        puts("oxiesp: the module needs a host interface this shim does not provide");
+        puts("oxiesp: the module needs a host interface this shim does not provide (host:log@1 only)");
         goto done;
     }
     inst = oxi_glue_new();

@@ -5,7 +5,7 @@ set(OXI_W2C2_SRC "$ENV{OXI_W2C2_SRC}")
 if(NOT OXI_GEN_DIR OR NOT OXI_W2C2_SRC)
   message(FATAL_ERROR "set OXI_GEN_DIR and OXI_W2C2_SRC (scripts/boards/run-esp32.sh does)")
 endif()
-file(GLOB OXI_GEN_SRCS "${OXI_GEN_DIR}/oxi*.c")
+file(GLOB OXI_GEN_SRCS "${OXI_GEN_DIR}/*.c")
 list(FILTER OXI_GEN_SRCS EXCLUDE REGEX "oxihost\\.c$")
 idf_component_register(
   SRCS "main.c" "oxih_min.c" ${OXI_GEN_SRCS}
