@@ -17,7 +17,7 @@ Slice 3 is on `dev` only; no release tag contains the commits that introduced th
 export TMPDIR=$SCRATCH CARGO_TARGET_DIR=$SCRATCH/target-ba-8n3 CARGO_BUILD_JOBS=4
 cargo test -p oxi-bindgen                                         # bad_actor_8n_slice3 (5) + bindgen
 cargo test -p oxiscript-lower --test bad_actor_8n_slice3          # 2 (linked blob, release and debug runtime)
-cargo test -p oxiscript-cli --test bad_actor_8n_slice3            # 11 + 1 ignored (BA-8N3-11)
+cargo test -p oxiscript-cli --test bad_actor_8n_slice3            # 12 passed (incl. BA-8N3-11)
 cargo build --release -p oxiscript-native-host
 OXI_W2C2_SRC=$SCRATCH/w2c2-src OXI_REQUIRE_W2C2=1 \
   OXI_NATIVE_HOST_LIB=$CARGO_TARGET_DIR/release/liboxiscript_native_host.a \
@@ -38,7 +38,7 @@ OXI_W2C2_SRC=$SCRATCH/w2c2-src OXI_REQUIRE_W2C2=1 \
 | BA-8N3-08 | P3 | Page scripts with `rust="inline"` get a code-generator error instead of the clear refusal | none (recommendation) | open |
 | BA-8N3-09 | P2 | Notice lines for `rust:url` and `rust:glam` claimed no build script / no proc-macro | `ba_8n3_09_url_notice_names_build_scripts_and_proc_macros` | fixed (text); generation from the graph open |
 | BA-8N3-10 | P3 | The private cache path leaked into the stderr fallback diagnostic | covered by the BA-8N3-11 probe output | fixed |
-| BA-8N3-11 | P2 | The generated Cargo.lock is inconsistent for `image`, `jiff`, `semver`, `json` with an inline block or local crate | `ba_8n3_11_*` (`#[ignore]`) | open |
+| BA-8N3-11 | P2 | The generated Cargo.lock is inconsistent for `image`, `jiff`, `semver`, `json` with an inline block or local crate | `ba_8n3_11_every_bundled_crate_builds_with_an_inline_block`, `rust_bridge::tests::rust_bridge_lock_matches_workspace_lock_for_all_bundled_crates` | fixed (slice 3a follow-up) |
 | BA-8N3-12 | P3 | `miniz` + `miniz_oxide` (or `json` + `serde_json`) wrote the same dependency key twice | `ba_8n3_12_aliases_of_one_crate_with_inline_blocks` | fixed |
 | BA-8N3-13 | P3 | `oxi-bindgen` test flaked: two tests share the static `Counter` table | `bindgen.rs` (serialised) | fixed |
 
@@ -96,9 +96,11 @@ The notice said `rust:url` has "no build script, no proc-macro"; `url` 2.5 uses 
 
 When cargo failed without a JSON message (for example a manifest error), its stderr went into the diagnostic as is, with the absolute cache and project paths. They are now replaced with `<rust-build>` and `.`.
 
-### BA-8N3-11 (P2, open): the generated lockfile does not fit every bundled crate
+### BA-8N3-11 (P2, fixed in slice 3a follow-up): the generated lockfile did not fit every bundled crate
 
-With an inline block or a local crate, the bridge is built from a Cargo.lock that `build_combined_cargo_lock` assembles from the workspace lock with hand-written pruning. For `image` and `semver` cargo reports "cannot update the lock file ... because --locked was passed", for `jiff` and `json` it looks for `serde_derive =1.0.229` (pruned from the lock, yanked in the index). So a program that combines an inline block or a local crate with one of these four crates cannot be built, although the slice note lists all 15 as available. Not a safety problem (it fails closed). Recommendation: stop pruning by hand. Either resolve once per crate set offline without `--locked` into a lock stored with the toolchain (checked in CI for every bundled crate with an inline block), or compute the closure from `cargo metadata` of the generated workspace. The ignored test lists the four crates.
+Previously, with an inline block or a local crate, the bridge was built from a Cargo.lock that `build_combined_cargo_lock` assembled from the workspace lock with hand-written pruning. For `image` and `semver` cargo reported "cannot update the lock file ... because --locked was passed", and for `jiff` and `json` it looked for `serde_derive =1.0.229` (pruned from the lock). So a program combining an inline block or a local crate with one of these four crates could not be built.
+
+Fix: manual pruning was removed. `vendor/oxiscript-rtbridge/Cargo.toml` keeps all 15 optional `[dependencies]` intact (while `bridge/Cargo.toml` enables only the program's opted-in features), and `oxiscript-cli` embeds a complete Cargo-resolved offline lockfile (`oxiscript/oxiscript-cli/rust-bridge.lock`, refreshed via `cargo run -p oxiscript-cli --example sync_rust_bridge_lock` and checked against the workspace `Cargo.lock` by `rust_bridge_lock_matches_workspace_lock_for_all_bundled_crates`). `#[ignore]` was removed from `ba_8n3_11_every_bundled_crate_builds_with_an_inline_block`, which now verifies all 15 modules (16 specs) individually with inline blocks plus a multi-crate combination (`check`, `build`, `run`) under `--locked --offline`. Local crates whose external dependencies or feature sets diverge from `rust-bridge.lock` or lack offline cache entries fail cleanly under `--locked --offline` without touching the network (`OXS-E0414` / `OXS-E0413`, see `docs/stages/8.N/implementation-slice3a.md`).
 
 ### BA-8N3-12 (P3, fixed): duplicate dependency keys
 

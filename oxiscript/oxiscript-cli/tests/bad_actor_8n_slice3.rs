@@ -353,12 +353,29 @@ fn ba_8n3_12_aliases_of_one_crate_with_inline_blocks() {
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
 }
 
-/// BA-8N3-11 (open, see the report): with an inline block or a local crate the bridge is built from a
-/// generated Cargo.lock, which is inconsistent for some bundled crates, so `--locked --offline` fails.
+/// BA-8N3-11: every bundled crate (all 15 modules / 16 specs) and combinations of several at once
+/// build cleanly with an inline `rust function` block under `--locked --offline`.
 #[test]
-#[ignore = "BA-8N3-11 open: the generated lockfile misses packages for image, jiff, semver and json"]
 fn ba_8n3_11_every_bundled_crate_builds_with_an_inline_block() {
-    for krate in ["image", "jiff", "semver", "json"] {
+    const ALL_SPECS: &[&str] = &[
+        "miniz",
+        "miniz_oxide",
+        "regex",
+        "json",
+        "serde_json",
+        "jiff",
+        "image",
+        "glam",
+        "unicode_segmentation",
+        "semver",
+        "base64",
+        "hex",
+        "sha2",
+        "crc32fast",
+        "url",
+        "oxi_algo",
+    ];
+    for krate in ALL_SPECS {
         let d = tmp(&format!("lock-{krate}"));
         write_project(
             &d,
@@ -368,6 +385,22 @@ fn ba_8n3_11_every_bundled_crate_builds_with_an_inline_block() {
         let o = oxi(&["check", "--json"], &d);
         assert_eq!(o.status.code(), Some(0), "{krate}: {}", text(&o));
     }
+
+    // Combination of several bundled crates together with an inline block (check + build + run).
+    let combo = tmp("lock-combo");
+    write_project(
+        &combo,
+        "[rust]\ninline = true\ncrates = [\"image\", \"jiff\", \"semver\", \"json\", \"regex\", \"url\", \"glam\", \"sha2\"]",
+        "import { Log } from \"host:log\";\nimport { vec2Dot } from \"rust:glam\";\nimport { sha256Hex } from \"rust:sha2\";\nimport { matches } from \"rust:semver\";\n\nrust function bump(n: i32): i32 {\n  n + 1\n}\n\nexport function main(log: Log): void {\n  const d = vec2Dot({ x: 3.0f32, y: 4.0f32 }, { x: 1.0f32, y: 2.0f32 });\n  const h = sha256Hex(\"ok\".bytes());\n  const m = matches(\"^1.0\", \"1.2.3\");\n  let ok = false;\n  switch (m.kind) {\n    case \"ok\":\n      ok = m.value;\n    case \"err\":\n      ok = false;\n  }\n  log.write(2, `${bump(10)} ${d} ${ok} ${h}`);\n}\n",
+    );
+    let ck = oxi(&["check", "--json"], &combo);
+    assert_eq!(ck.status.code(), Some(0), "combo check: {}", text(&ck));
+    let bd = oxi(&["build"], &combo);
+    assert_eq!(bd.status.code(), Some(0), "combo build: {}", text(&bd));
+    let rn = oxi(&["run"], &combo);
+    assert_eq!(rn.status.code(), Some(0), "combo run: {}", text(&rn));
+    let out = String::from_utf8_lossy(&rn.stdout);
+    assert!(out.contains("11 11 true "), "combo output:\n{out}\n{}", text(&rn));
 }
 
 /// Path confinement of `rust:./...` (re-probed after the 3a/3b merge): odd spellings, the project root
