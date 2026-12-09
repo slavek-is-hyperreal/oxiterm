@@ -216,7 +216,9 @@ fn wasm_import_modules(w: &[u8]) -> Vec<String> {
 #[test]
 fn probe_bridge_unused_rust_import_stays_on_plain_runtime() {
     let w = compile(&src("import { isMatch } from \"rust:regex\";", "@host export function f(n: i32): i32 { return n; }"));
-    assert!(w.len() < 200_000, "unused rust: import pulled the bridge blob: {} bytes", w.len());
+    // Size is only a coarse guard (the exact check is the `oxb_` scan below): the smallest bridge blob
+    // (BridgeCore) is about 1 MB, the plain runtime about 200 KB since the async scheduler (8.4 A1).
+    assert!(w.len() < 500_000, "unused rust: import pulled the bridge blob: {} bytes", w.len());
     assert!(!w.windows(4).any(|x| x == b"oxb_"), "plain module mentions oxb_");
 }
 

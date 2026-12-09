@@ -132,7 +132,7 @@ fn pending_limit_returns_status_18_and_real_clock_fires() {
 
     std::thread::sleep(Duration::from_millis(8));
     let evs = cap.take_events(16);
-    assert!(!evs.is_empty());
+    assert_ne!(evs.len(), 0);
     assert_eq!(evs[0].closure, 10);
     assert!(cap.is_event_valid(&evs[0]));
     drop(cap);

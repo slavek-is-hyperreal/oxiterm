@@ -400,7 +400,7 @@ export function main(log: Log, timer: Timer): void {
     let pg_report = oxiscript_playground::run::run_wasm(&wasm, 1_000_000);
     let stop = pg_report.stop.expect("playground must reject host:timer@1");
     assert_eq!(stop.code, "OXS-E0400", "{stop:?}");
-    assert!(pg_report.lines.is_empty());
+    assert_eq!(pg_report.lines.len(), 0);
 
     let _ = std::fs::remove_dir_all(&w);
 }
