@@ -208,21 +208,37 @@ pub fn run(a: &Args) -> i32 {
     if let Some(m) = &prj.manifest {
         diags.extend(needs::check(&checked, m, &prj.opts.hosts));
     }
+    let mut sources: HashMap<String, String> = checked.files.iter().map(|f| (f.display.clone(), f.src.clone())).collect();
     if !diags.is_empty() {
-        let sources: HashMap<String, String> = checked.files.iter().map(|f| (f.display.clone(), f.src.clone())).collect();
         for d in &diags {
             errln!("{}", report::render_human(d, &|f| sources.get(f).cloned(), false));
         }
     }
-    let linked: std::collections::BTreeSet<String> = checked.files.iter().filter_map(|f| f.display.strip_prefix("rust:").map(str::to_string)).collect();
-    for l in crate::rustnotice::lines(&linked) {
+    let mut linked: std::collections::BTreeSet<String> = checked.files.iter().filter_map(|f| f.display.strip_prefix("rust:").map(str::to_string)).collect();
+    if checked.checked.has_inline_rust() {
+        linked.insert("inline".to_string());
+    }
+    for l in crate::rustnotice::lines_with_locals(&linked, &checked.local_crates) {
         project::note(l);
     }
     if diags.iter().any(|d| d.severity == "error" || d.severity == "internal") {
         errln!("oxi {cmd}: not {}: the program has errors", if a.build { "built" } else { "run" });
         return EXIT_FINDINGS;
     }
-    let wasm = match project::compile_entry(&ent, &prj.opts, target, prj.manifest.as_ref().and_then(|m| m.limits)) {
+    let custom_runtime = match project::build_custom_runtime_for_run(&checked, &prj.opts, true) {
+        Ok((cr, _)) => cr,
+        Err((r_diags, rs_sources)) => {
+            for (k, v) in rs_sources {
+                sources.entry(k).or_insert(v);
+            }
+            for d in &r_diags {
+                errln!("{}", report::render_human(d, &|f| sources.get(f).cloned(), false));
+            }
+            errln!("oxi {cmd}: Rust crate compilation failed");
+            return EXIT_FINDINGS;
+        }
+    };
+    let wasm = match project::compile_entry_with_runtime(&ent, &prj.opts, target, prj.manifest.as_ref().and_then(|m| m.limits), custom_runtime) {
         Ok(w) => w,
         Err(ds) => {
             for d in &ds.0 {

@@ -52,6 +52,8 @@ full = [
 schema = ["oxi-bindgen/schema"]
 # Test hooks (panic probe, allocator probe). Only in the test blobs, never shipped.
 selftest = []
+# Link with `std` instead of `no_std` (for user local crates and inline `rust` blocks, 8.N part 3a).
+std-bridge = ["oxiscript-rc/no-panic-handler"]
 
 [dependencies]
 # MIT OR Apache-2.0. Memory runtime (`oxi_alloc_bytes`, RC/GC, panic handler).

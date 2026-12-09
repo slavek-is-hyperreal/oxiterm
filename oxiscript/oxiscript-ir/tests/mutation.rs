@@ -18,6 +18,7 @@ const PROGRAMS: &[(&str, &str)] = &[
 fn opts(name: &str) -> VerifyOptions {
     VerifyOptions {
         allow_raw_memory: name == "raw",
+        ..VerifyOptions::default()
     }
 }
 

@@ -72,9 +72,9 @@ pub(crate) const RUNTIME_WASM_BRIDGE: &[u8] =
 pub(crate) const RUNTIME_WASM_BRIDGE_DEBUG: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/oxiscript_rtbridge_debug.wasm"));
 
-/// Which embedded runtime a program is linked with.
+/// Which embedded or custom runtime a program is linked with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RtSel {
+pub(crate) enum RtSel<'a> {
     Plain,
     Debug,
     /// Compact core bridge (`miniz`, `regex`, `json`; `no_std`).
@@ -85,6 +85,8 @@ pub(crate) enum RtSel {
     Bridge,
     /// Full bridge blob built with debug assertions.
     BridgeDebug,
+    /// A compiled custom runtime (8.N local/inline Rust crates + `oxiscript-rc` + `oxiscript-rtbridge`).
+    Custom(&'a [u8]),
 }
 
 /// Temporary export emitted by the compiler in `RuntimeMode::Linked` so the
@@ -346,18 +348,18 @@ fn parse_module(bytes: &[u8]) -> Result<ParsedModule<'_>, Diagnostic> {
     Ok(m)
 }
 
-struct PreparsedBody {
+struct PreparsedBody<'a> {
     locals: Vec<(u32, ValType)>,
-    ops: Vec<Operator<'static>>,
+    ops: Vec<Operator<'a>>,
 }
 
-struct CachedRuntime {
-    parsed: ParsedModule<'static>,
-    bodies: Vec<PreparsedBody>,
+struct CachedRuntime<'a> {
+    parsed: ParsedModule<'a>,
+    bodies: Vec<PreparsedBody<'a>>,
     layout: RuntimeLayout,
 }
 
-fn inspect_and_cache(wasm: &'static [u8]) -> Result<CachedRuntime, String> {
+fn inspect_runtime_bytes(wasm: &[u8]) -> Result<CachedRuntime<'_>, String> {
     // `libcore` / `libstd` in modern Rust toolchains may emit reference-types-encoded
     // element/table metadata or `trunc_sat` float-to-int conversions; the merger
     // normalizes sections and lowers any `trunc_sat` instructions into explicit core Wasm
@@ -466,13 +468,16 @@ fn inspect_and_cache(wasm: &'static [u8]) -> Result<CachedRuntime, String> {
     })
 }
 
-fn cached_runtime(sel: RtSel) -> Result<&'static CachedRuntime, Diagnostic> {
+fn cached_runtime(sel: RtSel<'_>) -> Result<&'static CachedRuntime<'static>, Diagnostic> {
+    if matches!(sel, RtSel::Custom(_)) {
+        return Err(err("internal: custom runtime cannot be cached"));
+    }
     if sel == RtSel::BridgeCore {
         #[cfg(feature = "rust-bridge")]
         {
-            static CORE_INFO: OnceLock<Result<CachedRuntime, String>> = OnceLock::new();
+            static CORE_INFO: OnceLock<Result<CachedRuntime<'static>, String>> = OnceLock::new();
             return CORE_INFO
-                .get_or_init(|| inspect_and_cache(RUNTIME_WASM_BRIDGE_CORE))
+                .get_or_init(|| inspect_runtime_bytes(RUNTIME_WASM_BRIDGE_CORE))
                 .as_ref()
                 .map_err(|e| err(e.clone()));
         }
@@ -488,9 +493,10 @@ fn cached_runtime(sel: RtSel) -> Result<&'static CachedRuntime, Diagnostic> {
     if sel == RtSel::BridgeCoreDebug {
         #[cfg(all(feature = "rust-bridge", feature = "debug-runtime"))]
         {
-            static CORE_DEBUG_INFO: OnceLock<Result<CachedRuntime, String>> = OnceLock::new();
+            static CORE_DEBUG_INFO: OnceLock<Result<CachedRuntime<'static>, String>> =
+                OnceLock::new();
             return CORE_DEBUG_INFO
-                .get_or_init(|| inspect_and_cache(RUNTIME_WASM_BRIDGE_CORE_DEBUG))
+                .get_or_init(|| inspect_runtime_bytes(RUNTIME_WASM_BRIDGE_CORE_DEBUG))
                 .as_ref()
                 .map_err(|e| err(e.clone()));
         }
@@ -506,9 +512,9 @@ fn cached_runtime(sel: RtSel) -> Result<&'static CachedRuntime, Diagnostic> {
     if sel == RtSel::Bridge {
         #[cfg(feature = "rust-bridge")]
         {
-            static BRIDGE_INFO: OnceLock<Result<CachedRuntime, String>> = OnceLock::new();
+            static BRIDGE_INFO: OnceLock<Result<CachedRuntime<'static>, String>> = OnceLock::new();
             return BRIDGE_INFO
-                .get_or_init(|| inspect_and_cache(RUNTIME_WASM_BRIDGE))
+                .get_or_init(|| inspect_runtime_bytes(RUNTIME_WASM_BRIDGE))
                 .as_ref()
                 .map_err(|e| err(e.clone()));
         }
@@ -524,9 +530,10 @@ fn cached_runtime(sel: RtSel) -> Result<&'static CachedRuntime, Diagnostic> {
     if sel == RtSel::BridgeDebug {
         #[cfg(all(feature = "rust-bridge", feature = "debug-runtime"))]
         {
-            static BRIDGE_DEBUG_INFO: OnceLock<Result<CachedRuntime, String>> = OnceLock::new();
+            static BRIDGE_DEBUG_INFO: OnceLock<Result<CachedRuntime<'static>, String>> =
+                OnceLock::new();
             return BRIDGE_DEBUG_INFO
-                .get_or_init(|| inspect_and_cache(RUNTIME_WASM_BRIDGE_DEBUG))
+                .get_or_init(|| inspect_runtime_bytes(RUNTIME_WASM_BRIDGE_DEBUG))
                 .as_ref()
                 .map_err(|e| err(e.clone()));
         }
@@ -542,9 +549,9 @@ fn cached_runtime(sel: RtSel) -> Result<&'static CachedRuntime, Diagnostic> {
     if sel == RtSel::Debug {
         #[cfg(feature = "debug-runtime")]
         {
-            static DEBUG_INFO: OnceLock<Result<CachedRuntime, String>> = OnceLock::new();
+            static DEBUG_INFO: OnceLock<Result<CachedRuntime<'static>, String>> = OnceLock::new();
             return DEBUG_INFO
-                .get_or_init(|| inspect_and_cache(RUNTIME_WASM_DEBUG))
+                .get_or_init(|| inspect_runtime_bytes(RUNTIME_WASM_DEBUG))
                 .as_ref()
                 .map_err(|e| err(e.clone()));
         }
@@ -557,13 +564,13 @@ fn cached_runtime(sel: RtSel) -> Result<&'static CachedRuntime, Diagnostic> {
             ));
         }
     }
-    static INFO: OnceLock<Result<CachedRuntime, String>> = OnceLock::new();
-    INFO.get_or_init(|| inspect_and_cache(RUNTIME_WASM))
+    static INFO: OnceLock<Result<CachedRuntime<'static>, String>> = OnceLock::new();
+    INFO.get_or_init(|| inspect_runtime_bytes(RUNTIME_WASM))
         .as_ref()
         .map_err(|e| err(e.clone()))
 }
 
-fn lower_trunc_sat(r: &mut ParsedModule<'_>, bodies: &mut Vec<PreparsedBody>) {
+fn lower_trunc_sat<'a>(r: &mut ParsedModule<'_>, bodies: &mut Vec<PreparsedBody<'a>>) {
     use wasmparser::{BlockType, Ieee32, Ieee64};
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -595,7 +602,7 @@ fn lower_trunc_sat(r: &mut ParsedModule<'_>, bodies: &mut Vec<PreparsedBody>) {
     let f32c = |v: f32| Ieee32::from(v);
     let f64c = |v: f64| Ieee64::from(v);
 
-    let build_body = |k: TruncKind| -> ((Vec<ValType>, Vec<ValType>), PreparsedBody) {
+    let build_body = |k: TruncKind| -> ((Vec<ValType>, Vec<ValType>), PreparsedBody<'a>) {
         let mut ops: Vec<Operator<'static>> = Vec::new();
         let (sig, trunc_op) = match k {
             TruncKind::I32F32S => {
@@ -818,8 +825,11 @@ fn lower_trunc_sat(r: &mut ParsedModule<'_>, bodies: &mut Vec<PreparsedBody>) {
     }
 }
 
-pub(crate) fn runtime_layout(sel: RtSel) -> Result<RuntimeLayout, Diagnostic> {
-    Ok(cached_runtime(sel)?.layout)
+pub(crate) fn runtime_layout(sel: RtSel<'_>) -> Result<RuntimeLayout, Diagnostic> {
+    match sel {
+        RtSel::Custom(bytes) => Ok(inspect_runtime_bytes(bytes).map_err(err)?.layout),
+        other => Ok(cached_runtime(other)?.layout),
+    }
 }
 
 struct Remapper<'a> {
@@ -877,7 +887,7 @@ fn reencode_body(
 
 fn reencode_preparsed(
     rm: &mut Remapper<'_>,
-    body: &PreparsedBody,
+    body: &PreparsedBody<'_>,
 ) -> Result<Function, Diagnostic> {
     let mut func = Function::new(body.locals.iter().copied());
     for op in &body.ops {
@@ -898,10 +908,18 @@ fn reencode_preparsed(
 pub(crate) fn merge(
     program_wasm: &[u8],
     static_end: u32,
-    sel: RtSel,
+    sel: RtSel<'_>,
+    custom_exports: &[&str],
 ) -> Result<(Vec<u8>, usize), Diagnostic> {
     let p = parse_module(program_wasm)?;
-    let cached = cached_runtime(sel)?;
+    let custom_rt = match sel {
+        RtSel::Custom(bytes) => Some(inspect_runtime_bytes(bytes).map_err(err)?),
+        _ => None,
+    };
+    let cached = match &custom_rt {
+        Some(rt) => rt,
+        None => cached_runtime(sel)?,
+    };
     let r = &cached.parsed;
 
     // 1. Deduplicated types.
@@ -1009,6 +1027,9 @@ pub(crate) fn merge(
             // the export it is wired to. Anything else (e.g. `oxi_free_bytes` named by a program) is refused.
             let allowed = if name.starts_with("oxb_") {
                 oxiscript_ir::rt::bridge_sig(name).is_some()
+                    || (matches!(sel, RtSel::Custom(_))
+                        && (oxiscript_ir::rt::user_bridge_take_sig(name).is_some()
+                            || custom_exports.iter().any(|s| *s == name)))
             } else {
                 name == "oxi_str_from_f32"
                     || exports::EXPORTS
@@ -1307,4 +1328,204 @@ pub(crate) fn merge(
         return Err(Diagnostic::new(E_LIMIT, "output module too large", None));
     }
     Ok((bytes, (p_n_defs + r_n_defs + 1) as usize))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_runtime_lowers_trunc_sat_and_passes_strict_abi_validation() {
+        // Parse the real embedded runtime, inject a synthetic function containing all 8
+        // `trunc_sat` instructions into a cloned module, and verify `inspect_runtime_bytes`
+        // lowers every `trunc_sat` op into Core Wasm without mutating/caching anything.
+        let mut r = parse_module(RUNTIME_WASM).expect("parse runtime");
+        let ti = r.types.len() as u32;
+        r.types.push((vec![ValType::F64, ValType::F32], vec![ValType::I32]));
+        r.def_func_types.push(ti);
+
+        let mut bodies: Vec<PreparsedBody<'_>> = r
+            .bodies
+            .iter()
+            .map(|b| {
+                let locals = b
+                    .get_locals_reader()
+                    .unwrap()
+                    .into_iter()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap()
+                    .into_iter()
+                    .map(|(c, vt)| (c, conv_val_type(vt).unwrap()))
+                    .collect();
+                let ops = b
+                    .get_operators_reader()
+                    .unwrap()
+                    .into_iter()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                PreparsedBody { locals, ops }
+            })
+            .collect();
+
+        bodies.push(PreparsedBody {
+            locals: Vec::new(),
+            ops: vec![
+                Operator::LocalGet { local_index: 1 },
+                Operator::I32TruncSatF32S,
+                Operator::Drop,
+                Operator::LocalGet { local_index: 1 },
+                Operator::I32TruncSatF32U,
+                Operator::Drop,
+                Operator::LocalGet { local_index: 0 },
+                Operator::I32TruncSatF64S,
+                Operator::Drop,
+                Operator::LocalGet { local_index: 0 },
+                Operator::I32TruncSatF64U,
+                Operator::Drop,
+                Operator::LocalGet { local_index: 1 },
+                Operator::I64TruncSatF32S,
+                Operator::Drop,
+                Operator::LocalGet { local_index: 1 },
+                Operator::I64TruncSatF32U,
+                Operator::Drop,
+                Operator::LocalGet { local_index: 0 },
+                Operator::I64TruncSatF64S,
+                Operator::Drop,
+                Operator::LocalGet { local_index: 0 },
+                Operator::I64TruncSatF64U,
+                Operator::I32WrapI64,
+                Operator::End,
+            ],
+        });
+
+        let encode_parsed = |r: &ParsedModule<'_>, bodies: &[PreparsedBody<'_>]| -> Vec<u8> {
+            let mut m = Module::new();
+            let mut ts = TypeSection::new();
+            for (ps, rs) in &r.types {
+                ts.ty().function(ps.iter().copied(), rs.iter().copied());
+            }
+            m.section(&ts);
+            let mut is = ImportSection::new();
+            for (md, f, ti) in &r.func_imports {
+                is.import(md, f, EntityType::Function(*ti));
+            }
+            m.section(&is);
+            let mut fs = FunctionSection::new();
+            for &ti in &r.def_func_types {
+                fs.function(ti);
+            }
+            m.section(&fs);
+            let mut tabs = TableSection::new();
+            tabs.table(TableType {
+                element_type: RefType::FUNCREF,
+                table64: false,
+                minimum: u64::from(r.table_len),
+                maximum: Some(u64::from(r.table_len)),
+                shared: false,
+            });
+            m.section(&tabs);
+            let mut mems = MemorySection::new();
+            mems.memory(MemoryType {
+                minimum: r.mem_min_pages,
+                maximum: None,
+                memory64: false,
+                shared: false,
+                page_size_log2: None,
+            });
+            m.section(&mems);
+            let max_idx = r
+                .types
+                .len()
+                .max(r.globals.len())
+                .max(r.def_func_types.len() + r.func_imports.len())
+                .max(r.data_segments.len()) as u32;
+            let id_map: Vec<u32> = (0..max_idx).collect();
+            let mut id_rm = Remapper {
+                types: &id_map,
+                funcs: &id_map,
+                globals: &id_map,
+                datas: &id_map,
+            };
+            let mut gs = GlobalSection::new();
+            for (gt, expr) in &r.globals {
+                let ce = id_rm.const_expr(expr.clone()).unwrap();
+                gs.global(*gt, &ce);
+            }
+            m.section(&gs);
+            let mut es = ExportSection::new();
+            for (name, kind, idx) in &r.exports {
+                let ek = match kind {
+                    ExternalKind::Func => ExportKind::Func,
+                    ExternalKind::Global => ExportKind::Global,
+                    ExternalKind::Memory => ExportKind::Memory,
+                    ExternalKind::Table => ExportKind::Table,
+                    other => panic!("unexpected kind {other:?}"),
+                };
+                es.export(name, ek, *idx);
+            }
+            m.section(&es);
+            if !r.active_elems.is_empty() {
+                let mut elems = ElementSection::new();
+                for (off, funcs) in &r.active_elems {
+                    elems.segment(ElementSegment {
+                        mode: wasm_encoder::ElementMode::Active {
+                            table: None,
+                            offset: &ConstExpr::i32_const(*off),
+                        },
+                        elements: Elements::Functions(Cow::Borrowed(funcs)),
+                    });
+                }
+                m.section(&elems);
+            }
+            let mut cs = CodeSection::new();
+            for b in bodies {
+                cs.function(&reencode_preparsed(&mut id_rm, b).unwrap());
+            }
+            m.section(&cs);
+            let mut ds = DataSection::new();
+            for (off, data) in &r.data_segments {
+                match off {
+                    Some(o) => {
+                        ds.active(0, &ConstExpr::i32_const(*o), data.iter().copied());
+                    }
+                    None => {
+                        ds.passive(data.iter().copied());
+                    }
+                }
+            }
+            m.section(&ds);
+            m.finish()
+        };
+
+        // Raw custom runtime containing `trunc_sat`: rejected by strict ABI validation,
+        // accepted and lowered by `inspect_runtime_bytes` / `RtSel::Custom`.
+        let raw_custom_bytes = encode_parsed(&r, &bodies);
+        assert!(crate::validate(&raw_custom_bytes).is_err());
+
+        let orig_defs = r.def_func_types.len();
+        let rt_info = inspect_runtime_bytes(&raw_custom_bytes).expect("inspect custom runtime with trunc_sat");
+        assert_eq!(rt_info.parsed.def_func_types.len(), orig_defs + 8);
+        assert_eq!(rt_info.bodies.len(), orig_defs + 8);
+        for b in &rt_info.bodies {
+            for op in &b.ops {
+                assert!(
+                    !matches!(
+                        op,
+                        Operator::I32TruncSatF32S
+                            | Operator::I32TruncSatF32U
+                            | Operator::I32TruncSatF64S
+                            | Operator::I32TruncSatF64U
+                            | Operator::I64TruncSatF32S
+                            | Operator::I64TruncSatF32U
+                            | Operator::I64TruncSatF64S
+                            | Operator::I64TruncSatF64U
+                    ),
+                    "unlowered trunc_sat op remained: {op:?}"
+                );
+            }
+        }
+        let lowered_bytes = encode_parsed(&rt_info.parsed, &rt_info.bodies);
+        crate::validate(&lowered_bytes).expect("lowered custom runtime passes strict ABI validation");
+        assert!(runtime_layout(RtSel::Custom(&raw_custom_bytes)).is_ok());
+    }
 }

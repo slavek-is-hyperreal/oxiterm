@@ -297,10 +297,21 @@ pub struct FnModifiers {
     /// Struct methods that assign to `this`.
     pub mutating: bool,
     pub private: bool,
+    /// Inline `rust function` declaration (8.N part 3a).
+    pub is_rust: bool,
     /// Reserved: `kernel function` (data-parallel kernel profile).
     pub kernel: bool,
     /// Reserved: `async function`.
     pub is_async: bool,
+}
+
+/// Verbatim Rust body `{ ... }` of an inline `rust function` declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RustBody {
+    /// Byte span covering `{` through `}` in the `.oxs` source.
+    pub span: Span,
+    /// Raw Rust source between `{` and `}`.
+    pub code: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -324,8 +335,10 @@ pub struct FnDecl {
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
     pub contracts: Vec<Contract>,
-    /// `None` for interface method signatures.
+    /// `None` for interface method signatures and inline `rust function` declarations.
     pub body: Option<Block>,
+    /// `Some` for inline `rust function` declarations (8.N part 3a).
+    pub rust_body: Option<RustBody>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

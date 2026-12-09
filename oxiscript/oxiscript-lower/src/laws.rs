@@ -129,6 +129,7 @@ pub fn compile_laws_program(
         &CheckOptions {
             hosts: interfaces.to_vec(),
             rust: opts.rust.clone(),
+            inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
         },
     );
     if !ck.ok() {
@@ -338,7 +339,11 @@ pub fn compile_laws_program(
     }
 
     let _opt_stats = ir::opt::optimize(&mut module, opts.opt_level);
-    let errs = ir::host::verify_with_interfaces(&module, ir::VerifyOptions::default(), interfaces);
+    let vopts = ir::VerifyOptions {
+        allow_user_bridge: opts.custom_runtime.is_some(),
+        ..ir::VerifyOptions::default()
+    };
+    let errs = ir::host::verify_with_interfaces(&module, vopts, interfaces);
     if !errs.is_empty() {
         return Err(Diagnostics(
             errs.iter()
@@ -352,12 +357,14 @@ pub fn compile_laws_program(
         limits: None,
         interfaces: interfaces.to_vec(),
         needs: Some(Vec::new()),
+        verify: vopts,
         runtime: opts.runtime,
         validate_output: opts.validate_output,
         target: opts.target,
         debug_runtime: opts.debug_runtime,
         opt: opts.opt_level,
         rust_crates: oxiscript_check::rust_crates_allowed(src, &opts.rust),
+        custom_runtime: opts.custom_runtime.clone(),
         ..oxiscript_wasm::CompileOptions::default()
     };
     let wasm = oxiscript_wasm::compile(&module, &copts).map_err(|d| convert_wasm(&d))?;

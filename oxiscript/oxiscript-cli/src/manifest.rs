@@ -69,8 +69,14 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
     let mut rust_crates = Vec::new();
     if let Some(r) = t.get("rust") {
         let r = r.as_table().ok_or("[rust] must be a table")?;
-        for k in r.keys().filter(|k| k.as_str() != "crates") {
-            note(format!("{MANIFEST}: unknown key `{k}` in [rust] is ignored (known: crates)"));
+        for k in r.keys().filter(|k| !matches!(k.as_str(), "crates" | "inline")) {
+            note(format!("{MANIFEST}: unknown key `{k}` in [rust] is ignored (known: crates, inline)"));
+        }
+        if let Some(v) = r.get("inline") {
+            let allow = v.as_bool().ok_or("[rust] `inline` must be a boolean")?;
+            if allow && !rust_crates.iter().any(|e| e == "inline") {
+                rust_crates.push("inline".to_string());
+            }
         }
         if let Some(v) = r.get("crates") {
             for x in v.as_array().ok_or("[rust] `crates` must be an array of strings")? {

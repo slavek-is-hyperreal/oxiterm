@@ -463,6 +463,13 @@ title Local Rust crate refused
 message the local Rust crate `{crate}` cannot be used: {detail}
 fix Keep the crate inside the project directory (no `..`, no symlink leaving it), give it a `Cargo.lock`, and use only the supported signature types.
 
+code OXS-E0414
+severity error
+phase check
+title Rust crate build failed
+message failed to compile Rust code for `{crate}`: {detail}
+fix Fix the Rust compiler error shown above (inline `rust` blocks forbid `unsafe` and allow only `core`, `std`, and opted-in crates).
+
 code OXS-E0420
 severity error
 phase runtime
