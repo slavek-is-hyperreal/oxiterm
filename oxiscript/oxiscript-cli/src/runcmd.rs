@@ -305,6 +305,9 @@ pub fn run(a: &Args) -> i32 {
     // Native-only capabilities (stage 8.IO). The clock is always there (a program that reads it is not
     // reproducible: documented); the file system only for directories the operator names.
     cfg.extra_providers.push(std::sync::Arc::new(oxiscript_hostio::ClockProvider::new()));
+    let timer_provider = std::sync::Arc::new(oxiscript_runtime::caps::timer::TimerProvider::real_clock());
+    cfg.timer_control = Some(timer_provider.control());
+    cfg.extra_providers.push(timer_provider);
     if !a.allow_fs.is_empty() {
         match fs_provider(&a.allow_fs, a.fs_max_file_mib) {
             Ok((p, what, warnings)) => {
@@ -391,7 +394,7 @@ pub fn run(a: &Args) -> i32 {
             0
         }
         Some(s) if s.reason == "rejected" => {
-            let _ = emit(true, &format!("error: {} (`oxi run` provides host:log@1, host:state@1, host:canvas@1 and host:clock@1, and host:fs@1, host:proc@1 and host:net@1 only with `--allow-fs=DIR`, `--allow-proc=PROGRAM` and `--allow-net=HOST:PORT` / `--allow-listen=IP:PORT`; use `oxi build` for other interfaces)", sanitize_terminal(&s.detail)));
+            let _ = emit(true, &format!("error: {} (`oxi run` provides host:log@1, host:state@1, host:canvas@1, host:clock@1 and host:timer@1, and host:fs@1, host:proc@1 and host:net@1 only with `--allow-fs=DIR`, `--allow-proc=PROGRAM` and `--allow-net=HOST:PORT` / `--allow-listen=IP:PORT`; use `oxi build` for other interfaces)", sanitize_terminal(&s.detail)));
             EXIT_FATAL
         }
         Some(s) if s.reason == "limits_refused" => {

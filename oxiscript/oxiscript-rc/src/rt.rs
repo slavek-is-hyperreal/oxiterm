@@ -238,6 +238,7 @@ pub struct Rt<H: Heap> {
     #[cfg(debug_assertions)]
     floor: u32,
     pub cfg: Config,
+    pub sched: crate::sched::Sched,
 }
 
 enum Abort {
@@ -285,6 +286,7 @@ impl<H: Heap> Rt<H> {
             #[cfg(debug_assertions)]
             floor: u32::MAX,
             cfg: Config { drain_budget: 256, root_threshold: 1024 },
+            sched: crate::sched::Sched::new(),
         }
     }
 

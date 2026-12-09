@@ -1,0 +1,8 @@
+// Stage 8.4a step A1 — host:timer@1: awaitable sleep with cancellation.
+interface Timer "host:timer" @1 {
+  handle Op;
+  callback Done(op: Op, status: i32, value: i32);
+
+  fn sleep_begin(ms: u32, cb: Done) -> result<Op>;
+  fn op_cancel(op: Op) -> result<void>;
+}

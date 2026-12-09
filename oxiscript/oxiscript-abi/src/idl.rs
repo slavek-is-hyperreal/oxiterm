@@ -85,6 +85,8 @@ pub const FS_IDL: &str = include_str!("../idl/fs.idl");
 pub const PROC_IDL: &str = include_str!("../idl/proc.idl");
 /// Native-embedder capability interface (`host:net@1`): TCP to and from operator-granted addresses (stage 8.IO slice 2).
 pub const NET_IDL: &str = include_str!("../idl/net.idl");
+/// Async awaitable timer capability interface (`host:timer@1`): sleep with cancellation (stage 8.4a step A1).
+pub const TIMER_IDL: &str = include_str!("../idl/timer.idl");
 
 /// Host call succeeded.
 pub const STATUS_OK: i32 = 0;
@@ -912,5 +914,25 @@ mod tests {
         // self + conn + data (ptr, len) + timeout
         assert_eq!(by(n, "write").params, vec![I32, I32, I32, I32, I32]);
         assert_eq!(by(n, "connect").results, vec![I32, I32]);
+    }
+
+    #[test]
+    fn timer_idl_parses_with_expected_signatures() {
+        let ifs = parse(TIMER_IDL).unwrap();
+        assert_eq!(ifs.len(), 1);
+        let t = &ifs[0];
+        assert_eq!(t.import_module(), "host:timer@1");
+        let by = |n: &str| t.wasm_imports().into_iter().find(|i| i.name == n).unwrap();
+        // self + ms + cb
+        assert_eq!(by("sleep_begin").params, vec![I32, I32, I32]);
+        assert_eq!(by("sleep_begin").results, vec![I32, I32]);
+        // self + op
+        assert_eq!(by("op_cancel").params, vec![I32, I32]);
+        assert_eq!(by("op_cancel").results, vec![I32]);
+        let cbs = t.wasm_callback_exports();
+        assert_eq!(cbs.len(), 1);
+        assert_eq!(cbs[0].name, "cb:host:timer@1.Timer.Done");
+        // env + op + status + value
+        assert_eq!(cbs[0].params, vec![I32, I32, I32, I32]);
     }
 }

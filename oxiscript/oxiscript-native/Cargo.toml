@@ -27,6 +27,7 @@ sha2 = "0.11"
 # debug_runtime (stale-object checks) in the differential tests needs this feature of the code generator;
 # rust-bridge: the 8.N slice 3 differential of linked Rust crates (bad_actor_8n_slice3_native.rs)
 oxiscript-wasm = { path = "../oxiscript-wasm", features = ["debug-runtime", "rust-bridge"] }
+oxiscript-ir = { path = "../oxiscript-ir" }
 # the opt-in policy type of `oxiscript_lower::Options::rust` (tests only)
 oxiscript-check = { path = "../oxiscript-check" }
 # Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; tests only (hand-made modules of the BAD ACTOR tests).

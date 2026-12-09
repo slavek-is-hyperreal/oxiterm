@@ -81,6 +81,13 @@ pub trait Capability: Send {
         Vec::new()
     }
 
+    /// Checked by [`crate::Runtime::pump`] right before delivering an event.
+    /// Returning `false` drops the event without incrementing `dropped_events`
+    /// (used when an async operation is cancelled after queueing its completion).
+    fn is_event_valid(&mut self, _ev: &CallbackEvent) -> bool {
+        true
+    }
+
     /// At most `max` closure pointers whose registration the host dropped;
     /// the runtime calls `oxi_release` on each at a quiescent point (abi.md
     /// 5.3). The rest stay queued (queues must be bounded: see

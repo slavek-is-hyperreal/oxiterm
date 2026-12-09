@@ -333,3 +333,12 @@ fn terminal_downsampling_golden() {
     }
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "terminal downsampling changed (OXI_BLESS=1 to accept)");
 }
+
+#[test]
+fn oxiui_page_scripts_refuse_host_timer() {
+    let src = "import { Timer } from \"host:timer\";\nexport function main(t: Timer): void {}\n";
+    let err = rig(8_299, &page(r#"width="8" height="8""#), src)
+        .err()
+        .expect("OxiUI page scripts must refuse host:timer");
+    assert!(err.contains("OXS-E0"), "{err}");
+}

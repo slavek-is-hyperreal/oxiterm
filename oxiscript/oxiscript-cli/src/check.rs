@@ -57,7 +57,7 @@ fn load_project(root: Option<&Path>) -> Result<Project, String> {
             });
             if !known {
                 return Err(format!(
-                    "{}: `needs` lists `{need}` but no host interface declares it (built-in: host:log@1, host:state@1; others come from idl/*.idl)",
+                    "{}: `needs` lists `{need}` but no host interface declares it (built-in: host:log@1, host:state@1, host:timer@1; others come from idl/*.idl)",
                     mp.display()
                 ));
             }

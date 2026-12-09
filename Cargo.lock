@@ -3787,6 +3787,7 @@ version = "0.0.70"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-check",
+ "oxiscript-ir",
  "oxiscript-lower",
  "oxiscript-native-host",
  "oxiscript-runtime",

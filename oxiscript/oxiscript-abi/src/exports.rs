@@ -105,6 +105,11 @@ pub const SCRATCH_MIN_CAP: u32 = 4096;
 /// chunking protocol in ABI 1.0.
 pub const HOST_PAYLOAD_MAX: u32 = SCRATCH_MIN_CAP;
 
+/// Maximum polls per host turn drained by `oxi_sched_drain` (spec AS-16 / A-42).
+pub const MAX_POLLS_PER_TURN: u32 = 64;
+/// Maximum concurrent tasks tracked by the guest scheduler (spec AS-38 / A-42).
+pub const MAX_ASYNC_TASKS: u32 = 1024;
+
 /// The fixed export table. User `export function`s are additional exports
 /// under their own names (flattened per the IDL/ABI rules); names starting
 /// with `oxi_`, `__oxi_` or `cb:`, and the linker's `__heap_base` / `__data_end`, are reserved and a user export with such a name is a
