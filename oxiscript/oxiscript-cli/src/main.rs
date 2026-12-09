@@ -28,6 +28,7 @@ mod project;
 mod report;
 mod runcmd;
 mod rust_bridge;
+mod rust_bridge_tpl;
 mod rustnotice;
 mod testcmd;
 

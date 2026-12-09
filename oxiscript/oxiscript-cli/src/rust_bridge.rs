@@ -7,6 +7,10 @@
 
 use crate::project::{read_regular, MAX_SOURCE_BYTES};
 use crate::report::{Diag, Pos, Range, SlashPath};
+use crate::rust_bridge_tpl::{
+    bridge_cargo_toml, cargo_cwd, find_bundled, inline_cargo_toml, materialize_vendor,
+    workspace_cargo_toml, write_if_changed,
+};
 use oxiscript_check::user_bridge_symbol;
 use oxiscript_ir::{Sig as IrSig, Ty as IrTy};
 use oxiscript_syntax::{parse as parse_oxs, FileId, ItemKind, Span, TypeExpr, TypeExprKind};
@@ -1074,64 +1078,10 @@ pub fn extract_inline_rust_fns(modules: &[(String, String, String)]) -> Vec<Inli
 }
 
 // ---------------------------------------------------------------------------
-// Workspace & Cargo.lock generation + wasm32 offline locked build
+// Cargo.lock assembly from embedded `rust-bridge.lock` + local crates
 // ---------------------------------------------------------------------------
 
-const RC_CARGO_TOML: &str = include_str!("../../oxiscript-rc/Cargo.toml");
-const RC_BUILD_RS: &str = include_str!("../../oxiscript-rc/build.rs");
-const RC_LIB_RS: &str = include_str!("../../oxiscript-rc/src/lib.rs");
-const RC_HEAP_RS: &str = include_str!("../../oxiscript-rc/src/heap.rs");
-const RC_RT_RS: &str = include_str!("../../oxiscript-rc/src/rt.rs");
-const RC_SIM_RS: &str = include_str!("../../oxiscript-rc/src/sim.rs");
-const RC_TESTKIT_RS: &str = include_str!("../../oxiscript-rc/src/testkit.rs");
-const RC_WASM_RS: &str = include_str!("../../oxiscript-rc/src/wasm.rs");
-
-const RTB_BUILD_RS: &str = include_str!("../../oxiscript-rtbridge/build.rs");
-const RTB_LIB_RS: &str = include_str!("../../oxiscript-rtbridge/src/lib.rs");
-const RTB_GLUE_RS: &str = include_str!("../../oxiscript-rtbridge/src/glue.rs");
-const RTB_JSON_RS: &str = include_str!("../../oxiscript-rtbridge/src/json.rs");
-const RTB_MINIZ_RS: &str = include_str!("../../oxiscript-rtbridge/src/miniz.rs");
-const RTB_RX_RS: &str = include_str!("../../oxiscript-rtbridge/src/rx.rs");
-const RTB_SELFTEST_RS: &str = include_str!("../../oxiscript-rtbridge/src/selftest.rs");
-const RTB_SERDE_JSON_RS: &str = include_str!("../../oxiscript-rtbridge/src/serde_json_mod.rs");
-const RTB_JIFF_RS: &str = include_str!("../../oxiscript-rtbridge/src/jiff_mod.rs");
-const RTB_IMAGE_RS: &str = include_str!("../../oxiscript-rtbridge/src/image_mod.rs");
-const RTB_GLAM_RS: &str = include_str!("../../oxiscript-rtbridge/src/glam_mod.rs");
-const RTB_UNICODE_SEG_RS: &str = include_str!("../../oxiscript-rtbridge/src/unicode_seg_mod.rs");
-const RTB_SEMVER_RS: &str = include_str!("../../oxiscript-rtbridge/src/semver_mod.rs");
-const RTB_BASE64_RS: &str = include_str!("../../oxiscript-rtbridge/src/base64_mod.rs");
-const RTB_HEX_RS: &str = include_str!("../../oxiscript-rtbridge/src/hex_mod.rs");
-const RTB_SHA2_RS: &str = include_str!("../../oxiscript-rtbridge/src/sha2_mod.rs");
-const RTB_CRC32_RS: &str = include_str!("../../oxiscript-rtbridge/src/crc32_mod.rs");
-const RTB_URL_RS: &str = include_str!("../../oxiscript-rtbridge/src/url_mod.rs");
-const RTB_OXI_ALGO_RS: &str = include_str!("../../oxiscript-rtbridge/src/oxi_algo_mod.rs");
-
-const BG_CARGO_TOML: &str = include_str!("../../oxi-bindgen/Cargo.toml");
-const BG_LIB_RS: &str = include_str!("../../oxi-bindgen/src/lib.rs");
-const BG_ALLOC_GLUE_RS: &str = include_str!("../../oxi-bindgen/src/alloc_glue.rs");
-const BG_CALLBACK_RS: &str = include_str!("../../oxi-bindgen/src/callback.rs");
-const BG_CAP_RS: &str = include_str!("../../oxi-bindgen/src/cap.rs");
-const BG_HANDLE_RS: &str = include_str!("../../oxi-bindgen/src/handle.rs");
-const BG_META_RS: &str = include_str!("../../oxi-bindgen/src/meta.rs");
-const BG_RT_RS: &str = include_str!("../../oxi-bindgen/src/rt.rs");
-const BG_WIRE_RS: &str = include_str!("../../oxi-bindgen/src/wire.rs");
-
-const BGM_CARGO_TOML: &str = include_str!("../../oxi-bindgen-macros/Cargo.toml");
-const BGM_LIB_RS: &str = include_str!("../../oxi-bindgen-macros/src/lib.rs");
-const BGM_GEN_RS: &str = include_str!("../../oxi-bindgen-macros/src/gen.rs");
-
-const BGS_CARGO_TOML: &str = include_str!("../../oxi-bindgen-schema/Cargo.toml");
-const BGS_LIB_RS: &str = include_str!("../../oxi-bindgen-schema/src/lib.rs");
-
-const WORKSPACE_LOCK: &str = include_str!("../../../Cargo.lock");
-
-fn strip_dev_deps(toml_src: &str) -> String {
-    if let Some((head, _)) = toml_src.split_once("\n[dev-dependencies]") {
-        format!("{head}\n")
-    } else {
-        toml_src.to_string()
-    }
-}
+const RUST_BRIDGE_LOCK: &str = include_str!("../rust-bridge.lock");
 
 fn fnv1a_64_bytes(parts: &[&[u8]]) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -1144,18 +1094,6 @@ fn fnv1a_64_bytes(parts: &[&[u8]]) -> String {
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
     format!("{h:016x}")
-}
-
-fn write_if_changed(path: &Path, content: &str) -> Result<(), String> {
-    if let Ok(existing) = fs::read_to_string(path) {
-        if existing == content {
-            return Ok(());
-        }
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    }
-    fs::write(path, content).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn crate_rust_ident(pkg_name: &str) -> String {
@@ -1208,152 +1146,16 @@ fn parse_lock_packages(lock_text: &str) -> Result<Vec<LockPkg>, String> {
     Ok(out)
 }
 
-fn collect_ws_closure(
-    ws_pkgs: &[LockPkg],
-    roots: &[&str],
-    out: &mut BTreeMap<(String, String), LockPkg>,
-) {
-    let mut by_name: HashMap<&str, Vec<&LockPkg>> = HashMap::new();
-    for p in ws_pkgs {
-        by_name.entry(&p.name).or_default().push(p);
-    }
-    let mut stack: Vec<String> = roots.iter().map(|s| (*s).to_string()).collect();
-    let mut visited: BTreeSet<(String, String)> = BTreeSet::new();
-    while let Some(spec) = stack.pop() {
-        let (name, ver_opt) = spec.split_once(' ').map_or((spec.as_str(), None), |(n, v)| (n, Some(v)));
-        let Some(cands) = by_name.get(name) else {
-            continue;
-        };
-        for p in cands {
-            if let Some(v) = ver_opt {
-                if p.version != v {
-                    continue;
+fn qualify_unqualified_deps(deps: &mut [String], versions_by_name: &HashMap<String, Vec<String>>) {
+    for d in deps {
+        if !d.contains(' ') {
+            if let Some(vs) = versions_by_name.get(d.as_str()) {
+                if vs.len() == 1 {
+                    *d = format!("{d} {}", vs[0]);
                 }
-            } else if p.source.is_none() {
-                continue;
-            }
-            if !visited.insert((p.name.clone(), p.version.clone())) {
-                continue;
-            }
-            out.insert((p.name.clone(), p.version.clone()), (*p).clone());
-            for d in &p.dependencies {
-                stack.push(d.clone());
-            }
-            if ver_opt.is_none() {
-                break;
             }
         }
     }
-}
-
-fn build_rtbridge_cargo_toml(bundled_features: &[String]) -> String {
-    let has = |feat: &str| bundled_features.iter().any(|b| b == feat);
-    let need_miniz = has("miniz") || has("miniz_oxide");
-    let need_regex = has("regex");
-    let need_json = has("json");
-    let need_serde_json_ext = has("serde_json");
-    let need_jiff = has("jiff");
-    let need_image = has("image");
-    let need_glam = has("glam");
-    let need_unicode = has("unicode_segmentation");
-    let need_semver = has("semver");
-    let need_base64 = has("base64");
-    let need_hex = has("hex");
-    let need_sha2 = has("sha2");
-    let need_crc32 = has("crc32fast");
-    let need_url = has("url");
-
-    let mut s = String::from(
-        "[package]\nname = \"oxiscript-rtbridge\"\nversion = \"0.0.70\"\nedition = \"2021\"\nlicense = \"MIT OR Apache-2.0\"\npublish = false\n\n[lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\n[features]\ndefault = []\nstd = [\"oxi-bindgen/std\", \"oxiscript-rc/no-panic-handler\"]\nstd-bridge = [\"oxiscript-rc/no-panic-handler\"]\nselftest = []\noxi_algo = []\n",
-    );
-    if need_miniz {
-        s.push_str("miniz = [\"dep:miniz_oxide\"]\n");
-    }
-    if need_regex {
-        s.push_str("regex = [\"dep:regex\"]\n");
-    }
-    if need_json {
-        s.push_str("json = [\"dep:serde_json\"]\n");
-    }
-    if need_serde_json_ext {
-        s.push_str("serde_json_ext = [\"dep:serde_json\", \"dep:serde\"]\n");
-    }
-    if need_jiff {
-        s.push_str("jiff = [\"dep:jiff\"]\n");
-    }
-    if need_image {
-        s.push_str("image = [\"dep:image\", \"std\"]\n");
-    }
-    if need_glam {
-        s.push_str("glam = [\"dep:glam\"]\n");
-    }
-    if need_unicode {
-        s.push_str("unicode_segmentation = [\"dep:unicode-segmentation\"]\n");
-    }
-    if need_semver {
-        s.push_str("semver = [\"dep:semver\"]\n");
-    }
-    if need_base64 {
-        s.push_str("base64 = [\"dep:base64\"]\n");
-    }
-    if need_hex {
-        s.push_str("hex = [\"dep:hex\"]\n");
-    }
-    if need_sha2 {
-        s.push_str("sha2 = [\"dep:sha2\"]\n");
-    }
-    if need_crc32 {
-        s.push_str("crc32fast = [\"dep:crc32fast\"]\n");
-    }
-    if need_url {
-        s.push_str("url = [\"dep:url\"]\n");
-    }
-    s.push_str(
-        "\n[dependencies]\noxiscript-rc = { path = \"../oxiscript-rc\", features = [\"no-default-stack\"] }\noxi-bindgen = { path = \"../oxi-bindgen\" }\n",
-    );
-    if need_miniz {
-        s.push_str("miniz_oxide = { version = \"0.8\", default-features = false, features = [\"with-alloc\"], optional = true }\n");
-    }
-    if need_regex {
-        s.push_str("regex = { version = \"1.13\", default-features = false, features = [\"unicode\", \"perf\"], optional = true }\n");
-    }
-    if need_json || need_serde_json_ext {
-        s.push_str("serde_json = { version = \"1\", default-features = false, features = [\"alloc\"], optional = true }\n");
-    }
-    if need_serde_json_ext {
-        s.push_str("serde = { version = \"1\", default-features = false, features = [\"derive\", \"alloc\"], optional = true }\n");
-    }
-    if need_jiff {
-        s.push_str("jiff = { version = \"0.2\", default-features = false, features = [\"alloc\", \"tzdb-bundle-always\"], optional = true }\n");
-    }
-    if need_image {
-        s.push_str("image = { version = \"0.25\", default-features = false, features = [\"png\", \"jpeg\", \"gif\", \"bmp\"], optional = true }\n");
-    }
-    if need_glam {
-        s.push_str("glam = { version = \"0.29\", default-features = false, features = [\"nostd-libm\"], optional = true }\n");
-    }
-    if need_unicode {
-        s.push_str("unicode-segmentation = { version = \"1.13\", optional = true }\n");
-    }
-    if need_semver {
-        s.push_str("semver = { version = \"1.0\", default-features = false, optional = true }\n");
-    }
-    if need_base64 {
-        s.push_str("base64 = { version = \"0.22\", default-features = false, features = [\"alloc\"], optional = true }\n");
-    }
-    if need_hex {
-        s.push_str("hex = { version = \"0.4\", default-features = false, features = [\"alloc\"], optional = true }\n");
-    }
-    if need_sha2 {
-        s.push_str("sha2 = { version = \"0.10\", default-features = false, optional = true }\n");
-    }
-    if need_crc32 {
-        s.push_str("crc32fast = { version = \"1.5\", default-features = false, optional = true }\n");
-    }
-    if need_url {
-        s.push_str("url = { version = \"2.5\", default-features = false, optional = true }\n");
-    }
-    s
 }
 
 fn build_combined_cargo_lock(
@@ -1361,98 +1163,28 @@ fn build_combined_cargo_lock(
     bundled_features: &[String],
     has_inline: bool,
 ) -> Result<String, String> {
-    let ws_pkgs = parse_lock_packages(WORKSPACE_LOCK)?;
+    let bridge_pkgs = parse_lock_packages(RUST_BRIDGE_LOCK)?;
+    let mut bridge_versions_by_name: HashMap<String, Vec<String>> = HashMap::new();
+    for p in &bridge_pkgs {
+        bridge_versions_by_name
+            .entry(p.name.clone())
+            .or_default()
+            .push(p.version.clone());
+    }
+
     let mut registry_pkgs: BTreeMap<(String, String), LockPkg> = BTreeMap::new();
+    let mut vendor_pkgs: Vec<LockPkg> = Vec::new();
+    let mut inline_template_deps: Vec<String> = Vec::new();
 
-    let has = |feat: &str| bundled_features.iter().any(|b| b == feat);
-    let mut roots: Vec<&str> = vec!["dlmalloc", "proc-macro2", "quote", "syn 2.0.119"];
-    let mut rtb_deps = vec!["oxi-bindgen".to_string(), "oxiscript-rc".to_string()];
-    if has("miniz") || has("miniz_oxide") {
-        roots.push("miniz_oxide 0.8.9");
-        rtb_deps.push("miniz_oxide 0.8.9".to_string());
-    }
-    if has("regex") {
-        roots.push("regex");
-        rtb_deps.push("regex".to_string());
-    }
-    if has("json") || has("serde_json") {
-        roots.push("serde_json");
-        rtb_deps.push("serde_json".to_string());
-    }
-    if has("serde_json") {
-        roots.push("serde");
-        rtb_deps.push("serde".to_string());
-    }
-    if has("jiff") {
-        roots.push("jiff");
-        rtb_deps.push("jiff".to_string());
-    }
-    if has("image") {
-        roots.push("image");
-        rtb_deps.push("image".to_string());
-    }
-    if has("glam") {
-        roots.push("glam");
-        rtb_deps.push("glam".to_string());
-    }
-    if has("unicode_segmentation") {
-        roots.push("unicode-segmentation");
-        rtb_deps.push("unicode-segmentation".to_string());
-    }
-    if has("semver") {
-        roots.push("semver");
-        rtb_deps.push("semver".to_string());
-    }
-    if has("base64") {
-        roots.push("base64 0.22.1");
-        rtb_deps.push("base64 0.22.1".to_string());
-    }
-    if has("hex") {
-        roots.push("hex");
-        rtb_deps.push("hex".to_string());
-    }
-    if has("sha2") {
-        roots.push("sha2 0.10.9");
-        rtb_deps.push("sha2 0.10.9".to_string());
-    }
-    if has("crc32fast") {
-        roots.push("crc32fast");
-        rtb_deps.push("crc32fast".to_string());
-    }
-    if has("url") {
-        roots.push("url");
-        rtb_deps.push("url".to_string());
-    }
-
-    collect_ws_closure(&ws_pkgs, &roots, &mut registry_pkgs);
-    if !has("image") {
-        if let Some(m) = registry_pkgs.get_mut(&("miniz_oxide".to_string(), "0.8.9".to_string())) {
-            m.dependencies.retain(|d| !d.starts_with("simd-adler32"));
+    for mut p in bridge_pkgs {
+        qualify_unqualified_deps(&mut p.dependencies, &bridge_versions_by_name);
+        if p.source.is_some() {
+            registry_pkgs.insert((p.name.clone(), p.version.clone()), p);
+        } else if p.name == "oxiscript-inline-rust" {
+            inline_template_deps = p.dependencies;
+        } else if p.name != "oxiscript-user-bridge" {
+            vendor_pkgs.push(p);
         }
-    }
-    if !has("serde_json") {
-        for ((name, _), pkg) in &mut registry_pkgs {
-            if name == "serde" || name == "serde_core" {
-                pkg.dependencies.retain(|d| !d.starts_with("serde_derive"));
-            }
-        }
-        if let Some(u) = registry_pkgs.values_mut().find(|p| p.name == "url") {
-            u.dependencies.retain(|d| !d.starts_with("serde"));
-        }
-        if let Some(sv) = registry_pkgs.values_mut().find(|p| p.name == "smallvec") {
-            sv.dependencies.retain(|d| !d.starts_with("serde"));
-        }
-    }
-    if let Some(img) = registry_pkgs.values_mut().find(|p| p.name == "image") {
-        img.dependencies.retain(|d| {
-            !matches!(
-                d.split_once(' ').map_or(d.as_str(), |(n, _)| n),
-                "exr" | "image-webp" | "qoi" | "ravif" | "rayon" | "tiff"
-            )
-        });
-    }
-    if let Some(f2) = registry_pkgs.values_mut().find(|p| p.name == "flate2") {
-        f2.dependencies.retain(|d| !d.starts_with("zlib-rs"));
     }
 
     let mut local_pkg_entries = Vec::new();
@@ -1466,37 +1198,14 @@ fn build_combined_cargo_lock(
                 .push(p.version.clone());
         }
         for mut p in lp {
+            qualify_unqualified_deps(&mut p.dependencies, &local_versions_by_name);
             if p.source.is_some() {
-                // Qualify unqualified deps if multiple versions might appear after merge
-                for d in &mut p.dependencies {
-                    if !d.contains(' ') {
-                        if let Some(vs) = local_versions_by_name.get(d) {
-                            if vs.len() == 1 {
-                                *d = format!("{d} {}", vs[0]);
-                            }
-                        }
-                    }
-                }
+                // Keep Cargo-resolved bridge entries immutable so a local crate enabling an
+                // incompatible feature/version on a shared crate is caught by `--locked` cleanly.
                 registry_pkgs
                     .entry((p.name.clone(), p.version.clone()))
-                    .and_modify(|existing| {
-                        for d in &p.dependencies {
-                            if !existing.dependencies.contains(d) {
-                                existing.dependencies.push(d.clone());
-                            }
-                        }
-                    })
                     .or_insert(p);
             } else if p.name == lc.pkg_name {
-                for d in &mut p.dependencies {
-                    if !d.contains(' ') {
-                        if let Some(vs) = local_versions_by_name.get(d) {
-                            if vs.len() == 1 {
-                                *d = format!("{d} {}", vs[0]);
-                            }
-                        }
-                    }
-                }
                 local_pkg_entries.push(p);
             } else {
                 return Err(format!(
@@ -1507,114 +1216,29 @@ fn build_combined_cargo_lock(
         }
     }
 
-    // Prune any registry packages no longer reachable.
-    let mut active_registry: BTreeMap<(String, String), LockPkg> = BTreeMap::new();
-    let mut stack: Vec<String> = roots.iter().map(|s| (*s).to_string()).collect();
-    for lc in &local_pkg_entries {
-        stack.extend(lc.dependencies.iter().cloned());
-    }
-    let mut by_name: HashMap<String, Vec<LockPkg>> = HashMap::new();
-    for p in registry_pkgs.into_values() {
-        by_name.entry(p.name.clone()).or_default().push(p);
-    }
-    let mut visited: BTreeSet<(String, String)> = BTreeSet::new();
-    while let Some(spec) = stack.pop() {
-        let (name, ver_opt) = spec.split_once(' ').map_or((spec.as_str(), None), |(n, v)| (n, Some(v)));
-        let Some(cands) = by_name.get(name) else {
-            continue;
-        };
-        for p in cands {
-            if let Some(v) = ver_opt {
-                if p.version != v {
-                    continue;
-                }
-            }
-            if !visited.insert((p.name.clone(), p.version.clone())) {
-                continue;
-            }
-            active_registry.insert((p.name.clone(), p.version.clone()), p.clone());
-            for d in &p.dependencies {
-                stack.push(d.clone());
-            }
-            if ver_opt.is_none() {
-                break;
-            }
-        }
-    }
-
-    let mut all_pkgs: Vec<LockPkg> = active_registry.into_values().collect();
+    let mut all_pkgs: Vec<LockPkg> = registry_pkgs.into_values().collect();
+    all_pkgs.extend(vendor_pkgs);
     all_pkgs.extend(local_pkg_entries);
 
-    all_pkgs.push(LockPkg {
-        name: "oxi-bindgen-schema".to_string(),
-        version: "0.0.70".to_string(),
-        source: None,
-        checksum: None,
-        dependencies: vec!["proc-macro2".to_string(), "syn 2.0.119".to_string()],
-    });
-    all_pkgs.push(LockPkg {
-        name: "oxi-bindgen-macros".to_string(),
-        version: "0.0.70".to_string(),
-        source: None,
-        checksum: None,
-        dependencies: vec![
-            "oxi-bindgen-schema".to_string(),
-            "proc-macro2".to_string(),
-            "quote".to_string(),
-            "syn 2.0.119".to_string(),
-        ],
-    });
-    all_pkgs.push(LockPkg {
-        name: "oxi-bindgen".to_string(),
-        version: "0.0.70".to_string(),
-        source: None,
-        checksum: None,
-        dependencies: vec![
-            "oxi-bindgen-macros".to_string(),
-            "oxi-bindgen-schema".to_string(),
-        ],
-    });
-    all_pkgs.push(LockPkg {
-        name: "oxiscript-rc".to_string(),
-        version: "0.0.70".to_string(),
-        source: None,
-        checksum: None,
-        dependencies: vec!["dlmalloc".to_string()],
-    });
-    all_pkgs.push(LockPkg {
-        name: "oxiscript-rtbridge".to_string(),
-        version: "0.0.70".to_string(),
-        source: None,
-        checksum: None,
-        dependencies: rtb_deps,
-    });
-
     if has_inline {
-        let mut inline_deps: Vec<String> = local_crates
-            .iter()
-            .map(|lc| lc.pkg_name.clone())
-            .collect();
+        let mut wanted_inline_names: BTreeSet<&str> = BTreeSet::new();
         for b in bundled_features {
-            match b.as_str() {
-                "miniz" | "miniz_oxide" => inline_deps.push("miniz_oxide 0.8.9".to_string()),
-                "regex" => inline_deps.push("regex".to_string()),
-                "json" => inline_deps.push("serde_json".to_string()),
-                "serde_json" => {
-                    inline_deps.push("serde_json".to_string());
-                    inline_deps.push("serde".to_string());
+            if let Some(def) = find_bundled(b) {
+                for &pkg_name in def.lock_pkg_names {
+                    wanted_inline_names.insert(pkg_name);
                 }
-                "jiff" => inline_deps.push("jiff".to_string()),
-                "image" => inline_deps.push("image".to_string()),
-                "glam" => inline_deps.push("glam".to_string()),
-                "unicode_segmentation" => inline_deps.push("unicode-segmentation".to_string()),
-                "semver" => inline_deps.push("semver".to_string()),
-                "base64" => inline_deps.push("base64 0.22.1".to_string()),
-                "hex" => inline_deps.push("hex".to_string()),
-                "sha2" => inline_deps.push("sha2 0.10.9".to_string()),
-                "crc32fast" => inline_deps.push("crc32fast".to_string()),
-                "url" => inline_deps.push("url".to_string()),
-                _ => {}
             }
+        }
+        let mut inline_deps: Vec<String> = inline_template_deps
+            .iter()
+            .filter(|d| {
+                let name = d.split_once(' ').map_or(d.as_str(), |(n, _)| n);
+                wanted_inline_names.contains(name)
+            })
+            .cloned()
+            .collect();
+        for lc in local_crates {
+            inline_deps.push(format!("{} {}", lc.pkg_name, lc.audit.pkg_version));
         }
         inline_deps.sort();
         inline_deps.dedup();
@@ -1629,7 +1253,7 @@ fn build_combined_cargo_lock(
 
     let mut bridge_deps: Vec<String> = local_crates
         .iter()
-        .map(|lc| lc.pkg_name.clone())
+        .map(|lc| format!("{} {}", lc.pkg_name, lc.audit.pkg_version))
         .collect();
     bridge_deps.push("oxiscript-rc".to_string());
     bridge_deps.push("oxiscript-rtbridge".to_string());
@@ -1646,7 +1270,7 @@ fn build_combined_cargo_lock(
         dependencies: bridge_deps,
     });
 
-    // Count versions per package name; strip `"name ver"` to `"name"` when unambiguous
+    // Count versions per package name; strip `"name ver"` to `"name"` when unambiguous.
     let mut version_count: HashMap<String, usize> = HashMap::new();
     for p in &all_pkgs {
         *version_count.entry(p.name.clone()).or_insert(0) += 1;
@@ -1899,18 +1523,6 @@ fn generate_inline_crate_src(
     (src, map)
 }
 
-/// The working directory of every `cargo` the toolchain starts (BA-8N3-04). Cargo reads
-/// `.cargo/config.toml` from the working directory and all its parents, so the project directory
-/// (whose config could set `build.rustc-wrapper`, `build.rustc`, `[source]` replacement or `[env]`)
-/// and a shared temporary directory (`/tmp/.cargo/config.toml`, writable by any local user) must
-/// never be it. The home directory's parents are system directories; its own `.cargo` is the user's.
-fn cargo_cwd() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|h| h.is_absolute() && h.is_dir())
-        .unwrap_or_else(|| PathBuf::from("/"))
-}
-
 /// The effective user id, without a libc dependency: the owner of a file this process creates.
 #[cfg(unix)]
 fn current_uid(base: &Path) -> Result<u32, String> {
@@ -1972,61 +1584,6 @@ pub(crate) fn rust_cache_root() -> Result<PathBuf, String> {
     }
 }
 
-fn materialize_vendor(vendor_dir: &Path, bundled_features: &[String]) -> Result<(), String> {
-    let rc_dir = vendor_dir.join("oxiscript-rc");
-    write_if_changed(&rc_dir.join("Cargo.toml"), &strip_dev_deps(RC_CARGO_TOML))?;
-    write_if_changed(&rc_dir.join("build.rs"), RC_BUILD_RS)?;
-    write_if_changed(&rc_dir.join("src/lib.rs"), RC_LIB_RS)?;
-    write_if_changed(&rc_dir.join("src/heap.rs"), RC_HEAP_RS)?;
-    write_if_changed(&rc_dir.join("src/rt.rs"), RC_RT_RS)?;
-    write_if_changed(&rc_dir.join("src/sim.rs"), RC_SIM_RS)?;
-    write_if_changed(&rc_dir.join("src/testkit.rs"), RC_TESTKIT_RS)?;
-    write_if_changed(&rc_dir.join("src/wasm.rs"), RC_WASM_RS)?;
-
-    let rtb_dir = vendor_dir.join("oxiscript-rtbridge");
-    write_if_changed(&rtb_dir.join("Cargo.toml"), &build_rtbridge_cargo_toml(bundled_features))?;
-    write_if_changed(&rtb_dir.join("build.rs"), RTB_BUILD_RS)?;
-    write_if_changed(&rtb_dir.join("src/lib.rs"), RTB_LIB_RS)?;
-    write_if_changed(&rtb_dir.join("src/glue.rs"), RTB_GLUE_RS)?;
-    write_if_changed(&rtb_dir.join("src/json.rs"), RTB_JSON_RS)?;
-    write_if_changed(&rtb_dir.join("src/miniz.rs"), RTB_MINIZ_RS)?;
-    write_if_changed(&rtb_dir.join("src/rx.rs"), RTB_RX_RS)?;
-    write_if_changed(&rtb_dir.join("src/selftest.rs"), RTB_SELFTEST_RS)?;
-    write_if_changed(&rtb_dir.join("src/serde_json_mod.rs"), RTB_SERDE_JSON_RS)?;
-    write_if_changed(&rtb_dir.join("src/jiff_mod.rs"), RTB_JIFF_RS)?;
-    write_if_changed(&rtb_dir.join("src/image_mod.rs"), RTB_IMAGE_RS)?;
-    write_if_changed(&rtb_dir.join("src/glam_mod.rs"), RTB_GLAM_RS)?;
-    write_if_changed(&rtb_dir.join("src/unicode_seg_mod.rs"), RTB_UNICODE_SEG_RS)?;
-    write_if_changed(&rtb_dir.join("src/semver_mod.rs"), RTB_SEMVER_RS)?;
-    write_if_changed(&rtb_dir.join("src/base64_mod.rs"), RTB_BASE64_RS)?;
-    write_if_changed(&rtb_dir.join("src/hex_mod.rs"), RTB_HEX_RS)?;
-    write_if_changed(&rtb_dir.join("src/sha2_mod.rs"), RTB_SHA2_RS)?;
-    write_if_changed(&rtb_dir.join("src/crc32_mod.rs"), RTB_CRC32_RS)?;
-    write_if_changed(&rtb_dir.join("src/url_mod.rs"), RTB_URL_RS)?;
-    write_if_changed(&rtb_dir.join("src/oxi_algo_mod.rs"), RTB_OXI_ALGO_RS)?;
-
-    let bindgen_dir = vendor_dir.join("oxi-bindgen");
-    write_if_changed(&bindgen_dir.join("Cargo.toml"), BG_CARGO_TOML)?;
-    write_if_changed(&bindgen_dir.join("src/lib.rs"), BG_LIB_RS)?;
-    write_if_changed(&bindgen_dir.join("src/alloc_glue.rs"), BG_ALLOC_GLUE_RS)?;
-    write_if_changed(&bindgen_dir.join("src/callback.rs"), BG_CALLBACK_RS)?;
-    write_if_changed(&bindgen_dir.join("src/cap.rs"), BG_CAP_RS)?;
-    write_if_changed(&bindgen_dir.join("src/handle.rs"), BG_HANDLE_RS)?;
-    write_if_changed(&bindgen_dir.join("src/meta.rs"), BG_META_RS)?;
-    write_if_changed(&bindgen_dir.join("src/rt.rs"), BG_RT_RS)?;
-    write_if_changed(&bindgen_dir.join("src/wire.rs"), BG_WIRE_RS)?;
-
-    let macros_dir = vendor_dir.join("oxi-bindgen-macros");
-    write_if_changed(&macros_dir.join("Cargo.toml"), BGM_CARGO_TOML)?;
-    write_if_changed(&macros_dir.join("src/lib.rs"), BGM_LIB_RS)?;
-    write_if_changed(&macros_dir.join("src/gen.rs"), BGM_GEN_RS)?;
-
-    let schema_dir = vendor_dir.join("oxi-bindgen-schema");
-    write_if_changed(&schema_dir.join("Cargo.toml"), BGS_CARGO_TOML)?;
-    write_if_changed(&schema_dir.join("src/lib.rs"), BGS_LIB_RS)?;
-    Ok(())
-}
-
 pub type CustomBuildResult =
     Result<(Option<CustomRuntime>, HashMap<String, String>), (Vec<Diag>, HashMap<String, String>)>;
 
@@ -2059,7 +1616,7 @@ pub fn check_or_build(
 
     let has_inline = !inline_fns.is_empty();
     let bundled_key = bundled_features.join(",");
-    let mut hash_inputs: Vec<&[u8]> = vec![bundled_key.as_bytes()];
+    let mut hash_inputs: Vec<&[u8]> = vec![bundled_key.as_bytes(), RUST_BRIDGE_LOCK.as_bytes()];
     for lc in local_crates {
         hash_inputs.push(lc.spec.as_bytes());
         hash_inputs.push(lc.cargo_toml.as_bytes());
@@ -2103,46 +1660,20 @@ pub fn check_or_build(
         .lock()
         .map_err(|e| wrap_err(format!("cannot lock `{}`: {e}", lock_path.display())))?;
 
-    materialize_vendor(&ws_dir.join("vendor"), bundled_features).map_err(wrap_err)?;
+    materialize_vendor(&ws_dir.join("vendor")).map_err(wrap_err)?;
+
+    let local_dep_paths: Vec<(String, String)> = local_crates
+        .iter()
+        .map(|lc| (lc.pkg_name.clone(), lc.dir.slash()))
+        .collect();
+    let local_deps: Vec<(&str, &str)> = local_dep_paths
+        .iter()
+        .map(|(n, p)| (n.as_str(), p.as_str()))
+        .collect();
 
     let (_inline_src, inline_map) = if has_inline {
         let (src, map) = generate_inline_crate_src(inline_fns);
-        let mut inline_cargo = String::from(
-            "[package]\nname = \"oxiscript-inline-rust\"\nversion = \"0.0.1\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\n",
-        );
-        // BA-8N3-12: `json` + `serde_json` (or `miniz` + `miniz_oxide`) name the same dependency; one line each
-        let mut inline_deps: Vec<&str> = Vec::new();
-        for b in bundled_features {
-            match b.as_str() {
-                "miniz" | "miniz_oxide" => inline_deps.push("miniz_oxide = { version = \"0.8\", default-features = false, features = [\"with-alloc\"] }\n"),
-                "regex" => inline_deps.push("regex = { version = \"1.13\", default-features = false, features = [\"unicode\", \"perf\"] }\n"),
-                "json" => inline_deps.push("serde_json = { version = \"1\", default-features = false, features = [\"alloc\"] }\n"),
-                "serde_json" => {
-                    inline_deps.push("serde_json = { version = \"1\", default-features = false, features = [\"alloc\"] }\n");
-                    inline_deps.push("serde = { version = \"1\", default-features = false, features = [\"derive\", \"alloc\"] }\n");
-                }
-                "jiff" => inline_deps.push("jiff = { version = \"0.2\", default-features = false, features = [\"alloc\", \"tzdb-bundle-always\"] }\n"),
-                "image" => inline_deps.push("image = { version = \"0.25\", default-features = false, features = [\"png\", \"jpeg\", \"gif\", \"bmp\"] }\n"),
-                "glam" => inline_deps.push("glam = { version = \"0.29\", default-features = false, features = [\"nostd-libm\"] }\n"),
-                "unicode_segmentation" => inline_deps.push("unicode-segmentation = \"1.13\"\n"),
-                "semver" => inline_deps.push("semver = { version = \"1.0\", default-features = false }\n"),
-                "base64" => inline_deps.push("base64 = { version = \"0.22\", default-features = false, features = [\"alloc\"] }\n"),
-                "hex" => inline_deps.push("hex = { version = \"0.4\", default-features = false, features = [\"alloc\"] }\n"),
-                "sha2" => inline_deps.push("sha2 = { version = \"0.10\", default-features = false }\n"),
-                "crc32fast" => inline_deps.push("crc32fast = { version = \"1.5\", default-features = false }\n"),
-                "url" => inline_deps.push("url = { version = \"2.5\", default-features = false }\n"),
-                _ => {}
-            }
-        }
-        inline_deps.sort_unstable();
-        inline_deps.dedup();
-        for line in inline_deps {
-            inline_cargo.push_str(line);
-        }
-        for lc in local_crates {
-            let p_slash = lc.dir.slash();
-            let _ = writeln!(inline_cargo, "{} = {{ path = {:?} }}", lc.pkg_name, p_slash);
-        }
+        let inline_cargo = inline_cargo_toml(bundled_features, &local_deps);
         write_if_changed(&ws_dir.join("inline/Cargo.toml"), &inline_cargo).map_err(wrap_err)?;
         write_if_changed(&ws_dir.join("inline/src/lib.rs"), &src).map_err(wrap_err)?;
         (Some(src), map)
@@ -2151,38 +1682,7 @@ pub fn check_or_build(
     };
 
     // Bridge cdylib crate (`oxiscript-user-bridge`)
-    let mut rtb_feats: Vec<&str> = vec!["\"std-bridge\""];
-    for b in bundled_features {
-        match b.as_str() {
-            "miniz" | "miniz_oxide" => rtb_feats.push("\"miniz\""),
-            "regex" => rtb_feats.push("\"regex\""),
-            "json" => rtb_feats.push("\"json\""),
-            "serde_json" => rtb_feats.push("\"serde_json_ext\""),
-            "jiff" => rtb_feats.push("\"jiff\""),
-            "image" => rtb_feats.push("\"image\""),
-            "glam" => rtb_feats.push("\"glam\""),
-            "unicode_segmentation" => rtb_feats.push("\"unicode_segmentation\""),
-            "semver" => rtb_feats.push("\"semver\""),
-            "base64" => rtb_feats.push("\"base64\""),
-            "hex" => rtb_feats.push("\"hex\""),
-            "sha2" => rtb_feats.push("\"sha2\""),
-            "crc32fast" => rtb_feats.push("\"crc32fast\""),
-            "url" => rtb_feats.push("\"url\""),
-            "oxi_algo" => rtb_feats.push("\"oxi_algo\""),
-            _ => {}
-        }
-    }
-    let mut bridge_cargo = format!(
-        "[package]\nname = \"oxiscript-user-bridge\"\nversion = \"0.0.1\"\nedition = \"2021\"\npublish = false\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\noxiscript-rc = {{ path = \"../vendor/oxiscript-rc\", features = [\"no-default-stack\", \"no-panic-handler\"] }}\noxiscript-rtbridge = {{ path = \"../vendor/oxiscript-rtbridge\", features = [{}] }}\n",
-        rtb_feats.join(", ")
-    );
-    if has_inline {
-        bridge_cargo.push_str("oxiscript-inline-rust = { path = \"../inline\" }\n");
-    }
-    for lc in local_crates {
-        let p_slash = lc.dir.slash();
-        let _ = writeln!(bridge_cargo, "{} = {{ path = {:?} }}", lc.pkg_name, p_slash);
-    }
+    let bridge_cargo = bridge_cargo_toml(bundled_features, has_inline, &local_deps);
     write_if_changed(&ws_dir.join("bridge/Cargo.toml"), &bridge_cargo).map_err(wrap_err)?;
     write_if_changed(
         &ws_dir.join("bridge/build.rs"),
@@ -2217,21 +1717,7 @@ pub fn check_or_build(
     }
     write_if_changed(&ws_dir.join("bridge/src/lib.rs"), &bridge_lib).map_err(wrap_err)?;
 
-    let mut members = vec![
-        "\"bridge\"",
-        "\"vendor/oxiscript-rc\"",
-        "\"vendor/oxiscript-rtbridge\"",
-        "\"vendor/oxi-bindgen\"",
-        "\"vendor/oxi-bindgen-macros\"",
-        "\"vendor/oxi-bindgen-schema\"",
-    ];
-    if has_inline {
-        members.push("\"inline\"");
-    }
-    let root_toml = format!(
-        "[workspace]\nresolver = \"2\"\nmembers = [{}]\n\n[profile.release]\nopt-level = \"s\"\nlto = false\n",
-        members.join(", ")
-    );
+    let root_toml = workspace_cargo_toml(has_inline);
     write_if_changed(&ws_dir.join("Cargo.toml"), &root_toml).map_err(wrap_err)?;
 
     let combined_lock =
@@ -2587,7 +2073,8 @@ fn parse_cargo_error_output(
                 .or_else(|| oxs_sources.keys().next())
                 .cloned()
                 .unwrap_or_else(|| "main.oxs".to_string());
-            diags.push(simple_diag(&fallback, format!("Rust build failed: {stderr_str}")));
+            let msg = format_cargo_stderr_diagnostic(&stderr_str, local_crates);
+            diags.push(simple_diag(&fallback, msg));
         }
     }
     diags
@@ -2836,4 +2323,120 @@ pub fn notice_line_for_local_crate(lc: &LocalCrateSpec) -> String {
         "rust:{} = {} v{} ({deps}; {build_note}; {pm_note}; {unsafe_note})",
         lc.spec, lc.audit.pkg_name, lc.audit.pkg_version
     )
+}
+
+fn format_cargo_stderr_diagnostic(stderr_str: &str, local_crates: &[LocalCrateSpec]) -> String {
+    let is_lock_or_offline = stderr_str.contains("cannot update the lock file")
+        || stderr_str.contains("--locked")
+        || stderr_str.contains("--offline")
+        || stderr_str.contains("no matching package named")
+        || stderr_str.contains("failed to select a version")
+        || stderr_str.contains("failed to load source for dependency");
+    if !is_lock_or_offline {
+        return format!("Rust build failed: {stderr_str}");
+    }
+    // Drop Cargo's generic advice to remove `--locked`: OxiScript builds strictly offline and locked.
+    let cleaned_lines: Vec<&str> = stderr_str
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("help: to generate the lock file without accessing the network"))
+        .collect();
+    let reason = cleaned_lines.join("\n");
+    if local_crates.is_empty() {
+        return format!(
+            "Rust bridge build failed in offline `--locked --offline` mode (no network access is performed): {reason}\n\
+             hint: if bundled crate dependencies changed, refresh `oxiscript/oxiscript-cli/rust-bridge.lock` with `cargo run -p oxiscript-cli --example sync_rust_bridge_lock`."
+        );
+    }
+    let specs: Vec<&str> = local_crates.iter().map(|c| c.spec.as_str()).collect();
+    format!(
+        "local Rust crate(s) ({}) need a dependency or feature set that does not match OxiScript's embedded bridge lockfile or offline Cargo cache (`--locked --offline`, no network access is performed): {reason}\n\
+         hint: ensure each local crate's `Cargo.lock` is up to date (`cargo generate-lockfile`), fetch its dependencies offline (`cargo fetch --locked --target wasm32-unknown-unknown` inside the crate directory), and keep shared dependencies/features compatible with the embedded `rust-bridge.lock` (or depend only on `core`/`std` and bundled crates).",
+        specs.join(", ")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rust_bridge_lock_matches_workspace_lock_for_all_bundled_crates() {
+        let bridge_pkgs = parse_lock_packages(RUST_BRIDGE_LOCK).expect("parse rust-bridge.lock");
+        let ws_lock = fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
+        )
+        .expect("read workspace Cargo.lock");
+        let ws_pkgs = parse_lock_packages(&ws_lock).expect("parse workspace Cargo.lock");
+
+        let mut ws_by_key: HashMap<(&str, &str), &LockPkg> = HashMap::new();
+        for p in &ws_pkgs {
+            if p.source.is_some() {
+                ws_by_key.insert((p.name.as_str(), p.version.as_str()), p);
+            }
+        }
+
+        // Every registry package in rust-bridge.lock must match the workspace Cargo.lock
+        // (same version and checksum, so CI offline caches match).
+        let mut bridge_reg_count = 0usize;
+        for p in &bridge_pkgs {
+            if p.source.is_none() {
+                continue;
+            }
+            bridge_reg_count += 1;
+            let ws_p = ws_by_key.get(&(p.name.as_str(), p.version.as_str())).unwrap_or_else(|| {
+                panic!(
+                    "rust-bridge.lock package `{} {}` is missing from workspace Cargo.lock; refresh with `cargo run -p oxiscript-cli --example sync_rust_bridge_lock`",
+                    p.name, p.version
+                )
+            });
+            assert_eq!(
+                p.checksum, ws_p.checksum,
+                "checksum mismatch for `{} {}` between rust-bridge.lock and Cargo.lock; refresh with `cargo run -p oxiscript-cli --example sync_rust_bridge_lock`",
+                p.name, p.version
+            );
+        }
+        assert!(bridge_reg_count > 30, "unexpectedly few registry packages in rust-bridge.lock");
+
+        // All 14 external bundled crates must be present in oxiscript-inline-rust and oxiscript-rtbridge.
+        let inline_pkg = bridge_pkgs
+            .iter()
+            .find(|p| p.name == "oxiscript-inline-rust")
+            .expect("oxiscript-inline-rust missing from rust-bridge.lock");
+        let rtb_pkg = bridge_pkgs
+            .iter()
+            .find(|p| p.name == "oxiscript-rtbridge")
+            .expect("oxiscript-rtbridge missing from rust-bridge.lock");
+        for b in crate::rust_bridge_tpl::BUNDLED_CRATES {
+            for &dep in b.lock_pkg_names {
+                assert!(
+                    inline_pkg.dependencies.iter().any(|d| d.split(' ').next() == Some(dep)),
+                    "oxiscript-inline-rust in rust-bridge.lock is missing `{dep}` (refresh with `cargo run -p oxiscript-cli --example sync_rust_bridge_lock`)"
+                );
+                assert!(
+                    rtb_pkg.dependencies.iter().any(|d| d.split(' ').next() == Some(dep)),
+                    "oxiscript-rtbridge in rust-bridge.lock is missing `{dep}` (refresh with `cargo run -p oxiscript-cli --example sync_rust_bridge_lock`)"
+                );
+            }
+        }
+
+        // Vendor crate versions in rust-bridge.lock must match current Cargo.toml versions.
+        let cli_ver = env!("CARGO_PKG_VERSION");
+        for vendor in [
+            "oxiscript-rc",
+            "oxiscript-rtbridge",
+            "oxi-bindgen",
+            "oxi-bindgen-macros",
+            "oxi-bindgen-schema",
+        ] {
+            let vp = bridge_pkgs
+                .iter()
+                .find(|p| p.name == vendor)
+                .unwrap_or_else(|| panic!("{vendor} missing from rust-bridge.lock"));
+            assert_eq!(
+                vp.version, cli_ver,
+                "{vendor} version in rust-bridge.lock ({}) != workspace version ({cli_ver}); refresh with `cargo run -p oxiscript-cli --example sync_rust_bridge_lock`",
+                vp.version
+            );
+        }
+    }
 }
