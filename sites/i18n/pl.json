@@ -671,6 +671,8 @@
               "Biblioteka standardowa napisana w samym OxiScript: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, a od 0.0.6 także `std/date`, `std/csv`, `std/json`, `std/regex` (czas liniowy, więc żaden wzorzec nie zawiesi programu), `std/encoding` (base64, hex, UTF-16), `std/random` (z ziarnem, te same liczby na każdym celu) i `std/js` (pomoce do przenoszenia kodu z JavaScriptu). Interfejsy możliwości hosta (`log`, `state`) importuje się przez moduły `host:`.",
               "**Porównywanie struktur (0.0.6).** `struct Point implements Eq` sprawia, że kompilator sam pisze porównanie pole po polu, więc `a === b` działa dla tego typu; dla innych struktur `===` nadal jest błędem, więc koszt głębokiego porównania widać w typie.",
               "**Prawa jako testy (0.0.6).** `oxi test` uruchamia każde `law` jako test własności: sam wymyśla dane, także brzegowe (zero, MIN/MAX, NaN, pusty tekst, wielobajtowy UTF-8), i upraszcza błąd do najmniejszego kontrprzykładu. Na razie z wiersza poleceń, jeszcze nie w placu zabaw.",
+              "**Pliki, procesy i sieć (0.0.70).** Programy uruchamiane przez `oxi run` mogą czytać i zapisywać pliki w katalogu, który wskażesz (`--allow-fs`), uruchamiać programy z podanej listy (`--allow-proc`) oraz łączyć się z adresami i nasłuchiwać na nich, jeśli na to pozwolisz (`--allow-net`, `--allow-listen`); domyślnie nic nie jest przyznane, a plac zabaw i strony OxiUI nigdy tego nie dostają.",
+              "**Szybszy kod natywny (0.0.70).** Cztery zmiany w kompilatorze (flagi budowania C, mniej liczenia referencji w kodzie klas, graf typów, kursory w pętlach, które tylko czytają listę) przyspieszają kod natywny średnio o około 28% w 27 testach (iloczyn czterech pomiarów przed i po), mierzone przed i po na jednej maszynie; test List jest ponad 10 razy szybszy niż w 0.0.6.",
               "**Uruchamianie programów.** Uruchom kompiluje program i uruchamia go w przeglądarce, w osobnym wątku, z limitem instrukcji (paliwa) i limitem czasu 5 sekund; dostępne są `log`, `state` i `canvas` (`state` żyje w pamięci przez jedno uruchomienie; program importujący `host:canvas` rysuje na płótnie pod wynikiem). Wynik pojawia się, gdy program się zatrzyma.",
               "**Rysowanie.** `host:canvas` daje programom małe płótno 2D rysowane jednym rasteryzerem na samych liczbach całkowitych, więc ten sam program daje ten sam obraz. Plac zabaw ma żółwia, odbijającą się piłkę i Ponga, który gra sam ze sobą.",
               "**Prośba o zasoby.** Program może zapisać, ile paliwa i pamięci potrzebuje (`@limits` na `main` albo `[limits]` w `oxi.toml`); decyduje ten, kto go uruchamia. Plac zabaw zachowuje własne limity i odrzuca większą prośbę."
@@ -941,6 +943,18 @@
           {
             "t": "code",
             "oxs": "regex"
+          },
+          {
+            "t": "h2",
+            "x": "Przepełnienie i zawijanie"
+          },
+          {
+            "t": "p",
+            "x": "Zwykłe `+ - *` zatrzymują program, gdy wynik nie mieści się w typie, zamiast po cichu dać złą liczbę. Kod, który liczy na przekręcenie licznika, jak `rand()` ze standardu C albo sumy kontrolne i generatory ze starych czasopism, mówi to wprost przez `+% -% *%`; `+| -| *|` zatrzymują się na granicy typu. W C i BASIC-u zawijanie było domyślne; tu zapisujesz je tam, gdzie go chcesz."
+          },
+          {
+            "t": "code",
+            "oxs": "overflow"
           },
           {
             "t": "links",

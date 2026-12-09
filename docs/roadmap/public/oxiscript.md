@@ -54,7 +54,7 @@ Stages: 8.S1, 8.S1b, 8.N, 8.Dom
 
 ### Parallel computing and graphics cards
 Using SIMD (one instruction on several numbers at once), several cores and the GPU.
-Stages: 8.3a, 8.3b, 8.3c, 8.3d, 8.3e, 8.3f, 8.4a, 8.4, 8.Direct
+Stages: 8.3a, 8.3b, 8.3c, 8.3d, 8.3e, 8.3f, 8.4a, 8.4, 8.Capsule, 8.Direct
 
 ### Running on small devices
 Putting OxiScript on cheap boards with little memory.
@@ -136,6 +136,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.OB | Agent usability benchmark | A test that measures how well AI agents write correct OxiScript, with results published only after they are frozen. |
 | 8.4a | Async design | A written design for asynchronous programming, before the compiler's internals harden around it. |
 | 8.4 | Concurrency | Tasks and isolated workers that run in parallel and send each other messages. |
+| 8.Capsule | OxiCapsule | Code in any language (C, Rust, Zig, Lua, JavaScript, Python) sealed in a capsule with its own memory, talking to the program only through channels and only with the permissions it is given. |
 | 8.5 | Safety profile | Stronger checks and a package of evidence for software where mistakes are costly. |
 | 8.6 | Exception support in WebAssembly | An optional use of WebAssembly's own exception feature for libraries that need it, while keeping the Result type. |
 | 8.Dom | Browser page access | Optional, controlled access to the browser's page structure for browser-native apps. |

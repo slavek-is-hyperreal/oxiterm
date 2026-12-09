@@ -1,0 +1,332 @@
+// The "counter" App Server, written in OxiScript (stage 8.IO slice 2).
+//
+// An OxiTerm page posts every `event-htmx` action to the App Server (docs/app-server-guide.md,
+// POST /events with `Authorization: Bearer <token>`); the server answers with a state patch.
+// This one keeps a counter per session and understands three actions, which a page binds like
+//
+//   <text bind-state="counter">0</text>
+//   <box event-htmx="counter_inc"><text>+</text></box>
+//
+//   counter_inc, counter_dec, counter_reset   -> {"counter": N}
+//   counter_shutdown                          -> {"counter": N} and the server stops (a demo
+//                                                needs an end; a real server would not have it)
+//   anything else                             -> 204 No Content (an unknown action is not an error)
+//
+// It only runs with grants from the operator, never from the program:
+//
+//   oxi run examples/oxs-counter-server.oxs --fuel 2000000000 \
+//       --allow-listen=127.0.0.1:3000 --allow-fs=secrets=./secrets:ro
+//
+// `secrets/app-token` holds the shared secret (the OXITERM_APP_TOKEN of the OxiTerm server).
+// Point OxiTerm at it with OXITERM_APP_SERVER=http://127.0.0.1:3000/events. The program cannot
+// choose its port, cannot read anything but the token file and cannot connect anywhere.
+import { Log } from "host:log";
+import { Net, Listener, Conn } from "host:net";
+import { Fs } from "host:fs";
+import { Clock } from "host:clock";
+import { Map } from "std/collections";
+import { parse, getField, asString, asInt, JsonValue } from "std/json";
+import { fromUtf8, split, trim, toLowerAscii, parseInt32 } from "std/string";
+
+const MAX_REQUEST: i32 = 65536;
+const IO_MS: i32 = 2000;
+// a whole request must arrive within this time, in at most this many reads: a client that sends a
+// byte now and then cannot hold the (single-threaded) server
+const REQUEST_NS: u64 = 5000000000;
+const MAX_READS: i32 = 256;
+// the token file is a secret of a sane size, never silently cut
+const MAX_TOKEN: i32 = 1024;
+const POLL_MS: i32 = 1000;
+// stop after this many seconds without any connection
+const IDLE_LIMIT: i32 = 120;
+
+struct Request {
+  method: string;
+  path: string;
+  authorization: string;
+  body: string;
+}
+
+function read_token(fs: Fs): Result<string, i32> {
+  const dir = fs.root(0)?;
+  const bytes = fs.read(dir, "app-token", 0, MAX_TOKEN + 1)?;
+  if (bytes.length > MAX_TOKEN) {
+    return Err(26);
+  }
+  const text = fromUtf8(bytes);
+  switch (text.kind) {
+    case "ok":
+      return Ok(trim(text.value));
+    case "err":
+      return Err(24);
+  }
+}
+
+// Index of the first "\r\n\r\n" in `buf` at or after `from`, or -1. Only the new bytes (and the
+// three before them) are scanned after each read, never the whole buffer again.
+function header_end(buf: u8[], from: i32): i32 {
+  const n = buf.length;
+  const start = from > 3 ? from - 3 : 0;
+  for (const i of range(start, n - 3)) {
+    if (buf[i] === 13u8 && buf[i + 1] === 10u8 && buf[i + 2] === 13u8 && buf[i + 3] === 10u8) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function append(buf: u8[], chunk: u8[]): void {
+  for (const i of range(0, chunk.length)) {
+    buf.push(chunk[i]);
+  }
+}
+
+// The value of `Content-Length` and of `Authorization` in the header block.
+function content_length(lines: string[]): i32 {
+  for (const line of lines) {
+    if (toLowerAscii(line).startsWith("content-length:")) {
+      const v = parseInt32(trim(line.slice(15, line.byteLength)));
+      switch (v.kind) {
+        case "ok":
+          return v.value;
+        case "err":
+          return -1;
+      }
+    }
+  }
+  return 0;
+}
+
+function header_value(lines: string[], name: string): string {
+  for (const line of lines) {
+    if (toLowerAscii(line).startsWith(name)) {
+      return trim(line.slice(name.byteLength, line.byteLength));
+    }
+  }
+  return "";
+}
+
+// Waits for some bytes (`recv` takes them off the connection, `chunk` copies them out).
+function read_some(net: Net, conn: Conn): Result<u8[], i32> {
+  net.recv(conn, 8192, IO_MS)?;
+  return net.chunk(conn);
+}
+
+// Whether this request has used up its time or its reads.
+function too_slow(clock: Clock, started: u64, reads: i32): bool {
+  return reads >= MAX_READS || clock.monotonic() - started > REQUEST_NS;
+}
+
+// Reads one HTTP request (headers and body, at most 64 KiB in all). `Err` is a status for the
+// answer: 400 bad request, 408 too slow, 413 too large.
+function read_request(net: Net, conn: Conn, clock: Clock): Result<Request, i32> {
+  const started = clock.monotonic();
+  let reads: i32 = 0;
+  const buf: u8[] = [];
+  let end = -1;
+  while (end < 0) {
+    if (buf.length > MAX_REQUEST) {
+      return Err(413);
+    }
+    if (too_slow(clock, started, reads)) {
+      return Err(408);
+    }
+    const before = buf.length;
+    reads = reads + 1;
+    const chunk = read_some(net, conn);
+    switch (chunk.kind) {
+      case "ok":
+        if (chunk.value.length === 0) {
+          return Err(400);
+        }
+        append(buf, chunk.value);
+      case "err":
+        return Err(400);
+    }
+    end = header_end(buf, before);
+  }
+  const head = fromUtf8(buf.slice(0, end));
+  let headText = "";
+  switch (head.kind) {
+    case "ok":
+      headText = head.value;
+    case "err":
+      return Err(400);
+  }
+  const lines = split(headText, "\r\n");
+  const first = split(lines[0], " ");
+  if (first.length !== 3) {
+    return Err(400);
+  }
+  const len = content_length(lines);
+  if (len < 0 || len > MAX_REQUEST) {
+    return Err(413);
+  }
+  const need = end + 4 + len;
+  while (buf.length < need) {
+    if (too_slow(clock, started, reads)) {
+      return Err(408);
+    }
+    reads = reads + 1;
+    const chunk = read_some(net, conn);
+    switch (chunk.kind) {
+      case "ok":
+        if (chunk.value.length === 0) {
+          return Err(400);
+        }
+        append(buf, chunk.value);
+      case "err":
+        return Err(400);
+    }
+  }
+  const body = fromUtf8(buf.slice(end + 4, need));
+  switch (body.kind) {
+    case "ok":
+      return Ok({
+        method: first[0],
+        path: first[1],
+        authorization: header_value(lines, "authorization:"),
+        body: body.value,
+      });
+    case "err":
+      return Err(400);
+  }
+}
+
+// Compares without stopping at the first difference. The loop always runs over the EXPECTED
+// value, so the time depends neither on where the first wrong byte is nor on how long the guess
+// is (a loop over the shorter of the two would tell a client the length of the secret).
+function same_secret(given: string, expected: string): bool {
+  const x = given.bytes();
+  const y = expected.bytes();
+  let diff: i32 = x.length === y.length ? 0 : 1;
+  for (const i of range(0, y.length)) {
+    const a: i32 = i < x.length ? (x[i] as i32) : 256;
+    diff = diff | (a ^ (y[i] as i32));
+  }
+  return diff === 0;
+}
+
+function reply(net: Net, conn: Conn, status: i32, reason: string, body: string): void {
+  const head = `HTTP/1.1 ${status} ${reason}\r
+Content-Type: application/json\r
+Content-Length: ${body.byteLength}\r
+Connection: close\r
+\r
+`;
+  // a client that went away is not our problem
+  net.write(conn, `${head}${body}`.bytes(), IO_MS);
+}
+
+// Handles one connection. `Ok(true)` asks the server to stop.
+function serve(net: Net, conn: Conn, token: string, counters: Map<i64, i64>, log: Log, clock: Clock): bool {
+  const req = read_request(net, conn, clock);
+  switch (req.kind) {
+    case "err":
+      reply(net, conn, req.error, "Error", "{}");
+      return false;
+    case "ok":
+      break;
+  }
+  const r = req.value;
+  if (r.path !== "/events") {
+    reply(net, conn, 404, "Not Found", "{}");
+    return false;
+  }
+  if (r.method !== "POST") {
+    reply(net, conn, 405, "Method Not Allowed", "{}");
+    return false;
+  }
+  if (!same_secret(r.authorization, `Bearer ${token}`)) {
+    reply(net, conn, 401, "Unauthorized", "{}");
+    return false;
+  }
+  const doc = parse(r.body);
+  switch (doc.kind) {
+    case "err":
+      reply(net, conn, 400, "Bad Request", "{}");
+      return false;
+    case "ok":
+      break;
+  }
+  const actionField = getField(doc.value, "action");
+  const sessionField = getField(doc.value, "session_id");
+  if (actionField === null || sessionField === null) {
+    reply(net, conn, 400, "Bad Request", "{}");
+    return false;
+  }
+  const action = asString(actionField);
+  const session = asInt(sessionField);
+  if (action === null || session === null) {
+    reply(net, conn, 400, "Bad Request", "{}");
+    return false;
+  }
+  let n: i64 = counters.getOr(session, 0);
+  let stop = false;
+  if (action === "counter_inc") {
+    n = n + 1;
+  } else if (action === "counter_dec") {
+    n = n - 1;
+  } else if (action === "counter_reset") {
+    n = 0;
+  } else if (action === "counter_shutdown") {
+    stop = true;
+  } else {
+    reply(net, conn, 204, "No Content", "");
+    return false;
+  }
+  counters.set(session, n);
+  log.write(2, `session ${session}: ${action} -> ${n}`);
+  reply(net, conn, 200, "OK", `{"counter": ${n}}`);
+  return stop;
+}
+
+function run(log: Log, net: Net, fs: Fs, clock: Clock): Result<i32, i32> {
+  const read = read_token(fs);
+  let token = "";
+  switch (read.kind) {
+    case "ok":
+      token = read.value;
+    case "err":
+      if (read.error === 26) {
+        log.write(4, `the token in app-token is longer than ${MAX_TOKEN} bytes: refusing to serve`);
+      }
+      return Err(read.error);
+  }
+  if (token.byteLength < 8) {
+    log.write(4, "the token in app-token is shorter than 8 bytes: refusing to serve");
+    return Err(25);
+  }
+  const listener = net.listen(0)?;
+  log.write(2, `listening on ${net.listen_name(0)?}`);
+  const counters = new Map<i64, i64>();
+  let idle: i32 = 0;
+  let stop = false;
+  while (!stop && idle < IDLE_LIMIT) {
+    const accepted = net.accept(listener, POLL_MS);
+    switch (accepted.kind) {
+      case "err":
+        // 18 = nothing arrived within the poll interval
+        if (accepted.error !== 18) {
+          return Err(accepted.error);
+        }
+        idle = idle + 1;
+      case "ok":
+        idle = 0;
+        stop = serve(net, accepted.value, token, counters, log, clock);
+        net.close(accepted.value)?;
+    }
+  }
+  net.close_listener(listener)?;
+  return Ok(counters.size());
+}
+
+export function main(log: Log, net: Net, fs: Fs, clock: Clock): void {
+  const r = run(log, net, fs, clock);
+  switch (r.kind) {
+    case "ok":
+      log.write(2, `stopped; ${r.value} session(s) served`);
+    case "err":
+      log.write(4, `failed with status ${r.error}`);
+  }
+}

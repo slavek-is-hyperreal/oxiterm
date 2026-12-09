@@ -671,6 +671,8 @@
               "A standard library written in OxiScript itself: `std/math`, `std/string`, `std/array`, `std/result`, `std/collections`, and since 0.0.6 `std/date`, `std/csv`, `std/json`, `std/regex` (linear time, so no pattern can hang a program), `std/encoding` (base64, hex, UTF-16), `std/random` (seeded, the same numbers on every target) and `std/js` (helpers for porting JavaScript). Host capability interfaces (`log`, `state`) are imported with `host:` modules.",
               "**Comparing structs (0.0.6).** `struct Point implements Eq` makes the compiler write a field-by-field comparison, so `a === b` works on that type; on other structs `===` stays an error, so the cost of a deep comparison is visible in the type.",
               "**Laws as tests (0.0.6).** `oxi test` runs every `law` as a property test: it generates input itself, edge cases included (zero, MIN/MAX, NaN, empty text, multi-byte UTF-8), and shrinks a failure to the smallest counterexample. Command line only for now, not in the playground.",
+              "**Files, processes and the network (0.0.70).** Programs run with `oxi run` can read and write files in a directory you name (`--allow-fs`), start programs from a list you give (`--allow-proc`) and connect to or listen on addresses you allow (`--allow-net`, `--allow-listen`); nothing is granted by default, and the playground and OxiUI pages never get these.",
+              "**Faster native code (0.0.70).** Four compiler changes (C build flags, less reference counting in class code, a type graph, cursors for loops that only read a list) make native code about 28% faster on average across 27 benchmarks (the product of the four before/after measurements), measured before and after on one machine; the List benchmark is more than 10 times faster than in 0.0.6.",
               "**Running programs.** Run compiles the program and runs it in your browser, in a worker, with an instruction limit (fuel) and a 5 second time limit; `log`, `state` and `canvas` are available (`state` lives in memory for that one run; a program that imports `host:canvas` draws on a canvas under the output). Output appears when the program stops.",
               "**Drawing.** `host:canvas` gives programs a small 2D canvas drawn by one integer-only rasteriser, so the same program gives the same picture. The playground has a turtle, a bouncing ball and a self-playing Pong.",
               "**Asking for resources.** A program may state how much fuel and memory it needs (`@limits` on `main`, or `[limits]` in `oxi.toml`); whoever runs it decides. The playground keeps its own caps and refuses a larger request."
@@ -941,6 +943,18 @@
           {
             "t": "code",
             "oxs": "regex"
+          },
+          {
+            "t": "h2",
+            "x": "Overflow and wrap-around"
+          },
+          {
+            "t": "p",
+            "x": "Plain `+ - *` stop the program when a result does not fit its type, instead of silently giving a wrong number. Code that relies on wrap-around, such as the `rand()` of the C standard or the checksums and generators from old magazines, says so with `+% -% *%`; `+| -| *|` saturate at the type's limit. In C and BASIC wrapping was the default; here you write it where you mean it."
+          },
+          {
+            "t": "code",
+            "oxs": "overflow"
           },
           {
             "t": "links",

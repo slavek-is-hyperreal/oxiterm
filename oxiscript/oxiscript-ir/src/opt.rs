@@ -38,8 +38,9 @@
 
 #![allow(clippy::needless_range_loop, clippy::collapsible_if, clippy::unused_self, clippy::too_many_arguments, clippy::type_complexity)]
 
+use crate::type_graph::{strip_opt, NodeId, TypeGraph};
 use crate::types::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Static numbers of one optimisation run (all static: instructions in the IR, not executed ones).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -56,6 +57,8 @@ pub struct OptStats {
     pub params: usize,
     /// Array literals rewritten to one exact-size allocation.
     pub array_literals: usize,
+    /// Block parameters marked `borrow` (cursors) by cursor inference.
+    pub borrowed_block_params: usize,
 }
 
 impl OptStats {
@@ -69,6 +72,7 @@ impl OptStats {
         self.own_params += o.own_params;
         self.params += o.params;
         self.array_literals += o.array_literals;
+        self.borrowed_block_params += o.borrowed_block_params;
     }
     /// Percentage of retain+release instructions removed.
     pub fn removed_percent(&self) -> f64 {
@@ -89,6 +93,12 @@ const MAX_WINDOW: usize = 400;
 
 type State = BTreeMap<u32, i32>;
 
+struct DropInfo<'a> {
+    tg: &'a TypeGraph,
+    func_ix: &'a BTreeMap<String, usize>,
+    drops: &'a [Vec<u64>],
+}
+
 struct Model<'a> {
     m: &'a Module,
     f: &'a Func,
@@ -96,28 +106,329 @@ struct Model<'a> {
     /// alias root of every value
     root: Vec<u32>,
     immortal: Vec<bool>,
+    is_uninit: Vec<bool>,
     is_param_borrowed: Vec<bool>,
+    is_block_param_borrowed: Vec<bool>,
+    /// Any borrowed block parameter: without one the protected-borrow set is never consulted
+    /// and is not tracked (it costs a set copy per edge).
+    has_cursors: bool,
+    drop_info: Option<DropInfo<'a>>,
 }
 
 fn managed(f: &Func, v: ValueId) -> bool {
     f.ty(v).is_managed()
 }
 
-/// A type whose release cannot drop any other object.
-fn leaf_ty(t: &Ty) -> bool {
-    match t {
-        Ty::Str => true,
-        Ty::Array(e) => e.is_scalar(),
-        Ty::Opt(i) => leaf_ty(i),
-        _ => false,
+fn has_bit(bits: &[u64], idx: usize) -> bool {
+    (bits[idx / 64] >> (idx % 64)) & 1 != 0
+}
+
+fn or_bits(dst: &mut [u64], src: &[u64]) {
+    for (d, s) in dst.iter_mut().zip(src.iter()) {
+        *d |= *s;
+    }
+}
+
+struct CallGraphDrops<'a> {
+    tg: &'a TypeGraph,
+    func_ix: BTreeMap<String, usize>,
+    edges: Vec<Vec<usize>>,
+    direct: Vec<Vec<u64>>,
+    drops: Vec<Vec<u64>>,
+    order: Vec<usize>,
+    /// Strongly connected component of every function, and the members of every component
+    /// (ascending function index).
+    scc: Vec<usize>,
+    scc_members: Vec<Vec<usize>>,
+    /// Component summaries already refreshed against the final summaries of their callees.
+    scc_fresh: Vec<bool>,
+}
+
+/// Recursive components larger than this keep the conservative summary of the unoptimised module
+/// (still a superset of what they can drop): bounds the summary maintenance per optimised function
+/// (BA-P2c-01, previously a whole-module fixpoint after every changed function).
+const SCC_REFRESH_MAX: usize = 64;
+
+impl<'a> CallGraphDrops<'a> {
+    fn build(m: &Module, tg: &'a TypeGraph) -> CallGraphDrops<'a> {
+        let nf = m.funcs.len();
+        let words = tg.words();
+        let mut func_ix = BTreeMap::new();
+        for (i, f) in m.funcs.iter().enumerate() {
+            func_ix.insert(f.name.clone(), i);
+        }
+        let mut edges = vec![Vec::new(); nf];
+        let mut direct = vec![vec![0u64; words]; nf];
+        for (i, f) in m.funcs.iter().enumerate() {
+            Self::scan_func(m, f, tg, &func_ix, &mut direct[i], &mut edges[i]);
+        }
+        let drops = vec![vec![0u64; words]; nf];
+        let order = Self::compute_post_order(&edges);
+        let (scc, scc_members) = Self::compute_sccs(&edges);
+        let scc_fresh = vec![false; scc_members.len()];
+        let mut cg = CallGraphDrops {
+            tg,
+            func_ix,
+            edges,
+            direct,
+            drops,
+            order,
+            scc,
+            scc_members,
+            scc_fresh,
+        };
+        cg.recompute_closure();
+        cg
+    }
+
+    fn scan_func(
+        m: &Module,
+        f: &Func,
+        tg: &TypeGraph,
+        func_ix: &BTreeMap<String, usize>,
+        bits: &mut [u64],
+        edges: &mut Vec<usize>,
+    ) {
+        for b in &f.blocks {
+            for inst in &b.insts {
+                match &inst.op {
+                    Op::Release { val }
+                    | Op::SetField { val, init: false, .. }
+                    | Op::ArraySet { val, .. } => {
+                        if let Some(node) = tg.node_of_ty(f.ty(*val)) {
+                            or_bits(bits, tg.reach_set(node));
+                        }
+                    }
+                    Op::GlobalSet { name, val } => {
+                        let gty = m.global(name).map_or_else(|| f.ty(*val), |g| &g.ty);
+                        if let Some(node) = tg.node_of_ty(gty) {
+                            or_bits(bits, tg.reach_set(node));
+                        }
+                    }
+                    Op::ArrayPop { arr } => {
+                        if let Ty::Array(e) = strip_opt(f.ty(*arr)) {
+                            if let Some(node) = tg.node_of_ty(e) {
+                                or_bits(bits, tg.reach_set(node));
+                            }
+                        }
+                    }
+                    Op::Call { callee, .. } => {
+                        if let Some(&ci) = func_ix.get(callee.as_str()) {
+                            edges.push(ci);
+                        } else {
+                            or_bits(bits, tg.reach_set(NodeId::TOP));
+                        }
+                    }
+                    Op::CallClosure { .. }
+                    | Op::Intrinsic { .. }
+                    | Op::Load { .. }
+                    | Op::Store { .. } => {
+                        or_bits(bits, tg.reach_set(NodeId::TOP));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        edges.sort_unstable();
+        edges.dedup();
+    }
+
+    fn compute_post_order(edges: &[Vec<usize>]) -> Vec<usize> {
+        let n = edges.len();
+        let mut state = vec![0u8; n];
+        let mut order = Vec::with_capacity(n);
+        let mut stack: Vec<(usize, usize)> = Vec::new();
+        for start in 0..n {
+            if state[start] != 0 {
+                continue;
+            }
+            state[start] = 1;
+            stack.push((start, 0));
+            while let Some((u, ei)) = stack.last_mut() {
+                let u = *u;
+                if *ei < edges[u].len() {
+                    let v = edges[u][*ei];
+                    *ei += 1;
+                    if state[v] == 0 {
+                        state[v] = 1;
+                        stack.push((v, 0));
+                    }
+                } else {
+                    stack.pop();
+                    state[u] = 2;
+                    order.push(u);
+                }
+            }
+        }
+        order
+    }
+
+    fn recompute_closure(&mut self) {
+        for (d, s) in self.drops.iter_mut().zip(self.direct.iter()) {
+            d.copy_from_slice(s);
+        }
+        let words = self.tg.words();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &u in &self.order {
+                for &v in &self.edges[u] {
+                    if u == v {
+                        continue;
+                    }
+                    for w in 0..words {
+                        let old = self.drops[u][w];
+                        let new = old | self.drops[v][w];
+                        if new != old {
+                            self.drops[u][w] = new;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Strongly connected components (iterative Tarjan, deterministic: roots and edges in index
+    /// order). Returns the component of every node and the sorted members of every component.
+    fn compute_sccs(edges: &[Vec<usize>]) -> (Vec<usize>, Vec<Vec<usize>>) {
+        const UNSEEN: usize = usize::MAX;
+        let n = edges.len();
+        let mut index = vec![UNSEEN; n];
+        let mut low = vec![0usize; n];
+        let mut on_stack = vec![false; n];
+        let mut comp = vec![UNSEEN; n];
+        let mut members: Vec<Vec<usize>> = Vec::new();
+        let mut stack: Vec<usize> = Vec::new();
+        let mut call: Vec<(usize, usize)> = Vec::new();
+        let mut next = 0usize;
+        for start in 0..n {
+            if index[start] != UNSEEN {
+                continue;
+            }
+            index[start] = next;
+            low[start] = next;
+            next += 1;
+            stack.push(start);
+            on_stack[start] = true;
+            call.push((start, 0));
+            while let Some(&mut (u, ref mut ei)) = call.last_mut() {
+                if *ei < edges[u].len() {
+                    let v = edges[u][*ei];
+                    *ei += 1;
+                    if index[v] == UNSEEN {
+                        index[v] = next;
+                        low[v] = next;
+                        next += 1;
+                        stack.push(v);
+                        on_stack[v] = true;
+                        call.push((v, 0));
+                    } else if on_stack[v] {
+                        low[u] = low[u].min(index[v]);
+                    }
+                } else {
+                    call.pop();
+                    if let Some(&(p, _)) = call.last() {
+                        low[p] = low[p].min(low[u]);
+                    }
+                    if low[u] == index[u] {
+                        let id = members.len();
+                        let mut ms = Vec::new();
+                        while let Some(w) = stack.pop() {
+                            on_stack[w] = false;
+                            comp[w] = id;
+                            ms.push(w);
+                            if w == u {
+                                break;
+                            }
+                        }
+                        ms.sort_unstable();
+                        members.push(ms);
+                    }
+                }
+            }
+        }
+        (comp, members)
+    }
+
+    /// Least fixpoint of the summaries of one component, given the current summaries of its
+    /// callees outside it (all final: callees are optimised first). Large components are left
+    /// at their conservative initial summary.
+    fn refresh_scc(&mut self, s: usize) {
+        let members = &self.scc_members[s];
+        if members.len() > SCC_REFRESH_MAX {
+            return;
+        }
+        for &u in members {
+            let mut bits = self.direct[u].clone();
+            for &v in &self.edges[u] {
+                if self.scc[v] != s {
+                    or_bits(&mut bits, &self.drops[v]);
+                }
+            }
+            self.drops[u] = bits;
+        }
+        let mut changed = members.len() > 1;
+        while changed {
+            changed = false;
+            for &u in members {
+                for &v in &self.edges[u] {
+                    if v == u || self.scc[v] != s {
+                        continue;
+                    }
+                    for w in 0..self.drops[u].len() {
+                        let new = self.drops[u][w] | self.drops[v][w];
+                        if new != self.drops[u][w] {
+                            self.drops[u][w] = new;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Before optimising `fi`: the first member of a component refreshes the component's
+    /// summaries against its (already optimised) callees.
+    fn before_func(&mut self, fi: usize) {
+        let s = self.scc[fi];
+        if !self.scc_fresh[s] {
+            self.scc_fresh[s] = true;
+            self.refresh_scc(s);
+        }
+    }
+
+    /// After `fi` changed: rescan it and refresh its component.
+    fn update_func(&mut self, m: &Module, fi: usize) {
+        let words = self.tg.words();
+        let mut new_bits = vec![0u64; words];
+        let mut new_edges = Vec::new();
+        Self::scan_func(
+            m,
+            &m.funcs[fi],
+            self.tg,
+            &self.func_ix,
+            &mut new_bits,
+            &mut new_edges,
+        );
+        if new_bits != self.direct[fi] {
+            self.direct[fi] = new_bits;
+            // Pair elision never adds or removes calls; keep the edges (and components) of the
+            // initial scan, a superset if it ever did.
+            debug_assert_eq!(new_edges, self.edges[fi]);
+            self.refresh_scc(self.scc[fi]);
+        }
     }
 }
 
 impl<'a> Model<'a> {
-    fn new(m: &'a Module, f: &'a Func) -> Model<'a> {
+    /// `funcs` maps callee names for the count model; empty when `drop_info` provides the index
+    /// (building the map per function made optimisation quadratic in the number of functions).
+    fn with_funcs(m: &'a Module, f: &'a Func, funcs: HashMap<&'a str, &'a Func>) -> Model<'a> {
         let n = f.values.len();
         let mut parent: Vec<u32> = (0..n as u32).collect();
         let mut immortal = vec![false; n];
+        let mut is_uninit = vec![false; n];
         for b in &f.blocks {
             for i in &b.insts {
                 match &i.op {
@@ -126,9 +437,15 @@ impl<'a> Model<'a> {
                             parent[r.0 as usize] = val.0;
                         }
                     }
-                    Op::Null | Op::Uninit | Op::StrConst { .. } => {
+                    Op::Null | Op::StrConst { .. } => {
                         for r in &i.results {
                             immortal[r.0 as usize] = true;
+                        }
+                    }
+                    Op::Uninit => {
+                        for r in &i.results {
+                            immortal[r.0 as usize] = true;
+                            is_uninit[r.0 as usize] = true;
                         }
                     }
                     _ => {}
@@ -152,30 +469,50 @@ impl<'a> Model<'a> {
                 is_param_borrowed[p.value.0 as usize] = true;
             }
         }
+        let mut is_block_param_borrowed = vec![false; n];
+        for b in &f.blocks {
+            for (i, p) in b.params.iter().enumerate() {
+                if b.is_param_borrowed(i) {
+                    is_block_param_borrowed[p.0 as usize] = true;
+                }
+            }
+        }
         Model {
             m,
             f,
-            funcs: m.funcs.iter().map(|g| (g.name.as_str(), g)).collect(),
+            funcs,
             root,
             immortal,
+            is_uninit,
             is_param_borrowed,
+            has_cursors: is_block_param_borrowed.contains(&true),
+            is_block_param_borrowed,
+            drop_info: None,
         }
     }
 
-    /// A type whose objects cannot be on a cycle: strings, scalar arrays, records without managed fields.
-    fn acyclic(&self, t: &Ty) -> bool {
-        match t {
-            Ty::Opt(i) => self.acyclic(i),
-            Ty::Ref(n) => match self.m.type_decl(n).map(|d| &d.kind) {
-                Some(TypeKind::Struct { fields }) => fields.iter().all(|f| !f.ty.is_managed()),
-                _ => false,
-            },
-            t => leaf_ty(t),
-        }
+    fn with_drops(
+        m: &'a Module,
+        f: &'a Func,
+        tg: &'a TypeGraph,
+        func_ix: &'a BTreeMap<String, usize>,
+        drops: &'a [Vec<u64>],
+    ) -> Model<'a> {
+        let mut model = Self::with_funcs(m, f, HashMap::new());
+        model.drop_info = Some(DropInfo { tg, func_ix, drops });
+        model
     }
 
     fn r(&self, v: ValueId) -> u32 {
         self.root[v.0 as usize]
+    }
+
+    /// The internal function called `name`, if any.
+    fn callee(&self, name: &str) -> Option<&'a Func> {
+        match &self.drop_info {
+            Some(info) => info.func_ix.get(name).map(|&i| &self.m.funcs[i]),
+            None => self.funcs.get(name).copied(),
+        }
     }
 
     /// Tracked (managed, not immortal) root of an operand.
@@ -208,7 +545,7 @@ impl<'a> Model<'a> {
                 }
             }
             Op::Call { callee, args } => {
-                if let Some(g) = self.funcs.get(callee.as_str()) {
+                if let Some(g) = self.callee(callee) {
                     if g.params.len() != args.len() {
                         return None;
                     }
@@ -254,39 +591,97 @@ impl<'a> Model<'a> {
         }
     }
 
-    /// Can `op` drop a reference that protects a value of type `xty`? A release of a value of the
-    /// same type may release the protected object itself under another root (alias through
-    /// `array.pop` / `array.get`), and `array.pop` of managed elements moves a reference out.
+    /// Can `op` drop a reference that protects a value of type `xty`? Uses
+    /// type-graph reachability and transitive call-graph drop sets: a store,
+    /// release, `array.pop`, or call that cannot reach `xty` cannot drop it.
     fn dangerous(&self, op: &Op, xty: &Ty) -> bool {
-        let strip = |t: &Ty| match t {
-            Ty::Opt(i) => (**i).clone(),
-            o => o.clone(),
+        let Some(info) = &self.drop_info else {
+            return true;
         };
-        if let Op::ArrayPop { arr } = op {
-            if let Ty::Array(e) = self.f.ty(*arr) {
-                if e.is_managed() {
-                    return true;
+        let Some(xnode) = info.tg.node_of_ty(xty) else {
+            return false;
+        };
+        match op {
+            Op::Call { callee, .. } => {
+                if let Some(&ci) = info.func_ix.get(callee.as_str()) {
+                    has_bit(&info.drops[ci], xnode.0)
+                } else {
+                    true
                 }
             }
-        }
-        if let Op::Release { val } = op {
-            if strip(self.f.ty(*val)) == strip(xty) {
-                return true;
+            Op::CallClosure { .. }
+            | Op::Intrinsic { .. }
+            | Op::Clone { .. }
+            | Op::Load { .. }
+            | Op::Store { .. } => true,
+            Op::SetField {
+                val, init: false, ..
             }
-        }
-        match op {
-            Op::Call { .. } | Op::CallClosure { .. } | Op::Intrinsic { .. } | Op::Clone { .. } => true,
-            Op::SetField { val, .. } | Op::ArraySet { val, .. } | Op::ArrayPush { val, .. } | Op::GlobalSet { val, .. } => managed(self.f, *val),
-            Op::Release { val } => !leaf_ty(self.f.ty(*val)),
+            | Op::ArraySet { val, .. }
+            // `array.push` never drops an old element, but if `val` can reach
+            // `xty` it can close a reference cycle; eliding a borrow pair on the
+            // receiver when `val` was moved would leave zero `release` calls on
+            // the cycle and prevent Bacon-Rajan from buffering any candidate.
+            | Op::ArrayPush { val, .. } => {
+                managed(self.f, *val) && info.tg.can_reach_ty(self.f.ty(*val), xty)
+            }
+            Op::GlobalSet { name, val } => {
+                let gty = self.m.global(name).map_or_else(|| self.f.ty(*val), |g| &g.ty);
+                gty.is_managed() && info.tg.can_reach_ty(gty, xty)
+            }
+            Op::ArrayPop { arr } => {
+                if let Ty::Array(e) = strip_opt(self.f.ty(*arr)) {
+                    e.is_managed() && info.tg.can_reach_ty(e, xty)
+                } else {
+                    false
+                }
+            }
+            Op::Release { val } => {
+                managed(self.f, *val) && info.tg.can_reach_ty(self.f.ty(*val), xty)
+            }
             _ => false,
         }
     }
 
-    fn apply_consume(&self, st: &mut State, v: ValueId, errs: &mut Vec<String>, what: &str) {
+    /// Can `op` invalidate an active borrow of type `xty` (via a possible drop
+    /// or an `is_unique` check that observes the borrowed reference's count)?
+    fn invalidates_borrow(&self, op: &Op, xty: &Ty) -> bool {
+        if self.dangerous(op, xty) {
+            return true;
+        }
+        if let Op::IsUnique { obj } = op {
+            let ot = strip_opt(self.f.ty(*obj));
+            let xt = strip_opt(xty);
+            if ot == xt || matches!(xt, Ty::Fn(_)) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn invalidate_borrows(&self, borrows: &mut BTreeSet<u32>, op: &Op) {
+        borrows.retain(|&r| !self.invalidates_borrow(op, self.f.ty(ValueId(r))));
+    }
+
+    fn is_alive(&self, st: &State, borrows: &BTreeSet<u32>, r: u32) -> bool {
+        st.get(&r).copied().unwrap_or(0) >= 1
+            || self.is_param_borrowed[r as usize]
+            || borrows.contains(&r)
+    }
+
+    fn apply_consume(
+        &self,
+        st: &mut State,
+        v: ValueId,
+        errs: &mut Vec<String>,
+        blame: &mut BTreeSet<u32>,
+        what: &str,
+    ) {
         if let Some(r) = self.tracked(v) {
             let e = st.entry(r).or_insert(0);
             if *e < 1 {
                 errs.push(format!("{what}: %{} consumed at count {}", self.f.value(v).name, *e));
+                blame.insert(r);
             }
             *e -= 1;
             if *e == 0 {
@@ -295,8 +690,15 @@ impl<'a> Model<'a> {
         }
     }
 
-    /// Simulate one instruction on `st`; push model violations to `errs`.
-    fn step(&self, st: &mut State, inst: &Inst, errs: &mut Vec<String>) -> bool {
+    /// Simulate one instruction on `(st, borrows)`; push model violations to `errs`.
+    fn step(
+        &self,
+        st: &mut State,
+        borrows: &mut BTreeSet<u32>,
+        inst: &Inst,
+        errs: &mut Vec<String>,
+        blame: &mut BTreeSet<u32>,
+    ) -> bool {
         let Some(cons) = self.consumed(&inst.op) else {
             errs.push("unsupported op or callee for the count model".to_string());
             return false;
@@ -304,6 +706,14 @@ impl<'a> Model<'a> {
         match &inst.op {
             Op::Retain { val } => {
                 if let Some(r) = self.tracked(*val) {
+                    if self.is_block_param_borrowed[r as usize] && !self.is_alive(st, borrows, r)
+                    {
+                        errs.push(format!(
+                            "retain of unprotected cursor %{}",
+                            self.f.value(*val).name
+                        ));
+                        blame.insert(r);
+                    }
                     *st.entry(r).or_insert(0) += 1;
                 }
             }
@@ -312,22 +722,104 @@ impl<'a> Model<'a> {
                     let e = st.entry(r).or_insert(0);
                     if *e < 1 {
                         errs.push(format!("release of %{} at count {}", self.f.value(*val).name, *e));
+                        blame.insert(r);
                     }
                     *e -= 1;
                     if *e == 0 {
                         st.remove(&r);
                     }
                 }
+                self.invalidate_borrows(borrows, &inst.op);
             }
             _ => {
-                for c in cons {
-                    self.apply_consume(st, c, errs, "consume");
+                for c in &cons {
+                    if let Some(r) = self.tracked(*c) {
+                        if self.is_block_param_borrowed[r as usize] {
+                            errs.push(format!(
+                                "cursor escape: borrowed block parameter %{} cannot be consumed",
+                                self.f.value(ValueId(r)).name
+                            ));
+                            blame.insert(r);
+                        }
+                    }
                 }
+                let all_ops = inst.op.operands();
+                let mut cons_counts: BTreeMap<u32, usize> = BTreeMap::new();
+                for c in &cons {
+                    if let Some(r) = self.tracked(*c) {
+                        *cons_counts.entry(r).or_insert(0) += 1;
+                    }
+                }
+                let mut op_counts: BTreeMap<u32, usize> = BTreeMap::new();
+                for o in &all_ops {
+                    if let Some(r) = self.tracked(*o) {
+                        *op_counts.entry(r).or_insert(0) += 1;
+                    }
+                }
+                for (r, total) in op_counts {
+                    let consumed = cons_counts.get(&r).copied().unwrap_or(0);
+                    if total > consumed
+                        && self.is_block_param_borrowed[r as usize]
+                        && !self.is_alive(st, borrows, r)
+                    {
+                        errs.push(format!(
+                            "use of unprotected cursor %{}",
+                            self.f.value(ValueId(r)).name
+                        ));
+                        blame.insert(r);
+                    } else if total > consumed
+                        && !self.is_param_borrowed[r as usize]
+                        && st.get(&r).copied().unwrap_or(0) < 1
+                        && matches!(inst.op, Op::Call { .. } | Op::CallClosure { .. })
+                        && self.invalidates_borrow(&inst.op, self.f.ty(ValueId(r)))
+                    {
+                        // BA-P2d-01: a callee relies on its borrowed arguments staying alive for
+                        // the whole call, but a cursor (or a field loaded from one, or any other
+                        // load of mutable state) holds no count of its own: a call that can drop
+                        // its referent must not receive it uncounted (ir.md "Unprotected borrows").
+                        errs.push(format!(
+                            "borrowed %{} passed to a call that can drop it",
+                            self.f.value(ValueId(r)).name
+                        ));
+                        blame.insert(r);
+                    }
+                }
+                let container_alive = match &inst.op {
+                    Op::GetField { obj, .. } => self
+                        .tracked(*obj)
+                        .is_none_or(|r| self.is_alive(st, borrows, r)),
+                    Op::ArrayGet { arr, .. } => self
+                        .tracked(*arr)
+                        .is_none_or(|r| self.is_alive(st, borrows, r)),
+                    Op::GlobalGet { .. } => true,
+                    _ => false,
+                };
+                for c in cons {
+                    self.apply_consume(st, c, errs, blame, "consume");
+                }
+                self.invalidate_borrows(borrows, &inst.op);
                 let n = self.result_count(&inst.op);
                 if n > 0 {
                     for r in &inst.results {
-                        if managed(self.f, *r) && !self.immortal[self.r(*r) as usize] && self.r(*r) == r.0 {
+                        if managed(self.f, *r)
+                            && !self.immortal[self.r(*r) as usize]
+                            && self.r(*r) == r.0
+                        {
                             st.insert(r.0, n);
+                        }
+                    }
+                } else if self.has_cursors
+                    && container_alive
+                    && matches!(
+                        inst.op,
+                        Op::GetField { .. } | Op::ArrayGet { .. } | Op::GlobalGet { .. }
+                    )
+                {
+                    for r in &inst.results {
+                        if let Some(rt) = self.tracked(*r) {
+                            if rt == r.0 {
+                                borrows.insert(rt);
+                            }
                         }
                     }
                 }
@@ -338,9 +830,21 @@ impl<'a> Model<'a> {
 
     /// Entry states of all reachable blocks, or the violations found.
     fn entry_states(&self) -> Result<Vec<Option<State>>, Vec<String>> {
+        self.entry_states_with_blame(false)
+            .map_err(|(errs, _)| errs)
+    }
+
+    /// `collect_all`: keep going after a block with violations, so the blame covers every
+    /// block (cursor inference then drops every blamed web in one round instead of one per
+    /// round, which made it cubic in the number of loops: BA-P2d-03).
+    fn entry_states_with_blame(
+        &self,
+        collect_all: bool,
+    ) -> Result<Vec<Option<State>>, (Vec<String>, BTreeSet<u32>)> {
         let f = self.f;
         let nb = f.blocks.len();
         let mut entry: Vec<Option<State>> = vec![None; nb];
+        let mut entry_borrows: Vec<Option<BTreeSet<u32>>> = vec![None; nb];
         let mut st0 = State::new();
         for p in &f.params {
             if p.own {
@@ -350,65 +854,205 @@ impl<'a> Model<'a> {
             }
         }
         entry[0] = Some(st0);
+        entry_borrows[0] = Some(BTreeSet::new());
         let mut work = vec![0usize];
         let mut errs = Vec::new();
+        let mut blame = BTreeSet::new();
         while let Some(bi) = work.pop() {
             let b = &f.blocks[bi];
             let mut st = entry[bi].clone().unwrap_or_default();
+            let mut borrows = entry_borrows[bi].clone().unwrap_or_default();
             for inst in &b.insts {
-                if !self.step(&mut st, inst, &mut errs) {
-                    return Err(errs);
+                if !self.step(&mut st, &mut borrows, inst, &mut errs, &mut blame) {
+                    return Err((errs, blame));
                 }
             }
-            let edge = |t: &Target, st: &State, errs: &mut Vec<String>, work: &mut Vec<usize>, entry: &mut Vec<Option<State>>| {
+            let edge = |t: &Target,
+                        st: &State,
+                        borrows: &BTreeSet<u32>,
+                        errs: &mut Vec<String>,
+                        blame: &mut BTreeSet<u32>,
+                        work: &mut Vec<usize>,
+                        entry: &mut Vec<Option<State>>,
+                        entry_borrows: &mut Vec<Option<BTreeSet<u32>>>| {
                 let mut s = st.clone();
-                for a in &t.args {
-                    self.apply_consume(&mut s, *a, errs, "branch argument");
-                }
                 let tb = &f.blocks[t.block.0 as usize];
-                for p in &tb.params {
-                    if let Some(r) = self.tracked(*p) {
+                for (a, (p, &is_bor)) in t
+                    .args
+                    .iter()
+                    .zip(tb.params.iter().zip(&tb.borrowed))
+                {
+                    if !is_bor {
+                        if let Some(r) = self.tracked(*a) {
+                            if self.is_block_param_borrowed[r as usize] {
+                                errs.push(format!(
+                                    "cursor escape: borrowed block parameter %{} cannot flow into owned block parameter %{}",
+                                    self.f.value(ValueId(r)).name,
+                                    self.f.value(*p).name
+                                ));
+                                blame.insert(r);
+                            }
+                        }
+                        self.apply_consume(&mut s, *a, errs, blame, "branch argument");
+                    }
+                }
+                for (a, (p, &is_bor)) in t
+                    .args
+                    .iter()
+                    .zip(tb.params.iter().zip(&tb.borrowed))
+                {
+                    if is_bor {
+                        if self.is_uninit[self.r(*a) as usize] {
+                            errs.push(format!(
+                                "uninitialised value %{} passed to borrowed block parameter %{}",
+                                self.f.value(*a).name,
+                                self.f.value(*p).name
+                            ));
+                            blame.insert(p.0);
+                        } else if let Some(r) = self.tracked(*a) {
+                            if !self.is_alive(&s, borrows, r) {
+                                errs.push(format!(
+                                    "unprotected or dead value %{} passed to borrowed block parameter %{}",
+                                    self.f.value(*a).name,
+                                    self.f.value(*p).name
+                                ));
+                                blame.insert(p.0);
+                                blame.insert(r);
+                            }
+                        }
+                    }
+                }
+                let mut next_borrows = borrows.clone();
+                for (i, p) in tb.params.iter().enumerate() {
+                    if tb.is_param_borrowed(i) {
+                        if let Some(r) = self.tracked(*p) {
+                            next_borrows.insert(r);
+                        }
+                    } else if let Some(r) = self.tracked(*p) {
                         s.insert(r, 1);
                     }
                 }
                 let ti = t.block.0 as usize;
-                match &entry[ti] {
-                    None => {
+                match (&entry[ti], &mut entry_borrows[ti]) {
+                    (None, _) => {
                         entry[ti] = Some(s);
+                        entry_borrows[ti] = Some(next_borrows);
                         work.push(ti);
                     }
-                    Some(old) => {
-                        if *old != s {
+                    (Some(old), Some(old_borrows)) => {
+                        if *old == s {
+                            let narrowed: BTreeSet<u32> =
+                                old_borrows.intersection(&next_borrows).copied().collect();
+                            if narrowed != *old_borrows {
+                                *old_borrows = narrowed;
+                                work.push(ti);
+                            }
+                        } else {
+                            for (k, v) in old {
+                                if s.get(k) != Some(v) {
+                                    blame.insert(*k);
+                                }
+                            }
+                            for k in s.keys() {
+                                if !old.contains_key(k) {
+                                    blame.insert(*k);
+                                }
+                            }
                             errs.push(format!("join {} reached with different counts", tb.label));
                         }
                     }
+                    _ => {}
                 }
             };
             match &b.term {
-                Terminator::Br(t) => edge(t, &st, &mut errs, &mut work, &mut entry),
+                Terminator::Br(t) => edge(
+                    t,
+                    &st,
+                    &borrows,
+                    &mut errs,
+                    &mut blame,
+                    &mut work,
+                    &mut entry,
+                    &mut entry_borrows,
+                ),
                 Terminator::BrIf { then, els, .. } => {
-                    edge(then, &st, &mut errs, &mut work, &mut entry);
-                    edge(els, &st, &mut errs, &mut work, &mut entry);
+                    edge(
+                        then,
+                        &st,
+                        &borrows,
+                        &mut errs,
+                        &mut blame,
+                        &mut work,
+                        &mut entry,
+                        &mut entry_borrows,
+                    );
+                    edge(
+                        els,
+                        &st,
+                        &borrows,
+                        &mut errs,
+                        &mut blame,
+                        &mut work,
+                        &mut entry,
+                        &mut entry_borrows,
+                    );
                 }
                 Terminator::Switch { cases, default, .. } => {
                     for (_, t) in cases {
-                        edge(t, &st, &mut errs, &mut work, &mut entry);
+                        edge(
+                            t,
+                            &st,
+                            &borrows,
+                            &mut errs,
+                            &mut blame,
+                            &mut work,
+                            &mut entry,
+                            &mut entry_borrows,
+                        );
                     }
-                    edge(default, &st, &mut errs, &mut work, &mut entry);
+                    edge(
+                        default,
+                        &st,
+                        &borrows,
+                        &mut errs,
+                        &mut blame,
+                        &mut work,
+                        &mut entry,
+                        &mut entry_borrows,
+                    );
                 }
                 Terminator::Ret(vs) => {
                     for v in vs {
-                        self.apply_consume(&mut st, *v, &mut errs, "return");
+                        if let Some(r) = self.tracked(*v) {
+                            if self.is_block_param_borrowed[r as usize] {
+                                errs.push(format!(
+                                    "cursor escape: borrowed block parameter %{} cannot be returned",
+                                    self.f.value(ValueId(r)).name
+                                ));
+                                blame.insert(r);
+                            }
+                        }
+                        self.apply_consume(&mut st, *v, &mut errs, &mut blame, "return");
                     }
                     if !st.is_empty() {
-                        errs.push(format!("leak at ret in {}: {} reference(s) left", b.label, st.values().sum::<i32>()));
+                        for k in st.keys() {
+                            blame.insert(*k);
+                        }
+                        errs.push(format!(
+                            "leak at ret in {}: {} reference(s) left",
+                            b.label,
+                            st.values().sum::<i32>()
+                        ));
                     }
                 }
                 Terminator::Trap(_) => {}
             }
-            if !errs.is_empty() {
-                return Err(errs);
+            if !errs.is_empty() && !collect_all {
+                return Err((errs, blame));
             }
+        }
+        if !errs.is_empty() {
+            return Err((errs, blame));
         }
         Ok(entry)
     }
@@ -416,7 +1060,9 @@ impl<'a> Model<'a> {
 
 /// Check the reference-count model of one function (empty = consistent).
 pub fn check_func(m: &Module, f: &Func) -> Vec<String> {
-    match Model::new(m, f).entry_states() {
+    let tg = TypeGraph::build(m);
+    let cg = CallGraphDrops::build(m, &tg);
+    match Model::with_drops(m, f, &tg, &cg.func_ix, &cg.drops).entry_states() {
         Ok(_) => Vec::new(),
         Err(e) => e.into_iter().map(|s| format!("{}: {s}", f.name)).collect(),
     }
@@ -424,7 +1070,20 @@ pub fn check_func(m: &Module, f: &Func) -> Vec<String> {
 
 /// Check every function of a module (the RC-balance check of the optimiser's tests).
 pub fn check_module(m: &Module) -> Vec<String> {
-    m.funcs.iter().flat_map(|f| check_func(m, f)).collect()
+    let tg = TypeGraph::build(m);
+    let cg = CallGraphDrops::build(m, &tg);
+    m.funcs
+        .iter()
+        .flat_map(|f| {
+            match Model::with_drops(m, f, &tg, &cg.func_ix, &cg.drops).entry_states() {
+                Ok(_) => Vec::new(),
+                Err(e) => e
+                    .into_iter()
+                    .map(|s| format!("{}: {s}", f.name))
+                    .collect(),
+            }
+        })
+        .collect()
 }
 
 /// Static retain/release counts of a module.
@@ -446,6 +1105,11 @@ pub fn count_rc(m: &Module) -> (usize, usize) {
 
 /// Optimise a module in place. `level` 0 does nothing.
 pub fn optimize(m: &mut Module, level: u8) -> OptStats {
+    optimize_with_cursors(m, level, level >= 1)
+}
+
+/// Optimise a module in place, optionally toggling 8.Perf.2d cursor inference.
+pub fn optimize_with_cursors(m: &mut Module, level: u8, cursors: bool) -> OptStats {
     let mut stats = OptStats::default();
     let (r0, l0) = count_rc(m);
     stats.retains_before = r0;
@@ -460,28 +1124,75 @@ pub fn optimize(m: &mut Module, level: u8) -> OptStats {
         stats.funcs = m.funcs.len();
         return stats;
     }
-    let mut new_funcs = Vec::with_capacity(m.funcs.len());
-    {
-        let mref: &Module = m;
-        for f in &mref.funcs {
-            stats.funcs += 1;
-            let model = Model::new(mref, f);
+    let tg = TypeGraph::build(m);
+    let mut cg = CallGraphDrops::build(m, &tg);
+    let order = cg.order.clone();
+    for fi in order {
+        stats.funcs += 1;
+        cg.before_func(fi);
+        let opt_g = {
+            let mref: &Module = m;
+            let f = &mref.funcs[fi];
+            let model = Model::with_drops(mref, f, &tg, &cg.func_ix, &cg.drops);
             match model.entry_states() {
                 Err(_) => {
                     stats.funcs_skipped += 1;
-                    new_funcs.push(None);
+                    None
                 }
                 Ok(entry) => {
                     let mut g = f.clone();
-                    opt_func(&model, &entry, &mut g);
-                    new_funcs.push(Some(g));
+                    let mut changed = opt_func(&model, &entry, &mut g);
+                    let before_cursors = g.clone();
+                    if cursors
+                        && infer_cursors(mref, &tg, &cg.func_ix, &cg.drops, &mut g)
+                    {
+                        changed = true;
+                        let model2 = Model::with_drops(mref, &g, &tg, &cg.func_ix, &cg.drops);
+                        if let Ok(entry2) = model2.entry_states() {
+                            let mut g2 = g.clone();
+                            if opt_func(&model2, &entry2, &mut g2) {
+                                g = g2;
+                            }
+                        }
+                        // The cleanup pass after cursor promotion is pair elision with the cursor
+                        // rules of `try_pair`; keep the model as the final word on the result
+                        // (BAD ACTOR 8.Perf.2d hardening): anything it cannot explain falls back
+                        // to the form before cursor inference.
+                        if Model::with_drops(mref, &g, &tg, &cg.func_ix, &cg.drops)
+                            .entry_states()
+                            .is_err()
+                        {
+                            g = before_cursors;
+                        }
+                    }
+                    if changed {
+                        Some(g)
+                    } else {
+                        None
+                    }
                 }
             }
+        };
+        if let Some(g) = opt_g {
+            m.funcs[fi] = g;
+            cg.update_func(m, fi);
         }
     }
-    for (slot, g) in m.funcs.iter_mut().zip(new_funcs) {
-        if let Some(g) = g {
-            *slot = g;
+    for f in &m.funcs {
+        for b in &f.blocks {
+            stats.borrowed_block_params += b.borrowed.iter().filter(|&&x| x).count();
+        }
+    }
+    for (i, t) in m.types.iter_mut().enumerate() {
+        let has_hint = t
+            .attrs
+            .iter()
+            .any(|a| a.name == "acyclic" || a.name == "cyclic");
+        if !has_hint && tg.is_acyclic_decl(i) {
+            t.attrs.push(Attr {
+                name: "acyclic".to_string(),
+                args: Vec::new(),
+            });
         }
     }
     for f in &mut m.funcs {
@@ -493,7 +1204,330 @@ pub fn optimize(m: &mut Module, level: u8) -> OptStats {
     stats
 }
 
-fn opt_func(model: &Model<'_>, entry: &[Option<State>], g: &mut Func) {
+struct WebPlan {
+    /// Block parameter positions `(block_idx, param_idx)` and their `ValueId.0` roots.
+    params: Vec<(usize, usize, u32)>,
+    roots: BTreeSet<u32>,
+    /// `(block_idx, inst_idx)` of `Retain` instructions on external incoming edges.
+    retains: Vec<(usize, usize)>,
+    /// External value roots whose `Retain` was claimed by this web.
+    retained_roots: BTreeSet<u32>,
+    /// `(block_idx, inst_idx)` of `Release` instructions for parameters in this web.
+    releases: Vec<(usize, usize)>,
+}
+
+fn uf_find(uf: &mut [usize], mut x: usize) -> usize {
+    while uf[x] != x {
+        uf[x] = uf[uf[x]];
+        x = uf[x];
+    }
+    x
+}
+
+/// Conservative cursor inference (8.Perf.2d): converts connected webs of owned
+/// managed block parameters into `borrow` block parameters (cursors) when no value
+/// in the web escapes, every external incoming edge carries an independently live
+/// value (immortal or retained specifically for the edge), and the static RC +
+/// borrow model accepts the resulting function.
+fn infer_cursors(
+    m: &Module,
+    tg: &TypeGraph,
+    func_ix: &BTreeMap<String, usize>,
+    drops: &[Vec<u64>],
+    g: &mut Func,
+) -> bool {
+    let model = Model::with_drops(m, g, tg, func_ix, drops);
+    let Ok(entry) = model.entry_states() else {
+        return false;
+    };
+
+    // 1. Collect all managed, currently-owned block parameters in reachable blocks.
+    let mut param_list: Vec<(usize, usize, u32)> = Vec::new();
+    let mut param_ix: BTreeMap<u32, usize> = BTreeMap::new();
+    for (bi, b) in g.blocks.iter().enumerate() {
+        if entry[bi].is_none() {
+            continue;
+        }
+        for (pi, p) in b.params.iter().enumerate() {
+            if managed(g, *p) && !b.is_param_borrowed(pi) {
+                let idx = param_list.len();
+                param_list.push((bi, pi, p.0));
+                param_ix.insert(p.0, idx);
+            }
+        }
+    }
+    if param_list.is_empty() {
+        return false;
+    }
+
+    // 2. Union-Find over direct value-flow edges between owned block parameters.
+    let np = param_list.len();
+    let mut uf: Vec<usize> = (0..np).collect();
+    for (bi, b) in g.blocks.iter().enumerate() {
+        if entry[bi].is_none() {
+            continue;
+        }
+        for t in b.term.targets() {
+            let tb = &g.blocks[t.block.0 as usize];
+            for (arg, param) in t.args.iter().zip(&tb.params) {
+                let r = model.r(*arg);
+                if let (Some(&ia), Some(&ip)) = (param_ix.get(&r), param_ix.get(&param.0)) {
+                    let ra = uf_find(&mut uf, ia);
+                    let rp = uf_find(&mut uf, ip);
+                    if ra != rp {
+                        uf[rp] = ra;
+                    }
+                }
+            }
+        }
+    }
+    let mut groups: BTreeMap<usize, Vec<(usize, usize, u32)>> = BTreeMap::new();
+    for (idx, item) in param_list.iter().enumerate() {
+        let root = uf_find(&mut uf, idx);
+        groups.entry(root).or_default().push(*item);
+    }
+
+    // 3. Build a deletion plan for each eligible web.
+    let mut plans: Vec<WebPlan> = Vec::new();
+    for members in groups.into_values() {
+        if let Some(plan) = build_web_plan(g, &model, &entry, members) {
+            plans.push(plan);
+        }
+    }
+    if plans.is_empty() {
+        return false;
+    }
+
+    // 4. Optimistic greatest-fixed-point validation against the static RC + borrow model.
+    loop {
+        if plans.is_empty() {
+            return false;
+        }
+        // Resolve any overlapping Retain claims deterministically before building `g_try`.
+        let mut used_retains: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut conflict_idx: Option<usize> = None;
+        for (pi, plan) in plans.iter().enumerate() {
+            if plan.retains.iter().any(|pos| used_retains.contains(pos)) {
+                conflict_idx = Some(pi);
+                break;
+            }
+            for &pos in &plan.retains {
+                used_retains.insert(pos);
+            }
+        }
+        if let Some(ci) = conflict_idx {
+            plans.remove(ci);
+            continue;
+        }
+
+        let mut g_try = g.clone();
+        let mut removed: Vec<Vec<bool>> = g_try
+            .blocks
+            .iter()
+            .map(|b| vec![false; b.insts.len()])
+            .collect();
+        for plan in &plans {
+            for &(bi, pi, _) in &plan.params {
+                if bi < g_try.blocks.len() && pi < g_try.blocks[bi].borrowed.len() {
+                    g_try.blocks[bi].borrowed[pi] = true;
+                }
+            }
+            for &(bi, ii) in &plan.retains {
+                removed[bi][ii] = true;
+            }
+            for &(bi, ii) in &plan.releases {
+                removed[bi][ii] = true;
+            }
+        }
+        for (bi, b) in g_try.blocks.iter_mut().enumerate() {
+            if removed[bi].iter().any(|&r| r) {
+                let old = std::mem::take(&mut b.insts);
+                b.insts = old
+                    .into_iter()
+                    .zip(removed[bi].iter().copied())
+                    .filter(|(_, r)| !r)
+                    .map(|(inst, _)| inst)
+                    .collect();
+            }
+        }
+
+        let try_model = Model::with_drops(m, &g_try, tg, func_ix, drops);
+        match try_model.entry_states_with_blame(true) {
+            Ok(_) => {
+                *g = g_try;
+                return true;
+            }
+            Err((_, blamed)) => {
+                let mut drop_mask = vec![false; plans.len()];
+                let mut any_blamed = false;
+                for (idx, plan) in plans.iter().enumerate() {
+                    if blamed.iter().any(|r| {
+                        plan.roots.contains(r) || plan.retained_roots.contains(r)
+                    }) {
+                        drop_mask[idx] = true;
+                        any_blamed = true;
+                    }
+                }
+                if !any_blamed {
+                    // Fallback: drop any plan whose type matches a blamed root, or the last plan.
+                    for (idx, plan) in plans.iter().enumerate() {
+                        if blamed.iter().any(|&br| {
+                            let bty = strip_opt(g.ty(ValueId(br)));
+                            plan.roots
+                                .iter()
+                                .any(|&pr| strip_opt(g.ty(ValueId(pr))) == bty)
+                        }) {
+                            drop_mask[idx] = true;
+                            any_blamed = true;
+                        }
+                    }
+                }
+                if any_blamed {
+                    let mut next = Vec::with_capacity(plans.len());
+                    for (idx, p) in plans.into_iter().enumerate() {
+                        if !drop_mask[idx] {
+                            next.push(p);
+                        }
+                    }
+                    plans = next;
+                } else {
+                    plans.pop();
+                }
+            }
+        }
+    }
+}
+
+fn build_web_plan(
+    f: &Func,
+    model: &Model<'_>,
+    entry: &[Option<State>],
+    params: Vec<(usize, usize, u32)>,
+) -> Option<WebPlan> {
+    let roots: BTreeSet<u32> = params.iter().map(|&(_, _, r)| r).collect();
+    let mut retains = Vec::new();
+    let mut retained_roots = BTreeSet::new();
+    let mut releases = Vec::new();
+
+    for (bi, b) in f.blocks.iter().enumerate() {
+        if entry[bi].is_none() {
+            continue;
+        }
+        for (ii, inst) in b.insts.iter().enumerate() {
+            let cons = model.consumed(&inst.op)?;
+            for c in cons {
+                if let Some(r) = model.tracked(c) {
+                    if roots.contains(&r) {
+                        return None;
+                    }
+                }
+            }
+            match &inst.op {
+                Op::Retain { val } => {
+                    if let Some(r) = model.tracked(*val) {
+                        if roots.contains(&r) {
+                            return None;
+                        }
+                    }
+                }
+                Op::Release { val } => {
+                    if let Some(r) = model.tracked(*val) {
+                        if roots.contains(&r) {
+                            releases.push((bi, ii));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Terminator::Ret(vs) = &b.term {
+            for v in vs {
+                if let Some(r) = model.tracked(*v) {
+                    if roots.contains(&r) {
+                        return None;
+                    }
+                }
+            }
+        } else {
+            let targets = b.term.targets();
+            let mut expected_need: Option<BTreeMap<u32, usize>> = None;
+            for t in &targets {
+                let tb = &f.blocks[t.block.0 as usize];
+                let mut need: BTreeMap<u32, usize> = BTreeMap::new();
+                for (arg, (param, &bor)) in
+                    t.args.iter().zip(tb.params.iter().zip(&tb.borrowed))
+                {
+                    if roots.contains(&param.0) {
+                        if model.is_uninit[model.r(*arg) as usize] {
+                            return None;
+                        }
+                        if let Some(r) = model.tracked(*arg) {
+                            if !roots.contains(&r) {
+                                *need.entry(r).or_insert(0) += 1;
+                            }
+                        }
+                    } else if !bor {
+                        if let Some(r) = model.tracked(*arg) {
+                            if roots.contains(&r) {
+                                return None;
+                            }
+                        }
+                    }
+                }
+                match &expected_need {
+                    None => expected_need = Some(need),
+                    Some(prev) if *prev != need => return None,
+                    Some(_) => {}
+                }
+            }
+            if let Some(need) = expected_need {
+                for (r, count) in need {
+                    let mut matched = 0usize;
+                    for (ii, inst) in b.insts.iter().enumerate().rev() {
+                        match &inst.op {
+                            Op::Retain { val } if model.tracked(*val) == Some(r) => {
+                                retains.push((bi, ii));
+                                retained_roots.insert(r);
+                                matched += 1;
+                                if matched == count {
+                                    break;
+                                }
+                            }
+                            Op::Release { val } if model.tracked(*val) == Some(r) => {
+                                return None;
+                            }
+                            Op::IsUnique { obj }
+                                if strip_opt(f.ty(*obj)) == strip_opt(f.ty(ValueId(r))) =>
+                            {
+                                return None;
+                            }
+                            op => {
+                                let cons = model.consumed(op)?;
+                                if cons.iter().any(|v| model.tracked(*v) == Some(r)) {
+                                    return None;
+                                }
+                            }
+                        }
+                    }
+                    if matched < count {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+
+    Some(WebPlan {
+        params,
+        roots,
+        retains,
+        retained_roots,
+        releases,
+    })
+}
+
+fn opt_func(model: &Model<'_>, entry: &[Option<State>], g: &mut Func) -> bool {
+    let mut any_removed = false;
     for bi in 0..g.blocks.len() {
         let Some(st0) = entry[bi].as_ref() else { continue };
         let insts = &g.blocks[bi].insts;
@@ -528,10 +1562,12 @@ fn opt_func(model: &Model<'_>, entry: &[Option<State>], g: &mut Func) {
             }
         }
         if removed.iter().any(|r| *r) {
+            any_removed = true;
             let old = std::mem::take(&mut g.blocks[bi].insts);
             g.blocks[bi].insts = old.into_iter().zip(removed).filter(|(_, r)| !*r).map(|(i, _)| i).collect();
         }
     }
+    any_removed
 }
 
 /// Count of root `x` before instruction `upto` (exclusive), from the block entry state.
@@ -599,6 +1635,7 @@ fn try_pair(model: &Model<'_>, st0: &State, insts: &[Inst], removed: &[bool], i:
     let mut consumed_any = false;
     let mut danger_since = false;
     let param_borrowed = model.is_param_borrowed[x as usize];
+    let block_param_borrowed = model.is_block_param_borrowed[x as usize];
     for (k, ins) in insts.iter().enumerate().take(j).skip(i + 1) {
         if removed[k] {
             continue;
@@ -619,6 +1656,9 @@ fn try_pair(model: &Model<'_>, st0: &State, insts: &[Inst], removed: &[bool], i:
                 return None;
             }
         }
+        if block_param_borrowed && b < 1 && (consumed_any || danger_since || dang) {
+            return None;
+        }
         if n_borrow > 0 && b < 1 && !param_borrowed {
             // a borrow without an owned count of its own: only safe while nothing can drop it
             if consumed_any || danger_since || dang {
@@ -632,13 +1672,6 @@ fn try_pair(model: &Model<'_>, st0: &State, insts: &[Inst], removed: &[bool], i:
             danger_since = true;
         }
         a += delta(model, ins, x);
-    }
-    // R5 cycle collector: a move of a value whose type can be part of a cycle drops the
-    // dec-to-nonzero that would have made it a collection candidate. That is sound but changes
-    // which objects the bounded out-of-memory collection sees (a 2-cycle stress test at the
-    // memory limit traps where the unoptimised program survives), so such moves are kept.
-    if !model.acyclic(model.f.ty(ValueId(x))) {
-        return None;
     }
     Some(j)
 }

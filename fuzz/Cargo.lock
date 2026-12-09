@@ -677,15 +677,15 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "oxiscript-abi"
-version = "0.0.5"
+version = "0.0.70"
 
 [[package]]
 name = "oxiscript-canvas"
-version = "0.0.5"
+version = "0.0.70"
 
 [[package]]
 name = "oxiscript-check"
-version = "0.0.5"
+version = "0.0.70"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-syntax",
@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-syntax"
-version = "0.0.5"
+version = "0.0.70"
 
 [[package]]
 name = "oxiterm-fuzz"
@@ -710,9 +710,8 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-proto"
-version = "0.7.1"
+version = "0.7.3"
 dependencies = [
- "anyhow",
  "libc",
  "serde",
  "serde_json",
@@ -721,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-renderer"
-version = "0.7.1"
+version = "0.7.3"
 dependencies = [
  "anyhow",
  "base64",
@@ -1057,9 +1056,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

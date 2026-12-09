@@ -30,6 +30,7 @@ pub mod opt;
 pub mod parse;
 pub mod print;
 pub mod rt;
+pub mod type_graph;
 pub mod types;
 pub mod verify;
 
