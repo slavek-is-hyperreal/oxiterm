@@ -117,17 +117,21 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
 
     /// Lower a bundled std `@intrinsic("...")` call directly to a single OxiIR instruction.
     pub fn emit_intrinsic(&mut self, name: &str, argv: &[ValueId], ret: Ty, span: Option<oxiscript_syntax::Span>) -> Opnd {
+        if let Some(field) = name.strip_prefix("rust:") {
+            // 8.N: an export of the linked bridge blob (`oxb_*`), resolved by the linker like a runtime function.
+            let params: Vec<It> = argv.iter().map(|v| self.fb.ty(*v).clone()).collect();
+            let rets: Vec<It> = self.lw.repr(ret).into_iter().collect();
+            let imp = self.lw.rt_import(field, params, rets.clone());
+            let res = self.fb.emit(Op::Call { callee: imp, args: argv.to_vec() }, &rets);
+            return match res.first() {
+                Some(v) => Opnd::borrowed(*v),
+                None => Opnd::void(),
+            };
+        }
         let Some(rt) = self.lw.repr(ret) else {
             self.lw.unsupported(&format!("intrinsic `{name}` with void result"), span);
             return Opnd::void();
         };
-        if let Some(field) = name.strip_prefix("rust:") {
-            // 8.N: an export of the linked bridge blob (`oxb_*`), resolved by the linker like a runtime function.
-            let params: Vec<It> = argv.iter().map(|v| self.fb.ty(*v).clone()).collect();
-            let imp = self.lw.rt_import(field, params, rt.clone());
-            let r = self.fb.emit1(Op::Call { callee: imp, args: argv.to_vec() }, rt);
-            return Opnd::borrowed(r);
-        }
         let op = match (name, argv) {
             ("abs", &[a]) => Op::Un { op: IrUnOp::Abs, ovf: Ovf::Trap, a },
             ("sqrt", &[a]) => Op::Un { op: IrUnOp::Sqrt, ovf: Ovf::Trap, a },
@@ -839,6 +843,172 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         self.fb.term(Terminator::Br(tgt(jb, &[er])));
         self.start_block(jb);
         rp
+    }
+
+    fn take_bridge_bytes(&mut self, len: ValueId) -> ValueId {
+        let bytes = It::Array(Box::new(It::U8));
+        let buf = self.fb.emit1(Op::ArrayNew { len }, bytes.clone());
+        let take_imp = self.lw.rt_import("oxb_take", vec![bytes], vec![It::I32]);
+        self.fb.emit1(Op::Call { callee: take_imp, args: vec![buf] }, It::I32);
+        buf
+    }
+
+    fn take_bridge_str(&mut self, len: ValueId) -> ValueId {
+        let buf = self.take_bridge_bytes(len);
+        let s = self.fb.emit1(Op::StrFromUtf8 { bytes: buf, len }, It::Str);
+        self.release(buf);
+        s
+    }
+
+    fn take_bridge_scalar(&mut self, ty: &It) -> ValueId {
+        let take_raw = |this: &mut Self, name: &str, raw_ty: It| -> ValueId {
+            let imp = this.lw.rt_import(name, Vec::new(), vec![raw_ty.clone()]);
+            this.fb.emit1(Op::Call { callee: imp, args: Vec::new() }, raw_ty)
+        };
+        match ty {
+            It::Bool => {
+                let raw = take_raw(self, "oxb_take_i32", It::I32);
+                let zero = self.const_i32(0);
+                self.fb.emit1(Op::Cmp { op: CmpOp::Ne, a: raw, b: zero }, It::Bool)
+            }
+            It::I32 => take_raw(self, "oxb_take_i32", It::I32),
+            It::I8 | It::U8 | It::I16 | It::U16 | It::U32 => {
+                let raw = take_raw(self, "oxb_take_i32", It::I32);
+                self.fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: raw }, ty.clone())
+            }
+            It::I64 => take_raw(self, "oxb_take_i64", It::I64),
+            It::U64 => {
+                let raw = take_raw(self, "oxb_take_i64", It::I64);
+                self.fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: raw }, It::U64)
+            }
+            It::F32 => take_raw(self, "oxb_take_f32", It::F32),
+            It::F64 => take_raw(self, "oxb_take_f64", It::F64),
+            other => {
+                self.unsupported(&format!("unsupported scalar type `{other:?}` from inline `rust` bridge"), oxiscript_syntax::Span::DUMMY);
+                self.const_i32(0)
+            }
+        }
+    }
+
+    /// Lower a top-level inline `rust function` body into a bridge call to `oxi:rt` `oxb_u_*`.
+    pub fn lower_inline_rust_fn(&mut self, mod_ix: usize, def: DefId, ret: Ty) {
+        let mod_name = self.lw.ck.modules[mod_ix].name.clone();
+        let fn_name = self.lw.ck.defs[def.0 as usize].name.clone();
+        let sym = oxiscript_check::user_bridge_symbol(&mod_name, &fn_name);
+        let pvals: Vec<ValueId> = self.fb.f.params.iter().map(|p| p.value).collect();
+        let params: Vec<It> = pvals.iter().map(|v| self.fb.ty(*v).clone()).collect();
+
+        let is_result = match self.kind(ret) {
+            TyKind::Adt(u, args)
+                if self.lw.ck.defs[u.0 as usize].name == "Result" && args.len() == 2 =>
+            {
+                Some((u, args.to_vec()))
+            }
+            _ => None,
+        };
+
+        if let Some((u, uargs)) = is_result {
+            let ok_ty = uargs[0];
+            let un = self.lw.union_name(u, &uargs);
+            let ok_n = self.lw.variant_name(&un, 0);
+            let er_n = self.lw.variant_name(&un, 1);
+            let imp = self.lw.rt_import(&sym, params, vec![It::I32]);
+            let status = self.fb.emit1(Op::Call { callee: imp, args: pvals }, It::I32);
+            let zero = self.const_i32(0);
+            let is_ok = self.fb.emit1(Op::Cmp { op: CmpOp::Ge, a: status, b: zero }, It::Bool);
+            let okb = self.new_block("rok");
+            let erb = self.new_block("rerr");
+            let jb = self.new_block("rjoin");
+            let rp = self.fb.block_param(jb, "r", It::Ref(un.clone()));
+            self.fb.term(Terminator::BrIf {
+                cond: is_ok,
+                then: tgt(okb, &[]),
+                els: tgt(erb, &[]),
+            });
+
+            self.start_block(okb);
+            let ok_val = match self.kind(ok_ty) {
+                TyKind::Void => None,
+                TyKind::Str => Some(self.take_bridge_str(status)),
+                TyKind::Array(_) => Some(self.take_bridge_bytes(status)),
+                _ => self.lw.repr(ok_ty).map(|ok_it| self.take_bridge_scalar(&ok_it)),
+            };
+            let o = self.fb.emit1(
+                Op::Alloc(TypeRef {
+                    ty: un.clone(),
+                    variant: Some(ok_n.clone()),
+                }),
+                It::Ref(un.clone()),
+            );
+            if let Some(val) = ok_val {
+                self.fb.emit0(Op::SetField {
+                    field: FieldRef {
+                        ty: un.clone(),
+                        variant: Some(ok_n),
+                        field: "value".into(),
+                    },
+                    obj: o,
+                    val,
+                    init: true,
+                });
+            }
+            self.fb.term(Terminator::Br(tgt(jb, &[o])));
+
+            self.start_block(erb);
+            let neg1 = self.const_i32(-1);
+            let err_len = self.fb.emit1(
+                Op::Bin { op: IrBinOp::Sub, ovf: Ovf::Wrap, a: neg1, b: status },
+                It::I32,
+            );
+            let err_s = self.take_bridge_str(err_len);
+            let er = self.fb.emit1(
+                Op::Alloc(TypeRef {
+                    ty: un.clone(),
+                    variant: Some(er_n.clone()),
+                }),
+                It::Ref(un.clone()),
+            );
+            self.fb.emit0(Op::SetField {
+                field: FieldRef {
+                    ty: un,
+                    variant: Some(er_n),
+                    field: "error".into(),
+                },
+                obj: er,
+                val: err_s,
+                init: true,
+            });
+            self.fb.term(Terminator::Br(tgt(jb, &[er])));
+
+            self.start_block(jb);
+            self.emit_return(Some(rp));
+            return;
+        }
+
+        match self.lw.repr(ret) {
+            None => {
+                let imp = self.lw.rt_import(&sym, params, Vec::new());
+                self.fb.emit0(Op::Call { callee: imp, args: pvals });
+                self.emit_return(None);
+            }
+            Some(It::Str) => {
+                let imp = self.lw.rt_import(&sym, params, vec![It::I32]);
+                let len = self.fb.emit1(Op::Call { callee: imp, args: pvals }, It::I32);
+                let s = self.take_bridge_str(len);
+                self.emit_return(Some(s));
+            }
+            Some(It::Array(_)) => {
+                let imp = self.lw.rt_import(&sym, params, vec![It::I32]);
+                let len = self.fb.emit1(Op::Call { callee: imp, args: pvals }, It::I32);
+                let b = self.take_bridge_bytes(len);
+                self.emit_return(Some(b));
+            }
+            Some(it) => {
+                let imp = self.lw.rt_import(&sym, params, vec![it.clone()]);
+                let r = self.fb.emit1(Op::Call { callee: imp, args: pvals }, it);
+                self.emit_return(Some(r));
+            }
+        }
     }
 
     /// The out-buffer protocol with its retry loop (`result<str>` / `result<bytes>`).

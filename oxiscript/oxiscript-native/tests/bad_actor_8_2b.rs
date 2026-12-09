@@ -149,7 +149,7 @@ fn module(w: &Wat) -> Vec<u8> {
         }
         match spec.kind {
             ExportKind::Memory => {
-                let max = w.max_pages.map(|x| format!(" {x}")).unwrap_or_default();
+                let max = w.max_pages.map_or_default(|x| format!(" {x}"));
                 m.push_str(&format!("  (memory (export \"memory\") {}{max})\n", w.pages));
             }
             ExportKind::Global | ExportKind::MutGlobal => {

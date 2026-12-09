@@ -3,13 +3,36 @@
 use oxiscript_check::{check_program, check_source, CheckOptions, MapLoader};
 
 fn opts() -> CheckOptions {
-    CheckOptions { rust: oxiscript_check::RustPolicy::allow(["regex", "miniz", "json"]), ..CheckOptions::default() }
+    CheckOptions {
+        rust: oxiscript_check::RustPolicy::allow([
+            "miniz",
+            "miniz_oxide",
+            "regex",
+            "json",
+            "serde_json",
+            "jiff",
+            "image",
+            "glam",
+            "unicode_segmentation",
+            "semver",
+            "base64",
+            "hex",
+            "sha2",
+            "crc32fast",
+            "url",
+            "oxi_algo",
+        ]),
+        ..CheckOptions::default()
+    }
 }
 
 #[test]
 fn rust_modules_resolve_and_check_cleanly() {
-    for spec in ["rust:regex", "rust:miniz", "rust:json"] {
-        let ck = check_source(&format!("import * as m from \"{spec}\";\nexport function f(): i32 {{ return 1; }}\n"), &opts());
+    for (spec, _) in oxiscript_check::std_lib::RUST_MODULES {
+        let ck = check_source(
+            &format!("import * as m from \"{spec}\";\nexport function f(): i32 {{ return 1; }}\n"),
+            &opts(),
+        );
         assert!(ck.ok(), "{spec}: {:?}", ck.diagnostics);
     }
     let ck = check_source(

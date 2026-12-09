@@ -15,6 +15,9 @@ oxiscript-wasm = { path = "../oxiscript-wasm" }
 [dev-dependencies]
 oxiscript-runtime = { path = "../oxiscript-runtime" }
 oxiscript-wasm = { path = "../oxiscript-wasm", features = ["debug-runtime", "rust-bridge"] }
-serde_json = "1.0"
+# the std/json tests use serde_json as the reference: without `float_roundtrip` its float parsing is
+# not always correctly rounded ("26.344230e-17" came out one ulp low, BAD ACTOR REL70-05)
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 wasmprinter = "0.263"
 regex = { workspace = true }
+oxiscript-rtbridge = { path = "../oxiscript-rtbridge", features = ["full"] }

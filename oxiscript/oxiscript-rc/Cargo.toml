@@ -16,6 +16,10 @@ float-fmt = []
 # Do not ask for the runtime's 64 KiB shadow stack at link time: a blob that embeds this crate (the 8.N bridge)
 # sets its own size (BAD ACTOR 8.N F3).
 no-default-stack = []
+# Omit the `#![no_std]` `#[panic_handler]` on wasm32 when linked into a `std` cdylib
+# (e.g. `image`, or user local crates and inline `rust` blocks), routing panics through
+# `oxi_ensure_panic_hook` / `install_panic_hook` -> `oxi_set_trap(10)`.
+no-panic-handler = []
 
 [dependencies]
 # Guest allocator (MIT OR Apache-2.0). Used by the wasm32 build (memory.grow backed)

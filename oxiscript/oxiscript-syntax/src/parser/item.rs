@@ -131,6 +131,14 @@ impl Parser<'_> {
                 ItemKind::Var(d)
             }
             Tk::Kw(Kw::Function) => ItemKind::Fn(self.parse_fn(FnModifiers::default())),
+            Tk::Ident if self.cur_text() == "rust" && self.nth(1) == Tk::Kw(Kw::Function) => {
+                self.bump(); // rust
+                let mods = FnModifiers {
+                    is_rust: true,
+                    ..FnModifiers::default()
+                };
+                ItemKind::Fn(self.parse_fn(mods))
+            }
             Tk::Reserved
                 if matches!(self.cur_text(), "async" | "kernel")
                     && self.nth(1) == Tk::Kw(Kw::Function) =>
@@ -292,11 +300,31 @@ impl Parser<'_> {
             None
         };
         let contracts = self.parse_contracts();
-        let body = if body_required {
-            Some(self.parse_block())
+        let (body, rust_body) = if mods.is_rust {
+            let rb = if self.at(Tk::RustBlock) {
+                let t = self.bump();
+                let code = match self.lits.get(t.data as usize) {
+                    Some(LitData::Str(s)) => s.clone(),
+                    _ => String::new(),
+                };
+                RustBody {
+                    span: mk_span(self.file, t.lo as usize, t.hi as usize),
+                    code,
+                }
+            } else {
+                let sp = self.cur_span();
+                self.expected("a `{ ... }` Rust function body");
+                RustBody {
+                    span: sp,
+                    code: String::new(),
+                }
+            };
+            (None, Some(rb))
+        } else if body_required {
+            (Some(self.parse_block()), None)
         } else {
             self.expect_semi();
-            None
+            (None, None)
         };
         FnDecl {
             name,
@@ -306,6 +334,7 @@ impl Parser<'_> {
             ret,
             contracts,
             body,
+            rust_body,
         }
     }
 
@@ -408,8 +437,7 @@ impl Parser<'_> {
                 is_static,
                 mutating,
                 private,
-                kernel: false,
-                is_async: false,
+                ..FnModifiers::default()
             };
             let f = self.parse_fn_rest(name, mods, true);
             MemberKind::Constructor(f)
@@ -420,8 +448,7 @@ impl Parser<'_> {
                     is_static,
                     mutating,
                     private,
-                    kernel: false,
-                    is_async: false,
+                    ..FnModifiers::default()
                 };
                 MemberKind::Method(self.parse_fn_rest(name, mods, true))
             } else {

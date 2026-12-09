@@ -4,7 +4,13 @@
 use crate::check::{EXIT_FATAL, EXIT_OK};
 use std::path::{Path, PathBuf};
 
-pub const TEMPLATES: &[&str] = &["blink", "touch-button", "sensor-dashboard", "oxiui-page"];
+pub const TEMPLATES: &[&str] = &[
+    "blink",
+    "touch-button",
+    "sensor-dashboard",
+    "oxiui-page",
+    "rust-crate",
+];
 
 type Files = &'static [(&'static str, &'static str)];
 
@@ -28,6 +34,22 @@ const OXIUI_PAGE: Files = &[
     ("oxi.toml", include_str!("../templates/oxiui-page/oxi.toml")),
     ("idl/ui.idl", include_str!("../templates/oxiui-page/idl/ui.idl")),
 ];
+const RUST_CRATE: Files = &[
+    ("main.oxs", include_str!("../templates/rust-crate/main.oxs")),
+    ("oxi.toml", include_str!("../templates/rust-crate/oxi.toml")),
+    (
+        "crates/greeter/Cargo.toml",
+        include_str!("../templates/rust-crate/crates/greeter/Cargo.toml"),
+    ),
+    (
+        "crates/greeter/Cargo.lock",
+        include_str!("../templates/rust-crate/crates/greeter/Cargo.lock"),
+    ),
+    (
+        "crates/greeter/src/lib.rs",
+        include_str!("../templates/rust-crate/crates/greeter/src/lib.rs"),
+    ),
+];
 const COMMON: Files = &[
     ("AGENTS.md", include_str!("../templates/common/AGENTS.md")),
     (".vscode/extensions.json", include_str!("../templates/common/vscode-extensions.json")),
@@ -41,6 +63,7 @@ fn template(name: &str) -> Option<Files> {
         "touch-button" => TOUCH_BUTTON,
         "sensor-dashboard" => SENSOR_DASHBOARD,
         "oxiui-page" => OXIUI_PAGE,
+        "rust-crate" => RUST_CRATE,
         _ => return None,
     })
 }

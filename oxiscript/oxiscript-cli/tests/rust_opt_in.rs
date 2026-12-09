@@ -132,3 +132,42 @@ fn programs_without_rust_have_no_rust_field_and_no_notice() {
     assert!(v.get("rust").is_none(), "{v}");
     assert!(!text(&o).contains("build script"));
 }
+
+#[test]
+fn slice3_bindgen_doc_oxs_blocks_check() {
+    let md_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/stages/8.N/implementation-slice3-bindgen.md");
+    let md = std::fs::read_to_string(&md_path).expect("read slice3-bindgen doc");
+    let mut lines = md.lines().enumerate();
+    let mut checked = 0usize;
+    while let Some((ln, line)) = lines.next() {
+        let Some(info) = line.trim_start().strip_prefix("```") else {
+            continue;
+        };
+        if info.trim() != "oxs" {
+            for (_, inner_line) in lines.by_ref() {
+                if inner_line.trim_start().starts_with("```") {
+                    break;
+                }
+            }
+            continue;
+        }
+        let mut body = String::new();
+        for (_, inner_line) in lines.by_ref() {
+            if inner_line.trim_start().starts_with("```") {
+                break;
+            }
+            body.push_str(inner_line);
+            body.push('\n');
+        }
+        let dir = tmp("doc_s3");
+        let path = dir.join("snippet.oxs");
+        std::fs::write(&path, &body).unwrap();
+        let out = oxi(&["check", path.to_str().unwrap(), "--json"], &dir);
+        let parsed: Value =
+            serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("not json: {e}"));
+        assert_eq!(parsed["ok"], true, "line {} failed oxi check:\n{parsed}\n{body}", ln + 1);
+        checked += 1;
+    }
+    assert!(checked >= 1);
+}

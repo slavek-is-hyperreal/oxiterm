@@ -25,12 +25,25 @@ pub const AVAILABLE_LIST: &str = "std/math, std/string, std/array, std/result, s
 /// modules (like `std/*`) that wrap the `oxb_*` exports of the linked bridge blob.
 pub const RUST_MODULES: &[(&str, &str)] = &[
     ("rust:miniz", include_str!("../../rustlib/miniz.oxs")),
+    ("rust:miniz_oxide", include_str!("../../rustlib/miniz_oxide.oxs")),
     ("rust:regex", include_str!("../../rustlib/regex.oxs")),
     ("rust:json", include_str!("../../rustlib/json.oxs")),
+    ("rust:serde_json", include_str!("../../rustlib/serde_json.oxs")),
+    ("rust:jiff", include_str!("../../rustlib/jiff.oxs")),
+    ("rust:image", include_str!("../../rustlib/image.oxs")),
+    ("rust:glam", include_str!("../../rustlib/glam.oxs")),
+    ("rust:unicode_segmentation", include_str!("../../rustlib/unicode_segmentation.oxs")),
+    ("rust:semver", include_str!("../../rustlib/semver.oxs")),
+    ("rust:base64", include_str!("../../rustlib/base64.oxs")),
+    ("rust:hex", include_str!("../../rustlib/hex.oxs")),
+    ("rust:sha2", include_str!("../../rustlib/sha2.oxs")),
+    ("rust:crc32fast", include_str!("../../rustlib/crc32fast.oxs")),
+    ("rust:url", include_str!("../../rustlib/url.oxs")),
+    ("rust:oxi_algo", include_str!("../../rustlib/oxi_algo.oxs")),
 ];
 
 /// Comma-separated list of available `rust:` crates for diagnostics.
-pub const RUST_AVAILABLE_LIST: &str = "rust:miniz, rust:regex, rust:json";
+pub const RUST_AVAILABLE_LIST: &str = "rust:miniz, rust:miniz_oxide, rust:regex, rust:json, rust:serde_json, rust:jiff, rust:image, rust:glam, rust:unicode_segmentation, rust:semver, rust:base64, rust:hex, rust:sha2, rust:crc32fast, rust:url, rust:oxi_algo";
 
 /// Whether `spec` addresses a bundled module: the `std` namespace (`"std"` or `"std/..."`)
 /// or a linked Rust crate (`"rust:..."`).

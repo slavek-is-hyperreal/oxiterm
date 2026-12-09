@@ -192,15 +192,31 @@ pub struct CompileOptions {
     /// (reference for differential tests), 1 = local-variable peephole on every function body.
     pub opt: u8,
     /// The bundled Rust crates (`regex`, `json`, `miniz`: names without `rust:`) the program may link (8.N slice 2).
-    /// Default empty: an `oxb_<crate>_*` import of a crate not listed is refused with `OXS-E0412`, whatever the
+    /// Also permits `"inline"` or local crate paths (`"./crates/<name>"`).
+    /// Default empty: an `oxb_*` import of a crate not listed is refused with `OXS-E0412`, whatever the
     /// checker said (the IR text path has no checker). `oxb_take` needs at least one crate.
     pub rust_crates: Vec<String>,
+    /// Custom compiled 8.N user Rust runtime (`local` / `inline` crates) produced by the
+    /// trusted toolchain (`oxiscript-cli`). When set and the program imports `oxb_*`,
+    /// [`RuntimeMode::Linked`] links `wasm` instead of the embedded bridge blob.
+    pub custom_runtime: Option<CustomRuntime>,
     /// The program's resource request (stage 8.Lim): written to the manifest as a `limits` line.
     /// `None` writes nothing, so the manifest of a program without a request is unchanged.
     pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
     /// Instrument generated Wasm basic blocks with in-module fuel accounting (`oxi_budget`,
     /// stage 8.2b part 2, D-48). Default `true`.
     pub instrument_fuel: bool,
+}
+
+/// Compiled 8.N user Rust runtime (`oxiscript-rc` + `oxiscript-rtbridge` + opted-in local/inline crates)
+/// supplied to [`CompileOptions::custom_runtime`] for linking via [`RuntimeMode::Linked`].
+#[derive(Clone, Debug)]
+pub struct CustomRuntime {
+    /// Compiled `wasm32-unknown-unknown` cdylib runtime + bridge + user Rust exports.
+    pub wasm: Vec<u8>,
+    /// Allowed `oxb_u_*` bridge exports provided by `wasm`:
+    /// `(export_symbol, expected_ir_sig, owner_crate_id)`.
+    pub exports: Vec<(String, oxiscript_ir::Sig, String)>,
 }
 
 impl Default for CompileOptions {
@@ -216,6 +232,7 @@ impl Default for CompileOptions {
             debug_runtime: false,
             opt: std::env::var("OXI_OPT").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             rust_crates: Vec::new(),
+            custom_runtime: None,
             limits: None,
             instrument_fuel: true,
         }
@@ -306,7 +323,7 @@ pub fn compile_with_stats(module: &Module, opts: &CompileOptions) -> Result<Outp
 }
 
 /// The runtime a program is linked with: the 8.N bridge blob when it imports `oxb_*` functions.
-fn select_runtime(m: &Module, opts: &CompileOptions) -> Result<link::RtSel, Diagnostic> {
+fn select_runtime<'a>(m: &Module, opts: &'a CompileOptions) -> Result<link::RtSel<'a>, Diagnostic> {
     let bridge = m
         .imports
         .iter()
@@ -315,14 +332,65 @@ fn select_runtime(m: &Module, opts: &CompileOptions) -> Result<link::RtSel, Diag
         return Ok(if opts.debug_runtime { link::RtSel::Debug } else { link::RtSel::Plain });
     }
     // the opt-in, re-checked on the IR: every bridge import must belong to a crate the caller allowed
+    let mut core_only = true;
     for imp in m.imports.iter().filter(|i| i.module == cx::RT_MODULE && i.field.starts_with("oxb_")) {
-        if let Some(krate) = oxiscript_ir::rt::bridge_crate(&imp.field) {
-            if !opts.rust_crates.iter().any(|c| c == krate) {
+        if let Some(krates) = oxiscript_ir::rt::bridge_crates(&imp.field) {
+            if krates.is_empty() {
+                if opts.rust_crates.is_empty() {
+                    return Err(Diagnostic::new(E_RUST_OPT_IN, format!("import @{} needs the Rust bridge, and no Rust crate was allowed", imp.name), None));
+                }
+            } else {
+                if !krates.iter().any(|k| opts.rust_crates.iter().any(|c| c == k)) {
+                    let krate = krates[0];
+                    return Err(Diagnostic::new(
+                        E_RUST_OPT_IN,
+                        format!("import @{} links the Rust crate `{krate}`, which this build was not allowed to link (explicit opt-in missing or Rust crates forbidden here)", imp.name),
+                        None,
+                    ));
+                }
+                if !krates.iter().any(|k| matches!(*k, "miniz" | "miniz_oxide" | "regex" | "json")) {
+                    core_only = false;
+                }
+            }
+        } else if imp.field.starts_with("oxb_u_") {
+            let Some(cr) = opts.custom_runtime.as_ref() else {
+                let code = if opts.rust_crates.is_empty() { E_RUST_OPT_IN } else { E_CONFIG };
                 return Err(Diagnostic::new(
-                    E_RUST_OPT_IN,
-                    format!("import @{} links the Rust crate `{krate}`, which this build was not allowed to link (explicit opt-in missing or Rust crates forbidden here)", imp.name),
+                    code,
+                    format!("import @{} uses custom Rust bridge `{}` without a compiled custom Rust runtime", imp.name, imp.field),
                     None,
                 ));
+            };
+            let Some((_, expected_sig, owner)) = cr.exports.iter().find(|(sym, _, _)| sym == &imp.field) else {
+                return Err(Diagnostic::new(
+                    E_VERIFY,
+                    format!("import @{}: custom Rust runtime does not declare bridge export `{}`", imp.name, imp.field),
+                    None,
+                ));
+            };
+            if expected_sig != &imp.sig {
+                return Err(Diagnostic::new(
+                    E_VERIFY,
+                    format!(
+                        "import @{}: `{}` signature mismatch against custom Rust runtime",
+                        imp.name, imp.field
+                    ),
+                    None,
+                ));
+            }
+            if !opts.rust_crates.iter().any(|c| c == owner) {
+                return Err(Diagnostic::new(
+                    E_RUST_OPT_IN,
+                    format!("import @{} links the Rust crate `{owner}`, which this build was not allowed to link (explicit opt-in missing or Rust crates forbidden here)", imp.name),
+                    None,
+                ));
+            }
+        } else if oxiscript_ir::rt::user_bridge_take_sig(&imp.field).is_some() {
+            if opts.rust_crates.is_empty() {
+                return Err(Diagnostic::new(E_RUST_OPT_IN, format!("import @{} needs the Rust bridge, and no Rust crate was allowed", imp.name), None));
+            }
+            if opts.custom_runtime.is_none() {
+                return Err(Diagnostic::new(E_CONFIG, format!("import @{} needs a compiled custom Rust runtime", imp.name), None));
             }
         } else if opts.rust_crates.is_empty() {
             return Err(Diagnostic::new(E_RUST_OPT_IN, format!("import @{} needs the Rust bridge, and no Rust crate was allowed", imp.name), None));
@@ -331,14 +399,23 @@ fn select_runtime(m: &Module, opts: &CompileOptions) -> Result<link::RtSel, Diag
     if opts.runtime != RuntimeMode::Linked {
         return Err(Diagnostic::new(E_CONFIG, "`rust:` imports need the linked runtime (`RuntimeMode::Linked`)", None));
     }
-    Ok(if opts.debug_runtime { link::RtSel::BridgeDebug } else { link::RtSel::Bridge })
+    if let Some(cr) = opts.custom_runtime.as_ref() {
+        return Ok(link::RtSel::Custom(&cr.wasm));
+    }
+    Ok(match (core_only, opts.debug_runtime) {
+        (true, false) => link::RtSel::BridgeCore,
+        (true, true) => link::RtSel::BridgeCoreDebug,
+        (false, false) => link::RtSel::Bridge,
+        (false, true) => link::RtSel::BridgeDebug,
+    })
 }
 
 fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic> {
     // Sandbox boundary, independent of the IR verifier and of the runtime mode: a program may import from `oxi:rt`
     // only the allow-listed `oxb_*` bridge exports, with their exact signatures (never `oxi_free_bytes` & co).
+    let allow_user_bridge = opts.custom_runtime.is_some();
     for imp in m.imports.iter().filter(|i| i.module == cx::RT_MODULE) {
-        if let Some(why) = oxiscript_ir::rt::check_rt_import(&imp.field, &imp.sig) {
+        if let Some(why) = oxiscript_ir::rt::check_rt_import_with(&imp.field, &imp.sig, allow_user_bridge) {
             return Err(Diagnostic::new(E_VERIFY, format!("import @{}: {why}", imp.name), None));
         }
     }
@@ -358,8 +435,12 @@ fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic
     wrap::gen_all(&mut cx)?;
     let mut functions = cx.defs.len();
     let raw_wasm = cx.assemble(static_end)?;
+    let custom_export_names: Vec<&str> = opts
+        .custom_runtime
+        .as_ref()
+        .map_or_default(|cr| cr.exports.iter().map(|(s, _, _)| s.as_str()).collect());
     let wasm = if opts.runtime == RuntimeMode::Linked {
-        let (merged, n_fns) = link::merge(&raw_wasm, static_end, sel)?;
+        let (merged, n_fns) = link::merge(&raw_wasm, static_end, sel, &custom_export_names)?;
         functions = n_fns;
         merged
     } else {

@@ -68,6 +68,8 @@ pub enum Tk {
     TemplateMiddle,
     /// `` }text` ``
     TemplateTail,
+    /// `{ ... }` raw Rust body of an inline `rust function` declaration (8.N part 3a).
+    RustBlock,
     // punctuation
     LBrace,
     RBrace,
@@ -280,6 +282,15 @@ enum Brace {
     Template,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RustSigState {
+    None,
+    SawRust,
+    SawRustFn,
+    InParams(u32),
+    AfterParams,
+}
+
 struct Lexer<'a> {
     src: &'a str,
     b: &'a [u8],
@@ -290,6 +301,7 @@ struct Lexer<'a> {
     comments: Vec<Comment>,
     diags: Vec<Diagnostic>,
     braces: Vec<Brace>,
+    rust_sig: RustSigState,
     capped: bool,
 }
 
@@ -349,6 +361,7 @@ pub fn lex(src: &str, file: FileId) -> Lexed {
         comments: Vec::new(),
         diags: Vec::new(),
         braces: Vec::new(),
+        rust_sig: RustSigState::None,
         capped: false,
     };
     if src.len() >= u32::MAX as usize - 1 {
@@ -448,6 +461,33 @@ impl Lexer<'_> {
             ws,
             nl,
         });
+        self.update_rust_sig(kind, lo, hi);
+    }
+
+    fn update_rust_sig(&mut self, kind: Tk, lo: usize, hi: usize) {
+        self.rust_sig = match (self.rust_sig, kind) {
+            (_, Tk::Ident) if &self.src[lo..hi] == "rust" && !matches!(self.rust_sig, RustSigState::InParams(_)) => {
+                RustSigState::SawRust
+            }
+            (RustSigState::SawRust, Tk::Kw(Kw::Function)) => RustSigState::SawRustFn,
+            (RustSigState::SawRust, _) => RustSigState::None,
+            (RustSigState::SawRustFn, Tk::LParen) => RustSigState::InParams(1),
+            (RustSigState::SawRustFn, Tk::Semi | Tk::LBrace | Tk::RBrace | Tk::Assign) => RustSigState::None,
+            (RustSigState::SawRustFn, _) => RustSigState::SawRustFn,
+            (RustSigState::InParams(d), Tk::LParen) => RustSigState::InParams(d.saturating_add(1)),
+            (RustSigState::InParams(d), Tk::RParen) => {
+                if d <= 1 {
+                    RustSigState::AfterParams
+                } else {
+                    RustSigState::InParams(d - 1)
+                }
+            }
+            (RustSigState::InParams(_), Tk::Semi | Tk::RBrace) => RustSigState::None,
+            (RustSigState::InParams(d), _) => RustSigState::InParams(d),
+            (RustSigState::AfterParams, Tk::Semi | Tk::Assign | Tk::RustBlock) => RustSigState::None,
+            (RustSigState::AfterParams, _) => RustSigState::AfterParams,
+            (RustSigState::None, _) => RustSigState::None,
+        };
     }
 
     fn add_lit(&mut self, l: LitData) -> u32 {
@@ -579,6 +619,12 @@ impl Lexer<'_> {
                     continue;
                 }
                 b'{' => {
+                    if self.rust_sig == RustSigState::AfterParams
+                        && self.braces.last() != Some(&Brace::Template)
+                    {
+                        self.lex_rust_block(ws, nl);
+                        continue;
+                    }
                     self.braces.push(Brace::Plain);
                     (Tk::LBrace, 1)
                 }
@@ -1287,6 +1333,188 @@ impl Lexer<'_> {
         let _ = closed;
         let idx = self.add_lit(LitData::Str(out));
         self.push(kind, tok_lo, i, idx, ws, nl);
+        self.pos = i;
+    }
+
+    /// Scan a balanced `{ ... }` raw Rust body for `rust function ... { ... }`.
+    fn lex_rust_block(&mut self, ws: bool, nl: bool) {
+        let b = self.b;
+        let n = b.len();
+        let start = self.pos;
+        let mut i = start + 1;
+        let mut depth = 1u32;
+        while i < n {
+            match b[i] {
+                b'/' if b.get(i + 1) == Some(&b'/') => {
+                    i += 2;
+                    while i < n && b[i] != b'\n' {
+                        i += 1;
+                    }
+                }
+                b'/' if b.get(i + 1) == Some(&b'*') => {
+                    let c_lo = i;
+                    let mut cdepth = 1u32;
+                    i += 2;
+                    while i < n && cdepth > 0 {
+                        if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+                            cdepth += 1;
+                            i += 2;
+                        } else if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
+                            cdepth -= 1;
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    if cdepth > 0 {
+                        self.err(
+                            "OXS-E0002",
+                            c_lo,
+                            (c_lo + 2).min(n),
+                            "the block comment starting here is never closed".into(),
+                        );
+                    }
+                }
+                b'r' if i == start + 1
+                    || !is_id_cont(b[i - 1])
+                    || (matches!(b[i - 1], b'b' | b'c')
+                        && (i == start + 2 || !is_id_cont(b[i - 2]))) =>
+                {
+                    let mut j = i + 1;
+                    let mut hashes = 0usize;
+                    while j < n && b[j] == b'#' {
+                        hashes += 1;
+                        j += 1;
+                    }
+                    if b.get(j) == Some(&b'"') {
+                        let s_lo = i;
+                        i = j + 1;
+                        let mut closed = false;
+                        while i < n {
+                            if b[i] == b'"' {
+                                let mut k = i + 1;
+                                let mut matched = 0usize;
+                                while k < n && matched < hashes && b[k] == b'#' {
+                                    matched += 1;
+                                    k += 1;
+                                }
+                                if matched == hashes {
+                                    i = k;
+                                    closed = true;
+                                    break;
+                                }
+                            }
+                            i += 1;
+                        }
+                        if !closed {
+                            self.err(
+                                "OXS-E0002",
+                                s_lo,
+                                (s_lo + 2).min(n),
+                                "the raw string literal starting here is never closed".into(),
+                            );
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+                b'"' => {
+                    let s_lo = i;
+                    i += 1;
+                    let mut closed = false;
+                    while i < n {
+                        if b[i] == b'\\' {
+                            i = (i + 2).min(n);
+                        } else if b[i] == b'"' {
+                            i += 1;
+                            closed = true;
+                            break;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    if !closed {
+                        self.err(
+                            "OXS-E0002",
+                            s_lo,
+                            (s_lo + 1).min(n),
+                            "the string literal starting here is never closed".into(),
+                        );
+                    }
+                }
+                b'\'' => {
+                    if b.get(i + 1) == Some(&b'\\') {
+                        let mut j = i + 2;
+                        if j < n {
+                            j += 1;
+                        }
+                        let mut steps = 0;
+                        while j < n && b[j] != b'\'' && b[j] != b'\n' && steps < 16 {
+                            j += 1;
+                            steps += 1;
+                        }
+                        if b.get(j) == Some(&b'\'') {
+                            i = j + 1;
+                        } else {
+                            i += 1;
+                        }
+                    } else if let Some(ch) = self.src[i + 1..].chars().next() {
+                        let end = i + 1 + ch.len_utf8();
+                        if ch != '\n' && ch != '\r' && b.get(end) == Some(&b'\'') {
+                            i = end + 1;
+                        } else {
+                            i += 1;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+                b'{' => {
+                    depth += 1;
+                    i += 1;
+                }
+                b'}' => {
+                    depth -= 1;
+                    i += 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        let body_end = if depth > 0 {
+            self.err(
+                "OXS-E0002",
+                start,
+                (start + 1).min(n),
+                "the rust block starting here is never closed".into(),
+            );
+            n
+        } else {
+            i - 1
+        };
+        if !self.src[start + 1..body_end].is_ascii()
+            || self.src[start + 1..body_end]
+                .bytes()
+                .any(|x| (x < 0x20 && !matches!(x, b'\t' | b'\n' | b'\r')) || x == 0x7f)
+        {
+            self.scan_runs(start + 1, body_end, |c| matches!(c, '\n' | '\r'), |this, a, b_end, first, cnt| {
+                let sp = this.span(a, b_end);
+                Diagnostic::new(
+                    "OXS-E0018",
+                    sp,
+                    format!(
+                        "invisible or direction-changing character U+{:04X}{} in source; remove it",
+                        first as u32,
+                        more(cnt)
+                    ),
+                )
+            });
+        }
+        let body = self.src[start + 1..body_end].to_string();
+        let idx = self.add_lit(LitData::Str(body));
+        self.push(Tk::RustBlock, start, i, idx, ws, nl);
         self.pos = i;
     }
 }

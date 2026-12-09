@@ -173,6 +173,7 @@ impl B {
             ret: Some(ret),
             contracts: vec![],
             body: Some(body),
+            rust_body: None,
         }
     }
 }

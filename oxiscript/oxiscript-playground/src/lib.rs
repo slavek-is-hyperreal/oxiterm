@@ -56,10 +56,14 @@ pub(crate) fn rust_policy() -> oxiscript_check::RustPolicy {
     })
 }
 
+const INLINE_RUST_UNAVAILABLE: &str =
+    "inline `rust` blocks are not available in the playground or course (there is no `rustc` in the browser)";
+
 fn options() -> CheckOptions {
     CheckOptions {
         hosts: host_interfaces(),
         rust: rust_policy(),
+        inline_rust_unavailable_reason: Some(INLINE_RUST_UNAVAILABLE.to_string()),
     }
 }
 

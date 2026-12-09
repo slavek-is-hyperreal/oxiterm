@@ -1,0 +1,11 @@
+[package]
+name = "greeter"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Stand-alone crate so `cargo test` inside `crates/greeter` does not join any parent workspace.
+[workspace]
+
+[lib]
+crate-type = ["rlib"]
