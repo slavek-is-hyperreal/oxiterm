@@ -164,7 +164,6 @@ pub struct LocalCrateSpec {
     /// Specifier without `rust:` (e.g. `"./crates/greeter"`).
     pub spec: String,
     pub pkg_name: String,
-    pub pkg_version: String,
     /// Canonical crate root inside the project root.
     pub dir: PathBuf,
     pub fns: Vec<LocalFnSpec>,
@@ -187,7 +186,6 @@ pub struct SynCrateInspector;
 
 #[derive(Clone, Debug)]
 pub struct InlineRustFn {
-    pub module_name: String,
     pub file_display: String,
     pub fn_name: String,
     pub fn_span: Span,
@@ -699,7 +697,6 @@ impl RustCrateInspector for SynCrateInspector {
         Ok(LocalCrateSpec {
             spec: spec.strip_prefix("rust:").unwrap_or(spec).to_string(),
             pkg_name,
-            pkg_version,
             dir,
             fns,
             skipped,
@@ -1061,7 +1058,6 @@ pub fn extract_inline_rust_fns(modules: &[(String, String, String)]) -> Vec<Inli
             }
             let sym = user_bridge_symbol(mod_name, &f.name.name);
             out.push(InlineRustFn {
-                module_name: mod_name.clone(),
                 file_display: file_display.clone(),
                 fn_name: f.name.name.clone(),
                 fn_span: item.span,
@@ -1109,14 +1105,14 @@ fn strip_dev_deps(toml_src: &str) -> String {
 }
 
 fn fnv1a_64_bytes(parts: &[&[u8]]) -> String {
-    let mut h: u64 = 0xcbf29ce484222325;
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for part in parts {
         for &b in *part {
             h ^= u64::from(b);
-            h = h.wrapping_mul(0x100000001b3);
+            h = h.wrapping_mul(0x0100_0000_01b3);
         }
         h ^= 0xff;
-        h = h.wrapping_mul(0x100000001b3);
+        h = h.wrapping_mul(0x0100_0000_01b3);
     }
     format!("{h:016x}")
 }
@@ -1231,12 +1227,24 @@ fn build_combined_cargo_lock(
     let mut registry_pkgs: BTreeMap<(String, String), LockPkg> = BTreeMap::new();
 
     // Closure of dlmalloc + selected rtbridge bundled crates (always lock all optional rtbridge deps
-    // since vendor/oxiscript-rtbridge/Cargo.toml keeps them declared as optional = true)
+    // since vendor/oxiscript-rtbridge/Cargo.toml keeps them declared as optional = true).
+    // Note: in the main workspace Cargo.lock, `miniz_oxide` includes `simd-adler32` and `serde`
+    // includes `serde_derive` due to other workspace members; our bridge uses `miniz_oxide`
+    // (`default-features = false, features = ["with-alloc"]`) and `serde_json` (`features = ["alloc"]`)
+    // without those optional features.
     collect_ws_closure(
         &ws_pkgs,
         &["dlmalloc", "miniz_oxide 0.9.1", "regex", "serde_json"],
         &mut registry_pkgs,
     );
+    if let Some(m) = registry_pkgs.get_mut(&("miniz_oxide".to_string(), "0.9.1".to_string())) {
+        m.dependencies.retain(|d| !d.starts_with("simd-adler32"));
+    }
+    for ((name, _), pkg) in &mut registry_pkgs {
+        if name == "serde" {
+            pkg.dependencies.retain(|d| !d.starts_with("serde_derive"));
+        }
+    }
 
     let mut local_pkg_entries = Vec::new();
     for lc in local_crates {
@@ -1262,6 +1270,13 @@ fn build_combined_cargo_lock(
                 }
                 registry_pkgs
                     .entry((p.name.clone(), p.version.clone()))
+                    .and_modify(|existing| {
+                        for d in &p.dependencies {
+                            if !existing.dependencies.contains(d) {
+                                existing.dependencies.push(d.clone());
+                            }
+                        }
+                    })
                     .or_insert(p);
             } else if p.name == lc.pkg_name {
                 for d in &mut p.dependencies {
@@ -1283,7 +1298,47 @@ fn build_combined_cargo_lock(
         }
     }
 
-    let mut all_pkgs: Vec<LockPkg> = registry_pkgs.into_values().collect();
+    // Prune any registry packages no longer reachable after stripping workspace-only optional edges.
+    let mut active_registry: BTreeMap<(String, String), LockPkg> = BTreeMap::new();
+    let mut stack: Vec<String> = vec![
+        "dlmalloc".to_string(),
+        "miniz_oxide 0.9.1".to_string(),
+        "regex".to_string(),
+        "serde_json".to_string(),
+    ];
+    for lc in &local_pkg_entries {
+        stack.extend(lc.dependencies.iter().cloned());
+    }
+    let mut by_name: HashMap<String, Vec<LockPkg>> = HashMap::new();
+    for p in registry_pkgs.into_values() {
+        by_name.entry(p.name.clone()).or_default().push(p);
+    }
+    let mut visited: BTreeSet<(String, String)> = BTreeSet::new();
+    while let Some(spec) = stack.pop() {
+        let (name, ver_opt) = spec.split_once(' ').map_or((spec.as_str(), None), |(n, v)| (n, Some(v)));
+        let Some(cands) = by_name.get(name) else {
+            continue;
+        };
+        for p in cands {
+            if let Some(v) = ver_opt {
+                if p.version != v {
+                    continue;
+                }
+            }
+            if !visited.insert((p.name.clone(), p.version.clone())) {
+                continue;
+            }
+            active_registry.insert((p.name.clone(), p.version.clone()), p.clone());
+            for d in &p.dependencies {
+                stack.push(d.clone());
+            }
+            if ver_opt.is_none() {
+                break;
+            }
+        }
+    }
+
+    let mut all_pkgs: Vec<LockPkg> = active_registry.into_values().collect();
     all_pkgs.extend(local_pkg_entries);
 
     let rtb_deps = vec![
@@ -1626,6 +1681,9 @@ fn materialize_vendor(vendor_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub type CustomBuildResult =
+    Result<(Option<CustomRuntime>, HashMap<String, String>), (Vec<Diag>, HashMap<String, String>)>;
+
 /// Either run `cargo check` (for `oxi check`) or `cargo build --release` (for `oxi run`/`oxi build`)
 /// over all opted-in local crates and inline `rust function`s, returning mapped `OXS-E0414`
 /// diagnostics on failure or `Some(CustomRuntime)` when building.
@@ -1636,7 +1694,7 @@ pub fn check_or_build(
     bundled_features: &[String],
     oxs_sources: &HashMap<String, crate::project::SourceFile>,
     build_wasm: bool,
-) -> Result<(Option<CustomRuntime>, HashMap<String, String>), (Vec<Diag>, HashMap<String, String>)> {
+) -> CustomBuildResult {
     if local_crates.is_empty() && inline_fns.is_empty() {
         return Ok((None, HashMap::new()));
     }
@@ -1684,7 +1742,7 @@ pub fn check_or_build(
 
     materialize_vendor(&ws_dir.join("vendor")).map_err(wrap_err)?;
 
-    let (inline_src, inline_map) = if has_inline {
+    let (_inline_src, inline_map) = if has_inline {
         let (src, map) = generate_inline_crate_src(inline_fns);
         let mut inline_cargo = String::from(
             "[package]\nname = \"oxiscript-inline-rust\"\nversion = \"0.0.1\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\n",
@@ -1781,16 +1839,8 @@ pub fn check_or_build(
         build_combined_cargo_lock(local_crates, bundled_features, has_inline).map_err(wrap_err)?;
     write_if_changed(&ws_dir.join("Cargo.lock"), &combined_lock).map_err(wrap_err)?;
 
-    let mut encoded_flags = format!(
-        "--remap-path-prefix={}=/oxi-bridge\x1f--remap-path-prefix={}=/oxi-project",
-        ws_dir.display(),
-        canon_root.display(),
-    );
-    if let Ok(ch) = std::env::var("CARGO_HOME") {
-        let _ = write!(encoded_flags, "\x1f--remap-path-prefix={ch}=/cargo");
-    } else if let Ok(home) = std::env::var("HOME") {
-        let _ = write!(encoded_flags, "\x1f--remap-path-prefix={home}/.cargo=/cargo");
-    }
+    let mut encoded_flags = build_encoded_rustflags(&ws_dir, canon_root);
+    let _ = &mut encoded_flags;
 
     let mut cmd = Command::new("cargo");
     if build_wasm {
@@ -1817,25 +1867,38 @@ pub fn check_or_build(
             "--message-format=json",
         ]);
     }
+    for var in [
+        "RUSTC_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER",
+        "CLIPPY_ARGS",
+        "RUSTFLAGS",
+        "CARGO_ENCODED_RUSTFLAGS",
+    ] {
+        cmd.env_remove(var);
+    }
+    cmd.env("CARGO_ENCODED_RUSTFLAGS", &encoded_flags)
+        .env("CARGO_NET_OFFLINE", "true")
+        .env("CARGO_INCREMENTAL", "0");
+    if build_wasm {
+        cmd.env("CARGO_PROFILE_RELEASE_PANIC", "abort")
+            .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s")
+            .env("CARGO_PROFILE_RELEASE_STRIP", "symbols");
+    }
     let out = cmd
         .arg("--manifest-path")
         .arg(ws_dir.join("Cargo.toml"))
         .arg("--target-dir")
         .arg(&target_dir)
-        .env("CARGO_ENCODED_RUSTFLAGS", &encoded_flags)
-        .env("CARGO_NET_OFFLINE", "true")
-        .env("CARGO_INCREMENTAL", "0")
         .output()
         .map_err(|e| wrap_err(format!("failed to invoke `cargo`: {e}")))?;
 
     if !out.status.success() {
-        let (diags, _) = parse_cargo_error_output(
+        let diags = parse_cargo_error_output(
             &out.stdout,
             &out.stderr,
             &ws_dir,
             canon_root,
             local_crates,
-            inline_src.as_deref(),
             &inline_map,
             oxs_sources,
         );
@@ -1848,11 +1911,85 @@ pub fn check_or_build(
 
     if build_wasm {
         let wasm_path = target_dir.join("wasm32-unknown-unknown/release/oxiscript_user_bridge.wasm");
-        let wasm = fs::read(&wasm_path)
+        let mut wasm = fs::read(&wasm_path)
             .map_err(|e| wrap_err(format!("cannot read compiled bridge `{}`: {e}", wasm_path.display())))?;
+        scrub_precompiled_rustc_paths(&mut wasm);
         Ok((Some(CustomRuntime { wasm, exports }), extra_sources))
     } else {
         Ok((None, extra_sources))
+    }
+}
+
+fn rustc_info() -> (Option<String>, Option<String>) {
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let commit = Command::new(&rustc)
+        .arg("-vV")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("commit-hash: ").map(|h| h.trim().to_string()))
+        });
+    let sysroot = Command::new(&rustc)
+        .args(["--print", "sysroot"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    (commit, sysroot)
+}
+
+fn build_encoded_rustflags(ws_dir: &Path, canon_root: &Path) -> String {
+    let mut flags: Vec<String> = vec![
+        "-C".into(),
+        "target-feature=-nontrapping-fptoint,-reference-types,-simd128,-tail-call,+bulk-memory,+sign-ext,+multivalue".into(),
+        "-C".into(),
+        "panic=abort".into(),
+    ];
+    let mut add_remap = |from: &str, to: &str| {
+        if !from.is_empty() {
+            flags.push("--remap-path-prefix".into());
+            flags.push(format!("{from}={to}"));
+        }
+    };
+    if let Ok(h) = std::env::var("HOME") {
+        add_remap(&h, "/h");
+    }
+    if let Ok(ch) = std::env::var("CARGO_HOME") {
+        add_remap(&ch, "/cargo");
+    } else if let Ok(h) = std::env::var("HOME") {
+        add_remap(&format!("{h}/.cargo"), "/cargo");
+    }
+    add_remap(&ws_dir.to_string_lossy(), "/oxi-bridge");
+    add_remap(&canon_root.to_string_lossy(), "/oxi-project");
+    let (commit, sysroot) = rustc_info();
+    if let Some(sr) = sysroot {
+        add_remap(&sr, "/rust");
+    }
+    if let Some(hash) = commit {
+        add_remap(&format!("/rustc/{hash}"), "/rust");
+    }
+    flags.join("\x1f")
+}
+
+fn scrub_precompiled_rustc_paths(wasm: &mut [u8]) {
+    const PREFIX: &[u8] = b"/rustc/";
+    const REPL: &[u8] = b"/rust/core/____________________________________/";
+    let mut i = 0;
+    while i + REPL.len() <= wasm.len() {
+        if &wasm[i..i + PREFIX.len()] == PREFIX
+            && wasm[i + PREFIX.len() + 40] == b'/'
+            && wasm[i + PREFIX.len()..i + PREFIX.len() + 40]
+                .iter()
+                .all(u8::is_ascii_hexdigit)
+        {
+            wasm[i..i + REPL.len()].copy_from_slice(REPL);
+            i += REPL.len();
+        } else {
+            i += 1;
+        }
     }
 }
 
@@ -1879,12 +2016,10 @@ fn parse_cargo_error_output(
     ws_dir: &Path,
     canon_root: &Path,
     local_crates: &[LocalCrateSpec],
-    inline_src: Option<&str>,
     inline_map: &[InlineMapEntry],
     oxs_sources: &HashMap<String, crate::project::SourceFile>,
-) -> (Vec<Diag>, HashMap<String, String>) {
+) -> Vec<Diag> {
     let mut diags = Vec::new();
-    let extra_sources = HashMap::new();
     let inline_abs = fs::canonicalize(ws_dir.join("inline/src/lib.rs"))
         .unwrap_or_else(|_| ws_dir.join("inline/src/lib.rs"));
 
@@ -1912,8 +2047,7 @@ fn parse_cargo_error_output(
         let spans = msg_obj
             .get("spans")
             .and_then(serde_json::Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
+            .map_or(&[][..], Vec::as_slice);
         let primary = spans
             .iter()
             .find(|s| s.get("is_primary").and_then(serde_json::Value::as_bool) == Some(true))
@@ -1935,14 +2069,21 @@ fn parse_cargo_error_output(
             let byte_start = sp.get("byte_start").and_then(serde_json::Value::as_u64).unwrap_or(0) as usize;
             let byte_end = sp.get("byte_end").and_then(serde_json::Value::as_u64).unwrap_or(byte_start as u64) as usize;
 
-            let fpath = Path::new(fname);
-            let resolved_f = if fpath.is_absolute() {
-                fs::canonicalize(fpath).unwrap_or_else(|_| fpath.to_path_buf())
+            let unmapped = if let Some(rest) = fname.strip_prefix("/oxi-project/") {
+                canon_root.join(rest)
+            } else if let Some(rest) = fname.strip_prefix("/oxi-bridge/") {
+                ws_dir.join(rest)
             } else {
-                fs::canonicalize(ws_dir.join(fpath)).unwrap_or_else(|_| ws_dir.join(fpath))
+                let fpath = Path::new(fname);
+                if fpath.is_absolute() {
+                    fpath.to_path_buf()
+                } else {
+                    ws_dir.join(fpath)
+                }
             };
+            let resolved_f = fs::canonicalize(&unmapped).unwrap_or(unmapped);
 
-            let is_inline_file = inline_src.is_some()
+            let is_inline_file = !inline_map.is_empty()
                 && (resolved_f == inline_abs
                     || fname == "inline/src/lib.rs"
                     || fname.ends_with("/inline/src/lib.rs"));
@@ -2021,13 +2162,14 @@ fn parse_cargo_error_output(
         if !stderr_str.is_empty() {
             let fallback = oxs_sources
                 .keys()
-                .next()
+                .find(|k| !k.starts_with("rust:"))
+                .or_else(|| oxs_sources.keys().next())
                 .cloned()
                 .unwrap_or_else(|| "main.oxs".to_string());
             diags.push(simple_diag(&fallback, format!("Rust build failed: {stderr_str}")));
         }
     }
-    (diags, extra_sources)
+    diags
 }
 
 fn map_inline_span(
@@ -2105,6 +2247,6 @@ pub fn notice_line_for_local_crate(lc: &LocalCrateSpec) -> String {
     };
     format!(
         "rust:{} = {} v{} ({deps}; {build_note}; {pm_note}; {unsafe_note})",
-        lc.spec, lc.pkg_name, lc.pkg_version
+        lc.spec, lc.audit.pkg_name, lc.audit.pkg_version
     )
 }

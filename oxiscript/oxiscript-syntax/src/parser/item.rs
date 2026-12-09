@@ -133,8 +133,10 @@ impl Parser<'_> {
             Tk::Kw(Kw::Function) => ItemKind::Fn(self.parse_fn(FnModifiers::default())),
             Tk::Ident if self.cur_text() == "rust" && self.nth(1) == Tk::Kw(Kw::Function) => {
                 self.bump(); // rust
-                let mut mods = FnModifiers::default();
-                mods.is_rust = true;
+                let mods = FnModifiers {
+                    is_rust: true,
+                    ..FnModifiers::default()
+                };
                 ItemKind::Fn(self.parse_fn(mods))
             }
             Tk::Reserved

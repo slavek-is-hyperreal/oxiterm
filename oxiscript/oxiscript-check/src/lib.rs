@@ -398,7 +398,7 @@ pub fn check_program(
                 continue;
             }
             if let Some(rest) = spec.strip_prefix("rust:") {
-                if rest.contains('/') || rest.contains('\\') || rest.contains("..") {
+                if rest.starts_with('.') || rest.starts_with('/') || rest.starts_with('\\') {
                     diags.push(Diagnostic::new(
                         "OXS-E0413",
                         span,

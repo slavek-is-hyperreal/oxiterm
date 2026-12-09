@@ -374,10 +374,10 @@ impl<'c, 'a> Lw<'c, 'a> {
             self.unsupported("a function without a body", Some(info.span));
             return None;
         };
-        let Some(body) = decl.body.as_ref() else {
+        if !decl.mods.is_rust && decl.body.is_none() {
             self.unsupported("a function without a body", Some(info.span));
             return None;
-        };
+        }
         let ret = self.subst(sig.ret, &map);
         let m = info.module as usize;
         let mut is_export = info.exported && m == 0 && info.kind == DefKind::Fn && !info.local && Some(def) != self.ck.entry && self.ck.is_host_fn(def);
@@ -398,7 +398,9 @@ impl<'c, 'a> Lw<'c, 'a> {
         fx.fn_def = Some(def);
         fx.ret_ty = ret;
         fx.kind = if sig.mutating { FnKind::Mutating } else { FnKind::Plain };
-        fx.scan_assigned_body(|sc| sc.visit_block(body));
+        if let Some(body) = decl.body.as_ref() {
+            fx.scan_assigned_body(|sc| sc.visit_block(body));
+        }
         // receiver
         if let (Some(owner), false) = (info.owner, sig.is_static) {
             let this_ty = {
@@ -417,6 +419,12 @@ impl<'c, 'a> Lw<'c, 'a> {
         }
         for (i, p) in decl.params.iter().enumerate() {
             let pty = fx.lw.subst(sig.params[i].ty, &map);
+            if decl.mods.is_rust {
+                if let Some(irt) = fx.lw.repr(pty) {
+                    fx.fb.param("p", irt, false);
+                }
+                continue;
+            }
             let Some(&l) = fx.lw.ck.modules[m].binding_local.get(&p.name.id) else { continue };
             if let Some(irt) = fx.lw.repr(pty) {
                 let v = fx.fb.param("p", irt, false);
@@ -442,7 +450,9 @@ impl<'c, 'a> Lw<'c, 'a> {
             fx.emit_return(v);
             return Some(fx.finish());
         }
-        fx.block_stmts(body);
+        if let Some(body) = decl.body.as_ref() {
+            fx.block_stmts(body);
+        }
         Some(fx.finish())
     }
 
@@ -724,6 +734,7 @@ pub fn compile_program(
         limits,
         interfaces: interfaces.to_vec(),
         needs: Some(needs.clone()),
+        verify: vopts,
         runtime: opts.runtime,
         validate_output: opts.validate_output,
         target: opts.target,

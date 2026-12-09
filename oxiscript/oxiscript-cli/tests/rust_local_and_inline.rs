@@ -113,11 +113,17 @@ pub fn check_nonempty(s: &str) -> Result<(), String> {
     }
     Ok(())
 }
+pub fn checked_label(s: &str, f: f64) -> Result<String, String> {
+    if s.is_empty() {
+        return Err("blank".to_string());
+    }
+    Ok(format!("{s}:{}", f as i32))
+}
 "#;
     write_local_crate(&d, "crates/mathbox", "mathbox", "", lib_rs);
 
     let main_oxs = r#"import { Log } from "host:log";
-import { add_mix, echo_tag, xor_bytes, checked_div, check_nonempty } from "rust:./crates/mathbox";
+import { add_mix, echo_tag, xor_bytes, checked_div, check_nonempty, checked_label } from "rust:./crates/mathbox";
 
 export function main(log: Log): void {
   const num = add_mix(7, 3u8, 10i64, true, 1.25);
@@ -127,6 +133,7 @@ export function main(log: Log): void {
   const d_err = checked_div(10, 0);
   const u_ok = check_nonempty("ok");
   const u_err = check_nonempty("");
+  const lbl_ok = checked_label("v", 3.75);
 
   const ok_s = switch (d_ok.kind) {
     case "ok": `${d_ok.value}`,
@@ -144,7 +151,11 @@ export function main(log: Log): void {
     case "ok": "ok",
     case "err": u_err.error,
   };
-  log.write(2, `num=${num} tag=${tag} xor=${xored[0]},${xored[1]},${xored[2]} div=${ok_s}/${err_s} unit=${unit_s}/${unit_e}`);
+  const lbl_s = switch (lbl_ok.kind) {
+    case "ok": lbl_ok.value,
+    case "err": lbl_ok.error,
+  };
+  log.write(2, `num=${num} tag=${tag} xor=${xored[0]},${xored[1]},${xored[2]} div=${ok_s}/${err_s} unit=${unit_s}/${unit_e} lbl=${lbl_s}`);
 }
 "#;
     write_project(&d, "demo-local", "[rust]\ncrates = [\"./crates/mathbox\"]", main_oxs);
@@ -164,7 +175,7 @@ export function main(log: Log): void {
     // Native Rust differential evaluation
     let expected_num = (i64::from(7i32) + i64::from(3u8) + 10i64 + 10) as f64 * 0.5 + 1.25;
     let expected_line = format!(
-        "num={expected_num} tag=[42:abc] xor=254,253,252 div=42/division by zero unit=ok/empty input"
+        "num={expected_num} tag=[42:abc] xor=254,253,252 div=42/division by zero unit=ok/empty input lbl=v:3"
     );
     assert!(
         rn_out.contains(&expected_line),
@@ -173,9 +184,13 @@ export function main(log: Log): void {
     );
 
     // 3. oxi build -> determinism + no host path leakage
-    let b1 = oxi(&["build", "-o", "out1.wasm"], &d);
+    assert_wasm_clean_and_deterministic(&d);
+}
+
+fn assert_wasm_clean_and_deterministic(d: &Path) {
+    let b1 = oxi(&["build", "-o", "out1.wasm"], d);
     assert_eq!(b1.status.code(), Some(0), "build1: {}", text(&b1));
-    let b2 = oxi(&["build", "-o", "out2.wasm"], &d);
+    let b2 = oxi(&["build", "-o", "out2.wasm"], d);
     assert_eq!(b2.status.code(), Some(0), "build2: {}", text(&b2));
     let w1 = std::fs::read(d.join("out1.wasm")).unwrap();
     let w2 = std::fs::read(d.join("out2.wasm")).unwrap();
@@ -244,10 +259,10 @@ export function main(log: Log): void {
     let out = String::from_utf8_lossy(&rn.stdout);
 
     // Native Rust differential reference
-    let mut native_h: u64 = 14695981039346656037;
+    let mut native_h: u64 = 14_695_981_039_346_656_037;
     for b in b"hello world" {
         native_h ^= u64::from(*b);
-        native_h = native_h.wrapping_mul(1099511628211);
+        native_h = native_h.wrapping_mul(1_099_511_628_211);
     }
     assert!(out.contains(&format!("fnv={native_h} ")), "stdout:\n{out}");
     assert!(out.contains("err=empty slice"), "stdout:\n{out}");

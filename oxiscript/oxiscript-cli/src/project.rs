@@ -424,7 +424,7 @@ pub fn build_custom_runtime_for_run(
     run: &Run,
     opts: &CheckOptions,
     build_wasm: bool,
-) -> Result<(Option<oxiscript_wasm::CustomRuntime>, HashMap<String, String>), (Vec<crate::report::Diag>, HashMap<String, String>)> {
+) -> crate::rust_bridge::CustomBuildResult {
     let inline_fns = crate::rust_bridge::extract_inline_rust_fns_from_run(run);
     if run.local_crates.is_empty() && inline_fns.is_empty() {
         return Ok((None, HashMap::new()));
@@ -473,27 +473,6 @@ pub fn compile_entry_with_runtime(
         },
     )
     .map(|o| o.wasm)
-}
-
-/// Check, lower and compile one entry file with its imports to a Wasm module (`oxi run` / `oxi build`).
-/// Call it only after [`check_entry`] was clean; errors come back as lowering diagnostics.
-pub fn compile_entry(entry: &Entry<'_>, opts: &CheckOptions, target: oxiscript_abi::target::Target, limits: Option<oxiscript_abi::limits::LimitsRequest>) -> Result<Vec<u8>, oxiscript_lower::Diagnostics> {
-    let run = check_entry(entry, opts);
-    let custom_runtime = build_custom_runtime_for_run(&run, opts, true)
-        .map(|(cr, _)| cr)
-        .map_err(|(diags, _)| {
-            oxiscript_lower::Diagnostics(
-                diags
-                    .into_iter()
-                    .map(|d| oxiscript_lower::Diagnostic {
-                        code: d.code,
-                        message: format!("{}:{}: {}", d.file, d.range.start.line, d.message),
-                        span: None,
-                    })
-                    .collect(),
-            )
-        })?;
-    compile_entry_with_runtime(entry, opts, target, limits, custom_runtime)
 }
 
 /// Check, lower and compile all testable `law` declarations of one entry file to a Wasm test module.

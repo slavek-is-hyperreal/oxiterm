@@ -120,14 +120,14 @@ pub fn is_valid_user_bridge_export(field: &str, sig: &Sig) -> bool {
 pub fn check_rt_import_with(field: &str, sig: &Sig, allow_user_bridge: bool) -> Option<String> {
     if allow_user_bridge {
         if let Some(want) = user_bridge_take_sig(field) {
-            return if want != *sig {
+            return if want == *sig {
+                None
+            } else {
                 Some(format!(
                     "`oxi:rt` import `{field}` has signature {}, expected {}",
                     crate::print::sig_text(sig),
                     crate::print::sig_text(&want)
                 ))
-            } else {
-                None
             };
         }
         if field.starts_with("oxb_u_") {

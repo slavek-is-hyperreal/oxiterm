@@ -357,6 +357,7 @@ pub fn compile_laws_program(
         limits: None,
         interfaces: interfaces.to_vec(),
         needs: Some(Vec::new()),
+        verify: vopts,
         runtime: opts.runtime,
         validate_output: opts.validate_output,
         target: opts.target,
