@@ -3640,15 +3640,15 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-abi"
-version = "0.0.6"
+version = "0.0.70"
 
 [[package]]
 name = "oxiscript-canvas"
-version = "0.0.6"
+version = "0.0.70"
 
 [[package]]
 name = "oxiscript-check"
-version = "0.0.6"
+version = "0.0.70"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-syntax",
@@ -3656,7 +3656,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-cli"
-version = "0.0.6"
+version = "0.0.70"
 dependencies = [
  "clap",
  "oxiscript-abi",
@@ -3673,7 +3673,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-hostio"
-version = "0.0.6"
+version = "0.0.70"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-runtime",
@@ -3682,14 +3682,14 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-ir"
-version = "0.0.6"
+version = "0.0.70"
 dependencies = [
  "oxiscript-abi",
 ]
 
 [[package]]
 name = "oxiscript-lower"
-version = "0.0.6"
+version = "0.0.70"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-check",
@@ -3704,7 +3704,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-native"
-version = "0.0.6"
+version = "0.0.70"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-check",
@@ -3719,7 +3719,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-native-host"
-version = "0.0.6"
+version = "0.0.70"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-runtime",
@@ -3727,7 +3727,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-perf"
-version = "0.0.6"
+version = "0.0.70"
 dependencies = [
  "oxiscript-check",
  "oxiscript-lower",
@@ -3739,7 +3739,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-playground"
-version = "0.0.6"
+version = "0.0.70"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-canvas",
@@ -3753,7 +3753,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-rc"
-version = "0.0.6"
+version = "0.0.70"
 dependencies = [
  "dlmalloc",
  "oxiscript-abi",
@@ -3762,7 +3762,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-rtbridge"
-version = "0.0.6"
+version = "0.0.70"
 dependencies = [
  "miniz_oxide 0.9.1",
  "oxiscript-rc",
@@ -3773,7 +3773,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-runtime"
-version = "0.0.6"
+version = "0.0.70"
 dependencies = [
  "arbitrary",
  "oxiscript-abi",
@@ -3786,11 +3786,11 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-syntax"
-version = "0.0.6"
+version = "0.0.70"
 
 [[package]]
 name = "oxiscript-wasm"
-version = "0.0.6"
+version = "0.0.70"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-ir",
