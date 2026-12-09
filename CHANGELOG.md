@@ -20,7 +20,7 @@
 
 ### Known limitations
 - Near its memory limit a program may trap `out_of_memory` at `opt 1` (the default) where the same program compiled with `OXI_OPT=0` survives, or the other way round: in-call recovery at the limit is best effort (owner decision on BA-P2b-03, `docs/oxiscript/ir.md` section on optimisation levels); a program whose live memory stays clear of the limit behaves the same at both levels. Robust recovery is an 8.M follow-up.
-- Native builds still ignore `@limits` requests and have no fuel (D-50: native fuel will be an opt-in for hosting and untrusted runs) and cannot import `host:fs`, `host:net` or `host:proc`.
+- Native builds still ignore `@limits` requests and have no fuel (D-50: native fuel will be an opt-in for hosting and untrusted runs) and cannot import `host:clock`, `host:fs`, `host:net` or `host:proc` (refused with `OXS-E0400`).
 - A blocked `host:net` or `host:proc` call is not interrupted by the wall-clock limit: with `--fuel unlimited` a call can overrun `--time-limit` by up to 30 s (net) or `--proc-timeout` (proc). Blocked time is not a separate budget yet (D-50, 8.Lim2). A child process survives when `oxi` itself is killed (`docs/stages/8.IO/bad-actor-slice2.md`).
 - `host:fs`, `host:net` and `host:proc` were tested on Linux only.
 
