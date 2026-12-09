@@ -1,6 +1,6 @@
 # 8.4a Async specification: tasks, scopes, cancellation, isolates and channels
 
-Status: **specification for owner review**, 2026-12-09. Stage [8.4a](../../roadmap/oxiscript.md#s-8-4a). Design document only: no compiler code changes. Author: Claude Opus 5.5 (lead agent), with advisor review.
+Status: **specification for owner review**, 2026-12-09. Stage [8.4a Async specification](../../roadmap/oxiscript.md#s-8-4a). Design document only: no compiler code changes. Author: Claude Opus 5.5 (lead agent), with advisor review.
 
 Gate of 8.4a (roadmap): "spec reviewed by the owner; a paper lowering of three examples to OxiIR without changing existing IR". The three lowerings are in section 13; each was parsed, verified and checked against the host boundary with the **unchanged** `oxiscript-ir` crate (section 13.0). The owner review is the remaining half of the gate.
 
@@ -15,9 +15,9 @@ Gate of 8.4a (roadmap): "spec reviewed by the owner; a paper lowering of three e
 This document is the normative 8.4a specification. It **builds on** two research notes and does not re-decide what the owner already decided:
 
 1. [`docs/research/oxiscript-async-spec.md`](../../research/oxiscript-async-spec.md) (2026-11-27, rules `A-1..A-81`). Its five questions were answered by the owner in [D-35](../../roadmap/oxiscript.md#d-35): **explicit `async`; plain result type `R` with `Pending<R>` for an unawaited call; cancellation = the task is not resumed, plus `defer`; reserve `defer` (done since: `defer` is in `keywords.rs` and `grammar.md` 1); reload cancels tasks.** Rules `A-n` of that note stay in force unless this document amends them; amendments are listed in section 0.1.
-2. [`docs/research/concurrency-exchange-blocks.md`](../../research/concurrency-exchange-blocks.md) (2026-12-09) and the owner's decisions of 2026-12-09 recorded in [8.4](../../roadmap/oxiscript.md#s-8-4): Kahn process networks; exchange blocks with owner states `FREE` / `OWNED(A)` / `OWNED(B)` that may form **trees**; **declared** channel capacity; `send` on a full channel waits (backpressure), `trySend` returns `Err(Busy)`; a stream that closes early gives `Err(Truncated)`; a network where everyone waits is a **deterministic deadlock trap** with a who-waits-on-what report; the `select` choice log is **available by default**; snapshots are **authenticated with a host key**; hibernation is **declared** at compile time.
+2. [`docs/research/concurrency-exchange-blocks.md`](../../research/concurrency-exchange-blocks.md) (2026-12-09) and the owner's decisions of 2026-12-09 recorded in [8.4 Concurrency and ecosystem](../../roadmap/oxiscript.md#s-8-4): Kahn process networks; exchange blocks with owner states `FREE` / `OWNED(A)` / `OWNED(B)` that may form **trees**; **declared** channel capacity; `send` on a full channel waits (backpressure), `trySend` returns `Err(Busy)`; a stream that closes early gives `Err(Truncated)`; a network where everyone waits is a **deterministic deadlock trap** with a who-waits-on-what report; the `select` choice log is **available by default**; snapshots are **authenticated with a host key**; hibernation is **declared** at compile time.
 
-New inputs since the first note, folded in here: the 8.IO capabilities (`host:net`, `host:proc`, `host:fs`, `host:clock`, all synchronous today) as the first real waits; the [D-50](../../roadmap/oxiscript.md#d-50) amendment of 2026-12-09 (native fuel off by default); [D-48](../../roadmap/oxiscript.md#d-48) one budget unit on every target; JSPI browser versions, now checked against primary sources (section 11.4); the fact that the browser runs guests inside wasmi compiled to wasm32 (section 11.4), which changes what JSPI can do for us.
+New inputs since the first note, folded in here: the [8.IO Files, processes and network for programs](../../roadmap/oxiscript.md#s-8-io) capabilities (`host:net`, `host:proc`, `host:fs`, `host:clock`, all synchronous today) as the first real waits; the [D-50](../../roadmap/oxiscript.md#d-50) amendment of 2026-12-09 (native fuel off by default); [D-48](../../roadmap/oxiscript.md#d-48) one budget unit on every target; JSPI browser versions, now checked against primary sources (section 11.4); the fact that the browser runs guests inside wasmi compiled to wasm32 (section 11.4), which changes what JSPI can do for us.
 
 ### 0.1 Amendments to the 2026-11-27 rules
 
@@ -41,7 +41,7 @@ New inputs since the first note, folded in here: the 8.IO capabilities (`host:ne
 7. **Isolates and channels** (section 10): a channel has a declared capacity; `send` on a full channel and `recv` on an empty one are awaits; `trySend` returns `Err(Busy)` and is an explicit choice; a network where every isolate waits on the network itself is stopped with a deterministic deadlock report.
 8. **Targets** (section 11): wasmi (server, playground, browser core), w2c2 native, `micro` (ESP32 under FreeRTOS, no threads assumed) all run the same transformed code. **JSPI is not needed for `await`.** It is shipped in Chrome/Edge 137, Firefox 153 and Safari 27 (verified, section 11.4), but in our browser architecture a JSPI suspension would freeze the whole page core; its role is narrow (blocking imports of guests that run on the browser's own engine, e.g. future capsules). The fallback for blocking imports in single-threaded hosts is wasmi's resumable calls, not Asyncify.
 
-Open questions for the owner: section 16 (seven, each with a recommendation). What blocks 8.4: section 17.
+Open questions for the owner: section 16, Q-ASYNC-6..12 (continuing Q-ASYNC-1..5 of D-35), each with a recommendation. What blocks 8.4: section 17.
 
 ---
 
@@ -125,6 +125,29 @@ Unchanged from the first note and D-35, restated because the examples depend on 
 * **AS-17.** Frames form a tree by ownership (parent frame -> awaited child frame; scope -> task cells -> child frames); wakers are generational ids, never references (A-40), so the machinery creates no RC cycle. User data can still form cycles (a frame holding a class graph); frames are not `#acyclic` and the existing cycle collector handles them.
 * **AS-18.** An `async` arrow captures like any arrow; affine values (`Pending`, `Task`, endpoints, blocks) may be captured only by an `async` arrow that is itself consumed exactly once (spawned or awaited), otherwise `E0804`.
 
+### 4.5 Grammar delta
+
+The additions to `grammar.md` (same EBNF notation; `+=` adds alternatives to an existing rule). Everything not listed is unchanged; `spawn`, `isolate`, `async`, `await`, `defer` stay reserved everywhere else (`OXS-E0900`).
+
+```text
+FnModifier   += "async" ;                 (* before "function", before a method or interface member name,
+                                             before an arrow's parameter list: async (s: Scope): R => { ... } *)
+FnType       += "async" "(" [ Params ] ")" "=>" Type ;
+Unary        += "await" Unary              (* prefix, precedence of the unary operators *)
+              | "isolate" Call ;           (* the operand must be a call of a named function *)
+(* AS-9: a postfix try "?" written directly after an await expression's operand applies to the
+   awaited result: "await e?" is "(await e)?"; "await (e?)" keeps the other reading.          *)
+MemberName    = IDENT | "spawn" ;          (* after "." and "?." *)
+Statement    += DeferStmt | SelectStmt ;
+DeferStmt     = "defer" Block ;
+SelectStmt    = "select" "{" SelectArm { SelectArm } "}" ;
+                                           (* "select" is contextual: a statement that starts with the
+                                              identifier select followed by "{" *)
+SelectArm     = "case" ( IDENT | "_" ) "=" "await" Unary ":" { Statement } ;
+```
+
+The `oxs-future` examples of this document were checked by hand against this delta plus today's grammar: `async` arrows passed to `scope`/`tryScope`/`iso.network`, `await e?` in `const` initialisers, `await p;` as an expression statement, `return await c;`, `s.spawn(...)` and `n.spawn(isolate f(...))`, and the `select` statement of AS-32. Types such as `Pending`, `Task`, `Scope`, `TryScope`, `Network`, `Sender`, `Receiver`, `ByteBlock` are ordinary names from `std/async`, `std/isolate` and `host:iso`, not grammar.
+
 ---
 
 ## 5. Host waits: blocking imports and awaitable operations
@@ -161,7 +184,7 @@ fn op_cancel(op: Op) -> result<void>;                       // once per interfac
 | timers | none outside OxiUI | new `host:timer@1` with `async fn sleep(ms: u32) -> result<void>` (A-22) | `withTimeout`, retries, polling; `host:clock` has no timer and stays read-only |
 | `http.request` | already begin/event/pull | `async fn` wrapper only | no host change |
 
-* **AS-26.** The synchronous forms are **not removed**: a sequential tool keeps calling `net.recv` directly. Both forms of one call may exist in one interface under different names (`recv` blocking, `recv_begin` awaitable); in OxiScript the awaitable form is spelled `await net.recvAsync(...)` [P: the member name is a bindgen naming question, section 16 Q6].
+* **AS-26.** The synchronous forms are **not removed**: a sequential tool keeps calling `net.recv` directly. Both forms of one call exist in one interface. **Naming rule:** host members keep the IDL names exactly, as today (`get_i64`, `write_file`); an IDL `async fn name` is seen by OxiScript as the member `name_async` (an `async` method of the capability type) and expands at the ABI to `name_begin` + the interface's `Done` callback + `op_cancel` (+ `name_take` for `str`/`bytes` results, unless the IDL names an existing pull call). So `await net.recv_async(conn, 65536, 5000)?` calls `recv_begin`, while blocking `net.recv(...)` stays as it is (Q-ASYNC-11 asks whether a versioned interface is preferred).
 
 ---
 
@@ -171,7 +194,7 @@ fn op_cancel(op: Op) -> result<void>;                       // once per interfac
 
 * **AS-27.** Every task belongs to exactly one scope. The root scope of an instance owns the tasks started by `async main`, `@host async` exports and async callbacks (A-17). A scope is opened with `await scope(async (s: Scope): R => { ... })` (A-12); children are started with `s.spawn(p)` (A-13).
 * **AS-28. No detached tasks.** There is no `spawn` without a scope, no `Task` that can be stored where it outlives its scope (AS-8), no global task registry visible to the program. When a scope's body exits (end, `return`, `?`), every child not yet awaited is **cancelled** and the scope returns only after all children are finished or cancelled (cancellation is synchronous inside one instance, section 8, so this "join" costs no extra wait). Children that were awaited are already finished.
-* **AS-29.** A scope can also own **isolates** (section 10.1): leaving the scope cancels an isolate that was not awaited (a cooperative cancel request delivered into the isolate at its next turn, then a hard stop by the host after a host-defined deadline) and frees the channel ends the scope still holds.
+* **AS-29.** A network scope (AS-69) also owns **isolates** (section 10.1): leaving the scope cancels an isolate that was not awaited (a cooperative cancel request delivered into the isolate at its next turn, then a hard stop by the host after a host-defined deadline) and frees the channel ends the scope still holds.
 
 ### 6.2 Fail-fast: `tryScope`
 
@@ -191,13 +214,15 @@ Alternatives considered for "cancel siblings on failure":
 * **AS-32.** `select` waits for the first of several awaitables and runs the matching arm:
 
 ```oxs-future
-const r = await select {
-  case v = await rx.recv(): handle(v);
-  case _ = await sleep(timer, 1000u32): timedOut();
-};
+select {
+  case m = await rx.recv():
+    handle(m);
+  case _ = await timer.sleep_async(1000u32):
+    log.write(3, "no data within one second");
+}
 ```
 
-  The arms that lose are cancelled (their pending operations are cancelled through AS-22; a loser's `recv` that had already completed returns its block to the channel head, so nothing is lost or reordered, section 10.3). The chosen arm index is logged (AS-61). `withTimeout` (A-55) is library code over `select`. The concrete `select` grammar is an open detail for 8.4 (section 16 Q7); the semantics are fixed here.
+  `select` is a statement (grammar in section 4.5): each arm names one awaitable; the statement suspends until the first completes, binds its result to the arm's name (`_` discards it) and runs that arm's statements. The arms that lose are cancelled (their pending operations are cancelled through AS-22; a loser's `recv` that had already completed returns its block to the channel head, so nothing is lost or reordered, section 10.3). The chosen arm index is logged (AS-61). `withTimeout` (A-55) is library code over `select`. The spelling is Q-ASYNC-12; the semantics are fixed here.
 
 ---
 
@@ -255,7 +280,7 @@ A program is **Kahn-clean** iff it uses none of: `select`, `tryScope`, `trySend`
 
 ### 9.3 The choice log
 
-* **AS-61.** Every explicit choice appends one entry `{isolate, task, construct kind, site (source location), chosen index}` to the choice log. **On by default** (owner decision (4)); the programmer may turn it off per program (`[runtime] choice_log = false` in `oxi.toml`, or `@limits`-style attribute) [P: spelling, section 16 Q4]. `oxi run --replay LOG` forces the same choices; a recorded choice that cannot be honoured (the arm's operand did not complete in the replayed run) is a replay divergence report, not a trap.
+* **AS-61.** Every explicit choice appends one entry `{isolate, task, construct kind, site (source location), chosen index}` to the choice log. **On by default** (owner decision (4)); the programmer may turn it off per program (`[runtime] choice_log = false` in `oxi.toml`, or `@limits`-style attribute) [P: spelling, section 16 Q-ASYNC-9]. `oxi run --replay LOG` forces the same choices; a recorded choice that cannot be honoured (the arm's operand did not complete in the replayed run) is a replay divergence report, not a trap.
 * **AS-62.** Inside one instance the delivery log already determines every choice (A-44), so the choice log is redundant there for exact replay. It is still kept because (1) it is small (only decisions), (2) a test can force choices without recording all bytes of all deliveries, and (3) **across isolates there is no single delivery log**: the network's interleaving is only reproducible from the choices.
 
 ### 9.4 Fuel (D-48, D-50)
@@ -272,14 +297,15 @@ A program is **Kahn-clean** iff it uses none of: `select`, `tryScope`, `trySend`
 
 ### 10.1 Isolates
 
-* **AS-70.** `isolate f(args)` (prefix operator on a call of an exported function of the same program, or of an imported capsule entry later, 8.Capsule) yields a `PendingIsolate<R>`; `s.spawn(isolate f(args))` starts a **new instance** and returns `Task<R>`, awaited like any task. Arguments must be **sendable**: numbers, `bool`, enums, strings (copied), plain-data structs (copied), exchange blocks and block trees (moved), channel endpoints (moved), capabilities (moved; an isolate gets only what is moved into it, `contracts.md` 3). Classes, closures, `Pending`/`Task` are not sendable (proposed `E0806`).
-* **AS-71.** An isolate runs `f` as its root task with its own scheduler; its result is copied back when it finishes. A trap in an isolate stops that isolate only; the awaiting task receives `Err` of the isolate's task as `IsolateError.Trapped` (the parent decides to restart or stop; the 8.Capsule "capsule failed" behaviour).
+* **AS-69. Isolates are a capability.** Creating isolates and channels needs the capability `Isolates` (`import { Isolates } from "host:iso";`, a parameter of `main` and a `needs` line like any other, P-6). `await iso.network(async (n: Network): R => { ... })` opens a **network scope**: a scope (AS-27, AS-28) that can additionally create channels (`n.channel<T>(capacity)`) and start isolates (`n.spawn(isolate f(args))`). A plain `Scope` rejects a `PendingIsolate` (proposed `E0809`). The deadlock rule (AS-80) is evaluated per network.
+* **AS-70.** `isolate f(args)` (prefix operator on a call of an exported function of the same program, or of an imported capsule entry later, [8.Capsule OxiCapsule](../../roadmap/oxiscript.md#s-8-capsule)) yields a `PendingIsolate<R>`; `n.spawn(isolate f(args))` starts a **new instance** and returns `Task<Result<R, IsolateError>>`, awaited like any task. Arguments must be **sendable**: numbers, `bool`, enums, strings (copied), plain-data structs (copied), exchange blocks and block trees (moved), channel endpoints (moved), capabilities (moved; an isolate gets only what is moved into it, `contracts.md` 3). Classes, closures, `Pending`/`Task` are not sendable (proposed `E0806`).
+* **AS-71.** An isolate runs `f` as its root task with its own scheduler; its result is copied back when it finishes. Awaiting an isolate's task gives `Result<R, IsolateError>` with `enum IsolateError { Trapped, OutOfFuel, OutOfMemory, TimeLimit, Cancelled }`: a stop of the isolate (trap or limit) is an `Err` for the awaiting task, never a trap of the parent, which decides to restart or stop (the "capsule failed" behaviour of 8.Capsule). When `R` is itself a `Result`, the two error types stay separate (no automatic conversion, `AGENTS.md` 4).
 
 ### 10.2 Channels
 
-* **AS-72.** `const ch = channel<T>(capacity)` creates a channel with a **declared** capacity (a constant expression of type `i32`, `>= 1`; proposed `E0807` otherwise) and returns `Channel<T> { tx: Sender<T>; rx: Receiver<T> }`, both affine. One sender and one receiver per channel (Kahn: single writer, single reader). A program that needs fan-in uses one channel per producer and a merging isolate with `select` (explicit choice).
+* **AS-72.** `const ch = n.channel<T>(capacity)` creates a channel with a **declared** capacity (a constant expression of type `i32`, `>= 1`; proposed `E0807` otherwise) and returns `Channel<T> { tx: Sender<T>; rx: Receiver<T> }`, both affine. One sender and one receiver per channel (Kahn: single writer, single reader). A program that needs fan-in uses one channel per producer and a merging isolate with `select` (explicit choice).
 * **AS-73. Operations.** `await tx.send(v)` moves `v` into the channel; if the queue holds `capacity` items the task waits (**backpressure**, never a drop). `await rx.recv()` returns `Result<T | null, ChanError>`: the next item, or `null` after the sender closed and the queue is empty. `tx.close()` (sync) ends the stream; dropping a `Sender` closes it. There is **no emptiness test**: no `isEmpty`, no `len`, no non-blocking `tryRecv` in Kahn-clean code (a non-blocking receive exists only as an arm of `select`).
-* **AS-74. Declared-length streams.** `channel<T>(capacity, { length: n })` declares the total number of items. A `send` beyond `n` returns `Err(Overflow)` at that `send` (the extra item is not sent); a stream closed after fewer than `n` items gives the receiver `Err(Truncated)` where it would have received item `k < n` (owner decision (3)). A block's own size is fixed at allocation; writing past it is the ordinary bounds trap.
+* **AS-74. Declared-length streams.** `n.channel<T>(capacity, { length: k })` declares the total number of items. A `send` beyond `k` returns `Err(Overflow)` at that `send` (the extra item is not sent); a stream closed after fewer than `k` items gives the receiver `Err(Truncated)` where it would have received the next item (owner decision (3)). A block's own size is fixed at allocation; writing past it is the ordinary bounds trap.
 
 ### 10.3 Exchange blocks
 
@@ -287,7 +313,7 @@ A program is **Kahn-clean** iff it uses none of: `select`, `tryScope`, `trySend`
 * **AS-76. Representation on Core Wasm today** (what section 13.3 lowers): a block is an ordinary `[u8]` (or plain struct) in the sender's linear memory; `send` copies it out through the borrowed `bytes` argument of the begin import and the sender releases its copy at once; `recv` copies it into the receiver's memory with the out-buffer protocol. The **semantics are a move** (the compiler forbids any later use; fuel is charged from the cost table, not from the bytes copied) and the **implementation is a copy**, exactly as the owner allowed for engines without shared memory (8.4 text). Payload size per call is bounded by the existing 64 KiB bulk limit; larger blocks are moved in chunks by the runtime-support code or wait for AS-77.
 * **AS-77. Zero-copy (native, later browser) needs one IR addition.** A block that lives outside the instance's linear memory (a host arena on native, a transferable `ArrayBuffer` in a browser worker) is accessed through a handle. Two ways:
   1. **Expressible today:** the handle is an `i32` of a `host:block` capability, accessed by imports (`block_get_u8(b, i)`, `block_write(b, off, bytes)`, `send(tx, b)`). Correct and already verifiable; too slow for per-element access in loops.
-  2. **The smallest IR change** (open question Q2): a managed type `Ty::Block(S)` plus two ops `block.get`/`block.set` (field or element at offset, typed like `getfield`/`array.get`) that lower to "owner check, then load/store at base+offset"; a new trap kind `moved` (`TrapKind` 11) for a failed owner check. Owner check per access, hoistable per loop (only the owning isolate can send its block). This is the research note's "intrinsics plus handle" (2), made typed so untrusted IR still has no raw addresses (`ir.md` 4).
+  2. **The smallest IR change** (open question Q-ASYNC-7): a managed type `Ty::Block(S)` plus two ops `block.get`/`block.set` (field or element at offset, typed like `getfield`/`array.get`) that lower to "owner check, then load/store at base+offset"; a new trap kind `moved` (`TrapKind` 11) for a failed owner check. Owner check per access, hoistable per loop (only the owning isolate can send its block). This is the research note's "intrinsics plus handle" (2), made typed so untrusted IR still has no raw addresses (`ir.md` 4).
 * **AS-78. Cancellation and blocks:** AS-55.
 
 ### 10.4 `trySend`
@@ -372,6 +398,7 @@ WASI 0.3.0 was released on 2026-06-11 (wasi.dev) with `async func`, `stream<T>` 
 | E0806 | error | types | argument of `isolate f(...)` is not sendable | — |
 | E0807 | error | types | channel capacity not a positive constant | — |
 | E0808 | error | types | `tryScope` child with a different error type `E` | map the error first |
+| E0809 | error | types | `isolate f(...)` spawned outside a network scope (`iso.network`) | — |
 | E0880 | error | run | deadlock (AS-80, AS-81), with the wait report | — |
 | W0800 | warning | types | `async` function without `await` | machine-applicable: remove `async` |
 | W0801 | warning | types | blocking import inside an `async` function | use the awaitable form |
@@ -403,14 +430,14 @@ import { Net, Conn } from "host:net";
 import { Fs, Dir } from "host:fs";
 
 async function fetchAndStore(net: Net, fs: Fs, conn: Conn, dir: Dir): Result<i32, i32> {
-  const n = await net.recvAsync(conn, 65536, 5000)?;    // awaitable op: begin, park, complete
+  const n = await net.recv_async(conn, 65536, 5000)?;    // awaitable op: begin, park, complete
   const data = net.chunk(conn)?;                         // synchronous pull (out-buffer protocol)
-  await fs.writeFileAsync(dir, "in.bin", data)?;         // second awaitable op
+  await fs.write_file_async(dir, "in.bin", data)?;         // second awaitable op
   return Ok(n);
 }
 
 export async function main(log: Log, net: Net, fs: Fs): void {
-  const conn = await net.connectAsync(0, 5000);
+  const conn = await net.connect_async(0, 5000);
   const dir = fs.root(0);
   switch (conn.kind) {
     case "err":
@@ -666,7 +693,7 @@ Source (future syntax):
 import { Net, Conn } from "host:net";
 
 async function part(net: Net, conn: Conn): Result<i32, i32> {
-  return Ok(await net.recvAsync(conn, 4096, 5000)?);
+  return Ok(await net.recv_async(conn, 4096, 5000)?);
 }
 
 async function both(net: Net, a: Conn, b: Conn): Result<i32, i32> {
@@ -1085,7 +1112,8 @@ Source (future syntax). The producer moves 100 blocks of 4096 bytes through a ch
 
 ```oxs-future
 import { Log } from "host:log";
-import { ByteBlock, Sender, Receiver, ChanError, channel } from "std/isolate";
+import { Isolates, Network, IsolateError } from "host:iso";
+import { ByteBlock, Sender, Receiver, ChanError } from "std/isolate";
 
 export async function producer(out: Sender<ByteBlock>, frames: i32): Result<i32, ChanError> {
   for (const i of range(0, frames)) {
@@ -1109,19 +1137,28 @@ export async function consumer(inp: Receiver<ByteBlock>): Result<i32, ChanError>
   }
 }
 
-export async function main(log: Log): void {
-  const r = await scope(async (s: Scope): Result<i32, ChanError> => {
-    const ch = channel<ByteBlock>(4);
-    const p = s.spawn(isolate producer(ch.tx, 100));
-    const c = s.spawn(isolate consumer(ch.rx));
-    await p?;                                  // the producer's result (frames sent) is not needed
-    return await c;
+export async function main(log: Log, iso: Isolates): void {
+  const total = await iso.network(async (n: Network): i32 => {
+    const ch = n.channel<ByteBlock>(4);                 // declared capacity 4
+    const p = n.spawn(isolate producer(ch.tx, 100));    // moves the sending end into isolate 1
+    const c = n.spawn(isolate consumer(ch.rx));         // moves the receiving end into isolate 2
+    await p;                                            // Result<Result<i32, ChanError>, IsolateError>, ignored here
+    return sumOf(await c);
   });
+  log.write(2, `sum ${total}`);
+}
+
+function sumOf(r: Result<Result<i32, ChanError>, IsolateError>): i32 {
   switch (r.kind) {
-    case "ok":
-      log.write(2, `sum ${r.value}`);
     case "err":
-      log.write(4, `channel error`);
+      return -1;                                        // the consumer isolate trapped or hit a limit
+    case "ok":
+      switch (r.value.kind) {
+        case "ok":
+          return r.value.value;
+        case "err":
+          return -1;                                    // Closed, Truncated or Overflow
+      }
   }
 }
 ```
@@ -1129,13 +1166,13 @@ export async function main(log: Log): void {
 The **deadlocking** variant changes the order in `main`: it awaits the producer before starting the consumer.
 
 ```oxs-future
-    const ch = channel<ByteBlock>(4);
-    const p = s.spawn(isolate producer(ch.tx, 100));
-    const sent = await p?;                      // producer fills 4 slots, then waits forever
-    const c = s.spawn(isolate consumer(ch.rx)); // never reached
+    const ch = n.channel<ByteBlock>(4);
+    const p = n.spawn(isolate producer(ch.tx, 100));
+    await p;                                    // the producer fills 4 slots, then waits forever
+    const c = n.spawn(isolate consumer(ch.rx)); // never reached
 ```
 
-Lowering: the producer and the consumer (each runs in its own isolate) and the deadlocking network task:
+Lowering: the producer and the consumer (each runs in its own isolate) and the deadlocking network task. The `Network` scope's capability `iso` is the frame field `Net0.iso`; for brevity the isolate's two-level result is carried in the `OpCell` as status (0 = finished, else the `IsolateError` code) and value (the producer's `i32` result, its own `ChanError` folded into the status), which is a detail of the generated wrapper, not of the IR:
 
 ```oxir
 oxiir 1
@@ -1414,11 +1451,12 @@ out:
   ret
 }
 
-; ======== the network (isolate 0), the DEADLOCKING version of section 10.3:
-;   const ch = channel<ByteBlock>(4);
-;   const p = s.spawn(isolate producer(ch.tx, 100));
-;   await p?;                                   // waits for the producer to finish ...
-;   const c = s.spawn(isolate consumer(ch.rx)); // ... but nobody reads before that
+; ======== the network (isolate 0), the DEADLOCKING version of section 13.3:
+;   (inside iso.network(async (n: Network): i32 => { ... }), iso = the host:iso capability)
+;   const ch = n.channel<ByteBlock>(4);
+;   const p = n.spawn(isolate producer(ch.tx, 100));
+;   await p;                                    // waits for the producer to finish ...
+;   const c = n.spawn(isolate consumer(ch.rx)); // ... but nobody reads before that
 ; the isolate start is a host operation whose completion is the isolate's end (value = its i32 result)
 type Net0 = struct { state: i32, iso: i32, ch: i32, cell: ref OpCell?, op: i32, res: ref ResI? }
 
@@ -1503,7 +1541,7 @@ What it shows. **Backpressure:** the producer's `send_begin` copies the block ou
 
 **What cannot be expressed with today's IR (stated exactly):**
 
-1. **A block type with an owner state.** In this lowering a block is a `[u8]` in the isolate's own memory and the move is a copy plus `release`; the move rule is enforced only by the checker (`E0803`). The IR has no type for "a block that lives outside linear memory", no owner-state word, and no runtime owner check. That is enough for correctness on Core Wasm (the sender's copy is gone, so there is nothing to misuse), but not for zero-copy. Smallest change: AS-77 option 2 (`Ty::Block(S)`, `block.get`/`block.set`, trap kind `moved`). Open question Q2.
+1. **A block type with an owner state.** In this lowering a block is a `[u8]` in the isolate's own memory and the move is a copy plus `release`; the move rule is enforced only by the checker (`E0803`). The IR has no type for "a block that lives outside linear memory", no owner-state word, and no runtime owner check. That is enough for correctness on Core Wasm (the sender's copy is gone, so there is nothing to misuse), but not for zero-copy. Smallest change: AS-77 option 2 (`Ty::Block(S)`, `block.get`/`block.set`, trap kind `moved`). Open question Q-ASYNC-7.
 2. **Block trees.** A tree is serialised into one payload by runtime-support code in this representation (child handles become offsets); with option 2 a child handle is a field of type `Block(S2)` inside `S`, owned by its parent. Same open question.
 3. **Which isolate entry is started.** `start_begin` takes an entry index into a table the compiler would emit (one entry per function used with `isolate`); the table is a manifest addition (`oxi.manifest` custom section), not an IR change.
 
@@ -1520,6 +1558,7 @@ interface Net "host:net" @1 {
     handle Op;
     callback Done(op: Op, status: i32, value: i32);
     fn recv_begin(conn: Conn, max: i32, timeout_ms: i32, cb: Done) -> result<Op>;
+    fn connect_begin(index: i32, timeout_ms: i32, cb: Done) -> result<Op>;   // value = the Conn handle
     fn op_cancel(op: Op) -> result<void>;
 }
 
@@ -1558,7 +1597,7 @@ interface Iso "host:iso" @1 {
 }
 ```
 
-`Tx` and `Rx` are capabilities whose instance **is** one channel end: moving an endpoint into an isolate moves a capability, which is exactly the existing rule "an isolate gets only what is moved into it" (`contracts.md` 3). Their handles appear in the isolate's `needs` like any capability; whether the checker should generate those `needs` lines from the entry's parameters is open question Q5.
+`Tx` and `Rx` are capabilities whose instance **is** one channel end: moving an endpoint into an isolate moves a capability, which is exactly the existing rule "an isolate gets only what is moved into it" (`contracts.md` 3). Their handles appear in the isolate's `needs` like any capability; whether the checker should generate those `needs` lines from the entry's parameters is open question Q-ASYNC-10.
 
 ---
 
@@ -1597,23 +1636,23 @@ interface Iso "host:iso" @1 {
 
 Each with a recommendation. Decided here and easy to reverse (not asked): the `E0800` range, `MAX_POLLS_PER_TURN = 64`, `max_tasks = 1024`, the names `OpCell`, `tryScope`, `ByteBlock`.
 
-1. **Q1 `tryScope`: a language construct or only a library function?** Recommendation: **language-level name** (`tryScope`), implemented over `select` in std where possible; the checker enforces "same `E`" and the cancellation of the body. It keeps the explicit nondeterminism visible in the source.
-2. **Q2 Zero-copy blocks: add `Ty::Block(S)` + `block.get/set` + trap kind `moved` to OxiIR (AS-77 option 2) in 8.4, or start with copy semantics (AS-76) and add it after measuring?** Recommendation: **start with copies** (correct on every engine, no IR change, the gate of 8.4 "parallel = sequential" does not need speed), add option 2 in a measured follow-up when a workload (images, audio, JSON documents) shows the copy cost. Not reversible cheaply later: none, the source language is the same either way.
-3. **Q3 Async slices before D-48 per-block charging is on the interpreter path?** Recommendation: **no**, wait for 8.2b slice 2's cost table on wasmi, so async fuel is schedule-independent from the first release (AS-63). If you want async earlier, ship it with a report line "fuel of async programs may vary between schedules".
-4. **Q4 Turning the choice log off: where?** Recommendation: on by default as you decided; off only by the programmer in `oxi.toml` `[runtime] choice_log = false` (a request like `[limits]`), never by an attribute in the source, so a library cannot silently disable it.
-5. **Q5 Channel endpoints as capabilities: should `needs` lines for `host:tx`/`host:rx` be generated by the checker from an isolate entry's parameters?** Recommendation: **yes, generated** (a programmer writes `Sender<T>` in the signature, never `host:tx` in `oxi.toml`); `OXS-E0402` keeps applying to the program's own `main`.
-6. **Q6 Names of awaitable host calls: `net.recvAsync(...)` next to blocking `net.recv(...)`, or a versioned interface where `recv` itself is awaitable (`host:net@2`)?** Recommendation: **`...Async` suffix in `@1`** (additive, AS-24; existing programs and the counter App Server keep working; the suffix tells a TS reader the call must be awaited). Alternative: `@2` with `async fn recv` and blocking calls removed, cleaner names, but every existing program must migrate.
-7. **Q7 `select` syntax.** Recommendation: the `select { case v = await e: ...; }` form of AS-32 (reads like `switch`, the reserved-word list already has nothing better); alternative: a std function over an array of arms, which needs closures for every arm and is harder for the checker to make exhaustive.
+1. **Q-ASYNC-6 `tryScope`: a language construct or only a library function?** Recommendation: **language-level name** (`tryScope`), implemented over `select` in std where possible; the checker enforces "same `E`" and the cancellation of the body. It keeps the explicit nondeterminism visible in the source.
+2. **Q-ASYNC-7 Zero-copy blocks: add `Ty::Block(S)` + `block.get/set` + trap kind `moved` to OxiIR (AS-77 option 2) in 8.4, or start with copy semantics (AS-76) and add it after measuring?** Recommendation: **start with copies** (correct on every engine, no IR change, the gate of 8.4 "parallel = sequential" does not need speed), add option 2 in a measured follow-up when a workload (images, audio, JSON documents) shows the copy cost. Not reversible cheaply later: none, the source language is the same either way.
+3. **Q-ASYNC-8 Async slices before D-48 per-block charging is on the interpreter path?** Recommendation: **no**, wait for 8.2b slice 2's cost table on wasmi, so async fuel is schedule-independent from the first release (AS-63). If you want async earlier, ship it with a report line "fuel of async programs may vary between schedules".
+4. **Q-ASYNC-9 Turning the choice log off: where?** Recommendation: on by default as you decided; off only by the programmer in `oxi.toml` `[runtime] choice_log = false` (a request like `[limits]`), never by an attribute in the source, so a library cannot silently disable it.
+5. **Q-ASYNC-10 Channel endpoints as capabilities: should `needs` lines for `host:tx`/`host:rx` be generated by the checker from an isolate entry's parameters?** Recommendation: **yes, generated** (a programmer writes `Sender<T>` in the signature, never `host:tx` in `oxi.toml`); `OXS-E0402` keeps applying to the program's own `main`.
+6. **Q-ASYNC-11 Names of awaitable host calls: `net.recv_async(...)` next to blocking `net.recv(...)`, or a versioned interface where `recv` itself is awaitable (`host:net@2`)?** Recommendation: **the `_async` suffix in `@1`** (`recv_async`, `write_file_async`: additive, AS-24; existing programs and the counter App Server keep working; the suffix follows the existing snake_case IDL names and tells the reader the call must be awaited). Alternative: `@2` with `async fn recv` and blocking calls removed, cleaner names, but every existing program must migrate.
+7. **Q-ASYNC-12 `select` syntax.** Recommendation: the `select { case v = await e: ...; }` form of AS-32 (reads like `switch`, the reserved-word list already has nothing better); alternative: a std function over an array of arms, which needs closures for every arm and is harder for the checker to make exhaustive.
 
 ---
 
 ## 17. What blocks 8.4 now, and the next steps
 
-1. **Owner review of this document** (the 8.4a gate) and answers to Q1-Q7.
-2. **D-48 per-block charging on the interpreter path** (8.2b slice 2, the cost table used by wasmi), for AS-60/AS-63; until then async fuel is not schedule-independent.
+1. **Owner review of this document** (the 8.4a gate) and answers to Q-ASYNC-6..12.
+2. **D-48 per-block charging on the interpreter path** ([8.2b AOT release path](../../roadmap/oxiscript.md#s-8-2b), slice 2: the shared cost table, also used on wasmi), for AS-60/AS-63; until then async fuel is not schedule-independent.
 3. **Documentation follow-ups** (one line each, after the review): roadmap 8.4a scope line "inferred and checked effect, written keyword"; `abi.md` 3.5: adding functions to an interface keeps its version; `ir.md` 7: `Terminator::Await` stays reserved and is not needed by the transform (AS-40); `contracts.md` 3 row "Threads / isolates": same sentence.
-4. **Implementation order** (each with BAD ACTOR and the leak check, first note section 12, unchanged in shape): A1 scheduler + `OpCell` + `host:timer` with a virtual clock; A2 front end (`async`/`await`, effect inference AS-1, affine checks AS-8, codes); A3 transform (this section 13 as golden IR, RC-balance by test); A4 IDL `async fn` sugar and the `...Async` forms of `proc.run` and `net.*`; then 8.4 proper: isolates, channels, deadlock detection, choice log and replay, `--sched=det`, randomised-schedule tests for the "parallel = sequential" gate.
-5. Nothing in 8.4 depends on 8.3b (owner 2026-12-09), on JSPI, or on any Wasm proposal.
+4. **Implementation order** (each with BAD ACTOR and the leak check, first note section 12, unchanged in shape): A1 scheduler + `OpCell` + `host:timer` with a virtual clock; A2 front end (`async`/`await`, effect inference AS-1, affine checks AS-8, codes); A3 transform (this section 13 as golden IR, RC-balance by test); A4 IDL `async fn` sugar and the `_async` forms of `proc.run` and `net.*`; then 8.4 proper: isolates, channels, deadlock detection, choice log and replay, `--sched=det`, randomised-schedule tests for the "parallel = sequential" gate.
+5. Nothing in 8.4 Concurrency and ecosystem depends on 8.3b Auto-vectoriser v0 (owner 2026-12-09), on JSPI, or on any Wasm proposal.
 
 ---
 
