@@ -110,6 +110,39 @@ done:
     assert_eq!(opt::check_module(&retained), [] as [String; 0]);
 }
 
+/// BA-P2d-02: a field loaded from a cursor (`%nx = getfield N.next %u`) passed uncounted to a
+/// dropping call, then `ret` (no back edge re-checks it): the model accepted it.
+#[test]
+fn ba_p2d_02_checker_rejects_field_of_cursor_passed_to_dropping_call() {
+    let m = ir(r#"
+func @bad(%h: ref Holder) -> i32 {
+entry:
+  %hd: ref N? = getfield Holder.head %h
+  br lp(%hd)
+lp(%p: borrow ref N?):
+  %dn: bool = is_null %p
+  br_if %dn, done(), body()
+body:
+  %u: ref N = unopt %p
+  %nx: ref N? = getfield N.next %u
+  %nn: bool = is_null %nx
+  br_if %nn, done(), hit()
+hit:
+  %w: ref N = unopt %nx
+  %r: i32 = call @clear(%h, %w)
+  ret %r
+done:
+  %z: i32 = const 0
+  ret %z
+}
+"#);
+    let errs = opt::check_module(&m);
+    assert!(
+        errs.iter().any(|e| e.contains("%nx passed to a call that can drop it")),
+        "{errs:?}"
+    );
+}
+
 /// BA-P2d-01: a cursor passed to a closure call (which can run anything).
 #[test]
 fn ba_p2d_01_checker_rejects_cursor_passed_to_closure_call() {

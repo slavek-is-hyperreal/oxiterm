@@ -202,3 +202,219 @@ function direct(h: Holder): i32 {{
     );
     differential(&src, &[("f", 1), ("f", 3), ("f", 9), ("g", 1), ("g", 4)]);
 }
+
+// ------------------------------------------------------------------ speed-up accounting
+
+use oxiscript_ir::{BinOp, Const, Global, Inst, Ovf, Ty, ValueId, ValueInfo};
+use std::path::PathBuf;
+
+fn suite(name: &str) -> String {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../bench/oxiperf/suites").join(name).join("main.oxs");
+    std::fs::read_to_string(p).unwrap()
+}
+
+/// The lowering output (opt 0) of a suite and its needs.
+fn lowered(src: &str) -> (oxiscript_ir::Module, Vec<oxiscript_abi::manifest::Need>) {
+    let out = oxiscript_lower::compile_source_output(
+        src,
+        &[],
+        &Options { runtime: RuntimeMode::Linked, opt_level: 0, ..Options::default() },
+    )
+    .unwrap();
+    (out.module, out.needs)
+}
+
+/// Count every executed `retain`/`release` in the global `@ba_rcn`, read by the export `rcn`
+/// (inserted after optimisation, so it never influences it).
+fn instrument(m: &mut oxiscript_ir::Module) {
+    m.globals.push(Global { name: "ba_rcn".into(), ty: Ty::I64, init: None });
+    for f in &mut m.funcs {
+        for bi in 0..f.blocks.len() {
+            let old = std::mem::take(&mut f.blocks[bi].insts);
+            let mut out = Vec::with_capacity(old.len());
+            for inst in old {
+                let is_rc = matches!(inst.op, Op::Retain { .. } | Op::Release { .. });
+                let loc = inst.loc;
+                out.push(inst);
+                if is_rc {
+                    let mk = |f: &mut oxiscript_ir::Func| {
+                        let id = ValueId(f.values.len() as u32);
+                        f.values.push(ValueInfo { name: format!("ba{}", id.0), ty: Ty::I64 });
+                        id
+                    };
+                    let a = mk(f);
+                    let one = mk(f);
+                    let s = mk(f);
+                    out.push(Inst { results: vec![a], op: Op::GlobalGet { name: "ba_rcn".into() }, loc });
+                    out.push(Inst { results: vec![one], op: Op::Const(Const::Int(1)), loc });
+                    out.push(Inst {
+                        results: vec![s],
+                        op: Op::Bin { op: BinOp::Add, ovf: Ovf::Wrap, a, b: one },
+                        loc,
+                    });
+                    out.push(Inst { results: vec![], op: Op::GlobalSet { name: "ba_rcn".into(), val: s }, loc });
+                }
+            }
+            f.blocks[bi].insts = out;
+        }
+        oxiscript_ir::build::renumber(f);
+    }
+    let src = "oxiir 1\nmodule \"x\"\nglobal @ba_rcn: i64\nexport func @rcn() -> i64 {\nentry:\n  %v: i64 = global.get @ba_rcn\n  ret %v\n}\n";
+    let g = oxiscript_ir::parse_module(src).unwrap();
+    m.funcs.push(g.funcs[0].clone());
+}
+
+fn to_wasm(m: &oxiscript_ir::Module, needs: &[oxiscript_abi::manifest::Need], opt_level: u8, debug: bool) -> Vec<u8> {
+    assert_eq!(verify_ok(m), Ok(()));
+    oxiscript_wasm::compile(
+        m,
+        &oxiscript_wasm::CompileOptions {
+            runtime: RuntimeMode::Linked,
+            needs: Some(needs.to_vec()),
+            debug_runtime: debug,
+            opt: opt_level,
+            ..oxiscript_wasm::CompileOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+/// (result transcript, fuel per call, executed rc ops (if instrumented), live objects after deinit)
+fn run_suite(wasm: &[u8], calls: &[i32], counted: bool) -> (Vec<String>, Vec<u64>, Vec<i64>, i32) {
+    let env = env_with_limits(Limits {
+        fuel_per_call: u64::MAX / 4,
+        max_memory_pages: 4096,
+        max_module_bytes: 16 << 20,
+        ..Limits::default()
+    });
+    let mut rt = env.host.instantiate(wasm, Grants::all()).expect("instantiate");
+    let (mut res, mut fuel, mut rc) = (vec![], vec![], vec![]);
+    for &n in calls {
+        let r = rt.call_export("run", &[Value::I32(n)]);
+        res.push(format!("{r:?}").replace("Err", "ERR"));
+        fuel.push(rt.last_fuel_used());
+        if counted {
+            let c = rt.call_export("rcn", &[]).unwrap();
+            let Value::I64(c) = c[0] else { panic!() };
+            rc.push(c);
+        }
+    }
+    let _ = rt.collect_cycles();
+    (res, fuel, rc, rt.deinit().unwrap_or(-2))
+}
+
+fn func_rc_map(m: &oxiscript_ir::Module) -> std::collections::BTreeMap<String, (usize, usize, usize)> {
+    m.funcs
+        .iter()
+        .map(|f| {
+            let n = f.name.clone();
+            (n.clone(), (rc_ops(m, &n).0, rc_ops(m, &n).1, borrowed_params(m, &n)))
+        })
+        .collect()
+}
+
+/// The 8.Perf.2d speed-up is RC elision, and nothing required is skipped: for every OxiPerf suite,
+/// cursors off (8.Perf.2c parity, same build) vs cursors on, list every function whose static
+/// retain/release counts changed and check that it gained borrowed block parameters; for
+/// `awfy_list` and `awfy_richards` count the executed retain/release instructions dynamically and
+/// check identical results, zero live objects, and the stale-object debug runtime.
+#[test]
+fn ba_p2d_speedup_is_rc_elision_static_and_dynamic() {
+    let suites = [
+        "awfy_bounce", "awfy_cd", "awfy_deltablue", "awfy_havlak", "awfy_json", "awfy_list", "awfy_mandelbrot",
+        "awfy_nbody", "awfy_permute", "awfy_queens", "awfy_richards", "awfy_sieve", "awfy_storage", "awfy_towers",
+        "json_tokenize", "lib_base64", "lib_color", "lib_duration", "lib_hex", "lib_levenshtein", "lib_semver",
+        "lib_stackblur", "map_set", "matmul", "sort", "string_template", "tree",
+    ];
+    for s in suites {
+        let src = suite(s);
+        if src.contains("from \"./") {
+            continue; // multi-file suites (lib_*): not reachable through compile_source_output
+        }
+        let (m0, _) = lowered(&src);
+        let mut off = m0.clone();
+        let mut on = m0.clone();
+        let so = opt::optimize_with_cursors(&mut off, 1, false);
+        let sn = opt::optimize_with_cursors(&mut on, 1, true);
+        assert_eq!(opt::check_module(&on), Vec::<String>::new(), "{s}");
+        assert_eq!(so.funcs_skipped, sn.funcs_skipped, "{s}");
+        eprintln!(
+            "{s}: ret/rel opt0 {}/{} off {}/{} on {}/{} borrowed {} skipped {}",
+            so.retains_before, so.releases_before, so.retains_after, so.releases_after, sn.retains_after,
+            sn.releases_after, sn.borrowed_block_params, sn.funcs_skipped
+        );
+        let (mo, mn) = (func_rc_map(&off), func_rc_map(&on));
+        // functions with cursors, and (transitively) their callers
+        let mut cursor_funcs: Vec<&String> = mn.iter().filter(|(_, v)| v.2 > 0).map(|(k, _)| k).collect();
+        loop {
+            let n = cursor_funcs.len();
+            for f in &on.funcs {
+                if !cursor_funcs.contains(&&f.name)
+                    && f.blocks.iter().flat_map(|b| &b.insts).any(
+                        |i| matches!(&i.op, Op::Call { callee, .. } if cursor_funcs.contains(&callee)),
+                    )
+                {
+                    cursor_funcs.push(&f.name);
+                }
+            }
+            if cursor_funcs.len() == n {
+                break;
+            }
+        }
+        for (name, (r1, l1, b1)) in &mn {
+            let (r0, l0, _) = mo[name];
+            if (r0, l0) != (*r1, *l1) {
+                eprintln!("    {name}: {r0}/{l0} -> {r1}/{l1}, borrowed params {b1}");
+                assert!(*r1 <= r0 && *l1 <= l0, "{s}::{name} gained RC instructions");
+                if *b1 == 0 {
+                    // indirect: a callee lost its releases (its cursor no longer owns), so its drop
+                    // summary shrank and a pair around the call became removable (8.Perf.2c rules)
+                    let f = on.funcs.iter().find(|f| &f.name == name).unwrap();
+                    let calls_cursor_fn = f.blocks.iter().flat_map(|b| &b.insts).any(|i| {
+                        matches!(&i.op, Op::Call { callee, .. } if cursor_funcs.contains(&callee))
+                    });
+                    if std::env::var("BA_PRINT").is_ok() {
+                        let fo = off.funcs.iter().find(|f| &f.name == name).unwrap();
+                        let mut a = off.clone();
+                        a.funcs = vec![fo.clone()];
+                        let mut b = on.clone();
+                        b.funcs = vec![f.clone()];
+                        eprintln!("--- off\n{}\n--- on\n{}", oxiscript_ir::print_module(&a), oxiscript_ir::print_module(&b));
+                    }
+                    assert!(calls_cursor_fn, "{s}::{name} changed its RC without a cursor or a cursor callee");
+                }
+            }
+        }
+    }
+
+    for (s, calls) in [("awfy_list", &[1, 2][..]), ("awfy_richards", &[1][..]), ("awfy_deltablue", &[5][..])] {
+        let (m0, needs) = lowered(&suite(s));
+        let mut off = m0.clone();
+        let mut on = m0.clone();
+        opt::optimize_with_cursors(&mut off, 1, false);
+        opt::optimize_with_cursors(&mut on, 1, true);
+        // fuel and results without instrumentation
+        let r0 = run_suite(&to_wasm(&m0, &needs, 0, false), calls, false);
+        let roff = run_suite(&to_wasm(&off, &needs, 1, false), calls, false);
+        let ron = run_suite(&to_wasm(&on, &needs, 1, false), calls, false);
+        let rdbg = run_suite(&to_wasm(&on, &needs, 1, true), calls, false);
+        assert_eq!(r0.0, ron.0, "{s}");
+        assert_eq!(roff.0, ron.0, "{s}");
+        assert_eq!(rdbg.0, ron.0, "{s}: debug runtime (stale objects)");
+        assert_eq!((r0.3, roff.3, ron.3, rdbg.3), (0, 0, 0, 0), "{s}: live objects after deinit");
+        // executed retain + release instructions
+        let count = |m: &oxiscript_ir::Module, lvl: u8| {
+            let mut m = m.clone();
+            instrument(&mut m);
+            run_suite(&to_wasm(&m, &needs, lvl, false), calls, true)
+        };
+        let (c0, coff, con) = (count(&m0, 0), count(&off, 1), count(&on, 1));
+        assert_eq!(con.0, ron.0, "{s}: instrumented run");
+        eprintln!(
+            "{s} run{calls:?}: result {:?}\n    fuel opt0 {:?} off {:?} on {:?}\n    executed rc ops (cumulative) opt0 {:?} off {:?} on {:?}",
+            ron.0, r0.1, roff.1, ron.1, c0.2, coff.2, con.2
+        );
+        assert!(ron.1.iter().zip(&roff.1).all(|(a, b)| a <= b), "{s}: cursors cost fuel");
+        assert!(con.2.iter().zip(&coff.2).all(|(a, b)| a <= b), "{s}: cursors added rc ops");
+    }
+}

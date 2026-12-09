@@ -764,16 +764,17 @@ impl<'a> Model<'a> {
                         ));
                         blame.insert(r);
                     } else if total > consumed
-                        && self.is_block_param_borrowed[r as usize]
+                        && !self.is_param_borrowed[r as usize]
                         && st.get(&r).copied().unwrap_or(0) < 1
                         && matches!(inst.op, Op::Call { .. } | Op::CallClosure { .. })
                         && self.invalidates_borrow(&inst.op, self.f.ty(ValueId(r)))
                     {
                         // BA-P2d-01: a callee relies on its borrowed arguments staying alive for
-                        // the whole call, but a cursor holds no count of its own: a call that can
-                        // drop the cursor's referent must not receive the cursor uncounted.
+                        // the whole call, but a cursor (or a field loaded from one, or any other
+                        // load of mutable state) holds no count of its own: a call that can drop
+                        // its referent must not receive it uncounted (ir.md "Unprotected borrows").
                         errs.push(format!(
-                            "cursor %{} passed to a call that can drop it",
+                            "borrowed %{} passed to a call that can drop it",
                             self.f.value(ValueId(r)).name
                         ));
                         blame.insert(r);
