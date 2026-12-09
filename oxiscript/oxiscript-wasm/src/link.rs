@@ -64,15 +64,17 @@ pub(crate) const RUNTIME_WASM_BRIDGE: &[u8] =
 pub(crate) const RUNTIME_WASM_BRIDGE_DEBUG: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/oxiscript_rtbridge_debug.wasm"));
 
-/// Which embedded runtime a program is linked with.
+/// Which embedded or custom runtime a program is linked with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RtSel {
+pub(crate) enum RtSel<'a> {
     Plain,
     Debug,
     /// The runtime plus linked Rust crates (the program imports `oxb_*` functions).
     Bridge,
     /// The bridge blob built with debug assertions.
     BridgeDebug,
+    /// A compiled custom runtime (8.N local/inline Rust crates + `oxiscript-rc` + `oxiscript-rtbridge`).
+    Custom(&'a [u8]),
 }
 
 /// Temporary export emitted by the compiler in `RuntimeMode::Linked` so the
@@ -334,18 +336,18 @@ fn parse_module(bytes: &[u8]) -> Result<ParsedModule<'_>, Diagnostic> {
     Ok(m)
 }
 
-struct PreparsedBody {
+struct PreparsedBody<'a> {
     locals: Vec<(u32, ValType)>,
-    ops: Vec<Operator<'static>>,
+    ops: Vec<Operator<'a>>,
 }
 
-struct CachedRuntime {
-    parsed: ParsedModule<'static>,
-    bodies: Vec<PreparsedBody>,
+struct CachedRuntime<'a> {
+    parsed: ParsedModule<'a>,
+    bodies: Vec<PreparsedBody<'a>>,
     layout: RuntimeLayout,
 }
 
-fn inspect_and_cache(wasm: &'static [u8]) -> Result<CachedRuntime, String> {
+fn inspect_runtime_bytes(wasm: &[u8]) -> Result<CachedRuntime<'_>, String> {
     // `libcore` in modern Rust toolchains may emit reference-types-encoded
     // element/table metadata; the merger normalizes sections and `compile_inner`
     // validates the final merged module with strict `allowed_features()`.
@@ -449,13 +451,13 @@ fn inspect_and_cache(wasm: &'static [u8]) -> Result<CachedRuntime, String> {
     })
 }
 
-fn cached_runtime(sel: RtSel) -> Result<&'static CachedRuntime, Diagnostic> {
+fn cached_runtime(sel: RtSel<'_>) -> Result<&'static CachedRuntime<'static>, Diagnostic> {
     if sel == RtSel::Bridge {
         #[cfg(feature = "rust-bridge")]
         {
-            static BRIDGE_INFO: OnceLock<Result<CachedRuntime, String>> = OnceLock::new();
+            static BRIDGE_INFO: OnceLock<Result<CachedRuntime<'static>, String>> = OnceLock::new();
             return BRIDGE_INFO
-                .get_or_init(|| inspect_and_cache(RUNTIME_WASM_BRIDGE))
+                .get_or_init(|| inspect_runtime_bytes(RUNTIME_WASM_BRIDGE))
                 .as_ref()
                 .map_err(|e| err(e.clone()));
         }
@@ -471,9 +473,10 @@ fn cached_runtime(sel: RtSel) -> Result<&'static CachedRuntime, Diagnostic> {
     if sel == RtSel::BridgeDebug {
         #[cfg(all(feature = "rust-bridge", feature = "debug-runtime"))]
         {
-            static BRIDGE_DEBUG_INFO: OnceLock<Result<CachedRuntime, String>> = OnceLock::new();
+            static BRIDGE_DEBUG_INFO: OnceLock<Result<CachedRuntime<'static>, String>> =
+                OnceLock::new();
             return BRIDGE_DEBUG_INFO
-                .get_or_init(|| inspect_and_cache(RUNTIME_WASM_BRIDGE_DEBUG))
+                .get_or_init(|| inspect_runtime_bytes(RUNTIME_WASM_BRIDGE_DEBUG))
                 .as_ref()
                 .map_err(|e| err(e.clone()));
         }
@@ -489,9 +492,9 @@ fn cached_runtime(sel: RtSel) -> Result<&'static CachedRuntime, Diagnostic> {
     if sel == RtSel::Debug {
         #[cfg(feature = "debug-runtime")]
         {
-            static DEBUG_INFO: OnceLock<Result<CachedRuntime, String>> = OnceLock::new();
+            static DEBUG_INFO: OnceLock<Result<CachedRuntime<'static>, String>> = OnceLock::new();
             return DEBUG_INFO
-                .get_or_init(|| inspect_and_cache(RUNTIME_WASM_DEBUG))
+                .get_or_init(|| inspect_runtime_bytes(RUNTIME_WASM_DEBUG))
                 .as_ref()
                 .map_err(|e| err(e.clone()));
         }
@@ -504,14 +507,17 @@ fn cached_runtime(sel: RtSel) -> Result<&'static CachedRuntime, Diagnostic> {
             ));
         }
     }
-    static INFO: OnceLock<Result<CachedRuntime, String>> = OnceLock::new();
-    INFO.get_or_init(|| inspect_and_cache(RUNTIME_WASM))
+    static INFO: OnceLock<Result<CachedRuntime<'static>, String>> = OnceLock::new();
+    INFO.get_or_init(|| inspect_runtime_bytes(RUNTIME_WASM))
         .as_ref()
         .map_err(|e| err(e.clone()))
 }
 
-pub(crate) fn runtime_layout(sel: RtSel) -> Result<RuntimeLayout, Diagnostic> {
-    Ok(cached_runtime(sel)?.layout)
+pub(crate) fn runtime_layout(sel: RtSel<'_>) -> Result<RuntimeLayout, Diagnostic> {
+    match sel {
+        RtSel::Custom(bytes) => Ok(inspect_runtime_bytes(bytes).map_err(err)?.layout),
+        other => Ok(cached_runtime(other)?.layout),
+    }
 }
 
 struct Remapper<'a> {
@@ -569,7 +575,7 @@ fn reencode_body(
 
 fn reencode_preparsed(
     rm: &mut Remapper<'_>,
-    body: &PreparsedBody,
+    body: &PreparsedBody<'_>,
 ) -> Result<Function, Diagnostic> {
     let mut func = Function::new(body.locals.iter().copied());
     for op in &body.ops {
@@ -590,10 +596,18 @@ fn reencode_preparsed(
 pub(crate) fn merge(
     program_wasm: &[u8],
     static_end: u32,
-    sel: RtSel,
+    sel: RtSel<'_>,
+    custom_exports: &[&str],
 ) -> Result<(Vec<u8>, usize), Diagnostic> {
     let p = parse_module(program_wasm)?;
-    let cached = cached_runtime(sel)?;
+    let custom_rt = match sel {
+        RtSel::Custom(bytes) => Some(inspect_runtime_bytes(bytes).map_err(err)?),
+        _ => None,
+    };
+    let cached = match &custom_rt {
+        Some(rt) => rt,
+        None => cached_runtime(sel)?,
+    };
     let r = &cached.parsed;
 
     // 1. Deduplicated types.
@@ -701,6 +715,9 @@ pub(crate) fn merge(
             // the export it is wired to. Anything else (e.g. `oxi_free_bytes` named by a program) is refused.
             let allowed = if name.starts_with("oxb_") {
                 oxiscript_ir::rt::bridge_sig(name).is_some()
+                    || (matches!(sel, RtSel::Custom(_))
+                        && (oxiscript_ir::rt::user_bridge_take_sig(name).is_some()
+                            || custom_exports.iter().any(|s| *s == name)))
             } else {
                 name == "oxi_str_from_f32"
                     || exports::EXPORTS

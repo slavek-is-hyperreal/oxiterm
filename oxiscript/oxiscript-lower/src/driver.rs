@@ -36,6 +36,12 @@ pub struct Options {
     /// The opt-in for linked Rust crates (8.N slice 2). Default: none allowed (`OXS-E0412` at the first `rust:`
     /// import). `oxi` fills it from `oxi.toml`; `oxiterm-core` from the page's own attribute and the operator.
     pub rust: oxiscript_check::RustPolicy,
+    /// When set, inline `rust function` declarations are refused in `oxiscript-check` (`OXS-E0413`) with
+    /// this explanation (used by browser playground / course builds where `rustc` is unavailable).
+    pub inline_rust_unavailable_reason: Option<String>,
+    /// Compiled custom 8.N user Rust runtime (`oxiscript-rc` + `oxiscript-rtbridge` + opted-in local/inline
+    /// Rust crates) produced by the trusted toolchain (`oxiscript-cli`), passed through to `oxiscript-wasm`.
+    pub custom_runtime: Option<oxiscript_wasm::CustomRuntime>,
     /// Resource request from the project manifest (`oxi.toml` `[limits]`, stage 8.Lim). A program
     /// that also carries `@limits` on `main` is refused (`OXS-E0431`): one place per program.
     pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
@@ -52,6 +58,8 @@ impl Default for Options {
             debug_runtime: false,
             opt_level: default_opt_level(),
             rust: oxiscript_check::RustPolicy::default(),
+            inline_rust_unavailable_reason: None,
+            custom_runtime: None,
             limits: None,
         }
     }
@@ -423,6 +431,10 @@ impl<'c, 'a> Lw<'c, 'a> {
             let wasm_name = fx.lw.ck.modules[m].attrs.get(&info.node).and_then(|v| v.iter().find(|(n, _)| n == "export_name")).and_then(|(_, a)| a.first().cloned()).unwrap_or_else(|| name.clone());
             fx.fb.attr("export_name", &[&wasm_name]);
         }
+        if decl.mods.is_rust {
+            fx.lower_inline_rust_fn(m, def, ret);
+            return Some(fx.finish());
+        }
         if let Some(iname) = fx.lw.ck.intrinsic_of(def).map(str::to_string) {
             let pvals: Vec<ValueId> = fx.fb.f.params.iter().map(|p| p.value).collect();
             let o = fx.emit_intrinsic(&iname, &pvals, ret, Some(info.span));
@@ -668,6 +680,7 @@ pub fn compile_program(
         &CheckOptions {
             hosts: interfaces.to_vec(),
             rust: opts.rust.clone(),
+            inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
         },
     );
     if !ck.ok() {
@@ -681,7 +694,11 @@ pub fn compile_program(
     } = lower_with_budget(&mut ck, interfaces, opts.lower_all, opts.max_instantiations)?;
     let mut module = module;
     let opt_stats = ir::opt::optimize(&mut module, opts.opt_level);
-    let errs = ir::host::verify_with_interfaces(&module, ir::VerifyOptions::default(), interfaces);
+    let vopts = ir::VerifyOptions {
+        allow_user_bridge: opts.custom_runtime.is_some(),
+        ..ir::VerifyOptions::default()
+    };
+    let errs = ir::host::verify_with_interfaces(&module, vopts, interfaces);
     if !errs.is_empty() {
         return Err(Diagnostics(
             errs.iter()
@@ -713,6 +730,7 @@ pub fn compile_program(
         debug_runtime: opts.debug_runtime,
         opt: opts.opt_level,
         rust_crates: oxiscript_check::rust_crates_allowed(src, &opts.rust),
+        custom_runtime: opts.custom_runtime.clone(),
         ..oxiscript_wasm::CompileOptions::default()
     };
     let wasm = oxiscript_wasm::compile(&module, &copts).map_err(|d| convert_wasm(&d))?;

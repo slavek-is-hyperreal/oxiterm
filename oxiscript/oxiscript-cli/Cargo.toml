@@ -13,6 +13,7 @@ path = "src/main.rs"
 oxiscript-syntax = { path = "../oxiscript-syntax" }
 oxiscript-check = { path = "../oxiscript-check" }
 oxiscript-abi = { path = "../oxiscript-abi" }
+oxiscript-ir = { path = "../oxiscript-ir" }
 oxiscript-lower = { path = "../oxiscript-lower" }
 # `rust:` imports (8.N): embeds the bridge blob (runtime + linked Rust crates)
 oxiscript-wasm = { path = "../oxiscript-wasm", features = ["rust-bridge"] }
@@ -22,5 +23,9 @@ oxiscript-runtime = { path = "../oxiscript-runtime" }
 # native-only capabilities of `oxi run` (host:clock, host:fs; stage 8.IO)
 oxiscript-hostio = { path = "../oxiscript-hostio" }
 clap = { version = "4.4", features = ["derive"] }
+# MIT OR Apache-2.0 (span-locations enables line/col mapping on local crate syn errors; already in Cargo.lock)
+proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
 serde_json = "1.0"
+# MIT OR Apache-2.0 (already in Cargo.lock)
+syn = { version = "2", default-features = false, features = ["parsing", "full"] }
 toml = "0.8"

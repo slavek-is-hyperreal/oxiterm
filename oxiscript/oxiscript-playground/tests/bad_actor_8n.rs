@@ -37,3 +37,32 @@ fn probe_bridge_playground_main_attribute_does_not_opt_in() {
     let e = compile(&src).expect_err("@rust must not count in the playground");
     assert!(e.contains("OXS-E0412"), "{e}");
 }
+
+/// Inline `rust function` blocks are refused cleanly in the playground / course (`OXS-E0413`: no `rustc` in the browser).
+#[test]
+fn playground_inline_rust_block_is_refused_with_clear_browser_message() {
+    let src = r#"import { Log } from "host:log";
+
+rust function hash(s: string): u64 {
+  let mut h: u64 = 14695981039346656037;
+  for b in s.as_bytes() {
+    h ^= *b as u64;
+  }
+  h
+}
+
+@rust("inline")
+export function main(log: Log): void {
+  log.write(2, `${hash("hi")}`);
+}
+"#;
+    let e = compile(src).expect_err("inline rust must not compile in the playground");
+    assert!(e.contains("OXS-E0413"), "{e}");
+    assert!(
+        e.contains("rustc") && e.contains("browser"),
+        "expected clear no-rustc-in-browser message: {e}"
+    );
+    let r = run_json(src, 4_000_000_000);
+    assert!(r.contains("OXS-E0413"), "{r}");
+    assert!(r.contains("rustc") && r.contains("browser"), "{r}");
+}

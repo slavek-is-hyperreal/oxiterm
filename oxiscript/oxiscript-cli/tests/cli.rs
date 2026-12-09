@@ -427,7 +427,7 @@ fn idl_interfaces(dir: &Path) -> Vec<oxiscript_abi::idl::Interface> {
 
 #[test]
 fn every_template_creates_checks_formats_and_declares_its_needs() {
-    for tpl in ["blink", "touch-button", "sensor-dashboard", "oxiui-page"] {
+    for tpl in ["blink", "touch-button", "sensor-dashboard", "oxiui-page", "rust-crate"] {
         let work = tmp(tpl);
         let name = format!("demo-{tpl}");
         let o = oxi(&["new", &name, "--template", tpl], &work, None);

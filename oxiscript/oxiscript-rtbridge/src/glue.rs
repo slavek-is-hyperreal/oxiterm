@@ -47,7 +47,7 @@ pub mod alloc_glue {
             let Some(t) = total(&layout) else {
                 return core::ptr::null_mut();
             };
-            let raw = oxi_alloc_bytes(t);
+            let raw = unsafe { oxi_alloc_bytes(t) };
             if raw == 0 {
                 return core::ptr::null_mut();
             }
@@ -55,17 +55,17 @@ pub mod alloc_glue {
                 return raw as usize as *mut u8;
             }
             let aligned = (raw as usize + 8 + layout.align() - 1) & !(layout.align() - 1);
-            core::ptr::write_unaligned((aligned - 4) as *mut u32, raw);
+            unsafe { core::ptr::write_unaligned((aligned - 4) as *mut u32, raw) };
             aligned as *mut u8
         }
 
         unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
             let Some(t) = total(&layout) else { return };
             if layout.align() <= BASE_ALIGN {
-                oxi_free_bytes(ptr as usize as u32, t);
+                unsafe { oxi_free_bytes(ptr as usize as u32, t) };
             } else {
-                let raw = core::ptr::read_unaligned((ptr as usize - 4) as *const u32);
-                oxi_free_bytes(raw, t);
+                let raw = unsafe { core::ptr::read_unaligned((ptr as usize - 4) as *const u32) };
+                unsafe { oxi_free_bytes(raw, t) };
             }
         }
     }
@@ -91,7 +91,7 @@ pub unsafe fn bytes<'a>(ptr: u32, len: u32) -> &'a [u8] {
     if len == 0 {
         return &[];
     }
-    core::slice::from_raw_parts(ptr as usize as *const u8, len as usize)
+    unsafe { core::slice::from_raw_parts(ptr as usize as *const u8, len as usize) }
 }
 
 /// Like [`bytes`] for an OxiScript `string` (valid UTF-8 by construction; a violation is a
@@ -101,7 +101,7 @@ pub unsafe fn bytes<'a>(ptr: u32, len: u32) -> &'a [u8] {
 /// As [`bytes`].
 #[cfg(target_arch = "wasm32")]
 pub unsafe fn text<'a>(ptr: u32, len: u32) -> &'a str {
-    match core::str::from_utf8(bytes(ptr, len)) {
+    match core::str::from_utf8(unsafe { bytes(ptr, len) }) {
         Ok(s) => s,
         Err(_) => panic!("rust bridge: string argument is not UTF-8"),
     }
@@ -171,7 +171,7 @@ pub fn ret_scalar(r: Result<i32, String>) -> i32 {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn ret_err(mut e: String) -> i32 {
+pub fn ret_err(mut e: String) -> i32 {
     // keep messages short: they are copied into a program string
     if e.len() > 1024 {
         let mut cut = 1024;
@@ -184,6 +184,96 @@ fn ret_err(mut e: String) -> i32 {
     -(n as i32) - 1
 }
 
+#[cfg(target_arch = "wasm32")]
+struct PendingScalar(core::cell::UnsafeCell<u64>);
+#[cfg(target_arch = "wasm32")]
+unsafe impl Sync for PendingScalar {}
+#[cfg(target_arch = "wasm32")]
+static PENDING_SCALAR: PendingScalar = PendingScalar(core::cell::UnsafeCell::new(0));
+
+#[cfg(target_arch = "wasm32")]
+fn set_pending_scalar(v: u64) {
+    // SAFETY: single-threaded; overwritten before `oxb_take_*` reads it.
+    unsafe { *PENDING_SCALAR.0.get() = v };
+}
+
+#[cfg(target_arch = "wasm32")]
+fn take_pending_scalar() -> u64 {
+    // SAFETY: single-threaded.
+    unsafe { *PENDING_SCALAR.0.get() }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn ret_unit_res(r: Result<(), String>) -> i32 {
+    match r {
+        Ok(()) => {
+            set_pending(Vec::new());
+            0
+        }
+        Err(e) => ret_err(e),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn ret_bool_res(r: Result<bool, String>) -> i32 {
+    match r {
+        Ok(b) => {
+            set_pending(Vec::new());
+            set_pending_scalar(u64::from(u8::from(b)));
+            0
+        }
+        Err(e) => ret_err(e),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn ret_i32_res(r: Result<i32, String>) -> i32 {
+    match r {
+        Ok(v) => {
+            set_pending(Vec::new());
+            set_pending_scalar(u64::from(v as u32));
+            0
+        }
+        Err(e) => ret_err(e),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn ret_i64_res(r: Result<i64, String>) -> i32 {
+    match r {
+        Ok(v) => {
+            set_pending(Vec::new());
+            set_pending_scalar(v as u64);
+            0
+        }
+        Err(e) => ret_err(e),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn ret_f32_res(r: Result<f32, String>) -> i32 {
+    match r {
+        Ok(v) => {
+            set_pending(Vec::new());
+            set_pending_scalar(u64::from(v.to_bits()));
+            0
+        }
+        Err(e) => ret_err(e),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn ret_f64_res(r: Result<f64, String>) -> i32 {
+    match r {
+        Ok(v) => {
+            set_pending(Vec::new());
+            set_pending_scalar(v.to_bits());
+            0
+        }
+        Err(e) => ret_err(e),
+    }
+}
+
 /// Copies the pending bytes into the buffer the program allocated for them and drops them.
 /// Returns the number of bytes copied (`min(len, pending)`). Exported for every blob.
 ///
@@ -192,10 +282,50 @@ fn ret_err(mut e: String) -> i32 {
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn oxb_take(out: u32, len: u32) -> i32 {
-    let v = core::mem::take(&mut *PENDING.0.get());
+    let v = core::mem::take(unsafe { &mut *PENDING.0.get() });
     let n = v.len().min(len as usize);
     if n > 0 {
-        core::ptr::copy_nonoverlapping(v.as_ptr(), out as usize as *mut u8, n);
+        unsafe { core::ptr::copy_nonoverlapping(v.as_ptr(), out as usize as *mut u8, n) };
     }
     n as i32
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "std-bridge"))]
+#[no_mangle]
+pub extern "C" fn oxb_take_i32() -> i32 {
+    take_pending_scalar() as u32 as i32
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "std-bridge"))]
+#[no_mangle]
+pub extern "C" fn oxb_take_i64() -> i64 {
+    take_pending_scalar() as i64
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "std-bridge"))]
+#[no_mangle]
+pub extern "C" fn oxb_take_f32() -> f32 {
+    f32::from_bits(take_pending_scalar() as u32)
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "std-bridge"))]
+#[no_mangle]
+pub extern "C" fn oxb_take_f64() -> f64 {
+    f64::from_bits(take_pending_scalar())
+}
+
+/// Installs the `std` panic hook that reports `TrapKind::Panic` (10) via `oxi_set_trap` before aborting.
+#[cfg(all(target_arch = "wasm32", feature = "std-bridge"))]
+pub fn install_panic_hook() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    #[link(wasm_import_module = "oxi:rt")]
+    extern "C" {
+        fn oxi_set_trap(kind: u32);
+    }
+    ONCE.call_once(|| {
+        std::panic::set_hook(alloc::boxed::Box::new(|_| {
+            // SAFETY: single-threaded; 10 = TrapKind::Panic.
+            unsafe { oxi_set_trap(10) };
+        }));
+    });
 }

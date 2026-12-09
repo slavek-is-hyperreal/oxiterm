@@ -483,6 +483,7 @@ impl Heap for WasmHeap {
     }
 }
 
+#[cfg(not(feature = "no-panic-handler"))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     // SAFETY: single-threaded. 10 = TrapKind::Panic

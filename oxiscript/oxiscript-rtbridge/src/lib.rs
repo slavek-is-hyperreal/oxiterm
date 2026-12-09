@@ -44,7 +44,7 @@
 //! The runtime's `#[panic_handler]` stores trap kind 10 (`panic`) in `oxi_trap_kind` and
 //! executes `unreachable`: a Rust panic anywhere in a bridged crate is a deterministic trap
 //! of the instance with that reason, never undefined behaviour.
-#![cfg_attr(target_arch = "wasm32", no_std)]
+#![cfg_attr(all(target_arch = "wasm32", not(feature = "std-bridge")), no_std)]
 #![allow(
     clippy::missing_safety_doc,
     clippy::cast_possible_truncation,

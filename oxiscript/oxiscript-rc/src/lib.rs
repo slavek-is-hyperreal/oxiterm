@@ -125,7 +125,7 @@
 //!   collector nothing; conversely, every *non-final* release of a cyclic
 //!   type buffers a candidate, so removing such releases is the elision pass's
 //!   main lever against collector load. Types marked `#acyclic` never buffer.
-#![cfg_attr(target_arch = "wasm32", no_std)]
+#![cfg_attr(all(target_arch = "wasm32", not(feature = "no-panic-handler")), no_std)]
 #![allow(
     clippy::missing_safety_doc,
     // low-level pointer code: single-letter names (p, c, n, m, s) are the idiom here,

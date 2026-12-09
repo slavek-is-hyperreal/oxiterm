@@ -133,6 +133,9 @@ pub struct CheckOptions {
     pub hosts: Vec<Interface>,
     /// Whether and which linked Rust crates (`import ... from "rust:<crate>"`) the program may use (8.N slice 2).
     pub rust: RustPolicy,
+    /// When set, inline `rust function` blocks are refused with this message (e.g. playground / browser course
+    /// where `rustc` is unavailable).
+    pub inline_rust_unavailable_reason: Option<String>,
 }
 
 /// The conscious opt-in for linked Rust crates (owner 2026-12-01, BA R2-02): a `rust:` import is refused
@@ -206,8 +209,24 @@ pub fn rust_crates_allowed(entry_src: &str, policy: &RustPolicy) -> Vec<String> 
     v
 }
 
+/// Canonical `oxb_u_*` bridge symbol name for a `rust:` user function (inline `rust function` or local crate).
+pub fn user_bridge_symbol(namespace: &str, fn_name: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in namespace.as_bytes().iter().chain([0xff].iter()).chain(fn_name.as_bytes().iter()) {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    let slug: String = fn_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+        .take(24)
+        .collect();
+    let slug = if slug.is_empty() { "fn".to_string() } else { slug };
+    format!("oxb_u_{h:016x}_{slug}")
+}
+
 /// The refusal text of a `rust:` import without an opt-in (`OXS-E0412`).
-fn rust_refusal(spec: &str, policy: &RustPolicy, attr_names_it: bool) -> String {
+pub(crate) fn rust_refusal(spec: &str, policy: &RustPolicy, attr_names_it: bool) -> String {
     let krate = spec.strip_prefix("rust:").unwrap_or(spec);
     // N2-04: say why an `@rust` that names the crate did not count (a project, a page script, the playground)
     let ignored = if attr_names_it && !policy.honour_main_attribute {
@@ -361,9 +380,10 @@ pub fn check_program(
                             let k = names.len();
                             by_name.insert(spec.clone(), k);
                             names.push(spec.clone());
-                            srcs.push(src);
+                            srcs.push(src.clone());
                             is_std.push(true);
                             state.push(0);
+                            loader.on_std_loaded(&spec, &src);
                             k
                         };
                         targets[i].insert(spec, idx);
@@ -376,6 +396,16 @@ pub fn check_program(
                     )),
                 }
                 continue;
+            }
+            if let Some(rest) = spec.strip_prefix("rust:") {
+                if rest.contains('/') || rest.contains('\\') || rest.contains("..") {
+                    diags.push(Diagnostic::new(
+                        "OXS-E0413",
+                        span,
+                        format!("local Rust crate path `{spec}` must be a relative path inside the project root (for example `rust:./crates/name` without `..` or symlinks escaping the project)"),
+                    ));
+                    continue;
+                }
             }
             if std_lib::is_std_spec(&spec) {
                 match std_lib::source(&spec) {
@@ -496,7 +526,7 @@ pub fn check_program(
     let prelude_idx = n;
     let prelude = parse(PRELUDE_SRC, FileId(prelude_idx as u32));
     debug_assert_eq!(prelude.diagnostics.len(), 0, "prelude must parse cleanly");
-    let mut ck = Checker::new(opts, &srcs, PRELUDE_SRC);
+    let mut ck = Checker::new(opts, &srcs, PRELUDE_SRC, main_attr);
     let mut asts: Vec<&Module> = parsed.iter().map(|p| &p.module).collect();
     asts.push(&prelude.module);
     let mut all_names = names.clone();
@@ -624,6 +654,9 @@ pub(crate) struct Checker<'a> {
     pub hosts: HashMap<DefId, HostSig>,
     pub host_defs: HashMap<String, DefId>,
     pub host_idl: &'a [Interface],
+    pub rust_policy: &'a RustPolicy,
+    pub inline_rust_unavailable: Option<&'a str>,
+    pub entry_main_attr: Vec<String>,
     pub instances: Vec<Instance>,
     pub inst_map: HashMap<Instance, u32>,
     pub diags: Vec<Diagnostic>,
@@ -710,7 +743,12 @@ impl Checked {
 }
 
 impl<'a> Checker<'a> {
-    fn new(opts: &'a CheckOptions, srcs: &'a [String], prelude_src: &'a str) -> Checker<'a> {
+    fn new(
+        opts: &'a CheckOptions,
+        srcs: &'a [String],
+        prelude_src: &'a str,
+        entry_main_attr: Vec<String>,
+    ) -> Checker<'a> {
         let mut s: Vec<&'a str> = srcs.iter().map(String::as_str).collect();
         s.push(prelude_src);
         let mut ck = Checker {
@@ -729,6 +767,9 @@ impl<'a> Checker<'a> {
             hosts: HashMap::new(),
             host_defs: HashMap::new(),
             host_idl: &opts.hosts,
+            rust_policy: &opts.rust,
+            inline_rust_unavailable: opts.inline_rust_unavailable_reason.as_deref(),
+            entry_main_attr,
             instances: Vec::new(),
             inst_map: HashMap::new(),
             diags: Vec::new(),
@@ -1070,6 +1111,7 @@ impl<'a> Checker<'a> {
                     name: names[fid].clone(),
                     file: FileId(fid as u32),
                     is_std: std_mod,
+                    has_inline_rust: false,
                     items: Vec::new(),
                     expr_ty: Vec::new(),
                     res: HashMap::new(),

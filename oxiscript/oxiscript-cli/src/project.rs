@@ -263,6 +263,10 @@ struct FsLoader {
     cwd: PathBuf,
     /// Imports that were refused: (specifier, why).
     rejected: Vec<(String, String)>,
+    /// Inspected local Rust crates (`rust:./crates/<name>`).
+    local_crates: Vec<crate::rust_bridge::LocalCrateSpec>,
+    /// Public Rust items in local crates skipped for unsupported boundary signatures.
+    skipped_rust: Vec<(String, crate::rust_bridge::SkippedExport)>,
 }
 
 impl FsLoader {
@@ -337,6 +341,28 @@ impl ModuleLoader for FsLoader {
             self.files.push(SourceFile::new(name.to_string(), src.to_string()));
         }
     }
+
+    fn load_local_rust(&mut self, spec: &str) -> Option<Result<String, String>> {
+        use crate::rust_bridge::RustCrateInspector;
+        if let Some(existing) = self
+            .local_crates
+            .iter()
+            .find(|c| format!("rust:{}", c.spec) == spec)
+        {
+            return Some(Ok(existing.shim_oxs.clone()));
+        }
+        match crate::rust_bridge::SynCrateInspector.inspect_local_crate(spec, &self.root) {
+            Ok(lc) => {
+                let shim = lc.shim_oxs.clone();
+                for sk in &lc.skipped {
+                    self.skipped_rust.push((spec.to_string(), sk.clone()));
+                }
+                self.local_crates.push(lc);
+                Some(Ok(shim))
+            }
+            Err(why) => Some(Err(why)),
+        }
+    }
 }
 
 /// The result of checking one entry file.
@@ -346,6 +372,10 @@ pub struct Run {
     pub checked: Checked,
     /// Indexed by `FileId`; the implicit prelude (last module) has no entry.
     pub files: Vec<SourceFile>,
+    /// Canonical project root on disk.
+    pub root: PathBuf,
+    /// Inspected local Rust crates linked by this entry.
+    pub local_crates: Vec<crate::rust_bridge::LocalCrateSpec>,
 }
 
 /// Where the entry source comes from.
@@ -383,19 +413,106 @@ fn entry_loader(entry: &Entry<'_>) -> (FsLoader, String) {
         names: vec![name.clone()],
         cwd,
         rejected: Vec::new(),
+        local_crates: Vec::new(),
+        skipped_rust: Vec::new(),
     };
     (loader, name)
+}
+
+/// Type-check (`build_wasm == false`) or build (`build_wasm == true`) local/inline Rust code for `run`.
+pub fn build_custom_runtime_for_run(
+    run: &Run,
+    opts: &CheckOptions,
+    build_wasm: bool,
+) -> Result<(Option<oxiscript_wasm::CustomRuntime>, HashMap<String, String>), (Vec<crate::report::Diag>, HashMap<String, String>)> {
+    let inline_fns = crate::rust_bridge::extract_inline_rust_fns_from_run(run);
+    if run.local_crates.is_empty() && inline_fns.is_empty() {
+        return Ok((None, HashMap::new()));
+    }
+    let allowed = oxiscript_check::rust_crates_allowed(&run.files[0].src, &opts.rust);
+    let bundled: Vec<String> = allowed
+        .into_iter()
+        .filter(|c| matches!(c.as_str(), "miniz" | "regex" | "json"))
+        .collect();
+    let oxs_sources: HashMap<String, SourceFile> = run
+        .files
+        .iter()
+        .map(|f| (f.display.clone(), SourceFile::new(f.display.clone(), f.src.clone())))
+        .collect();
+    crate::rust_bridge::check_or_build(
+        &run.root,
+        &run.local_crates,
+        &inline_fns,
+        &bundled,
+        &oxs_sources,
+        build_wasm,
+    )
+}
+
+/// Check, lower and compile one entry file with an optional pre-built [`oxiscript_wasm::CustomRuntime`].
+pub fn compile_entry_with_runtime(
+    entry: &Entry<'_>,
+    opts: &CheckOptions,
+    target: oxiscript_abi::target::Target,
+    limits: Option<oxiscript_abi::limits::LimitsRequest>,
+    custom_runtime: Option<oxiscript_wasm::CustomRuntime>,
+) -> Result<Vec<u8>, oxiscript_lower::Diagnostics> {
+    let (mut loader, name) = entry_loader(entry);
+    oxiscript_lower::compile_program(
+        &name,
+        &entry.src,
+        &mut loader,
+        &opts.hosts,
+        &oxiscript_lower::Options {
+            target,
+            rust: opts.rust.clone(),
+            inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
+            custom_runtime,
+            limits,
+            ..oxiscript_lower::Options::default()
+        },
+    )
+    .map(|o| o.wasm)
 }
 
 /// Check, lower and compile one entry file with its imports to a Wasm module (`oxi run` / `oxi build`).
 /// Call it only after [`check_entry`] was clean; errors come back as lowering diagnostics.
 pub fn compile_entry(entry: &Entry<'_>, opts: &CheckOptions, target: oxiscript_abi::target::Target, limits: Option<oxiscript_abi::limits::LimitsRequest>) -> Result<Vec<u8>, oxiscript_lower::Diagnostics> {
-    let (mut loader, name) = entry_loader(entry);
-    oxiscript_lower::compile_program(&name, &entry.src, &mut loader, &opts.hosts, &oxiscript_lower::Options { target, rust: opts.rust.clone(), limits, ..oxiscript_lower::Options::default() }).map(|o| o.wasm)
+    let run = check_entry(entry, opts);
+    let custom_runtime = build_custom_runtime_for_run(&run, opts, true)
+        .map(|(cr, _)| cr)
+        .map_err(|(diags, _)| {
+            oxiscript_lower::Diagnostics(
+                diags
+                    .into_iter()
+                    .map(|d| oxiscript_lower::Diagnostic {
+                        code: d.code,
+                        message: format!("{}:{}: {}", d.file, d.range.start.line, d.message),
+                        span: None,
+                    })
+                    .collect(),
+            )
+        })?;
+    compile_entry_with_runtime(entry, opts, target, limits, custom_runtime)
 }
 
 /// Check, lower and compile all testable `law` declarations of one entry file to a Wasm test module.
 pub fn compile_laws_entry(entry: &Entry<'_>, opts: &CheckOptions, target: oxiscript_abi::target::Target) -> Result<oxiscript_lower::LawsCompiled, oxiscript_lower::Diagnostics> {
+    let run = check_entry(entry, opts);
+    let custom_runtime = build_custom_runtime_for_run(&run, opts, true)
+        .map(|(cr, _)| cr)
+        .map_err(|(diags, _)| {
+            oxiscript_lower::Diagnostics(
+                diags
+                    .into_iter()
+                    .map(|d| oxiscript_lower::Diagnostic {
+                        code: d.code,
+                        message: format!("{}:{}: {}", d.file, d.range.start.line, d.message),
+                        span: None,
+                    })
+                    .collect(),
+            )
+        })?;
     let (mut loader, name) = entry_loader(entry);
     oxiscript_lower::compile_laws_program(
         &name,
@@ -405,6 +522,8 @@ pub fn compile_laws_entry(entry: &Entry<'_>, opts: &CheckOptions, target: oxiscr
         &oxiscript_lower::Options {
             target,
             rust: opts.rust.clone(),
+            inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
+            custom_runtime,
             ..oxiscript_lower::Options::default()
         },
     )
@@ -423,10 +542,30 @@ pub fn check_entry(entry: &Entry<'_>, opts: &CheckOptions) -> Run {
             }
         }
     }
+    // clarify exports present in a local Rust crate with unsupported signatures
+    for (spec, sk) in &loader.skipped_rust {
+        let needle_spec = format!("`{spec}`");
+        let needle_member = format!("`{}`", sk.name);
+        for d in &mut checked.diagnostics {
+            if d.code == "OXS-E0302"
+                && d.message.contains(&needle_spec)
+                && d.message.contains("has no exported member")
+                && d.message.contains(&needle_member)
+            {
+                d.code = "OXS-E0413";
+                d.message = format!(
+                    "local Rust crate `{spec}` exports `{}` at src/lib.rs:{}, which has no matching OxiScript declaration ({})",
+                    sk.name, sk.line, sk.reason
+                );
+            }
+        }
+    }
     Run {
         entry_name: name,
         checked,
         files: loader.files,
+        root: loader.root,
+        local_crates: loader.local_crates,
     }
 }
 
