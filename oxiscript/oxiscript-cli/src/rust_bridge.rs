@@ -1190,13 +1190,12 @@ fn parse_lock_packages(lock_text: &str) -> Result<Vec<LockPkg>, String> {
         let deps = t
             .get("dependencies")
             .and_then(toml::Value::as_array)
-            .map(|arr| {
+            .map_or_default(|arr| {
                 arr.iter()
                     .filter_map(toml::Value::as_str)
                     .map(str::to_string)
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         out.push(LockPkg {
             name,
             version,

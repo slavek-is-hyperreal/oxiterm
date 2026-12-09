@@ -194,7 +194,7 @@ fn assert_wasm_clean_and_deterministic(d: &Path) {
     assert_eq!(b2.status.code(), Some(0), "build2: {}", text(&b2));
     let w1 = std::fs::read(d.join("out1.wasm")).unwrap();
     let w2 = std::fs::read(d.join("out2.wasm")).unwrap();
-    assert!(!w1.is_empty());
+    assert_ne!(w1.len(), 0);
     assert_eq!(w1, w2, "oxi build must be deterministic across builds");
 
     let dir_bytes = d.to_string_lossy();
@@ -479,7 +479,7 @@ fn rustc_compile_errors_map_lines_and_forbid_unsafe_in_inline() {
     let o2 = oxi(&["check", "--json"], &d2);
     assert_eq!(o2.status.code(), Some(1), "{}", text(&o2));
     let diags2 = json_diags(&o2);
-    assert!(!diags2.is_empty());
+    assert_ne!(diags2.len(), 0);
     assert_eq!(diags2[0]["code"], "OXS-E0414");
     assert_eq!(diags2[0]["file"], "main.oxs");
     assert_eq!(diags2[0]["range"]["start"]["line"], 5);
