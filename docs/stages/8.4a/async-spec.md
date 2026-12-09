@@ -1632,9 +1632,9 @@ interface Iso "host:iso" @1 {
 
 ---
 
-## 16. Open questions for the owner
+## 16. Questions for the owner (decided 2026-12-09)
 
-Each with a recommendation. Decided here and easy to reverse (not asked): the `E0800` range, `MAX_POLLS_PER_TURN = 64`, `max_tasks = 1024`, the names `OpCell`, `tryScope`, `ByteBlock`.
+**Owner decision 2026-12-09: every recommendation below is accepted (Q-ASYNC-6..12).** Each with a recommendation. Decided here and easy to reverse (not asked): the `E0800` range, `MAX_POLLS_PER_TURN = 64`, `max_tasks = 1024`, the names `OpCell`, `tryScope`, `ByteBlock`.
 
 1. **Q-ASYNC-6 `tryScope`: a language construct or only a library function?** Recommendation: **language-level name** (`tryScope`), implemented over `select` in std where possible; the checker enforces "same `E`" and the cancellation of the body. It keeps the explicit nondeterminism visible in the source.
 2. **Q-ASYNC-7 Zero-copy blocks: add `Ty::Block(S)` + `block.get/set` + trap kind `moved` to OxiIR (AS-77 option 2) in 8.4, or start with copy semantics (AS-76) and add it after measuring?** Recommendation: **start with copies** (correct on every engine, no IR change, the gate of 8.4 "parallel = sequential" does not need speed), add option 2 in a measured follow-up when a workload (images, audio, JSON documents) shows the copy cost. Not reversible cheaply later: none, the source language is the same either way.
@@ -1648,7 +1648,7 @@ Each with a recommendation. Decided here and easy to reverse (not asked): the `E
 
 ## 17. What blocks 8.4 now, and the next steps
 
-1. **Owner review of this document** (the 8.4a gate) and answers to Q-ASYNC-6..12.
+1. ~~Owner review of this document (the 8.4a gate) and answers to Q-ASYNC-6..12.~~ Done 2026-12-09: all recommendations accepted.
 2. **D-48 per-block charging on the interpreter path** ([8.2b AOT release path](../../roadmap/oxiscript.md#s-8-2b), slice 2: the shared cost table, also used on wasmi), for AS-60/AS-63; until then async fuel is not schedule-independent.
 3. **Documentation follow-ups** (one line each, after the review): roadmap 8.4a scope line "inferred and checked effect, written keyword"; `abi.md` 3.5: adding functions to an interface keeps its version; `ir.md` 7: `Terminator::Await` stays reserved and is not needed by the transform (AS-40); `contracts.md` 3 row "Threads / isolates": same sentence.
 4. **Implementation order** (each with BAD ACTOR and the leak check, first note section 12, unchanged in shape): A1 scheduler + `OpCell` + `host:timer` with a virtual clock; A2 front end (`async`/`await`, effect inference AS-1, affine checks AS-8, codes); A3 transform (this section 13 as golden IR, RC-balance by test); A4 IDL `async fn` sugar and the `_async` forms of `proc.run` and `net.*`; then 8.4 proper: isolates, channels, deadlock detection, choice log and replay, `--sched=det`, randomised-schedule tests for the "parallel = sequential" gate.

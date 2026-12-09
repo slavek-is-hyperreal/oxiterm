@@ -23,7 +23,7 @@ Data: 2026-12-09. Pełny dokument (po angielsku): [async-spec.md](async-spec.md)
 9. **JSPI sprawdziłem w oficjalnych notach wydań:** Chrome 137 i Edge 137 (maj 2025), Firefox 153 (21.07.2026), Safari 27 (14.09.2026). Twoje źródło (wideo) się zgadza; tylko blog V8 podaje „Firefox 139”, co przeczy MDN. **Ale JSPI nie jest nam potrzebne do `await`:** w przeglądarce nasz program działa wewnątrz wasmi, które samo jest częścią rdzenia strony; uśpienie przez JSPI zamroziłoby cały rdzeń strony. Dla starszych przeglądarek i dla wasmi wystarczają „wznawialne wywołania” wasmi (resumable calls). Asyncify odrzucam. JSPI przyda się później w wąskim zakresie (np. kapsuły z innymi językami, 8.Capsule OxiCapsule).
 10. **Kody błędów** są tylko zaproponowane (zakres `E0800-0899`); nic nie dodałem do `codes.txt`.
 
-## Co musisz zdecydować (z moją rekomendacją; numeracja ciągnie dalej Q-ASYNC-1..5 z D-35)
+## Decyzje (właściciel 2026-12-09: wszystkie rekomendacje przyjęte; numeracja ciągnie dalej Q-ASYNC-1..5 z D-35)
 
 1. **Q-ASYNC-6 `tryScope` (anuluj resztę po pierwszym błędzie): osobne słowo w języku czy tylko funkcja biblioteczna?** Rekomenduję: **słowo w języku**, bo wtedy niedeterminizm jest widoczny w kodzie, a kompilator pilnuje typów błędów.
 2. **Q-ASYNC-7 Bloki wymiany bez kopiowania (zero-copy): dodać do IR nowy typ `Block` i dwie operacje już w 8.4, czy zacząć od kopiowania?** Rekomenduję: **zacząć od kopiowania** (działa wszędzie, nie zmienia IR; dla programisty to nadal „przeniesienie”), zero-copy dodać, gdy pomiar pokaże, że kopiowanie boli.
@@ -37,10 +37,9 @@ Data: 2026-12-09. Pełny dokument (po angielsku): [async-spec.md](async-spec.md)
 
 * Trzy przykłady przetłumaczone na OxiIR i sprawdzone obecnym, niezmienionym weryfikatorem oraz kontrolą granicy z hostem: (1) dwa czekania na hosta z `?` — **OK**; (2) dwa zadania potomne, jedno anulowane po błędzie drugiego — **OK**; (3) producent i konsument w osobnych izolatach, kanał o pojemności 4, przeciwciśnienie i zakleszczenie — **OK**, z jednym jasno opisanym brakiem: IR nie ma typu „blok poza pamięcią instancji”, więc przeniesienie jest dziś realizowane jako kopia (patrz Q-ASYNC-7).
 * Nie sprawdzono maszynowo bilansu liczników referencji (takie narzędzie jeszcze nie istnieje jako osobny przebieg); to punkt bramki implementacji.
-* Pozostała część bramki: **Twój przegląd** tego dokumentu i odpowiedzi na Q-ASYNC-6..12.
+* Przegląd właściciela: zrobiony 2026-12-09, wszystkie rekomendacje Q-ASYNC-6..12 przyjęte. Bramka 8.4a spełniona.
 
 ## Co teraz blokuje 8.4 Concurrency and ecosystem (współbieżność i ekosystem)
 
-1. Twój przegląd i odpowiedzi.
 2. Liczenie paliwa tabelą kosztów D-48 także w interpreterze (8.2b AOT release path, część 2).
 3. Potem kolejno: harmonogram zadań i `host:timer`, front-end (`async`/`await`), transformacja, wersje `...Async` wywołań `proc.run` i `net.*`, wreszcie izolaty, kanały, wykrywanie zakleszczeń i testy „równolegle = sekwencyjnie” na losowych harmonogramach. 8.4 Concurrency and ecosystem nie zależy od 8.3b Auto-vectoriser v0, od JSPI ani od żadnej propozycji Wasm.
