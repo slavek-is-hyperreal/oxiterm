@@ -109,6 +109,9 @@ struct Model<'a> {
     is_uninit: Vec<bool>,
     is_param_borrowed: Vec<bool>,
     is_block_param_borrowed: Vec<bool>,
+    /// Any borrowed block parameter: without one the protected-borrow set is never consulted
+    /// and is not tracked (it costs a set copy per edge).
+    has_cursors: bool,
     drop_info: Option<DropInfo<'a>>,
 }
 
@@ -482,6 +485,7 @@ impl<'a> Model<'a> {
             immortal,
             is_uninit,
             is_param_borrowed,
+            has_cursors: is_block_param_borrowed.contains(&true),
             is_block_param_borrowed,
             drop_info: None,
         }
@@ -804,7 +808,8 @@ impl<'a> Model<'a> {
                             st.insert(r.0, n);
                         }
                     }
-                } else if container_alive
+                } else if self.has_cursors
+                    && container_alive
                     && matches!(
                         inst.op,
                         Op::GetField { .. } | Op::ArrayGet { .. } | Op::GlobalGet { .. }
@@ -825,11 +830,17 @@ impl<'a> Model<'a> {
 
     /// Entry states of all reachable blocks, or the violations found.
     fn entry_states(&self) -> Result<Vec<Option<State>>, Vec<String>> {
-        self.entry_states_with_blame()
+        self.entry_states_with_blame(false)
             .map_err(|(errs, _)| errs)
     }
 
-    fn entry_states_with_blame(&self) -> Result<Vec<Option<State>>, (Vec<String>, BTreeSet<u32>)> {
+    /// `collect_all`: keep going after a block with violations, so the blame covers every
+    /// block (cursor inference then drops every blamed web in one round instead of one per
+    /// round, which made it cubic in the number of loops: BA-P2d-03).
+    fn entry_states_with_blame(
+        &self,
+        collect_all: bool,
+    ) -> Result<Vec<Option<State>>, (Vec<String>, BTreeSet<u32>)> {
         let f = self.f;
         let nb = f.blocks.len();
         let mut entry: Vec<Option<State>> = vec![None; nb];
@@ -1036,9 +1047,12 @@ impl<'a> Model<'a> {
                 }
                 Terminator::Trap(_) => {}
             }
-            if !errs.is_empty() {
+            if !errs.is_empty() && !collect_all {
                 return Err((errs, blame));
             }
+        }
+        if !errs.is_empty() {
+            return Err((errs, blame));
         }
         Ok(entry)
     }
@@ -1338,7 +1352,7 @@ fn infer_cursors(
         }
 
         let try_model = Model::with_drops(m, &g_try, tg, func_ix, drops);
-        match try_model.entry_states_with_blame() {
+        match try_model.entry_states_with_blame(true) {
             Ok(_) => {
                 *g = g_try;
                 return true;

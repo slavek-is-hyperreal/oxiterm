@@ -217,7 +217,7 @@ fn suite(name: &str) -> String {
 fn lowered(src: &str) -> (oxiscript_ir::Module, Vec<oxiscript_abi::manifest::Need>) {
     let out = oxiscript_lower::compile_source_output(
         src,
-        &[],
+        &interfaces(),
         &Options { runtime: RuntimeMode::Linked, opt_level: 0, ..Options::default() },
     )
     .unwrap();
@@ -630,6 +630,70 @@ fn ba_p2d_generated_single_owner_chain_walks() {
     }
     eprintln!("{with_cursor} of {count} generated programs have a cursor in a walk");
     assert!(with_cursor * 5 >= count, "generator too hostile: only {with_cursor} programs with cursors");
+}
+
+fn many_loops_src(k: usize, hostile: bool) -> String {
+    let mut body = String::new();
+    for i in 0..k {
+        let hz = if hostile {
+            format!("    if (c{i}.v === 99) {{ return s +% clearRead(h, c{i}); }}\n")
+        } else {
+            String::new()
+        };
+        body.push_str(&format!(
+            "  let c{i} = h.head;\n  while (c{i} !== null) {{\n    s = s +% c{i}.v;\n{hz}    c{i} = c{i}.next;\n  }}\n"
+        ));
+    }
+    format!(
+        "{H}{GEN_DECL}\nfunction big(h: Holder): i32 {{\n  let s = 0;\n{body}  return s;\n}}\n@host export function f(n: i32): i32 {{\n  const h = new Holder();\n  build(h, n, 0);\n  return big(h);\n}}\n"
+    )
+}
+
+/// BA-P2d-03: cursor inference dropped one rejected web per validation round, and every round
+/// re-ran the model over the whole function: cubic in the number of loops (200 hostile loops in
+/// one function: 5.9 s against 27 ms with cursors off). Now every blamed web goes in one round.
+#[test]
+fn ba_p2d_03_cursor_inference_is_not_cubic_in_rejected_loops() {
+    let src = many_loops_src(150, true);
+    let (m0, _) = lowered(&src);
+    let t = std::time::Instant::now();
+    let mut off = m0.clone();
+    opt::optimize_with_cursors(&mut off, 1, false);
+    let t_off = t.elapsed();
+    let t = std::time::Instant::now();
+    let mut on = m0.clone();
+    let st = opt::optimize_with_cursors(&mut on, 1, true);
+    let t_on = t.elapsed();
+    assert_eq!(st.borrowed_block_params, 0);
+    assert_eq!(opt::check_module(&on), Vec::<String>::new());
+    assert!(
+        t_on < t_off * 60 + std::time::Duration::from_millis(200),
+        "cursor inference {t_on:?} vs {t_off:?} without it"
+    );
+}
+
+/// Timing table for the report (`--ignored --nocapture`).
+#[test]
+#[ignore]
+fn probe_compile_time_many_loops() {
+    for k in [50usize, 100, 200, 400] {
+        for hostile in [false, true] {
+            let src = many_loops_src(k, hostile);
+            let (m0, _) = lowered(&src);
+            let t = std::time::Instant::now();
+            let mut off = m0.clone();
+            opt::optimize_with_cursors(&mut off, 1, false);
+            let t_off = t.elapsed();
+            let t = std::time::Instant::now();
+            let mut on = m0.clone();
+            let st = opt::optimize_with_cursors(&mut on, 1, true);
+            let t_on = t.elapsed();
+            eprintln!(
+                "k={k} hostile={hostile}: optimize off {t_off:?} on {t_on:?} borrowed {}",
+                st.borrowed_block_params
+            );
+        }
+    }
 }
 
 /// BA-P2d-01 in the generator's shape: `Result` walk, the cursor goes to a dropping call in a
