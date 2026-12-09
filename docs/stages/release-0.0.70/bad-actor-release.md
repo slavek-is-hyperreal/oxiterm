@@ -1,0 +1,50 @@
+# BAD ACTOR round for the release (OxiScript 0.0.70)
+
+Date: 2026-12-09. Reviewer: Claude (Opus), branch `ba-release-0.0.70` = `origin/test` at `961c67d` (release candidate: `dev` with 8.IO slices 1-2, 8.Perf.2a-2d, the overflow tour chapter and serde_json 1.0.157).
+Scope: `git diff oxiscript-v0.0.6..origin/test` (81 commits, 148 files). Every stage already had its own round: 8.IO slice 1 (`docs/stages/8.IO/bad-actor-slice1.md`), slice 2 (`bad-actor-slice2.md`), 8.Perf.2b/2c/2d (`docs/stages/8.Perf/bad-actor-perf2b.md`, `-perf2c.md`, `-perf2d.md`), 8.Perf.2a (A/B in `perf2a-ab.md`). This round attacked what they could not see: the RC optimiser of 8.Perf.2b-2d against programs that use the new 8.IO capabilities, the residual risks of each stage seen through the others, and the release mechanics.
+
+## Verdict
+
+**Release-ready** after the commits of this round. No memory-safety, sandbox or capability-isolation finding. One release-notes finding (REL70-01: the CHANGELOG section left out two merged optimiser stages and an operator-visible behaviour change) is fixed; the rest are documented residues.
+
+## Findings
+
+| Id | Severity | Area | What | Fix / status | Test |
+|---|---|---|---|---|---|
+| REL70-01 | P2 (release notes) | CHANGELOG 0.0.70 | The section listed 8.Perf.2d, 8.IO slices 1 and 2 and 8.Perf.2a only. Missing: 8.Perf.2b (rule R5 removed, out-of-memory collection and slab fixes, BA-P2b-01 housekeeping drain) and 8.Perf.2c (type-graph reachability, acyclic colouring), both merged; the owner decision on BA-P2b-03 (near the memory limit `opt 1` may trap `out_of_memory` where `opt 0` survives, or the reverse), which an operator can see; the `serde_json` security bump (two RUSTSEC ids); the tour chapter; the fuzz model fix; no Known limitations section although native builds still have no fuel and cannot import the new capabilities. No stage was claimed that did not merge (8.2b slice 2 and 8.N slice 3 are not mentioned). | Fixed: bullets for 8.Perf.2c and 8.Perf.2b, Dependencies, Tooling, Sites and Known limitations added. The "4,448 counted lines" were recomputed (`git diff --numstat` over `oxiscript/oxiscript-*/src/`, tag `carry=0`): correct. | — |
+| REL70-02 | P3 (documented residue) | 8.IO slice 2 x 8.Lim (`--fuel unlimited`) | The wall-clock limit of an unlimited-fuel run is checked between instructions. A call blocked in the kernel (`accept`, `recv`, `connect` up to 30 s; a child up to `--proc-timeout`, at most 600 s) is not interrupted, so one call can overrun `--time-limit` by its own timeout. The loop still ends at the first check after the call. Bounded, and the operator chose both limits. | Documented in `abi.md` 5.10 (residue line) and in Known limitations. Fixing it means passing the remaining wall time into the host call's timeout (D-50, 8.Lim2). | `oxiscript-cli/tests/bad_actor_release070.rs` `rel70_02_wall_clock_limit_ends_a_blocked_server_loop_after_one_call` |
+| REL70-03 | P3 (docs) | 8.IO x native (8.2b) | `oxi-native` refuses a program that imports `host:clock`, `host:fs`, `host:net` or `host:proc` (`OXS-E0400`, the native host has none of them). Correct (no stub), but not written anywhere for users. | Known limitations line. | manual (`oxi-native run` on the differential programs below) |
+
+## Cross-stage attacks that held
+
+* **How host calls reach the optimiser.** Host handles (`Dir`, `Conn`, `Listener`, `Cmd`, `Run`) and capability values lower to plain `i32` (`oxiscript-lower/src/types.rs`), so no elided pair can change when a handle is closed: there is no destructor, closing is an explicit host call. Every host import is an `Op::Call` whose callee is not in the module's function index, so `CallGraphDrops` and `Model::dangerous` treat it as able to drop every type (`TOP`); cursors (2d) and R2 pairs never span a host call unprotected. Byte and string results come back through the out-buffer path as fresh owned values. The host never calls into the guest from an import (`contracts.md`, no re-entrancy), so a host call cannot run guest code that frees something.
+* **`opt 0` / `opt 1` differential on programs that use the capabilities** (`bad_actor_release070.rs` `rel70_01_*`, run through the real `oxi` with `OXI_OPT`): class objects that hold the capability value and handles, doubly linked node chains that are cycles, a `Map<string, Node>` holding the same nodes, closures that capture their owner, entries removed while the walk holds the node, `std/json` parse and stringify and `std/regex` over the bytes the host returned, files written, appended and read back (`host:fs`); connections to the program's own listener kept in linked classes, closed and replaced while iterating a `Map` snapshot (`host:net`, 240 exchanges); jobs of a granted program kept in a linked list and a `Map` with completion closures (`host:proc`). Same output, same files, same exit at both levels; the expected lines are pinned, and `opt 1` used 20-27 % less fuel.
+* **The existing 8.IO suites at both levels:** `io_8io`, `io_8io_slice2` (counter App Server with `Map`, `std/json`, `std/string`, served over loopback) and `bad_actor_io_slice2` pass with `OXI_OPT=0` and `OXI_OPT=1` (28 tests each).
+* **A long server loop inside `main`** (one turn, so the 2b housekeeping drain never runs) creating two-node cycles through classes, a `Map` and a self-capturing closure, with a `host:clock` call per request: 200 000 requests in 2 MiB and 4 MiB of memory complete at both levels with the same result (in-call out-of-memory recovery reclaims the cycles).
+* **Laws.** A file whose `main` takes `Fs`, `Net` and `Proc` still runs its laws under `oxi test` without any grant, at both levels. Laws cannot exercise class code (mutation is `OXS-E0125`), so the 2b-2d x laws surface is pure struct/union code; a recursive union list law passes at both levels.
+* **Isolation of the capabilities.** `cargo tree -i oxiscript-hostio`: only `oxiscript-cli` depends on it; the wasm32 trees of `oxiscript-playground`, `oxiterm-web`, `oxiterm-core`, `oxiscript-runtime` and the `oxiterm-server` tree do not contain it. `RunConfig::extra_providers` is filled only by `oxi run` (`runcmd.rs`); the playground's wasm-bindgen surface builds `RunConfig::new` with an empty list. `oxiterm-core/tests/io_not_granted.rs` covers all four interfaces against 16 `caps` spellings; `oxiscript-hostio/tests/not_linked.rs` scans the manifests.
+* **Residual risks of the stage rounds, re-read against the other stages.** 15-bit handle generations (slice 2): `oxi run` has no reload path, and handles are plain integers in the program's own instance, so the optimiser cannot make a stale handle name another program's resource. Precision residues of 2c/2d (closure fields are `TOP`, uncounted `getfield` results, the 2c soundness assumptions: exact store typing, no subtyping, callees never take ownership): nothing in 8.IO adds subtyping, interface values or ownership transfer; host calls are `TOP`. BA-P2b-03 (best effort at the memory limit) is now stated in the CHANGELOG. Slice 1 residues (mounts below a grant, devices, moved directories, `kill -9` during `write_file`) are filesystem matters the optimiser cannot touch.
+* **`--allow-*` defaults.** Every grant flag is empty by default, grants never come from `oxi.toml`, and a program that imports a capability without its grant is not run. Warnings for shells and interpreters among `--allow-proc` programs, `LD_*`/`DYLD_*` in `--proc-env`, non-loopback `--allow-listen`, and a granted program inside a writable file grant are in place.
+
+## Release hygiene
+
+* `scripts/oxiscript-version.sh --check`: 0.0.70 in every manifest; the JSON snapshots and the VS Code extension agree. `VERSIONING.md` records the owner's numbering jump. The counted lines (4,448) match the rule.
+* `python3 -I oxiscript/oxiscript-cli/tools/sync_docs.py`: `AGENTS.md` and `docs/oxiscript/llms.txt` unchanged (in step with the template).
+* `scripts/check-no-local-paths.sh`: ok. The diff was also searched for LAN addresses, user names, e-mail addresses and machine identifiers: only test fixtures (`192.168.0.10` in a list of private addresses the net provider warns about) and public domains. The Eee PC result files name the machine model only.
+* `node scripts/check-wasm-bundles.mjs`: ok (11 files). No committed bundle changed; the playground bundle is built at deploy from source.
+* New dependency: none outside the workspace. `oxiscript-hostio` (MIT OR Apache-2.0) uses `rustix` (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT), already in the tree; `serde_json` 1.0.157 (MIT OR Apache-2.0).
+* Sites: the tour gains one chapter (`overflow.oxs`); `cargo test -p oxiscript-playground` runs every example including it (the C `rand()` sequence 16838, 5758, 10113 is the reference one). `sites/i18n` `en`, `pl` and `la` have the same 840 keys. No site code or headers changed.
+
+## Commits and tests
+
+* Report, CHANGELOG (REL70-01), `abi.md` 5.10 residue line (REL70-02).
+* New `oxiscript/oxiscript-cli/tests/bad_actor_release070.rs` (4 tests: `rel70_01_rc_optimiser_and_host_fs_agree`, `..._net_agree`, `..._proc_agree`, `rel70_02_wall_clock_limit_ends_a_blocked_server_loop_after_one_call`). Loopback only.
+* Runs on this branch (release unless noted): `oxiscript-cli` `io_8io`, `io_8io_slice2`, `bad_actor_io_slice2` at `OXI_OPT=0` and `1`; `bad_actor_release070` (release and debug); `oxiscript-playground` (all); `oxiscript-native` (all, with w2c2): see below.
+
+## Not covered
+
+* Platforms other than Linux; real DNS; IPv6 beyond `::1` (as in the slice rounds).
+* A cargo-fuzz target for the providers, and a generator that mixes host calls into the 2d chain programs (the differential here is hand-written).
+* The debug runtime (`stale_object` checks) on the host-capability programs: `oxi run` does not expose it, so the differential compares behaviour, not heap state.
+* The site build (`node sites/build.mjs`) and a deploy dry run; the OxiUI page scripts were checked through the existing tests only.
+* Benchmarks (not in scope).
