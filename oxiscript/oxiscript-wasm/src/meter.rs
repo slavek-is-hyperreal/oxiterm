@@ -1,21 +1,22 @@
-//! Basic-block fuel and call-depth instrumentation over Core Wasm bytecode (stage 8.2b part 2,
+//! Linear-region fuel and call-depth instrumentation over Core Wasm bytecode (stage 8.2b part 2,
 //! D-48 / N5).
 //!
-//! Sums [`crate::cost::op_cost`] across each basic block and inserts a deterministic
-//! `budget -= block_cost` check at every block entry (function entry, `loop` header / back-edge
-//! targets, `if` / `else` arms, post-control-flow continuations, and before call boundaries).
-//! When `budget < block_cost`, the instrumentation sets `oxi_budget = -1` and executes
-//! `unreachable`, leaving `oxi_trap_kind = 0` so every host/engine (`wasmi`, `wasmtime`, native
-//! `w2c2`) maps the trap to `OXS-E0420 out_of_fuel` at the exact same budget unit count.
+//! Sums [`crate::cost::op_cost`] across linear segments inside each function, keeping the budget
+//! in a function-local `i64` variable (register-allocated by native C compilers) and subtracting
+//! each segment's exact cost without branching (`b -= cost`).
 //!
-//! Around every non-import `call` and `call_indirect`, after paying the caller's basic-block
-//! cost and evaluating call arguments, instrumentation enforces the shared call-depth limit
-//! (`oxi_depth >= MAX_RECURSION_DEPTH - 1`, matching `wasmi`'s `CallStack` depth limit `512`
-//! where the host-invoked root frame counts as frame 1, host imports do not push a Wasm frame,
-//! and `return_call`/`return_call_indirect` replace the current frame without growing depth).
-//! On overflow, it sets `oxi_depth = -1` and executes `unreachable` with `oxi_trap_kind = 0` so
-//! every engine maps the trap to `OXS-E0421 stack_overflow` at the exact same boundary and fuel
-//! count.
+//! Checks `b < 0` with a single signed comparison and a cold `unreachable` trap block (`oxi_budget = -1`)
+//! only at loop headers, once before the first branch/trap-prone op in a function, at function exits
+//! (`return` / `return_call` / `unreachable` / reachable body `end`), before `memory.grow`, and inside
+//! the cold `oxi_depth >= 511` path of call sites. The local budget is synchronized with the global
+//! `oxi_budget` only at function entry, around `call` / `call_indirect`, at returns/tail calls, and
+//! on traps — eliminating `global.get`/`global.set` and per-block branches from hot loops while
+//! preserving exact unit counts and deterministic trap points across `wasmi`, `wasmtime`, and `w2c2`.
+//!
+//! Around every non-import `call` and `call_indirect`, instrumentation enforces the shared
+//! call-depth limit (`oxi_depth >= MAX_RECURSION_DEPTH - 1`, matching `wasmi`'s `CallStack` depth
+//! limit `512`). When a function has multiple non-import calls or a call inside a loop, `oxi_depth`
+//! and `oxi_depth + 1` are also cached in locals at function entry.
 
 use crate::cost::{locals_entry_cost, op_cost, BULK_BYTES_PER_UNIT_SHIFT, COST_TABLE_VERSION};
 use crate::{Diagnostic, E_LIMIT, I_INTERNAL};
@@ -28,9 +29,19 @@ use wasm_encoder::{
 };
 use wasmparser::{ExternalKind, FunctionBody, Operator, Parser, Payload, TypeRef};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameKind {
+    Func,
+    Block,
+    Loop,
+    If,
+}
+
 #[derive(Clone, Copy)]
 struct Frame {
     reachable: bool,
+    kind: FrameKind,
+    targeted: bool,
 }
 
 fn err(msg: impl Into<String>) -> Diagnostic {
@@ -47,23 +58,45 @@ fn conv_val_type(vt: wasmparser::ValType) -> Result<ValType, Diagnostic> {
     }
 }
 
-fn emit_charge(func: &mut Function, budget_global: u32, cost: u64) {
+/// Subtract `cost` from the local budget `b_local` (4 Wasm instructions, no branches or globals).
+/// If `unchecked_cost` reaches `32_768` without a check, also emits a check so `wasmi`'s 100k
+/// backstop cannot fire before `oxi_budget` on huge synthetic acyclic bodies.
+fn emit_sub(func: &mut Function, cx: Ctx, cost: u64, unchecked_cost: &mut u64) {
     if cost == 0 {
         return;
     }
     let c = i64::try_from(cost).unwrap_or(i64::MAX);
-    func.instruction(&Instruction::GlobalGet(budget_global));
+    func.instruction(&Instruction::LocalGet(cx.b_local));
     func.instruction(&Instruction::I64Const(c));
+    func.instruction(&Instruction::I64Sub);
+    func.instruction(&Instruction::LocalSet(cx.b_local));
+    *unchecked_cost = unchecked_cost.saturating_add(cost);
+    if *unchecked_cost >= 32_768 {
+        emit_check(func, cx);
+        *unchecked_cost = 0;
+    }
+}
+
+/// Single signed `< 0` check with cold `unreachable` trap path (8 Wasm instructions).
+fn emit_check(func: &mut Function, cx: Ctx) {
+    func.instruction(&Instruction::LocalGet(cx.b_local));
+    func.instruction(&Instruction::I64Const(0));
     func.instruction(&Instruction::I64LtS);
     func.instruction(&Instruction::If(BlockType::Empty));
     func.instruction(&Instruction::I64Const(-1));
-    func.instruction(&Instruction::GlobalSet(budget_global));
+    func.instruction(&Instruction::GlobalSet(cx.budget));
     func.instruction(&Instruction::Unreachable);
     func.instruction(&Instruction::End);
-    func.instruction(&Instruction::GlobalGet(budget_global));
-    func.instruction(&Instruction::I64Const(c));
-    func.instruction(&Instruction::I64Sub);
-    func.instruction(&Instruction::GlobalSet(budget_global));
+}
+
+fn emit_sync(func: &mut Function, cx: Ctx) {
+    func.instruction(&Instruction::LocalGet(cx.b_local));
+    func.instruction(&Instruction::GlobalSet(cx.budget));
+}
+
+fn emit_reload(func: &mut Function, cx: Ctx) {
+    func.instruction(&Instruction::GlobalGet(cx.budget));
+    func.instruction(&Instruction::LocalSet(cx.b_local));
 }
 
 fn emit_reencoded(func: &mut Function, op: Operator<'_>) -> Result<(), Diagnostic> {
@@ -85,73 +118,57 @@ fn is_bulk(op: &Operator<'_>) -> bool {
     )
 }
 
-/// The checked subtraction of `scale(s)` units from the budget (the same check as a block charge;
-/// `scale` pushes the `i64` amount): `global.get B; scale; i64.lt_s; if; i64.const -1;
-/// global.set B; unreachable; end; global.get B; scale; i64.sub; global.set B`.
-fn emit_scaled_charge(func: &mut Function, budget_global: u32, scratch: u32, shift: i64, shl: bool) {
-    let scale = |f: &mut Function| {
-        f.instruction(&Instruction::LocalGet(scratch));
-        f.instruction(&Instruction::I64ExtendI32U);
-        f.instruction(&Instruction::I64Const(shift));
-        f.instruction(if shl { &Instruction::I64Shl } else { &Instruction::I64ShrU });
-    };
-    func.instruction(&Instruction::GlobalGet(budget_global));
-    scale(func);
+/// Subtract `scale(scratch)` from `b_local` and trap if `< 0` (12 instructions).
+fn emit_scaled_charge(func: &mut Function, cx: Ctx, shift: i64, shl: bool) {
+    func.instruction(&Instruction::LocalGet(cx.b_local));
+    func.instruction(&Instruction::LocalGet(cx.scratch));
+    func.instruction(&Instruction::I64ExtendI32U);
+    func.instruction(&Instruction::I64Const(shift));
+    func.instruction(if shl { &Instruction::I64Shl } else { &Instruction::I64ShrU });
+    func.instruction(&Instruction::I64Sub);
+    func.instruction(&Instruction::LocalTee(cx.b_local));
+    func.instruction(&Instruction::I64Const(0));
     func.instruction(&Instruction::I64LtS);
     func.instruction(&Instruction::If(BlockType::Empty));
     func.instruction(&Instruction::I64Const(-1));
-    func.instruction(&Instruction::GlobalSet(budget_global));
+    func.instruction(&Instruction::GlobalSet(cx.budget));
     func.instruction(&Instruction::Unreachable);
     func.instruction(&Instruction::End);
-    func.instruction(&Instruction::GlobalGet(budget_global));
-    scale(func);
-    func.instruction(&Instruction::I64Sub);
-    func.instruction(&Instruction::GlobalSet(budget_global));
 }
 
-/// Before `memory.copy`, `memory.fill` and `memory.init` the `i32` operand on top of the stack is
-/// the length in bytes. The emitted sequence ([`DYN_CHARGE_LEN`] instructions; the stripper of
-/// [`verify`] knows its shape) parks it in the function's first scratch local `s`, charges
-/// `len >> 6` units, and puts it back: `local.set s; <scaled charge>; local.get s`. A length the
-/// operation would refuse as out of bounds is still charged first (an `out_of_fuel` trap can come
-/// before the bounds trap; both engines alike).
-///
-/// Inline on purpose (no helper function): a helper call would be a Wasm frame and change the
-/// call-depth parity with wasmi.
-fn emit_bulk_charge(func: &mut Function, budget_global: u32, scratch: u32) {
-    func.instruction(&Instruction::LocalSet(scratch));
-    emit_scaled_charge(func, budget_global, scratch, i64::from(BULK_BYTES_PER_UNIT_SHIFT), false);
-    func.instruction(&Instruction::LocalGet(scratch));
+/// Before `memory.copy`, `memory.fill` and `memory.init`, parks length in `scratch`, charges
+/// `len >> 6` against `b_local` (trapping if `< 0`), and restores `len` ([`DYN_CHARGE_LEN`] = 14 ops).
+fn emit_bulk_charge(func: &mut Function, cx: Ctx) {
+    func.instruction(&Instruction::LocalSet(cx.scratch));
+    emit_scaled_charge(func, cx, i64::from(BULK_BYTES_PER_UNIT_SHIFT), false);
+    func.instruction(&Instruction::LocalGet(cx.scratch));
 }
 
-/// `memory.grow` is charged `pages << 10` only AFTER it succeeded (pages are zeroed only then; a
-/// failed grow returns -1 and costs its static price, so an allocator that probes for memory gets
-/// `out_of_memory`, not `out_of_fuel`). [`GROW_LEN`] instructions, the second scratch local `r`
-/// holds the result: `local.set s; local.get s; memory.grow; local.tee r; i32.const -1; i32.ne;
-/// if; <scaled charge>; end; local.get r`.
-fn emit_charged_grow(func: &mut Function, budget_global: u32, scratch: u32, op: Operator<'_>) -> Result<(), Diagnostic> {
-    func.instruction(&Instruction::LocalSet(scratch));
-    func.instruction(&Instruction::LocalGet(scratch));
+/// `memory.grow` is charged `pages << 10` only AFTER it succeeded ([`GROW_LEN`] = 21 ops).
+fn emit_charged_grow(func: &mut Function, cx: Ctx, op: Operator<'_>) -> Result<(), Diagnostic> {
+    func.instruction(&Instruction::LocalSet(cx.scratch));
+    func.instruction(&Instruction::LocalGet(cx.scratch));
     emit_reencoded(func, op)?;
-    func.instruction(&Instruction::LocalTee(scratch + 1));
+    func.instruction(&Instruction::LocalTee(cx.scratch + 1));
     func.instruction(&Instruction::I32Const(-1));
     func.instruction(&Instruction::I32Ne);
     func.instruction(&Instruction::If(BlockType::Empty));
-    emit_scaled_charge(func, budget_global, scratch, i64::from(16 - BULK_BYTES_PER_UNIT_SHIFT), true);
+    emit_scaled_charge(func, cx, i64::from(16 - BULK_BYTES_PER_UNIT_SHIFT), true);
     func.instruction(&Instruction::End);
-    func.instruction(&Instruction::LocalGet(scratch + 1));
+    func.instruction(&Instruction::LocalGet(cx.scratch + 1));
     Ok(())
 }
 
-/// Number of instructions of [`emit_bulk_charge`] (the stripper skips exactly this many).
-const DYN_CHARGE_LEN: usize = 20;
-/// Number of instructions of [`emit_charged_grow`], the `memory.grow` itself included.
-const GROW_LEN: usize = 27;
-/// Number of instructions of [`emit_charge`].
-const CHARGE_LEN: usize = 12;
-/// Number of instructions of the depth guard before / after the call.
-const GUARD_PRE_LEN: usize = 12;
-const GUARD_POST_LEN: usize = 4;
+const SUB_LEN: usize = 4;
+const CHECK_LEN: usize = 8;
+const SYNC_LEN: usize = 2;
+const RELOAD_LEN: usize = 2;
+const DYN_CHARGE_LEN: usize = 16;
+const GROW_LEN: usize = 23;
+const CACHED_GUARD_PRE_LEN: usize = 20;
+const CACHED_GUARD_POST_LEN: usize = 4;
+const UNCACHED_GUARD_PRE_LEN: usize = 22;
+const UNCACHED_GUARD_POST_LEN: usize = 6;
 
 /// Per-function instrumentation context.
 #[derive(Clone, Copy)]
@@ -159,8 +176,10 @@ struct Ctx {
     budget: u32,
     depth: u32,
     imported_funcs: u32,
-    /// Index of the first of the two `i32` scratch locals for bulk lengths / grow results (only
-    /// present when the body has bulk ops).
+    b_local: u32,
+    use_depth_local: bool,
+    d_local: u32,
+    d1_local: u32,
     scratch: u32,
 }
 
@@ -172,59 +191,79 @@ fn is_depth_checked_call(op: &Operator<'_>, imported_funcs: u32) -> bool {
     }
 }
 
+/// Cache `oxi_depth` in locals when the function has >= 2 non-import calls or any non-import call
+/// inside a loop. Single non-import calls outside loops (e.g. cold `oxi_trap` in leaf helpers)
+/// read `oxi_depth` directly at the call site so the hot path touches zero depth globals.
+fn should_cache_depth(ops: &[Operator<'_>], imported_funcs: u32) -> bool {
+    let mut loop_depth = 0u32;
+    let mut kinds: Vec<FrameKind> = Vec::new();
+    let mut call_count = 0u32;
+    for op in ops {
+        match op {
+            Operator::Loop { .. } => {
+                loop_depth += 1;
+                kinds.push(FrameKind::Loop);
+            }
+            Operator::Block { .. } => kinds.push(FrameKind::Block),
+            Operator::If { .. } => kinds.push(FrameKind::If),
+            Operator::End => {
+                if kinds.pop() == Some(FrameKind::Loop) {
+                    loop_depth = loop_depth.saturating_sub(1);
+                }
+            }
+            _ if is_depth_checked_call(op, imported_funcs) => {
+                call_count += 1;
+                if loop_depth > 0 || call_count >= 2 {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn emit_depth_guard_and_call(
     func: &mut Function,
-    depth_global: u32,
+    cx: Ctx,
     op: Operator<'_>,
 ) -> Result<(), Diagnostic> {
     let max_nested = i32::try_from(MAX_RECURSION_DEPTH.saturating_sub(1)).unwrap_or(i32::MAX);
-    func.instruction(&Instruction::GlobalGet(depth_global));
+    if cx.use_depth_local {
+        func.instruction(&Instruction::LocalGet(cx.d_local));
+    } else {
+        func.instruction(&Instruction::GlobalGet(cx.depth));
+    }
     func.instruction(&Instruction::I32Const(max_nested));
     func.instruction(&Instruction::I32GeU);
     func.instruction(&Instruction::If(BlockType::Empty));
+    emit_check(func, cx);
     func.instruction(&Instruction::I32Const(-1));
-    func.instruction(&Instruction::GlobalSet(depth_global));
+    func.instruction(&Instruction::GlobalSet(cx.depth));
     func.instruction(&Instruction::Unreachable);
     func.instruction(&Instruction::End);
-    func.instruction(&Instruction::GlobalGet(depth_global));
-    func.instruction(&Instruction::I32Const(1));
-    func.instruction(&Instruction::I32Add);
-    func.instruction(&Instruction::GlobalSet(depth_global));
-    emit_reencoded(func, op)?;
-    func.instruction(&Instruction::GlobalGet(depth_global));
-    func.instruction(&Instruction::I32Const(1));
-    func.instruction(&Instruction::I32Sub);
-    func.instruction(&Instruction::GlobalSet(depth_global));
-    Ok(())
-}
 
-fn flush_segment(
-    func: &mut Function,
-    cx: Ctx,
-    seg: &mut Vec<Operator<'_>>,
-    entry_extra: &mut u64,
-) -> Result<(), Diagnostic> {
-    let extra = std::mem::take(entry_extra);
-    if seg.is_empty() && extra == 0 {
-        return Ok(());
+    emit_sync(func, cx);
+    if cx.use_depth_local {
+        func.instruction(&Instruction::LocalGet(cx.d1_local));
+    } else {
+        func.instruction(&Instruction::GlobalGet(cx.depth));
+        func.instruction(&Instruction::I32Const(1));
+        func.instruction(&Instruction::I32Add);
     }
-    let mut cost = extra;
-    for op in seg.iter() {
-        cost = cost.saturating_add(op_cost(op));
+    func.instruction(&Instruction::GlobalSet(cx.depth));
+
+    emit_reencoded(func, op)?;
+
+    if cx.use_depth_local {
+        func.instruction(&Instruction::LocalGet(cx.d_local));
+    } else {
+        func.instruction(&Instruction::GlobalGet(cx.depth));
+        func.instruction(&Instruction::I32Const(1));
+        func.instruction(&Instruction::I32Sub);
     }
-    emit_charge(func, cx.budget, cost);
-    for op in seg.drain(..) {
-        if is_depth_checked_call(&op, cx.imported_funcs) {
-            emit_depth_guard_and_call(func, cx.depth, op)?;
-        } else if matches!(op, Operator::MemoryGrow { .. }) {
-            emit_charged_grow(func, cx.budget, cx.scratch, op)?;
-        } else {
-            if is_bulk(&op) {
-                emit_bulk_charge(func, cx.budget, cx.scratch);
-            }
-            emit_reencoded(func, op)?;
-        }
-    }
+    func.instruction(&Instruction::GlobalSet(cx.depth));
+    emit_reload(func, cx);
     Ok(())
 }
 
@@ -248,6 +287,12 @@ fn is_unsupported_control(op: &Operator<'_>) -> bool {
             | Operator::CallRef { .. }
             | Operator::ReturnCallRef { .. }
     )
+}
+
+fn mark_target(frames: &mut [Frame], depth: u32) {
+    if let Some(idx) = frames.len().checked_sub(1 + depth as usize) {
+        frames[idx].targeted = true;
+    }
 }
 
 fn instrument_body(
@@ -280,23 +325,65 @@ fn instrument_body(
         }
         ops.push(op);
     }
-    // Two scratch `i32` locals, appended as their own group, when the body has a bulk operation.
+    let use_depth_local = should_cache_depth(&ops, imported_funcs);
     let has_bulk = ops.iter().any(is_bulk);
-    let scratch = u32::try_from(u64::from(n_params) + declared).map_err(|_| err("meter: too many locals"))?;
     if has_bulk {
-        locals.push((2, ValType::I32));
         declared += 2;
     }
-    let cx = Ctx { budget: budget_global, depth: depth_global, imported_funcs, scratch };
+    let base_local = u32::try_from(u64::from(n_params) + locals.iter().map(|(c, _)| u64::from(*c)).sum::<u64>())
+        .map_err(|_| err("meter: too many locals"))?;
+    let b_local = base_local;
+    locals.push((1, ValType::I64));
+    let mut next_local = base_local + 1;
+    let (d_local, d1_local) = if use_depth_local {
+        let d = next_local;
+        locals.push((2, ValType::I32));
+        next_local += 2;
+        (d, d + 1)
+    } else {
+        (0, 0)
+    };
+    let scratch = if has_bulk {
+        let s = next_local;
+        locals.push((2, ValType::I32));
+        s
+    } else {
+        0
+    };
+
+    let cx = Ctx {
+        budget: budget_global,
+        depth: depth_global,
+        imported_funcs,
+        b_local,
+        use_depth_local,
+        d_local,
+        d1_local,
+        scratch,
+    };
+
     // Zeroing the declared locals is work every engine does on entry (BA-2b2-04): charged once,
-    // with the function's first block.
-    let mut entry_extra = locals_entry_cost(declared);
+    // folded into the function's first linear segment.
+    let mut pending_cost = locals_entry_cost(declared);
+    let mut unchecked_cost: u64 = 0;
+    let mut checked_entry = false;
     let mut func = Function::new(locals);
 
-    // Track per-frame reachability so unreachable trailing tails after `br`/`return`/`unreachable`
-    // keep exact dead-code structure without emitting redundant budget checks.
-    let mut frames = vec![Frame { reachable: true }];
-    let mut seg: Vec<Operator<'_>> = Vec::new();
+    // Function prologue: load `oxi_budget` (and `oxi_depth` if cached) into locals.
+    emit_reload(&mut func, cx);
+    if use_depth_local {
+        func.instruction(&Instruction::GlobalGet(depth_global));
+        func.instruction(&Instruction::LocalTee(d_local));
+        func.instruction(&Instruction::I32Const(1));
+        func.instruction(&Instruction::I32Add);
+        func.instruction(&Instruction::LocalSet(d1_local));
+    }
+
+    let mut frames = vec![Frame {
+        reachable: true,
+        kind: FrameKind::Func,
+        targeted: false,
+    }];
 
     for op in ops {
         if frames.is_empty() {
@@ -304,29 +391,45 @@ fn instrument_body(
         }
         let top_reachable = frames.last().is_some_and(|f| f.reachable);
         match &op {
-            Operator::Block { .. } | Operator::Loop { .. } => {
-                if top_reachable {
-                    flush_segment(&mut func, cx, &mut seg, &mut entry_extra)?;
-                }
+            Operator::Block { .. } => {
                 emit_reencoded(&mut func, op)?;
                 frames.push(Frame {
                     reachable: top_reachable,
+                    kind: FrameKind::Block,
+                    targeted: false,
+                });
+            }
+            Operator::Loop { .. } => {
+                if top_reachable {
+                    emit_sub(&mut func, cx, std::mem::take(&mut pending_cost), &mut unchecked_cost);
+                }
+                emit_reencoded(&mut func, op)?;
+                if top_reachable {
+                    emit_check(&mut func, cx);
+                    unchecked_cost = 0;
+                    checked_entry = true;
+                }
+                frames.push(Frame {
+                    reachable: top_reachable,
+                    kind: FrameKind::Loop,
+                    targeted: false,
                 });
             }
             Operator::If { .. } => {
                 if top_reachable {
-                    seg.push(op);
-                    flush_segment(&mut func, cx, &mut seg, &mut entry_extra)?;
-                } else {
-                    emit_reencoded(&mut func, op)?;
+                    pending_cost = pending_cost.saturating_add(op_cost(&op));
+                    emit_sub(&mut func, cx, std::mem::take(&mut pending_cost), &mut unchecked_cost);
                 }
+                emit_reencoded(&mut func, op)?;
                 frames.push(Frame {
                     reachable: top_reachable,
+                    kind: FrameKind::If,
+                    targeted: false,
                 });
             }
             Operator::Else => {
                 if top_reachable {
-                    flush_segment(&mut func, cx, &mut seg, &mut entry_extra)?;
+                    emit_sub(&mut func, cx, std::mem::take(&mut pending_cost), &mut unchecked_cost);
                 }
                 emit_reencoded(&mut func, op)?;
                 let parent_reachable = frames
@@ -339,46 +442,136 @@ fn instrument_body(
                 }
             }
             Operator::End => {
+                let frame = frames.pop().expect("checked non-empty");
+                let is_func_end = frames.is_empty();
                 if top_reachable {
-                    flush_segment(&mut func, cx, &mut seg, &mut entry_extra)?;
+                    if is_func_end {
+                        emit_sub(&mut func, cx, std::mem::take(&mut pending_cost), &mut unchecked_cost);
+                        emit_check(&mut func, cx);
+                        emit_sync(&mut func, cx);
+                        unchecked_cost = 0;
+                    } else if frame.kind != FrameKind::Block || frame.targeted {
+                        emit_sub(&mut func, cx, std::mem::take(&mut pending_cost), &mut unchecked_cost);
+                    }
                 }
                 emit_reencoded(&mut func, op)?;
-                frames.pop();
             }
-            Operator::Br { .. }
-            | Operator::BrTable { .. }
-            | Operator::Return
-            | Operator::Unreachable
-            | Operator::ReturnCall { .. }
-            | Operator::ReturnCallIndirect { .. } => {
+            Operator::Br { relative_depth } => {
                 if top_reachable {
-                    seg.push(op);
-                    flush_segment(&mut func, cx, &mut seg, &mut entry_extra)?;
+                    mark_target(&mut frames, *relative_depth);
+                    pending_cost = pending_cost.saturating_add(op_cost(&op));
+                    emit_sub(&mut func, cx, std::mem::take(&mut pending_cost), &mut unchecked_cost);
                     if let Some(top) = frames.last_mut() {
                         top.reachable = false;
+                    }
+                }
+                emit_reencoded(&mut func, op)?;
+            }
+            Operator::BrTable { targets } => {
+                if top_reachable {
+                    let default = targets.default();
+                    let list: Vec<u32> = targets.targets().collect::<Result<Vec<_>, _>>()
+                        .map_err(|e| err(format!("meter: bad br_table: {e}")))?;
+                    for d in list {
+                        mark_target(&mut frames, d);
+                    }
+                    mark_target(&mut frames, default);
+                    pending_cost = pending_cost.saturating_add(op_cost(&op));
+                    emit_sub(&mut func, cx, std::mem::take(&mut pending_cost), &mut unchecked_cost);
+                    if let Some(top) = frames.last_mut() {
+                        top.reachable = false;
+                    }
+                }
+                emit_reencoded(&mut func, op)?;
+            }
+            Operator::BrIf { relative_depth } => {
+                if top_reachable {
+                    mark_target(&mut frames, *relative_depth);
+                    pending_cost = pending_cost.saturating_add(op_cost(&op));
+                    emit_sub(&mut func, cx, std::mem::take(&mut pending_cost), &mut unchecked_cost);
+                }
+                emit_reencoded(&mut func, op)?;
+            }
+            Operator::Return | Operator::ReturnCall { .. } | Operator::ReturnCallIndirect { .. } => {
+                if top_reachable {
+                    pending_cost = pending_cost.saturating_add(op_cost(&op));
+                    emit_sub(&mut func, cx, std::mem::take(&mut pending_cost), &mut unchecked_cost);
+                    emit_check(&mut func, cx);
+                    emit_sync(&mut func, cx);
+                    unchecked_cost = 0;
+                    if let Some(top) = frames.last_mut() {
+                        top.reachable = false;
+                    }
+                }
+                emit_reencoded(&mut func, op)?;
+            }
+            Operator::Unreachable => {
+                if top_reachable {
+                    pending_cost = pending_cost.saturating_add(op_cost(&op));
+                    emit_sub(&mut func, cx, std::mem::take(&mut pending_cost), &mut unchecked_cost);
+                    emit_check(&mut func, cx);
+                    emit_sync(&mut func, cx);
+                    unchecked_cost = 0;
+                    if let Some(top) = frames.last_mut() {
+                        top.reachable = false;
+                    }
+                }
+                emit_reencoded(&mut func, op)?;
+            }
+            Operator::Call { .. } | Operator::CallIndirect { .. } => {
+                if top_reachable {
+                    pending_cost = pending_cost.saturating_add(op_cost(&op));
+                    emit_sub(&mut func, cx, std::mem::take(&mut pending_cost), &mut unchecked_cost);
+                    if is_depth_checked_call(&op, cx.imported_funcs) {
+                        emit_depth_guard_and_call(&mut func, cx, op)?;
+                    } else {
+                        emit_sync(&mut func, cx);
+                        emit_reencoded(&mut func, op)?;
+                        emit_reload(&mut func, cx);
                     }
                 } else {
                     emit_reencoded(&mut func, op)?;
                 }
             }
-            Operator::BrIf { .. } | Operator::Call { .. } | Operator::CallIndirect { .. } => {
+            Operator::MemoryGrow { .. } => {
                 if top_reachable {
-                    seg.push(op);
-                    flush_segment(&mut func, cx, &mut seg, &mut entry_extra)?;
+                    pending_cost = pending_cost.saturating_add(op_cost(&op));
+                    emit_sub(&mut func, cx, std::mem::take(&mut pending_cost), &mut unchecked_cost);
+                    emit_check(&mut func, cx);
+                    unchecked_cost = 0;
+                    checked_entry = true;
+                    emit_charged_grow(&mut func, cx, op)?;
                 } else {
                     emit_reencoded(&mut func, op)?;
                 }
+            }
+            Operator::MemoryCopy { .. } | Operator::MemoryFill { .. } | Operator::MemoryInit { .. } => {
+                if top_reachable {
+                    pending_cost = pending_cost.saturating_add(op_cost(&op));
+                    emit_bulk_charge(&mut func, cx);
+                }
+                emit_reencoded(&mut func, op)?;
+            }
+            Operator::GlobalSet { .. } => {
+                if top_reachable && !checked_entry {
+                    emit_sub(&mut func, cx, std::mem::take(&mut pending_cost), &mut unchecked_cost);
+                    emit_check(&mut func, cx);
+                    unchecked_cost = 0;
+                    checked_entry = true;
+                }
+                if top_reachable {
+                    pending_cost = pending_cost.saturating_add(op_cost(&op));
+                }
+                emit_reencoded(&mut func, op)?;
             }
             _ => {
                 if top_reachable {
-                    seg.push(op);
-                } else {
-                    emit_reencoded(&mut func, op)?;
+                    pending_cost = pending_cost.saturating_add(op_cost(&op));
                 }
+                emit_reencoded(&mut func, op)?;
             }
         }
     }
-    flush_segment(&mut func, cx, &mut seg, &mut entry_extra)?;
     Ok(func)
 }
 
@@ -649,10 +842,16 @@ pub fn instrument(wasm: &[u8]) -> Result<Vec<u8>, Diagnostic> {
     Ok(bytes)
 }
 
-/// Undo [`instrument_body`] on one body of an instrumented module: drop the scratch locals and
-/// every charge / depth-guard sequence. Loose on purpose (it skips fixed instruction counts):
-/// [`verify`] only accepts a module when re-instrumenting the result gives the same bytes.
-fn strip_body(body: &FunctionBody<'_>, b: u32, d: u32, n_params: u32) -> Result<Function, String> {
+/// Undo [`instrument_body`] on one body of an instrumented module: drop the meter's locals and
+/// every charge / check / sync / depth-guard sequence. Loose on purpose (it skips fixed instruction
+/// counts): [`verify`] only accepts a module when re-instrumenting the result gives the same bytes.
+fn strip_body(
+    body: &FunctionBody<'_>,
+    b: u32,
+    d: u32,
+    imported_funcs: u32,
+    n_params: u32,
+) -> Result<Function, String> {
     let mut locals: Vec<(u32, ValType)> = Vec::new();
     for entry in body.get_locals_reader().map_err(|e| e.to_string())? {
         let (count, ty) = entry.map_err(|e| e.to_string())?;
@@ -670,17 +869,61 @@ fn strip_body(body: &FunctionBody<'_>, b: u32, d: u32, n_params: u32) -> Result<
             _ => return Err("bulk operation without the meter's scratch locals".into()),
         }
     }
+    let use_depth_local = should_cache_depth(&ops, imported_funcs);
+    if use_depth_local {
+        match locals.pop() {
+            Some((2, ValType::I32)) => {}
+            _ => return Err("missing meter depth locals".into()),
+        }
+    }
+    match locals.pop() {
+        Some((1, ValType::I64)) => {}
+        _ => return Err("missing meter budget local".into()),
+    }
     let declared: u64 = locals.iter().map(|(c, _)| u64::from(*c)).sum();
-    let scratch = u64::from(n_params) + declared;
+    let b_local = u64::from(n_params) + declared;
+    let d_local = b_local + 1;
+    let scratch = if use_depth_local { b_local + 3 } else { b_local + 1 };
+
     let mut f = Function::new(locals);
     let mut i = 0;
     while i < ops.len() {
         match &ops[i] {
-            Operator::GlobalGet { global_index } if *global_index == b => i += CHARGE_LEN,
+            Operator::GlobalGet { global_index } if *global_index == b => {
+                i += RELOAD_LEN;
+            }
             Operator::GlobalGet { global_index } if *global_index == d => {
-                let call = ops.get(i + GUARD_PRE_LEN).ok_or("truncated depth guard")?.clone();
+                if use_depth_local
+                    && matches!(ops.get(i + 1), Some(Operator::LocalTee { local_index }) if u64::from(*local_index) == d_local)
+                {
+                    i += 5;
+                } else {
+                    let call = ops
+                        .get(i + UNCACHED_GUARD_PRE_LEN)
+                        .ok_or("truncated uncached depth guard")?
+                        .clone();
+                    emit_reencoded(&mut f, call).map_err(|e| e.message.clone())?;
+                    i += UNCACHED_GUARD_PRE_LEN + 1 + UNCACHED_GUARD_POST_LEN;
+                }
+            }
+            Operator::LocalGet { local_index } if u64::from(*local_index) == b_local => {
+                if matches!(ops.get(i + 1), Some(Operator::GlobalSet { global_index }) if *global_index == b) {
+                    i += SYNC_LEN;
+                } else if matches!(ops.get(i + 2), Some(Operator::I64LtS)) {
+                    i += CHECK_LEN;
+                } else if matches!(ops.get(i + 2), Some(Operator::I64Sub)) {
+                    i += SUB_LEN;
+                } else {
+                    return Err("unexpected reference to meter budget local".into());
+                }
+            }
+            Operator::LocalGet { local_index } if use_depth_local && u64::from(*local_index) == d_local => {
+                let call = ops
+                    .get(i + CACHED_GUARD_PRE_LEN)
+                    .ok_or("truncated cached depth guard")?
+                    .clone();
                 emit_reencoded(&mut f, call).map_err(|e| e.message.clone())?;
-                i += GUARD_PRE_LEN + 1 + GUARD_POST_LEN;
+                i += CACHED_GUARD_PRE_LEN + 1 + CACHED_GUARD_POST_LEN;
             }
             Operator::LocalSet { local_index } if has_bulk && u64::from(*local_index) == scratch => {
                 if matches!(ops.get(i + 2), Some(Operator::MemoryGrow { .. })) {
@@ -702,15 +945,9 @@ fn strip_body(body: &FunctionBody<'_>, b: u32, d: u32, n_params: u32) -> Result<
     Ok(f)
 }
 
-/// Check that `wasm` is exactly what [`instrument`] makes of some valid module (BA-2b2-02).
-///
-/// Executors that rely on the in-module counters (the native w2c2 path has no fuel of its own)
-/// must not trust a module's `oxi_budget`/`oxi_depth` exports: a hand-made module can export
-/// them and never charge, or charge nothing for a loop. `verify` strips the instrumentation,
-/// validates the stripped module (so it cannot refer to the counters or the scratch locals) and
-/// re-instruments it: only a byte-identical result is accepted. Soundness rests on that equality,
-/// not on the stripper: anything accepted IS meter output.
-pub fn verify(wasm: &[u8]) -> Result<(), String> {
+/// Strip the meter's instrumentation from `wasm` (removing added globals, exports, locals, and
+/// inline sequences) without re-instrumenting. Used by [`verify`] and static size probes.
+pub fn strip(wasm: &[u8]) -> Result<Vec<u8>, String> {
     let p = parse(wasm).map_err(|e| e.message)?;
     let n = p.exports.len();
     let ng = p.imported_globals + p.globals.len() as u32;
@@ -733,9 +970,21 @@ pub fn verify(wasm: &[u8]) -> Result<(), String> {
     }
     let mut cs = CodeSection::new();
     for (body, n_params) in p.bodies.iter().zip(&p.params) {
-        cs.function(&strip_body(body, b, d, *n_params)?);
+        cs.function(&strip_body(body, b, d, p.imported_funcs, *n_params)?);
     }
-    let stripped = assemble(&p, &gs, &es, &cs);
+    Ok(assemble(&p, &gs, &es, &cs))
+}
+
+/// Check that `wasm` is exactly what [`instrument`] makes of some valid module (BA-2b2-02).
+///
+/// Executors that rely on the in-module counters (the native w2c2 path has no fuel of its own)
+/// must not trust a module's `oxi_budget`/`oxi_depth` exports: a hand-made module can export
+/// them and never charge, or charge nothing for a loop. `verify` strips the instrumentation,
+/// validates the stripped module (so it cannot refer to the counters or the scratch locals) and
+/// re-instruments it: only a byte-identical result is accepted. Soundness rests on that equality,
+/// not on the stripper: anything accepted IS meter output.
+pub fn verify(wasm: &[u8]) -> Result<(), String> {
+    let stripped = strip(wasm)?;
     crate::validate_for(&stripped, oxiscript_abi::target::Target::Server)
         .map_err(|e| format!("module without its counters is not valid Wasm: {e}"))?;
     let again = instrument(&stripped).map_err(|e| e.message)?;

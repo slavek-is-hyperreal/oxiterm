@@ -91,6 +91,18 @@ static int run_guarded(GuardedFn fn, void* ctx) {
     return 1;
 }
 
+/* Internal host maintenance entry (housekeeping): does not reset capability turn budgets. */
+static int run_guarded_internal(GuardedFn fn, void* ctx) {
+    g_guard = 1;
+    if (setjmp(g_jb) == 0) {
+        fn(ctx);
+        g_guard = 0;
+        return 0;
+    }
+    g_guard = 0;
+    return 1;
+}
+
 /* ------------------------------------------------------------------ signals */
 
 static void on_alarm(int sig) {
@@ -192,6 +204,7 @@ static int make_instance(void** out, int64_t init_budget, int attach_budget) {
         oxih_reset_budget(init_budget);
         oxih_set_depth_ptr(oxi_glue_depth_ptr(inst));
         oxih_reset_depth();
+        oxih_hk_init(oxi_glue_memory_pages(inst));
     } else {
         int64_t* bp = oxi_glue_budget_ptr(inst);
         int32_t* dp = oxi_glue_depth_ptr(inst);
@@ -226,6 +239,47 @@ typedef struct {
 static void do_deinit(void* p) {
     DeinitCtx* c = (DeinitCtx*)p;
     c->rc = oxi_glue_deinit_step(c->inst, c->step, &c->live);
+}
+
+typedef struct {
+    void* inst;
+    int op;
+    int32_t arg;
+    int32_t ret;
+} HkCtx;
+static void do_hk(void* p) {
+    HkCtx* h = (HkCtx*)p;
+    if (h->op == OXI_HK_STAT) {
+        h->ret = oxi_glue_collect_stat(h->inst, h->arg);
+    } else {
+        h->ret = oxi_glue_collect_step(h->inst, h->arg);
+    }
+}
+
+/* Incremental host-driven cycle collection between calls (BA-2b2-09), matching
+ * Runtime::maybe_collect_cycles. Returns 0 on success, 1 if a collector step trapped. */
+static int run_housekeeping(void* inst) {
+    int32_t arg = 0;
+    uint64_t fuel = 0;
+    int op;
+    if (!oxi_glue_has_collector(inst)) return 0;
+    op = oxih_hk_begin(oxi_glue_memory_pages(inst), &arg, &fuel);
+    while (op != OXI_HK_DONE) {
+        HkCtx hc;
+        uint64_t used;
+        hc.inst = inst;
+        hc.op = op;
+        hc.arg = arg;
+        hc.ret = 0;
+        oxih_reset_internal_budget(fuel);
+        oxih_reset_depth();
+        if (run_guarded_internal(do_hk, &hc)) {
+            return 1;
+        }
+        used = oxih_take_internal_fuel_used();
+        op = oxih_hk_step(hc.ret, used, oxi_glue_memory_pages(inst), &arg, &fuel);
+    }
+    return 0;
 }
 
 static void report_trap(void* inst) {
@@ -471,9 +525,17 @@ static int run_mode(int argc, char** argv) {
                 oxih_set_depth_ptr(NULL);
                 return 2;
             }
-            if (c.ty == OXI_VOID) oxih_t_void(name);
-            else oxih_t_ret(name, c.ty, c.bits);
-            if (opts.report_fuel) oxih_t_fuel(name, oxih_take_fuel_used());
+            {
+                uint64_t user_fuel = oxih_take_fuel_used();
+                if (run_housekeeping(inst)) {
+                    report_trap(inst);
+                    if (opts.report_fuel) oxih_t_fuel(name, user_fuel);
+                    goto done;
+                }
+                if (c.ty == OXI_VOID) oxih_t_void(name);
+                else oxih_t_ret(name, c.ty, c.bits);
+                if (opts.report_fuel) oxih_t_fuel(name, user_fuel);
+            }
         } else if (strcmp(argv[i], "--deinit") == 0) {
             did_deinit = 1;
         } else if (strcmp(argv[i], "--max-pages") == 0 || strcmp(argv[i], "--timeout-ms") == 0 || strcmp(argv[i], "--fuel") == 0 || strcmp(argv[i], "--max-fuel") == 0 || strcmp(argv[i], "--limits-mode") == 0) {

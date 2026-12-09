@@ -3707,6 +3707,7 @@ name = "oxiscript-native"
 version = "0.0.6"
 dependencies = [
  "oxiscript-abi",
+ "oxiscript-check",
  "oxiscript-lower",
  "oxiscript-native-host",
  "oxiscript-runtime",

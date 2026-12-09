@@ -290,10 +290,10 @@ exit(%out: i32):
     assert!(oxiscript_wasm::meter::verify(&raw).is_err(), "uninstrumented module accepted");
     assert!(oxiscript_wasm::meter::instrument(&wasm).is_err(), "instrumenting twice must be refused");
     let mut tampered = wasm.clone();
-    let lt = tampered
+    let sub = tampered
         .windows(3)
-        .position(|w| w[0] == 0x42 && w[1] > 1 && w[1] < 0x40 && w[2] == 0x53)
-        .expect("a charge");
-    tampered[lt + 1] -= 1;
+        .position(|w| w[0] == 0x42 && w[1] > 1 && w[1] < 0x40 && w[2] == 0x7d)
+        .expect("a charge subtraction");
+    tampered[sub + 1] -= 1;
     assert!(oxiscript_wasm::meter::verify(&tampered).is_err(), "edited block cost accepted");
 }

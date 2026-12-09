@@ -26,6 +26,7 @@ wasmparser = { version = "0.228", default-features = false, features = ["std", "
 sha2 = "0.11"
 
 [dev-dependencies]
+oxiscript-check = { path = "../oxiscript-check" }
 # debug_runtime (stale-object checks) in the differential tests needs this feature of the code generator
 oxiscript-wasm = { path = "../oxiscript-wasm", features = ["debug-runtime"] }
 # Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; tests only (hand-made modules of the BAD ACTOR tests).

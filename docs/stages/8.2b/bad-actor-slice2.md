@@ -23,7 +23,7 @@ unbounded CPU, to run past its `@limits`, or to make the D-48 unit count differ 
 | BA-2b2-06 | P2 | Native deinit gave its three steps `max(pump_fuel, fuel)` (30M by default); `Runtime::deinit` gives each the per-call budget. A graph released at deinit trapped on wasmi and finished natively. | fixed | `r_native_deinit_uses_the_per_call_budget` |
 | BA-2b2-07 | P3 | `oxi-native run --fuel 0` (or a value above `i64::MAX`, also `--max-fuel`) was accepted by the Rust CLI, which built the executable before the C driver refused the value. | fixed | `r_cli_rejects_out_of_range_fuel` |
 | BA-2b2-08 | P3 | The C driver's operator switch `--unlimited-fuel` without `--timeout-ms` had no wall clock; the runtime forces 60 s (`Limits::unlimited_wall_micros`). | fixed | `r_native_unlimited_fuel_keeps_a_wall_clock` (ignored by default: waits 60 s) |
-| BA-2b2-09 | P1 | After a successful call the runtime runs host housekeeping (drains the deferred destruction queue, steps the cycle collector; never charged to the guest). The native driver has none, so later guest calls pay for the queue themselves: after dropping a 25,000-node list a small call used 277,982 units natively against 2,862 on wasmi, and deinit ran out of fuel only natively. | **open** | `r_native_housekeeping_matches_the_runtime` (ignored, documented) |
+| BA-2b2-09 | P1 | After a successful call the runtime runs host housekeeping (drains the deferred destruction queue, steps the cycle collector; never charged to the guest). The native driver had none, so later guest calls paid for the queue themselves: after dropping a 25,000-node list a small call used 277,982 units natively against 2,862 on wasmi, and deinit ran out of fuel only natively. | fixed | `r_native_housekeeping_matches_the_runtime` |
 
 ## Fixes
 
@@ -58,17 +58,11 @@ unbounded CPU, to run past its `@limits`, or to make the D-48 unit count differ 
   * `--unlimited-fuel` without `--timeout-ms` gets 60 s.
 * **CLI** (`oxi-native`): `--fuel` and `--max-fuel` take `1..=i64::MAX`, checked before anything is built.
 
+* **Shared host housekeeping (BA-2b2-09).** `oxiscript_runtime::Housekeeping` extracts the incremental cycle-collection state machine (`drain_pending`, `GC_FUEL_PER_UNIT`, step escalation, cooldown, and backoff) so `oxiscript-runtime` and `oxiscript-native-host` execute the exact same logic, driven between `--call` turns in `oxihost.c` via `oxi_glue_collect_step` / `oxi_glue_collect_stat` on an internal housekeeping budget without affecting guest fuel.
+* **Local-register linear-region metering.** `meter.rs` now loads `oxi_budget` into a function-local `i64` (and caches `oxi_depth` / `oxi_depth + 1` in `i32` locals when a function makes >= 2 non-import calls or any non-import call inside a loop), subtracts exact segment costs without branches (`b -= cost`), and checks `b < 0` with a cold `unreachable` path only at loop headers, function exits, `memory.grow`, and entry traps (`global.set` / cold `depth >= 511`).
+
 ## Residual risks
 
-Read BA-2b2-09 first. The D-48 corpus test passes only because each of its cases makes a single call, so the headline
-claim of identical units on every engine does not yet hold across calls once a turn leaves deferred destruction.
-
-* **BA-2b2-09 (open, P1 for D-48).** The native driver needs the runtime's housekeeping policy
-  (`Runtime::maybe_collect_cycles`: `drain_pending`, step sizing, cooldown and backoff, `GC_FUEL_PER_UNIT`) run between
-  calls with the same budgets. Until then, per-call units can differ natively in any program whose turn leaves deferred
-  destruction or collector candidates, and a trap can move from one call to another. Results of programs that stay well
-  inside their budget are unaffected (the existing corpus differential passes). Porting the policy exactly is a design
-  task of its own (abi.md section 4), so it was not attempted in this round.
 * **BA-2b2-02 on wasmi (P2).** `oxiscript-runtime` still believes a module's own `oxi_budget` for reporting
   (`last_fuel_used`, pump accounting) and for its exhaustion. CPU stays bounded: wasmi's fuel is a backstop at 32x the
   budget (at least 100,000) and the wall clock stays. A hand-made module can therefore under-report its units, and run up
@@ -109,16 +103,18 @@ claim of identical units on every engine does not yet hold across calls once a t
 
 ## Static metering overhead (no benchmarks)
 
-`probe_static_metering_overhead` counts the instructions of the metering sequences in compiled OxiPerf workloads. The
-counts cover the whole linked module, runtime included. Block charges are 12 instructions each, bulk length charges 20
-(27 for `memory.grow`), depth guards 16.
+`probe_static_metering_overhead` measures the instruction counts of the metering sequences in compiled OxiPerf workloads (`oxiscript-rc` included). After moving to local-register linear-region metering (before vs after), static metering instructions drop from ~65–67% to ~56–59%, and `global.get` on `oxi_budget` / `oxi_depth` drops by ~7–9x (eliminated from hot loops without calls):
 
-| Workload | Instructions | Metering | Block charges | Bulk charges | Depth guards |
-|---|---|---|---|---|---|
-| awfy_mandelbrot | 80,122 | 52,028 (64.9%) | 3,424 | 51 | 620 |
-| awfy_sieve | 80,048 | 52,088 (65.1%) | 3,425 | 51 | 623 |
-| awfy_richards | 90,763 | 60,864 (67.1%) | 3,867 | 51 | 840 |
-| map_set | 91,984 | 60,264 (65.5%) | 3,981 | 51 | 717 |
+| Workload | Total ops (before -> after) | Program ops | Metering ops (before -> after) | Metering share (before -> after) |
+|---|---|---|---|---|
+| awfy_mandelbrot | 80,122 -> 63,467 | 28,088 | 52,028 -> 35,379 | 64.9% -> 55.7% |
+| awfy_sieve | 80,048 -> 63,446 | 27,954 | 52,088 -> 35,492 | 65.1% -> 55.9% |
+| awfy_bounce | 81,569 -> 64,838 | 28,343 | 53,220 -> 36,495 | 65.2% -> 56.3% |
+| awfy_list | 81,004 -> 64,554 | 27,966 | 53,032 -> 36,588 | 65.5% -> 56.7% |
+| awfy_richards | 90,582 -> 73,541 | 29,880 | 60,696 -> 43,661 | 67.0% -> 59.4% |
+| sort | 81,510 -> 64,733 | 28,464 | 53,040 -> 36,269 | 65.1% -> 56.0% |
+| map_set | 91,984 -> 73,722 | 31,714 | 60,264 -> 42,008 | 65.5% -> 57.0% |
+| lib_stackblur | *(not in pre-patch probe)* -> 75,729 | 32,823 | *-> 42,906* | *-> 56.7%* |
 
 * **Code size.** The instrumented code is about 2.9 times the uninstrumented instructions. That is a code-size and
   compile-time cost for w2c2/C, and it was not measured here; the dynamic cost needs OxiPerf.

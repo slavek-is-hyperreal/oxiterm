@@ -35,6 +35,7 @@ use crate::capability::{CallbackEvent, CapabilityProvider, Grants, InstanceCtx, 
 use crate::error::{Error, Result, TrapCause, TrapInfo};
 use crate::handle::{mix, HandleTable};
 use crate::host::{make_import, CapSlot, Data, HostTrap};
+use crate::housekeeping::{HkOp, Housekeeping, GC_STEP_FUEL_BASE};
 use crate::limits::{LimitNotice, Limits, LimitsPolicy};
 use crate::load::{self, val_ty};
 use oxiscript_abi::exports;
@@ -326,18 +327,7 @@ struct Instance {
     /// host->guest turns (`call_export`, `tick`, `pump`) so cyclic garbage
     /// cannot accumulate unboundedly in long-running instances without stalling
     /// steady-state turns.
-    /// Pages at the last housekeeping pass (growth trigger).
-    last_gc_pages: usize,
-    /// A step returned `STEP_MORE` / escalation pending: continue next turn.
-    hk_active: bool,
-    /// Work units of the next housekeeping step (grows while only over-budget
-    /// candidates remain).
-    hk_units: u32,
-    /// Turns to wait before trying again after a step at the cap left candidates
-    /// that are still too big.
-    hk_cooldown: u32,
-    /// Next cooldown length: doubles while passes find nothing they can collect.
-    hk_backoff: u32,
+    hk: Housekeeping,
     /// Housekeeping accounting (see [`Runtime::collector_stats`]).
     gc_stats: CollectorStats,
     /// Closure pointers the host dropped, waiting for `oxi_release`.
@@ -374,27 +364,6 @@ pub struct CollectStep {
     /// Fuel the step used.
     pub fuel_used: u64,
 }
-
-/// Fuel the host assumes one collector work unit (an edge visit) may cost, in the
-/// worst case of the linked runtime including its debug flavour; measured in
-/// `oxiscript-lower/tests/fixes_link2.rs` with a safety factor (docs section 4).
-pub const GC_FUEL_PER_UNIT: u64 = 500;
-/// Fixed fuel added to every collector call (entry, stat queries).
-const GC_STEP_FUEL_BASE: u64 = 10_000;
-/// Smallest / first step size in work units.
-const GC_UNITS_MIN: u32 = 4096;
-/// Turns to leave over-budget candidates alone after a full-budget step failed.
-const GC_COOLDOWN_TURNS: u32 = 64;
-const GC_COOLDOWN_MAX: u32 = 1024;
-/// Steps of one housekeeping turn (the fuel budget usually ends it sooner).
-const GC_MAX_STEPS_PER_TURN: u32 = 64;
-/// The fuel limit of a step is a backstop this many times the planned `units * GC_FUEL_PER_UNIT`.
-const GC_BACKSTOP_FACTOR: u64 = 4;
-/// Linear-memory growth (pages) since the last pass that triggers a pass.
-const GC_PAGE_GROWTH: usize = 4;
-const STAT_PENDING: u32 = 0;
-const STAT_CANDIDATES: u32 = 1;
-const STAT_GC_WANTED: u32 = 5;
 
 /// Counters from one [`Runtime::pump`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -678,11 +647,7 @@ impl Instance {
             poisoned: false,
             last_fuel_used: 0,
             dropped_events: 0,
-            last_gc_pages: init_pages,
-            hk_active: false,
-            hk_units: GC_UNITS_MIN,
-            hk_cooldown: 0,
-            hk_backoff: GC_COOLDOWN_TURNS,
+            hk: Housekeeping::new(init_pages),
             gc_stats: CollectorStats::default(),
             pending_releases: std::collections::VecDeque::new(),
             pending_events: std::collections::VecDeque::new(),
@@ -1174,7 +1139,7 @@ impl Runtime {
         };
         // The unit bound is the real limit; fuel is a backstop with a wide margin so a
         // step is never cut off half-way (that would leave the collector mid-trial).
-        let fuel = u64::from(units).saturating_mul(GC_FUEL_PER_UNIT).saturating_mul(GC_BACKSTOP_FACTOR) + GC_STEP_FUEL_BASE;
+        let fuel = Housekeeping::step_fuel_budget(units);
         let (res, used) = self.inst.invoke_internal_args(f, &[Val::I32(units as i32)], fuel)?;
         let bits = match res.first() {
             Some(Val::I32(n)) => *n as u32,
@@ -1216,43 +1181,10 @@ impl Runtime {
         })
     }
 
-    /// BA-P2b-01: drain the deferred destruction queue with collector steps (a step drains before
-    /// it examines candidates) until it is empty or `budget` is spent. Steps are sized to the queue
-    /// (`max(64, pending)` units, doubling while objects remain, at most `cap_units`), so a small
-    /// queue does not turn into a full-budget collection pass below the collector's threshold.
-    /// Returns the fuel used. Charged to housekeeping, never to the guest call.
-    fn drain_pending(&mut self, stat_f: Func, budget: u64, cap_units: u32) -> Result<u64> {
-        let mut spent = 0u64;
-        let mut pending = self.collect_stat(stat_f, STAT_PENDING)?;
-        let mut units = pending.max(64);
-        while pending > 0 {
-            let left_units = u32::try_from(budget.saturating_sub(spent) / GC_FUEL_PER_UNIT).unwrap_or(u32::MAX);
-            if left_units < 64 {
-                break;
-            }
-            let Some(r) = self.collect_step(units.min(left_units).min(cap_units))? else { break };
-            spent = spent.saturating_add(r.fuel_used);
-            pending = self.collect_stat(stat_f, STAT_PENDING)?;
-            units = units.saturating_mul(2);
-        }
-        Ok(spent)
-    }
-
-    /// Incremental cycle collection between host turns (BL08, reworked for BL2-02 and
-    /// BL2-03; `docs/oxiscript/abi.md` section 4).
+    /// Incremental cycle collection between host turns (BL08, reworked for BL2-02,
+    /// BL2-03, and BA-2b2-09; `docs/oxiscript/abi.md` section 4).
     ///
-    /// After a successful turn the host looks at the collector's candidate buffer. It
-    /// collects when the buffer reached the collector's threshold, when memory grew
-    /// since the last pass, or under memory pressure; and it keeps going on the
-    /// following turns while a step reports more work. Every step is bounded by work
-    /// units (visits, so edges count), a pass by the housekeeping budget
-    /// `pump_fuel.max(fuel_per_call)`, and nothing in it is charged to the guest call
-    /// that just returned. A candidate whose subgraph exceeds the step budget is
-    /// retried with 4x bigger steps (up to the budget), then left alone for 64 turns.
-    /// The pass never runs the unbounded `oxi_collect_cycles`, so it cannot run out
-    /// of fuel half-way through a trial. Before all of this, a turn that left deferred
-    /// destruction in the queue has it drained with steps sized to the queue, from the same budget,
-    /// so the next guest call does not pay for it (BA-P2b-01).
+    /// Uses [`Housekeeping`] shared with `oxiscript-native-host`.
     fn maybe_collect_cycles(&mut self) -> Result<()> {
         if self.inst.poisoned {
             return Ok(());
@@ -1260,91 +1192,19 @@ impl Runtime {
         let (Some(_), Some(stat_f)) = (self.opt_func(exports::COLLECT_STEP), self.opt_func(exports::COLLECT_STAT)) else {
             return Ok(());
         };
-        let pages = self.memory_pages();
-        let max_pages = self.limits().max_memory_pages as usize;
-        let mem_pressure = max_pages > 0 && pages * 2 >= max_pages;
-        let grown = pages > self.inst.last_gc_pages.saturating_add(GC_PAGE_GROWTH);
-        let budget = match self.limits().gc_budget_fuel {
-            0 => self.limits().pump_fuel.max(self.limits().fuel_per_call),
-            b => b,
-        };
-        let cap_units = u32::try_from(budget / GC_FUEL_PER_UNIT).unwrap_or(u32::MAX).max(GC_UNITS_MIN);
-        // BA-P2b-01 (8.Perf.2b): deferred destruction the turn left in the queue is paid for
-        // here, by housekeeping, not by the next guest call. How much of the queue a call drains
-        // itself depends on how many `release` calls it makes, which the optimiser changes; left
-        // to the next call, opt 1 could run out of fuel in a call where opt 0 does not. Steps sized
-        // to the queue until it is empty; this phase leaves the collection policy below (cooldown,
-        // backoff, step size) alone and only shares its budget.
-        let mut spent = self.drain_pending(stat_f, budget, cap_units)?;
-        if self.inst.hk_cooldown > 0 {
-            self.inst.hk_cooldown -= 1;
-            if !(grown || mem_pressure) {
-                return Ok(());
-            }
-        }
-        if !self.inst.hk_active {
-            let wanted = self.collect_stat(stat_f, STAT_GC_WANTED)? != 0;
-            if !wanted {
-                if !(grown || mem_pressure) {
-                    return Ok(());
+        let limits = Arc::clone(&self.inst.store.data().cfg);
+        let mut next = self.inst.hk.begin_turn(self.memory_pages(), &limits);
+        while let Some(op) = next {
+            let (ret, used) = match op {
+                HkOp::Stat { key, .. } => (self.collect_stat(stat_f, key)? as i32, 0),
+                HkOp::Step { units, .. } => {
+                    let Some(r) = self.collect_step(units)? else { break };
+                    let bits = i32::from(r.more) | (i32::from(r.deferred) << 1);
+                    (bits, r.fuel_used)
                 }
-                // Growth or pressure without a full candidate buffer: only worth a pass
-                // if there is something to examine or reclaim.
-                let cands = self.collect_stat(stat_f, STAT_CANDIDATES)?;
-                let pending = self.collect_stat(stat_f, STAT_PENDING)?;
-                if cands == 0 && pending == 0 {
-                    self.inst.last_gc_pages = pages;
-                    return Ok(());
-                }
-            }
+            };
+            next = self.inst.hk.advance(ret, used, self.memory_pages());
         }
-        self.inst.hk_active = false;
-        let mut cands = self.collect_stat(stat_f, STAT_CANDIDATES)?;
-        let mut productive = false;
-        for _round in 0..GC_MAX_STEPS_PER_TURN {
-            let left_units = u32::try_from(budget.saturating_sub(spent) / GC_FUEL_PER_UNIT).unwrap_or(u32::MAX);
-            if left_units < 64 {
-                // budget spent: resume next turn
-                self.inst.hk_active = true;
-                break;
-            }
-            let units = self.inst.hk_units.min(left_units).min(cap_units);
-            let Some(r) = self.collect_step(units)? else { break };
-            spent = spent.saturating_add(r.fuel_used);
-            let now = self.collect_stat(stat_f, STAT_CANDIDATES)?;
-            let shrank = now < cands;
-            cands = now;
-            productive |= shrank;
-            if r.more || r.deferred {
-                // A step that burned most of its budget without shrinking the candidate
-                // buffer hit a candidate (graph) bigger than the step: retry with 4x bigger
-                // steps instead of aborting candidate after candidate at the same size.
-                let burned = r.fuel_used >= u64::from(units) * GC_FUEL_PER_UNIT / 2;
-                if (!shrank && burned) || (r.deferred && !r.more) {
-                    if units >= cap_units {
-                        // even a full-budget step cannot take these candidates: leave them to
-                        // out-of-memory recovery / `collect_cycles`, back off
-                        self.inst.hk_cooldown = self.inst.hk_backoff;
-                        self.inst.hk_backoff = (self.inst.hk_backoff.saturating_mul(2)).min(GC_COOLDOWN_MAX);
-                        self.inst.hk_units = GC_UNITS_MIN;
-                        break;
-                    }
-                    self.inst.hk_units = units.saturating_mul(4).min(cap_units);
-                    if r.deferred && !r.more {
-                        self.inst.hk_active = true; // retry bigger next turn
-                        break;
-                    }
-                }
-                continue;
-            }
-            // idle: nothing left to examine
-            self.inst.hk_units = GC_UNITS_MIN;
-            break;
-        }
-        if productive {
-            self.inst.hk_backoff = GC_COOLDOWN_TURNS;
-        }
-        self.inst.last_gc_pages = self.memory_pages();
         Ok(())
     }
 
@@ -1366,7 +1226,7 @@ impl Runtime {
             Some(Val::I32(n)) => *n,
             _ => 0,
         };
-        self.inst.last_gc_pages = self.memory_pages();
+        self.inst.hk.set_last_gc_pages(self.memory_pages());
         Ok(n)
     }
 

@@ -52,6 +52,15 @@ void oxih_reset_depth(void);
 uint64_t oxih_take_fuel_used(void);
 void oxih_set_report_fuel(int enable);
 void oxih_t_fuel(const char* what, uint64_t used);
+/* Housekeeping state machine (BA-2b2-09). */
+#define OXI_HK_DONE 0
+#define OXI_HK_STAT 1
+#define OXI_HK_STEP 2
+void oxih_hk_init(uint32_t init_pages);
+int oxih_hk_begin(uint32_t pages, int32_t* out_arg, uint64_t* out_fuel);
+int oxih_hk_step(int32_t ret, uint64_t fuel_used, uint32_t pages, int32_t* out_arg, uint64_t* out_fuel);
+void oxih_reset_internal_budget(uint64_t budget);
+uint64_t oxih_take_internal_fuel_used(void);
 int oxih_resolve_limits(
     uint8_t req_has_fuel, uint64_t req_fuel,
     uint8_t req_has_pump, uint64_t req_pump,
@@ -95,5 +104,9 @@ int oxi_glue_call(void* inst, const char* name, const OxiArg* args, uint32_t nar
 /* Deinit sequence of Runtime::deinit, one guest entry per step: 0 oxi_deinit, 1 oxi_collect_cycles,
  * 2 oxi_live_objects (result in *live). Returns 1 when the module does not export the function. */
 int oxi_glue_deinit_step(void* inst, int step, int32_t* live);
+/* Optional incremental cycle collector exports (`oxi_collect_step`, `oxi_collect_stat`). */
+int oxi_glue_has_collector(void* inst);
+int32_t oxi_glue_collect_step(void* inst, int32_t units);
+int32_t oxi_glue_collect_stat(void* inst, int32_t key);
 
 #endif

@@ -240,11 +240,9 @@ fn r_native_refuses_forged_fuel_counters() {
     assert!(n.is_none(), "native build accepted a hand-made oxi_budget export: {n:?}");
 
     let genuine = metered(&Wat { user: SPIN, ..Wat::default() });
-    // edit the first block cost: `i64.const 1; i64.lt_s` ... `i64.const 1; i64.sub` -> 0 (a free loop)
+    // edit the loop body subtraction: `i64.const 1; i64.sub` -> 0 (a free loop)
     let mut tampered = genuine.clone();
-    let lt = tampered.windows(3).position(|w| w == [0x42, 0x01, 0x53]).expect("a cost-1 charge");
-    tampered[lt + 1] = 0;
-    let sub = lt + tampered[lt..].windows(3).position(|w| w == [0x42, 0x01, 0x7d]).expect("its subtraction");
+    let sub = tampered.windows(3).position(|w| w == [0x42, 0x01, 0x7d]).expect("a cost-1 subtraction");
     tampered[sub + 1] = 0;
     assert_ne!(tampered, genuine);
     let n = native_outcome(&tc, &tampered, &Script { timeout_ms: 3000, ..s.clone() }, "tampered");
@@ -367,14 +365,10 @@ fn r_native_deinit_uses_the_per_call_budget() {
     assert!(r.last().is_some_and(|l| l == "trap OXS-E0420 out_of_fuel"), "deinit must run out of the per-call budget: {r:?}");
 }
 
-/// BA-2b2-09 (P1, open): after a successful call the runtime runs host housekeeping (drains the
-/// deferred destruction queue and steps the cycle collector, `Runtime::maybe_collect_cycles`,
-/// charged to housekeeping, never to the guest). The native driver has none, so the next guest
-/// calls pay for the queue themselves: a later call used 277,982 units natively against 2,862 on
-/// wasmi, and deinit ran out of fuel only natively. Fix: the same policy in the native driver
-/// (documented residual in bad-actor-slice2.md).
+/// BA-2b2-09 (P1, fixed): after a successful call the native driver runs the same shared host
+/// housekeeping state machine (`oxiscript_runtime::Housekeeping`: drains deferred destruction and
+/// steps the cycle collector between calls, never charged to the guest).
 #[test]
-#[ignore = "BA-2b2-09 open: the native driver has no host housekeeping (Runtime::maybe_collect_cycles) yet"]
 fn r_native_housekeeping_matches_the_runtime() {
     let Some(tc) = toolchain() else { return };
     let wasm = compile(LIST);
@@ -471,19 +465,23 @@ fn probe_at_the_limit_units_are_exact() {
     }
 }
 
-/// Static size of the metering (not a benchmark): the share of instructions that are charge
-/// sequences (12 each), depth guards (16 each) and bulk length charges (20 each) in compiled
-/// OxiPerf workloads. Printed for the report; asserts only that the counters were found.
+/// Static size of the metering (not a benchmark): compares instrumented vs `meter::strip`
+/// instruction counts across compiled OxiPerf workloads (including `lib_stackblur`).
 #[test]
 fn probe_static_metering_overhead() {
     use wasmparser::{Operator, Parser, Payload};
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../bench/oxiperf/suites");
-    for id in ["awfy_mandelbrot", "awfy_sieve", "awfy_bounce", "awfy_list", "awfy_richards", "sort", "map_set"] {
-        let Ok(src) = std::fs::read_to_string(root.join(id).join("main.oxs")) else { continue };
-        let wasm = compile(&src);
+    let std_prev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../std-preview");
+    let count_ops = |bytes: &[u8]| -> (usize, usize, usize, usize, usize, usize, usize) {
         let (mut budget, mut depth) = (u32::MAX, u32::MAX);
-        let mut ops: Vec<Operator<'_>> = Vec::new();
-        for p in Parser::new(0).parse_all(&wasm) {
+        let mut total = 0usize;
+        let mut budget_gets = 0usize;
+        let mut budget_sets = 0usize;
+        let mut depth_gets = 0usize;
+        let mut depth_sets = 0usize;
+        let mut bulk = 0usize;
+        let mut calls = 0usize;
+        for p in Parser::new(0).parse_all(bytes) {
             match p.unwrap() {
                 Payload::ExportSection(r) => {
                     for e in r {
@@ -498,28 +496,42 @@ fn probe_static_metering_overhead() {
                 Payload::CodeSectionEntry(b) => {
                     let mut rd = b.get_operators_reader().unwrap();
                     while !rd.eof() {
-                        ops.push(rd.read().unwrap());
+                        let op = rd.read().unwrap();
+                        total += 1;
+                        match op {
+                            Operator::GlobalGet { global_index } if global_index == budget => budget_gets += 1,
+                            Operator::GlobalSet { global_index } if global_index == budget => budget_sets += 1,
+                            Operator::GlobalGet { global_index } if global_index == depth => depth_gets += 1,
+                            Operator::GlobalSet { global_index } if global_index == depth => depth_sets += 1,
+                            Operator::MemoryCopy { .. } | Operator::MemoryFill { .. } | Operator::MemoryInit { .. } | Operator::MemoryGrow { .. } => bulk += 1,
+                            Operator::Call { .. } | Operator::CallIndirect { .. } => calls += 1,
+                            _ => {}
+                        }
                     }
                 }
                 _ => {}
             }
         }
-        assert!(budget != u32::MAX && depth != u32::MAX, "{id}: counters missing");
-        let charges = ops.iter().filter(|o| matches!(o, Operator::GlobalGet { global_index } if *global_index == budget)).count();
-        let guards = ops.iter().filter(|o| matches!(o, Operator::GlobalGet { global_index } if *global_index == depth)).count();
-        // a block charge has 2 `global.get B` (12 instructions), a bulk length charge 2 (20), a guard 3 `global.get D` (16)
-        let bulk = ops.iter().filter(|o| matches!(o, Operator::MemoryCopy { .. } | Operator::MemoryFill { .. } | Operator::MemoryInit { .. } | Operator::MemoryGrow { .. })).count();
-        let blocks = charges / 2 - bulk;
-        let meter_ops = blocks * 12 + bulk * 20 + guards / 3 * 16;
-        // instructions that were free in cost table v1 and cost 1 in v2 (part of them are the meter's own)
-        let newly_charged = ops.iter().filter(|o| matches!(o, Operator::LocalSet { .. } | Operator::LocalTee { .. } | Operator::Drop | Operator::Nop)).count() - bulk;
-        eprintln!("{id}: {newly_charged} local.set/local.tee/drop/nop outside the meter's sequences ({:.1}% of program instructions)", 100.0 * newly_charged as f64 / (ops.len() - meter_ops) as f64);
+        (total, budget_gets, budget_sets, depth_gets, depth_sets, bulk, calls)
+    };
+    for id in ["awfy_mandelbrot", "awfy_sieve", "awfy_bounce", "awfy_list", "awfy_richards", "sort", "map_set", "lib_stackblur"] {
+        let Ok(src) = std::fs::read_to_string(root.join(id).join("main.oxs")) else { continue };
+        let wasm = if let Some(port) = id.strip_prefix("lib_") {
+            let Ok(psrc) = std::fs::read_to_string(std_prev.join(port).join(format!("{port}.oxs"))) else { continue };
+            let mut loader = oxiscript_check::MapLoader([(port.to_string(), psrc)].into_iter().collect());
+            oxiscript_lower::compile_program("main", &src, &mut loader, &oxiscript_native_host::provided_interfaces(), &oxiscript_lower::Options::default()).unwrap().wasm
+        } else {
+            compile(&src)
+        };
+        oxiscript_wasm::meter::verify(&wasm).unwrap_or_else(|e| panic!("{id}: verify failed: {e}"));
+        let stripped = oxiscript_wasm::meter::strip(&wasm).unwrap();
+        let (inst_ops, b_gets, b_sets, d_gets, d_sets, bulk, calls) = count_ops(&wasm);
+        let (prog_ops, _, _, _, _, _, _) = count_ops(&stripped);
+        let meter_ops = inst_ops - prog_ops;
         eprintln!(
-            "{id}: {} instructions, {} of them metering ({:.1}%): {blocks} block charges, {bulk} bulk length charges, {} depth guards",
-            ops.len(),
-            meter_ops,
-            100.0 * meter_ops as f64 / ops.len() as f64,
-            guards / 3
+            "{id}: total={inst_ops} prog={prog_ops} meter={meter_ops} ({:.1}%, {:.2}x size): global.get/set(budget)={b_gets}/{b_sets}, global.get/set(depth)={d_gets}/{d_sets}, bulk={bulk}, calls={calls}",
+            100.0 * meter_ops as f64 / inst_ops as f64,
+            inst_ops as f64 / prog_ops as f64,
         );
     }
 }

@@ -41,7 +41,7 @@ use oxiscript_runtime::caps::log::{sanitize, LogLimits, LogLine};
 use oxiscript_runtime::caps::state::{StateLimits, StateProvider, StateStore};
 use oxiscript_runtime::capability::InstanceCtx;
 use oxiscript_runtime::{
-    decide, Capability, CapabilityProvider, HandleTable, HostError, Limits, LimitsPolicy, PolicyMode, TrapCause, Value,
+    decide, Capability, CapabilityProvider, HandleTable, HkOp, HostError, Housekeeping, Limits, LimitsPolicy, PolicyMode, TrapCause, Value,
 };
 use std::cell::RefCell;
 use std::ffi::{c_char, c_int, CStr};
@@ -240,6 +240,8 @@ struct HostState {
     pending: Option<TrapCause>,
     budget_ptr: *mut i64,
     start_budget: u64,
+    hk_start_budget: u64,
+    hk: Option<Housekeeping>,
     depth_ptr: *mut i32,
     // keeps the providers alive (the state store lives behind them)
     _providers: Vec<Arc<dyn CapabilityProvider>>,
@@ -324,6 +326,8 @@ pub unsafe extern "C" fn oxih_open(
                 pending: None,
                 budget_ptr: std::ptr::null_mut(),
                 start_budget: 0,
+                hk_start_budget: 0,
+                hk: None,
                 depth_ptr: std::ptr::null_mut(),
                 _providers: providers,
             });
@@ -792,6 +796,115 @@ pub extern "C" fn oxih_take_fuel_used() -> u64 {
                     st.start_budget
                 } else {
                     st.start_budget.saturating_sub(rem as u64)
+                }
+            }
+        })
+        .unwrap_or(0)
+    })
+}
+
+pub const OXI_HK_DONE: c_int = 0;
+pub const OXI_HK_STAT: c_int = 1;
+pub const OXI_HK_STEP: c_int = 2;
+
+fn encode_hk_op(op: Option<HkOp>, out_arg: *mut i32, out_fuel: *mut u64) -> c_int {
+    match op {
+        None => OXI_HK_DONE,
+        Some(HkOp::Stat { key, fuel_budget }) => {
+            if !out_arg.is_null() {
+                // SAFETY: caller passes valid out pointers.
+                unsafe { *out_arg = key as i32 };
+            }
+            if !out_fuel.is_null() {
+                unsafe { *out_fuel = fuel_budget };
+            }
+            OXI_HK_STAT
+        }
+        Some(HkOp::Step { units, fuel_budget }) => {
+            if !out_arg.is_null() {
+                unsafe { *out_arg = units as i32 };
+            }
+            if !out_fuel.is_null() {
+                unsafe { *out_fuel = fuel_budget };
+            }
+            OXI_HK_STEP
+        }
+    }
+}
+
+/// Initialize per-instance housekeeping state (`BA-2b2-09`) with the pre-init memory page count.
+#[no_mangle]
+pub extern "C" fn oxih_hk_init(init_pages: u32) {
+    guard((), || {
+        with_state(|st| {
+            st.hk = Some(Housekeeping::new(init_pages as usize));
+        });
+    });
+}
+
+/// Begin one housekeeping turn after a successful guest export call.
+#[no_mangle]
+pub unsafe extern "C" fn oxih_hk_begin(pages: u32, out_arg: *mut i32, out_fuel: *mut u64) -> c_int {
+    guard(OXI_HK_DONE, || {
+        with_state(|st| {
+            let lim = st.limits.clone();
+            let op = st.hk.as_mut().and_then(|hk| hk.begin_turn(pages as usize, &lim));
+            encode_hk_op(op, out_arg, out_fuel)
+        })
+        .unwrap_or(OXI_HK_DONE)
+    })
+}
+
+/// Advance the housekeeping turn with the result `(ret, fuel_used)` of the previous op.
+#[no_mangle]
+pub unsafe extern "C" fn oxih_hk_step(
+    ret: i32,
+    fuel_used: u64,
+    pages: u32,
+    out_arg: *mut i32,
+    out_fuel: *mut u64,
+) -> c_int {
+    guard(OXI_HK_DONE, || {
+        with_state(|st| {
+            let op = st
+                .hk
+                .as_mut()
+                .and_then(|hk| hk.advance(ret, fuel_used, pages as usize));
+            encode_hk_op(op, out_arg, out_fuel)
+        })
+        .unwrap_or(OXI_HK_DONE)
+    })
+}
+
+/// Set `oxi_budget` for an internal housekeeping guest entry without touching `start_budget`.
+#[no_mangle]
+pub extern "C" fn oxih_reset_internal_budget(budget: u64) {
+    guard((), || {
+        with_state(|st| {
+            let clamped = i64::try_from(budget).unwrap_or(i64::MAX).max(0);
+            st.hk_start_budget = clamped as u64;
+            if !st.budget_ptr.is_null() {
+                // SAFETY: `budget_ptr` points to the live `oxi_budget` global for this instance.
+                unsafe { *st.budget_ptr = clamped };
+            }
+        });
+    });
+}
+
+/// Read the fuel consumed by the last internal housekeeping call (`oxih_reset_internal_budget`).
+#[no_mangle]
+pub extern "C" fn oxih_take_internal_fuel_used() -> u64 {
+    guard(0, || {
+        with_state(|st| {
+            if st.budget_ptr.is_null() {
+                0
+            } else {
+                // SAFETY: `budget_ptr` points to the live `oxi_budget` global for this instance.
+                let rem = unsafe { *st.budget_ptr };
+                if rem < 0 {
+                    st.hk_start_budget
+                } else {
+                    st.hk_start_budget.saturating_sub(rem as u64)
                 }
             }
         })

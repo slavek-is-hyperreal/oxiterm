@@ -285,6 +285,8 @@ typedef void wasmModuleInstance;
     let deinit_sym = format!("m3_oxiExport{}", glue::mangle("oxi_deinit"));
     let collect_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_cycles"));
     let live_sym = format!("m3_oxiExport{}", glue::mangle("oxi_live_objects"));
+    let collect_step_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_step"));
+    let collect_stat_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_stat"));
     let spin_sym = format!("m3_oxiExport{}", glue::mangle("spin"));
     let rec_sym = format!("m3_oxiExport{}", glue::mangle("rec"));
 
@@ -295,7 +297,7 @@ typedef void wasmModuleInstance;
 #ifndef MOCK_OXI_H
 #define MOCK_OXI_H
 #include "w2c2_base.h"
-typedef struct m3_oxiInstance {{ wasmMemory* m0; U32 tk; U64 budget; U32 depth; }} m3_oxiInstance;
+typedef struct m3_oxiInstance {{ wasmMemory* m0; U32 tk; U64 budget; U32 depth; U32 pending; }} m3_oxiInstance;
 static inline void m3_oxiInstantiate(m3_oxiInstance* i, void* env) {{
     (void)env;
     i->m0 = (wasmMemory*)calloc(1, sizeof(wasmMemory));
@@ -306,6 +308,7 @@ static inline void m3_oxiInstantiate(m3_oxiInstance* i, void* env) {{
     i->tk = 0;
     i->budget = 0;
     i->depth = 0;
+    i->pending = 0;
 }}
 static inline void m3_oxiFreeInstance(m3_oxiInstance* i) {{
     if (i->m0) {{ free(i->m0->data); free(i->m0); }}
@@ -320,7 +323,19 @@ static inline void {init_sym}(m3_oxiInstance* i) {{
 }}
 static inline void {deinit_sym}(m3_oxiInstance* i) {{ (void)i; }}
 static inline U32 {collect_sym}(m3_oxiInstance* i) {{ (void)i; return 0; }}
-static inline U32 {live_sym}(m3_oxiInstance* i) {{ (void)i; return 0; }}
+static inline U32 {live_sym}(m3_oxiInstance* i) {{ return i->pending; }}
+static inline U32 {collect_step_sym}(m3_oxiInstance* i, U32 units) {{
+    int64_t* b = (int64_t*)&i->budget;
+    int64_t cost = (int64_t)units * 10;
+    if (*b < cost) {{ *b = -1; trap(trapUnreachable); }}
+    *b -= cost;
+    i->pending = 0;
+    return 0;
+}}
+static inline U32 {collect_stat_sym}(m3_oxiInstance* i, U32 key) {{
+    if (key == 0) return i->pending;
+    return 0;
+}}
 static inline U32 {spin_sym}(m3_oxiInstance* i) {{
     int64_t* b = (int64_t*)&i->budget;
     while (1) {{
@@ -333,7 +348,7 @@ static inline U32 {rec_sym}(m3_oxiInstance* i, U32 n) {{
     int32_t* d = (int32_t*)&i->depth;
     if (*b < 3) {{ *b = -1; trap(trapUnreachable); }}
     *b -= 3;
-    if ((int32_t)n <= 0) return 0;
+    if ((int32_t)n <= 0) {{ i->pending = 50; return 0; }}
     if ((uint32_t)*d >= 511u) {{ *d = -1; trap(trapUnreachable); }}
     *d += 1;
     {{ U32 r = {rec_sym}(i, n - 1); *d -= 1; return r + 1; }}
