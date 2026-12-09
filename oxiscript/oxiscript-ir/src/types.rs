@@ -308,11 +308,21 @@ impl Func {
 pub struct Block {
     pub label: String,
     /// Block parameters (SSA phi replacement). Arguments passed to them are
-    /// *owned* (consumed) when the type is managed.
+    /// *owned* (consumed) when the type is managed, unless the corresponding
+    /// entry in [`Self::borrowed`] is `true` (a borrowed block parameter / cursor).
     pub params: Vec<ValueId>,
+    /// Parallel to [`Self::params`]: `true` when the block parameter is `borrow`.
+    pub borrowed: Vec<bool>,
     pub insts: Vec<Inst>,
     pub term: Terminator,
     pub term_loc: Option<Loc>,
+}
+
+impl Block {
+    /// Whether block parameter `idx` is borrowed (`borrow`) rather than owned.
+    pub fn is_param_borrowed(&self, idx: usize) -> bool {
+        self.borrowed.get(idx).copied().unwrap_or(false)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

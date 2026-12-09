@@ -50,6 +50,7 @@ impl Fb {
         self.f.blocks.push(Block {
             label: format!("{hint}{}", id.0),
             params: Vec::new(),
+            borrowed: Vec::new(),
             insts: Vec::new(),
             term: Terminator::Trap(oxiscript_ir::TrapKind::Unreachable),
             term_loc: None,
@@ -59,7 +60,9 @@ impl Fb {
 
     pub fn block_param(&mut self, b: BlockId, hint: &str, ty: It) -> ValueId {
         let v = self.value(hint, ty);
-        self.f.blocks[b.0 as usize].params.push(v);
+        let blk = &mut self.f.blocks[b.0 as usize];
+        blk.params.push(v);
+        blk.borrowed.push(false);
         v
     }
 
