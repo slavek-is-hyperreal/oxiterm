@@ -108,3 +108,8 @@ Notice that beyond `awfy_list`, cursors also reduced static RC instructions in `
 - **Function-return / interprocedural borrowed results** (`Result` or return values borrowed from a parameter): `8.Perf.2d` covers loop/join `borrow` *block parameters* (cursors); returning a borrowed reference remains an owned `ret` with `retain` on the callee side.
 - **`array.pop` / `setfield`-returning patterns in `tree`**: `tree` still traverses recursively/mutably rather than read-only cursor loops (`4/5`), as expected.
 - **Native `w2c2` runtime execution in `bad_actor_perf2d` (supervisor env restriction)** and **wall-clock benchmarks (`oxiperf`)**: supervisor command policy denied passing `OXI_W2C2_SRC=... OXI_REQUIRE_W2C2=1 OXI_NATIVE_HOST_LIB=...`, so `bad_actor_perf2d` compiled cleanly and skipped native `w2c2` runs; benchmarks were omitted as requested.
+
+## 8. BAD ACTOR
+
+See [bad-actor-perf2d.md](bad-actor-perf2d.md). One P0 fixed: inference passed a cursor uncounted as a borrowed argument to a call that could drop the walked structure (use-after-free in the callee; `awfy_richards::Scheduler.schedule` had this shape, so most of richards' gain in the table above is gone: richards opt 1 is now 54/72 and `run(1)` 115.9M fuel). Also fixed: the model now rejects any uncounted load passed to such a call (P1), and inference is no longer cubic in the number of rejected loops (P2). `awfy_list`, `awfy_havlak` and `awfy_deltablue` keep every cursor listed above; the `awfy_list` gain is shown to be retain/release elision by counting executed RC instructions (91,885 -> 8,449 per `run(1)`).
+
