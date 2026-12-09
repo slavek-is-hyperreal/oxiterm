@@ -218,6 +218,8 @@ const p = { x: 1.0, y: 2.0 };
   * `std/regex`: linear-time Thompson NFA + Pike VM regular expressions over UTF-8 code points with byte-offset `Match`/`Captures` spans, ASCII classes `\d`/`\w`/`\s`, `^`/`$`/`\b`, named/numbered captures, greedy/lazy quantifiers, flags `i`/`m`/`s`/`U`, `Regex.compile`, `compileWith`, `regexOptions`, `isMatch`, `find`, `findAt`, `findIter`, `findAll`, `captures`, `capturesAt`, `capturesIter`, `replace`, `replaceAll`, `replaceWith`, `replaceAllWith`, `split`, `splitN`, `escape`.
   * `std/js`: ECMAScript porting helpers (`isJsSpace`, `trimJs`, `trimJsStart`, `trimJsEnd`, `toJsString`, `jsNumber`, `parseIntPrefix`, `parseFloatPrefix`, `jsRound`, `jsMod`).
   * `std/json`: strict RFC 8259 JSON parser (`parse`, `parseBytes`, `validate`), typed `JsonValue` (`null`, `bool`, `int` `i64`, `float` `f64`, `string`, `array`, insertion-ordered `Map` `object`), `JsonError` (`code`, `message`, `offset`, `line`, `col`), `ParseOptions` (`maxDepth`, `duplicateKeys`: `LastWins`/`FirstWins`/`Error`, `maxObjectKeys`, `maxTotalKeys`), `stringify` (compact and indented), `stringifyStrict`, `escapeString`, `quoteString`, constructors/accessors, `equals`, `clone`.
+* **Linked Rust crates (`import { ... } from "rust:<crate>";`, requires opt-in via `@rust("<crate>")` or `[rust] crates`):**
+  * `rust:miniz` / `rust:miniz_oxide`, `rust:regex`, `rust:json`, `rust:serde_json`, `rust:jiff`, `rust:image`, `rust:glam`, `rust:unicode_segmentation`, `rust:semver`, `rust:base64`, `rust:hex`, `rust:sha2`, `rust:crc32fast`, `rust:url`, `rust:oxi_algo` (generated via `oxi-bindgen`).
 
 ## Diagnostic codes oxi check emits
 

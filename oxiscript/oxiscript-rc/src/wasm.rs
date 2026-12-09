@@ -618,6 +618,17 @@ pub extern "C" fn oxi_rt_init(base: u32, count: u32, heap_base: u32) {
     unsafe {
         *addr_of_mut!(RT_INITED) = true;
     }
+    #[cfg(feature = "no-panic-handler")]
+    {
+        static HOOK: core::sync::atomic::AtomicBool =
+            core::sync::atomic::AtomicBool::new(false);
+        if !HOOK.swap(true, core::sync::atomic::Ordering::SeqCst) {
+            std::panic::set_hook(std::boxed::Box::new(|_| {
+                // SAFETY: single-threaded; 10 = TrapKind::Panic.
+                unsafe { oxi_set_trap(10) };
+            }));
+        }
+    }
 }
 
 // ---- extension exports (not in the ABI table; see crate docs) ----

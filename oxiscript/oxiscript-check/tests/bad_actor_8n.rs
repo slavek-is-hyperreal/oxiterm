@@ -75,7 +75,7 @@ fn probe_bridge_odd_specs_are_e0302() {
         "rust:std/string",
         "rust:oxb_take",
         "rust:selftest",
-        "rust:serde_json",
+        "rust:not_a_crate",
         "rust:\u{0}",
     ] {
         let src = format!("import {{ x }} from \"{}\";\nexport function f(): i32 {{ return 1; }}\n", spec.replace('\0', "\\u{0}"));

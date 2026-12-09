@@ -553,3 +553,68 @@ fn rust_crate_template_checks_formats_runs_and_passes_cargo_test() {
         .unwrap();
     assert_eq!(ct.status.code(), Some(0), "cargo test: {}", text(&ct));
 }
+
+#[test]
+fn local_and_inline_combine_with_3b_bindgen_crates_in_one_program() {
+    let d = tmp("combo-3a-3b");
+    write_local_crate(
+        &d,
+        "crates/combo",
+        "combo",
+        "",
+        r#"
+pub fn sat_sum(a: f64, b: f32) -> i64 {
+    let x = a as i32;
+    let y = b as i64;
+    i64::from(x) + y
+}
+
+pub fn tag_bytes(s: &str) -> Vec<u8> {
+    format!("tag:{s}").into_bytes()
+}
+"#,
+    );
+    let main_oxs = r#"import { Log } from "host:log";
+import { sat_sum, tag_bytes } from "rust:./crates/combo";
+import { Vec3, vec3Dot } from "rust:glam";
+import { encodeStandard } from "rust:base64";
+
+rust function clampNanToI32(x: f64): i32 {
+  x as i32
+}
+
+export function main(log: Log): void {
+  const s = sat_sum(12.75, -3.5f32);
+  const b64 = encodeStandard(tag_bytes("ok"));
+  const dot = vec3Dot({ x: 1.0f32, y: 2.0f32, z: 3.0f32 }, { x: 4.0f32, y: 5.0f32, z: 6.0f32 });
+  const nan_i = clampNanToI32(0.0 / 0.0);
+  log.write(2, `s=${s} b64=${b64} dot=${dot} nan=${nan_i}`);
+}
+"#;
+    write_project(
+        &d,
+        "combo-3a-3b",
+        "[rust]\ncrates = [\"./crates/combo\", \"glam\", \"base64\"]\ninline = true",
+        main_oxs,
+    );
+
+    let ck = oxi(&["check"], &d);
+    assert_eq!(ck.status.code(), Some(0), "check: {}", text(&ck));
+    let ck_txt = text(&ck);
+    assert!(ck_txt.contains("rust:./crates/combo"), "{ck_txt}");
+    assert!(ck_txt.contains("rust:glam"), "{ck_txt}");
+    assert!(ck_txt.contains("rust:base64"), "{ck_txt}");
+    assert!(ck_txt.contains("rust:inline"), "{ck_txt}");
+
+    let rn = oxi(&["run"], &d);
+    assert_eq!(rn.status.code(), Some(0), "run: {}", text(&rn));
+    let out = String::from_utf8_lossy(&rn.stdout);
+    // "tag:ok" in base64 is "dGFnOm9r"
+    assert!(
+        out.contains("s=9 b64=dGFnOm9r dot=32 nan=0"),
+        "unexpected stdout:\n{out}\nfull:\n{}",
+        text(&rn)
+    );
+
+    assert_wasm_clean_and_deterministic(&d);
+}

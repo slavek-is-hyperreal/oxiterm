@@ -326,14 +326,25 @@ fn select_runtime<'a>(m: &Module, opts: &'a CompileOptions) -> Result<link::RtSe
         return Ok(if opts.debug_runtime { link::RtSel::Debug } else { link::RtSel::Plain });
     }
     // the opt-in, re-checked on the IR: every bridge import must belong to a crate the caller allowed
+    let mut core_only = true;
     for imp in m.imports.iter().filter(|i| i.module == cx::RT_MODULE && i.field.starts_with("oxb_")) {
-        if let Some(krate) = oxiscript_ir::rt::bridge_crate(&imp.field) {
-            if !opts.rust_crates.iter().any(|c| c == krate) {
-                return Err(Diagnostic::new(
-                    E_RUST_OPT_IN,
-                    format!("import @{} links the Rust crate `{krate}`, which this build was not allowed to link (explicit opt-in missing or Rust crates forbidden here)", imp.name),
-                    None,
-                ));
+        if let Some(krates) = oxiscript_ir::rt::bridge_crates(&imp.field) {
+            if krates.is_empty() {
+                if opts.rust_crates.is_empty() {
+                    return Err(Diagnostic::new(E_RUST_OPT_IN, format!("import @{} needs the Rust bridge, and no Rust crate was allowed", imp.name), None));
+                }
+            } else {
+                if !krates.iter().any(|k| opts.rust_crates.iter().any(|c| c == k)) {
+                    let krate = krates[0];
+                    return Err(Diagnostic::new(
+                        E_RUST_OPT_IN,
+                        format!("import @{} links the Rust crate `{krate}`, which this build was not allowed to link (explicit opt-in missing or Rust crates forbidden here)", imp.name),
+                        None,
+                    ));
+                }
+                if !krates.iter().any(|k| matches!(*k, "miniz" | "miniz_oxide" | "regex" | "json")) {
+                    core_only = false;
+                }
             }
         } else if imp.field.starts_with("oxb_u_") {
             let Some(cr) = opts.custom_runtime.as_ref() else {
@@ -385,7 +396,12 @@ fn select_runtime<'a>(m: &Module, opts: &'a CompileOptions) -> Result<link::RtSe
     if let Some(cr) = opts.custom_runtime.as_ref() {
         return Ok(link::RtSel::Custom(&cr.wasm));
     }
-    Ok(if opts.debug_runtime { link::RtSel::BridgeDebug } else { link::RtSel::Bridge })
+    Ok(match (core_only, opts.debug_runtime) {
+        (true, false) => link::RtSel::BridgeCore,
+        (true, true) => link::RtSel::BridgeCoreDebug,
+        (false, false) => link::RtSel::Bridge,
+        (false, true) => link::RtSel::BridgeDebug,
+    })
 }
 
 fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic> {

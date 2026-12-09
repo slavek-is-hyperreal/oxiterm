@@ -120,15 +120,13 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         if let Some(field) = name.strip_prefix("rust:") {
             // 8.N: an export of the linked bridge blob (`oxb_*`), resolved by the linker like a runtime function.
             let params: Vec<It> = argv.iter().map(|v| self.fb.ty(*v).clone()).collect();
-            let rt_opt = self.lw.repr(ret);
-            let rets = rt_opt.clone().into_iter().collect();
-            let imp = self.lw.rt_import(field, params, rets);
-            if let Some(rt) = rt_opt {
-                let r = self.fb.emit1(Op::Call { callee: imp, args: argv.to_vec() }, rt);
-                return Opnd::borrowed(r);
-            }
-            self.fb.emit0(Op::Call { callee: imp, args: argv.to_vec() });
-            return Opnd::void();
+            let rets: Vec<It> = self.lw.repr(ret).into_iter().collect();
+            let imp = self.lw.rt_import(field, params, rets.clone());
+            let res = self.fb.emit(Op::Call { callee: imp, args: argv.to_vec() }, &rets);
+            return match res.first() {
+                Some(v) => Opnd::borrowed(*v),
+                None => Opnd::void(),
+            };
         }
         let Some(rt) = self.lw.repr(ret) else {
             self.lw.unsupported(&format!("intrinsic `{name}` with void result"), span);

@@ -1085,7 +1085,6 @@ const RC_SIM_RS: &str = include_str!("../../oxiscript-rc/src/sim.rs");
 const RC_TESTKIT_RS: &str = include_str!("../../oxiscript-rc/src/testkit.rs");
 const RC_WASM_RS: &str = include_str!("../../oxiscript-rc/src/wasm.rs");
 
-const RTB_CARGO_TOML: &str = include_str!("../../oxiscript-rtbridge/Cargo.toml");
 const RTB_BUILD_RS: &str = include_str!("../../oxiscript-rtbridge/build.rs");
 const RTB_LIB_RS: &str = include_str!("../../oxiscript-rtbridge/src/lib.rs");
 const RTB_GLUE_RS: &str = include_str!("../../oxiscript-rtbridge/src/glue.rs");
@@ -1093,6 +1092,35 @@ const RTB_JSON_RS: &str = include_str!("../../oxiscript-rtbridge/src/json.rs");
 const RTB_MINIZ_RS: &str = include_str!("../../oxiscript-rtbridge/src/miniz.rs");
 const RTB_RX_RS: &str = include_str!("../../oxiscript-rtbridge/src/rx.rs");
 const RTB_SELFTEST_RS: &str = include_str!("../../oxiscript-rtbridge/src/selftest.rs");
+const RTB_SERDE_JSON_RS: &str = include_str!("../../oxiscript-rtbridge/src/serde_json_mod.rs");
+const RTB_JIFF_RS: &str = include_str!("../../oxiscript-rtbridge/src/jiff_mod.rs");
+const RTB_IMAGE_RS: &str = include_str!("../../oxiscript-rtbridge/src/image_mod.rs");
+const RTB_GLAM_RS: &str = include_str!("../../oxiscript-rtbridge/src/glam_mod.rs");
+const RTB_UNICODE_SEG_RS: &str = include_str!("../../oxiscript-rtbridge/src/unicode_seg_mod.rs");
+const RTB_SEMVER_RS: &str = include_str!("../../oxiscript-rtbridge/src/semver_mod.rs");
+const RTB_BASE64_RS: &str = include_str!("../../oxiscript-rtbridge/src/base64_mod.rs");
+const RTB_HEX_RS: &str = include_str!("../../oxiscript-rtbridge/src/hex_mod.rs");
+const RTB_SHA2_RS: &str = include_str!("../../oxiscript-rtbridge/src/sha2_mod.rs");
+const RTB_CRC32_RS: &str = include_str!("../../oxiscript-rtbridge/src/crc32_mod.rs");
+const RTB_URL_RS: &str = include_str!("../../oxiscript-rtbridge/src/url_mod.rs");
+const RTB_OXI_ALGO_RS: &str = include_str!("../../oxiscript-rtbridge/src/oxi_algo_mod.rs");
+
+const BG_CARGO_TOML: &str = include_str!("../../oxi-bindgen/Cargo.toml");
+const BG_LIB_RS: &str = include_str!("../../oxi-bindgen/src/lib.rs");
+const BG_ALLOC_GLUE_RS: &str = include_str!("../../oxi-bindgen/src/alloc_glue.rs");
+const BG_CALLBACK_RS: &str = include_str!("../../oxi-bindgen/src/callback.rs");
+const BG_CAP_RS: &str = include_str!("../../oxi-bindgen/src/cap.rs");
+const BG_HANDLE_RS: &str = include_str!("../../oxi-bindgen/src/handle.rs");
+const BG_META_RS: &str = include_str!("../../oxi-bindgen/src/meta.rs");
+const BG_RT_RS: &str = include_str!("../../oxi-bindgen/src/rt.rs");
+const BG_WIRE_RS: &str = include_str!("../../oxi-bindgen/src/wire.rs");
+
+const BGM_CARGO_TOML: &str = include_str!("../../oxi-bindgen-macros/Cargo.toml");
+const BGM_LIB_RS: &str = include_str!("../../oxi-bindgen-macros/src/lib.rs");
+const BGM_GEN_RS: &str = include_str!("../../oxi-bindgen-macros/src/gen.rs");
+
+const BGS_CARGO_TOML: &str = include_str!("../../oxi-bindgen-schema/Cargo.toml");
+const BGS_LIB_RS: &str = include_str!("../../oxi-bindgen-schema/src/lib.rs");
 
 const WORKSPACE_LOCK: &str = include_str!("../../../Cargo.lock");
 
@@ -1218,6 +1246,116 @@ fn collect_ws_closure(
     }
 }
 
+fn build_rtbridge_cargo_toml(bundled_features: &[String]) -> String {
+    let has = |feat: &str| bundled_features.iter().any(|b| b == feat);
+    let need_miniz = has("miniz") || has("miniz_oxide");
+    let need_regex = has("regex");
+    let need_json = has("json");
+    let need_serde_json_ext = has("serde_json");
+    let need_jiff = has("jiff");
+    let need_image = has("image");
+    let need_glam = has("glam");
+    let need_unicode = has("unicode_segmentation");
+    let need_semver = has("semver");
+    let need_base64 = has("base64");
+    let need_hex = has("hex");
+    let need_sha2 = has("sha2");
+    let need_crc32 = has("crc32fast");
+    let need_url = has("url");
+
+    let mut s = String::from(
+        "[package]\nname = \"oxiscript-rtbridge\"\nversion = \"0.0.70\"\nedition = \"2021\"\nlicense = \"MIT OR Apache-2.0\"\npublish = false\n\n[lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\n[features]\ndefault = []\nstd = [\"oxi-bindgen/std\", \"oxiscript-rc/no-panic-handler\"]\nstd-bridge = [\"oxiscript-rc/no-panic-handler\"]\nselftest = []\noxi_algo = []\n",
+    );
+    if need_miniz {
+        s.push_str("miniz = [\"dep:miniz_oxide\"]\n");
+    }
+    if need_regex {
+        s.push_str("regex = [\"dep:regex\"]\n");
+    }
+    if need_json {
+        s.push_str("json = [\"dep:serde_json\"]\n");
+    }
+    if need_serde_json_ext {
+        s.push_str("serde_json_ext = [\"dep:serde_json\", \"dep:serde\"]\n");
+    }
+    if need_jiff {
+        s.push_str("jiff = [\"dep:jiff\"]\n");
+    }
+    if need_image {
+        s.push_str("image = [\"dep:image\", \"std\"]\n");
+    }
+    if need_glam {
+        s.push_str("glam = [\"dep:glam\"]\n");
+    }
+    if need_unicode {
+        s.push_str("unicode_segmentation = [\"dep:unicode-segmentation\"]\n");
+    }
+    if need_semver {
+        s.push_str("semver = [\"dep:semver\"]\n");
+    }
+    if need_base64 {
+        s.push_str("base64 = [\"dep:base64\"]\n");
+    }
+    if need_hex {
+        s.push_str("hex = [\"dep:hex\"]\n");
+    }
+    if need_sha2 {
+        s.push_str("sha2 = [\"dep:sha2\"]\n");
+    }
+    if need_crc32 {
+        s.push_str("crc32fast = [\"dep:crc32fast\"]\n");
+    }
+    if need_url {
+        s.push_str("url = [\"dep:url\"]\n");
+    }
+    s.push_str(
+        "\n[dependencies]\noxiscript-rc = { path = \"../oxiscript-rc\", features = [\"no-default-stack\"] }\noxi-bindgen = { path = \"../oxi-bindgen\" }\n",
+    );
+    if need_miniz {
+        s.push_str("miniz_oxide = { version = \"0.8\", default-features = false, features = [\"with-alloc\"], optional = true }\n");
+    }
+    if need_regex {
+        s.push_str("regex = { version = \"1.13\", default-features = false, features = [\"unicode\", \"perf\"], optional = true }\n");
+    }
+    if need_json || need_serde_json_ext {
+        s.push_str("serde_json = { version = \"1\", default-features = false, features = [\"alloc\"], optional = true }\n");
+    }
+    if need_serde_json_ext {
+        s.push_str("serde = { version = \"1\", default-features = false, features = [\"derive\", \"alloc\"], optional = true }\n");
+    }
+    if need_jiff {
+        s.push_str("jiff = { version = \"0.2\", default-features = false, features = [\"alloc\", \"tzdb-bundle-always\"], optional = true }\n");
+    }
+    if need_image {
+        s.push_str("image = { version = \"0.25\", default-features = false, features = [\"png\", \"jpeg\", \"gif\", \"bmp\"], optional = true }\n");
+    }
+    if need_glam {
+        s.push_str("glam = { version = \"0.29\", default-features = false, features = [\"nostd-libm\"], optional = true }\n");
+    }
+    if need_unicode {
+        s.push_str("unicode-segmentation = { version = \"1.13\", optional = true }\n");
+    }
+    if need_semver {
+        s.push_str("semver = { version = \"1.0\", default-features = false, optional = true }\n");
+    }
+    if need_base64 {
+        s.push_str("base64 = { version = \"0.22\", default-features = false, features = [\"alloc\"], optional = true }\n");
+    }
+    if need_hex {
+        s.push_str("hex = { version = \"0.4\", default-features = false, features = [\"alloc\"], optional = true }\n");
+    }
+    if need_sha2 {
+        s.push_str("sha2 = { version = \"0.10\", default-features = false, optional = true }\n");
+    }
+    if need_crc32 {
+        s.push_str("crc32fast = { version = \"1.5\", default-features = false, optional = true }\n");
+    }
+    if need_url {
+        s.push_str("url = { version = \"2.5\", default-features = false, optional = true }\n");
+    }
+    s
+}
+
 fn build_combined_cargo_lock(
     local_crates: &[LocalCrateSpec],
     bundled_features: &[String],
@@ -1226,24 +1364,95 @@ fn build_combined_cargo_lock(
     let ws_pkgs = parse_lock_packages(WORKSPACE_LOCK)?;
     let mut registry_pkgs: BTreeMap<(String, String), LockPkg> = BTreeMap::new();
 
-    // Closure of dlmalloc + selected rtbridge bundled crates (always lock all optional rtbridge deps
-    // since vendor/oxiscript-rtbridge/Cargo.toml keeps them declared as optional = true).
-    // Note: in the main workspace Cargo.lock, `miniz_oxide` includes `simd-adler32` and `serde`
-    // includes `serde_derive` due to other workspace members; our bridge uses `miniz_oxide`
-    // (`default-features = false, features = ["with-alloc"]`) and `serde_json` (`features = ["alloc"]`)
-    // without those optional features.
-    collect_ws_closure(
-        &ws_pkgs,
-        &["dlmalloc", "miniz_oxide 0.9.1", "regex", "serde_json"],
-        &mut registry_pkgs,
-    );
-    if let Some(m) = registry_pkgs.get_mut(&("miniz_oxide".to_string(), "0.9.1".to_string())) {
-        m.dependencies.retain(|d| !d.starts_with("simd-adler32"));
+    let has = |feat: &str| bundled_features.iter().any(|b| b == feat);
+    let mut roots: Vec<&str> = vec!["dlmalloc", "proc-macro2", "quote", "syn 2.0.119"];
+    let mut rtb_deps = vec!["oxi-bindgen".to_string(), "oxiscript-rc".to_string()];
+    if has("miniz") || has("miniz_oxide") {
+        roots.push("miniz_oxide 0.8.9");
+        rtb_deps.push("miniz_oxide 0.8.9".to_string());
     }
-    for ((name, _), pkg) in &mut registry_pkgs {
-        if name == "serde" {
-            pkg.dependencies.retain(|d| !d.starts_with("serde_derive"));
+    if has("regex") {
+        roots.push("regex");
+        rtb_deps.push("regex".to_string());
+    }
+    if has("json") || has("serde_json") {
+        roots.push("serde_json");
+        rtb_deps.push("serde_json".to_string());
+    }
+    if has("serde_json") {
+        roots.push("serde");
+        rtb_deps.push("serde".to_string());
+    }
+    if has("jiff") {
+        roots.push("jiff");
+        rtb_deps.push("jiff".to_string());
+    }
+    if has("image") {
+        roots.push("image");
+        rtb_deps.push("image".to_string());
+    }
+    if has("glam") {
+        roots.push("glam");
+        rtb_deps.push("glam".to_string());
+    }
+    if has("unicode_segmentation") {
+        roots.push("unicode-segmentation");
+        rtb_deps.push("unicode-segmentation".to_string());
+    }
+    if has("semver") {
+        roots.push("semver");
+        rtb_deps.push("semver".to_string());
+    }
+    if has("base64") {
+        roots.push("base64 0.22.1");
+        rtb_deps.push("base64 0.22.1".to_string());
+    }
+    if has("hex") {
+        roots.push("hex");
+        rtb_deps.push("hex".to_string());
+    }
+    if has("sha2") {
+        roots.push("sha2 0.10.9");
+        rtb_deps.push("sha2 0.10.9".to_string());
+    }
+    if has("crc32fast") {
+        roots.push("crc32fast");
+        rtb_deps.push("crc32fast".to_string());
+    }
+    if has("url") {
+        roots.push("url");
+        rtb_deps.push("url".to_string());
+    }
+
+    collect_ws_closure(&ws_pkgs, &roots, &mut registry_pkgs);
+    if !has("image") {
+        if let Some(m) = registry_pkgs.get_mut(&("miniz_oxide".to_string(), "0.8.9".to_string())) {
+            m.dependencies.retain(|d| !d.starts_with("simd-adler32"));
         }
+    }
+    if !has("serde_json") {
+        for ((name, _), pkg) in &mut registry_pkgs {
+            if name == "serde" || name == "serde_core" {
+                pkg.dependencies.retain(|d| !d.starts_with("serde_derive"));
+            }
+        }
+        if let Some(u) = registry_pkgs.values_mut().find(|p| p.name == "url") {
+            u.dependencies.retain(|d| !d.starts_with("serde"));
+        }
+        if let Some(sv) = registry_pkgs.values_mut().find(|p| p.name == "smallvec") {
+            sv.dependencies.retain(|d| !d.starts_with("serde"));
+        }
+    }
+    if let Some(img) = registry_pkgs.values_mut().find(|p| p.name == "image") {
+        img.dependencies.retain(|d| {
+            !matches!(
+                d.split_once(' ').map_or(d.as_str(), |(n, _)| n),
+                "exr" | "image-webp" | "qoi" | "ravif" | "rayon" | "tiff"
+            )
+        });
+    }
+    if let Some(f2) = registry_pkgs.values_mut().find(|p| p.name == "flate2") {
+        f2.dependencies.retain(|d| !d.starts_with("zlib-rs"));
     }
 
     let mut local_pkg_entries = Vec::new();
@@ -1298,14 +1507,9 @@ fn build_combined_cargo_lock(
         }
     }
 
-    // Prune any registry packages no longer reachable after stripping workspace-only optional edges.
+    // Prune any registry packages no longer reachable.
     let mut active_registry: BTreeMap<(String, String), LockPkg> = BTreeMap::new();
-    let mut stack: Vec<String> = vec![
-        "dlmalloc".to_string(),
-        "miniz_oxide 0.9.1".to_string(),
-        "regex".to_string(),
-        "serde_json".to_string(),
-    ];
+    let mut stack: Vec<String> = roots.iter().map(|s| (*s).to_string()).collect();
     for lc in &local_pkg_entries {
         stack.extend(lc.dependencies.iter().cloned());
     }
@@ -1341,22 +1545,45 @@ fn build_combined_cargo_lock(
     let mut all_pkgs: Vec<LockPkg> = active_registry.into_values().collect();
     all_pkgs.extend(local_pkg_entries);
 
-    let rtb_deps = vec![
-        "miniz_oxide 0.9.1".to_string(),
-        "oxiscript-rc".to_string(),
-        "regex".to_string(),
-        "serde_json".to_string(),
-    ];
+    all_pkgs.push(LockPkg {
+        name: "oxi-bindgen-schema".to_string(),
+        version: "0.0.70".to_string(),
+        source: None,
+        checksum: None,
+        dependencies: vec!["proc-macro2".to_string(), "syn 2.0.119".to_string()],
+    });
+    all_pkgs.push(LockPkg {
+        name: "oxi-bindgen-macros".to_string(),
+        version: "0.0.70".to_string(),
+        source: None,
+        checksum: None,
+        dependencies: vec![
+            "oxi-bindgen-schema".to_string(),
+            "proc-macro2".to_string(),
+            "quote".to_string(),
+            "syn 2.0.119".to_string(),
+        ],
+    });
+    all_pkgs.push(LockPkg {
+        name: "oxi-bindgen".to_string(),
+        version: "0.0.70".to_string(),
+        source: None,
+        checksum: None,
+        dependencies: vec![
+            "oxi-bindgen-macros".to_string(),
+            "oxi-bindgen-schema".to_string(),
+        ],
+    });
     all_pkgs.push(LockPkg {
         name: "oxiscript-rc".to_string(),
-        version: "0.0.6".to_string(),
+        version: "0.0.70".to_string(),
         source: None,
         checksum: None,
         dependencies: vec!["dlmalloc".to_string()],
     });
     all_pkgs.push(LockPkg {
         name: "oxiscript-rtbridge".to_string(),
-        version: "0.0.6".to_string(),
+        version: "0.0.70".to_string(),
         source: None,
         checksum: None,
         dependencies: rtb_deps,
@@ -1369,9 +1596,23 @@ fn build_combined_cargo_lock(
             .collect();
         for b in bundled_features {
             match b.as_str() {
-                "miniz" => inline_deps.push("miniz_oxide 0.9.1".to_string()),
+                "miniz" | "miniz_oxide" => inline_deps.push("miniz_oxide 0.8.9".to_string()),
                 "regex" => inline_deps.push("regex".to_string()),
                 "json" => inline_deps.push("serde_json".to_string()),
+                "serde_json" => {
+                    inline_deps.push("serde_json".to_string());
+                    inline_deps.push("serde".to_string());
+                }
+                "jiff" => inline_deps.push("jiff".to_string()),
+                "image" => inline_deps.push("image".to_string()),
+                "glam" => inline_deps.push("glam".to_string()),
+                "unicode_segmentation" => inline_deps.push("unicode-segmentation".to_string()),
+                "semver" => inline_deps.push("semver".to_string()),
+                "base64" => inline_deps.push("base64 0.22.1".to_string()),
+                "hex" => inline_deps.push("hex".to_string()),
+                "sha2" => inline_deps.push("sha2 0.10.9".to_string()),
+                "crc32fast" => inline_deps.push("crc32fast".to_string()),
+                "url" => inline_deps.push("url".to_string()),
                 _ => {}
             }
         }
@@ -1658,7 +1899,7 @@ fn generate_inline_crate_src(
     (src, map)
 }
 
-fn materialize_vendor(vendor_dir: &Path) -> Result<(), String> {
+fn materialize_vendor(vendor_dir: &Path, bundled_features: &[String]) -> Result<(), String> {
     let rc_dir = vendor_dir.join("oxiscript-rc");
     write_if_changed(&rc_dir.join("Cargo.toml"), &strip_dev_deps(RC_CARGO_TOML))?;
     write_if_changed(&rc_dir.join("build.rs"), RC_BUILD_RS)?;
@@ -1670,7 +1911,7 @@ fn materialize_vendor(vendor_dir: &Path) -> Result<(), String> {
     write_if_changed(&rc_dir.join("src/wasm.rs"), RC_WASM_RS)?;
 
     let rtb_dir = vendor_dir.join("oxiscript-rtbridge");
-    write_if_changed(&rtb_dir.join("Cargo.toml"), &strip_dev_deps(RTB_CARGO_TOML))?;
+    write_if_changed(&rtb_dir.join("Cargo.toml"), &build_rtbridge_cargo_toml(bundled_features))?;
     write_if_changed(&rtb_dir.join("build.rs"), RTB_BUILD_RS)?;
     write_if_changed(&rtb_dir.join("src/lib.rs"), RTB_LIB_RS)?;
     write_if_changed(&rtb_dir.join("src/glue.rs"), RTB_GLUE_RS)?;
@@ -1678,6 +1919,38 @@ fn materialize_vendor(vendor_dir: &Path) -> Result<(), String> {
     write_if_changed(&rtb_dir.join("src/miniz.rs"), RTB_MINIZ_RS)?;
     write_if_changed(&rtb_dir.join("src/rx.rs"), RTB_RX_RS)?;
     write_if_changed(&rtb_dir.join("src/selftest.rs"), RTB_SELFTEST_RS)?;
+    write_if_changed(&rtb_dir.join("src/serde_json_mod.rs"), RTB_SERDE_JSON_RS)?;
+    write_if_changed(&rtb_dir.join("src/jiff_mod.rs"), RTB_JIFF_RS)?;
+    write_if_changed(&rtb_dir.join("src/image_mod.rs"), RTB_IMAGE_RS)?;
+    write_if_changed(&rtb_dir.join("src/glam_mod.rs"), RTB_GLAM_RS)?;
+    write_if_changed(&rtb_dir.join("src/unicode_seg_mod.rs"), RTB_UNICODE_SEG_RS)?;
+    write_if_changed(&rtb_dir.join("src/semver_mod.rs"), RTB_SEMVER_RS)?;
+    write_if_changed(&rtb_dir.join("src/base64_mod.rs"), RTB_BASE64_RS)?;
+    write_if_changed(&rtb_dir.join("src/hex_mod.rs"), RTB_HEX_RS)?;
+    write_if_changed(&rtb_dir.join("src/sha2_mod.rs"), RTB_SHA2_RS)?;
+    write_if_changed(&rtb_dir.join("src/crc32_mod.rs"), RTB_CRC32_RS)?;
+    write_if_changed(&rtb_dir.join("src/url_mod.rs"), RTB_URL_RS)?;
+    write_if_changed(&rtb_dir.join("src/oxi_algo_mod.rs"), RTB_OXI_ALGO_RS)?;
+
+    let bindgen_dir = vendor_dir.join("oxi-bindgen");
+    write_if_changed(&bindgen_dir.join("Cargo.toml"), BG_CARGO_TOML)?;
+    write_if_changed(&bindgen_dir.join("src/lib.rs"), BG_LIB_RS)?;
+    write_if_changed(&bindgen_dir.join("src/alloc_glue.rs"), BG_ALLOC_GLUE_RS)?;
+    write_if_changed(&bindgen_dir.join("src/callback.rs"), BG_CALLBACK_RS)?;
+    write_if_changed(&bindgen_dir.join("src/cap.rs"), BG_CAP_RS)?;
+    write_if_changed(&bindgen_dir.join("src/handle.rs"), BG_HANDLE_RS)?;
+    write_if_changed(&bindgen_dir.join("src/meta.rs"), BG_META_RS)?;
+    write_if_changed(&bindgen_dir.join("src/rt.rs"), BG_RT_RS)?;
+    write_if_changed(&bindgen_dir.join("src/wire.rs"), BG_WIRE_RS)?;
+
+    let macros_dir = vendor_dir.join("oxi-bindgen-macros");
+    write_if_changed(&macros_dir.join("Cargo.toml"), BGM_CARGO_TOML)?;
+    write_if_changed(&macros_dir.join("src/lib.rs"), BGM_LIB_RS)?;
+    write_if_changed(&macros_dir.join("src/gen.rs"), BGM_GEN_RS)?;
+
+    let schema_dir = vendor_dir.join("oxi-bindgen-schema");
+    write_if_changed(&schema_dir.join("Cargo.toml"), BGS_CARGO_TOML)?;
+    write_if_changed(&schema_dir.join("src/lib.rs"), BGS_LIB_RS)?;
     Ok(())
 }
 
@@ -1740,7 +2013,7 @@ pub fn check_or_build(
         (vec![simple_diag(&fallback_file, msg)], extra_sources.clone())
     };
 
-    materialize_vendor(&ws_dir.join("vendor")).map_err(wrap_err)?;
+    materialize_vendor(&ws_dir.join("vendor"), bundled_features).map_err(wrap_err)?;
 
     let (_inline_src, inline_map) = if has_inline {
         let (src, map) = generate_inline_crate_src(inline_fns);
@@ -1749,9 +2022,23 @@ pub fn check_or_build(
         );
         for b in bundled_features {
             match b.as_str() {
-                "miniz" => inline_cargo.push_str("miniz_oxide = { version = \"0.9\", default-features = false, features = [\"with-alloc\"] }\n"),
+                "miniz" | "miniz_oxide" => inline_cargo.push_str("miniz_oxide = { version = \"0.8\", default-features = false, features = [\"with-alloc\"] }\n"),
                 "regex" => inline_cargo.push_str("regex = { version = \"1.13\", default-features = false, features = [\"unicode\", \"perf\"] }\n"),
                 "json" => inline_cargo.push_str("serde_json = { version = \"1\", default-features = false, features = [\"alloc\"] }\n"),
+                "serde_json" => {
+                    inline_cargo.push_str("serde_json = { version = \"1\", default-features = false, features = [\"alloc\"] }\n");
+                    inline_cargo.push_str("serde = { version = \"1\", default-features = false, features = [\"derive\", \"alloc\"] }\n");
+                }
+                "jiff" => inline_cargo.push_str("jiff = { version = \"0.2\", default-features = false, features = [\"alloc\", \"tzdb-bundle-always\"] }\n"),
+                "image" => inline_cargo.push_str("image = { version = \"0.25\", default-features = false, features = [\"png\", \"jpeg\", \"gif\", \"bmp\"] }\n"),
+                "glam" => inline_cargo.push_str("glam = { version = \"0.29\", default-features = false, features = [\"nostd-libm\"] }\n"),
+                "unicode_segmentation" => inline_cargo.push_str("unicode-segmentation = \"1.13\"\n"),
+                "semver" => inline_cargo.push_str("semver = { version = \"1.0\", default-features = false }\n"),
+                "base64" => inline_cargo.push_str("base64 = { version = \"0.22\", default-features = false, features = [\"alloc\"] }\n"),
+                "hex" => inline_cargo.push_str("hex = { version = \"0.4\", default-features = false, features = [\"alloc\"] }\n"),
+                "sha2" => inline_cargo.push_str("sha2 = { version = \"0.10\", default-features = false }\n"),
+                "crc32fast" => inline_cargo.push_str("crc32fast = { version = \"1.5\", default-features = false }\n"),
+                "url" => inline_cargo.push_str("url = { version = \"2.5\", default-features = false }\n"),
                 _ => {}
             }
         }
@@ -1770,9 +2057,21 @@ pub fn check_or_build(
     let mut rtb_feats: Vec<&str> = vec!["\"std-bridge\""];
     for b in bundled_features {
         match b.as_str() {
-            "miniz" => rtb_feats.push("\"miniz\""),
+            "miniz" | "miniz_oxide" => rtb_feats.push("\"miniz\""),
             "regex" => rtb_feats.push("\"regex\""),
             "json" => rtb_feats.push("\"json\""),
+            "serde_json" => rtb_feats.push("\"serde_json_ext\""),
+            "jiff" => rtb_feats.push("\"jiff\""),
+            "image" => rtb_feats.push("\"image\""),
+            "glam" => rtb_feats.push("\"glam\""),
+            "unicode_segmentation" => rtb_feats.push("\"unicode_segmentation\""),
+            "semver" => rtb_feats.push("\"semver\""),
+            "base64" => rtb_feats.push("\"base64\""),
+            "hex" => rtb_feats.push("\"hex\""),
+            "sha2" => rtb_feats.push("\"sha2\""),
+            "crc32fast" => rtb_feats.push("\"crc32fast\""),
+            "url" => rtb_feats.push("\"url\""),
+            "oxi_algo" => rtb_feats.push("\"oxi_algo\""),
             _ => {}
         }
     }
@@ -1825,6 +2124,9 @@ pub fn check_or_build(
         "\"bridge\"",
         "\"vendor/oxiscript-rc\"",
         "\"vendor/oxiscript-rtbridge\"",
+        "\"vendor/oxi-bindgen\"",
+        "\"vendor/oxi-bindgen-macros\"",
+        "\"vendor/oxi-bindgen-schema\"",
     ];
     if has_inline {
         members.push("\"inline\"");

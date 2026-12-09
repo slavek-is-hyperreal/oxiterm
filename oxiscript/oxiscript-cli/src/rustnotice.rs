@@ -11,10 +11,22 @@ with full access to the building machine, and analyses of effects, laws and dete
 /// Per bundled crate or inline block: what is linked and what runs at build time.
 fn bundled(krate: &str) -> Option<&'static str> {
     Some(match krate {
-        "miniz" => "rust:miniz = miniz_oxide, adler2 (no build script, no proc-macro, no unsafe outside crates that forbid it)",
+        "miniz" | "miniz_oxide" => "rust:miniz = miniz_oxide, adler2, simd-adler32 (no build script, no proc-macro; unsafe only in simd-adler32 if enabled)",
         "regex" => "rust:regex = regex, regex-automata, regex-syntax, aho-corasick, memchr (no build script, no proc-macro; unsafe in regex, regex-automata, aho-corasick, memchr)",
         "json" => "rust:json = serde_json, serde_core, itoa, zmij, memchr (BUILD SCRIPTS in serde_json, serde_core, zmij, run natively; no proc-macro; unsafe in all of them)",
         "inline" => "rust:inline = generated inline rust crate (#![forbid(unsafe_code)], no build script, no proc-macro, std/opted-in crates only)",
+        "serde_json" => "rust:serde_json = serde_json, serde, serde_derive, itoa, zmij, memchr (BUILD SCRIPTS in serde_json/serde_core/zmij, proc-macro serde_derive; unsafe in deps)",
+        "jiff" => "rust:jiff = jiff, jiff-core, jiff-tzdb (no build script, no proc-macro; statically bundled tzdb, zero OS calls)",
+        "image" => "rust:image = image, png, zune-jpeg, gif, fdeflate, flate2, moxcms, bytemuck, color_quant, weezl (std IO over memory cursors, no threads; build script in crc32fast/libc)",
+        "glam" => "rust:glam = glam, libm (no build script, no proc-macro; deterministic nostd-libm math)",
+        "unicode_segmentation" => "rust:unicode_segmentation = unicode-segmentation (no build script, no proc-macro, no unsafe)",
+        "semver" => "rust:semver = semver (no build script, no proc-macro)",
+        "base64" => "rust:base64 = base64 (no build script, no proc-macro, no unsafe)",
+        "hex" => "rust:hex = hex (no build script, no proc-macro)",
+        "sha2" => "rust:sha2 = sha2, digest, crypto-common, generic-array, block-buffer, typenum, cpufeatures (build scripts in generic-array/typenum)",
+        "crc32fast" => "rust:crc32fast = crc32fast, cfg-if (BUILD SCRIPT in crc32fast)",
+        "url" => "rust:url = url, idna, percent-encoding, form_urlencoded (no build script, no proc-macro)",
+        "oxi_algo" => "rust:oxi_algo = bundled OxiScript helper routines (no external crate deps)",
         _ => return None,
     })
 }

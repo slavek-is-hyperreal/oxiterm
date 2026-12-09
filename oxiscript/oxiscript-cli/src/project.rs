@@ -432,7 +432,7 @@ pub fn build_custom_runtime_for_run(
     let allowed = oxiscript_check::rust_crates_allowed(&run.files[0].src, &opts.rust);
     let bundled: Vec<String> = allowed
         .into_iter()
-        .filter(|c| matches!(c.as_str(), "miniz" | "regex" | "json"))
+        .filter(|c| !c.starts_with("./") && c != "inline")
         .collect();
     let oxs_sources: HashMap<String, SourceFile> = run
         .files
