@@ -523,3 +523,18 @@ fn probe_static_metering_overhead() {
         );
     }
 }
+
+/// BA-2b2-03, `memory.grow`: the size part is charged only after a grow succeeded (pages are zeroed
+/// only then), so an allocator probing for memory gets `-1` / `out_of_memory`, not `out_of_fuel`.
+#[test]
+fn r_failed_memory_grow_is_not_charged_by_size() {
+    let Some(tc) = toolchain() else { return };
+    let wasm = metered(&Wat { user: "(func (export \"g\") (param i32) (result i32) (memory.grow (local.get 0)))", ..Wat::default() });
+    let exe = build(&tc, &wasm, "grow");
+    let r = assert_same_fueled(&exe, &wasm, &fueled(&[("g", vec![i(60_000)])], 1_000), "failed grow");
+    assert!(r.iter().any(|l| l == "ret g i32:-1"), "a refused grow costs its static price only: {r:?}");
+    let r = assert_same_fueled(&exe, &wasm, &fueled(&[("g", vec![i(1)])], 1_000), "one page on a small budget");
+    assert!(r.iter().any(|l| l == "trap OXS-E0420 out_of_fuel"), "a grown page costs 1024 units: {r:?}");
+    let r = assert_same_fueled(&exe, &wasm, &fueled(&[("g", vec![i(1)])], 5_000), "one page");
+    assert!(r.iter().any(|l| l == "ret g i32:1"), "{r:?}");
+}

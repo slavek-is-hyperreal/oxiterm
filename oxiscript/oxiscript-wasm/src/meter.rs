@@ -85,31 +85,16 @@ fn is_bulk(op: &Operator<'_>) -> bool {
     )
 }
 
-/// Before a bulk operation the `i32` operand on top of the stack is its length (`memory.copy`,
-/// `memory.fill`, `memory.init`: bytes) or its delta (`memory.grow`: pages). The emitted sequence
-/// ([`DYN_CHARGE_LEN`] instructions; the stripper of [`verify`] knows its shape) parks it in the
-/// function's scratch local, charges `len >> 6` units (`pages << 10` for `memory.grow`) with the
-/// same check as a block charge, and puts it back:
-///
-/// `local.set s; global.get B; local.get s; i64.extend_i32_u; i64.const k; i64.shr_u|i64.shl;
-/// i64.lt_s; if; i64.const -1; global.set B; unreachable; end; global.get B; local.get s;
-/// i64.extend_i32_u; i64.const k; i64.shr_u|i64.shl; i64.sub; global.set B; local.get s`
-///
-/// Inline on purpose (no helper function): a helper call would be a Wasm frame and change the
-/// call-depth parity with wasmi.
-fn emit_dynamic_charge(func: &mut Function, budget_global: u32, scratch: u32, grow: bool) {
-    let shift = if grow {
-        i64::from(16 - BULK_BYTES_PER_UNIT_SHIFT)
-    } else {
-        i64::from(BULK_BYTES_PER_UNIT_SHIFT)
-    };
+/// The checked subtraction of `scale(s)` units from the budget (the same check as a block charge;
+/// `scale` pushes the `i64` amount): `global.get B; scale; i64.lt_s; if; i64.const -1;
+/// global.set B; unreachable; end; global.get B; scale; i64.sub; global.set B`.
+fn emit_scaled_charge(func: &mut Function, budget_global: u32, scratch: u32, shift: i64, shl: bool) {
     let scale = |f: &mut Function| {
         f.instruction(&Instruction::LocalGet(scratch));
         f.instruction(&Instruction::I64ExtendI32U);
         f.instruction(&Instruction::I64Const(shift));
-        f.instruction(if grow { &Instruction::I64Shl } else { &Instruction::I64ShrU });
+        f.instruction(if shl { &Instruction::I64Shl } else { &Instruction::I64ShrU });
     };
-    func.instruction(&Instruction::LocalSet(scratch));
     func.instruction(&Instruction::GlobalGet(budget_global));
     scale(func);
     func.instruction(&Instruction::I64LtS);
@@ -122,11 +107,46 @@ fn emit_dynamic_charge(func: &mut Function, budget_global: u32, scratch: u32, gr
     scale(func);
     func.instruction(&Instruction::I64Sub);
     func.instruction(&Instruction::GlobalSet(budget_global));
+}
+
+/// Before `memory.copy`, `memory.fill` and `memory.init` the `i32` operand on top of the stack is
+/// the length in bytes. The emitted sequence ([`DYN_CHARGE_LEN`] instructions; the stripper of
+/// [`verify`] knows its shape) parks it in the function's first scratch local `s`, charges
+/// `len >> 6` units, and puts it back: `local.set s; <scaled charge>; local.get s`. A length the
+/// operation would refuse as out of bounds is still charged first (an `out_of_fuel` trap can come
+/// before the bounds trap; both engines alike).
+///
+/// Inline on purpose (no helper function): a helper call would be a Wasm frame and change the
+/// call-depth parity with wasmi.
+fn emit_bulk_charge(func: &mut Function, budget_global: u32, scratch: u32) {
+    func.instruction(&Instruction::LocalSet(scratch));
+    emit_scaled_charge(func, budget_global, scratch, i64::from(BULK_BYTES_PER_UNIT_SHIFT), false);
     func.instruction(&Instruction::LocalGet(scratch));
 }
 
-/// Number of instructions of [`emit_dynamic_charge`] (the stripper skips exactly this many).
+/// `memory.grow` is charged `pages << 10` only AFTER it succeeded (pages are zeroed only then; a
+/// failed grow returns -1 and costs its static price, so an allocator that probes for memory gets
+/// `out_of_memory`, not `out_of_fuel`). [`GROW_LEN`] instructions, the second scratch local `r`
+/// holds the result: `local.set s; local.get s; memory.grow; local.tee r; i32.const -1; i32.ne;
+/// if; <scaled charge>; end; local.get r`.
+fn emit_charged_grow(func: &mut Function, budget_global: u32, scratch: u32, op: Operator<'_>) -> Result<(), Diagnostic> {
+    func.instruction(&Instruction::LocalSet(scratch));
+    func.instruction(&Instruction::LocalGet(scratch));
+    emit_reencoded(func, op)?;
+    func.instruction(&Instruction::LocalTee(scratch + 1));
+    func.instruction(&Instruction::I32Const(-1));
+    func.instruction(&Instruction::I32Ne);
+    func.instruction(&Instruction::If(BlockType::Empty));
+    emit_scaled_charge(func, budget_global, scratch, i64::from(16 - BULK_BYTES_PER_UNIT_SHIFT), true);
+    func.instruction(&Instruction::End);
+    func.instruction(&Instruction::LocalGet(scratch + 1));
+    Ok(())
+}
+
+/// Number of instructions of [`emit_bulk_charge`] (the stripper skips exactly this many).
 const DYN_CHARGE_LEN: usize = 20;
+/// Number of instructions of [`emit_charged_grow`], the `memory.grow` itself included.
+const GROW_LEN: usize = 27;
 /// Number of instructions of [`emit_charge`].
 const CHARGE_LEN: usize = 12;
 /// Number of instructions of the depth guard before / after the call.
@@ -139,7 +159,8 @@ struct Ctx {
     budget: u32,
     depth: u32,
     imported_funcs: u32,
-    /// Index of the `i32` scratch local for bulk lengths (only used when the body has bulk ops).
+    /// Index of the first of the two `i32` scratch locals for bulk lengths / grow results (only
+    /// present when the body has bulk ops).
     scratch: u32,
 }
 
@@ -195,9 +216,11 @@ fn flush_segment(
     for op in seg.drain(..) {
         if is_depth_checked_call(&op, cx.imported_funcs) {
             emit_depth_guard_and_call(func, cx.depth, op)?;
+        } else if matches!(op, Operator::MemoryGrow { .. }) {
+            emit_charged_grow(func, cx.budget, cx.scratch, op)?;
         } else {
             if is_bulk(&op) {
-                emit_dynamic_charge(func, cx.budget, cx.scratch, matches!(op, Operator::MemoryGrow { .. }));
+                emit_bulk_charge(func, cx.budget, cx.scratch);
             }
             emit_reencoded(func, op)?;
         }
@@ -257,12 +280,12 @@ fn instrument_body(
         }
         ops.push(op);
     }
-    // One scratch `i32` local, appended as its own group, when the body has a bulk operation.
+    // Two scratch `i32` locals, appended as their own group, when the body has a bulk operation.
     let has_bulk = ops.iter().any(is_bulk);
     let scratch = u32::try_from(u64::from(n_params) + declared).map_err(|_| err("meter: too many locals"))?;
     if has_bulk {
-        locals.push((1, ValType::I32));
-        declared += 1;
+        locals.push((2, ValType::I32));
+        declared += 2;
     }
     let cx = Ctx { budget: budget_global, depth: depth_global, imported_funcs, scratch };
     // Zeroing the declared locals is work every engine does on entry (BA-2b2-04): charged once,
@@ -626,7 +649,7 @@ pub fn instrument(wasm: &[u8]) -> Result<Vec<u8>, Diagnostic> {
     Ok(bytes)
 }
 
-/// Undo [`instrument_body`] on one body of an instrumented module: drop the scratch local and
+/// Undo [`instrument_body`] on one body of an instrumented module: drop the scratch locals and
 /// every charge / depth-guard sequence. Loose on purpose (it skips fixed instruction counts):
 /// [`verify`] only accepts a module when re-instrumenting the result gives the same bytes.
 fn strip_body(body: &FunctionBody<'_>, b: u32, d: u32, n_params: u32) -> Result<Function, String> {
@@ -643,8 +666,8 @@ fn strip_body(body: &FunctionBody<'_>, b: u32, d: u32, n_params: u32) -> Result<
     let has_bulk = ops.iter().any(is_bulk);
     if has_bulk {
         match locals.pop() {
-            Some((1, ValType::I32)) => {}
-            _ => return Err("bulk operation without the meter's scratch local".into()),
+            Some((2, ValType::I32)) => {}
+            _ => return Err("bulk operation without the meter's scratch locals".into()),
         }
     }
     let declared: u64 = locals.iter().map(|(c, _)| u64::from(*c)).sum();
@@ -659,7 +682,14 @@ fn strip_body(body: &FunctionBody<'_>, b: u32, d: u32, n_params: u32) -> Result<
                 emit_reencoded(&mut f, call).map_err(|e| e.message.clone())?;
                 i += GUARD_PRE_LEN + 1 + GUARD_POST_LEN;
             }
-            Operator::LocalSet { local_index } if has_bulk && u64::from(*local_index) == scratch => i += DYN_CHARGE_LEN,
+            Operator::LocalSet { local_index } if has_bulk && u64::from(*local_index) == scratch => {
+                if matches!(ops.get(i + 2), Some(Operator::MemoryGrow { .. })) {
+                    emit_reencoded(&mut f, ops[i + 2].clone()).map_err(|e| e.message.clone())?;
+                    i += GROW_LEN;
+                } else {
+                    i += DYN_CHARGE_LEN;
+                }
+            }
             op => {
                 emit_reencoded(&mut f, op.clone()).map_err(|e| e.message.clone())?;
                 i += 1;

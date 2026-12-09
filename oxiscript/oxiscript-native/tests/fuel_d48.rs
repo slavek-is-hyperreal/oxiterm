@@ -426,10 +426,13 @@ fn d48_oxiperf_quick_workloads_fit_default_fuel_without_trap() {
         let s = Script {
             calls: vec![Call { name: "run".into(), args: vec![Arg::i32(n)] }],
             report_fuel: true,
+            // cost table v2 (BA-2b2-05) charges `local.set`/`local.tee`/`drop`/`nop`: awfy_sieve(10) now needs
+            // more than the default 10M units, so these sizes are checked against 50M (OxiPerf itself runs unbounded)
+            fuel: Some(50_000_000),
             ..Script::default()
         };
         let r = run_reference(&wasm, &s).unwrap();
-        assert!(!r.iter().any(|l| l.starts_with("trap ")), "{id}({n}) trapped under default fuel: {r:?}");
+        assert!(!r.iter().any(|l| l.starts_with("trap ")), "{id}({n}) trapped under 50M fuel: {r:?}");
         assert!(r.iter().any(|l| l.starts_with("ret run i32:")) && r.last().is_some_and(|l| l == "deinit live=0"), "{id}: {r:?}");
     }
 }

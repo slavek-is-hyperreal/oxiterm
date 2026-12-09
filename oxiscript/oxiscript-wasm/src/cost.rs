@@ -14,7 +14,7 @@ use wasmparser::Operator;
 pub const COST_TABLE_VERSION: u32 = 2;
 
 /// Bytes per budget unit of the length-dependent part of `memory.copy`, `memory.fill` and
-/// `memory.init` (and of `memory.grow`, per 64 KiB page): the meter charges `len / 64` at run time
+/// `memory.init` (and of a successful `memory.grow`, per 64 KiB page): the meter charges `len / 64` at run time
 /// on top of the static [`op_cost`] (BA-2b2-03). 64 is also wasmi's own default, so the interpreter's
 /// fuel never outruns the budget on bulk work.
 pub const BULK_BYTES_PER_UNIT_SHIFT: u32 = 6;
@@ -100,7 +100,7 @@ pub fn op_cost(op: &Operator<'_>) -> u64 {
 
         // Linear memory sizing & bulk operations. `memory.grow`, `memory.copy`, `memory.fill` and
         // `memory.init` also pay a length-dependent part at run time, inserted by the meter
-        // (`len >> BULK_BYTES_PER_UNIT_SHIFT`, for `memory.grow` `pages << (16 - shift)`).
+        // (`len >> BULK_BYTES_PER_UNIT_SHIFT`, for `memory.grow` `pages << (16 - shift)`, only after it succeeded).
         Operator::MemorySize { .. } => 1,
         Operator::MemoryGrow { .. } => 16,
         Operator::MemoryCopy { .. }
