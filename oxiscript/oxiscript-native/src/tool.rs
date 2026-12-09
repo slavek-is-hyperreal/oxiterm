@@ -437,13 +437,14 @@ fn cached(dir: &Path, checked: bool, fuel: bool) -> Result<NativeExe, String> {
     Ok(NativeExe { path: exe, bytes, build_ms, cached: true, checked, fuel })
 }
 
-/// Build `wasm` into a native executable (cached by content).
-pub fn build_exe(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<NativeExe, String> {
-    use std::os::unix::fs::PermissionsExt;
+/// Vet `wasm` and bring it into the shape of the requested fuel mode (shared by `build_exe` and `emit_c`): `fuel: on` accepts
+/// only genuine meter output (`meter::verify`), `fuel: off` verifies and strips instrumented input and refuses forged or partial
+/// counters.
+fn prepare<'a>(wasm: &'a [u8], o: &BuildOptions) -> Result<(std::borrow::Cow<'a, [u8]>, inspect::ModuleInfo), String> {
     let raw_info = inspect::inspect(wasm)?;
     inspect::check_supported(&raw_info, &oxiscript_native_host::provided_interfaces())?;
     loader_preflight(wasm, &raw_info)?;
-    let (effective_wasm, info): (std::borrow::Cow<'_, [u8]>, inspect::ModuleInfo) = if o.fuel {
+    Ok(if o.fuel {
         // BA-2b2-01/02: in fuel=on mode, refuse modules without genuine meter counters before the
         // cache is consulted so a cached executable cannot skip verification.
         oxiscript_wasm::meter::verify(wasm)
@@ -461,7 +462,13 @@ pub fn build_exe(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<Native
         (std::borrow::Cow::Owned(stripped), stripped_info)
     } else {
         (std::borrow::Cow::Borrowed(wasm), raw_info)
-    };
+    })
+}
+
+/// Build `wasm` into a native executable (cached by content).
+pub fn build_exe(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<NativeExe, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let (effective_wasm, info) = prepare(wasm, o)?;
     let root = match &o.cache_dir {
         Some(r) => r.clone(),
         None => default_root()?,
@@ -509,13 +516,60 @@ pub fn build_exe(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<Native
     Ok(NativeExe { path: dir.join("oxi-native-exe"), bytes, build_ms, cached: false, checked: o.checks, fuel: o.fuel })
 }
 
+/// Write the C sources of a module into `dir` (which must exist) and stop there: `oxi.wasm`, w2c2's output (`oxi.h`, `oxi.c` or
+/// `oxi_*.c` per `o.split`), the per-module glue `oxi_glue.c` and the fixed driver `oxihost.c`/`oxihost.h`. This is the front half
+/// of `build_exe` for a target that has its own C compiler and runtime (a microcontroller firmware: scripts/boards/esp32s3); the
+/// back half (compile, link with the host library) is the caller's. The module is vetted exactly like `build_exe` does.
+///
+/// The fuel mode is `o.fuel`, exactly as for `build_exe` (BA-2b2r2-01): `off` strips verified instrumentation, `on` keeps it and
+/// emits `oxi_fuel_enabled = 1`. Files a previous run left in `dir` under the generated names are removed first (BA-2b2r2-02), so
+/// a build that globs `*.c` never picks up a stale `oxi_N.c` of another `--split`; a symlink under one of those names is refused.
+pub fn emit_c(tc: &Toolchain, wasm: &[u8], o: &BuildOptions, dir: &Path) -> Result<(), String> {
+    let (effective_wasm, info) = prepare(wasm, o)?;
+    clear_generated(dir)?;
+    emit_in(tc, &effective_wasm, &info, o, dir)
+}
+
+/// Whether `name` is one of the files `emit_in` (and w2c2 under it) writes.
+fn is_generated_name(name: &str) -> bool {
+    let stem = glue::STEM;
+    // w2c2's split files are `<prefix>.s<10 digits>.c`
+    let split_part = name.strip_suffix(".c").and_then(|n| n.rsplit_once(".s")).is_some_and(|(p, d)| !p.is_empty() && d.len() == 10 && d.bytes().all(|b| b.is_ascii_digit()));
+    split_part || name == format!("{stem}.wasm") || name == format!("{stem}.c") || name == format!("{stem}.h") || name == format!("{stem}_glue.c") || name == "oxihost.c" || name == "oxihost.h"
+}
+
+fn clear_generated(dir: &Path) -> Result<(), String> {
+    for e in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let e = e.map_err(|e| e.to_string())?;
+        let name = e.file_name().to_string_lossy().to_string();
+        if !is_generated_name(&name) {
+            continue;
+        }
+        let ft = e.file_type().map_err(|e| e.to_string())?;
+        if !ft.is_file() {
+            return Err(format!("{}: refusing to overwrite a non-regular file (symlink or directory)", e.path().display()));
+        }
+        std::fs::remove_file(e.path()).map_err(|er| format!("{}: {er}", e.path().display()))?;
+    }
+    Ok(())
+}
+
 fn build_in(tc: &Toolchain, wasm: &[u8], info: &inspect::ModuleInfo, o: &BuildOptions, work: &Path) -> Result<(), String> {
+    emit_in(tc, wasm, info, o, work)?;
+    compile_in(tc, o, work)
+}
+
+fn emit_in(tc: &Toolchain, wasm: &[u8], info: &inspect::ModuleInfo, o: &BuildOptions, work: &Path) -> Result<(), String> {
     let wasm_path = work.join(format!("{}.wasm", glue::STEM));
     std::fs::write(&wasm_path, wasm).map_err(|e| e.to_string())?;
     std::fs::write(work.join("oxihost.c"), HOST_C).map_err(|e| e.to_string())?;
     std::fs::write(work.join("oxihost.h"), HOST_H).map_err(|e| e.to_string())?;
     std::fs::write(work.join("oxi_glue.c"), glue::generate(info, o.fuel)).map_err(|e| e.to_string())?;
     run(Command::new(&tc.w2c2).args(["-f", &o.split.to_string(), "-t", "1"]).arg(format!("{}.wasm", glue::STEM)).arg(format!("{}.c", glue::STEM)).current_dir(work), "w2c2")?;
+    Ok(())
+}
+
+fn compile_in(tc: &Toolchain, o: &BuildOptions, work: &Path) -> Result<(), String> {
     let mut sources: Vec<String> = std::fs::read_dir(work)
         .map_err(|e| e.to_string())?
         .filter_map(Result::ok)

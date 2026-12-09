@@ -2,9 +2,17 @@
 //! `oxi-native`: build and run OxiScript modules through w2c2.
 //!
 //! ```text
-//! oxi-native build FILE.(oxs|wasm) [-o EXE] [--fuel-mode on|off] [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked]
-//! oxi-native run   FILE.(oxs|wasm) [--fuel-mode on|off] [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked] [--call NAME [i32:N ...]]... [--no-deinit] [--max-pages N] [--diff]
+//! oxi-native build  FILE.(oxs|wasm) [-o EXE] [--fuel-mode on|off] [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked]
+//! oxi-native run    FILE.(oxs|wasm) [--fuel-mode on|off] [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked] [--call NAME [i32:N ...]]... [--no-deinit] [--max-pages N] [--diff]
+//! oxi-native emit-c FILE.(oxs|wasm) -o DIR [--fuel-mode on|off] [--split N]
 //! ```
+//! `emit-c` writes the C sources (w2c2 output, glue, driver) and stops: for a target with its own C compiler (scripts/boards/esp32s3).
+//! It honours `--fuel-mode` like `build`: `off` (default) emits uninstrumented C (an instrumented `.wasm` is verified and
+//! stripped first) with `oxi_fuel_enabled = 0`; `on` verifies the meter's counters and emits metered C with
+//! `oxi_fuel_enabled = 1`, and the embedding firmware must then set the budget through `oxi_glue_budget_ptr` before each call
+//! (the budget starts at 0, so a firmware that never sets it traps `out_of_fuel` at once: fail-closed). Before writing, the
+//! files a previous `emit-c` left in DIR (`oxi.wasm`, `oxi.h`, `oxi.c`, `oxi_glue.c`, w2c2's `*.sNNNNNNNNNN.c`, `oxihost.*`) are removed, so a changed `--split` never
+//! leaves stale sources for a build that globs `*.c`; a symlink among them is refused.
 //! `run --diff` runs the module on wasmi too and exits 1 when the transcripts differ.
 
 use oxiscript_native::{build_exe, compare, run_native, run_reference, Arg, BuildOptions, Call, Script, Toolchain};
@@ -50,7 +58,7 @@ struct ParsedArgs {
 }
 
 fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
-    let cmd = args.first().map(String::as_str).ok_or("usage: oxi-native build|run FILE ...")?.to_string();
+    let cmd = args.first().map(String::as_str).ok_or("usage: oxi-native build|run|emit-c FILE ...")?.to_string();
     let file = args.get(1).ok_or("missing FILE")?.clone();
     let mut opts = BuildOptions::default();
     let mut script = Script::default();
@@ -130,6 +138,13 @@ fn real_main() -> Result<i32, String> {
     let ParsedArgs { cmd, file, opts, script, out, diff } = parse_args(&args)?;
     let wasm = load(&file, opts.fuel)?;
     let tc = Toolchain::discover()?;
+    if cmd == "emit-c" {
+        let dir = PathBuf::from(out.ok_or("emit-c needs -o DIR")?);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        oxiscript_native::tool::emit_c(&tc, &wasm, &opts, &dir)?;
+        println!("{}", dir.display());
+        return Ok(0);
+    }
     let exe = build_exe(&tc, &wasm, &opts)?;
     eprintln!("oxi-native: {} ({} bytes, fuel={}, {}{})", exe.path.display(), exe.bytes, if exe.fuel { "on" } else { "off" }, if exe.cached { "cached" } else { "built" }, if exe.cached { String::new() } else { format!(" in {:.1} s", exe.build_ms / 1e3) });
     match cmd.as_str() {
