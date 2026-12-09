@@ -2,19 +2,27 @@
 //! `oxi-native`: build and run OxiScript modules through w2c2.
 //!
 //! ```text
-//! oxi-native build FILE.(oxs|wasm) [-o EXE] [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked]
-//! oxi-native run   FILE.(oxs|wasm) [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked] [--call NAME [i32:N ...]]... [--no-deinit] [--max-pages N] [--diff]
+//! oxi-native build FILE.(oxs|wasm) [-o EXE] [--fuel-mode on|off] [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked]
+//! oxi-native run   FILE.(oxs|wasm) [--fuel-mode on|off] [--opt 0|1|2|3|s|z] [--lto|--no-lto] [--split N] [--unchecked] [--call NAME [i32:N ...]]... [--no-deinit] [--max-pages N] [--diff]
 //! ```
 //! `run --diff` runs the module on wasmi too and exits 1 when the transcripts differ.
 
 use oxiscript_native::{build_exe, compare, run_native, run_reference, Arg, BuildOptions, Call, Script, Toolchain};
 use std::path::PathBuf;
 
-fn load(path: &str) -> Result<Vec<u8>, String> {
+fn load(path: &str, instrument_fuel: bool) -> Result<Vec<u8>, String> {
     if path.ends_with(".oxs") {
         let src = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
         let ifaces = oxiscript_native_host::provided_interfaces();
-        oxiscript_lower::compile_source(&src, &ifaces, &oxiscript_lower::Options::default()).map_err(|e| format!("{path}: compile failed:\n{e}"))
+        oxiscript_lower::compile_source(
+            &src,
+            &ifaces,
+            &oxiscript_lower::Options {
+                instrument_fuel,
+                ..oxiscript_lower::Options::default()
+            },
+        )
+        .map_err(|e| format!("{path}: compile failed:\n{e}"))
     } else {
         std::fs::read(path).map_err(|e| format!("{path}: {e}"))
     }
@@ -24,21 +32,45 @@ fn fuel_arg(v: Option<&String>) -> Option<u64> {
     v.and_then(|v| v.parse::<u64>().ok()).filter(|n| (1..=i64::MAX as u64).contains(n))
 }
 
-fn real_main() -> Result<i32, String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let cmd = args.first().map(String::as_str).ok_or("usage: oxi-native build|run FILE ...")?;
-    let file = args.get(1).ok_or("missing FILE")?;
-    let wasm = load(file)?;
-    let tc = Toolchain::discover()?;
+fn parse_fuel_mode(v: &str) -> Result<bool, String> {
+    match v {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(format!("--fuel-mode needs `on` or `off`, got `{v}`")),
+    }
+}
+
+struct ParsedArgs {
+    cmd: String,
+    file: String,
+    opts: BuildOptions,
+    script: Script,
+    out: Option<String>,
+    diff: bool,
+}
+
+fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
+    let cmd = args.first().map(String::as_str).ok_or("usage: oxi-native build|run FILE ...")?.to_string();
+    let file = args.get(1).ok_or("missing FILE")?.clone();
     let mut opts = BuildOptions::default();
     let mut script = Script::default();
     let (mut out, mut diff) = (None, false);
     let mut i = 2;
     while i < args.len() {
+        if let Some(val) = args[i].strip_prefix("--fuel-mode=") {
+            opts.fuel = parse_fuel_mode(val)?;
+            i += 1;
+            continue;
+        }
         match args[i].as_str() {
             "-o" => {
                 i += 1;
                 out = args.get(i).cloned();
+            }
+            "--fuel-mode" => {
+                i += 1;
+                let v = args.get(i).ok_or("--fuel-mode needs `on` or `off`")?;
+                opts.fuel = parse_fuel_mode(v)?;
             }
             "--opt" => {
                 i += 1;
@@ -84,9 +116,23 @@ fn real_main() -> Result<i32, String> {
         }
         i += 1;
     }
+    if cmd == "run" && !opts.fuel && (script.fuel.is_some() || script.max_fuel.is_some() || script.report_fuel) {
+        return Err("--fuel, --max-fuel and --report-fuel require `--fuel-mode on`".into());
+    }
+    if cmd == "run" {
+        script.fuel_mode = Some(opts.fuel);
+    }
+    Ok(ParsedArgs { cmd, file, opts, script, out, diff })
+}
+
+fn real_main() -> Result<i32, String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let ParsedArgs { cmd, file, opts, script, out, diff } = parse_args(&args)?;
+    let wasm = load(&file, opts.fuel)?;
+    let tc = Toolchain::discover()?;
     let exe = build_exe(&tc, &wasm, &opts)?;
-    eprintln!("oxi-native: {} ({} bytes, {}{})", exe.path.display(), exe.bytes, if exe.cached { "cached" } else { "built" }, if exe.cached { String::new() } else { format!(" in {:.1} s", exe.build_ms / 1e3) });
-    match cmd {
+    eprintln!("oxi-native: {} ({} bytes, fuel={}, {}{})", exe.path.display(), exe.bytes, if exe.fuel { "on" } else { "off" }, if exe.cached { "cached" } else { "built" }, if exe.cached { String::new() } else { format!(" in {:.1} s", exe.build_ms / 1e3) });
+    match cmd.as_str() {
         "build" => {
             if let Some(o) = out {
                 std::fs::copy(&exe.path, PathBuf::from(&o)).map_err(|e| format!("{o}: {e}"))?;
@@ -131,5 +177,32 @@ fn main() {
             eprintln!("oxi-native: {e}");
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fuel_mode_defaults_off_and_accepts_on_off() {
+        let p = parse_args(&["build".into(), "a.oxs".into()]).unwrap();
+        assert!(!p.opts.fuel);
+
+        let p_on = parse_args(&["run".into(), "a.oxs".into(), "--fuel-mode".into(), "on".into(), "--fuel".into(), "5000".into()]).unwrap();
+        assert!(p_on.opts.fuel);
+        assert_eq!(p_on.script.fuel_mode, Some(true));
+        assert_eq!(p_on.script.fuel, Some(5000));
+
+        let p_eq = parse_args(&["build".into(), "a.oxs".into(), "--fuel-mode=on".into()]).unwrap();
+        assert!(p_eq.opts.fuel);
+
+        let p_off = parse_args(&["run".into(), "a.oxs".into(), "--fuel-mode".into(), "off".into()]).unwrap();
+        assert!(!p_off.opts.fuel);
+        assert_eq!(p_off.script.fuel_mode, Some(false));
+
+        assert!(parse_args(&["build".into(), "a.oxs".into(), "--fuel-mode".into(), "yes".into()]).is_err());
+        assert!(parse_args(&["run".into(), "a.oxs".into(), "--fuel".into(), "5000".into()]).is_err());
+        assert!(parse_args(&["run".into(), "a.oxs".into(), "--report-fuel".into()]).is_err());
     }
 }

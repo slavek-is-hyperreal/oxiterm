@@ -24,6 +24,7 @@ pub struct ModuleInfo {
     pub exports_trap_kind: bool,
     pub exports_budget: bool,
     pub exports_depth: bool,
+    pub exports_unlimited: bool,
     pub exports_memory: bool,
     /// Initial size of the (single) memory in pages.
     pub initial_pages: u32,
@@ -51,7 +52,7 @@ pub fn inspect(wasm: &[u8]) -> Result<ModuleInfo, String> {
     let mut func_types: Vec<u32> = Vec::new(); // all functions, imports first
     let mut imports_raw: Vec<(String, String, u32)> = Vec::new();
     let mut exports_raw: Vec<(String, u32)> = Vec::new();
-    let (mut exports_trap_kind, mut exports_budget, mut exports_depth, mut exports_memory) = (false, false, false, false);
+    let (mut exports_trap_kind, mut exports_budget, mut exports_depth, mut exports_unlimited, mut exports_memory) = (false, false, false, false, false);
     let mut initial_pages = 0u32;
     let mut memories = 0u32;
     for payload in Parser::new(0).parse_all(wasm) {
@@ -123,6 +124,7 @@ pub fn inspect(wasm: &[u8]) -> Result<ModuleInfo, String> {
                         ExternalKind::Global if e.name == oxiscript_abi::exports::TRAP_KIND => exports_trap_kind = true,
                         ExternalKind::Global if e.name == oxiscript_abi::exports::BUDGET => exports_budget = true,
                         ExternalKind::Global if e.name == oxiscript_abi::exports::DEPTH => exports_depth = true,
+                        ExternalKind::Global if e.name == oxiscript_abi::exports::UNLIMITED => exports_unlimited = true,
                         ExternalKind::Memory if e.name == oxiscript_abi::exports::MEMORY => exports_memory = true,
                         _ => {}
                     }
@@ -150,7 +152,7 @@ pub fn inspect(wasm: &[u8]) -> Result<ModuleInfo, String> {
             exports.push((n, s));
         }
     }
-    Ok(ModuleInfo { manifest, imports, exports, exports_trap_kind, exports_budget, exports_depth, exports_memory, initial_pages })
+    Ok(ModuleInfo { manifest, imports, exports, exports_trap_kind, exports_budget, exports_depth, exports_unlimited, exports_memory, initial_pages })
 }
 
 fn is_ident(s: &str) -> bool {

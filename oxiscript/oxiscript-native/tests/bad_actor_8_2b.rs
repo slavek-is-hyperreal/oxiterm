@@ -72,6 +72,12 @@ fn build(tc: &Toolchain, wasm: &[u8], tag: &str) -> Built {
     Built { exe, dir }
 }
 
+fn build_fueled(tc: &Toolchain, wasm: &[u8], tag: &str) -> Built {
+    let dir = scratch(tag);
+    let exe = build_exe(tc, wasm, &BuildOptions { fuel: true, ..opts(&dir) }).unwrap_or_else(|e| panic!("native build failed: {e}"));
+    Built { exe, dir }
+}
+
 fn script(calls: &[(&str, Vec<Arg>)]) -> Script {
     Script { calls: calls.iter().map(|(n, a)| Call { name: (*n).to_string(), args: a.clone() }).collect(), ..Script::default() }
 }
@@ -318,7 +324,7 @@ function depth(n: i32): i32 { if (n === 0) { return 0; } return depth(n - 1) + 1
 export function main(): void {}
 "#;
     let wasm = compile(rec_src);
-    let exe = build(&tc, &wasm, "rec");
+    let exe = build_fueled(&tc, &wasm, "rec");
     for n_arg in [510, 511, 600] {
         let s = Script { calls: vec![Call { name: "d".into(), args: vec![i(n_arg)] }], report_fuel: true, ..Script::default() };
         let (r, n, code, err) = both(&exe, &wasm, &s);
@@ -326,7 +332,7 @@ export function main(): void {}
         assert_eq!(r, n, "d({n_arg})");
     }
     let wasm_log = compile(src);
-    let exe_log = build(&tc, &wasm_log, "reclog");
+    let exe_log = build_fueled(&tc, &wasm_log, "reclog");
     let s_log = Script { report_fuel: true, ..Script::default() };
     let (r, n, code, err) = both(&exe_log, &wasm_log, &s_log);
     assert_eq!(code, Some(0), "reclog exit {code:?}: {err}");

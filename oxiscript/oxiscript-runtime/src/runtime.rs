@@ -313,6 +313,7 @@ struct Instance {
     trap_kind: Global,
     budget: Option<Global>,
     depth: Option<Global>,
+    unlimited: Option<Global>,
     scratch_ptr: u32,
     scratch_cap: u32,
     cap_handles: Vec<u32>,
@@ -542,6 +543,7 @@ impl Instance {
                 call_start_us: None,
                 fuel_reserve: 0,
                 budget: None,
+                unlimited_active: false,
             },
         );
         store.limiter(|d| &mut d.limits);
@@ -628,6 +630,7 @@ impl Instance {
         }
         let budget = instance.get_global(&store, exports::BUDGET);
         let depth = instance.get_global(&store, exports::DEPTH);
+        let unlimited = instance.get_global(&store, exports::UNLIMITED);
         store.data_mut().memory = Some(memory);
         store.data_mut().budget = budget;
 
@@ -639,6 +642,7 @@ impl Instance {
             trap_kind,
             budget,
             depth,
+            unlimited,
             scratch_ptr,
             scratch_cap,
             cap_handles,
@@ -701,6 +705,11 @@ impl Instance {
         if let Some(dg) = self.depth {
             let _ = dg.set(&mut self.store, Val::I32(0));
         }
+        let unl = unmetered || unlimited;
+        if let Some(ug) = self.unlimited {
+            let _ = ug.set(&mut self.store, Val::I32(i32::from(unl)));
+        }
+        self.store.data_mut().unlimited_active = unl;
         let wasmi_fuel = if self.budget.is_some() {
             if unmetered || unlimited {
                 u64::MAX / 4
@@ -836,6 +845,10 @@ impl Instance {
         if let Some(dg) = self.depth {
             let _ = dg.set(&mut self.store, Val::I32(0));
         }
+        if let Some(ug) = self.unlimited {
+            let _ = ug.set(&mut self.store, Val::I32(i32::from(unmetered)));
+        }
+        self.store.data_mut().unlimited_active = unmetered;
         let wasmi_fuel = if self.budget.is_some() {
             fuel_budget
                 .saturating_mul(BUDGET_WASMI_BACKSTOP_MULT)

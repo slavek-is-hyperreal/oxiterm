@@ -243,6 +243,8 @@ struct HostState {
     hk_start_budget: u64,
     hk: Option<Housekeeping>,
     depth_ptr: *mut i32,
+    unlimited_ptr: *mut i32,
+    unlimited_active: bool,
     // keeps the providers alive (the state store lives behind them)
     _providers: Vec<Arc<dyn CapabilityProvider>>,
 }
@@ -329,6 +331,8 @@ pub unsafe extern "C" fn oxih_open(
                 hk_start_budget: 0,
                 hk: None,
                 depth_ptr: std::ptr::null_mut(),
+                unlimited_ptr: std::ptr::null_mut(),
+                unlimited_active: false,
                 _providers: providers,
             });
         });
@@ -454,6 +458,12 @@ fn charge(st: &mut HostState, amount: u64) -> Result<(), Stop> {
     // the active native module instance (and cleared to NULL before the instance is freed).
     let cur = unsafe { *st.budget_ptr };
     if cur < 0 || cur < need {
+        if st.unlimited_active {
+            let refill = (i64::MAX / 2).saturating_sub(need.min(i64::MAX / 2));
+            // SAFETY: `budget_ptr` is valid and non-null here.
+            unsafe { *st.budget_ptr = refill };
+            return Ok(());
+        }
         unsafe { *st.budget_ptr = -1 };
         return Err(Stop(TrapCause::OutOfFuel));
     }
@@ -782,6 +792,31 @@ pub extern "C" fn oxih_reset_depth() {
     });
 }
 
+/// Register the native instance's `oxi_unlimited` pointer (or NULL on teardown / unmetered bench).
+#[no_mangle]
+pub extern "C" fn oxih_set_unlimited_ptr(ptr: *mut i32) {
+    guard((), || {
+        with_state(|st| {
+            st.unlimited_ptr = ptr;
+        });
+    });
+}
+
+/// Set whether the active guest entry runs in unlimited-fuel mode (`1`) or finite mode (`0`).
+#[no_mangle]
+pub extern "C" fn oxih_set_unlimited(enable: c_int) {
+    guard((), || {
+        with_state(|st| {
+            let on = enable != 0;
+            st.unlimited_active = on;
+            if !st.unlimited_ptr.is_null() {
+                // SAFETY: `unlimited_ptr` points to the live `oxi_unlimited` global for this instance.
+                unsafe { *st.unlimited_ptr = i32::from(on) };
+            }
+        });
+    });
+}
+
 /// Read the fuel units consumed during the last guest entry.
 #[no_mangle]
 pub extern "C" fn oxih_take_fuel_used() -> u64 {
@@ -928,6 +963,10 @@ pub unsafe extern "C" fn oxih_t_fuel(what: *const c_char, used: u64) {
 /// Resolve the embedded `@limits` manifest request against the native host policy (`decide`).
 /// Returns `0` on grant (updating `HostState::limits` and writing the effective outputs), or `1`
 /// on refusal (emitting `reject OXS-E0432`).
+///
+/// When `fuel_enabled == 0` (`fuel: off` native build, D-50), fuel and `pump_fuel` requests cannot
+/// be enforced: if the module requested either (`ignore_limits == 0`), a `OXS-W0431` warning is
+/// emitted to `stderr` while memory limits continue to be checked and enforced.
 #[no_mangle]
 pub unsafe extern "C" fn oxih_resolve_limits(
     req_has_fuel: u8,
@@ -944,6 +983,7 @@ pub unsafe extern "C" fn oxih_resolve_limits(
     policy_mode: c_int,
     ignore_limits: c_int,
     has_timeout: c_int,
+    fuel_enabled: c_int,
     out_fuel: *mut u64,
     out_pump_fuel: *mut u64,
     out_unlimited: *mut c_int,
@@ -974,6 +1014,22 @@ pub unsafe extern "C" fn oxih_resolve_limits(
         };
         let req = if ignore_limits != 0 {
             None
+        } else if fuel_enabled == 0 {
+            if req_has_fuel != 0 || req_has_pump != 0 {
+                let msg = oxiscript_abi::codes::lookup("OXS-W0431")
+                    .map_or_else(|| "fuel not enforced in this native build".to_string(), |c| c.message);
+                let _ = writeln!(std::io::stderr().lock(), "warning[OXS-W0431]: {msg}");
+            }
+            let r = LimitsRequest {
+                fuel: None,
+                pump_fuel: None,
+                memory_mib: if req_has_mem_mib != 0 { Some(req_mem_mib) } else { None },
+            };
+            if r.is_empty() {
+                None
+            } else {
+                Some(r)
+            }
         } else {
             let r = LimitsRequest {
                 fuel: match req_has_fuel {

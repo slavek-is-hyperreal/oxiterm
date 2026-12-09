@@ -297,3 +297,54 @@ exit(%out: i32):
     tampered[sub + 1] -= 1;
     assert!(oxiscript_wasm::meter::verify(&tampered).is_err(), "edited block cost accepted");
 }
+
+#[test]
+fn unlimited_fuel_mode_never_traps_out_of_fuel_and_reports_exact_units() {
+    let ir = parse_module(
+        r#"oxiir 1
+module "u"
+export func @work(%n: i32) -> i32 {
+e:
+  %z: i32 = const 0
+  %one: i32 = const 1
+  br l(%z, %z)
+l(%i: i32, %acc: i32):
+  %done: bool = ge %i, %n
+  br_if %done, exit(%acc), body(%i, %acc)
+body(%i2: i32, %acc2: i32):
+  %acc3: i32 = add %acc2, %i2
+  %i3: i32 = add %i2, %one
+  br l(%i3, %acc3)
+exit(%out: i32):
+  ret %out
+}
+"#,
+    )
+    .unwrap();
+    let wasm = build(&ir);
+
+    let mut saw_unlimited = false;
+    for p in Parser::new(0).parse_all(&wasm) {
+        if let Payload::ExportSection(r) = p.unwrap() {
+            for e in r {
+                if e.unwrap().name == oxiscript_abi::exports::UNLIMITED {
+                    saw_unlimited = true;
+                }
+            }
+        }
+    }
+    assert!(saw_unlimited, "instrumented module must export `oxi_unlimited`");
+
+    let h_fin = Host::with_options(Limits { fuel_per_call: 500_000, ..Limits::default() }, test_host_options());
+    let mut rt_fin = instantiate(&h_fin, &wasm);
+    assert_eq!(rt_fin.call_export("work", &[Value::I32(100)]).unwrap(), vec![Value::I32(4950)]);
+    let fin_used = rt_fin.last_fuel_used();
+
+    let h_unl = Host::with_options(
+        Limits { fuel_per_call: 10, unlimited_fuel: true, unlimited_wall_micros: 5_000_000, ..Limits::default() },
+        oxiscript_runtime::HostOptions { clock: Some(std::sync::Arc::new(|| 1000)), ..test_host_options() },
+    );
+    let mut rt_unl = instantiate(&h_unl, &wasm);
+    assert_eq!(rt_unl.call_export("work", &[Value::I32(100)]).unwrap(), vec![Value::I32(4950)]);
+    assert_eq!(rt_unl.last_fuel_used(), fin_used, "unlimited mode must report identical fuel units");
+}

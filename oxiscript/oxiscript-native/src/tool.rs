@@ -96,6 +96,7 @@ fn parse_split(v: &str) -> Option<usize> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct BuildOptions {
     /// `-O` level of the C compiler for the generated code and the driver (`"3"`, `"2"`, `"1"`, `"0"`, `"s"`, `"z"`).
     /// `BuildOptions::default()` reads `OXI_NATIVE_CC_OPT` when set (default `"3"`).
@@ -107,6 +108,11 @@ pub struct BuildOptions {
     /// `W2C2_RUNTIME_CHECKS=1`: memory, table and indirect-call checks trap instead of being UB.
     /// Needed for trap parity with wasmi; `false` is the unchecked speed variant (reported separately).
     pub checks: bool,
+    /// Enable D-48 in-module fuel and 512-frame call-depth metering (`true` = `on`, `false` = `off`).
+    /// Default `false` (`off`, owner decision D-50): builds without fuel instrumentation for full
+    /// native speed, keeping wall-clock, memory, and C-stack limits. Untrusted code (hosting,
+    /// shared servers) MUST set `fuel: true` (`BuildOptions::hosting()`).
+    pub fuel: bool,
     /// Functions per generated C file (`w2c2 -f`; `0` = single C file), compiled in parallel.
     /// `BuildOptions::default()` reads `OXI_NATIVE_SPLIT` when set (default `150`).
     pub split: usize,
@@ -118,26 +124,38 @@ pub struct BuildOptions {
 }
 
 impl BuildOptions {
-    /// Release native build options (`-O3`, LTO enabled, split `150`), independent of environment overrides.
+    /// Release native build options (`-O3`, LTO enabled, split `150`, `fuel: false`), independent of environment overrides.
     #[must_use]
     pub fn release() -> Self {
         BuildOptions {
             opt: DEFAULT_CC_OPT.into(),
             lto: DEFAULT_LTO,
             checks: true,
+            fuel: false,
             split: DEFAULT_SPLIT,
             jobs: 3,
             cache_dir: None,
         }
     }
 
-    /// Pre-8.Perf.2a baseline build options (`-O2`, LTO disabled, split `150`) for before/after comparison.
+    /// Hosting / untrusted-code native build options (`fuel: true`, `checks: true`, `-O3`, LTO enabled).
+    /// Any server or hosting path executing untrusted native modules MUST use `fuel: true` (D-50).
+    #[must_use]
+    pub fn hosting() -> Self {
+        BuildOptions {
+            fuel: true,
+            ..Self::release()
+        }
+    }
+
+    /// Pre-8.Perf.2a baseline build options (`-O2`, LTO disabled, split `150`, `fuel: false`) for before/after comparison.
     #[must_use]
     pub fn legacy_o2() -> Self {
         BuildOptions {
             opt: "2".into(),
             lto: false,
             checks: true,
+            fuel: false,
             split: DEFAULT_SPLIT,
             jobs: 3,
             cache_dir: None,
@@ -150,7 +168,7 @@ impl Default for BuildOptions {
         let opt = std::env::var("OXI_NATIVE_CC_OPT").ok().and_then(|v| parse_cc_opt(&v)).unwrap_or_else(|| DEFAULT_CC_OPT.into());
         let lto = std::env::var("OXI_NATIVE_LTO").ok().and_then(|v| parse_lto(&v)).unwrap_or(DEFAULT_LTO);
         let split = std::env::var("OXI_NATIVE_SPLIT").ok().and_then(|v| parse_split(&v)).unwrap_or(DEFAULT_SPLIT);
-        BuildOptions { opt, lto, checks: true, split, jobs: 3, cache_dir: None }
+        BuildOptions { opt, lto, checks: true, fuel: false, split, jobs: 3, cache_dir: None }
     }
 }
 
@@ -163,6 +181,8 @@ pub struct NativeExe {
     pub cached: bool,
     /// Built with `W2C2_RUNTIME_CHECKS=1` (the only kind a differential comparison may accept a stack-overflow divergence for).
     pub checked: bool,
+    /// Built with D-48 fuel and depth metering enabled (`true` = `on`, `false` = `off`).
+    pub fuel: bool,
 }
 
 fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
@@ -358,6 +378,7 @@ fn cache_key(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<String, St
         h.update(bytes);
     };
     part("wasm", wasm);
+    part("fuel", if o.fuel { b"on" } else { b"off" });
     part("flags", cc_flags(tc, o).join("\u{1}").as_bytes());
     part("link", link_flags(o).join("\u{1}").as_bytes());
     part("split", o.split.to_string().as_bytes());
@@ -384,13 +405,18 @@ fn cache_key(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<String, St
     Ok(hex(&h.finalize()[..16]))
 }
 
-/// A cache entry is trusted only if it is ours, closed to others, and the executable still has the hash
-/// recorded when it was built.
-fn entry_ok(dir: &Path) -> bool {
+/// A cache entry is trusted only if it is ours, closed to others, matches the requested fuel mode,
+/// and the executable still has the hash recorded when it was built.
+fn entry_ok(dir: &Path, expected_fuel: bool) -> bool {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let exe = dir.join("oxi-native-exe");
+    let fuel_file = dir.join("fuel_mode");
     let ours = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.uid() == euid() && m.permissions().mode() & 0o022 == 0 && !m.file_type().is_symlink());
-    if !ours(dir) || !ours(&exe) || !std::fs::symlink_metadata(&exe).is_ok_and(|m| m.is_file()) {
+    if !ours(dir) || !ours(&exe) || !ours(&fuel_file) || !std::fs::symlink_metadata(&exe).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let expected_mode = if expected_fuel { "on" } else { "off" };
+    if std::fs::read_to_string(&fuel_file).map_or(true, |s| s.trim() != expected_mode) {
         return false;
     }
     let recorded = std::fs::read_to_string(dir.join("exe.sha256")).unwrap_or_default();
@@ -404,34 +430,48 @@ fn nonce() -> String {
     format!("{}-{:?}-{}-{t}", std::process::id(), std::thread::current().id(), N.fetch_add(1, Ordering::Relaxed)).replace(['(', ')', ' '], "")
 }
 
-fn cached(dir: &Path, checked: bool) -> Result<NativeExe, String> {
+fn cached(dir: &Path, checked: bool, fuel: bool) -> Result<NativeExe, String> {
     let exe = dir.join("oxi-native-exe");
     let bytes = std::fs::metadata(&exe).map_err(|e| e.to_string())?.len();
     let build_ms = std::fs::read_to_string(dir.join("build_ms")).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0.0);
-    Ok(NativeExe { path: exe, bytes, build_ms, cached: true, checked })
+    Ok(NativeExe { path: exe, bytes, build_ms, cached: true, checked, fuel })
 }
 
 /// Build `wasm` into a native executable (cached by content).
 pub fn build_exe(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<NativeExe, String> {
     use std::os::unix::fs::PermissionsExt;
-    let info = inspect::inspect(wasm)?;
-    inspect::check_supported(&info, &oxiscript_native_host::provided_interfaces())?;
-    loader_preflight(wasm, &info)?;
-    // BA-2b2-01/02: the executable has no fuel of its own, only the module's `oxi_budget` and
-    // `oxi_depth`. A module without them, or with counters that are not exactly the meter's
-    // (a hand-made export that is never charged, a tampered block cost), is refused, before the
-    // cache is consulted, so a cached executable cannot skip the check.
-    oxiscript_wasm::meter::verify(wasm).map_err(|e| format!("refused for a native build (D-48 fuel counters): {e}"))?;
+    let raw_info = inspect::inspect(wasm)?;
+    inspect::check_supported(&raw_info, &oxiscript_native_host::provided_interfaces())?;
+    loader_preflight(wasm, &raw_info)?;
+    let (effective_wasm, info): (std::borrow::Cow<'_, [u8]>, inspect::ModuleInfo) = if o.fuel {
+        // BA-2b2-01/02: in fuel=on mode, refuse modules without genuine meter counters before the
+        // cache is consulted so a cached executable cannot skip verification.
+        oxiscript_wasm::meter::verify(wasm)
+            .map_err(|e| format!("refused for a native build with fuel=on (D-48 fuel counters): {e}"))?;
+        (std::borrow::Cow::Borrowed(wasm), raw_info)
+    } else if raw_info.exports_budget || raw_info.exports_depth || raw_info.exports_unlimited {
+        // D-50 fuel=off mode: strip genuine compiler meter instrumentation so the native binary
+        // executes uninstrumented at full speed; forged/partial counters are still refused.
+        oxiscript_wasm::meter::verify(wasm)
+            .map_err(|e| format!("refused for stripping in fuel=off build (forged or partial counters): {e}"))?;
+        let stripped = oxiscript_wasm::meter::strip(wasm)
+            .map_err(|e| format!("failed to strip fuel instrumentation for fuel=off build: {e}"))?;
+        let stripped_info = inspect::inspect(&stripped)?;
+        inspect::check_supported(&stripped_info, &oxiscript_native_host::provided_interfaces())?;
+        (std::borrow::Cow::Owned(stripped), stripped_info)
+    } else {
+        (std::borrow::Cow::Borrowed(wasm), raw_info)
+    };
     let root = match &o.cache_dir {
         Some(r) => r.clone(),
         None => default_root()?,
     };
     check_root(&root)?;
-    let key = cache_key(tc, wasm, o)?;
+    let key = cache_key(tc, &effective_wasm, o)?;
     let dir = root.join(&key);
     if dir.exists() {
-        if entry_ok(&dir) {
-            return cached(&dir, o.checks);
+        if entry_ok(&dir, o.fuel) {
+            return cached(&dir, o.checks, o.fuel);
         }
         // broken or tampered entry: move it aside and rebuild
         let aside = root.join(format!("{key}.bad.{}", nonce()));
@@ -443,7 +483,7 @@ pub fn build_exe(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<Native
     let work = root.join(format!("{key}.tmp.{}", nonce()));
     mkdir_private(&work)?;
     let t0 = Instant::now();
-    let r = build_in(tc, wasm, &info, o, &work);
+    let r = build_in(tc, &effective_wasm, &info, o, &work);
     if let Err(e) = r {
         let _ = std::fs::remove_dir_all(&work);
         return Err(e);
@@ -453,17 +493,20 @@ pub fn build_exe(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<Native
     std::fs::set_permissions(&exe_in_work, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
     let sha = sha_file(&exe_in_work).map_err(|e| e.to_string())?;
     std::fs::write(work.join("exe.sha256"), format!("{sha}\n")).map_err(|e| e.to_string())?;
+    let fuel_path = work.join("fuel_mode");
+    std::fs::write(&fuel_path, if o.fuel { "on\n" } else { "off\n" }).map_err(|e| e.to_string())?;
+    std::fs::set_permissions(&fuel_path, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
     let _ = std::fs::write(work.join("build_ms"), format!("{build_ms:.1}\n"));
     if std::fs::rename(&work, &dir).is_err() {
         // someone else installed an entry first: use it only if it verifies
         let _ = std::fs::remove_dir_all(&work);
-        if entry_ok(&dir) {
-            return cached(&dir, o.checks);
+        if entry_ok(&dir, o.fuel) {
+            return cached(&dir, o.checks, o.fuel);
         }
         return Err(format!("cache entry {} exists but does not verify", dir.display()));
     }
     let bytes = std::fs::metadata(dir.join("oxi-native-exe")).map_err(|e| e.to_string())?.len();
-    Ok(NativeExe { path: dir.join("oxi-native-exe"), bytes, build_ms, cached: false, checked: o.checks })
+    Ok(NativeExe { path: dir.join("oxi-native-exe"), bytes, build_ms, cached: false, checked: o.checks, fuel: o.fuel })
 }
 
 fn build_in(tc: &Toolchain, wasm: &[u8], info: &inspect::ModuleInfo, o: &BuildOptions, work: &Path) -> Result<(), String> {
@@ -471,7 +514,7 @@ fn build_in(tc: &Toolchain, wasm: &[u8], info: &inspect::ModuleInfo, o: &BuildOp
     std::fs::write(&wasm_path, wasm).map_err(|e| e.to_string())?;
     std::fs::write(work.join("oxihost.c"), HOST_C).map_err(|e| e.to_string())?;
     std::fs::write(work.join("oxihost.h"), HOST_H).map_err(|e| e.to_string())?;
-    std::fs::write(work.join("oxi_glue.c"), glue::generate(info)).map_err(|e| e.to_string())?;
+    std::fs::write(work.join("oxi_glue.c"), glue::generate(info, o.fuel)).map_err(|e| e.to_string())?;
     run(Command::new(&tc.w2c2).args(["-f", &o.split.to_string(), "-t", "1"]).arg(format!("{}.wasm", glue::STEM)).arg(format!("{}.c", glue::STEM)).current_dir(work), "w2c2")?;
     let mut sources: Vec<String> = std::fs::read_dir(work)
         .map_err(|e| e.to_string())?
@@ -571,12 +614,18 @@ mod tests {
         assert_eq!(rel.opt, "3");
         assert!(rel.lto);
         assert!(rel.checks);
+        assert!(!rel.fuel);
         assert_eq!(rel.split, 150);
+
+        let host = BuildOptions::hosting();
+        assert!(host.fuel);
+        assert!(host.checks);
 
         let leg = BuildOptions::legacy_o2();
         assert_eq!(leg.opt, "2");
         assert!(!leg.lto);
         assert!(leg.checks);
+        assert!(!leg.fuel);
         assert_eq!(leg.split, 150);
     }
 
@@ -651,11 +700,41 @@ mod tests {
         let k_leg = cache_key(&tc, wasm, &BuildOptions::legacy_o2()).unwrap();
         let k_single = cache_key(&tc, wasm, &BuildOptions { lto: false, split: 0, ..BuildOptions::release() }).unwrap();
         let k_unchk = cache_key(&tc, wasm, &BuildOptions { checks: false, ..BuildOptions::release() }).unwrap();
+        let k_fuel = cache_key(&tc, wasm, &BuildOptions { fuel: true, ..BuildOptions::release() }).unwrap();
 
         assert_ne!(k_rel, k_leg);
         assert_ne!(k_rel, k_single);
         assert_ne!(k_rel, k_unchk);
+        assert_ne!(k_rel, k_fuel);
+        assert_ne!(k_fuel, k_unchk);
         assert_ne!(k_leg, k_single);
+
+        // `entry_ok` verifies the recorded `fuel_mode` file so a cached fuel-off artifact
+        // cannot be served as a fuel-on artifact (and vice versa).
+        let entry_dir = dir.join("entry");
+        mkdir_private(&entry_dir).unwrap();
+        let exe = entry_dir.join("oxi-native-exe");
+        std::fs::write(&exe, b"exe").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let sha = sha_file(&exe).unwrap();
+        std::fs::write(entry_dir.join("exe.sha256"), format!("{sha}\n")).unwrap();
+        assert!(!entry_ok(&entry_dir, false), "missing fuel_mode must be rejected");
+        let fuel_file = entry_dir.join("fuel_mode");
+        std::fs::write(&fuel_file, "off\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fuel_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        assert!(entry_ok(&entry_dir, false));
+        assert!(!entry_ok(&entry_dir, true), "fuel=off entry must not satisfy fuel=on");
+        std::fs::write(&fuel_file, "on\n").unwrap();
+        assert!(entry_ok(&entry_dir, true));
+        assert!(!entry_ok(&entry_dir, false), "fuel=on entry must not satisfy fuel=off");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

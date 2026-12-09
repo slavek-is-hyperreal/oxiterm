@@ -356,7 +356,7 @@ fn manifest_request_is_enforced_by_run() {
 #[test]
 fn explain_knows_the_new_codes() {
     let d = tmp("explain");
-    for c in ["OXS-E0430", "OXS-E0431", "OXS-E0432", "OXS-W0430"] {
+    for c in ["OXS-E0430", "OXS-E0431", "OXS-E0432", "OXS-W0430", "OXS-W0431"] {
         let o = oxi(&d).args(["explain", c]).output().unwrap();
         assert_eq!(code(&o), 0, "{c}");
         assert!(text(&o).contains(c) && text(&o).contains("How to fix"), "{}", text(&o));

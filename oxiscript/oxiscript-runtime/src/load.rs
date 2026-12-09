@@ -640,8 +640,8 @@ pub(crate) fn check(
                     ))
                 }
             }
-        } else if name == exports::DEPTH {
-            // optional compiler-inserted call-depth counter: (mut i32)
+        } else if name == exports::DEPTH || name == exports::UNLIMITED {
+            // optional compiler-inserted call-depth / unlimited-fuel flags: (mut i32)
             match ty {
                 ExternType::Global(g)
                     if g.content() == ValType::I32 && g.mutability() == Mutability::Var => {}

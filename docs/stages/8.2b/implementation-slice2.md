@@ -1,6 +1,6 @@
 # 8.2b slice 2: deterministic in-module fuel and `@limits` in native code (D-48)
 
-Date: 2026-12-08. Roadmap block: [8.2b](../../roadmap/oxiscript.md#s-8-2b) (D-44, D-48). Status: host/w2c2 fuel metering & `@limits` enforcement done; `--target micro --board esp32s3` and playground board switch deferred (section 6).
+Date: 2026-12-09. Roadmap block: [8.2b](../../roadmap/oxiscript.md#s-8-2b) (D-44, D-48, D-50). Status: host/w2c2 fuel `on|off` mode (`fuel: off` default, `fuel: on` for hosting/untrusted) & `@limits` enforcement done; `--target micro --board esp32s3` and playground board switch deferred (section 6).
 
 Slice 1 compiled Core Wasm through `w2c2` to C without fuel metering (`runaway` stopped only by `--timeout-ms`) and ignored `@limits` requests natively. Slice 2 moves fuel counting directly into the compiled Wasm module so **every** engine (`wasmi`, `wasmtime`, native `w2c2`) executes the exact same basic-block budget decrements and consumes the exact same unit counts.
 
@@ -44,12 +44,20 @@ Other probed workloads (after): `awfy_mandelbrot` `63,467` (`55.7%`, was `80,122
 * **`@limits` / `[limits]` enforcement (ABI 3.7):** `glue.rs` emits manifest limit constants (`oxi_req_has_fuel`, `oxi_req_fuel`, `oxi_req_has_pump_fuel`, `oxi_req_pump_fuel`, `oxi_req_has_memory_mib`, `oxi_req_memory_mib`) plus `oxi_glue_has_budget`, `oxi_glue_budget_ptr`, `oxi_glue_has_depth`, `oxi_glue_depth_ptr`, `oxi_glue_has_collector`, `oxi_glue_collect_step`, and `oxi_glue_collect_stat`. Before instantiation, `oxihost.c` calls `oxih_resolve_limits`, which calls `oxiscript_runtime::decide` directly — sharing the exact `PolicyMode::{Refuse, GrantLess, Grant}`, `max_fuel`, `max_pages`, and `allow_unlimited` + clock safety logic (refusing ungranted/excess requests with `reject OXS-E0432` before allocation). Build-time `loader_preflight` keeps `ignore_limit_requests: true` + 1-fuel init cap so building binaries that request higher `@limits` succeeds at compile time while enforcement occurs at runtime.
 * **Bounded infinite-loop termination time:** With finite default fuel (`10_000_000` units/call, where each tight loop iteration costs ~4–6 units), a native infinite loop exhausts `oxi_budget` in under ~10 ms (far below the 20 s test timeout and without waiting for `--timeout-ms`) and terminates cleanly (`exit 0`, transcript line `trap OXS-E0420 out_of_fuel`). Under `--unlimited-fuel` or granted `@limits(fuel: "unlimited")`, `--timeout-ms` (`SIGALRM`, exit `124`) still enforces the wall-clock ceiling.
 
-## 4. CLI flags & test runner controls
+## 4. CLI flags, `fuel: on|off` mode (D-50), and test runner controls
+
+Per owner decision D-50 (2026-12-09), native fuel metering is an explicit build option, **defaulting to `off`** (`BuildOptions::fuel = false`, `oxi-native --fuel-mode off`):
+
+* **`fuel: off` (default):** compiles without `oxi_budget`/`oxi_depth`/`oxi_unlimited` instrumentation (if an already-instrumented `.wasm` is passed, `build_exe` verifies and strips it with `meter::strip` before `w2c2`) for full native speed. Wall-clock timeout (`--timeout-ms`, defaulting to `60_000` ms when omitted so runaway loops always terminate with exit `124`), linear-memory limits (`--max-pages`, `@limits(memory: ...)`), and the OS C-stack guard (`SA_ONSTACK` -> exit `125`) stay active. Unlike `wasmi` and `fuel: on` (which trap deterministically at 512 frames with `OXS-E0421 stack_overflow`), `fuel: off` stops recursion at the host thread's C stack size (exit `125`, no transcript trap line). If the module's `@limits`/`[limits]` requests `fuel` or `pump_fuel`, runtime resolution emits `warning[OXS-W0431]: fuel not enforced in this native build` on `stderr` while still enforcing any `memory` request.
+* **`fuel: on` (`--fuel-mode on`, `BuildOptions::hosting()`):** required for hosting servers and untrusted native execution. Runs `meter::verify(wasm)` before consulting the build cache, embeds `oxi_fuel_enabled = 1` in `oxi_glue.c`, requires `oxi_budget` and `oxi_depth` at instantiation (`OXS-E0408` otherwise), and enforces all D-48 / BAD ACTOR guarantees.
+* **Mode separation & tamper resistance:** `cache_key` hashes the fuel mode (`on`/`off`), the cache entry records `fuel_mode` (`on`/`off`) checked by `entry_ok` alongside `exe.sha256`, and `oxi_fuel_enabled` is compiled into the binary. `oxihost.c` refuses `--fuel-mode on`, `--fuel`, `--max-fuel`, and `--report-fuel` on a `fuel: off` artifact, and refuses `--fuel-mode off` on a `fuel: on` artifact (exit `2`). Note: `wasmi` (interpreter, playground, page scripts) always counts fuel (`oxi build` / `oxi run` have no native path).
+* **OxiPerf (`oxiscript-perf`):** `oxiscript-w2c2` (default, `fuel: off`) and `oxiscript-w2c2-unchecked` (`fuel: off`) run uninstrumented native code; `oxiscript-w2c2-fuel` (`fuel: on`) runs metered native code, reports deterministic D-48 `fuel`, and populates `## Cost of native fuel metering (D-50, w2c2)`. `manifest.json` records `toolchains.w2c2.fuel_modes` and per-engine fuel mode notes.
 
 `oxihost.c`, `oxi-native`, and `oxiscript_native::Script` support:
+* `--fuel-mode on|off` (build-time in `oxi-native`, default `off`; run-time mode check in `oxihost.c`)
 * `--fuel N`, `--max-fuel N`, `--max-pages N`, `--timeout-ms N`
 * `--limits-mode refuse|grant-less|grant`, `--allow-unlimited`, `--unlimited-fuel`, `--ignore-limits`
-* `--report-fuel` (prints `fuel <phase> <units>` matching `wasmi` `run_reference`)
+* `--report-fuel` (prints `fuel <phase> <units>` matching `wasmi` `run_reference`, `fuel: on` only)
 
 ## 5. Verification highlights
 

@@ -139,7 +139,7 @@ export function main(log: Log): void { log.write(2, "std-ok"); }
 
     let Some(tc) = toolchain() else { return };
     for (label, wasm, call) in &modules {
-        let exe = build_exe(&tc, wasm, &BuildOptions::default())
+        let exe = build_exe(&tc, wasm, &BuildOptions { fuel: true, ..BuildOptions::default() })
             .unwrap_or_else(|e| panic!("{label}: build failed: {e}"));
         let s = script_fuel(vec![call.clone()], Some(50_000_000));
         let r = run_reference(wasm, &s).unwrap();
@@ -165,7 +165,7 @@ export function main(): void {}
 }
 "#;
     let wasm = compile(spin_src, 1);
-    let exe = build_exe(&tc, &wasm, &BuildOptions::default()).unwrap();
+    let exe = build_exe(&tc, &wasm, &BuildOptions { fuel: true, ..BuildOptions::default() }).unwrap();
 
     // Bounded time + exact OXS-E0420 out_of_fuel + exact fuel consumption = 5000 under `@limits(fuel: 5000)`.
     let s = Script {
@@ -185,7 +185,7 @@ export function main(): void {}
     // Program requesting above default host fuel is rejected (OXS-E0432) by default, allowed with max_fuel.
     let big_req = "@limits(fuel: 50000000)\nexport function main(): void {}";
     let wasm_big = compile(big_req, 1);
-    let exe_big = build_exe(&tc, &wasm_big, &BuildOptions::default()).unwrap();
+    let exe_big = build_exe(&tc, &wasm_big, &BuildOptions { fuel: true, ..BuildOptions::default() }).unwrap();
     let s_def = Script::default();
     let r_ref = run_reference(&wasm_big, &s_def).unwrap();
     let n_ref = run_native(&exe_big.path, &s_def).unwrap();
@@ -251,7 +251,8 @@ export function main(): void {}
     let info = inspect::inspect(&wasm).unwrap();
     assert!(info.exports_budget);
     assert!(info.exports_depth);
-    let glue_c = glue::generate(&info);
+    assert!(info.exports_unlimited);
+    let glue_c = glue::generate(&info, true);
 
     // Provide minimal mock w2c2 runtime headers + module body matching the instrumented `spin` loop.
     std::fs::write(
@@ -281,6 +282,7 @@ typedef void wasmModuleInstance;
     let trap_sym = format!("m3_oxiExport{}", glue::mangle("oxi_trap_kind"));
     let budget_sym = format!("m3_oxiExport{}", glue::mangle("oxi_budget"));
     let depth_sym = format!("m3_oxiExport{}", glue::mangle("oxi_depth"));
+    let unl_sym = format!("m3_oxiExport{}", glue::mangle("oxi_unlimited"));
     let init_sym = format!("m3_oxiExport{}", glue::mangle("oxi_init"));
     let deinit_sym = format!("m3_oxiExport{}", glue::mangle("oxi_deinit"));
     let collect_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_cycles"));
@@ -297,7 +299,7 @@ typedef void wasmModuleInstance;
 #ifndef MOCK_OXI_H
 #define MOCK_OXI_H
 #include "w2c2_base.h"
-typedef struct m3_oxiInstance {{ wasmMemory* m0; U32 tk; U64 budget; U32 depth; U32 pending; }} m3_oxiInstance;
+typedef struct m3_oxiInstance {{ wasmMemory* m0; U32 tk; U64 budget; U32 depth; U32 unlimited; U32 pending; }} m3_oxiInstance;
 static inline void m3_oxiInstantiate(m3_oxiInstance* i, void* env) {{
     (void)env;
     i->m0 = (wasmMemory*)calloc(1, sizeof(wasmMemory));
@@ -308,6 +310,7 @@ static inline void m3_oxiInstantiate(m3_oxiInstance* i, void* env) {{
     i->tk = 0;
     i->budget = 0;
     i->depth = 0;
+    i->unlimited = 0;
     i->pending = 0;
 }}
 static inline void m3_oxiFreeInstance(m3_oxiInstance* i) {{
@@ -316,6 +319,7 @@ static inline void m3_oxiFreeInstance(m3_oxiInstance* i) {{
 static inline U32* {trap_sym}(m3_oxiInstance* i) {{ return &i->tk; }}
 static inline U64* {budget_sym}(m3_oxiInstance* i) {{ return &i->budget; }}
 static inline U32* {depth_sym}(m3_oxiInstance* i) {{ return &i->depth; }}
+static inline U32* {unl_sym}(m3_oxiInstance* i) {{ return &i->unlimited; }}
 static inline void {init_sym}(m3_oxiInstance* i) {{
     int64_t* b = (int64_t*)&i->budget;
     if (*b < 2) {{ *b = -1; trap(trapUnreachable); }}
@@ -421,6 +425,245 @@ static inline U32 {rec_sym}(m3_oxiInstance* i, U32 n) {{
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn d48_c_driver_unlimited_fuel_o3_lto_stops_on_wall_clock() {
+    let dir = std::env::temp_dir().join(format!("oxi-d48-unlim-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let host_lib = if let Ok(p) = std::env::var("OXI_NATIVE_HOST_LIB") {
+        PathBuf::from(p)
+    } else {
+        let _ = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+            .args(["build", "-p", "oxiscript-native-host"])
+            .status();
+        std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("liboxiscript_native_host.a")
+    };
+    assert!(host_lib.is_file(), "liboxiscript_native_host.a not found at {}", host_lib.display());
+
+    let wasm = compile(
+        r#"
+export function main(): void {}
+@host export function spin(n: i32): i32 {
+  let x = 0;
+  while (n > 0) { x = x +% 1; }
+  return x;
+}
+"#,
+        1,
+    );
+    let info = inspect::inspect(&wasm).unwrap();
+    let glue_c = glue::generate(&info, true);
+
+    std::fs::write(
+        dir.join("w2c2_base.h"),
+        r#"
+#ifndef MOCK_W2C2_BASE_H
+#define MOCK_W2C2_BASE_H
+#include <stdint.h>
+#include <stdlib.h>
+typedef uint32_t U32;
+typedef uint64_t U64;
+typedef float F32;
+typedef double F64;
+typedef struct wasmMemory { uint8_t* data; uint64_t size; uint32_t pages; uint32_t maxPages; } wasmMemory;
+typedef enum Trap {
+    trapUnreachable = 0, trapDivByZero = 1, trapIntOverflow = 2, trapInvalidConversion = 3,
+    trapAllocationFailed = 4, trapMemoryOutOfBounds = 6, trapTableOutOfBounds = 7,
+    trapUninitializedElement = 8, trapIndirectCallTypeMismatch = 9
+} Trap;
+void trap(Trap t) __attribute__((noreturn));
+typedef void wasmModuleInstance;
+#endif
+"#,
+    )
+    .unwrap();
+
+    let trap_sym = format!("m3_oxiExport{}", glue::mangle("oxi_trap_kind"));
+    let budget_sym = format!("m3_oxiExport{}", glue::mangle("oxi_budget"));
+    let depth_sym = format!("m3_oxiExport{}", glue::mangle("oxi_depth"));
+    let unl_sym = format!("m3_oxiExport{}", glue::mangle("oxi_unlimited"));
+    let init_sym = format!("m3_oxiExport{}", glue::mangle("oxi_init"));
+    let deinit_sym = format!("m3_oxiExport{}", glue::mangle("oxi_deinit"));
+    let collect_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_cycles"));
+    let live_sym = format!("m3_oxiExport{}", glue::mangle("oxi_live_objects"));
+    let collect_step_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_step"));
+    let collect_stat_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_stat"));
+    let spin_sym = format!("m3_oxiExport{}", glue::mangle("spin"));
+
+    // Mirror w2c2 output for local-cached budget metering + oxi_unlimited cold check at -O3 -flto:
+    std::fs::write(
+        dir.join("oxi.h"),
+        format!(
+            r#"
+#ifndef MOCK_OXI_H
+#define MOCK_OXI_H
+#include "w2c2_base.h"
+typedef struct m3_oxiInstance {{ wasmMemory* m0; U32 tk; U64 budget; U32 depth; U32 unlimited; }} m3_oxiInstance;
+static inline void m3_oxiInstantiate(m3_oxiInstance* i, void* env) {{
+    (void)env;
+    i->m0 = (wasmMemory*)calloc(1, sizeof(wasmMemory));
+    i->m0->pages = 2;
+    i->m0->maxPages = 256;
+    i->m0->size = 2u * 65536u;
+    i->m0->data = (uint8_t*)calloc(1, i->m0->size);
+    i->tk = 0; i->budget = 0; i->depth = 0; i->unlimited = 0;
+}}
+static inline void m3_oxiFreeInstance(m3_oxiInstance* i) {{
+    if (i->m0) {{ free(i->m0->data); free(i->m0); }}
+}}
+static inline U32* {trap_sym}(m3_oxiInstance* i) {{ return &i->tk; }}
+static inline U64* {budget_sym}(m3_oxiInstance* i) {{ return &i->budget; }}
+static inline U32* {depth_sym}(m3_oxiInstance* i) {{ return &i->depth; }}
+static inline U32* {unl_sym}(m3_oxiInstance* i) {{ return &i->unlimited; }}
+static inline void {init_sym}(m3_oxiInstance* i) {{
+    U64 b = i->budget;
+    b -= 2;
+    if ((int64_t)b < 0) {{
+        if (i->unlimited) {{ b = (U64)(INT64_MAX / 2); }}
+        else {{ i->budget = (U64)-1LL; trap(trapUnreachable); }}
+    }}
+    i->budget = b;
+}}
+static inline void {deinit_sym}(m3_oxiInstance* i) {{ (void)i; }}
+static inline U32 {collect_sym}(m3_oxiInstance* i) {{ (void)i; return 0; }}
+static inline U32 {live_sym}(m3_oxiInstance* i) {{ (void)i; return 0; }}
+static inline U32 {collect_step_sym}(m3_oxiInstance* i, U32 units) {{ (void)i; (void)units; return 0; }}
+static inline U32 {collect_stat_sym}(m3_oxiInstance* i, U32 key) {{ (void)i; (void)key; return 0; }}
+static inline U32 {spin_sym}(m3_oxiInstance* i, U32 n) {{
+    U64 b = i->budget;
+    U32 x = 0;
+    b -= 3;
+    while (1) {{
+        if ((int64_t)b < 0) {{
+            if (i->unlimited) {{ b = (U64)(INT64_MAX / 2); }}
+            else {{ i->budget = (U64)-1LL; trap(trapUnreachable); }}
+        }}
+        if ((int32_t)n <= 0) break;
+        x = x + 1u;
+        b -= 7;
+    }}
+    if ((int64_t)b < 0) {{
+        if (i->unlimited) {{ b = (U64)(INT64_MAX / 2); }}
+        else {{ i->budget = (U64)-1LL; trap(trapUnreachable); }}
+    }}
+    i->budget = b;
+    return x;
+}}
+#endif
+"#
+        ),
+    )
+    .unwrap();
+
+    let host_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("host");
+    std::fs::write(dir.join("oxihost.h"), std::fs::read_to_string(host_dir.join("oxihost.h")).unwrap()).unwrap();
+    std::fs::write(dir.join("oxihost.c"), std::fs::read_to_string(host_dir.join("oxihost.c")).unwrap()).unwrap();
+    std::fs::write(dir.join("oxi_glue.c"), &glue_c).unwrap();
+
+    let cc = std::env::var("OXI_CC").or_else(|_| std::env::var("CC")).unwrap_or_else(|_| "cc".into());
+    let exe_path = dir.join("mock_native_exe");
+    let status = Command::new(&cc)
+        .current_dir(&dir)
+        .args(["-O3", "-flto", "-Wall", "-Wextra", "-Wno-unused-function", "-Wno-unused-variable", "-Werror", "-I."])
+        .arg("oxihost.c")
+        .arg("oxi_glue.c")
+        .arg(&host_lib)
+        .args(["-lpthread", "-ldl", "-lm", "-o"])
+        .arg(&exe_path)
+        .status()
+        .expect("run cc");
+    assert!(status.success(), "cc failed");
+
+    let out = Command::new(&exe_path)
+        .args(["run", "--unlimited-fuel", "--timeout-ms", "500", "--call", "spin", "i32:1"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(124), "stdout={:?} stderr={:?}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+
+    // Finite call under --unlimited-fuel --report-fuel reports the exact same fuel units as finite mode.
+    let out_fin = Command::new(&exe_path)
+        .args(["run", "--fuel", "10000", "--timeout-ms", "2000", "--report-fuel", "--call", "spin", "i32:0", "--deinit"])
+        .output()
+        .unwrap();
+    assert!(out_fin.status.success(), "stderr={}", String::from_utf8_lossy(&out_fin.stderr));
+    let out_unl = Command::new(&exe_path)
+        .args(["run", "--unlimited-fuel", "--timeout-ms", "2000", "--report-fuel", "--call", "spin", "i32:0", "--deinit"])
+        .output()
+        .unwrap();
+    assert!(out_unl.status.success(), "stderr={}", String::from_utf8_lossy(&out_unl.stderr));
+    let lines_fin: Vec<&str> = std::str::from_utf8(&out_fin.stdout).unwrap().lines().collect();
+    let lines_unl: Vec<&str> = std::str::from_utf8(&out_unl.stdout).unwrap().lines().collect();
+    assert_eq!(lines_fin, vec!["fuel init 2", "ret spin i32:0", "fuel spin 3", "deinit live=0"]);
+    assert_eq!(lines_unl, lines_fin);
+
+    // Same -O3 -flto binary under finite --fuel 50 still stops with OXS-E0420 out_of_fuel at 50.
+    let out_trap = Command::new(&exe_path)
+        .args(["run", "--fuel", "50", "--timeout-ms", "2000", "--report-fuel", "--call", "spin", "i32:1"])
+        .output()
+        .unwrap();
+    assert!(out_trap.status.success(), "stderr={}", String::from_utf8_lossy(&out_trap.stderr));
+    let lines_trap: Vec<&str> = std::str::from_utf8(&out_trap.stdout).unwrap().lines().collect();
+    assert_eq!(lines_trap, vec!["fuel init 2", "trap OXS-E0420 out_of_fuel", "fuel spin 50"]);
+
+    // Also verify `@limits(fuel: "unlimited")` manifest glue on the same mock oxi.h at -O3 -flto.
+    let wasm_req = compile(
+        r#"
+@limits(fuel: "unlimited")
+export function main(): void {}
+@host export function spin(n: i32): i32 {
+  let x = 0;
+  while (n > 0) { x = x +% 1; }
+  return x;
+}
+"#,
+        1,
+    );
+    let info_req = inspect::inspect(&wasm_req).unwrap();
+    std::fs::write(dir.join("oxi_glue.c"), glue::generate(&info_req, true)).unwrap();
+    let exe_req = dir.join("mock_native_req_exe");
+    let status_req = Command::new(&cc)
+        .current_dir(&dir)
+        .args(["-O3", "-flto", "-Wall", "-Wextra", "-Wno-unused-function", "-Wno-unused-variable", "-Werror", "-I."])
+        .arg("oxihost.c")
+        .arg("oxi_glue.c")
+        .arg(&host_lib)
+        .args(["-lpthread", "-ldl", "-lm", "-o"])
+        .arg(&exe_req)
+        .status()
+        .expect("run cc for @limits(unlimited)");
+    assert!(status_req.success(), "cc failed for @limits(unlimited)");
+
+    // Refused without --allow-unlimited or without a wall-clock timeout.
+    for args in [
+        vec!["run", "--timeout-ms", "500", "--call", "spin", "i32:1"],
+        vec!["run", "--allow-unlimited", "--call", "spin", "i32:1"],
+    ] {
+        let o = Command::new(&exe_req).args(&args).output().unwrap();
+        assert!(o.status.success());
+        assert_eq!(std::str::from_utf8(&o.stdout).unwrap().lines().collect::<Vec<_>>(), vec!["reject OXS-E0432"], "{args:?}");
+    }
+    // Granted with --allow-unlimited and wall-clock timeout: stops with 124, not out_of_fuel.
+    let o_req = Command::new(&exe_req)
+        .args(["run", "--allow-unlimited", "--timeout-ms", "500", "--call", "spin", "i32:1"])
+        .output()
+        .unwrap();
+    assert_eq!(o_req.status.code(), Some(124), "stdout={:?}", String::from_utf8_lossy(&o_req.stdout));
+
+    // And on the real compiled Wasm module via `run_reference`, unlimited mode reports exact same fuel as finite mode.
+    let s_ref_fin = Script { calls: vec![Call { name: "spin".into(), args: vec![Arg::i32(0)] }], fuel: Some(100_000), report_fuel: true, ..Script::default() };
+    let s_ref_unl = Script { calls: vec![Call { name: "spin".into(), args: vec![Arg::i32(0)] }], unlimited_fuel: true, timeout_ms: 2000, report_fuel: true, ..Script::default() };
+    assert_eq!(run_reference(&wasm, &s_ref_fin).unwrap(), run_reference(&wasm, &s_ref_unl).unwrap());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// All 8 OxiPerf quick workloads finish cleanly under `Limits::default().fuel_per_call` (10M).
 #[test]
 fn d48_oxiperf_quick_workloads_fit_default_fuel_without_trap() {
@@ -450,4 +693,396 @@ fn d48_oxiperf_quick_workloads_fit_default_fuel_without_trap() {
         assert!(!r.iter().any(|l| l.starts_with("trap ")), "{id}({n}) trapped under 50M fuel: {r:?}");
         assert!(r.iter().any(|l| l.starts_with("ret run i32:")) && r.last().is_some_and(|l| l == "deinit live=0"), "{id}: {r:?}");
     }
+}
+
+fn compile_with_fuel(src: &str, opt: u8, instrument_fuel: bool) -> Vec<u8> {
+    oxiscript_lower::compile_source(
+        src,
+        &oxiscript_native_host::provided_interfaces(),
+        &oxiscript_lower::Options {
+            opt_level: opt,
+            instrument_fuel,
+            ..oxiscript_lower::Options::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("compile opt={opt} fuel={instrument_fuel} failed: {e}\n{src}"))
+}
+
+/// D-50: `fuel: off` is the default for native builds; `BuildOptions::hosting()` forces `fuel: on`;
+/// `fuel: on` refuses uninstrumented modules before touching w2c2; `fuel: off` strips metered
+/// modules and accepts uninstrumented ones cleanly.
+#[test]
+fn d50_build_options_defaults_and_fuel_on_refuses_uninstrumented() {
+    assert!(!BuildOptions::default().fuel);
+    assert!(!BuildOptions::release().fuel);
+    assert!(!BuildOptions::legacy_o2().fuel);
+    assert!(BuildOptions::hosting().fuel);
+    assert!(BuildOptions::hosting().checks);
+
+    let dir = std::env::temp_dir().join(format!("oxi-d50-opts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+
+    let nowhere = dir.join("missing");
+    let fake_tc = Toolchain {
+        w2c2: nowhere.join("w2c2"),
+        include: nowhere.join("include"),
+        host_lib: nowhere.join("liboxiscript_native_host.a"),
+        cc: nowhere.join("cc").display().to_string(),
+        w2c2_commit: "none".into(),
+    };
+
+    let src = "@host export function work(n: i32): i32 { return n + 1; }\nexport function main(): void {}";
+    let uninst = compile_with_fuel(src, 1, false);
+    let inst = compile_with_fuel(src, 1, true);
+
+    // Static check: uninstrumented module has no fuel/depth/unlimited globals.
+    let uinfo = inspect::inspect(&uninst).unwrap();
+    assert!(!uinfo.exports_budget);
+    assert!(!uinfo.exports_depth);
+    assert!(!uinfo.exports_unlimited);
+    assert!(oxiscript_wasm::meter::verify(&uninst).is_err());
+
+    // `fuel: on` refuses the uninstrumented module before invoking w2c2.
+    let err_on = build_exe(
+        &fake_tc,
+        &uninst,
+        &BuildOptions {
+            fuel: true,
+            cache_dir: Some(cache.clone()),
+            ..BuildOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert!(err_on.contains("fuel=on"), "expected fuel=on refusal, got: {err_on}");
+
+    // `fuel: off` accepts both uninstrumented and genuine metered modules (getting past preflight+verify
+    // to w2c2, failing only on the fake toolchain binary).
+    for (label, wasm) in [("uninst", &uninst), ("inst", &inst)] {
+        let err_off = build_exe(
+            &fake_tc,
+            wasm,
+            &BuildOptions {
+                fuel: false,
+                cache_dir: Some(cache.clone()),
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err_off.contains("w2c2"), "{label}: expected build to pass verification/stripping and fail at w2c2, got: {err_off}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Without `w2c2`, verify the full `fuel: off` C driver + glue pipeline:
+/// 1. No instrumentation in module (`exports_budget/depth/unlimited == false`), `oxi_fuel_enabled == 0`.
+/// 2. Wall-clock timeout stops runaway loops (`exit 124`), OS C-stack guard stops runaway recursion (`exit 125`).
+/// 3. Memory limits (`@limits(memory: 64)`) are still enforced (`reject OXS-E0432`).
+/// 4. `@limits(fuel: ...)` / `@limits(pump_fuel: ...)` / `@limits(fuel: "unlimited")` emit
+///    `warning[OXS-W0431]: fuel not enforced in this native build` on stderr and let the program run.
+/// 5. Driver refuses `--fuel-mode on`, `--fuel`, `--max-fuel`, and `--report-fuel` on a `fuel: off`
+///    artifact (and refuses `--fuel-mode off` on a `fuel: on` artifact).
+#[test]
+fn d50_c_driver_fuel_off_wall_clock_memory_stack_and_w0431_warning() {
+    let dir = std::env::temp_dir().join(format!("oxi-d50-fuel-off-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let host_lib = if let Ok(p) = std::env::var("OXI_NATIVE_HOST_LIB") {
+        PathBuf::from(p)
+    } else {
+        let _ = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+            .args(["build", "-p", "oxiscript-native-host"])
+            .status();
+        std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("liboxiscript_native_host.a")
+    };
+    assert!(host_lib.is_file(), "liboxiscript_native_host.a not found at {}", host_lib.display());
+
+    let wasm_fuel_req = compile_with_fuel(
+        r#"
+@limits(fuel: 50000000)
+export function main(): void {}
+@host export function work(n: i32): i32 { return n * 2 + 1; }
+@host export function spin(): i32 {
+  let i: i32 = 0;
+  while (true) { i = i +% 1; }
+  return i;
+}
+@host export function rec(n: i32): i32 {
+  return rec(n + 1) + 1;
+}
+"#,
+        1,
+        false,
+    );
+    let info = inspect::inspect(&wasm_fuel_req).unwrap();
+    assert!(!info.exports_budget && !info.exports_depth && !info.exports_unlimited);
+
+    std::fs::write(
+        dir.join("w2c2_base.h"),
+        r#"
+#ifndef MOCK_W2C2_BASE_H
+#define MOCK_W2C2_BASE_H
+#include <stdint.h>
+#include <stdlib.h>
+typedef uint32_t U32;
+typedef uint64_t U64;
+typedef float F32;
+typedef double F64;
+typedef struct wasmMemory { uint8_t* data; uint64_t size; uint32_t pages; uint32_t maxPages; } wasmMemory;
+typedef enum Trap {
+    trapUnreachable = 0, trapDivByZero = 1, trapIntOverflow = 2, trapInvalidConversion = 3,
+    trapAllocationFailed = 4, trapMemoryOutOfBounds = 6, trapTableOutOfBounds = 7,
+    trapUninitializedElement = 8, trapIndirectCallTypeMismatch = 9
+} Trap;
+void trap(Trap t) __attribute__((noreturn));
+typedef void wasmModuleInstance;
+#endif
+"#,
+    )
+    .unwrap();
+
+    let trap_sym = format!("m3_oxiExport{}", glue::mangle("oxi_trap_kind"));
+    let init_sym = format!("m3_oxiExport{}", glue::mangle("oxi_init"));
+    let deinit_sym = format!("m3_oxiExport{}", glue::mangle("oxi_deinit"));
+    let collect_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_cycles"));
+    let live_sym = format!("m3_oxiExport{}", glue::mangle("oxi_live_objects"));
+    let collect_step_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_step"));
+    let collect_stat_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_stat"));
+    let work_sym = format!("m3_oxiExport{}", glue::mangle("work"));
+    let spin_sym = format!("m3_oxiExport{}", glue::mangle("spin"));
+    let rec_sym = format!("m3_oxiExport{}", glue::mangle("rec"));
+
+    std::fs::write(
+        dir.join("oxi.h"),
+        format!(
+            r#"
+#ifndef MOCK_OXI_H
+#define MOCK_OXI_H
+#include "w2c2_base.h"
+typedef struct m3_oxiInstance {{ wasmMemory* m0; U32 tk; }} m3_oxiInstance;
+static inline void m3_oxiInstantiate(m3_oxiInstance* i, void* env) {{
+    (void)env;
+    i->m0 = (wasmMemory*)calloc(1, sizeof(wasmMemory));
+    i->m0->pages = 2;
+    i->m0->maxPages = 256;
+    i->m0->size = 2u * 65536u;
+    i->m0->data = (uint8_t*)calloc(1, i->m0->size);
+    i->tk = 0;
+}}
+static inline void m3_oxiFreeInstance(m3_oxiInstance* i) {{
+    if (i->m0) {{ free(i->m0->data); free(i->m0); }}
+}}
+static inline U32* {trap_sym}(m3_oxiInstance* i) {{ return &i->tk; }}
+static inline void {init_sym}(m3_oxiInstance* i) {{ (void)i; }}
+static inline void {deinit_sym}(m3_oxiInstance* i) {{ (void)i; }}
+static inline U32 {collect_sym}(m3_oxiInstance* i) {{ (void)i; return 0; }}
+static inline U32 {live_sym}(m3_oxiInstance* i) {{ (void)i; return 0; }}
+static inline U32 {collect_step_sym}(m3_oxiInstance* i, U32 units) {{ (void)i; (void)units; return 0; }}
+static inline U32 {collect_stat_sym}(m3_oxiInstance* i, U32 key) {{ (void)i; (void)key; return 0; }}
+static inline U32 {work_sym}(m3_oxiInstance* i, U32 n) {{ (void)i; return n * 2u + 1u; }}
+static inline U32 {spin_sym}(m3_oxiInstance* i) {{
+    volatile U32 k = 0;
+    (void)i;
+    while (1) {{ k = k + 1u; }}
+    return k;
+}}
+static __attribute__((noinline)) U32 {rec_sym}(m3_oxiInstance* i, U32 n) {{
+    volatile uint8_t pad[256];
+    pad[0] = (uint8_t)n;
+    if (n == 0u) return 0u;
+    return {rec_sym}(i, n + 1u) + (U32)pad[0] + 1u;
+}}
+#endif
+"#
+        ),
+    )
+    .unwrap();
+
+    let host_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("host");
+    std::fs::write(dir.join("oxihost.h"), std::fs::read_to_string(host_dir.join("oxihost.h")).unwrap()).unwrap();
+    std::fs::write(dir.join("oxihost.c"), std::fs::read_to_string(host_dir.join("oxihost.c")).unwrap()).unwrap();
+    std::fs::write(dir.join("oxi_glue.c"), glue::generate(&info, false)).unwrap();
+
+    let cc = std::env::var("OXI_CC").or_else(|_| std::env::var("CC")).unwrap_or_else(|_| "cc".into());
+    let exe_off = dir.join("mock_fuel_off_exe");
+    let status = Command::new(&cc)
+        .current_dir(&dir)
+        .args(["-O3", "-flto", "-Wall", "-Wextra", "-Wno-unused-function", "-Wno-unused-variable", "-Werror", "-I."])
+        .arg("oxihost.c")
+        .arg("oxi_glue.c")
+        .arg(&host_lib)
+        .args(["-lpthread", "-ldl", "-lm", "-o"])
+        .arg(&exe_off)
+        .status()
+        .expect("run cc");
+    assert!(status.success(), "cc failed for fuel=off");
+
+    // 1. `@limits(fuel: 50000000)` runs in fuel=off mode and emits OXS-W0431 warning on stderr.
+    let out = Command::new(&exe_off)
+        .args(["run", "--fuel-mode", "off", "--call", "work", "i32:20", "--deinit"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), vec!["ret work i32:41", "deinit live=0"]);
+    assert!(stderr.contains("OXS-W0431") && stderr.contains("fuel not enforced in this native build"), "stderr={stderr}");
+
+    // 2. Runaway loop stops on wall clock (exit 124).
+    let out_spin = Command::new(&exe_off)
+        .args(["run", "--timeout-ms", "300", "--call", "spin"])
+        .output()
+        .unwrap();
+    assert_eq!(out_spin.status.code(), Some(124), "stderr={}", String::from_utf8_lossy(&out_spin.stderr));
+
+    // 3. Runaway recursion stops on the OS C-stack guard (exit 125, slice-1 mechanism).
+    let out_rec = Command::new(&exe_off)
+        .args(["run", "--timeout-ms", "5000", "--call", "rec", "i32:1"])
+        .output()
+        .unwrap();
+    assert_eq!(out_rec.status.code(), Some(125), "stderr={}", String::from_utf8_lossy(&out_rec.stderr));
+    assert!(String::from_utf8_lossy(&out_rec.stderr).contains("native stack overflow"));
+
+    // 4. Security: fuel=off artifact refuses --fuel-mode on, --fuel, --max-fuel, and --report-fuel.
+    for args in [
+        vec!["run", "--fuel-mode", "on", "--call", "work", "i32:1"],
+        vec!["run", "--fuel", "5000", "--call", "work", "i32:1"],
+        vec!["run", "--max-fuel", "5000", "--call", "work", "i32:1"],
+        vec!["run", "--report-fuel", "--call", "work", "i32:1"],
+    ] {
+        let o = Command::new(&exe_off).args(&args).output().unwrap();
+        assert_eq!(o.status.code(), Some(2), "{args:?}: expected exit 2, got {:?}: {}", o.status.code(), String::from_utf8_lossy(&o.stderr));
+    }
+
+    // 5. `@limits(memory: 64)` without fuel request: no OXS-W0431 warning, still refused by memory policy.
+    let wasm_mem_only = compile_with_fuel("@limits(memory: 64)\nexport function main(): void {}\n", 1, false);
+    let info_mem = inspect::inspect(&wasm_mem_only).unwrap();
+    std::fs::write(dir.join("oxi_glue.c"), glue::generate(&info_mem, false)).unwrap();
+    let exe_mem = dir.join("mock_fuel_off_mem");
+    assert!(Command::new(&cc)
+        .current_dir(&dir)
+        .args(["-O2", "-Wall", "-Wextra", "-Wno-unused-function", "-Wno-unused-variable", "-Werror", "-I."])
+        .arg("oxihost.c")
+        .arg("oxi_glue.c")
+        .arg(&host_lib)
+        .args(["-lpthread", "-ldl", "-lm", "-o"])
+        .arg(&exe_mem)
+        .status()
+        .unwrap()
+        .success());
+    let o_mem = Command::new(&exe_mem).args(["run"]).output().unwrap();
+    assert!(o_mem.status.success());
+    assert_eq!(String::from_utf8_lossy(&o_mem.stdout).lines().collect::<Vec<_>>(), vec!["reject OXS-E0432"]);
+    assert!(!String::from_utf8_lossy(&o_mem.stderr).contains("OXS-W0431"));
+
+    // 6. `@limits(fuel: 5000, memory: 64)`: emits OXS-W0431 warning AND still enforces memory (reject OXS-E0432).
+    let wasm_both = compile_with_fuel("@limits(fuel: 5000, memory: 64)\nexport function main(): void {}\n", 1, false);
+    let info_both = inspect::inspect(&wasm_both).unwrap();
+    std::fs::write(dir.join("oxi_glue.c"), glue::generate(&info_both, false)).unwrap();
+    let exe_both = dir.join("mock_fuel_off_both");
+    assert!(Command::new(&cc)
+        .current_dir(&dir)
+        .args(["-O2", "-Wall", "-Wextra", "-Wno-unused-function", "-Wno-unused-variable", "-Werror", "-I."])
+        .arg("oxihost.c")
+        .arg("oxi_glue.c")
+        .arg(&host_lib)
+        .args(["-lpthread", "-ldl", "-lm", "-o"])
+        .arg(&exe_both)
+        .status()
+        .unwrap()
+        .success());
+    let o_both = Command::new(&exe_both).args(["run"]).output().unwrap();
+    assert!(o_both.status.success());
+    assert_eq!(String::from_utf8_lossy(&o_both.stdout).lines().collect::<Vec<_>>(), vec!["reject OXS-E0432"]);
+    assert!(String::from_utf8_lossy(&o_both.stderr).contains("fuel not enforced in this native build"));
+
+    // 7. A glue with `fuel=on` (`oxi_fuel_enabled = 1`) on an uninstrumented module refuses at runtime (OXS-E0408)
+    //    and refuses `--fuel-mode off`.
+    std::fs::write(dir.join("oxi_glue.c"), glue::generate(&info, true)).unwrap();
+    let exe_bad_on = dir.join("mock_fuel_on_mismatch");
+    assert!(Command::new(&cc)
+        .current_dir(&dir)
+        .args(["-O2", "-Wall", "-Wextra", "-Wno-unused-function", "-Wno-unused-variable", "-Werror", "-I."])
+        .arg("oxihost.c")
+        .arg("oxi_glue.c")
+        .arg(&host_lib)
+        .args(["-lpthread", "-ldl", "-lm", "-o"])
+        .arg(&exe_bad_on)
+        .status()
+        .unwrap()
+        .success());
+    let o_mismatch = Command::new(&exe_bad_on).args(["run", "--fuel-mode", "off"]).output().unwrap();
+    assert_eq!(o_mismatch.status.code(), Some(2));
+    let o_uninst_on = Command::new(&exe_bad_on).args(["run", "--fuel-mode", "on", "--ignore-limits", "--call", "work", "i32:1"]).output().unwrap();
+    assert!(o_uninst_on.status.success());
+    assert_eq!(String::from_utf8_lossy(&o_uninst_on.stdout).lines().collect::<Vec<_>>(), vec!["reject OXS-E0408"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// End-to-end w2c2 test (runs when `OXI_W2C2_SRC` is present): verifies cache separation between
+/// `fuel: off` and `fuel: on`, runaway loop termination (wall clock vs OXS-E0420), and `OXS-W0431`.
+#[test]
+fn d50_native_w2c2_fuel_off_vs_fuel_on_cache_and_runaway() {
+    let Some(tc) = toolchain() else { return };
+    let dir = std::env::temp_dir().join(format!("oxi-d50-w2c2-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+
+    let wasm = compile(
+        r#"
+@limits(fuel: 5000)
+export function main(): void {}
+@host export function work(n: i32): i32 { return n + 7; }
+@host export function spin(): i32 {
+  let i: i32 = 0;
+  while (true) { i = i +% 1; }
+  return i;
+}
+"#,
+        1,
+    );
+
+    let o_off = BuildOptions { fuel: false, cache_dir: Some(cache.clone()), ..BuildOptions::default() };
+    let o_on = BuildOptions { fuel: true, cache_dir: Some(cache.clone()), ..BuildOptions::default() };
+    let exe_off = build_exe(&tc, &wasm, &o_off).unwrap();
+    let exe_on = build_exe(&tc, &wasm, &o_on).unwrap();
+    assert!(!exe_off.fuel);
+    assert!(exe_on.fuel);
+    assert_ne!(exe_off.path, exe_on.path, "fuel=off and fuel=on must not share a cache entry");
+
+    // Rebuilding each hits its own cache entry without cross-contamination.
+    let exe_off2 = build_exe(&tc, &wasm, &o_off).unwrap();
+    let exe_on2 = build_exe(&tc, &wasm, &o_on).unwrap();
+    assert!(exe_off2.cached && !exe_off2.fuel && exe_off2.path == exe_off.path);
+    assert!(exe_on2.cached && exe_on2.fuel && exe_on2.path == exe_on.path);
+
+    // fuel=off: runs work + emits OXS-W0431; stops spin on wall clock (exit 124).
+    let n_off_work = run_native(&exe_off.path, &Script { calls: vec![Call { name: "work".into(), args: vec![Arg::i32(3)] }], fuel_mode: Some(false), ..Script::default() }).unwrap();
+    assert_eq!(n_off_work.exit_code, Some(0));
+    assert_eq!(n_off_work.lines, vec!["ret work i32:10", "deinit live=0"]);
+    assert!(n_off_work.stderr.contains("OXS-W0431") && n_off_work.stderr.contains("fuel not enforced in this native build"));
+
+    let n_off_spin = run_native(&exe_off.path, &Script { calls: vec![Call { name: "spin".into(), args: vec![] }], timeout_ms: 300, fuel_mode: Some(false), ..Script::default() }).unwrap();
+    assert_eq!(n_off_spin.exit_code, Some(124));
+
+    // fuel=on: refuses --fuel-mode off, stops spin at exact 5000 fuel (OXS-E0420).
+    let n_on_spin = run_native(&exe_on.path, &Script { calls: vec![Call { name: "spin".into(), args: vec![] }], report_fuel: true, fuel_mode: Some(true), ..Script::default() }).unwrap();
+    assert_eq!(n_on_spin.exit_code, Some(0));
+    assert!(n_on_spin.lines.iter().any(|l| l == "trap OXS-E0420 out_of_fuel"));
+    assert!(n_on_spin.lines.iter().any(|l| l == "fuel spin 5000"));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

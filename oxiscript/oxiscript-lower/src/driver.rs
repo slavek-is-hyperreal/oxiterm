@@ -39,6 +39,10 @@ pub struct Options {
     /// Resource request from the project manifest (`oxi.toml` `[limits]`, stage 8.Lim). A program
     /// that also carries `@limits` on `main` is refused (`OXS-E0431`): one place per program.
     pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
+    /// Instrument the compiled Wasm module with in-module D-48 fuel and depth accounting (`oxi_budget`,
+    /// `oxi_depth`). Default `true` (required for `wasmi`, playground, page scripts, and `fuel: on`
+    /// native builds); `oxi-native` sets `false` when building in default `fuel: off` mode.
+    pub instrument_fuel: bool,
 }
 
 impl Default for Options {
@@ -53,6 +57,7 @@ impl Default for Options {
             opt_level: default_opt_level(),
             rust: oxiscript_check::RustPolicy::default(),
             limits: None,
+            instrument_fuel: true,
         }
     }
 }
@@ -713,6 +718,7 @@ pub fn compile_program(
         debug_runtime: opts.debug_runtime,
         opt: opts.opt_level,
         rust_crates: oxiscript_check::rust_crates_allowed(src, &opts.rust),
+        instrument_fuel: opts.instrument_fuel,
         ..oxiscript_wasm::CompileOptions::default()
     };
     let wasm = oxiscript_wasm::compile(&module, &copts).map_err(|d| convert_wasm(&d))?;

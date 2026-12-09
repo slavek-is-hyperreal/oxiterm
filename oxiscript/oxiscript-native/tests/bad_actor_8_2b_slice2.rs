@@ -40,7 +40,7 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 fn opts(cache: &Path) -> BuildOptions {
-    BuildOptions { opt: "1".into(), cache_dir: Some(cache.to_path_buf()), ..Default::default() }
+    BuildOptions { opt: "1".into(), fuel: true, cache_dir: Some(cache.to_path_buf()), ..Default::default() }
 }
 
 fn compile(src: &str) -> Vec<u8> {

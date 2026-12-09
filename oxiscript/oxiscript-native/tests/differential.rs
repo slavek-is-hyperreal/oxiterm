@@ -36,7 +36,7 @@ fn compile(src: &str) -> Result<Vec<u8>, String> {
 
 fn build(tc: &Toolchain, wasm: &[u8]) -> Result<NativeExe, String> {
     let _g = BUILD_LOCK.lock().unwrap();
-    build_exe(tc, wasm, &BuildOptions::default())
+    build_exe(tc, wasm, &BuildOptions { fuel: true, ..BuildOptions::default() })
 }
 
 #[test]

@@ -20,7 +20,7 @@
 
 use crate::cost::{locals_entry_cost, op_cost, BULK_BYTES_PER_UNIT_SHIFT, COST_TABLE_VERSION};
 use crate::{Diagnostic, E_LIMIT, I_INTERNAL};
-use oxiscript_abi::exports::{BUDGET, DEPTH, MAX_RECURSION_DEPTH};
+use oxiscript_abi::exports::{BUDGET, DEPTH, MAX_RECURSION_DEPTH, UNLIMITED};
 use std::borrow::Cow;
 use wasm_encoder::reencode::{Reencode, RoundtripReencoder};
 use wasm_encoder::{
@@ -77,15 +77,29 @@ fn emit_sub(func: &mut Function, cx: Ctx, cost: u64, unchecked_cost: &mut u64) {
     }
 }
 
-/// Single signed `< 0` check with cold `unreachable` trap path (8 Wasm instructions).
+/// Value written back into `b_local` by the cold `< 0` branch when `oxi_unlimited != 0`.
+const UNLIMITED_REFILL: i64 = i64::MAX / 2;
+
+/// Cold `< 0` trap or unlimited-mode budget refill (10 Wasm instructions).
+fn emit_trap_or_refill(func: &mut Function, cx: Ctx) {
+    func.instruction(&Instruction::GlobalGet(cx.unlimited));
+    func.instruction(&Instruction::If(BlockType::Empty));
+    func.instruction(&Instruction::I64Const(UNLIMITED_REFILL));
+    func.instruction(&Instruction::LocalSet(cx.b_local));
+    func.instruction(&Instruction::Else);
+    func.instruction(&Instruction::I64Const(-1));
+    func.instruction(&Instruction::GlobalSet(cx.budget));
+    func.instruction(&Instruction::Unreachable);
+    func.instruction(&Instruction::End);
+}
+
+/// Single signed `< 0` check with cold `unreachable` / unlimited refill path (14 Wasm instructions).
 fn emit_check(func: &mut Function, cx: Ctx) {
     func.instruction(&Instruction::LocalGet(cx.b_local));
     func.instruction(&Instruction::I64Const(0));
     func.instruction(&Instruction::I64LtS);
     func.instruction(&Instruction::If(BlockType::Empty));
-    func.instruction(&Instruction::I64Const(-1));
-    func.instruction(&Instruction::GlobalSet(cx.budget));
-    func.instruction(&Instruction::Unreachable);
+    emit_trap_or_refill(func, cx);
     func.instruction(&Instruction::End);
 }
 
@@ -118,7 +132,7 @@ fn is_bulk(op: &Operator<'_>) -> bool {
     )
 }
 
-/// Subtract `scale(scratch)` from `b_local` and trap if `< 0` (12 instructions).
+/// Subtract `scale(scratch)` from `b_local` and trap/refill if `< 0` (20 instructions).
 fn emit_scaled_charge(func: &mut Function, cx: Ctx, shift: i64, shl: bool) {
     func.instruction(&Instruction::LocalGet(cx.b_local));
     func.instruction(&Instruction::LocalGet(cx.scratch));
@@ -130,9 +144,7 @@ fn emit_scaled_charge(func: &mut Function, cx: Ctx, shift: i64, shl: bool) {
     func.instruction(&Instruction::I64Const(0));
     func.instruction(&Instruction::I64LtS);
     func.instruction(&Instruction::If(BlockType::Empty));
-    func.instruction(&Instruction::I64Const(-1));
-    func.instruction(&Instruction::GlobalSet(cx.budget));
-    func.instruction(&Instruction::Unreachable);
+    emit_trap_or_refill(func, cx);
     func.instruction(&Instruction::End);
 }
 
@@ -160,14 +172,14 @@ fn emit_charged_grow(func: &mut Function, cx: Ctx, op: Operator<'_>) -> Result<(
 }
 
 const SUB_LEN: usize = 4;
-const CHECK_LEN: usize = 8;
+const CHECK_LEN: usize = 14;
 const SYNC_LEN: usize = 2;
 const RELOAD_LEN: usize = 2;
-const DYN_CHARGE_LEN: usize = 16;
-const GROW_LEN: usize = 23;
-const CACHED_GUARD_PRE_LEN: usize = 20;
+const DYN_CHARGE_LEN: usize = 22;
+const GROW_LEN: usize = 29;
+const CACHED_GUARD_PRE_LEN: usize = 26;
 const CACHED_GUARD_POST_LEN: usize = 4;
-const UNCACHED_GUARD_PRE_LEN: usize = 22;
+const UNCACHED_GUARD_PRE_LEN: usize = 28;
 const UNCACHED_GUARD_POST_LEN: usize = 6;
 
 /// Per-function instrumentation context.
@@ -175,6 +187,7 @@ const UNCACHED_GUARD_POST_LEN: usize = 6;
 struct Ctx {
     budget: u32,
     depth: u32,
+    unlimited: u32,
     imported_funcs: u32,
     b_local: u32,
     use_depth_local: bool,
@@ -299,6 +312,7 @@ fn instrument_body(
     body: &FunctionBody<'_>,
     budget_global: u32,
     depth_global: u32,
+    unlimited_global: u32,
     imported_funcs: u32,
     n_params: u32,
 ) -> Result<Function, Diagnostic> {
@@ -354,6 +368,7 @@ fn instrument_body(
     let cx = Ctx {
         budget: budget_global,
         depth: depth_global,
+        unlimited: unlimited_global,
         imported_funcs,
         b_local,
         use_depth_local,
@@ -793,8 +808,8 @@ fn assemble(p: &Parsed<'_>, gs: &GlobalSection, es: &ExportSection, cs: &CodeSec
 /// input cannot reference the two added globals (they get indices past its own).
 pub fn instrument(wasm: &[u8]) -> Result<Vec<u8>, Diagnostic> {
     let p = parse(wasm)?;
-    if p.exports.iter().any(|(n, _, _)| n == BUDGET || n == DEPTH) {
-        return Err(err(format!("meter: module already exports `{BUDGET}` or `{DEPTH}`")));
+    if p.exports.iter().any(|(n, _, _)| n == BUDGET || n == DEPTH || n == UNLIMITED) {
+        return Err(err(format!("meter: module already exports `{BUDGET}`, `{DEPTH}`, or `{UNLIMITED}`")));
     }
     let mut globals = p.globals.clone();
     let mut exports = p.exports.clone();
@@ -820,6 +835,17 @@ pub fn instrument(wasm: &[u8]) -> Result<Vec<u8>, Diagnostic> {
     ));
     exports.push((DEPTH.to_string(), ExportKind::Global, depth_global));
 
+    let unlimited_global = p.imported_globals + globals.len() as u32;
+    globals.push((
+        GlobalType {
+            val_type: ValType::I32,
+            mutable: true,
+            shared: false,
+        },
+        ConstExpr::i32_const(0),
+    ));
+    exports.push((UNLIMITED.to_string(), ExportKind::Global, unlimited_global));
+
     let mut gs = GlobalSection::new();
     for (ty, expr) in &globals {
         gs.global(*ty, expr);
@@ -830,7 +856,7 @@ pub fn instrument(wasm: &[u8]) -> Result<Vec<u8>, Diagnostic> {
     }
     let mut cs = CodeSection::new();
     for (body, n_params) in p.bodies.iter().zip(&p.params) {
-        let f = instrument_body(body, budget_global, depth_global, p.imported_funcs, *n_params)?;
+        let f = instrument_body(body, budget_global, depth_global, unlimited_global, p.imported_funcs, *n_params)?;
         cs.function(&f);
     }
     // Keep track of cost table version in Rust code (referenced cleanly).
@@ -951,21 +977,22 @@ pub fn strip(wasm: &[u8]) -> Result<Vec<u8>, String> {
     let p = parse(wasm).map_err(|e| e.message)?;
     let n = p.exports.len();
     let ng = p.imported_globals + p.globals.len() as u32;
-    if n < 2 || p.globals.len() < 2 {
-        return Err(format!("module has no `{BUDGET}`/`{DEPTH}` counters (not instrumented by the compiler's meter)"));
+    if n < 3 || p.globals.len() < 3 {
+        return Err(format!("module has no `{BUDGET}`/`{DEPTH}`/`{UNLIMITED}` counters (not instrumented by the compiler's meter)"));
     }
-    let (b, d) = (ng - 2, ng - 1);
-    let ok_exports = matches!(&p.exports[n - 2], (name, ExportKind::Global, i) if name == BUDGET && *i == b)
-        && matches!(&p.exports[n - 1], (name, ExportKind::Global, i) if name == DEPTH && *i == d);
+    let (b, d, u) = (ng - 3, ng - 2, ng - 1);
+    let ok_exports = matches!(&p.exports[n - 3], (name, ExportKind::Global, i) if name == BUDGET && *i == b)
+        && matches!(&p.exports[n - 2], (name, ExportKind::Global, i) if name == DEPTH && *i == d)
+        && matches!(&p.exports[n - 1], (name, ExportKind::Global, i) if name == UNLIMITED && *i == u);
     if !ok_exports {
-        return Err(format!("`{BUDGET}`/`{DEPTH}` are not the meter's trailing global exports"));
+        return Err(format!("`{BUDGET}`/`{DEPTH}`/`{UNLIMITED}` are not the meter's trailing global exports"));
     }
     let mut gs = GlobalSection::new();
-    for (ty, expr) in &p.globals[..p.globals.len() - 2] {
+    for (ty, expr) in &p.globals[..p.globals.len() - 3] {
         gs.global(*ty, expr);
     }
     let mut es = ExportSection::new();
-    for (name, kind, idx) in &p.exports[..n - 2] {
+    for (name, kind, idx) in &p.exports[..n - 3] {
         es.export(name, *kind, *idx);
     }
     let mut cs = CodeSection::new();

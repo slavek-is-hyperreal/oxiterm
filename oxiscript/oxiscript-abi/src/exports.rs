@@ -95,6 +95,12 @@ pub const BUDGET: &str = "oxi_budget";
 /// [`MAX_RECURSION_DEPTH`] `- 1` so every engine raises `OXS-E0421 stack_overflow` at the exact
 /// same boundary and fuel count as `wasmi`).
 pub const DEPTH: &str = "oxi_depth";
+/// Optional mutable `i32` global exported by compiler-instrumented modules (stage 8.2b part 2,
+/// D-44 / D-48): `0` = finite fuel budget (`oxi_budget` traps `OXS-E0420 out_of_fuel` when `< 0`),
+/// `1` = unlimited fuel (cold `< 0` check refills `oxi_budget` instead of trapping, so runaway
+/// loops are stopped only by the wall-clock limit and optimizing C compilers cannot fold pure
+/// loops straight to an `out_of_fuel` trap).
+pub const UNLIMITED: &str = "oxi_unlimited";
 /// Default Wasm call-stack frame depth limit shared by `wasmi` and compiler instrumentation.
 pub const MAX_RECURSION_DEPTH: u32 = 512;
 

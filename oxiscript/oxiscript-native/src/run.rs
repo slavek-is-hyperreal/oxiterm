@@ -80,6 +80,8 @@ pub struct Script {
     pub honour_limits: bool,
     /// Emit `fuel <phase> <units>` lines in transcripts for exact differential unit checks.
     pub report_fuel: bool,
+    /// Optional explicit fuel-mode assertion (`Some(true)` -> `--fuel-mode on`, `Some(false)` -> `--fuel-mode off`).
+    pub fuel_mode: Option<bool>,
 }
 
 impl Default for Script {
@@ -96,6 +98,7 @@ impl Default for Script {
             limits_mode: PolicyMode::Refuse,
             honour_limits: true,
             report_fuel: false,
+            fuel_mode: None,
         }
     }
 }
@@ -278,6 +281,9 @@ pub fn run_native(exe: &Path, script: &Script) -> Result<NativeRun, String> {
     }
     if script.report_fuel {
         cmd.arg("--report-fuel");
+    }
+    if let Some(fm) = script.fuel_mode {
+        cmd.args(["--fuel-mode", if fm { "on" } else { "off" }]);
     }
     for c in &script.calls {
         cmd.args(["--call", &c.name]);
