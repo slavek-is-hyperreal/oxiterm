@@ -92,6 +92,8 @@ pub struct RunConfig {
     /// playground (empty list, and no way to fill it from a page) and `OxiUI` page scripts (their own
     /// host, not this one) can never have these.
     pub extra_providers: Vec<Arc<dyn CapabilityProvider>>,
+    /// Real-clock `host:timer@1` control for `oxi run` (`None` in the playground).
+    pub timer_control: Option<oxiscript_runtime::caps::timer::TimerControl>,
     /// Maximum `.wasm` size in bytes (`None` = no limit). `RunConfig::new` defaults to the
     /// playground's 8 MiB ceiling (`Some(DEFAULT_MAX_MODULE_BYTES)`) or whatever
     /// [`crate::configure_max_module_bytes`] set; `oxi run` defaults to `None`.
@@ -113,6 +115,7 @@ impl RunConfig {
             wall_micros: None,
             on_notice: None,
             extra_providers: Vec::new(),
+            timer_control: None,
             max_module_bytes: crate::default_max_module_bytes(),
             module_limit_hint: Some(
                 "rejected by the OxiScript playground; raise or disable via `RunConfig::max_module_bytes` or `configure_max_module_bytes`".to_string(),
@@ -258,6 +261,11 @@ pub fn run_wasm_cfg_canvas(wasm: &[u8], cfg: &RunConfig, frames: u32, size: (u32
             break;
         }
     }
+    if let Some(ctrl) = &cfg.timer_control {
+        let wall_cap_ms = cfg.wall_micros.map_or(60_000, |u| (u / 1000).max(1));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wall_cap_ms);
+        sess.drive_timers(ctrl, deadline);
+    }
     (sess.finish(), canvas)
 }
 
@@ -358,6 +366,73 @@ impl CanvasSession {
             let _ = rt.deinit();
         }
         report_of(&self.sink, &self.notices, self.fuel_used, self.stop.take())
+    }
+
+    fn drive_timers(&mut self, ctrl: &oxiscript_runtime::caps::timer::TimerControl, deadline: std::time::Instant) {
+        while self.stop.is_none() {
+            let Some(rt) = self.rt.as_mut() else { break };
+            match rt.pump() {
+                Ok(st) => {
+                    self.fuel_used = self.fuel_used.saturating_add(rt.last_fuel_used());
+                    let now = ctrl.now_ms();
+                    match rt.tick(i64::try_from(now).unwrap_or(i64::MAX)) {
+                        Ok(next_tick) => {
+                            self.fuel_used = self.fuel_used.saturating_add(rt.last_fuel_used());
+                            let tick_ready_now = next_tick >= 0 && (next_tick as u64) <= now;
+                            if st.released > 0 || st.delivered > 0 || tick_ready_now || ctrl.has_due() {
+                                continue;
+                            }
+                            let timer_next = ctrl.next_deadline_ms();
+                            let tick_next = if next_tick >= 0 { Some(next_tick as u64) } else { None };
+                            let next_ms = match (timer_next, tick_next) {
+                                (Some(a), Some(b)) => Some(a.min(b)),
+                                (Some(a), None) => Some(a),
+                                (None, Some(b)) => Some(b),
+                                (None, None) => None,
+                            };
+                            match next_ms {
+                                None => break,
+                                Some(target_ms) => {
+                                    let now_inst = std::time::Instant::now();
+                                    if now_inst >= deadline {
+                                        self.stop = Some(StopReason {
+                                            reason: "time_limit",
+                                            code: "OXS-E0424".into(),
+                                            detail: "wall time limit reached while waiting on host:timer".into(),
+                                        });
+                                        break;
+                                    }
+                                    let wait_ms = target_ms.saturating_sub(ctrl.now_ms());
+                                    let rem = deadline.saturating_duration_since(now_inst);
+                                    let dur = std::time::Duration::from_millis(wait_ms.min(50)).min(rem);
+                                    if !dur.is_zero() {
+                                        std::thread::sleep(dur);
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            let used = match &e {
+                                Error::Trap(t) => t.fuel_used,
+                                _ => 0,
+                            };
+                            self.fuel_used = self.fuel_used.saturating_add(used);
+                            self.stop = Some(classify(&e));
+                            break;
+                        }
+                    }
+                }
+                Err(e) => {
+                    let used = match &e {
+                        Error::Trap(t) => t.fuel_used,
+                        _ => 0,
+                    };
+                    self.fuel_used = self.fuel_used.saturating_add(used);
+                    self.stop = Some(classify(&e));
+                    break;
+                }
+            }
+        }
     }
 }
 

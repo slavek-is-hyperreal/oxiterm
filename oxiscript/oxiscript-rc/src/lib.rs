@@ -151,6 +151,7 @@
 
 pub mod heap;
 pub mod rt;
+pub mod sched;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -167,4 +168,19 @@ pub const EXTENSION_EXPORTS: &[(&str, usize, usize)] = &[
     ("oxi_gc_step", 1, 1),
     ("oxi_gc_stat", 1, 1),
     ("oxi_gc_config", 2, 0),
+];
+
+/// Scheduler exports provided by this runtime for stage 8.4a (`oxi_sched_*`):
+/// `(name, i32_or_i64_params, results)` checked separately from ABI 1.0 `EXPORTS`
+/// so scheduler-free modules remain byte-identical.
+pub const SCHED_EXPORTS: &[&str] = &[
+    "oxi_sched_spawn",
+    "oxi_sched_wake",
+    "oxi_sched_cancel",
+    "oxi_sched_cur_id",
+    "oxi_sched_cur_gen",
+    "oxi_sched_live_tasks",
+    "oxi_sched_ready_count",
+    "oxi_sched_drain",
+    "oxi_sched_deinit",
 ];

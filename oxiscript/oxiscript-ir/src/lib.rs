@@ -24,6 +24,7 @@
     clippy::cast_possible_wrap
 )]
 
+pub mod async_rt;
 pub mod build;
 pub mod host;
 pub mod opt;

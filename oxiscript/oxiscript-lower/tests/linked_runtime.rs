@@ -198,3 +198,28 @@ fn linked_has_no_rt_imports_matches_stub_and_reports_hello_size() {
         pl.finish();
     }
 }
+
+#[test]
+fn non_async_program_keeps_pre_a1_memory_pages_and_module_size() {
+    // Baseline measured pre-A1 for a plain linked program without async: 2 pages (128 KiB).
+    const PRE_A1_PAGES: usize = 2;
+    let wasm = compile_source(
+        &format!(
+            "{HDR}export function main(log: Log): void {{ log.write(2, \"hello\"); }}"
+        ),
+        &interfaces(),
+        &Options {
+            target: test_target(),
+            runtime: RuntimeMode::Linked,
+            debug_runtime: false,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert!(wasm.len() < 200_000, "plain runtime expected, got {} bytes", wasm.len());
+    let mut p = Prog::from_wasm(wasm);
+    assert_eq!(p.rt.memory_pages(), PRE_A1_PAGES);
+    assert_eq!(p.log(), vec!["hello"]);
+    assert_eq!(p.rt.memory_pages(), PRE_A1_PAGES);
+    p.finish();
+}

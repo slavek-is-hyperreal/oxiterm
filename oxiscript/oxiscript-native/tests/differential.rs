@@ -604,3 +604,127 @@ fn lower_test_programs_run_identically() {
     assert!(failures.is_empty(), "\n{failures}");
     assert!(compared >= 10, "too few programs compared ({compared})");
 }
+
+#[test]
+fn scheduler_differential_wasmi_vs_native() {
+    // Pure scheduler + host:log module (no callbacks / host:timer, which need native slice 2 pump).
+    let ir = r#"oxiir 1
+module "sched_native_diff"
+
+import @log_write = "host:log@1" "write" (i32, u8, str) -> void
+import @oxi_sched_spawn = "oxi:rt" "oxi_sched_spawn" (fn() -> i32, fn() -> void) -> u64
+import @oxi_sched_wake = "oxi:rt" "oxi_sched_wake" (u32, u32) -> void
+import @oxi_sched_cur_id = "oxi:rt" "oxi_sched_cur_id" () -> u32
+import @oxi_sched_cur_gen = "oxi:rt" "oxi_sched_cur_gen" () -> u32
+import @oxi_sched_live_tasks = "oxi:rt" "oxi_sched_live_tasks" () -> u32
+
+type TaskEnv = closure { step: i32 }
+type NoopEnv = closure {}
+
+global @log_cap: i32 = 0
+global @parked_id: u32 = 0
+global @parked_gen: u32 = 0
+
+data @d_park = "park"
+data @d_done1 = "done1"
+data @d_done2 = "done2"
+
+func @noop(%env: ref NoopEnv) -> void {
+entry:
+  ret
+}
+
+func @t1_poll(%env: ref TaskEnv) -> i32 #async_poll {
+entry:
+  %st: i32 = getfield TaskEnv.step %env
+  %z: i32 = const 0
+  %is0: bool = eq %st, %z
+  br_if %is0, park(), finish()
+park:
+  %id: u32 = call @oxi_sched_cur_id()
+  %gen: u32 = call @oxi_sched_cur_gen()
+  global.set @parked_id, %id
+  global.set @parked_gen, %gen
+  %one: i32 = const 1
+  setfield TaskEnv.step %env, %one
+  %lg: i32 = global.get @log_cap
+  %lvl: u8 = const 2
+  %m: str = str.const @d_park
+  call @log_write(%lg, %lvl, %m)
+  %r0: i32 = const 0
+  ret %r0
+finish:
+  %lg2: i32 = global.get @log_cap
+  %lvl2: u8 = const 2
+  %m2: str = str.const @d_done1
+  call @log_write(%lg2, %lvl2, %m2)
+  %r1: i32 = const 1
+  ret %r1
+}
+
+func @t2_poll(%env: ref NoopEnv) -> i32 #async_poll {
+entry:
+  %lg: i32 = global.get @log_cap
+  %lvl: u8 = const 2
+  %m: str = str.const @d_done2
+  call @log_write(%lg, %lvl, %m)
+  %r1: i32 = const 1
+  ret %r1
+}
+
+func @main(%log: i32) -> void {
+entry:
+  global.set @log_cap, %log
+  %z: i32 = const 0
+  %p1: fn() -> i32 = closure.new TaskEnv @t1_poll(%z)
+  %c1: fn() -> void = closure.new NoopEnv @noop()
+  %p2: fn() -> i32 = closure.new NoopEnv @t2_poll()
+  %c2: fn() -> void = closure.new NoopEnv @noop()
+  %u1: u64 = call @oxi_sched_spawn(%p1, %c1)
+  %u2: u64 = call @oxi_sched_spawn(%p2, %c2)
+  ret
+}
+
+export func @wake_and_live() -> i32 {
+entry:
+  %bad_id: u32 = const 99999
+  %bad_gen: u32 = const 1
+  call @oxi_sched_wake(%bad_id, %bad_gen)
+  %id: u32 = global.get @parked_id
+  %gen: u32 = global.get @parked_gen
+  call @oxi_sched_wake(%id, %gen)
+  %live: u32 = call @oxi_sched_live_tasks()
+  %r: i32 = conv.wrap %live
+  ret %r
+}
+"#;
+    let m = oxiscript_ir::parse::parse_module(ir).expect("parse scheduler diff IR");
+    assert_eq!(oxiscript_ir::verify::verify(&m), vec![]);
+    let wasm = oxiscript_wasm::compile(
+        &m,
+        &oxiscript_wasm::CompileOptions {
+            interfaces: oxiscript_native_host::provided_interfaces(),
+            runtime: oxiscript_wasm::RuntimeMode::Linked,
+            debug_runtime: true,
+            ..oxiscript_wasm::CompileOptions::default()
+        },
+    )
+    .expect("compile scheduler diff wasm");
+    oxiscript_native::inspect::inspect(&wasm).expect("native slice 1 inspects scheduler module");
+
+    let scripts = vec![script(&[("wake_and_live", vec![])])];
+    let ref_transcript = run_reference(&wasm, &scripts[0]).expect("wasmi reference run");
+    let want = |msg: &str| {
+        oxiscript_native_host::log_line(&oxiscript_runtime::caps::log::LogLine {
+            level: 2,
+            msg: msg.into(),
+        })
+    };
+    assert!(ref_transcript.contains(&want("park")), "{ref_transcript:?}");
+    assert!(ref_transcript.contains(&want("done2")), "{ref_transcript:?}");
+    assert!(ref_transcript.contains(&want("done1")), "{ref_transcript:?}");
+
+    let Some(tc) = toolchain() else { return };
+    let exe = build(&tc, &wasm).expect("build native scheduler executable");
+    diff(&exe, &wasm, &scripts).expect("scheduler transcript must match wasmi == native w2c2");
+}

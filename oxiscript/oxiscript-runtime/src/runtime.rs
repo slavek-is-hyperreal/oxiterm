@@ -1272,6 +1272,27 @@ impl Runtime {
     pub fn deinit(&mut self) -> Result<i32> {
         let f = self.rt_func(exports::DEINIT);
         self.inst.invoke(f, &[], None)?;
+        let release = self.rt_func(exports::RELEASE);
+        loop {
+            while let Some(ptr) = self.inst.pending_releases.pop_front() {
+                self.inst.invoke(release, &[Val::I32(ptr as i32)], None)?;
+            }
+            let ncaps = self.inst.store.data().caps.len();
+            let mut drained = false;
+            for ci in 0..ncaps {
+                let rel = match self.inst.store.data_mut().caps[ci].imp.as_mut() {
+                    Some(imp) => imp.take_releases(usize::MAX),
+                    None => Vec::new(),
+                };
+                if !rel.is_empty() {
+                    drained = true;
+                    self.inst.pending_releases.extend(rel);
+                }
+            }
+            if !drained && self.inst.pending_releases.is_empty() {
+                break;
+            }
+        }
         self.collect_cycles()?;
         self.live_objects()
     }
@@ -1357,6 +1378,13 @@ impl Runtime {
                 stats.released += 1;
             } else {
                 let (ci, ev) = self.inst.pending_events.pop_front().expect("checked");
+                let valid = match self.inst.store.data_mut().caps[ci].imp.as_mut() {
+                    Some(imp) => imp.is_event_valid(&ev),
+                    None => false,
+                };
+                if !valid {
+                    continue;
+                }
                 ev_n += 1;
                 let itf = Arc::clone(&self.inst.store.data().caps[ci].interface);
                 if self.deliver(&itf, ev)? {

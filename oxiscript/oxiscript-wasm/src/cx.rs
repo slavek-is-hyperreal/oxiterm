@@ -194,6 +194,36 @@ impl<'a> Cx<'a> {
                 cx.imports
                     .push((RT_MODULE.to_string(), "oxi_str_from_f32".to_string(), t));
             }
+            // Internal async scheduler helpers: imported only when used so ABI 1.0
+            // golden dumps for scheduler-free programs remain byte-identical.
+            if oxiscript_ir::async_rt::module_uses_sched(m) {
+                for (name, p, r) in [
+                    (
+                        oxiscript_ir::async_rt::SCHED_DRAIN,
+                        &[][..],
+                        &[ValType::I32][..],
+                    ),
+                    (
+                        oxiscript_ir::async_rt::SCHED_READY_COUNT,
+                        &[][..],
+                        &[ValType::I32][..],
+                    ),
+                    ("oxi_sched_deinit", &[][..], &[][..]),
+                ] {
+                    if let Some(idx) = m
+                        .imports
+                        .iter()
+                        .find(|i| i.module == RT_MODULE && i.field == name)
+                        .map(|i| cx.imp_idx[&i.name])
+                    {
+                        cx.rt_idx.insert(name.to_string(), idx);
+                    } else {
+                        let t = cx.sig_type(p, r);
+                        cx.rt_idx.insert(name.to_string(), cx.imports.len() as u32);
+                        cx.imports.push((RT_MODULE.to_string(), name.to_string(), t));
+                    }
+                }
+            }
         }
         cx.n_imports = cx.imports.len() as u32;
         if opts.runtime == RuntimeMode::Stub {

@@ -419,6 +419,14 @@ fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic
             return Err(Diagnostic::new(E_VERIFY, format!("import @{}: {why}", imp.name), None));
         }
     }
+    let uses_sched = oxiscript_ir::async_rt::module_uses_sched(m);
+    if uses_sched && opts.runtime == RuntimeMode::Stub {
+        return Err(Diagnostic::new(
+            E_CONFIG,
+            "async scheduler requires the linked or import runtime (`RuntimeMode::Stub` is not supported)",
+            None,
+        ));
+    }
     let sel = select_runtime(m, opts)?;
     let (lay, table_base, scratch_ptr) = if opts.runtime == RuntimeMode::Linked {
         let rt = link::runtime_layout(sel)?;

@@ -4,3 +4,4 @@
 pub mod canvas;
 pub mod log;
 pub mod state;
+pub mod timer;

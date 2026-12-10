@@ -342,12 +342,67 @@ fn the_playground_does_not_compile_host_fs_or_host_clock() {
         ("proc", "import { Proc } from \"host:proc\";\nexport function main(p: Proc): void { }\n"),
         ("net", "import { Net } from \"host:net\";\nexport function main(n: Net): void { }\n"),
         ("clock", "import { Clock } from \"host:clock\";\nimport { Log } from \"host:log\";\nexport function main(log: Log, c: Clock): void { log.write(2, `${c.now()}`); }\n"),
+        ("timer", "import { Timer, Op } from \"host:timer\";\nimport { Log } from \"host:log\";\nexport function main(log: Log, t: Timer): void {\n  const _r = t.sleep_begin(10, (op: Op, st: i32, val: i32): void => { log.write(2, `done ${st}`); });\n}\n"),
     ] {
         let v: serde_json::Value = serde_json::from_str(&oxiscript_playground::run::run_json(src, 1_000_000)).unwrap();
         assert_eq!(v["ok"], false, "{name}: {v}");
         let first = v["diagnostics"][0]["code"].as_str().unwrap_or("");
         assert!(first.starts_with("OXS-E0"), "{name}: {v}");
     }
+}
+
+#[test]
+fn host_timer_needs_and_oxi_run_and_playground_wasm_refusal() {
+    let src = r#"import { Log } from "host:log";
+import { Timer, Op } from "host:timer";
+
+export function main(log: Log, timer: Timer): void {
+  const r = timer.sleep_begin(10, (op: Op, status: i32, _val: i32): void => {
+    log.write(2, `woken status=${status}`);
+    const _c = timer.op_cancel(op);
+  });
+  switch (r.kind) {
+    case "ok":
+      log.write(2, "armed");
+    case "err":
+      log.write(4, `err=${r.error}`);
+  }
+}
+"#;
+    let w = world("timer-host", src);
+    // Project manifest missing `host:timer@1` fails OXS-E0400.
+    std::fs::write(
+        w.join("oxi.toml"),
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2026\"\nneeds = [\"host:log@1\"]\n",
+    )
+    .unwrap();
+    let bad = oxi(&["check", "main.oxs"], &w);
+    assert_ne!(bad.status.code(), Some(0), "{}", text(&bad));
+    assert!(text(&bad).contains("OXS-E0400"), "{}", text(&bad));
+
+    // With matching `needs`, check + build + `oxi run` real-clock sleep work cleanly.
+    std::fs::write(
+        w.join("oxi.toml"),
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2026\"\nneeds = [\"host:log@1\", \"host:timer@1\"]\n",
+    )
+    .unwrap();
+    let ok_chk = oxi(&["check", "main.oxs"], &w);
+    assert_eq!(ok_chk.status.code(), Some(0), "{}", text(&ok_chk));
+
+    let run = oxi(&["run", "main.oxs"], &w);
+    assert_eq!(run.status.code(), Some(0), "{}", text(&run));
+    assert_eq!(stdout(&run), "armed\nwoken status=0\n", "{}", text(&run));
+
+    // Built module using `host:timer@1` is still rejected at load time by playground runtime.
+    let built = oxi(&["build", "main.oxs", "-o", "timer.wasm"], &w);
+    assert_eq!(built.status.code(), Some(0), "{}", text(&built));
+    let wasm = std::fs::read(w.join("timer.wasm")).unwrap();
+    let pg_report = oxiscript_playground::run::run_wasm(&wasm, 1_000_000);
+    let stop = pg_report.stop.expect("playground must reject host:timer@1");
+    assert_eq!(stop.code, "OXS-E0400", "{stop:?}");
+    assert_eq!(pg_report.lines.len(), 0);
+
+    let _ = std::fs::remove_dir_all(&w);
 }
 
 /// BAD ACTOR 8.IO slice 1 (BA-IO-01, BA-IO-06): procfs is never granted, and a read-only grant

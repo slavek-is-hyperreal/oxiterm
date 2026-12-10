@@ -183,3 +183,5 @@ Never panics on any input (a module-wide pre-pass checks every id, block target 
 ## 7. Extension points (summary; authoritative table in `contracts.md` section 3)
 
 `Ty`, `Op` and `Terminator` are `#[non_exhaustive]`. For the full extension-point contract and stage ownership, see [contracts.md](contracts.md) section 3. Planned IR slots: vector types (`Ty::Vec{elem,lanes}`), device buffers (`Ty::Device([T])`), `#kernel` functions, `Op::ParFor`, `alloc.arena`, effect-polymorphic `#effects`, and `Terminator::Await`.
+
+Stage 8.4a step A1 adds `oxiscript_ir::async_rt` (`OpCell`, `DoneEnv`, `@op_done`) and the `oxi:rt` scheduler imports `oxi_sched_{spawn,wake,cancel,cur_id,cur_gen,live_tasks,ready_count,drain}` in `rt.rs`, alongside preservation of `#async_poll` and `#uncharged(...)` function attributes.
