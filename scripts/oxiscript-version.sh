@@ -32,10 +32,14 @@ manifests_check() {
   versions="${versions}editors/vscode-oxiscript/package-lock.json(root) $v
 "
   # Lock files of both workspaces: the fuzz workspace has its own (it stayed at the old version
-  # after the 0.0.70 bump, BAD ACTOR REL70-04). Each oxiscript-* package entry is `name` then `version`.
-  for f in Cargo.lock fuzz/Cargo.lock; do
+  # after the 0.0.70 bump, BAD ACTOR REL70-04). Each oxiscript-* / oxi-bindgen* package entry is `name`
+  # then `version`. The bridge lock embedded in `oxi` (rust-bridge.lock, 8.N) names oxiscript-rc,
+  # oxiscript-rtbridge and the three oxi-bindgen crates too: a stale entry breaks every `--locked` build
+  # of an inline block or local crate (BAD ACTOR REL75-02). Its two synthetic packages
+  # (oxiscript-inline-rust, oxiscript-user-bridge) are not versioned with the language.
+  for f in Cargo.lock fuzz/Cargo.lock oxiscript/oxiscript-cli/rust-bridge.lock; do
     [ -f "$f" ] || continue
-    versions="$versions$(awk -v f="$f" '/^name = "oxiscript-/{n=$3; gsub(/"/,"",n); getline; v=$3; gsub(/"/,"",v); printf "%s(%s) %s\n", f, n, v}' "$f")
+    versions="$versions$(awk -v f="$f" '/^name = "(oxiscript-|oxi-bindgen)/{n=$3; gsub(/"/,"",n); getline; v=$3; gsub(/"/,"",v); if (n != "oxiscript-inline-rust" && n != "oxiscript-user-bridge") printf "%s(%s) %s\n", f, n, v}' "$f")
 "
   done
   # The playground page reads the CLI manifest at build time (sites/build.mjs): no separate literal.
