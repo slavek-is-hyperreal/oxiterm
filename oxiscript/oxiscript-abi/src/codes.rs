@@ -278,6 +278,9 @@ mod tests {
             render(&d.message, &[("expected", "`)`"), ("found", "`;`")]),
             "expected `)`, found `;`"
         );
+        let w = lookup("OXS-W0431").unwrap();
+        assert_eq!(w.severity, Severity::Warning);
+        assert_eq!(w.message, "fuel not enforced in this native build");
         assert!(lookup("OXS-E9999").is_none());
     }
 

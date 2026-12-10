@@ -26,6 +26,7 @@ pub struct Args {
     pub allow_unlimited: bool,
     pub limits_mode: String,
     pub max_memory: Option<u32>,
+    pub max_module_mib: Option<u32>,
     pub time_limit: Option<u64>,
     pub output: Option<PathBuf>,
     pub build: bool,
@@ -208,22 +209,38 @@ pub fn run(a: &Args) -> i32 {
     if let Some(m) = &prj.manifest {
         diags.extend(needs::check(&checked, m, &prj.opts.hosts));
     }
+    let mut sources: HashMap<String, String> = checked.files.iter().map(|f| (f.display.clone(), f.src.clone())).collect();
     if !diags.is_empty() {
-        let sources: HashMap<String, String> = checked.files.iter().map(|f| (f.display.clone(), f.src.clone())).collect();
         for d in &diags {
             errln!("{}", report::render_human(d, &|f| sources.get(f).cloned(), false));
         }
     }
-    let linked: std::collections::BTreeSet<String> = checked.files.iter().filter_map(|f| f.display.strip_prefix("rust:").map(str::to_string)).collect();
-    for l in crate::rustnotice::lines(&linked) {
+    let mut linked: std::collections::BTreeSet<String> = checked.files.iter().filter_map(|f| f.display.strip_prefix("rust:").map(str::to_string)).collect();
+    if checked.checked.has_inline_rust() {
+        linked.insert("inline".to_string());
+    }
+    for l in crate::rustnotice::lines_with_locals(&linked, &checked.local_crates) {
         project::note(l);
     }
     if diags.iter().any(|d| d.severity == "error" || d.severity == "internal") {
         errln!("oxi {cmd}: not {}: the program has errors", if a.build { "built" } else { "run" });
         return EXIT_FINDINGS;
     }
-    let wasm = match project::compile_entry(&ent, &prj.opts, target, prj.manifest.as_ref().and_then(|m| m.limits)) {
-        Ok(w) => w,
+    let custom_runtime = match project::build_custom_runtime_for_run(&checked, &prj.opts, true) {
+        Ok((cr, _)) => cr,
+        Err((r_diags, rs_sources)) => {
+            for (k, v) in rs_sources {
+                sources.entry(k).or_insert(v);
+            }
+            for d in &r_diags {
+                errln!("{}", report::render_human(d, &|f| sources.get(f).cloned(), false));
+            }
+            errln!("oxi {cmd}: Rust crate compilation failed");
+            return EXIT_FINDINGS;
+        }
+    };
+    let (wasm, notes) = match project::compile_entry_with_runtime_diagnostics(&ent, &prj.opts, target, prj.manifest.as_ref().and_then(|m| m.limits), custom_runtime) {
+        Ok(res) => res,
         Err(ds) => {
             for d in &ds.0 {
                 errln!("error[{}]: {}", d.code, sanitize_terminal(&d.message));
@@ -232,6 +249,13 @@ pub fn run(a: &Args) -> i32 {
             return EXIT_FINDINGS;
         }
     };
+    for d in &notes {
+        if let Some(diag) = d.span.and_then(|sp| report::diag_at(&checked.files, sp, &d.code, d.message.clone(), Vec::new())) {
+            errln!("{}", report::render_human(&diag, &|f| sources.get(f).cloned(), false));
+        } else {
+            errln!("warning[{}]: {}", d.code, sanitize_terminal(&d.message));
+        }
+    }
     if a.build {
         let out = if let Some(o) = a.output.clone() {
             o
@@ -275,6 +299,12 @@ pub fn run(a: &Args) -> i32 {
         return EXIT_FATAL;
     }
     cfg.max_memory_mib = a.max_memory;
+    if a.max_module_mib == Some(0) {
+        errln!("error: --max-module-mib must be at least 1 MiB");
+        return EXIT_FATAL;
+    }
+    cfg.max_module_bytes = a.max_module_mib.map(|m| (m as usize).saturating_mul(1024 * 1024));
+    cfg.module_limit_hint = Some("host: oxi run (raise `--max-module-mib N` or omit it to disable)".into());
     if a.time_limit == Some(0) {
         errln!("error: --time-limit must be at least 1 second");
         return EXIT_FATAL;
@@ -373,6 +403,10 @@ pub fn run(a: &Args) -> i32 {
                 let _ = emit(true, &format!("oxi run: fuel used: {}", report.fuel_used));
             }
             0
+        }
+        Some(s) if s.reason == "rejected" && s.code == "OXS-E0409" => {
+            let _ = emit(true, &format!("error[{}]: {}", s.code, sanitize_terminal(&s.detail)));
+            EXIT_FATAL
         }
         Some(s) if s.reason == "rejected" => {
             let _ = emit(true, &format!("error: {} (`oxi run` provides host:log@1, host:state@1, host:canvas@1 and host:clock@1, and host:fs@1, host:proc@1 and host:net@1 only with `--allow-fs=DIR`, `--allow-proc=PROGRAM` and `--allow-net=HOST:PORT` / `--allow-listen=IP:PORT`; use `oxi build` for other interfaces)", sanitize_terminal(&s.detail)));

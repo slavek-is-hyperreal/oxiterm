@@ -84,6 +84,25 @@ pub const TRAP: &str = "oxi_trap";
 /// drives incremental cycle collection between turns with them.
 pub const COLLECT_STEP: &str = "oxi_collect_step";
 pub const COLLECT_STAT: &str = "oxi_collect_stat";
+/// Optional mutable `i64` global exported by compiler-instrumented modules (stage 8.2b part 2,
+/// D-48): holds the remaining budget units for the current host entry (decremented at basic-block
+/// entries using the compiler's versioned Wasm cost table, set to `-1` before `unreachable` on
+/// exhaustion so every engine raises `OXS-E0420 out_of_fuel` at the exact same unit count).
+pub const BUDGET: &str = "oxi_budget";
+/// Optional mutable `i32` global exported by compiler-instrumented modules (stage 8.2b part 2):
+/// tracks nested Wasm call frames below the host-invoked root frame (`0` on entry, incremented
+/// around each non-import `call`/`call_indirect`; set to `-1` before `unreachable` when reaching
+/// [`MAX_RECURSION_DEPTH`] `- 1` so every engine raises `OXS-E0421 stack_overflow` at the exact
+/// same boundary and fuel count as `wasmi`).
+pub const DEPTH: &str = "oxi_depth";
+/// Optional mutable `i32` global exported by compiler-instrumented modules (stage 8.2b part 2,
+/// D-44 / D-48): `0` = finite fuel budget (`oxi_budget` traps `OXS-E0420 out_of_fuel` when `< 0`),
+/// `1` = unlimited fuel (cold `< 0` check refills `oxi_budget` instead of trapping, so runaway
+/// loops are stopped only by the wall-clock limit and optimizing C compilers cannot fold pure
+/// loops straight to an `out_of_fuel` trap).
+pub const UNLIMITED: &str = "oxi_unlimited";
+/// Default Wasm call-stack frame depth limit shared by `wasmi` and compiler instrumentation.
+pub const MAX_RECURSION_DEPTH: u32 = 512;
 
 /// Prefix of the callback trampolines the module exports for host-declared
 /// callbacks: `cb:<module>@<version>.<Interface>.<Callback>` (module and

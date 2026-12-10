@@ -1,6 +1,6 @@
 [package]
 name = "oxiscript-native"
-version = "0.0.70"
+version = "0.0.75"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "OxiScript native build path (stage 8.2b slice 1): .wasm -> w2c2 -> C -> cc -> executable, plus the wasmi reference runner for differential tests."
@@ -18,13 +18,18 @@ path = "src/bin/oxi-native.rs"
 oxiscript-abi = { path = "../oxiscript-abi" }
 oxiscript-runtime = { path = "../oxiscript-runtime" }
 oxiscript-lower = { path = "../oxiscript-lower" }
+# The D-48 meter: `build_exe` verifies that a module's fuel/depth counters are exactly the meter's.
+oxiscript-wasm = { path = "../oxiscript-wasm" }
 # Links the Rust host library into the executables (and builds liboxiscript_native_host.a).
 oxiscript-native-host = { path = "../oxiscript-native-host" }
 wasmparser = { version = "0.228", default-features = false, features = ["std", "validate", "features"] }
 sha2 = "0.11"
 
 [dev-dependencies]
-# debug_runtime (stale-object checks) in the differential tests needs this feature of the code generator
-oxiscript-wasm = { path = "../oxiscript-wasm", features = ["debug-runtime"] }
+# debug_runtime (stale-object checks) in the differential tests needs this feature of the code generator;
+# rust-bridge: the 8.N slice 3 differential of linked Rust crates (bad_actor_8n_slice3_native.rs)
+oxiscript-wasm = { path = "../oxiscript-wasm", features = ["debug-runtime", "rust-bridge"] }
+# the opt-in policy type of `oxiscript_lower::Options::rust` (tests only)
+oxiscript-check = { path = "../oxiscript-check" }
 # Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; tests only (hand-made modules of the BAD ACTOR tests).
 wat = "1"

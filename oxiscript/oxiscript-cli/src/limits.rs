@@ -88,6 +88,9 @@ pub fn json(r: &LimitsRequest, s: Source) -> serde_json::Value {
     if let Some(m) = r.memory_mib {
         o.insert("memory".into(), m.into());
     }
+    if let Some(mod_mib) = r.module_mib {
+        o.insert("module_mib".into(), mod_mib.into());
+    }
     o.insert("source".into(), s.name().into());
     serde_json::Value::Object(o)
 }

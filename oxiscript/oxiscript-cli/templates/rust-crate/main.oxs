@@ -1,0 +1,19 @@
+// Local Rust crate + inline `rust function` example (`rust-crate` template).
+import { Log } from "host:log";
+import { greet, sum_range } from "rust:./crates/greeter";
+
+rust function mixHash(text: string): u64 {
+  let mut h: u64 = 14695981039346656037;
+  for b in text.as_bytes() {
+    h ^= *b as u64;
+    h = h.wrapping_mul(1099511628211);
+  }
+  h
+}
+
+export function main(log: Log): void {
+  const msg = greet("OxiScript");
+  const total = sum_range(1, 5);
+  const h = mixHash(msg);
+  log.write(2, `${msg} total=${total} hash=${h}`);
+}

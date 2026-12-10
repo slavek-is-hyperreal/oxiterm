@@ -33,13 +33,16 @@ use oxiscript_abi::idl::{
     self, IdlFn, IdlRet, IdlTy, Interface, STATUS_BUFFER_TOO_SMALL, STATUS_DENIED, STATUS_HOST_ERROR_BASE, STATUS_OK,
 };
 use oxiscript_abi::layout::{Prim, RESERVED_LOW_BYTES};
+use oxiscript_abi::limits::{FuelRequest, LimitsRequest};
 use oxiscript_abi::manifest::MAX_NEEDS;
 use oxiscript_abi::trap::TrapKind;
 use oxiscript_abi::WasmTy;
 use oxiscript_runtime::caps::log::{sanitize, LogLimits, LogLine};
 use oxiscript_runtime::caps::state::{StateLimits, StateProvider, StateStore};
 use oxiscript_runtime::capability::InstanceCtx;
-use oxiscript_runtime::{Capability, CapabilityProvider, HandleTable, HostError, Limits, TrapCause, Value};
+use oxiscript_runtime::{
+    decide, Capability, CapabilityProvider, HandleTable, HkOp, HostError, Housekeeping, Limits, LimitsPolicy, PolicyMode, TrapCause, Value,
+};
 use std::cell::RefCell;
 use std::ffi::{c_char, c_int, CStr};
 use std::io::Write;
@@ -235,6 +238,13 @@ struct HostState {
     /// Collect log lines at all (off in `bench` mode: the timed call must not pay for a transcript).
     collect: bool,
     pending: Option<TrapCause>,
+    budget_ptr: *mut i64,
+    start_budget: u64,
+    hk_start_budget: u64,
+    hk: Option<Housekeeping>,
+    depth_ptr: *mut i32,
+    unlimited_ptr: *mut i32,
+    unlimited_active: bool,
     // keeps the providers alive (the state store lives behind them)
     _providers: Vec<Arc<dyn CapabilityProvider>>,
 }
@@ -316,6 +326,13 @@ pub unsafe extern "C" fn oxih_open(
                 stream: false,
                 collect: true,
                 pending: None,
+                budget_ptr: std::ptr::null_mut(),
+                start_budget: 0,
+                hk_start_budget: 0,
+                hk: None,
+                depth_ptr: std::ptr::null_mut(),
+                unlimited_ptr: std::ptr::null_mut(),
+                unlimited_active: false,
                 _providers: providers,
             });
         });
@@ -432,11 +449,34 @@ fn host_fail(msg: String) -> Stop {
     Stop(TrapCause::HostFailure(msg))
 }
 
+fn charge(st: &mut HostState, amount: u64) -> Result<(), Stop> {
+    if st.budget_ptr.is_null() {
+        return Ok(());
+    }
+    let need = i64::try_from(amount).unwrap_or(i64::MAX);
+    // SAFETY: `budget_ptr` is set by `oxih_set_budget_ptr` to the live `oxi_budget` global inside
+    // the active native module instance (and cleared to NULL before the instance is freed).
+    let cur = unsafe { *st.budget_ptr };
+    if cur < 0 || cur < need {
+        if st.unlimited_active {
+            let refill = (i64::MAX / 2).saturating_sub(need.min(i64::MAX / 2));
+            // SAFETY: `budget_ptr` is valid and non-null here.
+            unsafe { *st.budget_ptr = refill };
+            return Ok(());
+        }
+        unsafe { *st.budget_ptr = -1 };
+        return Err(Stop(TrapCause::OutOfFuel));
+    }
+    unsafe { *st.budget_ptr = cur - need };
+    Ok(())
+}
+
 fn trampoline(st: &mut HostState, imp_id: u32, mem: &mut [u8], params: &[u64], res: &mut [u64]) -> Result<(), Stop> {
     let imp = st.imps.get(imp_id as usize).ok_or_else(|| host_fail("unknown import id".into()))?;
     let (ci, fi) = (imp.ci, imp.fi);
     let itf = Arc::clone(&st.caps[ci].itf);
     let f = &itf.fns[fi];
+    charge(st, st.limits.host_call_fuel)?;
     let wi = itf.wasm_imports().into_iter().find(|w| w.name == f.name).expect("function of the interface");
     if params.len() != wi.params.len() || res.len() < wi.results.len() {
         return Err(host_fail(format!("{}: argument count mismatch", f.name)));
@@ -493,6 +533,7 @@ fn trampoline(st: &mut HostState, imp_id: u32, mem: &mut [u8], params: &[u64], r
                 if len > max_payload {
                     return Err(bad(&f.name, format!("`{}` is {len} bytes, the limit is {max_payload}", p.name)));
                 }
+                charge(st, u64::from(len) / st.limits.bytes_per_fuel.max(1))?;
                 if !region(ptr, len, mem.len()) {
                     return Err(bad(&f.name, format!("`{}` region ({ptr}, {len}) is outside guest memory", p.name)));
                 }
@@ -525,6 +566,10 @@ fn trampoline(st: &mut HostState, imp_id: u32, mem: &mut [u8], params: &[u64], r
         Some(imp) => imp.call(f, &args),
         None => Err(HostError::Denied),
     };
+    let extra = st.caps[ci].imp.as_mut().map_or(0, |c| c.take_fuel_cost());
+    if extra > 0 {
+        charge(st, extra)?;
+    }
 
     // 4. results
     let value = match outcome {
@@ -635,7 +680,7 @@ pub const TRAP_OTHER: i32 = 103;
 pub extern "C" fn oxih_t_trap(kind: i32, guest_raw: u32) {
     guard((), || {
         with_state(|st| {
-            let cause = match kind {
+            let mut cause = match kind {
                 TRAP_UNREACHABLE => TrapCause::Unreachable,
                 TRAP_DIV_BY_ZERO => TrapCause::Engine("div_by_zero".into()),
                 TRAP_INT_OVERFLOW => TrapCause::Engine("int_overflow".into()),
@@ -649,6 +694,15 @@ pub extern "C" fn oxih_t_trap(kind: i32, guest_raw: u32) {
                 TRAP_HOST => st.pending.take().unwrap_or_else(|| TrapCause::HostFailure("unrecorded host trap".into())),
                 _ => TrapCause::Engine("other".into()),
             };
+            if cause == TrapCause::Unreachable && guest_raw == 0 {
+                if !st.depth_ptr.is_null() && unsafe { *st.depth_ptr } < 0 {
+                    // SAFETY: `depth_ptr` points to the live `oxi_depth` global for this instance.
+                    cause = TrapCause::StackOverflow;
+                } else if !st.budget_ptr.is_null() && unsafe { *st.budget_ptr } < 0 {
+                    // SAFETY: `budget_ptr` points to the live `oxi_budget` global for this instance.
+                    cause = TrapCause::OutOfFuel;
+                }
+            }
             // like `trap_info`: `oxi_trap_kind` is believed only after `unreachable`
             let raw = if cause == TrapCause::Unreachable { guest_raw } else { 0 };
             emit(st, format!("trap {}", describe_trap(&cause, raw)));
@@ -688,6 +742,335 @@ pub unsafe extern "C" fn oxih_t_reject(code: *const c_char) {
         let c = cstr(code).unwrap_or_default();
         with_state(|st| emit(st, format!("reject {c}")));
     });
+}
+
+/// Register the native instance's `oxi_budget` pointer (or NULL on teardown / unmetered bench).
+#[no_mangle]
+pub extern "C" fn oxih_set_budget_ptr(ptr: *mut i64) {
+    guard((), || {
+        with_state(|st| {
+            st.budget_ptr = ptr;
+        });
+    });
+}
+
+/// Set the per-turn budget at the start of an entry (`oxi_init`, `--call`, `--deinit`).
+#[no_mangle]
+pub extern "C" fn oxih_reset_budget(budget: i64) {
+    guard((), || {
+        with_state(|st| {
+            let clamped = budget.max(0);
+            st.start_budget = clamped as u64;
+            if !st.budget_ptr.is_null() {
+                // SAFETY: `budget_ptr` points to the live `oxi_budget` global for this instance.
+                unsafe { *st.budget_ptr = clamped };
+            }
+        });
+    });
+}
+
+/// Register the native instance's `oxi_depth` pointer (or NULL on teardown / unmetered bench).
+#[no_mangle]
+pub extern "C" fn oxih_set_depth_ptr(ptr: *mut i32) {
+    guard((), || {
+        with_state(|st| {
+            st.depth_ptr = ptr;
+        });
+    });
+}
+
+/// Reset the in-module call-depth counter at the start of a guest entry.
+#[no_mangle]
+pub extern "C" fn oxih_reset_depth() {
+    guard((), || {
+        with_state(|st| {
+            if !st.depth_ptr.is_null() {
+                // SAFETY: `depth_ptr` points to the live `oxi_depth` global for this instance.
+                unsafe { *st.depth_ptr = 0 };
+            }
+        });
+    });
+}
+
+/// Register the native instance's `oxi_unlimited` pointer (or NULL on teardown / unmetered bench).
+#[no_mangle]
+pub extern "C" fn oxih_set_unlimited_ptr(ptr: *mut i32) {
+    guard((), || {
+        with_state(|st| {
+            st.unlimited_ptr = ptr;
+        });
+    });
+}
+
+/// Set whether the active guest entry runs in unlimited-fuel mode (`1`) or finite mode (`0`).
+#[no_mangle]
+pub extern "C" fn oxih_set_unlimited(enable: c_int) {
+    guard((), || {
+        with_state(|st| {
+            let on = enable != 0;
+            st.unlimited_active = on;
+            if !st.unlimited_ptr.is_null() {
+                // SAFETY: `unlimited_ptr` points to the live `oxi_unlimited` global for this instance.
+                unsafe { *st.unlimited_ptr = i32::from(on) };
+            }
+        });
+    });
+}
+
+/// Read the fuel units consumed during the last guest entry.
+#[no_mangle]
+pub extern "C" fn oxih_take_fuel_used() -> u64 {
+    guard(0, || {
+        with_state(|st| {
+            if st.budget_ptr.is_null() {
+                0
+            } else {
+                // SAFETY: `budget_ptr` points to the live `oxi_budget` global for this instance.
+                let rem = unsafe { *st.budget_ptr };
+                if rem < 0 {
+                    st.start_budget
+                } else {
+                    st.start_budget.saturating_sub(rem as u64)
+                }
+            }
+        })
+        .unwrap_or(0)
+    })
+}
+
+pub const OXI_HK_DONE: c_int = 0;
+pub const OXI_HK_STAT: c_int = 1;
+pub const OXI_HK_STEP: c_int = 2;
+
+fn encode_hk_op(op: Option<HkOp>, out_arg: *mut i32, out_fuel: *mut u64) -> c_int {
+    match op {
+        None => OXI_HK_DONE,
+        Some(HkOp::Stat { key, fuel_budget }) => {
+            if !out_arg.is_null() {
+                // SAFETY: caller passes valid out pointers.
+                unsafe { *out_arg = key as i32 };
+            }
+            if !out_fuel.is_null() {
+                unsafe { *out_fuel = fuel_budget };
+            }
+            OXI_HK_STAT
+        }
+        Some(HkOp::Step { units, fuel_budget }) => {
+            if !out_arg.is_null() {
+                unsafe { *out_arg = units as i32 };
+            }
+            if !out_fuel.is_null() {
+                unsafe { *out_fuel = fuel_budget };
+            }
+            OXI_HK_STEP
+        }
+    }
+}
+
+/// Initialize per-instance housekeeping state (`BA-2b2-09`) with the pre-init memory page count.
+#[no_mangle]
+pub extern "C" fn oxih_hk_init(init_pages: u32) {
+    guard((), || {
+        with_state(|st| {
+            st.hk = Some(Housekeeping::new(init_pages as usize));
+        });
+    });
+}
+
+/// Begin one housekeeping turn after a successful guest export call.
+#[no_mangle]
+pub unsafe extern "C" fn oxih_hk_begin(pages: u32, out_arg: *mut i32, out_fuel: *mut u64) -> c_int {
+    guard(OXI_HK_DONE, || {
+        with_state(|st| {
+            let lim = st.limits.clone();
+            let op = st.hk.as_mut().and_then(|hk| hk.begin_turn(pages as usize, &lim));
+            encode_hk_op(op, out_arg, out_fuel)
+        })
+        .unwrap_or(OXI_HK_DONE)
+    })
+}
+
+/// Advance the housekeeping turn with the result `(ret, fuel_used)` of the previous op.
+#[no_mangle]
+pub unsafe extern "C" fn oxih_hk_step(
+    ret: i32,
+    fuel_used: u64,
+    pages: u32,
+    out_arg: *mut i32,
+    out_fuel: *mut u64,
+) -> c_int {
+    guard(OXI_HK_DONE, || {
+        with_state(|st| {
+            let op = st
+                .hk
+                .as_mut()
+                .and_then(|hk| hk.advance(ret, fuel_used, pages as usize));
+            encode_hk_op(op, out_arg, out_fuel)
+        })
+        .unwrap_or(OXI_HK_DONE)
+    })
+}
+
+/// Set `oxi_budget` for an internal housekeeping guest entry without touching `start_budget`.
+#[no_mangle]
+pub extern "C" fn oxih_reset_internal_budget(budget: u64) {
+    guard((), || {
+        with_state(|st| {
+            let clamped = i64::try_from(budget).unwrap_or(i64::MAX).max(0);
+            st.hk_start_budget = clamped as u64;
+            if !st.budget_ptr.is_null() {
+                // SAFETY: `budget_ptr` points to the live `oxi_budget` global for this instance.
+                unsafe { *st.budget_ptr = clamped };
+            }
+        });
+    });
+}
+
+/// Read the fuel consumed by the last internal housekeeping call (`oxih_reset_internal_budget`).
+#[no_mangle]
+pub extern "C" fn oxih_take_internal_fuel_used() -> u64 {
+    guard(0, || {
+        with_state(|st| {
+            if st.budget_ptr.is_null() {
+                0
+            } else {
+                // SAFETY: `budget_ptr` points to the live `oxi_budget` global for this instance.
+                let rem = unsafe { *st.budget_ptr };
+                if rem < 0 {
+                    st.hk_start_budget
+                } else {
+                    st.hk_start_budget.saturating_sub(rem as u64)
+                }
+            }
+        })
+        .unwrap_or(0)
+    })
+}
+
+/// Kept for header parity; currently `--report-fuel` in `oxihost.c` drives [`oxih_t_fuel`].
+#[no_mangle]
+pub extern "C" fn oxih_set_report_fuel(_enable: c_int) {}
+
+/// Record consumed budget units for one phase (`init` or export name).
+#[no_mangle]
+pub unsafe extern "C" fn oxih_t_fuel(what: *const c_char, used: u64) {
+    guard((), || {
+        let w = cstr(what).unwrap_or_default();
+        with_state(|st| emit(st, format!("fuel {w} {used}")));
+    });
+}
+
+/// Resolve the embedded `@limits` manifest request against the native host policy (`decide`).
+/// Returns `0` on grant (updating `HostState::limits` and writing the effective outputs), or `1`
+/// on refusal (emitting `reject OXS-E0432`).
+///
+/// When `fuel_enabled == 0` (`fuel: off` native build, D-50), fuel and `pump_fuel` requests cannot
+/// be enforced: if the module requested either (`ignore_limits == 0`), a `OXS-W0431` warning is
+/// emitted to `stderr` while memory limits continue to be checked and enforced.
+#[no_mangle]
+pub unsafe extern "C" fn oxih_resolve_limits(
+    req_has_fuel: u8,
+    req_fuel: u64,
+    req_has_pump: u8,
+    req_pump: u64,
+    req_has_mem_mib: u8,
+    req_mem_mib: u32,
+    host_fuel: u64,
+    host_max_pages: u32,
+    host_max_fuel: u64,
+    allow_unlimited: c_int,
+    unlimited_fuel: c_int,
+    policy_mode: c_int,
+    ignore_limits: c_int,
+    has_timeout: c_int,
+    fuel_enabled: c_int,
+    out_fuel: *mut u64,
+    out_pump_fuel: *mut u64,
+    out_unlimited: *mut c_int,
+    out_max_pages: *mut u32,
+) -> c_int {
+    guard(1, || {
+        let def = Limits::default();
+        let fuel_per_call = if host_fuel == 0 { def.fuel_per_call } else { host_fuel };
+        let base = Limits {
+            fuel_per_call,
+            pump_fuel: def.pump_fuel.max(fuel_per_call),
+            max_memory_pages: if host_max_pages == 0 { def.max_memory_pages } else { host_max_pages },
+            unlimited_fuel: unlimited_fuel != 0,
+            ..def
+        };
+        let mut policy = LimitsPolicy::from_limits(&base);
+        if host_max_fuel > 0 {
+            policy.max_fuel_per_call = policy.max_fuel_per_call.max(host_max_fuel);
+            policy.max_pump_fuel = policy.max_pump_fuel.max(host_max_fuel);
+        }
+        if allow_unlimited != 0 {
+            policy.allow_unlimited = true;
+        }
+        policy.mode = match policy_mode {
+            1 => PolicyMode::GrantLess,
+            2 => PolicyMode::Grant,
+            _ => PolicyMode::Refuse,
+        };
+        let req = if ignore_limits != 0 {
+            None
+        } else if fuel_enabled == 0 {
+            if req_has_fuel != 0 || req_has_pump != 0 {
+                let msg = oxiscript_abi::codes::lookup("OXS-W0431")
+                    .map_or_else(|| "fuel not enforced in this native build".to_string(), |c| c.message);
+                let _ = writeln!(std::io::stderr().lock(), "warning[OXS-W0431]: {msg}");
+            }
+            let r = LimitsRequest {
+                fuel: None,
+                pump_fuel: None,
+                memory_mib: if req_has_mem_mib != 0 { Some(req_mem_mib) } else { None },
+                module_mib: None,
+            };
+            if r.is_empty() {
+                None
+            } else {
+                Some(r)
+            }
+        } else {
+            let r = LimitsRequest {
+                fuel: match req_has_fuel {
+                    1 => Some(FuelRequest::Finite(req_fuel)),
+                    2 => Some(FuelRequest::Unlimited),
+                    _ => None,
+                },
+                pump_fuel: if req_has_pump != 0 { Some(req_pump) } else { None },
+                memory_mib: if req_has_mem_mib != 0 { Some(req_mem_mib) } else { None },
+                module_mib: None,
+            };
+            if r.is_empty() {
+                None
+            } else {
+                Some(r)
+            }
+        };
+        if let Ok(dec) = decide(&policy, &base, req.as_ref(), has_timeout != 0) {
+            let eff = dec.effective;
+            if !out_fuel.is_null() {
+                unsafe { *out_fuel = eff.fuel_per_call };
+            }
+            if !out_pump_fuel.is_null() {
+                unsafe { *out_pump_fuel = eff.pump_fuel };
+            }
+            if !out_unlimited.is_null() {
+                unsafe { *out_unlimited = c_int::from(eff.unlimited_fuel) };
+            }
+            if !out_max_pages.is_null() {
+                unsafe { *out_max_pages = eff.max_memory_pages };
+            }
+            with_state(|st| {
+                st.limits = eff;
+            });
+            0
+        } else {
+            with_state(|st| emit(st, "reject OXS-E0432".into()));
+            1
+        }
+    })
 }
 
 /// The transcript so far (for tests of this crate).

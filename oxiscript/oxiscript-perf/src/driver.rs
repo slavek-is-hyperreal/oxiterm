@@ -22,14 +22,26 @@ pub enum Engine {
     Native,
     Node,
     C,
-    /// wasm -> w2c2 -> C -> cc (default -O3 -flto), runtime checks on (trap parity with wasmi). Wall time only: no fuel.
+    /// wasm -> w2c2 -> C -> cc (default -O3 -flto), runtime checks on, fuel: off (default, D-50).
     W2c2,
-    /// Same without `W2C2_RUNTIME_CHECKS` (memory/table/call checks off): the speed ceiling, unsafe for untrusted code.
+    /// Same with `fuel: on` (D-48 in-module fuel and 512-frame depth metering, hosting/untrusted mode).
+    W2c2Fuel,
+    /// Same without `W2C2_RUNTIME_CHECKS` and with `fuel: off`: the speed ceiling, unsafe for untrusted code.
     W2c2Unchecked,
 }
 
 impl Engine {
-    pub const ALL: [Engine; 8] = [Engine::Wasmi, Engine::WasmiNoFuel, Engine::Wasmtime, Engine::W2c2, Engine::W2c2Unchecked, Engine::Native, Engine::Node, Engine::C];
+    pub const ALL: [Engine; 9] = [
+        Engine::Wasmi,
+        Engine::WasmiNoFuel,
+        Engine::Wasmtime,
+        Engine::W2c2,
+        Engine::W2c2Fuel,
+        Engine::W2c2Unchecked,
+        Engine::Native,
+        Engine::Node,
+        Engine::C,
+    ];
     pub fn id(self) -> &'static str {
         match self {
             Engine::Wasmi => "oxiscript-wasmi",
@@ -39,12 +51,13 @@ impl Engine {
             Engine::Node => "js-node",
             Engine::C => "c-gcc",
             Engine::W2c2 => "oxiscript-w2c2",
+            Engine::W2c2Fuel => "oxiscript-w2c2-fuel",
             Engine::W2c2Unchecked => "oxiscript-w2c2-unchecked",
         }
     }
     pub fn language(self) -> &'static str {
         match self {
-            Engine::Wasmi | Engine::WasmiNoFuel | Engine::Wasmtime | Engine::W2c2 | Engine::W2c2Unchecked => "oxiscript",
+            Engine::Wasmi | Engine::WasmiNoFuel | Engine::Wasmtime | Engine::W2c2 | Engine::W2c2Fuel | Engine::W2c2Unchecked => "oxiscript",
             Engine::Native => "rust",
             Engine::Node => "javascript",
             Engine::C => "c",
@@ -153,6 +166,7 @@ struct Artifacts {
     wasm: Option<PathBuf>,
     c_bin: Option<PathBuf>,
     w2c2_bin: Option<PathBuf>,
+    w2c2_fuel_bin: Option<PathBuf>,
     w2c2_unchecked_bin: Option<PathBuf>,
 }
 
@@ -209,10 +223,16 @@ fn spawn(cfg: &Config, exe: &Path, e: Engine, w: &Workload, n: i32, art: &Artifa
             nums(&mut a);
             child_cmd(cfg, "node", a)
         }
-        Engine::W2c2 | Engine::W2c2Unchecked => {
-            let exe_path = if e == Engine::W2c2 { &art.w2c2_bin } else { &art.w2c2_unchecked_bin };
-            // same memory ceiling as `child::Wasmi` (8192 pages); the wall-clock timeout is the only budget (no fuel)
-            let mut a = vec!["bench".to_string(), "--max-pages".into(), "8192".into(), "--timeout-ms".into(), "900000".into(), "run".into()];
+        Engine::W2c2 | Engine::W2c2Fuel | Engine::W2c2Unchecked => {
+            let exe_path = match e {
+                Engine::W2c2 => &art.w2c2_bin,
+                Engine::W2c2Fuel => &art.w2c2_fuel_bin,
+                _ => &art.w2c2_unchecked_bin,
+            };
+            // same memory ceiling as `child::Wasmi` (8192 pages); --timeout-ms 900000 ceiling (and D-48 fuel on W2c2Fuel)
+            // BA-2b2r2-07: the driver refuses an executable whose fuel mode is not the one this row reports
+            let mode = if e == Engine::W2c2Fuel { "on" } else { "off" };
+            let mut a = vec!["bench".to_string(), "--max-pages".into(), "8192".into(), "--timeout-ms".into(), "900000".into(), "--fuel-mode".into(), mode.into(), "run".into()];
             nums(&mut a);
             child_cmd(cfg, &exe_path.as_ref().ok_or("no w2c2 binary")?.display().to_string(), a)
         }
@@ -285,7 +305,11 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
             Engine::WasmiNoFuel => (true, "built in, wasmi without fuel metering (cost of metering, D-50)".into()),
             Engine::Wasmtime => (cfg!(feature = "wasmtime"), if cfg!(feature = "wasmtime") { "wasmtime crate".into() } else { "unavailable: built with --no-default-features".into() }),
             Engine::W2c2 | Engine::W2c2Unchecked => match &w2c2_tc {
-                Ok(_) => (true, format!("w2c2 -f {} + cc -O{}{native_lto} (wall time only, no fuel)", native_opts.split, native_opts.opt)),
+                Ok(_) => (true, format!("w2c2 -f {} + cc -O{}{native_lto} (fuel: off, uninstrumented, wall-clock + memory limits)", native_opts.split, native_opts.opt)),
+                Err(_) => (false, "unavailable: w2c2 toolchain not found (scripts/w2c2/fetch.sh, OXI_W2C2_SRC)".into()),
+            },
+            Engine::W2c2Fuel => match &w2c2_tc {
+                Ok(_) => (true, format!("w2c2 -f {} + cc -O{}{native_lto} (fuel: on, D-48 in-module fuel + 512-frame depth)", native_opts.split, native_opts.opt)),
                 Err(_) => (false, "unavailable: w2c2 toolchain not found (scripts/w2c2/fetch.sh, OXI_W2C2_SRC)".into()),
             },
             Engine::Node => (node_ok, if node_ok { "node on PATH".into() } else { "unavailable: node not found".into() }),
@@ -333,22 +357,27 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
         }
         let js = std::fs::metadata(workloads::suite_file(w.id, "main.js")).map_or(0, |m| m.len());
         emit(json!({ "kind": "artifact", "benchmark": w.id, "engine": "js-node", "artifact": "source", "artifact_bytes": js, "compile_note": "no ahead-of-time step; V8 compiles at load" }))?;
-        let mut w2c2_bins = [None, None];
+        let mut w2c2_bins = [None, None, None];
         if let Ok(tc) = &w2c2_tc {
-            for (k, e) in [Engine::W2c2, Engine::W2c2Unchecked].into_iter().enumerate() {
+            for (k, e) in [Engine::W2c2, Engine::W2c2Fuel, Engine::W2c2Unchecked].into_iter().enumerate() {
                 if !engines.contains(&e) {
                     continue;
                 }
-                let o = oxiscript_native::BuildOptions { checks: e == Engine::W2c2, ..oxiscript_native::BuildOptions::default() };
+                let o = oxiscript_native::BuildOptions {
+                    checks: e != Engine::W2c2Unchecked,
+                    fuel: e == Engine::W2c2Fuel,
+                    ..oxiscript_native::BuildOptions::default()
+                };
                 let exe = oxiscript_native::build_exe(tc, &wasm, &o).map_err(|er| format!("{}: {er}", w.id))?;
                 let lto = if o.lto { " -flto" } else { "" };
-                let compile_note = format!("w2c2 -f {} + cc -O{}{lto} -ffp-contract=off + link, one build (time recorded at the original build when cached); the same .wasm as wasmi; the executable includes the Rust host library (debug or release as built), so its size is not the program size", o.split, o.opt);
+                let fuel_note = if o.fuel { "fuel: on (D-48 instrumented)" } else { "fuel: off (uninstrumented)" };
+                let compile_note = format!("w2c2 -f {} + cc -O{}{lto} -ffp-contract=off + link ({fuel_note}), one build (time recorded at the original build when cached); the same .wasm as wasmi; the executable includes the Rust host library (debug or release as built), so its size is not the program size", o.split, o.opt);
                 emit(json!({ "kind": "artifact", "benchmark": w.id, "engine": e.id(), "artifact": "executable", "artifact_bytes": exe.bytes, "compile_ms_median": exe.build_ms, "compile_note": compile_note }))?;
                 w2c2_bins[k] = Some(exe.path);
             }
         }
-        let [w2c2_bin, w2c2_unchecked_bin] = w2c2_bins;
-        arts.push((w, Artifacts { wasm: Some(path), c_bin, w2c2_bin, w2c2_unchecked_bin }));
+        let [w2c2_bin, w2c2_fuel_bin, w2c2_unchecked_bin] = w2c2_bins;
+        arts.push((w, Artifacts { wasm: Some(path), c_bin, w2c2_bin, w2c2_fuel_bin, w2c2_unchecked_bin }));
     }
 
     let mut results: Vec<(String, Vec<workloads::ChecksumEntry>)> = workloads.iter().map(|w| (w.id.to_string(), vec![])).collect();

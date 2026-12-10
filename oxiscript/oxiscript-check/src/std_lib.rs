@@ -25,12 +25,25 @@ pub const AVAILABLE_LIST: &str = "std/math, std/string, std/array, std/result, s
 /// modules (like `std/*`) that wrap the `oxb_*` exports of the linked bridge blob.
 pub const RUST_MODULES: &[(&str, &str)] = &[
     ("rust:miniz", include_str!("../../rustlib/miniz.oxs")),
+    ("rust:miniz_oxide", include_str!("../../rustlib/miniz_oxide.oxs")),
     ("rust:regex", include_str!("../../rustlib/regex.oxs")),
     ("rust:json", include_str!("../../rustlib/json.oxs")),
+    ("rust:serde_json", include_str!("../../rustlib/serde_json.oxs")),
+    ("rust:jiff", include_str!("../../rustlib/jiff.oxs")),
+    ("rust:image", include_str!("../../rustlib/image.oxs")),
+    ("rust:glam", include_str!("../../rustlib/glam.oxs")),
+    ("rust:unicode_segmentation", include_str!("../../rustlib/unicode_segmentation.oxs")),
+    ("rust:semver", include_str!("../../rustlib/semver.oxs")),
+    ("rust:base64", include_str!("../../rustlib/base64.oxs")),
+    ("rust:hex", include_str!("../../rustlib/hex.oxs")),
+    ("rust:sha2", include_str!("../../rustlib/sha2.oxs")),
+    ("rust:crc32fast", include_str!("../../rustlib/crc32fast.oxs")),
+    ("rust:url", include_str!("../../rustlib/url.oxs")),
+    ("rust:oxi_algo", include_str!("../../rustlib/oxi_algo.oxs")),
 ];
 
 /// Comma-separated list of available `rust:` crates for diagnostics.
-pub const RUST_AVAILABLE_LIST: &str = "rust:miniz, rust:regex, rust:json";
+pub const RUST_AVAILABLE_LIST: &str = "rust:miniz, rust:miniz_oxide, rust:regex, rust:json, rust:serde_json, rust:jiff, rust:image, rust:glam, rust:unicode_segmentation, rust:semver, rust:base64, rust:hex, rust:sha2, rust:crc32fast, rust:url, rust:oxi_algo";
 
 /// Whether `spec` addresses a bundled module: the `std` namespace (`"std"` or `"std/..."`)
 /// or a linked Rust crate (`"rust:..."`).
@@ -136,9 +149,41 @@ pub fn std_method_hint(receiver_kind: &str, method: &str) -> Option<String> {
 
 /// Bundled `std/*` modules that export a function named `name`.
 pub fn std_modules_for_fn(name: &str) -> Vec<&'static str> {
-    STD_MODULES
-        .iter()
-        .filter(|(_, src)| exported_fn_names(src).any(|n| n == name))
-        .map(|(spec, _)| *spec)
-        .collect()
+    // Built once: every unknown name in a program asked this, and scanning the source of every std
+    // module each time made a file with many unknown names slow to check (coverage fuzz timeout,
+    // release 0.0.75 candidate).
+    static INDEX: std::sync::OnceLock<std::collections::HashMap<&'static str, Vec<&'static str>>> =
+        std::sync::OnceLock::new();
+    let index = INDEX.get_or_init(|| {
+        let mut m: std::collections::HashMap<&'static str, Vec<&'static str>> = std::collections::HashMap::new();
+        for (spec, src) in STD_MODULES {
+            for n in exported_fn_names(src) {
+                let mods = m.entry(n).or_default();
+                if !mods.contains(spec) {
+                    mods.push(*spec);
+                }
+            }
+        }
+        m
+    });
+    index.get(name).cloned().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The cached index answers exactly what a scan of every std module's source answers.
+    #[test]
+    fn std_modules_for_fn_matches_a_full_scan() {
+        let scan = |name: &str| -> Vec<&'static str> {
+            STD_MODULES.iter().filter(|(_, src)| exported_fn_names(src).any(|n| n == name)).map(|(spec, _)| *spec).collect()
+        };
+        let mut names: Vec<&'static str> = STD_MODULES.iter().flat_map(|(_, src)| exported_fn_names(src)).collect();
+        names.extend(["notAStdFunction", "", "i28"]);
+        for n in names {
+            assert_eq!(std_modules_for_fn(n), scan(n), "{n}");
+        }
+        assert!(std_modules_for_fn("sqrt").contains(&"std/math"));
+    }
 }

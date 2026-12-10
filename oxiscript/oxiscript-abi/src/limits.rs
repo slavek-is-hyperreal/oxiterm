@@ -14,6 +14,7 @@
 //! | `fuel` | integer `1..=MAX_REQUEST_FUEL`, or `"unlimited"` (a request only) | instructions per guest call |
 //! | `pump_fuel` | integer `1..=MAX_REQUEST_FUEL` | instructions per `pump` |
 //! | `memory` | integer `1..=MAX_REQUEST_MEMORY_MIB` | MiB of linear memory (16 pages of 64 KiB) |
+//! | `module` / `module_mib` | integer `1..=MAX_REQUEST_MODULE_MIB` (`module` in `@limits`, `module_mib` in `oxi.toml`) | MiB of `.wasm` output (build-time warning budget only) |
 //!
 //! Manifest line: `limits fuel=50000000 pump_fuel=100000000 memory=64` (keys in this order, each
 //! at most once, canonical decimals; `fuel=unlimited` is the only non-numeric value and cannot be
@@ -26,8 +27,14 @@ use std::fmt::{self, Write};
 pub const MAX_REQUEST_FUEL: u64 = 1 << 50;
 /// Largest memory a program may ask for (MiB). A Wasm32 memory is at most 4 GiB (65 536 pages).
 pub const MAX_REQUEST_MEMORY_MIB: u32 = 4095;
-/// The request keys, in the order the manifest line prints them.
+/// Largest module size budget a programmer may declare (MiB).
+pub const MAX_REQUEST_MODULE_MIB: u32 = 4095;
+/// The runtime request keys, in the order the manifest line prints them.
 pub const KEYS: [&str; 3] = ["fuel", "pump_fuel", "memory"];
+/// The `@limits(...)` attribute keys.
+pub const ATTR_KEYS: [&str; 4] = ["fuel", "pump_fuel", "memory", "module"];
+/// The `oxi.toml` `[limits]` keys.
+pub const TOML_KEYS: [&str; 4] = ["fuel", "pump_fuel", "memory", "module_mib"];
 /// 64 KiB Wasm pages per MiB.
 pub const PAGES_PER_MIB: u32 = 16;
 
@@ -56,6 +63,9 @@ pub struct LimitsRequest {
     pub pump_fuel: Option<u64>,
     /// MiB of linear memory.
     pub memory_mib: Option<u32>,
+    /// Programmer's build-time `.wasm` size budget in MiB (`@limits(module: N)` or `[limits] module_mib = N`).
+    /// Never written to `oxi.manifest` and never blocks execution (D-61).
+    pub module_mib: Option<u32>,
 }
 
 /// One raw value of a key as the front ends see it (attribute literal, TOML value, manifest token).
@@ -72,11 +82,13 @@ pub enum RawValue {
 
 impl LimitsRequest {
     pub fn is_empty(&self) -> bool {
-        self.fuel.is_none() && self.pump_fuel.is_none() && self.memory_mib.is_none()
+        self.fuel.is_none()
+            && self.pump_fuel.is_none()
+            && self.memory_mib.is_none()
+            && self.module_mib.is_none()
     }
 
-    /// Set one key from a raw value. The error text names the key and the rule.
-    pub fn set(&mut self, key: &str, v: &RawValue) -> Result<(), String> {
+    fn set_inner(&mut self, key: &str, v: &RawValue, module_key: Option<&str>, known: &[&str]) -> Result<(), String> {
         let dup = |k: &str| format!("`{k}` is given twice");
         let num = |k: &str, v: &RawValue, max: u64| -> Result<u64, String> {
             match v {
@@ -89,6 +101,13 @@ impl LimitsRequest {
                 RawValue::Other(what) => Err(format!("`{k}` must be an integer, found {what}")),
             }
         };
+        if module_key.is_some_and(|mk| mk == key) {
+            if self.module_mib.is_some() {
+                return Err(dup(key));
+            }
+            self.module_mib = Some(num(key, v, u64::from(MAX_REQUEST_MODULE_MIB))? as u32);
+            return Ok(());
+        }
         match key {
             "fuel" => {
                 if self.fuel.is_some() {
@@ -114,9 +133,24 @@ impl LimitsRequest {
                 }
                 self.memory_mib = Some(num(key, v, u64::from(MAX_REQUEST_MEMORY_MIB))? as u32);
             }
-            other => return Err(format!("unknown key `{}` (known: {})", other.escape_default(), KEYS.join(", "))),
+            other => return Err(format!("unknown key `{}` (known: {})", other.escape_default(), known.join(", "))),
         }
         Ok(())
+    }
+
+    /// Set one manifest-line key (`fuel`, `pump_fuel`, `memory`).
+    pub fn set(&mut self, key: &str, v: &RawValue) -> Result<(), String> {
+        self.set_inner(key, v, None, &KEYS)
+    }
+
+    /// Set one `@limits(...)` attribute key (`fuel`, `pump_fuel`, `memory`, `module`).
+    pub fn set_attr(&mut self, key: &str, v: &RawValue) -> Result<(), String> {
+        self.set_inner(key, v, Some("module"), &ATTR_KEYS)
+    }
+
+    /// Set one `oxi.toml` `[limits]` key (`fuel`, `pump_fuel`, `memory`, `module_mib`).
+    pub fn set_manifest_key(&mut self, key: &str, v: &RawValue) -> Result<(), String> {
+        self.set_inner(key, v, Some("module_mib"), &TOML_KEYS)
     }
 
     /// Rules between keys; call after every key was set.
@@ -127,9 +161,10 @@ impl LimitsRequest {
         Ok(())
     }
 
-    /// The `limits` manifest line (without the newline), `None` for an empty request.
+    /// The `limits` manifest line (without the newline), `None` when there is no runtime request.
+    /// `module_mib` is a build-time budget only and is never written to `oxi.manifest`.
     pub fn manifest_line(&self) -> Option<String> {
-        if self.is_empty() {
+        if self.fuel.is_none() && self.pump_fuel.is_none() && self.memory_mib.is_none() {
             return None;
         }
         let mut s = String::from("limits");
@@ -187,6 +222,9 @@ impl fmt::Display for LimitsRequest {
         if let Some(x) = self.memory_mib {
             parts.push(format!("memory {x} MiB"));
         }
+        if let Some(x) = self.module_mib {
+            parts.push(format!("module {x} MiB"));
+        }
         f.write_str(&parts.join(", "))
     }
 }
@@ -197,12 +235,31 @@ mod tests {
 
     #[test]
     fn line_round_trip() {
-        let r = LimitsRequest { fuel: Some(FuelRequest::Finite(5)), pump_fuel: Some(9), memory_mib: Some(2) };
+        let r = LimitsRequest { fuel: Some(FuelRequest::Finite(5)), pump_fuel: Some(9), memory_mib: Some(2), module_mib: None };
         let l = r.manifest_line().unwrap();
         assert_eq!(l, "limits fuel=5 pump_fuel=9 memory=2");
         let toks: Vec<&str> = l.split(' ').skip(1).collect();
         assert_eq!(LimitsRequest::parse_tokens(&toks).unwrap(), r);
         assert!(LimitsRequest::default().manifest_line().is_none());
+        let budget_only = LimitsRequest { module_mib: Some(4), ..Default::default() };
+        assert!(!budget_only.is_empty());
+        assert!(budget_only.manifest_line().is_none());
+    }
+
+    #[test]
+    fn module_budget_keys_for_attr_and_toml() {
+        let mut a = LimitsRequest::default();
+        assert!(a.set_attr("module", &RawValue::Int(Some(8))).is_ok());
+        assert_eq!(a.module_mib, Some(8));
+        assert!(a.set_attr("module_mib", &RawValue::Int(Some(8))).is_err());
+
+        let mut t = LimitsRequest::default();
+        assert!(t.set_manifest_key("module_mib", &RawValue::Int(Some(8))).is_ok());
+        assert_eq!(t.module_mib, Some(8));
+        assert!(t.set_manifest_key("module", &RawValue::Int(Some(8))).is_err());
+        assert!(t.set_manifest_key("module_mib", &RawValue::Int(Some(0))).is_err());
+        assert!(t.set_manifest_key("module_mib", &RawValue::Int(Some(4096))).is_err());
+        assert!(t.set_manifest_key("module_mib", &RawValue::Str("unlimited".into())).is_err());
     }
 
     #[test]

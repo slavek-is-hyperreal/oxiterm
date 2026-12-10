@@ -4,9 +4,11 @@
  * host library. It owns what only C can do: the w2c2 `trap` function (a longjmp back to the guest
  * entry that is running), a wall-clock timer, a stack-overflow handler, and two command-line modes:
  *
- *   run   [--max-pages N] [--timeout-ms N] [--call NAME [TY:VAL ...]]... [--deinit]
- *         instantiate, oxi_init, call exports, print the transcript (see oxiscript-native-host).
- *   bench [--max-pages N] [--timeout-ms N] EXPORT N WARMUP ITERS MIN_ITER_MS
+ *   run   [--max-pages N] [--timeout-ms N] [--fuel N] [--max-fuel N] [--unlimited-fuel]
+ *         [--allow-unlimited] [--limits-mode refuse|grant-less|grant] [--ignore-limits]
+ *         [--report-fuel] [--call NAME [TY:VAL ...]]... [--deinit]
+ *         instantiate, resolve @limits, oxi_init, call exports, print the transcript.
+ *   bench [--max-pages N] [--timeout-ms N] [--fuel-mode on|off] EXPORT N WARMUP ITERS MIN_ITER_MS
  *         the measuring loop of oxiperf's child.rs (cold call, warm-up, timed iterations of
  *         inner_reps calls; a fresh instance, untimed, before every call); one JSON line.
  *
@@ -28,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/time.h>
 #include <time.h>
 #include <pthread.h>
@@ -89,6 +92,18 @@ static int run_guarded(GuardedFn fn, void* ctx) {
     return 1;
 }
 
+/* Internal host maintenance entry (housekeeping): does not reset capability turn budgets. */
+static int run_guarded_internal(GuardedFn fn, void* ctx) {
+    g_guard = 1;
+    if (setjmp(g_jb) == 0) {
+        fn(ctx);
+        g_guard = 0;
+        return 0;
+    }
+    g_guard = 0;
+    return 1;
+}
+
 /* ------------------------------------------------------------------ signals */
 
 static void on_alarm(int sig) {
@@ -131,10 +146,36 @@ static void on_fault(int sig, siginfo_t* si, void* uc) {
     _exit(126);
 }
 
+/* BA-2b2r2-04: an inherited `ulimit -s unlimited` let a runaway recursion of a fuel=off build grow the C stack
+ * to gigabytes (outside --max-pages) before the guard fired. Only an infinite soft limit is lowered; a finite
+ * one the operator chose is kept. Must run before find_stack: glibc derives the main thread's stack bounds from
+ * the limit, and the kernel checks it on every stack growth. */
+#define OXI_STACK_CAP ((rlim_t)64 << 20)
+static void clamp_stack(void) {
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur == RLIM_INFINITY) {
+        rl.rlim_cur = OXI_STACK_CAP;
+        if (setrlimit(RLIMIT_STACK, &rl) == 0) {
+            static const char msg[] = "oxinative: unlimited stack size inherited; the C stack is capped at 64 MiB\n";
+            if (write(2, msg, sizeof msg - 1) < 0) { /* nothing to do */ }
+        }
+    }
+}
+
 static void install_signals(long timeout_ms) {
     static char altstack[1 << 16];
     stack_t ss;
     struct sigaction sa;
+    sigset_t unblock;
+    /* BA-2b2r2-03: the signal mask survives exec. A launcher that blocks SIGALRM (a server that handles signals
+     * on one thread, `sigprocmask` before `exec`) disabled the wall clock, the only bound of a fuel=off build
+     * and of granted unlimited fuel; blocked SIGSEGV/SIGBUS turned exit 125 into a plain kill. */
+    sigemptyset(&unblock);
+    sigaddset(&unblock, SIGALRM);
+    sigaddset(&unblock, SIGSEGV);
+    sigaddset(&unblock, SIGBUS);
+    sigprocmask(SIG_UNBLOCK, &unblock, NULL);
+    clamp_stack();
     ss.ss_sp = altstack;
     ss.ss_size = sizeof altstack;
     ss.ss_flags = 0;
@@ -148,7 +189,8 @@ static void install_signals(long timeout_ms) {
     sigaction(SIGBUS, &sa, NULL);
     if (timeout_ms > 0) {
         struct itimerval it;
-        sa.sa_flags = 0;
+        /* on the alternate stack: an alarm that lands on a nearly exhausted C stack must still end in 124, not 125 */
+        sa.sa_flags = SA_ONSTACK;
         sa.sa_handler = on_alarm;
         sigaction(SIGALRM, &sa, NULL);
         it.it_interval.tv_sec = 0;
@@ -171,7 +213,7 @@ static void do_instantiate(void* p) { oxi_glue_instantiate(p); }
 
 /* 0 ok, 1 refused (memory above the limit, instantiation trapped: a reject line is printed),
  * 2 oxi_init trapped (the instance is returned so the trap can be reported) */
-static int make_instance(void** out) {
+static int make_instance(void** out, int64_t init_budget, int attach_budget, int unlimited) {
     InitCtx c;
     void* inst;
     if (oxi_initial_pages > g_max_pages) {
@@ -185,6 +227,34 @@ static int make_instance(void** out) {
         return 1;
     }
     oxi_glue_clamp_memory(inst, g_max_pages);
+    if (attach_budget) {
+        if (oxi_fuel_enabled) {
+            if (!oxi_glue_has_budget(inst) || !oxi_glue_has_depth(inst)) {
+                oxih_t_reject("OXS-E0408");
+                oxi_glue_free(inst);
+                return 1;
+            }
+            oxih_set_budget_ptr(oxi_glue_budget_ptr(inst));
+            oxih_reset_budget(init_budget);
+            oxih_set_unlimited_ptr(oxi_glue_unlimited_ptr(inst));
+            oxih_set_unlimited(unlimited);
+            oxih_set_depth_ptr(oxi_glue_depth_ptr(inst));
+            oxih_reset_depth();
+        } else {
+            oxih_set_budget_ptr(NULL);
+            oxih_set_unlimited_ptr(NULL);
+            oxih_set_unlimited(0);
+            oxih_set_depth_ptr(NULL);
+        }
+        oxih_hk_init(oxi_glue_memory_pages(inst));
+    } else {
+        int64_t* bp = oxi_glue_budget_ptr(inst);
+        int32_t* up = oxi_glue_unlimited_ptr(inst);
+        int32_t* dp = oxi_glue_depth_ptr(inst);
+        if (bp) *bp = (INT64_MAX / 4);
+        if (up) *up = oxi_fuel_enabled ? unlimited : 1;
+        if (dp) *dp = 0;
+    }
     c.inst = inst;
     *out = inst;
     return run_guarded(do_init, &c) ? 2 : 0;
@@ -213,6 +283,50 @@ typedef struct {
 static void do_deinit(void* p) {
     DeinitCtx* c = (DeinitCtx*)p;
     c->rc = oxi_glue_deinit_step(c->inst, c->step, &c->live);
+}
+
+typedef struct {
+    void* inst;
+    int op;
+    int32_t arg;
+    int32_t ret;
+} HkCtx;
+static void do_hk(void* p) {
+    HkCtx* h = (HkCtx*)p;
+    if (h->op == OXI_HK_STAT) {
+        h->ret = oxi_glue_collect_stat(h->inst, h->arg);
+    } else {
+        h->ret = oxi_glue_collect_step(h->inst, h->arg);
+    }
+}
+
+/* Incremental host-driven cycle collection between calls (BA-2b2-09), matching
+ * Runtime::maybe_collect_cycles. Returns 0 on success, 1 if a collector step trapped. */
+static int run_housekeeping(void* inst, int eff_unlimited) {
+    int32_t arg = 0;
+    uint64_t fuel = 0;
+    int op;
+    if (!oxi_glue_has_collector(inst)) return 0;
+    op = oxih_hk_begin(oxi_glue_memory_pages(inst), &arg, &fuel);
+    while (op != OXI_HK_DONE) {
+        HkCtx hc;
+        uint64_t used;
+        hc.inst = inst;
+        hc.op = op;
+        hc.arg = arg;
+        hc.ret = 0;
+        oxih_set_unlimited(0);
+        oxih_reset_internal_budget(fuel);
+        oxih_reset_depth();
+        if (run_guarded_internal(do_hk, &hc)) {
+            oxih_set_unlimited(eff_unlimited);
+            return 1;
+        }
+        used = oxih_take_internal_fuel_used();
+        op = oxih_hk_step(hc.ret, used, oxi_glue_memory_pages(inst), &arg, &fuel);
+    }
+    oxih_set_unlimited(eff_unlimited);
+    return 0;
 }
 
 static void report_trap(void* inst) {
@@ -291,23 +405,91 @@ static int usage_error(const char* what, const char* arg) {
     return 2;
 }
 
-/* --max-pages N (1..65536) and --timeout-ms N (0..2^31-1). Returns 0 when argv[*i] was one of them
- * (and advances *i), 1 when it was not, 2 when it was malformed (a message is printed). */
-static int limit_option(int argc, char** argv, int* i, long* timeout_ms) {
+typedef struct {
+    long timeout_ms;
+    uint64_t host_fuel;
+    uint64_t host_max_fuel;
+    uint32_t host_max_pages;
+    int allow_unlimited;
+    int unlimited_fuel;
+    int policy_mode;
+    int ignore_limits;
+    int report_fuel;
+    int req_fuel_mode; /* -1 = artifact default, 0 = off, 1 = on */
+} RunOpts;
+
+/* Limit and budget CLI options. Returns 0 when argv[*i] was one of them (and advances *i),
+ * 1 when it was not, 2 when it was malformed (a message is printed). */
+static int limit_option(int argc, char** argv, int* i, RunOpts* o) {
     long long v;
     if (strcmp(argv[*i], "--max-pages") == 0) {
         if (*i + 1 >= argc || parse_int(argv[*i + 1], 1, 65536, &v)) return usage_error("--max-pages needs a number 1..65536, got", *i + 1 < argc ? argv[*i + 1] : "(nothing)");
+        o->host_max_pages = (uint32_t)v;
         g_max_pages = (uint32_t)v;
         (*i)++;
         return 0;
     }
     if (strcmp(argv[*i], "--timeout-ms") == 0) {
         if (*i + 1 >= argc || parse_int(argv[*i + 1], 0, 2147483647LL, &v)) return usage_error("--timeout-ms needs a number 0..2147483647, got", *i + 1 < argc ? argv[*i + 1] : "(nothing)");
-        *timeout_ms = (long)v;
+        o->timeout_ms = (long)v;
+        (*i)++;
+        return 0;
+    }
+    if (strcmp(argv[*i], "--fuel") == 0) {
+        if (*i + 1 >= argc || parse_int(argv[*i + 1], 1, LLONG_MAX, &v)) return usage_error("--fuel needs a positive integer, got", *i + 1 < argc ? argv[*i + 1] : "(nothing)");
+        o->host_fuel = (uint64_t)v;
+        (*i)++;
+        return 0;
+    }
+    if (strcmp(argv[*i], "--max-fuel") == 0) {
+        if (*i + 1 >= argc || parse_int(argv[*i + 1], 1, LLONG_MAX, &v)) return usage_error("--max-fuel needs a positive integer, got", *i + 1 < argc ? argv[*i + 1] : "(nothing)");
+        o->host_max_fuel = (uint64_t)v;
+        (*i)++;
+        return 0;
+    }
+    if (strcmp(argv[*i], "--limits-mode") == 0) {
+        const char* m;
+        if (*i + 1 >= argc) return usage_error("--limits-mode needs refuse|grant-less|grant, got", "(nothing)");
+        m = argv[*i + 1];
+        if (strcmp(m, "refuse") == 0) o->policy_mode = 0;
+        else if (strcmp(m, "grant-less") == 0) o->policy_mode = 1;
+        else if (strcmp(m, "grant") == 0) o->policy_mode = 2;
+        else return usage_error("--limits-mode needs refuse|grant-less|grant, got", m);
+        (*i)++;
+        return 0;
+    }
+    if (strcmp(argv[*i], "--allow-unlimited") == 0) {
+        o->allow_unlimited = 1;
+        return 0;
+    }
+    if (strcmp(argv[*i], "--unlimited-fuel") == 0) {
+        o->unlimited_fuel = 1;
+        return 0;
+    }
+    if (strcmp(argv[*i], "--ignore-limits") == 0) {
+        o->ignore_limits = 1;
+        return 0;
+    }
+    if (strcmp(argv[*i], "--report-fuel") == 0) {
+        o->report_fuel = 1;
+        return 0;
+    }
+    if (strcmp(argv[*i], "--fuel-mode") == 0) {
+        const char* m;
+        if (*i + 1 >= argc) return usage_error("--fuel-mode needs on|off, got", "(nothing)");
+        m = argv[*i + 1];
+        if (strcmp(m, "on") == 0) o->req_fuel_mode = 1;
+        else if (strcmp(m, "off") == 0) o->req_fuel_mode = 0;
+        else return usage_error("--fuel-mode needs on|off, got", m);
         (*i)++;
         return 0;
     }
     return 1;
+}
+
+static int64_t clamp_budget(uint64_t u) {
+    if (u > (uint64_t)INT64_MAX) return INT64_MAX;
+    return (int64_t)u;
 }
 
 /* ------------------------------------------------------------------ run mode */
@@ -315,10 +497,16 @@ static int limit_option(int argc, char** argv, int* i, long* timeout_ms) {
 static int run_mode(int argc, char** argv) {
     void* inst = NULL;
     int i, st, did_deinit = 0;
-    long timeout_ms = 0;
+    RunOpts opts;
+    uint64_t eff_fuel = 0, eff_pump_fuel = 0;
+    int eff_unlimited = 0;
+    uint32_t eff_max_pages = 256;
+    int64_t turn_budget = 0, deinit_budget = 0;
+    memset(&opts, 0, sizeof opts);
+    opts.req_fuel_mode = -1;
     /* first pass: every option and every argument is validated before anything runs */
     for (i = 2; i < argc; i++) {
-        int r = limit_option(argc, argv, &i, &timeout_ms);
+        int r = limit_option(argc, argv, &i, &opts);
         if (r == 2) return 2;
         if (r == 0) continue;
         if (strcmp(argv[i], "--call") == 0) {
@@ -337,16 +525,48 @@ static int run_mode(int argc, char** argv) {
             return usage_error("unknown option", argv[i]);
         }
     }
-    install_signals(timeout_ms);
+    if (opts.req_fuel_mode == 1 && !oxi_fuel_enabled) {
+        fputs("oxinative: executable was built with fuel=off; refusing --fuel-mode on\n", stderr);
+        return 2;
+    }
+    if (opts.req_fuel_mode == 0 && oxi_fuel_enabled) {
+        fputs("oxinative: executable was built with fuel=on; refusing --fuel-mode off\n", stderr);
+        return 2;
+    }
+    if (!oxi_fuel_enabled && (opts.host_fuel > 0 || opts.host_max_fuel > 0 || opts.report_fuel)) {
+        fputs("oxinative: --fuel, --max-fuel and --report-fuel require a fuel=on build (--fuel-mode on)\n", stderr);
+        return 2;
+    }
+    /* BA-2b2-08 / D-50: the operator's --unlimited-fuel and fuel=off builds never run without a
+     * wall clock (60 s default, matching Limits::unlimited_wall_micros, when timeout_ms is 0). */
+    if ((!oxi_fuel_enabled || opts.unlimited_fuel) && opts.timeout_ms == 0) opts.timeout_ms = 60000;
+    install_signals(opts.timeout_ms);
     st = open_host();
     if (st) return st;
     oxih_set_mode(1, 1); /* after the open: it creates the host state, the mode lives in it */
-    st = make_instance(&inst);
+    if (oxih_resolve_limits(
+            oxi_req_has_fuel, oxi_req_fuel,
+            oxi_req_has_pump_fuel, oxi_req_pump_fuel,
+            oxi_req_has_memory_mib, oxi_req_memory_mib,
+            opts.host_fuel, opts.host_max_pages, opts.host_max_fuel,
+            opts.allow_unlimited, opts.unlimited_fuel, opts.policy_mode, opts.ignore_limits,
+            opts.timeout_ms > 0 ? 1 : 0, (int)oxi_fuel_enabled,
+            &eff_fuel, &eff_pump_fuel, &eff_unlimited, &eff_max_pages) != 0) {
+        goto done;
+    }
+    g_max_pages = eff_max_pages;
+    turn_budget = eff_unlimited ? (INT64_MAX / 2) : clamp_budget(eff_fuel);
+    /* BA-2b2-06: Runtime::deinit enters oxi_deinit, oxi_collect_cycles and oxi_live_objects through
+     * `invoke`, each with the per-call budget (not the pump budget) */
+    deinit_budget = turn_budget;
+    st = make_instance(&inst, turn_budget, 1, eff_unlimited);
     if (st == 1) goto done;
     if (st == 2) {
         report_trap(inst);
+        if (opts.report_fuel) oxih_t_fuel("init", oxih_take_fuel_used());
         goto done;
     }
+    if (opts.report_fuel) oxih_t_fuel("init", oxih_take_fuel_used());
     for (i = 2; i < argc; i++) {
         if (strcmp(argv[i], "--call") == 0 && i + 1 < argc) {
             OxiArg args[8];
@@ -363,19 +583,35 @@ static int run_mode(int argc, char** argv) {
             c.name = name;
             c.args = args;
             c.nargs = n;
+            oxih_reset_budget(turn_budget);
+            oxih_set_unlimited(eff_unlimited);
+            oxih_reset_depth();
             if (run_guarded(do_call, &c)) {
                 report_trap(inst);
+                if (opts.report_fuel) oxih_t_fuel(name, oxih_take_fuel_used());
                 goto done;
             }
             if (c.rc != 0) {
                 fprintf(stderr, "oxinative: call `%s`: %s\n", name, c.rc == 1 ? "no such export" : "argument types do not match");
+                oxih_set_budget_ptr(NULL);
+                oxih_set_unlimited_ptr(NULL);
+                oxih_set_depth_ptr(NULL);
                 return 2;
             }
-            if (c.ty == OXI_VOID) oxih_t_void(name);
-            else oxih_t_ret(name, c.ty, c.bits);
+            {
+                uint64_t user_fuel = oxih_take_fuel_used();
+                if (run_housekeeping(inst, eff_unlimited)) {
+                    report_trap(inst);
+                    if (opts.report_fuel) oxih_t_fuel(name, user_fuel);
+                    goto done;
+                }
+                if (c.ty == OXI_VOID) oxih_t_void(name);
+                else oxih_t_ret(name, c.ty, c.bits);
+                if (opts.report_fuel) oxih_t_fuel(name, user_fuel);
+            }
         } else if (strcmp(argv[i], "--deinit") == 0) {
             did_deinit = 1;
-        } else if (strcmp(argv[i], "--max-pages") == 0 || strcmp(argv[i], "--timeout-ms") == 0) {
+        } else if (strcmp(argv[i], "--max-pages") == 0 || strcmp(argv[i], "--timeout-ms") == 0 || strcmp(argv[i], "--fuel") == 0 || strcmp(argv[i], "--max-fuel") == 0 || strcmp(argv[i], "--limits-mode") == 0 || strcmp(argv[i], "--fuel-mode") == 0) {
             i++;
         }
     }
@@ -386,6 +622,9 @@ static int run_mode(int argc, char** argv) {
         d.inst = inst;
         for (step = 0; step < 3; step++) {
             d.step = step;
+            oxih_reset_budget(deinit_budget);
+            oxih_set_unlimited(eff_unlimited);
+            oxih_reset_depth();
             if (run_guarded(do_deinit, &d)) {
                 report_trap(inst);
                 goto done;
@@ -395,6 +634,9 @@ static int run_mode(int argc, char** argv) {
         oxih_t_deinit(d.live);
     }
 done:
+    oxih_set_budget_ptr(NULL);
+    oxih_set_unlimited_ptr(NULL);
+    oxih_set_depth_ptr(NULL);
     oxih_t_print(); /* nothing left to print: lines were streamed */
     return 0;
 }
@@ -429,11 +671,17 @@ static int bench_prepare(void) {
         oxi_glue_free(g_bench_inst);
         g_bench_inst = NULL;
     }
-    return make_instance(&g_bench_inst);
+    return make_instance(&g_bench_inst, (INT64_MAX / 4), 0, 0);
 }
 
-static int bench_call(const char* name, const OxiArg* arg, uint32_t* out) {
+static int bench_call(const char* name, const OxiArg* arg, uint32_t* out, uint64_t* out_fuel) {
     CallCtx c;
+    int64_t* bp = oxi_glue_budget_ptr(g_bench_inst);
+    int32_t* up = oxi_glue_unlimited_ptr(g_bench_inst);
+    int32_t* dp = oxi_glue_depth_ptr(g_bench_inst);
+    if (bp) *bp = (INT64_MAX / 4);
+    if (up) *up = 0;
+    if (dp) *dp = 0;
     memset(&c, 0, sizeof c);
     c.inst = g_bench_inst;
     c.name = name;
@@ -449,16 +697,23 @@ static int bench_call(const char* name, const OxiArg* arg, uint32_t* out) {
         return 2;
     }
     *out = (uint32_t)c.bits;
+    if (out_fuel) {
+        if (oxi_fuel_enabled && bp && *bp >= 0) {
+            *out_fuel = (uint64_t)((INT64_MAX / 4) - *bp);
+        } else {
+            *out_fuel = 0;
+        }
+    }
     return 0;
 }
 
 /* prepare (untimed) + one timed call; same split as child.rs timed_call */
-static int timed_call(const char* name, const OxiArg* arg, uint32_t* out, double* ns) {
+static int timed_call(const char* name, const OxiArg* arg, uint32_t* out, uint64_t* out_fuel, double* ns) {
     double t;
     int rc = bench_prepare();
     if (rc) return rc;
     t = now_ns();
-    rc = bench_call(name, arg, out);
+    rc = bench_call(name, arg, out, out_fuel);
     *ns = now_ns() - t;
     return rc;
 }
@@ -466,21 +721,29 @@ static int timed_call(const char* name, const OxiArg* arg, uint32_t* out, double
 static int bench_mode(int argc, char** argv) {
     const char* name;
     OxiArg arg;
-    int warmup, iters, i, rc, stable = 1;
-    double min_ms, load_ns, cold_ns, last, total, *ns;
+    int warmup, iters, i, rc, stable = 1, fuel_stable = 1;
+    double min_ms, load_ns, cold_ns, last, *ns;
     uint32_t expect, got;
+    uint64_t first_fuel = 0, call_fuel = 0;
     unsigned long reps, r;
-    long timeout_ms = 0;
+    RunOpts opts;
     int pos = 2;
     long long v;
+    memset(&opts, 0, sizeof opts);
+    opts.req_fuel_mode = -1;
     while (pos < argc && strncmp(argv[pos], "--", 2) == 0) {
-        int lr = limit_option(argc, argv, &pos, &timeout_ms);
+        int lr = limit_option(argc, argv, &pos, &opts);
         if (lr == 2) return 2;
         if (lr == 1) return usage_error("unknown option", argv[pos]);
         pos++;
     }
+    /* BA-2b2r2-07: a measurement says which mode it measured; the artifact must agree */
+    if (opts.req_fuel_mode >= 0 && opts.req_fuel_mode != (int)oxi_fuel_enabled) {
+        fprintf(stderr, "oxinative: executable was built with fuel=%s; refusing --fuel-mode %s\n", oxi_fuel_enabled ? "on" : "off", opts.req_fuel_mode ? "on" : "off");
+        return 2;
+    }
     if (argc - pos != 5) {
-        fputs("usage: bench [--max-pages N] [--timeout-ms N] EXPORT N WARMUP ITERS MIN_ITER_MS\n", stderr);
+        fputs("usage: bench [--max-pages N] [--timeout-ms N] [--fuel-mode on|off] EXPORT N WARMUP ITERS MIN_ITER_MS\n", stderr);
         return 2;
     }
     name = argv[pos];
@@ -493,7 +756,10 @@ static int bench_mode(int argc, char** argv) {
     iters = (int)v;
     min_ms = strtod(argv[pos + 4], NULL);
     if (!(min_ms >= 0.0 && min_ms < 1e9)) return usage_error("bad MIN_ITER_MS", argv[pos + 4]);
-    install_signals(timeout_ms);
+    /* BA-2b2r2-13: bench of a fuel=off executable gets the same 60 s default wall clock as run
+     * when --timeout-ms is omitted (or 0). */
+    if (!oxi_fuel_enabled && opts.timeout_ms == 0) opts.timeout_ms = 60000;
+    install_signals(opts.timeout_ms);
     rc = open_host();
     if (rc) return rc;
     oxih_set_mode(1, 0); /* print reject/trap lines at once; collect no log transcript in the timed calls */
@@ -509,30 +775,36 @@ static int bench_mode(int argc, char** argv) {
         return 5;
     }
     cold_ns = now_ns();
-    rc = bench_call(name, &arg, &expect);
+    rc = bench_call(name, &arg, &expect, &first_fuel);
     cold_ns = now_ns() - cold_ns;
     if (rc) return rc;
     last = cold_ns;
     for (i = 0; i < warmup; i++) {
-        rc = timed_call(name, &arg, &got, &last);
+        rc = timed_call(name, &arg, &got, &call_fuel, &last);
         if (rc) return rc;
         stable &= got == expect;
+        fuel_stable &= call_fuel == first_fuel;
     }
     reps = (unsigned long)(min_ms * 1e6 / (last > 1.0 ? last : 1.0)) + 1;
     for (i = 0; i < iters; i++) {
         double t = 0.0, one = 0.0;
         for (r = 0; r < reps; r++) {
-            rc = timed_call(name, &arg, &got, &one);
+            rc = timed_call(name, &arg, &got, &call_fuel, &one);
             if (rc) return rc;
             stable &= got == expect;
+            fuel_stable &= call_fuel == first_fuel;
             t += one;
         }
         ns[i] = floor(t / (double)reps * 10.0 + 0.5) / 10.0;
     }
     printf("{\"checksum\":%u,\"checksum_stable\":%s,\"load_ns\":%.1f,\"cold_ns\":%.1f,\"warmup\":%d,\"inner_reps\":%lu,"
-           "\"peak_rss_kib\":%lu,\"wasm_pages\":%u,\"iter_ns\":[",
+           "\"peak_rss_kib\":%lu,\"wasm_pages\":%u,",
            expect, stable ? "true" : "false", load_ns, cold_ns, warmup, reps, peak_rss_kib(),
            oxi_glue_memory_pages(g_bench_inst));
+    if (oxi_fuel_enabled && first_fuel > 0) {
+        printf("\"fuel\":%llu,\"fuel_stable\":%s,", (unsigned long long)first_fuel, fuel_stable ? "true" : "false");
+    }
+    printf("\"iter_ns\":[");
     for (i = 0; i < iters; i++) printf("%s%.1f", i ? "," : "", ns[i]);
     printf("]}\n");
     free(ns);
@@ -543,7 +815,7 @@ int main(int argc, char** argv) {
     if (argc >= 2 && strcmp(argv[1], "run") == 0) return run_mode(argc, argv);
     if (argc >= 2 && strcmp(argv[1], "bench") == 0) return bench_mode(argc, argv);
     fputs("usage: <exe> run [--max-pages N] [--timeout-ms N] [--call NAME [TY:VAL ...]]... [--deinit]\n"
-          "       <exe> bench [--max-pages N] [--timeout-ms N] EXPORT N WARMUP ITERS MIN_ITER_MS\n",
+          "       <exe> bench [--max-pages N] [--timeout-ms N] [--fuel-mode on|off] EXPORT N WARMUP ITERS MIN_ITER_MS\n",
           stderr);
     return 2;
 }

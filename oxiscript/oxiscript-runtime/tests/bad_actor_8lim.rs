@@ -166,7 +166,7 @@ fn held_8lim_decide_never_exceeds_the_maxima() {
                 for f in fuels {
                     for pf in pumps {
                         for m in mems {
-                            let r = LimitsRequest { fuel: f, pump_fuel: pf, memory_mib: m };
+                            let r = LimitsRequest { fuel: f, pump_fuel: pf, memory_mib: m, module_mib: None };
                             if r.validate().is_err() {
                                 continue;
                             }

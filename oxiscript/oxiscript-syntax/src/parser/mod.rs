@@ -461,6 +461,7 @@ impl<'a> Parser<'a> {
             Tk::TemplateFull | Tk::TemplateHead | Tk::TemplateMiddle | Tk::TemplateTail => {
                 "a template string".to_string()
             }
+            Tk::RustBlock => "a Rust block `{ ... }`".to_string(),
             _ => format!("`{}`", clip(self.cur_text())),
         }
     }

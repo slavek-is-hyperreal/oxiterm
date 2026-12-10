@@ -27,6 +27,7 @@ fn opts(name: &str) -> CompileOptions {
         interfaces: interfaces(),
         verify: VerifyOptions {
             allow_raw_memory: name == "raw",
+            ..VerifyOptions::default()
         },
         runtime: if name == "raw" {
             RuntimeMode::Import

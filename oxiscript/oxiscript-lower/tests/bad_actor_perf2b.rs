@@ -303,7 +303,7 @@ fn measure_p2b_workloads() {
         for opt in [0u8, 1] {
             let out = workload_compile(id, opt);
             let (r, l) = oxiscript_ir::opt::count_rc(&out.module);
-            let host = oxiscript_runtime::Host::new(Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: 8192, max_module_bytes: 16 << 20, ..Limits::default() });
+            let host = oxiscript_runtime::Host::new(Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: 8192, ..Limits::default() });
             let mut rt = host.instantiate(&out.wasm, Grants::all()).unwrap();
             let mut fuels = Vec::new();
             let mut res = String::new();

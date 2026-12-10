@@ -419,15 +419,17 @@ fn idl_interfaces(dir: &Path) -> Vec<oxiscript_abi::idl::Interface> {
     for s in [oxiscript_abi::idl::EXAMPLE_LOG_IDL, oxiscript_abi::idl::EXAMPLE_STATE_IDL] {
         v.extend(oxiscript_abi::idl::parse(s).unwrap());
     }
-    for e in std::fs::read_dir(dir.join("idl")).unwrap() {
-        v.extend(oxiscript_abi::idl::parse(&std::fs::read_to_string(e.unwrap().path()).unwrap()).unwrap());
+    if let Ok(rd) = std::fs::read_dir(dir.join("idl")) {
+        for e in rd {
+            v.extend(oxiscript_abi::idl::parse(&std::fs::read_to_string(e.unwrap().path()).unwrap()).unwrap());
+        }
     }
     v
 }
 
 #[test]
 fn every_template_creates_checks_formats_and_declares_its_needs() {
-    for tpl in ["blink", "touch-button", "sensor-dashboard", "oxiui-page"] {
+    for tpl in ["blink", "touch-button", "sensor-dashboard", "oxiui-page", "rust-crate"] {
         let work = tmp(tpl);
         let name = format!("demo-{tpl}");
         let o = oxi(&["new", &name, "--template", tpl], &work, None);

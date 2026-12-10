@@ -1393,7 +1393,7 @@ checksum = "ad5208a115eaba24916f7456929832e310a81518c641f93fee4f89aa93aa3675"
 dependencies = [
  "cfg-if",
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1475,9 +1475,9 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "ecdsa"
-version = "0.17.0"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
+checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
 dependencies = [
  "der",
  "digest 0.11.3",
@@ -1605,7 +1605,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2040,6 +2040,15 @@ dependencies = [
  "khronos_api",
  "log",
  "xml-rs",
+]
+
+[[package]]
+name = "glam"
+version = "0.29.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8babf46d4c1c9d92deac9f7be466f76dfc4482b6452fc5024b5e8daf6ffeb3ee"
+dependencies = [
+ "libm",
 ]
 
 [[package]]
@@ -2615,6 +2624,47 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "jiff"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
+dependencies = [
+ "jiff-core",
+ "jiff-static",
+ "jiff-tzdb",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+]
+
+[[package]]
+name = "jiff-core"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-tzdb"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
 
 [[package]]
 name = "jni"
@@ -3639,16 +3689,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxi-bindgen"
+version = "0.0.75"
+dependencies = [
+ "oxi-bindgen-macros",
+ "oxi-bindgen-schema",
+]
+
+[[package]]
+name = "oxi-bindgen-macros"
+version = "0.0.75"
+dependencies = [
+ "oxi-bindgen-schema",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "oxi-bindgen-schema"
+version = "0.0.75"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "oxiscript-abi"
-version = "0.0.70"
+version = "0.0.75"
 
 [[package]]
 name = "oxiscript-canvas"
-version = "0.0.70"
+version = "0.0.75"
 
 [[package]]
 name = "oxiscript-check"
-version = "0.0.70"
+version = "0.0.75"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-syntax",
@@ -3656,24 +3732,27 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-cli"
-version = "0.0.70"
+version = "0.0.75"
 dependencies = [
  "clap",
  "oxiscript-abi",
  "oxiscript-check",
  "oxiscript-hostio",
+ "oxiscript-ir",
  "oxiscript-lower",
  "oxiscript-playground",
  "oxiscript-runtime",
  "oxiscript-syntax",
  "oxiscript-wasm",
+ "proc-macro2",
  "serde_json",
+ "syn 2.0.119",
  "toml",
 ]
 
 [[package]]
 name = "oxiscript-hostio"
-version = "0.0.70"
+version = "0.0.75"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-runtime",
@@ -3682,18 +3761,19 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-ir"
-version = "0.0.70"
+version = "0.0.75"
 dependencies = [
  "oxiscript-abi",
 ]
 
 [[package]]
 name = "oxiscript-lower"
-version = "0.0.70"
+version = "0.0.75"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-check",
  "oxiscript-ir",
+ "oxiscript-rtbridge",
  "oxiscript-runtime",
  "oxiscript-syntax",
  "oxiscript-wasm",
@@ -3704,9 +3784,10 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-native"
-version = "0.0.70"
+version = "0.0.75"
 dependencies = [
  "oxiscript-abi",
+ "oxiscript-check",
  "oxiscript-lower",
  "oxiscript-native-host",
  "oxiscript-runtime",
@@ -3718,7 +3799,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-native-host"
-version = "0.0.70"
+version = "0.0.75"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-runtime",
@@ -3726,8 +3807,9 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-perf"
-version = "0.0.70"
+version = "0.0.75"
 dependencies = [
+ "oxiscript-abi",
  "oxiscript-check",
  "oxiscript-lower",
  "oxiscript-native",
@@ -3738,7 +3820,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-playground"
-version = "0.0.70"
+version = "0.0.75"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-canvas",
@@ -3752,7 +3834,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-rc"
-version = "0.0.70"
+version = "0.0.75"
 dependencies = [
  "dlmalloc",
  "oxiscript-abi",
@@ -3761,18 +3843,30 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-rtbridge"
-version = "0.0.70"
+version = "0.0.75"
 dependencies = [
- "miniz_oxide 0.9.1",
+ "base64 0.22.1",
+ "crc32fast",
+ "glam",
+ "hex",
+ "image",
+ "jiff",
+ "miniz_oxide 0.8.9",
+ "oxi-bindgen",
  "oxiscript-rc",
  "regex",
+ "semver",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "unicode-segmentation",
+ "url",
  "wasmi",
 ]
 
 [[package]]
 name = "oxiscript-runtime"
-version = "0.0.70"
+version = "0.0.75"
 dependencies = [
  "arbitrary",
  "oxiscript-abi",
@@ -3785,11 +3879,11 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-syntax"
-version = "0.0.70"
+version = "0.0.75"
 
 [[package]]
 name = "oxiscript-wasm"
-version = "0.0.70"
+version = "0.0.75"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-ir",
@@ -3815,7 +3909,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-cli"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "clap",
@@ -3832,7 +3926,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-core"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "oxiscript-abi",
@@ -3854,7 +3948,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-fb"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "libc",
  "oxiterm-proto",
@@ -3866,7 +3960,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-gpu"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "bytemuck",
  "etagere",
@@ -3881,7 +3975,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-gui"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "flate2",
  "oxiterm-gpu",
@@ -3902,7 +3996,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-proto"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "libc",
  "serde",
@@ -3937,7 +4031,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-renderer"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3959,7 +4053,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-server"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3991,7 +4085,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-web"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "oxiterm-core",
@@ -4033,9 +4127,9 @@ dependencies = [
 
 [[package]]
 name = "p521"
-version = "0.14.0"
+version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ad64cc32c2dc466317c12ee5853e61f159f9eab1fe7efade0395dc2e7b43449"
+checksum = "8e6634cd83c1e13e476d1ffefb06c9c070ec60c3f556cd6f5191fe495759dc08"
 dependencies = [
  "base16ct",
  "ecdsa",
@@ -5126,7 +5220,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7224,7 +7318,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

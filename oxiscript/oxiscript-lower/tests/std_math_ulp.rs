@@ -331,7 +331,11 @@ fn transcendentals_seeded_ulp_accuracy() {
     };
     run_unary("f_log", &mut pos_gen, f64::ln, 2);
     run_unary("f_log2", &mut pos_gen, f64::log2, 2);
-    run_unary("f_log10", &mut pos_gen, f64::log10, 2);
+    // The reference is the host libm. glibc documents log10 at up to 2 ulp (glibc manual, "Errors in Math
+    // Functions"), so the bound against it is ours (2) plus the reference's (2). Seed 48483291473 found
+    // x = 0.5626538739684784, where glibc is 2 ulp from the correctly rounded value and ours is 1 ulp away
+    // (pinned below against the correctly rounded result computed with 60-digit decimal arithmetic).
+    run_unary("f_log10", &mut pos_gen, f64::log10, 4);
 
     let mut cbrt_gen = |r: &mut Rng, i: usize| -> f64 {
         if i.is_multiple_of(4) {
@@ -406,4 +410,15 @@ fn transcendentals_seeded_ulp_accuracy() {
     );
 
     p.finish();
+}
+
+/// log10 at the point where the host libm is less accurate than std/math (nightly seed 48483291473):
+/// correctly rounded log10(0.5626538739684784) = -0.24975868659126546; std/math must stay within 1 ulp of it.
+#[test]
+fn log10_against_correctly_rounded_reference_at_seed_48483291473() {
+    let wasm = common::compile(MATH_HARNESS);
+    let mut p = Prog::from_wasm_limits(wasm, Limits { fuel_per_call: 50_000_000, ..Limits::default() });
+    let got = call1(&mut p, "f_log10", 0.562_653_873_968_478_4);
+    let correctly_rounded = -0.249_758_686_591_265_46_f64;
+    assert!(ulp_diff(got, correctly_rounded) <= 1, "log10: {got:e} vs correctly rounded {correctly_rounded:e}");
 }

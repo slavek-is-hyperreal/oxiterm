@@ -150,9 +150,14 @@ pub fn build_manifest(info: &RunInfo, start: &Value) -> Value {
                         "translator": t.w2c2.display().to_string(),
                         "cc": t.cc,
                         "cc_version": tool_version(&t.cc, &["--version"]),
-                        "flags": format!("cc -O{}{lto} -ffp-contract=off -fno-strict-aliasing{}, -DW2C2_RUNTIME_CHECKS=1 for oxiscript-w2c2 (not for -unchecked); w2c2 -f {}", o.opt, float_suffix(), o.split),
+                        "flags": format!("cc -O{}{lto} -ffp-contract=off -fno-strict-aliasing{}, -DW2C2_RUNTIME_CHECKS=1 for oxiscript-w2c2 and oxiscript-w2c2-fuel (not for -unchecked); w2c2 -f {}", o.opt, float_suffix(), o.split),
                         "host_lib": t.host_lib.display().to_string(),
                         "fuel": false,
+                        "fuel_modes": {
+                            "oxiscript-w2c2": "off",
+                            "oxiscript-w2c2-fuel": "on",
+                            "oxiscript-w2c2-unchecked": "off",
+                        },
                     })
                 }
                 Err(e) => json!({ "status": format!("unavailable: {e}") }),

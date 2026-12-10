@@ -1,6 +1,6 @@
-//! `@limits(...)` on `main`: the resource request of a single-file program (stage 8.Lim, D-44).
+//! `@limits(...)` on `main`: the resource request of a single-file program (stage 8.Lim, D-44, D-61).
 //!
-//! `@limits(fuel: 50000000, pump_fuel: 100000000, memory: 64)`, `@limits(fuel: "unlimited")`.
+//! `@limits(fuel: 50000000, pump_fuel: 100000000, memory: 64, module: 4)`, `@limits(fuel: "unlimited")`.
 //! The attribute is legal only on `export function main` of the entry module. The checker reports
 //! a malformed request (`OXS-E0430`); the lowering and the CLI read the validated request with
 //! [`request_of_module`], so one function decides what a request is.
@@ -18,7 +18,7 @@ pub fn request_of_attr(a: &Attribute, src: &str) -> Result<LimitsRequest, (Span,
     }
     for arg in &a.args {
         let Some(key) = &arg.key else {
-            return Err((arg.span, "every `@limits` argument is `key: value` (keys: fuel, pump_fuel, memory)".into()));
+            return Err((arg.span, "every `@limits` argument is `key: value` (keys: fuel, pump_fuel, memory, module)".into()));
         };
         let raw = match &arg.value {
             AttrValue::Lit(l) => match &l.kind {
@@ -46,7 +46,7 @@ pub fn request_of_attr(a: &Attribute, src: &str) -> Result<LimitsRequest, (Span,
                 return Err((arg.span, format!("`{}` takes an integer (or the string \"unlimited\" for `fuel`), found the name `{text}`", key.name)));
             }
         };
-        r.set(&key.name, &raw).map_err(|e| (arg.span, e))?;
+        r.set_attr(&key.name, &raw).map_err(|e| (arg.span, e))?;
     }
     r.validate().map_err(|e| (a.span, e))?;
     Ok(r)

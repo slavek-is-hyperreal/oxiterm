@@ -36,9 +36,19 @@ pub struct Options {
     /// The opt-in for linked Rust crates (8.N slice 2). Default: none allowed (`OXS-E0412` at the first `rust:`
     /// import). `oxi` fills it from `oxi.toml`; `oxiterm-core` from the page's own attribute and the operator.
     pub rust: oxiscript_check::RustPolicy,
+    /// When set, inline `rust function` declarations are refused in `oxiscript-check` (`OXS-E0413`) with
+    /// this explanation (used by browser playground / course builds where `rustc` is unavailable).
+    pub inline_rust_unavailable_reason: Option<String>,
+    /// Compiled custom 8.N user Rust runtime (`oxiscript-rc` + `oxiscript-rtbridge` + opted-in local/inline
+    /// Rust crates) produced by the trusted toolchain (`oxiscript-cli`), passed through to `oxiscript-wasm`.
+    pub custom_runtime: Option<oxiscript_wasm::CustomRuntime>,
     /// Resource request from the project manifest (`oxi.toml` `[limits]`, stage 8.Lim). A program
     /// that also carries `@limits` on `main` is refused (`OXS-E0431`): one place per program.
     pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
+    /// Instrument the compiled Wasm module with in-module D-48 fuel and depth accounting (`oxi_budget`,
+    /// `oxi_depth`). Default `true` (required for `wasmi`, playground, page scripts, and `fuel: on`
+    /// native builds); `oxi-native` sets `false` when building in default `fuel: off` mode.
+    pub instrument_fuel: bool,
 }
 
 impl Default for Options {
@@ -52,7 +62,10 @@ impl Default for Options {
             debug_runtime: false,
             opt_level: default_opt_level(),
             rust: oxiscript_check::RustPolicy::default(),
+            inline_rust_unavailable_reason: None,
+            custom_runtime: None,
             limits: None,
+            instrument_fuel: true,
         }
     }
 }
@@ -366,10 +379,10 @@ impl<'c, 'a> Lw<'c, 'a> {
             self.unsupported("a function without a body", Some(info.span));
             return None;
         };
-        let Some(body) = decl.body.as_ref() else {
+        if !decl.mods.is_rust && decl.body.is_none() {
             self.unsupported("a function without a body", Some(info.span));
             return None;
-        };
+        }
         let ret = self.subst(sig.ret, &map);
         let m = info.module as usize;
         let mut is_export = info.exported && m == 0 && info.kind == DefKind::Fn && !info.local && Some(def) != self.ck.entry && self.ck.is_host_fn(def);
@@ -390,7 +403,9 @@ impl<'c, 'a> Lw<'c, 'a> {
         fx.fn_def = Some(def);
         fx.ret_ty = ret;
         fx.kind = if sig.mutating { FnKind::Mutating } else { FnKind::Plain };
-        fx.scan_assigned_body(|sc| sc.visit_block(body));
+        if let Some(body) = decl.body.as_ref() {
+            fx.scan_assigned_body(|sc| sc.visit_block(body));
+        }
         // receiver
         if let (Some(owner), false) = (info.owner, sig.is_static) {
             let this_ty = {
@@ -409,6 +424,12 @@ impl<'c, 'a> Lw<'c, 'a> {
         }
         for (i, p) in decl.params.iter().enumerate() {
             let pty = fx.lw.subst(sig.params[i].ty, &map);
+            if decl.mods.is_rust {
+                if let Some(irt) = fx.lw.repr(pty) {
+                    fx.fb.param("p", irt, false);
+                }
+                continue;
+            }
             let Some(&l) = fx.lw.ck.modules[m].binding_local.get(&p.name.id) else { continue };
             if let Some(irt) = fx.lw.repr(pty) {
                 let v = fx.fb.param("p", irt, false);
@@ -423,6 +444,10 @@ impl<'c, 'a> Lw<'c, 'a> {
             let wasm_name = fx.lw.ck.modules[m].attrs.get(&info.node).and_then(|v| v.iter().find(|(n, _)| n == "export_name")).and_then(|(_, a)| a.first().cloned()).unwrap_or_else(|| name.clone());
             fx.fb.attr("export_name", &[&wasm_name]);
         }
+        if decl.mods.is_rust {
+            fx.lower_inline_rust_fn(m, def, ret);
+            return Some(fx.finish());
+        }
         if let Some(iname) = fx.lw.ck.intrinsic_of(def).map(str::to_string) {
             let pvals: Vec<ValueId> = fx.fb.f.params.iter().map(|p| p.value).collect();
             let o = fx.emit_intrinsic(&iname, &pvals, ret, Some(info.span));
@@ -430,7 +455,9 @@ impl<'c, 'a> Lw<'c, 'a> {
             fx.emit_return(v);
             return Some(fx.finish());
         }
-        fx.block_stmts(body);
+        if let Some(body) = decl.body.as_ref() {
+            fx.block_stmts(body);
+        }
         Some(fx.finish())
     }
 
@@ -653,6 +680,22 @@ pub(crate) fn convert_wasm(d: &oxiscript_wasm::Diagnostics) -> Diagnostics {
     )
 }
 
+/// Span of `@limits` on `export function main` (or `main`'s name span when budget comes from `oxi.toml`).
+fn main_limits_span(src: &str) -> Option<oxiscript_syntax::Span> {
+    let (m, _) = oxiscript_syntax::parse_module(src);
+    for it in &m.items {
+        if let ItemKind::Fn(f) = &it.kind {
+            if f.name.name == "main" && it.export {
+                if let Some(a) = it.attrs.iter().find(|a| !a.inner && a.name.name == "limits") {
+                    return Some(a.span);
+                }
+                return Some(f.name.span);
+            }
+        }
+    }
+    None
+}
+
 /// Check, lower, verify and compile a program with imports.
 pub fn compile_program(
     entry_name: &str,
@@ -668,6 +711,7 @@ pub fn compile_program(
         &CheckOptions {
             hosts: interfaces.to_vec(),
             rust: opts.rust.clone(),
+            inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
         },
     );
     if !ck.ok() {
@@ -681,7 +725,11 @@ pub fn compile_program(
     } = lower_with_budget(&mut ck, interfaces, opts.lower_all, opts.max_instantiations)?;
     let mut module = module;
     let opt_stats = ir::opt::optimize(&mut module, opts.opt_level);
-    let errs = ir::host::verify_with_interfaces(&module, ir::VerifyOptions::default(), interfaces);
+    let vopts = ir::VerifyOptions {
+        allow_user_bridge: opts.custom_runtime.is_some(),
+        ..ir::VerifyOptions::default()
+    };
+    let errs = ir::host::verify_with_interfaces(&module, vopts, interfaces);
     if !errs.is_empty() {
         return Err(Diagnostics(
             errs.iter()
@@ -707,15 +755,52 @@ pub fn compile_program(
         limits,
         interfaces: interfaces.to_vec(),
         needs: Some(needs.clone()),
+        verify: vopts,
         runtime: opts.runtime,
         validate_output: opts.validate_output,
         target: opts.target,
         debug_runtime: opts.debug_runtime,
         opt: opts.opt_level,
         rust_crates: oxiscript_check::rust_crates_allowed(src, &opts.rust),
+        instrument_fuel: opts.instrument_fuel,
+        custom_runtime: opts.custom_runtime.clone(),
         ..oxiscript_wasm::CompileOptions::default()
     };
+    let mut notes = notes;
     let wasm = oxiscript_wasm::compile(&module, &copts).map_err(|d| convert_wasm(&d))?;
+    if let Some(budget_mib) = limits.and_then(|l| l.module_mib) {
+        let budget_bytes = (budget_mib as usize).saturating_mul(1024 * 1024);
+        if wasm.len() > budget_bytes {
+            let excess_bytes = wasm.len() - budget_bytes;
+            #[allow(clippy::cast_precision_loss)]
+            let mib = format!("{:.2}", wasm.len() as f64 / 1_048_576.0);
+            #[allow(clippy::cast_precision_loss)]
+            let excess_mib = format!("{:.2}", excess_bytes as f64 / 1_048_576.0);
+            let bytes_s = wasm.len().to_string();
+            let budget_s = budget_mib.to_string();
+            let excess_s = excess_bytes.to_string();
+            let msg = oxiscript_abi::codes::lookup("OXS-W0432").map_or_else(
+                || {
+                    format!(
+                        "module size is {bytes_s} bytes ({mib} MiB), exceeding the {budget_s} MiB budget by {excess_s} bytes ({excess_mib} MiB)"
+                    )
+                },
+                |c| {
+                    oxiscript_abi::codes::render(
+                        &c.message,
+                        &[
+                            ("bytes", &bytes_s),
+                            ("mib", &mib),
+                            ("budget_mib", &budget_s),
+                            ("excess_bytes", &excess_s),
+                            ("excess_mib", &excess_mib),
+                        ],
+                    )
+                },
+            );
+            notes.push(Diagnostic::new("OXS-W0432", msg, main_limits_span(src)));
+        }
+    }
     Ok(CompileOutput {
         wasm,
         module,

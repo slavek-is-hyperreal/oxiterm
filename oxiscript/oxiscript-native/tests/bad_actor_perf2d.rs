@@ -62,7 +62,7 @@ fn check_native_vs_ref(label: &str, src: &str, debug: bool, opt_level: u8, scrip
         &opts,
     )
     .unwrap_or_else(|e| panic!("{label}: compile opt{opt_level}: {e}\n{src}"));
-    let exe = build_exe(&tc, &wasm, &BuildOptions::default())
+    let exe = build_exe(&tc, &wasm, &BuildOptions { fuel: true, ..BuildOptions::default() })
         .unwrap_or_else(|e| panic!("{label}: native build: {e}"));
     let r = run_reference(&wasm, script).unwrap_or_else(|e| panic!("{label}: reference: {e}"));
     let n = run_native(&exe.path, script).unwrap_or_else(|e| panic!("{label}: native run: {e}"));

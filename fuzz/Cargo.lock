@@ -677,15 +677,15 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "oxiscript-abi"
-version = "0.0.70"
+version = "0.0.75"
 
 [[package]]
 name = "oxiscript-canvas"
-version = "0.0.70"
+version = "0.0.75"
 
 [[package]]
 name = "oxiscript-check"
-version = "0.0.70"
+version = "0.0.75"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-syntax",
@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-syntax"
-version = "0.0.70"
+version = "0.0.75"
 
 [[package]]
 name = "oxiterm-fuzz"
@@ -710,7 +710,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-proto"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "libc",
  "serde",
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-renderer"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "base64",

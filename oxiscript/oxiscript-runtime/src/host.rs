@@ -66,6 +66,10 @@ pub(crate) struct Data {
     /// Remaining call fuel held in reserve while `call_wall_micros` runs the
     /// guest in bounded fuel slices (zero when wall-clock slicing is inactive).
     pub fuel_reserve: u64,
+    /// Compiler-instrumented in-module budget global (`oxi_budget`), when present.
+    pub budget: Option<wasmi::Global>,
+    /// Whether the active guest entry runs in unlimited-fuel mode (`false` during housekeeping).
+    pub unlimited_active: bool,
 }
 
 fn check_wall(caller: &Caller<'_, Data>) -> Result<(), WasmiError> {
@@ -85,6 +89,24 @@ fn check_wall(caller: &Caller<'_, Data>) -> Result<(), WasmiError> {
 
 fn charge(caller: &mut Caller<'_, Data>, amount: u64) -> Result<(), WasmiError> {
     if caller.data().cfg.unmetered() {
+        return Ok(());
+    }
+    if let Some(bg) = caller.data().budget {
+        let cur = match bg.get(&*caller) {
+            Val::I64(v) => v,
+            _ => 0,
+        };
+        let need = i64::try_from(amount).unwrap_or(i64::MAX);
+        if cur < 0 || cur < need {
+            if caller.data().unlimited_active {
+                let refill = (i64::MAX / 2).saturating_sub(need.min(i64::MAX / 2));
+                let _ = bg.set(&mut *caller, Val::I64(refill));
+                return Ok(());
+            }
+            let _ = bg.set(&mut *caller, Val::I64(-1));
+            return Err(TrapCode::UnreachableCodeReached.into());
+        }
+        let _ = bg.set(&mut *caller, Val::I64(cur - need));
         return Ok(());
     }
     let mut fuel = caller.get_fuel()?;

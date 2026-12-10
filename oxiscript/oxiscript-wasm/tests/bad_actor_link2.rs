@@ -107,6 +107,12 @@ impl W {
         W { store, inst }
     }
     fn call(&mut self, name: &str, args: &[i32]) -> Result<Option<i32>, String> {
+        if let Some(bg) = self.inst.get_global(&self.store, oxiscript_abi::exports::BUDGET) {
+            let _ = bg.set(&mut self.store, Val::I64(i64::MAX / 4));
+        }
+        if let Some(dg) = self.inst.get_global(&self.store, oxiscript_abi::exports::DEPTH) {
+            let _ = dg.set(&mut self.store, Val::I32(0));
+        }
         let f = self.inst.get_func(&self.store, name).ok_or(format!("no export {name}"))?;
         let n = f.ty(&self.store).results().len();
         let a: Vec<Val> = args.iter().map(|&x| Val::I32(x)).collect();

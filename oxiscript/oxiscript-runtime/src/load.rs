@@ -628,6 +628,30 @@ pub(crate) fn check(
                     ))
                 }
             }
+        } else if name == exports::BUDGET {
+            // optional compiler-inserted budget counter: (mut i64)
+            match ty {
+                ExternType::Global(g)
+                    if g.content() == ValType::I64 && g.mutability() == Mutability::Var => {}
+                _ => {
+                    return Err(Error::reject(
+                        "OXS-E0407",
+                        format!("optional export `{name}` must be a mutable i64 global"),
+                    ))
+                }
+            }
+        } else if name == exports::DEPTH || name == exports::UNLIMITED {
+            // optional compiler-inserted call-depth / unlimited-fuel flags: (mut i32)
+            match ty {
+                ExternType::Global(g)
+                    if g.content() == ValType::I32 && g.mutability() == Mutability::Var => {}
+                _ => {
+                    return Err(Error::reject(
+                        "OXS-E0407",
+                        format!("optional export `{name}` must be a mutable i32 global"),
+                    ))
+                }
+            }
         } else if exports::is_reserved_export_name(name.as_str()) {
             return Err(Error::reject(
                 "OXS-E0407",

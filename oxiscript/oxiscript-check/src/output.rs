@@ -360,6 +360,8 @@ pub struct ModuleInfo {
     pub file: FileId,
     /// Whether this module was loaded from the bundled standard library (`std/...` or prelude).
     pub is_std: bool,
+    /// Whether this module declares any inline `rust function` (8.N part 3a).
+    pub has_inline_rust: bool,
     /// Top-level definitions in declaration order.
     pub items: Vec<DefId>,
     /// Type of every expression node (after narrowing), indexed by `NodeId`; `ERROR`-free when there are no errors.
@@ -507,6 +509,10 @@ impl Checked {
     /// `true` when there are no error diagnostics: only then may 8.L use the tables.
     pub fn ok(&self) -> bool {
         !self.diagnostics.iter().any(Diagnostic::is_error)
+    }
+
+    pub fn has_inline_rust(&self) -> bool {
+        self.modules.iter().any(|m| m.has_inline_rust)
     }
     pub fn errors(&self) -> impl Iterator<Item = &Diagnostic> {
         self.diagnostics.iter().filter(|d| d.is_error())

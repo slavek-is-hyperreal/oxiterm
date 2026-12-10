@@ -1,74 +1,50 @@
 //! `miniz_oxide` (MIT OR Zlib OR Apache-2.0): deflate / inflate over bytes.
-//!
-//! Output is deterministic (no timestamps, no randomness), so the native result of the
-//! same call is byte-identical to the one computed inside Wasm.
+//! Exposed in `OxiScript` as both `rust:miniz` and `rust:miniz_oxide`.
 
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
-use miniz_oxide::deflate::{compress_to_vec, compress_to_vec_zlib};
-use miniz_oxide::inflate::{decompress_to_vec_with_limit, decompress_to_vec_zlib_with_limit};
+#[oxi_bindgen::module(name = "miniz", alias = "miniz_oxide")]
+pub mod bindings {
+    use alloc::format;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+    use miniz_oxide::deflate::{compress_to_vec, compress_to_vec_zlib};
+    use miniz_oxide::inflate::{decompress_to_vec_with_limit, decompress_to_vec_zlib_with_limit};
 
-/// Levels above this are clamped (miniz's best, `10`).
-pub const MAX_LEVEL: i32 = 10;
+    /// Levels above this are clamped (miniz's best, `10`).
+    pub const MAX_LEVEL: i32 = 10;
 
-fn level(l: i32) -> u8 {
-    l.clamp(0, MAX_LEVEL) as u8
-}
-
-fn limit(max_out: i32) -> usize {
-    usize::try_from(max_out).unwrap_or(0)
-}
-
-/// Raw deflate stream.
-pub fn deflate(data: &[u8], lvl: i32) -> Vec<u8> {
-    compress_to_vec(data, level(lvl))
-}
-
-/// zlib stream (header + deflate + Adler-32).
-pub fn zlib_compress(data: &[u8], lvl: i32) -> Vec<u8> {
-    compress_to_vec_zlib(data, level(lvl))
-}
-
-/// Inflate a raw deflate stream; `max_out` bounds the output (a zip bomb is an `Err`).
-pub fn inflate(data: &[u8], max_out: i32) -> Result<Vec<u8>, String> {
-    decompress_to_vec_with_limit(data, limit(max_out))
-        .map_err(|e| format!("inflate failed: {:?}", e.status))
-}
-
-/// Inflate a zlib stream; `max_out` bounds the output.
-pub fn zlib_decompress(data: &[u8], max_out: i32) -> Result<Vec<u8>, String> {
-    decompress_to_vec_zlib_with_limit(data, limit(max_out))
-        .map_err(|e| format!("zlib decompress failed: {:?}", e.status))
-}
-
-#[cfg(target_arch = "wasm32")]
-mod exports {
-    use super::*;
-    use crate::glue::{bytes, ret_bytes};
-
-    /// # Safety
-    /// `(data, len)` is a live byte range of the caller.
-    #[no_mangle]
-    pub unsafe extern "C" fn oxb_miniz_deflate(data: u32, len: u32, lvl: i32) -> i32 {
-        ret_bytes(Ok(deflate(bytes(data, len), lvl)))
+    fn level(lvl: i32) -> u8 {
+        lvl.clamp(0, MAX_LEVEL) as u8
     }
-    /// # Safety
-    /// As above.
-    #[no_mangle]
-    pub unsafe extern "C" fn oxb_miniz_zlib_compress(data: u32, len: u32, lvl: i32) -> i32 {
-        ret_bytes(Ok(zlib_compress(bytes(data, len), lvl)))
+
+    fn limit(max_out: i32) -> usize {
+        usize::try_from(max_out).unwrap_or(0)
     }
-    /// # Safety
-    /// As above.
-    #[no_mangle]
-    pub unsafe extern "C" fn oxb_miniz_inflate(data: u32, len: u32, max_out: i32) -> i32 {
-        ret_bytes(inflate(bytes(data, len), max_out))
+
+    /// Raw deflate stream; `level` 0..10 (clamped).
+    #[oxi::export]
+    pub fn deflate(data: &[u8], level_arg: i32) -> Vec<u8> {
+        compress_to_vec(data, level(level_arg))
     }
-    /// # Safety
-    /// As above.
-    #[no_mangle]
-    pub unsafe extern "C" fn oxb_miniz_zlib_decompress(data: u32, len: u32, max_out: i32) -> i32 {
-        ret_bytes(zlib_decompress(bytes(data, len), max_out))
+
+    /// zlib stream (header, deflate, Adler-32); `level` 0..10 (clamped).
+    #[oxi::export]
+    pub fn zlib_compress(data: &[u8], level_arg: i32) -> Vec<u8> {
+        compress_to_vec_zlib(data, level(level_arg))
+    }
+
+    /// Inflates a raw deflate stream; output larger than `maxOut` bytes is an `Err`.
+    #[oxi::export]
+    pub fn inflate(data: &[u8], max_out: i32) -> Result<Vec<u8>, String> {
+        decompress_to_vec_with_limit(data, limit(max_out))
+            .map_err(|e| format!("inflate failed: {:?}", e.status))
+    }
+
+    /// Inflates a zlib stream; output larger than `maxOut` bytes is an `Err`.
+    #[oxi::export]
+    pub fn zlib_decompress(data: &[u8], max_out: i32) -> Result<Vec<u8>, String> {
+        decompress_to_vec_zlib_with_limit(data, limit(max_out))
+            .map_err(|e| format!("zlib decompress failed: {:?}", e.status))
     }
 }
+
+pub use bindings::*;

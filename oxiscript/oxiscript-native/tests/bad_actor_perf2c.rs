@@ -49,7 +49,6 @@ fn run_prog(src: &str, opt: u8, args: &[(&str, Vec<Value>)]) -> (Outcome, u64, u
     let host = Host::new(Limits {
         fuel_per_call: u64::MAX / 4,
         max_memory_pages: 4096,
-        max_module_bytes: 16 << 20,
         ..Limits::default()
     });
     let mut rt = match host.instantiate(&out.wasm, Grants::all()) {

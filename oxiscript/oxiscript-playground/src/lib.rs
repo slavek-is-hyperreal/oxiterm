@@ -49,6 +49,22 @@ pub fn configure_rust(crates: &[&str]) -> bool {
     RUST_POLICY.set(oxiscript_check::RustPolicy::allow(crates.iter().copied())).is_ok()
 }
 
+/// Default ceiling on compiled `.wasm` module size in the playground (8 MiB, D-61).
+pub const DEFAULT_MAX_MODULE_BYTES: usize = 8 << 20;
+
+static MAX_MODULE_BYTES: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+
+/// Configure the playground's module size limit (`None` disables the limit; default `Some(8 << 20)`).
+/// Returns `false` when already configured. Deliberately not a `wasm_bindgen` export (operator-only).
+pub fn configure_max_module_bytes(limit: Option<usize>) -> bool {
+    MAX_MODULE_BYTES.set(limit).is_ok()
+}
+
+#[cfg(feature = "run")]
+pub(crate) fn default_max_module_bytes() -> Option<usize> {
+    *MAX_MODULE_BYTES.get().unwrap_or(&Some(DEFAULT_MAX_MODULE_BYTES))
+}
+
 pub(crate) fn rust_policy() -> oxiscript_check::RustPolicy {
     RUST_POLICY.get().cloned().unwrap_or_else(|| oxiscript_check::RustPolicy {
         deny_reason: Some("the playground does not link Rust crates unless its operator allows it".to_string()),
@@ -56,10 +72,14 @@ pub(crate) fn rust_policy() -> oxiscript_check::RustPolicy {
     })
 }
 
+const INLINE_RUST_UNAVAILABLE: &str =
+    "inline `rust` blocks are not available in the playground or course (there is no `rustc` in the browser)";
+
 fn options() -> CheckOptions {
     CheckOptions {
         hosts: host_interfaces(),
         rust: rust_policy(),
+        inline_rust_unavailable_reason: Some(INLINE_RUST_UNAVAILABLE.to_string()),
     }
 }
 

@@ -25,11 +25,14 @@ fn valid_requests() {
     ok("@limits(fuel: 5000000, pump_fuel: 9000000, memory: 64)\nexport function main(): void {}\n");
     ok("@limits(fuel: \"unlimited\")\nexport function main(): void {}\n");
     ok("@limits(memory: 1,)\nexport function main(): void {}\n");
+    ok("@limits(module: 4)\nexport function main(): void {}\n");
+    ok("@limits(fuel: 1000, module: 8)\nexport function main(): void {}\n");
 }
 
 #[test]
 fn request_is_read_from_main_only() {
     assert_eq!(req("@limits(fuel: \"unlimited\")\nexport function main(): void {}\n"), Some(LimitsRequest { fuel: Some(FuelRequest::Unlimited), ..Default::default() }));
+    assert_eq!(req("@limits(module: 6)\nexport function main(): void {}\n"), Some(LimitsRequest { module_mib: Some(6), ..Default::default() }));
     assert_eq!(req("export function main(): void {}\n"), None);
     // a duplicated or malformed attribute yields no request (the checker reports it)
     assert_eq!(req("@limits(fuel: 1)\n@limits(fuel: 2)\nexport function main(): void {}\n"), None);
@@ -64,6 +67,12 @@ fn malformed_requests_are_e0430() {
         "@limits(fuel: 1, fuel: 2)\nexport function main(): void {}\n",
         "@limits(Fuel: 1)\nexport function main(): void {}\n",
         "@limits(wall: 1)\nexport function main(): void {}\n",
+        "@limits(module: 0)\nexport function main(): void {}\n",
+        "@limits(module: 4096)\nexport function main(): void {}\n",
+        "@limits(module: \"4\")\nexport function main(): void {}\n",
+        "@limits(module: \"unlimited\")\nexport function main(): void {}\n",
+        "@limits(module_mib: 4)\nexport function main(): void {}\n",
+        "@limits(module: 1, module: 2)\nexport function main(): void {}\n",
     ] {
         has(bad, "OXS-E0430");
     }

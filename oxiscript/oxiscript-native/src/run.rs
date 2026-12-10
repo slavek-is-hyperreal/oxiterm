@@ -3,9 +3,11 @@
 
 use crate::inspect;
 use oxiscript_native_host::{describe_trap, format_value, log_line, Caps};
-use oxiscript_runtime::{Error, Grants, Host, Limits, Value};
+use oxiscript_runtime::{Error, Grants, Host, HostOptions, Limits, LimitsPolicy, PolicyMode, Value};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::Instant;
 
 /// `ty` 0 i32, 1 i64, 2 f32, 3 f64; `bits` as in the transcript (floats as bit patterns).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +58,7 @@ pub struct Call {
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Script {
     pub calls: Vec<Call>,
     pub deinit: bool,
@@ -63,11 +66,72 @@ pub struct Script {
     pub max_pages: u32,
     /// Wall-clock timeout of the native run (ms), 0 = none.
     pub timeout_ms: u64,
+    /// Per-call fuel limit (`None` -> `Limits::default().fuel_per_call`).
+    pub fuel: Option<u64>,
+    /// Policy ceiling for `@limits(fuel: ...)` (`None` -> `fuel`).
+    pub max_fuel: Option<u64>,
+    /// Allow `@limits(fuel: "unlimited")` requests (requires `timeout_ms > 0`).
+    pub allow_unlimited: bool,
+    /// Operator unlimited fuel override.
+    pub unlimited_fuel: bool,
+    /// Resource policy mode when a program requests more than host maxima.
+    pub limits_mode: PolicyMode,
+    /// Honour `@limits` / manifest limits (default `true` in stage 8.2b part 2).
+    pub honour_limits: bool,
+    /// Emit `fuel <phase> <units>` lines in transcripts for exact differential unit checks.
+    pub report_fuel: bool,
+    /// Optional explicit fuel-mode assertion (`Some(true)` -> `--fuel-mode on`, `Some(false)` -> `--fuel-mode off`).
+    pub fuel_mode: Option<bool>,
+    /// A command that runs the executable (an emulator or a remote shim for a cross-built executable, board simulators of
+    /// `scripts/boards/`): it gets the executable as its first argument and the driver arguments after it. `None` (default)
+    /// runs the executable itself. Set only by an explicit opt-in ([`Script::with_board_env`]); never in a hosting context.
+    pub runner: Option<std::path::PathBuf>,
+    /// Multiplier of `timeout_ms` for a slow runner (`1` = none; `0` is refused by [`run_native`]).
+    pub timeout_scale: u64,
+    /// Optional module byte size limit (`None` = disabled for local operator scripts).
+    pub max_module_bytes: Option<usize>,
+}
+
+/// Largest accepted `timeout_scale` (QEMU user mode is 5-30x slower than the board).
+pub const MAX_TIMEOUT_SCALE: u64 = 1000;
+
+impl Script {
+    /// Opt in to the board-simulator environment (BA-2b2r2-05): `OXI_NATIVE_RUNNER` (a command, e.g.
+    /// `scripts/boards/qemu-armv6.sh`) sets [`Script::runner`], `OXI_NATIVE_TIMEOUT_SCALE` (an integer
+    /// `1..=MAX_TIMEOUT_SCALE`) sets [`Script::timeout_scale`]. Only the `oxi-native` command line and the
+    /// differential test harness call this; the library itself never reads these variables, so an embedder
+    /// (a server) cannot be redirected by its environment.
+    pub fn with_board_env(mut self) -> Result<Script, String> {
+        if let Some(r) = std::env::var_os("OXI_NATIVE_RUNNER").filter(|r| !r.is_empty()) {
+            self.runner = Some(std::path::PathBuf::from(r));
+        }
+        if let Some(v) = std::env::var_os("OXI_NATIVE_TIMEOUT_SCALE") {
+            let v = v.to_string_lossy();
+            self.timeout_scale = v.trim().parse::<u64>().ok().filter(|n| (1..=MAX_TIMEOUT_SCALE).contains(n)).ok_or_else(|| format!("OXI_NATIVE_TIMEOUT_SCALE must be an integer 1..={MAX_TIMEOUT_SCALE}, got `{v}`"))?;
+        }
+        Ok(self)
+    }
 }
 
 impl Default for Script {
     fn default() -> Self {
-        Script { calls: vec![], deinit: true, max_pages: Limits::default().max_memory_pages, timeout_ms: 20_000 }
+        Script {
+            calls: vec![],
+            deinit: true,
+            max_pages: Limits::default().max_memory_pages,
+            timeout_ms: 20_000,
+            fuel: None,
+            max_fuel: None,
+            allow_unlimited: false,
+            unlimited_fuel: false,
+            limits_mode: PolicyMode::Refuse,
+            honour_limits: true,
+            report_fuel: false,
+            fuel_mode: None,
+            runner: None,
+            timeout_scale: 1,
+            max_module_bytes: None,
+        }
     }
 }
 
@@ -90,13 +154,50 @@ fn from_value(v: &Value) -> Option<(u8, u64)> {
     })
 }
 
-/// The transcript of running `script` on wasmi under the real runtime (huge fuel: only the native
-/// side has no fuel, so a fuel trap must never decide a comparison).
+/// The transcript of running `script` on wasmi under the real runtime.
 pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String> {
     // the native path may refuse a module the loader also refuses (start section, huge table): `info` is then absent
     let info = inspect::inspect(wasm).ok();
-    let limits = Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: script.max_pages, max_module_bytes: 16 << 20, ..Limits::default() };
-    let host = Host::with_options(limits, oxiscript_runtime::HostOptions { ignore_limit_requests: true, ..oxiscript_runtime::HostOptions::default() });
+    let def = Limits::default();
+    let fuel_per_call = script.fuel.unwrap_or(def.fuel_per_call);
+    let pump_fuel = def.pump_fuel.max(fuel_per_call);
+    let call_wall_micros = if script.timeout_ms > 0 {
+        script.timeout_ms.saturating_mul(1000)
+    } else {
+        0
+    };
+    let limits = Limits {
+        fuel_per_call,
+        pump_fuel,
+        max_memory_pages: script.max_pages,
+        unlimited_fuel: script.unlimited_fuel,
+        call_wall_micros,
+        max_module_bytes: script.max_module_bytes,
+        ..def
+    };
+    let mut policy = LimitsPolicy::from_limits(&limits);
+    if let Some(mf) = script.max_fuel {
+        policy.max_fuel_per_call = policy.max_fuel_per_call.max(mf);
+        policy.max_pump_fuel = policy.max_pump_fuel.max(mf);
+    }
+    policy.allow_unlimited = script.allow_unlimited;
+    policy.mode = script.limits_mode;
+    let clock: Option<oxiscript_runtime::Clock> = if script.timeout_ms > 0 {
+        let t0 = Instant::now();
+        Some(Arc::new(move || t0.elapsed().as_micros() as u64))
+    } else {
+        None
+    };
+    let host = Host::with_options(
+        limits,
+        HostOptions {
+            ignore_limit_requests: !script.honour_limits,
+            limits_policy: Some(policy),
+            clock,
+            module_limit_hint: Some("host: oxi-native (raise --max-module-mib N or omit it to disable)".into()),
+            ..HostOptions::default()
+        },
+    );
     let caps = Caps::new();
     host.register(caps.log.clone()).map_err(|e| e.to_string())?;
     host.register(caps.state.clone()).map_err(|e| e.to_string())?;
@@ -118,10 +219,18 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
         Err(e) => {
             drain(&mut out);
             out.push(trap_line(&e));
+            if script.report_fuel {
+                if let Error::Trap(t) = &e {
+                    out.push(format!("fuel init {}", t.fuel_used));
+                }
+            }
             return Ok(out);
         }
     };
     drain(&mut out);
+    if script.report_fuel {
+        out.push(format!("fuel init {}", rt.last_fuel_used()));
+    }
     for c in &script.calls {
         let args: Vec<Value> = c.args.iter().map(to_value).collect();
         match rt.call_export(&c.name, &args) {
@@ -132,10 +241,18 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
                     Some(Some((ty, bits))) => out.push(format!("ret {} {}", c.name, format_value(ty, bits))),
                     Some(None) => return Err("unexpected result type".into()),
                 }
+                if script.report_fuel {
+                    out.push(format!("fuel {} {}", c.name, rt.last_fuel_used()));
+                }
             }
             Err(e @ Error::Trap(_)) => {
                 drain(&mut out);
                 out.push(trap_line(&e));
+                if script.report_fuel {
+                    if let Error::Trap(t) = &e {
+                        out.push(format!("fuel {} {}", c.name, t.fuel_used));
+                    }
+                }
                 return Ok(out);
             }
             Err(e) => return Err(format!("call `{}`: {e}", c.name)),
@@ -164,12 +281,62 @@ pub struct NativeRun {
     pub stderr: String,
 }
 
+/// Extra time the caller waits past the executable's own wall clock before it kills the run.
+const PARENT_DEADLINE_MARGIN_MS: u64 = 10_000;
+
 /// Run the native executable on `script` and collect its transcript.
+///
+/// [`Script::runner`] runs it through an emulator (board simulators); the wall-clock timeout is multiplied by
+/// [`Script::timeout_scale`]. When the run has a timeout, the caller also kills the child
+/// `PARENT_DEADLINE_MARGIN_MS` after it (BA-2b2r2-06): a child whose own timer was defeated, or a hung runner,
+/// cannot block the caller forever.
 pub fn run_native(exe: &Path, script: &Script) -> Result<NativeRun, String> {
-    let mut cmd = Command::new(exe);
+    if !(1..=MAX_TIMEOUT_SCALE).contains(&script.timeout_scale) {
+        return Err(format!("timeout_scale must be 1..={MAX_TIMEOUT_SCALE}, got {}", script.timeout_scale));
+    }
+    let mut cmd = match &script.runner {
+        Some(r) => {
+            let mut c = Command::new(r);
+            c.arg(exe);
+            c
+        }
+        None => Command::new(exe),
+    };
+    let scale = script.timeout_scale;
+    let timeout_ms = script.timeout_ms.saturating_mul(scale).min(2_000_000_000);
     cmd.arg("run").args(["--max-pages", &script.max_pages.to_string()]);
-    if script.timeout_ms > 0 {
-        cmd.args(["--timeout-ms", &script.timeout_ms.to_string()]);
+    if timeout_ms > 0 {
+        cmd.args(["--timeout-ms", &timeout_ms.to_string()]);
+    }
+    if let Some(f) = script.fuel {
+        cmd.args(["--fuel", &f.to_string()]);
+    }
+    if let Some(mf) = script.max_fuel {
+        cmd.args(["--max-fuel", &mf.to_string()]);
+    }
+    if script.allow_unlimited {
+        cmd.arg("--allow-unlimited");
+    }
+    if script.unlimited_fuel {
+        cmd.arg("--unlimited-fuel");
+    }
+    match script.limits_mode {
+        PolicyMode::Refuse => {}
+        PolicyMode::GrantLess => {
+            cmd.args(["--limits-mode", "grant-less"]);
+        }
+        PolicyMode::Grant => {
+            cmd.args(["--limits-mode", "grant"]);
+        }
+    }
+    if !script.honour_limits {
+        cmd.arg("--ignore-limits");
+    }
+    if script.report_fuel {
+        cmd.arg("--report-fuel");
+    }
+    if let Some(fm) = script.fuel_mode {
+        cmd.args(["--fuel-mode", if fm { "on" } else { "off" }]);
     }
     for c in &script.calls {
         cmd.args(["--call", &c.name]);
@@ -180,12 +347,69 @@ pub fn run_native(exe: &Path, script: &Script) -> Result<NativeRun, String> {
     if script.deinit {
         cmd.arg("--deinit");
     }
-    let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("{}: {e}", exe.display()))?;
-    Ok(NativeRun {
-        lines: String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect(),
-        exit_code: out.status.code(),
-        stderr: String::from_utf8_lossy(&out.stderr).to_string(),
-    })
+    let deadline = (timeout_ms > 0).then(|| std::time::Duration::from_millis(timeout_ms + PARENT_DEADLINE_MARGIN_MS));
+    let (stdout, stderr, code) = output_until(&mut cmd, deadline).map_err(|e| format!("{}: {e}", exe.display()))?;
+    Ok(NativeRun { lines: String::from_utf8_lossy(&stdout).lines().map(str::to_string).collect(), exit_code: code, stderr })
+}
+
+extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+/// SIGKILL to the whole process group led by `pid`.
+fn kill_group(pid: u32) {
+    if let Ok(p) = i32::try_from(pid) {
+        if p > 0 {
+            // SAFETY: plain syscall wrapper; a negative pid addresses the group `p` that `process_group(0)` created.
+            unsafe { kill(-p, 9) };
+        }
+    }
+}
+
+/// Like `Command::output`, but kills the child once `deadline` has passed (the exit code is then `None` and the
+/// stderr text says why).
+fn output_until(cmd: &mut Command, deadline: Option<std::time::Duration>) -> std::io::Result<(Vec<u8>, String, Option<i32>)> {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt;
+    // its own process group, so the deadline also ends what a runner (a shell script, QEMU) started: a grandchild
+    // holding the pipes would otherwise keep the readers below blocked after the direct child is gone
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()?;
+    let drain = |p: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = p {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let out_t = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let err_t = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let t0 = Instant::now();
+    let mut killed = None;
+    let status = loop {
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        if let Some(d) = deadline {
+            if t0.elapsed() >= d {
+                kill_group(child.id());
+                let _ = child.kill();
+                killed = Some(d);
+                break child.wait()?;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let stdout = out_t.join().unwrap_or_default();
+    let mut stderr = String::from_utf8_lossy(&err_t.join().unwrap_or_default()).to_string();
+    if let Some(d) = killed {
+        stderr += "oxi-native: killed by the caller after ";
+        stderr += &d.as_millis().to_string();
+        stderr += " ms (the executable's own wall clock did not stop it)\n";
+        return Ok((stdout, stderr, None));
+    }
+    Ok((stdout, stderr, status.code()))
 }
 
 /// `Ok` when identical; `Err` with the first differing line.

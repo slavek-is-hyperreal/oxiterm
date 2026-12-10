@@ -22,6 +22,12 @@ impl W {
         W { store, inst }
     }
     fn call(&mut self, name: &str, args: &[Val]) -> Result<Val, TrapKind> {
+        if let Some(bg) = self.inst.get_global(&self.store, oxiscript_abi::exports::BUDGET) {
+            let _ = bg.set(&mut self.store, Val::I64(i64::MAX / 4));
+        }
+        if let Some(dg) = self.inst.get_global(&self.store, oxiscript_abi::exports::DEPTH) {
+            let _ = dg.set(&mut self.store, Val::I32(0));
+        }
         let g = self.inst.get_global(&self.store, "oxi_trap_kind").unwrap();
         g.set(&mut self.store, Val::I32(0)).unwrap();
         let f = self.inst.get_func(&self.store, name).unwrap();
