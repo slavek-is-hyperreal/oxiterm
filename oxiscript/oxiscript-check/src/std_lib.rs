@@ -149,9 +149,41 @@ pub fn std_method_hint(receiver_kind: &str, method: &str) -> Option<String> {
 
 /// Bundled `std/*` modules that export a function named `name`.
 pub fn std_modules_for_fn(name: &str) -> Vec<&'static str> {
-    STD_MODULES
-        .iter()
-        .filter(|(_, src)| exported_fn_names(src).any(|n| n == name))
-        .map(|(spec, _)| *spec)
-        .collect()
+    // Built once: every unknown name in a program asked this, and scanning the source of every std
+    // module each time made a file with many unknown names slow to check (coverage fuzz timeout,
+    // release 0.0.75 candidate).
+    static INDEX: std::sync::OnceLock<std::collections::HashMap<&'static str, Vec<&'static str>>> =
+        std::sync::OnceLock::new();
+    let index = INDEX.get_or_init(|| {
+        let mut m: std::collections::HashMap<&'static str, Vec<&'static str>> = std::collections::HashMap::new();
+        for (spec, src) in STD_MODULES {
+            for n in exported_fn_names(src) {
+                let mods = m.entry(n).or_default();
+                if !mods.contains(spec) {
+                    mods.push(*spec);
+                }
+            }
+        }
+        m
+    });
+    index.get(name).cloned().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The cached index answers exactly what a scan of every std module's source answers.
+    #[test]
+    fn std_modules_for_fn_matches_a_full_scan() {
+        let scan = |name: &str| -> Vec<&'static str> {
+            STD_MODULES.iter().filter(|(_, src)| exported_fn_names(src).any(|n| n == name)).map(|(spec, _)| *spec).collect()
+        };
+        let mut names: Vec<&'static str> = STD_MODULES.iter().flat_map(|(_, src)| exported_fn_names(src)).collect();
+        names.extend(["notAStdFunction", "", "i28"]);
+        for n in names {
+            assert_eq!(std_modules_for_fn(n), scan(n), "{n}");
+        }
+        assert!(std_modules_for_fn("sqrt").contains(&"std/math"));
+    }
 }
