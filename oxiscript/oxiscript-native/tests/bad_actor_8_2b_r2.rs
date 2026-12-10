@@ -715,7 +715,12 @@ fn r_bench_fuel_off_gets_default_wall_clock() {
         }
         cand
     };
-    assert!(host_lib.is_file(), "liboxiscript_native_host.a not found at {}", host_lib.display());
+    if !host_lib.is_file() {
+        // Same rule as every native test in this file: skip loudly unless OXI_REQUIRE_W2C2 makes it a failure.
+        assert!(std::env::var("OXI_REQUIRE_W2C2").is_err(), "liboxiscript_native_host.a not found at {}", host_lib.display());
+        eprintln!("SKIPPED (not evidence): liboxiscript_native_host.a not found at {}", host_lib.display());
+        return;
+    }
 
     let wasm = compile("export function main(): void {}\n@host export function timer_sec(n: i32): i32 { return n; }\n@host export function spin(n: i32): i32 { while (true) {} return n; }\n");
     let info_on = inspect::inspect(&wasm).unwrap();
