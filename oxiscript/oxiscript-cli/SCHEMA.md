@@ -103,10 +103,10 @@ target = "device"                          # optional default compilation target
 fuel = 50000000                            # instructions per call, or "unlimited" (a request only)
 pump_fuel = 100000000                      # instructions per pump (not with fuel = "unlimited")
 memory = 64                                # MiB of linear memory
-module_mib = 8                             # MiB compile-time .wasm size budget (warn-only on `oxi build`, OXS-W0432)
+module_mib = 8                             # MiB compile-time .wasm size budget (warn-only on `oxi build` and `oxi run`, OXS-W0432)
 ```
 
-`[limits]` is strict: unknown keys, a zero, negative, float, oversized (`memory`/`module_mib` > 4095) or wrongly typed value are errors (`OXS-E0430`, exit 2). `module_mib` maps to `@limits(module: N)` on single files; because `oxi check` does not emit `.wasm`, only `oxi build` checks the compiled size against `module_mib` and emits non-blocking `OXS-W0432`. A single file asks with `@limits(...)` on `main` instead; asking in both places is `OXS-E0431` (`check`, `run`, `build`).
+`[limits]` is strict: unknown keys, a zero, negative, float, oversized (`memory`/`module_mib` > 4095) or wrongly typed value are errors (`OXS-E0430`, exit 2). `module_mib` maps to `@limits(module: N)` on single files; because `oxi check` does not emit `.wasm`, only `oxi build` and `oxi run` check the compiled size against `module_mib` and emit non-blocking `OXS-W0432`. A single file asks with `@limits(...)` on `main` instead; asking in both places is `OXS-E0431` (`check`, `run`, `build`).
 
 `--target device|web|server` (on `check`, `build` and `run`) overrides `[package] target`; the default is `device`. A target is a build setting: the checker's diagnostics do not depend on it, `build` writes it into the module's manifest and `run` runs on a host configured for it (`docs/oxiscript/abi.md` 3.6). `check --json` has an additive field `"target"`: the target of `--target`, else the one of the files' project `oxi.toml`, else `"device"`. When the files belong to projects with different targets, `"target"` is the string `"mixed"` and an additive object `"file_targets"` maps each checked file to its target (the value never depends on file order). Schema stays 1. Unknown `oxi.toml` keys (a wrong-case `Target`, a typo) and unknown tables are ignored but reported as `note:` lines (stderr and the JSON `notes` field), never as an error; `[package]` knows `name`, `version`, `edition`, `needs`, `target`; the one other table is `[rust]`.
 
