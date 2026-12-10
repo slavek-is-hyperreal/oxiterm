@@ -705,6 +705,41 @@ impl<H: Heap> Rt<H> {
         }
     }
 
+    /// Allocate a zeroed runtime-internal buffer (used by the lazy async scheduler).
+    /// Reclaims queued/cyclic garbage on initial failure, returning `0` on persistent OOM.
+    pub(crate) fn alloc_internal_buf(&mut self, bytes: u32) -> u32 {
+        let mut p = self.heap.alloc(bytes);
+        if p == 0 && self.q_head != 0 && !self.in_trial && !self.in_drain {
+            self.drain(u32::MAX);
+            p = self.heap.alloc(bytes);
+        }
+        if p == 0 && !self.in_trial && !self.in_drain && !self.in_oom_collect && self.roots.len > 0 {
+            self.in_oom_collect = true;
+            let spent = self.oom_collect(bytes.max(OOM_MIN_TARGET), false, OOM_COLLECT_UNITS);
+            self.in_oom_collect = false;
+            if spent > 0 {
+                self.drain(u32::MAX);
+                p = self.heap.alloc(bytes);
+            }
+        }
+        if p != 0 {
+            #[cfg(debug_assertions)]
+            {
+                self.floor = self.floor.min(p);
+            }
+            self.internal_bytes += u64::from(bytes);
+        }
+        p
+    }
+
+    /// Free a runtime-internal buffer allocated via [`Self::alloc_internal_buf`].
+    pub(crate) fn free_internal_buf(&mut self, ptr: u32, bytes: u32) {
+        if ptr != 0 {
+            self.heap.free(ptr, bytes);
+            self.internal_bytes -= u64::from(bytes);
+        }
+    }
+
     // ---- debug-build live-object tracking (F5) ---------------------------
 
     /// Debug builds keep one bit per 8-byte granule: set while an object is

@@ -245,6 +245,60 @@ done:
 }
 
 #[test]
+fn lazy_spawn_oom_under_tight_memory_traps_out_of_memory() {
+    let ir = r#"oxiir 1
+module "sched_tight_oom"
+
+import @oxi_sched_spawn = "oxi:rt" "oxi_sched_spawn" (fn() -> i32, fn() -> void) -> u64
+
+type Env = closure {}
+
+func @park_poll(%e: ref Env) -> i32 {
+entry:
+  %z: i32 = const 0
+  ret %z
+}
+
+func @noop(%e: ref Env) -> void {
+entry:
+  ret
+}
+
+export func @spawn_n(%n: i32) -> i32 {
+entry:
+  %z: i32 = const 0
+  br loop(%z)
+loop(%i: i32):
+  %more: bool = lt %i, %n
+  br_if %more, body(%i), done()
+body(%bi: i32):
+  %p: fn() -> i32 = closure.new Env @park_poll()
+  %c: fn() -> void = closure.new Env @noop()
+  %pk: u64 = call @oxi_sched_spawn(%p, %c)
+  %one: i32 = const 1
+  %ni: i32 = add %bi, %one
+  br loop(%ni)
+done:
+  ret %n
+}
+"#;
+    let wasm = compile_ir(ir, false);
+    let host = Host::with_options(
+        Limits {
+            max_memory_pages: 2,
+            ..Limits::default()
+        },
+        common::test_host_options(),
+    );
+    let mut rt = host.instantiate(&wasm, Grants::all()).expect("instantiate in 2 pages");
+    let err = rt.call_export("spawn_n", &[Value::I32(1024)]).unwrap_err();
+    match err {
+        Error::Trap(info) => assert_eq!(info.guest_kind, Some(TrapKind::OutOfMemory)),
+        other => panic!("expected OutOfMemory trap, got {other:?}"),
+    }
+}
+
+#[test]
 fn timer_virtual_clock_and_cancel_closure_balance_zero() {
     let ir = r#"oxiir 1
 module "async_timer_e2e"
@@ -699,4 +753,232 @@ fn stub_mode_refuses_async_scheduler() {
     };
     let err = compile(&m, &opts).unwrap_err();
     assert!(err.0.iter().any(|d| d.code == E_CONFIG));
+}
+
+#[test]
+fn non_async_module_has_same_memory_pages_as_pre_a1() {
+    // Baseline measured pre-A1 for a minimal linked `oxiscript-rc` module: 2 pages (128 KiB:
+    // 64 KiB shadow stack + runtime static data + initial heap remainder).
+    const PRE_A1_MIN_PAGES: usize = 2;
+
+    let plain_ir = r#"oxiir 1
+module "plain_non_async"
+
+import @log_write = "host:log@1" "write" (i32, u8, str) -> void
+data @msg = "hello"
+
+func @main(%log: i32) -> void {
+entry:
+  %lvl: u8 = const 2
+  %s: str = str.const @msg
+  call @log_write(%log, %lvl, %s)
+  ret
+}
+"#;
+    let plain_wasm = compile_ir(plain_ir, false);
+    let (mut plain_rt, plain_sink, _) = runtime_with_timer(&plain_wasm, VirtualClock::new(0));
+    assert_eq!(plain_rt.memory_pages(), PRE_A1_MIN_PAGES);
+    assert_eq!(
+        plain_sink.lines().into_iter().map(|l| l.msg).collect::<Vec<_>>(),
+        vec!["hello"]
+    );
+    assert_eq!(plain_rt.deinit().unwrap(), 0);
+
+    // A module that imports `oxi_sched_spawn` but never spawns pays the exact same 2 pages.
+    let unspawned_async_ir = r#"oxiir 1
+module "unspawned_async"
+
+import @log_write = "host:log@1" "write" (i32, u8, str) -> void
+import @oxi_sched_spawn = "oxi:rt" "oxi_sched_spawn" (fn() -> i32, fn() -> void) -> u64
+
+type Env = closure {}
+data @msg = "idle"
+
+func @poll(%e: ref Env) -> i32 {
+entry:
+  %z: i32 = const 1
+  ret %z
+}
+
+func @cancel(%e: ref Env) -> void {
+entry:
+  ret
+}
+
+export func @unused_spawn() -> u64 {
+entry:
+  %p: fn() -> i32 = closure.new Env @poll()
+  %c: fn() -> void = closure.new Env @cancel()
+  %pk: u64 = call @oxi_sched_spawn(%p, %c)
+  ret %pk
+}
+
+func @main(%log: i32) -> void {
+entry:
+  %lvl: u8 = const 2
+  %s: str = str.const @msg
+  call @log_write(%log, %lvl, %s)
+  ret
+}
+"#;
+    let unspawned_wasm = compile_ir(unspawned_async_ir, false);
+    let (mut idle_rt, idle_sink, _) = runtime_with_timer(&unspawned_wasm, VirtualClock::new(0));
+    assert_eq!(idle_rt.memory_pages(), PRE_A1_MIN_PAGES);
+    assert_eq!(
+        idle_sink.lines().into_iter().map(|l| l.msg).collect::<Vec<_>>(),
+        vec!["idle"]
+    );
+    assert_eq!(idle_rt.deinit().unwrap(), 0);
+}
+
+#[test]
+fn lazy_spawn_and_deinit_leak_free_in_debug_runtime() {
+    let ir = r#"oxiir 1
+module "lazy_spawn_deinit"
+
+import @timer_sleep = "host:timer@1" "sleep_begin" (i32, u32, fn(i32, i32, i32) -> void) -> (i32, i32)
+import @timer_cancel = "host:timer@1" "op_cancel" (i32, i32) -> i32
+import @oxi_sched_spawn = "oxi:rt" "oxi_sched_spawn" (fn() -> i32, fn() -> void) -> u64
+import @oxi_sched_wake = "oxi:rt" "oxi_sched_wake" (u32, u32) -> void
+import @oxi_sched_cur_id = "oxi:rt" "oxi_sched_cur_id" () -> u32
+import @oxi_sched_cur_gen = "oxi:rt" "oxi_sched_cur_gen" () -> u32
+import @oxi_sched_live_tasks = "oxi:rt" "oxi_sched_live_tasks" () -> u32
+
+type OpCell #acyclic = struct { done: bool, status: i32, value: i32, wid: u32, wgen: u32 }
+type DoneEnv #acyclic = closure { cell: ref OpCell }
+type Frame = struct { armed: bool, op: i32, cell: ref OpCell? }
+type PollEnv = closure { f: ref Frame }
+
+global @timer_cap: i32 = 0
+
+func @op_done(%env: ref DoneEnv, %op: i32, %status: i32, %value: i32) -> void {
+entry:
+  %c: ref OpCell = getfield DoneEnv.cell %env
+  setfield OpCell.status %c, %status
+  setfield OpCell.value %c, %value
+  %t: bool = const true
+  setfield OpCell.done %c, %t
+  %id: u32 = getfield OpCell.wid %c
+  %gen: u32 = getfield OpCell.wgen %c
+  call @oxi_sched_wake(%id, %gen)
+  ret
+}
+
+func @task_poll(%env: ref PollEnv) -> i32 {
+entry:
+  %f: ref Frame = getfield PollEnv.f %env
+  %armed: bool = getfield Frame.armed %f
+  br_if %armed, check(), arm()
+arm:
+  %cell: ref OpCell = alloc OpCell
+  retain %cell
+  %cb: fn(i32, i32, i32) -> void = closure.new DoneEnv @op_done(%cell)
+  %tc: i32 = global.get @timer_cap
+  %d: u32 = const 500
+  %bs: i32, %op: i32 = call @timer_sleep(%tc, %d, %cb)
+  setfield Frame.op %f, %op
+  %oc: ref OpCell? = opt %cell
+  setfield Frame.cell %f, %oc
+  %tr: bool = const true
+  setfield Frame.armed %f, %tr
+  br check()
+check:
+  %cc: ref OpCell? = getfield Frame.cell %f
+  %c: ref OpCell = unopt %cc
+  %done: bool = getfield OpCell.done %c
+  br_if %done, fin(), park()
+park:
+  %wid: u32 = call @oxi_sched_cur_id()
+  %wgen: u32 = call @oxi_sched_cur_gen()
+  setfield OpCell.wid %c, %wid
+  setfield OpCell.wgen %c, %wgen
+  %p0: i32 = const 0
+  ret %p0
+fin:
+  %nul: ref OpCell? = null
+  setfield Frame.cell %f, %nul
+  %p1: i32 = const 1
+  ret %p1
+}
+
+func @task_cancel(%env: ref PollEnv) -> void {
+entry:
+  %f: ref Frame = getfield PollEnv.f %env
+  %cc: ref OpCell? = getfield Frame.cell %f
+  %is_n: bool = is_null %cc
+  br_if %is_n, out(), cancel_op()
+cancel_op:
+  %op: i32 = getfield Frame.op %f
+  %tc: i32 = global.get @timer_cap
+  %st: i32 = call @timer_cancel(%tc, %op)
+  %nul: ref OpCell? = null
+  setfield Frame.cell %f, %nul
+  br out()
+out:
+  ret
+}
+
+export func @spawn_batch(%n: i32) -> u32 {
+entry:
+  %z: i32 = const 0
+  br loop(%z)
+loop(%i: i32):
+  %more: bool = lt %i, %n
+  br_if %more, body(%i), done()
+body(%bi: i32):
+  %nul: ref OpCell? = null
+  %f: ref Frame = alloc Frame
+  %fls: bool = const false
+  %z0: i32 = const 0
+  setfield.init Frame.armed %f, %fls
+  setfield.init Frame.op %f, %z0
+  setfield.init Frame.cell %f, %nul
+  retain %f
+  %p: fn() -> i32 = closure.new PollEnv @task_poll(%f)
+  %c: fn() -> void = closure.new PollEnv @task_cancel(%f)
+  %pk: u64 = call @oxi_sched_spawn(%p, %c)
+  %one: i32 = const 1
+  %ni: i32 = add %bi, %one
+  br loop(%ni)
+done:
+  %live: u32 = call @oxi_sched_live_tasks()
+  ret %live
+}
+
+func @main(%timer: i32) -> void {
+entry:
+  global.set @timer_cap, %timer
+  ret
+}
+"#;
+
+    let check = |debug_rt: bool| {
+        let wasm = compile_ir(ir, debug_rt);
+        let clock = VirtualClock::new(0);
+        let (mut rt, _, ctrl) = runtime_with_timer(&wasm, clock);
+        // Before any spawn, 0 pending timers and lazy scheduler is unallocated.
+        assert_eq!(ctrl.pending_count(), 0);
+        // Spawn 20 tasks (forces lazy alloc 16 + grow to 32), all park on timers.
+        assert_eq!(
+            rt.call_export("spawn_batch", &[Value::I32(20)]).unwrap(),
+            vec![Value::I32(20)]
+        );
+        assert_eq!(ctrl.pending_count(), 20);
+        // Teardown cancels all 20 parked tasks, cancels their timers, releases all closures,
+        // and frees the scheduler buffer cleanly with zero live objects.
+        assert_eq!(rt.deinit().unwrap(), 0);
+        assert_eq!(ctrl.pending_count(), 0);
+
+        // Restarting after deinit works identically and stays leak-free.
+        rt.restart().unwrap();
+        assert_eq!(
+            rt.call_export("spawn_batch", &[Value::I32(4)]).unwrap(),
+            vec![Value::I32(4)]
+        );
+        assert_eq!(rt.deinit().unwrap(), 0);
+    };
+
+    check(false);
+    #[cfg(feature = "debug-runtime")]
+    check(true);
 }

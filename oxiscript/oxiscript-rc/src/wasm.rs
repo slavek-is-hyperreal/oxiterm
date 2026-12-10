@@ -698,7 +698,7 @@ pub extern "C" fn oxi_sched_wake(id: u32, gen: u32) {
 
 #[no_mangle]
 pub extern "C" fn oxi_sched_cancel(id: u32, gen: u32) {
-    let plan = rt().sched.begin_cancel(id, gen);
+    let plan = rt().sched_begin_cancel(id, gen);
     if let Some(plan) = plan {
         if plan.invoke_cancel != 0 {
             call_cancel_closure(plan.invoke_cancel);
@@ -731,12 +731,12 @@ pub extern "C" fn oxi_sched_ready_count() -> u32 {
 pub extern "C" fn oxi_sched_drain() -> u32 {
     let mut polls = 0u32;
     while polls < crate::sched::MAX_POLLS_PER_TURN {
-        let Some((id, gen, poll_ptr)) = rt().sched.next_poll() else {
+        let Some((id, gen, poll_ptr)) = rt().sched_next_poll() else {
             break;
         };
         let done = call_poll_closure(poll_ptr) != 0;
         polls += 1;
-        if let Some(plan) = rt().sched.finish_poll(id, gen, done) {
+        if let Some(plan) = rt().sched_finish_poll(id, gen, done) {
             if plan.invoke_cancel != 0 {
                 call_cancel_closure(plan.invoke_cancel);
             }
@@ -748,8 +748,8 @@ pub extern "C" fn oxi_sched_drain() -> u32 {
 
 #[no_mangle]
 pub extern "C" fn oxi_sched_deinit() {
-    rt().sched.begin_deinit();
-    while let Some(plan) = rt().sched.next_deinit_task() {
+    rt().sched_begin_deinit();
+    while let Some(plan) = rt().sched_next_deinit_task() {
         if plan.invoke_cancel != 0 {
             call_cancel_closure(plan.invoke_cancel);
         }

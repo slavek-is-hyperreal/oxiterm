@@ -12,15 +12,17 @@ Out of scope for A1 (kept untouched for steps A2–A4):
 ## 1. What Was Built
 
 ### 1.1 Guest Task Scheduler (`oxiscript-rc`)
-* Added [oxiscript/oxiscript-rc/src/sched.rs](../../oxiscript/oxiscript-rc/src/sched.rs) (`#![no_std]`, zero heap allocations) embedded into `Rt`:
-  * Fixed slot table (`MAX_TASKS = 1024`, mirrored in `oxiscript_abi::exports::MAX_ASYNC_TASKS`) with `gen: u32 >= 1` per slot (incremented skipping `0` whenever a slot retires).
+* Added [oxiscript/oxiscript-rc/src/sched.rs](../../oxiscript/oxiscript-rc/src/sched.rs) (`#![no_std]`, zero `.data` static cost) embedded into `Rt`:
+  * **Lazy & growable backing buffer:** `Sched::new()` initialises all fields to zero (`0` bytes in `.data`, `0` heap allocations until the first `oxi_sched_spawn`), preserving pre-A1 linear-memory page counts (`2` pages for plain modules; `<= 8` pages for the 8.N bridge) and keeping plain modules `< 200 KB`.
+  * On the first `oxi_sched_spawn`, `Rt` allocates one contiguous 8-aligned block via `Heap::alloc` starting at `INITIAL_CAP = 16` (`16 * 22 = 352` bytes) and doubles capacity on demand (`16 -> 32 -> 64 -> 128 -> 256 -> 512 -> 1024`) up to `MAX_TASKS = 1024` (`oxiscript_abi::exports::MAX_ASYNC_TASKS`), linearising the circular FIFO ready queue across growth and freeing the old block. On allocation failure, `Rt::alloc_internal_buf` drains/collects once and traps cleanly with `T_OOM` (`TrapKind::OutOfMemory`, spec section 12), leaving existing tasks intact.
+  * Each slot is 16 bytes (`flags`, `gen: u32 >= 1`, `poll`, `cancel`) with `gen` incremented skipping `0` whenever a slot retires.
   * FIFO circular ready ring draining at most `MAX_POLLS_PER_TURN = 64` polls per `oxi_sched_drain()` call (`oxiscript_abi::exports::MAX_POLLS_PER_TURN`).
   * Slot states: `FREE`, `WAITING`, `QUEUED`, `POLLING` plus `wake_pending` (self-wake during `POLLING`) and `cancel_requested` (deferred self-cancel during `POLLING`).
-  * `oxi_sched_spawn(poll: u32, cancel: u32) -> u64`: traps `T_NULL` on `poll == 0` or `T_OOM` (`TrapKind::OutOfMemory`) when all 1,024 slots are live; packs `(u64::from(gen) << 32) | u64::from(id)`. Consumes one reference each to `poll` and `cancel`.
-  * `oxi_sched_wake(id, gen)`: silent no-op for out-of-range `id`, `FREE` slots, mismatched `gen`, or during `deinit`; idempotent if already `QUEUED`; sets `wake_pending` if `POLLING`.
+  * `oxi_sched_spawn(poll: u32, cancel: u32) -> u64`: traps `T_NULL` on `poll == 0` or `T_OOM` (`TrapKind::OutOfMemory`) when all 1,024 slots are live or allocation fails; packs `(u64::from(gen) << 32) | u64::from(id)`. Consumes one reference each to `poll` and `cancel`.
+  * `oxi_sched_wake(id, gen)`: silent no-op for out-of-range `id`, `FREE` slots, mismatched `gen`, unallocated scheduler, or during `deinit`; idempotent if already `QUEUED`; sets `wake_pending` if `POLLING`.
   * `oxi_sched_cancel(id, gen)`: removes queued tasks from the FIFO ring (preserving remaining FIFO order), retires waiting/queued slots synchronously, calls the `cancel` closure at most once outside `&mut Rt` borrows, and releases both `poll` and `cancel`. If called while `POLLING`, marks `cancel_requested` and performs retirement when `poll` returns.
   * `oxi_sched_cur_id() -> u32`, `oxi_sched_cur_gen() -> u32`, `oxi_sched_live_tasks() -> u32`, `oxi_sched_ready_count() -> u32`.
-  * `oxi_sched_deinit()`: retires all live tasks on shutdown, invokes each task's `cancel` closure (so active host ops such as `host:timer` are cancelled), and releases all task closures.
+  * `oxi_sched_deinit()`: retires all live tasks on shutdown, invokes each task's `cancel` closure (so active host ops such as `host:timer` are cancelled), releases all task closures, and frees the scheduler backing block back to the runtime heap (`STAT_INTERNAL_BYTES` / `live_blocks()` return to `0`).
 * Exposed in [oxiscript/oxiscript-rc/src/wasm.rs](../../oxiscript/oxiscript-rc/src/wasm.rs) with `call_poll_closure` / `call_cancel_closure` reading ABI `CLOSURE_OFF_FN = 0`, checking `idx != 0` (else `T_NULL`), and invoking via Wasm `call_indirect` while no `&mut Rt` borrow is held.
 
 ### 1.2 OxiIR API Contract for Step A3 (`oxiscript-ir`)
