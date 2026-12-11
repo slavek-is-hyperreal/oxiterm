@@ -143,7 +143,12 @@ fn median_f(v: &mut [f64]) -> f64 {
 
 /// Compile the `OxiScript` source `reps` times; returns the wasm and the compile times (ms).
 pub fn compile_oxs(id: &str, reps: usize) -> Result<(Vec<u8>, Vec<f64>), String> {
+    compile_oxs_opts(id, reps, false)
+}
+
+fn compile_oxs_opts(id: &str, reps: usize, instrument_fuel: bool) -> Result<(Vec<u8>, Vec<f64>), String> {
     let src = workloads::oxs_source(id);
+    let opts = oxiscript_lower::Options { instrument_fuel, ..oxiscript_lower::Options::default() };
     let mut wasm = Vec::new();
     let mut times = Vec::new();
     for _ in 0..reps {
@@ -152,9 +157,9 @@ pub fn compile_oxs(id: &str, reps: usize) -> Result<(Vec<u8>, Vec<f64>), String>
             // a lib workload imports the std-preview port exactly as it ships (`import ... from "./<port>"`)
             let psrc = workloads::port_source(port);
             let mut loader = oxiscript_check::MapLoader([(port.to_string(), psrc)].into_iter().collect());
-            oxiscript_lower::compile_program("main", &src, &mut loader, &[], &oxiscript_lower::Options::default()).map(|o| o.wasm)
+            oxiscript_lower::compile_program("main", &src, &mut loader, &[], &opts).map(|o| o.wasm)
         } else {
-            oxiscript_lower::compile_source(&src, &[], &oxiscript_lower::Options::default())
+            oxiscript_lower::compile_source(&src, &[], &opts)
         }
         .map_err(|e| format!("{id}: compile failed:\n{e}"))?;
         times.push(t.elapsed().as_secs_f64() * 1e3);
@@ -359,6 +364,7 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
         emit(json!({ "kind": "artifact", "benchmark": w.id, "engine": "js-node", "artifact": "source", "artifact_bytes": js, "compile_note": "no ahead-of-time step; V8 compiles at load" }))?;
         let mut w2c2_bins = [None, None, None];
         if let Ok(tc) = &w2c2_tc {
+            let mut wasm_fuel: Option<Vec<u8>> = None;
             for (k, e) in [Engine::W2c2, Engine::W2c2Fuel, Engine::W2c2Unchecked].into_iter().enumerate() {
                 if !engines.contains(&e) {
                     continue;
@@ -368,7 +374,15 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
                     fuel: e == Engine::W2c2Fuel,
                     ..oxiscript_native::BuildOptions::default()
                 };
-                let exe = oxiscript_native::build_exe(tc, &wasm, &o).map_err(|er| format!("{}: {er}", w.id))?;
+                let input_wasm = if o.fuel {
+                    if wasm_fuel.is_none() {
+                        wasm_fuel = Some(compile_oxs_opts(w.id, 1, true)?.0);
+                    }
+                    wasm_fuel.as_deref().unwrap()
+                } else {
+                    &wasm
+                };
+                let exe = oxiscript_native::build_exe(tc, input_wasm, &o).map_err(|er| format!("{}: {er}", w.id))?;
                 let lto = if o.lto { " -flto" } else { "" };
                 let fuel_note = if o.fuel { "fuel: on (D-48 instrumented)" } else { "fuel: off (uninstrumented)" };
                 let compile_note = format!("w2c2 -f {} + cc -O{}{lto} -ffp-contract=off + link ({fuel_note}), one build (time recorded at the original build when cached); the same .wasm as wasmi; the executable includes the Rust host library (debug or release as built), so its size is not the program size", o.split, o.opt);

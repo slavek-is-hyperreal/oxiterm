@@ -96,7 +96,7 @@ fn prog(seed: u64) -> String {
 fn probe_p2b_native_generated_class_graphs() {
     let Some(tc) = toolchain() else { return };
     let count: u64 = std::env::var("OXI_BA_NATIVE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
-    let opts = oxiscript_lower::Options { opt_level: 1, ..oxiscript_lower::Options::default() };
+    let opts = oxiscript_lower::Options { opt_level: 1, instrument_fuel: true, ..oxiscript_lower::Options::default() };
     let script = Script { calls: [0, 1, 3, 20].iter().map(|&a| Call { name: "f".into(), args: vec![Arg::i32(a)] }).collect(), ..Script::default() };
     for seed in 0..count {
         let src = prog(seed * 7919 + 17);

@@ -45,7 +45,15 @@ fn opts(cache: &Path) -> BuildOptions {
 }
 
 fn compile(src: &str) -> Vec<u8> {
-    oxiscript_lower::compile_source(src, &oxiscript_native_host::provided_interfaces(), &oxiscript_lower::Options::default()).unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"))
+    oxiscript_lower::compile_source(
+        src,
+        &oxiscript_native_host::provided_interfaces(),
+        &oxiscript_lower::Options {
+            instrument_fuel: true,
+            ..oxiscript_lower::Options::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"))
 }
 
 /// A built executable in its own cache directory, removed when the value is dropped.
@@ -567,7 +575,16 @@ fn probe_where_native_metering_cost_goes() {
     for id in ["awfy_richards", "awfy_towers", "awfy_permute", "awfy_deltablue", "awfy_queens", "awfy_mandelbrot", "awfy_sieve"] {
         let Ok(src) = std::fs::read_to_string(root.join(id).join("main.oxs")) else { continue };
         for opt in [0u8, 1] {
-            let wasm = oxiscript_lower::compile_source(&src, &oxiscript_native_host::provided_interfaces(), &oxiscript_lower::Options { opt_level: opt, ..oxiscript_lower::Options::default() }).unwrap_or_else(|e| panic!("{id}: {e}"));
+            let wasm = oxiscript_lower::compile_source(
+                &src,
+                &oxiscript_native_host::provided_interfaces(),
+                &oxiscript_lower::Options {
+                    opt_level: opt,
+                    instrument_fuel: true,
+                    ..oxiscript_lower::Options::default()
+                },
+            )
+            .unwrap_or_else(|e| panic!("{id}: {e}"));
             let plain = oxiscript_wasm::meter::strip(&wasm).unwrap();
             let (imported, sh, callees, entry) = shapes(&plain);
             let is_leaf = |k: usize| !sh[k].1 && sh[k].2 == 0 && sh[k].3 == 0 && sh[k].4 == 0;

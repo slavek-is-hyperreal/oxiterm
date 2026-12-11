@@ -37,7 +37,15 @@ fn interfaces() -> Vec<oxiscript_abi::idl::Interface> {
 }
 
 fn compile(src: &str) -> Result<Vec<u8>, String> {
-    oxiscript_lower::compile_source(src, &interfaces(), &oxiscript_lower::Options::default()).map_err(|e| e.to_string())
+    oxiscript_lower::compile_source(
+        src,
+        &interfaces(),
+        &oxiscript_lower::Options {
+            instrument_fuel: true,
+            ..oxiscript_lower::Options::default()
+        },
+    )
+    .map_err(|e| e.to_string())
 }
 
 fn build(tc: &Toolchain, wasm: &[u8]) -> Result<NativeExe, String> {
@@ -489,7 +497,15 @@ fn oxiperf_workloads_run_identically() {
     let sizes = [("awfy_mandelbrot", 50), ("awfy_sieve", 10), ("sort", 500), ("map_set", 200), ("string_template", 100), ("json_tokenize", 50), ("tree", 6), ("matmul", 12)];
     for (id, n) in sizes {
         let src = std::fs::read_to_string(root.join(id).join("main.oxs")).unwrap();
-        let wasm = oxiscript_lower::compile_source(&src, &[], &oxiscript_lower::Options::default()).unwrap_or_else(|e| panic!("{id}: {e}"));
+        let wasm = oxiscript_lower::compile_source(
+            &src,
+            &[],
+            &oxiscript_lower::Options {
+                instrument_fuel: true,
+                ..oxiscript_lower::Options::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("{id}: {e}"));
         let exe = build(&tc, &wasm).unwrap_or_else(|e| panic!("{id}: {e}"));
         // cost table v2 (BA-2b2-05) charges `local.set`/`local.tee`/`drop`/`nop`: these sizes need more than the
         // default 10M units, so the comparison runs with 50M (both engines, same budget)

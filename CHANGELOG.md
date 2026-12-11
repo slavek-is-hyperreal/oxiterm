@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### OxiScript
+- **Interpreter (`wasmi`) 2x slowdown regression from 0.0.75 fixed (`0.0.76`, D-48/D-54):** since 8.2b part 2 (`0.0.75`), `oxiscript_lower::Options::default().instrument_fuel` and `oxiscript_wasm::CompileOptions::default().instrument_fuel` defaulted to `true`, so modules run by `wasmi` (`oxi run`, `oxi test`, playground, OxiUI page scripts, `oxiscript-runtime` embedders) executed D-48 `oxi_budget`/`oxi_depth` instrumentation in every basic block on top of `wasmi`'s own fuel counter (locally 2.09x slower: Havlak 14 s -> 29 s; on GitHub `wasmi/node` 26x -> 53x; the unmetered `wasmi-nofuel` row was also 2x slower because the overhead sat in the module itself). `instrument_fuel` now defaults to `false` across `oxiscript-wasm` and `oxiscript-lower`: interpreter hosts count fuel and call depth using `wasmi`'s own engine mechanisms as in 0.0.70 (preserving `Housekeeping` and `@limits`), while in-module metering (`meter`) is enabled explicitly only for native `fuel: on` (`oxi-native --fuel-mode on`, `BuildOptions::hosting()`, `oxiperf`'s `oxiscript-w2c2-fuel`, and D-48 parity tests); `oxiscript-runtime` still honours `oxi_budget` when an explicitly metered module is supplied. Per owner decision D-48/D-54, cross-engine fuel alignment uses per-target calibration rather than running the native meter inside the interpreter. Updated `docs/oxiscript/abi.md` 3.1/3.7 and `docs/stages/8.2b/implementation-slice2.md`.
+
 ## OxiScript 0.0.75 — 2026-12-10 (owner release; 10,060 counted lines since 0.0.70)
 
 ### OxiScript

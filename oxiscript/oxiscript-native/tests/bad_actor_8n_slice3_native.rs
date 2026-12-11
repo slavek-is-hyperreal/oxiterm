@@ -35,6 +35,7 @@ fn compile(src: &str) -> Vec<u8> {
         &oxiscript_lower::Options {
             runtime: oxiscript_wasm::RuntimeMode::Linked,
             rust: oxiscript_check::RustPolicy::allow(CRATES.iter().copied()),
+            instrument_fuel: true,
             ..oxiscript_lower::Options::default()
         },
     )
