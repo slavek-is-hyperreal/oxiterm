@@ -204,7 +204,9 @@ pub struct CompileOptions {
     /// `None` writes nothing, so the manifest of a program without a request is unchanged.
     pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
     /// Instrument generated Wasm basic blocks with in-module fuel accounting (`oxi_budget`,
-    /// stage 8.2b part 2, D-48). Default `true`.
+    /// `oxi_depth`, `oxi_unlimited`, stage 8.2b part 2, D-48). Default `false` (interpreter
+    /// hosts use `wasmi`'s native fuel counter directly; `oxi-native --fuel-mode on`,
+    /// `BuildOptions::hosting()`, and D-48 parity tests enable it explicitly).
     pub instrument_fuel: bool,
 }
 
@@ -234,7 +236,7 @@ impl Default for CompileOptions {
             rust_crates: Vec::new(),
             custom_runtime: None,
             limits: None,
-            instrument_fuel: true,
+            instrument_fuel: false,
         }
     }
 }

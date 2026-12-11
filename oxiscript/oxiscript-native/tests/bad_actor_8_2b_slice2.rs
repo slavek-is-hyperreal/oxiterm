@@ -44,7 +44,15 @@ fn opts(cache: &Path) -> BuildOptions {
 }
 
 fn compile(src: &str) -> Vec<u8> {
-    oxiscript_lower::compile_source(src, &oxiscript_native_host::provided_interfaces(), &oxiscript_lower::Options::default()).unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"))
+    oxiscript_lower::compile_source(
+        src,
+        &oxiscript_native_host::provided_interfaces(),
+        &oxiscript_lower::Options {
+            instrument_fuel: true,
+            ..oxiscript_lower::Options::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"))
 }
 
 /// A built executable in its own cache directory, removed when the value is dropped.
@@ -519,7 +527,18 @@ fn probe_static_metering_overhead() {
         let wasm = if let Some(port) = id.strip_prefix("lib_") {
             let Ok(psrc) = std::fs::read_to_string(std_prev.join(port).join(format!("{port}.oxs"))) else { continue };
             let mut loader = oxiscript_check::MapLoader([(port.to_string(), psrc)].into_iter().collect());
-            oxiscript_lower::compile_program("main", &src, &mut loader, &oxiscript_native_host::provided_interfaces(), &oxiscript_lower::Options::default()).unwrap().wasm
+            oxiscript_lower::compile_program(
+                "main",
+                &src,
+                &mut loader,
+                &oxiscript_native_host::provided_interfaces(),
+                &oxiscript_lower::Options {
+                    instrument_fuel: true,
+                    ..oxiscript_lower::Options::default()
+                },
+            )
+            .unwrap()
+            .wasm
         } else {
             compile(&src)
         };
