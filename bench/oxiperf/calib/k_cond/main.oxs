@@ -1,0 +1,19 @@
+// OxiPerf calibration kernel: short-circuit conditions and if/else chains (booleans as values, selects).
+@host export function run(n: i32): u32 {
+  let hits: u32 = 0u32;
+  for (let i = 0; i < n; i++) {
+    const a = i % 7;
+    const b = i % 11;
+    const c = i % 13;
+    const both = a < 3 && b > 4;
+    const either = a === 0 || (b === 3 && c > 6);
+    if (both && !either) {
+      hits = hits + 1u32;
+    } else if (either) {
+      hits = hits + 2u32;
+    } else {
+      hits = hits + 3u32;
+    }
+  }
+  return hits;
+}

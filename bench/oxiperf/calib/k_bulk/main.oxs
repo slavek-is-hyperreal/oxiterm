@@ -1,0 +1,15 @@
+// OxiPerf calibration kernel: bulk copies (array clone/concat/slice go through memory.copy).
+@host export function run(n: i32): u32 {
+  let a: i32[] = [];
+  for (let i = 0; i < 4096; i++) {
+    a.push(i);
+  }
+  let s: i32 = 0;
+  for (let r = 0; r < n; r++) {
+    const b = a.clone();
+    const c = b.concat(a);
+    const d = c.slice(100, 6000);
+    s = s + d[r % 100] + d.length;
+  }
+  return s as u32;
+}

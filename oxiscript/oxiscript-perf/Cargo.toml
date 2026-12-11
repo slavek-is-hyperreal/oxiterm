@@ -20,6 +20,8 @@ wasmtime = ["dep:wasmtime"]
 oxiscript-abi = { path = "../oxiscript-abi" }
 oxiscript-check = { path = "../oxiscript-check" }
 oxiscript-lower = { path = "../oxiscript-lower" }
+# the cost table version the calibration report is pinned to
+oxiscript-wasm = { path = "../oxiscript-wasm" }
 # `bench-unmetered`: the measurement-only engine row `oxiscript-wasmi-nofuel` (D-50). OxiPerf is the only crate
 # that may enable it (oxiscript-runtime/tests/bad_actor_nofuel.rs checks the workspace).
 oxiscript-runtime = { path = "../oxiscript-runtime", features = ["bench-unmetered"] }

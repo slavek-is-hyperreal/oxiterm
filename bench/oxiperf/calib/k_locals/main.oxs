@@ -1,0 +1,26 @@
+// OxiPerf calibration kernel: a small function with many locals, called often (locals are zeroed per call).
+function mix(a: i32, b: i32): i32 {
+  const c = a + b;
+  const d = a - b;
+  const e = c * 3;
+  const f = d * 5;
+  const g = e ^ f;
+  const h = g + c;
+  const i = h - d;
+  const j = i ^ e;
+  const k = j + f;
+  const l = k - g;
+  const m = l ^ h;
+  const o = m + i;
+  const p = o - j;
+  const q = p ^ k;
+  return q + l + m;
+}
+
+@host export function run(n: i32): u32 {
+  let s: i32 = 1;
+  for (let i = 0; i < n; i++) {
+    s = mix(s, i) % 65521;
+  }
+  return (s & 65535) as u32;
+}
