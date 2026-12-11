@@ -269,8 +269,6 @@ impl<'a> Checker<'a> {
     fn reserved_fn(&mut self, f: &'a FnDecl) {
         let kw = if f.mods.kernel {
             Some("kernel")
-        } else if f.mods.is_async {
-            Some("async")
         } else if !f.contracts.is_empty() {
             Some("requires")
         } else if f.params.iter().any(|p| p.mode == ParamMode::Inout) {
@@ -668,7 +666,7 @@ impl<'a> Checker<'a> {
                 self.aliases.insert(d, ERROR);
             }
             DefKind::Fn | DefKind::Method | DefKind::Ctor | DefKind::Law => {
-                self.fns.insert(d, FnSig { params: vec![], ret: ERROR, tparams, mutating: false, is_static: false, private: false });
+                self.fns.insert(d, FnSig { params: vec![], ret: ERROR, is_async: false, tparams, mutating: false, is_static: false, private: false });
             }
             DefKind::Global => {
                 self.globals.insert(d, GlobalSig { ty: ERROR, mutable: false });
@@ -995,11 +993,12 @@ impl<'a> Checker<'a> {
                     })
                     .collect();
                 let r = m.ret.as_ref().map_or(VOID, |t| s.lower_type(t));
+                let r = if m.mods.is_async && r != ERROR { s.pending_of(r) } else { r };
                 s.scopes.pop();
                 if !names.insert(m.name.name.clone()) {
                     s.err("OXS-E0301", m.name.span, &[("name", &m.name.name)]);
                 } else {
-                    methods.push(IfaceMethod { name: m.name.name.clone(), params: ps, ret: r, tparams: own });
+                    methods.push(IfaceMethod { name: m.name.name.clone(), params: ps, ret: r, is_async: m.mods.is_async, tparams: own });
                 }
             }
             let mut extends: Vec<Ty> = Vec::new();
@@ -1026,7 +1025,7 @@ impl<'a> Checker<'a> {
                             names.insert(m.name.clone());
                             let ps: Vec<Ty> = m.params.iter().map(|p| s.tys.subst(*p, &map)).collect();
                             let r = s.tys.subst(m.ret, &map);
-                            methods.push(IfaceMethod { name: m.name, params: ps, ret: r, tparams: m.tparams });
+                            methods.push(IfaceMethod { name: m.name, params: ps, ret: r, is_async: m.is_async, tparams: m.tparams });
                         }
                         continue;
                     }
@@ -1070,6 +1069,9 @@ impl<'a> Checker<'a> {
                         }
                         if ty == VOID || ty == NEVER {
                             s.err("OXS-E0115", f.ty.span, &[("detail", "a field cannot have type `void` or `never`")]);
+                        }
+                        if s.escapes_ty(ty) {
+                            s.err("OXS-E0804", f.ty.span, &[("detail", "a field cannot hold a `Pending`, `Task` or scope handle: they are consumed exactly once and must stay in local variables")]);
                         }
                         if !is_class && f.is_static {
                             s.err("OXS-E0123", f.name.span, &[("detail", "static fields are only allowed in classes")]);
@@ -1264,6 +1266,9 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 let ty = s.lower_type(&f.ty);
+                if s.escapes_ty(ty) {
+                    s.err("OXS-E0804", f.ty.span, &[("detail", "a field cannot hold a `Pending`, `Task` or scope handle: they are consumed exactly once and must stay in local variables")]);
+                }
                 field_names.insert(f.name.name.clone());
                 fields.push(FieldInfo {
                     name: f.name.name.clone(),
@@ -1523,9 +1528,12 @@ impl<'a> Checker<'a> {
                 ERROR
             };
             let _ = record;
+            let is_async = decl.mods.is_async && !is_ctor;
+            let ret = if is_async && ret != ERROR { s.pending_of(ret) } else { ret };
             FnSig {
                 params,
                 ret,
+                is_async,
                 tparams: all,
                 mutating: decl.mods.mutating,
                 is_static: decl.mods.is_static,
@@ -1666,6 +1674,11 @@ impl<'a> Checker<'a> {
         let info = self.defs[d.0 as usize].info.clone();
         let name = info.name.clone();
         let host = self.is_host_fn(d);
+        let body_ret = self.body_ret_of(&sig);
+        if host && sig.is_async && body_ret != VOID && body_ret != ERROR {
+            let ty = self.show(body_ret);
+            self.err("OXS-E0801", info.span, &[("name", &name), ("ty", &ty)]);
+        }
         let strs = sig
             .params
             .iter()
@@ -1690,8 +1703,8 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
-            if !self.abi_ret_ok(sig.ret) {
-                let s = self.show(sig.ret);
+            if !self.abi_ret_ok(body_ret) && !(sig.is_async && body_ret != VOID) {
+                let s = self.show(body_ret);
                 self.err(
                     "OXS-E0121",
                     info.span,
@@ -1704,7 +1717,7 @@ impl<'a> Checker<'a> {
                 self.err("OXS-E0121", info.span, &[("detail", "`main` must be exported: `export function main(...)`")]);
                 return;
             }
-            if sig.ret != VOID && sig.ret != ERROR {
+            if body_ret != VOID && body_ret != ERROR {
                 self.err("OXS-E0121", info.span, &[("detail", "`main` must return `void`")]);
             }
             for p in &sig.params {

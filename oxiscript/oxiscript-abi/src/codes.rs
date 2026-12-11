@@ -16,7 +16,7 @@
 //!
 //! Numbering ranges for `E`: 0001-0099 lexical and syntax, 0100-0299 types,
 //! 0300-0399 names and modules, 0400-0499 capabilities and host, 0500-0599
-//! profiles, 0900-0999 reserved syntax. `P`: 01xx loops/SIMD, 02xx allocation,
+//! profiles, 0700-0799 lowering, 0800-0899 async (tasks, scopes, isolates, channels), 0900-0999 reserved syntax. `P`: 01xx loops/SIMD, 02xx allocation,
 //! 03xx transfers/GPU.
 //!
 //! File format: records separated by a blank line, one `key value` per line:

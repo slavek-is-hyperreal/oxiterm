@@ -581,9 +581,86 @@ impl Parser<'_> {
                 self.make_update(op, true, e, lo)
             }
             Tk::Reserved
+                if self.cur_text() == "await"
+                    && !matches!(
+                        self.nth(1),
+                        Tk::Semi | Tk::RParen | Tk::Comma | Tk::Dot | Tk::Eof
+                    ) =>
+            {
+                // `await e` (8.4 A2); `await e?` is `(await e)?`
+                self.bump();
+                if !self.enter() {
+                    self.leave();
+                    return self.error_expr();
+                }
+                let mut operand = self.parse_unary();
+                self.leave();
+                if let ExprKind::Try(inner) = &mut operand.kind {
+                    let taken = std::mem::replace(
+                        &mut **inner,
+                        Expr {
+                            id: NodeId(0),
+                            span: Span::DUMMY,
+                            kind: ExprKind::This,
+                        },
+                    );
+                    let aw = self.mk_expr(ExprKind::Await(Box::new(taken)), lo);
+                    return self.mk_expr(ExprKind::Try(Box::new(aw)), lo);
+                }
+                self.mk_expr(ExprKind::Await(Box::new(operand)), lo)
+            }
+            Tk::Reserved
+                if self.cur_text() == "isolate" && self.nth(1) == Tk::Ident =>
+            {
+                // `isolate f(args)` (8.4 proper; parsed here, refused by the checker)
+                self.bump();
+                if !self.enter() {
+                    self.leave();
+                    return self.error_expr();
+                }
+                let call = self.parse_postfix();
+                self.leave();
+                if !matches!(call.kind, ExprKind::Call { .. }) {
+                    self.error(
+                        "OXS-E0001",
+                        call.span,
+                        "`isolate` must be followed by a call of a named function: `isolate producer(tx, 100)`",
+                    );
+                }
+                self.mk_expr(ExprKind::Isolate(Box::new(call)), lo)
+            }
+            Tk::Reserved
+                if self.cur_text() == "async"
+                    && (self.nth(1) == Tk::LParen
+                        || (self.nth(1) == Tk::Ident && self.nth(2) == Tk::FatArrow)) =>
+            {
+                // `async (p: P): R => ...` (8.4 A2)
+                self.bump();
+                let mut e = if self.at(Tk::LParen) {
+                    self.parse_paren_or_arrow()
+                } else {
+                    self.prim_atom()
+                };
+                match &mut e.kind {
+                    ExprKind::Arrow(a) => {
+                        a.is_async = true;
+                        e.span = Span::new(e.span.file, lo, e.span.hi);
+                        e
+                    }
+                    _ => {
+                        self.error(
+                            "OXS-E0001",
+                            e.span,
+                            "`async` here must be followed by an arrow function: `async (x: i32): i32 => ...`",
+                        );
+                        e
+                    }
+                }
+            }
+            Tk::Reserved
                 if matches!(
                     self.cur_text(),
-                    "await" | "typeof" | "delete" | "yield" | "spawn" | "move" | "defer"
+                    "typeof" | "delete" | "yield" | "spawn" | "move" | "defer"
                 ) && !matches!(
                     self.nth(1),
                     Tk::Semi | Tk::RParen | Tk::Comma | Tk::Dot | Tk::Eof
@@ -657,7 +734,14 @@ impl Parser<'_> {
         if !optional {
             self.bump();
         }
-        let name = self.parse_ident("a member name");
+        let name = if self.kind() == Tk::Reserved && self.cur_text() == "spawn" {
+            // `s.spawn(p)`: the one reserved word allowed as a member name (8.4 A2, AS-10)
+            let t = self.bump();
+            let name = self.tok_text(&t).to_string();
+            self.mk_ident(name, mk_span(self.file, t.lo as usize, t.hi as usize))
+        } else {
+            self.parse_ident("a member name")
+        };
         Ok(self.mk_expr(
             ExprKind::Member {
                 obj: Box::new(e),
@@ -1079,6 +1163,7 @@ impl Parser<'_> {
         let body = self.parse_arrow_body();
         self.mk_expr(
             ExprKind::Arrow(ArrowFn {
+                is_async: false,
                 params: vec![param],
                 ret: None,
                 body,
@@ -1116,7 +1201,12 @@ impl Parser<'_> {
             return self.error_expr();
         }
         let body = self.parse_arrow_body();
-        self.mk_expr(ExprKind::Arrow(ArrowFn { params, ret, body }), lo)
+        self.mk_expr(ExprKind::Arrow(ArrowFn {
+                is_async: false,
+                params,
+                ret,
+                body,
+            }), lo)
     }
 
     #[inline(never)]

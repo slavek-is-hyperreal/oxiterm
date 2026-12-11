@@ -39,6 +39,8 @@ impl<'a> Checker<'a> {
         }
         match name {
             "range" => Some(Binding::BuiltinFn(Builtin::Range)),
+            "scope" => Some(Binding::BuiltinFn(Builtin::Scope)),
+            "tryScope" => Some(Binding::BuiltinFn(Builtin::TryScope)),
             _ => None,
         }
     }
@@ -128,11 +130,17 @@ impl<'a> Checker<'a> {
                     self.err("OXS-E0115", t.span, &[("detail", "arrays of `void` or `never` are not allowed")]);
                     return ERROR;
                 }
+                if self.escapes_ty(et) {
+                    self.err("OXS-E0804", t.span, &[("detail", "an array cannot hold `Pending`, `Task` or scope handles: they are consumed exactly once and cannot be stored in a container")]);
+                    return ERROR;
+                }
                 self.tys.array(et)
             }
-            TypeExprKind::Fn { params, ret } => {
+            TypeExprKind::Fn { params, ret, is_async } => {
                 let ps: Vec<Ty> = params.iter().map(|p| self.lower_type_inner(&p.ty, false, None)).collect();
                 let r = self.lower_type_inner(ret, false, None);
+                // `async (P) => R` is the type of a function whose call yields `Pending<R>`
+                let r = if *is_async && r != ERROR { self.pending_of(r) } else { r };
                 self.tys.func(&ps, r)
             }
             TypeExprKind::Lit(_) => {
@@ -443,6 +451,15 @@ impl<'a> Checker<'a> {
         for (n, ps, r) in need {
             match self.find_method_sig(t, &n) {
                 Some((mps, mr, mutating)) => {
+                    let want_async = self.ifaces.get(&idef).and_then(|s| s.methods.iter().find(|m| m.name == n)).is_some_and(|m| m.is_async);
+                    let has_async = self.method_is_async(t, &n);
+                    if want_async != has_async {
+                        return Err(if want_async {
+                            format!("method `{n}` must be declared `async` to satisfy the `async` interface member")
+                        } else {
+                            format!("method `{n}` is `async` but the interface member is not")
+                        });
+                    }
                     if mutating || mps != ps || mr != r {
                         let (a, b) = (
                             format!("({})", ps.iter().map(|x| self.show(*x)).collect::<Vec<_>>().join(", ")),
@@ -460,6 +477,18 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Whether method `name` of the struct/class type `t` is declared `async`.
+    pub fn method_is_async(&mut self, t: Ty, name: &str) -> bool {
+        let TyKind::Adt(d, _) = self.tys.kind(t).clone() else { return false };
+        if !matches!(self.kind_of(d), DefKind::Struct | DefKind::Class) {
+            return false;
+        }
+        self.ensure_record(d);
+        let Some(m) = self.records.get(&d).and_then(|r| r.methods.iter().find(|(n, _)| n == name).map(|(_, m)| *m)) else { return false };
+        self.ensure_fn(m);
+        self.fns.get(&m).is_some_and(|s| s.is_async)
     }
 
     /// Methods of interface `d` applied to `args`, as `(name, param types, ret)`.

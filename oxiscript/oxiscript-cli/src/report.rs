@@ -82,6 +82,12 @@ pub fn applicability(code: &str, fix: &oxiscript_syntax::Fix, alternatives: usiz
     if alternatives > 1 || code == "OXS-E0006" || fix.title == "use `of`" {
         return MAYBE_INCORRECT;
     }
+    // 8.4 A2: inserting the missing `async` is as mechanical as a missing `;`. Removing an unneeded `async`
+    // (`OXS-W0800`) is not: it changes the call type from `Pending<R>` to `R`, so every `await` of the function
+    // becomes an error, and until A4 gives programs an awaitable host operation every leaf function warns.
+    if code == "OXS-E0800" {
+        return MACHINE_APPLICABLE;
+    }
     let n: u32 = code.get(5..).and_then(|d| d.parse().ok()).unwrap_or(9999);
     if code.starts_with("OXS-E") && n < 100 {
         MACHINE_APPLICABLE

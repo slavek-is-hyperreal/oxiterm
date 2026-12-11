@@ -140,6 +140,15 @@ pub fn lower_with_budget(
         .enumerate()
         .map(|(i, s)| oxiscript_syntax::parse(s, FileId(i as u32)).module)
         .collect();
+    // 8.4 A2: the async effect is checked but not lowered yet (A3 writes the state-machine transform).
+    // A program that uses it is refused here instead of being miscompiled.
+    if asts.iter().any(oxiscript_syntax::uses_async) {
+        return Err(Diagnostics(vec![Diagnostic::new(
+            "OXS-E0700",
+            "async lowering is not implemented yet (8.4 A3): `async`, `await`, `defer`, `select` and `scope` are checked by `oxi check` but cannot be compiled or run yet".to_string(),
+            None,
+        )]));
+    }
     let mut lw = Lw::new(ck, &asts, interfaces.to_vec(), "program");
     lw.lower_all = all;
     lw.max_instances = max_instantiations;

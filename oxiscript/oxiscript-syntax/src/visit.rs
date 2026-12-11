@@ -198,7 +198,7 @@ pub fn walk_type<'a, V: Visitor<'a>>(v: &mut V, t: &'a TypeExpr) {
         }
         TypeExprKind::Array(e) | TypeExprKind::Paren(e) => v.visit_type(e),
         TypeExprKind::Union(ms) => ms.iter().for_each(|m| v.visit_type(m)),
-        TypeExprKind::Fn { params, ret } => {
+        TypeExprKind::Fn { params, ret, .. } => {
             for p in params {
                 v.visit_ident(&p.name);
                 v.visit_type(&p.ty);
@@ -318,6 +318,14 @@ pub fn walk_stmt<'a, V: Visitor<'a>>(v: &mut V, s: &'a Stmt) {
             v.visit_stmt(body);
         }
         StmtKind::Item(i) => v.visit_item(i),
+        StmtKind::Defer(b) => v.visit_block(b),
+        StmtKind::Select(sel) => {
+            for arm in &sel.arms {
+                v.visit_pattern(&arm.binding);
+                v.visit_expr(&arm.awaited);
+                arm.body.iter().for_each(|s| v.visit_stmt(s));
+            }
+        }
         StmtKind::Empty => {}
     }
 }
@@ -353,7 +361,11 @@ pub fn walk_expr<'a, V: Visitor<'a>>(v: &mut V, e: &'a Expr) {
                 }
             }
         }
-        ExprKind::Unary { expr, .. } | ExprKind::Try(expr) | ExprKind::Paren(expr) => {
+        ExprKind::Unary { expr, .. }
+        | ExprKind::Try(expr)
+        | ExprKind::Paren(expr)
+        | ExprKind::Await(expr)
+        | ExprKind::Isolate(expr) => {
             v.visit_expr(expr);
         }
         ExprKind::Binary { lhs, rhs, .. } => {
@@ -417,4 +429,35 @@ pub fn walk_expr<'a, V: Visitor<'a>>(v: &mut V, e: &'a Expr) {
             sw.arms.iter().for_each(|a| v.visit_arm(a));
         }
     }
+}
+
+/// Whether `m` uses the async effect anywhere: an `async` function, method, interface member, arrow or function
+/// type, an `await`, a `defer`, a `select` or an `isolate` (8.4 A2: checked, but lowering refuses it until A3).
+pub fn uses_async(m: &Module) -> bool {
+    struct Finder(bool);
+    impl<'a> Visitor<'a> for Finder {
+        fn visit_fn(&mut self, f: &'a FnDecl) {
+            self.0 |= f.mods.is_async;
+            walk_fn(self, f);
+        }
+        fn visit_type(&mut self, t: &'a TypeExpr) {
+            self.0 |= matches!(t.kind, TypeExprKind::Fn { is_async: true, .. });
+            walk_type(self, t);
+        }
+        fn visit_stmt(&mut self, s: &'a Stmt) {
+            self.0 |= matches!(s.kind, StmtKind::Defer(_) | StmtKind::Select(_));
+            walk_stmt(self, s);
+        }
+        fn visit_expr(&mut self, e: &'a Expr) {
+            self.0 |= match &e.kind {
+                ExprKind::Await(_) | ExprKind::Isolate(_) => true,
+                ExprKind::Arrow(a) => a.is_async,
+                _ => false,
+            };
+            walk_expr(self, e);
+        }
+    }
+    let mut f = Finder(false);
+    f.visit_module(m);
+    f.0
 }

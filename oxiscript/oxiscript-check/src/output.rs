@@ -152,7 +152,11 @@ pub struct ParamSig {
 #[derive(Clone, Debug)]
 pub struct FnSig {
     pub params: Vec<ParamSig>,
+    /// The result type of a *call*. For an `async` function this is `Pending<R>` (the body returns `R`;
+    /// see [`Checked::async_result`]); `is_async` says which.
     pub ret: Ty,
+    /// Declared `async` (8.4 A2).
+    pub is_async: bool,
     /// All type parameters (owner's first).
     pub tparams: Vec<ParamId>,
     pub mutating: bool,
@@ -164,7 +168,9 @@ pub struct FnSig {
 pub struct IfaceMethod {
     pub name: String,
     pub params: Vec<Ty>,
+    /// As [`FnSig::ret`]: `Pending<R>` for an `async` member.
     pub ret: Ty,
+    pub is_async: bool,
     pub tparams: Vec<ParamId>,
 }
 
@@ -226,6 +232,16 @@ pub enum Builtin {
     Downcast,
     /// `range(a, b)`
     Range,
+    /// `scope(async (s: Scope): R => ...)` (8.4 A2)
+    Scope,
+    /// `tryScope(async (s: TryScope<E>): Result<T, E> => ...)` (8.4 A2)
+    TryScope,
+    /// `s.spawn(p)` on a `Scope`
+    ScopeSpawn,
+    /// `s.spawn(p)` on a `TryScope<E>`
+    TryScopeSpawn,
+    /// `t.cancel()` on a `Task`
+    TaskCancel,
     /// Deterministic 64-bit hash on primitives and `string` (satisfies `Hash`).
     PrimHash,
     /// Value equality on primitives and `string` (satisfies `Eq<Self>`).
@@ -409,6 +425,17 @@ impl EffectSummary {
     }
 }
 
+/// The compiler-known async types of the implicit prelude (8.4 A2): `Pending<R>` (a call of an `async`
+/// function that was not awaited), `Task<R>` (a spawned child), `Scope` and `TryScope<E>` (the handles
+/// `scope` / `tryScope` give their body). All four are opaque classes; none can be constructed by the program.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AsyncLang {
+    pub pending: Option<DefId>,
+    pub task: Option<DefId>,
+    pub scope: Option<DefId>,
+    pub try_scope: Option<DefId>,
+}
+
 /// Result of checking a program (entry module = module 0).
 #[derive(Debug)]
 pub struct Checked {
@@ -437,9 +464,26 @@ pub struct Checked {
     pub sources: Vec<String>,
     /// Module check/initialisation order: the prelude first, then imports before importers.
     pub order: Vec<u32>,
+    /// The prelude's async types (8.4 A2).
+    pub async_lang: AsyncLang,
 }
 
 impl Checked {
+    /// `R` of `Pending<R>` / `Task<R>` (what `await` of a value of type `t` yields).
+    pub fn async_result(&self, t: Ty) -> Option<Ty> {
+        match self.tys.kind(t) {
+            crate::ty::TyKind::Adt(d, a) if Some(*d) == self.async_lang.pending || Some(*d) == self.async_lang.task => a.first().copied(),
+            _ => None,
+        }
+    }
+
+    /// Whether the checked program uses the async effect anywhere outside the standard library and the prelude:
+    /// an `async` function, method or interface member (lowering refuses these until 8.4 A3). Syntax that is
+    /// not a declaration (`await`, `defer`, `select`, async arrows) is found by `oxiscript_syntax::uses_async`.
+    pub fn declares_async(&self) -> bool {
+        self.fns.values().any(|f| f.is_async) || self.ifaces.values().any(|i| i.methods.iter().any(|m| m.is_async))
+    }
+
     /// Whether the function carries `@host` (it becomes a Wasm export of the entry module).
     pub fn is_host_fn(&self, d: DefId) -> bool {
         let info = &self.defs[d.0 as usize];

@@ -234,6 +234,9 @@ impl<'a> Checker<'a> {
         let kind = self.tys.kind(base).clone();
         match kind {
             TyKind::Adt(d, args) => {
+                if let Some(out) = self.lang_member(d, &args, name) {
+                    return out;
+                }
                 let dk = self.kind_of(d);
                 match dk {
                     DefKind::Struct | DefKind::Class | DefKind::Variant { .. } => {
@@ -551,6 +554,9 @@ impl<'a> Checker<'a> {
                 }
             },
             ExprKind::Ident(id) => match self.lookup(&id.name) {
+                Some(Binding::BuiltinFn(b @ (Builtin::Scope | Builtin::TryScope))) => {
+                    return self.scope_call(e, callee_e, args, b);
+                }
                 Some(Binding::BuiltinFn(Builtin::Range)) => {
                     self.set_res(c.id, Res::Builtin(Builtin::Range));
                     callee = Some(Callee {
@@ -621,6 +627,9 @@ impl<'a> Checker<'a> {
         if let Some(obj) = recv_mutating {
             self.note_write_through(obj);
             self.after_mutating_call(obj);
+        }
+        if let (Some(Builtin::TryScopeSpawn), ExprKind::Member { obj, .. }) = (cal.builtin, &c.kind) {
+            self.check_try_spawn(e, obj, &solved);
         }
         if let (Some(b), ExprKind::Member { obj, .. }) = (cal.builtin, &c.kind) {
             if matches!(b, Builtin::NumWrapping | Builtin::NumSaturating | Builtin::Downcast) {
@@ -1039,6 +1048,14 @@ impl<'a> Checker<'a> {
             }
             return ERROR;
         };
+        if self.lang_kind(cty).is_some() {
+            let n = self.def_name(d).to_string();
+            self.err("OXS-E0119", ty.span, &[("detail", &format!("`{n}` cannot be created with `new`: a `Pending` comes from calling an `async` function, a `Task` from `s.spawn(...)`, a `Scope` from `scope(...)`"))]);
+            for a in args {
+                self.expr(a, None);
+            }
+            return ERROR;
+        }
         match self.kind_of(d) {
             DefKind::Class => {}
             DefKind::Struct | DefKind::Variant { .. } => {
