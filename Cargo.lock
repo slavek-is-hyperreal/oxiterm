@@ -3817,6 +3817,8 @@ dependencies = [
  "oxiscript-runtime",
  "oxiscript-wasm",
  "serde_json",
+ "wasmi",
+ "wasmparser 0.263.0",
  "wasmtime",
 ]
 

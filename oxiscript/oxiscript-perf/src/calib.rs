@@ -94,18 +94,72 @@ fn run_once(wasm: &[u8], n: i32) -> Result<(u32, u64), String> {
     Ok((c, count))
 }
 
-pub fn measure(e: &Entry) -> Result<Program, String> {
+/// wasmi's per-operator fuel table set to the D-48 cost table (`Config::operator_cost`): the interpreter would then
+/// count D-48 units natively, without a counter compiled into the module. Only the operators the table prices
+/// differently from wasmi's default (1 each; 0 for nop, drop, block, loop, unreachable, return, else, end) are listed.
+/// Costs are what `oxiscript_wasm::cost::op_cost` says; the unit test checks the listed fields against it.
+#[allow(clippy::field_reassign_with_default)]
+fn d48_operator_cost() -> wasmi::OperatorCost {
+    let mut c = wasmi::OperatorCost::default();
+    c.nop = 1;
+    c.drop = 1;
+    c.local_set = 1;
+    c.local_tee = 1;
+    c.return_ = 1;
+    c.unreachable = 1;
+    c.call = 2;
+    c.return_call = 2;
+    c.call_indirect = 3;
+    c.return_call_indirect = 3;
+    c.memory_grow = 16;
+    for f in [&mut c.memory_copy, &mut c.memory_fill, &mut c.memory_init, &mut c.data_drop, &mut c.table_get, &mut c.table_set, &mut c.table_copy, &mut c.table_fill, &mut c.table_init, &mut c.table_grow, &mut c.table_size, &mut c.elem_drop] {
+        *f = 4;
+    }
+    for f in [&mut c.i32_div_s, &mut c.i32_div_u, &mut c.i32_rem_s, &mut c.i32_rem_u, &mut c.i64_div_s, &mut c.i64_div_u, &mut c.i64_rem_s, &mut c.i64_rem_u] {
+        *f = 2;
+    }
+    for f in [
+        &mut c.f32_div, &mut c.f64_div, &mut c.f32_sqrt, &mut c.f64_sqrt, &mut c.f32_min, &mut c.f64_min, &mut c.f32_max, &mut c.f64_max, &mut c.f32_ceil, &mut c.f32_floor, &mut c.f32_trunc,
+        &mut c.f32_nearest, &mut c.f64_ceil, &mut c.f64_floor, &mut c.f64_trunc, &mut c.f64_nearest,
+    ] {
+        *f = 3;
+    }
+    c
+}
+
+/// Run `run(n)` of a plain module on a bare wasmi (no oxiscript runtime) with the D-48 operator table; the fuel used.
+fn run_table_engine(wasm: &[u8], n: i32) -> Result<(u32, u64), String> {
+    let mut cfg = wasmi::Config::default();
+    cfg.consume_fuel(true).operator_cost(d48_operator_cost()).wasm_bulk_memory(true).wasm_multi_value(true).wasm_sign_extension(true).wasm_mutable_global(true);
+    let engine = wasmi::Engine::new(&cfg);
+    let module = wasmi::Module::new(&engine, wasm).map_err(|e| format!("table engine: module: {e}"))?;
+    let mut store = wasmi::Store::new(&engine, ());
+    let inst = wasmi::Linker::<()>::new(&engine).instantiate_and_start(&mut store, &module).map_err(|e| format!("table engine: instantiate: {e}"))?;
+    store.set_fuel(u64::MAX / 4).map_err(|e| e.to_string())?;
+    if let Ok(init) = inst.get_typed_func::<(), ()>(&store, "oxi_init") {
+        init.call(&mut store, ()).map_err(|e| format!("table engine: oxi_init: {e}"))?;
+    }
+    let start = store.get_fuel().map_err(|e| e.to_string())?;
+    let f = inst.get_typed_func::<i32, i32>(&store, "run").map_err(|e| format!("table engine: run export: {e}"))?;
+    let r = f.call(&mut store, n).map_err(|e| format!("table engine: run: {e}"))?;
+    Ok((r as u32, start - store.get_fuel().map_err(|e| e.to_string())?))
+}
+
+/// The same program measured three ways: wasmi default fuel, the D-48 reference units, wasmi with the D-48 table.
+pub fn measure(e: &Entry) -> Result<(Program, Program), String> {
     let (plain, metered) = (compile(e, false)?, compile(e, true)?);
-    let mut points = Vec::new();
+    let (mut points, mut table_points) = (Vec::new(), Vec::new());
     for &n in &e.sizes {
         let (c1, fuel) = run_once(&plain, n)?;
         let (c2, units) = run_once(&metered, n)?;
-        if c1 != c2 {
-            return Err(format!("{}: n={n}: the plain and the metered build disagree on the result ({c1} vs {c2})", e.id));
+        let (c3, tabled) = run_table_engine(&plain, n)?;
+        if c1 != c2 || c1 != c3 {
+            return Err(format!("{}: n={n}: the builds disagree on the result ({c1}, {c2}, {c3})", e.id));
         }
         points.push(Point { n, units, fuel });
+        table_points.push(Point { n, units, fuel: tabled });
     }
-    Ok(Program { id: e.id.clone(), class: e.class.clone(), points })
+    Ok((Program { id: e.id.clone(), class: e.class.clone(), points }, Program { id: e.id.clone(), class: e.class.clone(), points: table_points }))
 }
 
 fn pct(x: f64) -> String {
@@ -155,15 +209,61 @@ pub fn report(progs: &[Program]) -> (String, serde_json::Value) {
     (md, js)
 }
 
-pub fn run(only: &[String], out: Option<&std::path::Path>) -> Result<(), String> {
-    let mut progs = Vec::new();
+/// Native `fuel: on` (w2c2 + cc): the units the executable reports for `run(n)`, or `Err` when it cannot be built or run.
+fn native_units(tc: &oxiscript_native::Toolchain, metered_wasm: &[u8], n: i32) -> Result<u64, String> {
+    let o = oxiscript_native::BuildOptions { fuel: true, ..oxiscript_native::BuildOptions::default() };
+    let exe = oxiscript_native::build_exe(tc, metered_wasm, &o)?;
+    let out = std::process::Command::new(&exe.path)
+        .args(["bench", "--max-pages", "8192", "--timeout-ms", "900000", "--fuel-mode", "on", "run", &n.to_string(), "0", "1", "1"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(format!("native exited with {}", out.status));
+    }
+    let line = String::from_utf8_lossy(&out.stdout).lines().last().unwrap_or("").to_string();
+    let v: serde_json::Value = serde_json::from_str(&line).map_err(|e| format!("bad native output: {e}: {line:.120}"))?;
+    v.get("fuel").and_then(serde_json::Value::as_u64).ok_or_else(|| format!("native output has no fuel: {line:.120}"))
+}
+
+/// Check that native `fuel: on` reports exactly the reference units at the smallest size of each program.
+/// Returns the markdown section; a missing toolchain is reported as skipped, not as a failure.
+pub fn native_check(entries: &[Entry], progs: &[Program]) -> Result<String, String> {
+    let tc = match oxiscript_native::Toolchain::discover() {
+        Ok(tc) => tc,
+        Err(e) => return Ok(format!("Native `fuel: on`: skipped, toolchain unavailable ({e}).\n")),
+    };
+    let mut md = String::from("| program | n | reference units | native `fuel: on` units | equal |\n|---|---:|---:|---:|---|\n");
+    let mut bad = 0;
+    for (e, p) in entries.iter().zip(progs) {
+        let q = &p.points[0];
+        let native = native_units(&tc, &compile(e, true)?, q.n)?;
+        bad += usize::from(native != q.units);
+        let _ = writeln!(md, "| {} | {} | {} | {} | {} |", p.id, q.n, q.units, native, if native == q.units { "yes" } else { "**NO**" });
+    }
+    if bad > 0 {
+        return Err(format!("native fuel: on disagrees with the reference units on {bad} program(s):\n{md}"));
+    }
+    Ok(md)
+}
+
+pub fn run(only: &[String], out: Option<&std::path::Path>, native: bool) -> Result<(), String> {
+    let (mut progs, mut tabled) = (Vec::new(), Vec::new());
     for e in corpus(only) {
         let t = std::time::Instant::now();
-        let p = measure(&e)?;
+        let (p, q) = measure(&e)?;
         eprintln!("calibrate: {} ({} sizes) {:.1}s", e.id, p.points.len(), t.elapsed().as_secs_f64());
         progs.push(p);
+        tabled.push(q);
     }
-    let (md, js) = report(&progs);
+    let (mut md, mut js) = report(&progs);
+    if native {
+        md.push_str("\n## Native `fuel: on` against the reference units (smallest size of each program)\n\n");
+        md.push_str(&native_check(&corpus(only), &progs)?);
+    }
+    let (md2, js2) = report(&tabled);
+    md.push_str("\n## wasmi configured with the D-48 operator table (`Config::operator_cost`), same programs\n\n");
+    md.push_str(&md2);
+    js["wasmi_with_d48_table"] = js2;
     println!("{md}");
     if let Some(dir) = out {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -178,6 +278,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_wasmi_operator_table_matches_the_d48_cost_table_where_it_is_set() {
+        use oxiscript_wasm::cost::op_cost;
+        use wasmparser::Operator as O;
+        let c = d48_operator_cost();
+        let cases: [(u8, O); 12] = [
+            (c.nop, O::Nop),
+            (c.drop, O::Drop),
+            (c.local_set, O::LocalSet { local_index: 0 }),
+            (c.local_tee, O::LocalTee { local_index: 0 }),
+            (c.return_, O::Return),
+            (c.unreachable, O::Unreachable),
+            (c.call, O::Call { function_index: 0 }),
+            (c.call_indirect, O::CallIndirect { type_index: 0, table_index: 0 }),
+            (c.memory_grow, O::MemoryGrow { mem: 0 }),
+            (c.i32_div_s, O::I32DivS),
+            (c.f64_sqrt, O::F64Sqrt),
+            (c.i32_add, O::I32Add),
+        ];
+        for (got, op) in cases {
+            assert_eq!(u64::from(got), op_cost(&op), "{op:?}");
+        }
+    }
+
+    #[test]
     fn corpus_has_every_workload_and_every_kernel_with_increasing_sizes() {
         let c = corpus(&[]);
         assert_eq!(c.len(), workloads::WORKLOADS.len() + KERNELS.len());
@@ -190,12 +314,13 @@ mod tests {
     #[test]
     fn a_kernel_measures_the_same_result_in_both_builds_and_counts_grow_with_n() {
         let e = &corpus(&["k_int".to_string()])[0];
-        let p = measure(e).unwrap();
+        let (p, tabled) = measure(e).unwrap();
         assert_eq!(p.points.len(), 3);
+        assert!(tabled.points.iter().zip(&p.points).all(|(t, d)| t.units == d.units && t.fuel > 0));
         assert!(p.points.windows(2).all(|w| w[0].units < w[1].units && w[0].fuel < w[1].fuel));
         let r = fit::program_ratio(&p).unwrap().0;
         assert!(r > 0.05 && r < 3.0, "implausible ratio {r}");
         // deterministic: a second measurement gives the same counts
-        assert_eq!(p.points, measure(e).unwrap().points);
+        assert_eq!(p.points, measure(e).unwrap().0.points);
     }
 }

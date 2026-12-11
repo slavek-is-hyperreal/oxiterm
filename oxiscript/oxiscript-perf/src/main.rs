@@ -4,7 +4,7 @@
 //! oxiperf run [--out DIR] [--quick] [--invocations N --iters N: fixed plan instead of a derived one] [--max-invocations N] [--max-iters N] [--warmup N] [--min-iter-ms MS]
 //!             [--workloads a,b] [--engines x,y] [--pin-core C] [--tier dev|ci] [--child-timeout-ms MS (default 1 h)]
 //! oxiperf analyze --input DIR        # regenerate summary.json and report.md from raw.jsonl only
-//! oxiperf calibrate [--programs a,b] [--out DIR]   # wasmi fuel against D-48 cost table units (counts, not timing)
+//! oxiperf calibrate [--programs a,b] [--native] [--out DIR]   # wasmi fuel against D-48 cost table units (counts, not timing)
 //! oxiperf exec --engine wasmi|wasmtime|native ...   # internal: one measured child process
 //! ```
 
@@ -82,7 +82,7 @@ fn real_main() -> Result<i32, String> {
         }
         Some("calibrate") => {
             let out = arg(&args, "--out").map(PathBuf::from);
-            calib::run(&list(&args, "--programs"), out.as_deref()).map(|()| 0)
+            calib::run(&list(&args, "--programs"), out.as_deref(), args.iter().any(|a| a == "--native")).map(|()| 0)
         }
         Some("run") => {
             let quick = args.iter().any(|a| a == "--quick");
