@@ -217,6 +217,22 @@ fn struct_with_more_than_65535_managed_fields_frees_all_children() {
     }
 }
 
+/// Loads `w`. `None` = the loader refused it with `OXS-E0434` (a function frame above `MAX_FRAME_VALUES`, T9: every
+/// engine's stack is sized for 512 frames of at most that size), which is a clean, documented refusal for a function
+/// with very many SSA values (codegen gives each value its own local); the caller then checks nothing more.
+fn load_or_frame_refusal(w: &[u8], what: &str) -> Option<oxiscript_runtime::Runtime> {
+    match host().instantiate(w, oxiscript_runtime::Grants::all()) {
+        Ok(rt) => Some(rt),
+        Err(Error::Rejected(r)) if r.code == "OXS-E0434" => {
+            let frame = oxiscript_runtime::frame::max_frame_values(w).expect("frame size");
+            assert!(frame > oxiscript_abi::exports::MAX_FRAME_VALUES, "{what}: E0434 for a frame of {frame}");
+            eprintln!("{what}: refused at load by OXS-E0434 (frame of {frame} values)");
+            None
+        }
+        Err(e) => panic!("{what}: host rejects a module codegen accepted: {e}"),
+    }
+}
+
 #[test]
 fn huge_switch_chain_and_table() {
     for (n, stride) in [(3000usize, 1i64), (3000, 7), (1024, 1), (1025, 1)] {
@@ -234,8 +250,7 @@ fn huge_switch_chain_and_table() {
         s.push_str("d(%z: i32):\n  %m: i32 = const -1\n  ret %m\n}\n");
         let m = parse_module(&s).unwrap();
         let w = compile(&m, &opts()).unwrap_or_else(|e| panic!("n={n}: {e}"));
-        let h = host();
-        let mut rt = h.instantiate(&w, oxiscript_runtime::Grants::all()).unwrap();
+        let Some(mut rt) = load_or_frame_refusal(&w, &format!("switch n={n}")) else { continue };
         for i in [0usize, 1, n / 2, n - 1] {
             let x = i as i64 * stride;
             let want = x as i32 + (i * 3) as i32;
@@ -344,16 +359,12 @@ fn many_locals_load_and_run_or_diagnose() {
         match compile(&m, &opts()) {
             Ok(w) => {
                 validate(&w).unwrap();
-                let h = host();
-                match h.instantiate(&w, oxiscript_runtime::Grants::all()) {
-                    Ok(mut rt) => {
-                        let r = rt.call_export("f", &[Value::I32(3)]);
-                        match r {
-                            Ok(v) => assert_eq!(v, vec![Value::I32(3 * (n as i32 + 1))], "n={n}"),
-                            Err(e) => panic!("n={n}: accepted by codegen but the call fails: {e:?}"),
-                        }
+                if let Some(mut rt) = load_or_frame_refusal(&w, &format!("locals n={n}")) {
+                    let r = rt.call_export("f", &[Value::I32(3)]);
+                    match r {
+                        Ok(v) => assert_eq!(v, vec![Value::I32(3 * (n as i32 + 1))], "n={n}"),
+                        Err(e) => panic!("n={n}: accepted by codegen but the call fails: {e:?}"),
                     }
-                    Err(e) => panic!("n={n}: host rejects a module codegen accepted: {e}"),
                 }
             }
             Err(e) => assert_eq!(e.0[0].code, oxiscript_wasm::E_LIMIT, "n={n}: {e}"),
@@ -389,8 +400,11 @@ fn many_sequential_loops_compile_or_diagnose_cleanly() {
         match r {
             Ok(w) => {
                 validate(&w).unwrap();
-                let h = host();
-                let mut rt = h.instantiate(&w, oxiscript_runtime::Grants::all()).unwrap();
+                // 8 SSA values per loop: past ~127 loops the frame is above the loader's cap (OXS-E0434, T9)
+                let Some(mut rt) = load_or_frame_refusal(&w, &format!("sequential loops n={n}")) else {
+                    assert!(n > 100, "n={n}: a modest number of loops must load");
+                    continue;
+                };
                 assert_eq!(rt.call_export("f", &[Value::I32(5)]).unwrap(), vec![Value::I32(5 + 3 * n as i32)], "n={n}");
                 eprintln!("sequential loops n={n}: ok");
             }

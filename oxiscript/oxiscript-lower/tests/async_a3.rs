@@ -693,9 +693,19 @@ fn a_function_with_hundreds_of_awaits_compiles_quickly_and_thousands_are_refused
     let took = t.elapsed();
     eprintln!("300 awaits: {} bytes of Wasm, compile {took:?}", wasm.len());
     assert!(took.as_secs() < 60, "{took:?}");
+    // Integration with the frame-size-aware stacks (T9, OXS-E0434): the poll function of one async function
+    // keeps the locals of every await point, so 300 awaits make a frame far above the loader's cap
+    // (`MAX_FRAME_VALUES`) and the loader refuses the module cleanly instead of running it. Hundreds of awaits in
+    // ONE function compile, they do not load; the program has to split the function (open item for the lowering:
+    // share the locals of states that are never live together).
+    let frame = oxiscript_runtime::frame::max_frame_values(&wasm).expect("frame size");
+    assert!(frame > oxiscript_abi::exports::MAX_FRAME_VALUES, "frame of {frame} values");
+    // A function of a few dozen awaits is below the cap and runs.
+    let wasm = compile(&many_awaits_src(30));
+    assert!(oxiscript_runtime::frame::max_frame_values(&wasm).expect("frame size") <= oxiscript_abi::exports::MAX_FRAME_VALUES);
     let mut p = Prog::from_wasm(wasm);
     settle(&mut p);
-    assert_eq!(p.log(), vec![format!("total {}", (0..300).sum::<i32>() + 3)]);
+    assert_eq!(p.log(), vec![format!("total {}", (0..30).sum::<i32>() + 3)]);
     p.finish();
     // far beyond the code generator's limit of Wasm locals per function (OXS-E0603): a clean refusal, quickly
     let t = std::time::Instant::now();

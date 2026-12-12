@@ -21,6 +21,13 @@ fn go(name: &str, body: String, want_log: Option<&str>) {
         }
         Ok(Ok(wasm)) => {
             if let Some(w) = want_log {
+                // T9 (OXS-E0434): a function whose frame is above the loader's cap compiles but is refused at load,
+                // cleanly. Hostile shapes with thousands of values in one function end here; the run is skipped.
+                let frame = oxiscript_runtime::frame::max_frame_values(&wasm).expect("frame size");
+                if frame > oxiscript_abi::exports::MAX_FRAME_VALUES {
+                    eprintln!("{name}: compiled, frame of {frame} values is above the loader's cap (OXS-E0434): not run");
+                    return;
+                }
                 let p = Prog::from_wasm(wasm);
                 assert_eq!(p.log(), vec![w.to_string()], "{name}");
             }

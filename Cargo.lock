@@ -3724,7 +3724,7 @@ version = "0.0.76"
 
 [[package]]
 name = "oxiscript-capsule"
-version = "0.0.75"
+version = "0.0.76"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-runtime",

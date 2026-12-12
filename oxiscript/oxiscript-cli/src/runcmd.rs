@@ -79,6 +79,7 @@ pub(crate) fn explain(reason: &str) -> &'static str {
         "limits_refused" => "the program asks for more resources than this run allows (see the message above)",
         "out_of_fuel" => "the program used up its instruction budget (an endless loop? raise it with --fuel)",
         "stack_overflow" => "the call stack is too deep (endless recursion?)",
+        "time_limit" => "the program hit a time limit (the line above names which one)",
         "memory_bounds" => "a memory access was out of range",
         _ => "the runtime stopped the program",
     }
@@ -455,6 +456,10 @@ pub fn run(a: &Args) -> i32 {
             let _ = emit(true, &format!("error[{}]: {}", s.code, sanitize_terminal(&s.detail)));
             EXIT_FATAL
         }
+        Some(s) if s.reason == "rejected" && s.code == "OXS-E0434" => {
+            let _ = emit(true, &format!("error[{}]: {} (split the function: a function's frame is every local it declares plus its deepest operand stack)", s.code, sanitize_terminal(&s.detail)));
+            EXIT_FATAL
+        }
         Some(s) if s.reason == "rejected" => {
             let _ = emit(true, &format!("error: {} (`oxi run` provides host:log@1, host:state@1, host:canvas@1, host:clock@1 and host:timer@1, and host:fs@1, host:proc@1 and host:net@1 only with `--allow-fs=DIR`, `--allow-proc=PROGRAM` and `--allow-net=HOST:PORT` / `--allow-listen=IP:PORT`; use `oxi build` for other interfaces)", sanitize_terminal(&s.detail)));
             EXIT_FATAL
@@ -468,7 +473,7 @@ pub fn run(a: &Args) -> i32 {
             if a.verbose {
                 let _ = emit(true, &format!("oxi run: fuel used: {}", report.fuel_used));
             }
-            if s.reason == "host_error" || s.reason == "limit" {
+            if s.reason == "host_error" || s.reason == "limit" || s.reason == "time_limit" {
                 let _ = emit(true, &format!("oxi run: {}", sanitize_terminal(&s.detail)));
             }
             let _ = emit(true, &format!("oxi run: stopped: {} [{}]", explain(s.reason), s.code));

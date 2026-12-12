@@ -1,6 +1,6 @@
 [package]
 name = "oxiscript-capsule"
-version = "0.0.75"
+version = "0.0.76"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "OxiCapsule (stage 8.Capsule, slice 1): code compiled to Wasm from any language runs in a sealed capsule with its own memory and limits; WIT subset parser, OxiScript binding generator and the host side."
