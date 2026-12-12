@@ -19,6 +19,9 @@ pub struct Manifest {
     /// Rust crates the program may link (`[rust] crates = ["regex", "./crates/geom"]`): the conscious opt-in
     /// (8.N slice 2). Import specs without the `rust:` prefix; empty when the table is absent.
     pub rust_crates: Vec<String>,
+    /// Local crates (`[rust] allow_unsafe_link = ["./crates/x"]`) that may link into the module although they (or a
+    /// dependency) contain `unsafe`: the explicit choice 8.Capsule asks for. Each entry must also be in `crates`.
+    pub allow_unsafe_link: Vec<String>,
     /// `[limits]`: the resource request of the project (stage 8.Lim). A request, never a grant.
     pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
 }
@@ -69,8 +72,8 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
     let mut rust_crates = Vec::new();
     if let Some(r) = t.get("rust") {
         let r = r.as_table().ok_or("[rust] must be a table")?;
-        for k in r.keys().filter(|k| !matches!(k.as_str(), "crates" | "inline")) {
-            note(format!("{MANIFEST}: unknown key `{k}` in [rust] is ignored (known: crates, inline)"));
+        for k in r.keys().filter(|k| !matches!(k.as_str(), "crates" | "inline" | "allow_unsafe_link")) {
+            note(format!("{MANIFEST}: unknown key `{k}` in [rust] is ignored (known: crates, inline, allow_unsafe_link)"));
         }
         if let Some(v) = r.get("inline") {
             let allow = v.as_bool().ok_or("[rust] `inline` must be a boolean")?;
@@ -91,6 +94,22 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
             }
         }
     }
+    let mut allow_unsafe_link = Vec::new();
+    if let Some(v) = t.get("rust").and_then(|r| r.get("allow_unsafe_link")) {
+        for x in v.as_array().ok_or("[rust] `allow_unsafe_link` must be an array of strings")? {
+            let c = x.as_str().ok_or("[rust] `allow_unsafe_link` must be an array of strings")?;
+            let c = c.strip_prefix("rust:").unwrap_or(c);
+            if !c.starts_with("./") {
+                return Err(format!("[rust] `allow_unsafe_link` entry {c:?} must name a local crate (`./crates/<name>`); the bundled crates are vetted and need no choice"));
+            }
+            if !rust_crates.iter().any(|e| e == c) {
+                return Err(format!("[rust] `allow_unsafe_link` entry {c:?} is not in `crates`: opt the crate in first"));
+            }
+            if !allow_unsafe_link.iter().any(|e| e == c) {
+                allow_unsafe_link.push(c.to_string());
+            }
+        }
+    }
     let limits = match t.get("limits") {
         None => None,
         Some(v) => parse_table(v.as_table().ok_or("OXS-E0430: `limits` must be a table: [limits]")?)?,
@@ -102,6 +121,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         needs,
         target,
         rust_crates,
+        allow_unsafe_link,
     })
 }
 

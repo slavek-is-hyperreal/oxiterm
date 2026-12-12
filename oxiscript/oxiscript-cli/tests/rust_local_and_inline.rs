@@ -661,6 +661,18 @@ dependencies = [
         "import { Log } from \"host:log\";\nimport { pick_val } from \"rust:./crates/with_either\";\n\nexport function main(log: Log): void {\n  log.write(2, `${pick_val(true, 21)}:${pick_val(false, 21)}`);\n}\n",
     );
 
+    // T6: `either` (a registry crate that is not one of the vetted bundled ones) contains `unsafe`, so linking this
+    // crate into the module needs the explicit choice (OXS-E0436 without it, 8.Capsule policy hook).
+    let refused = oxi(&["check", "--json"], &d);
+    assert_eq!(refused.status.code(), Some(1), "refused: {}", text(&refused));
+    assert!(text(&refused).contains("OXS-E0436") && text(&refused).contains("either"), "{}", text(&refused));
+    write_project(
+        &d,
+        "with-either",
+        "[rust]\ncrates = [\"./crates/with_either\"]\nallow_unsafe_link = [\"./crates/with_either\"]",
+        "import { Log } from \"host:log\";\nimport { pick_val } from \"rust:./crates/with_either\";\n\nexport function main(log: Log): void {\n  log.write(2, `${pick_val(true, 21)}:${pick_val(false, 21)}`);\n}\n",
+    );
+
     let ck = oxi(&["check", "--json"], &d);
     assert_eq!(ck.status.code(), Some(0), "check: {}", text(&ck));
     let rn = oxi(&["run"], &d);

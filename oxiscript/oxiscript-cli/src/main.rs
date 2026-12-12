@@ -27,6 +27,7 @@ mod newcmd;
 mod project;
 mod report;
 mod runcmd;
+mod rust_audit;
 mod rust_bridge;
 mod rust_bridge_tpl;
 mod rustnotice;
@@ -38,6 +39,10 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(name = "oxi", version, long_version = concat!(env!("CARGO_PKG_VERSION"), "\nOxiScript 0.0.x: nothing is guaranteed before 1.0.0 (docs/oxiscript/VERSIONING.md)"), about = "The OxiScript toolchain: check, fmt, explain, new, run, build, test")]
 struct Cli {
+    /// Operator choice: let the local Rust crate SPEC (`./crates/x`) link into the module although it contains `unsafe`
+    /// (it would run in a capsule by default, 8.Capsule). Repeatable; a project's `oxi.toml` can name it in `[rust] allow_unsafe_link`.
+    #[arg(long = "allow-unsafe-link", value_name = "SPEC", global = true)]
+    allow_unsafe_link: Vec<String>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -178,6 +183,7 @@ enum Cmd {
 
 fn main() {
     let cli = Cli::parse();
+    let _ = rust_bridge::OPERATOR_ALLOW_UNSAFE.set(cli.allow_unsafe_link.iter().map(|s| s.strip_prefix("rust:").unwrap_or(s).to_string()).collect());
     let code = match cli.cmd {
         Cmd::Check { paths, json, stdin, stdin_path, fix, fix_only, target } => check::run(&check::Args { paths, json, stdin, stdin_path, fix, fix_only, target }),
         Cmd::Fmt { paths, check, stdin } => fmtcmd::run(&fmtcmd::Args { paths, check, stdin }),

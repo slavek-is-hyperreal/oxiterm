@@ -205,7 +205,8 @@ pub fn run(a: &Args) -> i32 {
     let mut rust_opt_in: std::collections::BTreeSet<String> = std::collections::BTreeSet::default();
     let mut rust_linked: std::collections::BTreeSet<String> = std::collections::BTreeSet::default();
     let mut all_local_crates: Vec<crate::rust_bridge::LocalCrateSpec> = Vec::new();
-    let mut rust_runs: Vec<(project::Run, CheckOptions)> = Vec::new();
+    let mut rust_runs: Vec<(project::Run, CheckOptions, Vec<String>)> = Vec::new();
+    let mut unsafe_allow_all: Vec<String> = Vec::new();
     let mut seen: HashSet<(String, u32, u32, String)> = HashSet::new();
     let mut sources: HashMap<String, String> = HashMap::new();
     for (path, src) in &entries {
@@ -251,11 +252,13 @@ pub fn run(a: &Args) -> i32 {
             }
         }
         if !has_err && (!run.local_crates.is_empty() || run.checked.has_inline_rust()) {
-            rust_runs.push((run, prj.opts.clone()));
+            let allow = crate::rust_bridge::effective_unsafe_allow(&prj.manifest.as_ref().map_or_default(|m| m.allow_unsafe_link.clone()));
+            unsafe_allow_all.extend(allow.iter().cloned());
+            rust_runs.push((run, prj.opts.clone(), allow));
         }
     }
-    for (run, opts) in rust_runs {
-        if let Err((r_diags, rs_sources)) = project::build_custom_runtime_for_run(&run, &opts, false) {
+    for (run, opts, allow) in rust_runs {
+        if let Err((r_diags, rs_sources)) = project::build_custom_runtime_for_run(&run, &opts, false, &allow) {
             for (k, v) in rs_sources {
                 sources.entry(k).or_insert(v);
             }
@@ -269,7 +272,7 @@ pub fn run(a: &Args) -> i32 {
     diags.sort_by(|x, y| (&x.file, x.range.start.byte).cmp(&(&y.file, y.range.start.byte)));
 
     let errors = diags.iter().filter(|d| d.severity == "error" || d.severity == "internal").count();
-    for l in crate::rustnotice::lines_with_locals(&rust_linked, &all_local_crates) {
+    for l in crate::rustnotice::lines_with_locals(&rust_linked, &all_local_crates, &unsafe_allow_all) {
         project::note(l);
     }
     if a.json {
@@ -296,7 +299,7 @@ pub fn run(a: &Args) -> i32 {
         // next to `needs`: the Rust crates the program opted in to and the ones it links (additive)
         if let Some(o) = doc.as_object_mut() {
             if !rust_opt_in.is_empty() || !rust_linked.is_empty() {
-                o.insert("rust".to_string(), crate::rustnotice::json(&rust_opt_in, &rust_linked));
+                o.insert("rust".to_string(), crate::rustnotice::json(&rust_opt_in, &rust_linked, &all_local_crates, &unsafe_allow_all));
             }
         }
         if let (Some(o), false) = (doc.as_object_mut(), requests.is_empty()) {

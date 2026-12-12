@@ -215,18 +215,19 @@ pub fn run(a: &Args) -> i32 {
             errln!("{}", report::render_human(d, &|f| sources.get(f).cloned(), false));
         }
     }
+    let unsafe_allow = crate::rust_bridge::effective_unsafe_allow(&prj.manifest.as_ref().map_or_default(|m| m.allow_unsafe_link.clone()));
     let mut linked: std::collections::BTreeSet<String> = checked.files.iter().filter_map(|f| f.display.strip_prefix("rust:").map(str::to_string)).collect();
     if checked.checked.has_inline_rust() {
         linked.insert("inline".to_string());
     }
-    for l in crate::rustnotice::lines_with_locals(&linked, &checked.local_crates) {
+    for l in crate::rustnotice::lines_with_locals(&linked, &checked.local_crates, &unsafe_allow) {
         project::note(l);
     }
     if diags.iter().any(|d| d.severity == "error" || d.severity == "internal") {
         errln!("oxi {cmd}: not {}: the program has errors", if a.build { "built" } else { "run" });
         return EXIT_FINDINGS;
     }
-    let custom_runtime = match project::build_custom_runtime_for_run(&checked, &prj.opts, true) {
+    let custom_runtime = match project::build_custom_runtime_for_run(&checked, &prj.opts, true, &unsafe_allow) {
         Ok((cr, _)) => cr,
         Err((r_diags, rs_sources)) => {
             for (k, v) in rs_sources {

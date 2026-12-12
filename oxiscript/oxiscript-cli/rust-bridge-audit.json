@@ -1,0 +1,866 @@
+{
+  "crates": {
+    "base64": {
+      "build_scripts": [],
+      "linked": [
+        "base64 0.22.1"
+      ],
+      "proc_macros": []
+    },
+    "crc32fast": {
+      "build_scripts": [
+        "crc32fast"
+      ],
+      "linked": [
+        "crc32fast 1.5.5"
+      ],
+      "proc_macros": []
+    },
+    "glam": {
+      "build_scripts": [
+        "libm"
+      ],
+      "linked": [
+        "glam 0.29.3",
+        "libm 0.2.16"
+      ],
+      "proc_macros": []
+    },
+    "hex": {
+      "build_scripts": [],
+      "linked": [
+        "hex 0.4.3"
+      ],
+      "proc_macros": []
+    },
+    "image": {
+      "build_scripts": [
+        "crc32fast",
+        "num-traits"
+      ],
+      "linked": [
+        "adler2 2.0.1",
+        "bitflags 2.13.2",
+        "bytemuck 1.25.2",
+        "byteorder-lite 0.1.0",
+        "color_quant 1.1.0",
+        "crc32fast 1.5.5",
+        "fdeflate 0.3.7",
+        "flate2 1.1.11",
+        "gif 0.14.2",
+        "image 0.25.10",
+        "miniz_oxide 0.8.9",
+        "miniz_oxide 0.9.1",
+        "moxcms 0.8.1",
+        "num-traits 0.2.19",
+        "png 0.18.1",
+        "pxfm 0.1.30",
+        "simd-adler32 0.3.10",
+        "weezl 0.1.12",
+        "zlib-rs 0.6.8",
+        "zune-core 0.5.3",
+        "zune-jpeg 0.5.15"
+      ],
+      "proc_macros": []
+    },
+    "jiff": {
+      "build_scripts": [
+        "serde_core"
+      ],
+      "linked": [
+        "jiff 0.2.46",
+        "jiff-core 0.1.8",
+        "jiff-tzdb 0.1.10",
+        "log 0.4.35",
+        "serde_core 1.0.229"
+      ],
+      "proc_macros": []
+    },
+    "json": {
+      "build_scripts": [
+        "serde_core",
+        "serde_json",
+        "zmij"
+      ],
+      "linked": [
+        "itoa 1.0.19",
+        "memchr 2.8.3",
+        "serde_core 1.0.229",
+        "serde_json 1.0.157",
+        "zmij 1.0.23"
+      ],
+      "proc_macros": []
+    },
+    "miniz": {
+      "build_scripts": [],
+      "linked": [
+        "adler2 2.0.1",
+        "miniz_oxide 0.8.9"
+      ],
+      "proc_macros": []
+    },
+    "miniz_oxide": {
+      "build_scripts": [],
+      "linked": [
+        "adler2 2.0.1",
+        "miniz_oxide 0.8.9"
+      ],
+      "proc_macros": []
+    },
+    "regex": {
+      "build_scripts": [],
+      "linked": [
+        "aho-corasick 1.1.5",
+        "memchr 2.8.3",
+        "regex 1.13.2",
+        "regex-automata 0.4.19",
+        "regex-syntax 0.8.12"
+      ],
+      "proc_macros": []
+    },
+    "semver": {
+      "build_scripts": [],
+      "linked": [
+        "semver 1.0.28"
+      ],
+      "proc_macros": []
+    },
+    "serde_json": {
+      "build_scripts": [
+        "serde",
+        "serde_core",
+        "serde_json",
+        "zmij"
+      ],
+      "linked": [
+        "itoa 1.0.19",
+        "memchr 2.8.3",
+        "serde 1.0.229",
+        "serde_core 1.0.229",
+        "serde_derive 1.0.229",
+        "serde_json 1.0.157",
+        "zmij 1.0.23"
+      ],
+      "proc_macros": [
+        "serde_derive"
+      ]
+    },
+    "sha2": {
+      "build_scripts": [
+        "generic-array"
+      ],
+      "linked": [
+        "block-buffer 0.10.4",
+        "crypto-common 0.1.7",
+        "digest 0.10.7",
+        "generic-array 0.14.7",
+        "sha2 0.10.9",
+        "typenum 1.20.1"
+      ],
+      "proc_macros": []
+    },
+    "unicode_segmentation": {
+      "build_scripts": [],
+      "linked": [
+        "unicode-segmentation 1.13.3"
+      ],
+      "proc_macros": []
+    },
+    "url": {
+      "build_scripts": [
+        "icu_normalizer_data",
+        "icu_properties_data"
+      ],
+      "linked": [
+        "displaydoc 0.2.7",
+        "form_urlencoded 1.2.3",
+        "icu_collections 2.4.0",
+        "icu_locale_core 2.4.0",
+        "icu_normalizer 2.4.0",
+        "icu_normalizer_data 2.4.0",
+        "icu_properties 2.4.0",
+        "icu_properties_data 2.4.0",
+        "icu_provider 2.4.0",
+        "idna 1.1.0",
+        "idna_adapter 1.2.2",
+        "litemap 0.8.3",
+        "percent-encoding 2.3.2",
+        "potential_utf 0.1.6",
+        "smallvec 1.16.6",
+        "stable_deref_trait 1.2.1",
+        "tinystr 0.8.5",
+        "url 2.5.9",
+        "utf8_iter 1.1.0",
+        "utf_types 1.0.0",
+        "writeable 0.6.4",
+        "yoke 0.8.4",
+        "yoke-derive 0.8.4",
+        "zerofrom 0.1.8",
+        "zerofrom-derive 0.1.8",
+        "zerotrie 0.2.5",
+        "zerovec 0.11.9",
+        "zerovec-derive 0.11.7"
+      ],
+      "proc_macros": [
+        "displaydoc",
+        "yoke-derive",
+        "zerofrom-derive",
+        "zerovec-derive"
+      ]
+    }
+  },
+  "generated_by": "cargo run -p oxiscript-cli --example sync_rust_bridge_lock",
+  "method": "token walk v1: `unsafe`, #[no_mangle], #[export_name], #[link_section] in every .rs file of every linked crate; cfg not evaluated; proc-macro output not expanded",
+  "packages": {
+    "adler2 2.0.1": {
+      "at": [],
+      "checksum": "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "aho-corasick 1.1.5": {
+      "at": [
+        "src/ahocorasick.rs:2661",
+        "src/automaton.rs:198",
+        "src/automaton.rs:641"
+      ],
+      "checksum": "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "base64 0.22.1": {
+      "at": [],
+      "checksum": "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "bitflags 2.13.2": {
+      "at": [
+        "src/external.rs:236",
+        "src/external.rs:243"
+      ],
+      "checksum": "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "block-buffer 0.10.4": {
+      "at": [
+        "src/lib.rs:200",
+        "src/lib.rs:348",
+        "src/sealed.rs:27"
+      ],
+      "checksum": "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "bytemuck 1.25.2": {
+      "at": [
+        "src/allocation.rs:54",
+        "src/allocation.rs:74",
+        "src/allocation.rs:77"
+      ],
+      "checksum": "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "byteorder-lite 0.1.0": {
+      "at": [],
+      "checksum": "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "color_quant 1.1.0": {
+      "at": [],
+      "checksum": "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "crc32fast 1.5.5": {
+      "at": [
+        "src/specialized/aarch64.rs:40",
+        "src/specialized/aarch64.rs:85",
+        "src/specialized/aarch64.rs:130"
+      ],
+      "checksum": "2b929dd2a135771f40afabd1073f85eed59c800b7c61901e5c254270497dad64",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "crypto-common 0.1.7": {
+      "at": [],
+      "checksum": "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "digest 0.10.7": {
+      "at": [],
+      "checksum": "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "displaydoc 0.2.7": {
+      "at": [],
+      "checksum": "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8",
+      "proc_macro": true,
+      "unsafe": "no"
+    },
+    "fdeflate 0.3.7": {
+      "at": [],
+      "checksum": "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "flate2 1.1.11": {
+      "at": [
+        "src/ffi/c.rs:68",
+        "src/ffi/c.rs:106",
+        "src/ffi/c.rs:119"
+      ],
+      "checksum": "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "form_urlencoded 1.2.3": {
+      "at": [
+        "src/lib.rs:159",
+        "src/lib.rs:417"
+      ],
+      "checksum": "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "generic-array 0.14.7": {
+      "at": [
+        "src/arr.rs:34",
+        "src/arr.rs:60",
+        "src/functional.rs:12"
+      ],
+      "checksum": "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "gif 0.14.2": {
+      "at": [],
+      "checksum": "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "glam 0.29.3": {
+      "at": [
+        "src/align16.rs:22",
+        "src/bool/coresimd/bvec3a.rs:41",
+        "src/bool/coresimd/bvec4a.rs:41"
+      ],
+      "checksum": "8babf46d4c1c9d92deac9f7be466f76dfc4482b6452fc5024b5e8daf6ffeb3ee",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "hex 0.4.3": {
+      "at": [],
+      "checksum": "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "icu_collections 2.4.0": {
+      "at": [
+        "src/codepointinvlist/cpinvlist.rs:93",
+        "src/codepointinvlist/cpinvlist.rs:239",
+        "src/codepointinvlist/cpinvlist.rs:1090"
+      ],
+      "checksum": "fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "icu_locale_core 2.4.0": {
+      "at": [
+        "src/extensions/other/mod.rs:161",
+        "src/helpers.rs:82",
+        "src/helpers.rs:82"
+      ],
+      "checksum": "25d29b57c17c6528d0dc4c2141cfa2d08200465acb537a3909c8b9b8a4a984c0",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "icu_normalizer 2.4.0": {
+      "at": [
+        "src/lib.rs:340",
+        "src/lib.rs:349",
+        "src/lib.rs:503"
+      ],
+      "checksum": "404a3b8c486f205c87fe7f23ab6894d84a4ad76d6e4671ae1981ba7def87c599",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "icu_normalizer_data 2.4.0": {
+      "at": [],
+      "checksum": "20f0088bfb7441f7a37fa0c9e20cb1e9cba1cac6b9ce8cd2a6dc44294f8e8cbc",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "icu_properties 2.4.0": {
+      "at": [],
+      "checksum": "2ea83d991c56158f7cf898bf86436c1dfe7c07ee82fe88951f2695c9f37a379f",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "icu_properties_data 2.4.0": {
+      "at": [],
+      "checksum": "b98f29af82d02b163fe50161388350e743bb3107cc8e8c2f7314cb505faddfcf",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "icu_provider 2.4.0": {
+      "at": [
+        "src/baked/zerotrie.rs:100",
+        "src/baked/zerotrie.rs:117",
+        "src/baked/zerotrie.rs:145"
+      ],
+      "checksum": "413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "idna 1.1.0": {
+      "at": [
+        "src/uts46.rs:562",
+        "src/uts46.rs:563",
+        "src/uts46.rs:684"
+      ],
+      "checksum": "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "idna_adapter 1.2.2": {
+      "at": [],
+      "checksum": "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "image 0.25.10": {
+      "at": [
+        "src/color.rs:376",
+        "src/color.rs:380",
+        "src/images/buffer.rs:1244"
+      ],
+      "checksum": "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "itoa 1.0.19": {
+      "at": [
+        "src/lib.rs:108",
+        "src/lib.rs:110",
+        "src/lib.rs:155"
+      ],
+      "checksum": "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "jiff 0.2.46": {
+      "at": [
+        "src/fmt/buffer.rs:60",
+        "src/fmt/buffer.rs:64",
+        "src/fmt/buffer.rs:131"
+      ],
+      "checksum": "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "jiff-core 0.1.8": {
+      "at": [
+        "src/util/mod.rs:435"
+      ],
+      "checksum": "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "jiff-tzdb 0.1.10": {
+      "at": [],
+      "checksum": "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "libm 0.2.16": {
+      "at": [
+        "src/math/arch/aarch64.rs:7",
+        "src/math/arch/aarch64.rs:21",
+        "src/math/arch/aarch64.rs:44"
+      ],
+      "checksum": "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "litemap 0.8.3": {
+      "at": [],
+      "checksum": "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "log 0.4.35": {
+      "at": [
+        "src/lib.rs:451",
+        "src/lib.rs:1409",
+        "src/lib.rs:1437"
+      ],
+      "checksum": "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "memchr 2.8.3": {
+      "at": [
+        "src/arch/aarch64/memchr.rs:41",
+        "src/arch/aarch64/memchr.rs:55",
+        "src/arch/aarch64/memchr.rs:69"
+      ],
+      "checksum": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "miniz_oxide 0.8.9": {
+      "at": [],
+      "checksum": "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "miniz_oxide 0.9.1": {
+      "at": [],
+      "checksum": "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "moxcms 0.8.1": {
+      "at": [
+        "src/conversions/avx/interpolator.rs:102",
+        "src/conversions/avx/interpolator.rs:111",
+        "src/conversions/avx/interpolator.rs:128"
+      ],
+      "checksum": "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "num-traits 0.2.19": {
+      "at": [
+        "src/cast.rs:284"
+      ],
+      "checksum": "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "percent-encoding 2.3.2": {
+      "at": [
+        "src/lib.rs:96",
+        "src/lib.rs:163",
+        "src/lib.rs:168"
+      ],
+      "checksum": "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "png 0.18.1": {
+      "at": [],
+      "checksum": "60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "potential_utf 0.1.6": {
+      "at": [
+        "src/uchar.rs:113",
+        "src/uchar.rs:147",
+        "src/uchar.rs:344"
+      ],
+      "checksum": "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "pxfm 0.1.30": {
+      "at": [
+        "src/acosf.rs:180",
+        "src/acosf.rs:196",
+        "src/acosf.rs:209"
+      ],
+      "checksum": "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "regex 1.13.2": {
+      "at": [
+        "src/pattern.rs:13",
+        "src/pattern.rs:30"
+      ],
+      "checksum": "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "regex-automata 0.4.19": {
+      "at": [
+        "src/dfa/accel.rs:214",
+        "src/dfa/accel.rs:241",
+        "src/dfa/automaton.rs:108"
+      ],
+      "checksum": "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "regex-syntax 0.8.12": {
+      "at": [],
+      "checksum": "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "semver 1.0.28": {
+      "at": [
+        "src/identifier.rs:94",
+        "src/identifier.rs:104",
+        "src/identifier.rs:113"
+      ],
+      "checksum": "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "serde 1.0.229": {
+      "at": [
+        "src/core/format.rs:16",
+        "src/core/ser/impls.rs:821"
+      ],
+      "checksum": "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "serde_core 1.0.229": {
+      "at": [
+        "src/format.rs:16",
+        "src/ser/impls.rs:821"
+      ],
+      "checksum": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "serde_derive 1.0.229": {
+      "at": [],
+      "checksum": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348",
+      "proc_macro": true,
+      "unsafe": "no"
+    },
+    "serde_json 1.0.157": {
+      "at": [
+        "src/raw.rs:134",
+        "src/raw.rs:143",
+        "src/raw.rs:147"
+      ],
+      "checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "sha2 0.10.9": {
+      "at": [
+        "src/sha256/aarch64.rs:17",
+        "src/sha256/aarch64.rs:24",
+        "src/sha256/aarch64.rs:110"
+      ],
+      "checksum": "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "simd-adler32 0.3.10": {
+      "at": [
+        "src/imp/avx2.rs:52",
+        "src/imp/avx2.rs:57",
+        "src/imp/avx2.rs:73"
+      ],
+      "checksum": "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "smallvec 1.16.6": {
+      "at": [
+        "src/lib.rs:385",
+        "src/lib.rs:412",
+        "src/lib.rs:413"
+      ],
+      "checksum": "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "stable_deref_trait 1.2.1": {
+      "at": [
+        "src/lib.rs:122",
+        "src/lib.rs:129",
+        "src/lib.rs:159"
+      ],
+      "checksum": "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "tinystr 0.8.5": {
+      "at": [
+        "src/ascii.rs:89",
+        "src/ascii.rs:132",
+        "src/ascii.rs:199"
+      ],
+      "checksum": "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "typenum 1.20.1": {
+      "at": [],
+      "checksum": "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "unicode-segmentation 1.13.3": {
+      "at": [],
+      "checksum": "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "url 2.5.9": {
+      "at": [
+        "src/parser.rs:1825"
+      ],
+      "checksum": "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "utf8_iter 1.1.0": {
+      "at": [
+        "src/str.rs:71",
+        "src/str.rs:124",
+        "src/str.rs:141"
+      ],
+      "checksum": "af3bd9d3e571c26fcce9d033b87ea5ab061b8d2ffe9b7a5675d810d68f03edf0",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "utf_types 1.0.0": {
+      "at": [
+        "src/utf16.rs:75",
+        "src/utf16.rs:80",
+        "src/utf16.rs:88"
+      ],
+      "checksum": "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "weezl 0.1.12": {
+      "at": [],
+      "checksum": "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "writeable 0.6.4": {
+      "at": [
+        "src/impls.rs:29",
+        "src/to_string_or_borrow.rs:49",
+        "src/to_string_or_borrow.rs:52"
+      ],
+      "checksum": "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "yoke 0.8.4": {
+      "at": [
+        "src/cartable_ptr.rs:44",
+        "src/cartable_ptr.rs:73",
+        "src/cartable_ptr.rs:91"
+      ],
+      "checksum": "417ef3fcf6c300b7dbd25c85531a746931c02ad536f3cf4786ed1e88223340b3",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "yoke-derive 0.8.4": {
+      "at": [
+        "src/lib.rs:218",
+        "src/lib.rs:235",
+        "src/lib.rs:295"
+      ],
+      "checksum": "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71",
+      "proc_macro": true,
+      "unsafe": "yes"
+    },
+    "zerofrom 0.1.8": {
+      "at": [],
+      "checksum": "0ec05a11813ea801ff6d75110ad09cd0824ddba17dfe17128ea0d5f68e6c5272",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "zerofrom-derive 0.1.8": {
+      "at": [],
+      "checksum": "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a",
+      "proc_macro": true,
+      "unsafe": "no"
+    },
+    "zerotrie 0.2.5": {
+      "at": [
+        "src/byte_phf/mod.rs:269",
+        "src/zerotrie.rs:126",
+        "src/zerotrie.rs:194"
+      ],
+      "checksum": "4ea269c3bd32f0a32c321907a2ae912ba6f4649bb0fc764a15627e99a7095a3f",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "zerovec 0.11.9": {
+      "at": [
+        "src/cow.rs:67",
+        "src/cow.rs:77",
+        "src/cow.rs:78"
+      ],
+      "checksum": "f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "zerovec-derive 0.11.7": {
+      "at": [
+        "src/make_ule.rs:173",
+        "src/make_ule.rs:196",
+        "src/make_varule.rs:432"
+      ],
+      "checksum": "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a",
+      "proc_macro": true,
+      "unsafe": "yes"
+    },
+    "zlib-rs 0.6.8": {
+      "at": [
+        "src/adler32/avx2.rs:18",
+        "src/adler32/avx2.rs:34",
+        "src/adler32/avx2.rs:36"
+      ],
+      "checksum": "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "zmij 1.0.23": {
+      "at": [
+        "src/lib.rs:257",
+        "src/lib.rs:295",
+        "src/lib.rs:304"
+      ],
+      "checksum": "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b",
+      "proc_macro": false,
+      "unsafe": "yes"
+    },
+    "zune-core 0.5.3": {
+      "at": [],
+      "checksum": "d56377fd46368984a170bc5aac5567e52ca5da874caa60bea39fcbca78fb658b",
+      "proc_macro": false,
+      "unsafe": "no"
+    },
+    "zune-jpeg 0.5.15": {
+      "at": [
+        "src/color_convert/avx.rs:91",
+        "src/color_convert/avx.rs:98",
+        "src/color_convert/avx.rs:158"
+      ],
+      "checksum": "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296",
+      "proc_macro": false,
+      "unsafe": "yes"
+    }
+  },
+  "toolchain": [
+    "cfg-if",
+    "dlmalloc",
+    "oxi-bindgen",
+    "oxi-bindgen-macros",
+    "oxiscript-rc",
+    "oxiscript-rtbridge",
+    "oxiscript-user-bridge"
+  ]
+}
