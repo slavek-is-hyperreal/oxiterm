@@ -37,6 +37,10 @@ interface Iso "host:iso" @1 {
   // Programs never write entry numbers: `iso.start_async(iso.entry("worker")?, ...)`.
   fn entry(name: str) -> result<i32>;
 
+  // The failure of a supervised start (`Err(IsolateFailed)`). A program may also build one itself with an object
+  // literal (test doubles, passing a failure up); the fields are read-only afterwards. `Panic` is reserved: no
+  // host ends an isolate with it today. `report` is the path of the run's choice log: `oxi run` writes the file
+  // when the run ends, so it does not exist yet while the program reads the path.
   enum FailureReason { Trapped = 16, OutOfFuel = 17, OutOfMemory = 18, TimeLimit = 19, Cancelled = 20, Panic = 23, Refused = 24 }
   record IsolateFailed {
     id: i32 = value;

@@ -68,7 +68,8 @@ Criterion for every open detail (D-63): convenient and predictable for LLMs and 
 * Checker defs for IDL records use `DefKind::Struct` with `Ast::None`, `module = importing module`; anything that assumes a struct def has source (derive, `implements`, laws) must cope with one (see the object-literal probe under the open points).
 * Ownership in `errrec.rs` is checked by the leak test in `errrec_g2.rs` (live == 0), not by reasoning alone.
 
-## Open points for the owner
+## Decisions of the lead (stage 8.4, task H1) on the open points
 
-* A program can build an `IsolateFailed` itself with an object literal (test `a_program_can_build_a_failure_record_itself...`): useful for test doubles and for passing a failure up; the fields are read-only afterwards. Say if it should be refused.
-* Should `report` be per failure instead of per run (a choice log of the run as it was at the failure)? The runtime only names the path; the file is written when the run ends, so at the time the program reads `report` the file does not exist yet.
+1. A program may construct `IsolateFailed` itself (test doubles, passing a failure up): kept. `std/serve` does it for a start that was refused before the host was asked (`Refused`, `id = -1`).
+2. `report` stays the path of the run's log; the file is written at the end of the run, so while the program runs the path names a file that does not exist yet. Documented in `iso.idl`.
+3. `Panic` (23) stays reserved.

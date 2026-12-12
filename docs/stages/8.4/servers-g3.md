@@ -74,3 +74,11 @@ The failure statuses are still `Err(status)` as in F3; the places that decode on
 * `child_limits` (`isorun.rs`): `ignore_limit_requests` for children, `call_wall_micros` needs the clock (`no_clock = false`).
 * The checker records `[isolates]` names like the attribute (`check_isolate_entry_placement`): a manifest name of a non-function is `OXS-E0451`, one that is a non-exported function too.
 * `CheckOptions::isolates` and `lower::Options::isolates` are new fields (all `CheckOptions { .. }` literals of the repository were updated; tests use `..Default`).
+
+## 9. Decisions of the lead (task H1, merge of G2 and G3; criterion D-63: predictable and convenient for LLMs and programmers)
+
+1. Failures are typed: `std/serve` `handle` and `spawnSupervised` use `Result<_, IsolateFailed>`; `start_conn_supervised_async` returns `Result<i32, IsolateFailed>` like `start_supervised_async`. A start refused before anything ran (no such entry, detach failed) is a `Refused` record built by `serve` itself. A ticket that is not parked is detected when the child is admitted, so it shows as `reason: Trapped` (status 16) with the child's path, not `Refused`: remaining inconsistency with G2's "Refused means nothing ran".
+2. Q5 (nine parameters): `serve(env: ServeEnv, listener, entry, policy, options, server)` with `struct ServeEnv { net, iso, timer, clock }`.
+3. Q1 (literal `iso.entry("typo")`): a check-time error `OXS-E0452` when the argument is a string literal that is no isolate entry; a non-literal argument stays a run-time `BadEntry` (22).
+4. Q2: `@isolate_entry` keeps its name.
+5. Std invariant: a std module never uses a capability it was not given as an argument; it may import capability types.
