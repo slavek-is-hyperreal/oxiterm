@@ -285,6 +285,7 @@ Generated from `oxiscript/oxiscript-abi/registry/codes.txt` (every emitted `lex`
 - OXS-E0414 Rust crate build failed
 - OXS-E0430 Invalid resource request
 - OXS-E0431 Conflicting resource requests
+- OXS-E0441 Invalid [capsules] table
 - OXS-E0800 `await` in a function not declared `async`
 - OXS-E0801 `@host async` export with a result other than `void`
 - OXS-E0802 `Pending` or `Task` not consumed on every path

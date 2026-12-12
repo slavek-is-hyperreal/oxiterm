@@ -271,7 +271,8 @@ pub fn run_wasm_cfg_canvas(wasm: &[u8], cfg: &RunConfig, frames: u32, size: (u32
     if let Some(ctrl) = &cfg.timer_control {
         let wall_cap_ms = cfg.wall_micros.map_or(60_000, |u| (u / 1000).max(1));
         let run_budget = std::time::Duration::from_millis(wall_cap_ms);
-        sess.drive_timers(ctrl, run_budget, wall_deadline);
+        let wall_secs = cfg.wall_total_micros.map(|u| u.div_ceil(1_000_000));
+        sess.drive_timers(ctrl, run_budget, wall_deadline.map(|d| (d, wall_secs.unwrap_or(0))));
     }
     (sess.finish(), canvas)
 }
@@ -407,8 +408,11 @@ impl CanvasSession {
     /// `run_budget` (the `--time-limit`, default 60 s) is used up only by the time spent running guest
     /// code and the host loop, never by the sleeps in which the loop waits for a timer or an external
     /// operation (accept, recv, proc run, sleep), so a server parked in `accept_async` is not killed.
-    /// `wall_deadline` (`--wall-limit`, off by default) is the separate hard bound on total time.
-    fn drive_timers(&mut self, ctrl: &oxiscript_runtime::caps::timer::TimerControl, run_budget: std::time::Duration, wall_deadline: Option<std::time::Instant>) {
+    /// `wall_limit` (deadline and its seconds, `--wall-limit`, off by default) is the separate hard bound on total time.
+    fn drive_timers(&mut self, ctrl: &oxiscript_runtime::caps::timer::TimerControl, run_budget: std::time::Duration, wall_limit: Option<(std::time::Instant, u64)>) {
+        let wall_deadline = wall_limit.map(|(d, _)| d);
+        let wall_secs = wall_limit.map_or(0, |(_, s)| s);
+        let run_secs = run_budget.as_secs().max(1);
         let mut clock = RunClock::new(run_budget);
         while self.stop.is_none() {
             let turn_start = std::time::Instant::now();
@@ -416,7 +420,7 @@ impl CanvasSession {
                 self.stop = Some(StopReason {
                     reason: "time_limit",
                     code: "OXS-E0424".into(),
-                    detail: "total wall time limit (--wall-limit) reached".into(),
+                    detail: format!("wall limit {wall_secs} s (--wall-limit) reached: the total time since the start, waiting included"),
                 });
                 break;
             }
@@ -424,7 +428,7 @@ impl CanvasSession {
                 self.stop = Some(StopReason {
                     reason: "time_limit",
                     code: "OXS-E0424".into(),
-                    detail: "run time limit reached (waiting for a timer or an operation is not counted)".into(),
+                    detail: format!("run-time limit {run_secs} s (--time-limit) reached: time spent running, waiting for a timer or an operation is not counted"),
                 });
                 break;
             }
@@ -458,7 +462,7 @@ impl CanvasSession {
                                         self.stop = Some(StopReason {
                                             reason: "time_limit",
                                             code: "OXS-E0424".into(),
-                                            detail: "total wall time limit (--wall-limit) reached while waiting for a timer or an operation".into(),
+                                            detail: format!("wall limit {wall_secs} s (--wall-limit) reached while waiting for a timer or an operation"),
                                         });
                                         break;
                                     }

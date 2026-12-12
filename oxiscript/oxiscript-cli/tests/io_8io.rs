@@ -452,6 +452,7 @@ export function main(log: Log, timer: Timer): void {
     let cut = oxi(&["run", "main.oxs", "--wall-limit", "1"], &w);
     assert_ne!(cut.status.code(), Some(0), "{}", text(&cut));
     assert!(text(&cut).contains("OXS-E0424"), "{}", text(&cut));
+    assert!(text(&cut).contains("wall limit 1 s"), "names the limit that stopped the program: {}", text(&cut));
     assert!(!stdout(&cut).contains("woken"), "{}", text(&cut));
     let zero = oxi(&["run", "main.oxs", "--wall-limit", "0"], &w);
     assert_ne!(zero.status.code(), Some(0), "{}", text(&zero));

@@ -165,6 +165,19 @@ fn operator_flag_allows_a_single_file_project_without_manifest_entry() {
 }
 
 #[test]
+fn operator_env_var_is_the_same_choice_as_the_flag() {
+    let d = tmp("envvar");
+    write_crate(&d, "x", &[], &format!("mod m {{ pub fn p(q: *const i32) -> i32 {{ unsafe {{ *q }} }} }}\n{SAFE_FN}"));
+    std::fs::write(d.join("main.oxs"), MAIN.replace("export function main", "@rust(\"./crates/x\")\nexport function main")).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_oxi")).args(["check", "main.oxs"]).current_dir(&d).env("NO_COLOR", "1").env("OXI_ALLOW_UNSAFE_LINK", "./crates/x").output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("OXS-W0433"), "{}", text(&o));
+    // an environment variable naming another crate grants nothing
+    let o = Command::new(env!("CARGO_BIN_EXE_oxi")).args(["check", "main.oxs"]).current_dir(&d).env("NO_COLOR", "1").env("OXI_ALLOW_UNSAFE_LINK", "./crates/other").output().unwrap();
+    assert!(text(&o).contains("OXS-E0436"), "{}", text(&o));
+}
+
+#[test]
 fn allow_unsafe_link_must_name_a_local_crate_that_is_opted_in() {
     let d = tmp("manifest");
     write_crate(&d, "x", &[], SAFE_FN);

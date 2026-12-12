@@ -42,7 +42,8 @@ use std::path::PathBuf;
 struct Cli {
     /// Operator choice: let the local Rust crate SPEC (`./crates/x`) link into the module although it contains `unsafe`
     /// (it would run in a capsule by default, 8.Capsule). Repeatable; a project's `oxi.toml` can name it in `[rust] allow_unsafe_link`.
-    #[arg(long = "allow-unsafe-link", value_name = "SPEC", global = true)]
+    /// The environment variable `OXI_ALLOW_UNSAFE_LINK` (comma-separated) is the same operator choice, with the same `OXS-W0433` warning.
+    #[arg(long = "allow-unsafe-link", value_name = "SPEC", global = true, env = "OXI_ALLOW_UNSAFE_LINK", value_delimiter = ',')]
     allow_unsafe_link: Vec<String>,
     #[command(subcommand)]
     cmd: Cmd,
