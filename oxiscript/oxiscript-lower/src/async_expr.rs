@@ -793,9 +793,10 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         let ExprKind::Call { callee, .. } = &call.kind else { return None };
         let ExprKind::Member { obj, .. } = &strip(callee).kind else { return None };
         let hs = self.lw.ck.hosts[&host].clone();
-        let (fname, fty) = hs.fns[index as usize].clone();
-        let Some(base) = fname.strip_suffix("_async").map(str::to_string) else {
-            self.unsupported("an awaitable host member that is not named `<name>_async`", e.span);
+        let (_, fty) = hs.fns[index as usize].clone();
+        // The checker records every `async fn` member of the IDL with its ABI start / pull functions.
+        let Some(ha) = hs.asyncs.iter().find(|a| a.index == index).cloned() else {
+            self.unsupported("an awaitable host member without an `async fn` entry in its interface", e.span);
             return None;
         };
         let Some(iface) = self.lw.find_interface(&hs.module, hs.version) else {
@@ -804,10 +805,10 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         };
         let (begin, cancel, take) = {
             let itf = &self.lw.interfaces[iface];
-            (itf.find_fn(&format!("{base}_begin")).cloned(), itf.find_fn("op_cancel").cloned(), itf.find_fn(&format!("{base}_take")).cloned())
+            (itf.find_fn(&ha.begin).cloned(), itf.find_fn("op_cancel").cloned(), ha.take.as_deref().and_then(|t| itf.find_fn(t)).cloned())
         };
         let (Some(begin), Some(cancel)) = (begin, cancel) else {
-            self.unsupported("a host interface without `<name>_begin` / `op_cancel` for this awaitable member", e.span);
+            self.unsupported("a host interface without the start function / `op_cancel` of this awaitable member", e.span);
             return None;
         };
         let TyKind::Fn(ptys, _) = self.kind(fty) else { return None };

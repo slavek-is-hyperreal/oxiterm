@@ -27,7 +27,6 @@ fn run(src: &str, debug: bool) -> (Vec<String>, u64, i32) {
 }
 
 #[test]
-#[ignore = "needs step A4: the `sleep_async` member and `TIMER_IDL` with `async fn` (run after merging t2-a4, then drop the ignore)"]
 fn sleep_select_cancel_and_scope_with_timers() {
     let src = r#"import { Log } from "host:log";
 import { Timer } from "host:timer";
@@ -75,7 +74,6 @@ export async function main(log: Log, timer: Timer): void {
 }
 
 #[test]
-#[ignore = "needs step A4: the `sleep_async` member and `TIMER_IDL` with `async fn` (run after merging t2-a4, then drop the ignore)"]
 fn shutdown_cancels_operations_still_in_flight() {
     let src = r#"import { Log } from "host:log";
 import { Timer } from "host:timer";
