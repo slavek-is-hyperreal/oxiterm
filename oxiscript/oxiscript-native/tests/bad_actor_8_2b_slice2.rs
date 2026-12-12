@@ -299,11 +299,11 @@ fn r_bulk_memory_work_is_charged_by_length() {
 
 /// BA-2b2-04 (P1): every call zeroes the callee's declared locals (wasmi charges `ceil(n / 8)` fuel
 /// for it, native C zeroes them too) but the budget charged nothing for it: a call to a function
-/// with 4,000 locals cost a few units, and wasmi's backstop fired first at a different unit count.
+/// with 1,500 locals (4,000 before the frame cap of OXS-E0434, T9: a frame above 2048 values is refused at load) cost a few units, and wasmi's backstop fired first at a different unit count.
 #[test]
 fn r_function_entry_pays_for_its_locals() {
     let Some(tc) = toolchain() else { return };
-    let locals = " i64".repeat(4000);
+    let locals = " i64".repeat(1500);
     let user = format!(
         "(func $big (local{locals}) (local.set 0 (i64.const 1)))\n\
          (func (export \"calls\") (param i32) (result i32) (local i32)\n\
@@ -313,7 +313,7 @@ fn r_function_entry_pays_for_its_locals() {
     let wasm = metered(&Wat { user: &user, ..Wat::default() });
     let exe = build(&tc, &wasm, "locals");
     let ten = units(&assert_same_fueled(&exe, &wasm, &fueled(&[("calls", vec![i(10)])], 1_000_000), "10 calls"), "calls");
-    assert!(ten >= 10 * 500, "10 calls of a 4000-local function cost {ten} units");
+    assert!(ten >= 10 * 500, "10 calls of a 1500-local function cost {ten} units");
     let r = assert_same_fueled(&exe, &wasm, &fueled(&[("calls", vec![i(1_000_000)])], 1_000_000), "calls until out of fuel");
     assert!(r.iter().any(|l| l == "trap OXS-E0420 out_of_fuel"), "{r:?}");
 }

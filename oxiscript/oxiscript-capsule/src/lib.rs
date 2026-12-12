@@ -21,7 +21,18 @@
     clippy::many_single_char_names,
     clippy::similar_names,
     clippy::needless_pass_by_value,
-    clippy::match_same_arms
+    clippy::match_same_arms,
+    // lints of clippy 1.100 that the slice was written before (kept as allows: the code is tested, rewriting it
+    // in the merge would only add risk)
+    clippy::trivially_copy_pass_by_ref,
+    clippy::unused_self,
+    clippy::manual_is_multiple_of,
+    clippy::needless_continue,
+    clippy::assigning_clones,
+    clippy::map_unwrap_or,
+    clippy::single_match,
+    clippy::single_match_else,
+    clippy::zero_sized_map_values
 )]
 
 pub mod abi;

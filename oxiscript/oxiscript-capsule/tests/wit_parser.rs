@@ -2,7 +2,7 @@
 use oxiscript_capsule::abi::Abi;
 use oxiscript_capsule::wit::{self, parse, Ty, TypeDef};
 
-const GOOD: &str = r#"
+const GOOD: &str = r"
 package local:calc@0.1.0;
 
 /// doc comments and
@@ -17,7 +17,7 @@ interface ops {
     ping: func();
 }
 world capsule { export ops; }
-"#;
+";
 
 #[test]
 fn parses_the_documented_subset() {

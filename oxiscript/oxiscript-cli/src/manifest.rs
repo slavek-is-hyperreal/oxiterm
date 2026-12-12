@@ -225,7 +225,7 @@ fn parse_capsules(t: &toml::Table) -> Result<Vec<CapsuleDecl>, String> {
             return Err(format!("OXS-E0441: capsule name {name:?} must be lower-case letters, digits and `_`, starting with a letter (at most 32)"));
         }
         let e = v.as_table().ok_or(format!("OXS-E0441: [capsules] `{name}` must be a table: {name} = {{ wasm = \"...\", wit = \"...\" }}"))?;
-        for k in e.keys().filter(|k| !matches!(k.as_str(), "wasm" | "wit" | "limits" | "needs")) {
+        if let Some(k) = e.keys().find(|k| !matches!(k.as_str(), "wasm" | "wit" | "limits" | "needs")) {
             return Err(format!("OXS-E0441: [capsules.{name}] unknown key `{k}` (known: wasm, wit, limits, needs)"));
         }
         let wasm = capsule_path(name, "wasm", e.get("wasm").ok_or(format!("OXS-E0441: [capsules.{name}] needs `wasm`"))?, ".wasm")?;

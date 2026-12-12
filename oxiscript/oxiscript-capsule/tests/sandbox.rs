@@ -125,9 +125,9 @@ fn records_options_and_variants_use_the_canonical_layout() {
     assert_eq!(call(&mut c, "half", &[Val::Variant(0, None)]).unwrap(), Val::Variant(0, None));
     // f64 travels through the joined i64 slot of the variant and comes back bit for bit
     let real = Val::Variant(1, Some(Box::new(Val::F64(-0.1))));
-    assert_eq!(call(&mut c, "ident", &[real.clone()]).unwrap(), real);
+    assert_eq!(call(&mut c, "ident", std::slice::from_ref(&real)).unwrap(), real);
     let int = Val::Variant(0, Some(Box::new(Val::Int(i64::MIN.into()))));
-    assert_eq!(call(&mut c, "ident", &[int.clone()]).unwrap(), int);
+    assert_eq!(call(&mut c, "ident", std::slice::from_ref(&int)).unwrap(), int);
     assert_eq!(call(&mut c, "ident", &[Val::Variant(2, None)]).unwrap(), Val::Variant(2, None));
     assert_eq!(call(&mut c, "manhattan", &[Val::Record(vec![Val::Int(3), Val::Int(-8)])]).unwrap(), Val::Int(-5));
 }
