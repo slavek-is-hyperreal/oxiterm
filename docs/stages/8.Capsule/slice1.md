@@ -71,3 +71,15 @@ One sandbox serves isolates and capsules, so the code is split to be movable ont
 * **Sandbox (to be replaced by the isolate):** `oxiscript-capsule/src/sandbox.rs` parts `engine_config`, `Ctx` (limiter), `instantiate` (own store, memory cap, fuel), `invoke` (fuel slices and the wall clock), `LowerCx`/`Lower` (memory access for placing arguments), restart. These are generic to "run foreign Wasm with limits".
 * **Capsule-specific (stays):** `wit.rs` (WIT subset parser), `abi.rs` (canonical ABI lowering and lifting), `wire.rs`, `bindgen.rs` (OxiScript types), `provider.rs` (the call adapter: message in, wait, message out, failure mapped to `Err(CapsuleFailed)`), the capsule limits config and `[capsules]` in `oxi.toml`, and the import whitelist (only `log` is granted).
 * Supervision is by the caller: a failure is `Err(CapsuleFailed)` and the program decides to restart or stop. A capsule is called like a function (the adapter is synchronous message plus wait). Component Model resources and hibernation of a whole capsule are later parts.
+
+## TODO: move the capsule sandbox onto the isolate (D-63, one sandbox)
+
+Decided by the owner (D-63): one sandbox for isolates and capsules. Status after the wave merge: **not done on purpose**; the capsule sandbox (`oxiscript-capsule/src/sandbox.rs`) still builds its own wasmi `Store` per capsule, because the isolate (`oxiscript-runtime/src/iso/`, T3) is a `Runtime` driven by the callback protocol with `host:tx` / `host:rx` capabilities, while a capsule is a plain core module called synchronously through the canonical ABI. The move, in order:
+
+1. Give `iso::Network` an entry kind "foreign module" (no `oxi_init`, no `iso_result`; exports are called by name), so a capsule is an `EntryDef` run under the isolate's `Limits` (fuel per call, memory, wall clock), cancellation and `OXS-E0880` accounting.
+2. Replace `sandbox::{engine_config, Ctx, instantiate, invoke}` by that entry; keep `LowerCx` / `Lower` (argument placement) as an adapter over the isolate's memory.
+3. Carry a call as a channel message (request block in, reply block out) so a capsule call becomes awaitable (A4 `async` host operations) and `ParExecutor` can run capsules on other threads.
+4. Capabilities for a capsule go through the same capability grant as an isolate (D-64), replacing the `log`-only import set.
+5. Keep every test of `tests/sandbox.rs` unchanged as the acceptance gate (trap isolation and restart, fuel, memory, time, abusive modules end as `Abi` failures).
+
+Open question for that step: fuel of a capsule in the common units (D-63) needs the calibration of 8.2b slice 2 first.
