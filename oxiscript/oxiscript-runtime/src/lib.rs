@@ -29,6 +29,7 @@
 pub mod capability;
 pub mod caps;
 pub mod error;
+pub mod frame;
 pub mod handle;
 mod host;
 pub mod housekeeping;

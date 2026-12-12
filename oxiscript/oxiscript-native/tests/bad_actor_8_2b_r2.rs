@@ -468,24 +468,20 @@ fn big_frame_rec(n: usize) -> String {
     f
 }
 
-/// BA-2b2r2-08 (P2, design, open): the 512-frame depth counter bounds frames, not bytes. A metered module whose frame
-/// keeps 3,000 values live overflows wasmi's value stack after a few dozen frames (`trap OXS-E0421`), while the native
-/// `fuel: on` build (8 MiB C stack) returns a value: the same module, two transcripts. With larger frames the native
-/// side ends in exit 125 with no transcript line instead. This probe pins today's divergence (it fails once the
-/// engines agree, and is then turned into a regression test); see the report for the recommendation.
+/// BA-2b2r2-08 (fixed by T9, `tests/t9_stack.rs`): the 3,000-local frame is refused by the loader (`OXS-E0434`) on wasmi,
+/// and by `build_exe`, instead of diverging between the engines. Changed from a probe that pinned the divergence.
 #[test]
 fn probe_large_frames_outrun_the_depth_counter() {
     let Some(tc) = toolchain() else { return };
     let user = big_frame_rec(3000);
     let wasm = metered(&Wat { user: &user, ..Wat::default() });
     let dir = scratch("bigframe");
-    let exe = build_exe(&tc, &wasm, &BuildOptions { lto: false, ..opts(&dir) }).unwrap_or_else(|e| panic!("native build failed: {e}"));
     let s = fueled(&[("f", vec![i(500)])], 500_000_000);
-    let (r, n, code, err) = both(&exe, &wasm, &s);
-    eprintln!("wasmi:  {r:?}\nnative: {n:?} exit {code:?} {err}");
+    let r = run_reference(&wasm, &s).unwrap();
+    assert_eq!(r, vec!["reject OXS-E0434".to_string()]);
+    let e = build_exe(&tc, &wasm, &BuildOptions { lto: false, ..opts(&dir) }).unwrap_err();
+    assert!(e.contains("OXS-E0434"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(r.iter().any(|l| l == "trap OXS-E0421 stack_overflow"), "wasmi: {r:?}");
-    assert!(r != n, "the engines agree now: turn this probe into a regression test (BA-2b2r2-08)");
 }
 
 // ---------------------------------------------------------------- the cost of fuel: on (analysis, no timing)

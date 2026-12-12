@@ -462,6 +462,7 @@ impl Instance {
         // Target policy first (fail-closed validation of the whole module), then the ABI 1.0 pre-scan.
         load::check_target(wasm, host.max_target, &host.limits)?;
         load::reject_reexports(wasm)?;
+        load::check_frames(wasm)?;
         // wasmi can still panic on some inputs it does not model (e.g. a tag
         // import that validation should have refused); a panic is a rejection.
         let module = catch_unwind(AssertUnwindSafe(|| Module::new(&engine, wasm)))

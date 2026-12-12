@@ -168,12 +168,21 @@ fn real_main() -> Result<i32, String> {
             Ok(0)
         }
         "run" => {
-            let n = run_native(&exe.path, &script)?;
+            // forwarding only while the child runs: a Ctrl-C during the build or the wasmi reference run keeps its default
+            install_forwarding(on_signal as extern "C" fn(i32) as usize);
+            let n = run_native(&exe.path, &script);
+            install_forwarding(SIG_DFL);
+            let n = n?;
             for l in &n.lines {
                 println!("{l}");
             }
             if !n.stderr.is_empty() {
                 eprint!("{}", n.stderr);
+            }
+            let got = GOT.load(std::sync::atomic::Ordering::SeqCst);
+            if got > 0 {
+                // the child was asked to stop: no reference run, report like a shell
+                return Ok(n.shell_status().unwrap_or(128 + got));
             }
             if diff {
                 let r = run_reference(&wasm, &script)?;
@@ -188,9 +197,33 @@ fn real_main() -> Result<i32, String> {
                     }
                 };
             }
-            Ok(n.exit_code.unwrap_or(1))
+            Ok(n.shell_status().unwrap_or(1))
         }
         other => Err(format!("unknown command `{other}`")),
+    }
+}
+
+extern "C" {
+    fn signal(sig: i32, handler: usize) -> usize;
+}
+
+const SIG_DFL: usize = 0;
+
+extern "C" fn on_signal(sig: i32) {
+    oxiscript_native::forward_signal(sig);
+    GOT.store(sig, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// The signal this process received while the child ran (0 = none).
+static GOT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// The child runs in its own process group (BA-2b2r2-06), so Ctrl-C and `kill` reach only this process: pass SIGINT and
+/// SIGTERM on to the child's group, and report how it ended as usual (its transcript, `128 + signal`).
+fn install_forwarding(handler: usize) {
+    // SAFETY: `signal` with SIG_DFL or a handler that only stores atomics.
+    unsafe {
+        signal(2, handler);
+        signal(15, handler);
     }
 }
 

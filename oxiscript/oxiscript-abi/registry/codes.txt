@@ -568,6 +568,13 @@ title More than one page script
 message a page has {count} `<script lang="oxs">` tags; at most one is supported
 fix Put the page's code in one script (split it into modules it imports).
 
+code OXS-E0434
+severity error
+phase link
+title Function frame above the host limit
+message {detail}
+fix Split the function (fewer locals and live temporaries), or keep large data in memory or a struct; a recursive function with a huge frame can never nest 512 deep.
+
 code OXS-E0500
 severity error
 phase check

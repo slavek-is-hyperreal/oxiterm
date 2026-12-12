@@ -103,6 +103,11 @@ pub const DEPTH: &str = "oxi_depth";
 pub const UNLIMITED: &str = "oxi_unlimited";
 /// Default Wasm call-stack frame depth limit shared by `wasmi` and compiler instrumentation.
 pub const MAX_RECURSION_DEPTH: u32 = 512;
+/// Largest frame of one function the loader admits, in values (`params + results + declared locals + deepest operand
+/// stack`, see `oxiscript_runtime::frame`; larger is `OXS-E0434`). With [`MAX_RECURSION_DEPTH`] it bounds every
+/// engine's stack: wasmi's value stack is sized for that many frames of this size, and a native build's C stack for
+/// the same times a compiler factor (BA-2b2r2-08), so the depth counter (`OXS-E0421`) is the only stack limit reached.
+pub const MAX_FRAME_VALUES: u32 = 1024;
 
 /// Prefix of the callback trampolines the module exports for host-declared
 /// callbacks: `cb:<module>@<version>.<Interface>.<Callback>` (module and

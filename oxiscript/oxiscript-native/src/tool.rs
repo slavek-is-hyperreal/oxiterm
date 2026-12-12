@@ -420,6 +420,8 @@ fn cache_key(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<String, St
     part("include-dir", tc.include.display().to_string().as_bytes());
     part("driver-c", HOST_C.as_bytes());
     part("driver-h", HOST_H.as_bytes());
+    // the guest thread's stack (BA-2b2r2-08) follows constants of the ABI crate, which no source text above contains
+    part("guest-stack", crate::glue::guest_stack_bytes().to_string().as_bytes());
     for (k, src) in GENERATOR_SOURCES.iter().enumerate() {
         part(&format!("generator-{k}"), src.as_bytes());
     }
