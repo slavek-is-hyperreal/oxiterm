@@ -353,7 +353,7 @@ impl<'a> Checker<'a> {
         self.err("OXS-E0450", span, &[("detail", detail)]);
     }
 
-    fn is_isolate_entry_def(&self, d: DefId) -> bool {
+    pub(crate) fn is_isolate_entry_def(&self, d: DefId) -> bool {
         let info = &self.defs[d.0 as usize].info;
         self.mods.get(info.module as usize).and_then(|m| m.out.attrs.get(&info.node)).is_some_and(|v| v.iter().any(|(n, _)| n == "isolate_entry"))
     }

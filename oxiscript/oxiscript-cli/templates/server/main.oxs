@@ -10,7 +10,7 @@ import { Net } from "host:net";
 import { Timer } from "host:timer";
 import { Clock } from "host:clock";
 import { restart } from "std/supervise";
-import { serve, Server, defaultOptions } from "std/serve";
+import { serve, Server, ServeEnv, defaultOptions } from "std/serve";
 import { fromUtf8, split } from "std/string";
 
 function response(status: string, body: string): string {
@@ -80,11 +80,9 @@ export async function main(log: Log, iso: Iso, net: Net, timer: Timer, clock: Cl
       log.write(2, "listening");
       const server = new Server();
       // up to 5 failed connections in a minute are only logged; one more stops the server
+      const env: ServeEnv = { net: net, iso: iso, timer: timer, clock: clock };
       const r = await serve(
-        net,
-        iso,
-        timer,
-        clock,
+        env,
         listener.value,
         "handleConnection",
         restart(5, 60000),

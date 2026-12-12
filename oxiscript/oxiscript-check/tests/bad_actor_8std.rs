@@ -10,9 +10,10 @@ fn std_sources_do_not_reach_host_modules() {
     for name in ["math", "string", "array", "result", "collections", "date", "csv", "encoding", "random", "regex", "js", "json", "supervise", "serve"] {
         let src = std::fs::read_to_string(format!("{}/../std/{name}.oxs", env!("CARGO_MANIFEST_DIR"))).unwrap();
         if name == "serve" {
-            // G3 (D-64): `serve` names the capability TYPES (`Net`, `Iso`, `Timer`, `Clock`) in its signature, so it
-            // has `import ... from "host:..."` lines and nothing else: it still receives every capability as an
-            // argument from the program and can reach none by itself.
+            // The std invariant (lead's decision, stage 8.4 H1): a std module never USES a capability it was not
+            // given as an argument; it MAY import capability types (and records of a host interface) to name them
+            // in its signatures. `serve` therefore has `import ... from "host:..."` lines and no other `host:`
+            // mention: every capability it touches comes in through its `ServeEnv` / parameters.
             let stray: Vec<&str> = src.lines().filter(|l| l.contains("host:") && !l.trim_start().starts_with("import {") && !l.trim_start().starts_with("//")).collect();
             assert!(stray.is_empty(), "std/serve mentions host: outside imports: {stray:?}");
             continue;

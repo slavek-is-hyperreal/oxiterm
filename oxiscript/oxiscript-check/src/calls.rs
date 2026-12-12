@@ -63,6 +63,42 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `iso.entry("name")` with a string literal: remembered, and checked against the isolate entries once every
+    /// function has been seen (`OXS-E0452`). A name that is computed is looked up at run time (status 22).
+    fn note_entry_literal(&mut self, res: Res, args: &'a [Expr]) {
+        let Res::HostFn { host, index } = res else { return };
+        let Some(h) = self.hosts.get(&host) else { return };
+        if h.module != "host:iso" || h.fns.get(index as usize).is_none_or(|f| f.0 != "entry") || args.len() != 1 {
+            return;
+        }
+        if let ExprKind::Lit(l) = &strip_paren(&args[0]).kind {
+            if let LitKind::Str(s) = &l.kind {
+                let item = (s.clone(), args[0].span, self.cm);
+                if !self.entry_lits.contains(&item) {
+                    self.entry_lits.push(item);
+                }
+            }
+        }
+    }
+
+    /// Every `iso.entry("name")` literal must name an isolate entry of the entry module (`OXS-E0452`). Runs after all
+    /// bodies are checked, so the result does not depend on the order of the modules.
+    pub(crate) fn check_entry_literals(&mut self) {
+        let lits = std::mem::take(&mut self.entry_lits);
+        for (n, span, module) in lits {
+            let found = self.mods[0].out.items.iter().any(|&d| {
+                let i = &self.defs[d.0 as usize].info;
+                i.kind == DefKind::Fn && i.name == n && self.is_isolate_entry_def(d)
+            });
+            if !found {
+                let keep = self.cm;
+                self.cm = module;
+                self.err("OXS-E0452", span, &[("name", &n)]);
+                self.cm = keep;
+            }
+        }
+    }
+
     pub(crate) fn private_ok(&self, owner: DefId) -> bool {
         self.fnctx.iter().any(|c| c.owner == Some(owner))
     }
@@ -532,6 +568,7 @@ impl<'a> Checker<'a> {
             ExprKind::Member { obj, name, optional: mopt } => match self.resolve_member(c, obj, name, *mopt) {
                 MemberOut::Callable(cal, res) => {
                     self.set_res(c.id, res);
+                    self.note_entry_literal(res, args);
                     if cal.mutating {
                         recv_mutating = Some(obj);
                     }

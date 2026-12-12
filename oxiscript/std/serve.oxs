@@ -22,14 +22,24 @@
 //     alive after that are cancelled. `serve` returns the number of connections it accepted.
 //   * `options.stopAfter` (0 = never) drains by itself after that many accepted connections: handy for tests and demos.
 //
-// What a program needs: `Net`, `Iso`, `Timer` and `Clock` among the arguments of `main` (and in `needs`).
-// A failure status (`Err(status)` of a started connection isolate) is decoded with `failureOf` of `std/supervise`.
+// What a program needs: `Net`, `Iso`, `Timer` and `Clock` among the arguments of `main` (and in `needs`); it hands
+// them to `serve` in one `ServeEnv`. A connection isolate that stops is an `Err(IsolateFailed)` (the type of `host:iso`):
+// `spawnSupervised` answers it as it is, `serve` counts it and applies the policy.
 
 import { Net, Conn, Listener } from "host:net";
-import { Iso } from "host:iso";
+import { Iso, IsolateFailed, FailureReason } from "host:iso";
 import { Timer } from "host:timer";
 import { Clock } from "host:clock";
-import { Supervisor, Decision, failureOf } from "std/supervise";
+import { Supervisor, Decision } from "std/supervise";
+
+// The capabilities `serve` uses, in one value (OxiScript has no ambient capabilities, so everything `serve` touches
+// comes in here): build it in `main` from the capabilities `main` received.
+export struct ServeEnv {
+  net: Net;
+  iso: Iso;
+  timer: Timer;
+  clock: Clock;
+}
 
 export struct ServeOptions {
   // How long one wait for a connection lasts, ms (1..30000): how quickly `drain` is noticed by the acceptor.
@@ -83,27 +93,33 @@ export class Server {
   }
 }
 
+// A start that never ran anything: `reason` is `Refused`, `message` says why (`status` is the host's status code).
+function refused(why: string, status: i32): IsolateFailed {
+  return { id: -1, path: "", name: "", reason: FailureReason.Refused, message: `${why} (status ${status})`, report: null };
+}
+
 // Moves `conn` into a new supervised isolate that starts at the isolate entry `entry` and waits for it to end
 // (`iso.spawnSupervised(entry, conn)` of the design notes). The connection is the caller's no more: the child
-// takes it with `net.adopted()`. `Err(status)` is the failure status of the child (decode it with `failureOf`), or the
-// status of the refused start (22 no such entry, 21 too many isolates); on every `Err` the connection is closed.
-export async function spawnSupervised(net: Net, iso: Iso, entry: string, conn: Conn): Result<i32, i32> {
+// takes it with `net.adopted()`. `Err(IsolateFailed)` is the failure of the child, or `reason === Refused` when the start
+// itself was refused (no such entry, too many isolates, the connection could not be moved); on every `Err` the
+// connection is closed.
+export async function spawnSupervised(net: Net, iso: Iso, entry: string, conn: Conn): Result<i32, IsolateFailed> {
   const e = iso.entry(entry);
   switch (e.kind) {
     case "err":
       net.close(conn);
-      return Err(e.error);
+      return Err(refused("no such isolate entry", e.error));
     case "ok":
       return await spawnEntry(net, iso, e.value, conn);
   }
 }
 
-async function spawnEntry(net: Net, iso: Iso, entry: i32, conn: Conn): Result<i32, i32> {
+async function spawnEntry(net: Net, iso: Iso, entry: i32, conn: Conn): Result<i32, IsolateFailed> {
   const parked = net.detach(conn);
   switch (parked.kind) {
     case "err":
       net.close(conn);
-      return Err(parked.error);
+      return Err(refused("the connection could not be moved", parked.error));
     case "ok": {
       const r = await iso.start_conn_supervised_async(entry, parked.value);
       switch (r.kind) {
@@ -119,26 +135,24 @@ async function spawnEntry(net: Net, iso: Iso, entry: i32, conn: Conn): Result<i3
 }
 
 // One connection: spawn its isolate, wait for it, apply the policy to a failure.
-async function handle(net: Net, iso: Iso, clock: Clock, entry: i32, conn: Conn, policy: Supervisor, server: Server): void {
+async function handle(env: ServeEnv, entry: i32, conn: Conn, policy: Supervisor, server: Server): void {
   server.live = server.live + 1;
-  const r = await spawnEntry(net, iso, entry, conn);
+  const r = await spawnEntry(env.net, env.iso, entry, conn);
   server.live = server.live - 1;
   switch (r.kind) {
     case "ok":
       server.finished = server.finished + 1;
     case "err": {
-      // G2: IsolateFailed
-      const code = r.error & 255;
-      if (code === 21 || code === 22 || code === 2) {
+      const f = r.error;
+      if (f.reason === FailureReason.Refused) {
         // the host refused the start (isolate limit) or the connection could not be moved: closed, not a failure
         server.rejected = server.rejected + 1;
       } else {
         server.failed = server.failed + 1;
-        const f = failureOf(r.error);
-        const d: Decision = policy.decide(clock.now());
+        const d: Decision = policy.decide(env.clock.now());
         if (d.kind === "escalate" && !server.escalated) {
           server.escalated = true;
-          server.escalatedStatus = r.error;
+          server.escalatedStatus = f.reason as i32;
           server.draining = true;
         }
       }
@@ -147,12 +161,12 @@ async function handle(net: Net, iso: Iso, clock: Clock, entry: i32, conn: Conn, 
 }
 
 // The acceptor: one task, one `accept` at a time on the listener.
-async function acceptor(net: Net, timer: Timer, listener: Listener, options: ServeOptions, server: Server): void {
+async function acceptor(env: ServeEnv, listener: Listener, options: ServeOptions, server: Server): void {
   while (!server.draining) {
     if (server.queue.length >= options.maxConnections) {
-      await timer.sleep_async(10);
+      await env.timer.sleep_async(10);
     } else {
-      const a = await net.accept_async(listener, options.pollMs);
+      const a = await env.net.accept_async(listener, options.pollMs);
       switch (a.kind) {
         case "ok": {
           server.accepted = server.accepted + 1;
@@ -176,7 +190,7 @@ async function acceptor(net: Net, timer: Timer, listener: Listener, options: Ser
 // handler looks at the queue after 2 ms, then 4, 8, ... up to its own cap (40 ms plus 3 ms per handler number, so that
 // the handlers do not wake together): an idle server costs a few hundred wake-ups a second, a busy one picks up a
 // connection within 2 ms.
-async function handler(index: i32, net: Net, iso: Iso, timer: Timer, clock: Clock, entry: i32, policy: Supervisor, server: Server): void {
+async function handler(index: i32, env: ServeEnv, entry: i32, policy: Supervisor, server: Server): void {
   const cap = 40 + 3 * index;
   let nap = 2;
   while (true) {
@@ -184,50 +198,50 @@ async function handler(index: i32, net: Net, iso: Iso, timer: Timer, clock: Cloc
       nap = 2;
       const conn = server.queue[0];
       server.queue = server.queue.slice(1, server.queue.length as i32);
-      await handle(net, iso, clock, entry, conn, policy, server);
+      await handle(env, entry, conn, policy, server);
     } else if (server.draining) {
       return;
     } else {
-      await timer.sleep_async(nap as u32);
+      await env.timer.sleep_async(nap as u32);
       nap = nap * 2 > cap ? cap : nap * 2;
     }
   }
 }
 
 // The last level of the pool: waits for a drain, closes the listener, gives the queued and live connections their time.
-async function overseer(net: Net, timer: Timer, listener: Listener, options: ServeOptions, server: Server): void {
+async function overseer(env: ServeEnv, listener: Listener, options: ServeOptions, server: Server): void {
   while (!server.draining) {
-    await timer.sleep_async(20);
+    await env.timer.sleep_async(20);
   }
-  net.close_listener(listener);
+  env.net.close_listener(listener);
   let waited: i32 = 0;
   while ((server.live > 0 || server.queue.length > 0) && waited < options.drainMs) {
-    await timer.sleep_async(10);
+    await env.timer.sleep_async(10);
     waited = waited + 10;
   }
 }
 
 // `n` handler tasks, then the overseer; leaving a level cancels its handler, which cancels the connection isolate it
 // waits for (a handler that is idle has nothing to cancel).
-async function pool(s: Scope, n: i32, net: Net, iso: Iso, timer: Timer, clock: Clock, listener: Listener, entry: i32, policy: Supervisor, options: ServeOptions, server: Server): void {
+async function pool(s: Scope, n: i32, env: ServeEnv, listener: Listener, entry: i32, policy: Supervisor, options: ServeOptions, server: Server): void {
   if (n <= 0) {
-    await overseer(net, timer, listener, options, server);
+    await overseer(env, listener, options, server);
     return;
   }
-  const t = s.spawn(handler(n, net, iso, timer, clock, entry, policy, server));
-  await pool(s, n - 1, net, iso, timer, clock, listener, entry, policy, options, server);
+  const t = s.spawn(handler(n, env, entry, policy, server));
+  await pool(s, n - 1, env, listener, entry, policy, options, server);
   t.cancel();
 }
 
 // Accepts connections on `listener` until `server.drain()`, `options.stopAfter` or an error, running one supervised
 // isolate (entry `entry`) per connection. Answers the number of connections accepted, or the status that stopped it
 // (a failure the policy escalated, a failed accept, `22` for an `entry` that is not an isolate entry).
-export async function serve(net: Net, iso: Iso, timer: Timer, clock: Clock, listener: Listener, entry: string, policy: Supervisor, options: ServeOptions, server: Server): Result<i32, i32> {
-  const e = iso.entry(entry)?;
+export async function serve(env: ServeEnv, listener: Listener, entry: string, policy: Supervisor, options: ServeOptions, server: Server): Result<i32, i32> {
+  const e = env.iso.entry(entry)?;
   const workers = options.maxConnections < 1 ? 1 : (options.maxConnections > 60 ? 60 : options.maxConnections);
   await scope(async (s: Scope): void => {
-    const ta = s.spawn(acceptor(net, timer, listener, options, server));
-    await pool(s, workers, net, iso, timer, clock, listener, e, policy, options, server);
+    const ta = s.spawn(acceptor(env, listener, options, server));
+    await pool(s, workers, env, listener, e, policy, options, server);
     ta.cancel();
   });
   if (server.acceptFailed !== 0) {

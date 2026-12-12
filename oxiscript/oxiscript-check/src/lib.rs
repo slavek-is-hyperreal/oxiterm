@@ -681,6 +681,8 @@ pub(crate) struct Checker<'a> {
     pub rust_policy: &'a RustPolicy,
     pub inline_rust_unavailable: Option<&'a str>,
     pub manifest_isolates: &'a [String],
+    /// String literals given to `iso.entry("...")` (host:iso), checked against the isolate entries at the end.
+    pub entry_lits: Vec<(String, Span, usize)>,
     pub entry_main_attr: Vec<String>,
     pub instances: Vec<Instance>,
     pub inst_map: HashMap<Instance, u32>,
@@ -800,6 +802,7 @@ impl<'a> Checker<'a> {
             rust_policy: &opts.rust,
             inline_rust_unavailable: opts.inline_rust_unavailable_reason.as_deref(),
             manifest_isolates: &opts.isolates,
+            entry_lits: Vec::new(),
             entry_main_attr,
             instances: Vec::new(),
             inst_map: HashMap::new(),
@@ -1182,6 +1185,7 @@ impl<'a> Checker<'a> {
             self.cm = k;
             self.check_module_bodies(k);
         }
+        self.check_entry_literals();
         self.check_instantiation_cycles();
         self.check_init_order(order);
         self.compute_effects();

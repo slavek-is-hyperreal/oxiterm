@@ -82,18 +82,37 @@ fn an_isolate_entry_is_started_by_name_and_main_does_not_run_in_the_child() {
 #[test]
 fn an_unknown_entry_name_is_bad_entry_at_run_time_and_a_manifest_name_works_like_the_attribute() {
     let d = tmp("manifest");
-    let src = START_BY_NAME.replace("@isolate_entry\n", "").replace("\"worker\"", "\"wrkr\"");
+    let src = START_BY_NAME.replace("@isolate_entry\n", "").replace("\"worker\"", "\"wr\" + \"kr\"");
     std::fs::write(d.join("main.oxs"), &src).unwrap();
     std::fs::write(d.join("oxi.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\nneeds = [\"host:log@1\", \"host:iso@1\"]\n\n[isolates]\nentries = [\"worker\"]\n").unwrap();
     let o = oxi(&["run", "main.oxs"], &d);
     assert_eq!(o.status.code(), Some(0), "{}", all(&o));
-    // `wrkr` is not an entry: the lookup answers 22 (BadEntry)
+    // `wrkr` (computed, so not a check error) is not an entry: the lookup answers 22 (BadEntry)
     assert!(out(&o).contains("start refused: 22"), "{}", all(&o));
     // with the right name the manifest alone makes `worker` an entry
     std::fs::write(d.join("main.oxs"), START_BY_NAME.replace("@isolate_entry\n", "")).unwrap();
     let o = oxi(&["run", "main.oxs"], &d);
     assert_eq!(o.status.code(), Some(0), "{}", all(&o));
     assert!(out(&o).contains("child result 6"), "{}", all(&o));
+}
+
+#[test]
+fn a_literal_entry_name_that_is_no_entry_is_a_check_error() {
+    let d = tmp("entrylit");
+    // the typo is a literal: refused by `oxi check` (OXS-E0452), with the name in the message
+    let typo = START_BY_NAME.replace("\"worker\"", "\"wrkr\"");
+    std::fs::write(d.join("main.oxs"), &typo).unwrap();
+    let o = oxi(&["check", "main.oxs", "--json"], &d);
+    assert_eq!(o.status.code(), Some(1), "{}", all(&o));
+    assert!(all(&o).contains("OXS-E0452") && all(&o).contains("wrkr"), "{}", all(&o));
+    // the right name and an entry listed in the manifest are accepted
+    std::fs::write(d.join("main.oxs"), START_BY_NAME).unwrap();
+    assert_eq!(oxi(&["check", "main.oxs"], &d).status.code(), Some(0));
+    std::fs::write(d.join("main.oxs"), START_BY_NAME.replace("@isolate_entry\n", "")).unwrap();
+    std::fs::write(d.join("oxi.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\nneeds = [\"host:log@1\", \"host:iso@1\"]\n\n[isolates]\nentries = [\"worker\"]\n").unwrap();
+    assert_eq!(oxi(&["check", "main.oxs"], &d).status.code(), Some(0));
+    let e = oxi(&["explain", "OXS-E0452"], &d);
+    assert!(out(&e).contains("isolate entry"), "{}", all(&e));
 }
 
 #[test]
@@ -224,7 +243,13 @@ async function accept(log: Log, iso: Iso, net: Net): Result<i32, i32> {
     case "err":
       log.write(2, `parent write after detach: ${again.error}`);
   }
-  await iso.start_conn_supervised_async(e, t)?;
+  const started = await iso.start_conn_supervised_async(e, t);
+  switch (started.kind) {
+    case "ok":
+      log.write(2, "child done");
+    case "err":
+      log.write(4, `child failed ${started.error.reason as i32}`);
+  }
   net.close_listener(l)?;
   return Ok(0);
 }
@@ -286,7 +311,7 @@ async function go(log: Log, iso: Iso, net: Net): Result<i32, i32> {
     case "ok":
       log.write(4, "a made-up ticket started a child");
     case "err":
-      log.write(2, `made-up ticket: ${bad.error & 255}`);
+      log.write(2, `made-up ticket: ${bad.error.reason as i32}`);
   }
   const t = net.detach(conn)?;
   const twice = net.detach(conn);
@@ -309,7 +334,7 @@ async function go(log: Log, iso: Iso, net: Net): Result<i32, i32> {
     case "ok":
       log.write(4, "a discarded ticket started a child");
     case "err":
-      log.write(2, `discarded ticket: ${used.error & 255}`);
+      log.write(2, `discarded ticket: ${used.error.reason as i32}`);
   }
   net.close_listener(l)?;
   return Ok(0);
@@ -348,7 +373,7 @@ fn tickets_are_single_use_unguessable_and_discard_closes_the_connection() {
 
 const WORK: &str = r#"import { Log } from "host:log";
 import { Iso } from "host:iso";
-import { failureOf, reasonName } from "std/supervise";
+import { IsolateFailed, FailureReason } from "host:iso";
 
 @isolate_entry
 export function work(log: Log, n: i32): i32 {
@@ -361,21 +386,52 @@ export function work(log: Log, n: i32): i32 {
   return acc;
 }
 
-async function go(log: Log, iso: Iso): Result<i32, i32> {
-  const e = iso.entry("work")?;
-  const ch = iso.channel(1)?;
-  const v = await iso.start_supervised_async(e, ch, 0, COUNT)?;
-  return Ok(v);
+function reasonName(reason: FailureReason): string {
+  switch (reason) {
+    case FailureReason.Trapped:
+      return "trapped";
+    case FailureReason.OutOfFuel:
+      return "out of fuel";
+    case FailureReason.OutOfMemory:
+      return "out of memory";
+    case FailureReason.TimeLimit:
+      return "time limit";
+    case FailureReason.Cancelled:
+      return "cancelled";
+    case FailureReason.Panic:
+      return "panic";
+    case FailureReason.Refused:
+      return "refused";
+  }
+}
+
+async function start(iso: Iso, e: i32): Result<i32, IsolateFailed> {
+  const ch = iso.channel(1);
+  switch (ch.kind) {
+    case "err":
+      return Err({ id: -1, path: "", name: "", reason: FailureReason.Refused, message: "no channel", report: null });
+    case "ok":
+      return await iso.start_supervised_async(e, ch.value, 0, COUNT);
+  }
+}
+
+async function go(iso: Iso): Result<i32, IsolateFailed> {
+  const e = iso.entry("work");
+  switch (e.kind) {
+    case "err":
+      return Err({ id: -1, path: "", name: "", reason: FailureReason.Refused, message: "no entry", report: null });
+    case "ok":
+      return await start(iso, e.value);
+  }
 }
 
 export async function main(log: Log, iso: Iso): void {
-  const r = await go(log, iso);
+  const r = await go(iso);
   switch (r.kind) {
     case "ok":
       log.write(2, `child result ${r.value}`);
     case "err":
-      // G2: IsolateFailed
-      log.write(2, `child stopped: ${reasonName(failureOf(r.error).reason)}`);
+      log.write(2, `child stopped: ${reasonName(r.error.reason)}`);
   }
   log.write(2, "parent still runs");
 }
@@ -447,7 +503,7 @@ import { Net } from "host:net";
 import { Timer } from "host:timer";
 import { Clock } from "host:clock";
 import { restart, ignore, escalate } from "std/supervise";
-import { serve, Server, defaultOptions } from "std/serve";
+import { serve, Server, ServeEnv, defaultOptions } from "std/serve";
 
 // "X..." makes the handler trap, "S..." makes it wait for a second request that never comes, anything else is echoed
 async function session(net: Net): Result<i32, i32> {
@@ -491,7 +547,8 @@ export async function main(log: Log, iso: Iso, net: Net, timer: Timer, clock: Cl
       opts.drainMs = DRAIN;
       opts.maxConnections = MAXC;
       const server = new Server();
-      const r = await serve(net, iso, timer, clock, l.value, "echo", POLICY, opts, server);
+      const env: ServeEnv = { net: net, iso: iso, timer: timer, clock: clock };
+      const r = await serve(env, l.value, "echo", POLICY, opts, server);
       log.write(2, `accepted ${server.accepted} finished ${server.finished} failed ${server.failed} rejected ${server.rejected}`);
       switch (r.kind) {
         case "ok":
@@ -737,14 +794,14 @@ export async function main(log: Log, iso: Iso, net: Net): void {
             case "ok":
               log.write(2, "child done");
             case "err":
-              log.write(4, `child failed ${r.error}`);
+              log.write(4, `child failed ${r.error.message}`);
           }
           const bad = await spawnSupervised(net, iso, "nothing", c.value);
           switch (bad.kind) {
             case "ok":
               log.write(4, "started a missing entry");
             case "err":
-              log.write(2, `missing entry: ${bad.error}`);
+              log.write(2, `missing entry: ${bad.error.message}`);
           }
         }
       }
@@ -762,5 +819,5 @@ export async function main(log: Log, iso: Iso, net: Net): void {
     assert_eq!(talk(port, b"via spawnSupervised"), b"via spawnSupervised");
     let o = finish(run);
     assert_eq!(o.status.code(), Some(0), "{}", all(&o));
-    assert!(out(&o).contains("child done") && out(&o).contains("missing entry: 22"), "{}", all(&o));
+    assert!(out(&o).contains("child done") && out(&o).contains("missing entry: no such isolate entry (status 22)"), "{}", all(&o));
 }
