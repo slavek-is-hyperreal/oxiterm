@@ -70,7 +70,7 @@
     unreachable
   )
   (func (;22;) (type 9) (param i32 i32) (result i32 i32)
-    (local i32 i32 i32 i32 i32 i32 i32 i64)
+    (local i32 i32 i64)
     local.get 0
     local.get 1
     i32.add
@@ -94,12 +94,12 @@
     local.get 1
     i64.extend_i32_s
     i64.mul
-    local.tee 9
+    local.tee 4
     i32.wrap_i64
-    local.set 3
-    local.get 3
+    local.set 2
+    local.get 2
     i64.extend_i32_s
-    local.get 9
+    local.get 4
     i64.ne
     if ;; label = @1
       i32.const 2
@@ -107,19 +107,19 @@
       unreachable
     end
     i32.const 0
-    local.set 4
+    local.set 3
     local.get 1
-    local.get 4
+    local.get 3
     i32.eq
-    local.set 5
-    local.get 5
+    local.set 3
+    local.get 3
     if ;; label = @1
       i32.const 3
       global.set 0
       unreachable
     end
-    local.get 3
-    local.set 6
+    local.get 2
+    local.set 2
     local.get 1
     i32.eqz
     if ;; label = @1
@@ -127,7 +127,7 @@
       global.set 0
       unreachable
     end
-    local.get 6
+    local.get 2
     i32.const -2147483648
     i32.eq
     local.get 1
@@ -139,10 +139,10 @@
       global.set 0
       unreachable
     end
-    local.get 6
+    local.get 2
     local.get 1
     i32.div_s
-    local.set 7
+    local.set 2
     local.get 1
     i32.eqz
     if ;; label = @1
@@ -150,12 +150,12 @@
       global.set 0
       unreachable
     end
-    local.get 7
+    local.get 2
     local.get 1
     i32.rem_s
-    local.set 8
-    local.get 7
-    local.get 8
+    local.set 3
+    local.get 2
+    local.get 3
     return
     unreachable
   )
@@ -185,7 +185,7 @@
     unreachable
   )
   (func (;24;) (type 10) (param i32 f32) (result i32)
-    (local i32 i32 i32 i32 i32 i32)
+    (local i32 i32)
     local.get 0
     i32.popcnt
     local.set 2
@@ -194,11 +194,11 @@
     local.get 0
     local.get 3
     i32.shl
-    local.set 4
+    local.set 3
     local.get 2
-    local.get 4
+    local.get 3
     i32.or
-    local.set 5
+    local.set 2
     local.get 1
     f32.const nan (;=NaN;)
     local.get 1
@@ -206,47 +206,47 @@
     f32.eq
     select
     i32.reinterpret_f32
-    local.set 6
-    local.get 5
-    local.get 6
+    local.set 3
+    local.get 2
+    local.get 3
     i32.xor
-    local.set 7
-    local.get 7
+    local.set 2
+    local.get 2
     return
     unreachable
   )
   (func (;25;) (type 11) (result f64)
-    (local f32 f32 f64 f64 f64 f64 f64 f64 f64 f64 f64 f64)
+    (local f32 f64 f64 f64)
     f64.const -0x0p+0 (;=-0;)
-    local.set 2
+    local.set 1
     f64.const nan:0x8000000000001 (;=NaN;)
-    local.set 3
+    local.set 2
     f64.const inf (;=inf;)
-    local.set 4
+    local.set 2
     f64.const -inf (;=-inf;)
-    local.set 5
+    local.set 2
     f64.const 0x1.p-1074 (;=0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005;)
-    local.set 6
+    local.set 2
     f64.const 0x1.fffffffffffffp+1023 (;=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000;)
-    local.set 7
+    local.set 3
     f32.const 0x1.p-149 (;=0.000000000000000000000000000000000000000000001;)
     local.set 0
     f32.const -nan:0x400001 (;=NaN;)
-    local.set 1
+    local.set 0
     f64.const 0x1.999999999999ap-4 (;=0.1;)
-    local.set 8
+    local.set 3
+    local.get 1
     local.get 2
-    local.get 6
     f64.add
-    local.set 9
-    local.get 9
-    local.get 8
+    local.set 1
+    local.get 1
+    local.get 3
     f64.min
-    local.set 10
-    local.get 10
+    local.set 1
+    local.get 1
     f64.sqrt
-    local.set 11
-    local.get 11
+    local.set 1
+    local.get 1
     return
     unreachable
   )

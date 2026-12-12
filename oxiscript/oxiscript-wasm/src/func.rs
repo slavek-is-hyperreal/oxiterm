@@ -150,17 +150,6 @@ pub(crate) fn gen_func<'a>(cx: &mut Cx<'a>, f: &'a Func) -> R<Function> {
         d
     })?;
     g.b.s().unreachable();
-    if g.b.declared_locals() + f.params.len() > crate::LIMIT_LOCALS {
-        return Err(Diagnostic::new(
-            E_LIMIT,
-            format!(
-                "function needs {} Wasm locals; the limit is {}",
-                g.b.declared_locals() + f.params.len(),
-                crate::LIMIT_LOCALS
-            ),
-            Some(f.name.clone()),
-        ));
-    }
     if g.b.code_len() > crate::LIMIT_BODY_BYTES {
         return Err(Diagnostic::new(
             E_LIMIT,
@@ -168,7 +157,19 @@ pub(crate) fn gen_func<'a>(cx: &mut Cx<'a>, f: &'a Func) -> R<Function> {
             Some(f.name.clone()),
         ));
     }
-    Ok(g.b.finish_opt(g.cx.opts.opt >= 1))
+    let (func, declared) = g.b.finish_opt(g.cx.opts.opt >= 1, g.cx.opts.reuse_locals);
+    if declared + f.params.len() > crate::LIMIT_LOCALS {
+        return Err(Diagnostic::new(
+            E_LIMIT,
+            format!(
+                "function needs {} Wasm locals; the limit is {}",
+                declared + f.params.len(),
+                crate::LIMIT_LOCALS
+            ),
+            Some(f.name.clone()),
+        ));
+    }
+    Ok(func)
 }
 
 impl<'c, 'a> FnGen<'c, 'a> {

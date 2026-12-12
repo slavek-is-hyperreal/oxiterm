@@ -330,21 +330,21 @@ fn total_declared_locals_cap_accepts_at_limit_and_rejects_above() {
     }
 
     let host = Host::new(Limits::default());
-    // Exactly 1 000 000 locals (500 functions x 2 000 locals, each frame under the
-    // 2048-value frame cap of OXS-E0434): accepted and cheap.
-    let at_cap = module_with_locals(500, 2_000, 0);
+    // Exactly 1 000 000 locals (1000 functions x 1000 locals; each frame is below the OXS-E0434 cap of 2048 values,
+    // which a function of 20 000 locals is not): accepted and cheap.
+    let at_cap = module_with_locals(1000, 1000, 0);
     let t0 = Instant::now();
     host.instantiate(&at_cap, Grants::none())
         .expect("1 000 000 total locals must be accepted");
     let dt_ok = t0.elapsed();
     eprintln!(
-        "R1-01 at cap (500 x 2 000 = 1 000 000 locals): {} bytes, load {dt_ok:?}",
+        "R1-01 at cap (1000 x 1000 = 1 000 000 locals): {} bytes, load {dt_ok:?}",
         at_cap.len()
     );
     assert!(dt_ok.as_millis() < 200, "at-cap load took {dt_ok:?}");
 
     // 1 000 001 locals: rejected immediately with OXS-E0408.
-    let over_cap = module_with_locals(500, 2_000, 1);
+    let over_cap = module_with_locals(1000, 1000, 1);
     let t1 = Instant::now();
     let err = host
         .instantiate(&over_cap, Grants::none())

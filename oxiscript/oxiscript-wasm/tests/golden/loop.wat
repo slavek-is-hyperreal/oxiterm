@@ -55,39 +55,39 @@
   (export "sum" (func 21))
   (export "classify" (func 22))
   (func (;21;) (type 9) (param i32) (result i64)
-    (local i32 i32 i32 i32 i32 i64 i64 i64 i64 i64)
+    (local i32 i32 i32 i64 i64 i64)
     i32.const 0
     local.set 1
     i64.const 0
-    local.set 6
+    local.set 4
     local.get 1
-    local.get 6
-    local.set 7
-    local.set 2
+    local.get 4
+    local.set 4
+    local.set 1
     loop ;; label = @1
-      local.get 2
+      local.get 1
       local.get 0
       i32.ge_s
-      local.set 3
-      local.get 3
+      local.set 2
+      local.get 2
       if ;; label = @2
-        local.get 7
-        local.set 10
-        local.get 10
+        local.get 4
+        local.set 5
+        local.get 5
         return
       end
-      local.get 2
+      local.get 1
       i64.extend_i32_s
-      local.set 8
-      local.get 7
-      local.get 8
+      local.set 5
+      local.get 4
+      local.get 5
       i64.add
-      local.set 9
-      local.get 7
-      local.get 9
+      local.set 6
+      local.get 4
+      local.get 6
       i64.xor
-      local.get 8
-      local.get 9
+      local.get 5
+      local.get 6
       i64.xor
       i64.and
       i64.const 0
@@ -98,16 +98,16 @@
         unreachable
       end
       i32.const 1
-      local.set 4
+      local.set 2
+      local.get 1
       local.get 2
-      local.get 4
       i32.add
-      local.set 5
-      local.get 2
-      local.get 5
+      local.set 3
+      local.get 1
+      local.get 3
       i32.xor
-      local.get 4
-      local.get 5
+      local.get 2
+      local.get 3
       i32.xor
       i32.and
       i32.const 0
@@ -117,16 +117,16 @@
         global.set 0
         unreachable
       end
-      local.get 5
-      local.get 9
-      local.set 7
-      local.set 2
+      local.get 3
+      local.get 6
+      local.set 4
+      local.set 1
       br 0 (;@1;)
     end
     unreachable
   )
   (func (;22;) (type 0) (param i32) (result i32)
-    (local i32 i32 i32 i32)
+    (local i32)
     block ;; label = @1
       block ;; label = @2
         block ;; label = @3
@@ -137,18 +137,18 @@
             br_table 1 (;@3;) 3 (;@1;) 2 (;@2;) 0 (;@4;)
           end
           i32.const 0
-          local.set 4
-          local.get 4
+          local.set 1
+          local.get 1
           return
         end
         i32.const 102
-        local.set 3
-        local.get 3
+        local.set 1
+        local.get 1
         return
       end
       i32.const 101
-      local.set 2
-      local.get 2
+      local.set 1
+      local.get 1
       return
     end
     i32.const 100

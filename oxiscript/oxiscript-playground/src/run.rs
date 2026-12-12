@@ -511,7 +511,7 @@ impl CanvasSession {
             if wall_deadline.is_some_and(|d| turn_start >= d) {
                 self.stop = Some(StopReason {
                     reason: "time_limit",
-                    code: "OXS-E0424".into(),
+                    code: "OXS-E0443".into(),
                     detail: format!("wall limit {wall_secs} s (--wall-limit) reached: the total time since the start, waiting included"),
                 });
                 break;
@@ -519,7 +519,7 @@ impl CanvasSession {
             if clock.exhausted() {
                 self.stop = Some(StopReason {
                     reason: "time_limit",
-                    code: "OXS-E0424".into(),
+                    code: "OXS-E0443".into(),
                     detail: format!("run-time limit {run_secs} s (--time-limit) reached: time spent running, waiting for a timer or an operation is not counted"),
                 });
                 break;
@@ -557,7 +557,7 @@ impl CanvasSession {
                                     if wall_deadline.is_some_and(|d| now_inst >= d) {
                                         self.stop = Some(StopReason {
                                             reason: "time_limit",
-                                            code: "OXS-E0424".into(),
+                                            code: "OXS-E0443".into(),
                                             detail: format!("wall limit {wall_secs} s (--wall-limit) reached while waiting for a timer or an operation"),
                                         });
                                         break;

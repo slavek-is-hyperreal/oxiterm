@@ -610,6 +610,13 @@ title Capsule could not be loaded
 message capsule `{name}` could not be loaded: {detail}
 fix Make the module a valid core Wasm module that exports `memory`, the functions of its WIT file (canonical ABI) and, for strings and lists, `cabi_realloc`; it may import only what `needs` grants.
 
+code OXS-E0443
+severity error
+phase runtime
+title Time limit reached
+message {detail}
+fix The program ran longer than the operator allowed: `--time-limit SECONDS` bounds the time the program runs (waiting for a timer or an external operation is not counted, default 60 s), `--wall-limit SECONDS` bounds the total time since the start, waiting included (off by default). Raise the limit, or make the program do less per turn; a time limit is the operator's choice, it is not a capability the program lacks (that is `OXS-E0424`).
+
 code OXS-E0500
 severity error
 phase check

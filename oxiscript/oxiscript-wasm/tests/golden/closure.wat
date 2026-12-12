@@ -111,7 +111,7 @@
     unreachable
   )
   (func (;24;) (type 4) (param i32 i32) (result i32)
-    (local i32 i32 i32 i32)
+    (local i32 i32)
     local.get 0
     i32.load offset=8
     local.set 2
@@ -123,14 +123,14 @@
     local.get 3
     i32.load
     call_indirect (type 4)
-    local.set 4
+    local.set 3
     local.get 2
-    local.get 4
+    local.get 3
     local.get 2
     i32.load
     call_indirect (type 4)
-    local.set 5
-    local.get 5
+    local.set 2
+    local.get 2
     return
     unreachable
   )
@@ -153,7 +153,7 @@
     unreachable
   )
   (func (;26;) (type 4) (param i32 i32) (result i32)
-    (local i32 i32 i32)
+    (local i32)
     local.get 0
     i32.eqz
     local.set 2
@@ -170,14 +170,14 @@
       unreachable
     end
     local.get 0
-    local.set 3
-    local.get 3
+    local.set 2
+    local.get 2
     local.get 1
-    local.get 3
+    local.get 2
     i32.load
     call_indirect (type 4)
-    local.set 4
-    local.get 4
+    local.set 2
+    local.get 2
     return
     unreachable
   )

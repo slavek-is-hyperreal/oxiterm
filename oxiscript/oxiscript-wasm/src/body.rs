@@ -60,21 +60,25 @@ impl Body {
         self.nparams + self.locals.len() as u32 - 1
     }
 
-    /// Locals declared so far (excluding parameters).
-    pub(crate) fn declared_locals(&self) -> usize {
-        self.locals.len()
-    }
-
     pub(crate) fn code_len(&self) -> usize {
         self.code.len()
     }
 
     /// [`Self::finish`], first running the local-variable peephole when `opt`.
-    pub(crate) fn finish_opt(mut self, opt: bool) -> Function {
+    /// Then, with `reuse`, [`crate::localalloc::reuse`] shares Wasm locals between values whose live ranges are disjoint.
+    /// Returns the function and the number of declared (non-parameter) locals it ended with.
+    pub(crate) fn finish_opt(mut self, opt: bool, reuse: bool) -> (Function, usize) {
         if opt {
             self.code = crate::peephole::optimize(&self.code, self.nparams);
         }
-        self.finish()
+        if reuse {
+            if let Some(a) = crate::localalloc::reuse(&self.code, self.nparams, &self.locals) {
+                self.code = a.code;
+                self.locals = a.locals;
+            }
+        }
+        let n = self.locals.len();
+        (self.finish(), n)
     }
 
     pub(crate) fn finish(mut self) -> Function {
