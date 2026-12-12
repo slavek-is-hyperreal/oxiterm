@@ -521,6 +521,8 @@ struct ChildOp {
 /// Failure reports a supervising isolate may pull (`failure_isolate`, `failure_report`) are kept for
 /// this many failures; older ones answer `Denied`.
 const MAX_FAILURES: usize = 64;
+/// Failure ids are 20 bits (they travel in the status above the 8 bits of the reason).
+const FAILURE_ID_MASK: u32 = 0xF_FFFF;
 
 struct FailureRecord {
     id: u32,
@@ -740,11 +742,13 @@ impl Capability for IsoCap {
             if op.inflight {
                 continue;
             }
-            if let IsoState::Done { status, mut value } = st.isolates[op.meta].state {
+            if let IsoState::Done { mut status, mut value } = st.isolates[op.meta].state {
                 if status != 0 && op.supervised {
-                    // The parent's `Err(IsolateFailed { isolate, reason, report })`: the reason is the
-                    // status, the other two are pulled with `failure_isolate` / `failure_report`;
-                    // `value` is their id.
+                    // The parent's `Err(IsolateFailed { isolate, reason, report })`: the reason is the low
+                    // 8 bits of the status, the other two are pulled with `failure_isolate` /
+                    // `failure_report` by the id, which is in `value` AND in the status above the reason
+                    // (the lowering of `await` keeps only the status of an `Err`). The first failure of
+                    // a capability has id 0, so its status is exactly the reason.
                     let m = &st.isolates[op.meta];
                     let reason = IsolateError::from_status(status).map_or("stopped", IsolateError::name);
                     let mut report = if m.name.is_empty() { format!("isolate #{} stopped ({reason})", m.path) } else { format!("isolate #{} ({}) stopped ({reason})", m.path, m.name) };
@@ -758,7 +762,8 @@ impl Capability for IsoCap {
                         self.failures.pop_front();
                     }
                     self.failures.push_back(FailureRecord { id, isolate: m.path.to_string(), report });
-                    value = id as i32;
+                    value = (id & FAILURE_ID_MASK) as i32;
+                    status |= value << 8;
                 }
                 out.push(done_event(op.closure, Completion { op: h, status, value }));
                 inflight.push(h);

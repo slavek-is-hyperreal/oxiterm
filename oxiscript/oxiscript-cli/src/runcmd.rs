@@ -43,6 +43,19 @@ pub struct Args {
     pub fs_max_file_mib: u64,
     /// `run`: the process and network grants (stage 8.IO slice 2).
     pub io: IoGrants,
+    /// `run`: the isolate layer (stage 8.4).
+    pub iso: IsoFlags,
+}
+
+/// The flags that only matter for a program that uses isolates (`host:iso`).
+#[derive(Default)]
+pub struct IsoFlags {
+    /// `--sched det|par|par:N`.
+    pub sched: Option<String>,
+    /// `--replay LOG`.
+    pub replay: Option<PathBuf>,
+    /// `--choice-log FILE`.
+    pub choice_log: Option<PathBuf>,
 }
 
 /// The operator's `--allow-proc`, `--allow-net` and `--allow-listen` grants and their knobs.
@@ -99,13 +112,13 @@ fn valid_package_name(n: &str) -> bool {
 }
 
 /// Output sink for `run`: a closed pipe ends quietly (exit 0, like `cat | head`), any other write error is exit 2.
-enum Sink {
+pub(crate) enum Sink {
     Ok,
     Closed,
     Failed(String),
 }
 
-fn emit(to_err: bool, line: &str) -> Sink {
+pub(crate) fn emit(to_err: bool, line: &str) -> Sink {
     use std::io::Write;
     let r = if to_err { writeln!(std::io::stderr().lock(), "{line}") } else { writeln!(std::io::stdout().lock(), "{line}") };
     match r {
@@ -413,6 +426,32 @@ pub fn run(a: &Args) -> i32 {
         }
     }
     cfg.on_notice = Some(std::sync::Arc::new(|line: &str| errln!("{}", sanitize_terminal(line))));
+    // A program that uses isolates runs as a network (stage 8.4); `host:iso` is granted here and only here.
+    let needs = oxiscript_runtime::iso::manifest_needs(&wasm);
+    if crate::isorun::uses_isolates(&needs) {
+        let sched = match a.iso.sched.as_deref().map_or(Ok(crate::isorun::Sched::Det), crate::isorun::parse_sched) {
+            Ok(s) => s,
+            Err(e) => {
+                errln!("error: {e}");
+                return EXIT_FATAL;
+            }
+        };
+        let na = crate::isorun::NetArgs {
+            sched,
+            replay: a.iso.replay.clone(),
+            choice_log_out: a.iso.choice_log.clone(),
+            choice_log: prj.manifest.as_ref().and_then(|m| m.choice_log),
+            time_limit_secs: a.time_limit.unwrap_or(60),
+            wall_limit_secs: a.wall_limit,
+            verbose: a.verbose,
+            needs,
+        };
+        return crate::isorun::run(&wasm, &cfg, &na);
+    }
+    if a.iso.sched.is_some() || a.iso.replay.is_some() || a.iso.choice_log.is_some() {
+        errln!("error: --sched, --replay and --choice-log are for programs that use isolates (`host:iso`); this program does not import it");
+        return EXIT_FATAL;
+    }
     let (report, canvas) = run_wasm_cfg_canvas(&wasm, &cfg, a.frames, DEFAULT_CANVAS);
 
     if let Some(out) = &a.canvas_out {

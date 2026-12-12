@@ -25,8 +25,9 @@ Code: `oxiscript/oxiscript-runtime/src/iso/`. Spec: `docs/stages/8.4a/async-spec
 
 ## Not done (open)
 
-* `oxi run --sched/--replay` flags and the `[runtime]` table in `oxi.toml` are not wired into the CLI
-  yet (the library API is complete: `NetworkConfig::choice_log`, `replay`).
+* ~~`oxi run --sched/--replay` flags and the `[runtime]` table in `oxi.toml`~~: wired by task F3
+  (`docs/stages/8.4/isolate-failure-f3.md`). Since F3 an isolate that stops by itself stops the whole network unless it
+  was started supervised (D-63); the "child stop is an `Err` for the parent" tests use `start_supervised_begin`.
 * Source locations in the deadlock report (the ABI carries no locations yet).
 * Snapshots/hibernation (later, per the owner). A3 lowering (`isolate f(...)`) belongs to T1.
 * Fuel of isolates with several tasks may differ between schedules (AS-63); tests compare exactly only

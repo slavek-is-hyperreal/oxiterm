@@ -155,6 +155,9 @@ impl Executor for DetExecutor {
             if net.root_finished() {
                 return net.finish(Stall::Finished);
             }
+            if let Some(why) = net.limit_hit() {
+                return net.finish(Stall::TimeLimit(why));
+            }
             rounds += 1;
             if rounds >= max_rounds {
                 return net.finish(Stall::RoundLimit);

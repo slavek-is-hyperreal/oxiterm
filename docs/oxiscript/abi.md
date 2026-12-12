@@ -378,6 +378,10 @@ Contract of every awaitable operation: the `Done` completion is delivered betwee
 
 `oxi run` registers the operation gauges of net, proc and fs with the timer control, so its loop pumps at once for a completed operation and polls every 2 ms while one runs. Native hosts only: the playground and OxiUI page scripts have no provider for fs, net or proc (5.9, 5.10).
 
+### 5.13 Isolates, channels and their failure (stage 8.4, F3, D-63)
+
+`host:iso@1`, `host:tx@1` and `host:rx@1` (`oxiscript-abi/idl/`) are written with `async fn`: `tx.send_async`, `rx.recv_async`, `iso.start_async`, `iso.start2_async`, `iso.start_supervised_async`; the expansion is the same import set as before (additive in `@1`). Granted only by `oxi run` to the root isolate of a network (`EntryDef::grant_iso`); never in the playground or OxiUI page scripts. Status codes: `rx` 19 Closed (the sending isolate stopped without closing), 20 End (`recv_take` after the stream ended); `iso` start statuses 16..20 are the `IsolateError` values. An isolate started with `start_async` that stops by itself stops the whole network (`OXS-E0889`, one report); one started with `start_supervised_async` completes its start operation with `Err(status)` where `status & 255` is the reason and `status >> 8` the failure id for `failure_isolate(id)` / `failure_report(id)` (`std/supervise` splits it). See `docs/stages/8.4/isolate-failure-f3.md`.
+
 ## 6. Reason codes
 
 Every diagnostic, placement report entry and law outcome has a stable code `OXS-<class><4 digits>`: `E` error, `W` warning, `P` placement/performance note, `L` law outcome, `I` internal error (class/severity pairing is enforced). The registry is the text file `oxiscript-abi/registry/codes.txt` (parsed by `codes::parse_registry`; format and number ranges in `codes.rs` docs):

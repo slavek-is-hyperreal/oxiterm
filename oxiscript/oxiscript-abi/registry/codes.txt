@@ -750,6 +750,13 @@ title Deadlock in an isolate network
 message deadlock: every isolate of the network waits and nothing outside can wake it
 fix Start the consumer before awaiting the producer, or read from the channel in the isolate that holds its receiving end; the report lists who waits on what. The check never uses a timeout.
 
+code OXS-E0889
+severity error
+phase runtime
+title An isolate stopped and with it the whole network
+message isolate {isolate} stopped ({reason}) and with it the whole network
+fix An isolate that was not started supervised stops every other isolate when it traps, runs out of fuel or memory, or hits its time limit (one deterministic stop; the report names the isolate with the smallest path if several stopped in the same round). Start an isolate that may fail with `start_supervised_async` (or `std/supervise`): its parent then gets the failure as an `Err` and the network goes on. What was already sent outside the network (files, sockets) is never undone.
+
 code OXS-E0900
 severity error
 phase parse

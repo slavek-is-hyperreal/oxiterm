@@ -31,3 +31,7 @@ serde_json = "1.0"
 # MIT OR Apache-2.0 (already in Cargo.lock)
 syn = { version = "2", default-features = false, features = ["parsing", "full"] }
 toml = "0.8"
+
+[dev-dependencies]
+# Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; tests only (the hand-written WAT modules of `src/isorun_tests.rs`).
+wat = "1"

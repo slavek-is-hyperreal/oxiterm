@@ -21,6 +21,8 @@ For a Kahn-clean network (no `try_send`, no `select` between channels) in which 
 
 **Finding for AS-58 (stop of one isolate).** When an isolate stops by itself (trap, fuel exhaustion), its own result and everything downstream of it are schedule independent, but an isolate upstream of it learns of the stop only through a closed channel, and how many messages it sent before that depends on timing. If two isolates of one chain can both stop, even which one stops by itself depends on timing. AS-58 should say "for a network in which no isolate stops" (or: the stop of an isolate makes what is upstream of it schedule dependent). The tests compare leaf stops only (a trapping and a fuel-exhausted child that nothing feeds).
 
+**Settled by D-63 and F3.** An isolate that stops by itself stops the whole network (one deterministic stop, `OXS-E0889`) unless it is supervised; the wording of AS-58 now says so. Both executors decide every stop (root finished, kill switch, quiescence) at the end of a round, so which isolates took a turn does not depend on the executor. The finding above stays true for what is *named*: the report is identical under every schedule when the failing isolates fail by their own input in the same round; see `isolate-failure-f3.md` section 2.
+
 ## 4. Tests
 
 `oxiscript-runtime/tests/iso_parallel.rs`: guests are the WAT isolates of `tests/iso.rs` plus a relay. Every test runs the network with `DetExecutor` (round robin) as the oracle and compares its signature (results, channel histories, deadlock report, choice log) with `ParExecutor` at 1, 2 and 4 threads (three runs each) and with a shuffled `DetExecutor`: producer/consumer, pipelines through relays, random topologies (several independent pipelines, depth 0 to 3, random capacities and lengths; 6 seeds, `OXI_ISO_STRESS=1` runs 200), implicit close, deadlock beside a healthy pipeline, a trapping and a fuel-exhausted child, `try_send` logging and replay, a pending virtual timer. Run in release with debug assertions:
@@ -43,6 +45,6 @@ Basis: AS-97, AS-94. The browser core is wasmi compiled to wasm32 inside the pag
 
 ## 6. Risky spots for review
 
-* Barrier protocol in `ParExecutor::run`: the stop flag is set by the coordinator before the last `start.wait()`; check that no thread can be left at `end.wait()` after an early return (panic path).
-* A round finishes before `root_finished` is looked at, so isolates after the root in slot order may take one more turn than under `DetExecutor`; harmless for a Kahn-clean network whose root waits for its children, visible for a network where children outlive the root (cancelled by `finish`).
+* Barrier protocol in `ParExecutor::run`: since F3 the coordinator runs under `catch_unwind` and the shutdown releases the barrier the workers are at (`in_round`), then re-raises; the panic of a turn wins over a later coordinator panic.
+* A round finishes before `root_finished` is looked at, in both executors since F3 (`DetExecutor` used to return in the middle of a round): every unfinished slot takes exactly one turn in the round in which the root finishes.
 * AS-58 wording (section 3).

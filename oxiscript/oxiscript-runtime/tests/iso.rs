@@ -594,3 +594,16 @@ fn recv_take_after_the_end_of_the_stream_answers_end_not_denied() {
     // three items, then the end: `recv_take` answers RX_END (20); the old `take` of a fixture answers NotReady
     assert_eq!(o.root, Ok(3 + (RX_END << 8)), "{o:?}");
 }
+
+#[test]
+fn a_time_limit_of_the_network_ends_the_run_with_its_own_stop() {
+    for (name, run_limit, wall_limit) in [("wall", None, Some(std::time::Duration::ZERO)), ("run", Some(std::time::Duration::ZERO), None)] {
+        let mut c = cfg(vec![def("producer", producer(), Some("producer")), def("consumer", consumer(), Some("consumer"))]);
+        c.run_limit = run_limit;
+        c.wall_limit = wall_limit;
+        let o = run_with(c, root_def(root(PRODUCER_CONSUMER, "(global.get $c_v)")), SchedOrder::RoundRobin);
+        let StopReason::TimeLimit(why) = &o.stop else { panic!("{name}: {:?}", o.stop) };
+        assert!(why.contains(if name == "wall" { "--wall-limit" } else { "--time-limit" }), "{why}");
+        assert_eq!(o.code(), Some("OXS-E0424"));
+    }
+}

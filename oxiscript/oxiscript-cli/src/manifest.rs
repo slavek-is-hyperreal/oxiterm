@@ -27,6 +27,9 @@ pub struct Manifest {
     /// `[capsules]`: sealed Wasm modules the program may call (stage 8.Capsule). Declaring one is the conscious
     /// opt-in (like `[rust]`): a program that imports `host:capsule_<name>` without it is refused (`OXS-E0440`).
     pub capsules: Vec<CapsuleDecl>,
+    /// `[runtime] choice_log = false` turns the recording of explicit choices off (stage 8.4, AS-61). `None` = the
+    /// default (on). Only a network of isolates (`host:iso`) has choices to record.
+    pub choice_log: Option<bool>,
 }
 
 /// One `[capsules] name = { wasm = "...", wit = "...", limits = { ... }, needs = [...] }` entry.
@@ -56,7 +59,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         .and_then(toml::Value::as_table)
         .ok_or("missing [package] table")?;
     // Unknown keys are ignored but reported (a wrong-case `Target` must not pass silently).
-    for k in t.keys().filter(|k| !matches!(k.as_str(), "package" | "rust" | "limits" | "capsules")) {
+    for k in t.keys().filter(|k| !matches!(k.as_str(), "package" | "rust" | "limits" | "capsules" | "runtime")) {
         note(format!("{MANIFEST}: unknown table `[{k}]` is ignored"));
     }
     for k in pkg.keys().filter(|k| !KNOWN_PACKAGE_KEYS.contains(&k.as_str())) {
@@ -138,7 +141,18 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         None => Vec::new(),
         Some(v) => parse_capsules(v.as_table().ok_or("OXS-E0441: `capsules` must be a table: [capsules]")?)?,
     };
+    let mut choice_log = None;
+    if let Some(r) = t.get("runtime") {
+        let r = r.as_table().ok_or("[runtime] must be a table")?;
+        for k in r.keys().filter(|k| k.as_str() != "choice_log") {
+            note(format!("{MANIFEST}: unknown key `{k}` in [runtime] is ignored (known: choice_log)"));
+        }
+        if let Some(v) = r.get("choice_log") {
+            choice_log = Some(v.as_bool().ok_or("[runtime] `choice_log` must be a boolean")?);
+        }
+    }
     Ok(Manifest {
+        choice_log,
         capsules,
         limits,
         name: get("name")?,

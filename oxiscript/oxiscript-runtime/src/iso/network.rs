@@ -172,6 +172,11 @@ pub struct NetworkConfig {
     pub host_options: HostOptions,
     /// Interfaces the denied stubs can be built from (default: every bundled one).
     pub interfaces: Vec<Interface>,
+    /// Stop the network when all its isolates together have spent this long inside turns (`oxi run
+    /// --time-limit`: time the program RUNS; waiting is not running, D-63). Checked between rounds.
+    pub run_limit: Option<std::time::Duration>,
+    /// Stop the network after this much wall time since it was built, waiting included (`--wall-limit`).
+    pub wall_limit: Option<std::time::Duration>,
 }
 
 impl Default for NetworkConfig {
@@ -184,6 +189,8 @@ impl Default for NetworkConfig {
             external: Arc::new(NoExternal),
             host_options: HostOptions::default(),
             interfaces: bundled_interfaces(),
+            run_limit: None,
+            wall_limit: None,
         }
     }
 }
@@ -225,7 +232,8 @@ pub fn isolate_entry_names(wasm: &[u8]) -> Vec<String> {
     Vec::new()
 }
 
-fn manifest_needs(wasm: &[u8]) -> Vec<String> {
+/// The `needs` of a module's manifest section as `host:name@version` (empty if absent or malformed).
+pub fn manifest_needs(wasm: &[u8]) -> Vec<String> {
     for payload in wasmparser::Parser::new(0).parse_all(wasm) {
         let Ok(payload) = payload else { return Vec::new() };
         if let wasmparser::Payload::CustomSection(c) = payload {
@@ -382,6 +390,8 @@ pub enum StopReason {
     RoundLimit,
     /// `OXS-E0889`: an unsupervised isolate stopped, so the whole network stopped (D-63 kill switch).
     IsolateFailed(IsolateFailure),
+    /// `OXS-E0424`: the run-time or wall-clock limit of the whole network was reached (`oxi run`).
+    TimeLimit(String),
 }
 
 /// The one trap of the kill switch (D-63): which isolate stopped and why.
@@ -433,6 +443,7 @@ impl Outcome {
         match self.stop {
             StopReason::Deadlock(_) => Some(CODE_DEADLOCK),
             StopReason::IsolateFailed(_) => Some(CODE_ISOLATE_FAILED),
+            StopReason::TimeLimit(_) => Some("OXS-E0424"),
             _ => None,
         }
     }
@@ -449,6 +460,8 @@ pub enum Stall {
     RoundLimit,
     /// An unsupervised isolate stopped ([`Network::kill_requested`]); `finish` names it.
     Killed,
+    /// [`Network::limit_hit`] said so; the text says which limit.
+    TimeLimit(String),
 }
 
 /// The text of the kill switch's report (D-63). It names the isolate and the reason and nothing that
@@ -475,6 +488,9 @@ pub struct Network {
     external: Arc<dyn External>,
     host_options: HostOptions,
     interfaces: Vec<Interface>,
+    run_limit: Option<std::time::Duration>,
+    wall_limit: Option<std::time::Duration>,
+    started: std::time::Instant,
     /// Isolates that never started: `(meta index, error text)`.
     start_failures: Mutex<Vec<(usize, String)>>,
 }
@@ -521,6 +537,9 @@ impl Network {
             external: cfg.external,
             host_options: cfg.host_options,
             interfaces: cfg.interfaces,
+            run_limit: cfg.run_limit,
+            wall_limit: cfg.wall_limit,
+            started: std::time::Instant::now(),
             start_failures: Mutex::new(Vec::new()),
         };
         let rt = net.build_runtime(&root, 0, &IsoPath::root(), &[])?;
@@ -829,6 +848,25 @@ impl Network {
         self.shared.killed.load(Ordering::SeqCst)
     }
 
+    /// The network's own time limits (set in [`NetworkConfig`]): the time all isolates together spent
+    /// running (inside turns) and the wall time since the network was built. `Some(why)` ends the run
+    /// with [`Stall::TimeLimit`]. Executors ask at the end of a round; it is the only place a clock
+    /// decides anything, and the answer never reaches a program (no determinism claim covers it).
+    pub fn limit_hit(&self) -> Option<String> {
+        if let Some(w) = self.wall_limit {
+            if self.started.elapsed() >= w {
+                return Some(format!("wall limit {} s (--wall-limit) reached: the total time since the start, waiting included", w.as_secs()));
+            }
+        }
+        if let Some(r) = self.run_limit {
+            let us: u64 = self.slots.read().expect("slots").iter().map(|s| s.time_us.load(Ordering::Relaxed)).fold(0, u64::saturating_add);
+            if std::time::Duration::from_micros(us) >= r {
+                return Some(format!("run-time limit {} s (--time-limit) reached: the time all isolates together spent running; waiting for a timer or an operation is not counted", r.as_secs()));
+            }
+        }
+        None
+    }
+
     // ------------------------------------------------------------------------------------ stall
 
     /// Decide what a quiescent network is doing. Valid only when no turn is in flight and every
@@ -876,6 +914,7 @@ impl Network {
         let mut stop = match stall {
             Stall::Deadlock(r) => StopReason::Deadlock(r),
             Stall::Finished => StopReason::Completed,
+            Stall::TimeLimit(why) => StopReason::TimeLimit(why),
             Stall::RoundLimit | Stall::WaitExternal { .. } | Stall::Killed => StopReason::RoundLimit,
         };
         // Children first (in reverse admission order), the root last: order does not matter for the

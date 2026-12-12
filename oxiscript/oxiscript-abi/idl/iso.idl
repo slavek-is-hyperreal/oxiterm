@@ -13,10 +13,12 @@
 // that stops by itself (trap, out of fuel, out of memory, time limit) stops the WHOLE network: one
 // deterministic stop, run code OXS-E0889, a report naming the isolate and the reason. An isolate
 // started with `start_supervised_async` does not: the `Done` of its start operation carries the stop
-// as the status (16..19), its channel ends answer Closed (a receiver of its stream gets Rx status 19),
-// and `value` is an id for `failure_isolate(id)` (its path, `0.2`) and `failure_report(id)` (one line
-// naming the isolate, the reason and the engine's message). The parent turns that into
-// `Err(IsolateFailed { isolate, reason, report })` (`std/supervise`). A successful supervised child
+// as the status (16..20), its channel ends answer Closed (a receiver of its stream gets Rx status 19),
+// and the completion carries an id for `failure_isolate(id)` (its path, `0.2`) and `failure_report(id)`
+// (one line naming the isolate, the reason and the engine's message): in `value`, and also in the status
+// above the reason, `status = reason + 256 * id` (20 bits), because a program that awaits the start gets
+// only the status as `Err(status)`. The first failure of a capability has id 0, so its status is exactly
+// the reason. `std/supervise` `failureOf(status)` splits the two. A successful supervised child
 // completes with status 0 and its result in `value`, like any child.
 interface Iso "host:iso" @1 {
   handle Chan;
