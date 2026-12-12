@@ -610,3 +610,46 @@ fn a_port_the_operator_did_not_grant_and_bad_entry_names_are_plain_errors() {
     assert_eq!(o.status.code(), Some(0), "{}", all(&o));
     assert!(out(&o).contains("serve stopped: 22"), "{}", all(&o));
 }
+
+// ---------------------------------------------------------------------------------------- the `server` template
+
+#[test]
+fn the_server_template_checks_formats_and_answers_http_requests_on_localhost() {
+    let work = tmp("template");
+    let o = oxi(&["new", "demo-server", "--template", "server"], &work);
+    assert_eq!(o.status.code(), Some(0), "{}", all(&o));
+    let proj = work.join("demo-server");
+    let o = oxi(&["check"], &proj);
+    assert_eq!(o.status.code(), Some(0), "{}", all(&o));
+    let o = oxi(&["fmt", "--check"], &proj);
+    assert_eq!(o.status.code(), Some(0), "the template is not canonically formatted: {}", all(&o));
+    // `needs` is the interfaces of `main`'s parameters, in order
+    let toml = std::fs::read_to_string(proj.join("oxi.toml")).unwrap();
+    assert!(toml.contains("needs = [\"host:log@1\", \"host:iso@1\", \"host:net@1\", \"host:timer@1\", \"host:clock@1\"]"), "{toml}");
+    let port = free_port();
+    let mut run = spawn_run(&proj, "main.oxs", &[format!("--allow-listen=127.0.0.1:{port}")]);
+    // plain requests: answered with the path, one isolate per connection
+    let a = String::from_utf8(talk(port, b"GET /hello HTTP/1.1\r\nHost: x\r\n\r\n")).unwrap();
+    assert!(a.starts_with("HTTP/1.0 200 OK\r\n"), "{a}");
+    assert!(a.ends_with("hello from demo-server: you asked for /hello\n"), "{a}");
+    // the declared length is the body's
+    let len: usize = a.split("Content-Length: ").nth(1).unwrap().split("\r\n").next().unwrap().parse().unwrap();
+    assert_eq!(len, a.split("\r\n\r\n").nth(1).unwrap().len(), "{a}");
+    let b = String::from_utf8(talk(port, b"nonsense")).unwrap();
+    assert!(b.starts_with("HTTP/1.0 400 Bad Request"), "{b}");
+    // a bug in one connection (the isolate traps) does not stop the server: no answer for it, the next one works
+    assert!(talk(port, b"GET /crash HTTP/1.1\r\n\r\n").is_empty());
+    let c = String::from_utf8(talk(port, b"GET /still-up HTTP/1.1\r\n\r\n")).unwrap();
+    assert!(c.ends_with("you asked for /still-up\n"), "{c}");
+    // several at once
+    let hs: Vec<_> = (0..8)
+        .map(|i| std::thread::spawn(move || String::from_utf8(talk(port, format!("GET /n{i} HTTP/1.1\r\n\r\n").as_bytes())).unwrap()))
+        .collect();
+    for (i, h) in hs.into_iter().enumerate() {
+        assert!(h.join().unwrap().ends_with(&format!("you asked for /n{i}\n")));
+    }
+    run.kill().unwrap();
+    let o = finish(run);
+    let log = String::from_utf8_lossy(&o.stderr);
+    assert!(!log.contains("panicked"), "{log}");
+}

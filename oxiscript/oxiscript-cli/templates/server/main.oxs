@@ -1,0 +1,102 @@
+// A small HTTP-ish server: every connection is moved into its own supervised isolate (std/serve).
+//
+//   oxi run main.oxs --allow-listen=127.0.0.1:8080
+//   curl http://127.0.0.1:8080/hello
+//
+// One bad connection (try /crash) stops only its own isolate: the server logs it and goes on.
+import { Log } from "host:log";
+import { Iso } from "host:iso";
+import { Net } from "host:net";
+import { Timer } from "host:timer";
+import { Clock } from "host:clock";
+import { restart } from "std/supervise";
+import { serve, Server, defaultOptions } from "std/serve";
+import { fromUtf8, split } from "std/string";
+
+function response(status: string, body: string): string {
+  const head = "HTTP/1.0 " + status + "\r\nContent-Type: text/plain\r\nContent-Length: ";
+  return head + body.byteLength.toString() + "\r\nConnection: close\r\n\r\n" + body;
+}
+
+// The path of the request line `GET /path HTTP/1.1`, or "" when there is none.
+function pathOf(request: string): string {
+  const lines = split(request, "\r\n");
+  const words = split(lines[0], " ");
+  if ((words.length as i32) < 2) {
+    return "";
+  }
+  return words[1];
+}
+
+function answer(request: string): string {
+  const path = pathOf(request);
+  if (path === "") {
+    return response("400 Bad Request", "bad request\n");
+  }
+  if (path === "/crash") {
+    // a bug in one connection: the isolate traps, the server does not notice (it is told, and goes on)
+    const zero: i32 = (path.byteLength as i32) - 6;
+    return response("200 OK", (100 / zero).toString() + "\n");
+  }
+  return response("200 OK", "hello from {{name}}: you asked for " + path + "\n");
+}
+
+async function respond(net: Net): Result<i32, i32> {
+  const conn = net.adopted()?;
+  const n = await net.recv_async(conn, 4096, 5000)?;
+  const text = fromUtf8(net.chunk(conn)?);
+  let reply = response("400 Bad Request", "bad request\n");
+  switch (text.kind) {
+    case "ok":
+      reply = answer(text.value);
+    case "err":
+      reply = response("400 Bad Request", "not text\n");
+  }
+  await net.write_async(conn, reply.bytes(), 5000)?;
+  net.close(conn)?;
+  return Ok(n);
+}
+
+// The isolate of one connection: it gets its connection with `net.adopted()` and nothing else of the network.
+export async function handleConnection(log: Log, net: Net): void {
+  const r = await respond(net);
+  switch (r.kind) {
+    case "ok":
+      log.write(1, `served a request of ${r.value} bytes`);
+    case "err":
+      log.write(3, `connection failed with status ${r.error}`);
+  }
+}
+
+export async function main(log: Log, iso: Iso, net: Net, timer: Timer, clock: Clock): void {
+  const listener = net.listen(0);
+  switch (listener.kind) {
+    case "err":
+      log.write(
+        4,
+        `cannot listen (grant it with --allow-listen=127.0.0.1:8080): status ${listener.error}`,
+      );
+    case "ok": {
+      log.write(2, "listening");
+      const server = new Server();
+      // up to 5 failed connections in a minute are only logged; one more stops the server
+      const r = await serve(
+        net,
+        iso,
+        timer,
+        clock,
+        listener.value,
+        "handleConnection",
+        restart(5, 60000),
+        defaultOptions(),
+        server,
+      );
+      switch (r.kind) {
+        case "ok":
+          log.write(2, `done: ${r.value} connections, ${server.failed} failed`);
+        case "err":
+          log.write(4, `server stopped with status ${r.error & 255}`);
+      }
+    }
+  }
+}
