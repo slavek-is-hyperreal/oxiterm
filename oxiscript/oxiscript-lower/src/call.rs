@@ -577,6 +577,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         let env_ty = self.lw.closure_env_type(fields);
         let id = self.lw.next_id();
         let sym = format!("lam.{id}");
+        self.lw.sym_origin.insert(sym.clone(), (self.fb.f.name.clone(), "a closure"));
         let ret_ir = self.lw.repr(rty);
         let (m, subst) = (self.m, self.subst.clone());
         let func = {

@@ -594,6 +594,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         let env_ty = self.lw.closure_env_type(fields);
         let id = self.lw.next_id();
         let sym = format!("defer.{id}");
+        self.lw.sym_origin.insert(sym.clone(), (self.fb.f.name.clone(), "a deferred block"));
         let (m, subst) = (self.m, self.subst.clone());
         let func = {
             let lw: &mut crate::ctx::Lw = &mut *self.lw;

@@ -10,7 +10,9 @@ use oxiscript_abi::manifest::Need;
 use oxiscript_check::{CheckOptions, Checked, DefId, DefKind, ModuleLoader, NoLoader, ParamId, Ty, TyKind};
 use oxiscript_ir::{self as ir, FieldRef, Op, Terminator, Ty as It, TypeRef, ValueId};
 use oxiscript_syntax::visit::Visitor;
-use oxiscript_syntax::{FileId, ItemKind, MemberKind, Module, PatternKind};
+use oxiscript_syntax::{FileId, ItemKind, MemberKind, Module, PatternKind, Span};
+use std::collections::HashMap;
+use std::fmt::Write as _;
 
 /// Options of the pipeline.
 #[derive(Clone, Debug)]
@@ -101,6 +103,20 @@ pub struct Lowered {
     pub notes: Vec<Diagnostic>,
     /// Number of generic instantiations created during lowering.
     pub instantiations: usize,
+    /// Where each generated function came from: IR function name -> its source function ([`FnOrigin`]).
+    pub origins: HashMap<String, FnOrigin>,
+}
+
+/// The source function an IR function belongs to (for diagnostics about the generated code, such as `OXS-E0434`).
+#[derive(Clone, Debug)]
+pub struct FnOrigin {
+    /// Name of the user's function, method or constructor.
+    pub name: String,
+    /// Span of its declaration.
+    pub span: Span,
+    /// `None` when the IR function is the user's function itself, else what the generated function is
+    /// (`"the async state machine"`, `"a closure"`, ...).
+    pub generated: Option<&'static str>,
 }
 
 pub(crate) fn check_diags(ck: &Checked) -> Diagnostics {
@@ -201,12 +217,52 @@ impl<'c, 'a> Lw<'c, 'a> {
         let module = std::mem::take(&mut self.out);
         let notes = std::mem::take(&mut self.notes);
         let instantiations = self.instances;
+        let origins = self.fn_origins(&module);
         Ok(Lowered {
             module,
             needs,
             notes,
             instantiations,
+            origins,
         })
+    }
+
+    /// Map every IR function of `module` back to the source function it was made from (`generated` says how it differs).
+    fn fn_origins(&self, module: &ir::Module) -> HashMap<String, FnOrigin> {
+        let by_sym: HashMap<&str, DefId> = self.fn_syms.iter().map(|((d, _), s)| (s.as_str(), *d)).collect();
+        let entry = self.ck.entry.and_then(|d| self.fn_syms.get(&(d, Vec::new())).map(|s| (d, s.as_str())));
+        let mut out = HashMap::new();
+        for f in &module.funcs {
+            // generated functions name the function they were made in; follow the chain (a closure in a closure)
+            let (mut cur, mut generated) = (f.name.as_str(), None);
+            let mut hops = 0;
+            let def = loop {
+                if let Some(d) = by_sym.get(cur) {
+                    break Some(*d);
+                }
+                if let Some((parent, what)) = self.sym_origin.get(cur) {
+                    generated.get_or_insert(*what);
+                    cur = parent.as_str();
+                } else if let Some(base) = cur.strip_suffix("__poll").or_else(|| cur.strip_suffix("__cancel")) {
+                    generated.get_or_insert("the async state machine");
+                    cur = base;
+                } else if cur == "main" {
+                    generated.get_or_insert("the generated entry point");
+                    break entry.map(|e| e.0);
+                } else {
+                    break None;
+                }
+                hops += 1;
+                if hops > 64 {
+                    break None;
+                }
+            };
+            if let Some(d) = def {
+                let info = &self.ck.defs[d.0 as usize];
+                out.insert(f.name.clone(), FnOrigin { name: info.name.clone(), span: info.span, generated });
+            }
+        }
+        out
     }
 
     /// Queue every non-generic function, method and constructor of every module.
@@ -702,6 +758,27 @@ pub(crate) fn convert_wasm(d: &oxiscript_wasm::Diagnostics) -> Diagnostics {
     )
 }
 
+/// [`convert_wasm`] with the source position of the function a refusal names: the span of its declaration, and for
+/// generated code (async state machine, closure) the user function it belongs to, said in the message.
+fn convert_wasm_at(d: &oxiscript_wasm::Diagnostics, origins: &HashMap<String, FnOrigin>) -> Diagnostics {
+    Diagnostics(
+        d.0.iter()
+            .map(|x| {
+                let o = x.func.as_ref().and_then(|f| origins.get(f));
+                // with a source position the message needs neither the code nor the internal symbol (`crowded.5`)
+                let mut msg = match (o, &x.func) {
+                    (Some(o), Some(f)) => x.message.replace(&format!("`{f}`"), &format!("`{}`", o.name)),
+                    _ => x.to_string(),
+                };
+                if let (Some(o), Some(g)) = (o, o.and_then(|o| o.generated)) {
+                    let _ = write!(msg, " (this is {g} of function `{}`)", o.name);
+                }
+                Diagnostic::new(x.code, msg, o.map(|o| o.span))
+            })
+            .collect(),
+    )
+}
+
 /// Span of `@limits` on `export function main` (or `main`'s name span when budget comes from `oxi.toml`).
 fn main_limits_span(src: &str) -> Option<oxiscript_syntax::Span> {
     let (m, _) = oxiscript_syntax::parse_module(src);
@@ -736,15 +813,24 @@ pub fn compile_program(
             inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
         },
     );
+    compile_checked(&mut ck, src, interfaces, opts)
+}
+
+/// Lower, verify and compile a program that was already checked (`oxi check` and `oxi build` share this, so the
+/// frame cap `OXS-E0434` and the other code-generation refusals are the same in both).
+///
+/// `src` is the entry module's source (for `@limits`). A program with front-end errors is refused with them.
+pub fn compile_checked(ck: &mut Checked, src: &str, interfaces: &[Interface], opts: &Options) -> Result<CompileOutput, Diagnostics> {
     if !ck.ok() {
-        return Err(check_diags(&ck));
+        return Err(check_diags(ck));
     }
     let Lowered {
         module,
         needs,
         notes,
         instantiations,
-    } = lower_with_budget(&mut ck, interfaces, opts.lower_all, opts.max_instantiations)?;
+        origins,
+    } = lower_with_budget(ck, interfaces, opts.lower_all, opts.max_instantiations)?;
     let mut module = module;
     let opt_stats = ir::opt::optimize(&mut module, opts.opt_level);
     let vopts = ir::VerifyOptions {
@@ -789,7 +875,7 @@ pub fn compile_program(
         ..oxiscript_wasm::CompileOptions::default()
     };
     let mut notes = notes;
-    let wasm = oxiscript_wasm::compile(&module, &copts).map_err(|d| convert_wasm(&d))?;
+    let wasm = oxiscript_wasm::compile(&module, &copts).map_err(|d| convert_wasm_at(&d, &origins))?;
     if let Some(budget_mib) = limits.and_then(|l| l.module_mib) {
         let budget_bytes = (budget_mib as usize).saturating_mul(1024 * 1024);
         if wasm.len() > budget_bytes {

@@ -61,6 +61,8 @@ pub(crate) struct Lw<'c, 'a> {
     pub blobs: HashMap<String, String>,
     pub imports: HashMap<(String, String), String>,
     pub fn_syms: HashMap<(DefId, Vec<Ty>), String>,
+    /// Compiler-generated function (closure, deferred block) -> (name of the function it was made in, what it is).
+    pub sym_origin: HashMap<String, (String, &'static str)>,
     pub thunks: HashMap<String, String>,
     pub jobs: VecDeque<Job>,
     pub globals: HashMap<GKey, GlobalIr>,
@@ -167,6 +169,7 @@ impl<'c, 'a> Lw<'c, 'a> {
             blobs: HashMap::new(),
             imports: HashMap::new(),
             fn_syms: HashMap::new(),
+            sym_origin: HashMap::new(),
             thunks: HashMap::new(),
             jobs: VecDeque::new(),
             globals: HashMap::new(),

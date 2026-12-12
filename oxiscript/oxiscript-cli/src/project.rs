@@ -458,6 +458,23 @@ pub fn build_custom_runtime_for_run(
     )
 }
 
+/// The compile options of `oxi build` / `oxi run`; `oxi check` uses the same ones for its frame check, so the two agree.
+fn build_options(
+    opts: &CheckOptions,
+    target: oxiscript_abi::target::Target,
+    limits: Option<oxiscript_abi::limits::LimitsRequest>,
+    custom_runtime: Option<oxiscript_wasm::CustomRuntime>,
+) -> oxiscript_lower::Options {
+    oxiscript_lower::Options {
+        target,
+        rust: opts.rust.clone(),
+        inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
+        custom_runtime,
+        limits,
+        ..oxiscript_lower::Options::default()
+    }
+}
+
 /// Check, lower and compile one entry file with an optional pre-built [`oxiscript_wasm::CustomRuntime`],
 /// returning both the Wasm module bytes and non-blocking compiler/linker notes (such as `OXS-W0432`).
 pub fn compile_entry_with_runtime_diagnostics(
@@ -468,21 +485,28 @@ pub fn compile_entry_with_runtime_diagnostics(
     custom_runtime: Option<oxiscript_wasm::CustomRuntime>,
 ) -> Result<(Vec<u8>, Vec<oxiscript_lower::Diagnostic>), oxiscript_lower::Diagnostics> {
     let (mut loader, name) = entry_loader(entry);
-    oxiscript_lower::compile_program(
-        &name,
-        &entry.src,
-        &mut loader,
-        &opts.hosts,
-        &oxiscript_lower::Options {
-            target,
-            rust: opts.rust.clone(),
-            inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
-            custom_runtime,
-            limits,
-            ..oxiscript_lower::Options::default()
-        },
-    )
-    .map(|o| (o.wasm, o.notes))
+    oxiscript_lower::compile_program(&name, &entry.src, &mut loader, &opts.hosts, &build_options(opts, target, limits, custom_runtime))
+        .map(|o| (o.wasm, o.notes))
+}
+
+/// The code-generation refusals that `oxi check` reports (`OXS-E0434`, the frame cap) for an entry the front end accepted:
+/// the same pipeline and options as `oxi build` on the already checked program (no second front end), with only
+/// the frame cap kept (the other build refusals stay with `oxi build`). `run.checked` must have no errors.
+///
+/// Not run for a program that needs a custom Rust runtime (`oxi build` compiles that crate first; check only type-checks it).
+pub fn frame_refusals(
+    run: &mut Run,
+    opts: &CheckOptions,
+    target: oxiscript_abi::target::Target,
+    limits: Option<oxiscript_abi::limits::LimitsRequest>,
+) -> Vec<oxiscript_lower::Diagnostic> {
+    let src = run.files[0].src.clone();
+    let mut o = build_options(opts, target, limits, None);
+    o.validate_output = false;
+    match oxiscript_lower::compile_checked(&mut run.checked, &src, &opts.hosts, &o) {
+        Ok(_) => Vec::new(),
+        Err(ds) => ds.0.into_iter().filter(|d| d.code == oxiscript_wasm::E_FRAME).collect(),
+    }
 }
 
 /// Check, lower and compile all testable `law` declarations of one entry file to a Wasm test module.
