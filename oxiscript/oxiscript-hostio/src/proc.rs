@@ -604,6 +604,10 @@ impl ProcCap {
 }
 
 impl Capability for ProcCap {
+    fn has_external_pending(&self) -> bool {
+        self.aops.undelivered()
+    }
+
     fn begin_turn(&mut self) {
         self.ops = 0;
         self.turn_runs = 0;

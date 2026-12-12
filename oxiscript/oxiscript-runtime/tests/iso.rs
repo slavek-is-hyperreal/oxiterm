@@ -32,6 +32,7 @@ const ISO_IMPORTS: &str = r#"
 (import "host:iso@1" "channel_with_length" (func $chl (param i32 i32 i32) (result i32 i32)))
 (import "host:iso@1" "start_begin" (func $start (param i32 i32 i32 i32 i32 i32) (result i32 i32)))
 (import "host:iso@1" "start2_begin" (func $start2 (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32 i32)))
+(import "host:iso@1" "start_supervised_begin" (func $starts (param i32 i32 i32 i32 i32 i32) (result i32 i32)))
 (import "host:iso@1" "op_cancel" (func $iso_cancel (param i32 i32) (result i32)))
 "#;
 
@@ -139,6 +140,11 @@ fn root(init: &str, result: &str) -> Vec<u8> {
 (func $go (param $e i32) (param $c i32) (param $end i32) (param $a i32) (param $cb i32) (result i32)
   (local $st i32) (local $op i32)
   (call $start (global.get $cap0) (local.get $e) (local.get $c) (local.get $end) (local.get $a) (local.get $cb))
+  (local.set $op) (local.set $st) (local.get $st))
+;; the same, supervised (D-63): the child's stop is an `Err` for this isolate, not a stop of the network
+(func $gos (param $e i32) (param $c i32) (param $end i32) (param $a i32) (param $cb i32) (result i32)
+  (local $st i32) (local $op i32)
+  (call $starts (global.get $cap0) (local.get $e) (local.get $c) (local.get $end) (local.get $a) (local.get $cb))
   (local.set $op) (local.set $st) (local.get $st))
 (func (export "cb:host:iso@1.Iso.Done") (param $cl i32) (param $op i32) (param $st i32) (param $v i32)
   (if (i32.eq (local.get $cl) (i32.const 11))
@@ -324,24 +330,25 @@ fn capacity_and_isolate_limits_are_enforced() {
 }
 
 #[test]
-fn a_stopped_child_is_an_error_for_the_parent_never_a_trap() {
+fn a_stopped_supervised_child_is_an_error_for_the_parent_never_a_trap() {
     let trapper = Fixture::new(&[]).body(r#"(func (export "boom") (param i32) unreachable)"#).bytes();
     let spinner = Fixture::new(&[]).body(r#"(func (export "spin") (param i32) (loop $l (br $l)))"#).bytes();
     let mut spin_def = def("spinner", spinner, Some("spin"));
     spin_def.limits = Limits { fuel_per_call: 5_000, ..Limits::default() };
     let init = r#"
   (global.set $chan (call $mkchan (i32.const 1)))
-  (global.set $s0 (call $go (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)))
+  (global.set $s0 (call $gos (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)))
   (global.set $chan (call $mkchan (i32.const 1)))
-  (global.set $s1 (call $go (i32.const 1) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 12)))
+  (global.set $s1 (call $gos (i32.const 1) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 12)))
 "#;
     let o = run_with(
         cfg(vec![def("trapper", trapper, Some("boom")), spin_def]),
-        root_def(root(init, "(i32.add (global.get $p_st) (i32.shl (global.get $c_st) (i32.const 8)))")),
+        root_def(root(init, "(i32.add (global.get $p_st) (i32.shl (global.get $c_st) (i32.const 12)))")),
         SchedOrder::RoundRobin,
     );
     assert_eq!(o.stop, StopReason::Completed, "{:?}", o.notes);
-    assert_eq!(o.root, Ok(ISO_TRAPPED + (ISO_OUT_OF_FUEL << 8)), "{o:?}");
+    // exact statuses: the trapper is child 0 (status = the reason), the spinner child 1 (reason + 256 * 1)
+    assert_eq!(o.root, Ok(ISO_TRAPPED + ((ISO_OUT_OF_FUEL + 256) << 12)), "{o:?}");
     let t = o.isolates.iter().find(|i| i.name == "trapper").unwrap();
     assert_eq!(t.result, Err(IsolateError::Trapped));
     assert!(t.detail.is_some());
@@ -541,4 +548,116 @@ fn entry_names_come_from_the_isolates_section() {
     common::append_custom(&mut w, ISOLATES_SECTION, b"producer\nconsumer\n");
     assert_eq!(isolate_entry_names(&w), vec!["producer".to_string(), "consumer".to_string()]);
     assert!(isolate_entry_names(&consumer()).is_empty());
+}
+
+/// A consumer written for the awaitable `recv`: it uses `recv_take` (the member the `async fn recv()` sugar
+/// generates) and records the status of the take that follows the end-of-stream completion.
+fn end_consumer() -> Vec<u8> {
+    Fixture::new(&[RX])
+        .imports(r#"
+(import "host:rx@1" "recv_begin" (func $rx_recv (param i32 i32) (result i32 i32)))
+(import "host:rx@1" "recv_take" (func $rx_take (param i32 i32 i32 i32) (result i32 i32)))
+"#)
+        .body(
+            r#"
+(global $count (mut i32) (i32.const 0))
+(global $end_st (mut i32) (i32.const -1))
+(global $bad (mut i32) (i32.const 0))
+(func $recv (local $st i32) (local $op i32)
+  (call $rx_recv (global.get $cap0) (i32.const 2))
+  (local.set $op) (local.set $st))
+(func (export "consumer") (param i32) (call $recv))
+(func (export "cb:host:rx@1.Rx.Done") (param $cl i32) (param $op i32) (param $st i32) (param $v i32)
+  (local $s2 i32) (local $len i32)
+  (if (i32.ne (local.get $st) (i32.const 0))
+    (then (global.set $bad (local.get $st)) (return)))
+  (call $rx_take (global.get $cap0) (local.get $op) (i32.const 8192) (i32.const 64))
+  (local.set $len) (local.set $s2)
+  (if (i32.lt_s (local.get $v) (i32.const 0))
+    (then (global.set $end_st (local.get $s2)) (return)))
+  (global.set $count (i32.add (global.get $count) (i32.const 1)))
+  (call $recv))
+(func (export "iso_result") (result i32)
+  (i32.add (global.get $count) (i32.add (i32.shl (global.get $end_st) (i32.const 8)) (i32.shl (global.get $bad) (i32.const 16)))))
+"#,
+        )
+        .bytes()
+}
+
+#[test]
+fn recv_take_after_the_end_of_the_stream_answers_end_not_denied() {
+    let o = run_with(
+        cfg(vec![def("producer", producer(), Some("producer")), def("consumer", end_consumer(), Some("consumer"))]),
+        root_def(root(PRODUCER_CONSUMER.replace("(i32.const 100)", "(i32.const 3)").as_str(), "(global.get $c_v)")),
+        SchedOrder::RoundRobin,
+    );
+    assert_eq!(o.stop, StopReason::Completed, "{:?}", o.notes);
+    // three items, then the end: `recv_take` answers RX_END (20); the old `take` of a fixture answers NotReady
+    assert_eq!(o.root, Ok(3 + (RX_END << 8)), "{o:?}");
+}
+
+#[test]
+fn a_time_limit_of_the_network_ends_the_run_with_its_own_stop() {
+    for (name, run_limit, wall_limit) in [("wall", None, Some(std::time::Duration::ZERO)), ("run", Some(std::time::Duration::ZERO), None)] {
+        let mut c = cfg(vec![def("producer", producer(), Some("producer")), def("consumer", consumer(), Some("consumer"))]);
+        c.run_limit = run_limit;
+        c.wall_limit = wall_limit;
+        let o = run_with(c, root_def(root(PRODUCER_CONSUMER, "(global.get $c_v)")), SchedOrder::RoundRobin);
+        let StopReason::TimeLimit(why) = &o.stop else { panic!("{name}: {:?}", o.stop) };
+        assert!(why.contains(if name == "wall" { "--wall-limit" } else { "--time-limit" }), "{why}");
+        assert_eq!(o.code(), Some("OXS-E0424"));
+    }
+}
+
+
+/// A consumer that takes every item with a 4-byte buffer first (the host answers "buffer too small" with the
+/// needed length) and then with a 64-byte one, the way the lowering of `await rx.recv_async()` does (it starts
+/// with a small buffer and repeats the call). Result: the sum of the first bytes, plus `1 << 16` for every
+/// first attempt that answered "too small" with length 16, plus `1 << 24` if a retry ever failed.
+fn retry_consumer() -> Vec<u8> {
+    Fixture::new(&[RX])
+        .imports(r#"
+(import "host:rx@1" "recv_begin" (func $rx_recv (param i32 i32) (result i32 i32)))
+(import "host:rx@1" "recv_take" (func $rx_take (param i32 i32 i32 i32) (result i32 i32)))
+"#)
+        .body(
+            r#"
+(global $sum (mut i32) (i32.const 0))
+(global $small (mut i32) (i32.const 0))
+(global $bad (mut i32) (i32.const 0))
+(func $recv (local $st i32) (local $op i32)
+  (call $rx_recv (global.get $cap0) (i32.const 2))
+  (local.set $op) (local.set $st))
+(func (export "consumer") (param i32) (call $recv))
+(func (export "cb:host:rx@1.Rx.Done") (param $cl i32) (param $op i32) (param $st i32) (param $v i32)
+  (local $s i32) (local $len i32)
+  (if (i32.ne (local.get $st) (i32.const 0)) (then (return)))
+  (if (i32.lt_s (local.get $v) (i32.const 0)) (then (return)))
+  (call $rx_take (global.get $cap0) (local.get $op) (i32.const 8192) (i32.const 4))
+  (local.set $len) (local.set $s)
+  (if (i32.and (i32.ne (local.get $s) (i32.const 0)) (i32.eq (local.get $len) (i32.const 16)))
+    (then (global.set $small (i32.add (global.get $small) (i32.const 1)))))
+  (call $rx_take (global.get $cap0) (local.get $op) (i32.const 8192) (i32.const 64))
+  (local.set $len) (local.set $s)
+  (if (i32.or (i32.ne (local.get $s) (i32.const 0)) (i32.ne (local.get $len) (i32.const 16)))
+    (then (global.set $bad (i32.const 1)) (return)))
+  (global.set $sum (i32.add (global.get $sum) (i32.load8_u (i32.const 8192))))
+  (call $recv))
+(func (export "iso_result") (result i32)
+  (i32.add (global.get $sum) (i32.add (i32.shl (global.get $small) (i32.const 8)) (i32.shl (global.get $bad) (i32.const 24)))))
+"#,
+        )
+        .bytes()
+}
+
+#[test]
+fn recv_take_can_be_repeated_with_a_bigger_buffer_without_losing_the_item() {
+    let o = run_with(
+        cfg(vec![def("producer", producer(), Some("producer")), def("consumer", retry_consumer(), Some("consumer"))]),
+        root_def(root(PRODUCER_CONSUMER.replace("(i32.const 100)", "(i32.const 5)").as_str(), "(global.get $c_v)")),
+        SchedOrder::RoundRobin,
+    );
+    assert_eq!(o.stop, StopReason::Completed, "{:?}", o.notes);
+    // five items 0..4: sum 10; all five first attempts were "too small" with length 16; no retry failed
+    assert_eq!(o.root, Ok(10 + (5 << 8)), "{o:?}");
 }

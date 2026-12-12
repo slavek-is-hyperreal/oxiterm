@@ -23,6 +23,11 @@ pub const TX_OVERFLOW: i32 = 19;
 pub const RX_TRUNCATED: i32 = 16;
 pub const RX_NOT_READY: i32 = 17;
 pub const RX_LIMIT: i32 = 18;
+/// The sending isolate stopped (trap, limit, cancel) instead of closing its end: queued items were
+/// delivered, then this (D-63: the channels of a failed isolate answer `Closed`).
+pub const RX_CLOSED: i32 = 19;
+/// `rx.recv_take` of a receive that ended the stream: there is no item (the `Done` value was -1).
+pub const RX_END: i32 = 20;
 /// Status codes of `host:iso@1`: the `IsolateError` values.
 pub const ISO_TRAPPED: i32 = 16;
 pub const ISO_OUT_OF_FUEL: i32 = 17;
@@ -81,6 +86,8 @@ pub(crate) struct Channel {
     /// Items handed to the receiver.
     pub received: u64,
     pub tx_closed: bool,
+    /// The sending end was closed because its isolate stopped abnormally (not by `close`).
+    pub tx_failed: bool,
     pub rx_gone: bool,
     pub tx_owner: Option<IsoPath>,
     pub rx_owner: Option<IsoPath>,
@@ -110,6 +117,7 @@ impl Channel {
             sent: 0,
             received: 0,
             tx_closed: false,
+            tx_failed: false,
             rx_gone: false,
             tx_owner: Some(owner.clone()),
             rx_owner: Some(owner.clone()),
@@ -184,7 +192,13 @@ impl Channel {
                 } else if self.tx_closed && self.pending_sends.is_empty() {
                     self.pending_recvs.pop_front();
                     let truncated = self.declared.is_some_and(|k| self.received < k);
-                    let status = if truncated { RX_TRUNCATED } else { 0 };
+                    let status = if self.tx_failed {
+                        RX_CLOSED
+                    } else if truncated {
+                        RX_TRUNCATED
+                    } else {
+                        0
+                    };
                     self.ready_rx.push_back(Completion { op, status, value: -1 });
                     changed = true;
                 } else {
@@ -221,6 +235,23 @@ pub(crate) struct IsoMeta {
     pub channels_made: u32,
     /// The parent is waiting for this isolate's end through this op (printed in the deadlock report).
     pub awaited_by: Option<IsoPath>,
+    /// Started with `start_supervised`: its failure is an `Err` for the parent, not a stop of the
+    /// network (D-63). The root is never supervised.
+    pub supervised: bool,
+    /// The isolate ended with an `Err` (set just before its capabilities are dropped, so a sending
+    /// end can tell a failure from a `close`).
+    pub failed: bool,
+    /// The engine's error text of the stop, for the report a supervising parent can pull.
+    pub detail: Option<String>,
+}
+
+/// One isolate that stopped without being supervised: what the kill switch reports.
+#[derive(Clone, Debug)]
+pub(crate) struct Failure {
+    pub path: IsoPath,
+    pub name: String,
+    pub error: super::network::IsolateError,
+    pub detail: Option<String>,
 }
 
 pub(crate) struct SpawnReq {
@@ -236,12 +267,18 @@ pub(crate) struct NetState {
     pub isolates: Vec<IsoMeta>,
     pub spawns: VecDeque<SpawnReq>,
     pub choice: ChoiceLog,
+    /// Unsupervised isolates that stopped by themselves, in the order they were recorded; the report
+    /// names the one with the smallest path (order independent).
+    pub failures: Vec<Failure>,
 }
 
 pub(crate) struct NetShared {
     pub state: Mutex<NetState>,
     /// Grows whenever anything observable changed (see `Network::epoch`).
     pub epoch: AtomicU64,
+    /// Set when an unsupervised isolate stopped (the kill switch); executors look at it at the end of
+    /// a round.
+    pub killed: std::sync::atomic::AtomicBool,
     pub cfg: super::network::NetLimits,
 }
 

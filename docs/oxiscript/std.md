@@ -801,6 +801,36 @@ export function jsInteropExample(): string {
 }
 ```
 
+## `std/supervise`
+
+What a program does when an isolate it started with `start_supervised_async` (`host:iso`) stops (D-63, D-64). Pure policy: no host interface and no clock, the caller passes the time in milliseconds, so the same rules run on every target. An isolate started with the plain `start_async` that stops stops the whole program instead (`OXS-E0889`).
+
+A supervised start that fails answers `Err(status)`: the low 8 bits of `status` are the reason (16 trapped, 17 out of fuel, 18 out of memory, 19 time limit, 20 cancelled), the 20 bits above are the id of the failure (the child's number under its parent: path `0.N` is id N, so it does not depend on the schedule; compare `failureOf(status).reason`, never `status === 16`), for `iso.failure_isolate(id)` (the isolate's path) and `iso.failure_report(id)` (one line naming the isolate, the reason and the engine's message).
+
+  * `failureOf(status: i32): IsolateFailed` — splits the status into `reason: StopReason` (`Trapped`, `OutOfFuel`, `OutOfMemory`, `TimeLimit`, `Cancelled`, `Unknown`) and `id: i32`; `reasonName(reason): string` is its wording.
+  * `restart(maxRestarts: i32, windowMs: i64): Supervisor` — restart on a failure, at most `maxRestarts` times in any window of `windowMs` milliseconds, then escalate (a program that cannot stay up stops, loudly, instead of restarting for ever). `ignore(): Supervisor` — log and forget. `escalate(): Supervisor` — pass the failure up.
+  * The `Supervisor` methods: `decide` (argument `now: i64`, result `Decision`: `{ kind: "restart" }`, `{ kind: "ignore" }` or `{ kind: "escalate" }`) and `restartsInWindow` (the restarts inside the window ending at `now`).
+
+Not here yet: `serve` (the accept-per-connection loop), `iso.spawnSupervised` (a connection cannot be moved into another isolate yet) and `drain`.
+
+```oxs
+import { failureOf, reasonName, restart, Decision } from "std/supervise";
+
+export function nextStep(status: i32, now: i64, budget: i32): string {
+  const sup = restart(budget, 60000);
+  const failure = failureOf(status);
+  const decision: Decision = sup.decide(now);
+  switch (decision.kind) {
+    case "restart":
+      return `restart after ${reasonName(failure.reason)}`;
+    case "ignore":
+      return "ignore";
+    case "escalate":
+      return `escalate ${reasonName(failure.reason)}`;
+  }
+}
+```
+
 ## Rounding of `toFixed` and `round`, and float `toString` formatting
 
 `toFixed` and `round` round halfway cases to the even neighbour (round-half-even on the exact binary value), unlike JavaScript's `Number.prototype.toFixed` and `Math.round`: `toFixed(0.125, 2)` is `"0.12"`, `round(2.5)` is `2`. When JavaScript `Math.round` behaviour is needed (halfway cases toward $+\infty$, `-0.5` $\to$ `-0.0`), use `roundHalfUp` from `std/math`.

@@ -26,10 +26,11 @@ pub(crate) mod state;
 pub use choice::{ChoiceEntry, ChoiceKind, ChoiceLog};
 pub use executor::{DetExecutor, Executor, SchedOrder, TurnOutcome};
 pub use network::{
-    bundled_interfaces, isolate_entry_names, ChannelSummary, DeadlockReport, EntryDef, External, IsolateError, IsolateSummary, NetLimits,
-    Network, NetworkConfig, NoExternal, Outcome, Stall, StopReason, SystemExternal, VirtualExternal, ISOLATES_SECTION, RESULT_EXPORT,
+    bundled_interfaces, isolate_entry_names, manifest_needs, ChannelSummary, DeadlockReport, EntryDef, External, IsolateError, IsolateFailure, IsolateSummary, NetLimits,
+    Network, NetworkConfig, NoExternal, Outcome, Stall, StopReason, SystemExternal, VirtualExternal, CODE_DEADLOCK, CODE_ISOLATE_FAILED, ISOLATES_SECTION,
+    RESULT_EXPORT,
 };
 pub use state::{
-    IsoPath, ISO_BAD_ENTRY, ISO_CANCELLED, ISO_LIMIT, ISO_OUT_OF_FUEL, ISO_OUT_OF_MEMORY, ISO_TIME_LIMIT, ISO_TRAPPED, RX_LIMIT, RX_NOT_READY, RX_TRUNCATED, TX_BUSY,
+    IsoPath, RX_CLOSED, RX_END, ISO_BAD_ENTRY, ISO_CANCELLED, ISO_LIMIT, ISO_OUT_OF_FUEL, ISO_OUT_OF_MEMORY, ISO_TIME_LIMIT, ISO_TRAPPED, RX_LIMIT, RX_NOT_READY, RX_TRUNCATED, TX_BUSY,
     TX_CLOSED, TX_LIMIT, TX_OVERFLOW,
 };

@@ -177,10 +177,8 @@ pub const MAX_RUN_FRAMES: u32 = 100_000;
 
 type Notices = Arc<std::sync::Mutex<Vec<String>>>;
 
-/// The host for one run under `cfg`: the policy for resource requests (`oxi.manifest` `limits`,
-/// stage 8.Lim) is built from it, `host:log` and `host:state` are registered. A program without a
-/// request runs exactly as before.
-fn make_host(cfg: &RunConfig) -> (Host, Arc<LogSink>, Notices) {
+/// The limits and host options of a run under `cfg`, with the list its limits notices are collected in.
+fn host_parts(cfg: &RunConfig) -> (Limits, HostOptions, Notices) {
     // A finite budget at or above the largest request (2^50) is unlimited in practice: it gets the
     // same treatment as `unlimited` (clock, forced wall cap, start-up notice), whoever set it.
     let huge = cfg.fuel >= oxiscript_abi::limits::MAX_REQUEST_FUEL;
@@ -219,17 +217,60 @@ fn make_host(cfg: &RunConfig) -> (Host, Arc<LogSink>, Notices) {
             notices.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(line);
         })
     };
-    let host = Host::with_options(
-        limits,
-        HostOptions {
-            no_clock: !(cfg.use_clock || huge),
-            max_target: cfg.max_target,
-            limits_policy: Some(policy),
-            notice_sink: Some(sink),
-            module_limit_hint: cfg.module_limit_hint.clone(),
-            ..HostOptions::default()
-        },
-    );
+    let options = HostOptions {
+        no_clock: !(cfg.use_clock || huge),
+        max_target: cfg.max_target,
+        limits_policy: Some(policy),
+        notice_sink: Some(sink),
+        module_limit_hint: cfg.module_limit_hint.clone(),
+        ..HostOptions::default()
+    };
+    (limits, options, notices)
+}
+
+/// `host:log` and `host:state` for a run (one sink, one in-memory store), as providers.
+fn builtin_providers() -> (Arc<LogSink>, Arc<dyn CapabilityProvider>, Arc<dyn CapabilityProvider>) {
+    let sink = LogSink::new(MAX_LINES);
+    let log_limits = LogLimits { max_line: MAX_LINE_BYTES + 4, max_lines_per_turn: MAX_LINES, max_bytes_per_turn: MAX_OUTPUT_BYTES };
+    let store = StateStore::new(StateLimits::default());
+    let log: Arc<dyn CapabilityProvider> = Arc::new(LogProvider::new(Arc::clone(&sink), log_limits));
+    let state: Arc<dyn CapabilityProvider> = Arc::new(StateProvider::new(store));
+    (sink, log, state)
+}
+
+/// What a NATIVE embedder needs to run a network of isolates (stage 8.4) with the limits, policy and
+/// capabilities of `cfg`: the same limits and host options as a single run, the shared log sink, and
+/// the providers `oxi run` would register for the root (`host:log`, `host:state`, then `cfg.extra_providers`),
+/// plus `log` alone for isolates that only print. Not used by the playground or page scripts: nothing
+/// here grants `host:iso`; the embedder does that, per isolate, in its own network configuration.
+pub struct NetworkParts {
+    pub limits: Limits,
+    pub options: HostOptions,
+    pub sink: Arc<LogSink>,
+    pub notices: Arc<std::sync::Mutex<Vec<String>>>,
+    pub root_providers: Vec<Arc<dyn CapabilityProvider>>,
+    pub log_provider: Arc<dyn CapabilityProvider>,
+}
+
+pub fn network_parts(cfg: &RunConfig) -> NetworkParts {
+    let (limits, options, notices) = host_parts(cfg);
+    let (sink, log, state) = builtin_providers();
+    let mut root_providers = vec![Arc::clone(&log), state];
+    root_providers.extend(cfg.extra_providers.iter().cloned());
+    NetworkParts { limits, options, sink, notices, root_providers, log_provider: log }
+}
+
+/// The retained log lines of a sink, long lines marked as cut (what a [`RunReport`] shows).
+pub fn report_lines(sink: &LogSink) -> (Vec<Line>, u64) {
+    (sink.lines().into_iter().map(|l| Line { level: l.level, msg: mark_cut(l.msg) }).collect(), sink.dropped())
+}
+
+/// The host for one run under `cfg`: the policy for resource requests (`oxi.manifest` `limits`,
+/// stage 8.Lim) is built from it, `host:log` and `host:state` are registered. A program without a
+/// request runs exactly as before.
+fn make_host(cfg: &RunConfig) -> (Host, Arc<LogSink>, Notices) {
+    let (limits, options, notices) = host_parts(cfg);
+    let host = Host::with_options(limits, options);
     let sink = LogSink::new(MAX_LINES);
     let log_limits = LogLimits { max_line: MAX_LINE_BYTES + 4, max_lines_per_turn: MAX_LINES, max_bytes_per_turn: MAX_OUTPUT_BYTES };
     let store = StateStore::new(StateLimits::default());

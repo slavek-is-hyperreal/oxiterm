@@ -232,6 +232,14 @@ impl<M> Ops<M> {
         self.order.iter().filter_map(|h| self.table.get(*h).map(|s| (*h, &s.meta)))
     }
 
+    /// Whether some operation has not been delivered yet: running, completed and waiting for its `Done`,
+    /// or with its `Done` in flight. A capability reports this as `has_external_pending`, so a network
+    /// (`oxi run` with isolates) neither finishes an isolate that waits for an `accept` or a child process
+    /// nor reports a deadlock for it (AS-80). An operation that only holds a result until `op_cancel` does not count.
+    pub fn undelivered(&self) -> bool {
+        self.order.iter().any(|h| self.table.get(*h).is_some_and(|s| s.phase != Phase::Completed))
+    }
+
     /// Whether `h` is running (started and not completed).
     pub fn is_running(&self, h: u32) -> bool {
         self.table.get(h).is_some_and(|s| s.phase == Phase::Running)

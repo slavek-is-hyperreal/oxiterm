@@ -1,0 +1,227 @@
+//! `oxi run` for a program that uses isolates (stage 8.4, D-63, D-64): the module runs as the ROOT of a
+//! network ([`oxiscript_runtime::iso::Network`]) under the executor the operator chose.
+//!
+//! * `host:iso@1` is granted here and nowhere else: `oxi run` gives it to the root isolate (an isolate it
+//!   starts never has it, `EntryDef::grant_iso`); the playground and OxiUI page scripts have no way to.
+//! * Entries of the module (`oxi.isolates` custom section, one export name per line) are the isolates the
+//!   program can start by number. A child gets `host:log` and its channel ends, nothing else: the other
+//!   capabilities (`--allow-fs`, ...) belong to the root.
+//! * `--sched det|par[:N]` picks the executor, `--replay LOG` forces the explicit choices of an earlier
+//!   run, `--choice-log FILE` writes this run's choice log, `[runtime] choice_log = false` turns the
+//!   recording off.
+//! * The report ends with the per-isolate counters (fuel, peak memory, time, turns, how it ended).
+
+use crate::runcmd::{emit, Sink, EXIT_TRAP};
+use oxiscript_abi::sanitize::{sanitize_log, sanitize_terminal};
+use oxiscript_playground::run::{network_parts, report_lines, RunConfig};
+use oxiscript_runtime::iso::{
+    isolate_entry_names, ChoiceLog, DetExecutor, EntryDef, Executor, IsolateSummary, Network, NetworkConfig, Outcome, SchedOrder, StopReason, SystemExternal,
+};
+use oxiscript_runtime::iso_parallel::ParExecutor;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// The executor of `--sched`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sched {
+    /// Deterministic round robin on the calling thread (the default).
+    Det,
+    /// A pool of this many threads.
+    Par(usize),
+}
+
+/// Most threads `--sched par:N` accepts.
+pub const MAX_THREADS: usize = 64;
+
+/// `det`, `par` (threads = available cores, at most 8) or `par:N` (1..=64).
+pub fn parse_sched(s: &str) -> Result<Sched, String> {
+    let bad = || format!("--sched takes `det`, `par` or `par:N` (N from 1 to {MAX_THREADS}), not {}", sanitize_terminal(&format!("{s:?}")));
+    match s.trim() {
+        "det" => Ok(Sched::Det),
+        "par" => Ok(Sched::Par(std::thread::available_parallelism().map_or(2, std::num::NonZeroUsize::get).min(8))),
+        t => {
+            let n = t.strip_prefix("par:").ok_or_else(bad)?;
+            match n.parse::<usize>() {
+                Ok(n) if (1..=MAX_THREADS).contains(&n) => Ok(Sched::Par(n)),
+                _ => Err(bad()),
+            }
+        }
+    }
+}
+
+/// What `oxi run` passes on besides the shared [`RunConfig`].
+pub struct NetArgs {
+    pub sched: Sched,
+    pub replay: Option<PathBuf>,
+    pub choice_log_out: Option<PathBuf>,
+    /// `[runtime] choice_log` of `oxi.toml` (`None` = default, on).
+    pub choice_log: Option<bool>,
+    pub time_limit_secs: u64,
+    pub wall_limit_secs: Option<u64>,
+    pub verbose: bool,
+    /// The `host:` modules the program needs (`host:net@1`, ...), for the hint after a stop.
+    pub needs: Vec<String>,
+}
+
+/// Whether a module needs the isolate layer: `oxi run` then runs it as a network.
+pub fn uses_isolates(needs: &[String]) -> bool {
+    needs.iter().any(|n| matches!(n.as_str(), "host:iso@1" | "host:tx@1" | "host:rx@1"))
+}
+
+/// What a run produced, before anything is printed (so tests can look at it).
+pub struct Collected {
+    pub code: i32,
+    /// `host:log` lines (stdout for levels below 3, stderr above).
+    pub log: Vec<oxiscript_playground::run::Line>,
+    pub dropped: u64,
+    /// Everything `oxi run` says on stderr besides the log.
+    pub err: Vec<String>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub outcome: Option<Outcome>,
+}
+
+/// Runs `wasm` as a network and returns the process exit code.
+pub fn run(wasm: &[u8], cfg: &RunConfig, a: &NetArgs) -> i32 {
+    let c = collect(wasm, cfg, a);
+    if !print_lines(&c.log) {
+        return 0;
+    }
+    if c.dropped > 0 {
+        let _ = emit(true, &format!("oxi run: {} log line(s) dropped (output cap)", c.dropped));
+    }
+    for l in &c.err {
+        let _ = emit(true, l);
+    }
+    c.code
+}
+
+/// The run itself: builds the network, drives it, writes the choice log, renders the report.
+pub fn collect(wasm: &[u8], cfg: &RunConfig, a: &NetArgs) -> Collected {
+    let fail = |code: i32, msg: String| Collected { code, log: Vec::new(), dropped: 0, err: vec![msg], outcome: None };
+    let replay = match &a.replay {
+        None => None,
+        Some(p) => match std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|t| ChoiceLog::parse(&t)) {
+            Ok(l) => Some(l),
+            Err(e) => return fail(crate::check::EXIT_FATAL, format!("error: --replay {}: {}", sanitize_terminal(&p.display().to_string()), sanitize_terminal(&e))),
+        },
+    };
+    let parts = network_parts(cfg);
+    let wasm = Arc::new(wasm.to_vec());
+    let entries: Vec<EntryDef> = isolate_entry_names(&wasm)
+        .into_iter()
+        .map(|name| EntryDef {
+            export: Some(name.clone()),
+            name,
+            wasm: Arc::clone(&wasm),
+            limits: parts.limits.clone(),
+            grant_iso: false,
+            providers: vec![Arc::clone(&parts.log_provider)],
+        })
+        .collect();
+    let root = EntryDef {
+        name: "main".into(),
+        wasm: Arc::clone(&wasm),
+        export: None,
+        limits: parts.limits.clone(),
+        // the one place `host:iso` is granted
+        grant_iso: true,
+        providers: parts.root_providers.clone(),
+    };
+    let net_cfg = NetworkConfig {
+        entries,
+        choice_log: a.choice_log.unwrap_or(true),
+        replay,
+        external: Arc::new(SystemExternal::new()),
+        host_options: parts.options.clone(),
+        run_limit: Some(std::time::Duration::from_secs(a.time_limit_secs.min(86_400))),
+        wall_limit: a.wall_limit_secs.map(|s| std::time::Duration::from_secs(s.min(31_536_000))),
+        ..NetworkConfig::default()
+    };
+    let net = match Network::new(net_cfg, root, 0) {
+        Ok(n) => n,
+        Err(e) => {
+            let (log, dropped) = report_lines(&parts.sink);
+            return Collected { code: EXIT_TRAP, log, dropped, err: vec![format!("oxi run: stopped: {}", sanitize_terminal(&e.to_string()))], outcome: None };
+        }
+    };
+    let outcome = match a.sched {
+        Sched::Det => DetExecutor::new(SchedOrder::RoundRobin).run(&net),
+        Sched::Par(n) => ParExecutor::new(n).run(&net),
+    };
+    let (log, dropped) = report_lines(&parts.sink);
+    if let Some(p) = &a.choice_log_out {
+        if let Err(e) = crate::project::write_atomic_bytes(p, outcome.choice_log.to_text().as_bytes(), true) {
+            return fail(crate::check::EXIT_FATAL, format!("error: {}: {}", sanitize_terminal(&p.display().to_string()), sanitize_terminal(&e)));
+        }
+    }
+    let mut err: Vec<String> = outcome.notes.iter().map(|n| format!("note: {}", sanitize_terminal(n))).collect();
+    let (code, lines) = render(&outcome, a);
+    err.extend(lines);
+    Collected { code, log, dropped, err, outcome: Some(outcome) }
+}
+
+fn print_lines(lines: &[oxiscript_playground::run::Line]) -> bool {
+    for l in lines {
+        let clean = sanitize_log(&l.msg);
+        let r = if l.level >= 3 { emit(true, &format!("{}: {clean}", if l.level == 3 { "warn" } else { "error" })) } else { emit(false, &clean) };
+        if !matches!(r, Sink::Ok) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The stop line(s), the counters, and the exit code.
+fn render(o: &Outcome, a: &NetArgs) -> (i32, Vec<String>) {
+    let mut out = Vec::new();
+    let failed = !matches!(o.stop, StopReason::Completed);
+    if a.verbose || failed {
+        counters(&o.isolates, &mut out);
+    }
+    let code = match &o.stop {
+        StopReason::Completed => 0,
+        StopReason::IsolateFailed(f) => {
+            out.extend(f.text.lines().map(sanitize_terminal));
+            if f.isolate != "0" && a.needs.iter().any(|n| n == "host:net@1") {
+                // D-64 (4): the usual way to meet this is a server that handles every client in one isolate
+                out.push("hint: this isolate stopped the whole program; use `start_supervised_async` (iso.spawnSupervised) for one isolate per connection, so that one bad client does not stop the server".to_string());
+            }
+            EXIT_TRAP
+        }
+        StopReason::Deadlock(d) => {
+            out.extend(d.text.lines().map(sanitize_terminal));
+            EXIT_TRAP
+        }
+        StopReason::TimeLimit(why) => {
+            out.push(format!("oxi run: {}", sanitize_terminal(why)));
+            out.push("oxi run: stopped: the program hit a time limit (the line above names which one) [OXS-E0424]".to_string());
+            EXIT_TRAP
+        }
+        StopReason::RoundLimit => {
+            out.push("oxi run: stopped: the scheduler gave up (round limit): an isolate never reaches quiescence".to_string());
+            EXIT_TRAP
+        }
+    };
+    (code, out)
+}
+
+fn counters(isolates: &[IsolateSummary], out: &mut Vec<String>) {
+    out.push("oxi run: isolates (fuel in engine units; memory is the peak; time is wall time inside turns; turns and time depend on the schedule)".to_string());
+    for i in isolates {
+        let how = match &i.result {
+            Ok(v) => format!("ok (result {v})"),
+            Err(e) => e.name().to_string(),
+        };
+        let sup = if i.supervised { " supervised" } else { "" };
+        out.push(format!(
+            "  #{} {}{}: {how}; fuel {}; memory {} KiB; time {} ms; turns {}",
+            i.path,
+            sanitize_terminal(&i.name),
+            sup,
+            i.fuel,
+            i.peak_memory_bytes / 1024,
+            i.time_us / 1000,
+            i.turns
+        ));
+    }
+}

@@ -21,6 +21,9 @@ mod examples;
 mod explain;
 mod fmtcmd;
 mod hints;
+mod isorun;
+#[cfg(test)]
+mod isorun_tests;
 mod limits;
 mod manifest;
 mod needs;
@@ -154,6 +157,15 @@ enum Cmd {
         /// Allow the program's `host:net@1` to listen on exactly these `IP:PORT` (repeatable; an IP literal, `[::1]:8080` for IPv6). A non-loopback address gets a warning.
         #[arg(long = "allow-listen", value_name = "IP:PORT", value_delimiter = ',')]
         allow_listen: Vec<String>,
+        /// Isolates (a program that imports `host:iso`): the scheduler. `det` (default) runs the isolates one after the other in a fixed order on this thread; `par` / `par:N` runs them on N threads (default: the cores, at most 8). For a program that makes no timing-dependent choice (no `try_send`, no `select`) and in which no isolate stops by itself, both give the same results.
+        #[arg(long, value_name = "det|par[:N]")]
+        sched: Option<String>,
+        /// Isolates: replay the explicit choices (`try_send` outcomes) recorded in this file by an earlier `--choice-log`. A choice that cannot be honoured is a note, not a trap.
+        #[arg(long, value_name = "LOG")]
+        replay: Option<PathBuf>,
+        /// Isolates: write the choice log of this run to FILE (recording is on by default; `[runtime] choice_log = false` in `oxi.toml` turns it off).
+        #[arg(long, value_name = "FILE")]
+        choice_log: Option<PathBuf>,
     },
     /// Compile a program to a Wasm module (default entry: main.oxs; default output: <name>.wasm).
     Build {
@@ -211,8 +223,8 @@ fn main() {
         Cmd::Fmt { paths, check, stdin } => fmtcmd::run(&fmtcmd::Args { paths, check, stdin }),
         Cmd::Explain { code } => explain::run(&code),
         Cmd::New { name, template } => newcmd::run(&name, &template),
-        Cmd::Run { file, fuel, allow_unlimited, limits_mode, max_memory, max_module_mib, time_limit, wall_limit, target, frames, canvas_out, verbose, allow_fs, fs_max_file_mib, allow_proc, proc_timeout, proc_max_output_kib, proc_env, allow_net, allow_listen } => runcmd::run(&runcmd::Args { file, fuel, output: None, build: false, target, allow_unlimited, limits_mode, max_memory, max_module_mib, time_limit, wall_limit, frames, canvas_out, verbose, allow_fs, fs_max_file_mib, io: runcmd::IoGrants { allow_proc, proc_timeout, proc_max_output_kib, proc_env, allow_net, allow_listen } }),
-        Cmd::Build { file, output, target } => runcmd::run(&runcmd::Args { file, fuel: None, output, build: true, target, allow_unlimited: false, limits_mode: "refuse".into(), max_memory: None, max_module_mib: None, time_limit: None, wall_limit: None, frames: 0, canvas_out: None, verbose: false, allow_fs: Vec::new(), fs_max_file_mib: 64, io: runcmd::IoGrants::default() }),
+        Cmd::Run { file, fuel, allow_unlimited, limits_mode, max_memory, max_module_mib, time_limit, wall_limit, target, frames, canvas_out, verbose, allow_fs, fs_max_file_mib, allow_proc, proc_timeout, proc_max_output_kib, proc_env, allow_net, allow_listen, sched, replay, choice_log } => runcmd::run(&runcmd::Args { file, fuel, output: None, build: false, target, allow_unlimited, limits_mode, max_memory, max_module_mib, time_limit, wall_limit, frames, canvas_out, verbose, allow_fs, fs_max_file_mib, io: runcmd::IoGrants { allow_proc, proc_timeout, proc_max_output_kib, proc_env, allow_net, allow_listen }, iso: runcmd::IsoFlags { sched, replay, choice_log } }),
+        Cmd::Build { file, output, target } => runcmd::run(&runcmd::Args { file, fuel: None, output, build: true, target, allow_unlimited: false, limits_mode: "refuse".into(), max_memory: None, max_module_mib: None, time_limit: None, wall_limit: None, frames: 0, canvas_out: None, verbose: false, allow_fs: Vec::new(), fs_max_file_mib: 64, io: runcmd::IoGrants::default(), iso: runcmd::IsoFlags::default() }),
         Cmd::Capsule { cmd: CapsuleCmd::Bindgen { dir, check } } => capsulecmd::bindgen(dir.as_deref(), check),
         Cmd::Test { paths, seed, cases, fuel, max_module_mib, json } => testcmd::run(&testcmd::Args { paths, seed, cases, fuel, max_module_mib, json }),
     };
