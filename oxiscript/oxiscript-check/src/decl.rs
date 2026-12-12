@@ -387,6 +387,9 @@ impl<'a> Checker<'a> {
                 self.err("OXS-E0450", info.span, &[("detail", &format!("isolate entry `{name}`: {why}"))]);
             }
         }
+        if sig.is_async && body_ret == I32 {
+            self.err("OXS-E0450", info.span, &[("detail", &format!("async isolate entry `{name}` returns `i32`; an `async` entry returns `void` (report its outcome through its connection, a channel or the log)"))]);
+        }
         if body_ret != VOID && body_ret != I32 && body_ret != ERROR {
             let s = self.show(body_ret);
             self.err("OXS-E0450", info.span, &[("detail", &format!("isolate entry `{name}` returns `{s}`; an isolate entry returns `void` or `i32` (its result)"))]);

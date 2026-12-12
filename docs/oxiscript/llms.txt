@@ -12,7 +12,7 @@ oxi run [file] [--fuel N|unlimited]  # compile and run main in the sandboxed was
 oxi build [file] [-o out]  # compile to a .wasm module
 oxi test [paths] [--seed N] [--cases N] [--fuel N] [--json]  # run `law` declarations as property tests
 oxi explain OXS-E0100      # a code's meaning, example and fix
-oxi new NAME --template blink|touch-button|sensor-dashboard|oxiui-page
+oxi new NAME --template blink|touch-button|sensor-dashboard|oxiui-page|rust-crate|server
 ```
 
 Loop: edit, `oxi check --json`, apply fixes with `"applicability": "machine-applicable"`, repeat until `"ok": true`. `maybe-incorrect` fixes are proposals to read; `advice` has no edit. Syntax errors hide type errors, so expect a second wave.
@@ -219,6 +219,8 @@ const p = { x: 1.0, y: 2.0 };
   * `std/regex`: linear-time Thompson NFA + Pike VM regular expressions over UTF-8 code points with byte-offset `Match`/`Captures` spans, ASCII classes `\d`/`\w`/`\s`, `^`/`$`/`\b`, named/numbered captures, greedy/lazy quantifiers, flags `i`/`m`/`s`/`U`, `Regex.compile`, `compileWith`, `regexOptions`, `isMatch`, `find`, `findAt`, `findIter`, `findAll`, `captures`, `capturesAt`, `capturesIter`, `replace`, `replaceAll`, `replaceWith`, `replaceAllWith`, `split`, `splitN`, `escape`.
   * `std/js`: ECMAScript porting helpers (`isJsSpace`, `trimJs`, `trimJsStart`, `trimJsEnd`, `toJsString`, `jsNumber`, `parseIntPrefix`, `parseFloatPrefix`, `jsRound`, `jsMod`).
   * `std/json`: strict RFC 8259 JSON parser (`parse`, `parseBytes`, `validate`), typed `JsonValue` (`null`, `bool`, `int` `i64`, `float` `f64`, `string`, `array`, insertion-ordered `Map` `object`), `JsonError` (`code`, `message`, `offset`, `line`, `col`), `ParseOptions` (`maxDepth`, `duplicateKeys`: `LastWins`/`FirstWins`/`Error`, `maxObjectKeys`, `maxTotalKeys`), `stringify` (compact and indented), `stringifyStrict`, `escapeString`, `quoteString`, constructors/accessors, `equals`, `clone`.
+  * `std/supervise`: failure policy for isolates started with `start_supervised_async` (`failureOf`, `reasonName`, `Supervisor`: `restart(maxRestarts, windowMs)`, `ignore()`, `escalate()`, `decide(now)`).
+  * `std/serve`: a TCP server, one supervised isolate per connection (`serve(net, iso, timer, clock, listener, "entry", policy, options, server)`, `defaultOptions()`, `Server.drain()`); the entry is an exported function marked `@isolate_entry` (or listed in `oxi.toml` `[isolates] entries`) that takes its connection with `net.adopted()`; per-connection limits in `oxi.toml` `[limits.connection]`; `oxi new NAME --template server` shows it.
   * `std/supervise`: what to do when an isolate started with `start_supervised_async` stops (`failureOf`, `reasonName`, `Supervisor` with `restart(maxRestarts, windowMs)`, `ignore()`, `escalate()` and `decide(now)`); pure policy, no host interface.
 * **Linked Rust crates (`import { ... } from "rust:<crate>";`, requires opt-in via `@rust("<crate>")` or `[rust] crates`):**
   * `rust:miniz` / `rust:miniz_oxide`, `rust:regex`, `rust:json`, `rust:serde_json`, `rust:jiff`, `rust:image`, `rust:glam`, `rust:unicode_segmentation`, `rust:semver`, `rust:base64`, `rust:hex`, `rust:sha2`, `rust:crc32fast`, `rust:url`, `rust:oxi_algo` (generated via `oxi-bindgen`).
@@ -287,6 +289,8 @@ Generated from `oxiscript/oxiscript-abi/registry/codes.txt` (every emitted `lex`
 - OXS-E0430 Invalid resource request
 - OXS-E0431 Conflicting resource requests
 - OXS-E0441 Invalid [capsules] table
+- OXS-E0450 Invalid isolate entry
+- OXS-E0451 Unknown isolate entry in oxi.toml
 - OXS-E0800 `await` in a function not declared `async`
 - OXS-E0801 `@host async` export with a result other than `void`
 - OXS-E0802 `Pending` or `Task` not consumed on every path

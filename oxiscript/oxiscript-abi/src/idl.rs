@@ -1220,7 +1220,8 @@ interface Timer "host:timer" @1 {
         assert!(rx.find_fn("take").is_some() && !rx.is_generated_async_member("take"));
         let iso = &parse(ISO_IDL).unwrap()[0];
         let members: Vec<_> = iso.asyncs.iter().map(IdlAsync::member_name).collect();
-        assert_eq!(members, ["start_async", "start2_async", "start_supervised_async"]);
+        // G3 (D-64) added `start_conn_supervised`: the first three are the F3 ones, unchanged
+        assert_eq!(members, ["start_async", "start2_async", "start_supervised_async", "start_conn_supervised_async"]);
         assert!(iso.is_generated_async_member("start_supervised_begin"));
         assert!(!iso.is_generated_async_member("failure_report") && !iso.is_generated_async_member("channel"));
     }

@@ -811,7 +811,7 @@ A supervised start that fails answers `Err(status)`: the low 8 bits of `status` 
   * `restart(maxRestarts: i32, windowMs: i64): Supervisor` — restart on a failure, at most `maxRestarts` times in any window of `windowMs` milliseconds, then escalate (a program that cannot stay up stops, loudly, instead of restarting for ever). `ignore(): Supervisor` — log and forget. `escalate(): Supervisor` — pass the failure up.
   * The `Supervisor` methods: `decide` (argument `now: i64`, result `Decision`: `{ kind: "restart" }`, `{ kind: "ignore" }` or `{ kind: "escalate" }`) and `restartsInWindow` (the restarts inside the window ending at `now`).
 
-Not here yet: `serve` (the accept-per-connection loop), `iso.spawnSupervised` (a connection cannot be moved into another isolate yet) and `drain`.
+The server half (one isolate per connection, `drain`) is `std/serve`, below.
 
 ```oxs
 import { failureOf, reasonName, restart, Decision } from "std/supervise";
@@ -827,6 +827,66 @@ export function nextStep(status: i32, now: i64, budget: i32): string {
       return "ignore";
     case "escalate":
       return `escalate ${reasonName(failure.reason)}`;
+  }
+}
+```
+
+## `std/serve`
+
+A TCP server in one call (stage 8.4 G3, owner decision D-64): `serve` accepts connections on a `host:net` listener and runs **one supervised isolate per connection**. Needs `Net`, `Iso`, `Timer` and `Clock` among the arguments of `main` (and in `needs`), and an isolate entry: an exported function marked `@isolate_entry`, or named in `oxi.toml` `[isolates] entries = ["name"]` (the name is what `iso.entry("name")` and `serve` take; `OXS-E0450` checks the signature, `OXS-E0451` a manifest name that is no exported function). The entry's parameters are the capabilities a child can receive (`Log`, `Net`: only its own connection, `Tx`, `Rx`) and at most one trailing `i32` start argument; the child's `main` is **not** run again (a module with entries also exports `oxi_init_child`). The child takes its connection with `net.adopted()`.
+
+  * `serve(net, iso, timer, clock, listener, entry: string, policy: Supervisor, options: ServeOptions, server: Server): Result<i32, i32>` (async) — accepts until `server.drain()`, `options.stopAfter` connections or an error; answers the number of connections accepted, or `Err(status)`: the status of a failure the policy escalated, of a failed accept, or `22` for an `entry` that is not an isolate entry.
+  * `ServeOptions { pollMs, drainMs, maxConnections, stopAfter }` and `defaultOptions()` (100 ms, 5000 ms, 16, 0 = until drained). `maxConnections` (at most 60) is the number of handler tasks and so the most isolates alive at once; a connection that arrives while all are busy waits (in a queue of that size, then in the operating system's backlog), so backpressure never drops a connection. A fixed pool because OxiScript cannot hold a growing number of `Task` handles; an idle handler looks at the queue now and then (every 2 ms at first, backing off to 40 ms plus 3 ms per handler), so an idle server costs a few hundred cheap wake-ups a second.
+  * `Server` (a class, one per `serve`): `draining`, `live`, `accepted`, `finished`, `failed`, `rejected`, `escalated`, `queue`, and `drain()`. Call `server.drain()` from any task of the program (a timer task, a control connection read by another task) to stop accepting: the listener is closed, queued and live connections get `options.drainMs` milliseconds, and what is still alive after that is cancelled (its isolate stops with `Cancelled`).
+  * The failure policy is a `Supervisor` of `std/supervise`. A connection cannot be restarted (its socket was moved into the child and closed with it), so **`restart(n, ms)` means "keep serving, and count the failure against a budget"**: at most `n` failures in any window of `ms` milliseconds, the next one escalates. `ignore()` keeps serving whatever happens; `escalate()` stops accepting at the first failure and `serve` returns the failure's status as `Err` (decode it with `failureOf`). The window uses `clock.now()`. A start the host refuses with status 21 (its isolate limit) is not a failure: the connection is closed and counted in `server.rejected`.
+
+`oxi new NAME --template server` writes a working HTTP-ish server (`oxi run main.oxs --allow-listen=127.0.0.1:8080`, then `curl http://127.0.0.1:8080/hello`). Per-connection limits go in `oxi.toml` `[limits.connection]` (`fuel`, `memory` in MiB, `time_ms`); the operator's own limits can only lower them.
+
+```oxs
+import { Log } from "host:log";
+import { Iso } from "host:iso";
+import { Net } from "host:net";
+import { Timer } from "host:timer";
+import { Clock } from "host:clock";
+import { ignore } from "std/supervise";
+import { serve, Server, defaultOptions } from "std/serve";
+
+async function echoOnce(net: Net): Result<i32, i32> {
+  const conn = net.adopted()?;
+  const n = await net.recv_async(conn, 4096, 5000)?;
+  await net.write_async(conn, net.chunk(conn)?, 5000)?;
+  net.close(conn)?;
+  return Ok(n);
+}
+
+@isolate_entry
+export async function echo(log: Log, net: Net): void {
+  const r = await echoOnce(net);
+  switch (r.kind) {
+    case "ok":
+      log.write(1, `echoed ${r.value} bytes`);
+    case "err":
+      log.write(3, `echo failed ${r.error}`);
+  }
+}
+
+export async function main(log: Log, iso: Iso, net: Net, timer: Timer, clock: Clock): void {
+  const listener = net.listen(0);
+  switch (listener.kind) {
+    case "err":
+      log.write(4, `cannot listen: ${listener.error}`);
+    case "ok": {
+      let options = defaultOptions();
+      options.stopAfter = 100;
+      const server = new Server();
+      const r = await serve(net, iso, timer, clock, listener.value, "echo", ignore(), options, server);
+      switch (r.kind) {
+        case "ok":
+          log.write(2, `served ${r.value}`);
+        case "err":
+          log.write(4, `stopped with status ${r.error & 255}`);
+      }
+    }
   }
 }
 ```

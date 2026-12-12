@@ -117,7 +117,7 @@ oxi run [file] [--fuel N|unlimited]  # compile and run main in the sandboxed was
 oxi build [file] [-o out]  # compile to a .wasm module
 oxi test [paths] [--seed N] [--cases N] [--fuel N] [--json]  # run `law` declarations as property tests
 oxi explain OXS-E0100      # a code's meaning, example and fix
-oxi new NAME --template blink|touch-button|sensor-dashboard|oxiui-page
+oxi new NAME --template blink|touch-button|sensor-dashboard|oxiui-page|rust-crate|server
 ```
 
 Loop: edit, `oxi check --json`, apply fixes with `"applicability": "machine-applicable"`, repeat until `"ok": true`. `maybe-incorrect` fixes are proposals to read; `advice` has no edit. Syntax errors hide type errors, so expect a second wave.

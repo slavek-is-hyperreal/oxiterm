@@ -108,6 +108,8 @@ fn entry_declarations_are_checked() {
         ("@isolate_entry\nexport function w(): string {\n  return \"x\";\n}\nexport function main(): void {\n}\n", "returns"),
         // an argument that is not the last `i32`
         ("@isolate_entry\nexport function w(a: i64): void {\n}\nexport function main(): void {\n}\n", "not a capability"),
+        // an async entry returns void
+        ("@isolate_entry\nexport async function w(): i32 {\n  return 1;\n}\nexport function main(): void {\n}\n", "async isolate entry"),
         // `@host` as well
         ("@isolate_entry\n@host\nexport function w(): void {\n}\nexport function main(): void {\n}\n", "cannot also be `@host`"),
         // generic
