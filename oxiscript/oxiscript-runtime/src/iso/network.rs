@@ -16,7 +16,7 @@ use crate::runtime::{Host, HostOptions, Runtime};
 use oxiscript_abi::idl::{self, Interface};
 use oxiscript_abi::trap::TrapKind;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// Custom section naming the isolate entry points: one export name per line, entry index = line number.
@@ -260,6 +260,17 @@ impl IsolateError {
         }
     }
 
+    /// The wording of reports.
+    pub fn name(self) -> &'static str {
+        match self {
+            IsolateError::Trapped => "trapped",
+            IsolateError::OutOfFuel => "out of fuel",
+            IsolateError::OutOfMemory => "out of memory",
+            IsolateError::TimeLimit => "time limit",
+            IsolateError::Cancelled => "cancelled",
+        }
+    }
+
     pub fn from_status(s: i32) -> Option<IsolateError> {
         Some(match s {
             ISO_TRAPPED => IsolateError::Trapped,
@@ -293,12 +304,36 @@ struct SlotInner {
     next_wake: i64,
     fuel: u64,
     detail: Option<String>,
+    /// Memory pages when the isolate ended (wasm memory only grows, so this is its peak).
+    peak_pages: usize,
 }
 
 struct Slot {
     meta: usize,
     finished: AtomicBool,
     inner: Mutex<SlotInner>,
+    /// Counters for the run report (D-64): turns taken, microseconds spent inside turns.
+    turns: AtomicU64,
+    time_us: AtomicU64,
+}
+
+/// A turn's wall time goes to the slot's counter however the turn ends.
+struct TurnTimer<'a> {
+    slot: &'a Slot,
+    start: std::time::Instant,
+}
+
+impl Drop for TurnTimer<'_> {
+    fn drop(&mut self) {
+        let us = u64::try_from(self.start.elapsed().as_micros()).unwrap_or(u64::MAX);
+        self.slot.time_us.fetch_add(us, Ordering::Relaxed);
+    }
+}
+
+/// A slot's lock after a panic in a turn: the isolate is beyond use, but the network must still be
+/// able to stop it (a poisoned lock must not turn one panic into a second one in `finish`).
+fn lock_slot(m: &Mutex<SlotInner>) -> std::sync::MutexGuard<'_, SlotInner> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// What the network knows about one isolate when it ended.
@@ -312,6 +347,15 @@ pub struct IsolateSummary {
     pub fuel: u64,
     /// The error text of a trap, for diagnostics.
     pub detail: Option<String>,
+    /// Started with `start_supervised`.
+    pub supervised: bool,
+    /// Counters of the run report (D-64). `turns` and `time_us` depend on the schedule and the machine:
+    /// never compare them across runs.
+    pub turns: u64,
+    /// Memory the isolate held when it ended (peak: wasm memory does not shrink), in bytes.
+    pub peak_memory_bytes: u64,
+    /// Wall time spent inside the isolate's turns, microseconds.
+    pub time_us: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -336,7 +380,27 @@ pub enum StopReason {
     Deadlock(DeadlockReport),
     /// The executor gave up after its round limit.
     RoundLimit,
+    /// `OXS-E0889`: an unsupervised isolate stopped, so the whole network stopped (D-63 kill switch).
+    IsolateFailed(IsolateFailure),
 }
+
+/// The one trap of the kill switch (D-63): which isolate stopped and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IsolateFailure {
+    /// The full text, printed after `error[OXS-E0889]`.
+    pub text: String,
+    /// Path of the isolate (`0.2`).
+    pub isolate: String,
+    pub name: String,
+    pub reason: IsolateError,
+    /// The engine's error text of the stop (a trap message), if there was one.
+    pub detail: Option<String>,
+}
+
+/// Code of [`StopReason::IsolateFailed`].
+pub const CODE_ISOLATE_FAILED: &str = "OXS-E0889";
+/// Code of [`StopReason::Deadlock`].
+pub const CODE_DEADLOCK: &str = "OXS-E0880";
 
 /// The wait-for picture at a deadlock (AS-80, AS-81).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -364,9 +428,13 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    /// `Some("OXS-E0880")` when the network stopped on a deadlock.
+    /// `OXS-E0880` for a deadlock, `OXS-E0889` when an unsupervised isolate stopped the network.
     pub fn code(&self) -> Option<&'static str> {
-        matches!(self.stop, StopReason::Deadlock(_)).then_some("OXS-E0880")
+        match self.stop {
+            StopReason::Deadlock(_) => Some(CODE_DEADLOCK),
+            StopReason::IsolateFailed(_) => Some(CODE_ISOLATE_FAILED),
+            _ => None,
+        }
     }
 }
 
@@ -379,6 +447,23 @@ pub enum Stall {
     Deadlock(DeadlockReport),
     /// Passed to `finish` by an executor that stopped without a verdict.
     RoundLimit,
+    /// An unsupervised isolate stopped ([`Network::kill_requested`]); `finish` names it.
+    Killed,
+}
+
+/// The text of the kill switch's report (D-63). It names the isolate and the reason and nothing that
+/// depends on the schedule (no fuel counters, no times).
+fn failure_report(f: &Failure) -> IsolateFailure {
+    use std::fmt::Write as _;
+    let who = if f.name.is_empty() { format!("isolate #{}", f.path) } else { format!("isolate #{} ({})", f.path, f.name) };
+    let mut text = String::new();
+    let _ = writeln!(text, "error[{CODE_ISOLATE_FAILED}]: {who} stopped ({}) and with it the whole network", f.error.name());
+    if let Some(d) = &f.detail {
+        let _ = writeln!(text, "  reason: {}", d.lines().next().unwrap_or(""));
+    }
+    let _ = writeln!(text, "  every other isolate was stopped; what was already sent outside the network (files, sockets) is not undone");
+    let _ = write!(text, "  help: an isolate started with `supervised` (`start_supervised_async`) does not stop the network: its parent gets an error and goes on");
+    IsolateFailure { text, isolate: f.path.to_string(), name: f.name.clone(), reason: f.error, detail: f.detail.clone() }
 }
 
 /// A running network of isolates. `Send + Sync`: executors share it by reference.
@@ -416,11 +501,16 @@ impl Network {
                     children: 0,
                     channels_made: 0,
                     awaited_by: None,
+                    supervised: false,
+                    failed: false,
+                    detail: None,
                 }],
                 spawns: std::collections::VecDeque::new(),
                 choice,
+                failures: Vec::new(),
             }),
             epoch: std::sync::atomic::AtomicU64::new(1),
+            killed: AtomicBool::new(false),
             cfg: cfg.limits.clone(),
         });
         let net = Network {
@@ -437,6 +527,8 @@ impl Network {
         net.slots.write().expect("slots").push(Arc::new(Slot {
             meta: 0,
             finished: AtomicBool::new(false),
+            turns: AtomicU64::new(0),
+            time_us: AtomicU64::new(0),
             inner: Mutex::new(SlotInner {
                 rt: Some(rt),
                 export: root.export.clone(),
@@ -447,6 +539,7 @@ impl Network {
                 next_wake: -1,
                 fuel: 0,
                 detail: None,
+                peak_pages: 0,
             }),
         }));
         Ok(net)
@@ -510,7 +603,7 @@ impl Network {
 
     /// Instantiate the isolates guests have asked for; returns the slot count afterwards.
     pub fn admit(&self) -> usize {
-        let _g = self.admit_lock.lock().expect("admit lock");
+        let _g = self.admit_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             let req = {
                 let mut st = self.shared.lock();
@@ -529,6 +622,8 @@ impl Network {
                     self.slots.write().expect("slots").push(Arc::new(Slot {
                         meta: req.meta,
                         finished: AtomicBool::new(false),
+                        turns: AtomicU64::new(0),
+                        time_us: AtomicU64::new(0),
                         inner: Mutex::new(SlotInner {
                             rt: Some(rt),
                             export: def.export.clone(),
@@ -539,6 +634,7 @@ impl Network {
                             next_wake: -1,
                             fuel: 0,
                             detail: None,
+                            peak_pages: 0,
                         }),
                     }));
                 }
@@ -551,6 +647,7 @@ impl Network {
                         let ch = &mut st.channels[c];
                         if end == 0 {
                             ch.tx_closed = true;
+                            ch.tx_failed = true;
                         } else {
                             ch.rx_gone = true;
                             ch.queue.clear();
@@ -558,8 +655,16 @@ impl Network {
                         ch.settle();
                     }
                     st.isolates[req.meta].state = IsoState::Done { status: err.status(), value: 0 };
+                    st.isolates[req.meta].failed = true;
+                    st.isolates[req.meta].detail = Some(e.to_string());
+                    if !st.isolates[req.meta].supervised {
+                        let m = &st.isolates[req.meta];
+                        let rec = Failure { path: m.path.clone(), name: m.name.clone(), error: err, detail: Some(e.to_string()) };
+                        st.failures.push(rec);
+                        self.shared.killed.store(true, Ordering::SeqCst);
+                    }
                     drop(st);
-                    self.start_failures.lock().expect("failures").push((req.meta, e.to_string()));
+                    self.start_failures.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((req.meta, e.to_string()));
                 }
             }
             self.shared.bump();
@@ -572,8 +677,26 @@ impl Network {
     fn finish_slot(&self, slot: &Slot, inner: &mut SlotInner, result: Result<i32, IsolateError>, detail: Option<String>) {
         if let Some(rt) = inner.rt.as_ref() {
             inner.fuel = rt.total_fuel_used();
+            inner.peak_pages = inner.peak_pages.max(rt.memory_pages());
         }
         inner.detail = detail;
+        {
+            // D-63: an isolate that stops by itself (not cancelled) and was not started `supervised`
+            // stops the whole network. The failure is recorded before the capabilities drop, and
+            // `failed` tells a sending end that the stream did not end with a `close`.
+            let mut st = self.shared.lock();
+            let failed = result.is_err();
+            st.isolates[slot.meta].failed = failed;
+            st.isolates[slot.meta].detail.clone_from(&inner.detail);
+            if let Err(e) = result {
+                if e != IsolateError::Cancelled && !st.isolates[slot.meta].supervised {
+                    let m = &st.isolates[slot.meta];
+                    let rec = Failure { path: m.path.clone(), name: m.name.clone(), error: e, detail: inner.detail.clone() };
+                    st.failures.push(rec);
+                    self.shared.killed.store(true, Ordering::SeqCst);
+                }
+            }
+        }
         // Dropping the runtime drops its capabilities: sending ends close their stream, receiving ends
         // mark the channel's receiver gone. Done before the parent can see the end.
         inner.rt = None;
@@ -600,11 +723,13 @@ impl Network {
         if slot.finished.load(Ordering::SeqCst) {
             return TurnOutcome { progress: false, finished: true };
         }
-        let mut guard = slot.inner.lock().expect("slot");
+        let mut guard = lock_slot(&slot.inner);
         let inner = &mut *guard;
         if slot.finished.load(Ordering::SeqCst) {
             return TurnOutcome { progress: false, finished: true };
         }
+        slot.turns.fetch_add(1, Ordering::Relaxed);
+        let _timer = TurnTimer { slot: &slot, start: std::time::Instant::now() };
         if self.shared.lock().isolates[slot.meta].cancel {
             self.finish_slot(&slot, inner, Err(IsolateError::Cancelled), None);
             return TurnOutcome { progress: true, finished: true };
@@ -697,6 +822,13 @@ impl Network {
         TurnOutcome { progress, finished: false }
     }
 
+    /// An unsupervised isolate stopped by itself (D-63). Executors look at this at the end of a round
+    /// (never in the middle of one, so the set of failures a round records does not depend on how
+    /// the round's turns were spread over threads) and finish with [`Stall::Killed`].
+    pub fn kill_requested(&self) -> bool {
+        self.shared.killed.load(Ordering::SeqCst)
+    }
+
     // ------------------------------------------------------------------------------------ stall
 
     /// Decide what a quiescent network is doing. Valid only when no turn is in flight and every
@@ -715,7 +847,7 @@ impl Network {
             if s.finished.load(Ordering::SeqCst) {
                 continue;
             }
-            let g = s.inner.lock().expect("slot");
+            let g = lock_slot(&s.inner);
             if g.next_wake >= 0 {
                 external = true;
                 wake = Some(wake.map_or(g.next_wake, |w| w.min(g.next_wake)));
@@ -741,10 +873,10 @@ impl Network {
     /// Stop every isolate still running and collect the result.
     pub fn finish(&self, stall: Stall) -> Outcome {
         let slots: Vec<Arc<Slot>> = self.slots.read().expect("slots").clone();
-        let stop = match stall {
+        let mut stop = match stall {
             Stall::Deadlock(r) => StopReason::Deadlock(r),
             Stall::Finished => StopReason::Completed,
-            Stall::RoundLimit | Stall::WaitExternal { .. } => StopReason::RoundLimit,
+            Stall::RoundLimit | Stall::WaitExternal { .. } | Stall::Killed => StopReason::RoundLimit,
         };
         // Children first (in reverse admission order), the root last: order does not matter for the
         // result, but a stable one keeps reports stable.
@@ -752,31 +884,57 @@ impl Network {
             if s.finished.load(Ordering::SeqCst) {
                 continue;
             }
-            let mut g = s.inner.lock().expect("slot");
+            let mut g = lock_slot(&s.inner);
             let inner = &mut *g;
             self.finish_slot(s, inner, Err(IsolateError::Cancelled), None);
         }
         let mut isolates = Vec::new();
         let mut root = Err(IsolateError::Cancelled);
-        let mut by_meta: HashMap<usize, (u64, Option<String>)> = HashMap::new();
-        for s in &slots {
-            let g = s.inner.lock().expect("slot");
-            by_meta.insert(s.meta, (g.fuel, g.detail.clone()));
+        struct Counters {
+            fuel: u64,
+            detail: Option<String>,
+            peak_pages: usize,
+            turns: u64,
+            time_us: u64,
         }
-        let failures = self.start_failures.lock().expect("failures").clone();
+        let mut by_meta: HashMap<usize, Counters> = HashMap::new();
+        for s in &slots {
+            let g = lock_slot(&s.inner);
+            by_meta.insert(
+                s.meta,
+                Counters { fuel: g.fuel, detail: g.detail.clone(), peak_pages: g.peak_pages, turns: s.turns.load(Ordering::Relaxed), time_us: s.time_us.load(Ordering::Relaxed) },
+            );
+        }
+        let start_failures = self.start_failures.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let st = self.shared.lock();
         for (i, m) in st.isolates.iter().enumerate() {
-            let (result, fuel_detail) = match m.state {
+            let (result, c) = match m.state {
                 IsoState::Done { status, value } => (
                     if status == 0 { Ok(value) } else { Err(IsolateError::from_status(status).unwrap_or(IsolateError::Trapped)) },
-                    by_meta.get(&i).cloned().unwrap_or_else(|| (0, failures.iter().find(|f| f.0 == i).map(|f| f.1.clone()))),
+                    by_meta.remove(&i).unwrap_or_else(|| Counters {
+                        fuel: 0,
+                        detail: start_failures.iter().find(|f| f.0 == i).map(|f| f.1.clone()),
+                        peak_pages: 0,
+                        turns: 0,
+                        time_us: 0,
+                    }),
                 ),
-                _ => (Err(IsolateError::Cancelled), (0, None)),
+                _ => (Err(IsolateError::Cancelled), Counters { fuel: 0, detail: None, peak_pages: 0, turns: 0, time_us: 0 }),
             };
             if i == 0 {
                 root = result;
             }
-            isolates.push(IsolateSummary { path: m.path.to_string(), name: m.name.clone(), result, fuel: fuel_detail.0, detail: fuel_detail.1 });
+            isolates.push(IsolateSummary {
+                path: m.path.to_string(),
+                name: m.name.clone(),
+                result,
+                fuel: c.fuel,
+                detail: c.detail,
+                supervised: m.supervised,
+                turns: c.turns,
+                peak_memory_bytes: (c.peak_pages as u64) * 65_536,
+                time_us: c.time_us,
+            });
         }
         isolates.sort_by_key(|i| super::choice::path_key(&i.path));
         let mut channels: Vec<ChannelSummary> = st
@@ -795,6 +953,13 @@ impl Network {
         channels.sort_by(|a, b| a.name.cmp(&b.name));
         let choice_log = st.choice.clone();
         let notes = st.choice.finish_divergences();
+        // The kill switch (D-63): the isolate with the smallest path among those that stopped by
+        // themselves is named; the result of the network is that isolate's stop.
+        if let Some(f) = st.failures.iter().min_by(|a, b| a.path.cmp(&b.path)) {
+            let failure = failure_report(f);
+            root = Err(failure.reason);
+            stop = StopReason::IsolateFailed(failure);
+        }
         drop(st);
         Outcome { stop, root, isolates, channels, choice_log, notes }
     }

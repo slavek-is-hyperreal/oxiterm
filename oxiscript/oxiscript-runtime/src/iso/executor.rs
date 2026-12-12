@@ -27,7 +27,16 @@
 //!   [`Stall::WaitExternal`] (something outside the network can still wake an isolate: a timer, a
 //!   host-held end; call [`Network::wait_external`] and go on) or [`Stall::Deadlock`] (the network
 //!   stops with `OXS-E0880`; this never uses a timeout, AS-80).
+//! * [`Network::kill_requested`]: an isolate that was not started `supervised` stopped by itself (D-63).
+//!   Decided like `root_finished`, at the end of a round: finish with [`Stall::Killed`], which makes the
+//!   outcome one deterministic stop naming the isolate (`OXS-E0889`).
 //! * [`Network::finish`]: stops everything that is left and returns the [`Outcome`].
+//!
+//! **Where a run may stop.** Only between rounds: a round is "every unfinished slot takes one turn", and
+//! `root_finished`, `kill_requested` and the quiescence tests are looked at after all of its turns ended.
+//! A parallel executor cannot stop in the middle of a round in a reproducible way, so neither may a
+//! sequential one: that is what keeps the set of isolates that took a turn (and the failures a round
+//! records) the same under every executor.
 //!
 //! A parallel executor must call `stall` only after it has proven quiescence: all worker threads idle,
 //! the epoch unchanged since the last progress-free turn of every unfinished slot. `turn` returns
@@ -134,11 +143,17 @@ impl Executor for DetExecutor {
                 }
             }
             let mut progress = false;
+            // The whole round runs, then the stop is decided: the same rule as every other executor
+            // (a parallel round cannot stop in the middle in a reproducible way), so which isolates
+            // took a turn does not depend on the executor.
             for s in order {
                 progress |= net.turn(s).progress;
-                if net.root_finished() {
-                    return net.finish(Stall::Finished);
-                }
+            }
+            if net.kill_requested() {
+                return net.finish(Stall::Killed);
+            }
+            if net.root_finished() {
+                return net.finish(Stall::Finished);
             }
             rounds += 1;
             if rounds >= max_rounds {

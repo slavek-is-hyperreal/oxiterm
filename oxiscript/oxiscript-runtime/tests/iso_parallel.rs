@@ -36,6 +36,9 @@ const ISO_IMPORTS: &str = r#"
 (import "host:iso@1" "channel_with_length" (func $chl (param i32 i32 i32) (result i32 i32)))
 (import "host:iso@1" "start_begin" (func $start (param i32 i32 i32 i32 i32 i32) (result i32 i32)))
 (import "host:iso@1" "start2_begin" (func $start2 (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32 i32)))
+(import "host:iso@1" "start_supervised_begin" (func $starts (param i32 i32 i32 i32 i32 i32) (result i32 i32)))
+(import "host:iso@1" "failure_isolate" (func $f_isolate (param i32 i32 i32 i32) (result i32 i32)))
+(import "host:iso@1" "failure_report" (func $f_report (param i32 i32 i32 i32) (result i32 i32)))
 (import "host:iso@1" "op_cancel" (func $iso_cancel (param i32 i32) (result i32)))
 "#;
 
@@ -201,6 +204,8 @@ fn root(init: &str, result: &str) -> Vec<u8> {
 (global $c_v (mut i32) (i32.const -1))
 (global $s0 (mut i32) (i32.const 0))
 (global $s1 (mut i32) (i32.const 0))
+(global $f_rep (mut i32) (i32.const -1))
+(global $f_iso (mut i32) (i32.const -1))
 (func $mkchan (param $cap i32) (result i32)
   (local $st i32) (local $h i32)
   (call $ch (global.get $cap0) (local.get $cap)) (local.set $h) (local.set $st)
@@ -213,13 +218,25 @@ fn root(init: &str, result: &str) -> Vec<u8> {
   (local $st i32) (local $op i32)
   (call $start (global.get $cap0) (local.get $e) (local.get $c) (local.get $end) (local.get $a) (local.get $cb))
   (local.set $op) (local.set $st) (local.get $st))
+;; the same, supervised (D-63): the child's stop is an `Err` for this isolate, not a stop of the network
+(func $gos (param $e i32) (param $c i32) (param $end i32) (param $a i32) (param $cb i32) (result i32)
+  (local $st i32) (local $op i32)
+  (call $starts (global.get $cap0) (local.get $e) (local.get $c) (local.get $end) (local.get $a) (local.get $cb))
+  (local.set $op) (local.set $st) (local.get $st))
 (func $go2 (param $e i32) (param $c i32) (param $end i32) (param $c2 i32) (param $end2 i32) (param $a i32) (param $cb i32) (result i32)
   (local $st i32) (local $op i32)
   (call $start2 (global.get $cap0) (local.get $e) (local.get $c) (local.get $end) (local.get $c2) (local.get $end2) (local.get $a) (local.get $cb))
   (local.set $op) (local.set $st) (local.get $st))
 (func (export "cb:host:iso@1.Iso.Done") (param $cl i32) (param $op i32) (param $st i32) (param $v i32)
   (if (i32.eq (local.get $cl) (i32.const 11))
-    (then (global.set $p_st (local.get $st)) (global.set $p_v (local.get $v))))
+    (then (global.set $p_st (local.get $st)) (global.set $p_v (local.get $v))
+      ;; a stopped supervised child: pull the path and the one-line report (lengths are kept)
+      (if (i32.ne (local.get $st) (i32.const 0))
+        (then
+          (call $f_report (global.get $cap0) (local.get $v) (i32.const 12000) (i32.const 512))
+          (global.set $f_rep) (drop)
+          (call $f_isolate (global.get $cap0) (local.get $v) (i32.const 13000) (i32.const 64))
+          (global.set $f_iso) (drop)))))
   (if (i32.eq (local.get $cl) (i32.const 12))
     (then (global.set $c_st (local.get $st)) (global.set $c_v (local.get $v)))))
 (func $script {init})
@@ -435,14 +452,14 @@ fn a_deadlock_next_to_busy_isolates_is_still_found() {
 }
 
 #[test]
-fn a_stopped_child_is_an_error_for_the_parent_on_every_executor() {
+fn a_stopped_supervised_child_is_an_error_for_the_parent_on_every_executor() {
     let trapper = Fixture::new(&[]).body(r#"(func (export "boom") (param i32) unreachable)"#).bytes();
     let spinner = Fixture::new(&[]).body(r#"(func (export "spin") (param i32) (loop $l (br $l)))"#).bytes();
     let init = r#"
   (global.set $chan (call $mkchan (i32.const 1)))
-  (global.set $s0 (call $go (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)))
+  (global.set $s0 (call $gos (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)))
   (global.set $chan (call $mkchan (i32.const 1)))
-  (global.set $s1 (call $go (i32.const 1) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 12)))
+  (global.set $s1 (call $gos (i32.const 1) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 12)))
 "#;
     let o = agree("trap and fuel in children", |ex| {
         let mut spin_def = def("spinner", spinner.clone(), Some("spin"));
@@ -526,5 +543,279 @@ fn a_pending_timer_is_not_a_deadlock_on_any_executor() {
         assert_eq!(o.stop, StopReason::Completed, "{ex:?}: {:?}", o.notes);
         assert_eq!(o.root, Ok(77), "{ex:?}: {o:?}");
         assert_eq!(now, 50, "{ex:?}");
+    }
+}
+
+
+// ------------------------------------------------------------------------------------ D-63 kill switch
+
+fn trapper() -> Vec<u8> {
+    Fixture::new(&[]).body(r#"(func (export "boom") (param i32) unreachable)"#).bytes()
+}
+
+fn spinner_def(name: &str) -> EntryDef {
+    let spinner = Fixture::new(&[]).body(r#"(func (export "spin") (param i32) (loop $l (br $l)))"#).bytes();
+    let mut d = def(name, spinner, Some("spin"));
+    d.limits = Limits { fuel_per_call: 5_000, ..Limits::default() };
+    d
+}
+
+/// A child that holds the receiving end of a channel and traps at once (a mid-pipeline stage).
+fn rx_trapper() -> Vec<u8> {
+    Fixture::new(&[RX]).imports(RX_IMPORTS).body(r#"(func (export "boom") (param i32) unreachable)"#).bytes()
+}
+
+/// What the kill switch promises to be the same everywhere: the stop (with its report), the code and the
+/// result of the network. (Not channel histories or the other isolates' results: those depend on how far
+/// they got before the stop, AS-58.)
+fn kill_signature(o: &Outcome) -> String {
+    format!("stop={:?}\ncode={:?}\nroot={:?}", o.stop, o.code(), o.root)
+}
+
+fn agree_kill(what: &str, mk: impl Fn(Ex) -> Outcome) -> Outcome {
+    let base = mk(Ex::Det(SchedOrder::RoundRobin));
+    let want = kill_signature(&base);
+    for ex in PAR.iter().copied().chain([Ex::Det(SchedOrder::Shuffled(3)), Ex::Det(SchedOrder::Shuffled(77))]) {
+        for rep in 0..3 {
+            let o = mk(ex);
+            assert_eq!(kill_signature(&o), want, "{what}: {ex:?} run {rep} differs from the deterministic executor");
+        }
+    }
+    base
+}
+
+fn failure(o: &Outcome) -> &IsolateFailure {
+    let StopReason::IsolateFailed(f) = &o.stop else { panic!("expected the kill switch, got {:?}", o.stop) };
+    f
+}
+
+#[test]
+fn an_unsupervised_trap_stops_the_whole_network_with_one_report_on_every_executor() {
+    // a healthy producer/consumer pipeline beside a trapping leaf (slot 0.0 is the trapper)
+    let init = r#"
+  (global.set $chan (call $mkchan (i32.const 1)))
+  (global.set $s0 (call $go (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)))
+  (global.set $chan (call $mkchan (i32.const 2)))
+  (global.set $s0 (call $go (i32.const 1) (global.get $chan) (i32.const 0) (i32.const 5000) (i32.const 13)))
+  (global.set $s1 (call $go (i32.const 2) (global.get $chan) (i32.const 1) (i32.const 0) (i32.const 12)))
+"#;
+    let o = agree_kill("trapping leaf", |ex| {
+        run_with(
+            cfg(vec![def("trapper", trapper(), Some("boom")), def("producer", producer(), Some("producer")), def("consumer", consumer(), Some("consumer"))]),
+            root_def(root(init, "(global.get $c_v)")),
+            ex,
+        )
+    });
+    let f = failure(&o);
+    assert_eq!((f.isolate.as_str(), f.name.as_str(), f.reason), ("0.0", "trapper", IsolateError::Trapped));
+    assert!(f.text.starts_with("error[OXS-E0889]: isolate #0.0 (trapper) stopped (trapped) and with it the whole network"), "{}", f.text);
+    assert_eq!(o.code(), Some("OXS-E0889"));
+    assert_eq!(o.root, Err(IsolateError::Trapped));
+    // the report carries no fuel numbers or times: nothing in it may depend on the schedule
+    assert!(!f.text.contains("fuel "), "{}", f.text);
+}
+
+#[test]
+fn out_of_fuel_and_two_failures_in_one_round_name_the_smallest_path() {
+    // entry 0 = spinner (out of fuel), entry 1 = trapper; the spinner is started first, so it is 0.0:
+    // both stop on their first turn, in the same round, whatever the order of the turns
+    let init = r#"
+  (global.set $chan (call $mkchan (i32.const 1)))
+  (global.set $s0 (call $go (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)))
+  (global.set $chan (call $mkchan (i32.const 1)))
+  (global.set $s1 (call $go (i32.const 1) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 12)))
+"#;
+    let o = agree_kill("two failing leaves", |ex| {
+        run_with(cfg(vec![spinner_def("spinner"), def("trapper", trapper(), Some("boom"))]), root_def(root(init, "(i32.const 0)")), ex)
+    });
+    let f = failure(&o);
+    assert_eq!((f.isolate.as_str(), f.reason), ("0.0", IsolateError::OutOfFuel));
+    assert!(f.text.contains("stopped (out of fuel)"), "{}", f.text);
+    // swapped: the trapper is 0.0 now
+    let init2 = init.replace("(i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)", "(i32.const 1) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)");
+    let init2 = init2.replace("(call $go (i32.const 1) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 12))", "(call $go (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 12))");
+    let o2 = agree_kill("two failing leaves, swapped", |ex| {
+        run_with(cfg(vec![spinner_def("spinner"), def("trapper", trapper(), Some("boom"))]), root_def(root(&init2, "(i32.const 0)")), ex)
+    });
+    assert_eq!((failure(&o2).isolate.as_str(), failure(&o2).reason), ("0.0", IsolateError::Trapped));
+}
+
+#[test]
+fn a_failing_pipeline_stage_stops_the_network_and_names_the_stage() {
+    // producer -> [stage that holds the receiving end and traps] ; the producer only learns of it
+    // through its closed channel (its sends fail with Closed), it does not fail itself
+    let init = r#"
+  (global.set $chan (call $mkchan (i32.const 1)))
+  (global.set $s0 (call $go (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 40) (i32.const 11)))
+  (global.set $s1 (call $go (i32.const 1) (global.get $chan) (i32.const 1) (i32.const 0) (i32.const 12)))
+"#;
+    let o = agree_kill("failing stage", |ex| {
+        run_with(cfg(vec![def("producer", producer(), Some("producer")), def("stage", rx_trapper(), Some("boom"))]), root_def(root(init, "(i32.const 0)")), ex)
+    });
+    let f = failure(&o);
+    assert_eq!((f.isolate.as_str(), f.name.as_str()), ("0.1", "stage"));
+}
+
+#[test]
+fn a_supervised_child_that_stops_is_an_err_for_the_parent_and_closes_its_channels() {
+    // the supervised trapper holds the SENDING end; the consumer holds the receiving end and learns that the
+    // stream did not end with a close (Rx status 19). The parent pulls the isolate path and the report.
+    let tx_trapper = Fixture::new(&[TX]).imports(TX_IMPORTS).body(r#"(func (export "boom") (param i32) unreachable)"#).bytes();
+    let init = r#"
+  (global.set $chan (call $mkchan (i32.const 2)))
+  (global.set $s0 (call $gos (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)))
+  (global.set $s1 (call $go (i32.const 1) (global.get $chan) (i32.const 1) (i32.const 0) (i32.const 12)))
+"#;
+    let o = agree("supervised failure", |ex| {
+        run_with(
+            cfg(vec![def("crasher", tx_trapper.clone(), Some("boom")), def("consumer", consumer(), Some("consumer"))]),
+            // result: parent status (low byte), consumer result (the sum 0 plus RX_CLOSED << 16), the lengths of the pulls
+            root_def(root(init, "(i32.add (i32.add (global.get $p_st) (global.get $c_v)) (i32.shl (global.get $f_iso) (i32.const 8)))")),
+            ex,
+        )
+    });
+    assert_eq!(o.stop, StopReason::Completed, "{:?} {:?}", o.stop, o.notes);
+    // 16 (Trapped) + (19 << 16) + (len("0.0") << 8)
+    assert_eq!(o.root, Ok(ISO_TRAPPED + (RX_CLOSED << 16) + (3 << 8)), "{o:?}");
+    let crasher = o.isolates.iter().find(|i| i.name == "crasher").unwrap();
+    assert!(crasher.supervised && crasher.result == Err(IsolateError::Trapped));
+}
+
+#[test]
+fn the_report_a_supervising_parent_pulls_names_the_isolate_and_the_reason() {
+    let init = r#"
+  (global.set $chan (call $mkchan (i32.const 1)))
+  (global.set $s0 (call $gos (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)))
+"#;
+    let o = run_with(cfg(vec![def("trapper", trapper(), Some("boom"))]), root_def(root(init, "(global.get $f_rep)")), Ex::Det(SchedOrder::RoundRobin));
+    let want = "isolate #0.0 (trapper) stopped (trapped): OXS-E0425: trap Unreachable";
+    assert_eq!(o.root, Ok(want.len() as i32), "{o:?}");
+}
+
+// -------------------------------------------------------------------------- one more turn after the root
+
+#[test]
+fn no_executor_gives_an_isolate_an_extra_turn_after_the_root_finished() {
+    // The root starts a consumer and cancels its start operation, so it is finished in its first turn
+    // while the child is still alive. A round is atomic: under every executor the child takes exactly one
+    // turn (it finds the cancel and ends), the root exactly one.
+    let init = r#"
+  (local $st i32) (local $op i32)
+  (global.set $chan (call $mkchan (i32.const 1)))
+  (call $start (global.get $cap0) (i32.const 0) (global.get $chan) (i32.const 1) (i32.const 0) (i32.const 11))
+  (local.set $op) (local.set $st)
+  (drop (call $iso_cancel (global.get $cap0) (local.get $op)))
+"#;
+    let init = format!("{init}\n");
+    for ex in [Ex::Det(SchedOrder::RoundRobin), Ex::Det(SchedOrder::Shuffled(9)), Ex::Par(1), Ex::Par(2), Ex::Par(4)] {
+        let root_wasm = Fixture::new(&[ISO])
+            .imports(ISO_IMPORTS)
+            .body(
+                r#"
+(global $chan (mut i32) (i32.const 0))
+(func $mkchan (param $cap i32) (result i32)
+  (local $st i32) (local $h i32)
+  (call $ch (global.get $cap0) (local.get $cap)) (local.set $h) (local.set $st)
+  (local.get $h))
+(func (export "cb:host:iso@1.Iso.Done") (param $cl i32) (param $op i32) (param $st i32) (param $v i32))
+(func $script"#,
+            )
+            .body(&init)
+            .body(r#")
+(func (export "iso_result") (result i32) (i32.const 0))
+"#)
+            .init("(call $script)")
+            .bytes();
+        let o = run_with(cfg(vec![def("consumer", consumer(), Some("consumer"))]), root_def(root_wasm), ex);
+        assert_eq!(o.stop, StopReason::Completed, "{ex:?}: {:?}", o.notes);
+        let child = o.isolates.iter().find(|i| i.name == "consumer").expect("child");
+        let main = o.isolates.iter().find(|i| i.name == "main").expect("root");
+        assert_eq!((main.turns, child.turns), (1, 1), "{ex:?}: {o:?}");
+        assert_eq!(child.result, Err(IsolateError::Cancelled), "{ex:?}");
+    }
+}
+
+// ----------------------------------------------------------------------------- a panic must not hang
+
+/// A provider (of `host:timer@1`'s interface) whose `instantiate` panics: the coordinator calls it in `admit`.
+struct Boom {
+    itf: oxiscript_abi::idl::Interface,
+}
+
+impl Boom {
+    fn new() -> Boom {
+        Boom { itf: oxiscript_abi::idl::parse(oxiscript_abi::idl::TIMER_IDL).unwrap().remove(0) }
+    }
+}
+
+impl CapabilityProvider for Boom {
+    fn interface(&self) -> &oxiscript_abi::idl::Interface {
+        &self.itf
+    }
+    fn instantiate(&self, _ctx: &oxiscript_runtime::capability::InstanceCtx) -> Box<dyn oxiscript_runtime::Capability> {
+        panic!("injected panic in admit (instantiating an isolate)");
+    }
+}
+
+/// An outside world that panics: in `advance` (called by the coordinator between rounds) or in `now_ms`
+/// (called inside a turn, with the isolate's lock held, so the lock is poisoned for `finish`).
+struct BoomExternal {
+    in_turn: bool,
+}
+
+impl External for BoomExternal {
+    fn now_ms(&self) -> i64 {
+        assert!(!self.in_turn, "injected panic in a turn");
+        0
+    }
+    fn pending(&self) -> bool {
+        true
+    }
+    fn advance(&self, _wake: Option<i64>) {
+        panic!("injected panic in the outside world");
+    }
+}
+
+/// Runs `f` on its own thread and fails the test if it does not end in 60 s (a hung executor), and
+/// returns whether it panicked.
+fn panics_without_hanging(what: &str, f: impl FnOnce() -> Outcome + Send + std::panic::UnwindSafe + 'static) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let r = std::panic::catch_unwind(f);
+        let _ = tx.send(r.is_err());
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(60)) {
+        Ok(p) => p,
+        Err(_) => panic!("{what}: the executor hung after a panic"),
+    }
+}
+
+fn boom_net(ex: Ex, mode: &str) -> Outcome {
+    let init = r#"
+  (global.set $chan (call $mkchan (i32.const 2)))
+  (global.set $s0 (call $go (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)))
+  (global.set $s1 (call $go (i32.const 1) (global.get $chan) (i32.const 1) (i32.const 0) (i32.const 12)))
+"#;
+    let mut sl = def("sleeper", sleeper(), Some("sleeper"));
+    let mut c = cfg(vec![]);
+    match mode {
+        "admit" => sl.providers = vec![Arc::new(Boom::new()) as Arc<dyn CapabilityProvider>],
+        "turn" => c.external = Arc::new(BoomExternal { in_turn: true }),
+        _ => {
+            let clock = VirtualClock::new(0);
+            sl.providers = vec![Arc::new(TimerProvider::virtual_clock(clock)) as Arc<dyn CapabilityProvider>];
+            c.external = Arc::new(BoomExternal { in_turn: false });
+        }
+    }
+    c.entries = vec![sl, def("consumer", consumer(), Some("consumer"))];
+    run_with(c, root_def(root(init, "(global.get $c_v)")), ex)
+}
+
+#[test]
+fn a_panic_in_the_coordinator_or_in_a_turn_ends_the_run_instead_of_hanging_the_workers() {
+    for mode in ["admit", "turn", "external"] {
+        for ex in [Ex::Par(1), Ex::Par(2), Ex::Par(4)] {
+            assert!(panics_without_hanging(&format!("{mode} {ex:?}"), move || boom_net(ex, mode)), "{mode} {ex:?}: the panic must reach the caller");
+        }
     }
 }

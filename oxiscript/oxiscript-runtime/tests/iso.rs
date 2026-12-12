@@ -32,6 +32,7 @@ const ISO_IMPORTS: &str = r#"
 (import "host:iso@1" "channel_with_length" (func $chl (param i32 i32 i32) (result i32 i32)))
 (import "host:iso@1" "start_begin" (func $start (param i32 i32 i32 i32 i32 i32) (result i32 i32)))
 (import "host:iso@1" "start2_begin" (func $start2 (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32 i32)))
+(import "host:iso@1" "start_supervised_begin" (func $starts (param i32 i32 i32 i32 i32 i32) (result i32 i32)))
 (import "host:iso@1" "op_cancel" (func $iso_cancel (param i32 i32) (result i32)))
 "#;
 
@@ -139,6 +140,11 @@ fn root(init: &str, result: &str) -> Vec<u8> {
 (func $go (param $e i32) (param $c i32) (param $end i32) (param $a i32) (param $cb i32) (result i32)
   (local $st i32) (local $op i32)
   (call $start (global.get $cap0) (local.get $e) (local.get $c) (local.get $end) (local.get $a) (local.get $cb))
+  (local.set $op) (local.set $st) (local.get $st))
+;; the same, supervised (D-63): the child's stop is an `Err` for this isolate, not a stop of the network
+(func $gos (param $e i32) (param $c i32) (param $end i32) (param $a i32) (param $cb i32) (result i32)
+  (local $st i32) (local $op i32)
+  (call $starts (global.get $cap0) (local.get $e) (local.get $c) (local.get $end) (local.get $a) (local.get $cb))
   (local.set $op) (local.set $st) (local.get $st))
 (func (export "cb:host:iso@1.Iso.Done") (param $cl i32) (param $op i32) (param $st i32) (param $v i32)
   (if (i32.eq (local.get $cl) (i32.const 11))
@@ -324,16 +330,16 @@ fn capacity_and_isolate_limits_are_enforced() {
 }
 
 #[test]
-fn a_stopped_child_is_an_error_for_the_parent_never_a_trap() {
+fn a_stopped_supervised_child_is_an_error_for_the_parent_never_a_trap() {
     let trapper = Fixture::new(&[]).body(r#"(func (export "boom") (param i32) unreachable)"#).bytes();
     let spinner = Fixture::new(&[]).body(r#"(func (export "spin") (param i32) (loop $l (br $l)))"#).bytes();
     let mut spin_def = def("spinner", spinner, Some("spin"));
     spin_def.limits = Limits { fuel_per_call: 5_000, ..Limits::default() };
     let init = r#"
   (global.set $chan (call $mkchan (i32.const 1)))
-  (global.set $s0 (call $go (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)))
+  (global.set $s0 (call $gos (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)))
   (global.set $chan (call $mkchan (i32.const 1)))
-  (global.set $s1 (call $go (i32.const 1) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 12)))
+  (global.set $s1 (call $gos (i32.const 1) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 12)))
 "#;
     let o = run_with(
         cfg(vec![def("trapper", trapper, Some("boom")), spin_def]),
@@ -541,4 +547,50 @@ fn entry_names_come_from_the_isolates_section() {
     common::append_custom(&mut w, ISOLATES_SECTION, b"producer\nconsumer\n");
     assert_eq!(isolate_entry_names(&w), vec!["producer".to_string(), "consumer".to_string()]);
     assert!(isolate_entry_names(&consumer()).is_empty());
+}
+
+/// A consumer written for the awaitable `recv`: it uses `recv_take` (the member the `async fn recv()` sugar
+/// generates) and records the status of the take that follows the end-of-stream completion.
+fn end_consumer() -> Vec<u8> {
+    Fixture::new(&[RX])
+        .imports(r#"
+(import "host:rx@1" "recv_begin" (func $rx_recv (param i32 i32) (result i32 i32)))
+(import "host:rx@1" "recv_take" (func $rx_take (param i32 i32 i32 i32) (result i32 i32)))
+"#)
+        .body(
+            r#"
+(global $count (mut i32) (i32.const 0))
+(global $end_st (mut i32) (i32.const -1))
+(global $bad (mut i32) (i32.const 0))
+(func $recv (local $st i32) (local $op i32)
+  (call $rx_recv (global.get $cap0) (i32.const 2))
+  (local.set $op) (local.set $st))
+(func (export "consumer") (param i32) (call $recv))
+(func (export "cb:host:rx@1.Rx.Done") (param $cl i32) (param $op i32) (param $st i32) (param $v i32)
+  (local $s2 i32) (local $len i32)
+  (if (i32.ne (local.get $st) (i32.const 0))
+    (then (global.set $bad (local.get $st)) (return)))
+  (call $rx_take (global.get $cap0) (local.get $op) (i32.const 8192) (i32.const 64))
+  (local.set $len) (local.set $s2)
+  (if (i32.lt_s (local.get $v) (i32.const 0))
+    (then (global.set $end_st (local.get $s2)) (return)))
+  (global.set $count (i32.add (global.get $count) (i32.const 1)))
+  (call $recv))
+(func (export "iso_result") (result i32)
+  (i32.add (global.get $count) (i32.add (i32.shl (global.get $end_st) (i32.const 8)) (i32.shl (global.get $bad) (i32.const 16)))))
+"#,
+        )
+        .bytes()
+}
+
+#[test]
+fn recv_take_after_the_end_of_the_stream_answers_end_not_denied() {
+    let o = run_with(
+        cfg(vec![def("producer", producer(), Some("producer")), def("consumer", end_consumer(), Some("consumer"))]),
+        root_def(root(PRODUCER_CONSUMER.replace("(i32.const 100)", "(i32.const 3)").as_str(), "(global.get $c_v)")),
+        SchedOrder::RoundRobin,
+    );
+    assert_eq!(o.stop, StopReason::Completed, "{:?}", o.notes);
+    // three items, then the end: `recv_take` answers RX_END (20); the old `take` of a fixture answers NotReady
+    assert_eq!(o.root, Ok(3 + (RX_END << 8)), "{o:?}");
 }

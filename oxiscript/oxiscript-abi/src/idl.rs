@@ -1166,6 +1166,65 @@ interface Timer "host:timer" @1 {
         assert!(!sugar.is_generated_async_member("sleep"));
     }
 
+    /// The channel and isolate interfaces were hand-written before the sugar; F3 rewrote them with `async fn`
+    /// so that programs can `await` a send, a receive and an isolate start. The ABI must stay the same
+    /// (additive in `@1`): every old import with its old type.
+    #[test]
+    fn async_fn_sugar_keeps_the_channel_and_isolate_abi() {
+        const TX_OLD: &str = r#"interface Tx "host:tx" @1 {
+  handle Op;
+  callback Done(op: Op, status: i32, value: i32);
+  fn send_begin(data: bytes, cb: Done) -> result<Op>;
+  fn try_send(data: bytes) -> result<void>;
+  fn close() -> result<void>;
+  fn op_cancel(op: Op) -> result<void>;
+}"#;
+        const RX_OLD: &str = r#"interface Rx "host:rx" @1 {
+  handle Op;
+  callback Done(op: Op, status: i32, value: i32);
+  fn recv_begin(cb: Done) -> result<Op>;
+  fn take(op: Op) -> result<bytes>;
+  fn op_cancel(op: Op) -> result<void>;
+}"#;
+        const ISO_OLD: &str = r#"interface Iso "host:iso" @1 {
+  handle Chan;
+  handle Op;
+  callback Done(op: Op, status: i32, value: i32);
+  fn channel(capacity: i32) -> result<Chan>;
+  fn channel_with_length(capacity: i32, length: i32) -> result<Chan>;
+  fn start_begin(entry: i32, chan: Chan, end: i32, arg: i32, cb: Done) -> result<Op>;
+  fn start2_begin(entry: i32, chan: Chan, end: i32, chan2: Chan, end2: i32, arg: i32, cb: Done) -> result<Op>;
+  fn op_cancel(op: Op) -> result<void>;
+}"#;
+        for (now, old) in [(TX_IDL, TX_OLD), (RX_IDL, RX_OLD), (ISO_IDL, ISO_OLD)] {
+            let now = &parse(now).unwrap()[0];
+            let old = &parse(old).unwrap()[0];
+            let sorted = |i: &Interface| {
+                let mut v: Vec<_> = i.wasm_imports().into_iter().map(|w| (w.name.clone(), w.params.clone(), w.results.clone())).collect();
+                v.sort_by(|a, b| a.0.cmp(&b.0));
+                v
+            };
+            // every pre-F3 import still exists with the same wasm type (new ones are additions)
+            let now_imports = sorted(now);
+            for o in sorted(old) {
+                assert!(now_imports.contains(&o), "{}: the import {} changed or is gone", now.name, o.0);
+            }
+            assert_eq!(now.wasm_callback_exports(), old.wasm_callback_exports(), "{}", now.name);
+        }
+        let tx = &parse(TX_IDL).unwrap()[0];
+        assert_eq!(tx.asyncs[0].member_name(), "send_async");
+        let rx = &parse(RX_IDL).unwrap()[0];
+        assert_eq!(rx.asyncs[0].member_name(), "recv_async");
+        assert_eq!(rx.asyncs[0].take.as_deref(), Some("recv_take"));
+        // the older `take` stays (hand-written modules call it) and is not hidden
+        assert!(rx.find_fn("take").is_some() && !rx.is_generated_async_member("take"));
+        let iso = &parse(ISO_IDL).unwrap()[0];
+        let members: Vec<_> = iso.asyncs.iter().map(IdlAsync::member_name).collect();
+        assert_eq!(members, ["start_async", "start2_async", "start_supervised_async"]);
+        assert!(iso.is_generated_async_member("start_supervised_begin"));
+        assert!(!iso.is_generated_async_member("failure_report") && !iso.is_generated_async_member("channel"));
+    }
+
     #[test]
     fn async_fn_results_scalar_handle_and_pulled() {
         let net = &parse(NET_IDL).unwrap()[0];

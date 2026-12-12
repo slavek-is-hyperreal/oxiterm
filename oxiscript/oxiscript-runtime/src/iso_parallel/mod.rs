@@ -106,7 +106,10 @@ impl Executor for ParExecutor {
         };
         let start = Barrier::new(self.threads);
         let end = Barrier::new(self.threads);
-        let mut outcome = None;
+        // True between the coordinator's `start.wait()` and `end.wait()`: tells the shutdown which barrier
+        // the workers are at when the coordinator unwinds.
+        let in_round = AtomicBool::new(false);
+        let mut result: Option<Result<Outcome, Box<dyn std::any::Any + Send>>> = None;
         std::thread::scope(|scope| {
             for _ in 1..self.threads {
                 let (round, start, end) = (&round, &start, &end);
@@ -119,21 +122,34 @@ impl Executor for ParExecutor {
                     end.wait();
                 });
             }
-            outcome = Some(coordinate(net, &round, &start, &end, self.threads, max_rounds));
-            // Release the workers waiting for the next round.
+            // Everything the coordinator does between rounds (`admit`, `stall`, `wait_external`,
+            // `finish`: guest-independent code, but it calls the embedder's `External` and instantiates
+            // isolates) may panic. The shutdown below must run in every case, or the workers wait at
+            // a barrier for ever and the scope never ends.
+            let r = catch_unwind(AssertUnwindSafe(|| coordinate(net, &round, &start, &end, &in_round, self.threads, max_rounds)));
             round.stop.store(true, Ordering::SeqCst);
             if self.threads > 1 {
+                if in_round.load(Ordering::SeqCst) {
+                    // The coordinator unwound inside a round: the workers are (or will be) at `end`.
+                    end.wait();
+                }
+                // Release the workers waiting for the next round; they see `stop` and return.
                 start.wait();
             }
+            result = Some(r);
         });
+        // A panic of a turn first (it is the root cause; a later coordinator panic is usually a result of it).
         if let Some(p) = round.panic.lock().unwrap_or_else(PoisonError::into_inner).take() {
             resume_unwind(p);
         }
-        outcome.expect("coordinator produced an outcome")
+        match result.expect("the coordinator ran") {
+            Ok(o) => o,
+            Err(p) => resume_unwind(p),
+        }
     }
 }
 
-fn coordinate(net: &Network, round: &Round, start: &Barrier, end: &Barrier, threads: usize, max_rounds: u64) -> Outcome {
+fn coordinate(net: &Network, round: &Round, start: &Barrier, end: &Barrier, in_round: &AtomicBool, threads: usize, max_rounds: u64) -> Outcome {
     let mut rounds = 0u64;
     loop {
         let slots = net.admit();
@@ -143,14 +159,19 @@ fn coordinate(net: &Network, round: &Round, start: &Barrier, end: &Barrier, thre
         round.cursor.store(0, Ordering::SeqCst);
         round.progress.store(false, Ordering::SeqCst);
         if threads > 1 {
+            in_round.store(true, Ordering::SeqCst);
             start.wait();
         }
         round.work(net);
         if threads > 1 {
             end.wait();
+            in_round.store(false, Ordering::SeqCst);
         }
         if round.panic.lock().unwrap_or_else(PoisonError::into_inner).is_some() {
             return net.finish(Stall::RoundLimit);
+        }
+        if net.kill_requested() {
+            return net.finish(Stall::Killed);
         }
         if net.root_finished() {
             return net.finish(Stall::Finished);

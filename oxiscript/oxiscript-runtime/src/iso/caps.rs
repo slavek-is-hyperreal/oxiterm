@@ -7,6 +7,7 @@
 //! already a table so a later `end` selector only has to widen the IDL.
 
 use super::choice::{ChoiceKind, TRY_SEND_BUSY, TRY_SEND_CLOSED, TRY_SEND_OK};
+use super::network::IsolateError;
 use super::state::*;
 use crate::capability::{CallbackEvent, Capability, CapabilityProvider, HostError, InstanceCtx, Value};
 use crate::handle::HandleTable;
@@ -144,8 +145,11 @@ impl Drop for TxCap {
     fn drop(&mut self) {
         if let Some(c) = self.chan {
             let mut st = self.shared.lock();
+            // An isolate that stopped (trap, limit, cancel) did not `close`: its receiver is told.
+            let failed = st.isolates.iter().any(|m| m.path == self.owner && m.failed);
             let ch = &mut st.channels[c];
             ch.tx_closed = true;
+            ch.tx_failed |= failed;
             ch.settle();
             drop(st);
             self.shared.bump();
@@ -364,9 +368,15 @@ impl Capability for RxCap {
                 self.shared.bump();
                 Ok(Some(Value::I32(op as i32)))
             }
-            "take" => {
+            "take" | "recv_take" => {
                 let h = arg_i32(args, 0, "rx.take")? as u32;
                 let Some(op) = self.ops.table.get(h) else {
+                    // `recv_take` of a receive that ended the stream (`Done` value -1): the op was
+                    // retired at delivery, there is no item; say so instead of `Denied` so that
+                    // `await rx.recv_async()` ends a consumer loop cleanly.
+                    if func.name == "recv_take" && self.ops.finished.contains(&h) {
+                        return Err(HostError::Status(RX_END));
+                    }
                     return Err(HostError::Denied);
                 };
                 if op.state != OpState::Delivered {
@@ -488,6 +498,8 @@ impl CapabilityProvider for IsoProvider {
             order: Vec::new(),
             releases: VecDeque::new(),
             finished: VecDeque::new(),
+            failures: VecDeque::new(),
+            next_failure: 0,
         })
     }
 }
@@ -502,6 +514,18 @@ struct ChildOp {
     meta: usize,
     closure: u32,
     inflight: bool,
+    /// Started with `start_supervised*`: a failure is reported with a pullable report.
+    supervised: bool,
+}
+
+/// Failure reports a supervising isolate may pull (`failure_isolate`, `failure_report`) are kept for
+/// this many failures; older ones answer `Denied`.
+const MAX_FAILURES: usize = 64;
+
+struct FailureRecord {
+    id: u32,
+    isolate: String,
+    report: String,
 }
 
 struct IsoCap {
@@ -513,6 +537,8 @@ struct IsoCap {
     order: Vec<u32>,
     releases: VecDeque<u32>,
     finished: VecDeque<u32>,
+    failures: VecDeque<FailureRecord>,
+    next_failure: u32,
 }
 
 impl IsoCap {
@@ -546,7 +572,7 @@ impl IsoCap {
 
     /// Validate and move the given ends, then queue the spawn. Everything is checked before anything
     /// is changed, so a refused start leaves the parent's ends where they were.
-    fn start(&mut self, entry: i32, moves: &[(i32, i32)], arg: i32, cb: u32) -> Result<Option<Value>, HostError> {
+    fn start(&mut self, entry: i32, moves: &[(i32, i32)], arg: i32, cb: u32, supervised: bool) -> Result<Option<Value>, HostError> {
         if entry < 0 || entry as usize >= self.shared.cfg.entry_count {
             return Err(HostError::Status(ISO_BAD_ENTRY));
         }
@@ -578,7 +604,7 @@ impl IsoCap {
         if st.isolates.len() >= self.shared.cfg.max_isolates {
             return Err(HostError::Status(ISO_LIMIT));
         }
-        let Some(op) = self.ops.insert(ChildOp { meta: usize::MAX, closure: cb, inflight: false }) else {
+        let Some(op) = self.ops.insert(ChildOp { meta: usize::MAX, closure: cb, inflight: false, supervised }) else {
             return Err(HostError::Status(ISO_LIMIT));
         };
         let (parent_path, n) = {
@@ -597,6 +623,9 @@ impl IsoCap {
             children: 0,
             channels_made: 0,
             awaited_by: Some(parent_path),
+            supervised,
+            failed: false,
+            detail: None,
         });
         let mut cbinds = Vec::new();
         for &(h, chan, end) in &binds {
@@ -646,7 +675,24 @@ impl Capability for IsoCap {
                     arg_i32(args, 3, "iso.start_begin")?,
                     arg_i32(args, 4, "iso.start_begin")?,
                 );
-                self.start(entry, &[(chan, end)], arg, cb as u32)
+                self.start(entry, &[(chan, end)], arg, cb as u32, false)
+            }
+            "start_supervised_begin" => {
+                let (entry, chan, end, arg, cb) = (
+                    arg_i32(args, 0, "iso.start_supervised_begin")?,
+                    arg_i32(args, 1, "iso.start_supervised_begin")?,
+                    arg_i32(args, 2, "iso.start_supervised_begin")?,
+                    arg_i32(args, 3, "iso.start_supervised_begin")?,
+                    arg_i32(args, 4, "iso.start_supervised_begin")?,
+                );
+                self.start(entry, &[(chan, end)], arg, cb as u32, true)
+            }
+            "failure_isolate" | "failure_report" => {
+                let id = arg_i32(args, 0, "iso.failure")? as u32;
+                let Some(f) = self.failures.iter().find(|f| f.id == id) else {
+                    return Err(HostError::Denied);
+                };
+                Ok(Some(Value::Str(if func.name == "failure_isolate" { f.isolate.clone() } else { f.report.clone() })))
             }
             "start2_begin" => {
                 let (entry, chan, end, chan2, end2, arg, cb) = (
@@ -658,7 +704,7 @@ impl Capability for IsoCap {
                     arg_i32(args, 5, "iso.start2_begin")?,
                     arg_i32(args, 6, "iso.start2_begin")?,
                 );
-                self.start(entry, &[(chan, end), (chan2, end2)], arg, cb as u32)
+                self.start(entry, &[(chan, end), (chan2, end2)], arg, cb as u32, false)
             }
             "op_cancel" => {
                 let h = arg_i32(args, 0, "iso.op_cancel")? as u32;
@@ -684,6 +730,7 @@ impl Capability for IsoCap {
 
     fn take_events(&mut self, max: usize) -> Vec<CallbackEvent> {
         let mut out = Vec::new();
+        let mut inflight = Vec::new();
         let st = self.shared.lock();
         for &h in &self.order {
             if out.len() >= max {
@@ -693,16 +740,34 @@ impl Capability for IsoCap {
             if op.inflight {
                 continue;
             }
-            if let IsoState::Done { status, value } = st.isolates[op.meta].state {
+            if let IsoState::Done { status, mut value } = st.isolates[op.meta].state {
+                if status != 0 && op.supervised {
+                    // The parent's `Err(IsolateFailed { isolate, reason, report })`: the reason is the
+                    // status, the other two are pulled with `failure_isolate` / `failure_report`;
+                    // `value` is their id.
+                    let m = &st.isolates[op.meta];
+                    let reason = IsolateError::from_status(status).map_or("stopped", IsolateError::name);
+                    let mut report = if m.name.is_empty() { format!("isolate #{} stopped ({reason})", m.path) } else { format!("isolate #{} ({}) stopped ({reason})", m.path, m.name) };
+                    if let Some(d) = m.detail.as_deref().and_then(|d| d.lines().next()) {
+                        report.push_str(": ");
+                        report.push_str(d);
+                    }
+                    let id = self.next_failure;
+                    self.next_failure = self.next_failure.wrapping_add(1);
+                    if self.failures.len() >= MAX_FAILURES {
+                        self.failures.pop_front();
+                    }
+                    self.failures.push_back(FailureRecord { id, isolate: m.path.to_string(), report });
+                    value = id as i32;
+                }
                 out.push(done_event(op.closure, Completion { op: h, status, value }));
+                inflight.push(h);
             }
         }
         drop(st);
-        for ev in &out {
-            if let Some(Value::I32(h)) = ev.args.first() {
-                if let Some(op) = self.ops.get_mut(*h as u32) {
-                    op.inflight = true;
-                }
+        for h in inflight {
+            if let Some(op) = self.ops.get_mut(h) {
+                op.inflight = true;
             }
         }
         out
