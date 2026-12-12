@@ -565,7 +565,7 @@ The v2 verifier keeps every v1 check (`ir.md` section 5) and its guarantees: it 
 | Rule | Check |
 |---|---|
 | V-STRUCT-1..n | all v1 structural checks: unique names, existing symbols, canonical numbering, entry block without parameters, block argument counts and types, `ret` matches results, switch keys fit, constants fit (v1 `ir.md` 5) |
-| V-TYPE-1 (new) | `Ty::Cap(I)`: `I` is `host:<name>@<N>` and names a granted interface when verified with interfaces; a `cap` is never `Opt`, never an array element, never a managed field of a non-capability struct type unless the struct is marked `#caps` (capability bundles of 8.4 isolates) |
+| V-TYPE-1 (new) | `Ty::Cap(I)`: `I` is `host:<name>@<N>` and names a granted interface when verified with interfaces; a `cap` is never `Opt` and never an array element; it may be a field of a struct or closure env (the lowering's cells for captured variables, async frames and closures hold handles: see 14.1) |
 | V-TYPE-2 (new) | `Ty::Refined(T, facts)`: `T` is not itself `Refined`; every fact kind is legal for `T` (integer facts on integers, `InBounds` on `i32`, reference facts on managed types, `Variant` on a union `ref`, `Target` on `fn`) |
 | V-TYPE-3 (new) | a refined type is accepted wherever its base type is (subtyping by erasure); a base type is never accepted where a refined type is required |
 | V-TYPE-4 (new) | type attribute `#leaf` recomputed (no managed field reachable) and must match; `#acyclic` checked as in v1 |
