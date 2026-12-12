@@ -1,0 +1,11 @@
+// OxiPerf calibration kernel: string template building and code point iteration.
+@host export function run(n: i32): u32 {
+  let s: u32 = 0u32;
+  for (let i = 0; i < n; i++) {
+    const t = `row ${i} value ${i * 7} end`;
+    for (const ch of t.chars()) {
+      s = s *% 31u32 +% ch;
+    }
+  }
+  return s;
+}

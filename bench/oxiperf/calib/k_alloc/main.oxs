@@ -1,0 +1,25 @@
+// OxiPerf calibration kernel: object allocation, field access and reference counting.
+class Node {
+  value: i32;
+  next: Node | null;
+  constructor(value: i32, next: Node | null) {
+    this.value = value;
+    this.next = next;
+  }
+}
+
+@host export function run(n: i32): u32 {
+  let s: i32 = 0;
+  for (let r = 0; r < n; r++) {
+    let head: Node | null = null;
+    for (let i = 0; i < 32; i++) {
+      head = new Node(i + r, head);
+    }
+    let cur: Node | null = head;
+    while (cur !== null) {
+      s = (s + cur.value) % 100003;
+      cur = cur.next;
+    }
+  }
+  return s as u32;
+}
