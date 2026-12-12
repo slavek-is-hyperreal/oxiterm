@@ -424,10 +424,19 @@ pub fn build_custom_runtime_for_run(
     run: &Run,
     opts: &CheckOptions,
     build_wasm: bool,
+    allow_unsafe: &[String],
 ) -> crate::rust_bridge::CustomBuildResult {
     let inline_fns = crate::rust_bridge::extract_inline_rust_fns_from_run(run);
     if run.local_crates.is_empty() && inline_fns.is_empty() {
         return Ok((None, HashMap::new()));
+    }
+    // 8.Capsule policy (BA-8N3-06): a local crate with `unsafe` links into the module only by explicit choice
+    let refusals = crate::rust_bridge::unsafe_link_refusals(&run.local_crates, allow_unsafe, &run.files[0].display);
+    if !refusals.is_empty() {
+        return Err((refusals, HashMap::new()));
+    }
+    for w in crate::rust_bridge::unsafe_link_warnings(&run.local_crates, allow_unsafe) {
+        note(w);
     }
     let allowed = oxiscript_check::rust_crates_allowed(&run.files[0].src, &opts.rust);
     let bundled: Vec<String> = allowed
@@ -477,9 +486,9 @@ pub fn compile_entry_with_runtime_diagnostics(
 }
 
 /// Check, lower and compile all testable `law` declarations of one entry file to a Wasm test module.
-pub fn compile_laws_entry(entry: &Entry<'_>, opts: &CheckOptions, target: oxiscript_abi::target::Target) -> Result<oxiscript_lower::LawsCompiled, oxiscript_lower::Diagnostics> {
+pub fn compile_laws_entry(entry: &Entry<'_>, opts: &CheckOptions, target: oxiscript_abi::target::Target, allow_unsafe: &[String]) -> Result<oxiscript_lower::LawsCompiled, oxiscript_lower::Diagnostics> {
     let run = check_entry(entry, opts);
-    let custom_runtime = build_custom_runtime_for_run(&run, opts, true)
+    let custom_runtime = build_custom_runtime_for_run(&run, opts, true, allow_unsafe)
         .map(|(cr, _)| cr)
         .map_err(|(diags, _)| {
             oxiscript_lower::Diagnostics(

@@ -568,6 +568,20 @@ title More than one page script
 message a page has {count} `<script lang="oxs">` tags; at most one is supported
 fix Put the page's code in one script (split it into modules it imports).
 
+code OXS-E0436
+severity error
+phase link
+title Local Rust crate with unsafe needs an explicit choice
+message {detail}
+fix Add the crate to `[rust] allow_unsafe_link` in oxi.toml (or pass `--allow-unsafe-link ./crates/<name>` to `oxi`) to link it into the module anyway, or remove the `unsafe` from the crate and its dependencies; a crate with `unsafe` runs in a capsule by default once 8.Capsule exists.
+
+code OXS-E0437
+severity error
+phase link
+title Compiled Rust runtime exports an unexpected symbol
+message {detail}
+fix Remove `#[no_mangle]` / `#[export_name]` (and macros that expand to them) from the linked crates; the module may export only what the build expects.
+
 code OXS-E0440
 severity error
 phase link
@@ -588,6 +602,7 @@ phase link
 title Capsule could not be loaded
 message capsule `{name}` could not be loaded: {detail}
 fix Make the module a valid core Wasm module that exports `memory`, the functions of its WIT file (canonical ABI) and, for strings and lists, `cabi_realloc`; it may import only what `needs` grants.
+
 
 code OXS-E0500
 severity error
@@ -872,6 +887,13 @@ phase link
 title Module exceeds programmer size budget
 message module size is {bytes} bytes ({mib} MiB), exceeding the {budget_mib} MiB budget by {excess_bytes} bytes ({excess_mib} MiB)
 fix Raise `[limits] module_mib` / `@limits(module: N)`, or reduce linked crates and static data; this is an informational warning and never blocks the build.
+
+code OXS-W0433
+severity warning
+phase link
+title Rust crate with unsafe linked by explicit choice
+message {detail}
+fix None needed if the choice was intended; remove the crate from `allow_unsafe_link` to get the refusal back.
 
 code OXS-W0700
 severity warning
