@@ -1,742 +1,530 @@
-//! Parallel isolate executor (stage 8.4, T4): parallel vs sequential transcripts, deadlock across
-//! threads, trap / fuel in one isolate, choice-log replay, time limit, wasmi isolates.
-//! Stress sizes are small by default; `OXI_ISO_STRESS=1` runs hundreds of seeds.
+//! Parallel isolate executor (stage 8.4, T4) against the deterministic one (T3): both implement
+//! `oxiscript_runtime::iso::Executor` and drive the same `Network`, so the gate "parallel = sequential"
+//! is: the signature (results, token histories, deadlock verdict and report, choice log) of a
+//! `ParExecutor` run with 1, 2 and 4 threads equals that of `DetExecutor` (round robin and shuffled).
+//! Guests are the hand-written WAT of `iso.rs` plus a relay isolate for pipelines.
+//! Stress sizes are small by default; `OXI_ISO_STRESS=1` runs hundreds of seeds. Run in release with
+//! debug assertions: `RUSTFLAGS="-C debug-assertions" cargo test --release -p oxiscript-runtime --test iso_parallel`.
+#![allow(clippy::pedantic, clippy::identity_op, dead_code)]
+
+mod common;
+
+use common::Fixture;
+use oxiscript_runtime::caps::timer::{TimerProvider, VirtualClock};
+use oxiscript_runtime::iso::*;
+use oxiscript_runtime::iso_parallel::ParExecutor;
+use oxiscript_runtime::{CapabilityProvider, Limits};
 use std::sync::Arc;
-use std::time::Instant;
+const TX: &str = "host:tx@1 Tx";
+const RX: &str = "host:rx@1 Rx";
+const ISO: &str = "host:iso@1 Iso";
+const TIMER: &str = "host:timer@1 Timer";
 
-use oxiscript_runtime::iso_parallel::exec::{Parallel, Sequential};
-use oxiscript_runtime::iso_parallel::wasmi_iso::WasmiIsolate;
-use oxiscript_runtime::iso_parallel::*;
+const TX_IMPORTS: &str = r#"
+(import "host:tx@1" "send_begin" (func $tx_send (param i32 i32 i32 i32) (result i32 i32)))
+(import "host:tx@1" "try_send" (func $tx_try (param i32 i32 i32) (result i32)))
+(import "host:tx@1" "close" (func $tx_close (param i32) (result i32)))
+(import "host:tx@1" "op_cancel" (func $tx_cancel (param i32 i32) (result i32)))
+"#;
+const RX_IMPORTS: &str = r#"
+(import "host:rx@1" "recv_begin" (func $rx_recv (param i32 i32) (result i32 i32)))
+(import "host:rx@1" "take" (func $rx_take (param i32 i32 i32 i32) (result i32 i32)))
+(import "host:rx@1" "op_cancel" (func $rx_cancel (param i32 i32) (result i32)))
+"#;
+const ISO_IMPORTS: &str = r#"
+(import "host:iso@1" "channel" (func $ch (param i32 i32) (result i32 i32)))
+(import "host:iso@1" "channel_with_length" (func $chl (param i32 i32 i32) (result i32 i32)))
+(import "host:iso@1" "start_begin" (func $start (param i32 i32 i32 i32 i32 i32) (result i32 i32)))
+(import "host:iso@1" "start2_begin" (func $start2 (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32 i32)))
+(import "host:iso@1" "op_cancel" (func $iso_cancel (param i32 i32) (result i32)))
+"#;
 
-fn le(v: u32) -> Msg {
-    v.to_le_bytes().to_vec()
-}
-fn un(m: &[u8]) -> u32 {
-    u32::from_le_bytes(m[..4].try_into().unwrap())
+/// A producer: sends `arg` blocks of 16 bytes (first byte = index mod 256), one outstanding send at a
+/// time, then closes the stream explicitly. `arg >= 1000` means `arg - 1000` blocks and NO explicit
+/// close (the end is closed when the isolate finishes). Result: blocks sent; failures are counted in
+/// the high half.
+fn producer() -> Vec<u8> {
+    Fixture::new(&[TX])
+        .imports(TX_IMPORTS)
+        .body(
+            r#"
+(global $frames (mut i32) (i32.const 0))
+(global $noclose (mut i32) (i32.const 0))
+(global $i (mut i32) (i32.const 0))
+(global $fails (mut i32) (i32.const 0))
+(func $send_next
+  (local $st i32) (local $op i32)
+  (if (i32.lt_s (global.get $i) (global.get $frames))
+    (then
+      (i32.store8 (i32.const 8192) (global.get $i))
+      (i32.store (i32.const 8193) (i32.mul (global.get $i) (i32.const 7)))
+      (call $tx_send (global.get $cap0) (i32.const 8192) (i32.const 16) (i32.const 1))
+      (local.set $op) (local.set $st)
+      (if (i32.ne (local.get $st) (i32.const 0))
+        (then (global.set $fails (i32.add (global.get $fails) (i32.const 1))))))
+    (else
+      (if (i32.eqz (global.get $noclose))
+        (then (drop (call $tx_close (global.get $cap0))))))))
+(func (export "producer") (param $n i32)
+  (if (i32.ge_s (local.get $n) (i32.const 1000))
+    (then (global.set $noclose (i32.const 1)) (global.set $frames (i32.sub (local.get $n) (i32.const 1000))))
+    (else (global.set $frames (local.get $n))))
+  (call $send_next))
+(func (export "cb:host:tx@1.Tx.Done") (param $cl i32) (param $op i32) (param $st i32) (param $v i32)
+  (if (i32.ne (local.get $st) (i32.const 0))
+    (then (global.set $fails (i32.add (global.get $fails) (i32.const 1))))
+    (else (global.set $i (i32.add (global.get $i) (i32.const 1)))))
+  (call $send_next))
+(func (export "iso_result") (result i32)
+  (i32.add (global.get $i) (i32.shl (global.get $fails) (i32.const 16))))
+"#,
+        )
+        .bytes()
 }
 
-struct Source {
-    out: ChanId,
-    items: Vec<u32>,
-    pos: usize,
+/// A consumer: receives until the end of the stream, summing the first byte of every block.
+fn consumer() -> Vec<u8> {
+    Fixture::new(&[RX])
+        .imports(RX_IMPORTS)
+        .body(
+            r#"
+(global $sum (mut i32) (i32.const 0))
+(global $count (mut i32) (i32.const 0))
+(global $bad (mut i32) (i32.const 0))
+(func $recv (local $st i32) (local $op i32)
+  (call $rx_recv (global.get $cap0) (i32.const 2))
+  (local.set $op) (local.set $st))
+(func (export "consumer") (param i32) (call $recv))
+(func (export "cb:host:rx@1.Rx.Done") (param $cl i32) (param $op i32) (param $st i32) (param $v i32)
+  (local $s2 i32) (local $len i32)
+  (if (i32.ne (local.get $st) (i32.const 0))
+    (then (global.set $bad (local.get $st)) (return)))
+  (if (i32.lt_s (local.get $v) (i32.const 0)) (then (return)))
+  (call $rx_take (global.get $cap0) (local.get $op) (i32.const 8192) (i32.const 64))
+  (local.set $len) (local.set $s2)
+  (global.set $sum (i32.add (global.get $sum) (i32.load8_u (i32.const 8192))))
+  (global.set $count (i32.add (global.get $count) (i32.const 1)))
+  (call $recv))
+(func (export "iso_result") (result i32)
+  (i32.add (global.get $sum) (i32.shl (global.get $bad) (i32.const 16))))
+(func (export "count") (result i32) (global.get $count))
+"#,
+        )
+        .bytes()
 }
-impl Isolate for Source {
-    fn step(&mut self, cx: &mut Ctx) -> Step {
-        while self.pos < self.items.len() {
-            match cx.send(self.out, le(self.items[self.pos])) {
-                SendOutcome::Sent => {
-                    self.pos += 1;
-                    if cx.charge(1).is_err() {
-                        return Step::OutOfFuel;
-                    }
-                }
-                SendOutcome::Full(_) => return Step::Park,
-                SendOutcome::Closed(_) => break,
-            }
-        }
-        cx.close(self.out);
-        Step::Done(le(self.pos as u32))
+
+/// A root: `init` runs in `oxi_init` (cap0 = `host:iso`), `result` is the expression of `iso_result`.
+/// Helpers: `$mkchan(capacity) -> chan | -status`, `$mkchanl(capacity, length)`, `$go(entry, chan, end,
+/// arg, closure) -> status`. Isolate ends arrive at `Done` and land in `$p_st/$p_v` (closure 11) and
+/// `$c_st/$c_v` (closure 12). `$s0..$s3` are free for the script.
+fn def(name: &str, wasm: Vec<u8>, export: Option<&str>) -> EntryDef {
+    EntryDef {
+        name: name.into(),
+        wasm: Arc::new(wasm),
+        export: export.map(str::to_string),
+        limits: Limits::default(),
+        grant_iso: false,
+        providers: Vec::new(),
     }
 }
 
-struct Map {
-    inp: ChanId,
-    out: ChanId,
-    add: u32,
-    pending: Option<Msg>,
-    n: u32,
-    trap_at: Option<u32>,
-}
-impl Map {
-    fn new(inp: ChanId, out: ChanId, add: u32) -> Self {
-        Map { inp, out, add, pending: None, n: 0, trap_at: None }
-    }
-}
-impl Isolate for Map {
-    fn step(&mut self, cx: &mut Ctx) -> Step {
-        loop {
-            if let Some(m) = self.pending.take() {
-                match cx.send(self.out, m) {
-                    SendOutcome::Sent => {}
-                    SendOutcome::Full(m) => {
-                        self.pending = Some(m);
-                        return Step::Park;
-                    }
-                    SendOutcome::Closed(_) => return Step::Done(le(self.n)),
-                }
-            }
-            match cx.recv(self.inp) {
-                RecvOutcome::Msg(m) => {
-                    if cx.charge(1).is_err() {
-                        return Step::OutOfFuel;
-                    }
-                    if self.trap_at == Some(self.n) {
-                        return Step::Trap("boom".into());
-                    }
-                    self.n += 1;
-                    self.pending = Some(le(un(&m).wrapping_mul(3).wrapping_add(self.add)));
-                }
-                RecvOutcome::Empty => return Step::Park,
-                RecvOutcome::End => {
-                    cx.close(self.out);
-                    return Step::Done(le(self.n));
-                }
-            }
-        }
-    }
+fn root_def(wasm: Vec<u8>) -> EntryDef {
+    EntryDef { grant_iso: true, ..def("main", wasm, None) }
 }
 
-struct Split {
-    inp: ChanId,
-    outs: [ChanId; 2],
-    pending: Option<(usize, Msg)>,
-    k: usize,
-}
-impl Isolate for Split {
-    fn step(&mut self, cx: &mut Ctx) -> Step {
-        loop {
-            if let Some((o, m)) = self.pending.take() {
-                match cx.send(self.outs[o], m) {
-                    SendOutcome::Sent => {}
-                    SendOutcome::Full(m) => {
-                        self.pending = Some((o, m));
-                        return Step::Park;
-                    }
-                    SendOutcome::Closed(_) => return Step::Done(le(self.k as u32)),
-                }
-            }
-            match cx.recv(self.inp) {
-                RecvOutcome::Msg(m) => {
-                    if cx.charge(1).is_err() {
-                        return Step::OutOfFuel;
-                    }
-                    self.pending = Some((self.k % 2, m));
-                    self.k += 1;
-                }
-                RecvOutcome::Empty => return Step::Park,
-                RecvOutcome::End => {
-                    cx.close(self.outs[0]);
-                    cx.close(self.outs[1]);
-                    return Step::Done(le(self.k as u32));
-                }
-            }
-        }
-    }
+fn sleeper() -> Vec<u8> {
+    Fixture::new(&[TX, TIMER])
+        .imports(TX_IMPORTS)
+        .imports(r#"(import "host:timer@1" "sleep_begin" (func $sleep (param i32 i32 i32) (result i32 i32)))"#)
+        .body(
+            r#"
+(global $sent (mut i32) (i32.const 0))
+(func (export "sleeper") (param i32)
+  (local $st i32) (local $op i32)
+  (call $sleep (global.get $cap1) (i32.const 50) (i32.const 3)) (local.set $op) (local.set $st))
+(func (export "cb:host:timer@1.Timer.Done") (param $cl i32) (param $op i32) (param $st i32) (param $v i32)
+  (local $s i32) (local $o i32)
+  (i32.store8 (i32.const 8192) (i32.const 77))
+  (call $tx_send (global.get $cap0) (i32.const 8192) (i32.const 4) (i32.const 1)) (local.set $o) (local.set $s)
+  (global.set $sent (i32.const 1)))
+(func (export "cb:host:tx@1.Tx.Done") (param $cl i32) (param $op i32) (param $st i32) (param $v i32))
+(func (export "iso_result") (result i32) (global.get $sent))
+"#,
+        )
+        .bytes()
 }
 
-/// Kahn join: reads strictly alternately (no choice).
-struct Join {
-    ins: [ChanId; 2],
-    out: ChanId,
-    pending: Option<Msg>,
-    k: usize,
-}
-impl Isolate for Join {
-    fn step(&mut self, cx: &mut Ctx) -> Step {
-        loop {
-            if let Some(m) = self.pending.take() {
-                match cx.send(self.out, m) {
-                    SendOutcome::Sent => {}
-                    SendOutcome::Full(m) => {
-                        self.pending = Some(m);
-                        return Step::Park;
-                    }
-                    SendOutcome::Closed(_) => return Step::Done(le(self.k as u32)),
-                }
-            }
-            match cx.recv(self.ins[self.k % 2]) {
-                RecvOutcome::Msg(m) => {
-                    if cx.charge(1).is_err() {
-                        return Step::OutOfFuel;
-                    }
-                    self.pending = Some(m);
-                    self.k += 1;
-                }
-                RecvOutcome::Empty => return Step::Park,
-                RecvOutcome::End => {
-                    // Alternating split: the first end of stream is the end of the whole stream.
-                    cx.close(self.out);
-                    return Step::Done(le(self.k as u32));
-                }
-            }
-        }
-    }
+
+/// A relay: receives blocks from its `Rx` (cap 0), adds its argument to the first byte, sends the block
+/// on its `Tx` (cap 1), closes the stream when the input ends. Result: blocks relayed.
+fn relay() -> Vec<u8> {
+    Fixture::new(&[RX, TX])
+        .imports(RX_IMPORTS)
+        .imports(TX_IMPORTS)
+        .body(
+            r#"
+(global $k (mut i32) (i32.const 0))
+(global $n (mut i32) (i32.const 0))
+(func $recv (local $st i32) (local $op i32)
+  (call $rx_recv (global.get $cap0) (i32.const 2))
+  (local.set $op) (local.set $st))
+(func (export "relay") (param $a i32) (global.set $k (local.get $a)) (call $recv))
+(func (export "cb:host:rx@1.Rx.Done") (param $cl i32) (param $op i32) (param $st i32) (param $v i32)
+  (local $s2 i32) (local $len i32) (local $o i32)
+  (if (i32.ne (local.get $st) (i32.const 0)) (then (return)))
+  (if (i32.lt_s (local.get $v) (i32.const 0))
+    (then (drop (call $tx_close (global.get $cap1))) (return)))
+  (call $rx_take (global.get $cap0) (local.get $op) (i32.const 8192) (i32.const 64))
+  (local.set $len) (local.set $s2)
+  (i32.store8 (i32.const 8192) (i32.add (i32.load8_u (i32.const 8192)) (global.get $k)))
+  (call $tx_send (global.get $cap1) (i32.const 8192) (i32.const 16) (i32.const 1))
+  (local.set $o) (local.set $s2)
+  (global.set $n (i32.add (global.get $n) (i32.const 1))))
+(func (export "cb:host:tx@1.Tx.Done") (param $cl i32) (param $op i32) (param $st i32) (param $v i32)
+  (call $recv))
+(func (export "iso_result") (result i32) (global.get $n))
+"#,
+        )
+        .bytes()
 }
 
-struct Sink {
-    inp: ChanId,
-    acc: Vec<u8>,
-}
-impl Isolate for Sink {
-    fn step(&mut self, cx: &mut Ctx) -> Step {
-        loop {
-            match cx.recv(self.inp) {
-                RecvOutcome::Msg(m) => {
-                    if cx.charge(1).is_err() {
-                        return Step::OutOfFuel;
-                    }
-                    self.acc.extend_from_slice(&m);
-                }
-                RecvOutcome::Empty => return Step::Park,
-                RecvOutcome::End => return Step::Done(std::mem::take(&mut self.acc)),
-            }
-        }
-    }
-}
-
-/// Explicit choice: first ready arm wins (select). Output: tag byte + payload.
-struct SelMerge {
-    ins: Vec<ChanId>,
-    live: Vec<bool>,
-    out: ChanId,
-    pending: Option<Msg>,
-}
-impl Isolate for SelMerge {
-    fn step(&mut self, cx: &mut Ctx) -> Step {
-        loop {
-            if let Some(m) = self.pending.take() {
-                match cx.send(self.out, m) {
-                    SendOutcome::Sent => {}
-                    SendOutcome::Full(m) => {
-                        self.pending = Some(m);
-                        return Step::Park;
-                    }
-                    SendOutcome::Closed(_) => return Step::Done(vec![]),
-                }
-            }
-            let idx: Vec<usize> = (0..self.ins.len()).filter(|&i| self.live[i]).collect();
-            if idx.is_empty() {
-                cx.close(self.out);
-                return Step::Done(vec![]);
-            }
-            let arms: Vec<ChanId> = idx.iter().map(|&i| self.ins[i]).collect();
-            match cx.select(7, &arms) {
-                SelectOutcome::Pending => return Step::Park,
-                SelectOutcome::Ready { arm, msg: Some(m) } => {
-                    let mut o = vec![idx[arm] as u8];
-                    o.extend_from_slice(&m);
-                    self.pending = Some(o);
-                }
-                SelectOutcome::Ready { arm, msg: None } => self.live[idx[arm]] = false,
-            }
-        }
-    }
+/// Like `iso.rs`'s root, plus `$mk(i, cap)` / `$h(i)` (channel handles in memory) and `$go2`.
+fn root(init: &str, result: &str) -> Vec<u8> {
+    Fixture::new(&[ISO])
+        .imports(ISO_IMPORTS)
+        .body(&format!(
+            r#"
+(global $chan (mut i32) (i32.const 0))
+(global $p_st (mut i32) (i32.const -1))
+(global $p_v (mut i32) (i32.const -1))
+(global $c_st (mut i32) (i32.const -1))
+(global $c_v (mut i32) (i32.const -1))
+(global $s0 (mut i32) (i32.const 0))
+(global $s1 (mut i32) (i32.const 0))
+(func $mkchan (param $cap i32) (result i32)
+  (local $st i32) (local $h i32)
+  (call $ch (global.get $cap0) (local.get $cap)) (local.set $h) (local.set $st)
+  (if (result i32) (local.get $st) (then (i32.sub (i32.const 0) (local.get $st))) (else (local.get $h))))
+(func $mk (param $i i32) (param $cap i32)
+  (i32.store (i32.add (i32.const 10000) (i32.mul (local.get $i) (i32.const 4))) (call $mkchan (local.get $cap))))
+(func $h (param $i i32) (result i32)
+  (i32.load (i32.add (i32.const 10000) (i32.mul (local.get $i) (i32.const 4)))))
+(func $go (param $e i32) (param $c i32) (param $end i32) (param $a i32) (param $cb i32) (result i32)
+  (local $st i32) (local $op i32)
+  (call $start (global.get $cap0) (local.get $e) (local.get $c) (local.get $end) (local.get $a) (local.get $cb))
+  (local.set $op) (local.set $st) (local.get $st))
+(func $go2 (param $e i32) (param $c i32) (param $end i32) (param $c2 i32) (param $end2 i32) (param $a i32) (param $cb i32) (result i32)
+  (local $st i32) (local $op i32)
+  (call $start2 (global.get $cap0) (local.get $e) (local.get $c) (local.get $end) (local.get $c2) (local.get $end2) (local.get $a) (local.get $cb))
+  (local.set $op) (local.set $st) (local.get $st))
+(func (export "cb:host:iso@1.Iso.Done") (param $cl i32) (param $op i32) (param $st i32) (param $v i32)
+  (if (i32.eq (local.get $cl) (i32.const 11))
+    (then (global.set $p_st (local.get $st)) (global.set $p_v (local.get $v))))
+  (if (i32.eq (local.get $cl) (i32.const 12))
+    (then (global.set $c_st (local.get $st)) (global.set $c_v (local.get $v)))))
+(func $script {init})
+(func (export "iso_result") (result i32) {result})
+"#,
+            init = init,
+            result = result
+        ))
+        .init("(call $script)")
+        .bytes()
 }
 
-struct Spin;
-impl Isolate for Spin {
-    fn step(&mut self, _cx: &mut Ctx) -> Step {
-        Step::Park
-    }
+/// The executors under test; `Det` is the oracle.
+#[derive(Clone, Copy, Debug)]
+enum Ex {
+    Det(SchedOrder),
+    Par(usize),
 }
 
-/// Receives on `from` then sends on `to` (used for the deadlock cycle).
-struct Relay {
-    from: ChanId,
-    to: ChanId,
-    held: Option<Msg>,
-}
-impl Isolate for Relay {
-    fn step(&mut self, cx: &mut Ctx) -> Step {
-        if self.held.is_none() {
-            match cx.recv(self.from) {
-                RecvOutcome::Msg(m) => self.held = Some(m),
-                RecvOutcome::Empty => return Step::Park,
-                RecvOutcome::End => return Step::Done(vec![]),
-            }
-        }
-        match cx.send(self.to, self.held.take().unwrap()) {
-            SendOutcome::Sent => Step::Done(vec![1]),
-            SendOutcome::Full(m) => {
-                self.held = Some(m);
-                Step::Park
-            }
-            SendOutcome::Closed(_) => Step::Done(vec![]),
+impl Ex {
+    fn run(self, net: &Network) -> Outcome {
+        match self {
+            Ex::Det(o) => DetExecutor::new(o).run(net),
+            Ex::Par(n) => ParExecutor::new(n).run(net),
         }
     }
 }
 
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
+const PAR: [Ex; 3] = [Ex::Par(1), Ex::Par(2), Ex::Par(4)];
+
+fn run_with(cfg: NetworkConfig, root: EntryDef, ex: Ex) -> Outcome {
+    let net = Network::new(cfg, root, 0).expect("root instantiates");
+    ex.run(&net)
 }
 
-struct NetB {
-    n: Network,
-}
-impl NetB {
-    fn new() -> Self {
-        NetB { n: Network::default() }
-    }
-    fn iso(&mut self, name: &str, body: impl Isolate + 'static, fuel: Option<u64>) -> IsoId {
-        self.n.isolates.push(IsoSpec { name: name.into(), body: Box::new(body), fuel });
-        self.n.isolates.len() - 1
-    }
-    /// Channels are created before their endpoints' bodies, so ids are reserved first.
-    fn chan(&mut self, cap: usize, sender: IsoId, receiver: IsoId) -> ChanId {
-        self.n.chans.push(ChanSpec { capacity: cap, sender, receiver });
-        self.n.chans.len() - 1
-    }
+fn cfg(entries: Vec<EntryDef>) -> NetworkConfig {
+    NetworkConfig { entries, ..NetworkConfig::default() }
 }
 
-/// Random Kahn network from a seed: source -> maps -> (maybe split/maps/join) -> maps -> sink.
-/// With `with_fuel`, exactly one random isolate gets a (small) fuel budget.
-fn kahn_net(seed: u64, with_fuel: bool) -> Network {
-    let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let items: Vec<u32> = (0..r.below(40)).map(|_| r.next() as u32).collect();
-    let pre = r.below(3) as usize;
-    let diamond = r.below(2) == 1;
-    let post = r.below(3) as usize;
-    let stages = 2 + pre + if diamond { 4 } else { 0 } + post;
-    let limited = r.below(stages as u64) as usize;
-    let budget = r.below(15);
-    let mut nb = NetB::new();
-    let cap = |r: &mut Rng| 1 + r.below(4) as usize;
-    let fuel = |nb: &NetB| (with_fuel && nb.n.isolates.len() == limited).then_some(budget);
-
-    let c = nb.chan(cap(&mut r), 0, 1);
-    let f = fuel(&nb);
-    nb.iso("source", Source { out: c, items, pos: 0 }, f);
-    let mut prev = c;
-    for k in 0..pre {
-        let id = nb.n.isolates.len();
-        let c = nb.chan(cap(&mut r), id, id + 1);
-        let f = fuel(&nb);
-        nb.iso(&format!("pre{k}"), Map::new(prev, c, k as u32 + 1), f);
-        prev = c;
+/// What must not depend on the schedule (AS-58): results, token histories, the deadlock verdict and its
+/// report byte for byte, the choice log. Fuel is left out (AS-63).
+fn signature(o: &Outcome) -> String {
+    let mut s = format!("stop={:?}\nroot={:?}\n", o.stop, o.root);
+    for i in &o.isolates {
+        s.push_str(&format!("iso {} {} {:?}\n", i.path, i.name, i.result));
     }
-    if diamond {
-        let s = nb.n.isolates.len();
-        let (ca, cb) = (nb.chan(cap(&mut r), s, s + 1), nb.chan(cap(&mut r), s, s + 2));
-        let f = fuel(&nb);
-        nb.iso("split", Split { inp: prev, outs: [ca, cb], pending: None, k: 0 }, f);
-        let cao = nb.chan(cap(&mut r), s + 1, s + 3);
-        let f = fuel(&nb);
-        nb.iso("da", Map::new(ca, cao, 11), f);
-        let cbo = nb.chan(cap(&mut r), s + 2, s + 3);
-        let f = fuel(&nb);
-        nb.iso("db", Map::new(cb, cbo, 22), f);
-        let cj = nb.chan(cap(&mut r), s + 3, s + 4);
-        let f = fuel(&nb);
-        nb.iso("join", Join { ins: [cao, cbo], out: cj, pending: None, k: 0 }, f);
-        prev = cj;
+    for c in &o.channels {
+        s.push_str(&format!("chan {c:?}\n"));
     }
-    for k in 0..post {
-        let id = nb.n.isolates.len();
-        let c = nb.chan(cap(&mut r), id, id + 1);
-        let f = fuel(&nb);
-        nb.iso(&format!("post{k}"), Map::new(prev, c, 100 + k as u32), f);
-        prev = c;
-    }
-    let f = fuel(&nb);
-    nb.iso("sink", Sink { inp: prev, acc: vec![] }, f);
-    nb.n
+    s.push_str(&o.choice_log.to_text());
+    s
 }
 
-/// What is schedule independent when ONE isolate stops by itself (trap, fuel): that isolate and everything
-/// downstream of it (their results, fuel and the channels they send on). Isolates upstream of it, or siblings
-/// fed by an upstream one, only learn of the stop through a closed channel, and how many messages they got
-/// to send or process before that depends on timing (see the stage document). Without a stop: everything.
-fn filtered_view(chans: &[(usize, usize)], o: &Outcome) -> String {
-    let dead: Vec<usize> = (0..o.isolates.len()).filter(|&i| matches!(o.isolates[i].result, Err(IsolateError::Trapped(_) | IsolateError::OutOfFuel))).collect();
-    assert!(dead.len() <= 1, "the test setups stop at most one isolate");
-    let mut keep = vec![dead.is_empty(); o.isolates.len()];
-    let mut stack = dead.clone();
-    while let Some(i) = stack.pop() {
-        if !keep[i] {
-            keep[i] = true;
-            stack.extend(chans.iter().filter(|c| c.0 == i).map(|c| c.1));
+/// Runs `mk()` (a fresh network each time) with the oracle and with every parallel setting and
+/// requires the same signature.
+fn agree(what: &str, mk: impl Fn(Ex) -> Outcome) -> Outcome {
+    let base = mk(Ex::Det(SchedOrder::RoundRobin));
+    let want = signature(&base);
+    for ex in PAR.iter().copied().chain([Ex::Det(SchedOrder::Shuffled(3))]) {
+        for rep in 0..3 {
+            let o = mk(ex);
+            assert_eq!(signature(&o), want, "{what}: {ex:?} run {rep} differs from the deterministic executor");
         }
     }
-    let isos: Vec<_> = (0..o.isolates.len()).filter(|&i| keep[i]).map(|i| (i, &o.isolates[i])).collect();
-    let hist: Vec<_> = (0..chans.len()).filter(|&c| keep[chans[c].0]).map(|c| (c, &o.histories[c])).collect();
-    format!("{isos:?}\n{hist:?}\n{:?}", o.stop)
+    base
 }
 
-fn view(o: &Outcome) -> String {
-    format!("{:?}\n{:?}\n{:?}", o.isolates, o.histories, o.stop)
+fn entries() -> Vec<EntryDef> {
+    vec![def("producer", producer(), Some("producer")), def("consumer", consumer(), Some("consumer")), def("relay", relay(), Some("relay"))]
 }
 
-fn opts(threads: usize) -> RunOptions {
-    RunOptions { threads, record_history: true, ..Default::default() }
+/// `pipes` independent pipelines of `n` blocks, each producer -> relays (adding `ks`) -> consumer, with
+/// the given channel capacities (cycled). The root's result is the last consumer's sum.
+fn pipelines_net(pipes: usize, n: u32, ks: &[i32], caps: &[i32]) -> (NetworkConfig, EntryDef) {
+    let mut script = String::new();
+    let mut ch = 0usize;
+    for p in 0..pipes {
+        let base = ch;
+        for j in 0..=ks.len() {
+            script.push_str(&format!("(call $mk (i32.const {}) (i32.const {}))\n", base + j, caps[(p + j) % caps.len()]));
+        }
+        ch += ks.len() + 1;
+        script.push_str(&format!("(drop (call $go (i32.const 0) (call $h (i32.const {base})) (i32.const 0) (i32.const {n}) (i32.const 13)))\n"));
+        for (j, k) in ks.iter().enumerate() {
+            script.push_str(&format!(
+                "(drop (call $go2 (i32.const 2) (call $h (i32.const {})) (i32.const 1) (call $h (i32.const {})) (i32.const 0) (i32.const {k}) (i32.const 13)))\n",
+                base + j,
+                base + j + 1
+            ));
+        }
+        let cb = if p + 1 == pipes { 12 } else { 13 };
+        script.push_str(&format!("(drop (call $go (i32.const 1) (call $h (i32.const {})) (i32.const 1) (i32.const 0) (i32.const {cb})))\n", base + ks.len()));
+    }
+    (cfg(entries()), root_def(root(&script, "(global.get $c_v)")))
+}
+
+fn expected_sum(n: u32, ks: &[i32]) -> i32 {
+    let add: i32 = ks.iter().sum();
+    (0..n as i32).map(|i| (i % 256 + add) % 256).sum()
 }
 
 fn seeds() -> u64 {
-    if std::env::var("OXI_ISO_STRESS").is_ok() {
-        400
+    if std::env::var("OXI_ISO_STRESS").is_ok_and(|v| v == "1") {
+        200
     } else {
-        10
+        6
     }
 }
 
-fn compare_all(mk: impl Fn() -> Network, what: &str) {
-    compare_with(mk, what, |_, o| view(o));
+fn rnd(state: &mut u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state
 }
 
-fn compare_with(mk: impl Fn() -> Network, what: &str, v: impl Fn(&[(usize, usize)], &Outcome) -> String) {
-    let chans: Vec<(usize, usize)> = mk().chans.iter().map(|c| (c.sender, c.receiver)).collect();
-    let seq = Sequential.run(mk(), &opts(1));
-    let sv = v(&chans, &seq);
-    for t in [1usize, 2, 4] {
-        let par = Parallel.run(mk(), &opts(t));
-        assert_eq!(v(&chans, &par), sv, "{what}: parallel with {t} threads differs from sequential");
-    }
-}
-
-#[test]
-fn kahn_networks_agree_with_sequential() {
-    for seed in 1..=seeds() {
-        compare_all(|| kahn_net(seed, false), &format!("seed {seed}"));
-    }
-}
-
-#[test]
-fn per_isolate_fuel_exhaustion_agrees() {
-    let mut oof = 0;
-    for seed in 1..=seeds() {
-        let o = Sequential.run(kahn_net(seed, true), &opts(1));
-        oof += o.isolates.iter().filter(|i| i.result == Err(IsolateError::OutOfFuel)).count();
-        compare_with(|| kahn_net(seed, true), &format!("fuel seed {seed}"), filtered_view);
-    }
-    assert!(oof > 0, "the generated networks never ran out of fuel; the test would be vacuous");
-}
-
-fn pipe(trap_at: Option<u32>, n_items: u32, fuel_map: Option<u64>) -> Network {
-    let mut nb = NetB::new();
-    // ids: 0 source, 1 map, 2 sink
-    let c0 = nb.chan(2, 0, 1);
-    let c1 = nb.chan(2, 1, 2);
-    nb.iso("source", Source { out: c0, items: (0..n_items).collect(), pos: 0 }, None);
-    let mut m = Map::new(c0, c1, 5);
-    m.trap_at = trap_at;
-    nb.iso("map", m, fuel_map);
-    nb.iso("sink", Sink { inp: c1, acc: vec![] }, None);
-    nb.n
-}
-
-#[test]
-fn trap_in_one_isolate_closes_its_ends_and_the_rest_continues() {
-    let o = Parallel.run(pipe(Some(3), 20, None), &opts(4));
-    assert_eq!(o.stop, Stop::Finished);
-    assert_eq!(o.isolates[1].result, Err(IsolateError::Trapped("boom".into())));
-    // The sink saw exactly the three messages sent before the trap, then end of stream.
-    assert_eq!(o.isolates[2].result.as_ref().unwrap().len(), 12);
-    // The source learnt that its receiver is gone and ended normally.
-    assert!(o.isolates[0].result.is_ok());
-    compare_with(|| pipe(Some(3), 20, None), "trap", filtered_view);
-}
-
-#[test]
-fn fuel_exhaustion_in_one_isolate_is_per_isolate() {
-    let o = Parallel.run(pipe(None, 20, Some(4)), &opts(2));
-    assert_eq!(o.isolates[1].result, Err(IsolateError::OutOfFuel));
-    assert_eq!(o.isolates[1].fuel_used, 5);
-    assert_eq!(o.isolates[2].result.as_ref().unwrap().len(), 16);
-    compare_with(|| pipe(None, 20, Some(4)), "fuel", filtered_view);
-}
-
-#[test]
-fn panic_in_a_body_is_a_trap_not_a_hang() {
-    struct P;
-    impl Isolate for P {
-        fn step(&mut self, _: &mut Ctx) -> Step {
-            panic!("kaboom");
-        }
-    }
-    let mut nb = NetB::new();
-    nb.iso("p", P, None);
-    let o = Parallel.run(nb.n, &opts(2));
-    assert!(matches!(&o.isolates[0].result, Err(IsolateError::Trapped(m)) if m.contains("kaboom")));
-}
-
-fn deadlock_net() -> Network {
-    // 0 and 1 wait for each other across threads; 2 is an independent isolate that finishes.
-    let mut nb = NetB::new();
-    let a2b = nb.chan(1, 0, 1);
-    let b2a = nb.chan(1, 1, 0);
-    nb.iso("a", Relay { from: b2a, to: a2b, held: None }, None);
-    nb.iso("b", Relay { from: a2b, to: b2a, held: None }, None);
-    let c = nb.chan(1, 2, 3);
-    nb.iso("src", Source { out: c, items: (0..50).collect(), pos: 0 }, None);
-    nb.iso("sink", Sink { inp: c, acc: vec![] }, None);
-    nb.n
-}
-
-#[test]
-fn deadlock_across_threads_gives_the_same_report() {
-    let seq = Sequential.run(deadlock_net(), &opts(1));
-    let Stop::Deadlock(rep) = &seq.stop else { panic!("expected deadlock, got {:?}", seq.stop) };
-    assert!(rep.starts_with(DEADLOCK_HEADER) && rep.contains("isolate #0 a") && rep.contains("isolate #1 b"), "{rep}");
-    assert!(!rep.contains("sink"), "finished isolates are not in the report");
-    for _ in 0..(seeds() as usize) {
-        for t in [1usize, 2, 4] {
-            let par = Parallel.run(deadlock_net(), &opts(t));
-            assert_eq!(view(&par), view(&seq));
-        }
-    }
-    assert_eq!(seq.isolates[0].result, Err(IsolateError::Cancelled));
-    assert_eq!(seq.isolates[3].result.as_ref().unwrap().len(), 200);
-}
-
-#[test]
-fn producer_blocked_on_full_channel_reported() {
-    let mk = || {
-        let mut nb = NetB::new();
-        let c = nb.chan(2, 0, 1);
-        let never = nb.chan(1, 2, 1);
-        nb.iso("producer", Source { out: c, items: (0..9).collect(), pos: 0 }, None);
-        nb.iso("consumer", Sink { inp: never, acc: vec![] }, None);
-        // `waiter` is the sender of `never` and waits on a channel that nobody feeds either.
-        let dead = nb.chan(1, 1, 2);
-        nb.iso("waiter", Sink { inp: dead, acc: vec![] }, None);
-        nb.n
-    };
-    let seq = Sequential.run(mk(), &opts(1));
-    let Stop::Deadlock(rep) = &seq.stop else { panic!("{:?}", seq.stop) };
-    assert!(rep.contains("waits to send on channel #0: full (2 of 2)"), "{rep}");
-    compare_all(mk, "full channel");
-}
-
-fn select_net() -> Network {
-    let mut nb = NetB::new();
-    // 0 merge, 1 srcA, 2 srcB, 3 sink
-    let a = nb.chan(1, 1, 0);
-    let b = nb.chan(1, 2, 0);
-    let out = nb.chan(1, 0, 3);
-    nb.iso("merge", SelMerge { ins: vec![a, b], live: vec![true, true], out, pending: None }, None);
-    nb.iso("a", Source { out: a, items: (100..130).collect(), pos: 0 }, None);
-    nb.iso("b", Source { out: b, items: (200..225).collect(), pos: 0 }, None);
-    nb.iso("sink", Sink { inp: out, acc: vec![] }, None);
-    nb.n
-}
-
-#[test]
-fn select_choices_are_logged_and_replay_reproduces_the_run() {
-    for round in 0..(seeds() as usize) {
-        let rec = Parallel.run(select_net(), &opts(4));
-        assert_eq!(rec.stop, Stop::Finished);
-        assert!(!rec.choices.is_empty() && rec.choices.iter().all(|c| c.kind == ChoiceKind::Select && c.site == 7));
-        // (iso, seq) keys are unique and dense per isolate.
-        for (k, c) in rec.choices.iter().enumerate() {
-            assert_eq!((c.iso, c.seq), (0, k as u64), "round {round}");
-        }
-        let tokens = rec.isolates[3].result.clone();
-        // Every token arrived exactly once, per-source order kept.
-        let bytes = tokens.clone().unwrap();
-        assert_eq!(bytes.len(), (30 + 25) * 5);
-        let ro = RunOptions { replay: Some(rec.choices.clone()), ..opts(2) };
-        let again = Parallel.run(select_net(), &ro);
-        assert_eq!(again.isolates[3].result, tokens, "parallel replay differs (round {round})");
-        assert_eq!(again.choices, rec.choices);
-        let ro = RunOptions { replay: Some(rec.choices.clone()), ..opts(1) };
-        let seq = Sequential.run(select_net(), &ro);
-        assert_eq!(seq.isolates[3].result, tokens, "sequential replay differs (round {round})");
-        assert_eq!(view(&seq), view(&again));
-    }
-}
-
-#[test]
-fn replay_of_an_impossible_choice_is_a_divergence_report() {
-    // merge selects over a (ready) and `dead` (its sender waits forever on `never`).
-    let mk = || {
-        let mut nb = NetB::new();
-        let a = nb.chan(1, 1, 0);
-        let dead = nb.chan(1, 2, 0);
-        let out = nb.chan(1, 0, 3);
-        let never = nb.chan(1, 3, 2);
-        nb.iso("merge", SelMerge { ins: vec![a, dead], live: vec![true, true], out, pending: None }, None);
-        nb.iso("a", Source { out: a, items: vec![1, 2, 3], pos: 0 }, None);
-        nb.iso("stuck", Map::new(never, dead, 0), None);
-        nb.iso("sink", Sink { inp: out, acc: vec![] }, None);
-        let _ = never;
-        nb.n
-    };
-    // Free run: merge reads a's 3 items, then blocks on `dead` forever: deadlock (not divergence).
-    let free = Sequential.run(mk(), &opts(1));
-    assert!(matches!(free.stop, Stop::Deadlock(_)), "{:?}", free.stop);
-    // Replay that insists on arm 1 at the first choice: it can never be honoured.
-    let log = vec![ChoiceEntry { iso: 0, seq: 0, kind: ChoiceKind::Select, site: 7, chosen: 1 }];
-    for t in [1usize, 3] {
-        let o = Parallel.run(mk(), &RunOptions { replay: Some(log.clone()), ..opts(t) });
-        let Stop::Divergence(r) = &o.stop else { panic!("{:?}", o.stop) };
-        assert!(r.contains("replay divergence"), "{r}");
-    }
-}
-
-#[test]
-fn try_send_busy_is_a_logged_choice_and_replays() {
-    struct Pusher {
-        out: ChanId,
-        i: u32,
-        busy: u32,
-        pending: Option<Msg>,
-    }
-    impl Isolate for Pusher {
-        fn step(&mut self, cx: &mut Ctx) -> Step {
-            while self.i < 40 {
-                let m = self.pending.take().unwrap_or_else(|| le(self.i));
-                match cx.try_send(3, self.out, m) {
-                    TrySendOutcome::Sent => self.i += 1,
-                    TrySendOutcome::Busy(m) => {
-                        self.busy += 1;
-                        self.pending = Some(m);
-                        self.i += 1; // drop-on-busy policy: the program's own explicit choice
-                    }
-                    TrySendOutcome::Closed(_) => break,
-                    TrySendOutcome::Pending(m) => {
-                        self.pending = Some(m);
-                        return Step::Park;
-                    }
-                }
-            }
-            cx.close(self.out);
-            Step::Done(le(self.busy))
-        }
-    }
-    let mk = || {
-        let mut nb = NetB::new();
-        let c = nb.chan(2, 0, 1);
-        nb.iso("pusher", Pusher { out: c, i: 0, busy: 0, pending: None }, None);
-        nb.iso("sink", Sink { inp: c, acc: vec![] }, None);
-        nb.n
-    };
-    for _ in 0..(seeds() as usize) {
-        let rec = Parallel.run(mk(), &opts(4));
-        let ro = RunOptions { replay: Some(rec.choices.clone()), ..opts(3) };
-        let again = Parallel.run(mk(), &ro);
-        assert_eq!(rec.isolates, again.isolates);
-        assert_eq!(rec.histories, again.histories);
-        let seq = Sequential.run(mk(), &RunOptions { replay: Some(rec.choices.clone()), ..opts(1) });
-        assert_eq!(rec.isolates, seq.isolates);
-    }
-}
-
-#[test]
-fn wall_clock_limit_stops_a_spinning_network() {
-    let t0 = Instant::now();
-    let clock: Clock = Arc::new(move || t0.elapsed().as_micros() as u64);
-    for ex in [&Parallel as &dyn Executor, &Sequential] {
-        let mut nb = NetB::new();
-        nb.iso("spin", Spin, None);
-        let o = ex.run(nb.n, &RunOptions { threads: 2, wall_micros: Some(30_000), clock: Some(Arc::clone(&clock)), ..Default::default() });
-        assert_eq!(o.stop, Stop::TimeLimit);
-        assert_eq!(o.isolates[0].result, Err(IsolateError::TimeLimit));
-    }
-}
-
-use oxiscript_runtime::Clock;
-
-// --- wasmi isolates -------------------------------------------------------------------------
-
-const IMPORTS: &str = r#"
-  (import "iso" "send" (func $send (param i32 i32 i32) (result i32)))
-  (import "iso" "recv" (func $recv (param i32 i32 i32) (result i32)))
-  (import "iso" "close" (func $close (param i32)))
-  (memory (export "memory") 1)
+const PRODUCER_CONSUMER: &str = r#"
+  (global.set $chan (call $mkchan (i32.const 4)))
+  (global.set $s0 (call $go (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 100) (i32.const 11)))
+  (global.set $s1 (call $go (i32.const 1) (global.get $chan) (i32.const 1) (i32.const 0) (i32.const 12)))
 "#;
 
-fn producer(n: u32, ch: u32) -> Vec<u8> {
-    wat::parse_str(format!(
-        r#"(module {IMPORTS}
-  (global $i (mut i32) (i32.const 0))
-  (func (export "step") (result i32) (local $r i32)
-    (block $out (loop $l
-      (br_if $out (i32.ge_u (global.get $i) (i32.const {n})))
-      (i32.store (i32.const 0) (global.get $i))
-      (local.set $r (call $send (i32.const {ch}) (i32.const 0) (i32.const 4)))
-      (if (i32.eq (local.get $r) (i32.const 1)) (then (return (i32.const -1))))
-      (br_if $out (i32.ne (local.get $r) (i32.const 0)))
-      (global.set $i (i32.add (global.get $i) (i32.const 1)))
-      (br $l)))
-    (call $close (i32.const {ch}))
-    (global.get $i)))"#
-    ))
-    .unwrap()
-}
-
-fn doubler(inp: u32, out: u32) -> Vec<u8> {
-    wat::parse_str(format!(
-        r#"(module {IMPORTS}
-  (global $pend (mut i32) (i32.const 0))
-  (func (export "step") (result i32) (local $r i32)
-    (loop $l
-      (if (global.get $pend) (then
-        (local.set $r (call $send (i32.const {out}) (i32.const 8) (i32.const 4)))
-        (if (i32.eq (local.get $r) (i32.const 1)) (then (return (i32.const -1))))
-        (global.set $pend (i32.const 0))))
-      (local.set $r (call $recv (i32.const {inp}) (i32.const 0) (i32.const 4)))
-      (if (i32.eq (local.get $r) (i32.const -1)) (then (return (i32.const -1))))
-      (if (i32.eq (local.get $r) (i32.const -2)) (then (call $close (i32.const {out})) (return (i32.const 0))))
-      (i32.store (i32.const 8) (i32.mul (i32.load (i32.const 0)) (i32.const 2)))
-      (global.set $pend (i32.const 1))
-      (br $l))
-    (i32.const 0)))"#
-    ))
-    .unwrap()
-}
-
-fn summer(inp: u32) -> Vec<u8> {
-    wat::parse_str(format!(
-        r#"(module {IMPORTS}
-  (global $sum (mut i32) (i32.const 0))
-  (func (export "step") (result i32) (local $r i32)
-    (loop $l
-      (local.set $r (call $recv (i32.const {inp}) (i32.const 0) (i32.const 4)))
-      (if (i32.eq (local.get $r) (i32.const -1)) (then (return (i32.const -1))))
-      (if (i32.eq (local.get $r) (i32.const -2)) (then (return (global.get $sum))))
-      (global.set $sum (i32.add (global.get $sum) (i32.load (i32.const 0))))
-      (br $l))
-    (i32.const 0)))"#
-    ))
-    .unwrap()
-}
-
-fn wasm_net(n: u32, third: Option<Vec<u8>>) -> Network {
-    let mut nb = NetB::new();
-    let c0 = nb.chan(3, 0, 1);
-    let c1 = nb.chan(2, 1, 2);
-    nb.iso("producer", WasmiIsolate::new(&producer(n, c0 as u32), 100_000).unwrap(), None);
-    nb.iso("doubler", WasmiIsolate::new(&doubler(c0 as u32, c1 as u32), 100_000).unwrap(), None);
-    nb.iso("summer", WasmiIsolate::new(&third.unwrap_or_else(|| summer(c1 as u32)), 100_000).unwrap(), None);
-    nb.n
+#[test]
+fn producer_consumer_agrees_and_sums() {
+    let o = agree("producer/consumer", |ex| {
+        run_with(
+            cfg(vec![def("producer", producer(), Some("producer")), def("consumer", consumer(), Some("consumer"))]),
+            root_def(root(PRODUCER_CONSUMER, "(global.get $c_v)")),
+            ex,
+        )
+    });
+    assert_eq!(o.stop, StopReason::Completed, "{:?}", o.notes);
+    assert_eq!(o.root, Ok(4950));
+    let c = &o.channels[0];
+    assert_eq!((c.sent, c.received, c.capacity, c.closed), (100, 100, 4, true));
 }
 
 #[test]
-fn wasmi_isolates_move_between_threads_and_agree() {
-    let n = 100;
-    let seq = Sequential.run(wasm_net(n, None), &opts(1));
-    assert_eq!(seq.stop, Stop::Finished);
-    assert_eq!(seq.isolates[2].result, Ok((n * (n - 1)).to_le_bytes().to_vec()));
-    for t in [1usize, 2, 4] {
-        for _ in 0..=(seeds() as usize / 2) {
-            let par = Parallel.run(wasm_net(n, None), &opts(t));
-            // Fuel of wasmi isolates includes polling work (AS-63): compare results and histories only.
-            let res = |o: &Outcome| o.isolates.iter().map(|i| i.result.clone()).collect::<Vec<_>>();
-            assert_eq!(res(&par), res(&seq), "{t} threads");
-            assert_eq!(par.histories, seq.histories);
-        }
+fn a_pipeline_through_relays_agrees() {
+    let ks = [3, 5];
+    let o = agree("pipeline", |ex| {
+        let (c, r) = pipelines_net(1, 60, &ks, &[2, 1, 3]);
+        run_with(c, r, ex)
+    });
+    assert_eq!(o.stop, StopReason::Completed, "{:?}", o.notes);
+    assert_eq!(o.root, Ok(expected_sum(60, &ks)));
+}
+
+#[test]
+fn random_kahn_networks_agree_with_the_deterministic_executor() {
+    let mut st = 0x9E37_79B9_7F4A_7C15u64;
+    for seed in 0..seeds() {
+        let pipes = 1 + (rnd(&mut st) % 4) as usize;
+        let depth = (rnd(&mut st) % 4) as usize;
+        let n = 1 + (rnd(&mut st) % 80) as u32;
+        let ks: Vec<i32> = (0..depth).map(|_| (rnd(&mut st) % 200) as i32).collect();
+        let caps: Vec<i32> = (0..3).map(|_| 1 + (rnd(&mut st) % 5) as i32).collect();
+        let o = agree(&format!("seed {seed}: {pipes} pipes, depth {depth}, {n} blocks, caps {caps:?}"), |ex| {
+            let (c, r) = pipelines_net(pipes, n, &ks, &caps);
+            run_with(c, r, ex)
+        });
+        assert_eq!(o.stop, StopReason::Completed, "seed {seed}: {:?}", o.notes);
+        assert_eq!(o.root, Ok(expected_sum(n, &ks)), "seed {seed}");
     }
 }
 
 #[test]
-fn wasmi_trap_and_fuel_in_one_isolate() {
-    let trap = wat::parse_str(format!(r#"(module {IMPORTS} (func (export "step") (result i32) unreachable))"#)).unwrap();
-    let o = Parallel.run(wasm_net(10, Some(trap)), &opts(2));
-    assert!(matches!(&o.isolates[2].result, Err(IsolateError::Trapped(_))), "{:?}", o.isolates[2]);
-    // The doubler's receiver is gone, so it ends, then the producer sees Closed and ends: the network finishes.
-    assert_eq!(o.stop, Stop::Finished);
+fn dropping_the_sender_closes_the_stream() {
+    let init = PRODUCER_CONSUMER.replace("(i32.const 100)", "(i32.const 1003)");
+    let o = agree("implicit close", |ex| {
+        run_with(
+            cfg(vec![def("producer", producer(), Some("producer")), def("consumer", consumer(), Some("consumer"))]),
+            root_def(root(&init, "(global.get $c_v)")),
+            ex,
+        )
+    });
+    assert_eq!(o.root, Ok(0 + 1 + 2));
+    assert!(o.channels[0].closed);
+}
 
-    let spin = wat::parse_str(format!(r#"(module {IMPORTS} (func (export "step") (result i32) (loop $l (br $l)) (i32.const 0)))"#)).unwrap();
-    let mut nb = NetB::new();
-    nb.iso("spin", WasmiIsolate::new(&spin, 10_000).unwrap(), Some(1_000_000));
-    let o = Parallel.run(nb.n, &opts(2));
-    assert_eq!(o.isolates[0].result, Err(IsolateError::OutOfFuel));
+#[test]
+fn deadlock_verdict_and_report_are_identical_across_threads() {
+    let init = r#"
+  (global.set $chan (call $mkchan (i32.const 4)))
+  (global.set $s0 (call $go (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 100) (i32.const 11)))
+"#;
+    let base = agree("deadlock", |ex| run_with(cfg(vec![def("producer", producer(), Some("producer"))]), root_def(root(init, "(global.get $p_v)")), ex));
+    let StopReason::Deadlock(rep) = &base.stop else { panic!("expected a deadlock, got {:?}", base.stop) };
+    assert_eq!(base.code(), Some("OXS-E0880"));
+    for ex in PAR {
+        let o = run_with(cfg(vec![def("producer", producer(), Some("producer"))]), root_def(root(init, "(global.get $p_v)")), ex);
+        let StopReason::Deadlock(r2) = &o.stop else { panic!("{ex:?}: {:?}", o.stop) };
+        assert_eq!(r2.text, rep.text, "report differs for {ex:?}");
+        assert_eq!(r2.cycle, rep.cycle);
+    }
+}
+
+#[test]
+fn a_deadlock_next_to_busy_isolates_is_still_found() {
+    // A healthy pipeline runs next to a stuck producer: the verdict must wait for every isolate, on
+    // every thread count.
+    let init = r#"
+  (call $mk (i32.const 0) (i32.const 4))
+  (drop (call $go (i32.const 0) (call $h (i32.const 0)) (i32.const 0) (i32.const 100) (i32.const 11)))
+  (call $mk (i32.const 1) (i32.const 2))
+  (call $mk (i32.const 2) (i32.const 2))
+  (drop (call $go (i32.const 0) (call $h (i32.const 1)) (i32.const 0) (i32.const 50) (i32.const 13)))
+  (drop (call $go2 (i32.const 2) (call $h (i32.const 1)) (i32.const 1) (call $h (i32.const 2)) (i32.const 0) (i32.const 1) (i32.const 13)))
+  (drop (call $go (i32.const 1) (call $h (i32.const 2)) (i32.const 1) (i32.const 0) (i32.const 12)))
+"#;
+    let o = agree("deadlock + busy", |ex| run_with(cfg(entries()), root_def(root(init, "(global.get $p_v)")), ex));
+    assert!(matches!(o.stop, StopReason::Deadlock(_)), "{:?}", o.stop);
+}
+
+#[test]
+fn a_stopped_child_is_an_error_for_the_parent_on_every_executor() {
+    let trapper = Fixture::new(&[]).body(r#"(func (export "boom") (param i32) unreachable)"#).bytes();
+    let spinner = Fixture::new(&[]).body(r#"(func (export "spin") (param i32) (loop $l (br $l)))"#).bytes();
+    let init = r#"
+  (global.set $chan (call $mkchan (i32.const 1)))
+  (global.set $s0 (call $go (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)))
+  (global.set $chan (call $mkchan (i32.const 1)))
+  (global.set $s1 (call $go (i32.const 1) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 12)))
+"#;
+    let o = agree("trap and fuel in children", |ex| {
+        let mut spin_def = def("spinner", spinner.clone(), Some("spin"));
+        spin_def.limits = Limits { fuel_per_call: 5_000, ..Limits::default() };
+        run_with(
+            cfg(vec![def("trapper", trapper.clone(), Some("boom")), spin_def]),
+            root_def(root(init, "(i32.add (global.get $p_st) (i32.shl (global.get $c_st) (i32.const 8)))")),
+            ex,
+        )
+    });
+    assert_eq!(o.root, Ok(ISO_TRAPPED + (ISO_OUT_OF_FUEL << 8)), "{o:?}");
+}
+
+/// A child that makes four `try_send` calls on a channel of capacity 2 nobody reads.
+fn trier() -> Vec<u8> {
+    Fixture::new(&[TX])
+        .imports(TX_IMPORTS)
+        .body(
+            r#"
+(global $bits (mut i32) (i32.const 0))
+(func $one (param $k i32)
+  (local $st i32)
+  (local.set $st (call $tx_try (global.get $cap0) (i32.const 8192) (i32.const 8)))
+  (global.set $bits (i32.or (global.get $bits)
+    (i32.shl (select (i32.const 1) (i32.const 0) (local.get $st)) (i32.mul (local.get $k) (i32.const 2))))))
+(func (export "trier") (param i32)
+  (call $one (i32.const 0)) (call $one (i32.const 1)) (call $one (i32.const 2)) (call $one (i32.const 3)))
+(func (export "cb:host:tx@1.Tx.Done") (param i32 i32 i32 i32))
+(func (export "iso_result") (result i32) (global.get $bits))
+"#,
+        )
+        .bytes()
+}
+
+fn trier_net(replay: Option<ChoiceLog>, ex: Ex) -> Outcome {
+    let init = r#"
+  (global.set $chan (call $mkchan (i32.const 2)))
+  (global.set $s0 (call $go (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)))
+"#;
+    let mut c = cfg(vec![def("trier", trier(), Some("trier"))]);
+    c.replay = replay;
+    c.choice_log = true;
+    run_with(c, root_def(root(init, "(global.get $p_v)")), ex)
+}
+
+#[test]
+fn try_send_is_logged_and_replays_on_every_executor() {
+    let base = trier_net(None, Ex::Det(SchedOrder::RoundRobin));
+    assert!(!base.choice_log.to_text().is_empty());
+    for ex in PAR {
+        let o = trier_net(None, ex);
+        assert_eq!(signature(&o), signature(&base), "{ex:?}");
+        let log = ChoiceLog::parse(&o.choice_log.to_text()).expect("log parses");
+        let r = trier_net(Some(log), ex);
+        assert_eq!(signature(&r), signature(&base), "replay on {ex:?}");
+        assert!(r.notes.is_empty(), "{:?}", r.notes);
+    }
+}
+
+fn sleeper_net(ex: Ex) -> (Outcome, u64) {
+    let clock = VirtualClock::new(0);
+    let timer = Arc::new(TimerProvider::virtual_clock(clock.clone()));
+    let external = Arc::new(VirtualExternal::new(clock.clone(), timer.control()));
+    let init = r#"
+  (global.set $chan (call $mkchan (i32.const 2)))
+  (global.set $s0 (call $go (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)))
+  (global.set $s1 (call $go (i32.const 1) (global.get $chan) (i32.const 1) (i32.const 0) (i32.const 12)))
+"#;
+    let mut sl = def("sleeper", sleeper(), Some("sleeper"));
+    sl.providers = vec![timer as Arc<dyn CapabilityProvider>];
+    let mut c = cfg(vec![sl, def("consumer", consumer(), Some("consumer"))]);
+    c.external = external;
+    let o = run_with(c, root_def(root(init, "(global.get $c_v)")), ex);
+    (o, clock.now_ms())
+}
+
+#[test]
+fn a_pending_timer_is_not_a_deadlock_on_any_executor() {
+    for ex in PAR {
+        let (o, now) = sleeper_net(ex);
+        assert_eq!(o.stop, StopReason::Completed, "{ex:?}: {:?}", o.notes);
+        assert_eq!(o.root, Ok(77), "{ex:?}: {o:?}");
+        assert_eq!(now, 50, "{ex:?}");
+    }
 }

@@ -1,46 +1,32 @@
 # 8.4 Parallel executor for isolates (task T4)
 
-Status: implemented on the native side as `oxiscript-runtime/src/iso_parallel/`; the browser backend is a design only (section 5). Spec basis: `docs/stages/8.4a/async-spec.md` sections 9 (determinism), 10 (isolates, channels, deadlock) and 11 (execution per target).
+Status: implemented as `oxiscript-runtime/src/iso_parallel/` (`ParExecutor`), merged onto the deterministic executor's trait (`iso/executor.rs`, task T3); the browser backend is a design only (section 5). Spec basis: `docs/stages/8.4a/async-spec.md` sections 9 (determinism), 10 (isolates, channels, deadlock) and 11 (execution per target).
 
 ## 1. What it is
 
-An executor that runs the isolates of one network on a pool of OS threads. The model (channels with one sender and one reader, declared capacity, blocking send, close, per-isolate fuel) follows the spec; the language support (`isolate f(...)`, `Network`) does not exist yet, so the executor is written against a small stand-in interface:
+`ParExecutor { threads }` implements `oxiscript_runtime::iso::Executor` and drives the same `Network` as `DetExecutor`. The network owns everything that gives a program its meaning (channels, the choice log, the deadlock decision, the `host:tx` / `host:rx` / `host:iso` ABI); an executor only decides who takes a turn and on which thread. The first version of T4 was written against a stand-in model (own channels, own `Isolate` trait, a made-up wasmi adapter) before the isolate model existed; at the merge that model was deleted, there is one channel implementation in the tree. Selected with `--sched=par` by the embedder (the CLI switch is not wired in this slice).
 
-| Piece | Where | Role |
-|---|---|---|
-| `Isolate` (`step(&mut Ctx) -> Step`) | `iso_parallel/mod.rs` | a resumable body; one call is a turn that ends parked, done, trapped or out of fuel |
-| `Ctx` | same | the channel operations (`send`, `recv`, `close`, `select`, `try_send`), `charge`, the wait recorded for a park |
-| `Network`, `Executor`, `Outcome`, `Stop`, `ChoiceLog` | same | the network description and the result |
-| `exec::Parallel`, `exec::Sequential` | `iso_parallel/exec.rs` | the thread pool, and a single-threaded oracle for tests |
-| `wasmi_iso::WasmiIsolate` | `iso_parallel/wasmi_iso.rs` | an isolate backed by its own wasmi `Store` and a poll-style guest |
+## 2. Concurrency design: barrier rounds
 
-**To be replaced by the deterministic executor's trait at merge:** `Isolate`, `Executor`, `Network`/`ChanSpec`/`IsoSpec`, `Outcome`/`Stop`/`IsolateError` and `ChoiceLog`. The scheduler and the adapter only use those names.
+* One round: `admit()`; the unfinished slots go to a shared cursor; `threads` threads (the caller is one of them) call `Network::turn(slot)` on whatever they pull; join at a barrier.
+* The barrier is the proof the contract demands before `stall()`: no turn is in flight. A round without progress and with an unchanged `epoch()` means every unfinished isolate was turned at the current epoch without effect; only then `stall()` is asked, and the answer is `wait_external` (a timer, a host-held end) or the final verdict. No timeouts decide a deadlock (AS-80).
+* Per-slot serialisation, `Send`/`Sync` and the channel state are the network's business; a `Runtime` moves between threads only between turns.
+* A panic inside a turn is caught (it must not leave the other threads at a barrier), the run ends with the round-limit verdict and the panic is re-raised on the caller's thread.
+* Trade-off: a round waits for its slowest turn, so a long turn of one isolate idles the other threads. That keeps the quiescence argument trivial; a free-running pool with an in-flight counter is possible later without changing the trait.
+* Not in this version: the wall-clock limit of the first T4 draft (the network has per-isolate limits and the embedder's clock handling), and `--sched=par` in `oxi run`.
 
-## 2. Concurrency design
+## 3. Determinism
 
-* **One scheduler mutex** protects the run queue, the state of every isolate, every channel queue, the choice log and the running count. Guest code runs outside the lock.
-* A worker pops a runnable isolate, **takes its body out of the shared state** (so exactly one thread owns it; a wasmi `Store` is `Send` and moves between threads only here), runs one turn, locks again and parks or finishes it.
-* **Park against arrival race:** a park re-checks its wait condition under the same lock that every channel operation and wake-up holds, so a message that arrived between the failed try and the park makes the isolate runnable at once. Spurious wake-ups are allowed; bodies must be idempotent on re-poll (no fuel charged for a poll that only finds the channel still blocked).
-* **Deadlock:** run queue empty and no worker running, evaluated under the lock, with at least one isolate not finished. No timeouts. The report lists every isolate in id order with what it waits for, so it is byte-identical whichever thread noticed it, and (for a Kahn-clean network) identical to the sequential run. The header text is `DEADLOCK_HEADER` (reason code E0880 is registered by the isolate-model task, not here).
-* **Trap / fuel / panic in one isolate:** its ends are closed (its outgoing channels end, its incoming channels refuse further sends); the others continue. A panic in a body is caught and becomes a trap of that isolate. The result is `Err(IsolateError::{Trapped, OutOfFuel, ...})`.
-* **Fuel** is per isolate (`Ctx::charge`); exceeding the budget stops that isolate at a point on its own path, so the fuel figure of a Kahn-clean network is schedule independent. For wasmi isolates the engine fuel of polling turns is also charged (AS-63), so only results and histories are compared there.
-* **Time limit:** the embedder's monotonic `Clock` (the D-50 mechanism of `Runtime`) is checked between turns and every 5 ms while waiting; a body is stopped cooperatively at its next turn boundary (a wasmi guest by its per-turn fuel slice). Time limits are inherently not deterministic.
-* **Shutdown:** `std::thread::scope`; on stop (finish, deadlock, divergence, time limit) all workers are woken and return; unfinished isolates are reported `Cancelled` (or `TimeLimit`).
+For a Kahn-clean network (no `try_send`, no `select` between channels) in which no isolate stops by itself, `ParExecutor` with any thread count gives the same results, per-channel token histories, deadlock verdict and deadlock report byte for byte, and the same choice log, as `DetExecutor` (round robin or shuffled). Global interleavings and engine fuel (AS-63) are not compared.
 
-## 3. Determinism and the choice log
-
-For a network without `select`/`try_send` the following equal the sequential run for any thread count (tests: 1, 2, 4): per-channel token histories, per-isolate results and fuel, the stop reason and the deadlock report. Global interleavings are not compared (and not reproducible).
-
-`select` (first ready arm in arm order) and `try_send` (sent / busy / closed) append `{isolate, per-isolate sequence number, kind, site, chosen}`; the log is sorted by `(isolate, seq)`, which is well defined for a parallel recording. `RunOptions::replay` forces the recorded choices: a `select` waits until the recorded arm is ready, a recorded "busy" is returned without looking at the queue. A choice that can never be honoured (the network reaches quiescence while an isolate waits on a forced choice) ends the run with `Stop::Divergence`, a report and not a trap (AS-61). A kind/site mismatch is reported the same way.
-
-**Finding for AS-58 (stop of one isolate).** When an isolate stops by itself (trap, fuel exhaustion), its own result and fuel and everything downstream of it are schedule independent, but an isolate upstream of it (or a sibling fed by an upstream one) learns of the stop only through a closed channel, and how many messages it sent or processed before that depends on timing. If two isolates of one chain can both stop, even *whether* the upstream one stops by its own fuel or by the closed channel depends on timing. AS-58 should say "for a network in which no isolate stops" (or: the stop of an isolate makes the isolates upstream of it schedule dependent). The stress tests compare the full view for networks without a stop and the downstream view with one stop.
+**Finding for AS-58 (stop of one isolate).** When an isolate stops by itself (trap, fuel exhaustion), its own result and everything downstream of it are schedule independent, but an isolate upstream of it learns of the stop only through a closed channel, and how many messages it sent before that depends on timing. If two isolates of one chain can both stop, even which one stops by itself depends on timing. AS-58 should say "for a network in which no isolate stops" (or: the stop of an isolate makes what is upstream of it schedule dependent). The tests compare leaf stops only (a trapping and a fuel-exhausted child that nothing feeds).
 
 ## 4. Tests
 
-`oxiscript-runtime/tests/iso_parallel.rs`: random Kahn networks (pipelines, split/join diamonds, random capacities) compared sequential vs parallel with 1, 2 and 4 threads; the same with per-isolate fuel budgets; trap and fuel stop in one isolate; panic as trap; deadlock across threads (two isolates waiting on each other while a third pair runs); producer blocked on a full channel; select recording and replay (parallel and sequential); try_send replay; divergence; wall-clock limit; wasmi isolates (producer, doubler, summer as three stores moved between threads), wasmi trap and fuel.
+`oxiscript-runtime/tests/iso_parallel.rs`: guests are the WAT isolates of `tests/iso.rs` plus a relay. Every test runs the network with `DetExecutor` (round robin) as the oracle and compares its signature (results, channel histories, deadlock report, choice log) with `ParExecutor` at 1, 2 and 4 threads (three runs each) and with a shuffled `DetExecutor`: producer/consumer, pipelines through relays, random topologies (several independent pipelines, depth 0 to 3, random capacities and lengths; 6 seeds, `OXI_ISO_STRESS=1` runs 200), implicit close, deadlock beside a healthy pipeline, a trapping and a fuel-exhausted child, `try_send` logging and replay, a pending virtual timer. Run in release with debug assertions:
+`OXI_ISO_STRESS=1 RUSTFLAGS="-C debug-assertions" cargo test --release -p oxiscript-runtime --test iso_parallel`.
 
-Default sizes are small (10 seeds); `OXI_ISO_STRESS=1` runs 400 seeds. Run in release with debug assertions:
-`RUSTFLAGS="-C debug-assertions" cargo test --release -p oxiscript-runtime --test iso_parallel`. `loom` was not used: it would need the scheduler state behind loom's own primitives, which is not cheap.
+Dropped at the merge (they tested the stand-in model, not the executor): select recording and replay on the stand-in's own `select`, the wall-clock limit of the stand-in, the panic-in-a-body test (the real guests cannot be made to panic), and the stand-in wasmi adapter tests. `try_send` replay, trap, fuel and deadlock are covered above on the real model; `select` of the real model is covered by T3's tests.
 
 ## 5. Browser backend (design, not implemented)
 
@@ -57,7 +43,6 @@ Basis: AS-97, AS-94. The browser core is wasmi compiled to wasm32 inside the pag
 
 ## 6. Risky spots for review
 
-* The lock-release window between `take body` and `after_turn`: wakes for a Running isolate are ignored on purpose; `park` re-checks.
-* `Shared::into_outcome_owned` is also what breaks the `Net -> Shared -> Ctx -> Net` `Arc` cycle.
-* Replay of `try_send` with recorded "sent" while the receiver is gone is reported as a divergence and returns "closed".
-* Time limit granularity is one turn.
+* Barrier protocol in `ParExecutor::run`: the stop flag is set by the coordinator before the last `start.wait()`; check that no thread can be left at `end.wait()` after an early return (panic path).
+* A round finishes before `root_finished` is looked at, so isolates after the root in slot order may take one more turn than under `DetExecutor`; harmless for a Kahn-clean network whose root waits for its children, visible for a network where children outlive the root (cancelled by `finish`).
+* AS-58 wording (section 3).
