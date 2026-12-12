@@ -701,6 +701,13 @@ title `tryScope` child with a different error type
 message {detail}
 fix Map the child's error to the scope's error type `E` first (a `switch` on its `Result`); `tryScope` returns the first `Err` unchanged.
 
+code OXS-E0880
+severity error
+phase runtime
+title Deadlock in an isolate network
+message deadlock: every isolate of the network waits and nothing outside can wake it
+fix Start the consumer before awaiting the producer, or read from the channel in the isolate that holds its receiving end; the report lists who waits on what. The check never uses a timeout.
+
 code OXS-E0900
 severity error
 phase parse

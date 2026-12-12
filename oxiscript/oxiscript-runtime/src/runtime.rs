@@ -329,6 +329,8 @@ struct Instance {
     notices: Vec<LimitNotice>,
     poisoned: bool,
     last_fuel_used: u64,
+    /// Sum of `last_fuel_used` over every guest entry of this instance (saturating).
+    total_fuel_used: u64,
     dropped_events: u64,
     /// Host-driven cycle collection state (BL08): checked periodically between
     /// host->guest turns (`call_export`, `tick`, `pump`) so cyclic garbage
@@ -664,6 +666,7 @@ impl Instance {
             notices,
             poisoned: false,
             last_fuel_used: 0,
+            total_fuel_used: 0,
             dropped_events: 0,
             hk: Housekeeping::new(init_pages),
             gc_stats: CollectorStats::default(),
@@ -811,6 +814,7 @@ impl Instance {
         } else {
             wasmi_fuel.saturating_sub(left)
         };
+        self.total_fuel_used = self.total_fuel_used.saturating_add(self.last_fuel_used);
         match r {
             Ok(()) => {
                 if wall_cap > 0 {
@@ -1067,6 +1071,34 @@ impl Runtime {
     /// Fuel the most recent guest entry consumed.
     pub fn last_fuel_used(&self) -> u64 {
         self.inst.last_fuel_used
+    }
+
+    /// Fuel consumed by every guest entry of this instance so far (entries, callbacks, ticks, releases).
+    /// Zero when the host is unmetered.
+    pub fn total_fuel_used(&self) -> u64 {
+        self.inst.total_fuel_used
+    }
+
+    /// A capability has an operation in flight that can complete from outside the guest's own
+    /// network (a timer, a socket, a file, a process): see [`Capability::has_external_pending`].
+    pub fn has_external_pending(&self) -> bool {
+        self.inst
+            .store
+            .data()
+            .caps
+            .iter()
+            .any(|c| c.imp.as_ref().is_some_and(|i| i.has_external_pending()))
+    }
+
+    /// A capability has an operation in flight at all (also channel operations): the instance is not
+    /// idle. See [`Capability::has_network_pending`].
+    pub fn has_network_pending(&self) -> bool {
+        self.inst
+            .store
+            .data()
+            .caps
+            .iter()
+            .any(|c| c.imp.as_ref().is_some_and(|i| i.has_network_pending()))
     }
 
     /// Collector step accounting of the current instance.

@@ -1,0 +1,20 @@
+// Stage 8.4 (isolates and channels): creating channels and starting isolates (spec async-spec.md 10, 13.4).
+// Entries are numbered by the program (`oxi.isolates` section, one export name per line) or by the host.
+// `end`: 0 moves the sending end of the channel into the new isolate, 1 the receiving end.
+// Status codes `>= 16`: 16 Trapped, 17 OutOfFuel, 18 OutOfMemory, 19 TimeLimit, 20 Cancelled (the
+// `IsolateError` values, delivered to `Done` of `start_begin`); for the calls themselves 21 Limit
+// (too many isolates, channels or pending operations), 22 BadEntry.
+interface Iso "host:iso" @1 {
+  handle Chan;
+  handle Op;
+  callback Done(op: Op, status: i32, value: i32);
+
+  fn channel(capacity: i32) -> result<Chan>;
+  // PROPOSED addition (AS-74): a channel that carries exactly `length` items.
+  fn channel_with_length(capacity: i32, length: i32) -> result<Chan>;
+  // Starts a new isolate at `entry` with `arg`, moving one end of `chan` into it.
+  fn start_begin(entry: i32, chan: Chan, end: i32, arg: i32, cb: Done) -> result<Op>;
+  // PROPOSED addition: the same, moving one end of each of two channels (a pipeline stage).
+  fn start2_begin(entry: i32, chan: Chan, end: i32, chan2: Chan, end2: i32, arg: i32, cb: Done) -> result<Op>;
+  fn op_cancel(op: Op) -> result<void>;
+}

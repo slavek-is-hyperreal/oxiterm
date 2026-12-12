@@ -1,0 +1,19 @@
+// Stage 8.4 (isolates and channels): the sending end of one channel (spec async-spec.md 10, 13.4).
+// A capability instance IS one channel end: moving the end into an isolate moves the capability.
+// Status codes `>= 16` (host-defined): 16 Busy (`try_send`: the queue is full, the value stays with the
+// caller), 17 Closed (the receiver is gone or this end was closed), 18 Limit (too many pending
+// operations), 19 Overflow (more items than the declared stream length).
+interface Tx "host:tx" @1 {
+  handle Op;
+  callback Done(op: Op, status: i32, value: i32);
+
+  // Copies `data` (at most HOST_PAYLOAD_MAX bytes) into the channel. The caller keeps no claim on it
+  // after the call (the move; the implementation is a copy, AS-76). `Done` arrives when the item has
+  // entered the queue: with the queue full that is after the receiver made room (backpressure).
+  fn send_begin(data: bytes, cb: Done) -> result<Op>;
+  // Explicit choice (AS-79): sends only if there is room now; otherwise status 16 and nothing is sent.
+  fn try_send(data: bytes) -> result<void>;
+  // Ends the stream (idempotent). Dropping the end closes it as well.
+  fn close() -> result<void>;
+  fn op_cancel(op: Op) -> result<void>;
+}
