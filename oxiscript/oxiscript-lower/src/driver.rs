@@ -12,7 +12,6 @@ use oxiscript_ir::{self as ir, FieldRef, Op, Terminator, Ty as It, TypeRef, Valu
 use oxiscript_syntax::visit::Visitor;
 use oxiscript_syntax::{FileId, ItemKind, MemberKind, Module, PatternKind, Span};
 use std::collections::HashMap;
-use std::fmt::Write as _;
 
 /// Options of the pipeline.
 #[derive(Clone, Debug)]
