@@ -328,7 +328,7 @@ impl<'a> Checker<'a> {
             }
             return;
         };
-        let listed = !local && self.cm == 0 && item.export && self.manifest_isolates.iter().any(|n| *n == f.name.name);
+        let listed = !local && self.cm == 0 && item.export && self.manifest_isolates.contains(&f.name.name);
         if listed && attr.is_none() {
             self.mods[self.cm].out.attrs.entry(item.id).or_default().push(("isolate_entry".to_string(), Vec::new()));
         }

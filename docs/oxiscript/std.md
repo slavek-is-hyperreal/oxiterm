@@ -880,7 +880,17 @@ export async function main(log: Log, iso: Iso, net: Net, timer: Timer, clock: Cl
       let options = defaultOptions();
       options.stopAfter = 100;
       const server = new Server();
-      const r = await serve(net, iso, timer, clock, listener.value, "echo", ignore(), options, server);
+      const r = await serve(
+        net,
+        iso,
+        timer,
+        clock,
+        listener.value,
+        "echo",
+        ignore(),
+        options,
+        server,
+      );
       switch (r.kind) {
         case "ok":
           log.write(2, `served ${r.value}`);
