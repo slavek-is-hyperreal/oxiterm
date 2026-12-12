@@ -61,7 +61,17 @@ function pump(): void {
  */
 export function resolveExe(exe: string): string {
   const enoent = (m: string): NodeJS.ErrnoException => Object.assign(new Error(m), { code: "ENOENT" }) as NodeJS.ErrnoException;
-  if (path.isAbsolute(exe)) return exe;
+  if (path.isAbsolute(exe)) {
+    // check before spawning: writing the buffer to the stdin of a child that never started raises SIGPIPE in the extension host
+    try {
+      if (!fs.statSync(exe).isFile()) throw enoent(`oxiscript.oxiPath "${exe}" is not a file`);
+      fs.accessSync(exe, fs.constants.X_OK);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      throw code ? Object.assign(new Error(`oxiscript.oxiPath "${exe}": ${code}`), { code }) : e;
+    }
+    return exe;
+  }
   if (/[\\/]/.test(exe)) throw enoent(`oxiscript.oxiPath "${exe}" is a relative path; use an absolute path or a bare command name`);
   const names = process.platform === "win32" ? [`${exe}.exe`, exe] : [exe];
   for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
@@ -154,7 +164,7 @@ function warnMissing(e: NodeJS.ErrnoException): void {
   warnedMissing = true;
   void vscode.window
     .showWarningMessage(
-      "OxiScript: the `oxi` command was not found. Install it (cargo install --path oxiscript/oxiscript-cli) or set oxiscript.oxiPath.",
+      `OxiScript: cannot run \`${sanitizeTerminal(config().get<string>("oxiPath", "oxi") || "oxi")}\` (${sanitizeTerminal(e.code ?? e.message)}). Install \`oxi\` (cargo install --path oxiscript/oxiscript-cli) or set oxiscript.oxiPath to its absolute path.`,
       "Open settings",
     )
     .then((choice) => {

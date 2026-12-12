@@ -6,24 +6,44 @@
   "publisher": "oxiterm",
   "license": "MIT",
   "private": true,
-  "engines": { "vscode": "^1.85.0" },
-  "categories": ["Programming Languages", "Linters", "Formatters", "Snippets"],
-  "keywords": ["oxiscript", "oxs", "oxi"],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters",
+    "Snippets"
+  ],
+  "keywords": [
+    "oxiscript",
+    "oxs",
+    "oxi"
+  ],
   "main": "./out/extension.js",
-  "activationEvents": ["onLanguage:oxiscript"],
+  "activationEvents": [
+    "onLanguage:oxiscript"
+  ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
       "description": "oxiscript.oxiPath (the program the extension runs) is only read from user or machine settings, never from the workspace; `oxi` itself is looked up on PATH.",
-      "restrictedConfigurations": ["oxiscript.oxiPath"]
+      "restrictedConfigurations": [
+        "oxiscript.oxiPath"
+      ]
     }
   },
   "contributes": {
     "languages": [
       {
         "id": "oxiscript",
-        "aliases": ["OxiScript", "oxiscript"],
-        "extensions": [".oxs"],
+        "aliases": [
+          "OxiScript",
+          "oxiscript"
+        ],
+        "extensions": [
+          ".oxs"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -32,10 +52,17 @@
         "language": "oxiscript",
         "scopeName": "source.oxiscript",
         "path": "./syntaxes/oxiscript.tmLanguage.json",
-        "embeddedLanguages": { "meta.embedded.expression.oxiscript": "oxiscript" }
+        "embeddedLanguages": {
+          "meta.embedded.expression.oxiscript": "oxiscript"
+        }
       }
     ],
-    "snippets": [{ "language": "oxiscript", "path": "./snippets/oxiscript.json" }],
+    "snippets": [
+      {
+        "language": "oxiscript",
+        "path": "./snippets/oxiscript.json"
+      }
+    ],
     "configurationDefaults": {
       "[oxiscript]": {
         "editor.defaultFormatter": "oxiterm.oxiscript",
@@ -61,7 +88,10 @@
         },
         "oxiscript.check.on": {
           "type": "string",
-          "enum": ["type", "save"],
+          "enum": [
+            "type",
+            "save"
+          ],
           "default": "type",
           "description": "When to run `oxi check`: after typing stops (checks the unsaved buffer) or only when a file is opened or saved."
         },
@@ -80,19 +110,27 @@
       }
     },
     "commands": [
-      { "command": "oxiscript.checkNow", "title": "OxiScript: Check this file now" },
-      { "command": "oxiscript.showOutput", "title": "OxiScript: Show output" }
+      {
+        "command": "oxiscript.checkNow",
+        "title": "OxiScript: Check this file now"
+      },
+      {
+        "command": "oxiscript.showOutput",
+        "title": "OxiScript: Show output"
+      }
     ]
   },
   "scripts": {
     "compile": "tsc -p .",
     "watch": "tsc -p . --watch",
     "test": "npm run compile && node --test test/",
+    "test:integration": "npm run compile && node test-integration/runTest.js",
     "package": "npm run compile && vsce package --no-dependencies --allow-missing-repository --skip-license"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.85.0",
+    "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "^3.0.0",
     "typescript": "^5.6.0",
     "vscode-oniguruma": "^2.0.1",

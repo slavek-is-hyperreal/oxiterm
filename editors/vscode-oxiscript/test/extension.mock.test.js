@@ -153,6 +153,17 @@ test("a missing oxi is reported once, not per save", async () => {
   await new Promise((r) => setTimeout(r, 300));
   assert.strictEqual(state.warnings.length, 1);
   assert.match(state.warnings[0], /oxi/);
+  // the message names the configured path and the reason (found in the real-window check: it used to say only "not found")
+  assert.match(state.warnings[0], /\/nonexistent\/oxi-binary/);
+  assert.match(state.warnings[0], /ENOENT/);
+});
+
+test("resolveExe refuses an absolute path that is missing or not executable (no child, no SIGPIPE)", () => {
+  const { resolveExe } = require("../out/extension.js");
+  assert.throws(() => resolveExe("/nonexistent/oxi-binary"), { code: "ENOENT" });
+  assert.throws(() => resolveExe(__dirname), { code: "ENOENT" }); // a directory
+  assert.throws(() => resolveExe(path.join(__dirname, "sample.oxs")), { code: "EACCES" }); // not executable
+  assert.strictEqual(resolveExe(process.execPath), process.execPath);
 });
 
 // ---- semicolon assistant ----------------------------------------------------------------------
