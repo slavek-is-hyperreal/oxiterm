@@ -3,14 +3,13 @@
 //!
 //! * without timers: `run_json` / `run_wasm` must drive the scheduler, so an `async` main finishes;
 //! * with `host:timer` (granted by the embedder, never by a page): `run_wasm_cfg` with a `TimerControl` pumps
-//!   timers and operations until none is left. The clock here is a `VirtualClock` advanced by a helper thread to the
-//!   next deadline the control reports, so the test is deterministic in virtual time and takes no real time.
+//!   timers and operations until none is left. The clock here is a `VirtualClock` that the host loop jumps to the next
+//!   deadline whenever nothing is ready, so the test is deterministic in virtual time and takes no real time.
 use oxiscript_abi::idl;
 use oxiscript_lower::{compile_source, Options};
 use oxiscript_playground::run::{run_json, run_wasm_cfg, RunConfig, RunReport};
 use oxiscript_runtime::caps::timer::{TimerControl, TimerProvider, VirtualClock};
 use serde_json::Value;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 const YIELD: &str = r#"
@@ -68,22 +67,8 @@ fn timer_run(src: &str) -> (RunReport, u64) {
     let mut cfg = RunConfig::new(50_000_000, oxiscript_abi::target::Target::Server);
     cfg.extra_providers.push(timer);
     cfg.timer_control = Some(ctrl.clone());
-    // the virtual clock only moves when somebody moves it: this thread jumps to the next deadline
-    let stop = Arc::new(AtomicBool::new(false));
-    let driver = {
-        let (stop, clock, ctrl) = (Arc::clone(&stop), clock.clone(), ctrl.clone());
-        std::thread::spawn(move || {
-            while !stop.load(Ordering::SeqCst) {
-                if let Some(d) = ctrl.next_deadline_ms() {
-                    clock.advance_to(d);
-                }
-                std::thread::sleep(std::time::Duration::from_micros(200));
-            }
-        })
-    };
+    // the host loop jumps the virtual clock to the next deadline whenever nothing is ready (`advance_virtual_to`)
     let report = run_wasm_cfg(&wasm, &cfg);
-    stop.store(true, Ordering::SeqCst);
-    driver.join().unwrap();
     (report, clock.now_ms())
 }
 

@@ -865,6 +865,23 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
     /// The `Result<T, i32>` of a completed host operation (owned). `T` arrives in `value`; a `str` / `bytes` result is
     /// pulled with `name_take` (out-buffer protocol).
     fn host_finish(&mut self, h: &HostOp) -> Option<ValueId> {
+        let r = self.host_finish_inner(h);
+        // a completed operation is released exactly once, after its result was read: the host keeps a finished
+        // result (and the table slot) until `op_cancel`, so without this a table of `MAX_ASYNC_OPS` entries fills up.
+        // A begin that failed has no operation (`op == -1`).
+        let none = kint(&mut self.fb, It::I32, -1);
+        let live = self.fb.emit1(Op::Cmp { op: CmpOp::Ne, a: h.op, b: none }, It::Bool);
+        let rel = self.new_block("oprel");
+        let after = self.new_block("opdone");
+        self.fb.term(Terminator::BrIf { cond: live, then: tgt(rel, &[]), els: tgt(after, &[]) });
+        self.start_block(rel);
+        self.fb.emit1(Op::Call { callee: h.cancel_sym.clone(), args: vec![h.hv, h.op] }, It::I32);
+        self.fb.term(Terminator::Br(tgt(after, &[])));
+        self.start_block(after);
+        r
+    }
+
+    fn host_finish_inner(&mut self, h: &HostOp) -> Option<ValueId> {
         let rty = h.rty;
         let st = getf(&mut self.fb, "OpCell", "status", h.cell, It::I32);
         let val = getf(&mut self.fb, "OpCell", "value", h.cell, It::I32);

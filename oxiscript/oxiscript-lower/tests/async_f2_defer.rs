@@ -398,3 +398,120 @@ fn a_labelled_break_runs_the_defers_of_every_block_it_leaves() {
         &["inner 0 end", "inner 1 end", "iteration 0 end", "after"],
     );
 }
+
+#[test]
+fn defer_in_a_switch_case_runs_only_on_the_path_that_registered_it() {
+    log_prog(
+        r#"function f(log: Log, n: i32): i32 {
+  switch (n) {
+    case 1:
+      defer {
+        log.write(2, "case 1 end");
+      }
+      log.write(2, "in case 1");
+    case 2:
+      defer {
+        log.write(2, "case 2 end");
+      }
+      if (n === 2) {
+        log.write(2, "leaving the switch from case 2");
+      }
+    default:
+      log.write(2, "default");
+  }
+  return n;
+}
+export function main(log: Log): void {
+  f(log, 1);
+  f(log, 2);
+  f(log, 3);
+}
+"#,
+        &["in case 1", "case 1 end", "leaving the switch from case 2", "case 2 end", "default"],
+    );
+}
+
+#[test]
+fn defer_in_a_switch_case_in_an_async_function_after_an_await() {
+    async_prog(
+        r#"async function f(log: Log, n: i32): i32 {
+  await pause();
+  switch (n) {
+    case 1:
+      defer {
+        log.write(2, "case 1 end");
+      }
+      await pause();
+      log.write(2, "in case 1");
+    case 2:
+      defer {
+        log.write(2, "case 2 end");
+      }
+      await pause();
+      return 22;
+    default:
+      log.write(2, "default");
+  }
+  return n;
+}
+export async function main(log: Log): void {
+  const a = await f(log, 1);
+  const b = await f(log, 2);
+  const c = await f(log, 3);
+  log.write(2, `${a} ${b} ${c}`);
+}
+"#,
+        &["in case 1", "case 1 end", "case 2 end", "default", "1 22 3"],
+    );
+}
+
+#[test]
+fn defer_in_a_select_arm_body() {
+    async_prog(
+        r#"async function slow(log: Log): i32 {
+  defer {
+    log.write(2, "slow cancelled");
+  }
+  await forever();
+  return 1;
+}
+async function fast(): i32 {
+  await pause();
+  return 7;
+}
+export async function main(log: Log): void {
+  select {
+    case v = await slow(log):
+      defer {
+        log.write(2, "slow arm end");
+      }
+      log.write(2, `slow ${v}`);
+    case v = await fast():
+      defer {
+        log.write(2, "fast arm end");
+      }
+      log.write(2, `fast ${v}`);
+  }
+  log.write(2, "after");
+}
+"#,
+        &["slow cancelled", "fast 7", "fast arm end", "after"],
+    );
+}
+
+#[test]
+fn deinit_of_a_parked_deep_chain_leaves_nothing_behind() {
+    // the instance is closed while 2000 levels are parked on `forever()`: `oxi_sched_deinit` cancels every task,
+    // the segments' cancel closures go through `@async.cancel_task`; the debug runtime reports a leak or a double free
+    let mut p = Prog::from_wasm_limits(
+        compile(&format!(
+            "import {{ Log }} from \"host:log\";\n{YIELD}\nasync function depth(log: Log, n: i32): i32 {{\n  if (n === 0) {{\n    defer {{\n      log.write(2, \"leaf\");\n    }}\n    await forever();\n    return 0;\n  }}\n  return (await depth(log, n - 1)) + 1;\n}}\nexport async function main(log: Log): void {{\n  const d = await depth(log, 2000);\n  log.write(2, `unreachable ${{d}}`);\n}}\n"
+        )),
+        oxiscript_runtime::Limits { fuel_per_call: 20_000_000_000, ..Default::default() },
+    );
+    for _ in 0..400 {
+        p.rt.tick(1_000_000).unwrap();
+    }
+    p.finish();
+    assert_eq!(p.log(), vec!["leaf".to_string()]);
+}

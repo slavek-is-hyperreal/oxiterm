@@ -150,6 +150,19 @@ impl TimerControl {
         next
     }
 
+    /// On a virtual clock: jump to `ms` (never backwards) and return `true`; on the real clock do nothing and
+    /// return `false`. A host loop that has nothing to run calls this instead of sleeping until the next deadline,
+    /// so a run on a `VirtualClock` takes no real time and its order of events is deterministic (8.4 F2).
+    pub fn advance_virtual_to(&self, ms: u64) -> bool {
+        match &self.clock {
+            TimerClock::Virtual(vc) => {
+                vc.advance_to(ms);
+                true
+            }
+            TimerClock::Real(_) => false,
+        }
+    }
+
     pub fn has_due(&self) -> bool {
         let now = self.now_ms();
         let polled_due = self.shared.lock().unwrap().gauges.iter().any(|g| g.ready() > 0);

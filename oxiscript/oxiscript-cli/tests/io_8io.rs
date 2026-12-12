@@ -457,3 +457,39 @@ export function main(log: Log, timer: Timer): void {
     let zero = oxi(&["run", "main.oxs", "--wall-limit", "0"], &w);
     assert_ne!(zero.status.code(), Some(0), "{}", text(&zero));
 }
+
+/// Step F2: a completed awaited host operation is released with `op_cancel` after its result was read. The host keeps
+/// a finished result (and its slot of the 32-entry operation table) until then, so 100 sequential awaited reads only
+/// succeed when the lowering releases every one of them.
+#[test]
+fn many_sequential_awaited_reads_release_their_operations() {
+    let src = r#"import { Log } from "host:log";
+import { Fs } from "host:fs";
+
+async function work(log: Log, fs: Fs): Result<i32, i32> {
+  const dir = fs.root(0)?;
+  fs.write_file(dir, "n.txt", "hello".bytes())?;
+  let total = 0;
+  for (const i of range(0, 100)) {
+    const s = await fs.read_str_async(dir, "n.txt", 0, 100)?;
+    const b = await fs.read_async(dir, "n.txt", 0, 100)?;
+    total = total + s.byteLength + b.length;
+  }
+  return Ok(total);
+}
+
+export async function main(log: Log, fs: Fs): void {
+  const r = await work(log, fs);
+  switch (r.kind) {
+    case "ok":
+      log.write(2, `total ${r.value}`);
+    case "err":
+      log.write(4, `failed ${r.error}`);
+  }
+}
+"#;
+    let w = world("many-reads", src);
+    let o = oxi(&["run", "main.oxs", "--allow-fs=grant"], &w);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_eq!(stdout(&o), "total 1000\n", "{}", text(&o));
+}

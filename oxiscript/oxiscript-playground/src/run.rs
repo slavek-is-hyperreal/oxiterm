@@ -69,6 +69,7 @@ pub type NoticeFn = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 /// How a host runs a module (stage 8.Lim). `RunConfig::new` is the playground: no clock, the
 /// budget `fuel` is also the maximum a program may request, unlimited fuel is never allowed.
 #[derive(Clone)]
+#[allow(clippy::struct_excessive_bools)] // independent operator switches, set one by one
 pub struct RunConfig {
     /// Fuel per guest call, and the maximum a program may ask for.
     pub fuel: u64,
@@ -98,6 +99,10 @@ pub struct RunConfig {
     pub extra_providers: Vec<Arc<dyn CapabilityProvider>>,
     /// Real-clock `host:timer@1` control for `oxi run` (`None` in the playground).
     pub timer_control: Option<oxiscript_runtime::caps::timer::TimerControl>,
+    /// Run the scheduler of an `async` program after `main` when there is no `timer_control` (the playground has no
+    /// timers; `run_json` sets it for a program that uses `async`). Off: nothing ticks, a task that did not finish
+    /// in the first scheduler turn of `main` never runs.
+    pub drain_scheduler: bool,
     /// Maximum `.wasm` size in bytes (`None` = no limit). `RunConfig::new` defaults to the
     /// playground's 8 MiB ceiling (`Some(DEFAULT_MAX_MODULE_BYTES)`) or whatever
     /// [`crate::configure_max_module_bytes`] set; `oxi run` defaults to `None`.
@@ -121,6 +126,7 @@ impl RunConfig {
             on_notice: None,
             extra_providers: Vec::new(),
             timer_control: None,
+            drain_scheduler: false,
             max_module_bytes: crate::default_max_module_bytes(),
             module_limit_hint: Some(
                 "rejected by the OxiScript playground; raise or disable via `RunConfig::max_module_bytes` or `configure_max_module_bytes`".to_string(),
@@ -336,7 +342,7 @@ impl CanvasSession {
                 let mut sess = CanvasSession { rt: Some(rt), canvas, sink, notices, reported: 0, fuel_used: used, stop: None };
                 // an `async` program leaves tasks behind `main` (one scheduler turn runs at most 64 polls): without
                 // a timer loop (`run_wasm_cfg_canvas` drives one when `timer_control` is set) run them here
-                if cfg.timer_control.is_none() {
+                if cfg.drain_scheduler && cfg.timer_control.is_none() {
                     sess.drain_scheduler(cfg.fuel);
                 }
                 Ok(sess)
@@ -502,6 +508,10 @@ impl CanvasSession {
                             match next_ms {
                                 None => break,
                                 Some(target_ms) => {
+                                    // a virtual clock (tests, replay) jumps to the deadline instead of waiting for it
+                                    if ctrl.advance_virtual_to(target_ms) {
+                                        continue;
+                                    }
                                     let now_inst = std::time::Instant::now();
                                     if wall_deadline.is_some_and(|d| now_inst >= d) {
                                         self.stop = Some(StopReason {
@@ -636,7 +646,9 @@ pub fn run_json(src: &str, fuel: u64) -> String {
         Ok(w) => w,
         Err(j) => return j,
     };
-    let r = run_wasm(&wasm, fuel);
+    let mut cfg = RunConfig::new(fuel, PLAYGROUND_TARGET);
+    cfg.drain_scheduler = oxiscript_syntax::uses_async(&oxiscript_syntax::parse_module(src).0);
+    let r = run_wasm_cfg(&wasm, &cfg);
     // A module without `export function main` compiles and "runs", but nothing is called: say so
     // instead of reporting an empty, successful run, and list what the module exports.
     let (has_main, exported) = exports_of(src);
