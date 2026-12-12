@@ -71,21 +71,12 @@ if [ "$LEVEL" != quick ]; then
     -- --ignored fuzz_long_seeded
   step parser-roundtrip-oracle env BA_SEED="$SEED" BA_ITERS=3000 BA_NOCOMMENTS=1 BA_NOIMPORT=1 \
     cargo test --release -p oxiscript-syntax --test bad_actor_8p_gen -- --ignored structured_roundtrip
-  # Known-red oracles (open findings, tracked; reported, not counted as gate failures):
-  #   structured_roundtrip WITH comments/imports -> 8.P formatter findings F1/F2/F4 (comments)
-  #   fixit_sweep -> 8.P finding X1 (E0006 no-op fix)
-  # Only once per gate: in a split CI run (OXI_GATE_ONLY) only the part with parser-roundtrip-oracle.
-  KNOWN=("structured_roundtrip:BA_SEED=$SEED BA_ITERS=1500" "fixit_sweep:BA_SEED=$SEED BA_ITERS=1500")
-  if [ -n "${OXI_GATE_ONLY:-}" ] && ! [[ parser-roundtrip-oracle =~ ^(${OXI_GATE_ONLY})$ ]]; then KNOWN=(); fi
-  for o in "${KNOWN[@]}"; do
-    name="${o%%:*}"; envs="${o#*:}"
-    if env $envs cargo test --release -p oxiscript-syntax --test bad_actor_8p_gen -- --ignored --exact "$name" \
-        > "$TMPDIR/gate-known-$name.log" 2>&1; then
-      echo "note  known-red oracle $name now PASSES: promote it into the gate"
-    else
-      echo "known $name still red (open 8.P finding) -> $TMPDIR/gate-known-$name.log"
-    fi
-  done
+  # Formerly known-red oracles (8.P findings F1/F2/F4 comments, X1 E0006 no-op fix),
+  # green since the 8.4 wave: now ordinary gate steps.
+  step parser-roundtrip-full env BA_SEED="$SEED" BA_ITERS=1500 \
+    cargo test --release -p oxiscript-syntax --test bad_actor_8p_gen -- --ignored --exact structured_roundtrip
+  step fixit-sweep-oracle env BA_SEED="$SEED" BA_ITERS=1500 \
+    cargo test --release -p oxiscript-syntax --test bad_actor_8p_gen -- --ignored --exact fixit_sweep
 fi
 
 if [ "$LEVEL" = nightly ] && [ "${OXI_NIGHTLY_IGNORED:-0}" = 1 ]; then
