@@ -1522,8 +1522,10 @@ interface Q "host:q" @1 {
         let iso = &parse(ISO_IDL).unwrap()[0];
         let sup = iso.asyncs.iter().find(|a| a.name == "start_supervised").unwrap();
         assert_eq!(sup.error.as_deref(), Some("IsolateFailed"));
-        // the plain starts keep the `i32` status as their error
-        assert!(iso.asyncs.iter().filter(|a| a.name != "start_supervised").all(|a| a.error.is_none()));
+        // the connection start is supervised too (H1): same typed failure; the plain starts keep the `i32` status
+        let conn = iso.asyncs.iter().find(|a| a.name == "start_conn_supervised").unwrap();
+        assert_eq!(conn.error.as_deref(), Some("IsolateFailed"));
+        assert!(iso.asyncs.iter().filter(|a| a.name != "start_supervised" && a.name != "start_conn_supervised").all(|a| a.error.is_none()));
         let reason = &iso.enums.iter().find(|e| e.name == "FailureReason").unwrap().members;
         // the values are the status codes; the last member is the catch-all
         assert_eq!(reason[..5], [("Trapped".to_string(), 16), ("OutOfFuel".to_string(), 17), ("OutOfMemory".to_string(), 18), ("TimeLimit".to_string(), 19), ("Cancelled".to_string(), 20)]);
