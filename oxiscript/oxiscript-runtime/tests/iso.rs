@@ -343,7 +343,7 @@ fn a_stopped_supervised_child_is_an_error_for_the_parent_never_a_trap() {
 "#;
     let o = run_with(
         cfg(vec![def("trapper", trapper, Some("boom")), spin_def]),
-        root_def(root(init, "(i32.add (global.get $p_st) (i32.shl (global.get $c_st) (i32.const 8)))")),
+        root_def(root(init, "(i32.add (i32.and (global.get $p_st) (i32.const 255)) (i32.shl (i32.and (global.get $c_st) (i32.const 255)) (i32.const 8)))")),
         SchedOrder::RoundRobin,
     );
     assert_eq!(o.stop, StopReason::Completed, "{:?}", o.notes);
@@ -606,4 +606,57 @@ fn a_time_limit_of_the_network_ends_the_run_with_its_own_stop() {
         assert!(why.contains(if name == "wall" { "--wall-limit" } else { "--time-limit" }), "{why}");
         assert_eq!(o.code(), Some("OXS-E0424"));
     }
+}
+
+
+/// A consumer that takes every item with a 4-byte buffer first (the host answers "buffer too small" with the
+/// needed length) and then with a 64-byte one, the way the lowering of `await rx.recv_async()` does (it starts
+/// with a small buffer and repeats the call). Result: the sum of the first bytes, plus `1 << 16` for every
+/// first attempt that answered "too small" with length 16, plus `1 << 24` if a retry ever failed.
+fn retry_consumer() -> Vec<u8> {
+    Fixture::new(&[RX])
+        .imports(r#"
+(import "host:rx@1" "recv_begin" (func $rx_recv (param i32 i32) (result i32 i32)))
+(import "host:rx@1" "recv_take" (func $rx_take (param i32 i32 i32 i32) (result i32 i32)))
+"#)
+        .body(
+            r#"
+(global $sum (mut i32) (i32.const 0))
+(global $small (mut i32) (i32.const 0))
+(global $bad (mut i32) (i32.const 0))
+(func $recv (local $st i32) (local $op i32)
+  (call $rx_recv (global.get $cap0) (i32.const 2))
+  (local.set $op) (local.set $st))
+(func (export "consumer") (param i32) (call $recv))
+(func (export "cb:host:rx@1.Rx.Done") (param $cl i32) (param $op i32) (param $st i32) (param $v i32)
+  (local $s i32) (local $len i32)
+  (if (i32.ne (local.get $st) (i32.const 0)) (then (return)))
+  (if (i32.lt_s (local.get $v) (i32.const 0)) (then (return)))
+  (call $rx_take (global.get $cap0) (local.get $op) (i32.const 8192) (i32.const 4))
+  (local.set $len) (local.set $s)
+  (if (i32.and (i32.ne (local.get $s) (i32.const 0)) (i32.eq (local.get $len) (i32.const 16)))
+    (then (global.set $small (i32.add (global.get $small) (i32.const 1)))))
+  (call $rx_take (global.get $cap0) (local.get $op) (i32.const 8192) (i32.const 64))
+  (local.set $len) (local.set $s)
+  (if (i32.or (i32.ne (local.get $s) (i32.const 0)) (i32.ne (local.get $len) (i32.const 16)))
+    (then (global.set $bad (i32.const 1)) (return)))
+  (global.set $sum (i32.add (global.get $sum) (i32.load8_u (i32.const 8192))))
+  (call $recv))
+(func (export "iso_result") (result i32)
+  (i32.add (global.get $sum) (i32.add (i32.shl (global.get $small) (i32.const 8)) (i32.shl (global.get $bad) (i32.const 24)))))
+"#,
+        )
+        .bytes()
+}
+
+#[test]
+fn recv_take_can_be_repeated_with_a_bigger_buffer_without_losing_the_item() {
+    let o = run_with(
+        cfg(vec![def("producer", producer(), Some("producer")), def("consumer", retry_consumer(), Some("consumer"))]),
+        root_def(root(PRODUCER_CONSUMER.replace("(i32.const 100)", "(i32.const 5)").as_str(), "(global.get $c_v)")),
+        SchedOrder::RoundRobin,
+    );
+    assert_eq!(o.stop, StopReason::Completed, "{:?}", o.notes);
+    // five items 0..4: sum 10; all five first attempts were "too small" with length 16; no retry failed
+    assert_eq!(o.root, Ok(10 + (5 << 8)), "{o:?}");
 }

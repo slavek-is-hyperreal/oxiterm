@@ -229,6 +229,10 @@ impl FsCap {
 }
 
 impl Capability for FsCap {
+    fn has_external_pending(&self) -> bool {
+        self.aops.undelivered()
+    }
+
     fn begin_turn(&mut self) {
         self.ops = 0;
         self.bytes = 0;

@@ -9,6 +9,9 @@ Owner decisions D-63 (1), D-64 (servers, first part). Code: `oxiscript-runtime/s
 * `rx.recv_async()` is `Result<bytes, i32>`. The end of the stream is `Err(20)` (`RX_END`): the receive completes with `status 0, value -1`, the host retires the operation, and `recv_take` of a retired receive answers 20 (before, a lowered `await rx.recv_async()` at the end of a stream would have got `Denied`). `Err(19)` (`RX_CLOSED`) means the sending isolate stopped without closing its end; `Err(16)` is a declared-length stream cut short. The older name `take` of hand-written modules is unchanged.
 * `oxi check` knows `host:iso`, `host:tx`, `host:rx` (`project.rs` `builtin_hosts`); the playground's `host_interfaces()` does not, so `import ... from "host:iso"` is an unknown module there.
 
+* `recv_take` is repeatable (the lowering starts with a 64-byte out-buffer and repeats the call when the item is bigger): the capability keeps the last four taken items for the retry (`RETRY_ITEMS`), so no item is lost and no completed receive stays in the op table. Test `recv_take_can_be_repeated_with_a_bigger_buffer_without_losing_the_item`. The legacy `take` is still destructive.
+* The `host:net`, `host:proc` and `host:fs` capabilities now answer `has_external_pending` (`Ops::undelivered`): before, a network root parked in `accept_async` (or waiting for a child process) was counted idle and finished silently, because only the single-run loop looked at the operation gauges. Tests: `iso_f3.rs::a_network_root_parked_in_an_accept_gets_its_timeout_not_a_silent_exit` (and the timer one).
+
 ## 2. D-63 kill switch
 
 When an isolate stops by itself (trap, out of fuel, out of memory, time limit; not a cancel) and was not started supervised, the whole network stops: `StopReason::IsolateFailed`, code `OXS-E0889`, `Outcome::root` is `Err(reason)`, and the report text names the isolate path, its name and the reason (first line of the engine's message), with no fuel or time numbers.
@@ -52,5 +55,7 @@ Missing, exactly:
 * The packed failure id in the start status (`caps.rs` `take_events`): 20 bits, wraps; reasons live in the low 8 bits.
 * `ParExecutor::run` shutdown protocol (`in_round`), and the claim that every coordinator panic is caught.
 * `DetExecutor` now finishes the round before looking at `root_finished` (behaviour change: children of the root's round take their turn).
+* `RxCap::taken` / `ended` (bounded rings), `Ops::undelivered` in `oxiscript-runtime/src/caps/asyncop.rs` and the three `has_external_pending` in `oxiscript-hostio`.
+* A completed awaited host operation is never `op_cancel`led by the lowering (`host_await` only releases the cell), so an `Ops` table that holds a pulled result until `op_cancel` (fs `read_take`) fills up after `MAX_ASYNC_OPS` awaited reads: a lowering follow-up for the async owner, not changed here.
 * `limit_hit`: sums the time of turns over all isolates; with 4 threads that is up to 4x wall time.
 * `TxCap::drop` scans `isolates` for the owner path (linear in the number of isolates, at most `max_isolates` = 64).

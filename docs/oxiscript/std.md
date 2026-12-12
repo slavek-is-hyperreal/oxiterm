@@ -809,9 +809,9 @@ A supervised start that fails answers `Err(status)`: the low 8 bits of `status` 
 
   * `failureOf(status: i32): IsolateFailed` — splits the status into `reason: StopReason` (`Trapped`, `OutOfFuel`, `OutOfMemory`, `TimeLimit`, `Cancelled`, `Unknown`) and `id: i32`; `reasonName(reason): string` is its wording.
   * `restart(maxRestarts: i32, windowMs: i64): Supervisor` — restart on a failure, at most `maxRestarts` times in any window of `windowMs` milliseconds, then escalate (a program that cannot stay up stops, loudly, instead of restarting for ever). `ignore(): Supervisor` — log and forget. `escalate(): Supervisor` — pass the failure up.
-  * `Supervisor.decide(now: i64): Decision` — `{ kind: "restart" }`, `{ kind: "ignore" }` or `{ kind: "escalate" }`; `restartsInWindow(now)` counts the restarts inside the window.
+  * The `Supervisor` methods: `decide` (argument `now: i64`, result `Decision`: `{ kind: "restart" }`, `{ kind: "ignore" }` or `{ kind: "escalate" }`) and `restartsInWindow` (the restarts inside the window ending at `now`).
 
-Not here yet: `serve(listener, handler, limits)` and `iso.spawnSupervised(entry, conn)` (a connection cannot be moved into another isolate yet), `drain(timeout)`.
+Not here yet: `serve` (the accept-per-connection loop), `iso.spawnSupervised` (a connection cannot be moved into another isolate yet) and `drain`.
 
 ```oxs
 import { failureOf, reasonName, restart, Decision } from "std/supervise";

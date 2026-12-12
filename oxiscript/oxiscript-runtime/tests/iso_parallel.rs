@@ -466,7 +466,7 @@ fn a_stopped_supervised_child_is_an_error_for_the_parent_on_every_executor() {
         spin_def.limits = Limits { fuel_per_call: 5_000, ..Limits::default() };
         run_with(
             cfg(vec![def("trapper", trapper.clone(), Some("boom")), spin_def]),
-            root_def(root(init, "(i32.add (global.get $p_st) (i32.shl (global.get $c_st) (i32.const 8)))")),
+            root_def(root(init, "(i32.add (i32.and (global.get $p_st) (i32.const 255)) (i32.shl (i32.and (global.get $c_st) (i32.const 255)) (i32.const 8)))")),
             ex,
         )
     });
@@ -761,6 +761,8 @@ impl CapabilityProvider for Boom {
 /// (called inside a turn, with the isolate's lock held, so the lock is poisoned for `finish`).
 struct BoomExternal {
     in_turn: bool,
+    /// Panics in `pending()` (called by `stall`) instead of in `advance`.
+    in_stall: bool,
 }
 
 impl External for BoomExternal {
@@ -769,6 +771,7 @@ impl External for BoomExternal {
         0
     }
     fn pending(&self) -> bool {
+        assert!(!self.in_stall, "injected panic in stall");
         true
     }
     fn advance(&self, _wake: Option<i64>) {
@@ -800,11 +803,11 @@ fn boom_net(ex: Ex, mode: &str) -> Outcome {
     let mut c = cfg(vec![]);
     match mode {
         "admit" => sl.providers = vec![Arc::new(Boom::new()) as Arc<dyn CapabilityProvider>],
-        "turn" => c.external = Arc::new(BoomExternal { in_turn: true }),
+        "turn" => c.external = Arc::new(BoomExternal { in_turn: true, in_stall: false }),
         _ => {
             let clock = VirtualClock::new(0);
             sl.providers = vec![Arc::new(TimerProvider::virtual_clock(clock)) as Arc<dyn CapabilityProvider>];
-            c.external = Arc::new(BoomExternal { in_turn: false });
+            c.external = Arc::new(BoomExternal { in_turn: false, in_stall: mode == "stall" });
         }
     }
     c.entries = vec![sl, def("consumer", consumer(), Some("consumer"))];
@@ -813,7 +816,7 @@ fn boom_net(ex: Ex, mode: &str) -> Outcome {
 
 #[test]
 fn a_panic_in_the_coordinator_or_in_a_turn_ends_the_run_instead_of_hanging_the_workers() {
-    for mode in ["admit", "turn", "external"] {
+    for mode in ["admit", "turn", "stall", "external"] {
         for ex in [Ex::Par(1), Ex::Par(2), Ex::Par(4)] {
             assert!(panics_without_hanging(&format!("{mode} {ex:?}"), move || boom_net(ex, mode)), "{mode} {ex:?}: the panic must reach the caller");
         }

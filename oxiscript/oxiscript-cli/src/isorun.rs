@@ -100,7 +100,7 @@ pub fn collect(wasm: &[u8], cfg: &RunConfig, a: &NetArgs) -> Collected {
     let fail = |code: i32, msg: String| Collected { code, log: Vec::new(), dropped: 0, err: vec![msg], outcome: None };
     let replay = match &a.replay {
         None => None,
-        Some(p) => match std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|t| ChoiceLog::parse(&t).map_err(|e| e.to_string())) {
+        Some(p) => match std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|t| ChoiceLog::parse(&t)) {
             Ok(l) => Some(l),
             Err(e) => return fail(crate::check::EXIT_FATAL, format!("error: --replay {}: {}", sanitize_terminal(&p.display().to_string()), sanitize_terminal(&e))),
         },
@@ -181,15 +181,15 @@ fn render(o: &Outcome, a: &NetArgs) -> (i32, Vec<String>) {
     let code = match &o.stop {
         StopReason::Completed => 0,
         StopReason::IsolateFailed(f) => {
-            out.extend(f.text.lines().map(|l| sanitize_terminal(l).to_string()));
-            if a.needs.iter().any(|n| n == "host:net@1") {
+            out.extend(f.text.lines().map(sanitize_terminal));
+            if f.isolate != "0" && a.needs.iter().any(|n| n == "host:net@1") {
                 // D-64 (4): the usual way to meet this is a server that handles every client in one isolate
                 out.push("hint: this isolate stopped the whole program; use `start_supervised_async` (iso.spawnSupervised) for one isolate per connection, so that one bad client does not stop the server".to_string());
             }
             EXIT_TRAP
         }
         StopReason::Deadlock(d) => {
-            out.extend(d.text.lines().map(|l| sanitize_terminal(l).to_string()));
+            out.extend(d.text.lines().map(sanitize_terminal));
             EXIT_TRAP
         }
         StopReason::TimeLimit(why) => {

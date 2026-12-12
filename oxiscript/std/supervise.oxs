@@ -3,7 +3,7 @@
 // decode the failure, and decide between restarting, ignoring and escalating. Pure policy: no host
 // interface, no clock (the caller passes the time), so the same rules run on every target.
 //
-// A supervised start (`host:iso`) that stops answers `Err(status)`: the low 8 bits are the reason (16 trapped,
+// A supervised start (the isolate capability) that stops answers `Err(status)`: the low 8 bits are the reason (16 trapped,
 // 17 out of fuel, 18 out of memory, 19 time limit, 20 cancelled), the next 20 bits are the id of the failure report
 // (`iso.failure_isolate(id)`, `iso.failure_report(id)`). `failureOf` splits them.
 //

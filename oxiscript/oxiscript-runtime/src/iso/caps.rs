@@ -324,14 +324,27 @@ impl CapabilityProvider for RxProvider {
             shared: Arc::clone(&self.shared),
             chan: self.chan,
             ops: Ops::new(self.shared.cfg.max_pending_ops, ctx.seed ^ 0x7278),
+            taken: VecDeque::new(),
+            ended: VecDeque::new(),
         })
     }
 }
+
+/// Items `recv_take` handed out stay available this long for the out-buffer retry (the call is repeated
+/// with a bigger buffer when the first one was too small, abi.md out-buffer protocol); the two calls are
+/// back to back in the guest, so a handful is plenty and the memory is bounded by this many payloads.
+const RETRY_ITEMS: usize = 4;
+/// Receives that ended the stream (no item) remembered so `recv_take` can answer End.
+const ENDED_OPS: usize = 256;
 
 struct RxCap {
     shared: Arc<NetShared>,
     chan: Option<usize>,
     ops: Ops,
+    /// The last items given out by `recv_take`, for the retry.
+    taken: VecDeque<(u32, Vec<u8>)>,
+    /// Handles of receives that completed with end of stream, error or no item.
+    ended: VecDeque<u32>,
 }
 
 impl Drop for RxCap {
@@ -374,8 +387,14 @@ impl Capability for RxCap {
                     // `recv_take` of a receive that ended the stream (`Done` value -1): the op was
                     // retired at delivery, there is no item; say so instead of `Denied` so that
                     // `await rx.recv_async()` ends a consumer loop cleanly.
-                    if func.name == "recv_take" && self.ops.finished.contains(&h) {
-                        return Err(HostError::Status(RX_END));
+                    if func.name == "recv_take" {
+                        // the out-buffer retry of an item that was just taken (the first buffer was too small)
+                        if let Some((_, d)) = self.taken.iter().find(|(k, _)| *k == h) {
+                            return Ok(Some(Value::Bytes(d.clone())));
+                        }
+                        if self.ended.contains(&h) {
+                            return Err(HostError::Status(RX_END));
+                        }
                     }
                     return Err(HostError::Denied);
                 };
@@ -388,7 +407,15 @@ impl Capability for RxCap {
                 drop(st);
                 self.ops.retire(h);
                 match data {
-                    Some(d) => Ok(Some(Value::Bytes(d))),
+                    Some(d) => {
+                        if func.name == "recv_take" {
+                            if self.taken.len() >= RETRY_ITEMS {
+                                self.taken.pop_front();
+                            }
+                            self.taken.push_back((h, d.clone()));
+                        }
+                        Ok(Some(Value::Bytes(d)))
+                    }
                     // End of stream or truncation: there is no item to take.
                     None => Err(HostError::Status(RX_NOT_READY)),
                 }
@@ -454,6 +481,10 @@ impl Capability for RxCap {
             op.closure = u32::MAX;
         } else {
             self.ops.retire(h);
+            if self.ended.len() >= ENDED_OPS {
+                self.ended.pop_front();
+            }
+            self.ended.push_back(h);
         }
         true
     }

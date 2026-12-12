@@ -464,18 +464,39 @@ pub enum Stall {
     TimeLimit(String),
 }
 
+/// What `finish` collects about one slot besides its result.
+struct Counters {
+    fuel: u64,
+    detail: Option<String>,
+    peak_pages: usize,
+    turns: u64,
+    time_us: u64,
+}
+
 /// The text of the kill switch's report (D-63). It names the isolate and the reason and nothing that
 /// depends on the schedule (no fuel counters, no times).
 fn failure_report(f: &Failure) -> IsolateFailure {
     use std::fmt::Write as _;
-    let who = if f.name.is_empty() { format!("isolate #{}", f.path) } else { format!("isolate #{} ({})", f.path, f.name) };
+    let root = f.path == IsoPath::root();
+    let who = if root {
+        "the root isolate (the program's `main`)".to_string()
+    } else if f.name.is_empty() {
+        format!("isolate #{}", f.path)
+    } else {
+        format!("isolate #{} ({})", f.path, f.name)
+    };
     let mut text = String::new();
     let _ = writeln!(text, "error[{CODE_ISOLATE_FAILED}]: {who} stopped ({}) and with it the whole network", f.error.name());
     if let Some(d) = &f.detail {
         let _ = writeln!(text, "  reason: {}", d.lines().next().unwrap_or(""));
     }
-    let _ = writeln!(text, "  every other isolate was stopped; what was already sent outside the network (files, sockets) is not undone");
-    let _ = write!(text, "  help: an isolate started with `supervised` (`start_supervised_async`) does not stop the network: its parent gets an error and goes on");
+    if root {
+        // `main` cannot be supervised: it is the program itself, there is no parent to take the error
+        let _ = write!(text, "  every isolate it started was stopped; what was already sent outside the network (files, sockets) is not undone");
+    } else {
+        let _ = writeln!(text, "  every other isolate was stopped; what was already sent outside the network (files, sockets) is not undone");
+        let _ = write!(text, "  help: an isolate started with `supervised` (`start_supervised_async`) does not stop the network: its parent gets an error and goes on");
+    }
     IsolateFailure { text, isolate: f.path.to_string(), name: f.name.clone(), reason: f.error, detail: f.detail.clone() }
 }
 
@@ -929,13 +950,6 @@ impl Network {
         }
         let mut isolates = Vec::new();
         let mut root = Err(IsolateError::Cancelled);
-        struct Counters {
-            fuel: u64,
-            detail: Option<String>,
-            peak_pages: usize,
-            turns: u64,
-            time_us: u64,
-        }
         let mut by_meta: HashMap<usize, Counters> = HashMap::new();
         for s in &slots {
             let g = lock_slot(&s.inner);

@@ -163,3 +163,75 @@ export function main(log: Log): void {
     // two restarts fit in the 1000 ms window, the third escalates, after the window has passed one restarts again
     assert_eq!(out.lines().collect::<Vec<_>>(), ["trapped #3", "restart", "restart", "escalate", "restart", "ignore", "escalate"], "{out}");
 }
+
+#[test]
+fn a_network_root_that_waits_for_a_timer_is_not_finished_early_nor_a_deadlock() {
+    let d = tmp("timer");
+    let src = r#"import { Log } from "host:log";
+import { Iso } from "host:iso";
+import { Timer } from "host:timer";
+
+async function go(log: Log, t: Timer): Result<i32, i32> {
+  log.write(2, "before");
+  await t.sleep_async(120)?;
+  log.write(2, "after");
+  return Ok(1);
+}
+
+export async function main(log: Log, iso: Iso, t: Timer): void {
+  const r = await go(log, t);
+  switch (r.kind) {
+    case "ok":
+      log.write(2, "ok");
+    case "err":
+      log.write(2, `err ${r.error}`);
+  }
+}
+"#;
+    std::fs::write(d.join("main.oxs"), src).unwrap();
+    for sched in ["det", "par:2"] {
+        let o = oxi(&["run", "main.oxs", "--sched", sched], &d);
+        let (out, err) = text(&o);
+        assert_eq!(o.status.code(), Some(0), "{sched}: {err}");
+        assert_eq!(out.lines().collect::<Vec<_>>(), ["before", "after", "ok"], "{sched}: {err}");
+    }
+}
+
+#[test]
+fn a_network_root_parked_in_an_accept_gets_its_timeout_not_a_silent_exit() {
+    // regression: the net/proc/fs capabilities did not report their operations as pending, so the root was
+    // finished while it waited (no output at all, exit 0)
+    let d = tmp("accept");
+    let src = r#"import { Log } from "host:log";
+import { Iso } from "host:iso";
+import { Net } from "host:net";
+
+async function go(log: Log, net: Net): Result<i32, i32> {
+  const l = net.listen(0)?;
+  const c = await net.accept_async(l, 200);
+  switch (c.kind) {
+    case "ok":
+      log.write(2, "accepted");
+    case "err":
+      log.write(2, `accept status ${c.error}`);
+  }
+  return Ok(1);
+}
+
+export async function main(log: Log, iso: Iso, net: Net): void {
+  const r = await go(log, net);
+  switch (r.kind) {
+    case "ok":
+      log.write(2, "ok");
+    case "err":
+      log.write(2, `err ${r.error}`);
+  }
+}
+"#;
+    std::fs::write(d.join("main.oxs"), src).unwrap();
+    // an unlikely fixed port on loopback: the test only needs the grant, nobody connects
+    let o = oxi(&["run", "main.oxs", "--allow-listen", "127.0.0.1:18461"], &d);
+    let (out, err) = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{err}");
+    assert_eq!(out.lines().collect::<Vec<_>>(), ["accept status 18", "ok"], "{err}");
+}
