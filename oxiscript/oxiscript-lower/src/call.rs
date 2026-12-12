@@ -601,6 +601,9 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 ArrowBody::Expr(x) => sc.visit_expr(x),
                 ArrowBody::Block(b) => sc.visit_block(b),
             });
+            if let ArrowBody::Block(b) = &a.body {
+                cx.collect_defer_cells(b);
+            }
             for (pi, p) in a.params.iter().enumerate() {
                 let Some(&l) = cx.mi().binding_local.get(&p.name.id) else { continue };
                 if let Some(it) = cx.repr(ptys[pi]) {

@@ -172,6 +172,8 @@ pub fn run_wasm_on(wasm: &[u8], fuel: u64, max_target: Target) -> RunReport {
 
 /// Canvas size of a playground or `oxi run` program (`host:canvas@1`).
 pub const DEFAULT_CANVAS: (u32, u32) = oxiscript_canvas::DEFAULT_SIZE;
+/// Most scheduler turns the playground runs after `main` (each turn polls at most 64 tasks).
+const MAX_SCHEDULER_TURNS: u32 = 100_000;
 /// Most frames one `oxi run --frames` may ask for.
 pub const MAX_RUN_FRAMES: u32 = 100_000;
 
@@ -331,7 +333,13 @@ impl CanvasSession {
         match host.instantiate(wasm, Grants::all()) {
             Ok(rt) => {
                 let used = rt.last_fuel_used();
-                Ok(CanvasSession { rt: Some(rt), canvas, sink, notices, reported: 0, fuel_used: used, stop: None })
+                let mut sess = CanvasSession { rt: Some(rt), canvas, sink, notices, reported: 0, fuel_used: used, stop: None };
+                // an `async` program leaves tasks behind `main` (one scheduler turn runs at most 64 polls): without
+                // a timer loop (`run_wasm_cfg_canvas` drives one when `timer_control` is set) run them here
+                if cfg.timer_control.is_none() {
+                    sess.drain_scheduler(cfg.fuel);
+                }
+                Ok(sess)
             }
             Err(e) => {
                 let used = match &e {
@@ -342,6 +350,43 @@ impl CanvasSession {
                 Err(Box::new(report))
             }
         }
+    }
+
+    /// Run the scheduler of an `async` program until no task is ready (`oxi_tick` returns the next deadline: `0`
+    /// while a task is ready at time 0, `-1` when nothing is left; the playground has no timers). A program whose
+    /// tasks never end is stopped by the fuel budget: the ticks together may use `fuel` more instructions.
+    fn drain_scheduler(&mut self, fuel: u64) {
+        let Some(rt) = self.rt.as_mut() else { return };
+        let mut spent: u64 = 0;
+        for _ in 0..MAX_SCHEDULER_TURNS {
+            match rt.tick(0) {
+                Ok(next) => {
+                    let used = rt.last_fuel_used();
+                    self.fuel_used = self.fuel_used.saturating_add(used);
+                    spent = spent.saturating_add(used);
+                    if next != 0 {
+                        return;
+                    }
+                    if spent > fuel {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let used = match &e {
+                        Error::Trap(t) => t.fuel_used,
+                        _ => 0,
+                    };
+                    self.fuel_used = self.fuel_used.saturating_add(used);
+                    self.stop = Some(classify(&e));
+                    return;
+                }
+            }
+        }
+        self.stop = Some(StopReason {
+            reason: "out_of_fuel",
+            code: "OXS-E0420".into(),
+            detail: format!("the program's tasks were still running after {spent} more instructions (the budget of one run is {fuel}); an `async` program that never finishes is stopped here"),
+        });
     }
 
     /// Fuel used so far (`main` and every frame).

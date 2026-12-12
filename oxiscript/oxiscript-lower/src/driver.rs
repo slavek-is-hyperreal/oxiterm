@@ -421,6 +421,7 @@ impl<'c, 'a> Lw<'c, 'a> {
         fx.kind = if sig.mutating { FnKind::Mutating } else { FnKind::Plain };
         if let Some(body) = decl.body.as_ref() {
             fx.scan_assigned_body(|sc| sc.visit_block(body));
+            fx.collect_defer_cells(body);
         }
         // receiver
         if let (Some(owner), false) = (info.owner, sig.is_static) {
@@ -531,6 +532,7 @@ impl<'c, 'a> Lw<'c, 'a> {
         if let Some(d) = decl {
             if let Some(b) = &d.body {
                 fx.scan_assigned_body(|sc| sc.visit_block(b));
+                fx.collect_defer_cells(b);
             }
         }
         if let Some(&tl) = fx.lw.ck.modules[m].this_locals.get(&def) {

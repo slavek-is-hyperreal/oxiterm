@@ -22,7 +22,6 @@ use oxiscript_check::{Builtin, DefKind, LocalId, Res, Ty, TyKind};
 use oxiscript_ir::{BinOp as IrBin, CmpOp, Field, FieldRef, Op, Ovf, Terminator, Ty as It, TypeRef, ValueId};
 use oxiscript_syntax::visit::{walk_expr, Visitor};
 use oxiscript_syntax::{ArrowBody, ArrowFn, Block, Expr, ExprKind, SelectStmt};
-use std::collections::HashSet;
 
 /// A started awaitable host operation.
 struct HostOp {
@@ -64,17 +63,14 @@ pub(crate) struct ArrowRet {
 pub(crate) struct AsyncCx {
     pub frame: ValueId,
     pub frame_ty: String,
-    pub has_defers: bool,
     pub sites: Vec<Site>,
     pub scopes: Vec<ScopeCx>,
     pub rets: Vec<ArrowRet>,
-    /// Locals a `defer` body reads or writes: they live in cells so the closure shares them.
-    pub defer_cells: HashSet<Key>,
 }
 
 impl AsyncCx {
-    pub fn new(frame: ValueId, frame_ty: String, has_defers: bool) -> AsyncCx {
-        AsyncCx { frame, frame_ty, has_defers, sites: Vec::new(), scopes: Vec::new(), rets: Vec::new(), defer_cells: HashSet::new() }
+    pub fn new(frame: ValueId, frame_ty: String) -> AsyncCx {
+        AsyncCx { frame, frame_ty, sites: Vec::new(), scopes: Vec::new(), rets: Vec::new() }
     }
 }
 
@@ -116,9 +112,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         let mut f = Finder { mi: &self.lw.ck.modules[self.m], keys: Vec::new() };
         f.visit_block(body);
         let keys = f.keys;
-        if let Some(a) = self.asy.as_mut() {
-            a.defer_cells.extend(keys);
-        }
+        self.defer_cells.extend(keys);
     }
 
     fn asy(&mut self) -> &mut AsyncCx {
@@ -139,13 +133,10 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             self.asy().rets.push(ar);
             return;
         }
-        let (frame, frame_ty, has_defers) = {
+        let (frame, frame_ty) = {
             let a = self.asy();
-            (a.frame, a.frame_ty.clone(), a.has_defers)
+            (a.frame, a.frame_ty.clone())
         };
-        if has_defers {
-            self.run_defers_inline();
-        }
         if let Some(v) = v {
             let rty = self.ret_ty;
             if let Some(t) = self.repr(rty) {
@@ -157,17 +148,6 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         setf(&mut self.fb, &frame_ty, "state", frame, done, false);
         let one = kint(&mut self.fb, It::I32, 1);
         self.terminate(Terminator::Ret(vec![one]));
-    }
-
-    fn run_defers_inline(&mut self) {
-        let (frame, frame_ty) = {
-            let a = self.asy();
-            (a.frame, a.frame_ty.clone())
-        };
-        let arr_ty = It::Array(Box::new(fn_ty(vec![], vec![])));
-        let arr = load_field(&mut self.fb, &frame_ty, "defers", frame, &arr_ty);
-        let f = self.lw.run_defers_fn();
-        self.fb.emit0(Op::Call { callee: f, args: vec![arr] });
     }
 
     // ------------------------------------------------------------------ suspension points
@@ -317,7 +297,8 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
     }
 
     /// `await p` for a `Pending` (an owned reference `pend`): poll it in this poll (AS-43: it may finish without
-    /// suspending), park while it is not done.
+    /// suspending), park while it is not done. The `poll` closure of a `Pending` bounds the stack of a long chain of
+    /// awaits itself (see `async_wrappers`): it may hand the callee to a scheduler task and report "not done".
     fn await_pend(&mut self, pend: ValueId, pty: &str, r: Ty) -> Opnd {
         let rr = self.repr(r);
         let check = self.new_block("check");
@@ -529,20 +510,50 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
 
     // ------------------------------------------------------------------ defer
 
-    /// `defer { ... }` in an async body: register a closure that runs when the task completes or is cancelled.
+    /// `defer { ... }`: the body runs when the enclosing block is left, on every way out of it (fall through,
+    /// `return`, `?`, `break`, `continue`), last registered first (interleaved with the release of the block's
+    /// locals, in reverse declaration order). In an async function the closure is also put on the frame's
+    /// `defers` stack, which is what the cancel function runs when the task is cancelled while parked; leaving the
+    /// block pops it again (the closure on top is always the one of the innermost open `defer`).
     pub fn defer_stmt(&mut self, body: &Block) {
-        if self.asy.is_none() {
-            self.unsupported("`defer` outside an async function", body.span);
+        if self.dead {
             return;
         }
         let closure = self.defer_closure(body);
-        let (frame, frame_ty) = {
-            let a = self.asy();
-            (a.frame, a.frame_ty.clone())
+        let key = self.tmp_key();
+        if let Some(a) = self.asy.as_ref() {
+            let (frame, frame_ty) = (a.frame, a.frame_ty.clone());
+            let cl = fn_ty(vec![], vec![]);
+            let arr = load_field(&mut self.fb, &frame_ty, "defers", frame, &It::Array(Box::new(cl)));
+            self.fb.emit0(Op::ArrayPush { arr, val: closure });
+            if let Some(s) = self.scopes.last_mut() {
+                s.push(key);
+            }
+        } else {
+            self.declare(key, Slot::Ssa { v: closure, owned: true });
+        }
+        self.defer_keys.insert(key);
+    }
+
+    /// Run the `defer` registered under `key` (the scope that owns it is being left).
+    pub fn run_defer(&mut self, key: Key) {
+        let cl = if let Some(a) = self.asy.as_ref() {
+            let (frame, frame_ty) = (a.frame, a.frame_ty.clone());
+            let cty = fn_ty(vec![], vec![]);
+            let arr = load_field(&mut self.fb, &frame_ty, "defers", frame, &It::Array(Box::new(cty.clone())));
+            self.fb.emit1(Op::ArrayPop { arr }, cty)
+        } else {
+            match self.env.get(&key) {
+                Some(Slot::Ssa { v, .. }) => *v,
+                _ => return,
+            }
         };
-        let cl = fn_ty(vec![], vec![]);
-        let arr = load_field(&mut self.fb, &frame_ty, "defers", frame, &It::Array(Box::new(cl)));
-        self.fb.emit0(Op::ArrayPush { arr, val: closure });
+        self.fb.emit0(Op::CallClosure { callee: cl, args: vec![] });
+        if self.asy.is_some() {
+            self.fb.emit0(Op::Release { val: cl });
+        } else {
+            self.release(cl);
+        }
     }
 
     fn defer_closure(&mut self, body: &Block) -> ValueId {

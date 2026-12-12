@@ -250,7 +250,7 @@ impl<'c, 'a> Lw<'c, 'a> {
             class_has.insert(find(&mut parent, s));
         }
         let remat = |v: usize, f: &Func| -> bool {
-            matches!(def_op.get(&v).map(|&(b, i)| &f.blocks[b].insts[i].op), Some(Op::Const(_)))
+            matches!(def_op.get(&v).map(|&(b, i)| &f.blocks[b].insts[i].op), Some(Op::Const(_) | Op::Uninit))
         };
         let mut homed = vec![false; nv];
         for v in 0..nv {
@@ -288,12 +288,6 @@ impl<'c, 'a> Lw<'c, 'a> {
                 homes.insert(v, Home { field: fl.clone(), ty, prehomed: true });
                 continue;
             }
-            if let Some(&(bi, ii)) = def_op.get(&v) {
-                if matches!(f.blocks[bi].insts[ii].op, Op::Uninit) {
-                    self.err("OXS-E0700", "a declaration without an initialiser cannot be live across an `await`", body.span);
-                    return;
-                }
-            }
             let field = format!("h_{}", f.values[v].name);
             new_fields.push(Field { name: field.clone(), ty: crate::async_types::field_ty(&ty) });
             homes.insert(v, Home { field, ty, prehomed: false });
@@ -325,12 +319,14 @@ impl<'c, 'a> Lw<'c, 'a> {
                 .collect()
         };
         // constants that are used after a resume are re-created at the use
-        let mut remat_consts: HashMap<usize, (It, Const)> = HashMap::new();
+        let mut remat_consts: HashMap<usize, (It, Op)> = HashMap::new();
         for v in 0..nv {
             if v != frame_v.0 as usize && class_has.contains(&find(&mut parent, v)) && remat(v, &f) {
                 if let Some(&(bi, ii)) = def_op.get(&v) {
-                    if let Op::Const(c) = &f.blocks[bi].insts[ii].op {
-                        remat_consts.insert(v, (f.values[v].ty.clone(), c.clone()));
+                    // a constant, or the `uninit` placeholder of `let x: T;` (never read, only released or overwritten:
+                    // the zero reference is re-created at each use instead of being stored in a non-null field)
+                    if let op @ (Op::Const(_) | Op::Uninit) = &f.blocks[bi].insts[ii].op {
+                        remat_consts.insert(v, (f.values[v].ty.clone(), op.clone()));
                     }
                 }
             }
@@ -596,6 +592,8 @@ impl<'c, 'a> Lw<'c, 'a> {
         let mut cases: Vec<(i64, oxiscript_ir::Target)> = Vec::new();
         let fin = fb.new_block("fin");
         cases.push((-1, tgt(fin, &[])));
+        // cancelled already (a frame handed to a driver task is cancelled once from the awaiting frame, once by the driver)
+        cases.push((-2, tgt(fin, &[])));
         let mut site_blocks = Vec::new();
         for s in &body.sites {
             let b = fb.new_block("site");
@@ -682,7 +680,7 @@ struct Rw<'h> {
     frame_ty: String,
     frame_v: ValueId,
     homes: &'h HashMap<usize, Home>,
-    remat: &'h HashMap<usize, (It, Const)>,
+    remat: &'h HashMap<usize, (It, Op)>,
 }
 
 impl Rw<'_> {
@@ -751,9 +749,9 @@ impl Rw<'_> {
     /// not homed. A consuming use retains the loaded reference; a borrowed use as a call argument is retained for the
     /// duration of the call.
     fn load_use(&mut self, insts: &mut Vec<Inst>, o: ValueId) -> Option<ValueId> {
-        if let Some((ty, c)) = self.remat.get(&(o.0 as usize)) {
+        if let Some((ty, op)) = self.remat.get(&(o.0 as usize)) {
             let v = self.new_value("kr", ty.clone());
-            self.push(insts, Op::Const(c.clone()), &[v]);
+            self.push(insts, op.clone(), &[v]);
             return Some(v);
         }
         let h = self.homes.get(&(o.0 as usize))?;
