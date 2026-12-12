@@ -14,6 +14,7 @@ pub const EXIT_OK: i32 = 0;
 pub const EXIT_FINDINGS: i32 = 1;
 pub const EXIT_FATAL: i32 = 2;
 
+#[allow(clippy::struct_excessive_bools)]
 pub struct Args {
     pub paths: Vec<PathBuf>,
     pub json: bool,
@@ -24,6 +25,8 @@ pub struct Args {
     pub fix_only: Option<String>,
     /// `--target`: reported in the JSON document (the checker itself is target-independent).
     pub target: Option<String>,
+    /// `--no-codegen-checks`: do not compile a program the front end accepted (no `OXS-E0434`).
+    pub no_codegen_checks: bool,
 }
 
 /// Which machine-applicable fixes `--fix` may apply.
@@ -216,7 +219,7 @@ pub fn run(a: &Args) -> i32 {
             Ok(h) => h,
             Err(e) => return fatal(a.json, &e),
         };
-        let run = project::check_entry(&Entry { path, src: src.clone() }, &prj.opts);
+        let mut run = project::check_entry(&Entry { path, src: src.clone() }, &prj.opts);
         for f in &run.files {
             sources.entry(f.display.clone()).or_insert_with(|| f.src.clone());
         }
@@ -231,14 +234,13 @@ pub fn run(a: &Args) -> i32 {
                 all_local_crates.push(lc.clone());
             }
         }
-        file_targets.push((
-            run.files[0].display.clone(),
-            a.target
-                .as_deref()
-                .and_then(oxiscript_abi::target::Target::parse)
-                .or_else(|| prj.manifest.as_ref().and_then(|m| m.target))
-                .unwrap_or_default(),
-        ));
+        let target = a
+            .target
+            .as_deref()
+            .and_then(oxiscript_abi::target::Target::parse)
+            .or_else(|| prj.manifest.as_ref().and_then(|m| m.target))
+            .unwrap_or_default();
+        file_targets.push((run.files[0].display.clone(), target));
         let mut found = report::collect(&run);
         if let Some(m) = &prj.manifest {
             found.extend(needs::check(&run, m, &prj.opts.hosts));
@@ -248,6 +250,16 @@ pub fn run(a: &Args) -> i32 {
             requests.push((run.files[0].display.clone(), req, src));
         }
         let has_err = found.iter().any(|d| d.severity == "error" || d.severity == "internal");
+        // Code generation refuses what the front end accepts (the frame cap, `OXS-E0434`): run it, like `oxi build`,
+        // only for a program without errors (no cost on broken code), a real entry, and no custom Rust runtime
+        // (build compiles that crate first; check only type-checks it).
+        if !has_err && !a.no_codegen_checks && has_roots(&run.checked) && run.local_crates.is_empty() && !run.checked.has_inline_rust() {
+            let limits = prj.manifest.as_ref().and_then(|m| m.limits);
+            for d in project::frame_refusals(&mut run, &prj.opts, target, limits) {
+                let at = d.span.unwrap_or_else(|| Span::new(FileId(0), 0, 0));
+                found.extend(report::diag_at(&run.files, at, &d.code, d.message, Vec::new()));
+            }
+        }
         for d in found {
             if seen.insert((d.file.clone(), d.range.start.byte, d.range.end.byte, d.code.clone())) {
                 diags.push(d);
@@ -329,6 +341,15 @@ pub fn run(a: &Args) -> i32 {
     } else {
         EXIT_OK
     }
+}
+
+/// Whether build has something to compile: a `main`, or a `@host` function of the entry module (what `Lw::run` lowers).
+fn has_roots(c: &oxiscript_check::Checked) -> bool {
+    c.entry.is_some() || (0..c.defs.len()).any(|i| {
+        let d = oxiscript_check::DefId(i as u32);
+        let info = &c.defs[i];
+        info.kind == oxiscript_check::DefKind::Fn && info.module == 0 && c.is_host_fn(d)
+    })
 }
 
 fn syntax_errors(diags: &[Diag]) -> usize {

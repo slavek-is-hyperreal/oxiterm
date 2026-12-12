@@ -77,6 +77,9 @@ enum Cmd {
         /// Compilation target: device (default), web or server. A build setting, not a language construct; `oxi.toml` `[package] target` sets the default.
         #[arg(long, value_name = "TARGET", value_parser = ["device", "web", "server"])]
         target: Option<String>,
+        /// Skip the code-generation checks (the frame cap `OXS-E0434`): by default check also compiles a program the front end accepts, so that it agrees with `oxi build`.
+        #[arg(long)]
+        no_codegen_checks: bool,
     },
     /// Format files in the canonical style (no options).
     Fmt {
@@ -219,7 +222,7 @@ fn main() {
     let cli = Cli::parse();
     let _ = rust_bridge::OPERATOR_ALLOW_UNSAFE.set(cli.allow_unsafe_link.iter().map(|s| s.strip_prefix("rust:").unwrap_or(s).to_string()).collect());
     let code = match cli.cmd {
-        Cmd::Check { paths, json, stdin, stdin_path, fix, fix_only, target } => check::run(&check::Args { paths, json, stdin, stdin_path, fix, fix_only, target }),
+        Cmd::Check { paths, json, stdin, stdin_path, fix, fix_only, target, no_codegen_checks } => check::run(&check::Args { paths, json, stdin, stdin_path, fix, fix_only, target, no_codegen_checks }),
         Cmd::Fmt { paths, check, stdin } => fmtcmd::run(&fmtcmd::Args { paths, check, stdin }),
         Cmd::Explain { code } => explain::run(&code),
         Cmd::New { name, template } => newcmd::run(&name, &template),
