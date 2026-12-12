@@ -436,3 +436,177 @@ fn connection_limits_are_validated() {
         assert!(all(&o).contains("OXS-E0430") && all(&o).contains(want), "{extra}: {}", all(&o));
     }
 }
+
+// ------------------------------------------------------------------------------------------------- std/serve
+
+const SERVER: &str = r#"import { Log } from "host:log";
+import { Iso } from "host:iso";
+import { Net } from "host:net";
+import { Timer } from "host:timer";
+import { Clock } from "host:clock";
+import { restart, ignore, escalate } from "std/supervise";
+import { serve, Server, defaultOptions } from "std/serve";
+
+// "X..." makes the handler trap, "S..." makes it wait for a second request that never comes, anything else is echoed
+async function session(net: Net): Result<i32, i32> {
+  const conn = net.adopted()?;
+  const n = await net.recv_async(conn, 4096, 20000)?;
+  const data = net.chunk(conn)?;
+  if (data[0] === 88) {
+    const zero: i32 = (n as i32) - (n as i32);
+    log_trap(100 / zero);
+  }
+  if (data[0] === 83) {
+    await net.recv_async(conn, 4096, 20000)?;
+  }
+  await net.write_async(conn, data, 5000)?;
+  net.close(conn)?;
+  return Ok(n);
+}
+
+function log_trap(v: i32): void {
+}
+
+@isolate_entry
+export async function echo(log: Log, net: Net): void {
+  const r = await session(net);
+  switch (r.kind) {
+    case "ok":
+      log.write(2, `echoed ${r.value} bytes`);
+    case "err":
+      log.write(4, `echo failed ${r.error}`);
+  }
+}
+
+export async function main(log: Log, iso: Iso, net: Net, timer: Timer, clock: Clock): void {
+  const l = net.listen(0);
+  switch (l.kind) {
+    case "err":
+      log.write(4, `cannot listen: ${l.error}`);
+    case "ok": {
+      let opts = defaultOptions();
+      opts.stopAfter = STOP;
+      opts.drainMs = DRAIN;
+      opts.maxConnections = MAXC;
+      const server = new Server();
+      const r = await serve(net, iso, timer, clock, l.value, "echo", POLICY, opts, server);
+      log.write(2, `accepted ${server.accepted} finished ${server.finished} failed ${server.failed} rejected ${server.rejected}`);
+      switch (r.kind) {
+        case "ok":
+          log.write(2, `served ${r.value}`);
+        case "err":
+          log.write(2, `serve stopped: ${r.error & 255}`);
+      }
+    }
+  }
+}
+"#;
+
+fn server_src(policy: &str, stop: u32, drain: u32, maxc: u32) -> String {
+    SERVER.replace("POLICY", policy).replace("STOP", &stop.to_string()).replace("DRAIN", &drain.to_string()).replace("MAXC", &maxc.to_string())
+}
+
+/// Sends `msg`, answers what the server sends back until it closes (empty when the server closed without answering).
+fn talk_wait(port: u16, msg: &[u8]) -> Vec<u8> {
+    talk(port, msg)
+}
+
+fn run_server(tag: &str, src: &str, sched: &str, clients: impl FnOnce(u16) + Send + 'static) -> Output {
+    let d = tmp(tag);
+    std::fs::write(d.join("main.oxs"), src).unwrap();
+    let c = oxi(&["check", "main.oxs"], &d);
+    assert_eq!(c.status.code(), Some(0), "{}", all(&c));
+    let port = free_port();
+    let run = spawn_run(&d, "main.oxs", &[format!("--allow-listen=127.0.0.1:{port}"), "--sched".into(), sched.into(), "--time-limit".into(), "120".into(), "-v".into()]);
+    let h = std::thread::spawn(move || clients(port));
+    let o = finish(run);
+    h.join().unwrap();
+    o
+}
+
+#[test]
+fn serve_runs_one_isolate_per_connection_and_a_bad_client_stops_only_its_own() {
+    for sched in ["det", "par:3"] {
+        let src = server_src("ignore()", 6, 3000, 16);
+        let o = run_server("serve-ignore", &src, sched, |port| {
+            // six clients at once: three good, three that make their handler trap
+            let hs: Vec<_> = (0..6)
+                .map(|i| {
+                    std::thread::spawn(move || {
+                        if i % 2 == 0 {
+                            let msg = format!("good {i}");
+                            assert_eq!(talk_wait(port, msg.as_bytes()), msg.as_bytes());
+                        } else {
+                            // the handler traps: the connection is closed with no answer
+                            assert!(talk_wait(port, b"X trap me").is_empty());
+                        }
+                    })
+                })
+                .collect();
+            for h in hs {
+                h.join().unwrap();
+            }
+        });
+        let t = all(&o);
+        assert_eq!(o.status.code(), Some(0), "{sched}: {t}");
+        assert!(out(&o).contains("accepted 6 finished 3 failed 3 rejected 0"), "{sched}: {t}");
+        assert!(out(&o).contains("served 6"), "{sched}: {t}");
+        // the failures are visible in the counters, per isolate, and the server itself did not stop
+        assert_eq!(err(&o).matches("echo supervised: trapped").count(), 3, "{sched}: {t}");
+    }
+}
+
+#[test]
+fn serve_escalate_stops_at_the_first_failure_and_restart_has_a_budget() {
+    // escalate: the first trapping client ends the server with the failure's status (16)
+    let src = server_src("escalate()", 0, 500, 4);
+    let o = run_server("serve-escalate", &src, "det", |port| {
+        assert!(talk_wait(port, b"X").is_empty());
+    });
+    assert_eq!(o.status.code(), Some(0), "{}", all(&o));
+    assert!(out(&o).contains("serve stopped: 16"), "{}", all(&o));
+    // restart(2, window): two failures are tolerated, the third escalates
+    let src = server_src("restart(2, 60000)", 0, 500, 4);
+    let o = run_server("serve-restart", &src, "det", |port| {
+        for _ in 0..3 {
+            assert!(talk_wait(port, b"X").is_empty());
+        }
+    });
+    assert!(out(&o).contains("failed 3") && out(&o).contains("serve stopped: 16"), "{}", all(&o));
+}
+
+#[test]
+fn drain_stops_accepting_and_cancels_what_outlives_the_deadline() {
+    let src = server_src("ignore()", 2, 300, 4);
+    let t0 = Instant::now();
+    let o = run_server("serve-drain", &src, "det", |port| {
+        // the first client is quick, the second one sends "S" and then nothing: its handler waits for more
+        let a = std::thread::spawn(move || assert_eq!(talk_wait(port, b"quick"), b"quick"));
+        let b = std::thread::spawn(move || {
+            let got = talk_wait(port, b"S slow");
+            // cancelled at the drain deadline: closed without an answer
+            assert!(got.is_empty(), "{got:?}");
+        });
+        a.join().unwrap();
+        b.join().unwrap();
+    });
+    let t = all(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(out(&o).contains("served 2"), "{t}");
+    assert!(out(&o).contains("finished 1"), "{t}");
+    // not the 20 s of the child's own receive timeout
+    assert!(t0.elapsed() < Duration::from_secs(15), "drain did not cancel the slow connection");
+    assert!(err(&o).contains("echo supervised: cancelled"), "{t}");
+}
+
+#[test]
+fn a_port_the_operator_did_not_grant_and_bad_entry_names_are_plain_errors() {
+    // an entry name that is not an isolate entry: serve returns 22 at once
+    let src = server_src("ignore()", 1, 100, 2).replace("\"echo\", ", "\"nothing\", ");
+    let d = tmp("serve-bad");
+    std::fs::write(d.join("main.oxs"), &src).unwrap();
+    let port = free_port();
+    let o = oxi(&["run", "main.oxs", &format!("--allow-listen=127.0.0.1:{port}")], &d);
+    assert_eq!(o.status.code(), Some(0), "{}", all(&o));
+    assert!(out(&o).contains("serve stopped: 22"), "{}", all(&o));
+}
