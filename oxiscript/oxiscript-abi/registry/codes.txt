@@ -603,7 +603,6 @@ title Capsule could not be loaded
 message capsule `{name}` could not be loaded: {detail}
 fix Make the module a valid core Wasm module that exports `memory`, the functions of its WIT file (canonical ABI) and, for strings and lists, `cabi_realloc`; it may import only what `needs` grants.
 
-
 code OXS-E0500
 severity error
 phase check
