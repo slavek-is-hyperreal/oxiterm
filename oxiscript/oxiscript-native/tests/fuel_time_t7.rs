@@ -29,17 +29,18 @@ fn t7_time() {
     let tc = Toolchain::discover().expect("w2c2 toolchain");
     let tmp = std::env::temp_dir().join(format!("t7-time-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
-    for (id, n) in [("awfy_richards", 20), ("awfy_towers", 20), ("awfy_permute", 20), ("awfy_mandelbrot", 300)] {
+    for (id, n) in [("awfy_richards", 20), ("awfy_towers", 100), ("awfy_permute", 200), ("awfy_mandelbrot", 3000)] {
         let src = source(id);
         let (plain, metered) = (compile(&src, false), compile(&src, true));
         let mut row = format!("T7 {tag} {id} plain={} metered={} ratio={:.2}", plain.len(), metered.len(), metered.len() as f64 / plain.len() as f64);
         for (label, wasm, fuel) in [("off", &plain, false), ("on", &metered, true)] {
             let exe = build_exe(&tc, wasm, &BuildOptions { opt: "1".into(), fuel, cache_dir: Some(tmp.join(format!("{id}-{label}"))), ..Default::default() }).unwrap_or_else(|e| panic!("{id}: {e}"));
-            let script = Script { calls: vec![Call { name: "run".into(), args: vec![Arg::i32(n)] }], fuel: Some(50_000_000_000), timeout_ms: 120_000, ..Script::default() };
+            let script = Script { calls: vec![Call { name: "run".into(), args: vec![Arg::i32(n)] }], fuel: fuel.then_some(50_000_000_000), timeout_ms: 120_000, ..Script::default() };
             let mut t: Vec<f64> = (0..5)
                 .map(|_| {
                     let s = Instant::now();
-                    run_native(&exe.path, &script).expect("run");
+                    let o = run_native(&exe.path, &script).expect("run");
+                    assert!(o.exit_code == Some(0) && !o.lines.is_empty(), "{:?} {:?}", o.lines, o.stderr);
                     s.elapsed().as_secs_f64()
                 })
                 .collect();
