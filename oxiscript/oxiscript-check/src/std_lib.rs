@@ -17,10 +17,11 @@ pub const STD_MODULES: &[(&str, &str)] = &[
     ("std/js", include_str!("../../std/js.oxs")),
     ("std/json", include_str!("../../std/json.oxs")),
     ("std/supervise", include_str!("../../std/supervise.oxs")),
+    ("std/serve", include_str!("../../std/serve.oxs")),
 ];
 
 /// Comma-separated list of available std modules for diagnostics.
-pub const AVAILABLE_LIST: &str = "std/math, std/string, std/array, std/result, std/collections, std/date, std/csv, std/encoding, std/random, std/regex, std/js, std/json, std/supervise";
+pub const AVAILABLE_LIST: &str = "std/math, std/string, std/array, std/result, std/collections, std/date, std/csv, std/encoding, std/random, std/regex, std/js, std/json, std/supervise, std/serve";
 
 /// Bundled shims of linked Rust crates (8.N): `import ... from "rust:<crate>"`. Plain OxiScript
 /// modules (like `std/*`) that wrap the `oxb_*` exports of the linked bridge blob.

@@ -1,0 +1,215 @@
+// OxiScript standard library: std/serve
+// A TCP server in one call (stage 8.4 G3, owner decision D-64): `serve` accepts connections on a listener and runs one
+// SUPERVISED isolate per connection. Each connection is moved (not shared) into its own isolate, which starts at the
+// isolate entry named `entry` (an exported function marked `@isolate_entry`, or listed in `oxi.toml` `[isolates]`) and
+// finds its connection with `net.adopted()`. Whatever a child does wrong (a trap, running out of its `[limits.connection]`
+// fuel, memory or time) stops that child only: `serve` hears of it and goes on, the other connections are untouched.
+//
+// What the pieces mean:
+//   * Concurrency: one acceptor task puts new connections in a queue; `options.maxConnections` handler tasks take them
+//     out, one at a time each (so at most that many isolates are alive at once). A fixed pool, because OxiScript cannot hold
+//     a growing number of `Task` handles. When every handler is busy, new connections wait in the queue (at most
+//     `maxConnections` of them) and then in the operating system's backlog: that is the backpressure, no connection is
+//     dropped for it. An idle handler looks at the queue now and then (see `handler`).
+//   * The failure policy is a `Supervisor` from `std/supervise`. A connection cannot be restarted (its socket was moved into
+//     the child and closed with it), so `restart(n, ms)` means: keep serving, and count the failure against the budget
+//     (at most `n` failures in any window of `ms` milliseconds; one more escalates). `ignore()` keeps serving whatever
+//     happens. `escalate()` stops accepting at the first failure and makes `serve` return the failure's status as `Err`.
+//   * A connection the host cannot start an isolate for (the host's isolate limit, status 21) is closed and counted in
+//     `server.rejected`; it is not a failure of the policy.
+//   * `drain`: `server.drain()` (called by any task of the program that holds the `Server`) stops accepting, closes the
+//     listener and waits for the queued and the live connections up to `options.drainMs` milliseconds; connections still
+//     alive after that are cancelled. `serve` returns the number of connections it accepted.
+//   * `options.stopAfter` (0 = never) drains by itself after that many accepted connections: handy for tests and demos.
+//
+// What a program needs: `Net`, `Iso`, `Timer` and `Clock` among the arguments of `main` (and in `needs`).
+// A failure status (`Err(status)` of a started connection isolate) is decoded with `failureOf` of `std/supervise`.
+
+import { Net, Conn, Listener } from "host:net";
+import { Iso } from "host:iso";
+import { Timer } from "host:timer";
+import { Clock } from "host:clock";
+import { Supervisor, Decision, failureOf } from "std/supervise";
+
+export struct ServeOptions {
+  // How long one wait for a connection lasts, ms (1..30000): how quickly `drain` is noticed by the acceptor.
+  pollMs: i32;
+  // How long `drain` waits for the queued and the live connections, ms, before it cancels them.
+  drainMs: i32;
+  // Most connection isolates alive at once (the number of handler tasks; at most 60).
+  maxConnections: i32;
+  // Drain after this many accepted connections (0 = serve until `drain()`).
+  stopAfter: i32;
+}
+
+export function defaultOptions(): ServeOptions {
+  return { pollMs: 100, drainMs: 5000, maxConnections: 16, stopAfter: 0 };
+}
+
+// The state of a running server, shared by `serve` and whoever may ask it to drain. A class: one `Server` is one identity.
+export class Server {
+  draining: bool;
+  // Connection isolates alive now.
+  live: i32;
+  // Connections accepted, and how many of them ended well, failed, or were closed unserved.
+  accepted: i32;
+  finished: i32;
+  failed: i32;
+  rejected: i32;
+  // Set when the policy escalated, with the status of the failure that did it.
+  escalated: bool;
+  escalatedStatus: i32;
+  // Set when accepting failed (other than by a timeout), with the host status.
+  acceptFailed: i32;
+  // Accepted and not yet taken by a handler.
+  queue: Conn[];
+
+  constructor() {
+    this.draining = false;
+    this.live = 0;
+    this.accepted = 0;
+    this.finished = 0;
+    this.failed = 0;
+    this.rejected = 0;
+    this.escalated = false;
+    this.escalatedStatus = 0;
+    this.acceptFailed = 0;
+    this.queue = [];
+  }
+
+  // Stops accepting; `serve` waits for the queued and the live connections (up to `drainMs`) and returns.
+  drain(): void {
+    this.draining = true;
+  }
+}
+
+// One connection: park it, start its isolate, wait for it, apply the policy to a failure.
+async function handle(net: Net, iso: Iso, clock: Clock, entry: i32, conn: Conn, policy: Supervisor, server: Server): void {
+  const parked = net.detach(conn);
+  switch (parked.kind) {
+    case "err":
+      // nothing to move (a bad handle or too many parked connections): the connection is closed
+      net.close(conn);
+      server.rejected = server.rejected + 1;
+    case "ok": {
+      server.live = server.live + 1;
+      const ticket = parked.value;
+      const r = await iso.start_conn_supervised_async(entry, ticket);
+      server.live = server.live - 1;
+      switch (r.kind) {
+        case "ok":
+          server.finished = server.finished + 1;
+        case "err": {
+          // a ticket the child never took must not keep the connection open
+          net.discard(ticket);
+          // G2: IsolateFailed
+          if ((r.error & 255) === 21) {
+            server.rejected = server.rejected + 1;
+          } else {
+            server.failed = server.failed + 1;
+            const f = failureOf(r.error);
+            const d: Decision = policy.decide(clock.now());
+            if (d.kind === "escalate" && !server.escalated) {
+              server.escalated = true;
+              server.escalatedStatus = r.error;
+              server.draining = true;
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// The acceptor: one task, one `accept` at a time on the listener.
+async function acceptor(net: Net, timer: Timer, listener: Listener, options: ServeOptions, server: Server): void {
+  while (!server.draining) {
+    if (server.queue.length >= options.maxConnections) {
+      await timer.sleep_async(10);
+    } else {
+      const a = await net.accept_async(listener, options.pollMs);
+      switch (a.kind) {
+        case "ok": {
+          server.accepted = server.accepted + 1;
+          server.queue.push(a.value);
+          if (options.stopAfter > 0 && server.accepted >= options.stopAfter) {
+            server.draining = true;
+          }
+        }
+        case "err":
+          // a timeout is the normal way to look at `draining` again
+          if (a.error !== 18) {
+            server.acceptFailed = a.error;
+            server.draining = true;
+          }
+      }
+    }
+  }
+}
+
+// A handler: takes connections from the queue one at a time until the server drains and the queue is empty. An idle
+// handler looks at the queue after 2 ms, then 4, 8, ... up to its own cap (40 ms plus 3 ms per handler number, so that
+// the handlers do not wake together): an idle server costs a few hundred wake-ups a second, a busy one picks up a
+// connection within 2 ms.
+async function handler(index: i32, net: Net, iso: Iso, timer: Timer, clock: Clock, entry: i32, policy: Supervisor, server: Server): void {
+  const cap = 40 + 3 * index;
+  let nap = 2;
+  while (true) {
+    if (server.queue.length > 0) {
+      nap = 2;
+      const conn = server.queue[0];
+      server.queue = server.queue.slice(1, server.queue.length as i32);
+      await handle(net, iso, clock, entry, conn, policy, server);
+    } else if (server.draining) {
+      return;
+    } else {
+      await timer.sleep_async(nap as u32);
+      nap = nap * 2 > cap ? cap : nap * 2;
+    }
+  }
+}
+
+// The last level of the pool: waits for a drain, closes the listener, gives the queued and live connections their time.
+async function overseer(net: Net, timer: Timer, listener: Listener, options: ServeOptions, server: Server): void {
+  while (!server.draining) {
+    await timer.sleep_async(20);
+  }
+  net.close_listener(listener);
+  let waited: i32 = 0;
+  while ((server.live > 0 || server.queue.length > 0) && waited < options.drainMs) {
+    await timer.sleep_async(10);
+    waited = waited + 10;
+  }
+}
+
+// `n` handler tasks, then the overseer; leaving a level cancels its handler, which cancels the connection isolate it
+// waits for (a handler that is idle has nothing to cancel).
+async function pool(s: Scope, n: i32, net: Net, iso: Iso, timer: Timer, clock: Clock, listener: Listener, entry: i32, policy: Supervisor, options: ServeOptions, server: Server): void {
+  if (n <= 0) {
+    await overseer(net, timer, listener, options, server);
+    return;
+  }
+  const t = s.spawn(handler(n, net, iso, timer, clock, entry, policy, server));
+  await pool(s, n - 1, net, iso, timer, clock, listener, entry, policy, options, server);
+  t.cancel();
+}
+
+// Accepts connections on `listener` until `server.drain()`, `options.stopAfter` or an error, running one supervised
+// isolate (entry `entry`) per connection. Answers the number of connections accepted, or the status that stopped it
+// (a failure the policy escalated, a failed accept, `22` for an `entry` that is not an isolate entry).
+export async function serve(net: Net, iso: Iso, timer: Timer, clock: Clock, listener: Listener, entry: string, policy: Supervisor, options: ServeOptions, server: Server): Result<i32, i32> {
+  const e = iso.entry(entry)?;
+  const workers = options.maxConnections < 1 ? 1 : (options.maxConnections > 60 ? 60 : options.maxConnections);
+  await scope(async (s: Scope): void => {
+    const ta = s.spawn(acceptor(net, timer, listener, options, server));
+    await pool(s, workers, net, iso, timer, clock, listener, e, policy, options, server);
+    ta.cancel();
+  });
+  if (server.acceptFailed !== 0) {
+    return Err(server.acceptFailed);
+  }
+  if (server.escalated) {
+    return Err(server.escalatedStatus);
+  }
+  return Ok(server.accepted);
+}
