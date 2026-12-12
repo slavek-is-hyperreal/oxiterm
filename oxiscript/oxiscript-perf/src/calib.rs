@@ -72,7 +72,7 @@ fn source(e: &Entry) -> String {
     }
 }
 
-fn compile(e: &Entry, instrument_fuel: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn compile(e: &Entry, instrument_fuel: bool) -> Result<Vec<u8>, String> {
     let src = source(e);
     let opts = oxiscript_lower::Options { instrument_fuel, ..oxiscript_lower::Options::default() };
     if let Some(port) = workloads::lib_port(&e.id) {
