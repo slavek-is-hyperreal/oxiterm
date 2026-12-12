@@ -26,6 +26,10 @@ interface Iso "host:iso" @1 {
   handle Op;
   callback Done(op: Op, status: i32, value: i32);
 
+  // The number of an isolate entry by its name (D-64, stage 8.4 G3): the name of an exported function marked
+  // `@isolate_entry` (or listed in `oxi.toml` `[isolates]`). A name that is not an entry is status 22 (BadEntry).
+  // Programs never write entry numbers: `iso.start_async(iso.entry("worker")?, ...)`.
+  fn entry(name: str) -> result<i32>;
   fn channel(capacity: i32) -> result<Chan>;
   // PROPOSED addition (AS-74): a channel that carries exactly `length` items.
   fn channel_with_length(capacity: i32, length: i32) -> result<Chan>;

@@ -30,6 +30,9 @@ pub struct Manifest {
     /// `[runtime] choice_log = false` turns the recording of explicit choices off (stage 8.4, AS-61). `None` = the
     /// default (on). Only a network of isolates (`host:iso`) has choices to record.
     pub choice_log: Option<bool>,
+    /// `[isolates] entries = ["handleConn"]`: exported functions of the entry module that are isolate entries, the
+    /// same as `@isolate_entry` on them (stage 8.4, D-64). Empty when the table is absent.
+    pub isolates: Vec<String>,
 }
 
 /// One `[capsules] name = { wasm = "...", wit = "...", limits = { ... }, needs = [...] }` entry.
@@ -59,7 +62,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         .and_then(toml::Value::as_table)
         .ok_or("missing [package] table")?;
     // Unknown keys are ignored but reported (a wrong-case `Target` must not pass silently).
-    for k in t.keys().filter(|k| !matches!(k.as_str(), "package" | "rust" | "limits" | "capsules" | "runtime")) {
+    for k in t.keys().filter(|k| !matches!(k.as_str(), "package" | "rust" | "limits" | "capsules" | "runtime" | "isolates")) {
         note(format!("{MANIFEST}: unknown table `[{k}]` is ignored"));
     }
     for k in pkg.keys().filter(|k| !KNOWN_PACKAGE_KEYS.contains(&k.as_str())) {
@@ -141,6 +144,25 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         None => Vec::new(),
         Some(v) => parse_capsules(v.as_table().ok_or("OXS-E0441: `capsules` must be a table: [capsules]")?)?,
     };
+    let mut isolates: Vec<String> = Vec::new();
+    if let Some(i) = t.get("isolates") {
+        let i = i.as_table().ok_or("[isolates] must be a table: [isolates] entries = [\"handleConn\"]")?;
+        if let Some(k) = i.keys().find(|k| k.as_str() != "entries") {
+            return Err(format!("[isolates] unknown key `{k}` (known: entries)"));
+        }
+        if let Some(v) = i.get("entries") {
+            for x in v.as_array().ok_or("[isolates] `entries` must be an array of strings")? {
+                let n = x.as_str().ok_or("[isolates] `entries` must be an array of strings")?;
+                if n.is_empty() || !n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') || n.as_bytes()[0].is_ascii_digit() {
+                    return Err(format!("[isolates] entry {n:?} is not a function name (letters, digits and `_`)"));
+                }
+                if isolates.iter().any(|e| e == n) {
+                    return Err(format!("[isolates] entry `{n}` is listed twice"));
+                }
+                isolates.push(n.to_string());
+            }
+        }
+    }
     let mut choice_log = None;
     if let Some(r) = t.get("runtime") {
         let r = r.as_table().ok_or("[runtime] must be a table")?;
@@ -152,6 +174,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         }
     }
     Ok(Manifest {
+        isolates,
         choice_log,
         capsules,
         limits,

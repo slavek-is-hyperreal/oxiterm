@@ -477,6 +477,7 @@ pub fn compile_entry_with_runtime_diagnostics(
             target,
             rust: opts.rust.clone(),
             inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
+            isolates: opts.isolates.clone(),
             custom_runtime,
             limits,
             ..oxiscript_lower::Options::default()
@@ -512,6 +513,7 @@ pub fn compile_laws_entry(entry: &Entry<'_>, opts: &CheckOptions, target: oxiscr
             target,
             rust: opts.rust.clone(),
             inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
+            isolates: opts.isolates.clone(),
             custom_runtime,
             ..oxiscript_lower::Options::default()
         },

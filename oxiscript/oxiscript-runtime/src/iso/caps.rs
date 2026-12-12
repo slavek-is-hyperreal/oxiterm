@@ -693,6 +693,13 @@ impl IsoCap {
 impl Capability for IsoCap {
     fn call(&mut self, func: &IdlFn, args: &[Value]) -> Result<Option<Value>, HostError> {
         match func.name.as_str() {
+            "entry" => {
+                let Some(Value::Str(name)) = args.first() else { return Err(bad("iso.entry")) };
+                match self.shared.cfg.entry_names.iter().position(|n| n == name) {
+                    Some(i) => Ok(Some(Value::I32(i as i32))),
+                    None => Err(HostError::Status(ISO_BAD_ENTRY)),
+                }
+            }
             "channel" => {
                 let cap = arg_i32(args, 0, "iso.channel")?;
                 self.make_channel(cap, None)

@@ -42,6 +42,8 @@ pub struct NetLimits {
     pub max_pending_ops: usize,
     /// Number of entries (set from the entry table).
     pub entry_count: usize,
+    /// The names of the entries (set from the entry table): `iso.entry(name)` answers the position.
+    pub entry_names: Vec<String>,
 }
 
 impl Default for NetLimits {
@@ -53,6 +55,7 @@ impl Default for NetLimits {
             max_channel_bytes: 4 * 1024 * 1024,
             max_pending_ops: 256,
             entry_count: 0,
+            entry_names: Vec::new(),
         }
     }
 }
@@ -521,6 +524,7 @@ impl Network {
     /// `oxi_init` (the root `main`). `arg` is passed to the root's entry export, if it has one.
     pub fn new(mut cfg: NetworkConfig, root: EntryDef, arg: i32) -> Result<Network, Error> {
         cfg.limits.entry_count = cfg.entries.len();
+        cfg.limits.entry_names = cfg.entries.iter().map(|e| e.name.clone()).collect();
         // A replay always records too (so it can be compared); `choice_log = false` only turns off
         // plain recording.
         let choice = match &cfg.replay {
@@ -563,7 +567,7 @@ impl Network {
             started: std::time::Instant::now(),
             start_failures: Mutex::new(Vec::new()),
         };
-        let rt = net.build_runtime(&root, 0, &IsoPath::root(), &[])?;
+        let rt = net.build_runtime(&root, 0, &IsoPath::root(), &[], false)?;
         net.slots.write().expect("slots").push(Arc::new(Slot {
             meta: 0,
             finished: AtomicBool::new(false),
@@ -585,7 +589,7 @@ impl Network {
         Ok(net)
     }
 
-    fn build_runtime(&self, def: &EntryDef, meta: usize, path: &IsoPath, binds: &[(usize, i32)]) -> Result<Runtime, Error> {
+    fn build_runtime(&self, def: &EntryDef, meta: usize, path: &IsoPath, binds: &[(usize, i32)], child: bool) -> Result<Runtime, Error> {
         let host = Host::with_options(def.limits.clone(), self.host_options.clone());
         let tx_chan = binds.iter().find(|b| b.1 == 0).map(|b| b.0);
         let rx_chan = binds.iter().find(|b| b.1 == 1).map(|b| b.0);
@@ -616,7 +620,11 @@ impl Network {
                 registered.push(key);
             }
         }
-        host.instantiate(&def.wasm, Grants::all())
+        if child {
+            host.instantiate_child(&def.wasm, Grants::all())
+        } else {
+            host.instantiate(&def.wasm, Grants::all())
+        }
     }
 
     // ------------------------------------------------------------------------------------ queries
@@ -657,7 +665,7 @@ impl Network {
                 st.isolates[req.meta].state = IsoState::Running;
                 (st.isolates[req.meta].path.clone(), def)
             };
-            match self.build_runtime(def, req.meta, &path, &req.binds) {
+            match self.build_runtime(def, req.meta, &path, &req.binds, true) {
                 Ok(rt) => {
                     self.slots.write().expect("slots").push(Arc::new(Slot {
                         meta: req.meta,
@@ -786,7 +794,17 @@ impl Network {
                 if let Some(name) = inner.export.clone() {
                     let rt = inner.rt.as_mut().expect("running");
                     let nparams = rt.export_type(&name).map_or(0, |t| t.0.len());
-                    let args: Vec<Value> = if nparams == 1 { vec![Value::I32(inner.arg)] } else { Vec::new() };
+                    // An entry compiled from OxiScript takes one `i32` per `needs` line (this isolate's
+                    // capability handles, in `oxi_init` order) and the start argument; a hand-written entry takes
+                    // the argument only (or nothing).
+                    let caps = rt.cap_handle_values();
+                    let args: Vec<Value> = if !caps.is_empty() && nparams == caps.len() + 1 {
+                        caps.into_iter().map(Value::I32).chain(std::iter::once(Value::I32(inner.arg))).collect()
+                    } else if nparams == 1 {
+                        vec![Value::I32(inner.arg)]
+                    } else {
+                        Vec::new()
+                    };
                     match rt.call_export(&name, &args) {
                         Ok(vals) => {
                             if let Some(Value::I32(v)) = vals.first() {

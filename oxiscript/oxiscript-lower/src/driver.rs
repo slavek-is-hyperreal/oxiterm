@@ -51,6 +51,8 @@ pub struct Options {
     /// without in-module metering overhead); `oxi-native --fuel-mode on` / `BuildOptions::hosting()`
     /// and D-48 parity tests set `true`.
     pub instrument_fuel: bool,
+    /// Names from `oxi.toml` `[isolates]` (exported functions of the entry module that are isolate entries).
+    pub isolates: Vec<String>,
 }
 
 impl Default for Options {
@@ -68,6 +70,7 @@ impl Default for Options {
             custom_runtime: None,
             limits: None,
             instrument_fuel: false,
+            isolates: Vec::new(),
         }
     }
 }
@@ -184,6 +187,17 @@ impl<'c, 'a> Lw<'c, 'a> {
             self.fn_sym(d, Vec::new());
         }
         let user_main = entry.map(|d| self.fn_sym(d, Vec::new()));
+        // isolate entries (`@isolate_entry`, `oxi.toml` `[isolates]`): source order is the entry number
+        let entry_defs: Vec<DefId> = self.ck.modules[0]
+            .items
+            .iter()
+            .copied()
+            .filter(|d| {
+                let i = &self.ck.defs[d.0 as usize];
+                i.kind == DefKind::Fn && i.exported && !i.local && i.tparams.is_empty() && Some(*d) != entry && self.ck.is_isolate_entry(*d)
+            })
+            .collect();
+        let isolate_entries: Vec<(DefId, String)> = entry_defs.into_iter().map(|d| (d, self.fn_sym(d, Vec::new()))).collect();
         if self.lower_all {
             self.queue_all_roots();
         }
@@ -198,6 +212,9 @@ impl<'c, 'a> Lw<'c, 'a> {
         let needs = self.compute_needs();
         let main = self.build_main(&needs, user_main);
         self.out.funcs.push(main);
+        if !isolate_entries.is_empty() {
+            self.build_isolate_entries(&needs, &isolate_entries);
+        }
         let module = std::mem::take(&mut self.out);
         let notes = std::mem::take(&mut self.notes);
         let instantiations = self.instances;
@@ -274,6 +291,65 @@ impl<'c, 'a> Lw<'c, 'a> {
     }
 
     /// The IR `main(caps...)`: module initialisers, then the program's `main` with its capabilities.
+    /// Isolate entries (stage 8.4, D-64). For every entry `f(caps..., arg: i32)` an exported wrapper named `f` takes
+    /// one `i32` per `needs` line (the capability handles of the child instance, in `oxi_init` order) and the
+    /// start argument, picks the handles the entry asks for, and calls it (an `async` entry as a root task, like
+    /// `main`). `main.child` is the child's initialiser: the module's own initialisers without the user's `main`
+    /// (a child must not run the program again); the module attribute `isolates` lists the entry names and makes
+    /// the code generator export it as `oxi_init_child` and the toolchain write the `oxi.isolates` section.
+    fn build_isolate_entries(&mut self, needs: &[Need], entries: &[(DefId, String)]) {
+        let mut fb = Fb::new("main.child");
+        for _ in needs {
+            fb.param("cap", It::I32, false);
+        }
+        fb.emit0(Op::Call { callee: "init.globals".into(), args: vec![] });
+        fb.term(Terminator::Ret(vec![]));
+        self.out.funcs.push(fb.finish());
+        let mut names = Vec::new();
+        for (d, sym) in entries {
+            let name = self.ck.defs[d.0 as usize].name.clone();
+            let sig = self.ck.fns[d].clone();
+            let mut fb = Fb::new(&format!("iso.entry.{name}"));
+            let params: Vec<ValueId> = needs.iter().map(|_| fb.param("cap", It::I32, false)).collect();
+            let arg = fb.param("arg", It::I32, false);
+            let mut args = Vec::new();
+            for p in &sig.params {
+                let mut cap = None;
+                if let TyKind::Adt(h, _) = self.ck.tys.kind(p.ty).clone() {
+                    if let Some(hs) = self.ck.hosts.get(&h) {
+                        let n = Need { module: hs.module.clone(), version: hs.version, interface: self.ck.defs[h.0 as usize].name.clone() };
+                        cap = Some(needs.iter().position(|x| *x == n).map(|i| params[i]));
+                    }
+                }
+                match cap {
+                    // a capability the module never calls is not in `needs`: the entry gets an invalid handle
+                    Some(None) => args.push(fb.emit1(Op::Const(oxiscript_ir::Const::Int(0)), It::I32)),
+                    Some(Some(v)) => args.push(v),
+                    None => args.push(arg),
+                }
+            }
+            fb.f.export = true;
+            fb.attr("export_name", &[&name]);
+            if sig.is_async {
+                let ret = self.subst(sig.ret, &[]);
+                let r = self.ck.async_result(ret);
+                let pend = fb.emit1(Op::Call { callee: sym.clone(), args }, It::Ref(self.pend_type(r.unwrap_or(oxiscript_check::ty::VOID))));
+                self.emit_root_start(&mut fb, pend, r.unwrap_or(oxiscript_check::ty::VOID));
+                fb.term(Terminator::Ret(vec![]));
+            } else if self.subst(sig.ret, &[]) == oxiscript_check::ty::I32 {
+                fb.f.rets.push(It::I32);
+                let v = fb.emit1(Op::Call { callee: sym.clone(), args }, It::I32);
+                fb.term(Terminator::Ret(vec![v]));
+            } else {
+                fb.emit0(Op::Call { callee: sym.clone(), args });
+                fb.term(Terminator::Ret(vec![]));
+            }
+            self.out.funcs.push(fb.finish());
+            names.push(name);
+        }
+        self.out.attrs.push(oxiscript_ir::Attr { name: "isolates".to_string(), args: names });
+    }
+
     fn build_main(&mut self, needs: &[Need], user_main: Option<String>) -> ir::Func {
         let mut fb = Fb::new("main");
         let params: Vec<ValueId> = needs.iter().map(|_| fb.param("cap", It::I32, false)).collect();
@@ -718,6 +794,29 @@ fn main_limits_span(src: &str) -> Option<oxiscript_syntax::Span> {
     None
 }
 
+/// Appends a custom section (id 0, name, payload) to a finished module. Custom sections may follow every other
+/// section, so this never invalidates the module.
+fn append_custom_section(wasm: &mut Vec<u8>, name: &str, payload: &[u8]) {
+    fn leb(out: &mut Vec<u8>, mut v: usize) {
+        loop {
+            let b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                out.push(b);
+                break;
+            }
+            out.push(b | 0x80);
+        }
+    }
+    let mut body = Vec::new();
+    leb(&mut body, name.len());
+    body.extend_from_slice(name.as_bytes());
+    body.extend_from_slice(payload);
+    wasm.push(0);
+    leb(wasm, body.len());
+    wasm.extend_from_slice(&body);
+}
+
 /// Check, lower, verify and compile a program with imports.
 pub fn compile_program(
     entry_name: &str,
@@ -734,6 +833,7 @@ pub fn compile_program(
             hosts: interfaces.to_vec(),
             rust: opts.rust.clone(),
             inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
+            isolates: opts.isolates.clone(),
         },
     );
     if !ck.ok() {
@@ -789,7 +889,11 @@ pub fn compile_program(
         ..oxiscript_wasm::CompileOptions::default()
     };
     let mut notes = notes;
-    let wasm = oxiscript_wasm::compile(&module, &copts).map_err(|d| convert_wasm(&d))?;
+    let mut wasm = oxiscript_wasm::compile(&module, &copts).map_err(|d| convert_wasm(&d))?;
+    // The isolate entries of the module, one name per line (stage 8.4, D-64): the host numbers them by position.
+    if let Some(a) = module.attrs.iter().find(|a| a.name == "isolates") {
+        append_custom_section(&mut wasm, "oxi.isolates", a.args.join("\n").as_bytes());
+    }
     if let Some(budget_mib) = limits.and_then(|l| l.module_mib) {
         let budget_bytes = (budget_mib as usize).saturating_mul(1024 * 1024);
         if wasm.len() > budget_bytes {

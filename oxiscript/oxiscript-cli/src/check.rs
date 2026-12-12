@@ -70,6 +70,7 @@ fn load_project(root: Option<&Path>) -> Result<Project, String> {
                 hosts,
                 rust,
                 inline_rust_unavailable_reason: None,
+                isolates: m.isolates.clone(),
             },
             manifest: Some(m),
         });
@@ -80,6 +81,7 @@ fn load_project(root: Option<&Path>) -> Result<Project, String> {
             hosts: project::load_hosts(None)?,
             rust,
             inline_rust_unavailable_reason: None,
+            isolates: Vec::new(),
         },
         manifest: None,
     })

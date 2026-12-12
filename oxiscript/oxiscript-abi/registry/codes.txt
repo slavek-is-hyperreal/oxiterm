@@ -617,6 +617,20 @@ title Time limit reached
 message {detail}
 fix The program ran longer than the operator allowed: `--time-limit SECONDS` bounds the time the program runs (waiting for a timer or an external operation is not counted, default 60 s), `--wall-limit SECONDS` bounds the total time since the start, waiting included (off by default). Raise the limit, or make the program do less per turn; a time limit is the operator's choice, it is not a capability the program lacks (that is `OXS-E0424`).
 
+code OXS-E0450
+severity error
+phase check
+title Invalid isolate entry
+message {detail}
+fix An isolate entry is an exported, non-generic function of the entry module marked `@isolate_entry` (or named in `oxi.toml` `[isolates] entries = [...]`): `@isolate_entry export async function handle(log: Log, net: Net): void`. Its parameters are capabilities a child isolate can receive (`Log`, `Net`: only the connection moved into it, `Tx`, `Rx`) and, last, at most one `i32` start argument; it returns `void` (an `async` entry) or `void`/`i32`. It cannot be `main`, `@host`, or use a name the ABI reserves (`oxi_*`, `iso_*`).
+
+code OXS-E0451
+severity error
+phase check
+title Unknown isolate entry in oxi.toml
+message `oxi.toml` `[isolates]` names `{name}`, which is not an exported function of the entry module
+fix Export the function from the entry module (`export function {name}(...)`), or remove the name from `[isolates] entries`.
+
 code OXS-E0500
 severity error
 phase check

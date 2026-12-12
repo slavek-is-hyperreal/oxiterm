@@ -660,6 +660,18 @@ pub(crate) fn check(
                     ))
                 }
             }
+        } else if name == exports::INIT_CHILD {
+            // optional second initialiser of a module with isolate entries: the signature of `oxi_init`
+            let want = vec![ValType::I32; manifest.needs.len()];
+            match ty {
+                ExternType::Func(ft) if expect_sig(ft, &want, &[]) => {}
+                _ => {
+                    return Err(Error::reject(
+                        "OXS-E0407",
+                        format!("optional export `{name}` must have the type of `oxi_init`: ({want:?}) -> ()"),
+                    ))
+                }
+            }
         } else if name == exports::DEPTH || name == exports::UNLIMITED {
             // optional compiler-inserted call-depth / unlimited-fuel flags: (mut i32)
             match ty {

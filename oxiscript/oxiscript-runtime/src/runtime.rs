@@ -273,7 +273,14 @@ impl Host {
             "~rt{}",
             self.inner.ns_counter.fetch_add(1, Ordering::SeqCst)
         );
-        Runtime::new(self, wasm, grants, ns, true)
+        Runtime::new(self, wasm, grants, ns, true, false)
+    }
+
+    /// [`Host::instantiate`] for a child isolate (stage 8.4, D-64): when the module exports `oxi_init_child` it runs
+    /// that instead of `oxi_init`, so the program's `main` does not run again in every child.
+    pub fn instantiate_child(&self, wasm: &[u8], grants: Grants) -> Result<Runtime> {
+        let ns = format!("~rt{}", self.inner.ns_counter.fetch_add(1, Ordering::SeqCst));
+        Runtime::new(self, wasm, grants, ns, true, true)
     }
 
     /// Build a runtime whose persistent state lives in the named namespace
@@ -281,7 +288,7 @@ impl Host {
     /// decides with `StateStore::clear_ns`. Two runtimes with the same name
     /// share their state, so only the embedder may choose names.
     pub fn instantiate_in(&self, wasm: &[u8], grants: Grants, namespace: &str) -> Result<Runtime> {
-        Runtime::new(self, wasm, grants, namespace.to_string(), false)
+        Runtime::new(self, wasm, grants, namespace.to_string(), false, false)
     }
 }
 
@@ -437,6 +444,7 @@ impl Instance {
         namespace: &str,
         revoked: &[String],
         allowed_needs: Option<&[String]>,
+        child: bool,
     ) -> Result<Instance> {
         let limits = &host.limits;
         if let Some(max) = limits.max_module_bytes {
@@ -682,10 +690,12 @@ impl Instance {
                 sink(n);
             }
         }
-        let init = inst
-            .instance
-            .get_func(&inst.store, exports::INIT)
-            .expect("checked by load::check");
+        // a child isolate runs the module's initialisers but not the user's `main` when the module has the
+        // optional `oxi_init_child` (stage 8.4, D-64); a module without it (hand-written fixtures) runs `oxi_init`
+        let init = child
+            .then(|| inst.instance.get_func(&inst.store, exports::INIT_CHILD))
+            .flatten()
+            .unwrap_or_else(|| inst.instance.get_func(&inst.store, exports::INIT).expect("checked by load::check"));
         let args: Vec<Val> = inst
             .cap_handles
             .iter()
@@ -995,8 +1005,9 @@ impl Runtime {
         grants: Grants,
         namespace: String,
         anonymous: bool,
+        child: bool,
     ) -> Result<Runtime> {
-        let inst = match Instance::build(&host.inner, wasm, &grants, &namespace, &[], None) {
+        let inst = match Instance::build(&host.inner, wasm, &grants, &namespace, &[], None, child) {
             Ok(i) => i,
             Err(e) => {
                 if anonymous {
@@ -1033,6 +1044,7 @@ impl Runtime {
             &self.namespace,
             &self.revoked,
             Some(&self.inst.needs),
+            false,
         )?;
         let build = match (t, self.host.clock.as_ref()) {
             (Some(t0), Some(c)) => Duration::from_micros(c().saturating_sub(t0)),
@@ -1490,6 +1502,12 @@ impl Runtime {
         }
         self.inst.invoke(f, &vals, payload.as_deref())?;
         Ok(true)
+    }
+
+    /// The capability handles of this instance, one per manifest `needs` line, in `oxi_init` order (an isolate
+    /// entry export receives them, see `iso/network.rs`).
+    pub fn cap_handle_values(&self) -> Vec<i32> {
+        self.inst.cap_handles.iter().map(|h| *h as i32).collect()
     }
 
     /// Names of the user exports (everything not reserved by the ABI).

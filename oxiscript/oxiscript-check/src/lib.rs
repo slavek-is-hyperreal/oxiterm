@@ -144,6 +144,9 @@ pub struct CheckOptions {
     /// When set, inline `rust function` blocks are refused with this message (e.g. playground / browser course
     /// where `rustc` is unavailable).
     pub inline_rust_unavailable_reason: Option<String>,
+    /// Names from `oxi.toml` `[isolates] entries`: exported functions of the entry module that are isolate entries
+    /// exactly as if they carried `@isolate_entry` (stage 8.4, D-64).
+    pub isolates: Vec<String>,
 }
 
 /// The conscious opt-in for linked Rust crates (owner 2026-12-01, BA R2-02): a `rust:` import is refused
@@ -677,6 +680,7 @@ pub(crate) struct Checker<'a> {
     pub host_idl: &'a [Interface],
     pub rust_policy: &'a RustPolicy,
     pub inline_rust_unavailable: Option<&'a str>,
+    pub manifest_isolates: &'a [String],
     pub entry_main_attr: Vec<String>,
     pub instances: Vec<Instance>,
     pub inst_map: HashMap<Instance, u32>,
@@ -795,6 +799,7 @@ impl<'a> Checker<'a> {
             host_idl: &opts.hosts,
             rust_policy: &opts.rust,
             inline_rust_unavailable: opts.inline_rust_unavailable_reason.as_deref(),
+            manifest_isolates: &opts.isolates,
             entry_main_attr,
             instances: Vec::new(),
             inst_map: HashMap::new(),
