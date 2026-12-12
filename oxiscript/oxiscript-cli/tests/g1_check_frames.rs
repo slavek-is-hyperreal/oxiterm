@@ -114,6 +114,18 @@ fn no_codegen_checks_turns_it_off() {
 }
 
 #[test]
+fn a_host_function_without_main_is_checked_like_build() {
+    let w = tmp("hostonly");
+    let src = wide(2500).replace("export function main(log: Log): void {\n  log.write(2, `${crowded(1)}`);\n}\n", "@host export function step(n: i32): i32 {\n  return crowded(n);\n}\n");
+    std::fs::write(w.join("main.oxs"), src).unwrap();
+    let (code, v, t) = check_json(&w, &[]);
+    let b = oxi(&["build", "main.oxs", "-o", "x.wasm"], &w);
+    assert!(codes(&v).contains(&"OXS-E0434".to_string()), "{t}");
+    assert_eq!(code, Some(1));
+    assert!(text(&b).contains("OXS-E0434"), "{}", text(&b));
+}
+
+#[test]
 fn a_library_module_without_main_is_not_compiled_by_check() {
     let w = tmp("lib");
     // no `main`, no `@host` export: nothing to build, so nothing for the frame check to refuse
@@ -121,6 +133,9 @@ fn a_library_module_without_main_is_not_compiled_by_check() {
     std::fs::write(w.join("main.oxs"), src).unwrap();
     let (code, _v, t) = check_json(&w, &[]);
     assert_eq!(code, Some(0), "{t}");
+    // build has no root to lower either: the two agree
+    let b = oxi(&["build", "main.oxs", "-o", "x.wasm"], &w);
+    assert!(!text(&b).contains("OXS-E0434"), "{}", text(&b));
 }
 
 #[test]

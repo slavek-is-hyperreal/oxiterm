@@ -251,7 +251,7 @@ pub fn run(a: &Args) -> i32 {
         // Code generation refuses what the front end accepts (the frame cap, `OXS-E0434`): run it, like `oxi build`,
         // only for a program without errors (no cost on broken code), a real entry, and no custom Rust runtime
         // (build compiles that crate first; check only type-checks it).
-        if !has_err && !a.no_codegen_checks && run.checked.entry.is_some() && run.local_crates.is_empty() && !run.checked.has_inline_rust() {
+        if !has_err && !a.no_codegen_checks && has_roots(&run.checked) && run.local_crates.is_empty() && !run.checked.has_inline_rust() {
             let limits = prj.manifest.as_ref().and_then(|m| m.limits);
             for d in project::frame_refusals(&mut run, &prj.opts, target, limits) {
                 let at = d.span.unwrap_or_else(|| Span::new(FileId(0), 0, 0));
@@ -339,6 +339,15 @@ pub fn run(a: &Args) -> i32 {
     } else {
         EXIT_OK
     }
+}
+
+/// Whether build has something to compile: a `main`, or a `@host` function of the entry module (what `Lw::run` lowers).
+fn has_roots(c: &oxiscript_check::Checked) -> bool {
+    c.entry.is_some() || (0..c.defs.len()).any(|i| {
+        let d = oxiscript_check::DefId(i as u32);
+        let info = &c.defs[i];
+        info.kind == oxiscript_check::DefKind::Fn && info.module == 0 && c.is_host_fn(d)
+    })
 }
 
 fn syntax_errors(diags: &[Diag]) -> usize {
