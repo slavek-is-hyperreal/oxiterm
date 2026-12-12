@@ -343,11 +343,12 @@ fn a_stopped_supervised_child_is_an_error_for_the_parent_never_a_trap() {
 "#;
     let o = run_with(
         cfg(vec![def("trapper", trapper, Some("boom")), spin_def]),
-        root_def(root(init, "(i32.add (i32.and (global.get $p_st) (i32.const 255)) (i32.shl (i32.and (global.get $c_st) (i32.const 255)) (i32.const 8)))")),
+        root_def(root(init, "(i32.add (global.get $p_st) (i32.shl (global.get $c_st) (i32.const 12)))")),
         SchedOrder::RoundRobin,
     );
     assert_eq!(o.stop, StopReason::Completed, "{:?}", o.notes);
-    assert_eq!(o.root, Ok(ISO_TRAPPED + (ISO_OUT_OF_FUEL << 8)), "{o:?}");
+    // exact statuses: the trapper is child 0 (status = the reason), the spinner child 1 (reason + 256 * 1)
+    assert_eq!(o.root, Ok(ISO_TRAPPED + ((ISO_OUT_OF_FUEL + 256) << 12)), "{o:?}");
     let t = o.isolates.iter().find(|i| i.name == "trapper").unwrap();
     assert_eq!(t.result, Err(IsolateError::Trapped));
     assert!(t.detail.is_some());

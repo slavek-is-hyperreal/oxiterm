@@ -530,7 +530,6 @@ impl CapabilityProvider for IsoProvider {
             releases: VecDeque::new(),
             finished: VecDeque::new(),
             failures: VecDeque::new(),
-            next_failure: 0,
         })
     }
 }
@@ -547,6 +546,9 @@ struct ChildOp {
     inflight: bool,
     /// Started with `start_supervised*`: a failure is reported with a pullable report.
     supervised: bool,
+    /// The child's number under this parent (`0.N`): assigned by the parent's own sequential code, so it does
+    /// not depend on the schedule. It is the id of a failure report.
+    ordinal: u32,
 }
 
 /// Failure reports a supervising isolate may pull (`failure_isolate`, `failure_report`) are kept for
@@ -571,7 +573,6 @@ struct IsoCap {
     releases: VecDeque<u32>,
     finished: VecDeque<u32>,
     failures: VecDeque<FailureRecord>,
-    next_failure: u32,
 }
 
 impl IsoCap {
@@ -637,7 +638,7 @@ impl IsoCap {
         if st.isolates.len() >= self.shared.cfg.max_isolates {
             return Err(HostError::Status(ISO_LIMIT));
         }
-        let Some(op) = self.ops.insert(ChildOp { meta: usize::MAX, closure: cb, inflight: false, supervised }) else {
+        let Some(op) = self.ops.insert(ChildOp { meta: usize::MAX, closure: cb, inflight: false, supervised, ordinal: 0 }) else {
             return Err(HostError::Status(ISO_LIMIT));
         };
         let (parent_path, n) = {
@@ -681,6 +682,7 @@ impl IsoCap {
         drop(st);
         if let Some(o) = self.ops.get_mut(op) {
             o.meta = meta;
+            o.ordinal = n;
         }
         self.order.push(op);
         self.shared.bump();
@@ -778,8 +780,10 @@ impl Capability for IsoCap {
                     // The parent's `Err(IsolateFailed { isolate, reason, report })`: the reason is the low
                     // 8 bits of the status, the other two are pulled with `failure_isolate` /
                     // `failure_report` by the id, which is in `value` AND in the status above the reason
-                    // (the lowering of `await` keeps only the status of an `Err`). The first failure of
-                    // a capability has id 0, so its status is exactly the reason.
+                    // (the lowering of `await` keeps only the status of an `Err`). The id is the child's
+                    // number under this parent, not a count of deliveries: what the parent sees must not
+                    // depend on the order in which the schedule delivered the completions. Child 0 has
+                    // a status that is exactly the reason.
                     let m = &st.isolates[op.meta];
                     let reason = IsolateError::from_status(status).map_or("stopped", IsolateError::name);
                     let mut report = if m.name.is_empty() { format!("isolate #{} stopped ({reason})", m.path) } else { format!("isolate #{} ({}) stopped ({reason})", m.path, m.name) };
@@ -787,13 +791,13 @@ impl Capability for IsoCap {
                         report.push_str(": ");
                         report.push_str(d);
                     }
-                    let id = self.next_failure;
-                    self.next_failure = self.next_failure.wrapping_add(1);
+                    let id = op.ordinal & FAILURE_ID_MASK;
+                    self.failures.retain(|f| f.id != id);
                     if self.failures.len() >= MAX_FAILURES {
                         self.failures.pop_front();
                     }
                     self.failures.push_back(FailureRecord { id, isolate: m.path.to_string(), report });
-                    value = (id & FAILURE_ID_MASK) as i32;
+                    value = id as i32;
                     status |= value << 8;
                 }
                 out.push(done_event(op.closure, Completion { op: h, status, value }));

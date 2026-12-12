@@ -466,11 +466,26 @@ fn a_stopped_supervised_child_is_an_error_for_the_parent_on_every_executor() {
         spin_def.limits = Limits { fuel_per_call: 5_000, ..Limits::default() };
         run_with(
             cfg(vec![def("trapper", trapper.clone(), Some("boom")), spin_def]),
-            root_def(root(init, "(i32.add (i32.and (global.get $p_st) (i32.const 255)) (i32.shl (i32.and (global.get $c_st) (i32.const 255)) (i32.const 8)))")),
+            root_def(root(init, "(i32.add (global.get $p_st) (i32.shl (global.get $c_st) (i32.const 12)))")),
             ex,
         )
     });
-    assert_eq!(o.root, Ok(ISO_TRAPPED + (ISO_OUT_OF_FUEL << 8)), "{o:?}");
+    // exact statuses: the trapper is child 0 (status = the reason), the spinner child 1 (reason + 256 * 1);
+    // they do not depend on which completion the schedule delivers first
+    let want = Ok(ISO_TRAPPED + ((ISO_OUT_OF_FUEL + 256) << 12));
+    assert_eq!(o.root, want, "{o:?}");
+    for seed in 0..24 {
+        let o = run_with(
+            cfg(vec![def("trapper", trapper.clone(), Some("boom")), {
+                let mut d = def("spinner", spinner.clone(), Some("spin"));
+                d.limits = Limits { fuel_per_call: 5_000, ..Limits::default() };
+                d
+            }]),
+            root_def(root(init, "(i32.add (global.get $p_st) (i32.shl (global.get $c_st) (i32.const 12)))")),
+            Ex::Det(SchedOrder::Shuffled(seed)),
+        );
+        assert_eq!(o.root, want, "shuffled seed {seed}: {o:?}");
+    }
 }
 
 /// A child that makes four `try_send` calls on a channel of capacity 2 nobody reads.

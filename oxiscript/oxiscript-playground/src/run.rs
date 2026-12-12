@@ -242,7 +242,7 @@ fn builtin_providers() -> (Arc<LogSink>, Arc<dyn CapabilityProvider>, Arc<dyn Ca
 /// capabilities of `cfg`: the same limits and host options as a single run, the shared log sink, and
 /// the providers `oxi run` would register for the root (`host:log`, `host:state`, then `cfg.extra_providers`),
 /// plus `log` alone for isolates that only print. Not used by the playground or page scripts: nothing
-/// here grants `host:iso`; the embedder does that per isolate (`EntryDef::grant_iso`).
+/// here grants `host:iso`; the embedder does that, per isolate, in its own network configuration.
 pub struct NetworkParts {
     pub limits: Limits,
     pub options: HostOptions,

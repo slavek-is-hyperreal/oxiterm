@@ -235,3 +235,33 @@ export async function main(log: Log, iso: Iso, net: Net): void {
     assert_eq!(o.status.code(), Some(0), "{err}");
     assert_eq!(out.lines().collect::<Vec<_>>(), ["accept status 18", "ok"], "{err}");
 }
+
+#[test]
+fn a_trap_in_the_root_of_a_network_is_reported_as_the_programs_own_stop() {
+    let d = tmp("root");
+    // `main` waits for a timer, then indexes past the end of an array: it traps after the first turn (a trap in
+    // a synchronous `main` stops the start-up instead), so the network stops with the root as the failed isolate
+    let src = r#"import { Log } from "host:log";
+import { Iso } from "host:iso";
+import { Timer } from "host:timer";
+
+async function go(t: Timer): Result<i32, i32> {
+  await t.sleep_async(1)?;
+  const xs: i32[] = [];
+  return Ok(xs[3]);
+}
+
+export async function main(log: Log, iso: Iso, t: Timer): void {
+  const _r = await go(t);
+  log.write(2, "not reached");
+}
+"#;
+    std::fs::write(d.join("main.oxs"), src).unwrap();
+    let o = oxi(&["run", "main.oxs"], &d);
+    let (out, err) = text(&o);
+    assert_eq!(o.status.code(), Some(4), "{err}");
+    assert!(!out.contains("not reached"), "{out}");
+    assert!(err.contains("error[OXS-E0889]: the root isolate (the program's `main`) stopped (trapped)"), "{err}");
+    // `main` cannot be supervised: no advice to do so
+    assert!(!err.contains("start_supervised_async") && !err.contains("hint:"), "{err}");
+}
