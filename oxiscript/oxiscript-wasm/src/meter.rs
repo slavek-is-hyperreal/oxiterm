@@ -911,7 +911,11 @@ fn assemble(p: &Parsed<'_>, gs: &GlobalSection, es: &ExportSection, cs: &CodeSec
     for piece in &p.order {
         match piece {
             Piece::GlobalSlot => {
-                out.section(gs);
+                // `strip` of a module that had no globals of its own must not invent an empty section
+                // (an instrumented module always has the three meter globals, so never empty there).
+                if !gs.is_empty() {
+                    out.section(gs);
+                }
                 emitted_global = true;
             }
             Piece::ExportSlot => {
@@ -919,7 +923,9 @@ fn assemble(p: &Parsed<'_>, gs: &GlobalSection, es: &ExportSection, cs: &CodeSec
                     out.section(gs);
                     emitted_global = true;
                 }
-                out.section(es);
+                if !es.is_empty() {
+                    out.section(es);
+                }
                 emitted_export = true;
             }
             Piece::CodeSlot => {
