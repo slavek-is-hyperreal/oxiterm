@@ -87,6 +87,12 @@ pub const PROC_IDL: &str = include_str!("../idl/proc.idl");
 pub const NET_IDL: &str = include_str!("../idl/net.idl");
 /// Async awaitable timer capability interface (`host:timer@1`): sleep with cancellation (stage 8.4a step A1).
 pub const TIMER_IDL: &str = include_str!("../idl/timer.idl");
+/// Channel sending end (`host:tx@1`, stage 8.4): copied blocks, backpressure, `try_send`.
+pub const TX_IDL: &str = include_str!("../idl/tx.idl");
+/// Channel receiving end (`host:rx@1`, stage 8.4).
+pub const RX_IDL: &str = include_str!("../idl/rx.idl");
+/// Isolates and channels (`host:iso@1`, stage 8.4).
+pub const ISO_IDL: &str = include_str!("../idl/iso.idl");
 
 /// Host call succeeded.
 pub const STATUS_OK: i32 = 0;
@@ -914,6 +920,28 @@ mod tests {
         // self + conn + data (ptr, len) + timeout
         assert_eq!(by(n, "write").params, vec![I32, I32, I32, I32, I32]);
         assert_eq!(by(n, "connect").results, vec![I32, I32]);
+    }
+
+    #[test]
+    fn iso_tx_rx_idl_parse_with_expected_signatures() {
+        let by = |i: &Interface, n: &str| i.wasm_imports().into_iter().find(|w| w.name == n).unwrap();
+        let tx = &parse(TX_IDL).unwrap()[0];
+        assert_eq!(tx.import_module(), "host:tx@1");
+        // self + data (ptr, len) + cb
+        assert_eq!(by(tx, "send_begin").params, vec![I32, I32, I32, I32]);
+        assert_eq!(by(tx, "send_begin").results, vec![I32, I32]);
+        assert_eq!(by(tx, "try_send").params, vec![I32, I32, I32]);
+        let rx = &parse(RX_IDL).unwrap()[0];
+        assert_eq!(rx.import_module(), "host:rx@1");
+        assert_eq!(by(rx, "recv_begin").params, vec![I32, I32]);
+        assert_eq!(by(rx, "take").params, vec![I32, I32, I32, I32]);
+        let iso = &parse(ISO_IDL).unwrap()[0];
+        assert_eq!(iso.import_module(), "host:iso@1");
+        // self + entry + chan + end + arg + cb
+        assert_eq!(by(iso, "start_begin").params, vec![I32; 6]);
+        assert_eq!(by(iso, "channel").results, vec![I32, I32]);
+        assert_eq!(rx.wasm_callback_exports()[0].name, "cb:host:rx@1.Rx.Done");
+        assert_eq!(iso.wasm_callback_exports()[0].name, "cb:host:iso@1.Iso.Done");
     }
 
     #[test]

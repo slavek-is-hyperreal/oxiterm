@@ -1,0 +1,13 @@
+// Stage 8.4 (isolates and channels): the receiving end of one channel (spec async-spec.md 10, 13.4).
+// `Done` value: the length of the item (then fetch it with `take`), or -1 at the end of the stream
+// (status 0). Status codes `>= 16`: 16 Truncated (the sender closed before the declared stream length),
+// 18 Limit.
+interface Rx "host:rx" @1 {
+  handle Op;
+  callback Done(op: Op, status: i32, value: i32);
+
+  fn recv_begin(cb: Done) -> result<Op>;
+  // The item of a completed `recv_begin` (copied into this isolate's memory, once).
+  fn take(op: Op) -> result<bytes>;
+  fn op_cancel(op: Op) -> result<void>;
+}

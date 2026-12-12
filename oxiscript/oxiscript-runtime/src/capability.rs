@@ -97,6 +97,20 @@ pub trait Capability: Send {
         Vec::new()
     }
 
+    /// An operation of this capability is in flight and can complete from OUTSIDE the isolate network
+    /// (timer, socket, file, process, a host-held channel end). The network deadlock rule (AS-80) never
+    /// fires while any isolate reports this. Default `false`: a capability without asynchronous
+    /// operations has nothing pending.
+    fn has_external_pending(&self) -> bool {
+        false
+    }
+
+    /// An operation of this capability that only other isolates of the network can complete (channel
+    /// send/receive, an isolate's end) is in flight. Used to tell an idle isolate from a parked one.
+    fn has_network_pending(&self) -> bool {
+        false
+    }
+
     /// Extra fuel the last `call` cost the host beyond the flat per-call and
     /// per-byte charges (e.g. subscribers notified). Read and reset by the
     /// runtime after every call.

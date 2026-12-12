@@ -802,3 +802,10 @@ phase lower
 title Function is not exported
 message function `{name}` is not exported: its signature does not fit the ABI export boundary
 fix Use scalars and `str`/`[u8]` parameters and scalar results, or call it from an exported function.
+
+code OXS-E0880
+severity error
+phase runtime
+title Deadlock in an isolate network
+message deadlock: every isolate of the network waits and nothing outside can wake it
+fix Start the consumer before awaiting the producer, or read from the channel in the isolate that holds its receiving end; the report lists who waits on what. The check never uses a timeout.

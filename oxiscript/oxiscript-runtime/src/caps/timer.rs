@@ -368,6 +368,10 @@ impl Capability for TimerCap {
         true
     }
 
+    fn has_external_pending(&self) -> bool {
+        !self.active_handles.is_empty()
+    }
+
     fn take_releases(&mut self, max: usize) -> Vec<u32> {
         let n = max.min(self.releases.len());
         self.releases.drain(..n).collect()
