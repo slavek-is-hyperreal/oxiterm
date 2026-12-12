@@ -265,9 +265,75 @@ pub(crate) struct SpawnReq {
     pub moved: Option<i32>,
 }
 
+/// The isolate records of a network, addressed by an id that is never reused. A finished leaf isolate whose end
+/// its parent has taken is a candidate for [`IsoTable::remove`]: a server starts one isolate per connection for
+/// ever, and the records (and every walk over them) must not grow with its age.
+#[derive(Default)]
+pub(crate) struct IsoTable {
+    map: std::collections::BTreeMap<usize, IsoMeta>,
+    next: usize,
+}
+
+impl IsoTable {
+    pub fn new(root: IsoMeta) -> IsoTable {
+        let mut t = IsoTable::default();
+        t.push(root);
+        t
+    }
+    pub fn push(&mut self, m: IsoMeta) -> usize {
+        let id = self.next;
+        self.next += 1;
+        self.map.insert(id, m);
+        id
+    }
+    /// Records present now (live, and finished but retained).
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &IsoMeta> {
+        self.map.values()
+    }
+    pub fn iter_ids(&self) -> impl Iterator<Item = (usize, &IsoMeta)> {
+        self.map.iter().map(|(i, m)| (*i, m))
+    }
+    pub fn get(&self, id: usize) -> Option<&IsoMeta> {
+        self.map.get(&id)
+    }
+    pub fn remove(&mut self, id: usize) -> Option<IsoMeta> {
+        self.map.remove(&id)
+    }
+}
+
+impl std::ops::Index<usize> for IsoTable {
+    type Output = IsoMeta;
+    fn index(&self, id: usize) -> &IsoMeta {
+        self.map.get(&id).expect("isolate record dropped while still referenced")
+    }
+}
+
+impl std::ops::IndexMut<usize> for IsoTable {
+    fn index_mut(&mut self, id: usize) -> &mut IsoMeta {
+        self.map.get_mut(&id).expect("isolate record dropped while still referenced")
+    }
+}
+
+/// What the records of the isolates dropped from the table add up to (the report prints one line for them).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Pruned {
+    /// Isolates whose record was dropped.
+    pub isolates: u64,
+    /// Of these, the ones that ended with an error other than a cancel.
+    pub failed: u64,
+    /// Of these, the ones that ended cancelled.
+    pub cancelled: u64,
+}
+
 pub(crate) struct NetState {
     pub channels: Vec<Channel>,
-    pub isolates: Vec<IsoMeta>,
+    pub isolates: IsoTable,
+    /// Finished leaf isolates whose end was taken by the parent, oldest first: the next ones to drop.
+    pub retained: VecDeque<usize>,
+    pub pruned: Pruned,
     pub spawns: VecDeque<SpawnReq>,
     pub choice: ChoiceLog,
     /// Unsupervised isolates that stopped by themselves, in the order they were recorded; the report

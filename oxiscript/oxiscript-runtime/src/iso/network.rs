@@ -48,6 +48,10 @@ pub struct NetLimits {
     pub entry_count: usize,
     /// The names of the entries (set from the entry table): `iso.entry(name)` answers the position.
     pub entry_names: Vec<String>,
+    /// How many finished isolates (that started no children and whose end the parent took) keep their full
+    /// record for the report; older ones are only counted (`Outcome::pruned`). A server's table, and every walk
+    /// over it, is bounded by `max_isolates` + this, whatever the age of the server.
+    pub retain_finished: usize,
     /// Where the embedder saves the choice log of this run when an isolate fails (Q4): reported as
     /// `IsolateFailed.report` (`failure_log`); `None` = nothing is saved and `report` is `null`. The runtime
     /// only reports the path, the embedder writes the file when the run ends.
@@ -64,6 +68,7 @@ impl Default for NetLimits {
             max_pending_ops: 256,
             entry_count: 0,
             entry_names: Vec::new(),
+            retain_finished: 1024,
             failure_log: None,
         }
     }
@@ -449,13 +454,26 @@ pub struct DeadlockReport {
     pub cycle: Vec<String>,
 }
 
+/// What the isolates whose record was dropped add up to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PrunedSummary {
+    pub isolates: u64,
+    pub failed: u64,
+    pub cancelled: u64,
+    pub fuel: u64,
+    pub turns: u64,
+    pub time_us: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct Outcome {
     pub stop: StopReason,
     /// The root isolate's result.
     pub root: Result<i32, IsolateError>,
-    /// All isolates, sorted by path.
+    /// All isolates, sorted by path (the ones whose record was dropped are only in `pruned`).
     pub isolates: Vec<IsolateSummary>,
+    /// The isolates dropped from the table (a long-running server): counts, and the fuel, turns and time they spent.
+    pub pruned: PrunedSummary,
     /// All channels, sorted by name.
     pub channels: Vec<ChannelSummary>,
     pub choice_log: ChoiceLog,
@@ -540,8 +558,6 @@ pub struct Network {
     run_limit: Option<std::time::Duration>,
     wall_limit: Option<std::time::Duration>,
     started: std::time::Instant,
-    /// Isolates that never started: `(meta index, error text)`.
-    start_failures: Mutex<Vec<(usize, String)>>,
     /// The providers of the root isolate: what a handle moved into a child (`start_conn_supervised`) is claimed from.
     root_providers: Vec<Arc<dyn CapabilityProvider>>,
 }
@@ -561,7 +577,7 @@ impl Network {
         let shared = Arc::new(NetShared {
             state: Mutex::new(NetState {
                 channels: Vec::new(),
-                isolates: vec![IsoMeta {
+                isolates: IsoTable::new(IsoMeta {
                     path: IsoPath::root(),
                     name: root.name.clone(),
                     state: IsoState::Running,
@@ -572,7 +588,9 @@ impl Network {
                     supervised: false,
                     failed: false,
                     detail: None,
-                }],
+                }),
+                retained: std::collections::VecDeque::new(),
+                pruned: Pruned::default(),
                 spawns: std::collections::VecDeque::new(),
                 choice,
                 failures: Vec::new(),
@@ -594,7 +612,6 @@ impl Network {
             run_limit: cfg.run_limit,
             wall_limit: cfg.wall_limit,
             started: std::time::Instant::now(),
-            start_failures: Mutex::new(Vec::new()),
             root_providers: root.providers.clone(),
         };
         let rt = net.build_runtime(&root, 0, &IsoPath::root(), &[], false, None)?;
@@ -752,7 +769,6 @@ impl Network {
                         self.shared.killed.store(true, Ordering::SeqCst);
                     }
                     drop(st);
-                    self.start_failures.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((req.meta, e.to_string()));
                 }
             }
             self.shared.bump();
@@ -1042,15 +1058,14 @@ impl Network {
                 Counters { fuel: g.fuel, detail: g.detail.clone(), peak_pages: g.peak_pages, turns: s.turns.load(Ordering::Relaxed), time_us: s.time_us.load(Ordering::Relaxed) },
             );
         }
-        let start_failures = self.start_failures.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let st = self.shared.lock();
-        for (i, m) in st.isolates.iter().enumerate() {
+        for (i, m) in st.isolates.iter_ids() {
             let (result, c) = match m.state {
                 IsoState::Done { status, value } => (
                     if status == 0 { Ok(value) } else { Err(IsolateError::from_status(status).unwrap_or(IsolateError::Trapped)) },
                     by_meta.remove(&i).unwrap_or_else(|| Counters {
                         fuel: 0,
-                        detail: start_failures.iter().find(|f| f.0 == i).map(|f| f.1.clone()),
+                        detail: m.detail.clone(),
                         peak_pages: 0,
                         turns: 0,
                         time_us: 0,
@@ -1072,6 +1087,13 @@ impl Network {
                 peak_memory_bytes: (c.peak_pages as u64) * 65_536,
                 time_us: c.time_us,
             });
+        }
+        // what is left in `by_meta` after the present records were visited belongs to isolates whose record was dropped
+        let mut pruned = PrunedSummary { isolates: st.pruned.isolates, failed: st.pruned.failed, cancelled: st.pruned.cancelled, ..PrunedSummary::default() };
+        for c in by_meta.values() {
+            pruned.fuel = pruned.fuel.saturating_add(c.fuel);
+            pruned.turns = pruned.turns.saturating_add(c.turns);
+            pruned.time_us = pruned.time_us.saturating_add(c.time_us);
         }
         isolates.sort_by_key(|i| super::choice::path_key(&i.path));
         let mut channels: Vec<ChannelSummary> = st
@@ -1098,6 +1120,6 @@ impl Network {
             stop = StopReason::IsolateFailed(failure);
         }
         drop(st);
-        Outcome { stop, root, isolates, channels, choice_log, notes }
+        Outcome { stop, root, isolates, pruned, channels, choice_log, notes }
     }
 }

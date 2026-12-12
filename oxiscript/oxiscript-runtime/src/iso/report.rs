@@ -57,7 +57,7 @@ pub(crate) fn build(st: &NetState) -> DeadlockReport {
             }
         }
     }
-    for m in &st.isolates {
+    for m in st.isolates.iter() {
         if matches!(m.state, IsoState::Running | IsoState::Requested) && !m.cancel {
             if let Some(parent) = &m.awaited_by {
                 waits.push(Wait { who: parent.clone(), what: format!("for the end of {}", who(&m.path)), on: Some(m.path.clone()) });

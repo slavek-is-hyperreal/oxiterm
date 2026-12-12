@@ -554,7 +554,9 @@ struct ChildOp {
 /// Failure reports a supervising isolate may pull (`failure_isolate`, `failure_report`) are kept for
 /// this many failures; older ones answer `Denied`.
 const MAX_FAILURES: usize = 64;
-/// Most isolate records (alive and finished) of one network.
+/// Hard cap on the isolate records of one network: the live isolates, the finished ones that are retained
+/// (`NetLimits::retain_finished`) and the finished ones that cannot be dropped (they started children themselves). A server
+/// that starts one isolate per connection for ever stays far below it, because finished leaf isolates are dropped.
 const MAX_ISOLATE_RECORDS: usize = 100_000;
 /// Failure ids are the child's number under its parent, kept to 20 bits (`value` of the completion is an
 /// `i32`; the id used to share the status with the reason, which it no longer does).
@@ -585,6 +587,32 @@ struct IsoCap {
 }
 
 impl IsoCap {
+    /// The parent has taken the end of the isolate `meta`: it is a candidate for dropping. A finished isolate that
+    /// started no child keeps its record for the next `retain_finished` ends (reports, `Outcome::isolates`), then
+    /// it is folded into the counters of `Outcome::pruned`; this is what keeps a server's table and the walks over it
+    /// from growing with its age. An isolate with children keeps its record (its children's paths hang off it).
+    fn retain_finished(&self, meta: usize) {
+        let mut st = self.shared.lock();
+        let Some(m) = st.isolates.get(meta) else { return };
+        if !matches!(m.state, IsoState::Done { .. }) || m.children != 0 {
+            return;
+        }
+        st.retained.push_back(meta);
+        while st.retained.len() > self.shared.cfg.retain_finished {
+            let Some(old) = st.retained.pop_front() else { break };
+            if let Some(m) = st.isolates.remove(old) {
+                st.pruned.isolates += 1;
+                if let IsoState::Done { status, .. } = m.state {
+                    match IsolateError::from_status(status) {
+                        Some(IsolateError::Cancelled) => st.pruned.cancelled += 1,
+                        Some(_) => st.pruned.failed += 1,
+                        None => {}
+                    }
+                }
+            }
+        }
+    }
+
     fn make_channel(&mut self, capacity: i32, declared: Option<i32>) -> Result<Option<Value>, HostError> {
         let cfg = &self.shared.cfg;
         if capacity < 1 || capacity as usize > cfg.max_capacity {
@@ -660,8 +688,7 @@ impl IsoCap {
             (m.path.clone(), n)
         };
         let child_path = parent_path.child(n);
-        let meta = st.isolates.len();
-        st.isolates.push(IsoMeta {
+        let meta = st.isolates.push(IsoMeta {
             path: child_path.clone(),
             name: String::new(),
             state: IsoState::Requested,
@@ -860,6 +887,7 @@ impl Capability for IsoCap {
             let op = self.ops.remove(h).expect("checked");
             self.order.retain(|&o| o != h);
             self.releases.push_back(op.closure);
+            self.retain_finished(op.meta);
             if self.finished.len() >= MAX_FINISHED {
                 self.finished.pop_front();
             }

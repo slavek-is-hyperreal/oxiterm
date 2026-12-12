@@ -26,7 +26,7 @@ pub(crate) mod state;
 pub use choice::{ChoiceEntry, ChoiceKind, ChoiceLog};
 pub use executor::{DetExecutor, Executor, SchedOrder, TurnOutcome};
 pub use network::{
-    bundled_interfaces, isolate_entry_names, manifest_needs, ChannelSummary, DeadlockReport, EntryDef, External, IsolateError, IsolateFailure, IsolateSummary, NetLimits,
+    bundled_interfaces, isolate_entry_names, manifest_needs, ChannelSummary, DeadlockReport, EntryDef, External, IsolateError, IsolateFailure, IsolateSummary, NetLimits, PrunedSummary,
     Network, NetworkConfig, NoExternal, Outcome, Stall, StopReason, SystemExternal, VirtualExternal, CODE_DEADLOCK, CODE_ISOLATE_FAILED, ISOLATES_SECTION,
     RESULT_EXPORT,
 };

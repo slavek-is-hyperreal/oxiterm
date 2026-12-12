@@ -15,7 +15,7 @@ use crate::runcmd::{emit, Sink, EXIT_TRAP};
 use oxiscript_abi::sanitize::{sanitize_log, sanitize_terminal};
 use oxiscript_playground::run::{network_parts, report_lines, RunConfig};
 use oxiscript_runtime::iso::{
-    isolate_entry_names, ChoiceLog, DetExecutor, EntryDef, Executor, IsolateError, IsolateSummary, NetLimits, Network, NetworkConfig, Outcome, SchedOrder, StopReason, SystemExternal,
+    isolate_entry_names, ChoiceLog, DetExecutor, EntryDef, Executor, IsolateError, IsolateSummary, NetLimits, PrunedSummary, Network, NetworkConfig, Outcome, SchedOrder, StopReason, SystemExternal,
 };
 use oxiscript_runtime::iso_parallel::ParExecutor;
 use std::path::PathBuf;
@@ -167,7 +167,7 @@ pub fn collect(wasm: &[u8], cfg: &RunConfig, a: &NetArgs) -> Collected {
         }
     }
     let mut err: Vec<String> = outcome.notes.iter().map(|n| format!("note: {}", sanitize_terminal(n))).collect();
-    let someone_failed = !matches!(outcome.stop, StopReason::Completed) || outcome.isolates.iter().any(|i| matches!(i.result, Err(e) if e != IsolateError::Cancelled));
+    let someone_failed = !matches!(outcome.stop, StopReason::Completed) || outcome.pruned.failed > 0 || outcome.isolates.iter().any(|i| matches!(i.result, Err(e) if e != IsolateError::Cancelled));
     if let (Some(p), true) = (&failure_log, someone_failed && a.choice_log_out.is_none()) {
         match crate::project::write_atomic_bytes(p, outcome.choice_log.to_text().as_bytes(), true) {
             Ok(()) => err.push(format!("note: an isolate failed: the choice log was saved to {} (replay it with `--replay`)", sanitize_terminal(&p.display().to_string()))),
@@ -221,7 +221,7 @@ fn render(o: &Outcome, a: &NetArgs) -> (i32, Vec<String>) {
     let mut out = Vec::new();
     let failed = !matches!(o.stop, StopReason::Completed);
     if a.verbose || failed {
-        counters(&o.isolates, &mut out);
+        counters(&o.isolates, &o.pruned, &mut out);
     }
     let code = match &o.stop {
         StopReason::Completed => 0,
@@ -250,7 +250,7 @@ fn render(o: &Outcome, a: &NetArgs) -> (i32, Vec<String>) {
     (code, out)
 }
 
-fn counters(isolates: &[IsolateSummary], out: &mut Vec<String>) {
+fn counters(isolates: &[IsolateSummary], pruned: &PrunedSummary, out: &mut Vec<String>) {
     out.push("oxi run: isolates (fuel in engine units; memory is the peak; time is wall time inside turns; turns and time depend on the schedule)".to_string());
     for i in isolates {
         let how = match &i.result {
@@ -267,6 +267,18 @@ fn counters(isolates: &[IsolateSummary], out: &mut Vec<String>) {
             i.peak_memory_bytes / 1024,
             i.time_us / 1000,
             i.turns
+        ));
+    }
+    if pruned.isolates > 0 {
+        // a long-running server: the finished isolates beyond the retained window are only counted
+        out.push(format!(
+            "  {} older finished isolates (records dropped): {} failed, {} cancelled; fuel {}; time {} ms; turns {}",
+            pruned.isolates,
+            pruned.failed,
+            pruned.cancelled,
+            pruned.fuel,
+            pruned.time_us / 1000,
+            pruned.turns
         ));
     }
 }

@@ -229,6 +229,21 @@ fn producer_consumer_backpressure_sums_blocks() {
 }
 
 #[test]
+fn finished_children_are_dropped_beyond_the_retained_window_and_only_counted() {
+    for (keep, pruned) in [(1024usize, 0u64), (1, 1), (0, 2)] {
+        let mut c = cfg(vec![def("producer", producer(), Some("producer")), def("consumer", consumer(), Some("consumer"))]);
+        c.limits.retain_finished = keep;
+        let o = run_with(c, root_def(root(PRODUCER_CONSUMER, "(global.get $c_v)")), SchedOrder::RoundRobin);
+        assert_eq!(o.stop, StopReason::Completed, "{:?}", o.notes);
+        // the result of the run does not depend on what is kept
+        assert_eq!(o.root, Ok(4950), "keep {keep}");
+        assert_eq!(o.pruned.isolates, pruned, "keep {keep}: {:?}", o.pruned);
+        assert_eq!(o.isolates.len() as u64 + o.pruned.isolates, 3, "keep {keep}");
+        assert_eq!(o.pruned.failed, 0);
+    }
+}
+
+#[test]
 fn gate_parallel_equals_sequential_randomised_orders() {
     // "parallel = sequential": the deterministic executor under many random visiting orders must give
     // exactly the signature of plain round-robin (the parallel executor is held to the same signature).
