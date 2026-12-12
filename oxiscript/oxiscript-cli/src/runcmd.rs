@@ -445,6 +445,7 @@ pub fn run(a: &Args) -> i32 {
             wall_limit_secs: a.wall_limit,
             verbose: a.verbose,
             needs,
+            connection: prj.manifest.as_ref().and_then(|m| m.connection),
         };
         return crate::isorun::run(&wasm, &cfg, &na);
     }

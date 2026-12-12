@@ -341,3 +341,98 @@ fn tickets_are_single_use_unguessable_and_discard_closes_the_connection() {
     }
     assert!(!out(&o).contains("must not run"), "{t}");
 }
+
+// ------------------------------------------------------------------------------------ [limits.connection]
+
+const WORK: &str = r#"import { Log } from "host:log";
+import { Iso } from "host:iso";
+import { failureOf, reasonName } from "std/supervise";
+
+@isolate_entry
+export function work(log: Log, n: i32): i32 {
+  let i: i32 = 0;
+  let acc: i32 = 0;
+  while (i < n) {
+    acc = acc + 1;
+    i = i + 1;
+  }
+  return acc;
+}
+
+async function go(log: Log, iso: Iso): Result<i32, i32> {
+  const e = iso.entry("work")?;
+  const ch = iso.channel(1)?;
+  const v = await iso.start_supervised_async(e, ch, 0, COUNT)?;
+  return Ok(v);
+}
+
+export async function main(log: Log, iso: Iso): void {
+  const r = await go(log, iso);
+  switch (r.kind) {
+    case "ok":
+      log.write(2, `child result ${r.value}`);
+    case "err":
+      // G2: IsolateFailed
+      log.write(2, `child stopped: ${reasonName(failureOf(r.error).reason)}`);
+  }
+  log.write(2, "parent still runs");
+}
+"#;
+
+fn manifest(extra: &str) -> String {
+    format!("[package]\nname = \"p\"\nversion = \"0.1.0\"\nneeds = [\"host:log@1\", \"host:iso@1\"]\n{extra}")
+}
+
+#[test]
+fn connection_limits_cap_a_child_and_the_parent_goes_on() {
+    let d = tmp("connlim");
+    std::fs::write(d.join("main.oxs"), WORK.replace("COUNT", "200000")).unwrap();
+    std::fs::write(d.join("oxi.toml"), manifest("")).unwrap();
+    // no `[limits.connection]`: the child runs as the root does and finishes
+    let o = oxi(&["run", "main.oxs"], &d);
+    assert_eq!(o.status.code(), Some(0), "{}", all(&o));
+    assert!(out(&o).contains("child result 200000"), "{}", all(&o));
+    // a small fuel per call: the child stops, the parent is told and goes on
+    std::fs::write(d.join("oxi.toml"), manifest("\n[limits.connection]\nfuel = 100000\n")).unwrap();
+    for sched in ["det", "par:2"] {
+        let o = oxi(&["run", "main.oxs", "--sched", sched], &d);
+        assert_eq!(o.status.code(), Some(0), "{sched}: {}", all(&o));
+        assert!(out(&o).contains("child stopped: out of fuel"), "{sched}: {}", all(&o));
+        assert!(out(&o).contains("parent still runs"), "{sched}: {}", all(&o));
+    }
+    // the operator can lower it, never raise it: `--fuel 50000` is the maximum, the manifest asks for more
+    std::fs::write(d.join("oxi.toml"), manifest("\n[limits.connection]\nfuel = 100000000\n")).unwrap();
+    let o = oxi(&["run", "main.oxs", "--fuel", "50000"], &d);
+    assert!(out(&o).contains("child stopped: out of fuel"), "{}", all(&o));
+}
+
+#[test]
+fn a_connection_time_limit_stops_a_child_that_computes_for_ever() {
+    let d = tmp("conntime");
+    std::fs::write(d.join("main.oxs"), WORK.replace("COUNT", "2000000000")).unwrap();
+    std::fs::write(d.join("oxi.toml"), manifest("\n[limits.connection]\ntime_ms = 300\n")).unwrap();
+    let t0 = Instant::now();
+    let o = oxi(&["run", "main.oxs", "--fuel", "100000000000", "--time-limit", "30"], &d);
+    assert_eq!(o.status.code(), Some(0), "{}", all(&o));
+    assert!(out(&o).contains("child stopped: time limit"), "{}", all(&o));
+    assert!(out(&o).contains("parent still runs"), "{}", all(&o));
+    assert!(t0.elapsed() < Duration::from_secs(25), "the limit did not stop the child in time");
+}
+
+#[test]
+fn connection_limits_are_validated() {
+    let d = tmp("connbad");
+    std::fs::write(d.join("main.oxs"), WORK.replace("COUNT", "1")).unwrap();
+    for (extra, want) in [
+        ("[limits.connection]\nfuel = \"unlimited\"\n", "cannot be \"unlimited\""),
+        ("[limits.connection]\nspeed = 1\n", "unknown key `speed`"),
+        ("[limits.connection]\ntime_ms = 0\n", "`time_ms` must be"),
+        ("[limits.connection]\nmemory = 0\n", "memory"),
+        ("[limits.connection]\nfuel = -5\n", "fuel"),
+    ] {
+        std::fs::write(d.join("oxi.toml"), manifest(&format!("\n{extra}"))).unwrap();
+        let o = oxi(&["run", "main.oxs"], &d);
+        assert_eq!(o.status.code(), Some(2), "{extra}: {}", all(&o));
+        assert!(all(&o).contains("OXS-E0430") && all(&o).contains(want), "{extra}: {}", all(&o));
+    }
+}

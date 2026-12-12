@@ -173,6 +173,12 @@ pub struct NetworkConfig {
     pub replay: Option<ChoiceLog>,
     pub external: Arc<dyn External>,
     pub host_options: HostOptions,
+    /// The options child isolates are built with (`None`: [`NetworkConfig::host_options`]). `oxi run` sets it for
+    /// `[limits.connection]`, where children ignore the program's own resource request.
+    pub child_host_options: Option<HostOptions>,
+    /// The most time one child isolate may spend running (inside its turns; waiting is not running, D-63). A child
+    /// over it stops with `TimeLimit` like any isolate that ran out of a limit (supervised: its parent is told).
+    pub child_run_limit: Option<std::time::Duration>,
     /// Interfaces the denied stubs can be built from (default: every bundled one).
     pub interfaces: Vec<Interface>,
     /// Stop the network when all its isolates together have spent this long inside turns (`oxi run
@@ -191,6 +197,8 @@ impl Default for NetworkConfig {
             replay: None,
             external: Arc::new(NoExternal),
             host_options: HostOptions::default(),
+            child_host_options: None,
+            child_run_limit: None,
             interfaces: bundled_interfaces(),
             run_limit: None,
             wall_limit: None,
@@ -297,6 +305,8 @@ impl IsolateError {
         match e {
             Error::Trap(t) => match &t.cause {
                 TrapCause::OutOfFuel => IsolateError::OutOfFuel,
+                // the wall-clock limit of one call (`[limits.connection] time_ms`) is a time limit
+                TrapCause::HostFailure(m) if m.contains("wall-clock limit") => IsolateError::TimeLimit,
                 _ if t.guest_kind == Some(TrapKind::OutOfMemory) => IsolateError::OutOfMemory,
                 _ => IsolateError::Trapped,
             },
@@ -511,6 +521,8 @@ pub struct Network {
     entries: Vec<EntryDef>,
     external: Arc<dyn External>,
     host_options: HostOptions,
+    child_host_options: Option<HostOptions>,
+    child_run_limit: Option<std::time::Duration>,
     interfaces: Vec<Interface>,
     run_limit: Option<std::time::Duration>,
     wall_limit: Option<std::time::Duration>,
@@ -563,6 +575,8 @@ impl Network {
             entries: cfg.entries,
             external: cfg.external,
             host_options: cfg.host_options,
+            child_host_options: cfg.child_host_options,
+            child_run_limit: cfg.child_run_limit,
             interfaces: cfg.interfaces,
             run_limit: cfg.run_limit,
             wall_limit: cfg.wall_limit,
@@ -593,7 +607,8 @@ impl Network {
     }
 
     fn build_runtime(&self, def: &EntryDef, meta: usize, path: &IsoPath, binds: &[(usize, i32)], child: bool, moved: Option<&Arc<dyn CapabilityProvider>>) -> Result<Runtime, Error> {
-        let host = Host::with_options(def.limits.clone(), self.host_options.clone());
+        let options = if child { self.child_host_options.clone().unwrap_or_else(|| self.host_options.clone()) } else { self.host_options.clone() };
+        let host = Host::with_options(def.limits.clone(), options);
         let tx_chan = binds.iter().find(|b| b.1 == 0).map(|b| b.0);
         let rx_chan = binds.iter().find(|b| b.1 == 1).map(|b| b.0);
         let mut registered: Vec<String> = Vec::new();
@@ -791,6 +806,14 @@ impl Network {
         if self.shared.lock().isolates[slot.meta].cancel {
             self.finish_slot(&slot, inner, Err(IsolateError::Cancelled), None);
             return TurnOutcome { progress: true, finished: true };
+        }
+        // `[limits.connection]` time: the total running time of a child isolate (never the root)
+        if let (Some(limit), true) = (self.child_run_limit, slot.meta != 0) {
+            if std::time::Duration::from_micros(slot.time_us.load(Ordering::Relaxed)) >= limit {
+                let detail = format!("the isolate ran for {} ms, over its time limit of {} ms (`[limits.connection] time_ms`)", slot.time_us.load(Ordering::Relaxed) / 1000, limit.as_millis());
+                self.finish_slot(&slot, inner, Err(IsolateError::TimeLimit), Some(detail));
+                return TurnOutcome { progress: true, finished: true };
+            }
         }
         let now = self.external.now_ms();
         let mut progress = false;
