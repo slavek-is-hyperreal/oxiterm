@@ -1,6 +1,6 @@
 [package]
 name = "oxiscript-native"
-version = "0.0.75"
+version = "0.0.76"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "OxiScript native build path (stage 8.2b slice 1): .wasm -> w2c2 -> C -> cc -> executable, plus the wasmi reference runner for differential tests."
