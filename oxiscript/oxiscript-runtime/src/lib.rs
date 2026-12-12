@@ -32,6 +32,7 @@ pub mod error;
 pub mod handle;
 mod host;
 pub mod housekeeping;
+pub mod iso_parallel;
 pub mod limits;
 mod load;
 pub mod runtime;
