@@ -1863,6 +1863,19 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
         }
+        if k == 0 {
+            // `oxi.toml` `[isolates]` names that match no exported function of the entry module
+            let names: Vec<String> = self.manifest_isolates.to_vec();
+            for n in names {
+                let found = self.mods[0].out.items.iter().any(|&d| {
+                    let i = &self.defs[d.0 as usize].info;
+                    i.kind == DefKind::Fn && i.exported && !i.local && i.name == n
+                });
+                if !found {
+                    self.err("OXS-E0451", Span::DUMMY, &[("name", &n)]);
+                }
+            }
+        }
         // exported non-function items must not expose unresolved types (nothing to do: signatures are explicit)
         let _ = full_mask(0);
         self.flush_bounds();

@@ -80,6 +80,7 @@ fn options() -> CheckOptions {
         hosts: host_interfaces(),
         rust: rust_policy(),
         inline_rust_unavailable_reason: Some(INLINE_RUST_UNAVAILABLE.to_string()),
+        isolates: Vec::new(),
     }
 }
 

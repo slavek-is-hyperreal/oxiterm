@@ -62,6 +62,19 @@ interface Net "host:net" @1 {
     fn close(conn: Conn) -> result<void>;
     fn close_listener(listener: Listener) -> result<void>;
 
+    // Moving a connection into a child isolate (stage 8.4 G3, D-64: one supervised isolate per connection).
+    // `detach` takes the connection out of this capability (the caller loses it: affine) and answers a
+    // ticket, a single-use unguessable number; the ticket is handed to `iso.start_conn_supervised`, and the
+    // child, which has a `host:net` capability that holds ONLY that connection (no connect and no listen
+    // grant, `connect_count` and `listen_count` are 0), takes it with `adopted`. A connection with a
+    // `recv_async` or `write_async` in flight is not detached (status 20); a bad handle is status 2. At most
+    // 64 tickets are parked per run (status 20). `discard` closes a ticket's connection (a refused start must
+    // not leak it); tickets of a capability that is gone are closed with it. `adopted` answers the moved
+    // connection's handle once (the second call and a capability that was not given one: status 2).
+    fn detach(conn: Conn) -> result<i32>;
+    fn discard(ticket: i32) -> result<void>;
+    fn adopted() -> result<Conn>;
+
     // Awaitable forms (stage 8.4a step A4, same `@1`: additive). `await net.recv_async(c, 4096, 5000)?`
     // calls `recv_begin`; the completion arrives between turns, never inside the begin call. They
     // follow the rules of the blocking calls (same arguments, grants, limits, statuses, timeouts),

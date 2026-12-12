@@ -1,7 +1,7 @@
 //! F3 (stage 8.4): `oxi run` for programs that use isolates, the new flags, `[runtime]` in `oxi.toml`, the
 //! awaitable channel members in `oxi check`, and `std/supervise` end to end. The kill switch itself is
-//! tested with hand-written modules in `src/isorun_tests.rs` (nothing compiled from `.oxs` can start an
-//! isolate yet).
+//! tested with hand-written modules in `src/isorun_tests.rs`; starting isolates from `.oxs` source is
+//! `tests/servers_g3.rs` (G3).
 #![allow(clippy::pedantic)]
 
 use std::path::{Path, PathBuf};

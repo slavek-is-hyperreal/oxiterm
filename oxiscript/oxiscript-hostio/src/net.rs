@@ -29,6 +29,8 @@ pub const MAX_CHUNK: usize = 65536;
 pub const MAX_TIMEOUT_MS: i32 = 30_000;
 /// Awaitable operations in flight at once, per instance (`*_async`, stage 8.4a step A4).
 pub const MAX_ASYNC_OPS: usize = 32;
+/// Connections parked between `detach` and the child's `adopted` (stage 8.4 G3, D-64), at most, per run.
+pub const MAX_PARKED: usize = 64;
 const OP_FUEL: u64 = 300;
 /// Fuel for every byte moved (read or written), on every connection.
 const BYTE_FUEL: u64 = 1;
@@ -122,8 +124,50 @@ struct Listen {
     taken: Arc<Mutex<bool>>,
 }
 
+/// A connection taken out of one capability and parked for a child isolate: single-use, unguessable ticket.
+struct Parked {
+    ticket: i32,
+    /// The capability instance that detached it: its tickets are closed with it.
+    owner: u64,
+    conn: Conn,
+}
+
+/// The tickets of one run, shared by the root's provider and the views of its children.
+#[derive(Default)]
+struct Pool {
+    parked: Mutex<Vec<Parked>>,
+    owners: AtomicU64,
+    tickets: AtomicU64,
+}
+
+impl Pool {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Parked>> {
+        self.parked.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A fresh ticket: 31 bits, never 0, not parked now, from a mix of the instance seed and a counter, so a
+    /// program cannot count its way to another capability's ticket.
+    fn new_ticket(&self, seed: u64, parked: &[Parked]) -> i32 {
+        loop {
+            let n = self.tickets.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+            let mut z = seed ^ n.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^= z >> 31;
+            let t = (z & 0x7fff_ffff) as i32;
+            if t != 0 && !parked.iter().any(|p| p.ticket == t) {
+                return t;
+            }
+        }
+    }
+}
+
 pub struct NetProvider {
     itf: Interface,
+    /// The tickets of connections moved into children (shared by the views children get).
+    pool: Arc<Pool>,
+    /// A child's view holds exactly one moved connection and no grant (see `claim_moved`).
+    moved_in: Arc<Mutex<Option<Conn>>>,
     connects: Arc<Vec<Connect>>,
     listens: Arc<Vec<Listen>>,
     conns_made: Arc<AtomicU64>,
@@ -190,7 +234,17 @@ impl NetProvider {
             ls.push(Listen { name: spec.clone(), addr, taken: Arc::new(Mutex::new(false)) });
         }
         let itf = idl::parse(idl::NET_IDL).expect("bundled net.idl parses").remove(0);
-        Ok(NetProvider { itf, connects: Arc::new(cs), listens: Arc::new(ls), conns_made: Arc::new(AtomicU64::new(0)), bytes_moved: Arc::new(AtomicU64::new(0)), warnings, gauge: Arc::new(OpGauge::default()) })
+        Ok(NetProvider {
+            itf,
+            pool: Arc::new(Pool::default()),
+            moved_in: Arc::new(Mutex::new(None)),
+            connects: Arc::new(cs),
+            listens: Arc::new(ls),
+            conns_made: Arc::new(AtomicU64::new(0)),
+            bytes_moved: Arc::new(AtomicU64::new(0)),
+            warnings,
+            gauge: Arc::new(OpGauge::default()),
+        })
     }
 
     /// Operations of the `*_async` calls in flight (`oxi run` hands it to `TimerControl::watch`, so its
@@ -223,16 +277,44 @@ impl CapabilityProvider for NetProvider {
         &self.itf
     }
 
+    /// The provider of a child isolate that was handed the connection parked under `ticket` (D-64): it has no
+    /// connect and no listen grant (`connect_count` and `listen_count` are 0), shares the byte and connection
+    /// counters of this run, and holds the one connection, which the child reads with `adopted`.
+    fn claim_moved(&self, ticket: i32) -> Option<Arc<dyn CapabilityProvider>> {
+        let conn = {
+            let mut p = self.pool.lock();
+            let i = p.iter().position(|x| x.ticket == ticket)?;
+            p.remove(i).conn
+        };
+        Some(Arc::new(NetProvider {
+            itf: self.itf.clone(),
+            pool: Arc::clone(&self.pool),
+            moved_in: Arc::new(Mutex::new(Some(conn))),
+            connects: Arc::new(Vec::new()),
+            listens: Arc::new(Vec::new()),
+            conns_made: Arc::clone(&self.conns_made),
+            bytes_moved: Arc::clone(&self.bytes_moved),
+            warnings: Vec::new(),
+            gauge: Arc::clone(&self.gauge),
+        }))
+    }
+
     fn instantiate(&self, ctx: &InstanceCtx) -> Box<dyn Capability> {
         let mut aops = Ops::new(OpLimits { max_ops: MAX_ASYNC_OPS, ..OpLimits::default() }, LIMIT, ctx.seed ^ 0x6f70_6e00);
         aops.set_gauge(Arc::clone(&self.gauge));
+        let mut conns = HandleTable::new(MAX_CONNS, ctx.seed ^ 0x636f_6e00);
+        let adopted = self.moved_in.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().and_then(|c| conns.insert(c));
         Box::new(NetCap {
+            pool: Arc::clone(&self.pool),
+            owner: self.pool.owners.fetch_add(1, Ordering::Relaxed),
+            seed: ctx.seed,
+            adopted,
             aops,
             connects: Arc::clone(&self.connects),
             listens: Arc::clone(&self.listens),
             conns_made: Arc::clone(&self.conns_made),
             bytes_moved: Arc::clone(&self.bytes_moved),
-            conns: HandleTable::new(MAX_CONNS, ctx.seed ^ 0x636f_6e00),
+            conns,
             lis: HandleTable::new(MAX_LISTENERS, ctx.seed ^ 0x6c69_7300),
             ops: 0,
             bytes: 0,
@@ -258,6 +340,12 @@ struct Lis {
 }
 
 struct NetCap {
+    pool: Arc<Pool>,
+    /// This instance's number in the pool (its parked tickets are closed when it drops).
+    owner: u64,
+    seed: u64,
+    /// The handle of the connection moved into this instance, until `adopted` took it.
+    adopted: Option<u32>,
     connects: Arc<Vec<Connect>>,
     listens: Arc<Vec<Listen>>,
     conns_made: Arc<AtomicU64>,
@@ -301,6 +389,8 @@ impl NetOp {
 
 impl Drop for NetCap {
     fn drop(&mut self) {
+        // connections this instance parked and nobody took are closed with it
+        self.pool.lock().retain(|p| p.owner != self.owner);
         // free the listen grants this instance still holds
         let held: Vec<usize> = self.lis.iter().map(|(_, l)| l.grant).collect();
         for g in held {
@@ -476,6 +566,29 @@ fn finished(status: i32) -> Option<Finished> {
 }
 
 impl NetCap {
+    /// `detach`: takes the connection out of this instance and parks it under a fresh ticket. Refused (20) while
+    /// an awaitable `recv` or `write` of the connection is in flight (the operation would lose its stream), or
+    /// when the pool is full; a bad handle is `Denied`. The caller loses the handle: affine.
+    fn detach(&mut self, h: i32) -> Result<Option<Value>, HostError> {
+        self.fuel = self.fuel.saturating_add(OP_FUEL);
+        let h = h as u32;
+        if self.conns.get(h).is_none() {
+            return Err(HostError::Denied);
+        }
+        if self.busy(h, false) || self.busy(h, true) {
+            return Err(st(LIMIT));
+        }
+        let mut pool = self.pool.lock();
+        if pool.len() >= MAX_PARKED {
+            return Err(st(LIMIT));
+        }
+        let mut conn = self.conns.remove(h).ok_or(HostError::Denied)?;
+        conn.last = Vec::new();
+        let ticket = self.pool.new_ticket(self.seed ^ self.owner, &pool);
+        pool.push(Parked { ticket, owner: self.owner, conn });
+        Ok(Some(Value::I32(ticket)))
+    }
+
     /// Whether a connection has an awaitable `recv` (`write == false`) or `write` that has not been
     /// delivered yet: a blocking call of the same kind is refused meanwhile, so `chunk` and the byte
     /// stream have one reader and one writer at a time.
@@ -774,6 +887,13 @@ impl Capability for NetCap {
                 let g = usize::try_from(arg_i32(args, 0)?).ok().and_then(|i| self.connects.get(i)).ok_or_else(|| st(BAD_ARG))?;
                 return Ok(Some(Value::Str(g.name.clone())));
             }
+            "adopted" => {
+                self.fuel = self.fuel.saturating_add(OP_FUEL);
+                return match self.adopted.take() {
+                    Some(h) if self.conns.get(h).is_some() => Ok(Some(Value::I32(h as i32))),
+                    _ => Err(HostError::Denied),
+                };
+            }
             "listen_name" => {
                 let g = usize::try_from(arg_i32(args, 0)?).ok().and_then(|i| self.listens.get(i)).ok_or_else(|| st(BAD_ARG))?;
                 return Ok(Some(Value::Str(g.name.clone())));
@@ -781,6 +901,16 @@ impl Capability for NetCap {
             _ => {}
         }
         let h = arg_i32(args, 0)?;
+        if name == "detach" {
+            return self.detach(h);
+        }
+        if name == "discard" {
+            self.fuel = self.fuel.saturating_add(OP_FUEL);
+            let mut p = self.pool.lock();
+            let i = p.iter().position(|x| x.ticket == h && x.owner == self.owner).ok_or(HostError::Denied)?;
+            p.remove(i);
+            return Ok(None);
+        }
         // freeing is never refused (a program at its budget must still be able to close), and
         // calls on a listener or an accepted connection are charged fuel only (BA-IO2-01)
         if matches!(name, "close" | "close_listener" | "op_cancel") || !self.budgeted(name, h) {

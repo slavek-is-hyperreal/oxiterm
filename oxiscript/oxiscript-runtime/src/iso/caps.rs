@@ -554,6 +554,8 @@ struct ChildOp {
 /// Failure reports a supervising isolate may pull (`failure_isolate`, `failure_report`) are kept for
 /// this many failures; older ones answer `Denied`.
 const MAX_FAILURES: usize = 64;
+/// Most isolate records (alive and finished) of one network.
+const MAX_ISOLATE_RECORDS: usize = 100_000;
 /// Failure ids are 20 bits (they travel in the status above the 8 bits of the reason).
 const FAILURE_ID_MASK: u32 = 0xF_FFFF;
 
@@ -606,7 +608,7 @@ impl IsoCap {
 
     /// Validate and move the given ends, then queue the spawn. Everything is checked before anything
     /// is changed, so a refused start leaves the parent's ends where they were.
-    fn start(&mut self, entry: i32, moves: &[(i32, i32)], arg: i32, cb: u32, supervised: bool) -> Result<Option<Value>, HostError> {
+    fn start(&mut self, entry: i32, moves: &[(i32, i32)], arg: i32, cb: u32, supervised: bool, moved: Option<i32>) -> Result<Option<Value>, HostError> {
         if entry < 0 || entry as usize >= self.shared.cfg.entry_count {
             return Err(HostError::Status(ISO_BAD_ENTRY));
         }
@@ -635,7 +637,10 @@ impl IsoCap {
             return Err(HostError::Status(ISO_LIMIT));
         }
         let mut st = self.shared.lock();
-        if st.isolates.len() >= self.shared.cfg.max_isolates {
+        // The limit is on isolates ALIVE: a server starts one per connection for ever, and the table keeps the
+        // finished ones only for the report (hard cap: 100 000 entries in all).
+        let alive = st.isolates.iter().filter(|m| !matches!(m.state, IsoState::Done { .. })).count();
+        if alive >= self.shared.cfg.max_isolates || st.isolates.len() >= MAX_ISOLATE_RECORDS {
             return Err(HostError::Status(ISO_LIMIT));
         }
         let Some(op) = self.ops.insert(ChildOp { meta: usize::MAX, closure: cb, inflight: false, supervised, ordinal: 0 }) else {
@@ -678,7 +683,7 @@ impl IsoCap {
                 }
             }
         }
-        st.spawns.push_back(SpawnReq { meta, entry: entry as usize, arg, binds: cbinds });
+        st.spawns.push_back(SpawnReq { meta, entry: entry as usize, arg, binds: cbinds, moved });
         drop(st);
         if let Some(o) = self.ops.get_mut(op) {
             o.meta = meta;
@@ -693,6 +698,13 @@ impl IsoCap {
 impl Capability for IsoCap {
     fn call(&mut self, func: &IdlFn, args: &[Value]) -> Result<Option<Value>, HostError> {
         match func.name.as_str() {
+            "entry" => {
+                let Some(Value::Str(name)) = args.first() else { return Err(bad("iso.entry")) };
+                match self.shared.cfg.entry_names.iter().position(|n| n == name) {
+                    Some(i) => Ok(Some(Value::I32(i as i32))),
+                    None => Err(HostError::Status(ISO_BAD_ENTRY)),
+                }
+            }
             "channel" => {
                 let cap = arg_i32(args, 0, "iso.channel")?;
                 self.make_channel(cap, None)
@@ -710,7 +722,7 @@ impl Capability for IsoCap {
                     arg_i32(args, 3, "iso.start_begin")?,
                     arg_i32(args, 4, "iso.start_begin")?,
                 );
-                self.start(entry, &[(chan, end)], arg, cb as u32, false)
+                self.start(entry, &[(chan, end)], arg, cb as u32, false, None)
             }
             "start_supervised_begin" => {
                 let (entry, chan, end, arg, cb) = (
@@ -720,7 +732,15 @@ impl Capability for IsoCap {
                     arg_i32(args, 3, "iso.start_supervised_begin")?,
                     arg_i32(args, 4, "iso.start_supervised_begin")?,
                 );
-                self.start(entry, &[(chan, end)], arg, cb as u32, true)
+                self.start(entry, &[(chan, end)], arg, cb as u32, true, None)
+            }
+            "start_conn_supervised_begin" => {
+                let (entry, ticket, cb) = (
+                    arg_i32(args, 0, "iso.start_conn_supervised_begin")?,
+                    arg_i32(args, 1, "iso.start_conn_supervised_begin")?,
+                    arg_i32(args, 2, "iso.start_conn_supervised_begin")?,
+                );
+                self.start(entry, &[], 0, cb as u32, true, Some(ticket))
             }
             "failure_isolate" | "failure_report" => {
                 let id = arg_i32(args, 0, "iso.failure")? as u32;
@@ -739,7 +759,7 @@ impl Capability for IsoCap {
                     arg_i32(args, 5, "iso.start2_begin")?,
                     arg_i32(args, 6, "iso.start2_begin")?,
                 );
-                self.start(entry, &[(chan, end), (chan2, end2)], arg, cb as u32, false)
+                self.start(entry, &[(chan, end), (chan2, end2)], arg, cb as u32, false, None)
             }
             "op_cancel" => {
                 let h = arg_i32(args, 0, "iso.op_cancel")? as u32;

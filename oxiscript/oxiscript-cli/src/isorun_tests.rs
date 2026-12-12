@@ -1,6 +1,6 @@
-//! `oxi run` for isolates (stage 8.4): the isolate path is tested with hand-written WAT modules (the same
-//! fixtures as `oxiscript-runtime/tests`), because nothing compiled from `.oxs` can start an isolate yet
-//! (`isolate f(...)` is `OXS-E0900`, the compiler emits no `oxi.isolates` section).
+//! `oxi run` for isolates (stage 8.4): the kill switch is tested with hand-written WAT modules (the same
+//! fixtures as `oxiscript-runtime/tests`); programs compiled from `.oxs` (`@isolate_entry`, G3) are in
+//! `tests/servers_g3.rs`.
 #![allow(clippy::pedantic, dead_code)]
 
 #[path = "../../oxiscript-runtime/tests/common/mod.rs"]
@@ -52,6 +52,7 @@ fn cfg() -> RunConfig {
 
 fn args(sched: Sched, needs: &[&str]) -> NetArgs {
     NetArgs {
+        connection: None,
         sched,
         replay: None,
         choice_log_out: None,
@@ -135,4 +136,29 @@ fn the_runtime_table_of_oxi_toml_turns_the_choice_log_off() {
     assert!(m("[runtime]\nchoice_log = \"no\"\n").is_err());
     // an unknown key of `[runtime]` is a note, not an error
     assert!(m("[runtime]\nchoice_log = false\nother = 1\n").is_ok());
+}
+
+#[test]
+fn connection_limits_can_only_lower_what_the_operator_allows() {
+    use crate::isorun::child_limits;
+    use crate::manifest::ConnectionLimits;
+    use oxiscript_runtime::{HostOptions, Limits};
+    let root = Limits { fuel_per_call: 1_000_000, max_memory_pages: 64, ..Limits::default() };
+    let opts = HostOptions::default();
+    // no `[limits.connection]`: children run as the root does, the program's request applies to them
+    let (l, o, t) = child_limits(&root, &opts, None);
+    assert_eq!((l.fuel_per_call, l.max_memory_pages), (1_000_000, 64));
+    assert!(o.is_none() && t.is_none());
+    // lower values are taken, the program's own request is ignored for children
+    let c = ConnectionLimits { fuel: Some(5000), memory_mib: Some(2), time_ms: Some(250) };
+    let (l, o, t) = child_limits(&root, &opts, Some(&c));
+    assert_eq!((l.fuel_per_call, l.max_memory_pages), (5000, 32));
+    assert_eq!(l.call_wall_micros, 250_000);
+    assert!(o.unwrap().ignore_limit_requests);
+    assert_eq!(t, Some(std::time::Duration::from_millis(250)));
+    // higher values are lowered to the operator's maximum
+    let c = ConnectionLimits { fuel: Some(u64::MAX / 2), memory_mib: Some(4096), time_ms: None };
+    let (l, _, t) = child_limits(&root, &opts, Some(&c));
+    assert_eq!((l.fuel_per_call, l.max_memory_pages), (1_000_000, 64));
+    assert_eq!(t, None);
 }

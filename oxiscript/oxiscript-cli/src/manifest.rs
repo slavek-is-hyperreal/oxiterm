@@ -30,6 +30,24 @@ pub struct Manifest {
     /// `[runtime] choice_log = false` turns the recording of explicit choices off (stage 8.4, AS-61). `None` = the
     /// default (on). Only a network of isolates (`host:iso`) has choices to record.
     pub choice_log: Option<bool>,
+    /// `[isolates] entries = ["handleConn"]`: exported functions of the entry module that are isolate entries, the
+    /// same as `@isolate_entry` on them (stage 8.4, D-64). Empty when the table is absent.
+    pub isolates: Vec<String>,
+    /// `[limits.connection]`: what every child isolate (one per connection in a server) may use; a request that
+    /// the operator's own limits can lower (stage 8.4 G3, D-64). `None` = children run under the program's request
+    /// like the root does.
+    pub connection: Option<ConnectionLimits>,
+}
+
+/// `[limits.connection]` of `oxi.toml`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ConnectionLimits {
+    /// Instructions per guest call of a child.
+    pub fuel: Option<u64>,
+    /// MiB of memory of a child.
+    pub memory_mib: Option<u32>,
+    /// Milliseconds a child may spend running (inside its turns; waiting for the network is not running).
+    pub time_ms: Option<u64>,
 }
 
 /// One `[capsules] name = { wasm = "...", wit = "...", limits = { ... }, needs = [...] }` entry.
@@ -59,7 +77,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         .and_then(toml::Value::as_table)
         .ok_or("missing [package] table")?;
     // Unknown keys are ignored but reported (a wrong-case `Target` must not pass silently).
-    for k in t.keys().filter(|k| !matches!(k.as_str(), "package" | "rust" | "limits" | "capsules" | "runtime")) {
+    for k in t.keys().filter(|k| !matches!(k.as_str(), "package" | "rust" | "limits" | "capsules" | "runtime" | "isolates")) {
         note(format!("{MANIFEST}: unknown table `[{k}]` is ignored"));
     }
     for k in pkg.keys().filter(|k| !KNOWN_PACKAGE_KEYS.contains(&k.as_str())) {
@@ -133,14 +151,37 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
             }
         }
     }
-    let limits = match t.get("limits") {
-        None => None,
-        Some(v) => parse_table(v.as_table().ok_or("OXS-E0430: `limits` must be a table: [limits]")?)?,
+    let (limits, connection) = match t.get("limits") {
+        None => (None, None),
+        Some(v) => {
+            let mut table = v.as_table().ok_or("OXS-E0430: `limits` must be a table: [limits]")?.clone();
+            let conn = table.remove("connection");
+            (parse_table(&table)?, conn.map(|c| parse_connection(&c)).transpose()?)
+        }
     };
     let capsules = match t.get("capsules") {
         None => Vec::new(),
         Some(v) => parse_capsules(v.as_table().ok_or("OXS-E0441: `capsules` must be a table: [capsules]")?)?,
     };
+    let mut isolates: Vec<String> = Vec::new();
+    if let Some(i) = t.get("isolates") {
+        let i = i.as_table().ok_or("[isolates] must be a table: [isolates] entries = [\"handleConn\"]")?;
+        if let Some(k) = i.keys().find(|k| k.as_str() != "entries") {
+            return Err(format!("[isolates] unknown key `{k}` (known: entries)"));
+        }
+        if let Some(v) = i.get("entries") {
+            for x in v.as_array().ok_or("[isolates] `entries` must be an array of strings")? {
+                let n = x.as_str().ok_or("[isolates] `entries` must be an array of strings")?;
+                if n.is_empty() || !n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') || n.as_bytes()[0].is_ascii_digit() {
+                    return Err(format!("[isolates] entry {n:?} is not a function name (letters, digits and `_`)"));
+                }
+                if isolates.iter().any(|e| e == n) {
+                    return Err(format!("[isolates] entry `{n}` is listed twice"));
+                }
+                isolates.push(n.to_string());
+            }
+        }
+    }
     let mut choice_log = None;
     if let Some(r) = t.get("runtime") {
         let r = r.as_table().ok_or("[runtime] must be a table")?;
@@ -152,6 +193,8 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         }
     }
     Ok(Manifest {
+        connection,
+        isolates,
         choice_log,
         capsules,
         limits,
@@ -190,6 +233,35 @@ pub fn clear_notes() {
 /// Notes collected so far (for the JSON report).
 pub fn notes() -> Vec<String> {
     NOTES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+/// `[limits.connection]`: `fuel`, `memory` (MiB) with the rules of `[limits]`, and `time_ms`. Never `"unlimited"`
+/// fuel: a child that may run for ever is what the limit is there to prevent.
+fn parse_connection(v: &toml::Value) -> Result<ConnectionLimits, String> {
+    let t = v.as_table().ok_or("OXS-E0430: `[limits.connection]` must be a table")?;
+    let mut rest = toml::Table::new();
+    let mut time_ms = None;
+    for (k, x) in t {
+        match k.as_str() {
+            "fuel" | "memory" => {
+                rest.insert(k.clone(), x.clone());
+            }
+            "time_ms" => match x.as_integer() {
+                Some(n) if (1..=86_400_000).contains(&n) => time_ms = Some(n as u64),
+                _ => return Err("OXS-E0430: [limits.connection]: `time_ms` must be a whole number of milliseconds from 1 to 86400000".to_string()),
+            },
+            other => return Err(format!("OXS-E0430: [limits.connection]: unknown key `{other}` (known: fuel, memory, time_ms)")),
+        }
+    }
+    let r = parse_table(&rest).map_err(|e| e.replace("[limits]:", "[limits.connection]:"))?.unwrap_or_default();
+    if matches!(r.fuel, Some(oxiscript_abi::limits::FuelRequest::Unlimited)) {
+        return Err("OXS-E0430: [limits.connection]: `fuel` cannot be \"unlimited\" (a connection isolate is the thing the limit protects the server from)".to_string());
+    }
+    let fuel = match r.fuel {
+        Some(oxiscript_abi::limits::FuelRequest::Finite(n)) => Some(n),
+        _ => None,
+    };
+    Ok(ConnectionLimits { fuel, memory_mib: r.memory_mib, time_ms })
 }
 
 /// `[limits]` of `oxi.toml` into a request. Strict: unknown keys, wrong types, zero, negative and

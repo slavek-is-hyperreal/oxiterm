@@ -260,6 +260,9 @@ pub(crate) struct SpawnReq {
     pub arg: i32,
     /// `(channel index, end)` pairs moved into the new isolate; end 0 = tx, 1 = rx.
     pub binds: Vec<(usize, i32)>,
+    /// The ticket of a handle moved into the child (`start_conn_supervised`): claimed from the providers of the
+    /// network's root when the child is admitted.
+    pub moved: Option<i32>,
 }
 
 pub(crate) struct NetState {

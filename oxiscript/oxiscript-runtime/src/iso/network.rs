@@ -27,11 +27,15 @@ pub const RESULT_EXPORT: &str = "iso_result";
 /// Turns drain an isolate's own ready work this many times before yielding (a guest that always has
 /// more work cannot starve the others).
 const MAX_DRAIN: usize = 64;
+/// A turn that used at most this much fuel only looked at its queue: it is waiting, not running (the single-run loop
+/// of `oxi run` uses the same number).
+const IDLE_TURN_FUEL: u64 = 100_000;
 
 /// Bounds of one network (every one of them is an isolate-escape boundary: forged handles, fork bombs
 /// and unbounded queues are all stopped here).
 #[derive(Clone, Debug)]
 pub struct NetLimits {
+    /// Isolates ALIVE at once (finished ones do not count: a server starts one per connection for ever).
     pub max_isolates: usize,
     pub max_channels: usize,
     /// Largest declared channel capacity.
@@ -42,6 +46,8 @@ pub struct NetLimits {
     pub max_pending_ops: usize,
     /// Number of entries (set from the entry table).
     pub entry_count: usize,
+    /// The names of the entries (set from the entry table): `iso.entry(name)` answers the position.
+    pub entry_names: Vec<String>,
 }
 
 impl Default for NetLimits {
@@ -53,6 +59,7 @@ impl Default for NetLimits {
             max_channel_bytes: 4 * 1024 * 1024,
             max_pending_ops: 256,
             entry_count: 0,
+            entry_names: Vec::new(),
         }
     }
 }
@@ -170,6 +177,12 @@ pub struct NetworkConfig {
     pub replay: Option<ChoiceLog>,
     pub external: Arc<dyn External>,
     pub host_options: HostOptions,
+    /// The options child isolates are built with (`None`: [`NetworkConfig::host_options`]). `oxi run` sets it for
+    /// `[limits.connection]`, where children ignore the program's own resource request.
+    pub child_host_options: Option<HostOptions>,
+    /// The most time one child isolate may spend running (inside its turns; waiting is not running, D-63). A child
+    /// over it stops with `TimeLimit` like any isolate that ran out of a limit (supervised: its parent is told).
+    pub child_run_limit: Option<std::time::Duration>,
     /// Interfaces the denied stubs can be built from (default: every bundled one).
     pub interfaces: Vec<Interface>,
     /// Stop the network when all its isolates together have spent this long inside turns (`oxi run
@@ -188,6 +201,8 @@ impl Default for NetworkConfig {
             replay: None,
             external: Arc::new(NoExternal),
             host_options: HostOptions::default(),
+            child_host_options: None,
+            child_run_limit: None,
             interfaces: bundled_interfaces(),
             run_limit: None,
             wall_limit: None,
@@ -294,6 +309,8 @@ impl IsolateError {
         match e {
             Error::Trap(t) => match &t.cause {
                 TrapCause::OutOfFuel => IsolateError::OutOfFuel,
+                // the wall-clock limit of one call (`[limits.connection] time_ms`) is a time limit
+                TrapCause::HostFailure(m) if m.contains("wall-clock limit") => IsolateError::TimeLimit,
                 _ if t.guest_kind == Some(TrapKind::OutOfMemory) => IsolateError::OutOfMemory,
                 _ => IsolateError::Trapped,
             },
@@ -323,6 +340,10 @@ struct Slot {
     /// Counters for the run report (D-64): turns taken, microseconds spent inside turns.
     turns: AtomicU64,
     time_us: AtomicU64,
+    /// The part of `time_us` that counts as RUNNING for the run-time limit (`--time-limit`, `[limits.connection]
+    /// time_ms`): turns that used more than [`IDLE_TURN_FUEL`] of fuel or ended the isolate. A turn that only looked
+    /// at its queue is waiting (D-63): it is in `time_us` for the report, never here.
+    run_us: AtomicU64,
 }
 
 /// A turn's wall time goes to the slot's counter however the turn ends.
@@ -508,12 +529,16 @@ pub struct Network {
     entries: Vec<EntryDef>,
     external: Arc<dyn External>,
     host_options: HostOptions,
+    child_host_options: Option<HostOptions>,
+    child_run_limit: Option<std::time::Duration>,
     interfaces: Vec<Interface>,
     run_limit: Option<std::time::Duration>,
     wall_limit: Option<std::time::Duration>,
     started: std::time::Instant,
     /// Isolates that never started: `(meta index, error text)`.
     start_failures: Mutex<Vec<(usize, String)>>,
+    /// The providers of the root isolate: what a handle moved into a child (`start_conn_supervised`) is claimed from.
+    root_providers: Vec<Arc<dyn CapabilityProvider>>,
 }
 
 impl Network {
@@ -521,6 +546,7 @@ impl Network {
     /// `oxi_init` (the root `main`). `arg` is passed to the root's entry export, if it has one.
     pub fn new(mut cfg: NetworkConfig, root: EntryDef, arg: i32) -> Result<Network, Error> {
         cfg.limits.entry_count = cfg.entries.len();
+        cfg.limits.entry_names = cfg.entries.iter().map(|e| e.name.clone()).collect();
         // A replay always records too (so it can be compared); `choice_log = false` only turns off
         // plain recording.
         let choice = match &cfg.replay {
@@ -557,18 +583,22 @@ impl Network {
             entries: cfg.entries,
             external: cfg.external,
             host_options: cfg.host_options,
+            child_host_options: cfg.child_host_options,
+            child_run_limit: cfg.child_run_limit,
             interfaces: cfg.interfaces,
             run_limit: cfg.run_limit,
             wall_limit: cfg.wall_limit,
             started: std::time::Instant::now(),
             start_failures: Mutex::new(Vec::new()),
+            root_providers: root.providers.clone(),
         };
-        let rt = net.build_runtime(&root, 0, &IsoPath::root(), &[])?;
+        let rt = net.build_runtime(&root, 0, &IsoPath::root(), &[], false, None)?;
         net.slots.write().expect("slots").push(Arc::new(Slot {
             meta: 0,
             finished: AtomicBool::new(false),
             turns: AtomicU64::new(0),
             time_us: AtomicU64::new(0),
+            run_us: AtomicU64::new(0),
             inner: Mutex::new(SlotInner {
                 rt: Some(rt),
                 export: root.export.clone(),
@@ -585,8 +615,9 @@ impl Network {
         Ok(net)
     }
 
-    fn build_runtime(&self, def: &EntryDef, meta: usize, path: &IsoPath, binds: &[(usize, i32)]) -> Result<Runtime, Error> {
-        let host = Host::with_options(def.limits.clone(), self.host_options.clone());
+    fn build_runtime(&self, def: &EntryDef, meta: usize, path: &IsoPath, binds: &[(usize, i32)], child: bool, moved: Option<&Arc<dyn CapabilityProvider>>) -> Result<Runtime, Error> {
+        let options = if child { self.child_host_options.clone().unwrap_or_else(|| self.host_options.clone()) } else { self.host_options.clone() };
+        let host = Host::with_options(def.limits.clone(), options);
         let tx_chan = binds.iter().find(|b| b.1 == 0).map(|b| b.0);
         let rx_chan = binds.iter().find(|b| b.1 == 1).map(|b| b.0);
         let mut registered: Vec<String> = Vec::new();
@@ -598,6 +629,8 @@ impl Network {
                 "host:tx@1" => Some(Arc::new(TxProvider::new(Arc::clone(&self.shared), path.clone(), tx_chan))),
                 "host:rx@1" => Some(Arc::new(RxProvider::new(Arc::clone(&self.shared), rx_chan))),
                 "host:iso@1" if def.grant_iso => Some(Arc::new(IsoProvider::new(Arc::clone(&self.shared), meta))),
+                // what the parent moved into this child replaces the entry's own provider of that interface
+                _ if moved.is_some_and(|m| m.interface().import_module() == key) => moved.cloned(),
                 _ => def
                     .providers
                     .iter()
@@ -616,7 +649,11 @@ impl Network {
                 registered.push(key);
             }
         }
-        host.instantiate(&def.wasm, Grants::all())
+        if child {
+            host.instantiate_child(&def.wasm, Grants::all())
+        } else {
+            host.instantiate(&def.wasm, Grants::all())
+        }
     }
 
     // ------------------------------------------------------------------------------------ queries
@@ -657,13 +694,19 @@ impl Network {
                 st.isolates[req.meta].state = IsoState::Running;
                 (st.isolates[req.meta].path.clone(), def)
             };
-            match self.build_runtime(def, req.meta, &path, &req.binds) {
+            // A handle moved into the child is claimed here, once: a ticket nobody parked fails the start.
+            let moved = match req.moved {
+                None => Ok(None),
+                Some(t) => self.root_providers.iter().find_map(|p| p.claim_moved(t)).map(Some).ok_or_else(|| Error::BadCall("the handle to move into the isolate was not parked (or was already taken)".to_string())),
+            };
+            match moved.and_then(|m| self.build_runtime(def, req.meta, &path, &req.binds, true, m.as_ref())) {
                 Ok(rt) => {
                     self.slots.write().expect("slots").push(Arc::new(Slot {
                         meta: req.meta,
                         finished: AtomicBool::new(false),
                         turns: AtomicU64::new(0),
                         time_us: AtomicU64::new(0),
+                        run_us: AtomicU64::new(0),
                         inner: Mutex::new(SlotInner {
                             rt: Some(rt),
                             export: def.export.clone(),
@@ -755,6 +798,24 @@ impl Network {
     pub fn turn(&self, idx: usize) -> TurnOutcome {
         let slot = {
             let slots = self.slots.read().expect("slots");
+            slots.get(idx).map(Arc::clone)
+        };
+        let Some(slot) = slot else { return TurnOutcome { progress: false, finished: true } };
+        let fuel_of = |s: &Slot| {
+            let g = lock_slot(&s.inner);
+            g.rt.as_ref().map_or(g.fuel, Runtime::total_fuel_used)
+        };
+        let (t0, f0) = (std::time::Instant::now(), fuel_of(&slot));
+        let out = self.turn_inner(idx);
+        if out.finished || fuel_of(&slot).saturating_sub(f0) > IDLE_TURN_FUEL {
+            slot.run_us.fetch_add(u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX), Ordering::Relaxed);
+        }
+        out
+    }
+
+    fn turn_inner(&self, idx: usize) -> TurnOutcome {
+        let slot = {
+            let slots = self.slots.read().expect("slots");
             match slots.get(idx) {
                 Some(s) => Arc::clone(s),
                 None => return TurnOutcome { progress: false, finished: true },
@@ -774,6 +835,14 @@ impl Network {
             self.finish_slot(&slot, inner, Err(IsolateError::Cancelled), None);
             return TurnOutcome { progress: true, finished: true };
         }
+        // `[limits.connection]` time: the total running time of a child isolate (never the root)
+        if let (Some(limit), true) = (self.child_run_limit, slot.meta != 0) {
+            if std::time::Duration::from_micros(slot.run_us.load(Ordering::Relaxed)) >= limit {
+                let detail = format!("the isolate ran for {} ms, over its time limit of {} ms (`[limits.connection] time_ms`)", slot.run_us.load(Ordering::Relaxed) / 1000, limit.as_millis());
+                self.finish_slot(&slot, inner, Err(IsolateError::TimeLimit), Some(detail));
+                return TurnOutcome { progress: true, finished: true };
+            }
+        }
         let now = self.external.now_ms();
         let mut progress = false;
         let mut drained = false;
@@ -786,7 +855,17 @@ impl Network {
                 if let Some(name) = inner.export.clone() {
                     let rt = inner.rt.as_mut().expect("running");
                     let nparams = rt.export_type(&name).map_or(0, |t| t.0.len());
-                    let args: Vec<Value> = if nparams == 1 { vec![Value::I32(inner.arg)] } else { Vec::new() };
+                    // An entry compiled from OxiScript takes one `i32` per `needs` line (this isolate's
+                    // capability handles, in `oxi_init` order) and the start argument; a hand-written entry takes
+                    // the argument only (or nothing).
+                    let caps = rt.cap_handle_values();
+                    let args: Vec<Value> = if !caps.is_empty() && nparams == caps.len() + 1 {
+                        caps.into_iter().map(Value::I32).chain(std::iter::once(Value::I32(inner.arg))).collect()
+                    } else if nparams == 1 {
+                        vec![Value::I32(inner.arg)]
+                    } else {
+                        Vec::new()
+                    };
                     match rt.call_export(&name, &args) {
                         Ok(vals) => {
                             if let Some(Value::I32(v)) = vals.first() {
@@ -880,7 +959,7 @@ impl Network {
             }
         }
         if let Some(r) = self.run_limit {
-            let us: u64 = self.slots.read().expect("slots").iter().map(|s| s.time_us.load(Ordering::Relaxed)).fold(0, u64::saturating_add);
+            let us: u64 = self.slots.read().expect("slots").iter().map(|s| s.run_us.load(Ordering::Relaxed)).fold(0, u64::saturating_add);
             if std::time::Duration::from_micros(us) >= r {
                 return Some(format!("run-time limit {} s (--time-limit) reached: the time all isolates together spent running; waiting for a timer or an operation is not counted", r.as_secs()));
             }

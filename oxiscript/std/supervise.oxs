@@ -8,8 +8,7 @@
 // (`iso.failure_isolate(id)`, `iso.failure_report(id)`); the id is the child's number under its parent (path `0.N`
 // is id N), so it does not depend on the schedule. `failureOf` splits them: compare its `reason`, never the bare status.
 //
-// Not here yet: `serve(listener, handler, limits)`, `iso.spawnSupervised(entry, conn)` (a connection cannot be
-// moved into an isolate yet, and OxiScript cannot name an isolate entry before `isolate f(...)` exists).
+// The server half (one isolate per connection, `spawnSupervised`, `drain`) is `std/serve`.
 
 export enum Strategy {
   Restart,

@@ -93,7 +93,7 @@ enum Cmd {
     /// Create a project.
     New {
         name: String,
-        /// blink | touch-button | sensor-dashboard | oxiui-page | rust-crate
+        /// blink | touch-button | sensor-dashboard | oxiui-page | rust-crate | server
         #[arg(long, default_value = "blink")]
         template: String,
     },

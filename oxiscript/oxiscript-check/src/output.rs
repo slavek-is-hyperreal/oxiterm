@@ -513,6 +513,15 @@ impl Checked {
             .is_some_and(|v| v.iter().any(|(n, _)| n == "host"))
     }
 
+    /// Whether the function is an isolate entry (`@isolate_entry`, or named in `oxi.toml` `[isolates]`).
+    pub fn is_isolate_entry(&self, d: DefId) -> bool {
+        let info = &self.defs[d.0 as usize];
+        self.modules
+            .get(info.module as usize)
+            .and_then(|m| m.attrs.get(&info.node))
+            .is_some_and(|v| v.iter().any(|(n, _)| n == "isolate_entry"))
+    }
+
     /// If `d` is a bundled standard-library `@intrinsic("...")` function, returns the intrinsic name.
     pub fn intrinsic_of(&self, d: DefId) -> Option<&str> {
         let info = &self.defs[d.0 as usize];

@@ -26,6 +26,10 @@ interface Iso "host:iso" @1 {
   handle Op;
   callback Done(op: Op, status: i32, value: i32);
 
+  // The number of an isolate entry by its name (D-64, stage 8.4 G3): the name of an exported function marked
+  // `@isolate_entry` (or listed in `oxi.toml` `[isolates]`). A name that is not an entry is status 22 (BadEntry).
+  // Programs never write entry numbers: `iso.start_async(iso.entry("worker")?, ...)`.
+  fn entry(name: str) -> result<i32>;
   fn channel(capacity: i32) -> result<Chan>;
   // PROPOSED addition (AS-74): a channel that carries exactly `length` items.
   fn channel_with_length(capacity: i32, length: i32) -> result<Chan>;
@@ -36,6 +40,11 @@ interface Iso "host:iso" @1 {
   async fn start2(entry: i32, chan: Chan, end: i32, chan2: Chan, end2: i32, arg: i32) -> result<i32>;
   // The same as `start`, but the isolate is supervised (see above).
   async fn start_supervised(entry: i32, chan: Chan, end: i32, arg: i32) -> result<i32>;
+  // Starts a supervised isolate (like `start_supervised`, same statuses and failure reports) with no channel and
+  // moves into it the connection a `host:net` `detach` parked under `ticket` (D-64, stage 8.4 G3). The child's
+  // `host:net` holds only that connection. A ticket that is not parked, or not a ticket at all, makes the start
+  // fail with status 16 (the child never ran); the entry number is checked first (22).
+  async fn start_conn_supervised(entry: i32, ticket: i32) -> result<i32>;
   // The path and the one-line report of a supervised failure, by the id in `Done`'s `value`. The last
   // 64 failures of this capability are kept; an older or unknown id is `Denied`.
   fn failure_isolate(id: i32) -> result<str>;

@@ -54,6 +54,10 @@ pub const TYPEDESC_COUNT: &str = "oxi_typedesc_count";
 pub const SCRATCH_PTR: &str = "oxi_scratch_ptr";
 pub const SCRATCH_CAP: &str = "oxi_scratch_cap";
 pub const INIT: &str = "oxi_init";
+/// Optional second initialiser of a module with isolate entries (stage 8.4, D-64): the same signature as [`INIT`],
+/// runs the module initialisers but not the user's `main`. A host that starts a child isolate calls it instead of
+/// [`INIT`] when it is present.
+pub const INIT_CHILD: &str = "oxi_init_child";
 pub const DEINIT: &str = "oxi_deinit";
 pub const TICK: &str = "oxi_tick";
 pub const RT_INIT: &str = "oxi_rt_init";

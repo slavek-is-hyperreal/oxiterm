@@ -199,6 +199,27 @@ pub(crate) fn gen_all(cx: &mut Cx<'_>) -> Result<(), Diagnostic> {
         cx.set_body(init, b.finish());
     }
     cx.exports.push((exports::INIT.into(), ExportKind::Func, init));
+    // An isolate child (stage 8.4, D-64) runs the module's own initialisers but not the user's `main`: a module with
+    // isolate entries has the IR function `main.child` (same parameters as `main`) and exports it as `oxi_init_child`.
+    if m.func("main.child").is_some() {
+        let child = cx.declare(&vec![ValType::I32; n], &[]);
+        let mut b = Body::new(n);
+        if matches!(cx.opts.runtime, RuntimeMode::Import | RuntimeMode::Linked) {
+            b.s().global_get(2).global_get(3);
+            b.i32c(cx.lay.static_end as i32);
+            b.s().call(cx.rt(exports::RT_INIT));
+        }
+        for i in 0..n {
+            b.get(i as u32);
+        }
+        b.s().call(cx.fn_idx["main.child"]);
+        if uses_sched {
+            b.s().call(cx.rt(oxiscript_ir::async_rt::SCHED_DRAIN));
+            b.s().drop();
+        }
+        cx.set_body(child, b.finish());
+        cx.exports.push((exports::INIT_CHILD.into(), ExportKind::Func, child));
+    }
     if cx.opts.runtime == RuntimeMode::Linked {
         let set_trap = cx.declare(&[ValType::I32], &[]);
         let mut b = Body::new(1);
