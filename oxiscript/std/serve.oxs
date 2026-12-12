@@ -83,38 +83,63 @@ export class Server {
   }
 }
 
-// One connection: park it, start its isolate, wait for it, apply the policy to a failure.
-async function handle(net: Net, iso: Iso, clock: Clock, entry: i32, conn: Conn, policy: Supervisor, server: Server): void {
+// Moves `conn` into a new supervised isolate that starts at the isolate entry `entry` and waits for it to end
+// (`iso.spawnSupervised(entry, conn)` of the design notes). The connection is the caller's no more: the child
+// takes it with `net.adopted()`. `Err(status)` is the failure status of the child (decode it with `failureOf`), or the
+// status of the refused start (22 no such entry, 21 too many isolates); on every `Err` the connection is closed.
+export async function spawnSupervised(net: Net, iso: Iso, entry: string, conn: Conn): Result<i32, i32> {
+  const e = iso.entry(entry);
+  switch (e.kind) {
+    case "err":
+      net.close(conn);
+      return Err(e.error);
+    case "ok":
+      return await spawnEntry(net, iso, e.value, conn);
+  }
+}
+
+async function spawnEntry(net: Net, iso: Iso, entry: i32, conn: Conn): Result<i32, i32> {
   const parked = net.detach(conn);
   switch (parked.kind) {
     case "err":
-      // nothing to move (a bad handle or too many parked connections): the connection is closed
       net.close(conn);
-      server.rejected = server.rejected + 1;
+      return Err(parked.error);
     case "ok": {
-      server.live = server.live + 1;
-      const ticket = parked.value;
-      const r = await iso.start_conn_supervised_async(entry, ticket);
-      server.live = server.live - 1;
+      const r = await iso.start_conn_supervised_async(entry, parked.value);
       switch (r.kind) {
         case "ok":
-          server.finished = server.finished + 1;
-        case "err": {
+          return Ok(r.value);
+        case "err":
           // a ticket the child never took must not keep the connection open
-          net.discard(ticket);
-          // G2: IsolateFailed
-          if ((r.error & 255) === 21) {
-            server.rejected = server.rejected + 1;
-          } else {
-            server.failed = server.failed + 1;
-            const f = failureOf(r.error);
-            const d: Decision = policy.decide(clock.now());
-            if (d.kind === "escalate" && !server.escalated) {
-              server.escalated = true;
-              server.escalatedStatus = r.error;
-              server.draining = true;
-            }
-          }
+          net.discard(parked.value);
+          return Err(r.error);
+      }
+    }
+  }
+}
+
+// One connection: spawn its isolate, wait for it, apply the policy to a failure.
+async function handle(net: Net, iso: Iso, clock: Clock, entry: i32, conn: Conn, policy: Supervisor, server: Server): void {
+  server.live = server.live + 1;
+  const r = await spawnEntry(net, iso, entry, conn);
+  server.live = server.live - 1;
+  switch (r.kind) {
+    case "ok":
+      server.finished = server.finished + 1;
+    case "err": {
+      // G2: IsolateFailed
+      const code = r.error & 255;
+      if (code === 21 || code === 22 || code === 2) {
+        // the host refused the start (isolate limit) or the connection could not be moved: closed, not a failure
+        server.rejected = server.rejected + 1;
+      } else {
+        server.failed = server.failed + 1;
+        const f = failureOf(r.error);
+        const d: Decision = policy.decide(clock.now());
+        if (d.kind === "escalate" && !server.escalated) {
+          server.escalated = true;
+          server.escalatedStatus = r.error;
+          server.draining = true;
         }
       }
     }

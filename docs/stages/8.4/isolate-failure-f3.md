@@ -40,6 +40,8 @@ A program whose module needs `host:iso@1`, `host:tx@1` or `host:rx@1` runs as th
 
 ## 5. D-64 servers: what is in and what is missing
 
+**Update (task G3, `servers-g3.md`):** items 1 to 3 and the template, `drain` and the `[limits.connection]` of item 4 are done there (`@isolate_entry`, `net.detach` / `iso.start_conn_supervised`, `std/serve`, `oxi new --template server`); per-connection replay and the restart of a connection (item 5) are still open.
+
 In: the supervised start with failure reports and counters per isolate (section 2 and 4), `std/supervise` with `failureOf`, `reasonName`, `Supervisor` (`restart(maxRestarts, windowMs)`, `ignore()`, `escalate()`, `decide(now)`), the diagnostic hint.
 
 Missing, exactly:

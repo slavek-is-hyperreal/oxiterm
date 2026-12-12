@@ -670,3 +670,97 @@ fn a_server_outlives_the_isolate_limit_because_only_live_isolates_count() {
     assert_eq!(o.status.code(), Some(0), "{t}");
     assert!(out(&o).contains("accepted 80 finished 80 failed 0 rejected 0"), "{t}");
 }
+
+#[test]
+fn an_idle_server_does_not_use_up_the_run_time_limit() {
+    // D-63: waiting is not running. The handler pool wakes up now and then; those turns are not "running".
+    let d = tmp("serve-idle");
+    std::fs::write(d.join("main.oxs"), server_src("ignore()", 1, 500, 16)).unwrap();
+    let port = free_port();
+    let run = spawn_run(&d, "main.oxs", &[format!("--allow-listen=127.0.0.1:{port}"), "--time-limit".into(), "1".into()]);
+    std::thread::sleep(Duration::from_secs(25));
+    assert_eq!(talk_wait(port, b"after a long idle"), b"after a long idle");
+    let o = finish(run);
+    let t = all(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(!t.contains("OXS-E0443"), "{t}");
+    assert!(out(&o).contains("served 1"), "{t}");
+}
+
+/// `spawnSupervised(net, iso, "entry", conn)` of std/serve: the ticket never reaches the program.
+#[test]
+fn spawn_supervised_moves_a_connection_by_entry_name() {
+    let src = r#"import { Log } from "host:log";
+import { Iso } from "host:iso";
+import { Net } from "host:net";
+import { spawnSupervised } from "std/serve";
+
+@isolate_entry
+export async function echo(log: Log, net: Net): void {
+  const conn = net.adopted();
+  switch (conn.kind) {
+    case "err":
+      log.write(4, "no connection");
+    case "ok": {
+      const n = await net.recv_async(conn.value, 4096, 5000);
+      switch (n.kind) {
+        case "ok": {
+          const data = net.chunk(conn.value);
+          switch (data.kind) {
+            case "ok":
+              await net.write_async(conn.value, data.value, 5000);
+            case "err":
+              log.write(4, "chunk failed");
+          }
+        }
+        case "err":
+          log.write(4, "recv failed");
+      }
+      net.close(conn.value);
+    }
+  }
+}
+
+export async function main(log: Log, iso: Iso, net: Net): void {
+  const l = net.listen(0);
+  switch (l.kind) {
+    case "err":
+      log.write(4, "no listener");
+    case "ok": {
+      const c = await net.accept_async(l.value, 20000);
+      switch (c.kind) {
+        case "err":
+          log.write(4, "no client");
+        case "ok": {
+          const r = await spawnSupervised(net, iso, "echo", c.value);
+          switch (r.kind) {
+            case "ok":
+              log.write(2, "child done");
+            case "err":
+              log.write(4, `child failed ${r.error}`);
+          }
+          const bad = await spawnSupervised(net, iso, "nothing", c.value);
+          switch (bad.kind) {
+            case "ok":
+              log.write(4, "started a missing entry");
+            case "err":
+              log.write(2, `missing entry: ${bad.error}`);
+          }
+        }
+      }
+      net.close_listener(l.value);
+    }
+  }
+}
+"#;
+    let d = tmp("spawnsup");
+    std::fs::write(d.join("main.oxs"), src).unwrap();
+    let c = oxi(&["check", "main.oxs"], &d);
+    assert_eq!(c.status.code(), Some(0), "{}", all(&c));
+    let port = free_port();
+    let run = spawn_run(&d, "main.oxs", &[format!("--allow-listen=127.0.0.1:{port}")]);
+    assert_eq!(talk(port, b"via spawnSupervised"), b"via spawnSupervised");
+    let o = finish(run);
+    assert_eq!(o.status.code(), Some(0), "{}", all(&o));
+    assert!(out(&o).contains("child done") && out(&o).contains("missing entry: 22"), "{}", all(&o));
+}

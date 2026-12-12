@@ -85,7 +85,7 @@ Canonical formatter (`oxiscript-syntax`), no options, idempotent. A BOM, the fil
 
 Prints the registry entry (title, severity, phase, message template, fix) and, for the common codes, a failing example with its fixed form. `OXS-` prefix and case are optional. Unknown code: exit 2.
 
-## `oxi new <name> [--template blink|touch-button|sensor-dashboard|oxiui-page]`
+## `oxi new <name> [--template blink|touch-button|sensor-dashboard|oxiui-page|rust-crate|server]`
 
 Creates `./<name>/` (must not exist) with `main.oxs`, `oxi.toml`, `idl/*.idl` for the template's placeholder capabilities, `AGENTS.md`, `.vscode/extensions.json`, `.vscode/settings.json`. Every template passes `oxi check` and `oxi fmt --check`.
 

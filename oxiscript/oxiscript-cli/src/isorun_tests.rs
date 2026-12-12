@@ -1,6 +1,6 @@
-//! `oxi run` for isolates (stage 8.4): the isolate path is tested with hand-written WAT modules (the same
-//! fixtures as `oxiscript-runtime/tests`), because nothing compiled from `.oxs` can start an isolate yet
-//! (`isolate f(...)` is `OXS-E0900`, the compiler emits no `oxi.isolates` section).
+//! `oxi run` for isolates (stage 8.4): the kill switch is tested with hand-written WAT modules (the same
+//! fixtures as `oxiscript-runtime/tests`); programs compiled from `.oxs` (`@isolate_entry`, G3) are in
+//! `tests/servers_g3.rs`.
 #![allow(clippy::pedantic, dead_code)]
 
 #[path = "../../oxiscript-runtime/tests/common/mod.rs"]

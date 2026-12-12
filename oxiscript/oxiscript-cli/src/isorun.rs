@@ -215,7 +215,7 @@ fn render(o: &Outcome, a: &NetArgs) -> (i32, Vec<String>) {
             out.extend(f.text.lines().map(sanitize_terminal));
             if f.isolate != "0" && a.needs.iter().any(|n| n == "host:net@1") {
                 // D-64 (4): the usual way to meet this is a server that handles every client in one isolate
-                out.push("hint: this isolate stopped the whole program; use `start_supervised_async` (iso.spawnSupervised) for one isolate per connection, so that one bad client does not stop the server".to_string());
+                out.push("hint: this isolate stopped the whole program; use `start_supervised_async` (or `std/serve`, `oxi new NAME --template server`) for one isolate per connection, so that one bad client does not stop the server".to_string());
             }
             EXIT_TRAP
         }

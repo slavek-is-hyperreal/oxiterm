@@ -37,6 +37,11 @@ The failure statuses are still `Err(status)` as in F3; the places that decode on
 * **`drain`.** `server.drain()` (any task holding the `Server`) or `options.stopAfter`: the acceptor stops, the overseer closes the listener and waits for queued and live connections for `drainMs` (10 ms steps); leaving the scope cancels what is left, the child isolate stops with `Cancelled` (test `drain_stops_accepting_and_cancels_what_outlives_the_deadline`: a silent client is cancelled at the deadline, not after the child's own 20 s timeout).
 * Tests: `serve_runs_one_isolate_per_connection_and_a_bad_client_stops_only_its_own` (six concurrent clients, three trap, under `det` and `par:3`; the counters show three `trapped` isolates), `serve_escalate_stops_at_the_first_failure_and_restart_has_a_budget`, the drain test, a bad entry name (22).
 
+* **`spawnSupervised(net, iso, entry, conn)`** (exported from `std/serve`) is the task's `iso.spawnSupervised(entry, conn)`: it looks the entry up, detaches, starts, discards the ticket on failure; `serve` uses it too. It lives in `std/serve`, not on the `Iso` capability, because it needs two capabilities (`Net` and `Iso`).
+* **Deliberate deviation:** the task sketched `serve(listener, entry, options)`; the real signature is `serve(net, iso, timer, clock, listener, entry, policy, options, server)` (nine parameters) because OxiScript has no ambient capabilities: everything `serve` touches must be passed in. Open question 5.
+* **Idle time is not running time.** The handler pool's wake-ups would otherwise add up in `--time-limit` (about 5 % of wall time in a debug build, so the default 60 s limit would stop an idle server after ~20 minutes, against D-63). `Network::turn` now also keeps `run_us`, which `limit_hit` and the `time_ms` limit read: only turns that used more than `IDLE_TURN_FUEL` (100 000, the same number as the single-run loop) or ended the isolate; `time_us` (the report) still counts every turn. Test `an_idle_server_does_not_use_up_the_run_time_limit` idles 25 s under `--time-limit 1` (it was not run against the old code; the margin is about 25 % on the old code in a debug build).
+* **`max_isolates` means alive.** The check in `iso.start*` counted every isolate ever started, so a server would have refused its 64th connection for ever. It now counts isolates that are not `Done`; `MAX_ISOLATE_RECORDS` (100 000 in all) is the new hard limit. Consequences: a server that lives for 100 000 connections refuses all after that (visible only as `rejected`); `admit`, `stall`, `limit_hit`, `finish`, the alive count (under the network lock) and `TxCap::drop` walk all records, so they slow down as the table grows; reports print a line per isolate ever started. Pruning finished records is the proper fix (open question 6). Test `a_server_outlives_the_isolate_limit_because_only_live_isolates_count` (80 connections).
+
 ## 5. `oxi new --template server`
 
 `main.oxs` (an HTTP-ish server: answers `GET /path`, 400 for garbage, `/crash` traps its own isolate to show supervision) and `oxi.toml` (`needs`, `[isolates]`, `[limits.connection]`). It passes `oxi check` and `oxi fmt --check`; the template is not in the `every_template_creates_checks_formats_and_declares_its_needs` loop of `cli.rs` because that test parses a non-`async` `main`. Test `the_server_template_checks_formats_and_answers_http_requests_on_localhost` runs it on an ephemeral port, sends plain, malformed, crashing and eight concurrent requests and checks the answers and that the server is still up. Note for authors of templates: `oxi fmt` rewrites `\n` escapes inside template literals into raw line breaks (`\r` becomes a raw carriage return in the source); the template builds its response with `+` and plain strings for that reason.
@@ -48,14 +53,19 @@ The failure statuses are still `Err(status)` as in F3; the places that decode on
 * A check-time error for a literal `iso.entry("name")` that is not an entry.
 * Memory limit of a connection isolate is not tested end to end; native (`oxi-native`) has no isolates, `oxi_init_child` is ignored there.
 
-## 7. Open questions for the owner
+## 7. Open questions for the owner (5 and 6 are listed with their context in section 4)
 
 1. Should `iso.entry("typo")` with a literal be a check error? It is cheap, but a name can also be computed.
 2. The attribute is spelled `@isolate_entry` because `isolate` is reserved. Is that the name you want, or `@entry`?
 3. `[limits.connection]` applies to every child isolate. Is a table per entry (`[limits.connection.handleConnection]`) wanted once a program has several kinds of child?
+5. Is the nine-parameter `serve` acceptable, or should the capabilities travel in a struct (`ServeEnv`)?
+6. Finished isolate records are never pruned (see section 4); should the network drop them after the report line is kept as a counter?
 4. Idle polling of the handler pool is the price of not being able to store tasks. A host-level "wait for any child" operation or a task list in the language would remove it.
 
 ## 8. Risky spots for the BAD ACTOR round
+
+* **Policy decision:** `bad_actor_8std.rs::std_sources_do_not_reach_host_modules` used to say "no std module mentions `host:`". `std/serve` imports the capability TYPES (`Net`, `Iso`, `Timer`, `Clock`) from `host:` modules to name them in its signature; the test now allows `import { ... } from "host:..."` lines in `serve` only. It can reach no capability by itself (all come in as arguments), but the invariant is loosened: the lead or the owner should confirm it.
+* `Network::turn` wrapper (`run_us`, two extra slot locks per turn), `MAX_ISOLATE_RECORDS`, the alive count in `IsoCap::start`.
 
 * `Network::build_runtime` / `admit`: the claim of `moved` on the root's providers; a claim that fails becomes a start failure (`Error::BadCall`, status 16) after the ticket was already taken (the connection is dropped, i.e. closed, with the provider).
 * `NetProvider::claim_moved`, `Pool`, `NetCap::detach` / `discard` / drop: tickets of a capability that dies, the pool lock order (pool lock, then the table), `busy()` before `detach`.
