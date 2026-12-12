@@ -2,9 +2,9 @@
 
 Status: draft r1 for review (2026-12-12). Stage [8.IR2](../../roadmap/oxiscript.md#s-8-ir2), owner decision D-65. Author: lead research agent (Claude Opus 5.5). Implementation: Gemini slices with a Claude review and one Opus BAD ACTOR round (D-31, D-33, D-65).
 
-This document says what OxiIR v2 is, why each part exists, how it is checked, and in which order it is built. It is written for three readers: the owner (sections 0, 1, 12 and the boxes marked *In short*), the implementers (sections 3 to 11 with the Rust sketches) and the reviewer (every claim about our code names the file it comes from; every claim about the literature names the source in section 14).
+This document says what OxiIR v2 is, why each part exists, how it is checked, and in which order it is built. It is written for three readers: the owner (sections 0, 1, 12), the implementers (sections 3 to 11 with the Rust sketches) and the reviewer (every claim about our code names the file it comes from; every claim about the literature names the source in section 15; worked examples are in section 14).
 
-Conventions. **[R]** a fact read in this repository (file named). **[L]** a fact from a source in section 14 (number given, e.g. [L7]). **[P]** a proposal of this spec. **[M]** a number that does not exist yet and must be measured; nothing marked [M] is a claim. "v1" is OxiIR as specified in `docs/oxiscript/ir.md` and implemented in `oxiscript/oxiscript-ir/src/` at commit 2e688e1; "v2" is this document.
+Conventions. **[R]** a fact read in this repository (file named). **[L]** a fact from a source in section 15 (number given, e.g. [L7]). **[P]** a proposal of this spec. **[M]** a number that does not exist yet and must be measured; nothing marked [M] is a claim. "v1" is OxiIR as specified in `docs/oxiscript/ir.md` and implemented in `oxiscript/oxiscript-ir/src/` at commit 2e688e1; "v2" is this document.
 
 ---
 
@@ -39,7 +39,7 @@ Every requirement has an identifier, a measure, the test that checks it and the 
 | PG-1 | Representation slices change nothing that runs | final linked Wasm byte-identical to v1 for every corpus program at opt 0 and opt 1, every target | `ir2_diff` harness (10.1), slices S1, S2, S4, S6 | D-65 gate |
 | PG-2 | Slot assignment never costs fuel | per program and per call: `fuel_v2 <= fuel_v1`; `fuel_v1 - fuel_v2 <= ceil(locals_removed/8) + copies_removed` | `ir2_diff`, slice S3 (same form as `f1_frames.rs::assert_equivalent`) | D-65, F1, D-55 |
 | PG-3 | Frames not larger than F1 | per function: Wasm frame values (`frame::frame_values`) `<=` F1's | `ir2_diff`, S3 | D-65 gate |
-| PG-4 | Async code is optimised like sync code | `OptStats::funcs_skipped` on the async corpus goes from "every `#async_poll` and `__cancel` function" [R A3 item 7] to 0; retain/release removed in poll functions reported | `opt` stats on `async_*` tests, S5 | D-65, 8.Perf |
+| PG-4 | Async code is optimised like sync code | `OptStats::funcs_skipped` on the async corpus goes from "every `#async_poll` and `__cancel` function" [R A3 item 7] (10 of 44 functions in the program of 14.1, which also keeps 53 of 54 retains) to 0; retain/release removed in poll functions reported | `opt` stats on `async_*` tests, S5 | D-65, 8.Perf |
 | PG-5 | A homed value is not one count too high | homed struct mutated after an `await` is updated in place when it is unique (today it is always cloned [R A3 item 2/4]); count of `clone` executed in the async corpus [M] | dynamic counter in debug runtime, S5 | 8.Perf |
 | PG-6 | Async frames shrink | bytes per frame (sum of field sizes) `<=` A3/F2 frames for every async function; mean reduction reported [M] | `ir2_diff` frame report, S5 | D-65 |
 | PG-7 | Await code size shrinks or stays | Wasm bytes per `await` site (2.4 KB today [R A3 item 5]) `<=` today [M] | size report, S5 | D-61 note on size |
@@ -50,12 +50,12 @@ Every requirement has an identifier, a measure, the test that checks it and the 
 
 | Id | Requirement | Measure | Checked by | From |
 |---|---|---|---|---|
-| SG-1 | No undefined behaviour, also with facts | every operation has a defined result or traps (as v1); a fact never removes a check unless the verifier re-derives it or a dominating run-time guard establishes it; there is no "trusted fact" in untrusted code | verifier rules F-1..F-9 (section 8), mutation tests that corrupt facts must be rejected | P-9, 8.Direct security |
+| SG-1 | No undefined behaviour, also with facts | every operation has a defined result or traps (as v1); a fact never removes a check unless the verifier re-derives it or a dominating run-time guard establishes it; there is no "trusted fact" in untrusted code | verifier rules F-1..F-7 (section 8), mutation tests that corrupt facts must be rejected | P-9, 8.Direct security |
 | SG-2 | The verifier is total and fast | never panics on any input; linear-ish time (30 000 blocks in milliseconds as today [R `ir.md` 5]) | coverage-guided fuzz target `oxir_verify` (new), generated large functions | `ir.md` 5, 8.Fuzz |
 | SG-3 | Ownership is verified, not assumed | every function that a pass changed passes the ownership verifier after the pass (in debug builds and tests every function, always); poll and cancel functions included | `verify_with(Ownership)` in every pass test; the opt-0/opt-1 differential | BA-P2d-01/02, 8.Perf |
 | SG-4 | One clobber model | the elision rules, cursor checks, unprotected-borrow rule, bounds facts, alias facts, code motion and the async split query the same `Effects` table (section 3.6); no pass keeps a private list of "operations that can drop" | code review rule + a test that every `Op` variant has an `effects()` entry | BA-P2d-01 |
 | SG-5 | Capabilities cannot be forged | the first argument of every host import call is a `cap` value of that import's interface, derived from a `main` (or `@host`, isolate entry) parameter by moves only; no arithmetic creates a `cap` | verifier rule C-1..C-4 | P-6, D-63 (2), D-64 (2) |
-| SG-6 | Suspension is checked | after `split_async` no `await` remains; before it, no borrowed value is live across an `await`; every value live across an `await` is homed exactly once; the cancel path releases what the poll path owns | verifier rules A-1..A-8, ownership verifier on the split output | AS-14, AS-54, A3 item 7 |
+| SG-6 | Suspension is checked | after `split_async` no `await` remains; before it, no borrowed value is live across an `await`; every value live across an `await` is homed exactly once; the cancel path releases what the poll path owns | verifier rules A-1..A-6 and V-ASYNC-1/2, ownership verifier on the split output | AS-14, AS-54, A3 item 7 |
 | SG-7 | Slot assignment is validated per program | an independent checker (symbolic, Cranelift regalloc2 style [L10]) proves that every read of a slot sees the value the IR says, for every compiled function in tests and fuzzing | `slotcheck` (section 4.6) | F1, [L10] |
 | SG-8 | The text form is stable | `parse(print(m)) == m` for v2; `parse(oxiir 1 text)` gives the same module as v1's parser, upgraded | round-trip tests over every golden and every generated module | `ir.md` |
 | SG-9 | Migration is differential | v1 and v2 pipelines give identical results, trap kinds, log lines, leak counts and fuel (PG-1/PG-2 form) on the corpus and on at least 5000 generated programs | `ir2_diff`, generators of section 10.3 | D-65, D-7 |
@@ -156,7 +156,7 @@ v2 keeps every v1 instruction with its v1 semantics (`ir.md` section 3 table). I
 
 | Instruction | Operands -> result | Semantics | Why |
 |---|---|---|---|
-| `getfield.take T.f o` | `ref T -> field type` (managed field) | Moves the field's reference out: result **owned** (count 1), field set to null. The field type must be nullable, or the object must be dead afterwards (verifier O-7). Cannot trap. | async homing without the extra count (PG-5); Swift's `load [take]` [L7]; Lean's `reset` idea [L11] for the reuse pass |
+| `getfield.take T.f o` | `ref T -> field type` (managed field) | Moves the field's reference out: result **owned** (count 1), field set to null. The field type must be nullable, or the object must be dead afterwards (rule V-OP-TAKE). Cannot trap. | async homing without the extra count (PG-5); Swift's `load [take]` [L7]; Lean's `reset` idea [L11] for the reuse pass |
 | `setfield.swap T.f o, v` | `-> old` | Stores `v` (consumed), returns the old value **owned** (no release). | moves between piles (Towers) without retain/release pairs; homing updates |
 | `refine x {facts} [using g...]` | `T -> T!{facts}` | No run-time effect. Introduces facts justified by its position or by its `using` operands (section 6). | facts as values (e-SSA, ABCD [L18]) |
 | `assert.fact x {facts}` | `T!{facts} -> ()` | Debug builds only (`#check_facts` module attribute): checks the facts at run time, traps `assert` on failure. Removed by every backend in release builds. | differential fuzzing of the fact machinery |
@@ -251,7 +251,7 @@ This is the OSSA lesson of Swift SIL: ownership attached to value-operand edges 
 
 v2 computes liveness on the IR, per function, for the split form (and for the pre-split form when the async split asks, section 5.4).
 
-* **Algorithm.** For strict SSA on a reducible CFG, live-in and live-out sets of all blocks are computed in **two passes without iteration to a fixpoint** (Brandner, Boissinot, Darte, Dupont de Dinechin, Rastello [L13]): a backward pass over a postorder of the forward CFG (without back edges) collects partial liveness; a second pass propagates the live-in set of each loop header to the blocks of its loop body along the loop-nesting forest. Our verifier already requires strict SSA, and v2 requires reducibility (3.3), so the precondition holds. On-demand queries ("is `v` live at `p`?") use the liveness-checking technique of Boissinot et al. [L12b] when a pass needs only a few answers (the async split asks per suspension point).
+* **Algorithm.** For strict SSA on a reducible CFG, live-in and live-out sets of all blocks are computed in **two passes without iteration to a fixpoint** (Brandner, Boissinot, Darte, Dupont de Dinechin, Rastello [L13]): a backward pass over a postorder of the forward CFG (without back edges) collects partial liveness; a second pass propagates the live-in set of each loop header to the blocks of its loop body along the loop-nesting forest. Our verifier already requires strict SSA, and v2 requires reducibility (3.3), so the precondition holds. On-demand queries ("is `v` live at `p`?") use the liveness-checking technique of Boissinot et al. [L46] when a pass needs only a few answers (the async split asks per suspension point).
 * **Block parameters and arguments** follow the standard treatment of phis: a block parameter is defined at the start of its block; a branch argument is a use at the end of the predecessor, on that edge only (it is live-out of the predecessor for that successor, not for the others).
 * **Representation.** Per block a sparse or dense bit set over value ids (dense when the function has fewer than 4096 values, sparse otherwise; both deterministic). Memory is `O(blocks x live values)`; the generated 12 000-statement and 3000-case functions of `f1_frames.rs` are the size tests.
 * **Live ranges for slot assignment** are expressed in a linear numbering of instructions in **layout order**, the block order the structuring will emit. v2 moves the computation of the layout order out of `oxiscript-wasm/src/cfg.rs` into an IR utility `layout::order(&Func) -> Vec<BlockId>` (same algorithm, Beyond Relooper's reverse postorder with dominator-tree placement [R `cfg.rs` header]) so that the IR analyses and the code generator agree by construction. Within the linear numbering a value's range has **holes** (Wimmer and Franz call them lifetime holes [L15]): the range is the union of the intervals in which it is live, not the hull.
@@ -374,6 +374,7 @@ Two modes:
 * **Mode `compat` (slice S6):** reproduces today's homing (store at definition, load at every use, surrender and re-acquire counts), today's site numbering, `hpre` blocks and the generated cancel function. Its oracle is strict: the split output **prints identically** to today's `async_split` output for every async program in the corpus (`async_a3_twice.oxir` and every async test program), so the final Wasm is byte-identical (PG-1).
 * **Mode `slots` (slice S7, the optimisation):**
   1. **Spill at the suspension, reload at the resume** (the CoroSplit discipline of LLVM: values live across a suspend point are spilled to frame slots and reloaded as needed [L19]). For each `await` site `k`, the set `X_k` = values live into `resume` or `cancel` (liveness of section 4.2, on the pre-split CFG). The park block stores every value of `X_k` into its frame slot, managed values **moved** in (`setfield`, consuming: no retain), then stores `state = k` and returns 0. `resume_k` reloads them: scalars with `getfield`, managed values with **`getfield.take`** (owned, field nulled). The cancel entry for site `k` does the same reloads and branches to the lowering's cancel path. Counts are exactly those of the unsplit program: no surrender/re-acquire, no extra count, so a unique struct stays unique across an `await` and copy-on-write updates it in place (PG-5).
+  1b. **SSA reconstruction.** The values reloaded in `resume_k` and the values defined on the way from the entry reach the same re-check block from two sides, so the split gives that block (and any join between it and the uses) block parameters for them, with the entry path and the resume path passing their own values. This is ordinary SSA construction over the new edges; the output is strict SSA again (V-SSA-1).
   2. **Frame slots by colouring** (section 4.4 with class = exact `Ty`, managed slot fields typed `T?` so `take` can null them): two values share a frame field if no `await` site has both live across it. This is the "overlapping generator locals" layout of Rust: a local live across only some suspension points may share storage with others that are never live at the same suspension point [L20] (Rust needed a second fix for padding regressions in about 8% of async functions [L20]; our frame fields are word-sized or 8-byte scalars in a struct laid out by `modlayout.rs`, so padding is reported by PG-6, not assumed away).
   3. **A suspension that does not happen costs nothing extra.** Awaiting a callee that completes synchronously (AS-43) never reaches the park block, so no spill and no reload run; today a homed value pays a store at its definition and a load at every use on every path [R A3 2.3]. Expected effect: lower fuel on hot paths through async code [M].
   4. **Loops.** Resumes into a loop body keep using today's `hpre` construction (A3 2.5): the split output must stay reducible (V-CFG-3).
@@ -443,6 +444,7 @@ pub enum Fact {
 | **J1 Edge guard** | the `refine` is in a block whose **only** predecessor edge is the true (or false) edge of a `br_if` on a `cmp`/`is_null`/`is_unique`/`eq`-of-references whose operands are the refined value and the fact's operand (F-2); or a `switch` case edge on `tag u` (variant) | `Lt/Le/Ge/Gt/Ne`, `NonNull`, `Unique`, `Distinct`, `Variant` |
 | **J2 Construction** | the refined value is the result of `alloc`, `clone`, `array.new`, `array.empty`, `array.const`, `str.*` producers or `closure.new`, and no operation between the definition and the `refine` lets it escape (no consuming use, no `retain`) (F-3) | `Unique`, `Distinct(v)` for every `v` defined before it, `Variant` (allocation fixes the tag), `Target(@f)` |
 | **J3 Derivation** | a fixed, small rule set over already-justified facts, each rule one line in the verifier (F-4): `x < n` and `n <= array.len(a)` (from `n = array.len a`, or a refined `n` with `Le`) gives `InBounds(a)` when also `x >= 0`; `x >= 0` from a constant, an unsigned type, or `Ge(0)`; `x < n` with `n <= MAX` gives "`x + 1` does not overflow"; transitivity through constants only | `InBounds`, `Ge(0)`, no-overflow on `add x, 1` |
+| **J1b Block parameter (induction)** | a block parameter may have a refined type; then **every** incoming branch argument must have a type carrying the same facts (checked per edge, like any block-argument type check, V-CFG-1). By induction over the execution this is sound: on entry the facts hold, and every edge re-establishes them. Typical use: a loop counter `%i: i32!{ge(0)}` whose entry argument is `const 0` and whose back-edge argument is `add %i1, 1` refined with `ge(0)` by J3 | any fact that holds on every edge |
 | **J4 Guarded region (versioning)** | a pass duplicates a region behind a run-time check (J1) whose true edge enters the copy with refined values; the false edge enters the unchanged original | any J1 fact, at region granularity |
 
 There is no J5 "an analysis said so". Analyses (range analysis, an ABCD-style solver, alias analysis, cursor inference) are untrusted producers: they decide *where* to put `refine` and guards; the verifier decides whether each one is justified.
@@ -525,7 +527,7 @@ What v2 adds instead:
 * The Wasm code generator, given a function, can also return an **edge cost map**: for every IR block, the D-48 cost of the Wasm it emits for the block's instructions, and for every CFG edge, the cost of the branch glue (argument moves, `br`, `br_if`, structuring wrappers) charged on that edge. It is computed with `cost::op_cost` on the emitted body before linking, by the same segment rules as `meter.rs` restricted to one function.
 * 8.Direct charges `budget -= block_cost` at each block entry and `edge_cost` on each edge, plus the locals-entry charge, plus the bulk and grow rules, and calls into runtime support pay what the metered runtime support pays (8.Direct links the metered runtime or charges its recorded per-call costs; that choice belongs to 8.Direct).
 * **Obligation:** on every corpus and fuzz program, the 8.Direct total equals native `fuel: on` exactly (the 8.Direct gate already demands identical units). The edge cost map is unit-tested against the meter: for each function, the sum of the map along every executed path of a test run equals the metered count (a per-function differential using `meter::instrument` on a module containing only that function).
-* Trap points: 8.Direct checks the budget at the same kinds of points as the meter (loop headers, calls, exits, before host calls); since a trap ends the instance and only host calls are observable, a budget trap is precise with respect to everything observable when a check precedes every host call.
+* Trap points: 8.Direct checks the budget at the same kinds of points as the meter (loop headers, non-import calls, exits, `memory.grow`, the first `global.set`, every 32 768 unchecked units [R `meter.rs` header]). The meter does not check before an import call today, so a budget trap may come after a host call that the exact unit count would have forbidden; 8.Direct must reproduce the meter's points exactly (not add or drop checks), or the two executors could differ in which host calls happen before an out-of-fuel trap.
 
 ### 7.4 Cost table v3 (region-entry charging): evaluation and recommendation
 
@@ -622,7 +624,7 @@ The v2 verifier keeps every v1 check (`ir.md` section 5) and its guarantees: it 
 
 | Rule | Check |
 |---|---|
-| F-1 | a `refine` names exactly one justification: an edge (J1), a construction (J2), a derivation (J3) |
+| F-1 | a `refine` names exactly one justification: an edge (J1), a construction (J2), a derivation (J3); a refined block parameter (J1b) is justified by its incoming arguments (every edge checked) |
 | F-2 (J1) | the `refine` is in a block with exactly one predecessor edge; that edge is the `then` or `els` edge of a `br_if` whose condition is a `cmp`/`is_null`/`is_unique`/reference `eq`/`ne` with operands `{x, operand}` (or a `switch` case edge on `tag x`), and the fact matches the comparison and the edge's polarity |
 | F-3 (J2) | the refined value is the direct result of a producer listed in 6.2 and has no consuming use, `retain` or escape between its definition and the `refine` |
 | F-4 (J3) | each derived fact follows from facts available at the `refine` by one rule of the fixed set in 6.2, with all premises valid (F-6) at that point |
@@ -766,3 +768,517 @@ Each slice is one Gemini task (D-31) with a brief, a Claude review, and a gate t
 Order constraints: S2 before S3 (S3's oracle needs S2's placement); S4 before S5 and S7 (facts and async optimisation need the effect table and the Ownership verifier); S6 before S7. S1 can run in parallel with S2. Each brief tells the implementer the exact oracle and that a golden may only be re-blessed with the stated reason.
 
 Time rule for implementers: no cargo builds or tests 02:00-05:30 on the owner's machine (night measurements); GitHub CI runs the gates.
+
+---
+
+## 12. Risks and open questions
+
+Each item has a recommendation judged by the owner's criterion D-63: what is predictable and convenient for LLMs and programmers.
+
+### 12.1 Open questions for the owner
+
+| Id | Question | Recommendation | Why (D-63) |
+|---|---|---|---|
+| **Q-IR2-1** | Cost table v3 in this wave? D-65 proposes it; D-63 point 3 (same day) says "no cost table v3". | **No v3 in 8.IR2.** Keep D-63 point 3. Measure v3 as an OxiPerf-only meter mode (S9) and decide later with numbers. | A unit defined by our own operator table is explainable in one sentence and stable across interpreter upgrades; a unit defined by wasmi's region structure moves when wasmi changes and charges for code that did not run. Predictability wins (section 7.4). |
+| **Q-IR2-2** | Does "identical fuel" (D-65 gate) allow the F1-style "never higher, difference explained" for the slot-assignment slice and the async optimisation? | **Yes**: byte-identical for representation slices, "never higher with the difference explained" for slices that deliberately improve code, as accepted for F1. | Programmers see fuel only go down, with a recorded reason; the strict check still exists where nothing should change. |
+| **Q-IR2-3** | Make the Ownership verifier mandatory (a function the RC model cannot explain becomes a compiler error instead of being left unoptimised)? | **Yes, from S7.** Until then keep the counted skip. | A compiler that silently skips optimisation for code it does not understand surprises people ("why is my async code slow?"); an internal error found in our own tests is fixed once. |
+| **Q-IR2-4** | Capability types in the IR (`cap host:log@1` instead of `i32`)? | **Yes** (S1). | No change for programmers (source code is unchanged); a whole class of host-handle confusion becomes impossible to compile, and bug shapes can follow capabilities. |
+| **Q-IR2-5** | Trap anticipation (moving a bounds trap before a loop when nothing observable happens in between; section 6.5)? | **Yes**, limited to counted loops without host calls or awaits. | Results, trap kinds and log lines are identical; only fuel goes down. The rule "a trap ends the instance" is already a promise of the ABI. |
+| **Q-IR2-6** | Affine capabilities (a channel end moved into an isolate cannot be used afterwards, checked in the IR rather than by the host answering Denied)? | **Not now.** Keep the host rule; revisit when 8.4 part 2 adds resources (D-62). | The source checker already enforces moves for `Task`; doubling the rule in the IR adds little until resources (own/borrow handles) exist. |
+
+### 12.2 Risks
+
+| Risk | Effect | Mitigation / recommendation |
+|---|---|---|
+| S2's byte-identical placement is harder than it looks (the byte peephole sees code the IR does not: codegen temporaries, helper sequences) | S2 stalls | Allowed fallback: `place_wasm` covers IR values; codegen temporaries stay with a small byte-level pass limited to temporaries, documented; the S2 oracle is then "identical except temporaries' indices". Decide in S2's review, not up front. |
+| The effect table reproduces today's answers only approximately (S4) | opt decisions change, byte-identity fails | That is the point of S4's gate: each difference is either a bug (fix) or a reviewed improvement with its own differential; never accept "close enough". |
+| Explicit cancel paths make async IR larger | compile time and code size up | PG-7 and PG-8 measure it; the cancel paths replace the generated `__cancel` code, which already exists, so the net size is expected to be similar [M]. |
+| Spill-at-park changes when values are released (a value homed today lives until the frame dies; in mode `slots` it dies at its last use) | earlier destruction: `deinit` timing and leak counts could differ; out-of-memory behaviour near the limit differs | Behaviour differential with leak checks; earlier release only lowers peak memory; out-of-memory near the limit is already best effort (owner 2026-12-08). Programs observe destruction only through `deinit` of classes; the differential compares the log, so any change in `deinit` order is visible and must be reviewed (AS-16 originally promised "until its last use", so mode `slots` restores the spec rule). |
+| A wrong fact passes the verifier (verifier bug) | wrong results on Wasm, memory unsafety on 8.Direct | facts are few and local; `#check_facts` runs `assert.fact` in every fuzz campaign; BAD ACTOR targets it; 8.Direct keeps the Wasm path for untrusted code (8.Direct security). |
+| Two pipelines during migration (v1 path kept behind a flag) | maintenance cost | v1 path deleted right after the BAD ACTOR round; no new feature lands on v1 after S1. |
+| Gemini implementers re-bless goldens to get green | silent behaviour change | every brief states the oracle; Claude review rejects any re-bless without the stated reason; byte-identity slices have no goldens to re-bless. |
+| Compile time of liveness and colouring on huge generated functions | `oxi run` slower, playground slower | two-pass liveness and dominance-order colouring are near-linear; PG-8 gate on the 12 000-statement and 300-await shapes. |
+| Async frame slots typed by exact `Ty` share little in practice | PG-6 small | acceptable; a later "any managed reference" slot class needs the collector to trace by the child's header and is a separate decision [M first]. |
+
+---
+
+## 13. Survey: what each line of work contributed
+
+Short notes on the state of the art read for this spec; the full list with URLs is section 15. The notes say what v2 takes and what it deliberately does not take.
+
+* **SSA form: block arguments versus phis.** Appel's observation that SSA is functional programming (a φ is a parameter of the block seen as a function) [L1] and Kelsey's CPS/SSA correspondence [L2] are the theory behind block parameters; CLIF has no phi instructions and uses block parameters, with every SSA value either a block parameter or an instruction result [L8]; MLIR's regions contain "a CFG of blocks with arguments" [L5]. v1 already chose block parameters; v2 keeps them because the ownership rule "an owned block parameter consumes its argument" is a function-call rule. *Not taken:* MLIR's nested regions and dialect system [L5]: one fixed IR with a fixed op set is easier for our verifier, our LLM implementers and our goal of a small trusted base.
+* **Sea of nodes and its retreat.** Click and Paleczny's graph IR [L3] and Graal's graph IR [L4] float pure nodes; V8's Turbofan used it for a decade and replaced it with the CFG IR Turboshaft (2025): effect-heavy code pins most nodes anyway, the separate effect chain caused bugs, and the CFG halved compile time and cut cache misses about 3x [L6]. Cranelift's aegraph keeps a CFG "skeleton" of effectful instructions and floats only pure values inside the optimiser, with eager rewriting at insertion and no saturation; it reports about 2 % faster code than the classical pipeline for 7-8 % more compile time, and that the multi-version (union node) part contributes little (~0.1 %) [L9]. v2: CFG storage form, effect table that would allow an aegraph-style pass later.
+* **E-graphs and rewrite DSLs.** egg's rebuilding and e-class analyses made equality saturation practical [L33]; egglog unifies it with Datalog [L34]; ISLE compiles typed term-rewriting rules to Rust and lets rules be checked for overlap and, with Crocus, verified against SMT semantics [L35, L28]. v2 does not adopt a rewrite engine (determinism, compile-time budget, P-9); the effect table and verified facts are the preconditions for a law-guarded rewrite layer (D-49) later in 8.Lab.
+* **Ownership in the IR.** Swift's OSSA attaches ownership to value-operand edges and verifies that every owned value is consumed exactly once on every path, borrows stay inside their scopes, and interior pointers stay within the base's lifetime [L7]. Lean 4's IR (Counting Immutable Beans) introduced borrowed parameters with an inference heuristic and `reset`/`reuse` for in-place updates of unshared values [L11]; Perceus makes reference counting precise and garbage-free, with drop specialisation, dup/drop fusion and reuse tokens [L12]; FP² defines a statically checked fully-in-place fragment [L14]; borrow inference with lifetimes (Brandon et al., OOPSLA 2026, read in full for the optimisation survey) removes more RC operations without annotations [L45]. Roc's whole-program alias analysis (its "Morphic" solver; not the same thing as the Morphic research language of [L45]) was discussed for removal by its developers after no measurable gain, and an in-place update bug was traced to it [L44] (forum threads, not a paper: weak evidence, recorded as such). v2 takes: verified ownership (OSSA's discipline over our count model), `getfield.take`/`setfield.swap` (Swift's `load [take]`, the reset idea), uniqueness as a verified fact instead of a whole-program analysis.
+* **Rust MIR and borrow checking.** MIR is a CFG of statements and terminators with explicit drops and explicit bounds/overflow checks as branches to panic blocks, built because analyses like borrow checking need a simple, explicit IR [L37]; Polonius reformulates borrow checking as Datalog over facts the compiler emits [L38]. v2 takes the "facts as input relations checked by simple rules" stance for its F rules; Datalog itself stays with 8.S4c (sign rules).
+* **Liveness and allocation.** Two-pass liveness for strict SSA without fixpoint iteration [L13]; on-demand liveness checking [L46]; chordal interference graphs of SSA and optimal colouring in dominance order [L17]; linear scan on SSA with lifetime holes and no data-flow analysis for intervals [L15]; Binaryen's `CoalesceLocals` (liveness, interference with value numbering so copies do not interfere, greedy colouring trying two orders, back-edge copies weighted, nonlinear in locals) [L42]; LLVM's WebAssembly register stackifier (single-use expression trees on the operand stack, legality via memory and side-effect checks, `tee` for multi-use) [L16]; Cranelift's symbolic regalloc checker [L10]. v2 takes two-pass liveness, dominance-order colouring (we never spill, so colouring is the allocator), stackification as an IR placement, and the symbolic checker.
+* **Async lowering.** LLVM coroutines: switched-resume (frame with resume/destroy pointers and a suspend index), returned-continuation and async lowerings; CoroSplit builds the frame by spilling values live across suspend points and reloading them; CoroElide removes the allocation [L19]. Rust overlaps generator locals that are never storage-live at the same suspension point [L20]. Kotlin compiles suspending functions to a state machine with a `label` field, locals in fields, a `COROUTINE_SUSPENDED` marker, and no state machine when every suspension is a tail call [L36]. v2's `split_async` mode `slots` is CoroSplit's spill/reload discipline with Rust's overlap, over our existing frame/poll/cancel shape. Kotlin's tail-call shortcut corresponds to AS-43 and is already exploited.
+* **Fuel and gas metering.** Wasmtime offers fuel (instrumented, deterministic, "not precise when WebAssembly traps") and epochs (faster, up to 2-3x per its documentation, not deterministic) [L39]; Parity's pwasm gas injection charges each metered block's static cost at its start through an imported function [L40]; NEAR's finite-wasm instruments every basic-block boundary with gas and stack checks, at about 3x code size, and NEAR is moving to Wasmtime with a hybrid because Wasmtime's fuel lacks size-linear bulk charges and stack-height limits [L41]; wasmi charges per region at entry (our own source reading, `fuel-calibration.md` 5a). v2 keeps D-48's own meter on Wasm, adds the edge cost map for 8.Direct, and treats region-entry charging as a measured option (7.4).
+* **Verified compilers and validation.** CompCert [L29], CakeML [L30] and Vellvm [L31] show what mechanised proof costs (years of expert work); translation validation checks each compiler run instead (Necula's validator for GCC [L26]; Alive2's bounded SMT validation of LLVM found 47 new bugs [L27]); Crocus verifies ISLE lowering rules with SMT [L28]; vWasm (verified, F*) and rWasm (safe Rust output) give provably safe Wasm sandboxing at near-standard speed [L32]. v2 takes per-output validation (Ownership verifier, `slotcheck`, F rules) and keeps proofs as reviewed paper obligations.
+* **Bounds and aliasing.** ABCD's e-SSA plus inequality graph removes about 45 % of dynamic bounds checks with a demand-driven shortest-path proof [L18]; v2 takes e-SSA as the fact representation and leaves solvers to untrusted passes. LLVM's undefined-value repair (poison and `freeze`) [L21] and Rust's aliasing models [L22] show that `noalias` and similar assumptions need a precise semantics; OxiScript gets it for free (no UB, no slice views: distinct arrays never overlap), so `Distinct` is a plain identity fact.
+* **Capabilities.** Effekt/System C shows capabilities and effects working together with type-based escape analysis [L43]; our capabilities are values passed through `main` (P-6); v2 types them in the IR so the verifier can check their flow (C rules).
+* **Fuzzing and differential testing.** Csmith [L23], YARPGen [L24] and wasm-smith [L25]: generators that produce valid programs and differential oracles across compilers and optimisation levels. v2 adds an async generator and a valid-by-construction IR generator with v1/v2, opt 0/1 and wasmi/w2c2 oracles.
+
+---
+
+## 14. Worked examples
+
+The "v1" listings are real compiler output: the programs below were lowered and optimised at opt 1 by the compiler at commit 2e688e1 (`oxiscript_lower::lower` then `oxiscript_ir::opt::optimize(m, 1)`), printed with `print_module`; source locations (`!0:lo-hi`) and unreachable `dead*` blocks are removed for reading, nothing else is changed. The "v2" listings are **proposed** output, written by hand from this spec; they are what the slices must produce, not something that exists.
+
+### 14.1 An async function with `defer` and `select`
+
+```ts
+import { Log } from "host:log";
+async function nop(): void {
+}
+async function pause(): void {
+  await scope(async (s: Scope): void => {
+    const t = s.spawn(nop());
+    await t;
+  });
+}
+async function fetch(n: i32): i32 {
+  await pause();
+  return n + 1;
+}
+export async function main(log: Log): void {
+  defer {
+    log.write(2, "done");
+  }
+  const k = 5;
+  select {
+    case v = await fetch(k):
+      log.write(2, `a ${v}`);
+    case v = await fetch(k + 1):
+      log.write(2, `b ${v}`);
+  }
+}
+```
+
+**v1, opt 1** (whole module: 44 functions, `OptStats { funcs: 44, funcs_skipped: 10, retains_before: 54, retains_after: 53, releases_before: 54, releases_after: 53 }`: the optimiser skipped 10 functions, the poll and cancel functions, and removed one retain/release pair in the whole program). The frame and the poll function of `main`, abridged where marked:
+
+```text
+type AF_main_1 = struct { state: i32, mode: i32, wid: u32, wgen: u32, did: u32, dgen: u32,
+                          defers: [fn() -> void]?, p0: i32, h_v2: ref Cell_i32?, h_v7: ref OxPend_6?, h_v10: ref OxPend_6? }
+
+func @main.1__poll(%f0: ref AF_main_1) -> i32 #async_poll #uncharged(bad, check1, dispatch, park2, resume1) {
+dispatch:
+  %st88: i32 = getfield AF_main_1.state %f0
+  switch %st88, [0: entry0(), 1: resume1()], default bad()
+entry0:
+  %v1: i32 = getfield AF_main_1.p0 %f0                  ; the log handle, a plain i32
+  %v2: ref Cell_i32 = alloc Cell_i32                     ; cell the defer reads `log` from
+  setfield.init Cell_i32.v %v2, %v1
+  retain %v2
+  %o47: ref Cell_i32? = opt %v2
+  setfield AF_main_1.h_v2 %f0, %o47                      ; homed at its definition
+  %ld48: ref Cell_i32? = getfield AF_main_1.h_v2 %f0     ; ... and loaded again at every use
+  %ul49: ref Cell_i32 = unopt %ld48
+  retain %ul49
+  %ld50: ref Cell_i32? = getfield AF_main_1.h_v2 %f0
+  %ul51: ref Cell_i32 = unopt %ld50
+  %v3: fn() -> void = closure.new Env_3 @defer.4(%ul51)
+  %v4: [fn() -> void]? = getfield AF_main_1.defers %f0   ; defer pushed on the frame's defer stack
+  %v5: [fn() -> void] = unopt %v4
+  array.push %v5, %v3
+  %v6: i32 = const 5
+  %v7: ref OxPend_6 = call @fetch.5(%v6)
+  retain %v7
+  %o52: ref OxPend_6? = opt %v7
+  setfield AF_main_1.h_v7 %f0, %o52
+  ... (same for %v10 = call @fetch.5(%v9), homed in h_v10)
+  br check1()
+check1:
+  %ld54: ref OxPend_6? = getfield AF_main_1.h_v7 %f0
+  %ul55: ref OxPend_6 = unopt %ld54
+  %v11: fn() -> i32 = getfield OxPend_6.poll %ul55
+  %v12: i32 = call_closure %v11()
+  ...
+  br_if %v14, win3(), next5()
+park2:
+  %v19: u32 = call @rt.oxi_sched_cur_id()                ; four scheduler queries whose results are unused here
+  %v20: u32 = call @rt.oxi_sched_cur_gen()
+  %v21: u32 = call @rt.oxi_sched_cur_id()
+  %v22: u32 = call @rt.oxi_sched_cur_gen()
+  %v23: i32 = const 1
+  %ld56: ref Cell_i32? = getfield AF_main_1.h_v2 %f0     ; surrender the static counts before parking
+  %ul57: ref Cell_i32 = unopt %ld56
+  release %ul57
+  ... (release h_v7, release h_v10)
+  %k62: i32 = const 1
+  setfield AF_main_1.state %f0, %k62
+  %k63: i32 = const 0
+  ret %k63
+resume1:
+  ... (load and retain h_v2, h_v7, h_v10: re-acquire the counts)
+  br check1()
+join6:
+  %v42: [fn() -> void]? = getfield AF_main_1.defers %f0  ; block end: pop and run the defer
+  %v43: [fn() -> void] = unopt %v42
+  %v44: fn() -> void = array.pop %v43
+  call_closure %v44()
+  release %v44
+  ...
+}
+
+func @main.1__cancel(%f0: ref AF_main_1) -> void {     ; generated from a per-site table: invisible to analyses
+entry0:
+  %v1: i32 = getfield AF_main_1.state %f0
+  switch %v1, [-1: fin2(), -2: fin2(), 1: site3()], default out1()
+site3:
+  ... (call the cancel closures of h_v7 and h_v10)
+  br out1()
+out1:
+  %v8: [fn() -> void]? = getfield AF_main_1.defers %f0
+  %v9: [fn() -> void] = unopt %v8
+  call @async.run_defers(%v9)
+  ...
+}
+```
+
+**v2, pre-split form (proposed, after slice S6/S7).** One function, the cancellation path explicit, the defer static, no homing:
+
+```text
+func @main.1(%p0: cap "host:log@1") -> void #async(void) {
+entry0:
+  %v2: ref Cell_log = alloc Cell_log
+  setfield.init Cell_log.v %v2, %p0
+  retain %v2
+  %v3: fn() -> void = closure.new Env_3 @defer.4(%v2)     ; the one open defer: run directly at block end and on cancel
+  %v6: i32 = const 5
+  %v7: ref OxPend_6 = call @fetch.5(%v6)
+  %v8: i32 = const 1
+  %v9: i32 = add %v6, %v8
+  %v10: ref OxPend_6 = call @fetch.5(%v9)
+  br check1()
+check1:
+  %v11: fn() -> i32 = getfield OxPend_6.poll %v7
+  %v12: i32 = call_closure %v11()
+  %v13: i32 = const 0
+  %v14: bool = ne %v12, %v13
+  br_if %v14, win3(), next5()
+next5:
+  %v15: fn() -> i32 = getfield OxPend_6.poll %v10
+  %v16: i32 = call_closure %v15()
+  %v18: bool = ne %v16, %v13
+  br_if %v18, win4(), park2()
+park2:
+  await 1 [%v7, %v10], resume check1(), cancel cancel1()
+win3:
+  %v24: fn() -> i32 = getfield OxPend_6.take %v7
+  %v25: i32 = call_closure %v24()
+  %v26: fn() -> void = getfield OxPend_6.cancel %v10
+  call_closure %v26()                                     ; the loser is cancelled before the arm body (AS-50)
+  release %v7
+  release %v10
+  ... (format and log.write through %p0, as in v1)
+  br join6()
+win4:
+  ... (symmetric)
+join6:
+  call_closure %v3()                                      ; block end: the defer
+  release %v3
+  release %v2
+  ret
+cancel1:                                                  ; reached only if the task is cancelled while parked at site 1
+  %c7: fn() -> void = getfield OxPend_6.cancel %v7
+  call_closure %c7()
+  %c10: fn() -> void = getfield OxPend_6.cancel %v10
+  call_closure %c10()
+  release %v7
+  release %v10
+  call_closure %v3()                                      ; open defers, innermost first
+  release %v3
+  release %v2
+  cancelled
+}
+```
+
+What the IR now says, and what the verifier and the optimiser can do with it:
+
+* `await 1` has effects `SUSPEND | CALL | DROP | ...` (5.2); `%v2`, `%v3`, `%v7`, `%v10` are owned and live across it, which is legal (A-2); a load-derived borrow live across it would be rejected.
+* The ownership verifier checks both exits: at `ret` and at `cancelled` every count is 0 (O-1, A-6). A missing `release %v10` on the cancel path, which today would be a leak only the debug runtime might catch, is a compile-time error.
+* The bug shape "host operation never released" (5.5) runs over `cancel1` like over any other path.
+* The effect table knows `oxi_sched_cur_id`/`cur_gen` read scheduler state only; whether the four unused queries in v1's `park2` can be removed is a question for S7's review (they are calls into runtime support, so their effect entry must be written down first; nothing here assumes it).
+
+**v2, split form in mode `slots` (proposed, slice S7), the parts that change:**
+
+```text
+type AF_main_1 = struct { state: i32, mode: i32, wid: u32, wgen: u32, did: u32, dgen: u32,
+                          p0: cap "host:log@1", s0: ref Cell_log?, s1: (fn() -> void)?, s2: ref OxPend_6?, s3: ref OxPend_6? }
+                          ; no `defers` array: the open defer set is static at every exit and at the only site
+
+func @main.1__poll(%f0: ref AF_main_1) -> i32 #async_poll #uncharged(dispatch, park2, resume1) {
+dispatch:
+  %st: i32 = getfield AF_main_1.state %f0
+  switch %st, [0: entry0(), 1: resume1()], default bad()
+entry0:
+  %p0: cap "host:log@1" = getfield AF_main_1.p0 %f0
+  ... (as in the pre-split entry: no homing stores, no reloads)
+  br check1(%v2, %v3, %v7, %v10)
+check1(%a2: ref Cell_log, %a3: fn() -> void, %a7: ref OxPend_6, %a10: ref OxPend_6):   ; SSA reconstruction (5.3 1b)
+  ...
+park2:
+  %o2: ref Cell_log? = opt %a2
+  setfield AF_main_1.s0 %f0, %o2                          ; moved into the frame: no retain, no surrender
+  ... (s1 = %a3, s2 = %a7, s3 = %a10)
+  %k1: i32 = const 1
+  setfield AF_main_1.state %f0, %k1
+  %k0: i32 = const 0
+  ret %k0
+resume1:
+  %t2: ref Cell_log? = getfield.take AF_main_1.s0 %f0     ; moved back out: count 1, field null
+  %r2: ref Cell_log!{nonnull} = refine %t2 {nonnull}      ; justified: the field was stored non-null at the only park (J? see note)
+  ...
+  br check1(%r2, %r3, %r7, %r10)
+}
+```
+
+Note on `%r2`: a frame field is not an SSA value, so "stored non-null at the park" is not one of J1-J3. The split emits `unopt` (a null test) unless S7 adds a justification rule for frame slots (the split is the only writer of `s*` fields, V-ASYNC-2-style bookkeeping). Until then the listing above would use `unopt`; the `refine` is shown to mark the decision S7 has to take. The cancel function is generated from `cancel1`: for state 1 it takes `s0..s3` and runs `cancel1`'s instructions; for state 0 it releases what the starter stored (`p0` is a scalar `cap`, nothing to release).
+
+Expected differences [M, to be measured in S7]: no store-and-reload of homed values on the path where `fetch` completes without suspending; no release/retain of three values at every park and resume; no defer array allocation, push and pop; poll and cancel optimised by `opt` (today skipped); frame: `defers` removed, four slots instead of three homes plus the array.
+
+### 14.2 A loop over two arrays
+
+```ts
+function addInto(dst: f64[], src: f64[]): void {
+  for (const i of range(0, dst.length)) {
+    dst[i] = dst[i] + src[i];
+  }
+}
+```
+
+**v1, opt 1:**
+
+```text
+func @addInto.2(%p0: [f64], %p1: [f64]) -> void {
+entry0:
+  %v2: i32 = const 0
+  %v3: i32 = array.len %p0
+  br join1(%v2)
+join1(%j4: i32):
+  %v7: bool = lt %j4, %v3
+  br_if %v7, body5(), join2(%j4)
+join2(%j5: i32):
+  ret
+join3(%j6: i32):
+  %v11: i32 = const 1
+  %v12: i32 = add %j6, %v11                 ; overflow-checked
+  br join1(%v12)
+body5:
+  %v8: f64 = array.get %p0, %j4             ; bounds-checked
+  %v9: f64 = array.get %p1, %j4             ; bounds-checked
+  %v10: f64 = add %v8, %v9
+  array.set %p0, %j4, %v10                  ; bounds-checked
+  br join3(%j4)
+}
+```
+
+Three bounds checks and one overflow check per iteration. `dst` and `src` may be the same array (a caller may write `addInto(a, a)`).
+
+**v2 after slice S8 (proposed):** trap anticipation (6.5) hoists the `src` check, J1/J1b/J3 justify the rest:
+
+```text
+func @addInto.2(%p0: [f64], %p1: [f64]) -> void {
+entry0:
+  %v2: i32 = const 0
+  %v3: i32 = array.len %p0
+  %n1: i32 = array.len %p1
+  %ok: bool = le %v3, %n1                   ; anticipated: the loop reads src[i] for every i < len(dst)
+  br_if %ok, pre(), oob()
+oob:
+  trap bounds                               ; same trap kind as v1; no observable effect is skipped (no host call in the loop)
+pre:
+  %m: i32!{le(%n1)} = refine %v3 {le(%n1)}                          ; J1: edge of br_if %ok
+  br join1(%v2)
+join1(%j4: i32!{ge(0)}):                                             ; J1b: entry passes const 0, back edge passes %v12 (ge(0))
+  %v7: bool = lt %j4, %m
+  br_if %v7, body5(), join2(%j4)
+body5:
+  %i: i32!{lt(%m), ge(0), inbounds(%p0), inbounds(%p1)} = refine %j4 {lt(%m), ge(0), inbounds(%p0), inbounds(%p1)}
+                                            ; J1 for lt; J3: lt(%m), %m = len(%p0) gives inbounds(%p0); %m <= len(%p1) gives inbounds(%p1)
+  %v8: f64 = array.get %p0, %i              ; no check emitted (F-6: no RESIZE of [f64] in the loop)
+  %v9: f64 = array.get %p1, %i              ; no check
+  %v10: f64 = add %v8, %v9
+  array.set %p0, %i, %v10                   ; no check (array.set is WRITE_HEAP, not RESIZE: the fact survives)
+  br join3(%i)
+join3(%j6: i32!{lt(%m), ge(0)}):
+  %v11: i32 = const 1
+  %v12: i32!{ge(0)} = add.nowrap %j6, %v11  ; J3: j6 < m <= i32 MAX, so +1 cannot overflow (the add keeps trap mode in the IR; the
+                                            ; backend omits the overflow test because of the fact) and the result is >= 0
+  br join1(%v12)
+join2(%j5: i32):
+  ret
+}
+```
+
+(`add.nowrap` is not a new instruction: it is the v1 `add` whose result type is refined; the listing names it only to show where the fact is used. The verifier checks the J3 rule for the refined result type of an `add`.)
+
+* Wasm: two bounds compares and one overflow test removed per iteration, one compare added per call. Fuel lower for any loop that runs at least once [M]; on wasmi the per-region charging means the saving appears in the loop region [R `fuel-calibration.md` 5a].
+* If `src` is shorter than `dst`: v1 writes `dst[0..len(src))` and traps `bounds`; v2 traps `bounds` before the loop. The instance is discarded after a trap, so the writes are not observable; the trap kind and the log are identical.
+* 8.Direct additionally versions the loop on `ne %p0, %p1` (J4, after the edge cost map, 6.6): in the fast copy `%p0` and `%p1` are `Distinct`, so the C emitter writes `double *restrict d = data(p0), *restrict s = data(p1);` and the C compiler may vectorise; the slow copy keeps the plain pointers. Both copies charge the units of the original blocks.
+
+### 14.3 An RC-heavy function: a list walk (AWFY List)
+
+```ts
+class Node {
+  next: Node | null;
+  v: i32;
+  constructor(v: i32, next: Node | null) {
+    this.v = v;
+    this.next = next;
+  }
+}
+function isShorterThan(x: Node | null, y: Node | null): bool {
+  let xt = x;
+  let yt = y;
+  while (yt !== null) {
+    if (xt === null) {
+      return true;
+    }
+    xt = xt.next;
+    yt = yt.next;
+  }
+  return false;
+}
+```
+
+**v1, opt 0** (as lowered): 11 `retain` and 17 `release` in the module, the loop body alone:
+
+```text
+join1(%j2: ref Node_2?, %j3: ref Node_2?):
+  retain %j3
+  %v8: bool = is_null %j3
+  release %j3
+  ...
+join7:
+  retain %j2
+  %v12: ref Node_2 = unopt %j2
+  %v13: ref Node_2? = getfield Node_2.next %v12
+  retain %v13
+  release %v12
+  release %j2
+  retain %j3
+  %v14: ref Node_2 = unopt %j3
+  %v15: ref Node_2? = getfield Node_2.next %v14
+  retain %v15
+  release %v14
+  release %j3
+  br join3(%v13, %v15)
+```
+
+**v1, opt 1** (8.Perf slice 1 + cursors of 8.Perf.2d): `retains_after: 1, releases_after: 4`; the loop has no RC operation left; the block parameters became cursors:
+
+```text
+join1(%j2: borrow ref Node_2?, %j3: borrow ref Node_2?):
+  %v8: bool = is_null %j3
+  %v9: bool = not %v8
+  br_if %v9, body5(), join2(%j2, %j3)
+body5:
+  %v10: bool = is_null %j2
+  br_if %v10, then8(), else9()
+else9:
+  br join7()
+join7:
+  %v12: ref Node_2 = unopt %j2              ; null test again (traps null_deref): the IR cannot say it was just tested
+  %v13: ref Node_2? = getfield Node_2.next %v12
+  %v14: ref Node_2 = unopt %j3              ; null test again
+  %v15: ref Node_2? = getfield Node_2.next %v14
+  br join3(%v13, %v15)
+```
+
+**v2 (proposed, slices S4 + S5):**
+
+```text
+join1(%j2: borrow ref Node_2?, %j3: borrow ref Node_2?):
+  %v8: bool = is_null %j3
+  br_if %v8, join2(%j2, %j3), body5()       ; (the `not` folded into the branch polarity)
+body5:
+  %y: ref Node_2?!{nonnull} = refine %j3 {nonnull}   ; J1: only predecessor is the false edge of is_null %j3
+  %v10: bool = is_null %j2
+  br_if %v10, then8(), join7()
+join7:
+  %x: ref Node_2?!{nonnull} = refine %j2 {nonnull}   ; J1
+  %v12: ref Node_2 = unopt %x               ; NonNull: the backend emits no null test
+  %v13: ref Node_2? = getfield Node_2.next %v12
+  %v14: ref Node_2 = unopt %y               ; F-6: %y is still available (nonnull is never killed)
+  %v15: ref Node_2? = getfield Node_2.next %v14
+  br join3(%v13, %v15)
+```
+
+The difference to v1 opt 1 here is small on purpose: the RC work was already done by 8.Perf, and the example shows what v2 changes about it.
+
+* **Who vouches for the cursors.** In v1 the cursor flags are accepted because `opt::infer_cursors` and `check_func` agree; a function `check_func` cannot explain is silently left unoptimised, and BA-P2d-01 (a cursor passed to a call that can drop it) was found by a generator, not by the model [R]. In v2 the same rules are verifier rules (O-3, O-4) at `Ownership` level on every pass output, using the one effect table: the `getfield Node_2.next` loads are protected because nothing between them and their use has `DROP` on `Node_2` (3.6).
+* **Null tests.** v1 tests `xt === null` and `yt !== null` in the source and then traps-checks the same values again in `unopt`; v2 carries the result of the first test to the second as a fact, so the backend drops two null tests per iteration [M: count in the fact report].
+* **In-place updates.** For an RC-heavy function that rebuilds a structure (Towers' `popDiskFrom`/`pushDisk`, CD's vector arithmetic on unique temporaries), the same machinery gives `Unique` after `is_unique` or after a fresh allocation, and `setfield.swap` moves a reference between two fields without the protective retain/release pair that slice 1's R2 rule must keep around a store that releases [R `oxiscript-optimization-survey.md` 2.2]:
+
+```text
+; illustrative shape, hand-written (not compiler output): a protective pair around stores that release old values
+  %d: ref Disk? = getfield Pile.top %from
+  retain %d
+  %n: ref Disk? = getfield Disk.next ...
+  setfield Pile.top %from, %n
+  setfield Disk.next %d, %old
+  setfield Pile.top %to, %d
+  release %d
+; v2 shape (proposed, hand-written): moves, no counts touched
+  %d: ref Disk? = setfield.swap Pile.top %from, %n0       ; old top out (owned), new top in
+  ...
+```
+
+---
+
+## 15. Sources
+
+What was read: "PDF" = the full text was downloaded (one file per paper, into the owner's scratch directory, never executed) and searched; "page" = the web page or document was read through a fetch tool; "record" = only bibliographic records and abstracts were found, so the spec cites it for its well-known core claim only and says so. What was taken is in section 13 and at the citing sentence.
+
+| Id | Source | Read | Taken |
+|---|---|---|---|
+| L1 | A. W. Appel, "SSA is Functional Programming", ACM SIGPLAN Notices 33(4):17-20, 1998. https://www.cs.princeton.edu/~appel/papers/ssafun.pdf | record (abstract and secondary descriptions) | φ as block parameters; theory of block arguments |
+| L2 | R. Kelsey, "A Correspondence between Continuation Passing Style and Static Single Assignment Form", IR'95 / SIGPLAN Notices 30(3):13-22, 1995. https://bernsteinbear.com/assets/img/kelsey-ssa-cps.pdf | record | CPS/SSA correspondence |
+| L3 | C. Click, M. Paleczny, "A Simple Graph-Based Intermediate Representation", IR'95, 1995. https://bernsteinbear.com/assets/img/click-ssa.pdf | record | sea of nodes (contrast) |
+| L4 | G. Duboscq, T. Würthinger, L. Stadler, C. Wimmer, D. Simon, H. Mössenböck, "An Intermediate Representation for Speculative Optimizations in a Dynamic Compiler", VMIL 2013; and "Graal IR: An Extensible Declarative Intermediate Representation", APPLC 2013. https://oberon.ssw.jku.at/General/Staff/GD/APPLC-2013-paper_12.pdf | record | Graal keeps a graph IR (no claim that Graal moved away from it) |
+| L5 | C. Lattner et al., "MLIR: Scaling Compiler Infrastructure for Domain Specific Computation", CGO 2021 (arXiv 2002.11054). https://arxiv.org/abs/2002.11054 | PDF | regions with blocks with arguments; verifiers per op; not adopted: dialects |
+| L6 | D. Mercadier, "Land ahoy: leaving the Sea of Nodes", V8 blog, 25 March 2025. https://v8.dev/blog/leaving-the-sea-of-nodes | page | why V8 left sea of nodes; compile time halved; ~3x fewer cache misses |
+| L7 | Swift project, "Ownership SSA" (docs/SIL/Ownership.md). https://github.com/swiftlang/swift/blob/main/docs/SIL/Ownership.md | page | ownership kinds, consuming uses, verifier catches leaks/double consumes/use after consume, `load [take]`-style moves |
+| L8 | Cranelift IR reference (cranelift/docs/ir.md). https://github.com/bytecodealliance/wasmtime/blob/main/cranelift/docs/ir.md | page | block parameters instead of phis; memory flags |
+| L9 | C. Fallin, blog post on the aegraph (acyclic e-graph) of Cranelift's mid-end, 9 April 2026 (title not recorded). https://www.cfallin.org/blog/2026/04/09/aegraph ; EGRAPHS 2023 talk https://pldi23.sigplan.org/details/egraphs-2023-papers/2/-graphs-Acyclic-E-graphs-for-Efficient-Optimization-in-a-Production-Compiler | page | CFG skeleton + floating pure values; measured ~2 % code, 7-8 % compile time, union nodes ~0.1 % |
+| L10 | C. Fallin, "Cranelift, Part 3: Correctness in Register Allocation", blog, 15 March 2021. https://cfallin.org/blog/2021/03/15/cranelift-isel-3/ | page | symbolic per-output checker for allocation, used under fuzzing (model for `slotcheck`) |
+| L11 | S. Ullrich, L. de Moura, "Counting Immutable Beans: Reference Counting Optimized for Purely Functional Programming", IFL 2019 (arXiv 1908.05647). https://arxiv.org/abs/1908.05647 | PDF | borrowed parameters and inference; `reset`/`reuse` |
+| L12 | A. Reinking, N. Xie, L. de Moura, D. Leijen, "Perceus: Garbage Free Reference Counting with Reuse", PLDI 2021; extended version MSR-TR-2020-42. https://www.microsoft.com/en-us/research/uploads/prod/2020/11/perceus-tr-v4.pdf | PDF | precise RC, drop specialisation, dup/drop fusion, reuse tokens |
+| L13 | F. Brandner, B. Boissinot, A. Darte, B. Dupont de Dinechin, F. Rastello, "Computing Liveness Sets for SSA-Form Programs", INRIA RR-7503, 2011. https://core.ac.uk/download/49995972.pdf | record (abstract, introduction via search) | two-pass liveness without fixpoint for strict SSA |
+| L14 | A. Lorenzen, D. Leijen, W. Swierstra, "FP²: Fully in-Place Functional Programming", ICFP 2023, PACMPL 7(ICFP):275-304. https://www.microsoft.com/en-us/research/uploads/prod/2023/05/fip-tr-v2.pdf | record | fully in-place fragment with a static check (later `@expect(in_place)` idea) |
+| L15 | C. Wimmer, M. Franz, "Linear Scan Register Allocation on SSA Form", CGO 2010, pp. 170-179. https://bernsteinbear.com/assets/img/wimmer-linear-scan-ssa.pdf | record | lifetime intervals with holes, built without data-flow analysis |
+| L16 | LLVM, `WebAssemblyRegStackify.cpp` (header and safety checks). https://github.com/llvm/llvm-project/blob/main/llvm/lib/Target/WebAssembly/WebAssemblyRegStackify.cpp | page (source) | stackification legality (memory, side effects), `tee` for multi-use |
+| L17 | S. Hack, D. Grund, G. Goos, "Register Allocation for Programs in SSA-Form", CC 2006, pp. 247-262. https://bernsteinbear.com/assets/img/ra-programs-ssa.pdf | record | SSA interference graphs are chordal; optimal colouring in dominance order |
+| L18 | R. Bodík, R. Gupta, V. Sarkar, "ABCD: Eliminating Array Bounds Checks on Demand", PLDI 2000, pp. 321-333. https://bernsteinbear.com/assets/img/abcd.pdf ; https://homes.cs.washington.edu/~bodik/ucb/research/pldi00.html | PDF | e-SSA (π-assignments at branches and checks), inequality graph, shortest-path proof, ~45 % dynamic checks removed |
+| L19 | LLVM, "Coroutines in LLVM" (docs/Coroutines.rst). https://llvm.org/docs/Coroutines.html | page | switched-resume/retcon/async lowerings; CoroSplit spills values live across suspends; CoroElide |
+| L20 | T. Mandry, "Generator optimization: Overlap locals that never have storage live at the same time", rust-lang/rust PR 60187 (merged 12 June 2019); follow-up PR 63034. https://github.com/rust-lang/rust/pull/60187 | page | overlap of locals not live at the same suspension point; padding regressions in ~8 % of async fns |
+| L21 | J. Lee, Y. Kim, Y. Song, C.-K. Hur, S. Das, D. Majnemer, J. Regehr, N. Lopes, "Taming Undefined Behavior in LLVM", PLDI 2017. https://www-old.cs.utah.edu/~regehr/papers/undef-pldi17.pdf | record | contradicting assumptions about undefined values caused miscompilations; poison + `freeze` |
+| L22 | R. Jung, H.-H. Dang, J. Kang, D. Dreyer, "Stacked Borrows: An Aliasing Model for Rust", POPL 2020; N. Villani, J. Hostert, D. Dreyer, R. Jung, "Tree Borrows", PLDI 2025. https://plv.mpi-sws.org/rustbelt/stacked-borrows/ ; https://iris-project.org/pdfs/2025-pldi-treeborrows.pdf | record | `noalias` needs a precise aliasing model |
+| L23 | X. Yang, Y. Chen, E. Eide, J. Regehr, "Finding and Understanding Bugs in C Compilers", PLDI 2011. https://www-old.cs.utah.edu/~regehr/papers/pldi11-preprint.pdf | record | random valid programs + differential oracle; >325 bugs |
+| L24 | V. Livinskii, D. Babokin, J. Regehr, "Random Testing for C and C++ Compilers with YARPGen", OOPSLA 2020. https://users.cs.utah.edu/~regehr/yarpgen-oopsla20.pdf | record | generator policies; >220 bugs |
+| L25 | Bytecode Alliance, `wasm-smith` crate documentation. https://docs.rs/crate/wasm-smith/latest | page | always-valid generated modules, seed-deterministic |
+| L26 | G. C. Necula, "Translation Validation for an Optimizing Compiler", PLDI 2000, pp. 83-94. | record (BibTeX only) | the idea: validate each pass's output against its input (cited for the concept only) |
+| L27 | N. P. Lopes, J. Lee, C.-K. Hur, Z. Liu, J. Regehr, "Alive2: Bounded Translation Validation for LLVM", PLDI 2021, pp. 65-79. https://www-old.cs.utah.edu/~regehr/alive2-pldi21.pdf | PDF | bounded SMT validation, near-zero false alarms, 47 new bugs |
+| L28 | A. VanHattum, M. Pardeshi, C. Fallin, A. Sampson, F. Brown, "Lightweight, Modular Verification for WebAssembly-to-Native Instruction Selection" (Crocus), ASPLOS 2024, pp. 231-248. https://cs.wellesley.edu/~avh/veri-isle-preprint.pdf | PDF | SMT verification of ISLE rules; isel bugs can break the sandbox |
+| L29 | X. Leroy, "Formal Verification of a Realistic Compiler", CACM 52(7):107-115, 2009. https://xavierleroy.org/publi/compcert-CACM.pdf | record | cost/benefit of a verified compiler |
+| L30 | R. Kumar, M. O. Myreen, M. Norrish, S. Owens, "CakeML: A Verified Implementation of ML", POPL 2014. https://www.cl.cam.ac.uk/~mom22/popl14.pdf | record | verified compiler for a strict functional language |
+| L31 | J. Zhao, S. Nagarakatte, M. M. K. Martin, S. Zdancewic, "Formalizing the LLVM Intermediate Representation for Verified Program Transformations" (Vellvm), POPL 2012. https://people.cs.rutgers.edu/~sn349/papers/popl12_vellvm.pdf | record | mechanised SSA IR semantics |
+| L32 | J. Bosamiya, W. S. Lim, B. Parno, "Provably-Safe Multilingual Software Sandboxing using WebAssembly", USENIX Security 2022, pp. 1975-1992. https://www.usenix.org/conference/usenixsecurity22/presentation/bosamiya | record | vWasm (verified) and rWasm (safe Rust) Wasm-to-native with standard-level speed |
+| L33 | M. Willsey, C. Nandi, Y. R. Wang, O. Flatt, Z. Tatlock, P. Panchekha, "egg: Fast and Extensible Equality Saturation", POPL 2021 (arXiv 2004.03082). https://arxiv.org/abs/2004.03082 | PDF | rebuilding, e-class analyses |
+| L34 | Y. Zhang, Y. R. Wang, O. Flatt, D. Cao, P. Zucker, E. Rosenthal, Z. Tatlock, M. Willsey, "Better Together: Unifying Datalog and Equality Saturation" (egglog), PLDI 2023 (arXiv 2304.04332). https://arxiv.org/abs/2304.04332 | PDF | Datalog + EqSat |
+| L35 | C. Fallin, "Cranelift's Instruction Selector DSL, ISLE: Term-Rewriting Made Practical", blog, 20 January 2023. https://cfallin.org/blog/2023/01/20/cranelift-isle/ | page | typed rewrite rules compiled to Rust, overlap checking |
+| L36 | A. Breslav, R. Elizarov et al., "Kotlin Coroutines" design (KEEP coroutines.md). https://github.com/Kotlin/KEEP/blob/master/proposals/coroutines.md | page | state machine with `label`, locals in fields, `COROUTINE_SUSPENDED`, no state machine for tail suspensions |
+| L37 | Rust RFC 1211 "MIR" (2015). https://rust-lang.github.io/rfcs/1211-mir.html | page | CFG of statements/terminators, explicit drops and checks |
+| L38 | Polonius book https://rust-lang.github.io/polonius/ and A. Stjerna's thesis on Polonius; N. Matsakis's 2018 post as described there and in Oxide (arXiv 1903.00982) | page / record | borrow checking as Datalog over compiler-emitted facts (the 2018 post itself was not read) |
+| L39 | Wasmtime `Config` documentation (`consume_fuel`, `epoch_interruption`). https://docs.wasmtime.dev/api/wasmtime/struct.Config.html | page | fuel deterministic but imprecise at traps; epochs faster, not deterministic |
+| L40 | OpenEthereum, "WebAssembly Gas Metering" (pwasm-utils). https://openethereum.github.io/WebAssembly-GasMetering.html | page | static per-block charge at block start |
+| L41 | S. Savenko, J. Meier, D. Jalali, "Replacing NEAR's Contract VM with Wasmtime", Near One blog, 1 July 2026. https://blog.nearone.org/research/2026/07/01/replacing-nears-contract-vm-with-wasmtime.html ; finite-wasm crate https://docs.rs/crate/finite-wasm/0.6.1/source/spec/runtime.mkd | page | basic-block gas instrumentation, ~3x code size, fuel lacks size-linear bulk charges |
+| L42 | Binaryen, `src/passes/CoalesceLocals.cpp`. https://github.com/WebAssembly/binaryen/blob/main/src/passes/CoalesceLocals.cpp | page (source) | liveness, interference with value numbering, greedy colouring in two orders, back-edge copy weights |
+| L43 | J. I. Brachthäuser, P. Schuster, E. Lee, A. Boruch-Gruszecki, "Effects, Capabilities, and Boxes: From Scope-based Reasoning to Type-based Reasoning and Back", OOPSLA 2022. https://se.cs.uni-tuebingen.de/publications/brachthaeuser22effects | record | capabilities and effects with escape analysis |
+| L44 | Roc compiler Zulip archive: "remove morphic?" (January 2025) and the related bug thread (December 2024). https://roc-lang.github.io/zulip-export/stream/395097-compiler-development/topic/remove.20morphic.3F.html | record (search excerpts) | weak evidence: a whole-program uniqueness analysis without measurable gain |
+| L45 | Brandon, Driscoll, Dai, Ragan-Kelley, Milano, Aiken, "Fully-Automatic Type Inference for Borrows with Lifetimes", OOPSLA 2026, DOI 10.1145/3798221 | read in full for `docs/research/oxiscript-optimization-survey.md` 4.8 (not re-read here) | borrow inference without annotations; mutable refs must return owned values |
+| L46 | B. Boissinot, S. Hack, D. Grund, B. Dupont de Dinechin, F. Rastello, "Fast Liveness Checking for SSA-Form Programs", CGO 2008, pp. 35-44. https://compilers.cs.uni-saarland.de/ssasem/talks/Benoit.Boissinot.pdf | record | on-demand liveness queries |
+
+Repository sources ([R]) are named at each sentence; the main ones: `docs/oxiscript/ir.md`, `oxiscript/oxiscript-ir/src/{types,verify,opt,async_rt}.rs`, `oxiscript/oxiscript-lower/src/{async_split,async_fn}.rs`, `oxiscript/oxiscript-wasm/src/{localalloc,peephole,meter,cost,cfg,func,frame,lib}.rs`, `docs/stages/8.2b/{frames-f1,fuel-calibration}.md`, `docs/stages/8.4/{implementation-a3,implementation-f2,isolates-part1}.md`, `docs/stages/8.4a/async-spec.md`, `docs/stages/8.Perf/bad-actor-perf2d.md`, `docs/stages/8.2b/bad-actor-slice2*.md`, `docs/oxiscript/abi.md`, `docs/research/oxiscript-optimization-survey.md`, the roadmap rows D-48, D-50, D-55, D-60, D-63, D-65, 8.Direct, 8.IR2, 8.S4c.
