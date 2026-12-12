@@ -101,6 +101,8 @@ pub(crate) struct Fx<'l, 'c, 'a> {
     /// Constructor under lowering: the class and its IR type name (virtual `this`).
     pub ctor: Option<CtorState>,
     pub ctor_base_scopes: usize,
+    /// Set while the body of an `async` function is lowered (8.4 A3).
+    pub asy: Option<Box<crate::async_expr::AsyncCx>>,
 }
 
 pub(crate) struct CtorState {
@@ -131,6 +133,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             assigned_fn: std::collections::HashSet::new(),
             ctor: None,
             ctor_base_scopes: 0,
+            asy: None,
         }
     }
 
@@ -431,6 +434,9 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
 
     /// Is the local kept in a shared cell (captured by a closure and assigned after initialisation)?
     pub fn is_cell(&self, l: LocalId) -> bool {
+        if self.asy.as_ref().is_some_and(|a| a.defer_cells.contains(&l.0)) {
+            return true;
+        }
         let i = &self.mi().locals[l.0 as usize];
         i.captured && (i.mutated || self.assigned_fn.contains(&l.0))
     }

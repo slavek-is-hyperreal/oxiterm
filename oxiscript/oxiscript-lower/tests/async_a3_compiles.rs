@@ -1,5 +1,7 @@
-//! 8.4 A2: the async effect is checked but not lowered (A3 writes the transform). A program that uses
-//! it is refused with `OXS-E0700` and a clear message; it is never miscompiled.
+#![allow(clippy::pedantic)]
+//! 8.4 A3: every async construct the A2 front end accepts now compiles (this file was `async_a2_refusal.rs`,
+//! which asserted the `OXS-E0700` refusal of step A2; the programs are the same, the expectation is reversed).
+//! What the lowering still refuses is named in `refused_forms_say_why`.
 mod common;
 use common::*;
 use oxiscript_lower::{compile_program, compile_source, Options};
@@ -44,24 +46,35 @@ const ASYNC_PROGRAMS: &[(&str, &str)] = &[
 ];
 
 #[test]
-fn async_programs_are_refused_with_a_clear_message() {
+fn async_programs_compile() {
     for (what, src) in ASYNC_PROGRAMS {
-        let e = compile_source(src, &interfaces(), &opts()).expect_err(what);
-        let t = e.to_string();
-        assert!(t.contains("OXS-E0700"), "{what}: {t}");
-        assert!(t.contains("async lowering is not implemented yet (8.4 A3)"), "{what}: {t}");
-        let e2 = compile_program("", src, &mut oxiscript_check::NoLoader, &interfaces(), &opts()).err().expect(what);
-        assert!(e2.to_string().contains("8.4 A3"), "{what}: {e2}");
+        if *what == "defer" {
+            continue; // a `defer` in a function that is not `async`: see `refused_forms_say_why`
+        }
+        compile_source(src, &interfaces(), &opts()).unwrap_or_else(|e| panic!("{what}: {e}"));
+        compile_program("", src, &mut oxiscript_check::NoLoader, &interfaces(), &opts()).unwrap_or_else(|e| panic!("{what}: {e}"));
     }
 }
 
 #[test]
-fn lowering_a_checked_async_program_directly_is_refused_too() {
+fn refused_forms_say_why() {
+    // the checker accepts `defer` in a sync function; there is no task to run it at cancellation, so lowering refuses
+    let (what, src) = ASYNC_PROGRAMS[3];
+    let e = compile_source(src, &interfaces(), &opts()).expect_err(what).to_string();
+    assert!(e.contains("OXS-E0700") && e.contains("`defer`"), "{e}");
+    // `scope` is only lowered as `await scope(async (s: Scope): R => { ... })`
+    let src = "import { Log } from \"host:log\";\nexport async function main(log: Log): void {\n  const body = async (s: Scope): void => {};\n  await scope(body);\n  log.write(2, \"x\");\n}\n";
+    let e = compile_source(src, &interfaces(), &opts()).expect_err("scope with a variable body").to_string();
+    assert!(e.contains("OXS-E0700"), "{e}");
+}
+
+#[test]
+fn lowering_a_checked_async_program_directly_works() {
     let (what, src) = ASYNC_PROGRAMS[1];
     let mut ck = oxiscript_check::check_source(src, &oxiscript_check::CheckOptions { hosts: interfaces(), ..Default::default() });
     assert!(ck.ok(), "{what}: {:?}", ck.diagnostics);
-    let e = oxiscript_lower::lower(&mut ck, &interfaces()).expect_err(what);
-    assert!(e.to_string().contains("8.4 A3"), "{e}");
+    let m = oxiscript_lower::lower(&mut ck, &interfaces()).unwrap_or_else(|e| panic!("{e}"));
+    assert!(m.funcs.iter().any(|f| f.has_attr("async_poll")));
 }
 
 #[test]

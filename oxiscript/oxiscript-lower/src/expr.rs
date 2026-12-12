@@ -87,9 +87,9 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             ExprKind::Member { obj, name, optional } => self.member(e, obj, &name.name, *optional),
             ExprKind::Index { obj, index, optional } => self.index_expr(e, obj, index, *optional),
             ExprKind::Try(inner) => self.try_expr(e, inner),
-            ExprKind::Await(_) | ExprKind::Isolate(_) => {
-                // the driver refuses async programs first (8.4 A3); this keeps a direct caller from miscompiling
-                self.unsupported("async lowering is not implemented yet (8.4 A3): `await`", e.span);
+            ExprKind::Await(inner) => self.await_expr(e, inner),
+            ExprKind::Isolate(_) => {
+                self.unsupported("`isolate` is not implemented yet (8.4 proper)", e.span);
                 Opnd::void()
             }
             ExprKind::Cast { expr, .. } => self.cast_expr(e, expr),
