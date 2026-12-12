@@ -200,3 +200,74 @@ fn strip_is_exact_with_start_and_element_expressions() {
     let back = strip(&m).unwrap();
     assert!(back == plain, "strip did not return the input byte for byte");
 }
+
+// ---- documented behaviour change of `CallClass::Free` -------------------------------------------------
+//
+// A free leaf is charged in the caller's segment, before it runs, and the caller does not sync its cached
+// budget into `oxi_budget` before a bare call. So (1) a trap inside the leaf leaves `oxi_budget` at the
+// caller's last synced value (the leaf's cost and the caller's segment since that sync are not subtracted),
+// and (2) a caller that cannot afford the leaf runs out of fuel before the leaf's first store.
+
+const LEAF_SRC: &str = r#"(module
+  (memory (export "memory") 1)
+  (func $f (param i32) (result i32) i32.const 0 i32.const 7 i32.store i32.const 100 local.get 0 i32.div_s)
+  (func $c (export "c") (param i32) (result i32) local.get 0 i32.const 1 i32.add call $f))"#;
+
+struct Run {
+    trap: Option<wasmi::TrapCode>,
+    budget: i64,
+    mem0: u32,
+}
+
+fn run_c(wasm: &[u8], budget: i64, arg: i32) -> Run {
+    let mut cfg = wasmi::Config::default();
+    cfg.consume_fuel(true);
+    let engine = wasmi::Engine::new(&cfg);
+    let module = wasmi::Module::new(&engine, wasm).unwrap();
+    let mut store = wasmi::Store::new(&engine, ());
+    store.set_fuel(1_000_000).unwrap();
+    let inst = wasmi::Linker::new(&engine).instantiate_and_start(&mut store, &module).unwrap();
+    let b = inst.get_global(&store, oxiscript_abi::exports::BUDGET).unwrap();
+    b.set(&mut store, wasmi::Val::I64(budget)).unwrap();
+    let r = inst.get_typed_func::<i32, i32>(&store, "c").unwrap().call(&mut store, arg);
+    let mut buf = [0u8; 4];
+    inst.get_memory(&store, "memory").unwrap().read(&store, 0, &mut buf).unwrap();
+    Run { trap: r.err().and_then(|e| e.as_trap_code()), budget: b.get(&store).i64().unwrap(), mem0: u32::from_le_bytes(buf) }
+}
+
+#[test]
+fn a_trap_inside_a_free_leaf_reports_the_callers_last_synced_budget() {
+    let plain = wasm(LEAF_SRC);
+    let c = classes(&plain);
+    assert!(matches!(c[0], CallClass::Free(_)), "{c:?}");
+    let m = instrument(&plain).unwrap();
+    verify(&m).unwrap();
+    // c(-1): the leaf divides 100 by 0 (arg 0 after +1) and traps after its store.
+    let r = run_c(&m, 1000, -1);
+    assert_eq!(r.trap, Some(wasmi::TrapCode::IntegerDivisionByZero));
+    assert_eq!(r.budget, 1000, "nothing subtracted: the caller never synced before the bare call");
+    assert_eq!(r.mem0, 7, "the leaf did run up to the trap");
+    // out-of-bounds load in a leaf: same rule
+    let oob = wasm(r#"(module (memory (export "memory") 1)
+      (func $f (param i32) (result i32) local.get 0 i32.const 65536 i32.add i32.load)
+      (func $c (export "c") (param i32) (result i32) local.get 0 call $f))"#);
+    assert!(matches!(classes(&oob)[0], CallClass::Free(_)));
+    let r = run_c(&instrument(&oob).unwrap(), 1000, 0);
+    assert_eq!(r.trap, Some(wasmi::TrapCode::MemoryOutOfBounds));
+    assert_eq!(r.budget, 1000);
+}
+
+#[test]
+fn a_free_leaf_runs_out_of_fuel_before_its_stores() {
+    let m = instrument(&wasm(LEAF_SRC)).unwrap();
+    // Affordable: the leaf runs, stores, then divides (arg 5 -> 6, no trap).
+    let ok = run_c(&m, 1000, 5);
+    assert_eq!(ok.trap, None);
+    assert_eq!(ok.mem0, 7);
+    assert!(ok.budget < 1000 && ok.budget > 0, "{}", ok.budget);
+    // Not affordable: the caller's segment includes the leaf's cost, so the guard fires before the call.
+    let r = run_c(&m, 3, 5);
+    assert_eq!(r.trap, Some(wasmi::TrapCode::UnreachableCodeReached));
+    assert_eq!(r.mem0, 0, "the leaf's store never happened");
+    assert_eq!(r.budget, -1);
+}
