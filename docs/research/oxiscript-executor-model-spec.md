@@ -1,5 +1,12 @@
 # OxiScript executor model (stage 8.3): design specification
 
+> **SUPERSEDED IN PART by D-49 (2026-12-01), D-54 (2026-12-03) and D-35 (2026-11-27), recorded in [docs/roadmap/oxiscript.md](../roadmap/oxiscript.md#d-49) ([D-54](../roadmap/oxiscript.md#d-54), [D-35](../roadmap/oxiscript.md#d-35)).** The roadmap wins wherever this document disagrees. Added 2026-12-13, old text kept as history and marked at each passage:
+>
+> * **Executor names and control (D-49).** The executors the programmer sees are `standard` (the target's general-purpose processor; `scalar`, `simd128` and threads are properties inside it) and `gpu`; the descriptor ids below (`scalar`, `simd128`, `wgsl`, ...) are the implementation level. `@expect(standard|gpu)` asserts, `@place(standard|gpu|auto)` forces, `@place(gpu)` on a target without a GPU is a compile error (never a silent fallback), `@place(gpu)` without a proof of bounds is allowed and runs with runtime guards (so R-OOB-1 "auto path only proved-in-bounds" holds for `auto`, not for a forced place).
+> * **No fixed per-edition thresholds, calibration in compilation (D-54).** R-POL-4 and Q-SIMD-13 ("constants of the language edition, not measured per host") are **superseded**: `auto` rests on measurement, calibration is a step of compilation, the browser default is `standard`. R-POL-1 ("no timing", "pure function") is **superseded in part** (R-POL-5, hosts may differ, still holds): the inputs now include the measured calibration of the building machine; within one build the placement is fixed and there is no trial first call. R-POL-3: the same-class half is consistent with D-49(4) (laws give permission for reordering); the same-residency-domain half ("never a transfer") is **open**, because 8.3f and `@place(gpu|auto)` on host arrays need an unwritten rule for who pays and reports the transfer.
+> * **Q-SIMD-4 is answered (D-35):** section 5 was accepted (only proved-in-bounds code on the automatic path, deferred trap at the next sync point, `host:gpu` read-0/skip-write with a debug flag); the "still open" wording below is historical.
+> * **Stage name 8.3f.** The roadmap's [8.3f `std/json` with a GPU path](../roadmap/oxiscript.md#s-8-3f) owns the number. The conditional VideoCore IV QPU executor of section 7 is an unnumbered idea ("QPU idea, unnumbered") and is gated by the 8.Mem probe; where this document says "8.3f (QPU)", read "the QPU idea".
+
 Status: design specification, 2026-11-27. Author: Claude Sonnet (advisor-reviewed by Opus), taking over from a Gemini run that could not start. No product code. Inputs read: `docs/roadmap/oxiscript.md` (P-4, P-5, P-9, D-4, D-27..D-31, 8.3a-e, 8.Lab, 8.Mem), `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger, `docs/research/videocore-iv-acceleration.md` and its ledger, `docs/oxiscript/{ir,contracts,grammar,abi}.md`, `docs/owner-questions.md`, `AGENTS.md`.
 
 Normative words: MUST, MUST NOT, SHOULD, MAY as in RFC 2119. Rules are numbered `R-<area>-<n>`. Codes written `OXS-E05xx` / `OXS-P03xx` are **proposed, not in `oxiscript/oxiscript-abi/registry/codes.txt`** (the registry is append-only and is not edited by this report; numbers are re-checked when each slice lands). Facts about WGSL marked `[S]` come from the SIMD ledger and were not re-read in the WGSL text by this pass (the spec page could not be fetched past section 12); they are conservative assumptions, to be confirmed by the 8.3d verification.
@@ -19,11 +26,11 @@ The design in ten sentences:
 3. Layer 0 core is `generate`, `map`, `zip`, `reduce`, `scan` (associative integer operators only), `filter` (CPU only), `gather`; everything else (scatter, stencil, matmul, conv, sort) is a library built on those.
 4. Reduction order is a normative **canonical pairwise tree** (split at the largest power of two below the length), the same on every executor and for every class; a float `+` reduction exists only under the explicit name `reduceSum`.
 5. Out-of-bounds (Q-SIMD-4, proposal): the automatic path offloads only proved-in-bounds code in every build mode; trap timing inside `Resident` operations is **deferred to the next sync point on every executor**; an explicit core `gather` carries an always-on guard feeding that deferred trap; `host:gpu` keeps the existing recommendation of language-defined zero/skip guards plus the debug flag; the QPU accepts only host-validated affine streaming access.
-6. The executor choice is a pure function of static residency types, host facts, profile, target and per-edition constants; a size threshold may only choose between executors of the same class and the same residency domain.
+6. The executor choice is a pure function of static residency types, host facts, profile, target and per-edition constants; a size threshold may only choose between executors of the same class and the same residency domain. **[Superseded in part by D-54: measurement-based `auto`, no fixed per-edition constants; see the note at the top.]**
 7. `@approx` is a function attribute with integer-valued keys (the attribute grammar has no float literal), propagates to callers (`OXS-E0502`), and is an error under `safety` (`OXS-E0501`).
 8. The QPU executor is a *streaming-kernel* executor: audited memory skeletons plus a whitelisted straight-line ALU body, never guest machine code, behind a privileged helper with a fixed command set; `host:fft` (GPU_FFT, BSD-3) is a fixed capability next to it, not an executor.
 9. Every executor has a differential-test obligation whose equality predicate is its class (E: bits and trap kind; C: `close`; A: the declared bound against the CPU reference, plus run-to-run bit reproducibility on one host).
-10. Stages 8.3a-e are amended (section 8.4); one new conditional stage `8.3f` (QPU) follows the 8.Mem probe.
+10. Stages 8.3a-e are amended (section 8.4); one new conditional stage `8.3f` (QPU) follows the 8.Mem probe. **[Name clash resolved 2026-12-13: the roadmap uses 8.3f for `std/json` with a GPU path; the QPU idea below is unnumbered.]**
 
 ## 1. Decisions already taken (not re-decided here)
 
@@ -35,14 +42,14 @@ D-30 adopted the lead's recommendation for Q-SIMD-1..3 and 5..18 and recorded th
 | Q-SIMD-2 | inline-element arrays at the start of 8.3d | 8.4 |
 | Q-SIMD-3 | adopted recommendation: placement report (8.S4b) lands first, 8.3b plugs into its schema | 9 |
 | Q-SIMD-12 | no runtime-inserted transfers; library `gpuMap` does `upload`+`map`+`download` visibly | R-POL-2 |
-| Q-SIMD-13 | thresholds are fixed constants per language edition | R-POL-4 |
+| Q-SIMD-13 | thresholds are fixed constants per language edition **(superseded by D-54: measured `auto`)** | R-POL-4 |
 | Q-SIMD-14 | name `Resident<T>`; no manifest "may use GPU" line (host quotas only) | 2.4 |
 | Q-SIMD-15 | failure of resident operations is a **trap**, handles are poisoned, recovery by re-`upload` | R-EXE-9, R-OOB-4 |
 | Q-SIMD-16 | widen the proof scope; measure the eligible fraction on the 8.3d corpus before adding a flag-plus-deferred-trap channel for gathers or a scan for `filter` | R-OOB-6 (channel is specified here, enabled by that measurement) |
 | Q-SIMD-17 | the executor may differ between hosts; record it in the report and run log | R-POL-5 |
 | Q-SIMD-18 | the layer-0 vocabulary is fixed by a spec pass: this document, section 3 | 3 |
 | D-30 floats | exact integer/fixed-point by default plus explicit `@approx` with documented bound, forbidden in `safety` | 4 |
-| D-30 Q-SIMD-4 | **still open**: section 5 proposes | 5 |
+| D-30 Q-SIMD-4 | **still open when written; answered by D-35 (section 5 accepted)**: section 5 proposes | 5 |
 | 8.Mem | VideoCore stays an idea; the probe decides whether it becomes a stage | 7 |
 | D-29 / 8.Lab | a speedup never changes what a program does (results, traps, order of effects, float bits) | R-CLS-1 |
 
@@ -320,7 +327,7 @@ export function gatherRef(xs: f32[], idx: i32[]): Result<f32[], i32> {
 
 ## 6. Executor choice policy
 
-R-POL-1 (pure function). `executor = f(static residency types of the inputs, host facts, profile, target, edition constants)`. Host facts are: `ComputeTier`, the host's accelerator domain (`none | webgpu | vc4`), SIMD128 availability. A further input is **the element count of the operation** (the length of its input arrays, needed for the `N_simd_min` threshold of R-POL-4): it is program data, a function of the program's inputs, not timing or load, so determinism holds (the same inputs give the same executor). No timing, load, history, adaptive tuning or dynamic profile may enter. Same facts, same executor, on every run (the 10,000-combination property test of the 8.3d gate).
+R-POL-1 (pure function). `executor = f(static residency types of the inputs, host facts, profile, target, edition constants)`. Host facts are: `ComputeTier`, the host's accelerator domain (`none | webgpu | vc4`), SIMD128 availability. A further input is **the element count of the operation** (the length of its input arrays, needed for the `N_simd_min` threshold of R-POL-4): it is program data, a function of the program's inputs, not timing or load, so determinism holds (the same inputs give the same executor). No timing, load, history, adaptive tuning or dynamic profile may enter. Same facts, same executor, on every run (the 10,000-combination property test of the 8.3d gate). **[Superseded in part by D-54: the measured calibration of the building machine is an input; no trial first call. See the note at the top.]**
 
 R-POL-2 (table, Q-SIMD-12). Static types decide the domain; the runtime never inserts a transfer.
 
@@ -333,9 +340,9 @@ R-POL-2 (table, Q-SIMD-12). Static types decide the domain; the runtime never in
 | mixed | any | compile error (R-EXE-8) |
 | float region | profile `safety` | scalar or simd128 only (R-CLS-4) |
 
-R-POL-3 (same-class rule). A size threshold MAY only choose between executors of the **same accuracy class and the same residency domain**. Consequence: thresholds can pick scalar versus simd128 (both E, host) and nothing else. They can never move a computation to another class, and they can never cause a transfer. Where the SIMD report 4.6.4 uses `N_hint` and `N_small`, those remain **report hints** (`OXS-P0305`) that do not select anything.
+R-POL-3 (same-class rule). A size threshold MAY only choose between executors of the **same accuracy class and the same residency domain**. Consequence: thresholds can pick scalar versus simd128 (both E, host) and nothing else. They can never move a computation to another class, and they can never cause a transfer. Where the SIMD report 4.6.4 uses `N_hint` and `N_small`, those remain **report hints** (`OXS-P0305`) that do not select anything. **[Partly open: the same-class half fits D-49(4); the never-a-transfer half conflicts with 8.3f and `@place(gpu|auto)` on host arrays (D-49, 2026-12-01); undecided.]**
 
-R-POL-4 (constants, Q-SIMD-13). Thresholds are constants of the language edition, listed in the edition table and not measured per host: `N_simd_min = 8` elements (matches the shape remark of the SIMD report 3.3), `N_hint = 65536`, `N_small = 4096` (the latter two `[P]`, tuned in 8.3d and then frozen). A change is an edition change.
+R-POL-4 (constants, Q-SIMD-13). Thresholds are constants of the language edition, listed in the edition table and not measured per host: `N_simd_min = 8` elements (matches the shape remark of the SIMD report 3.3), `N_hint = 65536`, `N_small = 4096` (the latter two `[P]`, tuned in 8.3d and then frozen). A change is an edition change. **[SUPERSEDED by D-54 (2026-12-03): no fixed per-edition thresholds; `auto` uses measured calibration. `N_simd_min` for scalar versus SIMD128 stays a local code-generation constant.]**
 
 R-POL-5 (hosts may differ, Q-SIMD-17). Host facts differ between machines, so the executor, and for class C and A the low-order float bits, may differ between hosts. The placement report (compile phase) states the policy result for the facts known at build time; the run log states the executor actually used and every transfer. Class E results never differ. `safety` pins float code to class E executors.
 
@@ -439,7 +446,7 @@ Consequences: callers must be `@approx` (R-CLS-7); `safety` refuses it (R-CLS-8)
 
 Cross-cutting tests:
 
-* **Policy property test:** at least 10,000 combinations of (types, tier, accelerator, SIMD, profile, target, edition) give the same executor on repeat; the same-class rule (R-POL-3) is asserted on every pair of executors a threshold can choose between.
+* **Policy property test:** at least 10,000 combinations of (types, tier, accelerator, SIMD, profile, target, edition) give the same executor on repeat; the same-class rule (R-POL-3) is asserted on every pair of executors a threshold can choose between. **[Add the measured calibration to the tuple (D-54): same calibration, same executor.]**
 * **Debug versus release:** eligibility and `assertable` codes identical (R-OOB-1).
 * **Deferred trap suite (R-OOB-4):** the same program with an out-of-range index run on CPU-over-`Resident` and on the GPU reports the same trap kind, span and lowest index; chunked dispatch keeps the lowest index; a program that never downloads still traps at the end of the turn; poisoned handles trap on reuse.
 * **Reduction tree suite:** `reduceSum` on lengths `1..300`, powers of two and neighbours, equals the reference of R-L0-3 bit-for-bit on scalar and simd128; on `wgsl` equals under `close` with the structure checked by a probe kernel that uses non-associative values (e.g. subtraction-like patterns of `f32` crafted so that every distinct association gives a distinct result, to detect a driver or emitter that reassociates). A detected reassociation on `wgsl` is **reported** (a run note and a CI warning naming driver and version), not a gate failure, because R-L0-4 only promises the emitted structure; on scalar and simd128 it is a gate failure.
@@ -464,19 +471,19 @@ Cross-cutting tests:
 | **8.3e** | `host:gpu` kernels use the language-defined guards (R-OOB-5); `std/tensor` documents its accumulation order (matmul ascending `k`); `std/math/approx` is **not** here (8.Lab) |
 | **8.Lab** | `std/math/approx` cards with an exhaustive-sweep test per function; SWAR lowering of `Simd` on `device`/`micro` is a lowering of the scalar executor, class E, invisible to the policy |
 | **8.Mem** | QPU probe as already planned, plus: test Mode V (`vcio2`) and the `&v3d`-disabled overlay; `host:fft` as the smallest demo marked `approx` |
-| **8.3f (new, conditional)** | QPU executor of section 7, only if the 8.Mem probe passes and the owner approves the helper privilege model; gate: 8.2 qpu row |
+| **8.3f (new, conditional)** | QPU executor of section 7, only if the 8.Mem probe passes and the owner approves the helper privilege model; gate: 8.2 qpu row | *(not 8.3f any more: the roadmap gave 8.3f to `std/json` with a GPU path; this is the QPU idea, unnumbered)*
 
 No stage is removed. The roadmap rows 8.3a-e only gain the scope items above; reason codes are allocated append-only when each slice lands.
 
 ## 9. Open questions for the owner
 
-1. **Q-SIMD-4 (still open).** Approve the amended proposal of section 5: (1) automatic path only proved-in-bounds, in every build mode; (2) deferred-trap semantics for all `Resident` operations, a core `gather` with a guard that is **enabled only if the Q-SIMD-16 measurement asks for it**, and a debug self-check of the prover; (3) `host:gpu` with language-defined zero/skip guards and the debug flag (already the SIMD report's recommendation). *Recommendation:* approve. It keeps one program from ever behaving differently on GPU and CPU except by the declared classes; the genuinely new parts are the deferred-trap timing rule, the staged checked `gather` and the prover self-check.
+1. **Q-SIMD-4 (still open).** Approve the amended proposal of section 5: (1) automatic path only proved-in-bounds, in every build mode; (2) deferred-trap semantics for all `Resident` operations, a core `gather` with a guard that is **enabled only if the Q-SIMD-16 measurement asks for it**, and a debug self-check of the prover; (3) `host:gpu` with language-defined zero/skip guards and the debug flag (already the SIMD report's recommendation). *Recommendation:* approve. It keeps one program from ever behaving differently on GPU and CPU except by the declared classes; the genuinely new parts are the deferred-trap timing rule, the staged checked `gather` and the prover self-check. *[Answered by D-35 (2026-11-27): section 5 accepted.]*
 2. **Class C name and scope.** Approve three classes E, C, A with C implicit for `f32` on GPU and not user-visible beyond `safety` (no annotation needed for C). *Recommendation:* approve; the alternative (every GPU float kernel needs `@approx`) taxes ordinary tensor code with no extra information.
 3. **`@approx` argument form.** Integer keys (`ulp: 8`, `rel_ppm: 1000`) with no grammar change, versus extending `AttrArg` with float literals (`rel: 1e-3`). *Recommendation:* integer keys now, float literals as a later additive grammar change.
 4. **Canonical tree for floats costs speed on the GPU** (fixed addressing, no subgroup operations, no atomics). Accept as the price of run-to-run determinism and an auditable structure? *Recommendation:* accept; measure the cost in 8.3d and report it; offer an explicit `@approx` free-form reduction only if the cost is large.
 5. **QPU access mode.** Mode H (privileged helper, copies, capabilities only) or Mode V (`vcio2` driver, host-visible, `Resident` domain)? *Recommendation:* decide after the probe; design for both; start with Mode H plus `host:fft` because it needs nothing beyond a small root daemon.
 6. **Trusting the SKP path.** Accept that the QPU executor ships no guest machine code and that a malformed SKP is refused. *Recommendation:* accept as a hard rule; it is the only barrier in Mode V.
-7. **New conditional stage `8.3f`.** Add it to the roadmap as conditional on the 8.Mem probe. *Recommendation:* add as an idea row only; no schedule until the probe.
+7. **New conditional stage `8.3f`.** Add it to the roadmap as conditional on the 8.Mem probe. *Recommendation:* add as an idea row only; no schedule until the probe. *[Superseded: the number 8.3f went to `std/json` with a GPU path (owner, 2026-12-01); the QPU stays an unnumbered idea row.]*
 
 ## 10. Prior art and references
 
