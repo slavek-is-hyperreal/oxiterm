@@ -554,6 +554,8 @@ struct ChildOp {
 /// Failure reports a supervising isolate may pull (`failure_isolate`, `failure_report`) are kept for
 /// this many failures; older ones answer `Denied`.
 const MAX_FAILURES: usize = 64;
+/// Most isolate records (alive and finished) of one network.
+const MAX_ISOLATE_RECORDS: usize = 100_000;
 /// Failure ids are 20 bits (they travel in the status above the 8 bits of the reason).
 const FAILURE_ID_MASK: u32 = 0xF_FFFF;
 
@@ -635,7 +637,10 @@ impl IsoCap {
             return Err(HostError::Status(ISO_LIMIT));
         }
         let mut st = self.shared.lock();
-        if st.isolates.len() >= self.shared.cfg.max_isolates {
+        // The limit is on isolates ALIVE: a server starts one per connection for ever, and the table keeps the
+        // finished ones only for the report (hard cap: 100 000 entries in all).
+        let alive = st.isolates.iter().filter(|m| !matches!(m.state, IsoState::Done { .. })).count();
+        if alive >= self.shared.cfg.max_isolates || st.isolates.len() >= MAX_ISOLATE_RECORDS {
             return Err(HostError::Status(ISO_LIMIT));
         }
         let Some(op) = self.ops.insert(ChildOp { meta: usize::MAX, closure: cb, inflight: false, supervised, ordinal: 0 }) else {

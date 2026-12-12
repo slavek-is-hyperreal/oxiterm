@@ -655,3 +655,18 @@ fn the_server_template_checks_formats_and_answers_http_requests_on_localhost() {
     let log = String::from_utf8_lossy(&o.stderr);
     assert!(!log.contains("panicked"), "{log}");
 }
+
+#[test]
+fn a_server_outlives_the_isolate_limit_because_only_live_isolates_count() {
+    // 80 connections one after another: more than the 64 isolates a network may have alive at once
+    let src = server_src("ignore()", 80, 3000, 4);
+    let o = run_server("serve-many", &src, "det", |port| {
+        for i in 0..80 {
+            let msg = format!("m{i}");
+            assert_eq!(talk_wait(port, msg.as_bytes()), msg.as_bytes());
+        }
+    });
+    let t = all(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(out(&o).contains("accepted 80 finished 80 failed 0 rejected 0"), "{t}");
+}
