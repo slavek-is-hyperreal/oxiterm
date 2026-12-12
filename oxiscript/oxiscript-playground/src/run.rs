@@ -69,6 +69,7 @@ pub type NoticeFn = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 /// How a host runs a module (stage 8.Lim). `RunConfig::new` is the playground: no clock, the
 /// budget `fuel` is also the maximum a program may request, unlimited fuel is never allowed.
 #[derive(Clone)]
+#[allow(clippy::struct_excessive_bools)] // independent operator switches, set one by one
 pub struct RunConfig {
     /// Fuel per guest call, and the maximum a program may ask for.
     pub fuel: u64,
@@ -98,6 +99,10 @@ pub struct RunConfig {
     pub extra_providers: Vec<Arc<dyn CapabilityProvider>>,
     /// Real-clock `host:timer@1` control for `oxi run` (`None` in the playground).
     pub timer_control: Option<oxiscript_runtime::caps::timer::TimerControl>,
+    /// Run the scheduler of an `async` program after `main` when there is no `timer_control` (the playground has no
+    /// timers; `run_json` sets it for a program that uses `async`). Off: nothing ticks, a task that did not finish
+    /// in the first scheduler turn of `main` never runs.
+    pub drain_scheduler: bool,
     /// Maximum `.wasm` size in bytes (`None` = no limit). `RunConfig::new` defaults to the
     /// playground's 8 MiB ceiling (`Some(DEFAULT_MAX_MODULE_BYTES)`) or whatever
     /// [`crate::configure_max_module_bytes`] set; `oxi run` defaults to `None`.
@@ -121,6 +126,7 @@ impl RunConfig {
             on_notice: None,
             extra_providers: Vec::new(),
             timer_control: None,
+            drain_scheduler: false,
             max_module_bytes: crate::default_max_module_bytes(),
             module_limit_hint: Some(
                 "rejected by the OxiScript playground; raise or disable via `RunConfig::max_module_bytes` or `configure_max_module_bytes`".to_string(),
@@ -172,6 +178,8 @@ pub fn run_wasm_on(wasm: &[u8], fuel: u64, max_target: Target) -> RunReport {
 
 /// Canvas size of a playground or `oxi run` program (`host:canvas@1`).
 pub const DEFAULT_CANVAS: (u32, u32) = oxiscript_canvas::DEFAULT_SIZE;
+/// Most scheduler turns the playground runs after `main` (each turn polls at most 64 tasks).
+const MAX_SCHEDULER_TURNS: u32 = 100_000;
 /// Most frames one `oxi run --frames` may ask for.
 pub const MAX_RUN_FRAMES: u32 = 100_000;
 
@@ -372,7 +380,13 @@ impl CanvasSession {
         match host.instantiate(wasm, Grants::all()) {
             Ok(rt) => {
                 let used = rt.last_fuel_used();
-                Ok(CanvasSession { rt: Some(rt), canvas, sink, notices, reported: 0, fuel_used: used, stop: None })
+                let mut sess = CanvasSession { rt: Some(rt), canvas, sink, notices, reported: 0, fuel_used: used, stop: None };
+                // an `async` program leaves tasks behind `main` (one scheduler turn runs at most 64 polls): without
+                // a timer loop (`run_wasm_cfg_canvas` drives one when `timer_control` is set) run them here
+                if cfg.drain_scheduler && cfg.timer_control.is_none() {
+                    sess.drain_scheduler(cfg.fuel);
+                }
+                Ok(sess)
             }
             Err(e) => {
                 let used = match &e {
@@ -383,6 +397,43 @@ impl CanvasSession {
                 Err(Box::new(report))
             }
         }
+    }
+
+    /// Run the scheduler of an `async` program until no task is ready (`oxi_tick` returns the next deadline: `0`
+    /// while a task is ready at time 0, `-1` when nothing is left; the playground has no timers). A program whose
+    /// tasks never end is stopped by the fuel budget: the ticks together may use `fuel` more instructions.
+    fn drain_scheduler(&mut self, fuel: u64) {
+        let Some(rt) = self.rt.as_mut() else { return };
+        let mut spent: u64 = 0;
+        for _ in 0..MAX_SCHEDULER_TURNS {
+            match rt.tick(0) {
+                Ok(next) => {
+                    let used = rt.last_fuel_used();
+                    self.fuel_used = self.fuel_used.saturating_add(used);
+                    spent = spent.saturating_add(used);
+                    if next != 0 {
+                        return;
+                    }
+                    if spent > fuel {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let used = match &e {
+                        Error::Trap(t) => t.fuel_used,
+                        _ => 0,
+                    };
+                    self.fuel_used = self.fuel_used.saturating_add(used);
+                    self.stop = Some(classify(&e));
+                    return;
+                }
+            }
+        }
+        self.stop = Some(StopReason {
+            reason: "out_of_fuel",
+            code: "OXS-E0420".into(),
+            detail: format!("the program's tasks were still running after {spent} more instructions (the budget of one run is {fuel}); an `async` program that never finishes is stopped here"),
+        });
     }
 
     /// Fuel used so far (`main` and every frame).
@@ -498,6 +549,10 @@ impl CanvasSession {
                             match next_ms {
                                 None => break,
                                 Some(target_ms) => {
+                                    // a virtual clock (tests, replay) jumps to the deadline instead of waiting for it
+                                    if ctrl.advance_virtual_to(target_ms) {
+                                        continue;
+                                    }
                                     let now_inst = std::time::Instant::now();
                                     if wall_deadline.is_some_and(|d| now_inst >= d) {
                                         self.stop = Some(StopReason {
@@ -632,7 +687,9 @@ pub fn run_json(src: &str, fuel: u64) -> String {
         Ok(w) => w,
         Err(j) => return j,
     };
-    let r = run_wasm(&wasm, fuel);
+    let mut cfg = RunConfig::new(fuel, PLAYGROUND_TARGET);
+    cfg.drain_scheduler = oxiscript_syntax::uses_async(&oxiscript_syntax::parse_module(src).0);
+    let r = run_wasm_cfg(&wasm, &cfg);
     // A module without `export function main` compiles and "runs", but nothing is called: say so
     // instead of reporting an empty, successful run, and list what the module exports.
     let (has_main, exported) = exports_of(src);

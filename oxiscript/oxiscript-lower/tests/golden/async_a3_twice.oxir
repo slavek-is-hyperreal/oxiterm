@@ -2,29 +2,33 @@ oxiir 1
 module "program"
 
 type OxPend_2 = struct { poll: fn() -> i32, cancel: fn() -> void, take: fn() -> void }
-type AF_main_1 = struct { state: i32, p0: i32, h_v3: ref OxPend_4? }
+type AF_main_1 = struct { state: i32, mode: i32, wid: u32, wgen: u32, did: u32, dgen: u32, p0: i32, h_v3: ref OxPend_4? }
 type OxPend_4 = struct { poll: fn() -> i32, cancel: fn() -> void, take: fn() -> i32 }
 type Env_5 = closure { fr: ref AF_main_1 }
-type AF_twice_3 = struct { state: i32, res: i32, p0: i32, h_v2: ref OxPend_2?, h_v12: i32, h_v13: ref OxPend_2? }
+type AF_twice_3 = struct { state: i32, mode: i32, wid: u32, wgen: u32, did: u32, dgen: u32, res: i32, p0: i32, h_v2: ref OxPend_2?, h_v12: i32, h_v13: ref OxPend_2? }
 type Env_7 = closure { fr: ref AF_twice_3 }
-type AF_pause_6 = struct { state: i32, h_v2: ref OxScope_8?, h_v4: ref OxTask_9? }
+type AF_pause_6 = struct { state: i32, mode: i32, wid: u32, wgen: u32, did: u32, dgen: u32, h_v2: ref OxScope_8?, h_v4: ref OxTask_9? }
 type OxScope_8 = struct { children: [u64], wid: u32, wgen: u32 }
 type OxTask_9 = struct { done: bool, tid: u32, tgen: u32, wid: u32, wgen: u32 }
 type Env_10 = closure { p: ref OxPend_2, tc: ref OxTask_9, sc: ref OxScope_8 }
 type Env_11 = closure { p: ref OxPend_2 }
 type Env_14 = closure { fr: ref AF_pause_6 }
-type AF_nop_13 = struct { state: i32 }
+type AF_nop_13 = struct { state: i32, mode: i32, wid: u32, wgen: u32, did: u32, dgen: u32 }
 type Env_15 = closure { fr: ref AF_nop_13 }
 type Env_16 = closure { p: ref OxPend_2 }
 
 import @rt.oxi_sched_cur_id = "oxi:rt" "oxi_sched_cur_id" () -> u32
 import @rt.oxi_sched_cur_gen = "oxi:rt" "oxi_sched_cur_gen" () -> u32
 import @host_log_1.write = "host:log@1" "write" (i32, u8, str) -> void
-import @rt.oxi_sched_wake = "oxi:rt" "oxi_sched_wake" (u32, u32) -> void
-import @rt.oxi_sched_spawn = "oxi:rt" "oxi_sched_spawn" (fn() -> i32, fn() -> void) -> u64
 import @rt.oxi_sched_cancel = "oxi:rt" "oxi_sched_cancel" (u32, u32) -> void
+import @rt.oxi_sched_spawn = "oxi:rt" "oxi_sched_spawn" (fn() -> i32, fn() -> void) -> u64
+import @rt.oxi_sched_wake = "oxi:rt" "oxi_sched_wake" (u32, u32) -> void
 
 data @s0 = "r "
+
+global @async.depth: i32
+global @async.cdepth: i32
+global @async.pcancel: [u64]?
 
 func @init.globals() -> void {
 entry0:
@@ -150,20 +154,171 @@ bad:
   trap unreachable
 }
 
+func @async.cancel_task(%id0: u32, %gen1: u32) -> void {
+entry0:
+  %v2: i32 = global.get @async.cdepth
+  %v3: i32 = const 0
+  %v4: bool = ne %v2, %v3
+  br_if %v4, defer1(), run3()
+defer1:
+  %v5: u64 = conv %id0
+  %v6: u64 = conv %gen1
+  %v7: u64 = const 32
+  %v8: u64 = shl %v6, %v7
+  %v9: u64 = or %v8, %v5
+  %v10: [u64]? = global.get @async.pcancel
+  %v11: bool = is_null %v10
+  br_if %v11, mk2(), have7()
+mk2:
+  %v12: [u64] = array.empty
+  retain %v12
+  %v13: [u64]? = opt %v12
+  global.set @async.pcancel, %v13
+  array.push %v12, %v9
+  release %v12
+  ret
+run3:
+  %v15: i32 = const 1
+  global.set @async.cdepth, %v15
+  call @rt.oxi_sched_cancel(%id0, %gen1)
+  br head4()
+head4:
+  %v16: [u64]? = global.get @async.pcancel
+  %v17: bool = is_null %v16
+  br_if %v17, fin6(), chk8()
+body5:
+  %v22: u64 = array.pop %v18
+  %v23: u32 = conv.wrap %v22
+  %v24: u64 = const 32
+  %v25: u64 = shr %v22, %v24
+  %v26: u32 = conv.wrap %v25
+  call @rt.oxi_sched_cancel(%v23, %v26)
+  br head4()
+fin6:
+  %v27: i32 = const 0
+  global.set @async.cdepth, %v27
+  ret
+have7:
+  %v14: [u64] = unopt %v10
+  array.push %v14, %v9
+  ret
+chk8:
+  %v18: [u64] = unopt %v16
+  %v19: i32 = array.len %v18
+  %v20: i32 = const 0
+  %v21: bool = eq %v19, %v20
+  br_if %v21, fin6(), body5()
+}
+
 func @main.1__pollc(%env0: ref Env_5) -> i32 {
 entry0:
   %v1: ref AF_main_1 = getfield Env_5.fr %env0
   retain %v1
+  %v2: i32 = getfield AF_main_1.mode %v1
+  %v3: i32 = const 0
+  %v4: bool = ne %v2, %v3
+  br_if %v4, started1(), fresh2()
+started1:
+  br trampolined6()
+fresh2:
+  %v10: i32 = getfield AF_main_1.state %v1
+  %v11: i32 = const 0
+  %v12: bool = eq %v10, %v11
+  br_if %v12, maybe3(), inline5()
+maybe3:
+  %v13: i32 = global.get @async.depth
+  %v14: i32 = const 64
+  %v15: bool = ge %v13, %v14
+  br_if %v15, start4(), inline5()
+start4:
+  %v16: i32 = const 1
+  setfield AF_main_1.mode %v1, %v16
+  %v17: u32 = call @rt.oxi_sched_cur_id()
+  %v18: u32 = call @rt.oxi_sched_cur_gen()
+  setfield AF_main_1.wid %v1, %v17
+  setfield AF_main_1.wgen %v1, %v18
+  retain %v1
+  retain %v1
+  %v19: fn() -> i32 = closure.new Env_5 @main.1__drvpoll(%v1)
+  %v20: fn() -> void = closure.new Env_5 @main.1__drvcancel(%v1)
+  %v21: u64 = call @rt.oxi_sched_spawn(%v19, %v20)
+  %v22: u32 = conv.wrap %v21
+  %v23: u64 = const 32
+  %v24: u64 = shr %v21, %v23
+  %v25: u32 = conv.wrap %v24
+  setfield AF_main_1.did %v1, %v22
+  setfield AF_main_1.dgen %v1, %v25
+  release %v1
+  %v26: i32 = const 0
+  ret %v26
+inline5:
+  %v27: i32 = global.get @async.depth
+  %v28: i32 = const 1
+  %v29: i32 = add.wrap %v27, %v28
+  global.set @async.depth, %v29
+  %v30: i32 = call @main.1__poll(%v1)
+  global.set @async.depth, %v27
+  release %v1
+  ret %v30
+trampolined6:
+  %v5: i32 = getfield AF_main_1.state %v1
+  %v6: i32 = const -1
+  %v7: bool = eq %v5, %v6
+  br_if %v7, done7(), notdone8()
+done7:
+  release %v1
+  %v8: i32 = const 1
+  ret %v8
+notdone8:
+  release %v1
+  %v9: i32 = const 0
+  ret %v9
+}
+
+func @main.1__drvpoll(%env0: ref Env_5) -> i32 {
+entry0:
+  %v1: ref AF_main_1 = getfield Env_5.fr %env0
+  retain %v1
   %v2: i32 = call @main.1__poll(%v1)
+  %v3: i32 = const 0
+  %v4: bool = ne %v2, %v3
+  br_if %v4, wake1(), out2()
+wake1:
+  %v5: u32 = getfield AF_main_1.wid %v1
+  %v6: u32 = getfield AF_main_1.wgen %v1
+  call @rt.oxi_sched_wake(%v5, %v6)
+  br out2()
+out2:
   release %v1
   ret %v2
+}
+
+func @main.1__drvcancel(%env0: ref Env_5) -> void {
+entry0:
+  %v1: ref AF_main_1 = getfield Env_5.fr %env0
+  retain %v1
+  call @main.1__cancel(%v1)
+  release %v1
+  ret
 }
 
 func @main.1__cancelc(%env0: ref Env_5) -> void {
 entry0:
   %v1: ref AF_main_1 = getfield Env_5.fr %env0
   retain %v1
+  %v2: i32 = getfield AF_main_1.mode %v1
+  %v3: i32 = const 0
+  %v4: bool = ne %v2, %v3
+  br_if %v4, via_task1(), direct2()
+via_task1:
+  %v5: u32 = getfield AF_main_1.did %v1
+  %v6: u32 = getfield AF_main_1.dgen %v1
+  call @async.cancel_task(%v5, %v6)
+  br end3()
+direct2:
   call @main.1__cancel(%v1)
+  br end3()
+end3:
   release %v1
   ret
 }
@@ -296,16 +451,111 @@ func @twice.3__pollc(%env0: ref Env_7) -> i32 {
 entry0:
   %v1: ref AF_twice_3 = getfield Env_7.fr %env0
   retain %v1
+  %v2: i32 = getfield AF_twice_3.mode %v1
+  %v3: i32 = const 0
+  %v4: bool = ne %v2, %v3
+  br_if %v4, started1(), fresh2()
+started1:
+  br trampolined6()
+fresh2:
+  %v10: i32 = getfield AF_twice_3.state %v1
+  %v11: i32 = const 0
+  %v12: bool = eq %v10, %v11
+  br_if %v12, maybe3(), inline5()
+maybe3:
+  %v13: i32 = global.get @async.depth
+  %v14: i32 = const 64
+  %v15: bool = ge %v13, %v14
+  br_if %v15, start4(), inline5()
+start4:
+  %v16: i32 = const 1
+  setfield AF_twice_3.mode %v1, %v16
+  %v17: u32 = call @rt.oxi_sched_cur_id()
+  %v18: u32 = call @rt.oxi_sched_cur_gen()
+  setfield AF_twice_3.wid %v1, %v17
+  setfield AF_twice_3.wgen %v1, %v18
+  retain %v1
+  retain %v1
+  %v19: fn() -> i32 = closure.new Env_7 @twice.3__drvpoll(%v1)
+  %v20: fn() -> void = closure.new Env_7 @twice.3__drvcancel(%v1)
+  %v21: u64 = call @rt.oxi_sched_spawn(%v19, %v20)
+  %v22: u32 = conv.wrap %v21
+  %v23: u64 = const 32
+  %v24: u64 = shr %v21, %v23
+  %v25: u32 = conv.wrap %v24
+  setfield AF_twice_3.did %v1, %v22
+  setfield AF_twice_3.dgen %v1, %v25
+  release %v1
+  %v26: i32 = const 0
+  ret %v26
+inline5:
+  %v27: i32 = global.get @async.depth
+  %v28: i32 = const 1
+  %v29: i32 = add.wrap %v27, %v28
+  global.set @async.depth, %v29
+  %v30: i32 = call @twice.3__poll(%v1)
+  global.set @async.depth, %v27
+  release %v1
+  ret %v30
+trampolined6:
+  %v5: i32 = getfield AF_twice_3.state %v1
+  %v6: i32 = const -1
+  %v7: bool = eq %v5, %v6
+  br_if %v7, done7(), notdone8()
+done7:
+  release %v1
+  %v8: i32 = const 1
+  ret %v8
+notdone8:
+  release %v1
+  %v9: i32 = const 0
+  ret %v9
+}
+
+func @twice.3__drvpoll(%env0: ref Env_7) -> i32 {
+entry0:
+  %v1: ref AF_twice_3 = getfield Env_7.fr %env0
+  retain %v1
   %v2: i32 = call @twice.3__poll(%v1)
+  %v3: i32 = const 0
+  %v4: bool = ne %v2, %v3
+  br_if %v4, wake1(), out2()
+wake1:
+  %v5: u32 = getfield AF_twice_3.wid %v1
+  %v6: u32 = getfield AF_twice_3.wgen %v1
+  call @rt.oxi_sched_wake(%v5, %v6)
+  br out2()
+out2:
   release %v1
   ret %v2
+}
+
+func @twice.3__drvcancel(%env0: ref Env_7) -> void {
+entry0:
+  %v1: ref AF_twice_3 = getfield Env_7.fr %env0
+  retain %v1
+  call @twice.3__cancel(%v1)
+  release %v1
+  ret
 }
 
 func @twice.3__cancelc(%env0: ref Env_7) -> void {
 entry0:
   %v1: ref AF_twice_3 = getfield Env_7.fr %env0
   retain %v1
+  %v2: i32 = getfield AF_twice_3.mode %v1
+  %v3: i32 = const 0
+  %v4: bool = ne %v2, %v3
+  br_if %v4, via_task1(), direct2()
+via_task1:
+  %v5: u32 = getfield AF_twice_3.did %v1
+  %v6: u32 = getfield AF_twice_3.dgen %v1
+  call @async.cancel_task(%v5, %v6)
+  br end3()
+direct2:
   call @twice.3__cancel(%v1)
+  br end3()
+end3:
   release %v1
   ret
 }
@@ -509,16 +759,111 @@ func @pause.6__pollc(%env0: ref Env_14) -> i32 {
 entry0:
   %v1: ref AF_pause_6 = getfield Env_14.fr %env0
   retain %v1
+  %v2: i32 = getfield AF_pause_6.mode %v1
+  %v3: i32 = const 0
+  %v4: bool = ne %v2, %v3
+  br_if %v4, started1(), fresh2()
+started1:
+  br trampolined6()
+fresh2:
+  %v10: i32 = getfield AF_pause_6.state %v1
+  %v11: i32 = const 0
+  %v12: bool = eq %v10, %v11
+  br_if %v12, maybe3(), inline5()
+maybe3:
+  %v13: i32 = global.get @async.depth
+  %v14: i32 = const 64
+  %v15: bool = ge %v13, %v14
+  br_if %v15, start4(), inline5()
+start4:
+  %v16: i32 = const 1
+  setfield AF_pause_6.mode %v1, %v16
+  %v17: u32 = call @rt.oxi_sched_cur_id()
+  %v18: u32 = call @rt.oxi_sched_cur_gen()
+  setfield AF_pause_6.wid %v1, %v17
+  setfield AF_pause_6.wgen %v1, %v18
+  retain %v1
+  retain %v1
+  %v19: fn() -> i32 = closure.new Env_14 @pause.6__drvpoll(%v1)
+  %v20: fn() -> void = closure.new Env_14 @pause.6__drvcancel(%v1)
+  %v21: u64 = call @rt.oxi_sched_spawn(%v19, %v20)
+  %v22: u32 = conv.wrap %v21
+  %v23: u64 = const 32
+  %v24: u64 = shr %v21, %v23
+  %v25: u32 = conv.wrap %v24
+  setfield AF_pause_6.did %v1, %v22
+  setfield AF_pause_6.dgen %v1, %v25
+  release %v1
+  %v26: i32 = const 0
+  ret %v26
+inline5:
+  %v27: i32 = global.get @async.depth
+  %v28: i32 = const 1
+  %v29: i32 = add.wrap %v27, %v28
+  global.set @async.depth, %v29
+  %v30: i32 = call @pause.6__poll(%v1)
+  global.set @async.depth, %v27
+  release %v1
+  ret %v30
+trampolined6:
+  %v5: i32 = getfield AF_pause_6.state %v1
+  %v6: i32 = const -1
+  %v7: bool = eq %v5, %v6
+  br_if %v7, done7(), notdone8()
+done7:
+  release %v1
+  %v8: i32 = const 1
+  ret %v8
+notdone8:
+  release %v1
+  %v9: i32 = const 0
+  ret %v9
+}
+
+func @pause.6__drvpoll(%env0: ref Env_14) -> i32 {
+entry0:
+  %v1: ref AF_pause_6 = getfield Env_14.fr %env0
+  retain %v1
   %v2: i32 = call @pause.6__poll(%v1)
+  %v3: i32 = const 0
+  %v4: bool = ne %v2, %v3
+  br_if %v4, wake1(), out2()
+wake1:
+  %v5: u32 = getfield AF_pause_6.wid %v1
+  %v6: u32 = getfield AF_pause_6.wgen %v1
+  call @rt.oxi_sched_wake(%v5, %v6)
+  br out2()
+out2:
   release %v1
   ret %v2
+}
+
+func @pause.6__drvcancel(%env0: ref Env_14) -> void {
+entry0:
+  %v1: ref AF_pause_6 = getfield Env_14.fr %env0
+  retain %v1
+  call @pause.6__cancel(%v1)
+  release %v1
+  ret
 }
 
 func @pause.6__cancelc(%env0: ref Env_14) -> void {
 entry0:
   %v1: ref AF_pause_6 = getfield Env_14.fr %env0
   retain %v1
+  %v2: i32 = getfield AF_pause_6.mode %v1
+  %v3: i32 = const 0
+  %v4: bool = ne %v2, %v3
+  br_if %v4, via_task1(), direct2()
+via_task1:
+  %v5: u32 = getfield AF_pause_6.did %v1
+  %v6: u32 = getfield AF_pause_6.dgen %v1
+  call @async.cancel_task(%v5, %v6)
+  br end3()
+direct2:
   call @pause.6__cancel(%v1)
+  br end3()
+end3:
   release %v1
   ret
 }
@@ -563,16 +908,111 @@ func @nop.13__pollc(%env0: ref Env_15) -> i32 {
 entry0:
   %v1: ref AF_nop_13 = getfield Env_15.fr %env0
   retain %v1
+  %v2: i32 = getfield AF_nop_13.mode %v1
+  %v3: i32 = const 0
+  %v4: bool = ne %v2, %v3
+  br_if %v4, started1(), fresh2()
+started1:
+  br trampolined6()
+fresh2:
+  %v10: i32 = getfield AF_nop_13.state %v1
+  %v11: i32 = const 0
+  %v12: bool = eq %v10, %v11
+  br_if %v12, maybe3(), inline5()
+maybe3:
+  %v13: i32 = global.get @async.depth
+  %v14: i32 = const 64
+  %v15: bool = ge %v13, %v14
+  br_if %v15, start4(), inline5()
+start4:
+  %v16: i32 = const 1
+  setfield AF_nop_13.mode %v1, %v16
+  %v17: u32 = call @rt.oxi_sched_cur_id()
+  %v18: u32 = call @rt.oxi_sched_cur_gen()
+  setfield AF_nop_13.wid %v1, %v17
+  setfield AF_nop_13.wgen %v1, %v18
+  retain %v1
+  retain %v1
+  %v19: fn() -> i32 = closure.new Env_15 @nop.13__drvpoll(%v1)
+  %v20: fn() -> void = closure.new Env_15 @nop.13__drvcancel(%v1)
+  %v21: u64 = call @rt.oxi_sched_spawn(%v19, %v20)
+  %v22: u32 = conv.wrap %v21
+  %v23: u64 = const 32
+  %v24: u64 = shr %v21, %v23
+  %v25: u32 = conv.wrap %v24
+  setfield AF_nop_13.did %v1, %v22
+  setfield AF_nop_13.dgen %v1, %v25
+  release %v1
+  %v26: i32 = const 0
+  ret %v26
+inline5:
+  %v27: i32 = global.get @async.depth
+  %v28: i32 = const 1
+  %v29: i32 = add.wrap %v27, %v28
+  global.set @async.depth, %v29
+  %v30: i32 = call @nop.13__poll(%v1)
+  global.set @async.depth, %v27
+  release %v1
+  ret %v30
+trampolined6:
+  %v5: i32 = getfield AF_nop_13.state %v1
+  %v6: i32 = const -1
+  %v7: bool = eq %v5, %v6
+  br_if %v7, done7(), notdone8()
+done7:
+  release %v1
+  %v8: i32 = const 1
+  ret %v8
+notdone8:
+  release %v1
+  %v9: i32 = const 0
+  ret %v9
+}
+
+func @nop.13__drvpoll(%env0: ref Env_15) -> i32 {
+entry0:
+  %v1: ref AF_nop_13 = getfield Env_15.fr %env0
+  retain %v1
   %v2: i32 = call @nop.13__poll(%v1)
+  %v3: i32 = const 0
+  %v4: bool = ne %v2, %v3
+  br_if %v4, wake1(), out2()
+wake1:
+  %v5: u32 = getfield AF_nop_13.wid %v1
+  %v6: u32 = getfield AF_nop_13.wgen %v1
+  call @rt.oxi_sched_wake(%v5, %v6)
+  br out2()
+out2:
   release %v1
   ret %v2
+}
+
+func @nop.13__drvcancel(%env0: ref Env_15) -> void {
+entry0:
+  %v1: ref AF_nop_13 = getfield Env_15.fr %env0
+  retain %v1
+  call @nop.13__cancel(%v1)
+  release %v1
+  ret
 }
 
 func @nop.13__cancelc(%env0: ref Env_15) -> void {
 entry0:
   %v1: ref AF_nop_13 = getfield Env_15.fr %env0
   retain %v1
+  %v2: i32 = getfield AF_nop_13.mode %v1
+  %v3: i32 = const 0
+  %v4: bool = ne %v2, %v3
+  br_if %v4, via_task1(), direct2()
+via_task1:
+  %v5: u32 = getfield AF_nop_13.did %v1
+  %v6: u32 = getfield AF_nop_13.dgen %v1
+  call @async.cancel_task(%v5, %v6)
+  br end3()
+direct2:
   call @nop.13__cancel(%v1)
+  br end3()
+end3:
   release %v1
   ret
 }
@@ -601,7 +1041,7 @@ entry0:
 func @main.1__cancel(%f0: ref AF_main_1) -> void {
 entry0:
   %v1: i32 = getfield AF_main_1.state %f0
-  switch %v1, [-1: fin2(), 1: site3()], default out1()
+  switch %v1, [-1: fin2(), -2: fin2(), 1: site3()], default out1()
 out1:
   %v5: i32 = const -2
   setfield AF_main_1.state %f0, %v5
@@ -619,7 +1059,7 @@ site3:
 func @twice.3__cancel(%f0: ref AF_twice_3) -> void {
 entry0:
   %v1: i32 = getfield AF_twice_3.state %f0
-  switch %v1, [-1: fin2(), 1: site3(), 2: site4()], default out1()
+  switch %v1, [-1: fin2(), -2: fin2(), 1: site3(), 2: site4()], default out1()
 out1:
   %v8: i32 = const -2
   setfield AF_twice_3.state %f0, %v8
@@ -643,7 +1083,7 @@ site4:
 func @pause.6__cancel(%f0: ref AF_pause_6) -> void {
 entry0:
   %v1: i32 = getfield AF_pause_6.state %f0
-  switch %v1, [-1: fin2(), 1: site3()], default out1()
+  switch %v1, [-1: fin2(), -2: fin2(), 1: site3()], default out1()
 out1:
   %v5: i32 = const -2
   setfield AF_pause_6.state %f0, %v5
@@ -661,7 +1101,7 @@ site3:
 func @nop.13__cancel(%f0: ref AF_nop_13) -> void {
 entry0:
   %v1: i32 = getfield AF_nop_13.state %f0
-  switch %v1, [-1: fin2()], default out1()
+  switch %v1, [-1: fin2(), -2: fin2()], default out1()
 out1:
   %v2: i32 = const -2
   setfield AF_nop_13.state %f0, %v2

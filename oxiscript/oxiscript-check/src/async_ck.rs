@@ -234,7 +234,7 @@ impl<'a> Checker<'a> {
         let Some(ctx) = self.fnctx.last() else { return };
         let (defer, forbidden, is_async, reported, closure, ins) = (ctx.defer_depth > 0, ctx.await_forbidden, ctx.is_async, ctx.await_reported, ctx.is_closure, ctx.async_ins);
         if defer {
-            let d = format!("`{what}` is not allowed in a `defer` body: it runs while the task is cancelled or the scope exits, and cannot suspend");
+            let d = format!("`{what}` is not allowed in a `defer` body: it runs when its block is left (or when the task is cancelled) and cannot suspend");
             self.err("OXS-E0805", span, &[("detail", &d)]);
         } else if let Some(why) = forbidden {
             let d = format!("`{what}` is not allowed in {why}");

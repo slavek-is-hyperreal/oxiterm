@@ -48,9 +48,6 @@ const ASYNC_PROGRAMS: &[(&str, &str)] = &[
 #[test]
 fn async_programs_compile() {
     for (what, src) in ASYNC_PROGRAMS {
-        if *what == "defer" {
-            continue; // a `defer` in a function that is not `async`: see `refused_forms_say_why`
-        }
         compile_source(src, &interfaces(), &opts()).unwrap_or_else(|e| panic!("{what}: {e}"));
         compile_program("", src, &mut oxiscript_check::NoLoader, &interfaces(), &opts()).unwrap_or_else(|e| panic!("{what}: {e}"));
     }
@@ -58,10 +55,8 @@ fn async_programs_compile() {
 
 #[test]
 fn refused_forms_say_why() {
-    // the checker accepts `defer` in a sync function; there is no task to run it at cancellation, so lowering refuses
-    let (what, src) = ASYNC_PROGRAMS[3];
-    let e = compile_source(src, &interfaces(), &opts()).expect_err(what).to_string();
-    assert!(e.contains("OXS-E0700") && e.contains("`defer`"), "{e}");
+    // (a `defer` in a function that is not `async` was refused here until step F2: it now runs at the end of its
+    // block like in an async function, see `async_f2_defer.rs`)
     // `scope` is only lowered as `await scope(async (s: Scope): R => { ... })`
     let src = "import { Log } from \"host:log\";\nexport async function main(log: Log): void {\n  const body = async (s: Scope): void => {};\n  await scope(body);\n  log.write(2, \"x\");\n}\n";
     let e = compile_source(src, &interfaces(), &opts()).expect_err("scope with a variable body").to_string();

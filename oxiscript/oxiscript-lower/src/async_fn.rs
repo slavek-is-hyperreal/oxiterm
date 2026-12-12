@@ -16,6 +16,11 @@ use crate::ctx::{sanitize, Lw};
 use crate::fb::Fb;
 use crate::fx::{Fx, FnKind, Slot};
 use crate::async_expr::AsyncCx;
+
+/// How many awaited async callees are polled inside one another before the next one is handed to a scheduler task
+/// of its own (see `async_wrappers`). Each level is two Wasm frames, so 64 levels use a quarter of the 512-frame
+/// call-depth bound and leave room for the code around the awaits.
+pub(crate) const AWAIT_INLINE_LIMIT: i32 = 64;
 use oxiscript_check::{DefId, DefInfo, FnSig, LocalId, ParamId, Ty};
 use oxiscript_ir::{self as ir, Op, Terminator, Ty as It, ValueId};
 use oxiscript_syntax::visit::{walk_stmt, Visitor};
@@ -129,7 +134,16 @@ impl<'c, 'a> Lw<'c, 'a> {
         let frame = format!("AF_{}", sanitize(sym));
         let poll_name = format!("{sym}__poll");
         let cancel_name = format!("{sym}__cancel");
-        let mut fields = vec![ir::Field { name: "state".into(), ty: It::I32 }];
+        // `mode`, `wid`, `wgen`, `did`, `dgen`: set when the callee is handed to a scheduler task of its own (see
+        // `async_wrappers`): the waiting task and the driver task
+        let mut fields = vec![
+            ir::Field { name: "state".into(), ty: It::I32 },
+            ir::Field { name: "mode".into(), ty: It::I32 },
+            ir::Field { name: "wid".into(), ty: It::U32 },
+            ir::Field { name: "wgen".into(), ty: It::U32 },
+            ir::Field { name: "did".into(), ty: It::U32 },
+            ir::Field { name: "dgen".into(), ty: It::U32 },
+        ];
         if let Some(t) = &r_ir {
             fields.push(ir::Field { name: "res".into(), ty: crate::async_types::field_ty(t) });
         }
@@ -140,7 +154,7 @@ impl<'c, 'a> Lw<'c, 'a> {
             fields.push(ir::Field { name: p.field.clone(), ty: crate::async_types::field_ty(&p.ty) });
         }
         self.push_type(ir::TypeDecl { name: frame.clone(), attrs: Vec::new(), kind: ir::TypeKind::Struct { fields } });
-        let (poll_fn, sites) = self.build_poll(&poll_name, m, map, def, r_lang, &frame, has_defers, pfields, body);
+        let (poll_fn, sites) = self.build_poll(&poll_name, m, map, def, r_lang, &frame, pfields, body);
         self.out.funcs.push(poll_fn);
         self.async_bodies.push(AsyncBody {
             poll: poll_name.clone(),
@@ -157,7 +171,7 @@ impl<'c, 'a> Lw<'c, 'a> {
 
     /// Lower the body of an async function or arrow into the (not yet split) poll function.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn build_poll(&mut self, poll_name: &str, m: usize, map: &[(ParamId, Ty)], fn_def: Option<DefId>, r_lang: Ty, frame: &str, has_defers: bool, pfields: &[PField], body: Option<Body<'_>>) -> (ir::Func, Vec<crate::async_split::Site>) {
+    pub(crate) fn build_poll(&mut self, poll_name: &str, m: usize, map: &[(ParamId, Ty)], fn_def: Option<DefId>, r_lang: Ty, frame: &str, pfields: &[PField], body: Option<Body<'_>>) -> (ir::Func, Vec<crate::async_split::Site>) {
         let r_ir = self.repr(r_lang);
         let mut fx = Fx::new(self, poll_name, m, map.to_vec());
         fx.fn_def = fn_def;
@@ -166,7 +180,7 @@ impl<'c, 'a> Lw<'c, 'a> {
         fx.fb.f.rets = vec![It::I32];
         fx.fb.attr("async_poll", &[]);
         let fr = fx.fb.param("f", It::Ref(frame.to_string()), false);
-        fx.asy = Some(Box::new(AsyncCx::new(fr, frame.to_string(), has_defers)));
+        fx.asy = Some(Box::new(AsyncCx::new(fr, frame.to_string())));
         match &body {
             Some(Body::Block(b)) => {
                 fx.scan_assigned_body(|sc| sc.visit_block(b));
@@ -220,22 +234,142 @@ impl<'c, 'a> Lw<'c, 'a> {
     pub(crate) fn async_wrappers(&mut self, sym: &str, frame: &str, poll: &str, cancel: &str, pend_ty: &str, r_ir: &Option<It>, pfields: &[PField], has_defers: bool) -> ir::Func {
         let env = self.closure_env_type(vec![ir::Field { name: "fr".into(), ty: It::Ref(frame.to_string()) }]);
         let (pc_f, cc_f, tk_f) = (format!("{sym}__pollc"), format!("{sym}__cancelc"), format!("{sym}__takec"));
-        // pollc
+        // pollc: the `poll` closure of the `Pending`. A chain of awaited async callees would nest one Wasm frame pair
+        // per level (each poll runs the callee's poll), so only `AWAIT_INLINE_LIMIT` levels are polled inside one
+        // another (`@async.depth`); a callee that is polled for the first time at that depth is handed to a scheduler
+        // task of its own, the "driver" (`mode` = 1): the poll registers the polling task as the waiter and reports
+        // "not done", the driver polls the frame, and when the frame is done it wakes the waiter, whose next poll of
+        // this closure just reports `state == done`. The awaiting code is the same as for a callee polled inline.
+        let depth = self.depth_global();
+        let (drv_f, drvc_f) = (format!("{sym}__drvpoll"), format!("{sym}__drvcancel"));
+        let cancel_task = self.cancel_task_fn();
+        let cur_id = self.sched("oxi_sched_cur_id");
+        let cur_gen = self.sched("oxi_sched_cur_gen");
+        let spawn = self.sched("oxi_sched_spawn");
+        let wake = self.sched("oxi_sched_wake");
+        let i32z = |fb: &mut Fb, n: i128| crate::async_types::kint(fb, It::I32, n);
         let mut fb = Fb::new(&pc_f);
+        let e = fb.param("env", It::Ref(env.clone()), false);
+        fb.f.rets = vec![It::I32];
+        let (started_b, fresh_b, maybe_b, start_b, inl_b, tr_b, done_b, notdone_b) =
+            (fb.new_block("started"), fb.new_block("fresh"), fb.new_block("maybe"), fb.new_block("start"), fb.new_block("inline"), fb.new_block("trampolined"), fb.new_block("done"), fb.new_block("notdone"));
+        let f = getf(&mut fb, &env, "fr", e, It::Ref(frame.to_string()));
+        fb.emit0(Op::Retain { val: f });
+        let mode = getf(&mut fb, frame, "mode", f, It::I32);
+        let z = i32z(&mut fb, 0);
+        let is_tramp = fb.emit1(Op::Cmp { op: ir::CmpOp::Ne, a: mode, b: z }, It::Bool);
+        fb.term(Terminator::BrIf { cond: is_tramp, then: crate::fb::tgt(started_b, &[]), els: crate::fb::tgt(fresh_b, &[]) });
+        // already handed over: report whether the frame is done
+        fb.cur = started_b;
+        fb.term(Terminator::Br(crate::fb::tgt(tr_b, &[])));
+        fb.cur = tr_b;
+        let st = getf(&mut fb, frame, "state", f, It::I32);
+        let m1 = i32z(&mut fb, -1);
+        let fin = fb.emit1(Op::Cmp { op: ir::CmpOp::Eq, a: st, b: m1 }, It::Bool);
+        fb.term(Terminator::BrIf { cond: fin, then: crate::fb::tgt(done_b, &[]), els: crate::fb::tgt(notdone_b, &[]) });
+        fb.cur = done_b;
+        fb.emit0(Op::Release { val: f });
+        let one = i32z(&mut fb, 1);
+        fb.term(Terminator::Ret(vec![one]));
+        fb.cur = notdone_b;
+        fb.emit0(Op::Release { val: f });
+        let zero = i32z(&mut fb, 0);
+        fb.term(Terminator::Ret(vec![zero]));
+        // a frame that has not run yet is handed over when too many callees are being polled inside one another
+        fb.cur = fresh_b;
+        let st0 = getf(&mut fb, frame, "state", f, It::I32);
+        let z1 = i32z(&mut fb, 0);
+        let unstarted = fb.emit1(Op::Cmp { op: ir::CmpOp::Eq, a: st0, b: z1 }, It::Bool);
+        fb.term(Terminator::BrIf { cond: unstarted, then: crate::fb::tgt(maybe_b, &[]), els: crate::fb::tgt(inl_b, &[]) });
+        fb.cur = maybe_b;
+        let d = fb.emit1(Op::GlobalGet { name: depth.clone() }, It::I32);
+        let lim = i32z(&mut fb, i128::from(AWAIT_INLINE_LIMIT));
+        let deep = fb.emit1(Op::Cmp { op: ir::CmpOp::Ge, a: d, b: lim }, It::Bool);
+        fb.term(Terminator::BrIf { cond: deep, then: crate::fb::tgt(start_b, &[]), els: crate::fb::tgt(inl_b, &[]) });
+        fb.cur = start_b;
+        let m = i32z(&mut fb, 1);
+        setf(&mut fb, frame, "mode", f, m, false);
+        let id = fb.emit1(Op::Call { callee: cur_id.clone(), args: vec![] }, It::U32);
+        let gen = fb.emit1(Op::Call { callee: cur_gen.clone(), args: vec![] }, It::U32);
+        setf(&mut fb, frame, "wid", f, id, false);
+        setf(&mut fb, frame, "wgen", f, gen, false);
+        fb.emit0(Op::Retain { val: f });
+        fb.emit0(Op::Retain { val: f });
+        let dpc = fb.emit1(Op::ClosureNew { env: env.clone(), func: drv_f.clone(), captures: vec![f] }, fn_ty(vec![], vec![It::I32]));
+        let dcc = fb.emit1(Op::ClosureNew { env: env.clone(), func: drvc_f.clone(), captures: vec![f] }, fn_ty(vec![], vec![]));
+        let packed = fb.emit1(Op::Call { callee: spawn, args: vec![dpc, dcc] }, It::U64);
+        let did = fb.emit1(Op::Conv { ovf: ir::Ovf::Wrap, a: packed }, It::U32);
+        let sh = crate::async_types::kint(&mut fb, It::U64, 32);
+        let hi = fb.emit1(Op::Bin { op: ir::BinOp::Shr, ovf: ir::Ovf::Trap, a: packed, b: sh }, It::U64);
+        let dgen = fb.emit1(Op::Conv { ovf: ir::Ovf::Wrap, a: hi }, It::U32);
+        setf(&mut fb, frame, "did", f, did, false);
+        setf(&mut fb, frame, "dgen", f, dgen, false);
+        fb.emit0(Op::Release { val: f });
+        let zero2 = i32z(&mut fb, 0);
+        fb.term(Terminator::Ret(vec![zero2]));
+        // polled inside the caller's poll
+        fb.cur = inl_b;
+        let d0 = fb.emit1(Op::GlobalGet { name: depth.clone() }, It::I32);
+        let one2 = i32z(&mut fb, 1);
+        let d1 = fb.emit1(Op::Bin { op: ir::BinOp::Add, ovf: ir::Ovf::Wrap, a: d0, b: one2 }, It::I32);
+        fb.emit0(Op::GlobalSet { name: depth.clone(), val: d1 });
+        let r = fb.emit1(Op::Call { callee: poll.to_string(), args: vec![f] }, It::I32);
+        fb.emit0(Op::GlobalSet { name: depth, val: d0 });
+        fb.emit0(Op::Release { val: f });
+        fb.term(Terminator::Ret(vec![r]));
+        self.out.funcs.push(fb.finish());
+        // drvpoll: the driver task of a handed-over frame
+        let mut fb = Fb::new(&drv_f);
         let e = fb.param("env", It::Ref(env.clone()), false);
         fb.f.rets = vec![It::I32];
         let f = getf(&mut fb, &env, "fr", e, It::Ref(frame.to_string()));
         fb.emit0(Op::Retain { val: f });
         let r = fb.emit1(Op::Call { callee: poll.to_string(), args: vec![f] }, It::I32);
+        let zz = i32z(&mut fb, 0);
+        let isdone = fb.emit1(Op::Cmp { op: ir::CmpOp::Ne, a: r, b: zz }, It::Bool);
+        let wk = fb.new_block("wake");
+        let out = fb.new_block("out");
+        fb.term(Terminator::BrIf { cond: isdone, then: crate::fb::tgt(wk, &[]), els: crate::fb::tgt(out, &[]) });
+        fb.cur = wk;
+        let wid = getf(&mut fb, frame, "wid", f, It::U32);
+        let wgen = getf(&mut fb, frame, "wgen", f, It::U32);
+        fb.emit0(Op::Call { callee: wake, args: vec![wid, wgen] });
+        fb.term(Terminator::Br(crate::fb::tgt(out, &[])));
+        fb.cur = out;
         fb.emit0(Op::Release { val: f });
         fb.term(Terminator::Ret(vec![r]));
         self.out.funcs.push(fb.finish());
-        // cancelc
-        let mut fb = Fb::new(&cc_f);
+        // drvcancel: the driver task is cancelled (by the awaiting frame, or at shutdown): cancel the frame
+        let mut fb = Fb::new(&drvc_f);
         let e = fb.param("env", It::Ref(env.clone()), false);
         let f = getf(&mut fb, &env, "fr", e, It::Ref(frame.to_string()));
         fb.emit0(Op::Retain { val: f });
         fb.emit0(Op::Call { callee: cancel.to_string(), args: vec![f] });
+        fb.emit0(Op::Release { val: f });
+        fb.term(Terminator::Ret(vec![]));
+        self.out.funcs.push(fb.finish());
+        // cancelc: a frame that was handed over is cancelled through its driver task, so that the cancel of a long
+        // chain is a queue of tasks (`@async.cancel_task`) and not as deep as the chain
+        let mut fb = Fb::new(&cc_f);
+        let e = fb.param("env", It::Ref(env.clone()), false);
+        let f = getf(&mut fb, &env, "fr", e, It::Ref(frame.to_string()));
+        fb.emit0(Op::Retain { val: f });
+        let mode = getf(&mut fb, frame, "mode", f, It::I32);
+        let zc = i32z(&mut fb, 0);
+        let handed = fb.emit1(Op::Cmp { op: ir::CmpOp::Ne, a: mode, b: zc }, It::Bool);
+        let via_task = fb.new_block("via_task");
+        let direct = fb.new_block("direct");
+        let end = fb.new_block("end");
+        fb.term(Terminator::BrIf { cond: handed, then: crate::fb::tgt(via_task, &[]), els: crate::fb::tgt(direct, &[]) });
+        fb.cur = via_task;
+        let did = getf(&mut fb, frame, "did", f, It::U32);
+        let dgen = getf(&mut fb, frame, "dgen", f, It::U32);
+        fb.emit0(Op::Call { callee: cancel_task, args: vec![did, dgen] });
+        fb.term(Terminator::Br(crate::fb::tgt(end, &[])));
+        fb.cur = direct;
+        fb.emit0(Op::Call { callee: cancel.to_string(), args: vec![f] });
+        fb.term(Terminator::Br(crate::fb::tgt(end, &[])));
+        fb.cur = end;
         fb.emit0(Op::Release { val: f });
         fb.term(Terminator::Ret(vec![]));
         self.out.funcs.push(fb.finish());

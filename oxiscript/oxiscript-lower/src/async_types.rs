@@ -219,6 +219,101 @@ impl<'c, 'a> Lw<'c, 'a> {
         name
     }
 
+    /// The module global `@async.depth`: how many awaited async callees are being polled inside one another right
+    /// now (the `poll` closure of a `Pending` hands the callee to a task of its own at `AWAIT_INLINE_LIMIT`).
+    pub(crate) fn depth_global(&mut self) -> String {
+        let name = "async.depth".to_string();
+        if self.helper_done.insert(name.clone()) {
+            self.out.globals.push(ir::Global { name: name.clone(), ty: It::I32, init: None });
+        }
+        name
+    }
+
+    /// `func @async.cancel_task(%id: u32, %gen: u32)`: cancel the driver task of a frame that was handed over.
+    /// The cancel of a chain of awaits nests one cancel closure per level; to keep the stack bounded the nested
+    /// calls (made while another `async.cancel_task` is running) are queued and run by the outermost call after it
+    /// has finished its own cancel, so the segments of a very deep chain are cancelled one after the other (a
+    /// segment is `AWAIT_INLINE_LIMIT` awaits) instead of one inside the other.
+    pub(crate) fn cancel_task_fn(&mut self) -> String {
+        let name = "async.cancel_task".to_string();
+        if !self.helper_done.insert(name.clone()) {
+            return name;
+        }
+        let cdepth = "async.cdepth".to_string();
+        let pend = "async.pcancel".to_string();
+        let arr_ty = It::Array(Box::new(It::U64));
+        self.out.globals.push(ir::Global { name: cdepth.clone(), ty: It::I32, init: None });
+        self.out.globals.push(ir::Global { name: pend.clone(), ty: It::Opt(Box::new(arr_ty.clone())), init: None });
+        let cancel = self.sched("oxi_sched_cancel");
+        let mut fb = Fb::new(&name);
+        let id = fb.param("id", It::U32, false);
+        let gen = fb.param("gen", It::U32, false);
+        let defer = fb.new_block("defer");
+        let mk = fb.new_block("mk");
+        let run = fb.new_block("run");
+        let head = fb.new_block("head");
+        let body = fb.new_block("body");
+        let fin = fb.new_block("fin");
+        let cd = fb.emit1(Op::GlobalGet { name: cdepth.clone() }, It::I32);
+        let z = kint(&mut fb, It::I32, 0);
+        let nested = fb.emit1(Op::Cmp { op: CmpOp::Ne, a: cd, b: z }, It::Bool);
+        fb.term(Terminator::BrIf { cond: nested, then: tgt(defer, &[]), els: tgt(run, &[]) });
+        // nested: queue (gen << 32 | id)
+        fb.cur = defer;
+        let wide_id = fb.emit1(Op::Conv { ovf: Ovf::Trap, a: id }, It::U64);
+        let wide_gen = fb.emit1(Op::Conv { ovf: Ovf::Trap, a: gen }, It::U64);
+        let sh = kint(&mut fb, It::U64, 32);
+        let hi = fb.emit1(Op::Bin { op: BinOp::Shl, ovf: Ovf::Trap, a: wide_gen, b: sh }, It::U64);
+        let packed = fb.emit1(Op::Bin { op: BinOp::Or, ovf: Ovf::Trap, a: hi, b: wide_id }, It::U64);
+        let o = fb.emit1(Op::GlobalGet { name: pend.clone() }, It::Opt(Box::new(arr_ty.clone())));
+        let isn = fb.emit1(Op::IsNull { val: o }, It::Bool);
+        let have = fb.new_block("have");
+        fb.term(Terminator::BrIf { cond: isn, then: tgt(mk, &[]), els: tgt(have, &[]) });
+        fb.cur = mk;
+        let a = fb.emit1(Op::ArrayEmpty, arr_ty.clone());
+        fb.emit0(Op::Retain { val: a });
+        let ow = fb.emit1(Op::Opt { val: a }, It::Opt(Box::new(arr_ty.clone())));
+        fb.emit0(Op::GlobalSet { name: pend.clone(), val: ow });
+        fb.emit0(Op::ArrayPush { arr: a, val: packed });
+        fb.emit0(Op::Release { val: a });
+        fb.term(Terminator::Ret(vec![]));
+        fb.cur = have;
+        let arr = fb.emit1(Op::Unopt { val: o }, arr_ty.clone());
+        fb.emit0(Op::ArrayPush { arr, val: packed });
+        fb.term(Terminator::Ret(vec![]));
+        // outermost: cancel, then drain what the nested calls queued
+        fb.cur = run;
+        let one = kint(&mut fb, It::I32, 1);
+        fb.emit0(Op::GlobalSet { name: cdepth.clone(), val: one });
+        fb.emit0(Op::Call { callee: cancel.clone(), args: vec![id, gen] });
+        fb.term(Terminator::Br(tgt(head, &[])));
+        fb.cur = head;
+        let o2 = fb.emit1(Op::GlobalGet { name: pend }, It::Opt(Box::new(arr_ty.clone())));
+        let isn2 = fb.emit1(Op::IsNull { val: o2 }, It::Bool);
+        let chk = fb.new_block("chk");
+        fb.term(Terminator::BrIf { cond: isn2, then: tgt(fin, &[]), els: tgt(chk, &[]) });
+        fb.cur = chk;
+        let arr2 = fb.emit1(Op::Unopt { val: o2 }, arr_ty);
+        let n = fb.emit1(Op::ArrayLen { arr: arr2 }, It::I32);
+        let z2 = kint(&mut fb, It::I32, 0);
+        let empty = fb.emit1(Op::Cmp { op: CmpOp::Eq, a: n, b: z2 }, It::Bool);
+        fb.term(Terminator::BrIf { cond: empty, then: tgt(fin, &[]), els: tgt(body, &[]) });
+        fb.cur = body;
+        let v = fb.emit1(Op::ArrayPop { arr: arr2 }, It::U64);
+        let id2 = fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: v }, It::U32);
+        let sh2 = kint(&mut fb, It::U64, 32);
+        let hi2 = fb.emit1(Op::Bin { op: BinOp::Shr, ovf: Ovf::Trap, a: v, b: sh2 }, It::U64);
+        let gen2 = fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: hi2 }, It::U32);
+        fb.emit0(Op::Call { callee: cancel, args: vec![id2, gen2] });
+        fb.term(Terminator::Br(tgt(head, &[])));
+        fb.cur = fin;
+        let zero = kint(&mut fb, It::I32, 0);
+        fb.emit0(Op::GlobalSet { name: cdepth, val: zero });
+        fb.term(Terminator::Ret(vec![]));
+        self.out.funcs.push(fb.finish());
+        name
+    }
+
     /// `func @async.run_defers(%a: [fn() -> void])`: run and drop every registered `defer` closure, last first.
     pub(crate) fn run_defers_fn(&mut self) -> String {
         let name = "async.run_defers".to_string();

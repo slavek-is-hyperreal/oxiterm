@@ -48,6 +48,8 @@ The type `Pending<R>` is `ref OxPend_R = struct { poll: fn() -> i32, cancel: fn(
 
 ### Measured limits (wasmi, default `Limits`)
 
+(Superseded by step F2, `implementation-f2.md`: await chains no longer nest the stack; `defer` is block scoped and works in sync functions; `let x: T;` across an `await` compiles. The text below is the state after A3.)
+
 * An `await` of an async callee polls the callee's frame in the same poll, so an await chain of depth n costs n Wasm frames per wake: **depth 200 passes, 400 traps `StackOverflow`** (clean trap, `OXS-E0421`). Recursion of an async function is the same chain. Spawned tasks are separate scheduler tasks and do not nest the stack.
 * **1024 tasks including the root `main` task:** a chain of 1022 nested spawn levels (main + 1022 + the leaf's `pause` child) passes; 1023 traps `OutOfMemory` (T_OOM), as the scheduler spec says.
 

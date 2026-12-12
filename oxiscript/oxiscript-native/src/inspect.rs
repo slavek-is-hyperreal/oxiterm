@@ -174,7 +174,12 @@ pub fn check_supported(info: &ModuleInfo, provided: &[Interface]) -> Result<(), 
     for n in &info.manifest.needs {
         let key = format!("{}@{}", n.module, n.version);
         if !provided.iter().any(|i| i.import_module() == key) {
-            return Err(format!("needs `{key}`, which the native host does not provide (slice 1: host:log, host:state)"));
+            let why = if n.module == "host:timer" {
+                "; timers and awaitable operations need the scheduler pump (`oxi_tick`), which `oxi-native` does not have yet"
+            } else {
+                ""
+            };
+            return Err(format!("needs `{key}`, which the native host does not provide (slice 1: host:log, host:state){why}"));
         }
     }
     for (m, n, sig) in &info.imports {

@@ -515,24 +515,26 @@ fn chain_src(n: u32) -> String {
 }
 
 #[test]
-fn deep_await_chains_trap_cleanly_at_the_stack_limit() {
-    // an `await` of an async callee polls the callee's frame in the same poll, so a chain of depth n re-polls n
-    // frames (n Wasm frames) on every wake: the depth is bounded by the engine's stack limit
+fn deep_await_chains_are_not_bounded_by_the_stack() {
+    // Step F2 (was `deep_await_chains_trap_cleanly_at_the_stack_limit`, which expected `StackOverflow` at about 400
+    // levels): at most 64 awaited callees are polled inside one another, the next one runs as a scheduler task of
+    // its own, so a chain far deeper than the 512 frames of ordinary calls works. With the default fuel of one guest
+    // entry (10 million) the chain ends in the fuel limit, a clean `OXS-E0420`, never in a stack overflow.
     let mut deepest = 0;
-    for n in [100u32, 200, 400, 800, 1600, 3200] {
+    for n in [100u32, 200, 400, 800, 1600, 2000, 2400, 3200, 6400] {
         match try_run(&chain_src(n)) {
             Ok(l) => {
                 assert_eq!(l, vec![format!("depth {n}")]);
                 deepest = n;
             }
             Err(e) => {
-                assert!(e.contains("StackOverflow"), "{n}: {e}");
+                assert!(e.contains("OutOfFuel"), "{n}: {e}");
                 break;
             }
         }
     }
-    eprintln!("deepest passing await chain: {deepest}");
-    assert!(deepest >= 100);
+    eprintln!("deepest passing await chain with default fuel: {deepest}");
+    assert!(deepest >= 2000, "{deepest}");
 }
 
 fn fan_src(levels: u32) -> String {
