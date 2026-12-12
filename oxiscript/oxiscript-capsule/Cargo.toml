@@ -1,0 +1,19 @@
+[package]
+name = "oxiscript-capsule"
+version = "0.0.75"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "OxiCapsule (stage 8.Capsule, slice 1): code compiled to Wasm from any language runs in a sealed capsule with its own memory and limits; WIT subset parser, OxiScript binding generator and the host side."
+
+[dependencies]
+oxiscript-abi = { path = "../oxiscript-abi" }
+oxiscript-runtime = { path = "../oxiscript-runtime" }
+# Same engine, same version and the same strict feature set as oxiscript-runtime (one copy in the build).
+wasmi = { version = "2.0.3", default-features = false, features = ["validate", "deterministic", "stable", "auto-dispatch", "simd", "memory64"] }
+
+[target.'cfg(target_arch = "x86")'.dependencies]
+wasmi = { version = "2.0.3", default-features = false, features = ["portable-dispatch"] }
+
+[dev-dependencies]
+# Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; tests only.
+wat = "1"

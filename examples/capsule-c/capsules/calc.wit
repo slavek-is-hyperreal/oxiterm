@@ -1,0 +1,14 @@
+package example:calc;
+
+interface calc {
+  add: func(a: s32, b: s32) -> s32;
+  bump: func() -> s32;
+  checksum: func(data: list<u8>) -> u32;
+  greet: func(name: string) -> string;
+  crash: func() -> s32;
+  spin: func();
+}
+
+world capsule {
+  export calc;
+}

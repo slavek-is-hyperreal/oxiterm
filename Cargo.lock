@@ -3723,6 +3723,16 @@ name = "oxiscript-canvas"
 version = "0.0.76"
 
 [[package]]
+name = "oxiscript-capsule"
+version = "0.0.75"
+dependencies = [
+ "oxiscript-abi",
+ "oxiscript-runtime",
+ "wasmi",
+ "wat",
+]
+
+[[package]]
 name = "oxiscript-check"
 version = "0.0.76"
 dependencies = [
@@ -3736,6 +3746,7 @@ version = "0.0.76"
 dependencies = [
  "clap",
  "oxiscript-abi",
+ "oxiscript-capsule",
  "oxiscript-check",
  "oxiscript-hostio",
  "oxiscript-ir",

@@ -16,7 +16,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-pub use crate::manifest::{note, notes, parse_manifest, Manifest, MANIFEST};
+pub use crate::manifest::{note, notes, parse_manifest, CapsuleDecl, Manifest, MANIFEST};
 
 /// Source files larger than this are refused (a clean diagnostic, never an allocation failure).
 pub const MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
