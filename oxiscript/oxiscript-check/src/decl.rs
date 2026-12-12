@@ -673,6 +673,11 @@ impl<'a> Checker<'a> {
         if !adecls.is_empty() {
             hidden.push(oxiscript_abi::idl::ASYNC_CANCEL_FN.to_string());
         }
+        // `host:timer@1` shipped (A1) with `sleep_begin` / `op_cancel` as members programs name: they stay
+        // nameable (hiding them would break existing programs); the new `sleep_async` is added besides.
+        if module == "host:timer" {
+            hidden.clear();
+        }
         self.hosts.insert(hd, HostSig { module: module.clone(), version, fns, handles, callbacks, asyncs, hidden });
     }
 

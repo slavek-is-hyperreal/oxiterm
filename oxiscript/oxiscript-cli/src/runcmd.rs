@@ -28,6 +28,7 @@ pub struct Args {
     pub max_memory: Option<u32>,
     pub max_module_mib: Option<u32>,
     pub time_limit: Option<u64>,
+    pub wall_limit: Option<u64>,
     pub output: Option<PathBuf>,
     pub build: bool,
     pub target: Option<String>,
@@ -312,6 +313,11 @@ pub fn run(a: &Args) -> i32 {
         errln!("error: --time-limit must be at least 1 second");
         return EXIT_FATAL;
     }
+    if a.wall_limit == Some(0) {
+        errln!("error: --wall-limit must be at least 1 second");
+        return EXIT_FATAL;
+    }
+    cfg.wall_total_micros = a.wall_limit.map(|s| s.min(31_536_000).saturating_mul(1_000_000));
     cfg.wall_micros = a.time_limit.map(|s| s.min(86_400).saturating_mul(1_000_000));
     // The wall clock is needed whenever unlimited fuel could be granted (the timer is what stops a
     // runaway loop); plain `oxi run` runs without the runtime's timer, so fuel alone decides where a

@@ -1,4 +1,4 @@
-//! A hand-written OxiIR module calls `host:fs@1` `read_begin` with a `Done` closure and the runtime delivers
+//! A hand-written `OxiIR` module calls `host:fs@1` `read_begin` with a `Done` closure and the runtime delivers
 //! the completion through `pump` (stage 8.4a step A4). Checks the closure reference balance (`deinit` reports
 //! zero live objects), cancel before and after completion, and that nothing is delivered inside the begin call.
 #![cfg(unix)]
@@ -169,8 +169,13 @@ fn a_failed_begin_releases_its_closure() {
 
 #[test]
 fn deinit_with_an_operation_in_flight_is_leak_free() {
+    // Teardown with an operation in flight: the host cannot call into the guest to drop the closure it
+    // holds, so the guest's scheduler cancels every live operation at its own teardown (`oxi_sched_deinit`
+    // -> `op_cancel`, see `oxiscript-wasm/tests/async_a1.rs`); this hand-written module has no scheduler,
+    // so it does that by hand, with no pump in between.
     let mut rt = runtime();
     assert_eq!(call(&mut rt, "start"), 0);
+    assert_eq!(call(&mut rt, "cancel"), 0);
     assert_eq!(rt.deinit().unwrap(), 0);
 }
 

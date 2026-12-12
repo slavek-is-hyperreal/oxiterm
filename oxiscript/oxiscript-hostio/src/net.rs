@@ -470,6 +470,7 @@ impl NetCap {
 /// The result a step of an awaitable operation ends with, and the connection it made (if any).
 type Finished = (OpResult, Option<u32>);
 
+#[allow(clippy::unnecessary_wraps)] // every caller returns it as the `step` result
 fn finished(status: i32) -> Option<Finished> {
     Some((OpResult::err(status), None))
 }

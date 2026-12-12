@@ -105,9 +105,12 @@ enum Cmd {
         /// Optional compiled `.wasm` module size cap in MiB (off by default for `oxi run`; pass N > 0 to enforce a host limit). 0 is refused.
         #[arg(long, value_name = "MIB")]
         max_module_mib: Option<u32>,
-        /// Wall-clock limit of one call in seconds when fuel is unlimited (default 60).
+        /// Run-time limit in seconds (default 60): the time the program RUNS (one call with unlimited fuel, and all its turns together while it waits for timers and operations). Time spent waiting for an external operation (accept, recv, sleep, proc run) is not counted, so a server parked in an accept is not stopped by it; see `--wall-limit`.
         #[arg(long, value_name = "SECONDS")]
         time_limit: Option<u64>,
+        /// Total wall-clock limit in seconds, waiting included (off by default): ends a program that waits for ever. 0 is refused.
+        #[arg(long, value_name = "SECONDS")]
+        wall_limit: Option<u64>,
         /// Compilation target: device (default), web or server. A build setting, not a language construct; `oxi.toml` `[package] target` sets the default.
         #[arg(long, value_name = "TARGET", value_parser = ["device", "web", "server"])]
         target: Option<String>,
@@ -183,8 +186,8 @@ fn main() {
         Cmd::Fmt { paths, check, stdin } => fmtcmd::run(&fmtcmd::Args { paths, check, stdin }),
         Cmd::Explain { code } => explain::run(&code),
         Cmd::New { name, template } => newcmd::run(&name, &template),
-        Cmd::Run { file, fuel, allow_unlimited, limits_mode, max_memory, max_module_mib, time_limit, target, frames, canvas_out, verbose, allow_fs, fs_max_file_mib, allow_proc, proc_timeout, proc_max_output_kib, proc_env, allow_net, allow_listen } => runcmd::run(&runcmd::Args { file, fuel, output: None, build: false, target, allow_unlimited, limits_mode, max_memory, max_module_mib, time_limit, frames, canvas_out, verbose, allow_fs, fs_max_file_mib, io: runcmd::IoGrants { allow_proc, proc_timeout, proc_max_output_kib, proc_env, allow_net, allow_listen } }),
-        Cmd::Build { file, output, target } => runcmd::run(&runcmd::Args { file, fuel: None, output, build: true, target, allow_unlimited: false, limits_mode: "refuse".into(), max_memory: None, max_module_mib: None, time_limit: None, frames: 0, canvas_out: None, verbose: false, allow_fs: Vec::new(), fs_max_file_mib: 64, io: runcmd::IoGrants::default() }),
+        Cmd::Run { file, fuel, allow_unlimited, limits_mode, max_memory, max_module_mib, time_limit, wall_limit, target, frames, canvas_out, verbose, allow_fs, fs_max_file_mib, allow_proc, proc_timeout, proc_max_output_kib, proc_env, allow_net, allow_listen } => runcmd::run(&runcmd::Args { file, fuel, output: None, build: false, target, allow_unlimited, limits_mode, max_memory, max_module_mib, time_limit, wall_limit, frames, canvas_out, verbose, allow_fs, fs_max_file_mib, io: runcmd::IoGrants { allow_proc, proc_timeout, proc_max_output_kib, proc_env, allow_net, allow_listen } }),
+        Cmd::Build { file, output, target } => runcmd::run(&runcmd::Args { file, fuel: None, output, build: true, target, allow_unlimited: false, limits_mode: "refuse".into(), max_memory: None, max_module_mib: None, time_limit: None, wall_limit: None, frames: 0, canvas_out: None, verbose: false, allow_fs: Vec::new(), fs_max_file_mib: 64, io: runcmd::IoGrants::default() }),
         Cmd::Test { paths, seed, cases, fuel, max_module_mib, json } => testcmd::run(&testcmd::Args { paths, seed, cases, fuel, max_module_mib, json }),
     };
     std::process::exit(code);

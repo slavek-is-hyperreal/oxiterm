@@ -92,9 +92,10 @@ fn net_rig() -> NetRig {
     let p = NetProvider::new(&[format!("127.0.0.1:{port}")], &[]).unwrap();
     let mut r = Rig::new(&p);
     let op = r.begin("connect_begin", &[i(0), i(2000), i(900)]).unwrap();
-    // never inside the begin call: nothing is delivered before the host asks
-    let (peer, _) = srv.accept().unwrap();
+    // never inside the begin call: nothing is delivered before the host asks (and the connect itself is
+    // driven by the polling, so the pump comes first; the kernel keeps the peer in the backlog)
     let (dop, st, conn) = r.done(2000);
+    let (peer, _) = srv.accept().unwrap();
     assert_eq!((dop, st), (op, 0));
     assert_eq!(r.releases(), vec![900], "the Done closure is released once, at delivery");
     NetRig { r, srv, conn, peer }
@@ -434,8 +435,9 @@ fn fs_async_operations_are_bounded() {
     let mut refused_write = false;
     let mut hs = Vec::new();
     let mut refused = None;
+    std::fs::create_dir_all(base.join("sub")).unwrap();
     for k in 0..40 {
-        match r.begin("read_begin", &[i(dir), Value::Str("".into()), Value::I64(0), i(1), i(1800 + k)]) {
+        match r.begin("read_begin", &[i(dir), Value::Str("sub".into()), Value::I64(0), i(1), i(1800 + k)]) {
             Ok(h) => hs.push(h),
             Err(e) => {
                 refused = Some(e);
@@ -443,7 +445,8 @@ fn fs_async_operations_are_bounded() {
             }
         }
     }
-    // a directory is "refused" (19) by read, so nothing starts: use write_file for the bound
+    // a directory is refused (19, `FsErr::Refused`) by read, so nothing starts: use write_file for the bound
+    // (an empty path would be 17, a bad path, before the file is even opened)
     assert_eq!(refused, Some(19));
     for k in 0..40 {
         match r.begin("write_file_begin", &[i(dir), Value::Str(format!("f{k}")), Value::Bytes(vec![]), i(1900 + k)]) {
@@ -457,5 +460,6 @@ fn fs_async_operations_are_bounded() {
             }
         }
     }
-    assert!(refused_write && hs.len() <= 32);
+    assert!(refused_write);
+    assert_eq!(hs.len(), 32, "the table holds exactly its capacity (MAX_ASYNC_OPS)");
 }

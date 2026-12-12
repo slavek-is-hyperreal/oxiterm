@@ -85,6 +85,10 @@ pub struct RunConfig {
     pub max_memory_mib: Option<u32>,
     /// Wall-clock cap of one guest call in microseconds when fuel is unlimited (`None`: 60 s).
     pub wall_micros: Option<u64>,
+    /// Hard bound on the TOTAL wall time of the timer/operation loop in microseconds, waiting
+    /// included (`oxi run --wall-limit`; `None`: off). Unlike `wall_micros` (running time only)
+    /// this one counts every moment, so it is what stops a server that waits forever (D-63).
+    pub wall_total_micros: Option<u64>,
     /// Called with each ready-to-print limits notice before the program starts (`oxi run` prints it).
     pub on_notice: Option<NoticeFn>,
     /// Extra capabilities a NATIVE embedder grants (stage 8.IO: `oxi run` puts `host:clock@1` and
@@ -113,6 +117,7 @@ impl RunConfig {
             mode: PolicyMode::Refuse,
             max_memory_mib: None,
             wall_micros: None,
+            wall_total_micros: None,
             on_notice: None,
             extra_providers: Vec::new(),
             timer_control: None,
@@ -263,8 +268,9 @@ pub fn run_wasm_cfg_canvas(wasm: &[u8], cfg: &RunConfig, frames: u32, size: (u32
     }
     if let Some(ctrl) = &cfg.timer_control {
         let wall_cap_ms = cfg.wall_micros.map_or(60_000, |u| (u / 1000).max(1));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wall_cap_ms);
-        sess.drive_timers(ctrl, deadline);
+        let run_budget = std::time::Duration::from_millis(wall_cap_ms);
+        let wall_deadline = cfg.wall_total_micros.map(|u| std::time::Instant::now() + std::time::Duration::from_micros(u.max(1)));
+        sess.drive_timers(ctrl, run_budget, wall_deadline);
     }
     (sess.finish(), canvas)
 }
@@ -368,8 +374,24 @@ impl CanvasSession {
         report_of(&self.sink, &self.notices, self.fuel_used, self.stop.take())
     }
 
-    fn drive_timers(&mut self, ctrl: &oxiscript_runtime::caps::timer::TimerControl, deadline: std::time::Instant) {
+    /// Pumps timers and awaitable operations until none is left. D-63, "waiting is not running":
+    /// `run_budget` (the `--time-limit`, default 60 s) is used up only by the time spent running guest
+    /// code and the host loop, never by the sleeps in which the loop waits for a timer or an external
+    /// operation (accept, recv, proc run, sleep), so a server parked in `accept_async` is not killed.
+    /// `wall_deadline` (`--wall-limit`, off by default) is the separate hard bound on total time.
+    fn drive_timers(&mut self, ctrl: &oxiscript_runtime::caps::timer::TimerControl, run_budget: std::time::Duration, wall_deadline: Option<std::time::Instant>) {
+        let mut slept = std::time::Duration::ZERO;
+        let started = std::time::Instant::now();
         while self.stop.is_none() {
+            let run_used = started.elapsed().saturating_sub(slept);
+            if run_used >= run_budget {
+                self.stop = Some(StopReason {
+                    reason: "time_limit",
+                    code: "OXS-E0424".into(),
+                    detail: "run time limit reached (waiting for a timer or an operation is not counted)".into(),
+                });
+                break;
+            }
             let Some(rt) = self.rt.as_mut() else { break };
             match rt.pump() {
                 Ok(st) => {
@@ -394,19 +416,22 @@ impl CanvasSession {
                                 None => break,
                                 Some(target_ms) => {
                                     let now_inst = std::time::Instant::now();
-                                    if now_inst >= deadline {
+                                    if wall_deadline.is_some_and(|d| now_inst >= d) {
                                         self.stop = Some(StopReason {
                                             reason: "time_limit",
                                             code: "OXS-E0424".into(),
-                                            detail: "wall time limit reached while waiting on host:timer".into(),
+                                            detail: "total wall time limit (--wall-limit) reached while waiting for a timer or an operation".into(),
                                         });
                                         break;
                                     }
                                     let wait_ms = target_ms.saturating_sub(ctrl.now_ms());
-                                    let rem = deadline.saturating_duration_since(now_inst);
-                                    let dur = std::time::Duration::from_millis(wait_ms.min(50)).min(rem);
+                                    let mut dur = std::time::Duration::from_millis(wait_ms.min(50));
+                                    if let Some(d) = wall_deadline {
+                                        dur = dur.min(d.saturating_duration_since(now_inst));
+                                    }
                                     if !dur.is_zero() {
                                         std::thread::sleep(dur);
+                                        slept += now_inst.elapsed();
                                     }
                                 }
                             }
