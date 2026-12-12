@@ -728,3 +728,45 @@ entry:
     let exe = build(&tc, &wasm).expect("build native scheduler executable");
     diff(&exe, &wasm, &scripts).expect("scheduler transcript must match wasmi == native w2c2");
 }
+
+#[test]
+fn async_state_machines_run_identically_on_wasmi_and_native() {
+    // 8.4 A3: the lowered async program (frames, scheduler, spawn, scope exit, cancellation with a `defer`) gives
+    // the same transcript on wasmi and on w2c2 (no timer: native has no pump yet)
+    let src = r#"
+import { Log } from "host:log";
+let counter: i32 = 0;
+async function nop(): void {
+}
+async function pause(): void {
+  await scope(async (s: Scope): void => {
+    const t = s.spawn(nop());
+    await t;
+  });
+}
+async function worker(log: Log, by: i32): i32 {
+  defer {
+    log.write(2, `worker ${by} done`);
+  }
+  await pause();
+  counter = counter + by;
+  return counter;
+}
+@host export async function go(by: i32): void {
+  await scope(async (s: Scope): void => {
+    const a = s.spawn(worker(log0(), by));
+    const b = s.spawn(worker(log0(), by + 1));
+    const x = await a;
+    b.cancel();
+  });
+}
+@host export function get(): i32 {
+  return counter;
+}
+export function main(): void {}
+"#;
+    // the log capability is not reachable from a `@host` export: the programs prints nothing, the transcript is the
+    // exported results
+    let src = src.replace("worker(log0(), by)", "worker(by)").replace("worker(log0(), by + 1)", "worker(by + 1)").replace("async function worker(log: Log, by: i32): i32 {\n  defer {\n    log.write(2, `worker ${by} done`);\n  }\n", "async function worker(by: i32): i32 {\n  defer {\n    counter = counter + 100;\n  }\n");
+    one(&src, &[script(&[("go", vec![i(5)]), ("get", vec![]), ("go", vec![i(2)]), ("get", vec![])])]);
+}

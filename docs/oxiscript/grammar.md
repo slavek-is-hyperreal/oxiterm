@@ -1,6 +1,6 @@
 # OxiScript grammar and deviations from TypeScript
 
-Status: **current language reference for OxiScript 0.0.4 and `main` after it** (checked 2026-12-02). It started as the MVP specification of slice 8.C (2026-11-24), was implemented by 8.P, 8.T, 8.L, 8.D0, 8.HX, 8.2a and 8.Std v0, and was checked against the implementation in 8.Spec (2026-11-26). Implicit lossless numeric widening ([D-37](../roadmap/oxiscript.md#d-37), stage 8.Widen) is in the language (section 1.1 rule 4 and section 6 row 21). The async effect (`async`, `await`, `defer`, `select`, `scope`/`tryScope`, `s.spawn`; section 3.5) is **checked but not yet runnable**: `oxi check` accepts it (stage 8.4, step A2), compiling or running it is refused until step A3. Where this file says "MVP", it means "the language as it is today". Roadmap: [../roadmap/oxiscript.md](../roadmap/oxiscript.md). The AST it produces is `oxiscript/oxiscript-syntax/src/ast.rs`; the frozen word lists are `oxiscript-syntax/src/keywords.rs`. Source files use the extension `.oxs`.
+Status: **current language reference for OxiScript 0.0.4 and `main` after it** (checked 2026-12-02). It started as the MVP specification of slice 8.C (2026-11-24), was implemented by 8.P, 8.T, 8.L, 8.D0, 8.HX, 8.2a and 8.Std v0, and was checked against the implementation in 8.Spec (2026-11-26). Implicit lossless numeric widening ([D-37](../roadmap/oxiscript.md#d-37), stage 8.Widen) is in the language (section 1.1 rule 4 and section 6 row 21). The async effect (`async`, `await`, `defer`, `select`, `scope`/`tryScope`, `s.spawn`; section 3.5) is **runnable** since stage 8.4 step A3 (`oxi check` accepts it since step A2; the state-machine transform compiles it). Where this file says "MVP", it means "the language as it is today". Roadmap: [../roadmap/oxiscript.md](../roadmap/oxiscript.md). The AST it produces is `oxiscript/oxiscript-syntax/src/ast.rs`; the frozen word lists are `oxiscript-syntax/src/keywords.rs`. Source files use the extension `.oxs`.
 
 **Design rule (owner decision 2):** a TypeScript developer must be able to *read* an OxiScript file without learning anything. Same keywords, braces, `import`/`export`, `let`/`const`, arrow functions, template strings, type annotations after `:`. Where soundness, determinism or an unambiguous grammar forces a difference, the spelling stays familiar and the difference is listed in section 6 with a side-by-side example and a reason. Real TypeScript is never parsed: nothing is accepted and then rejected later.
 
@@ -352,9 +352,9 @@ const name = switch (c) { case Color.Red: "red", case Color.Green, Color.Blue: "
 
 ---
 
-### 3.5 The async effect (stage 8.4, step A2: checked, not yet runnable)
+### 3.5 The async effect (stage 8.4, steps A2 and A3)
 
-Specification: `docs/stages/8.4a/async-spec.md` (decisions AS-n). This section says what `oxi check` accepts today. **Compiling or running a program that uses any of it is refused (`OXS-E0700`, "async lowering is not implemented yet (8.4 A3)").**
+Specification: `docs/stages/8.4a/async-spec.md` (decisions AS-n). This section says what `oxi check` accepts; since step A3 such a program also compiles (frames and poll / cancel functions, spec section 7) and runs on wasmi and native. Limits of the first lowering: a `scope` / `tryScope` body must be an `async` arrow literal that is awaited directly; a `defer` must be in an `async` function; `let x: T;` without an initialiser cannot be live across an `await`; a chain of `await`s of async callees is bounded by the engine stack (a few hundred levels); at most 1024 tasks per instance (`T_OOM`).
 
 ```
 FnModifier   += "async" ;                       (* before "function", before a method or interface member name,

@@ -421,7 +421,7 @@ export function f(c: bool): Result<i32, string> {
 Anything dynamic is gone, and a few spellings are stricter than in TypeScript.
 
 - No `any`, `undefined`, `var`, `typeof`, `instanceof`, `for...in`, `delete`; most of them give [`OXS-E0900`](/reference/codes/OXS-E0900/), which points at the replacement. Absence is `T | null`, with `null`, `??` and `?.`.
-- `async function`, `await`, `defer` and `select` are in the language reference (`grammar.md` section 3.5) and pass `oxi check`, but a program that uses them cannot be compiled or run yet (stage 8.4, step A3).
+- `async function`, `await`, `defer` and `select` are in the language reference (`grammar.md` section 3.5) and pass `oxi check`; a program that uses them compiles to state machines and runs (stage 8.4, step A3).
 - Exported declarations need explicit parameter and return types. `export` is module visibility, as in TypeScript.
 - A function the host calls is marked `@host` and exported from the entry module; only `main` and `@host` functions become Wasm exports, so do not put `@host` on helpers. Its signature must fit the host boundary: parameters are numbers, `bool`, enums, at most one `string` or `u8[]`; the result is a number, `bool`, enum or `void`; not generic ([`OXS-E0121`](/reference/codes/OXS-E0121/)).
 - `i++` is a statement, not a value.

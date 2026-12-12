@@ -140,15 +140,6 @@ pub fn lower_with_budget(
         .enumerate()
         .map(|(i, s)| oxiscript_syntax::parse(s, FileId(i as u32)).module)
         .collect();
-    // 8.4 A2: the async effect is checked but not lowered yet (A3 writes the state-machine transform).
-    // A program that uses it is refused here instead of being miscompiled.
-    if asts.iter().any(oxiscript_syntax::uses_async) {
-        return Err(Diagnostics(vec![Diagnostic::new(
-            "OXS-E0700",
-            "async lowering is not implemented yet (8.4 A3): `async`, `await`, `defer`, `select` and `scope` are checked by `oxi check` but cannot be compiled or run yet".to_string(),
-            None,
-        )]));
-    }
     let mut lw = Lw::new(ck, &asts, interfaces.to_vec(), "program");
     lw.lower_all = all;
     lw.max_instances = max_instantiations;
@@ -196,6 +187,9 @@ impl<'c, 'a> Lw<'c, 'a> {
         }
         // statics and classes without explicit constructors are lowered on demand; run the worklist
         self.drain_jobs();
+        if self.diags.is_empty() {
+            self.finish_async();
+        }
         if !self.diags.is_empty() {
             return Err(Diagnostics(std::mem::take(&mut self.diags)));
         }
@@ -303,7 +297,15 @@ impl<'c, 'a> Lw<'c, 'a> {
                     }
                 }
             }
-            fb.emit0(Op::Call { callee: um, args });
+            if sig.is_async {
+                // an `async` main is the root task of the instance (AS-5)
+                let ret = self.subst(sig.ret, &[]);
+                let r = self.ck.async_result(ret);
+                let pend = fb.emit1(Op::Call { callee: um, args }, It::Ref(self.pend_type(r.unwrap_or(oxiscript_check::ty::VOID))));
+                self.emit_root_start(&mut fb, pend, r.unwrap_or(oxiscript_check::ty::VOID));
+            } else {
+                fb.emit0(Op::Call { callee: um, args });
+            }
         }
         fb.term(Terminator::Ret(vec![]));
         fb.finish()
@@ -401,6 +403,9 @@ impl<'c, 'a> Lw<'c, 'a> {
             self.unsupported(&format!("the export `{name}`: its signature does not fit ABI 1.0 (the checker should have rejected it)"), Some(info.span));
             is_export = false;
         }
+        if sig.is_async {
+            return self.lower_async_fn(def, &info, &sig, decl, &map, &targs, sym, is_export);
+        }
         let owner_args: Vec<Ty> = match info.owner {
             Some(o) => {
                 let n = self.ck.defs[o.0 as usize].tparams.len();
@@ -480,6 +485,10 @@ impl<'c, 'a> Lw<'c, 'a> {
                     return false;
                 }
             }
+        }
+        if sig.is_async {
+            // `@host async`: the Wasm export is synchronous and returns nothing (the checker requires `void`)
+            return true;
         }
         let rt = self.subst(sig.ret, map);
         match self.repr(rt) {

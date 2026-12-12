@@ -82,20 +82,34 @@ fn fmt_formats_async_syntax() {
 }
 
 #[test]
-fn an_async_program_checks_but_does_not_build_or_run() {
+fn an_async_program_checks_builds_and_runs() {
+    // stage 8.4 step A3: the A2 version of this test asserted the `OXS-E0700` refusal of `build` and `run`
     let d = tmp("build");
     let src = "import { Log } from \"host:log\";\nasync function w(): i32 {\n  return 1;\n}\nexport async function main(log: Log): void {\n  const n = await w();\n  log.write(2, `n = ${n}`);\n}\n";
     std::fs::write(d.join("main.oxs"), src).unwrap();
     let o = oxi(&["check", "--json", "main.oxs"], &d, "");
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(v["ok"], true, "{v}");
-    for args in [&["build", "main.oxs", "-o", "out.wasm"][..], &["run", "main.oxs"][..]] {
-        let o = oxi(args, &d, "");
-        assert_ne!(o.status.code(), Some(0), "{args:?}");
-        let all = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-        assert!(all.contains("OXS-E0700") && all.contains("8.4 A3"), "{args:?}: {all}");
-    }
-    assert!(!d.join("out.wasm").exists());
+    let o = oxi(&["build", "main.oxs", "-o", "out.wasm"], &d, "");
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(d.join("out.wasm").exists());
+    let o = oxi(&["run", "main.oxs"], &d, "");
+    let all = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(o.status.code(), Some(0), "{all}");
+    assert!(all.contains("n = 1"), "{all}");
+}
+
+#[test]
+fn oxi_run_drives_a_program_that_needs_many_scheduler_turns() {
+    // 200 children that each park once: more than the 64 polls of one scheduler turn, so `oxi run` has to keep
+    // ticking until the run queue is empty
+    let d = tmp("many");
+    let src = "import { Log } from \"host:log\";\nasync function nop(): void {\n}\nasync function pause(): void {\n  await scope(async (s: Scope): void => {\n    const t = s.spawn(nop());\n    await t;\n  });\n}\nasync function one(n: i32): i32 {\n  await pause();\n  return n;\n}\nexport async function main(log: Log): void {\n  const total = await scope(async (s: Scope): i32 => {\n    let total = 0;\n    for (const i of range(0, 200)) {\n      const t = s.spawn(one(i));\n      total = total + (await t);\n    }\n    return total;\n  });\n  log.write(2, `total ${total}`);\n}\n";
+    std::fs::write(d.join("main.oxs"), src).unwrap();
+    let o = oxi(&["run", "main.oxs"], &d, "");
+    let all = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(o.status.code(), Some(0), "{all}");
+    assert!(all.contains("total 19900"), "{all}");
 }
 
 #[test]

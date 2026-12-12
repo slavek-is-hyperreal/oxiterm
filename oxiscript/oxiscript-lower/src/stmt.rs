@@ -47,6 +47,10 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         if self.dead {
             return;
         }
+        if self.asy.is_some() {
+            self.async_return(v);
+            return;
+        }
         let mut rets: Vec<ValueId> = Vec::new();
         let mut restore: Option<(Key, Slot)> = None;
         if self.kind == FnKind::Mutating {
@@ -110,9 +114,8 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             StmtKind::Continue(l) => self.continue_stmt(l.as_ref()),
             StmtKind::Block(b) => self.block_stmts(b),
             StmtKind::Labeled { label, body } => self.labeled(label, body),
-            StmtKind::Defer(_) | StmtKind::Select(_) => {
-                self.unsupported("async lowering is not implemented yet (8.4 A3): `defer` and `select`", s.span);
-            }
+            StmtKind::Defer(b) => self.defer_stmt(b),
+            StmtKind::Select(sel) => self.select_stmt(sel),
             StmtKind::Item(_) | StmtKind::Empty => {}
         }
     }

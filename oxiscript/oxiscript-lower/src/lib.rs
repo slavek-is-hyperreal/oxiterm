@@ -76,6 +76,10 @@
     clippy::implicit_hasher
 )]
 
+mod async_expr;
+mod async_fn;
+mod async_split;
+mod async_types;
 mod call;
 mod ctx;
 mod derive;
