@@ -354,7 +354,9 @@ fn progressed(before: &[Diag], after: &[Diag], own: &str) -> bool {
         let a = own_syntax_lines(after, own).into_iter().filter(|l| *l <= lim).count();
         a < b.len()
     } else {
-        syntax_errors(after) < syntax_errors(before)
+        // a type-level fix (8.4 A2: the missing `async`) makes progress when the error count drops
+        let errors = |d: &[Diag]| d.iter().filter(|x| x.severity == "error").count();
+        syntax_errors(after) < syntax_errors(before) || (syntax_errors(after) <= syntax_errors(before) && errors(after) < errors(before))
     }
 }
 

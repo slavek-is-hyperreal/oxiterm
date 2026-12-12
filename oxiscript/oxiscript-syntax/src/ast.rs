@@ -301,7 +301,7 @@ pub struct FnModifiers {
     pub is_rust: bool,
     /// Reserved: `kernel function` (data-parallel kernel profile).
     pub kernel: bool,
-    /// Reserved: `async function`.
+    /// `async function`, `async` method or interface member (8.4 A2).
     pub is_async: bool,
 }
 
@@ -454,6 +454,8 @@ pub enum TypeExprKind {
     Fn {
         params: Vec<FnTypeParam>,
         ret: Box<TypeExpr>,
+        /// `async (a: i32) => i32` (8.4 A2): calling it yields `Pending<i32>`.
+        is_async: bool,
     },
     /// A literal type: `"circle"`, `3`, `true`; only valid as a discriminant.
     Lit(Lit),
@@ -574,7 +576,28 @@ pub enum StmtKind {
     },
     /// A nested declaration (function, struct, ...).
     Item(Box<Item>),
+    /// `defer { ... }` (8.4 A2): runs when the task is cancelled or the scope exits.
+    Defer(Block),
+    /// `select { case v = await e: ... }` (8.4 A2).
+    Select(SelectStmt),
     Empty,
+}
+
+/// `select { case v = await e: stmts ... }`: waits for the first of several awaitables.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SelectStmt {
+    pub arms: Vec<SelectArm>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SelectArm {
+    pub id: NodeId,
+    pub span: Span,
+    /// `v` (an identifier) or `_`.
+    pub binding: Pattern,
+    /// The operand of `await` (the awaitable).
+    pub awaited: Expr,
+    pub body: Vec<Stmt>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -723,6 +746,10 @@ pub enum ExprKind {
         expr: Box<Expr>,
         ty: TypeExpr,
     },
+    /// `await e` (8.4 A2). `await e?` is `Try(Await(e))`.
+    Await(Box<Expr>),
+    /// `isolate f(args)` (8.4 proper; parsed, refused by the checker for now).
+    Isolate(Box<Expr>),
     /// `c ? a : b`
     Cond {
         cond: Box<Expr>,
@@ -752,6 +779,8 @@ pub struct ObjectField {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArrowFn {
+    /// `async (p: P): R => ...` (8.4 A2).
+    pub is_async: bool,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
     pub body: ArrowBody,

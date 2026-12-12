@@ -1,1 +1,1 @@
-async function k(): void {}
+const async: i32 = 1;

@@ -420,7 +420,8 @@ export function f(c: bool): Result<i32, string> {
 
 Wszystko, co dynamiczne, zniknęło, a kilka zapisów jest ostrzejszych niż w TypeScripcie.
 
-- Nie ma `any`, `undefined`, `var`, `typeof`, `instanceof`, `for...in`, `async`, `delete`; większość z nich daje [`OXS-E0900`](/reference/codes/OXS-E0900/), który wskazuje zamiennik. Brak wartości to `T | null`, z `null`, `??` i `?.`.
+- Nie ma `any`, `undefined`, `var`, `typeof`, `instanceof`, `for...in`, `delete`; większość z nich daje [`OXS-E0900`](/reference/codes/OXS-E0900/), który wskazuje zamiennik. Brak wartości to `T | null`, z `null`, `??` i `?.`.
+- `async function`, `await`, `defer` i `select` są opisane w opisie języka (`grammar.md`, sekcja 3.5) i przechodzą `oxi check`, ale program, który ich używa, nie da się jeszcze skompilować ani uruchomić (etap 8.4, krok A3).
 - Eksportowane deklaracje wymagają jawnych typów parametrów i wyniku. `export` oznacza widoczność modułu, jak w TypeScripcie.
 - Funkcję wywoływaną przez host oznaczasz `@host` i eksportujesz z modułu wejściowego; tylko `main` i funkcje `@host` stają się eksportami Wasm, więc nie dawaj `@host` na funkcje pomocnicze. Jej sygnatura musi pasować do granicy hosta: parametry to liczby, `bool`, enumy, co najwyżej jeden `string` lub `u8[]`; wynik to liczba, `bool`, enum lub `void`; bez generyków ([`OXS-E0121`](/reference/codes/OXS-E0121/)).
 - `i++` jest instrukcją, nie wartością.

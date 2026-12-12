@@ -271,11 +271,14 @@ fn e18_03_huge_invisible_input_stays_fast() {
 }
 
 // ---- E18-05: `defer { ... }` (the Swift form) -------------------------------------------------
+// 8.4 A2: the block form is now the language's `defer` statement; every other use of the word stays reserved.
 
 #[test]
-fn e18_05_defer_block_reports_once() {
-    let src = "function g(): void {}\nexport function f(): void { defer { g(); } }\n";
-    assert_eq!(codes(src), vec!["OXS-E0900"]);
+fn e18_05_defer_block_is_a_statement_other_forms_report_once() {
+    let ok = "function g(): void {}\nexport function f(): void { defer { g(); } }\n";
+    assert_eq!(codes(ok), Vec::<&str>::new());
+    let bare = "function g(): void {}\nexport function f(): void { defer g(); }\n";
+    assert_eq!(codes(bare), vec!["OXS-E0900"]);
 }
 
 #[test]

@@ -12,4 +12,14 @@ oxiscript-runtime = { path = "../oxiscript-runtime" }
 # openat / fstatat / mkdirat / unlinkat / renameat without an unsafe line of our own. Apache-2.0 WITH
 # LLVM-exception OR Apache-2.0 OR MIT; already in the dependency tree.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", default-features = false, features = ["std", "fs", "process", "event"] }
+rustix = { version = "1", default-features = false, features = ["std", "fs", "process", "event", "net"] }
+
+[features]
+default = []
+# tests only: also run the end-to-end tests with the debug build of the guest runtime (stale-object traps)
+debug-runtime = ["oxiscript-wasm/debug-runtime"]
+
+[dev-dependencies]
+# end-to-end tests of the awaitable calls with hand-written IR (stage 8.4a step A4)
+oxiscript-ir = { path = "../oxiscript-ir" }
+oxiscript-wasm = { path = "../oxiscript-wasm" }

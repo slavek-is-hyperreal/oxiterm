@@ -119,6 +119,11 @@ pub(crate) enum DeriveErr {
     Unsupported { ty: Ty, reason: &'static str },
 }
 
+/// Whether the definition is a method of a record (its `async` keyword is inserted before the name).
+fn owner_is_member(a: &Ast<'_>) -> bool {
+    matches!(a, Ast::Member(..))
+}
+
 impl<'a> Checker<'a> {
     pub(crate) fn new_fnctx(
         &self,
@@ -150,6 +155,13 @@ impl<'a> Checker<'a> {
             any_recv: Rc::default(),
             has_ret_value: false,
             exported: false,
+            is_async: false,
+            has_await: false,
+            defer_depth: 0,
+            await_forbidden: None,
+            await_reported: false,
+            async_ins: None,
+            async_kw: None,
             def: None,
         }
     }
@@ -227,7 +239,7 @@ impl<'a> Checker<'a> {
                 let _ = t;
                 let effect = matches!(
                     strip_paren(e).kind,
-                    ExprKind::Assign { .. } | ExprKind::Update { .. } | ExprKind::Call { .. } | ExprKind::New { .. } | ExprKind::Try(_) | ExprKind::Switch(_)
+                    ExprKind::Assign { .. } | ExprKind::Update { .. } | ExprKind::Call { .. } | ExprKind::New { .. } | ExprKind::Try(_) | ExprKind::Switch(_) | ExprKind::Await(_)
                 );
                 if !effect {
                     self.err("OXS-W0004", e.span, &[]);
@@ -237,6 +249,8 @@ impl<'a> Checker<'a> {
                 }
             }
             StmtKind::Block(b) => self.block(b),
+            StmtKind::Defer(b) => self.defer_stmt(b),
+            StmtKind::Select(sel) => self.select_stmt(s, sel),
             StmtKind::If { .. } => self.if_chain(s),
             StmtKind::While { cond, body } => {
                 let label = self.pending_label.take();
@@ -581,7 +595,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Bind the names of `p` (matched against a value of type `ty`) in the current scope.
-    fn bind_pattern(&mut self, p: &'a Pattern, ty: Ty, lk: LocalKind) {
+    pub(crate) fn bind_pattern(&mut self, p: &'a Pattern, ty: Ty, lk: LocalKind) {
         match &p.kind {
             PatternKind::Wildcard => {}
             PatternKind::Ident(id) => {
@@ -1081,8 +1095,20 @@ impl<'a> Checker<'a> {
         let infer = !is_ctor && decl.ret.is_none();
         let (assigned, cassigned, crecv, arecv) = Self::assigned_names(body);
         let info = self.defs[d.0 as usize].info.clone();
-        let mut ctx = self.new_fnctx(false, if infer { None } else { Some(sig.ret) }, info.name.clone(), assigned, cassigned, info.tparams.clone());
+        self.lang();
+        let first_local = self.mods[self.cm].out.locals.len();
+        let seen_before = self.affine_seen;
+        let diag_mark = self.diags.len();
+        let body_ret = self.body_ret_of(sig);
+        let mut ctx = self.new_fnctx(false, if infer { None } else { Some(body_ret) }, info.name.clone(), assigned, cassigned, info.tparams.clone());
         ctx.is_ctor = is_ctor;
+        if is_ctor {
+            ctx.await_forbidden = Some("a constructor");
+        }
+        ctx.is_async = sig.is_async;
+        let (ins, kw) = self.async_marker_spans(decl, record.is_some() && owner_is_member(&self.defs[d.0 as usize].ast));
+        ctx.async_ins = ins;
+        ctx.async_kw = kw;
         ctx.def = Some(d);
         ctx.closure_recv = crecv;
         ctx.any_recv = arecv;
@@ -1162,11 +1188,16 @@ impl<'a> Checker<'a> {
             }
         }
         self.pop_scope();
-        self.fnctx.pop();
+        let done_ctx = self.fnctx.pop();
         self.flow = saved_flow;
         self.depth = saved_depth;
+        if let Some(c) = &done_ctx {
+            self.warn_async_without_await(c, decl.name.span);
+        }
+        self.affine_check_fn(decl, sig, first_local, seen_before != self.affine_seen, diag_mark);
         if infer {
             let r = inferred.unwrap_or(VOID);
+            let r = if sig.is_async && r != ERROR { self.pending_of(r) } else { r };
             if let Some(s) = self.fns.get_mut(&d) {
                 s.ret = r;
             }
@@ -1182,6 +1213,7 @@ impl<'a> Checker<'a> {
             let info = s.defs[d.0 as usize].info.clone();
             let mut ctx = s.new_fnctx(false, Some(BOOL), info.name.clone(), names.0, names.1, info.tparams.clone());
             ctx.is_law = true;
+            ctx.await_forbidden = Some("a law");
             ctx.def = Some(d);
             s.fnctx.push(ctx);
             let saved = std::mem::take(&mut s.flow);
@@ -1236,7 +1268,8 @@ impl<'a> Checker<'a> {
         let mutable = v.kind == VarKind::Let;
         let outer_init = self.cur_init.replace(crate::inst::GKey::Global(d));
         self.with_def_env(d, |s| {
-            let ctx = s.new_fnctx(false, None, name.clone(), Rc::default(), Rc::default(), vec![]);
+            let mut ctx = s.new_fnctx(false, None, name.clone(), Rc::default(), Rc::default(), vec![]);
+            ctx.await_forbidden = Some("a module-level initialiser");
             s.fnctx.push(ctx);
             let saved = std::mem::take(&mut s.flow);
             s.push_scope();
@@ -1269,6 +1302,10 @@ impl<'a> Checker<'a> {
             s.pop_scope();
             s.fnctx.pop();
             s.flow = saved;
+            if s.escapes_ty(ty) {
+                let shown = s.show(ty);
+                s.err("OXS-E0804", v.pattern.span, &[("detail", &format!("`{name}` has type `{shown}`, which holds a `Pending`, `Task` or scope handle: those cannot be stored in module-level state"))]);
+            }
             s.globals.insert(d, GlobalSig { ty, mutable });
         });
         self.cur_init = outer_init;
@@ -1302,6 +1339,7 @@ impl<'a> Checker<'a> {
                         );
                         self.with_def_env(d, |s| {
                             let mut ctx = s.new_fnctx(false, None, "<field>".into(), Rc::default(), Rc::default(), vec![]);
+                            ctx.await_forbidden = Some("a field initialiser");
                             if fidx.is_some_and(|i| !rec.fields[i].is_static) {
                                 ctx.def = Some(d);
                             }

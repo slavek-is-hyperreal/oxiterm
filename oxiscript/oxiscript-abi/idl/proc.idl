@@ -62,4 +62,12 @@ interface Proc "host:proc" @1 {
     // Frees the results of a run. A `Cmd` that was never run is freed with `discard`.
     fn release(run: Run) -> result<void>;
     fn discard(cmd: Cmd) -> result<void>;
+
+    // Awaitable form (stage 8.4a step A4, same `@1`: additive). `run_async` is `run` without waiting
+    // inside the call: the child runs while the program does other things, the completion carries
+    // the `Run` handle. The `Cmd` is consumed by the begin call, whatever happens. Same limits and
+    // budgets as `run` (a run counts when it starts); the time limit is enforced by the host.
+    // Cancelling (`op_cancel`) kills the child's process group (the same kill as the time limit)
+    // and discards its output: no `Run` handle comes of it.
+    async fn run(cmd: Cmd, timeout_ms: i32) -> result<Run>;
 }

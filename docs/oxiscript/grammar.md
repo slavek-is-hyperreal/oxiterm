@@ -1,6 +1,6 @@
 # OxiScript grammar and deviations from TypeScript
 
-Status: **current language reference for OxiScript 0.0.4 and `main` after it** (checked 2026-12-02). It started as the MVP specification of slice 8.C (2026-11-24), was implemented by 8.P, 8.T, 8.L, 8.D0, 8.HX, 8.2a and 8.Std v0, and was checked against the implementation in 8.Spec (2026-11-26). Implicit lossless numeric widening ([D-37](../roadmap/oxiscript.md#d-37), stage 8.Widen) is in the language (section 1.1 rule 4 and section 6 row 21). Not yet in the language and therefore not described here: `async`/`await` (8.4a). Where this file says "MVP", it means "the language as it is today". Roadmap: [../roadmap/oxiscript.md](../roadmap/oxiscript.md). The AST it produces is `oxiscript/oxiscript-syntax/src/ast.rs`; the frozen word lists are `oxiscript-syntax/src/keywords.rs`. Source files use the extension `.oxs`.
+Status: **current language reference for OxiScript 0.0.4 and `main` after it** (checked 2026-12-02). It started as the MVP specification of slice 8.C (2026-11-24), was implemented by 8.P, 8.T, 8.L, 8.D0, 8.HX, 8.2a and 8.Std v0, and was checked against the implementation in 8.Spec (2026-11-26). Implicit lossless numeric widening ([D-37](../roadmap/oxiscript.md#d-37), stage 8.Widen) is in the language (section 1.1 rule 4 and section 6 row 21). The async effect (`async`, `await`, `defer`, `select`, `scope`/`tryScope`, `s.spawn`; section 3.5) is **checked but not yet runnable**: `oxi check` accepts it (stage 8.4, step A2), compiling or running it is refused until step A3. Where this file says "MVP", it means "the language as it is today". Roadmap: [../roadmap/oxiscript.md](../roadmap/oxiscript.md). The AST it produces is `oxiscript/oxiscript-syntax/src/ast.rs`; the frozen word lists are `oxiscript-syntax/src/keywords.rs`. Source files use the extension `.oxs`.
 
 **Design rule (owner decision 2):** a TypeScript developer must be able to *read* an OxiScript file without learning anything. Same keywords, braces, `import`/`export`, `let`/`const`, arrow functions, template strings, type annotations after `:`. Where soundness, determinism or an unambiguous grammar forces a difference, the spelling stays familiar and the difference is listed in section 6 with a side-by-side example and a reason. Real TypeScript is never parsed: nothing is accepted and then rejected later.
 
@@ -16,7 +16,7 @@ Notation: EBNF with `"x"` for terminals, `{ x }` repetition, `[ x ]` optional, `
 * **Identifiers:** `IDENT = [A-Za-z_][A-Za-z0-9_]*` (ASCII in the MVP: no homoglyph attacks, simple tooling; Unicode identifiers are reserved for a later edition). Strings and comments are full UTF-8. The exception is invisible and direction-changing characters (bidi controls such as U+202E and U+2066, zero-width characters U+200B-U+200D and U+2060, a byte order mark inside the file, control characters, and the like): they are error `OXS-E0018` everywhere in the source, in literals and comments too. Write one in a string as an escape (`\u{200d}`); a leading byte order mark is accepted. The set is Unicode's `Default_Ignorable_Code_Point` plus the bidi controls, U+2028/U+2029, U+FFF9-U+FFFB and the control characters other than tab and line breaks. Variation selectors (U+FE00-U+FE0F, U+E0100-U+E01EF) are the one contextual case: a single selector right after a visible character is ordinary text (`"❤️"`, a keycap, a CJK variant); a selector after a space, a line break, an escape, an invisible character or another selector is `OXS-E0018`.
 * **Keywords** (never identifiers): `as break case class const continue default do else enum export extends false for function if implements import interface let new null private readonly return static struct switch this true while`.
 * **Contextual keywords** (keywords in one position, identifiers elsewhere): `constructor from law mutating of type when`.
-* **Reserved words** (frozen now so that adding a feature never breaks a program; using one is `OXS-E0900`): future features `arena async await decreases defer dyn ensures ghost impl inout invariant isolate kernel match move parallel pure region requires spawn trait trusted unsafe weak where yield`; TypeScript words that do not exist here `any debugger declare delete instanceof namespace protected public super typeof undefined unknown var with`.
+* **Reserved words** (frozen now so that adding a feature never breaks a program; using one is `OXS-E0900`): future features `arena async await decreases defer dyn ensures ghost impl inout invariant isolate kernel match move parallel pure region requires spawn trait trusted unsafe weak where yield` (`async`, `await`, `defer`, `spawn` and `isolate` are reserved everywhere except in the positions of section 3.5); TypeScript words that do not exist here `any debugger declare delete instanceof namespace protected public super typeof undefined unknown var with`.
 * **Builtin type names** (ordinary identifiers, resolved by the checker): `bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 string void never Array Result`.
 
 ### 1.1 Numeric literals
@@ -124,7 +124,7 @@ PatField = Ident [ ":" Pattern ] ;                           (* struct destructu
 
 ```
 FnDecl     = [ "rust" | "kernel" | "async" ] "function" Ident [ TypeParams ] "(" [ Params ] ")"
-             [ ":" Type ] { Contract } ( Block | RustBlock ) ;                 (* "kernel", "async", Contract: reserved *)
+             [ ":" Type ] { Contract } ( Block | RustBlock ) ;                 (* "kernel", Contract: reserved; "async": section 3.5 *)
 Params     = Param { "," Param } [ "," ] ;
 Param      = [ "inout" ] Ident [ ":" Type ] [ "=" Expr ] ;      (* "inout" reserved; type required in declarations *)
 TypeParams = "<" TypeParam { "," TypeParam } [ "," ] ">" ;
@@ -352,6 +352,29 @@ const name = switch (c) { case Color.Red: "red", case Color.Green, Color.Blue: "
 
 ---
 
+### 3.5 The async effect (stage 8.4, step A2: checked, not yet runnable)
+
+Specification: `docs/stages/8.4a/async-spec.md` (decisions AS-n). This section says what `oxi check` accepts today. **Compiling or running a program that uses any of it is refused (`OXS-E0700`, "async lowering is not implemented yet (8.4 A3)").**
+
+```
+FnModifier   += "async" ;                       (* before "function", before a method or interface member name,
+                                                   before an arrow's parameter list *)
+FnType       += "async" "(" [ Params ] ")" "=>" Type ;
+Unary        += "await" Unary ;                  (* "await e?" is "(await e)?"; "await (e?)" keeps the other reading *)
+Member       += "." "spawn" ;                    (* the one reserved word allowed after "." *)
+StmtBody     += DeferStmt | SelectStmt ;
+DeferStmt     = "defer" Block ;
+SelectStmt    = "select" "{" SelectArm { SelectArm } "}" ;     (* "select" is contextual: "select" "{" at the start of a statement *)
+SelectArm     = "case" ( Ident | "_" ) "=" "await" Expr ":" { Stmt } ;
+```
+
+* **The effect is written and checked.** A function, method or arrow that contains `await` (or `select`) must be declared `async` (`OXS-E0800`, with a machine-applicable fix that inserts the keyword); an `async` body that never awaits is `OXS-W0800` (fix: remove `async`). Calling an `async` function evaluates its arguments and returns a `Pending<R>` without running the body; `await p` runs it to completion. An `async` function body returns `R`; its call has type `Pending<R>`; `async (P) => R` is the function type, and a sync function type never accepts an async function. An interface member may be `async`; a class satisfies it only with an `async` method of the same signature. `@host export async function f(...): void` is allowed (the result must be `void`, `OXS-E0801`); `export async function main(...)` is allowed.
+* **`Pending<R>` and `Task<R>` are affine.** Each must be consumed exactly once on every path: `await` it, give a `Pending` to `s.spawn(p)`, `await` or `.cancel()` a `Task`, pass it on or return it (`OXS-E0802` when it is not, including a call of an `async` function whose result is dropped; `OXS-E0803` when it is used again). They cannot be stored in module state, fields or arrays, nor captured by a closure that is not `async` (`OXS-E0804`); an `async` closure that captures one takes ownership of it. A `Task` still live when an early `?` leaves its scope is not reported: leaving a scope cancels its unfinished children.
+* **Scopes.** `await scope(async (s: Scope): R => { ... })` opens a scope; `s.spawn(p)` starts a child task (`Task<R>`) owned by `s`; the body may not return a `Task` or the `Scope` handle (`OXS-E0804`). `await tryScope(async (s: TryScope<E>): Result<T, E> => { ... })` is the fail-fast form: its children and its body must all fail with the same `E` (`OXS-E0808`). `scope` and `tryScope` are language-level names; a declaration of the same name in the program shadows them. `Pending`, `Task`, `Scope` and `TryScope` cannot be created with `new`.
+* **`select`** waits for the first of several awaitables: every arm names one `Pending`/`Task` and binds its result (`_` discards it).
+* **`defer { ... }`** runs when the task is cancelled or its scope exits; it cannot `await`, `spawn` or `cancel` (`OXS-E0805`, which also covers `await` in a law, a module or field initialiser, a constructor and a default parameter value).
+* `isolate f(args)` parses (it is part of the spec's grammar delta) but belongs to 8.4 proper: the checker reports `OXS-E0900`.
+
 ## 4. Attributes
 
 ```
@@ -375,13 +398,13 @@ Attributes attach to the following item, member or statement; `@@name(...)` at t
 
 ## 5. Reserved syntax for future features (frozen shapes)
 
-Nothing below is accepted by the MVP parser (it reports `OXS-E0900`), but the AST already has the slot, so adding it never reshapes the tree and the keywords are already reserved.
+Nothing below is accepted by the checker (it reports `OXS-E0900`), but the AST already has the slot, so adding it never reshapes the tree and the keywords are already reserved.
 
 | Future feature | Reserved syntax | AST slot |
 |---|---|---|
 | Kernel profile (data-parallel functions, GPU) | `kernel function f(...)`, `@profile(kernel)` | `FnModifiers::kernel` |
 | Parallel loops | `parallel for (const i of range(0, n)) { }` | `For{,Of}::parallel` |
-| Async / concurrency | `async function`, `await e`, `spawn`, `isolate` | `FnModifiers::is_async` (+ new `ExprKind`) |
+| Isolates (8.4 proper; async itself is section 3.5) | `isolate f(args)` | `ExprKind::Isolate` (parsed, refused by the checker with `OXS-E0900`) |
 | Mutable value parameters | `function f(inout p: Point)` | `ParamMode::Inout` |
 | Contracts | `function f(x: i32): i32 requires x > 0 ensures ...` | `FnDecl::contracts` |
 | Arenas, trusted blocks | `arena { ... }`, `trusted { ... }` | new `StmtKind` |
@@ -453,7 +476,7 @@ function parsePort(text: string): Result<u16, string> {
 
 ### Compilation targets are not a language construct
 
-`oxi build --target device|web|server` (and `oxi.toml` `[package] target`) is a build setting. The language, the type system and every program's observable behaviour are **identical on every target**: there is no `#if target`, no target-specific syntax or standard library, and `oxi check` gives the same diagnostics for all targets. A target only changes which Wasm features the code generator may use (`abi.md` 3.6). Profiles (`realtime`, `safety`, `kernel`) are a different axis: they restrict programs.
+`oxi build --target device|web|server` (and `oxi.toml` `[package] target`) is a build setting. The language, the type system and every program's observable behaviour are **identical on every target**: there is no `#if target`, no target-specific syntax or standard library, and `oxi check` gives the same diagnostics for all targets. A target only changes which Wasm features the code generator may use (`abi.md` 3.5). Profiles (`realtime`, `safety`, `kernel`) are a different axis: they restrict programs.
 
 ---
 

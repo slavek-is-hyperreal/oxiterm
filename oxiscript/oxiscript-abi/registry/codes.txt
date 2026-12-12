@@ -652,6 +652,55 @@ title Type too large to lower
 message type exceeds lowering size budget ({detail})
 fix Simplify the nested function or generic type.
 
+code OXS-E0800
+severity error
+phase check
+title `await` in a function not declared `async`
+message {detail}
+fix Declare the function `async` (`async function f(...)`, an `async` method, `async (...) => ...`); the machine-applicable fix inserts the keyword.
+
+code OXS-E0801
+severity error
+phase check
+title `@host async` export with a result other than `void`
+message `@host` function `{name}` is `async` but returns `{ty}`: the Wasm export starts a task and returns at once, so the result must be `void`
+fix Return `void` and report the outcome through state or a callback.
+
+code OXS-E0802
+severity error
+phase check
+title `Pending` or `Task` not consumed on every path
+message {detail}
+fix Consume the value exactly once on every path: `await` it, hand it to `s.spawn(...)` (a `Pending`), `await` or `.cancel()` it (a `Task`), or return it. A call of an `async` function without `await` only builds a `Pending`.
+
+code OXS-E0803
+severity error
+phase check
+title Use of a moved `Pending` or `Task`
+message {detail}
+fix A `Pending` or `Task` is consumed by its first use (`await`, `spawn`, `cancel`, passing it on, returning it); create a new one (call the function again) instead of reusing it.
+
+code OXS-E0804
+severity error
+phase check
+title `Pending`, `Task` or scope handle escapes
+message {detail}
+fix Keep `Pending`, `Task`, `Scope` and `TryScope` values in local variables and parameters of the function (or the `async` closure given to `scope`) that created them: do not store them in fields, arrays or module state, capture them in a non-`async` closure, or return them out of the scope.
+
+code OXS-E0805
+severity error
+phase check
+title `await` in a forbidden context
+message {detail}
+fix Move the `await` out of the `defer` body, law, initialiser or constructor into an `async` function body.
+
+code OXS-E0808
+severity error
+phase check
+title `tryScope` child with a different error type
+message {detail}
+fix Map the child's error to the scope's error type `E` first (a `switch` on its `Result`); `tryScope` returns the first `Err` unchanged.
+
 code OXS-E0900
 severity error
 phase parse
@@ -802,3 +851,10 @@ phase lower
 title Function is not exported
 message function `{name}` is not exported: its signature does not fit the ABI export boundary
 fix Use scalars and `str`/`[u8]` parameters and scalar results, or call it from an exported function.
+
+code OXS-W0800
+severity warning
+phase check
+title `async` function without `await`
+message {detail}
+fix Remove `async` when no caller awaits or spawns the function (the edit is offered but never applied automatically: afterwards a call yields `R`, not `Pending<R>`), or `await` something; an `async` function that never awaits costs a frame and a scheduler turn for nothing.

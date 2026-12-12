@@ -230,6 +230,46 @@ pub const EXAMPLES: &[(&str, &str, &str)] = &[
         "type U = { kind: \"a\" } | { kind: \"b\" };\nexport function f(u: U): i32 {\n  if (u.kind === \"a\") {\n    return 1;\n  }\n  switch (u.kind) {\n    case \"a\":\n      return 0;\n    case \"b\":\n      return 2;\n  }\n}\n",
         "type U = { kind: \"a\" } | { kind: \"b\" };\nexport function f(u: U): i32 {\n  if (u.kind === \"a\") {\n    return 1;\n  }\n  return 2;\n}\n",
     ),
+    (
+        "OXS-E0800",
+        "async function work(): i32 {\n  return 1;\n}\nfunction f(): i32 {\n  return await work();\n}\n",
+        "async function work(): i32 {\n  return 1;\n}\nasync function f(): i32 {\n  return await work();\n}\n",
+    ),
+    (
+        "OXS-E0801",
+        "@host\nexport async function tick(n: i32): i32 {\n  return n;\n}\n",
+        "@host\nexport async function tick(n: i32): void {}\n",
+    ),
+    (
+        "OXS-E0802",
+        "async function work(): i32 {\n  return 1;\n}\nasync function f(): i32 {\n  work();\n  return 1;\n}\n",
+        "async function work(): i32 {\n  return 1;\n}\nasync function f(): i32 {\n  const n = await work();\n  return n;\n}\n",
+    ),
+    (
+        "OXS-E0803",
+        "async function work(): i32 {\n  return 1;\n}\nasync function f(): i32 {\n  const p = work();\n  const a = await p;\n  const b = await p;\n  return a + b;\n}\n",
+        "async function work(): i32 {\n  return 1;\n}\nasync function f(): i32 {\n  const a = await work();\n  const b = await work();\n  return a + b;\n}\n",
+    ),
+    (
+        "OXS-E0804",
+        "let saved: Pending<i32> | null = null;\n",
+        "let saved: i32 = 0;\n",
+    ),
+    (
+        "OXS-E0805",
+        "async function work(): i32 {\n  return 1;\n}\nasync function f(): void {\n  defer {\n    await work();\n  }\n}\n",
+        "async function work(): i32 {\n  return 1;\n}\nasync function f(): void {\n  await work();\n}\n",
+    ),
+    (
+        "OXS-E0808",
+        "async function part(): Result<i32, string> {\n  return Ok(1);\n}\nasync function f(): Result<i32, i32> {\n  return await tryScope(async (s: TryScope<i32>): Result<i32, i32> => {\n    const t = s.spawn(part());\n    const x = await t?;\n    return Ok(x);\n  });\n}\n",
+        "async function part(): Result<i32, i32> {\n  return Ok(1);\n}\nasync function f(): Result<i32, i32> {\n  return await tryScope(async (s: TryScope<i32>): Result<i32, i32> => {\n    const t = s.spawn(part());\n    const x = await t?;\n    return Ok(x);\n  });\n}\n",
+    ),
+    (
+        "OXS-W0800",
+        "async function f(): i32 {\n  return 1;\n}\n",
+        "function f(): i32 {\n  return 1;\n}\n",
+    ),
 ];
 
 #[cfg(test)]
@@ -260,7 +300,11 @@ mod tests {
             let c = codes(good);
             assert!(!c.iter().any(|x| x == code), "{code}: fixed example still emits it: {c:?}\n{good}");
             // the fixed form must not be wrong in other ways, except the deliberate placeholders
-            if !matches!(*code, "OXS-E0302") {
+            if matches!(*code, "OXS-E0800" | "OXS-E0801" | "OXS-E0802" | "OXS-E0803" | "OXS-E0805" | "OXS-E0808") {
+                // 8.4 A2: no awaitable host operation exists before A4, so every `async` leaf of an example
+                // warns `OXS-W0800`; only errors count for these
+                assert!(c.iter().all(|x| x == "OXS-W0800"), "{code}: fixed example has diagnostics {c:?}\n{good}");
+            } else if !matches!(*code, "OXS-E0302") {
                 assert_eq!(c.len(), 0, "{code}: fixed example has diagnostics {c:?}\n{good}");
             }
         }

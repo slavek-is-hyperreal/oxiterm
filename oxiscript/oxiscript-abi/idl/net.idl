@@ -61,4 +61,18 @@ interface Net "host:net" @1 {
     fn write(conn: Conn, data: bytes, timeout_ms: i32) -> result<void>;
     fn close(conn: Conn) -> result<void>;
     fn close_listener(listener: Listener) -> result<void>;
+
+    // Awaitable forms (stage 8.4a step A4, same `@1`: additive). `await net.recv_async(c, 4096, 5000)?`
+    // calls `recv_begin`; the completion arrives between turns, never inside the begin call. They
+    // follow the rules of the blocking calls (same arguments, grants, limits, statuses, timeouts),
+    // plus: one operation at a time per connection and direction (`recv`, `write`) and per listener
+    // (`accept`) (status 20 otherwise); a blocking call on a connection with an operation of its
+    // kind in flight is status 20; `close` of a connection cancels its operations. The result of
+    // `recv_async` is the byte count, the bytes are read with `chunk` as for `recv`. Cancelling
+    // (`op_cancel`) stops the work: nothing more is read, accepted or written, and a connection an
+    // `accept_async`/`connect_async` had made is closed; bytes already written stay written.
+    async fn connect(index: i32, timeout_ms: i32) -> result<Conn>;
+    async fn accept(listener: Listener, timeout_ms: i32) -> result<Conn>;
+    async fn recv(conn: Conn, max: i32, timeout_ms: i32) -> result<i32>;
+    async fn write(conn: Conn, data: bytes, timeout_ms: i32) -> result<void>;
 }

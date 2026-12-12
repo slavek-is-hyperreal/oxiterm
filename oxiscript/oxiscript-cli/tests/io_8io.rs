@@ -428,3 +428,31 @@ fn procfs_is_refused_and_overlapping_grants_are_reported() {
     secret_intact(&w);
     let _ = std::fs::remove_dir_all(&w);
 }
+
+/// D-63, "waiting is not running": `--time-limit` counts the time the program runs, not the time it
+/// waits for a timer or an external operation; `--wall-limit` is the separate bound on total time.
+#[test]
+fn waiting_is_not_running_the_wall_limit_is_the_total_bound() {
+    let src = r#"import { Log } from "host:log";
+import { Timer, Op } from "host:timer";
+
+export function main(log: Log, timer: Timer): void {
+  const _r = timer.sleep_begin(2500, (op: Op, status: i32, _val: i32): void => {
+    log.write(2, `woken status=${status}`);
+    const _c = timer.op_cancel(op);
+  });
+}
+"#;
+    let w = world("timer-wall", src);
+    // the run-time limit is 1 s, the wait 2.5 s: the program is not stopped
+    let ok = oxi(&["run", "main.oxs", "--time-limit", "1"], &w);
+    assert_eq!(ok.status.code(), Some(0), "{}", text(&ok));
+    assert_eq!(stdout(&ok), "woken status=0\n", "{}", text(&ok));
+    // the total wall limit stops it while it waits
+    let cut = oxi(&["run", "main.oxs", "--wall-limit", "1"], &w);
+    assert_ne!(cut.status.code(), Some(0), "{}", text(&cut));
+    assert!(text(&cut).contains("OXS-E0424"), "{}", text(&cut));
+    assert!(!stdout(&cut).contains("woken"), "{}", text(&cut));
+    let zero = oxi(&["run", "main.oxs", "--wall-limit", "0"], &w);
+    assert_ne!(zero.status.code(), Some(0), "{}", text(&zero));
+}

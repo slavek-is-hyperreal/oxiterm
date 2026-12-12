@@ -1,8 +1,9 @@
 //! `host:fs@1`: the capability around the [`Root`] sandbox: directory handles, budgets, fuel.
 
 use crate::sandbox::{FsErr, Root, MAX_CHUNK, MAX_DIR_ENTRIES};
-use oxiscript_abi::idl::{self, IdlFn, Interface};
-use oxiscript_runtime::capability::{Capability, CapabilityProvider, HostError, InstanceCtx, Value};
+use oxiscript_abi::idl::{self, IdlFn, IdlRet, Interface};
+use oxiscript_runtime::capability::{CallbackEvent, Capability, CapabilityProvider, HostError, InstanceCtx, Value};
+use oxiscript_runtime::caps::asyncop::{OpGauge, OpLimits, OpResult, Ops};
 use oxiscript_runtime::HandleTable;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,6 +23,8 @@ pub const MAX_WRITE_TOTAL: u64 = 256 * 1024 * 1024;
 pub const CREATE_COST: u64 = 4096;
 /// Most grants (directory handles) per run.
 pub const MAX_GRANTS: usize = 16;
+/// Awaitable operations alive at once per instance (running, delivered with an unread result, ...).
+pub const MAX_ASYNC_OPS: usize = 32;
 /// Extra fuel charged per path operation (a few system calls) and per directory entry scanned.
 const OP_FUEL: u64 = 400;
 const ENTRY_FUEL: u64 = 4;
@@ -60,6 +63,7 @@ pub struct FsProvider {
     roots: Vec<Arc<Root>>,
     written: Arc<AtomicU64>,
     warnings: Vec<String>,
+    gauge: Arc<OpGauge>,
 }
 
 impl FsProvider {
@@ -88,7 +92,13 @@ impl FsProvider {
         }
         let warnings = overlaps(grants, &roots);
         let itf = idl::parse(idl::FS_IDL).expect("bundled fs.idl parses").remove(0);
-        Ok(FsProvider { itf, roots, written: Arc::new(AtomicU64::new(0)), warnings })
+        Ok(FsProvider { itf, roots, written: Arc::new(AtomicU64::new(0)), warnings, gauge: Arc::new(OpGauge::default()) })
+    }
+
+    /// Awaitable operations in flight (`oxi run` hands it to `TimerControl::watch`, so its loop pumps
+    /// at once for a completed one).
+    pub fn gauge(&self) -> Arc<OpGauge> {
+        Arc::clone(&self.gauge)
     }
 
     /// Start-up warnings for the operator: a read-only grant that lies inside (or is) a read-write
@@ -128,7 +138,9 @@ impl CapabilityProvider for FsProvider {
     fn instantiate(&self, ctx: &InstanceCtx) -> Box<dyn Capability> {
         let mut handles = HandleTable::new(MAX_GRANTS, ctx.seed);
         let ids: Vec<u32> = (0..self.roots.len()).map(|i| handles.insert(i).expect("room for every grant")).collect();
-        Box::new(FsCap { roots: self.roots.clone(), handles, ids, written: Arc::clone(&self.written), ops: 0, bytes: 0, fuel: 0 })
+        let mut aops = Ops::new(OpLimits { max_ops: MAX_ASYNC_OPS, ..OpLimits::default() }, FsErr::Limit.status(), ctx.seed ^ 0x6f70_6600);
+        aops.set_gauge(Arc::clone(&self.gauge));
+        Box::new(FsCap { roots: self.roots.clone(), handles, ids, written: Arc::clone(&self.written), ops: 0, bytes: 0, fuel: 0, aops })
     }
 }
 
@@ -140,6 +152,9 @@ struct FsCap {
     ops: u32,
     bytes: u64,
     fuel: u64,
+    /// The awaitable calls (`read_begin`, ...): the work is done inside the begin call (a file call is short
+    /// and bounded, 64 KiB), the completion is delivered at the next pump. No metadata is needed.
+    aops: Ops<()>,
 }
 
 fn st(e: FsErr) -> HostError {
@@ -223,8 +238,37 @@ impl Capability for FsCap {
         std::mem::take(&mut self.fuel)
     }
 
+    fn take_events(&mut self, max: usize) -> Vec<CallbackEvent> {
+        self.aops.ready_events(max)
+    }
+
+    fn is_event_valid(&mut self, ev: &CallbackEvent) -> bool {
+        self.aops.commit(ev)
+    }
+
+    fn take_releases(&mut self, max: usize) -> Vec<u32> {
+        self.aops.take_releases(max)
+    }
+
     fn call(&mut self, func: &IdlFn, args: &[Value]) -> Result<Option<Value>, HostError> {
         match func.name.as_str() {
+            n @ ("read_begin" | "read_str_begin" | "write_file_begin" | "append_begin") => self.begin_async(n, args),
+            n @ ("read_take" | "read_str_take") => {
+                // not destructive: the out-buffer protocol may repeat the call; `op_cancel` releases it
+                let h = arg_i32(args, 0)? as u32;
+                let v = self.aops.payload(h)?;
+                match (n, v) {
+                    ("read_take", Value::Bytes(_)) | ("read_str_take", Value::Str(_)) => Ok(Some(v.clone())),
+                    _ => Err(HostError::Denied),
+                }
+            }
+            "op_cancel" => {
+                // the work was done at the begin call: cancelling drops the unread result or the pending
+                // completion, it cannot undo a write (AS-53)
+                self.fuel = self.fuel.saturating_add(OP_FUEL);
+                self.aops.cancel(arg_i32(args, 0)? as u32)?;
+                Ok(None)
+            }
             "root_count" => Ok(Some(Value::I32(self.roots.len() as i32))),
             "root_name" => {
                 let i = arg_i32(args, 0)?;
@@ -308,6 +352,34 @@ impl Capability for FsCap {
                     other => Err(HostError::Trap(format!("fs: unexpected call `{other}`"))),
                 }
             }
+        }
+    }
+}
+
+impl FsCap {
+    /// `*_begin(.., cb)`: the blocking call of the same name with the same arguments, budgets and
+    /// statuses; a failure is the status of the begin call, a success is delivered as `Done` at the next
+    /// pump. `cb` (last argument) is consumed whatever happens.
+    fn begin_async(&mut self, begin: &str, args: &[Value]) -> Result<Option<Value>, HostError> {
+        let cb = u32::try_from(arg_i32(args, args.len().saturating_sub(1))?).unwrap_or(0);
+        let base = begin.strip_suffix("_begin").unwrap_or(begin);
+        let f = IdlFn { name: base.to_string(), params: Vec::new(), ret: IdlRet::Void };
+        let sync_args = &args[..args.len().saturating_sub(1)];
+        // no room: refused before the work is done (a refused begin must not have written anything)
+        if !self.aops.has_room() {
+            return self.aops.refuse_limit(cb);
+        }
+        match self.call(&f, sync_args) {
+            Ok(v) => {
+                let res = match v {
+                    None => OpResult::ok(0),
+                    Some(p @ (Value::Bytes(_) | Value::Str(_))) => OpResult::with_payload(p),
+                    Some(_) => return self.aops.refuse(cb, HostError::Trap("fs: unexpected result of an awaitable call".into())),
+                };
+                let h = self.aops.begin_done(cb, (), res)?;
+                Ok(Some(Value::I32(h as i32)))
+            }
+            Err(e) => self.aops.refuse(cb, e),
         }
     }
 }

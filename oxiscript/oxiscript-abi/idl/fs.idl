@@ -73,4 +73,17 @@ interface Fs "host:fs" @1 {
     fn mkdir(dir: Dir, path: str) -> result<void>;
     // Removes a file, a symlink or an EMPTY directory (never recursive, never the granted directory).
     fn remove(dir: Dir, path: str) -> result<void>;
+
+    // Awaitable forms (stage 8.4a step A4, same `@1`: additive). Same arguments, rules, limits and
+    // statuses as `read`, `read_str`, `write_file` and `append`. The work is done by the host when
+    // the program calls `*_begin` (a file call is short and bounded, 64 KiB at most) and the
+    // completion is delivered at the next turn, never inside the begin call; so a cancel after the
+    // begin cannot undo a write that was already done (the side effects of a cancelled operation
+    // are not rolled back). The bytes or text of `read_async` / `read_str_async` are pulled with
+    // `read_take` / `read_str_take` after the completion (`value` is their length) and are released
+    // by `op_cancel`, which is also how the program drops them early.
+    async fn read(dir: Dir, path: str, offset: i64, len: i32) -> result<bytes>;
+    async fn read_str(dir: Dir, path: str, offset: i64, len: i32) -> result<str>;
+    async fn write_file(dir: Dir, path: str, data: bytes) -> result<void>;
+    async fn append(dir: Dir, path: str, data: bytes) -> result<void>;
 }

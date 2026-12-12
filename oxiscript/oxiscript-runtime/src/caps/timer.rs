@@ -9,6 +9,7 @@
 use crate::capability::{
     CallbackEvent, Capability, CapabilityProvider, HostError, InstanceCtx, Value,
 };
+use crate::caps::asyncop::OpGauge;
 use crate::handle::HandleTable;
 use oxiscript_abi::idl::{self, IdlFn, Interface};
 use std::collections::{HashMap, VecDeque};
@@ -97,7 +98,13 @@ impl TimerClock {
 struct TimerShared {
     next_cap_id: u64,
     deadlines: HashMap<(u64, u32), u64>,
+    /// Other awaitable operations the host loop must keep pumping for (`host:net`, `host:proc`,
+    /// `host:fs` of `oxi run`, A4): see [`TimerControl::watch`].
+    gauges: Vec<Arc<OpGauge>>,
 }
+
+/// How often (ms) the host loop looks at operations that are polled rather than timed (A4).
+pub const OP_POLL_MS: u64 = 2;
 
 /// Read-only inspection handle for host event loops (`drive_virtual_clock` / `oxi run`).
 #[derive(Clone)]
@@ -111,17 +118,42 @@ impl TimerControl {
         self.clock.now_ms()
     }
 
-    pub fn pending_count(&self) -> usize {
-        self.shared.lock().unwrap().deadlines.len()
+    /// Also keep the host loop going while the operations counted by `gauge` are in flight (8.4 A4).
+    /// The loop that drives a runtime with this control (`oxi run`, the playground's timer loop) sleeps
+    /// at most [`OP_POLL_MS`] between pumps while an operation runs and pumps at once when one has
+    /// completed; it stops only when no timer and no operation is left. Idempotent.
+    pub fn watch(&self, gauge: Arc<OpGauge>) {
+        let mut sh = self.shared.lock().unwrap();
+        if !sh.gauges.iter().any(|g| Arc::ptr_eq(g, &gauge)) {
+            sh.gauges.push(gauge);
+        }
     }
 
+    /// Timers armed plus operations in flight (running or completed and not yet delivered).
+    pub fn pending_count(&self) -> usize {
+        let sh = self.shared.lock().unwrap();
+        sh.deadlines.len() + sh.gauges.iter().map(|g| g.running() + g.ready()).sum::<usize>()
+    }
+
+    /// When the loop should look again: the earliest timer, `now` for a completed operation, and
+    /// `now + OP_POLL_MS` while an operation is still running.
     pub fn next_deadline_ms(&self) -> Option<u64> {
-        self.shared.lock().unwrap().deadlines.values().copied().min()
+        let now = self.now_ms();
+        let sh = self.shared.lock().unwrap();
+        let mut next = sh.deadlines.values().copied().min();
+        let mut note = |t: u64| next = Some(next.map_or(t, |n| n.min(t)));
+        if sh.gauges.iter().any(|g| g.ready() > 0) {
+            note(now);
+        } else if sh.gauges.iter().any(|g| g.running() > 0) {
+            note(now.saturating_add(OP_POLL_MS));
+        }
+        next
     }
 
     pub fn has_due(&self) -> bool {
         let now = self.now_ms();
-        self.next_deadline_ms().is_some_and(|d| d <= now)
+        let polled_due = self.shared.lock().unwrap().gauges.iter().any(|g| g.ready() > 0);
+        polled_due || self.shared.lock().unwrap().deadlines.values().copied().min().is_some_and(|d| d <= now)
     }
 }
 
@@ -232,6 +264,19 @@ impl Drop for TimerCap {
 }
 
 impl TimerCap {
+    /// A `sleep_begin` that fails with the limit status: the callback closure it consumed is queued for
+    /// release (bounded: a guest that keeps failing without pumping traps with `QueueFull`).
+    fn refuse_begin(&mut self, closure: u32) -> Result<Option<Value>, HostError> {
+        if self.releases.len() >= self.limits.max_pending_releases {
+            return Err(HostError::QueueFull(format!(
+                "timer: more than {} closures waiting for release",
+                self.limits.max_pending_releases
+            )));
+        }
+        self.releases.push_back(closure);
+        Err(HostError::Status(STATUS_LIMIT))
+    }
+
     fn record_finished(&mut self, handle: u32) {
         if self.finished_ops.contains(&handle) {
             return;
@@ -254,8 +299,9 @@ impl Capability for TimerCap {
                 else {
                     return Err(HostError::Trap("timer.sleep_begin: bad arguments".into()));
                 };
+                // a failed begin still owns the callback closure (abi.md 5.4): release it
                 if self.active_handles.len() >= self.limits.max_pending_ops {
-                    return Err(HostError::Status(STATUS_LIMIT));
+                    return self.refuse_begin(*cb as u32);
                 }
                 let delay = u64::from(*ms as u32);
                 let deadline_ms = self.clock.now_ms().saturating_add(delay);
@@ -268,7 +314,7 @@ impl Capability for TimerCap {
                     closure: *cb as u32,
                 };
                 let Some(handle) = self.ops.insert(entry) else {
-                    return Err(HostError::Status(STATUS_LIMIT));
+                    return self.refuse_begin(*cb as u32);
                 };
                 self.active_handles.push(handle);
                 self.shared
