@@ -37,3 +37,9 @@ Also applied in this round (lead's message, 2026-12-12): the open questions Q-IR
 * Fuel for 8.Direct: segment map with instruction arms instead of a block/edge map.
 * Trap anticipation: guarded by `lo < n`, whole-body hazard freedom, off by default.
 * Plan: kills move to S5; PG-8 in every gate; w2c2 async oracle scoped to one drain.
+
+## Found during the fix (not review findings)
+
+* **`cap I?` must not be `Ty::Opt(Cap)`.** v1's `Ty::is_managed()` is true for every `Opt` (`types.rs`), so an `Opt(Cap)` would be retained, released and counted like a pointer. The nullable cap is now `Ty::Cap { iface, nullable: true }`, unmanaged; `Opt` stays managed-only as in v1; two pure instructions `cap.some` / `cap.unwrap` replace `opt`/`unopt` for caps; `getfield.take` never applies to a cap field (3.2, 3.5, V-TYPE-1, V-OP-TAKE, C-1, C-2, C-5).
+* **No per-block size cap in V-ASYNC-2.** The first fix capped marked blocks at 64 instructions; today's park/resume blocks grow by three instructions per homed value (`park3` of `async_a3_twice.oxir` has 21), so the cap would reject the 300-await test in S6's byte-identical mode. Acyclicity alone already bounds free work between charged blocks; the cap was removed and the reason written into the rule.
+* **`async.new` got its rules**: typing, ownership (managed arguments borrowed, result owned) and effects (V-OP-ASYNCNEW), so the every-variant effect test has an entry from S1.

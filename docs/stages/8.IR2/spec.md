@@ -114,9 +114,11 @@ v2 adds two type forms. Everything else is v1.
 pub enum Ty {
     // ... all v1 variants unchanged ...
     /// A capability handle of one host interface, e.g. `cap host:log@1`. Lowered to i32 at the Wasm boundary.
-    /// Not managed; `cap I?` is its nullable form (0 = null: the host never issues handle 0). No arithmetic, no comparison
-    /// except `eq`/`ne` with another `cap` of the same interface.
-    Cap(String),
+    /// Not managed, never reference counted. `nullable: true` is `cap I?` (0 = null: the host never issues handle 0).
+    /// It is NOT encoded as `Ty::Opt(Cap)`: v1's `Ty::is_managed()` is true for every `Opt`, so an `Opt(Cap)` would be
+    /// retained, released and counted like a pointer. `Ty::Opt` stays "managed references only" as in v1.
+    /// No arithmetic, no comparison except `eq`/`ne` with another `cap` of the same interface.
+    Cap { iface: String, nullable: bool },
     /// Refinement: a value of type `T` that carries facts (section 6). Only the type of an SSA value (an instruction
     /// result or a block parameter); never inside another type, a declaration, a signature or a global (V-TYPE-2).
     /// A subtype of `T` (usable wherever `T` is), erased by every backend. Printed `T!{facts}`.
@@ -165,6 +167,7 @@ v2 keeps every v1 instruction with its v1 semantics (`ir.md` section 3 table). I
 | `refine x {facts}` | `T -> T!{facts}` | No run-time effect. Introduces facts justified by its position, by a construction, or by premises carried in the types of `x` and of the facts' operands (section 6.2); there is no separate premise list. | facts as values (e-SSA, ABCD [L18]) |
 | `assert.fact x {facts}` | `T!{facts} -> ()` | Debug builds only (`#check_facts` module attribute): checks the facts at run time, traps `assert` on failure. Removed by every backend in release builds. | differential fuzzing of the fact machinery |
 | `async.new @f(args)` | `-> ref OxPend_R` | Pre-split form only (5.2): starts the async function `@f` (`#async(R)`) with these arguments and returns its `Pending<R>`. `split_async` replaces it by today's starter code (frame allocation, argument stores, the three closures). | R1-08: callers of an async function need a typed result before the frame exists |
+| `cap.some x`, `cap.unwrap x` | `cap I <-> cap I?` | `cap.some` is a no-op re-typing; `cap.unwrap` traps `null_deref` on 0. Not `opt`/`unopt`, so no RC rule ever sees a cap. | R1-01 follow-up: frame slots and boxed absence for caps |
 | `cap.null` | — | **does not exist** (a non-null `cap` cannot be made from nothing; `null` of type `cap I?` is the only way to write absence): there is no way to make a `cap` out of nothing (rule C-2). Listed so implementers do not add it. | SG-5 |
 
 `Op::Intrinsic`, `Load`, `Store`, `ptr` stay trusted-only exactly as in v1.
@@ -549,7 +552,7 @@ v2 does **not** move metering into the IR. Reasons:
 What v2 adds instead:
 
 * **Fuel-neutral IR.** `refine`, `assert.fact` (release builds), `Place::Alias`, `cap` erase to nothing; `getfield.take` and `setfield.swap` lower to the same operators as their v1 expansions where they replace them; so representation slices keep units identical (PG-1).
-* **`#uncharged(...)` stays a function attribute listing block labels** (as today: `split_async` marks `dispatch`, `bad`, every `resume_k`, the park and re-check blocks of each site, and every `hpre*`/`edge*` loop-entry block [R `async_split.rs`]). v2 checks it **structurally** (V-ASYNC-2): the named blocks belong to an `#async_poll` function, contain at most a fixed number of instructions, and form an **acyclic** subgraph, so every cycle of the CFG contains a charged block. That makes the marking safe to honour later: no loop can run unmetered. Honouring it in the native meter (AS-60's schedule independence on native fuel-on builds) is a cost-table change (units move down), outside this wave; and it would uncharge only the marked blocks' own operators, never the code a `call`/`call_closure` in them runs (the callee's blocks are charged as usual).
+* **`#uncharged(...)` stays a function attribute listing block labels** (as today: `split_async` marks `dispatch`, `bad`, every `resume_k`, the park and re-check blocks of each site, and every `hpre*`/`edge*` loop-entry block [R `async_split.rs`]). v2 checks it **structurally** (V-ASYNC-2): the named blocks belong to an `#async_poll` function and form an **acyclic** subgraph, so every cycle of the CFG contains a charged block. That makes the marking safe to honour later: no loop can run unmetered. Honouring it in the native meter (AS-60's schedule independence on native fuel-on builds) is a cost-table change (units move down), outside this wave; and it would uncharge only the marked blocks' own operators, never the code a `call`/`call_closure` in them runs (the callee's blocks are charged as usual).
 
 ### 7.3 Units for a backend without Wasm (8.Direct)
 
@@ -598,7 +601,7 @@ The v2 verifier keeps every v1 check (`ir.md` section 5) and its guarantees: it 
 | Rule | Check |
 |---|---|
 | V-STRUCT-1..n | all v1 structural checks: unique names, existing symbols, canonical numbering, entry block without parameters, block argument counts and types, `ret` matches results, switch keys fit, constants fit (v1 `ir.md` 5) |
-| V-TYPE-1 (new) | `Ty::Cap(I)`: `I` is `host:<name>@<N>` and names a granted interface when verified with interfaces. `cap I` may be a value, a block parameter, a parameter or result of any function, a struct or closure-env field, an array element (`[cap I]`) and the inner type of `Opt` (`cap I?`, 0 = null). `array.new` with a non-null `cap` element type is rejected (it would zero-fill), exactly as for non-null references today [R `verify.rs` `array.new` check]; arrays of caps are built with `array.empty` + `array.push` |
+| V-TYPE-1 (new) | `Ty::Cap { iface: I, nullable }`: `I` is `host:<name>@<N>` and names a granted interface when verified with interfaces. `cap I` may be a value, a block parameter, a parameter or result of any function, a struct or closure-env field, an array element (`[cap I]`) and nullable (`cap I?` = `nullable: true`, 0 = null; never written as `Opt(cap)`). `array.new` with a non-null `cap` element type is rejected (it would zero-fill), exactly as for non-null references today [R `verify.rs` `array.new` check]; arrays of caps are built with `array.empty` + `array.push` |
 | V-TYPE-2 (new) | `Ty::Refined(T, facts)` appears only as the type of an instruction result or a block parameter (never nested in another type, never in a declaration, global, import, function signature or function-parameter `ValueInfo`); `T` is not itself `Refined`; every fact kind is legal for `T` (integer facts on integers, `InBounds` on `i32`, reference facts on managed types, `Variant` on a union `ref`, `Target` on `fn`); every `ValueId` in a fact is in range (id pre-pass), dominates the value that carries the fact, and has a type fitting the fact (`InBounds` operand `[T]` or `str`, `Distinct` operand managed, comparison operands of the same integer type); `Variant(V)` names a variant of the union; `Target(@f)` names a function matching the `fn` type |
 | V-TYPE-3 (new) | a refined type is accepted wherever its base type is (subtyping by erasure); a base-typed value is accepted where a refined type is required only if it is a constant satisfying every fact (J0) |
 | V-TYPE-4 (new) | type attribute `#leaf` recomputed (no managed field reachable) and must match; `#acyclic` checked as in v1 |
@@ -613,21 +616,22 @@ The v2 verifier keeps every v1 check (`ir.md` section 5) and its guarantees: it 
 
 | Rule | Check |
 |---|---|
-| V-OP-TAKE | `getfield.take T.f o`: `f` is a **nullable** managed field of a struct or closure env (never a union variant field, never a non-null field) |
+| V-OP-TAKE | `getfield.take T.f o`: `f` is a **nullable managed** field of a struct or closure env (never a union variant field, never a non-null field, never a `cap` field: caps are scalars and are read with `getfield`) |
 | V-OP-SWAP | `setfield.swap T.f o, v`: `f` a managed field of a struct or closure env (never a union variant field), `v` has the field type, result has the field type |
 | V-OP-REFINE | `refine x {facts}`: result type is `Refined(base(ty(x)), facts')` where `facts'` is the union of `x`'s own facts and the new ones (the base type is unchanged: a `refine` never changes `T?` into `T`; `unopt` does that); justification rules F-1..F-5 |
 | V-OP-ASSERT | `assert.fact x {facts}`: `x` is a refined value carrying at least those facts; only in modules with `#check_facts` |
+| V-OP-ASYNCNEW (P) | `async.new @f(args)`: `@f` exists and has `#async(R)`; argument count and types match `@f`'s parameters; the result type is `ref OxPend_R` and that type is declared in the module (the lowering declares one `OxPend_R` per result type, as today [R `async_types.rs`]). Ownership: managed arguments are **borrowed** by `async.new` (the starter it stands for retains each one into the frame, matching A-7's `own` parameters of the body); the result is owned (count 1). Effects: ALLOC, TRAP (out of memory), RC, WRITE_HEAP on the new frame, `clobbers` empty (it creates objects, it frees none) |
 | V-OP-HOST (changed) | a call of a host import: the first parameter of the import's signature is `cap I` with `I` the import's module; plus the v1 typed-boundary rules (`host::verify_imports`). The IDL records and enums that the G2 wave adds for typed isolate failures (`IsolateFailed`) lower through `host::import_sig` to the same flat typed boundary; v2 adds nothing for them beyond `cap` on the first parameter |
 
 ### 8.3 Capabilities
 
 | Rule | Check |
 |---|---|
-| C-1 | a value of type `cap I` (or `cap I?`) is defined only as: a function parameter, a block parameter, the result of a `call`/`call_closure` whose signature returns it, `getfield` of a field of that type, `array.get`/`array.pop` of a `[cap I]`, a closure-env capture field, `select` of two caps of the same interface, `opt`/`unopt` of a cap, `null` (only for `cap I?`), or a `refine` of a cap value |
-| C-2 | no instruction produces a `cap` from a non-`cap` operand (no `conv`, `bitcast`, `const`, arithmetic) |
+| C-1 | a value of type `cap I` (or `cap I?`) is defined only as: a function parameter, a block parameter, the result of a `call`/`call_closure` whose signature returns it, `getfield` of a field of that type, `array.get`/`array.pop` of a `[cap I]`, a closure-env capture field, `select` of two caps of the same interface, `cap.some`/`cap.unwrap` (the nullable-cap conversions, below), `null` of type `cap I?`, or a `refine` of a cap value |
+| C-2 | no instruction produces a `cap` from a non-`cap` operand (no `conv`, `bitcast`, `const`, arithmetic). Nullable caps use their own two pure instructions, not `opt`/`unopt` (which stay managed-only): `cap.some x` (`cap I -> cap I?`, no effect) and `cap.unwrap x` (`cap I? -> cap I`, traps `null_deref` on 0); `is_null` accepts `cap I?`; none of them touches a reference count |
 | C-3 | a `cap` value is never an operand of arithmetic, ordering comparison or conversion; `eq`/`ne` only between two caps of the same interface |
 | C-4 | entry points with `cap` parameters (`main`, `@host` exports that receive handles, isolate/capsule entry points, server connection entries) are exactly those the lowering's `needs` checks accept (`OXS-E0400`, `OXS-E0402`), which stay authoritative for the interfaces; with the server wave (G3: isolate entries, `Conn` moved into a connection isolate) a moved connection is a `cap` (or handle) parameter of the entry function, nothing more |
-| C-5 | zero-filled storage never yields a non-null `cap`: (a) a non-null `cap` field must be initialised by `setfield.init` in the allocating block before the object is used, exactly like a non-null managed field (`check_init` [R `verify.rs` `check_init`] is extended from "managed, non-null" to "managed or `cap`, non-null"); (b) a global of `cap` type must be `cap I?`; (c) `array.new` of non-null `cap` elements is rejected (V-TYPE-1). Async frame slots holding caps are typed `cap I?` (5.3) |
+| C-5 | zero-filled storage never yields a non-null `cap`: (a) a non-null `cap` field must be initialised by `setfield.init` in the allocating block before the object is used, exactly like a non-null managed field (`check_init` [R `verify.rs` `check_init`] is extended from "managed, non-null" to "managed or `cap`, non-null"); (b) a global of `cap` type must be `cap I?`; (c) `array.new` of non-null `cap` elements is rejected (V-TYPE-1). Async frame slots holding caps are typed `cap I?` (5.3); `Ty::Cap { nullable: true }` is unmanaged (`is_managed()` false), so `check_init`, the RC model and `take` never apply to it |
 
 ### 8.4 Ownership (O)
 
@@ -653,7 +657,7 @@ The v2 verifier keeps every v1 check (`ir.md` section 5) and its guarantees: it 
 | A-6 (P, O) | at `cancelled` all owned counts are 0 (O-1 applied to cancel paths) |
 | A-7 (P) | every managed parameter of a `#async` function is `own` |
 | V-ASYNC-1 (S) | no `await`, `cancelled`, `async.new` or `#async(R)` attribute remains; `#async_poll` functions have the signature `(ref AF_f) -> i32` |
-| V-ASYNC-2 (S) | `#uncharged(...)` is a function attribute only on `#async_poll` functions; every label it names exists; each named block has at most 64 instructions; the subgraph of named blocks is **acyclic** (every CFG cycle contains an unnamed, charged block). This is a structural check, not a comparison with a list the module itself provides, so a wrong attribute can make at most a bounded number of operators per charged block free and can never create an unmetered loop |
+| V-ASYNC-2 (S) | `#uncharged(...)` is a function attribute only on `#async_poll` functions; every label it names exists; the subgraph of named blocks is **acyclic** (every CFG cycle contains an unnamed, charged block). This is a structural check, not a comparison with a list the module itself provides. Acyclicity alone bounds the damage of a wrong attribute: between two charged blocks at most the operators of one acyclic chain of marked blocks run free, a static amount bounded by the function's size, and every loop still pays at least its charged block. No per-block size cap: today's park and resume blocks grow with the number of homed values (three instructions per value; `park3` of `async_a3_twice.oxir` already has 21 [R]), so a cap would reject the 300-await test in mode `compat` |
 
 ### 8.6 Facts
 
