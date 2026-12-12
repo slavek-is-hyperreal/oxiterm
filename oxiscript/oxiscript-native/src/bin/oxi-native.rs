@@ -8,7 +8,8 @@
 //! ```
 //! `emit-c` writes the C sources (w2c2 output, glue, driver) and stops: for a target with its own C compiler (scripts/boards/esp32s3).
 //! It honours `--fuel-mode` like `build`: `off` (default) emits uninstrumented C (an instrumented `.wasm` is verified and
-//! stripped first) with `oxi_fuel_enabled = 0`; `on` verifies the meter's counters and emits metered C with
+//! stripped first) with `oxi_fuel_enabled = 0`; `on` instruments a `.wasm` that carries no counters (since 0.0.76 `oxi build`
+//! emits none), verifies the meter's counters and emits metered C with
 //! `oxi_fuel_enabled = 1`, and the embedding firmware must then set the budget through `oxi_glue_budget_ptr` before each call
 //! (the budget starts at 0, so a firmware that never sets it traps `out_of_fuel` at once: fail-closed). Before writing, the
 //! files a previous `emit-c` left in DIR (`oxi.wasm`, `oxi.h`, `oxi.c`, `oxi_glue.c`, w2c2's `*.sNNNNNNNNNN.c`, `oxihost.*`) are removed, so a changed `--split` never
@@ -32,7 +33,17 @@ fn load(path: &str, instrument_fuel: bool) -> Result<Vec<u8>, String> {
         )
         .map_err(|e| format!("{path}: compile failed:\n{e}"))
     } else {
-        std::fs::read(path).map_err(|e| format!("{path}: {e}"))
+        let wasm = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+        if instrument_fuel {
+            // REL76-02: since 0.0.76 `oxi build` emits no meter, so a `.wasm` without any of the three
+            // counters is instrumented here for `--fuel-mode on` (the meter holds for any valid module);
+            // a module with partial or forged counters is left as it is and refused by `meter::verify`.
+            let info = oxiscript_native::inspect::inspect(&wasm).map_err(|e| format!("{path}: {e}"))?;
+            if !(info.exports_budget || info.exports_depth || info.exports_unlimited) {
+                return oxiscript_wasm::meter::instrument(&wasm).map_err(|e| format!("{path}: fuel instrumentation failed: {e}"));
+            }
+        }
+        Ok(wasm)
     }
 }
 

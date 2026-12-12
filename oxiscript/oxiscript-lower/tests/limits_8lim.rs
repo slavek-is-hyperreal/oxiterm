@@ -74,13 +74,13 @@ fn a_linked_rust_crate_cannot_add_a_request() {
 #[test]
 fn module_budget_warns_in_notes_without_blocking_and_is_not_in_manifest() {
     use oxiscript_lower::compile_source_with_notes;
-    // Linked rust:regex + runtime exceeds 1 MiB, stays well under 8 MiB.
-    let src_over = "import { isMatch } from \"rust:regex\";\n@limits(module: 1)\nexport function main(): void { const b = isMatch(\"a\", \"a\"); }\n";
+    // Linked rust:image + full Bridge + runtime exceeds 1 MiB uninstrumented, stays well under 8 MiB.
+    let src_over = "import { DynImage } from \"rust:image\";\n@limits(module: 1)\nexport function main(): void {\n  const r = DynImage.fromRgba(1u32, 1u32, [0u8, 0u8, 0u8, 255u8]);\n  switch (r.kind) { case \"ok\": r.value.deinit(); case \"err\": {} }\n}\n";
     let (wasm, notes) = compile_source_with_notes(
         src_over,
         &interfaces(),
         &Options {
-            rust: oxiscript_check::RustPolicy::allow(["regex"]),
+            rust: oxiscript_check::RustPolicy::allow(["image"]),
             ..Options::default()
         },
     )
@@ -89,15 +89,106 @@ fn module_budget_warns_in_notes_without_blocking_and_is_not_in_manifest() {
     assert_eq!(manifest_of(&wasm).limits, None, "module budget must not enter oxi.manifest");
     assert!(notes.iter().any(|n| n.code == "OXS-W0432"), "{notes:?}");
 
-    let src_under = "import { isMatch } from \"rust:regex\";\n@limits(module: 8)\nexport function main(): void { const b = isMatch(\"a\", \"a\"); }\n";
+    let src_under = "import { DynImage } from \"rust:image\";\n@limits(module: 8)\nexport function main(): void {\n  const r = DynImage.fromRgba(1u32, 1u32, [0u8, 0u8, 0u8, 255u8]);\n  switch (r.kind) { case \"ok\": r.value.deinit(); case \"err\": {} }\n}\n";
     let (_, notes_ok) = compile_source_with_notes(
         src_under,
         &interfaces(),
         &Options {
-            rust: oxiscript_check::RustPolicy::allow(["regex"]),
+            rust: oxiscript_check::RustPolicy::allow(["image"]),
             ..Options::default()
         },
     )
     .expect("compiles");
     assert!(!notes_ok.iter().any(|n| n.code == "OXS-W0432"), "{notes_ok:?}");
+}
+
+#[test]
+fn default_options_omit_meter_exports_and_wasmi_enforces_fuel() {
+    use oxiscript_runtime::{Error, Grants, Host, Limits, TrapCause, Value};
+
+    assert!(!Options::default().instrument_fuel);
+
+    let src = r"
+@host export function work(n: i32): i32 {
+  let total: i32 = 0;
+  for (let i = 0; i < n; i++) {
+    total += 1;
+  }
+  return total;
+}
+@host export function spin(): void {
+  while (true) {}
+}
+export function main(): void {}
+";
+    let default_wasm = compile_source(
+        src,
+        &interfaces(),
+        &Options { opt_level: 0, ..Options::default() },
+    )
+    .unwrap();
+    let metered_wasm = compile_source(
+        src,
+        &interfaces(),
+        &Options { opt_level: 0, instrument_fuel: true, ..Options::default() },
+    )
+    .unwrap();
+
+    // Default interpreter module has no in-module D-48 meter exports.
+    assert!(oxiscript_wasm::meter::verify(&default_wasm).is_err());
+    let default_wat = wasmprinter::print_bytes(&default_wasm).unwrap();
+    for name in [
+        oxiscript_abi::exports::BUDGET,
+        oxiscript_abi::exports::DEPTH,
+        oxiscript_abi::exports::UNLIMITED,
+    ] {
+        assert!(
+            !default_wat.contains(&format!("(export \"{name}\"")),
+            "default interpreter module must not export `{name}`"
+        );
+    }
+
+    // Explicit metered module has all three exports and verifies cleanly.
+    oxiscript_wasm::meter::verify(&metered_wasm).expect("instrument_fuel: true must verify");
+    let metered_wat = wasmprinter::print_bytes(&metered_wasm).unwrap();
+    for name in [
+        oxiscript_abi::exports::BUDGET,
+        oxiscript_abi::exports::DEPTH,
+        oxiscript_abi::exports::UNLIMITED,
+    ] {
+        assert!(
+            metered_wat.contains(&format!("(export \"{name}\"")),
+            "instrument_fuel: true must export `{name}`"
+        );
+    }
+
+    let host = Host::new(Limits { fuel_per_call: 500_000, ..Limits::default() });
+    let mut rt = host.instantiate(&default_wasm, Grants::all()).unwrap();
+    let res = rt.call_export("work", &[Value::I32(1000)]).unwrap();
+    assert_eq!(res, vec![Value::I32(1000)]);
+    let wasmi_fuel = rt.last_fuel_used();
+    // 0.0.70 baseline for 1000 empty loop iterations at opt 0 (`abi.md` 3.1.1: ~49 fuel/iter).
+    assert!(
+        (48_000..=51_000).contains(&wasmi_fuel),
+        "expected ~49k wasmi fuel matching 0.0.70, got {wasmi_fuel}"
+    );
+
+    let mut rt_m = host.instantiate(&metered_wasm, Grants::all()).unwrap();
+    assert_eq!(rt_m.call_export("work", &[Value::I32(1000)]).unwrap(), vec![Value::I32(1000)]);
+    assert!(rt_m.last_fuel_used() > 0);
+
+    // Infinite loop traps OXS-E0420 under wasmi fuel.
+    let err = rt.call_export("spin", &[]).unwrap_err();
+    match err {
+        Error::Trap(t) => {
+            assert_eq!(t.cause, TrapCause::OutOfFuel);
+            assert_eq!(t.code(), "OXS-E0420");
+            assert!(
+                (499_900..=500_000).contains(&t.fuel_used),
+                "unexpected wasmi fuel_used={} on trap",
+                t.fuel_used
+            );
+        }
+        other => panic!("expected OXS-E0420 OutOfFuel, got {other:?}"),
+    }
 }

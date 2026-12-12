@@ -46,8 +46,10 @@ pub struct Options {
     /// that also carries `@limits` on `main` is refused (`OXS-E0431`): one place per program.
     pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
     /// Instrument the compiled Wasm module with in-module D-48 fuel and depth accounting (`oxi_budget`,
-    /// `oxi_depth`). Default `true` (required for `wasmi`, playground, page scripts, and `fuel: on`
-    /// native builds); `oxi-native` sets `false` when building in default `fuel: off` mode.
+    /// `oxi_depth`, `oxi_unlimited`). Default `false` (`wasmi` interpreter hosts — `oxi run`,
+    /// `oxi test`, playground, OxiUI page scripts, and embedders — count fuel directly in `wasmi`
+    /// without in-module metering overhead); `oxi-native --fuel-mode on` / `BuildOptions::hosting()`
+    /// and D-48 parity tests set `true`.
     pub instrument_fuel: bool,
 }
 
@@ -65,7 +67,7 @@ impl Default for Options {
             inline_rust_unavailable_reason: None,
             custom_runtime: None,
             limits: None,
-            instrument_fuel: true,
+            instrument_fuel: false,
         }
     }
 }

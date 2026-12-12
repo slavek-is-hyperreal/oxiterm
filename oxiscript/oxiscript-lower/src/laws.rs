@@ -364,6 +364,7 @@ pub fn compile_laws_program(
         debug_runtime: opts.debug_runtime,
         opt: opts.opt_level,
         rust_crates: oxiscript_check::rust_crates_allowed(src, &opts.rust),
+        instrument_fuel: opts.instrument_fuel,
         custom_runtime: opts.custom_runtime.clone(),
         ..oxiscript_wasm::CompileOptions::default()
     };
