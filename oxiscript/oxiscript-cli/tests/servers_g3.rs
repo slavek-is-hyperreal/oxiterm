@@ -134,3 +134,210 @@ fn entry_declarations_are_checked() {
         assert_eq!(o.status.code(), Some(0), "{c}");
     }
 }
+
+// ------------------------------------------------------------------------------- a connection moved into a child
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+/// Connects (retrying while the server starts), sends `msg`, reads the answer until the server closes.
+fn talk(port: u16, msg: &[u8]) -> Vec<u8> {
+    let t0 = Instant::now();
+    let mut s = loop {
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(s) => break s,
+            Err(e) => {
+                assert!(t0.elapsed() < Duration::from_secs(30), "no server on {port}: {e}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    };
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    s.write_all(msg).unwrap();
+    let mut got = Vec::new();
+    let _ = s.read_to_end(&mut got);
+    got
+}
+
+fn spawn_run(dir: &Path, file: &str, extra: &[String]) -> std::process::Child {
+    Command::new(env!("CARGO_BIN_EXE_oxi"))
+        .args(["run", file])
+        .args(extra)
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+fn finish(c: std::process::Child) -> Output {
+    c.wait_with_output().unwrap()
+}
+
+/// Accepts one connection, parks it with `detach`, and starts a supervised isolate that echoes it.
+const MOVE_ONE: &str = r#"import { Log } from "host:log";
+import { Iso } from "host:iso";
+import { Net } from "host:net";
+
+async function echoOnce(log: Log, net: Net): Result<i32, i32> {
+  const conn = net.adopted()?;
+  log.write(2, `child grants: connect ${net.connect_count()} listen ${net.listen_count()}`);
+  const n = await net.recv_async(conn, 4096, 5000)?;
+  const data = net.chunk(conn)?;
+  await net.write_async(conn, data, 5000)?;
+  net.close(conn)?;
+  return Ok(n);
+}
+
+@isolate_entry
+export async function echo(log: Log, net: Net): void {
+  const r = await echoOnce(log, net);
+  switch (r.kind) {
+    case "ok":
+      log.write(2, `echoed ${r.value} bytes`);
+    case "err":
+      log.write(4, `echo failed ${r.error}`);
+  }
+}
+
+async function accept(log: Log, iso: Iso, net: Net): Result<i32, i32> {
+  const l = net.listen(0)?;
+  log.write(2, "listening");
+  const conn = await net.accept_async(l, 20000)?;
+  const e = iso.entry("echo")?;
+  const t = net.detach(conn)?;
+  // the parent lost the connection: using the old handle is denied
+  const again = net.write(conn, "x".bytes(), 100);
+  switch (again.kind) {
+    case "ok":
+      log.write(4, "the parent still has the connection");
+    case "err":
+      log.write(2, `parent write after detach: ${again.error}`);
+  }
+  await iso.start_conn_supervised_async(e, t)?;
+  net.close_listener(l)?;
+  return Ok(0);
+}
+
+export async function main(log: Log, iso: Iso, net: Net): void {
+  const r = await accept(log, iso, net);
+  switch (r.kind) {
+    case "ok":
+      log.write(2, "server done");
+    case "err":
+      log.write(4, `server failed ${r.error}`);
+  }
+}
+"#;
+
+#[test]
+fn a_connection_moves_into_a_supervised_child_that_echoes_it() {
+    for sched in ["det", "par:2"] {
+        let d = tmp("move");
+        std::fs::write(d.join("main.oxs"), MOVE_ONE).unwrap();
+        let c = oxi(&["check", "main.oxs"], &d);
+        assert_eq!(c.status.code(), Some(0), "{}", all(&c));
+        let port = free_port();
+        let run = spawn_run(&d, "main.oxs", &[format!("--allow-listen=127.0.0.1:{port}"), "--sched".into(), sched.into(), "-v".into()]);
+        let got = talk(port, b"hello child");
+        assert_eq!(got, b"hello child", "{sched}");
+        let o = finish(run);
+        let t = all(&o);
+        assert_eq!(o.status.code(), Some(0), "{sched}: {t}");
+        assert!(out(&o).contains("child grants: connect 0 listen 0"), "{sched}: {t}");
+        assert!(out(&o).contains("echoed 11 bytes"), "{sched}: {t}");
+        assert!(out(&o).contains("server done"), "{sched}: {t}");
+        // the parent's own handle is gone: Denied (2), not a write on someone else's socket
+        assert!(out(&o).contains("parent write after detach: 2"), "{sched}: {t}");
+        // the child is supervised and shows in the counters
+        assert!(err(&o).contains("echo supervised: ok"), "{sched}: {t}");
+    }
+}
+
+/// Tickets: a made-up ticket fails the start (16, the child never ran), `discard` closes the connection (the client
+/// sees the end of the stream), a ticket is single-use, and a second `detach` of the same handle is denied.
+const TICKETS: &str = r#"import { Log } from "host:log";
+import { Iso } from "host:iso";
+import { Net } from "host:net";
+
+@isolate_entry
+export function noop(log: Log): void {
+  log.write(4, "the child must not run");
+}
+
+async function go(log: Log, iso: Iso, net: Net): Result<i32, i32> {
+  const l = net.listen(0)?;
+  log.write(2, "listening");
+  const conn = await net.accept_async(l, 20000)?;
+  const e = iso.entry("noop")?;
+  // a ticket nobody parked
+  const bad = await iso.start_conn_supervised_async(e, 123456);
+  switch (bad.kind) {
+    case "ok":
+      log.write(4, "a made-up ticket started a child");
+    case "err":
+      log.write(2, `made-up ticket: ${bad.error & 255}`);
+  }
+  const t = net.detach(conn)?;
+  const twice = net.detach(conn);
+  switch (twice.kind) {
+    case "ok":
+      log.write(4, "detached twice");
+    case "err":
+      log.write(2, `second detach: ${twice.error}`);
+  }
+  net.discard(t)?;
+  const again = net.discard(t);
+  switch (again.kind) {
+    case "ok":
+      log.write(4, "discarded twice");
+    case "err":
+      log.write(2, `second discard: ${again.error}`);
+  }
+  const used = await iso.start_conn_supervised_async(e, t);
+  switch (used.kind) {
+    case "ok":
+      log.write(4, "a discarded ticket started a child");
+    case "err":
+      log.write(2, `discarded ticket: ${used.error & 255}`);
+  }
+  net.close_listener(l)?;
+  return Ok(0);
+}
+
+export async function main(log: Log, iso: Iso, net: Net): void {
+  const r = await go(log, iso, net);
+  switch (r.kind) {
+    case "ok":
+      log.write(2, "tickets done");
+    case "err":
+      log.write(4, `failed ${r.error}`);
+  }
+}
+"#;
+
+#[test]
+fn tickets_are_single_use_unguessable_and_discard_closes_the_connection() {
+    let d = tmp("tickets");
+    std::fs::write(d.join("main.oxs"), TICKETS).unwrap();
+    let port = free_port();
+    let run = spawn_run(&d, "main.oxs", &[format!("--allow-listen=127.0.0.1:{port}")]);
+    // the connection is discarded by the server: we read the end of the stream, nothing else
+    let got = talk(port, b"x");
+    assert!(got.is_empty(), "{got:?}");
+    let o = finish(run);
+    let t = all(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    for want in ["made-up ticket: 16", "second detach: 2", "second discard: 2", "discarded ticket: 16", "tickets done"] {
+        assert!(out(&o).contains(want), "missing `{want}`: {t}");
+    }
+    assert!(!out(&o).contains("must not run"), "{t}");
+}

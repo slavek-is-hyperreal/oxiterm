@@ -517,6 +517,8 @@ pub struct Network {
     started: std::time::Instant,
     /// Isolates that never started: `(meta index, error text)`.
     start_failures: Mutex<Vec<(usize, String)>>,
+    /// The providers of the root isolate: what a handle moved into a child (`start_conn_supervised`) is claimed from.
+    root_providers: Vec<Arc<dyn CapabilityProvider>>,
 }
 
 impl Network {
@@ -566,8 +568,9 @@ impl Network {
             wall_limit: cfg.wall_limit,
             started: std::time::Instant::now(),
             start_failures: Mutex::new(Vec::new()),
+            root_providers: root.providers.clone(),
         };
-        let rt = net.build_runtime(&root, 0, &IsoPath::root(), &[], false)?;
+        let rt = net.build_runtime(&root, 0, &IsoPath::root(), &[], false, None)?;
         net.slots.write().expect("slots").push(Arc::new(Slot {
             meta: 0,
             finished: AtomicBool::new(false),
@@ -589,7 +592,7 @@ impl Network {
         Ok(net)
     }
 
-    fn build_runtime(&self, def: &EntryDef, meta: usize, path: &IsoPath, binds: &[(usize, i32)], child: bool) -> Result<Runtime, Error> {
+    fn build_runtime(&self, def: &EntryDef, meta: usize, path: &IsoPath, binds: &[(usize, i32)], child: bool, moved: Option<&Arc<dyn CapabilityProvider>>) -> Result<Runtime, Error> {
         let host = Host::with_options(def.limits.clone(), self.host_options.clone());
         let tx_chan = binds.iter().find(|b| b.1 == 0).map(|b| b.0);
         let rx_chan = binds.iter().find(|b| b.1 == 1).map(|b| b.0);
@@ -602,6 +605,8 @@ impl Network {
                 "host:tx@1" => Some(Arc::new(TxProvider::new(Arc::clone(&self.shared), path.clone(), tx_chan))),
                 "host:rx@1" => Some(Arc::new(RxProvider::new(Arc::clone(&self.shared), rx_chan))),
                 "host:iso@1" if def.grant_iso => Some(Arc::new(IsoProvider::new(Arc::clone(&self.shared), meta))),
+                // what the parent moved into this child replaces the entry's own provider of that interface
+                _ if moved.is_some_and(|m| m.interface().import_module() == key) => moved.cloned(),
                 _ => def
                     .providers
                     .iter()
@@ -665,7 +670,12 @@ impl Network {
                 st.isolates[req.meta].state = IsoState::Running;
                 (st.isolates[req.meta].path.clone(), def)
             };
-            match self.build_runtime(def, req.meta, &path, &req.binds, true) {
+            // A handle moved into the child is claimed here, once: a ticket nobody parked fails the start.
+            let moved = match req.moved {
+                None => Ok(None),
+                Some(t) => self.root_providers.iter().find_map(|p| p.claim_moved(t)).map(Some).ok_or_else(|| Error::BadCall("the handle to move into the isolate was not parked (or was already taken)".to_string())),
+            };
+            match moved.and_then(|m| self.build_runtime(def, req.meta, &path, &req.binds, true, m.as_ref())) {
                 Ok(rt) => {
                     self.slots.write().expect("slots").push(Arc::new(Slot {
                         meta: req.meta,

@@ -131,6 +131,14 @@ pub trait CapabilityProvider: Send + Sync {
     fn release_namespace(&self, ns: &str) {
         let _ = ns;
     }
+    /// A handle value moved into a child isolate (stage 8.4, D-64): `ticket` is what a call of this capability
+    /// parked for the move (`host:net` `detach`). Answers the provider the child gets for this interface, which
+    /// holds exactly the moved value and nothing else; `None` when this provider parked no such ticket. A
+    /// ticket is claimed at most once.
+    fn claim_moved(&self, ticket: i32) -> Option<std::sync::Arc<dyn CapabilityProvider>> {
+        let _ = ticket;
+        None
+    }
 }
 
 /// What a provider learns about the instance it serves.
