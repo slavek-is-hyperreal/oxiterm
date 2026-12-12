@@ -14,6 +14,8 @@ Owner decisions D-63 (1), D-64 (servers, first part). Code: `oxiscript-runtime/s
 
 ## 2. D-63 kill switch
 
+> **Superseded in part by G2 (`isolate-failed-g2.md`):** a supervised failure is now `Err(IsolateFailed { .. })` with `Done` carrying `status` = reason and `value` = id; the status packing (`reason + 256 * id`), `std/supervise.failureOf` and `reasonName` described below are gone.
+
 When an isolate stops by itself (trap, out of fuel, out of memory, time limit; not a cancel) and was not started supervised, the whole network stops: `StopReason::IsolateFailed`, code `OXS-E0889`, `Outcome::root` is `Err(reason)`, and the report text names the isolate path, its name and the reason (first line of the engine's message), with no fuel or time numbers.
 
 * Where it is decided: `Network::finish_slot` records the failure (before the isolate's capabilities drop) and sets `kill_requested`. The executors look at it, like `root_finished`, **at the end of a round**, never in the middle: `DetExecutor` used to return in the middle of a round when the root finished, a parallel round cannot do that reproducibly, so both now finish the round first. That is also the answer to "rounds must not let isolates take an extra turn after the root finished": under every executor each unfinished slot takes exactly one turn in the round in which the root finishes (test `no_executor_gives_an_isolate_an_extra_turn_after_the_root_finished`, which counts `IsolateSummary::turns`).

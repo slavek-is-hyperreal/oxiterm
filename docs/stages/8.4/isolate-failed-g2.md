@@ -57,16 +57,18 @@ Criterion for every open detail (D-63): convenient and predictable for LLMs and 
 * `oxiscript-abi` (`idl.rs`): record / enum / error parsing, the bundled `iso.idl` record, every refusal of a bad record.
 * `oxiscript-check/tests/async_f3.rs`: a program reads and switches on the failure (exhaustive switch), the plain starts keep `i32`, `?` between the two error types is `OXS-E0104` both ways, the record names are imports (not ambient), a non-exhaustive switch and a write to a field are refused. The old test that did `await iso.start_supervised_async(..)?` into `Result<_, i32>` now matches on the result (its error type changed on purpose).
 * `oxiscript-runtime/tests/iso.rs`, `iso_parallel.rs`: exact `status` (the reason alone) and `value` (the id) under Det (round robin and 24 shuffled orders) and Par 1/2/4; every pull (path, name, message, log) is repeatable, an unknown id is `Denied`, `failure_log` is `Denied` until `NetLimits::failure_log` is set. The two assertions that expected `reason + 256 * id` changed: they now assert `status` and `value` separately (stronger, not weaker).
-* `oxiscript-cli/src/isorun_tests.rs`: a program **compiled from `.oxs`** (with the `oxi.isolates` section added by the test) starts a trapping child, a child that returns and a missing entry under Det, Par(1) and Par(4) and sees `trapped|0.0|boom|<message>|0|<log path>`, `ok 6` and `refused|||-1|none`, identical in all three.
+* `oxiscript-lower/tests/errrec_g2.rs`: the lowered record against a scripted `host:iso`: failure with pulls (message longer than the first 64-byte buffer, so the retry runs), success, a start the host refuses (`Refused`), an unknown failure id (all pulls `Denied`); debug and release runtime, `live objects == 0` at the end (no leak of the record, strings or `Err`).
+* `oxiscript-cli/src/isorun_tests.rs`: a program **compiled from `.oxs`** (with the `oxi.isolates` section added by the test) starts a trapping child, a child that returns and a missing entry under Det, Par(1) and Par(4) and sees `trapped|0.0|boom|<message>|0|<log path>`, `ok 6` and `refused||||-1|none`, identical in all three.
 * `oxiscript-cli/tests/iso_f3.rs::std_supervise_decides_and_runs`: the policy without `failureOf`.
 
 ## Risky spots for the BAD ACTOR round
 
 * `errrec.rs`: ownership of the strings (`str_const` + `retain` on the empty branch, owned results joined through block parameters) and of the `Select` operands; the join blocks sit inside `host_finish_inner`, which `async_split` later cuts at parks (no park is emitted in them).
 * The catch-all rule ("a status that is not a named member is the last member and nothing is pulled") is an IDL convention a future record must follow; `validate_records` checks only that there is exactly one `status` enum field with at least two members.
-* Checker defs for IDL records use `DefKind::Struct` with `Ast::None`, `module = importing module`; anything that assumes a struct def has source (derive, `implements`, laws) never sees one because the type cannot be constructed by a program (no object literal is accepted for a read-only host record? untested: see open points).
+* Checker defs for IDL records use `DefKind::Struct` with `Ast::None`, `module = importing module`; anything that assumes a struct def has source (derive, `implements`, laws) must cope with one (see the object-literal probe under the open points).
+* Ownership in `errrec.rs` is checked by the leak test in `errrec_g2.rs` (live == 0), not by reasoning alone.
 
 ## Open points for the owner
 
-* Should a program be able to build an `IsolateFailed` itself (a test double, or to pass a failure up as its own error type)? Today the struct is declared by the IDL with read-only fields; an object literal `{ id: 0, ... }` of it is not tested and may or may not be accepted.
+* A program can build an `IsolateFailed` itself with an object literal (test `a_program_can_build_a_failure_record_itself...`): useful for test doubles and for passing a failure up; the fields are read-only afterwards. Say if it should be refused.
 * Should `report` be per failure instead of per run (a choice log of the run as it was at the failure)? The runtime only names the path; the file is written when the run ends, so at the time the program reads `report` the file does not exist yet.

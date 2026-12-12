@@ -1,4 +1,4 @@
-#![allow(clippy::too_many_lines)]
+#![allow(clippy::too_many_lines, clippy::needless_raw_string_hashes)]
 //! F3 (8.4): the channel and isolate operations are `async fn` members of the IDL, so `OxiScript` code can
 //! `await` a send, a receive and an isolate start (`send_async`, `recv_async`, `start_async`,
 //! `start2_async`, `start_supervised_async`); the expanded `*_begin` / `recv_take` / `op_cancel` names are
@@ -286,4 +286,16 @@ function f(tx: Tx, iso: Iso): Result<i32, i32> {
   return Ok(0);
 }
 "#);
+}
+
+#[test]
+fn a_program_can_build_a_failure_record_itself_for_a_test_double_or_to_pass_it_up() {
+    // The record is an ordinary struct to the checker: an object literal of it is accepted.
+    ok(&format!(
+        r#"{FAIL_IMPORTS}
+function fake(): IsolateFailed {{
+  return {{ id: 0, path: "", name: "", reason: FailureReason.Trapped, message: "", report: null }};
+}}
+"#
+    ));
 }

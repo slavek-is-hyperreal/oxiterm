@@ -953,9 +953,12 @@ fn parse_enum(p: &mut P) -> Result<IdlEnum, IdlError> {
         let m = p.ident()?;
         if p.eat_sym("=") {
             match p.bump() {
-                Tok::Int(n) if n <= i32::MAX as u64 => next = n as i64,
+                Tok::Int(n) if i32::try_from(n).is_ok() => next = i64::from(i32::try_from(n).unwrap_or(0)),
                 t => return p.err(format!("expected an enum value (0 to 2147483647), found {}", show(&t))),
             }
+        }
+        if next > i64::from(i32::MAX) {
+            return p.err(format!("enum {name}: the value of `{m}` is above 2147483647"));
         }
         if members.iter().any(|(n, v)| *n == m || i64::from(*v) == next) {
             return p.err(format!("enum {name}: the member `{m}` or its value {next} is already used"));
@@ -1547,6 +1550,7 @@ interface Q "host:q" @1 {
         assert!(err(with("record R { w: Nope = status; }", "")).contains("must be `i32`, `str`, `str?` or an enum"));
         assert!(err(with("enum Why { C }", "")).contains("at least two members"));
         assert!(err(with("enum Z { C = 1, D = 1 }", "")).contains("already used"));
+        assert!(err(with("enum Z { C = 2147483647, D }", "")).contains("above 2147483647"));
         assert!(err(with("record Why { w: Why = status; }", "")).contains("duplicate type name"));
     }
 }
