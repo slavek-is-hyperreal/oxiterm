@@ -36,6 +36,7 @@ fn compile(src: &str, opt: u8) -> Vec<u8> {
         &oxiscript_native_host::provided_interfaces(),
         &oxiscript_lower::Options {
             opt_level: opt,
+            instrument_fuel: true,
             ..oxiscript_lower::Options::default()
         },
     )
@@ -693,6 +694,8 @@ fn d50_build_options_defaults_and_fuel_on_refuses_uninstrumented() {
     assert!(!BuildOptions::legacy_o2().fuel);
     assert!(BuildOptions::hosting().fuel);
     assert!(BuildOptions::hosting().checks);
+    assert!(!oxiscript_lower::Options::default().instrument_fuel);
+    assert!(!oxiscript_wasm::CompileOptions::default().instrument_fuel);
 
     let dir = std::env::temp_dir().join(format!("oxi-d50-opts-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

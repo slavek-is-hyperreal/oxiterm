@@ -54,6 +54,7 @@ fn check_native_vs_ref(label: &str, src: &str, debug: bool, opt_level: u8, scrip
     let opts = oxiscript_lower::Options {
         opt_level,
         debug_runtime: debug,
+        instrument_fuel: true,
         ..oxiscript_lower::Options::default()
     };
     let wasm = oxiscript_lower::compile_source(

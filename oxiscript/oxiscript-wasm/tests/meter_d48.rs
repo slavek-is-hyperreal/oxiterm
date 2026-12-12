@@ -40,6 +40,79 @@ fn cost_table_has_version_and_deterministic_block_costs() {
     assert!(c >= 4);
 }
 
+fn build_metered(ir: &oxiscript_ir::Module) -> Vec<u8> {
+    compile(
+        ir,
+        &CompileOptions {
+            instrument_fuel: true,
+            ..opts()
+        },
+    )
+    .unwrap_or_else(|e| panic!("metered compile failed: {e}"))
+}
+
+#[test]
+fn default_compile_options_omit_meter_exports_and_wasmi_stops_spin_e0420() {
+    assert!(!CompileOptions::default().instrument_fuel);
+    let ir = parse_module(
+        r#"oxiir 1
+module "spin_default"
+export func @spin() -> void {
+e:
+  br e()
+}
+export func @work(%n: i32) -> i32 {
+e:
+  %z: i32 = const 0
+  %one: i32 = const 1
+  br l(%z, %z)
+l(%i: i32, %acc: i32):
+  %done: bool = ge %i, %n
+  br_if %done, exit(%acc), body(%i, %acc)
+body(%i2: i32, %acc2: i32):
+  %acc3: i32 = add %acc2, %i2
+  %i3: i32 = add %i2, %one
+  br l(%i3, %acc3)
+exit(%out: i32):
+  ret %out
+}
+"#,
+    )
+    .unwrap();
+    let wasm = build(&ir);
+    for p in Parser::new(0).parse_all(&wasm) {
+        if let Payload::ExportSection(r) = p.unwrap() {
+            for e in r {
+                let name = e.unwrap().name;
+                assert!(
+                    name != oxiscript_abi::exports::BUDGET
+                        && name != oxiscript_abi::exports::DEPTH
+                        && name != oxiscript_abi::exports::UNLIMITED,
+                    "default module must not export `{name}`"
+                );
+            }
+        }
+    }
+    let h = Host::with_options(
+        Limits {
+            fuel_per_call: 500,
+            ..Limits::default()
+        },
+        test_host_options(),
+    );
+    let mut rt = instantiate(&h, &wasm);
+    assert_eq!(rt.call_export("work", &[Value::I32(5)]).unwrap(), vec![Value::I32(10)]);
+    assert!(rt.last_fuel_used() > 0 && rt.last_fuel_used() <= 500);
+    let err = rt.call_export("spin", &[]).unwrap_err();
+    match err {
+        Error::Trap(t) => {
+            assert_eq!(t.cause, TrapCause::OutOfFuel);
+            assert_eq!(t.code(), "OXS-E0420");
+        }
+        other => panic!("expected OXS-E0420 OutOfFuel trap, got {other:?}"),
+    }
+}
+
 #[test]
 fn compiled_module_exports_mutable_i64_oxi_budget_and_traps_e0420() {
     let ir = parse_module(
@@ -67,7 +140,7 @@ exit(%out: i32):
 "#,
     )
     .unwrap();
-    let wasm = build(&ir);
+    let wasm = build_metered(&ir);
 
     // Check `oxi_budget` mutable i64 export exists in the binary.
     let mut saw_budget = false;
@@ -284,7 +357,7 @@ exit(%out: i32):
 "#,
     )
     .unwrap();
-    let wasm = build(&ir);
+    let wasm = build_metered(&ir);
     oxiscript_wasm::meter::verify(&wasm).expect("compiled module verifies");
     let raw = compile(&ir, &CompileOptions { instrument_fuel: false, ..opts() }).unwrap();
     assert!(oxiscript_wasm::meter::verify(&raw).is_err(), "uninstrumented module accepted");
@@ -321,7 +394,7 @@ exit(%out: i32):
 "#,
     )
     .unwrap();
-    let wasm = build(&ir);
+    let wasm = build_metered(&ir);
 
     let mut saw_unlimited = false;
     for p in Parser::new(0).parse_all(&wasm) {

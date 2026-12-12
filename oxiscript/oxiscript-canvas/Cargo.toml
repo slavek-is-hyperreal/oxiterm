@@ -1,6 +1,6 @@
 [package]
 name = "oxiscript-canvas"
-version = "0.0.75"
+version = "0.0.76"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Deterministic software 2D rasteriser behind host:canvas@1 (OxiScript stage 8.Draw): integer-only, bundled bitmap font, per-frame budgets, half-block downsampling."

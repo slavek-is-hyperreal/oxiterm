@@ -44,7 +44,15 @@ fn opts(cache: &Path) -> BuildOptions {
 }
 
 fn compile(src: &str) -> Vec<u8> {
-    oxiscript_lower::compile_source(src, &oxiscript_native_host::provided_interfaces(), &oxiscript_lower::Options::default()).unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"))
+    oxiscript_lower::compile_source(
+        src,
+        &oxiscript_native_host::provided_interfaces(),
+        &oxiscript_lower::Options {
+            instrument_fuel: true,
+            ..oxiscript_lower::Options::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"))
 }
 
 /// A built executable in its own cache directory, removed when the value is dropped.

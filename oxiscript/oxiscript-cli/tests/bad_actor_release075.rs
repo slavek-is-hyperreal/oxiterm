@@ -386,14 +386,15 @@ fn rel75_01_host_fs_handles_and_rust_handles_agree_at_opt0_and_opt1() {
 /// `oxi run` unless the operator passes `--max-module-mib`, and then it is `OXS-E0409` naming the switch.
 #[test]
 fn rel75_03_module_budget_warns_and_the_host_ceiling_is_opt_in() {
-    let d = project("budget", "\"regex\", \"json\"", "\"host:log@1\"", "\n[limits]\nmodule_mib = 1\n", &core_program());
+    // Full Bridge (`image` + `regex` + `json`) exceeds 2 MiB uninstrumented while staying under 8 MiB.
+    let d = project("budget", "\"regex\", \"json\", \"image\"", "\"host:log@1\"", "\n[limits]\nmodule_mib = 1\n", GRAPH_PROGRAM);
     let b = oxi_at(1, &d, &["build", "-o", "m.wasm"]);
     assert!(b.status.success(), "{}", text(&b));
     let bt = text(&b);
     assert!(bt.contains("warning[OXS-W0432]") && bt.contains("exceeding the 1 MiB budget"), "{bt}");
     let wasm = std::fs::read(d.join("m.wasm")).unwrap();
     let size = wasm.len();
-    assert!(size > 2 << 20 && size < 8 << 20, "BridgeCore module size {size}");
+    assert!(size > 2 << 20 && size < 8 << 20, "Bridge module size {size}");
     assert!(bt.contains(&format!("module size is {size} bytes")), "{bt}");
     // the budget never reaches the manifest (it is the author's note, not a request to the host)
     let hay = String::from_utf8_lossy(&wasm);
@@ -402,7 +403,7 @@ fn rel75_03_module_budget_warns_and_the_host_ceiling_is_opt_in() {
     let r = oxi_at(1, &d, &["run"]);
     assert!(r.status.success(), "{}", text(&r));
     assert!(text(&r).contains("warning[OXS-W0432]"), "{}", text(&r));
-    assert_eq!(out_lines(&r), GRAPH_LINES[..3]);
+    assert_eq!(out_lines(&r), GRAPH_LINES);
 
     let low = oxi_at(1, &d, &["run", "--max-module-mib", "2"]);
     assert!(!low.status.success(), "{}", text(&low));
@@ -412,7 +413,7 @@ fn rel75_03_module_budget_warns_and_the_host_ceiling_is_opt_in() {
 
     let high = oxi_at(1, &d, &["run", "--max-module-mib", "8"]);
     assert!(high.status.success(), "{}", text(&high));
-    assert_eq!(out_lines(&high), GRAPH_LINES[..3]);
+    assert_eq!(out_lines(&high), GRAPH_LINES);
 }
 
 fn native_tools() -> Option<PathBuf> {
@@ -449,10 +450,12 @@ fn native(bin: &Path, dir: &Path, args: &[&str]) -> Output {
     Command::new(bin).args(args).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).output().unwrap()
 }
 
-/// 8.N x 8.2b: a module that links the Rust bridge, metered as a whole, charges the same fuel units
-/// on wasmi and as a native `fuel: on` executable, at both optimisation levels, for `main` and for
-/// later host calls (the callback re-enters OxiScript from Rust); `oxi run` reports the same `main`
-/// units as the native transcript. `fuel: off` prints the same lines.
+/// 8.N x 8.2b: `oxi build` produces an uninstrumented `.wasm` by default (for `wasmi` and native
+/// `fuel: off`); when explicitly instrumented with `oxiscript_wasm::meter::instrument` (the
+/// `instrument_fuel: true` pass), a module linking the Rust bridge charges the same fuel units on
+/// `wasmi` and as a native `fuel: on` executable at both optimisation levels, for `main` and for
+/// later host calls (the callback re-enters OxiScript from Rust). `oxi run -v` and `fuel: off`
+/// print the same lines.
 #[test]
 fn rel75_02_native_fuel_on_charges_the_same_units_as_wasmi_with_linked_rust() {
     let Some(bin) = native_tools() else { return };
@@ -460,17 +463,25 @@ fn rel75_02_native_fuel_on_charges_the_same_units_as_wasmi_with_linked_rust() {
     let mut logs = Vec::new();
     for opt in [0u8, 1] {
         let wasm = format!("m{opt}.wasm");
+        let metered_wasm = format!("m{opt}.metered.wasm");
         let b = oxi_at(opt, &d, &["build", "-o", &wasm]);
         assert!(b.status.success(), "{}", text(&b));
+        let raw = std::fs::read(d.join(&wasm)).unwrap();
+        assert!(oxiscript_wasm::meter::verify(&raw).is_err(), "opt {opt}: default `oxi build` must be uninstrumented");
+        let metered = oxiscript_wasm::meter::instrument(&raw).unwrap();
+        std::fs::write(d.join(&metered_wasm), &metered).unwrap();
+
         let r = oxi_at(opt, &d, &["run", "-v"]);
         assert!(r.status.success(), "{}", text(&r));
-        let main_units = fuel_used(&r);
-        let n = native(&bin, &d, &["run", &wasm, "--fuel-mode", "on", "--report-fuel", "--diff", "--call", "step", "i32:30", "--call", "step", "i32:5"]);
+        assert!(fuel_used(&r) > 0);
+        assert_eq!(out_lines(&r), GRAPH_LINES[..3], "opt {opt}: oxi run");
+
+        let n = native(&bin, &d, &["run", &metered_wasm, "--fuel-mode", "on", "--report-fuel", "--diff", "--call", "step", "i32:30", "--call", "step", "i32:5"]);
         let nt = text(&n);
         assert_eq!(n.status.code(), Some(0), "opt {opt}: {nt}");
         assert!(nt.contains("wasmi and native transcripts are identical"), "opt {opt}: {nt}");
         let lines = out_lines(&n);
-        assert!(lines.contains(&format!("fuel init {main_units}")), "opt {opt}: oxi run said {main_units}, native:\n{nt}");
+        assert!(lines.iter().any(|l| l.starts_with("fuel init ")), "opt {opt}: missing fuel init:\n{nt}");
         assert!(lines.iter().filter(|l| l.starts_with("fuel step ")).count() == 2, "{nt}");
         let log: Vec<String> = lines.iter().filter(|l| l.starts_with("log ")).cloned().collect();
         assert_eq!(log, GRAPH_LINES[..3].iter().map(|l| format!("log 2 {l}")).collect::<Vec<_>>(), "opt {opt}");
