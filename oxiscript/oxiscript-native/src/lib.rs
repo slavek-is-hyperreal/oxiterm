@@ -19,5 +19,5 @@ pub mod inspect;
 pub mod run;
 pub mod tool;
 
-pub use run::{compare, run_native, run_reference, Arg, Call, NativeRun, Script};
+pub use run::{compare, forward_signal, run_native, run_reference, Arg, Call, NativeRun, Script};
 pub use tool::{build_exe, BuildOptions, NativeExe, Toolchain};

@@ -175,6 +175,10 @@ static void install_signals(long timeout_ms) {
     sigaddset(&unblock, SIGSEGV);
     sigaddset(&unblock, SIGBUS);
     sigprocmask(SIG_UNBLOCK, &unblock, NULL);
+    /* an ignored signal also survives exec (a launcher started as a background job ignores SIGINT): the front end
+     * that forwards Ctrl-C / `kill` to this process (oxi-native, T9) must be able to end it */
+    signal(SIGINT, SIG_DFL);
+    signal(SIGTERM, SIG_DFL);
     clamp_stack();
     ss.ss_sp = altstack;
     ss.ss_size = sizeof altstack;
@@ -811,11 +815,49 @@ static int bench_mode(int argc, char** argv) {
     return 0;
 }
 
-int main(int argc, char** argv) {
+/* BA-2b2r2-08: the guest runs on a thread whose stack is sized for the deepest legal recursion: 512 frames of the
+ * largest frame the loader admits (OXS-E0434), times a safety factor for the C compiler (glue.rs emits the figure
+ * from the ABI constants). The main thread's stack is whatever `ulimit -s` says, which neither promised that nor
+ * could be raised after startup. Everything of the driver runs on this one thread: the Rust host's thread-locals,
+ * the longjmp of a trap, the alternate signal stack and the stack bounds of the fault handler are all per thread. */
+extern const unsigned long oxi_guest_stack_bytes;
+extern const unsigned long oxi_guest_guard_bytes;
+
+typedef struct { int argc; char** argv; int rc; } MainArgs;
+
+static int driver_main(int argc, char** argv) {
     if (argc >= 2 && strcmp(argv[1], "run") == 0) return run_mode(argc, argv);
     if (argc >= 2 && strcmp(argv[1], "bench") == 0) return bench_mode(argc, argv);
     fputs("usage: <exe> run [--max-pages N] [--timeout-ms N] [--call NAME [TY:VAL ...]]... [--deinit]\n"
           "       <exe> bench [--max-pages N] [--timeout-ms N] [--fuel-mode on|off] EXPORT N WARMUP ITERS MIN_ITER_MS\n",
           stderr);
+    return 2;
+}
+
+static void* driver_thread(void* p) {
+    MainArgs* m = (MainArgs*)p;
+    m->rc = driver_main(m->argc, m->argv);
+    return NULL;
+}
+
+int main(int argc, char** argv) {
+    MainArgs m;
+    pthread_attr_t a;
+    pthread_t t;
+    m.argc = argc;
+    m.argv = argv;
+    m.rc = 2;
+    if (pthread_attr_init(&a) == 0) {
+        if (pthread_attr_setstacksize(&a, (size_t)oxi_guest_stack_bytes) == 0 &&
+            pthread_attr_setguardsize(&a, (size_t)oxi_guest_guard_bytes) == 0 &&
+            pthread_create(&t, &a, driver_thread, &m) == 0) {
+            pthread_attr_destroy(&a);
+            pthread_join(t, NULL);
+            return m.rc;
+        }
+        pthread_attr_destroy(&a);
+    }
+    /* no thread (address space or a limit): refuse rather than run on a stack nobody sized */
+    fputs("oxinative: cannot create the guest thread with a " "stack of the size this module needs\n", stderr);
     return 2;
 }
