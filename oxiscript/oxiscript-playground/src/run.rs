@@ -255,6 +255,8 @@ pub fn run_wasm_canvas(wasm: &[u8], fuel: u64, max_target: Target, frames: u32, 
 
 /// [`run_wasm_canvas`] under a full [`RunConfig`] (limits policy, notices).
 pub fn run_wasm_cfg_canvas(wasm: &[u8], cfg: &RunConfig, frames: u32, size: (u32, u32)) -> (RunReport, CanvasHandle) {
+    // the total wall bound starts before `main` runs (`--wall-limit`, D-63)
+    let wall_deadline = cfg.wall_total_micros.map(|u| std::time::Instant::now() + std::time::Duration::from_micros(u.max(1)));
     let (w, h) = oxiscript_canvas::clamp_size(size.0, size.1);
     let canvas = CanvasHandle::new(w, h).expect("clamped size is valid");
     let mut sess = match CanvasSession::start_cfg(wasm, cfg, canvas.clone()) {
@@ -269,10 +271,37 @@ pub fn run_wasm_cfg_canvas(wasm: &[u8], cfg: &RunConfig, frames: u32, size: (u32
     if let Some(ctrl) = &cfg.timer_control {
         let wall_cap_ms = cfg.wall_micros.map_or(60_000, |u| (u / 1000).max(1));
         let run_budget = std::time::Duration::from_millis(wall_cap_ms);
-        let wall_deadline = cfg.wall_total_micros.map(|u| std::time::Instant::now() + std::time::Duration::from_micros(u.max(1)));
         sess.drive_timers(ctrl, run_budget, wall_deadline);
     }
     (sess.finish(), canvas)
+}
+
+/// Guest fuel (pump and tick together) up to which a loop turn that delivered and released nothing is
+/// "idle": an empty tick enters the guest for a few instructions, that is still waiting.
+const IDLE_TURN_FUEL: u64 = 100_000;
+
+/// The run-time account of the timer / operation loop (D-63, "waiting is not running"): a turn that did
+/// nothing but wait (no delivery, no release, no due timer, almost no fuel) is charged to `waited` WHOLE,
+/// sleep and bookkeeping together, so a server parked for ever never uses up the run-time budget.
+struct RunClock {
+    started: std::time::Instant,
+    waited: std::time::Duration,
+    budget: std::time::Duration,
+}
+
+impl RunClock {
+    fn new(budget: std::time::Duration) -> RunClock {
+        RunClock { started: std::time::Instant::now(), waited: std::time::Duration::ZERO, budget }
+    }
+    fn idle_turn(&mut self, turn: std::time::Duration) {
+        self.waited += turn;
+    }
+    fn exhausted_at(&self, elapsed: std::time::Duration) -> bool {
+        elapsed.saturating_sub(self.waited) >= self.budget
+    }
+    fn exhausted(&self) -> bool {
+        self.exhausted_at(self.started.elapsed())
+    }
 }
 
 /// A running program with a canvas: `main` has run, frames are delivered one `step` at a time.
@@ -380,11 +409,18 @@ impl CanvasSession {
     /// operation (accept, recv, proc run, sleep), so a server parked in `accept_async` is not killed.
     /// `wall_deadline` (`--wall-limit`, off by default) is the separate hard bound on total time.
     fn drive_timers(&mut self, ctrl: &oxiscript_runtime::caps::timer::TimerControl, run_budget: std::time::Duration, wall_deadline: Option<std::time::Instant>) {
-        let mut slept = std::time::Duration::ZERO;
-        let started = std::time::Instant::now();
+        let mut clock = RunClock::new(run_budget);
         while self.stop.is_none() {
-            let run_used = started.elapsed().saturating_sub(slept);
-            if run_used >= run_budget {
+            let turn_start = std::time::Instant::now();
+            if wall_deadline.is_some_and(|d| turn_start >= d) {
+                self.stop = Some(StopReason {
+                    reason: "time_limit",
+                    code: "OXS-E0424".into(),
+                    detail: "total wall time limit (--wall-limit) reached".into(),
+                });
+                break;
+            }
+            if clock.exhausted() {
                 self.stop = Some(StopReason {
                     reason: "time_limit",
                     code: "OXS-E0424".into(),
@@ -395,10 +431,12 @@ impl CanvasSession {
             let Some(rt) = self.rt.as_mut() else { break };
             match rt.pump() {
                 Ok(st) => {
-                    self.fuel_used = self.fuel_used.saturating_add(rt.last_fuel_used());
+                    let mut turn_fuel = rt.last_fuel_used();
+                    self.fuel_used = self.fuel_used.saturating_add(turn_fuel);
                     let now = ctrl.now_ms();
                     match rt.tick(i64::try_from(now).unwrap_or(i64::MAX)) {
                         Ok(next_tick) => {
+                            turn_fuel = turn_fuel.saturating_add(rt.last_fuel_used());
                             self.fuel_used = self.fuel_used.saturating_add(rt.last_fuel_used());
                             let tick_ready_now = next_tick >= 0 && (next_tick as u64) <= now;
                             if st.released > 0 || st.delivered > 0 || tick_ready_now || ctrl.has_due() {
@@ -431,7 +469,9 @@ impl CanvasSession {
                                     }
                                     if !dur.is_zero() {
                                         std::thread::sleep(dur);
-                                        slept += now_inst.elapsed();
+                                    }
+                                    if turn_fuel <= IDLE_TURN_FUEL {
+                                        clock.idle_turn(turn_start.elapsed());
                                     }
                                 }
                             }
@@ -646,4 +686,23 @@ pub fn canvas_pixels() -> Vec<u8> {
 /// Ends the session (the page also kills the worker).
 pub fn canvas_stop() {
     SESSION.with(|s| *s.borrow_mut() = None);
+}
+
+#[cfg(test)]
+mod run_clock_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn idle_turns_never_use_up_the_run_budget_but_busy_time_does() {
+        let mut c = RunClock::new(Duration::from_secs(60));
+        // an hour of idle turns (sleep plus bookkeeping, charged whole) is not running
+        for _ in 0..36_000 {
+            c.idle_turn(Duration::from_millis(100));
+        }
+        assert!(!c.exhausted_at(Duration::from_secs(3600)));
+        // 61 s of work on top of the waiting is running
+        assert!(c.exhausted_at(Duration::from_secs(3600 + 61)));
+        assert!(!c.exhausted_at(Duration::from_secs(3600 + 59)));
+    }
 }

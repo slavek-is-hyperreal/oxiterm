@@ -168,7 +168,7 @@ fn a_failed_begin_releases_its_closure() {
 }
 
 #[test]
-fn deinit_with_an_operation_in_flight_is_leak_free() {
+fn deinit_after_the_guest_cancelled_its_operation_is_leak_free() {
     // Teardown with an operation in flight: the host cannot call into the guest to drop the closure it
     // holds, so the guest's scheduler cancels every live operation at its own teardown (`oxi_sched_deinit`
     // -> `op_cancel`, see `oxiscript-wasm/tests/async_a1.rs`); this hand-written module has no scheduler,
