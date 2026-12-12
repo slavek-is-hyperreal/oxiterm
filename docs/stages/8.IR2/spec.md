@@ -702,7 +702,8 @@ Inst       = ... | Result "=" "getfield.take" FieldRef Val
                  | Result "=" "setfield.swap" FieldRef Val "," Val
                  | Result "=" "refine" Val "{" Fact { "," Fact } "}"
                  | "assert.fact" Val "{" Fact { "," Fact } "}"
-                 | Result "=" "async.new" "@"name "(" [ Val { "," Val } ] ")" ;
+                 | Result "=" "async.new" "@"name "(" [ Val { "," Val } ] ")"
+                 | Result "=" ( "cap.some" | "cap.unwrap" ) Val ;
 Terminator = ... | "await" INT "[" [ Val { "," Val } ] "]" "," "resume" Target "," "cancel" Target
                  | "cancelled" ;
 Func attrs = ... | "#async(" Ty ")" | "#form(presplit)" ;  (* module attribute #form(presplit|split), default split *)
