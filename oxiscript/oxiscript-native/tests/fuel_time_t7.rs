@@ -6,6 +6,7 @@
 
 use oxiscript_native::{build_exe, run_native, Arg, BuildOptions, Call, Script, Toolchain};
 use std::path::PathBuf;
+use std::fmt::Write as _;
 use std::time::Instant;
 
 fn source(id: &str) -> String {
@@ -45,7 +46,7 @@ fn t7_time() {
                 })
                 .collect();
             t.sort_by(f64::total_cmp);
-            row += &format!(" fuel_{label}={:.3}s", t[2]);
+            let _ = write!(row, " fuel_{label}={:.3}s", t[2]);
         }
         println!("{row}");
     }
