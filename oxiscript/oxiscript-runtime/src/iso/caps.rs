@@ -556,13 +556,20 @@ struct ChildOp {
 const MAX_FAILURES: usize = 64;
 /// Most isolate records (alive and finished) of one network.
 const MAX_ISOLATE_RECORDS: usize = 100_000;
-/// Failure ids are 20 bits (they travel in the status above the 8 bits of the reason).
+/// Failure ids are the child's number under its parent, kept to 20 bits (`value` of the completion is an
+/// `i32`; the id used to share the status with the reason, which it no longer does).
 const FAILURE_ID_MASK: u32 = 0xF_FFFF;
 
 struct FailureRecord {
     id: u32,
     isolate: String,
+    name: String,
+    /// The engine's message, first line ("" if none).
+    message: String,
+    /// One line naming the isolate, the reason and the message.
     report: String,
+    /// Where the choice log of the run is saved (Q4), if the embedder said so.
+    log: Option<String>,
 }
 
 struct IsoCap {
@@ -742,12 +749,20 @@ impl Capability for IsoCap {
                 );
                 self.start(entry, &[], 0, cb as u32, true, Some(ticket))
             }
-            "failure_isolate" | "failure_report" => {
+            "failure_isolate" | "failure_name" | "failure_message" | "failure_log" | "failure_report" => {
+                // repeatable: the record stays until 64 newer failures pushed it out
                 let id = arg_i32(args, 0, "iso.failure")? as u32;
                 let Some(f) = self.failures.iter().find(|f| f.id == id) else {
                     return Err(HostError::Denied);
                 };
-                Ok(Some(Value::Str(if func.name == "failure_isolate" { f.isolate.clone() } else { f.report.clone() })))
+                let s = match func.name.as_str() {
+                    "failure_isolate" => f.isolate.clone(),
+                    "failure_name" => f.name.clone(),
+                    "failure_message" => f.message.clone(),
+                    "failure_log" => f.log.clone().ok_or(HostError::Denied)?,
+                    _ => f.report.clone(),
+                };
+                Ok(Some(Value::Str(s)))
             }
             "start2_begin" => {
                 let (entry, chan, end, chan2, end2, arg, cb) = (
@@ -795,30 +810,35 @@ impl Capability for IsoCap {
             if op.inflight {
                 continue;
             }
-            if let IsoState::Done { mut status, mut value } = st.isolates[op.meta].state {
+            if let IsoState::Done { status, mut value } = st.isolates[op.meta].state {
                 if status != 0 && op.supervised {
-                    // The parent's `Err(IsolateFailed { isolate, reason, report })`: the reason is the low
-                    // 8 bits of the status, the other two are pulled with `failure_isolate` /
-                    // `failure_report` by the id, which is in `value` AND in the status above the reason
-                    // (the lowering of `await` keeps only the status of an `Err`). The id is the child's
-                    // number under this parent, not a count of deliveries: what the parent sees must not
-                    // depend on the order in which the schedule delivered the completions. Child 0 has
-                    // a status that is exactly the reason.
+                    // The parent's `Err(IsolateFailed { .. })`: the `Done` carries the reason as `status` and the
+                    // failure id as `value`; the lowering of `await` makes the record and pulls the strings by the
+                    // id (`failure_isolate`, `failure_name`, `failure_message`, `failure_log`). The id is the
+                    // child's number under this parent, not a count of deliveries: what the parent sees must not
+                    // depend on the order in which the schedule delivered the completions.
                     let m = &st.isolates[op.meta];
                     let reason = IsolateError::from_status(status).map_or("stopped", IsolateError::name);
+                    let message = m.detail.as_deref().and_then(|d| d.lines().next()).unwrap_or("").to_string();
                     let mut report = if m.name.is_empty() { format!("isolate #{} stopped ({reason})", m.path) } else { format!("isolate #{} ({}) stopped ({reason})", m.path, m.name) };
-                    if let Some(d) = m.detail.as_deref().and_then(|d| d.lines().next()) {
+                    if !message.is_empty() {
                         report.push_str(": ");
-                        report.push_str(d);
+                        report.push_str(&message);
                     }
                     let id = op.ordinal & FAILURE_ID_MASK;
                     self.failures.retain(|f| f.id != id);
                     if self.failures.len() >= MAX_FAILURES {
                         self.failures.pop_front();
                     }
-                    self.failures.push_back(FailureRecord { id, isolate: m.path.to_string(), report });
+                    self.failures.push_back(FailureRecord {
+                        id,
+                        isolate: m.path.to_string(),
+                        name: m.name.clone(),
+                        message,
+                        report,
+                        log: self.shared.cfg.failure_log.clone(),
+                    });
                     value = id as i32;
-                    status |= value << 8;
                 }
                 out.push(done_event(op.closure, Completion { op: h, status, value }));
                 inflight.push(h);

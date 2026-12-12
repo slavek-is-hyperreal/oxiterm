@@ -15,7 +15,7 @@ use crate::runcmd::{emit, Sink, EXIT_TRAP};
 use oxiscript_abi::sanitize::{sanitize_log, sanitize_terminal};
 use oxiscript_playground::run::{network_parts, report_lines, RunConfig};
 use oxiscript_runtime::iso::{
-    isolate_entry_names, ChoiceLog, DetExecutor, EntryDef, Executor, IsolateSummary, Network, NetworkConfig, Outcome, SchedOrder, StopReason, SystemExternal,
+    isolate_entry_names, ChoiceLog, DetExecutor, EntryDef, Executor, IsolateError, IsolateSummary, NetLimits, Network, NetworkConfig, Outcome, SchedOrder, StopReason, SystemExternal,
 };
 use oxiscript_runtime::iso_parallel::ParExecutor;
 use std::path::PathBuf;
@@ -54,6 +54,9 @@ pub struct NetArgs {
     pub sched: Sched,
     pub replay: Option<PathBuf>,
     pub choice_log_out: Option<PathBuf>,
+    /// Where the choice log is saved when an isolate failed and `--choice-log` named no file (Q4); `None` saves
+    /// nothing. It is also the `report` of an `IsolateFailed` a program sees (the file is written when the run ends).
+    pub save_on_failure: Option<PathBuf>,
     /// `[runtime] choice_log` of `oxi.toml` (`None` = default, on).
     pub choice_log: Option<bool>,
     pub time_limit_secs: u64,
@@ -130,7 +133,11 @@ pub fn collect(wasm: &[u8], cfg: &RunConfig, a: &NetArgs) -> Collected {
         grant_iso: true,
         providers: parts.root_providers.clone(),
     };
+    // Q4: the choice log of a run in which an isolate failed is saved automatically and its path reported
+    // (`IsolateFailed.report`, and a note below); nothing is saved if the log is switched off
+    let failure_log: Option<PathBuf> = if a.choice_log.unwrap_or(true) { a.choice_log_out.clone().or_else(|| a.save_on_failure.clone()) } else { None };
     let net_cfg = NetworkConfig {
+        limits: NetLimits { failure_log: failure_log.as_ref().map(|p| p.display().to_string()), ..NetLimits::default() },
         entries,
         choice_log: a.choice_log.unwrap_or(true),
         replay,
@@ -160,6 +167,13 @@ pub fn collect(wasm: &[u8], cfg: &RunConfig, a: &NetArgs) -> Collected {
         }
     }
     let mut err: Vec<String> = outcome.notes.iter().map(|n| format!("note: {}", sanitize_terminal(n))).collect();
+    let someone_failed = !matches!(outcome.stop, StopReason::Completed) || outcome.isolates.iter().any(|i| matches!(i.result, Err(e) if e != IsolateError::Cancelled));
+    if let (Some(p), true) = (&failure_log, someone_failed && a.choice_log_out.is_none()) {
+        match crate::project::write_atomic_bytes(p, outcome.choice_log.to_text().as_bytes(), true) {
+            Ok(()) => err.push(format!("note: an isolate failed: the choice log was saved to {} (replay it with `--replay`)", sanitize_terminal(&p.display().to_string()))),
+            Err(e) => err.push(format!("note: an isolate failed, but the choice log could not be saved to {}: {}", sanitize_terminal(&p.display().to_string()), sanitize_terminal(&e))),
+        }
+    }
     let (code, lines) = render(&outcome, a);
     err.extend(lines);
     Collected { code, log, dropped, err, outcome: Some(outcome) }

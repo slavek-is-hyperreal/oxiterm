@@ -212,6 +212,8 @@ pub struct HostAsync {
     pub begin: String,
     /// The ABI pull function of a `str`/`bytes` result (`read_take`).
     pub take: Option<String>,
+    /// The error record of `result<T, Record>` (G2); `None` = the `i32` status.
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug)]

@@ -713,6 +713,39 @@ impl<'a> Checker<'a> {
             self.aliases.insert(d, ft);
             callbacks.push((c.name.clone(), ft));
         }
+        // `enum` / `record` declarations (G2): an enum is a closed `i32` enum, a record a struct the program
+        // can read and switch on; both are importable by name like a handle.
+        let enum_decls: Vec<_> = self.host_idl[idx].enums.clone();
+        for e in &enum_decls {
+            let d = self.new_def(&e.name, DefKind::Enum, sp, nid, true, vec![], Some(hd), Ast::None);
+            self.defs[d.0 as usize].sig = Sig::Done;
+            self.host_defs.insert(format!("{module}#{}", e.name), d);
+            let members = e.members.iter().map(|(n, v)| (n.clone(), i128::from(*v))).collect();
+            self.enums.insert(d, EnumSig { repr: NumTy::I32, members });
+        }
+        let record_decls: Vec<_> = self.host_idl[idx].records.clone();
+        for r in &record_decls {
+            let d = self.new_def(&r.name, DefKind::Struct, sp, nid, true, vec![], Some(hd), Ast::None);
+            self.defs[d.0 as usize].sig = Sig::Done;
+            self.host_defs.insert(format!("{module}#{}", r.name), d);
+            let mut fields = Vec::new();
+            for f in &r.fields {
+                let ty = match &f.ty {
+                    oxiscript_abi::idl::IdlFieldTy::I32 => num(NumTy::I32),
+                    oxiscript_abi::idl::IdlFieldTy::Str => STR,
+                    oxiscript_abi::idl::IdlFieldTy::OptStr => self.tys.nullable(STR),
+                    oxiscript_abi::idl::IdlFieldTy::Enum(en) => match self.host_defs.get(&format!("{module}#{en}")).copied() {
+                        Some(ed) => self.tys.adt(ed, &[]),
+                        None => ERROR,
+                    },
+                };
+                fields.push(FieldInfo { name: f.name.clone(), ty, readonly: true, private: false, is_static: false, has_init: false, span: sp });
+            }
+            self.records.insert(
+                d,
+                RecordSig { is_class: false, fields, methods: vec![], ctor: None, implements: vec![], wants_eq: false, derived_eq: false, derived_hash: false, discr: None },
+            );
+        }
         let result = self.result_def();
         let mut fns = Vec::new();
         let iface = &self.host_idl[idx];
@@ -743,16 +776,24 @@ impl<'a> Checker<'a> {
             let ps: Vec<Ty> = a.params.iter().map(|p| self.idl_ty(&p.ty, &module)).collect();
             let IdlRet::Result(t) = &a.ret else { continue };
             let ok = t.as_ref().map_or(VOID, |t| self.idl_ty(t, &module));
+            // the error is the `i32` status, or the record the IDL names (`result<T, Record>`)
+            let err_ty = match &a.error {
+                Some(rn) => match self.host_defs.get(&format!("{module}#{rn}")).copied() {
+                    Some(rd) => self.tys.adt(rd, &[]),
+                    None => ERROR,
+                },
+                None => I32,
+            };
             let r = match result {
                 Some(rd) => {
-                    let res = self.tys.adt(rd, &[ok, I32]);
+                    let res = self.tys.adt(rd, &[ok, err_ty]);
                     self.pending_of(res)
                 }
                 None => ERROR,
             };
             let ft = self.tys.func(&ps, r);
             let member = a.member_name();
-            asyncs.push(HostAsync { member: member.clone(), index: fns.len() as u32, begin: a.begin.clone(), take: a.take.clone() });
+            asyncs.push(HostAsync { member: member.clone(), index: fns.len() as u32, begin: a.begin.clone(), take: a.take.clone(), error: a.error.clone() });
             fns.push((member, ft));
             hidden.push(a.begin.clone());
             hidden.extend(a.take.clone());

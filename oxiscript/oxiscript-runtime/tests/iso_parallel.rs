@@ -39,6 +39,9 @@ const ISO_IMPORTS: &str = r#"
 (import "host:iso@1" "start_supervised_begin" (func $starts (param i32 i32 i32 i32 i32 i32) (result i32 i32)))
 (import "host:iso@1" "failure_isolate" (func $f_isolate (param i32 i32 i32 i32) (result i32 i32)))
 (import "host:iso@1" "failure_report" (func $f_report (param i32 i32 i32 i32) (result i32 i32)))
+(import "host:iso@1" "failure_name" (func $f_name (param i32 i32 i32 i32) (result i32 i32)))
+(import "host:iso@1" "failure_message" (func $f_msg (param i32 i32 i32 i32) (result i32 i32)))
+(import "host:iso@1" "failure_log" (func $f_log (param i32 i32 i32 i32) (result i32 i32)))
 (import "host:iso@1" "op_cancel" (func $iso_cancel (param i32 i32) (result i32)))
 "#;
 
@@ -206,6 +209,12 @@ fn root(init: &str, result: &str) -> Vec<u8> {
 (global $s1 (mut i32) (i32.const 0))
 (global $f_rep (mut i32) (i32.const -1))
 (global $f_iso (mut i32) (i32.const -1))
+(global $f_iso2 (mut i32) (i32.const -1))
+(global $f_nam (mut i32) (i32.const -1))
+(global $f_msgl (mut i32) (i32.const -1))
+(global $f_logs (mut i32) (i32.const -1))
+(global $f_logl (mut i32) (i32.const -1))
+(global $f_bad (mut i32) (i32.const -1))
 (func $mkchan (param $cap i32) (result i32)
   (local $st i32) (local $h i32)
   (call $ch (global.get $cap0) (local.get $cap)) (local.set $h) (local.set $st)
@@ -236,7 +245,18 @@ fn root(init: &str, result: &str) -> Vec<u8> {
           (call $f_report (global.get $cap0) (local.get $v) (i32.const 12000) (i32.const 512))
           (global.set $f_rep) (drop)
           (call $f_isolate (global.get $cap0) (local.get $v) (i32.const 13000) (i32.const 64))
-          (global.set $f_iso) (drop)))))
+          (global.set $f_iso) (drop)
+          ;; the same pull again (repeatable), the other parts, and an id nobody has
+          (call $f_isolate (global.get $cap0) (local.get $v) (i32.const 13000) (i32.const 64))
+          (global.set $f_iso2) (drop)
+          (call $f_name (global.get $cap0) (local.get $v) (i32.const 14000) (i32.const 64))
+          (global.set $f_nam) (drop)
+          (call $f_msg (global.get $cap0) (local.get $v) (i32.const 15000) (i32.const 128))
+          (global.set $f_msgl) (drop)
+          (call $f_log (global.get $cap0) (local.get $v) (i32.const 16000) (i32.const 128))
+          (global.set $f_logl) (global.set $f_logs)
+          (call $f_isolate (global.get $cap0) (i32.const 999) (i32.const 13000) (i32.const 64))
+          (drop) (global.set $f_bad)))))
   (if (i32.eq (local.get $cl) (i32.const 12))
     (then (global.set $c_st (local.get $st)) (global.set $c_v (local.get $v)))))
 (func $script {init})
@@ -451,6 +471,9 @@ fn a_deadlock_next_to_busy_isolates_is_still_found() {
     assert!(matches!(o.stop, StopReason::Deadlock(_)), "{:?}", o.stop);
 }
 
+/// `p_st + (c_st << 12) + (c_v << 20)`: both statuses and the id of the second child.
+const STATUS_AND_ID: &str = "(i32.add (i32.add (global.get $p_st) (i32.shl (global.get $c_st) (i32.const 12))) (i32.shl (global.get $c_v) (i32.const 20)))";
+
 #[test]
 fn a_stopped_supervised_child_is_an_error_for_the_parent_on_every_executor() {
     let trapper = Fixture::new(&[]).body(r#"(func (export "boom") (param i32) unreachable)"#).bytes();
@@ -466,13 +489,13 @@ fn a_stopped_supervised_child_is_an_error_for_the_parent_on_every_executor() {
         spin_def.limits = Limits { fuel_per_call: 5_000, ..Limits::default() };
         run_with(
             cfg(vec![def("trapper", trapper.clone(), Some("boom")), spin_def]),
-            root_def(root(init, "(i32.add (global.get $p_st) (i32.shl (global.get $c_st) (i32.const 12)))")),
+            root_def(root(init, STATUS_AND_ID)),
             ex,
         )
     });
-    // exact statuses: the trapper is child 0 (status = the reason), the spinner child 1 (reason + 256 * 1);
-    // they do not depend on which completion the schedule delivers first
-    let want = Ok(ISO_TRAPPED + ((ISO_OUT_OF_FUEL + 256) << 12));
+    // exact completions (G2): `status` is the reason alone, `value` the failure id = the child's number under
+    // its parent (trapper 0, spinner 1); they do not depend on which completion the schedule delivers first
+    let want = Ok(ISO_TRAPPED + (ISO_OUT_OF_FUEL << 12) + (1 << 20));
     assert_eq!(o.root, want, "{o:?}");
     for seed in 0..24 {
         let o = run_with(
@@ -481,7 +504,7 @@ fn a_stopped_supervised_child_is_an_error_for_the_parent_on_every_executor() {
                 d.limits = Limits { fuel_per_call: 5_000, ..Limits::default() };
                 d
             }]),
-            root_def(root(init, "(i32.add (global.get $p_st) (i32.shl (global.get $c_st) (i32.const 12)))")),
+            root_def(root(init, STATUS_AND_ID)),
             Ex::Det(SchedOrder::Shuffled(seed)),
         );
         assert_eq!(o.root, want, "shuffled seed {seed}: {o:?}");
@@ -694,6 +717,32 @@ fn a_supervised_child_that_stops_is_an_err_for_the_parent_and_closes_its_channel
     assert_eq!(o.root, Ok(ISO_TRAPPED + (RX_CLOSED << 16) + (3 << 8)), "{o:?}");
     let crasher = o.isolates.iter().find(|i| i.name == "crasher").unwrap();
     assert!(crasher.supervised && crasher.result == Err(IsolateError::Trapped));
+}
+
+#[test]
+fn every_part_of_a_failure_is_pulled_by_the_id_repeatedly_and_an_unknown_id_is_denied() {
+    let init = r#"
+  (global.set $chan (call $mkchan (i32.const 1)))
+  (global.set $s0 (call $gos (i32.const 0) (global.get $chan) (i32.const 0) (i32.const 0) (i32.const 11)))
+"#;
+    // status (16), id (0), len("0.0") twice, len("trapper"), len(message), the status of an unknown id: Denied
+    let result = "(i32.add (i32.add (global.get $p_st) (i32.shl (global.get $f_iso2) (i32.const 6))) (i32.add (i32.shl (global.get $f_nam) (i32.const 9)) (i32.add (i32.shl (global.get $f_msgl) (i32.const 14)) (i32.shl (global.get $f_bad) (i32.const 21)))))";
+    let message = "OXS-E0425: trap Unreachable";
+    // `iso2` is the second pull of the path: the record is still there. DENIED is the status of the unknown id.
+    let denied = oxiscript_abi::idl::STATUS_DENIED;
+    let want = ISO_TRAPPED + (3 << 6) + (7 << 9) + ((message.len() as i32) << 14) + (denied << 21);
+    for ex in [Ex::Det(SchedOrder::RoundRobin), Ex::Par(1), Ex::Par(3)] {
+        let o = run_with(cfg(vec![def("trapper", trapper(), Some("boom"))]), root_def(root(init, result)), ex);
+        assert_eq!(o.root, Ok(want), "{ex:?}: {o:?}");
+    }
+    // `failure_log` is Denied until the embedder names a path (Q4); then the path is what is pulled
+    let log_result = "(i32.add (global.get $f_logs) (i32.shl (global.get $f_logl) (i32.const 8)))";
+    for (log, status, len) in [(None, denied, 0), (Some("choice.log"), 0, "choice.log".len() as i32)] {
+        let mut c = cfg(vec![def("trapper", trapper(), Some("boom"))]);
+        c.limits.failure_log = log.map(str::to_string);
+        let o = run_with(c, root_def(root(init, log_result)), Ex::Det(SchedOrder::RoundRobin));
+        assert_eq!(o.root, Ok(status + (len << 8)), "{log:?}: {o:?}");
+    }
 }
 
 #[test]

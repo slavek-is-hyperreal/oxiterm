@@ -48,6 +48,10 @@ pub struct NetLimits {
     pub entry_count: usize,
     /// The names of the entries (set from the entry table): `iso.entry(name)` answers the position.
     pub entry_names: Vec<String>,
+    /// Where the embedder saves the choice log of this run when an isolate fails (Q4): reported as
+    /// `IsolateFailed.report` (`failure_log`); `None` = nothing is saved and `report` is `null`. The runtime
+    /// only reports the path, the embedder writes the file when the run ends.
+    pub failure_log: Option<String>,
 }
 
 impl Default for NetLimits {
@@ -60,6 +64,7 @@ impl Default for NetLimits {
             max_pending_ops: 256,
             entry_count: 0,
             entry_names: Vec::new(),
+            failure_log: None,
         }
     }
 }
