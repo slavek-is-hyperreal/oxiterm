@@ -1,0 +1,95 @@
+import { Log } from "host:log";
+import { CapsuleCalc } from "host:capsule_calc";
+import { add, bump, checksum, greet, crash, spin, capsuleRestart, capsuleRunning, CapsuleFailed, CapsuleFailKind } from "./capsules/calc";
+
+function kindName(k: CapsuleFailKind): string {
+  switch (k) {
+    case CapsuleFailKind.Trap:
+      return "trap";
+    case CapsuleFailKind.OutOfFuel:
+      return "out of fuel";
+    case CapsuleFailKind.OutOfMemory:
+      return "out of memory";
+    case CapsuleFailKind.TimeLimit:
+      return "time limit";
+    case CapsuleFailKind.Abi:
+      return "abi";
+    case CapsuleFailKind.NotRunning:
+      return "not running";
+    case CapsuleFailKind.BadCall:
+      return "bad call";
+    case CapsuleFailKind.Other:
+      return "other";
+  }
+}
+
+function describe(e: CapsuleFailed): string {
+  return `${kindName(e.kind)}: ${e.message}`;
+}
+
+export function main(log: Log, calc: CapsuleCalc): void {
+  const sum = add(calc, 40, 2);
+  switch (sum.kind) {
+    case "ok":
+      log.write(2, `add = ${sum.value}`);
+    case "err":
+      log.write(4, describe(sum.error));
+  }
+  const hi = greet(calc, "OxiScript");
+  switch (hi.kind) {
+    case "ok":
+      log.write(2, hi.value);
+    case "err":
+      log.write(4, describe(hi.error));
+  }
+  const data: u8[] = [1u8, 2u8, 3u8];
+  const h = checksum(calc, data);
+  switch (h.kind) {
+    case "ok":
+      log.write(2, `checksum = ${h.value}`);
+    case "err":
+      log.write(4, describe(h.error));
+  }
+  bump(calc);
+  bump(calc);
+  // The bug inside the capsule stays inside it: this program gets an error value and carries on.
+  const bad = crash(calc);
+  switch (bad.kind) {
+    case "ok":
+      log.write(4, "the crash did not happen?");
+    case "err":
+      log.write(3, `capsule failed (${describe(bad.error)})`);
+  }
+  log.write(2, `capsule running: ${capsuleRunning(calc)}`);
+  // A failed capsule refuses calls until the program restarts it; the restart has fresh memory.
+  const again = bump(calc);
+  switch (again.kind) {
+    case "ok":
+      log.write(4, "a stopped capsule answered");
+    case "err":
+      log.write(3, `refused: ${kindName(again.error.kind)}`);
+  }
+  const r = capsuleRestart(calc);
+  switch (r.kind) {
+    case "ok":
+      log.write(2, "capsule restarted");
+    case "err":
+      log.write(4, describe(r.error));
+  }
+  const first = bump(calc);
+  switch (first.kind) {
+    case "ok":
+      log.write(2, `counter after restart = ${first.value}`);
+    case "err":
+      log.write(4, describe(first.error));
+  }
+  // Its own fuel limit stops a runaway loop; the program's budget is untouched.
+  const loop = spin(calc);
+  switch (loop.kind) {
+    case "ok":
+      log.write(4, "the loop ended?");
+    case "err":
+      log.write(3, `capsule failed (${describe(loop.error)})`);
+  }
+  log.write(2, "the program is still running");
+}

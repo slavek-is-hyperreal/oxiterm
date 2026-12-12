@@ -367,6 +367,31 @@ pub fn run(a: &Args) -> i32 {
             }
         }
     }
+    // Capsules (stage 8.Capsule): only those `oxi.toml` declares; each is its own sandbox with its own limits.
+    if let Some(m) = &prj.manifest {
+        if let Some(bad) = crate::capsulecmd::undeclared(m).into_iter().next() {
+            errln!("error[{}]: {}", &bad[..9], sanitize_terminal(&bad[11..]));
+            return EXIT_FATAL;
+        }
+        if !m.capsules.is_empty() {
+            let Some(root) = project::find_root(&entry) else {
+                errln!("error: capsules need a project directory with oxi.toml");
+                return EXIT_FATAL;
+            };
+            match crate::capsulecmd::providers(&root, m) {
+                Ok(ps) => {
+                    for (p, d) in ps.into_iter().zip(&m.capsules) {
+                        project::note(format!("capsule `{}` loaded (fuel {}, memory {} MiB)", d.name, d.fuel.map_or_else(|| "default".to_string(), |f| f.to_string()), d.memory_mib.map_or_else(|| "default".to_string(), |f| f.to_string())));
+                        cfg.extra_providers.push(p);
+                    }
+                }
+                Err(e) => {
+                    errln!("error[{}]: {}", &e[..9], sanitize_terminal(&e[11..]));
+                    return EXIT_FATAL;
+                }
+            }
+        }
+    }
     cfg.on_notice = Some(std::sync::Arc::new(|line: &str| errln!("{}", sanitize_terminal(line))));
     let (report, canvas) = run_wasm_cfg_canvas(&wasm, &cfg, a.frames, DEFAULT_CANVAS);
 

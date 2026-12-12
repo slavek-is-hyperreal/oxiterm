@@ -22,6 +22,8 @@ oxiscript-playground = { path = "../oxiscript-playground" }
 oxiscript-runtime = { path = "../oxiscript-runtime" }
 # native-only capabilities of `oxi run` (host:clock, host:fs; stage 8.IO)
 oxiscript-hostio = { path = "../oxiscript-hostio" }
+# sealed Wasm capsules (stage 8.Capsule): WIT parser, OxiScript binding generator, the host side
+oxiscript-capsule = { path = "../oxiscript-capsule" }
 clap = { version = "4.4", features = ["derive"] }
 # MIT OR Apache-2.0 (span-locations enables line/col mapping on local crate syn errors; already in Cargo.lock)
 proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }

@@ -568,6 +568,27 @@ title More than one page script
 message a page has {count} `<script lang="oxs">` tags; at most one is supported
 fix Put the page's code in one script (split it into modules it imports).
 
+code OXS-E0440
+severity error
+phase link
+title Capsule not declared
+message the program needs `host:capsule_{name}` but `oxi.toml` declares no capsule `{name}`
+fix Declare it: `[capsules]` `{name} = { wasm = "./capsules/{name}.wasm", wit = "./capsules/{name}.wit" }` (a capsule is a conscious opt-in, like `[rust]`), or remove the capability from `main`.
+
+code OXS-E0441
+severity error
+phase check
+title Invalid [capsules] table
+message `oxi.toml` `[capsules]` is invalid: {detail}
+fix Each entry is `name = { wasm = "path.wasm", wit = "path.wit", limits = { fuel = N, memory = MiB, time_ms = N, payload = BYTES }, needs = ["log"] }` with project-relative paths (no `..`).
+
+code OXS-E0442
+severity error
+phase link
+title Capsule could not be loaded
+message capsule `{name}` could not be loaded: {detail}
+fix Make the module a valid core Wasm module that exports `memory`, the functions of its WIT file (canonical ABI) and, for strings and lists, `cabi_realloc`; it may import only what `needs` grants.
+
 code OXS-E0500
 severity error
 phase check

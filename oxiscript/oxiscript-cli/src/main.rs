@@ -15,6 +15,7 @@
     clippy::single_match_else
 )]
 
+mod capsulecmd;
 mod check;
 mod examples;
 mod explain;
@@ -155,6 +156,11 @@ enum Cmd {
         #[arg(long, value_name = "TARGET", value_parser = ["device", "web", "server"])]
         target: Option<String>,
     },
+    /// Sealed Wasm capsules (stage 8.Capsule): code compiled from C, C++, Rust, Zig or TinyGo, called from OxiScript.
+    Capsule {
+        #[command(subcommand)]
+        cmd: CapsuleCmd,
+    },
     /// Run `law` declarations as property tests (default: the current directory).
     Test {
         paths: Vec<PathBuf>,
@@ -176,6 +182,18 @@ enum Cmd {
     },
 }
 
+#[derive(Subcommand)]
+enum CapsuleCmd {
+    /// Generate the OxiScript binding and the host interface of every capsule declared in `oxi.toml` (`[capsules]`) from its WIT file.
+    Bindgen {
+        /// The project directory (default: the current directory).
+        dir: Option<PathBuf>,
+        /// Write nothing; exit 1 when a generated file is missing or out of date.
+        #[arg(long)]
+        check: bool,
+    },
+}
+
 fn main() {
     let cli = Cli::parse();
     let code = match cli.cmd {
@@ -185,6 +203,7 @@ fn main() {
         Cmd::New { name, template } => newcmd::run(&name, &template),
         Cmd::Run { file, fuel, allow_unlimited, limits_mode, max_memory, max_module_mib, time_limit, target, frames, canvas_out, verbose, allow_fs, fs_max_file_mib, allow_proc, proc_timeout, proc_max_output_kib, proc_env, allow_net, allow_listen } => runcmd::run(&runcmd::Args { file, fuel, output: None, build: false, target, allow_unlimited, limits_mode, max_memory, max_module_mib, time_limit, frames, canvas_out, verbose, allow_fs, fs_max_file_mib, io: runcmd::IoGrants { allow_proc, proc_timeout, proc_max_output_kib, proc_env, allow_net, allow_listen } }),
         Cmd::Build { file, output, target } => runcmd::run(&runcmd::Args { file, fuel: None, output, build: true, target, allow_unlimited: false, limits_mode: "refuse".into(), max_memory: None, max_module_mib: None, time_limit: None, frames: 0, canvas_out: None, verbose: false, allow_fs: Vec::new(), fs_max_file_mib: 64, io: runcmd::IoGrants::default() }),
+        Cmd::Capsule { cmd: CapsuleCmd::Bindgen { dir, check } } => capsulecmd::bindgen(dir.as_deref(), check),
         Cmd::Test { paths, seed, cases, fuel, max_module_mib, json } => testcmd::run(&testcmd::Args { paths, seed, cases, fuel, max_module_mib, json }),
     };
     std::process::exit(code);

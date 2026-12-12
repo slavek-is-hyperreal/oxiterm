@@ -21,6 +21,26 @@ pub struct Manifest {
     pub rust_crates: Vec<String>,
     /// `[limits]`: the resource request of the project (stage 8.Lim). A request, never a grant.
     pub limits: Option<oxiscript_abi::limits::LimitsRequest>,
+    /// `[capsules]`: sealed Wasm modules the program may call (stage 8.Capsule). Declaring one is the conscious
+    /// opt-in (like `[rust]`): a program that imports `host:capsule_<name>` without it is refused (`OXS-E0440`).
+    pub capsules: Vec<CapsuleDecl>,
+}
+
+/// One `[capsules] name = { wasm = "...", wit = "...", limits = { ... }, needs = [...] }` entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapsuleDecl {
+    pub name: String,
+    /// Project-relative path of the core Wasm module.
+    pub wasm: String,
+    /// Project-relative path of the WIT file that describes its exports.
+    pub wit: String,
+    /// The capsule's own limits; `None` = the capsule default.
+    pub fuel: Option<u64>,
+    pub memory_mib: Option<u32>,
+    pub time_ms: Option<u64>,
+    pub payload: Option<u32>,
+    /// Capabilities handed to the capsule (this slice: only `log`).
+    pub needs: Vec<String>,
 }
 
 /// Keys `[package]` understands (`edition` is accepted for the templates, not yet used).
@@ -33,7 +53,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         .and_then(toml::Value::as_table)
         .ok_or("missing [package] table")?;
     // Unknown keys are ignored but reported (a wrong-case `Target` must not pass silently).
-    for k in t.keys().filter(|k| !matches!(k.as_str(), "package" | "rust" | "limits")) {
+    for k in t.keys().filter(|k| !matches!(k.as_str(), "package" | "rust" | "limits" | "capsules")) {
         note(format!("{MANIFEST}: unknown table `[{k}]` is ignored"));
     }
     for k in pkg.keys().filter(|k| !KNOWN_PACKAGE_KEYS.contains(&k.as_str())) {
@@ -95,7 +115,12 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         None => None,
         Some(v) => parse_table(v.as_table().ok_or("OXS-E0430: `limits` must be a table: [limits]")?)?,
     };
+    let capsules = match t.get("capsules") {
+        None => Vec::new(),
+        Some(v) => parse_capsules(v.as_table().ok_or("OXS-E0441: `capsules` must be a table: [capsules]")?)?,
+    };
     Ok(Manifest {
+        capsules,
         limits,
         name: get("name")?,
         version: get("version")?,
@@ -154,3 +179,64 @@ pub fn parse_table(t: &toml::Table) -> Result<Option<LimitsRequest>, String> {
     Ok(Some(r).filter(|r| !r.is_empty()))
 }
 
+
+/// A project-relative path with the given extension: no absolute path, no `..`, no backslash or NUL.
+fn capsule_path(cap: &str, key: &str, v: &toml::Value, ext: &str) -> Result<String, String> {
+    let p = v.as_str().ok_or(format!("OXS-E0441: [capsules.{cap}] `{key}` must be a string"))?;
+    let p = p.strip_prefix("./").unwrap_or(p);
+    let bad = p.is_empty() || p.len() > 256 || p.starts_with('/') || p.contains('\\') || p.contains('\0') || p.split('/').any(|c| c.is_empty() || c == ".." || c == ".") || !p.ends_with(ext);
+    if bad {
+        return Err(format!("OXS-E0441: [capsules.{cap}] `{key}` = {p:?} must be a relative path inside the project ending in `{ext}` (no `..`, no absolute path)"));
+    }
+    Ok(p.to_string())
+}
+
+/// `[capsules]`: strict, like `[limits]`. Unknown keys, wrong types, out-of-range limits and bad names are errors.
+fn parse_capsules(t: &toml::Table) -> Result<Vec<CapsuleDecl>, String> {
+    let mut out = Vec::new();
+    if t.len() > 16 {
+        return Err("OXS-E0441: at most 16 capsules per project".into());
+    }
+    for (name, v) in t {
+        let valid = (1..=32).contains(&name.len())
+            && name.as_bytes()[0].is_ascii_lowercase()
+            && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+        if !valid {
+            return Err(format!("OXS-E0441: capsule name {name:?} must be lower-case letters, digits and `_`, starting with a letter (at most 32)"));
+        }
+        let e = v.as_table().ok_or(format!("OXS-E0441: [capsules] `{name}` must be a table: {name} = {{ wasm = \"...\", wit = \"...\" }}"))?;
+        for k in e.keys().filter(|k| !matches!(k.as_str(), "wasm" | "wit" | "limits" | "needs")) {
+            return Err(format!("OXS-E0441: [capsules.{name}] unknown key `{k}` (known: wasm, wit, limits, needs)"));
+        }
+        let wasm = capsule_path(name, "wasm", e.get("wasm").ok_or(format!("OXS-E0441: [capsules.{name}] needs `wasm`"))?, ".wasm")?;
+        let wit = capsule_path(name, "wit", e.get("wit").ok_or(format!("OXS-E0441: [capsules.{name}] needs `wit`"))?, ".wit")?;
+        let mut d = CapsuleDecl { name: name.clone(), wasm, wit, fuel: None, memory_mib: None, time_ms: None, payload: None, needs: Vec::new() };
+        if let Some(l) = e.get("limits") {
+            let l = l.as_table().ok_or(format!("OXS-E0441: [capsules.{name}] `limits` must be a table"))?;
+            for (k, v) in l {
+                let n = v.as_integer().filter(|n| *n > 0).ok_or(format!("OXS-E0441: [capsules.{name}.limits] `{k}` must be a positive whole number"))?;
+                let n = u64::try_from(n).unwrap_or(0);
+                match k.as_str() {
+                    "fuel" => d.fuel = Some(n),
+                    "memory" => d.memory_mib = Some(u32::try_from(n).map_err(|_| format!("OXS-E0441: [capsules.{name}.limits] `memory` is too large"))?),
+                    "time_ms" => d.time_ms = Some(n),
+                    "payload" => d.payload = Some(u32::try_from(n).map_err(|_| format!("OXS-E0441: [capsules.{name}.limits] `payload` is too large"))?),
+                    other => return Err(format!("OXS-E0441: [capsules.{name}.limits] unknown key `{other}` (known: fuel, memory (MiB), time_ms, payload (bytes))")),
+                }
+            }
+        }
+        if let Some(n) = e.get("needs") {
+            for x in n.as_array().ok_or(format!("OXS-E0441: [capsules.{name}] `needs` must be an array of strings"))? {
+                let s = x.as_str().ok_or(format!("OXS-E0441: [capsules.{name}] `needs` must be an array of strings"))?;
+                if s != "log" {
+                    return Err(format!("OXS-E0441: [capsules.{name}] `needs` entry {s:?} is not available (this slice can grant a capsule only \"log\")"));
+                }
+                if !d.needs.iter().any(|x| x == s) {
+                    d.needs.push(s.to_string());
+                }
+            }
+        }
+        out.push(d);
+    }
+    Ok(out)
+}
