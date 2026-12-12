@@ -3755,7 +3755,9 @@ name = "oxiscript-hostio"
 version = "0.0.75"
 dependencies = [
  "oxiscript-abi",
+ "oxiscript-ir",
  "oxiscript-runtime",
+ "oxiscript-wasm",
  "rustix 1.1.6",
 ]
 

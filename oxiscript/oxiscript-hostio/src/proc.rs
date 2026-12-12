@@ -11,7 +11,8 @@
 //! * the child has its own process group, which is killed on timeout and after exit.
 
 use oxiscript_abi::idl::{self, IdlFn, Interface};
-use oxiscript_runtime::capability::{Capability, CapabilityProvider, HostError, InstanceCtx, Value};
+use oxiscript_runtime::capability::{CallbackEvent, Capability, CapabilityProvider, HostError, InstanceCtx, Value};
+use oxiscript_runtime::caps::asyncop::{OpGauge, OpLimits, OpResult, Ops};
 use oxiscript_runtime::HandleTable;
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -117,6 +118,7 @@ pub struct ProcProvider {
     env: Arc<Vec<(String, std::ffi::OsString)>>,
     runs: Arc<AtomicU32>,
     warnings: Vec<String>,
+    gauge: Arc<OpGauge>,
 }
 
 const META_EXECUTORS: &[&str] = &[
@@ -183,7 +185,12 @@ impl ProcProvider {
             }
         }
         let itf = idl::parse(idl::PROC_IDL).expect("bundled proc.idl parses").remove(0);
-        Ok(ProcProvider { itf, programs: Arc::new(granted), cfg, env: Arc::new(env), runs: Arc::new(AtomicU32::new(0)), warnings })
+        Ok(ProcProvider { itf, programs: Arc::new(granted), cfg, env: Arc::new(env), runs: Arc::new(AtomicU32::new(0)), warnings, gauge: Arc::new(OpGauge::default()) })
+    }
+
+    /// Awaitable runs in flight (`oxi run` hands it to `TimerControl::watch`).
+    pub fn gauge(&self) -> Arc<OpGauge> {
+        Arc::clone(&self.gauge)
     }
 
     pub fn warnings(&self) -> &[String] {
@@ -215,6 +222,8 @@ impl CapabilityProvider for ProcProvider {
     }
 
     fn instantiate(&self, ctx: &InstanceCtx) -> Box<dyn Capability> {
+        let mut aops = Ops::new(OpLimits { max_ops: MAX_LIVE, ..OpLimits::default() }, LIMIT, ctx.seed ^ 0x6f70_7200);
+        aops.set_gauge(Arc::clone(&self.gauge));
         Box::new(ProcCap {
             programs: Arc::clone(&self.programs),
             cfg: self.cfg.clone(),
@@ -225,6 +234,7 @@ impl CapabilityProvider for ProcProvider {
             ops: 0,
             turn_runs: 0,
             fuel: 0,
+            aops,
         })
     }
 }
@@ -254,6 +264,8 @@ struct ProcCap {
     ops: u32,
     turn_runs: u32,
     fuel: u64,
+    /// The awaitable runs (`run_begin`).
+    aops: Ops<RunOp>,
 }
 
 const BAD_ARG: i32 = 16;
@@ -374,7 +386,14 @@ impl ProcCap {
         Ok(())
     }
 
+    /// The blocking `run`: start the child and wait for it.
     fn run_cmd(&self, cmd: Cmd, timeout_ms: i32) -> Result<Done, HostError> {
+        Ok(self.launch(cmd, timeout_ms)?.wait(&AtomicBool::new(false)))
+    }
+
+    /// Checks the file again and starts the child (stdin, output readers, own process group): everything
+    /// of a run that can fail with a status. What is left is waiting (`Launched::wait`).
+    fn launch(&self, cmd: Cmd, timeout_ms: i32) -> Result<Launched, HostError> {
         let g = &self.programs[cmd.prog];
         // The file must still be the one granted at start, unchanged.
         match std::fs::metadata(&g.path) {
@@ -433,6 +452,25 @@ impl ProcCap {
             return Err(abort(&mut child));
         };
         let deadline = Instant::now() + timeout;
+        Ok(Launched { child, pid, out, err, finished, deadline })
+    }
+}
+
+/// A started child that has not been waited for.
+struct Launched {
+    child: std::process::Child,
+    pid: u32,
+    out: Arc<Mutex<Sink>>,
+    err: Arc<Mutex<Sink>>,
+    finished: Arc<AtomicBool>,
+    deadline: Instant,
+}
+
+impl Launched {
+    /// Waits until the child exits, the time limit passes or `abort` is set; the last two kill its
+    /// process group (while the child is still unreaped: BA-IO2-04), the same kill. Always reaps.
+    fn wait(self, abort: &AtomicBool) -> Done {
+        let Launched { mut child, pid, out, err, finished, deadline } = self;
         let mut nap = Duration::from_micros(200);
         let (code, outcome) = loop {
             // The child is only reaped AFTER what is left of its group was killed, and the group is
@@ -440,7 +478,7 @@ impl ProcCap {
             // child keeps its pid, so the group id cannot have been given to an unrelated process
             // (BA-IO2-04). Nothing in this loop reaps before `kill_group`.
             let exited = exited_unreaped(pid);
-            if !exited && Instant::now() < deadline {
+            if !exited && !abort.load(Ordering::Relaxed) && Instant::now() < deadline {
                 std::thread::sleep(nap);
                 nap = (nap * 2).min(Duration::from_millis(10));
                 continue;
@@ -460,7 +498,7 @@ impl ProcCap {
         // (anything the child left running in its group was killed before the child was reaped; no
         // kill after reaping, when the group id may already belong to someone else: BA-IO2-04)
         let grace = Instant::now() + DRAIN_GRACE;
-        while Instant::now() < grace && !(lock(&out).eof && lock(&err).eof) {
+        while Instant::now() < grace && !abort.load(Ordering::Relaxed) && !(lock(&out).eof && lock(&err).eof) {
             std::thread::sleep(Duration::from_millis(1));
         }
         finished.store(true, Ordering::Relaxed);
@@ -471,7 +509,97 @@ impl ProcCap {
         };
         let (o, ot) = take(&out);
         let (e, et) = take(&err);
-        Ok(Done { code, outcome, truncated: i32::from(ot) | (i32::from(et) << 1), out: o, err: e })
+        Done { code, outcome, truncated: i32::from(ot) | (i32::from(et) << 1), out: o, err: e }
+    }
+}
+
+/// An awaitable `run`: the waiting happens on a worker thread of its own (the child's process group
+/// kill and reaping stay in `Launched::wait`, BA-IO2-04); the result is picked up by `poll_ops`.
+struct RunOp {
+    cell: Arc<Mutex<Option<Done>>>,
+    /// Set to stop the run: the worker kills the child's process group, reaps it and drops the output.
+    abort: Arc<AtomicBool>,
+    /// The `Run` handle made when the run was collected (undone if the operation is cancelled).
+    reserved: Option<u32>,
+}
+
+impl Drop for RunOp {
+    fn drop(&mut self) {
+        // a cancelled operation, or an instance that ends with a child running: stop it
+        self.abort.store(true, Ordering::Relaxed);
+    }
+}
+
+impl ProcCap {
+    /// `run_begin(cmd, timeout_ms, cb)`: `run` without the wait. The `Cmd` is consumed whatever happens,
+    /// and so is `cb` (released on every error).
+    fn run_begin(&mut self, args: &[Value]) -> Result<Option<Value>, HostError> {
+        let cb = u32::try_from(arg_i32(args, 2)?).unwrap_or(0);
+        match self.start_run(args) {
+            Ok(op) => {
+                let h = self.aops.begin(cb, op)?;
+                Ok(Some(Value::I32(h as i32)))
+            }
+            Err(e) => self.aops.refuse(cb, e),
+        }
+    }
+
+    fn start_run(&mut self, args: &[Value]) -> Result<RunOp, HostError> {
+        let (h, t) = (arg_i32(args, 0)?, arg_i32(args, 1)?);
+        let cmd = self.cmds.remove(h as u32).ok_or(HostError::Denied)?;
+        if t < 0 {
+            return Err(st(BAD_ARG));
+        }
+        if !self.aops.has_room() {
+            return Err(st(LIMIT));
+        }
+        let live = self.done.len() + self.aops.iter_meta().filter(|(_, m)| m.reserved.is_none()).count();
+        self.turn_runs += 1;
+        if self.turn_runs > MAX_RUNS_PER_TURN || live >= MAX_LIVE || self.runs_total.fetch_add(1, Ordering::Relaxed) >= MAX_RUNS_PER_RUN {
+            return Err(st(LIMIT));
+        }
+        self.fuel = self.fuel.saturating_add(RUN_FUEL + cmd.arg_bytes as u64 + cmd.stdin.len() as u64);
+        let launched = self.launch(cmd, t)?;
+        let cell: Arc<Mutex<Option<Done>>> = Arc::new(Mutex::new(None));
+        let abort = Arc::new(AtomicBool::new(false));
+        let (c2, a2) = (Arc::clone(&cell), Arc::clone(&abort));
+        // the waiter owns the child from here; if no thread can be made it is killed and reaped here
+        let slot = Arc::new(Mutex::new(Some(launched)));
+        let s2 = Arc::clone(&slot);
+        let started = spawn(move || {
+            let l = s2.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+            if let Some(l) = l {
+                let d = l.wait(&a2);
+                *c2.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(d);
+            }
+        });
+        if started.is_none() {
+            if let Some(l) = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+                l.wait(&AtomicBool::new(true));
+            }
+            return Err(st(CANNOT_START));
+        }
+        Ok(RunOp { cell, abort, reserved: None })
+    }
+
+    /// Collects the runs that ended: each becomes a `Run` handle (made here, so it exists only for an
+    /// operation that was not cancelled; `op_cancel` takes it back until the event is delivered).
+    fn poll_runs(&mut self) {
+        for h in self.aops.running_handles() {
+            let Some(d) = self.aops.meta(h).and_then(|m| m.cell.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()) else { continue };
+            self.fuel = self.fuel.saturating_add((d.out.len() + d.err.len()) as u64);
+            match self.done.insert(d) {
+                Some(id) => {
+                    if let Some(m) = self.aops.meta_mut(h) {
+                        m.reserved = Some(id);
+                    }
+                    self.aops.complete(h, OpResult::ok(id as i32));
+                }
+                None => {
+                    self.aops.complete(h, OpResult::err(LIMIT));
+                }
+            }
+        }
     }
 }
 
@@ -485,6 +613,19 @@ impl Capability for ProcCap {
         std::mem::take(&mut self.fuel)
     }
 
+    fn take_events(&mut self, max: usize) -> Vec<CallbackEvent> {
+        self.poll_runs();
+        self.aops.ready_events(max)
+    }
+
+    fn is_event_valid(&mut self, ev: &CallbackEvent) -> bool {
+        self.aops.commit(ev)
+    }
+
+    fn take_releases(&mut self, max: usize) -> Vec<u32> {
+        self.aops.take_releases(max)
+    }
+
     fn call(&mut self, func: &IdlFn, args: &[Value]) -> Result<Option<Value>, HostError> {
         let name = func.name.as_str();
         match name {
@@ -495,11 +636,21 @@ impl Capability for ProcCap {
                 return Ok(Some(Value::Str(g.name.clone())));
             }
             // freeing is never refused by the call budget (it is still charged)
-            "release" | "discard" => self.fuel = self.fuel.saturating_add(OP_FUEL),
+            "release" | "discard" | "op_cancel" => self.fuel = self.fuel.saturating_add(OP_FUEL),
             _ => self.op()?,
         }
         let h = arg_i32(args, 0)?;
         match name {
+            "run_begin" => self.run_begin(args),
+            "op_cancel" => {
+                if let Some(op) = self.aops.cancel(h as u32)? {
+                    // (dropping `op` sets its abort flag: the worker kills the process group and reaps)
+                    if let Some(id) = op.reserved {
+                        self.done.remove(id);
+                    }
+                }
+                Ok(None)
+            }
             "command" => {
                 let prog = usize::try_from(h).ok().filter(|i| *i < self.programs.len()).ok_or_else(|| st(BAD_ARG))?;
                 let id = self.cmds.insert(Cmd { prog, args: Vec::new(), arg_bytes: 0, stdin: Vec::new() }).ok_or_else(|| st(LIMIT))?;

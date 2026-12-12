@@ -114,7 +114,7 @@ fn emit(to_err: bool, line: &str) -> Sink {
 }
 
 /// The `host:fs` provider, a one-line description of the grants and the warnings about them.
-type FsGrant = (std::sync::Arc<dyn oxiscript_runtime::CapabilityProvider>, String, Vec<String>);
+type FsGrant = (std::sync::Arc<dyn oxiscript_runtime::CapabilityProvider>, String, Vec<String>, std::sync::Arc<oxiscript_runtime::caps::asyncop::OpGauge>);
 
 /// The `host:fs` provider for the operator's `--allow-fs` grants, a one-line description of them
 /// and the warnings about them (a read-only grant inside a read-write one).
@@ -127,7 +127,8 @@ fn fs_provider(specs: &[String], max_file_mib: u64) -> Result<FsGrant, String> {
     let p = oxiscript_hostio::FsProvider::new(&grants?, max_file_mib)?;
     let what = p.describe().join(", ");
     let warnings = p.warnings().to_vec();
-    Ok((std::sync::Arc::new(p), what, warnings))
+    let gauge = p.gauge();
+    Ok((std::sync::Arc::new(p), what, warnings, gauge))
 }
 
 #[cfg(not(unix))]
@@ -137,7 +138,7 @@ fn fs_provider(_specs: &[String], _max_file_mib: u64) -> Result<FsGrant, String>
 
 /// A provider for one granted capability, the one-line description of it for the start notice, and
 /// its warnings.
-type Granted = (std::sync::Arc<dyn oxiscript_runtime::CapabilityProvider>, String, Vec<String>);
+type Granted = (std::sync::Arc<dyn oxiscript_runtime::CapabilityProvider>, String, Vec<String>, std::sync::Arc<oxiscript_runtime::caps::asyncop::OpGauge>);
 
 /// `host:proc` for the operator's `--allow-proc` programs. A program inside a read-write
 /// `--allow-fs` grant could be rewritten by the program that is allowed to run it: that is warned.
@@ -162,7 +163,8 @@ fn proc_provider(io: &IoGrants, fs_specs: &[String]) -> Result<Granted, String> 
         }
     }
     let what = p.describe().join(", ");
-    Ok((std::sync::Arc::new(p), what, warnings))
+    let gauge = p.gauge();
+    Ok((std::sync::Arc::new(p), what, warnings, gauge))
 }
 
 #[cfg(not(unix))]
@@ -176,7 +178,8 @@ fn net_provider(io: &IoGrants) -> Result<Granted, String> {
     let p = oxiscript_hostio::NetProvider::new(&io.allow_net, &io.allow_listen)?;
     let what = p.describe().join(", ");
     let warnings = p.warnings().to_vec();
-    Ok((std::sync::Arc::new(p), what, warnings))
+    let gauge = p.gauge();
+    Ok((std::sync::Arc::new(p), what, warnings, gauge))
 }
 
 #[cfg(not(unix))]
@@ -324,10 +327,13 @@ pub fn run(a: &Args) -> i32 {
     cfg.extra_providers.push(timer_provider);
     if !a.allow_fs.is_empty() {
         match fs_provider(&a.allow_fs, a.fs_max_file_mib) {
-            Ok((p, what, warnings)) => {
+            Ok((p, what, warnings, gauge)) => {
                 project::note(format!("host:fs granted: {}", sanitize_terminal(&what)));
                 for w in &warnings {
                     errln!("warning: {}", sanitize_terminal(w));
+                }
+                if let Some(ctrl) = &cfg.timer_control {
+                    ctrl.watch(gauge);
                 }
                 cfg.extra_providers.push(p);
             }
@@ -339,10 +345,13 @@ pub fn run(a: &Args) -> i32 {
     }
     if !a.io.allow_proc.is_empty() || !a.io.proc_env.is_empty() {
         match proc_provider(&a.io, &a.allow_fs) {
-            Ok((p, what, warnings)) => {
+            Ok((p, what, warnings, gauge)) => {
                 project::note(format!("host:proc granted: {}", sanitize_terminal(&what)));
                 for w in &warnings {
                     errln!("warning: {}", sanitize_terminal(w));
+                }
+                if let Some(ctrl) = &cfg.timer_control {
+                    ctrl.watch(gauge);
                 }
                 cfg.extra_providers.push(p);
             }
@@ -354,10 +363,13 @@ pub fn run(a: &Args) -> i32 {
     }
     if !a.io.allow_net.is_empty() || !a.io.allow_listen.is_empty() {
         match net_provider(&a.io) {
-            Ok((p, what, warnings)) => {
+            Ok((p, what, warnings, gauge)) => {
                 project::note(format!("host:net granted: {}", sanitize_terminal(&what)));
                 for w in &warnings {
                     errln!("warning: {}", sanitize_terminal(w));
+                }
+                if let Some(ctrl) = &cfg.timer_control {
+                    ctrl.watch(gauge);
                 }
                 cfg.extra_providers.push(p);
             }

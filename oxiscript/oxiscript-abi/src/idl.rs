@@ -24,7 +24,9 @@
 //! interface = "interface" Ident String "@" Int "{" { member } "}" ;
 //! member    = "handle" Ident ";"
 //!           | "fn" Ident "(" [ params ] ")" [ "->" ret ] ";"
+//!           | "async" "fn" Ident "(" [ params ] ")" "->" "result" "<" ( "void" | asyncty ) ">" ";"
 //!           | "callback" Ident "(" [ params ] ")" [ "->" prim ] ";" ;
+//! asyncty   = "bool" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "str" | "bytes" | Ident (* a handle *) ;
 //! params    = param { "," param } [ "," ] ;   param = Ident ":" type ;
 //! type      = prim | "str" | "bytes" | Ident ;   (* Ident = a handle or callback of this interface *)
 //! ret       = prim | Ident (* handle *) | "result" "<" ( "void" | type-without-callback ) ">" ;
@@ -56,6 +58,28 @@
 //! side effects**, and the guest retries with a bigger buffer. (The host may
 //! not call into the guest: see `exports` re-entrancy rule.) Status `0` is
 //! success; the value result of a failed call is zero.
+//!
+//! # `async fn` (stage 8.4a step A4, spec AS-23 .. AS-26)
+//!
+//! `async fn name(params) -> result<T>;` is declaration sugar, expanded by [`parse`] into plain members
+//! (so the Wasm imports, the callback exports and every host stay as they are):
+//!
+//! ```text
+//! handle Op;                                            // once per interface (unless declared)
+//! callback Done(op: Op, status: i32, value: i32);       // once per interface (unless declared)
+//! fn name_begin(params, cb: Done) -> result<Op>;
+//! fn op_cancel(op: Op) -> result<void>;                 // once per interface
+//! fn name_take(op: Op) -> result<T>;                    // only when T is `str` or `bytes`
+//! ```
+//!
+//! `T` is a scalar (`bool`, an integer of at most 32 bits, a handle) delivered in `value`, `void`
+//! (`value` is 0), or `str`/`bytes`, pulled with `name_take` after the completion (the length is
+//! `value`). The expansion is recorded in [`Interface::asyncs`]: the checker shows each as the
+//! `async` member `name_async` and hides the generated members. The completion fires exactly once,
+//! or never after a successful `op_cancel`; cancelling a finished operation is not an error and
+//! releases its unread result (`name_take` is repeatable until then, because the out-buffer protocol
+//! may call it twice). Adding `async fn` members to a shipped interface is additive: the version
+//! stays (`host:net@1`), an older host refuses the new imports with `OXS-E0401`.
 //!
 //! Callbacks (`callback C(...)`): the module exports `cb:<Interface>.<C>`
 //! with signature `(closure: i32, params...) -> ret`; `str`/`bytes` params
@@ -148,6 +172,55 @@ pub struct Interface {
     pub handles: Vec<String>,
     pub fns: Vec<IdlFn>,
     pub callbacks: Vec<IdlCallback>,
+    /// The `async fn` members, already expanded into `fns` / `handles` / `callbacks` (A4).
+    pub asyncs: Vec<IdlAsync>,
+}
+
+/// One `async fn name(params) -> result<T>;` of an interface (stage 8.4a step A4).
+///
+/// The program sees it as the `async` member `name_async(params) -> Result<T, i32>`; at the ABI it is
+/// [`IdlAsync::begin`] (a function of the interface taking the parameters and the `Done` callback),
+/// the interface's `op_cancel` and, for a `str`/`bytes` result, [`IdlAsync::take`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdlAsync {
+    /// The name as written in the IDL (`recv`); the program calls `recv_async`.
+    pub name: String,
+    /// The parameters of the program-visible member (without the callback).
+    pub params: Vec<IdlParam>,
+    /// Always an [`IdlRet::Result`].
+    pub ret: IdlRet,
+    /// `<name>_begin`.
+    pub begin: String,
+    /// `<name>_take`, for a `str`/`bytes` result.
+    pub take: Option<String>,
+}
+
+/// Name of the operation handle type every `async fn` interface has.
+pub const ASYNC_OP_HANDLE: &str = "Op";
+/// Name of the completion callback every `async fn` interface has.
+pub const ASYNC_DONE_CALLBACK: &str = "Done";
+/// Name of the cancel function every `async fn` interface has.
+pub const ASYNC_CANCEL_FN: &str = "op_cancel";
+
+impl IdlAsync {
+    /// The name the program uses: `<name>_async`.
+    pub fn member_name(&self) -> String {
+        format!("{}_async", self.name)
+    }
+}
+
+impl Interface {
+    /// The `async fn` whose expansion contains the function `name` (`recv_begin`, `recv_take`)
+    /// or whose program-visible name is `name` (`recv_async`).
+    pub fn async_of(&self, name: &str) -> Option<&IdlAsync> {
+        self.asyncs.iter().find(|a| a.begin == name || a.take.as_deref() == Some(name) || a.member_name() == name)
+    }
+
+    /// Whether `name` is a member the expansion of an `async fn` generated (`*_begin`, `*_take`,
+    /// `op_cancel`): the program never writes these names.
+    pub fn is_generated_async_member(&self, name: &str) -> bool {
+        !self.asyncs.is_empty() && (name == ASYNC_CANCEL_FN || self.asyncs.iter().any(|a| a.begin == name || a.take.as_deref() == Some(name)))
+    }
 }
 
 /// A plain Wasm import produced from an IDL function.
@@ -562,9 +635,26 @@ fn parse_interface(p: &mut P) -> Result<Interface, IdlError> {
         handles: vec![],
         fns: vec![],
         callbacks: vec![],
+        asyncs: vec![],
     };
+    // `async fn` members are collected and expanded after the whole body is read, so `handle Op;` and
+    // `callback Done(..)` may be written explicitly before or after them
+    let mut raw_asyncs: Vec<(String, Vec<IdlParam>, IdlRet, u32, u32)> = Vec::new();
     while !p.eat_sym("}") {
         match p.peek().clone() {
+            Tok::Ident(k) if k == "async" => {
+                p.bump();
+                let (line, col) = (p.toks[p.pos].line, p.toks[p.pos].col);
+                p.kw("fn")?;
+                let name = p.ident()?;
+                let params = parse_params(p, &itf)?;
+                if !p.eat_sym("->") {
+                    return p.err("an `async fn` must return `result<T>` or `result<void>`");
+                }
+                let ret = parse_ret(p, &itf)?;
+                p.sym(";")?;
+                raw_asyncs.push((name, params, ret, line, col));
+            }
             Tok::Ident(k) if k == "handle" => {
                 p.bump();
                 itf.handles.push(p.ident()?);
@@ -600,13 +690,98 @@ fn parse_interface(p: &mut P) -> Result<Interface, IdlError> {
             }
             t => {
                 return p.err(format!(
-                    "expected `handle`, `fn`, `callback` or `}}`, found {}",
+                    "expected `handle`, `fn`, `async fn`, `callback` or `}}`, found {}",
                     show(&t)
                 ))
             }
         }
     }
+    expand_asyncs(&mut itf, raw_asyncs)?;
     Ok(itf)
+}
+
+/// Expands the `async fn` members of `itf` (AS-23): `Op`, `Done`, `op_cancel` once, then `<name>_begin`
+/// and, for a `str`/`bytes` result, `<name>_take`, in declaration order.
+fn expand_asyncs(
+    itf: &mut Interface,
+    raw: Vec<(String, Vec<IdlParam>, IdlRet, u32, u32)>,
+) -> Result<(), IdlError> {
+    if raw.is_empty() {
+        return Ok(());
+    }
+    let at = |line: u32, col: u32, msg: String| IdlError { line, col, msg };
+    let (line0, col0) = (raw[0].3, raw[0].4);
+    let op = IdlTy::Handle(ASYNC_OP_HANDLE.to_string());
+    let done_params = vec![
+        IdlParam { name: "op".into(), ty: op.clone() },
+        IdlParam { name: "status".into(), ty: IdlTy::Prim(Prim::I32) },
+        IdlParam { name: "value".into(), ty: IdlTy::Prim(Prim::I32) },
+    ];
+    if !itf.handles.iter().any(|h| h == ASYNC_OP_HANDLE) {
+        itf.handles.push(ASYNC_OP_HANDLE.to_string());
+    }
+    match itf.callbacks.iter().find(|c| c.name == ASYNC_DONE_CALLBACK) {
+        None => itf.callbacks.push(IdlCallback { name: ASYNC_DONE_CALLBACK.into(), params: done_params.clone(), ret: None }),
+        Some(c) if c.params == done_params && c.ret.is_none() => {}
+        Some(_) => {
+            return Err(at(line0, col0, format!("interface {}: `callback Done` must be `Done(op: Op, status: i32, value: i32)` to be used by `async fn`", itf.name)));
+        }
+    }
+    for (name, params, ret, line, col) in raw {
+        let value_ok = |t: &IdlTy| match t {
+            IdlTy::Prim(p) => matches!(p, Prim::Bool | Prim::I8 | Prim::U8 | Prim::I16 | Prim::U16 | Prim::I32 | Prim::U32),
+            IdlTy::Handle(h) => h != ASYNC_OP_HANDLE,
+            IdlTy::Str | IdlTy::Bytes => true,
+            IdlTy::Callback(_) => false,
+        };
+        match &ret {
+            IdlRet::Result(None) => {}
+            IdlRet::Result(Some(t)) if value_ok(t) => {}
+            _ => {
+                return Err(at(line, col, format!("`async fn {name}`: the result must be `result<void>`, or `result<T>` with `T` a bool, an integer of at most 32 bits, a handle, `str` or `bytes` (the completion carries one `i32`)")));
+            }
+        }
+        if params.iter().any(|p| p.name == "cb") {
+            return Err(at(line, col, format!("`async fn {name}`: the parameter name `cb` is reserved for the completion callback")));
+        }
+        if params.iter().any(|p| matches!(p.ty, IdlTy::Callback(_))) {
+            return Err(at(line, col, format!("`async fn {name}` cannot take a callback parameter")));
+        }
+        let begin = format!("{name}_begin");
+        let take = matches!(&ret, IdlRet::Result(Some(IdlTy::Str | IdlTy::Bytes))).then(|| format!("{name}_take"));
+        for g in std::iter::once(&begin).chain(take.iter()) {
+            if itf.fns.iter().any(|f| f.name == *g) || itf.handles.contains(g) || itf.callbacks.iter().any(|c| c.name == *g) {
+                return Err(at(line, col, format!("`async fn {name}` expands to `{g}`, which the interface declares itself")));
+            }
+        }
+        if itf.asyncs.iter().any(|a| a.name == name) || itf.fns.iter().any(|f| f.name == format!("{name}_async")) {
+            return Err(at(line, col, format!("`async fn {name}`: the name `{name}_async` is already taken")));
+        }
+        let mut bp = params.clone();
+        bp.push(IdlParam { name: "cb".into(), ty: IdlTy::Callback(ASYNC_DONE_CALLBACK.into()) });
+        itf.fns.push(IdlFn { name: begin.clone(), params: bp, ret: IdlRet::Result(Some(op.clone())) });
+        if let (Some(t), IdlRet::Result(Some(rt))) = (&take, &ret) {
+            itf.fns.push(IdlFn {
+                name: t.clone(),
+                params: vec![IdlParam { name: "op".into(), ty: op.clone() }],
+                ret: IdlRet::Result(Some(rt.clone())),
+            });
+        }
+        itf.asyncs.push(IdlAsync { name, params, ret, begin, take });
+    }
+    let cancel = IdlFn {
+        name: ASYNC_CANCEL_FN.into(),
+        params: vec![IdlParam { name: "op".into(), ty: op.clone() }],
+        ret: IdlRet::Result(None),
+    };
+    match itf.fns.iter().find(|f| f.name == ASYNC_CANCEL_FN) {
+        None => itf.fns.push(cancel),
+        Some(f) if *f == cancel => {}
+        Some(_) => {
+            return Err(at(line0, col0, format!("interface {}: `fn op_cancel` must be `op_cancel(op: Op) -> result<void>` to be used by `async fn`", itf.name)));
+        }
+    }
+    Ok(())
 }
 
 fn parse_params(p: &mut P, itf: &Interface) -> Result<Vec<IdlParam>, IdlError> {
@@ -934,5 +1109,104 @@ mod tests {
         assert_eq!(cbs[0].name, "cb:host:timer@1.Timer.Done");
         // env + op + status + value
         assert_eq!(cbs[0].params, vec![I32, I32, I32, I32]);
+    }
+
+    // ---- `async fn` (A4) ----
+
+    const TIMER_EXPLICIT: &str = r#"
+interface Timer "host:timer" @1 {
+  handle Op;
+  callback Done(op: Op, status: i32, value: i32);
+  fn sleep_begin(ms: u32, cb: Done) -> result<Op>;
+  fn op_cancel(op: Op) -> result<void>;
+}"#;
+
+    #[test]
+    fn async_fn_sugar_expands_to_the_a1_timer_members() {
+        let sugar = &parse(TIMER_IDL).unwrap()[0];
+        let explicit = &parse(TIMER_EXPLICIT).unwrap()[0];
+        assert_eq!(sugar.wasm_imports(), explicit.wasm_imports());
+        assert_eq!(sugar.wasm_callback_exports(), explicit.wasm_callback_exports());
+        assert_eq!(sugar.fns, explicit.fns);
+        assert_eq!(sugar.handles, explicit.handles);
+        assert_eq!(sugar.callbacks, explicit.callbacks);
+        assert_eq!(sugar.asyncs.len(), 1);
+        assert_eq!(sugar.asyncs[0].member_name(), "sleep_async");
+        assert_eq!(sugar.asyncs[0].begin, "sleep_begin");
+        assert!(sugar.is_generated_async_member("sleep_begin"));
+        assert!(sugar.is_generated_async_member("op_cancel"));
+        assert!(!sugar.is_generated_async_member("sleep"));
+    }
+
+    #[test]
+    fn async_fn_results_scalar_handle_and_pulled() {
+        let net = &parse(NET_IDL).unwrap()[0];
+        let by = |n: &str| net.wasm_imports().into_iter().find(|w| w.name == n).unwrap();
+        // self + index + timeout + cb -> (status, op)
+        assert_eq!(by("connect_begin").params, vec![I32, I32, I32, I32]);
+        assert_eq!(by("connect_begin").results, vec![I32, I32]);
+        // self + conn + max + timeout + cb
+        assert_eq!(by("recv_begin").params, vec![I32, I32, I32, I32, I32]);
+        // self + conn + data (ptr, len) + timeout + cb
+        assert_eq!(by("write_begin").params, vec![I32, I32, I32, I32, I32, I32]);
+        assert_eq!(by("op_cancel").params, vec![I32, I32]);
+        assert_eq!(by("op_cancel").results, vec![I32]);
+        assert!(net.find_fn("recv_take").is_none(), "an i32 result needs no take");
+        // the callback is exported once, and only used ones are exported by the compiler
+        assert_eq!(net.wasm_callback_exports().len(), 1);
+        assert_eq!(net.wasm_callback_exports()[0].name, "cb:host:net@1.Net.Done");
+        let fs = &parse(FS_IDL).unwrap()[0];
+        let by = |n: &str| fs.wasm_imports().into_iter().find(|w| w.name == n).unwrap();
+        // self + dir + op + (out_ptr, out_cap)
+        assert_eq!(by("read_take").params, vec![I32, I32, I32, I32]);
+        assert_eq!(by("read_take").results, vec![I32, I32]);
+        assert_eq!(by("read_str_take").results, vec![I32, I32]);
+        assert!(fs.find_fn("write_file_take").is_none());
+        // the interface still has every pre-A4 import with its old type (additive)
+        assert_eq!(by("write_file").params, vec![I32, I32, I32, I32, I32, I32]);
+        let proc = &parse(PROC_IDL).unwrap()[0];
+        assert_eq!(proc.asyncs[0].member_name(), "run_async");
+        assert_eq!(proc.find_fn("run_begin").unwrap().ret, IdlRet::Result(Some(IdlTy::Handle("Op".into()))));
+        // a program-visible name lookup
+        assert_eq!(fs.async_of("read_async").unwrap().take.as_deref(), Some("read_take"));
+        assert_eq!(fs.async_of("read_take").unwrap().name, "read");
+        assert!(fs.async_of("read").is_none());
+    }
+
+    #[test]
+    fn async_fn_explicit_declarations_must_match_and_errors_are_refused() {
+        // explicit Op/Done/op_cancel before or after are accepted when they have the generated shape
+        let ok = r#"interface X "host:x" @1 {
+          async fn f(a: i32) -> result<bool>;
+          handle Op;
+          callback Done(op: Op, status: i32, value: i32);
+          fn op_cancel(op: Op) -> result<void>;
+        }"#;
+        assert_eq!(parse(ok).unwrap()[0].fns.len(), 2);
+        let bad = [
+            // wrong Done
+            r#"interface X "host:x" @1 { handle Op; callback Done(op: Op); async fn f() -> result<void>; }"#,
+            // wrong op_cancel
+            r#"interface X "host:x" @1 { handle Op; fn op_cancel(op: Op); async fn f() -> result<void>; }"#,
+            // a result that does not fit `value`
+            r#"interface X "host:x" @1 { async fn f() -> result<i64>; }"#,
+            r#"interface X "host:x" @1 { async fn f() -> result<f32>; }"#,
+            r#"interface X "host:x" @1 { handle Op; async fn f() -> result<Op>; }"#,
+            // a plain return
+            r#"interface X "host:x" @1 { async fn f(); }"#,
+            r#"interface X "host:x" @1 { async fn f() -> i32; }"#,
+            // reserved parameter name, callback parameter
+            r#"interface X "host:x" @1 { async fn f(cb: i32) -> result<void>; }"#,
+            // collisions with generated names
+            r#"interface X "host:x" @1 { fn f_begin(); async fn f() -> result<void>; }"#,
+            r#"interface X "host:x" @1 { fn g_take(); async fn g() -> result<str>; }"#,
+            r#"interface X "host:x" @1 { async fn f() -> result<void>; async fn f() -> result<void>; }"#,
+            r#"interface X "host:x" @1 { fn f_async(); async fn f() -> result<void>; }"#,
+            // `async` without `fn`
+            r#"interface X "host:x" @1 { async f() -> result<void>; }"#,
+        ];
+        for src in bad {
+            assert!(parse(src).is_err(), "should be refused: {src}");
+        }
     }
 }

@@ -192,6 +192,26 @@ pub struct HostSig {
     pub handles: Vec<(String, DefId)>,
     /// Callback types (importable by name).
     pub callbacks: Vec<(String, Ty)>,
+    /// The `async fn` members of the IDL (8.4 A4), seen as `<name>_async`. Each has an entry in
+    /// [`HostSig::fns`] after the interface's own functions (so `Res::HostFn { index }` stays a valid index
+    /// into `fns`); the lowering finds the ABI functions through [`HostAsync::begin`].
+    pub asyncs: Vec<HostAsync>,
+    /// Members the program cannot name because an `async fn` generated them (`recv_begin`, `read_take`,
+    /// `op_cancel`). They keep their index in `fns` (indices of the interface's own functions are unchanged).
+    pub hidden: Vec<String>,
+}
+
+/// One `async fn` member of a host interface.
+#[derive(Clone, Debug)]
+pub struct HostAsync {
+    /// The member the program calls (`recv_async`); the key into [`HostSig::fns`].
+    pub member: String,
+    /// Index of `member` in [`HostSig::fns`]. Its type is `(params) => Pending<Result<T, i32>>`.
+    pub index: u32,
+    /// The ABI start function of the interface (`recv_begin`).
+    pub begin: String,
+    /// The ABI pull function of a `str`/`bytes` result (`read_take`).
+    pub take: Option<String>,
 }
 
 #[derive(Clone, Debug)]

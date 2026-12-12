@@ -1,8 +1,6 @@
 // Stage 8.4a step A1 — host:timer@1: awaitable sleep with cancellation.
+// Written with the `async fn` sugar (A4); it expands to exactly the A1 members `handle Op`,
+// `callback Done`, `sleep_begin(ms, cb) -> result<Op>` and `op_cancel(op) -> result<void>`.
 interface Timer "host:timer" @1 {
-  handle Op;
-  callback Done(op: Op, status: i32, value: i32);
-
-  fn sleep_begin(ms: u32, cb: Done) -> result<Op>;
-  fn op_cancel(op: Op) -> result<void>;
+  async fn sleep(ms: u32) -> result<void>;
 }

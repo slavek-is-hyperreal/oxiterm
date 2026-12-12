@@ -8,11 +8,12 @@
 //! * a listener binds exactly the granted IP and port.
 
 use oxiscript_abi::idl::{self, IdlFn, Interface};
-use oxiscript_runtime::capability::{Capability, CapabilityProvider, HostError, InstanceCtx, Value};
+use oxiscript_runtime::capability::{CallbackEvent, Capability, CapabilityProvider, HostError, InstanceCtx, Value};
+use oxiscript_runtime::caps::asyncop::{OpGauge, OpLimits, OpResult, Ops};
 use oxiscript_runtime::HandleTable;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -26,6 +27,8 @@ pub const MAX_CONNS_PER_RUN: u64 = 1024;
 pub const MAX_BYTES_PER_RUN: u64 = 1024 * 1024 * 1024;
 pub const MAX_CHUNK: usize = 65536;
 pub const MAX_TIMEOUT_MS: i32 = 30_000;
+/// Awaitable operations in flight at once, per instance (`*_async`, stage 8.4a step A4).
+pub const MAX_ASYNC_OPS: usize = 32;
 const OP_FUEL: u64 = 300;
 /// Fuel for every byte moved (read or written), on every connection.
 const BYTE_FUEL: u64 = 1;
@@ -126,6 +129,7 @@ pub struct NetProvider {
     conns_made: Arc<AtomicU64>,
     bytes_moved: Arc<AtomicU64>,
     warnings: Vec<String>,
+    gauge: Arc<OpGauge>,
 }
 
 impl NetProvider {
@@ -186,7 +190,13 @@ impl NetProvider {
             ls.push(Listen { name: spec.clone(), addr, taken: Arc::new(Mutex::new(false)) });
         }
         let itf = idl::parse(idl::NET_IDL).expect("bundled net.idl parses").remove(0);
-        Ok(NetProvider { itf, connects: Arc::new(cs), listens: Arc::new(ls), conns_made: Arc::new(AtomicU64::new(0)), bytes_moved: Arc::new(AtomicU64::new(0)), warnings })
+        Ok(NetProvider { itf, connects: Arc::new(cs), listens: Arc::new(ls), conns_made: Arc::new(AtomicU64::new(0)), bytes_moved: Arc::new(AtomicU64::new(0)), warnings, gauge: Arc::new(OpGauge::default()) })
+    }
+
+    /// Operations of the `*_async` calls in flight (`oxi run` hands it to `TimerControl::watch`, so its
+    /// loop keeps pumping while a connection waits).
+    pub fn gauge(&self) -> Arc<OpGauge> {
+        Arc::clone(&self.gauge)
     }
 
     pub fn warnings(&self) -> &[String] {
@@ -214,7 +224,10 @@ impl CapabilityProvider for NetProvider {
     }
 
     fn instantiate(&self, ctx: &InstanceCtx) -> Box<dyn Capability> {
+        let mut aops = Ops::new(OpLimits { max_ops: MAX_ASYNC_OPS, ..OpLimits::default() }, LIMIT, ctx.seed ^ 0x6f70_6e00);
+        aops.set_gauge(Arc::clone(&self.gauge));
         Box::new(NetCap {
+            aops,
             connects: Arc::clone(&self.connects),
             listens: Arc::clone(&self.listens),
             conns_made: Arc::clone(&self.conns_made),
@@ -254,6 +267,36 @@ struct NetCap {
     ops: u32,
     bytes: u64,
     fuel: u64,
+    /// The awaitable operations (`connect_begin`, `accept_begin`, `recv_begin`, `write_begin`).
+    aops: Ops<NetOp>,
+}
+
+/// What one awaitable operation is doing. Polled, never blocking: the host asks `take_events` between
+/// turns, and an operation that cannot finish yet stays as it is. Dropping it stops the OS work (a
+/// half-made connection is closed, nothing more is read or written).
+enum NetOp {
+    Connect { addrs: Vec<SocketAddr>, next: usize, trying: Option<OwnedFd>, deadline: Instant, last: i32, reserved: Option<u32> },
+    Accept { listener: u32, deadline: Instant, reserved: Option<u32> },
+    Recv { conn: u32, max: usize, deadline: Instant },
+    Write { conn: u32, data: Vec<u8>, sent: usize, deadline: Instant },
+    /// Placeholder while a step runs.
+    Busy,
+}
+
+impl NetOp {
+    fn conn(&self) -> Option<u32> {
+        match self {
+            NetOp::Recv { conn, .. } | NetOp::Write { conn, .. } => Some(*conn),
+            _ => None,
+        }
+    }
+
+    fn reserved(&self) -> Option<u32> {
+        match self {
+            NetOp::Connect { reserved, .. } | NetOp::Accept { reserved, .. } => *reserved,
+            _ => None,
+        }
+    }
 }
 
 impl Drop for NetCap {
@@ -292,14 +335,18 @@ fn timeout_of(args: &[Value], i: usize) -> Result<Duration, HostError> {
     Ok(Duration::from_millis(t as u64))
 }
 
-fn map_io(e: &std::io::Error) -> HostError {
+fn io_status(e: &std::io::Error) -> i32 {
     use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionRefused, ConnectionReset, NotConnected, TimedOut, UnexpectedEof, WouldBlock};
-    st(match e.kind() {
+    match e.kind() {
         WouldBlock | TimedOut => TIMED_OUT,
         ConnectionRefused => REFUSED,
         BrokenPipe | ConnectionAborted | ConnectionReset | NotConnected | UnexpectedEof => CLOSED,
         _ => IO,
-    })
+    }
+}
+
+fn map_io(e: &std::io::Error) -> HostError {
+    st(io_status(e))
 }
 
 impl NetCap {
@@ -318,8 +365,8 @@ impl NetCap {
     /// An unknown handle is budgeted, so junk calls still hit the per-turn limit.
     fn budgeted(&self, name: &str, h: i32) -> bool {
         match name {
-            "accept" | "local_port" => self.lis.get(h as u32).is_none(),
-            "recv" | "chunk" | "write" => self.conns.get(h as u32).is_none_or(|c| c.outgoing),
+            "accept" | "accept_begin" | "local_port" => self.lis.get(h as u32).is_none(),
+            "recv" | "recv_begin" | "chunk" | "write" | "write_begin" => self.conns.get(h as u32).is_none_or(|c| c.outgoing),
             _ => true,
         }
     }
@@ -420,6 +467,276 @@ impl NetCap {
     }
 }
 
+/// The result a step of an awaitable operation ends with, and the connection it made (if any).
+type Finished = (OpResult, Option<u32>);
+
+fn finished(status: i32) -> Option<Finished> {
+    Some((OpResult::err(status), None))
+}
+
+impl NetCap {
+    /// Whether a connection has an awaitable `recv` (`write == false`) or `write` that has not been
+    /// delivered yet: a blocking call of the same kind is refused meanwhile, so `chunk` and the byte
+    /// stream have one reader and one writer at a time.
+    fn busy(&self, conn: u32, write: bool) -> bool {
+        self.aops.iter_meta().any(|(_, m)| match m {
+            NetOp::Recv { conn: c, .. } => !write && *c == conn,
+            NetOp::Write { conn: c, .. } => write && *c == conn,
+            _ => false,
+        })
+    }
+
+    /// `connect_begin`, `accept_begin`, `recv_begin`, `write_begin`: validates like the blocking call,
+    /// reserves what it needs and starts the operation. The closure `cb` (last argument) is consumed
+    /// whatever happens: on an error it is queued for release before the error is returned.
+    fn begin_async(&mut self, name: &str, args: &[Value]) -> Result<Option<Value>, HostError> {
+        let cb = u32::try_from(arg_i32(args, args.len().saturating_sub(1))?).unwrap_or(0);
+        match self.start_op(name, args) {
+            Ok(meta) => {
+                let h = self.aops.begin(cb, meta)?;
+                Ok(Some(Value::I32(h as i32)))
+            }
+            Err(e) => self.aops.refuse(cb, e),
+        }
+    }
+
+    fn start_op(&mut self, name: &str, args: &[Value]) -> Result<NetOp, HostError> {
+        let h = arg_i32(args, 0)?;
+        let now = Instant::now();
+        if !self.aops.has_room() {
+            return Err(st(LIMIT));
+        }
+        // connections an unfinished `connect_begin` / `accept_begin` will make count as open
+        let incoming = self.aops.iter_meta().filter(|(_, m)| matches!(m, NetOp::Connect { .. } | NetOp::Accept { .. })).count();
+        match name {
+            "connect_begin" => {
+                let t = timeout_of(args, 1)?;
+                let g = usize::try_from(h).ok().and_then(|i| self.connects.get(i)).ok_or_else(|| st(BAD_ARG))?;
+                if self.conns.len() + incoming >= MAX_CONNS {
+                    return Err(st(LIMIT));
+                }
+                let addrs = g.addrs.clone();
+                self.new_conn()?;
+                Ok(NetOp::Connect { addrs, next: 0, trying: None, deadline: now + t, last: REFUSED, reserved: None })
+            }
+            "accept_begin" => {
+                let t = timeout_of(args, 1)?;
+                self.lis.get(h as u32).ok_or(HostError::Denied)?;
+                if self.conns.len() + incoming >= MAX_CONNS {
+                    return Err(st(LIMIT));
+                }
+                // one accept at a time per listener
+                if self.aops.iter_meta().any(|(_, m)| matches!(m, NetOp::Accept { listener, .. } if *listener == h as u32)) {
+                    return Err(st(LIMIT));
+                }
+                Ok(NetOp::Accept { listener: h as u32, deadline: now + t, reserved: None })
+            }
+            "recv_begin" => {
+                let max = arg_i32(args, 1)?;
+                let t = timeout_of(args, 2)?;
+                let max = usize::try_from(max).ok().filter(|m| (1..=MAX_CHUNK).contains(m)).ok_or_else(|| st(BAD_ARG))?;
+                let outgoing = self.conns.get(h as u32).ok_or(HostError::Denied)?.outgoing;
+                if self.busy(h as u32, false) {
+                    return Err(st(LIMIT));
+                }
+                self.room_for(max, outgoing)?;
+                Ok(NetOp::Recv { conn: h as u32, max, deadline: now + t })
+            }
+            "write_begin" => {
+                let data = arg_bytes(args, 1)?;
+                let t = timeout_of(args, 2)?;
+                if data.len() > MAX_CHUNK {
+                    return Err(st(BAD_ARG));
+                }
+                let outgoing = self.conns.get(h as u32).ok_or(HostError::Denied)?.outgoing;
+                if self.busy(h as u32, true) {
+                    return Err(st(LIMIT));
+                }
+                self.moved(data.len(), outgoing)?;
+                Ok(NetOp::Write { conn: h as u32, data: data.to_vec(), sent: 0, deadline: now + t })
+            }
+            other => Err(HostError::Trap(format!("net: unexpected call `{other}`"))),
+        }
+    }
+
+    /// `close` / `close_listener` while operations wait on the handle: they end with "closed" (19), once,
+    /// so a task awaiting a connection somebody else closed wakes up instead of waiting for ever.
+    fn end_ops_on(&mut self, handle: u32, listener: bool) {
+        let hit: Vec<u32> = self
+            .aops
+            .running_handles()
+            .into_iter()
+            .filter(|h| match self.aops.meta(*h) {
+                Some(NetOp::Accept { listener: l, .. }) => listener && *l == handle,
+                Some(m) => !listener && m.conn() == Some(handle),
+                None => false,
+            })
+            .collect();
+        for h in hit {
+            self.aops.complete(h, OpResult::err(CLOSED));
+        }
+    }
+
+    /// Gives every running operation one non-blocking step; the ones that end are completed (their `Done`
+    /// event is produced by `ready_events`, in creation order).
+    fn poll_ops(&mut self) {
+        for h in self.aops.running_handles() {
+            let Some(slot) = self.aops.meta_mut(h) else { continue };
+            let mut op = std::mem::replace(slot, NetOp::Busy);
+            let done = self.step(&mut op);
+            let reserved = done.as_ref().and_then(|d| d.1);
+            if let Some(slot) = self.aops.meta_mut(h) {
+                *slot = op;
+                if let (Some(r), NetOp::Connect { reserved, .. } | NetOp::Accept { reserved, .. }) = (reserved, &mut *slot) {
+                    *reserved = Some(r);
+                }
+            }
+            if let Some((res, _)) = done {
+                self.aops.complete(h, res);
+            }
+        }
+    }
+
+    /// A connection that came from `connect` / `accept`: into the table, or "limit" when it filled up.
+    fn adopt(&mut self, s: TcpStream, outgoing: bool) -> Option<Finished> {
+        let _ = s.set_nonblocking(false);
+        let _ = s.set_nodelay(true);
+        match self.conns.insert(Conn { stream: s, last: Vec::new(), outgoing }) {
+            Some(c) => Some((OpResult::ok(c as i32), Some(c))),
+            None => finished(LIMIT),
+        }
+    }
+
+    /// One step of one operation: `None` while it still waits, the result when it ended.
+    fn step(&mut self, op: &mut NetOp) -> Option<Finished> {
+        match op {
+            NetOp::Busy => None,
+            NetOp::Accept { listener, deadline, .. } => {
+                let Some(l) = self.lis.get(*listener) else { return finished(CLOSED) };
+                match l.l.accept() {
+                    Ok((s, _peer)) => self.adopt(s, false),
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::Interrupted || e.kind() == std::io::ErrorKind::ConnectionAborted => {
+                        if Instant::now() >= *deadline {
+                            finished(TIMED_OUT)
+                        } else {
+                            None
+                        }
+                    }
+                    Err(e) => finished(io_status(&e)),
+                }
+            }
+            NetOp::Recv { conn, max, deadline } => {
+                let Some(outgoing) = self.conns.get(*conn).map(|c| c.outgoing) else { return finished(CLOSED) };
+                // checked BEFORE the read, so a refusal never comes after bytes left the socket
+                if self.room_for(*max, outgoing).is_err() {
+                    return finished(LIMIT);
+                }
+                let c = self.conns.get_mut(*conn)?;
+                let mut buf = vec![0u8; *max];
+                let _ = c.stream.set_nonblocking(true);
+                let r = c.stream.read(&mut buf);
+                let _ = c.stream.set_nonblocking(false);
+                match r {
+                    Ok(n) => {
+                        buf.truncate(n);
+                        c.last = buf;
+                        // cannot fail: `room_for(max)` held and `n <= max`
+                        let _ = self.moved(n, outgoing);
+                        Some((OpResult::ok(n as i32), None))
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::Interrupted => {
+                        if Instant::now() >= *deadline {
+                            finished(TIMED_OUT)
+                        } else {
+                            None
+                        }
+                    }
+                    Err(e) => finished(io_status(&e)),
+                }
+            }
+            NetOp::Write { conn, data, sent, deadline } => {
+                let Some(c) = self.conns.get_mut(*conn) else { return finished(CLOSED) };
+                let cut = |c: &mut Conn, sent: usize, status: i32| {
+                    // part of the data went out: the stream is cut mid-message, so it is shut down and the
+                    // answer is "closed" (BA-IO2-03), as for the blocking `write`
+                    if sent > 0 {
+                        let _ = c.stream.shutdown(std::net::Shutdown::Both);
+                        finished(CLOSED)
+                    } else {
+                        finished(status)
+                    }
+                };
+                loop {
+                    if *sent == data.len() {
+                        return Some((OpResult::ok(0), None));
+                    }
+                    let _ = c.stream.set_nonblocking(true);
+                    let r = c.stream.write(&data[*sent..]);
+                    let _ = c.stream.set_nonblocking(false);
+                    match r {
+                        Ok(0) => return cut(c, *sent, CLOSED),
+                        Ok(n) => *sent += n,
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            return if Instant::now() >= *deadline { cut(c, *sent, TIMED_OUT) } else { None };
+                        }
+                        Err(e) => return cut(c, *sent, io_status(&e)),
+                    }
+                }
+            }
+            NetOp::Connect { addrs, next, trying, deadline, last, .. } => loop {
+                if trying.is_none() {
+                    let Some(a) = addrs.get(*next) else { return finished(*last) };
+                    *next += 1;
+                    match start_connect(a) {
+                        Ok(fd) => *trying = Some(fd),
+                        Err(code) => *last = code,
+                    }
+                    continue;
+                }
+                let fd = trying.as_ref().expect("checked");
+                let mut fds = [rustix::event::PollFd::new(fd, rustix::event::PollFlags::OUT)];
+                let zero = rustix::event::Timespec { tv_sec: 0, tv_nsec: 0 };
+                match rustix::event::poll(&mut fds, Some(&zero)) {
+                    Ok(0) | Err(rustix::io::Errno::INTR) => {
+                        return if Instant::now() >= *deadline { finished(TIMED_OUT) } else { None };
+                    }
+                    Ok(_) => {}
+                    Err(_) => {
+                        *last = IO;
+                        *trying = None;
+                        continue;
+                    }
+                }
+                let fd = trying.take().expect("checked");
+                match rustix::net::sockopt::socket_error(&fd) {
+                    Ok(Ok(())) => {
+                        let s = TcpStream::from(fd);
+                        // the other end must be an address from the start-up resolution
+                        match s.peer_addr() {
+                            Ok(p) if addrs.contains(&norm(p)) => return self.adopt(s, true),
+                            _ => *last = REFUSED,
+                        }
+                    }
+                    Ok(Err(errno)) => *last = io_status(&std::io::Error::from(errno)),
+                    Err(_) => *last = IO,
+                }
+            },
+        }
+    }
+}
+
+/// Starts a non-blocking connect to `a`: the socket, still connecting (or already connected).
+fn start_connect(a: &SocketAddr) -> Result<OwnedFd, i32> {
+    use rustix::net::{AddressFamily, SocketFlags, SocketType};
+    let family = if a.is_ipv4() { AddressFamily::INET } else { AddressFamily::INET6 };
+    let fd = rustix::net::socket_with(family, SocketType::STREAM, SocketFlags::NONBLOCK | SocketFlags::CLOEXEC, None).map_err(|_| IO)?;
+    match rustix::net::connect(&fd, a) {
+        Ok(()) | Err(rustix::io::Errno::INPROGRESS | rustix::io::Errno::INTR) => Ok(fd),
+        Err(e) => Err(io_status(&std::io::Error::from(e))),
+    }
+}
+
 impl Capability for NetCap {
     fn begin_turn(&mut self) {
         self.ops = 0;
@@ -428,6 +745,19 @@ impl Capability for NetCap {
 
     fn take_fuel_cost(&mut self) -> u64 {
         std::mem::take(&mut self.fuel)
+    }
+
+    fn take_events(&mut self, max: usize) -> Vec<CallbackEvent> {
+        self.poll_ops();
+        self.aops.ready_events(max)
+    }
+
+    fn is_event_valid(&mut self, ev: &CallbackEvent) -> bool {
+        self.aops.commit(ev)
+    }
+
+    fn take_releases(&mut self, max: usize) -> Vec<u32> {
+        self.aops.take_releases(max)
     }
 
     fn call(&mut self, func: &IdlFn, args: &[Value]) -> Result<Option<Value>, HostError> {
@@ -448,12 +778,23 @@ impl Capability for NetCap {
         let h = arg_i32(args, 0)?;
         // freeing is never refused (a program at its budget must still be able to close), and
         // calls on a listener or an accepted connection are charged fuel only (BA-IO2-01)
-        if matches!(name, "close" | "close_listener") || !self.budgeted(name, h) {
+        if matches!(name, "close" | "close_listener" | "op_cancel") || !self.budgeted(name, h) {
             self.fuel = self.fuel.saturating_add(OP_FUEL);
         } else {
             self.op()?;
         }
         match name {
+            "connect_begin" | "accept_begin" | "recv_begin" | "write_begin" => self.begin_async(name, args),
+            "op_cancel" => {
+                if let Some(op) = self.aops.cancel(h as u32)? {
+                    // the operation is abandoned: a connection it had already made is closed, and its
+                    // sockets and half-made connection drop with it
+                    if let Some(c) = op.reserved() {
+                        self.conns.remove(c);
+                    }
+                }
+                Ok(None)
+            }
             "connect" => {
                 let t = timeout_of(args, 1)?;
                 let s = self.connect(h, t)?;
@@ -490,6 +831,9 @@ impl Capability for NetCap {
                 let t = timeout_of(args, 2)?;
                 let max = usize::try_from(max).ok().filter(|m| (1..=MAX_CHUNK).contains(m)).ok_or_else(|| st(BAD_ARG))?;
                 let outgoing = self.conns.get(h as u32).ok_or(HostError::Denied)?.outgoing;
+                if self.busy(h as u32, false) {
+                    return Err(st(LIMIT));
+                }
                 self.room_for(max, outgoing)?;
                 let c = self.conns.get_mut(h as u32).ok_or(HostError::Denied)?;
                 c.stream.set_read_timeout(Some(t)).map_err(|e| map_io(&e))?;
@@ -518,6 +862,9 @@ impl Capability for NetCap {
                     return Err(st(BAD_ARG));
                 }
                 let outgoing = self.conns.get(h as u32).ok_or(HostError::Denied)?.outgoing;
+                if self.busy(h as u32, true) {
+                    return Err(st(LIMIT));
+                }
                 self.moved(data.len(), outgoing)?;
                 let s = &mut self.conns.get_mut(h as u32).ok_or(HostError::Denied)?.stream;
                 let deadline = Instant::now() + t;
@@ -552,10 +899,12 @@ impl Capability for NetCap {
             }
             "close" => {
                 self.conns.remove(h as u32).ok_or(HostError::Denied)?;
+                self.end_ops_on(h as u32, false);
                 Ok(None)
             }
             "close_listener" => {
                 let l = self.lis.remove(h as u32).ok_or(HostError::Denied)?;
+                self.end_ops_on(h as u32, true);
                 let grant = l.grant;
                 // close the socket first, then let the grant be taken again
                 drop(l);

@@ -332,7 +332,7 @@ impl<'a> Checker<'a> {
                     }
                     DefKind::Host => {
                         let Some(h) = self.hosts.get(&d).cloned() else { return MemberOut::Err };
-                        if let Some(i) = h.fns.iter().position(|(n, _)| *n == name.name) {
+                        if let Some(i) = h.fns.iter().position(|(n, _)| *n == name.name).filter(|_| !h.hidden.contains(&name.name)) {
                             let TyKind::Fn(ps, r) = self.tys.kind(h.fns[i].1).clone() else { return MemberOut::Err };
                             let callee = Callee {
                                 tparams: vec![],

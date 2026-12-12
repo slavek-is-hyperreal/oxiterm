@@ -647,7 +647,33 @@ impl<'a> Checker<'a> {
             let ft = self.tys.func(&ps, r);
             fns.push((f.name.clone(), ft));
         }
-        self.hosts.insert(hd, HostSig { module: module.clone(), version, fns, handles, callbacks });
+        // `async fn name(..) -> result<T>` of the IDL is the `async` member `name_async(..)`: a call yields
+        // `Pending<Result<T, i32>>` (8.4 A4, AS-26); the expanded begin / take / cancel functions are hidden
+        let mut asyncs = Vec::new();
+        let mut hidden = Vec::new();
+        let adecls: Vec<_> = self.host_idl[idx].asyncs.clone();
+        for a in &adecls {
+            let ps: Vec<Ty> = a.params.iter().map(|p| self.idl_ty(&p.ty, &module)).collect();
+            let IdlRet::Result(t) = &a.ret else { continue };
+            let ok = t.as_ref().map_or(VOID, |t| self.idl_ty(t, &module));
+            let r = match result {
+                Some(rd) => {
+                    let res = self.tys.adt(rd, &[ok, I32]);
+                    self.pending_of(res)
+                }
+                None => ERROR,
+            };
+            let ft = self.tys.func(&ps, r);
+            let member = a.member_name();
+            asyncs.push(HostAsync { member: member.clone(), index: fns.len() as u32, begin: a.begin.clone(), take: a.take.clone() });
+            fns.push((member, ft));
+            hidden.push(a.begin.clone());
+            hidden.extend(a.take.clone());
+        }
+        if !adecls.is_empty() {
+            hidden.push(oxiscript_abi::idl::ASYNC_CANCEL_FN.to_string());
+        }
+        self.hosts.insert(hd, HostSig { module: module.clone(), version, fns, handles, callbacks, asyncs, hidden });
     }
 
     // ---- aliases -------------------------------------------------------------
