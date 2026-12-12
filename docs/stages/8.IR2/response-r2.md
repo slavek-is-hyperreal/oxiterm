@@ -39,3 +39,11 @@ Review: `neon/review-r2.md` (Gemini Neon, 16 findings: 8 P1, 7 P2, 1 P3), agains
 
 * GPU readback (lead's note on `docs/research/gpu-async.md`): one paragraph, 5.6. In v2 it is an ordinary host suspension point (an `await` on the operation's handle, cancel through `op_cancel`); whether waiting counts as run time is a host rule.
 * Slice plan renumbered: S1-S4 unchanged; S5 facts core; S6 async in the IR (merged); S7 bounds facts; S8 optional meter mode `region`; BAD ACTOR after S7.
+
+## Found during the fix (not review findings)
+
+* **O-4b had to be transitive.** Four of the ten functions skipped today (`async.spawn_poll`, `async.spawn_cancel`, `async.root_poll`, `async.root_cancel`) load `Env.p` from a borrowed parameter and then `OxPend.poll` from that loaded value before the call [R the 14.1 dump]; the first wording covered only one link. O-4b now protects chains of `#final` fields from a root (owned value or borrowed parameter) by induction, and excludes calls that consume the root unless its count is at least 2.
+* **Section 2's pipeline still placed fact introduction before the split**; corrected to the post-split `opt`.
+* **Import calls clobber and resize every type**, exactly as v1's `dangerous` treats a callee not in `func_ix` (defined functions only) [R `opt.rs`]; the r2 bullet that narrowed imports to "closures they were given" would have broken S4's byte identity and let the per-loop resize check trust host calls that may call back into the guest.
+* **J2 no longer gives facts for string producers** (`Distinct` is used only for array data, and whether the runtime may return an operand string unchanged is not an IR contract).
+* SG-1 notes that F-5 was removed and its number is not reused.
