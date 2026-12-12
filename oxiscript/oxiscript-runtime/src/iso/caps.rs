@@ -530,6 +530,7 @@ impl CapabilityProvider for IsoProvider {
             releases: VecDeque::new(),
             finished: VecDeque::new(),
             failures: VecDeque::new(),
+            retained: VecDeque::new(),
         })
     }
 }
@@ -584,6 +585,8 @@ struct IsoCap {
     releases: VecDeque<u32>,
     finished: VecDeque<u32>,
     failures: VecDeque<FailureRecord>,
+    /// Finished leaf children whose end this isolate took, oldest first: the next records to drop.
+    retained: VecDeque<usize>,
 }
 
 impl IsoCap {
@@ -591,15 +594,17 @@ impl IsoCap {
     /// started no child keeps its record for the next `retain_finished` ends (reports, `Outcome::isolates`), then
     /// it is folded into the counters of `Outcome::pruned`; this is what keeps a server's table and the walks over it
     /// from growing with its age. An isolate with children keeps its record (its children's paths hang off it).
-    fn retain_finished(&self, meta: usize) {
+    fn retain_finished(&mut self, meta: usize) {
         let mut st = self.shared.lock();
         let Some(m) = st.isolates.get(meta) else { return };
         if !matches!(m.state, IsoState::Done { .. }) || m.children != 0 {
             return;
         }
-        st.retained.push_back(meta);
-        while st.retained.len() > self.shared.cfg.retain_finished {
-            let Some(old) = st.retained.pop_front() else { break };
+        // the window is per parent, in the parent's own (sequential) order of taking ends: which records survive
+        // does not depend on how the turns of different parents were spread over threads
+        self.retained.push_back(meta);
+        while self.retained.len() > self.shared.cfg.retain_finished {
+            let Some(old) = self.retained.pop_front() else { break };
             if let Some(m) = st.isolates.remove(old) {
                 st.pruned.isolates += 1;
                 if let IsoState::Done { status, .. } = m.state {

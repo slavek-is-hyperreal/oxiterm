@@ -589,7 +589,6 @@ impl Network {
                     failed: false,
                     detail: None,
                 }),
-                retained: std::collections::VecDeque::new(),
                 pruned: Pruned::default(),
                 spawns: std::collections::VecDeque::new(),
                 choice,

@@ -93,7 +93,7 @@ export async function main(log: Log, iso: Iso, net: Net, timer: Timer, clock: Cl
         case "ok":
           log.write(2, `done: ${r.value} connections, ${server.failed} failed`);
         case "err":
-          log.write(4, `server stopped with status ${r.error & 255}`);
+          log.write(4, `server stopped with status ${r.error}`);
       }
     }
   }

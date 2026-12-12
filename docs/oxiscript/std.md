@@ -881,19 +881,12 @@ export async function main(log: Log, iso: Iso, net: Net, timer: Timer, clock: Cl
       options.stopAfter = 100;
       const server = new Server();
       const env: ServeEnv = { net: net, iso: iso, timer: timer, clock: clock };
-      const r = await serve(
-        env,
-        listener.value,
-        "echo",
-        ignore(),
-        options,
-        server,
-      );
+      const r = await serve(env, listener.value, "echo", ignore(), options, server);
       switch (r.kind) {
         case "ok":
           log.write(2, `served ${r.value}`);
         case "err":
-          log.write(4, `stopped with status ${r.error & 255}`);
+          log.write(4, `stopped with status ${r.error}`);
       }
     }
   }

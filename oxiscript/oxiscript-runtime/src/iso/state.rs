@@ -331,8 +331,6 @@ pub(crate) struct Pruned {
 pub(crate) struct NetState {
     pub channels: Vec<Channel>,
     pub isolates: IsoTable,
-    /// Finished leaf isolates whose end was taken by the parent, oldest first: the next ones to drop.
-    pub retained: VecDeque<usize>,
     pub pruned: Pruned,
     pub spawns: VecDeque<SpawnReq>,
     pub choice: ChoiceLog,
