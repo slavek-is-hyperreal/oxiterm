@@ -722,6 +722,8 @@ entry:
             interfaces: oxiscript_native_host::provided_interfaces(),
             runtime: oxiscript_wasm::RuntimeMode::Linked,
             debug_runtime: true,
+            // `build` is a fuel=on native build, which accepts only genuine meter output
+            instrument_fuel: true,
             ..oxiscript_wasm::CompileOptions::default()
         },
     )

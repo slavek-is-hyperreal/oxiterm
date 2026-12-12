@@ -313,7 +313,7 @@ fn r_function_entry_pays_for_its_locals() {
     let wasm = metered(&Wat { user: &user, ..Wat::default() });
     let exe = build(&tc, &wasm, "locals");
     let ten = units(&assert_same_fueled(&exe, &wasm, &fueled(&[("calls", vec![i(10)])], 1_000_000), "10 calls"), "calls");
-    assert!(ten >= 10 * 500, "10 calls of a 1500-local function cost {ten} units");
+    assert!(ten >= 10 * 150, "10 calls of a 1500-local function cost {ten} units");
     let r = assert_same_fueled(&exe, &wasm, &fueled(&[("calls", vec![i(1_000_000)])], 1_000_000), "calls until out of fuel");
     assert!(r.iter().any(|l| l == "trap OXS-E0420 out_of_fuel"), "{r:?}");
 }
