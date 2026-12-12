@@ -1,12 +1,13 @@
 // OxiScript standard library: std/supervise
-// What a program does when an isolate it started with `start_supervised_async` stops (D-63, D-64):
-// decode the failure, and decide between restarting, ignoring and escalating. Pure policy: no host
-// interface, no clock (the caller passes the time), so the same rules run on every target.
+// What a program does when an isolate it started with `start_supervised_async` stops (D-63, D-64): decide
+// between restarting, ignoring and escalating. Pure policy: no host interface, no clock (the caller passes the
+// time), so the same rules run on every target.
 //
-// A supervised start (the isolate capability) that stops answers `Err(status)`: the low 8 bits are the reason (16 trapped,
-// 17 out of fuel, 18 out of memory, 19 time limit, 20 cancelled), the next 20 bits are the id of the failure report
-// (`iso.failure_isolate(id)`, `iso.failure_report(id)`); the id is the child's number under its parent (path `0.N`
-// is id N), so it does not depend on the schedule. `failureOf` splits them: compare its `reason`, never the bare status.
+// The failure itself is a value of the host interface, not of this module (G2): a supervised start answers
+// `Err(IsolateFailed)` (the type comes from the isolate capability's interface, see docs/oxiscript/std.md) with
+// the isolate's path and name, a `reason` to switch on, the engine's message and the path of the saved choice
+// log. This module imports no host interface, so the policy works where no isolates exist (a program that
+// imports it does not have to list the isolate capability in `needs`).
 //
 // Not here yet: `serve(listener, handler, limits)`, `iso.spawnSupervised(entry, conn)` (a connection cannot be
 // moved into an isolate yet, and OxiScript cannot name an isolate entry before `isolate f(...)` exists).
@@ -15,56 +16,6 @@ export enum Strategy {
   Restart,
   Ignore,
   Escalate,
-}
-
-export enum StopReason {
-  Trapped,
-  OutOfFuel,
-  OutOfMemory,
-  TimeLimit,
-  Cancelled,
-  Unknown,
-}
-
-export struct IsolateFailed {
-  reason: StopReason;
-  // The id to pull the isolate's path and one-line report with.
-  id: i32;
-}
-
-// Splits the `Err` status of a supervised start.
-export function failureOf(status: i32): IsolateFailed {
-  const code = status & 255;
-  let reason: StopReason = StopReason.Unknown;
-  if (code === 16) {
-    reason = StopReason.Trapped;
-  } else if (code === 17) {
-    reason = StopReason.OutOfFuel;
-  } else if (code === 18) {
-    reason = StopReason.OutOfMemory;
-  } else if (code === 19) {
-    reason = StopReason.TimeLimit;
-  } else if (code === 20) {
-    reason = StopReason.Cancelled;
-  }
-  return { reason: reason, id: (status >> 8) & 1048575 };
-}
-
-export function reasonName(reason: StopReason): string {
-  switch (reason) {
-    case StopReason.Trapped:
-      return "trapped";
-    case StopReason.OutOfFuel:
-      return "out of fuel";
-    case StopReason.OutOfMemory:
-      return "out of memory";
-    case StopReason.TimeLimit:
-      return "time limit";
-    case StopReason.Cancelled:
-      return "cancelled";
-    case StopReason.Unknown:
-      return "stopped";
-  }
 }
 
 // What to do about one failure.

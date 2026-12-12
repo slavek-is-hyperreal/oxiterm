@@ -130,7 +130,7 @@ export async function pump(tx: Tx, rx: Rx): Result<i32, i32> {
 fn std_supervise_decides_and_runs() {
     let d = tmp("sup");
     let src = r#"import { Log } from "host:log";
-import { failureOf, reasonName, restart, ignore, escalate, Decision } from "std/supervise";
+import { restart, ignore, escalate, Decision } from "std/supervise";
 
 function word(d: Decision): string {
   switch (d.kind) {
@@ -144,9 +144,6 @@ function word(d: Decision): string {
 }
 
 export function main(log: Log): void {
-  // a failure status of a supervised start: reason 16 (trapped) and failure id 3
-  const f = failureOf(16 + 256 * 3);
-  log.write(2, `${reasonName(f.reason)} #${f.id}`);
   const sup = restart(2, 1000);
   log.write(2, word(sup.decide(0)));
   log.write(2, word(sup.decide(100)));
@@ -161,7 +158,7 @@ export function main(log: Log): void {
     let (out, err) = text(&o);
     assert_eq!(o.status.code(), Some(0), "{err}");
     // two restarts fit in the 1000 ms window, the third escalates, after the window has passed one restarts again
-    assert_eq!(out.lines().collect::<Vec<_>>(), ["trapped #3", "restart", "restart", "escalate", "restart", "ignore", "escalate"], "{out}");
+    assert_eq!(out.lines().collect::<Vec<_>>(), ["restart", "restart", "escalate", "restart", "ignore", "escalate"], "{out}");
 }
 
 #[test]

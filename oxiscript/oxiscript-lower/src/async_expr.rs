@@ -33,6 +33,8 @@ struct HostOp {
     rty: Ty,
     #[allow(dead_code)]
     iface: usize,
+    /// The IDL record of a typed error (G2): the `Err` is built from it, not from the bare status.
+    err_rec: Option<(oxiscript_abi::idl::IdlRecord, Ty)>,
 }
 
 /// What a failed fail-fast check cancels before it leaves the scope body.
@@ -859,7 +861,18 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         let none = kint(&mut self.fb, It::I32, -1);
         self.fb.term(Terminator::Br(tgt(armed, &[none])));
         self.start_block(armed);
-        Some(HostOp { cell, hv, op: opv, cancel_sym, take_sym, rty, iface })
+        let err_rec = match &ha.error {
+            Some(rn) => {
+                let rec = self.lw.interfaces[iface].records.iter().find(|r| r.name == *rn).cloned();
+                let ety = match self.kind(rty) {
+                    TyKind::Adt(_, a) => a.get(1).copied(),
+                    _ => None,
+                };
+                rec.zip(ety)
+            }
+            None => None,
+        };
+        Some(HostOp { cell, hv, op: opv, cancel_sym, take_sym, rty, iface, err_rec })
     }
 
     /// The `Result<T, i32>` of a completed host operation (owned). `T` arrives in `value`; a `str` / `bytes` result is
@@ -894,8 +907,9 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         };
         let tty = uargs.first().copied().unwrap_or(oxiscript_check::ty::VOID);
         let tir = self.repr(tty);
+        let errc = h.err_rec.as_ref().map(|(rec, ty)| crate::errrec::ErrCtx { rec: rec.clone(), ty: *ty, iface: h.iface, hv: h.hv, val });
         Some(match (&tir, &h.take_sym) {
-            (None, _) => self.build_result(rty, st, None),
+            (None, _) => self.build_result_with(rty, st, None, errc.as_ref()),
             (Some(It::Str | It::Array(_)), Some(tsym)) => {
                 let is_str = matches!(tir, Some(It::Str));
                 let zero = kint(&mut self.fb, It::I32, 0);
@@ -910,7 +924,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 let ov = self.own_of(o);
                 self.jump_join(&mut tj, ov);
                 self.start_block(eb);
-                let er = self.build_err(rty, st);
+                let er = self.build_err_with(rty, st, errc.as_ref());
                 self.jump_join(&mut tj, Some(er));
                 self.enter_join(&tj).expect("take result")
             }
@@ -923,7 +937,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                     It::I32 => val,
                     other => self.fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: val }, other.clone()),
                 };
-                self.build_result(rty, st, Some(v))
+                self.build_result_with(rty, st, Some(v), errc.as_ref())
             }
         })
     }
@@ -952,16 +966,20 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         }
     }
 
-    /// `Err(status)` of a `Result<_, i32>`.
-    fn build_err(&mut self, rty: Ty, status: ValueId) -> ValueId {
+    /// `Err(status)` of a `Result<_, i32>`, or `Err(record)` when `errc` is given (G2).
+    fn build_err_with(&mut self, rty: Ty, status: ValueId, errc: Option<&crate::errrec::ErrCtx>) -> ValueId {
         let (u, uargs) = match self.kind(rty) {
             TyKind::Adt(d, a) => (d, a.to_vec()),
             _ => return status,
         };
         let un = self.lw.union_name(u, &uargs);
         let er_n = self.lw.variant_name(&un, 1);
+        let ev = match errc {
+            Some(c) => self.error_record(c, status),
+            None => status,
+        };
         let er = self.fb.emit1(Op::Alloc(TypeRef { ty: un.clone(), variant: Some(er_n.clone()) }), It::Ref(un.clone()));
-        self.fb.emit0(Op::SetField { field: FieldRef { ty: un, variant: Some(er_n), field: "error".into() }, obj: er, val: status, init: true });
+        self.fb.emit0(Op::SetField { field: FieldRef { ty: un, variant: Some(er_n), field: "error".into() }, obj: er, val: ev, init: true });
         er
     }
 

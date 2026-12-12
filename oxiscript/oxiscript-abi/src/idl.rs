@@ -24,14 +24,32 @@
 //! interface = "interface" Ident String "@" Int "{" { member } "}" ;
 //! member    = "handle" Ident ";"
 //!           | "fn" Ident "(" [ params ] ")" [ "->" ret ] ";"
-//!           | "async" "fn" Ident "(" [ params ] ")" "->" "result" "<" ( "void" | asyncty ) ">" ";"
-//!           | "callback" Ident "(" [ params ] ")" [ "->" prim ] ";" ;
+//!           | "async" "fn" Ident "(" [ params ] ")" "->" "result" "<" ( "void" | asyncty ) [ "," Ident (* a record *) ] ">" ";"
+//!           | "enum" Ident "{" Ident "=" Int { "," Ident [ "=" Int ] } [ "," ] "}"
+//!           | "record" Ident "{" { Ident ":" fieldty "=" source ";" } "}" ;
+//! fieldty   = "i32" | "str" | "str" "?" | Ident (* an enum *) ;
+//! source    = "status" | "value" | Ident (* a `fn name(id: i32) -> result<str>` of the interface *) ;
+//!           | "callback" Ident "(" [ params ] ")" [ "->" prim ] ";"
 //! asyncty   = "bool" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "str" | "bytes" | Ident (* a handle *) ;
 //! params    = param { "," param } [ "," ] ;   param = Ident ":" type ;
 //! type      = prim | "str" | "bytes" | Ident ;   (* Ident = a handle or callback of this interface *)
 //! ret       = prim | Ident (* handle *) | "result" "<" ( "void" | type-without-callback ) ">" ;
 //! prim      = "bool" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "f32" | "f64" ;
 //! ```
+//!
+//! # Typed errors of an `async fn` (stage 8.4, G2)
+//!
+//! `async fn start_supervised(..) -> result<i32, IsolateFailed>;` gives the awaited member the program
+//! type `Result<i32, IsolateFailed>` instead of `Result<i32, i32>`. `IsolateFailed` is a `record` of the
+//! interface (importable like a handle: `import { IsolateFailed } from "host:iso"`); an `enum` of the
+//! interface is the type of a record field. The ABI of the start and completion is unchanged (`Done(op,
+//! status, value)`): the **lowering** builds the record when `status != 0`, field by field, from its
+//! `source`: `status` (the status, an enum field; a status that is not a named member of the enum
+//! becomes the LAST member, the catch-all, and then no pull is made), `value` (the completion's `value`,
+//! an `i32` field) or the name of a function of the interface `fn f(id: i32) -> result<str>` that is
+//! called with the completion's `value` (a `str` field gets `""` when the call fails, a `str?` field
+//! gets `null`). So a record crosses the boundary as a few ordinary scalars and out-buffer strings, no
+//! new wire format.
 //!
 //! # Mapping to Wasm imports
 //!
@@ -180,6 +198,51 @@ pub struct Interface {
     pub callbacks: Vec<IdlCallback>,
     /// The `async fn` members, already expanded into `fns` / `handles` / `callbacks` (A4).
     pub asyncs: Vec<IdlAsync>,
+    /// `enum` declarations (G2): types of record fields.
+    pub enums: Vec<IdlEnum>,
+    /// `record` declarations (G2): typed errors of `async fn` members.
+    pub records: Vec<IdlRecord>,
+}
+
+/// An `enum` of an interface: `i32` values; the last member is the catch-all of a `status` field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdlEnum {
+    pub name: String,
+    pub members: Vec<(String, i32)>,
+}
+
+/// The type of a [`IdlRecordField`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IdlFieldTy {
+    I32,
+    /// An `enum` of the interface.
+    Enum(String),
+    Str,
+    /// `str?`: `null` when the pull fails.
+    OptStr,
+}
+
+/// Where the lowering takes a record field from (see the module docs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IdlSource {
+    Status,
+    Value,
+    /// A function of the interface, `fn name(id: i32) -> result<str>`.
+    Pull(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdlRecordField {
+    pub name: String,
+    pub ty: IdlFieldTy,
+    pub source: IdlSource,
+}
+
+/// A `record` of an interface: the typed error of an `async fn`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdlRecord {
+    pub name: String,
+    pub fields: Vec<IdlRecordField>,
 }
 
 /// One `async fn name(params) -> result<T>;` of an interface (stage 8.4a step A4).
@@ -199,6 +262,8 @@ pub struct IdlAsync {
     pub begin: String,
     /// `<name>_take`, for a `str`/`bytes` result.
     pub take: Option<String>,
+    /// The `record` of the interface that is the error type (`result<T, Rec>`); `None` = `i32` status.
+    pub error: Option<String>,
 }
 
 /// Name of the operation handle type every `async fn` interface has.
@@ -463,6 +528,8 @@ fn lex(src: &str) -> Result<Vec<Lexed>, IdlError> {
                 '@' => "@",
                 '<' => "<",
                 '>' => ">",
+                '?' => "?",
+                '=' => "=",
                 _ => return Err(err(sl, sc, &format!("unexpected character `{c}`"))),
             };
             adv(&mut i, &mut line, &mut col, c);
@@ -642,10 +709,12 @@ fn parse_interface(p: &mut P) -> Result<Interface, IdlError> {
         fns: vec![],
         callbacks: vec![],
         asyncs: vec![],
+        enums: vec![],
+        records: vec![],
     };
     // `async fn` members are collected and expanded after the whole body is read, so `handle Op;` and
     // `callback Done(..)` may be written explicitly before or after them
-    let mut raw_asyncs: Vec<(String, Vec<IdlParam>, IdlRet, u32, u32)> = Vec::new();
+    let mut raw_asyncs: Vec<RawAsync> = Vec::new();
     while !p.eat_sym("}") {
         match p.peek().clone() {
             Tok::Ident(k) if k == "async" => {
@@ -657,21 +726,31 @@ fn parse_interface(p: &mut P) -> Result<Interface, IdlError> {
                 if !p.eat_sym("->") {
                     return p.err("an `async fn` must return `result<T>` or `result<void>`");
                 }
-                let ret = parse_ret(p, &itf)?;
+                let (ret, error) = parse_ret_err(p, &itf, true)?;
                 p.sym(";")?;
-                raw_asyncs.push((name, params, ret, line, col));
+                raw_asyncs.push((name, params, ret, line, col, error));
             }
             Tok::Ident(k) if k == "handle" => {
                 p.bump();
                 itf.handles.push(p.ident()?);
                 p.sym(";")?;
             }
+            Tok::Ident(k) if k == "enum" => {
+                p.bump();
+                let e = parse_enum(p)?;
+                itf.enums.push(e);
+            }
+            Tok::Ident(k) if k == "record" => {
+                p.bump();
+                let r = parse_record(p, &itf)?;
+                itf.records.push(r);
+            }
             Tok::Ident(k) if k == "fn" => {
                 p.bump();
                 let name = p.ident()?;
                 let params = parse_params(p, &itf)?;
                 let ret = if p.eat_sym("->") {
-                    parse_ret(p, &itf)?
+                    parse_ret_err(p, &itf, false)?.0
                 } else {
                     IdlRet::Void
                 };
@@ -696,7 +775,7 @@ fn parse_interface(p: &mut P) -> Result<Interface, IdlError> {
             }
             t => {
                 return p.err(format!(
-                    "expected `handle`, `fn`, `async fn`, `callback` or `}}`, found {}",
+                    "expected `handle`, `fn`, `async fn`, `callback`, `enum`, `record` or `}}`, found {}",
                     show(&t)
                 ))
             }
@@ -708,10 +787,9 @@ fn parse_interface(p: &mut P) -> Result<Interface, IdlError> {
 
 /// Expands the `async fn` members of `itf` (AS-23): `Op`, `Done`, `op_cancel` once, then `<name>_begin`
 /// and, for a `str`/`bytes` result, `<name>_take`, in declaration order.
-fn expand_asyncs(
-    itf: &mut Interface,
-    raw: Vec<(String, Vec<IdlParam>, IdlRet, u32, u32)>,
-) -> Result<(), IdlError> {
+type RawAsync = (String, Vec<IdlParam>, IdlRet, u32, u32, Option<String>);
+
+fn expand_asyncs(itf: &mut Interface, raw: Vec<RawAsync>) -> Result<(), IdlError> {
     if raw.is_empty() {
         return Ok(());
     }
@@ -733,7 +811,7 @@ fn expand_asyncs(
             return Err(at(line0, col0, format!("interface {}: `callback Done` must be `Done(op: Op, status: i32, value: i32)` to be used by `async fn`", itf.name)));
         }
     }
-    for (name, params, ret, line, col) in raw {
+    for (name, params, ret, line, col, error) in raw {
         let value_ok = |t: &IdlTy| match t {
             IdlTy::Prim(p) => matches!(p, Prim::Bool | Prim::I8 | Prim::U8 | Prim::I16 | Prim::U16 | Prim::I32 | Prim::U32),
             IdlTy::Handle(h) => h != ASYNC_OP_HANDLE,
@@ -773,7 +851,7 @@ fn expand_asyncs(
                 ret: IdlRet::Result(Some(rt.clone())),
             });
         }
-        itf.asyncs.push(IdlAsync { name, params, ret, begin, take });
+        itf.asyncs.push(IdlAsync { name, params, ret, begin, take, error });
     }
     let cancel = IdlFn {
         name: ASYNC_CANCEL_FN.into(),
@@ -828,7 +906,8 @@ fn parse_ty(p: &mut P, itf: &Interface) -> Result<IdlTy, IdlError> {
     }
 }
 
-fn parse_ret(p: &mut P, itf: &Interface) -> Result<IdlRet, IdlError> {
+/// `result<T>` / `T` as a return type; with `allow_error` also `result<T, Record>`.
+fn parse_ret_err(p: &mut P, itf: &Interface, allow_error: bool) -> Result<(IdlRet, Option<String>), IdlError> {
     if matches!(p.peek(), Tok::Ident(s) if s == "result") {
         p.bump();
         p.sym("<")?;
@@ -842,15 +921,124 @@ fn parse_ret(p: &mut P, itf: &Interface) -> Result<IdlRet, IdlError> {
             }
             IdlRet::Result(Some(t))
         };
+        let mut error = None;
+        if matches!(p.peek(), Tok::Sym(",")) {
+            if !allow_error {
+                return p.err("only an `async fn` can name an error record: `result<T, Record>`");
+            }
+            p.bump();
+            let name = p.ident()?;
+            if !itf.records.iter().any(|r| r.name == name) {
+                return p.err(format!("unknown record `{name}` (records must be declared before use)"));
+            }
+            error = Some(name);
+        }
         p.sym(">")?;
-        return Ok(r);
+        return Ok((r, error));
     }
     let t = parse_ty(p, itf)?;
     match t {
         IdlTy::Str | IdlTy::Bytes => p.err("`str`/`bytes` results must be written `result<str>`/`result<bytes>` (they use an out buffer)"),
         IdlTy::Callback(_) => p.err("a function cannot return a callback"),
-        t => Ok(IdlRet::Value(t)),
+        t => Ok((IdlRet::Value(t), None)),
     }
+}
+
+fn parse_enum(p: &mut P) -> Result<IdlEnum, IdlError> {
+    let name = p.ident()?;
+    p.sym("{")?;
+    let mut members: Vec<(String, i32)> = Vec::new();
+    let mut next: i64 = 0;
+    while !p.eat_sym("}") {
+        let m = p.ident()?;
+        if p.eat_sym("=") {
+            match p.bump() {
+                Tok::Int(n) if n <= i32::MAX as u64 => next = n as i64,
+                t => return p.err(format!("expected an enum value (0 to 2147483647), found {}", show(&t))),
+            }
+        }
+        if members.iter().any(|(n, v)| *n == m || i64::from(*v) == next) {
+            return p.err(format!("enum {name}: the member `{m}` or its value {next} is already used"));
+        }
+        members.push((m, next as i32));
+        next += 1;
+        if !p.eat_sym(",") {
+            p.sym("}")?;
+            break;
+        }
+    }
+    if members.len() < 2 {
+        return p.err(format!("enum {name} needs at least two members (the last one is the catch-all)"));
+    }
+    Ok(IdlEnum { name, members })
+}
+
+fn parse_record(p: &mut P, itf: &Interface) -> Result<IdlRecord, IdlError> {
+    let name = p.ident()?;
+    p.sym("{")?;
+    let mut fields: Vec<IdlRecordField> = Vec::new();
+    while !p.eat_sym("}") {
+        let fname = p.ident()?;
+        p.sym(":")?;
+        let tn = p.ident()?;
+        let ty = match tn.as_str() {
+            "i32" => IdlFieldTy::I32,
+            "str" if p.eat_sym("?") => IdlFieldTy::OptStr,
+            "str" => IdlFieldTy::Str,
+            e if itf.enums.iter().any(|x| x.name == e) => IdlFieldTy::Enum(tn.clone()),
+            _ => return p.err(format!("record {name}: the type of `{fname}` must be `i32`, `str`, `str?` or an enum declared before the record, found `{tn}`")),
+        };
+        p.sym("=")?;
+        let src = p.ident()?;
+        let source = match src.as_str() {
+            "status" => IdlSource::Status,
+            "value" => IdlSource::Value,
+            _ => IdlSource::Pull(src),
+        };
+        p.sym(";")?;
+        if fields.iter().any(|f| f.name == fname) {
+            return p.err(format!("record {name}: duplicate field `{fname}`"));
+        }
+        fields.push(IdlRecordField { name: fname, ty, source });
+    }
+    Ok(IdlRecord { name, fields })
+}
+
+/// The rules of `enum` / `record` declarations (G2): see the module docs.
+fn validate_records(i: &Interface) -> Result<(), String> {
+    let mut names = std::collections::HashSet::new();
+    for n in i.handles.iter().chain(i.enums.iter().map(|e| &e.name)).chain(i.records.iter().map(|r| &r.name)) {
+        if !names.insert(n.as_str()) {
+            return Err(format!("duplicate type name `{n}` in interface {}", i.name));
+        }
+    }
+    for r in &i.records {
+        let bad = |m: String| Err(format!("record {}.{}: {m}", i.name, r.name));
+        let statuses = r.fields.iter().filter(|f| f.source == IdlSource::Status).count();
+        if statuses != 1 {
+            return bad(format!("exactly one field must have the source `status` (it has {statuses})"));
+        }
+        if r.fields.iter().filter(|f| f.source == IdlSource::Value).count() > 1 {
+            return bad("at most one field can have the source `value`".into());
+        }
+        for f in &r.fields {
+            match (&f.source, &f.ty) {
+                (IdlSource::Status, IdlFieldTy::Enum(_)) | (IdlSource::Value, IdlFieldTy::I32) => {}
+                (IdlSource::Status, _) => return bad(format!("`{}` has the source `status`, so its type must be an enum", f.name)),
+                (IdlSource::Value, _) => return bad(format!("`{}` has the source `value`, so its type must be `i32`", f.name)),
+                (IdlSource::Pull(fname), IdlFieldTy::Str | IdlFieldTy::OptStr) => {
+                    let ok = i.fns.iter().find(|g| g.name == *fname).is_some_and(|g| {
+                        g.params.len() == 1 && g.params[0].ty == IdlTy::Prim(Prim::I32) && g.ret == IdlRet::Result(Some(IdlTy::Str))
+                    });
+                    if !ok {
+                        return bad(format!("`{}` is pulled with `{fname}`, which must be declared as `fn {fname}(id: i32) -> result<str>`", f.name));
+                    }
+                }
+                (IdlSource::Pull(_), _) => return bad(format!("`{}` is pulled by a function, so its type must be `str` or `str?`", f.name)),
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate(i: &Interface) -> Result<(), String> {
@@ -894,6 +1082,7 @@ fn validate(i: &Interface) -> Result<(), String> {
             }
         }
     }
+    validate_records(i)?;
     // Host to guest data arrives through the single scratch region, so a
     // callback has at most one str/bytes parameter (at most HOST_PAYLOAD_MAX
     // bytes, delivered at oxi_scratch_ptr). See abi.md 5.4.
@@ -1295,5 +1484,69 @@ interface Timer "host:timer" @1 {
         for src in bad {
             assert!(parse(src).is_err(), "should be refused: {src}");
         }
+    }
+
+    // ---- `enum` / `record` / `result<T, Record>` (G2) ----
+
+    const REC: &str = r#"
+interface Q "host:q" @1 {
+  handle Op;
+  callback Done(op: Op, status: i32, value: i32);
+  enum Why { A = 16, B, Other = 30 }
+  fn what(id: i32) -> result<str>;
+  record Failed { id: i32 = value; why: Why = status; what: str = what; more: str? = what; }
+  async fn go(x: i32) -> result<i32, Failed>;
+}"#;
+
+    #[test]
+    fn a_record_error_is_parsed_and_the_abi_of_the_async_fn_does_not_change() {
+        let q = &parse(REC).unwrap()[0];
+        assert_eq!(q.enums[0].members, vec![("A".to_string(), 16), ("B".to_string(), 17), ("Other".to_string(), 30)]);
+        assert_eq!(q.records[0].fields.len(), 4);
+        assert_eq!(q.records[0].fields[3].ty, IdlFieldTy::OptStr);
+        assert_eq!(q.records[0].fields[2].source, IdlSource::Pull("what".into()));
+        assert_eq!(q.asyncs[0].error.as_deref(), Some("Failed"));
+        // the same imports as `async fn go(x: i32) -> result<i32>`: self + x + cb -> (status, op)
+        let by = |n: &str| q.wasm_imports().into_iter().find(|w| w.name == n).unwrap();
+        assert_eq!(by("go_begin").params, vec![I32, I32, I32]);
+        assert_eq!(by("go_begin").results, vec![I32, I32]);
+        assert!(q.find_fn("go_take").is_none(), "an i32 result needs no take");
+    }
+
+    #[test]
+    fn the_isolate_failure_record_of_the_bundled_interface_is_well_formed() {
+        let iso = &parse(ISO_IDL).unwrap()[0];
+        let sup = iso.asyncs.iter().find(|a| a.name == "start_supervised").unwrap();
+        assert_eq!(sup.error.as_deref(), Some("IsolateFailed"));
+        // the plain starts keep the `i32` status as their error
+        assert!(iso.asyncs.iter().filter(|a| a.name != "start_supervised").all(|a| a.error.is_none()));
+        let reason = &iso.enums.iter().find(|e| e.name == "FailureReason").unwrap().members;
+        // the values are the status codes; the last member is the catch-all
+        assert_eq!(reason[..5], [("Trapped".to_string(), 16), ("OutOfFuel".to_string(), 17), ("OutOfMemory".to_string(), 18), ("TimeLimit".to_string(), 19), ("Cancelled".to_string(), 20)]);
+        assert_eq!(reason.last().unwrap().0, "Refused");
+        let rec = &iso.records[0];
+        let names: Vec<_> = rec.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["id", "path", "name", "reason", "message", "report"]);
+    }
+
+    #[test]
+    fn bad_records_and_error_types_are_refused_with_a_message() {
+        let with = |decl: &str, f: &str| format!("interface Q \"host:q\" @1 {{\n handle Op;\n callback Done(op: Op, status: i32, value: i32);\n enum Why {{ A = 1, B }}\n fn p(id: i32) -> result<str>;\n {decl}\n {f}\n}}");
+        let err = |src: String| parse(&src).unwrap_err().to_string();
+        let fine = "record R { w: Why = status; s: str = p; }";
+        assert!(parse(&with(fine, "async fn go() -> result<i32, R>;")).is_ok());
+        assert!(err(with(fine, "async fn go() -> result<i32, Nope>;")).contains("unknown record `Nope`"));
+        assert!(err(with(fine, "fn go() -> result<i32, R>;")).contains("only an `async fn`"));
+        assert!(err(with("record R { s: str = p; }", "")).contains("exactly one field must have the source `status`"));
+        assert!(err(with("record R { w: Why = status; x: Why = status; }", "")).contains("exactly one field"));
+        assert!(err(with("record R { w: Why = status; s: str = missing; }", "")).contains("`missing`"));
+        assert!(err(with("record R { w: Why = status; s: i32 = p; }", "")).contains("`str` or `str?`"));
+        assert!(err(with("record R { w: i32 = status; }", "")).contains("must be an enum"));
+        assert!(err(with("record R { w: Why = status; s: str = value; }", "")).contains("must be `i32`"));
+        assert!(err(with("record R { w: Why = status; w: str = p; }", "")).contains("duplicate field"));
+        assert!(err(with("record R { w: Nope = status; }", "")).contains("must be `i32`, `str`, `str?` or an enum"));
+        assert!(err(with("enum Why { C }", "")).contains("at least two members"));
+        assert!(err(with("enum Z { C = 1, D = 1 }", "")).contains("already used"));
+        assert!(err(with("record Why { w: Why = status; }", "")).contains("duplicate type name"));
     }
 }

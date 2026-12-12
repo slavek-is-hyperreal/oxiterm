@@ -791,6 +791,11 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
 
     /// `Result<T, i32>` from a status (and a value): ok when the status is 0.
     pub(crate) fn build_result(&mut self, rty: Ty, status: ValueId, val: Option<ValueId>) -> ValueId {
+        self.build_result_with(rty, status, val, None)
+    }
+
+    /// `build_result`, with the error built from a typed record (G2) when `errc` is given.
+    pub(crate) fn build_result_with(&mut self, rty: Ty, status: ValueId, val: Option<ValueId>, errc: Option<&crate::errrec::ErrCtx>) -> ValueId {
         let (u, uargs) = match self.kind(rty) {
             TyKind::Adt(d, a) => (d, a.to_vec()),
             _ => {
@@ -837,6 +842,10 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         }
         self.fb.term(Terminator::Br(tgt(jb, &[o])));
         self.start_block(erb);
+        let ev = match errc {
+            Some(c) => self.error_record(c, status),
+            None => status,
+        };
         let er = self.fb.emit1(
             Op::Alloc(TypeRef {
                 ty: un.clone(),
@@ -851,7 +860,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 field: "error".into(),
             },
             obj: er,
-            val: status,
+            val: ev,
             init: true,
         });
         if let Some(v) = val {

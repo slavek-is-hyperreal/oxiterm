@@ -55,6 +55,7 @@ fn args(sched: Sched, needs: &[&str]) -> NetArgs {
         sched,
         replay: None,
         choice_log_out: None,
+        save_on_failure: None,
         choice_log: None,
         time_limit_secs: 60,
         wall_limit_secs: None,
@@ -135,4 +136,125 @@ fn the_runtime_table_of_oxi_toml_turns_the_choice_log_off() {
     assert!(m("[runtime]\nchoice_log = \"no\"\n").is_err());
     // an unknown key of `[runtime]` is a note, not an error
     assert!(m("[runtime]\nchoice_log = false\nother = 1\n").is_ok());
+}
+
+// ---- G2: a supervised failure is a value, `Err(IsolateFailed { .. })`, in a program compiled from `.oxs` ----
+
+/// Compiles `src` and adds the `oxi.isolates` section naming `entries` (the compiler emits none yet, so the
+/// entries of a compiled module are numbered by the test, like a hand-written module).
+fn compile_with_entries(src: &str, entries: &[&str]) -> Vec<u8> {
+    let path = std::path::Path::new("g2.oxs");
+    let opts = oxiscript_check::CheckOptions { hosts: crate::project::builtin_hosts(), ..oxiscript_check::CheckOptions::default() };
+    let entry = crate::project::Entry { path, src: src.to_string() };
+    let (mut wasm, _) = crate::project::compile_entry_with_runtime_diagnostics(&entry, &opts, Target::default(), None, None).unwrap_or_else(|d| panic!("{d:?}"));
+    let leb = |mut n: usize, out: &mut Vec<u8>| loop {
+        let b = (n & 0x7f) as u8;
+        n >>= 7;
+        if n == 0 {
+            out.push(b);
+            break;
+        }
+        out.push(b | 0x80);
+    };
+    let name = b"oxi.isolates";
+    let data = entries.iter().map(|e| format!("{e}\n")).collect::<String>();
+    let mut payload = Vec::new();
+    leb(name.len(), &mut payload);
+    payload.extend_from_slice(name);
+    payload.extend_from_slice(data.as_bytes());
+    wasm.push(0);
+    leb(payload.len(), &mut wasm);
+    wasm.extend_from_slice(&payload);
+    wasm
+}
+
+const FAILED_PROGRAM: &str = r#"import { Log } from "host:log";
+import { Iso, IsolateFailed, FailureReason } from "host:iso";
+
+function why(r: FailureReason): string {
+  switch (r) {
+    case FailureReason.Trapped:
+      return "trapped";
+    case FailureReason.OutOfFuel:
+      return "out of fuel";
+    case FailureReason.OutOfMemory:
+      return "out of memory";
+    case FailureReason.TimeLimit:
+      return "time limit";
+    case FailureReason.Cancelled:
+      return "cancelled";
+    case FailureReason.Panic:
+      return "panic";
+    case FailureReason.Refused:
+      return "refused";
+  }
+}
+
+async function start(log: Log, iso: Iso, entry: i32, arg: i32): void {
+  const made = iso.channel(1);
+  switch (made.kind) {
+    case "err":
+      log.write(4, "no channel");
+    case "ok": {
+      const r = await iso.start_supervised_async(entry, made.value, 0, arg);
+      switch (r.kind) {
+        case "ok":
+          log.write(2, `ok ${r.value}`);
+        case "err": {
+          const e: IsolateFailed = r.error;
+          log.write(2, `${why(e.reason)}|${e.path}|${e.name}|${e.message}|${e.id}|${e.report ?? "none"}`);
+        }
+      }
+    }
+  }
+}
+
+export async function main(log: Log, iso: Iso): void {
+  await start(log, iso, 0, 2147483647);
+  await start(log, iso, 1, 5);
+  await start(log, iso, 9, 0);
+}
+
+// entry 0: an integer overflow traps; entry 1: returns
+@host
+export function boom(arg: i32): i32 {
+  return arg + 1;
+}
+
+@host
+export function fine(arg: i32): i32 {
+  return arg + 1;
+}
+"#;
+
+#[test]
+fn a_program_compiled_from_oxs_gets_the_supervised_failure_as_a_value_on_every_scheduler() {
+    let wasm = compile_with_entries(FAILED_PROGRAM, &["boom", "fine"]);
+    let dir = std::env::temp_dir().join(format!("oxi-g2-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let log_path = dir.join("choice-for-test.log");
+    let mut texts = Vec::new();
+    for sched in [Sched::Det, Sched::Par(1), Sched::Par(4)] {
+        let mut a = args(sched, &["host:iso@1"]);
+        a.save_on_failure = Some(log_path.clone());
+        let r = collect(&wasm, &cfg(), &a);
+        // the children run the same `main` and their own calls are denied ("no channel"): only the root's lines count
+        let lines: Vec<String> = r.log.iter().map(|l| l.msg.clone()).filter(|m| m != "no channel").collect();
+        assert_eq!(lines.len(), 3, "{sched:?}: {lines:?} {:?}", r.err);
+        // child 0 traps on the overflow: reason Trapped, the path and the name, the engine's message, id 0, and
+        // the choice log path the embedder gave (Q4)
+        assert!(lines[0].starts_with("trapped|0.0|boom|OXS-E0425: trap "), "{sched:?}: {lines:?} {:?}", r.err);
+        assert!(lines[0].ends_with(&format!("|0|{}", log_path.display())), "{sched:?}: {lines:?}");
+        // child 1 returns normally: its result (arg + 1)
+        assert_eq!(lines[1], "ok 6", "{sched:?}: {lines:?}");
+        // entry 9 does not exist: the start is refused, nothing ran: no pull, so empty strings, id -1 and no log
+        assert_eq!(lines[2], "refused||||-1|none", "{sched:?}: {lines:?}");
+        // the choice log was saved because an isolate failed, and the run said so
+        assert!(r.err.iter().any(|l| l.starts_with("note: an isolate failed: the choice log was saved to ")), "{:?}", r.err);
+        assert!(log_path.exists());
+        let _ = std::fs::remove_file(&log_path);
+        texts.push(lines);
+    }
+    let _ = std::fs::remove_dir(&dir);
+    assert!(texts.windows(2).all(|w| w[0] == w[1]), "the program saw different failures under different schedulers: {texts:?}");
 }

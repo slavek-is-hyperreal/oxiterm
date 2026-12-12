@@ -21,7 +21,8 @@ fn errs(src: &str) -> Vec<String> {
 
 fn ok(src: &str) {
     let e = errs(src);
-    assert!(e.is_empty(), "{e:?}\n{src}");
+    let detail: Vec<String> = check_source(src, &opts()).diagnostics.iter().filter(|d| d.code.starts_with("OXS-E")).map(|d| format!("{}: {}", d.code, d.message)).collect();
+    assert!(e.is_empty(), "{detail:?}\n{src}");
 }
 
 fn has(src: &str, code: &str) {
@@ -71,8 +72,13 @@ async function run(iso: Iso): Result<i32, i32> {
   const b: Chan = iso.channel_with_length(2, 10)?;
   const r1 = await iso.start_async(0, a, 0, 100)?;
   const r2 = await iso.start2_async(1, a, 1, b, 0, 7)?;
-  const r3 = await iso.start_supervised_async(2, b, 1, 0)?;
-  return Ok(r1 + r2 + r3);
+  const r3 = await iso.start_supervised_async(2, b, 1, 0);
+  switch (r3.kind) {
+    case "ok":
+      return Ok(r1 + r2 + r3.value);
+    case "err":
+      return Ok(r1 + r2);
+  }
 }
 
 async function supervise(iso: Iso, c: Chan): Result<string, i32> {
@@ -81,12 +87,118 @@ async function supervise(iso: Iso, c: Chan): Result<string, i32> {
     case "ok":
       return Ok("done");
     case "err":
-      // the stop is the status; the isolate path and the report are pulled by the id in the completion value
-      const report = iso.failure_report(0)?;
+      // the failure is a value (G2); the one-line report is still an ordinary member, pulled by the id
+      const report = iso.failure_report(r.error.id)?;
       return Ok(report);
   }
 }
 "#);
+}
+
+const FAIL_IMPORTS: &str = r#"import { Iso, Chan, IsolateFailed, FailureReason } from "host:iso";
+"#;
+
+#[test]
+fn a_supervised_failure_is_a_value_the_program_can_read_and_switch_on() {
+    ok(&format!(
+        r#"{FAIL_IMPORTS}
+function why(f: IsolateFailed): string {{
+  switch (f.reason) {{
+    case FailureReason.Trapped:
+      return "trapped";
+    case FailureReason.OutOfFuel:
+      return "out of fuel";
+    case FailureReason.OutOfMemory:
+      return "out of memory";
+    case FailureReason.TimeLimit:
+      return "time limit";
+    case FailureReason.Cancelled:
+      return "cancelled";
+    case FailureReason.Panic:
+      return "panic";
+    case FailureReason.Refused:
+      return "refused";
+  }}
+}}
+
+function describe(f: IsolateFailed): string {{
+  const log = f.report ?? "no choice log";
+  return `${{f.path}} ${{f.name}} #${{f.id}} ${{why(f)}}: ${{f.message}} (${{log}})`;
+}}
+
+async function child(iso: Iso, c: Chan): Result<i32, IsolateFailed> {{
+  const v = await iso.start_supervised_async(0, c, 1, 0)?;
+  return Ok(v);
+}}
+"#
+    ));
+}
+
+#[test]
+fn the_other_starts_keep_the_i32_status_and_the_record_needs_an_import() {
+    // `start_async` still fails with a status: `?` into a record error is refused
+    has(
+        &format!(
+            r#"{FAIL_IMPORTS}
+async function child(iso: Iso, c: Chan): Result<i32, IsolateFailed> {{
+  const v = await iso.start_async(0, c, 1, 0)?;
+  return Ok(v);
+}}
+"#
+        ),
+        "OXS-E0104",
+    );
+    // and the other way round: the record cannot be used as the status
+    has(
+        r#"import { Iso, Chan } from "host:iso";
+
+async function child(iso: Iso, c: Chan): Result<i32, i32> {
+  const v = await iso.start_supervised_async(0, c, 1, 0)?;
+  return Ok(v);
+}
+"#,
+        "OXS-E0104",
+    );
+    // the types are names of `host:iso`, not ambient ones
+    has(
+        r#"import { Iso } from "host:iso";
+
+function f(e: IsolateFailed): i32 {
+  return e.id;
+}
+"#,
+        "OXS-E0300",
+    );
+    has(r#"import { Nope } from "host:iso";"#, "OXS-E0401");
+}
+
+#[test]
+fn a_switch_over_the_reason_must_be_exhaustive_and_the_record_is_read_only() {
+    has(
+        &format!(
+            r#"{FAIL_IMPORTS}
+function why(f: IsolateFailed): string {{
+  switch (f.reason) {{
+    case FailureReason.Trapped:
+      return "trapped";
+    case FailureReason.Refused:
+      return "refused";
+  }}
+}}
+"#
+        ),
+        "OXS-E0101",
+    );
+    has(
+        &format!(
+            r#"{FAIL_IMPORTS}
+function f(e: IsolateFailed): void {{
+  e.id = 3;
+}}
+"#
+        ),
+        "OXS-E0109",
+    );
 }
 
 #[test]

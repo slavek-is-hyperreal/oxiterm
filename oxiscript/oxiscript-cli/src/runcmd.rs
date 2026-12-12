@@ -440,6 +440,7 @@ pub fn run(a: &Args) -> i32 {
             sched,
             replay: a.iso.replay.clone(),
             choice_log_out: a.iso.choice_log.clone(),
+            save_on_failure: Some(PathBuf::from("oxi-choice.log")),
             choice_log: prj.manifest.as_ref().and_then(|m| m.choice_log),
             time_limit_secs: a.time_limit.unwrap_or(60),
             wall_limit_secs: a.wall_limit,

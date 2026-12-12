@@ -42,6 +42,10 @@ pub struct NetLimits {
     pub max_pending_ops: usize,
     /// Number of entries (set from the entry table).
     pub entry_count: usize,
+    /// Where the embedder saves the choice log of this run when an isolate fails (Q4): reported as
+    /// `IsolateFailed.report` (`failure_log`); `None` = nothing is saved and `report` is `null`. The runtime
+    /// only reports the path, the embedder writes the file when the run ends.
+    pub failure_log: Option<String>,
 }
 
 impl Default for NetLimits {
@@ -53,6 +57,7 @@ impl Default for NetLimits {
             max_channel_bytes: 4 * 1024 * 1024,
             max_pending_ops: 256,
             entry_count: 0,
+            failure_log: None,
         }
     }
 }

@@ -9,22 +9,39 @@
 // (`await iso.start_async(...)`), the expansion is exactly the members `start_begin`, `start2_begin`,
 // `start_supervised_begin` with the shape the hand-written fixtures and hosts always had.
 //
-// Failure of an isolate (owner decision D-63). An isolate started with `start_async` / `start2_async`
+// Failure of an isolate (owner decisions D-63, Q1). An isolate started with `start_async` / `start2_async`
 // that stops by itself (trap, out of fuel, out of memory, time limit) stops the WHOLE network: one
 // deterministic stop, run code OXS-E0889, a report naming the isolate and the reason. An isolate
-// started with `start_supervised_async` does not: the `Done` of its start operation carries the stop
-// as the status (16..20), its channel ends answer Closed (a receiver of its stream gets Rx status 19),
-// and the completion carries an id for `failure_isolate(id)` (its path, `0.2`) and `failure_report(id)`
-// (one line naming the isolate, the reason and the engine's message): in `value`, and also in the status
-// above the reason, `status = reason + 256 * id` (20 bits), because a program that awaits the start gets
-// only the status as `Err(status)`. The id is the child's number under its parent (path `0.N`: id N,
-// modulo 2^20), so it does not depend on the schedule; the first child started has id 0 and a status
-// that is exactly the reason. Compare `failureOf(status).reason` (`std/supervise`), never `status === 16`.
+// started with `start_supervised_async` does not: its start operation completes with the typed error
+// `IsolateFailed` (a record, below), its channel ends answer Closed (a receiver of its stream gets Rx
+// status 19). At the ABI the `Done` of the start carries `status` = the reason (16..20) and `value` = the
+// failure id (the child's number under its parent, path `0.N`: id N, modulo 2^20, so it does not depend on
+// the schedule); the other fields are pulled by that id with `failure_isolate`, `failure_name`,
+// `failure_message`, `failure_log` (the last 64 failures of this capability are kept; an older or unknown
+// id is `Denied`, which gives `""` / `null`). The lowering of `await iso.start_supervised_async(..)` makes
+// the record (docs/oxiscript/abi.md 5.13); the status is NOT packed with the id any more (G2).
 // A successful supervised child completes with status 0 and its result in `value`, like any child.
+//
+// `FailureReason`: the values are the status codes. 16..20 are the `IsolateError` values; 23 Panic is
+// reserved for a host-side panic of the isolate (today the host aborts the process instead, so it is
+// never produced); 24 Refused is the catch-all: the start itself failed (status 21 Limit: too many
+// isolates, channels or pending operations; 22 BadEntry; any other host status), nothing ran, no record
+// was pulled (`path` `name` `message` are "", `id` is -1, `report` is null).
 interface Iso "host:iso" @1 {
   handle Chan;
   handle Op;
   callback Done(op: Op, status: i32, value: i32);
+
+  enum FailureReason { Trapped = 16, OutOfFuel = 17, OutOfMemory = 18, TimeLimit = 19, Cancelled = 20, Panic = 23, Refused = 24 }
+  record IsolateFailed {
+    id: i32 = value;
+    path: str = failure_isolate;
+    name: str = failure_name;
+    reason: FailureReason = status;
+    message: str = failure_message;
+    report: str? = failure_log;
+  }
+
 
   fn channel(capacity: i32) -> result<Chan>;
   // PROPOSED addition (AS-74): a channel that carries exactly `length` items.
@@ -35,10 +52,15 @@ interface Iso "host:iso" @1 {
   // PROPOSED addition: the same, moving one end of each of two channels (a pipeline stage).
   async fn start2(entry: i32, chan: Chan, end: i32, chan2: Chan, end2: i32, arg: i32) -> result<i32>;
   // The same as `start`, but the isolate is supervised (see above).
-  async fn start_supervised(entry: i32, chan: Chan, end: i32, arg: i32) -> result<i32>;
-  // The path and the one-line report of a supervised failure, by the id in `Done`'s `value`. The last
-  // 64 failures of this capability are kept; an older or unknown id is `Denied`.
+  async fn start_supervised(entry: i32, chan: Chan, end: i32, arg: i32) -> result<i32, IsolateFailed>;
+  // Parts of a supervised failure, by the id in `Done`'s `value`. The last 64 failures of this capability
+  // are kept; an older or unknown id is `Denied`. `failure_report` is one line naming the isolate, the
+  // reason and the engine's message; `failure_message` is the engine's message (first line); `failure_log`
+  // is the path of the saved choice log of the run, `Denied` if the host saves none.
   fn failure_isolate(id: i32) -> result<str>;
+  fn failure_name(id: i32) -> result<str>;
+  fn failure_message(id: i32) -> result<str>;
+  fn failure_log(id: i32) -> result<str>;
   fn failure_report(id: i32) -> result<str>;
   fn op_cancel(op: Op) -> result<void>;
 }

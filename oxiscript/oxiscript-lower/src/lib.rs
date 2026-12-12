@@ -83,6 +83,7 @@ mod async_types;
 mod call;
 mod ctx;
 mod derive;
+mod errrec;
 mod driver;
 mod expr;
 mod fb;
