@@ -62,9 +62,12 @@ pub mod cost;
 mod body;
 mod cfg;
 mod cx;
+#[doc(hidden)]
+pub mod frame;
 mod func;
 mod helpers;
 mod link;
+mod localalloc;
 pub mod meter;
 mod modlayout;
 mod peephole;
@@ -89,6 +92,9 @@ pub const E_LIMIT: &str = "OXS-E0603";
 pub const E_CONFIG: &str = "OXS-E0604";
 /// A bridge import of a Rust crate the caller did not opt in to (8.N slice 2; the checker's refusal, one level down).
 pub const E_RUST_OPT_IN: &str = "OXS-E0412";
+/// A function whose frame (params + results + locals + deepest operand stack) is above the host limit
+/// ([`oxiscript_abi::exports::MAX_FRAME_VALUES`]); the loader of `oxiscript-runtime` refuses the same module.
+pub const E_FRAME: &str = "OXS-E0434";
 pub const I_INTERNAL: &str = "OXS-I0002";
 
 /// Wasm/host limits checked up front so the answer is a diagnostic, not an
@@ -208,6 +214,10 @@ pub struct CompileOptions {
     /// hosts use `wasmi`'s native fuel counter directly; `oxi-native --fuel-mode on`,
     /// `BuildOptions::hosting()`, and D-48 parity tests enable it explicitly).
     pub instrument_fuel: bool,
+    /// Share Wasm locals between values whose live ranges are disjoint (default `true`; F1). `false` keeps one local
+    /// per remaining value: only for differential tests (same results, same fuel, bigger frames).
+    #[doc(hidden)]
+    pub reuse_locals: bool,
 }
 
 /// Compiled 8.N user Rust runtime (`oxiscript-rc` + `oxiscript-rtbridge` + opted-in local/inline crates)
@@ -237,6 +247,7 @@ impl Default for CompileOptions {
             custom_runtime: None,
             limits: None,
             instrument_fuel: false,
+            reuse_locals: true,
         }
     }
 }
@@ -412,6 +423,43 @@ fn select_runtime<'a>(m: &Module, opts: &'a CompileOptions) -> Result<link::RtSe
     })
 }
 
+/// Refuse a module with a function frame above the host limit (`OXS-E0434`), naming the function (F1).
+///
+/// A module built without in-module metering can still be metered later (`oxi-native --fuel-mode on` runs
+/// [`meter::instrument`] on an `oxi build` artifact, which adds locals and operand stack), so a frame close to the cap is also
+/// measured after instrumentation: compile success then means load success on every path.
+fn check_frames(wasm: &[u8], names: &[Option<String>], metered: bool) -> Result<(), Diagnostic> {
+    const NEAR_CAP: u32 = 64;
+    let cap = oxiscript_abi::exports::MAX_FRAME_VALUES;
+    // a module that does not validate gets its own diagnostic from the caller
+    let Ok(frames) = frame::frame_values(wasm) else { return Ok(()) };
+    let Some((mut i, &first_worst)) = frames.iter().enumerate().max_by_key(|(_, f)| **f) else { return Ok(()) };
+    let mut worst = first_worst;
+    if !metered && worst > cap.saturating_sub(NEAR_CAP) && worst <= cap {
+        if let Ok(frames) = meter::instrument(wasm).map_err(|_| ()).and_then(|m| frame::frame_values(&m).map_err(|_| ())) {
+            if let Some((j, &w)) = frames.iter().enumerate().max_by_key(|(_, f)| **f) {
+                if w > worst {
+                    (i, worst) = (j, w);
+                }
+            }
+        }
+    }
+    if worst <= cap {
+        return Ok(());
+    }
+    let name = names.get(i).and_then(|n| n.clone());
+    let what = name.as_deref().map_or_else(|| format!("generated function #{i}"), |n| format!("function `{n}`"));
+    let note = if metered || first_worst > cap { "" } else { " (with the counters of a fuel-metered build)" };
+    Err(Diagnostic::new(
+        E_FRAME,
+        format!(
+            "{what} needs a frame of {worst} values{note} (parameters, results, locals and the deepest operand stack); the host limit is {cap}. \
+             Split it into smaller functions"
+        ),
+        name,
+    ))
+}
+
 fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic> {
     // Sandbox boundary, independent of the IR verifier and of the runtime mode: a program may import from `oxi:rt`
     // only the allow-listed `oxb_*` bridge exports, with their exact signatures (never `oxi_free_bytes` & co).
@@ -444,6 +492,13 @@ fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic
     cx.resolve_needs()?;
     wrap::gen_all(&mut cx)?;
     let mut functions = cx.defs.len();
+    // defined functions (code-section order = definition order; the program's come first, also after linking)
+    let mut fn_names: Vec<Option<String>> = vec![None; cx.defs.len()];
+    for (name, &idx) in &cx.fn_idx {
+        if let Some(slot) = idx.checked_sub(cx.n_imports).and_then(|i| fn_names.get_mut(i as usize)) {
+            *slot = Some(name.clone());
+        }
+    }
     let raw_wasm = cx.assemble(static_end)?;
     let custom_export_names: Vec<&str> = opts
         .custom_runtime
@@ -461,6 +516,7 @@ fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic
     } else {
         wasm
     };
+    check_frames(&wasm, &fn_names, opts.instrument_fuel)?;
     if opts.validate_output {
         validate_for(&wasm, opts.target).map_err(|e| {
             Diagnostic::new(I_INTERNAL, format!("generated module failed validation: {e}"), None)

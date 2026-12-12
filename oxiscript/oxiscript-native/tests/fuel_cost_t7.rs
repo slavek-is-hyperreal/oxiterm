@@ -51,30 +51,32 @@ fn units(lines: &[String], name: &str) -> u64 {
 }
 
 /// `(init units, run units)` per workload and opt level, recorded with the call-site scheme that
-/// preceded T7 (cost table v2). Printed by `t7_print_units`.
+/// preceded T7 (cost table v2) and re-recorded after F1 (local reuse): the cost table is the same, but a function
+/// with fewer declared locals pays less at entry (`ceil(locals / 8)`), so every number is equal or lower, never higher
+/// (D-55: a newer compiler lowering units is accepted). Printed by `t7_print_units`.
 const RECORDED: &[(&str, u8, u64, u64)] = &[
-    ("awfy_richards", 0, 2394, 310052002),
-    ("awfy_richards", 1, 2374, 176696780),
-    ("awfy_towers", 0, 1185, 18423262),
-    ("awfy_towers", 1, 1185, 10770053),
-    ("awfy_permute", 0, 1001, 6224368),
-    ("awfy_permute", 1, 1001, 2385656),
-    ("awfy_deltablue", 0, 66838, 526047),
-    ("awfy_deltablue", 1, 42631, 364823),
-    ("awfy_mandelbrot", 0, 802, 3121195),
-    ("awfy_mandelbrot", 1, 802, 2800405),
-    ("awfy_queens", 0, 1168, 3773089),
-    ("awfy_queens", 1, 1168, 1987481),
-    ("awfy_sieve", 0, 873, 7660939),
-    ("awfy_sieve", 1, 873, 6201775),
-    ("awfy_list", 0, 930, 25948622),
-    ("awfy_list", 1, 930, 2036506),
-    ("awfy_bounce", 0, 1073, 4285940),
-    ("awfy_bounce", 1, 1073, 3708006),
-    ("sort", 0, 873, 571504),
-    ("sort", 1, 873, 493168),
-    ("map_set", 0, 1567, 750310),
-    ("map_set", 1, 1567, 533010),
+    ("awfy_richards", 0, 2393, 309171249),
+    ("awfy_richards", 1, 2372, 175816007),
+    ("awfy_towers", 0, 1185, 18374085),
+    ("awfy_towers", 1, 1185, 10720876),
+    ("awfy_permute", 0, 1001, 6207045),
+    ("awfy_permute", 1, 1001, 2368333),
+    ("awfy_deltablue", 0, 66697, 523045),
+    ("awfy_deltablue", 1, 42482, 361566),
+    ("awfy_mandelbrot", 0, 802, 3121183),
+    ("awfy_mandelbrot", 1, 802, 2800393),
+    ("awfy_queens", 0, 1168, 3746626),
+    ("awfy_queens", 1, 1168, 1961018),
+    ("awfy_sieve", 0, 873, 7660934),
+    ("awfy_sieve", 1, 873, 6201770),
+    ("awfy_list", 0, 930, 25942933),
+    ("awfy_list", 1, 930, 2030817),
+    ("awfy_bounce", 0, 1073, 4209130),
+    ("awfy_bounce", 1, 1073, 3631196),
+    ("sort", 0, 873, 567008),
+    ("sort", 1, 873, 488072),
+    ("map_set", 0, 1567, 744237),
+    ("map_set", 1, 1567, 526572),
 ];
 
 #[test]

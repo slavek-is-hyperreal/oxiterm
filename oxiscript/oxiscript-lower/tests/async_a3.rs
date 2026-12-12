@@ -687,30 +687,35 @@ fn many_awaits_src(n: usize) -> String {
 }
 
 #[test]
-fn a_function_with_hundreds_of_awaits_compiles_quickly_and_thousands_are_refused_cleanly() {
+fn a_function_with_thousands_of_awaits_compiles_quickly_and_tens_of_thousands_are_refused_cleanly() {
     let t = std::time::Instant::now();
     let wasm = compile(&many_awaits_src(300));
     let took = t.elapsed();
     eprintln!("300 awaits: {} bytes of Wasm, compile {took:?}", wasm.len());
     assert!(took.as_secs() < 60, "{took:?}");
-    // Integration with the frame-size-aware stacks (T9, OXS-E0434): the poll function of one async function
-    // keeps the locals of every await point, so 300 awaits make a frame far above the loader's cap
-    // (`MAX_FRAME_VALUES`) and the loader refuses the module cleanly instead of running it. Hundreds of awaits in
-    // ONE function compile, they do not load; the program has to split the function (open item for the lowering:
-    // share the locals of states that are never live together).
-    let frame = oxiscript_runtime::frame::max_frame_values(&wasm).expect("frame size");
-    assert!(frame > oxiscript_abi::exports::MAX_FRAME_VALUES, "frame of {frame} values");
-    // A function of a few dozen awaits is below the cap and runs.
-    let wasm = compile(&many_awaits_src(30));
-    assert!(oxiscript_runtime::frame::max_frame_values(&wasm).expect("frame size") <= oxiscript_abi::exports::MAX_FRAME_VALUES);
     let mut p = Prog::from_wasm(wasm);
     settle(&mut p);
-    assert_eq!(p.log(), vec![format!("total {}", (0..30).sum::<i32>() + 3)]);
+    assert_eq!(p.log(), vec![format!("total {}", (0..300).sum::<i32>() + 3)]);
     p.finish();
-    // far beyond the code generator's limit of Wasm locals per function (OXS-E0603): a clean refusal, quickly
-    let t = std::time::Instant::now();
-    let err = oxiscript_lower::compile_source(&many_awaits_src(3000), &interfaces(), &oxiscript_lower::Options { target: test_target(), ..Default::default() }).expect_err("too big").to_string();
-    eprintln!("3000 awaits refused after {:?}", t.elapsed());
-    assert!(err.contains("OXS-E0603"), "{err}");
-    assert!(t.elapsed().as_secs() < 60, "{:?}", t.elapsed());
+    // F1 (local reuse): thousands of awaits in one function used to be refused with OXS-E0603 (one local per value);
+    // now they compile and the module loads, and only a function that really needs more than the host limit is
+    // refused, cleanly (OXS-E0603 / OXS-E0434, never a panic), quickly. The original test expected the refusal at 3000.
+    for (n, must_compile) in [(3000usize, true), (30_000, false)] {
+        let t = std::time::Instant::now();
+        match oxiscript_lower::compile_source(&many_awaits_src(n), &interfaces(), &oxiscript_lower::Options { target: test_target(), ..Default::default() }) {
+            Ok(wasm) => {
+                assert!(must_compile, "{n} awaits must be refused at compile time");
+                let frame = oxiscript_runtime::frame::max_frame_values(&wasm).expect("frame size");
+                assert!(frame <= oxiscript_abi::exports::MAX_FRAME_VALUES, "{n} awaits: compiled with a frame of {frame}");
+                eprintln!("{n} awaits compiled after {:?}, frame {frame}", t.elapsed());
+            }
+            Err(e) => {
+                let err = e.to_string();
+                assert!(!must_compile, "{n} awaits must compile and load: {err}");
+                assert!(err.contains("OXS-E0603") || err.contains("OXS-E0434"), "{n} awaits: {err}");
+                eprintln!("{n} awaits refused after {:?}", t.elapsed());
+            }
+        }
+        assert!(t.elapsed().as_secs() < 60, "{n}: {:?}", t.elapsed());
+    }
 }
