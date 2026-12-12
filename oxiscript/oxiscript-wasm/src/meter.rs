@@ -24,7 +24,6 @@ use crate::cost::{locals_entry_cost, op_cost, BULK_BYTES_PER_UNIT_SHIFT, COST_TA
 use crate::{Diagnostic, E_LIMIT, I_INTERNAL};
 use oxiscript_abi::exports::{BUDGET, DEPTH, MAX_RECURSION_DEPTH, UNLIMITED};
 use std::borrow::Cow;
-use std::collections::HashSet;
 use wasm_encoder::reencode::{Reencode, RoundtripReencoder};
 use wasm_encoder::{
     BlockType, CodeSection, ConstExpr, CustomSection, ExportKind, ExportSection, Function,
@@ -180,74 +179,10 @@ const SYNC_LEN: usize = 2;
 const RELOAD_LEN: usize = 2;
 const DYN_CHARGE_LEN: usize = 22;
 const GROW_LEN: usize = 29;
+const CACHED_GUARD_PRE_LEN: usize = 35;
 const CACHED_GUARD_POST_LEN: usize = 4;
+const UNCACHED_GUARD_PRE_LEN: usize = 37;
 const UNCACHED_GUARD_POST_LEN: usize = 6;
-
-/// A free (uninstrumented) callee is at most this many operators: its exact cost is folded into
-/// the caller's linear segment, so the bound also keeps that cost far below the 32_768-unit interval.
-const FREE_LEAF_MAX_OPS: usize = 128;
-
-/// How a direct call to a defined function is metered (T7, "cheaper native fuel").
-///
-/// * `Normal`: the full guard with the `oxi_depth + 1` store, the call, the restore.
-/// * `Leaf`: the callee makes no call, has no loop and no bulk/grow operation, so nothing below it
-///   reads `oxi_depth`: the call keeps the depth/budget guard and the budget sync/reload but not the
-///   two depth stores.
-/// * `Free(cost)`: a branch-free leaf. Its body stays uninstrumented, its exact cost (`cost`, the same
-///   units its instrumented body would have charged) is added to the caller's linear segment, and
-///   the call needs neither depth stores nor a budget sync/reload.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CallClass {
-    Normal,
-    Leaf,
-    Free(u64),
-}
-
-fn is_leaf_op_free(op: &Operator<'_>) -> bool {
-    !matches!(
-        op,
-        Operator::Call { .. }
-            | Operator::CallIndirect { .. }
-            | Operator::ReturnCall { .. }
-            | Operator::ReturnCallIndirect { .. }
-            | Operator::Loop { .. }
-            | Operator::MemoryCopy { .. }
-            | Operator::MemoryFill { .. }
-            | Operator::MemoryInit { .. }
-            | Operator::MemoryGrow { .. }
-    )
-}
-
-/// Straight-line operators only: no control flow, no `global.set` (which gets an entry check).
-fn is_straight_line_op(op: &Operator<'_>) -> bool {
-    !matches!(
-        op,
-        Operator::Block { .. }
-            | Operator::If { .. }
-            | Operator::Else
-            | Operator::Br { .. }
-            | Operator::BrIf { .. }
-            | Operator::BrTable { .. }
-            | Operator::Return
-            | Operator::Unreachable
-            | Operator::GlobalSet { .. }
-    )
-}
-
-/// Classify one plain (uninstrumented) body for its direct callers.
-fn classify_ops(ops: &[Operator<'_>], declared: u64, address_taken: bool) -> CallClass {
-    if !ops.iter().all(is_leaf_op_free) {
-        return CallClass::Normal;
-    }
-    if address_taken || ops.len() > FREE_LEAF_MAX_OPS || !ops.iter().all(|o| is_straight_line_op(o) || matches!(o, Operator::End)) {
-        return CallClass::Leaf;
-    }
-    // Only the final `end` may be a structural operator.
-    if ops.iter().filter(|o| matches!(o, Operator::End)).count() != 1 {
-        return CallClass::Leaf;
-    }
-    CallClass::Free(locals_entry_cost(declared) + ops.iter().map(op_cost).sum::<u64>())
-}
 
 /// Per-function instrumentation context.
 #[derive(Clone, Copy)]
@@ -307,7 +242,6 @@ fn emit_depth_guard_and_call(
     func: &mut Function,
     cx: Ctx,
     op: Operator<'_>,
-    class: CallClass,
 ) -> Result<(), Diagnostic> {
     let max_nested = i32::try_from(MAX_RECURSION_DEPTH.saturating_sub(1)).unwrap_or(i32::MAX);
     let emit_depth_ge = |func: &mut Function| {
@@ -336,22 +270,6 @@ fn emit_depth_guard_and_call(
     func.instruction(&Instruction::Unreachable);
     func.instruction(&Instruction::End);
     func.instruction(&Instruction::End);
-
-    match class {
-        CallClass::Free(_) => {
-            // The callee is uninstrumented, makes no call and never reads the budget or the depth.
-            emit_reencoded(func, op)?;
-            return Ok(());
-        }
-        CallClass::Leaf => {
-            // Nothing below a leaf reads `oxi_depth`: only the budget travels through the global.
-            emit_sync(func, cx);
-            emit_reencoded(func, op)?;
-            emit_reload(func, cx);
-            return Ok(());
-        }
-        CallClass::Normal => {}
-    }
 
     emit_sync(func, cx);
     if cx.use_depth_local {
@@ -412,7 +330,6 @@ fn instrument_body(
     unlimited_global: u32,
     imported_funcs: u32,
     n_params: u32,
-    classes: &[CallClass],
 ) -> Result<Function, Diagnostic> {
     let locals_reader = body
         .get_locals_reader()
@@ -633,20 +550,10 @@ fn instrument_body(
             }
             Operator::Call { .. } | Operator::CallIndirect { .. } => {
                 if top_reachable {
-                    let class = match &op {
-                        Operator::Call { function_index } if *function_index >= cx.imported_funcs => classes
-                            .get((*function_index - cx.imported_funcs) as usize)
-                            .copied()
-                            .unwrap_or(CallClass::Normal),
-                        _ => CallClass::Normal,
-                    };
                     pending_cost = pending_cost.saturating_add(op_cost(&op));
-                    if let CallClass::Free(c) = class {
-                        pending_cost = pending_cost.saturating_add(c);
-                    }
                     emit_sub(&mut func, cx, std::mem::take(&mut pending_cost), &mut unchecked_cost);
                     if is_depth_checked_call(&op, cx.imported_funcs) {
-                        emit_depth_guard_and_call(&mut func, cx, op, class)?;
+                        emit_depth_guard_and_call(&mut func, cx, op)?;
                         unchecked_cost = 0;
                     } else {
                         emit_sync(&mut func, cx);
@@ -722,17 +629,6 @@ struct Parsed<'a> {
     saw_global: bool,
     saw_export: bool,
     saw_code: bool,
-    /// Function indices that can be entered other than by a plain direct `call`: exported, in an
-    /// element segment, the start function, a `ref.func` operand or a `return_call` target.
-    address_taken: HashSet<u32>,
-}
-
-fn collect_ref_funcs(expr: &wasmparser::ConstExpr<'_>, out: &mut HashSet<u32>) {
-    for op in expr.get_operators_reader() {
-        if let Ok(Operator::RefFunc { function_index }) = op {
-            out.insert(function_index);
-        }
-    }
 }
 
 fn parse(wasm: &[u8]) -> Result<Parsed<'_>, Diagnostic> {
@@ -747,7 +643,6 @@ fn parse(wasm: &[u8]) -> Result<Parsed<'_>, Diagnostic> {
         saw_global: false,
         saw_export: false,
         saw_code: false,
-        address_taken: HashSet::new(),
     };
     let mut type_params: Vec<u32> = Vec::new();
     for payload in Parser::new(0).parse_all(wasm) {
@@ -799,7 +694,6 @@ fn parse(wasm: &[u8]) -> Result<Parsed<'_>, Diagnostic> {
                 p.saw_global = true;
                 for g in r {
                     let g = g.map_err(|e| err(format!("meter: bad global: {e}")))?;
-                    collect_ref_funcs(&g.init_expr, &mut p.address_taken);
                     let ty = GlobalType {
                         val_type: conv_val_type(g.ty.content_type)?,
                         mutable: g.ty.mutable,
@@ -826,54 +720,9 @@ fn parse(wasm: &[u8]) -> Result<Parsed<'_>, Diagnostic> {
                             return Err(err("meter: FuncExact export is unsupported"));
                         }
                     };
-                    if kind == ExportKind::Func {
-                        p.address_taken.insert(e.index);
-                    }
                     p.exports.push((e.name.to_string(), kind, e.index));
                 }
                 p.order.push(Piece::ExportSlot);
-            }
-            Payload::TableSection(r) => {
-                let range = r.range();
-                for t in r {
-                    let t = t.map_err(|e| err(format!("meter: bad table: {e}")))?;
-                    if let wasmparser::TableInit::Expr(e) = &t.init {
-                        collect_ref_funcs(e, &mut p.address_taken);
-                    }
-                }
-                p.order.push(Piece::Raw {
-                    id: SectionId::Table as u8,
-                    data: &wasm[range.start as usize..range.end as usize],
-                });
-            }
-            Payload::StartSection { func, range } => {
-                p.address_taken.insert(func);
-                p.order.push(Piece::Raw {
-                    id: SectionId::Start as u8,
-                    data: &wasm[range.start as usize..range.end as usize],
-                });
-            }
-            Payload::ElementSection(r) => {
-                let range = r.range();
-                for el in r.clone() {
-                    let el = el.map_err(|e| err(format!("meter: bad element: {e}")))?;
-                    match el.items {
-                        wasmparser::ElementItems::Functions(fs) => {
-                            for f in fs {
-                                p.address_taken.insert(f.map_err(|e| err(format!("meter: bad element: {e}")))?);
-                            }
-                        }
-                        wasmparser::ElementItems::Expressions(_, exprs) => {
-                            for e in exprs {
-                                collect_ref_funcs(&e.map_err(|e| err(format!("meter: bad element: {e}")))?, &mut p.address_taken);
-                            }
-                        }
-                    }
-                }
-                p.order.push(Piece::Raw {
-                    id: SectionId::Element as u8,
-                    data: &wasm[range.start as usize..range.end as usize],
-                });
             }
             Payload::CodeSectionStart { .. } => {
                 p.saw_code = true;
@@ -911,11 +760,7 @@ fn assemble(p: &Parsed<'_>, gs: &GlobalSection, es: &ExportSection, cs: &CodeSec
     for piece in &p.order {
         match piece {
             Piece::GlobalSlot => {
-                // `strip` of a module that had no globals of its own must not invent an empty section
-                // (an instrumented module always has the three meter globals, so never empty there).
-                if !gs.is_empty() {
-                    out.section(gs);
-                }
+                out.section(gs);
                 emitted_global = true;
             }
             Piece::ExportSlot => {
@@ -923,9 +768,7 @@ fn assemble(p: &Parsed<'_>, gs: &GlobalSection, es: &ExportSection, cs: &CodeSec
                     out.section(gs);
                     emitted_global = true;
                 }
-                if !es.is_empty() {
-                    out.section(es);
-                }
+                out.section(es);
                 emitted_export = true;
             }
             Piece::CodeSlot => {
@@ -969,58 +812,6 @@ fn assemble(p: &Parsed<'_>, gs: &GlobalSection, es: &ExportSection, cs: &CodeSec
         out.section(cs);
     }
     out.finish()
-}
-
-/// Read the locals and operators of one body.
-fn read_body<'a>(body: &FunctionBody<'a>) -> Result<(Vec<(u32, ValType)>, Vec<Operator<'a>>), String> {
-    let mut locals = Vec::new();
-    for entry in body.get_locals_reader().map_err(|e| e.to_string())? {
-        let (count, ty) = entry.map_err(|e| e.to_string())?;
-        locals.push((count, conv_val_type(ty).map_err(|e| e.message)?));
-    }
-    let mut rd = body.get_operators_reader().map_err(|e| e.to_string())?;
-    let mut ops = Vec::new();
-    while !rd.eof() {
-        ops.push(rd.read().map_err(|e| e.to_string())?);
-    }
-    Ok((locals, ops))
-}
-
-/// A body unchanged (re-encoded the same way the meter re-encodes everything it copies).
-fn copy_body(body: &FunctionBody<'_>) -> Result<Function, String> {
-    let (locals, ops) = read_body(body)?;
-    let mut f = Function::new(locals);
-    for op in ops {
-        emit_reencoded(&mut f, op).map_err(|e| e.message)?;
-    }
-    Ok(f)
-}
-
-/// The [`CallClass`] of every defined function of a plain module.
-fn classify_module(p: &Parsed<'_>) -> Result<Vec<CallClass>, Diagnostic> {
-    let mut taken = p.address_taken.clone();
-    let mut shapes = Vec::with_capacity(p.bodies.len());
-    for body in &p.bodies {
-        let (locals, ops) = read_body(body).map_err(err)?;
-        for op in &ops {
-            match op {
-                Operator::RefFunc { function_index } | Operator::ReturnCall { function_index } => {
-                    taken.insert(*function_index);
-                }
-                _ => {}
-            }
-        }
-        let declared: u64 = locals.iter().map(|(c, _)| u64::from(*c)).sum();
-        shapes.push((ops, declared));
-    }
-    Ok(shapes
-        .iter()
-        .enumerate()
-        .map(|(k, (ops, declared))| {
-            let idx = p.imported_funcs + k as u32;
-            classify_ops(ops, *declared, taken.contains(&idx))
-        })
-        .collect())
 }
 
 /// Instrument a validated Core Wasm module with basic-block fuel and call-depth accounting
@@ -1079,14 +870,9 @@ pub fn instrument(wasm: &[u8]) -> Result<Vec<u8>, Diagnostic> {
     for (name, kind, idx) in &exports {
         es.export(name, *kind, *idx);
     }
-    let classes = classify_module(&p)?;
     let mut cs = CodeSection::new();
-    for ((body, n_params), class) in p.bodies.iter().zip(&p.params).zip(&classes) {
-        let f = if matches!(class, CallClass::Free(_)) {
-            copy_body(body).map_err(err)?
-        } else {
-            instrument_body(body, budget_global, depth_global, unlimited_global, p.imported_funcs, *n_params, &classes)?
-        };
+    for (body, n_params) in p.bodies.iter().zip(&p.params) {
+        let f = instrument_body(body, budget_global, depth_global, unlimited_global, p.imported_funcs, *n_params)?;
         cs.function(&f);
     }
     // Keep track of cost table version in Rust code (referenced cleanly).
@@ -1096,35 +882,6 @@ pub fn instrument(wasm: &[u8]) -> Result<Vec<u8>, Diagnostic> {
         return Err(Diagnostic::new(E_LIMIT, "instrumented module too large", None));
     }
     Ok(bytes)
-}
-
-/// Undo one call-site guard that starts at `ops[start]` (see [`emit_depth_guard_and_call`]): copies the
-/// guarded call, skips the guard and whatever follows the call for its [`CallClass`], and returns the
-/// index of the next operator. The guard holds no call, so the first call at or after `start` is the
-/// guarded one.
-fn strip_guarded_call(
-    f: &mut Function,
-    ops: &[Operator<'_>],
-    start: usize,
-    b: u32,
-    d: u32,
-    d_local: Option<u64>,
-) -> Result<usize, String> {
-    let rel = ops[start..]
-        .iter()
-        .position(|o| matches!(o, Operator::Call { .. } | Operator::CallIndirect { .. }))
-        .ok_or("truncated depth guard")?;
-    let call = start + rel;
-    emit_reencoded(f, ops[call].clone()).map_err(|e| e.message)?;
-    let after = call + 1;
-    Ok(match ops.get(after) {
-        // Normal: depth restore (the original module cannot refer to the depth global or the meter's locals).
-        Some(Operator::GlobalGet { global_index }) if *global_index == d => after + UNCACHED_GUARD_POST_LEN,
-        Some(Operator::LocalGet { local_index }) if Some(u64::from(*local_index)) == d_local => after + CACHED_GUARD_POST_LEN,
-        // Leaf: only the budget reload follows (the generic arm skips it); Free: nothing follows.
-        Some(Operator::GlobalGet { global_index }) if *global_index == b => after + RELOAD_LEN,
-        _ => after,
-    })
 }
 
 /// Undo [`instrument_body`] on one body of an instrumented module: drop the meter's locals and
@@ -1137,16 +894,15 @@ fn strip_body(
     imported_funcs: u32,
     n_params: u32,
 ) -> Result<Function, String> {
-    let (mut locals, ops) = read_body(body)?;
-    // An instrumented body always starts by loading the budget. A body that does not is a branch-free
-    // leaf the meter left alone ([`CallClass::Free`]); `verify` re-instruments and compares bytes, so a
-    // body that only looks like one is refused there.
-    if !matches!(ops.first(), Some(Operator::GlobalGet { global_index }) if *global_index == b) {
-        let mut f = Function::new(locals);
-        for op in ops {
-            emit_reencoded(&mut f, op).map_err(|e| e.message)?;
-        }
-        return Ok(f);
+    let mut locals: Vec<(u32, ValType)> = Vec::new();
+    for entry in body.get_locals_reader().map_err(|e| e.to_string())? {
+        let (count, ty) = entry.map_err(|e| e.to_string())?;
+        locals.push((count, conv_val_type(ty).map_err(|e| e.message.clone())?));
+    }
+    let mut rd = body.get_operators_reader().map_err(|e| e.to_string())?;
+    let mut ops = Vec::new();
+    while !rd.eof() {
+        ops.push(rd.read().map_err(|e| e.to_string())?);
     }
     let has_bulk = ops.iter().any(is_bulk);
     if has_bulk {
@@ -1184,7 +940,12 @@ fn strip_body(
                 {
                     i += 5;
                 } else {
-                    i = strip_guarded_call(&mut f, &ops, i, b, d, use_depth_local.then_some(d_local))?;
+                    let call = ops
+                        .get(i + UNCACHED_GUARD_PRE_LEN)
+                        .ok_or("truncated uncached depth guard")?
+                        .clone();
+                    emit_reencoded(&mut f, call).map_err(|e| e.message.clone())?;
+                    i += UNCACHED_GUARD_PRE_LEN + 1 + UNCACHED_GUARD_POST_LEN;
                 }
             }
             Operator::LocalGet { local_index } if u64::from(*local_index) == b_local => {
@@ -1199,7 +960,12 @@ fn strip_body(
                 }
             }
             Operator::LocalGet { local_index } if use_depth_local && u64::from(*local_index) == d_local => {
-                i = strip_guarded_call(&mut f, &ops, i, b, d, Some(d_local))?;
+                let call = ops
+                    .get(i + CACHED_GUARD_PRE_LEN)
+                    .ok_or("truncated cached depth guard")?
+                    .clone();
+                emit_reencoded(&mut f, call).map_err(|e| e.message.clone())?;
+                i += CACHED_GUARD_PRE_LEN + 1 + CACHED_GUARD_POST_LEN;
             }
             Operator::LocalSet { local_index } if has_bulk && u64::from(*local_index) == scratch => {
                 if matches!(ops.get(i + 2), Some(Operator::MemoryGrow { .. })) {
@@ -1248,48 +1014,6 @@ pub fn strip(wasm: &[u8]) -> Result<Vec<u8>, String> {
     let mut cs = CodeSection::new();
     for (body, n_params) in p.bodies.iter().zip(&p.params) {
         cs.function(&strip_body(body, b, d, p.imported_funcs, *n_params)?);
-    }
-    Ok(assemble(&p, &gs, &es, &cs))
-}
-
-/// How [`instrument`] would meter a call to each defined function of the plain module `wasm`, and the
-/// number of imported functions (measurement tooling for the stage notes, not part of the ABI).
-#[doc(hidden)]
-pub fn call_classes(wasm: &[u8]) -> Result<(u32, Vec<CallClass>), String> {
-    let p = parse(wasm).map_err(|e| e.message)?;
-    let classes = classify_module(&p).map_err(|e| e.message)?;
-    Ok((p.imported_funcs, classes))
-}
-
-/// Measurement tooling: the plain module `wasm` with a mutable `i64` global `oxi_cnt_<k>` per defined function
-/// `k` (exported), incremented on every entry. Run it to count dynamic calls per callee.
-#[doc(hidden)]
-pub fn entry_counters(wasm: &[u8]) -> Result<Vec<u8>, String> {
-    let p = parse(wasm).map_err(|e| e.message)?;
-    let base = p.imported_globals + p.globals.len() as u32;
-    let mut gs = GlobalSection::new();
-    for (ty, expr) in &p.globals {
-        gs.global(*ty, expr);
-    }
-    let mut es = ExportSection::new();
-    for (name, kind, idx) in &p.exports {
-        es.export(name, *kind, *idx);
-    }
-    let mut cs = CodeSection::new();
-    for (k, body) in p.bodies.iter().enumerate() {
-        let c = base + k as u32;
-        gs.global(GlobalType { val_type: ValType::I64, mutable: true, shared: false }, &ConstExpr::i64_const(0));
-        es.export(&format!("oxi_cnt_{k}"), ExportKind::Global, c);
-        let (locals, ops) = read_body(body)?;
-        let mut f = Function::new(locals);
-        f.instruction(&Instruction::GlobalGet(c));
-        f.instruction(&Instruction::I64Const(1));
-        f.instruction(&Instruction::I64Add);
-        f.instruction(&Instruction::GlobalSet(c));
-        for op in ops {
-            emit_reencoded(&mut f, op).map_err(|e| e.message)?;
-        }
-        cs.function(&f);
     }
     Ok(assemble(&p, &gs, &es, &cs))
 }
