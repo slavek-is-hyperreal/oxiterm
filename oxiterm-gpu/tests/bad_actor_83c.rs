@@ -140,7 +140,7 @@ fn c06_override_limits_without_compute_do_not_claim_the_compute_tier() {
 }
 
 /// C-01 without any crafted text: the registry's own documented misuse (a view used after
-/// `remove`) is an ordinary validation error ("In Device::create_bind_group ... destroyed") and
+/// `remove`) is an ordinary validation error ("In `Device::create_bind_group` ... destroyed") and
 /// must stay a `Validation` error of that one call.
 #[test]
 fn c01_view_after_remove_is_a_plain_validation_error() {

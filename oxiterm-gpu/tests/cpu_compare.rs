@@ -719,7 +719,7 @@ fn gpu_atlas_grow_and_reset_mid_frame_matches_cpu() {
                         clip: RectF::new(0.0, 0.0, 140.0, 70.0),
                         glyphs: vec![Glyph { x: 0.0, y: 0.0, ch, advance: 10.0 }],
                         fg: AnsiColor::TrueColor(
-                            (80 + (ci * 5) as u8).wrapping_add(si as u8 * 40),
+                            80u8.wrapping_add((ci * 5) as u8).wrapping_add((si as u8).wrapping_mul(40)),
                             200,
                             240,
                         ),

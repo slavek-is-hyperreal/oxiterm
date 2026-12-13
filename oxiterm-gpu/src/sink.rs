@@ -33,7 +33,7 @@ use crate::context::{GpuContext, GpuError};
 use crate::image::{self, FrameImage};
 use crate::path::{
     self, PathSkip, PathTessellator, PathVertex, MAX_PATH_INDICES_PER_ITEM,
-    MAX_PATH_INDICES_PER_PASS, MAX_PATH_VERTICES_PER_ITEM, MAX_PATH_VERTICES_PER_PASS,
+    MAX_PATH_INDICES_PER_PASS, MAX_PATH_VERTICES_PER_PASS,
 };
 use crate::texture::{
     GpuTextureRegistry, ImagePipeline, NodeTexture, TextureDraw, MAX_TEXTURE_DRAWS,
@@ -419,6 +419,8 @@ pub struct GpuSink {
     sdf_low_frames: u32,
     glyph_low_frames: u32,
     path_low_frames: u32,
+    /// Frame-wide wall-clock budget for path tessellation (BA-56-02).
+    path_frame_deadline: std::time::Instant,
     batches_low_frames: u32,
     last_stats: FrameStats,
 }
@@ -562,6 +564,7 @@ impl GpuSink {
             sdf_low_frames: 0,
             glyph_low_frames: 0,
             path_low_frames: 0,
+            path_frame_deadline: std::time::Instant::now(),
             batches_low_frames: 0,
             last_stats: FrameStats::default(),
         }
@@ -815,6 +818,7 @@ impl GpuSink {
             self.frame_peak_path_idx = 0;
             self.frame_peak_batches = 0;
             self.last_stats = FrameStats::default();
+            self.path_frame_deadline = std::time::Instant::now() + path::PATH_FRAME_BUDGET;
             let dropped_before = self.atlas.dropped_oversized_glyphs();
 
             let mut frame = FrameTarget {
@@ -1854,6 +1858,7 @@ impl GpuSink {
         scissor: [u32; 4],
         item_max_v: usize,
         item_max_i: usize,
+        cheap: bool,
         mut run: impl FnMut(
             &mut PathTessellator,
             &mut Vec<PathVertex>,
@@ -1862,6 +1867,21 @@ impl GpuSink {
             usize,
         ) -> Result<(), PathSkip>,
     ) {
+        let now = std::time::Instant::now();
+        let spent = now >= self.path_frame_deadline;
+        if spent && !cheap {
+            // Frame tessellation budget used up by earlier hostile items: drop, do not stall.
+            self.last_stats.dropped_oversized_paths += 1;
+            return;
+        }
+        // Small items stay allowed after the budget is spent (their own cost is trivial), so
+        // hostile items cannot starve ordinary ones.
+        let item_deadline = now + path::PATH_TESSELLATION_BUDGET;
+        self.tessellator.set_deadline(Some(if spent {
+            item_deadline
+        } else {
+            item_deadline.min(self.path_frame_deadline)
+        }));
         let start_v = self.path_vertices.len();
         let start_i = self.path_indices.len();
         let max_v = start_v.saturating_add(item_max_v).min(self.max_path_vertices_per_pass);
@@ -1929,12 +1949,14 @@ impl GpuSink {
             }
         };
 
-        let item_max_v = MAX_PATH_VERTICES_PER_ITEM.min(self.max_path_vertices_per_pass);
-        let item_max_i = MAX_PATH_INDICES_PER_ITEM.min(self.max_path_indices_per_pass);
+        let item_max_v = prep.vertex_budget().min(self.max_path_vertices_per_pass);
+        let item_max_i =
+            (item_max_v.saturating_mul(6)).min(MAX_PATH_INDICES_PER_ITEM).min(self.max_path_indices_per_pass);
 
+        let cheap = prep.est_segments <= path::CHEAP_PATH_SEGMENTS;
         if let Some(c) = fill {
             let rgba = color::to_rgba_f32(color::bg(&c));
-            self.emit_path_tess(frame, scissor, item_max_v, item_max_i, |tess, verts, idx, mv, mi| {
+            self.emit_path_tess(frame, scissor, item_max_v, item_max_i, cheap, |tess, verts, idx, mv, mi| {
                 tess.tessellate_fill(&prep.path, rgba, verts, idx, mv, mi)
             });
         }
@@ -1942,7 +1964,7 @@ impl GpuSink {
             if prep.stroke_px > 0.0 {
                 let rgba = color::to_rgba_f32(color::fg(&c));
                 let w = prep.stroke_px as f32;
-                self.emit_path_tess(frame, scissor, item_max_v, item_max_i, |tess, verts, idx, mv, mi| {
+                self.emit_path_tess(frame, scissor, item_max_v, item_max_i, cheap, |tess, verts, idx, mv, mi| {
                     tess.tessellate_stroke(&prep.path, w, rgba, verts, idx, mv, mi)
                 });
             }

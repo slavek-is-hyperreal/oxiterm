@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### OxiUI (not released yet)
+- **`oxiterm-gpu` stage 5.6 BAD ACTOR (BA-56-01..02):** lyon path tessellation is now bounded before it allocates (Wang segment estimate, `MAX_FLATTENED_SEGMENTS`), by a segment-derived vertex budget and by a per-item/per-frame wall-clock backstop, so a self-intersecting or huge-curve `Path` can no longer abort the process or stall a frame (see `docs/stages/5.6/bad-actor.md`).
 - **`Path` tessellation via `lyon_tessellation` & images/video as textures in `oxiterm-gpu` (stage 5.6):**
   - Added [`DisplayItem::Path`] support (`MoveTo`, `LineTo`, `QuadTo`, `CubicTo`, `Close`) in `GpuSink` (`oxiterm-gpu/src/path.rs`, `src/shaders/{path,composite}.wgsl`) using `lyon_tessellation = "1.0.23"` (`FillRule::NonZero`, `LineCap::Butt`, `LineJoin::Miter` with `miter_limit = 2.0` matching `tiny-skia`'s `4.0`, `PATH_FLATTEN_TOLERANCE = 0.025`).
   - Anti-aliasing uses GLES 3.0 / WebGL2-compliant tiled `4x4` SSAA (`PATH_MAX_TILE_PX = 256`, `<= 1024x1024` / `4 MiB` transient target, resolved via `textureLoad` box average and premultiplied alpha composite) with bounded fallback past `MAX_SSAA_TILES_PER_FRAME = 64`; matches `oxiterm-fb` within Stage 5.2 tolerances (`0.4245%` @ 1.0x, `0.2856%` @ 1.5x, `0.2282%` @ 2.0x on `paths_showcase`, `0.1921%` on clipped polygons, `0.0000%` on hostile/culled edge cases).

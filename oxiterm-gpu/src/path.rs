@@ -4,6 +4,8 @@
 //! and `Butt`/`Miter` strokes matching `oxiterm-fb`), rejecting non-finite or oversized inputs
 //! before `lyon_tessellation` allocates or subdivides.
 
+use std::time::Instant;
+
 use bytemuck::{Pod, Zeroable};
 use lyon_tessellation::geometry_builder::{
     FillGeometryBuilder, GeometryBuilder, GeometryBuilderError, StrokeGeometryBuilder,
@@ -27,6 +29,30 @@ pub const MAX_STROKE_PX: f64 = 1.0e4;
 
 /// Coordinate clamp bound in surface pixels (matches `oxiterm-fb` and `sink::LIM`).
 pub const LIM_PX: f64 = 1.0e5;
+
+/// Upper bound on the number of line segments the curves of one `DisplayItem::Path` may flatten
+/// into at [`PATH_FLATTEN_TOLERANCE`] (estimated with Wang's formula before `lyon` is called).
+/// `lyon` keeps every flattened segment in its own event queue before emitting a vertex, so the
+/// output caps alone do not bound memory (BA-56-01).
+pub const MAX_FLATTENED_SEGMENTS: usize = 16_384;
+
+/// Vertices a tessellation may emit per estimated flattened segment (plus [`PATH_VERTEX_SLACK`]).
+/// A simple outline needs about one vertex per edge; a path emitting far more is dominated by
+/// self-intersections, whose sweep cost is superlinear (BA-56-02).
+pub const PATH_VERTICES_PER_SEGMENT: usize = 12;
+
+/// Constant slack added to the per-segment vertex budget.
+pub const PATH_VERTEX_SLACK: usize = 1_024;
+
+/// Wall-clock backstop for one tessellation call (hostile input only, see BA-56-02).
+pub const PATH_TESSELLATION_BUDGET: std::time::Duration = std::time::Duration::from_millis(25);
+
+/// Wall-clock budget for all path tessellation of one frame (hostile input only, see BA-56-02).
+pub const PATH_FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(120);
+
+/// Paths with at most this many estimated segments are still tessellated after the frame budget
+/// is spent (cost is trivial), so hostile items cannot starve ordinary ones.
+pub const CHEAP_PATH_SEGMENTS: usize = 256;
 
 /// Flattening tolerance in surface pixels for quadratic/cubic Bezier curves.
 pub const PATH_FLATTEN_TOLERANCE: f32 = 0.025;
@@ -55,6 +81,18 @@ pub(crate) struct PathVertex {
 pub(crate) struct PreparedPath {
     pub path: LyonPath,
     pub stroke_px: f64,
+    /// Upper bound on the flattened line segments of `path` at [`PATH_FLATTEN_TOLERANCE`].
+    pub est_segments: usize,
+}
+
+impl PreparedPath {
+    /// Vertex budget for one tessellation of this path, derived from the segment estimate.
+    pub fn vertex_budget(&self) -> usize {
+        self.est_segments
+            .saturating_mul(PATH_VERTICES_PER_SEGMENT)
+            .saturating_add(PATH_VERTEX_SLACK)
+            .min(MAX_PATH_VERTICES_PER_ITEM)
+    }
 }
 
 /// Reason a [`DisplayItem::Path`] was skipped or dropped before/during tessellation.
@@ -139,10 +177,27 @@ pub(crate) fn prepare_path(
         return Err(PathSkip::Ignored);
     }
 
-    Ok(PreparedPath { path: build_lyon_path(cmds, cw, ch), stroke_px })
+    let (path, est_segments) = build_lyon_path(cmds, cw, ch);
+    if est_segments > MAX_FLATTENED_SEGMENTS {
+        return Err(PathSkip::Oversized);
+    }
+    Ok(PreparedPath { path, stroke_px, est_segments })
 }
 
-fn build_lyon_path(cmds: &[PathCmd], cw: f64, ch: f64) -> LyonPath {
+/// Wang's bound on the segments needed to flatten a curve of degree `degree` whose largest
+/// second difference has length `m`, at [`PATH_FLATTEN_TOLERANCE`].
+fn wang_segments(degree: f64, m: f64) -> f64 {
+    ((degree * (degree - 1.0) / 8.0) * m / f64::from(PATH_FLATTEN_TOLERANCE)).sqrt().ceil().max(1.0)
+}
+
+fn second_diff(a: Point, b: Point, c: Point) -> f64 {
+    let dx = f64::from(a.x) - 2.0 * f64::from(b.x) + f64::from(c.x);
+    let dy = f64::from(a.y) - 2.0 * f64::from(b.y) + f64::from(c.y);
+    dx.hypot(dy)
+}
+
+fn build_lyon_path(cmds: &[PathCmd], cw: f64, ch: f64) -> (LyonPath, usize) {
+    let mut segs = 0.0f64;
     let to_pt = |p: &PointF| -> Point {
         point(clamp_px(f64::from(p.x) * cw), clamp_px(f64::from(p.y) * ch))
     };
@@ -172,6 +227,7 @@ fn build_lyon_path(cmds: &[PathCmd], cw: f64, ch: f64) -> LyonPath {
                 }
                 let pt = to_pt(p);
                 builder.line_to(pt);
+                segs += 1.0;
                 cur = pt;
             }
             PathCmd::QuadTo(c, p) => {
@@ -183,6 +239,7 @@ fn build_lyon_path(cmds: &[PathCmd], cw: f64, ch: f64) -> LyonPath {
                 let cp = to_pt(c);
                 let pt = to_pt(p);
                 builder.quadratic_bezier_to(cp, pt);
+                segs += wang_segments(2.0, second_diff(cur, cp, pt));
                 cur = pt;
             }
             PathCmd::CubicTo(c1, c2, p) => {
@@ -195,10 +252,15 @@ fn build_lyon_path(cmds: &[PathCmd], cw: f64, ch: f64) -> LyonPath {
                 let cp2 = to_pt(c2);
                 let pt = to_pt(p);
                 builder.cubic_bezier_to(cp1, cp2, pt);
+                segs += wang_segments(
+                    3.0,
+                    second_diff(cur, cp1, cp2).max(second_diff(cp1, cp2, pt)),
+                );
                 cur = pt;
             }
             PathCmd::Close => {
                 if in_subpath {
+                    segs += 1.0;
                     builder.end(true);
                     in_subpath = false;
                     cur = subpath_start;
@@ -210,18 +272,25 @@ fn build_lyon_path(cmds: &[PathCmd], cw: f64, ch: f64) -> LyonPath {
         builder.end(false);
     }
 
-    builder.build()
+    (builder.build(), if segs >= usize::MAX as f64 { usize::MAX } else { segs as usize })
 }
 
 /// Reusable `lyon_tessellation` tessellators with bounded geometry output.
 pub(crate) struct PathTessellator {
     fill: FillTessellator,
     stroke: StrokeTessellator,
+    /// Instant after which the running tessellation is aborted and reported `Oversized`.
+    deadline: Option<Instant>,
 }
 
 impl PathTessellator {
     pub fn new() -> Self {
-        Self { fill: FillTessellator::new(), stroke: StrokeTessellator::new() }
+        Self { fill: FillTessellator::new(), stroke: StrokeTessellator::new(), deadline: None }
+    }
+
+    /// Sets the instant after which tessellation calls abort (rolled back, `Oversized`).
+    pub fn set_deadline(&mut self, deadline: Option<Instant>) {
+        self.deadline = deadline;
     }
 
     /// Tessellates `path` into `vertices` and `indices` with `color`, stopping and rolling back
@@ -237,7 +306,7 @@ impl PathTessellator {
     ) -> Result<(), PathSkip> {
         let start_v = vertices.len();
         let start_i = indices.len();
-        let mut out = BoundedMeshBuilder::new(vertices, indices, color, max_vertices, max_indices);
+        let mut out = BoundedMeshBuilder::new(vertices, indices, color, max_vertices, max_indices, self.deadline);
         let opts = FillOptions::tolerance(PATH_FLATTEN_TOLERANCE).with_fill_rule(FillRule::NonZero);
         let res = self.fill.tessellate_path(path, &opts, &mut out);
         if res.is_err() || out.index_limit_hit {
@@ -263,7 +332,7 @@ impl PathTessellator {
     ) -> Result<(), PathSkip> {
         let start_v = vertices.len();
         let start_i = indices.len();
-        let mut out = BoundedMeshBuilder::new(vertices, indices, color, max_vertices, max_indices);
+        let mut out = BoundedMeshBuilder::new(vertices, indices, color, max_vertices, max_indices, self.deadline);
         let opts = StrokeOptions::tolerance(PATH_FLATTEN_TOLERANCE)
             .with_line_width(stroke_px)
             .with_line_cap(LineCap::Butt)
@@ -289,6 +358,8 @@ struct BoundedMeshBuilder<'a> {
     max_vertices: usize,
     max_indices: usize,
     index_limit_hit: bool,
+    deadline: Option<Instant>,
+    ticks: u32,
 }
 
 impl<'a> BoundedMeshBuilder<'a> {
@@ -298,6 +369,7 @@ impl<'a> BoundedMeshBuilder<'a> {
         color: [f32; 4],
         max_vertices: usize,
         max_indices: usize,
+        deadline: Option<Instant>,
     ) -> Self {
         let base_vertex = vertices.len();
         Self {
@@ -308,11 +380,22 @@ impl<'a> BoundedMeshBuilder<'a> {
             max_vertices,
             max_indices,
             index_limit_hit: false,
+            deadline,
+            ticks: 0,
         }
     }
 
+    /// True once the wall-clock deadline passed (clock read every 32 calls).
+    fn timed_out(&mut self) -> bool {
+        self.ticks = self.ticks.wrapping_add(1);
+        if !self.ticks.is_multiple_of(32) {
+            return false;
+        }
+        self.deadline.is_some_and(|d| Instant::now() >= d)
+    }
+
     fn push_point(&mut self, p: Point) -> Result<VertexId, GeometryBuilderError> {
-        if self.vertices.len() >= self.max_vertices {
+        if self.vertices.len() >= self.max_vertices || self.timed_out() {
             return Err(GeometryBuilderError::TooManyVertices);
         }
         let Ok(idx) = u32::try_from(self.vertices.len()) else {
@@ -459,5 +542,31 @@ mod tests {
         let min_y = verts.iter().map(|v| v.pos[1]).fold(f32::INFINITY, f32::min);
         // Star apex is at y = 30.0 (1.5 * 20.0); beveled join stops above 29.8 instead of spiking to 27.36.
         assert!(min_y > 29.5, "expected beveled miter near y=30.0, got min_y={min_y}");
+    }
+
+    #[test]
+    fn ba_56_01_segment_estimate_rejects_huge_curves_and_keeps_simple_paths() {
+        let mut huge = vec![PathCmd::MoveTo(pt(0.0, 0.0))];
+        for i in 0..32_000 {
+            let s = if i % 2 == 0 { 1.0 } else { -1.0 };
+            huge.push(PathCmd::CubicTo(pt(s * 9000.0, 5000.0), pt(-s * 9000.0, -5000.0), pt(s * 100.0, 4000.0 * s)));
+        }
+        let res = prepare_path(&huge, None, true, 9.6, 20.0, |_, _, _, _, _| true);
+        assert!(matches!(res, Err(PathSkip::Oversized)));
+
+        let square = [
+            PathCmd::MoveTo(pt(1.0, 1.0)),
+            PathCmd::LineTo(pt(8.0, 1.0)),
+            PathCmd::LineTo(pt(8.0, 6.0)),
+            PathCmd::Close,
+        ];
+        let prep = prepare_path(&square, None, true, 9.6, 20.0, |_, _, _, _, _| true).unwrap();
+        assert!(prep.est_segments <= 8, "{}", prep.est_segments);
+        assert!(prep.vertex_budget() >= PATH_VERTEX_SLACK);
+
+        // A big circle-ish arc (quarter, r = 5000 px) stays well under the budget.
+        let arc = [PathCmd::MoveTo(pt(500.0, 0.0)), PathCmd::CubicTo(pt(500.0, 275.0), pt(275.0, 500.0), pt(0.0, 500.0))];
+        let prep = prepare_path(&arc, Some(1.0), true, 10.0, 10.0, |_, _, _, _, _| true).unwrap();
+        assert!(prep.est_segments < 1_000, "{}", prep.est_segments);
     }
 }
