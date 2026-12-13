@@ -167,3 +167,137 @@ export function main(log: Log): void {
         &["0:true"],
     );
 }
+
+/// BA-W-02a variants: struct-value bases, method-call bases, longer chains, nested indices,
+/// string length in the index.
+#[test]
+fn ba_w02a_variants() {
+    run_both(
+        r#"
+struct Inner { xs: string[]; }
+struct Outer { inner: Inner; tag: string; }
+class K { a: Outer; constructor() { this.a = { inner: { xs: ["k0", "k1", "k2"] }, tag: "abc" }; } me(): K { return this; } }
+function mk(): Outer { return { inner: { xs: ["s0", "s1", "s2"] }, tag: "xy" }; }
+function mkK(): K { return new K(); }
+export function main(log: Log): void {
+  const o = mk();
+  const arr: i32[] = [1, 1];
+  log.write(2, mk().inner.xs[o.inner.xs.length - 1]);
+  log.write(2, mkK().a.inner.xs[arr.length + arr[0] - 2]);
+  log.write(2, mkK().me().a.inner.xs[mkK().a.tag.byteLength - 1]);
+  log.write(2, mk().inner.xs[mk().inner.xs.length - mk().tag.byteLength]);
+  const n = mkK().a.inner.xs[arr[arr.length - 1]].byteLength;
+  log.write(2, `${n}`);
+}
+"#,
+        &["s2", "k1", "k2", "s1", "2"],
+    );
+}
+
+/// BA-W-02b, base variant: user `equals` replaces the global holding the left operand, and the
+/// derived helper reads further fields of that operand afterwards.
+#[test]
+fn ba_w02b_operand_replaced_during_user_equals() {
+    run_both(
+        r#"
+class Evil {
+  v: i32;
+  constructor(v: i32) { this.v = v; }
+  equals(o: Evil): bool { reset(); return this.v === o.v; }
+  hash(): u64 { reset(); return 7u64; }
+}
+struct W implements HashEq { es: Evil[]; tag: string; n: i32; }
+let G: W = { es: [new Evil(1)], tag: `tag-${1}`, n: 5 };
+let H: W = { es: [new Evil(1)], tag: `tag-${1}`, n: 5 };
+function reset(): void {
+  G = { es: [], tag: `other-${2}`, n: 0 };
+}
+export function main(log: Log): void {
+  log.write(2, `${G === H}`);
+  G = { es: [new Evil(1)], tag: `tag-${1}`, n: 5 };
+  const h1 = G.hash();
+  log.write(2, `${h1 === H.hash()}`);
+}
+"#,
+        &["true", "true"],
+    );
+}
+
+/// BA-W-02b, nested arrays: an `Evil[][]` field; the user `equals` pops the inner array off the
+/// outer one (the inner array's only owner) while the derived loop walks it.
+#[test]
+fn ba_w02b_nested_array_field() {
+    run_both(
+        r#"
+class Holder { xss: Evil[][]; constructor() { this.xss = []; } }
+class Evil {
+  v: i32;
+  h: Holder;
+  tag: string;
+  constructor(v: i32, h: Holder) { this.v = v; this.h = h; this.tag = `evil-${v}`; }
+  equals(o: Evil): bool {
+    this.h.xss.pop();
+    return this.tag.equals(o.tag);
+  }
+  hash(): u64 {
+    this.h.xss.pop();
+    return this.tag.hash();
+  }
+}
+struct W implements HashEq { xss: Evil[][]; }
+export function main(log: Log): void {
+  const h = new Holder();
+  h.xss.push([new Evil(1, h), new Evil(2, h)]);
+  const w1: W = { xss: h.xss };
+  const k = new Holder();
+  const w2: W = { xss: [[new Evil(1, k), new Evil(2, k)]] };
+  log.write(2, `${w1 === w2}:${h.xss.length}`);
+  h.xss.push([new Evil(3, h), new Evil(4, h)]);
+  const x = w1.hash();
+  log.write(2, `${h.xss.length}:${x !== 0u64}`);
+}
+"#,
+        &["true:0", "0:true"],
+    );
+}
+
+/// F2 open point 6: a labelled `break` out of two nested blocks that both have a `defer` runs the inner
+/// defer first, then the outer one, once each, and nothing leaks (managed values captured by the defers).
+#[test]
+fn f2_labelled_break_out_of_two_blocks_with_defers() {
+    run_both(
+        r#"
+export function main(log: Log): void {
+  const names: string[] = ["a", "b"];
+  outer: for (const i of range(0, 3)) {
+    const tagO = `outer-${i}`;
+    defer {
+      log.write(2, `${tagO} done`);
+    }
+    for (const j of range(0, 3)) {
+      const tagI = `inner-${i}-${j}-${names[j % 2]}`;
+      defer {
+        log.write(2, `${tagI} done`);
+      }
+      if (i === 1 && j === 1) {
+        break outer;
+      }
+      if (j === 1) {
+        continue outer;
+      }
+    }
+  }
+  log.write(2, "after");
+}
+"#,
+        &[
+            "inner-0-0-a done",
+            "inner-0-1-b done",
+            "outer-0 done",
+            "inner-1-0-a done",
+            "inner-1-1-b done",
+            "outer-1 done",
+            "after",
+        ],
+    );
+}

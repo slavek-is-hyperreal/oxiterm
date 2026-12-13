@@ -30,6 +30,17 @@ const MAX_DRAIN: usize = 64;
 /// A turn that used at most this much fuel only looked at its queue: it is waiting, not running (the single-run loop
 /// of `oxi run` uses the same number).
 const IDLE_TURN_FUEL: u64 = 100_000;
+/// Short turns (under [`IDLE_TURN_FUEL`]) are waiting only while they take at most `1/IDLE_SHARE_DIV` of the wall
+/// time: a server that polls its queue every few milliseconds stays free (D-63), a program that splits its work into
+/// many short turns (with 1 ms sleeps, or two isolates bouncing a channel item without any wait) does not escape the
+/// run-time limits (BA-W-04). The single-run loop of `oxi run` uses the same rule.
+pub const IDLE_SHARE_DIV: u32 = 10;
+
+/// The part of `idle` (short-turn time) above the free share of `wall`, which counts as running.
+fn idle_excess(idle_us: u64, wall: std::time::Duration) -> u64 {
+    let free = u64::try_from(wall.as_micros() / u128::from(IDLE_SHARE_DIV)).unwrap_or(u64::MAX);
+    idle_us.saturating_sub(free)
+}
 
 /// Bounds of one network (every one of them is an isolate-escape boundary: forged handles, fork bombs
 /// and unbounded queues are all stopped here).
@@ -357,8 +368,13 @@ struct Slot {
     time_us: AtomicU64,
     /// The part of `time_us` that counts as RUNNING for the run-time limit (`--time-limit`, `[limits.connection]
     /// time_ms`): turns that used more than [`IDLE_TURN_FUEL`] of fuel or ended the isolate. A turn that only looked
-    /// at its queue is waiting (D-63): it is in `time_us` for the report, never here.
+    /// at its queue is waiting (D-63): it is in `time_us` for the report and in `idle_us`, never here.
     run_us: AtomicU64,
+    /// Time of the turns under [`IDLE_TURN_FUEL`]: free up to [`IDLE_SHARE_DIV`] of the wall time, running above it
+    /// (BA-W-04; see [`idle_excess`]).
+    idle_us: AtomicU64,
+    /// When the slot was admitted (the wall time its `[limits.connection] time_ms` share is taken of).
+    born: std::time::Instant,
 }
 
 /// A turn's wall time goes to the slot's counter however the turn ends.
@@ -625,6 +641,8 @@ impl Network {
             turns: AtomicU64::new(0),
             time_us: AtomicU64::new(0),
             run_us: AtomicU64::new(0),
+            idle_us: AtomicU64::new(0),
+            born: std::time::Instant::now(),
             inner: Mutex::new(SlotInner {
                 rt: Some(rt),
                 export: root.export.clone(),
@@ -735,6 +753,8 @@ impl Network {
                         turns: AtomicU64::new(0),
                         time_us: AtomicU64::new(0),
                         run_us: AtomicU64::new(0),
+                        idle_us: AtomicU64::new(0),
+                        born: std::time::Instant::now(),
                         inner: Mutex::new(SlotInner {
                             rt: Some(rt),
                             export: def.export.clone(),
@@ -834,8 +854,12 @@ impl Network {
         };
         let (t0, f0) = (std::time::Instant::now(), fuel_of(&slot));
         let out = self.turn_inner(idx);
-        if out.finished || fuel_of(&slot).saturating_sub(f0) > IDLE_TURN_FUEL {
-            slot.run_us.fetch_add(u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX), Ordering::Relaxed);
+        let used = fuel_of(&slot).saturating_sub(f0);
+        let us = u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX);
+        if out.finished || used > IDLE_TURN_FUEL {
+            slot.run_us.fetch_add(us, Ordering::Relaxed);
+        } else {
+            slot.idle_us.fetch_add(us, Ordering::Relaxed);
         }
         out
     }
@@ -864,8 +888,9 @@ impl Network {
         }
         // `[limits.connection]` time: the total running time of a child isolate (never the root)
         if let (Some(limit), true) = (self.child_run_limit, slot.meta != 0) {
-            if std::time::Duration::from_micros(slot.run_us.load(Ordering::Relaxed)) >= limit {
-                let detail = format!("the isolate ran for {} ms, over its time limit of {} ms (`[limits.connection] time_ms`)", slot.run_us.load(Ordering::Relaxed) / 1000, limit.as_millis());
+            let ran = slot.run_us.load(Ordering::Relaxed).saturating_add(idle_excess(slot.idle_us.load(Ordering::Relaxed), slot.born.elapsed()));
+            if std::time::Duration::from_micros(ran) >= limit {
+                let detail = format!("the isolate ran for {} ms, over its time limit of {} ms (`[limits.connection] time_ms`)", ran / 1000, limit.as_millis());
                 self.finish_slot(&slot, inner, Err(IsolateError::TimeLimit), Some(detail));
                 return TurnOutcome { progress: true, finished: true };
             }
@@ -986,7 +1011,11 @@ impl Network {
             }
         }
         if let Some(r) = self.run_limit {
-            let us: u64 = self.slots.read().expect("slots").iter().map(|s| s.run_us.load(Ordering::Relaxed)).fold(0, u64::saturating_add);
+            let slots = self.slots.read().expect("slots");
+            let run: u64 = slots.iter().map(|s| s.run_us.load(Ordering::Relaxed)).fold(0, u64::saturating_add);
+            let idle: u64 = slots.iter().map(|s| s.idle_us.load(Ordering::Relaxed)).fold(0, u64::saturating_add);
+            drop(slots);
+            let us = run.saturating_add(idle_excess(idle, self.started.elapsed()));
             if std::time::Duration::from_micros(us) >= r {
                 return Some(format!("run-time limit {} s (--time-limit) reached: the time all isolates together spent running; waiting for a timer or an operation is not counted", r.as_secs()));
             }

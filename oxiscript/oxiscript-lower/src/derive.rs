@@ -179,7 +179,7 @@ impl<'c, 'a> Lw<'c, 'a> {
     /// `equals` that drops the container the value came from (BA-W-02b), so every exit (equal or not)
     /// releases it again.
     fn emit_eq_val(&mut self, fb: &mut Fb, ty: Ty, av: ValueId, bv: ValueId, false_blk: oxiscript_ir::BlockId) {
-        if !fb.is_managed(av) || matches!(self.ck.tys.kind(ty), TyKind::Str) {
+        if !fb.is_managed(av) || !self.may_run_user(ty, "equals", &mut Vec::new()) {
             return self.emit_eq_val_raw(fb, ty, av, bv, false_blk);
         }
         fb.emit0(Op::Retain { val: av });
@@ -480,7 +480,7 @@ impl<'c, 'a> Lw<'c, 'a> {
     /// Hash a loaded value; a managed non-string load is retained around it, since hashing can run a
     /// user `hash` that drops the container the value came from (BA-W-02b).
     fn emit_hash_val(&mut self, fb: &mut Fb, ty: Ty, av: ValueId) -> ValueId {
-        if !fb.is_managed(av) || matches!(self.ck.tys.kind(ty), TyKind::Str) {
+        if !fb.is_managed(av) || !self.may_run_user(ty, "hash", &mut Vec::new()) {
             return self.emit_hash_val_raw(fb, ty, av);
         }
         fb.emit0(Op::Retain { val: av });
@@ -631,6 +631,60 @@ impl<'c, 'a> Lw<'c, 'a> {
             )
         } else {
             fb.emit1(Op::Unopt { val: v }, inner_ir)
+        }
+    }
+
+    /// Can comparing (`method` = `"equals"`) or hashing (`"hash"`) a value of `ty` with the derived helpers run a
+    /// user-defined `equals`/`hash`? Only then can the comparison drop the container a loaded value came from, so
+    /// only then are loads retained (BA-W-02b; a derived compare of plain data stays free of retain/release, which
+    /// would also feed the cycle collector's candidate buffer). Unknown shapes answer `true`.
+    fn may_run_user(&mut self, ty: Ty, method: &str, seen: &mut Vec<Ty>) -> bool {
+        if seen.contains(&ty) {
+            return false;
+        }
+        seen.push(ty);
+        match self.ck.tys.kind(ty).clone() {
+            TyKind::Num(_) | TyKind::Bool | TyKind::Str => false,
+            TyKind::Nullable(inner) | TyKind::Array(inner) => self.may_run_user(inner, method, seen),
+            TyKind::Variants(u, args, _) => {
+                let t = self.ck.tys.adt(u, &args);
+                self.may_run_user(t, method, seen)
+            }
+            TyKind::Adt(d, args) => match self.kind_of(d) {
+                DefKind::Enum => false,
+                DefKind::Class => self.user_method(d, method).is_some(),
+                DefKind::Struct => {
+                    if self.user_method(d, method).is_some() {
+                        return true;
+                    }
+                    let map = self.tparam_map(d, &args);
+                    let fields = self.ck.records.get(&d).map(|r| r.fields.clone()).unwrap_or_default();
+                    fields.iter().filter(|f| !f.is_static).any(|f| {
+                        let fty = self.subst(f.ty, &map);
+                        self.may_run_user(fty, method, seen)
+                    })
+                }
+                DefKind::Union => {
+                    let Some(sig) = self.ck.unions.get(&d).cloned() else { return true };
+                    let umap = self.tparam_map(d, &args);
+                    sig.variants.iter().any(|v| {
+                        let vtps = self.ck.defs[v.def.0 as usize].tparams.clone();
+                        let vargs: Vec<Ty> = v.args.iter().map(|x| self.subst(*x, &umap)).collect();
+                        let vmap: Vec<(ParamId, Ty)> = vtps.into_iter().zip(vargs).collect();
+                        let fields = self.ck.records.get(&v.def).map(|r| r.fields.clone()).unwrap_or_default();
+                        fields.iter().filter(|f| !f.is_static).any(|f| {
+                            let fty = self.subst(f.ty, &vmap);
+                            self.may_run_user(fty, method, seen)
+                        })
+                    })
+                }
+                DefKind::Variant { .. } => {
+                    let t = self.canonical_eq_ty(ty);
+                    t == ty || self.may_run_user(t, method, seen)
+                }
+                _ => true,
+            },
+            _ => true,
         }
     }
 

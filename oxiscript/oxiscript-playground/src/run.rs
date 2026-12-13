@@ -329,6 +329,9 @@ pub fn run_wasm_cfg_canvas(wasm: &[u8], cfg: &RunConfig, frames: u32, size: (u32
 /// Guest fuel (pump and tick together) up to which a loop turn that delivered and released nothing is
 /// "idle": an empty tick enters the guest for a few instructions, that is still waiting.
 const IDLE_TURN_FUEL: u64 = 100_000;
+/// Short turns are free up to this fraction (1/N) of the elapsed time (BA-W-04; the same number as
+/// `oxiscript_runtime::iso::IDLE_SHARE_DIV`).
+const IDLE_SHARE_DIV: u32 = 10;
 
 /// The run-time account of the timer / operation loop (D-63, "waiting is not running"): a turn that did
 /// nothing but wait (no delivery, no release, no due timer, almost no fuel) is charged to `waited` WHOLE,
@@ -336,18 +339,25 @@ const IDLE_TURN_FUEL: u64 = 100_000;
 struct RunClock {
     started: std::time::Instant,
     waited: std::time::Duration,
+    idle_run: std::time::Duration,
     budget: std::time::Duration,
 }
 
 impl RunClock {
     fn new(budget: std::time::Duration) -> RunClock {
-        RunClock { started: std::time::Instant::now(), waited: std::time::Duration::ZERO, budget }
+        RunClock { started: std::time::Instant::now(), waited: std::time::Duration::ZERO, idle_run: std::time::Duration::ZERO, budget }
     }
     fn idle_turn(&mut self, turn: std::time::Duration) {
         self.waited += turn;
     }
+    /// The running part of a short turn (already in `waited` with the whole turn): free up to a tenth of the
+    /// elapsed time, running above it (BA-W-04, the rule of the isolate network: `IDLE_SHARE_DIV`).
+    fn short_run(&mut self, running: std::time::Duration) {
+        self.idle_run += running;
+    }
     fn exhausted_at(&self, elapsed: std::time::Duration) -> bool {
-        elapsed.saturating_sub(self.waited) >= self.budget
+        let excess = self.idle_run.saturating_sub(elapsed / IDLE_SHARE_DIV);
+        elapsed.saturating_sub(self.waited) + excess >= self.budget
     }
     fn exhausted(&self) -> bool {
         self.exhausted_at(self.started.elapsed())
@@ -567,11 +577,14 @@ impl CanvasSession {
                                     if let Some(d) = wall_deadline {
                                         dur = dur.min(d.saturating_duration_since(now_inst));
                                     }
+                                    let slept_from = std::time::Instant::now();
                                     if !dur.is_zero() {
                                         std::thread::sleep(dur);
                                     }
                                     if turn_fuel <= IDLE_TURN_FUEL {
-                                        clock.idle_turn(turn_start.elapsed());
+                                        let total = turn_start.elapsed();
+                                        clock.idle_turn(total);
+                                        clock.short_run(total.saturating_sub(slept_from.elapsed()));
                                     }
                                 }
                             }
