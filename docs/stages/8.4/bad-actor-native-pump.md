@@ -71,3 +71,33 @@ All of the following adversarial scenarios were tested with real `w2c2 == wasmi`
 - **Same-deadline timer tie-breaking, cancellation with `defer`, and `OXS-E0427` followed by `--call` + `--deinit`** (`probe_np_same_deadline_order_mid_pump_cancel_and_e0427_deinit`): 20 timers with identical 5 ms deadlines fire in strict `(deadline_ms, seq)` order on both virtual and real clocks; hitting `OXS-E0427` followed by `--call ping` and `--deinit` runs `main`'s `defer` and ends with `deinit live=0` identically on both engines.
 - **`max_events_per_pump` (256) release slicing & `max_pending_releases` (1024) overflow** (`probe_np_release_queue_slicing_and_e0429_queue_full`): 300 replaced watcher closures slice across pump turns cleanly; 1100 replacements in one turn trap identically with `trap OXS-E0429 queue_full`.
 - **`fuel: off` native async builds with timers, `@limits` warning, and infinite timer callback timeout** (`probe_np_fuel_off_with_timers_and_timeout`): `fuel: off` builds emit `warning[OXS-W0431]` for `@limits(fuel: ..., pump_fuel: ...)`, run timers to `deinit live=0` on both virtual and real clocks, and terminate an infinite loop inside a timer callback via `ITIMER_REAL`/`SIGALRM` with exit code `124`.
+
+## Claude review (independent security audit, D-31)
+
+Reviewer: Claude (second auditor after the Gemini Neon round). Reference: `oxiscript-runtime` (`Runtime::pump`, `deliver`, `invoke`, `tick`, `deinit`). Scope: the host side (`oxiscript-native-host/src/lib.rs`), the C driver (`host/oxihost.c`), the generated glue (`glue.rs`).
+
+### Verification of the Neon fixes
+
+| Fix | How verified | Result |
+|---|---|---|
+| BA-NP-01 (P1, scratch validated before any copy) | Two reverts, each in a scratch edit restored afterwards, test `ba_np_01_prepare_cb_delivery_does_not_corrupt_scratch_or_accept_bad_region`: (a) bounds half: `validate_scratch` forced to `true`; (b) ordering half: payload copy moved above the `cb_exports`/`out_args` checks | (a) fails ("scratch region extending past mem_len must be rejected"); (b) fails ("dropped event must not overwrite guest scratch memory", `ba_np_02_missing_cb_export_...` fails too). Both pass with the fix. Code read: `copy_nonoverlapping` runs only after `validate_scratch` (alignment, `>= RESERVED_LOW_BYTES`, `>= SCRATCH_MIN_CAP`, `ptr + cap <= mem_len` in u64), payload length `<= HOST_PAYLOAD_MAX.min(cap)`; the destination is always inside `mem[0..mem_len]`. |
+| BA-NP-02..07 | Code read against `Runtime::pump`/`deliver`; all their regression tests run with the real w2c2 translator | Sound. Order of release/event alternation, `first`, `ev_n` counted before delivery and not for invalid events, `max_events_per_pump`, `pump_fuel`, drop counting all match `Runtime::pump`. |
+
+Test run (real translator, `OXI_REQUIRE_W2C2=1`, `cargo test --release -p oxiscript-native -p oxiscript-native-host`): 133 passed, 0 failed (4 ignored by design). `cargo clippy -p oxiscript-native -p oxiscript-native-host --all-targets -- -D warnings`: clean.
+
+### Hunt: areas checked without a finding
+
+- Guest-controlled pointers/lengths: every `Str`/`Bytes` argument and out-buffer goes through `region()` (checked add, `mem.len()`), payload sizes through `max_host_payload`; no new unchecked guest pointer reaches Rust. `oxih_call` slices are built from the glue's own arrays and `usize::try_from(mem_len)`.
+- `memory.grow` during a callback: `oxi_glue_scratch` is re-read before every `oxih_pump_step_rc`, and the payload is copied inside `pump_advance`, with no guest code running between the read and the copy, so no stale pointer is used.
+- Re-entrancy: `pump_advance` runs inside the `RefCell` borrow but never calls guest code or the trampoline; events queued from a callback stay in the capability until the next `refill_queues` (same as `Runtime::pump`).
+- Size math in `oxihost.c`: `cb_args[16]` is bounded by `max_args`, `oxi_n_needs` is checked against `g_handles`, no allocation sizes are computed from guest values.
+- `OXS-E0427` / turn counting / idle sleeping: `turns` is incremented exactly once per `(pump, tick)` pair, sleeping does not burn turns; matches the reference loop.
+- Resource handling: `cb_exports`, `pump_cb_name` (CString lives until the next advance, the C side only uses it during the call), `pump_turn` cleared by trap.
+
+### Observations (P3, not changed; reference quirks or hostile-module-only)
+
+- BA-NP-C01 (P3, reference quirk, not fixed): in `Runtime::pump` an event dropped by `deliver` still executes `spent += last_fuel_used` with the previous entry's value (nothing was invoked); the native pump adds nothing, so with a tiny `pump_fuel` the next event could be delivered one pump earlier. Reachability checked with a failing-first differential attempt (hand-edited module with the `cb:` export stripped): both engines refuse such a module at load (`OXS-E0406`, "export missing (an imported function takes this callback)"), and the loader validates the exact signature of every `cb:` export. The remaining drop causes need an event that breaks the IDL: payload above `HOST_PAYLOAD_MAX` (the shipped capabilities cannot produce it: state keys are at most 256 bytes, timer callbacks carry no payload) or a wrong argument count. So it is reachable only through an embedder's custom capability that violates its own IDL; no test can be written against the shipped host. Left as is: replicating a stale counter would copy a reference bug; if the owner wants bit-identical slicing for custom capabilities, fix it in the reference first (use the fuel of the entry that actually ran).
+- BA-NP-C02 (closed, not an issue): `oxi_scratch_ptr`/`oxi_scratch_cap` are re-read from the exported globals on every delivery (wasmi reads them once at build). The loader requires them to be immutable (`ExportKind::Global`, `g.mutability() != want_mut` is refused in `load.rs`), so the values never change and both engines see the same scratch; the per-delivery re-validation is only defence in depth. `oxi_glue_call_cb` drops (rc 1/2) a delivery whose export is missing or mismatched, which the loader already excludes.
+- Idle `--timeout-ms` is the process-wide `ITIMER_REAL` (exit 124) while the reference harness reports `trap OXS-E0428 host_failure`; documented behaviour of the C driver, unchanged.
+
+No P1/P2 issue was found beyond Neon's list (BA-NP-C01 is P3 because the dropped-event path is unreachable with the shipped capabilities and loader-validated modules, see above); no code change and no new test were needed.
