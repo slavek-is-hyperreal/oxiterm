@@ -1,8 +1,10 @@
 # Stage 5.6 BAD ACTOR round (`Path` via lyon, images as textures)
 
 Scope: `oxiterm-gpu` at commit 65628a3. Tests: `oxiterm-gpu/tests/bad_actor_56.rs` (integration, lavapipe)
-and the `path::tests` unit tests. Every finding below has a test that fails (or aborts the test binary)
-on the unfixed code.
+and the `path::tests` unit tests. Result of running `bad_actor_56` on the unmodified 65628a3 sources (release, `ulimit -v`, 120 s timeout,
+each test alone): BA-56-01 aborts the process (2 GiB allocation), `ba_56_02_many_hostile_items...` and
+`ba_56_02c...` time out, `ba_56_02_self_intersecting...` and `ba_56_02b...` fail their assertions;
+`ba_56_03`, `ba_56_04*`, `ba_56_05` pass in release (found-nothing regressions; `ba_56_05` fails in dev, BA-56-06).
 
 ## Findings
 
@@ -30,15 +32,30 @@ on the unfixed code.
   2. wall-clock backstop inside `BoundedMeshBuilder` (`PATH_TESSELLATION_BUDGET`, 25 ms per tessellation,
      clock read every 32 emitted vertices);
   3. frame budget `PATH_FRAME_BUDGET` (120 ms of tessellation per frame); once spent, further items are dropped
-     (`dropped_oversized_paths`), except items with at most `CHEAP_PATH_SEGMENTS` (256) estimated segments
-     so hostile items cannot starve ordinary ones.
+     (`dropped_oversized_paths`), except items with at most `CHEAP_PATH_SEGMENTS` (256) estimated segments,
+     which still get a 1 ms / `2*segments+64` vertex allowance (`PATH_SPENT_BUDGET`) so hostile items
+     cannot starve ordinary ones; past twice the budget only `TINY_PATH_SEGMENTS` (16, rectangles and icons)
+     are still drawn. A cheap item therefore cannot bypass the budget (second review round: 400 star(250)
+     items would otherwise cost ~10 s).
+  4. the flush-and-retry in `emit_path_tess` now runs only when the failure came from PASS capacity; an item
+     that exceeds its own budget or deadline is dropped, not flushed and tessellated a second time.
 - Trade-off (inform, do not forbid): layers 2 and 3 are wall-clock based, hence non-deterministic. They fire
   only on hostile or extremely heavy input (a legitimate icon-sized path tessellates in microseconds), but on
   a very slow machine a legitimately complex path may be dropped, and then GPU output diverges from
   `oxiterm-fb`, which has no such limit. Layer 1 is deterministic.
 - Tests: `ba_56_02_self_intersecting_fill_cannot_stall_the_frame` (n = 1 000 / 8 000 / 30 000, frame < 2 s and
   the next valid path still rendered), `ba_56_02_many_hostile_items_share_a_frame_budget` (400 hostile items).
-  Measured after the fix: the three-star test plus the 400-item test finish in well under a second in release.
+  Measured after the fix (frame time of `render_cells` with one star item plus a valid square, lavapipe):
+  n = 1 000: 29 ms release / 38 ms dev; n = 8 000: 27 ms / 33 ms; n = 30 000: 4 ms / 7 ms (rejected by the
+  segment estimate). Before: 1.9 s, 16.5 s, 48 s.
+- Also: `ba_56_02b_cheap_hostile_items_cannot_bypass_the_frame_budget` (400 x 250-point stars) and
+  `ba_56_02c_hostile_items_between_valid_ones_do_not_flush_and_retry` (200 alternations).
+
+### BA-56-06 (P2) `tex_bytes` overflows for absurd sizes
+- `upload_rgba8(u32::MAX, u32::MAX, ..)` computed `w * h * 4` in plain `u64`: panic in the dev profile, silent wrap
+  in release (the size checks then compared a wrapped value). Now saturating.
+- Test: `ba_56_05_extreme_texture_sizes_are_errors_not_panics` (panics in dev on the unfixed code; in release the
+  wrap happens to still end in an error, so it only fails in dev).
 
 ### BA-56-D (P3, test only) pre-existing dev-profile overflow
 - `cpu_compare::gpu_atlas_grow_and_reset_mid_frame_matches_cpu` computed `80 + (ci*5) as u8` and
@@ -55,8 +72,11 @@ on the unfixed code.
   in the direct 1x fallback (81 well-separated path tiles, above `MAX_SSAA_TILES_PER_FRAME`).
 - `ba_56_05_extreme_texture_sizes_are_errors_not_panics`: 0xN, Nx0, 0x0, limit+1, `u32::MAX`, 65536x65536 uploads are errors;
   1x1 works; huge, NaN, infinite, zero-size and unbound `Legacy` rects are skipped or clamped without a panic.
-- NaN / Inf coordinates, `MAX_PATH_CMDS`, the 64-tile fallback and the registry validation (C-03..C-05) were
-  already covered and remained green.
+- NaN / Inf coordinates, `MAX_PATH_CMDS` and the 64-tile fallback were already covered
+  (`primitives::hostile_paths_are_rejected_or_bounded_without_panic_or_oom`). The 1x fallback test was checked once
+  with a temporary probe: it touches 82 tiles (limit 64), the SSAA test 2.
+- Registry validation: `primitives::node_texture_registry_validation_rejects_foreign_stale_and_overflow` plus the
+  8.3c `bad_actor_83c::c03_*`.. tests stay green; no new C-03..C-05 finding.
 
 ## Open items (not fixed)
 - BA-56-E (P3): `ensure_path_target` reallocates the SSAA scratch texture whenever the largest tile size
@@ -67,4 +87,8 @@ on the unfixed code.
   `--test-threads=1`, where they pass.
 - BA-56-G (P3, info): thin strokes (<= 1 px) differ from `tiny-skia` hairlines as already documented in the
   implementation notes; no test change.
+- BA-56-H (P3, info): `bad_actor_52::b_atlas_empty_entries_grow_without_bound` takes more than 15 minutes in the dev
+  profile (release: seconds); the dev run skipped it. The gate runs release only.
+- Not mine, for the lead: plain `cargo clippy -p oxiterm-gpu` (without `--no-deps`) stops on a
+  `map_unwrap_or` lint in `oxiterm-proto/src/style.rs:611`.
 - The new tests produce no golden images.

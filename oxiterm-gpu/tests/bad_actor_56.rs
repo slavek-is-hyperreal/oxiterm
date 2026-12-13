@@ -87,6 +87,7 @@ fn ba_56_02_self_intersecting_fill_cannot_stall_the_frame() {
     let mut sink = GpuSink::new(ctx, 1.0);
     for n in [1_000usize, 8_000, 30_000] {
         let (img, dt) = render(&mut sink, vec![path(1, star(n), Some(RED), None), green_square()]);
+        eprintln!("star n={n}: frame {dt:?}");
         assert!(dt < Duration::from_secs(2), "star n={n} stalled the frame: {dt:?}");
         assert_eq!(img.pixel(40, 70), GREEN_RGB, "later valid item must still render (n={n})");
     }
