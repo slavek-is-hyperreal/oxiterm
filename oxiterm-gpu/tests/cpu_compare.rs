@@ -13,8 +13,8 @@ use oxiterm_gpu::{diff_rgba, page, GpuContext, GpuSink};
 use oxiterm_proto::dom::NodeId;
 use oxiterm_proto::style::{AnsiColor, BorderChars};
 use oxiterm_renderer::render::display_list::{
-    DisplayItem, DisplayList, Glyph, GridCell, Modifiers, PointF, RectF, ShapedRun, FACE_MONO,
-    FACE_SANS,
+    DisplayItem, DisplayList, Glyph, GridCell, Modifiers, PathCmd, PointF, RectF, ShapedRun,
+    FACE_MONO, FACE_SANS,
 };
 
 /// Maximum per-channel difference tolerated for matching pixels (allows +/-2 for 8-bit GPU blend
@@ -773,4 +773,266 @@ fn gpu_atlas_grow_and_reset_mid_frame_matches_cpu() {
         "mid-frame atlas grow/reset diverged from CPU on {} pixels (max_ch_diff={})",
         diff.differing_pixels, diff.max_channel_diff
     );
+}
+
+fn pt(x: f32, y: f32) -> PointF {
+    PointF { x, y }
+}
+
+#[allow(clippy::too_many_lines)]
+fn build_paths_showcase_list() -> DisplayList {
+    use PathCmd::*;
+    // 1. Full 80x24 background panel
+    let mut items = vec![
+        DisplayItem::Fill {
+            node: NodeId(1),
+            rect: RectF::new(1.0, 1.0, 78.0, 22.0),
+            radius: 0.5,
+            fg: AnsiColor::Reset,
+            bg: AnsiColor::TrueColor(20, 30, 52),
+        },
+        // 2. Filled + stroked triangle
+        DisplayItem::Path {
+            node: NodeId(2),
+            cmds: vec![
+                MoveTo(pt(3.0, 2.5)),
+                LineTo(pt(14.0, 2.5)),
+                LineTo(pt(14.0, 8.5)),
+                Close,
+            ],
+            fill: Some(AnsiColor::TrueColor(239, 68, 68)),
+            stroke: Some((AnsiColor::TrueColor(250, 204, 21), 0.25)),
+        },
+        // 3. Quadratic Bezier arch (filled + stroked)
+        DisplayItem::Path {
+            node: NodeId(3),
+            cmds: vec![
+                MoveTo(pt(18.0, 8.5)),
+                QuadTo(pt(24.0, 1.5), pt(30.0, 8.5)),
+                LineTo(pt(27.5, 8.5)),
+                QuadTo(pt(24.0, 4.0), pt(20.5, 8.5)),
+                Close,
+            ],
+            fill: Some(AnsiColor::TrueColor(56, 189, 248)),
+            stroke: Some((AnsiColor::TrueColor(241, 245, 249), 0.15)),
+        },
+        // 4. Cubic Bezier ribbon
+        DisplayItem::Path {
+            node: NodeId(4),
+            cmds: vec![
+                MoveTo(pt(34.0, 5.5)),
+                CubicTo(pt(38.0, 1.5), pt(43.0, 9.5), pt(47.0, 4.0)),
+                LineTo(pt(47.0, 8.0)),
+                CubicTo(pt(43.0, 11.0), pt(38.0, 4.5), pt(34.0, 8.0)),
+                Close,
+            ],
+            fill: Some(AnsiColor::TrueColor(16, 185, 129)),
+            stroke: Some((AnsiColor::TrueColor(167, 243, 208), 0.14)),
+        },
+        // 5. Self-overlapping 5-point star (NonZero / Winding fill rule parity + Miter bevel)
+        DisplayItem::Path {
+            node: NodeId(5),
+            cmds: vec![
+                MoveTo(pt(56.0, 2.0)),
+                LineTo(pt(58.8, 8.0)),
+                LineTo(pt(51.8, 4.4)),
+                LineTo(pt(60.2, 4.4)),
+                LineTo(pt(53.2, 8.0)),
+                Close,
+            ],
+            fill: Some(AnsiColor::TrueColor(192, 132, 252)),
+            stroke: Some((AnsiColor::TrueColor(248, 250, 252), 0.15)),
+        },
+        // 6. Multi-subpath polygon with opposite-winding hole (NonZero rule)
+        DisplayItem::Path {
+            node: NodeId(6),
+            cmds: vec![
+                MoveTo(pt(3.0, 11.5)),
+                LineTo(pt(16.0, 11.5)),
+                LineTo(pt(16.0, 17.5)),
+                LineTo(pt(3.0, 17.5)),
+                Close,
+                MoveTo(pt(6.5, 13.0)),
+                LineTo(pt(6.5, 16.0)),
+                LineTo(pt(12.5, 16.0)),
+                LineTo(pt(12.5, 13.0)),
+                Close,
+            ],
+            fill: Some(AnsiColor::TrueColor(249, 115, 22)),
+            stroke: None,
+        },
+        // 7. Open stroked polyline (Butt caps + Miter joins)
+        DisplayItem::Path {
+            node: NodeId(7),
+            cmds: vec![
+                MoveTo(pt(20.0, 17.0)),
+                LineTo(pt(24.5, 12.0)),
+                LineTo(pt(29.0, 17.0)),
+                LineTo(pt(33.5, 12.0)),
+            ],
+            fill: None,
+            stroke: Some((AnsiColor::TrueColor(74, 222, 128), 0.4)),
+        },
+        // 8. Nested fractional clip around a Path + interleaved Fill & Text z-order
+        DisplayItem::PushClip { rect: RectF::new(40.25, 11.5, 16.5, 6.0) },
+        DisplayItem::Path {
+            node: NodeId(8),
+            cmds: vec![
+                MoveTo(pt(38.0, 10.5)),
+                LineTo(pt(60.0, 14.5)),
+                LineTo(pt(38.0, 18.5)),
+                Close,
+            ],
+            fill: Some(AnsiColor::TrueColor(244, 63, 94)),
+            stroke: Some((AnsiColor::TrueColor(255, 255, 255), 0.15)),
+        },
+        DisplayItem::PopClip,
+        // 9. Floating box & label drawn AFTER Path (z-order occlusion)
+        DisplayItem::Fill {
+            node: NodeId(9),
+            rect: RectF::new(59.0, 12.0, 17.0, 5.0),
+            radius: 0.35,
+            fg: AnsiColor::Reset,
+            bg: AnsiColor::TrueColor(30, 64, 175),
+        },
+        DisplayItem::Text {
+            node: NodeId(10),
+            origin: PointF { x: 61.0, y: 13.5 },
+            clip: RectF::new(61.0, 13.5, 14.0, 2.0),
+            glyphs: "Over Path!"
+                .chars()
+                .enumerate()
+                .map(|(i, ch)| Glyph { x: i as f32, y: 0.0, ch, advance: 1.0 })
+                .collect(),
+            fg: AnsiColor::TrueColor(255, 255, 255),
+            bg: AnsiColor::Reset,
+            mods: Modifiers::default(),
+            shaped: None,
+        },
+    ];
+    // 10. Path drawn on top of earlier background fill
+    items.push(DisplayItem::Path {
+        node: NodeId(11),
+        cmds: vec![
+            MoveTo(pt(4.0, 19.5)),
+            CubicTo(pt(18.0, 18.5), pt(38.0, 22.0), pt(54.0, 20.0)),
+        ],
+        fill: None,
+        stroke: Some((AnsiColor::TrueColor(34, 211, 238), 0.22)),
+    });
+    DisplayList { items }
+}
+
+#[test]
+fn gpu_matches_cpu_on_paths_all_commands_and_scales() {
+    let list = build_paths_showcase_list();
+    for scale in [1.0, 1.5, 2.0] {
+        assert_gpu_matches_cpu(&format!("paths_showcase@{scale:.1}x"), &list, 80, 24, scale);
+    }
+}
+
+#[test]
+fn gpu_matches_cpu_on_paths_polygons_and_clipping() {
+    use PathCmd::*;
+    let list = DisplayList {
+        items: vec![
+            DisplayItem::Fill {
+                node: NodeId(1),
+                rect: RectF::new(0.0, 0.0, 40.0, 16.0),
+                radius: 0.0,
+                fg: AnsiColor::Reset,
+                bg: AnsiColor::TrueColor(15, 23, 42),
+            },
+            DisplayItem::Path {
+                node: NodeId(2),
+                cmds: vec![
+                    MoveTo(pt(2.0, 2.0)),
+                    LineTo(pt(14.0, 2.0)),
+                    LineTo(pt(14.0, 10.0)),
+                    LineTo(pt(2.0, 10.0)),
+                    Close,
+                    MoveTo(pt(5.0, 4.0)),
+                    LineTo(pt(5.0, 8.0)),
+                    LineTo(pt(11.0, 8.0)),
+                    LineTo(pt(11.0, 4.0)),
+                    Close,
+                ],
+                fill: Some(AnsiColor::TrueColor(249, 115, 22)),
+                stroke: None,
+            },
+            DisplayItem::PushClip { rect: RectF::new(17.5, 2.5, 19.0, 11.0) },
+            DisplayItem::Path {
+                node: NodeId(3),
+                cmds: vec![
+                    MoveTo(pt(16.0, 14.0)),
+                    LineTo(pt(24.0, 1.0)),
+                    LineTo(pt(32.0, 14.0)),
+                    LineTo(pt(38.0, 2.0)),
+                ],
+                fill: Some(AnsiColor::TrueColor(239, 68, 68)),
+                stroke: Some((AnsiColor::TrueColor(250, 204, 21), 0.3)),
+            },
+            DisplayItem::PopClip,
+            DisplayItem::Fill {
+                node: NodeId(4),
+                rect: RectF::new(22.0, 6.0, 10.0, 4.0),
+                radius: 0.25,
+                fg: AnsiColor::Reset,
+                bg: AnsiColor::TrueColor(30, 64, 175),
+            },
+        ],
+    };
+    assert_gpu_matches_cpu("paths_polygons_clipped@1.0x", &list, 40, 16, 1.0);
+}
+
+#[test]
+fn gpu_matches_cpu_on_path_hostile_edge_cases() {
+    use PathCmd::*;
+    let list = DisplayList {
+        items: vec![
+            // Non-finite coords -> skipped by both CPU and GPU
+            DisplayItem::Path {
+                node: NodeId(1),
+                cmds: vec![MoveTo(pt(f32::NAN, 1.0)), LineTo(pt(10.0, 10.0)), Close],
+                fill: Some(AnsiColor::TrueColor(255, 0, 0)),
+                stroke: None,
+            },
+            // Non-finite stroke -> entire path skipped by both CPU and GPU
+            DisplayItem::Path {
+                node: NodeId(2),
+                cmds: vec![MoveTo(pt(1.0, 1.0)), LineTo(pt(10.0, 1.0)), LineTo(pt(10.0, 5.0)), Close],
+                fill: Some(AnsiColor::TrueColor(255, 0, 0)),
+                stroke: Some((AnsiColor::TrueColor(0, 255, 0), f32::INFINITY)),
+            },
+            // Malformed subpaths (Close first, LineTo before MoveTo, consecutive MoveTo) + negative stroke width
+            DisplayItem::Path {
+                node: NodeId(3),
+                cmds: vec![
+                    Close,
+                    LineTo(pt(4.0, 3.0)),
+                    MoveTo(pt(6.0, 2.0)),
+                    MoveTo(pt(8.0, 2.0)),
+                    LineTo(pt(14.0, 2.0)),
+                    LineTo(pt(14.0, 6.0)),
+                    LineTo(pt(8.0, 6.0)),
+                    Close,
+                    LineTo(pt(10.0, 8.0)),
+                ],
+                fill: Some(AnsiColor::TrueColor(56, 189, 248)),
+                stroke: Some((AnsiColor::TrueColor(255, 0, 0), -1.0)),
+            },
+            // Offscreen clamped 1e20 coords -> culled by both CPU and GPU
+            DisplayItem::Path {
+                node: NodeId(4),
+                cmds: vec![
+                    MoveTo(pt(500.0, 500.0)),
+                    CubicTo(pt(1e20, -1e20), pt(-1e20, 1e20), pt(600.0, 600.0)),
+                    Close,
+                ],
+                fill: Some(AnsiColor::TrueColor(255, 255, 0)),
+                stroke: Some((AnsiColor::TrueColor(0, 255, 255), 0.5)),
+            },
+        ],
+    };
+    assert_gpu_matches_cpu("paths_hostile_edge_cases", &list, 20, 10, 1.0);
 }

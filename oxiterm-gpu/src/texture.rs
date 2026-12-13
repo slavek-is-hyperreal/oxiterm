@@ -13,6 +13,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use oxiterm_proto::dom::NodeId;
+
 use crate::context::{ComputeTier, GpuContext, GpuError, ScopedGpu};
 use crate::image::{self, FrameImage};
 
@@ -341,6 +343,60 @@ impl GpuTextureRegistry {
         })
     }
 
+    /// Creates a [`TextureUse::Sampled`] texture and uploads tightly packed RGBA8 pixels.
+    ///
+    /// Validates the byte count before allocating on the GPU; removes the texture if upload fails.
+    pub fn upload_rgba8(&self, width: u32, height: u32, rgba: &[u8]) -> Result<TextureId, GpuError> {
+        let expect = tex_bytes(width, height);
+        if rgba.len() as u64 != expect {
+            return Err(GpuError::Readback(format!(
+                "upload_rgba8: {} bytes given, {width}x{height} needs {expect}",
+                rgba.len()
+            )));
+        }
+        let id = self.create(width, height, TextureUse::Sampled)?;
+        if let Err(err) = self.write_rgba8(id, rgba) {
+            self.remove(id);
+            return Err(err);
+        }
+        Ok(id)
+    }
+
+    /// Creates a [`TextureUse::Sampled`] texture from an RGBA8 [`FrameImage`].
+    pub fn upload_image(&self, image: &FrameImage) -> Result<TextureId, GpuError> {
+        self.upload_rgba8(image.width(), image.height(), image.rgba())
+    }
+
+    /// Decodes a PNG byte slice (respecting [`image::MAX_DIM`] / [`image::MAX_PIXELS`]) and
+    /// uploads it as a [`TextureUse::Sampled`] texture.
+    pub fn upload_png(&self, bytes: &[u8]) -> Result<TextureId, GpuError> {
+        let img = FrameImage::from_png(bytes)?;
+        self.upload_image(&img)
+    }
+
+    /// Updates an existing texture's pixels from `image`, requiring an exact `(width, height)`
+    /// match (useful for streaming video frames into a persistent texture without reallocation).
+    pub fn write_image(&self, id: TextureId, image: &FrameImage) -> Result<(), GpuError> {
+        let Some((w, h)) = self.size(id) else {
+            return Err(GpuError::InvalidTarget(format!("unknown or removed texture {id:?}")));
+        };
+        if w != image.width() || h != image.height() {
+            return Err(GpuError::InvalidTarget(format!(
+                "write_image: image {}x{} does not match texture {}x{}",
+                image.width(),
+                image.height(),
+                w,
+                h
+            )));
+        }
+        self.write_rgba8(id, image.rgba())
+    }
+
+    /// Snapshots `(view, width, height)` for a live `TextureId` without retaining the registry lock.
+    pub(crate) fn snapshot_view(&self, id: TextureId) -> Result<(wgpu::TextureView, u32, u32), GpuError> {
+        self.with_entry(id, |e| Ok((e.view.clone(), e.width, e.height)))
+    }
+
     /// Reads the texture back to the CPU (counted by [`GpuContext::readback_count`]). For tests
     /// and debugging; the draw path never calls it.
     pub fn read_rgba8(&self, id: TextureId) -> Result<FrameImage, GpuError> {
@@ -469,6 +525,15 @@ pub struct TextureDraw {
     pub dst: [f32; 4],
 }
 
+/// Binds a [`oxiterm_renderer::render::display_list::DisplayItem::Legacy`] node to a registered
+/// GPU texture so [`crate::GpuSink`] draws the image or video frame in `DisplayList` z-order and
+/// under the active [`oxiterm_renderer::render::display_list::DisplayItem::PushClip`] scissor rect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodeTexture {
+    pub node: NodeId,
+    pub id: TextureId,
+}
+
 /// Most draws one call accepts (a hostile list cannot allocate unbounded bind groups).
 pub const MAX_TEXTURE_DRAWS: usize = 1024;
 
@@ -552,6 +617,48 @@ impl ImagePipeline {
         Self { pipeline, layout }
     }
 
+    pub(crate) fn pipeline(&self) -> &wgpu::RenderPipeline {
+        &self.pipeline
+    }
+
+    pub(crate) fn create_draw_bind_group(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: &wgpu::TextureView,
+        tex_size: [u32; 2],
+        dst_xyxy: [f32; 4],
+        target_size: [u32; 2],
+    ) -> wgpu::BindGroup {
+        let params = ImageParams {
+            dst: dst_xyxy,
+            sizes: [
+                target_size[0] as f32,
+                target_size[1] as f32,
+                tex_size[0] as f32,
+                tex_size[1] as f32,
+            ],
+        };
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oxiterm-gpu-image-params"),
+            size: std::mem::size_of::<ImageParams>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&buf, 0, bytemuck::bytes_of(&params));
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oxiterm-gpu-image-bg"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+            ],
+        })
+    }
+
     /// Records one pass that draws `draws` over what `view` already holds (`LoadOp::Load`).
     pub(crate) fn draw(
         &self,
@@ -575,8 +682,10 @@ impl ImagePipeline {
         }
         for d in draws {
             let [x, y, w, h] = d.dst;
-            // The far edge is checked too: two finite halves can sum to infinity (C-04).
-            let finite = [x, y, w, h, x + w, y + h].iter().all(|v| v.is_finite());
+            // The far edge and spanned size are checked too: finite halves can sum to infinity (C-04).
+            let x1 = x + w;
+            let y1 = y + h;
+            let finite = [x, y, w, h, x1, y1, x1 - x, y1 - y].iter().all(|v| v.is_finite());
             if !finite
                 || w <= 0.0
                 || h <= 0.0
@@ -597,28 +706,14 @@ impl ImagePipeline {
             for d in draws {
                 let bg = registry.with_entry(d.id, |e| {
                     let [x, y, w, h] = d.dst;
-                    let params = ImageParams {
-                        dst: [x, y, x + w, y + h],
-                        sizes: [width as f32, height as f32, e.width as f32, e.height as f32],
-                    };
-                    let buf = device.create_buffer(&wgpu::BufferDescriptor {
-                        label: Some("oxiterm-gpu-image-params"),
-                        size: std::mem::size_of::<ImageParams>() as u64,
-                        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                        mapped_at_creation: false,
-                    });
-                    queue.write_buffer(&buf, 0, bytemuck::bytes_of(&params));
-                    Ok(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("oxiterm-gpu-image-bg"),
-                        layout: &self.layout,
-                        entries: &[
-                            wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: wgpu::BindingResource::TextureView(&e.view),
-                            },
-                        ],
-                    }))
+                    Ok(self.create_draw_bind_group(
+                        device,
+                        queue,
+                        &e.view,
+                        [e.width, e.height],
+                        [x, y, x + w, y + h],
+                        [width, height],
+                    ))
                 })?;
                 groups.push(bg);
             }
