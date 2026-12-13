@@ -838,6 +838,6 @@ mod run_clock_tests {
             c.idle_turn(Duration::from_micros(50_050));
             c.short_run(Duration::from_micros(50));
         }
-        assert!(!c.exhausted_at(Duration::from_micros(72_000 * 50_050)));
+        assert!(!c.exhausted_at(Duration::from_millis(3_603_600)));
     }
 }
