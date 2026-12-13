@@ -174,8 +174,18 @@ mod tests {
         }
         assert!(FontBundle::font_bytes("nope").is_none());
         let m = FontBundle::metrics();
-        assert_eq!(m.faces.len(), 2);
-        assert_ne!(m.faces[0].id, m.faces[1].id);
+        let styled = STYLED_FACES.iter().filter(|f| f.3.is_some()).count();
+        assert_eq!(m.faces.len(), 2 + styled);
+        let mut ids: Vec<&str> = m.faces.iter().map(|f| f.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), m.faces.len(), "face ids are distinct");
+        for &(base, bold, italic, bytes) in STYLED_FACES {
+            if let Some(bytes) = bytes {
+                let mut s = Shaper::new(&[bytes]).expect("styled face parses");
+                assert_eq!(s.shape("Hi", 16.0, None, false)[0].glyphs.len(), 2, "{}", styled_id(base, bold, italic));
+            }
+        }
     }
 
     #[test]
