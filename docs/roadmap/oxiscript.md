@@ -264,7 +264,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.OB | todo (blocked on the owner) | — | OxiBench: agent usability benchmark |
 | 8.4a | done | 2026-12-09, 5c07cdb | Async specification |
 | 8.4 | todo | — | Concurrency and ecosystem |
-| 8.IR2 | todo | — | OxiIR v2: liveness, suspension points and facts for native code |
+| 8.IR2 | in-progress | — | OxiIR v2: liveness, suspension points and facts for native code |
 | 8.Capsule | in-progress | — | OxiCapsule: code in any language in a sealed capsule |
 | 8.5 | todo | — | Safety profile |
 | 8.6 | idea | — | Wasm exception handling |
