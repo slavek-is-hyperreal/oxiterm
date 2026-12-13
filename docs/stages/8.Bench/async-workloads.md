@@ -2,7 +2,7 @@
 
 Owner decision of 2026-12-13: the existing OxiPerf workloads stay exactly as they are (time series across versions); five async workloads are added so that the cost of async is measured **before** OxiIR v2 (stage 8.IR2, slice S6 ports the async split and must show identical output). This is the "before" measurement.
 
-All five are `origin own` (never a headline), track `base`, sources in `bench/oxiperf/suites/async_*/` (`main.oxs`, Rust twin `main.rs`, JavaScript twin `main.js`; no C twin: C has no futures, a hand-written state-machine port would not be the same work). Each returns a deterministic `u32` checksum that all executors must agree on, verified by the harness like every other workload.
+All five are `origin async` (a group of their own with its own geomean, so the `own` geomean of earlier runs keeps its meaning; never a headline; excluded from the calibration corpus of `oxiperf calibrate` / `calibrate-classes`, whose D-48 fit series stays as it was), track `base`, sources in `bench/oxiperf/suites/async_*/` (`main.oxs`, Rust twin `main.rs`, JavaScript twin `main.js`; no C twin: C has no futures, a hand-written state-machine port would not be the same work). Each returns a deterministic `u32` checksum that all executors must agree on, verified by the harness like every other workload.
 
 ## What each measures
 
@@ -29,8 +29,8 @@ Checksums use only counts and commutative sums, never the completion order, so t
 |---|---|
 | `oxiscript-wasmi`, `oxiscript-wasmi-nofuel` | runs |
 | `rust-native`, `js-node` | runs (twins) |
-| `oxiscript-w2c2`, `-w2c2-fuel`, `-w2c2-unchecked` | **skipped**: the native glue has no scheduler pump yet (`docs/stages/8.4/implementation-f2.md` section 4); one drain per export is at most 64 task polls, which these programs exceed. The driver writes a `{"kind":"skip", ...}` row in `raw.jsonl` with the reason; no number is invented |
-| `oxiscript-wasmtime` (opt-in feature) | skipped for the same reason (the harness has no pump for it) |
+| `oxiscript-w2c2`, `-w2c2-fuel`, `-w2c2-unchecked` | **skipped by design**, and tried once to see the failure: the native bench glue requires `run: (i32) -> i32` (`oxinative: bench export run must be (i32) -> i32`, exit 2; it never calls `result()`), and the native glue has no scheduler pump yet (`docs/stages/8.4/implementation-f2.md` section 4: one drain per export is at most 64 task polls, which these programs exceed). The driver writes a `{"kind":"skip", ...}` row in `raw.jsonl` with the reason; no number is invented |
+| `oxiscript-wasmtime` (opt-in feature) | skipped (the harness has no pump for it; not tried) |
 | `c-gcc` | no C twin |
 
 Re-enable the native engines by deleting `Workload::skip_reason` for them once `oxi-native` has its pump (slice S6 of 8.IR2 is the natural moment).

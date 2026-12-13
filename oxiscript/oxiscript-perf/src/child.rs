@@ -141,9 +141,12 @@ impl Runner for Wasmi {
         let rt = self.rt.as_mut().ok_or("not prepared")?;
         let before = rt.total_fuel_used();
         let out = rt.call_export("run", &[oxiscript_runtime::Value::I32(self.n)]).map_err(|e| format!("run: {e}"))?;
-        self.fuel = rt.total_fuel_used() - before;
         match out.first() {
-            Some(oxiscript_runtime::Value::I32(v)) => Ok(*v as u32),
+            Some(oxiscript_runtime::Value::I32(v)) => {
+                // a plain workload: exactly the fuel of the call, as before (the totals also hold housekeeping entries)
+                self.fuel = rt.last_fuel_used();
+                Ok(*v as u32)
+            }
             // An async workload (`@host export async function run(n): void`) only starts its root task: the scheduler
             // turns that finish it are driven here, then the `result` export hands over the checksum.
             None => {
