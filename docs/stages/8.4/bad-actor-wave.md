@@ -112,9 +112,13 @@ constant; a smaller share makes polling servers pay sooner, a bigger one lets mo
   coincide with a live handle.
 * Children and `host:iso`: refused by the checker (`OXS-E0450`); tickets: 31 bits, never 0, single-use.
 
+* Local reuse (8.2b F1) on real programs: `oxiscript-lower/tests/bad_actor_wave_localalloc.rs` compiles every
+  complete program of the lowering suites and the site examples (275 programs; 19 fragments that need a loader, a
+  crate opt-in or outer variables are skipped) from its OxiIR module with `reuse_locals` on and off: same log, same
+  trap, same live objects, never more fuel with reuse. Passes on the release and on the debug runtime
+  (`OXI_RUNTIME=linked-debug`). No finding.
+
 ## Not covered in this round
 
-* A dedicated localalloc differential over the whole OxiScript corpus (reuse on/off on every program): the existing
-  random-IR differential of F1 (`f1_frames.rs`) was the only one run; no new finding there.
 * DetExecutor vs ParExecutor at 1/2/4 threads on a program mixing the new `Refused` path with pruning: covered only
   by the existing `iso_parallel` suite.
