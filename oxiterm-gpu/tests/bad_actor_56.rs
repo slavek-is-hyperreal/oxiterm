@@ -237,3 +237,34 @@ fn ba_56_05_extreme_texture_sizes_are_errors_not_panics() {
     assert_eq!(img.pixel(100, 100), [1, 2, 3]);
 }
 
+
+/// BA-56-02b: items that count as "cheap" (<= 256 estimated segments) must not bypass the frame
+/// budget: 400 intersection-heavy 250-point stars at 25 ms each would take ~10 s.
+#[test]
+fn ba_56_02b_cheap_hostile_items_cannot_bypass_the_frame_budget() {
+    let Some(ctx) = shared_ctx() else { return };
+    let mut sink = GpuSink::new(ctx, 1.0);
+    let mut items: Vec<DisplayItem> = (0..400).map(|i| path(i, star(250), Some(RED), None)).collect();
+    items.push(green_square());
+    let (img, dt) = render(&mut sink, items);
+    assert!(dt < Duration::from_secs(2), "400 cheap hostile items stalled the frame: {dt:?}");
+    assert_eq!(img.pixel(40, 70), GREEN_RGB);
+}
+
+/// BA-56-02c: a hostile item that follows a valid one must be dropped, not flushed and retried on
+/// an empty pass (that retry is for pass-capacity overflow only): 200 alternations.
+#[test]
+fn ba_56_02c_hostile_items_between_valid_ones_do_not_flush_and_retry() {
+    let Some(ctx) = shared_ctx() else { return };
+    let mut sink = GpuSink::new(ctx, 1.0);
+    let mut items = Vec::new();
+    for i in 0..200 {
+        items.push(green_square());
+        items.push(path(i, star(1_000), Some(RED), None));
+    }
+    items.push(green_square());
+    let (img, dt) = render(&mut sink, items);
+    assert!(dt < Duration::from_secs(2), "interleaved hostile items stalled the frame: {dt:?}");
+    assert_eq!(img.pixel(40, 70), GREEN_RGB);
+    assert!(sink.last_stats().dropped_oversized_paths >= 1, "{:?}", sink.last_stats());
+}

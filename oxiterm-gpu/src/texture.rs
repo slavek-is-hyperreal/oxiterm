@@ -107,7 +107,8 @@ pub struct GpuTextureRegistry {
 }
 
 fn tex_bytes(w: u32, h: u32) -> u64 {
-    u64::from(w) * u64::from(h) * 4
+    // Saturating: `u32::MAX x u32::MAX x 4` overflows u64 (debug panic / release wrap, BA-56-06).
+    u64::from(w).saturating_mul(u64::from(h)).saturating_mul(4)
 }
 
 impl GpuTextureRegistry {

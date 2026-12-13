@@ -1858,7 +1858,7 @@ impl GpuSink {
         scissor: [u32; 4],
         item_max_v: usize,
         item_max_i: usize,
-        cheap: bool,
+        est_segments: usize,
         mut run: impl FnMut(
             &mut PathTessellator,
             &mut Vec<PathVertex>,
@@ -1869,23 +1869,34 @@ impl GpuSink {
     ) {
         let now = std::time::Instant::now();
         let spent = now >= self.path_frame_deadline;
-        if spent && !cheap {
-            // Frame tessellation budget used up by earlier hostile items: drop, do not stall.
+        let cheap = est_segments <= path::CHEAP_PATH_SEGMENTS;
+        // Hard ceiling: past twice the frame budget every path but tiny ones (rectangles, icons) is dropped; past the budget only
+        // small items are still tessellated, with a tiny time and vertex allowance, so hostile
+        // items can neither stall the frame nor starve ordinary ones.
+        let hard = self.path_frame_deadline + path::PATH_FRAME_BUDGET;
+        if (now >= hard && est_segments > path::TINY_PATH_SEGMENTS) || (spent && !cheap) {
             self.last_stats.dropped_oversized_paths += 1;
             return;
         }
-        // Small items stay allowed after the budget is spent (their own cost is trivial), so
-        // hostile items cannot starve ordinary ones.
-        let item_deadline = now + path::PATH_TESSELLATION_BUDGET;
-        self.tessellator.set_deadline(Some(if spent {
-            item_deadline
+        let (item_max_v, item_max_i, deadline) = if spent {
+            let v = item_max_v.min(est_segments.saturating_mul(2).saturating_add(64));
+            (v, item_max_i.min(v.saturating_mul(6)), now + path::PATH_SPENT_BUDGET)
         } else {
-            item_deadline.min(self.path_frame_deadline)
-        }));
+            (
+                item_max_v,
+                item_max_i,
+                (now + path::PATH_TESSELLATION_BUDGET).min(self.path_frame_deadline),
+            )
+        };
+        self.tessellator.set_deadline(Some(deadline));
         let start_v = self.path_vertices.len();
         let start_i = self.path_indices.len();
         let max_v = start_v.saturating_add(item_max_v).min(self.max_path_vertices_per_pass);
         let max_i = start_i.saturating_add(item_max_i).min(self.max_path_indices_per_pass);
+        // Only a failure caused by the PASS capacity (not by the item's own budget or deadline)
+        // is worth a flush and a retry on an empty pass.
+        let pass_clipped = start_v.saturating_add(item_max_v) > self.max_path_vertices_per_pass
+            || start_i.saturating_add(item_max_i) > self.max_path_indices_per_pass;
         let ok = if start_v < self.max_path_vertices_per_pass
             && start_i < self.max_path_indices_per_pass
         {
@@ -1898,7 +1909,7 @@ impl GpuSink {
                 let end_i = self.path_indices.len();
                 self.finish_path_batch(start_v, start_i, end_i, scissor);
             }
-            Err(PathSkip::Oversized) if start_v > 0 || start_i > 0 => {
+            Err(PathSkip::Oversized) if pass_clipped && (start_v > 0 || start_i > 0) => {
                 self.path_vertices.truncate(start_v);
                 self.path_indices.truncate(start_i);
                 self.flush_pass(frame.view, frame.width, frame.height, !frame.cleared, true);
@@ -1953,10 +1964,9 @@ impl GpuSink {
         let item_max_i =
             (item_max_v.saturating_mul(6)).min(MAX_PATH_INDICES_PER_ITEM).min(self.max_path_indices_per_pass);
 
-        let cheap = prep.est_segments <= path::CHEAP_PATH_SEGMENTS;
         if let Some(c) = fill {
             let rgba = color::to_rgba_f32(color::bg(&c));
-            self.emit_path_tess(frame, scissor, item_max_v, item_max_i, cheap, |tess, verts, idx, mv, mi| {
+            self.emit_path_tess(frame, scissor, item_max_v, item_max_i, prep.est_segments, |tess, verts, idx, mv, mi| {
                 tess.tessellate_fill(&prep.path, rgba, verts, idx, mv, mi)
             });
         }
@@ -1964,7 +1974,7 @@ impl GpuSink {
             if prep.stroke_px > 0.0 {
                 let rgba = color::to_rgba_f32(color::fg(&c));
                 let w = prep.stroke_px as f32;
-                self.emit_path_tess(frame, scissor, item_max_v, item_max_i, cheap, |tess, verts, idx, mv, mi| {
+                self.emit_path_tess(frame, scissor, item_max_v, item_max_i, prep.est_segments, |tess, verts, idx, mv, mi| {
                     tess.tessellate_stroke(&prep.path, w, rgba, verts, idx, mv, mi)
                 });
             }

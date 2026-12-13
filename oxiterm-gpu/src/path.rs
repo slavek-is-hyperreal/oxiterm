@@ -50,6 +50,13 @@ pub const PATH_TESSELLATION_BUDGET: std::time::Duration = std::time::Duration::f
 /// Wall-clock budget for all path tessellation of one frame (hostile input only, see BA-56-02).
 pub const PATH_FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(120);
 
+/// Paths with at most this many estimated segments are tessellated even past the hard frame
+/// ceiling (at most ~100 intersections: microseconds), so a hostile frame still draws rectangles.
+pub const TINY_PATH_SEGMENTS: usize = 16;
+
+/// Wall-clock allowance of a small item once the frame budget is spent.
+pub const PATH_SPENT_BUDGET: std::time::Duration = std::time::Duration::from_millis(1);
+
 /// Paths with at most this many estimated segments are still tessellated after the frame budget
 /// is spent (cost is trivial), so hostile items cannot starve ordinary ones.
 pub const CHEAP_PATH_SEGMENTS: usize = 256;
