@@ -603,14 +603,17 @@ pub struct TerminalProfile {
     /// Set by the event loop per frame, never on the wire.
     #[serde(skip)]
     pub rive_overlay: bool,
+    /// Set when a web client cannot negotiate the video stream codec (e.g. `STREAM_CAPS` omitted
+    /// `image/jpeg` or archaic level forbids video): `<video>` renders its text fallback instead
+    /// of leaving an empty slot. Never on the wire.
+    #[serde(skip)]
+    pub stream_video_fallback: bool,
 }
 
 impl TerminalProfile {
     /// Detects an [`ArchaicLevel`] from `TERM` and `COLORTERM` client hints.
     pub fn detect_archaic_level(term: Option<&str>, colorterm: Option<&str>) -> ArchaicLevel {
-        let ct = colorterm
-            .map(|v| sanitize_env_token(v).to_ascii_lowercase())
-            .unwrap_or_default();
+        let ct = colorterm.map_or_default(|v| sanitize_env_token(v).to_ascii_lowercase());
         let ct_truecolor = ct == "truecolor" || ct == "24bit";
         let ct_256 = ct == "256color" || ct == "8bit";
 

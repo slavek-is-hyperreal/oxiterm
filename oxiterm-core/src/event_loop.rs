@@ -11,7 +11,7 @@ use std::sync::Arc;
 use tracing::{info, warn};
 
 use crate::loop_io::{EventPush, EventSource, LoopHandles, LoopHost, WaitResult};
-use crate::session_state::{MediaClip, MediaRenderInfo, SessionState};
+use crate::session_state::{MediaClip, MediaRenderInfo, SessionState, StreamRenderInfo};
 use oxiterm_proto::dom::NodeId;
 use oxiterm_proto::input::InputEvent;
 use oxiterm_renderer::document::THTMLDocument;
@@ -194,6 +194,7 @@ fn collect_active_media(
     state_guard: &crate::state::StateManager,
     password_keys: &std::collections::HashSet<String>,
     strict_motion: bool,
+    skip_video: bool,
 ) -> Vec<MediaRenderInfo> {
     use oxiterm_proto::style::Position;
     use oxiterm_renderer::layout::types::to_cells;
@@ -210,7 +211,9 @@ fn collect_active_media(
     let mut stack = vec![doc.root];
     while let Some(node_id) = stack.pop() {
         let Some(node) = doc.arena.get(node_id) else { continue };
-        if node.tag == oxiterm_proto::dom::NodeTag::Img || node.tag == oxiterm_proto::dom::NodeTag::Video {
+        if node.tag == oxiterm_proto::dom::NodeTag::Img
+            || (!skip_video && node.tag == oxiterm_proto::dom::NodeTag::Video)
+        {
             if let Some(layout_rect) = layout.nodes.get(&node_id) {
             let is_fixed = node.style.position == Position::Fixed
                 && !(static_draggable && node.attrs.draggable.unwrap_or(false));
@@ -330,6 +333,118 @@ fn collect_active_media(
         }
     }
     active
+}
+
+/// Collects visible `<video>` nodes with their content rectangle (fractional in GUI mode,
+/// whole-cell in TUI mode) and optional scroll/viewport clip for Stream Media Packet output.
+fn collect_active_streams(
+    doc: &THTMLDocument,
+    layout: &oxiterm_renderer::layout::types::LayoutResult,
+    dims: crate::session_state::PtyDimensions,
+    viewport_h: u16,
+    scroll_offset: u16,
+    static_draggable: bool,
+    mode: oxiterm_proto::style::RenderMode,
+) -> Vec<StreamRenderInfo> {
+    use oxiterm_proto::style::{Position, RenderMode};
+    use oxiterm_renderer::layout::types::to_cells;
+
+    let (offset_x, offset_y) = layout.get_centering_offset(doc, dims.cols, dims.rows);
+    let start_x = i32::from(offset_x);
+    let start_y = i32::from(offset_y) - i32::from(scroll_offset);
+
+    let mut streams = Vec::new();
+    let mut stack = vec![doc.root];
+    while let Some(node_id) = stack.pop() {
+        let Some(node) = doc.arena.get(node_id) else { continue };
+        if node.tag == oxiterm_proto::dom::NodeTag::Video {
+            if let Some(layout_rect) = layout.nodes.get(&node_id) {
+                let is_fixed = node.style.position == Position::Fixed
+                    && !(static_draggable && node.attrs.draggable.unwrap_or(false));
+                let (origin_x, origin_y) = if is_fixed {
+                    (i32::from(offset_x), i32::from(offset_y))
+                } else {
+                    (start_x, start_y)
+                };
+                let (abs_x, abs_y, rw, rh) = match mode {
+                    RenderMode::Tui => (
+                        (origin_x + layout_rect.x.round().clamp(-1.0e6, 1.0e6) as i32) as f32,
+                        (origin_y + layout_rect.y.round().clamp(-1.0e6, 1.0e6) as i32) as f32,
+                        f32::from(to_cells(layout_rect.width)),
+                        f32::from(to_cells(layout_rect.height)),
+                    ),
+                    RenderMode::Gui => (
+                        origin_x as f32 + layout_rect.x,
+                        origin_y as f32 + layout_rect.y,
+                        layout_rect.width.max(0.0),
+                        layout_rect.height.max(0.0),
+                    ),
+                };
+                let has_border = node.style.border.is_some();
+                let (cx, cy, cw, ch) = if has_border {
+                    (abs_x + 1.0, abs_y + 1.0, (rw - 2.0).max(0.0), (rh - 2.0).max(0.0))
+                } else {
+                    (abs_x, abs_y, rw, rh)
+                };
+                if cw > 0.0 && ch > 0.0 {
+                    if let Some(src) = node.attrs.src.as_ref().filter(|s| s.as_str() != oxiterm_proto::dom::CANVAS_SRC) {
+                        let mut clip_x0 = 0.0f32;
+                        let mut clip_y0 = 0.0f32;
+                        let mut clip_x1 = f32::from(dims.cols);
+                        let mut clip_y1 = f32::from(viewport_h);
+                        if let Some(c) = layout.clips.get(&node_id) {
+                            let (kx0, ky0, kw, kh) = match mode {
+                                RenderMode::Tui => (
+                                    (origin_x as f32 + c.x).round(),
+                                    (origin_y as f32 + c.y).round(),
+                                    c.width.round().max(0.0),
+                                    c.height.round().max(0.0),
+                                ),
+                                RenderMode::Gui => (
+                                    origin_x as f32 + c.x,
+                                    origin_y as f32 + c.y,
+                                    c.width.max(0.0),
+                                    c.height.max(0.0),
+                                ),
+                            };
+                            clip_x0 = clip_x0.max(kx0);
+                            clip_y0 = clip_y0.max(ky0);
+                            clip_x1 = clip_x1.min(kx0 + kw);
+                            clip_y1 = clip_y1.min(ky0 + kh);
+                        }
+                        if cx.max(clip_x0) < (cx + cw).min(clip_x1)
+                            && cy.max(clip_y0) < (cy + ch).min(clip_y1)
+                        {
+                            let full_screen = clip_x0 <= 0.0
+                                && clip_y0 <= 0.0
+                                && clip_x1 >= f32::from(dims.cols)
+                                && clip_y1 >= f32::from(dims.rows);
+                            let clip = (!full_screen).then_some((
+                                clip_x0,
+                                clip_y0,
+                                (clip_x1 - clip_x0).max(0.0),
+                                (clip_y1 - clip_y0).max(0.0),
+                            ));
+                            streams.push(StreamRenderInfo {
+                                node_id: node_id.0,
+                                path: src.clone(),
+                                x: cx,
+                                y: cy,
+                                width: cw,
+                                height: ch,
+                                clip,
+                                alt: node.attrs.alt.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        for &child in &node.children {
+            stack.push(child);
+        }
+    }
+    streams
 }
 
 /// Where a state patch came from; selects the transport policy in `EventLoop::apply_app_patch`.
@@ -2709,6 +2824,7 @@ impl EventLoop {
             let rive_base_dir = self.source_path.as_ref().and_then(|p| p.parent());
             let rive_app_base = self.session.app_base_dir.read().clone();
             let strict_motion = self.session.strict_motion.load(std::sync::atomic::Ordering::SeqCst);
+            let skip_video = self.session.stream_video_pipe.load(std::sync::atomic::Ordering::SeqCst);
             let active = collect_active_media(
                 &self.doc,
                 &layout,
@@ -2722,8 +2838,19 @@ impl EventLoop {
                 &state_guard,
                 &self.password_keys,
                 strict_motion,
+                skip_video,
             );
             *self.session.active_media.write() = active;
+            let streams = collect_active_streams(
+                &self.doc,
+                &layout,
+                dims,
+                viewport_h,
+                self.scroll_offset,
+                !archaic_level.allows_mouse(),
+                self.layout_engine.mode(),
+            );
+            *self.session.active_streams.write() = streams;
         }
 
         if let Some(ref mut bridge) = self.dbus_bridge {
@@ -2746,6 +2873,7 @@ impl EventLoop {
         profile.is_web = self.session.is_web_client.load(std::sync::atomic::Ordering::SeqCst);
         profile.playback_scope = self.session.id as u64;
         profile.rive_overlay = self.session.display_list_client.load(std::sync::atomic::Ordering::SeqCst);
+        profile.stream_video_fallback = self.session.stream_video_fallback.load(std::sync::atomic::Ordering::SeqCst);
         let base_dir = self.source_path.as_ref().and_then(|p| p.parent());
         let app_base_dir = self.session.app_base_dir.read().clone();
         self.buffer.back.clear();

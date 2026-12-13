@@ -204,6 +204,27 @@ impl MediaRenderInfo {
 }
 
 
+/// Active stream target metadata extracted from the rendered layout for `<video>` nodes.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct StreamRenderInfo {
+    /// DOM node id (`NodeId.0`).
+    pub node_id: u32,
+    /// Relative `src` attribute from the THTML `<video>` node.
+    pub path: String,
+    /// Content rectangle left in logical cell units (fractional in GUI mode).
+    pub x: f32,
+    /// Content rectangle top in logical cell units.
+    pub y: f32,
+    /// Content rectangle width in logical cell units.
+    pub width: f32,
+    /// Content rectangle height in logical cell units.
+    pub height: f32,
+    /// Optional visible clip rectangle `(x, y, w, h)` in logical cell units.
+    pub clip: Option<(f32, f32, f32, f32)>,
+    /// Optional fallback `alt` text.
+    pub alt: Option<String>,
+}
+
 /// The pure half of a session: dimensions, local DOM state, echo, resize debouncing, mode flags,
 /// the current page and the identity, all as plain data.
 pub struct SessionState {
@@ -224,6 +245,15 @@ pub struct SessionState {
     pub state: RwLock<crate::state::StateManager>,
     /// Active media placement layout tracking list.
     pub active_media: RwLock<Vec<MediaRenderInfo>>,
+    /// Active video stream targets extracted from the layout (Stage U.Stream).
+    pub active_streams: RwLock<Vec<StreamRenderInfo>>,
+    /// Client stream capabilities announced via `0x40 STREAM_CAPS`, per connection.
+    pub stream_caps: RwLock<Option<oxiterm_proto::stream::StreamCaps>>,
+    /// When true (WebSocket connections), `<video>` nodes use SMP (`active_streams`) instead of
+    /// `0x20`/`0x21` DOM overlays (`active_media`).
+    pub stream_video_pipe: std::sync::atomic::AtomicBool,
+    /// When true, `<video>` nodes render their text fallback into the buffer/display-list.
+    pub stream_video_fallback: std::sync::atomic::AtomicBool,
     /// Indicates if the session is a mobile web session.
     pub is_mobile: std::sync::atomic::AtomicBool,
     /// Web client negotiated display-list frames (`0x12` caps bit 0): documents are parsed in
@@ -271,6 +301,10 @@ impl SessionState {
             clock,
             state: RwLock::new(crate::state::StateManager::new()),
             active_media: RwLock::new(Vec::new()),
+            active_streams: RwLock::new(Vec::new()),
+            stream_caps: RwLock::new(None),
+            stream_video_pipe: std::sync::atomic::AtomicBool::new(false),
+            stream_video_fallback: std::sync::atomic::AtomicBool::new(false),
             is_mobile: std::sync::atomic::AtomicBool::new(false),
             display_list_client: std::sync::atomic::AtomicBool::new(false),
             display_list_v3: std::sync::atomic::AtomicBool::new(false),

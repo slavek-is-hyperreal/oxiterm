@@ -211,9 +211,32 @@ pub mod web_impl {
     /// The production task passes the real `ws_write` half.
     ///
     /// Returns when the channel closes or a send error occurs.
+    #[cfg(test)]
     pub(crate) async fn ws_writer_loop<S, E>(
+        sink: S,
+        frame_rx: tokio::sync::mpsc::Receiver<Vec<u8>>,
+        ping_interval: std::time::Duration,
+        label: &str,
+    ) where
+        S: futures::Sink<Message, Error = E> + Unpin,
+        E: std::fmt::Debug,
+    {
+        ws_writer_loop_with_streams(
+            sink,
+            frame_rx,
+            Arc::new(crate::stream_hub::StreamOutbox::new()),
+            ping_interval,
+            label,
+        )
+        .await;
+    }
+
+    /// Writer loop supporting both priority control/UI frames (`frame_rx`) and bounded video
+    /// stream frames (`outbox`), never starving UI frames or allowing unbounded video queues.
+    pub async fn ws_writer_loop_with_streams<S, E>(
         mut sink: S,
         mut frame_rx: tokio::sync::mpsc::Receiver<Vec<u8>>,
+        outbox: Arc<crate::stream_hub::StreamOutbox>,
         ping_interval: std::time::Duration,
         label: &str,
     ) where
@@ -221,17 +244,43 @@ pub mod web_impl {
         E: std::fmt::Debug,
     {
         loop {
-            match tokio::time::timeout(ping_interval, frame_rx.recv()).await {
-                Ok(Some(bytes)) => {
+            match frame_rx.try_recv() {
+                Ok(bytes) => {
                     if let Err(e) = sink.send(Message::Binary(bytes)).await {
                         warn!("WS send error {}: {:?}", label, e);
                         break;
                     }
+                    continue;
                 }
-                Ok(None) => break, // channel closed
-                Err(_elapsed) => {
-                    // No frame in ping_interval: send Ping to keep the connection alive
-                    // through Cloudflare and other proxies that kill idle WS at ~100 s.
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => break,
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {}
+            }
+
+            if let Some(pkt_res) = outbox.pop_next_wire_packet() {
+                if let Ok(pkt) = pkt_res {
+                    if let Err(e) = sink.send(Message::Binary(pkt)).await {
+                        warn!("WS stream send error {}: {:?}", label, e);
+                        break;
+                    }
+                }
+                continue;
+            }
+            let notify = outbox.notifier();
+            tokio::select! {
+                biased;
+                recv_res = frame_rx.recv() => {
+                    match recv_res {
+                        Some(bytes) => {
+                            if let Err(e) = sink.send(Message::Binary(bytes)).await {
+                                warn!("WS send error {}: {:?}", label, e);
+                                break;
+                            }
+                        }
+                        None => break,
+                    }
+                }
+                _ = notify.notified() => {}
+                _ = tokio::time::sleep(ping_interval) => {
                     if let Err(e) = sink.send(Message::Ping(vec![])).await {
                         warn!("WS ping error {}: {:?}", label, e);
                         break;
@@ -265,6 +314,14 @@ pub mod web_impl {
         m
     }
 
+    struct ActiveOpenStream {
+        stream_id: u32,
+        key: crate::stream_hub::StreamKey,
+        rect: oxiterm_proto::stream::StreamRect,
+        clip: Option<oxiterm_proto::stream::StreamRect>,
+        _sub: crate::stream_hub::StreamSubscription,
+    }
+
     /// WebSocket Frame Sink for delivering binary cell buffers to browser clients.
     pub struct WsFrameSink {
         session: Arc<ClientSession>,
@@ -283,11 +340,26 @@ pub mod web_impl {
         last_a11y: Option<Vec<u8>>,
         /// Last text-field frame sent (0x38); reset with `last_a11y`. Starts as "none known".
         last_text_fields: Option<Vec<u8>>,
+        /// Shared server-side stream hub.
+        stream_hub: Arc<crate::stream_hub::StreamHub>,
+        /// Open SMP streams on the current connection, keyed by `node_id`.
+        open_streams: std::collections::HashMap<u32, ActiveOpenStream>,
+        /// Monotonic stream id generator (`>= 1`).
+        next_stream_id: u32,
     }
 
     impl WsFrameSink {
-        /// Creates a new `WsFrameSink`.
+        /// Creates a new `WsFrameSink` using the global [`StreamHub`](crate::stream_hub::StreamHub).
         pub fn new(session: Arc<ClientSession>, source_path: Option<std::path::PathBuf>) -> Self {
+            Self::new_with_hub(session, source_path, crate::stream_hub::StreamHub::global().clone())
+        }
+
+        /// Creates a new `WsFrameSink` with an explicit [`StreamHub`](crate::stream_hub::StreamHub) (for tests).
+        pub fn new_with_hub(
+            session: Arc<ClientSession>,
+            source_path: Option<std::path::PathBuf>,
+            stream_hub: Arc<crate::stream_hub::StreamHub>,
+        ) -> Self {
             let media_base_url = crate::config::OxiTermConfig::from_env().ok().and_then(|c| c.media_base_url).map(std::path::PathBuf::from);
             Self {
                 session,
@@ -302,6 +374,9 @@ pub mod web_impl {
                 last_list: None,
                 last_a11y: None,
                 last_text_fields: None,
+                stream_hub,
+                open_streams: std::collections::HashMap::new(),
+                next_stream_id: 1,
             }
         }
 
@@ -330,6 +405,7 @@ pub mod web_impl {
                 self.last_list = None;
                 self.last_a11y = None;
                 self.last_text_fields = None;
+                self.open_streams.clear();
                 self.last_seen_epoch = current_epoch;
             }
 
@@ -452,7 +528,217 @@ pub mod web_impl {
                     self.sent_coordinates.insert(item.key, media.clone());
                 }
             }
+            self.sync_streams(base_dir.as_deref(), app_base_dir.as_deref(), current_epoch);
             (epoch_changed, coords_changed)
+        }
+
+        fn close_all_streams(&mut self) {
+            let entries: Vec<_> = self.open_streams.drain().collect();
+            for (_, entry) in entries {
+                if let Ok(pkt) = oxiterm_proto::stream::StreamPacket::Close(oxiterm_proto::stream::StreamClose {
+                    stream_id: entry.stream_id,
+                    reason: oxiterm_proto::stream::StreamCloseReason::Normal,
+                    text: String::new(),
+                })
+                .encode()
+                {
+                    let _ = self.send_bytes(pkt);
+                }
+            }
+        }
+
+        fn sync_streams(
+            &mut self,
+            base_dir: Option<&std::path::Path>,
+            app_base_dir: Option<&std::path::Path>,
+            current_epoch: usize,
+        ) {
+            use oxiterm_proto::stream::{
+                open_flags, ServerStreamLimits, StreamClose, StreamCloseReason, StreamCtrl,
+                StreamOpen, StreamPacket, StreamParam, StreamRect, CODEC_JPEG, KIND_VIDEO,
+            };
+            let active_streams = self.session.active_streams.read().clone();
+            let caps = self.session.stream_caps.read().clone();
+            let archaic = self.session.terminal_profile.read().archaic_level;
+            let negotiated = if archaic.allows_graphics() {
+                caps.as_ref().and_then(|c| c.negotiate(KIND_VIDEO, &[CODEC_JPEG], &ServerStreamLimits::default()))
+            } else {
+                None
+            };
+            let prev_fallback = self
+                .session
+                .stream_video_fallback
+                .swap(negotiated.is_none(), std::sync::atomic::Ordering::SeqCst);
+            if prev_fallback != negotiated.is_none() && !active_streams.is_empty() {
+                let _ = self.session.event_tx.try_send(InputEvent::Refresh);
+            }
+
+            let Some(neg) = negotiated else {
+                self.close_all_streams();
+                return;
+            };
+            let outbox_opt = {
+                let r = self.session.stream_outbox.read();
+                match &*r {
+                    Some((ep, ob)) if *ep == current_epoch => Some(Arc::clone(ob)),
+                    _ => None,
+                }
+            };
+            let Some(outbox) = outbox_opt else {
+                self.close_all_streams();
+                return;
+            };
+            let Some(base) = app_base_dir else {
+                self.close_all_streams();
+                return;
+            };
+
+            struct WantStream {
+                node_id: u32,
+                key: crate::stream_hub::StreamKey,
+                rect: StreamRect,
+                clip: Option<StreamRect>,
+                alt: Option<String>,
+            }
+            let mut want: std::collections::HashMap<u32, WantStream> = std::collections::HashMap::new();
+            for s in &active_streams {
+                let Some(full) = crate::pathsafe::resolve_media(base_dir, Some(base), &s.path) else {
+                    continue;
+                };
+                let req_w = (s.width * 10.0).round().max(2.0) as u32;
+                let req_h = (s.height * 20.0).round().max(2.0) as u32;
+                let Some((pw, ph, fps)) = crate::stream_hub::clamp_stream_video_params(
+                    req_w,
+                    req_h,
+                    24,
+                    neg.max_width,
+                    neg.max_height,
+                    neg.max_fps,
+                ) else {
+                    continue;
+                };
+                if !crate::stream_hub::validate_video_source_file(base, &full, pw, ph, fps) {
+                    continue;
+                }
+                let rect = StreamRect::new(s.x, s.y, s.width, s.height);
+                if !rect.is_valid() {
+                    continue;
+                }
+                let clip = s
+                    .clip
+                    .map(|(x, y, w, h)| StreamRect::new(x, y, w, h))
+                    .filter(StreamRect::is_valid);
+                want.insert(
+                    s.node_id,
+                    WantStream {
+                        node_id: s.node_id,
+                        key: crate::stream_hub::StreamKey { path: full, width: pw, height: ph, fps },
+                        rect,
+                        clip,
+                        alt: s.alt.clone(),
+                    },
+                );
+            }
+
+            let stale_nodes: Vec<u32> = self
+                .open_streams
+                .iter()
+                .filter_map(|(&nid, cur)| match want.get(&nid) {
+                    Some(w) if w.key == cur.key => None,
+                    _ => Some(nid),
+                })
+                .collect();
+            for nid in stale_nodes {
+                if let Some(entry) = self.open_streams.remove(&nid) {
+                    if let Ok(pkt) = StreamPacket::Close(StreamClose {
+                        stream_id: entry.stream_id,
+                        reason: StreamCloseReason::Normal,
+                        text: String::new(),
+                    })
+                    .encode()
+                    {
+                        let _ = self.send_bytes(pkt);
+                    }
+                }
+            }
+
+            for (nid, w) in want {
+                if let Some(cur) = self.open_streams.get_mut(&nid) {
+                    if cur.rect != w.rect || cur.clip != w.clip {
+                        cur.rect = w.rect;
+                        cur.clip = w.clip;
+                        if let Ok(pkt) = StreamPacket::Ctrl(StreamCtrl::update_rect(
+                            cur.stream_id,
+                            w.rect,
+                            w.clip,
+                        ))
+                        .encode()
+                        {
+                            let _ = self.send_bytes(pkt);
+                        }
+                    }
+                    continue;
+                }
+                if self.open_streams.len() >= usize::from(neg.max_streams) {
+                    break;
+                }
+                let stream_id = self.next_stream_id;
+                self.next_stream_id = self.next_stream_id.wrapping_add(1).max(1);
+                let mut params = vec![
+                    StreamParam::Width(w.key.width),
+                    StreamParam::Height(w.key.height),
+                    StreamParam::Fps(w.key.fps as u16),
+                ];
+                if let Some(alt) = w.alt.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+                    let truncated: String = alt.chars().take(128).collect();
+                    params.push(StreamParam::Label(truncated));
+                }
+                if let Some(c) = w.clip {
+                    params.push(StreamParam::Clip(c));
+                }
+                let Ok(open_pkt) = StreamPacket::Open(StreamOpen {
+                    stream_id,
+                    kind: KIND_VIDEO.into(),
+                    codec: neg.codec.clone(),
+                    target: w.node_id,
+                    rect: w.rect,
+                    flags: open_flags::DROPPABLE | open_flags::ORDERED,
+                    params,
+                })
+                .encode() else {
+                    continue;
+                };
+                // Send STREAM_OPEN on priority `frame_rx` BEFORE subscribing so any cached
+                // keyframe pushed to `StreamOutbox` never races ahead of `0x41` on the wire.
+                if self.send_bytes(open_pkt).is_ok() {
+                    if let Some(sub) = self.stream_hub.subscribe(
+                        w.key.clone(),
+                        &outbox,
+                        stream_id,
+                        neg.max_payload_bytes as usize,
+                        None,
+                    ) {
+                        self.open_streams.insert(
+                            nid,
+                            ActiveOpenStream {
+                                stream_id,
+                                key: w.key,
+                                rect: w.rect,
+                                clip: w.clip,
+                                _sub: sub,
+                            },
+                        );
+                    } else if let Ok(close_pkt) = StreamPacket::Close(StreamClose {
+                        stream_id,
+                        reason: StreamCloseReason::LimitExceeded,
+                        text: "stream capacity reached".into(),
+                    })
+                    .encode()
+                    {
+                        let _ = self.send_bytes(close_pkt);
+                    }
+                }
+            }
         }
     }
 
@@ -1350,6 +1636,9 @@ pub mod web_impl {
         };
 
         client_session.is_web_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        client_session.stream_video_pipe.store(true, std::sync::atomic::Ordering::SeqCst);
+        client_session.stream_video_fallback.store(false, std::sync::atomic::Ordering::SeqCst);
+        *client_session.stream_caps.write() = None;
 
         // Capabilities are per connection: a new/reattached/taken-over client starts with cell
         // diffs and must send 0x12 again. Reset BEFORE the new sender is installed so no
@@ -1368,6 +1657,7 @@ pub mod web_impl {
 
         let (ws_write, mut ws_read) = ws_stream.split();
         let (frame_tx, frame_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(32);
+        let stream_outbox = Arc::new(crate::stream_hub::StreamOutbox::new());
 
         // Install sender and handle takeover
         {
@@ -1384,6 +1674,7 @@ pub mod web_impl {
             }
             *w = Some((new_epoch, frame_tx.clone()));
         }
+        *client_session.stream_outbox.write() = Some((new_epoch, stream_outbox.clone()));
 
         let mut token_frame = vec![0x32];
         token_frame.extend_from_slice(client_session.token.as_bytes());
@@ -1392,17 +1683,27 @@ pub mod web_impl {
         let session_id = client_session.id;
         let client_session_clone = client_session.clone();
         let my_epoch = new_epoch;
+        let writer_outbox = stream_outbox.clone();
         tokio::spawn(async move {
             let ws_write = ws_write;
             let label = format!("session {} epoch {}", session_id, my_epoch);
-            // F3: production calls the same ws_writer_loop as the unit test.
-            ws_writer_loop(ws_write, frame_rx, std::time::Duration::from_secs(30), &label).await;
+            // F3: `ws_writer_loop` (used by the unit tests) is a thin wrapper over the same
+            // `ws_writer_loop_with_streams` that production runs.
+            ws_writer_loop_with_streams(ws_write, frame_rx, writer_outbox, std::time::Duration::from_secs(30), &label).await;
             info!("WS writer task terminated for session {} (epoch {})", session_id, my_epoch);
             {
                 let mut w = client_session_clone.web_frame_tx.write();
                 if let Some((epoch, _)) = *w {
                     if epoch == my_epoch {
                         *w = None;
+                    }
+                }
+            }
+            {
+                let mut ob = client_session_clone.stream_outbox.write();
+                if let Some((epoch, _)) = *ob {
+                    if epoch == my_epoch {
+                        *ob = None;
                     }
                 }
             }
@@ -1444,6 +1745,14 @@ pub mod web_impl {
                     // running yet reads the flag when it loads the page.
                     if prev != on && client_session.event_loop_running.load(std::sync::atomic::Ordering::SeqCst) {
                         let _ = client_session.event_tx.try_send(InputEvent::SetDisplayList(on));
+                    }
+                    continue;
+                }
+                if bytes.first() == Some(&oxiterm_proto::stream::OP_STREAM_CAPS) {
+                    if let Ok(oxiterm_proto::stream::StreamPacket::Caps(caps)) =
+                        oxiterm_proto::stream::StreamPacket::decode(&bytes)
+                    {
+                        *client_session.stream_caps.write() = Some(caps);
                     }
                     continue;
                 }
@@ -1683,6 +1992,50 @@ pub mod web_impl {
                                 if current.as_deref() != Some(page.as_str()) {
                                     let _ = client_session.event_tx.try_send(InputEvent::NavigateToAppPath(page));
                                 }
+                            }
+                        }
+                    }
+                    oxiterm_proto::stream::OP_STREAM_CAPS => {
+                        if client_session.connection_epoch.load(std::sync::atomic::Ordering::SeqCst) == new_epoch {
+                            if let Ok(oxiterm_proto::stream::StreamPacket::Caps(caps)) =
+                                oxiterm_proto::stream::StreamPacket::decode(&bytes)
+                            {
+                                *client_session.stream_caps.write() = Some(caps);
+                                let _ = client_session.event_tx.try_send(InputEvent::Refresh);
+                            }
+                        }
+                    }
+                    oxiterm_proto::stream::OP_STREAM_CTRL => {
+                        if client_session.connection_epoch.load(std::sync::atomic::Ordering::SeqCst) == new_epoch {
+                            if let Ok(oxiterm_proto::stream::StreamPacket::Ctrl(ctrl)) =
+                                oxiterm_proto::stream::StreamPacket::decode(&bytes)
+                            {
+                                match ctrl.op {
+                                    oxiterm_proto::stream::StreamCtrlOp::RequestKey => {
+                                        stream_outbox.request_key(ctrl.stream_id);
+                                    }
+                                    oxiterm_proto::stream::StreamCtrlOp::Credit => {
+                                        if let Some(c) = ctrl.credits() {
+                                            stream_outbox.grant_credits(ctrl.stream_id, c);
+                                        }
+                                    }
+                                    oxiterm_proto::stream::StreamCtrlOp::Pause => {
+                                        stream_outbox.set_paused(ctrl.stream_id, true);
+                                    }
+                                    oxiterm_proto::stream::StreamCtrlOp::Resume => {
+                                        stream_outbox.set_paused(ctrl.stream_id, false);
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    oxiterm_proto::stream::OP_STREAM_CLOSE => {
+                        if client_session.connection_epoch.load(std::sync::atomic::Ordering::SeqCst) == new_epoch {
+                            if let Ok(oxiterm_proto::stream::StreamPacket::Close(close)) =
+                                oxiterm_proto::stream::StreamPacket::decode(&bytes)
+                            {
+                                stream_outbox.unregister_stream(close.stream_id);
                             }
                         }
                     }

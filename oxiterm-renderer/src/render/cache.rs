@@ -11,7 +11,10 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 #[cfg(feature = "native-media")]
-use std::sync::{Arc, RwLock};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, RwLock,
+};
 
 /// Cache lookup key for rendered graphic assets.
 #[derive(Hash, PartialEq, Eq, Clone, Debug)]
@@ -516,6 +519,8 @@ pub struct VideoPlayer {
     pub fps: u32,
     /// Thread-shared reference storing the last read raw RGBA frame buffer.
     pub frame_buffer: Arc<RwLock<Option<Arc<Vec<u8>>>>>,
+    /// Monotonically incremented whenever a new RGBA frame is read from FFmpeg.
+    pub frame_seq: Arc<AtomicU64>,
     /// Handle to the child FFmpeg process piping output bytes.
     pub child: Child,
     /// Timestamp of the last successful frame read access.
@@ -617,6 +622,26 @@ pub fn ffmpeg_video_args(path: &Path, width: u32, height: u32, fps: u32) -> Opti
     Some(args)
 }
 
+/// Encodes an RGBA8 pixel buffer (`width * height * 4` bytes) into a baseline JPEG byte vector.
+/// Returns `None` if dimensions overflow [`video_frame_bytes`] or `rgba.len()` does not match.
+#[cfg(feature = "native-media")]
+pub fn encode_rgba_to_jpeg(rgba: &[u8], width: u32, height: u32, quality: u8) -> Option<Vec<u8>> {
+    let expected = video_frame_bytes(width, height)?;
+    if rgba.len() != expected {
+        return None;
+    }
+    let mut rgb = Vec::with_capacity((expected / 4) * 3);
+    for px in rgba.chunks_exact(4) {
+        rgb.push(px[0]);
+        rgb.push(px[1]);
+        rgb.push(px[2]);
+    }
+    let mut out = Vec::new();
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(10, 95));
+    enc.encode(&rgb, width, height, image::ExtendedColorType::Rgb8).ok()?;
+    Some(out)
+}
+
 /// Registry managing active background FFmpeg subprocess streams.
 #[cfg(feature = "native-media")]
 pub struct VideoPlayerRegistry {
@@ -651,6 +676,12 @@ impl VideoPlayerRegistry {
     /// Spawns a new FFmpeg process if no stream is currently active for this file configuration.
     /// Cleans up stale inactive streams.
     pub fn get_frame(&self, path: &Path, width: u32, height: u32, fps: u32) -> Option<Arc<Vec<u8>>> {
+        self.get_frame_with_seq(path, width, height, fps).map(|(_, buf)| buf)
+    }
+
+    /// Like [`Self::get_frame`], also returning the monotonic frame sequence number from the
+    /// FFmpeg reader thread so downstream encoders only re-encode when a new frame arrives.
+    pub fn get_frame_with_seq(&self, path: &Path, width: u32, height: u32, fps: u32) -> Option<(u64, Arc<Vec<u8>>)> {
         let mut players = self.players.lock().unwrap();
         let now = Instant::now();
 
@@ -675,7 +706,9 @@ impl VideoPlayerRegistry {
 
         if let Some(player) = players.get_mut(&key) {
             player.last_accessed = now;
-            player.frame_buffer.read().unwrap().clone()
+            let buf = player.frame_buffer.read().unwrap().clone()?;
+            let seq = player.frame_seq.load(Ordering::Acquire);
+            Some((seq, buf))
         } else {
             None
         }
@@ -699,6 +732,8 @@ impl VideoPlayerRegistry {
                 let mut stdout = child.stdout.take()?;
                 let frame_buffer: Arc<RwLock<Option<Arc<Vec<u8>>>>> = Arc::new(RwLock::new(None));
                 let frame_buffer_clone = Arc::clone(&frame_buffer);
+                let frame_seq = Arc::new(AtomicU64::new(0));
+                let frame_seq_clone = Arc::clone(&frame_seq);
 
                 thread::spawn(move || {
                     loop {
@@ -707,6 +742,7 @@ impl VideoPlayerRegistry {
                             break;
                         }
                         *frame_buffer_clone.write().unwrap() = Some(Arc::new(buf));
+                        frame_seq_clone.fetch_add(1, Ordering::Release);
                     }
                 });
 
@@ -715,6 +751,7 @@ impl VideoPlayerRegistry {
                     height,
                     fps,
                     frame_buffer,
+                    frame_seq,
                     child,
                     last_accessed: Instant::now(),
                 })
@@ -773,6 +810,24 @@ mod video_guard_tests {
         assert!(video_frame_bytes(w, h).is_some());
         assert_eq!(capped_video_dims(800, 600), Some((800, 600)));
         assert_eq!(capped_video_dims(0, 600), None);
+    }
+
+    #[test]
+    fn jpeg_encoder_round_trips_and_rejects_bad_buffers() {
+        let mut rgba = vec![0u8; 16 * 16 * 4];
+        for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
+            px[0] = ((i * 7) & 0xff) as u8;
+            px[1] = ((i * 13) & 0xff) as u8;
+            px[2] = 200;
+            px[3] = 255;
+        }
+        let jpeg = encode_rgba_to_jpeg(&rgba, 16, 16, 80).expect("jpeg bytes");
+        assert!(jpeg.starts_with(&[0xFF, 0xD8]) && jpeg.ends_with(&[0xFF, 0xD9]));
+        let decoded = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap();
+        assert_eq!(decoded.width(), 16);
+        assert_eq!(decoded.height(), 16);
+        assert!(encode_rgba_to_jpeg(&rgba[..12], 16, 16, 80).is_none());
+        assert!(encode_rgba_to_jpeg(&rgba, 0, 16, 80).is_none());
     }
 }
 
