@@ -103,6 +103,16 @@ fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
             }
             "--unchecked" => opts.checks = false,
             "--no-deinit" => script.deinit = false,
+            "--virtual-clock" => script.virtual_clock = true,
+            "--max-pump-turns" => {
+                i += 1;
+                let turns = args
+                    .get(i)
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .filter(|&n| i32::try_from(n).is_ok())
+                    .ok_or("--max-pump-turns needs an integer 0..=2147483647")?;
+                script.max_pump_turns = Some(turns);
+            }
             "--diff" => diff = true,
             "--report-fuel" => script.report_fuel = true,
             "--allow-unlimited" => script.allow_unlimited = true,
@@ -273,5 +283,21 @@ mod tests {
         assert!(parse_args(&["build".into(), "a.oxs".into(), "--fuel-mode".into(), "yes".into()]).is_err());
         assert!(parse_args(&["run".into(), "a.oxs".into(), "--fuel".into(), "5000".into()]).is_err());
         assert!(parse_args(&["run".into(), "a.oxs".into(), "--report-fuel".into()]).is_err());
+        // BA-NP-07: `--max-pump-turns` range matches oxihost.c (0..=2147483647).
+        assert_eq!(
+            parse_args(&["run".into(), "a.oxs".into(), "--max-pump-turns".into(), "0".into()])
+                .unwrap()
+                .script
+                .max_pump_turns,
+            Some(0)
+        );
+        assert_eq!(
+            parse_args(&["run".into(), "a.oxs".into(), "--max-pump-turns".into(), "2147483647".into()])
+                .unwrap()
+                .script
+                .max_pump_turns,
+            Some(2_147_483_647)
+        );
+        assert!(parse_args(&["run".into(), "a.oxs".into(), "--max-pump-turns".into(), "2147483648".into()]).is_err());
     }
 }

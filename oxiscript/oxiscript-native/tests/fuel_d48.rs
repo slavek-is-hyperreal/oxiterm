@@ -276,6 +276,10 @@ typedef void wasmModuleInstance;
     let live_sym = format!("m3_oxiExport{}", glue::mangle("oxi_live_objects"));
     let collect_step_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_step"));
     let collect_stat_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_stat"));
+    let tick_sym = format!("m3_oxiExport{}", glue::mangle("oxi_tick"));
+    let release_sym = format!("m3_oxiExport{}", glue::mangle("oxi_release"));
+    let sptr_sym = format!("m3_oxiExport{}", glue::mangle("oxi_scratch_ptr"));
+    let scap_sym = format!("m3_oxiExport{}", glue::mangle("oxi_scratch_cap"));
     let spin_sym = format!("m3_oxiExport{}", glue::mangle("spin"));
     let rec_sym = format!("m3_oxiExport{}", glue::mangle("rec"));
 
@@ -286,7 +290,7 @@ typedef void wasmModuleInstance;
 #ifndef MOCK_OXI_H
 #define MOCK_OXI_H
 #include "w2c2_base.h"
-typedef struct m3_oxiInstance {{ wasmMemory* m0; U32 tk; U64 budget; U32 depth; U32 unlimited; U32 pending; }} m3_oxiInstance;
+typedef struct m3_oxiInstance {{ wasmMemory* m0; U32 tk; U64 budget; U32 depth; U32 unlimited; U32 pending; U32 sptr; U32 scap; }} m3_oxiInstance;
 static inline void m3_oxiInstantiate(m3_oxiInstance* i, void* env) {{
     (void)env;
     i->m0 = (wasmMemory*)calloc(1, sizeof(wasmMemory));
@@ -299,6 +303,8 @@ static inline void m3_oxiInstantiate(m3_oxiInstance* i, void* env) {{
     i->depth = 0;
     i->unlimited = 0;
     i->pending = 0;
+    i->sptr = 1024;
+    i->scap = 4096;
 }}
 static inline void m3_oxiFreeInstance(m3_oxiInstance* i) {{
     if (i->m0) {{ free(i->m0->data); free(i->m0); }}
@@ -307,6 +313,10 @@ static inline U32* {trap_sym}(m3_oxiInstance* i) {{ return &i->tk; }}
 static inline U64* {budget_sym}(m3_oxiInstance* i) {{ return &i->budget; }}
 static inline U32* {depth_sym}(m3_oxiInstance* i) {{ return &i->depth; }}
 static inline U32* {unl_sym}(m3_oxiInstance* i) {{ return &i->unlimited; }}
+static inline const U32* {sptr_sym}(m3_oxiInstance* i) {{ return &i->sptr; }}
+static inline const U32* {scap_sym}(m3_oxiInstance* i) {{ return &i->scap; }}
+static inline U64 {tick_sym}(m3_oxiInstance* i, U64 now) {{ (void)i; (void)now; return (U64)(int64_t)-1; }}
+static inline void {release_sym}(m3_oxiInstance* i, U32 ptr) {{ (void)i; (void)ptr; }}
 static inline void {init_sym}(m3_oxiInstance* i) {{
     int64_t* b = (int64_t*)&i->budget;
     if (*b < 2) {{ *b = -1; trap(trapUnreachable); }}
@@ -471,6 +481,10 @@ typedef void wasmModuleInstance;
     let live_sym = format!("m3_oxiExport{}", glue::mangle("oxi_live_objects"));
     let collect_step_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_step"));
     let collect_stat_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_stat"));
+    let tick_sym = format!("m3_oxiExport{}", glue::mangle("oxi_tick"));
+    let release_sym = format!("m3_oxiExport{}", glue::mangle("oxi_release"));
+    let sptr_sym = format!("m3_oxiExport{}", glue::mangle("oxi_scratch_ptr"));
+    let scap_sym = format!("m3_oxiExport{}", glue::mangle("oxi_scratch_cap"));
     let spin_sym = format!("m3_oxiExport{}", glue::mangle("spin"));
 
     // Mirror w2c2 output for local-cached budget metering + oxi_unlimited cold check at -O3 -flto:
@@ -481,7 +495,7 @@ typedef void wasmModuleInstance;
 #ifndef MOCK_OXI_H
 #define MOCK_OXI_H
 #include "w2c2_base.h"
-typedef struct m3_oxiInstance {{ wasmMemory* m0; U32 tk; U64 budget; U32 depth; U32 unlimited; }} m3_oxiInstance;
+typedef struct m3_oxiInstance {{ wasmMemory* m0; U32 tk; U64 budget; U32 depth; U32 unlimited; U32 sptr; U32 scap; }} m3_oxiInstance;
 static inline void m3_oxiInstantiate(m3_oxiInstance* i, void* env) {{
     (void)env;
     i->m0 = (wasmMemory*)calloc(1, sizeof(wasmMemory));
@@ -489,7 +503,7 @@ static inline void m3_oxiInstantiate(m3_oxiInstance* i, void* env) {{
     i->m0->maxPages = 256;
     i->m0->size = 2u * 65536u;
     i->m0->data = (uint8_t*)calloc(1, i->m0->size);
-    i->tk = 0; i->budget = 0; i->depth = 0; i->unlimited = 0;
+    i->tk = 0; i->budget = 0; i->depth = 0; i->unlimited = 0; i->sptr = 1024; i->scap = 4096;
 }}
 static inline void m3_oxiFreeInstance(m3_oxiInstance* i) {{
     if (i->m0) {{ free(i->m0->data); free(i->m0); }}
@@ -498,6 +512,10 @@ static inline U32* {trap_sym}(m3_oxiInstance* i) {{ return &i->tk; }}
 static inline U64* {budget_sym}(m3_oxiInstance* i) {{ return &i->budget; }}
 static inline U32* {depth_sym}(m3_oxiInstance* i) {{ return &i->depth; }}
 static inline U32* {unl_sym}(m3_oxiInstance* i) {{ return &i->unlimited; }}
+static inline const U32* {sptr_sym}(m3_oxiInstance* i) {{ return &i->sptr; }}
+static inline const U32* {scap_sym}(m3_oxiInstance* i) {{ return &i->scap; }}
+static inline U64 {tick_sym}(m3_oxiInstance* i, U64 now) {{ (void)i; (void)now; return (U64)(int64_t)-1; }}
+static inline void {release_sym}(m3_oxiInstance* i, U32 ptr) {{ (void)i; (void)ptr; }}
 static inline void {init_sym}(m3_oxiInstance* i) {{
     U64 b = i->budget;
     b -= 2;
@@ -825,6 +843,10 @@ typedef void wasmModuleInstance;
     let live_sym = format!("m3_oxiExport{}", glue::mangle("oxi_live_objects"));
     let collect_step_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_step"));
     let collect_stat_sym = format!("m3_oxiExport{}", glue::mangle("oxi_collect_stat"));
+    let tick_sym = format!("m3_oxiExport{}", glue::mangle("oxi_tick"));
+    let release_sym = format!("m3_oxiExport{}", glue::mangle("oxi_release"));
+    let sptr_sym = format!("m3_oxiExport{}", glue::mangle("oxi_scratch_ptr"));
+    let scap_sym = format!("m3_oxiExport{}", glue::mangle("oxi_scratch_cap"));
     let work_sym = format!("m3_oxiExport{}", glue::mangle("work"));
     let spin_sym = format!("m3_oxiExport{}", glue::mangle("spin"));
     let rec_sym = format!("m3_oxiExport{}", glue::mangle("rec"));
@@ -836,7 +858,7 @@ typedef void wasmModuleInstance;
 #ifndef MOCK_OXI_H
 #define MOCK_OXI_H
 #include "w2c2_base.h"
-typedef struct m3_oxiInstance {{ wasmMemory* m0; U32 tk; }} m3_oxiInstance;
+typedef struct m3_oxiInstance {{ wasmMemory* m0; U32 tk; U32 sptr; U32 scap; }} m3_oxiInstance;
 static inline void m3_oxiInstantiate(m3_oxiInstance* i, void* env) {{
     (void)env;
     i->m0 = (wasmMemory*)calloc(1, sizeof(wasmMemory));
@@ -845,11 +867,17 @@ static inline void m3_oxiInstantiate(m3_oxiInstance* i, void* env) {{
     i->m0->size = 2u * 65536u;
     i->m0->data = (uint8_t*)calloc(1, i->m0->size);
     i->tk = 0;
+    i->sptr = 1024;
+    i->scap = 4096;
 }}
 static inline void m3_oxiFreeInstance(m3_oxiInstance* i) {{
     if (i->m0) {{ free(i->m0->data); free(i->m0); }}
 }}
 static inline U32* {trap_sym}(m3_oxiInstance* i) {{ return &i->tk; }}
+static inline const U32* {sptr_sym}(m3_oxiInstance* i) {{ return &i->sptr; }}
+static inline const U32* {scap_sym}(m3_oxiInstance* i) {{ return &i->scap; }}
+static inline U64 {tick_sym}(m3_oxiInstance* i, U64 now) {{ (void)i; (void)now; return (U64)(int64_t)-1; }}
+static inline void {release_sym}(m3_oxiInstance* i, U32 ptr) {{ (void)i; (void)ptr; }}
 static inline void {init_sym}(m3_oxiInstance* i) {{ (void)i; }}
 static inline void {deinit_sym}(m3_oxiInstance* i) {{ (void)i; }}
 static inline U32 {collect_sym}(m3_oxiInstance* i) {{ (void)i; return 0; }}

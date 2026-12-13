@@ -169,3 +169,301 @@ fn unlimited_mode_prevents_host_call_out_of_fuel_trap() {
     oxih_set_budget_ptr(std::ptr::null_mut());
     oxih_set_unlimited_ptr(std::ptr::null_mut());
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn timer_provider_statuses_cancel_and_pump_budget() {
+    let needs: Vec<CString> = ["host:timer@1"].iter().map(|s| CString::new(*s).unwrap()).collect();
+    let mods: Vec<CString> = ["host:timer@1", "host:timer@1"].iter().map(|s| CString::new(*s).unwrap()).collect();
+    let names: Vec<CString> = ["sleep_begin", "op_cancel"].iter().map(|s| CString::new(*s).unwrap()).collect();
+    let np: Vec<*const std::ffi::c_char> = needs.iter().map(|c| c.as_ptr()).collect();
+    let mp: Vec<*const std::ffi::c_char> = mods.iter().map(|c| c.as_ptr()).collect();
+    let fp: Vec<*const std::ffi::c_char> = names.iter().map(|c| c.as_ptr()).collect();
+    let mut handles = [0u32; 1];
+    let mut ids = [0u32; 2];
+    let rc = unsafe {
+        oxih_open_clock(np.as_ptr(), 1, mp.as_ptr(), fp.as_ptr(), 2, handles.as_mut_ptr(), ids.as_mut_ptr(), 1)
+    };
+    assert_eq!(rc, 0);
+
+    let mut mem = vec![0u8; 65536];
+    let timer_h = u64::from(handles[0]);
+    let mut eff_fuel = 0u64;
+    let mut eff_pump = 0u64;
+    let mut eff_unl = 0i32;
+    let mut eff_pages = 0u32;
+    assert_eq!(
+        unsafe {
+            oxih_resolve_limits(
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                100,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                1,
+                &raw mut eff_fuel,
+                &raw mut eff_pump,
+                &raw mut eff_unl,
+                &raw mut eff_pages,
+            )
+        },
+        0
+    );
+
+    oxih_begin_turn();
+    // Forged capability handle -> status 2 (STATUS_DENIED), no trap.
+    let (rc, r) = call(0, &mut mem, &[0xDEAD_BEEF, 10, 111], 2);
+    assert_eq!((rc, r[0]), (0, 2));
+    // Forged op handle to op_cancel -> status 2 (STATUS_DENIED), no trap.
+    let (rc, r_bad_cancel) = call(1, &mut mem, &[timer_h, 0xDEAD_BEEF], 1);
+    assert_eq!((rc, r_bad_cancel[0]), (0, 2));
+
+    // Start two timers at 10ms, cancel a third before deadline -> cancel queues closure release.
+    let (rc, r1) = call(0, &mut mem, &[timer_h, 10, 1001], 2);
+    assert_eq!((rc, r1[0]), (0, 0));
+    let op1 = r1[1];
+
+    let (rc, r2) = call(0, &mut mem, &[timer_h, 10, 1002], 2);
+    assert_eq!((rc, r2[0]), (0, 0));
+    let op2 = r2[1];
+
+    let (rc, r3) = call(0, &mut mem, &[timer_h, 25, 1003], 2);
+    assert_eq!((rc, r3[0]), (0, 0));
+    let op3 = r3[1];
+
+    let (rc, rc_cancel) = call(1, &mut mem, &[timer_h, op3], 1);
+    assert_eq!((rc, rc_cancel[0]), (0, 0));
+    // Idempotent second cancel -> status 0, no second release.
+    let (rc, rc_cancel2) = call(1, &mut mem, &[timer_h, op3], 1);
+    assert_eq!((rc, rc_cancel2[0]), (0, 0));
+    oxih_end_turn();
+
+    // First pump at t=0 delivers release of op3's cancelled closure 1003, then stops (op1/op2 at t=10).
+    let mut rel_ptr = 0u32;
+    let mut cb_name: *const std::ffi::c_char = std::ptr::null();
+    let mut args = [OxiArg { ty: 0, bits: 0 }; 16];
+    let mut nargs = 0u32;
+    let op = unsafe {
+        oxih_pump_begin(
+            mem.as_mut_ptr(),
+            mem.len() as u64,
+            1024,
+            4096,
+            &raw mut rel_ptr,
+            &raw mut cb_name,
+            args.as_mut_ptr(),
+            16,
+            &raw mut nargs,
+        )
+    };
+    assert_eq!(op, OXI_PUMP_RELEASE);
+    assert_eq!(rel_ptr, 1003);
+    let op = unsafe {
+        oxih_pump_step(
+            10,
+            mem.as_mut_ptr(),
+            mem.len() as u64,
+            1024,
+            4096,
+            &raw mut rel_ptr,
+            &raw mut cb_name,
+            args.as_mut_ptr(),
+            16,
+            &raw mut nargs,
+        )
+    };
+    assert_eq!(op, OXI_PUMP_DONE);
+    assert_eq!(oxih_pump_did_work(), 1);
+
+    // Since work ran at t=0, after_turn yields another turn at t=0 before advancing virtual clock.
+    let mut wait_ms = 0u64;
+    assert_eq!(unsafe { oxih_timer_after_turn(0, -1, &raw mut wait_ms) }, OXI_TURN_CONTINUE);
+    assert_eq!(oxih_timer_now_ms(), 0);
+
+    // Quiescent pump at t=0 -> after_turn jumps virtual clock to 10ms.
+    let op = unsafe {
+        oxih_pump_begin(
+            mem.as_mut_ptr(),
+            mem.len() as u64,
+            1024,
+            4096,
+            &raw mut rel_ptr,
+            &raw mut cb_name,
+            args.as_mut_ptr(),
+            16,
+            &raw mut nargs,
+        )
+    };
+    assert_eq!(op, OXI_PUMP_DONE);
+    assert_eq!(oxih_pump_did_work(), 0);
+    assert_eq!(unsafe { oxih_timer_after_turn(0, -1, &raw mut wait_ms) }, OXI_TURN_CONTINUE);
+    assert_eq!(oxih_timer_now_ms(), 10);
+
+    // At t=10, op1 and op2 are both due. Report spent == eff_pump after op1 so pump cuts off cleanly
+    // before op2, then finishes op2 on the next turn.
+    let op = unsafe {
+        oxih_pump_begin(
+            mem.as_mut_ptr(),
+            mem.len() as u64,
+            1024,
+            4096,
+            &raw mut rel_ptr,
+            &raw mut cb_name,
+            args.as_mut_ptr(),
+            16,
+            &raw mut nargs,
+        )
+    };
+    assert_eq!(op, OXI_PUMP_CALL);
+    let cb_label = unsafe { std::ffi::CStr::from_ptr(cb_name) }.to_str().unwrap();
+    assert_eq!(cb_label, "cb:host:timer@1.Timer.Done");
+    assert_eq!(nargs, 4);
+    assert_eq!((args[0].bits, args[1].bits, args[2].bits), (1001, op1, 0));
+
+    let op = unsafe {
+        oxih_pump_step(
+            eff_pump,
+            mem.as_mut_ptr(),
+            mem.len() as u64,
+            1024,
+            4096,
+            &raw mut rel_ptr,
+            &raw mut cb_name,
+            args.as_mut_ptr(),
+            16,
+            &raw mut nargs,
+        )
+    };
+    assert_eq!(op, OXI_PUMP_DONE);
+    assert_eq!(unsafe { oxih_timer_after_turn(10, -1, &raw mut wait_ms) }, OXI_TURN_CONTINUE);
+
+    // Next turn delivers op1's release (queued during is_event_valid(op1)) alternating with op2's call.
+    let op = unsafe {
+        oxih_pump_begin(
+            mem.as_mut_ptr(),
+            mem.len() as u64,
+            1024,
+            4096,
+            &raw mut rel_ptr,
+            &raw mut cb_name,
+            args.as_mut_ptr(),
+            16,
+            &raw mut nargs,
+        )
+    };
+    assert_eq!(op, OXI_PUMP_RELEASE);
+    assert_eq!(rel_ptr, 1001);
+    let op = unsafe {
+        oxih_pump_step(
+            5,
+            mem.as_mut_ptr(),
+            mem.len() as u64,
+            1024,
+            4096,
+            &raw mut rel_ptr,
+            &raw mut cb_name,
+            args.as_mut_ptr(),
+            16,
+            &raw mut nargs,
+        )
+    };
+    assert_eq!(op, OXI_PUMP_CALL);
+    assert_eq!((args[0].bits, args[1].bits, args[2].bits), (1002, op2, 0));
+    let op = unsafe {
+        oxih_pump_step(
+            5,
+            mem.as_mut_ptr(),
+            mem.len() as u64,
+            1024,
+            4096,
+            &raw mut rel_ptr,
+            &raw mut cb_name,
+            args.as_mut_ptr(),
+            16,
+            &raw mut nargs,
+        )
+    };
+    assert_eq!(op, OXI_PUMP_DONE);
+    assert_eq!(unsafe { oxih_timer_after_turn(10, -1, &raw mut wait_ms) }, OXI_TURN_CONTINUE);
+
+    // Next turn releases op2's closure 1002, then quiescent turn reaches OXI_TURN_DONE.
+    let op = unsafe {
+        oxih_pump_begin(
+            mem.as_mut_ptr(),
+            mem.len() as u64,
+            1024,
+            4096,
+            &raw mut rel_ptr,
+            &raw mut cb_name,
+            args.as_mut_ptr(),
+            16,
+            &raw mut nargs,
+        )
+    };
+    assert_eq!(op, OXI_PUMP_RELEASE);
+    assert_eq!(rel_ptr, 1002);
+    let op = unsafe {
+        oxih_pump_step(
+            5,
+            mem.as_mut_ptr(),
+            mem.len() as u64,
+            1024,
+            4096,
+            &raw mut rel_ptr,
+            &raw mut cb_name,
+            args.as_mut_ptr(),
+            16,
+            &raw mut nargs,
+        )
+    };
+    assert_eq!(op, OXI_PUMP_DONE);
+    assert_eq!(unsafe { oxih_timer_after_turn(10, -1, &raw mut wait_ms) }, OXI_TURN_CONTINUE);
+
+    let op = unsafe {
+        oxih_pump_begin(
+            mem.as_mut_ptr(),
+            mem.len() as u64,
+            1024,
+            4096,
+            &raw mut rel_ptr,
+            &raw mut cb_name,
+            args.as_mut_ptr(),
+            16,
+            &raw mut nargs,
+        )
+    };
+    assert_eq!(op, OXI_PUMP_DONE);
+    assert_eq!(oxih_pump_did_work(), 0);
+    assert_eq!(unsafe { oxih_timer_after_turn(10, -1, &raw mut wait_ms) }, OXI_TURN_DONE);
+
+    // Queued deinit release draining works cleanly too.
+    let (rc, r4) = call(0, &mut mem, &[timer_h, 5, 1004], 2);
+    assert_eq!((rc, r4[0]), (0, 0));
+    let (rc, _) = call(1, &mut mem, &[timer_h, r4[1]], 1);
+    assert_eq!(rc, 0);
+    let mut out_rel = 0u32;
+    assert_eq!(unsafe { oxih_deinit_next_release(&raw mut out_rel) }, 1);
+    assert_eq!(out_rel, 1004);
+    assert_eq!(unsafe { oxih_deinit_next_release(&raw mut out_rel) }, 0);
+
+    // Exhaust max_pending_ops (256) -> 257th sleep_begin returns status 18 (STATUS_LIMIT)
+    // and queues its closure for release.
+    for idx in 0..256u64 {
+        let (rc, rk) = call(0, &mut mem, &[timer_h, 1000, 2000 + idx], 2);
+        assert_eq!((rc, rk[0]), (0, 0));
+    }
+    let (rc, r_lim) = call(0, &mut mem, &[timer_h, 1000, 9999], 2);
+    assert_eq!((rc, r_lim[0], r_lim[1]), (0, 18, 0));
+    assert_eq!(unsafe { oxih_deinit_next_release(&raw mut out_rel) }, 1);
+    assert_eq!(out_rel, 9999);
+    assert_eq!(unsafe { oxih_deinit_next_release(&raw mut out_rel) }, 0);
+}

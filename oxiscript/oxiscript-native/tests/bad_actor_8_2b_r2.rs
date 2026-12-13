@@ -157,7 +157,7 @@ fn module(w: &Wat) -> Vec<u8> {
                 let p = if params.is_empty() { String::new() } else { format!(" (param{params})") };
                 let r: String = spec.results.iter().map(|t| format!(" {}", wty(*t))).collect();
                 let rs = if r.is_empty() { String::new() } else { format!(" (result{r})") };
-                let body: String = if spec.name == oxiscript_abi::exports::INIT { w.init_body.to_string() } else { spec.results.iter().map(|t| format!(" ({}.const 0)", wty(*t))).collect() };
+                let body: String = if spec.name == oxiscript_abi::exports::INIT { w.init_body.to_string() } else if spec.name == oxiscript_abi::exports::TICK { "(i64.const -1)".to_string() } else { spec.results.iter().map(|t| format!(" ({}.const 0)", wty(*t))).collect() };
                 m.push_str(&format!("  (func (export \"{}\"){p}{rs} {body})\n", spec.name));
             }
         }
@@ -750,13 +750,17 @@ fn r_bench_fuel_off_gets_default_wall_clock() {
         dir.join("oxi.h"),
         format!(
             "#ifndef MOCK_OXI_H\n#define MOCK_OXI_H\n#include <sys/time.h>\n#include \"w2c2_base.h\"\n\
-             typedef struct m3_oxiInstance {{ wasmMemory* m0; U32 tk; int64_t b; int32_t d; int32_t u; }} m3_oxiInstance;\n\
-             static inline void m3_oxiInstantiate(m3_oxiInstance* i, void* env) {{ (void)env; i->m0 = (wasmMemory*)calloc(1, sizeof(wasmMemory)); i->m0->pages = 1; i->m0->maxPages = 256; i->m0->size = 65536u; i->m0->data = (uint8_t*)calloc(1, 65536u); }}\n\
+             typedef struct m3_oxiInstance {{ wasmMemory* m0; U32 tk; int64_t b; int32_t d; int32_t u; U32 sp; U32 sc; }} m3_oxiInstance;\n\
+             static inline void m3_oxiInstantiate(m3_oxiInstance* i, void* env) {{ (void)env; i->m0 = (wasmMemory*)calloc(1, sizeof(wasmMemory)); i->m0->pages = 1; i->m0->maxPages = 256; i->m0->size = 65536u; i->m0->data = (uint8_t*)calloc(1, 65536u); i->sp = 1024; i->sc = 4096; }}\n\
              static inline void m3_oxiFreeInstance(m3_oxiInstance* i) {{ if (i->m0) {{ free(i->m0->data); free(i->m0); }} }}\n\
              static inline U32* {}(m3_oxiInstance* i) {{ return &i->tk; }}\n\
              static inline int64_t* {}(m3_oxiInstance* i) {{ return &i->b; }}\n\
              static inline int32_t* {}(m3_oxiInstance* i) {{ return &i->d; }}\n\
              static inline int32_t* {}(m3_oxiInstance* i) {{ return &i->u; }}\n\
+             static inline const U32* {}(m3_oxiInstance* i) {{ return &i->sp; }}\n\
+             static inline const U32* {}(m3_oxiInstance* i) {{ return &i->sc; }}\n\
+             static inline U64 {}(m3_oxiInstance* i, U64 now) {{ (void)i; (void)now; return (U64)(int64_t)-1; }}\n\
+             static inline void {}(m3_oxiInstance* i, U32 ptr) {{ (void)i; (void)ptr; }}\n\
              static inline void {}(m3_oxiInstance* i) {{ (void)i; }}\n\
              static inline void {}(m3_oxiInstance* i) {{ (void)i; }}\n\
              static inline U32 {}(m3_oxiInstance* i) {{ (void)i; return 0; }}\n\
@@ -770,6 +774,10 @@ fn r_bench_fuel_off_gets_default_wall_clock() {
             sym("oxi_budget"),
             sym("oxi_depth"),
             sym("oxi_unlimited"),
+            sym("oxi_scratch_ptr"),
+            sym("oxi_scratch_cap"),
+            sym("oxi_tick"),
+            sym("oxi_release"),
             sym("oxi_init"),
             sym("oxi_deinit"),
             sym("oxi_collect_cycles"),
