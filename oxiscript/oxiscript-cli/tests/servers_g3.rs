@@ -289,7 +289,7 @@ fn a_connection_moves_into_a_supervised_child_that_echoes_it() {
     }
 }
 
-/// Tickets: a made-up ticket fails the start (16, the child never ran), `discard` closes the connection (the client
+/// Tickets: a made-up ticket fails the start (24 Refused, the child never ran; BA-W-03, was 16), `discard` closes the connection (the client
 /// sees the end of the stream), a ticket is single-use, and a second `detach` of the same handle is denied.
 const TICKETS: &str = r#"import { Log } from "host:log";
 import { Iso } from "host:iso";
@@ -363,7 +363,7 @@ fn tickets_are_single_use_unguessable_and_discard_closes_the_connection() {
     let o = finish(run);
     let t = all(&o);
     assert_eq!(o.status.code(), Some(0), "{t}");
-    for want in ["made-up ticket: 16", "second detach: 2", "second discard: 2", "discarded ticket: 16", "tickets done"] {
+    for want in ["made-up ticket: 24", "second detach: 2", "second discard: 2", "discarded ticket: 24", "tickets done"] {
         assert!(out(&o).contains(want), "missing `{want}`: {t}");
     }
     assert!(!out(&o).contains("must not run"), "{t}");

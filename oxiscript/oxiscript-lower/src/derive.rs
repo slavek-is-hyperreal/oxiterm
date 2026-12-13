@@ -174,7 +174,29 @@ impl<'c, 'a> Lw<'c, 'a> {
         sym
     }
 
+    /// Compare two loaded values. A managed load (field or element, not owned by this helper) is
+    /// retained for the comparison when it is anything but a string: the comparison can run a user
+    /// `equals` that drops the container the value came from (BA-W-02b), so every exit (equal or not)
+    /// releases it again.
     fn emit_eq_val(&mut self, fb: &mut Fb, ty: Ty, av: ValueId, bv: ValueId, false_blk: oxiscript_ir::BlockId) {
+        if !fb.is_managed(av) || matches!(self.ck.tys.kind(ty), TyKind::Str) {
+            return self.emit_eq_val_raw(fb, ty, av, bv, false_blk);
+        }
+        fb.emit0(Op::Retain { val: av });
+        fb.emit0(Op::Retain { val: bv });
+        let rel_false = fb.new_block("eq_rel_false");
+        self.emit_eq_val_raw(fb, ty, av, bv, rel_false);
+        fb.emit0(Op::Release { val: av });
+        fb.emit0(Op::Release { val: bv });
+        let cont = fb.cur;
+        fb.cur = rel_false;
+        fb.emit0(Op::Release { val: av });
+        fb.emit0(Op::Release { val: bv });
+        fb.term(Terminator::Br(tgt(false_blk, &[])));
+        fb.cur = cont;
+    }
+
+    fn emit_eq_val_raw(&mut self, fb: &mut Fb, ty: Ty, av: ValueId, bv: ValueId, false_blk: oxiscript_ir::BlockId) {
         match self.ck.tys.kind(ty).clone() {
             TyKind::Num(_) | TyKind::Bool => {
                 let eq = fb.emit1(Op::Cmp { op: CmpOp::Eq, a: av, b: bv }, It::Bool);
@@ -455,7 +477,19 @@ impl<'c, 'a> Lw<'c, 'a> {
         sym
     }
 
+    /// Hash a loaded value; a managed non-string load is retained around it, since hashing can run a
+    /// user `hash` that drops the container the value came from (BA-W-02b).
     fn emit_hash_val(&mut self, fb: &mut Fb, ty: Ty, av: ValueId) -> ValueId {
+        if !fb.is_managed(av) || matches!(self.ck.tys.kind(ty), TyKind::Str) {
+            return self.emit_hash_val_raw(fb, ty, av);
+        }
+        fb.emit0(Op::Retain { val: av });
+        let h = self.emit_hash_val_raw(fb, ty, av);
+        fb.emit0(Op::Release { val: av });
+        h
+    }
+
+    fn emit_hash_val_raw(&mut self, fb: &mut Fb, ty: Ty, av: ValueId) -> ValueId {
         let h_u64 = self.helper("hash_u64");
         let h_comb = self.helper("hash_combine");
         match self.ck.tys.kind(ty).clone() {

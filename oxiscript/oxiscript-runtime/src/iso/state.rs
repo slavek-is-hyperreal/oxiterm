@@ -37,6 +37,9 @@ pub const ISO_CANCELLED: i32 = 20;
 /// `host:iso@1` call failures.
 pub const ISO_LIMIT: i32 = 21;
 pub const ISO_BAD_ENTRY: i32 = 22;
+/// `FailureReason.Refused`: a start that failed before the child ran anything (BA-W-03: a moved
+/// handle that was not parked). `iso.idl` keeps it as the catch-all, so no record is pulled.
+pub const ISO_REFUSED: i32 = 24;
 
 /// Hierarchical isolate identity: `0` is the root, `0.2` its third child. Independent of the order in
 /// which a parallel executor happened to admit isolates, so reports and logs are reproducible.

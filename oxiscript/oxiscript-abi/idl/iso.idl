@@ -64,7 +64,7 @@ interface Iso "host:iso" @1 {
   // Starts a supervised isolate (like `start_supervised`, same statuses and failure reports) with no channel and
   // moves into it the connection a `host:net` `detach` parked under `ticket` (D-64, stage 8.4 G3). The child's
   // `host:net` holds only that connection. A ticket that is not parked, or not a ticket at all, makes the start
-  // fail with status 16 (the child never ran); the entry number is checked first (22).
+  // fail with status 24 (Refused: the child never ran, no record is pulled); the entry number is checked first (22).
   async fn start_conn_supervised(entry: i32, ticket: i32) -> result<i32, IsolateFailed>;
   // Parts of a supervised failure, by the id in `Done`'s `value`. The last 64 failures of this capability
   // are kept; an older or unknown id is `Denied`. `failure_report` is one line naming the isolate, the

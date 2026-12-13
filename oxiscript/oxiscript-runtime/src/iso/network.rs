@@ -280,6 +280,8 @@ pub enum IsolateError {
     OutOfMemory,
     TimeLimit,
     Cancelled,
+    /// The start failed before the child ran anything (status 24, `FailureReason.Refused`).
+    Refused,
 }
 
 impl IsolateError {
@@ -290,6 +292,7 @@ impl IsolateError {
             IsolateError::OutOfMemory => ISO_OUT_OF_MEMORY,
             IsolateError::TimeLimit => ISO_TIME_LIMIT,
             IsolateError::Cancelled => ISO_CANCELLED,
+            IsolateError::Refused => ISO_REFUSED,
         }
     }
 
@@ -301,6 +304,7 @@ impl IsolateError {
             IsolateError::OutOfMemory => "out of memory",
             IsolateError::TimeLimit => "time limit",
             IsolateError::Cancelled => "cancelled",
+            IsolateError::Refused => "refused",
         }
     }
 
@@ -311,6 +315,7 @@ impl IsolateError {
             ISO_OUT_OF_MEMORY => IsolateError::OutOfMemory,
             ISO_TIME_LIMIT => IsolateError::TimeLimit,
             ISO_CANCELLED => IsolateError::Cancelled,
+            ISO_REFUSED => IsolateError::Refused,
             _ => return None,
         })
     }
@@ -720,6 +725,8 @@ impl Network {
                 None => Ok(None),
                 Some(t) => self.root_providers.iter().find_map(|p| p.claim_moved(t)).map(Some).ok_or_else(|| Error::BadCall("the handle to move into the isolate was not parked (or was already taken)".to_string())),
             };
+            // nothing of the child ran when the claim failed: `Refused`, not `Trapped` (BA-W-03, G2's rule)
+            let refused = moved.is_err();
             match moved.and_then(|m| self.build_runtime(def, req.meta, &path, &req.binds, true, m.as_ref())) {
                 Ok(rt) => {
                     self.slots.write().expect("slots").push(Arc::new(Slot {
@@ -745,7 +752,7 @@ impl Network {
                 Err(e) => {
                     // The isolate never started: the moved ends are closed (nobody holds them), and the
                     // parent hears `Trapped` (or `OutOfFuel`...) like for any other stop.
-                    let err = IsolateError::classify(&e);
+                    let err = if refused { IsolateError::Refused } else { IsolateError::classify(&e) };
                     let mut st = self.shared.lock();
                     for &(c, end) in &req.binds {
                         let ch = &mut st.channels[c];
