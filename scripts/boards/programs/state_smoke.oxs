@@ -1,0 +1,85 @@
+// host:state@1 smoke test for ESP32-S3 micro target (RAM store, status codes, quotas, out-buffer retry).
+import { Log } from "host:log";
+import { State } from "host:state";
+
+function put(st: State, key: string, v: i64): Result<i64, i32> {
+  const slot = st.open(key)?;
+  st.set_i64(slot, v)?;
+  return st.get_i64(slot);
+}
+
+export function main(log: Log, st: State): void {
+  const r = put(st, "answer", 21i64);
+  switch (r.kind) {
+    case "ok":
+      log.write(2, `ok ${r.value}`);
+    case "err":
+      log.write(2, `err ${r.error}`);
+  }
+  const a = st.open("f");
+  if (a.kind === "ok") {
+    const s = a.value;
+    const w = st.set_f64(s, 2.5);
+    log.write(2, `set ${w.kind}`);
+    const g = st.get_f64(s);
+    log.write(2, g.kind === "ok" ? `f ${(g.value * 2.0) as i32}` : "nof");
+    const t = st.get_i64(s);
+    log.write(2, t.kind === "ok" ? "i?" : `mismatch ${t.error}`);
+    const m = st.read_str(s);
+    log.write(2, m.kind === "ok" ? "s?" : `mismatch ${m.error}`);
+  }
+  const missing = st.open("never");
+  if (missing.kind === "ok") {
+    const x = st.get_i64(missing.value);
+    log.write(2, x.kind === "ok" ? "set?" : `unset ${x.error}`);
+  }
+  let long = "";
+  for (let i = 0; i < 25; i++) {
+    long += "héllo,w";
+  }
+  const sl = st.open("text");
+  if (sl.kind === "ok") {
+    const wr = st.write_str(sl.value, long);
+    log.write(2, `write ${wr.kind}`);
+    const rd = st.read_str(sl.value);
+    if (rd.kind === "ok") {
+      log.write(2, `${rd.value.byteLength} ${rd.value === long}`);
+    } else {
+      log.write(2, `rd err ${rd.error}`);
+    }
+  }
+  let k100 = "";
+  for (let i = 0; i < 10; i++) {
+    k100 += "0123456789";
+  }
+  let big = "";
+  for (let i = 0; i < 170; i++) {
+    big += k100;
+  }
+  const bs = st.open("big");
+  if (bs.kind === "ok") {
+    const wr = st.write_str(bs.value, big);
+    log.write(2, wr.kind === "ok" ? "big ok" : `big ${wr.error}`);
+  }
+  let longKey = "";
+  for (let i = 0; i < 300; i++) {
+    longKey += "k";
+  }
+  const lk = st.open(longKey);
+  log.write(2, lk.kind === "ok" ? "lk ok" : `lk ${lk.error}`);
+  const ek = st.open("");
+  log.write(2, ek.kind === "ok" ? "ek ok" : `ek ${ek.error}`);
+  let opened = 0;
+  let full = 0;
+  for (let i = 0; i < 300; i++) {
+    const k = st.open(`key${i}`);
+    if (k.kind === "ok") {
+      opened += 1;
+      const w = st.set_i64(k.value, i as i64);
+      if (w.kind === "err") {
+        full += 1;
+      }
+    }
+  }
+  log.write(2, `opened ${opened} full ${full}`);
+}

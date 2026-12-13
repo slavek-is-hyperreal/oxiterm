@@ -16,8 +16,10 @@
 
 pub mod glue;
 pub mod inspect;
+pub mod micro;
 pub mod run;
 pub mod tool;
 
+pub use micro::{build_micro, micro_provided_interfaces, MicroApp, MicroOptions};
 pub use run::{compare, forward_signal, run_native, run_reference, Arg, Call, NativeRun, Script};
 pub use tool::{build_exe, BuildOptions, NativeExe, Toolchain};

@@ -162,6 +162,15 @@ fn is_ident(s: &str) -> bool {
 /// Fail-closed: refuse everything the slice-1 host does not provide, with a message that says what.
 /// `provided`: the interfaces the host library implements.
 pub fn check_supported(info: &ModuleInfo, provided: &[Interface]) -> Result<(), String> {
+    check_supported_for(info, provided, "the native host (slice 1: host:log, host:state)")
+}
+
+/// Fail-closed check for `--target micro`: refuses any host interface other than `host:log@1` and `host:state@1`.
+pub fn check_supported_micro(info: &ModuleInfo, provided: &[Interface]) -> Result<(), String> {
+    check_supported_for(info, provided, "`--target micro` (supported: host:log@1, host:state@1)")
+}
+
+fn check_supported_for(info: &ModuleInfo, provided: &[Interface], target_desc: &str) -> Result<(), String> {
     if !info.manifest.features.is_empty() {
         return Err(format!("manifest declares Wasm features ({}); the native path builds the device base only", info.manifest.features.iter().map(|f| f.name()).collect::<Vec<_>>().join(" ")));
     }
@@ -179,11 +188,11 @@ pub fn check_supported(info: &ModuleInfo, provided: &[Interface]) -> Result<(), 
             } else {
                 ""
             };
-            return Err(format!("needs `{key}`, which the native host does not provide (slice 1: host:log, host:state){why}"));
+            return Err(format!("needs `{key}`, which {target_desc} does not provide{why}"));
         }
     }
     for (m, n, sig) in &info.imports {
-        let itf = provided.iter().find(|i| i.import_module() == *m).ok_or_else(|| format!("import from `{m}`: the native host does not provide it"))?;
+        let itf = provided.iter().find(|i| i.import_module() == *m).ok_or_else(|| format!("import from `{m}`: {target_desc} does not provide it"))?;
         if !info.manifest.needs.iter().any(|x| format!("{}@{}", x.module, x.version) == *m) {
             return Err(format!("import from `{m}` is not in the manifest's needs"));
         }
