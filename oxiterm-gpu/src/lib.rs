@@ -89,6 +89,7 @@ pub mod color;
 pub mod context;
 pub mod image;
 pub mod page;
+pub mod path;
 pub mod sink;
 pub mod texture;
 
@@ -99,6 +100,6 @@ pub use context::{
 pub use image::{diff_rgba, FrameImage, ImageDiff};
 pub use sink::{cell_px_for_scale, FrameStats, GpuSink, TARGET_FORMAT};
 pub use texture::{
-    GpuTextureRegistry, RegistryLimits, TextureDraw, TextureId, TextureUse, MAX_TEXTURE_DRAWS,
-    REGISTRY_FORMAT,
+    GpuTextureRegistry, NodeTexture, RegistryLimits, TextureDraw, TextureId, TextureUse,
+    MAX_TEXTURE_DRAWS, REGISTRY_FORMAT,
 };

@@ -25,7 +25,12 @@ pub const INITIAL_ATLAS_SIZE: u32 = 1024;
 pub const MAX_ATLAS_SIZE: u32 = 2048;
 /// Smallest glyph pixel size rasterized or shaped.
 pub const MIN_GLYPH_PX: f32 = 0.5;
-/// Largest glyph pixel size rasterized or shaped (bounds per-glyph atlas space).
+/// Largest glyph pixel size rasterized or shaped (512 px).
+///
+/// Known accepted limit (Stage 5.2 B-09, Stage 5.6): runs whose scaled size (`size_px * scale`)
+/// exceeds `512.0` px are skipped rather than allocated in the 2048x2048 atlas, matching
+/// `oxiterm-fb` (`MAX_GLYPH_PX = 512`). Skipped runs are counted in
+/// [`GlyphAtlas::dropped_oversized_glyphs`] and [`crate::FrameStats::dropped_oversized_glyphs`].
 pub const MAX_GLYPH_PX: f32 = 512.0;
 /// Longest cluster text re-shaped; longer ones fall back to their first char.
 pub const MAX_CLUSTER_CHARS: usize = 64;
@@ -295,22 +300,17 @@ impl GlyphAtlas {
             return c.clone();
         }
         let paras = self.shaper.shape_paragraphs(face as usize, text, size_px, size_px * 1.25, false);
-        let glyphs: Vec<ClusterGlyph> = paras
-            .into_iter()
-            .next()
-            .flatten()
-            .map(|p| {
-                p.glyphs
-                    .iter()
-                    .filter(|g| g.glyph_id != 0)
-                    .map(|g| ClusterGlyph {
-                        face: if g.font <= 1 { g.font as u8 } else { face },
-                        gid: g.glyph_id,
-                        dx: g.x,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let glyphs: Vec<ClusterGlyph> = paras.into_iter().next().flatten().map_or_default(|p| {
+            p.glyphs
+                .iter()
+                .filter(|g| g.glyph_id != 0)
+                .map(|g| ClusterGlyph {
+                    face: if g.font <= 1 { g.font as u8 } else { face },
+                    gid: g.glyph_id,
+                    dx: g.x,
+                })
+                .collect()
+        });
         let arc: Arc<[ClusterGlyph]> = glyphs.into();
         let cost = CLUSTER_ENTRY_OVERHEAD + text.len() + arc.len() * std::mem::size_of::<ClusterGlyph>();
         if self.cluster_bytes.saturating_add(cost) > CLUSTER_CACHE_BUDGET {
@@ -491,6 +491,7 @@ fn contour_signed_area(points: &[Point]) -> f32 {
     area
 }
 
+#[allow(clippy::many_single_char_names)]
 fn embolden_contour(points: &mut [Point], winding: u8, strength: f32) {
     if points.is_empty() || strength == 0.0 {
         return;
@@ -506,7 +507,10 @@ fn embolden_contour(points: &mut [Point], winding: u8, strength: f32) {
     let mut out;
     let mut in_ = Point::ZERO;
     while j != i && i != k {
-        if j != k {
+        if j == k {
+            out = anchor;
+            out_len = anchor_len;
+        } else {
             out = points[j] - points[i];
             out_len = out.length();
             if out_len == 0.0 {
@@ -516,11 +520,10 @@ fn embolden_contour(points: &mut [Point], winding: u8, strength: f32) {
             let s = 1.0 / out_len;
             out.x *= s;
             out.y *= s;
-        } else {
-            out = anchor;
-            out_len = anchor_len;
         }
-        if in_len != 0.0 {
+        if in_len == 0.0 {
+            i = j;
+        } else {
             if k == usize::MAX {
                 k = i;
                 anchor = in_;
@@ -557,8 +560,6 @@ fn embolden_contour(points: &mut [Point], winding: u8, strength: f32) {
                 points[i].y += strength + shift.y;
                 i = if i < last { i + 1 } else { 0 };
             }
-        } else {
-            i = j;
         }
         in_ = out;
         in_len = out_len;

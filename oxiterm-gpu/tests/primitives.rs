@@ -8,12 +8,15 @@ mod common;
 use std::sync::{Arc, OnceLock};
 
 use oxiterm_gpu::color::DEFAULT_BG;
-use oxiterm_gpu::{FrameImage, GpuContext, GpuContextOptions, GpuError, GpuSink};
+use oxiterm_gpu::{
+    FrameImage, GpuContext, GpuContextOptions, GpuError, GpuSink, GpuTextureRegistry, NodeTexture,
+    MAX_TEXTURE_DRAWS,
+};
 use oxiterm_proto::dom::NodeId;
 use oxiterm_proto::style::{AnsiColor, BorderChars};
 use oxiterm_renderer::render::display_list::{
-    DisplayItem, DisplayList, Glyph, GridCell, Modifiers, PointF, RectF, ShapedRun, FACE_MONO,
-    FACE_SANS,
+    DisplayItem, DisplayList, Glyph, GridCell, Modifiers, PathCmd, PointF, RectF, ShapedRun,
+    FACE_MONO, FACE_SANS,
 };
 
 const RED: AnsiColor = AnsiColor::TrueColor(255, 0, 0);
@@ -701,4 +704,286 @@ fn five_million_tiny_fills_render_across_multiple_passes_without_panic() {
     assert_eq!(stats.sdf_instances, 5_000_000);
     assert!(stats.passes > 100, "expected multi-pass splitting, got {stats:?}");
     assert_eq!(img.pixel(1, 1), GREEN_RGB);
+}
+
+#[test]
+fn path_fill_stroke_aa_clip_and_z_order() {
+    use PathCmd::*;
+    let ctx = require_gpu!();
+    let mut sink = GpuSink::new(ctx, 1.0);
+    let p = |x, y| PointF { x, y };
+
+    let list = DisplayList {
+        items: vec![
+            // Background fill
+            fill(RectF::new(0.0, 0.0, 30.0, 12.0), 0.0, AnsiColor::TrueColor(10, 15, 30)),
+            // Diagonal filled + stroked triangle clipped horizontally to x in [4..16]
+            DisplayItem::PushClip { rect: RectF::new(4.0, 1.0, 12.0, 10.0) },
+            DisplayItem::Path {
+                node: NodeId(2),
+                cmds: vec![
+                    MoveTo(p(2.0, 9.0)),
+                    LineTo(p(14.0, 2.0)),
+                    LineTo(p(18.0, 9.0)),
+                    Close,
+                ],
+                fill: Some(RED),
+                stroke: Some((WHITE, 0.2)),
+            },
+            DisplayItem::PopClip,
+            // Higher z-order box partially occluding the triangle
+            fill(RectF::new(10.0, 5.0, 8.0, 5.0), 0.0, GREEN),
+        ],
+    };
+
+    let img = sink.render_cells(&list, 30, 12).expect("path scene renders");
+    let stats = sink.last_stats();
+    assert!(stats.path_vertices > 0 && stats.path_indices > 0, "expected path geometry: {stats:?}");
+    assert_eq!(stats.dropped_oversized_paths, 0);
+
+    // Clipped-out left tip (2.5 cells = 24 px < 4.0 * 9.6 = 38.4 px) must remain background.
+    assert_eq!(img.pixel(25, 175), [10, 15, 30]);
+    // Interior of triangle above higher green fill (around x=11*9.6=105, y=4.2*20=84).
+    assert_eq!(img.pixel(105, 84), RED_RGB);
+    // Green modal box occludes triangle at (12*9.6=115, 7*20=140).
+    assert_eq!(img.pixel(115, 140), GREEN_RGB);
+
+    // Verify smooth subpixel AA on the diagonal edge: scan across x in [50..130] at y=100
+    // and check we see at least one fractional blended pixel strictly between bg and red/white.
+    let has_aa = (50..130).any(|x| {
+        let px = img.pixel(x, 100);
+        px != [10, 15, 30] && px != RED_RGB && px != [255, 255, 255]
+    });
+    assert!(has_aa, "expected fractional anti-aliased edge pixels along diagonal Path");
+}
+
+#[test]
+fn hostile_paths_are_rejected_or_bounded_without_panic_or_oom() {
+    use PathCmd::*;
+    let ctx = require_gpu!();
+    let mut sink = GpuSink::new(ctx, 1.0);
+    let p = |x, y| PointF { x, y };
+
+    // 200,000 commands (> MAX_PATH_CMDS = 32,768) rejected O(1) before tessellation.
+    let mut huge_cmds = Vec::with_capacity(200_000);
+    huge_cmds.push(MoveTo(p(1.0, 1.0)));
+    for i in 1..200_000 {
+        huge_cmds.push(LineTo(p(1.0 + (i % 20) as f32 * 0.5, 1.0 + (i % 7) as f32)));
+    }
+
+    // Complex spiral exceeding per-item vertex cap.
+    let mut spiral_cmds = vec![MoveTo(p(10.0, 10.0))];
+    for i in 0..8_000 {
+        let a = i as f32 * 0.25;
+        let r = 0.002 * i as f32;
+        spiral_cmds.push(CubicTo(
+            p(10.0 + (a + 0.1).cos() * r, 10.0 + (a + 0.1).sin() * r),
+            p(10.0 + (a + 0.2).cos() * r, 10.0 + (a + 0.2).sin() * r),
+            p(10.0 + (a + 0.3).cos() * r, 10.0 + (a + 0.3).sin() * r),
+        ));
+    }
+
+    let list = DisplayList {
+        items: vec![
+            DisplayItem::Path {
+                node: NodeId(1),
+                cmds: huge_cmds,
+                fill: Some(RED),
+                stroke: Some((WHITE, 0.2)),
+            },
+            DisplayItem::Path {
+                node: NodeId(2),
+                cmds: vec![MoveTo(p(f32::NAN, 1.0)), LineTo(p(5.0, 5.0)), Close],
+                fill: Some(RED),
+                stroke: None,
+            },
+            // Exact clamped-1e20 / 1e20-stroke vector from oxiterm-fb bad_actor suite.
+            DisplayItem::Path {
+                node: NodeId(3),
+                cmds: vec![
+                    MoveTo(p(48.775, 7.725)),
+                    Close,
+                    CubicTo(p(27.05, -1e20), p(-1e20, 1.333_333_4), p(1.2e-38, -1e20)),
+                    Close,
+                ],
+                fill: Some(AnsiColor::Reset),
+                stroke: Some((AnsiColor::Reset, 1e20)),
+            },
+            DisplayItem::Path {
+                node: NodeId(4),
+                cmds: spiral_cmds,
+                fill: Some(RED),
+                stroke: Some((WHITE, 0.2)),
+            },
+            // Subsequent valid Path must still render cleanly.
+            DisplayItem::Path {
+                node: NodeId(5),
+                cmds: vec![
+                    MoveTo(p(2.0, 2.0)),
+                    LineTo(p(8.0, 2.0)),
+                    LineTo(p(8.0, 6.0)),
+                    LineTo(p(2.0, 6.0)),
+                    Close,
+                ],
+                fill: Some(GREEN),
+                stroke: None,
+            },
+        ],
+    };
+
+    let t0 = std::time::Instant::now();
+    let img = sink.render_cells(&list, 20, 10).expect("hostile paths must not fail or hang");
+    assert!(t0.elapsed().as_secs() < 5, "hostile paths took too long: {:?}", t0.elapsed());
+    assert!(
+        sink.last_stats().dropped_oversized_paths >= 1,
+        "expected oversized path drops, got {:?}",
+        sink.last_stats()
+    );
+    assert_eq!(img.pixel(40, 70), GREEN_RGB);
+
+    // Exercise buffer shrinking over 5 non-path frames after a path spike.
+    let quiet = DisplayList { items: vec![fill(RectF::new(0.0, 0.0, 4.0, 4.0), 0.0, RED)] };
+    for _ in 0..5 {
+        let _ = sink.render_cells(&quiet, 20, 10).expect("quiet frame after path spike");
+    }
+}
+
+#[test]
+fn legacy_node_textures_respect_z_order_clip_and_video_updates() {
+    let ctx = require_gpu!();
+    let reg = GpuTextureRegistry::new(ctx.clone());
+    let mut sink = GpuSink::new(ctx.clone(), 1.0);
+
+    // 4x4 RGBA image: solid cyan (0, 220, 255) -> encode PNG -> upload_png
+    let mut cyan_rgba = Vec::with_capacity(4 * 4 * 4);
+    for _ in 0..16 {
+        cyan_rgba.extend_from_slice(&[0, 220, 255, 255]);
+    }
+    let png_bytes = FrameImage::from_rgba(4, 4, cyan_rgba).unwrap().to_png().unwrap();
+    let tex_id = reg.upload_png(&png_bytes).expect("upload_png");
+
+    // 40x16 surface: background navy, clipped Legacy media at (4..24, 2..10), higher Fill modal at (14..28, 4..12)
+    let list = DisplayList {
+        items: vec![
+            fill(RectF::new(0.0, 0.0, 40.0, 16.0), 0.0, AnsiColor::TrueColor(12, 18, 32)),
+            DisplayItem::PushClip { rect: RectF::new(6.0, 3.0, 16.0, 6.0) },
+            DisplayItem::Legacy { node: NodeId(77), content: RectF::new(4.0, 2.0, 20.0, 8.0) },
+            DisplayItem::PopClip,
+            fill(RectF::new(14.0, 4.0, 14.0, 8.0), 0.0, RED),
+        ],
+    };
+
+    let bindings = [NodeTexture { node: NodeId(77), id: tex_id }];
+    let img1 = sink
+        .render_cells_with_node_textures(&list, &reg, &bindings, 40, 16)
+        .expect("render with node textures");
+    assert_eq!(sink.last_stats().image_draws, 1);
+
+    // Clipped-out left edge of Legacy (cell x=5.0 -> 48px, outside clip x>=6.0 -> 57.6px) stays navy.
+    assert_eq!(img1.pixel(48, 80), [12, 18, 32]);
+    // Exposed clipped Legacy region (cell x=8.0 -> 76px, y=5.0 -> 100px) shows cyan texture.
+    assert_eq!(img1.pixel(76, 100), [0, 220, 255]);
+    // Region inside clip AND under higher z-order Fill (cell x=16.0 -> 153px, y=6.0 -> 120px) shows red window.
+    assert_eq!(img1.pixel(153, 120), RED_RGB);
+
+    // Simulate next video frame in-place update via write_image (solid magenta)
+    let mut mag_rgba = Vec::with_capacity(4 * 4 * 4);
+    for _ in 0..16 {
+        mag_rgba.extend_from_slice(&[230, 40, 190, 255]);
+    }
+    let frame2 = FrameImage::from_rgba(4, 4, mag_rgba).unwrap();
+    reg.write_image(tex_id, &frame2).expect("write_image");
+
+    let img2 = sink
+        .render_cells_with_node_textures(&list, &reg, &bindings, 40, 16)
+        .expect("render updated video frame");
+    assert_eq!(img2.pixel(76, 100), [230, 40, 190]);
+    assert_eq!(img2.pixel(153, 120), RED_RGB);
+
+    // Also exercise Bgra8Unorm swapchain target path.
+    let mut bgra_sink =
+        GpuSink::try_new_with_format(ctx.clone(), 1.0, wgpu::TextureFormat::Bgra8Unorm)
+            .expect("Bgra8Unorm sink");
+    let target = ctx
+        .with_error_scopes(|gpu| {
+            Ok(gpu.create_texture(&wgpu::TextureDescriptor {
+                label: Some("bgra-test-target"),
+                size: wgpu::Extent3d { width: 384, height: 320, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Bgra8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            }))
+        })
+        .unwrap();
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    bgra_sink
+        .render_into_view_with_node_textures(&list, &reg, &bindings, &view, 384, 320)
+        .expect("render_into_view_with_node_textures on Bgra8Unorm");
+    assert_eq!(bgra_sink.last_stats().image_draws, 1);
+}
+
+#[test]
+fn node_texture_registry_validation_rejects_foreign_stale_and_overflow() {
+    let ctx = require_gpu!();
+    let reg = GpuTextureRegistry::new(ctx.clone());
+    let reg2 = GpuTextureRegistry::new(ctx.clone());
+    let mut sink = GpuSink::new(ctx.clone(), 1.0);
+    let empty = DisplayList::default();
+
+    // Bad rgba byte length rejected before GPU allocation.
+    assert!(matches!(reg.upload_rgba8(4, 4, &[0u8; 8]), Err(GpuError::Readback(_))));
+
+    let id = reg.upload_rgba8(2, 2, &[255u8; 16]).expect("upload 2x2");
+    // Mismatched dimensions in write_image.
+    let wrong_img = FrameImage::from_rgba(4, 2, vec![0u8; 32]).unwrap();
+    assert!(matches!(reg.write_image(id, &wrong_img), Err(GpuError::InvalidTarget(_))));
+
+    // Foreign registry on same context.
+    let err = sink.render_with_node_textures(
+        &empty,
+        &reg2,
+        &[NodeTexture { node: NodeId(1), id }],
+        32,
+        32,
+    );
+    assert!(matches!(err, Err(GpuError::InvalidTarget(_))));
+
+    // Removed id.
+    assert!(reg.remove(id));
+    let err = sink.render_with_node_textures(
+        &empty,
+        &reg,
+        &[NodeTexture { node: NodeId(1), id }],
+        32,
+        32,
+    );
+    assert!(matches!(err, Err(GpuError::InvalidTarget(_))));
+
+    // Exceeding MAX_TEXTURE_DRAWS bindings.
+    let live = reg.upload_rgba8(1, 1, &[255u8; 4]).unwrap();
+    let too_many: Vec<NodeTexture> =
+        (0..=MAX_TEXTURE_DRAWS).map(|i| NodeTexture { node: NodeId(i as u32), id: live }).collect();
+    let err = sink.render_with_node_textures(&empty, &reg, &too_many, 32, 32);
+    assert!(matches!(err, Err(GpuError::LimitExceeded(_))));
+
+    // Registry belonging to a separate GpuContext.
+    if let Some(other_ctx) = common::ctx_or_skip(
+        "foreign-ctx",
+        GpuContext::new_headless_with_options(&GpuContextOptions::default()),
+    ) {
+        let other_ctx = Arc::new(other_ctx);
+        let foreign_reg = GpuTextureRegistry::new(other_ctx);
+        let fid = foreign_reg.upload_rgba8(1, 1, &[255u8; 4]).unwrap();
+        let err = sink.render_with_node_textures(
+            &empty,
+            &foreign_reg,
+            &[NodeTexture { node: NodeId(1), id: fid }],
+            32,
+            32,
+        );
+        assert!(matches!(err, Err(GpuError::InvalidTarget(_))));
+    }
 }

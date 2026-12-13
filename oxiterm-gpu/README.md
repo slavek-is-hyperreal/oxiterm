@@ -1,15 +1,16 @@
 # `oxiterm-gpu`
 
-Headless `wgpu` GPU sink for OxiUI (Phase 5, Stage 5.2).
+Headless `wgpu` GPU sink for OxiUI (Phase 5, Stage 5.2 + Stage 5.6).
 
 Renders an OxiUI `DisplayList` into an RGBA8 `FrameImage` (and PNG) without a window, using a custom GLES 3.0 / WebGL2-level pipeline (vertex + fragment shaders only in the sink itself; the shared context can also be compute-capable, see Stage 8.3c below):
 
 - **Shared `GpuContext`** (`src/context.rs`): owns `wgpu::Instance`, `wgpu::Adapter`, `wgpu::Device`, and `wgpu::Queue` separately from `GpuSink` (`Arc<GpuContext>`), following OxiUI's *"one device, several users"* rule so OxiScript GPU kernels (Stages 8.3d/8.3e), 3D rendering (Stage 9.3), and window swapchains (Stage 5.3) share one device without CPU round-trips.
 - **Instanced SDF pipeline** (`src/shaders/sdf.wgsl`): solid fills, rounded-rect fills (`border-radius`), rounded-border background ring cutouts, and single / rounded / double border strokes with 1 px analytic edge anti-aliasing and crisp miter joins for sharp corners.
-- **Instanced glyph-atlas pipeline** (`src/shaders/glyph.wgsl`, `src/atlas.rs`): CPU-rasterized alpha masks (`swash`, quarter-pixel horizontal subpixel phases, synthetic bold/italic, `oxiterm-renderer` `Shaper` for clusters/ligatures) packed with `etagere` into an `R8Unorm` texture (grows up to 2048×2048 and flushes + resets cleanly on overflow).
+- **Instanced glyph-atlas pipeline** (`src/shaders/glyph.wgsl`, `src/atlas.rs`): CPU-rasterized alpha masks (`swash`, quarter-pixel horizontal subpixel phases, synthetic bold/italic, `oxiterm-renderer` `Shaper` for clusters/ligatures) packed with `etagere` into an `R8Unorm` texture (grows up to 2048×2048 and flushes + resets cleanly on overflow). Glyphs scaled above `MAX_GLYPH_PX` (512 px) are skipped and counted in `FrameStats::dropped_oversized_glyphs` (documented Stage 5.2 B-09 parity limit with `oxiterm-fb`).
 - **Hardware scissor clips**: `PushClip` / `PopClip` and `DisplayItem::Text { clip, .. }` intersect cleanly on a clip stack and drive `RenderPass::set_scissor_rect`.
-- **`CellGrid` support**: renders cell-grid overlays and legacy placeholders respecting `skip` trailers and wide Unicode characters.
-- **`Path` items**: deferred to Stage 5.6 (ignored in 5.2).
+- **`CellGrid` support**: renders cell-grid overlays respecting `skip` trailers and wide Unicode characters.
+- **`Path` tessellation & AA** (`src/path.rs`, `src/shaders/path.wgsl`, `src/shaders/composite.wgsl`, Stage 5.6): renders `DisplayItem::Path` (`FillRule::NonZero` fills + `Butt`/`Miter` strokes with `miter_limit = 2.0` matching `tiny-skia`'s 4.0) via `lyon_tessellation` (permissive Apache-2.0/MIT license) into a tiled 4×4 supersampled offscreen target (up to 1024×1024 / 4 MiB transient VRAM), resolved and composited in `composite.wgsl` with `textureLoad` and premultiplied alpha. Hostile paths (`> MAX_PATH_CMDS = 32_768`, `NaN`/`Inf`, >1e5 px coords, >1e4 px strokes, or tessellations exceeding per-item vertex/index budgets) are rejected cleanly before exhausting memory/time.
+- **Images & video frames as textures** (`src/texture.rs`, Stage 5.6): `GpuTextureRegistry::upload_rgba8`, `upload_image`, `upload_png`, and `write_image` plus `GpuSink::render*_with_node_textures` draw `DisplayItem::Legacy` elements via [`NodeTexture`] bindings in true `DisplayList` z-order with `PushClip`/`PopClip` scissor rects (resolving the GUI media-overlay z-order limit).
 
 ## Compute-capable shared context (Stage 8.3c)
 
