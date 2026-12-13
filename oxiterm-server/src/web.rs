@@ -324,6 +324,18 @@ pub mod web_impl {
         m
     }
 
+    /// Most never-opened `<video>` nodes validated (one `openat` chain each) per frame.
+    const MAX_NEW_STREAM_CANDIDATES_PER_SYNC: usize = 64;
+
+    struct WantStream {
+        node_id: u32,
+        key: crate::stream_hub::StreamKey,
+        validated_file: Option<std::fs::File>,
+        rect: oxiterm_proto::stream::StreamRect,
+        clip: Option<oxiterm_proto::stream::StreamRect>,
+        alt: Option<String>,
+    }
+
     struct ActiveOpenStream {
         stream_id: u32,
         key: crate::stream_hub::StreamKey,
@@ -599,6 +611,72 @@ pub mod web_impl {
             }
         }
 
+        /// Resolves and validates the page's `<video>` nodes. A validated file descriptor is kept
+        /// only for a node that is about to be opened (never more than the negotiated stream
+        /// budget), so a page with thousands of `<video>` nodes can neither exhaust the server's
+        /// file descriptors nor cost more than a bounded number of opens per frame (BA-US1-C01).
+        fn collect_wanted_streams(
+            &self,
+            active_streams: &[oxiterm_core::session_state::StreamRenderInfo],
+            base_dir: Option<&std::path::Path>,
+            base: &std::path::Path,
+            neg: &oxiterm_proto::stream::NegotiatedStream,
+        ) -> std::collections::HashMap<u32, WantStream> {
+            use oxiterm_proto::stream::StreamRect;
+            let mut want: std::collections::HashMap<u32, WantStream> = std::collections::HashMap::new();
+            let mut new_budget = usize::from(neg.max_streams);
+            let mut new_attempts = 0usize;
+            for s in active_streams {
+                let Some(full) = crate::pathsafe::resolve_media(base_dir, Some(base), &s.path) else {
+                    continue;
+                };
+                let req_w = (s.width * 10.0).round().max(2.0) as u32;
+                let req_h = (s.height * 20.0).round().max(2.0) as u32;
+                let Some((pw, ph, fps)) = crate::stream_hub::clamp_stream_video_params(
+                    req_w,
+                    req_h,
+                    24,
+                    neg.max_width,
+                    neg.max_height,
+                    neg.max_fps,
+                ) else {
+                    continue;
+                };
+                let key = crate::stream_hub::StreamKey { path: full, width: pw, height: ph, fps };
+                let already_open = self.open_streams.get(&s.node_id).is_some_and(|c| c.key == key);
+                if !already_open {
+                    if new_budget == 0 || new_attempts >= MAX_NEW_STREAM_CANDIDATES_PER_SYNC {
+                        continue;
+                    }
+                    new_attempts += 1;
+                }
+                let Some(file) =
+                    crate::stream_hub::open_validated_video_source_file(base, &key.path, pw, ph, fps)
+                else {
+                    continue;
+                };
+                let rect = StreamRect::new(s.x, s.y, s.width, s.height);
+                if !rect.is_valid() {
+                    continue;
+                }
+                let clip = s
+                    .clip
+                    .map(|(x, y, w, h)| StreamRect::new(x, y, w, h))
+                    .filter(StreamRect::is_valid);
+                let validated_file = if already_open {
+                    None
+                } else {
+                    new_budget = new_budget.saturating_sub(1);
+                    Some(file)
+                };
+                want.insert(
+                    s.node_id,
+                    WantStream { node_id: s.node_id, key, validated_file, rect, clip, alt: s.alt.clone() },
+                );
+            }
+            want
+        }
+
         fn sync_streams(
             &mut self,
             base_dir: Option<&std::path::Path>,
@@ -607,7 +685,7 @@ pub mod web_impl {
         ) {
             use oxiterm_proto::stream::{
                 open_flags, ServerStreamLimits, StreamClose, StreamCloseReason, StreamCtrl,
-                StreamOpen, StreamPacket, StreamParam, StreamRect, CODEC_JPEG, KIND_VIDEO,
+                StreamOpen, StreamPacket, StreamParam, CODEC_JPEG, KIND_VIDEO,
             };
             let outbox_opt = {
                 let r = self.session.stream_outbox.read();
@@ -647,56 +725,7 @@ pub mod web_impl {
                 return;
             };
 
-            struct WantStream {
-                node_id: u32,
-                key: crate::stream_hub::StreamKey,
-                validated_file: std::fs::File,
-                rect: StreamRect,
-                clip: Option<StreamRect>,
-                alt: Option<String>,
-            }
-            let mut want: std::collections::HashMap<u32, WantStream> = std::collections::HashMap::new();
-            for s in &active_streams {
-                let Some(full) = crate::pathsafe::resolve_media(base_dir, Some(base), &s.path) else {
-                    continue;
-                };
-                let req_w = (s.width * 10.0).round().max(2.0) as u32;
-                let req_h = (s.height * 20.0).round().max(2.0) as u32;
-                let Some((pw, ph, fps)) = crate::stream_hub::clamp_stream_video_params(
-                    req_w,
-                    req_h,
-                    24,
-                    neg.max_width,
-                    neg.max_height,
-                    neg.max_fps,
-                ) else {
-                    continue;
-                };
-                let Some(validated_file) =
-                    crate::stream_hub::open_validated_video_source_file(base, &full, pw, ph, fps)
-                else {
-                    continue;
-                };
-                let rect = StreamRect::new(s.x, s.y, s.width, s.height);
-                if !rect.is_valid() {
-                    continue;
-                }
-                let clip = s
-                    .clip
-                    .map(|(x, y, w, h)| StreamRect::new(x, y, w, h))
-                    .filter(StreamRect::is_valid);
-                want.insert(
-                    s.node_id,
-                    WantStream {
-                        node_id: s.node_id,
-                        key: crate::stream_hub::StreamKey { path: full, width: pw, height: ph, fps },
-                        validated_file,
-                        rect,
-                        clip,
-                        alt: s.alt.clone(),
-                    },
-                );
-            }
+            let want = self.collect_wanted_streams(&active_streams, base_dir, base, &neg);
 
             let stale_nodes: Vec<u32> = self
                 .open_streams
@@ -771,10 +800,11 @@ pub mod web_impl {
                 };
                 // Send STREAM_OPEN on priority `frame_rx` BEFORE subscribing so any cached
                 // keyframe pushed to `StreamOutbox` never races ahead of `0x41` on the wire.
+                let Some(validated_file) = w.validated_file else { continue };
                 if self.send_bytes(open_pkt).is_ok() {
                     if let Some(sub) = self.stream_hub.subscribe_with_file(
                         w.key.clone(),
-                        w.validated_file,
+                        validated_file,
                         &outbox,
                         stream_id,
                         neg.max_payload_bytes as usize,
@@ -2147,6 +2177,47 @@ pub mod web_impl {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// BA-US1-C01: a page with many `<video>` nodes must not make the server hold one open file
+        /// descriptor per node (EMFILE for the whole process); at most `max_streams` are kept.
+        #[test]
+        fn ba_us1_c01_many_video_nodes_hold_at_most_max_streams_descriptors() {
+            let root = std::env::temp_dir().join(format!("ba_us1_c01_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("app/assets")).unwrap();
+            let mut infos = Vec::new();
+            for i in 0..300u32 {
+                std::fs::write(root.join(format!("app/assets/c{i}.mp4")), b"stub").unwrap();
+                infos.push(oxiterm_core::session_state::StreamRenderInfo {
+                    node_id: i + 1,
+                    path: format!("assets/c{i}.mp4"),
+                    x: 0.0,
+                    y: 0.0,
+                    width: 20.0,
+                    height: 10.0,
+                    clip: None,
+                    alt: None,
+                });
+            }
+            let reg = SessionRegistry::new(Arc::new(prometheus::Registry::new()), 20);
+            let session = reg.create_session().unwrap();
+            let sink = WsFrameSink::new(session, Some(root.join("app/p.thtml")));
+            let neg = oxiterm_proto::stream::NegotiatedStream {
+                kind: "video".into(),
+                codec: "image/jpeg".into(),
+                max_width: 640,
+                max_height: 480,
+                max_fps: 24,
+                max_payload_bytes: 512 * 1024,
+                max_streams: 4,
+            };
+            let base = root.join("app");
+            let want = sink.collect_wanted_streams(&infos, Some(base.as_path()), &base, &neg);
+            let held = want.values().filter(|w| w.validated_file.is_some()).count();
+            assert!(held <= 4, "held {held} open files for 300 video nodes (max_streams = 4)");
+            assert!(want.len() <= 4, "at most max_streams nodes wanted, got {}", want.len());
+            let _ = std::fs::remove_dir_all(&root);
+        }
 
         fn pointer_msg(x: f32, y: f32, button: u8, action: u8, flags: u8) -> Vec<u8> {
             let mut v = vec![0x03];

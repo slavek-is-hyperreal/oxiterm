@@ -114,3 +114,50 @@ Every finding below was reproduced with a failing test before the fix and verifi
 - **Repro:** `web.rs` initialized `stream_video_fallback = false` on WebSocket connect, causing an old WASM bundle (which sends no `0x40 STREAM_CAPS`) to render an empty video box on Frame 1 before `sync_streams` toggled fallback and triggered a second render. In `assets/index.html`, an unsolicited `0x41` still inserted into `activeStreams` and ran `createImageBitmap` even when `term.open_stream` was absent.
 - **Fix:** Defaulted `stream_video_fallback` to `true` on WebSocket connect in `web.rs` and cleared it immediately during handshake if valid `0x40 STREAM_CAPS` negotiates JPEG on a graphics-capable profile; refused `0x41` early in `assets/index.html` when `term.open_stream` is missing.
 - **Test:** `oxiterm-server/tests/bad_actor_u_stream.rs::ba_us1_14_old_bundle_fallback_renders_alt_text_in_both_cell_and_gui_modes`; `oxiterm-server/tests/stream_web_node.mjs` (section 5).
+
+---
+
+# Claude review (independent security audit of the Neon round)
+
+Reviewer: Claude (D-31: Gemini is never the only security auditor). Scope: commit `54e7340` on top of `b5f079f`.
+
+## Verdict
+
+Merge after the fixes below (BA-US1-C01, C02), with one condition for the lead: the committed browser bundle `assets/pkg/oxiterm_web_bg.wasm` does not contain `open_stream` yet, so none of the `oxiterm-web` changes (BA-US1-01, 12, 13) reach browsers until the bundle is rebuilt with `--remap-path-prefix` (never by editing the binary). Until then the old-bundle fallback (BA-US1-14) is what ships. `stream_web_node.mjs` drives `index.html` with a mock `term`, so it does not exercise the real WASM. Every Neon fix BA-US1-01..14 is real in the code, not only in the test.
+
+## Neon fixes verified
+
+| ID | How verified |
+|---|---|
+| 03 | Reverted the fragment-count cap and `reset()` capacity release in a scratch edit: `ba_us1_03_...` fails. Read the diff: stream id / `KEY` / empty-fragment checks are in `push`. |
+| 04 | Reverted `max()` to `min()` in `prepare_poll`: `ba_us1_04_hostile_tiny_payload_subscriber_...` fails. |
+| 06 | Reverted the hard-bound `push`: `ba_us1_06_...` fails. |
+| 01, 02, 11 | Read the diff and the Rust and JS parsers side by side (rect bounds, TLV bit mask, duplicate tags, control chars, `:`, leading `-`, `..`); `ba_us1_fuzz` and `stream_web_node.mjs` pass. |
+| 05 | Read: cooldown is per stream and keyed on the push, credits are clamped in place, a client `STREAM_CLOSE` only touches the sender's own outbox (stream ids and outboxes are per connection, so there is no cross-client path). |
+| 07 | Read: the close lane drains after `frame_rx` and before data, `UpdateRect` state is committed only after `send_bytes` succeeds. |
+| 08 | Read: poll and JPEG encode run in `spawn_blocking`, outside the `state` mutex. Lock order is `map -> state -> outbox` everywhere, no inversion found. |
+| 09 | Read: lease refcount, `has_exited`, `release_stream_player` on `stop()`; `VideoPlayer::drop` kills and waits. |
+| 10 | Read: `open_plain_file_no_symlinks` is component-wise `openat(O_NOFOLLOW)` with `O_CLOEXEC`, the `File` is passed as ffmpeg stdin and ffmpeg opens `file:/proc/self/fd/0`; the untrusted name never reaches argv. The server test swaps the path after open. |
+| 12, 13, 14 | Read the diff; `oxiterm-web` tests and the node harness pass. |
+
+## New findings
+
+### BA-US1-C01 (P1) - one open file descriptor per `<video>` node, per frame
+- **Regression of the BA-US1-10 fix:** before `54e7340` each node's file was validated and dropped at once; the fd-passing fix kept the `File` of every node in the `want` map.
+- **Repro:** `sync_streams` opened (and kept in the `want` map) a validated `File` for every `<video>` node of the page on every frame, before deciding whether the node needs a stream. A page with a few thousand `<video>` nodes (page author is hostile in the attack model) holds that many descriptors at once: `EMFILE` for the whole server process (accept, ffmpeg spawn, asset reads), and one `openat` chain per node per frame.
+- **Fix:** `WsFrameSink::collect_wanted_streams`: a descriptor is kept only for a node that is about to be opened and only up to `max_streams` of them (already-open streams are re-validated and the file dropped at once); never-opened candidates are tried at most 64 times per sync.
+- **Test:** `web::web_impl::tests::ba_us1_c01_many_video_nodes_hold_at_most_max_streams_descriptors` (300 nodes, `max_streams = 4`); failed with "held 300 open files" with the budget disabled.
+
+### BA-US1-C02 (P3) - stray test artifact committed
+- `oxiterm-server/-re.mp4` (3 bytes) was committed in `54e7340`. Removed. (No test writes it any more; the leading-dash case is validated against a path that is never created.)
+
+## Open observations (not fixed, for the owner)
+
+- **BA-US1-C03 (P3) - producer slots are global and keyed by client-chosen size.** `MAX_ACTIVE_PRODUCERS` is 8 for the whole server and the key contains the dimensions clamped by the client's own caps, so a few sessions announcing different caps can occupy every slot (and `MAX_VIDEO_PLAYERS`) and make other users' videos fail. Suggested: quantise sizes to a few tiers and add a per-session producer quota.
+- **BA-US1-C04 (P3) - a lost `STREAM_CLOSE` can strand client slots.** When 64 closes are pending behind a stalled writer, the oldest is dropped; the client caps at 8 open streams and then ignores new `STREAM_OPEN` until reconnect. Needs a close-all/epoch marker in the protocol to fix properly.
+- **BA-US1-C05 (P3) - shared producer targets the largest subscriber cap.** A legitimate client with a small `max_payload_bytes` (>= 1 KiB) sitting beside a large one gets no frames at all (its outbox drops frames above its cap). Intended trade-off of BA-US1-04; a per-subscriber re-encode ladder would fix it.
+- **BA-US1-C06 (P3) - silent dead stream.** When `ffmpeg` is missing or `MAX_VIDEO_PLAYERS` is exhausted, the source ends and the already-opened stream stays blank; the server sends no `STREAM_CLOSE`/fallback.
+- `resolve_media` (path normalisation plus `canonicalize` and a `symlink_metadata`) still runs once per `<video>` node per frame; bounded by the document size, not fixed here.
+- Pre-existing clippy failures outside this change: `oxiterm-renderer/tests/display_list_equivalence.rs` (`assert_is_empty`) and `oxiterm-proto/tests/bad_actor_archaic.rs`; changed targets are clean.
+- `OP_STREAM_CAPS` within the 500 ms cooldown is dropped without a retry, so a legitimate rapid caps change can be lost until the next one.
+
