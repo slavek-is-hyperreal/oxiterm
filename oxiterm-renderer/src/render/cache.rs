@@ -11,7 +11,10 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 #[cfg(feature = "native-media")]
-use std::sync::{Arc, RwLock};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, RwLock,
+};
 
 /// Cache lookup key for rendered graphic assets.
 #[derive(Hash, PartialEq, Eq, Clone, Debug)]
@@ -516,10 +519,38 @@ pub struct VideoPlayer {
     pub fps: u32,
     /// Thread-shared reference storing the last read raw RGBA frame buffer.
     pub frame_buffer: Arc<RwLock<Option<Arc<Vec<u8>>>>>,
+    /// Monotonically incremented whenever a new RGBA frame is read from FFmpeg.
+    pub frame_seq: Arc<AtomicU64>,
+    /// Set by the reader thread when `ffmpeg` stdout reaches EOF/error.
+    exited: Arc<std::sync::atomic::AtomicBool>,
+    /// Active `StreamHub` leases holding this player open.
+    leases: usize,
     /// Handle to the child FFmpeg process piping output bytes.
     pub child: Child,
     /// Timestamp of the last successful frame read access.
     pub last_accessed: Instant,
+}
+
+#[cfg(feature = "native-media")]
+impl VideoPlayer {
+    fn has_exited(&mut self) -> bool {
+        if self.exited.load(Ordering::Acquire) {
+            return true;
+        }
+        matches!(self.child.try_wait(), Ok(Some(_)))
+    }
+}
+
+/// Result of polling a leased `StreamHub` video player.
+#[cfg(feature = "native-media")]
+#[derive(Debug, Clone)]
+pub enum StreamPollState {
+    /// A decoded RGBA frame is available with its monotonic sequence number.
+    Frame(u64, Arc<Vec<u8>>),
+    /// The child process is alive and still decoding its first frame.
+    Pending,
+    /// The child process exited or was removed (caller should not respawn in a tight loop).
+    Exited,
 }
 
 #[cfg(feature = "native-media")]
@@ -578,20 +609,55 @@ pub fn video_frame_bytes(w: u32, h: u32) -> Option<usize> {
     usize::try_from(px * 4).ok()
 }
 
-/// The `ffmpeg` command line for one looping page video, or `None` when the file may not be
-/// played: wrong extension, or a size outside [`video_frame_bytes`]. The input goes through the
-/// `file:` protocol only (`-protocol_whitelist file`, so no network, and a name like `-` is a
-/// file, not stdin), through the container demuxers in [`VIDEO_DEMUXERS`] only, with stdin off.
+/// Validates that `path` has a safe video extension and contains no control characters,
+/// parent traversal (`..`), leading `-` option prefix, or protocol separator (`:`).
 #[cfg(feature = "native-media")]
-pub fn ffmpeg_video_args(path: &Path, width: u32, height: u32, fps: u32) -> Option<Vec<std::ffi::OsString>> {
-    use std::ffi::OsString;
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    if !VIDEO_EXTENSIONS.contains(&ext.as_str()) {
-        return None;
+fn is_safe_ffmpeg_path(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    if !VIDEO_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()) {
+        return false;
     }
+    if path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return false;
+    }
+    #[cfg(unix)]
+    let raw: &[u8] = {
+        use std::os::unix::ffi::OsStrExt;
+        path.as_os_str().as_bytes()
+    };
+    #[cfg(not(unix))]
+    let raw: &[u8] = match path.to_str() {
+        Some(s) => s.as_bytes(),
+        None => return false,
+    };
+    if raw.is_empty() || raw[0] == b'-' {
+        return false;
+    }
+    if raw.iter().any(|&b| b < 0x20 || b == 0x7f) {
+        return false;
+    }
+    #[cfg(unix)]
+    if raw.contains(&b':') {
+        return false;
+    }
+    #[cfg(not(unix))]
+    {
+        // Allow only a Windows drive letter `C:` at index 1.
+        for (i, &b) in raw.iter().enumerate() {
+            if b == b':' && !(i == 1 && raw[0].is_ascii_alphabetic()) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[cfg(feature = "native-media")]
+fn build_ffmpeg_args_with_input(input: std::ffi::OsString, width: u32, height: u32, fps: u32) -> Option<Vec<std::ffi::OsString>> {
+    use std::ffi::OsString;
     video_frame_bytes(width, height)?;
-    let mut input = OsString::from("file:");
-    input.push(path.as_os_str());
     let fps = fps.clamp(1, 60);
     let mut args: Vec<OsString> = [
         "-nostdin", "-hide_banner", "-loglevel", "error",
@@ -615,6 +681,60 @@ pub fn ffmpeg_video_args(path: &Path, width: u32, height: u32, fps: u32) -> Opti
         args.push(OsString::from(a));
     }
     Some(args)
+}
+
+/// The `ffmpeg` command line for one looping page video, or `None` when the file may not be
+/// played: wrong extension, hostile path (control chars, `..`, leading `-`, `:` protocol), or a
+/// size outside [`video_frame_bytes`]. The input goes through the `file:` protocol only
+/// (`-protocol_whitelist file`, so no network, and a name like `/app/-.mp4` is a file, not stdin),
+/// through the container demuxers in [`VIDEO_DEMUXERS`] only, with stdin off.
+#[cfg(feature = "native-media")]
+pub fn ffmpeg_video_args(path: &Path, width: u32, height: u32, fps: u32) -> Option<Vec<std::ffi::OsString>> {
+    if !is_safe_ffmpeg_path(path) {
+        return None;
+    }
+    let mut input = std::ffi::OsString::from("file:");
+    input.push(path.as_os_str());
+    build_ffmpeg_args_with_input(input, width, height, fps)
+}
+
+/// Builds the `ffmpeg` command line reading from an already-opened inherited file descriptor
+/// path (e.g. `"/proc/self/fd/0"` on Linux), closing the TOCTOU window between validation and
+/// `ffmpeg` open and never placing untrusted filenames on the `ffmpeg` command line.
+#[cfg(feature = "native-media")]
+pub fn ffmpeg_video_args_fd(
+    ext_path: &Path,
+    fd_path: &str,
+    width: u32,
+    height: u32,
+    fps: u32,
+) -> Option<Vec<std::ffi::OsString>> {
+    if !is_safe_ffmpeg_path(ext_path) {
+        return None;
+    }
+    let mut input = std::ffi::OsString::from("file:");
+    input.push(fd_path);
+    build_ffmpeg_args_with_input(input, width, height, fps)
+}
+
+/// Encodes an RGBA8 pixel buffer (`width * height * 4` bytes) into a baseline JPEG byte vector.
+/// Returns `None` if dimensions overflow [`video_frame_bytes`] or `rgba.len()` does not match.
+#[cfg(feature = "native-media")]
+pub fn encode_rgba_to_jpeg(rgba: &[u8], width: u32, height: u32, quality: u8) -> Option<Vec<u8>> {
+    let expected = video_frame_bytes(width, height)?;
+    if rgba.len() != expected {
+        return None;
+    }
+    let mut rgb = Vec::with_capacity((expected / 4) * 3);
+    for px in rgba.chunks_exact(4) {
+        rgb.push(px[0]);
+        rgb.push(px[1]);
+        rgb.push(px[2]);
+    }
+    let mut out = Vec::new();
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(10, 95));
+    enc.encode(&rgb, width, height, image::ExtendedColorType::Rgb8).ok()?;
+    Some(out)
 }
 
 /// Registry managing active background FFmpeg subprocess streams.
@@ -651,12 +771,20 @@ impl VideoPlayerRegistry {
     /// Spawns a new FFmpeg process if no stream is currently active for this file configuration.
     /// Cleans up stale inactive streams.
     pub fn get_frame(&self, path: &Path, width: u32, height: u32, fps: u32) -> Option<Arc<Vec<u8>>> {
+        self.get_frame_with_seq(path, width, height, fps).map(|(_, buf)| buf)
+    }
+
+    /// Like [`Self::get_frame`], also returning the monotonic frame sequence number from the
+    /// FFmpeg reader thread so downstream encoders only re-encode when a new frame arrives.
+    pub fn get_frame_with_seq(&self, path: &Path, width: u32, height: u32, fps: u32) -> Option<(u64, Arc<Vec<u8>>)> {
         let mut players = self.players.lock().unwrap();
         let now = Instant::now();
 
-        // 1. Clean up stale players (inactivity > 5 seconds)
+        // 1. Reap exited children (no zombies) and stale unleased players (inactivity > 5 seconds).
         players.retain(|_, player| {
-            now.duration_since(player.last_accessed) <= std::time::Duration::from_secs(5)
+            !player.has_exited()
+                && (player.leases > 0
+                    || now.duration_since(player.last_accessed) <= std::time::Duration::from_secs(5))
         });
 
         // 2. Lookup or create player (a bounded number of ffmpeg processes at once)
@@ -666,7 +794,7 @@ impl VideoPlayerRegistry {
                 tracing::warn!("video: {} players already running; {:?} not started", players.len(), path);
                 return None;
             }
-            if let Some(player) = Self::spawn_player(path, width, height, fps) {
+            if let Some(player) = Self::spawn_player(path, None, width, height, fps) {
                 players.insert(key.clone(), player);
             } else {
                 return None;
@@ -675,21 +803,129 @@ impl VideoPlayerRegistry {
 
         if let Some(player) = players.get_mut(&key) {
             player.last_accessed = now;
-            player.frame_buffer.read().unwrap().clone()
+            let buf = player.frame_buffer.read().unwrap().clone()?;
+            let seq = player.frame_seq.load(Ordering::Acquire);
+            Some((seq, buf))
         } else {
             None
         }
     }
 
-    fn spawn_player(path: &Path, width: u32, height: u32, fps: u32) -> Option<VideoPlayer> {
-        let Some(args) = ffmpeg_video_args(path, width, height, fps) else {
-            tracing::warn!("video: {:?} refused (extension or size)", path);
-            return None;
+    /// Acquires a refcounted stream lease on a player for `(path, width, height, fps)`.
+    /// When `validated_file` is supplied on Linux, `ffmpeg` reads directly from that already-opened
+    /// regular file descriptor (`/proc/self/fd/0`) with zero TOCTOU race.
+    pub fn acquire_stream_player(
+        &self,
+        path: &Path,
+        validated_file: Option<std::fs::File>,
+        width: u32,
+        height: u32,
+        fps: u32,
+    ) -> bool {
+        let mut players = self.players.lock().unwrap();
+        let now = Instant::now();
+        players.retain(|_, player| {
+            !player.has_exited()
+                && (player.leases > 0
+                    || now.duration_since(player.last_accessed) <= std::time::Duration::from_secs(5))
+        });
+        let key = (path.to_path_buf(), width, height, fps);
+        if let Some(existing) = players.get_mut(&key) {
+            existing.leases = existing.leases.saturating_add(1);
+            existing.last_accessed = now;
+            return true;
+        }
+        if players.len() >= MAX_VIDEO_PLAYERS {
+            tracing::warn!("video: {} players already running; {:?} not started", players.len(), path);
+            return false;
+        }
+        if let Some(mut player) = Self::spawn_player(path, validated_file, width, height, fps) {
+            player.leases = 1;
+            players.insert(key, player);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Polls a leased stream player without respawning if the child exited (prevents fork-bombing
+    /// on corrupt files and reaps dead children immediately).
+    pub fn poll_stream_player(&self, path: &Path, width: u32, height: u32, fps: u32) -> StreamPollState {
+        let mut players = self.players.lock().unwrap();
+        let key = (path.to_path_buf(), width, height, fps);
+        let dead = players.get_mut(&key).is_some_and(VideoPlayer::has_exited);
+        if dead {
+            players.remove(&key);
+            return StreamPollState::Exited;
+        }
+        let Some(player) = players.get_mut(&key) else {
+            return StreamPollState::Exited;
         };
+        player.last_accessed = Instant::now();
+        let buf = player.frame_buffer.read().unwrap().clone();
+        match buf {
+            Some(buf) => StreamPollState::Frame(player.frame_seq.load(Ordering::Acquire), buf),
+            None => StreamPollState::Pending,
+        }
+    }
+
+    /// Releases a stream lease; kills and reaps the `ffmpeg` child immediately when the last
+    /// lease drops so window resizes never leave orphan children occupying `MAX_VIDEO_PLAYERS`.
+    pub fn release_stream_player(&self, path: &Path, width: u32, height: u32, fps: u32) {
+        let mut players = self.players.lock().unwrap();
+        let key = (path.to_path_buf(), width, height, fps);
+        let remove = if let Some(player) = players.get_mut(&key) {
+            player.leases = player.leases.saturating_sub(1);
+            player.leases == 0 || player.has_exited()
+        } else {
+            false
+        };
+        if remove {
+            players.remove(&key);
+        }
+    }
+
+    /// Reaps any exited or stale players and returns the number of currently running players.
+    pub fn active_player_count(&self) -> usize {
+        let mut players = self.players.lock().unwrap();
+        let now = Instant::now();
+        players.retain(|_, player| {
+            !player.has_exited()
+                && (player.leases > 0
+                    || now.duration_since(player.last_accessed) <= std::time::Duration::from_secs(5))
+        });
+        players.len()
+    }
+
+    fn spawn_player(
+        path: &Path,
+        validated_file: Option<std::fs::File>,
+        width: u32,
+        height: u32,
+        fps: u32,
+    ) -> Option<VideoPlayer> {
         let frame_size = video_frame_bytes(width, height)?;
+        let (args, stdin_cfg) = {
+            #[cfg(target_os = "linux")]
+            {
+                if let Some(file) = validated_file {
+                    let args = ffmpeg_video_args_fd(path, "/proc/self/fd/0", width, height, fps)?;
+                    (args, Stdio::from(file))
+                } else {
+                    let args = ffmpeg_video_args(path, width, height, fps)?;
+                    (args, Stdio::null())
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = validated_file;
+                let args = ffmpeg_video_args(path, width, height, fps)?;
+                (args, Stdio::null())
+            }
+        };
         let child = Command::new("ffmpeg")
             .args(&args)
-            .stdin(Stdio::null())
+            .stdin(stdin_cfg)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn();
@@ -699,6 +935,10 @@ impl VideoPlayerRegistry {
                 let mut stdout = child.stdout.take()?;
                 let frame_buffer: Arc<RwLock<Option<Arc<Vec<u8>>>>> = Arc::new(RwLock::new(None));
                 let frame_buffer_clone = Arc::clone(&frame_buffer);
+                let frame_seq = Arc::new(AtomicU64::new(0));
+                let frame_seq_clone = Arc::clone(&frame_seq);
+                let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let exited_clone = Arc::clone(&exited);
 
                 thread::spawn(move || {
                     loop {
@@ -707,7 +947,9 @@ impl VideoPlayerRegistry {
                             break;
                         }
                         *frame_buffer_clone.write().unwrap() = Some(Arc::new(buf));
+                        frame_seq_clone.fetch_add(1, Ordering::Release);
                     }
+                    exited_clone.store(true, Ordering::Release);
                 });
 
                 Some(VideoPlayer {
@@ -715,6 +957,9 @@ impl VideoPlayerRegistry {
                     height,
                     fps,
                     frame_buffer,
+                    frame_seq,
+                    exited,
+                    leases: 0,
                     child,
                     last_accessed: Instant::now(),
                 })
@@ -773,6 +1018,55 @@ mod video_guard_tests {
         assert!(video_frame_bytes(w, h).is_some());
         assert_eq!(capped_video_dims(800, 600), Some((800, 600)));
         assert_eq!(capped_video_dims(0, 600), None);
+    }
+
+    #[test]
+    fn jpeg_encoder_round_trips_and_rejects_bad_buffers() {
+        let mut rgba = vec![0u8; 16 * 16 * 4];
+        for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
+            px[0] = ((i * 7) & 0xff) as u8;
+            px[1] = ((i * 13) & 0xff) as u8;
+            px[2] = 200;
+            px[3] = 255;
+        }
+        let jpeg = encode_rgba_to_jpeg(&rgba, 16, 16, 80).expect("jpeg bytes");
+        assert!(jpeg.starts_with(&[0xFF, 0xD8]) && jpeg.ends_with(&[0xFF, 0xD9]));
+        let decoded = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap();
+        assert_eq!(decoded.width(), 16);
+        assert_eq!(decoded.height(), 16);
+        assert!(encode_rgba_to_jpeg(&rgba[..12], 16, 16, 80).is_none());
+        assert!(encode_rgba_to_jpeg(&rgba, 0, 16, 80).is_none());
+    }
+
+    #[test]
+    fn ba_us1_11_ffmpeg_video_args_rejects_flags_protocols_traversal_and_newlines() {
+        for bad in [
+            "-i.mp4",
+            "-re.mp4",
+            "-.mp4",
+            "concat:a.mp4|b.mp4",
+            "http://evil.example/video.mp4",
+            "https://evil.example/video.mp4",
+            "file:/etc/passwd.mp4",
+            "pipe:0.mp4",
+            "/app/../etc/secret.mp4",
+            "/app/evil\n.mp4",
+            "/app/evil\r\n.mp4",
+            "/app/evil\x07.mp4",
+            "/app/sub:clip.mp4",
+        ] {
+            assert!(
+                ffmpeg_video_args(Path::new(bad), 64, 64, 15).is_none(),
+                "ffmpeg_video_args must reject hostile path {bad:?}"
+            );
+            assert!(
+                ffmpeg_video_args_fd(Path::new(bad), "/proc/self/fd/0", 64, 64, 15).is_none(),
+                "ffmpeg_video_args_fd must reject hostile ext path {bad:?}"
+            );
+        }
+        let fd_args = joined(&ffmpeg_video_args_fd(Path::new("/app/clip.mp4"), "/proc/self/fd/0", 64, 64, 15).unwrap());
+        let i = fd_args.iter().position(|x| x == "-i").unwrap();
+        assert_eq!(fd_args[i + 1], "file:/proc/self/fd/0");
     }
 }
 
