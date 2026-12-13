@@ -247,7 +247,7 @@
             "items": [
               "You write a page in THTML (boxes, text, buttons, inputs) and style it with TCSS (colours, borders, flex layout, in whole character cells; GUI mode also scrolls by fractions of a cell and can use proportional text when you ask for a `font-family`).",
               "The core parses it, keeps the state, lays it out and produces a display list: fills, borders, paths and positioned glyph runs. A page can also carry a small program in OxiScript (the project's own typed language, written in `<script lang=\"oxs\">`) that runs inside this state and events step.",
-              "A sink draws the list. The terminal sink turns it into cells and escape codes over SSH, the browser paints it on a canvas (the server sends cell diffs or the list, and video as JPEG frames drawn in layer order; local mode runs the core in the page), the software sink draws it to a PNG or, with the `oxide` runner, to the Linux console framebuffer, the GPU sink draws text, paths and images to a PNG or the native window, and a screen reader gets a text tree (`--a11y`) or an ARIA mirror.",
+              "A sink draws the list. The terminal sink turns it into cells and escape codes over SSH, the browser paints it on a canvas (the server sends cell diffs or the list, and video as JPEG frames drawn in layer order; local mode runs the core in the page), the software sink draws it to a PNG or, with the `oxide` runner, to the Linux console framebuffer, the GPU sink draws text, paths and images to a PNG (the native window uses it), and a screen reader gets a text tree (`--a11y`) or an ARIA mirror.",
               "Clicks and keys come back as events. The core runs built-in actions (`inc:count`, `toggle:open`, `set:tab=a`) on its own state, a page script can react to them, and the core loads pages (`page.thtml`); actions are also sent to your App Server over HTTP, which can answer with state patches."
             ]
           },
@@ -613,7 +613,7 @@
       },
       "gpu": {
         "t": "GPU image (wgpu)",
-        "s": "GPU sink: text, paths, images (5.2, 5.6);|the native window uses it (5.3, 5.4)"
+        "s": "GPU sink to PNG: text, paths, images (5.2, 5.6);|the native window uses the sink (5.3, 5.4)"
       },
       "sr": {
         "t": "Screen reader",
