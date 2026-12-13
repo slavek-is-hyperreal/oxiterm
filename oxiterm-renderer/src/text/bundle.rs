@@ -30,12 +30,13 @@ pub static SANS_LICENSE: &[u8] = include_bytes!("../../assets/fonts/NotoSans-OFL
 /// Until then clients keep painting synthetic bold and italic from the Regular face.
 /// Order: Regular is not listed here; entries are (face id, bold, italic, bytes).
 pub static STYLED_FACES: &[(&str, bool, bool, Option<&'static [u8]>)] = &[
-    (MONO_ID, true, false, None),
+    (MONO_ID, true, false, Some(include_bytes!("../../assets/fonts/NotoSansMono-Bold.ttf"))),
+    // Noto Sans Mono has no italic upstream: mono italic stays synthetic.
     (MONO_ID, false, true, None),
     (MONO_ID, true, true, None),
-    (SANS_ID, true, false, None),
-    (SANS_ID, false, true, None),
-    (SANS_ID, true, true, None),
+    (SANS_ID, true, false, Some(include_bytes!("../../assets/fonts/NotoSans-Bold.ttf"))),
+    (SANS_ID, false, true, Some(include_bytes!("../../assets/fonts/NotoSans-Italic.ttf"))),
+    (SANS_ID, true, true, Some(include_bytes!("../../assets/fonts/NotoSans-BoldItalic.ttf"))),
 ];
 
 /// Id a styled face is served under, e.g. `oxi-sans-bold-italic`.
