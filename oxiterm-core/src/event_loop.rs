@@ -342,7 +342,7 @@ fn collect_active_streams(
     layout: &oxiterm_renderer::layout::types::LayoutResult,
     dims: crate::session_state::PtyDimensions,
     viewport_h: u16,
-    scroll_offset: u16,
+    scroll_offset: f32,
     static_draggable: bool,
     mode: oxiterm_proto::style::RenderMode,
 ) -> Vec<StreamRenderInfo> {
@@ -351,7 +351,10 @@ fn collect_active_streams(
 
     let (offset_x, offset_y) = layout.get_centering_offset(doc, dims.cols, dims.rows);
     let start_x = i32::from(offset_x);
-    let start_y = i32::from(offset_y) - i32::from(scroll_offset);
+    // GUI keeps the fractional scroll (U.Text sub-cell scroll); TUI scrolls whole cells
+    let scroll_offset = if scroll_offset.is_finite() { scroll_offset.max(0.0) } else { 0.0 };
+    let start_y = i32::from(offset_y) - scroll_offset.round().clamp(0.0, f32::from(u16::MAX)) as i32;
+    let start_y_gui = f32::from(offset_y) - scroll_offset;
 
     let mut streams = Vec::new();
     let mut stack = vec![doc.root];
@@ -361,10 +364,10 @@ fn collect_active_streams(
             if let Some(layout_rect) = layout.nodes.get(&node_id) {
                 let is_fixed = node.style.position == Position::Fixed
                     && !(static_draggable && node.attrs.draggable.unwrap_or(false));
-                let (origin_x, origin_y) = if is_fixed {
-                    (i32::from(offset_x), i32::from(offset_y))
+                let (origin_x, origin_y, origin_y_gui) = if is_fixed {
+                    (i32::from(offset_x), i32::from(offset_y), f32::from(offset_y))
                 } else {
-                    (start_x, start_y)
+                    (start_x, start_y, start_y_gui)
                 };
                 let (abs_x, abs_y, rw, rh) = match mode {
                     RenderMode::Tui => (
@@ -375,7 +378,7 @@ fn collect_active_streams(
                     ),
                     RenderMode::Gui => (
                         origin_x as f32 + layout_rect.x,
-                        origin_y as f32 + layout_rect.y,
+                        origin_y_gui + layout_rect.y,
                         layout_rect.width.max(0.0),
                         layout_rect.height.max(0.0),
                     ),
@@ -402,7 +405,7 @@ fn collect_active_streams(
                                 ),
                                 RenderMode::Gui => (
                                     origin_x as f32 + c.x,
-                                    origin_y as f32 + c.y,
+                                    origin_y_gui + c.y,
                                     c.width.max(0.0),
                                     c.height.max(0.0),
                                 ),
