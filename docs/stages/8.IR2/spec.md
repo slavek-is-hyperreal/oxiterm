@@ -1,6 +1,6 @@
 # 8.IR2 OxiIR v2: specification
 
-Status: r12, after review rounds 1-11 (2026-12-13; reviews `neon/review-r1..r11.md`, answers `response-r1..r11.md`). Stage [8.IR2](../../roadmap/oxiscript.md#s-8-ir2), owner decision D-65 (both are in the roadmap on `main`, commit bf7a30c; this branch was cut before that roadmap commit, so the anchor resolves after the merge). Author: lead research agent (Claude Opus 5.5). Implementation: Gemini slices with a Claude review and one Opus BAD ACTOR round (D-31, D-33, D-65).
+Status: r13, after review rounds 1-12 (2026-12-13; reviews `neon/review-r1..r12.md`, answers `response-r1..r12.md`). Stage [8.IR2](../../roadmap/oxiscript.md#s-8-ir2), owner decision D-65 (both are in the roadmap on `main`, commit bf7a30c; this branch was cut before that roadmap commit, so the anchor resolves after the merge). Author: lead research agent (Claude Opus 5.5). Implementation: Gemini slices with a Claude review and one Opus BAD ACTOR round (D-31, D-33, D-65).
 
 This document says what OxiIR v2 is, why each part exists, how it is checked, and in which order it is built. It is written for three readers: the owner (sections 0, 1, 12), the implementers (sections 3 to 11 with the Rust sketches) and the reviewer (every claim about our code names the file it comes from; every claim about the literature names the source in section 15; worked examples are in section 14).
 
@@ -15,9 +15,9 @@ OxiIR v1 is a typed SSA IR with block parameters, explicit `retain`/`release`, n
 v2 adds, in this order of importance:
 
 1. **One effect model for every operation** (section 3.6). It answers "can this operation drop, write, allocate, trap, call the host or suspend?" in one table. Today the same question is answered three times, slightly differently: in the RC elision rules, in cursor inference and in the "unprotected borrow" rule of `ir.md` section 4. Bounds facts, code motion and the async split need the same answer. One table, used by the verifier and by every pass, removes a whole class of disagreement bugs (BA-P2d-01 was one).
-2. **Ownership as a verified property** (section 3.7). The static owned-count model of `ir.md` section 4 (`opt::check_func`) becomes part of the verifier in an "ownership" mode, so a pass that breaks it is rejected, not run. Async bodies are verified (and optimised) in their pre-split form, where the model holds exactly.
-3. **Liveness and slot assignment in the IR** (section 4), shared by the Wasm backend (Wasm locals), the async split (frame fields) and any later backend. It replaces `oxiscript-wasm/src/localalloc.rs` and reproduces the peephole decisions in the IR so the Wasm bytes can be compared one to one.
-4. **Suspension as IR** (section 5). An `await` terminator exists only in a "pre-split" form of the IR; one IR-to-IR pass (`split_async`), run once before every backend, lowers it to exactly the frames, poll and cancel functions of today. AS-40's reason (the transform exists once, never per backend) is kept; its conclusion (no IR construct) is dropped.
+2. **Ownership as a verified property** (section 3.7). The static owned-count model of `ir.md` section 4 (`opt::check_func`) becomes part of the verifier in an "ownership" mode, so a pass that breaks it is rejected, not run. Split-generated async poll/cancel bodies keep today's homing and are exempt (5.3); verifying async bodies before the split is deferred (5.6).
+3. **Liveness and slot assignment in the IR** (section 4), used by the Wasm backend (Wasm locals) and available to any later backend (frame-field sharing in the async split is deferred, 5.6). It replaces `oxiscript-wasm/src/localalloc.rs` and reproduces the peephole decisions in the IR so the Wasm bytes can be compared one to one.
+4. **Suspension as IR** (section 5). Today's park marker becomes an `await` terminator of a verified "pre-split" form; `split_async`, a port of today's `async_split.rs` run once before every backend, produces exactly today's frames, poll and cancel functions (identical printed IR). AS-40's reason (the transform exists once, never per backend) is kept; its conclusion (no IR construct) is dropped. Verifying and optimising async bodies before the split is deferred (5.6).
 5. **Facts** (section 6): refinement values (`refine`) that carry "in bounds", "not null" and integer comparisons as SSA values, in the split form only, all justified by guards the program itself executes. A fact is never trusted: the verifier re-derives it or rejects the module. A wrong fact is a verifier error, never a wrong result and never a memory error. After three review rounds `Unique` and trap anticipation were moved to 8.Perf, `Distinct`/`restrict`, `Variant`, `Target` and loop versioning to 8.Direct, each with a gate (6.8).
 6. **Capability types** (section 3.2): host handles become `cap host:log@1` values instead of plain `i32`, so the verifier proves that a host call uses a handle that came from `main` for that interface.
 7. **Text form `oxiir 2`** (section 9). The parser reads `oxiir 1` unchanged.
@@ -39,10 +39,10 @@ Every requirement has an identifier, a measure, the test that checks it and the 
 | PG-1 | Representation slices change nothing that runs | final linked Wasm byte-identical to v1 for every corpus program at opt 0 and opt 1, every target | `ir2_diff` harness (10.1), slices S1, S2, S4 | D-65 gate |
 | PG-2 | Slot assignment never costs fuel | per program and per call: `fuel_v1 - fuel_v2` equals the sum, over the functions entered, of the locals-entry term difference, computed exactly as each counter computes it (native meter: `locals_entry_cost(declared + 2*has_bulk)` [R `meter.rs` `has_bulk`]; wasmi: its own `ceil(locals/8)`); never negative; nothing else may differ (10.2) | `ir2_diff`, slice S3 (same form as `f1_frames.rs::assert_equivalent`) | D-65, F1, D-55 |
 | PG-3 | Frames not larger than F1 | per function: Wasm frame values (`frame::frame_values`) `<=` F1's | `ir2_diff`, S3 | D-65 gate |
-| PG-4 | Async code is optimised like sync code | every async body is optimised in its pre-split form, and the runtime thunks pass the model (O-4b), so `OptStats::funcs_skipped` on the async corpus counts only split-generated poll/cancel bodies (today it counts those and the thunks: 10 of 44 functions in the program of 14.1, which keeps 53 of 54 retains [R A3 item 7]); retain/release removed in async bodies reported | `opt` stats on `async_*` tests, S6 | D-65, 8.Perf |
+| PG-4 | (deferred with the async follow-up, 5.6: optimising async bodies before the split changes the output, which S6's identity gate forbids) | — | — | — |
 | PG-5 | (deferred with the `slots` split mode, 5.6) | — | — | — |
 | PG-6 | (deferred with the `slots` split mode, 5.6) | — | — | — |
-| PG-7 | Await code size does not grow | Wasm bytes per `await` site (2.4 KB today [R A3 item 5]) `<=` today [M] | size report, S6 | D-61 note on size |
+| PG-7 | Await code does not change | follows from S6's identity gate (printed IR and Wasm identical on the async corpus) | `ir2_diff`, S6 | D-61 note on size |
 | PG-8 | Compile time stays linear | v2 pipeline (lower + verify + passes + codegen) `<= 1.15x` v1 wall time on the corpus and on the generated large-function suite (12 000 statements, 3000 cases, 300 awaits); every new analysis states its bound: linear or `O(n log n)` in instructions, or `O(n x L)` where `L` is the live set, itself bounded by the frame cap `MAX_FRAME_VALUES` = 2048 (`OXS-E0434`); the existing caps that fixed BA-P2c-01 stay (`SCC_REFRESH_MAX` = 64, `MAX_GRAPH_NODES` = 8192, `MAX_SUMMARY_WORDS` = 2^21 [R `opt.rs`, `type_graph.rs`]); no fixpoint without a stated bound | OxiPerf compile rows on one machine, interpreter included (D-65 gate), **in the gate of every slice S1-S7** [M] | P-10, BA-P2c-01, BA-P2d-03 |
 | PG-9 | 8.Direct gets the facts | for the AWFY loops and `matmul`: count of `array.get`/`array.set`/`str.byte` whose bounds check is removed by a verified fact [M] (loop versioning and `restrict` belong to 8.Direct, 6.8); the 8.Direct gate (measured win over w2c2) stays with 8.Direct | fact report, S7 | 8.Direct, D-65 |
 
@@ -52,10 +52,10 @@ Every requirement has an identifier, a measure, the test that checks it and the 
 |---|---|---|---|---|
 | SG-1 | No undefined behaviour, also with facts | every operation has a defined result or traps (as v1); a fact never removes a check unless the verifier re-derives it or a dominating run-time guard establishes it; there is no "trusted fact" in untrusted code | verifier rules F-1..F-9 (section 8; F-3, F-5 and F-8 were removed with the features moved out in rounds 2-3, the numbers are not reused), mutation tests that corrupt facts must be rejected | P-9, 8.Direct security |
 | SG-2 | The verifier is total and fast | never panics on any input; linear-ish time (30 000 blocks in milliseconds as today [R `ir.md` 5]) | coverage-guided fuzz target `oxir_verify` (new), generated large functions | `ir.md` 5, 8.Fuzz |
-| SG-3 | Ownership is verified, not assumed | every function that a pass changed passes the ownership verifier after the pass (in debug builds and tests every function, always); poll and cancel functions included | `verify_with(Ownership)` in every pass test; the opt-0/opt-1 differential | BA-P2d-01/02, 8.Perf |
+| SG-3 | Ownership is verified, not assumed | every function that a pass changed passes the ownership verifier after the pass (in debug builds and tests every function, always), **except split-generated `#async_poll` and `__cancel` bodies**, whose RC rests on today's homing invariant (5.3) | `verify_with(Ownership)` in every pass test; the opt-0/opt-1 differential; for split output, the async leak and differential tests | BA-P2d-01/02, 8.Perf |
 | SG-4 | One clobber model | the elision rules, cursor checks, unprotected-borrow rule, bounds facts, code motion and the async split query the same `Effects` table (section 3.6); no pass keeps a private list of "operations that can drop" | code review rule + a test that every `Op` variant has an `effects()` entry | BA-P2d-01 |
 | SG-5 | Capability flow is static and checked | the host stays the security boundary: it validates every handle on every call, and its table holds only the capabilities this instance was given, each checked against the interface of the import called [R `oxiscript-runtime/src/host.rs` capability check]. In addition the IR proves that the first argument of every host import call is a `cap` value of that import's interface, and that every `cap` value is either derived from an entry-point parameter of that interface by copies or is `cap.none` (handle 0); no arithmetic and no other interface creates a `cap`. **Premise fixed in S1** (review R4-01): today `HandleTable::encode` XORs the handle with a 31-bit mask and can, for some seeds, produce 0, which `decode` accepts [R `handle.rs`]; S1 changes the runtime so that 0 is never issued (generation bump in `insert`, full mask kept) and always rejected, and `abi.md` 5 reserves it. Every program v1 accepts is accepted | verifier rules C-1..C-4; the handle-table test of S1 | P-6, D-63 (2), D-64 (2) |
-| SG-6 | Suspension is checked | after `split_async` no `await` remains; before it, no borrowed value is live across an `await`; every value live across an `await` is homed exactly once; the cancel path releases what the poll path owns | verifier rules A-1..A-10 and V-ASYNC-1, ownership verifier on the split output | AS-14, AS-54, A3 item 7 |
+| SG-6 | Suspension is checked | the pre-split form is structurally verified (A-1..A-4); after `split_async` no `await` remains (V-ASYNC-1); the split output is identical to v1's, so today's homing and cancel behaviour, which the corpus validates, is kept | verifier rules A-1..A-4, V-ASYNC-1; printed-IR identity on the async corpus; the async leak and differential tests | AS-14, AS-54, A3 item 7 |
 | SG-7 | Slot assignment is validated per program | an independent checker (symbolic, Cranelift regalloc2 style [L10]) proves that every read of a slot sees the value the IR says, for every compiled function in tests and fuzzing | `slotcheck` (section 4.6) | F1, [L10] |
 | SG-8 | The text form is stable | `parse(print(m)) == m` for v2; `parse(oxiir 1 text)` gives the same module as v1's parser, upgraded | round-trip tests over every golden and every generated module | `ir.md` |
 | SG-9 | Migration is differential | v1 and v2 pipelines give identical results, trap kinds, log lines, leak counts and fuel (PG-1/PG-2 form) on the corpus and on at least 5000 generated programs | `ir2_diff`, generators of section 10.3 | D-65, D-7 |
@@ -82,18 +82,17 @@ v2:
 ```text
 checked AST
   -> lower (unchanged except: async bodies are emitted with `await` terminators instead of @__park markers)
-  -> OxiIR v2, pre-split form (verified: core + ownership + async rules)
-  -> opt (RC elision, cursors, ... now also on async bodies; no facts: they exist only after the split, 6.0)
-  -> split_async (IR -> IR; today's frames and park/resume, homes from liveness)   [section 5]
+  -> OxiIR v2, pre-split form (verified: core + async structure rules A-1..A-4)
+  -> split_async (IR -> IR; a port of today's async_split.rs, identical output)   [section 5]
   -> OxiIR v2, split form (verified: no `await` remains)
-  -> opt (post-split: the same RC passes, and the fact producers, section 6)
+  -> opt (RC elision and cursors with v1's decisions, split-generated bodies skipped as today; fact producers, section 6)
   -> backend-independent analyses: liveness, placement, slot assignment   [section 4]
   -> oxiscript-wasm: structuring -> emits with the slot map (no byte peephole, no localalloc)
   -> link -> meter.rs (unchanged) -> frame check
   -> (8.Direct, later) C emitter from the same split-form IR, slot map optional, facts used, segment map built there from the IR origins (7.3)
 ```
 
-Rule: **every backend consumes the split form only.** The pre-split form exists for optimisation, for bug shapes (8.S4c) and for the verifier. This keeps AS-40's one-transform property [R `async-spec.md` AS-40].
+Rule: **every backend consumes the split form only.** In 8.IR2 the pre-split form exists for the verifier's structure rules and for bug shapes (8.S4c); optimising it is deferred (5.6). This keeps AS-40's one-transform property [R `async-spec.md` AS-40].
 
 ---
 
@@ -137,23 +136,7 @@ pub enum Ty {
 
 ### 3.4 Control flow and terminators
 
-v1 terminators stay: `br`, `br_if`, `switch` (mandatory `default`), `ret`, `trap`. v2 adds two, legal only in the pre-split form:
-
-```rust
-#[non_exhaustive]
-pub enum Terminator {
-    Br(Target), BrIf { cond: ValueId, then: Target, els: Target },
-    Switch { value: ValueId, cases: Vec<(i64, Target)>, default: Target },
-    Ret(Vec<ValueId>), Trap(TrapKind),
-    /// Pre-split form only (section 5.2). Park the task; when woken continue at `resume`, when cancelled while
-    /// parked here continue at `cancel`. `on` lists the handles waited on.
-    Await { site: u32, on: Vec<ValueId>, resume: Target, cancel: Target },
-    /// Pre-split form only: end of a cancellation path.
-    Cancelled,
-}
-```
-
-Both are defined in section 5.2. There is no `unreachable` terminator separate from `trap unreachable`, no `unwind` edge (no exceptions, D-24), no `invoke`.
+v1 terminators stay: `br`, `br_if`, `switch` (mandatory `default`), `ret`, `trap`. v2 adds one, legal only in the pre-split form: `Await`, today's park marker as a terminator (defined in 5.2). There is no `unreachable` terminator separate from `trap unreachable`, no `unwind` edge (no exceptions, D-24), no `invoke`.
 
 ### 3.5 Instructions: what changes
 
@@ -163,7 +146,6 @@ v2 keeps every v1 instruction with its v1 semantics (`ir.md` section 3 table). I
 |---|---|---|---|
 | `refine x {facts}` | `T -> T!{facts}` | No run-time effect. Introduces facts justified by its position (a guard edge), by a constant, or by premises carried in the types of `x` and of the facts' operands (section 6.2); there is no separate premise list. | facts as values (e-SSA, ABCD [L18]) |
 | `assert.fact x {facts}` | `T!{facts} -> ()` | Debug builds only (`#check_facts` module attribute): checks the facts at run time, traps `assert` on failure. Removed by every backend in release builds. | differential fuzzing of the fact machinery |
-| `async.new @f(args)` | `-> ref OxPend_R` | Pre-split form only (5.2): starts the async function `@f` (`#async(R)`) with these arguments and returns its `Pending<R>`. `split_async` replaces it by today's starter code (frame allocation, argument stores, the three closures). | R1-08: callers of an async function need a typed result before the frame exists |
 | `cap.none` | `-> cap I` | Handle 0 of interface `I`, the invalid handle (no run-time effect beyond the constant; erased to `i32.const 0`). The only way to write a `cap` without a source; used for placeholders and dummies where v1 used 0. A `cap.none` that reaches a host call is denied or traps exactly as v1's 0 (after S1's runtime fix, never accepted). | R3-04: every v1 program stays expressible |
 | `cap.forge`, `cap` from integers | — | **do not exist**: no instruction turns an integer or another interface's cap into a `cap` (C-2). Listed so implementers do not add them. | SG-5 |
 
@@ -236,8 +218,8 @@ pub struct VerifyOptions { pub allow_raw_memory: bool, pub level: VerifyLevel, p
 ```
 
 * `Core` = all v1 checks plus the v2 type, capability, fact and async rules.
-* `Ownership` = `Core` plus the static owned-count model (today's `check_func`, moved into `verify.rs` and sharing the effect table), extended to `refine` (a refinement is an alias: it shares its operand's count, as `opt`/`unopt` do today) and `await` (section 5.3).
-* **Producers must emit Ownership-valid IR.** The lowering, every pass and `split_async`. In tests and debug builds every function is verified at `Ownership` level after every pass; in release builds after the last pass for functions a pass changed (SG-3). A function the model cannot explain is now a **compiler bug** with an internal error, not a silent "skip". Transition: during slices S1-S5 the skip stays (as a counted, reported number, PG-4), and S6 makes it an error once poll and cancel functions are expressible (lead decision 2026-12-12 on Q-IR2-3, D-63 criterion, pending owner).
+* `Ownership` = `Core` plus the static owned-count model (today's `check_func`, moved into `verify.rs` and sharing the effect table), extended to `refine` (a refinement is an alias: it shares its operand's count, as `opt`/`unopt` do today).
+* **Producers must emit Ownership-valid IR.** The lowering and every pass, for every function except split-generated `#async_poll` and `__cancel` bodies (5.3). In tests and debug builds every function is verified at `Ownership` level after every pass; in release builds after the last pass for functions a pass changed (SG-3). From S6 a function the model cannot explain is a **compiler bug** with an internal error, not a silent "skip"; until then (S4, S5) the extended checks report only (lead decision 2026-12-12 on Q-IR2-3, D-63 criterion, pending owner). The verifier is a check, not an optimiser policy: the optimiser's decisions stay v1's throughout 8.IR2, so the output stays comparable.
 
 This is the OSSA lesson of Swift SIL: ownership attached to value-operand edges and checked by a verifier catches leaks, double consumes and uses after a consume, per function, on every compilation [L7]. Our count model is more permissive than OSSA (a value may carry a count above 1 after `retain`; OSSA has exactly one consume per owned value), and v2 keeps ours because the lowering and 8.Perf passes are built on it; it is checked with the same rigour.
 
@@ -268,7 +250,7 @@ This is the OSSA lesson of Swift SIL: ownership attached to value-operand edges 
 
 ### 4.2 Liveness
 
-v2 computes liveness on the IR, per function, for the split form (and for the pre-split form when the async split asks, section 5.4).
+v2 computes liveness on the IR, per function, for the split form .
 
 * **Algorithm.** For strict SSA, live-in and live-out sets of all blocks are computed in **at most two passes over the CFG, without iterating to a fixpoint** (Brandner, Boissinot, Darte, Dupont de Dinechin, Rastello [L13]; the published version states it is correct also for irreducible CFGs and about 1.43x faster than the fastest alternative on SPECINT 2000 with bit sets). The shape this spec expects (to be checked against the report's full text by the S3 implementer, because only its abstract and summaries could be read for this spec): a first pass visits the blocks in postorder of the CFG without back edges (successors before predecessors), propagating liveness backwards and collecting partial live sets; a second pass propagates the live-in set of each loop header to the blocks of its loop along the loop-nesting forest. Our verifier already requires strict SSA, and v2 requires reducibility for other reasons (3.3). On-demand queries ("is `v` live at `p`?") use the liveness-checking technique of Boissinot et al. [L46] when a pass needs only a few answers (the async split asks per suspension point).
 * **Block parameters and arguments** follow the standard treatment of phis: a block parameter is defined at the start of its block; a branch argument is a use at the end of the predecessor, on that edge only (it is live-out of the predecessor for that successor, not for the others).
@@ -327,7 +309,6 @@ Values placed `Slot` or `Tee` (a `Tee` value is written by `local.tee` at its fi
 | Client | Slot class | What a slot is |
 |---|---|---|
 | Wasm backend | Wasm value type of `Ty` (`i32`, `i64`, `f32`, `f64`; `cap`, `ptr`, managed refs are `i32` on wasm32, `D-13`) | a Wasm local |
-| `split_async` (section 5.3) | exact `Ty` of the value (two values share a frame field only if their types are equal, so the frame stays an ordinary typed struct the cycle collector can trace) | a frame field |
 | C backend (8.Direct, optional) | C type | a C local (only to bound C compile time on huge functions; gcc and clang allocate registers themselves) |
 
 * **Algorithm: SSA colouring in dominance order.** The interference graph of a strict SSA program is chordal, and colouring the values greedily in an order compatible with dominance (a preorder walk of the dominator tree, instructions in order, block parameters first) uses exactly as many colours per class as the maximum number of simultaneously live values of that class: a post-order walk of the dominance tree gives a perfect elimination order of the SSA interference graph, so colouring in the reverse order (a dominance preorder) is optimal; the paper bounds it as quadratic; here it is `O(n x L)` with `L <= MAX_FRAME_VALUES`, so linear with a bounded factor (PG-8) (Hack, Grund, Goos [L17]). We never spill (a Wasm function has as many locals as it declares; a frame has as many fields as needed), so colouring alone is the allocator: **the frame is exactly the maximum live set per class**, which is never more than F1's hull-based scan of the same values (F1's ranges contain the precise ranges). Determinism: ties broken by the lowest free slot index, slots numbered grouped by class in the fixed class order `i32, i64, f32, f64` (F1's order [R `localalloc.rs`]).
@@ -371,71 +352,62 @@ What this costs: poll and cancel functions fail the RC model and are not optimis
 
 ### 5.2 The pre-split form
 
-An `async` function `f` with source signature `(params) -> R` is, in pre-split form, a **body function** `@f__body(params) -> R` with attribute `#async(R)`. Its body contains **`await` terminators** where today's `@__park` markers are, and **`cancelled` terminators** at the end of explicit cancellation paths. Nobody calls a body function with `call`: every place that starts the async function uses **`async.new @f__body(args) -> ref OxPend_R`** (3.5), which is what makes callers type-check before the frame type exists (review R1-08):
+**Decision (lead, round 12): S6 is a port, not a redesign.** The pre-split form is **today's intermediate form** of the A3 lowering, made a verified IR form: today the lowering emits the body of `@f__poll(%f0: ref AF_f)` "as if `await` did not suspend", with every suspension point a `check -> (ready | park -> check)` loop whose `park` block ends in a call of the marker `@__park(site, awaited..., open scopes...)`, and keeps the per-site data (what is awaited, the open scope types) and the per-body data (cancel function name, frame type, parameter fields, whether the body has defers) in the lowering-private structures `Site` and `AsyncBody` [R `oxiscript-lower/src/async_split.rs`]. In v2:
 
-* a call `f(x)` in source becomes `%p: ref OxPend_R = async.new @f__body(%x)`;
-* an async arrow is a closure whose (synchronous) function contains `async.new @arrow__body(captures..., args...)`;
-* `async main` and `@host async` exports keep today's synchronous wrappers (`build_main` starts the root task, the `@host async` export starts a root task and drains, AS-5), which call `async.new` and then the scheduler imports exactly as today.
-
-`split_async` generates **one starter function per body**, `@f(params) -> ref OxPend_R` (allocate `AF_f`, store the arguments, build the three closures of the `Pending`: today's starter [R `async_fn.rs`]), and rewrites every `async.new @f__body(args)` into `call @f(args)`, so every call site has exactly today's shape (review R2-11).
+* the marker call becomes an **`await` terminator** of the park block, carrying exactly the marker's operands and the `Site` data;
+* the `AsyncBody` data becomes an attribute of the poll function;
+* everything else in the body (frame accesses through `%f0`, the `defers` array on the frame, the starter `@f` and the `Pending` closures that `async_fn.rs` builds) stays exactly as today's lowering emits it.
 
 ```rust
 #[non_exhaustive]
 pub enum Terminator {
     // ... v1 terminators ...
-    /// Park the task. When woken, continue at `resume` (the re-check block, exactly today's loop back to `check`);
-    /// when the task is cancelled while parked here, continue at `cancel`.
-    Await { site: u32, on: Vec<ValueId>, resume: Target, cancel: Target },
-    /// End of a cancellation path: every resource of the task is released, every child cancelled, every open defer run.
-    Cancelled,
+    /// Pre-split form only. Today's `@__park` marker as a terminator: suspension point `site`, waiting on `awaited`
+    /// (one entry per awaited thing, with its operands), with the open scopes `scopes` (innermost first); when woken,
+    /// the task continues at `resume` (today's re-check block).
+    Await { site: u32, awaited: Vec<AwaitedOp>, scopes: Vec<(String, ValueId)>, resume: Target },
 }
+pub enum AwaitedOp {
+    Pend { ty: String, pending: ValueId },            // a `Pending` (cancel through its closure)
+    Task { cell: ValueId },                           // a `Task` cell (its scope cancels it)
+    HostOp { cancel: String, cap: ValueId, op: ValueId }, // a host operation (the interface's `op_cancel`)
+}
+// poll function attribute: #async_body(cancel = @f__cancel, frame = AF_f, params = [p0, ...], defers = true|false)
 ```
 
-* `on` lists the handles the task waits on (the `Pending`, `Task` cell or `OpCell` and its operation id, every arm of a `select`). They are ordinary values; listing them makes "what does this suspension wait for" visible to the verifier (A-4: they must be live at the await) and to bug shapes.
-* **The cancellation path is explicit IR.** Today `f__cancel` is generated by the split from a per-site table held inside the lowering (`AsyncBody`, `Site`, `Awaited` [R `async_split.rs`]), so the cancel code is invisible to every analysis. In v2 the lowering emits, for each `await`, the cancel target block with exactly what today's generated cancel does for that state: cancel the awaited child (`call_closure` of the `Pending`'s `cancel`, the scheduler cancel of a `Task`, the interface's `op_cancel` for a host operation), cancel the children of the open scopes innermost first, run the open `defer`s innermost first, release the owned values that are live, and end in `cancelled`. Because the set of open defers at each site is static (F2 §2: "the number to run at each exit is static"), the cancel path calls them in order, through today's `defers` array, which the pre-split body keeps as an ordinary owned local (`async.run_defers` on it) and the split homes into the frame (5.3). (Round 1 planned a byte-identical "compat" flavour driven by the lowering-private site table; review R2-11 showed that the pre-split IR has no place for that metadata. The cancel code is therefore explicit IR, and the async slice is checked by behaviour, see 11.)
-* **Semantics of `await` for the RC model** (section 5.3): parking runs other tasks, which may do anything a program can do: read and write any shared object and global, resize arrays, allocate, trap, change and observe reference counts, call the host, and drop any reference not owned by this task. So `await` has **all** effects (`Effects::all()`) with every type set (`reads`, `writes`, `clobbers`, `resizes`) set to every type (R3-05). Owned values stay valid; **a borrowed value does not survive an `await`** (A-2), except immortal roots (`str.const`, `null`, `uninit`), which have no count and are rematerialised after the resume (A-2). In a `#async` function **every managed parameter is `own`**: the caller's borrow ends when `async.new` returns the `Pending`, while the body keeps running on later polls, so the starter retains each managed argument and the frame owns it (today's frame already stores "owned params" [R `async_fn.rs` header]); verifier rule A-7. This is the "unprotected borrow" rule of `ir.md` 4 with `await` added to the list of operations that can run arbitrary code; it is what makes the source rule AS-14 checkable on the IR.
-* `cancelled` is a function exit for the balance rule: all owned counts are 0 there.
+These carry the same information as `Site`, `Awaited` and `AsyncBody` today, so the port can produce the same output. Explicit cancel paths, a `cancelled` terminator, typed body functions with `async.new`, and verifying or optimising the async body before the split are **not** part of 8.IR2: they would change the output and belong to the deferred async follow-up (5.6). The semantics of `await` for analyses: parking runs other tasks, which may do anything a program can do, so an `await` has **all** effects (`Effects::all()`, every type set covering every type, R3-05).
 
-### 5.3 The split: `split_async` (IR -> IR, one pass, before every backend)
+### 5.3 The split: a port of `async_split.rs`
 
-Input: a verified pre-split module. Output: a split module with **exactly today's frame layout and today's park/resume behaviour** (A3/F2: frame struct `AF_f` with `state`, the F2 fields, `res`, `defers`, the owned parameters and the homes `h_*`; `@f`, `@f__poll` with `#async_poll`, `@f__cancel`, the three `Pending` closures, the F2 wrappers), and no `await`, `cancelled`, `async.new` or `#async` left (V-ASYNC-1). It runs once, in `oxiscript-ir` (or a small `oxiscript-async` crate), so the Wasm backend, `oxi-native` (it consumes Wasm) and 8.Direct never see suspension (AS-40's reason kept).
+**What it is.** `split_async` is the code of `oxiscript-lower/src/async_split.rs` (dispatch, homing, surrender and re-acquire of counts at parks, `hpre`/`edge` loop entries, generated `__cancel`, `owned_counts_at_parks`) moved into `oxiscript-ir` (or a small `oxiscript-async` crate) as an IR-to-IR pass, reading the `await` terminators and the `#async_body` attribute instead of the marker calls and the lowering-private tables. **The normative behaviour is the existing code**, not a description in this spec. It runs once, before every backend, so the Wasm backend, `oxi-native` and 8.Direct never see suspension (AS-40's reason kept).
 
-**Lead decision (round 11, simplify to converge):** S6 moves today's transform into the IR **without changing what it produces**; the frame-sharing and move-at-resume mode that rounds 1-10 called `slots` is deferred (5.6).
+**Inputs:** a module in pre-split form (5.2) that passes the Core verifier and rules A-1..A-4. **Outputs:** the same module v1's lowering produces: the same frame types, the same `@f__poll` and `@f__cancel` bodies, the same F2 wrappers and thunks, no `await` terminator and no `#async_body` attribute left (V-ASYNC-1).
 
-What the split does, all as `async_split.rs` does today [R `async_split.rs` header, `implementation-a3.md` 2, `implementation-f2.md`]:
+**Gate (S6):** the printed IR of every async program in the corpus is **identical** to v1's (`async_a3_twice.oxir` and the other goldens unchanged, not re-blessed), the linked Wasm is byte-identical, and the existing async leak and differential tests pass unchanged.
 
-1. **Dispatch and resume.** A dispatch block (`switch state`: 0 start, k resume at site k, trapping default, -1 done, -2 cancelled), one `resume_k` per site, each park block stores `state = k` and returns 0; one starter `@f` per body, and every `async.new @f__body(args)` becomes `call @f(args)` (5.2).
-2. **Homing, unchanged.** Every value live into the resume or cancel target of an `await` gets a frame field `h_<value>`, written right after its definition (the field holds a reference of its own: an owned definition moves its count there, a borrowed one is retained first) and loaded at every use; alias classes (`opt`/`unopt`) are homed as one; constants, immortal strings and `uninit` are rematerialised (F2 §3). The static owned counts of the pre-split function at each park are surrendered (`release`) before parking and re-acquired (`retain`) at resume, exactly as today's `owned_counts_at_parks` does.
-3. **Defers, unchanged.** The pre-split body keeps today's defer mechanism as ordinary IR: the `defers` array is an owned local that the body pushes to and pops from, and that the split homes into the frame's `defers` field; the cancel paths call `async.run_defers` on it, as today's generated cancel does.
-4. **Cancel.** `@f__cancel` dispatches on `state` as today (`-1` and `-2` return at once without writing `state`; for state 0 or a site it writes `state = -2` first, then runs that site's cancel path); the cancel code of each site is taken from the explicit cancel target of its `await` (5.2) instead of the lowering-private site table, and must be the code today's generated cancel runs for that state.
-5. **Loops.** `hpre`/`edge` loop entries as today (A3 2.5), so the output stays reducible (V-CFG-3); rule A-8 (no `borrow` header parameter on a loop that contains an `await`) keeps cursor inference away from those headers.
-6. **F2 trampoline** (`poll`/`take`/`cancel` closures, `@async.depth`) generated exactly as today.
-
-**How the split output is verified.** The Ownership verifier is mandatory (from S6) on the pre-split form, where the RC model holds exactly, and on every function except the split-generated `#async_poll` and `__cancel` bodies. Those carry today's homing invariant (each home field owns one count; counts surrendered at a park equal the pre-split owned counts at that `await` and are re-acquired at its resume), which the O-rules do not express; the split asserts it in debug builds, and the async corpus and generator differential (with leak counts under the debug runtime) check it, as today. As today, RC optimisation does not run on split-generated bodies; it runs on the pre-split body, which is why PG-4 is met (5.4). This is the shape the corpus already validates; changing it is the deferred mode of 5.6.
-
-Cost: one pass over the function plus liveness; linear in instructions times awaits.
+**What the verifier checks on async code in 8.IR2:** the pre-split structure (A-1..A-4: `await` only in poll functions with `#async_body`, sites numbered without gaps, operands well typed and dominating, resume targets without block arguments) and Core rules on the split output. The split output's reference counting rests on today's homing invariant (each home field owns one count; counts surrendered at a park equal the static owned counts of the pre-split body there and are re-acquired at resume), which the O-rules do not express; it is checked as today, by the corpus, the async generator differential and the leak counts under the debug runtime. Split-generated poll and cancel bodies are therefore **exempt from the Ownership verifier** and, as today, not RC-optimised (the optimiser's skip decision for them stays v1's).
 
 ### 5.4 What the IR now lets optimisations see
 
-* **RC elision and cursors on async code** (PG-4): the pre-split body is an ordinary function with `await` as one operation of known effects, verified at Ownership level, so the optimiser runs on it (today the poll functions are skipped, because the RC model cannot explain the split shape [R A3 item 7]). The runtime thunks that today fail the model only because they call closures loaded from `Pending` fields (`async.spawn_poll`, `async.root_poll` and their cancel thunks; 14.1) pass through O-4b and are optimised as well. Split-generated poll and cancel bodies stay unoptimised, as today (5.3).
-* **Frame merging** (AS-40's reserved use): when `await f(x)` awaits a known async callee whose `Pending` does not escape, its pre-split body can be inlined into the caller's pre-split body before the split: one frame, no closure calls, no separate allocation. This is the coroutine-elision idea of LLVM (`CoroElide`, and the `coro_elide_safe` ramp without allocation [L19]). Not part of 8.IR2 (an 8.Perf card); v2 is what makes it a local transformation. It interacts with the F2 64-level rule and must keep it.
+* **RC on async code.** The runtime thunks that today fail the RC model only because they call closures loaded from `Pending` fields (`async.spawn_poll`, `async.root_poll` and their cancel thunks; 14.1) pass the Ownership verifier through O-4b. Their optimisation, and verifying and optimising async bodies before the split, would change the output and are deferred with the async follow-up (5.6); in 8.IR2 the optimiser's skip decisions stay v1's.
+* **Frame merging** (AS-40's reserved use): when `await f(x)` awaits a known async callee whose `Pending` does not escape, its body could be inlined into the caller's before the split: one frame, no closure calls, no separate allocation. This is the coroutine-elision idea of LLVM (`CoroElide`, and the `coro_elide_safe` ramp without allocation [L19]). Not part of 8.IR2 (an 8.Perf card); v2 is what makes it a local transformation. It interacts with the F2 64-level rule and must keep it.
 
 ### 5.5 What 8.S4c bug shapes can see
 
-Bug shapes are graph patterns over OxiIR (D-16, 8.S4c [R roadmap]). In the pre-split form, a suspension is a node with effect edges, the cancel path is a set of ordinary blocks, and capability values are typed, so these shapes become direct path queries (each derived from a finding or a known risk):
+Bug shapes are graph patterns over OxiIR (D-16, 8.S4c [R roadmap]). In the pre-split form, a suspension is an `await` terminator with effect edges and capability values are typed, so these shapes become path queries (each derived from a finding or a known risk; the cancel code is visible only after the split, in `__cancel`, until the deferred follow-up makes cancel paths explicit, 5.6):
 
 | Shape | Pattern | Origin |
 |---|---|---|
-| Borrow across suspension | a load-derived borrow used after an `await` without `retain` | AS-14; rejected by the verifier (A-2), so it can never reach a backend |
-| Host operation never released | a `*_begin` host call whose operation id reaches a `ret` or `cancelled` without an `op_cancel` on some path | F2 §4b(a): 32 awaited reads filled the host table because `op_cancel` was missing after the result [R] |
-| Resource not released on cancellation | a capability-derived resource (open file, stream) acquired before an `await` and released on the resume path but not on the `cancel` path | AS-54 |
+| Borrow across suspension | a load-derived borrow used after an `await` without `retain` | AS-14; today homing retains such a value, so the shape reports where that happens |
+| Host operation never released | a `*_begin` host call whose operation id reaches a function exit (or the `__cancel` path for its site) without an `op_cancel` on some path | F2 §4b(a): 32 awaited reads filled the host table because `op_cancel` was missing after the result [R] |
+| Resource not released on cancellation | a capability-derived resource (open file, stream) acquired before an `await` and released on the resume path but not in the `__cancel` code for that site | AS-54 |
 | Check-then-act across a suspension | a field or global read before an `await`, a decision on it, a write to the same location after the `await` (another task may have changed it) | classic atomicity violation; Kahn-network determinism (AS-58) does not cover shared state inside one isolate |
 | Unbounded growth while parked | a collection pushed in a loop whose body awaits, with no bound | memory limit risk (D-52) |
 | Spawn without join | a `spawn` whose `Task` reaches function exit without `await` or `cancel` | D-63 (4): an unconsumed `Task` is an error at source level; the shape re-checks it on the IR |
 
 ### 5.6 Deferred: frame-slot sharing and moves at resume (`slots`)
 
-Rounds 1-10 designed a second split mode: spill at the park and take at the resume (`getfield.take`), one moved count instead of surrender/re-acquire, frame fields shared between values never live at the same `await` (greedy colouring), parameters taken at entry, a static open-defer set instead of the `defers` array. It would make a struct homed across an `await` keep an exact count (in-place copy-on-write after the `await`), shrink frames and remove RC traffic at parks. Review rounds kept finding P1 defects in it (R1-09, R2-07, R3-07, R4-08, R11-01: static counts `c >= 2` across an `await` and inside scopes; R11-02: dominance and counts of reloaded and outer values through `hpre` loops). By the lead's decision it moves to a later stage (8.Perf or an 8.IR2 follow-up), together with the instructions it needs (`getfield.take`, `setfield.swap`) and the goals PG-5 and PG-6, with this gate: a written count argument for every value kind across an `await` (counts above 1, alias classes, parameters, scope objects, caps, loop headers through `hpre`/`edge`), the R11-01 and R11-02 cases and every earlier counterexample as regression tests, Ownership verification of the split output itself (no homing exemption), the async generator differential with leak counts, and an Opus BAD ACTOR round aimed at the split.
+Rounds 1-10 designed a second split mode: spill at the park and take at the resume (`getfield.take`), one moved count instead of surrender/re-acquire, frame fields shared between values never live at the same `await` (greedy colouring), parameters taken at entry, a static open-defer set instead of the `defers` array. It would make a struct homed across an `await` keep an exact count (in-place copy-on-write after the `await`), shrink frames and remove RC traffic at parks. Review rounds kept finding P1 defects in it (R1-09, R2-07, R3-07, R4-08, R11-01: static counts `c >= 2` across an `await` and inside scopes; R11-02: dominance and counts of reloaded and outer values through `hpre` loops). By the lead's decision it moves to a later stage (8.Perf or an 8.IR2 follow-up), together with the instructions it needs (`getfield.take`, `setfield.swap`), the goals PG-4 (optimising async bodies), PG-5 and PG-6, and the pre-split redesign that rounds 1-11 described (typed body functions with `async.new`, explicit cancel paths ending in a `cancelled` terminator, Ownership verification and RC optimisation of the body before the split; round 12 showed that an output-identical port cannot take those inputs), with this gate: a written count argument for every value kind across an `await` (counts above 1, alias classes, parameters, scope objects, caps, loop headers through `hpre`/`edge`), the R11-01 and R11-02 cases and every earlier counterexample as regression tests, Ownership verification of the split output itself (no homing exemption), the async generator differential with leak counts, and an Opus BAD ACTOR round aimed at the split.
 
 ### 5.7 GPU readback is an ordinary host suspension point
 
@@ -625,7 +597,6 @@ The v2 verifier keeps every v1 check (`ir.md` section 5) and its guarantees: it 
 |---|---|
 | V-OP-REFINE | `refine x {facts}`: result type is `Refined(base(ty(x)), facts)` with **only the new facts** (it never copies `x`'s facts; those are premises, checked for availability, R2-01); the base type is unchanged (a `refine` never changes `T?` into `T`; `unopt` does that); only in the split form; justification rules F-1..F-4 |
 | V-OP-ASSERT | `assert.fact x {facts}`: `x` is a refined value carrying at least those facts; only in modules with `#check_facts` |
-| V-OP-ASYNCNEW (P) | `async.new @f(args)`: `@f` exists, has `#async(R)` and declares exactly `R` as its result (`void` for none); argument count and types match `@f`'s parameters; the result type is `ref OxPend_N` for a declared struct whose fields are exactly `{ poll: fn() -> i32, cancel: fn() -> void, take: fn() -> R }` (the lowering numbers these types [R `async_types.rs`], so the verifier checks the shape, not the name). Ownership: managed arguments are **borrowed** by `async.new` (the starter it stands for retains each one into the frame, matching A-7's `own` parameters of the body); the result is owned (count 1). Effects: ALLOC, TRAP (out of memory), RC, WRITE_HEAP on the new frame, `clobbers` empty |
 | V-OP-HOST (changed) | a call of a host import: the first parameter of the import's signature is `cap I` with `I` the import's module; plus the v1 typed-boundary rules (`host::verify_imports`), extended so that an import parameter may be `cap I` (today's parameter check accepts scalars, `str`, `[u8]` and `fn` [R `verify.rs` import parameter kinds], and `Ty::Cap` is not a scalar there). The IDL records and enums that the G2 wave adds for typed isolate failures (`IsolateFailed`) lower through `host::import_sig` to the same flat typed boundary; v2 adds nothing for them beyond `cap` on the first parameter |
 | V-OP-SELECT (changed) | `select c, a, b` accepts two `cap I` operands of the same interface besides scalars (today it accepts scalars only [R `verify.rs` `Select`], and `Ty::Cap` is not a scalar); `null`, `is_null`, `opt`, `unopt` stay managed-only (caps have no nullable form) |
 | V-OP-CAPNONE (new) | `cap.none`: no operands, one result of type `cap I` (with `I` naming a granted interface when verified with interfaces, as V-TYPE-1); no effects |
@@ -643,7 +614,7 @@ The v2 verifier keeps every v1 check (`ir.md` section 5) and its guarantees: it 
 
 | Rule | Check |
 |---|---|
-| O-1 | the static owned-count model of `ir.md` section 4 holds: **every use of a managed value**, including `retain` and non-consuming uses, requires it to be alive: `c >= 1`, or a borrowed function parameter, or protected under O-2/O-4b, or an immortal root (`str.const`, `null`, `uninit`) (R4-02, as `ir.md` 4 states); consuming uses need `c >= 1`; `release` needs `c >= 1`; at every join all incoming counts agree; at `ret` and `cancelled` all counts are 0; trap paths exempt |
+| O-1 | the static owned-count model of `ir.md` section 4 holds: **every use of a managed value**, including `retain` and non-consuming uses, requires it to be alive: `c >= 1`, or a borrowed function parameter, or protected under O-2/O-4b, or an immortal root (`str.const`, `null`, `uninit`) (R4-02, as `ir.md` 4 states); consuming uses need `c >= 1`; `release` needs `c >= 1`; at every join all incoming counts agree; at `ret` all counts are 0; trap paths exempt |
 | O-2 | borrowed values (`getfield`, `array.get`, `global.get`, `borrow` block parameters) that are **not** covered by O-4b are used only while protected: no intervening operation whose **`frees`** set (3.6) can reach the borrowed object's type or that writes the field it was read from, and no `await` (P). `is_unique` and `clone` do not end such a borrow (they free nothing, R6-01/R6-02); they stay barriers for the cursor rule O-3 and for RC elision. `str.const`, `null` and `uninit` are immortal roots without counts and are always protected (`uninit` may still not reach a `borrow` block parameter, O-3) |
 | O-3 | `borrow` block parameter rules 1-3 of `ir.md` 4 (cursors), unchanged, using the **`invalidates_borrow`** predicate of 3.6 (`dangerous` plus `is_unique` on the same type or any `fn`, as in v1) |
 | O-4 | a call operand that the callee only borrows and that the call can clobber (callee summary's `frees` set reaches the operand's type; for a `fn` operand that is `TOP`, i.e. any clobbering callee) must have its own count, unless it is a borrowed function parameter (BA-P2d-01/02 rule). Exception O-4b below |
@@ -655,17 +626,11 @@ The v2 verifier keeps every v1 check (`ir.md` section 5) and its guarantees: it 
 
 | Rule | Check |
 |---|---|
-| A-1 (P) | `await` and `cancelled` appear only in functions with `#async(R)` |
-| A-2 (P, O) | no borrowed value (O-2 or O-4b class, `borrow` block parameters included) is live across an `await`; only owned values, scalars, caps and immortal roots (`str.const`, `null`, `uninit`, which are rematerialised after the resume) may be |
-| A-3 (P) | `await` sites are numbered `1..k` without gaps or duplicates within a function (site 0 is the start state) |
-| A-4 (P) | every managed value in `on` is alive at the `await` in the sense of O-1/O-2/O-4b (owned with `c >= 1`, or protected); a value that is also live across the `await` must be owned (A-2) |
-| A-10 (P) | the `resume` and `cancel` targets of an `await` carry no block arguments (values reach them through liveness; the split adds the block parameters it needs, 5.3 1b), so `X_k` is exactly the live-in sets of the two targets (R3-07) |
-| A-5 (P) | every path from an `await`'s `cancel` target ends in `cancelled` or `trap`, never in `ret`; every path from the function entry or a `resume` target ends in `ret` or `trap` or reaches an `await`, never `cancelled` |
-| A-6 (P, O) | at `cancelled` all owned counts are 0 (O-1 applied to cancel paths) |
-| A-7 (P) | every managed parameter of a `#async` function is `own` |
-| A-8 (P) | no `borrow` block parameter on the header of a loop that contains an `await` (5.3 item 4) |
-| A-9 (P) | an `#async(R)` function is never the callee of `call`, or the target of `closure.new`; it is reached only through `async.new` |
-| V-ASYNC-1 (S) | no `await`, `cancelled`, `async.new` or `#async(R)` attribute remains; `#async_poll` functions have the signature `(ref AF_f) -> i32` |
+| A-1 (P) | `await` appears only in functions with `#async_body(...)`, whose `cancel`, `frame` and `params` name an existing function, struct type and fields |
+| A-2 (P) | `await` sites are numbered `1..k` without gaps or duplicates within a function (site 0 is the start state) |
+| A-3 (P) | every operand of an `await` (`awaited` entries, scope values) is well typed for its kind (`Pend` a `ref` of the named `Pending` type, `Task` a task cell, `HostOp` a `cap` and an `i32` operation id with `cancel` an import of that interface) and dominates the `await` |
+| A-4 (P) | the `resume` target of an `await` carries no block arguments |
+| V-ASYNC-1 (S) | no `await` terminator and no `#async_body` attribute remains; `#async_poll` functions have the signature `(ref AF_f) -> i32` |
 | V-ASYNC-2 (S) | `#uncharged(...)` is preserved metadata, as in v1: names of existing blocks of `#async_poll` functions; nothing in v2 gives it a meaning (7.2) |
 
 ### 8.6 Facts
@@ -705,11 +670,10 @@ Fact       = ("lt"|"le"|"ge"|"gt"|"ne") "(" Operand ")" | "inbounds" "(" Val ")"
 Operand    = Val | INT ;
 Inst       = ... | Result "=" "refine" Val "{" Fact { "," Fact } "}"
                  | "assert.fact" Val "{" Fact { "," Fact } "}"
-                 | Result "=" "async.new" "@"name "(" [ Val { "," Val } ] ")"
                  | Result "=" "cap.none" ;
-Terminator = ... | "await" INT "[" [ Val { "," Val } ] "]" "," "resume" Target "," "cancel" Target
-                 | "cancelled" ;
-Func attrs = ... | "#async(" Ty ")" | "#form(presplit)" ;  (* module attribute #form(presplit|split), default split *)
+Terminator = ... | "await" INT "[" [ Awaited { "," Awaited } ] "]" "scopes" "[" [ Ident Val { "," Ident Val } ] "]" "," "resume" Target ;
+Awaited    = "pend" Ident Val | "task" Val | "hostop" "@"name Val "," Val ;
+Func attrs = ... | "#async_body(" ... ")" | "#form(presplit)" ;  (* module attribute #form(presplit|split), default split *)
 (* #uncharged(label, ...) stays a function attribute, as in v1 output; there are no block attributes *)
 ```
 
@@ -718,7 +682,7 @@ Examples:
 ```text
 export func @main(%log: cap "host:log@1") -> void { ... }
 %i1: i32!{lt(%n), ge(0)} = refine %i {lt(%n), ge(0)}
-await 2 [%pend], resume check2(), cancel cancel2()
+await 2 [pend OxPend_6 %p] scopes [], resume check2()
 ```
 
 ### 9.2 Reading `oxiir 1`
@@ -730,13 +694,13 @@ The v2 parser accepts both headers. An `oxiir 1` file is parsed with the v1 gram
 | Component | Change | Slice |
 |---|---|---|
 | `oxiscript-ir` types, printer, parser, verifier | new variants and rules; `check_func` moves into `verify.rs` (Ownership level); effect table | S1, S4 |
-| `oxiscript-ir::opt` | uses the effect table instead of private lists (`CallGraphDrops` becomes the `frees` part of the call summaries, with the same contents); runs on pre-split and split forms; fact producers in the post-split pipeline (J0/J1 and `NonNull` in S5, J3 and `InBounds` in S7) | S4, S5, S6, S7 |
-| `oxiscript-lower` | types host handles as `cap`; S6: async bodies become `@f__body` with `await`/`cancelled`, explicit cancel paths and `async.new`, keeping today's `defers` array; today's transform moves into `oxiscript-ir` (or `oxiscript-async`) as `split_async`, producing today's frames | S1 (caps), S6 |
+| `oxiscript-ir::opt` | uses the effect table instead of private lists (`CallGraphDrops` becomes the `frees` part of the call summaries, with the same contents); runs on the split form as in v1; fact producers in the post-split pipeline (J0/J1 and `NonNull` in S5, J3 and `InBounds` in S7) | S4, S5, S6, S7 |
+| `oxiscript-lower` | types host handles as `cap`; S6: the park marker becomes the `await` terminator and the `AsyncBody` data the `#async_body` attribute; `async_split.rs` moves into `oxiscript-ir` (or `oxiscript-async`) as `split_async`, with identical output | S1 (caps), S6 |
 | `oxiscript-wasm` | `erase_caps` (S1); `layout::order` moved to the IR, `place_wasm` (S2); `assign_slots` replaces `localalloc.rs` (S3); `refine` erased, checks omitted on facts (S5, S7); IR origins recorded on emitted byte ranges for 8.Direct (S6) | S1, S2, S3, S5, S6, S7 |
 | `oxiscript-runtime` | S1: `HandleTable` never issues handle 0 and rejects it (3.2, R4-01/R5-03); `abi.md` 5 reserves 0; nothing else in the runtime changes | S1 |
 | `meter.rs`, `oxi-native` | unchanged (meter mode `region` only in S8, flag-gated) | S8 |
 | goldens: `oxiscript-ir/tests/programs/*.oxir` | kept as `oxiir 1` files (they test v1 reading) and a second copy upgraded to `oxiir 2` | S1 |
-| goldens: `oxiscript-lower/tests/golden/async_a3_twice.oxir` | unchanged until S6; re-blessed in S6 with the reason "split moved into the IR; same frame fields and park/resume code, value numbering and block order may differ" | S6 |
+| goldens: `oxiscript-lower/tests/golden/async_a3_twice.oxir` | unchanged (S6's gate: identical printed IR) | S6 |
 | goldens: `oxiscript-wasm/tests/golden` | unchanged through S2; re-blessed in S3 with the reason "IR slot assignment: same instructions, local indices renumbered, fewer declared locals"; every changed file checked by the alpha-equivalence normaliser (4.5) | S3 |
 | `fuel_cost_t7.rs::RECORDED` | re-recorded in S3 (only lower numbers allowed, as F1 did [R `frames-f1.md` Fuel]) and S6 (async programs only, lower only) | S3, S6 |
 
@@ -777,7 +741,7 @@ D-65 says "identical results and fuel". This spec reads it as: identical where t
 
 ### 10.4 Mutation tests for the verifier
 
-For each rule of section 8, a test takes a valid module and applies one mutation that must be rejected with that rule's id: drop a `release` (O-1), use a load-derived borrow after an `await` (A-2), move a `refine` to a block with two predecessors (F-2), insert an `array.push` between a bounds `refine` and its use (F-6), forge a `cap` from a constant (C-2), make a cancel path end in `ret` (A-5), give a block parameter the slot of a live value (S-2, via `slotcheck`). The existing v1 mutation tests (`Op::operands_mut` based) keep running.
+For each rule of section 8, a test takes a valid module and applies one mutation that must be rejected with that rule's id: drop a `release` (O-1), renumber two `await` sites to the same number (A-2), move a `refine` to a block with two predecessors (F-2), insert an `array.push` between a bounds `refine` and its use (F-6), forge a `cap` from a constant (C-2), give an `await`'s resume target a block argument (A-4), give a block parameter the slot of a live value (S-2, via `slotcheck`). The existing v1 mutation tests (`Op::operands_mut` based) keep running.
 
 ### 10.5 Translation validation where it is cheap
 
@@ -803,7 +767,7 @@ Each slice is one Gemini task (D-31) with a brief, a Claude review, and a gate t
 | **S3 Liveness and slots** | V-CFG-3 (reducibility, the precondition of the liveness algorithm) with its mutation test; `liveness`, `live_ranges`, `assign_slots`, `slotcheck`; remove `peephole.rs` and `localalloc.rs` from the default path (kept behind `pipeline = V1`); codegen temporaries (`temp32` etc.) become pseudo-values with one-instruction ranges | alpha-equivalence; fuel formula of 10.2 per call and per counter; frames `<=` F1 (PG-3); `slotcheck` clean on corpus and 5000 generated modules; `f1_frames.rs` shapes pass; PG-8 | L |
 | **S4 Effect table and Ownership verifier** | `Effects`, call summaries; `opt` and cursor inference switched to the table; `check_func` moved into `verify` (Ownership level) and extended beyond cursors: V-ATTR-3 (`#final` recomputed) and aliveness (O-1) on every managed operand with the O-2/O-4b rules on every load (O-4b needs V-ATTR-3, so both start here, R10-02), not only on cursor webs as today [R `opt.rs` checks liveness only for borrowed block parameters and tracks borrows only when cursors exist]. **In S4 the new checks report, they do not decide**: the optimiser's skip decision stays v1's predicate, so no function changes its optimisation and the Wasm stays byte-identical; every function that violates only the new checks is listed in the S4 report (expected: only the shape that lowering change L-1 of S6 fixes; the index and derived-`equals` patterns are fixed in the current compiler beforehand; any other entry blocks S6) | byte-identical Wasm (the optimiser decisions must not change: the table must reproduce today's answers; any difference is either a bug in the table or a documented, reviewed fix of an old over-approximation with its own differential; the three barrier predicates must reproduce v1 exactly: `dangerous` (including the cycle-closing `array.push`, `array.pop` and `clone`), `invalidates_borrow` (`dangerous` plus `is_unique` on the same type or any `fn`) and `try_pair` (`dangerous` plus every `is_unique`); call summaries must equal `CallGraphDrops`); every-variant test; effect miscompilation tests; V-ATTR-2 (`#effects` superset) with its mutation test; PG-8 | M |
 | **S5 Facts core** | `refine` (split form only), `fact_operands` accessors and `renumber` over value types; producers in the post-split `opt` for J0/J1 (integer facts, `NonNull`) and J1b; F-rules in the verifier; backends omit `unopt` null tests on `NonNull`; `#check_facts` and `assert.fact` | behaviour differential (10.1) + fuel never higher; mutation tests for every F-rule (a `refine` that would inherit a fact, a refined block parameter fed by a weaker fact, a stale fact id after `renumber`); fact report (count of checks removed); PG-8 | M |
-| **S6 Async in the IR** | lowering: `@f__body` with `await`/`cancelled`, explicit cancel paths (keeping today's `defers` array, homed by the split), `async.new`; `split_async` in the IR crate producing **today's frame layout and park/resume behaviour** (5.3: homing, surrender/re-acquire, `hpre`/`edge`, generated cancel with `state = -2` only after the `-1`/`-2` dispatch, one starter per body, F2 trampoline); the code generator records IR origins on emitted byte ranges (for 8.Direct, 7.3); rules A-1..A-10, V-ASYNC-1 (and V-ASYNC-2 as preserved metadata); O-4b and V-ATTR-3 (report-only since S4) become mandatory with the rest of the Ownership verifier; **lowering change L-1** (below); Ownership verifier mandatory on every function except split-generated poll/cancel bodies (5.3); opt on pre-split async bodies. The v1 async path stays behind `pipeline = V1` for the differential | the S4 report of new-check violations is empty after L-1 (and contains nothing from the index or derived-`equals` patterns, fixed beforehand) (a test lowers the nested and recursive struct writes of `bad_actor_8l.rs`, `bad_actor_8l_robust.rs` and a recursive `struct N { c: N \| null; v: i32 }` with `b.n.c.v = 1`, and verifies them at Ownership level); behaviour differential: v1 against v2 on every async test program and the async generator on wasmi, and on w2c2 within the drain restriction of 10.3, leak counts under the debug runtime; the split's homing invariant asserted in debug builds; fuel never higher per call (baseline: the compiler after the 8.4 wave fixes) except the L-1 pairs, counted and reported; regression test for L-1; PG-4, PG-7 reported; async golden re-blessed with the reason of 9.3; PG-8 on the 300-await shape; IR-origin records cover every byte of every program function body (a test walks them) | L |
+| **S6 Async in the IR** | lowering: the park marker becomes the `await` terminator, `AsyncBody` the `#async_body` attribute (5.2); `split_async`: a port of `async_split.rs` (and of the starter-related parts of `async_fn.rs` it relies on) into the IR crate with **identical output** (5.3); rules A-1..A-4, V-ASYNC-1 (and V-ASYNC-2 as preserved metadata); O-4b and V-ATTR-3 (report-only since S4) become mandatory with the rest of the Ownership verifier, for every function except split-generated poll/cancel bodies; **lowering change L-1** (below); the code generator records IR origins on emitted byte ranges (for 8.Direct, 7.3). The v1 async path stays behind `pipeline = V1` for the differential | **printed IR identical to v1 for every async program of the corpus (goldens such as `async_a3_twice.oxir` unchanged) and byte-identical Wasm**; the existing async leak and differential tests unchanged; the S4 report of new-check violations is empty after L-1 (and contains nothing from the index or derived-`equals` patterns, fixed beforehand), with a test that lowers the nested and recursive struct writes of `bad_actor_8l.rs`, `bad_actor_8l_robust.rs` and a recursive `struct N { c: N \| null; v: i32 }` with `b.n.c.v = 1` and verifies them at Ownership level; fuel identical except the L-1 pairs, counted and reported (baseline: the compiler after the 8.4 wave fixes); PG-8 on the 300-await shape; IR-origin records cover every byte of every program function body (a test walks them) | L |
 | **S7 Bounds facts** | J3 derivation, `InBounds` (arrays and strings) and length snapshots with the per-loop resize check (6.3), F-9 overflow elision; no hoisting, no versioning on the Wasm path (6.5) | behaviour differential, fuel never higher; PG-9 report on AWFY loops and `matmul`; mutation tests: a `push` in the loop, a snapshot taken before a resize, an index refined against another array's length; PG-8 | M |
 | **BAD ACTOR** (Opus, D-65) | attack: wrong facts that pass the verifier, borrows across awaits, cancel paths that leak or double-free, slot clobbering, capability forging, verifier DoS, fuel differences between v1 and v2 | findings fixed, each a regression test | — |
 | **S8 (optional) meter mode `region`** | v3 as a flag-gated meter mode for OxiPerf only; codegen tail-region experiment | measurements only: native overhead `region` vs `segment`, agreement with wasmi per program; numbers go to Q-IR2-1 | S |
@@ -833,11 +797,11 @@ Status of every row below: **lead decision 2026-12-12, D-63 criterion, pending o
 |---|---|---|---|
 | **Q-IR2-1** | Cost table v3 in this wave? D-65 proposes it; D-63 point 3 (same day) says "no cost table v3". | **No v3 in 8.IR2.** Keep D-63 point 3. Measure v3 as an OxiPerf-only meter mode (S8) and decide later with numbers. | A unit defined by our own operator table is explainable in one sentence and stable across interpreter upgrades; a unit defined by wasmi's region structure moves when wasmi changes and charges for code that did not run. Predictability wins (section 7.4). |
 | **Q-IR2-2** | Does "identical fuel" (D-65 gate) allow the F1-style "never higher, difference explained" for the slot-assignment slice and the async optimisation? | **Yes**: byte-identical for representation slices, "never higher with the difference explained" for slices that deliberately improve code, as accepted for F1. | Programmers see fuel only go down, with a recorded reason; the strict check still exists where nothing should change. |
-| **Q-IR2-3** | Make the Ownership verifier mandatory (a function the RC model cannot explain becomes a compiler error instead of being left unoptimised)? | **Yes, from S6.** Until then keep the counted skip. | A compiler that silently skips optimisation for code it does not understand surprises people ("why is my async code slow?"); an internal error found in our own tests is fixed once. |
+| **Q-IR2-3** | Make the Ownership verifier mandatory (a function the RC model cannot explain becomes a compiler error instead of being left unchecked)? | **Yes, from S6**, for every function except split-generated poll/cancel bodies (5.3). Until then the extended checks report only. | An internal error found in our own tests is fixed once; a silent skip hides RC bugs. |
 | **Q-IR2-4** | Capability types in the IR (`cap host:log@1` instead of `i32`)? | **Yes** (S1). | No change for programmers (source code is unchanged); a whole class of host-handle confusion becomes impossible to compile, and bug shapes can follow capabilities. |
 | **Q-IR2-5** | Trap anticipation (moving a bounds trap before a loop)? | **Deferred to 8.Perf** (round 2): two review rounds found it unsound (empty loops, hazards after the access, non-terminating inner loops) and fuel-increasing on one-iteration loops; 6.8 states the gate for bringing it back. | A removed check that cannot fail is easy to explain; a moved trap is not. |
 | **Q-IR2-7** | Extend the opt-level equivalence rule to "opt 1 may reach its own outcome where opt 0 ran out of fuel first"? | **Moot for 8.IR2** (trap anticipation deferred); kept for 8.Perf, lead decision yes recorded, pending owner. | — |
-| **Q-IR2-8** | Accept slightly higher fuel (one retain/release pair per occurrence) for recursive nested struct writes (L-1), so that every function passes the mandatory Ownership verifier from S6 (section 11)? (The derived `equals`/`hash` and index fixes are made in the current compiler before 8.IR2 and are part of its fuel baseline.) | **Yes.** The alternative is to keep an unverified skip for those functions, which reopens the class of silent RC bugs the verifier exists to stop. A precise alias argument that would avoid the pair is an 8.Perf item. | A rare, named construct costs a little more, every function is checked. |
+| **Q-IR2-8** | Accept slightly higher fuel (one retain/release pair per occurrence) for recursive nested struct writes (L-1), so that every function the verifier covers passes it from S6 (section 11)? (The derived `equals`/`hash` and index fixes are made in the current compiler before 8.IR2 and are part of its fuel baseline.) | **Yes.** The alternative is to keep an unverified skip for those functions, which reopens the class of silent RC bugs the verifier exists to stop. A precise alias argument that would avoid the pair is an 8.Perf item. | A rare, named construct costs a little more, every covered function is checked. |
 | **Q-IR2-6** | Affine capabilities (a channel end moved into an isolate cannot be used afterwards, checked in the IR rather than by the host answering Denied)? | **Not now.** Keep the host rule; revisit when 8.4 part 2 adds resources (D-62). | The source checker already enforces moves for `Task`; doubling the rule in the IR adds little until resources (own/borrow handles) exist. |
 
 ### 12.2 Risks
@@ -988,73 +952,19 @@ out1:
 }
 ```
 
-**v2, pre-split form (proposed, slice S6).** One function, the cancellation path explicit, the defer static, no homing:
+**v2, pre-split form (slice S6).** The body is v1's pre-split body of `@main.1__poll(%f0)` (the code above before the split: frame accesses through `%f0`, the `defers` array on the frame, the `select` re-check loop), with one change: the park block's marker call becomes a terminator, and the per-body data an attribute:
 
 ```text
-func @main.1__body(%p0: cap "host:log@1") -> void #async(void) {
-entry0:
-  %v2: ref Cell_log = alloc Cell_log
-  setfield.init Cell_log.v %v2, %p0
-  retain %v2
-  %v3: fn() -> void = closure.new Env_3 @defer.4(%v2)     ; the one open defer: run directly at block end and on cancel
-  %v6: i32 = const 5
-  %v7: ref OxPend_6 = async.new @fetch.5__body(%v6)        ; R1-08: a typed Pending before any frame exists
-  %v8: i32 = const 1
-  %v9: i32 = add %v6, %v8
-  %v10: ref OxPend_6 = async.new @fetch.5__body(%v9)
-  br check1()
-check1:
-  %v11: fn() -> i32 = getfield OxPend_6.poll %v7
-  %v12: i32 = call_closure %v11()                         ; valid without retain: O-4b (%v7 is owned, OxPend_6.poll is #final)
-  %v13: i32 = const 0
-  %v14: bool = ne %v12, %v13
-  br_if %v14, win3(), next5()
-next5:
-  %v15: fn() -> i32 = getfield OxPend_6.poll %v10
-  %v16: i32 = call_closure %v15()
-  %v18: bool = ne %v16, %v13
-  br_if %v18, win4(), park2()
+func @main.1__poll(%f0: ref AF_main_1) -> i32 #async_body(cancel = @main.1__cancel, frame = AF_main_1, params = [p0], defers = true) {
+  ...
 park2:
-  await 1 [%v7, %v10], resume check1(), cancel cancel1()
-win3:
-  %v24: fn() -> i32 = getfield OxPend_6.take %v7
-  %v25: i32 = call_closure %v24()
-  %v26: fn() -> void = getfield OxPend_6.cancel %v10
-  call_closure %v26()                                     ; the loser is cancelled before the arm body (AS-50)
-  release %v7
-  release %v10
-  %h: cap "host:log@1" = getfield Cell_log.v %v2          ; the handle is read from the cell, as in v1 (review R2-07:
-  ... (format and log.write through %h)                   ; %p0 itself is dead after entry0)
-  br join6()
-win4:
-  ... (symmetric)
-join6:
-  call_closure %v3()                                      ; block end: the defer
-  release %v3
-  release %v2
-  ret
-cancel1:                                                  ; reached only if the task is cancelled while parked at site 1
-  %c7: fn() -> void = getfield OxPend_6.cancel %v7
-  call_closure %c7()
-  %c10: fn() -> void = getfield OxPend_6.cancel %v10
-  call_closure %c10()
-  release %v7
-  release %v10
-  call_closure %v3()                                      ; open defers, innermost first
-  release %v3
-  release %v2
-  cancelled
+  ... (as v1's park block before the split: waker registration)
+  await 1 [pend OxPend_6 %v7, pend OxPend_6 %v10] scopes [], resume check1()
+  ...
 }
 ```
 
-What the IR now says, and what the verifier and the optimiser can do with it:
-
-* `await 1` has effects `SUSPEND | CALL | DROP | ...` (5.2); `%v2`, `%v3`, `%v7`, `%v10` are owned and live across it, which is legal (A-2); a load-derived borrow live across it would be rejected.
-* The ownership verifier checks both exits: at `ret` and at `cancelled` every count is 0 (O-1, A-6). A missing `release %v10` on the cancel path, which today would be a leak only the debug runtime might catch, is a compile-time error.
-* The bug shape "host operation never released" (5.5) runs over `cancel1` like over any other path.
-* The effect table knows `oxi_sched_cur_id`/`cur_gen` read scheduler state only; whether the four unused queries in v1's `park2` can be removed is a question for S6's review (they are calls into runtime support, so their effect entry must be written down first; nothing here assumes it).
-
-**v2, split form (slice S6):** the same frame and the same poll and cancel code as v1 above (homes `h_v2`, `h_v7`, `h_v10`, the `defers` array, surrender and re-acquire at `park2`/`resume1`), produced by `split_async` from the pre-split body, which is what RC optimisation and the verifier work on. The frame-sharing, move-at-resume form that earlier drafts showed here is deferred (5.6).
+**v2, split form (slice S6):** identical to v1's output printed above (homes `h_v2`, `h_v7`, `h_v10`, the `defers` array, surrender and re-acquire at `park2`/`resume1`, the generated `__cancel`), because `split_async` is a port of the same code (5.3). What changes for analyses: the suspension point is an `await` with all effects and typed operands (A-3), visible to bug shapes before the split; the runtime thunks (`async.spawn_poll` and the others) pass the Ownership verifier through O-4b. Optimising the body before the split, explicit cancel paths and smaller frames are the deferred follow-up (5.6).
 
 ### 14.2 A loop over two arrays
 
