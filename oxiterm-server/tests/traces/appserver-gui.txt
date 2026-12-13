@@ -856,8 +856,8 @@ display_list:
   Fill n44 (35.00,40.00 44.00x1.00) r=0.00 fg=#94a3b8 bg=#080f1a
   Text n44 @(35.00,40.00) clip=(35.00,40.00 44.00x1.00) fg=#94a3b8 bg=#080f1a mods= "Resize terminal window < 800px width"
   Fill n45 (0.00,43.00 80.00x1.00) r=0.00 fg=c15 bg=#0f172a
-  Fill n46 (2.00,43.00 41.00x1.00) r=0.00 fg=#475569 bg=#0f172a
-  Text n46 @(2.00,43.00) clip=(2.00,43.00 41.00x1.00) fg=#475569 bg=#0f172a mods= "[Tab] Select Demo [Enter] Open Live Demo"
+  Fill n46 (2.00,43.00 40.00x1.00) r=0.00 fg=#475569 bg=#0f172a
+  Text n46 @(2.00,43.00) clip=(2.00,43.00 40.00x1.00) fg=#475569 bg=#0f172a mods= "[Tab] Select Demo [Enter] Open Live Demo"
   CellGrid (62.00,1.00 1.00x1.00) cells=1
     |>|
   CellGrid (77.00,1.00 1.00x1.00) cells=1
@@ -903,7 +903,7 @@ aria:
           text (1.00,40.00 34.00x1.00) id=43 label="10. Auto Mobile View (_mobile)"
           text (35.00,40.00 44.00x1.00) id=44 label="Resize terminal window < 800px width"
       group (0.00,43.00 80.00x1.00) id=45 label=""
-        text (2.00,43.00 41.00x1.00) id=46 label="[Tab] Select Demo  [Enter] Open Live Demo"
+        text (2.00,43.00 40.00x1.00) id=46 label="[Tab] Select Demo  [Enter] Open Live Demo"
 ##### step 8: navigate outside the app dir is refused
 page: features.thtml
 notices:

@@ -71,7 +71,7 @@ pub(crate) fn build_display_list(
     layout: &LayoutResult,
     colors: &ResolvedColors,
     fonts: &ResolvedFonts,
-    start: (i32, i32),
+    start: (f32, f32),
     offset: (u16, u16),
     mode: RenderMode,
     static_draggable: bool,
@@ -104,8 +104,8 @@ pub(crate) fn build_display_list(
 }
 
 /// The clip a node is painted under, in screen units (the same origin as the node's own rect).
-fn abs_clip(c: &crate::layout::types::Rect, start: (i32, i32), mode: RenderMode) -> RectF {
-    let (x, y) = (start.0 as f32 + c.x, start.1 as f32 + c.y);
+fn abs_clip(c: &crate::layout::types::Rect, start: (f32, f32), mode: RenderMode) -> RectF {
+    let (x, y) = (start.0 + c.x, start.1 + c.y);
     match mode {
         RenderMode::Tui => RectF::new(x.round(), y.round(), c.width.round().max(0.0), c.height.round().max(0.0)),
         RenderMode::Gui => RectF::new(x, y, c.width.max(0.0), c.height.max(0.0)),
@@ -174,7 +174,7 @@ const BAR_TRACK: AnsiColor = AnsiColor::Color256(236);
 const BAR_THUMB: AnsiColor = AnsiColor::Color256(245);
 
 /// The track and the thumb of one box's scrollbar, in its gutter column.
-fn emit_scrollbar(list: &mut DisplayList, b: &crate::layout::types::ScrollBoxInfo, start: (i32, i32), mode: RenderMode) {
+fn emit_scrollbar(list: &mut DisplayList, b: &crate::layout::types::ScrollBoxInfo, start: (f32, f32), mode: RenderMode) {
     let track = abs_clip(&b.bar, start, mode);
     if track.w <= 0.0 || track.h <= 0.0 {
         return;
@@ -201,7 +201,7 @@ fn walk(
     colors: &ResolvedColors,
     fonts: &ResolvedFonts,
     node_id: NodeId,
-    start: (i32, i32),
+    start: (f32, f32),
     offset: (u16, u16),
     mode: RenderMode,
     static_draggable: bool,
@@ -222,7 +222,7 @@ fn emit_node(
     layout: &LayoutResult,
     fonts: &ResolvedFonts,
     node_id: NodeId,
-    start: (i32, i32),
+    start: (f32, f32),
     offset: (u16, u16),
     mode: RenderMode,
     static_draggable: bool,
@@ -232,19 +232,19 @@ fn emit_node(
     let Some(node) = doc.arena.get(node_id) else { return };
     let rect = layout.nodes.get(&node_id).copied().unwrap_or_default();
     let fixed = node.style.position == Position::Fixed && !(static_draggable && node.attrs.draggable.unwrap_or(false));
-    let (origin_x, origin_y) = if fixed { (offset.0 as i32, offset.1 as i32) } else { start };
+    let (origin_x, origin_y) = if fixed { (f32::from(offset.0), f32::from(offset.1)) } else { start };
     // TUI: layout rects snap to whole cells with the shared rule. GUI: fractional as laid out.
     let (abs_x, abs_y, rw, rh) = match mode {
         // The position is signed: content scrolled up inside a box lies above its origin.
         RenderMode::Tui => (
-            (origin_x + rect.x.round().clamp(-1.0e6, 1.0e6) as i32) as f32,
-            (origin_y + rect.y.round().clamp(-1.0e6, 1.0e6) as i32) as f32,
+            (origin_x.round().clamp(-1.0e6, 1.0e6) as i32 + rect.x.round().clamp(-1.0e6, 1.0e6) as i32) as f32,
+            (origin_y.round().clamp(-1.0e6, 1.0e6) as i32 + rect.y.round().clamp(-1.0e6, 1.0e6) as i32) as f32,
             to_cells(rect.width) as f32,
             to_cells(rect.height) as f32,
         ),
         RenderMode::Gui => (
-            origin_x as f32 + rect.x,
-            origin_y as f32 + rect.y,
+            origin_x + rect.x,
+            origin_y + rect.y,
             rect.width.max(0.0),
             rect.height.max(0.0),
         ),
@@ -613,7 +613,7 @@ mod tests {
         let layout = LayoutEngine::with_mode(mode).compute(&mut doc, 21, 0, None).unwrap();
         let colors = precompute_inherited_colors(&doc);
         let fonts = crate::font::resolve_fonts(&doc, mode);
-        build_display_list(&doc, &layout, &colors, &fonts, (0, 0), (0, 0), mode, false)
+        build_display_list(&doc, &layout, &colors, &fonts, (0.0, 0.0), (0, 0), mode, false)
     }
 
     #[test]

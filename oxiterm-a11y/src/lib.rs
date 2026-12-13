@@ -165,7 +165,7 @@ fn aria_node(
     doc: &THTMLDocument,
     layout: &oxiterm_renderer::LayoutResult,
     n: &A11yNode,
-    start: (i32, i32),
+    start: (f32, f32),
     fixed_origin: (u16, u16),
     keep_empty: bool,
 ) -> Option<AriaNode> {
@@ -183,7 +183,7 @@ fn aria_node(
     };
     let node = doc.arena.get(n.id)?;
     let fixed = node.style.position == oxiterm_proto::style::Position::Fixed;
-    let (ox, oy) = if fixed { (fixed_origin.0 as i32, fixed_origin.1 as i32) } else { start };
+    let (ox, oy) = if fixed { (f32::from(fixed_origin.0), f32::from(fixed_origin.1)) } else { start };
 
     let is_password = node.tag == NodeTag::Input && node.attrs.input_type.as_deref() == Some("password");
     // Anything with an event-htmx action is clickable, whatever its tag (e.g. a <box> or
@@ -244,8 +244,8 @@ fn aria_node(
         role,
         label,
         value,
-        x: round2(ox as f32 + rect.x),
-        y: round2(oy as f32 + rect.y),
+        x: round2(ox + rect.x),
+        y: round2(oy + rect.y),
         w: round2(rect.width.max(0.0)),
         h: round2(rect.height.max(0.0)),
         children,
@@ -261,6 +261,16 @@ pub fn build_aria_tree(
     doc: &THTMLDocument,
     layout: &oxiterm_renderer::LayoutResult,
     start: (i32, i32),
+    fixed_origin: (u16, u16),
+) -> Vec<AriaNode> {
+    build_aria_tree_subcell(doc, layout, (start.0 as f32, start.1 as f32), fixed_origin)
+}
+
+/// [`build_aria_tree`] with a fractional `start` origin (sub-cell GUI scroll).
+pub fn build_aria_tree_subcell(
+    doc: &THTMLDocument,
+    layout: &oxiterm_renderer::LayoutResult,
+    start: (f32, f32),
     fixed_origin: (u16, u16),
 ) -> Vec<AriaNode> {
     build_a11y_tree(doc)
@@ -285,7 +295,18 @@ pub fn build_aria_json(
     start: (i32, i32),
     fixed_origin: (u16, u16),
 ) -> String {
-    let nodes = build_aria_tree(doc, layout, start, fixed_origin);
+    build_aria_json_subcell(doc, layout, focus, (start.0 as f32, start.1 as f32), fixed_origin)
+}
+
+/// [`build_aria_json`] with a fractional `start` origin (sub-cell GUI scroll).
+pub fn build_aria_json_subcell(
+    doc: &THTMLDocument,
+    layout: &oxiterm_renderer::LayoutResult,
+    focus: Option<NodeId>,
+    start: (f32, f32),
+    fixed_origin: (u16, u16),
+) -> String {
+    let nodes = build_aria_tree_subcell(doc, layout, start, fixed_origin);
     let focus = focus.map(|f| f.0 as u32).filter(|f| contains_id(&nodes, *f));
     serde_json::to_string(&AriaDoc { v: ARIA_MIRROR_VERSION, focus, nodes: &nodes }).unwrap_or_default()
 }
@@ -322,16 +343,28 @@ impl AriaCache {
         start: (i32, i32),
         fixed_origin: (u16, u16),
     ) -> &str {
+        self.json_subcell(doc, layout, focus, (start.0 as f32, start.1 as f32), fixed_origin)
+    }
+
+    /// Same result as [`build_aria_json_subcell`] with the same arguments.
+    pub fn json_subcell(
+        &mut self,
+        doc: &THTMLDocument,
+        layout: &oxiterm_renderer::LayoutResult,
+        focus: Option<NodeId>,
+        start: (f32, f32),
+        fixed_origin: (u16, u16),
+    ) -> &str {
         Self::encode_key(&mut self.scratch, doc, layout, focus, start, fixed_origin);
         if self.json.is_some() && self.scratch == self.key {
             #[cfg(debug_assertions)]
             assert_eq!(
                 self.json.as_deref(),
-                Some(build_aria_json(doc, layout, focus, start, fixed_origin).as_str()),
+                Some(build_aria_json_subcell(doc, layout, focus, start, fixed_origin).as_str()),
                 "ARIA cache hit differs from a fresh build: the key misses an input"
             );
         } else {
-            self.json = Some(build_aria_json(doc, layout, focus, start, fixed_origin));
+            self.json = Some(build_aria_json_subcell(doc, layout, focus, start, fixed_origin));
             self.builds += 1;
             std::mem::swap(&mut self.key, &mut self.scratch);
         }
@@ -359,14 +392,15 @@ impl AriaCache {
         doc: &THTMLDocument,
         layout: &oxiterm_renderer::LayoutResult,
         focus: Option<NodeId>,
-        start: (i32, i32),
+        start: (f32, f32),
         fixed_origin: (u16, u16),
     ) {
+        let norm = |v: f32| if v == 0.0 { 0.0 } else { v };
         out.clear();
         out.extend_from_slice(&focus.map_or(u32::MAX, |f| f.0 as u32).to_le_bytes());
         out.push(focus.is_some() as u8);
-        out.extend_from_slice(&start.0.to_le_bytes());
-        out.extend_from_slice(&start.1.to_le_bytes());
+        out.extend_from_slice(&norm(start.0).to_bits().to_le_bytes());
+        out.extend_from_slice(&norm(start.1).to_bits().to_le_bytes());
         out.extend_from_slice(&fixed_origin.0.to_le_bytes());
         out.extend_from_slice(&fixed_origin.1.to_le_bytes());
         // Same traversal as `build_a11y_tree`: from the root through `children`, in order,

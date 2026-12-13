@@ -113,8 +113,8 @@ pub struct LayoutResult {
     pub nodes: HashMap<NodeId, Rect>,
     /// Sorted list of node IDs determining drawing and hit-testing order (bottom-most to top-most).
     pub paint_order: Vec<NodeId>,
-    /// The total height of the scrollable content, in whole cells (scroll is still cell-based).
-    pub total_height: u16,
+    /// The total height of the scrollable content, in cells (fractional in GUI mode; whole cells in TUI mode).
+    pub total_height: f32,
     /// Shaped layouts of the text leaves and buttons whose font is not the root default (GUI
     /// mode only; empty otherwise, and for every mono page). The display-list builder paints
     /// these nodes from the stored layout and never shapes again (Phase 6.4).
@@ -146,7 +146,11 @@ impl LayoutResult {
         } else {
             0
         };
-        let oy = if view_h > self.total_height { (view_h - self.total_height) / 2 } else { 0 };
+        let oy = if self.total_height.is_finite() && f32::from(view_h) > self.total_height {
+            ((f32::from(view_h) - self.total_height.max(0.0)) / 2.0) as u16
+        } else {
+            0
+        };
         (ox, oy)
     }
 }

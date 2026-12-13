@@ -175,7 +175,7 @@ fn article_end_to_end_with_images_and_navigate() {
         let mut engine = LayoutEngine::new();
         engine.set_viewport_rows(24);
         let layout = engine.compute(&mut doc, 80, 0, None).unwrap();
-        let rows = layout.total_height.max(24);
+        let rows = (layout.total_height.ceil().max(0.0) as u16).max(24);
         let mut profile = TerminalProfile::default();
         profile.is_web = true;
         let mut buf = CellBuffer::new(80, rows);

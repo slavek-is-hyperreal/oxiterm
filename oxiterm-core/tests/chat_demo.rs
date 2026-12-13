@@ -697,7 +697,7 @@ fn a_long_streamed_answer_stays_at_the_bottom_and_the_whole_text_is_reachable() 
         }
     }
     // The page never scrolled; the input bar is still on its rows.
-    assert_eq!(r.el.scroll_offset, 0);
+    assert_eq!(r.el.scroll_offset, 0.0);
     assert!(r.rows()[22].contains("Send"), "{:?}", r.rows());
     // The bar and the header are intact (the box does not paint over them).
     assert!(r.rows()[1].contains("AI Chat"));
@@ -766,5 +766,5 @@ fn the_mobile_page_scrolls_too() {
     let rows = r.rows();
     assert!(rows[6..17].iter().any(|l| l.contains("line 59")), "{rows:?}");
     assert!(rows[22].contains("Send"), "{rows:?}");
-    assert_eq!(r.el.scroll_offset, 0);
+    assert_eq!(r.el.scroll_offset, 0.0);
 }
