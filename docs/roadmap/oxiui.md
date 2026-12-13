@@ -137,7 +137,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | 5.3 | done | 2026-12-01, f0025f6 | Native window, thin-client mode |
 | 5.4 | done | 2026-12-01, f0025f6 | Native input and HiDPI |
 | 5.5 | todo | — | Native local mode |
-| 5.6 | todo | — | `Path` via lyon, images as textures |
+| 5.6 | done | 2026-12-13, 7f3f77f | `Path` via lyon, images as textures |
 | 5.7 | todo | — | AccessKit and Raspberry Pi 4/5 run |
 | U.Hover | done | 2026-11-29, 1dc6529 | Hover, sub-cell drag, pointer caret |
 | U.WebGPU | todo, measure first | — | Browser performance and GPU painter |
@@ -159,10 +159,10 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Term | todo | — | Terminal fidelity decisions |
 | U.A11y | idea, owner to decide | — | Accessibility beyond the web mirror |
 | U.Media | todo | — | 7.6 leftovers |
-| U.Stream | todo | — | One frame pipe: video, cameras, server-rendered scenes |
+| U.Stream | in-progress (part 1 merged: protocol, video file to the browser canvas; cameras, scenes, native and terminal sinks, `host:media@1` open) | 2026-12-13, f406026 | One frame pipe: video, cameras, server-rendered scenes |
 | U.Polyglot | todo | — | OxiUI for every language |
 | U.Mode | todo | — | GUI as the browser default |
-| U.Text | todo | — | Proportional text follow-ups |
+| U.Text | in-progress (sub-cell scroll, mono wrap measure, focus-ring row and styled font files merged; shaper and renderers do not use the styled faces yet) | 2026-12-13, 6bce1f9 | Proportional text follow-ups |
 | U.Scroll | done | 2026-12-01, d82883a | Box scrolling and bottom anchor |
 | U.Apps | idea | — | App Server and apps |
 | U.ChatDemo | in-progress (BYOK Gemini chat demo and scroll boxes merged 2026-12-01, d82883a; phone, SSH and BAD ACTOR gate items open) | 2026-12-01, d82883a | AI chat demo |
@@ -208,7 +208,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 #### 5.6 `Path` via lyon, images as textures
 - Scope: `Path` items in `GpuSink` (CPU sink `oxiterm-fb` already draws paths; parity gap today), images and video frames as textures; resolves the "media overlay above z-index windows" limit for GUI mode where possible; glyphs above 512 px (accepted skip, 5.2 B-09) documented.
 - Gate: new PNG goldens; CPU/GPU differential within the 5.2 tolerance.
-- Depends: 5.2. Status: todo. Sources: R2-29,149,150,153; R1-105,45.
+- Depends: 5.2. Status: done, merged 2026-12-13 (7f3f77f) with its BAD ACTOR fixes BA-56-01/02/06 ([notes](../stages/5.6/implementation.md)): `Path` and images/video frames as textures in `GpuSink`, exact z-order with other items. Sources: R2-29,149,150,153; R1-105,45.
 
 <a id="s-5-7"></a>
 #### 5.7 AccessKit and Raspberry Pi 4/5 run
@@ -367,7 +367,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Pixel-surface model ([O-29](#o-29)): the OxiScript canvas becomes a source of this pipe (its frames as Stream Media Packets, same backpressure and codec negotiation), and the node, fallback chain and limits are shared by canvas, video, cameras and scenes.
 - Protocol: the generic Stream Media Packet of [O-26](#o-26) (`docs/stages/U.Stream/protocol-draft.md`); video is its first kind, game state and other data later through `host:stream@1`.
 - Gate: same source shown identically (within a tolerance) in browser cell/GUI/local, native window and terminal; a window with `z-index` correctly covers a stream; 30 fps 720p JPEG to two viewers costs one encode; slow-client backpressure test (no unbounded memory); camera never reachable without operator config (BAD ACTOR, Opus); ESP32 thin client shows a JPEG stream at 800x480 when the board arrives ([U.Screens](#s-u-screens)).
-- Depends: U.Media (sandboxing of decoders), 5.6 for native textures. Before Phase 9 (T1 of `<scene>` becomes a source of this pipe). Status: todo. Sources: owner 2026-12-01; `docs/iot-screens.md` section 4.1; Phase 9 draft (O-9, O-10).
+- Depends: U.Media (sandboxing of decoders), 5.6 for native textures. Before Phase 9 (T1 of `<scene>` becomes a source of this pipe). Status: in-progress. Part 1 merged 2026-12-13 (f406026, [notes](../stages/U.Stream/implementation-part1.md), BAD ACTOR BA-US1-01..14 fixed): Stream Media Packet protocol `0x40`-`0x44`, one shared `ffmpeg` + JPEG producer per (file, size, fps), the browser draws video frames into the canvas in layer order. Open: cameras, server-rendered scenes, canvas as a source, native window and terminal sinks, H.264, `video/tiles`, `host:media@1`. Sources: owner 2026-12-01; `docs/iot-screens.md` section 4.1; Phase 9 draft (O-9, O-10).
 
 <a id="s-u-polyglot"></a>
 #### U.Polyglot OxiUI for every language (owner 2026-12-01)
@@ -379,7 +379,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 <a id="s-u-text"></a>
 #### U.Text Proportional text follow-ups
 - Scope: real bold and italic faces (only Regular bundled), lazy font fetch for WASM (fonts embedded, +0.82 MB raw), proportional inputs/caret/predictive echo/focus ring/scroll indicator (still mono CellGrid overlays), sub-cell scroll (`LayoutResult.total_height` is u16), `wrap: word` mono measure on uncollapsed text, focus-ring row off-by-one on fractional layouts ("Not reproduced", note at oxi-ui-plan-history.md:551), determinism on a real browser engine (checked on WASI only) and DPR 2 in a real browser, showcase engine observations (GUI box background outside rounded border, diagram header cut, cell-mode stray dots above diagram labels, wheel scrolls 4 lines per event, generic code blocks cut with `~`), focus-ring audit of hidden `bind-show` controls. Visual check of every sans page under `?gui=1` is the owner's.
-- Gate: per item; goldens re-blessed by the lead. Depends: 5.4 for caret. Status: todo. Sources: R2-34,35,36,37,38,39,140,141; R4-33.
+- Gate: per item; goldens re-blessed by the lead. Depends: 5.4 for caret. Status: in-progress. Merged 2026-12-13 (6bce1f9, [notes](../stages/U.Text/implementation.md)): sub-cell scroll in GUI mode, mono `wrap: word` measure, focus-ring row, bundled bold/italic font files. Open: the shaper and the renderers still use synthetic bold/italic, lazy font fetch, proportional inputs and caret, real-browser determinism and DPR 2, showcase observations. Sources: R2-34,35,36,37,38,39,140,141; R4-33.
 
 <a id="s-u-scroll"></a>
 #### U.Scroll Box scrolling and bottom anchor (owner 2026-11-27)

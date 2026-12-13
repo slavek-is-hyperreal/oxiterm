@@ -402,13 +402,13 @@ function pipelineSvg(lang) {
   const edge = (id, d, kind, ends) => '<path class="dg-edge dg-' + kind + '" d="' + d + '"' + (ends.includes('s') ? ' marker-start="url(#' + id + kind + ')"' : '') + (ends.includes('e') ? ' marker-end="url(#' + id + kind + ')"' : '') + '/>';
   const mk = (id, kind) => '<marker id="' + id + kind + '" class="dg-mk-' + kind + '" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker>';
   const open = (id, cls, vb) => '<svg class="dg ' + cls + '" viewBox="' + vb + '" role="img" aria-labelledby="' + id + '-t ' + id + '-d" xmlns="http://www.w3.org/2000/svg" focusable="false"><title id="' + id + '-t">' + esc(P('title')) + '</title><desc id="' + id + '-d">' + esc(P('desc')) + '</desc><defs>' + mk(id, 'pat') + mk(id, 'act') + '</defs>';
-  const SINKS = [['ssh', 'done'], ['web', 'done'], ['local', 'done'], ['fb', 'partial'], ['gpu', 'done'], ['sr', 'done'], ['future', 'planned']];
+  const SINKS = [['ssh', 'done'], ['web', 'done'], ['local', 'done'], ['fb', 'done'], ['gpu', 'done'], ['sr', 'done'], ['future', 'planned']];
   const cls = (st) => (st === 'planned' ? 'dg-plan' : st === 'partial' ? 'dg-part' : 'dg-pat');
   const tag = (x, y, st, anchor) => '<text class="dg-tag dg-tag-' + st + '" text-anchor="' + anchor + '" x="' + x + '" y="' + y + '">' + esc((st === 'planned' ? '○ ' : st === 'partial' ? '◑ ' : '● ') + P('status.' + st)) + '</text>';
 
   // ---------------- wide
   const W = 'dgw';
-  const INTERACTIVE = [0, 1, 2, 5]; // sinks with an input path back to the core (SSH, browser x2, ARIA mirror clicks)
+  const INTERACTIVE = [0, 1, 2, 3, 5]; // sinks with an input path back to the core (SSH, browser x2, OxiDE evdev, ARIA mirror clicks)
   let w = open(W, 'dg-wide', '0 0 1030 600');
   w += box(8, 190, 140, 90, 'dg-pat') + lines(78, 228, P('src.t'), 'dg-t', 16, 'middle') + lines(78, 250, P('src.s'), 'dg-s', 15, 'middle');
   w += box(196, 30, 190, 420, 'dg-pat dg-core') + lines(291, 54, P('core.t'), 'dg-t', 16, 'middle') + lines(291, 72, P('core.s'), 'dg-s', 14, 'middle');

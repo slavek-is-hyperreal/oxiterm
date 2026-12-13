@@ -245,10 +245,10 @@
           {
             "t": "ol",
             "items": [
-              "Piszesz stronę w THTML (pudełka, tekst, przyciski, pola) i stylizujesz ją w TCSS (kolory, ramki, układ flex, w całych komórkach znakowych).",
-              "Rdzeń ją analizuje, przechowuje stan, układa i tworzy listę rysowania: wypełnienia, ramki, ścieżki i ustawione ciągi glifów.",
-              "Odbiornik rysuje listę. Odbiornik terminalowy zamienia ją na komórki i sekwencje sterujące przez SSH, przeglądarka maluje ją na płótnie (serwer wysyła różnice komórek lub listę; tryb lokalny uruchamia rdzeń w stronie), odbiornik programowy rysuje do framebuffera lub PNG, odbiornik GPU do PNG, a czytnik ekranu dostaje drzewo tekstowe (`--a11y`) lub lustro ARIA.",
-              "Kliknięcia i klawisze wracają jako zdarzenia. Rdzeń wykonuje akcje wbudowane (`inc:count`, `toggle:open`, `set:tab=a`) na własnym stanie i ładuje strony (`page.thtml`); akcje trafiają też do Twojego serwera aplikacji przez HTTP, który może odpowiedzieć łatkami stanu."
+              "Piszesz stronę w THTML (pudełka, tekst, przyciski, pola) i stylizujesz ją w TCSS (kolory, ramki, układ flex, w całych komórkach znakowych; tryb GUI przewija też o ułamki komórki i, gdy poprosisz o `font-family`, może użyć tekstu proporcjonalnego).",
+              "Rdzeń ją analizuje, przechowuje stan, układa i tworzy listę rysowania: wypełnienia, ramki, ścieżki i ustawione ciągi glifów. Strona może też zawierać mały program w OxiScript (własnym, typowanym języku projektu, w `<script lang=\"oxs\">`), który działa w tym kroku stanu i zdarzeń.",
+              "Odbiornik rysuje listę. Odbiornik terminalowy zamienia ją na komórki i sekwencje sterujące przez SSH, przeglądarka maluje ją na płótnie (serwer wysyła różnice komórek lub listę, a wideo jako klatki JPEG rysowane w kolejności warstw; tryb lokalny uruchamia rdzeń w stronie), odbiornik programowy rysuje do PNG lub, w programie `oxide`, do framebuffera konsoli Linuksa, odbiornik GPU rysuje tekst, ścieżki i obrazy do PNG lub do okna natywnego, a czytnik ekranu dostaje drzewo tekstowe (`--a11y`) lub lustro ARIA.",
+              "Kliknięcia i klawisze wracają jako zdarzenia. Rdzeń wykonuje akcje wbudowane (`inc:count`, `toggle:open`, `set:tab=a`) na własnym stanie, skrypt strony może na nie reagować, a rdzeń ładuje strony (`page.thtml`); akcje trafiają też do Twojego serwera aplikacji przez HTTP, który może odpowiedzieć łatkami stanu."
             ]
           },
           {
@@ -280,8 +280,8 @@
               ],
               [
                 "Framebuffer Linuksa (OxiDE)",
-                "Działa tam renderer, a odbiornik programowy rysuje stronę na ekran framebuffer lub DRM (wymaga jawnej zgody); pętla zdarzeń rdzenia jeszcze tam nie działa, więc bez wejścia (7.2b)",
-                "częściowo"
+                "Rdzeń działa tam w trybie lokalnym: `oxide run page.thtml` czyta klawiaturę, mysz i dotyk z evdev i rysuje na `/dev/fb0` (wymaga jawnej zgody). Ekran DRM i gniazdo serwera aplikacji dojdą później (7.2b)",
+                "działa"
               ],
               [
                 "Okno natywne",
@@ -290,7 +290,7 @@
               ],
               [
                 "Ekrany ESP32, Android",
-                "Na urządzeniu",
+                "Na urządzeniu. Na razie działają tylko programy OxiScript, w symulowanym ESP32-S3 (QEMU); ekranu OxiUI na płytce jeszcze nie ma, prawdziwej płytki nie sprawdzono",
                 "planowane"
               ]
             ]
@@ -587,8 +587,8 @@
         "t": "Rdzeń",
         "s": "oxiterm-renderer|+ oxiterm-core",
         "parse": "Analiza|THTML + kaskada TCSS",
-        "state": "Stan i zdarzenia|inc:, dec:, toggle:, set:",
-        "layout": "Układ|flex, całe komórki"
+        "state": "Stan i zdarzenia|akcje + OxiScript",
+        "layout": "Układ|flex; GUI: płynnie"
       },
       "list": {
         "t": "Lista rysowania",
@@ -601,7 +601,7 @@
       },
       "web": {
         "t": "Płótno w przeglądarce, z serwera",
-        "s": "WebSocket, cienki klient: różnica komórek|lub lista rysowania z ?gui=1"
+        "s": "Cienki klient przez WebSocket: różnica komórek|lub lista (?gui=1); wideo jako klatki JPEG"
       },
       "local": {
         "t": "Przeglądarka, lokalnie (Wasm)",
@@ -609,11 +609,11 @@
       },
       "fb": {
         "t": "Ekran framebuffer (OxiDE)",
-        "s": "Programowy: PNG, /dev/fb0, DRM (za zgodą).|Rysuje stronę; pętli wejścia brak (7.2b)"
+        "s": "Programowy: /dev/fb0 (za zgodą), PNG.|oxide run: klawisze, mysz, dotyk (7.2b)"
       },
       "gpu": {
         "t": "Obraz z GPU (wgpu)",
-        "s": "Odbiornik GPU do PNG (5.2); korzysta|z niego okno natywne (5.3, 5.4)"
+        "s": "Odbiornik GPU: tekst, ścieżki, obrazy (5.2, 5.6);|okno natywne z niego korzysta (5.3, 5.4)"
       },
       "sr": {
         "t": "Czytnik ekranu",
@@ -621,7 +621,7 @@
       },
       "future": {
         "t": "Planowane",
-        "s": "Ekrany ESP32,|powłoka Android (7.3)"
+        "s": "Ekrany ESP32 (na razie tylko OxiScript|w symulatorze), powłoka Android (7.3)"
       },
       "app": {
         "t": "Serwer aplikacji",

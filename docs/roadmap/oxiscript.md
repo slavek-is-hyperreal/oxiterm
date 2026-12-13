@@ -245,7 +245,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.3e | todo | — | Low-level `host:gpu`, `std/tensor`, AI demo |
 | 8.3f | todo | — | `std/json` with a GPU path |
 | 8.Direct | todo | — | Native code straight from OxiIR |
-| 8.S3 | todo | — | First board: ESP32 |
+| 8.S3 | in-progress (simulators merged; real board pending) | 2026-12-09, 72e1b3e | First board: ESP32 |
 | 8.S3w | todo | — | Web flasher |
 | 8.Mem | todo | — | Small-memory measurements and positioning |
 | 8.S5 | in-progress | — | Shakedown and preview std |
@@ -666,11 +666,11 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 ### 5.6 Boards, memory, ecosystem and content
 
 <a id="s-8-s3"></a>
-#### 8.S3 First board: ESP32 (todo; hardware after 2026-12-10)
+#### 8.S3 First board: ESP32 (in-progress: simulators merged 2026-12-09; real board pending)
 
 - Scope: `oxi flash` in one command to an ESP32-S3 4.3" 800x480 touch board (N16R8), fast reflash over USB per edit (no on-device interpreter, [D-27](#d-27)) and instant iteration in the browser simulator; Xtensa toolchain (`espup`, not installed); on-device engine w2c2 + the ESP-IDF C compiler ([D-27](#d-27)), budget checks from [8.2b](#s-8-2b) instead of fuel; real flash and heap numbers for [8.0](#s-8-0) part 0b; SIMD default for the board stays scalar until benchmarked ([Q-SIMD-9](#q-simd)); simulator panel for GPIO/sensors; the OxiScreens thin client (cell-diff decoder) is [U.Screens](oxiui.md#s-u-screens) [R2-64, R3-107, R3-239, R4-08].
 - Simulation ([D-36](#d-36)): Wokwi support (firmware runs in Wokwi's ESP32 simulator; `wokwi.toml` + `diagram.json` per board template); our own simple browser simulator of the host capabilities only after first light on the real board.
-- Gate: a toy demo on the real board; flash size and edit-to-visible latency measured. Depends on: [8.S1](#s-8-s1), hardware. Status: todo (waiting for the purchase).
+- Gate: a toy demo on the real board; flash size and edit-to-visible latency measured. Depends on: [8.S1](#s-8-s1), hardware. Status: in-progress. Simulator part merged 2026-12-09 (72e1b3e, [notes](../stages/8.S3/simulators.md)): an ARMv6 (Raspberry Pi 1) differential suite and an ESP32-S3 in Espressif's QEMU run OxiScript programs (`host:log` only; `oxi-native emit-c` writes the C that ESP-IDF compiles); `oxi flash`, an OxiUI screen on the board and any real-board measurement are open.
 
 <a id="s-8-s3w"></a>
 #### 8.S3w Web flasher (todo)
