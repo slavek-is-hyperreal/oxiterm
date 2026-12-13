@@ -1,6 +1,6 @@
 # 8.IR2 OxiIR v2: specification
 
-Status: r14, after review rounds 1-13 (2026-12-13; reviews `neon/review-r1..r13.md`, answers `response-r1..r13.md`). Stage [8.IR2](../../roadmap/oxiscript.md#s-8-ir2), owner decision D-65 (both are in the roadmap on `main`, commit bf7a30c; this branch was cut before that roadmap commit, so the anchor resolves after the merge). Author: lead research agent (Claude Opus 5.5). Implementation: Gemini slices with a Claude review and one Opus BAD ACTOR round (D-31, D-33, D-65).
+Status: **accepted** (r14, 2026-12-13): review round 14 found no P1/P2 (reviews `neon/review-r1..r14.md`, answers `response-r1..r13.md`); the owner's rule was acceptance after a review with no P1/P2. Implementation slices S1.. follow after release 0.0.8. Stage [8.IR2](../../roadmap/oxiscript.md#s-8-ir2), owner decision D-65 (both are in the roadmap on `main`, commit bf7a30c; this branch was cut before that roadmap commit, so the anchor resolves after the merge). Author: lead research agent (Claude Opus 5.5). Implementation: Gemini slices with a Claude review and one Opus BAD ACTOR round (D-31, D-33, D-65).
 
 This document says what OxiIR v2 is, why each part exists, how it is checked, and in which order it is built. It is written for three readers: the owner (sections 0, 1, 12), the implementers (sections 3 to 11 with the Rust sketches) and the reviewer (every claim about our code names the file it comes from; every claim about the literature names the source in section 15; worked examples are in section 14).
 
