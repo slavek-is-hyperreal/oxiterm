@@ -1158,3 +1158,18 @@ impl Network {
         Outcome { stop, root, isolates, pruned, channels, choice_log, notes }
     }
 }
+
+#[cfg(test)]
+mod idle_share_tests {
+    use super::idle_excess;
+    use std::time::Duration;
+
+    /// BA-W-04: short-turn time is free up to a tenth of the wall time, running above it.
+    #[test]
+    fn short_turn_time_above_a_tenth_of_the_wall_time_is_running() {
+        assert_eq!(idle_excess(50_000, Duration::from_secs(1)), 0);
+        assert_eq!(idle_excess(100_000, Duration::from_secs(1)), 0);
+        assert_eq!(idle_excess(900_000, Duration::from_secs(1)), 800_000);
+        assert_eq!(idle_excess(u64::MAX, Duration::ZERO), u64::MAX);
+    }
+}

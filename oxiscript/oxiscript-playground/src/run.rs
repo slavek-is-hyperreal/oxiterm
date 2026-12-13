@@ -820,4 +820,24 @@ mod run_clock_tests {
         assert!(c.exhausted_at(Duration::from_secs(3600 + 61)));
         assert!(!c.exhausted_at(Duration::from_secs(3600 + 59)));
     }
+
+    /// BA-W-04: short turns are free only up to a tenth of the elapsed time; their running part above that share
+    /// uses up the budget, however the turns are split.
+    #[test]
+    fn short_turns_above_a_tenth_of_the_time_are_running() {
+        let mut c = RunClock::new(Duration::from_secs(1));
+        // 10 000 turns of 0.9 ms running + 0.1 ms sleep: 10 s elapsed, 9 s of it running in short turns
+        for _ in 0..10_000 {
+            c.idle_turn(Duration::from_millis(1));
+            c.short_run(Duration::from_micros(900));
+        }
+        assert!(c.exhausted_at(Duration::from_secs(10)), "8 s above the free share must use up a 1 s budget");
+        // a polling server: 0.05 ms of running per 50 ms wait, an hour long, stays far below the share
+        let mut c = RunClock::new(Duration::from_secs(1));
+        for _ in 0..72_000 {
+            c.idle_turn(Duration::from_micros(50_050));
+            c.short_run(Duration::from_micros(50));
+        }
+        assert!(!c.exhausted_at(Duration::from_micros(72_000 * 50_050)));
+    }
 }

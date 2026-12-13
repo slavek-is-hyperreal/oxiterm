@@ -301,3 +301,31 @@ export function main(log: Log): void {
         ],
     );
 }
+
+/// BA-W-02a, the shapes named by the spec reviewer for the alternative fix (drop `Member` from `is_simple`):
+/// a simple index that creates and releases a temporary (`(s + t).byteLength`), a local's field, an owned
+/// temporary's length, and a borrowed base (`o.xs`) with owned temporaries in the index.
+#[test]
+fn ba_w02a_reviewer_shapes_with_temporaries_in_the_index() {
+    run_both(
+        r#"
+class Box { xs: string[]; idx: i32; constructor() { this.xs = ["b0", "b1", "b2", "b3"]; this.idx = 2; } }
+struct Other { idx: i32; tag: string; }
+function make(): Box { return new Box(); }
+function mkArr(): i32[] { return [7, 8, 9, 10, 11]; }
+export function main(log: Log): void {
+  const s = "ab";
+  const t = "c";
+  const other: Other = { idx: 1, tag: `t${s}` };
+  const o = make();
+  log.write(2, make().xs[(s + t).byteLength - 1]);
+  log.write(2, make().xs[other.idx]);
+  log.write(2, o.xs[mkArr().length - 2]);
+  log.write(2, o.xs[make().idx]);
+  log.write(2, make().xs[make().xs.length - mkArr()[0] + 4]);
+  log.write(2, make().xs[(other.tag + t).byteLength - 3]);
+}
+"#,
+        &["b2", "b1", "b3", "b2", "b1", "b1"],
+    );
+}

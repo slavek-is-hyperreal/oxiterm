@@ -14,9 +14,9 @@ bypass, a wrong result, a guarantee broken in a corner; **P3** hardening, a desi
 |---|---|---|---|---|
 | BA-W-01 | P2 | `oxiscript-runtime/src/handle.rs` | A handle table could issue the value `0` (31-bit XOR mask equal to the encoding of one slot/generation) and `decode(0)` accepted it. 0 is the value of an uninitialised slot and of the G3 entry wrapper's "interface never called" sentinel: a live capability could be named by 0. | fixed `461e1f6` |
 | BA-W-02a | P1 | `oxiscript-lower/src/expr.rs` `index_expr` / `borrow_obj` / `flush_pending` | Use-after-free: a member read inside a *simple* index (`make().xs[arr.length - 1]`) ran `flush_pending`, which released **every** pending chain base, including the owned `make()` result of the outer chain, before the outer `array.get`. Release runtime: bounds trap on freed memory; debug runtime: same. | fixed `461e1f6` |
-| BA-W-02b | P1 | `oxiscript-lower/src/derive.rs` `emit_eq_val` / `emit_hash_val` | Use-after-free: derived `equals`/`hash` passed unretained `array.get` / `get_field` loads into a user `equals`/`hash` (and into nested derived helpers and array loops). A user method that drops the container (pops itself off the shared array, also through an `Evil[][]` field) freed the value in use. Debug runtime: `MemoryOutOfBounds`. | fixed `461e1f6` |
+| BA-W-02b | P1 | `oxiscript-lower/src/derive.rs` `emit_eq_val` / `emit_hash_val` | Use-after-free: derived `equals`/`hash` passed unretained `array.get` / `get_field` loads into a user `equals`/`hash` (and into nested derived helpers and array loops). A user method that drops the container (pops itself off the shared array, also through an `Evil[][]` field) freed the value in use. Debug runtime: `MemoryOutOfBounds`. | fixed `461e1f6`, narrowed `9da1edd` |
 | BA-W-03 | P2 | `oxiscript-runtime/src/iso/network.rs` `admit` | A `start_conn_supervised` with a ticket that was not parked ended as `reason: Trapped` (16) though nothing of the child ran; G2's rule is "`Refused` (24) = nothing ran". | fixed `461e1f6` |
-| BA-W-04 | P2 | `iso/network.rs` `turn`, `oxiscript-playground/src/run.rs` `RunClock` | Run-time limit bypass: a turn under 100 000 fuel counted as *waiting* (D-63) however often it happened. A program that splits its work into short turns (1 ms sleeps; or two isolates bouncing a channel item with no wait at all) was never stopped by `--time-limit` / `[limits.connection] time_ms`; only `--wall-limit` (off by default) ended it. Measured: a root with `--time-limit 1` ran until `--wall-limit 10`, ~1 s of turns. | fixed (second commit of this round) |
+| BA-W-04 | P2 | `iso/network.rs` `turn`, `oxiscript-playground/src/run.rs` `RunClock` | Run-time limit bypass: a turn under 100 000 fuel counted as *waiting* (D-63) however often it happened. A program that splits its work into short turns (1 ms sleeps; or two isolates bouncing a channel item with no wait at all) was never stopped by `--time-limit` / `[limits.connection] time_ms`; only `--wall-limit` (off by default) ended it. Measured: a root with `--time-limit 1` ran until `--wall-limit 10`, ~1 s of turns. | fixed `9da1edd`, tests reworked in the third commit |
 | BA-W-05 | P3 | `iso/network.rs` `admit` (`root_providers`) | A moved ticket is claimed from the ROOT's `host:net` providers whatever isolate asked. Today only the root can hold `host:iso` (children are refused `iso` by `OXS-E0450`, and a hand-written child module gets a denied provider), so no child can redeem a ticket. If children ever get `iso`, a child could redeem its parent's or a sibling's parked ticket. | note |
 | BA-W-06 | P3 | `iso/network.rs` | Known residue of G3/H1 decision 6: `Network::slots` (one `Arc<Slot>` per isolate ever admitted, scanned every round) and `limit_hit` grow with the number of isolates ever started; a long-running server slows down linearly and keeps a few hundred bytes per served connection. | open (needs its own change) |
 | BA-W-07 | P3 | `oxiscript-lower/src/expr.rs` `index_expr` | `index_expr` returns early when the index lowers to no value (`idx.v == None`, only after an error was already reported) without flushing the chain bases its `borrow_obj` pushed; with mark-scoped flushing they are no longer swept by an unrelated later flush. Only reachable in a compilation that already failed. | note |
@@ -48,8 +48,11 @@ The spec reviewer's alternative (drop `Member` from `is_simple`, one retain/rele
 needed with the scoped flush; `member()`'s `drop_o` releases only its own operand.
 Tests (`oxiscript-lower/tests/bad_actor_wave.rs`, release and debug runtime, live objects 0):
 `ba_w02a_index_member_does_not_release_outer_owned_base`, `ba_w02a_reviewer_repro`, `ba_w02a_variants` (struct value
-bases, method-call bases, three-level chains, nested indices, `byteLength` in the index). The first two fail
-without the fix.
+bases, method-call bases, three-level chains, nested indices, `byteLength` in the index),
+`ba_w02a_reviewer_shapes_with_temporaries_in_the_index` (`make().xs[(s + t).byteLength - 1]`, `make().xs[other.idx]`,
+`o.xs[mkArr().length - 2]`, `o.xs[make().idx]`: an index that counts as simple and creates and releases its own
+temporaries). The first two fail without the fix; all pass with the scoped flush, which is why `Member` stays in
+`is_simple`.
 
 ### BA-W-02b derived `equals` / `hash`
 
@@ -85,14 +88,17 @@ every 10..100 ms) stays far below the share and is not stopped (`an_idle_server_
 still passes); a program that spends more than 10 % of the time in short turns now pays for it. A first attempt
 (count short turns once their fuel together passed 100 000) stopped the idle server of that test within 25 s on a
 debug build, i.e. it counted polling as running: rejected.
-Tests: `oxiscript-cli/tests/bad_actor_wave.rs` `ba_w04_short_turns_add_up_to_the_run_time_limit_in_a_network`
-(five immediate timer completions then a 1 ms sleep, ~11k fuel per turn, busy most of the time; with the share set to
-100 %, i.e. the old behaviour, the run ends at the 15 s wall limit with ~4 s of turns; with the fix the 1 s run-time
-limit stops it in a few seconds) and `..._in_a_single_run` (the single-run loop was only partly affected: it
-subtracted the running part of short turns too, so its limit fired late; regression).
-Residue: by design a program may still use up to a tenth of the time in short turns for free (a 1 ms sleep with a
-tiny turn is about that on a debug build); with 64 live isolates that is per isolate for `time_ms`, but one tenth
-of the network's wall time in all for `--time-limit`.
+Tests: `oxiscript-cli/tests/bad_actor_wave.rs::ba_w04_two_isolates_bouncing_an_item_hit_the_run_time_limit` (two
+children bounce one item over two channels, a few thousand fuel per turn, never waiting: the short-turn share is close
+to 100 % on any machine, so the test does not depend on speed; `det` and `par:2`; with the old behaviour, checked by
+setting the share to 100 %, it runs to the 60 s wall limit and fails); unit tests `idle_share_tests` (network) and
+`run_clock_tests::short_turns_above_a_tenth_of_the_time_are_running` (single-run loop). A first version of the CLI
+test used a timer loop (short compute + 1 ms sleep); its share depended on the machine's speed (about 15 % to 25 % on
+a debug build here, below 10 % on a fast one), so it was replaced.
+Residue: by design a program may still use up to a tenth of the time in short turns for free: on a fast machine a
+loop of turns just under 100 000 fuel with a 1 ms sleep between them can stay under the share and run until
+`--wall-limit` (it then gets about 10 % of one core). For `time_ms` the share is per isolate; for `--time-limit` it is
+one tenth of the network's wall time in all.
 **Owner decision**: the share (10 %) is a new number next to D-63's 100 000-fuel threshold. It is a policy
 constant; a smaller share makes polling servers pay sooner, a bigger one lets more split work run free.
 
@@ -112,5 +118,3 @@ constant; a smaller share makes polling servers pay sooner, a bigger one lets mo
   random-IR differential of F1 (`f1_frames.rs`) was the only one run; no new finding there.
 * DetExecutor vs ParExecutor at 1/2/4 threads on a program mixing the new `Refused` path with pruning: covered only
   by the existing `iso_parallel` suite.
-* Two isolates bouncing a channel item (the no-wait variant of BA-W-04): fixed by the same per-slot accounting,
-  but no test of its own (children have no timer, so the test needs a channel ping-pong program).

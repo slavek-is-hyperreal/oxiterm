@@ -23,54 +23,84 @@ fn all(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// Many short turns (each under the 100 000-fuel "only looked at its queue" threshold: five immediate
-/// timer completions, then a 1 ms sleep) that keep the isolate busy most of the time: before BA-W-04 none
-/// of their running time was counted, so `--time-limit` never fired and only `--wall-limit` stopped the
-/// program. Now short turns above a tenth of the wall time count as running.
-const SPIN: &str = r#"import { Log } from "host:log";
-IMPORT_ISO
-import { Timer } from "host:timer";
+/// Two child isolates bounce one item over two channels: every turn is a few thousand fuel and nobody ever
+/// waits, so the isolates are busy all the time in turns that each "only looked at the queue". This is the
+/// machine-independent form of BA-W-04 (the share of short turns is close to 100 % on any hardware): before the
+/// fix it ran until `--wall-limit`.
+const PING_PONG: &str = r#"import { Log } from "host:log";
+import { Iso, Chan } from "host:iso";
+import { Tx } from "host:tx";
+import { Rx } from "host:rx";
 
-export async function main(log: Log, CAPS t: Timer): void {
-  let acc: i32 = 0;
-  for (const k of range(0, 2000000000)) {
-    for (const i of range(0, 5)) {
-      const z = await t.sleep_async(0);
-      acc = acc +% i;
+@isolate_entry
+export async function ping(tx: Tx, rx: Rx, arg: i32): void {
+  let n: i32 = 0;
+  while (true) {
+    const s = await tx.send_async([1]);
+    if (s.kind === "err") {
+      return;
     }
-    const r = await t.sleep_async(1);
-    switch (r.kind) {
-      case "ok":
-        acc = acc +% k;
-      case "err":
-        log.write(2, "err");
+    const r = await rx.recv_async();
+    if (r.kind === "err") {
+      return;
     }
+    n = n +% 1;
   }
-  log.write(2, `${acc}`);
+}
+
+@isolate_entry
+export async function pong(tx: Tx, rx: Rx, arg: i32): void {
+  let n: i32 = 0;
+  while (true) {
+    const r = await rx.recv_async();
+    if (r.kind === "err") {
+      return;
+    }
+    const s = await tx.send_async([2]);
+    if (s.kind === "err") {
+      return;
+    }
+    n = n +% 1;
+  }
+}
+
+async function startPing(iso: Iso, p: i32, a: Chan, b: Chan): void {
+  const v = await iso.start2_async(p, a, 0, b, 1, 0);
+}
+
+async function go(iso: Iso): Result<i32, i32> {
+  const a = iso.channel(1)?;
+  const b = iso.channel(1)?;
+  const p = iso.entry("ping")?;
+  const q = iso.entry("pong")?;
+  await scope(async (s: Scope): void => {
+    const t = s.spawn(startPing(iso, p, a, b));
+    const v = await iso.start2_async(q, b, 0, a, 1, 0);
+    await t;
+  });
+  return Ok(0);
+}
+
+export async function main(log: Log, iso: Iso): void {
+  const r = await go(iso);
+  switch (r.kind) {
+    case "ok":
+      log.write(2, `done ${r.value}`);
+    case "err":
+      log.write(2, `err ${r.error}`);
+  }
 }
 "#;
 
-fn spin_case(tag: &str, with_iso: bool) {
-    let d = tmp(tag);
-    let (imp, caps, needs) = if with_iso {
-        ("import { Iso } from \"host:iso\";", "iso: Iso,", "\"host:log@1\", \"host:iso@1\", \"host:timer@1\"")
-    } else {
-        ("", "", "\"host:log@1\", \"host:timer@1\"")
-    };
-    std::fs::write(d.join("main.oxs"), SPIN.replace("IMPORT_ISO", imp).replace("CAPS", caps)).unwrap();
-    std::fs::write(d.join("oxi.toml"), format!("[package]\nname = \"p\"\nversion = \"0.1.0\"\nneeds = [{needs}]\n")).unwrap();
-    let o = oxi(&["run", "main.oxs", "--time-limit", "1", "--wall-limit", "60"], &d);
-    let t = all(&o);
-    assert!(t.contains("run-time limit 1 s (--time-limit) reached"), "{tag}: {t}");
-    assert!(!t.contains("wall limit 60 s"), "{tag}: {t}");
+#[test]
+fn ba_w04_two_isolates_bouncing_an_item_hit_the_run_time_limit() {
+    let d = tmp("pingpong");
+    std::fs::write(d.join("main.oxs"), PING_PONG).unwrap();
+    for sched in ["det", "par:2"] {
+        let o = oxi(&["run", "main.oxs", "--sched", sched, "--time-limit", "1", "--wall-limit", "60"], &d);
+        let t = all(&o);
+        assert!(t.contains("run-time limit 1 s (--time-limit) reached"), "{sched}: {t}");
+        assert!(!t.contains("wall limit 60 s"), "{sched}: {t}");
+    }
 }
 
-#[test]
-fn ba_w04_short_turns_add_up_to_the_run_time_limit_in_a_network() {
-    spin_case("net", true);
-}
-
-#[test]
-fn ba_w04_short_turns_add_up_to_the_run_time_limit_in_a_single_run() {
-    spin_case("single", false);
-}
