@@ -108,7 +108,16 @@ pub struct Wasmi {
     n: i32,
     rt: Option<oxiscript_runtime::Runtime>,
     metered: bool,
+    /// Fuel of the whole last call: `run` plus every scheduler turn after it (an async workload spends fuel in both).
+    fuel: u64,
 }
+
+/// The scheduler turns an async workload may need after `run` returned (a turn polls at most 64 tasks); a guard
+/// against a program that never settles.
+/// `oxi_tick` returns this very value while a task is still ready; no timer exists, so any other answer means "settled".
+const ASYNC_NOW_MS: i64 = 1_000_000;
+
+const MAX_PUMP_TURNS: usize = 10_000_000;
 
 impl Wasmi {
     pub fn new(wasm: Vec<u8>, n: i32) -> Wasmi {
@@ -118,7 +127,7 @@ impl Wasmi {
     /// `metered = false`: the engine is built without fuel metering (D-50: the cost of metering).
     pub fn with_metering(wasm: Vec<u8>, n: i32, metered: bool) -> Wasmi {
         let limits = oxiscript_runtime::Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: 8192, bench_no_fuel_metering: !metered, ..Default::default() };
-        Wasmi { host: oxiscript_runtime::Host::new(limits), wasm, n, rt: None, metered }
+        Wasmi { host: oxiscript_runtime::Host::new(limits), wasm, n, rt: None, metered, fuel: 0 }
     }
 }
 
@@ -130,13 +139,35 @@ impl Runner for Wasmi {
     }
     fn call(&mut self) -> Result<u32, String> {
         let rt = self.rt.as_mut().ok_or("not prepared")?;
-        match rt.call_export("run", &[oxiscript_runtime::Value::I32(self.n)]).map_err(|e| format!("run: {e}"))?.first() {
-            Some(oxiscript_runtime::Value::I32(v)) => Ok(*v as u32),
+        let before = rt.total_fuel_used();
+        let out = rt.call_export("run", &[oxiscript_runtime::Value::I32(self.n)]).map_err(|e| format!("run: {e}"))?;
+        match out.first() {
+            Some(oxiscript_runtime::Value::I32(v)) => {
+                // a plain workload: exactly the fuel of the call, as before (the totals also hold housekeeping entries)
+                self.fuel = rt.last_fuel_used();
+                Ok(*v as u32)
+            }
+            // An async workload (`@host export async function run(n): void`) only starts its root task: the scheduler
+            // turns that finish it are driven here, then the `result` export hands over the checksum.
+            None => {
+                for _ in 0..MAX_PUMP_TURNS {
+                    let next = rt.tick(ASYNC_NOW_MS).map_err(|e| format!("tick: {e}"))?;
+                    if next != ASYNC_NOW_MS {
+                        let res = rt.call_export("result", &[]).map_err(|e| format!("result: {e}"))?;
+                        self.fuel = rt.total_fuel_used() - before;
+                        return match res.first() {
+                            Some(oxiscript_runtime::Value::I32(v)) => Ok(*v as u32),
+                            other => Err(format!("unexpected result {other:?}")),
+                        };
+                    }
+                }
+                Err("the scheduler never settled".into())
+            }
             other => Err(format!("unexpected result {other:?}")),
         }
     }
     fn metrics(&mut self) -> Option<(u64, u64)> {
-        self.rt.as_ref().map(|r| (if self.metered { r.last_fuel_used() } else { 0 }, r.memory_pages() as u64))
+        self.rt.as_ref().map(|r| (if self.metered { self.fuel } else { 0 }, r.memory_pages() as u64))
     }
 }
 
