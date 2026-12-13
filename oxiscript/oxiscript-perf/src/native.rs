@@ -25,6 +25,21 @@ mod tree;
 #[path = "../../../bench/oxiperf/suites/matmul/main.rs"]
 #[allow(clippy::pedantic, clippy::nursery)] // benchmark twin: kept as written, identical across languages
 mod matmul;
+#[path = "../../../bench/oxiperf/suites/async_chain/main.rs"]
+#[allow(clippy::pedantic, clippy::nursery)] // benchmark twin: kept as written, identical across languages
+mod async_chain;
+#[path = "../../../bench/oxiperf/suites/async_nest/main.rs"]
+#[allow(clippy::pedantic, clippy::nursery)] // benchmark twin: kept as written, identical across languages
+mod async_nest;
+#[path = "../../../bench/oxiperf/suites/async_spawn/main.rs"]
+#[allow(clippy::pedantic, clippy::nursery)] // benchmark twin: kept as written, identical across languages
+mod async_spawn;
+#[path = "../../../bench/oxiperf/suites/async_pingpong/main.rs"]
+#[allow(clippy::pedantic, clippy::nursery)] // benchmark twin: kept as written, identical across languages
+mod async_pingpong;
+#[path = "../../../bench/oxiperf/suites/async_cancel/main.rs"]
+#[allow(clippy::pedantic, clippy::nursery)] // benchmark twin: kept as written, identical across languages
+mod async_cancel;
 
 pub fn run(id: &str, n: i32) -> Option<u32> {
     Some(match id {
@@ -36,6 +51,11 @@ pub fn run(id: &str, n: i32) -> Option<u32> {
         "json_tokenize" => json_tokenize::run(n),
         "tree" => tree::run(n),
         "matmul" => matmul::run(n),
+        "async_chain" => async_chain::run(n),
+        "async_nest" => async_nest::run(n),
+        "async_spawn" => async_spawn::run(n),
+        "async_pingpong" => async_pingpong::run(n),
+        "async_cancel" => async_cancel::run(n),
         _ => return None,
     })
 }

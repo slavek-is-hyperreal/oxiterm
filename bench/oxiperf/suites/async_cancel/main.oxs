@@ -1,0 +1,77 @@
+// OxiPerf async_cancel (async group, own): cancellation with `defer` cleanup over many tasks. Per round a complete
+// binary tree of 255 tasks (7 levels below the root): every inner node holds a scope with a `defer` and two child
+// nodes, every leaf registers a `defer` and then yields forever. Once all 128 leaves have started (the round waits for
+// the counter) the root of the tree is cancelled: the cancellation runs down through the scopes and every `defer`
+// runs (255 per round). The checksum is the counters and the sum of the cleaned ids, all commutative, so it does not
+// depend on the order of the cancellation. n rounds one after the other.
+
+let total: u32 = 0u32;
+
+class Acc {
+  started: i32 = 0;
+  cleaned: i32 = 0;
+  idsum: u32 = 0u32;
+}
+
+// `depth` is always 0: the recursive await keeps this a real async function (an `async` body without `await` is OXS-W0800).
+async function nop(depth: i32): void {
+  if (depth > 0) {
+    await nop(depth - 1);
+  }
+}
+
+async function pause(): void {
+  await scope(async (s: Scope): void => {
+    const t = s.spawn(nop(0));
+    await t;
+  });
+}
+
+async function worker(a: Acc, id: u32): void {
+  defer {
+    a.cleaned = a.cleaned + 1;
+    a.idsum = a.idsum +% id;
+  }
+  a.started = a.started + 1;
+  while (true) {
+    await pause();
+  }
+}
+
+async function node(a: Acc, depth: i32, id: u32): void {
+  if (depth === 0) {
+    await worker(a, id);
+    return;
+  }
+  await scope(async (s: Scope): void => {
+    defer {
+      a.cleaned = a.cleaned + 1;
+      a.idsum = a.idsum +% id;
+    }
+    const t1 = s.spawn(node(a, depth - 1, id *% 2u32));
+    const t2 = s.spawn(node(a, depth - 1, (id *% 2u32) +% 1u32));
+    await t1;
+    await t2;
+  });
+}
+
+@host export async function run(n: i32): void {
+  const a = new Acc();
+  for (let i = 0; i < n; i++) {
+    const target = (i + 1) * 128;
+    await scope(async (s: Scope): void => {
+      const t = s.spawn(node(a, 7, 1u32 +% (i as u32)));
+      while (a.started < target) {
+        await pause();
+      }
+      t.cancel();
+    });
+  }
+  total = (((a.cleaned as u32) *% 31u32) +% (a.started as u32)) *% 31u32 +% a.idsum;
+}
+
+@host export function result(): u32 {
+  return total;
+}
+
+export function main(): void {}
