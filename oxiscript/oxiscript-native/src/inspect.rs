@@ -28,6 +28,8 @@ pub struct ModuleInfo {
     pub exports_memory: bool,
     /// Initial size of the (single) memory in pages.
     pub initial_pages: u32,
+    /// Sum of initial table element counts (used by `--target micro` pre-flight heap sizing).
+    pub initial_table_elements: u64,
 }
 
 fn conv(t: wasmparser::ValType) -> Result<WasmTy, String> {
@@ -54,6 +56,7 @@ pub fn inspect(wasm: &[u8]) -> Result<ModuleInfo, String> {
     let mut exports_raw: Vec<(String, u32)> = Vec::new();
     let (mut exports_trap_kind, mut exports_budget, mut exports_depth, mut exports_unlimited, mut exports_memory) = (false, false, false, false, false);
     let mut initial_pages = 0u32;
+    let mut initial_table_elements = 0u64;
     let mut memories = 0u32;
     for payload in Parser::new(0).parse_all(wasm) {
         match payload.map_err(|e| e.to_string())? {
@@ -114,6 +117,7 @@ pub fn inspect(wasm: &[u8]) -> Result<ModuleInfo, String> {
                     if t.ty.initial > u64::from(oxiscript_runtime::Limits::default().max_table_elements) {
                         return Err(format!("OXS-E0409: a table of {} elements is above the limit of {}", t.ty.initial, oxiscript_runtime::Limits::default().max_table_elements));
                     }
+                    initial_table_elements = initial_table_elements.saturating_add(t.ty.initial);
                 }
             }
             Payload::ExportSection(r) => {
@@ -152,7 +156,7 @@ pub fn inspect(wasm: &[u8]) -> Result<ModuleInfo, String> {
             exports.push((n, s));
         }
     }
-    Ok(ModuleInfo { manifest, imports, exports, exports_trap_kind, exports_budget, exports_depth, exports_unlimited, exports_memory, initial_pages })
+    Ok(ModuleInfo { manifest, imports, exports, exports_trap_kind, exports_budget, exports_depth, exports_unlimited, exports_memory, initial_pages, initial_table_elements })
 }
 
 fn is_ident(s: &str) -> bool {

@@ -1,0 +1,16 @@
+// BAD ACTOR (BA-S3-01b): mutual tail recursion without any Wasm `loop` / W2C2_LOOP_START.
+// Must never hang: must trap cleanly via stack guard (exit=125) or timeout (exit=124).
+import { Log } from "host:log";
+
+function ping(n: i32): i32 {
+  return pong(n +% 1);
+}
+
+function pong(n: i32): i32 {
+  return ping(n +% 2);
+}
+
+export function main(log: Log): void {
+  log.write(2, "before mutual tail");
+  log.write(2, `never ${ping(0)}`);
+}

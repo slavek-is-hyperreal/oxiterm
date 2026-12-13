@@ -1,5 +1,10 @@
 """Write oxi_test_calls.c for ESP32-S3 --call test runs from `--call NAME ARG...` words."""
+import re
 import sys
+
+IDENT_RE = re.compile(r"^[A-Za-z0-9_]{1,96}$")
+HEX32_RE = re.compile(r"^0x[0-9a-fA-F]{1,8}$")
+HEX64_RE = re.compile(r"^0x[0-9a-fA-F]{1,16}$")
 
 out, words = sys.argv[1], sys.argv[2:]
 calls, cur = [], None
@@ -26,18 +31,47 @@ lines = [
     "static const struct { const char* name; uint32_t nargs; OxiArg args[8]; } oxi_script[] = {",
 ]
 for c in calls:
+    if not c:
+        sys.stderr.write("script_h.py: --call needs an export name\n")
+        sys.exit(2)
     name, args = c[0], c[1:]
+    if not IDENT_RE.match(name):
+        sys.stderr.write(f"script_h.py: invalid export name {name!r}\n")
+        sys.exit(2)
+    if len(args) > 8:
+        sys.stderr.write(f"script_h.py: call {name!r} has {len(args)} args (max 8)\n")
+        sys.exit(2)
     items = []
     for a in args:
+        if ":" not in a:
+            sys.stderr.write(f"script_h.py: malformed argument {a!r}\n")
+            sys.exit(2)
         ty, v = a.split(":", 1)
         if ty == "i32":
-            items.append("{OXI_I32, 0x%xull}" % (int(v) & 0xFFFFFFFF))
+            iv = int(v, 10)
+            if iv < -(1 << 31) or iv >= (1 << 31):
+                sys.stderr.write(f"script_h.py: i32 out of range {v!r}\n")
+                sys.exit(2)
+            items.append("{OXI_I32, 0x%xull}" % (iv & 0xFFFFFFFF))
         elif ty == "i64":
-            items.append("{OXI_I64, 0x%xull}" % (int(v) & 0xFFFFFFFFFFFFFFFF))
+            iv = int(v, 10)
+            if iv < -(1 << 63) or iv >= (1 << 63):
+                sys.stderr.write(f"script_h.py: i64 out of range {v!r}\n")
+                sys.exit(2)
+            items.append("{OXI_I64, 0x%xull}" % (iv & 0xFFFFFFFFFFFFFFFF))
         elif ty == "f32":
-            items.append("{OXI_F32, %sull}" % v)
+            if not HEX32_RE.match(v):
+                sys.stderr.write(f"script_h.py: invalid f32 hex {v!r}\n")
+                sys.exit(2)
+            items.append("{OXI_F32, 0x%xull}" % int(v, 16))
+        elif ty == "f64":
+            if not HEX64_RE.match(v):
+                sys.stderr.write(f"script_h.py: invalid f64 hex {v!r}\n")
+                sys.exit(2)
+            items.append("{OXI_F64, 0x%xull}" % int(v, 16))
         else:
-            items.append("{OXI_F64, %sull}" % v)
+            sys.stderr.write(f"script_h.py: unknown argument type {ty!r}\n")
+            sys.exit(2)
     lines.append('  {"%s", %d, {%s}},' % (name, len(args), ", ".join(items)))
 lines.extend([
     "};",

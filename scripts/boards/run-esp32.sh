@@ -18,15 +18,22 @@ QEMU_TIMEOUT="${OXI_ESP_QEMU_TIMEOUT:-90}"
 
 idf_env() { . "$IDF_PATH/export.sh" >/dev/null 2>&1; }
 
-run_qemu() { # build dir, sentinel; prints the serial output
-  local b="$1" sentinel="$2" out="$WORK/qemu.out"
+run_qemu() { # build dir, sentinel (regex), [exact]; prints the serial output
+  local b="$1" sentinel="$2" exact="${3:-0}" out="$WORK/qemu.out"
   ( cd "$b/build" && python -m esptool --chip esp32s3 merge_bin --fill-flash-size 4MB -o "$b/flash.bin" @flash_args >/dev/null )
   : > "$out"
   timeout -k 2 "$QEMU_TIMEOUT" "$ESP_QEMU_BIN/qemu-system-xtensa" -nographic -machine esp32s3 -m 8M \
     -drive file="$b/flash.bin",if=mtd,format=raw -global driver=ssi_psram,property=is_octal,value=true \
     -serial file:"$out" -monitor none >/dev/null 2>&1 &
   local q=$!
-  for _ in $(seq 1 "$QEMU_TIMEOUT"); do grep -q "$sentinel" "$out" 2>/dev/null && break; sleep 1; done
+  for _ in $(seq 1 "$QEMU_TIMEOUT"); do
+    if [ "$exact" -eq 1 ]; then
+      awk -v s="$sentinel" '{ sub(/\r$/, ""); if ($0 == s) { f=1; exit 0 } } END { exit !f }' "$out" 2>/dev/null && break
+    else
+      grep -q "$sentinel" "$out" 2>/dev/null && break
+    fi
+    sleep 1
+  done
   kill "$q" 2>/dev/null || true; wait "$q" 2>/dev/null || true
   cat "$out"
 }
@@ -94,13 +101,13 @@ case "${1:-}" in
     echo "oxiesp-size: app_bin_bytes=$app_bin_bytes"
     ( cd "$B" && idf.py size 2>/dev/null | grep -E "Total image size|Used static|DRAM|IRAM|Flash Code|Flash Data" || true )
 
-    run_qemu "$B" "OXI-ESP-DONE" > "$WORK/serial.txt" || true
-    if ! grep -q "OXI-ESP-DONE" "$WORK/serial.txt"; then
+    run_qemu "$B" "OXI-ESP-DONE" 1 > "$WORK/serial.txt" || true
+    if ! awk -v s="OXI-ESP-DONE" '{ sub(/\r$/, ""); if ($0 == s) { f=1; exit 0 } } END { exit !f }' "$WORK/serial.txt"; then
       echo "ERROR: QEMU did not reach OXI-ESP-DONE (panic, reboot, or hang)"
       tail -n 40 "$WORK/serial.txt"
       exit 1
     fi
-    tr -d '\r' < "$WORK/serial.txt" | sed -n '/^OXI-ESP-BEGIN/,/^OXI-ESP-DONE/p' | grep -vE "^OXI-ESP-(BEGIN|DONE)$|^oxiesp:" > "$WORK/esp.txt"
+    (tr -d '\r' < "$WORK/serial.txt" | sed -n '/^OXI-ESP-BEGIN$/,/^OXI-ESP-DONE$/p' | grep -vE "^OXI-ESP-(BEGIN|DONE)$|^oxiesp:" || true) > "$WORK/esp.txt"
     grep "^oxiesp:" "$WORK/serial.txt" || true
     esp_rc=$(tr -d '\r' < "$WORK/serial.txt" | sed -n 's/^oxiesp: exit=\([0-9]*\)$/\1/p' | tail -1)
     esp_rc="${esp_rc:-0}"

@@ -39,8 +39,8 @@
 #define OXI_STATE_MAX_STR_LEN (16u * 1024u)
 #define OXI_STATE_MAX_SLOTS 256u
 
-#define OXI_MAX_NEEDS 16u
-#define OXI_MAX_IMPS 32u
+#define OXI_MAX_NEEDS 32u
+#define OXI_MAX_IMPS 4096u
 
 volatile int g_oxi_timed_out = 0;
 volatile uintptr_t g_oxi_stack_limit = 0;
@@ -118,7 +118,7 @@ typedef struct {
 
 static CapSlot g_caps[OXI_MAX_NEEDS];
 static uint32_t g_n_caps = 0;
-static ImpSlot g_imps[OXI_MAX_IMPS];
+static ImpSlot* g_imps = NULL;
 static uint32_t g_n_imps = 0;
 
 static uint32_t g_log_lines = 0;
@@ -172,7 +172,8 @@ void oxih_micro_reset(void) {
     free_state_store();
     memset(g_caps, 0, sizeof g_caps);
     g_n_caps = 0;
-    memset(g_imps, 0, sizeof g_imps);
+    free(g_imps);
+    g_imps = NULL;
     g_n_imps = 0;
     g_log_lines = 0;
     g_log_bytes = 0;
@@ -187,15 +188,20 @@ int oxih_open(const char* const* needs, uint32_t n_needs, const char* const* imp
     int need_state = 0;
     oxih_micro_reset();
     if (n_needs > OXI_MAX_NEEDS || n_imps > OXI_MAX_IMPS) return 1;
+    if ((n_needs > 0u && (!needs || !handles)) || (n_imps > 0u && (!imp_mod || !imp_name || !imp_ids))) return 1;
     for (i = 0; i < n_needs; i++) {
         uint8_t kind = CAP_NONE;
-        if (!needs[i]) return 1;
+        if (!needs[i]) {
+            oxih_micro_reset();
+            return 1;
+        }
         if (strcmp(needs[i], "host:log@1") == 0) {
             kind = CAP_LOG;
         } else if (strcmp(needs[i], "host:state@1") == 0) {
             kind = CAP_STATE;
             need_state = 1;
         } else {
+            oxih_micro_reset();
             return 2; /* host interface not supported on micro */
         }
         g_caps[i].kind = kind;
@@ -205,22 +211,41 @@ int oxih_open(const char* const* needs, uint32_t n_needs, const char* const* imp
     }
     if (need_state) {
         g_state = (StateStore*)calloc(1, sizeof(StateStore));
-        if (!g_state) return 100;
+        if (!g_state) {
+            oxih_micro_reset();
+            return 100;
+        }
+    }
+    if (n_imps > 0u) {
+        g_imps = (ImpSlot*)calloc((size_t)n_imps, sizeof(ImpSlot));
+        if (!g_imps) {
+            oxih_micro_reset();
+            return 100;
+        }
     }
     for (i = 0; i < n_imps; i++) {
         uint32_t ci;
         uint8_t imp_kind = IMP_NONE;
         const char* mod = imp_mod[i];
         const char* name = imp_name[i];
-        if (!mod || !name) return 3;
+        if (!mod || !name) {
+            oxih_micro_reset();
+            return 3;
+        }
         for (ci = 0; ci < g_n_caps; ci++) {
             const char* expected = (g_caps[ci].kind == CAP_LOG) ? "host:log@1" : "host:state@1";
             if (strcmp(mod, expected) == 0) break;
         }
-        if (ci == g_n_caps) return 4;
+        if (ci == g_n_caps) {
+            oxih_micro_reset();
+            return 4;
+        }
         if (g_caps[ci].kind == CAP_LOG) {
             if (strcmp(name, "write") == 0) imp_kind = IMP_LOG_WRITE;
-            else return 5;
+            else {
+                oxih_micro_reset();
+                return 5;
+            }
         } else if (g_caps[ci].kind == CAP_STATE) {
             if (strcmp(name, "open") == 0) imp_kind = IMP_STATE_OPEN;
             else if (strcmp(name, "get_i64") == 0) imp_kind = IMP_STATE_GET_I64;
@@ -229,8 +254,13 @@ int oxih_open(const char* const* needs, uint32_t n_needs, const char* const* imp
             else if (strcmp(name, "set_f64") == 0) imp_kind = IMP_STATE_SET_F64;
             else if (strcmp(name, "read_str") == 0) imp_kind = IMP_STATE_READ_STR;
             else if (strcmp(name, "write_str") == 0) imp_kind = IMP_STATE_WRITE_STR;
-            else if (strcmp(name, "watch") == 0) return 6;
-            else return 5;
+            else if (strcmp(name, "watch") == 0) {
+                oxih_micro_reset();
+                return 6;
+            } else {
+                oxih_micro_reset();
+                return 5;
+            }
         }
         g_imps[i].ci = (uint8_t)ci;
         g_imps[i].kind = imp_kind;
@@ -266,7 +296,7 @@ static int utf8_decode_one(const uint8_t* s, uint32_t len, uint32_t* idx, uint32
     if ((b0 & 0xE0u) == 0xC0u) {
         uint8_t b1;
         uint32_t cp;
-        if (i + 1u >= len) return 0;
+        if (len - i < 2u) return 0;
         b1 = s[i + 1u];
         if ((b1 & 0xC0u) != 0x80u) return 0;
         cp = ((uint32_t)(b0 & 0x1Fu) << 6) | (uint32_t)(b1 & 0x3Fu);
@@ -278,7 +308,7 @@ static int utf8_decode_one(const uint8_t* s, uint32_t len, uint32_t* idx, uint32
     if ((b0 & 0xF0u) == 0xE0u) {
         uint8_t b1, b2;
         uint32_t cp;
-        if (i + 2u >= len) return 0;
+        if (len - i < 3u) return 0;
         b1 = s[i + 1u];
         b2 = s[i + 2u];
         if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u) return 0;
@@ -291,7 +321,7 @@ static int utf8_decode_one(const uint8_t* s, uint32_t len, uint32_t* idx, uint32
     if ((b0 & 0xF8u) == 0xF0u) {
         uint8_t b1, b2, b3;
         uint32_t cp;
-        if (i + 3u >= len) return 0;
+        if (len - i < 4u) return 0;
         b1 = s[i + 1u];
         b2 = s[i + 2u];
         b3 = s[i + 3u];
@@ -363,8 +393,9 @@ static uint32_t sanitize_log_bounded(const uint8_t* src, uint32_t src_len, char*
     return out_len;
 }
 
-static int region_ok(uint32_t ptr, uint32_t len, uint64_t mem_len) {
+static int region_ok(const uint8_t* mem, uint32_t ptr, uint32_t len, uint64_t mem_len) {
     if (len == 0u) return 1;
+    if (!mem) return 0;
     if (ptr < OXI_RESERVED_LOW_BYTES) return 0;
     return (uint64_t)ptr + (uint64_t)len <= mem_len;
 }
@@ -472,6 +503,20 @@ static int state_set_value(const StateSlot* slot, uint8_t kind, uint64_t num_bit
     return OXI_STATUS_OK;
 }
 
+static int check_imp_arity(uint8_t kind, uint32_t nargs, uint32_t nres) {
+    switch (kind) {
+        case IMP_LOG_WRITE: return nargs == 4u;
+        case IMP_STATE_OPEN: return nargs == 3u && nres >= 2u;
+        case IMP_STATE_GET_I64:
+        case IMP_STATE_GET_F64: return nargs == 2u && nres >= 2u;
+        case IMP_STATE_SET_I64:
+        case IMP_STATE_SET_F64: return nargs == 3u && nres >= 1u;
+        case IMP_STATE_READ_STR: return nargs == 4u && nres >= 2u;
+        case IMP_STATE_WRITE_STR: return nargs == 4u && nres >= 1u;
+        default: return 0;
+    }
+}
+
 int oxih_call(uint32_t imp_id, uint8_t* mem, uint64_t mem_len, const uint64_t* args, uint32_t nargs, uint64_t* res,
               uint32_t nres) {
     uint8_t ci, kind;
@@ -479,9 +524,10 @@ int oxih_call(uint32_t imp_id, uint8_t* mem, uint64_t mem_len, const uint64_t* a
     if (g_oxi_timed_out) {
         oxi_micro_timeout_trap();
     }
-    if (imp_id >= g_n_imps || nargs < 1u) return trap_failure();
+    if (!g_imps || imp_id >= g_n_imps || nargs < 1u || !args || (nres > 0u && !res)) return trap_failure();
     ci = g_imps[imp_id].ci;
     kind = g_imps[imp_id].kind;
+    if (!check_imp_arity(kind, nargs, nres)) return trap_failure();
     h = (uint32_t)args[0];
 
     if (kind == IMP_LOG_WRITE) {
@@ -489,13 +535,12 @@ int oxih_call(uint32_t imp_id, uint8_t* mem, uint64_t mem_len, const uint64_t* a
         uint32_t ptr, len, out_len;
         char buf[OXI_LOG_MAX_LINE + 1u];
         if (h != g_caps[ci].handle) return trap_denied("host:log@1", "write");
-        if (nargs != 4u) return trap_failure();
         level_i32 = (int32_t)(uint32_t)args[1];
         if (level_i32 < 0 || level_i32 > 255) return trap_bad_arg();
         ptr = (uint32_t)args[2];
         len = (uint32_t)args[3];
         if (len > OXI_MAX_HOST_PAYLOAD) return trap_bad_arg();
-        if (!region_ok(ptr, len, mem_len)) return trap_bad_arg();
+        if (!region_ok(mem, ptr, len, mem_len)) return trap_bad_arg();
         if (len > 0u && !utf8_valid(mem + ptr, len)) return trap_bad_arg();
         out_len = (len > 0u) ? sanitize_log_bounded(mem + ptr, len, buf, OXI_LOG_MAX_LINE) : 0u;
         buf[out_len] = '\0';
@@ -503,6 +548,9 @@ int oxih_call(uint32_t imp_id, uint8_t* mem, uint64_t mem_len, const uint64_t* a
             g_log_lines++;
             g_log_bytes += out_len;
             printf("log %u %s\n", (unsigned)(uint8_t)level_i32, buf);
+        }
+        if (g_oxi_timed_out) {
+            oxi_micro_timeout_trap();
         }
         return 0;
     }
@@ -518,11 +566,10 @@ int oxih_call(uint32_t imp_id, uint8_t* mem, uint64_t mem_len, const uint64_t* a
     switch (kind) {
         case IMP_STATE_OPEN: {
             uint32_t ptr, len, i;
-            if (nargs != 3u || nres < 2u) return trap_failure();
             ptr = (uint32_t)args[1];
             len = (uint32_t)args[2];
             if (len > OXI_MAX_HOST_PAYLOAD) return trap_bad_arg();
-            if (!region_ok(ptr, len, mem_len)) return trap_bad_arg();
+            if (!region_ok(mem, ptr, len, mem_len)) return trap_bad_arg();
             if (len > 0u && !utf8_valid(mem + ptr, len)) return trap_bad_arg();
             if (!g_state || len == 0u || len > OXI_STATE_MAX_KEY_LEN || g_state->n_slots >= OXI_STATE_MAX_SLOTS) {
                 res[0] = (uint64_t)(uint32_t)OXI_STATUS_LIMIT;
@@ -557,7 +604,6 @@ int oxih_call(uint32_t imp_id, uint8_t* mem, uint64_t mem_len, const uint64_t* a
             const StateSlot* slot;
             int ei;
             uint8_t want_kind = (kind == IMP_STATE_GET_I64) ? SVAL_I64 : SVAL_F64;
-            if (nargs != 2u || nres < 2u) return trap_failure();
             slot = lookup_slot((uint32_t)args[1]);
             if (!slot) {
                 res[0] = (uint64_t)(uint32_t)OXI_STATUS_DENIED;
@@ -583,7 +629,6 @@ int oxih_call(uint32_t imp_id, uint8_t* mem, uint64_t mem_len, const uint64_t* a
         case IMP_STATE_SET_F64: {
             const StateSlot* slot;
             uint8_t vkind = (kind == IMP_STATE_SET_I64) ? SVAL_I64 : SVAL_F64;
-            if (nargs != 3u || nres < 1u) return trap_failure();
             slot = lookup_slot((uint32_t)args[1]);
             if (!slot) {
                 res[0] = (uint64_t)(uint32_t)OXI_STATUS_DENIED;
@@ -597,10 +642,9 @@ int oxih_call(uint32_t imp_id, uint8_t* mem, uint64_t mem_len, const uint64_t* a
             const StateSlot* slot;
             int ei;
             const StateEntry* e;
-            if (nargs != 4u || nres < 2u) return trap_failure();
             out_ptr = (uint32_t)args[2];
             out_cap = (uint32_t)args[3];
-            if (!region_ok(out_ptr, out_cap, mem_len)) return trap_bad_arg();
+            if (!region_ok(mem, out_ptr, out_cap, mem_len)) return trap_bad_arg();
             slot = lookup_slot((uint32_t)args[1]);
             if (!slot) {
                 res[0] = (uint64_t)(uint32_t)OXI_STATUS_DENIED;
@@ -634,18 +678,17 @@ int oxih_call(uint32_t imp_id, uint8_t* mem, uint64_t mem_len, const uint64_t* a
         case IMP_STATE_WRITE_STR: {
             uint32_t val_ptr, val_len;
             const StateSlot* slot;
-            if (nargs != 4u || nres < 1u) return trap_failure();
             val_ptr = (uint32_t)args[2];
             val_len = (uint32_t)args[3];
             if (val_len > OXI_MAX_HOST_PAYLOAD) return trap_bad_arg();
-            if (!region_ok(val_ptr, val_len, mem_len)) return trap_bad_arg();
+            if (!region_ok(mem, val_ptr, val_len, mem_len)) return trap_bad_arg();
             if (val_len > 0u && !utf8_valid(mem + val_ptr, val_len)) return trap_bad_arg();
             slot = lookup_slot((uint32_t)args[1]);
             if (!slot) {
                 res[0] = (uint64_t)(uint32_t)OXI_STATUS_DENIED;
                 return 0;
             }
-            res[0] = (uint64_t)(uint32_t)state_set_value(slot, SVAL_STR, 0ULL, mem + val_ptr, val_len);
+            res[0] = (uint64_t)(uint32_t)state_set_value(slot, SVAL_STR, 0ULL, val_len > 0u ? (mem + val_ptr) : NULL, val_len);
             return 0;
         }
         default:
@@ -656,8 +699,13 @@ int oxih_call(uint32_t imp_id, uint8_t* mem, uint64_t mem_len, const uint64_t* a
 void oxih_t_trap(int32_t kind, uint32_t guest_raw) {
     switch (kind) {
         case OXI_TRAP_UNREACHABLE:
-            printf("trap OXS-E0425 unreachable guest=%s\n",
-                   guest_raw == 0 ? "none" : (guest_raw <= 10 ? GUEST_KIND[guest_raw] : "unknown"));
+            if (guest_raw == 0u) {
+                puts("trap OXS-E0425 unreachable guest=none");
+            } else if (guest_raw <= 10u) {
+                printf("trap OXS-E0425 unreachable guest=%s\n", GUEST_KIND[guest_raw]);
+            } else {
+                printf("trap OXS-E0425 unreachable guest=unknown(%u)\n", (unsigned)guest_raw);
+            }
             break;
         case OXI_TRAP_DIV_BY_ZERO:
             puts("trap OXS-E0428 engine=div_by_zero");

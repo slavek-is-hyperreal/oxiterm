@@ -38,14 +38,22 @@
 #define OXI_MICRO_MEM_INTERNAL 0
 #endif
 
-#define OXI_TASK_STACK 49152u
-#define OXI_STACK_REDZONE 8192u
+#ifndef OXI_MICRO_TABLE_BYTES
+#define OXI_MICRO_TABLE_BYTES 0ULL
+#endif
+
+/* 64 KiB task stack with 16 KiB redzone (BA-S3-02): leaves 48 KiB usable guest stack while
+ * guaranteeing any single function frame within `MICRO_MAX_FRAME_VALUES` (1024 at -O1..-O3/-Os/-Oz,
+ * 512 at -O0) stays strictly above `stack_base` when `__cyg_profile_func_enter` runs. */
+#define OXI_TASK_STACK 65536u
+#define OXI_STACK_REDZONE 16384u
+#define OXI_PREFLIGHT_HEADROOM 8192ULL
 
 static jmp_buf g_jb;
 static volatile int g_kind = 0;
 static volatile int g_guard = 0;
 static uintptr_t g_stack_guard_addr = 0;
-static uint32_t g_handles[16];
+static uint32_t g_handles[32];
 static esp_timer_handle_t g_timer = NULL;
 static TaskHandle_t g_main_task = NULL;
 
@@ -195,27 +203,56 @@ static int oxi_micro_run_calls(void* inst, OxiRunCallFn run_call) {
 
 static void oxi_task(void* stack_base_arg) {
     void* inst = NULL;
+    int instantiated = 0;
     int step;
     int exit_code = 0;
+    const uint8_t* stack_base = (const uint8_t*)stack_base_arg;
     uint32_t cap = OXI_MICRO_MEM_INTERNAL ? MALLOC_CAP_INTERNAL : MALLOC_CAP_SPIRAM;
     const char* place = OXI_MICRO_MEM_INTERNAL ? "internal RAM" : "PSRAM";
-    size_t free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    size_t free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-    size_t free_target = heap_caps_get_free_size(cap);
-    size_t largest_block = heap_caps_get_largest_free_block(cap);
-    uint32_t avail_pages = (uint32_t)(largest_block / 65536u);
-    uint32_t board_max_pages = (OXI_MICRO_MAX_PAGES < avail_pages) ? OXI_MICRO_MAX_PAGES : avail_pages;
-    uint32_t eff_max_pages = board_max_pages;
+    size_t free_internal;
+    size_t free_psram;
+    size_t free_target;
+    size_t largest_block;
+    uint32_t avail_pages;
+    uint32_t board_max_pages;
+    uint32_t eff_max_pages;
     uint64_t need_bytes = (uint64_t)oxi_initial_pages * 65536ULL;
+    uint64_t instantiate_bytes = need_bytes + (uint64_t)OXI_MICRO_TABLE_BYTES + OXI_PREFLIGHT_HEADROOM;
 
     g_stack_guard_addr = (uintptr_t)stack_base_arg + OXI_STACK_REDZONE;
     g_oxi_timed_out = 0;
 
-    printf("oxiesp: placement=%s; initial=%u page(s) (%llu bytes); free internal=%u, free PSRAM=%u, largest %s block=%u (%u pages max)\n",
+    puts("OXI-ESP-BEGIN");
+
+    /* Open host capabilities and allocate the module instance struct BEFORE measuring free heap
+     * (BA-S3-03): matches oxihost.c error precedence (exit=3 on unsupported interface) and ensures
+     * StateStore (~11 KiB in PSRAM) and m3_oxiInstance are already accounted for in `largest_block`. */
+    if (oxih_open(oxi_needs, oxi_n_needs, oxi_imp_mod, oxi_imp_name, oxi_n_imps, g_handles, oxi_imp_id) != 0) {
+        puts("oxiesp: the module needs a host interface micro does not provide (supported: host:log@1, host:state@1)");
+        exit_code = 3;
+        goto done;
+    }
+
+    inst = oxi_glue_new();
+    if (!inst) {
+        puts("oxiesp: failed to allocate module instance");
+        oxih_t_reject("OXS-E0409");
+        goto done;
+    }
+
+    free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    free_target = heap_caps_get_free_size(cap);
+    largest_block = heap_caps_get_largest_free_block(cap);
+    avail_pages = (uint32_t)(largest_block / 65536u);
+    board_max_pages = (OXI_MICRO_MAX_PAGES < avail_pages) ? OXI_MICRO_MAX_PAGES : avail_pages;
+    eff_max_pages = board_max_pages;
+
+    printf("oxiesp: placement=%s; initial=%u page(s) (%llu bytes, table=%llu bytes); free internal=%u, free PSRAM=%u, largest %s block=%u (%u pages max)\n",
            place, (unsigned)oxi_initial_pages, (unsigned long long)need_bytes,
+           (unsigned long long)OXI_MICRO_TABLE_BYTES,
            (unsigned)free_internal, (unsigned)free_psram, place,
            (unsigned)largest_block, (unsigned)board_max_pages);
-    puts("OXI-ESP-BEGIN");
 
     if (oxi_req_has_fuel || oxi_req_has_pump_fuel) {
         puts("oxiesp: warning[OXS-W0431]: fuel not enforced in this micro build");
@@ -231,23 +268,13 @@ static void oxi_task(void* stack_base_arg) {
         }
         eff_max_pages = (uint32_t)req_pages64;
     }
-    if (oxi_initial_pages > eff_max_pages || (need_bytes > 0ULL && need_bytes + 4096ULL > (uint64_t)largest_block)) {
-        printf("oxiesp: insufficient %s for initial memory: needs %u pages (%llu bytes), limit %u pages, largest free block %u bytes\n",
+    if (oxi_initial_pages > eff_max_pages
+        || (need_bytes > 0ULL && instantiate_bytes > (uint64_t)largest_block)
+        || (instantiate_bytes > (uint64_t)free_target)) {
+        printf("oxiesp: insufficient %s for initial memory/tables: needs %u pages (%llu bytes + %llu table bytes), limit %u pages, largest free block %u bytes\n",
                place, (unsigned)oxi_initial_pages, (unsigned long long)need_bytes,
+               (unsigned long long)OXI_MICRO_TABLE_BYTES,
                (unsigned)eff_max_pages, (unsigned)largest_block);
-        oxih_t_reject("OXS-E0409");
-        goto done;
-    }
-
-    if (oxih_open(oxi_needs, oxi_n_needs, oxi_imp_mod, oxi_imp_name, oxi_n_imps, g_handles, oxi_imp_id) != 0) {
-        puts("oxiesp: the module needs a host interface micro does not provide (supported: host:log@1, host:state@1)");
-        exit_code = 3;
-        goto done;
-    }
-
-    inst = oxi_glue_new();
-    if (!inst) {
-        puts("oxiesp: failed to allocate module instance");
         oxih_t_reject("OXS-E0409");
         goto done;
     }
@@ -255,6 +282,7 @@ static void oxi_task(void* stack_base_arg) {
         oxih_t_reject("OXS-E0409");
         goto done;
     }
+    instantiated = 1;
     oxi_glue_clamp_memory(inst, eff_max_pages);
     printf("oxiesp: after instantiate: free internal=%u, free PSRAM=%u, pages=%u/%u\n",
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -268,8 +296,12 @@ static void oxi_task(void* stack_base_arg) {
             .dispatch_method = ESP_TIMER_TASK,
             .name = "oxi_wdt"
         };
-        if (esp_timer_create(&targs, &g_timer) == ESP_OK) {
-            esp_timer_start_once(g_timer, (uint64_t)OXI_MICRO_TIMEOUT_MS * 1000ULL);
+        if (esp_timer_create(&targs, &g_timer) != ESP_OK
+            || esp_timer_start_once(g_timer, (uint64_t)OXI_MICRO_TIMEOUT_MS * 1000ULL) != ESP_OK) {
+            puts("oxiesp: failed to arm wall-clock timer (fail-closed)");
+            oxih_t_reject("OXS-E0409");
+            exit_code = 1;
+            goto done;
         }
     }
 
@@ -324,12 +356,30 @@ done:
     g_oxi_timed_out = 0;
     g_oxi_stack_limit = 0;
     if (inst) {
-        printf("oxiesp: before free: free internal=%u, free PSRAM=%u, pages=%u\n",
-               (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-               (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-               (unsigned)oxi_glue_memory_pages(inst));
-        oxi_glue_free(inst);
+        if (instantiated) {
+            printf("oxiesp: before free: free internal=%u, free PSRAM=%u, pages=%u\n",
+                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                   (unsigned)oxi_glue_memory_pages(inst));
+            oxi_glue_free(inst);
+        } else {
+            free(inst);
+        }
         inst = NULL;
+    }
+    {
+        /* Verify the bottom 64 bytes of the static task stack still contain FreeRTOS's 0xa5 fill byte. */
+        int breached = 0;
+        for (size_t k = 0; k < 64u; k++) {
+            if (stack_base[k] != 0xa5u) {
+                breached = 1;
+                break;
+            }
+        }
+        if (breached) {
+            puts("oxiesp: CRITICAL stack bottom canary breached");
+            exit_code = 125;
+        }
     }
     oxih_micro_reset();
     oxih_t_print();
@@ -337,7 +387,6 @@ done:
     puts("OXI-ESP-DONE");
     fflush(stdout);
     if (g_main_task) xTaskNotifyGive(g_main_task);
-    (void)free_target;
     for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
 }
 

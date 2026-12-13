@@ -25,7 +25,7 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(oxi_esp32s3)
 ";
 
-const SDKCONFIG_DEFAULTS: &str = "\
+const SDKCONFIG_DEFAULTS_PSRAM: &str = "\
 # ESP32-S3 N16R8 board profile (4 MB flash, 8 MB octal PSRAM).
 CONFIG_IDF_TARGET=\"esp32s3\"
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
@@ -38,6 +38,33 @@ CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=4096
 CONFIG_ESP_TASK_WDT_EN=n
 ";
+
+const SDKCONFIG_DEFAULTS_INTERNAL: &str = "\
+# ESP32-S3 N16R8 board profile (4 MB flash, linear memory placed in internal DRAM).
+CONFIG_IDF_TARGET=\"esp32s3\"
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_USE_MALLOC=n
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=4096
+CONFIG_ESP_TASK_WDT_EN=n
+";
+
+/// Maximum `timeout_ms` accepted by `--target micro` (matches `oxi-native` CLI; avoids `u64` overflow in `* 1000ULL`).
+pub const MICRO_MAX_TIMEOUT_MS: u64 = 2_000_000_000;
+
+/// Maximum per-function frame size (params + results + locals + deepest operand stack) accepted by
+/// `--target micro` at `-O1/-O2/-O3/-Os/-Oz` so that a single C frame fits strictly inside the
+/// 16 KiB `OXI_STACK_REDZONE` before `__cyg_profile_func_enter` checks `sp` (BA-S3-02).
+pub const MICRO_MAX_FRAME_VALUES: u32 = 1024;
+
+/// Stricter frame cap at `-O0` where unoptimized C spills more temporaries per Wasm value.
+pub const MICRO_MAX_FRAME_VALUES_O0: u32 = 512;
+
+/// Conservative upper bound on `sizeof(wasmTableEntry)` on 32-bit targets (12 bytes on Xtensa/ESP32-S3).
+const MICRO_TABLE_ENTRY_BYTES: u64 = 16;
 
 /// Options for generating an ESP-IDF `--target micro` application directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,23 +114,37 @@ pub fn micro_provided_interfaces() -> Vec<Interface> {
     v
 }
 
+fn check_micro_frames(wasm: &[u8], opt: &str) -> Result<(), String> {
+    let cap = if opt == "0" { MICRO_MAX_FRAME_VALUES_O0 } else { MICRO_MAX_FRAME_VALUES };
+    let max_fv = oxiscript_runtime::frame::max_frame_values(wasm)
+        .map_err(|e| format!("OXS-E0408: failed to measure function frames for `--target micro`: {e}"))?;
+    if max_fv > cap {
+        return Err(format!(
+            "OXS-E0434: function frame of {max_fv} values exceeds `--target micro` limit of {cap} (at -O{opt}) so a single C frame cannot jump past the 16 KiB stack redzone before __cyg_profile_func_enter runs"
+        ));
+    }
+    Ok(())
+}
+
 fn prepare_micro<'a>(wasm: &'a [u8], o: &MicroOptions) -> Result<(Cow<'a, [u8]>, inspect::ModuleInfo), String> {
     let provided = micro_provided_interfaces();
     let raw_info = inspect::inspect(wasm)?;
     inspect::check_supported_micro(&raw_info, &provided)?;
     tool::loader_preflight(wasm, &raw_info, o.max_module_bytes)?;
     // D-28: `micro` runs without fuel; strip verified compiler instrumentation if present.
-    if raw_info.exports_budget || raw_info.exports_depth || raw_info.exports_unlimited {
+    let (effective, info) = if raw_info.exports_budget || raw_info.exports_depth || raw_info.exports_unlimited {
         oxiscript_wasm::meter::verify(wasm)
             .map_err(|e| format!("refused for `--target micro` stripping (forged or partial counters): {e}"))?;
         let stripped = oxiscript_wasm::meter::strip(wasm)
             .map_err(|e| format!("failed to strip fuel instrumentation for `--target micro`: {e}"))?;
         let stripped_info = inspect::inspect(&stripped)?;
         inspect::check_supported_micro(&stripped_info, &provided)?;
-        Ok((Cow::Owned(stripped), stripped_info))
+        (Cow::Owned(stripped), stripped_info)
     } else {
-        Ok((Cow::Borrowed(wasm), raw_info))
-    }
+        (Cow::Borrowed(wasm), raw_info)
+    };
+    check_micro_frames(effective.as_ref(), &o.opt)?;
+    Ok((effective, info))
 }
 
 fn is_micro_root_file(name: &str) -> bool {
@@ -143,11 +184,25 @@ fn valid_opt(opt: &str) -> bool {
     matches!(opt, "0" | "1" | "2" | "3" | "s" | "z")
 }
 
-fn render_main_cmake(include: &Path, o: &MicroOptions) -> Result<String, String> {
-    let inc = include.to_string_lossy();
-    if inc.contains('"') || inc.contains('\n') || inc.contains('\r') {
-        return Err(format!("invalid w2c2 include path `{inc}`"));
+fn valid_cmake_path(p: &Path, label: &str) -> Result<String, String> {
+    let s = p.to_string_lossy();
+    if s.is_empty()
+        || s.contains('"')
+        || s.contains('\n')
+        || s.contains('\r')
+        || s.contains('\0')
+        || s.contains('$')
+        || s.contains('\\')
+        || s.contains(';')
+        || s.contains('`')
+    {
+        return Err(format!("invalid {label} path `{s}` (contains characters unsafe for CMake)"));
     }
+    Ok(s.into_owned())
+}
+
+fn render_main_cmake(include: &Path, table_bytes: u64, o: &MicroOptions) -> Result<String, String> {
+    let inc = valid_cmake_path(include, "w2c2 include")?;
     let checks_flag = if o.checks { "\n  -DW2C2_RUNTIME_CHECKS=1" } else { "" };
     let mem_internal = u8::from(o.mem_internal);
     Ok(format!(
@@ -159,10 +214,14 @@ else()
 endif()
 if(DEFINED ENV{{OXI_MICRO_TIMEOUT_MS}} AND NOT \"$ENV{{OXI_MICRO_TIMEOUT_MS}}\" STREQUAL \"\")
   set(OXI_TIMEOUT_MS \"$ENV{{OXI_MICRO_TIMEOUT_MS}}\")
+  if(NOT OXI_TIMEOUT_MS MATCHES \"^[0-9]+$\")
+    message(FATAL_ERROR \"OXI_MICRO_TIMEOUT_MS must be a non-negative decimal integer\")
+  endif()
 else()
   set(OXI_TIMEOUT_MS \"{}\")
 endif()
 file(GLOB OXI_WASM_SRCS \"${{CMAKE_CURRENT_LIST_DIR}}/oxi.c\" \"${{CMAKE_CURRENT_LIST_DIR}}/*.s[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].c\")
+list(SORT OXI_WASM_SRCS)
 file(GLOB OXI_EXTRA_SRCS \"${{CMAKE_CURRENT_LIST_DIR}}/oxi_test_calls.c\")
 idf_component_register(
   SRCS \"main.c\" \"oxih_micro.c\" \"oxi_glue.c\" ${{OXI_WASM_SRCS}} ${{OXI_EXTRA_SRCS}}
@@ -172,12 +231,13 @@ target_compile_options(${{COMPONENT_LIB}} PRIVATE
   -O{} -ffp-contract=off -fno-strict-aliasing -w{checks_flag}
   -DOXI_MICRO_TIMEOUT_MS=${{OXI_TIMEOUT_MS}}ULL
   -DOXI_MICRO_MAX_PAGES={}u
-  -DOXI_MICRO_MEM_INTERNAL={mem_internal})
+  -DOXI_MICRO_MEM_INTERNAL={mem_internal}
+  -DOXI_MICRO_TABLE_BYTES={table_bytes}ULL)
 if(OXI_EXTRA_SRCS)
   target_compile_definitions(${{COMPONENT_LIB}} PRIVATE OXI_HAS_TEST_CALLS=1)
 endif()
 set_source_files_properties(${{OXI_WASM_SRCS}} PROPERTIES
-  COMPILE_OPTIONS \"-finstrument-functions;-include;${{CMAKE_CURRENT_LIST_DIR}}/oxi_micro_hooks.h\")
+  COMPILE_OPTIONS \"-finstrument-functions;-fno-optimize-sibling-calls;-include;${{CMAKE_CURRENT_LIST_DIR}}/oxi_micro_hooks.h\")
 ",
         o.timeout_ms, o.opt, o.max_pages
     ))
@@ -191,20 +251,37 @@ pub fn build_micro(w2c2: &Path, include: &Path, wasm: &[u8], o: &MicroOptions, d
     if o.max_pages == 0 || o.max_pages > 65536 {
         return Err(format!("--max-pages must be 1..=65536, got {}", o.max_pages));
     }
+    if o.timeout_ms > MICRO_MAX_TIMEOUT_MS {
+        return Err(format!("--timeout-ms must be 0..={MICRO_MAX_TIMEOUT_MS}, got {}", o.timeout_ms));
+    }
+    let _ = valid_cmake_path(dir, "output directory")?;
+    let _ = valid_cmake_path(include, "w2c2 include")?;
     let (effective_wasm, info) = prepare_micro(wasm, o)?;
+    let table_bytes = info.initial_table_elements.saturating_mul(MICRO_TABLE_ENTRY_BYTES);
+    let main_cmake = render_main_cmake(include, table_bytes, o)?;
+
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     tool::check_out_dir(dir)?;
     let main_dir = dir.join("main");
+    if let Ok(sm) = std::fs::symlink_metadata(&main_dir) {
+        if !sm.file_type().is_dir() {
+            return Err(format!("{}: refusing to write into a non-directory or symlink", main_dir.display()));
+        }
+    }
     std::fs::create_dir_all(&main_dir).map_err(|e| format!("{}: {e}", main_dir.display()))?;
     tool::check_out_dir(&main_dir)?;
 
     clear_matching(dir, is_micro_root_file)?;
     clear_matching(&main_dir, is_micro_main_file)?;
 
+    let sdkconfig = if o.mem_internal {
+        SDKCONFIG_DEFAULTS_INTERNAL
+    } else {
+        SDKCONFIG_DEFAULTS_PSRAM
+    };
     std::fs::write(dir.join("CMakeLists.txt"), ROOT_CMAKE).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("sdkconfig.defaults"), SDKCONFIG_DEFAULTS).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("sdkconfig.defaults"), sdkconfig).map_err(|e| e.to_string())?;
 
-    let main_cmake = render_main_cmake(include, o)?;
     let wasm_path = main_dir.join(format!("{}.wasm", glue::STEM));
     std::fs::write(&wasm_path, effective_wasm.as_ref()).map_err(|e| e.to_string())?;
     std::fs::write(main_dir.join("oxihost.h"), HOST_H).map_err(|e| e.to_string())?;

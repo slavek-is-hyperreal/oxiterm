@@ -1,0 +1,18 @@
+// BAD ACTOR (memory): @limits(memory: 7) fits 8 MB PSRAM (112 <= 126 pages) while
+// interleaving host:state PSRAM allocations with memory.grow until OOM traps cleanly.
+import { Log } from "host:log";
+import { State } from "host:state";
+
+@limits(memory: 7)
+export function main(log: Log, st: State): void {
+  log.write(2, "before frag grow");
+  let s = "0123456789abcdef";
+  for (let i = 0; i < 20; i++) {
+    const sl = st.open(`k${i}`);
+    if (sl.kind === "ok") {
+      const _w = st.write_str(sl.value, "fragment-psram-payload-0123456789abcdef");
+    }
+    s = `${s}${s}`;
+  }
+  log.write(2, `grew ${s.byteLength}`);
+}
