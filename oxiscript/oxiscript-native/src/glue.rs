@@ -313,13 +313,31 @@ pub fn generate(info: &ModuleInfo, fuel: bool) -> String {
     }
     c.push_str("}\n\n");
 
+    let cb_exports: Vec<(&str, &Sig)> = info
+        .exports
+        .iter()
+        .filter(|(n, sig)| {
+            n.starts_with(oxiscript_abi::exports::CALLBACK_PREFIX)
+                && sig.results.is_empty()
+                && sig.params.len() <= 16
+        })
+        .map(|(n, s)| (n.as_str(), s))
+        .collect();
+    let _ = writeln!(c, "const uint32_t oxi_n_cbs = {};", cb_exports.len());
+    let _ = writeln!(
+        c,
+        "const char* const oxi_cb_names[] = {{{}}};\n",
+        if cb_exports.is_empty() {
+            "0".to_string()
+        } else {
+            cb_exports.iter().map(|(n, _)| format!("\"{n}\"")).collect::<Vec<_>>().join(", ")
+        }
+    );
+
     c.push_str("int oxi_glue_call_cb(void* p, const char* name, const OxiArg* args, uint32_t nargs) {\n");
     let _ = writeln!(c, "    {PREFIX}Instance* i = ({PREFIX}Instance*)p;");
     c.push_str("    (void)i; (void)name; (void)args; (void)nargs;\n");
-    for (n, sig) in &info.exports {
-        if !n.starts_with(oxiscript_abi::exports::CALLBACK_PREFIX) || !sig.results.is_empty() || sig.params.len() > 16 {
-            continue;
-        }
+    for (n, sig) in &cb_exports {
         let _ = writeln!(c, "    if (strcmp(name, \"{n}\") == 0) {{");
         let check: String = sig.params.iter().enumerate().map(|(k, t)| format!(" || args[{k}].ty != {}", oxi_ty(*t))).collect();
         let _ = writeln!(c, "        if (nargs != {}{check}) return 2;", sig.params.len());

@@ -74,12 +74,16 @@ uint64_t oxih_take_internal_fuel_used(void);
 #define OXI_TURN_DONE 0
 #define OXI_TURN_CONTINUE 1
 #define OXI_TURN_SLEEP 2
+void oxih_set_cb_exports(const char* const* names, uint32_t n_cbs);
 int oxih_pump_begin(uint8_t* mem, uint64_t mem_len, uint32_t scratch_ptr, uint32_t scratch_cap,
                     uint32_t* out_ptr, const char** out_cb_name, OxiArg* out_args, uint32_t max_args,
                     uint32_t* out_nargs);
 int oxih_pump_step(uint64_t last_fuel_used, uint8_t* mem, uint64_t mem_len, uint32_t scratch_ptr, uint32_t scratch_cap,
                    uint32_t* out_ptr, const char** out_cb_name, OxiArg* out_args, uint32_t max_args,
                    uint32_t* out_nargs);
+int oxih_pump_step_rc(uint64_t last_fuel_used, int last_rc, uint8_t* mem, uint64_t mem_len, uint32_t scratch_ptr,
+                      uint32_t scratch_cap, uint32_t* out_ptr, const char** out_cb_name, OxiArg* out_args,
+                      uint32_t max_args, uint32_t* out_nargs);
 int oxih_pump_did_work(void);
 int oxih_deinit_next_release(uint32_t* out_ptr);
 int64_t oxih_timer_now_ms(void);
@@ -103,6 +107,8 @@ extern const char* const oxi_imp_mod[];
 extern const char* const oxi_imp_name[];
 extern const uint32_t oxi_n_imps;
 extern uint32_t oxi_imp_id[];
+extern const char* const oxi_cb_names[];
+extern const uint32_t oxi_n_cbs;
 extern const uint32_t oxi_initial_pages; /* initial size of the module's memory, checked before allocating */
 extern const uint8_t oxi_fuel_enabled; /* 1 when built with fuel=on (meter + verify), 0 when built with fuel=off */
 extern const uint8_t oxi_req_has_fuel;

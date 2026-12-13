@@ -201,7 +201,10 @@ static void install_signals(long timeout_ms) {
         it.it_interval.tv_usec = 0;
         it.it_value.tv_sec = timeout_ms / 1000;
         it.it_value.tv_usec = (timeout_ms % 1000) * 1000;
-        setitimer(ITIMER_REAL, &it, NULL);
+        if (setitimer(ITIMER_REAL, &it, NULL) != 0) {
+            fputs("oxinative: failed to arm wall-clock timer\n", stderr);
+            _exit(2);
+        }
     }
 }
 
@@ -225,6 +228,10 @@ static int make_instance(void** out, int64_t init_budget, int attach_budget, int
         return 1;
     }
     inst = oxi_glue_new();
+    if (!inst) {
+        oxih_t_reject("OXS-E0409");
+        return 1;
+    }
     if (run_guarded(do_instantiate, inst)) {
         oxih_t_reject("OXS-E0409");
         oxi_glue_free(inst);
@@ -383,6 +390,7 @@ static int run_pump_once(void* inst, int64_t turn_budget, int eff_unlimited) {
     op = oxih_pump_begin(mem, mem_len, scratch_ptr, scratch_cap, &rel_ptr, &cb_name, cb_args, OXI_CB_MAX_ARGS, &nargs);
     while (op != OXI_PUMP_DONE) {
         uint64_t step_fuel = 0;
+        int step_rc = 0;
         if (op == OXI_PUMP_RELEASE) {
             if (oxi_glue_has_release(inst)) {
                 ReleaseCtx r;
@@ -396,6 +404,8 @@ static int run_pump_once(void* inst, int64_t turn_budget, int eff_unlimited) {
                     return 1;
                 }
                 step_fuel = oxih_take_fuel_used();
+            } else {
+                step_rc = 1;
             }
         } else if (op == OXI_PUMP_CALL) {
             CbCtx c;
@@ -411,11 +421,14 @@ static int run_pump_once(void* inst, int64_t turn_budget, int eff_unlimited) {
                 report_trap(inst);
                 return 1;
             }
-            step_fuel = oxih_take_fuel_used();
+            step_rc = c.rc;
+            if (step_rc == 0) {
+                step_fuel = oxih_take_fuel_used();
+            }
         }
         oxi_glue_scratch(inst, &mem, &mem_len, &scratch_ptr, &scratch_cap);
-        op = oxih_pump_step(step_fuel, mem, mem_len, scratch_ptr, scratch_cap, &rel_ptr, &cb_name, cb_args,
-                            OXI_CB_MAX_ARGS, &nargs);
+        op = oxih_pump_step_rc(step_fuel, step_rc, mem, mem_len, scratch_ptr, scratch_cap, &rel_ptr, &cb_name,
+                               cb_args, OXI_CB_MAX_ARGS, &nargs);
     }
     if (oxih_pump_did_work()) {
         if (run_housekeeping(inst, eff_unlimited)) {
@@ -461,23 +474,35 @@ static int run_pump_loop(void* inst, int64_t turn_budget, int eff_unlimited, uin
         turns++;
         action = oxih_timer_after_turn(now_ms, next_tick, &wait_ms);
         if (action == OXI_TURN_DONE) break;
-        if (action == OXI_TURN_SLEEP && wait_ms > 0) {
+        /* BA-NP-06: sleep in bounded 50 ms chunks until the wakeup deadline is actually reached
+         * (or a timer becomes due), without burning max_pump_turns or calling spurious oxi_tick(). */
+        while (action == OXI_TURN_SLEEP && wait_ms > 0) {
             struct timespec ts;
+            if (wait_ms > 50ULL) wait_ms = 50ULL;
             ts.tv_sec = (time_t)(wait_ms / 1000ULL);
             ts.tv_nsec = (long)((wait_ms % 1000ULL) * 1000000ULL);
             while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {}
+            now_ms = oxih_timer_now_ms();
+            action = oxih_timer_after_turn(now_ms, next_tick, &wait_ms);
         }
+        if (action == OXI_TURN_DONE) break;
     }
     return 0;
 }
 
 static int open_host(int virtual_clock) {
-    int rc = oxih_open_clock(oxi_needs, oxi_n_needs, oxi_imp_mod, oxi_imp_name, oxi_n_imps, g_handles, oxi_imp_id,
-                             virtual_clock);
+    int rc;
+    if (oxi_n_needs > (uint32_t)(sizeof(g_handles) / sizeof(g_handles[0]))) {
+        fputs("oxinative: module declares too many needs\n", stderr);
+        return 3;
+    }
+    rc = oxih_open_clock(oxi_needs, oxi_n_needs, oxi_imp_mod, oxi_imp_name, oxi_n_imps, g_handles, oxi_imp_id,
+                         virtual_clock);
     if (rc != 0) {
         fprintf(stderr, "oxinative: the module needs a host interface this driver does not provide (code %d)\n", rc);
         return 3;
     }
+    oxih_set_cb_exports(oxi_cb_names, oxi_n_cbs);
     return 0;
 }
 
@@ -753,6 +778,7 @@ static int run_mode(int argc, char** argv) {
                 oxih_set_budget_ptr(NULL);
                 oxih_set_unlimited_ptr(NULL);
                 oxih_set_depth_ptr(NULL);
+                if (inst) oxi_glue_free(inst);
                 return 2;
             }
             {
@@ -823,6 +849,7 @@ done:
     oxih_set_budget_ptr(NULL);
     oxih_set_unlimited_ptr(NULL);
     oxih_set_depth_ptr(NULL);
+    if (inst) oxi_glue_free(inst);
     oxih_t_print(); /* nothing left to print: lines were streamed */
     return 0;
 }
@@ -955,19 +982,20 @@ static int bench_mode(int argc, char** argv) {
     load_ns = now_ns();
     rc = bench_prepare();
     load_ns = now_ns() - load_ns;
-    if (rc == 1) return 4; /* refused before it ran: the reject line is printed */
+    if (rc == 1) { rc = 4; goto bench_done; } /* refused before it ran: the reject line is printed */
     if (rc == 2) {
         report_trap(g_bench_inst);
-        return 5;
+        rc = 5;
+        goto bench_done;
     }
     cold_ns = now_ns();
     rc = bench_call(name, &arg, &expect, &first_fuel);
     cold_ns = now_ns() - cold_ns;
-    if (rc) return rc;
+    if (rc) goto bench_done;
     last = cold_ns;
     for (i = 0; i < warmup; i++) {
         rc = timed_call(name, &arg, &got, &call_fuel, &last);
-        if (rc) return rc;
+        if (rc) goto bench_done;
         stable &= got == expect;
         fuel_stable &= call_fuel == first_fuel;
     }
@@ -976,7 +1004,7 @@ static int bench_mode(int argc, char** argv) {
         double t = 0.0, one = 0.0;
         for (r = 0; r < reps; r++) {
             rc = timed_call(name, &arg, &got, &call_fuel, &one);
-            if (rc) return rc;
+            if (rc) goto bench_done;
             stable &= got == expect;
             fuel_stable &= call_fuel == first_fuel;
             t += one;
@@ -993,8 +1021,14 @@ static int bench_mode(int argc, char** argv) {
     printf("\"iter_ns\":[");
     for (i = 0; i < iters; i++) printf("%s%.1f", i ? "," : "", ns[i]);
     printf("]}\n");
+    rc = 0;
+bench_done:
+    if (g_bench_inst) {
+        oxi_glue_free(g_bench_inst);
+        g_bench_inst = NULL;
+    }
     free(ns);
-    return 0;
+    return rc;
 }
 
 /* BA-2b2r2-08: the guest runs on a thread whose stack is sized for the deepest legal recursion: 512 frames of the

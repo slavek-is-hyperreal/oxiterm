@@ -277,6 +277,45 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
             {
                 continue;
             }
+            // BA-NP-05: `rt.tick()` may have queued capability events (e.g. `host:state` watchers)
+            // or closure releases on a turn where `rt.pump()` did 0 work. When still within
+            // `max_turns`, probe `rt.pump()` before declaring idle or advancing the clock.
+            if max_turns == 0 || turns < max_turns {
+                let probe = match rt.pump() {
+                    Ok(st) => {
+                        drain(out);
+                        st
+                    }
+                    Err(e @ Error::Trap(_)) => {
+                        drain(out);
+                        out.push(trap_line(&e));
+                        return Ok(false);
+                    }
+                    Err(e) => return Err(format!("pump: {e}")),
+                };
+                if probe.released > 0
+                    || probe.delivered > 0
+                    || probe.pending_releases > 0
+                    || probe.pending_events > 0
+                {
+                    let now2 = caps.timer_ctrl.now_ms();
+                    let next2 = match rt.tick(i64::try_from(now2).unwrap_or(i64::MAX)) {
+                        Ok(next) => {
+                            drain(out);
+                            next
+                        }
+                        Err(e @ Error::Trap(_)) => {
+                            drain(out);
+                            out.push(trap_line(&e));
+                            return Ok(false);
+                        }
+                        Err(e) => return Err(format!("tick: {e}")),
+                    };
+                    turns += 1;
+                    let _ = next2;
+                    continue;
+                }
+            }
             let timer_next = caps.timer_ctrl.next_deadline_ms();
             let tick_next = if next_tick >= 0 { Some(next_tick as u64) } else { None };
             let next_wakeup = match (timer_next, tick_next) {
@@ -291,18 +330,27 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
                     if caps.timer_ctrl.advance_virtual_to(target_ms) {
                         continue;
                     }
-                    let now_inst = Instant::now();
-                    if wall_deadline.is_some_and(|d| now_inst >= d) {
-                        drain(out);
-                        out.push("trap OXS-E0428 host_failure".into());
-                        return Ok(false);
-                    }
-                    let wait_ms = target_ms.saturating_sub(caps.timer_ctrl.now_ms()).min(50);
-                    let mut dur = Duration::from_millis(wait_ms);
-                    if let Some(d) = wall_deadline {
-                        dur = dur.min(d.saturating_duration_since(now_inst));
-                    }
-                    if !dur.is_zero() {
+                    // BA-NP-06: sleep in bounded 50 ms chunks until `target_ms` (or a timer
+                    // becomes due), without burning `max_turns` or calling spurious `rt.tick()`.
+                    loop {
+                        let now_inst = Instant::now();
+                        if wall_deadline.is_some_and(|d| now_inst >= d) {
+                            drain(out);
+                            out.push("trap OXS-E0428 host_failure".into());
+                            return Ok(false);
+                        }
+                        let cur_ms = caps.timer_ctrl.now_ms();
+                        if cur_ms >= target_ms || caps.timer_ctrl.has_due() {
+                            break;
+                        }
+                        let wait_ms = target_ms.saturating_sub(cur_ms).min(50);
+                        let mut dur = Duration::from_millis(wait_ms);
+                        if let Some(d) = wall_deadline {
+                            dur = dur.min(d.saturating_duration_since(now_inst));
+                        }
+                        if dur.is_zero() {
+                            break;
+                        }
                         std::thread::sleep(dur);
                     }
                 }
