@@ -1,0 +1,23 @@
+// host:log@1 sanitizer, UTF-8, 1024-byte cut, and 64-line/turn budget smoke test for ESP32-S3 micro target.
+import { Log } from "host:log";
+
+export function main(log: Log): void {
+  log.write(0, "trace");
+  log.write(2, "esc \u{1b}[31mred\u{1b}[0m and nul \u{0} and bell \u{7} del \u{7f}");
+  log.write(3, "bidi \u{202e}evil\u{2066} zwj a\u{200d}b zwnj c\u{200c}d ls \u{2028} bom \u{feff} c1 \u{9b}");
+  log.write(4, "newline\nsecond\r\tTab");
+  log.write(2, "héllo wörld zażółć gęślą jaźń 😀 日本語");
+  let long = "";
+  for (let i = 0; i < 300; i++) {
+    long += "0123456789";
+  }
+  log.write(2, long);
+  let esc = "";
+  for (let i = 0; i < 400; i++) {
+    esc += "\u{1b}";
+  }
+  log.write(2, esc);
+  for (let i = 0; i < 80; i++) {
+    log.write(2, `line ${i}`);
+  }
+}

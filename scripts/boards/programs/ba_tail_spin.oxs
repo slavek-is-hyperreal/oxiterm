@@ -1,0 +1,13 @@
+// BAD ACTOR (BA-S3-01): self-tail-recursion infinite loop (no Wasm `loop` / W2C2_LOOP_START).
+// Under -O2 sibling-call optimization, GCC turns this into a local jump loop below
+// `__cyg_profile_func_enter` unless `-fno-optimize-sibling-calls` is enforced.
+import { Log } from "host:log";
+
+function spin(n: i32): i32 {
+  return spin(n +% 1);
+}
+
+export function main(log: Log): void {
+  log.write(2, "before tail spin");
+  log.write(2, `never ${spin(0)}`);
+}

@@ -1,0 +1,11 @@
+// Runaway recursion test for ESP32-S3 micro target (must trap via stack guard with exit=125, not FreeRTOS panic).
+import { Log } from "host:log";
+
+function deep(n: i32): i32 {
+  return deep(n + 1) * 3 - n;
+}
+
+export function main(log: Log): void {
+  log.write(2, "before recurse");
+  log.write(2, `never ${deep(0)}`);
+}

@@ -30,6 +30,8 @@ pub struct ModuleInfo {
     pub exports_scratch_cap: bool,
     /// Initial size of the (single) memory in pages.
     pub initial_pages: u32,
+    /// Sum of initial table element counts (used by `--target micro` pre-flight heap sizing).
+    pub initial_table_elements: u64,
 }
 
 fn conv(t: wasmparser::ValType) -> Result<WasmTy, String> {
@@ -64,6 +66,7 @@ pub fn inspect(wasm: &[u8]) -> Result<ModuleInfo, String> {
         mut exports_scratch_cap,
     ) = (false, false, false, false, false, false, false);
     let mut initial_pages = 0u32;
+    let mut initial_table_elements = 0u64;
     let mut memories = 0u32;
     for payload in Parser::new(0).parse_all(wasm) {
         match payload.map_err(|e| e.to_string())? {
@@ -124,6 +127,7 @@ pub fn inspect(wasm: &[u8]) -> Result<ModuleInfo, String> {
                     if t.ty.initial > u64::from(oxiscript_runtime::Limits::default().max_table_elements) {
                         return Err(format!("OXS-E0409: a table of {} elements is above the limit of {}", t.ty.initial, oxiscript_runtime::Limits::default().max_table_elements));
                     }
+                    initial_table_elements = initial_table_elements.saturating_add(t.ty.initial);
                 }
             }
             Payload::ExportSection(r) => {
@@ -176,6 +180,7 @@ pub fn inspect(wasm: &[u8]) -> Result<ModuleInfo, String> {
         exports_scratch_ptr,
         exports_scratch_cap,
         initial_pages,
+        initial_table_elements,
     })
 }
 
@@ -186,6 +191,15 @@ fn is_ident(s: &str) -> bool {
 /// Fail-closed: refuse everything the native host does not provide, with a message that says what.
 /// `provided`: the interfaces the host library implements.
 pub fn check_supported(info: &ModuleInfo, provided: &[Interface]) -> Result<(), String> {
+    check_supported_for(info, provided, "the native host (host:log, host:state, host:timer)")
+}
+
+/// Fail-closed check for `--target micro`: refuses any host interface other than `host:log@1` and `host:state@1`.
+pub fn check_supported_micro(info: &ModuleInfo, provided: &[Interface]) -> Result<(), String> {
+    check_supported_for(info, provided, "`--target micro` (supported: host:log@1, host:state@1)")
+}
+
+fn check_supported_for(info: &ModuleInfo, provided: &[Interface], target_desc: &str) -> Result<(), String> {
     if !info.manifest.features.is_empty() {
         return Err(format!("manifest declares Wasm features ({}); the native path builds the device base only", info.manifest.features.iter().map(|f| f.name()).collect::<Vec<_>>().join(" ")));
     }
@@ -198,15 +212,25 @@ pub fn check_supported(info: &ModuleInfo, provided: &[Interface]) -> Result<(), 
     for n in &info.manifest.needs {
         let key = format!("{}@{}", n.module, n.version);
         if !provided.iter().any(|i| i.import_module() == key) {
-            return Err(format!("needs `{key}`, which the native host does not provide (native host provides: host:log, host:state, host:timer)"));
+            // the native host has the scheduler pump; the micro target's C host does not (yet)
+            let why = if n.module == "host:timer" && target_desc.starts_with("`--target micro`") {
+                "; timers and awaitable operations need the scheduler pump (`oxi_tick`), which the micro target does not have yet"
+            } else {
+                ""
+            };
+            return Err(format!("needs `{key}`, which {target_desc} does not provide{why}"));
         }
     }
     for (m, n, sig) in &info.imports {
-        let itf = provided.iter().find(|i| i.import_module() == *m).ok_or_else(|| format!("import from `{m}`: the native host does not provide it"))?;
+        let itf = provided.iter().find(|i| i.import_module() == *m).ok_or_else(|| format!("import from `{m}`: {target_desc} does not provide it"))?;
         if !info.manifest.needs.iter().any(|x| format!("{}@{}", x.module, x.version) == *m) {
             return Err(format!("import from `{m}` is not in the manifest's needs"));
         }
-        let _f = itf.fns.iter().find(|f| f.name == *n).ok_or_else(|| format!("`{m}`.`{n}` is not a function of the interface"))?;
+        let f = itf.fns.iter().find(|f| f.name == *n).ok_or_else(|| format!("`{m}`.`{n}` is not a function of the interface"))?;
+        // the native host delivers callbacks through the scheduler pump; the micro target's C host has no pump yet
+        if target_desc.starts_with("`--target micro`") && f.params.iter().any(|p| matches!(p.ty, oxiscript_abi::idl::IdlTy::Callback(_))) {
+            return Err(format!("`{m}`.`{n}` takes a callback; {target_desc} has no scheduler pump for callbacks yet"));
+        }
         let w = itf.wasm_imports().into_iter().find(|w| w.name == *n).expect("fn of the interface");
         if w.params != sig.params || w.results != sig.results {
             return Err(format!("`{m}`.`{n}`: the module's signature differs from the IDL's"));
