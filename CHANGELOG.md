@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### OxiUI (not released yet)
+- **U.Text follow-ups:** sub-cell page scroll in GUI mode (`LayoutResult::total_height` and `EventLoop::scroll_offset` are fractional `f32` cells; TUI still whole cells), mono `wrap: word` measured on the collapsed text as painted, focus-ring row computed after fractional scroll, and the plumbing for real bold/italic faces (`STYLED_FACES`; the font files are not bundled yet). See `docs/stages/U.Text/implementation.md`.
+
 ### OxiScript (not released yet)
 - **Async runtime foundation (stage 8.4a/8.4 step A1, D-60):** Added the guest FIFO task scheduler in `oxiscript-rc` (`MAX_TASKS = 1024`, `MAX_POLLS_PER_TURN = 64`, generational `(id, gen)` slot table with stale-wake protection, `oxi_sched_{spawn,wake,cancel,cur_id,cur_gen,live_tasks,ready_count,drain,deinit}`, `poll`/`cancel` closure invocation via `call_indirect` outside `&mut Rt` borrows with balanced release), OxiIR runtime support (`oxiscript_ir::async_rt` `OpCell`, `DoneEnv`, `@op_done`, allow-listed `oxi:rt` scheduler imports, `#async_poll` / `#uncharged` attributes), selective `oxiscript-wasm` lifecycle lowering (draining in `oxi_init`, `cb:` trampolines, user exports, and `oxi_tick`, plus `oxi_sched_deinit` in `oxi_deinit` without changing scheduler-free Wasm output), and `host:timer@1` (`timer.idl`, `TimerProvider` with deterministic `VirtualClock` + `drive_virtual_clock` helper and real clock in `oxi run`, cancelled in-flight event suppression via `Capability::is_event_valid` + release draining in `Runtime::deinit`, clean refusal in playground and OxiUI page scripts). Architecture, API contract for step A3, and open items are documented in `docs/stages/8.4/implementation-a1.md`.
 

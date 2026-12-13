@@ -473,7 +473,7 @@ fn local_and_thin_client_agree_on_a_scroll_box() {
     let d = thin_view(&up, "scroll box, scrolled up");
     assert!(!texts(&d).iter().any(|t| t.contains("Message number 40")), "scrolled up: the newest row is out of view");
     assert!(texts(&d).iter().any(|t| t.contains("Message number 20:")), "{:?}", texts(&d));
-    assert_eq!(s.el.scroll_offset, 0);
+    assert_eq!(s.el.scroll_offset, 0.0);
     check_glyph_hits(&s.el, &d);
     // A thin client's click on a row's glyph activates that row.
     let (x, y) = button_point(&s.el, &d, "pick:20");

@@ -133,7 +133,7 @@ fn layout_keeps_the_box_height_and_the_natural_content_height() {
     assert_eq!(info.max, 24);
     assert!(info.bar_visible);
     // The page does not grow with the hidden content.
-    assert_eq!(layout.total_height, H);
+    assert_eq!(layout.total_height, f32::from(H));
 }
 
 #[test]

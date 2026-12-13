@@ -406,10 +406,10 @@ pub struct EventLoop {
     pub autoscroll_anchor: Option<NodeId>,
     /// The focused node the scroll boxes were last scrolled to reveal (see `autoscroll_anchor`).
     pub box_reveal_anchor: Option<NodeId>,
-    /// Vertical scrolling offset.
-    pub scroll_offset: u16,
-    /// Computed document height.
-    pub total_height: u16,
+    /// Vertical scrolling offset in layout cell units (fractional in GUI mode; whole cells in TUI).
+    pub scroll_offset: f32,
+    /// Computed document height in layout cell units.
+    pub total_height: f32,
     /// Optional handler for actions (the App Server). Fire-and-forget; responses re-enter the
     /// loop as `InputEvent::AppResponse`.
     pub action_handler: Option<Arc<dyn crate::action::ActionHandler>>,
@@ -498,6 +498,19 @@ pub(crate) fn focus_ring_row(rect: &oxiterm_renderer::layout::types::Rect) -> i3
     (rect.y + rect.height / 2.0).floor() as i32
 }
 
+/// Screen row of the focus-ring markers after centering and sub-cell scroll. Computing the floor
+/// after adding `offset_y - scroll_offset` avoids rounding drift when both `rect.y` and
+/// `scroll_offset` are fractional; for whole-number scroll it equals `focus_ring_row(rect) +
+/// offset_y - scroll_offset`.
+pub(crate) fn focus_ring_row_scrolled(
+    rect: &oxiterm_renderer::layout::types::Rect,
+    offset_y: u16,
+    scroll_offset: f32,
+) -> i32 {
+    let scroll = if scroll_offset.is_finite() { scroll_offset } else { 0.0 };
+    (rect.y + rect.height / 2.0 + f32::from(offset_y) - scroll).floor() as i32
+}
+
 /// Scroll status indicator under the "position" model: the line fraction, the bar
 /// fill, and the percentage are all derived from a single `scroll_offset / max_scroll`
 /// ratio, so they are mutually consistent by construction (0% / first position at the
@@ -516,17 +529,30 @@ struct ScrollIndicator {
 }
 
 impl ScrollIndicator {
-    fn new(scroll_offset: u16, total_height: u16, viewport_h: u16, bar_width: usize) -> Self {
-        let max_scroll = total_height.saturating_sub(viewport_h);
-        let offset = scroll_offset.min(max_scroll);
-        let (percent, filled) = if max_scroll > 0 {
-            let pct = (offset as f32 / max_scroll as f32 * 100.0).round() as u8;
-            let filled = ((offset as usize * bar_width) / max_scroll as usize).min(bar_width);
+    fn new(scroll_offset: f32, total_height: f32, viewport_h: u16, bar_width: usize) -> Self {
+        let max_scroll = if total_height.is_finite() {
+            (total_height - f32::from(viewport_h)).max(0.0)
+        } else {
+            0.0
+        };
+        let offset = if scroll_offset.is_finite() {
+            scroll_offset.clamp(0.0, max_scroll)
+        } else {
+            0.0
+        };
+        let max_steps = max_scroll.ceil().clamp(0.0, f32::from(u16::MAX)) as u16;
+        let pos_step = offset.round().clamp(0.0, f32::from(max_steps)) as u16;
+        let (percent, filled) = if max_scroll > 0.0 {
+            let ratio = (offset / max_scroll).clamp(0.0, 1.0);
+            let pct = (ratio * 100.0).round() as u8;
+            let filled = (((offset * bar_width as f32) / max_scroll) + if offset > 0.0 { 1e-5 } else { 0.0 })
+                .floor()
+                .clamp(0.0, bar_width as f32) as usize;
             (pct, filled)
         } else {
             (0, 0)
         };
-        Self { position: offset + 1, steps: max_scroll + 1, percent, filled }
+        Self { position: pos_step.saturating_add(1), steps: max_steps.saturating_add(1), percent, filled }
     }
 }
 
@@ -718,8 +744,8 @@ impl EventLoop {
             hovered_chain: Vec::new(),
             autoscroll_anchor: None,
             box_reveal_anchor: None,
-            scroll_offset: 0,
-            total_height: 0,
+            scroll_offset: 0.0,
+            total_height: 0.0,
             action_handler: None,
             redact_password_binds: false,
             password_keys: std::collections::HashSet::new(),
@@ -748,7 +774,7 @@ impl EventLoop {
         self.layout_engine.last_layout = None;
         self.layout_engine.reset_scroll();
         self.box_reveal_anchor = None;
-        self.scroll_offset = 0;
+        self.scroll_offset = 0.0;
     }
 
     /// Re-evaluates parent associations for all nodes.
@@ -1402,20 +1428,63 @@ impl EventLoop {
         self.scroll_page_wheel(up);
     }
 
+    /// Tolerance keeping Taffy float noise (e.g. 24.00001 on a 24-row layout) from triggering
+    /// a page scrollbar when content fits the viewport.
+    const SCROLL_EPS: f32 = 0.001;
+
+    /// Returns `(has_scroll, viewport_h, max_scroll)` for the current `total_height` and `rows`.
+    fn page_scroll_bounds(&self, rows: u16) -> (bool, u16, f32) {
+        let has_scroll = self.total_height.is_finite() && self.total_height > f32::from(rows) + Self::SCROLL_EPS;
+        let viewport_h = if has_scroll { rows.saturating_sub(1) } else { rows };
+        let max_scroll = if has_scroll {
+            (self.total_height - f32::from(viewport_h)).max(0.0)
+        } else {
+            0.0
+        };
+        (has_scroll, viewport_h, max_scroll)
+    }
+
+    /// Scrolls the page by a signed cell delta (sub-cell in GUI mode; rounded to whole cells in
+    /// TUI mode), clamped to `[0, max_scroll]`. Non-finite deltas are ignored.
+    pub fn scroll_page_by(&mut self, delta: f32) -> bool {
+        if !delta.is_finite() {
+            return false;
+        }
+        let dims = *self.session.dims.read();
+        let (has_scroll, _, max_scroll) = self.page_scroll_bounds(dims.rows);
+        if !has_scroll {
+            return false;
+        }
+        let step = if self.render_mode() == oxiterm_proto::style::RenderMode::Gui {
+            delta
+        } else {
+            delta.round()
+        };
+        let cur = if self.scroll_offset.is_finite() {
+            self.scroll_offset.clamp(0.0, max_scroll)
+        } else {
+            0.0
+        };
+        let next = (cur + step).clamp(0.0, max_scroll);
+        self.scroll_offset = next;
+        next != cur
+    }
+
     /// Scrolls the page by [`Self::WHEEL_LINE_STEP`] rows, clamped to the scrollable range.
     /// `up == true` scrolls toward the top. Shared by web wheel events and native SSH SGR wheel
     /// reports (both arrive as `MouseButton::WheelUp/WheelDown`).
     fn scroll_page_wheel(&mut self, up: bool) {
         let dims = *self.session.dims.read();
-        if self.total_height <= dims.rows {
+        let (has_scroll, _, max_scroll) = self.page_scroll_bounds(dims.rows);
+        if !has_scroll {
             return; // content fits; nothing to scroll
         }
-        let viewport_h = dims.rows.saturating_sub(1);
-        let max_scroll = self.total_height.saturating_sub(viewport_h);
+        let step = f32::from(Self::WHEEL_LINE_STEP);
+        let cur = if self.scroll_offset.is_finite() { self.scroll_offset } else { 0.0 };
         self.scroll_offset = if up {
-            self.scroll_offset.saturating_sub(Self::WHEEL_LINE_STEP)
+            (cur - step).max(0.0)
         } else {
-            (self.scroll_offset + Self::WHEEL_LINE_STEP).min(max_scroll)
+            (cur + step).clamp(0.0, max_scroll)
         };
     }
 
@@ -1434,8 +1503,9 @@ impl EventLoop {
             }
         }
         let rows = self.session.dims.read().rows;
-        let page_moves = self.total_height > rows
-            && if up { self.scroll_offset > 0 } else { self.scroll_offset < self.total_height.saturating_sub(rows.saturating_sub(1)) };
+        let (has_scroll, _, max_scroll) = self.page_scroll_bounds(rows);
+        let page_moves = has_scroll
+            && if up { self.scroll_offset > 0.0 } else { self.scroll_offset < max_scroll };
         if page_moves {
             return None;
         }
@@ -1497,21 +1567,24 @@ impl EventLoop {
     pub fn autoscroll_to_focused(
         focused_node: Option<NodeId>,
         anchor: &mut Option<NodeId>,
-        scroll_offset: &mut u16,
+        scroll_offset: &mut f32,
         layout: &oxiterm_renderer::layout::types::LayoutResult,
         viewport_h: u16,
     ) {
+        if !scroll_offset.is_finite() {
+            *scroll_offset = 0.0;
+        }
         if focused_node == *anchor {
             return;
         }
         if let Some(focused_id) = focused_node {
             if let Some(rect) = layout.nodes.get(&focused_id) {
-                use oxiterm_renderer::layout::types::to_cells;
-                let (ry, rh) = (to_cells(rect.y), to_cells(rect.height));
+                let ry = rect.y.max(0.0);
+                let bottom = (rect.y + rect.height).max(ry);
                 if ry < *scroll_offset {
                     *scroll_offset = ry;
-                } else if ry + rh > *scroll_offset + viewport_h {
-                    *scroll_offset = (ry + rh).saturating_sub(viewport_h);
+                } else if bottom > *scroll_offset + f32::from(viewport_h) {
+                    *scroll_offset = (bottom - f32::from(viewport_h)).max(0.0);
                 }
             }
         }
@@ -1678,18 +1751,24 @@ impl EventLoop {
     pub fn cell_event_to_layout(&self, layout: &oxiterm_renderer::layout::types::LayoutResult, col: u16, row: u16, dims: crate::session_state::PtyDimensions) -> (u16, u16) {
         let (offset_x, offset_y) = layout.get_centering_offset(&self.doc, dims.cols, dims.rows);
         tracing::trace!("Document centering offset: offset_x={}, offset_y={}", offset_x, offset_y);
+        let scroll_u16 = if self.scroll_offset.is_finite() {
+            self.scroll_offset.round().clamp(0.0, f32::from(u16::MAX)) as u16
+        } else {
+            0
+        };
         (
             col.saturating_sub(offset_x).saturating_sub(1),
-            row.saturating_sub(offset_y).saturating_sub(1).saturating_add(self.scroll_offset),
+            row.saturating_sub(offset_y).saturating_sub(1).saturating_add(scroll_u16),
         )
     }
 
     /// Screen point of a pointer event (0-based fractional cells) to layout cells: the same
-    /// centering offset and scroll as [`Self::cell_event_to_layout`] (both whole cells), no
-    /// rounding and no clamping.
+    /// centering offset and scroll as [`Self::cell_event_to_layout`], with exact sub-cell scroll
+    /// and no rounding or clamping.
     pub fn pointer_to_layout(&self, layout: &oxiterm_renderer::layout::types::LayoutResult, x: f32, y: f32, dims: crate::session_state::PtyDimensions) -> (f32, f32) {
         let (offset_x, offset_y) = layout.get_centering_offset(&self.doc, dims.cols, dims.rows);
-        (x - f32::from(offset_x), y - f32::from(offset_y) + f32::from(self.scroll_offset))
+        let scroll = if self.scroll_offset.is_finite() { self.scroll_offset } else { 0.0 };
+        (x - f32::from(offset_x), y - f32::from(offset_y) + scroll)
     }
 
     /// A fractional pointer (OxiUI Phase 6.5, wire `0x03`; display-list clients only).
@@ -1850,15 +1929,17 @@ impl EventLoop {
                                 } else {
                                     dims.cols.min(oxiterm_proto::input::wire::MAX_COLS)
                                 });
-                                let max_y = f32::from(
+                                let max_y = if self.total_height.is_finite() {
                                     self.total_height
-                                        .max(if dims.rows == 0 {
-                                            oxiterm_proto::input::wire::MAX_ROWS
-                                        } else {
-                                            dims.rows
-                                        })
-                                        .min(i16::MAX as u16),
-                                );
+                                } else {
+                                    0.0
+                                }
+                                .max(f32::from(if dims.rows == 0 {
+                                    oxiterm_proto::input::wire::MAX_ROWS
+                                } else {
+                                    dims.rows
+                                }))
+                                .min(f32::from(i16::MAX));
                                 let cpx = px.clamp(0.0, max_x);
                                 let cpy = py.clamp(0.0, max_y);
                                 let csx = sx.clamp(0.0, max_x);
@@ -2565,25 +2646,16 @@ impl EventLoop {
             }
             InputEvent::ScrollUp => {
                 let dims = *self.session.dims.read();
-                let has_scroll = self.total_height > dims.rows;
-                let viewport_h = if has_scroll {
-                    dims.rows.saturating_sub(1)
-                } else {
-                    dims.rows
-                };
-                self.scroll_offset = self.scroll_offset.saturating_sub(viewport_h);
+                let (_, viewport_h, _) = self.page_scroll_bounds(dims.rows);
+                let cur = if self.scroll_offset.is_finite() { self.scroll_offset } else { 0.0 };
+                self.scroll_offset = (cur - f32::from(viewport_h)).max(0.0);
                 needs_render = true;
             }
             InputEvent::ScrollDown => {
                 let dims = *self.session.dims.read();
-                let has_scroll = self.total_height > dims.rows;
-                let viewport_h = if has_scroll {
-                    dims.rows.saturating_sub(1)
-                } else {
-                    dims.rows
-                };
-                let max_scroll = self.total_height.saturating_sub(viewport_h);
-                self.scroll_offset = (self.scroll_offset + viewport_h).min(max_scroll);
+                let (_, viewport_h, max_scroll) = self.page_scroll_bounds(dims.rows);
+                let cur = if self.scroll_offset.is_finite() { self.scroll_offset } else { 0.0 };
+                self.scroll_offset = (cur + f32::from(viewport_h)).clamp(0.0, max_scroll);
                 needs_render = true;
             }
             InputEvent::TextInput(text) => {
@@ -2661,7 +2733,12 @@ impl EventLoop {
             self.box_reveal_anchor = self.focused_node;
         }
         let state_guard = self.session.state.read();
-        if let Ok(layout) = self.layout_engine.compute(&mut self.doc, layout_cols, if teletype_level { 0 } else { self.scroll_offset }, Some(&*state_guard)) {
+        let scroll_arg = if teletype_level || !self.scroll_offset.is_finite() {
+            0
+        } else {
+            self.scroll_offset.round().clamp(0.0, f32::from(u16::MAX)) as u16
+        };
+        if let Ok(layout) = self.layout_engine.compute(&mut self.doc, layout_cols, scroll_arg, Some(&*state_guard)) {
         self.total_height = layout.total_height;
 
         if teletype_level {
@@ -2686,12 +2763,7 @@ impl EventLoop {
             return;
         }
 
-        let has_scroll = self.total_height > dims.rows;
-        let viewport_h = if has_scroll {
-            dims.rows.saturating_sub(1)
-        } else {
-            dims.rows
-        };
+        let (has_scroll, viewport_h, max_scroll) = self.page_scroll_bounds(dims.rows);
 
         Self::autoscroll_to_focused(
             self.focused_node,
@@ -2701,8 +2773,12 @@ impl EventLoop {
             viewport_h,
         );
 
-        let max_scroll = self.total_height.saturating_sub(viewport_h);
-        self.scroll_offset = self.scroll_offset.min(max_scroll);
+        self.scroll_offset = if self.scroll_offset.is_finite() {
+            self.scroll_offset.clamp(0.0, max_scroll)
+        } else {
+            0.0
+        };
+        let scroll_u16 = self.scroll_offset.round().clamp(0.0, f32::from(u16::MAX)) as u16;
 
         {
             let rive_overlay_client = self.session.display_list_client.load(std::sync::atomic::Ordering::SeqCst);
@@ -2714,7 +2790,7 @@ impl EventLoop {
                 &layout,
                 dims,
                 viewport_h,
-                self.scroll_offset,
+                scroll_u16,
                 !archaic_level.allows_mouse(),
                 rive_overlay_client,
                 rive_base_dir,
@@ -2754,10 +2830,10 @@ impl EventLoop {
         // taken from the buffer exactly as the list left it), and only those rows are diffed
         // afterwards: every other row is untouched, so the result equals a full snapshot diff.
         let gui_frame = if self.session.display_list_client.load(std::sync::atomic::Ordering::SeqCst) {
-            let list = Renderer::render_frame_mode(&self.doc, &layout, &mut self.buffer.back, &profile, base_dir, app_base_dir.as_deref(), self.scroll_offset, self.layout_engine.mode());
+            let list = Renderer::render_frame_mode_subcell(&self.doc, &layout, &mut self.buffer.back, &profile, base_dir, app_base_dir.as_deref(), self.scroll_offset, self.layout_engine.mode());
             Some(list)
         } else {
-            Renderer::render_node(&self.doc, &layout, &mut self.buffer.back, &profile, base_dir, app_base_dir.as_deref(), self.scroll_offset);
+            Renderer::render_node(&self.doc, &layout, &mut self.buffer.back, &profile, base_dir, app_base_dir.as_deref(), scroll_u16);
             None
         };
 
@@ -2775,11 +2851,12 @@ impl EventLoop {
         // Focus ring: draw markers on left/right edge of focused node
         if let Some(focused_id) = self.focused_node {
             let (offset_x, offset_y) = layout.get_centering_offset(&self.doc, dims.cols, dims.rows);
-            if let Some(rect) = layout.nodes.get(&focused_id).map(|r| r.cells()) {
-                let mid_row_offset = focus_ring_row(&layout.nodes[&focused_id]) + i32::from(offset_y) - i32::from(self.scroll_offset);
+            if let Some(exact_rect) = layout.nodes.get(&focused_id) {
+                let rect = exact_rect.cells();
+                let mid_row_offset = focus_ring_row_scrolled(exact_rect, offset_y, self.scroll_offset);
                 // A focused node inside a scroll box shows its ring only while that row is in the box.
                 let ring_in_clip = layout.clips.get(&focused_id).is_none_or(|c| {
-                    let row = focus_ring_row(&layout.nodes[&focused_id]) as f32 + 0.5;
+                    let row = focus_ring_row(exact_rect) as f32 + 0.5;
                     row >= c.y && row < c.y + c.height
                 });
                 if ring_in_clip && mid_row_offset >= 0 && mid_row_offset < viewport_h as i32 {
@@ -2830,11 +2907,11 @@ impl EventLoop {
         if !echo.buffer.is_empty() && !echo_suppressed {
             let (offset_x, offset_y) = layout.get_centering_offset(&self.doc, dims.cols, dims.rows);
 
-            let (mut cursor_x, mut cursor_y) = (offset_x, offset_y.saturating_sub(self.scroll_offset));
+            let (mut cursor_x, mut cursor_y) = (offset_x, offset_y.saturating_sub(scroll_u16));
             if let Some(node_id) = echo.active_node {
                 if let Some(rect) = layout.nodes.get(&node_id).map(|r| r.cells()) {
                     cursor_x = rect.x + offset_x;
-                    cursor_y = (rect.y + offset_y).saturating_sub(self.scroll_offset);
+                    cursor_y = (rect.y + offset_y).saturating_sub(scroll_u16);
                 }
             }
 
@@ -2856,18 +2933,17 @@ impl EventLoop {
         }
 
         // Renders a visual scroll progress indicator at the bottom of the viewport if content exceeds terminal rows.
-        if self.total_height > dims.rows {
+        if has_scroll {
             let last_row = dims.rows.saturating_sub(1);
             if is_gui {
                 Self::save_row(&mut saved_rows, &self.buffer.back, last_row);
             }
             let mut status_parts = Vec::new();
                         
-            let max_scroll = self.total_height.saturating_sub(viewport_h);
-            if self.scroll_offset > 0 {
+            if self.scroll_offset > 0.0 {
                 status_parts.push("▲ PgUp".to_string());
             }
-            if self.scroll_offset < max_scroll {
+            if self.scroll_offset + Self::SCROLL_EPS < max_scroll {
                 status_parts.push("▼ PgDn".to_string());
             }
 
@@ -2935,11 +3011,11 @@ impl EventLoop {
             // ARIA mirror (0x37): same origin the display-list builder used
             // (centering offset, minus scroll for non-fixed nodes).
             let (ax, ay) = layout.get_centering_offset(&self.doc, dims.cols, dims.rows);
-            let json = self.aria_cache.json(
+            let json = self.aria_cache.json_subcell(
                 &self.doc,
                 &layout,
                 self.focused_node,
-                (ax as i32, ay as i32 - self.scroll_offset as i32),
+                (f32::from(ax), f32::from(ay) - self.scroll_offset),
                 (ax, ay),
             );
             let _ = self.frame_sink.send_a11y(json.as_bytes());
@@ -2949,7 +3025,7 @@ impl EventLoop {
                 && self.session.text_fields_client.load(std::sync::atomic::Ordering::SeqCst)
             {
                 let (ax, ay) = layout.get_centering_offset(&self.doc, dims.cols, dims.rows);
-                let nodes = oxiterm_a11y::build_aria_tree(&self.doc, &layout, (ax as i32, ay as i32 - self.scroll_offset as i32), (ax, ay));
+                let nodes = oxiterm_a11y::build_aria_tree(&self.doc, &layout, (ax as i32, ay as i32 - scroll_u16 as i32), (ax, ay));
                 let focus = self.focused_node.map(|f| f.0 as u32);
                 let mut fields = Vec::new();
                 collect_text_fields(&nodes, focus, dims.cols, dims.rows, &mut fields);
@@ -3232,35 +3308,35 @@ mod tests {
         // is unchanged — otherwise you can't scroll past a top-anchored focused link.
         let (mut el, btn) = make_el_with_htmx_button("noop:x");
         *el.session.dims.write() = PtyDimensions { cols: 20, rows: 6 };
-        el.total_height = 20;
+        el.total_height = 20.0;
         el.focused_node = Some(btn);
         inject_layout(
             &mut el,
             vec![(btn, oxiterm_renderer::layout::types::Rect { x: 0.0, y: 1.0, width: 6.0, height: 1.0 })],
-            20,
+            20.0,
         );
         let layout = el.layout_engine.last_layout.clone().unwrap();
         let viewport_h = 5;
 
         // Frame 1: focus just became `btn` — reveal it (already visible at y=1, offset stays 0).
         EventLoop::autoscroll_to_focused(el.focused_node, &mut el.autoscroll_anchor, &mut el.scroll_offset, &layout, viewport_h);
-        assert_eq!(el.scroll_offset, 0);
+        assert_eq!(el.scroll_offset, 0.0);
 
         // User scrolls down manually.
-        el.scroll_offset = 4;
+        el.scroll_offset = 4.0;
         // Frame 2+: focus unchanged — offset must be left alone.
         EventLoop::autoscroll_to_focused(el.focused_node, &mut el.autoscroll_anchor, &mut el.scroll_offset, &layout, viewport_h);
         EventLoop::autoscroll_to_focused(el.focused_node, &mut el.autoscroll_anchor, &mut el.scroll_offset, &layout, viewport_h);
-        assert_eq!(el.scroll_offset, 4, "manual scroll must survive while focus is unchanged");
+        assert_eq!(el.scroll_offset, 4.0, "manual scroll must survive while focus is unchanged");
 
         // When focus actually changes to an off-screen node, it is revealed once.
         let other = el.doc.arena.alloc(oxiterm_proto::dom::Node::new(oxiterm_proto::dom::NodeTag::Box));
         let mut nodes = layout.nodes.clone();
         nodes.insert(other, oxiterm_renderer::layout::types::Rect { x: 0.0, y: 18.0, width: 4.0, height: 1.0 });
-        let layout2 = oxiterm_renderer::layout::types::LayoutResult { nodes, total_height: 20, paint_order: Vec::new(), ..Default::default() };
+        let layout2 = oxiterm_renderer::layout::types::LayoutResult { nodes, total_height: 20.0, paint_order: Vec::new(), ..Default::default() };
         el.focused_node = Some(other);
         EventLoop::autoscroll_to_focused(el.focused_node, &mut el.autoscroll_anchor, &mut el.scroll_offset, &layout2, viewport_h);
-        assert_eq!(el.scroll_offset, 19 - viewport_h, "focus change reveals the newly focused node");
+        assert_eq!(el.scroll_offset, (19 - viewport_h) as f32, "focus change reveals the newly focused node");
     }
 
 
@@ -3315,14 +3391,14 @@ mod tests {
     fn test_scroll_indicator_is_mutually_consistent() {
         // t2: line X/Y, bar fill, and percentage all come from one total_height, so the
         // fraction and the percentage agree at top / middle / bottom.
-        let total_height = 33u16;
+        let total_height = 33.0f32;
         let viewport_h = 30u16; // max_scroll = 3 → 4 positions
         let bar_width = 8usize;
 
-        let max_scroll = total_height - viewport_h;
+        let max_scroll = (total_height - f32::from(viewport_h)) as u16;
         assert_eq!(max_scroll, 3);
 
-        let check = |offset: u16, exp_pos: u16, exp_pct: u8| {
+        let check = |offset: f32, exp_pos: u16, exp_pct: u8| {
             let ind = ScrollIndicator::new(offset, total_height, viewport_h, bar_width);
             assert_eq!(ind.steps, max_scroll + 1, "denominator is the position count");
             assert_eq!(ind.position, exp_pos);
@@ -3337,12 +3413,12 @@ mod tests {
                 "bar fill must track the percentage");
         };
 
-        check(0, 1, 0);   // top: line 1/4, 0%
-        check(1, 2, 33);  // middle: line 2/4, 33%
-        check(3, 4, 100); // bottom: line 4/4, 100%
+        check(0.0, 1, 0);   // top: line 1/4, 0%
+        check(1.0, 2, 33);  // middle: line 2/4, 33%
+        check(3.0, 4, 100); // bottom: line 4/4, 100%
 
         // Over-scroll is clamped to the bottom position, never past 100%.
-        let clamped = ScrollIndicator::new(99, total_height, viewport_h, bar_width);
+        let clamped = ScrollIndicator::new(99.0, total_height, viewport_h, bar_width);
         assert_eq!((clamped.position, clamped.percent), (4, 100));
     }
 
@@ -3886,7 +3962,7 @@ mod tests {
         assert!(el.layout_engine.last_layout.is_none(), "starts as None");
         el.reset_layout_and_scroll();
         assert!(el.layout_engine.last_layout.is_none(), "still None after reset");
-        assert_eq!(el.scroll_offset, 0, "scroll offset reset to 0");
+        assert_eq!(el.scroll_offset, 0.0, "scroll offset reset to 0");
     }
 
 
@@ -4064,7 +4140,7 @@ mod tests {
     fn inject_layout(
         el: &mut EventLoop,
         entries: Vec<(oxiterm_proto::dom::NodeId, oxiterm_renderer::layout::types::Rect)>,
-        total_height: u16,
+        total_height: f32,
     ) {
         let mut nodes = std::collections::HashMap::new();
         for (id, rect) in entries {
@@ -4086,14 +4162,14 @@ mod tests {
         let (mut el, btn_id) = make_el_with_htmx_button("inc:clicks");
         el.rebuild_parent_map();
         *el.session.dims.write() = PtyDimensions { cols: 20, rows: 5 };
-        el.total_height = 20; // viewport_h = 4 → max_scroll = 16
+        el.total_height = 20.0; // viewport_h = 4 → max_scroll = 16
 
         // Place the button under the wheel coordinate; if the wheel wrongly activated,
         // "clicks" state would change.
         inject_layout(
             &mut el,
             vec![(btn_id, oxiterm_renderer::layout::types::Rect { x: 0.0, y: 0.0, width: 20.0, height: 20.0 })],
-            20,
+            20.0,
         );
 
         let wheel = |btn| oxiterm_proto::input::MouseInput {
@@ -4104,16 +4180,16 @@ mod tests {
         use oxiterm_proto::input::MouseButton::{WheelDown, WheelUp};
 
         assert!(el.handle_mouse_event(wheel(WheelDown)), "wheel requests a render");
-        assert_eq!(el.scroll_offset, 3, "one notch down = WHEEL_LINE_STEP rows");
+        assert_eq!(el.scroll_offset, 3.0, "one notch down = WHEEL_LINE_STEP rows");
         el.handle_mouse_event(wheel(WheelDown));
-        assert_eq!(el.scroll_offset, 6);
+        assert_eq!(el.scroll_offset, 6.0);
         el.handle_mouse_event(wheel(WheelUp));
-        assert_eq!(el.scroll_offset, 3, "one notch up = WHEEL_LINE_STEP rows back");
+        assert_eq!(el.scroll_offset, 3.0, "one notch up = WHEEL_LINE_STEP rows back");
 
         for _ in 0..20 { el.handle_mouse_event(wheel(WheelDown)); }
-        assert_eq!(el.scroll_offset, 16, "clamped at max_scroll, never past the bottom");
+        assert_eq!(el.scroll_offset, 16.0, "clamped at max_scroll, never past the bottom");
         for _ in 0..20 { el.handle_mouse_event(wheel(WheelUp)); }
-        assert_eq!(el.scroll_offset, 0, "clamped at the top");
+        assert_eq!(el.scroll_offset, 0.0, "clamped at the top");
 
         assert!(el.session.state.read().get("clicks").is_none(),
             "wheel scrolling must never activate an htmx target");
@@ -4125,12 +4201,12 @@ mod tests {
         // No scrollbar (content fits the viewport) → wheel is a no-op.
         let (mut el, _btn) = make_el_with_htmx_button("noop:x");
         *el.session.dims.write() = PtyDimensions { cols: 20, rows: 30 };
-        el.total_height = 10; // <= rows → no scroll
+        el.total_height = 10.0; // <= rows → no scroll
         el.handle_mouse_event(oxiterm_proto::input::MouseInput {
             col: 1, row: 1, button: oxiterm_proto::input::MouseButton::WheelDown,
             action: oxiterm_proto::input::MouseAction::Press, modifiers: Default::default(),
         });
-        assert_eq!(el.scroll_offset, 0);
+        assert_eq!(el.scroll_offset, 0.0);
     }
 
 
@@ -4211,7 +4287,7 @@ mod tests {
         inject_layout(
             &mut el,
             vec![(btn_id, oxiterm_renderer::layout::types::Rect { x: 5.0, y: 2.0, width: 10.0, height: 2.0 })],
-            10,
+            10.0,
         );
 
         // Drain the INPUT bucket — simulates post-hover state.
@@ -4288,7 +4364,7 @@ mod tests {
                 (box_id,  oxiterm_renderer::layout::types::Rect { x: 4.0, y: 1.0, width: 10.0, height: 3.0 }),
                 (text_id, oxiterm_renderer::layout::types::Rect { x: 5.0, y: 2.0, width:  8.0, height: 1.0 }),
             ],
-            10,
+            10.0,
         );
 
         // Exhaust INPUT bucket — simulates hover-heavy scenario before the click.
@@ -4330,7 +4406,7 @@ mod tests {
         inject_layout(
             &mut el,
             vec![(btn_id, oxiterm_renderer::layout::types::Rect { x: 0.0, y: 0.0, width: 10.0, height: 1.0 })],
-            5,
+            5.0,
         );
 
         // Force INPUT bucket empty throughout.
@@ -4654,7 +4730,7 @@ mod tests {
         el.rebuild_parent_map();
 
         // Synthetic layout
-        inject_layout(&mut el, vec![(box_id, oxiterm_renderer::layout::types::Rect { x: 10.0, y: 5.0, width: 20.0, height: 10.0 })], 24);
+        inject_layout(&mut el, vec![(box_id, oxiterm_renderer::layout::types::Rect { x: 10.0, y: 5.0, width: 20.0, height: 10.0 })], 24.0);
 
         // 1. Mouse Press on the draggable box (col 12, row 6)
         // With dims=80x24 and centering offset=0,0, mouse.col saturating_sub(1) = 11.
@@ -4749,7 +4825,7 @@ mod tests {
             (window_id, oxiterm_renderer::layout::types::Rect { x: 10.0, y: 5.0, width: 20.0, height: 10.0 }),
             (handle_id, oxiterm_renderer::layout::types::Rect { x: 10.0, y: 5.0, width: 20.0, height: 2.0 }),
             (content_id, oxiterm_renderer::layout::types::Rect { x: 10.0, y: 7.0, width: 20.0, height: 8.0 }),
-        ], 24);
+        ], 24.0);
 
         // Click on content area (col 13, row 10 -> adjusted 12, 9)
         let click_content = MouseInput {
@@ -4811,7 +4887,7 @@ mod tests {
         nodes.insert(fg_id, oxiterm_renderer::layout::types::Rect { x: 5.0, y: 5.0, width: 30.0, height: 10.0 });
         el.layout_engine.last_layout = Some(oxiterm_renderer::layout::types::LayoutResult {
             nodes,
-            total_height: 24,
+            total_height: 24.0,
             paint_order: vec![bg_id, fg_id], // paint_order ascending by z-index
             ..Default::default()
         });
@@ -5491,11 +5567,11 @@ mod tests {
         nodes.insert(b_id, rect(13.5, 5.0, 4.5, 1.5));
         el.layout_engine.last_layout = Some(oxiterm_renderer::layout::types::LayoutResult {
             nodes,
-            total_height: 40,
+            total_height: 40.0,
             paint_order: vec![c_id, a_id, b_id],
             ..Default::default()
         });
-        el.scroll_offset = 3;
+        el.scroll_offset = 3.0;
         (el, session)
     }
 
@@ -5770,7 +5846,7 @@ mod tests {
             col: ox + 1, row: oy + 1, button: MouseButton::None, action: MouseAction::Move, modifiers: Default::default(),
         }), MonoTime::from_millis(1060));
         assert_eq!(el.doc.get_node(card_id).unwrap().style.bg, hover_bg, "hover again before the sentinel");
-        el.scroll_offset = u16::MAX;
+        el.scroll_offset = f32::from(u16::MAX);
         el.handle_event(InputEvent::MouseEvent(MouseInput {
             col: 65535, row: 65535, button: MouseButton::None, action: MouseAction::Move, modifiers: Default::default(),
         }), MonoTime::from_millis(1080));
@@ -6026,7 +6102,7 @@ mod tests {
         nodes.insert(riv_id, oxiterm_renderer::layout::types::Rect { x: 10.25, y: 3.5, width: 4.5, height: 2.5 });
         el.layout_engine.last_layout = Some(oxiterm_renderer::layout::types::LayoutResult {
             nodes,
-            total_height: 24,
+            total_height: 24.0,
             paint_order: vec![root_id, riv_id],
             ..Default::default()
         });
@@ -6555,20 +6631,20 @@ mod tests {
     fn test_wheel_over_a_box_scrolls_the_box_then_the_page_at_its_end() {
         let (mut el, sb) = scroll_page();
         assert_eq!(el.layout_engine.scroll_info(sb).unwrap().max, 20);
-        assert!(el.total_height > 24, "the filler makes the page scrollable");
+        assert!(el.total_height > 24.0, "the filler makes the page scrollable");
         wheel_at(&mut el, 5, 3, true);
         assert_eq!(box_offset(&el, sb), 3, "one notch over the box = WHEEL_LINE_STEP rows of the box");
-        assert_eq!(el.scroll_offset, 0, "the page stays");
+        assert_eq!(el.scroll_offset, 0.0, "the page stays");
         for _ in 0..10 {
             wheel_at(&mut el, 5, 3, true);
         }
         assert_eq!(box_offset(&el, sb), 20, "clamped at the end of the box");
-        assert_eq!(el.scroll_offset, 12, "7 notches fill the box, the other 4 go to the page (browser chaining)");
+        assert_eq!(el.scroll_offset, 12.0, "7 notches fill the box, the other 4 go to the page (browser chaining)");
         // Over the filler (outside the box) the page scrolls and the box is untouched.
         for _ in 0..4 {
             wheel_at(&mut el, 5, 20, false);
         }
-        assert_eq!(el.scroll_offset, 0);
+        assert_eq!(el.scroll_offset, 0.0);
         assert_eq!(box_offset(&el, sb), 20);
         // Up over the box scrolls the box back.
         wheel_at(&mut el, 5, 3, false);
@@ -6645,7 +6721,7 @@ mod tests {
         // The page itself does not scroll (no filler): the keys go to the box although the input
         // has the focus.
         let (mut el, sb) = scroll_page_with(0);
-        assert!(el.total_height <= 24);
+        assert!(el.total_height <= 24.0);
         let input = el.doc.arena.iter().find(|(_, n)| n.tag == oxiterm_proto::dom::NodeTag::Input).map(|(id, _)| id).unwrap();
         el.focused_node = Some(input);
         let key = |c: char| InputEvent::KeyPress(oxiterm_proto::input::KeyEvent {
@@ -6676,8 +6752,8 @@ mod tests {
         el.process_event(key('\u{F72D}'));
         el.render_frame();
         assert_eq!(box_offset(&el, sb), 0);
-        assert!(el.scroll_offset > 0);
-        el.scroll_offset = 0;
+        assert!(el.scroll_offset > 0.0);
+        el.scroll_offset = 0.0;
         // Pointer over the box: the box scrolls, to its end, then the page takes over.
         el.handle_mouse_event(oxiterm_proto::input::MouseInput {
             col: 2, row: 2, button: oxiterm_proto::input::MouseButton::None,
@@ -6688,7 +6764,7 @@ mod tests {
             el.render_frame();
         }
         assert_eq!(box_offset(&el, sb), 20);
-        assert!(el.scroll_offset > 0, "the box is at its end: the page takes over");
+        assert!(el.scroll_offset > 0.0, "the box is at its end: the page takes over");
     }
 
     #[test]
@@ -7012,7 +7088,7 @@ mod tests {
         assert_eq!(media[0].clip, Some(crate::session_state::MediaClip { x: 0, y: 0, width: 80, height: 23 }));
 
         // Scroll down so bell.json is partially scrolled above row 0 (y = -3, visible rows 0..5).
-        el.scroll_offset = 22;
+        el.scroll_offset = 22.0;
         el.render_frame();
         let media = session.active_media.read().clone();
         assert_eq!(media.len(), 1);
@@ -7055,7 +7131,7 @@ mod tests {
         *session.app_base_dir.write() = Some(std::path::PathBuf::new());
         let doc = oxiterm_renderer::parser::THTMLParser::parse(src).unwrap();
         let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
-        el.scroll_offset = 2; // bell.json is at y=1..23, overlapping both top bar (0..2) and bottom bar (21..24) + scroll bar (23..24)
+        el.scroll_offset = 2.0; // bell.json is at y=1..23, overlapping both top bar (0..2) and bottom bar (21..24) + scroll bar (23..24)
         el.render_frame();
 
         let media = session.active_media.read().clone();
@@ -7098,7 +7174,7 @@ mod tests {
         *session.app_base_dir.write() = Some(std::path::PathBuf::new());
         let doc = oxiterm_renderer::parser::THTMLParser::parse(src).unwrap();
         let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
-        el.scroll_offset = scroll;
+        el.scroll_offset = f32::from(scroll);
         el.render_frame();
         let media = session.active_media.read().clone();
         media
@@ -7151,5 +7227,168 @@ mod tests {
         el.render_frame();
         let small = session.active_media.read().clone();
         assert_eq!(small[0].clip, Some(crate::session_state::MediaClip { x: 0, y: 0, width: 80, height: 11 }));
+    }
+
+    #[test]
+    fn test_subcell_page_scroll_clamps_renders_and_hit_tests() {
+        use oxiterm_proto::input::{MouseAction, MouseButton, PointerInput};
+        use oxiterm_proto::style::RenderMode;
+        use oxiterm_renderer::render::display_list::{DisplayItem, DisplayList};
+
+        struct Capture(Arc<parking_lot::Mutex<(Vec<DisplayList>, Vec<String>)>>);
+        impl FrameSink for Capture {
+            fn send_frame(&mut self, _f: &CellBuffer, _b: &CellBuffer) -> anyhow::Result<bool> { Ok(false) }
+            fn send_display_list(&mut self, l: &DisplayList) -> anyhow::Result<bool> {
+                self.0.lock().0.push(l.clone());
+                Ok(false)
+            }
+            fn send_a11y(&mut self, j: &[u8]) -> anyhow::Result<bool> {
+                self.0.lock().1.push(String::from_utf8_lossy(j).into_owned());
+                Ok(false)
+            }
+        }
+
+        // 17 lines at 24px sans (1.5 cells each) = 25.5 cells tall in a 24-row viewport.
+        // Put a focusable button at the top so initial focus stays at y=0 and scroll starts at 0.
+        let mut lines = String::from("<button style=\"font-family: sans-serif; font-size: 24px;\" event-htmx=\"set:hit=top\">Top</button>\n");
+        for i in 1..16 {
+            lines.push_str(&format!("<text style=\"font-family: sans-serif; font-size: 24px;\">row {i}</text>\n"));
+        }
+        lines.push_str("<button style=\"font-family: sans-serif; font-size: 24px;\" event-htmx=\"set:hit=bottom\">Bottom</button>");
+        let src = format!("<box style=\"width: 80; flex-direction: column;\">{lines}</box>");
+
+        let doc = oxiterm_renderer::parser::THTMLParser::parse_with_mode(&src, RenderMode::Gui).unwrap();
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        let captured = Arc::new(parking_lot::Mutex::new((Vec::new(), Vec::new())));
+        let mut el = EventLoop::new(
+            loop_handles(&session),
+            Arc::new(crate::events::EventBus::new()),
+            Box::new(Capture(captured.clone())),
+            empty_pages(),
+            doc,
+        );
+        el.rebuild_parent_map();
+        el.render_frame();
+
+        assert!((el.total_height - 25.5).abs() < 1e-4, "total_height={}", el.total_height);
+        // viewport_h = 23 (status bar takes row 23) -> max_scroll = 25.5 - 23.0 = 2.5.
+        assert!(el.scroll_page_by(1.25));
+        assert_eq!(el.scroll_offset, 1.25);
+        assert!(!el.scroll_page_by(f32::NAN));
+        assert!(!el.scroll_page_by(f32::INFINITY));
+        assert_eq!(el.scroll_offset, 1.25);
+        assert!(el.scroll_page_by(10.0));
+        assert!((el.scroll_offset - 2.5).abs() < 1e-4, "clamped to 2.5, got {}", el.scroll_offset);
+
+        el.render_frame();
+        let guard = captured.lock();
+        let dl = guard.0.last().unwrap();
+        // Bottom button starts at layout y = 24.0, so after -2.5 sub-cell scroll its Fill sits at y = 21.5.
+        let btn_node = el.doc.arena.iter().find(|(_, n)| n.attrs.event_htmx.as_deref() == Some("set:hit=bottom")).unwrap().0;
+        let btn_y = dl.items.iter().find_map(|i| match i {
+            DisplayItem::Fill { node, rect, .. } if *node == btn_node => Some(rect.y),
+            _ => None,
+        }).expect("button fill");
+        assert!((btn_y - 21.5).abs() < 1e-4, "button y after 2.5 sub-cell scroll: {btn_y}");
+        let aria = guard.1.last().unwrap();
+        assert!(aria.contains("\"y\":21.5"), "ARIA mirror reflects sub-cell scroll: {aria}");
+        drop(guard);
+
+        // Pointer click at screen y = 22.0 hits the scrolled button [21.5, 23.0).
+        assert!(el.handle_pointer_event(PointerInput {
+            x: 1.0,
+            y: 22.0,
+            button: MouseButton::Left,
+            action: MouseAction::Press,
+            modifiers: Default::default(),
+        }));
+        assert_eq!(
+            el.session.state.read().get("hit"),
+            Some(&crate::state::StateValue::Str("bottom".to_string()))
+        );
+    }
+
+    #[test]
+    fn test_subcell_autoscroll_and_float_noise_guard() {
+        let (mut el, btn) = make_el_with_htmx_button("noop:x");
+        *el.session.dims.write() = PtyDimensions { cols: 20, rows: 6 };
+        // Float noise 6.0001 above 6 rows must NOT trigger page scroll.
+        el.total_height = 6.0001;
+        assert!(!el.scroll_page_by(1.0));
+        assert_eq!(el.scroll_offset, 0.0);
+
+        el.total_height = 20.5;
+        inject_layout(
+            &mut el,
+            vec![(btn, oxiterm_renderer::layout::types::Rect { x: 0.0, y: 18.25, width: 5.0, height: 1.25 })],
+            20.5,
+        );
+        let layout = el.layout_engine.last_layout.clone().unwrap();
+        el.focused_node = Some(btn);
+        EventLoop::autoscroll_to_focused(el.focused_node, &mut el.autoscroll_anchor, &mut el.scroll_offset, &layout, 5);
+        assert!((el.scroll_offset - 14.5).abs() < 1e-4, "expected 18.25+1.25-5 = 14.5, got {}", el.scroll_offset);
+    }
+
+    #[test]
+    fn test_focus_ring_row_reproduces_fractional_layout_off_by_one_and_subcell_scroll() {
+        use oxiterm_proto::style::RenderMode;
+        use oxiterm_renderer::render::display_list::{DisplayItem, DisplayList};
+
+        struct Capture(Arc<parking_lot::Mutex<Vec<DisplayList>>>);
+        impl FrameSink for Capture {
+            fn send_frame(&mut self, _f: &CellBuffer, _b: &CellBuffer) -> anyhow::Result<bool> { Ok(false) }
+            fn send_display_list(&mut self, l: &DisplayList) -> anyhow::Result<bool> {
+                self.0.lock().push(l.clone());
+                Ok(false)
+            }
+        }
+
+        // Real THTML fractional layout: 19.2px sans -> 24px = 1.2 cells tall, centered in a 2-cell
+        // header box -> rect.y = 0.4, rect.height = 1.2. Pre-6.5 `Rect::cells()` gave row 0 (off by
+        // one above the label centre on row 1), whereas `focus_ring_row` draws '>'/'<' on row 1.
+        let src = r#"<box style="width: 40; height: 24; flex-direction: column;">
+            <box style="height: 2; align-items: center; padding-left: 2;">
+                <text style="font-family: sans-serif; font-size: 19.2px;" event-htmx="back">&lt; Back</text>
+            </box>
+        </box>"#;
+        let doc = oxiterm_renderer::parser::THTMLParser::parse_with_mode(src, RenderMode::Gui).unwrap();
+        let back_id = doc.arena.iter().find(|(_, n)| n.attrs.event_htmx.as_deref() == Some("back")).unwrap().0;
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 40, rows: 24 };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        let captured = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let mut el = EventLoop::new(
+            loop_handles(&session),
+            Arc::new(crate::events::EventBus::new()),
+            Box::new(Capture(captured.clone())),
+            empty_pages(),
+            doc,
+        );
+        el.rebuild_parent_map();
+        el.rebuild_focusable_nodes();
+        el.focused_node = Some(back_id);
+        el.render_frame();
+
+        let layout = el.layout_engine.last_layout.as_ref().unwrap();
+        let rect = layout.nodes[&back_id];
+        assert!((rect.y - 0.4).abs() < 1e-4 && (rect.height - 1.2).abs() < 1e-4, "rect={rect:?}");
+        let snapped = rect.cells();
+        assert_eq!(snapped.y + snapped.height / 2, 0, "snapped formula would put ring one row high");
+        assert_eq!(focus_ring_row(&rect), 1);
+
+        let dl = captured.lock().last().unwrap().clone();
+        let marker_rows: Vec<f32> = dl.items.iter().filter_map(|i| match i {
+            DisplayItem::CellGrid { rect, cells, .. } if cells.iter().any(|c| c.ch == FOCUS_RING_LEFT) => Some(rect.y),
+            _ => None,
+        }).collect();
+        assert_eq!(marker_rows, vec![1.0], "focus ring CellGrid must sit on row 1");
+
+        // Sub-cell scroll interaction: node at y=1.4, h=1.0 (centre 1.9) scrolled by 0.6 -> visual
+        // centre 1.3 (row 1). Subtracting rounded scroll (1 - 1 = 0) would drift by one row!
+        let r_scroll = oxiterm_renderer::layout::types::Rect { x: 2.0, y: 1.4, width: 6.0, height: 1.0 };
+        assert_eq!(focus_ring_row(&r_scroll) - 0.6_f32.round() as i32, 0);
+        assert_eq!(focus_ring_row_scrolled(&r_scroll, 0, 0.6), 1);
     }
 }

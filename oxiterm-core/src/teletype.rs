@@ -523,7 +523,11 @@ pub fn build_page(
     state: &StateManager,
     width: u16,
 ) -> Page {
-    let height = layout.total_height.clamp(1, MAX_PAGE_ROWS as u16 * 2);
+    let height = if layout.total_height.is_finite() {
+        (layout.total_height.ceil().clamp(1.0, f32::from(MAX_PAGE_ROWS as u16 * 2))) as u16
+    } else {
+        1
+    };
     let mut buf = CellBuffer::new(width, height);
     let mut prof = profile.clone();
     prof.apply_archaic_level(ArchaicLevel::A5);

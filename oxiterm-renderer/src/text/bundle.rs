@@ -24,6 +24,32 @@ pub static SANS_TTF: &[u8] = include_bytes!("../../assets/fonts/NotoSans-Regular
 pub static MONO_LICENSE: &[u8] = include_bytes!("../../assets/fonts/NotoSansMono-OFL.txt");
 pub static SANS_LICENSE: &[u8] = include_bytes!("../../assets/fonts/NotoSans-OFL.txt");
 
+/// Real bold and italic files of the two families (U.Text item 1). Every slot is `None` until
+/// the OFL files named in `assets/fonts/README.txt` are added: then replace the `None` with
+/// `Some(include_bytes!(..))` (and the licence is already covered by the family OFL text).
+/// Until then clients keep painting synthetic bold and italic from the Regular face.
+/// Order: Regular is not listed here; entries are (face id, bold, italic, bytes).
+pub static STYLED_FACES: &[(&str, bool, bool, Option<&'static [u8]>)] = &[
+    (MONO_ID, true, false, None),
+    (MONO_ID, false, true, None),
+    (MONO_ID, true, true, None),
+    (SANS_ID, true, false, None),
+    (SANS_ID, false, true, None),
+    (SANS_ID, true, true, None),
+];
+
+/// Id a styled face is served under, e.g. `oxi-sans-bold-italic`.
+pub fn styled_id(base: &str, bold: bool, italic: bool) -> String {
+    let mut id = base.to_string();
+    if bold {
+        id.push_str("-bold");
+    }
+    if italic {
+        id.push_str("-italic");
+    }
+    id
+}
+
 /// One face as the client sees it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FaceInfo {
@@ -54,6 +80,9 @@ pub struct FontBundle;
 impl FontBundle {
     /// Bytes of the file served for `id`, or `None` for an unknown id.
     pub fn font_bytes(id: &str) -> Option<&'static [u8]> {
+        if let Some(&(_, _, _, bytes)) = STYLED_FACES.iter().find(|(b, bo, it, _)| styled_id(b, *bo, *it) == id) {
+            return bytes;
+        }
         match id {
             MONO_ID => Some(MONO_TTF),
             SANS_ID => Some(SANS_TTF),
@@ -63,6 +92,9 @@ impl FontBundle {
 
     /// Bytes of the OFL text for `id`.
     pub fn license_bytes(id: &str) -> Option<&'static [u8]> {
+        if let Some(&(base, _, _, bytes)) = STYLED_FACES.iter().find(|(b, bo, it, _)| styled_id(b, *bo, *it) == id) {
+            return bytes.and(Self::license_bytes(base));
+        }
         match id {
             MONO_ID => Some(MONO_LICENSE),
             SANS_ID => Some(SANS_LICENSE),
@@ -89,11 +121,20 @@ impl FontBundle {
                 url_path: format!("/oxiui/fonts/{id}.ttf"),
                 license_path: format!("/oxiui/fonts/LICENSE-{id}.txt"),
             };
+            let mut faces = vec![face(MONO_ID, "Noto Sans Mono"), face(SANS_ID, "Noto Sans")];
+            // Real styled faces are advertised only when their files are bundled.
+            for &(base, bold, italic, bytes) in STYLED_FACES {
+                if bytes.is_some() {
+                    let id: &'static str = Box::leak(styled_id(base, bold, italic).into_boxed_str());
+                    let fam = if base == MONO_ID { "Noto Sans Mono" } else { "Noto Sans" };
+                    faces.push(face(id, fam));
+                }
+            }
             FontMetrics {
                 cell_w_px,
                 cell_h_px: size * LINE_HEIGHT_FACTOR,
                 font_size_px: size,
-                faces: vec![face(MONO_ID, "Noto Sans Mono"), face(SANS_ID, "Noto Sans")],
+                faces,
             }
         })
     }
@@ -134,5 +175,21 @@ mod tests {
         let m = FontBundle::metrics();
         assert_eq!(m.faces.len(), 2);
         assert_ne!(m.faces[0].id, m.faces[1].id);
+    }
+
+    #[test]
+    fn styled_faces_are_absent_until_bundled_and_resolve_by_id() {
+        assert_eq!(styled_id(SANS_ID, true, true), "oxi-sans-bold-italic");
+        assert_eq!(styled_id(MONO_ID, false, false), MONO_ID);
+        for &(base, bold, italic, bytes) in STYLED_FACES {
+            let id = styled_id(base, bold, italic);
+            assert_eq!(FontBundle::font_bytes(&id), bytes, "{id}");
+            if bytes.is_some() {
+                assert!(FontBundle::license_bytes(&id).is_some(), "{id} needs the family OFL text");
+            }
+        }
+        // With no styled file bundled the metrics list exactly the two Regular faces.
+        let styled = STYLED_FACES.iter().filter(|f| f.3.is_some()).count();
+        assert_eq!(FontBundle::metrics().faces.len(), 2 + styled);
     }
 }
