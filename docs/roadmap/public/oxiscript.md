@@ -34,7 +34,7 @@ These are young projects and nothing here is guaranteed before version 1.0. The 
 
 ### The language and its compiler
 The core that turns OxiScript text into running programs.
-Stages: 8.C, 8.P, 8.T, 8.G, 8.L, 8.HX, 8.2a, 8.Fix, 8.Widen, 8.Lim, 8.Spec
+Stages: 8.C, 8.P, 8.T, 8.G, 8.L, 8.HX, 8.2a, 8.Fix, 8.Widen, 8.Lim, 8.Spec, 8.IR2
 
 ### Runtime, memory and standard library
 Running programs safely, managing memory, and the built-in functions.
@@ -96,6 +96,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.Widen | Safe number widening | A smaller number type is accepted where a larger one is expected when no value can be lost, so fewer manual conversions are needed. |
 | 8.Lim | Asking for more resources | A program can say how much computing time and memory it needs; whoever runs it decides whether to allow it, and can switch the step limit off for trusted programs. |
 | 8.Spec | Spec and docs repair | Documentation and specification inconsistencies found in earlier stages are corrected. |
+| 8.IR2 | OxiIR v2 | A new version of the compiler's inner language (OxiIR) that knows how long each value lives, where an async function pauses, and which facts the compiler has proven. Planned right after the async release; programs keep the same results. |
 | 8.Sec | Security hardening | Fixes for weaknesses found by attack reviews, such as unsafe characters in error messages. |
 | 8.Lim2 | Measured limits with a warning | Measure a program on typical data, get suggested limits, and receive a warning before a limit stops it; the host decides how to deliver the warning (for example by e-mail). |
 | 8.Msg | Compiler messages in Polish | Error messages of the compiler shown in Polish on the Polish site, playground and course; the tools keep English. |
