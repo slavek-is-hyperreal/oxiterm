@@ -103,6 +103,11 @@ fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
             }
             "--unchecked" => opts.checks = false,
             "--no-deinit" => script.deinit = false,
+            "--virtual-clock" => script.virtual_clock = true,
+            "--max-pump-turns" => {
+                i += 1;
+                script.max_pump_turns = Some(args.get(i).and_then(|v| v.parse().ok()).ok_or("--max-pump-turns needs a non-negative integer")?);
+            }
             "--diff" => diff = true,
             "--report-fuel" => script.report_fuel = true,
             "--allow-unlimited" => script.allow_unlimited = true,

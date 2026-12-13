@@ -162,7 +162,7 @@ fn module(w: &Wat) -> Vec<u8> {
                 let p = if params.is_empty() { String::new() } else { format!(" (param{params})") };
                 let r: String = spec.results.iter().map(|t| format!(" {}", wty(*t))).collect();
                 let rs = if r.is_empty() { String::new() } else { format!(" (result{r})") };
-                let body: String = if spec.name == oxiscript_abi::exports::INIT { w.init_body.to_string() } else { spec.results.iter().map(|t| format!(" ({}.const 0)", wty(*t))).collect() };
+                let body: String = if spec.name == oxiscript_abi::exports::INIT { w.init_body.to_string() } else if spec.name == oxiscript_abi::exports::TICK { "(i64.const -1)".to_string() } else { spec.results.iter().map(|t| format!(" ({}.const 0)", wty(*t))).collect() };
                 m.push_str(&format!("  (func (export \"{}\"){p}{rs} {body})\n", spec.name));
             }
         }

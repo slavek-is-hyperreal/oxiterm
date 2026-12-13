@@ -6,8 +6,8 @@
  *
  *   run   [--max-pages N] [--timeout-ms N] [--fuel N] [--max-fuel N] [--unlimited-fuel]
  *         [--allow-unlimited] [--limits-mode refuse|grant-less|grant] [--ignore-limits]
- *         [--report-fuel] [--call NAME [TY:VAL ...]]... [--deinit]
- *         instantiate, resolve @limits, oxi_init, call exports, print the transcript.
+ *         [--report-fuel] [--virtual-clock] [--max-pump-turns N] [--call NAME [TY:VAL ...]]... [--deinit]
+ *         instantiate, resolve @limits, oxi_init, call exports, pump async tasks/timers, print the transcript.
  *   bench [--max-pages N] [--timeout-ms N] [--fuel-mode on|off] EXPORT N WARMUP ITERS MIN_ITER_MS
  *         the measuring loop of oxiperf's child.rs (cold call, warm-up, timed iterations of
  *         inner_reps calls; a fresh instance, untimed, before every call); one JSON line.
@@ -337,8 +337,143 @@ static void report_trap(void* inst) {
     oxih_t_trap(g_kind, oxi_glue_trap_kind(inst));
 }
 
-static int open_host(void) {
-    int rc = oxih_open(oxi_needs, oxi_n_needs, oxi_imp_mod, oxi_imp_name, oxi_n_imps, g_handles, oxi_imp_id);
+typedef struct {
+    void* inst;
+    uint32_t ptr;
+} ReleaseCtx;
+static void do_release(void* p) {
+    ReleaseCtx* r = (ReleaseCtx*)p;
+    oxi_glue_release(r->inst, r->ptr);
+}
+
+typedef struct {
+    void* inst;
+    const char* name;
+    const OxiArg* args;
+    uint32_t nargs;
+    int rc;
+} CbCtx;
+static void do_cb(void* p) {
+    CbCtx* c = (CbCtx*)p;
+    c->rc = oxi_glue_call_cb(c->inst, c->name, c->args, c->nargs);
+}
+
+typedef struct {
+    void* inst;
+    int64_t now_ms;
+    int64_t next_tick;
+} TickCtx;
+static void do_tick(void* p) {
+    TickCtx* t = (TickCtx*)p;
+    t->next_tick = oxi_glue_tick(t->inst, t->now_ms);
+}
+
+/* Drain one pump() batch (releases alternating with callbacks), stopping on pump_fuel or wall cap
+ * inside oxih_pump_step. Runs housekeeping once if any work occurred. Returns 0 ok, 1 on trap. */
+static int run_pump_once(void* inst, int64_t turn_budget, int eff_unlimited) {
+    uint8_t* mem = NULL;
+    uint64_t mem_len = 0;
+    uint32_t scratch_ptr = 0, scratch_cap = 0;
+    uint32_t rel_ptr = 0, nargs = 0;
+    const char* cb_name = NULL;
+    OxiArg cb_args[OXI_CB_MAX_ARGS];
+    int op;
+
+    oxi_glue_scratch(inst, &mem, &mem_len, &scratch_ptr, &scratch_cap);
+    op = oxih_pump_begin(mem, mem_len, scratch_ptr, scratch_cap, &rel_ptr, &cb_name, cb_args, OXI_CB_MAX_ARGS, &nargs);
+    while (op != OXI_PUMP_DONE) {
+        uint64_t step_fuel = 0;
+        if (op == OXI_PUMP_RELEASE) {
+            if (oxi_glue_has_release(inst)) {
+                ReleaseCtx r;
+                r.inst = inst;
+                r.ptr = rel_ptr;
+                oxih_reset_budget(turn_budget);
+                oxih_set_unlimited(eff_unlimited);
+                oxih_reset_depth();
+                if (run_guarded(do_release, &r)) {
+                    report_trap(inst);
+                    return 1;
+                }
+                step_fuel = oxih_take_fuel_used();
+            }
+        } else if (op == OXI_PUMP_CALL) {
+            CbCtx c;
+            c.inst = inst;
+            c.name = cb_name;
+            c.args = cb_args;
+            c.nargs = nargs;
+            c.rc = 0;
+            oxih_reset_budget(turn_budget);
+            oxih_set_unlimited(eff_unlimited);
+            oxih_reset_depth();
+            if (run_guarded(do_cb, &c)) {
+                report_trap(inst);
+                return 1;
+            }
+            step_fuel = oxih_take_fuel_used();
+        }
+        oxi_glue_scratch(inst, &mem, &mem_len, &scratch_ptr, &scratch_cap);
+        op = oxih_pump_step(step_fuel, mem, mem_len, scratch_ptr, scratch_cap, &rel_ptr, &cb_name, cb_args,
+                            OXI_CB_MAX_ARGS, &nargs);
+    }
+    if (oxih_pump_did_work()) {
+        if (run_housekeeping(inst, eff_unlimited)) {
+            report_trap(inst);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Drive pump() + oxi_tick() until quiescent and no future timer/task wakeups remain, or turn cap
+ * is hit (OXS-E0427). Returns 0 when finished (including turn limit), 1 when a guest entry trapped. */
+static int run_pump_loop(void* inst, int64_t turn_budget, int eff_unlimited, uint32_t max_pump_turns) {
+    uint32_t turns = 0;
+    for (;;) {
+        int64_t now_ms, next_tick = -1;
+        uint64_t wait_ms = 0;
+        int action;
+        if (max_pump_turns > 0 && turns >= max_pump_turns) {
+            oxih_t_error("OXS-E0427");
+            return 0;
+        }
+        if (run_pump_once(inst, turn_budget, eff_unlimited)) return 1;
+        now_ms = oxih_timer_now_ms();
+        if (oxi_glue_has_tick(inst)) {
+            TickCtx t;
+            t.inst = inst;
+            t.now_ms = now_ms;
+            t.next_tick = -1;
+            oxih_reset_budget(turn_budget);
+            oxih_set_unlimited(eff_unlimited);
+            oxih_reset_depth();
+            if (run_guarded(do_tick, &t)) {
+                report_trap(inst);
+                return 1;
+            }
+            if (run_housekeeping(inst, eff_unlimited)) {
+                report_trap(inst);
+                return 1;
+            }
+            next_tick = t.next_tick;
+        }
+        turns++;
+        action = oxih_timer_after_turn(now_ms, next_tick, &wait_ms);
+        if (action == OXI_TURN_DONE) break;
+        if (action == OXI_TURN_SLEEP && wait_ms > 0) {
+            struct timespec ts;
+            ts.tv_sec = (time_t)(wait_ms / 1000ULL);
+            ts.tv_nsec = (long)((wait_ms % 1000ULL) * 1000000ULL);
+            while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {}
+        }
+    }
+    return 0;
+}
+
+static int open_host(int virtual_clock) {
+    int rc = oxih_open_clock(oxi_needs, oxi_n_needs, oxi_imp_mod, oxi_imp_name, oxi_n_imps, g_handles, oxi_imp_id,
+                             virtual_clock);
     if (rc != 0) {
         fprintf(stderr, "oxinative: the module needs a host interface this driver does not provide (code %d)\n", rc);
         return 3;
@@ -419,6 +554,9 @@ typedef struct {
     int policy_mode;
     int ignore_limits;
     int report_fuel;
+    int virtual_clock;
+    int has_max_pump_turns;
+    uint32_t max_pump_turns;
     int req_fuel_mode; /* -1 = artifact default, 0 = off, 1 = on */
 } RunOpts;
 
@@ -525,10 +663,22 @@ static int run_mode(int argc, char** argv) {
             }
         } else if (strcmp(argv[i], "--deinit") == 0) {
             did_deinit = 1;
+        } else if (strcmp(argv[i], "--virtual-clock") == 0) {
+            opts.virtual_clock = 1;
+        } else if (strcmp(argv[i], "--max-pump-turns") == 0) {
+            long long v;
+            if (i + 1 >= argc || parse_int(argv[i + 1], 0, 2147483647LL, &v)) {
+                return usage_error("--max-pump-turns needs a number 0..2147483647, got",
+                                   i + 1 < argc ? argv[i + 1] : "(nothing)");
+            }
+            opts.has_max_pump_turns = 1;
+            opts.max_pump_turns = (uint32_t)v;
+            i++;
         } else {
             return usage_error("unknown option", argv[i]);
         }
     }
+    if (!opts.has_max_pump_turns) opts.max_pump_turns = 100000;
     if (opts.req_fuel_mode == 1 && !oxi_fuel_enabled) {
         fputs("oxinative: executable was built with fuel=off; refusing --fuel-mode on\n", stderr);
         return 2;
@@ -545,7 +695,7 @@ static int run_mode(int argc, char** argv) {
      * wall clock (60 s default, matching Limits::unlimited_wall_micros, when timeout_ms is 0). */
     if ((!oxi_fuel_enabled || opts.unlimited_fuel) && opts.timeout_ms == 0) opts.timeout_ms = 60000;
     install_signals(opts.timeout_ms);
-    st = open_host();
+    st = open_host(opts.virtual_clock);
     if (st) return st;
     oxih_set_mode(1, 1); /* after the open: it creates the host state, the mode lives in it */
     if (oxih_resolve_limits(
@@ -571,6 +721,9 @@ static int run_mode(int argc, char** argv) {
         goto done;
     }
     if (opts.report_fuel) oxih_t_fuel("init", oxih_take_fuel_used());
+    if (run_pump_loop(inst, turn_budget, eff_unlimited, opts.max_pump_turns)) {
+        goto done;
+    }
     for (i = 2; i < argc; i++) {
         if (strcmp(argv[i], "--call") == 0 && i + 1 < argc) {
             OxiArg args[8];
@@ -612,28 +765,57 @@ static int run_mode(int argc, char** argv) {
                 if (c.ty == OXI_VOID) oxih_t_void(name);
                 else oxih_t_ret(name, c.ty, c.bits);
                 if (opts.report_fuel) oxih_t_fuel(name, user_fuel);
+                if (run_pump_loop(inst, turn_budget, eff_unlimited, opts.max_pump_turns)) {
+                    goto done;
+                }
             }
-        } else if (strcmp(argv[i], "--deinit") == 0) {
-            did_deinit = 1;
-        } else if (strcmp(argv[i], "--max-pages") == 0 || strcmp(argv[i], "--timeout-ms") == 0 || strcmp(argv[i], "--fuel") == 0 || strcmp(argv[i], "--max-fuel") == 0 || strcmp(argv[i], "--limits-mode") == 0 || strcmp(argv[i], "--fuel-mode") == 0) {
+        } else if (strcmp(argv[i], "--deinit") == 0 || strcmp(argv[i], "--virtual-clock") == 0) {
+            if (strcmp(argv[i], "--deinit") == 0) did_deinit = 1;
+        } else if (strcmp(argv[i], "--max-pages") == 0 || strcmp(argv[i], "--timeout-ms") == 0 || strcmp(argv[i], "--fuel") == 0 || strcmp(argv[i], "--max-fuel") == 0 || strcmp(argv[i], "--limits-mode") == 0 || strcmp(argv[i], "--fuel-mode") == 0 || strcmp(argv[i], "--max-pump-turns") == 0) {
             i++;
         }
     }
     if (did_deinit) {
         DeinitCtx d;
-        int step;
         memset(&d, 0, sizeof d);
         d.inst = inst;
-        for (step = 0; step < 3; step++) {
-            d.step = step;
-            oxih_reset_budget(deinit_budget);
-            oxih_set_unlimited(eff_unlimited);
-            oxih_reset_depth();
-            if (run_guarded(do_deinit, &d)) {
-                report_trap(inst);
-                goto done;
+        d.step = 0;
+        oxih_reset_budget(deinit_budget);
+        oxih_set_unlimited(eff_unlimited);
+        oxih_reset_depth();
+        if (run_guarded(do_deinit, &d)) {
+            report_trap(inst);
+            goto done;
+        }
+        if (d.rc != 0) goto done; /* module without the deinit exports: no line, like the reference */
+        if (oxi_glue_has_release(inst)) {
+            uint32_t rel_ptr = 0;
+            while (oxih_deinit_next_release(&rel_ptr)) {
+                ReleaseCtx r;
+                r.inst = inst;
+                r.ptr = rel_ptr;
+                oxih_reset_budget(deinit_budget);
+                oxih_set_unlimited(eff_unlimited);
+                oxih_reset_depth();
+                if (run_guarded(do_release, &r)) {
+                    report_trap(inst);
+                    goto done;
+                }
             }
-            if (d.rc != 0) goto done; /* module without the deinit exports: no line, like the reference */
+        }
+        {
+            int step;
+            for (step = 1; step < 3; step++) {
+                d.step = step;
+                oxih_reset_budget(deinit_budget);
+                oxih_set_unlimited(eff_unlimited);
+                oxih_reset_depth();
+                if (run_guarded(do_deinit, &d)) {
+                    report_trap(inst);
+                    goto done;
+                }
+                if (d.rc != 0) goto done;
+            }
         }
         oxih_t_deinit(d.live);
     }
@@ -764,7 +946,7 @@ static int bench_mode(int argc, char** argv) {
      * when --timeout-ms is omitted (or 0). */
     if (!oxi_fuel_enabled && opts.timeout_ms == 0) opts.timeout_ms = 60000;
     install_signals(opts.timeout_ms);
-    rc = open_host();
+    rc = open_host(0);
     if (rc) return rc;
     oxih_set_mode(1, 0); /* print reject/trap lines at once; collect no log transcript in the timed calls */
     ns = (double*)malloc(sizeof(double) * (size_t)(iters > 0 ? iters : 1));

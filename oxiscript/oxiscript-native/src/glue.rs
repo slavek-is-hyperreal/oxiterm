@@ -221,7 +221,11 @@ pub fn generate(info: &ModuleInfo, fuel: bool) -> String {
     let _ = writeln!(c, "    {PREFIX}Instance* i = ({PREFIX}Instance*)p;");
     c.push_str("    (void)i; (void)name; (void)args; (void)nargs; (void)ty; (void)bits;\n");
     for (n, sig) in &info.exports {
-        if n.starts_with("oxi_") || !is_ident(n) || sig.results.len() > 1 || sig.params.len() > 8 {
+        if oxiscript_abi::exports::is_reserved_export_name(n)
+            || !is_ident(n)
+            || sig.results.len() > 1
+            || sig.params.len() > 8
+        {
             continue;
         }
         let _ = writeln!(c, "    if (strcmp(name, \"{n}\") == 0) {{");
@@ -272,5 +276,56 @@ pub fn generate(info: &ModuleInfo, fuel: bool) -> String {
         c.push_str("int32_t oxi_glue_collect_step(void* p, int32_t units) { (void)p; (void)units; return 0; }\n");
         c.push_str("int32_t oxi_glue_collect_stat(void* p, int32_t key) { (void)p; (void)key; return 0; }\n");
     }
+
+    // scheduler tick / release / scratch / callback dispatch (stage 8.4 native pump)
+    if has_export_sig(info, oxiscript_abi::exports::TICK, &[WasmTy::I64], &[WasmTy::I64]) {
+        c.push_str("\nint oxi_glue_has_tick(void* p) { (void)p; return 1; }\n");
+        let _ = writeln!(
+            c,
+            "int64_t oxi_glue_tick(void* p, int64_t now_ms) {{ return (int64_t){}(({PREFIX}Instance*)p, (U64)now_ms); }}",
+            export_symbol(oxiscript_abi::exports::TICK)
+        );
+    } else {
+        c.push_str("\nint oxi_glue_has_tick(void* p) { (void)p; return 0; }\n");
+        c.push_str("int64_t oxi_glue_tick(void* p, int64_t now_ms) { (void)p; (void)now_ms; return -1; }\n");
+    }
+
+    if has_export_sig(info, oxiscript_abi::exports::RELEASE, &[WasmTy::I32], &[]) {
+        c.push_str("int oxi_glue_has_release(void* p) { (void)p; return 1; }\n");
+        let _ = writeln!(
+            c,
+            "void oxi_glue_release(void* p, uint32_t ptr) {{ {}(({PREFIX}Instance*)p, (U32)ptr); }}",
+            export_symbol(oxiscript_abi::exports::RELEASE)
+        );
+    } else {
+        c.push_str("int oxi_glue_has_release(void* p) { (void)p; return 0; }\n");
+        c.push_str("void oxi_glue_release(void* p, uint32_t ptr) { (void)p; (void)ptr; }\n");
+    }
+
+    c.push_str("void oxi_glue_scratch(void* p, uint8_t** mem, uint64_t* mem_len, uint32_t* scratch_ptr, uint32_t* scratch_cap) {\n");
+    let _ = writeln!(c, "    {PREFIX}Instance* i = ({PREFIX}Instance*)p;");
+    c.push_str("    *mem = i->m0->data;\n    *mem_len = (uint64_t)i->m0->size;\n");
+    if info.exports_scratch_ptr && info.exports_scratch_cap {
+        let _ = writeln!(c, "    *scratch_ptr = (uint32_t)*{}(i);", export_symbol(oxiscript_abi::exports::SCRATCH_PTR));
+        let _ = writeln!(c, "    *scratch_cap = (uint32_t)*{}(i);", export_symbol(oxiscript_abi::exports::SCRATCH_CAP));
+    } else {
+        c.push_str("    *scratch_ptr = 0;\n    *scratch_cap = 0;\n");
+    }
+    c.push_str("}\n\n");
+
+    c.push_str("int oxi_glue_call_cb(void* p, const char* name, const OxiArg* args, uint32_t nargs) {\n");
+    let _ = writeln!(c, "    {PREFIX}Instance* i = ({PREFIX}Instance*)p;");
+    c.push_str("    (void)i; (void)name; (void)args; (void)nargs;\n");
+    for (n, sig) in &info.exports {
+        if !n.starts_with(oxiscript_abi::exports::CALLBACK_PREFIX) || !sig.results.is_empty() || sig.params.len() > 16 {
+            continue;
+        }
+        let _ = writeln!(c, "    if (strcmp(name, \"{n}\") == 0) {{");
+        let check: String = sig.params.iter().enumerate().map(|(k, t)| format!(" || args[{k}].ty != {}", oxi_ty(*t))).collect();
+        let _ = writeln!(c, "        if (nargs != {}{check}) return 2;", sig.params.len());
+        let call_args: String = sig.params.iter().enumerate().map(|(k, t)| format!(", {}", from_bits(*t, &format!("args[{k}].bits")))).collect();
+        let _ = writeln!(c, "        {}(i{call_args});\n        return 0;\n    }}", export_symbol(n));
+    }
+    c.push_str("    return 1;\n}\n");
     c
 }

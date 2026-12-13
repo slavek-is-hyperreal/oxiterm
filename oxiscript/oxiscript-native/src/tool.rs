@@ -237,6 +237,7 @@ fn loader_preflight(wasm: &[u8], info: &inspect::ModuleInfo, max_module_bytes: O
     let caps = oxiscript_native_host::Caps::new();
     host.register(caps.log.clone())?;
     host.register(caps.state.clone())?;
+    host.register(caps.timer.clone())?;
     match host.instantiate(wasm, Grants::all()) {
         Err(Error::Rejected(r)) => Err(format!("{}: refused by the runtime's loader: {}", r.code, r.message)),
         _ => Ok(()),
@@ -871,6 +872,34 @@ mod tests {
         assert!(exe_checked.checked && exe_checked.is_checked());
         assert!(!exe_unchecked.checked && !exe_unchecked.is_checked());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn loader_preflight_accepts_host_timer_and_callbacks() {
+        let dir = std::env::temp_dir().join(format!("oxiscript-native-preflight-timer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tc = dummy_toolchain(&dir);
+        let src = r#"
+import { Log } from "host:log";
+import { Timer } from "host:timer";
+export async function main(log: Log, timer: Timer): void {
+  const _ = await timer.sleep_async(5u32);
+  log.write(2, "ok");
+}
+"#;
+        let wasm = oxiscript_lower::compile_source(
+            src,
+            &oxiscript_native_host::provided_interfaces(),
+            &oxiscript_lower::Options::default(),
+        )
+        .expect("compile timer module");
+        let err = build_exe(&tc, &wasm, &BuildOptions { cache_dir: Some(dir.clone()), ..BuildOptions::release() }).unwrap_err();
+        assert!(
+            !err.contains("OXS-E0400") && !err.contains("refused by the runtime's loader"),
+            "loader_preflight must accept host:timer@1 and cb: exports, got: {err}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

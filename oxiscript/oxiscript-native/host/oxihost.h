@@ -34,6 +34,8 @@ typedef struct OxiArg {
 /* ---- Rust host library ---- */
 int oxih_open(const char* const* needs, uint32_t n_needs, const char* const* imp_mod, const char* const* imp_name,
               uint32_t n_imps, uint32_t* handles, uint32_t* imp_ids);
+int oxih_open_clock(const char* const* needs, uint32_t n_needs, const char* const* imp_mod, const char* const* imp_name,
+                    uint32_t n_imps, uint32_t* handles, uint32_t* imp_ids, int virtual_clock);
 void oxih_begin_turn(void);
 void oxih_end_turn(void);
 int oxih_call(uint32_t imp_id, uint8_t* mem, uint64_t mem_len, const uint64_t* args, uint32_t nargs, uint64_t* res,
@@ -43,6 +45,7 @@ void oxih_t_ret(const char* name, uint8_t ty, uint64_t bits);
 void oxih_t_void(const char* name);
 void oxih_t_deinit(int32_t live);
 void oxih_t_reject(const char* code);
+void oxih_t_error(const char* code);
 void oxih_t_print(void);
 void oxih_set_mode(int stream, int collect);
 void oxih_set_budget_ptr(int64_t* ptr);
@@ -63,6 +66,24 @@ int oxih_hk_begin(uint32_t pages, int32_t* out_arg, uint64_t* out_fuel);
 int oxih_hk_step(int32_t ret, uint64_t fuel_used, uint32_t pages, int32_t* out_arg, uint64_t* out_fuel);
 void oxih_reset_internal_budget(uint64_t budget);
 uint64_t oxih_take_internal_fuel_used(void);
+/* Async scheduler pump & timer coordination (stage 8.4 native pump). */
+#define OXI_CB_MAX_ARGS 16
+#define OXI_PUMP_DONE 0
+#define OXI_PUMP_RELEASE 1
+#define OXI_PUMP_CALL 2
+#define OXI_TURN_DONE 0
+#define OXI_TURN_CONTINUE 1
+#define OXI_TURN_SLEEP 2
+int oxih_pump_begin(uint8_t* mem, uint64_t mem_len, uint32_t scratch_ptr, uint32_t scratch_cap,
+                    uint32_t* out_ptr, const char** out_cb_name, OxiArg* out_args, uint32_t max_args,
+                    uint32_t* out_nargs);
+int oxih_pump_step(uint64_t last_fuel_used, uint8_t* mem, uint64_t mem_len, uint32_t scratch_ptr, uint32_t scratch_cap,
+                   uint32_t* out_ptr, const char** out_cb_name, OxiArg* out_args, uint32_t max_args,
+                   uint32_t* out_nargs);
+int oxih_pump_did_work(void);
+int oxih_deinit_next_release(uint32_t* out_ptr);
+int64_t oxih_timer_now_ms(void);
+int oxih_timer_after_turn(int64_t now_ms, int64_t next_tick, uint64_t* out_wait_ms);
 int oxih_resolve_limits(
     uint8_t req_has_fuel, uint64_t req_fuel,
     uint8_t req_has_pump, uint64_t req_pump,
@@ -114,5 +135,13 @@ int oxi_glue_deinit_step(void* inst, int step, int32_t* live);
 int oxi_glue_has_collector(void* inst);
 int32_t oxi_glue_collect_step(void* inst, int32_t units);
 int32_t oxi_glue_collect_stat(void* inst, int32_t key);
+/* Scheduler pump / callback exports (`oxi_tick`, `oxi_release`, `oxi_scratch_*`, `cb:...`). */
+int oxi_glue_has_tick(void* inst);
+int64_t oxi_glue_tick(void* inst, int64_t now_ms);
+int oxi_glue_has_release(void* inst);
+void oxi_glue_release(void* inst, uint32_t ptr);
+void oxi_glue_scratch(void* inst, uint8_t** mem, uint64_t* mem_len, uint32_t* scratch_ptr, uint32_t* scratch_cap);
+/* 0 ok, 1 no such callback export, 2 argument types/count do not match */
+int oxi_glue_call_cb(void* inst, const char* name, const OxiArg* args, uint32_t nargs);
 
 #endif
