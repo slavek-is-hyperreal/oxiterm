@@ -88,8 +88,24 @@ fn emit_stream_ops(ops: &mut Vec<PaintOp>, m: &Metrics, slot: &StreamSlot, conte
     if !slot.has_frame || content.w <= 0.0 || content.h <= 0.0 {
         return;
     }
+    let content_sr = StreamRect::new(content.x, content.y, content.w, content.h);
+    if !content_sr.is_valid() {
+        return;
+    }
+    if let Some(c) = slot.clip {
+        if !c.is_valid() {
+            return;
+        }
+        let ix0 = content.x.max(c.x);
+        let iy0 = content.y.max(c.y);
+        let ix1 = (content.x + content.w).min(c.x + c.w);
+        let iy1 = (content.y + content.h).min(c.y + c.h);
+        if ix1 <= ix0 || iy1 <= iy0 {
+            return;
+        }
+    }
     let (bx, by, bw, bh) = cell_rect(m, content.x, content.y, content.w, content.h);
-    if bw <= 0.0 || bh <= 0.0 {
+    if !bw.is_finite() || !bh.is_finite() || bw <= 0.0 || bh <= 0.0 {
         return;
     }
     ops.push(PaintOp::Save);
@@ -107,6 +123,13 @@ fn emit_stream_ops(ops: &mut Vec<PaintOp>, m: &Metrics, slot: &StreamSlot, conte
         h: dh,
     });
     ops.push(PaintOp::Restore);
+}
+
+fn stream_rect_matches(a: RectF, b: RectF) -> bool {
+    (a.x - b.x).abs() <= 0.05
+        && (a.y - b.y).abs() <= 0.05
+        && (a.w - b.w).abs() <= 0.05
+        && (a.h - b.h).abs() <= 0.05
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -562,7 +585,11 @@ pub fn plan_with_streams(list: &DisplayList, m: &Metrics, streams: &[StreamSlot]
         if let Some((idx, rect, await_border)) = pending {
             let stays_in_node = match item {
                 DisplayItem::Border { node, .. } if await_border == Some(*node) => true,
-                DisplayItem::CellGrid { .. } if await_border.is_none() => true,
+                DisplayItem::CellGrid { rect: gr, .. }
+                    if await_border.is_none() && stream_rect_matches(*gr, rect) =>
+                {
+                    true
+                }
                 _ => false,
             };
             if !stays_in_node {
@@ -1264,5 +1291,90 @@ mod tests {
             ops.iter().filter(|o| **o == PaintOp::Save).count(),
             ops.iter().filter(|o| **o == PaintOp::Restore).count()
         );
+    }
+
+    #[test]
+    fn ba_us1_12_stream_does_not_swallow_unrelated_sibling_cell_grid() {
+        let video_node = NodeId(5);
+        let list = DisplayList {
+            items: vec![
+                DisplayItem::Fill {
+                    node: video_node,
+                    rect: RectF::new(2.0, 3.0, 22.0, 12.0),
+                    radius: 0.0,
+                    fg: AnsiColor::Reset,
+                    bg: AnsiColor::TrueColor(0, 0, 0),
+                },
+                DisplayItem::Border {
+                    node: video_node,
+                    rect: RectF::new(2.0, 3.0, 22.0, 12.0),
+                    radius: 0.0,
+                    chars: BorderChars::single(),
+                    fg: AnsiColor::TrueColor(255, 255, 255),
+                    bg: AnsiColor::Reset,
+                },
+                // Unrelated higher-z-order sibling CellGrid at a different rect (overlapping video):
+                DisplayItem::CellGrid {
+                    rect: RectF::new(10.0, 6.0, 5.0, 1.0),
+                    cells: vec![GridCell {
+                        ch: 'X',
+                        fg: AnsiColor::TrueColor(255, 0, 0),
+                        bg: AnsiColor::TrueColor(10, 20, 30),
+                        mods: Modifiers::default(),
+                        skip: false,
+                    }],
+                },
+            ],
+        };
+        let slot = StreamSlot {
+            stream_id: 9,
+            target_node: video_node.0,
+            rect: StreamRect::new(3.0, 4.0, 20.0, 10.0),
+            clip: None,
+            frame_w: 320,
+            frame_h: 180,
+            has_frame: true,
+        };
+        let ops = plan_with_streams(&list, &m(), &[slot]);
+        let stream_pos = ops
+            .iter()
+            .position(|o| matches!(o, PaintOp::StreamFrame { stream_id: 9, .. }))
+            .expect("StreamFrame must be emitted");
+        let sibling_glyph_pos = ops
+            .iter()
+            .position(|o| matches!(o, PaintOp::Text { ch: 'X', .. }))
+            .expect("unrelated sibling CellGrid glyph must NOT be swallowed by stream");
+        assert!(
+            stream_pos < sibling_glyph_pos,
+            "stream frame ({stream_pos}) must paint before sibling CellGrid ({sibling_glyph_pos})"
+        );
+    }
+
+    #[test]
+    fn ba_us1_12_stream_clipped_out_or_invalid_rect_emits_no_ops() {
+        let base_slot = StreamSlot {
+            stream_id: 11,
+            target_node: 0,
+            rect: StreamRect::new(2.0, 2.0, 20.0, 10.0),
+            clip: None,
+            frame_w: 320,
+            frame_h: 180,
+            has_frame: true,
+        };
+        // Disjoint clip -> completely clipped out, 0 ops.
+        let mut disjoint = base_slot.clone();
+        disjoint.clip = Some(StreamRect::new(50.0, 50.0, 10.0, 10.0));
+        assert!(plan_cell_streams(&m(), &[disjoint]).is_empty());
+
+        // Non-finite or huge rect / clip -> 0 ops, no NaN/Inf in PaintOps.
+        for bad_slot in [
+            StreamSlot { rect: StreamRect::new(f32::NAN, 0.0, 10.0, 10.0), ..base_slot.clone() },
+            StreamSlot { rect: StreamRect::new(0.0, 0.0, 1.0e38, 10.0), ..base_slot.clone() },
+            StreamSlot { clip: Some(StreamRect::new(f32::INFINITY, 0.0, 10.0, 10.0)), ..base_slot.clone() },
+            StreamSlot { clip: Some(StreamRect::new(0.0, 0.0, -5.0, 10.0)), ..base_slot },
+        ] {
+            let ops = plan_cell_streams(&m(), &[bad_slot]);
+            assert!(ops.is_empty(), "invalid/huge stream rect must emit zero ops: {ops:?}");
+        }
     }
 }

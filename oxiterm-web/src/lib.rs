@@ -170,6 +170,15 @@ impl WebTerminal {
     /// Registers or replaces an open stream slot targeting `target_node` at `(x, y, w, h)` cells.
     #[wasm_bindgen]
     pub fn open_stream(&mut self, stream_id: u32, target_node: u32, x: f32, y: f32, w: f32, h: f32) {
+        let rect = StreamRect::new(x, y, w, h);
+        if stream_id == 0 || !rect.is_valid() {
+            return;
+        }
+        if !self.streams.contains_key(&stream_id)
+            && self.streams.len() >= usize::from(oxiterm_proto::stream::HARD_MAX_STREAMS_PER_CLIENT)
+        {
+            return;
+        }
         if let Some(old) = self.streams.remove(&stream_id) {
             if let Some(bmp) = old.bitmap {
                 bmp.close();
@@ -184,7 +193,7 @@ impl WebTerminal {
                 slot: paint::StreamSlot {
                     stream_id,
                     target_node,
-                    rect: StreamRect::new(x, y, w, h),
+                    rect,
                     clip: None,
                     frame_w: 0,
                     frame_h: 0,
@@ -198,16 +207,29 @@ impl WebTerminal {
     /// Updates a stream node's rectangle in logical cell units.
     #[wasm_bindgen]
     pub fn update_stream_rect(&mut self, stream_id: u32, x: f32, y: f32, w: f32, h: f32) {
+        let rect = StreamRect::new(x, y, w, h);
+        if !rect.is_valid() {
+            return;
+        }
         if let Some(entry) = self.streams.get_mut(&stream_id) {
-            entry.slot.rect = StreamRect::new(x, y, w, h);
+            entry.slot.rect = rect;
         }
     }
 
     /// Updates or clears a stream's clip rectangle in logical cell units.
     #[wasm_bindgen]
     pub fn set_stream_clip(&mut self, stream_id: u32, has_clip: bool, cx: f32, cy: f32, cw: f32, ch: f32) {
+        let clip = if has_clip {
+            let r = StreamRect::new(cx, cy, cw, ch);
+            if !r.is_valid() {
+                return;
+            }
+            Some(r)
+        } else {
+            None
+        };
         if let Some(entry) = self.streams.get_mut(&stream_id) {
-            entry.slot.clip = if has_clip { Some(StreamRect::new(cx, cy, cw, ch)) } else { None };
+            entry.slot.clip = clip;
         }
     }
 
@@ -306,6 +328,17 @@ impl WebTerminal {
         let _ = self.ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0);
         // Re-set font (reset by canvas.width assignment).
         self.ctx.set_font(&self.base_font);
+    }
+}
+
+impl Drop for WebTerminal {
+    fn drop(&mut self) {
+        for (_, entry) in self.streams.drain() {
+            if let Some(bmp) = entry.bitmap {
+                bmp.close();
+            }
+        }
+        self.stream_order.clear();
     }
 }
 

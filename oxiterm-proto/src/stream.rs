@@ -55,6 +55,12 @@ pub const HARD_MAX_VIDEO_HEIGHT: u32 = 1080;
 pub const HARD_MAX_VIDEO_FPS: u16 = 30;
 /// Maximum negotiated JPEG frame payload in bytes (2 MiB).
 pub const HARD_MAX_PAYLOAD_BYTES: u32 = 2 * 1024 * 1024;
+/// Minimum usable negotiated stream payload ceiling in bytes (1 KiB).
+pub const MIN_STREAM_PAYLOAD_BYTES: u32 = 1024;
+/// Maximum absolute coordinate or extent (in logical cell units) accepted in a [`StreamRect`].
+pub const MAX_STREAM_RECT_COORD: f32 = 1.0e5;
+/// Maximum number of fragments allowed to compose a single reassembled unit.
+pub const MAX_FRAGMENTS_PER_UNIT: usize = 512;
 
 /// Embedded copy of the append-only stream registry for runtime/test verification.
 pub const STREAM_REGISTRY_TXT: &str = include_str!("../registry/streams.txt");
@@ -84,14 +90,19 @@ impl StreamRect {
         Self { x, y, w, h }
     }
 
-    /// Returns `true` when all coordinates are finite and `w >= 0.0 && h >= 0.0`.
+    /// Returns `true` when all coordinates are finite, within [`MAX_STREAM_RECT_COORD`],
+    /// and `w >= 0.0 && h >= 0.0`.
     pub fn is_valid(&self) -> bool {
         self.x.is_finite()
             && self.y.is_finite()
             && self.w.is_finite()
             && self.h.is_finite()
+            && self.x.abs() <= MAX_STREAM_RECT_COORD
+            && self.y.abs() <= MAX_STREAM_RECT_COORD
             && self.w >= 0.0
             && self.h >= 0.0
+            && self.w <= MAX_STREAM_RECT_COORD
+            && self.h <= MAX_STREAM_RECT_COORD
     }
 }
 
@@ -239,7 +250,11 @@ impl StreamCaps {
         let max_height = entry.max_height.min(server_limits.max_height);
         let max_fps = entry.max_fps.min(server_limits.max_fps);
         let max_payload_bytes = entry.max_payload_bytes.min(server_limits.max_payload_bytes);
-        if max_width == 0 || max_height == 0 || max_fps == 0 || max_payload_bytes == 0 {
+        if max_width == 0
+            || max_height == 0
+            || max_fps == 0
+            || max_payload_bytes < MIN_STREAM_PAYLOAD_BYTES
+        {
             return None;
         }
         Some(NegotiatedStream {
@@ -476,6 +491,7 @@ pub enum StreamWireError {
     InvalidCloseReason(u8),
     InvalidParamLen(u8, usize),
     LimitExceeded(&'static str),
+    ContradictoryFields(&'static str),
 }
 
 impl fmt::Display for StreamWireError {
@@ -490,11 +506,12 @@ impl fmt::Display for StreamWireError {
             Self::InvalidFlags(fl) => write!(f, "unknown stream flags {fl:#04x}"),
             Self::InvalidUtf8 => write!(f, "invalid UTF-8 in stream packet"),
             Self::InvalidName => write!(f, "invalid stream registry name"),
-            Self::InvalidRect => write!(f, "invalid non-finite or negative stream rectangle"),
+            Self::InvalidRect => write!(f, "invalid non-finite, negative, or oversized stream rectangle"),
             Self::InvalidCtrlOp(op) => write!(f, "unknown stream ctrl op {op}"),
             Self::InvalidCloseReason(r) => write!(f, "unknown stream close reason {r}"),
             Self::InvalidParamLen(tag, len) => write!(f, "invalid TLV length {len} for tag {tag}"),
             Self::LimitExceeded(what) => write!(f, "stream packet limit exceeded: {what}"),
+            Self::ContradictoryFields(what) => write!(f, "contradictory stream packet fields: {what}"),
         }
     }
 }
@@ -743,8 +760,115 @@ fn push_params(out: &mut Vec<u8>, params: &[StreamParam]) -> Result<(), StreamWi
             StreamParam::Credits(v) => push_tlv(out, param_tag::CREDITS, &v.to_le_bytes())?,
             StreamParam::RejectReason(v) => push_tlv(out, param_tag::REJECT_REASON, &[*v])?,
             StreamParam::SeekUs(v) => push_tlv(out, param_tag::SEEK_US, &v.to_le_bytes())?,
-            StreamParam::Unknown { tag, value } => push_tlv(out, *tag, value)?,
+            StreamParam::Unknown { tag, value } => {
+                if (param_tag::WIDTH..=param_tag::SEEK_US).contains(tag) {
+                    return Err(StreamWireError::ContradictoryFields("known_tag_in_unknown"));
+                }
+                push_tlv(out, *tag, value)?;
+            }
         }
+    }
+    Ok(())
+}
+
+fn validate_unique_known_params(params: &[StreamParam]) -> Result<(), StreamWireError> {
+    let mut seen: u16 = 0;
+    for p in params {
+        let bit = match p {
+            StreamParam::Width(_) => Some(param_tag::WIDTH),
+            StreamParam::Height(_) => Some(param_tag::HEIGHT),
+            StreamParam::Fps(_) => Some(param_tag::FPS),
+            StreamParam::SampleRate(_) => Some(param_tag::SAMPLE_RATE),
+            StreamParam::CodecConfig(_) => Some(param_tag::CODEC_CONFIG),
+            StreamParam::Label(_) => Some(param_tag::LABEL),
+            StreamParam::Clip(_) => Some(param_tag::CLIP),
+            StreamParam::Rect(_) => Some(param_tag::RECT),
+            StreamParam::Credits(_) => Some(param_tag::CREDITS),
+            StreamParam::RejectReason(_) => Some(param_tag::REJECT_REASON),
+            StreamParam::SeekUs(_) => Some(param_tag::SEEK_US),
+            StreamParam::Unknown { .. } => None,
+        };
+        if let Some(tag) = bit {
+            let mask = 1u16 << tag;
+            if seen & mask != 0 {
+                return Err(StreamWireError::ContradictoryFields("duplicate_tlv_tag"));
+            }
+            seen |= mask;
+        }
+    }
+    Ok(())
+}
+
+fn validate_caps_entries(entries: &[StreamCap]) -> Result<(), StreamWireError> {
+    for (i, e) in entries.iter().enumerate() {
+        if entries[..i].iter().any(|prev| prev.kind == e.kind) {
+            return Err(StreamWireError::ContradictoryFields("duplicate_caps_kind"));
+        }
+    }
+    Ok(())
+}
+
+fn validate_open_params(params: &[StreamParam]) -> Result<(), StreamWireError> {
+    validate_unique_known_params(params)?;
+    for p in params {
+        match p {
+            StreamParam::Width(0) => {
+                return Err(StreamWireError::ContradictoryFields("zero_width"));
+            }
+            StreamParam::Height(0) => {
+                return Err(StreamWireError::ContradictoryFields("zero_height"));
+            }
+            StreamParam::Fps(0) => {
+                return Err(StreamWireError::ContradictoryFields("zero_fps"));
+            }
+            StreamParam::SampleRate(0) => {
+                return Err(StreamWireError::ContradictoryFields("zero_sample_rate"));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn validate_data_frame(flags: u8, payload_len: usize) -> Result<(), StreamWireError> {
+    let is_frag = (flags & data_flags::FRAGMENT) != 0;
+    let is_end = (flags & data_flags::END_OF_UNIT) != 0;
+    if !is_frag && !is_end {
+        return Err(StreamWireError::ContradictoryFields("data_neither_fragment_nor_end"));
+    }
+    if is_frag && payload_len == 0 {
+        return Err(StreamWireError::ContradictoryFields("empty_fragment"));
+    }
+    Ok(())
+}
+
+fn validate_ctrl_params(op: StreamCtrlOp, params: &[StreamParam]) -> Result<(), StreamWireError> {
+    validate_unique_known_params(params)?;
+    match op {
+        StreamCtrlOp::Credit => {
+            if !params.iter().any(|p| matches!(p, StreamParam::Credits(_))) {
+                return Err(StreamWireError::ContradictoryFields("credit_missing_param"));
+            }
+        }
+        StreamCtrlOp::UpdateRect => {
+            if !params.iter().any(|p| matches!(p, StreamParam::Rect(_))) {
+                return Err(StreamWireError::ContradictoryFields("update_rect_missing_param"));
+            }
+        }
+        StreamCtrlOp::Reject => {
+            if !params.iter().any(|p| matches!(p, StreamParam::RejectReason(_))) {
+                return Err(StreamWireError::ContradictoryFields("reject_missing_param"));
+            }
+        }
+        StreamCtrlOp::Seek => {
+            if !params.iter().any(|p| matches!(p, StreamParam::SeekUs(_))) {
+                return Err(StreamWireError::ContradictoryFields("seek_missing_param"));
+            }
+        }
+        StreamCtrlOp::RequestKey
+        | StreamCtrlOp::Pause
+        | StreamCtrlOp::Resume
+        | StreamCtrlOp::QualityHint => {}
     }
     Ok(())
 }
@@ -763,6 +887,7 @@ pub fn encode_stream_data(
     if flags & !data_flags::KNOWN_MASK != 0 {
         return Err(StreamWireError::InvalidFlags(flags));
     }
+    validate_data_frame(flags, payload.len())?;
     let header_len = 1 + 4 + 4 + 8 + 1 + 4;
     if header_len + payload.len() > MAX_STREAM_PACKET_BYTES {
         return Err(StreamWireError::PacketTooLarge);
@@ -787,6 +912,7 @@ impl StreamPacket {
                 if c.entries.len() > MAX_STREAM_CAPS_ENTRIES {
                     return Err(StreamWireError::LimitExceeded("caps_entries"));
                 }
+                validate_caps_entries(&c.entries)?;
                 out.push(OP_STREAM_CAPS);
                 out.extend_from_slice(&c.max_streams.to_le_bytes());
                 out.push(c.entries.len() as u8);
@@ -812,6 +938,7 @@ impl StreamPacket {
                 if o.flags & !open_flags::KNOWN_MASK != 0 {
                     return Err(StreamWireError::InvalidFlags(o.flags));
                 }
+                validate_open_params(&o.params)?;
                 out.push(OP_STREAM_OPEN);
                 out.extend_from_slice(&o.stream_id.to_le_bytes());
                 push_registry_name(&mut out, &o.kind)?;
@@ -828,6 +955,7 @@ impl StreamPacket {
                 if d.flags & !data_flags::KNOWN_MASK != 0 {
                     return Err(StreamWireError::InvalidFlags(d.flags));
                 }
+                validate_data_frame(d.flags, d.payload.len())?;
                 let header_len = 1 + 4 + 4 + 8 + 1 + 4;
                 if header_len + d.payload.len() > MAX_STREAM_PACKET_BYTES {
                     return Err(StreamWireError::PacketTooLarge);
@@ -845,6 +973,7 @@ impl StreamPacket {
                 if c.stream_id == 0 {
                     return Err(StreamWireError::InvalidStreamId);
                 }
+                validate_ctrl_params(c.op, &c.params)?;
                 out.push(OP_STREAM_CTRL);
                 out.extend_from_slice(&c.stream_id.to_le_bytes());
                 out.push(c.op as u8);
@@ -907,6 +1036,7 @@ impl StreamPacket {
                         max_payload_bytes,
                     });
                 }
+                validate_caps_entries(&entries)?;
                 Self::Caps(StreamCaps { max_streams, entries })
             }
             OP_STREAM_OPEN => {
@@ -923,6 +1053,7 @@ impl StreamPacket {
                     return Err(StreamWireError::InvalidFlags(flags));
                 }
                 let params = r.params()?;
+                validate_open_params(&params)?;
                 Self::Open(StreamOpen { stream_id, kind, codec, target, rect, flags, params })
             }
             OP_STREAM_DATA => {
@@ -940,6 +1071,7 @@ impl StreamPacket {
                 if len > r.remaining() {
                     return Err(StreamWireError::Truncated);
                 }
+                validate_data_frame(flags, len)?;
                 let payload = r.take(len)?.to_vec();
                 Self::Data(StreamData { stream_id, seq, ts_us, flags, payload })
             }
@@ -951,6 +1083,7 @@ impl StreamPacket {
                 let raw_op = r.u8()?;
                 let op = StreamCtrlOp::from_u8(raw_op).ok_or(StreamWireError::InvalidCtrlOp(raw_op))?;
                 let params = r.params()?;
+                validate_ctrl_params(op, &params)?;
                 Self::Ctrl(StreamCtrl { stream_id, op, params })
             }
             OP_STREAM_CLOSE => {
@@ -989,20 +1122,43 @@ pub enum ReassemblyError {
 #[derive(Debug)]
 pub struct FragmentReassembler {
     max_unit_bytes: usize,
+    max_fragments: usize,
     buf: Vec<u8>,
     active_seq: Option<u32>,
+    active_stream_id: Option<u32>,
+    frag_count: usize,
 }
 
 impl FragmentReassembler {
-    /// Creates a reassembler capping assembled units at `max_unit_bytes`.
+    /// Creates a reassembler capping assembled units at `max_unit_bytes` (clamped to
+    /// [`MAX_STREAM_PACKET_BYTES`]) and at most [`MAX_FRAGMENTS_PER_UNIT`] fragments per unit.
     pub fn new(max_unit_bytes: usize) -> Self {
-        Self { max_unit_bytes, buf: Vec::new(), active_seq: None }
+        Self {
+            max_unit_bytes: max_unit_bytes.min(MAX_STREAM_PACKET_BYTES),
+            max_fragments: MAX_FRAGMENTS_PER_UNIT,
+            buf: Vec::new(),
+            active_seq: None,
+            active_stream_id: None,
+            frag_count: 0,
+        }
     }
 
-    /// Resets any partial unit in progress.
+    /// Resets any partial unit in progress and releases buffered heap capacity immediately.
     pub fn reset(&mut self) {
-        self.buf.clear();
+        self.buf = Vec::new();
         self.active_seq = None;
+        self.active_stream_id = None;
+        self.frag_count = 0;
+    }
+
+    /// Current buffered payload bytes in the active partial unit.
+    pub fn buffered_len(&self) -> usize {
+        self.buf.len()
+    }
+
+    /// Current heap capacity of the reassembly buffer.
+    pub fn buffered_capacity(&self) -> usize {
+        self.buf.capacity()
     }
 
     /// Feeds one decoded [`StreamData`] packet. Returns `Ok(Some(unit_bytes))` when a complete
@@ -1010,6 +1166,7 @@ impl FragmentReassembler {
     pub fn push(&mut self, pkt: &StreamData) -> Result<Option<Vec<u8>>, ReassemblyError> {
         let is_frag = (pkt.flags & data_flags::FRAGMENT) != 0;
         let is_end = (pkt.flags & data_flags::END_OF_UNIT) != 0;
+        let is_key = (pkt.flags & data_flags::KEY) != 0;
 
         if !is_frag {
             if self.active_seq.is_some() {
@@ -1025,6 +1182,11 @@ impl FragmentReassembler {
             return Err(ReassemblyError::UnexpectedPacket);
         }
 
+        if pkt.payload.is_empty() {
+            self.reset();
+            return Err(ReassemblyError::UnexpectedPacket);
+        }
+
         match self.active_seq {
             None => {
                 if pkt.payload.len() > self.max_unit_bytes {
@@ -1033,11 +1195,21 @@ impl FragmentReassembler {
                 }
                 self.buf.extend_from_slice(&pkt.payload);
                 self.active_seq = Some(pkt.seq);
+                self.active_stream_id = Some(pkt.stream_id);
+                self.frag_count = 1;
             }
             Some(prev_seq) => {
+                if self.active_stream_id != Some(pkt.stream_id) || is_key {
+                    self.reset();
+                    return Err(ReassemblyError::UnexpectedPacket);
+                }
                 if pkt.seq != prev_seq.wrapping_add(1) {
                     self.reset();
                     return Err(ReassemblyError::SequenceMismatch);
+                }
+                if self.frag_count >= self.max_fragments {
+                    self.reset();
+                    return Err(ReassemblyError::SizeLimitExceeded);
                 }
                 let new_len = self
                     .buf
@@ -1053,11 +1225,14 @@ impl FragmentReassembler {
                 }
                 self.buf.extend_from_slice(&pkt.payload);
                 self.active_seq = Some(pkt.seq);
+                self.frag_count += 1;
             }
         }
 
         if is_end {
             self.active_seq = None;
+            self.active_stream_id = None;
+            self.frag_count = 0;
             Ok(Some(std::mem::take(&mut self.buf)))
         } else {
             Ok(None)
@@ -1123,6 +1298,24 @@ impl<T> StreamBackpressureQueue<T> {
         }
     }
 
+    /// Activates credit-based flow control in place (preserving queued items and counters),
+    /// clamping initial credits to `max_credits`.
+    pub fn enable_credits(&mut self, initial: u32, max_credits: u32) {
+        self.credits = Some(initial.min(max_credits));
+    }
+
+    /// Grants additional send credits capped at `max_credits`.
+    pub fn grant_credits_capped(&mut self, delta: u32, max_credits: u32) {
+        if let Some(ref mut c) = self.credits {
+            *c = c.saturating_add(delta).min(max_credits);
+        }
+    }
+
+    /// Current remaining send credits (`None` when credit gating is inactive).
+    pub fn credits(&self) -> Option<u32> {
+        self.credits
+    }
+
     /// Marks that the next produced frame must be a keyframe (`STREAM_CTRL::RequestKey`).
     pub fn request_key(&mut self) {
         self.needs_keyframe = true;
@@ -1158,9 +1351,10 @@ impl<T> StreamBackpressureQueue<T> {
         self.sent_frames
     }
 
-    /// Pushes an item of `byte_len` bytes, evicting older droppable items to maintain bounds.
+    /// Pushes an item of `byte_len` bytes, evicting older droppable items to maintain hard bounds.
+    /// Neither `max_frames` nor `max_bytes` is ever exceeded, even for non-droppable items.
     pub fn push(&mut self, byte_len: usize, droppable: bool, is_key: bool, item: T) -> QueuePushOutcome {
-        if byte_len > self.max_bytes && droppable {
+        if byte_len > self.max_bytes {
             self.dropped_frames += 1;
             self.needs_keyframe = true;
             return QueuePushOutcome::DroppedIncoming;
@@ -1168,7 +1362,7 @@ impl<T> StreamBackpressureQueue<T> {
 
         let mut dropped = 0usize;
         while self.queue.len() >= self.max_frames
-            || (self.queued_bytes.saturating_add(byte_len) > self.max_bytes && !self.queue.is_empty())
+            || self.queued_bytes.saturating_add(byte_len) > self.max_bytes
         {
             if let Some(idx) = self.queue.iter().position(|(_, d, _, _)| *d) {
                 if let Some((ev_bytes, _, _, _)) = self.queue.remove(idx) {
@@ -1179,12 +1373,9 @@ impl<T> StreamBackpressureQueue<T> {
                     continue;
                 }
             }
-            if droppable {
-                self.dropped_frames += 1;
-                self.needs_keyframe = true;
-                return QueuePushOutcome::DroppedIncoming;
-            }
-            break;
+            self.dropped_frames += 1;
+            self.needs_keyframe = true;
+            return QueuePushOutcome::DroppedIncoming;
         }
 
         self.queued_bytes = self.queued_bytes.saturating_add(byte_len);

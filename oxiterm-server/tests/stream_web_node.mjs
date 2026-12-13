@@ -145,4 +145,88 @@ api.onMessage({ data: makeClose(7).buffer });
 assert(calls.some((c) => c[0] === 'close' && c[1] === 7), 'close_stream must be called');
 assert(api.activeStreams.size === 0, 'stream removed on close');
 
+// 3. BAD ACTOR (BA-US1-01 / BA-US1-02): JS parser rejects huge rects, NaN clip TLV, bad TLV lengths,
+// unknown flags/ops/reasons, invalid UTF-8, and >32 TLVs.
+{
+  // Huge rect (> 1e5) in 0x41
+  assert(api.parseStreamPacket(makeOpen(1, 1, 1e38, 0, 10, 10)) === null, 'huge rect must be rejected');
+  // NaN in 0x43 UpdateRect TLV
+  assert(api.parseStreamPacket(makeUpdateRect(1, NaN, 0, 10, 10)) === null, 'NaN UpdateRect TLV must be rejected');
+  // Invalid TLV length for RECT (len=15 instead of 16)
+  const badLen = new Uint8Array(7 + 3 + 15);
+  badLen[0] = 0x43; new DataView(badLen.buffer).setUint32(1, 1, true); badLen[5] = 8; badLen[6] = 1;
+  badLen[7] = 8; new DataView(badLen.buffer).setUint16(8, 15, true);
+  assert(api.parseStreamPacket(badLen) === null, 'wrong TLV len for RECT must be rejected');
+  // Unknown ctrlOp (99)
+  assert(api.parseStreamPacket(new Uint8Array([0x43, 1, 0, 0, 0, 99, 0])) === null, 'unknown ctrlOp rejected');
+  // Unknown close reason (99) and invalid UTF-8 in 0x44
+  assert(api.parseStreamPacket(new Uint8Array([0x44, 1, 0, 0, 0, 99, 0])) === null, 'unknown close reason rejected');
+  assert(api.parseStreamPacket(new Uint8Array([0x44, 1, 0, 0, 0, 0, 2, 0xff, 0xfe])) === null, 'invalid UTF-8 rejected');
+  // 0x42 with neither FRAGMENT nor END_OF_UNIT (flags=0)
+  const badFlags = makeData(1, 1, new Uint8Array([1, 2]));
+  badFlags[17] = 0x00;
+  assert(api.parseStreamPacket(badFlags) === null, '0x42 flags=0 rejected');
+  // 0x42 empty FRAGMENT
+  const emptyFrag = makeData(1, 1, new Uint8Array([]));
+  emptyFrag[17] = 0x04;
+  assert(api.parseStreamPacket(emptyFrag) === null, '0x42 empty FRAGMENT rejected');
+}
+
+// 4. BAD ACTOR (BA-US1-13): Fast stream switching & 0xFF takeover close every ImageBitmap (0 GPU leaks)
+// and activeStreams is capped at 8.
+{
+  const created = [];
+  const held = new Map();
+  let clearCount = 0;
+  globalThis.createImageBitmap = async () => {
+    const bmp = { width: 64, height: 64, closed: false, close() { this.closed = true; } };
+    created.push(bmp);
+    // Simulate async decode latency so fast close/switch races with decode completion.
+    await new Promise((r) => setTimeout(r, 5));
+    return bmp;
+  };
+  api.setTerm({
+    open_stream(id) { const old = held.get(id); if (old) old.close(); held.delete(id); },
+    set_stream_clip() {},
+    update_stream_rect() {},
+    set_stream_frame(id, bmp) { const old = held.get(id); if (old) old.close(); held.set(id, bmp); },
+    repaint_streams() {},
+    close_stream(id) { const old = held.get(id); if (old) old.close(); held.delete(id); },
+    clear_streams() { clearCount++; for (const b of held.values()) b.close(); held.clear(); },
+  });
+  // Rapidly open -> send frame -> close 12 streams while decodes are in flight.
+  for (let id = 100; id < 112; id++) {
+    api.onMessage({ data: makeOpen(id, id, 0, 0, 10, 5).buffer });
+    api.onMessage({ data: makeData(id, 1, new Uint8Array([0xff, 0xd8, 0xff, 0xd9])).buffer });
+    api.onMessage({ data: makeClose(id).buffer });
+  }
+  await new Promise((r) => setTimeout(r, 30));
+  assert(created.every((b) => b.closed), 'every in-flight ImageBitmap must be closed after rapid close');
+
+  // Open 12 streams without closing: activeStreams capped at 8.
+  for (let id = 200; id < 212; id++) {
+    api.onMessage({ data: makeOpen(id, id, 0, 0, 10, 5).buffer });
+  }
+  assert(api.activeStreams.size === 8, `activeStreams must be capped at 8, got ${api.activeStreams.size}`);
+  // 0xFF takeover clears all streams and closes held bitmaps.
+  api.onMessage({ data: makeData(200, 1, new Uint8Array([0xff, 0xd8, 0xff, 0xd9])).buffer });
+  await new Promise((r) => setTimeout(r, 15));
+  api.onMessage({ data: new Uint8Array([0xff, 0]).buffer });
+  assert(api.activeStreams.size === 0, '0xFF takeover must clear activeStreams');
+  assert(clearCount > 0 && created.every((b) => b.closed), '0xFF takeover must close all ImageBitmaps');
+}
+
+// 5. BAD ACTOR (BA-US1-14): Old WASM bundle without open_stream ignores 0x41/0x42 (no decode work).
+{
+  let decodeAttempts = 0;
+  globalThis.createImageBitmap = async () => { decodeAttempts++; return { width: 1, height: 1, close() {} }; };
+  api.setSock({ readyState: 1, send() {} });
+  api.setTerm({ draw_commands() {} }); // old bundle: no open_stream!
+  api.onMessage({ data: makeOpen(300, 1, 0, 0, 10, 5).buffer });
+  api.onMessage({ data: makeData(300, 1, new Uint8Array([0xff, 0xd8, 0xff, 0xd9])).buffer });
+  await new Promise((r) => setTimeout(r, 15));
+  assert(api.activeStreams.size === 0, 'old bundle without open_stream must not register streams');
+  assert(decodeAttempts === 0, 'old bundle without open_stream must not decode stream frames');
+}
+
 console.log('stream_web_node: ok');

@@ -9,19 +9,20 @@
 //! - Strict local-file validation (app-relative only, no symlinks/hard-links/FIFOs, extension
 //!   allowlist, pixel and file-size caps). Cameras are out of scope in Part 1.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use oxiterm_proto::stream::{
-    data_flags, encode_stream_data, QueuePushOutcome, StreamBackpressureQueue, StreamWireError,
-    HARD_MAX_PAYLOAD_BYTES, HARD_MAX_VIDEO_FPS, HARD_MAX_VIDEO_HEIGHT, HARD_MAX_VIDEO_WIDTH,
+    data_flags, encode_stream_data, QueuePushOutcome, StreamBackpressureQueue, StreamClose,
+    StreamPacket, StreamWireError, HARD_MAX_PAYLOAD_BYTES, HARD_MAX_VIDEO_FPS,
+    HARD_MAX_VIDEO_HEIGHT, HARD_MAX_VIDEO_WIDTH,
 };
 use oxiterm_renderer::render::cache::{
-    capped_video_dims, encode_rgba_to_jpeg, ffmpeg_video_args, VideoPlayerRegistry,
-    MAX_VIDEO_PLAYERS,
+    capped_video_dims, encode_rgba_to_jpeg, ffmpeg_video_args, StreamPollState,
+    VideoPlayerRegistry, MAX_VIDEO_PLAYERS,
 };
 use parking_lot::Mutex;
 use tokio::sync::Notify;
@@ -36,6 +37,12 @@ pub const MAX_STREAM_SOURCE_FILE_BYTES: u64 = 256 * 1024 * 1024;
 pub const DEFAULT_JPEG_QUALITY: u8 = 75;
 /// Maximum active shared video stream producers on the server at once.
 pub const MAX_ACTIVE_PRODUCERS: usize = MAX_VIDEO_PLAYERS;
+/// Minimum interval between client-triggered cached keyframe resends (`RequestKey` / `Resume`).
+pub const MIN_KEYFRAME_RESEND_INTERVAL: Duration = Duration::from_millis(250);
+/// Hard cap on accumulated flow-control credits per stream (`STREAM_CTRL::Credit`).
+pub const MAX_STREAM_CREDITS: u32 = 1024;
+/// Maximum pending `STREAM_CLOSE` packets buffered in a connection's `StreamOutbox`.
+pub const MAX_PENDING_CLOSES: usize = 64;
 
 /// Key identifying a single shared decode + encode pipeline.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -58,32 +65,144 @@ pub struct EncodedVideoFrame {
 pub trait RawVideoSource: Send + 'static {
     /// Returns `Some((source_seq, rgba_arc))` when a frame is available.
     fn poll_frame(&mut self) -> Option<(u64, Arc<Vec<u8>>)>;
+    /// Called immediately when the last subscriber disconnects so implementations holding
+    /// external resources (e.g. an `ffmpeg` lease) can release them synchronously without
+    /// waiting for an async pump task to observe shutdown on its next tick.
+    fn stop(&mut self) {}
 }
 
 /// Production video source backed by `VideoPlayerRegistry` (`ffmpeg` child process).
+///
+/// Holds a refcounted lease on the `VideoPlayerRegistry` entry and releases it immediately on
+/// `Drop` so window resizes and stream closes reap `ffmpeg` children without hitting
+/// `MAX_VIDEO_PLAYERS` or leaving zombies. When constructed with a pre-opened validated `File`
+/// (`new_with_file`), `ffmpeg` reads directly from that descriptor on Linux (zero TOCTOU).
 pub struct FfmpegVideoSource {
     path: PathBuf,
     width: u32,
     height: u32,
     fps: u32,
+    validated_file: Option<std::fs::File>,
+    acquired: bool,
+    ended: bool,
 }
 
 impl FfmpegVideoSource {
     pub fn new(path: PathBuf, width: u32, height: u32, fps: u32) -> Self {
-        Self { path, width, height, fps }
+        Self {
+            path,
+            width,
+            height,
+            fps,
+            validated_file: None,
+            acquired: false,
+            ended: false,
+        }
+    }
+
+    /// Creates a source backed by an already-opened, validated local video file descriptor.
+    pub fn new_with_file(
+        path: PathBuf,
+        validated_file: std::fs::File,
+        width: u32,
+        height: u32,
+        fps: u32,
+    ) -> Self {
+        Self {
+            path,
+            width,
+            height,
+            fps,
+            validated_file: Some(validated_file),
+            acquired: false,
+            ended: false,
+        }
     }
 }
 
 impl RawVideoSource for FfmpegVideoSource {
     fn poll_frame(&mut self) -> Option<(u64, Arc<Vec<u8>>)> {
-        VideoPlayerRegistry::get().get_frame_with_seq(&self.path, self.width, self.height, self.fps)
+        if self.ended {
+            return None;
+        }
+        let reg = VideoPlayerRegistry::get();
+        if !self.acquired {
+            if !reg.acquire_stream_player(
+                &self.path,
+                self.validated_file.take(),
+                self.width,
+                self.height,
+                self.fps,
+            ) {
+                self.ended = true;
+                return None;
+            }
+            self.acquired = true;
+        }
+        match reg.poll_stream_player(&self.path, self.width, self.height, self.fps) {
+            StreamPollState::Frame(seq, buf) => Some((seq, buf)),
+            StreamPollState::Pending => None,
+            StreamPollState::Exited => {
+                self.acquired = false;
+                self.ended = true;
+                None
+            }
+        }
+    }
+
+    fn stop(&mut self) {
+        self.ended = true;
+        if self.acquired {
+            VideoPlayerRegistry::get().release_stream_player(
+                &self.path,
+                self.width,
+                self.height,
+                self.fps,
+            );
+            self.acquired = false;
+        }
     }
 }
 
-/// Validates a resolved local video file against all Part 1 security and resource limits:
-/// - must stay within `app_base` (`resolve_media` + non-hidden relative path)
-/// - extension must be in `VIDEO_EXTENSIONS` and pass `ffmpeg_video_args`
-/// - regular file only (not symlink, directory, FIFO, device), singly linked, `<= 256 MiB`
+impl Drop for FfmpegVideoSource {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Validates and opens a resolved local video file in a single race-free operation:
+/// - must stay within `app_base` (`app_rel`, non-hidden, no control chars or `:`)
+/// - extension and dimensions must pass `ffmpeg_video_args`
+/// - opened component-by-component with `O_NOFOLLOW` (`open_plain_file_no_symlinks`), rejecting
+///   intermediate and final symlinks, directories, FIFOs, `/dev` devices, multi-linked hard links,
+///   and files larger than `256 MiB`.
+///
+/// Returning the opened `std::fs::File` lets the caller hand the validated descriptor directly to
+/// `ffmpeg` on Linux (`/proc/self/fd/0`) without a path-reopen TOCTOU gap.
+pub fn open_validated_video_source_file(
+    app_base: &Path,
+    resolved: &Path,
+    width: u32,
+    height: u32,
+    fps: u32,
+) -> Option<std::fs::File> {
+    let rel = oxiterm_proto::pathsafe::app_rel(app_base, resolved)?;
+    if rel.bytes().any(|b| b < 0x20 || b == 0x7f) || rel.contains(':') {
+        return None;
+    }
+    if rel.split('/').any(|seg| seg.is_empty() || seg.starts_with('.')) {
+        return None;
+    }
+    ffmpeg_video_args(resolved, width, height, fps)?;
+    oxiterm_proto::pathsafe::open_plain_file_no_symlinks(
+        app_base,
+        resolved,
+        MAX_STREAM_SOURCE_FILE_BYTES,
+    )
+    .ok()
+}
+
+/// Validates a resolved local video file against all Part 1 security and resource limits.
 pub fn validate_video_source_file(
     app_base: &Path,
     resolved: &Path,
@@ -91,33 +210,7 @@ pub fn validate_video_source_file(
     height: u32,
     fps: u32,
 ) -> bool {
-    let Some(rel) = oxiterm_proto::pathsafe::app_rel(app_base, resolved) else {
-        return false;
-    };
-    if rel.split('/').any(|seg| seg.is_empty() || seg.starts_with('.')) {
-        return false;
-    }
-    if !oxiterm_proto::pathsafe::is_within_base(app_base, resolved) {
-        return false;
-    }
-    let Ok(sym_meta) = std::fs::symlink_metadata(resolved) else {
-        return false;
-    };
-    if sym_meta.file_type().is_symlink() || !sym_meta.is_file() {
-        return false;
-    }
-    if crate::pathsafe::meta_multi_linked(&sym_meta) {
-        return false;
-    }
-    if sym_meta.len() > MAX_STREAM_SOURCE_FILE_BYTES {
-        return false;
-    }
-    if oxiterm_proto::pathsafe::open_media_checked(app_base, resolved, MAX_STREAM_SOURCE_FILE_BYTES)
-        .is_err()
-    {
-        return false;
-    }
-    ffmpeg_video_args(resolved, width, height, fps).is_some()
+    open_validated_video_source_file(app_base, resolved, width, height, fps).is_some()
 }
 
 /// Clamps requested `(pixel_w, pixel_h, fps)` to negotiated client and server hard ceilings.
@@ -154,6 +247,7 @@ struct OutboxEntry {
     max_payload_bytes: usize,
     paused: bool,
     credits_active: bool,
+    last_key_resend: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -161,6 +255,7 @@ struct OutboxInner {
     streams: HashMap<u32, OutboxEntry>,
     order: Vec<u32>,
     cursor: usize,
+    pending_closes: VecDeque<StreamClose>,
 }
 
 /// Per-connection bounded outbox for `0x42 STREAM_DATA` frames.
@@ -205,7 +300,7 @@ impl StreamOutbox {
             MAX_QUEUED_BYTES_PER_STREAM,
         );
         let credits_active = if let Some(c) = initial_credits {
-            queue = queue.with_credits(c);
+            queue = queue.with_credits(c.min(MAX_STREAM_CREDITS));
             true
         } else {
             false
@@ -218,11 +313,17 @@ impl StreamOutbox {
                 max_payload_bytes: max_payload_bytes.min(HARD_MAX_PAYLOAD_BYTES as usize).max(1),
                 paused: false,
                 credits_active,
+                last_key_resend: None,
             },
         );
         if !inner.order.contains(&stream_id) {
             inner.order.push(stream_id);
         }
+    }
+
+    /// Returns `true` if `stream_id` is currently registered on this connection outbox.
+    pub fn has_stream(&self, stream_id: u32) -> bool {
+        self.inner.lock().streams.contains_key(&stream_id)
     }
 
     /// Removes a closed stream and frees its buffered frames immediately.
@@ -237,12 +338,47 @@ impl StreamOutbox {
         }
     }
 
+    /// Enqueues a guaranteed `0x44 STREAM_CLOSE` packet for delivery by `ws_writer_loop_with_streams`
+    /// when the priority `frame_tx` channel is full, and unregisters `close.stream_id` immediately so
+    /// no further `STREAM_DATA` frames are emitted for the closed slot.
+    pub fn enqueue_close(&self, close: StreamClose) {
+        let mut inner = self.inner.lock();
+        let sid = close.stream_id;
+        inner.streams.remove(&sid);
+        inner.order.retain(|&id| id != sid);
+        if inner.order.is_empty() {
+            inner.cursor = 0;
+        } else {
+            inner.cursor %= inner.order.len();
+        }
+        if !inner.pending_closes.iter().any(|c| c.stream_id == sid) {
+            if inner.pending_closes.len() >= MAX_PENDING_CLOSES {
+                inner.pending_closes.pop_front();
+            }
+            inner.pending_closes.push_back(close);
+        }
+        self.notify.notify_one();
+    }
+
+    /// Pops and encodes the next pending `0x44 STREAM_CLOSE` packet (drained by the writer loop
+    /// after `frame_rx` and before any `0x42 STREAM_DATA` frames).
+    pub fn pop_next_close_packet(&self) -> Option<Result<Vec<u8>, StreamWireError>> {
+        let close = self.inner.lock().pending_closes.pop_front()?;
+        Some(StreamPacket::Close(close).encode())
+    }
+
+    /// Number of queued reliable `STREAM_CLOSE` packets waiting to drain.
+    pub fn pending_close_count(&self) -> usize {
+        self.inner.lock().pending_closes.len()
+    }
+
     /// Clears all streams (e.g. on connection takeover/epoch change).
     pub fn clear(&self) {
         let mut inner = self.inner.lock();
         inner.streams.clear();
         inner.order.clear();
         inner.cursor = 0;
+        inner.pending_closes.clear();
     }
 
     /// Pushes a shared encoded frame into `stream_id`'s bounded queue.
@@ -265,56 +401,67 @@ impl StreamOutbox {
         outcome
     }
 
-    /// Handles `STREAM_CTRL::RequestKey`: arms keyframe demand and immediately re-enqueues the
-    /// latest cached keyframe when the queue is empty.
+    /// Handles `STREAM_CTRL::RequestKey`: arms keyframe demand and re-enqueues the latest cached
+    /// keyframe when the queue is empty, rate-limited to [`MIN_KEYFRAME_RESEND_INTERVAL`] per
+    /// stream so a hostile client cannot amplify 7-byte control packets into multi-megabyte bursts.
     pub fn request_key(&self, stream_id: u32) {
+        self.request_key_at(stream_id, Instant::now());
+    }
+
+    /// Deterministic-clock variant of [`Self::request_key`] (also used by rate-limit tests).
+    pub fn request_key_at(&self, stream_id: u32, now: Instant) {
         let mut inner = self.inner.lock();
         let Some(entry) = inner.streams.get_mut(&stream_id) else {
             return;
         };
         entry.queue.request_key();
-        if entry.queue.is_empty() && !entry.paused {
+        let within_cooldown = entry
+            .last_key_resend
+            .is_some_and(|prev| now.saturating_duration_since(prev) < MIN_KEYFRAME_RESEND_INTERVAL);
+        if !within_cooldown && entry.queue.is_empty() && !entry.paused {
             if let Some(ref cached) = entry.last_cached {
                 let len = cached.jpeg.len();
                 if len <= entry.max_payload_bytes {
                     entry.queue.push(len, true, true, Arc::clone(cached));
+                    entry.last_key_resend = Some(now);
+                    self.notify.notify_one();
                 }
             }
         }
-        self.notify.notify_one();
     }
 
-    /// Handles `STREAM_CTRL::Credit`: activates or tops up send credits for `stream_id`.
+    /// Handles `STREAM_CTRL::Credit`: activates or tops up send credits for `stream_id`,
+    /// preserving queued frames and counters and clamping accumulated credits to [`MAX_STREAM_CREDITS`].
     pub fn grant_credits(&self, stream_id: u32, credits: u32) {
         let mut inner = self.inner.lock();
         let Some(entry) = inner.streams.get_mut(&stream_id) else {
             return;
         };
         if !entry.credits_active {
-            // Preserve currently queued items while switching into credit-gated mode.
-            let old = std::mem::replace(
-                &mut entry.queue,
-                StreamBackpressureQueue::new(
-                    MAX_QUEUED_FRAMES_PER_STREAM,
-                    MAX_QUEUED_BYTES_PER_STREAM,
-                )
-                .with_credits(credits),
-            );
+            entry.queue.enable_credits(credits, MAX_STREAM_CREDITS);
             entry.credits_active = true;
-            drop(old);
-            if let Some(ref cached) = entry.last_cached {
-                if !entry.paused && cached.jpeg.len() <= entry.max_payload_bytes {
-                    entry.queue.push(cached.jpeg.len(), true, true, Arc::clone(cached));
+            if credits > 0 && entry.queue.is_empty() && !entry.paused {
+                if let Some(ref cached) = entry.last_cached {
+                    if cached.jpeg.len() <= entry.max_payload_bytes {
+                        entry.queue.push(cached.jpeg.len(), true, true, Arc::clone(cached));
+                    }
                 }
             }
         } else {
-            entry.queue.grant_credits(credits);
+            entry.queue.grant_credits_capped(credits, MAX_STREAM_CREDITS);
         }
-        self.notify.notify_one();
+        if credits > 0 {
+            self.notify.notify_one();
+        }
     }
 
-    /// Handles `STREAM_CTRL::Pause` / `Resume`.
+    /// Handles `STREAM_CTRL::Pause` / `Resume` (rate-limiting cached-keyframe re-enqueues on resume).
     pub fn set_paused(&self, stream_id: u32, paused: bool) {
+        self.set_paused_at(stream_id, paused, Instant::now());
+    }
+
+    /// Deterministic-clock variant of [`Self::set_paused`].
+    pub fn set_paused_at(&self, stream_id: u32, paused: bool, now: Instant) {
         let mut inner = self.inner.lock();
         let Some(entry) = inner.streams.get_mut(&stream_id) else {
             return;
@@ -322,15 +469,24 @@ impl StreamOutbox {
         entry.paused = paused;
         if !paused {
             entry.queue.request_key();
-            if entry.queue.is_empty() {
+            let within_cooldown = entry
+                .last_key_resend
+                .is_some_and(|prev| now.saturating_duration_since(prev) < MIN_KEYFRAME_RESEND_INTERVAL);
+            if !within_cooldown && entry.queue.is_empty() {
                 if let Some(ref cached) = entry.last_cached {
                     if cached.jpeg.len() <= entry.max_payload_bytes {
                         entry.queue.push(cached.jpeg.len(), true, true, Arc::clone(cached));
+                        entry.last_key_resend = Some(now);
                     }
                 }
             }
             self.notify.notify_one();
         }
+    }
+
+    /// Returns current flow-control credit balance for `stream_id` (`None` if unregistered).
+    pub fn credits(&self, stream_id: u32) -> Option<Option<u32>> {
+        self.inner.lock().streams.get(&stream_id).map(|e| e.queue.credits())
     }
 
     /// Pops and wire-encodes the next ready `0x42 STREAM_DATA` packet across active streams.
@@ -386,8 +542,7 @@ struct Subscriber {
     last_sent_seq: u32,
 }
 
-struct ProducerInner {
-    source: Box<dyn RawVideoSource>,
+struct ProducerState {
     last_source_seq: Option<u64>,
     next_unit_seq: u32,
     start: Instant,
@@ -395,12 +550,23 @@ struct ProducerInner {
     subscribers: Vec<Subscriber>,
 }
 
+enum EncodeStepResult {
+    NoChange,
+    Encoded { src_seq: u64, jpeg: Vec<u8> },
+    EncodeFailed { src_seq: u64 },
+}
+
 /// Shared decode + single-encode producer for one `(path, width, height, fps)` key.
+///
+/// The video source and JPEG encoder run strictly OUTSIDE `state` mutex (and inside
+/// `tokio::task::spawn_blocking` when pumped by the async hub task), so slow encoding never
+/// blocks Tokio worker threads or other sessions' `subscribe`/`drop` operations.
 pub struct SharedProducer {
     key: StreamKey,
     encode_count: AtomicU64,
     stopped: AtomicBool,
-    inner: Mutex<ProducerInner>,
+    source: Arc<Mutex<Box<dyn RawVideoSource>>>,
+    state: Mutex<ProducerState>,
 }
 
 impl SharedProducer {
@@ -409,8 +575,8 @@ impl SharedProducer {
             key,
             encode_count: AtomicU64::new(0),
             stopped: AtomicBool::new(false),
-            inner: Mutex::new(ProducerInner {
-                source,
+            source: Arc::new(Mutex::new(source)),
+            state: Mutex::new(ProducerState {
                 last_source_seq: None,
                 next_unit_seq: 1,
                 start: Instant::now(),
@@ -427,62 +593,102 @@ impl SharedProducer {
 
     /// Number of currently live subscribers attached to this producer.
     pub fn subscriber_count(&self) -> usize {
-        let mut inner = self.inner.lock();
-        inner.subscribers.retain(|s| s.outbox.strong_count() > 0);
-        inner.subscribers.len()
+        let mut st = self.state.lock();
+        st.subscribers.retain(|s| {
+            s.outbox.upgrade().is_some_and(|ob| ob.has_stream(s.stream_id))
+        });
+        st.subscribers.len()
     }
 
-    /// Polls the source once; if a new frame arrived, encodes JPEG **once** and fans out the
-    /// resulting `Arc<EncodedVideoFrame>` to every subscriber. Returns `false` when no subscribers remain.
-    pub fn pump_once(&self) -> bool {
+    /// Snapshot state under a brief lock before polling/encoding off-lock.
+    fn prepare_poll(&self) -> Option<(Option<u64>, bool, usize)> {
         if self.stopped.load(Ordering::Acquire) {
-            return false;
+            return None;
         }
-        let mut inner = self.inner.lock();
-        inner.subscribers.retain(|s| s.outbox.strong_count() > 0);
-        if inner.subscribers.is_empty() {
-            return false;
+        let mut st = self.state.lock();
+        st.subscribers.retain(|s| {
+            s.outbox.upgrade().is_some_and(|ob| ob.has_stream(s.stream_id))
+        });
+        if st.subscribers.is_empty() {
+            return None;
         }
+        // Use the MAX subscriber payload cap (clamped to HARD_MAX_PAYLOAD_BYTES) so one hostile or
+        // constrained subscriber announcing a tiny payload cap can never black out or degrade
+        // other viewers sharing this producer. Each outbox enforces its own cap independently.
+        let target_cap = st
+            .subscribers
+            .iter()
+            .map(|s| s.max_payload_bytes)
+            .max()
+            .unwrap_or(HARD_MAX_PAYLOAD_BYTES as usize)
+            .min(HARD_MAX_PAYLOAD_BYTES as usize);
+        Some((st.last_source_seq, st.last_encoded.is_some(), target_cap))
+    }
 
-        let polled = inner.source.poll_frame();
-        if let Some((src_seq, rgba)) = polled {
-            if inner.last_source_seq != Some(src_seq) || inner.last_encoded.is_none() {
-                let min_cap = inner
-                    .subscribers
-                    .iter()
-                    .map(|s| s.max_payload_bytes)
-                    .min()
-                    .unwrap_or(HARD_MAX_PAYLOAD_BYTES as usize);
-                let mut encoded = None;
-                for q in [DEFAULT_JPEG_QUALITY, 50, 35] {
-                    if let Some(jpeg) = encode_rgba_to_jpeg(&rgba, self.key.width, self.key.height, q) {
-                        if jpeg.len() <= min_cap {
-                            encoded = Some(jpeg);
-                            break;
-                        }
-                    }
-                }
-                if let Some(jpeg) = encoded {
-                    self.encode_count.fetch_add(1, Ordering::Relaxed);
-                    let seq = inner.next_unit_seq;
-                    inner.next_unit_seq = inner.next_unit_seq.wrapping_add(1).max(1);
-                    let ts_us = inner.start.elapsed().as_micros() as u64;
-                    inner.last_source_seq = Some(src_seq);
-                    inner.last_encoded = Some(Arc::new(EncodedVideoFrame {
-                        seq,
-                        ts_us,
-                        jpeg: Arc::new(jpeg),
-                    }));
-                } else {
-                    inner.last_source_seq = Some(src_seq);
+    /// Polls `source` and encodes JPEG with NO `state` mutex held.
+    fn poll_and_encode_off_lock(
+        source: &Mutex<Box<dyn RawVideoSource>>,
+        width: u32,
+        height: u32,
+        last_source_seq: Option<u64>,
+        has_encoded: bool,
+        target_cap: usize,
+    ) -> EncodeStepResult {
+        let polled = {
+            let mut src = source.lock();
+            src.poll_frame()
+        };
+        let Some((src_seq, rgba)) = polled else {
+            return EncodeStepResult::NoChange;
+        };
+        if last_source_seq == Some(src_seq) && has_encoded {
+            return EncodeStepResult::NoChange;
+        }
+        for q in [DEFAULT_JPEG_QUALITY, 50, 35] {
+            if let Some(jpeg) = encode_rgba_to_jpeg(&rgba, width, height, q) {
+                if jpeg.len() <= target_cap {
+                    return EncodeStepResult::Encoded { src_seq, jpeg };
                 }
             }
         }
+        EncodeStepResult::EncodeFailed { src_seq }
+    }
 
-        let Some(frame) = inner.last_encoded.clone() else {
+    /// Publishes an encoded frame and fans out its `Arc` to every live subscriber under a brief lock.
+    fn publish_and_fanout(&self, res: EncodeStepResult) -> bool {
+        if self.stopped.load(Ordering::Acquire) {
+            return false;
+        }
+        let mut st = self.state.lock();
+        st.subscribers.retain(|s| {
+            s.outbox.upgrade().is_some_and(|ob| ob.has_stream(s.stream_id))
+        });
+        if st.subscribers.is_empty() {
+            return false;
+        }
+        match res {
+            EncodeStepResult::NoChange => {}
+            EncodeStepResult::Encoded { src_seq, jpeg } => {
+                self.encode_count.fetch_add(1, Ordering::Relaxed);
+                let seq = st.next_unit_seq;
+                st.next_unit_seq = st.next_unit_seq.wrapping_add(1).max(1);
+                let ts_us = st.start.elapsed().as_micros() as u64;
+                st.last_source_seq = Some(src_seq);
+                st.last_encoded = Some(Arc::new(EncodedVideoFrame {
+                    seq,
+                    ts_us,
+                    jpeg: Arc::new(jpeg),
+                }));
+            }
+            EncodeStepResult::EncodeFailed { src_seq } => {
+                st.last_source_seq = Some(src_seq);
+            }
+        }
+
+        let Some(frame) = st.last_encoded.clone() else {
             return true;
         };
-        for sub in &mut inner.subscribers {
+        for sub in &mut st.subscribers {
             if sub.last_sent_seq == frame.seq {
                 continue;
             }
@@ -492,6 +698,50 @@ impl SharedProducer {
             }
         }
         true
+    }
+
+    /// Polls the source once; if a new frame arrived, encodes JPEG **once** (outside `state` lock)
+    /// and fans out the resulting `Arc<EncodedVideoFrame>` to every subscriber. Returns `false`
+    /// when no subscribers remain.
+    pub fn pump_once(&self) -> bool {
+        let Some((last_src_seq, has_encoded, target_cap)) = self.prepare_poll() else {
+            return false;
+        };
+        let res = Self::poll_and_encode_off_lock(
+            &self.source,
+            self.key.width,
+            self.key.height,
+            last_src_seq,
+            has_encoded,
+            target_cap,
+        );
+        self.publish_and_fanout(res)
+    }
+
+    /// Async pump step used by the hub's Tokio task: offloads `poll_frame` and JPEG encoding onto
+    /// Tokio's blocking thread pool (`spawn_blocking`) so async worker threads never stall.
+    pub async fn pump_once_async(self: &Arc<Self>) -> bool {
+        let Some((last_src_seq, has_encoded, target_cap)) = self.prepare_poll() else {
+            return false;
+        };
+        let source = Arc::clone(&self.source);
+        let width = self.key.width;
+        let height = self.key.height;
+        let Ok(res) = tokio::task::spawn_blocking(move || {
+            Self::poll_and_encode_off_lock(
+                &source,
+                width,
+                height,
+                last_src_seq,
+                has_encoded,
+                target_cap,
+            )
+        })
+        .await
+        else {
+            return false;
+        };
+        self.publish_and_fanout(res)
     }
 }
 
@@ -518,17 +768,26 @@ impl Drop for StreamSubscription {
             ob.unregister_stream(self.stream_id);
         }
         let empty = {
-            let mut inner = self.producer.inner.lock();
-            inner.subscribers.retain(|s| s.id != self.sub_id && s.outbox.strong_count() > 0);
-            inner.subscribers.is_empty()
+            let mut map = self.hub.producers.lock();
+            let mut st = self.producer.state.lock();
+            st.subscribers.retain(|s| {
+                s.id != self.sub_id
+                    && s.outbox.upgrade().is_some_and(|ob| ob.has_stream(s.stream_id))
+            });
+            let is_empty = st.subscribers.is_empty();
+            if is_empty {
+                self.producer.stopped.store(true, Ordering::Release);
+                if let Some(cur) = map.get(&self.key) {
+                    if Arc::ptr_eq(cur, &self.producer) {
+                        map.remove(&self.key);
+                    }
+                }
+            }
+            is_empty
         };
         if empty {
-            self.producer.stopped.store(true, Ordering::Release);
-            let mut map = self.hub.producers.lock();
-            if let Some(cur) = map.get(&self.key) {
-                if Arc::ptr_eq(cur, &self.producer) {
-                    map.remove(&self.key);
-                }
+            if let Some(mut src) = self.producer.source.try_lock() {
+                src.stop();
             }
         }
     }
@@ -574,6 +833,24 @@ impl StreamHub {
         let (w, h, f) = (key.width, key.height, key.fps);
         self.subscribe_with_source(key, outbox, stream_id, max_payload_bytes, initial_credits, move || {
             Box::new(FfmpegVideoSource::new(p.clone(), w, h, f))
+        })
+    }
+
+    /// Subscribes `outbox` to an `ffmpeg`-backed video stream using an already-opened, validated
+    /// `std::fs::File` descriptor (closes the check-then-open TOCTOU gap on Linux).
+    pub fn subscribe_with_file(
+        self: &Arc<Self>,
+        key: StreamKey,
+        validated_file: std::fs::File,
+        outbox: &Arc<StreamOutbox>,
+        stream_id: u32,
+        max_payload_bytes: usize,
+        initial_credits: Option<u32>,
+    ) -> Option<StreamSubscription> {
+        let p = key.path.clone();
+        let (w, h, f) = (key.width, key.height, key.fps);
+        self.subscribe_with_source(key, outbox, stream_id, max_payload_bytes, initial_credits, move || {
+            Box::new(FfmpegVideoSource::new_with_file(p, validated_file, w, h, f))
         })
     }
 
@@ -625,9 +902,23 @@ impl StreamHub {
     where
         F: FnOnce() -> Box<dyn RawVideoSource>,
     {
+        let sub_id = self.next_sub_id.fetch_add(1, Ordering::Relaxed);
+        let mut idle_sources = Vec::new();
         let (producer, newly_created) = {
             let mut map = self.producers.lock();
-            if let Some(existing) = map.get(&key) {
+            map.retain(|_, p| !p.stopped.load(Ordering::Acquire));
+            if !map.contains_key(&key) && map.len() >= MAX_ACTIVE_PRODUCERS {
+                map.retain(|_, p| {
+                    if p.subscriber_count() == 0 {
+                        p.stopped.store(true, Ordering::Release);
+                        idle_sources.push(Arc::clone(&p.source));
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            let (producer, newly_created) = if let Some(existing) = map.get(&key) {
                 (Arc::clone(existing), false)
             } else {
                 if map.len() >= MAX_ACTIVE_PRODUCERS {
@@ -637,25 +928,29 @@ impl StreamHub {
                 let p = Arc::new(SharedProducer::new(key.clone(), source_factory()));
                 map.insert(key.clone(), Arc::clone(&p));
                 (p, true)
+            };
+            outbox.register_stream(stream_id, max_payload_bytes, initial_credits);
+            {
+                let mut st = producer.state.lock();
+                let mut last_sent_seq = 0;
+                if let Some(ref cached) = st.last_encoded {
+                    outbox.push_frame(stream_id, Arc::clone(cached));
+                    last_sent_seq = cached.seq;
+                }
+                st.subscribers.push(Subscriber {
+                    id: sub_id,
+                    stream_id,
+                    outbox: Arc::downgrade(outbox),
+                    max_payload_bytes,
+                    last_sent_seq,
+                });
             }
+            (producer, newly_created)
         };
-
-        outbox.register_stream(stream_id, max_payload_bytes, initial_credits);
-        let sub_id = self.next_sub_id.fetch_add(1, Ordering::Relaxed);
-        {
-            let mut inner = producer.inner.lock();
-            let mut last_sent_seq = 0;
-            if let Some(ref cached) = inner.last_encoded {
-                outbox.push_frame(stream_id, Arc::clone(cached));
-                last_sent_seq = cached.seq;
+        for src in idle_sources {
+            if let Some(mut guard) = src.try_lock() {
+                guard.stop();
             }
-            inner.subscribers.push(Subscriber {
-                id: sub_id,
-                stream_id,
-                outbox: Arc::downgrade(outbox),
-                max_payload_bytes,
-                last_sent_seq,
-            });
         }
 
         if newly_created && spawn_pump {
@@ -668,16 +963,24 @@ impl StreamHub {
                     let mut tick = tokio::time::interval(Duration::from_millis(interval_ms));
                     loop {
                         tick.tick().await;
-                        if !prod.pump_once() {
-                            break;
+                        if !prod.pump_once_async().await {
+                            let mut map = hub.producers.lock();
+                            if prod.stopped.load(Ordering::Acquire) || prod.subscriber_count() == 0 {
+                                prod.stopped.store(true, Ordering::Release);
+                                if let Some(cur) = map.get(&k) {
+                                    if Arc::ptr_eq(cur, &prod) {
+                                        map.remove(&k);
+                                    }
+                                }
+                                break;
+                            }
                         }
                     }
-                    let mut map = hub.producers.lock();
-                    if let Some(cur) = map.get(&k) {
-                        if Arc::ptr_eq(cur, &prod) && prod.subscriber_count() == 0 {
-                            map.remove(&k);
-                        }
-                    }
+                    let src = Arc::clone(&prod.source);
+                    let _ = tokio::task::spawn_blocking(move || {
+                        src.lock().stop();
+                    })
+                    .await;
                 });
             }
         }

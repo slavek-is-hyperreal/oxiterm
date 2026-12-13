@@ -51,11 +51,13 @@ pub const MAX_SRC_BYTES: usize = 4096;
 
 /// Purely lexical shape check of a media `src` (see the module notes above).
 pub fn media_src_is_plain(src: &str) -> bool {
-    if src.is_empty() || src.len() > MAX_SRC_BYTES || src.starts_with('/') || src.contains('\\') || src.contains('\0') {
-        return false;
-    }
-    // `scheme:`/`C:`: a colon in the first segment. URLs (`http://x`) are one case of it.
-    if src.split('/').next().is_some_and(|first| first.contains(':')) {
+    if src.is_empty()
+        || src.len() > MAX_SRC_BYTES
+        || src.starts_with('/')
+        || src.contains('\\')
+        || src.contains(':')
+        || src.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
         return false;
     }
     let lower = src.to_ascii_lowercase();
