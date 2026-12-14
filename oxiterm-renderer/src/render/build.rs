@@ -369,17 +369,20 @@ fn text_item(
     };
 
     let mut glyphs = Vec::new();
-    let mut cy = 0;
+    // Positions in u32: a line wider than 65,535 columns or a text of more lines must not wrap a
+    // u16 back into the box and paint its tail over its head (REL08-02).
+    let (inner_w32, inner_h32) = (u32::from(inner_w), u32::from(inner_h));
+    let mut cy: u32 = 0;
     for line in lines_to_draw {
-        let mut cx = 0;
+        let mut cx: u32 = 0;
         for ch in line.chars() {
-            let char_w = UnicodeWidthCache::get().width(ch) as u16;
+            let char_w = u32::from(UnicodeWidthCache::get().width(ch));
             if char_w > 0 {
-                if char_w > 1 && cx + char_w > inner_w && char_w <= inner_w {
+                if char_w > 1 && cx + char_w > inner_w32 && char_w <= inner_w32 {
                     cx = 0;
                     cy += 1;
                 }
-                if cx < inner_w && cy < inner_h {
+                if cx < inner_w32 && cy < inner_h32 {
                     glyphs.push(Glyph { x: cx as f32, y: cy as f32, ch, advance: char_w as f32 });
                 }
                 cx += char_w;

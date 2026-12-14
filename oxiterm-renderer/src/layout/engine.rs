@@ -1399,6 +1399,35 @@ mod tests {
     use crate::document::THTMLDocument;
     use oxiterm_proto::dom::{Node, NodeTag, StateEvaluator};
 
+    /// REL08-02, paint half: the same 66,000-column word painted by `text_item` (TUI), once
+    /// word-wrapped in a narrow box and once on one `wrap: none` line. The glyph column was a `u16`
+    /// that overflowed (debug panic; release wrapped back into the box and painted the tail over the
+    /// head). Only glyphs inside the box are emitted, each at most once per cell.
+    #[test]
+    fn rel08_02_paint_of_a_word_wider_than_u16_max() {
+        use crate::render::display_list::DisplayItem;
+        use crate::render::renderer::Renderer;
+        use crate::CellBuffer;
+        use oxiterm_proto::style::TerminalProfile;
+        let word = "\u{5b57}".repeat(33_000);
+        for wrap in ["word", "none"] {
+            let src = format!(r#"<box style="width: 20; height: 4;"><text style="wrap: {wrap};">{word} b</text></box>"#);
+            let mut doc = crate::parser::THTMLParser::parse_with_mode(&src, RenderMode::Tui).unwrap();
+            let r = LayoutEngine::with_mode(RenderMode::Tui).compute(&mut doc, 80, 0, None).unwrap();
+            let mut buf = CellBuffer::new(80, 4);
+            let dl = Renderer::render_frame_mode(&doc, &r, &mut buf, &TerminalProfile::default(), None, None, 0, RenderMode::Tui);
+            for item in &dl.items {
+                if let DisplayItem::Text { glyphs, clip, .. } = item {
+                    let mut seen = std::collections::HashSet::new();
+                    for g in glyphs {
+                        assert!(g.x < clip.w && g.y < clip.h, "wrap {wrap}: glyph outside the box at {},{}", g.x, g.y);
+                        assert!(seen.insert((g.x.to_bits(), g.y.to_bits())), "wrap {wrap}: two glyphs on one cell {},{}", g.x, g.y);
+                    }
+                }
+            }
+        }
+    }
+
     /// REL08-02 (release BAD ACTOR 0.0.8): one word wider than `u16::MAX` columns (a page author's
     /// 33,000 wide characters, or a state value bound into a `wrap: word` text). The per-word
     /// column sum was a plain `u16` `sum()`: it panics with overflow in a debug build and wraps in
