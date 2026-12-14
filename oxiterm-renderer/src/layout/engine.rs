@@ -70,10 +70,15 @@ enum ShapedRef {
     Word,
 }
 
+/// The page's scroll extent is capped at `u16::MAX` rows, as before U.Text: the cell hit test
+/// (`0x02`), the media overlays and the TUI ARIA tree address rows as `u16`, so a longer extent
+/// would paint rows that a click cannot reach (REL08-01).
+const MAX_PAGE_EXTENT: f32 = u16::MAX as f32;
+
 /// Total display columns of the widest hard line (before any word wrapping), verbatim.
 fn text_intrinsic_width(text: &str) -> u16 {
     text.lines()
-        .map(|line| line.chars().map(|c| crate::render::unicode::UnicodeWidthCache::get().width(c) as u16).sum())
+        .map(|line| crate::render::unicode::UnicodeWidthCache::get().str_width(line))
         .max()
         .unwrap_or(0)
 }
@@ -87,10 +92,7 @@ fn collapsed_text_intrinsic_width(text: &str) -> u16 {
             let mut width = 0u16;
             let mut has_words = false;
             for word in line.split_whitespace() {
-                let word_w: u16 = word
-                    .chars()
-                    .map(|c| crate::render::unicode::UnicodeWidthCache::get().width(c) as u16)
-                    .sum();
+                let word_w: u16 = crate::render::unicode::UnicodeWidthCache::get().str_width(word);
                 if has_words {
                     width = width.saturating_add(1);
                 }
@@ -107,7 +109,7 @@ fn collapsed_text_intrinsic_width(text: &str) -> u16 {
 /// since words are never broken mid-word. Acts as the min-content width.
 fn longest_word_width(text: &str) -> u16 {
     text.split_whitespace()
-        .map(|w| w.chars().map(|c| crate::render::unicode::UnicodeWidthCache::get().width(c) as u16).sum())
+        .map(|w| crate::render::unicode::UnicodeWidthCache::get().str_width(w))
         .max()
         .unwrap_or(0)
 }
@@ -126,18 +128,16 @@ fn word_wrapped_line_count(text: &str, max_w: u16) -> usize {
         let mut line_has_words = false;
 
         for word in line.split_whitespace() {
-            let word_w = word.chars()
-                .map(|c| crate::render::unicode::UnicodeWidthCache::get().width(c) as u16)
-                .sum::<u16>();
+            let word_w = crate::render::unicode::UnicodeWidthCache::get().str_width(word);
 
             if !line_has_words {
                 current_line_width = word_w;
                 line_has_words = true;
                 total_lines += 1;
             } else {
-                let space_w = 1;
-                if current_line_width + space_w + word_w <= max_w {
-                    current_line_width += space_w + word_w;
+                let joined = u32::from(current_line_width) + 1 + u32::from(word_w);
+                if joined <= u32::from(max_w) {
+                    current_line_width = joined as u16; // <= the u16 width, checked above
                 } else {
                     current_line_width = word_w;
                     total_lines += 1;
@@ -584,7 +584,7 @@ impl LayoutEngine {
         collect_paint_order_recursive(doc, doc.root, &nodes, self.static_draggable, &mut paint_order);
 
         let natural = LayoutResult { nodes, paint_order,
-            total_height: max_bottom.max(0.0), shaped: self.shaped.clone(), clips: HashMap::new(), scroll_boxes: Vec::new() };
+            total_height: max_bottom.max(0.0).min(MAX_PAGE_EXTENT), shaped: self.shaped.clone(), clips: HashMap::new(), scroll_boxes: Vec::new() };
         if self.cross_check {
             self.stats.cross_checked += 1;
             self.verify_against_rebuild(doc, cols, state_evaluator, &natural);
@@ -893,7 +893,7 @@ impl LayoutEngine {
         let result = LayoutResult {
             nodes,
             paint_order,
-            total_height: max_bottom.max(0.0),
+            total_height: max_bottom.max(0.0).min(MAX_PAGE_EXTENT),
             shaped: nat.shaped.clone(),
             clips,
             scroll_boxes: boxes,
@@ -1398,6 +1398,50 @@ mod tests {
     use super::*;
     use crate::document::THTMLDocument;
     use oxiterm_proto::dom::{Node, NodeTag, StateEvaluator};
+
+    /// REL08-02, paint half: the same 66,000-column word painted by `text_item` (TUI), once
+    /// word-wrapped in a narrow box and once on one `wrap: none` line. The glyph column was a `u16`
+    /// that overflowed (debug panic; release wrapped back into the box and painted the tail over the
+    /// head). Only glyphs inside the box are emitted, each at most once per cell.
+    #[test]
+    fn rel08_02_paint_of_a_word_wider_than_u16_max() {
+        use crate::render::display_list::DisplayItem;
+        use crate::render::renderer::Renderer;
+        use crate::CellBuffer;
+        use oxiterm_proto::style::TerminalProfile;
+        let word = "\u{5b57}".repeat(33_000);
+        for wrap in ["word", "none"] {
+            let src = format!(r#"<box style="width: 20; height: 4;"><text style="wrap: {wrap};">{word} b</text></box>"#);
+            let mut doc = crate::parser::THTMLParser::parse_with_mode(&src, RenderMode::Tui).unwrap();
+            let r = LayoutEngine::with_mode(RenderMode::Tui).compute(&mut doc, 80, 0, None).unwrap();
+            let mut buf = CellBuffer::new(80, 4);
+            let dl = Renderer::render_frame_mode(&doc, &r, &mut buf, &TerminalProfile::default(), None, None, 0, RenderMode::Tui);
+            for item in &dl.items {
+                if let DisplayItem::Text { glyphs, clip, .. } = item {
+                    let mut seen = std::collections::HashSet::new();
+                    for g in glyphs {
+                        assert!(g.x < clip.w && g.y < clip.h, "wrap {wrap}: glyph outside the box at {},{}", g.x, g.y);
+                        assert!(seen.insert((g.x.to_bits(), g.y.to_bits())), "wrap {wrap}: two glyphs on one cell {},{}", g.x, g.y);
+                    }
+                }
+            }
+        }
+    }
+
+    /// REL08-02 (release BAD ACTOR 0.0.8): one word wider than `u16::MAX` columns (a page author's
+    /// 33,000 wide characters, or a state value bound into a `wrap: word` text). The per-word
+    /// column sum was a plain `u16` `sum()`: it panics with overflow in a debug build and wraps in
+    /// a release build (a 65,536-column word measured as 0). Both measures saturate now.
+    #[test]
+    fn rel08_02_word_wider_than_u16_max_saturates() {
+        let word = "\u{5b57}".repeat(33_000); // width 2 each = 66,000 columns
+        assert_eq!(collapsed_text_intrinsic_width(&word), u16::MAX);
+        assert_eq!(longest_word_width(&word), u16::MAX);
+        let line = format!("a {word}");
+        assert_eq!(collapsed_text_intrinsic_width(&line), u16::MAX);
+        assert_eq!(text_intrinsic_width(&line), u16::MAX);
+        assert_eq!(word_wrapped_line_count(&format!("{word} {word} b"), u16::MAX), 3);
+    }
 
     #[test]
     fn test_basic_layout() {
