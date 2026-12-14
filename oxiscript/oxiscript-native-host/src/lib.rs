@@ -977,6 +977,29 @@ fn encode_hk_op(op: Option<HkOp>, out_arg: *mut i32, out_fuel: *mut u64) -> c_in
     }
 }
 
+/// The limits the OxiPerf harness gives wasmi (`oxiscript-perf` `child::Wasmi::with_metering`): the large per-call fuel and
+/// `max_pages` of memory, everything else default. Native `bench` mode uses exactly these for the housekeeping policy
+/// (memory-pressure trigger, collector step cap), so both engines make the same collector decisions (D-63).
+#[must_use]
+pub fn bench_limits(max_pages: u32) -> Limits {
+    Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: max_pages, ..Limits::default() }
+}
+
+/// Bench mode: install [`bench_limits`] as the limits of the housekeeping policy (it never runs `oxih_resolve_limits`).
+#[no_mangle]
+pub extern "C" fn oxih_set_bench_limits(max_pages: u32) {
+    guard((), || {
+        with_state(|st| {
+            st.limits = bench_limits(max_pages);
+        });
+    });
+}
+
+/// The limits currently in force (for tests of this crate).
+pub fn current_limits() -> Option<Limits> {
+    with_state(|st| st.limits.clone())
+}
+
 /// Initialize per-instance housekeeping state (`BA-2b2-09`) with the pre-init memory page count.
 #[no_mangle]
 pub extern "C" fn oxih_hk_init(init_pages: u32) {

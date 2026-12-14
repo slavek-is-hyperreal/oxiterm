@@ -3865,6 +3865,7 @@ dependencies = [
  "oxiscript-check",
  "oxiscript-lower",
  "oxiscript-native",
+ "oxiscript-native-host",
  "oxiscript-runtime",
  "oxiscript-wasm",
  "serde_json",

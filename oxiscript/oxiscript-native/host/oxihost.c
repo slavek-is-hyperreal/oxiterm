@@ -892,6 +892,8 @@ static int bench_prepare(void) {
     {
         int rc = make_instance(&g_bench_inst, (INT64_MAX / 4), 0, 0);
         /* the cycle-collector housekeeping of the async path below (untimed; the synchronous path never runs it) */
+        /* bench mode never runs oxih_resolve_limits: give the housekeeping policy the harness limits wasmi uses */
+        oxih_set_bench_limits(g_max_pages);
         if (rc == 0) oxih_hk_init(oxi_glue_memory_pages(g_bench_inst));
         return rc;
     }
