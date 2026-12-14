@@ -68,16 +68,17 @@ pub struct Workload {
 impl Workload {
     /// An async workload (`async_*`, `Origin::Async`): the `OxiScript` twin starts a root task (`@host export async function run(n): void`)
     /// and publishes the checksum through `export function result(): u32`; the wasmi executors drive the scheduler
-    /// between the two. Only the interpreter has a scheduler pump (native w2c2 has none yet, `host:timer` aside), so the
-    /// native and Wasmtime engines do not run these (no numbers are faked: the driver records a `skip` row).
+    /// between the two. The unmetered native executables (`oxiscript-w2c2`, `-unchecked`) do the same in `oxinative bench`
+    /// (the native scheduler pump). `oxiscript-w2c2-fuel` (the pump does not accumulate fuel across turns) and Wasmtime
+    /// (no pump in the harness) do not run these (no numbers are faked: the driver records a `skip` row).
     pub fn asynch(&self) -> bool {
         self.origin == Origin::Async
     }
 
     /// Why an engine does not run this workload, `None` when it does.
     pub fn skip_reason(&self, engine_id: &str) -> Option<&'static str> {
-        if self.asynch() && (engine_id.contains("w2c2") || engine_id.contains("wasmtime")) {
-            Some("async workload: this engine has no scheduler pump (oxi_tick) yet and its bench glue needs `run: (i32) -> i32`")
+        if self.asynch() && (engine_id == "oxiscript-w2c2-fuel" || engine_id.contains("wasmtime")) {
+            Some("async workload: this engine is not measured on async workloads (the fuel build does not total fuel across scheduler turns; Wasmtime has no pump in the harness)")
         } else {
             None
         }
