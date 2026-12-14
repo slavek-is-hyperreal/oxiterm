@@ -338,21 +338,18 @@ fn text_item(
 
             let words = line.split_whitespace();
             for word in words {
-                let word_w = word
-                    .chars()
-                    .map(|c| UnicodeWidthCache::get().width(c) as u16)
-                    .sum::<u16>();
+                let word_w = UnicodeWidthCache::get().str_width(word);
 
                 if !line_has_words {
                     current_line = word.to_string();
                     current_line_width = word_w;
                     line_has_words = true;
                 } else {
-                    let space_w = 1;
-                    if current_line_width + space_w + word_w <= inner_w {
+                    let joined = u32::from(current_line_width) + 1 + u32::from(word_w);
+                    if joined <= u32::from(inner_w) {
                         current_line.push(' ');
                         current_line.push_str(word);
-                        current_line_width += space_w + word_w;
+                        current_line_width = joined as u16; // <= the u16 width, checked above
                     } else {
                         result.push(current_line);
                         current_line = word.to_string();

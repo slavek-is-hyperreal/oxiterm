@@ -49,6 +49,13 @@ impl UnicodeWidthCache {
             compute_width(ch)
         }
     }
+
+    /// Display columns of `s`, saturating at `u16::MAX` (a word of 33,000 wide characters must
+    /// not wrap a `u16` sum to a small width, nor panic in a debug build: REL08-02).
+    #[inline]
+    pub fn str_width(&self, s: &str) -> u16 {
+        s.chars().fold(0u16, |acc, c| acc.saturating_add(u16::from(self.width(c))))
+    }
 }
 
 /// Returns `true` for East-Asian *Ambiguous*-width characters — glyphs that render

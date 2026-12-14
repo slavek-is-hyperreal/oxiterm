@@ -7522,4 +7522,55 @@ mod tests {
         assert_eq!(focus_ring_row(&r_scroll) - 0.6_f32.round() as i32, 0);
         assert_eq!(focus_ring_row_scrolled(&r_scroll, 0, 0.6), 1);
     }
+
+    /// REL08-01 (release BAD ACTOR 0.0.8): a page taller than 65,535 rows. Before U.Text the
+    /// layout capped `total_height` at `u16::MAX`; with the f32 extent the painted rows follow the
+    /// full scroll while the cell hit test (`cell_event_to_layout`) and the media overlays still
+    /// clamp the scroll to `u16::MAX`, so a click lands on another row than the one painted.
+    #[test]
+    fn rel08_01_page_taller_than_u16_max_keeps_paint_hit_and_media_on_one_scroll() {
+        let src = r#"<box style="width: 80; flex-direction: column;">
+            <box style="height: 40000; flex-shrink: 0;"><text>tall</text></box>
+            <box style="height: 40000; flex-shrink: 0;"><text>taller</text></box>
+            <img src="bell.json" style="width: 16; height: 4;" />
+            <button event-htmx="set:hit=bottom">Bottom</button>
+        </box>"#;
+        let session = test_session();
+        *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+        session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+        *session.app_base_dir.write() = Some(std::path::PathBuf::new());
+        let doc = oxiterm_renderer::parser::THTMLParser::parse(src).unwrap();
+        let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+        el.render_frame();
+        el.scroll_offset = 1.0e9; // End of the page: render_frame clamps to max_scroll.
+        el.render_frame();
+        let layout = el.layout_engine.last_layout.clone().unwrap();
+        let btn = el.doc.arena.iter().find(|(_, n)| n.attrs.event_htmx.as_deref() == Some("set:hit=bottom")).unwrap().0;
+        let r = layout.nodes[&btn];
+        let scroll = el.scroll_offset;
+        // Where the painted button is on screen (TUI: whole cells).
+        let screen_row = (r.y - scroll.round()).round();
+        // The scroll extent stays within what the cell hit test and the media overlays address.
+        assert!(el.total_height <= f32::from(u16::MAX), "total_height {}", el.total_height);
+        if (0.0..23.0).contains(&screen_row) {
+            el.handle_mouse_event(oxiterm_proto::input::MouseInput {
+                col: (r.x as u16) + 2,
+                row: screen_row as u16 + 1,
+                button: oxiterm_proto::input::MouseButton::Left,
+                action: oxiterm_proto::input::MouseAction::Press,
+                modifiers: Default::default(),
+            });
+            assert_eq!(
+                el.session.state.read().get("hit"),
+                Some(&crate::state::StateValue::Str("bottom".to_string())),
+                "a click on the painted button must hit it (scroll {scroll}, button y {})", r.y
+            );
+        }
+        // Media overlays use the same scroll as the paint.
+        for m in session.active_media.read().iter() {
+            let img = el.doc.arena.iter().find(|(_, n)| n.attrs.src.as_deref() == Some("bell.json")).unwrap().0;
+            let want = (layout.nodes[&img].y.round() - scroll.round()) as i16;
+            assert_eq!(m.y, want, "media overlay row must match the painted row");
+        }
+    }
 }
