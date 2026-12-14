@@ -76,7 +76,7 @@ Results:
 * `cargo test -p oxiterm-core -p oxiterm-renderer -p oxiterm-server -p oxiterm-web`:
   * On the candidate (before the fixes): one failure, `test_display_list_flag_resets_on_takeover` ("taken-over client received no cell-diff frame"). It ran under load next to the gate build and passed alone four times, so it is a load-timing flake, not a finding.
   * On the final tree: 885 passed, 0 failed, 10 ignored.
-* `cargo test -p oxiscript-native` with w2c2 (`OXI_REQUIRE_W2C2=1`): NATIVE_RESULT.
+* `cargo test -p oxiscript-native` with w2c2 (`OXI_REQUIRE_W2C2=1`, release `oxiscript-native-host`): 131 passed, 0 failed, 4 ignored.
 * `cargo clippy -p oxiterm-renderer -p oxiterm-core --all-targets -D warnings`: clean on every file this round changed. It still fails on older integration tests that this round did not touch (`oxiterm-core/tests/canvas_page.rs`, `chat_demo.rs`, `bad_actor_chat.rs`, ...; `oxiterm-renderer/tests/shaped_display_list.rs`, `dl_dump.rs`, ...). CI runs `cargo clippy --workspace` without `-D warnings --all-targets`, so these were never gated.
 * `check-docs`, `sites/build` + `sites/check`, `check-wasm-bundles` (12 files), `check-no-local-paths`, `web_coord_node.mjs` (45/45, cell and gui) and `gui_fonts_node.mjs`: ok.
 
