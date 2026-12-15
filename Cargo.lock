@@ -3727,7 +3727,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-bindgen"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxi-bindgen-macros",
  "oxi-bindgen-schema",
@@ -3735,7 +3735,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-bindgen-macros"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxi-bindgen-schema",
  "proc-macro2",
@@ -3745,7 +3745,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-bindgen-schema"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "proc-macro2",
  "syn 2.0.119",
@@ -3753,15 +3753,15 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-abi"
-version = "0.0.76"
+version = "0.0.8"
 
 [[package]]
 name = "oxiscript-canvas"
-version = "0.0.76"
+version = "0.0.8"
 
 [[package]]
 name = "oxiscript-capsule"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-runtime",
@@ -3771,7 +3771,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-check"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-syntax",
@@ -3779,7 +3779,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-cli"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "clap",
  "oxiscript-abi",
@@ -3801,7 +3801,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-hostio"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-ir",
@@ -3812,14 +3812,14 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-ir"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
 ]
 
 [[package]]
 name = "oxiscript-lower"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-check",
@@ -3835,7 +3835,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-native"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-check",
@@ -3851,7 +3851,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-native-host"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-runtime",
@@ -3859,7 +3859,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-perf"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-check",
@@ -3876,7 +3876,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-playground"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-canvas",
@@ -3890,7 +3890,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-rc"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "dlmalloc",
  "oxiscript-abi",
@@ -3899,7 +3899,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-rtbridge"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
@@ -3922,7 +3922,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-runtime"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "arbitrary",
  "oxiscript-abi",
@@ -3935,11 +3935,11 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-syntax"
-version = "0.0.76"
+version = "0.0.8"
 
 [[package]]
 name = "oxiscript-wasm"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-ir",
@@ -3965,7 +3965,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-cli"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "clap",
@@ -3982,7 +3982,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-core"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "oxiscript-abi",
@@ -4004,7 +4004,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-fb"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "libc",
  "oxiterm-proto",
@@ -4016,7 +4016,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-gpu"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "bytemuck",
  "etagere",
@@ -4032,7 +4032,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-gui"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "flate2",
  "oxiterm-gpu",
@@ -4053,7 +4053,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-proto"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "libc",
  "serde",
@@ -4088,7 +4088,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-renderer"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4110,7 +4110,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-server"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4142,7 +4142,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-web"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "oxiterm-core",
