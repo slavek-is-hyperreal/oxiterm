@@ -1,0 +1,38 @@
+// OxiPerf async_chain (async group, own): the cost of one suspend + resume. n times: spawn a child task in a scope,
+// await it (the awaiting task parks, the scheduler runs the child, the child's completion wakes the parent), fold the
+// child's result into a hash. One task alive at a time; no timers, no host operations.
+//
+// The result leaves through `result()`: an async `@host` export returns `void` (it only starts the root task), the
+// harness drives the scheduler and then calls `result`.
+
+let total: u32 = 0u32;
+
+// `depth` is always 0: the recursive await keeps this a real async function (an `async` body without `await` is OXS-W0800).
+async function leaf(x: u32, depth: i32): u32 {
+  if (depth > 0) {
+    await leaf(x, depth - 1);
+  }
+  return (x *% 1664525u32) +% 1013904223u32;
+}
+
+async function walk(n: i32): u32 {
+  return await scope(async (s: Scope): u32 => {
+    let h: u32 = 7u32;
+    for (let i = 0; i < n; i++) {
+      const t = s.spawn(leaf(h, 0));
+      const v = await t;
+      h = (h *% 31u32) +% v;
+    }
+    return h;
+  });
+}
+
+@host export async function run(n: i32): void {
+  total = await walk(n);
+}
+
+@host export function result(): u32 {
+  return total;
+}
+
+export function main(): void {}

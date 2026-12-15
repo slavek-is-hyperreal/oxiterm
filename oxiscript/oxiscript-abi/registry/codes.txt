@@ -568,6 +568,76 @@ title More than one page script
 message a page has {count} `<script lang="oxs">` tags; at most one is supported
 fix Put the page's code in one script (split it into modules it imports).
 
+code OXS-E0434
+severity error
+phase link
+title Function frame above the host limit
+message {detail}
+fix Split the function (fewer locals and live temporaries), or keep large data in memory or a struct; a recursive function with a huge frame can never nest 512 deep.
+
+code OXS-E0436
+severity error
+phase link
+title Local Rust crate with unsafe needs an explicit choice
+message {detail}
+fix Add the crate to `[rust] allow_unsafe_link` in oxi.toml (or pass `--allow-unsafe-link ./crates/<name>` to `oxi`) to link it into the module anyway, or remove the `unsafe` from the crate and its dependencies; a crate with `unsafe` runs in a capsule by default once 8.Capsule exists.
+
+code OXS-E0437
+severity error
+phase link
+title Compiled Rust runtime exports an unexpected symbol
+message {detail}
+fix Remove `#[no_mangle]` / `#[export_name]` (and macros that expand to them) from the linked crates; the module may export only what the build expects.
+
+code OXS-E0440
+severity error
+phase link
+title Capsule not declared
+message the program needs `host:capsule_{name}` but `oxi.toml` declares no capsule `{name}`
+fix Declare it: `[capsules]` `{name} = { wasm = "./capsules/{name}.wasm", wit = "./capsules/{name}.wit" }` (a capsule is a conscious opt-in, like `[rust]`), or remove the capability from `main`.
+
+code OXS-E0441
+severity error
+phase check
+title Invalid [capsules] table
+message `oxi.toml` `[capsules]` is invalid: {detail}
+fix Each entry is `name = { wasm = "path.wasm", wit = "path.wit", limits = { fuel = N, memory = MiB, time_ms = N, payload = BYTES }, needs = ["log"] }` with project-relative paths (no `..`).
+
+code OXS-E0442
+severity error
+phase link
+title Capsule could not be loaded
+message capsule `{name}` could not be loaded: {detail}
+fix Make the module a valid core Wasm module that exports `memory`, the functions of its WIT file (canonical ABI) and, for strings and lists, `cabi_realloc`; it may import only what `needs` grants.
+
+code OXS-E0443
+severity error
+phase runtime
+title Time limit reached
+message {detail}
+fix The program ran longer than the operator allowed: `--time-limit SECONDS` bounds the time the program runs (waiting for a timer or an external operation is not counted, default 60 s), `--wall-limit SECONDS` bounds the total time since the start, waiting included (off by default). Raise the limit, or make the program do less per turn; a time limit is the operator's choice, it is not a capability the program lacks (that is `OXS-E0424`).
+
+code OXS-E0450
+severity error
+phase check
+title Invalid isolate entry
+message {detail}
+fix An isolate entry is an exported, non-generic function of the entry module marked `@isolate_entry` (or named in `oxi.toml` `[isolates] entries = [...]`): `@isolate_entry export async function handle(log: Log, net: Net): void`. Its parameters are capabilities a child isolate can receive (`Log`, `Net`: only the connection moved into it, `Tx`, `Rx`) and, last, at most one `i32` start argument; it returns `void` (an `async` entry) or `void`/`i32`. It cannot be `main`, `@host`, or use a name the ABI reserves (`oxi_*`, `iso_*`).
+
+code OXS-E0451
+severity error
+phase check
+title Unknown isolate entry in oxi.toml
+message `oxi.toml` `[isolates]` names `{name}`, which is not an exported function of the entry module
+fix Export the function from the entry module (`export function {name}(...)`), or remove the name from `[isolates] entries`.
+
+code OXS-E0452
+severity error
+phase check
+title Literal isolate entry name that is not an entry
+message `iso.entry("{name}")`: `{name}` is not an isolate entry of this program
+fix Mark the function `@isolate_entry export function {name}(...)` (or list it in `oxi.toml` `[isolates] entries`), or correct the spelling of the name. A name that is not a literal is looked up at run time and answers status 22 (BadEntry).
+
 code OXS-E0500
 severity error
 phase check
@@ -651,6 +721,69 @@ phase lower
 title Type too large to lower
 message type exceeds lowering size budget ({detail})
 fix Simplify the nested function or generic type.
+
+code OXS-E0800
+severity error
+phase check
+title `await` in a function not declared `async`
+message {detail}
+fix Declare the function `async` (`async function f(...)`, an `async` method, `async (...) => ...`); the machine-applicable fix inserts the keyword.
+
+code OXS-E0801
+severity error
+phase check
+title `@host async` export with a result other than `void`
+message `@host` function `{name}` is `async` but returns `{ty}`: the Wasm export starts a task and returns at once, so the result must be `void`
+fix Return `void` and report the outcome through state or a callback.
+
+code OXS-E0802
+severity error
+phase check
+title `Pending` or `Task` not consumed on every path
+message {detail}
+fix Consume the value exactly once on every path: `await` it, hand it to `s.spawn(...)` (a `Pending`), `await` or `.cancel()` it (a `Task`), or return it. A call of an `async` function without `await` only builds a `Pending`.
+
+code OXS-E0803
+severity error
+phase check
+title Use of a moved `Pending` or `Task`
+message {detail}
+fix A `Pending` or `Task` is consumed by its first use (`await`, `spawn`, `cancel`, passing it on, returning it); create a new one (call the function again) instead of reusing it.
+
+code OXS-E0804
+severity error
+phase check
+title `Pending`, `Task` or scope handle escapes
+message {detail}
+fix Keep `Pending`, `Task`, `Scope` and `TryScope` values in local variables and parameters of the function (or the `async` closure given to `scope`) that created them: do not store them in fields, arrays or module state, capture them in a non-`async` closure, or return them out of the scope.
+
+code OXS-E0805
+severity error
+phase check
+title `await` in a forbidden context
+message {detail}
+fix Move the `await` out of the `defer` body, law, initialiser or constructor into an `async` function body.
+
+code OXS-E0808
+severity error
+phase check
+title `tryScope` child with a different error type
+message {detail}
+fix Map the child's error to the scope's error type `E` first (a `switch` on its `Result`); `tryScope` returns the first `Err` unchanged.
+
+code OXS-E0880
+severity error
+phase runtime
+title Deadlock in an isolate network
+message deadlock: every isolate of the network waits and nothing outside can wake it
+fix Start the consumer before awaiting the producer, or read from the channel in the isolate that holds its receiving end; the report lists who waits on what. The check never uses a timeout.
+
+code OXS-E0889
+severity error
+phase runtime
+title An isolate stopped and with it the whole network
+message isolate {isolate} stopped ({reason}) and with it the whole network
+fix An isolate that was not started supervised stops every other isolate when it traps, runs out of fuel or memory, or hits its time limit (one deterministic stop; the report names the isolate with the smallest path if several stopped in the same round). Start an isolate that may fail with `start_supervised_async` (or `std/supervise`): its parent then gets the failure as an `Err` and the network goes on. What was already sent outside the network (files, sockets) is never undone.
 
 code OXS-E0900
 severity error
@@ -796,9 +929,23 @@ title Module exceeds programmer size budget
 message module size is {bytes} bytes ({mib} MiB), exceeding the {budget_mib} MiB budget by {excess_bytes} bytes ({excess_mib} MiB)
 fix Raise `[limits] module_mib` / `@limits(module: N)`, or reduce linked crates and static data; this is an informational warning and never blocks the build.
 
+code OXS-W0433
+severity warning
+phase link
+title Rust crate with unsafe linked by explicit choice
+message {detail}
+fix None needed if the choice was intended; remove the crate from `allow_unsafe_link` to get the refusal back.
+
 code OXS-W0700
 severity warning
 phase lower
 title Function is not exported
 message function `{name}` is not exported: its signature does not fit the ABI export boundary
 fix Use scalars and `str`/`[u8]` parameters and scalar results, or call it from an exported function.
+
+code OXS-W0800
+severity warning
+phase check
+title `async` function without `await`
+message {detail}
+fix Remove `async` when no caller awaits or spawns the function (the edit is offered but never applied automatically: afterwards a call yields `R`, not `Pending<R>`), or `await` something; an `async` function that never awaits costs a frame and a scheduler turn for nothing.

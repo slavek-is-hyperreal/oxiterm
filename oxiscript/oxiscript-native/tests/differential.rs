@@ -620,3 +620,559 @@ fn lower_test_programs_run_identically() {
     assert!(failures.is_empty(), "\n{failures}");
     assert!(compared >= 10, "too few programs compared ({compared})");
 }
+
+#[test]
+fn scheduler_differential_wasmi_vs_native() {
+    // Pure scheduler + host:log module (no callbacks / host:timer, which need native slice 2 pump).
+    let ir = r#"oxiir 1
+module "sched_native_diff"
+
+import @log_write = "host:log@1" "write" (i32, u8, str) -> void
+import @oxi_sched_spawn = "oxi:rt" "oxi_sched_spawn" (fn() -> i32, fn() -> void) -> u64
+import @oxi_sched_wake = "oxi:rt" "oxi_sched_wake" (u32, u32) -> void
+import @oxi_sched_cur_id = "oxi:rt" "oxi_sched_cur_id" () -> u32
+import @oxi_sched_cur_gen = "oxi:rt" "oxi_sched_cur_gen" () -> u32
+import @oxi_sched_live_tasks = "oxi:rt" "oxi_sched_live_tasks" () -> u32
+
+type TaskEnv = closure { step: i32 }
+type NoopEnv = closure {}
+
+global @log_cap: i32 = 0
+global @parked_id: u32 = 0
+global @parked_gen: u32 = 0
+
+data @d_park = "park"
+data @d_done1 = "done1"
+data @d_done2 = "done2"
+
+func @noop(%env: ref NoopEnv) -> void {
+entry:
+  ret
+}
+
+func @t1_poll(%env: ref TaskEnv) -> i32 #async_poll {
+entry:
+  %st: i32 = getfield TaskEnv.step %env
+  %z: i32 = const 0
+  %is0: bool = eq %st, %z
+  br_if %is0, park(), finish()
+park:
+  %id: u32 = call @oxi_sched_cur_id()
+  %gen: u32 = call @oxi_sched_cur_gen()
+  global.set @parked_id, %id
+  global.set @parked_gen, %gen
+  %one: i32 = const 1
+  setfield TaskEnv.step %env, %one
+  %lg: i32 = global.get @log_cap
+  %lvl: u8 = const 2
+  %m: str = str.const @d_park
+  call @log_write(%lg, %lvl, %m)
+  %r0: i32 = const 0
+  ret %r0
+finish:
+  %lg2: i32 = global.get @log_cap
+  %lvl2: u8 = const 2
+  %m2: str = str.const @d_done1
+  call @log_write(%lg2, %lvl2, %m2)
+  %r1: i32 = const 1
+  ret %r1
+}
+
+func @t2_poll(%env: ref NoopEnv) -> i32 #async_poll {
+entry:
+  %lg: i32 = global.get @log_cap
+  %lvl: u8 = const 2
+  %m: str = str.const @d_done2
+  call @log_write(%lg, %lvl, %m)
+  %r1: i32 = const 1
+  ret %r1
+}
+
+func @main(%log: i32) -> void {
+entry:
+  global.set @log_cap, %log
+  %z: i32 = const 0
+  %p1: fn() -> i32 = closure.new TaskEnv @t1_poll(%z)
+  %c1: fn() -> void = closure.new NoopEnv @noop()
+  %p2: fn() -> i32 = closure.new NoopEnv @t2_poll()
+  %c2: fn() -> void = closure.new NoopEnv @noop()
+  %u1: u64 = call @oxi_sched_spawn(%p1, %c1)
+  %u2: u64 = call @oxi_sched_spawn(%p2, %c2)
+  ret
+}
+
+export func @wake_and_live() -> i32 {
+entry:
+  %bad_id: u32 = const 99999
+  %bad_gen: u32 = const 1
+  call @oxi_sched_wake(%bad_id, %bad_gen)
+  %id: u32 = global.get @parked_id
+  %gen: u32 = global.get @parked_gen
+  call @oxi_sched_wake(%id, %gen)
+  %live: u32 = call @oxi_sched_live_tasks()
+  %r: i32 = conv.wrap %live
+  ret %r
+}
+"#;
+    let m = oxiscript_ir::parse::parse_module(ir).expect("parse scheduler diff IR");
+    assert_eq!(oxiscript_ir::verify::verify(&m), vec![]);
+    let wasm = oxiscript_wasm::compile(
+        &m,
+        &oxiscript_wasm::CompileOptions {
+            interfaces: oxiscript_native_host::provided_interfaces(),
+            runtime: oxiscript_wasm::RuntimeMode::Linked,
+            debug_runtime: true,
+            // `build` is a fuel=on native build, which accepts only genuine meter output
+            instrument_fuel: true,
+            ..oxiscript_wasm::CompileOptions::default()
+        },
+    )
+    .expect("compile scheduler diff wasm");
+    oxiscript_native::inspect::inspect(&wasm).expect("native slice 1 inspects scheduler module");
+
+    let scripts = vec![script(&[("wake_and_live", vec![])])];
+    let ref_transcript = run_reference(&wasm, &scripts[0]).expect("wasmi reference run");
+    let want = |msg: &str| {
+        oxiscript_native_host::log_line(&oxiscript_runtime::caps::log::LogLine {
+            level: 2,
+            msg: msg.into(),
+        })
+    };
+    assert!(ref_transcript.contains(&want("park")), "{ref_transcript:?}");
+    assert!(ref_transcript.contains(&want("done2")), "{ref_transcript:?}");
+    assert!(ref_transcript.contains(&want("done1")), "{ref_transcript:?}");
+
+    let Some(tc) = toolchain() else { return };
+    let exe = build(&tc, &wasm).expect("build native scheduler executable");
+    diff(&exe, &wasm, &scripts).expect("scheduler transcript must match wasmi == native w2c2");
+}
+
+#[test]
+fn async_state_machines_run_identically_on_wasmi_and_native() {
+    // 8.4 A3: the lowered async program (frames, scheduler, spawn, scope exit, cancellation with a `defer`) gives
+    // the same transcript on wasmi and on w2c2 (no timer: native has no pump yet)
+    let src = r#"
+import { Log } from "host:log";
+let counter: i32 = 0;
+async function nop(): void {
+}
+async function pause(): void {
+  await scope(async (s: Scope): void => {
+    const t = s.spawn(nop());
+    await t;
+  });
+}
+async function worker(log: Log, by: i32): i32 {
+  defer {
+    log.write(2, `worker ${by} done`);
+  }
+  await pause();
+  counter = counter + by;
+  return counter;
+}
+@host export async function go(by: i32): void {
+  await scope(async (s: Scope): void => {
+    const a = s.spawn(worker(log0(), by));
+    const b = s.spawn(worker(log0(), by + 1));
+    const x = await a;
+    b.cancel();
+  });
+}
+@host export function get(): i32 {
+  return counter;
+}
+export function main(): void {}
+"#;
+    // the log capability is not reachable from a `@host` export: the programs prints nothing, the transcript is the
+    // exported results
+    let src = src.replace("worker(log0(), by)", "worker(by)").replace("worker(log0(), by + 1)", "worker(by + 1)").replace("async function worker(log: Log, by: i32): i32 {\n  defer {\n    log.write(2, `worker ${by} done`);\n  }\n", "async function worker(by: i32): i32 {\n  defer {\n    counter = counter + 100;\n  }\n");
+    one(&src, &[script(&[("go", vec![i(5)]), ("get", vec![]), ("go", vec![i(2)]), ("get", vec![])])]);
+}
+
+// ---------------------------------------------------------------- stage 8.4 native async pump differential suite
+
+fn run_pump_diff(src: &str, scripts: &[Script], check_ref: impl Fn(usize, &[String])) {
+    let wasm = compile(src).unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"));
+    let info = oxiscript_native::inspect::inspect(&wasm).expect("inspect async pump module");
+    oxiscript_native::inspect::check_supported(&info, &interfaces())
+        .expect("native inspect check_supported must accept host:timer and callbacks");
+    for (idx, s) in scripts.iter().enumerate() {
+        let r = run_reference(&wasm, s).unwrap_or_else(|e| panic!("reference script {idx}: {e}"));
+        check_ref(idx, &r);
+    }
+    let Some(tc) = toolchain() else { return };
+    let exe = build(&tc, &wasm).unwrap_or_else(|e| panic!("native build failed: {e}"));
+    diff(&exe, &wasm, scripts).unwrap_or_else(|e| panic!("DIFFERENT: {e}\n--- source ---\n{src}"));
+}
+
+#[test]
+fn native_pump_timers_virtual_clock() {
+    let src = r#"
+import { Log } from "host:log";
+import { Timer } from "host:timer";
+
+async function ping(log: Log, timer: Timer, label: string, ms: u32): void {
+  const r = await timer.sleep_async(ms);
+  switch (r.kind) {
+    case "ok":
+      log.write(2, label);
+    case "err":
+      log.write(4, `err ${r.error}`);
+  }
+}
+
+export async function main(log: Log, timer: Timer): void {
+  log.write(2, "start");
+  await scope(async (s: Scope): void => {
+    const t20 = s.spawn(ping(log, timer, "t20", 20u32));
+    const t5a = s.spawn(ping(log, timer, "t5a", 5u32));
+    const t5b = s.spawn(ping(log, timer, "t5b", 5u32));
+    await t20;
+    await t5a;
+    await t5b;
+  });
+  log.write(2, "done");
+}
+"#;
+    let s_vclock = Script { virtual_clock: true, ..Script::default() };
+    let s_real = Script { virtual_clock: false, ..Script::default() };
+    run_pump_diff(src, &[s_vclock, s_real], |_idx, r| {
+        assert_eq!(
+            r,
+            &vec![
+                "log 2 start".to_string(),
+                "log 2 t5a".to_string(),
+                "log 2 t5b".to_string(),
+                "log 2 t20".to_string(),
+                "log 2 done".to_string(),
+                "deinit live=0".to_string(),
+            ]
+        );
+    });
+}
+
+#[test]
+fn native_pump_deep_await_chain_over_1000() {
+    // Resolves F2 open item #5 on native: awaits deeper than AWAIT_INLINE_LIMIT (= 64) hand off
+    // through oxi_tick and finish cleanly without early exit or stack overflow.
+    let src = r#"
+import { Log } from "host:log";
+
+async function nop(): void {}
+
+async function pause(): void {
+  await scope(async (s: Scope): void => {
+    const t = s.spawn(nop());
+    await t;
+  });
+}
+
+async function chain(n: i32): i32 {
+  if (n === 0) {
+    await pause();
+    return 0;
+  }
+  return (await chain(n - 1)) + 1;
+}
+
+@limits(fuel: 50000000, pump_fuel: 50000000)
+export async function main(log: Log): void {
+  const depth = await chain(1050);
+  log.write(2, `depth=${depth}`);
+}
+"#;
+    let s = Script {
+        virtual_clock: true,
+        max_fuel: Some(50_000_000),
+        limits_mode: oxiscript_runtime::PolicyMode::Grant,
+        ..Script::default()
+    };
+    run_pump_diff(src, &[s], |_idx, r| {
+        assert_eq!(r, &vec!["log 2 depth=1050".to_string(), "deinit live=0".to_string()]);
+    });
+}
+
+#[test]
+fn native_pump_many_tasks() {
+    let src = r#"
+import { Log } from "host:log";
+import { Timer } from "host:timer";
+
+async function fan(timer: Timer, depth: i32, id: i32): i32 {
+  if (depth === 0) {
+    if (id % 3 === 0) {
+      const _ = await timer.sleep_async(1u32);
+    }
+    return 1;
+  }
+  return await scope(async (s: Scope): i32 => {
+    const left = s.spawn(fan(timer, depth - 1, id * 2));
+    const right = s.spawn(fan(timer, depth - 1, id * 2 + 1));
+    return (await left) + (await right);
+  });
+}
+
+@limits(fuel: 50000000, pump_fuel: 50000000)
+export async function main(log: Log, timer: Timer): void {
+  const count = await fan(timer, 7, 1);
+  log.write(2, `leaves=${count}`);
+}
+"#;
+    let s = Script {
+        virtual_clock: true,
+        max_fuel: Some(50_000_000),
+        limits_mode: oxiscript_runtime::PolicyMode::Grant,
+        ..Script::default()
+    };
+    run_pump_diff(src, &[s], |_idx, r| {
+        assert_eq!(r, &vec!["log 2 leaves=128".to_string(), "deinit live=0".to_string()]);
+    });
+}
+
+#[test]
+fn native_pump_cancellation_with_defer() {
+    let src = r#"
+import { Log } from "host:log";
+import { Timer } from "host:timer";
+
+async function sleeper(log: Log, timer: Timer, name: string, ms: u32): Result<void, i32> {
+  defer {
+    log.write(2, `${name}:defer`);
+  }
+  await timer.sleep_async(ms)?;
+  log.write(2, `${name}:woke`);
+  return Ok();
+}
+
+export async function main(log: Log, timer: Timer): void {
+  await scope(async (s: Scope): void => {
+    const fast = s.spawn(sleeper(log, timer, "fast", 15u32));
+    const slow = s.spawn(sleeper(log, timer, "slow", 10000u32));
+    await fast;
+    slow.cancel();
+  });
+  await scope(async (s: Scope): void => {
+    const other = s.spawn(sleeper(log, timer, "other", 5000u32));
+    select {
+      case _ = await timer.sleep_async(10u32):
+        log.write(2, "select:timeout");
+      case _ = await other:
+        log.write(2, "select:other");
+    }
+  });
+}
+"#;
+    let s = Script { virtual_clock: true, ..Script::default() };
+    run_pump_diff(src, &[s], |_idx, r| {
+        assert_eq!(
+            r,
+            &vec![
+                "log 2 fast:woke".to_string(),
+                "log 2 fast:defer".to_string(),
+                "log 2 slow:defer".to_string(),
+                "log 2 other:defer".to_string(),
+                "log 2 select:timeout".to_string(),
+                "deinit live=0".to_string(),
+            ]
+        );
+    });
+}
+
+#[test]
+fn native_pump_host_async_fn() {
+    let src = r#"
+import { Log } from "host:log";
+import { Timer } from "host:timer";
+
+let total: i32 = 0;
+
+async function add_later(x: i32): void {
+  total = total + x;
+}
+
+@host export async function bump_async(x: i32): void {
+  await scope(async (s: Scope): void => {
+    const t = s.spawn(add_later(x));
+    await t;
+  });
+  total = total + 1;
+}
+
+@host export function read_total(): i32 {
+  return total;
+}
+
+export async function main(log: Log, timer: Timer): void {
+  const _ = await timer.sleep_async(5u32);
+  log.write(2, "booted");
+}
+"#;
+    let s = Script {
+        virtual_clock: true,
+        calls: vec![
+            Call { name: "bump_async".into(), args: vec![i(10)] },
+            Call { name: "read_total".into(), args: vec![] },
+            Call { name: "bump_async".into(), args: vec![i(30)] },
+            Call { name: "read_total".into(), args: vec![] },
+        ],
+        ..Script::default()
+    };
+    run_pump_diff(src, &[s], |_idx, r| {
+        assert_eq!(
+            r,
+            &vec![
+                "log 2 booted".to_string(),
+                "ret bump_async void".to_string(),
+                "ret read_total i32:11".to_string(),
+                "ret bump_async void".to_string(),
+                "ret read_total i32:42".to_string(),
+                "deinit live=0".to_string(),
+            ]
+        );
+    });
+}
+
+#[test]
+fn native_pump_budget_exceeded() {
+    // 1. Finite per-call / pump_fuel budget slices callback delivery across turns and traps identically
+    // with OXS-E0420 when a timer callback consumes more than `fuel_per_call`.
+    let src_fuel = r#"
+import { Log } from "host:log";
+import { Timer } from "host:timer";
+
+async function heavy(log: Log, timer: Timer, id: i32): void {
+  const _ = await timer.sleep_async(5u32);
+  let acc: i32 = 0;
+  for (const k of range(0, 5000)) {
+    acc = acc + k;
+  }
+  log.write(2, `heavy=${id}:${acc}`);
+}
+
+@limits(fuel: 1000, pump_fuel: 1000)
+export async function main(log: Log, timer: Timer): void {
+  await scope(async (s: Scope): void => {
+    const a = s.spawn(heavy(log, timer, 1));
+    const b = s.spawn(heavy(log, timer, 2));
+    await a;
+    await b;
+  });
+}
+"#;
+    let s_fuel = Script {
+        virtual_clock: true,
+        report_fuel: true,
+        ..Script::default()
+    };
+    run_pump_diff(src_fuel, &[s_fuel], |_idx, r| {
+        assert!(r.iter().any(|l| l == "trap OXS-E0420 out_of_fuel"), "{r:?}");
+    });
+
+    // 2. Pump turn cap (`--max-pump-turns`) stops identically with OXS-E0427 on both engines.
+    let src_turns = r#"
+import { Log } from "host:log";
+import { Timer } from "host:timer";
+
+export async function main(log: Log, timer: Timer): void {
+  for (const k of range(0, 20)) {
+    const _ = await timer.sleep_async(5u32);
+  }
+  log.write(2, "finished");
+}
+"#;
+    let s_turns = Script {
+        virtual_clock: true,
+        max_pump_turns: Some(3),
+        deinit: false,
+        ..Script::default()
+    };
+    run_pump_diff(src_turns, &[s_turns], |_idx, r| {
+        assert_eq!(r, &vec!["error OXS-E0427".to_string()]);
+    });
+
+    // 3. `pump_fuel: 1` slices two due timers across separate pump turns without trapping.
+    let src_slice = r#"
+import { Log } from "host:log";
+import { Timer } from "host:timer";
+
+async function ping(log: Log, timer: Timer, label: string): void {
+  const _ = await timer.sleep_async(5u32);
+  log.write(2, label);
+}
+
+@limits(fuel: 50000, pump_fuel: 1)
+export async function main(log: Log, timer: Timer): void {
+  await scope(async (s: Scope): void => {
+    const a = s.spawn(ping(log, timer, "first"));
+    const b = s.spawn(ping(log, timer, "second"));
+    await a;
+    await b;
+  });
+}
+"#;
+    let s_slice = Script { virtual_clock: true, ..Script::default() };
+    run_pump_diff(src_slice, &[s_slice], |_idx, r| {
+        assert_eq!(
+            r,
+            &vec![
+                "log 2 first".to_string(),
+                "log 2 second".to_string(),
+                "deinit live=0".to_string(),
+            ]
+        );
+    });
+}
+
+#[test]
+fn native_pump_infinite_loop_in_timer_callback() {
+    let src = r#"
+import { Log } from "host:log";
+import { Timer } from "host:timer";
+
+export async function main(log: Log, timer: Timer): void {
+  const _ = await timer.sleep_async(5u32);
+  log.write(2, "entering loop");
+  while (true) {}
+}
+"#;
+    // Finite fuel stops identically on both wasmi and w2c2 with OXS-E0420 out_of_fuel.
+    let s_finite = Script {
+        virtual_clock: true,
+        fuel: Some(20_000),
+        honour_limits: false,
+        ..Script::default()
+    };
+    run_pump_diff(src, &[s_finite], |_idx, r| {
+        assert_eq!(
+            r,
+            &vec![
+                "log 2 entering loop".to_string(),
+                "trap OXS-E0420 out_of_fuel".to_string(),
+            ]
+        );
+    });
+
+    // Unlimited fuel with bounded wall clock stops both engines quickly (wasmi: host_failure trap;
+    // w2c2 native: SIGALRM exit 124).
+    let wasm = compile(src).expect("compile");
+    let s_unl = Script {
+        virtual_clock: false,
+        unlimited_fuel: true,
+        allow_unlimited: true,
+        timeout_ms: 300,
+        deinit: false,
+        ..Script::default()
+    };
+    let r = run_reference(&wasm, &s_unl).expect("wasmi unlimited reference");
+    assert!(
+        r.iter().any(|l| l == "trap OXS-E0428 host_failure"),
+        "wasmi should stop infinite timer callback by wall limit: {r:?}"
+    );
+    let Some(tc) = toolchain() else { return };
+    let exe = build(&tc, &wasm).expect("build");
+    let t0 = std::time::Instant::now();
+    let n = run_native(&exe.path, &s_unl).expect("run native");
+    assert!(t0.elapsed().as_secs_f64() < 5.0, "native took too long: {n:?}");
+    assert_eq!(n.exit_code, Some(124), "expected wall-clock exit 124: {n:?}");
+    assert!(n.stderr.contains("wall-clock timeout"), "stderr={}", n.stderr);
+}

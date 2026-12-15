@@ -174,8 +174,17 @@ impl Parser<'_> {
                 self.bump();
                 self.parse_for(true, &mut allowed)
             }
+            Tk::Reserved if self.cur_text() == "defer" && self.nth(1) == Tk::LBrace => {
+                // `defer { ... }` (8.4 A2)
+                self.bump();
+                StmtKind::Defer(self.parse_block())
+            }
+            Tk::Ident if self.cur_text() == "select" && self.nth(1) == Tk::LBrace => {
+                // contextual keyword: `select {` at the start of a statement (8.4 A2)
+                self.parse_select()
+            }
             Tk::Reserved
-                if matches!(self.cur_text(), "arena" | "trusted" | "defer") && self.nth(1) == Tk::LBrace =>
+                if matches!(self.cur_text(), "arena" | "trusted") && self.nth(1) == Tk::LBrace =>
             {
                 let w = self.cur_text();
                 let sp = self.cur_span();
@@ -403,6 +412,70 @@ impl Parser<'_> {
             body,
             parallel,
         }
+    }
+
+    /// `select { case v = await e: stmts ... }` (8.4 A2); the cursor is at `select`.
+    #[inline(never)]
+    fn parse_select(&mut self) -> StmtKind {
+        self.bump(); // select
+        self.expect(Tk::LBrace, "`{`");
+        let mut arms = Vec::new();
+        while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
+            let before = (self.pos, self.part);
+            if !self.at_kw(Kw::Case) {
+                self.expected("`case` or `}`");
+                self.sync(false);
+                if (self.pos, self.part) == before {
+                    self.bump();
+                }
+                continue;
+            }
+            let alo = self.cur_lo();
+            self.bump(); // case
+            let plo = self.cur_lo();
+            let id = self.parse_ident("a variable name or `_`");
+            let pkind = if id.name == "_" {
+                PatternKind::Wildcard
+            } else {
+                PatternKind::Ident(id)
+            };
+            let pspan = self.span_from(plo);
+            let binding = Pattern {
+                id: self.nid(),
+                span: pspan,
+                kind: pkind,
+            };
+            self.expect(Tk::Assign, "`=`");
+            if self.at(Tk::Reserved) && self.cur_text() == "await" {
+                self.bump();
+            } else {
+                self.expected("`await`");
+            }
+            let awaited = self.bracketed_expr();
+            self.expect(Tk::Colon, "`:`");
+            let mut body = Vec::new();
+            while !matches!(self.kind(), Tk::Kw(Kw::Case) | Tk::RBrace | Tk::Eof) {
+                let b = (self.pos, self.part);
+                body.push(self.parse_stmt());
+                if (self.pos, self.part) == b {
+                    self.bump();
+                }
+            }
+            let span = self.span_from(alo);
+            arms.push(SelectArm {
+                id: self.nid(),
+                span,
+                binding,
+                awaited,
+                body,
+            });
+        }
+        if arms.is_empty() {
+            let sp = self.cur_span();
+            self.error("OXS-E0001", sp, "`select` needs at least one `case v = await e:` arm");
+        }
+        self.expect(Tk::RBrace, "`}`");
+        StmtKind::Select(SelectStmt { arms })
     }
 
     #[inline(never)]

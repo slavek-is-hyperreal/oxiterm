@@ -1,0 +1,10 @@
+// Runaway infinite loop test for ESP32-S3 micro target (must trap via esp_timer timeout with exit=124).
+import { Log } from "host:log";
+
+export function main(log: Log): void {
+  log.write(2, "before spin");
+  let x: i32 = 0;
+  while (true) {
+    x = x +% 1;
+  }
+}

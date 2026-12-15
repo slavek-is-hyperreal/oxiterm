@@ -206,10 +206,42 @@ impl Renderer {
         scroll_offset: u16,
         mode: RenderMode,
     ) -> DisplayList {
+        Self::render_frame_mode_subcell(
+            doc,
+            layout,
+            buffer,
+            profile,
+            base_dir,
+            app_base_dir,
+            f32::from(scroll_offset),
+            mode,
+        )
+    }
+
+    /// [`Renderer::render_frame_mode`] with a fractional `scroll_offset` in cells (sub-cell scroll
+    /// in GUI mode; rounded to whole cells in TUI mode).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_frame_mode_subcell(
+        doc: &THTMLDocument,
+        layout: &LayoutResult,
+        buffer: &mut CellBuffer,
+        profile: &TerminalProfile,
+        base_dir: Option<&Path>,
+        app_base_dir: Option<&Path>,
+        scroll_offset: f32,
+        mode: RenderMode,
+    ) -> DisplayList {
         // 1. Build the display list, centering the root element if it has a smaller fixed size
         let (offset_x, offset_y) = layout.get_centering_offset(doc, buffer.width, buffer.height);
-        let start_x = offset_x as i32;
-        let start_y = (offset_y as i32) - (scroll_offset as i32);
+        let scroll_y = if !scroll_offset.is_finite() {
+            0.0
+        } else if mode == RenderMode::Tui {
+            scroll_offset.round()
+        } else {
+            scroll_offset
+        };
+        let start_x = f32::from(offset_x);
+        let start_y = f32::from(offset_y) - scroll_y;
 
         let colors = precompute_inherited_colors(doc);
         let fonts = crate::font::resolve_fonts(doc, mode);
@@ -527,6 +559,39 @@ impl Renderer {
                     ..Default::default()
                 });
             }
+        }
+    }
+
+    fn draw_stream_fallback(
+        abs_x: i32,
+        abs_y: i32,
+        width: u16,
+        height: u16,
+        label: &str,
+        buffer: &mut CellBuffer,
+    ) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        let clean: String = label
+            .chars()
+            .map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' })
+            .take(usize::from(width))
+            .collect();
+        let len = clean.chars().count() as i32;
+        let start_x = abs_x + ((i32::from(width) - len) / 2).max(0);
+        let start_y = abs_y + i32::from(height) / 2;
+        for (i, ch) in clean.chars().enumerate() {
+            Self::safe_set(
+                buffer,
+                start_x + i as i32,
+                start_y,
+                Cell {
+                    ch,
+                    fg: oxiterm_proto::style::AnsiColor::Color256(245),
+                    ..Default::default()
+                },
+            );
         }
     }
 
@@ -878,6 +943,16 @@ impl Renderer {
             }
 
             if profile.is_web {
+                if profile.stream_video_fallback {
+                    let fallback = node
+                        .attrs
+                        .alt
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("stream unsupported: video");
+                    Self::draw_stream_fallback(abs_x, abs_y, width, height, fallback, buffer);
+                }
                 return;
             }
 

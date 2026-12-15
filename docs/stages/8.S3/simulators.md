@@ -78,7 +78,7 @@ scripts/boards/run-esp32.sh suite        # smoke program (one run per trap) + th
      calls `main`, not a compiled-in call script) and a C host library; today `oxihost.c` is POSIX only (signals, `setitimer`, pthread stack query) and the host library is Rust.
      Rust for Xtensa is not on rustup (`espup` fork), so the capability implementations (`host:log`, later `host:gpio`, `host:ui`) must exist in C for the micro target.
   2. budget checks (8.2b slice 2, D-48): there is no timer and no fuel here, so a runaway loop hangs the task; a native stack overflow is a FreeRTOS stack canary panic and reboot, not a trap.
-     The driver uses a 48 KiB task stack; w2c2 keeps wasm frames on the C stack.
+     The driver uses a 64 KiB task stack with a 16 KiB redzone (see `bad-actor-micro.md`); w2c2 keeps wasm frames on the C stack.
   3. the memory story: the wasm memory is a `calloc` (PSRAM through the malloc threshold); a program with a larger `initial_pages` or `@limits(memory)` needs an explicit
      placement decision (PSRAM vs internal RAM) and a check against what is free, which the driver prints today only as information.
   4. other host interfaces (`host:state`, display, touch, GPIO) and the log sanitiser/budget of `oxiscript-abi` (the shim cuts at 1024 bytes and replaces control characters; no per-turn line budget).

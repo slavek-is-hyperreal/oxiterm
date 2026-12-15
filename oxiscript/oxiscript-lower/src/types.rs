@@ -154,6 +154,22 @@ impl<'c, 'a> Lw<'c, 'a> {
     }
 
     fn adt_repr(&mut self, d: DefId, args: &[Ty]) -> Option<It> {
+        let lang = self.ck.async_lang;
+        if Some(d) == lang.pending {
+            let r = args.first().copied().unwrap_or(crate::types::err_ty());
+            return Some(It::Ref(self.pend_type(r)));
+        }
+        if Some(d) == lang.task {
+            let r = args.first().copied().unwrap_or(crate::types::err_ty());
+            return Some(It::Ref(self.task_type(r)));
+        }
+        if Some(d) == lang.scope {
+            return Some(It::Ref(self.scope_type(None)));
+        }
+        if Some(d) == lang.try_scope {
+            let e = args.first().copied().unwrap_or(crate::types::err_ty());
+            return Some(It::Ref(self.scope_type(Some(e))));
+        }
         match self.kind_of(d) {
             DefKind::Struct | DefKind::Class => Some(It::Ref(self.struct_name(d, args))),
             DefKind::Union => Some(It::Ref(self.union_name(d, args))),

@@ -54,6 +54,10 @@ pub const TYPEDESC_COUNT: &str = "oxi_typedesc_count";
 pub const SCRATCH_PTR: &str = "oxi_scratch_ptr";
 pub const SCRATCH_CAP: &str = "oxi_scratch_cap";
 pub const INIT: &str = "oxi_init";
+/// Optional second initialiser of a module with isolate entries (stage 8.4, D-64): the same signature as [`INIT`],
+/// runs the module initialisers but not the user's `main`. A host that starts a child isolate calls it instead of
+/// [`INIT`] when it is present.
+pub const INIT_CHILD: &str = "oxi_init_child";
 pub const DEINIT: &str = "oxi_deinit";
 pub const TICK: &str = "oxi_tick";
 pub const RT_INIT: &str = "oxi_rt_init";
@@ -103,6 +107,11 @@ pub const DEPTH: &str = "oxi_depth";
 pub const UNLIMITED: &str = "oxi_unlimited";
 /// Default Wasm call-stack frame depth limit shared by `wasmi` and compiler instrumentation.
 pub const MAX_RECURSION_DEPTH: u32 = 512;
+/// Largest frame of one function the loader admits, in values (`params + results + declared locals + deepest operand
+/// stack`, see `oxiscript_runtime::frame`; larger is `OXS-E0434`). With [`MAX_RECURSION_DEPTH`] it bounds every
+/// engine's stack: wasmi's value stack is sized for that many frames of this size, and a native build's C stack for
+/// the same times a compiler factor (BA-2b2r2-08), so the depth counter (`OXS-E0421`) is the only stack limit reached.
+pub const MAX_FRAME_VALUES: u32 = 2048;
 
 /// Prefix of the callback trampolines the module exports for host-declared
 /// callbacks: `cb:<module>@<version>.<Interface>.<Callback>` (module and
@@ -123,6 +132,11 @@ pub const SCRATCH_MIN_CAP: u32 = 4096;
 /// data must not deliver it (it fails the originating operation); there is no
 /// chunking protocol in ABI 1.0.
 pub const HOST_PAYLOAD_MAX: u32 = SCRATCH_MIN_CAP;
+
+/// Maximum polls per host turn drained by `oxi_sched_drain` (spec AS-16 / A-42).
+pub const MAX_POLLS_PER_TURN: u32 = 64;
+/// Maximum concurrent tasks tracked by the guest scheduler (spec AS-38 / A-42).
+pub const MAX_ASYNC_TASKS: u32 = 1024;
 
 /// The fixed export table. User `export function`s are additional exports
 /// under their own names (flattened per the IDL/ABI rules); names starting

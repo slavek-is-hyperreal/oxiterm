@@ -75,7 +75,7 @@
     unreachable
   )
   (func (;22;) (type 10) (param i32) (result f64)
-    (local f64 f64 f64 f64 f64)
+    (local f64 f64)
     local.get 0
     f64.load
     local.set 1
@@ -85,21 +85,21 @@
     local.get 1
     local.get 1
     f64.mul
-    local.set 3
+    local.set 1
     local.get 2
     local.get 2
     f64.mul
-    local.set 4
-    local.get 3
-    local.get 4
+    local.set 2
+    local.get 1
+    local.get 2
     f64.add
-    local.set 5
-    local.get 5
+    local.set 1
+    local.get 1
     return
     unreachable
   )
   (func (;23;) (type 11) (param i32 f64) (result i32)
-    (local i32 i32 i32 f64 f64)
+    (local i32 i32 f64)
     block ;; label = @1
       local.get 0
       call 6
@@ -107,7 +107,7 @@
       local.get 2
       if ;; label = @2
         local.get 0
-        local.set 4
+        local.set 2
         br 1 (;@1;)
       end
       local.get 0
@@ -116,24 +116,24 @@
       local.get 0
       call 4
       local.get 3
-      local.set 4
+      local.set 2
     end
-    local.get 4
+    local.get 2
     f64.load
-    local.set 5
-    local.get 5
+    local.set 4
+    local.get 4
     local.get 1
     f64.add
-    local.set 6
+    local.set 4
+    local.get 2
     local.get 4
-    local.get 6
     f64.store
-    local.get 4
+    local.get 2
     return
     unreachable
   )
   (func (;24;) (type 10) (param i32) (result f64)
-    (local i32 f64 f64 f64 f64 f64 f64)
+    (local i32 f64 f64)
     block ;; label = @1
       block ;; label = @2
         block ;; label = @3
@@ -149,8 +149,8 @@
           unreachable
         end
         f64.const 0x0p+0 (;=0;)
-        local.set 7
-        local.get 7
+        local.set 2
+        local.get 2
         return
       end
       local.get 0
@@ -164,7 +164,7 @@
       end
       local.get 0
       f64.load offset=8
-      local.set 4
+      local.set 2
       local.get 0
       i32.load
       i32.const 1
@@ -176,12 +176,12 @@
       end
       local.get 0
       f64.load offset=16
-      local.set 5
-      local.get 4
-      local.get 5
+      local.set 3
+      local.get 2
+      local.get 3
       f64.mul
-      local.set 6
-      local.get 6
+      local.set 2
+      local.get 2
       return
     end
     local.get 0
@@ -199,8 +199,8 @@
     local.get 2
     local.get 2
     f64.mul
-    local.set 3
-    local.get 3
+    local.set 2
+    local.get 2
     return
     unreachable
   )

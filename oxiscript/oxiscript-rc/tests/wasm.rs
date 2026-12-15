@@ -75,6 +75,9 @@ fn module_imports_only_set_trap_and_exports_every_runtime_row() {
             other => panic!("extension export {name}: {other:?}"),
         }
     }
+    for name in oxiscript_rc::SCHED_EXPORTS {
+        assert!(matches!(ex.get(*name), Some(ExternType::Func(_))), "missing sched export {name}");
+    }
     // only reserved names are exported (plus linker globals)
     for name in ex.keys() {
         assert!(

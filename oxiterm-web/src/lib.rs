@@ -4,10 +4,13 @@
 
 #![allow(clippy::all, clippy::pedantic)]
 
+use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
-use web_sys::{HtmlCanvasElement, CanvasRenderingContext2d};
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, ImageBitmap};
+use oxiterm_proto::stream::StreamRect;
 use oxiterm_proto::style::AnsiColor;
 use oxiterm_renderer::render::diff::AnsiCommand;
+use oxiterm_renderer::render::display_list::DisplayList;
 use oxiterm_renderer::DiffEngine;
 
 pub mod paint;
@@ -16,6 +19,11 @@ pub mod paint;
 pub mod local;
 #[cfg(feature = "local")]
 mod local_wasm;
+
+struct StreamEntry {
+    slot: paint::StreamSlot,
+    bitmap: Option<ImageBitmap>,
+}
 
 /// Canvas rendering WebTerminal WASM wrapper.
 #[wasm_bindgen]
@@ -36,6 +44,9 @@ pub struct WebTerminal {
     dpr: f64,
     cols: u16,
     rows: u16,
+    last_list: Option<DisplayList>,
+    streams: HashMap<u32, StreamEntry>,
+    stream_order: Vec<u32>,
 }
 
 #[wasm_bindgen]
@@ -69,6 +80,9 @@ impl WebTerminal {
             dpr: 1.0,
             cols: 80,
             rows: 24,
+            last_list: None,
+            streams: HashMap::new(),
+            stream_order: Vec::new(),
         })
     }
 
@@ -135,6 +149,9 @@ impl WebTerminal {
                 }
             }
         }
+        if !self.streams.is_empty() {
+            self.paint_cell_streams();
+        }
         Ok(())
     }
 
@@ -145,8 +162,125 @@ impl WebTerminal {
     #[wasm_bindgen]
     pub fn draw_display_list(&mut self, payload: &[u8]) -> Result<(), String> {
         let list = oxiterm_renderer::render::wire::decode(payload).map_err(|e| e.to_string())?;
+        self.last_list = Some(list.clone());
         self.paint_list(&list);
         Ok(())
+    }
+
+    /// Registers or replaces an open stream slot targeting `target_node` at `(x, y, w, h)` cells.
+    #[wasm_bindgen]
+    pub fn open_stream(&mut self, stream_id: u32, target_node: u32, x: f32, y: f32, w: f32, h: f32) {
+        let rect = StreamRect::new(x, y, w, h);
+        if stream_id == 0 || !rect.is_valid() {
+            return;
+        }
+        if !self.streams.contains_key(&stream_id)
+            && self.streams.len() >= usize::from(oxiterm_proto::stream::HARD_MAX_STREAMS_PER_CLIENT)
+        {
+            return;
+        }
+        if let Some(old) = self.streams.remove(&stream_id) {
+            if let Some(bmp) = old.bitmap {
+                bmp.close();
+            }
+        }
+        if !self.stream_order.contains(&stream_id) {
+            self.stream_order.push(stream_id);
+        }
+        self.streams.insert(
+            stream_id,
+            StreamEntry {
+                slot: paint::StreamSlot {
+                    stream_id,
+                    target_node,
+                    rect,
+                    clip: None,
+                    frame_w: 0,
+                    frame_h: 0,
+                    has_frame: false,
+                },
+                bitmap: None,
+            },
+        );
+    }
+
+    /// Updates a stream node's rectangle in logical cell units.
+    #[wasm_bindgen]
+    pub fn update_stream_rect(&mut self, stream_id: u32, x: f32, y: f32, w: f32, h: f32) {
+        let rect = StreamRect::new(x, y, w, h);
+        if !rect.is_valid() {
+            return;
+        }
+        if let Some(entry) = self.streams.get_mut(&stream_id) {
+            entry.slot.rect = rect;
+        }
+    }
+
+    /// Updates or clears a stream's clip rectangle in logical cell units.
+    #[wasm_bindgen]
+    pub fn set_stream_clip(&mut self, stream_id: u32, has_clip: bool, cx: f32, cy: f32, cw: f32, ch: f32) {
+        let clip = if has_clip {
+            let r = StreamRect::new(cx, cy, cw, ch);
+            if !r.is_valid() {
+                return;
+            }
+            Some(r)
+        } else {
+            None
+        };
+        if let Some(entry) = self.streams.get_mut(&stream_id) {
+            entry.slot.clip = clip;
+        }
+    }
+
+    /// Stores the latest decoded `ImageBitmap` for `stream_id`, closing any previous bitmap.
+    #[wasm_bindgen]
+    pub fn set_stream_frame(&mut self, stream_id: u32, bitmap: ImageBitmap) {
+        let Some(entry) = self.streams.get_mut(&stream_id) else {
+            bitmap.close();
+            return;
+        };
+        if let Some(old) = entry.bitmap.replace(bitmap) {
+            old.close();
+        }
+        if let Some(ref bmp) = entry.bitmap {
+            entry.slot.frame_w = bmp.width();
+            entry.slot.frame_h = bmp.height();
+            entry.slot.has_frame = true;
+        }
+    }
+
+    /// Closes a stream and releases its `ImageBitmap` immediately.
+    #[wasm_bindgen]
+    pub fn close_stream(&mut self, stream_id: u32) {
+        if let Some(old) = self.streams.remove(&stream_id) {
+            if let Some(bmp) = old.bitmap {
+                bmp.close();
+            }
+        }
+        self.stream_order.retain(|&id| id != stream_id);
+    }
+
+    /// Closes all active streams (e.g. on WebSocket reconnect).
+    #[wasm_bindgen]
+    pub fn clear_streams(&mut self) {
+        for (_, entry) in self.streams.drain() {
+            if let Some(bmp) = entry.bitmap {
+                bmp.close();
+            }
+        }
+        self.stream_order.clear();
+    }
+
+    /// Repaints the active GUI display list (including streams in exact z-order), or paints
+    /// active stream rects onto the cell canvas when in cell mode.
+    #[wasm_bindgen]
+    pub fn repaint_streams(&mut self) {
+        if let Some(list) = self.last_list.clone() {
+            self.paint_list(&list);
+        } else {
+            self.paint_cell_streams();
+        }
     }
 
     /// Resets the canvas sizing and fills background color.
@@ -197,6 +331,17 @@ impl WebTerminal {
     }
 }
 
+impl Drop for WebTerminal {
+    fn drop(&mut self) {
+        for (_, entry) in self.streams.drain() {
+            if let Some(bmp) = entry.bitmap {
+                bmp.close();
+            }
+        }
+        self.stream_order.clear();
+    }
+}
+
 /// Replays planner segments onto a fresh canvas path.
 fn trace_path(ctx: &web_sys::CanvasRenderingContext2d, path: &[paint::Seg]) {
     ctx.begin_path();
@@ -215,17 +360,16 @@ fn trace_path(ctx: &web_sys::CanvasRenderingContext2d, path: &[paint::Seg]) {
 }
 
 impl WebTerminal {
-    /// Paints a decoded display list (shared by the wire path and the local mode).
-    pub(crate) fn paint_list(&mut self, list: &oxiterm_renderer::render::display_list::DisplayList) {
-        let m = paint::Metrics {
-            cw: self.char_width,
-            ch: self.char_height,
-            dpr: self.dpr,
-            base_font: self.base_font.clone(),
-        };
-        let ops = paint::plan(list, &m);
+    fn stream_slots(&self) -> Vec<paint::StreamSlot> {
+        self.stream_order
+            .iter()
+            .filter_map(|id| self.streams.get(id).map(|e| e.slot.clone()))
+            .collect()
+    }
+
+    fn execute_paint_ops(&self, ops: &[paint::PaintOp]) {
         self.ctx.set_text_baseline("top");
-        for op in &ops {
+        for op in ops {
             match op {
                 paint::PaintOp::Fill { x, y, w, h, color } => {
                     self.ctx.set_fill_style_str(color);
@@ -258,6 +402,13 @@ impl WebTerminal {
                     let _ = self.ctx.fill_text(text, *x, *y);
                     self.ctx.set_text_baseline("top");
                 }
+                paint::PaintOp::StreamFrame { stream_id, x, y, w, h } => {
+                    if let Some(bmp) = self.streams.get(stream_id).and_then(|e| e.bitmap.as_ref()) {
+                        let _ = self
+                            .ctx
+                            .draw_image_with_image_bitmap_and_dw_and_dh(bmp, *x, *y, *w, *h);
+                    }
+                }
                 paint::PaintOp::Save => self.ctx.save(),
                 paint::PaintOp::ClipRect { x, y, w, h } => {
                     self.ctx.begin_path();
@@ -268,6 +419,35 @@ impl WebTerminal {
             }
         }
         self.ctx.set_font(&self.base_font);
+    }
+
+    fn paint_cell_streams(&self) {
+        if self.streams.is_empty() {
+            return;
+        }
+        let m = paint::Metrics {
+            cw: self.char_width,
+            ch: self.char_height,
+            dpr: self.dpr,
+            base_font: self.base_font.clone(),
+        };
+        let slots = self.stream_slots();
+        let ops = paint::plan_cell_streams(&m, &slots);
+        self.execute_paint_ops(&ops);
+    }
+
+    /// Paints a decoded display list (shared by the wire path and the local mode).
+    pub(crate) fn paint_list(&mut self, list: &oxiterm_renderer::render::display_list::DisplayList) {
+        self.last_list = Some(list.clone());
+        let m = paint::Metrics {
+            cw: self.char_width,
+            ch: self.char_height,
+            dpr: self.dpr,
+            base_font: self.base_font.clone(),
+        };
+        let slots = self.stream_slots();
+        let ops = paint::plan_with_streams(list, &m, &slots);
+        self.execute_paint_ops(&ops);
     }
 
     fn draw_cell(&self, col: u16, row: u16, ch: char, width_cells: u16) {

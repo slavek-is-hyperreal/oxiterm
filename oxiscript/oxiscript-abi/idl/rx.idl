@@ -1,0 +1,20 @@
+// Stage 8.4 (isolates and channels): the receiving end of one channel (spec async-spec.md 10, 13.4).
+// `Done` value: the length of the item (then fetch it with `recv_take`), or -1 at the end of the stream
+// (status 0). Status codes `>= 16`: 16 Truncated (the sender closed before the declared stream length),
+// 17 NotReady (`take` of an op without an item), 18 Limit, 19 Closed (the sending isolate stopped
+// without closing its end: trap, limit or cancel; items sent before were delivered), 20 End (`recv_take`
+// of a receive that ended the stream: there is no item).
+//
+// `recv` is written with the `async fn` sugar (A4): `await rx.recv_async()` is `Result<bytes, i32>`; the
+// end of the stream is `Err(20)`, a failed sender `Err(19)`. The expansion is `recv_begin`, `recv_take`
+// and `op_cancel`; `take` is the older name of `recv_take` that hand-written fixtures use (it answers
+// `NotReady` where `recv_take` answers 20 after the end of the stream).
+interface Rx "host:rx" @1 {
+  handle Op;
+  callback Done(op: Op, status: i32, value: i32);
+
+  async fn recv() -> result<bytes>;
+  // The item of a completed receive (copied into this isolate's memory, once).
+  fn take(op: Op) -> result<bytes>;
+  fn op_cancel(op: Op) -> result<void>;
+}

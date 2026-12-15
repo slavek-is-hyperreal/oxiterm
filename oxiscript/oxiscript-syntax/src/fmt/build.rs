@@ -940,12 +940,17 @@ impl<'a> Builder<'a> {
                 }
                 group(concat(vec![first, concat(rest)]))
             }
-            TypeExprKind::Fn { params, ret } => {
+            TypeExprKind::Fn { params, ret, is_async } => {
                 let ps: Vec<Doc> = params
                     .iter()
                     .map(|p| concat(vec![t(&p.name.name), t(": "), self.ty(&p.ty)]))
                     .collect();
-                concat(vec![t("("), join(|| t(", "), ps), t(") => "), self.ty(ret)])
+                concat(vec![
+                    t(if *is_async { "async (" } else { "(" }),
+                    join(|| t(", "), ps),
+                    t(") => "),
+                    self.ty(ret),
+                ])
             }
             TypeExprKind::Lit(l) => t(&self.lit_text(l)),
             TypeExprKind::Object(fs) => {
@@ -1244,8 +1249,38 @@ impl<'a> Builder<'a> {
                 concat(vec![t(&label.name), t(": "), self.stmt(body)])
             }
             StmtKind::Item(it) => self.item(it),
+            StmtKind::Defer(b) => concat(vec![t("defer "), self.block(b)]),
+            StmtKind::Select(sel) => self.select_stmt(sel, s.span.hi),
             StmtKind::Empty => t(";"),
         }
+    }
+
+    fn select_stmt(&mut self, sel: &SelectStmt, end: u32) -> Doc {
+        let spans: Vec<(u32, u32)> = sel.arms.iter().map(|a| (a.span.lo, a.span.hi)).collect();
+        let close = end.saturating_sub(1);
+        let body = self.braced_seq(&spans, close, &mut |b, i| b.select_arm(&sel.arms[i]));
+        concat(vec![t("select "), body])
+    }
+
+    fn select_arm(&mut self, a: &SelectArm) -> Doc {
+        let aw = self.expr(&a.awaited);
+        let mut v = vec![
+            t("case "),
+            self.pattern(&a.binding),
+            t(" = await "),
+            aw,
+            t(":"),
+        ];
+        if a.body.len() == 1 && matches!(a.body[0].kind, StmtKind::Block(_)) && a.body[0].attrs.is_empty() {
+            v.push(t(" "));
+            v.push(self.stmt(&a.body[0]));
+        } else if !a.body.is_empty() {
+            let spans: Vec<(u32, u32)> = a.body.iter().map(|s| (s.span.lo, s.span.hi)).collect();
+            self.pending_docs = a.body.iter().map(stmt_doc_len).collect();
+            let body = self.seq(&spans, &mut |b, i| b.stmt(&a.body[i]), 0);
+            v.push(indent(concat(vec![nl(), body])));
+        }
+        concat(v)
     }
 
     fn switch_stmt(&mut self, sw: &SwitchStmt, end: u32) -> Doc {
@@ -1596,9 +1631,15 @@ impl<'a> Builder<'a> {
                 ])
             }
             ExprKind::Cond { .. } => self.cond_chain(e),
+            ExprKind::Await(x) => concat(vec![t("await "), self.expr(x)]),
+            ExprKind::Isolate(x) => concat(vec![t("isolate "), self.expr(x)]),
             ExprKind::Arrow(a) => {
                 let ps = self.params(&a.params);
-                let mut v = vec![ps];
+                let mut v = vec![];
+                if a.is_async {
+                    v.push(t("async "));
+                }
+                v.push(ps);
                 if let Some(r) = &a.ret {
                     v.push(t(": "));
                     v.push(self.ty(r));

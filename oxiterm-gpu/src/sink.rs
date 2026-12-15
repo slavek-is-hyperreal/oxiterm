@@ -1,23 +1,29 @@
-//! Headless `wgpu` `DisplayList` sink (`OxiUI` Phase 5.2).
+//! Headless `wgpu` `DisplayList` sink (`OxiUI` Phase 5.2 + Stage 5.6).
 //!
 //! Renders [`DisplayItem::Fill`], [`DisplayItem::Border`] (single, rounded, double, radius ring,
 //! and glyph fallback), [`DisplayItem::Text`] (both default monospace runs and shaped proportional
-//! runs with clusters/ligatures/bold/italic/underline), [`DisplayItem::CellGrid`], and
-//! [`DisplayItem::PushClip`]/[`DisplayItem::PopClip`] using two GLES 3.0 / WebGL2-compatible
-//! instanced pipelines plus the textured-quad image pipeline of Stage 8.3c (vertex + fragment only;
-//! compute lives in the shared context, not in the sink).
+//! runs with clusters/ligatures/bold/italic/underline), [`DisplayItem::Path`] (tessellated via
+//! `lyon_tessellation` with tiled 4x4 SSAA resolve + premultiplied alpha composite),
+//! [`DisplayItem::CellGrid`], [`DisplayItem::Legacy`] (when bound via [`NodeTexture`]), and
+//! [`DisplayItem::PushClip`]/[`DisplayItem::PopClip`] using GLES 3.0 / WebGL2-compatible
+//! vertex + fragment pipelines (no storage buffers; compute lives in the shared context).
 //!
-//! `DisplayItem::Path` and `DisplayItem::Legacy` are ignored in Stage 5.2 (`Path` arrives in 5.6).
+//! Glyphs whose scaled pixel size exceeds [`crate::atlas::MAX_GLYPH_PX`] (512 px) are skipped and
+//! counted in [`FrameStats::dropped_oversized_glyphs`] (documented accepted limit, 5.2 B-09,
+//! matching `oxiterm-fb`).
 
+use std::collections::HashMap;
+use std::num::NonZeroU64;
 use std::ops::Range;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
+use oxiterm_proto::dom::NodeId;
 use oxiterm_proto::style::{AnsiColor, BorderChars};
 use oxiterm_renderer::font::{CELL_H_PX, CELL_W_PX};
 use oxiterm_renderer::render::display_list::{
-    DisplayItem, DisplayList, Glyph, GridCell, Modifiers, PointF, RectF, ShapedRun, FACE_MONO,
-    FACE_SANS,
+    DisplayItem, DisplayList, Glyph, GridCell, Modifiers, PathCmd, PointF, RectF, ShapedRun,
+    FACE_MONO, FACE_SANS,
 };
 use oxiterm_renderer::render::unicode::UnicodeWidthCache;
 
@@ -25,7 +31,13 @@ use crate::atlas::{self, AtlasEntry, AtlasLookup, GlyphAtlas, MAX_CLUSTER_CHARS,
 use crate::color::{self, Rgb, DEFAULT_BG};
 use crate::context::{GpuContext, GpuError};
 use crate::image::{self, FrameImage};
-use crate::texture::{GpuTextureRegistry, ImagePipeline, TextureDraw};
+use crate::path::{
+    self, PathSkip, PathTessellator, PathVertex, MAX_PATH_INDICES_PER_ITEM,
+    MAX_PATH_INDICES_PER_PASS, MAX_PATH_VERTICES_PER_PASS,
+};
+use crate::texture::{
+    GpuTextureRegistry, ImagePipeline, NodeTexture, TextureDraw, MAX_TEXTURE_DRAWS,
+};
 
 /// Target format for headless rendering. Straight sRGB byte values (`Rgba8Unorm`, not `*Srgb`) so
 /// alpha blending matches `oxiterm-fb` and `Canvas2D` (`fg * a + bg * (1 - a)` in sRGB space).
@@ -63,6 +75,12 @@ const MAX_INSTANCES_PER_PASS: usize = 8_192;
 const MIN_RETAINED_CAP: usize = 1024;
 /// Number of consecutive low-usage frames (< 1/4 capacity) before shrinking oversized buffers.
 const SHRINK_AFTER_LOW_FRAMES: u32 = 4;
+/// Subpixel supersampling multiplier per axis for `DisplayItem::Path` scratch tiles (`4x4` grid).
+const PATH_SSAA: u32 = 4;
+/// Maximum logical destination width/height per `Path` scratch tile (`256 * 4 = 1024` px).
+const PATH_MAX_TILE_PX: u32 = 256;
+/// Upper bound on SSAA path tiles rasterized per frame before falling back to direct 1x draws.
+const MAX_SSAA_TILES_PER_FRAME: usize = 64;
 
 fn fin(v: &[f32]) -> bool {
     v.iter().all(|x| x.is_finite())
@@ -96,6 +114,13 @@ struct GlobalsUniform {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+struct PathTileUniform {
+    origin_size: [f32; 4],
+    params: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
 struct SdfInstance {
     rect: [f32; 4],
     color: [f32; 4],
@@ -114,12 +139,15 @@ struct GlyphInstance {
 enum BatchKind {
     Sdf,
     Glyph,
+    Path,
+    Image,
 }
 
 #[derive(Debug, Clone)]
 struct DrawBatch {
     kind: BatchKind,
     scissor: [u32; 4],
+    bounds: [u32; 4],
     range: Range<u32>,
 }
 
@@ -273,16 +301,70 @@ impl OffscreenTarget {
     }
 }
 
+/// Reusable tiled 4x4 supersampled offscreen target for anti-aliased `Path` rendering.
+struct PathScratchTarget {
+    width: u32,
+    height: u32,
+    resolve_texture: wgpu::Texture,
+    resolve_view: wgpu::TextureView,
+    composite_bg: wgpu::BindGroup,
+}
+
+impl PathScratchTarget {
+    fn new(
+        device: &wgpu::Device,
+        composite_bgl: &wgpu::BindGroupLayout,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) -> Self {
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        let resolve_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("oxiterm-gpu-path-ssaa"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let resolve_view = resolve_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let composite_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oxiterm-gpu-path-composite-bg"),
+            layout: composite_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&resolve_view),
+            }],
+        });
+
+        Self { width, height, resolve_texture, resolve_view, composite_bg }
+    }
+
+    fn destroy(self) {
+        self.resolve_texture.destroy();
+    }
+}
+
 /// Statistics from the most recent frame rendered by [`GpuSink`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FrameStats {
     pub sdf_instances: usize,
     pub glyph_instances: usize,
+    pub path_vertices: usize,
+    pub path_indices: usize,
+    pub image_draws: usize,
     pub draw_batches: usize,
     pub passes: usize,
     /// Number of glyphs/runs dropped because their scaled pixel size exceeded [`crate::atlas::MAX_GLYPH_PX`] (512 px).
     pub dropped_oversized_glyphs: usize,
+    /// Number of `Path` items dropped because they exceeded [`crate::path::MAX_PATH_CMDS`] or tessellation limits.
+    pub dropped_oversized_paths: usize,
 }
+
+type NodeTextureMap = HashMap<NodeId, (wgpu::TextureView, u32, u32)>;
 
 /// Headless GPU `DisplayList` sink backed by `wgpu`.
 ///
@@ -298,28 +380,93 @@ pub struct GpuSink {
 
     sdf_pipeline: wgpu::RenderPipeline,
     glyph_pipeline: wgpu::RenderPipeline,
+    path_pipeline: wgpu::RenderPipeline,
+    path_tile_bgl: wgpu::BindGroupLayout,
+    path_tile_stride: usize,
+    path_tile_max_dim: u32,
+    path_tile_buf: Option<(wgpu::Buffer, usize, wgpu::BindGroup)>,
+    composite_pipeline: wgpu::RenderPipeline,
+    composite_bgl: wgpu::BindGroupLayout,
     image_pipeline: ImagePipeline,
     globals_buffer: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
     atlas_bind_group_layout: wgpu::BindGroupLayout,
     atlas: GlyphAtlas,
+    tessellator: PathTessellator,
 
     max_sdf_per_pass: usize,
     max_glyph_per_pass: usize,
+    max_path_vertices_per_pass: usize,
+    max_path_indices_per_pass: usize,
     sdf_buf: Option<(wgpu::Buffer, usize)>,
     glyph_buf: Option<(wgpu::Buffer, usize)>,
+    path_vbuf: Option<(wgpu::Buffer, usize)>,
+    path_ibuf: Option<(wgpu::Buffer, usize)>,
     offscreen: Option<OffscreenTarget>,
+    path_msaa: Option<PathScratchTarget>,
 
     sdf_instances: Vec<SdfInstance>,
     glyph_instances: Vec<GlyphInstance>,
+    path_vertices: Vec<PathVertex>,
+    path_indices: Vec<u32>,
+    image_groups: Vec<wgpu::BindGroup>,
     batches: Vec<DrawBatch>,
     frame_peak_sdf: usize,
     frame_peak_glyph: usize,
+    frame_peak_path_verts: usize,
+    frame_peak_path_idx: usize,
     frame_peak_batches: usize,
     sdf_low_frames: u32,
     glyph_low_frames: u32,
+    path_low_frames: u32,
+    /// Frame-wide wall-clock budget for path tessellation (BA-56-02).
+    path_frame_deadline: std::time::Instant,
     batches_low_frames: u32,
     last_stats: FrameStats,
+}
+
+type TileSlot = ([u32; 4], u32);
+type PathRunPlan = (usize, Vec<TileSlot>);
+
+struct SinkPipelines {
+    globals_buffer: wgpu::Buffer,
+    globals_bind_group: wgpu::BindGroup,
+    atlas_bind_group_layout: wgpu::BindGroupLayout,
+    path_tile_bgl: wgpu::BindGroupLayout,
+    sdf_pipeline: wgpu::RenderPipeline,
+    glyph_pipeline: wgpu::RenderPipeline,
+    path_pipeline: wgpu::RenderPipeline,
+    composite_bgl: wgpu::BindGroupLayout,
+    composite_pipeline: wgpu::RenderPipeline,
+    image_pipeline: ImagePipeline,
+    atlas: GlyphAtlas,
+}
+
+fn build_sink_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) -> SinkPipelines {
+    let (globals_buffer, globals_bgl, globals_bind_group) = create_globals_resources(device);
+    let atlas_bind_group_layout = create_atlas_bind_group_layout(device);
+    let path_tile_bgl = create_path_tile_bgl(device);
+    let sdf_pipeline = create_sdf_pipeline(device, &globals_bgl, format);
+    let glyph_pipeline =
+        create_glyph_pipeline(device, &globals_bgl, &atlas_bind_group_layout, format);
+    let path_pipeline = create_path_pipeline(device, &path_tile_bgl, format);
+    let (composite_bgl, composite_pipeline) =
+        create_composite_pipeline(device, &path_tile_bgl, format);
+    let image_pipeline = ImagePipeline::new(device, format);
+    let atlas = GlyphAtlas::new(device, &atlas_bind_group_layout);
+    SinkPipelines {
+        globals_buffer,
+        globals_bind_group,
+        atlas_bind_group_layout,
+        path_tile_bgl,
+        sdf_pipeline,
+        glyph_pipeline,
+        path_pipeline,
+        composite_bgl,
+        composite_pipeline,
+        image_pipeline,
+        atlas,
+    }
 }
 
 impl GpuSink {
@@ -351,37 +498,18 @@ impl GpuSink {
             .clamp(1, MAX_INSTANCES_PER_PASS);
         let max_glyph_per_pass = ((max_buf / std::mem::size_of::<GlyphInstance>() as u64) as usize)
             .clamp(1, MAX_INSTANCES_PER_PASS);
+        let max_path_vertices_per_pass =
+            ((max_buf / std::mem::size_of::<PathVertex>() as u64) as usize)
+                .clamp(1, MAX_PATH_VERTICES_PER_PASS);
+        let max_path_indices_per_pass = ((max_buf / std::mem::size_of::<u32>() as u64) as usize)
+            .clamp(1, MAX_PATH_INDICES_PER_PASS);
 
-        let (
-            (
-                globals_buffer,
-                globals_bind_group,
-                atlas_bind_group_layout,
-                sdf_pipeline,
-                glyph_pipeline,
-                image_pipeline,
-                atlas,
-            ),
-            init_error,
-        ) = ctx.capture_error_scopes(|| {
-            let (globals_buffer, globals_bgl, globals_bind_group) =
-                create_globals_resources(device);
-            let atlas_bind_group_layout = create_atlas_bind_group_layout(device);
-            let sdf_pipeline = create_sdf_pipeline(device, &globals_bgl, format);
-            let glyph_pipeline =
-                create_glyph_pipeline(device, &globals_bgl, &atlas_bind_group_layout, format);
-            let image_pipeline = ImagePipeline::new(device, format);
-            let atlas = GlyphAtlas::new(device, &atlas_bind_group_layout);
-            (
-                globals_buffer,
-                globals_bind_group,
-                atlas_bind_group_layout,
-                sdf_pipeline,
-                glyph_pipeline,
-                image_pipeline,
-                atlas,
-            )
-        });
+        let align = device.limits().min_uniform_buffer_offset_alignment.max(1) as usize;
+        let path_tile_stride = std::mem::size_of::<PathTileUniform>().next_multiple_of(align);
+        let path_tile_max_dim =
+            (device.limits().max_texture_dimension_2d / PATH_SSAA).clamp(1, PATH_MAX_TILE_PX);
+
+        let (res, init_error) = ctx.capture_error_scopes(|| build_sink_pipelines(device, format));
 
         let init_error = init_error.or_else(|| {
             bad_format.then(|| {
@@ -397,26 +525,46 @@ impl GpuSink {
             cw,
             ch,
             init_error,
-            sdf_pipeline,
-            glyph_pipeline,
-            image_pipeline,
-            globals_buffer,
-            globals_bind_group,
-            atlas_bind_group_layout,
-            atlas,
+            sdf_pipeline: res.sdf_pipeline,
+            glyph_pipeline: res.glyph_pipeline,
+            path_pipeline: res.path_pipeline,
+            path_tile_bgl: res.path_tile_bgl,
+            path_tile_stride,
+            path_tile_max_dim,
+            path_tile_buf: None,
+            composite_pipeline: res.composite_pipeline,
+            composite_bgl: res.composite_bgl,
+            image_pipeline: res.image_pipeline,
+            globals_buffer: res.globals_buffer,
+            globals_bind_group: res.globals_bind_group,
+            atlas_bind_group_layout: res.atlas_bind_group_layout,
+            atlas: res.atlas,
+            tessellator: PathTessellator::new(),
             max_sdf_per_pass,
             max_glyph_per_pass,
+            max_path_vertices_per_pass,
+            max_path_indices_per_pass,
             sdf_buf: None,
             glyph_buf: None,
+            path_vbuf: None,
+            path_ibuf: None,
             offscreen: None,
+            path_msaa: None,
             sdf_instances: Vec::new(),
             glyph_instances: Vec::new(),
+            path_vertices: Vec::new(),
+            path_indices: Vec::new(),
+            image_groups: Vec::new(),
             batches: Vec::new(),
             frame_peak_sdf: 0,
             frame_peak_glyph: 0,
+            frame_peak_path_verts: 0,
+            frame_peak_path_idx: 0,
             frame_peak_batches: 0,
             sdf_low_frames: 0,
             glyph_low_frames: 0,
+            path_low_frames: 0,
+            path_frame_deadline: std::time::Instant::now(),
             batches_low_frames: 0,
             last_stats: FrameStats::default(),
         }
@@ -534,11 +682,105 @@ impl GpuSink {
         readback_res
     }
 
-    /// Renders `list` directly into a caller-provided `Rgba8Unorm` texture view (e.g. for future
-    /// window swapchains or offscreen composition without CPU readback).
+    /// Renders `list` directly into a caller-provided `Rgba8Unorm` / `Bgra8Unorm` texture view
+    /// (e.g. for window swapchains or offscreen composition without CPU readback).
     pub fn render_into_view(
         &mut self,
         list: &DisplayList,
+        view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+    ) -> Result<(), GpuError> {
+        self.render_into_view_internal(list, None, view, width, height)
+    }
+
+    /// Renders `list` at `cols` x `rows` cells with [`NodeTexture`] bindings for
+    /// [`DisplayItem::Legacy`] nodes, returning a read-back RGBA8 [`FrameImage`].
+    ///
+    /// Bound images and video frames are drawn at their exact `DisplayList` z-order position and
+    /// clipped by the active [`DisplayItem::PushClip`] / [`DisplayItem::PopClip`] scissor stack,
+    /// so higher `z-index` windows emitted later in the list occlude media cleanly.
+    pub fn render_cells_with_node_textures(
+        &mut self,
+        list: &DisplayList,
+        registry: &GpuTextureRegistry,
+        bindings: &[NodeTexture],
+        cols: u32,
+        rows: u32,
+    ) -> Result<FrameImage, GpuError> {
+        let (w, h) = self.pixel_size(cols, rows);
+        self.render_with_node_textures(list, registry, bindings, w, h)
+    }
+
+    /// Renders `list` into a `width` x `height` pixel RGBA8 [`FrameImage`], resolving
+    /// [`DisplayItem::Legacy`] nodes against `bindings` in `registry`.
+    pub fn render_with_node_textures(
+        &mut self,
+        list: &DisplayList,
+        registry: &GpuTextureRegistry,
+        bindings: &[NodeTexture],
+        width: u32,
+        height: u32,
+    ) -> Result<FrameImage, GpuError> {
+        self.check_ready()?;
+        let resolved = self.resolve_node_textures(registry, bindings)?;
+        self.ensure_offscreen(width, height)?;
+        let target = self.offscreen.take().expect("offscreen target just ensured");
+        let render_res =
+            self.render_into_view_internal(list, Some(&resolved), &target.view, width, height);
+        if let Err(err) = render_res {
+            self.offscreen = Some(target);
+            return Err(err);
+        }
+
+        let readback_res = self.readback_target(&target);
+        self.offscreen = Some(target);
+        readback_res
+    }
+
+    /// Renders `list` with [`NodeTexture`] bindings directly into a caller-provided texture view.
+    pub fn render_into_view_with_node_textures(
+        &mut self,
+        list: &DisplayList,
+        registry: &GpuTextureRegistry,
+        bindings: &[NodeTexture],
+        view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+    ) -> Result<(), GpuError> {
+        self.check_ready()?;
+        let resolved = self.resolve_node_textures(registry, bindings)?;
+        self.render_into_view_internal(list, Some(&resolved), view, width, height)
+    }
+
+    fn resolve_node_textures(
+        &self,
+        registry: &GpuTextureRegistry,
+        bindings: &[NodeTexture],
+    ) -> Result<NodeTextureMap, GpuError> {
+        if !Arc::ptr_eq(registry.context(), &self.ctx) {
+            return Err(GpuError::InvalidTarget(
+                "texture registry belongs to a different GpuContext".into(),
+            ));
+        }
+        if bindings.len() > MAX_TEXTURE_DRAWS {
+            return Err(GpuError::LimitExceeded(format!(
+                "{} node texture bindings (limit {MAX_TEXTURE_DRAWS})",
+                bindings.len()
+            )));
+        }
+        let mut map = HashMap::with_capacity(bindings.len());
+        for b in bindings {
+            let (view, tw, th) = registry.snapshot_view(b.id)?;
+            map.insert(b.node, (view, tw, th));
+        }
+        Ok(map)
+    }
+
+    fn render_into_view_internal(
+        &mut self,
+        list: &DisplayList,
+        node_textures: Option<&NodeTextureMap>,
         view: &wgpu::TextureView,
         width: u32,
         height: u32,
@@ -566,11 +808,17 @@ impl GpuSink {
 
             self.sdf_instances.clear();
             self.glyph_instances.clear();
+            self.path_vertices.clear();
+            self.path_indices.clear();
+            self.image_groups.clear();
             self.batches.clear();
             self.frame_peak_sdf = 0;
             self.frame_peak_glyph = 0;
+            self.frame_peak_path_verts = 0;
+            self.frame_peak_path_idx = 0;
             self.frame_peak_batches = 0;
             self.last_stats = FrameStats::default();
+            self.path_frame_deadline = std::time::Instant::now() + path::PATH_FRAME_BUDGET;
             let dropped_before = self.atlas.dropped_oversized_glyphs();
 
             let mut frame = FrameTarget {
@@ -581,10 +829,10 @@ impl GpuSink {
                 cleared: false,
             };
 
-            self.paint_items(list, &mut frame);
+            self.paint_items(list, node_textures, &mut frame);
 
             // Always execute at least one pass so the background clear happens even for empty lists.
-            self.flush_pass(frame.view, !frame.cleared, false);
+            self.flush_pass(frame.view, frame.width, frame.height, !frame.cleared, false);
             self.last_stats.dropped_oversized_glyphs =
                 (self.atlas.dropped_oversized_glyphs().saturating_sub(dropped_before)) as usize;
             self.maybe_shrink_buffers();
@@ -607,7 +855,12 @@ impl GpuSink {
     ) -> Result<(), GpuError> {
         self.check_ready()?;
         let max_dim = self.ctx.device().limits().max_texture_dimension_2d.min(image::MAX_DIM);
-        if width == 0 || height == 0 || width > max_dim || height > max_dim {
+        if width == 0
+            || height == 0
+            || width > max_dim
+            || height > max_dim
+            || !image::size_ok(width, height)
+        {
             return Err(GpuError::InvalidSurfaceSize { width, height, max_dim });
         }
         validate_target_view(view, width, height, self.format)?;
@@ -713,7 +966,7 @@ impl GpuSink {
             drop(mapped);
             drop(unmap_guard);
             if self.format == wgpu::TextureFormat::Bgra8Unorm {
-                for px in rgba.chunks_exact_mut(4) {
+                for px in rgba.as_chunks_mut::<4>().0 {
                     px.swap(0, 2);
                 }
             }
@@ -722,20 +975,87 @@ impl GpuSink {
         })
     }
 
-    fn flush_pass(&mut self, view: &wgpu::TextureView, clear: bool, wait_to_reclaim: bool) {
+    fn ensure_path_target(&mut self, width: u32, height: u32) {
+        if let Some(target) = &self.path_msaa {
+            if target.width == width && target.height == height {
+                return;
+            }
+        }
+        let target = PathScratchTarget::new(
+            self.ctx.device(),
+            &self.composite_bgl,
+            width,
+            height,
+            self.format,
+        );
+        if let Some(old) = self.path_msaa.replace(target) {
+            old.destroy();
+        }
+    }
+
+    fn ensure_path_tile_buf(&mut self, slots: usize) {
+        if let Some((_, cap, _)) = &self.path_tile_buf {
+            if *cap >= slots {
+                return;
+            }
+        }
         let device = self.ctx.device();
-        let queue = self.ctx.queue();
+        let stride = self.path_tile_stride;
+        let max_cap = ((device.limits().max_buffer_size / stride as u64) as usize).max(1);
+        let cap = slots.next_power_of_two().max(16).min(max_cap);
+        let size = (cap * stride) as u64;
+        if let Some((old, _, _)) = self.path_tile_buf.take() {
+            old.destroy();
+        }
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oxiterm-gpu-path-tiles"),
+            size,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let uniform_size =
+            NonZeroU64::new(std::mem::size_of::<PathTileUniform>() as u64).expect("non-zero");
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oxiterm-gpu-path-tiles-bg"),
+            layout: &self.path_tile_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &buf,
+                    offset: 0,
+                    size: Some(uniform_size),
+                }),
+            }],
+        });
+        self.path_tile_buf = Some((buf, cap, bg));
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn flush_pass(
+        &mut self,
+        view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        clear: bool,
+        wait_to_reclaim: bool,
+    ) {
+        let ctx = Arc::clone(&self.ctx);
+        let device = ctx.device();
+        let queue = ctx.queue();
 
         self.frame_peak_sdf = self.frame_peak_sdf.max(self.sdf_instances.len());
         self.frame_peak_glyph = self.frame_peak_glyph.max(self.glyph_instances.len());
+        self.frame_peak_path_verts = self.frame_peak_path_verts.max(self.path_vertices.len());
+        self.frame_peak_path_idx = self.frame_peak_path_idx.max(self.path_indices.len());
         self.frame_peak_batches = self.frame_peak_batches.max(self.batches.len());
 
         if !self.sdf_instances.is_empty() {
-            ensure_instance_buffer(
+            ensure_gpu_buffer(
                 device,
                 &mut self.sdf_buf,
                 self.sdf_instances.len(),
                 std::mem::size_of::<SdfInstance>(),
+                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 "oxiterm-gpu-sdf-instances",
             );
             let (buf, _) = self.sdf_buf.as_ref().expect("sdf buffer ensured");
@@ -743,79 +1063,361 @@ impl GpuSink {
         }
 
         if !self.glyph_instances.is_empty() {
-            ensure_instance_buffer(
+            ensure_gpu_buffer(
                 device,
                 &mut self.glyph_buf,
                 self.glyph_instances.len(),
                 std::mem::size_of::<GlyphInstance>(),
+                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 "oxiterm-gpu-glyph-instances",
             );
             let (buf, _) = self.glyph_buf.as_ref().expect("glyph buffer ensured");
             queue.write_buffer(buf, 0, bytemuck::cast_slice(&self.glyph_instances));
         }
 
-        let load_op = if clear {
-            wgpu::LoadOp::Clear(wgpu::Color {
-                r: f64::from(DEFAULT_BG[0]) / 255.0,
-                g: f64::from(DEFAULT_BG[1]) / 255.0,
-                b: f64::from(DEFAULT_BG[2]) / 255.0,
-                a: 1.0,
-            })
-        } else {
-            wgpu::LoadOp::Load
+        if !self.path_vertices.is_empty() && !self.path_indices.is_empty() {
+            ensure_gpu_buffer(
+                device,
+                &mut self.path_vbuf,
+                self.path_vertices.len(),
+                std::mem::size_of::<PathVertex>(),
+                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                "oxiterm-gpu-path-vertices",
+            );
+            let (vbuf, _) = self.path_vbuf.as_ref().expect("path vertex buffer ensured");
+            queue.write_buffer(vbuf, 0, bytemuck::cast_slice(&self.path_vertices));
+
+            ensure_gpu_buffer(
+                device,
+                &mut self.path_ibuf,
+                self.path_indices.len(),
+                std::mem::size_of::<u32>(),
+                wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                "oxiterm-gpu-path-indices",
+            );
+            let (ibuf, _) = self.path_ibuf.as_ref().expect("path index buffer ensured");
+            queue.write_buffer(ibuf, 0, bytemuck::cast_slice(&self.path_indices));
+        }
+
+        let has_paths = self.batches.iter().any(|b| b.kind == BatchKind::Path && !b.range.is_empty());
+        let mut run_tiles: Vec<PathRunPlan> = Vec::new();
+        let mut tile_uniforms: Vec<PathTileUniform> = Vec::new();
+        let mut total_ssaa_tiles = 0usize;
+
+        if has_paths {
+            let tile_max = self.path_tile_max_dim;
+            let mut scan = 0usize;
+            while scan < self.batches.len() {
+                if self.batches[scan].kind != BatchKind::Path {
+                    scan += 1;
+                    continue;
+                }
+                let run_end = self.batches[scan..]
+                    .iter()
+                    .position(|b| b.kind != BatchKind::Path)
+                    .map_or(self.batches.len(), |p| scan + p);
+                let mut rx0 = u32::MAX;
+                let mut ry0 = u32::MAX;
+                let mut rx1 = 0u32;
+                let mut ry1 = 0u32;
+                for b in &self.batches[scan..run_end] {
+                    if !b.range.is_empty() && b.bounds[2] > b.bounds[0] && b.bounds[3] > b.bounds[1]
+                    {
+                        rx0 = rx0.min(b.bounds[0]);
+                        ry0 = ry0.min(b.bounds[1]);
+                        rx1 = rx1.max(b.bounds[2]);
+                        ry1 = ry1.max(b.bounds[3]);
+                    }
+                }
+                if rx1 > rx0 && ry1 > ry0 {
+                    let mut tiles = Vec::new();
+                    let mut ty = ry0;
+                    while ty < ry1 {
+                        let th = (ry1 - ty).min(tile_max);
+                        let mut tx = rx0;
+                        while tx < rx1 {
+                            let tw = (rx1 - tx).min(tile_max);
+                            let hits_batch = self.batches[scan..run_end].iter().any(|b| {
+                                !b.range.is_empty()
+                                    && b.bounds[2] > tx
+                                    && b.bounds[0] < tx + tw
+                                    && b.bounds[3] > ty
+                                    && b.bounds[1] < ty + th
+                            });
+                            if hits_batch {
+                                tiles.push(([tx, ty, tw, th], 0u32));
+                            }
+                            tx += tw;
+                        }
+                        ty += th;
+                    }
+                    total_ssaa_tiles += tiles.len();
+                    run_tiles.push((scan, tiles));
+                }
+                scan = run_end;
+            }
+        }
+
+        let use_ssaa =
+            has_paths && !run_tiles.is_empty() && total_ssaa_tiles <= MAX_SSAA_TILES_PER_FRAME;
+        let mut direct_tile_offset = 0u32;
+
+        if use_ssaa {
+            let mut max_tile_w = 1u32;
+            let mut max_tile_h = 1u32;
+            for (_, tiles) in &run_tiles {
+                for &(t, _) in tiles {
+                    max_tile_w = max_tile_w.max(t[2]);
+                    max_tile_h = max_tile_h.max(t[3]);
+                }
+            }
+            let target_w = max_tile_w.saturating_mul(PATH_SSAA);
+            let target_h = max_tile_h.saturating_mul(PATH_SSAA);
+            self.ensure_path_target(target_w, target_h);
+
+            let stride = self.path_tile_stride as u32;
+            for (_, tiles) in &mut run_tiles {
+                for (t, off) in tiles.iter_mut() {
+                    let slot = tile_uniforms.len() as u32;
+                    tile_uniforms.push(PathTileUniform {
+                        origin_size: [
+                            t[0] as f32,
+                            t[1] as f32,
+                            max_tile_w as f32,
+                            max_tile_h as f32,
+                        ],
+                        params: [PATH_SSAA as f32, 0.0, 0.0, 0.0],
+                    });
+                    *off = slot * stride;
+                }
+            }
+        }
+
+        if has_paths {
+            let slot = tile_uniforms.len() as u32;
+            tile_uniforms.push(PathTileUniform {
+                origin_size: [0.0, 0.0, width as f32, height as f32],
+                params: [1.0, 0.0, 0.0, 0.0],
+            });
+            direct_tile_offset = slot * self.path_tile_stride as u32;
+
+            self.ensure_path_tile_buf(tile_uniforms.len());
+            let mut ubo_bytes = vec![0u8; tile_uniforms.len() * self.path_tile_stride];
+            for (idx, u) in tile_uniforms.iter().enumerate() {
+                let start = idx * self.path_tile_stride;
+                ubo_bytes[start..start + std::mem::size_of::<PathTileUniform>()]
+                    .copy_from_slice(bytemuck::bytes_of(u));
+            }
+            let (tbuf, _, _) = self.path_tile_buf.as_ref().expect("path tile buffer ensured");
+            queue.write_buffer(tbuf, 0, &ubo_bytes);
+        }
+
+        let clear_bg = wgpu::Color {
+            r: f64::from(DEFAULT_BG[0]) / 255.0,
+            g: f64::from(DEFAULT_BG[1]) / 255.0,
+            b: f64::from(DEFAULT_BG[2]) / 255.0,
+            a: 1.0,
         };
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("oxiterm-gpu-render-encoder"),
         });
 
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("oxiterm-gpu-pass"),
+        let mut need_clear = clear;
+        let mut passes_recorded = 0usize;
+        let mut cursor = 0usize;
+        let mut next_run_idx = 0usize;
+
+        if self.batches.is_empty() && need_clear {
+            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("oxiterm-gpu-clear-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: load_op, store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear_bg),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            need_clear = false;
+            passes_recorded += 1;
+        }
 
-            let mut active_kind: Option<BatchKind> = None;
-            let mut active_scissor: Option<[u32; 4]> = None;
+        while cursor < self.batches.len() {
+            let is_path_ssaa_run = use_ssaa
+                && self.batches[cursor].kind == BatchKind::Path
+                && next_run_idx < run_tiles.len()
+                && run_tiles[next_run_idx].0 == cursor;
 
-            for batch in &self.batches {
-                if batch.range.is_empty() {
-                    continue;
-                }
-                if active_kind != Some(batch.kind) {
-                    match batch.kind {
-                        BatchKind::Sdf => {
-                            pass.set_pipeline(&self.sdf_pipeline);
-                            pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                            let (buf, _) = self.sdf_buf.as_ref().expect("sdf buf");
-                            pass.set_vertex_buffer(0, buf.slice(..));
-                        }
-                        BatchKind::Glyph => {
-                            pass.set_pipeline(&self.glyph_pipeline);
-                            pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                            pass.set_bind_group(1, self.atlas.bind_group(), &[]);
-                            let (buf, _) = self.glyph_buf.as_ref().expect("glyph buf");
-                            pass.set_vertex_buffer(0, buf.slice(..));
+            if is_path_ssaa_run {
+                let tiles = &run_tiles[next_run_idx].1;
+                next_run_idx += 1;
+                let path_end = self.batches[cursor..]
+                    .iter()
+                    .position(|b| b.kind != BatchKind::Path)
+                    .map_or(self.batches.len(), |p| cursor + p);
+                let next_end = self.batches[path_end..]
+                    .iter()
+                    .position(|b| b.kind == BatchKind::Path)
+                    .map_or(self.batches.len(), |p| path_end + p);
+
+                let target = self.path_msaa.as_ref().expect("path scratch target ensured");
+                let (_, _, tile_bg) =
+                    self.path_tile_buf.as_ref().expect("path tile buffer ensured");
+                let (vbuf, _) = self.path_vbuf.as_ref().expect("path vbuf");
+                let (ibuf, _) = self.path_ibuf.as_ref().expect("path ibuf");
+
+                for (tile_i, &([tx0, ty0, tw, th], tile_off)) in tiles.iter().enumerate() {
+                    {
+                        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("oxiterm-gpu-path-ssaa-pass"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: &target.resolve_view,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        pass.set_pipeline(&self.path_pipeline);
+                        pass.set_bind_group(0, tile_bg, &[tile_off]);
+                        pass.set_vertex_buffer(0, vbuf.slice(..));
+                        pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                        let mut active_scissor: Option<[u32; 4]> = None;
+                        for batch in &self.batches[cursor..path_end] {
+                            if batch.range.is_empty() {
+                                continue;
+                            }
+                            let [sx, sy, sw, sh] = batch.scissor;
+                            let ix0 = sx.max(batch.bounds[0]).max(tx0);
+                            let iy0 = sy.max(batch.bounds[1]).max(ty0);
+                            let ix1 = sx.saturating_add(sw).min(batch.bounds[2]).min(tx0 + tw);
+                            let iy1 = sy.saturating_add(sh).min(batch.bounds[3]).min(ty0 + th);
+                            if ix1 <= ix0 || iy1 <= iy0 {
+                                continue;
+                            }
+                            let sc = [
+                                (ix0 - tx0) * PATH_SSAA,
+                                (iy0 - ty0) * PATH_SSAA,
+                                (ix1 - ix0) * PATH_SSAA,
+                                (iy1 - iy0) * PATH_SSAA,
+                            ];
+                            if active_scissor != Some(sc) {
+                                pass.set_scissor_rect(sc[0], sc[1], sc[2], sc[3]);
+                                active_scissor = Some(sc);
+                            }
+                            pass.draw_indexed(batch.range.clone(), 0, 0..1);
                         }
                     }
-                    active_kind = Some(batch.kind);
+                    passes_recorded += 1;
+
+                    let load_op = if need_clear {
+                        need_clear = false;
+                        wgpu::LoadOp::Clear(clear_bg)
+                    } else {
+                        wgpu::LoadOp::Load
+                    };
+                    let is_last_tile = tile_i + 1 == tiles.len();
+                    {
+                        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("oxiterm-gpu-pass"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations { load: load_op, store: wgpu::StoreOp::Store },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        pass.set_pipeline(&self.composite_pipeline);
+                        pass.set_bind_group(0, &target.composite_bg, &[]);
+                        pass.set_bind_group(1, tile_bg, &[tile_off]);
+                        pass.set_scissor_rect(tx0, ty0, tw, th);
+                        pass.draw(0..3, 0..1);
+                        if is_last_tile && next_end > path_end {
+                            self.record_direct_batches(
+                                &mut pass,
+                                &self.batches[path_end..next_end],
+                                direct_tile_offset,
+                            );
+                        }
+                    }
+                    passes_recorded += 1;
                 }
-                if active_scissor != Some(batch.scissor) {
-                    let [sx, sy, sw, sh] = batch.scissor;
-                    pass.set_scissor_rect(sx, sy, sw, sh);
-                    active_scissor = Some(batch.scissor);
+                cursor = next_end;
+            } else {
+                let end = if use_ssaa {
+                    self.batches[cursor..]
+                        .iter()
+                        .position(|b| b.kind == BatchKind::Path)
+                        .map_or(self.batches.len(), |p| cursor + p)
+                } else {
+                    self.batches.len()
+                };
+                let load_op = if need_clear {
+                    need_clear = false;
+                    wgpu::LoadOp::Clear(clear_bg)
+                } else {
+                    wgpu::LoadOp::Load
+                };
+                {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("oxiterm-gpu-pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations { load: load_op, store: wgpu::StoreOp::Store },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    self.record_direct_batches(
+                        &mut pass,
+                        &self.batches[cursor..end],
+                        direct_tile_offset,
+                    );
                 }
-                pass.draw(0..6, batch.range.clone());
+                passes_recorded += 1;
+                cursor = end;
             }
+        }
+
+        if need_clear {
+            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("oxiterm-gpu-clear-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear_bg),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            passes_recorded += 1;
         }
 
         let sub_idx = queue.submit(std::iter::once(encoder.finish()));
@@ -826,57 +1428,148 @@ impl GpuSink {
 
         self.last_stats.sdf_instances += self.sdf_instances.len();
         self.last_stats.glyph_instances += self.glyph_instances.len();
+        self.last_stats.path_vertices += self.path_vertices.len();
+        self.last_stats.path_indices += self.path_indices.len();
+        self.last_stats.image_draws += self.image_groups.len();
         self.last_stats.draw_batches += self.batches.len();
-        self.last_stats.passes += 1;
+        self.last_stats.passes += passes_recorded;
 
         self.sdf_instances.clear();
         self.glyph_instances.clear();
+        self.path_vertices.clear();
+        self.path_indices.clear();
+        self.image_groups.clear();
         self.batches.clear();
+    }
+
+    fn record_direct_batches<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        batches: &[DrawBatch],
+        direct_tile_offset: u32,
+    ) {
+        let mut active_kind: Option<BatchKind> = None;
+        let mut active_scissor: Option<[u32; 4]> = None;
+
+        for batch in batches {
+            if batch.range.is_empty() {
+                continue;
+            }
+            if active_kind != Some(batch.kind) {
+                match batch.kind {
+                    BatchKind::Sdf => {
+                        pass.set_pipeline(&self.sdf_pipeline);
+                        pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                        let (buf, _) = self.sdf_buf.as_ref().expect("sdf buf");
+                        pass.set_vertex_buffer(0, buf.slice(..));
+                    }
+                    BatchKind::Glyph => {
+                        pass.set_pipeline(&self.glyph_pipeline);
+                        pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                        pass.set_bind_group(1, self.atlas.bind_group(), &[]);
+                        let (buf, _) = self.glyph_buf.as_ref().expect("glyph buf");
+                        pass.set_vertex_buffer(0, buf.slice(..));
+                    }
+                    BatchKind::Path => {
+                        pass.set_pipeline(&self.path_pipeline);
+                        let (_, _, tile_bg) =
+                            self.path_tile_buf.as_ref().expect("path tile buffer ensured");
+                        pass.set_bind_group(0, tile_bg, &[direct_tile_offset]);
+                        let (vbuf, _) = self.path_vbuf.as_ref().expect("path vbuf");
+                        let (ibuf, _) = self.path_ibuf.as_ref().expect("path ibuf");
+                        pass.set_vertex_buffer(0, vbuf.slice(..));
+                        pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                    }
+                    BatchKind::Image => {
+                        pass.set_pipeline(self.image_pipeline.pipeline());
+                    }
+                }
+                active_kind = Some(batch.kind);
+            }
+            if active_scissor != Some(batch.scissor) {
+                let [sx, sy, sw, sh] = batch.scissor;
+                pass.set_scissor_rect(sx, sy, sw, sh);
+                active_scissor = Some(batch.scissor);
+            }
+            match batch.kind {
+                BatchKind::Sdf | BatchKind::Glyph => pass.draw(0..6, batch.range.clone()),
+                BatchKind::Path => pass.draw_indexed(batch.range.clone(), 0, 0..1),
+                BatchKind::Image => {
+                    for idx in batch.range.clone() {
+                        pass.set_bind_group(0, &self.image_groups[idx as usize], &[]);
+                        pass.draw(0..6, 0..1);
+                    }
+                }
+            }
+        }
     }
 
     fn maybe_shrink_buffers(&mut self) {
         let mut shrunk_gpu = false;
 
-        let sdf_cap =
-            self.sdf_buf.as_ref().map_or(0, |(_, c)| *c).max(self.sdf_instances.capacity());
-        if sdf_cap > MIN_RETAINED_CAP && self.frame_peak_sdf < sdf_cap / 4 {
-            self.sdf_low_frames += 1;
-            if self.sdf_low_frames >= SHRINK_AFTER_LOW_FRAMES {
-                let target = self.frame_peak_sdf.next_power_of_two().max(MIN_RETAINED_CAP);
-                if self.sdf_buf.as_ref().is_some_and(|(_, c)| *c > target) {
-                    if let Some((buf, _)) = self.sdf_buf.take() {
-                        buf.destroy();
-                    }
-                    shrunk_gpu = true;
-                }
-                if self.sdf_instances.capacity() > target {
-                    self.sdf_instances = Vec::with_capacity(target);
-                }
-                self.sdf_low_frames = 0;
-            }
-        } else {
-            self.sdf_low_frames = 0;
-        }
+        shrunk_gpu |= shrink_buf_pair(
+            &mut self.sdf_buf,
+            &mut self.sdf_instances,
+            self.frame_peak_sdf,
+            &mut self.sdf_low_frames,
+        );
+        shrunk_gpu |= shrink_buf_pair(
+            &mut self.glyph_buf,
+            &mut self.glyph_instances,
+            self.frame_peak_glyph,
+            &mut self.glyph_low_frames,
+        );
 
-        let glyph_cap =
-            self.glyph_buf.as_ref().map_or(0, |(_, c)| *c).max(self.glyph_instances.capacity());
-        if glyph_cap > MIN_RETAINED_CAP && self.frame_peak_glyph < glyph_cap / 4 {
-            self.glyph_low_frames += 1;
-            if self.glyph_low_frames >= SHRINK_AFTER_LOW_FRAMES {
-                let target = self.frame_peak_glyph.next_power_of_two().max(MIN_RETAINED_CAP);
-                if self.glyph_buf.as_ref().is_some_and(|(_, c)| *c > target) {
-                    if let Some((buf, _)) = self.glyph_buf.take() {
+        let path_v_cap = self
+            .path_vbuf
+            .as_ref()
+            .map_or(0, |(_, c)| *c)
+            .max(self.path_vertices.capacity());
+        let path_i_cap = self
+            .path_ibuf
+            .as_ref()
+            .map_or(0, |(_, c)| *c)
+            .max(self.path_indices.capacity());
+        let path_low = (path_v_cap > MIN_RETAINED_CAP && self.frame_peak_path_verts < path_v_cap / 4)
+            || (path_i_cap > MIN_RETAINED_CAP && self.frame_peak_path_idx < path_i_cap / 4)
+            || (self.path_msaa.is_some() && self.frame_peak_path_verts == 0);
+        if path_low {
+            self.path_low_frames += 1;
+            if self.path_low_frames >= SHRINK_AFTER_LOW_FRAMES {
+                if self.frame_peak_path_verts == 0 {
+                    if let Some(old) = self.path_msaa.take() {
+                        old.destroy();
+                        shrunk_gpu = true;
+                    }
+                    if let Some((buf, _, _)) = self.path_tile_buf.take() {
+                        buf.destroy();
+                        shrunk_gpu = true;
+                    }
+                }
+                let tv = self.frame_peak_path_verts.next_power_of_two().max(MIN_RETAINED_CAP);
+                if self.path_vbuf.as_ref().is_some_and(|(_, c)| *c > tv) {
+                    if let Some((buf, _)) = self.path_vbuf.take() {
                         buf.destroy();
                     }
                     shrunk_gpu = true;
                 }
-                if self.glyph_instances.capacity() > target {
-                    self.glyph_instances = Vec::with_capacity(target);
+                if self.path_vertices.capacity() > tv {
+                    self.path_vertices = Vec::with_capacity(tv);
                 }
-                self.glyph_low_frames = 0;
+                let ti = self.frame_peak_path_idx.next_power_of_two().max(MIN_RETAINED_CAP);
+                if self.path_ibuf.as_ref().is_some_and(|(_, c)| *c > ti) {
+                    if let Some((buf, _)) = self.path_ibuf.take() {
+                        buf.destroy();
+                    }
+                    shrunk_gpu = true;
+                }
+                if self.path_indices.capacity() > ti {
+                    self.path_indices = Vec::with_capacity(ti);
+                }
+                self.path_low_frames = 0;
             }
         } else {
-            self.glyph_low_frames = 0;
+            self.path_low_frames = 0;
         }
 
         let batch_cap = self.batches.capacity();
@@ -900,7 +1593,12 @@ impl GpuSink {
 
     // ---- DisplayList traversal --------------------------------------------------------------
 
-    fn paint_items(&mut self, list: &DisplayList, frame: &mut FrameTarget<'_>) {
+    fn paint_items(
+        &mut self,
+        list: &DisplayList,
+        node_textures: Option<&NodeTextureMap>,
+        frame: &mut FrameTarget<'_>,
+    ) {
         let base_depth = frame.clips.len();
         for (i, item) in list.items.iter().enumerate() {
             match item {
@@ -970,8 +1668,16 @@ impl GpuSink {
                         frame.clips.pop();
                     }
                 }
-                // Path arrives in Stage 5.6; Legacy is replaced by CellGrid in GUI mode.
-                DisplayItem::Path { .. } | DisplayItem::Legacy { .. } => {}
+                DisplayItem::Path { cmds, fill, stroke, .. } => {
+                    self.path_item(cmds, *fill, *stroke, frame);
+                }
+                DisplayItem::Legacy { node, content } => {
+                    if let Some(map) = node_textures {
+                        if let Some((tex_view, tw, th)) = map.get(node) {
+                            self.legacy_texture(*content, tex_view, *tw, *th, frame);
+                        }
+                    }
+                }
             }
         }
         frame.clips.truncate(base_depth);
@@ -1044,7 +1750,7 @@ impl GpuSink {
     fn push_sdf(&mut self, inst: SdfInstance, frame: &mut FrameTarget<'_>) {
         let Some(scissor) = frame.scissor() else { return };
         if self.sdf_instances.len() >= self.max_sdf_per_pass {
-            self.flush_pass(frame.view, !frame.cleared, true);
+            self.flush_pass(frame.view, frame.width, frame.height, !frame.cleared, true);
             frame.cleared = true;
         }
         let idx = self.sdf_instances.len() as u32;
@@ -1055,13 +1761,18 @@ impl GpuSink {
                 return;
             }
         }
-        self.batches.push(DrawBatch { kind: BatchKind::Sdf, scissor, range: idx..idx + 1 });
+        self.batches.push(DrawBatch {
+            kind: BatchKind::Sdf,
+            scissor,
+            bounds: [0; 4],
+            range: idx..idx + 1,
+        });
     }
 
     fn push_glyph(&mut self, inst: GlyphInstance, frame: &mut FrameTarget<'_>) {
         let Some(scissor) = frame.scissor() else { return };
         if self.glyph_instances.len() >= self.max_glyph_per_pass {
-            self.flush_pass(frame.view, !frame.cleared, true);
+            self.flush_pass(frame.view, frame.width, frame.height, !frame.cleared, true);
             frame.cleared = true;
         }
         let idx = self.glyph_instances.len() as u32;
@@ -1072,7 +1783,243 @@ impl GpuSink {
                 return;
             }
         }
-        self.batches.push(DrawBatch { kind: BatchKind::Glyph, scissor, range: idx..idx + 1 });
+        self.batches.push(DrawBatch {
+            kind: BatchKind::Glyph,
+            scissor,
+            bounds: [0; 4],
+            range: idx..idx + 1,
+        });
+    }
+
+    fn push_path_batch(
+        &mut self,
+        start_idx: usize,
+        end_idx: usize,
+        scissor: [u32; 4],
+        bounds: [u32; 4],
+    ) {
+        if end_idx <= start_idx || bounds[2] <= bounds[0] || bounds[3] <= bounds[1] {
+            return;
+        }
+        let s = start_idx as u32;
+        let e = end_idx as u32;
+        if let Some(last) = self.batches.last_mut() {
+            if last.kind == BatchKind::Path && last.scissor == scissor && last.range.end == s {
+                last.bounds = [
+                    last.bounds[0].min(bounds[0]),
+                    last.bounds[1].min(bounds[1]),
+                    last.bounds[2].max(bounds[2]),
+                    last.bounds[3].max(bounds[3]),
+                ];
+                last.range.end = e;
+                return;
+            }
+        }
+        self.batches.push(DrawBatch { kind: BatchKind::Path, scissor, bounds, range: s..e });
+    }
+
+    // ---- paths & legacy textures ------------------------------------------------------------
+
+    fn finish_path_batch(
+        &mut self,
+        start_v: usize,
+        start_i: usize,
+        end_i: usize,
+        scissor: [u32; 4],
+    ) {
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for v in &self.path_vertices[start_v..] {
+            min_x = min_x.min(v.pos[0]);
+            min_y = min_y.min(v.pos[1]);
+            max_x = max_x.max(v.pos[0]);
+            max_y = max_y.max(v.pos[1]);
+        }
+        let [sx, sy, sw, sh] = scissor;
+        let clip_right = sx.saturating_add(sw);
+        let clip_bottom = sy.saturating_add(sh);
+        let bx0 = (min_x.floor() - 1.0).max(sx as f32).min(clip_right as f32) as u32;
+        let by0 = (min_y.floor() - 1.0).max(sy as f32).min(clip_bottom as f32) as u32;
+        let bx1 = (max_x.ceil() + 1.0).max(bx0 as f32).min(clip_right as f32) as u32;
+        let by1 = (max_y.ceil() + 1.0).max(by0 as f32).min(clip_bottom as f32) as u32;
+        if bx1 > bx0 && by1 > by0 && end_i > start_i {
+            self.push_path_batch(start_i, end_i, scissor, [bx0, by0, bx1, by1]);
+        } else {
+            self.path_vertices.truncate(start_v);
+            self.path_indices.truncate(start_i);
+        }
+    }
+
+    fn emit_path_tess(
+        &mut self,
+        frame: &mut FrameTarget<'_>,
+        scissor: [u32; 4],
+        item_max_v: usize,
+        item_max_i: usize,
+        est_segments: usize,
+        mut run: impl FnMut(
+            &mut PathTessellator,
+            &mut Vec<PathVertex>,
+            &mut Vec<u32>,
+            usize,
+            usize,
+        ) -> Result<(), PathSkip>,
+    ) {
+        let now = std::time::Instant::now();
+        let spent = now >= self.path_frame_deadline;
+        let cheap = est_segments <= path::CHEAP_PATH_SEGMENTS;
+        // Hard ceiling: past twice the frame budget every path but tiny ones (rectangles, icons) is dropped; past the budget only
+        // small items are still tessellated, with a tiny time and vertex allowance, so hostile
+        // items can neither stall the frame nor starve ordinary ones.
+        let hard = self.path_frame_deadline + path::PATH_FRAME_BUDGET;
+        if (now >= hard && est_segments > path::TINY_PATH_SEGMENTS) || (spent && !cheap) {
+            self.last_stats.dropped_oversized_paths += 1;
+            return;
+        }
+        let (item_max_v, item_max_i, deadline) = if spent {
+            let v = item_max_v.min(est_segments.saturating_mul(2).saturating_add(64));
+            (v, item_max_i.min(v.saturating_mul(6)), now + path::PATH_SPENT_BUDGET)
+        } else {
+            (
+                item_max_v,
+                item_max_i,
+                (now + path::PATH_TESSELLATION_BUDGET).min(self.path_frame_deadline),
+            )
+        };
+        self.tessellator.set_deadline(Some(deadline));
+        let start_v = self.path_vertices.len();
+        let start_i = self.path_indices.len();
+        let max_v = start_v.saturating_add(item_max_v).min(self.max_path_vertices_per_pass);
+        let max_i = start_i.saturating_add(item_max_i).min(self.max_path_indices_per_pass);
+        // Only a failure caused by the PASS capacity (not by the item's own budget or deadline)
+        // is worth a flush and a retry on an empty pass.
+        let pass_clipped = start_v.saturating_add(item_max_v) > self.max_path_vertices_per_pass
+            || start_i.saturating_add(item_max_i) > self.max_path_indices_per_pass;
+        let ok = if start_v < self.max_path_vertices_per_pass
+            && start_i < self.max_path_indices_per_pass
+        {
+            run(&mut self.tessellator, &mut self.path_vertices, &mut self.path_indices, max_v, max_i)
+        } else {
+            Err(PathSkip::Oversized)
+        };
+        match ok {
+            Ok(()) => {
+                let end_i = self.path_indices.len();
+                self.finish_path_batch(start_v, start_i, end_i, scissor);
+            }
+            Err(PathSkip::Oversized) if pass_clipped && (start_v > 0 || start_i > 0) => {
+                self.path_vertices.truncate(start_v);
+                self.path_indices.truncate(start_i);
+                self.flush_pass(frame.view, frame.width, frame.height, !frame.cleared, true);
+                frame.cleared = true;
+                if let Ok(()) = run(
+                    &mut self.tessellator,
+                    &mut self.path_vertices,
+                    &mut self.path_indices,
+                    item_max_v,
+                    item_max_i,
+                ) {
+                    let end_i = self.path_indices.len();
+                    self.finish_path_batch(0, 0, end_i, scissor);
+                } else {
+                    self.path_vertices.clear();
+                    self.path_indices.clear();
+                    self.last_stats.dropped_oversized_paths += 1;
+                }
+            }
+            Err(_) => {
+                self.last_stats.dropped_oversized_paths += 1;
+            }
+        }
+    }
+
+    fn path_item(
+        &mut self,
+        cmds: &[PathCmd],
+        fill: Option<AnsiColor>,
+        stroke: Option<(AnsiColor, f32)>,
+        frame: &mut FrameTarget<'_>,
+    ) {
+        let Some(scissor) = frame.scissor() else { return };
+        let clip = frame.clip();
+        let prep = match path::prepare_path(
+            cmds,
+            stroke.map(|(_, w)| w),
+            fill.is_some(),
+            self.cw,
+            self.ch,
+            |bx0, by0, bx1, by1, pad| Self::visible(clip, bx0, by0, bx1, by1, pad),
+        ) {
+            Ok(p) => p,
+            Err(PathSkip::Ignored) => return,
+            Err(PathSkip::Oversized) => {
+                self.last_stats.dropped_oversized_paths += 1;
+                return;
+            }
+        };
+
+        let item_max_v = prep.vertex_budget().min(self.max_path_vertices_per_pass);
+        let item_max_i =
+            (item_max_v.saturating_mul(6)).min(MAX_PATH_INDICES_PER_ITEM).min(self.max_path_indices_per_pass);
+
+        if let Some(c) = fill {
+            let rgba = color::to_rgba_f32(color::bg(&c));
+            self.emit_path_tess(frame, scissor, item_max_v, item_max_i, prep.est_segments, |tess, verts, idx, mv, mi| {
+                tess.tessellate_fill(&prep.path, rgba, verts, idx, mv, mi)
+            });
+        }
+        if let Some((c, _)) = stroke {
+            if prep.stroke_px > 0.0 {
+                let rgba = color::to_rgba_f32(color::fg(&c));
+                let w = prep.stroke_px as f32;
+                self.emit_path_tess(frame, scissor, item_max_v, item_max_i, prep.est_segments, |tess, verts, idx, mv, mi| {
+                    tess.tessellate_stroke(&prep.path, w, rgba, verts, idx, mv, mi)
+                });
+            }
+        }
+    }
+
+    fn legacy_texture(
+        &mut self,
+        content: RectF,
+        tex_view: &wgpu::TextureView,
+        tex_w: u32,
+        tex_h: u32,
+        frame: &mut FrameTarget<'_>,
+    ) {
+        if !fin(&[content.x, content.y, content.w, content.h])
+            || content.w <= 0.0
+            || content.h <= 0.0
+        {
+            return;
+        }
+        let (x0, y0, x1, y1) = self.cell_edges(content.x, content.y, content.w, content.h);
+        if x1 <= x0 || y1 <= y0 || !Self::visible(frame.clip(), x0, y0, x1, y1, 0.0) {
+            return;
+        }
+        let Some(scissor) = frame.scissor() else { return };
+        if self.image_groups.len() >= MAX_TEXTURE_DRAWS {
+            self.flush_pass(frame.view, frame.width, frame.height, !frame.cleared, true);
+            frame.cleared = true;
+        }
+        let bg = self.image_pipeline.create_draw_bind_group(
+            self.ctx.device(),
+            self.ctx.queue(),
+            tex_view,
+            [tex_w, tex_h],
+            [x0 as f32, y0 as f32, x1 as f32, y1 as f32],
+            [frame.width, frame.height],
+        );
+        let idx = self.image_groups.len() as u32;
+        self.image_groups.push(bg);
+        self.batches.push(DrawBatch {
+            kind: BatchKind::Image,
+            scissor,
+            bounds: [0; 4],
+            range: idx..idx + 1,
+        });
     }
 
     // ---- fills ------------------------------------------------------------------------------
@@ -1511,7 +2458,7 @@ impl GpuSink {
             AtlasLookup::Full => {
                 // Flush pending draw calls that reference the current atlas texture before
                 // growing or resetting the atlas into a new texture.
-                self.flush_pass(frame.view, !frame.cleared, false);
+                self.flush_pass(frame.view, frame.width, frame.height, !frame.cleared, false);
                 frame.cleared = true;
                 let device = self.ctx.device();
                 if !self.atlas.grow(device, &self.atlas_bind_group_layout) {
@@ -1917,6 +2864,21 @@ pub(crate) fn alpha_blend_state() -> wgpu::BlendState {
     }
 }
 
+fn premultiplied_blend_state() -> wgpu::BlendState {
+    wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+    }
+}
+
 fn create_globals_resources(
     device: &wgpu::Device,
 ) -> (wgpu::Buffer, wgpu::BindGroupLayout, wgpu::BindGroup) {
@@ -2070,11 +3032,137 @@ fn create_glyph_pipeline(
     })
 }
 
-fn ensure_instance_buffer(
+fn create_path_tile_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let min_size =
+        NonZeroU64::new(std::mem::size_of::<PathTileUniform>() as u64).expect("non-zero");
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("oxiterm-gpu-path-tile-bgl"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: true,
+                min_binding_size: Some(min_size),
+            },
+            count: None,
+        }],
+    })
+}
+
+fn create_path_pipeline(
+    device: &wgpu::Device,
+    path_tile_bgl: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oxiterm-gpu-path-shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/path.wgsl").into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("oxiterm-gpu-path-pl"),
+        bind_group_layouts: &[Some(path_tile_bgl)],
+        immediate_size: 0,
+    });
+    let attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4];
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oxiterm-gpu-path-pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<PathVertex>() as wgpu::BufferAddress,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &attrs,
+            })],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(alpha_blend_state()),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn create_composite_pipeline(
+    device: &wgpu::Device,
+    path_tile_bgl: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+) -> (wgpu::BindGroupLayout, wgpu::RenderPipeline) {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oxiterm-gpu-composite-shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/composite.wgsl").into()),
+    });
+    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("oxiterm-gpu-composite-bgl"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        }],
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("oxiterm-gpu-composite-pl"),
+        bind_group_layouts: &[Some(&bgl), Some(path_tile_bgl)],
+        immediate_size: 0,
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oxiterm-gpu-composite-pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(premultiplied_blend_state()),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    (bgl, pipeline)
+}
+
+fn ensure_gpu_buffer(
     device: &wgpu::Device,
     slot: &mut Option<(wgpu::Buffer, usize)>,
     needed: usize,
     stride: usize,
+    usage: wgpu::BufferUsages,
     label: &str,
 ) {
     if let Some((_, cap)) = slot {
@@ -2091,10 +3179,40 @@ fn ensure_instance_buffer(
     let buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        usage,
         mapped_at_creation: false,
     });
     *slot = Some((buf, cap));
+}
+
+fn shrink_buf_pair<T>(
+    gpu_buf: &mut Option<(wgpu::Buffer, usize)>,
+    cpu_vec: &mut Vec<T>,
+    frame_peak: usize,
+    low_frames: &mut u32,
+) -> bool {
+    let cap = gpu_buf.as_ref().map_or(0, |(_, c)| *c).max(cpu_vec.capacity());
+    if cap > MIN_RETAINED_CAP && frame_peak < cap / 4 {
+        *low_frames += 1;
+        if *low_frames >= SHRINK_AFTER_LOW_FRAMES {
+            let target = frame_peak.next_power_of_two().max(MIN_RETAINED_CAP);
+            let mut shrunk = false;
+            if gpu_buf.as_ref().is_some_and(|(_, c)| *c > target) {
+                if let Some((buf, _)) = gpu_buf.take() {
+                    buf.destroy();
+                }
+                shrunk = true;
+            }
+            if cpu_vec.capacity() > target {
+                *cpu_vec = Vec::with_capacity(target);
+            }
+            *low_frames = 0;
+            return shrunk;
+        }
+    } else {
+        *low_frames = 0;
+    }
+    false
 }
 
 #[cfg(test)]

@@ -150,8 +150,10 @@ impl Parser<'_> {
                 } else {
                     mods.kernel = true;
                 }
-                let sp = self.cur_span();
-                self.reserved_error(w, sp);
+                if w != "async" {
+                    let sp = self.cur_span();
+                    self.reserved_error(w, sp);
+                }
                 self.bump();
                 ItemKind::Fn(self.parse_fn(mods))
             }
@@ -407,9 +409,13 @@ impl Parser<'_> {
         let mut readonly = false;
         let mut is_static = false;
         let mut mutating = false;
+        let mut is_async = false;
         loop {
             match self.kind() {
                 Tk::Kw(Kw::Private) => private = true,
+                Tk::Reserved if self.cur_text() == "async" && self.nth(1) == Tk::Ident => {
+                    is_async = true;
+                }
                 Tk::Kw(Kw::Readonly) => readonly = true,
                 Tk::Kw(Kw::Static) => is_static = true,
                 Tk::Ident
@@ -437,6 +443,7 @@ impl Parser<'_> {
                 is_static,
                 mutating,
                 private,
+                is_async,
                 ..FnModifiers::default()
             };
             let f = self.parse_fn_rest(name, mods, true);
@@ -448,6 +455,7 @@ impl Parser<'_> {
                     is_static,
                     mutating,
                     private,
+                    is_async,
                     ..FnModifiers::default()
                 };
                 MemberKind::Method(self.parse_fn_rest(name, mods, true))
@@ -503,8 +511,16 @@ impl Parser<'_> {
         while !self.at(Tk::RBrace) && !self.at(Tk::Eof) {
             let before = (self.pos, self.part);
             if matches!(self.kind(), Tk::Ident | Tk::Reserved) {
+                let is_async = self.at_async_word() && self.nth(1) == Tk::Ident;
+                if is_async {
+                    self.bump();
+                }
                 let n = self.parse_ident("a method name");
-                methods.push(self.parse_fn_rest(n, FnModifiers::default(), false));
+                let mods = FnModifiers {
+                    is_async,
+                    ..FnModifiers::default()
+                };
+                methods.push(self.parse_fn_rest(n, mods, false));
             } else {
                 self.expected("a method signature");
                 self.sync(true);

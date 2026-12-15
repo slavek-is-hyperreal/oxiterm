@@ -85,6 +85,10 @@ pub(crate) struct Fx<'l, 'c, 'a> {
     pub subst: Vec<(ParamId, Ty)>,
     pub env: HashMap<Key, Slot>,
     pub scopes: Vec<Vec<Key>>,
+    /// Keys in `scopes` that stand for a registered `defer` (run, last first, when the scope is left).
+    pub defer_keys: std::collections::HashSet<Key>,
+    /// Locals a `defer` body reads or writes: they live in cells so the closure shares them.
+    pub defer_cells: std::collections::HashSet<Key>,
     pub loops: Vec<Frame>,
     pub held: Vec<ValueId>,
     /// Owned chain bases released by `flush_pending` once the borrowed chain has been used.
@@ -101,6 +105,8 @@ pub(crate) struct Fx<'l, 'c, 'a> {
     /// Constructor under lowering: the class and its IR type name (virtual `this`).
     pub ctor: Option<CtorState>,
     pub ctor_base_scopes: usize,
+    /// Set while the body of an `async` function is lowered (8.4 A3).
+    pub asy: Option<Box<crate::async_expr::AsyncCx>>,
 }
 
 pub(crate) struct CtorState {
@@ -119,6 +125,8 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             subst,
             env: HashMap::new(),
             scopes: vec![Vec::new()],
+            defer_keys: std::collections::HashSet::new(),
+            defer_cells: std::collections::HashSet::new(),
             loops: Vec::new(),
             held: Vec::new(),
             pending_release: Vec::new(),
@@ -131,6 +139,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             assigned_fn: std::collections::HashSet::new(),
             ctor: None,
             ctor_base_scopes: 0,
+            asy: None,
         }
     }
 
@@ -351,6 +360,10 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
     fn release_scope(&mut self, i: usize) {
         let keys = self.scopes[i].clone();
         for k in keys.iter().rev() {
+            if self.defer_keys.contains(k) {
+                self.run_defer(*k);
+                continue;
+            }
             match self.env.get(k).cloned() {
                 Some(Slot::Ssa { v, owned: true }) if self.is_mg(v) => self.release(v),
                 Some(Slot::Cell { cell, owned: true, .. }) => self.release(cell),
@@ -431,6 +444,9 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
 
     /// Is the local kept in a shared cell (captured by a closure and assigned after initialisation)?
     pub fn is_cell(&self, l: LocalId) -> bool {
+        if self.defer_cells.contains(&l.0) {
+            return true;
+        }
         let i = &self.mi().locals[l.0 as usize];
         i.captured && (i.mutated || self.assigned_fn.contains(&l.0))
     }

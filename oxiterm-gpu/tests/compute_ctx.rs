@@ -103,8 +103,8 @@ fn seeded_image(seed: u32, w: u32, h: u32) -> Vec<u8> {
 /// CPU reference of the contract above.
 fn blur_cpu(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
     let mut out = vec![0u8; rgba.len()];
-    for y in 0..h as i64 {
-        for x in 0..w as i64 {
+    for y in 0..i64::from(h) {
+        for x in 0..i64::from(w) {
             for c in 0..4usize {
                 let mut sum = 0u32;
                 for dy in -1..=1i64 {
@@ -733,10 +733,12 @@ fn bench_blur_gpu_vs_cpu() {
             let ms_up = ms(t0);
             let t0 = Instant::now();
             run_blur_kernel(&ctx, &reg, src, dst).unwrap();
+            #[allow(clippy::redundant_closure_for_method_calls)] // a fn path is not higher-ranked enough here
             ctx.with_error_scopes(|g| g.wait_idle()).unwrap();
             let ms_kernel = ms(t0);
             let t0 = Instant::now();
             pipeline.dispatch(&ctx, &reg, src, dst).unwrap();
+            #[allow(clippy::redundant_closure_for_method_calls)]
             ctx.with_error_scopes(|g| g.wait_idle()).unwrap();
             let ms_pure = ms(t0);
             let t0 = Instant::now();

@@ -33,6 +33,7 @@ pub mod host_clock;
 pub use oxiterm_core::session_state;
 pub use oxiterm_core::loop_io;
 pub mod host_queue;
+pub mod stream_hub;
 
 
 pub use config::OxiTermConfig;

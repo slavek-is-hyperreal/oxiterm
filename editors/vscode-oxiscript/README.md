@@ -37,4 +37,4 @@ npm run package     # oxiscript-<version>.vsix  (npx @vscode/vsce package; offli
 code --install-extension oxiscript-<version>.vsix
 ```
 
-What is not tested: a real VS Code window (rendering of squiggles, the quick-fix lightbulb, format-on-save through the editor, the "oxi not found" notification UI). Manual check list: open a `.oxs` file, type `a == b` (squiggle `OXS-E0005`, lightbulb offers "use `===`"), save (file is formatted), set `oxiscript.oxiPath` to a wrong path (one warning, not one per save).
+A real VS Code window is covered by `npm run test:integration` (`OXI_BIN=/absolute/path/to/oxi xvfb-run -a npm run test:integration`; a real VS Code on a virtual display, throw-away profile; see `docs/stages/8.Pub/real-window-check.md`, which also lists what a headless run cannot see and a manual checklist).

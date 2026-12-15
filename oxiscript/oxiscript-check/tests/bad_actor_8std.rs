@@ -7,8 +7,17 @@ fn opts() -> CheckOptions { CheckOptions::default() }
 
 #[test]
 fn std_sources_do_not_reach_host_modules() {
-    for name in ["math", "string", "array", "result", "collections", "date", "csv", "encoding", "random", "regex", "js", "json"] {
+    for name in ["math", "string", "array", "result", "collections", "date", "csv", "encoding", "random", "regex", "js", "json", "supervise", "serve"] {
         let src = std::fs::read_to_string(format!("{}/../std/{name}.oxs", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        if name == "serve" {
+            // The std invariant (lead's decision, stage 8.4 H1): a std module never USES a capability it was not
+            // given as an argument; it MAY import capability types (and records of a host interface) to name them
+            // in its signatures. `serve` therefore has `import ... from "host:..."` lines and no other `host:`
+            // mention: every capability it touches comes in through its `ServeEnv` / parameters.
+            let stray: Vec<&str> = src.lines().filter(|l| l.contains("host:") && !l.trim_start().starts_with("import {") && !l.trim_start().starts_with("//")).collect();
+            assert!(stray.is_empty(), "std/serve mentions host: outside imports: {stray:?}");
+            continue;
+        }
         assert!(!src.contains("host:"), "std/{name} mentions host:");
     }
 }
@@ -69,7 +78,7 @@ fn intrinsic_misuse_in_user_code_variants() {
 fn exported_fns(src: &str) -> BTreeSet<String> {
     src.lines().filter_map(|l| {
         let l = l.trim_start();
-        let l = l.strip_prefix("export function ").or_else(|| l.strip_prefix("export const "))?;
+        let l = l.strip_prefix("export function ").or_else(|| l.strip_prefix("export async function ")).or_else(|| l.strip_prefix("export const "))?;
         Some(l.split(|c: char| !(c.is_alphanumeric() || c == '_')).next()?.to_string())
     }).collect()
 }
@@ -81,7 +90,7 @@ fn std_md_and_sources_agree() {
     let root = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));
     let md = std::fs::read_to_string(format!("{root}/docs/oxiscript/std.md")).unwrap();
     let mut exports = BTreeSet::new();
-    for name in ["math", "string", "array", "result", "collections", "date", "csv", "encoding", "random", "regex", "js", "json"] {
+    for name in ["math", "string", "array", "result", "collections", "date", "csv", "encoding", "random", "regex", "js", "json", "supervise", "serve"] {
         exports.extend(exported_fns(&std::fs::read_to_string(format!("{root}/oxiscript/std/{name}.oxs")).unwrap()));
     }
     let mut missing_in_md = vec![];

@@ -61,6 +61,8 @@ pub(crate) struct Lw<'c, 'a> {
     pub blobs: HashMap<String, String>,
     pub imports: HashMap<(String, String), String>,
     pub fn_syms: HashMap<(DefId, Vec<Ty>), String>,
+    /// Compiler-generated function (closure, deferred block) -> (name of the function it was made in, what it is).
+    pub sym_origin: HashMap<String, (String, &'static str)>,
     pub thunks: HashMap<String, String>,
     pub jobs: VecDeque<Job>,
     pub globals: HashMap<GKey, GlobalIr>,
@@ -71,6 +73,11 @@ pub(crate) struct Lw<'c, 'a> {
     pub budget_hit: bool,
     pub ty_budget_hit: bool,
     pub lower_all: bool,
+    /// Generated async types by key (`OxPend:i32`, ...), 8.4 A3.
+    pub async_names: HashMap<String, String>,
+    /// Async poll bodies waiting for the state-machine transform.
+    pub async_bodies: Vec<crate::async_split::AsyncBody>,
+    pub async_park_import: bool,
 }
 
 pub(crate) fn sanitize(s: &str) -> String {
@@ -162,6 +169,7 @@ impl<'c, 'a> Lw<'c, 'a> {
             blobs: HashMap::new(),
             imports: HashMap::new(),
             fn_syms: HashMap::new(),
+            sym_origin: HashMap::new(),
             thunks: HashMap::new(),
             jobs: VecDeque::new(),
             globals: HashMap::new(),
@@ -172,6 +180,9 @@ impl<'c, 'a> Lw<'c, 'a> {
             budget_hit: false,
             ty_budget_hit: false,
             lower_all: false,
+            async_names: HashMap::new(),
+            async_bodies: Vec::new(),
+            async_park_import: false,
         }
     }
 

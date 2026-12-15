@@ -10,6 +10,7 @@ pub const TEMPLATES: &[&str] = &[
     "sensor-dashboard",
     "oxiui-page",
     "rust-crate",
+    "server",
 ];
 
 type Files = &'static [(&'static str, &'static str)];
@@ -50,6 +51,10 @@ const RUST_CRATE: Files = &[
         include_str!("../templates/rust-crate/crates/greeter/src/lib.rs"),
     ),
 ];
+const SERVER: Files = &[
+    ("main.oxs", include_str!("../templates/server/main.oxs")),
+    ("oxi.toml", include_str!("../templates/server/oxi.toml")),
+];
 const COMMON: Files = &[
     ("AGENTS.md", include_str!("../templates/common/AGENTS.md")),
     (".vscode/extensions.json", include_str!("../templates/common/vscode-extensions.json")),
@@ -64,6 +69,7 @@ fn template(name: &str) -> Option<Files> {
         "sensor-dashboard" => SENSOR_DASHBOARD,
         "oxiui-page" => OXIUI_PAGE,
         "rust-crate" => RUST_CRATE,
+        "server" => SERVER,
         _ => return None,
     })
 }

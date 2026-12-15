@@ -87,6 +87,11 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             ExprKind::Member { obj, name, optional } => self.member(e, obj, &name.name, *optional),
             ExprKind::Index { obj, index, optional } => self.index_expr(e, obj, index, *optional),
             ExprKind::Try(inner) => self.try_expr(e, inner),
+            ExprKind::Await(inner) => self.await_expr(e, inner),
+            ExprKind::Isolate(_) => {
+                self.unsupported("`isolate` is not implemented yet (8.4 proper)", e.span);
+                Opnd::void()
+            }
             ExprKind::Cast { expr, .. } => self.cast_expr(e, expr),
             ExprKind::Cond { cond, then, els } => self.cond_expr(e, cond, then, els),
             ExprKind::Arrow(a) => self.arrow(e, a),
@@ -765,8 +770,11 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         self.expr(obj)
     }
 
-    pub fn flush_pending(&mut self) {
-        let p = std::mem::take(&mut self.pending_release);
+    /// Release the owned chain bases pushed since `mark` (a `pending_release.len()` taken before the
+    /// matching `borrow_obj`). Only those: an outer chain whose borrowed value is still in use (an
+    /// index or argument evaluated in between) keeps its own bases alive (BA-W-02a).
+    pub fn flush_pending(&mut self, mark: usize) {
+        let p = self.pending_release.split_off(mark.min(self.pending_release.len()));
         for v in p.iter().rev() {
             if let Some(i) = self.held.iter().rposition(|x| x == v) {
                 self.held.remove(i);
@@ -839,12 +847,13 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                     return self.optional_member(e, obj, owner, index, declared);
                 }
                 let simple = true;
+                let mark = self.pending_release.len();
                 let b = self.borrow_obj(obj, simple);
                 let Some(bv) = b.v else { return Opnd::void() };
                 let (ir_ty, variant, fname) = self.field_ref(obj, owner, index);
                 let Some(fr) = self.repr(declared) else {
                     self.drop_o(b);
-                    self.flush_pending();
+                    self.flush_pending(mark);
                     return Opnd::void();
                 };
                 let v = self.fb.emit1(
@@ -862,7 +871,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                     self.retain(v);
                 }
                 self.drop_o(b);
-                self.flush_pending();
+                self.flush_pending(mark);
                 let declared = self.cty(declared);
                 self.narrow(Opnd::owned(v), declared, actual)
             }
@@ -883,19 +892,21 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             Some(Res::Discriminant { union }) => self.discriminant(e, obj, union),
             Some(Res::Builtin(b @ (Builtin::ArrayLength | Builtin::StrByteLength))) if optional => self.optional_builtin_member(e, obj, b),
             Some(Res::Builtin(Builtin::ArrayLength)) => {
+                let mark = self.pending_release.len();
                 let b = self.borrow_obj(obj, true);
                 let Some(bv) = b.v else { return Opnd::void() };
                 let r = self.fb.emit1(Op::ArrayLen { arr: bv }, It::I32);
                 self.drop_o(b);
-                self.flush_pending();
+                self.flush_pending(mark);
                 Opnd::borrowed(r)
             }
             Some(Res::Builtin(Builtin::StrByteLength)) => {
+                let mark = self.pending_release.len();
                 let b = self.borrow_obj(obj, true);
                 let Some(bv) = b.v else { return Opnd::void() };
                 let r = self.fb.emit1(Op::StrLen { s: bv }, It::I32);
                 self.drop_o(b);
-                self.flush_pending();
+                self.flush_pending(mark);
                 Opnd::borrowed(r)
             }
             Some(Res::Def(d)) => {
@@ -1023,6 +1034,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             return self.optional_index(e, obj, index);
         }
         let simple = self.is_simple(index);
+        let mark = self.pending_release.len();
         let arr = self.borrow_obj(obj, simple);
         let Some(av) = arr.v else { return Opnd::void() };
         if !simple {
@@ -1043,7 +1055,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             self.retain(v);
         }
         self.drop_o(arr);
-        self.flush_pending();
+        self.flush_pending(mark);
         Opnd::owned(v)
     }
 

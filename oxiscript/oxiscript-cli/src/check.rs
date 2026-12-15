@@ -14,6 +14,7 @@ pub const EXIT_OK: i32 = 0;
 pub const EXIT_FINDINGS: i32 = 1;
 pub const EXIT_FATAL: i32 = 2;
 
+#[allow(clippy::struct_excessive_bools)]
 pub struct Args {
     pub paths: Vec<PathBuf>,
     pub json: bool,
@@ -24,6 +25,8 @@ pub struct Args {
     pub fix_only: Option<String>,
     /// `--target`: reported in the JSON document (the checker itself is target-independent).
     pub target: Option<String>,
+    /// `--no-codegen-checks`: do not compile a program the front end accepted (no `OXS-E0434`).
+    pub no_codegen_checks: bool,
 }
 
 /// Which machine-applicable fixes `--fix` may apply.
@@ -57,7 +60,7 @@ fn load_project(root: Option<&Path>) -> Result<Project, String> {
             });
             if !known {
                 return Err(format!(
-                    "{}: `needs` lists `{need}` but no host interface declares it (built-in: host:log@1, host:state@1; others come from idl/*.idl)",
+                    "{}: `needs` lists `{need}` but no host interface declares it (built-in: host:log@1, host:state@1, host:timer@1; others come from idl/*.idl)",
                     mp.display()
                 ));
             }
@@ -70,6 +73,7 @@ fn load_project(root: Option<&Path>) -> Result<Project, String> {
                 hosts,
                 rust,
                 inline_rust_unavailable_reason: None,
+                isolates: m.isolates.clone(),
             },
             manifest: Some(m),
         });
@@ -80,6 +84,7 @@ fn load_project(root: Option<&Path>) -> Result<Project, String> {
             hosts: project::load_hosts(None)?,
             rust,
             inline_rust_unavailable_reason: None,
+            isolates: Vec::new(),
         },
         manifest: None,
     })
@@ -205,7 +210,8 @@ pub fn run(a: &Args) -> i32 {
     let mut rust_opt_in: std::collections::BTreeSet<String> = std::collections::BTreeSet::default();
     let mut rust_linked: std::collections::BTreeSet<String> = std::collections::BTreeSet::default();
     let mut all_local_crates: Vec<crate::rust_bridge::LocalCrateSpec> = Vec::new();
-    let mut rust_runs: Vec<(project::Run, CheckOptions)> = Vec::new();
+    let mut rust_runs: Vec<(project::Run, CheckOptions, Vec<String>)> = Vec::new();
+    let mut unsafe_allow_all: Vec<String> = Vec::new();
     let mut seen: HashSet<(String, u32, u32, String)> = HashSet::new();
     let mut sources: HashMap<String, String> = HashMap::new();
     for (path, src) in &entries {
@@ -213,7 +219,7 @@ pub fn run(a: &Args) -> i32 {
             Ok(h) => h,
             Err(e) => return fatal(a.json, &e),
         };
-        let run = project::check_entry(&Entry { path, src: src.clone() }, &prj.opts);
+        let mut run = project::check_entry(&Entry { path, src: src.clone() }, &prj.opts);
         for f in &run.files {
             sources.entry(f.display.clone()).or_insert_with(|| f.src.clone());
         }
@@ -228,14 +234,13 @@ pub fn run(a: &Args) -> i32 {
                 all_local_crates.push(lc.clone());
             }
         }
-        file_targets.push((
-            run.files[0].display.clone(),
-            a.target
-                .as_deref()
-                .and_then(oxiscript_abi::target::Target::parse)
-                .or_else(|| prj.manifest.as_ref().and_then(|m| m.target))
-                .unwrap_or_default(),
-        ));
+        let target = a
+            .target
+            .as_deref()
+            .and_then(oxiscript_abi::target::Target::parse)
+            .or_else(|| prj.manifest.as_ref().and_then(|m| m.target))
+            .unwrap_or_default();
+        file_targets.push((run.files[0].display.clone(), target));
         let mut found = report::collect(&run);
         if let Some(m) = &prj.manifest {
             found.extend(needs::check(&run, m, &prj.opts.hosts));
@@ -245,17 +250,29 @@ pub fn run(a: &Args) -> i32 {
             requests.push((run.files[0].display.clone(), req, src));
         }
         let has_err = found.iter().any(|d| d.severity == "error" || d.severity == "internal");
+        // Code generation refuses what the front end accepts (the frame cap, `OXS-E0434`): run it, like `oxi build`,
+        // only for a program without errors (no cost on broken code), a real entry, and no custom Rust runtime
+        // (build compiles that crate first; check only type-checks it).
+        if !has_err && !a.no_codegen_checks && has_roots(&run.checked) && run.local_crates.is_empty() && !run.checked.has_inline_rust() {
+            let limits = prj.manifest.as_ref().and_then(|m| m.limits);
+            for d in project::frame_refusals(&mut run, &prj.opts, target, limits) {
+                let at = d.span.unwrap_or_else(|| Span::new(FileId(0), 0, 0));
+                found.extend(report::diag_at(&run.files, at, &d.code, d.message, Vec::new()));
+            }
+        }
         for d in found {
             if seen.insert((d.file.clone(), d.range.start.byte, d.range.end.byte, d.code.clone())) {
                 diags.push(d);
             }
         }
         if !has_err && (!run.local_crates.is_empty() || run.checked.has_inline_rust()) {
-            rust_runs.push((run, prj.opts.clone()));
+            let allow = crate::rust_bridge::effective_unsafe_allow(&prj.manifest.as_ref().map_or_default(|m| m.allow_unsafe_link.clone()));
+            unsafe_allow_all.extend(allow.iter().cloned());
+            rust_runs.push((run, prj.opts.clone(), allow));
         }
     }
-    for (run, opts) in rust_runs {
-        if let Err((r_diags, rs_sources)) = project::build_custom_runtime_for_run(&run, &opts, false) {
+    for (run, opts, allow) in rust_runs {
+        if let Err((r_diags, rs_sources)) = project::build_custom_runtime_for_run(&run, &opts, false, &allow) {
             for (k, v) in rs_sources {
                 sources.entry(k).or_insert(v);
             }
@@ -269,7 +286,7 @@ pub fn run(a: &Args) -> i32 {
     diags.sort_by(|x, y| (&x.file, x.range.start.byte).cmp(&(&y.file, y.range.start.byte)));
 
     let errors = diags.iter().filter(|d| d.severity == "error" || d.severity == "internal").count();
-    for l in crate::rustnotice::lines_with_locals(&rust_linked, &all_local_crates) {
+    for l in crate::rustnotice::lines_with_locals(&rust_linked, &all_local_crates, &unsafe_allow_all) {
         project::note(l);
     }
     if a.json {
@@ -296,7 +313,7 @@ pub fn run(a: &Args) -> i32 {
         // next to `needs`: the Rust crates the program opted in to and the ones it links (additive)
         if let Some(o) = doc.as_object_mut() {
             if !rust_opt_in.is_empty() || !rust_linked.is_empty() {
-                o.insert("rust".to_string(), crate::rustnotice::json(&rust_opt_in, &rust_linked));
+                o.insert("rust".to_string(), crate::rustnotice::json(&rust_opt_in, &rust_linked, &all_local_crates, &unsafe_allow_all));
             }
         }
         if let (Some(o), false) = (doc.as_object_mut(), requests.is_empty()) {
@@ -324,6 +341,15 @@ pub fn run(a: &Args) -> i32 {
     } else {
         EXIT_OK
     }
+}
+
+/// Whether build has something to compile: a `main`, or a `@host` function of the entry module (what `Lw::run` lowers).
+fn has_roots(c: &oxiscript_check::Checked) -> bool {
+    c.entry.is_some() || (0..c.defs.len()).any(|i| {
+        let d = oxiscript_check::DefId(i as u32);
+        let info = &c.defs[i];
+        info.kind == oxiscript_check::DefKind::Fn && info.module == 0 && c.is_host_fn(d)
+    })
 }
 
 fn syntax_errors(diags: &[Diag]) -> usize {
@@ -354,7 +380,9 @@ fn progressed(before: &[Diag], after: &[Diag], own: &str) -> bool {
         let a = own_syntax_lines(after, own).into_iter().filter(|l| *l <= lim).count();
         a < b.len()
     } else {
-        syntax_errors(after) < syntax_errors(before)
+        // a type-level fix (8.4 A2: the missing `async`) makes progress when the error count drops
+        let errors = |d: &[Diag]| d.iter().filter(|x| x.severity == "error").count();
+        syntax_errors(after) < syntax_errors(before) || (syntax_errors(after) <= syntax_errors(before) && errors(after) < errors(before))
     }
 }
 

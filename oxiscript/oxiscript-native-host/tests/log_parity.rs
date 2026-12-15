@@ -49,6 +49,6 @@ fn same_lines_as_the_real_provider_on_adversarial_input() {
         let a: Vec<(u8, String)> = real_sink.lines().into_iter().map(|l| (l.level, l.msg)).collect();
         let b: Vec<(u8, String)> = mine.take().into_iter().map(|l| (l.level, l.msg)).collect();
         assert_eq!(a, b, "limits {limits:?}");
-        assert!(!a.is_empty());
+        assert_ne!(a.len(), 0);
     }
 }

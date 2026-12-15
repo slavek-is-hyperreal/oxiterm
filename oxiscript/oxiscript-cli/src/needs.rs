@@ -49,6 +49,17 @@ pub fn check(run: &Run, manifest: &Manifest, hosts: &[Interface]) -> Vec<Diag> {
                     imported.insert(local.name.clone(), (spec.clone(), s.name.name.clone()));
                 }
             }
+            if let Some(cap) = spec.strip_prefix("host:capsule_") {
+                if !manifest.capsules.iter().any(|c| c.name == cap) && reported.insert((i, format!("capsule:{spec}"))) {
+                    out.extend(diag_at(
+                        &run.files,
+                        im.source.span,
+                        "OXS-E0440",
+                        format!("module imports `{spec}` but `oxi.toml` declares no capsule `{cap}` (a capsule is a conscious opt-in)"),
+                        vec![advice(format!("add `[capsules]` `{cap} = {{ wasm = \"./capsules/{cap}.wasm\", wit = \"./capsules/{cap}.wit\" }}` to oxi.toml, or remove the import"))],
+                    ));
+                }
+            }
             if hosts.iter().any(|h| &h.module == spec) && !listed.contains(spec.as_str()) && reported.insert((i, spec.clone())) {
                 let need = need_of(spec, hosts);
                 out.extend(diag_at(

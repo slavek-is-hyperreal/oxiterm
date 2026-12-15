@@ -17,6 +17,13 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         };
         let c = strip(callee);
         if let Some(b) = self.builtin_of(e.id) {
+            if matches!(b, Builtin::ScopeSpawn | Builtin::TryScopeSpawn | Builtin::TaskCancel) {
+                return self.async_member_call(e, b, c, args);
+            }
+            if matches!(b, Builtin::Scope | Builtin::TryScope) {
+                self.unsupported("`scope` / `tryScope` must be awaited directly: `await scope(async (s: Scope): R => { ... })`", e.span);
+                return Opnd::void();
+            }
             return self.builtin_call(e, b, c, args);
         }
         match self.res_of(c.id) {
@@ -42,7 +49,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
     }
 
     /// Lower call arguments (held until `finish_args`), including defaults and elided `void` ones.
-    fn eval_args(&mut self, e: &Expr, d: Option<DefId>, args: &[Expr], ptys: &[Ty], map: &[(ParamId, Ty)]) -> Vec<Opnd> {
+    pub(crate) fn eval_args(&mut self, e: &Expr, d: Option<DefId>, args: &[Expr], ptys: &[Ty], map: &[(ParamId, Ty)]) -> Vec<Opnd> {
         let mut ops = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let o = self.expr(a);
@@ -87,7 +94,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         ops
     }
 
-    fn finish_args(&mut self, ops: &[Opnd]) {
+    pub(crate) fn finish_args(&mut self, ops: &[Opnd]) {
         for o in ops.iter().rev() {
             self.unhold(*o);
             self.drop_o(*o);
@@ -503,13 +510,8 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         Opnd::owned(r)
     }
 
-    pub fn arrow(&mut self, e: &Expr, a: &ArrowFn) -> Opnd {
-        let fty = self.ty_of(e.id);
-        let (TyKind::Fn(ptys, rty), Some(irfn)) = (self.kind(fty), self.lw.repr(fty)) else {
-            self.unsupported("this closure type", e.span);
-            return Opnd::void();
-        };
-        let ptys: Vec<Ty> = ptys.to_vec();
+    /// The captures of an arrow: environment fields, their values and the slot kinds the body sees.
+    pub(crate) fn arrow_captures(&mut self, e: &Expr) -> (Vec<Field>, Vec<ValueId>, Vec<(Key, Option<String>)>) {
         let caps = self.mi().closures.get(&e.id).cloned().unwrap_or_default().captures;
         let mut fields: Vec<Field> = Vec::new();
         let mut vals: Vec<ValueId> = Vec::new();
@@ -558,9 +560,24 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 }
             }
         }
+        (fields, vals, cap_slots)
+    }
+
+    pub fn arrow(&mut self, e: &Expr, a: &ArrowFn) -> Opnd {
+        if a.is_async {
+            return self.async_arrow(e, a);
+        }
+        let fty = self.ty_of(e.id);
+        let (TyKind::Fn(ptys, rty), Some(irfn)) = (self.kind(fty), self.lw.repr(fty)) else {
+            self.unsupported("this closure type", e.span);
+            return Opnd::void();
+        };
+        let ptys: Vec<Ty> = ptys.to_vec();
+        let (fields, vals, cap_slots) = self.arrow_captures(e);
         let env_ty = self.lw.closure_env_type(fields);
         let id = self.lw.next_id();
         let sym = format!("lam.{id}");
+        self.lw.sym_origin.insert(sym.clone(), (self.fb.f.name.clone(), "a closure"));
         let ret_ir = self.lw.repr(rty);
         let (m, subst) = (self.m, self.subst.clone());
         let func = {
@@ -585,6 +602,9 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 ArrowBody::Expr(x) => sc.visit_expr(x),
                 ArrowBody::Block(b) => sc.visit_block(b),
             });
+            if let ArrowBody::Block(b) = &a.body {
+                cx.collect_defer_cells(b);
+            }
             for (pi, p) in a.params.iter().enumerate() {
                 let Some(&l) = cx.mi().binding_local.get(&p.name.id) else { continue };
                 if let Some(it) = cx.repr(ptys[pi]) {
@@ -771,7 +791,12 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
     }
 
     /// `Result<T, i32>` from a status (and a value): ok when the status is 0.
-    fn build_result(&mut self, rty: Ty, status: ValueId, val: Option<ValueId>) -> ValueId {
+    pub(crate) fn build_result(&mut self, rty: Ty, status: ValueId, val: Option<ValueId>) -> ValueId {
+        self.build_result_with(rty, status, val, None)
+    }
+
+    /// `build_result`, with the error built from a typed record (G2) when `errc` is given.
+    pub(crate) fn build_result_with(&mut self, rty: Ty, status: ValueId, val: Option<ValueId>, errc: Option<&crate::errrec::ErrCtx>) -> ValueId {
         let (u, uargs) = match self.kind(rty) {
             TyKind::Adt(d, a) => (d, a.to_vec()),
             _ => {
@@ -818,6 +843,10 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         }
         self.fb.term(Terminator::Br(tgt(jb, &[o])));
         self.start_block(erb);
+        let ev = match errc {
+            Some(c) => self.error_record(c, status),
+            None => status,
+        };
         let er = self.fb.emit1(
             Op::Alloc(TypeRef {
                 ty: un.clone(),
@@ -832,7 +861,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 field: "error".into(),
             },
             obj: er,
-            val: status,
+            val: ev,
             init: true,
         });
         if let Some(v) = val {
@@ -1012,7 +1041,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
     }
 
     /// The out-buffer protocol with its retry loop (`result<str>` / `result<bytes>`).
-    fn out_buffer_call(&mut self, sym: String, argv: Vec<ValueId>, rty: Ty, is_str: bool) -> Opnd {
+    pub(crate) fn out_buffer_call(&mut self, sym: String, argv: Vec<ValueId>, rty: Ty, is_str: bool) -> Opnd {
         let (u, uargs) = match self.kind(rty) {
             TyKind::Adt(d, a) => (d, a.to_vec()),
             _ => {
@@ -1128,7 +1157,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
 
     // ------------------------------------------------------------------ builtins
 
-    fn recv_of<'x>(&self, c: &'x Expr) -> Option<&'x Expr> {
+    pub(crate) fn recv_of<'x>(&self, c: &'x Expr) -> Option<&'x Expr> {
         match &strip(c).kind {
             ExprKind::Member { obj, .. } => Some(obj),
             _ => None,

@@ -4,6 +4,8 @@
 //! oxiperf run [--out DIR] [--quick] [--invocations N --iters N: fixed plan instead of a derived one] [--max-invocations N] [--max-iters N] [--warmup N] [--min-iter-ms MS]
 //!             [--workloads a,b] [--engines x,y] [--pin-core C] [--tier dev|ci] [--child-timeout-ms MS (default 1 h)]
 //! oxiperf analyze --input DIR        # regenerate summary.json and report.md from raw.jsonl only
+//! oxiperf calibrate-classes [--programs a,b] [--out DIR]  # per-instruction-class model + replay of wasmi's fuel rule
+//! oxiperf calibrate [--programs a,b] [--native] [--out DIR]   # wasmi fuel against D-48 cost table units (counts, not timing)
 //! oxiperf exec --engine wasmi|wasmtime|native ...   # internal: one measured child process
 //! ```
 
@@ -11,8 +13,12 @@
 // functions are long straight-line code, and measurements are cast between integer and float types.
 #![allow(clippy::many_single_char_names, clippy::too_many_lines)]
 
+mod calib;
+mod calib_class;
+mod profile;
 mod child;
 mod driver;
+mod fit;
 mod machine;
 mod native;
 mod report;
@@ -76,6 +82,14 @@ fn real_main() -> Result<i32, String> {
             report::analyze(&dir)?;
             println!("wrote {}/summary.json and report.md", dir.display());
             Ok(0)
+        }
+        Some("calibrate") => {
+            let out = arg(&args, "--out").map(PathBuf::from);
+            calib::run(&list(&args, "--programs"), out.as_deref(), args.iter().any(|a| a == "--native")).map(|()| 0)
+        }
+        Some("calibrate-classes") => {
+            let out = arg(&args, "--out").map(PathBuf::from);
+            calib_class::run(&list(&args, "--programs"), out.as_deref()).map(|()| 0)
         }
         Some("run") => {
             let quick = args.iter().any(|a| a == "--quick");

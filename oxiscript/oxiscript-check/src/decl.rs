@@ -20,7 +20,7 @@ fn is_reserved_wasm_export(n: &str) -> bool {
     matches!(n, "main" | "memory" | "__heap_base" | "__data_end") || n.starts_with("oxi_") || n.starts_with("cb:")
 }
 
-const KNOWN_ATTRS: [&str; 10] = ["expect", "profile", "allow", "inline", "noinline", "export_name", "host", "intrinsic", "rust", "limits"];
+const KNOWN_ATTRS: [&str; 11] = ["expect", "profile", "allow", "inline", "noinline", "export_name", "host", "intrinsic", "rust", "limits", "isolate_entry"];
 
 impl<'a> Checker<'a> {
     // ---- environments -----------------------------------------------------
@@ -169,6 +169,7 @@ impl<'a> Checker<'a> {
         }
         self.check_attrs(&item.attrs, "item", item.id);
         self.check_host_placement(item, local);
+        self.check_isolate_entry_placement(item, local);
         self.check_intrinsic_placement(item, local);
         self.check_limits_placement(item, local);
         self.check_rust_placement(item, local);
@@ -269,8 +270,6 @@ impl<'a> Checker<'a> {
     fn reserved_fn(&mut self, f: &'a FnDecl) {
         let kw = if f.mods.kernel {
             Some("kernel")
-        } else if f.mods.is_async {
-            Some("async")
         } else if !f.contracts.is_empty() {
             Some("requires")
         } else if f.params.iter().any(|p| p.mode == ParamMode::Inout) {
@@ -316,6 +315,85 @@ impl<'a> Checker<'a> {
             _ => "`@host` applies only to an exported function of the entry module",
         };
         self.err("OXS-E0121", a.span, &[("detail", detail)]);
+    }
+
+    /// `@isolate_entry` (or a name in `oxi.toml` `[isolates]`): an isolate entry is an exported, non-generic
+    /// function of the entry module that a parent can start by name (stage 8.4, D-64). A name from the manifest
+    /// is recorded like the attribute, so everything after this point treats both alike.
+    fn check_isolate_entry_placement(&mut self, item: &'a Item, local: bool) {
+        let attr = item.attrs.iter().find(|a| !a.inner && a.name.name == "isolate_entry");
+        let ItemKind::Fn(f) = &item.kind else {
+            if let Some(a) = attr {
+                self.err("OXS-E0450", a.span, &[("detail", "`@isolate_entry` applies only to an exported function of the entry module")]);
+            }
+            return;
+        };
+        let listed = !local && self.cm == 0 && item.export && self.manifest_isolates.contains(&f.name.name);
+        if listed && attr.is_none() {
+            self.mods[self.cm].out.attrs.entry(item.id).or_default().push(("isolate_entry".to_string(), Vec::new()));
+        }
+        let Some(span) = attr.map(|a| a.span).or(listed.then_some(f.name.span)) else { return };
+        let detail = if local {
+            "an isolate entry cannot be a nested function"
+        } else if !item.export {
+            "an isolate entry must be exported: `@isolate_entry export function f(...)`"
+        } else if self.cm != 0 {
+            "an isolate entry must be in the entry module (the isolate is started from the compiled module's own exports)"
+        } else if !f.type_params.is_empty() {
+            "an isolate entry cannot be generic"
+        } else if f.name.name == "main" {
+            "`main` is the program itself and cannot be an isolate entry"
+        } else if item.attrs.iter().any(|a| !a.inner && a.name.name == "host") {
+            "an isolate entry cannot also be `@host`: both would export the same name"
+        } else if is_reserved_wasm_export(&f.name.name) || f.name.name.starts_with("iso_") {
+            "this name is reserved for the ABI or the toolchain; pick another name for the entry function"
+        } else {
+            return;
+        };
+        self.err("OXS-E0450", span, &[("detail", detail)]);
+    }
+
+    pub(crate) fn is_isolate_entry_def(&self, d: DefId) -> bool {
+        let info = &self.defs[d.0 as usize].info;
+        self.mods.get(info.module as usize).and_then(|m| m.out.attrs.get(&info.node)).is_some_and(|v| v.iter().any(|(n, _)| n == "isolate_entry"))
+    }
+
+    /// The signature of an isolate entry (stage 8.4, D-64, Q5: a child gets what its parent passes, explicitly):
+    /// parameters are capability values a child can receive (`Log`, `Net`, `Tx`, `Rx`; `Net` holds only the
+    /// connection moved into the child) and, last, at most one `i32` argument; the result is `void` or `i32`.
+    /// Anything else would compile and then be `Denied` at run time, which no program can predict.
+    fn check_isolate_entry_sig(&mut self, d: DefId, sig: &FnSig, body_ret: Ty) {
+        let info = self.defs[d.0 as usize].info.clone();
+        let name = info.name.clone();
+        let n = sig.params.len();
+        for (i, p) in sig.params.iter().enumerate() {
+            if p.ty == ERROR {
+                continue;
+            }
+            let module = match self.tys.kind(p.ty) {
+                TyKind::Adt(h, _) => self.hosts.get(h).map(|h| h.module.clone()),
+                _ => None,
+            };
+            let ok = match &module {
+                Some(m) => matches!(m.as_str(), "host:log" | "host:net" | "host:tx" | "host:rx"),
+                None => p.ty == I32 && i + 1 == n,
+            };
+            if !ok {
+                let s = self.show(p.ty);
+                let why = match &module {
+                    Some(m) => format!("a child isolate cannot receive `{}` (`{m}`); it gets `Log`, `Net` (only the connection moved into it), `Tx` and `Rx`, and the capability must be passed by the parent explicitly", p.name),
+                    None => format!("`{}: {s}` is not a capability and not the last `i32` argument", p.name),
+                };
+                self.err("OXS-E0450", info.span, &[("detail", &format!("isolate entry `{name}`: {why}"))]);
+            }
+        }
+        if sig.is_async && body_ret == I32 {
+            self.err("OXS-E0450", info.span, &[("detail", &format!("async isolate entry `{name}` returns `i32`; an `async` entry returns `void` (report its outcome through its connection, a channel or the log)"))]);
+        }
+        if body_ret != VOID && body_ret != I32 && body_ret != ERROR {
+            let s = self.show(body_ret);
+            self.err("OXS-E0450", info.span, &[("detail", &format!("isolate entry `{name}` returns `{s}`; an isolate entry returns `void` or `i32` (its result)"))]);
+        }
     }
 
     /// `@limits(...)` is legal only on `export function main` of the entry module (the one place a
@@ -440,6 +518,13 @@ impl<'a> Checker<'a> {
                         self.err("OXS-E0123", a.span, &[("detail", "`@host` takes no arguments; the Wasm name comes from `@export_name(\"x\")`")]);
                     } else if what != "item" {
                         self.err("OXS-E0121", a.span, &[("detail", "`@host` applies only to an exported function of the entry module: `@host export function f(...)`")]);
+                    }
+                }
+                "isolate_entry" => {
+                    if !a.args.is_empty() {
+                        self.err("OXS-E0450", a.span, &[("detail", "`@isolate_entry` takes no arguments")]);
+                    } else if what != "item" {
+                        self.err("OXS-E0450", a.span, &[("detail", "`@isolate_entry` applies only to an exported function of the entry module")]);
                     }
                 }
                 "rust" => {
@@ -628,6 +713,39 @@ impl<'a> Checker<'a> {
             self.aliases.insert(d, ft);
             callbacks.push((c.name.clone(), ft));
         }
+        // `enum` / `record` declarations (G2): an enum is a closed `i32` enum, a record a struct the program
+        // can read and switch on; both are importable by name like a handle.
+        let enum_decls: Vec<_> = self.host_idl[idx].enums.clone();
+        for e in &enum_decls {
+            let d = self.new_def(&e.name, DefKind::Enum, sp, nid, true, vec![], Some(hd), Ast::None);
+            self.defs[d.0 as usize].sig = Sig::Done;
+            self.host_defs.insert(format!("{module}#{}", e.name), d);
+            let members = e.members.iter().map(|(n, v)| (n.clone(), i128::from(*v))).collect();
+            self.enums.insert(d, EnumSig { repr: NumTy::I32, members });
+        }
+        let record_decls: Vec<_> = self.host_idl[idx].records.clone();
+        for r in &record_decls {
+            let d = self.new_def(&r.name, DefKind::Struct, sp, nid, true, vec![], Some(hd), Ast::None);
+            self.defs[d.0 as usize].sig = Sig::Done;
+            self.host_defs.insert(format!("{module}#{}", r.name), d);
+            let mut fields = Vec::new();
+            for f in &r.fields {
+                let ty = match &f.ty {
+                    oxiscript_abi::idl::IdlFieldTy::I32 => num(NumTy::I32),
+                    oxiscript_abi::idl::IdlFieldTy::Str => STR,
+                    oxiscript_abi::idl::IdlFieldTy::OptStr => self.tys.nullable(STR),
+                    oxiscript_abi::idl::IdlFieldTy::Enum(en) => match self.host_defs.get(&format!("{module}#{en}")).copied() {
+                        Some(ed) => self.tys.adt(ed, &[]),
+                        None => ERROR,
+                    },
+                };
+                fields.push(FieldInfo { name: f.name.clone(), ty, readonly: true, private: false, is_static: false, has_init: false, span: sp });
+            }
+            self.records.insert(
+                d,
+                RecordSig { is_class: false, fields, methods: vec![], ctor: None, implements: vec![], wants_eq: false, derived_eq: false, derived_hash: false, discr: None },
+            );
+        }
         let result = self.result_def();
         let mut fns = Vec::new();
         let iface = &self.host_idl[idx];
@@ -649,7 +767,46 @@ impl<'a> Checker<'a> {
             let ft = self.tys.func(&ps, r);
             fns.push((f.name.clone(), ft));
         }
-        self.hosts.insert(hd, HostSig { module: module.clone(), version, fns, handles, callbacks });
+        // `async fn name(..) -> result<T>` of the IDL is the `async` member `name_async(..)`: a call yields
+        // `Pending<Result<T, i32>>` (8.4 A4, AS-26); the expanded begin / take / cancel functions are hidden
+        let mut asyncs = Vec::new();
+        let mut hidden = Vec::new();
+        let adecls: Vec<_> = self.host_idl[idx].asyncs.clone();
+        for a in &adecls {
+            let ps: Vec<Ty> = a.params.iter().map(|p| self.idl_ty(&p.ty, &module)).collect();
+            let IdlRet::Result(t) = &a.ret else { continue };
+            let ok = t.as_ref().map_or(VOID, |t| self.idl_ty(t, &module));
+            // the error is the `i32` status, or the record the IDL names (`result<T, Record>`)
+            let err_ty = match &a.error {
+                Some(rn) => match self.host_defs.get(&format!("{module}#{rn}")).copied() {
+                    Some(rd) => self.tys.adt(rd, &[]),
+                    None => ERROR,
+                },
+                None => I32,
+            };
+            let r = match result {
+                Some(rd) => {
+                    let res = self.tys.adt(rd, &[ok, err_ty]);
+                    self.pending_of(res)
+                }
+                None => ERROR,
+            };
+            let ft = self.tys.func(&ps, r);
+            let member = a.member_name();
+            asyncs.push(HostAsync { member: member.clone(), index: fns.len() as u32, begin: a.begin.clone(), take: a.take.clone(), error: a.error.clone() });
+            fns.push((member, ft));
+            hidden.push(a.begin.clone());
+            hidden.extend(a.take.clone());
+        }
+        if !adecls.is_empty() {
+            hidden.push(oxiscript_abi::idl::ASYNC_CANCEL_FN.to_string());
+        }
+        // `host:timer@1` shipped (A1) with `sleep_begin` / `op_cancel` as members programs name: they stay
+        // nameable (hiding them would break existing programs); the new `sleep_async` is added besides.
+        if module == "host:timer" {
+            hidden.clear();
+        }
+        self.hosts.insert(hd, HostSig { module: module.clone(), version, fns, handles, callbacks, asyncs, hidden });
     }
 
     // ---- aliases -------------------------------------------------------------
@@ -668,7 +825,7 @@ impl<'a> Checker<'a> {
                 self.aliases.insert(d, ERROR);
             }
             DefKind::Fn | DefKind::Method | DefKind::Ctor | DefKind::Law => {
-                self.fns.insert(d, FnSig { params: vec![], ret: ERROR, tparams, mutating: false, is_static: false, private: false });
+                self.fns.insert(d, FnSig { params: vec![], ret: ERROR, is_async: false, tparams, mutating: false, is_static: false, private: false });
             }
             DefKind::Global => {
                 self.globals.insert(d, GlobalSig { ty: ERROR, mutable: false });
@@ -995,11 +1152,12 @@ impl<'a> Checker<'a> {
                     })
                     .collect();
                 let r = m.ret.as_ref().map_or(VOID, |t| s.lower_type(t));
+                let r = if m.mods.is_async && r != ERROR { s.pending_of(r) } else { r };
                 s.scopes.pop();
                 if !names.insert(m.name.name.clone()) {
                     s.err("OXS-E0301", m.name.span, &[("name", &m.name.name)]);
                 } else {
-                    methods.push(IfaceMethod { name: m.name.name.clone(), params: ps, ret: r, tparams: own });
+                    methods.push(IfaceMethod { name: m.name.name.clone(), params: ps, ret: r, is_async: m.mods.is_async, tparams: own });
                 }
             }
             let mut extends: Vec<Ty> = Vec::new();
@@ -1026,7 +1184,7 @@ impl<'a> Checker<'a> {
                             names.insert(m.name.clone());
                             let ps: Vec<Ty> = m.params.iter().map(|p| s.tys.subst(*p, &map)).collect();
                             let r = s.tys.subst(m.ret, &map);
-                            methods.push(IfaceMethod { name: m.name, params: ps, ret: r, tparams: m.tparams });
+                            methods.push(IfaceMethod { name: m.name, params: ps, ret: r, is_async: m.is_async, tparams: m.tparams });
                         }
                         continue;
                     }
@@ -1070,6 +1228,9 @@ impl<'a> Checker<'a> {
                         }
                         if ty == VOID || ty == NEVER {
                             s.err("OXS-E0115", f.ty.span, &[("detail", "a field cannot have type `void` or `never`")]);
+                        }
+                        if s.escapes_ty(ty) {
+                            s.err("OXS-E0804", f.ty.span, &[("detail", "a field cannot hold a `Pending`, `Task` or scope handle: they are consumed exactly once and must stay in local variables")]);
                         }
                         if !is_class && f.is_static {
                             s.err("OXS-E0123", f.name.span, &[("detail", "static fields are only allowed in classes")]);
@@ -1264,6 +1425,9 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 let ty = s.lower_type(&f.ty);
+                if s.escapes_ty(ty) {
+                    s.err("OXS-E0804", f.ty.span, &[("detail", "a field cannot hold a `Pending`, `Task` or scope handle: they are consumed exactly once and must stay in local variables")]);
+                }
                 field_names.insert(f.name.name.clone());
                 fields.push(FieldInfo {
                     name: f.name.name.clone(),
@@ -1523,9 +1687,12 @@ impl<'a> Checker<'a> {
                 ERROR
             };
             let _ = record;
+            let is_async = decl.mods.is_async && !is_ctor;
+            let ret = if is_async && ret != ERROR { s.pending_of(ret) } else { ret };
             FnSig {
                 params,
                 ret,
+                is_async,
                 tparams: all,
                 mutating: decl.mods.mutating,
                 is_static: decl.mods.is_static,
@@ -1666,6 +1833,11 @@ impl<'a> Checker<'a> {
         let info = self.defs[d.0 as usize].info.clone();
         let name = info.name.clone();
         let host = self.is_host_fn(d);
+        let body_ret = self.body_ret_of(&sig);
+        if host && sig.is_async && body_ret != VOID && body_ret != ERROR {
+            let ty = self.show(body_ret);
+            self.err("OXS-E0801", info.span, &[("name", &name), ("ty", &ty)]);
+        }
         let strs = sig
             .params
             .iter()
@@ -1677,6 +1849,9 @@ impl<'a> Checker<'a> {
                 info.span,
                 &[("detail", &format!("`@host` function `{name}` has more than one `string`/`u8[]` parameter; the host can deliver at most one string per call"))],
             );
+        }
+        if self.is_isolate_entry_def(d) && sig.tparams.is_empty() {
+            self.check_isolate_entry_sig(d, &sig, body_ret);
         }
         if host && info.module == 0 && name != "main" && sig.tparams.is_empty() {
             // ABI 1.0 export boundary: scalar (number, bool, enum) or `string`/`u8[]` parameters, scalar or void result.
@@ -1690,8 +1865,8 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
-            if !self.abi_ret_ok(sig.ret) {
-                let s = self.show(sig.ret);
+            if !self.abi_ret_ok(body_ret) && !(sig.is_async && body_ret != VOID) {
+                let s = self.show(body_ret);
                 self.err(
                     "OXS-E0121",
                     info.span,
@@ -1704,7 +1879,7 @@ impl<'a> Checker<'a> {
                 self.err("OXS-E0121", info.span, &[("detail", "`main` must be exported: `export function main(...)`")]);
                 return;
             }
-            if sig.ret != VOID && sig.ret != ERROR {
+            if body_ret != VOID && body_ret != ERROR {
                 self.err("OXS-E0121", info.span, &[("detail", "`main` must return `void`")]);
             }
             for p in &sig.params {

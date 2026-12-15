@@ -250,6 +250,26 @@ pub(crate) fn reject_reexports(wasm: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// BA-2b2r2-08: refuse a module with a function whose frame (`params + results + locals + deepest operand stack`,
+/// [`crate::frame`]) is above [`exports::MAX_FRAME_VALUES`]. Every engine's stack is sized for
+/// [`exports::MAX_RECURSION_DEPTH`] frames of that size, so the depth counter (`OXS-E0421`) is the only stack limit a
+/// program can reach, on wasmi and on a native build alike. A module that does not validate is left to the engine's
+/// own refusal (`E0408`).
+pub(crate) fn check_frames(wasm: &[u8]) -> Result<()> {
+    let Ok(frames) = crate::frame::frame_values(wasm) else { return Ok(()) };
+    match frames.iter().enumerate().max_by_key(|(_, f)| **f) {
+        Some((i, f)) if *f > exports::MAX_FRAME_VALUES => Err(Error::reject(
+            "OXS-E0434",
+            format!(
+                "function {i} (defined-function order) has a frame of {f} values (params, results, locals and operand stack), the limit is {} so that {} nested frames fit every engine's stack",
+                exports::MAX_FRAME_VALUES,
+                exports::MAX_RECURSION_DEPTH
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Wasm features beyond the Device base set that this build of the engine can
 /// execute (docs/oxiscript/abi.md 3.6). A module may declare a feature only if
 /// its target allows it *and* the engine has it. SIMD, exception handling,
@@ -637,6 +657,18 @@ pub(crate) fn check(
                     return Err(Error::reject(
                         "OXS-E0407",
                         format!("optional export `{name}` must be a mutable i64 global"),
+                    ))
+                }
+            }
+        } else if name == exports::INIT_CHILD {
+            // optional second initialiser of a module with isolate entries: the signature of `oxi_init`
+            let want = vec![ValType::I32; manifest.needs.len()];
+            match ty {
+                ExternType::Func(ft) if expect_sig(ft, &want, &[]) => {}
+                _ => {
+                    return Err(Error::reject(
+                        "OXS-E0407",
+                        format!("optional export `{name}` must have the type of `oxi_init`: ({want:?}) -> ()"),
                     ))
                 }
             }

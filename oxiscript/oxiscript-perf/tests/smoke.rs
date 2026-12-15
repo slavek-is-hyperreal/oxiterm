@@ -42,6 +42,27 @@ fn tiny_workload_on_wasmi_runs_end_to_end_within_ten_seconds() {
 }
 
 #[test]
+fn async_workload_agrees_across_wasmi_rust_and_node_and_records_the_skip() {
+    let dir = std::env::temp_dir().join(format!("oxiperf-smoke-async-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let o = oxiperf(&["run", "--quick", "--workloads", "async_cancel", "--engines", "oxiscript-wasmi,oxiscript-wasmi-nofuel,rust-native,js-node,oxiscript-wasmtime", "--iters", "3", "--out", dir.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let summary: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(summary["digests_ok"], true, "checksums must agree");
+    let rows = summary["rows"].as_array().unwrap();
+    let wasmi = rows.iter().find(|r| r["engine"] == "oxiscript-wasmi").expect("wasmi row");
+    assert!(wasmi["fuel"].as_u64().unwrap() > 0, "fuel counts run plus every scheduler turn");
+    for e in ["oxiscript-wasmi-nofuel", "rust-native"] {
+        let r = rows.iter().find(|r| r["engine"] == e).unwrap_or_else(|| panic!("{e} row"));
+        assert_eq!(wasmi["checksum"], r["checksum"], "{e}");
+    }
+    let raw = std::fs::read_to_string(dir.join("raw.jsonl")).unwrap();
+    assert!(raw.lines().any(|l| l.contains("\"kind\":\"skip\"") && l.contains("oxiscript-wasmtime")), "the engine without a scheduler pump is recorded as skipped");
+    assert!(!rows.iter().any(|r| r["engine"] == "oxiscript-wasmtime"), "no numbers for it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn unknown_engine_and_missing_args_fail_cleanly() {
     let o = oxiperf(&["exec", "--engine", "nope", "--workload", "sort"]);
     assert_eq!(o.status.code(), Some(2));

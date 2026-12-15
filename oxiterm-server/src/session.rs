@@ -60,6 +60,8 @@ pub struct ClientSession {
     /// Unique connection token for session reattachment.
     pub token: String,
     pub web_frame_tx: parking_lot::RwLock<Option<(usize, tokio::sync::mpsc::Sender<Vec<u8>>)>>,
+    /// Per-connection bounded video stream outbox (`0x42 STREAM_DATA`), keyed by connection epoch.
+    pub stream_outbox: parking_lot::RwLock<Option<(usize, Arc<crate::stream_hub::StreamOutbox>)>>,
     pub connection_epoch: std::sync::atomic::AtomicUsize,
     pub event_loop_running: std::sync::atomic::AtomicBool,
 }
@@ -251,6 +253,7 @@ impl SessionRegistry {
             active_connections: std::sync::atomic::AtomicUsize::new(0),
             token: token.clone(),
             web_frame_tx: parking_lot::RwLock::new(None),
+            stream_outbox: parking_lot::RwLock::new(None),
             connection_epoch: std::sync::atomic::AtomicUsize::new(0),
             event_loop_running: std::sync::atomic::AtomicBool::new(false),
         });

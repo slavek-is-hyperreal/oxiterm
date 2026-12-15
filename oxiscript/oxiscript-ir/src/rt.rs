@@ -74,6 +74,43 @@ pub fn bridge_crate(field: &str) -> Option<&'static str> {
     bridge_crates(field).and_then(|ks| ks.first().copied())
 }
 
+/// Exact IR signature of an allow-listed `oxi:rt` scheduler function (stage 8.4a step A1),
+/// or `None` for any other name.
+pub fn sched_import_sig(field: &str) -> Option<Sig> {
+    let poll_fn = Ty::Fn(Box::new(Sig {
+        params: vec![],
+        rets: vec![Ty::I32],
+    }));
+    let cancel_fn = Ty::Fn(Box::new(Sig {
+        params: vec![],
+        rets: vec![],
+    }));
+    Some(match field {
+        "oxi_sched_spawn" => Sig {
+            params: vec![poll_fn, cancel_fn],
+            rets: vec![Ty::U64],
+        },
+        "oxi_sched_wake" | "oxi_sched_cancel" => Sig {
+            params: vec![Ty::U32, Ty::U32],
+            rets: vec![],
+        },
+        "oxi_sched_cur_id"
+        | "oxi_sched_cur_gen"
+        | "oxi_sched_live_tasks"
+        | "oxi_sched_ready_count"
+        | "oxi_sched_drain" => Sig {
+            params: vec![],
+            rets: vec![Ty::U32],
+        },
+        _ => return None,
+    })
+}
+
+/// True if `field` is an allow-listed guest scheduler import in `oxi:rt`.
+pub fn is_sched_import(field: &str) -> bool {
+    sched_import_sig(field).is_some()
+}
+
 /// The exact IR signature of an allow-listed `oxi:rt` import, `None` for any other name.
 pub fn bridge_sig(field: &str) -> Option<Sig> {
     BRIDGE_IMPORTS.iter().find(|(n, _, _, _)| *n == field).map(|(_, _, ps, r)| Sig {
@@ -165,6 +202,17 @@ pub fn check_rt_import_with(field: &str, sig: &Sig, allow_user_bridge: bool) -> 
                 ))
             };
         }
+    }
+    if let Some(want) = sched_import_sig(field) {
+        return if want == *sig {
+            None
+        } else {
+            Some(format!(
+                "`oxi:rt` import `{field}` has signature {}, expected {}",
+                crate::print::sig_text(sig),
+                crate::print::sig_text(&want)
+            ))
+        };
     }
     match bridge_sig(field) {
         None => Some(format!(

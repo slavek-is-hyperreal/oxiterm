@@ -10,7 +10,8 @@ use oxiscript_abi::manifest::Need;
 use oxiscript_check::{CheckOptions, Checked, DefId, DefKind, ModuleLoader, NoLoader, ParamId, Ty, TyKind};
 use oxiscript_ir::{self as ir, FieldRef, Op, Terminator, Ty as It, TypeRef, ValueId};
 use oxiscript_syntax::visit::Visitor;
-use oxiscript_syntax::{FileId, ItemKind, MemberKind, Module, PatternKind};
+use oxiscript_syntax::{FileId, ItemKind, MemberKind, Module, PatternKind, Span};
+use std::collections::HashMap;
 
 /// Options of the pipeline.
 #[derive(Clone, Debug)]
@@ -51,6 +52,8 @@ pub struct Options {
     /// without in-module metering overhead); `oxi-native --fuel-mode on` / `BuildOptions::hosting()`
     /// and D-48 parity tests set `true`.
     pub instrument_fuel: bool,
+    /// Names from `oxi.toml` `[isolates]` (exported functions of the entry module that are isolate entries).
+    pub isolates: Vec<String>,
 }
 
 impl Default for Options {
@@ -68,6 +71,7 @@ impl Default for Options {
             custom_runtime: None,
             limits: None,
             instrument_fuel: false,
+            isolates: Vec::new(),
         }
     }
 }
@@ -101,6 +105,20 @@ pub struct Lowered {
     pub notes: Vec<Diagnostic>,
     /// Number of generic instantiations created during lowering.
     pub instantiations: usize,
+    /// Where each generated function came from: IR function name -> its source function ([`FnOrigin`]).
+    pub origins: HashMap<String, FnOrigin>,
+}
+
+/// The source function an IR function belongs to (for diagnostics about the generated code, such as `OXS-E0434`).
+#[derive(Clone, Debug)]
+pub struct FnOrigin {
+    /// Name of the user's function, method or constructor.
+    pub name: String,
+    /// Span of its declaration.
+    pub span: Span,
+    /// `None` when the IR function is the user's function itself, else what the generated function is
+    /// (`"the async state machine"`, `"a closure"`, ...).
+    pub generated: Option<&'static str>,
 }
 
 pub(crate) fn check_diags(ck: &Checked) -> Diagnostics {
@@ -184,26 +202,83 @@ impl<'c, 'a> Lw<'c, 'a> {
             self.fn_sym(d, Vec::new());
         }
         let user_main = entry.map(|d| self.fn_sym(d, Vec::new()));
+        // isolate entries (`@isolate_entry`, `oxi.toml` `[isolates]`): source order is the entry number
+        let entry_defs: Vec<DefId> = self.ck.modules[0]
+            .items
+            .iter()
+            .copied()
+            .filter(|d| {
+                let i = &self.ck.defs[d.0 as usize];
+                i.kind == DefKind::Fn && i.exported && !i.local && i.tparams.is_empty() && Some(*d) != entry && self.ck.is_isolate_entry(*d)
+            })
+            .collect();
+        let isolate_entries: Vec<(DefId, String)> = entry_defs.into_iter().map(|d| (d, self.fn_sym(d, Vec::new()))).collect();
         if self.lower_all {
             self.queue_all_roots();
         }
         // statics and classes without explicit constructors are lowered on demand; run the worklist
         self.drain_jobs();
+        if self.diags.is_empty() {
+            self.finish_async();
+        }
         if !self.diags.is_empty() {
             return Err(Diagnostics(std::mem::take(&mut self.diags)));
         }
         let needs = self.compute_needs();
         let main = self.build_main(&needs, user_main);
         self.out.funcs.push(main);
+        if !isolate_entries.is_empty() {
+            self.build_isolate_entries(&needs, &isolate_entries);
+        }
         let module = std::mem::take(&mut self.out);
         let notes = std::mem::take(&mut self.notes);
         let instantiations = self.instances;
+        let origins = self.fn_origins(&module);
         Ok(Lowered {
             module,
             needs,
             notes,
             instantiations,
+            origins,
         })
+    }
+
+    /// Map every IR function of `module` back to the source function it was made from (`generated` says how it differs).
+    fn fn_origins(&self, module: &ir::Module) -> HashMap<String, FnOrigin> {
+        let by_sym: HashMap<&str, DefId> = self.fn_syms.iter().map(|((d, _), s)| (s.as_str(), *d)).collect();
+        let entry = self.ck.entry.and_then(|d| self.fn_syms.get(&(d, Vec::new())).map(|s| (d, s.as_str())));
+        let mut out = HashMap::new();
+        for f in &module.funcs {
+            // generated functions name the function they were made in; follow the chain (a closure in a closure)
+            let (mut cur, mut generated) = (f.name.as_str(), None);
+            let mut hops = 0;
+            let def = loop {
+                if let Some(d) = by_sym.get(cur) {
+                    break Some(*d);
+                }
+                if let Some((parent, what)) = self.sym_origin.get(cur) {
+                    generated.get_or_insert(*what);
+                    cur = parent.as_str();
+                } else if let Some(base) = cur.strip_suffix("__poll").or_else(|| cur.strip_suffix("__cancel")) {
+                    generated.get_or_insert("the async state machine");
+                    cur = base;
+                } else if cur == "main" {
+                    generated.get_or_insert("the generated entry point");
+                    break entry.map(|e| e.0);
+                } else {
+                    break None;
+                }
+                hops += 1;
+                if hops > 64 {
+                    break None;
+                }
+            };
+            if let Some(d) = def {
+                let info = &self.ck.defs[d.0 as usize];
+                out.insert(f.name.clone(), FnOrigin { name: info.name.clone(), span: info.span, generated });
+            }
+        }
+        out
     }
 
     /// Queue every non-generic function, method and constructor of every module.
@@ -271,6 +346,65 @@ impl<'c, 'a> Lw<'c, 'a> {
     }
 
     /// The IR `main(caps...)`: module initialisers, then the program's `main` with its capabilities.
+    /// Isolate entries (stage 8.4, D-64). For every entry `f(caps..., arg: i32)` an exported wrapper named `f` takes
+    /// one `i32` per `needs` line (the capability handles of the child instance, in `oxi_init` order) and the
+    /// start argument, picks the handles the entry asks for, and calls it (an `async` entry as a root task, like
+    /// `main`). `main.child` is the child's initialiser: the module's own initialisers without the user's `main`
+    /// (a child must not run the program again); the module attribute `isolates` lists the entry names and makes
+    /// the code generator export it as `oxi_init_child` and the toolchain write the `oxi.isolates` section.
+    fn build_isolate_entries(&mut self, needs: &[Need], entries: &[(DefId, String)]) {
+        let mut fb = Fb::new("main.child");
+        for _ in needs {
+            fb.param("cap", It::I32, false);
+        }
+        fb.emit0(Op::Call { callee: "init.globals".into(), args: vec![] });
+        fb.term(Terminator::Ret(vec![]));
+        self.out.funcs.push(fb.finish());
+        let mut names = Vec::new();
+        for (d, sym) in entries {
+            let name = self.ck.defs[d.0 as usize].name.clone();
+            let sig = self.ck.fns[d].clone();
+            let mut fb = Fb::new(&format!("iso.entry.{name}"));
+            let params: Vec<ValueId> = needs.iter().map(|_| fb.param("cap", It::I32, false)).collect();
+            let arg = fb.param("arg", It::I32, false);
+            let mut args = Vec::new();
+            for p in &sig.params {
+                let mut cap = None;
+                if let TyKind::Adt(h, _) = self.ck.tys.kind(p.ty).clone() {
+                    if let Some(hs) = self.ck.hosts.get(&h) {
+                        let n = Need { module: hs.module.clone(), version: hs.version, interface: self.ck.defs[h.0 as usize].name.clone() };
+                        cap = Some(needs.iter().position(|x| *x == n).map(|i| params[i]));
+                    }
+                }
+                match cap {
+                    // a capability the module never calls is not in `needs`: the entry gets an invalid handle
+                    Some(None) => args.push(fb.emit1(Op::Const(oxiscript_ir::Const::Int(0)), It::I32)),
+                    Some(Some(v)) => args.push(v),
+                    None => args.push(arg),
+                }
+            }
+            fb.f.export = true;
+            fb.attr("export_name", &[&name]);
+            if sig.is_async {
+                let ret = self.subst(sig.ret, &[]);
+                let r = self.ck.async_result(ret);
+                let pend = fb.emit1(Op::Call { callee: sym.clone(), args }, It::Ref(self.pend_type(r.unwrap_or(oxiscript_check::ty::VOID))));
+                self.emit_root_start(&mut fb, pend, r.unwrap_or(oxiscript_check::ty::VOID));
+                fb.term(Terminator::Ret(vec![]));
+            } else if self.subst(sig.ret, &[]) == oxiscript_check::ty::I32 {
+                fb.f.rets.push(It::I32);
+                let v = fb.emit1(Op::Call { callee: sym.clone(), args }, It::I32);
+                fb.term(Terminator::Ret(vec![v]));
+            } else {
+                fb.emit0(Op::Call { callee: sym.clone(), args });
+                fb.term(Terminator::Ret(vec![]));
+            }
+            self.out.funcs.push(fb.finish());
+            names.push(name);
+        }
+        self.out.attrs.push(oxiscript_ir::Attr { name: "isolates".to_string(), args: names });
+    }
+
     fn build_main(&mut self, needs: &[Need], user_main: Option<String>) -> ir::Func {
         let mut fb = Fb::new("main");
         let params: Vec<ValueId> = needs.iter().map(|_| fb.param("cap", It::I32, false)).collect();
@@ -296,7 +430,15 @@ impl<'c, 'a> Lw<'c, 'a> {
                     }
                 }
             }
-            fb.emit0(Op::Call { callee: um, args });
+            if sig.is_async {
+                // an `async` main is the root task of the instance (AS-5)
+                let ret = self.subst(sig.ret, &[]);
+                let r = self.ck.async_result(ret);
+                let pend = fb.emit1(Op::Call { callee: um, args }, It::Ref(self.pend_type(r.unwrap_or(oxiscript_check::ty::VOID))));
+                self.emit_root_start(&mut fb, pend, r.unwrap_or(oxiscript_check::ty::VOID));
+            } else {
+                fb.emit0(Op::Call { callee: um, args });
+            }
         }
         fb.term(Terminator::Ret(vec![]));
         fb.finish()
@@ -394,6 +536,9 @@ impl<'c, 'a> Lw<'c, 'a> {
             self.unsupported(&format!("the export `{name}`: its signature does not fit ABI 1.0 (the checker should have rejected it)"), Some(info.span));
             is_export = false;
         }
+        if sig.is_async {
+            return self.lower_async_fn(def, &info, &sig, decl, &map, &targs, sym, is_export);
+        }
         let owner_args: Vec<Ty> = match info.owner {
             Some(o) => {
                 let n = self.ck.defs[o.0 as usize].tparams.len();
@@ -407,6 +552,7 @@ impl<'c, 'a> Lw<'c, 'a> {
         fx.kind = if sig.mutating { FnKind::Mutating } else { FnKind::Plain };
         if let Some(body) = decl.body.as_ref() {
             fx.scan_assigned_body(|sc| sc.visit_block(body));
+            fx.collect_defer_cells(body);
         }
         // receiver
         if let (Some(owner), false) = (info.owner, sig.is_static) {
@@ -474,6 +620,10 @@ impl<'c, 'a> Lw<'c, 'a> {
                 }
             }
         }
+        if sig.is_async {
+            // `@host async`: the Wasm export is synchronous and returns nothing (the checker requires `void`)
+            return true;
+        }
         let rt = self.subst(sig.ret, map);
         match self.repr(rt) {
             Some(r) => r.is_scalar(),
@@ -513,6 +663,7 @@ impl<'c, 'a> Lw<'c, 'a> {
         if let Some(d) = decl {
             if let Some(b) = &d.body {
                 fx.scan_assigned_body(|sc| sc.visit_block(b));
+                fx.collect_defer_cells(b);
             }
         }
         if let Some(&tl) = fx.lw.ck.modules[m].this_locals.get(&def) {
@@ -682,6 +833,28 @@ pub(crate) fn convert_wasm(d: &oxiscript_wasm::Diagnostics) -> Diagnostics {
     )
 }
 
+/// [`convert_wasm`] with the source position of the function a refusal names: the span of its declaration, and for
+/// generated code (async state machine, closure) the user function it belongs to, said in the message.
+fn convert_wasm_at(d: &oxiscript_wasm::Diagnostics, origins: &HashMap<String, FnOrigin>) -> Diagnostics {
+    Diagnostics(
+        d.0.iter()
+            .map(|x| {
+                let o = x.func.as_ref().and_then(|f| origins.get(f));
+                // with a source position the message needs neither the code nor the internal symbol (`crowded.5`)
+                let mut msg = match (o, &x.func) {
+                    (Some(o), Some(f)) => x.message.replace(&format!("`{f}`"), &format!("`{}`", o.name)),
+                    _ => x.to_string(),
+                };
+                if let (Some(o), Some(g)) = (o, o.and_then(|o| o.generated)) {
+                    // "a closure in `f` needs a frame of N values ...", not "function `f` needs ... (this is a closure of `f`)"
+                    msg = msg.replacen(&format!("function `{}`", o.name), &format!("{g} in `{}`", o.name), 1);
+                }
+                Diagnostic::new(x.code, msg, o.map(|o| o.span))
+            })
+            .collect(),
+    )
+}
+
 /// Span of `@limits` on `export function main` (or `main`'s name span when budget comes from `oxi.toml`).
 fn main_limits_span(src: &str) -> Option<oxiscript_syntax::Span> {
     let (m, _) = oxiscript_syntax::parse_module(src);
@@ -696,6 +869,29 @@ fn main_limits_span(src: &str) -> Option<oxiscript_syntax::Span> {
         }
     }
     None
+}
+
+/// Appends a custom section (id 0, name, payload) to a finished module. Custom sections may follow every other
+/// section, so this never invalidates the module.
+fn append_custom_section(wasm: &mut Vec<u8>, name: &str, payload: &[u8]) {
+    fn leb(out: &mut Vec<u8>, mut v: usize) {
+        loop {
+            let b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                out.push(b);
+                break;
+            }
+            out.push(b | 0x80);
+        }
+    }
+    let mut body = Vec::new();
+    leb(&mut body, name.len());
+    body.extend_from_slice(name.as_bytes());
+    body.extend_from_slice(payload);
+    wasm.push(0);
+    leb(wasm, body.len());
+    wasm.extend_from_slice(&body);
 }
 
 /// Check, lower, verify and compile a program with imports.
@@ -714,17 +910,27 @@ pub fn compile_program(
             hosts: interfaces.to_vec(),
             rust: opts.rust.clone(),
             inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
+            isolates: opts.isolates.clone(),
         },
     );
+    compile_checked(&mut ck, src, interfaces, opts)
+}
+
+/// Lower, verify and compile a program that was already checked (`oxi check` and `oxi build` share this, so the
+/// frame cap `OXS-E0434` and the other code-generation refusals are the same in both).
+///
+/// `src` is the entry module's source (for `@limits`). A program with front-end errors is refused with them.
+pub fn compile_checked(ck: &mut Checked, src: &str, interfaces: &[Interface], opts: &Options) -> Result<CompileOutput, Diagnostics> {
     if !ck.ok() {
-        return Err(check_diags(&ck));
+        return Err(check_diags(ck));
     }
     let Lowered {
         module,
         needs,
         notes,
         instantiations,
-    } = lower_with_budget(&mut ck, interfaces, opts.lower_all, opts.max_instantiations)?;
+        origins,
+    } = lower_with_budget(ck, interfaces, opts.lower_all, opts.max_instantiations)?;
     let mut module = module;
     let opt_stats = ir::opt::optimize(&mut module, opts.opt_level);
     let vopts = ir::VerifyOptions {
@@ -769,7 +975,11 @@ pub fn compile_program(
         ..oxiscript_wasm::CompileOptions::default()
     };
     let mut notes = notes;
-    let wasm = oxiscript_wasm::compile(&module, &copts).map_err(|d| convert_wasm(&d))?;
+    let mut wasm = oxiscript_wasm::compile(&module, &copts).map_err(|d| convert_wasm_at(&d, &origins))?;
+    // The isolate entries of the module, one name per line (stage 8.4, D-64): the host numbers them by position.
+    if let Some(a) = module.attrs.iter().find(|a| a.name == "isolates") {
+        append_custom_section(&mut wasm, "oxi.isolates", a.args.join("\n").as_bytes());
+    }
     if let Some(budget_mib) = limits.and_then(|l| l.module_mib) {
         let budget_bytes = (budget_mib as usize).saturating_mul(1024 * 1024);
         if wasm.len() > budget_bytes {

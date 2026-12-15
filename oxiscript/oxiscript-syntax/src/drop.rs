@@ -63,7 +63,11 @@ fn take_children(kind: &mut ExprKind, out: &mut Vec<Expr>) {
                 }
             }
         }
-        ExprKind::Unary { expr, .. } | ExprKind::Cast { expr, .. } | ExprKind::Try(expr) => {
+        ExprKind::Unary { expr, .. }
+        | ExprKind::Cast { expr, .. }
+        | ExprKind::Try(expr)
+        | ExprKind::Await(expr)
+        | ExprKind::Isolate(expr) => {
             take_box(expr, out);
         }
         ExprKind::Paren(expr) => take_box(expr, out),

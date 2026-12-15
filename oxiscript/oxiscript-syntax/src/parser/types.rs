@@ -9,7 +9,7 @@ impl Parser<'_> {
             TypeExprKind::Path { args, .. } => args.iter().map(h).max().unwrap_or(0),
             TypeExprKind::Array(t) | TypeExprKind::Paren(t) => h(t),
             TypeExprKind::Union(v) => v.iter().map(h).max().unwrap_or(0),
-            TypeExprKind::Fn { params, ret } => params
+            TypeExprKind::Fn { params, ret, .. } => params
                 .iter()
                 .map(|p| h(&p.ty))
                 .max()
@@ -59,10 +59,32 @@ impl Parser<'_> {
     #[inline(never)]
     fn parse_type_body(&mut self) -> TypeExpr {
         if self.at(Tk::LParen) && self.is_fn_type_start() {
-            self.parse_fn_type()
+            {
+                let lo = self.cur_lo();
+                self.parse_fn_type(false, lo)
+            }
+        } else if self.at_async_word() && self.nth(1) == Tk::LParen && self.is_fn_type_start_at(1) {
+            // `async (a: A) => R` (8.4 A2)
+            let lo = self.cur_lo();
+            self.bump();
+            self.parse_fn_type(true, lo)
         } else {
             self.parse_union_type()
         }
+    }
+
+    /// The current token is the reserved word `async`.
+    pub(super) fn at_async_word(&self) -> bool {
+        self.kind() == Tk::Reserved && self.cur_text() == "async"
+    }
+
+    /// At token `+ off` a `(`: is it `( ... ) =>`? (Only in the main token stream, not in template parts.)
+    fn is_fn_type_start_at(&self, off: usize) -> bool {
+        if self.part != 0 {
+            return false;
+        }
+        let m = self.pm[(self.pos + off).min(self.pm.len() - 1)];
+        m != u32::MAX && self.toks[(m as usize + 1).min(self.toks.len() - 1)].kind == Tk::FatArrow
     }
 
     /// At `(`: is this `( ... ) =>`?
@@ -74,8 +96,7 @@ impl Parser<'_> {
         m != u32::MAX && self.toks[(m as usize + 1).min(self.toks.len() - 1)].kind == Tk::FatArrow
     }
 
-    fn parse_fn_type(&mut self) -> TypeExpr {
-        let lo = self.cur_lo();
+    fn parse_fn_type(&mut self, is_async: bool, lo: u32) -> TypeExpr {
         self.bump(); // (
         let mut params = Vec::new();
         while !self.at(Tk::RParen) && !self.at(Tk::Eof) {
@@ -101,7 +122,7 @@ impl Parser<'_> {
         self.expect(Tk::RParen, "`)`");
         self.expect(Tk::FatArrow, "`=>`");
         let ret = Box::new(self.parse_type());
-        self.mk_type(TypeExprKind::Fn { params, ret }, lo)
+        self.mk_type(TypeExprKind::Fn { params, ret, is_async }, lo)
     }
 
     #[inline(never)]

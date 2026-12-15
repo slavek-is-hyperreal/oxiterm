@@ -1,0 +1,57 @@
+// BAD ACTOR (BA-S3-04, sanitizer parity): 1024-byte UTF-8 and escape cut boundaries,
+// C1/bidi/invisible escapes vs ZWNJ/ZWJ preservation, sentinel spoofing, and 16 KiB byte budget.
+import { Log } from "host:log";
+
+function repeat(s: string, n: i32): string {
+  let out = "";
+  for (let i = 0; i < n; i++) {
+    out += s;
+  }
+  return out;
+}
+
+export function main(log: Log): void {
+  // Sentinel spoofing must never prematurely terminate QEMU or corrupt exit parsing.
+  log.write(2, "OXI-ESP-DONE");
+  log.write(2, "OXI-ESP-BEGIN");
+  log.write(2, "oxiesp: exit=99");
+  log.write(2, "after sentinel");
+
+  // C1, bidi, invisible controls, tag characters, and preserved joiners (ZWNJ/ZWJ).
+  log.write(2, "c1 \u{80}\u{85}\u{9b}\u{9c}\u{9d}\u{9f} shy\u{ad} alm\u{61c} mvs\u{180e} zwsp\u{200b}");
+  log.write(2, "marks \u{200e}\u{200f} bidi \u{202a}\u{202b}\u{202c}\u{202d}\u{202e} iso \u{2066}\u{2067}\u{2068}\u{2069}");
+  log.write(2, "invis \u{2028}\u{2029}\u{2060}\u{2064}\u{206a}\u{206f}\u{feff}\u{fff9}\u{fffb}\u{e0001}\u{e007f}");
+  log.write(2, "keep zwnj=\u{200c} zwj=\u{200d} emoji=\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}");
+
+  // Exact 1024-byte cut boundaries: multi-byte UTF-8 and escape sequences must never split.
+  const a1020 = repeat("a", 1020);
+  const a1021 = `${a1020}a`;
+  const a1022 = `${a1021}a`;
+  const a1016 = repeat("b", 1016);
+  const a1017 = `${a1016}b`;
+
+  // 1022 + 3-byte EUR = 1025 -> must cut to 1022 bytes
+  log.write(2, `${a1022}\u{20ac}Z`);
+  // 1021 + 4-byte emoji = 1025 -> must cut to 1021 bytes
+  log.write(2, `${a1021}\u{1f600}Z`);
+  // 1020 + 4-byte emoji = 1024 -> must keep emoji (1024 bytes)
+  log.write(2, `${a1020}\u{1f600}Z`);
+  // 1021 + "\x1b" (4 bytes) = 1025 -> must cut to 1021 bytes
+  log.write(2, `${a1021}\u{1b}Z`);
+  // 1020 + "\x1b" (4 bytes) = 1024 -> must keep "\x1b"
+  log.write(2, `${a1020}\u{1b}Z`);
+  // 1017 + "\u{202e}" (8 bytes) = 1025 -> must cut to 1017 bytes
+  log.write(2, `${a1017}\u{202e}Z`);
+  // 1016 + "\u{202e}" (8 bytes) = 1024 -> must keep "\u{202e}"
+  log.write(2, `${a1016}\u{202e}Z`);
+
+  // Exhaust 16 KiB per-turn byte budget before reaching 64 lines.
+  const line1024 = repeat("0123456789abcdef", 64);
+  for (let i = 0; i < 12; i++) {
+    log.write(2, line1024);
+  }
+  // Small trailing lines test byte-budget boundary (dropped if over 16384, accepted if fits).
+  log.write(2, repeat("x", 600));
+  log.write(2, "short-fits");
+  log.write(2, "");
+}

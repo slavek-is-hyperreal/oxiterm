@@ -651,3 +651,108 @@ pub extern "C" fn oxi_gc_stat(key: u32) -> u32 {
 pub extern "C" fn oxi_gc_config(key: u32, value: u32) {
     rt().config(key, value);
 }
+
+// ---- async task scheduler exports (stage 8.4a step A1) ----
+
+#[inline]
+fn closure_fn_idx(p: u32) -> u32 {
+    if p == 0 {
+        rt().heap.trap(crate::rt::T_NULL);
+    }
+    // ABI `CLOSURE_OFF_FN = 0`: first word of a closure object is the Wasm table index.
+    let idx = rt().heap.ld32(p);
+    if idx == 0 {
+        rt().heap.trap(crate::rt::T_NULL);
+    }
+    idx
+}
+
+#[inline]
+fn call_poll_closure(p: u32) -> i32 {
+    let idx = closure_fn_idx(p);
+    // SAFETY: `idx` was checked non-zero and read from a live closure's `CLOSURE_OFF_FN`
+    // slot (`oxi:closure`). On wasm32, function pointers are indices into the module's
+    // single `__indirect_function_table`, so `call_indirect` validates table bounds and
+    // exact signature `(u32) -> i32` at runtime before entering guest code.
+    let f: extern "C" fn(u32) -> i32 = unsafe { core::mem::transmute(idx as usize) };
+    f(p)
+}
+
+#[inline]
+fn call_cancel_closure(p: u32) {
+    let idx = closure_fn_idx(p);
+    // SAFETY: same as `call_poll_closure`, with signature `(u32) -> void`.
+    let f: extern "C" fn(u32) = unsafe { core::mem::transmute(idx as usize) };
+    f(p);
+}
+
+#[no_mangle]
+pub extern "C" fn oxi_sched_spawn(poll: u32, cancel: u32) -> u64 {
+    rt().sched_spawn(poll, cancel)
+}
+
+#[no_mangle]
+pub extern "C" fn oxi_sched_wake(id: u32, gen: u32) {
+    rt().sched_wake(id, gen);
+}
+
+#[no_mangle]
+pub extern "C" fn oxi_sched_cancel(id: u32, gen: u32) {
+    let plan = rt().sched_begin_cancel(id, gen);
+    if let Some(plan) = plan {
+        if plan.invoke_cancel != 0 {
+            call_cancel_closure(plan.invoke_cancel);
+        }
+        rt().sched_release_plan(plan);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn oxi_sched_cur_id() -> u32 {
+    rt().sched_cur_id()
+}
+
+#[no_mangle]
+pub extern "C" fn oxi_sched_cur_gen() -> u32 {
+    rt().sched_cur_gen()
+}
+
+#[no_mangle]
+pub extern "C" fn oxi_sched_live_tasks() -> u32 {
+    rt().sched_live_tasks()
+}
+
+#[no_mangle]
+pub extern "C" fn oxi_sched_ready_count() -> u32 {
+    rt().sched_ready_count()
+}
+
+#[no_mangle]
+pub extern "C" fn oxi_sched_drain() -> u32 {
+    let mut polls = 0u32;
+    while polls < crate::sched::MAX_POLLS_PER_TURN {
+        let Some((id, gen, poll_ptr)) = rt().sched_next_poll() else {
+            break;
+        };
+        let done = call_poll_closure(poll_ptr) != 0;
+        polls += 1;
+        if let Some(plan) = rt().sched_finish_poll(id, gen, done) {
+            if plan.invoke_cancel != 0 {
+                call_cancel_closure(plan.invoke_cancel);
+            }
+            rt().sched_release_plan(plan);
+        }
+    }
+    polls
+}
+
+#[no_mangle]
+pub extern "C" fn oxi_sched_deinit() {
+    rt().sched_begin_deinit();
+    while let Some(plan) = rt().sched_next_deinit_task() {
+        if plan.invoke_cancel != 0 {
+            call_cancel_closure(plan.invoke_cancel);
+        }
+        rt().sched_release_plan(plan);
+    }
+}

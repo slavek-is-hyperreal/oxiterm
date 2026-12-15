@@ -1,0 +1,88 @@
+// OxiScript standard library: std/supervise
+// What a program does when an isolate it started with `start_supervised_async` stops (D-63, D-64): decide
+// between restarting, ignoring and escalating. Pure policy: no host interface, no clock (the caller passes the
+// time), so the same rules run on every target.
+//
+// The failure itself is a value of the host interface, not of this module (G2): a supervised start answers
+// `Err(IsolateFailed)` (the type comes from the isolate capability's interface, see docs/oxiscript/std.md) with
+// the isolate's path and name, a `reason` to switch on, the engine's message and the path of the saved choice
+// log. This module imports no host interface, so the policy works where no isolates exist (a program that
+// imports it does not have to list the isolate capability in `needs`).
+//
+// The server half (one isolate per connection, `spawnSupervised`, `drain`) is `std/serve`.
+
+export enum Strategy {
+  Restart,
+  Ignore,
+  Escalate,
+}
+
+// What to do about one failure.
+export type Decision = { kind: "restart" } | { kind: "ignore" } | { kind: "escalate" };
+
+// A supervisor holds one strategy. `restart` has a budget: at most `maxRestarts` restarts in any window of
+// `windowMs` milliseconds; one failure more escalates (the program that cannot stay up stops, loudly,
+// instead of restarting for ever).
+export class Supervisor {
+  private strategy: Strategy;
+  private maxRestarts: i32;
+  private windowMs: i64;
+  private stamps: i64[];
+
+  constructor(strategy: Strategy, maxRestarts: i32, windowMs: i64) {
+    this.strategy = strategy;
+    this.maxRestarts = maxRestarts;
+    this.windowMs = windowMs;
+    this.stamps = [];
+  }
+
+  // The decision for a failure at time `now` (milliseconds on the caller's clock, never going backwards).
+  decide(now: i64): Decision {
+    switch (this.strategy) {
+      case Strategy.Ignore:
+        return { kind: "ignore" };
+      case Strategy.Escalate:
+        return { kind: "escalate" };
+      case Strategy.Restart: {
+        const kept: i64[] = [];
+        for (const t of this.stamps) {
+          if (now - t < this.windowMs) {
+            kept.push(t);
+          }
+        }
+        this.stamps = kept;
+        if ((this.stamps.length as i32) >= this.maxRestarts) {
+          return { kind: "escalate" };
+        }
+        this.stamps.push(now);
+        return { kind: "restart" };
+      }
+    }
+  }
+
+  // How many restarts are inside the window ending at `now`.
+  restartsInWindow(now: i64): i32 {
+    let n: i32 = 0;
+    for (const t of this.stamps) {
+      if (now - t < this.windowMs) {
+        n = n + 1;
+      }
+    }
+    return n;
+  }
+}
+
+// Restart on a failure, at most `maxRestarts` times in `windowMs` milliseconds, then escalate.
+export function restart(maxRestarts: i32, windowMs: i64): Supervisor {
+  return new Supervisor(Strategy.Restart, maxRestarts, windowMs);
+}
+
+// Log and forget: the failed isolate is not restarted and the program goes on.
+export function ignore(): Supervisor {
+  return new Supervisor(Strategy.Ignore, 0, 0);
+}
+
+// Pass the failure up: the caller returns it as its own error (or lets the network stop).
+export function escalate(): Supervisor {
+  return new Supervisor(Strategy.Escalate, 0, 0);
+}

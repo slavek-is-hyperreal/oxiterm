@@ -3,11 +3,12 @@
 
 use crate::inspect;
 use oxiscript_native_host::{describe_trap, format_value, log_line, Caps};
-use oxiscript_runtime::{Error, Grants, Host, HostOptions, Limits, LimitsPolicy, PolicyMode, Value};
+use oxiscript_runtime::caps::timer::VirtualClock;
+use oxiscript_runtime::{Error, Grants, Host, HostOptions, Limits, LimitsPolicy, PolicyMode, Runtime, Value};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// `ty` 0 i32, 1 i64, 2 f32, 3 f64; `bits` as in the transcript (floats as bit patterns).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +91,10 @@ pub struct Script {
     pub timeout_scale: u64,
     /// Optional module byte size limit (`None` = disabled for local operator scripts).
     pub max_module_bytes: Option<usize>,
+    /// Use deterministic [`VirtualClock`] for `host:timer@1` and pump scheduling.
+    pub virtual_clock: bool,
+    /// Maximum pump turns after init/call (`None` -> `100_000`, `Some(0)` -> unlimited).
+    pub max_pump_turns: Option<usize>,
 }
 
 /// Largest accepted `timeout_scale` (QEMU user mode is 5-30x slower than the board).
@@ -131,6 +136,8 @@ impl Default for Script {
             runner: None,
             timeout_scale: 1,
             max_module_bytes: None,
+            virtual_clock: false,
+            max_pump_turns: None,
         }
     }
 }
@@ -172,6 +179,7 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
         max_memory_pages: script.max_pages,
         unlimited_fuel: script.unlimited_fuel,
         call_wall_micros,
+        pump_wall_micros: if script.virtual_clock && !script.unlimited_fuel { 0 } else { def.pump_wall_micros },
         max_module_bytes: script.max_module_bytes,
         ..def
     };
@@ -198,9 +206,14 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
             ..HostOptions::default()
         },
     );
-    let caps = Caps::new();
+    let caps = if script.virtual_clock {
+        Caps::with_virtual_clock(VirtualClock::new(0))
+    } else {
+        Caps::new()
+    };
     host.register(caps.log.clone()).map_err(|e| e.to_string())?;
     host.register(caps.state.clone()).map_err(|e| e.to_string())?;
+    host.register(caps.timer.clone()).map_err(|e| e.to_string())?;
     let mut out: Vec<String> = Vec::new();
     let drain = |out: &mut Vec<String>| {
         for l in caps.sink.take() {
@@ -214,6 +227,137 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
             other => format!("error {}", other.code()),
         }
     };
+    let pump_after_turn = |rt: &mut Runtime, out: &mut Vec<String>, wall_deadline: Option<Instant>| -> Result<bool, String> {
+        let max_turns = script.max_pump_turns.unwrap_or(100_000);
+        let mut turns = 0usize;
+        loop {
+            if max_turns > 0 && turns >= max_turns {
+                drain(out);
+                out.push("error OXS-E0427".into());
+                return Ok(true);
+            }
+            if wall_deadline.is_some_and(|d| Instant::now() >= d) {
+                drain(out);
+                out.push("trap OXS-E0428 host_failure".into());
+                return Ok(false);
+            }
+            let now = caps.timer_ctrl.now_ms();
+            let stats = match rt.pump() {
+                Ok(st) => {
+                    drain(out);
+                    st
+                }
+                Err(e @ Error::Trap(_)) => {
+                    drain(out);
+                    out.push(trap_line(&e));
+                    return Ok(false);
+                }
+                Err(e) => return Err(format!("pump: {e}")),
+            };
+            let next_tick = match rt.tick(i64::try_from(now).unwrap_or(i64::MAX)) {
+                Ok(next) => {
+                    drain(out);
+                    next
+                }
+                Err(e @ Error::Trap(_)) => {
+                    drain(out);
+                    out.push(trap_line(&e));
+                    return Ok(false);
+                }
+                Err(e) => return Err(format!("tick: {e}")),
+            };
+            turns += 1;
+            let tick_ready_now = next_tick >= 0 && (next_tick as u64) <= now;
+            if stats.released > 0
+                || stats.delivered > 0
+                || stats.pending_releases > 0
+                || stats.pending_events > 0
+                || tick_ready_now
+                || caps.timer_ctrl.has_due()
+            {
+                continue;
+            }
+            // BA-NP-05: `rt.tick()` may have queued capability events (e.g. `host:state` watchers)
+            // or closure releases on a turn where `rt.pump()` did 0 work. When still within
+            // `max_turns`, probe `rt.pump()` before declaring idle or advancing the clock.
+            if max_turns == 0 || turns < max_turns {
+                let probe = match rt.pump() {
+                    Ok(st) => {
+                        drain(out);
+                        st
+                    }
+                    Err(e @ Error::Trap(_)) => {
+                        drain(out);
+                        out.push(trap_line(&e));
+                        return Ok(false);
+                    }
+                    Err(e) => return Err(format!("pump: {e}")),
+                };
+                if probe.released > 0
+                    || probe.delivered > 0
+                    || probe.pending_releases > 0
+                    || probe.pending_events > 0
+                {
+                    let now2 = caps.timer_ctrl.now_ms();
+                    let next2 = match rt.tick(i64::try_from(now2).unwrap_or(i64::MAX)) {
+                        Ok(next) => {
+                            drain(out);
+                            next
+                        }
+                        Err(e @ Error::Trap(_)) => {
+                            drain(out);
+                            out.push(trap_line(&e));
+                            return Ok(false);
+                        }
+                        Err(e) => return Err(format!("tick: {e}")),
+                    };
+                    turns += 1;
+                    let _ = next2;
+                    continue;
+                }
+            }
+            let timer_next = caps.timer_ctrl.next_deadline_ms();
+            let tick_next = if next_tick >= 0 { Some(next_tick as u64) } else { None };
+            let next_wakeup = match (timer_next, tick_next) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            };
+            match next_wakeup {
+                None => return Ok(true),
+                Some(target_ms) => {
+                    if caps.timer_ctrl.advance_virtual_to(target_ms) {
+                        continue;
+                    }
+                    // BA-NP-06: sleep in bounded 50 ms chunks until `target_ms` (or a timer
+                    // becomes due), without burning `max_turns` or calling spurious `rt.tick()`.
+                    loop {
+                        let now_inst = Instant::now();
+                        if wall_deadline.is_some_and(|d| now_inst >= d) {
+                            drain(out);
+                            out.push("trap OXS-E0428 host_failure".into());
+                            return Ok(false);
+                        }
+                        let cur_ms = caps.timer_ctrl.now_ms();
+                        if cur_ms >= target_ms || caps.timer_ctrl.has_due() {
+                            break;
+                        }
+                        let wait_ms = target_ms.saturating_sub(cur_ms).min(50);
+                        let mut dur = Duration::from_millis(wait_ms);
+                        if let Some(d) = wall_deadline {
+                            dur = dur.min(d.saturating_duration_since(now_inst));
+                        }
+                        if dur.is_zero() {
+                            break;
+                        }
+                        std::thread::sleep(dur);
+                    }
+                }
+            }
+        }
+    };
+    let wall_deadline = (script.timeout_ms > 0).then(|| Instant::now() + Duration::from_millis(script.timeout_ms));
     let mut rt = match host.instantiate(wasm, Grants::all()) {
         Ok(rt) => rt,
         Err(e) => {
@@ -231,6 +375,9 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
     if script.report_fuel {
         out.push(format!("fuel init {}", rt.last_fuel_used()));
     }
+    if !pump_after_turn(&mut rt, &mut out, wall_deadline)? {
+        return Ok(out);
+    }
     for c in &script.calls {
         let args: Vec<Value> = c.args.iter().map(to_value).collect();
         match rt.call_export(&c.name, &args) {
@@ -243,6 +390,9 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
                 }
                 if script.report_fuel {
                     out.push(format!("fuel {} {}", c.name, rt.last_fuel_used()));
+                }
+                if !pump_after_turn(&mut rt, &mut out, wall_deadline)? {
+                    return Ok(out);
                 }
             }
             Err(e @ Error::Trap(_)) => {
@@ -278,7 +428,16 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
 pub struct NativeRun {
     pub lines: Vec<String>,
     pub exit_code: Option<i32>,
+    /// The signal that ended the child (its own fault, a forwarded Ctrl-C), when it did not exit.
+    pub signal: Option<i32>,
     pub stderr: String,
+}
+
+impl NativeRun {
+    /// The shell convention: the exit code, `128 + signal` after a signal, `None` when the caller killed the child.
+    pub fn shell_status(&self) -> Option<i32> {
+        self.exit_code.or(self.signal.map(|s| 128 + s))
+    }
 }
 
 /// Extra time the caller waits past the executable's own wall clock before it kills the run.
@@ -347,32 +506,68 @@ pub fn run_native(exe: &Path, script: &Script) -> Result<NativeRun, String> {
     if script.deinit {
         cmd.arg("--deinit");
     }
+    if script.virtual_clock {
+        cmd.arg("--virtual-clock");
+    }
+    if let Some(mt) = script.max_pump_turns {
+        cmd.args(["--max-pump-turns", &mt.to_string()]);
+    }
     let deadline = (timeout_ms > 0).then(|| std::time::Duration::from_millis(timeout_ms + PARENT_DEADLINE_MARGIN_MS));
-    let (stdout, stderr, code) = output_until(&mut cmd, deadline).map_err(|e| format!("{}: {e}", exe.display()))?;
-    Ok(NativeRun { lines: String::from_utf8_lossy(&stdout).lines().map(str::to_string).collect(), exit_code: code, stderr })
+    let (stdout, stderr, code, signal) = output_until(&mut cmd, deadline).map_err(|e| format!("{}: {e}", exe.display()))?;
+    Ok(NativeRun { lines: String::from_utf8_lossy(&stdout).lines().map(str::to_string).collect(), exit_code: code, signal, stderr })
+}
+
+/// The signal a front end asks [`run_native`] to pass on to the child's process group (0 = none).
+static FORWARD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// Ask every running [`run_native`] to deliver `sig` (SIGINT, SIGTERM) to its child's process group (BA-2b2r2-06 put the
+/// child in its own group, so a Ctrl-C at the terminal no longer reaches it). Only an atomic store: it may be called
+/// from a signal handler. The library installs no handler itself; the `oxi-native` command line does.
+pub fn forward_signal(sig: i32) {
+    FORWARD.store(sig, std::sync::atomic::Ordering::SeqCst);
 }
 
 extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
+    fn signal(sig: i32, handler: usize) -> usize;
 }
 
-/// SIGKILL to the whole process group led by `pid`.
-fn kill_group(pid: u32) {
+/// Signal `sig` to the whole process group led by `pid`.
+fn signal_group(pid: u32, sig: i32) {
     if let Ok(p) = i32::try_from(pid) {
         if p > 0 {
             // SAFETY: plain syscall wrapper; a negative pid addresses the group `p` that `process_group(0)` created.
-            unsafe { kill(-p, 9) };
+            unsafe { kill(-p, sig) };
         }
     }
 }
 
+/// SIGKILL to the whole process group led by `pid`.
+fn kill_group(pid: u32) {
+    signal_group(pid, 9);
+}
+
+/// Stdout, stderr, exit code, terminating signal.
+type Output = (Vec<u8>, String, Option<i32>, Option<i32>);
+
 /// Like `Command::output`, but kills the child once `deadline` has passed (the exit code is then `None` and the
 /// stderr text says why).
-fn output_until(cmd: &mut Command, deadline: Option<std::time::Duration>) -> std::io::Result<(Vec<u8>, String, Option<i32>)> {
+fn output_until(cmd: &mut Command, deadline: Option<std::time::Duration>) -> std::io::Result<Output> {
     use std::io::Read;
+    use std::os::unix::process::ExitStatusExt;
     use std::os::unix::process::CommandExt;
     // its own process group, so the deadline also ends what a runner (a shell script, QEMU) started: a grandchild
     // holding the pipes would otherwise keep the readers below blocked after the direct child is gone
+    // SIGINT/SIGTERM at their default in the child even when this process ignores them (a background job): the front end
+    // that forwards them must be able to end it, also before the driver's own start-up has run
+    // SAFETY: `signal` is async-signal-safe and the closure touches nothing else.
+    unsafe {
+        cmd.pre_exec(|| {
+            signal(2, 0);
+            signal(15, 0);
+            Ok(())
+        });
+    }
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()?;
     let drain = |p: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
@@ -391,6 +586,10 @@ fn output_until(cmd: &mut Command, deadline: Option<std::time::Duration>) -> std
         if let Some(st) = child.try_wait()? {
             break st;
         }
+        let sig = FORWARD.swap(0, std::sync::atomic::Ordering::SeqCst);
+        if sig > 0 {
+            signal_group(child.id(), sig);
+        }
         if let Some(d) = deadline {
             if t0.elapsed() >= d {
                 kill_group(child.id());
@@ -407,9 +606,9 @@ fn output_until(cmd: &mut Command, deadline: Option<std::time::Duration>) -> std
         stderr += "oxi-native: killed by the caller after ";
         stderr += &d.as_millis().to_string();
         stderr += " ms (the executable's own wall clock did not stop it)\n";
-        return Ok((stdout, stderr, None));
+        return Ok((stdout, stderr, None, None));
     }
-    Ok((stdout, stderr, status.code()))
+    Ok((stdout, stderr, status.code(), status.signal()))
 }
 
 /// `Ok` when identical; `Err` with the first differing line.

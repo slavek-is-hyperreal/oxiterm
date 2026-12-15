@@ -1,0 +1,15 @@
+// OxiPerf calibration kernel: array loads and stores (bounds-checked linear memory traffic).
+@host export function run(n: i32): u32 {
+  const a: i32[] = [];
+  for (let i = 0; i < 256; i++) {
+    a.push(i * 7);
+  }
+  let s: i32 = 0;
+  for (let i = 0; i < n; i++) {
+    const j = i % 256;
+    const k = (j * 5 + 1) % 256;
+    a[j] = (a[k] + a[j] - 3) % 1000003;
+    s = (s + a[j]) % 1000003;
+  }
+  return s as u32;
+}

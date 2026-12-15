@@ -273,7 +273,14 @@ impl Host {
             "~rt{}",
             self.inner.ns_counter.fetch_add(1, Ordering::SeqCst)
         );
-        Runtime::new(self, wasm, grants, ns, true)
+        Runtime::new(self, wasm, grants, ns, true, false)
+    }
+
+    /// [`Host::instantiate`] for a child isolate (stage 8.4, D-64): when the module exports `oxi_init_child` it runs
+    /// that instead of `oxi_init`, so the program's `main` does not run again in every child.
+    pub fn instantiate_child(&self, wasm: &[u8], grants: Grants) -> Result<Runtime> {
+        let ns = format!("~rt{}", self.inner.ns_counter.fetch_add(1, Ordering::SeqCst));
+        Runtime::new(self, wasm, grants, ns, true, true)
     }
 
     /// Build a runtime whose persistent state lives in the named namespace
@@ -281,7 +288,7 @@ impl Host {
     /// decides with `StateStore::clear_ns`. Two runtimes with the same name
     /// share their state, so only the embedder may choose names.
     pub fn instantiate_in(&self, wasm: &[u8], grants: Grants, namespace: &str) -> Result<Runtime> {
-        Runtime::new(self, wasm, grants, namespace.to_string(), false)
+        Runtime::new(self, wasm, grants, namespace.to_string(), false, false)
     }
 }
 
@@ -329,6 +336,8 @@ struct Instance {
     notices: Vec<LimitNotice>,
     poisoned: bool,
     last_fuel_used: u64,
+    /// Sum of `last_fuel_used` over every guest entry of this instance (saturating).
+    total_fuel_used: u64,
     dropped_events: u64,
     /// Host-driven cycle collection state (BL08): checked periodically between
     /// host->guest turns (`call_export`, `tick`, `pump`) so cyclic garbage
@@ -435,6 +444,7 @@ impl Instance {
         namespace: &str,
         revoked: &[String],
         allowed_needs: Option<&[String]>,
+        child: bool,
     ) -> Result<Instance> {
         let limits = &host.limits;
         if let Some(max) = limits.max_module_bytes {
@@ -462,6 +472,7 @@ impl Instance {
         // Target policy first (fail-closed validation of the whole module), then the ABI 1.0 pre-scan.
         load::check_target(wasm, host.max_target, &host.limits)?;
         load::reject_reexports(wasm)?;
+        load::check_frames(wasm)?;
         // wasmi can still panic on some inputs it does not model (e.g. a tag
         // import that validation should have refused); a panic is a rejection.
         let module = catch_unwind(AssertUnwindSafe(|| Module::new(&engine, wasm)))
@@ -664,6 +675,7 @@ impl Instance {
             notices,
             poisoned: false,
             last_fuel_used: 0,
+            total_fuel_used: 0,
             dropped_events: 0,
             hk: Housekeeping::new(init_pages),
             gc_stats: CollectorStats::default(),
@@ -678,10 +690,12 @@ impl Instance {
                 sink(n);
             }
         }
-        let init = inst
-            .instance
-            .get_func(&inst.store, exports::INIT)
-            .expect("checked by load::check");
+        // a child isolate runs the module's initialisers but not the user's `main` when the module has the
+        // optional `oxi_init_child` (stage 8.4, D-64); a module without it (hand-written fixtures) runs `oxi_init`
+        let init = child
+            .then(|| inst.instance.get_func(&inst.store, exports::INIT_CHILD))
+            .flatten()
+            .unwrap_or_else(|| inst.instance.get_func(&inst.store, exports::INIT).expect("checked by load::check"));
         let args: Vec<Val> = inst
             .cap_handles
             .iter()
@@ -811,6 +825,7 @@ impl Instance {
         } else {
             wasmi_fuel.saturating_sub(left)
         };
+        self.total_fuel_used = self.total_fuel_used.saturating_add(self.last_fuel_used);
         match r {
             Ok(()) => {
                 if wall_cap > 0 {
@@ -990,8 +1005,9 @@ impl Runtime {
         grants: Grants,
         namespace: String,
         anonymous: bool,
+        child: bool,
     ) -> Result<Runtime> {
-        let inst = match Instance::build(&host.inner, wasm, &grants, &namespace, &[], None) {
+        let inst = match Instance::build(&host.inner, wasm, &grants, &namespace, &[], None, child) {
             Ok(i) => i,
             Err(e) => {
                 if anonymous {
@@ -1028,6 +1044,7 @@ impl Runtime {
             &self.namespace,
             &self.revoked,
             Some(&self.inst.needs),
+            false,
         )?;
         let build = match (t, self.host.clock.as_ref()) {
             (Some(t0), Some(c)) => Duration::from_micros(c().saturating_sub(t0)),
@@ -1067,6 +1084,34 @@ impl Runtime {
     /// Fuel the most recent guest entry consumed.
     pub fn last_fuel_used(&self) -> u64 {
         self.inst.last_fuel_used
+    }
+
+    /// Fuel consumed by every guest entry of this instance so far (entries, callbacks, ticks, releases).
+    /// Zero when the host is unmetered.
+    pub fn total_fuel_used(&self) -> u64 {
+        self.inst.total_fuel_used
+    }
+
+    /// A capability has an operation in flight that can complete from outside the guest's own
+    /// network (a timer, a socket, a file, a process): see [`Capability::has_external_pending`].
+    pub fn has_external_pending(&self) -> bool {
+        self.inst
+            .store
+            .data()
+            .caps
+            .iter()
+            .any(|c| c.imp.as_ref().is_some_and(|i| i.has_external_pending()))
+    }
+
+    /// A capability has an operation in flight at all (also channel operations): the instance is not
+    /// idle. See [`Capability::has_network_pending`].
+    pub fn has_network_pending(&self) -> bool {
+        self.inst
+            .store
+            .data()
+            .caps
+            .iter()
+            .any(|c| c.imp.as_ref().is_some_and(|i| i.has_network_pending()))
     }
 
     /// Collector step accounting of the current instance.
@@ -1272,6 +1317,27 @@ impl Runtime {
     pub fn deinit(&mut self) -> Result<i32> {
         let f = self.rt_func(exports::DEINIT);
         self.inst.invoke(f, &[], None)?;
+        let release = self.rt_func(exports::RELEASE);
+        loop {
+            while let Some(ptr) = self.inst.pending_releases.pop_front() {
+                self.inst.invoke(release, &[Val::I32(ptr as i32)], None)?;
+            }
+            let ncaps = self.inst.store.data().caps.len();
+            let mut drained = false;
+            for ci in 0..ncaps {
+                let rel = match self.inst.store.data_mut().caps[ci].imp.as_mut() {
+                    Some(imp) => imp.take_releases(usize::MAX),
+                    None => Vec::new(),
+                };
+                if !rel.is_empty() {
+                    drained = true;
+                    self.inst.pending_releases.extend(rel);
+                }
+            }
+            if !drained && self.inst.pending_releases.is_empty() {
+                break;
+            }
+        }
         self.collect_cycles()?;
         self.live_objects()
     }
@@ -1357,6 +1423,13 @@ impl Runtime {
                 stats.released += 1;
             } else {
                 let (ci, ev) = self.inst.pending_events.pop_front().expect("checked");
+                let valid = match self.inst.store.data_mut().caps[ci].imp.as_mut() {
+                    Some(imp) => imp.is_event_valid(&ev),
+                    None => false,
+                };
+                if !valid {
+                    continue;
+                }
                 ev_n += 1;
                 let itf = Arc::clone(&self.inst.store.data().caps[ci].interface);
                 if self.deliver(&itf, ev)? {
@@ -1429,6 +1502,12 @@ impl Runtime {
         }
         self.inst.invoke(f, &vals, payload.as_deref())?;
         Ok(true)
+    }
+
+    /// The capability handles of this instance, one per manifest `needs` line, in `oxi_init` order (an isolate
+    /// entry export receives them, see `iso/network.rs`).
+    pub fn cap_handle_values(&self) -> Vec<i32> {
+        self.inst.cap_handles.iter().map(|h| *h as i32).collect()
     }
 
     /// Names of the user exports (everything not reserved by the ABI).

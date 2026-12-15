@@ -1,0 +1,5 @@
+# Stream Media Packet (SMP) kind and codec registry (O-26).
+# Append-only: never renumber, reuse, or change the meaning of an entry.
+
+kind 1 video
+codec 1 video image/jpeg

@@ -159,8 +159,11 @@ pub struct CrateAudit {
     pub pkg_version: String,
     pub has_build_script: bool,
     pub proc_macros: Vec<String>,
+    /// Names of the linked packages with `unsafe` (or an unknown verdict), vetted ones included.
     pub unsafe_crates: Vec<String>,
     pub dep_summaries: Vec<String>,
+    /// Every package that links into the module, with its `unsafe` verdict (`rust_audit`, BA-8N3-06).
+    pub pkgs: Vec<crate::rust_audit::PkgAudit>,
 }
 
 #[derive(Clone, Debug)]
@@ -348,24 +351,6 @@ fn collect_crate_rs_files(
         }
     }
     Ok(())
-}
-
-fn source_uses_unsafe(src: &str) -> bool {
-    let bytes = src.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i..].starts_with(b"unsafe") {
-            let before_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
-            let after_i = i + 6;
-            let after_ok = after_i >= bytes.len()
-                || !(bytes[after_i].is_ascii_alphanumeric() || bytes[after_i] == b'_');
-            if before_ok && after_ok {
-                return true;
-            }
-        }
-        i += 1;
-    }
-    false
 }
 
 // ---------------------------------------------------------------------------
@@ -601,7 +586,7 @@ impl RustCrateInspector for SynCrateInspector {
         collect_crate_rs_files(&dir.join("src"), &dir, canon_root, &mut rs_sources)?;
 
         // Audit metadata & lockfile strictly offline (`--locked --offline`)
-        let audit = inspect_cargo_metadata(&dir, &pkg_name, &pkg_version, &rs_sources, spec)?;
+        let audit = inspect_cargo_metadata(&dir, &pkg_name, &pkg_version, &cargo_lock, spec)?;
 
         // Parse src/lib.rs with syn
         let parsed = syn::parse_file(&lib_src).map_err(|e| {
@@ -685,6 +670,19 @@ impl RustCrateInspector for SynCrateInspector {
             });
         }
 
+        // BA-8N3-07: raw symbol attributes anywhere in the crate (submodule, impl, static, macro body, `cfg_attr`,
+        // `#[unsafe(no_mangle)]`), not only on top-level functions of lib.rs. `link_section` does not export a
+        // symbol, it only counts as unsafe in the audit.
+        for (rel, src) in &rs_sources {
+            if let Ok(scan) = crate::rust_audit::scan_source(src) {
+                if let Some((line, attr)) = scan.symbol_attrs.iter().find(|(_, a)| *a != "link_section") {
+                    return Err(format!(
+                        "{spec}/{rel}:{line} has the raw symbol attribute `#[{attr}]`, which would export a symbol of the crate's choosing into the program's module; expose plain `pub fn`s from src/lib.rs instead"
+                    ));
+                }
+            }
+        }
+
         if fns.is_empty() {
             if let Some(first) = skipped.first() {
                 return Err(format!(
@@ -717,7 +715,7 @@ fn inspect_cargo_metadata(
     crate_dir: &Path,
     pkg_name: &str,
     pkg_version: &str,
-    rs_sources: &[(String, String)],
+    cargo_lock: &str,
     spec: &str,
 ) -> Result<CrateAudit, String> {
     let out = Command::new("cargo")
@@ -727,6 +725,8 @@ fn inspect_cargo_metadata(
         .arg(crate_dir.join("Cargo.toml"))
         .arg("--locked")
         .arg("--offline")
+        .arg("--filter-platform")
+        .arg("wasm32-unknown-unknown")
         .arg("--format-version")
         .arg("1")
         .env("CARGO_NET_OFFLINE", "true")
@@ -749,9 +749,10 @@ fn inspect_cargo_metadata(
         ..CrateAudit::default()
     };
 
-    if rs_sources.iter().any(|(_, s)| source_uses_unsafe(s)) {
-        audit.unsafe_crates.push(pkg_name.to_string());
-    }
+    // BA-8N3-06: the `unsafe` verdict per package of the graph that links (token walk, see `rust_audit`)
+    let cache = rust_cache_root().ok().map(|r| r.join("audit-v1"));
+    audit.pkgs = crate::rust_audit::audit_graph(&meta, pkg_name, &crate::rust_audit::lock_checksums(cargo_lock), cache.as_deref());
+    audit.unsafe_crates = crate::rust_audit::unsafe_names(&audit.pkgs.iter().collect::<Vec<_>>());
 
     if let Some(pkgs) = meta.get("packages").and_then(serde_json::Value::as_array) {
         for p in pkgs {
@@ -777,46 +778,13 @@ fn inspect_cargo_metadata(
                     }
                 }
             }
-            if name != pkg_name {
-                if let Some(manifest_path) = p.get("manifest_path").and_then(serde_json::Value::as_str) {
-                    if let Some(dep_dir) = Path::new(manifest_path).parent() {
-                        let dep_src = dep_dir.join("src");
-                        if dep_src.is_dir() && dir_uses_unsafe(&dep_src) {
-                            audit.unsafe_crates.push(name.to_string());
-                        }
-                    }
-                }
-            }
         }
     }
     audit.dep_summaries.sort();
     audit.dep_summaries.dedup();
-    audit.unsafe_crates.sort();
-    audit.unsafe_crates.dedup();
     audit.proc_macros.sort();
     audit.proc_macros.dedup();
     Ok(audit)
-}
-
-fn dir_uses_unsafe(dir: &Path) -> bool {
-    let Ok(rd) = fs::read_dir(dir) else {
-        return false;
-    };
-    for ent in rd.flatten() {
-        let p = ent.path();
-        if p.is_dir() {
-            if dir_uses_unsafe(&p) {
-                return true;
-            }
-        } else if p.extension().and_then(|s| s.to_str()) == Some("rs") {
-            if let Ok(s) = fs::read_to_string(&p) {
-                if source_uses_unsafe(&s) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
 }
 
 // ---------------------------------------------------------------------------
@@ -1806,11 +1774,129 @@ pub fn check_or_build(
         let mut wasm = fs::read(&wasm_path)
             .map_err(|e| wrap_err(format!("cannot read compiled bridge `{}`: {e}", wasm_path.display())))?;
         drop(build_lock);
+        // BA-8N3-07: the module may export only what the toolchain expects of it
+        if let Err(why) = check_export_whitelist(&wasm, &exports, bundled_features) {
+            let mut refusal = wrap_err(why);
+            for d in &mut refusal.0 {
+                d.code = "OXS-E0437".to_string();
+            }
+            return Err(refusal);
+        }
         scrub_precompiled_rustc_paths(&mut wasm);
         Ok((Some(CustomRuntime { wasm, exports }), extra_sources))
     } else {
         Ok((None, extra_sources))
     }
+}
+
+fn leb_u32(b: &[u8], pos: &mut usize) -> Option<u32> {
+    let mut r: u64 = 0;
+    for shift in (0..35).step_by(7) {
+        let byte = *b.get(*pos)?;
+        *pos += 1;
+        r |= u64::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return u32::try_from(r).ok();
+        }
+    }
+    None
+}
+
+/// The names in the export section of a Wasm module (no validation: the linker validates the module later).
+pub(crate) fn wasm_export_names(wasm: &[u8]) -> Result<Vec<String>, String> {
+    const BAD: &str = "the compiled Rust runtime is not a well-formed Wasm module";
+    if wasm.len() < 8 || &wasm[..4] != b"\0asm" {
+        return Err(BAD.to_string());
+    }
+    let mut pos = 8;
+    while pos < wasm.len() {
+        let id = wasm[pos];
+        pos += 1;
+        let size = leb_u32(wasm, &mut pos).ok_or(BAD)? as usize;
+        let end = pos.checked_add(size).filter(|e| *e <= wasm.len()).ok_or(BAD)?;
+        if id == 7 {
+            let mut p = pos;
+            let n = leb_u32(wasm, &mut p).ok_or(BAD)?;
+            let mut names = Vec::new();
+            for _ in 0..n {
+                let len = leb_u32(wasm, &mut p).ok_or(BAD)? as usize;
+                let name_end = p.checked_add(len).filter(|e| *e <= end).ok_or(BAD)?;
+                names.push(String::from_utf8_lossy(&wasm[p..name_end]).to_string());
+                p = name_end;
+                p = p.checked_add(1).ok_or(BAD)?;
+                leb_u32(wasm, &mut p).ok_or(BAD)?;
+            }
+            return Ok(names);
+        }
+        pos = end;
+    }
+    Ok(Vec::new())
+}
+
+/// Exports every compiled bridge runtime carries besides the ABI table (`oxiscript_abi::exports`) and the `oxb_*`
+/// bridge: the linker's own symbols (`memory`, `__heap_base`, `__data_end`, `__indirect_function_table`), the float
+/// and scheduler helpers the code generator imports (`oxi_str_from_f32`, `oxi_sched_deinit`), and the runtime-internal
+/// names the linker renames or patches (`oxi_gc_*` become the ABI `oxi_collect_*`, `oxi_rt_floor` is patched at link
+/// time, `oxi_rt_scratch_cap` backs `oxi_scratch_cap`; see `oxiscript-wasm/src/link.rs`). Found by building every
+/// bundled crate (`ba_8n3_11`) and a clean local crate; a new runtime export lands here on purpose.
+const LINKER_AND_RUNTIME_EXPORTS: &[&str] = &[
+    "memory",
+    "__heap_base",
+    "__data_end",
+    "__indirect_function_table",
+    "oxi_str_from_f32",
+    "oxi_sched_deinit",
+    "oxi_gc_config",
+    "oxi_gc_stat",
+    "oxi_gc_step",
+    "oxi_rt_floor",
+    "oxi_rt_scratch_cap",
+    "oxi_ensure_panic_hook",
+];
+
+/// Names the custom runtime may export: ABI functions and globals of the runtime, the scheduler and float helpers
+/// the code generator imports, the `oxb_*` of the opted-in bundled crates and `oxb_take_*`, exactly the `oxb_u_*` of
+/// this build, and the linker's own `memory`, `__heap_base`, `__data_end`, `__indirect_function_table`.
+fn export_is_expected(name: &str, user_exports: &[(String, IrSig, String)], bundled: &[String]) -> bool {
+    use oxiscript_abi::exports::{Provider, EXPORTS};
+    if LINKER_AND_RUNTIME_EXPORTS.contains(&name) {
+        return true;
+    }
+    if oxiscript_ir::rt::is_sched_import(name) {
+        return true;
+    }
+    if EXPORTS.iter().any(|e| e.name == name && e.provider == Provider::Runtime) {
+        return true;
+    }
+    if name.starts_with("oxb_u_") {
+        return user_exports.iter().any(|(sym, _, _)| sym == name);
+    }
+    if oxiscript_ir::rt::user_bridge_take_sig(name).is_some() {
+        return true;
+    }
+    if let Some(krates) = oxiscript_ir::rt::bridge_crates(name) {
+        return krates.is_empty() || krates.iter().any(|k| bundled.iter().any(|b| b == k));
+    }
+    false
+}
+
+/// BA-8N3-07: refuse a compiled custom runtime that exports anything else (a raw `#[no_mangle]` from a dependency
+/// or a macro, a symbol shadowing an `oxb_*` of another crate). The linker re-exports only ABI functions anyway;
+/// this is the check that stops a crate from shipping a symbol the build did not expect.
+fn check_export_whitelist(wasm: &[u8], user_exports: &[(String, IrSig, String)], bundled: &[String]) -> Result<(), String> {
+    let names = wasm_export_names(wasm)?;
+    let mut bad: Vec<&String> = names.iter().filter(|n| !export_is_expected(n, user_exports, bundled)).collect();
+    bad.sort();
+    if bad.is_empty() {
+        return Ok(());
+    }
+    let shown: Vec<String> = bad.iter().take(5).map(|n| n.escape_default().to_string()).collect();
+    Err(format!(
+        "the compiled Rust runtime exports {} symbol(s) the build did not expect ({}{}); a linked crate (or a macro it uses) carries `#[no_mangle]` / `#[export_name]` or shadows a runtime export, and the build is refused (OXS-E0437)",
+        bad.len(),
+        shown.join(", "),
+        if bad.len() > shown.len() { ", ..." } else { "" }
+    ))
 }
 
 fn rustc_info() -> (Option<String>, Option<String>) {
@@ -1887,6 +1973,10 @@ fn scrub_precompiled_rustc_paths(wasm: &mut [u8]) {
 }
 
 fn simple_diag(file: &str, message: String) -> Diag {
+    diag_with_code(file, "OXS-E0414", "error", message)
+}
+
+fn diag_with_code(file: &str, code: &str, severity: &'static str, message: String) -> Diag {
     let p = Pos {
         byte: 0,
         line: 1,
@@ -1894,8 +1984,8 @@ fn simple_diag(file: &str, message: String) -> Diag {
         utf16: 1,
     };
     Diag {
-        code: "OXS-E0414".to_string(),
-        severity: "error",
+        code: code.to_string(),
+        severity,
         message,
         file: file.to_string(),
         range: Range { start: p.clone(), end: p },
@@ -2297,8 +2387,72 @@ fn inline_dep_info_violation(cargo_stdout: &[u8], ws_dir: &Path) -> Option<Strin
     }
 }
 
-/// Format trust-model detail lines for local crates and `"inline"`.
-pub fn notice_line_for_local_crate(lc: &LocalCrateSpec) -> String {
+/// Operator choice from the command line (`--allow-unsafe-link <spec>`, repeatable): local crates whose `unsafe`
+/// may link into the module without an `oxi.toml` entry. Set once by `main`.
+pub static OPERATOR_ALLOW_UNSAFE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// The crates that may link with `unsafe`: the manifest's `[rust] allow_unsafe_link` plus the operator's flag.
+pub fn effective_unsafe_allow(manifest_list: &[String]) -> Vec<String> {
+    let mut v: Vec<String> = manifest_list.to_vec();
+    v.extend(OPERATOR_ALLOW_UNSAFE.get().cloned().unwrap_or_default());
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// The packages of a local crate's graph that make linking it a choice: `unsafe` (or unknown) in a package
+/// that is not one of the vetted bundled crates. Until 8.Capsule exists, such a crate is "capsule by default"
+/// but there is no capsule yet, so linking it into the module needs the explicit opt-in.
+pub fn unsafe_needing_choice(lc: &LocalCrateSpec) -> Vec<String> {
+    let v = crate::rust_audit::unvetted_unsafe(&lc.audit.pkgs, &crate::rustnotice::is_vetted);
+    crate::rust_audit::unsafe_names(&v)
+}
+
+/// `OXS-E0436` for every local crate that needs the choice and was not given it.
+pub fn unsafe_link_refusals(locals: &[LocalCrateSpec], allow: &[String], file: &str) -> Vec<Diag> {
+    locals
+        .iter()
+        .filter_map(|lc| {
+            let names = unsafe_needing_choice(lc);
+            if names.is_empty() || allow.iter().any(|a| a == &lc.spec) {
+                return None;
+            }
+            Some(diag_with_code(
+                file,
+                "OXS-E0436",
+                "error",
+                format!(
+                    "local Rust crate `rust:{}` contains `unsafe` ({}); crates with `unsafe` run in a capsule by default (8.Capsule, not available yet) and may link into the program's module only by an explicit choice: add `allow_unsafe_link = [\"{}\"]` to `[rust]` in oxi.toml (or pass `--allow-unsafe-link {}` to `oxi`)",
+                    lc.spec,
+                    names.join(", "),
+                    lc.spec,
+                    lc.spec
+                ),
+            ))
+        })
+        .collect()
+}
+
+/// `OXS-W0433` notes for the crates linked by that choice.
+pub fn unsafe_link_warnings(locals: &[LocalCrateSpec], allow: &[String]) -> Vec<String> {
+    locals
+        .iter()
+        .filter_map(|lc| {
+            let names = unsafe_needing_choice(lc);
+            if names.is_empty() || !allow.iter().any(|a| a == &lc.spec) {
+                return None;
+            }
+            Some(format!(
+                "warning[OXS-W0433]: `rust:{}` is linked into the program's module by explicit choice although it contains `unsafe` ({}): a bug in that code can corrupt this module's memory (it would run in a capsule (isolate, D-63) by default)",
+                lc.spec,
+                names.join(", ")
+            ))
+        })
+        .collect()
+}
+
+/// Format trust-model detail lines for local crates and `"inline"`. `allowed`: the crate is in the allow list.
+pub fn notice_line_for_local_crate(lc: &LocalCrateSpec, allowed: bool) -> String {
     let deps = if lc.audit.dep_summaries.is_empty() {
         "no external dependencies".to_string()
     } else {
@@ -2314,10 +2468,15 @@ pub fn notice_line_for_local_crate(lc: &LocalCrateSpec) -> String {
     } else {
         format!("PROC-MACROS ({}) run natively", lc.audit.proc_macros.join(", "))
     };
+    let needing = unsafe_needing_choice(lc);
     let unsafe_note = if lc.audit.unsafe_crates.is_empty() {
-        "no `unsafe` keyword found".to_string()
+        format!("no `unsafe` in {} linked crates", lc.audit.pkgs.len())
+    } else if needing.is_empty() {
+        format!("`unsafe` only in vetted bundled crates ({})", lc.audit.unsafe_crates.join(", "))
+    } else if allowed {
+        format!("`unsafe` in {}: capsule by default, linked into the module by explicit choice", needing.join(", "))
     } else {
-        format!("`unsafe` in {}", lc.audit.unsafe_crates.join(", "))
+        format!("`unsafe` in {}: capsule by default, linking needs `allow_unsafe_link` (OXS-E0436)", needing.join(", "))
     };
     format!(
         "rust:{} = {} v{} ({deps}; {build_note}; {pm_note}; {unsafe_note})",
@@ -2358,6 +2517,43 @@ fn format_cargo_stderr_diagnostic(stderr_str: &str, local_crates: &[LocalCrateSp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wasm_with_exports(names: &[&str]) -> Vec<u8> {
+        // type section (one `() -> ()`), function section, export section (all function exports), code section
+        let mut w = vec![0, b'a', b's', b'm', 1, 0, 0, 0];
+        w.extend_from_slice(&[1, 4, 1, 0x60, 0, 0]);
+        w.extend_from_slice(&[3, 2, 1, 0]);
+        let mut ex = vec![u8::try_from(names.len()).unwrap()];
+        for n in names {
+            ex.push(u8::try_from(n.len()).unwrap());
+            ex.extend_from_slice(n.as_bytes());
+            ex.extend_from_slice(&[0, 0]);
+        }
+        w.push(7);
+        w.push(u8::try_from(ex.len()).unwrap());
+        w.extend_from_slice(&ex);
+        w.extend_from_slice(&[10, 4, 1, 2, 0, 0x0b]);
+        w
+    }
+
+    #[test]
+    fn export_whitelist_accepts_abi_bundled_and_this_builds_user_symbols_only() {
+        let sig = IrSig { params: vec![], rets: vec![] };
+        let user = vec![("oxb_u_mine".to_string(), sig, "./crates/x".to_string())];
+        let ok = wasm_with_exports(&["oxi_alloc", "oxi_rt_init", "oxb_u_mine", "oxb_take_i32", "oxb_regex_find"]);
+        assert_eq!(wasm_export_names(&ok).unwrap().len(), 5);
+        assert!(check_export_whitelist(&ok, &user, &["regex".to_string()]).is_ok());
+        // a bundled export of a crate the build did not opt into
+        let e = check_export_whitelist(&ok, &user, &[]).unwrap_err();
+        assert!(e.contains("oxb_regex_find") && e.contains("OXS-E0437"), "{e}");
+        // an oxb_u_ symbol of another build, a raw symbol, and a shadow of a runtime-looking name
+        for bad in ["oxb_u_other", "evil", "oxi_not_in_the_abi", "oxb_unknown_thing"] {
+            let w = wasm_with_exports(&["oxi_alloc", bad]);
+            let e = check_export_whitelist(&w, &user, &[]).unwrap_err();
+            assert!(e.contains(bad), "{bad}: {e}");
+        }
+        assert!(wasm_export_names(b"not wasm").is_err());
+    }
 
     #[test]
     fn rust_bridge_lock_matches_workspace_lock_for_all_bundled_crates() {

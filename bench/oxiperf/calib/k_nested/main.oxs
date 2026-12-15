@@ -1,0 +1,21 @@
+// OxiPerf calibration kernel: nested counted loops with a float inner body and an early-exit while (Mandelbrot shape).
+@host export function run(n: i32): u32 {
+  let total: u32 = 0u32;
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const cr = 2.0 * (x as f64) / (n as f64) - 1.5;
+      const ci = 2.0 * (y as f64) / (n as f64) - 1.0;
+      let zr: f64 = 0.0;
+      let zi: f64 = 0.0;
+      let k = 0;
+      while (k < 50 && zr * zr + zi * zi < 4.0) {
+        const t = zr * zr - zi * zi + cr;
+        zi = 2.0 * zr * zi + ci;
+        zr = t;
+        k++;
+      }
+      total = total + (k as u32);
+    }
+  }
+  return total;
+}

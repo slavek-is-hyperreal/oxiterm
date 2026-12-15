@@ -41,8 +41,8 @@ fn find_host_lib() -> Option<PathBuf> {
 }
 
 impl Toolchain {
-    /// `Err` carries the reason (used for the "unavailable" notes of OxiPerf).
-    pub fn discover() -> Result<Toolchain, String> {
+    /// Discover only the `w2c2` translator and its headers (without requiring the PC Rust host staticlib).
+    pub fn discover_translator() -> Result<(PathBuf, PathBuf, String), String> {
         let src = std::env::var("OXI_W2C2_SRC").map(PathBuf::from).map_err(|_| "OXI_W2C2_SRC is not set (run scripts/w2c2/fetch.sh)".to_string())?;
         let include = src.join("w2c2");
         let w2c2 = std::env::var("OXI_W2C2").map(PathBuf::from).unwrap_or_else(|_| include.join("w2c2"));
@@ -52,11 +52,6 @@ impl Toolchain {
         if !include.join("w2c2_base.h").is_file() {
             return Err(format!("{}/w2c2_base.h not found", include.display()));
         }
-        let host_lib = find_host_lib().ok_or("liboxiscript_native_host.a not found (cargo build -p oxiscript-native-host, or set OXI_NATIVE_HOST_LIB)")?;
-        if !host_lib.is_file() {
-            return Err(format!("{} not found", host_lib.display()));
-        }
-        let cc = std::env::var("OXI_CC").or_else(|_| std::env::var("CC")).unwrap_or_else(|_| "cc".into());
         let w2c2_commit = Command::new("git")
             .arg("-C")
             .arg(&src)
@@ -65,6 +60,17 @@ impl Toolchain {
             .ok()
             .filter(|o| o.status.success())
             .map_or_else(|| "unknown".into(), |o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        Ok((w2c2, include, w2c2_commit))
+    }
+
+    /// `Err` carries the reason (used for the "unavailable" notes of OxiPerf).
+    pub fn discover() -> Result<Toolchain, String> {
+        let (w2c2, include, w2c2_commit) = Self::discover_translator()?;
+        let host_lib = find_host_lib().ok_or("liboxiscript_native_host.a not found (cargo build -p oxiscript-native-host, or set OXI_NATIVE_HOST_LIB)")?;
+        if !host_lib.is_file() {
+            return Err(format!("{} not found", host_lib.display()));
+        }
+        let cc = std::env::var("OXI_CC").or_else(|_| std::env::var("CC")).unwrap_or_else(|_| "cc".into());
         Ok(Toolchain { w2c2, include, host_lib, cc, w2c2_commit })
     }
 }
@@ -204,7 +210,7 @@ impl NativeExe {
     }
 }
 
-fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
+pub(crate) fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
     let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("{what}: {e}"))?;
     if !out.status.success() {
         return Err(format!("{what} failed ({}):\n{}", out.status, String::from_utf8_lossy(&out.stderr).lines().take(40).collect::<Vec<_>>().join("\n")));
@@ -219,7 +225,7 @@ fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
 /// module before any C is written, so the native path can never be laxer than wasmi. `oxi_init` runs under a
 /// fuel of 1 and stops at once: only a *rejection* counts. The memory ceiling is the module's own initial size
 /// (capped), so nothing big is allocated here.
-fn loader_preflight(wasm: &[u8], info: &inspect::ModuleInfo, max_module_bytes: Option<usize>) -> Result<(), String> {
+pub(crate) fn loader_preflight(wasm: &[u8], info: &inspect::ModuleInfo, max_module_bytes: Option<usize>) -> Result<(), String> {
     use oxiscript_runtime::{Error, Grants, Host, HostOptions, Limits};
     if info.initial_pages > 8192 {
         return Err("OXS-E0409: initial memory above 8192 pages (512 MiB)".into());
@@ -237,6 +243,7 @@ fn loader_preflight(wasm: &[u8], info: &inspect::ModuleInfo, max_module_bytes: O
     let caps = oxiscript_native_host::Caps::new();
     host.register(caps.log.clone())?;
     host.register(caps.state.clone())?;
+    host.register(caps.timer.clone())?;
     match host.instantiate(wasm, Grants::all()) {
         Err(Error::Rejected(r)) => Err(format!("{}: refused by the runtime's loader: {}", r.code, r.message)),
         _ => Ok(()),
@@ -420,6 +427,8 @@ fn cache_key(tc: &Toolchain, wasm: &[u8], o: &BuildOptions) -> Result<String, St
     part("include-dir", tc.include.display().to_string().as_bytes());
     part("driver-c", HOST_C.as_bytes());
     part("driver-h", HOST_H.as_bytes());
+    // the guest thread's stack (BA-2b2r2-08) follows constants of the ABI crate, which no source text above contains
+    part("guest-stack", crate::glue::guest_stack_bytes().to_string().as_bytes());
     for (k, src) in GENERATOR_SOURCES.iter().enumerate() {
         part(&format!("generator-{k}"), src.as_bytes());
     }
@@ -562,7 +571,7 @@ pub fn emit_c(tc: &Toolchain, wasm: &[u8], o: &BuildOptions, dir: &Path) -> Resu
 }
 
 /// Whether `name` is one of the files `emit_in` (and w2c2 under it) writes.
-fn is_generated_name(name: &str) -> bool {
+pub(crate) fn is_generated_name(name: &str) -> bool {
     let stem = glue::STEM;
     // w2c2's split files are `<prefix>.s<10 digits>.c`
     let split_part = name.strip_suffix(".c").and_then(|n| n.rsplit_once(".s")).is_some_and(|(p, d)| !p.is_empty() && d.len() == 10 && d.bytes().all(|b| b.is_ascii_digit()));
@@ -571,7 +580,7 @@ fn is_generated_name(name: &str) -> bool {
 
 /// The output directory of `emit_c` must be ours and not world-writable (BA-2b2r2-02): otherwise another user
 /// could swap a generated file for a symlink between the clean-up and the writes. A symlink to a directory is fine.
-fn check_out_dir(dir: &Path) -> Result<(), String> {
+pub(crate) fn check_out_dir(dir: &Path) -> Result<(), String> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let m = std::fs::metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     if !m.is_dir() {
@@ -869,6 +878,34 @@ mod tests {
         assert!(exe_checked.checked && exe_checked.is_checked());
         assert!(!exe_unchecked.checked && !exe_unchecked.is_checked());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn loader_preflight_accepts_host_timer_and_callbacks() {
+        let dir = std::env::temp_dir().join(format!("oxiscript-native-preflight-timer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tc = dummy_toolchain(&dir);
+        let src = r#"
+import { Log } from "host:log";
+import { Timer } from "host:timer";
+export async function main(log: Log, timer: Timer): void {
+  const _ = await timer.sleep_async(5u32);
+  log.write(2, "ok");
+}
+"#;
+        let wasm = oxiscript_lower::compile_source(
+            src,
+            &oxiscript_native_host::provided_interfaces(),
+            &oxiscript_lower::Options::default(),
+        )
+        .expect("compile timer module");
+        let err = build_exe(&tc, &wasm, &BuildOptions { cache_dir: Some(dir.clone()), ..BuildOptions::release() }).unwrap_err();
+        assert!(
+            !err.contains("OXS-E0400") && !err.contains("refused by the runtime's loader"),
+            "loader_preflight must accept host:timer@1 and cb: exports, got: {err}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

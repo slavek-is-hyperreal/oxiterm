@@ -154,6 +154,8 @@ pub fn sx(e: &Expr) -> String {
             sx(index)
         ),
         ExprKind::Try(x) => format!("(try {})", sx(x)),
+        ExprKind::Await(x) => format!("(await {})", sx(x)),
+        ExprKind::Isolate(x) => format!("(isolate {})", sx(x)),
         ExprKind::Cast { expr, .. } => format!("(as {})", sx(expr)),
         ExprKind::Arrow(a) => {
             let ps: Vec<&str> = a.params.iter().map(|p| p.name.name.as_str()).collect();

@@ -70,3 +70,7 @@ Per owner decision D-50 (2026-12-09), native fuel metering is an explicit build 
 
 * `--target micro --board esp32s3` flash/RAM budget emulation report ("fits / does not fit" statically against board memory map) and the playground board-target toggle.
 * Remaining slice 1 items outside fuel (`bad_actor_8_2b` N11 strict raw-NaN bit canonicalization, `8.Mem` micro target calibration; N5 deterministic 512-frame depth counter is now implemented and `r_native_moderate_recursion_gives_the_same_result` is enabled).
+
+## 7. Unit agreement between engines
+
+Unit agreement between the interpreter and native code comes from calibration, not from compiling the counter into interpreted code: design, harness (`oxiperf calibrate`) and first measurements in [fuel-calibration.md](fuel-calibration.md).

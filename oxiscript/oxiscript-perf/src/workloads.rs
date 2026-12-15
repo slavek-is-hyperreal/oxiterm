@@ -32,6 +32,9 @@ pub enum Origin {
     /// `std-preview/<name>/`, the `js-node` twin runs the original library vendored in `std-preview/<name>/upstream/`.
     /// Reported separately (port vs original, ratio to `js-node`), never a headline.
     Lib,
+    /// The async group (stage 8.Bench, 2026-12-13): own workloads whose `OxiScript` twin uses `async`; a group of its own so
+    /// that the geometric mean of the `own` group keeps meaning what it meant in the earlier runs. Never a headline.
+    Async,
 }
 
 impl Origin {
@@ -40,6 +43,7 @@ impl Origin {
             Origin::Awfy => "awfy",
             Origin::Own => "own",
             Origin::Lib => "lib",
+            Origin::Async => "async",
         }
     }
 }
@@ -59,6 +63,25 @@ pub struct Workload {
     pub has_rust: bool,
     /// What `n` means.
     pub n_meaning: &'static str,
+}
+
+impl Workload {
+    /// An async workload (`async_*`, `Origin::Async`): the `OxiScript` twin starts a root task (`@host export async function run(n): void`)
+    /// and publishes the checksum through `export function result(): u32`; the wasmi executors drive the scheduler
+    /// between the two. Only the interpreter has a scheduler pump (native w2c2 has none yet, `host:timer` aside), so the
+    /// native and Wasmtime engines do not run these (no numbers are faked: the driver records a `skip` row).
+    pub fn asynch(&self) -> bool {
+        self.origin == Origin::Async
+    }
+
+    /// Why an engine does not run this workload, `None` when it does.
+    pub fn skip_reason(&self, engine_id: &str) -> Option<&'static str> {
+        if self.asynch() && (engine_id.contains("w2c2") || engine_id.contains("wasmtime")) {
+            Some("async workload: this engine has no scheduler pump (oxi_tick) yet and its bench glue needs `run: (i32) -> i32`")
+        } else {
+            None
+        }
+    }
 }
 
 pub const WORKLOADS: &[Workload] = &[
@@ -82,6 +105,11 @@ pub const WORKLOADS: &[Workload] = &[
     Workload { id: "json_tokenize", origin: Origin::Own, title: "JSON tokenizer", track: Track::Base, n: 6_000, n_quick: 50, has_c: true, has_rust: true, n_meaning: "records (about 80 bytes each)" },
     Workload { id: "tree", origin: Origin::Own, title: "tree alloc/walk", track: Track::Base, n: 13, n_quick: 6, has_c: true, has_rust: true, n_meaning: "tree depth (8 trees)" },
     Workload { id: "matmul", origin: Origin::Own, title: "matmul f64", track: Track::Base, n: 100, n_quick: 12, has_c: true, has_rust: true, n_meaning: "matrix dimension" },
+    Workload { id: "async_chain", origin: Origin::Async, title: "async chain (suspend + resume)", track: Track::Base, n: 10_000, n_quick: 100, has_c: false, has_rust: true, n_meaning: "spawn + await round trips of one child task at a time" },
+    Workload { id: "async_nest", origin: Origin::Async, title: "async nested await chain", track: Track::Base, n: 20, n_quick: 2, has_c: false, has_rust: true, n_meaning: "chains of 1000 nested awaited calls (trampoline past 64 levels)" },
+    Workload { id: "async_spawn", origin: Origin::Async, title: "async spawn + join (task tree)", track: Track::Base, n: 12, n_quick: 2, has_c: false, has_rust: true, n_meaning: "rounds of a 511-task binary tree, all tasks alive at once" },
+    Workload { id: "async_pingpong", origin: Origin::Async, title: "async ping-pong (mailbox)", track: Track::Base, n: 3_000, n_quick: 50, has_c: false, has_rust: true, n_meaning: "round trips between two tasks through a one-slot mailbox" },
+    Workload { id: "async_cancel", origin: Origin::Async, title: "async cancel + defer cleanup", track: Track::Base, n: 20, n_quick: 2, has_c: false, has_rust: true, n_meaning: "rounds: a 255-task tree is cancelled, every defer runs" },
     Workload { id: "lib_levenshtein", origin: Origin::Lib, title: "levenshtein port vs fastest-levenshtein", track: Track::Base, n: 100, n_quick: 4, has_c: false, has_rust: false, n_meaning: "string pairs (100 to 999 bytes each) for distance(), one closest() per 8 pairs" },
     Workload { id: "lib_base64", origin: Origin::Lib, title: "base64 port vs base64-js", track: Track::Base, n: 20, n_quick: 2, has_c: false, has_rust: false, n_meaning: "12 KiB chunks, each encoded and decoded" },
     Workload { id: "lib_hex", origin: Origin::Lib, title: "hex port vs hex-lite", track: Track::Base, n: 15, n_quick: 2, has_c: false, has_rust: false, n_meaning: "8 KiB chunks, each encoded and decoded" },

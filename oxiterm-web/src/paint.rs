@@ -4,6 +4,7 @@
 //! CSS pixels. It is pure (no canvas, no browser), so it is unit-tested on the host; the
 //! `WebTerminal::draw_display_list` executor only maps ops 1:1 to Canvas2D calls.
 
+use oxiterm_proto::stream::StreamRect;
 use oxiterm_proto::style::{AnsiColor, BorderChars};
 use oxiterm_renderer::render::display_list::{
     DisplayItem, DisplayList, GridCell, Modifiers, PathCmd, PointF, RectF, ShapedRun, FACE_MONO,
@@ -54,9 +55,81 @@ pub enum PaintOp {
     /// Proportional glyph (cluster) drawn with the `alphabetic` baseline at (x, y): `y` is the
     /// baseline, not the line top. The executor restores `top` afterwards.
     Run { text: String, x: f64, y: f64, font: String, color: String },
+    /// Paints an active decoded video stream frame (`stream_id`) into `(x, y, w, h)` CSS pixels.
+    StreamFrame { stream_id: u32, x: f64, y: f64, w: f64, h: f64 },
     Save,
     ClipRect { x: f64, y: f64, w: f64, h: f64 },
     Restore,
+}
+
+/// Active stream slot metadata passed into [`plan_with_streams`] / [`plan_cell_streams`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct StreamSlot {
+    pub stream_id: u32,
+    pub target_node: u32,
+    pub rect: StreamRect,
+    pub clip: Option<StreamRect>,
+    pub frame_w: u32,
+    pub frame_h: u32,
+    pub has_frame: bool,
+}
+
+fn contain_rect(bx: f64, by: f64, bw: f64, bh: f64, fw: u32, fh: u32) -> (f64, f64, f64, f64) {
+    if fw == 0 || fh == 0 || bw <= 0.0 || bh <= 0.0 {
+        return (bx, by, bw, bh);
+    }
+    let scale = (bw / f64::from(fw)).min(bh / f64::from(fh));
+    let dw = f64::from(fw) * scale;
+    let dh = f64::from(fh) * scale;
+    (bx + (bw - dw) * 0.5, by + (bh - dh) * 0.5, dw, dh)
+}
+
+fn emit_stream_ops(ops: &mut Vec<PaintOp>, m: &Metrics, slot: &StreamSlot, content: RectF) {
+    if !slot.has_frame || content.w <= 0.0 || content.h <= 0.0 {
+        return;
+    }
+    let content_sr = StreamRect::new(content.x, content.y, content.w, content.h);
+    if !content_sr.is_valid() {
+        return;
+    }
+    if let Some(c) = slot.clip {
+        if !c.is_valid() {
+            return;
+        }
+        let ix0 = content.x.max(c.x);
+        let iy0 = content.y.max(c.y);
+        let ix1 = (content.x + content.w).min(c.x + c.w);
+        let iy1 = (content.y + content.h).min(c.y + c.h);
+        if ix1 <= ix0 || iy1 <= iy0 {
+            return;
+        }
+    }
+    let (bx, by, bw, bh) = cell_rect(m, content.x, content.y, content.w, content.h);
+    if !bw.is_finite() || !bh.is_finite() || bw <= 0.0 || bh <= 0.0 {
+        return;
+    }
+    ops.push(PaintOp::Save);
+    if let Some(c) = slot.clip {
+        let (cx, cy, cw, ch) = cell_rect(m, c.x, c.y, c.w, c.h);
+        ops.push(PaintOp::ClipRect { x: cx, y: cy, w: cw, h: ch });
+    }
+    ops.push(PaintOp::ClipRect { x: bx, y: by, w: bw, h: bh });
+    let (dx, dy, dw, dh) = contain_rect(bx, by, bw, bh, slot.frame_w, slot.frame_h);
+    ops.push(PaintOp::StreamFrame {
+        stream_id: slot.stream_id,
+        x: dx,
+        y: dy,
+        w: dw,
+        h: dh,
+    });
+    ops.push(PaintOp::Restore);
+}
+
+fn stream_rect_matches(a: RectF, b: RectF) -> bool {
+    (a.x - b.x).abs() <= 0.05
+        && (a.y - b.y).abs() <= 0.05
+        && (a.w - b.w).abs() <= 0.05
+        && (a.h - b.h).abs() <= 0.05
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -495,22 +568,49 @@ fn plan_grid(ops: &mut Vec<PaintOp>, m: &Metrics, rect: RectF, cells: &[GridCell
 
 /// Maps a display list to paint operations. Balanced: every `Save` has a `Restore`.
 pub fn plan(list: &DisplayList, m: &Metrics) -> Vec<PaintOp> {
+    plan_with_streams(list, m, &[])
+}
+
+/// Maps a display list to paint operations while interleaving active stream frames at their
+/// target node's exact paint/z-order position (and inside active scroll clips).
+pub fn plan_with_streams(list: &DisplayList, m: &Metrics, streams: &[StreamSlot]) -> Vec<PaintOp> {
     let mut ops = Vec::new();
     let mut clip_depth = 0usize;
+    let mut used = vec![false; streams.len()];
+    // `(slot_idx, content_rect, await_border_for_node)`
+    let mut pending: Option<(usize, RectF, Option<oxiterm_proto::dom::NodeId>)> = None;
+
     for (i, item) in list.items.iter().enumerate() {
+        // Flush any pending target stream before moving past its Fill/Border/CellGrid group.
+        if let Some((idx, rect, await_border)) = pending {
+            let stays_in_node = match item {
+                DisplayItem::Border { node, .. } if await_border == Some(*node) => true,
+                DisplayItem::CellGrid { rect: gr, .. }
+                    if await_border.is_none() && stream_rect_matches(*gr, rect) =>
+                {
+                    true
+                }
+                _ => false,
+            };
+            if !stays_in_node {
+                pending = None;
+                emit_stream_ops(&mut ops, m, &streams[idx], rect);
+            }
+        }
+
         match item {
             DisplayItem::Fill { node, rect, radius, bg, .. } => {
                 // A box with a rounded frame is filled up to the stroke's centre line, in the
                 // stroke's own shape: nothing is painted outside the visible outline.
-                let framed = match list.items.get(i + 1) {
+                let next_border = match list.items.get(i + 1) {
                     Some(DisplayItem::Border { node: bn, rect: br, radius: brad, chars, .. })
                         if bn == node && br == rect && brad.to_bits() == radius.to_bits() =>
                     {
-                        rounded_frame(m, *br, *brad, chars)
+                        Some((*bn, rounded_frame(m, *br, *brad, chars)))
                     }
                     _ => None,
                 };
-                if let Some((x0, y0, x1, y1, r)) = framed {
+                if let Some((_, Some((x0, y0, x1, y1, r)))) = next_border {
                     ops.push(PaintOp::FillPath {
                         color: get_color_str(bg, false),
                         path: rect_path(x0, y0, x1, y1, r),
@@ -520,9 +620,38 @@ pub fn plan(list: &DisplayList, m: &Metrics) -> Vec<PaintOp> {
                 } else {
                     push_fill(&mut ops, m, *rect, bg)
                 }
+
+                if node.0 != 0 {
+                    if let Some(idx) = streams
+                        .iter()
+                        .position(|s| s.target_node == node.0 && s.has_frame)
+                    {
+                        used[idx] = true;
+                        let has_border = matches!(
+                            list.items.get(i + 1),
+                            Some(DisplayItem::Border { node: bn, .. }) if bn == node
+                        );
+                        let content = if has_border {
+                            RectF::new(
+                                rect.x + 1.0,
+                                rect.y + 1.0,
+                                (rect.w - 2.0).max(0.0),
+                                (rect.h - 2.0).max(0.0),
+                            )
+                        } else {
+                            *rect
+                        };
+                        pending = Some((idx, content, has_border.then_some(*node)));
+                    }
+                }
             }
-            DisplayItem::Border { rect, radius, chars, fg, bg, .. } => {
-                plan_border(&mut ops, m, *rect, *radius, chars, fg, bg)
+            DisplayItem::Border { node, rect, radius, chars, fg, bg } => {
+                plan_border(&mut ops, m, *rect, *radius, chars, fg, bg);
+                if let Some((idx, content, Some(bn))) = pending {
+                    if bn == *node {
+                        pending = Some((idx, content, None));
+                    }
+                }
             }
             DisplayItem::Text { origin, clip, glyphs, fg, bg, mods, shaped, .. } => {
                 let (cx, cy, cw, ch) = cell_rect(m, clip.x, clip.y, clip.w, clip.h);
@@ -542,7 +671,13 @@ pub fn plan(list: &DisplayList, m: &Metrics) -> Vec<PaintOp> {
             }
             // Never sent by the server (replaced by CellGrid); nothing to paint.
             DisplayItem::Legacy { .. } => {}
-            DisplayItem::CellGrid { rect, cells } => plan_grid(&mut ops, m, *rect, cells),
+            DisplayItem::CellGrid { rect, cells } => {
+                if let Some((idx, content, None)) = pending.take() {
+                    emit_stream_ops(&mut ops, m, &streams[idx], content);
+                } else {
+                    plan_grid(&mut ops, m, *rect, cells);
+                }
+            }
             DisplayItem::PushClip { rect } => {
                 let (x, y, w, h) = cell_rect(m, rect.x, rect.y, rect.w, rect.h);
                 ops.push(PaintOp::Save);
@@ -560,8 +695,27 @@ pub fn plan(list: &DisplayList, m: &Metrics) -> Vec<PaintOp> {
             }
         }
     }
+    if let Some((idx, content, _)) = pending.take() {
+        emit_stream_ops(&mut ops, m, &streams[idx], content);
+    }
     for _ in 0..clip_depth {
         ops.push(PaintOp::Restore);
+    }
+    for (idx, slot) in streams.iter().enumerate() {
+        if !used[idx] && slot.target_node == 0 && slot.has_frame {
+            let rect = RectF::new(slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h);
+            emit_stream_ops(&mut ops, m, slot, rect);
+        }
+    }
+    ops
+}
+
+/// Plans canvas draw operations for active streams in cell mode (no `DisplayList`).
+pub fn plan_cell_streams(m: &Metrics, streams: &[StreamSlot]) -> Vec<PaintOp> {
+    let mut ops = Vec::new();
+    for slot in streams {
+        let rect = RectF::new(slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h);
+        emit_stream_ops(&mut ops, m, slot, rect);
     }
     ops
 }
@@ -1052,5 +1206,175 @@ mod tests {
             panic!()
         };
         assert_eq!(ax + aw, *bx);
+    }
+
+    #[test]
+    fn stream_frame_paints_in_z_order_under_overlapping_window_and_scroll_clip() {
+        let video_node = NodeId(5);
+        let window_node = NodeId(10);
+        let list = DisplayList {
+            items: vec![
+                DisplayItem::Fill {
+                    node: NodeId(0),
+                    rect: RectF::new(0.0, 0.0, 80.0, 24.0),
+                    radius: 0.0,
+                    fg: AnsiColor::Reset,
+                    bg: AnsiColor::Reset,
+                },
+                DisplayItem::PushClip { rect: RectF::new(1.0, 2.0, 40.0, 10.0) },
+                DisplayItem::Fill {
+                    node: video_node,
+                    rect: RectF::new(2.0, 3.0, 22.0, 12.0),
+                    radius: 0.0,
+                    fg: AnsiColor::Reset,
+                    bg: AnsiColor::TrueColor(0, 0, 0),
+                },
+                DisplayItem::Border {
+                    node: video_node,
+                    rect: RectF::new(2.0, 3.0, 22.0, 12.0),
+                    radius: 0.0,
+                    chars: BorderChars::single(),
+                    fg: AnsiColor::TrueColor(255, 255, 255),
+                    bg: AnsiColor::Reset,
+                },
+                DisplayItem::CellGrid {
+                    rect: RectF::new(3.0, 4.0, 20.0, 10.0),
+                    cells: vec![GridCell {
+                        ch: ' ',
+                        fg: AnsiColor::Reset,
+                        bg: AnsiColor::Reset,
+                        mods: Modifiers::default(),
+                        skip: false,
+                    }],
+                },
+                DisplayItem::PopClip,
+                // Higher z-index floating window overlapping the video rect:
+                DisplayItem::Fill {
+                    node: window_node,
+                    rect: RectF::new(10.0, 6.0, 15.0, 6.0),
+                    radius: 0.0,
+                    fg: AnsiColor::Reset,
+                    bg: AnsiColor::TrueColor(30, 40, 50),
+                },
+            ],
+        };
+        let slot = StreamSlot {
+            stream_id: 7,
+            target_node: video_node.0,
+            rect: StreamRect::new(3.0, 4.0, 20.0, 10.0),
+            clip: None,
+            frame_w: 400,
+            frame_h: 200,
+            has_frame: true,
+        };
+        let ops = plan_with_streams(&list, &m(), &[slot]);
+        let stream_pos = ops
+            .iter()
+            .position(|o| matches!(o, PaintOp::StreamFrame { stream_id: 7, .. }))
+            .expect("StreamFrame must be emitted");
+        let overlay_pos = ops
+            .iter()
+            .position(|o| matches!(o, PaintOp::Fill { color, .. } if color == "rgb(30,40,50)"))
+            .expect("overlapping z-index window Fill must be emitted");
+        assert!(
+            stream_pos < overlay_pos,
+            "stream frame ({stream_pos}) must paint before overlapping z-index window ({overlay_pos})"
+        );
+        // Must sit inside the scroll PushClip..PopClip Save/Restore pair.
+        let clip_push = ops
+            .iter()
+            .position(|o| matches!(o, PaintOp::ClipRect { x, y, w, h } if *x == 10.0 && *y == 40.0 && *w == 400.0 && *h == 200.0))
+            .unwrap();
+        assert!(clip_push < stream_pos);
+        // Save/Restore must stay balanced.
+        assert_eq!(
+            ops.iter().filter(|o| **o == PaintOp::Save).count(),
+            ops.iter().filter(|o| **o == PaintOp::Restore).count()
+        );
+    }
+
+    #[test]
+    fn ba_us1_12_stream_does_not_swallow_unrelated_sibling_cell_grid() {
+        let video_node = NodeId(5);
+        let list = DisplayList {
+            items: vec![
+                DisplayItem::Fill {
+                    node: video_node,
+                    rect: RectF::new(2.0, 3.0, 22.0, 12.0),
+                    radius: 0.0,
+                    fg: AnsiColor::Reset,
+                    bg: AnsiColor::TrueColor(0, 0, 0),
+                },
+                DisplayItem::Border {
+                    node: video_node,
+                    rect: RectF::new(2.0, 3.0, 22.0, 12.0),
+                    radius: 0.0,
+                    chars: BorderChars::single(),
+                    fg: AnsiColor::TrueColor(255, 255, 255),
+                    bg: AnsiColor::Reset,
+                },
+                // Unrelated higher-z-order sibling CellGrid at a different rect (overlapping video):
+                DisplayItem::CellGrid {
+                    rect: RectF::new(10.0, 6.0, 5.0, 1.0),
+                    cells: vec![GridCell {
+                        ch: 'X',
+                        fg: AnsiColor::TrueColor(255, 0, 0),
+                        bg: AnsiColor::TrueColor(10, 20, 30),
+                        mods: Modifiers::default(),
+                        skip: false,
+                    }],
+                },
+            ],
+        };
+        let slot = StreamSlot {
+            stream_id: 9,
+            target_node: video_node.0,
+            rect: StreamRect::new(3.0, 4.0, 20.0, 10.0),
+            clip: None,
+            frame_w: 320,
+            frame_h: 180,
+            has_frame: true,
+        };
+        let ops = plan_with_streams(&list, &m(), &[slot]);
+        let stream_pos = ops
+            .iter()
+            .position(|o| matches!(o, PaintOp::StreamFrame { stream_id: 9, .. }))
+            .expect("StreamFrame must be emitted");
+        let sibling_glyph_pos = ops
+            .iter()
+            .position(|o| matches!(o, PaintOp::Text { ch: 'X', .. }))
+            .expect("unrelated sibling CellGrid glyph must NOT be swallowed by stream");
+        assert!(
+            stream_pos < sibling_glyph_pos,
+            "stream frame ({stream_pos}) must paint before sibling CellGrid ({sibling_glyph_pos})"
+        );
+    }
+
+    #[test]
+    fn ba_us1_12_stream_clipped_out_or_invalid_rect_emits_no_ops() {
+        let base_slot = StreamSlot {
+            stream_id: 11,
+            target_node: 0,
+            rect: StreamRect::new(2.0, 2.0, 20.0, 10.0),
+            clip: None,
+            frame_w: 320,
+            frame_h: 180,
+            has_frame: true,
+        };
+        // Disjoint clip -> completely clipped out, 0 ops.
+        let mut disjoint = base_slot.clone();
+        disjoint.clip = Some(StreamRect::new(50.0, 50.0, 10.0, 10.0));
+        assert!(plan_cell_streams(&m(), &[disjoint]).is_empty());
+
+        // Non-finite or huge rect / clip -> 0 ops, no NaN/Inf in PaintOps.
+        for bad_slot in [
+            StreamSlot { rect: StreamRect::new(f32::NAN, 0.0, 10.0, 10.0), ..base_slot.clone() },
+            StreamSlot { rect: StreamRect::new(0.0, 0.0, 1.0e38, 10.0), ..base_slot.clone() },
+            StreamSlot { clip: Some(StreamRect::new(f32::INFINITY, 0.0, 10.0, 10.0)), ..base_slot.clone() },
+            StreamSlot { clip: Some(StreamRect::new(0.0, 0.0, -5.0, 10.0)), ..base_slot },
+        ] {
+            let ops = plan_cell_streams(&m(), &[bad_slot]);
+            assert!(ops.is_empty(), "invalid/huge stream rect must emit zero ops: {ops:?}");
+        }
     }
 }

@@ -11,6 +11,7 @@ pub const RC_BUILD_RS: &str = include_str!("../../oxiscript-rc/build.rs");
 pub const RC_LIB_RS: &str = include_str!("../../oxiscript-rc/src/lib.rs");
 pub const RC_HEAP_RS: &str = include_str!("../../oxiscript-rc/src/heap.rs");
 pub const RC_RT_RS: &str = include_str!("../../oxiscript-rc/src/rt.rs");
+pub const RC_SCHED_RS: &str = include_str!("../../oxiscript-rc/src/sched.rs");
 pub const RC_SIM_RS: &str = include_str!("../../oxiscript-rc/src/sim.rs");
 pub const RC_TESTKIT_RS: &str = include_str!("../../oxiscript-rc/src/testkit.rs");
 pub const RC_WASM_RS: &str = include_str!("../../oxiscript-rc/src/wasm.rs");
@@ -232,6 +233,7 @@ pub fn materialize_vendor(vendor_dir: &Path) -> Result<(), String> {
     write_if_changed(&rc_dir.join("src/lib.rs"), RC_LIB_RS)?;
     write_if_changed(&rc_dir.join("src/heap.rs"), RC_HEAP_RS)?;
     write_if_changed(&rc_dir.join("src/rt.rs"), RC_RT_RS)?;
+    write_if_changed(&rc_dir.join("src/sched.rs"), RC_SCHED_RS)?;
     write_if_changed(&rc_dir.join("src/sim.rs"), RC_SIM_RS)?;
     write_if_changed(&rc_dir.join("src/testkit.rs"), RC_TESTKIT_RS)?;
     write_if_changed(&rc_dir.join("src/wasm.rs"), RC_WASM_RS)?;

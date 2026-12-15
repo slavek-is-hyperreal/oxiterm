@@ -23,6 +23,7 @@ members = [
     "oxiscript/oxiscript-wasm",
     "oxiscript/oxiscript-rc",
     "oxiscript/oxiscript-runtime",
+    "oxiscript/oxiscript-capsule",
     "oxiscript/oxiscript-perf",
     "oxiscript/oxiscript-rtbridge",
     "oxiscript/oxiscript-native-host",

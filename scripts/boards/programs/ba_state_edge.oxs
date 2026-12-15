@@ -1,0 +1,80 @@
+// BAD ACTOR (host:state@1 parity): boundary key/value sizes, embedded NUL,
+// multiple slots aliasing the same key, 64 KiB namespace quota reclamation, empty string, f64 specials.
+import { Log } from "host:log";
+import { State } from "host:state";
+
+function repeat(s: string, n: i32): string {
+  let out = "";
+  for (let i = 0; i < n; i++) {
+    out += s;
+  }
+  return out;
+}
+
+export function main(log: Log, st: State): void {
+  // Exact 256-byte key (OK) vs 257-byte key (LIMIT = 18).
+  const k256 = repeat("k", 256);
+  const k257 = `${k256}k`;
+  const r256 = st.open(k256);
+  const r257 = st.open(k257);
+  log.write(2, `k256=${r256.kind} k257=${r257.kind === "err" ? r257.error : 0}`);
+
+  // Embedded NUL bytes in keys and values must remain distinct and intact.
+  const n1 = st.open("a\u{0}b");
+  const n2 = st.open("a\u{0}c");
+  if (n1.kind === "ok" && n2.kind === "ok") {
+    const w1 = st.write_str(n1.value, "x\u{0}1");
+    const w2 = st.write_str(n2.value, "x\u{0}22");
+    const g1 = st.read_str(n1.value);
+    const g2 = st.read_str(n2.value);
+    log.write(2, `nul w=${w1.kind},${w2.kind} eq=${g1.kind === "ok" && g1.value === "x\u{0}1"},${g2.kind === "ok" && g2.value === "x\u{0}22"}`);
+  }
+
+  // Two slots aliasing the same key.
+  const s1 = st.open("shared");
+  const s2 = st.open("shared");
+  if (s1.kind === "ok" && s2.kind === "ok") {
+    const _w = st.set_i64(s1.value, -9223372036854775807i64 - 1i64);
+    const r = st.get_i64(s2.value);
+    log.write(2, r.kind === "ok" ? `alias i64=${r.value}` : `alias err=${r.error}`);
+    // Overwrite via s2 with empty string, then check type mismatch on s1 and empty read on s2.
+    const _ws = st.write_str(s2.value, "");
+    const mm = st.get_i64(s1.value);
+    const es = st.read_str(s2.value);
+    log.write(2, `empty mm=${mm.kind === "err" ? mm.error : 0} len=${es.kind === "ok" ? es.value.byteLength : -1}`);
+  }
+
+  // f64 special values: -0.0, Infinity, NaN.
+  const fs = st.open("flt");
+  if (fs.kind === "ok") {
+    const _w1 = st.set_f64(fs.value, 1.0 / 0.0);
+    const g1 = st.get_f64(fs.value);
+    const _w2 = st.set_f64(fs.value, 0.0 / 0.0);
+    const g2 = st.get_f64(fs.value);
+    const infOk = g1.kind === "ok" && g1.value > 1e300;
+    const nanOk = g2.kind === "ok" && g2.value !== g2.value;
+    log.write(2, `flt inf=${infOk} nan=${nanOk}`);
+  }
+
+  // Exact 16384-byte string (OK) vs 16385-byte string (LIMIT = 18) and 64 KiB namespace quota.
+  const s16k = repeat("0123456789abcdef", 1024);
+  const s16kPlus1 = `${s16k}x`;
+  const q1 = st.open("1");
+  const q2 = st.open("2");
+  const q3 = st.open("3");
+  const q4 = st.open("4");
+  const q5 = st.open("5");
+  if (q1.kind === "ok" && q2.kind === "ok" && q3.kind === "ok" && q4.kind === "ok" && q5.kind === "ok") {
+    const over = st.write_str(q1.value, s16kPlus1);
+    const a1 = st.write_str(q1.value, s16k);
+    const a2 = st.write_str(q2.value, s16k);
+    const a3 = st.write_str(q3.value, s16k);
+    // 3 * 16385 = 49155 bytes + previous keys -> 4th 16384-byte string exceeds 65536 quota (18).
+    const a4 = st.write_str(q4.value, s16k);
+    log.write(2, `quota over=${over.kind === "err" ? over.error : 0} a1=${a1.kind} a2=${a2.kind} a3=${a3.kind} a4=${a4.kind === "err" ? a4.error : 0}`);
+    // Shrink q1 to i64 (8 bytes), reclaiming ~16 KiB so q4 now fits.
+    const sh = st.set_i64(q1.value, 7i64);
+    const a4b = st.write_str(q4.value, s16k);
+    log.write(2, `reclaim sh=${sh.kind} a4b=${a4b.kind}`);
+  }
+}

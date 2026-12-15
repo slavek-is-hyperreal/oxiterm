@@ -1,0 +1,28 @@
+// OxiPerf async_nest (async group, own): a chain of nested awaited async calls, 1000 levels deep, n chains one after
+// the other. Past 64 levels every 64th callee runs as a scheduler task of its own (the await trampoline, stage 8.4 F2), so
+// this is the cost of deep `await` recursion including the trampoline. Fixed depth keeps the task table (1024) safe.
+
+let total: u32 = 0u32;
+
+async function descend(d: i32, h: u32): u32 {
+  if (d === 0) {
+    return h;
+  }
+  const r = await descend(d - 1, (h *% 31u32) +% (d as u32));
+  return r +% 1u32;
+}
+
+@host export async function run(n: i32): void {
+  let acc: u32 = 0u32;
+  for (let i = 0; i < n; i++) {
+    const r = await descend(1000, acc +% (i as u32));
+    acc = (acc *% 31u32) +% r;
+  }
+  total = acc;
+}
+
+@host export function result(): u32 {
+  return total;
+}
+
+export function main(): void {}

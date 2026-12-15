@@ -6,6 +6,10 @@
 //! `i32`). Freeing a slot bumps its generation, so a stale handle fails.
 //! The generation wraps after 32768 reuses of one slot; every slot starts at
 //! a caller-supplied `seed` so handles of different instances differ.
+//!
+//! The encoded value is XORed with a 31-bit mask; the one (slot, generation)
+//! pair whose encoding would be 0 is skipped by bumping that slot's
+//! generation, so 0 is never a valid handle (ABI: handle 0 = "no handle").
 
 const GEN_MASK: u32 = 0x7FFF;
 /// Largest number of simultaneously live entries in one table.
@@ -61,8 +65,21 @@ impl<T> HandleTable<T> {
         (((generation & GEN_MASK) << 16) | (index as u32 + 1)) ^ self.mask
     }
 
+    /// Test-only: a table with a chosen first generation and mask.
+    #[cfg(test)]
+    fn with_mask(cap: usize, seed_gen: u32, mask: u32) -> Self {
+        HandleTable {
+            entries: Vec::new(),
+            free: Vec::new(),
+            live: 0,
+            cap: cap.min(MAX_HANDLES),
+            seed: seed_gen & GEN_MASK,
+            mask: mask & 0x7FFF_FFFF,
+        }
+    }
+
     fn decode(&self, h: u32) -> Option<(usize, u32)> {
-        if h >> 31 != 0 {
+        if h == 0 || h >> 31 != 0 {
             return None;
         }
         let h = h ^ self.mask;
@@ -87,6 +104,11 @@ impl<T> HandleTable<T> {
             });
             self.entries.len() - 1
         };
+        // the mask is fixed, so for one slot exactly one generation encodes to 0: skip it
+        if self.encode(index, self.entries[index].generation) == 0 {
+            let e = &mut self.entries[index];
+            e.generation = (e.generation + 1) & GEN_MASK;
+        }
         let generation = {
             let e = &mut self.entries[index];
             e.value = Some(value);
@@ -157,6 +179,37 @@ mod tests {
         let mut t1 = HandleTable::new(4, 7);
         let mut t2 = t2;
         assert_ne!(t1.insert(1u8), t2.insert(1u8), "seed changes the value");
+    }
+
+    /// BA-W-01: a mask equal to the encoding of (slot 0, first generation) used to
+    /// hand out handle 0, which `decode` accepted.
+    #[test]
+    fn handle_zero_is_never_issued_nor_accepted() {
+        let g = 0x1234;
+        let mask = (g << 16) | 1;
+        let mut t = HandleTable::with_mask(4, g, mask);
+        assert_eq!(t.get(0), None, "0 decodes to nothing even before any insert");
+        let a = t.insert("a").unwrap();
+        assert_ne!(a, 0, "colliding encoding must be skipped");
+        assert_eq!(t.get(a), Some(&"a"));
+        assert_eq!(t.get(0), None);
+        assert_eq!(t.remove(0), None);
+        // the slot's generation wraps back to the colliding value after 32768 reuses: still never 0
+        assert_eq!(t.remove(a), Some("a"));
+        for _ in 0..(GEN_MASK as usize + 2) {
+            let h = t.insert("x").unwrap();
+            assert_ne!(h, 0);
+            assert_eq!(t.get(0), None);
+            assert_eq!(t.remove(h), Some("x"));
+        }
+        // opacity: the issued values do not reveal slot order or generation in the clear
+        let mut t = HandleTable::new(16, 42);
+        let hs: Vec<u32> = (0..8).map(|i| t.insert(i).unwrap()).collect();
+        assert!(hs.iter().all(|&h| h != 0 && h >> 31 == 0));
+        assert!(hs.windows(2).any(|w| w[1] != w[0] + 1), "handles are not sequential");
+        for (i, &h) in hs.iter().enumerate() {
+            assert_eq!(t.get(h), Some(&i));
+        }
     }
 
     #[test]

@@ -77,7 +77,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -1195,7 +1194,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1717,6 +1716,12 @@ name = "float-cmp"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
+
+[[package]]
+name = "float_next_after"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8bf7cc16383c4b8d58b9905a8509f02926ce3058053c056376248d958c9df1e8"
 
 [[package]]
 name = "fnv"
@@ -2931,6 +2936,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "lyon_geom"
+version = "1.0.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d82dd26aa4dc0b5b70b9115de59824842bcb43cf4a28e1b1e6d0ad148c93f93e"
+dependencies = [
+ "arrayvec",
+ "euclid",
+ "num-traits",
+]
+
+[[package]]
+name = "lyon_path"
+version = "1.0.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c463f9c428b7fc5ec885dcd39ce4aa61e29111d0e33483f6f98c74e89d8621e"
+dependencies = [
+ "lyon_geom",
+ "num-traits",
+]
+
+[[package]]
+name = "lyon_tessellation"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd4872650e70dc907dd4f7ebc449d7d657a0d2658e423b2e724970870bbbf75b"
+dependencies = [
+ "float_next_after",
+ "lyon_path",
+ "num-traits",
+]
+
+[[package]]
 name = "mach2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3690,7 +3727,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-bindgen"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxi-bindgen-macros",
  "oxi-bindgen-schema",
@@ -3698,7 +3735,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-bindgen-macros"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxi-bindgen-schema",
  "proc-macro2",
@@ -3708,7 +3745,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-bindgen-schema"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "proc-macro2",
  "syn 2.0.119",
@@ -3716,15 +3753,25 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-abi"
-version = "0.0.76"
+version = "0.0.8"
 
 [[package]]
 name = "oxiscript-canvas"
-version = "0.0.76"
+version = "0.0.8"
+
+[[package]]
+name = "oxiscript-capsule"
+version = "0.0.8"
+dependencies = [
+ "oxiscript-abi",
+ "oxiscript-runtime",
+ "wasmi",
+ "wat",
+]
 
 [[package]]
 name = "oxiscript-check"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-syntax",
@@ -3732,10 +3779,11 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-cli"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "clap",
  "oxiscript-abi",
+ "oxiscript-capsule",
  "oxiscript-check",
  "oxiscript-hostio",
  "oxiscript-ir",
@@ -3748,27 +3796,30 @@ dependencies = [
  "serde_json",
  "syn 2.0.119",
  "toml",
+ "wat",
 ]
 
 [[package]]
 name = "oxiscript-hostio"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
+ "oxiscript-ir",
  "oxiscript-runtime",
+ "oxiscript-wasm",
  "rustix 1.1.6",
 ]
 
 [[package]]
 name = "oxiscript-ir"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
 ]
 
 [[package]]
 name = "oxiscript-lower"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-check",
@@ -3784,10 +3835,11 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-native"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-check",
+ "oxiscript-ir",
  "oxiscript-lower",
  "oxiscript-native-host",
  "oxiscript-runtime",
@@ -3799,7 +3851,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-native-host"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-runtime",
@@ -3807,20 +3859,24 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-perf"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-check",
  "oxiscript-lower",
  "oxiscript-native",
  "oxiscript-runtime",
+ "oxiscript-wasm",
  "serde_json",
+ "wasm-encoder",
+ "wasmi",
+ "wasmparser 0.263.0",
  "wasmtime",
 ]
 
 [[package]]
 name = "oxiscript-playground"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-canvas",
@@ -3834,7 +3890,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-rc"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "dlmalloc",
  "oxiscript-abi",
@@ -3843,7 +3899,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-rtbridge"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
@@ -3866,7 +3922,7 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-runtime"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "arbitrary",
  "oxiscript-abi",
@@ -3879,11 +3935,11 @@ dependencies = [
 
 [[package]]
 name = "oxiscript-syntax"
-version = "0.0.76"
+version = "0.0.8"
 
 [[package]]
 name = "oxiscript-wasm"
-version = "0.0.76"
+version = "0.0.8"
 dependencies = [
  "oxiscript-abi",
  "oxiscript-ir",
@@ -3909,7 +3965,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-cli"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "clap",
@@ -3926,7 +3982,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-core"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "oxiscript-abi",
@@ -3948,7 +4004,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-fb"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "libc",
  "oxiterm-proto",
@@ -3960,10 +4016,11 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-gpu"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "bytemuck",
  "etagere",
+ "lyon_tessellation",
  "oxiterm-fb",
  "oxiterm-proto",
  "oxiterm-renderer",
@@ -3975,7 +4032,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-gui"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "flate2",
  "oxiterm-gpu",
@@ -3996,7 +4053,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-proto"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "libc",
  "serde",
@@ -4031,7 +4088,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-renderer"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4053,7 +4110,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-server"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4085,7 +4142,7 @@ dependencies = [
 
 [[package]]
 name = "oxiterm-web"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "oxiterm-core",

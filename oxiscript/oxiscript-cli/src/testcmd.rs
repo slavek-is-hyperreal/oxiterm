@@ -1525,7 +1525,7 @@ pub fn run(a: &Args) -> i32 {
             continue;
         }
 
-        let compiled = match project::compile_laws_entry(&ent, &prj.opts, Target::Device) {
+        let compiled = match project::compile_laws_entry(&ent, &prj.opts, Target::Device, &crate::rust_bridge::effective_unsafe_allow(&prj.manifest.as_ref().map_or_default(|m| m.allow_unsafe_link.clone()))) {
             Ok(c) => c,
             Err(ds) => {
                 for d in ds.0 {

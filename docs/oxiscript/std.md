@@ -801,6 +801,98 @@ export function jsInteropExample(): string {
 }
 ```
 
+## `std/supervise`
+
+What a program does when an isolate it started with `start_supervised_async` (`host:iso`) stops (D-63, D-64). Pure policy: no host interface and no clock, the caller passes the time in milliseconds, so the same rules run on every target. An isolate started with the plain `start_async` that stops stops the whole program instead (`OXS-E0889`).
+
+A supervised start that fails answers `Err(IsolateFailed)` (G2), a value of the host interface, not of this module: `import { Iso, IsolateFailed, FailureReason } from "host:iso";`. Switch on `e.reason` (`Trapped`, `OutOfFuel`, `OutOfMemory`, `TimeLimit`, `Cancelled`, `Panic`, `Refused`) and read `e.path` (the isolate's path, `0.2`), `e.name`, `e.message`, `e.id` and `e.report` (the saved choice log, or `null`). This module stays free of `host:iso`, so a program that only wants the policy does not have to list it in `needs`.
+
+  * `restart(maxRestarts: i32, windowMs: i64): Supervisor` — restart on a failure, at most `maxRestarts` times in any window of `windowMs` milliseconds, then escalate (a program that cannot stay up stops, loudly, instead of restarting for ever). `ignore(): Supervisor` — log and forget. `escalate(): Supervisor` — pass the failure up.
+  * The `Supervisor` methods: `decide` (argument `now: i64`, result `Decision`: `{ kind: "restart" }`, `{ kind: "ignore" }` or `{ kind: "escalate" }`) and `restartsInWindow` (the restarts inside the window ending at `now`).
+
+The server half (one isolate per connection, `drain`) is `std/serve`, below.
+
+```oxs
+import { IsolateFailed } from "host:iso";
+import { restart, Decision } from "std/supervise";
+
+export function nextStep(failure: IsolateFailed, now: i64, budget: i32): string {
+  const sup = restart(budget, 60000);
+  const decision: Decision = sup.decide(now);
+  switch (decision.kind) {
+    case "restart":
+      return `restart ${failure.path} after: ${failure.message}`;
+    case "ignore":
+      return "ignore";
+    case "escalate":
+      return `escalate ${failure.path}`;
+  }
+}
+```
+
+## `std/serve`
+
+A TCP server in one call (stage 8.4 G3, owner decision D-64): `serve` accepts connections on a `host:net` listener and runs **one supervised isolate per connection**. Needs `Net`, `Iso`, `Timer` and `Clock` among the arguments of `main` (and in `needs`), and an isolate entry: an exported function marked `@isolate_entry`, or named in `oxi.toml` `[isolates] entries = ["name"]` (the name is what `iso.entry("name")` and `serve` take; `OXS-E0450` checks the signature, `OXS-E0451` a manifest name that is no exported function). The entry's parameters are the capabilities a child can receive (`Log`, `Net`: only its own connection, `Tx`, `Rx`) and at most one trailing `i32` start argument; the child's `main` is **not** run again (a module with entries also exports `oxi_init_child`). The child takes its connection with `net.adopted()`.
+
+  * `ServeEnv { net, iso, timer, clock }`: the four capabilities `serve` uses, built in `main` (`const env: ServeEnv = { net: net, iso: iso, timer: timer, clock: clock };`).
+  * `serve(env: ServeEnv, listener, entry: string, policy: Supervisor, options: ServeOptions, server: Server): Result<i32, i32>` (async) — accepts until `server.drain()`, `options.stopAfter` connections or an error; answers the number of connections accepted, or `Err(status)`: the `FailureReason` value (16..20) of a failure the policy escalated, of a failed accept, or `22` for an `entry` that is not an isolate entry.
+  * `spawnSupervised(net, iso, entry: string, conn: Conn): Result<i32, IsolateFailed>` (async) — the building block under `serve`: moves `conn` into a new supervised isolate that starts at the isolate entry `entry` and waits for it; the ticket of `detach` never reaches the program, and `Err(IsolateFailed)` is the child's failure, or `reason === Refused` with `message` saying why (no such entry, status 22; too many isolates, 21; the connection could not be moved) when nothing ran; on every `Err` the connection is closed. A server with its own accept loop uses this instead of `serve`.
+  * `ServeOptions { pollMs, drainMs, maxConnections, stopAfter }` and `defaultOptions()` (100 ms, 5000 ms, 16, 0 = until drained). `maxConnections` (at most 60) is the number of handler tasks and so the most isolates alive at once; a connection that arrives while all are busy waits (in a queue of that size, then in the operating system's backlog), so backpressure never drops a connection. A fixed pool because OxiScript cannot hold a growing number of `Task` handles; an idle handler looks at the queue now and then (every 2 ms at first, backing off to 40 ms plus 3 ms per handler), so an idle server costs a few hundred cheap wake-ups a second.
+  * `Server` (a class, one per `serve`): `draining`, `live`, `accepted`, `finished`, `failed`, `rejected`, `escalated`, `queue`, and the method `server.drain()`. Call `server.drain()` from any task of the program (a timer task, a control connection read by another task) to stop accepting: the listener is closed, queued and live connections get `options.drainMs` milliseconds, and what is still alive after that is cancelled (its isolate stops with `Cancelled`).
+  * The failure policy is a `Supervisor` of `std/supervise`. A connection cannot be restarted (its socket was moved into the child and closed with it), so **`restart(n, ms)` means "keep serving, and count the failure against a budget"**: at most `n` failures in any window of `ms` milliseconds, the next one escalates. `ignore()` keeps serving whatever happens; `escalate()` stops accepting at the first failure and `serve` returns the failure's status as `Err` (decode it with `failureOf`). The window uses `clock.now()`. A start the host refuses with status 21 (its isolate limit) is not a failure: the connection is closed and counted in `server.rejected`.
+
+`oxi new NAME --template server` writes a working HTTP-ish server (`oxi run main.oxs --allow-listen=127.0.0.1:8080`, then `curl http://127.0.0.1:8080/hello`). Per-connection limits go in `oxi.toml` `[limits.connection]` (`fuel`, `memory` in MiB, `time_ms`); the operator's own limits can only lower them.
+
+```oxs
+import { Log } from "host:log";
+import { Iso } from "host:iso";
+import { Net } from "host:net";
+import { Timer } from "host:timer";
+import { Clock } from "host:clock";
+import { ignore } from "std/supervise";
+import { serve, Server, ServeEnv, defaultOptions } from "std/serve";
+
+async function echoOnce(net: Net): Result<i32, i32> {
+  const conn = net.adopted()?;
+  const n = await net.recv_async(conn, 4096, 5000)?;
+  await net.write_async(conn, net.chunk(conn)?, 5000)?;
+  net.close(conn)?;
+  return Ok(n);
+}
+
+@isolate_entry
+export async function echo(log: Log, net: Net): void {
+  const r = await echoOnce(net);
+  switch (r.kind) {
+    case "ok":
+      log.write(1, `echoed ${r.value} bytes`);
+    case "err":
+      log.write(3, `echo failed ${r.error}`);
+  }
+}
+
+export async function main(log: Log, iso: Iso, net: Net, timer: Timer, clock: Clock): void {
+  const listener = net.listen(0);
+  switch (listener.kind) {
+    case "err":
+      log.write(4, `cannot listen: ${listener.error}`);
+    case "ok": {
+      let options = defaultOptions();
+      options.stopAfter = 100;
+      const server = new Server();
+      const env: ServeEnv = { net: net, iso: iso, timer: timer, clock: clock };
+      const r = await serve(env, listener.value, "echo", ignore(), options, server);
+      switch (r.kind) {
+        case "ok":
+          log.write(2, `served ${r.value}`);
+        case "err":
+          log.write(4, `stopped with status ${r.error}`);
+      }
+    }
+  }
+}
+```
+
 ## Rounding of `toFixed` and `round`, and float `toString` formatting
 
 `toFixed` and `round` round halfway cases to the even neighbour (round-half-even on the exact binary value), unlike JavaScript's `Number.prototype.toFixed` and `Math.round`: `toFixed(0.125, 2)` is `"0.12"`, `round(2.5)` is `2`. When JavaScript `Math.round` behaviour is needed (halfway cases toward $+\infty$, `-0.5` $\to$ `-0.0`), use `roundHalfUp` from `std/math`.

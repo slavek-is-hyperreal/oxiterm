@@ -155,6 +155,7 @@ fn check_export_boundary(f: &Func) -> Result<(), Diagnostic> {
 
 pub(crate) fn gen_all(cx: &mut Cx<'_>) -> Result<(), Diagnostic> {
     let m = cx.m;
+    let uses_sched = oxiscript_ir::async_rt::module_uses_sched(m);
     if !cx.opts.allow_raw_exports {
         for f in m.funcs.iter().filter(|f| f.export) {
             check_export_boundary(f)?;
@@ -191,9 +192,34 @@ pub(crate) fn gen_all(cx: &mut Cx<'_>) -> Result<(), Diagnostic> {
             let _ = main;
             b.s().call(cx.fn_idx["main"]);
         }
+        if uses_sched {
+            b.s().call(cx.rt(oxiscript_ir::async_rt::SCHED_DRAIN));
+            b.s().drop();
+        }
         cx.set_body(init, b.finish());
     }
     cx.exports.push((exports::INIT.into(), ExportKind::Func, init));
+    // An isolate child (stage 8.4, D-64) runs the module's own initialisers but not the user's `main`: a module with
+    // isolate entries has the IR function `main.child` (same parameters as `main`) and exports it as `oxi_init_child`.
+    if m.func("main.child").is_some() {
+        let child = cx.declare(&vec![ValType::I32; n], &[]);
+        let mut b = Body::new(n);
+        if matches!(cx.opts.runtime, RuntimeMode::Import | RuntimeMode::Linked) {
+            b.s().global_get(2).global_get(3);
+            b.i32c(cx.lay.static_end as i32);
+            b.s().call(cx.rt(exports::RT_INIT));
+        }
+        for i in 0..n {
+            b.get(i as u32);
+        }
+        b.s().call(cx.fn_idx["main.child"]);
+        if uses_sched {
+            b.s().call(cx.rt(oxiscript_ir::async_rt::SCHED_DRAIN));
+            b.s().drop();
+        }
+        cx.set_body(child, b.finish());
+        cx.exports.push((exports::INIT_CHILD.into(), ExportKind::Func, child));
+    }
     if cx.opts.runtime == RuntimeMode::Linked {
         let set_trap = cx.declare(&[ValType::I32], &[]);
         let mut b = Body::new(1);
@@ -206,6 +232,9 @@ pub(crate) fn gen_all(cx: &mut Cx<'_>) -> Result<(), Diagnostic> {
     let deinit = cx.declare(&[], &[]);
     {
         let mut b = Body::new(0);
+        if uses_sched {
+            b.s().call(cx.rt("oxi_sched_deinit"));
+        }
         for g in &m.globals {
             if g.ty.is_managed() {
                 let gi = cx.global_idx[&g.name];
@@ -237,6 +266,18 @@ pub(crate) fn gen_all(cx: &mut Cx<'_>) -> Result<(), Diagnostic> {
         } else {
             b.i64c(-1);
         }
+        if uses_sched {
+            let tick_ret = b.local(ValType::I64);
+            b.set(tick_ret);
+            b.s().call(cx.rt(oxiscript_ir::async_rt::SCHED_DRAIN));
+            b.s().drop();
+            b.s().call(cx.rt(oxiscript_ir::async_rt::SCHED_READY_COUNT));
+            b.s().if_(BlockType::Result(ValType::I64));
+            b.get(0);
+            b.s().else_();
+            b.get(tick_ret);
+            b.s().end();
+        }
         cx.set_body(tick, b.finish());
     }
     cx.exports.push((exports::TICK.into(), ExportKind::Func, tick));
@@ -259,7 +300,7 @@ pub(crate) fn gen_all(cx: &mut Cx<'_>) -> Result<(), Diagnostic> {
             .and_then(|a| a.args.first().cloned())
             .unwrap_or_else(|| f.name.clone());
         let inner = cx.fn_idx[&f.name];
-        let idx = if needs_wrapper(f) {
+        let idx = if needs_wrapper(f) || uses_sched {
             let mut flat = Vec::new();
             let params: Vec<(Ty, bool)> = f
                 .params
@@ -273,6 +314,10 @@ pub(crate) fn gen_all(cx: &mut Cx<'_>) -> Result<(), Diagnostic> {
             let built = push_host_params(cx, &mut b, &params, 0)?;
             b.s().call(inner);
             finish_results(cx, &mut b, &f.rets, &built);
+            if uses_sched {
+                b.s().call(cx.rt(oxiscript_ir::async_rt::SCHED_DRAIN));
+                b.s().drop();
+            }
             cx.set_body(w, b.finish());
             w
         } else {
@@ -319,6 +364,10 @@ pub(crate) fn gen_all(cx: &mut Cx<'_>) -> Result<(), Diagnostic> {
             b.get(0).load(Mem::I32, layout::CLOSURE_OFF_FN);
             b.s().call_indirect(0, ti);
             finish_results(cx, &mut b, &sig.rets, &built);
+            if uses_sched {
+                b.s().call(cx.rt(oxiscript_ir::async_rt::SCHED_DRAIN));
+                b.s().drop();
+            }
             cx.set_body(idx, b.finish());
             cx.exports.push((wc.name.clone(), ExportKind::Func, idx));
         }

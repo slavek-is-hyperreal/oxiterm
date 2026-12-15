@@ -183,3 +183,58 @@ fn sweeping_across_adjacent_proportional_buttons_hits_the_right_one() {
     }
     assert!(mis_hits > 0, "the old cell-centre path must be wrong somewhere in the shared cells");
 }
+
+/// Scans every example page in GUI mode across representative viewport sizes to see whether any
+/// interactive node has fractional `y` or `height`, or differs between `floor(y + h/2)` and the
+/// pre-6.5 `Rect::cells()` formula `cells.y + cells.height / 2`.
+#[test]
+fn gui_examples_focus_ring_row_audit() {
+    let mut files = Vec::new();
+    thtml_files(&manifest().join("../examples"), &mut files);
+    files.sort();
+    assert!(files.len() > 10);
+
+    let mut checked_nodes = 0usize;
+    let mut fractional_y_or_h = Vec::new();
+    let mut row_diffs = Vec::new();
+
+    for path in &files {
+        let Ok(doc_tpl) = oxiterm_server::loader::load_thtml_file_mode(path, RenderMode::Gui) else {
+            continue;
+        };
+        for &(cols, rows) in &[(40, 24), (60, 24), (80, 24), (100, 30), (120, 33), (133, 40)] {
+            let mut doc = doc_tpl.clone();
+            let mut engine = LayoutEngine::with_mode(RenderMode::Gui);
+            engine.set_viewport_rows(rows);
+            let Ok(layout) = engine.compute(&mut doc, cols, 0, None) else { continue };
+            for (id, _) in doc.arena.iter().filter(|(id, _)| is_interactive(&doc, *id)) {
+                let Some(&r) = layout.nodes.get(&id) else { continue };
+                checked_nodes += 1;
+                if r.y.fract().abs() > 1e-4 && (1.0 - r.y.fract().abs()) > 1e-4
+                    || r.height.fract().abs() > 1e-4 && (1.0 - r.height.fract().abs()) > 1e-4
+                {
+                    fractional_y_or_h.push((path.clone(), cols, rows, r));
+                }
+                let exact_row = (r.y + r.height / 2.0).floor() as i32;
+                let snapped = r.cells();
+                let snapped_row = i32::from(snapped.y + snapped.height / 2);
+                if exact_row != snapped_row {
+                    row_diffs.push((path.clone(), cols, rows, r, exact_row, snapped_row));
+                }
+            }
+        }
+    }
+    assert!(checked_nodes > 500, "expected interactive nodes across examples, got {checked_nodes}");
+    assert!(
+        row_diffs.is_empty(),
+        "unexpected focus-ring row diff in examples: {row_diffs:?}"
+    );
+    // `oxs-counter.thtml` has `y = 9.5` / `15.5` with `height = 3.0` (odd integer), where both
+    // `floor(y + h/2)` and `round(y) + round(h)/2` agree (row 11 / 17). No other example has
+    // fractional `y` or `height` on an interactive node, which is why the 6.1 off-by-one note
+    // ("Not reproduced") did not fire on the existing examples.
+    assert!(
+        fractional_y_or_h.iter().all(|(p, _, _, _)| p.ends_with("oxs-counter.thtml")),
+        "unexpected fractional y/h on interactive node in examples: {fractional_y_or_h:?}"
+    );
+}

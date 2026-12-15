@@ -28,6 +28,7 @@ pub struct Args {
     pub max_memory: Option<u32>,
     pub max_module_mib: Option<u32>,
     pub time_limit: Option<u64>,
+    pub wall_limit: Option<u64>,
     pub output: Option<PathBuf>,
     pub build: bool,
     pub target: Option<String>,
@@ -42,6 +43,19 @@ pub struct Args {
     pub fs_max_file_mib: u64,
     /// `run`: the process and network grants (stage 8.IO slice 2).
     pub io: IoGrants,
+    /// `run`: the isolate layer (stage 8.4).
+    pub iso: IsoFlags,
+}
+
+/// The flags that only matter for a program that uses isolates (`host:iso`).
+#[derive(Default)]
+pub struct IsoFlags {
+    /// `--sched det|par|par:N`.
+    pub sched: Option<String>,
+    /// `--replay LOG`.
+    pub replay: Option<PathBuf>,
+    /// `--choice-log FILE`.
+    pub choice_log: Option<PathBuf>,
 }
 
 /// The operator's `--allow-proc`, `--allow-net` and `--allow-listen` grants and their knobs.
@@ -78,6 +92,7 @@ pub(crate) fn explain(reason: &str) -> &'static str {
         "limits_refused" => "the program asks for more resources than this run allows (see the message above)",
         "out_of_fuel" => "the program used up its instruction budget (an endless loop? raise it with --fuel)",
         "stack_overflow" => "the call stack is too deep (endless recursion?)",
+        "time_limit" => "the program hit a time limit (the line above names which one)",
         "memory_bounds" => "a memory access was out of range",
         _ => "the runtime stopped the program",
     }
@@ -97,13 +112,13 @@ fn valid_package_name(n: &str) -> bool {
 }
 
 /// Output sink for `run`: a closed pipe ends quietly (exit 0, like `cat | head`), any other write error is exit 2.
-enum Sink {
+pub(crate) enum Sink {
     Ok,
     Closed,
     Failed(String),
 }
 
-fn emit(to_err: bool, line: &str) -> Sink {
+pub(crate) fn emit(to_err: bool, line: &str) -> Sink {
     use std::io::Write;
     let r = if to_err { writeln!(std::io::stderr().lock(), "{line}") } else { writeln!(std::io::stdout().lock(), "{line}") };
     match r {
@@ -114,7 +129,7 @@ fn emit(to_err: bool, line: &str) -> Sink {
 }
 
 /// The `host:fs` provider, a one-line description of the grants and the warnings about them.
-type FsGrant = (std::sync::Arc<dyn oxiscript_runtime::CapabilityProvider>, String, Vec<String>);
+type FsGrant = (std::sync::Arc<dyn oxiscript_runtime::CapabilityProvider>, String, Vec<String>, std::sync::Arc<oxiscript_runtime::caps::asyncop::OpGauge>);
 
 /// The `host:fs` provider for the operator's `--allow-fs` grants, a one-line description of them
 /// and the warnings about them (a read-only grant inside a read-write one).
@@ -127,7 +142,8 @@ fn fs_provider(specs: &[String], max_file_mib: u64) -> Result<FsGrant, String> {
     let p = oxiscript_hostio::FsProvider::new(&grants?, max_file_mib)?;
     let what = p.describe().join(", ");
     let warnings = p.warnings().to_vec();
-    Ok((std::sync::Arc::new(p), what, warnings))
+    let gauge = p.gauge();
+    Ok((std::sync::Arc::new(p), what, warnings, gauge))
 }
 
 #[cfg(not(unix))]
@@ -137,7 +153,7 @@ fn fs_provider(_specs: &[String], _max_file_mib: u64) -> Result<FsGrant, String>
 
 /// A provider for one granted capability, the one-line description of it for the start notice, and
 /// its warnings.
-type Granted = (std::sync::Arc<dyn oxiscript_runtime::CapabilityProvider>, String, Vec<String>);
+type Granted = (std::sync::Arc<dyn oxiscript_runtime::CapabilityProvider>, String, Vec<String>, std::sync::Arc<oxiscript_runtime::caps::asyncop::OpGauge>);
 
 /// `host:proc` for the operator's `--allow-proc` programs. A program inside a read-write
 /// `--allow-fs` grant could be rewritten by the program that is allowed to run it: that is warned.
@@ -162,7 +178,8 @@ fn proc_provider(io: &IoGrants, fs_specs: &[String]) -> Result<Granted, String> 
         }
     }
     let what = p.describe().join(", ");
-    Ok((std::sync::Arc::new(p), what, warnings))
+    let gauge = p.gauge();
+    Ok((std::sync::Arc::new(p), what, warnings, gauge))
 }
 
 #[cfg(not(unix))]
@@ -176,7 +193,8 @@ fn net_provider(io: &IoGrants) -> Result<Granted, String> {
     let p = oxiscript_hostio::NetProvider::new(&io.allow_net, &io.allow_listen)?;
     let what = p.describe().join(", ");
     let warnings = p.warnings().to_vec();
-    Ok((std::sync::Arc::new(p), what, warnings))
+    let gauge = p.gauge();
+    Ok((std::sync::Arc::new(p), what, warnings, gauge))
 }
 
 #[cfg(not(unix))]
@@ -215,18 +233,19 @@ pub fn run(a: &Args) -> i32 {
             errln!("{}", report::render_human(d, &|f| sources.get(f).cloned(), false));
         }
     }
+    let unsafe_allow = crate::rust_bridge::effective_unsafe_allow(&prj.manifest.as_ref().map_or_default(|m| m.allow_unsafe_link.clone()));
     let mut linked: std::collections::BTreeSet<String> = checked.files.iter().filter_map(|f| f.display.strip_prefix("rust:").map(str::to_string)).collect();
     if checked.checked.has_inline_rust() {
         linked.insert("inline".to_string());
     }
-    for l in crate::rustnotice::lines_with_locals(&linked, &checked.local_crates) {
+    for l in crate::rustnotice::lines_with_locals(&linked, &checked.local_crates, &unsafe_allow) {
         project::note(l);
     }
     if diags.iter().any(|d| d.severity == "error" || d.severity == "internal") {
         errln!("oxi {cmd}: not {}: the program has errors", if a.build { "built" } else { "run" });
         return EXIT_FINDINGS;
     }
-    let custom_runtime = match project::build_custom_runtime_for_run(&checked, &prj.opts, true) {
+    let custom_runtime = match project::build_custom_runtime_for_run(&checked, &prj.opts, true, &unsafe_allow) {
         Ok((cr, _)) => cr,
         Err((r_diags, rs_sources)) => {
             for (k, v) in rs_sources {
@@ -309,6 +328,11 @@ pub fn run(a: &Args) -> i32 {
         errln!("error: --time-limit must be at least 1 second");
         return EXIT_FATAL;
     }
+    if a.wall_limit == Some(0) {
+        errln!("error: --wall-limit must be at least 1 second");
+        return EXIT_FATAL;
+    }
+    cfg.wall_total_micros = a.wall_limit.map(|s| s.min(31_536_000).saturating_mul(1_000_000));
     cfg.wall_micros = a.time_limit.map(|s| s.min(86_400).saturating_mul(1_000_000));
     // The wall clock is needed whenever unlimited fuel could be granted (the timer is what stops a
     // runaway loop); plain `oxi run` runs without the runtime's timer, so fuel alone decides where a
@@ -319,12 +343,18 @@ pub fn run(a: &Args) -> i32 {
     // Native-only capabilities (stage 8.IO). The clock is always there (a program that reads it is not
     // reproducible: documented); the file system only for directories the operator names.
     cfg.extra_providers.push(std::sync::Arc::new(oxiscript_hostio::ClockProvider::new()));
+    let timer_provider = std::sync::Arc::new(oxiscript_runtime::caps::timer::TimerProvider::real_clock());
+    cfg.timer_control = Some(timer_provider.control());
+    cfg.extra_providers.push(timer_provider);
     if !a.allow_fs.is_empty() {
         match fs_provider(&a.allow_fs, a.fs_max_file_mib) {
-            Ok((p, what, warnings)) => {
+            Ok((p, what, warnings, gauge)) => {
                 project::note(format!("host:fs granted: {}", sanitize_terminal(&what)));
                 for w in &warnings {
                     errln!("warning: {}", sanitize_terminal(w));
+                }
+                if let Some(ctrl) = &cfg.timer_control {
+                    ctrl.watch(gauge);
                 }
                 cfg.extra_providers.push(p);
             }
@@ -336,10 +366,13 @@ pub fn run(a: &Args) -> i32 {
     }
     if !a.io.allow_proc.is_empty() || !a.io.proc_env.is_empty() {
         match proc_provider(&a.io, &a.allow_fs) {
-            Ok((p, what, warnings)) => {
+            Ok((p, what, warnings, gauge)) => {
                 project::note(format!("host:proc granted: {}", sanitize_terminal(&what)));
                 for w in &warnings {
                     errln!("warning: {}", sanitize_terminal(w));
+                }
+                if let Some(ctrl) = &cfg.timer_control {
+                    ctrl.watch(gauge);
                 }
                 cfg.extra_providers.push(p);
             }
@@ -351,10 +384,13 @@ pub fn run(a: &Args) -> i32 {
     }
     if !a.io.allow_net.is_empty() || !a.io.allow_listen.is_empty() {
         match net_provider(&a.io) {
-            Ok((p, what, warnings)) => {
+            Ok((p, what, warnings, gauge)) => {
                 project::note(format!("host:net granted: {}", sanitize_terminal(&what)));
                 for w in &warnings {
                     errln!("warning: {}", sanitize_terminal(w));
+                }
+                if let Some(ctrl) = &cfg.timer_control {
+                    ctrl.watch(gauge);
                 }
                 cfg.extra_providers.push(p);
             }
@@ -364,7 +400,60 @@ pub fn run(a: &Args) -> i32 {
             }
         }
     }
+    // Capsules (stage 8.Capsule): only those `oxi.toml` declares; each is its own sandbox with its own limits.
+    if let Some(m) = &prj.manifest {
+        if let Some(bad) = crate::capsulecmd::undeclared(m).into_iter().next() {
+            errln!("error[{}]: {}", &bad[..9], sanitize_terminal(&bad[11..]));
+            return EXIT_FATAL;
+        }
+        if !m.capsules.is_empty() {
+            let Some(root) = project::find_root(&entry) else {
+                errln!("error: capsules need a project directory with oxi.toml");
+                return EXIT_FATAL;
+            };
+            match crate::capsulecmd::providers(&root, m) {
+                Ok(ps) => {
+                    for (p, d) in ps.into_iter().zip(&m.capsules) {
+                        project::note(format!("capsule `{}` loaded (fuel {}, memory {} MiB)", d.name, d.fuel.map_or_else(|| "default".to_string(), |f| f.to_string()), d.memory_mib.map_or_else(|| "default".to_string(), |f| f.to_string())));
+                        cfg.extra_providers.push(p);
+                    }
+                }
+                Err(e) => {
+                    errln!("error[{}]: {}", &e[..9], sanitize_terminal(&e[11..]));
+                    return EXIT_FATAL;
+                }
+            }
+        }
+    }
     cfg.on_notice = Some(std::sync::Arc::new(|line: &str| errln!("{}", sanitize_terminal(line))));
+    // A program that uses isolates runs as a network (stage 8.4); `host:iso` is granted here and only here.
+    let needs = oxiscript_runtime::iso::manifest_needs(&wasm);
+    if crate::isorun::uses_isolates(&needs) {
+        let sched = match a.iso.sched.as_deref().map_or(Ok(crate::isorun::Sched::Det), crate::isorun::parse_sched) {
+            Ok(s) => s,
+            Err(e) => {
+                errln!("error: {e}");
+                return EXIT_FATAL;
+            }
+        };
+        let na = crate::isorun::NetArgs {
+            sched,
+            replay: a.iso.replay.clone(),
+            choice_log_out: a.iso.choice_log.clone(),
+            save_on_failure: Some(PathBuf::from("oxi-choice.log")),
+            choice_log: prj.manifest.as_ref().and_then(|m| m.choice_log),
+            time_limit_secs: a.time_limit.unwrap_or(60),
+            wall_limit_secs: a.wall_limit,
+            verbose: a.verbose,
+            needs,
+            connection: prj.manifest.as_ref().and_then(|m| m.connection),
+        };
+        return crate::isorun::run(&wasm, &cfg, &na);
+    }
+    if a.iso.sched.is_some() || a.iso.replay.is_some() || a.iso.choice_log.is_some() {
+        errln!("error: --sched, --replay and --choice-log are for programs that use isolates (`host:iso`); this program does not import it");
+        return EXIT_FATAL;
+    }
     let (report, canvas) = run_wasm_cfg_canvas(&wasm, &cfg, a.frames, DEFAULT_CANVAS);
 
     if let Some(out) = &a.canvas_out {
@@ -408,8 +497,12 @@ pub fn run(a: &Args) -> i32 {
             let _ = emit(true, &format!("error[{}]: {}", s.code, sanitize_terminal(&s.detail)));
             EXIT_FATAL
         }
+        Some(s) if s.reason == "rejected" && s.code == "OXS-E0434" => {
+            let _ = emit(true, &format!("error[{}]: {} (split the function: a function's frame is every local it declares plus its deepest operand stack)", s.code, sanitize_terminal(&s.detail)));
+            EXIT_FATAL
+        }
         Some(s) if s.reason == "rejected" => {
-            let _ = emit(true, &format!("error: {} (`oxi run` provides host:log@1, host:state@1, host:canvas@1 and host:clock@1, and host:fs@1, host:proc@1 and host:net@1 only with `--allow-fs=DIR`, `--allow-proc=PROGRAM` and `--allow-net=HOST:PORT` / `--allow-listen=IP:PORT`; use `oxi build` for other interfaces)", sanitize_terminal(&s.detail)));
+            let _ = emit(true, &format!("error: {} (`oxi run` provides host:log@1, host:state@1, host:canvas@1, host:clock@1 and host:timer@1, and host:fs@1, host:proc@1 and host:net@1 only with `--allow-fs=DIR`, `--allow-proc=PROGRAM` and `--allow-net=HOST:PORT` / `--allow-listen=IP:PORT`; use `oxi build` for other interfaces)", sanitize_terminal(&s.detail)));
             EXIT_FATAL
         }
         Some(s) if s.reason == "limits_refused" => {
@@ -421,7 +514,7 @@ pub fn run(a: &Args) -> i32 {
             if a.verbose {
                 let _ = emit(true, &format!("oxi run: fuel used: {}", report.fuel_used));
             }
-            if s.reason == "host_error" || s.reason == "limit" {
+            if s.reason == "host_error" || s.reason == "limit" || s.reason == "time_limit" {
                 let _ = emit(true, &format!("oxi run: {}", sanitize_terminal(&s.detail)));
             }
             let _ = emit(true, &format!("oxi run: stopped: {} [{}]", explain(s.reason), s.code));

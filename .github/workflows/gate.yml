@@ -86,7 +86,7 @@ jobs:
           - "targets-web"
           - "clippy"
           - "unified"
-          - "release-full-fuzz|lower-diff-campaign|parser-roundtrip-oracle"
+          - "release-full-fuzz|lower-diff-campaign|parser-roundtrip-oracle|parser-roundtrip-full|fixit-sweep-oracle"
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:

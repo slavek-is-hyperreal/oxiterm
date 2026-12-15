@@ -2,9 +2,10 @@
 //! guest is `no_std`), so it carries its own copies of the layout constants.
 //! This test is the tie: any drift from `layout.rs` / `trap.rs` fails here.
 
+use oxiscript_abi::exports;
 use oxiscript_abi::layout::{self as l, Colour, TypeKind};
 use oxiscript_abi::trap::TrapKind;
-use oxiscript_rc::rt;
+use oxiscript_rc::{rt, sched};
 
 #[test]
 fn constants_match_the_abi_crate() {
@@ -37,6 +38,8 @@ fn constants_match_the_abi_crate() {
     assert_eq!(rt::T_NULL, TrapKind::NullDeref.code());
     assert_eq!(rt::T_OOM, TrapKind::OutOfMemory.code());
     assert_eq!(rt::T_BAD_UTF8, TrapKind::BadUtf8.code());
+    assert_eq!(sched::MAX_TASKS, exports::MAX_ASYNC_TASKS as usize);
+    assert_eq!(sched::MAX_POLLS_PER_TURN, exports::MAX_POLLS_PER_TURN);
 }
 
 #[test]

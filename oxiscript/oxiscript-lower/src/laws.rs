@@ -130,6 +130,7 @@ pub fn compile_laws_program(
             hosts: interfaces.to_vec(),
             rust: opts.rust.clone(),
             inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
+            isolates: opts.isolates.clone(),
         },
     );
     if !ck.ok() {

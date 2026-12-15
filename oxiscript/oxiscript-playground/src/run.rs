@@ -69,6 +69,7 @@ pub type NoticeFn = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 /// How a host runs a module (stage 8.Lim). `RunConfig::new` is the playground: no clock, the
 /// budget `fuel` is also the maximum a program may request, unlimited fuel is never allowed.
 #[derive(Clone)]
+#[allow(clippy::struct_excessive_bools)] // independent operator switches, set one by one
 pub struct RunConfig {
     /// Fuel per guest call, and the maximum a program may ask for.
     pub fuel: u64,
@@ -85,6 +86,10 @@ pub struct RunConfig {
     pub max_memory_mib: Option<u32>,
     /// Wall-clock cap of one guest call in microseconds when fuel is unlimited (`None`: 60 s).
     pub wall_micros: Option<u64>,
+    /// Hard bound on the TOTAL wall time of the timer/operation loop in microseconds, waiting
+    /// included (`oxi run --wall-limit`; `None`: off). Unlike `wall_micros` (running time only)
+    /// this one counts every moment, so it is what stops a server that waits forever (D-63).
+    pub wall_total_micros: Option<u64>,
     /// Called with each ready-to-print limits notice before the program starts (`oxi run` prints it).
     pub on_notice: Option<NoticeFn>,
     /// Extra capabilities a NATIVE embedder grants (stage 8.IO: `oxi run` puts `host:clock@1` and
@@ -92,6 +97,12 @@ pub struct RunConfig {
     /// playground (empty list, and no way to fill it from a page) and `OxiUI` page scripts (their own
     /// host, not this one) can never have these.
     pub extra_providers: Vec<Arc<dyn CapabilityProvider>>,
+    /// Real-clock `host:timer@1` control for `oxi run` (`None` in the playground).
+    pub timer_control: Option<oxiscript_runtime::caps::timer::TimerControl>,
+    /// Run the scheduler of an `async` program after `main` when there is no `timer_control` (the playground has no
+    /// timers; `run_json` sets it for a program that uses `async`). Off: nothing ticks, a task that did not finish
+    /// in the first scheduler turn of `main` never runs.
+    pub drain_scheduler: bool,
     /// Maximum `.wasm` size in bytes (`None` = no limit). `RunConfig::new` defaults to the
     /// playground's 8 MiB ceiling (`Some(DEFAULT_MAX_MODULE_BYTES)`) or whatever
     /// [`crate::configure_max_module_bytes`] set; `oxi run` defaults to `None`.
@@ -111,8 +122,11 @@ impl RunConfig {
             mode: PolicyMode::Refuse,
             max_memory_mib: None,
             wall_micros: None,
+            wall_total_micros: None,
             on_notice: None,
             extra_providers: Vec::new(),
+            timer_control: None,
+            drain_scheduler: false,
             max_module_bytes: crate::default_max_module_bytes(),
             module_limit_hint: Some(
                 "rejected by the OxiScript playground; raise or disable via `RunConfig::max_module_bytes` or `configure_max_module_bytes`".to_string(),
@@ -164,15 +178,15 @@ pub fn run_wasm_on(wasm: &[u8], fuel: u64, max_target: Target) -> RunReport {
 
 /// Canvas size of a playground or `oxi run` program (`host:canvas@1`).
 pub const DEFAULT_CANVAS: (u32, u32) = oxiscript_canvas::DEFAULT_SIZE;
+/// Most scheduler turns the playground runs after `main` (each turn polls at most 64 tasks).
+const MAX_SCHEDULER_TURNS: u32 = 100_000;
 /// Most frames one `oxi run --frames` may ask for.
 pub const MAX_RUN_FRAMES: u32 = 100_000;
 
 type Notices = Arc<std::sync::Mutex<Vec<String>>>;
 
-/// The host for one run under `cfg`: the policy for resource requests (`oxi.manifest` `limits`,
-/// stage 8.Lim) is built from it, `host:log` and `host:state` are registered. A program without a
-/// request runs exactly as before.
-fn make_host(cfg: &RunConfig) -> (Host, Arc<LogSink>, Notices) {
+/// The limits and host options of a run under `cfg`, with the list its limits notices are collected in.
+fn host_parts(cfg: &RunConfig) -> (Limits, HostOptions, Notices) {
     // A finite budget at or above the largest request (2^50) is unlimited in practice: it gets the
     // same treatment as `unlimited` (clock, forced wall cap, start-up notice), whoever set it.
     let huge = cfg.fuel >= oxiscript_abi::limits::MAX_REQUEST_FUEL;
@@ -211,17 +225,60 @@ fn make_host(cfg: &RunConfig) -> (Host, Arc<LogSink>, Notices) {
             notices.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(line);
         })
     };
-    let host = Host::with_options(
-        limits,
-        HostOptions {
-            no_clock: !(cfg.use_clock || huge),
-            max_target: cfg.max_target,
-            limits_policy: Some(policy),
-            notice_sink: Some(sink),
-            module_limit_hint: cfg.module_limit_hint.clone(),
-            ..HostOptions::default()
-        },
-    );
+    let options = HostOptions {
+        no_clock: !(cfg.use_clock || huge),
+        max_target: cfg.max_target,
+        limits_policy: Some(policy),
+        notice_sink: Some(sink),
+        module_limit_hint: cfg.module_limit_hint.clone(),
+        ..HostOptions::default()
+    };
+    (limits, options, notices)
+}
+
+/// `host:log` and `host:state` for a run (one sink, one in-memory store), as providers.
+fn builtin_providers() -> (Arc<LogSink>, Arc<dyn CapabilityProvider>, Arc<dyn CapabilityProvider>) {
+    let sink = LogSink::new(MAX_LINES);
+    let log_limits = LogLimits { max_line: MAX_LINE_BYTES + 4, max_lines_per_turn: MAX_LINES, max_bytes_per_turn: MAX_OUTPUT_BYTES };
+    let store = StateStore::new(StateLimits::default());
+    let log: Arc<dyn CapabilityProvider> = Arc::new(LogProvider::new(Arc::clone(&sink), log_limits));
+    let state: Arc<dyn CapabilityProvider> = Arc::new(StateProvider::new(store));
+    (sink, log, state)
+}
+
+/// What a NATIVE embedder needs to run a network of isolates (stage 8.4) with the limits, policy and
+/// capabilities of `cfg`: the same limits and host options as a single run, the shared log sink, and
+/// the providers `oxi run` would register for the root (`host:log`, `host:state`, then `cfg.extra_providers`),
+/// plus `log` alone for isolates that only print. Not used by the playground or page scripts: nothing
+/// here grants `host:iso`; the embedder does that, per isolate, in its own network configuration.
+pub struct NetworkParts {
+    pub limits: Limits,
+    pub options: HostOptions,
+    pub sink: Arc<LogSink>,
+    pub notices: Arc<std::sync::Mutex<Vec<String>>>,
+    pub root_providers: Vec<Arc<dyn CapabilityProvider>>,
+    pub log_provider: Arc<dyn CapabilityProvider>,
+}
+
+pub fn network_parts(cfg: &RunConfig) -> NetworkParts {
+    let (limits, options, notices) = host_parts(cfg);
+    let (sink, log, state) = builtin_providers();
+    let mut root_providers = vec![Arc::clone(&log), state];
+    root_providers.extend(cfg.extra_providers.iter().cloned());
+    NetworkParts { limits, options, sink, notices, root_providers, log_provider: log }
+}
+
+/// The retained log lines of a sink, long lines marked as cut (what a [`RunReport`] shows).
+pub fn report_lines(sink: &LogSink) -> (Vec<Line>, u64) {
+    (sink.lines().into_iter().map(|l| Line { level: l.level, msg: mark_cut(l.msg) }).collect(), sink.dropped())
+}
+
+/// The host for one run under `cfg`: the policy for resource requests (`oxi.manifest` `limits`,
+/// stage 8.Lim) is built from it, `host:log` and `host:state` are registered. A program without a
+/// request runs exactly as before.
+fn make_host(cfg: &RunConfig) -> (Host, Arc<LogSink>, Notices) {
+    let (limits, options, notices) = host_parts(cfg);
+    let host = Host::with_options(limits, options);
     let sink = LogSink::new(MAX_LINES);
     let log_limits = LogLimits { max_line: MAX_LINE_BYTES + 4, max_lines_per_turn: MAX_LINES, max_bytes_per_turn: MAX_OUTPUT_BYTES };
     let store = StateStore::new(StateLimits::default());
@@ -247,6 +304,8 @@ pub fn run_wasm_canvas(wasm: &[u8], fuel: u64, max_target: Target, frames: u32, 
 
 /// [`run_wasm_canvas`] under a full [`RunConfig`] (limits policy, notices).
 pub fn run_wasm_cfg_canvas(wasm: &[u8], cfg: &RunConfig, frames: u32, size: (u32, u32)) -> (RunReport, CanvasHandle) {
+    // the total wall bound starts before `main` runs (`--wall-limit`, D-63)
+    let wall_deadline = cfg.wall_total_micros.map(|u| std::time::Instant::now() + std::time::Duration::from_micros(u.max(1)));
     let (w, h) = oxiscript_canvas::clamp_size(size.0, size.1);
     let canvas = CanvasHandle::new(w, h).expect("clamped size is valid");
     let mut sess = match CanvasSession::start_cfg(wasm, cfg, canvas.clone()) {
@@ -258,7 +317,51 @@ pub fn run_wasm_cfg_canvas(wasm: &[u8], cfg: &RunConfig, frames: u32, size: (u32
             break;
         }
     }
+    if let Some(ctrl) = &cfg.timer_control {
+        let wall_cap_ms = cfg.wall_micros.map_or(60_000, |u| (u / 1000).max(1));
+        let run_budget = std::time::Duration::from_millis(wall_cap_ms);
+        let wall_secs = cfg.wall_total_micros.map(|u| u.div_ceil(1_000_000));
+        sess.drive_timers(ctrl, run_budget, wall_deadline.map(|d| (d, wall_secs.unwrap_or(0))));
+    }
     (sess.finish(), canvas)
+}
+
+/// Guest fuel (pump and tick together) up to which a loop turn that delivered and released nothing is
+/// "idle": an empty tick enters the guest for a few instructions, that is still waiting.
+const IDLE_TURN_FUEL: u64 = 100_000;
+/// Short turns are free up to this fraction (1/N) of the elapsed time (BA-W-04; the same number as
+/// `oxiscript_runtime::iso::IDLE_SHARE_DIV`).
+const IDLE_SHARE_DIV: u32 = 10;
+
+/// The run-time account of the timer / operation loop (D-63, "waiting is not running"): a turn that did
+/// nothing but wait (no delivery, no release, no due timer, almost no fuel) is charged to `waited` WHOLE,
+/// sleep and bookkeeping together, so a server parked for ever never uses up the run-time budget.
+struct RunClock {
+    started: std::time::Instant,
+    waited: std::time::Duration,
+    idle_run: std::time::Duration,
+    budget: std::time::Duration,
+}
+
+impl RunClock {
+    fn new(budget: std::time::Duration) -> RunClock {
+        RunClock { started: std::time::Instant::now(), waited: std::time::Duration::ZERO, idle_run: std::time::Duration::ZERO, budget }
+    }
+    fn idle_turn(&mut self, turn: std::time::Duration) {
+        self.waited += turn;
+    }
+    /// The running part of a short turn (already in `waited` with the whole turn): free up to a tenth of the
+    /// elapsed time, running above it (BA-W-04, the rule of the isolate network: `IDLE_SHARE_DIV`).
+    fn short_run(&mut self, running: std::time::Duration) {
+        self.idle_run += running;
+    }
+    fn exhausted_at(&self, elapsed: std::time::Duration) -> bool {
+        let excess = self.idle_run.saturating_sub(elapsed / IDLE_SHARE_DIV);
+        elapsed.saturating_sub(self.waited) + excess >= self.budget
+    }
+    fn exhausted(&self) -> bool {
+        self.exhausted_at(self.started.elapsed())
+    }
 }
 
 /// A running program with a canvas: `main` has run, frames are delivered one `step` at a time.
@@ -287,7 +390,13 @@ impl CanvasSession {
         match host.instantiate(wasm, Grants::all()) {
             Ok(rt) => {
                 let used = rt.last_fuel_used();
-                Ok(CanvasSession { rt: Some(rt), canvas, sink, notices, reported: 0, fuel_used: used, stop: None })
+                let mut sess = CanvasSession { rt: Some(rt), canvas, sink, notices, reported: 0, fuel_used: used, stop: None };
+                // an `async` program leaves tasks behind `main` (one scheduler turn runs at most 64 polls): without
+                // a timer loop (`run_wasm_cfg_canvas` drives one when `timer_control` is set) run them here
+                if cfg.drain_scheduler && cfg.timer_control.is_none() {
+                    sess.drain_scheduler(cfg.fuel);
+                }
+                Ok(sess)
             }
             Err(e) => {
                 let used = match &e {
@@ -298,6 +407,43 @@ impl CanvasSession {
                 Err(Box::new(report))
             }
         }
+    }
+
+    /// Run the scheduler of an `async` program until no task is ready (`oxi_tick` returns the next deadline: `0`
+    /// while a task is ready at time 0, `-1` when nothing is left; the playground has no timers). A program whose
+    /// tasks never end is stopped by the fuel budget: the ticks together may use `fuel` more instructions.
+    fn drain_scheduler(&mut self, fuel: u64) {
+        let Some(rt) = self.rt.as_mut() else { return };
+        let mut spent: u64 = 0;
+        for _ in 0..MAX_SCHEDULER_TURNS {
+            match rt.tick(0) {
+                Ok(next) => {
+                    let used = rt.last_fuel_used();
+                    self.fuel_used = self.fuel_used.saturating_add(used);
+                    spent = spent.saturating_add(used);
+                    if next != 0 {
+                        return;
+                    }
+                    if spent > fuel {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let used = match &e {
+                        Error::Trap(t) => t.fuel_used,
+                        _ => 0,
+                    };
+                    self.fuel_used = self.fuel_used.saturating_add(used);
+                    self.stop = Some(classify(&e));
+                    return;
+                }
+            }
+        }
+        self.stop = Some(StopReason {
+            reason: "out_of_fuel",
+            code: "OXS-E0420".into(),
+            detail: format!("the program's tasks were still running after {spent} more instructions (the budget of one run is {fuel}); an `async` program that never finishes is stopped here"),
+        });
     }
 
     /// Fuel used so far (`main` and every frame).
@@ -358,6 +504,113 @@ impl CanvasSession {
             let _ = rt.deinit();
         }
         report_of(&self.sink, &self.notices, self.fuel_used, self.stop.take())
+    }
+
+    /// Pumps timers and awaitable operations until none is left. D-63, "waiting is not running":
+    /// `run_budget` (the `--time-limit`, default 60 s) is used up only by the time spent running guest
+    /// code and the host loop, never by the sleeps in which the loop waits for a timer or an external
+    /// operation (accept, recv, proc run, sleep), so a server parked in `accept_async` is not killed.
+    /// `wall_limit` (deadline and its seconds, `--wall-limit`, off by default) is the separate hard bound on total time.
+    fn drive_timers(&mut self, ctrl: &oxiscript_runtime::caps::timer::TimerControl, run_budget: std::time::Duration, wall_limit: Option<(std::time::Instant, u64)>) {
+        let wall_deadline = wall_limit.map(|(d, _)| d);
+        let wall_secs = wall_limit.map_or(0, |(_, s)| s);
+        let run_secs = run_budget.as_secs().max(1);
+        let mut clock = RunClock::new(run_budget);
+        while self.stop.is_none() {
+            let turn_start = std::time::Instant::now();
+            if wall_deadline.is_some_and(|d| turn_start >= d) {
+                self.stop = Some(StopReason {
+                    reason: "time_limit",
+                    code: "OXS-E0443".into(),
+                    detail: format!("wall limit {wall_secs} s (--wall-limit) reached: the total time since the start, waiting included"),
+                });
+                break;
+            }
+            if clock.exhausted() {
+                self.stop = Some(StopReason {
+                    reason: "time_limit",
+                    code: "OXS-E0443".into(),
+                    detail: format!("run-time limit {run_secs} s (--time-limit) reached: time spent running, waiting for a timer or an operation is not counted"),
+                });
+                break;
+            }
+            let Some(rt) = self.rt.as_mut() else { break };
+            match rt.pump() {
+                Ok(st) => {
+                    let mut turn_fuel = rt.last_fuel_used();
+                    self.fuel_used = self.fuel_used.saturating_add(turn_fuel);
+                    let now = ctrl.now_ms();
+                    match rt.tick(i64::try_from(now).unwrap_or(i64::MAX)) {
+                        Ok(next_tick) => {
+                            turn_fuel = turn_fuel.saturating_add(rt.last_fuel_used());
+                            self.fuel_used = self.fuel_used.saturating_add(rt.last_fuel_used());
+                            let tick_ready_now = next_tick >= 0 && (next_tick as u64) <= now;
+                            if st.released > 0 || st.delivered > 0 || tick_ready_now || ctrl.has_due() {
+                                continue;
+                            }
+                            let timer_next = ctrl.next_deadline_ms();
+                            let tick_next = if next_tick >= 0 { Some(next_tick as u64) } else { None };
+                            let next_ms = match (timer_next, tick_next) {
+                                (Some(a), Some(b)) => Some(a.min(b)),
+                                (Some(a), None) => Some(a),
+                                (None, Some(b)) => Some(b),
+                                (None, None) => None,
+                            };
+                            match next_ms {
+                                None => break,
+                                Some(target_ms) => {
+                                    // a virtual clock (tests, replay) jumps to the deadline instead of waiting for it
+                                    if ctrl.advance_virtual_to(target_ms) {
+                                        continue;
+                                    }
+                                    let now_inst = std::time::Instant::now();
+                                    if wall_deadline.is_some_and(|d| now_inst >= d) {
+                                        self.stop = Some(StopReason {
+                                            reason: "time_limit",
+                                            code: "OXS-E0443".into(),
+                                            detail: format!("wall limit {wall_secs} s (--wall-limit) reached while waiting for a timer or an operation"),
+                                        });
+                                        break;
+                                    }
+                                    let wait_ms = target_ms.saturating_sub(ctrl.now_ms());
+                                    let mut dur = std::time::Duration::from_millis(wait_ms.min(50));
+                                    if let Some(d) = wall_deadline {
+                                        dur = dur.min(d.saturating_duration_since(now_inst));
+                                    }
+                                    let slept_from = std::time::Instant::now();
+                                    if !dur.is_zero() {
+                                        std::thread::sleep(dur);
+                                    }
+                                    if turn_fuel <= IDLE_TURN_FUEL {
+                                        let total = turn_start.elapsed();
+                                        clock.idle_turn(total);
+                                        clock.short_run(total.saturating_sub(slept_from.elapsed()));
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            let used = match &e {
+                                Error::Trap(t) => t.fuel_used,
+                                _ => 0,
+                            };
+                            self.fuel_used = self.fuel_used.saturating_add(used);
+                            self.stop = Some(classify(&e));
+                            break;
+                        }
+                    }
+                }
+                Err(e) => {
+                    let used = match &e {
+                        Error::Trap(t) => t.fuel_used,
+                        _ => 0,
+                    };
+                    self.fuel_used = self.fuel_used.saturating_add(used);
+                    self.stop = Some(classify(&e));
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -447,7 +700,9 @@ pub fn run_json(src: &str, fuel: u64) -> String {
         Ok(w) => w,
         Err(j) => return j,
     };
-    let r = run_wasm(&wasm, fuel);
+    let mut cfg = RunConfig::new(fuel, PLAYGROUND_TARGET);
+    cfg.drain_scheduler = oxiscript_syntax::uses_async(&oxiscript_syntax::parse_module(src).0);
+    let r = run_wasm_cfg(&wasm, &cfg);
     // A module without `export function main` compiles and "runs", but nothing is called: say so
     // instead of reporting an empty, successful run, and list what the module exports.
     let (has_main, exported) = exports_of(src);
@@ -546,4 +801,43 @@ pub fn canvas_pixels() -> Vec<u8> {
 /// Ends the session (the page also kills the worker).
 pub fn canvas_stop() {
     SESSION.with(|s| *s.borrow_mut() = None);
+}
+
+#[cfg(test)]
+mod run_clock_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn idle_turns_never_use_up_the_run_budget_but_busy_time_does() {
+        let mut c = RunClock::new(Duration::from_secs(60));
+        // an hour of idle turns (sleep plus bookkeeping, charged whole) is not running
+        for _ in 0..36_000 {
+            c.idle_turn(Duration::from_millis(100));
+        }
+        assert!(!c.exhausted_at(Duration::from_secs(3600)));
+        // 61 s of work on top of the waiting is running
+        assert!(c.exhausted_at(Duration::from_secs(3600 + 61)));
+        assert!(!c.exhausted_at(Duration::from_secs(3600 + 59)));
+    }
+
+    /// BA-W-04: short turns are free only up to a tenth of the elapsed time; their running part above that share
+    /// uses up the budget, however the turns are split.
+    #[test]
+    fn short_turns_above_a_tenth_of_the_time_are_running() {
+        let mut c = RunClock::new(Duration::from_secs(1));
+        // 10 000 turns of 0.9 ms running + 0.1 ms sleep: 10 s elapsed, 9 s of it running in short turns
+        for _ in 0..10_000 {
+            c.idle_turn(Duration::from_millis(1));
+            c.short_run(Duration::from_micros(900));
+        }
+        assert!(c.exhausted_at(Duration::from_secs(10)), "8 s above the free share must use up a 1 s budget");
+        // a polling server: 0.05 ms of running per 50 ms wait, an hour long, stays far below the share
+        let mut c = RunClock::new(Duration::from_secs(1));
+        for _ in 0..72_000 {
+            c.idle_turn(Duration::from_micros(50_050));
+            c.short_run(Duration::from_micros(50));
+        }
+        assert!(!c.exhausted_at(Duration::from_millis(3_603_600)));
+    }
 }

@@ -16,7 +16,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-pub use crate::manifest::{note, notes, parse_manifest, Manifest, MANIFEST};
+pub use crate::manifest::{note, notes, parse_manifest, CapsuleDecl, Manifest, MANIFEST};
 
 /// Source files larger than this are refused (a clean diagnostic, never an allocation failure).
 pub const MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
@@ -141,7 +141,7 @@ pub fn find_root(file: &Path) -> Option<PathBuf> {
 /// Built-in host interfaces.
 pub fn builtin_hosts() -> Vec<Interface> {
     let mut v = Vec::new();
-    for src in [idl::EXAMPLE_LOG_IDL, idl::EXAMPLE_STATE_IDL, idl::UI_IDL, idl::STORAGE_IDL, idl::HTTP_IDL, idl::CANVAS_IDL, idl::CLOCK_IDL, idl::FS_IDL, idl::PROC_IDL, idl::NET_IDL] {
+    for src in [idl::EXAMPLE_LOG_IDL, idl::EXAMPLE_STATE_IDL, idl::UI_IDL, idl::STORAGE_IDL, idl::HTTP_IDL, idl::CANVAS_IDL, idl::CLOCK_IDL, idl::FS_IDL, idl::PROC_IDL, idl::NET_IDL, idl::TIMER_IDL, idl::TX_IDL, idl::RX_IDL, idl::ISO_IDL] {
         v.extend(idl::parse(src).expect("built-in IDL is valid"));
     }
     v
@@ -424,10 +424,19 @@ pub fn build_custom_runtime_for_run(
     run: &Run,
     opts: &CheckOptions,
     build_wasm: bool,
+    allow_unsafe: &[String],
 ) -> crate::rust_bridge::CustomBuildResult {
     let inline_fns = crate::rust_bridge::extract_inline_rust_fns_from_run(run);
     if run.local_crates.is_empty() && inline_fns.is_empty() {
         return Ok((None, HashMap::new()));
+    }
+    // 8.Capsule policy (BA-8N3-06): a local crate with `unsafe` links into the module only by explicit choice
+    let refusals = crate::rust_bridge::unsafe_link_refusals(&run.local_crates, allow_unsafe, &run.files[0].display);
+    if !refusals.is_empty() {
+        return Err((refusals, HashMap::new()));
+    }
+    for w in crate::rust_bridge::unsafe_link_warnings(&run.local_crates, allow_unsafe) {
+        note(w);
     }
     let allowed = oxiscript_check::rust_crates_allowed(&run.files[0].src, &opts.rust);
     let bundled: Vec<String> = allowed
@@ -449,6 +458,24 @@ pub fn build_custom_runtime_for_run(
     )
 }
 
+/// The compile options of `oxi build` / `oxi run`; `oxi check` uses the same ones for its frame check, so the two agree.
+fn build_options(
+    opts: &CheckOptions,
+    target: oxiscript_abi::target::Target,
+    limits: Option<oxiscript_abi::limits::LimitsRequest>,
+    custom_runtime: Option<oxiscript_wasm::CustomRuntime>,
+) -> oxiscript_lower::Options {
+    oxiscript_lower::Options {
+        target,
+        rust: opts.rust.clone(),
+        inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
+        isolates: opts.isolates.clone(),
+        custom_runtime,
+        limits,
+        ..oxiscript_lower::Options::default()
+    }
+}
+
 /// Check, lower and compile one entry file with an optional pre-built [`oxiscript_wasm::CustomRuntime`],
 /// returning both the Wasm module bytes and non-blocking compiler/linker notes (such as `OXS-W0432`).
 pub fn compile_entry_with_runtime_diagnostics(
@@ -459,27 +486,34 @@ pub fn compile_entry_with_runtime_diagnostics(
     custom_runtime: Option<oxiscript_wasm::CustomRuntime>,
 ) -> Result<(Vec<u8>, Vec<oxiscript_lower::Diagnostic>), oxiscript_lower::Diagnostics> {
     let (mut loader, name) = entry_loader(entry);
-    oxiscript_lower::compile_program(
-        &name,
-        &entry.src,
-        &mut loader,
-        &opts.hosts,
-        &oxiscript_lower::Options {
-            target,
-            rust: opts.rust.clone(),
-            inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
-            custom_runtime,
-            limits,
-            ..oxiscript_lower::Options::default()
-        },
-    )
-    .map(|o| (o.wasm, o.notes))
+    oxiscript_lower::compile_program(&name, &entry.src, &mut loader, &opts.hosts, &build_options(opts, target, limits, custom_runtime))
+        .map(|o| (o.wasm, o.notes))
+}
+
+/// The code-generation refusals that `oxi check` reports (`OXS-E0434`, the frame cap) for an entry the front end accepted:
+/// the same pipeline and options as `oxi build` on the already checked program (no second front end), with only
+/// the frame cap kept (the other build refusals stay with `oxi build`). `run.checked` must have no errors.
+///
+/// Not run for a program that needs a custom Rust runtime (`oxi build` compiles that crate first; check only type-checks it).
+pub fn frame_refusals(
+    run: &mut Run,
+    opts: &CheckOptions,
+    target: oxiscript_abi::target::Target,
+    limits: Option<oxiscript_abi::limits::LimitsRequest>,
+) -> Vec<oxiscript_lower::Diagnostic> {
+    let src = run.files[0].src.clone();
+    let mut o = build_options(opts, target, limits, None);
+    o.validate_output = false;
+    match oxiscript_lower::compile_checked(&mut run.checked, &src, &opts.hosts, &o) {
+        Ok(_) => Vec::new(),
+        Err(ds) => ds.0.into_iter().filter(|d| d.code == oxiscript_wasm::E_FRAME).collect(),
+    }
 }
 
 /// Check, lower and compile all testable `law` declarations of one entry file to a Wasm test module.
-pub fn compile_laws_entry(entry: &Entry<'_>, opts: &CheckOptions, target: oxiscript_abi::target::Target) -> Result<oxiscript_lower::LawsCompiled, oxiscript_lower::Diagnostics> {
+pub fn compile_laws_entry(entry: &Entry<'_>, opts: &CheckOptions, target: oxiscript_abi::target::Target, allow_unsafe: &[String]) -> Result<oxiscript_lower::LawsCompiled, oxiscript_lower::Diagnostics> {
     let run = check_entry(entry, opts);
-    let custom_runtime = build_custom_runtime_for_run(&run, opts, true)
+    let custom_runtime = build_custom_runtime_for_run(&run, opts, true, allow_unsafe)
         .map(|(cr, _)| cr)
         .map_err(|(diags, _)| {
             oxiscript_lower::Diagnostics(
@@ -503,6 +537,7 @@ pub fn compile_laws_entry(entry: &Entry<'_>, opts: &CheckOptions, target: oxiscr
             target,
             rust: opts.rust.clone(),
             inline_rust_unavailable_reason: opts.inline_rust_unavailable_reason.clone(),
+            isolates: opts.isolates.clone(),
             custom_runtime,
             ..oxiscript_lower::Options::default()
         },

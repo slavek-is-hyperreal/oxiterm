@@ -1032,6 +1032,8 @@ pub(crate) fn merge(
                             || custom_exports.iter().any(|s| *s == name)))
             } else {
                 name == "oxi_str_from_f32"
+                    || oxiscript_ir::rt::is_sched_import(name)
+                    || name == "oxi_sched_deinit"
                     || exports::EXPORTS
                         .iter()
                         .any(|e| e.name == name && e.provider == Provider::Runtime && e.kind == AbiKind::Func)

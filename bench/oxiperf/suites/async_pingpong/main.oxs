@@ -1,0 +1,75 @@
+// OxiPerf async_pingpong (async group, own): two tasks take turns through a one-slot mailbox, the server-like
+// request/response pattern. The language has no in-instance channel yet (channels belong to isolates and need a
+// network executor), so the mailbox is a class and a waiting task yields (scope + spawn + await) until the slot is
+// its own. n round trips: ping posts a request, pong answers, ping folds the answer into a hash. Strictly alternating,
+// so the checksum does not depend on the schedule.
+
+let total: u32 = 0u32;
+
+class Mailbox {
+  turn: i32 = 0;
+  value: u32 = 0u32;
+  closed: bool = false;
+}
+
+// `depth` is always 0: the recursive await keeps this a real async function (an `async` body without `await` is OXS-W0800).
+async function nop(depth: i32): void {
+  if (depth > 0) {
+    await nop(depth - 1);
+  }
+}
+
+async function pause(): void {
+  await scope(async (s: Scope): void => {
+    const t = s.spawn(nop(0));
+    await t;
+  });
+}
+
+async function ping(m: Mailbox, n: i32): u32 {
+  let h: u32 = 1u32;
+  for (let i = 0; i < n; i++) {
+    m.value = (h *% 31u32) +% (i as u32);
+    m.turn = 1;
+    while (m.turn !== 0) {
+      await pause();
+    }
+    h = (h *% 31u32) +% m.value;
+  }
+  m.closed = true;
+  m.turn = 1;
+  return h;
+}
+
+async function pong(m: Mailbox): i32 {
+  let served = 0;
+  while (true) {
+    while (m.turn !== 1) {
+      await pause();
+    }
+    if (m.closed) {
+      return served;
+    }
+    m.value = (m.value *% 2654435761u32) +% 12345u32;
+    served = served + 1;
+    m.turn = 0;
+  }
+}
+
+@host export async function run(n: i32): void {
+  const m = new Mailbox();
+  const r = await scope(async (s: Scope): u32 => {
+    const a = s.spawn(ping(m, n));
+    const b = s.spawn(pong(m));
+    const h = await a;
+    const served = await b;
+    return h +% (served as u32);
+  });
+  total = r;
+}
+
+@host export function result(): u32 {
+  return total;
+}
+
+export function main(): void {}

@@ -1,0 +1,16 @@
+// OxiPerf calibration kernel: data-dependent branches (Collatz-style steps).
+@host export function run(n: i32): u32 {
+  let steps: u32 = 0u32;
+  for (let i = 1; i <= n; i++) {
+    let x: i64 = (i as i64) + 27;
+    while (x !== 1) {
+      if (x % 2 === 0) {
+        x = x / 2;
+      } else {
+        x = x * 3 + 1;
+      }
+      steps = steps + 1u32;
+    }
+  }
+  return steps;
+}

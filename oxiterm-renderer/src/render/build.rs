@@ -71,7 +71,7 @@ pub(crate) fn build_display_list(
     layout: &LayoutResult,
     colors: &ResolvedColors,
     fonts: &ResolvedFonts,
-    start: (i32, i32),
+    start: (f32, f32),
     offset: (u16, u16),
     mode: RenderMode,
     static_draggable: bool,
@@ -104,8 +104,8 @@ pub(crate) fn build_display_list(
 }
 
 /// The clip a node is painted under, in screen units (the same origin as the node's own rect).
-fn abs_clip(c: &crate::layout::types::Rect, start: (i32, i32), mode: RenderMode) -> RectF {
-    let (x, y) = (start.0 as f32 + c.x, start.1 as f32 + c.y);
+fn abs_clip(c: &crate::layout::types::Rect, start: (f32, f32), mode: RenderMode) -> RectF {
+    let (x, y) = (start.0 + c.x, start.1 + c.y);
     match mode {
         RenderMode::Tui => RectF::new(x.round(), y.round(), c.width.round().max(0.0), c.height.round().max(0.0)),
         RenderMode::Gui => RectF::new(x, y, c.width.max(0.0), c.height.max(0.0)),
@@ -174,7 +174,7 @@ const BAR_TRACK: AnsiColor = AnsiColor::Color256(236);
 const BAR_THUMB: AnsiColor = AnsiColor::Color256(245);
 
 /// The track and the thumb of one box's scrollbar, in its gutter column.
-fn emit_scrollbar(list: &mut DisplayList, b: &crate::layout::types::ScrollBoxInfo, start: (i32, i32), mode: RenderMode) {
+fn emit_scrollbar(list: &mut DisplayList, b: &crate::layout::types::ScrollBoxInfo, start: (f32, f32), mode: RenderMode) {
     let track = abs_clip(&b.bar, start, mode);
     if track.w <= 0.0 || track.h <= 0.0 {
         return;
@@ -201,7 +201,7 @@ fn walk(
     colors: &ResolvedColors,
     fonts: &ResolvedFonts,
     node_id: NodeId,
-    start: (i32, i32),
+    start: (f32, f32),
     offset: (u16, u16),
     mode: RenderMode,
     static_draggable: bool,
@@ -222,7 +222,7 @@ fn emit_node(
     layout: &LayoutResult,
     fonts: &ResolvedFonts,
     node_id: NodeId,
-    start: (i32, i32),
+    start: (f32, f32),
     offset: (u16, u16),
     mode: RenderMode,
     static_draggable: bool,
@@ -232,19 +232,19 @@ fn emit_node(
     let Some(node) = doc.arena.get(node_id) else { return };
     let rect = layout.nodes.get(&node_id).copied().unwrap_or_default();
     let fixed = node.style.position == Position::Fixed && !(static_draggable && node.attrs.draggable.unwrap_or(false));
-    let (origin_x, origin_y) = if fixed { (offset.0 as i32, offset.1 as i32) } else { start };
+    let (origin_x, origin_y) = if fixed { (f32::from(offset.0), f32::from(offset.1)) } else { start };
     // TUI: layout rects snap to whole cells with the shared rule. GUI: fractional as laid out.
     let (abs_x, abs_y, rw, rh) = match mode {
         // The position is signed: content scrolled up inside a box lies above its origin.
         RenderMode::Tui => (
-            (origin_x + rect.x.round().clamp(-1.0e6, 1.0e6) as i32) as f32,
-            (origin_y + rect.y.round().clamp(-1.0e6, 1.0e6) as i32) as f32,
+            (origin_x.round().clamp(-1.0e6, 1.0e6) as i32 + rect.x.round().clamp(-1.0e6, 1.0e6) as i32) as f32,
+            (origin_y.round().clamp(-1.0e6, 1.0e6) as i32 + rect.y.round().clamp(-1.0e6, 1.0e6) as i32) as f32,
             to_cells(rect.width) as f32,
             to_cells(rect.height) as f32,
         ),
         RenderMode::Gui => (
-            origin_x as f32 + rect.x,
-            origin_y as f32 + rect.y,
+            origin_x + rect.x,
+            origin_y + rect.y,
             rect.width.max(0.0),
             rect.height.max(0.0),
         ),
@@ -338,21 +338,18 @@ fn text_item(
 
             let words = line.split_whitespace();
             for word in words {
-                let word_w = word
-                    .chars()
-                    .map(|c| UnicodeWidthCache::get().width(c) as u16)
-                    .sum::<u16>();
+                let word_w = UnicodeWidthCache::get().str_width(word);
 
                 if !line_has_words {
                     current_line = word.to_string();
                     current_line_width = word_w;
                     line_has_words = true;
                 } else {
-                    let space_w = 1;
-                    if current_line_width + space_w + word_w <= inner_w {
+                    let joined = u32::from(current_line_width) + 1 + u32::from(word_w);
+                    if joined <= u32::from(inner_w) {
                         current_line.push(' ');
                         current_line.push_str(word);
-                        current_line_width += space_w + word_w;
+                        current_line_width = joined as u16; // <= the u16 width, checked above
                     } else {
                         result.push(current_line);
                         current_line = word.to_string();
@@ -372,17 +369,20 @@ fn text_item(
     };
 
     let mut glyphs = Vec::new();
-    let mut cy = 0;
+    // Positions in u32: a line wider than 65,535 columns or a text of more lines must not wrap a
+    // u16 back into the box and paint its tail over its head (REL08-02).
+    let (inner_w32, inner_h32) = (u32::from(inner_w), u32::from(inner_h));
+    let mut cy: u32 = 0;
     for line in lines_to_draw {
-        let mut cx = 0;
+        let mut cx: u32 = 0;
         for ch in line.chars() {
-            let char_w = UnicodeWidthCache::get().width(ch) as u16;
+            let char_w = u32::from(UnicodeWidthCache::get().width(ch));
             if char_w > 0 {
-                if char_w > 1 && cx + char_w > inner_w && char_w <= inner_w {
+                if char_w > 1 && cx + char_w > inner_w32 && char_w <= inner_w32 {
                     cx = 0;
                     cy += 1;
                 }
-                if cx < inner_w && cy < inner_h {
+                if cx < inner_w32 && cy < inner_h32 {
                     glyphs.push(Glyph { x: cx as f32, y: cy as f32, ch, advance: char_w as f32 });
                 }
                 cx += char_w;
@@ -613,7 +613,7 @@ mod tests {
         let layout = LayoutEngine::with_mode(mode).compute(&mut doc, 21, 0, None).unwrap();
         let colors = precompute_inherited_colors(&doc);
         let fonts = crate::font::resolve_fonts(&doc, mode);
-        build_display_list(&doc, &layout, &colors, &fonts, (0, 0), (0, 0), mode, false)
+        build_display_list(&doc, &layout, &colors, &fonts, (0.0, 0.0), (0, 0), mode, false)
     }
 
     #[test]

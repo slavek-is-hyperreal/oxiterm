@@ -574,6 +574,8 @@ impl<'a> Checker<'a> {
             ExprKind::Member { obj, name, optional } => self.member_expr(e, obj, name, *optional),
             ExprKind::Index { obj, index, optional } => self.index_expr(e, obj, index, *optional),
             ExprKind::Try(inner) => self.try_expr(e, inner),
+            ExprKind::Await(inner) => self.await_expr(e, inner),
+            ExprKind::Isolate(inner) => self.isolate_expr(e, inner),
             ExprKind::Cast { expr, ty } => self.cast_expr(e, expr, ty),
             ExprKind::Cond { .. } => self.cond_expr(e, exp),
             ExprKind::Arrow(a) => self.arrow(e, a, exp),
@@ -735,8 +737,13 @@ impl<'a> Checker<'a> {
             }
             Some(Binding::Local(l)) => self.use_local(e.id, l, id.span),
             Some(Binding::Def(d)) => self.value_of_def(e, d),
-            Some(Binding::BuiltinFn(_)) => {
-                self.err("OXS-E0115", id.span, &[("detail", "`range` can only be called: `range(a, b)`")]);
+            Some(Binding::BuiltinFn(b)) => {
+                let what = match b {
+                    Builtin::Scope => "`scope(async (s: Scope): R => { ... })`",
+                    Builtin::TryScope => "`tryScope(async (s: TryScope<E>): Result<T, E> => { ... })`",
+                    _ => "`range(a, b)`",
+                };
+                self.err("OXS-E0115", id.span, &[("detail", &format!("`{}` can only be called: {what}", id.name))]);
                 ERROR
             }
             Some(Binding::TParam(_) | Binding::Prim(_) | Binding::ArrayCtor) => {
@@ -2521,6 +2528,11 @@ impl<'a> Checker<'a> {
             ptys.push(t);
         }
         let declared_ret = a.ret.as_ref().map(|r| self.lower_type(r));
+        // an `async` arrow's body returns `R`; the expected function type says `Pending<R>`
+        let exp_fn = exp_fn.map(|(ps, r)| {
+            let r = if a.is_async { self.unwrap_pending(r).unwrap_or(ERROR) } else { r };
+            (ps, r)
+        });
         let exp_ret = match (&declared_ret, &exp_fn) {
             (Some(r), _) => Some(*r),
             (None, Some((_, r))) if *r != ERROR => Some(*r),
@@ -2542,6 +2554,11 @@ impl<'a> Checker<'a> {
         ctx.closure_recv = self.fnctx.last().map(|c| c.closure_recv.clone()).unwrap_or_default();
         ctx.any_recv = self.fnctx.last().map(|c| c.any_recv.clone()).unwrap_or_default();
         ctx.is_law = is_law;
+        ctx.await_forbidden = if is_law { Some("a law") } else { None };
+        ctx.is_async = a.is_async;
+        let (ins, kw) = self.arrow_async_spans(e, a);
+        ctx.async_ins = ins;
+        ctx.async_kw = kw;
         ctx.def = self.fnctx.last().and_then(|c| c.def);
         self.fnctx.push(ctx);
         // facts about names that are never assigned stay valid inside the closure
@@ -2608,6 +2625,9 @@ impl<'a> Checker<'a> {
         self.pop_scope();
         let ctx = self.fnctx.pop();
         self.flow = outer_flow;
+        if let Some(c) = &ctx {
+            self.warn_async_without_await(c, e.span);
+        }
         if let Some(c) = ctx {
             let mut caps = Vec::new();
             for l in &c.captures {
@@ -2616,6 +2636,7 @@ impl<'a> Checker<'a> {
             }
             self.mods[self.cm].out.closures.insert(e.id, ClosureInfo { captures: caps });
         }
+        let body_ret = if a.is_async && body_ret != ERROR { self.pending_of(body_ret) } else { body_ret };
         let ft = self.tys.func(&ptys, body_ret);
         // a block-bodied closure with an expected return of `void` may not return a value
         ft

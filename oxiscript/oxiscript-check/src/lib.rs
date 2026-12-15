@@ -79,10 +79,14 @@
     clippy::if_not_else,
     clippy::map_unwrap_or,
     clippy::only_used_in_recursion,
-    clippy::unused_self
+    clippy::unused_self,
+    clippy::elidable_lifetime_names,
+    clippy::single_match_else,
 )]
 
 mod builtins;
+mod affine;
+mod async_ck;
 mod calls;
 mod decl;
 mod exhaust;
@@ -124,6 +128,10 @@ function Err<T, E>(error: E): Result<T, E> { return { kind: \"err\", error }; }
 interface Hash { hash(): u64; }
 interface Eq<T> { equals(other: T): bool; }
 interface HashEq<T> extends Hash, Eq<T> {}
+class Pending<R> {}
+class Task<R> {}
+class Scope {}
+class TryScope<E> {}
 ";
 
 /// Options for a check.
@@ -136,6 +144,9 @@ pub struct CheckOptions {
     /// When set, inline `rust function` blocks are refused with this message (e.g. playground / browser course
     /// where `rustc` is unavailable).
     pub inline_rust_unavailable_reason: Option<String>,
+    /// Names from `oxi.toml` `[isolates] entries`: exported functions of the entry module that are isolate entries
+    /// exactly as if they carried `@isolate_entry` (stage 8.4, D-64).
+    pub isolates: Vec<String>,
 }
 
 /// The conscious opt-in for linked Rust crates (owner 2026-12-01, BA R2-02): a `rust:` import is refused
@@ -634,6 +645,19 @@ pub(crate) struct FnCtx {
     pub any_recv: Rc<HashSet<String>>,
     pub has_ret_value: bool,
     pub exported: bool,
+    /// Declared `async` (a function, method or arrow); `await` is only legal here (8.4 A2).
+    pub is_async: bool,
+    /// An `await` or `select` occurred directly in this body (for `OXS-W0800`).
+    pub has_await: bool,
+    /// Nesting depth of `defer` bodies being checked.
+    pub defer_depth: u32,
+    /// `await` is never allowed here, and why (`a law`, `a constructor`, `a module initialiser`, ...).
+    pub await_forbidden: Option<&'static str>,
+    /// `OXS-E0800` was already reported for this body.
+    pub await_reported: bool,
+    /// Where the `async` keyword would be inserted (`OXS-E0800`) and where it is (`OXS-W0800`).
+    pub async_ins: Option<Span>,
+    pub async_kw: Option<Span>,
     /// The function whose effects this body contributes to (closures share their enclosing function).
     pub def: Option<DefId>,
 }
@@ -656,6 +680,9 @@ pub(crate) struct Checker<'a> {
     pub host_idl: &'a [Interface],
     pub rust_policy: &'a RustPolicy,
     pub inline_rust_unavailable: Option<&'a str>,
+    pub manifest_isolates: &'a [String],
+    /// String literals given to `iso.entry("...")` (host:iso), checked against the isolate entries at the end.
+    pub entry_lits: Vec<(String, Span, usize)>,
     pub entry_main_attr: Vec<String>,
     pub instances: Vec<Instance>,
     pub inst_map: HashMap<Instance, u32>,
@@ -688,6 +715,10 @@ pub(crate) struct Checker<'a> {
     pub(crate) init_recs: HashMap<inst::GKey, InitRec>,
     pub memo: HashMap<NodeId, Ty>,
     pub effects: HashMap<DefId, EffectSummary>,
+    /// The prelude's async types, resolved on first use (`async_ck.rs`).
+    pub(crate) lang_cache: Option<AsyncLang>,
+    /// Counts expressions of type `Pending`/`Task` seen so far (the affine pass runs only when it moved).
+    pub(crate) affine_seen: u32,
 }
 
 #[derive(Default, Clone)]
@@ -738,6 +769,7 @@ impl Checked {
             prelude: None,
             sources: Vec::new(),
             order: Vec::new(),
+            async_lang: AsyncLang::default(),
         }
     }
 }
@@ -769,6 +801,8 @@ impl<'a> Checker<'a> {
             host_idl: &opts.hosts,
             rust_policy: &opts.rust,
             inline_rust_unavailable: opts.inline_rust_unavailable_reason.as_deref(),
+            manifest_isolates: &opts.isolates,
+            entry_lits: Vec::new(),
             entry_main_attr,
             instances: Vec::new(),
             inst_map: HashMap::new(),
@@ -797,6 +831,8 @@ impl<'a> Checker<'a> {
             init_recs: HashMap::new(),
             memo: HashMap::new(),
             effects: HashMap::new(),
+            lang_cache: None,
+            affine_seen: 0,
         };
         let mut ids = [ParamId(0); 3];
         for (k, nm) in ["U", "V", "W"].iter().enumerate() {
@@ -1019,6 +1055,9 @@ impl<'a> Checker<'a> {
             o.resize(i + 1, ty::ERROR);
         }
         o[i] = t;
+        if self.is_affine_ty(t) {
+            self.affine_seen += 1;
+        }
     }
 
     pub fn set_res(&mut self, id: NodeId, r: Res) {
@@ -1146,6 +1185,7 @@ impl<'a> Checker<'a> {
             self.cm = k;
             self.check_module_bodies(k);
         }
+        self.check_entry_literals();
         self.check_instantiation_cycles();
         self.check_init_order(order);
         self.compute_effects();
@@ -1183,6 +1223,12 @@ impl<'a> Checker<'a> {
     fn finish(mut self, mut diags: Vec<Diagnostic>) -> Checked {
         diags.append(&mut self.diags);
         let prelude = u32::try_from(self.prelude).ok();
+        let async_lang = AsyncLang {
+            pending: self.lang_def("Pending"),
+            task: self.lang_def("Task"),
+            scope: self.lang_def("Scope"),
+            try_scope: self.lang_def("TryScope"),
+        };
         for m in &mut self.mods {
             let locals = &m.out.locals;
             for c in m.out.closures.values_mut() {
@@ -1212,6 +1258,7 @@ impl<'a> Checker<'a> {
             prelude,
             sources: Vec::new(),
             order: Vec::new(),
+            async_lang,
         };
         if !had_errors {
             if let Some(what) = checked.poisoned_table() {

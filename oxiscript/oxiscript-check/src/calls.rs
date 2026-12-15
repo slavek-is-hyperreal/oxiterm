@@ -63,6 +63,42 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `iso.entry("name")` with a string literal: remembered, and checked against the isolate entries once every
+    /// function has been seen (`OXS-E0452`). A name that is computed is looked up at run time (status 22).
+    fn note_entry_literal(&mut self, res: Res, args: &'a [Expr]) {
+        let Res::HostFn { host, index } = res else { return };
+        let Some(h) = self.hosts.get(&host) else { return };
+        if h.module != "host:iso" || h.fns.get(index as usize).is_none_or(|f| f.0 != "entry") || args.len() != 1 {
+            return;
+        }
+        if let ExprKind::Lit(l) = &strip_paren(&args[0]).kind {
+            if let LitKind::Str(s) = &l.kind {
+                let item = (s.clone(), args[0].span, self.cm);
+                if !self.entry_lits.contains(&item) {
+                    self.entry_lits.push(item);
+                }
+            }
+        }
+    }
+
+    /// Every `iso.entry("name")` literal must name an isolate entry of the entry module (`OXS-E0452`). Runs after all
+    /// bodies are checked, so the result does not depend on the order of the modules.
+    pub(crate) fn check_entry_literals(&mut self) {
+        let lits = std::mem::take(&mut self.entry_lits);
+        for (n, span, module) in lits {
+            let found = self.mods[0].out.items.iter().any(|&d| {
+                let i = &self.defs[d.0 as usize].info;
+                i.kind == DefKind::Fn && i.name == n && self.is_isolate_entry_def(d)
+            });
+            if !found {
+                let keep = self.cm;
+                self.cm = module;
+                self.err("OXS-E0452", span, &[("name", &n)]);
+                self.cm = keep;
+            }
+        }
+    }
+
     pub(crate) fn private_ok(&self, owner: DefId) -> bool {
         self.fnctx.iter().any(|c| c.owner == Some(owner))
     }
@@ -234,6 +270,9 @@ impl<'a> Checker<'a> {
         let kind = self.tys.kind(base).clone();
         match kind {
             TyKind::Adt(d, args) => {
+                if let Some(out) = self.lang_member(d, &args, name) {
+                    return out;
+                }
                 let dk = self.kind_of(d);
                 match dk {
                     DefKind::Struct | DefKind::Class | DefKind::Variant { .. } => {
@@ -329,7 +368,7 @@ impl<'a> Checker<'a> {
                     }
                     DefKind::Host => {
                         let Some(h) = self.hosts.get(&d).cloned() else { return MemberOut::Err };
-                        if let Some(i) = h.fns.iter().position(|(n, _)| *n == name.name) {
+                        if let Some(i) = h.fns.iter().position(|(n, _)| *n == name.name).filter(|_| !h.hidden.contains(&name.name)) {
                             let TyKind::Fn(ps, r) = self.tys.kind(h.fns[i].1).clone() else { return MemberOut::Err };
                             let callee = Callee {
                                 tparams: vec![],
@@ -529,6 +568,7 @@ impl<'a> Checker<'a> {
             ExprKind::Member { obj, name, optional: mopt } => match self.resolve_member(c, obj, name, *mopt) {
                 MemberOut::Callable(cal, res) => {
                     self.set_res(c.id, res);
+                    self.note_entry_literal(res, args);
                     if cal.mutating {
                         recv_mutating = Some(obj);
                     }
@@ -551,6 +591,9 @@ impl<'a> Checker<'a> {
                 }
             },
             ExprKind::Ident(id) => match self.lookup(&id.name) {
+                Some(Binding::BuiltinFn(b @ (Builtin::Scope | Builtin::TryScope))) => {
+                    return self.scope_call(e, callee_e, args, b);
+                }
                 Some(Binding::BuiltinFn(Builtin::Range)) => {
                     self.set_res(c.id, Res::Builtin(Builtin::Range));
                     callee = Some(Callee {
@@ -621,6 +664,9 @@ impl<'a> Checker<'a> {
         if let Some(obj) = recv_mutating {
             self.note_write_through(obj);
             self.after_mutating_call(obj);
+        }
+        if let (Some(Builtin::TryScopeSpawn), ExprKind::Member { obj, .. }) = (cal.builtin, &c.kind) {
+            self.check_try_spawn(e, obj, &solved);
         }
         if let (Some(b), ExprKind::Member { obj, .. }) = (cal.builtin, &c.kind) {
             if matches!(b, Builtin::NumWrapping | Builtin::NumSaturating | Builtin::Downcast) {
@@ -1039,6 +1085,14 @@ impl<'a> Checker<'a> {
             }
             return ERROR;
         };
+        if self.lang_kind(cty).is_some() {
+            let n = self.def_name(d).to_string();
+            self.err("OXS-E0119", ty.span, &[("detail", &format!("`{n}` cannot be created with `new`: a `Pending` comes from calling an `async` function, a `Task` from `s.spawn(...)`, a `Scope` from `scope(...)`"))]);
+            for a in args {
+                self.expr(a, None);
+            }
+            return ERROR;
+        }
         match self.kind_of(d) {
             DefKind::Class => {}
             DefKind::Struct | DefKind::Variant { .. } => {

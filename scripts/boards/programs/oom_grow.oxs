@@ -1,0 +1,12 @@
+// Runtime memory growth past the 2 MiB @limits(memory: 2) ceiling (must trap guest=out_of_memory).
+import { Log } from "host:log";
+
+@limits(memory: 2)
+export function main(log: Log): void {
+  log.write(2, "before grow");
+  let s = "0123456789abcdef";
+  for (let i = 0; i < 20; i++) {
+    s = `${s}${s}`;
+  }
+  log.write(2, `grew ${s.byteLength}`);
+}

@@ -61,4 +61,31 @@ interface Net "host:net" @1 {
     fn write(conn: Conn, data: bytes, timeout_ms: i32) -> result<void>;
     fn close(conn: Conn) -> result<void>;
     fn close_listener(listener: Listener) -> result<void>;
+
+    // Moving a connection into a child isolate (stage 8.4 G3, D-64: one supervised isolate per connection).
+    // `detach` takes the connection out of this capability (the caller loses it: affine) and answers a
+    // ticket, a single-use unguessable number; the ticket is handed to `iso.start_conn_supervised`, and the
+    // child, which has a `host:net` capability that holds ONLY that connection (no connect and no listen
+    // grant, `connect_count` and `listen_count` are 0), takes it with `adopted`. A connection with a
+    // `recv_async` or `write_async` in flight is not detached (status 20); a bad handle is status 2. At most
+    // 64 tickets are parked per run (status 20). `discard` closes a ticket's connection (a refused start must
+    // not leak it); tickets of a capability that is gone are closed with it. `adopted` answers the moved
+    // connection's handle once (the second call and a capability that was not given one: status 2).
+    fn detach(conn: Conn) -> result<i32>;
+    fn discard(ticket: i32) -> result<void>;
+    fn adopted() -> result<Conn>;
+
+    // Awaitable forms (stage 8.4a step A4, same `@1`: additive). `await net.recv_async(c, 4096, 5000)?`
+    // calls `recv_begin`; the completion arrives between turns, never inside the begin call. They
+    // follow the rules of the blocking calls (same arguments, grants, limits, statuses, timeouts),
+    // plus: one operation at a time per connection and direction (`recv`, `write`) and per listener
+    // (`accept`) (status 20 otherwise); a blocking call on a connection with an operation of its
+    // kind in flight is status 20; `close` of a connection cancels its operations. The result of
+    // `recv_async` is the byte count, the bytes are read with `chunk` as for `recv`. Cancelling
+    // (`op_cancel`) stops the work: nothing more is read, accepted or written, and a connection an
+    // `accept_async`/`connect_async` had made is closed; bytes already written stay written.
+    async fn connect(index: i32, timeout_ms: i32) -> result<Conn>;
+    async fn accept(listener: Listener, timeout_ms: i32) -> result<Conn>;
+    async fn recv(conn: Conn, max: i32, timeout_ms: i32) -> result<i32>;
+    async fn write(conn: Conn, data: bytes, timeout_ms: i32) -> result<void>;
 }

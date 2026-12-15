@@ -103,7 +103,9 @@ impl Default for Limits {
             max_memory_pages: 256, // 16 MiB
             max_table_elements: 10_000,
             max_recursion_depth: 512,
-            max_stack_height: 256 * 1024,
+            // BA-2b2r2-08: bytes; 512 frames of the largest admitted frame (MAX_FRAME_VALUES values, 8 bytes each) with a factor 2
+            // for wasmi's own per-frame cells, so the depth counter is always reached before the value stack
+            max_stack_height: 2 * (oxiscript_abi::exports::MAX_RECURSION_DEPTH as usize) * (oxiscript_abi::exports::MAX_FRAME_VALUES as usize) * 8,
             max_instances: 16,
             max_host_payload: 64 * 1024,
             max_events_per_pump: 256,

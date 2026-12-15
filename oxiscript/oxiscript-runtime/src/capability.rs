@@ -81,6 +81,13 @@ pub trait Capability: Send {
         Vec::new()
     }
 
+    /// Checked by [`crate::Runtime::pump`] right before delivering an event.
+    /// Returning `false` drops the event without incrementing `dropped_events`
+    /// (used when an async operation is cancelled after queueing its completion).
+    fn is_event_valid(&mut self, _ev: &CallbackEvent) -> bool {
+        true
+    }
+
     /// At most `max` closure pointers whose registration the host dropped;
     /// the runtime calls `oxi_release` on each at a quiescent point (abi.md
     /// 5.3). The rest stay queued (queues must be bounded: see
@@ -88,6 +95,20 @@ pub trait Capability: Send {
     fn take_releases(&mut self, max: usize) -> Vec<u32> {
         let _ = max;
         Vec::new()
+    }
+
+    /// An operation of this capability is in flight and can complete from OUTSIDE the isolate network
+    /// (timer, socket, file, process, a host-held channel end). The network deadlock rule (AS-80) never
+    /// fires while any isolate reports this. Default `false`: a capability without asynchronous
+    /// operations has nothing pending.
+    fn has_external_pending(&self) -> bool {
+        false
+    }
+
+    /// An operation of this capability that only other isolates of the network can complete (channel
+    /// send/receive, an isolate's end) is in flight. Used to tell an idle isolate from a parked one.
+    fn has_network_pending(&self) -> bool {
+        false
     }
 
     /// Extra fuel the last `call` cost the host beyond the flat per-call and
@@ -109,6 +130,14 @@ pub trait CapabilityProvider: Send + Sync {
     /// `Runtime` was dropped): free whatever the provider keeps for it.
     fn release_namespace(&self, ns: &str) {
         let _ = ns;
+    }
+    /// A handle value moved into a child isolate (stage 8.4, D-64): `ticket` is what a call of this capability
+    /// parked for the move (`host:net` `detach`). Answers the provider the child gets for this interface, which
+    /// holds exactly the moved value and nothing else; `None` when this provider parked no such ticket. A
+    /// ticket is claimed at most once.
+    fn claim_moved(&self, ticket: i32) -> Option<std::sync::Arc<dyn CapabilityProvider>> {
+        let _ = ticket;
+        None
     }
 }
 

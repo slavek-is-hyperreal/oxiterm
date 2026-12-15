@@ -1,0 +1,15 @@
+// OxiPerf calibration kernel: call-heavy recursion (n is the number of fib(15) computations).
+function fib(k: i32): i32 {
+  if (k < 2) {
+    return k;
+  }
+  return fib(k - 1) + fib(k - 2);
+}
+
+@host export function run(n: i32): u32 {
+  let s: i32 = 0;
+  for (let i = 0; i < n; i++) {
+    s = s + fib(15);
+  }
+  return s as u32;
+}

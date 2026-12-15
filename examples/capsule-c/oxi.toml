@@ -1,0 +1,9 @@
+[package]
+name = "capsule-c"
+version = "0.1.0"
+needs = ["host:log@1", "host:capsule_calc@1"]
+
+# A capsule is a conscious opt-in, like [rust]: a core Wasm module compiled from C, its WIT interface,
+# its own limits, and the only capability it gets (a log). Everything else is out of its reach.
+[capsules]
+calc = { wasm = "./capsules/calc.wasm", wit = "./capsules/calc.wit", limits = { fuel = 200000, memory = 2, time_ms = 1000 }, needs = [] }
