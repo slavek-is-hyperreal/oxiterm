@@ -119,6 +119,12 @@ const ASYNC_NOW_MS: i64 = 1_000_000;
 
 const MAX_PUMP_TURNS: usize = 10_000_000;
 
+/// The limits every wasmi run of the harness uses. `oxinative bench` gives its housekeeping policy the same ones
+/// (`oxiscript_native_host::bench_limits`, D-63); a test below keeps the two equal.
+fn harness_limits(metered: bool) -> oxiscript_runtime::Limits {
+    oxiscript_runtime::Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: 8192, bench_no_fuel_metering: !metered, ..Default::default() }
+}
+
 impl Wasmi {
     pub fn new(wasm: Vec<u8>, n: i32) -> Wasmi {
         Wasmi::with_metering(wasm, n, true)
@@ -126,8 +132,7 @@ impl Wasmi {
 
     /// `metered = false`: the engine is built without fuel metering (D-50: the cost of metering).
     pub fn with_metering(wasm: Vec<u8>, n: i32, metered: bool) -> Wasmi {
-        let limits = oxiscript_runtime::Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: 8192, bench_no_fuel_metering: !metered, ..Default::default() };
-        Wasmi { host: oxiscript_runtime::Host::new(limits), wasm, n, rt: None, metered, fuel: 0 }
+        Wasmi { host: oxiscript_runtime::Host::new(harness_limits(metered)), wasm, n, rt: None, metered, fuel: 0 }
     }
 }
 
@@ -223,5 +228,15 @@ impl Runner for Wt {
         let (store, inst) = self.cur.as_mut()?;
         let mem = inst.get_memory(&mut *store, "memory")?;
         Some((0, mem.size(&*store)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The native bench path must not drift from the limits wasmi runs under (`--max-pages 8192` is what `driver.rs` passes).
+    #[test]
+    fn native_bench_housekeeping_limits_equal_the_wasmi_harness_limits() {
+        assert_eq!(format!("{:?}", oxiscript_native_host::bench_limits(8192)), format!("{:?}", super::harness_limits(true)));
+        assert_ne!(format!("{:?}", oxiscript_native_host::bench_limits(8192)), format!("{:?}", oxiscript_runtime::Limits::default()));
     }
 }

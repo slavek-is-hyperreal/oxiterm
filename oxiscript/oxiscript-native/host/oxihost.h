@@ -62,6 +62,7 @@ void oxih_t_fuel(const char* what, uint64_t used);
 #define OXI_HK_STAT 1
 #define OXI_HK_STEP 2
 void oxih_hk_init(uint32_t init_pages);
+void oxih_set_bench_limits(uint32_t max_pages);
 int oxih_hk_begin(uint32_t pages, int32_t* out_arg, uint64_t* out_fuel);
 int oxih_hk_step(int32_t ret, uint64_t fuel_used, uint32_t pages, int32_t* out_arg, uint64_t* out_fuel);
 void oxih_reset_internal_budget(uint64_t budget);

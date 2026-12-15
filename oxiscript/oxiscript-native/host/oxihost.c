@@ -877,6 +877,11 @@ static unsigned long peak_rss_kib(void) {
     return v;
 }
 
+/* the same guard as child.rs MAX_PUMP_TURNS */
+#define BENCH_MAX_PUMP_TURNS 10000000u
+/* oxi_tick returns this very value while a task is still ready (child.rs ASYNC_NOW_MS) */
+#define BENCH_ASYNC_NOW_MS 1000000
+
 static void* g_bench_inst = NULL;
 
 static int bench_prepare(void) {
@@ -884,7 +889,14 @@ static int bench_prepare(void) {
         oxi_glue_free(g_bench_inst);
         g_bench_inst = NULL;
     }
-    return make_instance(&g_bench_inst, (INT64_MAX / 4), 0, 0);
+    {
+        int rc = make_instance(&g_bench_inst, (INT64_MAX / 4), 0, 0);
+        /* the cycle-collector housekeeping of the async path below (untimed; the synchronous path never runs it) */
+        /* bench mode never runs oxih_resolve_limits: give the housekeeping policy the harness limits wasmi uses */
+        oxih_set_bench_limits(g_max_pages);
+        if (rc == 0) oxih_hk_init(oxi_glue_memory_pages(g_bench_inst));
+        return rc;
+    }
 }
 
 static int bench_call(const char* name, const OxiArg* arg, uint32_t* out, uint64_t* out_fuel) {
@@ -905,8 +917,66 @@ static int bench_call(const char* name, const OxiArg* arg, uint32_t* out, uint64
         oxih_t_print();
         return 1;
     }
+    if (c.rc == 0 && c.ty == OXI_VOID) {
+        /* An async workload (`@host export async function run(n): void` + `export function result(): u32`):
+         * the same timed region as child.rs `Wasmi::call`: `run`, then `oxi_tick(BENCH_ASYNC_NOW_MS)` until it
+         * returns something else (nothing ready; no timers exist), then `result()`. No host pump, no clock.
+         * Like wasmi's call_export and tick, every guest entry is followed by one housekeeping turn
+         * (run_housekeeping: the collector's stat call, a step only on memory growth or pressure).
+         * The harness grants the large per-call budget on every entry. Fuel is not reported for these. */
+        CallCtx r;
+        unsigned long turns;
+        int settled = 0;
+        if (oxi_fuel_enabled) {
+            fprintf(stderr, "oxinative: bench export `%s` is async; async workloads are not measured with fuel metering\n", name);
+            return 2;
+        }
+        if (run_housekeeping(g_bench_inst, 0)) {
+            report_trap(g_bench_inst);
+            oxih_t_print();
+            return 1;
+        }
+        for (turns = 0; turns < BENCH_MAX_PUMP_TURNS && !settled; turns++) {
+            TickCtx t;
+            t.inst = g_bench_inst;
+            t.now_ms = BENCH_ASYNC_NOW_MS;
+            t.next_tick = -1;
+            oxih_reset_budget(INT64_MAX / 4);
+            oxih_set_unlimited(0);
+            oxih_reset_depth();
+            if (run_guarded(do_tick, &t) || run_housekeeping(g_bench_inst, 0)) {
+                report_trap(g_bench_inst);
+                oxih_t_print();
+                return 1;
+            }
+            settled = t.next_tick != BENCH_ASYNC_NOW_MS;
+        }
+        if (!settled) {
+            fprintf(stderr, "oxinative: async bench export `%s`: the scheduler never settled\n", name);
+            return 2;
+        }
+        memset(&r, 0, sizeof r);
+        r.inst = g_bench_inst;
+        r.name = "result";
+        r.args = NULL;
+        r.nargs = 0;
+        if (bp) *bp = (INT64_MAX / 4);
+        if (dp) *dp = 0;
+        if (run_guarded(do_call, &r) || run_housekeeping(g_bench_inst, 0)) {
+            oxih_t_trap(g_kind, oxi_glue_trap_kind(g_bench_inst));
+            oxih_t_print();
+            return 1;
+        }
+        if (r.rc != 0 || r.ty != OXI_I32) {
+            fprintf(stderr, "oxinative: async bench export `%s` needs `result(): u32`\n", name);
+            return 2;
+        }
+        *out = (uint32_t)r.bits;
+        if (out_fuel) *out_fuel = 0;
+        return 0;
+    }
     if (c.rc != 0 || c.ty != OXI_I32) {
-        fprintf(stderr, "oxinative: bench export `%s` must be (i32) -> i32\n", name);
+        fprintf(stderr, "oxinative: bench export `%s` must be (i32) -> i32 or an async `run(i32): void` with `result(): u32`\n", name);
         return 2;
     }
     *out = (uint32_t)c.bits;

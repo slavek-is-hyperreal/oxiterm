@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### OxiScript
+- **OxiPerf async workloads on the native engines:** `oxinative bench` accepts an async export (`run(n): void` + `result(): u32`): it runs `run`, drives the native scheduler pump until nothing is ready, then calls `result()`, the same timed region as the wasmi harness (`run`, `oxi_tick` until settled, `result()`, each entry followed by one housekeeping turn under the same limits as wasmi, D-63). `async_chain`, `async_nest`, `async_spawn`, `async_pingpong`, `async_cancel` now run on `oxiscript-w2c2` and `oxiscript-w2c2-unchecked` (checksums agree with wasmi, Rust and Node); `oxiscript-w2c2-fuel` and Wasmtime stay honest skips. See `docs/stages/8.Bench/async-workloads.md`.
+
 ## OxiScript 0.0.8 — 2026-12-15 (owner release; 23,051 counted lines since 0.0.76; numbered 0.0.8 by the owner, see `docs/oxiscript/VERSIONING.md`)
 
 ### OxiScript
