@@ -3,8 +3,10 @@
 //!
 //! The oracle of S1 (PG-1) is byte equality of the final linked Wasm against the compiler before the slice.
 //! This test compiles an explicit corpus (the syntax corpus, the OxiPerf suites, the std modules, the programs in
-//! `tests/ir2/`) at opt 0 and opt 1, for the targets device, web and server, plain and metered, and writes one line
-//! per compilation: `name|opt|target|fuel <TAB> length:hash <TAB> roundtrip`.
+//! `tests/ir2/`) at opt 0 and opt 1, for the targets device, web and server, plain and metered, with and without
+//! local reuse (`reuse_locals`, the `|noreuse` rows: the reference of slice S2), and writes one line per compilation:
+//! `name|opt|target|fuel[|noreuse] <TAB> length:hash <TAB> roundtrip`. `OXI_IR2_DIFF_ONLY=<substring>` limits the corpus to
+//! the programs whose name contains it.
 //!
 //! * `OXI_IR2_DIFF_OUT=<file>`: write the manifest there, with the full matrix (otherwise a reduced matrix runs, opt 0 and 1 on the device target, and the test only checks that every module
 //!   round-trips through the text form, SG-8, and that nothing panics).
@@ -143,7 +145,11 @@ fn ir2_diff_corpus() {
     let mut out = String::new();
     let (mut n_prog, mut n_compiled, mut n_err, mut n_roundtrip_fail, mut n_caps, mut n_merged) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
     let mut failures = String::new();
+    let only = std::env::var("OXI_IR2_DIFF_ONLY").ok();
     for (name, src, lower_all) in corpus() {
+        if only.as_ref().is_some_and(|o| !name.contains(o.as_str())) {
+            continue;
+        }
         n_prog += 1;
         let ck = check_program("main", &src, &mut loader(), &CheckOptions { hosts: ifaces.clone(), ..CheckOptions::default() });
         if !ck.ok() {

@@ -26,6 +26,7 @@ pub const RT_MODULE: &str = "oxi:rt";
 pub(crate) const USER_GLOBAL_BASE: u32 = 9;
 
 pub(crate) struct Cx<'a> {
+    pub placement: crate::PlacementStats,
     pub m: &'a Module,
     pub opts: &'a CompileOptions,
     pub lay: Layout,
@@ -136,6 +137,7 @@ impl<'a> Cx<'a> {
             .iter()
             .any(|a| a.name == "profile" && a.args.first().map(String::as_str) == Some("safety"));
         let mut cx = Cx {
+            placement: crate::PlacementStats::default(),
             m,
             opts,
             lay,

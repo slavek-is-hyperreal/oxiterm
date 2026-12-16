@@ -1,7 +1,6 @@
 //! Lowering of one OxiIR function to a Wasm function body.
 
-use crate::body::{Body, Mem};
-use crate::cfg::{self, Cfg};
+use crate::body::{Act, Body, Mem};
 use crate::cx::Cx;
 use crate::helpers::{int_range, ty_code, HKey};
 use crate::modlayout::ty_key;
@@ -9,16 +8,17 @@ use crate::stubrt::G_TRAP;
 use crate::{Diagnostic, E_IRREDUCIBLE, E_LIMIT, E_UNSUPPORTED};
 use oxiscript_abi::layout;
 use oxiscript_abi::trap::TrapKind;
+use oxiscript_ir::layout::{self as irlayout, BrIfShape, Cfg, SwitchPlan};
+use oxiscript_ir::place::Place;
 use oxiscript_ir::{
     BinOp, CmpOp, Const, Func, Inst, Op, Ovf, Target, Terminator, Ty, UnOp, ValueId,
 };
-use std::collections::HashMap;
 use wasm_encoder::{BlockType, Function, Ieee32, Ieee64, ValType};
 
 /// Structuring recursion limit. A debug-build level costs ~2.4 KiB of Rust
 /// stack (measured), so 300 levels fit a 2 MiB test thread; release/wasm32
 /// frames are several times smaller.
-pub(crate) const MAX_DEPTH: u32 = 300;
+pub(crate) const MAX_DEPTH: u32 = irlayout::MAX_DEPTH;
 
 pub(crate) fn vt(t: &Ty) -> ValType {
     match t {
@@ -57,18 +57,17 @@ enum Frame {
     If,
 }
 
-enum Plan {
-    Table { min: i64, max: i64 },
-    Chain,
-}
 
 pub(crate) struct FnGen<'c, 'a> {
     pub(crate) cx: &'c mut Cx<'a>,
     f: &'a Func,
     pub(crate) b: Body,
     loc: Vec<u32>,
-    cfg: Cfg,
-    plans: HashMap<usize, Plan>,
+    cfg: &'c Cfg,
+    plans: &'c [Option<SwitchPlan>],
+    /// the blocks in the order their instructions were emitted (checked against `layout::order` in debug builds)
+    #[cfg(debug_assertions)]
+    emitted: Vec<oxiscript_ir::BlockId>,
     ctx: Vec<Frame>,
     depth: u32,
     no_tail: u32,
@@ -81,43 +80,114 @@ pub(crate) struct FnGen<'c, 'a> {
 type R<T = ()> = Result<T, Diagnostic>;
 
 pub(crate) fn gen_func<'a>(cx: &mut Cx<'a>, f: &'a Func) -> R<Function> {
-    let mut cfg = cfg::analyze(f).map_err(|label| {
+    let lay = irlayout::layout(f).map_err(|label| {
         Diagnostic::new(
             E_IRREDUCIBLE,
             format!("irreducible control flow (retreating edge into block `{label}` that does not dominate its source)"),
             Some(f.name.clone()),
         )
     })?;
-    let mut plans = HashMap::new();
-    for &bi in &cfg.rpo {
-        if let Terminator::Switch {
-            value,
-            cases,
-            default,
-        } = &f.blocks[bi].term
-        {
-            let wide = ibits(f.ty(*value)) == 64;
-            let no_args = default.args.is_empty() && cases.iter().all(|(_, t)| t.args.is_empty());
-            let plan = if !wide && no_args && cases.len() >= 3 {
-                let min = cases.iter().map(|c| c.0).min().unwrap_or(0);
-                let max = cases.iter().map(|c| c.0).max().unwrap_or(0);
-                let range = i128::from(max) - i128::from(min) + 1;
-                if range <= 1024 && range <= 4 * cases.len() as i128 {
-                    Plan::Table { min, max }
-                } else {
-                    Plan::Chain
-                }
-            } else {
-                Plan::Chain
-            };
-            if matches!(plan, Plan::Table { .. }) {
-                for t in cases.iter().map(|c| &c.1).chain(std::iter::once(default)) {
-                    cfg.forced[t.block.0 as usize] = true;
-                }
+    // First emission: every value in its own Wasm local, the shape v1 emitted.
+    let (mut body, loc) = emit(cx, f, &lay, None)?;
+    let (func, declared) = if cx.opts.opt >= 1 {
+        // The byte peephole of v1 on this body: the reference of this slice.
+        let (v1_code, st1, dec) = body.peephole_decide();
+        // Placement (stage 8.IR2 slice S2): decide, per value, what the peephole did to its local, and emit again from
+        // the placement. The result is used when the byte peephole, run on it for the code generator's own
+        // temporaries, ends at the very bytes v1 ended at; otherwise (and where the decisions cannot describe the
+        // rewrite) the first emission with the byte peephole does it all, as before.
+        let mut chosen = None;
+        // why the function took the v1 path (the recorder only): 1 the decisions do not describe the whole rewrite,
+        // 2 nothing to place, 3 a decision could not be carried out, 4 the bytes differ
+        let mut why = 0u8;
+        match dec {
+            None => {
+                cx.placement.declined += 1;
+                why = 1;
             }
-            plans.insert(bi, plan);
+            Some(dec) => match crate::place::place_wasm(f, &loc, &dec, body.ir_end()) {
+                Some(place) if !place.extra.is_empty() || place.place.iter().any(|p| *p != Place::Slot) => {
+                    let acts = crate::place::acts(&place, &loc);
+                    let (second, _) = emit(cx, f, &lay, Some(acts))?;
+                    if !second.consistent() || !second.same_locals(&body) {
+                        cx.placement.inconsistent += 1;
+                        why = 3;
+                        #[cfg(feature = "ir2-diff")]
+                        {
+                            crate::diffrec::dump(&f.name, "inc-v1", &v1_code);
+                            crate::diffrec::dump(&f.name, "inc-pass1", &body.code);
+                            crate::diffrec::why(&f.name, if second.consistent() { "locals differ" } else if second.why_broken.is_empty() { "skip never consumed" } else { second.why_broken });
+                            let mut d: Vec<_> = dec.dec.iter().collect();
+                            d.sort_by_key(|(k, _)| **k);
+                            crate::diffrec::why(&f.name, &format!("pending {:?} decisions {d:?}", second.pending()));
+                            crate::diffrec::dump(&f.name, "inc-pass2", &second.code);
+                        }
+                    } else {
+                        let (code2, st2) = second.peephole_temporaries();
+                        #[cfg(not(feature = "ir2-diff"))]
+                        let _ = &st2;
+                        // what the unrestricted byte peephole would still do to IR-value locals of this body
+                        #[cfg(feature = "ir2-diff")]
+                        let st2 = crate::peephole::Stats { ir: second.peephole().1.ir, ..st2 };
+                        if code2 == v1_code {
+                            cx.placement.placed += 1;
+                            #[cfg(feature = "ir2-diff")]
+                            crate::diffrec::peephole(&f.name, &st2, 0, st1.cap_hit);
+                            chosen = Some((second, code2));
+                        } else {
+                            cx.placement.mismatched += 1;
+                            why = 4;
+                            #[cfg(feature = "ir2-diff")]
+                            {
+                                crate::diffrec::mismatch(&f.name);
+                                crate::diffrec::dump(&f.name, "mm-v1", &v1_code);
+                                crate::diffrec::dump(&f.name, "mm-v2", &code2);
+                                crate::diffrec::dump(&f.name, "mm-pass1", &body.code);
+                                let mut d: Vec<_> = dec.dec.iter().collect();
+                                d.sort_by_key(|(k, _)| **k);
+                                crate::diffrec::why(&f.name, &format!("decisions {d:?}"));
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    cx.placement.declined += 1;
+                    why = 2;
+                }
+            },
         }
+        match chosen {
+            Some((second, code2)) => second.finish_code(code2, cx.opts.reuse_locals),
+            None => {
+                cx.placement.ir_rewrites_on_v1_path += u64::from(st1.ir);
+                #[cfg(feature = "ir2-diff")]
+                crate::diffrec::peephole(&f.name, &st1, why, st1.cap_hit);
+                #[cfg(not(feature = "ir2-diff"))]
+                let _ = why;
+                body.finish_code(v1_code, cx.opts.reuse_locals)
+            }
+        }
+    } else {
+        let code = std::mem::take(&mut body.code);
+        body.finish_code(code, cx.opts.reuse_locals)
+    };
+    if declared + f.params.len() > crate::LIMIT_LOCALS {
+        return Err(Diagnostic::new(
+            E_LIMIT,
+            format!(
+                "function needs {} Wasm locals; the limit is {}",
+                declared + f.params.len(),
+                crate::LIMIT_LOCALS
+            ),
+            Some(f.name.clone()),
+        ));
     }
+    Ok(func)
+}
+
+/// Emit the body of `f` with the given placements (`None`: every value a `Slot`). Returns the body, ready for
+/// `finish_opt`, and the local of every value.
+fn emit<'c, 'a>(cx: &'c mut Cx<'a>, f: &'a Func, lay: &'c irlayout::Layout, acts: Option<Vec<Act>>) -> R<(Body, Vec<u32>)> {
     let mut b = Body::new(f.params.len());
     let mut loc = vec![u32::MAX; f.values.len()];
     for (i, p) in f.params.iter().enumerate() {
@@ -131,13 +201,18 @@ pub(crate) fn gen_func<'a>(cx: &mut Cx<'a>, f: &'a Func) -> R<Function> {
         }
     }
     b.mark_ir_end();
+    if let Some(acts) = acts {
+        b.set_acts(acts);
+    }
     let mut g = FnGen {
         cx,
         f,
         b,
         loc,
-        cfg,
-        plans,
+        cfg: &lay.cfg,
+        plans: &lay.plans,
+        #[cfg(debug_assertions)]
+        emitted: Vec::new(),
         ctx: Vec::new(),
         depth: 0,
         no_tail: 0,
@@ -150,6 +225,10 @@ pub(crate) fn gen_func<'a>(cx: &mut Cx<'a>, f: &'a Func) -> R<Function> {
         d.func.get_or_insert_with(|| f.name.clone());
         d
     })?;
+    #[cfg(debug_assertions)]
+    if let Ok(want) = irlayout::order(f, lay) {
+        assert_eq!(g.emitted, want, "layout::order disagrees with the emitted block order in `{}`", f.name);
+    }
     g.b.s().unreachable();
     if g.b.code_len() > crate::LIMIT_BODY_BYTES {
         return Err(Diagnostic::new(
@@ -158,19 +237,7 @@ pub(crate) fn gen_func<'a>(cx: &mut Cx<'a>, f: &'a Func) -> R<Function> {
             Some(f.name.clone()),
         ));
     }
-    let (func, declared) = g.b.finish_opt(g.cx.opts.opt >= 1, g.cx.opts.reuse_locals, &f.name);
-    if declared + f.params.len() > crate::LIMIT_LOCALS {
-        return Err(Diagnostic::new(
-            E_LIMIT,
-            format!(
-                "function needs {} Wasm locals; the limit is {}",
-                declared + f.params.len(),
-                crate::LIMIT_LOCALS
-            ),
-            Some(f.name.clone()),
-        ));
-    }
-    Ok(func)
+    Ok((g.b, g.loc))
 }
 
 impl<'c, 'a> FnGen<'c, 'a> {
@@ -297,7 +364,7 @@ impl<'c, 'a> FnGen<'c, 'a> {
     }
 
     fn is_label(&self, from: usize, t: usize) -> bool {
-        self.cfg.num[t] <= self.cfg.num[from] || self.cfg.is_merge(t)
+        self.cfg.is_label(from, t)
     }
 
     fn label_of(&self, from: usize, t: usize) -> R<u32> {
@@ -368,13 +435,15 @@ impl<'c, 'a> FnGen<'c, 'a> {
 
     /// Is `z` plain straight-line code (so a linear chain can continue into it)?
     fn simple(&self, z: usize) -> bool {
-        !self.cfg.is_header[z] && !self.cfg.children[z].iter().any(|c| self.cfg.is_merge(*c))
+        self.cfg.simple(z)
     }
 
     fn node_body(&mut self, x: usize) -> R {
         let mut cur = x;
         loop {
             let f: &'a Func = self.f;
+            #[cfg(debug_assertions)]
+            self.emitted.push(oxiscript_ir::BlockId(cur as u32));
             for inst in &f.blocks[cur].insts {
                 self.inst(inst)?;
             }
@@ -466,44 +535,36 @@ impl<'c, 'a> FnGen<'c, 'a> {
     #[inline(never)]
     fn term_brif(&mut self, x: usize, cond: ValueId, then: &Target, els: &Target) -> R<Option<usize>> {
         let cond = &cond;
-
-                let (tb, eb) = (then.block.0 as usize, els.block.0 as usize);
-                let tl = self.is_label(x, tb) && then.args.is_empty();
-                let el = self.is_label(x, eb) && els.args.is_empty();
-                if tl {
-                    self.get(*cond);
-                    let d = self.label_of(x, tb)?;
-                    self.b.s().br_if(d);
-                    return self.branch(x, els);
-                }
-                if el {
-                    self.get(*cond);
-                    self.b.s().i32_eqz();
-                    let d = self.label_of(x, eb)?;
-                    self.b.s().br_if(d);
-                    return self.branch(x, then);
-                }
-                let size = |g: &Self, b: usize| {
-                    if g.is_label(x, b) {
-                        0
-                    } else {
-                        g.cfg.subtree[b]
-                    }
-                };
-                if size(self, tb) <= size(self, eb) {
-                    self.get(*cond);
-                    self.b.s().if_(BlockType::Empty);
-                    self.arm(x, then)?;
-                    self.b.s().end();
-                    self.branch(x, els)
-                } else {
-                    self.get(*cond);
-                    self.b.s().i32_eqz().if_(BlockType::Empty);
-                    self.arm(x, els)?;
-                    self.b.s().end();
-                    self.branch(x, then)
-                }
-            
+        let (tb, eb) = (then.block.0 as usize, els.block.0 as usize);
+        match irlayout::brif_shape(self.cfg, x, then, els) {
+            BrIfShape::BrIfThen => {
+                self.get(*cond);
+                let d = self.label_of(x, tb)?;
+                self.b.s().br_if(d);
+                self.branch(x, els)
+            }
+            BrIfShape::BrIfElse => {
+                self.get(*cond);
+                self.b.s().i32_eqz();
+                let d = self.label_of(x, eb)?;
+                self.b.s().br_if(d);
+                self.branch(x, then)
+            }
+            BrIfShape::IfThen => {
+                self.get(*cond);
+                self.b.s().if_(BlockType::Empty);
+                self.arm(x, then)?;
+                self.b.s().end();
+                self.branch(x, els)
+            }
+            BrIfShape::IfElse => {
+                self.get(*cond);
+                self.b.s().i32_eqz().if_(BlockType::Empty);
+                self.arm(x, els)?;
+                self.b.s().end();
+                self.branch(x, then)
+            }
+        }
     }
 
     #[inline(never)]
@@ -511,9 +572,8 @@ impl<'c, 'a> FnGen<'c, 'a> {
         let value = &value;
 
                 let wide = ibits(self.ty(*value)) == 64;
-                match self.plans.get(&x) {
-                    Some(Plan::Table { min, max }) => {
-                        let (min, max) = (*min, *max);
+                match self.plans[x] {
+                    Some(SwitchPlan::Table { min, max }) => {
                         self.get(*value);
                         if min != 0 {
                             self.b.i32c(min as i32);

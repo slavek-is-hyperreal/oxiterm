@@ -27,8 +27,10 @@
 pub mod async_rt;
 pub mod build;
 pub mod host;
+pub mod layout;
 pub mod opt;
 pub mod parse;
+pub mod place;
 pub mod print;
 pub mod rename;
 pub mod rt;

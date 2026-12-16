@@ -60,7 +60,6 @@
 
 pub mod cost;
 mod body;
-mod cfg;
 mod cx;
 pub mod erase;
 #[cfg(feature = "ir2-diff")]
@@ -74,6 +73,7 @@ mod localalloc;
 pub mod meter;
 mod modlayout;
 mod peephole;
+mod place;
 mod stubrt;
 mod target;
 mod wrap;
@@ -261,6 +261,26 @@ pub struct Stats {
     pub functions: usize,
     pub bytes: usize,
     pub static_end: u32,
+    pub placement: PlacementStats,
+}
+
+/// What the placement of values (`place_wasm`, stage 8.IR2 slice S2) did to the functions of one compilation at
+/// opt level 1: every function lands in exactly one of `placed`, `declined` (nothing to place), `inconsistent`,
+/// `mismatched`. A function that is not `placed` is emitted exactly as v1 emitted it, so the bytes never depend on
+/// whether a placement was possible.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlacementStats {
+    /// emitted from the placement; the byte peephole ended at the bytes v1 ended at
+    pub placed: u64,
+    /// nothing to place, or the peephole's decisions do not describe its whole rewrite: v1 path
+    pub declined: u64,
+    /// a decision could not be carried out while emitting: v1 path
+    pub inconsistent: u64,
+    /// emitted from the placement but the bytes differ from v1's: v1 path (the self-check of this slice)
+    pub mismatched: u64,
+    /// rewrites the byte peephole made on the locals of IR values in the functions that took the v1 path (in the
+    /// placed functions it does not touch them: `place_wasm` took those decisions)
+    pub ir_rewrites_on_v1_path: u64,
 }
 
 pub struct Output {
@@ -511,6 +531,7 @@ fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic
             *slot = Some(name.clone());
         }
     }
+    let placement = cx.placement;
     let raw_wasm = cx.assemble(static_end)?;
     let custom_export_names: Vec<&str> = opts
         .custom_runtime
@@ -541,6 +562,7 @@ fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic
             functions,
             bytes,
             static_end,
+            placement,
         },
     })
 }

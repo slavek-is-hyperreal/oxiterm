@@ -10,6 +10,7 @@
 use crate::{CompileOptions, Diagnostics, Output};
 use oxiscript_ir::{print_module, Module};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::io::Write;
 
 fn fnv(data: &[u8], seed: u64) -> u64 {
@@ -84,13 +85,52 @@ pub(crate) fn record(m: &Module, o: &CompileOptions, r: &Result<Output, Diagnost
 }
 
 /// Append what the byte peephole did to one function body (`peep-<pid>.tsv`, one line per function):
-/// `name rounds cap_hit ir_rewrites tmp_rewrites cross_d coupled bc_multi`. Does nothing unless `OXI_IR2_DIFF_DIR` is set.
-pub(crate) fn peephole(name: &str, st: &crate::peephole::Stats) {
+/// `name rounds cap_hit ir_rewrites tmp_rewrites cross_d coupled bc_multi why declined v1_cap` (why: 0 placed, 1 decisions do not describe the rewrite, 2 nothing to place, 3 a decision could not be carried out, 4 bytes differ). Does nothing unless `OXI_IR2_DIFF_DIR` is set.
+pub(crate) fn peephole(name: &str, st: &crate::peephole::Stats, why: u8, v1_cap: bool) {
     let Some(dir) = std::env::var_os("OXI_IR2_DIFF_DIR") else { return };
     let path = std::path::Path::new(&dir).join(format!("peep-{}.tsv", std::process::id()));
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = f.write_all(
-            format!("{name}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", st.rounds, u8::from(st.cap_hit), st.ir, st.tmp, st.cross_d, u8::from(st.coupled()), st.bc_multi).as_bytes(),
+            format!("{name}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", st.rounds, u8::from(st.cap_hit), st.ir, st.tmp, st.cross_d, u8::from(st.coupled()), st.bc_multi, why, st.declined, u8::from(v1_cap)).as_bytes(),
         );
+    }
+}
+
+/// A function whose placed emission did not end at v1's bytes (`mm-<pid>.tsv`).
+pub(crate) fn mismatch(name: &str) {
+    let Some(dir) = std::env::var_os("OXI_IR2_DIFF_DIR") else { return };
+    let path = std::path::Path::new(&dir).join(format!("mm-{}.tsv", std::process::id()));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(format!("{name}\n").as_bytes());
+    }
+}
+
+/// The operators of a body, one per line, for the diagnosis of a function (`dump-<tag>-<name>.txt`).
+pub(crate) fn dump(name: &str, tag: &str, code: &[u8]) {
+    use wasmparser::{BinaryReader, OperatorsReader};
+    let Some(dir) = std::env::var_os("OXI_IR2_DIFF_DUMP") else { return };
+    let mut r = OperatorsReader::new(BinaryReader::new(code, 0));
+    let mut out = String::new();
+    while !r.eof() {
+        match r.read() {
+            Ok(op) => {
+                let _ = writeln!(out, "{op:?}");
+            }
+            Err(e) => {
+                let _ = writeln!(out, "<{e}>");
+                break;
+            }
+        }
+    }
+    let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let _ = std::fs::write(std::path::Path::new(&dir).join(format!("dump-{tag}-{safe}.txt")), out);
+}
+
+/// Why a placed emission was not used (`why-<pid>.tsv`).
+pub(crate) fn why(name: &str, why: &str) {
+    let Some(dir) = std::env::var_os("OXI_IR2_DIFF_DIR") else { return };
+    let path = std::path::Path::new(&dir).join(format!("why-{}.tsv", std::process::id()));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(format!("{name}\t{why}\n").as_bytes());
     }
 }
