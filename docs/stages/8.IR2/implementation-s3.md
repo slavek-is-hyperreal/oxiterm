@@ -151,3 +151,11 @@ Test changes that are not additions: `bad_actor_8g_cfg.rs` (section 0.7), `s2_pl
 * `liveness`/`live_ranges` take a `LiveProg` and are reusable by the async split (`LiveProg::from_func`).
 * Lowering and the CLI do not set `pipeline`; `oxiscript_lower::Options::pipeline` exists for the harness.
 * The base checkout of the S2 head and the extra cargo target directories this slice used live in the scratch area, outside the repository; the lead removes them after the merge.
+
+## Lead decisions (2026-12-16)
+
+1. **Codegen temporaries as function-wide locals with one hull interval are accepted for S3.** They never raised fuel; the per-instruction pseudo-value form (as the S3 row describes) shortened code further but raised wasmi fuel once (seed 714), so it needs a fuel review first. It moves to a later slice (S4 or 8.Perf) with that review as its gate.
+2. **The awfy_mandelbrot opt 1 fuel drop (-23 %, round-limit leftovers in the hot loop) is accepted under lead decision 2 of S2**: identical transcripts, the body diff removes only local.set/get and meter constants, no arithmetic; fuel never higher.
+3. **slotcheck off by default in release builds** is accepted (SG-7 requires it in tests and fuzzing; it is on in debug, the harness and with OXI_SLOTCHECK=1).
+4. **Native coverage of generated programs:** S4 adds a native (w2c2) run of a sample of the generated modules (at least a few hundred calls) to its gate.
+5. **Compile time:** PG-8 is 1.13x on the corpus (limit 1.15x). S4 must report PG-8 again and must not add more than the remaining margin without a measured reason.
