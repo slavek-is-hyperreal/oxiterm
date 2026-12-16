@@ -690,7 +690,7 @@ impl Canvas<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_glyph(&mut self, face: u8, gid: u16, px: f32, x: f64, base_y: f64, c: Rgb, synth_bold: bool, synth_italic: bool) {
+    fn draw_glyph(&mut self, face: u8, gid: u16, px: f32, x: f64, base_y: f64, color: Rgb, synth_bold: bool, synth_italic: bool) {
         if !x.is_finite() || !base_y.is_finite() {
             return;
         }
@@ -723,7 +723,7 @@ impl Canvas<'_> {
                 let i = (y as usize * pw + x as usize) * 4;
                 for k in 0..3 {
                     let d = u32::from(data[i + k]);
-                    data[i + k] = ((u32::from(c[k]) * a + d * (255 - a) + 127) / 255) as u8;
+                    data[i + k] = ((u32::from(color[k]) * a + d * (255 - a) + 127) / 255) as u8;
                 }
             }
         }

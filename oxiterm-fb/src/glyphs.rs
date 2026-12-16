@@ -77,12 +77,15 @@ struct MaskKey {
     sub: u8,
 }
 
+/// Cluster cache key: `(face, bold, italic, text, size bits)`.
+type ClusterKey = (u8, bool, bool, Box<str>, u32);
+
 pub struct GlyphCache {
     fonts: Vec<FontRef<'static>>,
     ctx: ScaleContext,
     shaper: Shaper,
     masks: HashMap<MaskKey, Option<Rc<GlyphImage>>>,
-    clusters: HashMap<(u8, bool, bool, Box<str>, u32), Rc<[ClusterGlyph]>>,
+    clusters: HashMap<ClusterKey, Rc<[ClusterGlyph]>>,
     /// Baseline below the top of a 20 px line for the mono face at 16 px (what the shaper uses).
     mono_baseline_px: f32,
     bytes: usize,
@@ -521,27 +524,27 @@ mod tests {
         }
 
         // Mono bold uses oxi-mono-bold with no synthesis.
-        let (mr_slot, mr_gid, _, _) = cache.char_glyph_styled(FACE_MONO, 'A', false, false).unwrap();
-        let (mb_slot, mb_gid, mb_sb, mb_si) = cache.char_glyph_styled(FACE_MONO, 'A', true, false).unwrap();
-        assert_eq!(FontBundle::bundled_faces()[mb_slot as usize].id, "oxi-mono-bold");
-        assert!(!mb_sb && !mb_si);
+        let mono_reg = cache.char_glyph_styled(FACE_MONO, 'A', false, false).unwrap();
+        let mono_bold = cache.char_glyph_styled(FACE_MONO, 'A', true, false).unwrap();
+        assert_eq!(FontBundle::bundled_faces()[mono_bold.0 as usize].id, "oxi-mono-bold");
+        assert!(!mono_bold.2 && !mono_bold.3);
         assert_ne!(
-            cache.mask(mb_slot, mb_gid, 16.0, mb_sb, mb_si, 0).unwrap().data,
-            cache.mask(mr_slot, mr_gid, 16.0, false, false, 0).unwrap().data
+            cache.mask(mono_bold.0, mono_bold.1, 16.0, mono_bold.2, mono_bold.3, 0).unwrap().data,
+            cache.mask(mono_reg.0, mono_reg.1, 16.0, false, false, 0).unwrap().data
         );
 
         // Mono italic has no upstream face -> Regular slot + synthetic slant.
-        let (mi_slot, mi_gid, mi_sb, mi_si) = cache.char_glyph_styled(FACE_MONO, 'l', false, true).unwrap();
-        assert_eq!(mi_slot, FACE_MONO);
-        assert!(!mi_sb && mi_si);
-        let reg = cache.mask(FACE_MONO, mi_gid, 16.0, false, false, 0).unwrap();
-        let synth_ital = cache.mask(mi_slot, mi_gid, 16.0, mi_sb, mi_si, 0).unwrap();
+        let mono_ital = cache.char_glyph_styled(FACE_MONO, 'l', false, true).unwrap();
+        assert_eq!(mono_ital.0, FACE_MONO);
+        assert!(!mono_ital.2 && mono_ital.3);
+        let reg = cache.mask(FACE_MONO, mono_ital.1, 16.0, false, false, 0).unwrap();
+        let synth_ital = cache.mask(mono_ital.0, mono_ital.1, 16.0, mono_ital.2, mono_ital.3, 0).unwrap();
         assert_ne!(reg.data, synth_ital.data);
 
         // Mono bold-italic -> oxi-mono-bold + synthetic slant.
-        let (mbi_slot, _, mbi_sb, mbi_si) = cache.char_glyph_styled(FACE_MONO, 'l', true, true).unwrap();
-        assert_eq!(FontBundle::bundled_faces()[mbi_slot as usize].id, "oxi-mono-bold");
-        assert!(!mbi_sb && mbi_si);
+        let mono_bi = cache.char_glyph_styled(FACE_MONO, 'l', true, true).unwrap();
+        assert_eq!(FontBundle::bundled_faces()[mono_bi.0 as usize].id, "oxi-mono-bold");
+        assert!(!mono_bi.2 && mono_bi.3);
 
         // Clusters distinguish styled variants in cache and resolve to the styled face slot.
         let c_reg = cache.cluster_glyphs_styled(FACE_SANS, "fi", 16.0, false, false);

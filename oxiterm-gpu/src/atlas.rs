@@ -110,6 +110,9 @@ fn base_id(face: u8) -> &'static str {
     if face == FACE_SANS { SANS_ID } else { MONO_ID }
 }
 
+/// Cluster cache key: `(face, bold, italic, text, size bits)`.
+type ClusterKey = (u8, bool, bool, Box<str>, u32);
+
 /// Dynamic GPU glyph atlas backed by `etagere`, `swash`, and an `R8Unorm` `wgpu::Texture`.
 pub struct GlyphAtlas {
     fonts: Vec<FontRef<'static>>,
@@ -127,7 +130,7 @@ pub struct GlyphAtlas {
     entries: HashMap<MaskKey, AtlasEntry>,
     entry_bytes: usize,
     empty_glyphs: HashSet<MaskKey>,
-    clusters: HashMap<(u8, bool, bool, Box<str>, u32), Arc<[ClusterGlyph]>>,
+    clusters: HashMap<ClusterKey, Arc<[ClusterGlyph]>>,
     cluster_bytes: usize,
 
     hits: u64,
