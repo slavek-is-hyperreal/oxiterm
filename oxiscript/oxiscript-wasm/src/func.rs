@@ -130,6 +130,7 @@ pub(crate) fn gen_func<'a>(cx: &mut Cx<'a>, f: &'a Func) -> R<Function> {
             }
         }
     }
+    b.mark_ir_end();
     let mut g = FnGen {
         cx,
         f,
@@ -157,7 +158,7 @@ pub(crate) fn gen_func<'a>(cx: &mut Cx<'a>, f: &'a Func) -> R<Function> {
             Some(f.name.clone()),
         ));
     }
-    let (func, declared) = g.b.finish_opt(g.cx.opts.opt >= 1, g.cx.opts.reuse_locals);
+    let (func, declared) = g.b.finish_opt(g.cx.opts.opt >= 1, g.cx.opts.reuse_locals, &f.name);
     if declared + f.params.len() > crate::LIMIT_LOCALS {
         return Err(Diagnostic::new(
             E_LIMIT,

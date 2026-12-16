@@ -57,6 +57,9 @@ pub struct Options {
     /// without in-module metering overhead); `oxi-native --fuel-mode on` / `BuildOptions::hosting()`
     /// and D-48 parity tests set `true`.
     pub instrument_fuel: bool,
+    /// Share Wasm locals between values with disjoint live ranges (`oxiscript_wasm::CompileOptions::reuse_locals`,
+    /// default `true`); `false` is the reference of the 8.IR2 differential harness.
+    pub reuse_locals: bool,
     /// Names from `oxi.toml` `[isolates]` (exported functions of the entry module that are isolate entries).
     pub isolates: Vec<String>,
 }
@@ -76,6 +79,7 @@ impl Default for Options {
             custom_runtime: None,
             limits: None,
             instrument_fuel: false,
+            reuse_locals: true,
             isolates: Vec::new(),
         }
     }
@@ -979,6 +983,7 @@ pub fn compile_checked(ck: &mut Checked, src: &str, interfaces: &[Interface], op
         opt: opts.opt_level,
         rust_crates: oxiscript_check::rust_crates_allowed(src, &opts.rust),
         instrument_fuel: opts.instrument_fuel,
+        reuse_locals: opts.reuse_locals,
         custom_runtime: opts.custom_runtime.clone(),
         ..oxiscript_wasm::CompileOptions::default()
     };

@@ -156,14 +156,14 @@ fn ir2_diff_corpus() {
         }
         for opt in [0u8, 1] {
             for (tn, target) in targets {
-                for fuel in [false, true] {
+                for (fuel, reuse) in [(false, true), (true, true), (false, false), (true, false)] {
                     // the full matrix is for the gate runs (a manifest is written or compared); a plain `cargo test`
                     // keeps opt 0 and 1 on the device target, unmetered, which still covers the round trip and erasure
-                    if !full && (tn != "device" || fuel) {
+                    if !full && (tn != "device" || fuel || !reuse) {
                         continue;
                     }
-                    let o = Options { runtime: RuntimeMode::Linked, lower_all, opt_level: opt, target, instrument_fuel: fuel, ..Options::default() };
-                    let key = format!("{name}|{opt}|{tn}|{}", if fuel { "metered" } else { "plain" });
+                    let o = Options { runtime: RuntimeMode::Linked, lower_all, opt_level: opt, target, instrument_fuel: fuel, reuse_locals: reuse, ..Options::default() };
+                    let key = format!("{name}|{opt}|{tn}|{}{}", if fuel { "metered" } else { "plain" }, if reuse { "" } else { "|noreuse" });
                     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compile_program("main", &src, &mut loader(), &ifaces, &o)));
                     match res {
                         Err(_) => {

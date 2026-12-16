@@ -104,10 +104,45 @@ fn write_out(code: &[u8], items: &[Item]) -> Vec<u8> {
     out
 }
 
-/// Optimise the instruction bytes of one function body (without the trailing `end`).
-/// `nparams` = number of parameters (locals below it are parameters).
-pub(crate) fn optimize(code: &[u8], nparams: u32) -> Vec<u8> {
-    let Some(ins) = decode(code) else { return code.to_vec() };
+/// What the peephole did to one function body (stage 8.IR2 slice S2, the instrument behind the gate "zero rewrites on
+/// locals that belong to IR values"). A local is an *IR-value local* when its index is below `ir_end` (parameters and
+/// the locals the code generator declares for IR values); above are the code generator's own temporaries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Stats {
+    /// rounds that ran (a round that changed nothing ends the loop and is counted)
+    pub rounds: u32,
+    /// the fourth round still changed something (the round cap was binding)
+    pub cap_hit: bool,
+    /// rewrites on IR-value locals / on temporaries: rule A, D (the copy and the constant), B, C, dead set, dead tee,
+    /// push-then-drop
+    pub ir: u32,
+    pub tmp: u32,
+    /// rule D between an IR-value local and a temporary
+    pub cross_d: u32,
+    /// rule B or C on a local that is written more than once (a block parameter of a merge: a per-value placement
+    /// cannot say which of its writes stays on the stack)
+    pub bc_multi: u32,
+    /// per round: bit 0 A/D on an IR local, 1 A/D on a temp, 2 B/C/dead on an IR local, 3 B/C/dead on a temp
+    pub round_flags: Vec<u8>,
+}
+
+impl Stats {
+    /// The temp A/D of an earlier round delayed an IR-value B/C (the coupling the S2 design has to know about).
+    pub(crate) fn coupled(&self) -> bool {
+        for (i, f) in self.round_flags.iter().enumerate() {
+            if f & 0b11 == 0b10 && self.round_flags[i + 1..].iter().any(|g| g & 0b100 != 0) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Optimise the instruction bytes of one function body (without the trailing `end`) and report what was done.
+/// `nparams` = number of parameters (locals below it are parameters); `ir_end` is the first local index that is a code-generator temporary.
+pub(crate) fn optimize_stats(code: &[u8], nparams: u32, ir_end: u32) -> (Vec<u8>, Stats) {
+    let mut st = Stats::default();
+    let Some(ins) = decode(code) else { return (code.to_vec(), st) };
     let mut items: Vec<Item> = ins
         .iter()
         .map(|i| Item {
@@ -115,14 +150,20 @@ pub(crate) fn optimize(code: &[u8], nparams: u32) -> Vec<u8> {
             emit: Emit::Orig(i.s, i.e),
         })
         .collect();
-    for _ in 0..4 {
+    for k in 0..4 {
         let before = items.len();
-        let changed = round(code, &mut items, nparams);
+        st.rounds += 1;
+        let mut flags = 0u8;
+        let changed = round(code, &mut items, nparams, ir_end, &mut st, &mut flags);
+        st.round_flags.push(flags);
         if !changed && items.len() == before {
             break;
         }
+        if k == 3 {
+            st.cap_hit = true;
+        }
     }
-    write_out(code, &items)
+    (write_out(code, &items), st)
 }
 
 fn counts(items: &[Item]) -> (std::collections::HashMap<u32, u32>, std::collections::HashMap<u32, u32>) {
@@ -138,7 +179,17 @@ fn counts(items: &[Item]) -> (std::collections::HashMap<u32, u32>, std::collecti
     (reads, writes)
 }
 
-fn round(code: &[u8], items: &mut Vec<Item>, nparams: u32) -> bool {
+fn round(code: &[u8], items: &mut Vec<Item>, nparams: u32, ir_end: u32, st: &mut Stats, flags: &mut u8) -> bool {
+    // `note(x, bit)`: one rewrite on local `x`; `bit` is the flag bit of an IR local (the temp bit is the next one up)
+    let mut note = |st: &mut Stats, x: u32, bit: u8| {
+        if x < ir_end {
+            st.ir += 1;
+            *flags |= 1 << bit;
+        } else {
+            st.tmp += 1;
+            *flags |= 1 << (bit + 1);
+        }
+    };
     let mut changed = false;
     let (reads, writes) = counts(items);
     let w = |x: u32| writes.get(&x).copied().unwrap_or(0);
@@ -156,12 +207,17 @@ fn round(code: &[u8], items: &mut Vec<Item>, nparams: u32) -> bool {
             (K::Const, K::Set(x)) if x >= nparams && w(x) == 1 => {
                 if let Emit::Orig(s, e) = items[i].emit {
                     const_of.insert(x, (s, e));
+                    note(st, x, 0);
                     dead[i] = true;
                     dead[i + 1] = true;
                 }
             }
             (K::Get(a), K::Set(b)) if b >= nparams && b != a && w(b) == 1 && ((a < nparams && w(a) == 0) || (a >= nparams && w(a) == 1)) => {
                 alias_of.insert(b, a);
+                note(st, b, 0);
+                if (a < ir_end) != (b < ir_end) {
+                    st.cross_d += 1;
+                }
                 dead[i] = true;
                 dead[i + 1] = true;
             }
@@ -205,7 +261,7 @@ fn round(code: &[u8], items: &mut Vec<Item>, nparams: u32) -> bool {
 
     // B / C: set x; get x
     let (reads, writes) = counts(items);
-    let _ = writes;
+    let w2 = |x: u32| writes.get(&x).copied().unwrap_or(0);
     let r2 = |x: u32| reads.get(&x).copied().unwrap_or(0);
     let _ = r;
     let mut out: Vec<Item> = Vec::with_capacity(items.len());
@@ -214,6 +270,9 @@ fn round(code: &[u8], items: &mut Vec<Item>, nparams: u32) -> bool {
         let it = items[i];
         // a value that is pushed only to be dropped
         if matches!(it.k, K::Get(_) | K::Const) && i + 1 < items.len() && items[i + 1].k == K::Drop {
+            if let K::Get(x) = it.k {
+                note(st, x, 2);
+            }
             i += 2;
             changed = true;
             continue;
@@ -222,6 +281,10 @@ fn round(code: &[u8], items: &mut Vec<Item>, nparams: u32) -> bool {
             if i + 1 < items.len() {
                 if let K::Get(y) = items[i + 1].k {
                     if x == y {
+                        note(st, x, 2);
+                        if w2(x) > 1 {
+                            st.bc_multi += 1;
+                        }
                         if r2(x) == 1 {
                             i += 2;
                             changed = true;
@@ -235,6 +298,7 @@ fn round(code: &[u8], items: &mut Vec<Item>, nparams: u32) -> bool {
                 }
             }
             if r2(x) == 0 && x >= nparams {
+                note(st, x, 2);
                 out.push(Item { k: K::Drop, emit: Emit::Drop });
                 i += 1;
                 changed = true;
@@ -243,6 +307,7 @@ fn round(code: &[u8], items: &mut Vec<Item>, nparams: u32) -> bool {
         }
         if let K::Tee(x) = it.k {
             if r2(x) == 0 && x >= nparams {
+                note(st, x, 2);
                 i += 1;
                 changed = true;
                 continue;

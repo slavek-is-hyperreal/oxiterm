@@ -39,6 +39,8 @@ pub(crate) struct Body {
     pub(crate) code: Vec<u8>,
     nparams: u32,
     locals: Vec<ValType>,
+    /// first local index that is a code-generator temporary (locals below belong to IR values, see `peephole::Stats`)
+    ir_end: u32,
 }
 
 impl Body {
@@ -47,7 +49,13 @@ impl Body {
             code: Vec::new(),
             nparams: nparams as u32,
             locals: Vec::new(),
+            ir_end: u32::MAX,
         }
+    }
+
+    /// Everything declared so far belongs to IR values; later locals are code-generator temporaries.
+    pub(crate) fn mark_ir_end(&mut self) {
+        self.ir_end = self.nparams + self.locals.len() as u32;
     }
 
     pub(crate) fn s(&mut self) -> InstructionSink<'_> {
@@ -67,9 +75,14 @@ impl Body {
     /// [`Self::finish`], first running the local-variable peephole when `opt`.
     /// Then, with `reuse`, [`crate::localalloc::reuse`] shares Wasm locals between values whose live ranges are disjoint.
     /// Returns the function and the number of declared (non-parameter) locals it ended with.
-    pub(crate) fn finish_opt(mut self, opt: bool, reuse: bool) -> (Function, usize) {
+    pub(crate) fn finish_opt(mut self, opt: bool, reuse: bool, name: &str) -> (Function, usize) {
         if opt {
-            self.code = crate::peephole::optimize(&self.code, self.nparams);
+            let (code, stats) = crate::peephole::optimize_stats(&self.code, self.nparams, self.ir_end);
+            self.code = code;
+            #[cfg(feature = "ir2-diff")]
+            crate::diffrec::peephole(name, &stats);
+            #[cfg(not(feature = "ir2-diff"))]
+            let _ = (name, stats);
         }
         if reuse {
             if let Some(a) = crate::localalloc::reuse(&self.code, self.nparams, &self.locals) {

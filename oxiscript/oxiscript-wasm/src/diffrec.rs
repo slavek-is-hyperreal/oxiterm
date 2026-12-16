@@ -82,3 +82,15 @@ pub(crate) fn record(m: &Module, o: &CompileOptions, r: &Result<Output, Diagnost
         let _ = f.write_all(format!("{key}\t{res}\t{who}\n").as_bytes());
     }
 }
+
+/// Append what the byte peephole did to one function body (`peep-<pid>.tsv`, one line per function):
+/// `name rounds cap_hit ir_rewrites tmp_rewrites cross_d coupled bc_multi`. Does nothing unless `OXI_IR2_DIFF_DIR` is set.
+pub(crate) fn peephole(name: &str, st: &crate::peephole::Stats) {
+    let Some(dir) = std::env::var_os("OXI_IR2_DIFF_DIR") else { return };
+    let path = std::path::Path::new(&dir).join(format!("peep-{}.tsv", std::process::id()));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(
+            format!("{name}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", st.rounds, u8::from(st.cap_hit), st.ir, st.tmp, st.cross_d, u8::from(st.coupled()), st.bc_multi).as_bytes(),
+        );
+    }
+}
