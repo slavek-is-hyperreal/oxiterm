@@ -46,7 +46,7 @@ Stages: 8.0, 8.Perf, 8.Lab, 8.Bench, 8.2b, 8.2c
 
 ### Tools for developers
 The command line, editor support and testing tools.
-Stages: 8.D0, 8.Run, 8.Rel, 8.S2, 8.D1, 8.D2, 8.S4a, 8.S4b, 8.S4c, 8.S4d, 8.Mig, 8.Pub, 8.Sec, 8.Lim2, 8.Msg, 8.Fuzz
+Stages: 8.D0, 8.Run, 8.Rel, 8.S2, 8.D1, 8.D2, 8.S4a, 8.S4b, 8.S4c, 8.S4d, 8.Mig, 8.TS, 8.Pub, 8.Sec, 8.Lim2, 8.Msg, 8.Fuzz
 
 ### Working with OxiUI and other code
 Using OxiScript inside OxiUI pages and calling code written in other languages.
@@ -92,6 +92,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.Perf | Less memory bookkeeping | Faster programs by skipping reference counting that is not needed and by speeding up memory allocation. |
 | 8.Lab | Speedup lab | A weekly pipeline that researches speed-up tricks and ships each one as an experimental switch, only if results stay identical. |
 | 8.Mig | Migrate from TypeScript | A tool that converts TypeScript code into OxiScript with the help of an AI agent. |
+| 8.TS | Export to TypeScript | Typed `.d.ts` files so TypeScript can call an OxiScript program compiled to WebAssembly, and a readable TypeScript export that keeps OxiScript's number and value rules through a small runtime library. |
 | 8.Fix | Language fixes | Known small defects of the language and compiler closed with tests. |
 | 8.Widen | Safe number widening | A smaller number type is accepted where a larger one is expected when no value can be lost, so fewer manual conversions are needed. |
 | 8.Lim | Asking for more resources | A program can say how much computing time and memory it needs; whoever runs it decides whether to allow it, and can switch the step limit off for trusted programs. |

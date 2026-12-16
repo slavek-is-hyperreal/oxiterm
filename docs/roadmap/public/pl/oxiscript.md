@@ -46,7 +46,7 @@ Stages: 8.0, 8.Perf, 8.Lab, 8.Bench, 8.2b, 8.2c
 
 ### Narzędzia dla programistów
 Wiersz poleceń, obsługa edytorów i narzędzia testowe.
-Stages: 8.D0, 8.Run, 8.Rel, 8.S2, 8.D1, 8.D2, 8.S4a, 8.S4b, 8.S4c, 8.S4d, 8.Mig, 8.Pub, 8.Sec, 8.Lim2, 8.Msg, 8.Fuzz
+Stages: 8.D0, 8.Run, 8.Rel, 8.S2, 8.D1, 8.D2, 8.S4a, 8.S4b, 8.S4c, 8.S4d, 8.Mig, 8.TS, 8.Pub, 8.Sec, 8.Lim2, 8.Msg, 8.Fuzz
 
 ### Współpraca z OxiUI i innym kodem
 Używanie OxiScriptu wewnątrz stron OxiUI i wywoływanie kodu napisanego w innych językach.
@@ -92,6 +92,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.Perf | Mniej księgowania pamięci | Szybsze programy dzięki pomijaniu zbędnego zliczania odwołań i przyspieszeniu przydzielania pamięci. |
 | 8.Lab | Laboratorium przyspieszeń | Cotygodniowy proces, który bada sztuczki przyspieszające programy i wypuszcza każdą jako eksperymentalny przełącznik, tylko jeśli wyniki zostają identyczne. |
 | 8.Mig | Migracja z TypeScriptu | Narzędzie, które zamienia kod TypeScript na OxiScript z pomocą agenta AI. |
+| 8.TS | Eksport do TypeScriptu | Pliki `.d.ts`, dzięki którym TypeScript wywołuje program OxiScript skompilowany do WebAssembly, oraz czytelny eksport do TypeScriptu, który przez małą bibliotekę zachowuje zasady liczb i wartości OxiScriptu. |
 | 8.Fix | Poprawki języka | Znane drobne wady języka i kompilatora naprawione wraz z testami. |
 | 8.Widen | Bezpieczne rozszerzanie liczb | Mniejszy typ liczbowy jest przyjmowany tam, gdzie oczekiwany jest większy, jeśli żadna wartość nie może się zgubić, więc trzeba mniej ręcznych konwersji. |
 | 8.Lim | Prośba o więcej zasobów | Program może powiedzieć, ile czasu obliczeń i pamięci potrzebuje; uruchamiający decyduje, czy się zgodzić, i może wyłączyć limit kroków dla zaufanych programów. |
