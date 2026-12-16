@@ -146,6 +146,11 @@ fn ir2_diff_corpus() {
     let (mut n_prog, mut n_compiled, mut n_err, mut n_roundtrip_fail, mut n_caps, mut n_merged) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
     let mut failures = String::new();
     let only = std::env::var("OXI_IR2_DIFF_ONLY").ok();
+    // the oracle of slice S3 (alpha-equivalence of every function body against the v1 pipeline): counts of
+    // equal / shorter with v1's round limit / shorter without / longer / different, instructions and locals
+    let alpha_out = std::env::var("OXI_IR2_ALPHA_OUT").ok();
+    let (mut alpha_n, mut alpha_instrs, mut alpha_locals, mut alpha_more_locals) = ([0usize; 5], [0usize; 2], [0usize; 2], 0usize);
+    let mut alpha_lines = String::new();
     for (name, src, lower_all) in corpus() {
         if only.as_ref().is_some_and(|o| !name.contains(o.as_str())) {
             continue;
@@ -170,7 +175,31 @@ fn ir2_diff_corpus() {
                     }
                     let o = Options { runtime: RuntimeMode::Linked, lower_all, opt_level: opt, target, instrument_fuel: fuel, reuse_locals: reuse, ..Options::default() };
                     let key = format!("{name}|{opt}|{tn}|{}{}", if fuel { "metered" } else { "plain" }, if reuse { "" } else { "|noreuse" });
-                    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compile_program("main", &src, &mut loader(), &ifaces, &o)));
+                    let (res, reps) = if alpha_out.is_some() {
+                        oxiscript_wasm::alpha::collect(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compile_program("main", &src, &mut loader(), &ifaces, &o))))
+                    } else {
+                        (std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compile_program("main", &src, &mut loader(), &ifaces, &o))), Vec::new())
+                    };
+                    for r in &reps {
+                        use oxiscript_wasm::alpha::Relation::*;
+                        let cap = r.v1_cap_hit;
+                        let idx = match (r.relation, cap) { (Equal, _) => 0, (Shorter, true) => 1, (Shorter, false) => 2, (Longer, _) => 3, (Different, _) => 4 };
+                        alpha_n[idx] += 1;
+                        alpha_instrs[0] += r.v1_instrs;
+                        alpha_instrs[1] += r.v2_instrs;
+                        alpha_locals[0] += r.v1_locals;
+                        alpha_locals[1] += r.v2_locals;
+                        if r.v2_locals > r.v1_locals {
+                            alpha_more_locals += 1;
+                            failures.push_str(&format!("{key} {}: v2 declares more locals ({} > {}; i32/i64/f32/f64 v1 {:?} v2 {:?})\n", r.name, r.v2_locals, r.v1_locals, r.v1_types, r.v2_types));
+                        }
+                        if idx >= 2 {
+                            let _ = writeln!(alpha_lines, "{key}\t{}\t{:?}\tcap={cap}\tinstrs {} -> {}\tlocals {} -> {}\tfirst_diff {:?} fell_back [{}] {}", r.name, r.relation, r.v1_instrs, r.v2_instrs, r.v1_locals, r.v2_locals, r.first_diff, r.fell_back, r.detail);
+                        }
+                        if idx >= 3 {
+                            failures.push_str(&format!("{key} {}: {:?} (v1 {} instructions, v2 {}) {}\n", r.name, r.relation, r.v1_instrs, r.v2_instrs, r.detail));
+                        }
+                    }
                     match res {
                         Err(_) => {
                             let _ = writeln!(out, "{key}\tPANIC\t-");
@@ -212,6 +241,13 @@ fn ir2_diff_corpus() {
         }
     }
     eprintln!("ir2_diff: {n_prog} programs, {n_compiled} compilations ok, {n_err} refused (check or compile), {n_roundtrip_fail} text round-trip failures, {n_caps} modules with capability types, {n_merged} where erasure merged duplicates");
+    if let Some(p) = &alpha_out {
+        eprintln!(
+            "ir2_diff alpha: {} function bodies: equal {}, shorter (v1 round limit) {}, shorter (no round limit) {}, longer {}, different {}; instructions v1 {} v2 {}; declared locals v1 {} v2 {}; functions with more locals {alpha_more_locals}",
+            alpha_n.iter().sum::<usize>(), alpha_n[0], alpha_n[1], alpha_n[2], alpha_n[3], alpha_n[4], alpha_instrs[0], alpha_instrs[1], alpha_locals[0], alpha_locals[1]
+        );
+        std::fs::write(p, &alpha_lines).expect("write alpha report");
+    }
     if let Ok(p) = std::env::var("OXI_IR2_DIFF_OUT") {
         std::fs::write(&p, &out).expect("write manifest");
     }

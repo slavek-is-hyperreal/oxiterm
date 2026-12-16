@@ -60,6 +60,9 @@ pub struct Options {
     /// Share Wasm locals between values with disjoint live ranges (`oxiscript_wasm::CompileOptions::reuse_locals`,
     /// default `true`); `false` is the reference of the 8.IR2 differential harness.
     pub reuse_locals: bool,
+    /// The code generation pipeline (`oxiscript_wasm::CompileOptions::pipeline`, default v2); v1 is the reference of the
+    /// 8.IR2 differential harness.
+    pub pipeline: oxiscript_wasm::Pipeline,
     /// Names from `oxi.toml` `[isolates]` (exported functions of the entry module that are isolate entries).
     pub isolates: Vec<String>,
 }
@@ -80,6 +83,7 @@ impl Default for Options {
             limits: None,
             instrument_fuel: false,
             reuse_locals: true,
+            pipeline: oxiscript_wasm::Pipeline::V2,
             isolates: Vec::new(),
         }
     }
@@ -984,6 +988,7 @@ pub fn compile_checked(ck: &mut Checked, src: &str, interfaces: &[Interface], op
         rust_crates: oxiscript_check::rust_crates_allowed(src, &opts.rust),
         instrument_fuel: opts.instrument_fuel,
         reuse_locals: opts.reuse_locals,
+        pipeline: opts.pipeline,
         custom_runtime: opts.custom_runtime.clone(),
         ..oxiscript_wasm::CompileOptions::default()
     };

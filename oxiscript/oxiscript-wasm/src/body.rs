@@ -35,7 +35,7 @@ impl Mem {
     }
 }
 
-/// What emitting the reads and writes of one local means (stage 8.IR2 slice S2): the Wasm form of an
+/// What emitting the reads and writes of one local means (stage 8.IR2 slice S2/S3): the Wasm form of an
 /// [`oxiscript_ir::place::Place`]. Locals without an entry are `Slot`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
@@ -45,8 +45,38 @@ pub(crate) enum Act {
     Stack,
     Tee,
     Drop,
-    /// `drop` after the write's value, never taking the push back
-    DropKeep,
+}
+
+/// One event of the code generator's use of locals, in emission order (stage 8.IR2 slice S3): what the placement model
+/// of [`crate::place`] reads, and what the emitting pass records to check itself against that model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum E {
+    Get(u32),
+    /// a `local.set`; the flag: the write of a block parameter on an edge (`moves`)
+    Set(u32, bool),
+    Tee(u32, bool),
+    /// a constant push, a `drop`, any other instruction (a barrier: nothing moves across it)
+    Const,
+    Drop,
+    Other,
+    // markers: no instruction, transparent to the placement model
+    BlockBegin(u32),
+    BlockEnd,
+    ArmBegin,
+    ArmEnd,
+    /// control leaves for the block (after the edge's parameter writes)
+    Edge(u32),
+}
+
+/// How a body is built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// real Wasm locals, every read and write emitted (helpers, wrappers, the v1 pipeline)
+    Plain,
+    /// virtual locals (one per IR value, one per code-generator temporary per instruction), nothing but events recorded
+    Profile,
+    /// virtual locals mapped to Wasm locals (the slots), placements carried out, events recorded
+    Emit,
 }
 
 /// The kind of the last instruction emitted.
@@ -62,10 +92,21 @@ pub(crate) struct Body {
     pub(crate) code: Vec<u8>,
     nparams: u32,
     locals: Vec<ValType>,
-    /// first local index that is a code-generator temporary (locals below belong to IR values, see `peephole::Stats`)
-    ir_end: u32,
+    mode: Mode,
+    /// virtual locals: the type of each
+    vtypes: Vec<ValType>,
+    /// `Emit`: the Wasm local of each virtual local (`u32::MAX`: none)
+    map: Vec<u32>,
+    /// `Emit`: the next virtual local a code-generator temporary takes (the profile pass created them in this order)
+    cursor: u32,
+    /// the events (`Profile`: the input of the placement; `Emit`: what was emitted)
+    events: Vec<E>,
     /// the placement of each local (empty: every local is a `Slot`)
     acts: Vec<Act>,
+    /// the write sites (local, ordinal among its writes) that are a `tee` (the writes of a `Tee` local not listed are
+    /// plain), and how many writes of each local were made so far
+    tee_sites: std::collections::HashSet<(u32, u32)>,
+    wcount: std::collections::HashMap<u32, u32>,
     /// the bytes of the constant of every `Remat` local, taken from its definition
     remat: std::collections::HashMap<u32, Vec<u8>>,
     /// a local whose next read is already on the operand stack: (local, code length after its definition)
@@ -77,7 +118,8 @@ pub(crate) struct Body {
     bounds: Vec<usize>,
     /// a placement decision could not be carried out (the caller emits again without placement)
     broken: bool,
-    /// code offsets of reads of `Stack` values that were not on top (they must be taken back)
+    /// code offsets of reads that were not on top of the operand stack when they were made (the instructions after
+    /// the value must be taken back by a later copy or dead write)
     loose: Vec<usize>,
     /// which decision failed (for the recorder)
     pub(crate) why_broken: &'static str,
@@ -89,8 +131,14 @@ impl Body {
             code: Vec::new(),
             nparams: nparams as u32,
             locals: Vec::new(),
-            ir_end: u32::MAX,
+            mode: Mode::Plain,
+            vtypes: Vec::new(),
+            map: Vec::new(),
+            cursor: 0,
+            events: Vec::new(),
             acts: Vec::new(),
+            tee_sites: std::collections::HashSet::new(),
+            wcount: std::collections::HashMap::new(),
             remat: std::collections::HashMap::new(),
             skip: Vec::new(),
             consumed: Vec::new(),
@@ -101,20 +149,50 @@ impl Body {
         }
     }
 
-    /// Emit with these placements (`acts[local]`; shorter than the locals: the rest are `Slot`).
-    pub(crate) fn set_acts(&mut self, acts: Vec<Act>) {
-        self.acts = acts;
+    /// A body in virtual locals (`vtypes`: the type of each) that only records events.
+    pub(crate) fn profile(nparams: usize, vtypes: Vec<ValType>) -> Body {
+        let mut b = Body::new(nparams);
+        b.mode = Mode::Profile;
+        b.vtypes = vtypes;
+        b
     }
 
-    /// First local index that is a code-generator temporary.
-    pub(crate) fn ir_end(&self) -> u32 {
-        self.ir_end
+    /// A body that emits: virtual local `v` is Wasm local `map[v]`, `locals` are the declared (non-parameter) locals,
+    /// `acts[v]` says what its reads and writes do; the temporaries are virtual locals `first_temp` and up.
+    pub(crate) fn emitting(
+        nparams: usize,
+        vtypes: Vec<ValType>,
+        map: Vec<u32>,
+        locals: Vec<ValType>,
+        acts: Vec<Act>,
+        tee_sites: std::collections::HashSet<(u32, u32)>,
+        first_temp: u32,
+    ) -> Body {
+        let mut b = Body::new(nparams);
+        b.mode = Mode::Emit;
+        b.vtypes = vtypes;
+        b.map = map;
+        b.locals = locals;
+        b.acts = acts;
+        b.cursor = first_temp;
+        b.tee_sites = tee_sites;
+        b
     }
 
-    /// Locals whose value is still waiting on the operand stack for a read (empty when all decisions were carried out).
-    #[cfg(feature = "ir2-diff")]
-    pub(crate) fn pending(&self) -> Vec<u32> {
-        self.skip.iter().map(|s| s.0).collect()
+    pub(crate) fn is_virtual(&self) -> bool {
+        self.mode != Mode::Plain
+    }
+
+    pub(crate) fn vtypes(&self) -> &[ValType] {
+        &self.vtypes
+    }
+
+    pub(crate) fn events(&self) -> &[E] {
+        &self.events
+    }
+
+    pub(crate) fn take_events(&mut self) -> Vec<E> {
+        std::mem::take(&mut self.events)
     }
 
     /// Every placement decision was carried out.
@@ -124,6 +202,26 @@ impl Body {
 
     fn act(&self, l: u32) -> Act {
         self.acts.get(l as usize).copied().unwrap_or(Act::Slot)
+    }
+
+    /// The Wasm local of virtual local `l` (itself in `Plain`); `None` for a local without storage.
+    fn w(&self, l: u32) -> Option<u32> {
+        if self.mode != Mode::Emit {
+            return Some(l);
+        }
+        self.map.get(l as usize).copied().filter(|w| *w != u32::MAX)
+    }
+
+    /// The Wasm local a write goes to; a write to a local without storage is a decision that cannot be carried out.
+    fn slot_of(&mut self, l: u32) -> u32 {
+        match self.w(l) {
+            Some(w) => w,
+            None => {
+                self.broken = true;
+                self.why_broken = "a write to a local without a slot";
+                0
+            }
+        }
     }
 
     /// The last instruction emitted and where it starts, found by decoding from the last call that emitted.
@@ -169,21 +267,40 @@ impl Body {
         while self.loose.last().is_some_and(|p| *p >= start) {
             self.loose.pop();
         }
+        if bytes.first() == Some(&0x20) {
+            // the read that was emitted is gone: so is its event
+            if let Some(i) = self.events.iter().rposition(|e| matches!(e, E::Get(_))) {
+                self.events.remove(i);
+            }
+        }
         Some(bytes)
     }
 
-    /// Everything declared so far belongs to IR values; later locals are code-generator temporaries.
-    pub(crate) fn mark_ir_end(&mut self) {
-        self.ir_end = self.nparams + self.locals.len() as u32;
-    }
-
     pub(crate) fn s(&mut self) -> InstructionSink<'_> {
-        self.bounds.push(self.code.len());
+        if self.mode == Mode::Profile {
+            self.events.push(E::Other);
+            self.code.clear();
+        } else {
+            self.bounds.push(self.code.len());
+        }
         InstructionSink::new(&mut self.code)
     }
 
-    /// Declare a fresh local; returns its index.
+    /// Declare a fresh local; returns its index. In a virtual body: a new virtual local (a code-generator temporary).
     pub(crate) fn local(&mut self, t: ValType) -> u32 {
+        if self.mode == Mode::Profile {
+            self.vtypes.push(t);
+            return self.vtypes.len() as u32 - 1;
+        }
+        if self.mode == Mode::Emit {
+            let v = self.cursor;
+            self.cursor += 1;
+            if self.vtypes.get(v as usize) != Some(&t) {
+                self.broken = true;
+                self.why_broken = "the temporaries of the two passes differ";
+            }
+            return v;
+        }
         self.locals.push(t);
         self.nparams + self.locals.len() as u32 - 1
     }
@@ -192,26 +309,11 @@ impl Body {
         self.code.len()
     }
 
-    /// The local-variable peephole over the body (stage 8.Perf slice 1): the new code and what it did.
-    #[cfg(feature = "ir2-diff")]
-    pub(crate) fn peephole(&self) -> (Vec<u8>, crate::peephole::Stats) {
-        crate::peephole::optimize_stats(&self.code, self.nparams, self.ir_end)
-    }
-
-    /// The peephole over a body emitted from a placement: the locals of IR values are not touched (everything the
-    /// peephole would do to them was done by the placement), only the code generator's temporaries are.
-    pub(crate) fn peephole_temporaries(&self) -> (Vec<u8>, crate::peephole::Stats) {
-        crate::peephole::optimize_temporaries(&self.code, self.nparams, self.ir_end)
-    }
-
-    /// The decisions of the peephole about the locals of IR values, with the code it gives (see `place::place_wasm`).
-    pub(crate) fn peephole_decide(&self) -> (Vec<u8>, crate::peephole::Stats, Option<crate::peephole::Decisions>) {
-        crate::peephole::run(&self.code, self.nparams, self.ir_end, 0)
-    }
-
-    /// Do both bodies declare the same locals (the precondition of swapping their code)?
-    pub(crate) fn same_locals(&self, other: &Body) -> bool {
-        self.nparams == other.nparams && self.locals == other.locals
+    /// A marker (no instruction): recorded in virtual bodies, ignored in `Plain`.
+    pub(crate) fn mark(&mut self, e: E) {
+        if self.is_virtual() {
+            self.events.push(e);
+        }
     }
 
     /// Replace the code by `code` (what the peephole made of it) and finish: with `reuse`,
@@ -234,6 +336,12 @@ impl Body {
         let mut f = Function::new_with_locals_types(self.locals.iter().copied());
         f.raw(self.code.iter().copied());
         f
+    }
+
+    /// Finish an emitting body: the function and its number of declared locals.
+    pub(crate) fn finish_emitted(self) -> (Function, usize) {
+        let n = self.locals.len();
+        (self.finish(), n)
     }
 
     // ---- memory ----
@@ -279,6 +387,17 @@ impl Body {
     // ---- tiny conveniences ----
     /// Read local `l`: a `local.get`, its constant, its alias target, or nothing when the value is already on the stack.
     pub(crate) fn get(&mut self, l: u32) -> &mut Self {
+        match self.mode {
+            Mode::Plain => {
+                self.s().local_get(l);
+                return self;
+            }
+            Mode::Profile => {
+                self.events.push(E::Get(l));
+                return self;
+            }
+            Mode::Emit => {}
+        }
         let mut l = l;
         let mut n = 0;
         while let Act::Alias(t) = self.act(l) {
@@ -293,8 +412,9 @@ impl Body {
                 self.skip.pop();
                 self.consumed.push((x, pos));
                 if self.code.len() != pos {
-                    self.broken = true;
-                    self.why_broken = "skip: not adjacent";
+                    // not on top of the stack now: the instructions after the value must be taken back by a later
+                    // copy or dead write (`consistent` checks that they were)
+                    self.loose.push(self.code.len());
                 }
                 return self;
             }
@@ -313,14 +433,50 @@ impl Body {
             self.broken = true;
             self.why_broken = "remat: no constant";
         }
-        self.s().local_get(l);
+        let w = match self.w(l) {
+            Some(w) => w,
+            None => {
+                // a read of a value that has no storage (a dead value, one that was taken off the stack): it is only
+                // right when a later copy or dead write takes the instruction back (`consistent` checks that)
+                self.loose.push(self.code.len());
+                0
+            }
+        };
+        self.events.push(E::Get(l));
+        self.s().local_get(w);
         self
     }
     /// Write local `l` from the top of the stack according to its placement.
     pub(crate) fn set(&mut self, l: u32) -> &mut Self {
-        match self.act(l) {
-            Act::Slot => {
+        self.set_inner(l, false)
+    }
+    /// The same for the write of a block parameter on an edge.
+    pub(crate) fn set_edge(&mut self, l: u32) -> &mut Self {
+        self.set_inner(l, true)
+    }
+    fn set_inner(&mut self, l: u32, edge: bool) -> &mut Self {
+        match self.mode {
+            Mode::Plain => {
                 self.s().local_set(l);
+                return self;
+            }
+            Mode::Profile => {
+                self.events.push(E::Set(l, edge));
+                return self;
+            }
+            Mode::Emit => {}
+        }
+        let ord = self.next_write(l);
+        match self.act(l) {
+            Act::Tee if !self.tee_sites.contains(&(l, ord)) => {
+                let w = self.slot_of(l);
+                self.events.push(E::Set(l, edge));
+                self.s().local_set(w);
+            }
+            Act::Slot => {
+                let w = self.slot_of(l);
+                self.events.push(E::Set(l, edge));
+                self.s().local_set(w);
             }
             Act::Remat => match self.retract(|k| k == Last::Const, false) {
                 Some(bytes) => {
@@ -329,14 +485,12 @@ impl Body {
                 None => {
                     self.broken = true;
                     self.why_broken = "remat: no constant before the write";
-                    self.s().local_set(l);
                 }
             },
             Act::Alias(_) => {
                 if self.retract(|k| k != Last::Other, true).is_none() {
                     self.broken = true;
                     self.why_broken = "alias: no push before the write";
-                    self.s().local_set(l);
                 }
             }
             Act::Drop => {
@@ -344,31 +498,90 @@ impl Body {
                     self.s().drop();
                 }
             }
-            Act::DropKeep => {
-                self.s().drop();
-            }
             Act::Stack => self.mark_skip(l),
             Act::Tee => {
-                self.s().local_tee(l);
+                let w = self.slot_of(l);
+                self.events.push(E::Tee(l, edge));
+                self.s().local_tee(w);
                 self.mark_skip(l);
             }
         }
         self
     }
+    /// The ordinal of the write about to be made among the writes of `l`.
+    fn next_write(&mut self, l: u32) -> u32 {
+        let c = self.wcount.entry(l).or_insert(0);
+        *c += 1;
+        *c - 1
+    }
     fn mark_skip(&mut self, l: u32) {
         self.skip.push((l, self.code.len()));
     }
+    /// The code generator's own `local.tee` of a temporary.
     pub(crate) fn tee(&mut self, l: u32) -> &mut Self {
-        debug_assert!(self.act(l) == Act::Slot, "tee of a placed local");
-        self.s().local_tee(l);
+        match self.mode {
+            Mode::Plain => {
+                self.s().local_tee(l);
+            }
+            Mode::Profile => {
+                self.events.push(E::Tee(l, false));
+            }
+            Mode::Emit => match self.act(l) {
+                Act::Slot | Act::Tee => {
+                    self.next_write(l);
+                    let w = self.slot_of(l);
+                    self.events.push(E::Tee(l, false));
+                    self.s().local_tee(w);
+                }
+                // nobody reads it: the value just stays on the stack
+                Act::Stack => {}
+                _ => {
+                    self.broken = true;
+                    self.why_broken = "tee of a placed local";
+                }
+            },
+        }
         self
     }
     pub(crate) fn i32c(&mut self, v: i32) -> &mut Self {
+        if self.mode == Mode::Profile {
+            self.events.push(E::Const);
+            return self;
+        }
         self.s().i32_const(v);
         self
     }
     pub(crate) fn i64c(&mut self, v: i64) -> &mut Self {
+        if self.mode == Mode::Profile {
+            self.events.push(E::Const);
+            return self;
+        }
         self.s().i64_const(v);
+        self
+    }
+    pub(crate) fn f32c(&mut self, bits: u32) -> &mut Self {
+        if self.mode == Mode::Profile {
+            self.events.push(E::Const);
+            return self;
+        }
+        self.s().f32_const(wasm_encoder::Ieee32::new(bits));
+        self
+    }
+    pub(crate) fn f64c(&mut self, bits: u64) -> &mut Self {
+        if self.mode == Mode::Profile {
+            self.events.push(E::Const);
+            return self;
+        }
+        self.s().f64_const(wasm_encoder::Ieee64::new(bits));
+        self
+    }
+    /// A `drop` (the placement model knows it: it is what a dead write leaves behind a push).
+    pub(crate) fn drop_(&mut self) -> &mut Self {
+        if self.mode == Mode::Profile {
+            self.events.push(E::Drop);
+            return self;
+        }
+        self.s().drop();
         self
     }
 }
@@ -377,19 +590,17 @@ impl Body {
 mod tests {
     use super::*;
 
-    /// body with one parameter (local 0) and `n` i32 locals (1..=n), the given placements
+    /// body with one parameter (local 0) and `n` i32 locals (1..=n), the given placements; virtual local = Wasm local
     fn body(n: usize, acts: &[(u32, Act)]) -> Body {
-        let mut b = Body::new(1);
-        for _ in 0..n {
-            b.local(ValType::I32);
-        }
-        b.mark_ir_end();
         let mut v = vec![Act::Slot; n + 1];
         for (l, a) in acts {
             v[*l as usize] = *a;
         }
-        b.set_acts(v);
-        b
+        let map: Vec<u32> = (0..=n as u32).collect();
+        {
+        let sites = (0..=n as u32).map(|l| (l, 0)).collect();
+        Body::emitting(1, vec![ValType::I32; n + 1], map, vec![ValType::I32; n], v, sites, n as u32 + 1)
+    }
     }
 
     #[test]
@@ -433,6 +644,16 @@ mod tests {
     }
 
     #[test]
+    fn a_read_below_a_push_that_a_later_copy_takes_back_is_consistent() {
+        // `tee x; get y; get x; set p(alias of x); set q(alias of y)`: the stack holds x under y at the second read, the
+        // copies take both back
+        let mut b = body(4, &[(1, Act::Tee), (3, Act::Alias(1)), (4, Act::Alias(2))]);
+        b.get(0).set(1).get(2).get(1).set(3).set(4).get(3);
+        assert!(b.consistent(), "{:?}", b.why_broken);
+        assert_eq!(b.code, [0x20, 0, 0x22, 1]);
+    }
+
+    #[test]
     fn drop_takes_a_plain_push_back_and_otherwise_drops() {
         let mut b = body(2, &[(1, Act::Drop), (2, Act::Drop)]);
         b.get(0).set(1);
@@ -443,9 +664,9 @@ mod tests {
     }
 
     #[test]
-    fn drop_keep_never_takes_the_push_back() {
-        let mut b = body(1, &[(1, Act::DropKeep)]);
-        b.get(0).set(1);
-        assert_eq!(b.code, [0x20, 0, 0x1a]);
+    fn a_tee_nobody_reads_leaves_the_value_on_the_stack() {
+        let mut b = body(1, &[(1, Act::Stack)]);
+        b.get(0).tee(1);
+        assert_eq!(b.code, [0x20, 0]);
     }
 }

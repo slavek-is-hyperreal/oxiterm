@@ -1,0 +1,249 @@
+//! The v2 code generation pipeline of one function (stage 8.IR2 slice S3, spec 4.3-4.6): profile, placement, liveness,
+//! slot assignment, emission, and the two checks that replace the byte peephole and `localalloc`.
+//!
+//! 1. **Profile.** The code generator runs once over the function in virtual locals (`Mode::Profile`): one per IR
+//!    value, one per code-generator temporary per instruction. Nothing is emitted; the events (`local.get`,
+//!    `local.set`, `local.tee`, constants, `drop`, barriers, block, arm and edge markers) are recorded.
+//! 2. **Placement** ([`crate::place::plan`], opt >= 1): what each local is (rematerialised constant, alias, value on
+//!    the operand stack, `tee`d value, dropped write, or a slot), and the events of the code that follows from it.
+//! 3. **Liveness and slots** (`oxiscript_ir::liveness`, `oxiscript_ir::slots`): the values that still need a slot, from
+//!    the events of the placed code, get one per slot class by colouring their live ranges.
+//! 4. **Emission** (`Mode::Emit`): the generator runs again; every read and write goes through the placement
+//!    ([`Body`]) and the slot map. The events this pass records must be the events the model predicted (otherwise the
+//!    function is emitted with no placement at all, which is always correct and only costs instructions), and
+//!    `slotcheck` validates the slot assignment against the events that were actually emitted.
+
+use crate::body::{Act, Body, E};
+use crate::cx::Cx;
+use crate::func::{run_emitter, vt};
+use crate::{Diagnostic, E_UNSUPPORTED};
+use oxiscript_ir::layout::Layout;
+use oxiscript_ir::liveness::{live_ranges, liveness, Ev, LiveBlock, LiveProg};
+use oxiscript_ir::slotcheck::{slotcheck, SEv, SlotCheckInput};
+use oxiscript_ir::slots::{assign_slots, SlotMap, CLASSES};
+use oxiscript_ir::Func;
+use wasm_encoder::{Function, ValType};
+
+type R<T = ()> = Result<T, Diagnostic>;
+
+fn class(t: ValType) -> u8 {
+    match t {
+        ValType::I32 => 0,
+        ValType::I64 => 1,
+        ValType::F32 => 2,
+        _ => 3,
+    }
+}
+
+const CLASS_TYPES: [ValType; CLASSES] = [ValType::I32, ValType::I64, ValType::F32, ValType::F64];
+
+/// The programs the analyses and the checker run on, built from the events of placed code.
+struct Prog {
+    live: LiveProg,
+    check: Vec<Vec<SEv>>,
+    /// the value is read or written through a slot (not a parameter, not eliminated)
+    need: Vec<bool>,
+}
+
+fn comparable(e: &E) -> bool {
+    !matches!(e, E::Const | E::Drop | E::Other)
+}
+
+/// Build the liveness program and the slotcheck program from a stream of events. `fixed`: values whose storage is
+/// fixed (the function parameters).
+fn build(f: &Func, stream: &[E], fixed: &[bool], nvirt: usize) -> Prog {
+    let mut need = vec![false; nvirt];
+    for e in stream {
+        if let E::Get(x) | E::Set(x, _) | E::Tee(x, _) = e {
+            if !fixed[*x as usize] {
+                need[*x as usize] = true;
+            }
+        }
+    }
+    let nb = f.blocks.len();
+    let mut blocks: Vec<LiveBlock> = (0..nb)
+        .map(|b| LiveBlock {
+            succs: f.blocks[b].term.targets().iter().map(|t| t.block.0).collect(),
+            ..LiveBlock::default()
+        })
+        .collect();
+    let mut check: Vec<Vec<SEv>> = vec![Vec::new(); nb];
+    let mut stack: Vec<usize> = Vec::new();
+    let mut pending: Vec<u32> = Vec::new();
+    for (pos, e) in stream.iter().enumerate() {
+        let pos = pos as u32;
+        let top = stack.last().copied();
+        match *e {
+            E::BlockBegin(b) => {
+                let b = b as usize;
+                blocks[b].start = pos;
+                for p in &f.blocks[b].params {
+                    if need[p.0 as usize] {
+                        blocks[b].events.push((pos, Ev::Def(p.0)));
+                    }
+                }
+                stack.push(b);
+            }
+            E::BlockEnd => {
+                if let Some(b) = stack.pop() {
+                    blocks[b].end = pos + 1;
+                }
+            }
+            E::Get(x) => {
+                if let Some(b) = top {
+                    if need[x as usize] {
+                        blocks[b].events.push((pos, Ev::Use(x)));
+                        check[b].push(SEv::Use(x));
+                    }
+                }
+            }
+            E::Set(x, edge) | E::Tee(x, edge) => {
+                if let Some(b) = top {
+                    if need[x as usize] {
+                        if edge {
+                            pending.push(x);
+                        } else {
+                            blocks[b].events.push((pos, Ev::Def(x)));
+                            check[b].push(SEv::Def(x));
+                        }
+                    }
+                }
+            }
+            E::ArmBegin => {
+                if let Some(b) = top {
+                    check[b].push(SEv::ArmBegin);
+                }
+            }
+            E::ArmEnd => {
+                if let Some(b) = top {
+                    check[b].push(SEv::ArmEnd);
+                }
+            }
+            E::Edge(to) => {
+                if let Some(b) = top {
+                    blocks[b].events.push((pos, Ev::Edge(to)));
+                    check[b].push(SEv::Edge { to, params: std::mem::take(&mut pending) });
+                }
+            }
+            E::Const | E::Drop | E::Other => {}
+        }
+    }
+    Prog { live: LiveProg { blocks, nvals: nvirt }, check, need }
+}
+
+fn internal(f: &Func, msg: String) -> Diagnostic {
+    Diagnostic::new(E_UNSUPPORTED, format!("internal error in slot assignment: {msg}"), Some(f.name.clone()))
+}
+
+/// `slotcheck` runs on every function in debug builds, in the differential harness and when `OXI_SLOTCHECK` is set to
+/// anything but `0` (and not when it is `0`, which the compile-time measurements use).
+fn check_slots() -> bool {
+    match std::env::var("OXI_SLOTCHECK") {
+        Ok(v) => v != "0",
+        Err(_) => cfg!(any(debug_assertions, feature = "ir2-diff")),
+    }
+}
+
+/// One attempt at emitting the function with the plan; `None` when the emitting pass did not follow the model.
+fn attempt<'a>(
+    cx: &mut Cx<'a>,
+    f: &'a Func,
+    lay: &Layout,
+    vtypes: &[ValType],
+    fixed: &[bool],
+    plan: &crate::place::Plan,
+) -> R<Option<(Function, usize)>> {
+    let nvirt = vtypes.len();
+    let prog = build(f, &plan.stream, fixed, nvirt);
+    let l = liveness(&prog.live);
+    let lr = live_ranges(&prog.live, &l);
+    let classes: Vec<u8> = vtypes.iter().map(|t| class(*t)).collect();
+    let map: SlotMap = assign_slots(&lr, &prog.need, &classes, cx.opts.reuse_locals, f.values.len());
+    // the Wasm local of every virtual local: parameters keep theirs, then the slots by class
+    let np = f.params.len() as u32;
+    let mut base = [0u32; CLASSES];
+    let mut total = 0;
+    let mut locals: Vec<ValType> = Vec::new();
+    for c in 0..CLASSES {
+        base[c] = total;
+        total += map.counts[c];
+        locals.extend(std::iter::repeat(CLASS_TYPES[c]).take(map.counts[c] as usize));
+    }
+    let mut wmap = vec![u32::MAX; nvirt];
+    for (i, p) in f.params.iter().enumerate() {
+        wmap[p.value.0 as usize] = i as u32;
+    }
+    for v in 0..nvirt {
+        if let Some(s) = map.slot[v] {
+            wmap[v] = np + base[classes[v] as usize] + s;
+        }
+    }
+    let loc: Vec<u32> = (0..f.values.len() as u32).collect();
+    let body = Body::emitting(f.params.len(), vtypes.to_vec(), wmap, locals, plan.acts.clone(), plan.tee_sites.clone(), f.values.len() as u32);
+    let body = run_emitter(cx, f, lay, body, loc)?;
+    if !body.consistent() {
+        cx.fallback_reason = format!("the emitting pass could not carry out a decision ({})", body.why_broken);
+        return Ok(None);
+    }
+    let want: Vec<&E> = plan.stream.iter().filter(|e| comparable(e)).collect();
+    let got: Vec<&E> = body.events().iter().filter(|e| comparable(e)).collect();
+    if want != got {
+        let at = want.iter().zip(&got).position(|(a, b)| a != b).unwrap_or(want.len().min(got.len()));
+        cx.fallback_reason = format!(
+            "the events of the emitting pass differ from the model at {at} (model {} events, emitted {}): model {:?} emitted {:?}",
+            want.len(),
+            got.len(),
+            want.get(at.saturating_sub(2)..(at + 3).min(want.len())),
+            got.get(at.saturating_sub(2)..(at + 3).min(got.len()))
+        );
+        return Ok(None);
+    }
+    if check_slots() {
+        let actual = build(f, body.events(), fixed, nvirt);
+        let r = slotcheck(&SlotCheckInput { blocks: &actual.check, slot: &map.slot, class: &classes, counts: map.counts });
+        if let Err(e) = r {
+            return Err(internal(f, format!("slotcheck: {e}")));
+        }
+    }
+    Ok(Some(body.finish_emitted()))
+}
+
+pub(crate) fn gen_v2<'a>(cx: &mut Cx<'a>, f: &'a Func, lay: &Layout) -> R<(Function, usize)> {
+    cx.fallback_reason.clear();
+    let nvals = f.values.len();
+    let mut vtypes: Vec<ValType> = f.values.iter().map(|v| vt(&v.ty)).collect();
+    // pass 1: the profile
+    let loc: Vec<u32> = (0..nvals as u32).collect();
+    let mut prof = run_emitter(cx, f, lay, Body::profile(f.params.len(), vtypes.clone()), loc)?;
+    vtypes = prof.vtypes().to_vec();
+    let events = prof.take_events();
+    let nvirt = vtypes.len();
+    let mut fixed = vec![false; nvirt];
+    for p in &f.params {
+        fixed[p.value.0 as usize] = true;
+    }
+    let unplaced = || crate::place::Plan {
+        acts: vec![Act::Slot; nvirt],
+        stream: events.clone(),
+        rounds: 0,
+        frozen: 0,
+        tee_sites: Default::default(),
+    };
+    if cx.opts.opt >= 1 {
+        let plan = crate::place::plan(&events, &fixed, nvirt);
+        cx.placement.rounds += u64::from(plan.rounds);
+        cx.placement.frozen_locals += u64::from(plan.frozen);
+        if let Some(r) = attempt(cx, f, lay, &vtypes, &fixed, &plan)? {
+            cx.placement.placed += 1;
+            return Ok(r);
+        }
+        // the emitting pass did not follow the model: no placement for this function (always correct)
+        cx.placement.fell_back += 1;
+    } else {
+        cx.placement.not_placed += 1;
+    }
+    match attempt(cx, f, lay, &vtypes, &fixed, &unplaced())? {
+        Some(r) => Ok(r),
+        None => Err(internal(f, "the code generator's second pass differs from its first".to_string())),
+    }
+}

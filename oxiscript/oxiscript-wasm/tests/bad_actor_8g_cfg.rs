@@ -334,7 +334,9 @@ fn run_range(lo: u64, hi: u64, n: usize, wide: bool, noparam: bool) -> St {
         let nb = n.min(3 + (seed as usize % (n - 2)));
         let src = gen_cfg_x(seed, nb, wide, noparam);
         let m = parse_module(&src).unwrap_or_else(|e| panic!("seed {seed}: parse {e}\n{src}"));
-        let errs = verify(&m);
+        // the generator also draws irreducible graphs: since 8.IR2 S3 the verifier rejects them (V-CFG-3), and `check`
+        // below expects the compiler to report exactly OXS-E0600 for those
+        let errs: Vec<_> = verify(&m).into_iter().filter(|e| !e.to_string().contains("V-CFG-3")).collect();
         assert_eq!(errs.len(), 0, "seed {seed}: generated IR does not verify: {errs:?}\n{src}");
         let mut rng = Rng(seed * 31 + 5);
         check(&src, &m, &mut rng, &mut st, &format!("seed {seed}"));

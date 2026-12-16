@@ -99,7 +99,7 @@
     unreachable
   )
   (func (;23;) (type 11) (param i32 f64) (result i32)
-    (local i32 i32 f64)
+    (local i32 f64)
     block ;; label = @1
       local.get 0
       call 6
@@ -112,21 +112,21 @@
       end
       local.get 0
       call 5
-      local.set 3
+      local.set 2
       local.get 0
       call 4
-      local.get 3
+      local.get 2
       local.set 2
     end
     local.get 2
     f64.load
-    local.set 4
-    local.get 4
+    local.set 3
+    local.get 3
     local.get 1
     f64.add
-    local.set 4
+    local.set 3
     local.get 2
-    local.get 4
+    local.get 3
     f64.store
     local.get 2
     return

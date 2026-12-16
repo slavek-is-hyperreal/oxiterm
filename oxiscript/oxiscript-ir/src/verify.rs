@@ -846,6 +846,23 @@ impl<'a> Verifier<'a> {
             }
         }
         let dominates = |a: usize, b: usize| tin[a] <= tin[b] && tout[b] <= tout[a];
+        // V-CFG-3: the reachable CFG is reducible: every retreating edge of the depth-first order (an edge to a
+        // block that is not earlier in reverse postorder) goes to a dominator of its source
+        'cfg3: for (b, ss) in succs.iter().enumerate() {
+            if !reach[b] {
+                continue;
+            }
+            for &s in ss {
+                if po[s] >= po[b] && !dominates(s, b) {
+                    // one report per function: the first offending edge
+                    self.e(format!(
+                        "block `{}`: V-CFG-3: irreducible control flow (the edge to `{}` retreats to a block that does not dominate its source)",
+                        f.blocks[b].label, f.blocks[s].label
+                    ));
+                    break 'cfg3;
+                }
+            }
+        }
 
         for (bi, b) in f.blocks.iter().enumerate() {
             let check_use = |this: &mut Self, v: ValueId, at: i64| {

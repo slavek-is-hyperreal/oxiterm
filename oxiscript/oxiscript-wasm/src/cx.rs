@@ -27,6 +27,8 @@ pub(crate) const USER_GLOBAL_BASE: u32 = 9;
 
 pub(crate) struct Cx<'a> {
     pub placement: crate::PlacementStats,
+    /// why the last function that fell back to emission with no placement did (recorder and tests only)
+    pub fallback_reason: String,
     pub m: &'a Module,
     pub opts: &'a CompileOptions,
     pub lay: Layout,
@@ -138,6 +140,7 @@ impl<'a> Cx<'a> {
             .any(|a| a.name == "profile" && a.args.first().map(String::as_str) == Some("safety"));
         let mut cx = Cx {
             placement: crate::PlacementStats::default(),
+            fallback_reason: String::new(),
             m,
             opts,
             lay,

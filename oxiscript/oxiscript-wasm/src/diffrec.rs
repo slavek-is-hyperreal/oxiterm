@@ -50,7 +50,7 @@ fn options_text(o: &CompileOptions) -> String {
     let ifaces: Vec<String> = o.interfaces.iter().map(oxiscript_abi::idl::Interface::import_module).collect();
     let custom = o.custom_runtime.as_ref().map(|c| (h128(&c.wasm), c.exports.len()));
     format!(
-        "ifaces={ifaces:?} needs={:?} raw_mem={} user_bridge={} runtime={:?} validate={} raw_exports={} target={:?} debug_rt={} opt={} crates={:?} custom={custom:?} limits={:?} fuel={} reuse={}",
+        "ifaces={ifaces:?} needs={:?} raw_mem={} user_bridge={} runtime={:?} validate={} raw_exports={} target={:?} debug_rt={} opt={} crates={:?} custom={custom:?} limits={:?} fuel={} reuse={} pipeline={:?}",
         o.needs,
         o.verify.allow_raw_memory,
         o.verify.allow_user_bridge,
@@ -63,7 +63,8 @@ fn options_text(o: &CompileOptions) -> String {
         o.rust_crates,
         o.limits,
         o.instrument_fuel,
-        o.reuse_locals
+        o.reuse_locals,
+        o.pipeline
     )
 }
 
@@ -84,24 +85,13 @@ pub(crate) fn record(m: &Module, o: &CompileOptions, r: &Result<Output, Diagnost
     }
 }
 
-/// Append what the byte peephole did to one function body (`peep-<pid>.tsv`, one line per function):
-/// `name rounds cap_hit ir_rewrites tmp_rewrites cross_d coupled bc_multi why declined v1_cap` (why: 0 placed, 1 decisions do not describe the rewrite, 2 nothing to place, 3 a decision could not be carried out, 4 bytes differ). Does nothing unless `OXI_IR2_DIFF_DIR` is set.
-pub(crate) fn peephole(name: &str, st: &crate::peephole::Stats, why: u8, v1_cap: bool) {
+/// Append what the byte peephole of the v1 pipeline did to one function body (`peep-<pid>.tsv`, one line per function:
+/// `name rounds cap_hit`). Does nothing unless `OXI_IR2_DIFF_DIR` is set.
+pub(crate) fn peephole(name: &str, st: &crate::peephole::Stats) {
     let Some(dir) = std::env::var_os("OXI_IR2_DIFF_DIR") else { return };
     let path = std::path::Path::new(&dir).join(format!("peep-{}.tsv", std::process::id()));
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = f.write_all(
-            format!("{name}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", st.rounds, u8::from(st.cap_hit), st.ir, st.tmp, st.cross_d, u8::from(st.coupled()), st.bc_multi, why, st.declined, u8::from(v1_cap)).as_bytes(),
-        );
-    }
-}
-
-/// A function whose placed emission did not end at v1's bytes (`mm-<pid>.tsv`).
-pub(crate) fn mismatch(name: &str) {
-    let Some(dir) = std::env::var_os("OXI_IR2_DIFF_DIR") else { return };
-    let path = std::path::Path::new(&dir).join(format!("mm-{}.tsv", std::process::id()));
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = f.write_all(format!("{name}\n").as_bytes());
+        let _ = f.write_all(format!("{name}\t{}\t{}\n", st.rounds, u8::from(st.cap_hit)).as_bytes());
     }
 }
 
@@ -124,13 +114,4 @@ pub(crate) fn dump(name: &str, tag: &str, code: &[u8]) {
     }
     let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     let _ = std::fs::write(std::path::Path::new(&dir).join(format!("dump-{tag}-{safe}.txt")), out);
-}
-
-/// Why a placed emission was not used (`why-<pid>.tsv`).
-pub(crate) fn why(name: &str, why: &str) {
-    let Some(dir) = std::env::var_os("OXI_IR2_DIFF_DIR") else { return };
-    let path = std::path::Path::new(&dir).join(format!("why-{}.tsv", std::process::id()));
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = f.write_all(format!("{name}\t{why}\n").as_bytes());
-    }
 }

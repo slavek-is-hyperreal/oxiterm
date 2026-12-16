@@ -59,6 +59,8 @@
 )]
 
 pub mod cost;
+#[doc(hidden)]
+pub mod alpha;
 mod body;
 mod cx;
 pub mod erase;
@@ -74,6 +76,7 @@ pub mod meter;
 mod modlayout;
 mod peephole;
 mod place;
+mod slotgen;
 mod stubrt;
 mod target;
 mod wrap;
@@ -221,6 +224,19 @@ pub struct CompileOptions {
     /// per remaining value: only for differential tests (same results, same fuel, bigger frames).
     #[doc(hidden)]
     pub reuse_locals: bool,
+    /// Which code generation pipeline: `V2` (default, stage 8.IR2 slice S3: placement and slot assignment on the
+    /// emission profile, liveness, `slotcheck`) or `V1` (the byte peephole and `localalloc`, kept until the end of
+    /// 8.IR2 as the reference of the differential harness).
+    #[doc(hidden)]
+    pub pipeline: Pipeline,
+}
+
+/// The code generation pipeline (see [`CompileOptions::pipeline`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Pipeline {
+    V1,
+    #[default]
+    V2,
 }
 
 /// Compiled 8.N user Rust runtime (`oxiscript-rc` + `oxiscript-rtbridge` + opted-in local/inline crates)
@@ -251,6 +267,7 @@ impl Default for CompileOptions {
             limits: None,
             instrument_fuel: false,
             reuse_locals: true,
+            pipeline: Pipeline::V2,
         }
     }
 }
@@ -264,23 +281,21 @@ pub struct Stats {
     pub placement: PlacementStats,
 }
 
-/// What the placement of values (`place_wasm`, stage 8.IR2 slice S2) did to the functions of one compilation at
-/// opt level 1: every function lands in exactly one of `placed`, `declined` (nothing to place), `inconsistent`,
-/// `mismatched`. A function that is not `placed` is emitted exactly as v1 emitted it, so the bytes never depend on
-/// whether a placement was possible.
+/// What the placement of values (`place_wasm`, stage 8.IR2 slices S2 and S3) did to the functions of one compilation.
+/// Every function lands in exactly one of `placed`, `not_placed`, `fell_back`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PlacementStats {
-    /// emitted from the placement; the byte peephole ended at the bytes v1 ended at
+    /// emitted from the placement of the model (opt >= 1)
     pub placed: u64,
-    /// nothing to place, or the peephole's decisions do not describe its whole rewrite: v1 path
-    pub declined: u64,
-    /// a decision could not be carried out while emitting: v1 path
-    pub inconsistent: u64,
-    /// emitted from the placement but the bytes differ from v1's: v1 path (the self-check of this slice)
-    pub mismatched: u64,
-    /// rewrites the byte peephole made on the locals of IR values in the functions that took the v1 path (in the
-    /// placed functions it does not touch them: `place_wasm` took those decisions)
-    pub ir_rewrites_on_v1_path: u64,
+    /// opt 0: no placement is asked for, every value keeps its slot
+    pub not_placed: u64,
+    /// the emitting pass did not follow the model (a decision could not be carried out): this function was emitted
+    /// with no placement, which is correct and only costs instructions
+    pub fell_back: u64,
+    /// locals the model could not decide as a whole (left as plain slots), summed over the functions
+    pub frozen_locals: u64,
+    /// rounds of the placement rules, summed over the functions
+    pub rounds: u64,
 }
 
 pub struct Output {
@@ -356,6 +371,10 @@ fn compile_with_stats_inner(module: &Module, erased: &Module, opts: &CompileOpti
                         "OXS-E0400"
                     } else if msg.contains("OXS-E0401") {
                         "OXS-E0401"
+                    } else if msg.contains("V-CFG-3") {
+                        // reducibility is a verifier rule since 8.IR2 S3; the code of the refusal is the one the code
+                        // generator always gave
+                        E_IRREDUCIBLE
                     } else {
                         E_VERIFY
                     };

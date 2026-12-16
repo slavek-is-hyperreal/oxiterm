@@ -324,6 +324,94 @@ fn differential(debug: bool) {
     assert!(diffs.is_empty(), "{} optimised/unoptimised differences", diffs.len());
 }
 
+/// Compile with the given pipeline, call every no-capability export, and collect the outcome and the fuel of every call.
+fn run_pipeline(src: &str, opt: u8, pipeline: oxiscript_wasm::Pipeline, metered: bool) -> (Outcome, Vec<u64>) {
+    let o = Options { pipeline, instrument_fuel: metered, ..opts(opt, true) };
+    let out = match std::panic::catch_unwind(|| compile_program("main", src, &mut loader(), &interfaces(), &o)) {
+        Ok(Ok(o)) => o,
+        Ok(Err(_)) => return (Outcome { compiled: false, load: String::new(), log: vec![], calls: vec![], live: 0 }, vec![]),
+        Err(_) => return (Outcome { compiled: false, load: "PANIC".into(), log: vec![], calls: vec![], live: 0 }, vec![]),
+    };
+    let env = env();
+    let mut rt = match env.host.instantiate(&out.wasm, Grants::all()) {
+        Ok(r) => r,
+        Err(e) => {
+            let log = env.sink.lines().into_iter().map(|l| l.msg).collect();
+            return (Outcome { compiled: true, load: errstr(&e), log, calls: vec![], live: 0 }, vec![]);
+        }
+    };
+    let (mut calls, mut fuel) = (Vec::new(), Vec::new());
+    for name in rt.user_exports() {
+        let Some((ps, _)) = rt.export_type(&name) else { continue };
+        for seed in [0i64, 1, 7, 30] {
+            let mut args = Vec::new();
+            let mut ok = true;
+            for p in &ps {
+                match format!("{p:?}").as_str() {
+                    "I32" => args.push(Value::I32(seed as i32)),
+                    "I64" => args.push(Value::I64(seed)),
+                    "F32" => args.push(Value::F32(seed as f32 * 0.5)),
+                    "F64" => args.push(Value::F64(seed as f64 * 0.5)),
+                    _ => ok = false,
+                }
+            }
+            if !ok {
+                break;
+            }
+            let r = rt.call_export(&name, &args);
+            fuel.push(rt.last_fuel_used());
+            match r {
+                Ok(r) => calls.push(format!("{name}({seed}) = {}", r.iter().map(vstr).collect::<Vec<_>>().join(","))),
+                Err(e) => {
+                    calls.push(format!("{name}({seed}) -> {}", errstr(&e)));
+                    break;
+                }
+            }
+        }
+    }
+    let log = env.sink.lines().into_iter().map(|l| l.msg).collect();
+    let live = if rt.is_poisoned() { -1 } else { rt.deinit().unwrap_or(-2) };
+    (Outcome { compiled: true, load: String::new(), log, calls, live }, fuel)
+}
+
+/// 8.IR2 slice S3 (10.1, behaviour): the v1 and the v2 code generation pipelines give identical results, trap kinds, log
+/// lines and leak counts on every corpus program (debug runtime, so a use of a freed object traps), at opt 0 and 1, plain
+/// and with the native meter; and the fuel of every call (the first included) is never higher with v2.
+#[test]
+fn v1_and_v2_pipelines_agree_on_the_corpus() {
+    use oxiscript_wasm::Pipeline::{V1, V2};
+    let (mut n, mut calls, mut cheaper, mut fuel1, mut fuel2) = (0, 0, 0, 0u64, 0u64);
+    let mut bad = Vec::new();
+    for (_, name, src) in corpus() {
+        for opt in [0u8, 1] {
+            for metered in [false, true] {
+                let (a, fa) = run_pipeline(&src, opt, V1, metered);
+                let (b, fb) = run_pipeline(&src, opt, V2, metered);
+                n += 1;
+                if a != b {
+                    bad.push(format!("{name} opt {opt} metered {metered}:\n v1 {a:?}\n v2 {b:?}"));
+                    continue;
+                }
+                for (i, (x, y)) in fa.iter().zip(&fb).enumerate() {
+                    // a call that ran out of fuel stopped at the limit, not at the end of its work
+                    if a.calls.get(i).is_some_and(|c| c.contains(OUT_OF_FUEL)) {
+                        continue;
+                    }
+                    calls += 1;
+                    fuel1 += x;
+                    fuel2 += y;
+                    cheaper += usize::from(y < x);
+                    if y > x {
+                        bad.push(format!("{name} opt {opt} metered {metered}: fuel {y} with v2, {x} with v1"));
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("v1/v2: {n} program runs, {calls} calls compared; fuel v1 {fuel1} v2 {fuel2}; {cheaper} calls cheaper with v2");
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
 #[test]
 fn opt_differential_linked() {
     differential(false);

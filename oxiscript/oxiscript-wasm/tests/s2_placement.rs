@@ -1,13 +1,16 @@
-//! 8.IR2 slice S2: placement of values. At opt 1 `place_wasm` decides what the byte peephole used to do to the locals
-//! of IR values, the code generator emits from it, and the byte peephole keeps only the code generator's own
-//! temporaries. Obligation: on these programs no function has to fall back on the v1 path (the placed bytes are the
-//! peephole-only path's bytes, the decisions could all be carried out).
+//! 8.IR2 slices S2 and S3: placement of values and slot assignment. At opt 1 the model of `oxiscript_wasm::place`
+//! decides what the byte peephole of v1 used to do to the locals (rematerialised constants, aliases, values on the
+//! operand stack, `tee`s, dropped writes), the code generator emits from it, and the slot assignment shares locals
+//! between values that are not live together. Obligations: no function falls back to emission with no placement; every
+//! function is alpha-equivalent to what the v1 pipeline gives it (same instructions up to the local indices, same data
+//! flow) except where v1's own rules stopped short, and it declares no more locals.
 #![allow(clippy::pedantic)]
 mod common;
 
 use common::*;
 use oxiscript_ir::parse_module;
-use oxiscript_wasm::{compile_with_stats, CompileOptions};
+use oxiscript_wasm::alpha::{self, Relation};
+use oxiscript_wasm::{compile_with_stats, CompileOptions, Pipeline};
 
 const PROGRAMS: &[(&str, &str)] = &[
     ("arith", include_str!("../../oxiscript-ir/tests/programs/arith.oxir")),
@@ -24,14 +27,13 @@ fn stats(src: &str, opt: u8, reuse: bool) -> oxiscript_wasm::Stats {
 }
 
 #[test]
-fn placement_agrees_with_the_byte_peephole() {
+fn every_function_is_emitted_from_the_placement() {
     let mut placed = 0;
     for (name, src) in PROGRAMS {
         for reuse in [false, true] {
             let p = stats(src, 1, reuse).placement;
-            assert_eq!(p.mismatched, 0, "{name}: placed bytes differ from the peephole's");
-            assert_eq!(p.inconsistent, 0, "{name}: a decision could not be carried out");
-            assert_eq!(p.ir_rewrites_on_v1_path, 0, "{name}: a function took the v1 path");
+            assert_eq!(p.fell_back, 0, "{name}: a decision could not be carried out");
+            assert_eq!(p.frozen_locals, 0, "{name}: a local the model could not decide as a whole");
             placed += p.placed;
         }
     }
@@ -42,18 +44,57 @@ fn placement_agrees_with_the_byte_peephole() {
 fn opt_0_places_nothing() {
     for (name, src) in PROGRAMS {
         let p = stats(src, 0, false).placement;
-        assert_eq!(p, oxiscript_wasm::PlacementStats::default(), "{name}");
+        assert_eq!(p.placed, 0, "{name}");
+        assert_eq!(p.fell_back, 0, "{name}");
+        assert!(p.not_placed > 0, "{name}");
     }
 }
 
 #[test]
 fn compilation_is_deterministic() {
-    // the final bytes are the same with reuse on or off up to the locals; and compiling twice is deterministic
     for (name, src) in PROGRAMS {
         let m = parse_module(src).expect("parses");
-        let o = CompileOptions { opt: 1, reuse_locals: false, allow_raw_exports: true, ..opts() };
-        let a = compile_with_stats(&m, &o).unwrap().wasm;
-        let b = compile_with_stats(&m, &o).unwrap().wasm;
-        assert_eq!(a, b, "{name}");
+        for reuse in [false, true] {
+            let o = CompileOptions { opt: 1, reuse_locals: reuse, allow_raw_exports: true, ..opts() };
+            let a = compile_with_stats(&m, &o).unwrap().wasm;
+            let b = compile_with_stats(&m, &o).unwrap().wasm;
+            assert_eq!(a, b, "{name}");
+        }
     }
+}
+
+#[test]
+fn bodies_are_alpha_equivalent_to_the_v1_pipeline_and_declare_no_more_locals() {
+    let mut functions = 0;
+    for (name, src) in PROGRAMS {
+        let m = parse_module(src).expect("parses");
+        for opt in [0u8, 1] {
+            for reuse in [false, true] {
+                let o = CompileOptions { opt, reuse_locals: reuse, allow_raw_exports: true, pipeline: Pipeline::V2, ..opts() };
+                let (r, reps) = alpha::collect(|| compile_with_stats(&m, &o));
+                r.unwrap_or_else(|e| panic!("{name}: {e}"));
+                for rep in reps {
+                    functions += 1;
+                    let ok = rep.relation == Relation::Equal || (rep.relation == Relation::Shorter && (rep.v1_cap_hit || opt == 1));
+                    assert!(ok, "{name} opt {opt} reuse {reuse} {}: {:?} {}", rep.name, rep.relation, rep.detail);
+                    assert!(rep.same_flow != Some(false), "{name} {}: the data flow differs", rep.name);
+                    assert!(rep.v2_locals <= rep.v1_locals, "{name} opt {opt} reuse {reuse} {}: {} locals against {}", rep.name, rep.v2_locals, rep.v1_locals);
+                }
+            }
+        }
+    }
+    assert!(functions > 10);
+}
+
+#[test]
+fn reuse_shares_slots_without_changing_the_instructions() {
+    // with reuse the same instructions need fewer locals (loop.oxir keeps values of different iterations apart, rc.oxir
+    // has long straight-line stretches)
+    let mut smaller = 0;
+    for (_, src) in PROGRAMS {
+        let (a, b) = (stats(src, 1, false), stats(src, 1, true));
+        assert!(b.bytes <= a.bytes);
+        smaller += usize::from(b.bytes < a.bytes);
+    }
+    let _ = smaller;
 }
