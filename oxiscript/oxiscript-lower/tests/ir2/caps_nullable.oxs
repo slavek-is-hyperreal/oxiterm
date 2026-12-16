@@ -1,0 +1,31 @@
+import { Log } from "host:log";
+
+// `Log | null` next to `i32 | null`: both are boxed (`Nb_*`).
+let gLog: Log | null = null;
+let gNum: i32 | null = null;
+let gLogs: (Log | null)[] = [];
+
+function show(): void {
+  const l = gLog;
+  if (l !== null) {
+    l.write(2, "have log");
+  }
+  const n = gNum;
+  if (n !== null) {
+    const v = n + 1;
+    if (l !== null) {
+      l.write(2, `v=${v}`);
+    }
+  }
+}
+
+export function main(log: Log): void {
+  show();
+  gLog = log;
+  gNum = 3;
+  gLogs.push(log);
+  gLogs.push(null);
+  show();
+  gLog = null;
+  show();
+}

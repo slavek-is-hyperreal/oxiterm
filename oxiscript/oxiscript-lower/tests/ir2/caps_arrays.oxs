@@ -1,0 +1,22 @@
+import { Log } from "host:log";
+
+// `Log[]` next to `i32[]`: helper functions keyed by the element type, the array literal rewrite at opt 1.
+export function main(log: Log): void {
+  const logs: Log[] = [log, log];
+  logs.forEach((l: Log): void => {
+    l.write(2, "x");
+  });
+  const ns: i32[] = [1, 2, 3];
+  ns.forEach((n: i32): void => {
+    log.write(2, `n=${n}`);
+  });
+  const sizes = logs.map((l: Log): i32 => 1);
+  const kept = logs.filter((l: Log): bool => true);
+  const doubled = ns.map((n: i32): i32 => n * 2);
+  const some = ns.filter((n: i32): bool => n > 1);
+  log.write(2, `${sizes.length} ${kept.length} ${doubled.length} ${some.length}`);
+  const more: Log[] = [];
+  more.push(log);
+  more.push(logs[0]);
+  log.write(2, `${more.length}`);
+}

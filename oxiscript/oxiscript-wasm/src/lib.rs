@@ -62,6 +62,8 @@ pub mod cost;
 mod body;
 mod cfg;
 mod cx;
+#[cfg(feature = "ir2-diff")]
+mod diffrec;
 #[doc(hidden)]
 pub mod frame;
 mod func;
@@ -313,6 +315,13 @@ pub fn compile(module: &Module, opts: &CompileOptions) -> Result<Vec<u8>, Diagno
 }
 
 pub fn compile_with_stats(module: &Module, opts: &CompileOptions) -> Result<Output, Diagnostics> {
+    let r = compile_with_stats_inner(module, opts);
+    #[cfg(feature = "ir2-diff")]
+    diffrec::record(module, opts, &r);
+    r
+}
+
+fn compile_with_stats_inner(module: &Module, opts: &CompileOptions) -> Result<Output, Diagnostics> {
     let errs = oxiscript_ir::host::verify_with_interfaces(module, opts.verify, &opts.interfaces);
     if !errs.is_empty() {
         // one diagnostic per verifier error; host-boundary codes are kept

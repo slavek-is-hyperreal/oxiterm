@@ -1,0 +1,226 @@
+#![allow(clippy::pedantic, clippy::nursery)]
+//! Stage 8.IR2 slice S1: the differential harness `ir2_diff` (spec 10.1), minimal form for a representation change.
+//!
+//! The oracle of S1 (PG-1) is byte equality of the final linked Wasm against the compiler before the slice.
+//! This test compiles an explicit corpus (the syntax corpus, the OxiPerf suites, the std modules, the programs in
+//! `tests/ir2/`) at opt 0 and opt 1, for the targets device, web and server, plain and metered, and writes one line
+//! per compilation: `name|opt|target|fuel <TAB> length:hash <TAB> roundtrip`.
+//!
+//! * `OXI_IR2_DIFF_OUT=<file>`: write the manifest there (otherwise the test only checks that every module
+//!   round-trips through the text form, SG-8, and that nothing panics).
+//! * `OXI_IR2_DIFF_BASE=<file>`: compare against a manifest written by the compiler before the change; every line
+//!   must be identical.
+//!
+//! Run it on the old compiler first (`git worktree add <dir> <commit>`), then on the new one, and compare. The
+//! recorder of `oxiscript-wasm` (feature `ir2-diff`, `OXI_IR2_DIFF_DIR`) additionally covers every compilation
+//! done by the other test suites.
+mod common;
+use common::*;
+use oxiscript_check::{check_program, CheckOptions, MapLoader};
+use oxiscript_lower::{compile_program, Options};
+use oxiscript_wasm::{RuntimeMode, Target};
+use std::fmt::Write as _;
+
+fn fnv(data: &[u8], seed: u64) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64 ^ seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    for &b in data {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+fn hash(data: &[u8]) -> String {
+    format!("{}:{:016x}{:016x}", data.len(), fnv(data, 1), fnv(data, 2))
+}
+
+fn root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn files(dir: &std::path::Path, ext: &str) -> Vec<std::path::PathBuf> {
+    let mut v: Vec<_> = std::fs::read_dir(dir)
+        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == ext)).collect())
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+fn loader() -> MapLoader {
+    let mut m = MapLoader::default();
+    m.0.insert(
+        "util".into(),
+        "export function a(): i32 { return 1; }\nexport const b: i32 = 2;\nexport struct d { x: i32; }\nexport struct Box<T> { v: T; }\n".into(),
+    );
+    m.0.insert("std/math".into(), "export function sqrt(x: f64): f64 { return x; }\n".into());
+    // the std-preview ports the OxiPerf `lib_*` workloads import as `./<port>`
+    if let Ok(rd) = std::fs::read_dir(root().join("std-preview")) {
+        for e in rd.filter_map(|e| e.ok()) {
+            let port = e.file_name().to_string_lossy().to_string();
+            if let Ok(src) = std::fs::read_to_string(e.path().join(format!("{port}.oxs"))) {
+                m.0.insert(port.clone(), src);
+            }
+        }
+    }
+    m
+}
+
+/// A program that imports every export of a bundled std module, so that `lower_all` lowers all of it.
+fn std_program(path: &std::path::Path) -> Option<(String, String)> {
+    let stem = path.file_stem()?.to_string_lossy().to_string();
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut names = Vec::new();
+    for line in text.lines() {
+        let l = line.trim_start();
+        let Some(rest) = l.strip_prefix("export ") else { continue };
+        let rest = rest.strip_prefix("async ").unwrap_or(rest);
+        for kw in ["function ", "struct ", "class ", "const ", "enum ", "type ", "interface "] {
+            if let Some(r) = rest.strip_prefix(kw) {
+                let n: String = r.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+                if !n.is_empty() && !names.contains(&n) {
+                    names.push(n);
+                }
+                break;
+            }
+        }
+    }
+    if names.is_empty() {
+        return None;
+    }
+    let src = format!("import {{ {} }} from \"std/{stem}\";\nexport function main(): void {{}}\n", names.join(", "));
+    Some((format!("std_{stem}"), src))
+}
+
+fn corpus() -> Vec<(String, String, bool)> {
+    let r = root();
+    let mut v: Vec<(String, String, bool)> = Vec::new();
+    for p in files(&r.join("oxiscript/oxiscript-syntax/tests/corpus/valid"), "oxs") {
+        v.push((format!("syntax_{}", p.file_stem().unwrap().to_string_lossy()), std::fs::read_to_string(&p).unwrap(), true));
+    }
+    if let Ok(rd) = std::fs::read_dir(r.join("bench/oxiperf/suites")) {
+        let mut dirs: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+        dirs.sort();
+        for d in dirs {
+            let f = d.join("main.oxs");
+            if let Ok(s) = std::fs::read_to_string(&f) {
+                v.push((format!("perf_{}", d.file_name().unwrap().to_string_lossy()), s, false));
+            }
+        }
+    }
+    for p in files(&r.join("oxiscript/std"), "oxs") {
+        if let Some((n, s)) = std_program(&p) {
+            v.push((n, s, true));
+        }
+    }
+    for p in files(&r.join("oxiscript/oxiscript-lower/tests/ir2"), "oxs") {
+        v.push((format!("ir2_{}", p.file_stem().unwrap().to_string_lossy()), std::fs::read_to_string(&p).unwrap(), false));
+    }
+    v
+}
+
+fn all_interfaces() -> Vec<oxiscript_abi::idl::Interface> {
+    let mut v = interfaces();
+    for src in [
+        include_str!("../../oxiscript-abi/idl/timer.idl"),
+        include_str!("../../oxiscript-abi/idl/clock.idl"),
+        include_str!("../../oxiscript-abi/idl/fs.idl"),
+        include_str!("../../oxiscript-abi/idl/net.idl"),
+        include_str!("../../oxiscript-abi/idl/proc.idl"),
+        include_str!("../../oxiscript-abi/idl/iso.idl"),
+        include_str!("../../oxiscript-abi/idl/tx.idl"),
+        include_str!("../../oxiscript-abi/idl/rx.idl"),
+    ] {
+        v.extend(oxiscript_abi::idl::parse(src).expect("bundled idl"));
+    }
+    v
+}
+
+#[test]
+fn ir2_diff_corpus() {
+    let ifaces = all_interfaces();
+    let targets = [("device", Target::Device), ("web", Target::Web), ("server", Target::Server)];
+    let mut out = String::new();
+    let (mut n_prog, mut n_compiled, mut n_err, mut n_roundtrip_fail) = (0usize, 0usize, 0usize, 0usize);
+    let mut failures = String::new();
+    for (name, src, lower_all) in corpus() {
+        n_prog += 1;
+        let ck = check_program("main", &src, &mut loader(), &CheckOptions { hosts: ifaces.clone(), ..CheckOptions::default() });
+        if !ck.ok() {
+            if name.starts_with("ir2_") {
+                failures.push_str(&format!("{name}: the program of this harness does not check: {:?}\n", ck.diagnostics));
+            }
+            let _ = writeln!(out, "{name}\tCHECK_ERR\t-");
+            n_err += 1;
+            continue;
+        }
+        for opt in [0u8, 1] {
+            for (tn, target) in targets {
+                for fuel in [false, true] {
+                    let o = Options { runtime: RuntimeMode::Linked, lower_all, opt_level: opt, target, instrument_fuel: fuel, ..Options::default() };
+                    let key = format!("{name}|{opt}|{tn}|{}", if fuel { "metered" } else { "plain" });
+                    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compile_program("main", &src, &mut loader(), &ifaces, &o)));
+                    match res {
+                        Err(_) => {
+                            let _ = writeln!(out, "{key}\tPANIC\t-");
+                            failures.push_str(&format!("{key}: panic\n"));
+                        }
+                        Ok(Err(e)) => {
+                            let code = e.0.first().map_or(String::new(), |d| d.code.clone());
+                            let _ = writeln!(out, "{key}\tERR:{code}\t-");
+                            n_err += 1;
+                        }
+                        Ok(Ok(c)) => {
+                            n_compiled += 1;
+                            // SG-8: the text form of every generated module round-trips
+                            let text = oxiscript_ir::print_module(&c.module);
+                            let rt = match oxiscript_ir::parse_module(&text) {
+                                Ok(m2) if m2 == c.module => "ok",
+                                Ok(_) => "DIFF",
+                                Err(_) => "PARSE_ERR",
+                            };
+                            if rt != "ok" {
+                                n_roundtrip_fail += 1;
+                                failures.push_str(&format!("{key}: text round trip {rt}\n"));
+                            }
+                            let _ = writeln!(out, "{key}\t{}\t{rt}", hash(&c.wasm));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("ir2_diff: {n_prog} programs, {n_compiled} compilations ok, {n_err} refused (check or compile), {n_roundtrip_fail} text round-trip failures");
+    if let Ok(p) = std::env::var("OXI_IR2_DIFF_OUT") {
+        std::fs::write(&p, &out).expect("write manifest");
+    }
+    if let Ok(p) = std::env::var("OXI_IR2_DIFF_BASE") {
+        let base = std::fs::read_to_string(&p).expect("read base manifest");
+        // compare the length:hash column only (the round-trip column is about the new compiler)
+        let col = |s: &str| -> std::collections::BTreeMap<String, String> {
+            s.lines().filter_map(|l| { let mut it = l.split('\t'); Some((it.next()?.to_string(), it.next()?.to_string())) }).collect()
+        };
+        let (a, b) = (col(&base), col(&out));
+        let mut diffs = 0usize;
+        for (k, v) in &a {
+            match b.get(k) {
+                Some(w) if w == v => {}
+                Some(w) => {
+                    diffs += 1;
+                    failures.push_str(&format!("DIFFERENT {k}: base {v} now {w}\n"));
+                }
+                None => {
+                    diffs += 1;
+                    failures.push_str(&format!("MISSING {k}\n"));
+                }
+            }
+        }
+        for k in b.keys() {
+            if !a.contains_key(k) {
+                diffs += 1;
+                failures.push_str(&format!("NEW {k}\n"));
+            }
+        }
+        eprintln!("ir2_diff: compared {} entries against the base manifest, {diffs} differences", a.len());
+    }
+    assert!(failures.is_empty(), "\n{failures}");
+}

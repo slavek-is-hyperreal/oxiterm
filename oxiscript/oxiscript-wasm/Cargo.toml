@@ -12,6 +12,8 @@ default = []
 debug-runtime = []
 # Embed the 8.N bridge blob (runtime + linked Rust crates, ~1 MB) so programs may `import ... from "rust:<crate>"`.
 rust-bridge = []
+# The recorder of the 8.IR2 differential harness (`diffrec.rs`): off in every shipped build.
+ir2-diff = []
 
 [dependencies]
 oxiscript-abi = { path = "../oxiscript-abi" }

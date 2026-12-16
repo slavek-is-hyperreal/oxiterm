@@ -1,0 +1,42 @@
+import { Log } from "host:log";
+
+// A class with a host handle field (constructor dummy), `let l: Log;` without initialiser, and two user structs
+// that differ only in `i32` against `Log` (they must stay two types).
+class Holder {
+  log: Log;
+  n: i32;
+  constructor(log: Log) {
+    this.log = log;
+    this.n = 0;
+  }
+  say(): void {
+    this.log.write(2, `n=${this.n}`);
+  }
+}
+
+struct A {
+  x: i32;
+}
+
+struct B {
+  x: Log;
+}
+
+function pick(flag: bool, a: Log, b: Log): Log {
+  let l: Log;
+  if (flag) {
+    l = a;
+  } else {
+    l = b;
+  }
+  return l;
+}
+
+export function main(log: Log): void {
+  const h = new Holder(log);
+  h.say();
+  const a: A = { x: 1 };
+  const b: B = { x: log };
+  b.x.write(2, `a=${a.x}`);
+  pick(true, log, log).write(2, "picked");
+}

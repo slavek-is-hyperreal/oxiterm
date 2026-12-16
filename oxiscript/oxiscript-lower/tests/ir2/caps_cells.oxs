@@ -1,0 +1,24 @@
+import { Log } from "host:log";
+
+// A mutated captured host handle next to a mutated captured i32: the lowering keeps both in cells
+// (`Cell_*`), which are two types before capability erasure and one afterwards.
+export function main(log: Log): void {
+  let l: Log = log;
+  let n: i32 = 0;
+  const bump = (): void => {
+    n = n + 1;
+    l.write(2, `n=${n}`);
+  };
+  bump();
+  const swap = (other: Log): void => {
+    l = other;
+  };
+  swap(log);
+  bump();
+  let m: i32 = 10;
+  const inc = (): void => {
+    m = m + 1;
+  };
+  inc();
+  l.write(2, `m=${m}`);
+}

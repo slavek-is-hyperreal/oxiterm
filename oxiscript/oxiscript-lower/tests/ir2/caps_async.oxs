@@ -1,0 +1,27 @@
+import { Log } from "host:log";
+import { Timer } from "host:timer";
+
+// `Pending<Log>` next to `Pending<i32>`, `Task<Log>` next to `Task<i32>`, spawn with a `Log` result.
+async function idLog(t: Timer, l: Log): Log {
+  const r = await t.sleep_async(1);
+  return l;
+}
+
+async function idInt(t: Timer, n: i32): i32 {
+  const r = await t.sleep_async(1);
+  return n;
+}
+
+export async function main(log: Log, timer: Timer): void {
+  const a = await idLog(timer, log);
+  const b = await idInt(timer, 4);
+  a.write(2, `b=${b}`);
+  const r = await scope(async (s: Scope): i32 => {
+    const t1 = s.spawn(idLog(timer, log));
+    const t2 = s.spawn(idInt(timer, 5));
+    const l = await t1;
+    l.write(2, "spawned");
+    return await t2;
+  });
+  log.write(2, `r=${r}`);
+}
