@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **U.Text real bold/italic faces:** the shaper, `oxiterm-fb`, `oxiterm-gpu` and the web client pick the bundled Noto Sans Bold/Italic/BoldItalic and Noto Sans Mono Bold faces and no longer synthesise bold/slant for them (mono italic has no file and stays synthetic). Proportional bold text is measured with the real bold advances, so its width changes (goldens `sans@80x24.txt`, `sans.png`); mono bold keeps the cell advance. Atlas and cluster caches are keyed by face. The web page repaints when a styled face finishes loading. The committed web bundles need a rebuild. See `docs/stages/U.Text/implementation.md`.
+
 ### OxiScript
 - **OxiPerf async workloads on the native engines:** `oxinative bench` accepts an async export (`run(n): void` + `result(): u32`): it runs `run`, drives the native scheduler pump until nothing is ready, then calls `result()`, the same timed region as the wasmi harness (`run`, `oxi_tick` until settled, `result()`, each entry followed by one housekeeping turn under the same limits as wasmi, D-63). `async_chain`, `async_nest`, `async_spawn`, `async_pingpong`, `async_cancel` now run on `oxiscript-w2c2` and `oxiscript-w2c2-unchecked` (checksums agree with wasmi, Rust and Node); `oxiscript-w2c2-fuel` and Wasmtime stay honest skips. See `docs/stages/8.Bench/async-workloads.md`.
 

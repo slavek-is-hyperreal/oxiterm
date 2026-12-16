@@ -35,13 +35,15 @@ let failures = 0;
 const check = (cond, msg) => { if (!cond) { failures++; console.error('FAIL', msg); } };
 
 for (const fnName of ['loadGuiFonts', 'loadLocalFonts']) {
-  for (const mode of ['styled-fails', 'styled-hangs']) {
+  for (const mode of ['styled-fails', 'styled-hangs', 'styled-ok']) {
     const added = [];
+    delete globalThis.oxiLoadedFaces;
     const document = { fonts: { add: (f) => added.push(f.id) } };
     class FontFace {
       constructor(id) { this.id = id; }
       load() {
         if (!/-(bold|italic)/.test(this.id)) return Promise.resolve(this);
+        if (mode === 'styled-ok') return Promise.resolve(this);
         return mode === 'styled-fails' ? Promise.reject(new Error('blocked')) : new Promise(() => {});
       }
     }
@@ -54,6 +56,11 @@ for (const fnName of ['loadGuiFonts', 'loadLocalFonts']) {
     const m = await Promise.race([run(document, FontFace, fetch, oxi, console), timeout]);
     check(m !== 'timeout', `${fnName} ${mode}: the GUI start waits for a styled face`);
     check(m && m.cell_w_px === 9.6, `${fnName} ${mode}: a styled face discarded the server metrics (got ${JSON.stringify(m)})`);
+    await new Promise((r) => setTimeout(r, 20));
+    const noted = [...(globalThis.oxiLoadedFaces || [])];
+    check(noted.includes('oxi-mono') && noted.includes('oxi-sans'), `${fnName} ${mode}: base faces not reported to the painter (${noted})`);
+    // The painter synthesises bold/italic for every face NOT reported: a failed or pending styled face must stay out.
+    check(noted.includes('oxi-sans-bold') === (mode === 'styled-ok'), `${fnName} ${mode}: styled face reported iff it loaded (${noted})`);
     check(added.includes('oxi-mono') && added.includes('oxi-sans'), `${fnName} ${mode}: base faces not registered (${added})`);
   }
 }
