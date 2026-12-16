@@ -59,7 +59,9 @@ fn default_compile_options_omit_meter_exports_and_wasmi_stops_spin_e0420() {
 module "spin_default"
 export func @spin() -> void {
 e:
-  br e()
+  br l()
+l:
+  br l()
 }
 export func @work(%n: i32) -> i32 {
 e:
@@ -120,7 +122,9 @@ fn compiled_module_exports_mutable_i64_oxi_budget_and_traps_e0420() {
 module "spin"
 export func @spin() -> void {
 e:
-  br e()
+  br l()
+l:
+  br l()
 }
 export func @work(%n: i32) -> i32 {
 e:

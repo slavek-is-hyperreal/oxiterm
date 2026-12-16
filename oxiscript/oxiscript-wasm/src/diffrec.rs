@@ -75,7 +75,10 @@ pub(crate) fn record(m: &Module, o: &CompileOptions, r: &Result<Output, Diagnost
         Err(d) => format!("ERR:{}", d.0.iter().map(|x| x.code).collect::<Vec<_>>().join(",")),
     };
     let path = std::path::Path::new(&dir).join(format!("rec-{}.tsv", std::process::id()));
+    // the test thread's name says which test compiled it; one `write_all` of a whole line (O_APPEND) so that lines of
+    // concurrent test threads never interleave
+    let who = std::thread::current().name().unwrap_or("?").to_string();
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "{key}\t{res}");
+        let _ = f.write_all(format!("{key}\t{res}\t{who}\n").as_bytes());
     }
 }

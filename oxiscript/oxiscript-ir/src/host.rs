@@ -111,6 +111,12 @@ pub fn verify_imports(m: &Module, interfaces: &[Interface]) -> Vec<VerifyError> 
     let mut errs = Vec::new();
     let legacy = !m.uses_caps();
     let mut e = |msg: String| errs.push(VerifyError { func: None, msg });
+    // V-TYPE-1: a `cap` type names an interface the host granted
+    for c in m.cap_interfaces() {
+        if !interfaces.iter().any(|i| i.import_module() == c) {
+            e(format!("OXS-E0400: V-TYPE-1: the type `cap \"{c}\"` names an interface the host did not grant"));
+        }
+    }
     // `oxi:rt` imports are resolved by the linker against the linked runtime (8.N bridge), not granted by a host;
     // the structural verifier admits only the allow-listed `oxb_*` exports (`rt::BRIDGE_IMPORTS`).
     for imp in m.imports.iter().filter(|i| i.module != "oxi:rt") {

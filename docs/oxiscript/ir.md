@@ -1,6 +1,6 @@
 # OxiIR specification
 
-Status: contract of slice 8.C (2026-11-24). Rust types: `oxiscript/oxiscript-ir/src/types.rs`; printer/parser: `print.rs`, `parse.rs`; verifier: `verify.rs`; builder: `build.rs`. Test programs (the canonical text): `oxiscript/oxiscript-ir/tests/programs/*.oxir`.
+Status: contract of slice 8.C (2026-11-24); **text form `oxiir 2`** since stage 8.IR2 slice S1 (section 8 below; the parser still reads `oxiir 1`). Rust types: `oxiscript/oxiscript-ir/src/types.rs`; printer/parser: `print.rs`, `parse.rs`; verifier: `verify.rs`; builder: `build.rs`. Test programs (the canonical text): `oxiscript/oxiscript-ir/tests/programs/*.oxir` (`oxiir 1`, they test the reading of version 1) and `programs_v2/*.oxir` (the same programs as `oxiir 2`).
 
 OxiIR is the typed SSA intermediate representation between the checked AST (slice 8.L lowers into it), the RC pass (8.M: elision), the placement/optimisation passes (later) and the Wasm backend (8.G). It is *monomorphised* (no generics), *explicit about reference counting* (retain/release are instructions, so elision is an IR pass), and *has no undefined behaviour*: every operation either has a defined result or traps with a [TrapKind](../../oxiscript/oxiscript-abi/src/trap.rs).
 
@@ -31,7 +31,7 @@ Block    = label(%param: [borrow] Ty, ...): Inst* Terminator (* block parameters
 ## 2. Text form grammar
 
 ```
-File      = "oxiir" INT Module-header { Decl } ;
+File      = "oxiir" ( "1" | "2" ) Module-header { Decl } ;
 Module-header = "module" STRING { Attr } ;
 Decl      = TypeDecl | Import | Data | Global | Func ;
 TypeDecl  = "type" Ident { Attr } "=" ( "struct" Fields | "closure" Fields
@@ -45,12 +45,17 @@ Func      = [ "export" ] "func" "@"name "(" [ Param { "," Param } ] ")" "->" Ret
 Param     = "%"name ":" [ "own" ] Ty ;
 Sig       = "(" [ Ty { "," Ty } ] ")" "->" Rets ;
 Rets      = "void" | Ty | "(" Ty "," Ty { "," Ty } ")" ;
-Ty        = "bool"|"i8"|...|"f64"|"ptr"|"str" | "ref" Ident | "[" Ty "]" | "fn" Sig | "(" Ty ")" | Ty "?" ;
+Ty        = "bool"|"i8"|...|"f64"|"ptr"|"str" | "ref" Ident | "[" Ty "]" | "fn" Sig | "(" Ty ")" | Ty "?"
+          | "cap" STRING                                    (* v2: capability handle, "host:log@1" *)
+          | Ty "!" "{" Fact { "," Fact } "}" ;              (* v2: refined type, only the result of `refine` *)
+Fact      = ( "lt"|"le"|"ge"|"gt"|"ne" ) "(" ( Val | INT ) ")" | "inbounds" "(" Val ")" | "nonnull" ;
 Block     = label [ "(" "%"name ":" [ "borrow" ] Ty { "," ... } ")" ] ":" { Inst } Terminator ;
 Inst      = [ Result { "," Result } "=" ] Op [ Loc ] ;       Result = "%"name ":" Ty ;
 Terminator = "br" Target | "br_if" Val "," Target "," Target
            | "switch" Val "," "[" [ INT ":" Target { "," INT ":" Target } ] "]" "," "default" Target
-           | "ret" [ Val { "," Val } ] | "trap" TrapName ;      (* each may be followed by Loc *)
+           | "ret" [ Val { "," Val } ] | "trap" TrapName        (* each may be followed by Loc *)
+           | "await" Val "[" [ Awaited { "," Awaited } ] "]" "scopes" "[" [ Ident Val { "," Ident Val } ] "]" "," "resume" Target ;  (* v2, pre-split form only *)
+Awaited   = "pend" Ident Val | "task" Val | "hostop" "@"name Val "," Val ;
 Target    = label "(" [ Val { "," Val } ] ")" ;
 Const     = INT | FLOAT | "true" | "false" | "inf" | "-inf" | "nan:" HEXINT ;
 Loc       = "!" INT ":" INT "-" INT ;
@@ -182,6 +187,15 @@ Never panics on any input (a module-wide pre-pass checks every id, block target 
 
 ## 7. Extension points (summary; authoritative table in `contracts.md` section 3)
 
-`Ty`, `Op` and `Terminator` are `#[non_exhaustive]`. For the full extension-point contract and stage ownership, see [contracts.md](contracts.md) section 3. Planned IR slots: vector types (`Ty::Vec{elem,lanes}`), device buffers (`Ty::Device([T])`), `#kernel` functions, `Op::ParFor`, `alloc.arena`, effect-polymorphic `#effects`, and `Terminator::Await`.
+`Ty`, `Op` and `Terminator` are `#[non_exhaustive]`. For the full extension-point contract and stage ownership, see [contracts.md](contracts.md) section 3. Planned IR slots: vector types (`Ty::Vec{elem,lanes}`), device buffers (`Ty::Device([T])`), `#kernel` functions, `Op::ParFor`, `alloc.arena` and effect-polymorphic `#effects`. `Terminator::Await`, `Ty::Cap` and `Ty::Refined` are declared since 8.IR2 S1 (section 8).
 
 Stage 8.4a step A1 adds `oxiscript_ir::async_rt` (`OpCell`, `DoneEnv`, `@op_done`) and the `oxi:rt` scheduler imports `oxi_sched_{spawn,wake,cancel,cur_id,cur_gen,live_tasks,ready_count,drain}` in `rt.rs`, alongside preservation of `#async_poll` and `#uncharged(...)` function attributes.
+
+## 8. `oxiir 2` (stage 8.IR2, slice S1)
+
+Specification: `docs/stages/8.IR2/spec.md` (sections 3.2, 3.5, 8, 9); what slice S1 did: `docs/stages/8.IR2/implementation-s1.md`. The printer always writes `oxiir 2`; the parser reads both versions, and a version 2 form (`cap`, `T!{..}`, `refine`, `assert.fact`, `cap.none`, `await`) in an `oxiir 1` file is a parse error that names the version. A version 1 text gives the module the version 1 parser gave; `print(parse(t))` is the version 2 text of that module (only the header differs for a module without capability types).
+
+* **`cap "host:<name>@<N>"`** (`Ty::Cap`): a capability handle of one host interface. Unmanaged, never reference counted, no nullable form, flat (`Ty::is_flat`, not `is_scalar`: no constants, no raw-memory values). Value 0 is `cap.none`, the invalid handle (`HandleTable` never issues 0 and always rejects it, `abi.md` 5.1). Lowered programs type the handles of capability interfaces (`DefKind::Host`: `Log`, `Fs`, ...) as `cap`; handles inside an interface (`Slot`, `Dir`, operation ids) stay `i32`. The code generator erases `cap` to `i32` before layout (`oxiscript-wasm` `erase.rs`), so the Wasm and the ABI do not change.
+* **Verifier rules** (messages carry the rule id): V-TYPE-1 (interface name; no `cap?`), V-TYPE-2/3 (a refined type is only the type of a `refine` result; kinds, operands and constants fit; subtyping `Ty::is_subtype_of`), V-TYPE-4 (`#leaf` recomputed), V-OP-HOST (in a module that uses `cap`, the first parameter of a host import is the `cap` of its own interface; a module without any `cap` is a version 1 module and keeps plain `i32` handles), V-OP-SELECT (two caps of one interface), V-OP-CAPNONE, V-OP-REFINE, V-OP-ASSERT, C-1..C-3 (a `cap` comes only from parameters, calls, fields, globals, array elements, `select` and `cap.none`; no arithmetic, ordering or conversion; `eq`/`ne` only between caps of one interface), V-CFG-2 (no edge enters the entry block), V-ASYNC-1 (no `await`, no `#async_body`).
+* **Not accepted yet** (declared, parsed and printed, no producer): `refine` and `assert.fact` need the justification rules F-1..F-9 of slice S5 and are rejected by the verifier until then ("a fact is never trusted"); `await` exists only in the pre-split form of slice S6.
+* **Facts** (`Fact`, `FactSet`) mention SSA values that are not run-time operands: `Ty::fact_operands`, `Op::fact_operands` reach them; the verifier range-checks them in its id pre-pass and checks dominance.

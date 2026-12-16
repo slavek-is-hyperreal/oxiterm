@@ -264,7 +264,7 @@ impl TypeGraph {
                 .get(name)
                 .map_or(NodeId::TOP, |&i| NodeId(2 + i)),
             Ty::Array(elem) => {
-                let k = ty_text(elem);
+                let k = ty_text(&elem.erased());
                 self.array_ix.get(&k).copied().map_or(NodeId::TOP, NodeId)
             }
             Ty::Fn(_) => NodeId::TOP,
@@ -318,7 +318,7 @@ impl TypeGraph {
         if !elem.is_managed() {
             return true;
         }
-        let k = ty_text(elem);
+        let k = ty_text(&elem.erased());
         let Some(&u) = self.array_ix.get(&k) else {
             return false;
         };
@@ -355,7 +355,7 @@ fn collect_arrays(
     *steps += 1;
     match t {
         Ty::Array(e) => {
-            let k = ty_text(e);
+            let k = ty_text(&e.erased());
             if let std::collections::btree_map::Entry::Vacant(ent) = array_ix.entry(k) {
                 let id = base_array + elems.len();
                 ent.insert(id);
@@ -386,7 +386,7 @@ fn resolve_node(
         Ty::Str => NodeId::STR,
         Ty::Ref(name) => decl_ix.get(name).map_or(NodeId::TOP, |&i| NodeId(2 + i)),
         Ty::Array(elem) => {
-            let k = ty_text(elem);
+            let k = ty_text(&elem.erased());
             array_ix.get(&k).copied().map_or(NodeId::TOP, NodeId)
         }
         Ty::Fn(_) => NodeId::TOP,

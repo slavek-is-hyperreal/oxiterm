@@ -227,6 +227,22 @@ impl Ty {
             _ => false,
         }
     }
+    /// The type with every capability as `i32` and every refinement dropped: what the code generator sees (spec 8.IR2
+    /// 3.2). Analyses that compare or key types (the type graph, the cursor rules of the optimiser) use it so that a
+    /// program decides exactly as it did when handles were plain `i32` (PG-1).
+    pub fn erased(&self) -> Ty {
+        match self {
+            Ty::Cap(_) => Ty::I32,
+            Ty::Refined(b, _) => b.erased(),
+            Ty::Array(e) => Ty::Array(Box::new(e.erased())),
+            Ty::Opt(e) => Ty::Opt(Box::new(e.erased())),
+            Ty::Fn(s) => Ty::Fn(Box::new(Sig {
+                params: s.params.iter().map(Ty::erased).collect(),
+                rets: s.rets.iter().map(Ty::erased).collect(),
+            })),
+            t => t.clone(),
+        }
+    }
     /// SSA values mentioned by facts inside this type (not run-time operands).
     pub fn fact_operands(&self) -> Vec<ValueId> {
         match self {
@@ -284,6 +300,37 @@ impl Module {
     }
     pub fn has_attr(&self, name: &str) -> bool {
         self.attrs.iter().any(|a| a.name == name)
+    }
+
+    /// The interfaces named by the `cap` types anywhere in the module, sorted.
+    pub fn cap_interfaces(&self) -> std::collections::BTreeSet<String> {
+        fn walk(t: &Ty, out: &mut std::collections::BTreeSet<String>) {
+            match t {
+                Ty::Cap(i) => {
+                    out.insert(i.clone());
+                }
+                Ty::Array(e) | Ty::Opt(e) => walk(e, out),
+                Ty::Refined(b, _) => walk(b, out),
+                Ty::Fn(s) => s.params.iter().chain(s.rets.iter()).for_each(|x| walk(x, out)),
+                _ => {}
+            }
+        }
+        let mut out = std::collections::BTreeSet::new();
+        for d in &self.types {
+            match &d.kind {
+                TypeKind::Struct { fields } | TypeKind::Closure { captures: fields } => fields.iter().for_each(|f| walk(&f.ty, &mut out)),
+                TypeKind::Union { variants } => variants.iter().flat_map(|v| v.fields.iter()).for_each(|f| walk(&f.ty, &mut out)),
+            }
+        }
+        for i in &self.imports {
+            i.sig.params.iter().chain(i.sig.rets.iter()).for_each(|x| walk(x, &mut out));
+        }
+        self.globals.iter().for_each(|g| walk(&g.ty, &mut out));
+        for f in &self.funcs {
+            f.rets.iter().for_each(|x| walk(x, &mut out));
+            f.values.iter().for_each(|v| walk(&v.ty, &mut out));
+        }
+        out
     }
 
     /// Does any declaration, signature, value or `cap.none` of this module use a `cap` type? A module without any

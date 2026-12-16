@@ -1,8 +1,8 @@
-oxiir 1
+oxiir 2
 module "program"
 
 type OxPend_2 = struct { poll: fn() -> i32, cancel: fn() -> void, take: fn() -> void }
-type AF_main_1 = struct { state: i32, mode: i32, wid: u32, wgen: u32, did: u32, dgen: u32, p0: i32, h_v3: ref OxPend_4? }
+type AF_main_1 = struct { state: i32, mode: i32, wid: u32, wgen: u32, did: u32, dgen: u32, p0: cap "host:log@1", h_v3: ref OxPend_4? }
 type OxPend_4 = struct { poll: fn() -> i32, cancel: fn() -> void, take: fn() -> i32 }
 type Env_5 = closure { fr: ref AF_main_1 }
 type AF_twice_3 = struct { state: i32, mode: i32, wid: u32, wgen: u32, did: u32, dgen: u32, res: i32, p0: i32, h_v2: ref OxPend_2?, h_v12: i32, h_v13: ref OxPend_2? }
@@ -19,7 +19,7 @@ type Env_16 = closure { p: ref OxPend_2 }
 
 import @rt.oxi_sched_cur_id = "oxi:rt" "oxi_sched_cur_id" () -> u32
 import @rt.oxi_sched_cur_gen = "oxi:rt" "oxi_sched_cur_gen" () -> u32
-import @host_log_1.write = "host:log@1" "write" (i32, u8, str) -> void
+import @host_log_1.write = "host:log@1" "write" (cap "host:log@1", u8, str) -> void
 import @rt.oxi_sched_cancel = "oxi:rt" "oxi_sched_cancel" (u32, u32) -> void
 import @rt.oxi_sched_spawn = "oxi:rt" "oxi_sched_spawn" (fn() -> i32, fn() -> void) -> u64
 import @rt.oxi_sched_wake = "oxi:rt" "oxi_sched_wake" (u32, u32) -> void
@@ -94,7 +94,7 @@ dispatch:
   %st32: i32 = getfield AF_main_1.state %f0
   switch %st32, [0: entry0(), 1: resume1()], default bad()
 entry0:
-  %v1: i32 = getfield AF_main_1.p0 %f0
+  %v1: cap "host:log@1" = getfield AF_main_1.p0 %f0
   %v2: i32 = const 4 !0:363-364
   %v3: ref OxPend_4 = call @twice.3(%v2) !0:357-365
   retain %v3
@@ -136,7 +136,7 @@ ready4:
   %v16: str = call @lw.itoa(%v15) !0:382-390
   %v17: str = str.concat %v14, %v16 !0:382-390
   release %v16 !0:382-390
-  %ld31: i32 = getfield AF_main_1.p0 %f0
+  %ld31: cap "host:log@1" = getfield AF_main_1.p0 %f0
   call @host_log_1.write(%ld31, %v13, %v17) !0:369-391
   release %v17 !0:369-391
   %v18: i32 = const -1 !0:369-392
@@ -329,7 +329,7 @@ entry0:
   ret
 }
 
-func @main.1(%p0: i32) -> ref OxPend_2 {
+func @main.1(%p0: cap "host:log@1") -> ref OxPend_2 {
 entry0:
   %v1: ref AF_main_1 = alloc AF_main_1
   setfield.init AF_main_1.p0 %v1, %p0
@@ -1126,7 +1126,7 @@ entry0:
   ret
 }
 
-func @main(%cap0: i32) -> void {
+func @main(%cap0: cap "host:log@1") -> void {
 entry0:
   call @init.globals()
   %v1: ref OxPend_2 = call @main.1(%cap0)

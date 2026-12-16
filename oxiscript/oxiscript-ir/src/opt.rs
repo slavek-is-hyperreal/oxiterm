@@ -1386,7 +1386,7 @@ fn infer_cursors(
                             let bty = strip_opt(g.ty(ValueId(br)));
                             plan.roots
                                 .iter()
-                                .any(|&pr| strip_opt(g.ty(ValueId(pr))) == bty)
+                                .any(|&pr| strip_opt(g.ty(ValueId(pr))).erased() == bty.erased())
                         }) {
                             drop_mask[idx] = true;
                             any_blamed = true;
@@ -1508,7 +1508,7 @@ fn build_web_plan(
                                 return None;
                             }
                             Op::IsUnique { obj }
-                                if strip_opt(f.ty(*obj)) == strip_opt(f.ty(ValueId(r))) =>
+                                if strip_opt(f.ty(*obj)).erased() == strip_opt(f.ty(ValueId(r))).erased() =>
                             {
                                 return None;
                             }

@@ -314,3 +314,17 @@ fn mutated_goldens_never_panic_and_accepted_text_round_trips() {
     }
     assert!(parsed > 50 && total > 1000, "{parsed}/{total}");
 }
+
+#[test]
+fn v_type_1_a_cap_names_a_granted_interface() {
+    let itfs = oxiscript_abi::idl::parse(oxiscript_abi::idl::EXAMPLE_LOG_IDL).unwrap();
+    let m = parse_module(&valid()).unwrap();
+    assert_eq!(host::verify_with_interfaces(&m, VerifyOptions::default(), &itfs), vec![]);
+    // an interface the host did not grant, used only as a type
+    let m = parse_module(&valid().replace("%none: cap \"host:log@1\" = cap.none", "%o: cap \"host:fs@1\" = cap.none\n  %none: cap \"host:log@1\" = cap.none")).unwrap();
+    let e = host::verify_with_interfaces(&m, VerifyOptions::default(), &itfs);
+    assert!(e.iter().any(|x| x.msg.contains("V-TYPE-1") && x.msg.contains("host:fs@1")), "{e:?}");
+    // the typed boundary: the import signature of the interface has the capability first
+    let sig = host::import_sig(itfs[0].find_fn("write").unwrap(), &itfs[0]);
+    assert_eq!(sig.params[0], Ty::Cap("host:log@1".into()));
+}
