@@ -3830,6 +3830,8 @@ dependencies = [
  "oxiscript-wasm",
  "regex",
  "serde_json",
+ "wasm-encoder",
+ "wasmparser 0.263.0",
  "wasmprinter",
 ]
 

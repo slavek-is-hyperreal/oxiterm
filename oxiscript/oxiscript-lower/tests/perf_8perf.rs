@@ -326,18 +326,75 @@ fn differential(debug: bool) {
 
 /// Compile with the given pipeline, call every no-capability export, and collect the outcome and the fuel of every call.
 fn run_pipeline(src: &str, opt: u8, pipeline: oxiscript_wasm::Pipeline, metered: bool) -> (Outcome, Vec<u64>) {
+    let (o, f, _) = run_pipeline_wasm(src, opt, pipeline, metered);
+    (o, f)
+}
+
+/// Eight more declared locals in the functions listed (`extra[k]` locals in the k-th defined function): the module the
+/// v2 pipeline would have produced had it kept v1's locals.
+struct PadLocals {
+    extra: Vec<u32>,
+    seen: usize,
+}
+
+impl wasm_encoder::reencode::Reencode for PadLocals {
+    type Error = std::convert::Infallible;
+    fn new_function_with_parsed_locals(&mut self, func: &wasmparser::FunctionBody<'_>) -> Result<wasm_encoder::Function, wasm_encoder::reencode::Error<Self::Error>> {
+        let mut locals = Vec::new();
+        for pair in func.get_locals_reader()? {
+            let (cnt, ty) = pair?;
+            locals.push((cnt, self.val_type(ty)?));
+        }
+        let extra = self.extra.get(self.seen).copied().unwrap_or(0);
+        if extra > 0 {
+            locals.push((extra, wasm_encoder::ValType::I32));
+        }
+        self.seen += 1;
+        Ok(wasm_encoder::Function::new(locals))
+    }
+}
+
+fn declared_locals(wasm: &[u8]) -> Vec<u32> {
+    let mut out = Vec::new();
+    for p in wasmparser::Parser::new(0).parse_all(wasm) {
+        if let wasmparser::Payload::CodeSectionEntry(b) = p.unwrap() {
+            out.push(b.get_locals_reader().unwrap().into_iter().map(|l| l.unwrap().0).sum());
+        }
+    }
+    out
+}
+
+fn pad_to(v2: &[u8], v1: &[u8]) -> Vec<u8> {
+    use wasm_encoder::reencode::Reencode;
+    let (d1, d2) = (declared_locals(v1), declared_locals(v2));
+    let extra: Vec<u32> = d1.iter().zip(&d2).map(|(a, b)| a.saturating_sub(*b)).collect();
+    let mut m = wasm_encoder::Module::new();
+    PadLocals { extra, seen: 0 }.parse_core_module(&mut m, wasmparser::Parser::new(0), v2).expect("reencode");
+    m.finish()
+}
+
+fn run_pipeline_wasm(src: &str, opt: u8, pipeline: oxiscript_wasm::Pipeline, metered: bool) -> (Outcome, Vec<u64>, Vec<u8>) {
+    run_module(src, opt, pipeline, metered, None)
+}
+
+/// With `pad`, the module run is the v2 module padded to the locals of this v1 module (plain only).
+fn run_module(src: &str, opt: u8, pipeline: oxiscript_wasm::Pipeline, metered: bool, pad: Option<&[u8]>) -> (Outcome, Vec<u64>, Vec<u8>) {
     let o = Options { pipeline, instrument_fuel: metered, ..opts(opt, true) };
     let out = match std::panic::catch_unwind(|| compile_program("main", src, &mut loader(), &interfaces(), &o)) {
         Ok(Ok(o)) => o,
-        Ok(Err(_)) => return (Outcome { compiled: false, load: String::new(), log: vec![], calls: vec![], live: 0 }, vec![]),
-        Err(_) => return (Outcome { compiled: false, load: "PANIC".into(), log: vec![], calls: vec![], live: 0 }, vec![]),
+        Ok(Err(_)) => return (Outcome { compiled: false, load: String::new(), log: vec![], calls: vec![], live: 0 }, vec![], vec![]),
+        Err(_) => return (Outcome { compiled: false, load: "PANIC".into(), log: vec![], calls: vec![], live: 0 }, vec![], vec![]),
+    };
+    let module = match pad {
+        Some(v1) => pad_to(&out.wasm, v1),
+        None => out.wasm.clone(),
     };
     let env = env();
-    let mut rt = match env.host.instantiate(&out.wasm, Grants::all()) {
+    let mut rt = match env.host.instantiate(&module, Grants::all()) {
         Ok(r) => r,
         Err(e) => {
             let log = env.sink.lines().into_iter().map(|l| l.msg).collect();
-            return (Outcome { compiled: true, load: errstr(&e), log, calls: vec![], live: 0 }, vec![]);
+            return (Outcome { compiled: true, load: errstr(&e), log, calls: vec![], live: 0 }, vec![], out.wasm);
         }
     };
     let (mut calls, mut fuel) = (Vec::new(), Vec::new());
@@ -371,7 +428,7 @@ fn run_pipeline(src: &str, opt: u8, pipeline: oxiscript_wasm::Pipeline, metered:
     }
     let log = env.sink.lines().into_iter().map(|l| l.msg).collect();
     let live = if rt.is_poisoned() { -1 } else { rt.deinit().unwrap_or(-2) };
-    (Outcome { compiled: true, load: String::new(), log, calls, live }, fuel)
+    (Outcome { compiled: true, load: String::new(), log, calls, live }, fuel, out.wasm)
 }
 
 /// 8.IR2 slice S3 (10.1, behaviour): the v1 and the v2 code generation pipelines give identical results, trap kinds, log
@@ -382,15 +439,51 @@ fn v1_and_v2_pipelines_agree_on_the_corpus() {
     use oxiscript_wasm::Pipeline::{V1, V2};
     let (mut n, mut calls, mut cheaper, mut fuel1, mut fuel2) = (0, 0, 0, 0u64, 0u64);
     let mut bad = Vec::new();
+    let (mut frames, mut frames_smaller, mut exact, mut padded_runs) = (0usize, 0usize, 0usize, 0usize);
     for (_, name, src) in corpus() {
         for opt in [0u8, 1] {
             for metered in [false, true] {
-                let (a, fa) = run_pipeline(&src, opt, V1, metered);
-                let (b, fb) = run_pipeline(&src, opt, V2, metered);
+                let (a, fa, wa) = run_pipeline_wasm(&src, opt, V1, metered);
+                let (b, fb, wb) = run_pipeline_wasm(&src, opt, V2, metered);
                 n += 1;
                 if a != b {
                     bad.push(format!("{name} opt {opt} metered {metered}:\n v1 {a:?}\n v2 {b:?}"));
                     continue;
+                }
+                // PG-3: the frame of every function (finished module, meter included) is not larger under v2
+                if !wa.is_empty() {
+                    let (xa, xb) = (oxiscript_wasm::frame::frame_values(&wa).unwrap(), oxiscript_wasm::frame::frame_values(&wb).unwrap());
+                    for (k, (x, y)) in xa.iter().zip(&xb).enumerate() {
+                        frames += 1;
+                        frames_smaller += usize::from(y < x);
+                        if y > x {
+                            bad.push(format!("{name} opt {opt} metered {metered}: function {k} has frame {y} under v2, {x} under v1"));
+                        }
+                    }
+                }
+                // PG-2, exact: with the locals v2 saved given back, the plain module costs what v1 costs, per call, where
+                // every function of the program has the same instructions (alpha-equivalent) under both pipelines
+                if !metered && !wa.is_empty() {
+                    let o = Options { pipeline: V2, ..opts(opt, true) };
+                    let (r, reps) = oxiscript_wasm::alpha::collect(|| std::panic::catch_unwind(|| compile_program("main", &src, &mut loader(), &interfaces(), &o)));
+                    let all_equal = r.is_ok() && reps.iter().all(|x| x.relation == oxiscript_wasm::alpha::Relation::Equal);
+                    if all_equal {
+                        let (c, fc, _) = run_module(&src, opt, V2, false, Some(&wa));
+                        padded_runs += 1;
+                        if c != a {
+                            bad.push(format!("{name} opt {opt}: the padded module behaves differently"));
+                        }
+                        for (i, (x, y)) in fa.iter().zip(&fc).enumerate() {
+                            if a.calls.get(i).is_some_and(|c| c.contains(OUT_OF_FUEL)) {
+                                continue;
+                            }
+                            if x == y {
+                                exact += 1;
+                            } else {
+                                bad.push(format!("{name} opt {opt} call {i}: fuel {x} with v1, {y} with v2 given v1's locals back"));
+                            }
+                        }
+                    }
                 }
                 for (i, (x, y)) in fa.iter().zip(&fb).enumerate() {
                     // a call that ran out of fuel stopped at the limit, not at the end of its work
@@ -408,6 +501,8 @@ fn v1_and_v2_pipelines_agree_on_the_corpus() {
             }
         }
     }
+    eprintln!("PG-3 on the corpus: {frames} function frames compared, {frames_smaller} smaller under v2");
+    eprintln!("PG-2 exact on the corpus: {padded_runs} programs with only equal bodies, {exact} calls with exactly v1's fuel once v1's locals are given back");
     eprintln!("v1/v2: {n} program runs, {calls} calls compared; fuel v1 {fuel1} v2 {fuel2}; {cheaper} calls cheaper with v2");
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }

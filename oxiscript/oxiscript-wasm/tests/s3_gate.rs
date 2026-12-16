@@ -182,7 +182,12 @@ fn per_call_fuel_difference_is_exactly_the_locals_entry_term() {
                             if exact {
                                 assert_eq!(dw, want_wasmi, "seed {seed} opt {opt} {} {args:?}: wasmi fuel {fa} v1, {fb} v2", f.name);
                             } else {
-                                assert!(dw >= want_wasmi, "seed {seed} opt {opt} {} {args:?}: wasmi fuel {fa} v1, {fb} v2, entry term {want_wasmi}", f.name);
+                                assert!(
+                                    dw >= want_wasmi,
+                                    "seed {seed} opt {opt} {} {args:?}: wasmi fuel {fa} v1, {fb} v2, entry term {want_wasmi}; functions that differ: {:?}",
+                                    f.name,
+                                    reps.iter().filter(|r| r.relation != Relation::Equal).map(|r| (&r.name, r.relation, r.v1_cap_hit, r.v1_instrs, r.v2_instrs, &r.detail)).collect::<Vec<_>>()
+                                );
                             }
                             match (ma, mb) {
                                 (Ok((rma, fma)), Ok((rmb, fmb))) => {

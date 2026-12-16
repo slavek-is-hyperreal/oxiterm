@@ -19,5 +19,8 @@ oxiscript-wasm = { path = "../oxiscript-wasm", features = ["debug-runtime", "rus
 # not always correctly rounded ("26.344230e-17" came out one ulp low, BAD ACTOR REL70-05)
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 wasmprinter = "0.263"
+# the v1/v2 differential re-encodes a module to give back the locals v2 saved (tests only; the versions oxiscript-wasm uses)
+wasm-encoder = { version = "0.263", default-features = false, features = ["std", "wasmparser"] }
+wasmparser = { version = "0.263", default-features = false, features = ["std", "validate", "features"] }
 regex = { workspace = true }
 oxiscript-rtbridge = { path = "../oxiscript-rtbridge", features = ["full"] }

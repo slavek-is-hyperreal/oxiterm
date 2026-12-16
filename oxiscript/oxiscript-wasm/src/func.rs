@@ -99,7 +99,7 @@ pub(crate) fn gen_func<'a>(cx: &mut Cx<'a>, f: &'a Func) -> R<Function> {
                 let (v2, _) = crate::slotgen::gen_v2(cx, f, &lay)?;
                 let why = cx.fallback_reason.clone();
                 if let Some(r) = crate::alpha::compare(&f.name, v1, v2, f.params.len() as u32, cap, &why) {
-                    crate::alpha::record(crate::alpha::FnReport { v1_locals: r.v1_locals, ..r });
+                    crate::alpha::record(r);
                 }
             }
             (func, declared)
@@ -622,13 +622,6 @@ impl<'c, 'a> FnGen<'c, 'a> {
 
     #[allow(clippy::too_many_lines)]
     fn inst(&mut self, i: &Inst) -> R {
-        if self.b.is_virtual() {
-            // a temporary lives inside one instruction: the next instruction gets new ones (pseudo-values, spec 4.3)
-            self.t32.clear();
-            self.t64.clear();
-            self.tf32 = u32::MAX;
-            self.tf64 = u32::MAX;
-        }
         let res = &i.results;
         match &i.op {
             Op::Const(c) => {

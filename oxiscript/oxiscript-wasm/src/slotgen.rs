@@ -52,6 +52,7 @@ fn comparable(e: &E) -> bool {
 /// Build the liveness program and the slotcheck program from a stream of events. `fixed`: values whose storage is
 /// fixed (the function parameters).
 fn build(f: &Func, stream: &[E], fixed: &[bool], nvirt: usize) -> Prog {
+    let own = f.values.len() as u32;
     let mut need = vec![false; nvirt];
     for e in stream {
         if let E::Get(x) | E::Set(x, _) | E::Tee(x, _) = e {
@@ -78,7 +79,7 @@ fn build(f: &Func, stream: &[E], fixed: &[bool], nvirt: usize) -> Prog {
                 let b = b as usize;
                 blocks[b].start = pos;
                 for p in &f.blocks[b].params {
-                    if need[p.0 as usize] {
+                    if need[p.0 as usize] && p.0 < own {
                         blocks[b].events.push((pos, Ev::Def(p.0)));
                     }
                 }
@@ -92,7 +93,9 @@ fn build(f: &Func, stream: &[E], fixed: &[bool], nvirt: usize) -> Prog {
             E::Get(x) => {
                 if let Some(b) = top {
                     if need[x as usize] {
-                        blocks[b].events.push((pos, Ev::Use(x)));
+                        if x < own {
+                            blocks[b].events.push((pos, Ev::Use(x)));
+                        }
                         check[b].push(SEv::Use(x));
                     }
                 }
@@ -103,7 +106,9 @@ fn build(f: &Func, stream: &[E], fixed: &[bool], nvirt: usize) -> Prog {
                         if edge {
                             pending.push(x);
                         } else {
-                            blocks[b].events.push((pos, Ev::Def(x)));
+                            if x < own {
+                                blocks[b].events.push((pos, Ev::Def(x)));
+                            }
                             check[b].push(SEv::Def(x));
                         }
                     }
@@ -156,9 +161,42 @@ fn attempt<'a>(
     let nvirt = vtypes.len();
     let prog = build(f, &plan.stream, fixed, nvirt);
     let l = liveness(&prog.live);
-    let lr = live_ranges(&prog.live, &l);
+    let mut lr = live_ranges(&prog.live, &l);
+    // the code generator's temporaries are not in the liveness program (one function-wide local each, written and read
+    // inside single instructions, many times over): each gets the hull of its references as one interval, which is what
+    // v1's `localalloc` gave it and keeps the analysis linear
+    let own = f.values.len();
+    for v in own..nvirt {
+        let mut refs = plan.stream.iter().enumerate().filter(|(_, e)| matches!(e, E::Get(x) | E::Set(x, _) | E::Tee(x, _) if *x as usize == v)).map(|(i, _)| i as u32);
+        if let Some(first) = refs.next() {
+            let last = refs.last().unwrap_or(first);
+            lr.ranges[v] = vec![(first, last + 2)];
+        }
+    }
     let classes: Vec<u8> = vtypes.iter().map(|t| class(*t)).collect();
-    let map: SlotMap = assign_slots(&lr, &prog.need, &classes, cx.opts.reuse_locals, f.values.len());
+    // the copies of the edges: a block parameter and the value an edge hands it (through its aliases)
+    let root = |mut v: u32| {
+        for _ in 0..64 {
+            match plan.acts[v as usize] {
+                Act::Alias(a) => v = a,
+                _ => break,
+            }
+        }
+        v
+    };
+    let mut hints: Vec<Vec<u32>> = vec![Vec::new(); nvirt];
+    for b in &f.blocks {
+        for t in b.term.targets() {
+            for (a, p) in t.args.iter().zip(&f.blocks[t.block.0 as usize].params) {
+                let (ra, rp) = (root(a.0), root(p.0));
+                if ra != rp && prog.need[ra as usize] && prog.need[rp as usize] && classes[ra as usize] == classes[rp as usize] {
+                    hints[rp as usize].push(ra);
+                    hints[ra as usize].push(rp);
+                }
+            }
+        }
+    }
+    let map: SlotMap = assign_slots(&lr, &prog.need, &classes, cx.opts.reuse_locals, f.values.len(), &hints);
     // the Wasm local of every virtual local: parameters keep theirs, then the slots by class
     let np = f.params.len() as u32;
     let mut base = [0u32; CLASSES];
@@ -233,12 +271,18 @@ pub(crate) fn gen_v2<'a>(cx: &mut Cx<'a>, f: &'a Func, lay: &Layout) -> R<(Funct
         let plan = crate::place::plan(&events, &fixed, nvirt);
         cx.placement.rounds += u64::from(plan.rounds);
         cx.placement.frozen_locals += u64::from(plan.frozen);
+        if plan.frozen as usize == nvirt && nvirt > 0 && std::env::var_os("OXI_S3_STRICT").is_some() {
+            return Err(internal(f, "the placement rules did not converge (OXI_S3_STRICT)".to_string()));
+        }
         if let Some(r) = attempt(cx, f, lay, &vtypes, &fixed, &plan)? {
             cx.placement.placed += 1;
             return Ok(r);
         }
         // the emitting pass did not follow the model: no placement for this function (always correct)
         cx.placement.fell_back += 1;
+        if std::env::var_os("OXI_S3_STRICT").is_some() {
+            return Err(internal(f, format!("placement fell back (OXI_S3_STRICT): {}", cx.fallback_reason)));
+        }
     } else {
         cx.placement.not_placed += 1;
     }

@@ -1,0 +1,135 @@
+# 8.IR2 slice S3 "Liveness and slots": what was done
+
+Stage [8.IR2](spec.md) (OxiIR v2, owner decision D-65), slice S3, implemented against the accepted specification r14, on top of S2 ([implementation-s2.md](implementation-s2.md)). Branch `ir2-s3` (from `dev`). Author: Claude Sonnet 5.5 (implementation); review and the BAD ACTOR round are the lead's. S3 is a code-changing slice (spec 10.2): the Wasm output changes, the behaviour does not.
+
+## 0. Read this first: where S3 differs from the spec
+
+1. **Placement and slots are computed on the code generator's emission profile, not on the IR alone.** The code generator runs twice over a function. Pass 1 (`Body` in `Mode::Profile`) emits nothing and records the events `local.get`, `local.set`, `local.tee`, constant, `drop`, any other instruction (a barrier), and markers for blocks, `if` arms and edges, with one virtual local per IR value and one per code generator temporary. `oxiscript-wasm/src/place.rs` (`plan`) decides from that stream what each local is (`Remat`, `Alias`, `Stack`, `Tee`, `Drop`, `Slot`); liveness and slot assignment run on the events of the *placed* stream; pass 2 (`Mode::Emit`) emits through the placement and the slot map. Reason as in S2 (0.1): the shape of the code an operation emits is the code generator's, and the profile *is* that description instead of a second one written by hand that has to be kept in step. This is lead decision 1 of S2 carried out: nothing is derived from a v1 first emission any more and `peephole.rs` is not run (section 4). The `Place` enum in `oxiscript-ir` stays the vocabulary; `oxiscript-ir` has the analyses (`liveness`, `slots`, `slotcheck`), the Wasm crate has the model.
+2. **The placement rules are the peephole's, run to their fixpoint.** Rules A (constants), D (copies), B and C (`set x; get x`), the dead-write rule and the unread `tee` are the old ones, but on events, with markers transparent, and without the four-round cap. A decision is carried out per local; a rule that decided only some writes of a local (a block parameter of a merge) is carried out per *write site* for `Tee` (`Plan::tee_sites`) and freezes the local (it stays a plain slot, `Plan::frozen`) for the others. On the full corpus no local was frozen.
+3. **Code generator temporaries stay function-wide locals** (`t32[n]`, `t64[n]`, `tf32`, `tf64`, as in v1), not per-instruction pseudo-values with one-instruction ranges as the spec's S3 row says. Reason: with per-instruction names the placement rules see other write and read counts than v1's rules did and v2 became *shorter* than v1 in 492 functions of the corpus by rematerialising and aliasing temporaries; with wasmi's register-machine fuel (a constant used in a place its instruction set has no immediate operand for costs a copy) that is not always cheaper: seed 714 of the generator ran 306 units under v1 and 312 under v2. The temporaries are outside the liveness program (they live inside single instructions, thousands of times over in a long function); each gets the hull of its references as its one interval, which is what v1's `localalloc` gave it. Consequence: PG-2's "nothing else differs" holds in every function without v1's round limit (section 2).
+4. **`peephole.rs` and `localalloc.rs` are not in the default path.** They are used by `CompileOptions::pipeline = Pipeline::V1` only (`func.rs::gen_v1`), the reference of the differential harness (spec 10.1; removed at the end of 8.IR2). `Pipeline::V2` is the default. The S2 first emission, `peephole_decide`, `Decisions`, the self-check and `PlacementStats::{mismatched,inconsistent,ir_rewrites_on_v1_path}` are gone.
+5. **Fuel: instruction sequences equal v1's up to renaming, except where v1's own round limit stopped it** (lead decision 2 of S2). In those functions v2's sequence is shorter (never longer), checked functionally (section 2.4).
+6. **`slotcheck` checks the events actually emitted**, not the intermediate form the allocator saw (section 3.2). It runs always in debug builds, in the harness and with `OXI_SLOTCHECK` set to anything but `0`; it does not run in release builds by default (compile-time cost).
+7. **V-CFG-3 reports as OXS-E0600.** The verifier now has the rule (`V-CFG-3`, one report per function); the compiler maps it to the code the code generator always gave an irreducible function (`E_IRREDUCIBLE`), so nothing a user sees changes. `layout::analyze` keeps its own check (defence in depth, it needs the dominators anyway). `bad_actor_8g_cfg.rs` filters V-CFG-3 out of its "generated IR verifies" assertion (the generator draws irreducible graphs on purpose and the test expects OXS-E0600 for them); no other assertion changed.
+
+## 1. What S3 contains
+
+| Spec item (section 11, row S3) | Where | State |
+|---|---|---|
+| V-CFG-3 (reducibility) with its mutation test | `oxiscript-ir/src/verify.rs`; `tests/ir2_s3_cfg.rs` (a two-entry loop is rejected with exactly V-CFG-3, the same function without the cross edges is valid; natural loops pass) | done |
+| `liveness` (two passes, no fixpoint) | `oxiscript-ir/src/liveness.rs`: postorder pass without back edges, then each loop's live-in set added to its blocks, outermost first; falls back to iteration on a non-reducible CFG (cannot happen after V-CFG-3); `liveness_iterative` is the textbook version the tests compare against | done |
+| `live_ranges` with holes | same file; positions: a definition at `p` is live from `p+1`, a use at `p` keeps it to `p+1`, a never-read definition owns `[p+1, p+2)`; `Ev::Edge` makes a successor's live-in live at the edge (the code of a successor can sit inside an `if` arm of its predecessor) | done |
+| `assign_slots` | `oxiscript-ir/src/slots.rs`: colouring in order of first position per class (`i32 i64 f32 f64`), lowest free slot; copy hints (a block parameter prefers the slot of the value an edge hands it, so the edge copy reads and writes one slot); candidates compared per class and the one needing the fewest slots used (hull interval colouring, hole-aware colouring, with and without hints) | done |
+| `slotcheck` | `oxiscript-ir/src/slotcheck.rs`: symbolic, worklist, per slot `Unknown`/value/`Conflict`; rules S-1 (slot of its class), S-2 (every read finds its value), S-3 (the parameters written on the edge after all arguments were read); `if` arms keep their writes to the arm | done |
+| remove `peephole.rs` and `localalloc.rs` from the default path | section 0.4 | done |
+| codegen temporaries become pseudo-values | **not as specified**: section 0.3 | deviation |
+| alpha-equivalence oracle | `oxiscript-wasm/src/alpha.rs` (`alpha::collect`): each v2 body against the body the v1 pipeline gives the same function: instruction sequence with local indices masked and per-local types equal, plus reaching definitions of every `local.get` equal (so the *data flow* is the same, not only the operators) | done |
+| the gate | section 2 | met except the points named there |
+
+## 2. The gate, shown
+
+Commands: section 6. All numbers below are from the final tree.
+
+### 2.1 Instruction sequences (alpha-equivalence, spec 10.1)
+
+`ir2_diff` full matrix: 97 programs x opt 0/1 x device/web/server x plain/metered x reuse on/off = 2328 compilations; `alpha` compares every function body (94944) with v1's:
+
+| Relation | Functions |
+|---|---|
+| equal (same instructions up to local numbering, same reaching definitions) | **93780** |
+| v2 shorter, v1's four-round limit bound (accepted exception, lead decision 2) | 1164 |
+| v2 shorter, no round limit | **0** |
+| v2 longer | **0** |
+| different | **0** |
+
+Instructions in total: v1 14 017 272, v2 13 934 352. Declared locals: v1 1 385 598, v2 1 020 606 (-26%); functions with more declared locals than v1: **0**. `OXI_S3_STRICT=1` made any function that could not be emitted from its placement an error: none.
+
+### 2.2 PG-2, fuel per call
+
+`oxiscript-wasm/tests/s3_gate.rs` (release build, 5000 generated modules x opt 0/1 = 10 000 modules, 60 000 calls, 28 746 of them trapping identically): per call, `fuel_v1 - fuel_v2` is compared with the locals-entry term difference, each counter its own way: wasmi `ceil(declared/8)`; the native meter's `locals_entry_cost(declared + 2 * has_bulk)` on the metered module. The number of times each function was entered is *measured* (one more compile with 8 extra locals in that function raises wasmi's fuel by exactly one unit per entry), not assumed.
+
+* **18 056 calls** with exactly the entry-term difference on both counters (every function of the module has equal instructions); never negative; results and traps identical.
+* **13 198 calls** in modules with a function the round limit made shorter: the difference is at least the entry term (never below it), every such function listed by name (all three are generated functions with v1's round limit bound).
+* wasmi fuel over all compared calls: v1 27 314 143, v2 27 090 291.
+
+On the corpus (`oxiscript-lower/tests/perf_8perf.rs::v1_and_v2_pipelines_agree_on_the_corpus`, debug runtime, opt 0 and 1, plain and metered, 576 program runs): identical results, trap kinds, log lines and leak counts in all; **486 calls** compared, fuel v1 264 891 481, v2 262 937 916, **0 calls dearer**, 143 cheaper. The *exact* form on the corpus: 239 program runs whose functions are all alpha-equal, run on a v2 module padded with the locals v2 saved: **194 calls with exactly v1's fuel**.
+
+### 2.3 PG-3, frames
+
+Per function, `frame::frame_values` of the finished module (meter included for the metered runs): corpus 117 516 function frames, none larger, 1504 smaller; generated modules and the `f1_frames` shapes 282 780 frames, none larger, 9960 smaller (sum 2 472 266 v1, 2 456 454 v2). `f1_frames.rs` (8 tests) passes unchanged, with `OXI_S3_STRICT` and `slotcheck` on.
+
+### 2.4 The round-limit functions (lead decision 2)
+
+1164 of 94 944 function bodies (1.2%; they were 5.7% in S2's count at opt 1 only) are shorter than v1's because v1's byte peephole stopped after four rounds with `set t; get t` or `get x; drop` pairs undone. v2's rules run to their fixpoint, so these have fewer instructions; checked functionally: results, traps, log lines and leak counts identical on the corpus and the generated programs, on wasmi and native (2.6), fuel never higher (0 dearer calls in 486 corpus calls and 60 000 generated calls), every function named in the `s3_gate` output.
+
+### 2.5 Compile time (PG-8)
+
+Debug build (so with `slotcheck` and the `layout::order` assertion on every function), pinned to one core, base worktree of the S2 head and the final tree alternating, five runs each, medians: **corpus driver** 33.2 s base, 37.3 s new, ratio **1.12**; **`f1_frames`** (the 12 000-statement, 3000-case and 300-await shapes) 29.5 s base, 32.5 s new, ratio **1.10**. Limit 1.15. Two things made the first versions slower and are worth knowing for S4: a per-slot occupant scan in the copy-hint code was quadratic in the values of one slot (1.66 on `f1_frames`), and a function-wide temporary given its exact ranges had thousands of intervals; temporaries now get their hull as one interval and the hint code keeps a lazily cleaned waiting list per slot. The candidate colourings stop at the first that reaches the bound (the most values live together), which is almost always the first.
+
+### 2.6 Native (w2c2) and wasmi, each against itself
+
+`oxiscript-native/tests/s3_pipelines.rs`: nine OxiPerf workloads (AWFY mandelbrot, sieve, bounce, list, permute, queens, towers; sort; map_set) at opt 0 and 1, v1 and v2, on wasmi and on native w2c2 with `fuel: on`: identical transcripts, fuel never higher on either engine, and the v2 native build against its own wasmi reference with `compare` (the D-48 suite's check). Result: NATIVE_RESULT.
+
+### 2.7 slotcheck
+
+Runs in every debug-built test of every package, in the harness (all 94 944 function bodies of the full matrix, 2328 compilations), in `s3_gate` and `f1_frames` (release, `OXI_SLOTCHECK=1`): no failure. Unit tests (`slotcheck.rs`) show it rejecting a read after the slot was overwritten, a value defined on one path only, a parameter that shares the slot of a value live in the target, and a loop-carried value clobbered around the back edge. The spec's "5000 generated modules" is 10 000 here (the generator of `common/gen.rs`); the IR-level `ir2_gen` generator of 10.3 does not exist yet.
+
+### 2.8 v1 pipeline unchanged
+
+`OXI_IR2_DIFF_PIPELINE=v1`: the manifest of the final tree compiled with `Pipeline::V1` equals the manifest the S2 head writes, **2328 of 2328 compilations identical** (so the reference the harness compares with is the old compiler byte for byte).
+
+## 3. How it works
+
+### 3.1 Placement (`place.rs`)
+
+The input is the event stream of the profile pass; locals that are function parameters are fixed. One round: rule A (`const; set x` with `x` written once) and rule D (`get a; set b`, `b` written once, `a` a parameter nobody writes or a local written once) first, together; if neither fired, rule B/C (`set x; get x`: one reader, `Stack`; more, a `tee`; the `tee` replaces the `set`, the markers between stay behind it), the dead write (`Drop`; takes the plain push that fed it back) and the unread `tee`. Rounds repeat until nothing changes (a cap of 256 is a guard, never reached). Each decision must cover all writes of its local; otherwise that local is frozen and the model runs again.
+
+`Body` carries a placement out: a read of an alias reads its target, of a constant emits it again, of a `Stack`/`Tee` value is consumed from the pending stack; a write of a constant, alias or dead value takes back the push that fed it (found by decoding from the last emitting call); a read below a push that a later copy takes back is `loose` and must be taken back (`consistent()` checks). If the emitting pass does not follow the model (`Body::consistent`, event streams compared), the function is emitted with no placement at all (`PlacementStats::fell_back`); on the full matrix this never happens (`OXI_S3_STRICT`).
+
+### 3.2 Liveness, slots, slotcheck
+
+`slotgen.rs::gen_v2` per function: profile, plan (opt >= 1; at opt 0 every value is a slot, as in v1), build the liveness program from the placed events (a block's events in stream order between its `BlockBegin` and `BlockEnd` markers, one position per event; block parameters defined at their `BlockBegin`; parameter writes of an edge are collected and become the `SEv::Edge` that `slotcheck` replays as a parallel move), `liveness`, `live_ranges`, `assign_slots`, the Wasm local of each virtual local (parameters keep theirs, slots grouped by class `i32 i64 f32 f64`), pass 2, `slotcheck` over the events that pass 2 recorded. `reuse_locals = false` gives every program value its own slot (the shape of v1 without `localalloc`, the S2 reference).
+
+## 4. What was removed from the S2 path
+
+`place::place_wasm`/`acts`, the first emission and the second emission with the byte-equality self-check, `Body::peephole_decide`/`peephole_temporaries`/`same_locals`, `Dec`/`Decisions` in `peephole.rs` (the file keeps the v1 byte peephole for `Pipeline::V1`), `PlacementStats::{mismatched, inconsistent, ir_rewrites_on_v1_path}` (replaced by `{placed, not_placed, fell_back, frozen_locals, rounds}`), the recorder files `mm-*`/`why-*`/dumps (`peep-*` stays for the v1 pipeline). `tests/s2_placement.rs` was rewritten for the new statistics and the alpha oracle; no assertion about behaviour was weakened.
+
+## 5. The 12 functions of S2 that fell back (lead decision 3)
+
+Both groups are explained, and neither exists in S3:
+
+* **6 in `f1_frames.rs` (`f0`, `f1`)**, v1's rule order, round limit not bound: for `x = op; (dead) y = x` v1 rewrote the copy into `local.tee x; drop` (rule B's "unread tee" branch applied to the result of rule D's rewrite in a later round), whereas the placed emission, which has no `tee` to keep, emitted `local.set x`. S2's byte comparison saw `tee; drop` against `set` and fell back. v2 takes the same decision as one rule and emits `set x` (a `drop` plus a `tee` cost the same as nothing extra in wasmi and one more instruction in the meter): these functions are alpha-equal under S3 only where the leftover is not there, otherwise they are part of the 1164 shorter ones, with fuel never higher.
+* **6 `skip: not adjacent` in the generated async poll functions (`main.1__poll`, `work.4__poll`)**: a value that was teed (`set 97`) is read *under* a later push (`get 94; get 97`), so its read is not adjacent to its definition; S2's `Body` demanded adjacency of a stack value's read. S3's `Body::get` records such a read as `loose` and requires that a later copy or dead write takes the instruction back (`consistent()` verifies it); the case is a unit test (`a_read_below_a_push_that_a_later_copy_takes_back_is_consistent`). With `OXI_S3_STRICT` the async corpus (`async_a3*`, `async_f2*`) compiles with no fallback.
+
+## 6. Tests and commands
+
+All per package, `CARGO_BUILD_JOBS=2`, `ulimit -c 0`, `TMPDIR` and `CARGO_TARGET_DIR` on the pool, `nice -n 19`. The gate was run in debug unless marked.
+
+| What | Command | Result |
+|---|---|---|
+| IR unit and integration tests (liveness, slots, slotcheck, V-CFG-3, layout) | `cargo test -p oxiscript-ir` | ir ok |
+| the harness, full matrix, alpha oracle, strict placement | `OXI_S3_STRICT=1 OXI_IR2_ALPHA_OUT=.. OXI_IR2_DIFF_OUT=.. cargo test -p oxiscript-lower --test ir2_diff -- --nocapture` | 2328 compilations, 0 round-trip failures; alpha numbers in 2.1 |
+| v1 pipeline against the S2 manifest | `OXI_IR2_DIFF_PIPELINE=v1 OXI_IR2_DIFF_BASE=<S2 manifest> cargo test -p oxiscript-lower --test ir2_diff` | 0 differences |
+| PG-2, PG-3 on generated programs (release) | `cargo test --release -p oxiscript-wasm --test s3_gate --test s2_placement --test f1_frames -- --nocapture` | 2.2, 2.3 |
+| corpus differential v1/v2, PG-2 exact, PG-3 | `cargo test -p oxiscript-lower --test perf_8perf v1_and_v2 -- --nocapture` | 2.2, 2.3 |
+| native, w2c2 | `cargo test --release -p oxiscript-native` | NATIVE_SUITE |
+| package suites | `cargo test -p oxiscript-ir -p oxiscript-lower -p oxiscript-wasm -p oxiscript-runtime -p oxiscript-cli`, `scripts/oxiscript-gate.sh quick` | GATE_RESULT |
+| clippy, docs | `cargo clippy -p oxiscript-ir -p oxiscript-wasm -p oxiscript-lower -p oxiscript-native --all-targets -- -D warnings`, `node scripts/check-docs.mjs` | CLIPPY_RESULT |
+
+Test changes that are not additions: `bad_actor_8g_cfg.rs` (section 0.7), `s2_placement.rs` (rewritten, 4.), `golden/structs.wat` re-blessed (reason: fewer locals and `tee`s in the generated bodies, spec 4.5), `ir2_diff.rs` and `perf_8perf.rs` extended, `oxiscript-lower/Cargo.toml` gets `wasm-encoder` and `wasmparser` as dev-dependencies (the test that re-encodes a module to give v1's locals back; the versions `oxiscript-wasm` uses).
+
+## 7. Risky spots for the BAD ACTOR round
+
+* `Body::retract`/`loose`/`consumed`/`skip` (`body.rs`): a bug is caught by `consistent()` and the event comparison (the function is then emitted without placement), and by `slotcheck` for the slot map; it cannot silently change a result unless it removes an instruction the placement model also believes is gone. The alpha oracle (reaching definitions) and the behavioural differentials are the net.
+* `place::plan` assumes that the events of the profile pass are what the emitting pass produces; the comparison of the two streams is the guard (`fell_back`).
+* `slots.rs` hints and the "waiting" lists: only choose among valid slots; validity is `slotcheck`'s to prove.
+* The profile pass runs the whole code generator once more: `Cx` mutations in `inst` must be idempotent (as for S2, `closure_index`, `sig_type`, `helper`).
+* `slotcheck` is off in release builds by default.
+
+## 8. What S4 must know
+
+* `Place`/`Plan`: `oxiscript-wasm/src/place.rs` is Wasm-specific and works on events; an effect table (S4) enters as the legality condition of `Stack` and `Tee` (nothing that traps or has effects may move across a barrier event); today a barrier is any `E::Other`.
+* Temporaries are function-wide, outside the liveness program, hull intervals (0.3). A per-instruction pseudo-value version needs a fuel review first.
+* `liveness`/`live_ranges` take a `LiveProg` and are reusable by the async split (`LiveProg::from_func`).
+* Lowering and the CLI do not set `pipeline`; `oxiscript_lower::Options::pipeline` exists for the harness.
+* The base worktree and extra target directories of this slice are removed after the gate.

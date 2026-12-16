@@ -75,7 +75,7 @@ fn bodies_are_alpha_equivalent_to_the_v1_pipeline_and_declare_no_more_locals() {
                 r.unwrap_or_else(|e| panic!("{name}: {e}"));
                 for rep in reps {
                     functions += 1;
-                    let ok = rep.relation == Relation::Equal || (rep.relation == Relation::Shorter && (rep.v1_cap_hit || opt == 1));
+                    let ok = rep.relation == Relation::Equal || (rep.relation == Relation::Shorter && (rep.v1_cap_hit));
                     assert!(ok, "{name} opt {opt} reuse {reuse} {}: {:?} {}", rep.name, rep.relation, rep.detail);
                     assert!(rep.same_flow != Some(false), "{name} {}: the data flow differs", rep.name);
                     assert!(rep.v2_locals <= rep.v1_locals, "{name} opt {opt} reuse {reuse} {}: {} locals against {}", rep.name, rep.v2_locals, rep.v1_locals);
@@ -87,14 +87,24 @@ fn bodies_are_alpha_equivalent_to_the_v1_pipeline_and_declare_no_more_locals() {
 }
 
 #[test]
-fn reuse_shares_slots_without_changing_the_instructions() {
-    // with reuse the same instructions need fewer locals (loop.oxir keeps values of different iterations apart, rc.oxir
-    // has long straight-line stretches)
-    let mut smaller = 0;
-    for (_, src) in PROGRAMS {
-        let (a, b) = (stats(src, 1, false), stats(src, 1, true));
-        assert!(b.bytes <= a.bytes);
-        smaller += usize::from(b.bytes < a.bytes);
+fn reuse_shares_slots_and_declares_fewer_locals() {
+    let locals = |wasm: &[u8]| -> usize {
+        let mut n = 0;
+        for p in wasmparser::Parser::new(0).parse_all(wasm) {
+            if let wasmparser::Payload::CodeSectionEntry(b) = p.unwrap() {
+                n += b.get_locals_reader().unwrap().into_iter().map(|l| l.unwrap().0 as usize).sum::<usize>();
+            }
+        }
+        n
+    };
+    let (mut with, mut without) = (0, 0);
+    for (name, src) in PROGRAMS {
+        let m = parse_module(src).expect("parses");
+        let o = |reuse| CompileOptions { opt: 1, reuse_locals: reuse, allow_raw_exports: true, ..opts() };
+        let (a, b) = (compile_with_stats(&m, &o(false)).unwrap().wasm, compile_with_stats(&m, &o(true)).unwrap().wasm);
+        assert!(locals(&b) <= locals(&a), "{name}");
+        with += locals(&b);
+        without += locals(&a);
     }
-    let _ = smaller;
+    assert!(with < without, "slot sharing saved nothing over the programs ({with} against {without})");
 }

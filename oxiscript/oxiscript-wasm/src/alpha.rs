@@ -157,20 +157,6 @@ fn decode(f: Function) -> Option<Decoded> {
 /// Compare the v1 and v2 bodies of one function (`nparams` parameters).
 pub(crate) fn compare(name: &str, v1: Function, v2: Function, nparams: u32, v1_cap_hit: bool, fallback: &str) -> Option<FnReport> {
     let (a, b) = (decode(v1)?, decode(v2)?);
-    if std::env::var("OXI_S3_DUMPFN").is_ok_and(|n| n == name) {
-        let show = |d: &Decoded, tag: &str| {
-            let mut out = String::new();
-            for i in 0..d.ops.len() {
-                match d.locals[i] {
-                    Some((_, l)) => out.push_str(&format!("{i}: {} {l}\n", d.ops[i])),
-                    None => out.push_str(&format!("{i}: {}\n", d.ops[i])),
-                }
-            }
-            let _ = std::fs::write(format!("{}/dump-{tag}.txt", std::env::var("OXI_S3_DUMPDIR").unwrap_or_else(|_| ".".into())), out);
-        };
-        show(&a, "v1");
-        show(&b, "v2");
-    }
     let mut rep = FnReport {
         name: name.to_string(),
         relation: Relation::Equal,

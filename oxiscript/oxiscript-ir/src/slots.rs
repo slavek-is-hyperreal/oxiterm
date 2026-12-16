@@ -31,10 +31,10 @@ pub struct SlotMap {
 }
 
 /// Assign slots. `need[v]`: the value lives in a slot (not rematerialised, not on the operand stack, not an alias, not
-/// a fixed parameter); `class[v]`: its slot class. With `share == false` the values below `own_below` (the values of the
-/// program; the ones above are the backend's temporaries) get one slot of their own each, in value order, the shape of
-/// the code before slots were shared; the temporaries are coloured among themselves in slots after those.
-pub fn assign_slots(lr: &LiveRanges, need: &[bool], class: &[SlotClass], share: bool, own_below: usize) -> SlotMap {
+/// a fixed parameter); `class[v]`: its slot class. The values below `own_below` are the values of the program; the ones
+/// above are the backend's temporaries (the Wasm code generator's scratch locals). With `share == false` the program's
+/// values get one slot of their own each (the temporaries are still coloured among themselves).
+pub fn assign_slots(lr: &LiveRanges, need: &[bool], class: &[SlotClass], share: bool, own_below: usize, hints: &[Vec<u32>]) -> SlotMap {
     let n = need.len();
     let mut map = SlotMap { slot: vec![None; n], counts: [0; CLASSES] };
     let mut need_shared: Vec<bool> = need.to_vec();
@@ -50,20 +50,27 @@ pub fn assign_slots(lr: &LiveRanges, need: &[bool], class: &[SlotClass], share: 
     }
     let need = &need_shared[..];
     let first = map.counts;
-    let hulls = colour_hulls(lr, need, class);
-    // the number of values of a class that are ever live together is a lower bound for every colouring; when the plain
-    // interval colouring of the hulls reaches it, it is optimal and the hole-aware colouring (quadratic in the number of
-    // values times slots) is not needed
+    // Candidates, best first: with the copy hints and with slots kept for waiting copy partners, with the hints only, and
+    // without either (the plain colouring). Per class the first candidate that needs no more slots than the best does.
     let bound = max_live(lr, need, class);
-    let holes = if (0..CLASSES).all(|c| hulls.counts[c] <= bound[c]) { None } else { Some(colour_with_holes(lr, need, class)) };
-    // per class, the colouring that needs fewer slots (the hole-aware greedy is optimal for the exact ranges of strict
-    // SSA, but a backend may hand in wider or non-SSA ranges, for which the plain interval colouring of the hulls is the
-    // safety net: its slot count is the maximum number of overlapping hulls)
+    let mut cands: Vec<SlotMap> = Vec::new();
+    for (use_hints, keep) in [(true, true), (true, false), (false, false)] {
+        let h: &[Vec<u32>] = if use_hints { hints } else { &[] };
+        let hulls = colour_hulls(lr, need, class, h, keep);
+        let reaches = (0..CLASSES).all(|c| hulls.counts[c] <= bound[c]);
+        cands.push(hulls);
+        if !reaches {
+            // the hole-aware colouring is only needed where the hulls are looser than the exact ranges
+            cands.push(colour_with_holes(lr, need, class, h, keep));
+        }
+        // a candidate that needs only as many slots as values are ever live together is optimal: stop
+        if cands.iter().any(|m| (0..CLASSES).all(|c| m.counts[c] <= bound[c])) {
+            break;
+        }
+    }
     for c in 0..CLASSES {
-        let from = match &holes {
-            Some(h) if h.counts[c] < hulls.counts[c] => h,
-            _ => &hulls,
-        };
+        let best = cands.iter().map(|m| m.counts[c]).min().unwrap_or(0);
+        let from = cands.iter().find(|m| m.counts[c] == best).expect("a candidate");
         map.counts[c] = first[c] + from.counts[c];
         for v in 0..n {
             if need[v] && class[v] as usize == c {
@@ -98,9 +105,29 @@ fn max_live(lr: &LiveRanges, need: &[bool], class: &[SlotClass]) -> [u32; CLASSE
     out
 }
 
+/// Is a value that is still to be coloured waiting for this slot, because it is a copy partner of one that sits there,
+/// and does `v` overlap that partner (so taking the slot would force the partner elsewhere)? `waiting[slot]` lists the
+/// partners recorded when values were placed in the slot; the ones coloured since are dropped here.
+fn wanted(lr: &LiveRanges, v: u32, waiting: &mut [Vec<u32>], slot: u32, assigned: &[Option<u32>]) -> bool {
+    let overlap = |a: &[(u32, u32)], b: &[(u32, u32)]| a.iter().any(|&(x, y)| b.iter().any(|&(u, w)| x < w && u < y));
+    let Some(ws) = waiting.get_mut(slot as usize) else { return false };
+    ws.retain(|h| assigned[*h as usize].is_none());
+    ws.iter().any(|h| *h != v && overlap(&lr.ranges[v as usize], &lr.ranges[*h as usize]))
+}
+
+/// Record that `v` now sits in `slot`: its uncoloured copy partners wait for it.
+fn place_waiting(waiting: &mut Vec<Vec<u32>>, slot: usize, v: u32, hints: &[Vec<u32>], assigned: &[Option<u32>]) {
+    if waiting.len() <= slot {
+        waiting.resize(slot + 1, Vec::new());
+    }
+    if let Some(hs) = hints.get(v as usize) {
+        waiting[slot].extend(hs.iter().copied().filter(|h| assigned[*h as usize].is_none()));
+    }
+}
+
 /// Greedy colouring in the order of the first position of each value; a value takes the lowest slot in which none of
 /// the values already placed has an overlapping interval.
-fn colour_with_holes(lr: &LiveRanges, need: &[bool], class: &[SlotClass]) -> SlotMap {
+fn colour_with_holes(lr: &LiveRanges, need: &[bool], class: &[SlotClass], hints: &[Vec<u32>], keep: bool) -> SlotMap {
     let n = need.len();
     let mut map = SlotMap { slot: vec![None; n], counts: [0; CLASSES] };
     let mut order: Vec<(u32, u32)> = Vec::new();
@@ -115,6 +142,7 @@ fn colour_with_holes(lr: &LiveRanges, need: &[bool], class: &[SlotClass]) -> Slo
     order.sort_unstable();
     // per class, per slot: the intervals already placed there, by start
     let mut taken: Vec<Vec<BTreeMap<u32, u32>>> = vec![Vec::new(); CLASSES];
+    let mut waiting: Vec<Vec<Vec<u32>>> = vec![Vec::new(); CLASSES];
     for &(_, v) in &order {
         let v = v as usize;
         let c = class[v] as usize;
@@ -125,7 +153,17 @@ fn colour_with_holes(lr: &LiveRanges, need: &[bool], class: &[SlotClass]) -> Slo
                 None => true,
             })
         };
-        let k = match taken[c].iter().position(free) {
+        // a value that is copied to or from another (a block parameter and its arguments) prefers that one's slot: the copy
+        // of an edge then reads and writes the same slot
+        let hinted = hints
+            .get(v)
+            .into_iter()
+            .flatten()
+            .filter(|h| class[**h as usize] as usize == c)
+            .filter_map(|h| map.slot[*h as usize])
+            .find(|s| (*s as usize) < taken[c].len() && free(&taken[c][*s as usize]));
+        let unwanted = || (0..taken[c].len()).find(|&k| free(&taken[c][k]) && !(keep && wanted(lr, v as u32, &mut waiting[c], k as u32, &map.slot)));
+        let k = match hinted.map(|s| s as usize).or_else(unwanted) {
             Some(k) => k,
             None => {
                 taken[c].push(BTreeMap::new());
@@ -136,6 +174,7 @@ fn colour_with_holes(lr: &LiveRanges, need: &[bool], class: &[SlotClass]) -> Slo
             taken[c][k].insert(a, b);
         }
         map.slot[v] = Some(k as u32);
+        place_waiting(&mut waiting[c], k, v as u32, hints, &map.slot);
     }
     for c in 0..CLASSES {
         map.counts[c] = taken[c].len() as u32;
@@ -144,7 +183,7 @@ fn colour_with_holes(lr: &LiveRanges, need: &[bool], class: &[SlotClass]) -> Slo
 }
 
 /// Linear scan over the hulls `[first, last)` of the ranges: optimal for an interval graph.
-fn colour_hulls(lr: &LiveRanges, need: &[bool], class: &[SlotClass]) -> SlotMap {
+fn colour_hulls(lr: &LiveRanges, need: &[bool], class: &[SlotClass], hints: &[Vec<u32>], keep: bool) -> SlotMap {
     use std::cmp::Reverse;
     use std::collections::{BTreeSet, BinaryHeap};
     let n = need.len();
@@ -159,6 +198,7 @@ fn colour_hulls(lr: &LiveRanges, need: &[bool], class: &[SlotClass]) -> SlotMap 
     }
     order.sort_unstable();
     let mut free: Vec<BTreeSet<u32>> = vec![BTreeSet::new(); CLASSES];
+    let mut waiting: Vec<Vec<Vec<u32>>> = vec![Vec::new(); CLASSES];
     let mut active: Vec<BinaryHeap<Reverse<(u32, u32)>>> = vec![BinaryHeap::new(); CLASSES];
     for &(a, b, v) in &order {
         let c = class[v as usize] as usize;
@@ -170,7 +210,11 @@ fn colour_hulls(lr: &LiveRanges, need: &[bool], class: &[SlotClass]) -> SlotMap 
                 break;
             }
         }
-        let sl = match free[c].iter().next().copied() {
+        let preferred = hints.get(v as usize).into_iter().flatten().filter(|h| class[**h as usize] as usize == c).filter_map(|h| map.slot[*h as usize]).find(|s| free[c].contains(s));
+        // without a hint: the lowest free slot that no overlapping later value is waiting for (a block parameter whose
+        // argument sits there); if there is none, a new slot (the waiting value takes the old one, so the count is the same)
+        let unwanted = || free[c].iter().copied().find(|s| !(keep && wanted(lr, v, &mut waiting[c], *s, &map.slot)));
+        let sl = match preferred.or_else(unwanted) {
             Some(s) => {
                 free[c].remove(&s);
                 s
@@ -182,6 +226,7 @@ fn colour_hulls(lr: &LiveRanges, need: &[bool], class: &[SlotClass]) -> SlotMap 
         };
         active[c].push(Reverse((b, sl)));
         map.slot[v as usize] = Some(sl);
+        place_waiting(&mut waiting[c], sl as usize, v, hints, &map.slot);
     }
     map
 }
@@ -197,7 +242,7 @@ mod tests {
     #[test]
     fn disjoint_values_share_and_overlapping_ones_do_not() {
         let l = lr(&[&[(1, 4)], &[(4, 6)], &[(2, 5)]]);
-        let m = assign_slots(&l, &[true; 3], &[0; 3], true, 3);
+        let m = assign_slots(&l, &[true; 3], &[0; 3], true, 3, &[]);
         assert_eq!(m.slot, vec![Some(0), Some(0), Some(1)]);
         assert_eq!(m.counts[0], 2);
     }
@@ -206,7 +251,7 @@ mod tests {
     fn a_hole_is_reused_but_only_where_the_other_range_has_none() {
         // v0 live in [1,3) and [8,10); v1 live in [4,7); v2 in [2,9) overlaps both pieces of v0
         let l = lr(&[&[(1, 3), (8, 10)], &[(4, 7)], &[(2, 9)]]);
-        let m = assign_slots(&l, &[true; 3], &[0; 3], true, 3);
+        let m = assign_slots(&l, &[true; 3], &[0; 3], true, 3, &[]);
         assert_eq!(m.slot[0], Some(0));
         assert_eq!(m.slot[1], Some(0), "v1 fits in the hole of v0");
         assert_ne!(m.slot[2], m.slot[0]);
@@ -216,9 +261,9 @@ mod tests {
     #[test]
     fn classes_are_separate_and_no_share_gives_every_value_its_own_slot() {
         let l = lr(&[&[(1, 2)], &[(5, 6)], &[(1, 2)]]);
-        let shared = assign_slots(&l, &[true; 3], &[0, 0, 1], true, 3);
+        let shared = assign_slots(&l, &[true; 3], &[0, 0, 1], true, 3, &[]);
         assert_eq!(shared.counts, [1, 1, 0, 0]);
-        let own = assign_slots(&l, &[true, false, true], &[0, 0, 1], false, 3);
+        let own = assign_slots(&l, &[true, false, true], &[0, 0, 1], false, 3, &[]);
         assert_eq!(own.slot, vec![Some(0), None, Some(0)]);
         assert_eq!(own.counts, [1, 1, 0, 0]);
     }

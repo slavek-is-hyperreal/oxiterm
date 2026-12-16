@@ -149,6 +149,9 @@ fn ir2_diff_corpus() {
     // the oracle of slice S3 (alpha-equivalence of every function body against the v1 pipeline): counts of
     // equal / shorter with v1's round limit / shorter without / longer / different, instructions and locals
     let alpha_out = std::env::var("OXI_IR2_ALPHA_OUT").ok();
+    // `OXI_IR2_DIFF_PIPELINE=v1`: compile with the v1 pipeline of the tree under test; its manifest must equal the one the
+    // compiler before the slice wrote (this is what shows the v1 pipeline of this tree is still v1)
+    let pipeline = if std::env::var("OXI_IR2_DIFF_PIPELINE").is_ok_and(|v| v == "v1") { oxiscript_wasm::Pipeline::V1 } else { oxiscript_wasm::Pipeline::V2 };
     let (mut alpha_n, mut alpha_instrs, mut alpha_locals, mut alpha_more_locals) = ([0usize; 5], [0usize; 2], [0usize; 2], 0usize);
     let mut alpha_lines = String::new();
     for (name, src, lower_all) in corpus() {
@@ -173,7 +176,7 @@ fn ir2_diff_corpus() {
                     if !full && (tn != "device" || fuel || !reuse) {
                         continue;
                     }
-                    let o = Options { runtime: RuntimeMode::Linked, lower_all, opt_level: opt, target, instrument_fuel: fuel, reuse_locals: reuse, ..Options::default() };
+                    let o = Options { runtime: RuntimeMode::Linked, lower_all, opt_level: opt, target, instrument_fuel: fuel, reuse_locals: reuse, pipeline, ..Options::default() };
                     let key = format!("{name}|{opt}|{tn}|{}{}", if fuel { "metered" } else { "plain" }, if reuse { "" } else { "|noreuse" });
                     let (res, reps) = if alpha_out.is_some() {
                         oxiscript_wasm::alpha::collect(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compile_program("main", &src, &mut loader(), &ifaces, &o))))

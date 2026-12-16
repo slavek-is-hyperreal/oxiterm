@@ -38,7 +38,7 @@ fn two_pass_liveness_equals_the_iteration_and_slots_are_valid() {
         let lr = live_ranges(&p, &l);
         let need = vec![true; f.values.len()];
         let class = vec![0u8; f.values.len()];
-        let m = assign_slots(&lr, &need, &class, true, need.len());
+        let m = assign_slots(&lr, &need, &class, true, need.len(), &[]);
         // valid: values in one slot never have overlapping ranges
         for a in 0..f.values.len() {
             for b in a + 1..f.values.len() {

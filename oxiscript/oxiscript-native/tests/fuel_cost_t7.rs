@@ -51,7 +51,7 @@ fn units(lines: &[String], name: &str) -> u64 {
 }
 
 /// `(init units, run units)` per workload and opt level, recorded with the call-site scheme that
-/// preceded T7 (cost table v2) and re-recorded after F1 (local reuse): the cost table is the same, but a function
+/// preceded T7 (cost table v2) re-recorded after F1 (local reuse) and again after 8.IR2 S3 (slot assignment on the IR, placement to its fixpoint instead of the byte peephole's four rounds): the cost table is the same, but a function
 /// with fewer declared locals pays less at entry (`ceil(locals / 8)`), so every number is equal or lower, never higher
 /// (D-55: a newer compiler lowering units is accepted). Printed by `t7_print_units`.
 const RECORDED: &[(&str, u8, u64, u64)] = &[
@@ -61,22 +61,22 @@ const RECORDED: &[(&str, u8, u64, u64)] = &[
     ("awfy_towers", 1, 1185, 10720876),
     ("awfy_permute", 0, 1001, 6207045),
     ("awfy_permute", 1, 1001, 2368333),
-    ("awfy_deltablue", 0, 66697, 523045),
-    ("awfy_deltablue", 1, 42482, 361566),
-    ("awfy_mandelbrot", 0, 802, 3121183),
-    ("awfy_mandelbrot", 1, 802, 2800393),
+    ("awfy_deltablue", 0, 66689, 522937),
+    ("awfy_deltablue", 1, 42466, 361548),
+    ("awfy_mandelbrot", 0, 802, 3121182),
+    ("awfy_mandelbrot", 1, 802, 2142493),
     ("awfy_queens", 0, 1168, 3746626),
     ("awfy_queens", 1, 1168, 1961018),
     ("awfy_sieve", 0, 873, 7660934),
     ("awfy_sieve", 1, 873, 6201770),
     ("awfy_list", 0, 930, 25942933),
-    ("awfy_list", 1, 930, 2030817),
+    ("awfy_list", 1, 930, 2022389),
     ("awfy_bounce", 0, 1073, 4209130),
-    ("awfy_bounce", 1, 1073, 3631196),
+    ("awfy_bounce", 1, 1073, 3631193),
     ("sort", 0, 873, 567008),
-    ("sort", 1, 873, 488072),
-    ("map_set", 0, 1567, 744237),
-    ("map_set", 1, 1567, 526572),
+    ("sort", 1, 873, 487474),
+    ("map_set", 0, 1567, 743876),
+    ("map_set", 1, 1567, 526570),
 ];
 
 #[test]
