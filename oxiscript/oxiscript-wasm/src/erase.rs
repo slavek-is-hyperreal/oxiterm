@@ -13,7 +13,7 @@
 //! the later ones are dropped and every reference is redirected. Nothing else is merged: closure environments of user
 //! closures get a fresh type per closure and user structs stay what they are (`struct A { x: i32 }` and
 //! `struct B { x: Log }` remain two types, as they are in v1).
-use oxiscript_ir::{Const, Func, Module, Op, Ty, TypeDecl, TypeKind};
+use oxiscript_ir::{Const, Func, Module, Op, Ty, TypeKind};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -66,58 +66,72 @@ fn is_thunk(name: &str) -> bool {
     THUNK_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
-fn is_helper(name: &str) -> bool {
-    HELPER_PREFIXES.iter().any(|p| name.starts_with(p)) || is_thunk(name)
+/// The family of a generated function: only members of one family are ever merged. v1 itself has pairs that are
+/// identical in content and distinct in purpose (the environment and the cancel function of a root thunk against the
+/// `cenv` and the cancel function of a spawn thunk over the same `Pending` type), and those must stay two.
+fn family(name: &str) -> Option<String> {
+    if let Some(p) = THUNK_PREFIXES.iter().find(|p| name.starts_with(**p)) {
+        return Some((*p).to_string());
+    }
+    // `lw.arr_foreach.<key>`: the helper kind is the part before the mangled type key
+    HELPER_PREFIXES.iter().find(|p| name.starts_with(**p)).map(|_| {
+        let mut parts = name.splitn(3, '.');
+        format!("{}.{}", parts.next().unwrap_or(""), parts.next().unwrap_or(""))
+    })
 }
 
-/// The key two declarations must share to be merged: everything but the name.
-fn type_key(d: &TypeDecl) -> String {
-    format!("{:?}|{:?}", d.attrs, d.kind)
-}
-
-fn func_key(f: &Func) -> String {
+/// The key two functions must share to be merged: their family and everything but the name.
+fn func_key(f: &Func, fam: &str) -> String {
     let mut c = f.clone();
     c.name.clear();
-    format!("{c:?}")
+    format!("{fam}|{c:?}")
 }
 
 /// Merge generated types and functions that became identical (see the module comment). Total: no panics, no
 /// indexing by ids; bounded by the number of declarations (every round removes at least one or stops).
 fn merge(m: &mut Module) {
     loop {
-        // environment types of the thunks: the first parameter of a thunk is `ref Env`
-        let mut env: std::collections::HashSet<String> = std::collections::HashSet::new();
+        // environment types of the thunks: the first parameter of a thunk is `ref Env`; an environment belongs to the
+        // family of the thunk that takes it (a root thunk pair shares one, the spawn poll and cancel thunks have one each)
+        let mut env: HashMap<String, String> = HashMap::new();
         for f in m.funcs.iter().filter(|f| is_thunk(&f.name)) {
-            if let Some(p) = f.params.first() {
+            if let (Some(p), Some(fam)) = (f.params.first(), family(&f.name)) {
                 if let Ty::Ref(n) = f.ty(p.value) {
-                    env.insert(n.clone());
+                    let fam = if fam.starts_with("async.root_") { "async.root_".to_string() } else { fam };
+                    env.insert(n.clone(), fam);
                 }
             }
         }
         let mut types: HashMap<String, String> = HashMap::new();
         let mut seen: HashMap<String, String> = HashMap::new();
         for d in &m.types {
-            if !(TYPE_PREFIXES.iter().any(|p| d.name.starts_with(p)) || env.contains(&d.name)) {
-                continue;
-            }
-            match seen.get(&type_key(d)) {
+            let fam = match TYPE_PREFIXES.iter().find(|p| d.name.starts_with(**p)) {
+                Some(p) => (*p).to_string(),
+                None => match env.get(&d.name) {
+                    Some(f) => format!("env:{f}"),
+                    None => continue,
+                },
+            };
+            let key = format!("{fam}|{:?}|{:?}", d.attrs, d.kind);
+            match seen.get(&key) {
                 Some(rep) => {
                     types.insert(d.name.clone(), rep.clone());
                 }
                 None => {
-                    seen.insert(type_key(d), d.name.clone());
+                    seen.insert(key, d.name.clone());
                 }
             }
         }
         let mut funcs: HashMap<String, String> = HashMap::new();
         let mut seen_f: HashMap<String, String> = HashMap::new();
-        for f in m.funcs.iter().filter(|f| !f.export && is_helper(&f.name)) {
-            match seen_f.get(&func_key(f)) {
+        for f in m.funcs.iter().filter(|f| !f.export) {
+            let Some(fam) = family(&f.name) else { continue };
+            match seen_f.get(&func_key(f, &fam)) {
                 Some(rep) => {
                     funcs.insert(f.name.clone(), rep.clone());
                 }
                 None => {
-                    seen_f.insert(func_key(f), f.name.clone());
+                    seen_f.insert(func_key(f, &fam), f.name.clone());
                 }
             }
         }

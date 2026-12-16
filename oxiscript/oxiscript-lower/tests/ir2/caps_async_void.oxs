@@ -1,0 +1,18 @@
+import { Log } from "host:log";
+
+// An `async` main (a root thunk over `Pending<void>`) and a spawn of a `Pending<void>` child: v1 has two environment
+// types and two cancel functions over the same `Pending` type that are identical in content and distinct in
+// purpose (root against spawn). Capability erasure must not merge them.
+async function nop(depth: i32): void {
+  if (depth > 0) {
+    await nop(depth - 1);
+  }
+}
+
+export async function main(log: Log): void {
+  await scope(async (s: Scope): void => {
+    const t = s.spawn(nop(0));
+    await t;
+  });
+  log.write(2, "done");
+}
