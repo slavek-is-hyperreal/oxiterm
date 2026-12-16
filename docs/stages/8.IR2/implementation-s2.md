@@ -137,3 +137,9 @@ All per package, `CARGO_BUILD_JOBS=2`, `ulimit -c 0`, `TMPDIR` and `CARGO_TARGET
 * `layout::order(f, &Layout) -> Result` (depth limit 300); `brif_shape` and `SwitchPlan` are shared by the emitter and `order`; the debug assertion in `func.rs` is the drift check.
 * Recorder: `ir2-diff` writes `peep-<pid>.tsv` per function (rounds, v1 cap, IR and temporary rewrites, why 0 placed / 2 nothing to place / 3 inconsistent / 4 mismatch, decline reason, v1 cap), `mm-`, `why-` and with `OXI_IR2_DIFF_DUMP` op dumps; `ir2_diff` has the `|noreuse` rows and `OXI_IR2_DIFF_ONLY`.
 * Cleanup that is not in the tree: the base worktree and the extra target directories of this slice are removed after the gate.
+
+## Lead decisions (2026-12-16)
+
+1. **Placement derived from the first emission is accepted for S2 as a transitional step.** Output identity is guaranteed by the self-check in `gen_func` (the placement body is used only when it yields the v1 bytes), so a placement error can only lower coverage, never change output. S3 must replace the derivation with a real IR-side model (an emission profile per operation, or codegen temporaries as pseudo-values) before `peephole.rs` leaves the default path.
+2. **Functions where the v1 peephole stops at its 4-round limit (about 5.7 %) are an accepted exception to S3's "same instruction sequence as v1 up to local names" check.** For them S3 uses the functional criterion it already has for code-changing slices: identical results, traps, log lines and leaks on the corpus and the generated programs, fuel never higher, every fuel difference explained (spec 10.2). Reproducing v1's round-limit leftovers is not a goal.
+3. **The 12 functions that fall back to the old path without hitting the round limit stay open and must be explained by S3 before its gate** (6 generated async poll functions with "skip: not adjacent", 6 byte differences in `f1_frames.rs` f0/f1).
