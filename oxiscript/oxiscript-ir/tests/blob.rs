@@ -16,7 +16,7 @@ fn well_formed_blobs_verify_and_round_trip() {
         let src = module(blob, ty);
         assert_eq!(msgs(&src), Vec::<String>::new(), "{ty}");
         let m = parse_module(&src).expect("parse");
-        assert_eq!(print_module(&m), src, "{ty}");
+        assert_eq!(print_module(&m), src.replacen("oxiir 1", "oxiir 2", 1), "{ty}");
     }
 }
 

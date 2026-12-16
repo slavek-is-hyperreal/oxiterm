@@ -676,7 +676,7 @@ impl<'c, 'a> Lw<'c, 'a> {
     }
 
     fn add_text(&mut self, what: &str, src: &str) {
-        let text = format!("oxiir 1\nmodule \"helper\"\n{src}");
+        let text = format!("oxiir 2\nmodule \"helper\"\n{src}");
         match parse_module(&text) {
             Ok(m) => {
                 self.out.data.extend(m.data);

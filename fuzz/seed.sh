@@ -7,13 +7,14 @@ root=${1:?usage: seed.sh <seed-root> [target...]}
 shift || true
 cd "$(git rev-parse --show-toplevel)"
 targets=("$@")
-if [ ${#targets[@]} -eq 0 ]; then targets=(oxs_parse oxs_check oxs_manifest ui_wire riv_validate thtml_parse); fi
+if [ ${#targets[@]} -eq 0 ]; then targets=(oxs_parse oxs_check oxs_manifest ui_wire riv_validate thtml_parse oxir_parse oxir_verify); fi
 max=65536 # seeds above this are skipped (the targets run with -max_len)
 for t in "${targets[@]}"; do
   case "$t" in
     oxs_parse|oxs_check) pat='\.oxs$' ;;
     oxs_manifest) pat='(^|/)oxi\.toml$' ;;
     thtml_parse) pat='\.thtml$' ;;
+    oxir_parse|oxir_verify) pat='\.oxir$' ;;
     riv_validate) pat='\.riv$' ;;
     ui_wire) pat='NONE$' ;; # no files: two handcrafted empty lists below
     *) echo "unknown target $t" >&2; exit 2 ;;

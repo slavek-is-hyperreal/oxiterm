@@ -61,10 +61,10 @@ pub fn callback_sig(itf: &Interface, name: &str) -> Sig {
 }
 
 /// The typed IR signature of an interface function: the capability handle
-/// first (`i32`), then the parameters, then (for `result<str|bytes>`) the
+/// first (`cap` of the interface, spec 8.IR2 3.2), then the parameters, then (for `result<str|bytes>`) the
 /// out-buffer as `[u8]`; results are `(i32 status[, value])` for `result<..>`.
 pub fn import_sig(f: &IdlFn, itf: &Interface) -> Sig {
-    let mut params = vec![Ty::I32];
+    let mut params = vec![Ty::Cap(itf.import_module())];
     params.extend(f.params.iter().map(|p| idl_ty(&p.ty, itf)));
     let rets = match &f.ret {
         IdlRet::Void => vec![],
@@ -77,6 +77,17 @@ pub fn import_sig(f: &IdlFn, itf: &Interface) -> Sig {
         IdlRet::Result(Some(t)) => vec![Ty::I32, idl_ty(t, itf)],
     };
     Sig { params, rets }
+}
+
+/// The v1 form of an import signature: the capability handle as a plain `i32`.
+fn legacy_sig(s: &Sig) -> Sig {
+    let mut s = s.clone();
+    if let Some(p) = s.params.first_mut() {
+        if matches!(p, Ty::Cap(_)) {
+            *p = Ty::I32;
+        }
+    }
+    s
 }
 
 /// Wasm flattening of an IR boundary type: `str` and `[u8]` become
@@ -98,6 +109,7 @@ pub fn flatten(t: &Ty, out: &mut Vec<WasmTy>) {
 /// Check every import of `m` against the granted interfaces.
 pub fn verify_imports(m: &Module, interfaces: &[Interface]) -> Vec<VerifyError> {
     let mut errs = Vec::new();
+    let legacy = !m.uses_caps();
     let mut e = |msg: String| errs.push(VerifyError { func: None, msg });
     // `oxi:rt` imports are resolved by the linker against the linked runtime (8.N bridge), not granted by a host;
     // the structural verifier admits only the allow-listed `oxb_*` exports (`rt::BRIDGE_IMPORTS`).
@@ -117,7 +129,9 @@ pub fn verify_imports(m: &Module, interfaces: &[Interface]) -> Vec<VerifyError> 
             continue;
         };
         let want = import_sig(f, itf);
-        if imp.sig != want {
+        // a module that uses no `cap` at all is a v1 module: its handles are plain `i32` (spec 8.IR2 9.2)
+        let ok = imp.sig == want || (legacy && imp.sig == legacy_sig(&want));
+        if !ok {
             e(format!(
                 "import @{}: signature {} does not match the interface (expected {}); raw addresses and closure pointers are never part of an import",
                 imp.name,

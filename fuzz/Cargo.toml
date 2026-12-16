@@ -18,6 +18,7 @@ libfuzzer-sys = "0.4"
 oxiscript-syntax = { path = "../oxiscript/oxiscript-syntax" }
 oxiscript-check = { path = "../oxiscript/oxiscript-check" }
 oxiscript-abi = { path = "../oxiscript/oxiscript-abi" }
+oxiscript-ir = { path = "../oxiscript/oxiscript-ir" }
 oxiterm-proto = { path = "../oxiterm-proto" }
 # No native media (rlottie C bindings, resvg): the targets below touch pure parsing code only.
 oxiterm-renderer = { path = "../oxiterm-renderer", default-features = false }
@@ -71,6 +72,20 @@ bench = false
 [[bin]]
 name = "stream_wire"
 path = "fuzz_targets/stream_wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oxir_parse"
+path = "fuzz_targets/oxir_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oxir_verify"
+path = "fuzz_targets/oxir_verify.rs"
 test = false
 doc = false
 bench = false

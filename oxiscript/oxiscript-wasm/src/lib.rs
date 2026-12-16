@@ -62,6 +62,7 @@ pub mod cost;
 mod body;
 mod cfg;
 mod cx;
+pub mod erase;
 #[cfg(feature = "ir2-diff")]
 mod diffrec;
 #[doc(hidden)]
@@ -315,13 +316,15 @@ pub fn compile(module: &Module, opts: &CompileOptions) -> Result<Vec<u8>, Diagno
 }
 
 pub fn compile_with_stats(module: &Module, opts: &CompileOptions) -> Result<Output, Diagnostics> {
-    let r = compile_with_stats_inner(module, opts);
+    // capability types are verified on the module as given and erased before layout (stage 8.IR2, S1)
+    let erased = erase::erase_caps(module);
+    let r = compile_with_stats_inner(module, &erased, opts);
     #[cfg(feature = "ir2-diff")]
-    diffrec::record(module, opts, &r);
+    diffrec::record(&erased, opts, &r);
     r
 }
 
-fn compile_with_stats_inner(module: &Module, opts: &CompileOptions) -> Result<Output, Diagnostics> {
+fn compile_with_stats_inner(module: &Module, erased: &Module, opts: &CompileOptions) -> Result<Output, Diagnostics> {
     let errs = oxiscript_ir::host::verify_with_interfaces(module, opts.verify, &opts.interfaces);
     if !errs.is_empty() {
         // one diagnostic per verifier error; host-boundary codes are kept
@@ -341,7 +344,7 @@ fn compile_with_stats_inner(module: &Module, opts: &CompileOptions) -> Result<Ou
                 .collect(),
         ));
     }
-    compile_inner(module, opts).map_err(|d| Diagnostics(vec![d]))
+    compile_inner(erased, opts).map_err(|d| Diagnostics(vec![d]))
 }
 
 /// The runtime a program is linked with: the 8.N bridge blob when it imports `oxb_*` functions.

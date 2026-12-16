@@ -46,7 +46,7 @@ exit(%res: i32):
 }
 "#;
     let m = ir(src);
-    assert_eq!(print_module(&m), src);
+    assert_eq!(print_module(&m), src.replacen("oxiir 1", "oxiir 2", 1));
     assert_eq!(parse_module(&print_module(&m)).unwrap(), m);
     assert_eq!(opt::check_module(&m), [] as [String; 0]);
 

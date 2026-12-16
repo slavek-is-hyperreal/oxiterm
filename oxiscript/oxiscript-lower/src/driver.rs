@@ -13,6 +13,11 @@ use oxiscript_syntax::visit::Visitor;
 use oxiscript_syntax::{FileId, ItemKind, MemberKind, Module, PatternKind, Span};
 use std::collections::HashMap;
 
+/// The IR type of the capability handle a `needs` line stands for: `cap` of its import module.
+fn need_cap_ty(n: &Need) -> It {
+    It::Cap(format!("{}@{}", n.module, n.version))
+}
+
 /// Options of the pipeline.
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -354,8 +359,8 @@ impl<'c, 'a> Lw<'c, 'a> {
     /// the code generator export it as `oxi_init_child` and the toolchain write the `oxi.isolates` section.
     fn build_isolate_entries(&mut self, needs: &[Need], entries: &[(DefId, String)]) {
         let mut fb = Fb::new("main.child");
-        for _ in needs {
-            fb.param("cap", It::I32, false);
+        for n in needs {
+            fb.param("cap", need_cap_ty(n), false);
         }
         fb.emit0(Op::Call { callee: "init.globals".into(), args: vec![] });
         fb.term(Terminator::Ret(vec![]));
@@ -365,7 +370,7 @@ impl<'c, 'a> Lw<'c, 'a> {
             let name = self.ck.defs[d.0 as usize].name.clone();
             let sig = self.ck.fns[d].clone();
             let mut fb = Fb::new(&format!("iso.entry.{name}"));
-            let params: Vec<ValueId> = needs.iter().map(|_| fb.param("cap", It::I32, false)).collect();
+            let params: Vec<ValueId> = needs.iter().map(|n| fb.param("cap", need_cap_ty(n), false)).collect();
             let arg = fb.param("arg", It::I32, false);
             let mut args = Vec::new();
             for p in &sig.params {
@@ -378,7 +383,10 @@ impl<'c, 'a> Lw<'c, 'a> {
                 }
                 match cap {
                     // a capability the module never calls is not in `needs`: the entry gets an invalid handle
-                    Some(None) => args.push(fb.emit1(Op::Const(oxiscript_ir::Const::Int(0)), It::I32)),
+                    Some(None) => {
+                        let ty = self.repr(p.ty).unwrap_or(It::I32);
+                        args.push(fb.emit1(Op::CapNone, ty));
+                    }
                     Some(Some(v)) => args.push(v),
                     None => args.push(arg),
                 }
@@ -407,7 +415,7 @@ impl<'c, 'a> Lw<'c, 'a> {
 
     fn build_main(&mut self, needs: &[Need], user_main: Option<String>) -> ir::Func {
         let mut fb = Fb::new("main");
-        let params: Vec<ValueId> = needs.iter().map(|_| fb.param("cap", It::I32, false)).collect();
+        let params: Vec<ValueId> = needs.iter().map(|n| fb.param("cap", need_cap_ty(n), false)).collect();
         fb.emit0(Op::Call {
             callee: "init.globals".into(),
             args: vec![],
@@ -611,7 +619,7 @@ impl<'c, 'a> Lw<'c, 'a> {
 
     /// ABI 1.0 export boundary: scalars, capability handles and `str`/`[u8]` parameters, scalar results.
     fn abi_exportable(&mut self, sig: &oxiscript_check::FnSig, map: &[(ParamId, Ty)]) -> bool {
-        let ok_param = |t: &It| t.is_scalar() || matches!(t, It::Str) || matches!(t, It::Array(e) if **e == It::U8);
+        let ok_param = |t: &It| t.is_flat() || matches!(t, It::Str) || matches!(t, It::Array(e) if **e == It::U8);
         for p in &sig.params {
             let t = self.subst(p.ty, map);
             if let Some(r) = self.repr(t) {
@@ -626,7 +634,7 @@ impl<'c, 'a> Lw<'c, 'a> {
         }
         let rt = self.subst(sig.ret, map);
         match self.repr(rt) {
-            Some(r) => r.is_scalar(),
+            Some(r) => r.is_flat(),
             None => true,
         }
     }
@@ -736,7 +744,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             // scalars and nullable references default to zero / null; other fields must be assigned
             let d = match &irt {
                 It::Opt(_) => Some(self.fb.emit1(Op::Null, irt.clone())),
-                t if t.is_scalar() => Some(self.dummy(t)),
+                t if t.is_flat() => Some(self.dummy(t)),
                 It::Str => {
                     let v = self.str_const("");
                     self.retain(v);

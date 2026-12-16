@@ -82,6 +82,86 @@ pub enum Ty {
     Fn(Box<Sig>),
     /// Nullable managed reference; the inner type is `Ref`, `Str`, `Array` or `Fn`.
     Opt(Box<Ty>),
+    /// A capability handle of one host interface, written `cap "host:log@1"` (spec 8.IR2 3.2). Unmanaged, never
+    /// reference counted, no nullable form, one flat word (`i32` in Wasm; the code generator erases it). The value 0
+    /// is `cap.none`, the invalid handle the host never issues and always rejects. No arithmetic, no comparison
+    /// except `eq`/`ne` with a cap of the same interface (verifier rules C-1..C-4).
+    Cap(String),
+    /// A value of the base type that carries facts (spec 8.IR2 6), written `T!{facts}`. Only the type of a `refine`
+    /// result (V-TYPE-2); erased by every backend. Slice S1 only declares the shape: the verifier rejects `refine`
+    /// until the justification rules arrive (S5).
+    Refined(Box<Ty>, FactSet),
+}
+
+/// An operand of an integer fact: an SSA value or a constant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FactOperand {
+    Val(ValueId),
+    Int(i128),
+}
+
+/// One fact about a refined value (spec 8.IR2 6.1). Exactly these kinds exist in 8.IR2.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Fact {
+    Lt(FactOperand),
+    Le(FactOperand),
+    Ge(FactOperand),
+    Gt(FactOperand),
+    Ne(FactOperand),
+    /// `0 <= x < len(a)` for the array or string value `a`.
+    InBounds(ValueId),
+    /// A managed `T?` value that is not null.
+    NonNull,
+}
+
+/// The facts of a refined type (no duplicates are required; the order is the text order).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct FactSet(pub Vec<Fact>);
+
+impl Fact {
+    /// The SSA value the fact refers to, if any.
+    pub fn value_operand(&self) -> Option<ValueId> {
+        match self {
+            Fact::Lt(o) | Fact::Le(o) | Fact::Ge(o) | Fact::Gt(o) | Fact::Ne(o) => match o {
+                FactOperand::Val(v) => Some(*v),
+                FactOperand::Int(_) => None,
+            },
+            Fact::InBounds(v) => Some(*v),
+            Fact::NonNull => None,
+        }
+    }
+    fn value_operand_mut(&mut self) -> Option<&mut ValueId> {
+        match self {
+            Fact::Lt(o) | Fact::Le(o) | Fact::Ge(o) | Fact::Gt(o) | Fact::Ne(o) => match o {
+                FactOperand::Val(v) => Some(v),
+                FactOperand::Int(_) => None,
+            },
+            Fact::InBounds(v) => Some(v),
+            Fact::NonNull => None,
+        }
+    }
+}
+
+impl FactSet {
+    /// The SSA values the facts mention (not run-time operands).
+    pub fn fact_operands(&self) -> Vec<ValueId> {
+        self.0.iter().filter_map(Fact::value_operand).collect()
+    }
+    pub fn fact_operands_mut(&mut self) -> Vec<&mut ValueId> {
+        self.0.iter_mut().filter_map(Fact::value_operand_mut).collect()
+    }
+}
+
+/// What a suspension point of the pre-split form waits for (spec 8.IR2 5.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AwaitedOp {
+    /// A `Pending` of the named `Pending` type (cancelled through its closure).
+    Pend { ty: String, pending: ValueId },
+    /// A `Task` cell (its scope cancels it).
+    Task { cell: ValueId },
+    /// A host operation: the interface's `op_cancel` import, the capability and the operation id.
+    HostOp { cancel: String, cap: ValueId, op: ValueId },
 }
 
 impl Ty {
@@ -112,14 +192,65 @@ impl Ty {
     }
     /// Managed (reference-counted) type, nullable or not.
     pub fn is_managed(&self) -> bool {
-        matches!(
-            self,
-            Ty::Str | Ty::Ref(_) | Ty::Array(_) | Ty::Fn(_) | Ty::Opt(_)
-        )
+        match self {
+            Ty::Refined(b, _) => b.is_managed(),
+            _ => matches!(
+                self,
+                Ty::Str | Ty::Ref(_) | Ty::Array(_) | Ty::Fn(_) | Ty::Opt(_)
+            ),
+        }
     }
-    /// Plain scalar (no RC).
+    /// Plain scalar (no RC): numbers, `bool`, `ptr`. **Not** a `cap`: constants, raw memory values and untyped
+    /// integers must not be capabilities. Sites that mean "a flat, unmanaged, one-word value" use [`Ty::is_flat`].
     pub fn is_scalar(&self) -> bool {
         self.is_numeric() || matches!(self, Ty::Bool | Ty::Ptr)
+    }
+    /// A flat unmanaged one-word value: a scalar or a `cap` (spec 8.IR2 3.2, the `is_scalar()` audit).
+    pub fn is_flat(&self) -> bool {
+        self.is_scalar() || matches!(self, Ty::Cap(_))
+    }
+    /// The type without facts (`T!{..}` is `T`).
+    pub fn base(&self) -> &Ty {
+        match self {
+            Ty::Refined(b, _) => b.base(),
+            t => t,
+        }
+    }
+    /// Subtyping by erasure and by fact sets (V-TYPE-3): `T!{F1} <: T!{F2}` when `F2 <= F1`, `T!{F} <: T`, and every
+    /// type is a subtype of itself. A plain value is *not* accepted where a refined type is required (only a
+    /// constant that satisfies the facts is, which the verifier checks at the use).
+    pub fn is_subtype_of(&self, sup: &Ty) -> bool {
+        match (self, sup) {
+            (a, b) if a == b => true,
+            (Ty::Refined(b1, f1), Ty::Refined(b2, f2)) => b1 == b2 && f2.0.iter().all(|f| f1.0.contains(f)),
+            (Ty::Refined(b1, _), t) => **b1 == *t,
+            _ => false,
+        }
+    }
+    /// SSA values mentioned by facts inside this type (not run-time operands).
+    pub fn fact_operands(&self) -> Vec<ValueId> {
+        match self {
+            Ty::Refined(b, f) => {
+                let mut v = b.fact_operands();
+                v.extend(f.fact_operands());
+                v
+            }
+            Ty::Array(e) | Ty::Opt(e) => e.fact_operands(),
+            Ty::Fn(sig) => sig.params.iter().chain(sig.rets.iter()).flat_map(Ty::fact_operands).collect(),
+            _ => Vec::new(),
+        }
+    }
+    pub fn fact_operands_mut(&mut self) -> Vec<&mut ValueId> {
+        match self {
+            Ty::Refined(b, f) => {
+                let mut v = b.fact_operands_mut();
+                v.extend(f.fact_operands_mut());
+                v
+            }
+            Ty::Array(e) | Ty::Opt(e) => e.fact_operands_mut(),
+            Ty::Fn(sig) => sig.params.iter_mut().chain(sig.rets.iter_mut()).flat_map(Ty::fact_operands_mut).collect(),
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -153,6 +284,29 @@ impl Module {
     }
     pub fn has_attr(&self, name: &str) -> bool {
         self.attrs.iter().any(|a| a.name == name)
+    }
+
+    /// Does any declaration, signature, value or `cap.none` of this module use a `cap` type? A module without any
+    /// is a v1 module (host handles typed `i32`): the capability rules do not apply to it (spec 8.IR2 9.2).
+    pub fn uses_caps(&self) -> bool {
+        fn has(t: &Ty) -> bool {
+            match t {
+                Ty::Cap(_) => true,
+                Ty::Array(e) | Ty::Opt(e) => has(e),
+                Ty::Refined(b, _) => has(b),
+                Ty::Fn(s) => s.params.iter().chain(s.rets.iter()).any(has),
+                _ => false,
+            }
+        }
+        self.types.iter().any(|d| match &d.kind {
+            TypeKind::Struct { fields } | TypeKind::Closure { captures: fields } => fields.iter().any(|f| has(&f.ty)),
+            TypeKind::Union { variants } => variants.iter().flat_map(|v| v.fields.iter()).any(|f| has(&f.ty)),
+        }) || self.imports.iter().any(|i| i.sig.params.iter().chain(i.sig.rets.iter()).any(has))
+            || self.globals.iter().any(|g| has(&g.ty))
+            || self
+                .funcs
+                .iter()
+                .any(|f| f.rets.iter().any(has) || f.values.iter().any(|v| has(&v.ty)))
     }
 }
 
@@ -357,6 +511,16 @@ pub enum Terminator {
     /// Consumes (moves out) its operands.
     Ret(Vec<ValueId>),
     Trap(TrapKind),
+    /// Pre-split form only (spec 8.IR2 5.2): today's `@__park` marker as a terminator. Suspension point `site` (the
+    /// `i32` constant of the site number), waiting on `awaited`, with the open scopes `scopes` (innermost first);
+    /// when woken, the task continues at `resume`. The Core verifier rejects it (V-ASYNC-1): only `split_async`
+    /// (slice S6) reads it.
+    Await {
+        site: ValueId,
+        awaited: Vec<AwaitedOp>,
+        scopes: Vec<(String, ValueId)>,
+        resume: Target,
+    },
 }
 
 // ---- operations ---------------------------------------------------------
@@ -673,6 +837,20 @@ pub enum Op {
         offset: u32,
         val: ValueId,
     },
+
+    /// `T -> T!{facts}`: no run-time effect, introduces facts (spec 8.IR2 3.5, 6). Slice S1: declared, parsed and
+    /// printed; the verifier rejects it until the F rules exist (S5).
+    Refine {
+        val: ValueId,
+        facts: FactSet,
+    },
+    /// Debug builds only (`#check_facts`): checks the facts of a refined value at run time.
+    AssertFact {
+        val: ValueId,
+        facts: FactSet,
+    },
+    /// The invalid capability handle 0 of the interface named by the result type `cap I` (spec 8.IR2 3.5).
+    CapNone,
 }
 
 impl Op {
@@ -700,7 +878,7 @@ impl Op {
             | Op::ArrayPop { .. }
             | Op::ArrayEmpty
             | Op::ArrayConst { .. } => true,
-            Op::Unopt { .. } | Op::Load { .. } | Op::Store { .. } => true,
+            Op::Unopt { .. } | Op::Load { .. } | Op::Store { .. } | Op::AssertFact { .. } => true,
             Op::Call { .. } | Op::CallClosure { .. } | Op::Intrinsic { .. } | Op::Clone { .. } => {
                 true
             }
@@ -734,6 +912,7 @@ impl Op {
             Op::Const(_)
             | Op::Null
             | Op::Uninit
+            | Op::CapNone
             | Op::Alloc(_)
             | Op::StrConst { .. }
             | Op::ArrayConst { .. }
@@ -774,6 +953,22 @@ impl Op {
             Op::GlobalSet { val, .. } => vec![val],
             Op::Load { ptr, .. } => vec![ptr],
             Op::Store { ptr, val, .. } => vec![ptr, val],
+            Op::Refine { val, .. } | Op::AssertFact { val, .. } => vec![val],
+        }
+    }
+
+    /// SSA values mentioned by the facts of a `refine` / `assert.fact` (not run-time operands, spec 8.IR2 6.1).
+    pub fn fact_operands(&self) -> Vec<ValueId> {
+        match self {
+            Op::Refine { facts, .. } | Op::AssertFact { facts, .. } => facts.fact_operands(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn fact_operands_mut(&mut self) -> Vec<&mut ValueId> {
+        match self {
+            Op::Refine { facts, .. } | Op::AssertFact { facts, .. } => facts.fact_operands_mut(),
+            _ => Vec::new(),
         }
     }
 
@@ -783,6 +978,7 @@ impl Op {
             Op::Const(_)
             | Op::Null
             | Op::Uninit
+            | Op::CapNone
             | Op::Alloc(_)
             | Op::StrConst { .. }
             | Op::ArrayConst { .. }
@@ -823,6 +1019,7 @@ impl Op {
             Op::GlobalSet { val, .. } => vec![*val],
             Op::Load { ptr, .. } => vec![*ptr],
             Op::Store { ptr, val, .. } => vec![*ptr, *val],
+            Op::Refine { val, .. } | Op::AssertFact { val, .. } => vec![*val],
         }
     }
 }
@@ -846,6 +1043,27 @@ impl Terminator {
                 .collect(),
             Terminator::Ret(vs) => vs.iter_mut().collect(),
             Terminator::Trap(_) => vec![],
+            Terminator::Await {
+                site,
+                awaited,
+                scopes,
+                resume,
+            } => {
+                let mut v: Vec<&mut ValueId> = vec![site];
+                for a in awaited {
+                    match a {
+                        AwaitedOp::Pend { pending, .. } => v.push(pending),
+                        AwaitedOp::Task { cell } => v.push(cell),
+                        AwaitedOp::HostOp { cap, op, .. } => {
+                            v.push(cap);
+                            v.push(op);
+                        }
+                    }
+                }
+                v.extend(scopes.iter_mut().map(|(_, s)| s));
+                v.extend(resume.args.iter_mut());
+                v
+            }
         }
     }
 
@@ -867,6 +1085,27 @@ impl Terminator {
                 .collect(),
             Terminator::Ret(vs) => vs.clone(),
             Terminator::Trap(_) => vec![],
+            Terminator::Await {
+                site,
+                awaited,
+                scopes,
+                resume,
+            } => {
+                let mut v = vec![*site];
+                for a in awaited {
+                    match a {
+                        AwaitedOp::Pend { pending, .. } => v.push(*pending),
+                        AwaitedOp::Task { cell } => v.push(*cell),
+                        AwaitedOp::HostOp { cap, op, .. } => {
+                            v.push(*cap);
+                            v.push(*op);
+                        }
+                    }
+                }
+                v.extend(scopes.iter().map(|(_, s)| *s));
+                v.extend(resume.args.iter().copied());
+                v
+            }
         }
     }
 
@@ -879,6 +1118,7 @@ impl Terminator {
                 .map(|(_, t)| t)
                 .chain(std::iter::once(default))
                 .collect(),
+            Terminator::Await { resume, .. } => vec![resume],
             _ => vec![],
         }
     }

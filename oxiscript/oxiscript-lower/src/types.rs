@@ -50,6 +50,9 @@ pub(crate) fn mangle(t: &It) -> String {
             format!("fn_{}_r_{}", ps.join("_"), rs.join("_"))
         }
         It::Opt(i) => format!("o_{}", mangle(i)),
+        // a key of its own: a `cap` must not share a cell, box or helper with an `i32`, or the verifier would see an
+        // `i32` stored in a capability field; the code generator merges what erasure makes identical again
+        It::Cap(i) => format!("cap_{}", sanitize(i)),
         _ => "x".into(),
     }
 }
@@ -181,7 +184,13 @@ impl<'c, 'a> Lw<'c, 'a> {
                 let repr = self.ck.enums.get(&d).map(|e| e.repr);
                 Some(num_ir(repr.unwrap_or(NumTy::I32)))
             }
-            DefKind::Host | DefKind::Handle => Some(It::I32),
+            // a capability interface (`Log`, `Fs`, ...) is a `cap` of its import module; the handles inside an
+            // interface (`Slot`, `Dir`, operation ids) stay plain `i32` (spec 8.IR2 3.2)
+            DefKind::Host => Some(match self.ck.hosts.get(&d) {
+                Some(h) => It::Cap(format!("{}@{}", h.module, h.version)),
+                None => It::I32,
+            }),
+            DefKind::Handle => Some(It::I32),
             _ => {
                 let n = self.def_name(d);
                 self.unsupported(&format!("a value of type `{n}`"), None);

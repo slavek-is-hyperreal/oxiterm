@@ -206,9 +206,16 @@ impl<'a> Verifier<'a> {
             if next != nvals {
                 self.e(format!("{nvals} value slots but {next} definitions"));
             }
+            for v in &f.values {
+                for o in v.ty.fact_operands() {
+                    if o.0 as usize >= nvals {
+                        self.e(format!("value %{}: fact operand id {} out of range", v.name, o.0));
+                    }
+                }
+            }
             for b in &f.blocks {
                 for i in &b.insts {
-                    for o in i.op.operands() {
+                    for o in i.op.operands().into_iter().chain(i.op.fact_operands()) {
                         if o.0 as usize >= nvals {
                             self.e(format!(
                                 "block `{}`: operand id {} out of range",
@@ -384,7 +391,19 @@ impl<'a> Verifier<'a> {
             self.e(format!("{ctx}: empty import field name"));
         }
         let raw = self.opts.allow_raw_memory;
-        let flat = |t: &Ty| t.is_scalar() && (raw || *t != Ty::Ptr);
+        let flat = |t: &Ty| t.is_flat() && (raw || *t != Ty::Ptr);
+        let scalar = |t: &Ty| t.is_scalar() && (raw || *t != Ty::Ptr);
+        // V-OP-HOST: in a module that uses capability types the first parameter of a host import is the
+        // capability of the import's own interface (a v1 module, without any `cap`, passes plain `i32` handles)
+        if i.module != "oxi:rt" && self.m.uses_caps() {
+            let want = Ty::Cap(i.module.clone());
+            if i.sig.params.first() != Some(&want) {
+                self.e(format!(
+                    "{ctx}: V-OP-HOST: the first parameter of a host import must be `{}`",
+                    crate::print::ty_text(&want)
+                ));
+            }
+        }
         for t in i.sig.params.iter().chain(i.sig.rets.iter()) {
             self.ty_valid(t, &ctx);
         }
@@ -393,7 +412,7 @@ impl<'a> Verifier<'a> {
             let ok = flat(t)
                 || matches!(t, Ty::Str)
                 || matches!(t, Ty::Array(e) if **e == Ty::U8)
-                || matches!(t, Ty::Fn(sig) if sig.params.iter().all(|p| flat(p) || *p == Ty::Str || matches!(p, Ty::Array(e) if **e == Ty::U8)) && sig.rets.iter().all(&flat));
+                || matches!(t, Ty::Fn(sig) if sig.params.iter().all(|p| flat(p) || *p == Ty::Str || matches!(p, Ty::Array(e) if **e == Ty::U8)) && sig.rets.iter().all(&scalar));
             if !ok {
                 self.e(format!(
                     "{ctx}: parameter type `{}` is not allowed on a host import (scalars, str, [u8], fn over those)",
@@ -402,7 +421,7 @@ impl<'a> Verifier<'a> {
             }
         }
         for t in &i.sig.rets {
-            if !flat(t) {
+            if !scalar(t) {
                 self.e(format!(
                     "{ctx}: host imports return flat scalars only, found `{}`",
                     crate::print::ty_text(t)
@@ -413,6 +432,16 @@ impl<'a> Verifier<'a> {
 
     /// `#acyclic` must be true; `#acyclic` and `#cyclic` conflict.
     fn check_colour_hints(&mut self, t: &TypeDecl) {
+        // V-TYPE-4: `#leaf` (no managed field at all, so releasing the object frees nothing else) is recomputed
+        if t.attrs.iter().any(|a| a.name == "leaf") {
+            let fields: Vec<&Field> = match &t.kind {
+                TypeKind::Struct { fields } | TypeKind::Closure { captures: fields } => fields.iter().collect(),
+                TypeKind::Union { variants } => variants.iter().flat_map(|v| v.fields.iter()).collect(),
+            };
+            if fields.iter().any(|f| f.ty.is_managed()) {
+                self.e(format!("type {}: V-TYPE-4: #leaf but it has a managed field", t.name));
+            }
+        }
         let acyc = t.attrs.iter().any(|a| a.name == "acyclic");
         let cyc = t.attrs.iter().any(|a| a.name == "cyclic");
         if acyc && cyc {
@@ -501,6 +530,14 @@ impl<'a> Verifier<'a> {
                     self.e(format!("{ctx}: unknown type `{n}`"));
                 }
             }
+            Ty::Cap(i) => {
+                if !valid_interface(i) {
+                    self.e(format!("{ctx}: V-TYPE-1: `{i}` is not an interface name `host:<name>@<version>`"));
+                }
+            }
+            Ty::Refined(..) => {
+                self.e(format!("{ctx}: V-TYPE-2: a refined type can only be the type of a `refine` result"));
+            }
             Ty::Array(e) => self.ty_valid_rec(e, ctx),
             Ty::Fn(sig) => {
                 if sig.rets.len() > 1 {
@@ -522,6 +559,50 @@ impl<'a> Verifier<'a> {
         }
     }
 
+    /// V-TYPE-2 for the type of a `refine` result: kinds fit the base type, operands are well typed and the
+    /// constants fit. (Dominance of the operands is checked with the other uses.)
+    fn refined_ok(&mut self, f: &Func, base: &Ty, facts: &FactSet, ctx: &str) {
+        if facts.0.is_empty() {
+            self.e(format!("{ctx}: V-TYPE-2: a refined type has at least one fact"));
+        }
+        if matches!(base, Ty::Refined(..) | Ty::Cap(_)) {
+            self.e(format!("{ctx}: V-TYPE-2: facts apply to plain types, and capabilities carry none"));
+            return;
+        }
+        for fact in &facts.0 {
+            match fact {
+                Fact::Lt(o) | Fact::Le(o) | Fact::Ge(o) | Fact::Gt(o) | Fact::Ne(o) => {
+                    if !base.is_int() {
+                        self.e(format!("{ctx}: V-TYPE-2: an integer fact needs an integer type"));
+                        continue;
+                    }
+                    match o {
+                        FactOperand::Int(c) => {
+                            if !int_fits(base, *c) {
+                                self.e(format!("{ctx}: V-TYPE-2: fact constant {c} does not fit `{}`", crate::print::ty_text(base)));
+                            }
+                        }
+                        FactOperand::Val(v) => {
+                            if f.ty(*v).base() != base {
+                                self.e(format!("{ctx}: V-TYPE-2: fact operand %{} has another integer type", f.value(*v).name));
+                            }
+                        }
+                    }
+                }
+                Fact::InBounds(a) => {
+                    if *base != Ty::I32 || !matches!(f.ty(*a).base(), Ty::Array(_) | Ty::Str) {
+                        self.e(format!("{ctx}: V-TYPE-2: `inbounds(%a)` needs an `i32` and an array or string `%a`"));
+                    }
+                }
+                Fact::NonNull => {
+                    if !matches!(base, Ty::Opt(_)) {
+                        self.e(format!("{ctx}: V-TYPE-2: `nonnull` needs a nullable managed type"));
+                    }
+                }
+            }
+        }
+    }
+
     fn function(&mut self, f: &Func) {
         let nvals = f.values.len();
         if !valid_name(&f.name) {
@@ -530,14 +611,29 @@ impl<'a> Verifier<'a> {
         for a in &f.attrs {
             self.attr_ok(a, "function");
         }
-        for v in &f.values {
+        let refine_results: HashSet<ValueId> = f
+            .blocks
+            .iter()
+            .flat_map(|b| b.insts.iter())
+            .filter(|i| matches!(i.op, Op::Refine { .. }))
+            .flat_map(|i| i.results.iter().copied())
+            .collect();
+        for (vi, v) in f.values.iter().enumerate() {
             if !valid_name(&v.name) {
                 self.e(format!(
                     "invalid value name `{}` (use [A-Za-z0-9_.])",
                     v.name
                 ));
             }
-            self.ty_valid(&v.ty, &format!("value %{}", v.name));
+            let ctx = format!("value %{}", v.name);
+            match &v.ty {
+                // V-TYPE-2: the only value that may carry facts is a `refine` result
+                Ty::Refined(base, facts) if refine_results.contains(&ValueId(vi as u32)) => {
+                    self.ty_valid(base, &ctx);
+                    self.refined_ok(f, base, facts, &ctx);
+                }
+                t => self.ty_valid(t, &ctx),
+            }
         }
         for r in &f.rets {
             self.ty_valid(r, "result");
@@ -576,6 +672,16 @@ impl<'a> Verifier<'a> {
         }
         if !f.blocks[0].params.is_empty() {
             self.e("entry block must not have parameters");
+        }
+        // V-CFG-2: nothing branches back to the entry block (a loop starts in a block of its own)
+        for b in &f.blocks {
+            if b.term.targets().iter().any(|t| t.block.0 == 0) {
+                self.e(format!("block `{}`: V-CFG-2: a branch enters the entry block", b.label));
+            }
+        }
+        // V-ASYNC-1: the pre-split data is gone from verified (split-form) modules
+        if f.has_attr("async_body") {
+            self.e("V-ASYNC-1: `#async_body` exists only in the pre-split form, which the split removes");
         }
 
         // definition sites (ids are canonical, checked by the pre-pass)
@@ -627,6 +733,7 @@ impl<'a> Verifier<'a> {
                     Terminator::BrIf { cond, .. } => vec![*cond],
                     Terminator::Switch { value, .. } => vec![*value],
                     Terminator::Br(_) | Terminator::Trap(_) => vec![],
+                    t @ Terminator::Await { .. } => t.operands(),
                 };
                 for v in read {
                     if uninit.contains(&v) {
@@ -760,6 +867,9 @@ impl<'a> Verifier<'a> {
             };
             for (ii, inst) in b.insts.iter().enumerate() {
                 for o in inst.op.operands() {
+                    check_use(self, o, ii as i64);
+                }
+                for o in inst.op.fact_operands() {
                     check_use(self, o, ii as i64);
                 }
                 self.inst(f, b, inst);
@@ -1102,10 +1212,39 @@ impl<'a> Verifier<'a> {
             Op::Select { cond, a, b: bb } => {
                 want_results!(1);
                 let t = ty(a);
-                if ty(cond) != Ty::Bool || ty(bb) != t || ty(&res[0]) != t || !t.is_scalar() {
+                if ty(cond) != Ty::Bool || ty(bb) != t || ty(&res[0]) != t || !t.is_flat() {
                     self.e(format!(
-                        "{ctx}: select needs a bool condition and two equal scalar operands"
+                        "{ctx}: V-OP-SELECT: select needs a bool condition and two equal scalar (or same-interface capability) operands"
                     ));
+                }
+            }
+            Op::CapNone => {
+                want_results!(1);
+                if !matches!(ty(&res[0]), Ty::Cap(_)) {
+                    self.e(format!("{ctx}: V-OP-CAPNONE: `cap.none` needs a `cap` result type"));
+                }
+            }
+            Op::Refine { val, facts } => {
+                want_results!(1);
+                let want = Ty::Refined(Box::new(ty(val).base().clone()), facts.clone());
+                if ty(&res[0]) != want {
+                    self.e(format!(
+                        "{ctx}: V-OP-REFINE: the result type must be `{}` (the base type of the operand with exactly the new facts)",
+                        crate::print::ty_text(&want)
+                    ));
+                }
+                // F-1..F-4 (justification by constant, edge guard or derivation) are slice S5. Until they exist
+                // no fact can be justified, so none is accepted: a fact is never trusted.
+                self.e(format!("{ctx}: F-1: `refine` is not accepted yet: the justification rules arrive with slice S5"));
+            }
+            Op::AssertFact { val, facts } => {
+                want_results!(0);
+                if !self.m.has_attr("check_facts") {
+                    self.e(format!("{ctx}: V-OP-ASSERT: `assert.fact` needs the module attribute `#check_facts`"));
+                }
+                match ty(val) {
+                    Ty::Refined(_, have) if facts.0.iter().all(|x| have.0.contains(x)) => {}
+                    _ => self.e(format!("{ctx}: V-OP-ASSERT: the operand must be a refined value that carries these facts")),
                 }
             }
             Op::Alloc(tr) => {
@@ -1553,6 +1692,9 @@ impl<'a> Verifier<'a> {
                     }
                 }
             }
+            Terminator::Await { .. } => {
+                self.e(format!("{ctx}: V-ASYNC-1: `await` exists only in the pre-split form, which the split removes"));
+            }
             Terminator::Ret(vs) => {
                 let got: Vec<&Ty> = vs.iter().map(|v| f.ty(*v)).collect();
                 let want: Vec<&Ty> = f.rets.iter().collect();
@@ -1565,6 +1707,20 @@ impl<'a> Verifier<'a> {
             _ => {}
         }
     }
+}
+
+/// `host:<name>@<version>`: the form of an import module and of a `cap` type.
+pub(crate) fn valid_interface(m: &str) -> bool {
+    m.strip_prefix("host:")
+        .and_then(|r| r.rsplit_once('@'))
+        .is_some_and(|(n, v)| {
+            !n.is_empty()
+                && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !v.is_empty()
+                && v.bytes().all(|b| b.is_ascii_digit())
+                && !v.starts_with('0')
+                && v.parse::<u32>().is_ok()
+        })
 }
 
 fn const_matches(c: &Const, t: &Ty) -> bool {
@@ -1593,7 +1749,7 @@ fn type_complexity(t: &Ty, d: u32, budget: &mut usize) -> TypeLimit {
     }
     *budget -= 1;
     match t {
-        Ty::Array(e) | Ty::Opt(e) => type_complexity(e, d + 1, budget),
+        Ty::Array(e) | Ty::Opt(e) | Ty::Refined(e, _) => type_complexity(e, d + 1, budget),
         Ty::Fn(s) => {
             for x in s.params.iter().chain(s.rets.iter()) {
                 match type_complexity(x, d + 1, budget) {

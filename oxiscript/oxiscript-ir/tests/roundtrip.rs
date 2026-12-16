@@ -6,6 +6,8 @@ mod fuzz_seed;
 use oxiscript_ir::build::{target, FuncBuilder};
 use oxiscript_ir::*;
 
+/// The goldens in `programs/` are `oxiir 1` files (they test reading version 1); `programs_v2/` has the same programs
+/// upgraded to `oxiir 2` (host handles as `cap`).
 const PROGRAMS: &[(&str, &str)] = &[
     ("arith", include_str!("programs/arith.oxir")),
     ("loop", include_str!("programs/loop.oxir")),
@@ -16,6 +18,16 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("raw", include_str!("programs/raw.oxir")),
 ];
 
+const PROGRAMS_V2: &[(&str, &str)] = &[
+    ("arith", include_str!("programs_v2/arith.oxir")),
+    ("loop", include_str!("programs_v2/loop.oxir")),
+    ("structs", include_str!("programs_v2/structs.oxir")),
+    ("closure", include_str!("programs_v2/closure.oxir")),
+    ("host", include_str!("programs_v2/host.oxir")),
+    ("rc", include_str!("programs_v2/rc.oxir")),
+    ("raw", include_str!("programs_v2/raw.oxir")),
+];
+
 fn strip_comments(t: &str) -> String {
     t.lines()
         .filter(|l| !l.trim_start().starts_with(';'))
@@ -24,21 +36,41 @@ fn strip_comments(t: &str) -> String {
         + "\n"
 }
 
+/// `oxiir 1` text is read, and printed as the `oxiir 2` text of the same module (S1: the header is the only
+/// difference for modules that use no capability type).
 #[test]
 fn canonical_text_is_a_fixed_point() {
     for (name, text) in PROGRAMS {
         let m = parse_module(text).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(
             print_module(&m),
-            strip_comments(text),
-            "{name}: print(parse(t)) != t"
+            strip_comments(text).replacen("oxiir 1", "oxiir 2", 1),
+            "{name}: print(parse(t)) != t with the version 2 header"
         );
+    }
+    for (name, text) in PROGRAMS_V2 {
+        let m = parse_module(text).unwrap_or_else(|e| panic!("{name} (v2): {e}"));
+        assert_eq!(print_module(&m), strip_comments(text), "{name}: print(parse(t)) != t");
+    }
+}
+
+/// SG-8: the version 2 copy of a golden is the same module as the version 1 file, except for the host handles that
+/// became `cap` (only `host`).
+#[test]
+fn version_2_copies_match_version_1_goldens() {
+    for ((name, t1), (_, t2)) in PROGRAMS.iter().zip(PROGRAMS_V2) {
+        let (m1, m2) = (parse_module(t1).unwrap(), parse_module(t2).unwrap());
+        if *name != "host" {
+            assert_eq!(m1, m2, "{name}");
+        } else {
+            assert!(m2.uses_caps() && !m1.uses_caps());
+        }
     }
 }
 
 #[test]
 fn print_parse_equal() {
-    for (name, text) in PROGRAMS {
+    for (name, text) in PROGRAMS.iter().chain(PROGRAMS_V2) {
         let m = parse_module(text).unwrap();
         let again = parse_module(&print_module(&m)).unwrap();
         assert_eq!(m, again, "{name}");
@@ -47,7 +79,7 @@ fn print_parse_equal() {
 
 #[test]
 fn programs_verify() {
-    for (name, text) in PROGRAMS {
+    for (name, text) in PROGRAMS.iter().chain(PROGRAMS_V2) {
         let m = parse_module(text).unwrap();
         let opts = VerifyOptions {
             allow_raw_memory: *name == "raw",
@@ -161,7 +193,7 @@ fn integer_extremes_round_trip() {
     let src = "oxiir 1\nmodule \"i\"\n\nfunc @f() -> void {\nentry:\n  %a: i64 = const -9223372036854775808\n  %b: u64 = const 18446744073709551615\n  %c: i8 = const -128\n  %d: u16 = const 65535\n  ret\n}\n";
     let m = parse_module(src).unwrap();
     assert_eq!(verify(&m).len(), 0);
-    assert_eq!(print_module(&m), src);
+    assert_eq!(print_module(&m), src.replacen("oxiir 1", "oxiir 2", 1));
 }
 
 #[test]
@@ -251,7 +283,7 @@ fn parse_err(src: &str) -> ParseError {
 
 #[test]
 fn parse_errors_are_positioned() {
-    let e = parse_err("oxiir 2\nmodule \"x\"\n");
+    let e = parse_err("oxiir 3\nmodule \"x\"\n");
     assert!(e.msg.contains("version"), "{e}");
     let e = parse_err(
         "oxiir 1\nmodule \"x\"\nfunc @f() -> void {\nentry:\n  %a: i32 = frob %b\n  ret\n}\n",

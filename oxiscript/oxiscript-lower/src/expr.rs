@@ -187,7 +187,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
             }
             // boxed scalar
             if let It::Ref(nb) = &**inner {
-                if tr.is_scalar() && self.lw.box_type(&tr) == *nb {
+                if tr.is_flat() && self.lw.box_type(&tr) == *nb {
                     let b = self.fb.emit1(Op::Unopt { val: v }, It::Ref(nb.clone()));
                     let x = self.fb.emit1(
                         Op::GetField {

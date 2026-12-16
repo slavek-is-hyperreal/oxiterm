@@ -4,7 +4,8 @@
 use crate::types::*;
 use std::fmt::Write;
 
-pub const TEXT_VERSION: u32 = 1;
+/// The version the printer writes. The parser also reads version 1 (no `cap`, no facts, no `await`).
+pub const TEXT_VERSION: u32 = 2;
 
 pub fn print_module(m: &Module) -> String {
     let mut s = String::new();
@@ -164,7 +165,40 @@ pub fn quote(t: &str) -> String {
 }
 
 pub fn ty_text(t: &Ty) -> String {
+    ty_text_with(t, &|v: ValueId| format!("%{}", v.0))
+}
+
+fn fact_text(f: &Fact, n: &dyn Fn(ValueId) -> String) -> String {
+    let op = |o: &FactOperand| match o {
+        FactOperand::Val(v) => n(*v),
+        FactOperand::Int(i) => i.to_string(),
+    };
+    match f {
+        Fact::Lt(o) => format!("lt({})", op(o)),
+        Fact::Le(o) => format!("le({})", op(o)),
+        Fact::Ge(o) => format!("ge({})", op(o)),
+        Fact::Gt(o) => format!("gt({})", op(o)),
+        Fact::Ne(o) => format!("ne({})", op(o)),
+        Fact::InBounds(v) => format!("inbounds({})", n(*v)),
+        Fact::NonNull => "nonnull".into(),
+    }
+}
+
+/// `{lt(%n), ge(0)}`.
+pub fn facts_text(f: &FactSet, n: &dyn Fn(ValueId) -> String) -> String {
+    format!("{{{}}}", f.0.iter().map(|x| fact_text(x, n)).collect::<Vec<_>>().join(", "))
+}
+
+/// Like [`ty_text`], printing the values a refined type mentions with `n` (value names need a function).
+pub fn ty_text_with(t: &Ty, n: &dyn Fn(ValueId) -> String) -> String {
+    let ty_text = |t: &Ty| ty_text_with(t, n);
     match t {
+        Ty::Cap(i) => format!("cap {}", quote(i)),
+        Ty::Refined(b, f) => {
+            let base = ty_text(b);
+            // an optional function type needs its parentheses before the `!`
+            format!("{base}!{}", facts_text(f, n))
+        }
         Ty::Bool => "bool".into(),
         Ty::I8 => "i8".into(),
         Ty::I16 => "i16".into(),
@@ -180,12 +214,22 @@ pub fn ty_text(t: &Ty) -> String {
         Ty::Str => "str".into(),
         Ty::Ref(n) => format!("ref {n}"),
         Ty::Array(e) => format!("[{}]", ty_text(e)),
-        Ty::Fn(sig) => format!("fn{}", sig_text(sig)),
+        Ty::Fn(sig) => format!("fn{}", sig_text_with(sig, n)),
         Ty::Opt(inner) => match **inner {
             Ty::Fn(_) => format!("({})?", ty_text(inner)),
             _ => format!("{}?", ty_text(inner)),
         },
     }
+}
+
+fn sig_text_with(sig: &Sig, n: &dyn Fn(ValueId) -> String) -> String {
+    let ps: Vec<String> = sig.params.iter().map(|t| ty_text_with(t, n)).collect();
+    let rets = match sig.rets.as_slice() {
+        [] => "void".into(),
+        [one] => ty_text_with(one, n),
+        many => format!("({})", many.iter().map(|t| ty_text_with(t, n)).collect::<Vec<_>>().join(", ")),
+    };
+    format!("({}) -> {rets}", ps.join(", "))
 }
 
 /// `(i32, str) -> void` / `-> i32` / `-> (i32, i64)`.
@@ -248,6 +292,11 @@ pub fn const_text(c: &Const) -> String {
     }
 }
 
+/// `%name` of a value; total (a bad id prints as `%?<id>`: the printer is used on modules the verifier rejects).
+fn vname(f: &Func, v: ValueId) -> String {
+    f.values.get(v.0 as usize).map_or_else(|| format!("%?{}", v.0), |i| format!("%{}", i.name))
+}
+
 fn print_func(s: &mut String, f: &Func) {
     if f.export {
         s.push_str("export ");
@@ -263,13 +312,13 @@ fn print_func(s: &mut String, f: &Func) {
             "%{}: {}{}",
             v.name,
             if p.own { "own " } else { "" },
-            ty_text(&v.ty)
+            ty_text_with(&v.ty, &|x: ValueId| vname(f, x))
         );
     }
     let _ = write!(s, ") -> {}", rets_text(&f.rets));
     print_attrs(s, &f.attrs);
     s.push_str(" {\n");
-    let name = |v: &ValueId| format!("%{}", f.value(*v).name);
+    let name = |v: &ValueId| vname(f, *v);
     let names = |vs: &[ValueId]| vs.iter().map(&name).collect::<Vec<_>>().join(", ");
     let target = |t: &Target| format!("{}({})", f.block(t.block).label, names(&t.args));
     for b in &f.blocks {
@@ -286,7 +335,7 @@ fn print_func(s: &mut String, f: &Func) {
                     "%{}: {}{}",
                     v.name,
                     if b.is_param_borrowed(i) { "borrow " } else { "" },
-                    ty_text(&v.ty)
+                    ty_text_with(&v.ty, &|x: ValueId| vname(f, x))
                 );
             }
             s.push(')');
@@ -300,11 +349,16 @@ fn print_func(s: &mut String, f: &Func) {
                         s.push_str(", ");
                     }
                     let v = f.value(*r);
-                    let _ = write!(s, "%{}: {}", v.name, ty_text(&v.ty));
+                    let _ = write!(
+                        s,
+                        "%{}: {}",
+                        v.name,
+                        ty_text_with(&v.ty, &|x: ValueId| vname(f, x))
+                    );
                 }
                 s.push_str(" = ");
             }
-            s.push_str(&op_text(&inst.op, &name, &names));
+            s.push_str(&op_text(&inst.op, &name, &names, &|x: ValueId| vname(f, x)));
             print_loc(s, inst.loc);
             s.push('\n');
         }
@@ -338,6 +392,23 @@ fn print_func(s: &mut String, f: &Func) {
             }
             Terminator::Trap(k) => {
                 let _ = write!(s, "trap {}", k.name());
+            }
+            Terminator::Await {
+                site,
+                awaited,
+                scopes,
+                resume,
+            } => {
+                let aw: Vec<String> = awaited
+                    .iter()
+                    .map(|a| match a {
+                        AwaitedOp::Pend { ty, pending } => format!("pend {ty} {}", name(pending)),
+                        AwaitedOp::Task { cell } => format!("task {}", name(cell)),
+                        AwaitedOp::HostOp { cancel, cap, op } => format!("hostop @{cancel} {}, {}", name(cap), name(op)),
+                    })
+                    .collect();
+                let sc: Vec<String> = scopes.iter().map(|(t, v)| format!("{t} {}", name(v))).collect();
+                let _ = write!(s, "await {} [{}] scopes [{}], resume {}", name(site), aw.join(", "), sc.join(", "), target(resume));
             }
         }
         print_loc(s, b.term_loc);
@@ -418,7 +489,7 @@ fn field_ref_text(f: &FieldRef) -> String {
     }
 }
 
-fn op_text(op: &Op, n: &dyn Fn(&ValueId) -> String, ns: &dyn Fn(&[ValueId]) -> String) -> String {
+fn op_text(op: &Op, n: &dyn Fn(&ValueId) -> String, ns: &dyn Fn(&[ValueId]) -> String, fv: &dyn Fn(ValueId) -> String) -> String {
     match op {
         Op::Const(c) => format!("const {}", const_text(c)),
         Op::Null => "null".into(),
@@ -485,5 +556,8 @@ fn op_text(op: &Op, n: &dyn Fn(&ValueId) -> String, ns: &dyn Fn(&[ValueId]) -> S
         Op::GlobalSet { name, val } => format!("global.set @{name}, {}", n(val)),
         Op::Load { ptr, offset } => format!("load {}, {offset}", n(ptr)),
         Op::Store { ptr, offset, val } => format!("store {}, {offset}, {}", n(ptr), n(val)),
+        Op::Refine { val, facts } => format!("refine {} {}", n(val), facts_text(facts, fv)),
+        Op::AssertFact { val, facts } => format!("assert.fact {} {}", n(val), facts_text(facts, fv)),
+        Op::CapNone => "cap.none".into(),
     }
 }

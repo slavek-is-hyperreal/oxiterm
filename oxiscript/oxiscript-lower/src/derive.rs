@@ -615,7 +615,7 @@ impl<'c, 'a> Lw<'c, 'a> {
 
     fn emit_unopt(&mut self, fb: &mut Fb, v: ValueId, inner: Ty) -> ValueId {
         let inner_ir = self.repr(inner).unwrap_or(It::I32);
-        if inner_ir.is_scalar() {
+        if inner_ir.is_flat() {
             let nb = self.box_type(&inner_ir);
             let b = fb.emit1(Op::Unopt { val: v }, It::Ref(nb.clone()));
             fb.emit1(

@@ -739,6 +739,7 @@ impl Rw<'_> {
             It::Str => Op::StrConst { data: empty_str },
             It::Array(_) => Op::ArrayEmpty,
             It::Ref(_) | It::Fn(_) => Op::Uninit,
+            It::Cap(_) => Op::CapNone,
             _ => Op::Const(Const::Int(0)),
         };
         self.push(insts, op, &[v]);

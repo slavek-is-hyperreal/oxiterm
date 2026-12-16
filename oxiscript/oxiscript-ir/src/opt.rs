@@ -842,6 +842,13 @@ impl<'a> Model<'a> {
         collect_all: bool,
     ) -> Result<Vec<Option<State>>, (Vec<String>, BTreeSet<u32>)> {
         let f = self.f;
+        // facts and suspension points are not RC-modelled in 8.IR2 (`refine` aliases its operand's count; spec 3.7 /
+        // 5.3): such a function is left as the producer wrote it
+        if f.blocks.iter().any(|b| {
+            matches!(b.term, Terminator::Await { .. }) || b.insts.iter().any(|i| matches!(i.op, Op::Refine { .. } | Op::AssertFact { .. }))
+        }) {
+            return Err((vec![format!("{}: facts or suspension points are not RC-modelled", f.name)], BTreeSet::new()));
+        }
         let nb = f.blocks.len();
         let mut entry: Vec<Option<State>> = vec![None; nb];
         let mut entry_borrows: Vec<Option<BTreeSet<u32>>> = vec![None; nb];
@@ -1046,6 +1053,10 @@ impl<'a> Model<'a> {
                     }
                 }
                 Terminator::Trap(_) => {}
+                Terminator::Await { .. } => {
+                    // the pre-split form is not RC-modelled (spec 8.IR2 5.3): the function stays as it is
+                    errs.push(format!("await in {}: the pre-split form is not optimised", b.label));
+                }
             }
             if !errs.is_empty() && !collect_all {
                 return Err((errs, blame));
@@ -1693,7 +1704,7 @@ fn array_literals(f: &mut Func) -> usize {
             if let (Op::ArrayEmpty, [a]) = (&inst.op, inst.results.as_slice()) {
                 let a = *a;
                 if let Ty::Array(e) = f.ty(a) {
-                    if e.is_scalar() {
+                    if e.is_flat() {
                         // scan: only constants and pushes onto `a`
                         let mut j = i + 1;
                         let mut pushes = 0usize;
@@ -1750,7 +1761,7 @@ fn elem_bytes(t: &Ty) -> Option<u64> {
     Some(match t {
         Ty::Bool | Ty::I8 | Ty::U8 => 1,
         Ty::I16 | Ty::U16 => 2,
-        Ty::I32 | Ty::U32 | Ty::F32 | Ty::Ptr => 4,
+        Ty::I32 | Ty::U32 | Ty::F32 | Ty::Ptr | Ty::Cap(_) => 4,
         Ty::I64 | Ty::U64 | Ty::F64 => 8,
         _ => return None,
     })

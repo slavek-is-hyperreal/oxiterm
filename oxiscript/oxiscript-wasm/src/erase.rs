@@ -1,0 +1,143 @@
+//! Capability erasure (stage 8.IR2, slice S1; spec 3.2 and the S1 row of section 11).
+//!
+//! The lowering types host handles as `cap I`. The Wasm backend knows nothing of them: before layout every `cap`
+//! becomes `i32` and `cap.none` becomes `const 0` (the same constant the v1 lowering emitted). The result must be
+//! the module the v1 lowering produced, because the final Wasm has to be byte-identical (PG-1).
+//!
+//! One thing is not a plain type substitution. The lowering names some generated types and functions by the *mangled
+//! type* they are about, so a program that uses `Log` and `i32` the same way gets two of each, where v1 (with both
+//! as `i32`) got one: the cells of captured variables (`Cell_*`), the boxes of nullable scalars (`Nb_*`), the
+//! `Pending`/`Task`/`Scope` types (`OxPend_*`, `OxTask_*`, `OxScope_*`), the root and spawn thunks of `async_types.rs`
+//! with their environments, and the array/equality/hash helpers (`lw.arr_*`, `lw.eq.*`, `lw.hash.*`). After erasure
+//! the two are identical, and this pass merges them: the first of a group stays (it is where v1 created the one),
+//! the later ones are dropped and every reference is redirected. Nothing else is merged: closure environments of user
+//! closures get a fresh type per closure and user structs stay what they are (`struct A { x: i32 }` and
+//! `struct B { x: Log }` remain two types, as they are in v1).
+use oxiscript_ir::{Const, Func, Module, Op, Ty, TypeDecl, TypeKind};
+use std::borrow::Cow;
+use std::collections::HashMap;
+
+const TYPE_PREFIXES: [&str; 5] = ["Cell_", "Nb_", "OxPend_", "OxTask_", "OxScope_"];
+const THUNK_PREFIXES: [&str; 4] = ["async.root_poll.", "async.root_cancel.", "async.spawn_poll.", "async.spawn_cancel."];
+const HELPER_PREFIXES: [&str; 3] = ["lw.arr_", "lw.eq.", "lw.hash."];
+
+fn erase_ty(t: &mut Ty) {
+    match t {
+        Ty::Cap(_) => *t = Ty::I32,
+        Ty::Refined(b, _) => {
+            erase_ty(b);
+            *t = (**b).clone();
+        }
+        Ty::Array(e) | Ty::Opt(e) => erase_ty(e),
+        Ty::Fn(sig) => sig.params.iter_mut().chain(sig.rets.iter_mut()).for_each(erase_ty),
+        _ => {}
+    }
+}
+
+fn erase_types(m: &mut Module) {
+    for d in &mut m.types {
+        match &mut d.kind {
+            TypeKind::Struct { fields } | TypeKind::Closure { captures: fields } => fields.iter_mut().for_each(|f| erase_ty(&mut f.ty)),
+            TypeKind::Union { variants } => variants.iter_mut().flat_map(|v| v.fields.iter_mut()).for_each(|f| erase_ty(&mut f.ty)),
+        }
+    }
+    for i in &mut m.imports {
+        i.sig.params.iter_mut().chain(i.sig.rets.iter_mut()).for_each(erase_ty);
+    }
+    for g in &mut m.globals {
+        erase_ty(&mut g.ty);
+    }
+    for f in &mut m.funcs {
+        f.values.iter_mut().for_each(|v| erase_ty(&mut v.ty));
+        f.rets.iter_mut().for_each(erase_ty);
+        for b in &mut f.blocks {
+            for i in &mut b.insts {
+                match &mut i.op {
+                    Op::CapNone => i.op = Op::Const(Const::Int(0)),
+                    // facts are erased with the type; the instruction is an alias of its operand and has no code
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+fn is_thunk(name: &str) -> bool {
+    THUNK_PREFIXES.iter().any(|p| name.starts_with(p))
+}
+
+fn is_helper(name: &str) -> bool {
+    HELPER_PREFIXES.iter().any(|p| name.starts_with(p)) || is_thunk(name)
+}
+
+/// The key two declarations must share to be merged: everything but the name.
+fn type_key(d: &TypeDecl) -> String {
+    format!("{:?}|{:?}", d.attrs, d.kind)
+}
+
+fn func_key(f: &Func) -> String {
+    let mut c = f.clone();
+    c.name.clear();
+    format!("{c:?}")
+}
+
+/// Merge generated types and functions that became identical (see the module comment). Total: no panics, no
+/// indexing by ids; bounded by the number of declarations (every round removes at least one or stops).
+fn merge(m: &mut Module) {
+    loop {
+        // environment types of the thunks: the first parameter of a thunk is `ref Env`
+        let mut env: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for f in m.funcs.iter().filter(|f| is_thunk(&f.name)) {
+            if let Some(p) = f.params.first() {
+                if let Ty::Ref(n) = f.ty(p.value) {
+                    env.insert(n.clone());
+                }
+            }
+        }
+        let mut types: HashMap<String, String> = HashMap::new();
+        let mut seen: HashMap<String, String> = HashMap::new();
+        for d in &m.types {
+            if !(TYPE_PREFIXES.iter().any(|p| d.name.starts_with(p)) || env.contains(&d.name)) {
+                continue;
+            }
+            match seen.get(&type_key(d)) {
+                Some(rep) => {
+                    types.insert(d.name.clone(), rep.clone());
+                }
+                None => {
+                    seen.insert(type_key(d), d.name.clone());
+                }
+            }
+        }
+        let mut funcs: HashMap<String, String> = HashMap::new();
+        let mut seen_f: HashMap<String, String> = HashMap::new();
+        for f in m.funcs.iter().filter(|f| !f.export && is_helper(&f.name)) {
+            match seen_f.get(&func_key(f)) {
+                Some(rep) => {
+                    funcs.insert(f.name.clone(), rep.clone());
+                }
+                None => {
+                    seen_f.insert(func_key(f), f.name.clone());
+                }
+            }
+        }
+        if types.is_empty() && funcs.is_empty() {
+            return;
+        }
+        m.types.retain(|d| !types.contains_key(&d.name));
+        m.funcs.retain(|f| !funcs.contains_key(&f.name));
+        m.rename_symbols(&types, &funcs);
+    }
+}
+
+/// The module the backend compiles: `m` itself when it uses no capability type, else a copy with every `cap`
+/// erased to `i32` and the duplicates merged.
+pub fn erase_caps(m: &Module) -> Cow<'_, Module> {
+    if !m.uses_caps() {
+        return Cow::Borrowed(m);
+    }
+    let mut c = m.clone();
+    erase_types(&mut c);
+    merge(&mut c);
+    Cow::Owned(c)
+}

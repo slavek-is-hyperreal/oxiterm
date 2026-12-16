@@ -255,6 +255,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 v
             }
             It::Opt(_) => self.fb.emit1(Op::Null, ty.clone()),
+            It::Cap(_) => self.fb.emit1(Op::CapNone, ty.clone()),
             other => {
                 // a non-null managed reference: null re-typed (never executed)
                 let o = It::Opt(Box::new(other.clone()));

@@ -140,7 +140,7 @@ fn ir2_diff_corpus() {
     let ifaces = all_interfaces();
     let targets = [("device", Target::Device), ("web", Target::Web), ("server", Target::Server)];
     let mut out = String::new();
-    let (mut n_prog, mut n_compiled, mut n_err, mut n_roundtrip_fail) = (0usize, 0usize, 0usize, 0usize);
+    let (mut n_prog, mut n_compiled, mut n_err, mut n_roundtrip_fail, mut n_caps, mut n_merged) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
     let mut failures = String::new();
     for (name, src, lower_all) in corpus() {
         n_prog += 1;
@@ -171,6 +171,16 @@ fn ir2_diff_corpus() {
                         }
                         Ok(Ok(c)) => {
                             n_compiled += 1;
+                            if c.module.uses_caps() {
+                                n_caps += 1;
+                                let e = oxiscript_wasm::erase::erase_caps(&c.module);
+                                if e.types.len() != c.module.types.len() || e.funcs.len() != c.module.funcs.len() {
+                                    n_merged += 1;
+                                    if opt == 0 && tn == "device" && !fuel {
+                                        eprintln!("ir2_diff: {name}: erasure merged {} types and {} functions", c.module.types.len() - e.types.len(), c.module.funcs.len() - e.funcs.len());
+                                    }
+                                }
+                            }
                             // SG-8: the text form of every generated module round-trips
                             let text = oxiscript_ir::print_module(&c.module);
                             let rt = match oxiscript_ir::parse_module(&text) {
@@ -189,7 +199,7 @@ fn ir2_diff_corpus() {
             }
         }
     }
-    eprintln!("ir2_diff: {n_prog} programs, {n_compiled} compilations ok, {n_err} refused (check or compile), {n_roundtrip_fail} text round-trip failures");
+    eprintln!("ir2_diff: {n_prog} programs, {n_compiled} compilations ok, {n_err} refused (check or compile), {n_roundtrip_fail} text round-trip failures, {n_caps} modules with capability types, {n_merged} where erasure merged duplicates");
     if let Ok(p) = std::env::var("OXI_IR2_DIFF_OUT") {
         std::fs::write(&p, &out).expect("write manifest");
     }

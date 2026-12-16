@@ -196,7 +196,7 @@ Types: `bool i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 str bytes`, `handle` types (h
 
 ### 5.1 Mapping to plain Wasm imports
 
-Import module `host:<name>@<version>`, field = function name. **Every function receives the instance's capability handle as an implicit first `i32` parameter** (`self`): the host validates it on each call, so a capability cannot be forged and revocation is a host decision.
+Import module `host:<name>@<version>`, field = function name. **Every function receives the instance's capability handle as an implicit first `i32` parameter** (`self`): the host validates it on each call, so a capability cannot be forged and revocation is a host decision. **Handle 0 is reserved** (stage 8.IR2 S1): the host never issues it (`HandleTable::insert` skips the one generation of a slot whose masked encoding would be 0, whatever the seed) and always rejects it (`HandleTable::decode` refuses 0 before the mask is removed), so a zero-filled slot never names a live capability. In OxiIR v2 a capability handle has the type `cap "host:<name>@<version>"` and 0 is the value `cap.none`; the type is erased to `i32` before code generation, so the ABI does not change.
 
 | IDL | Wasm parameter(s) |
 |---|---|

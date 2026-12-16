@@ -212,6 +212,62 @@ mod tests {
         }
     }
 
+    /// Stage 8.IR2 S1 (spec 3.2, R4-01/R5-03): the same guarantee for a slot that is *reused* (the colliding
+    /// generation is reached after a `remove`, not at the first `insert`), checked through every accessor, with
+    /// the mask set directly so the test is deterministic instead of a loop over seeds that would hit the case with
+    /// probability about 2^-31.
+    #[test]
+    fn handle_zero_is_skipped_for_a_reused_slot_and_every_accessor_agrees() {
+        let g = 0x0042;
+        // slot 0 collides at generation g + 1, which a fresh insert does not use
+        let mask = ((g + 1) << 16) | 1;
+        let mut t = HandleTable::with_mask(4, g, mask);
+        let first = t.insert("first").unwrap();
+        assert_ne!(first, 0);
+        assert_eq!(t.remove(first), Some("first"));
+        assert_eq!(t.get(first), None, "the old handle of a freed slot is stale");
+        let h = t.insert("second").unwrap();
+        assert_ne!(h, 0, "the colliding generation is bumped once more by insert");
+        assert_ne!(h, first);
+        assert_eq!(t.get(h), Some(&"second"));
+        assert_eq!(t.get_mut(h).map(|v| *v), Some("second"));
+        assert_eq!(t.get(0), None);
+        assert_eq!(t.get_mut(0), None);
+        assert_eq!(t.iter().collect::<Vec<_>>(), vec![(h, &"second")], "iter yields the issued handle, not 0");
+        assert_eq!(t.remove(0), None);
+        assert_eq!(t.remove(h), Some("second"));
+        assert!(t.is_empty());
+    }
+
+    /// The same for a fresh `insert` of slot 0 (the case BA-W-01 found), through `iter` and `remove` as well.
+    #[test]
+    fn handle_zero_is_skipped_for_a_fresh_slot_and_every_accessor_agrees() {
+        let g = 0x0007;
+        let mask = (g << 16) | 1;
+        let mut t = HandleTable::with_mask(4, g, mask);
+        let h = t.insert("v").unwrap();
+        assert_ne!(h, 0);
+        assert_eq!(t.get(h), Some(&"v"));
+        assert_eq!(t.get(0), None);
+        assert_eq!(t.iter().collect::<Vec<_>>(), vec![(h, &"v")]);
+        assert_eq!(t.remove(h), Some("v"));
+        assert_eq!(t.remove(0), None);
+    }
+
+    /// Opacity is kept: the low 16 bits of an issued handle are masked, so they are not the slot number plus one
+    /// (a mask with non-zero low bits), and the full 31-bit mask is used.
+    #[test]
+    fn issued_handles_are_masked_in_the_low_bits_too() {
+        let mut t = HandleTable::with_mask(8, 5, 0x1234_5A5A);
+        let hs: Vec<u32> = (0..4).map(|i| t.insert(i).unwrap()).collect();
+        for (i, &h) in hs.iter().enumerate() {
+            assert_ne!(h & 0xFFFF, i as u32 + 1, "the slot number is not visible in the clear");
+            assert_eq!(h >> 31, 0, "bit 31 stays clear: a handle is a positive i32");
+            assert_eq!(t.get(h), Some(&(i as i32)));
+        }
+        assert!(hs.iter().any(|&h| h >> 16 > 0x7FFF || h >> 16 != 5), "the generation is masked as well");
+    }
+
     #[test]
     fn capacity() {
         let mut t = HandleTable::new(2, 0);

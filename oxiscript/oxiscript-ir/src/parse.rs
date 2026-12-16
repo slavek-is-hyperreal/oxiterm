@@ -239,6 +239,13 @@ fn lex(src: &str) -> Result<Vec<Lexed>, ParseError> {
                 line: sl,
                 col: sc,
             });
+        } else if c == '!' && ch.get(i + 1) == Some(&'{') {
+            bump!();
+            out.push(Lexed {
+                tok: Tok::P("!"),
+                line: sl,
+                col: sc,
+            });
         } else if c == '!' {
             bump!();
             let mut num = |sep: Option<char>| -> Result<u32, ParseError> {
@@ -297,6 +304,10 @@ struct Parser {
     pos: usize,
     /// Current type nesting depth (bounded by [`MAX_TYPE_DEPTH`]).
     depth: u32,
+    /// Text version of the file (`oxiir 1` or `oxiir 2`): the v2-only forms are errors in a v1 file.
+    version: u32,
+    /// The value names of the function being parsed (facts in types name values).
+    names: Option<HashMap<String, ValueId>>,
 }
 
 type R<T> = Result<T, ParseError>;
@@ -414,12 +425,15 @@ pub fn parse_module(src: &str) -> Result<Module, ParseError> {
         toks: lex(src)?,
         pos: 0,
         depth: 0,
+        version: 2,
+        names: None,
     };
     p.expect_kw("oxiir")?;
     let v = p.int()?;
-    if v != crate::print::TEXT_VERSION as i128 {
+    if v != 1 && v != crate::print::TEXT_VERSION as i128 {
         return p.err(format!("unsupported text version {v}"));
     }
+    p.version = v as u32;
     p.expect_kw("module")?;
     let mut m = Module {
         name: p.string()?,
@@ -572,14 +586,77 @@ impl Parser {
         }
     }
 
+    /// The error for a form that only `oxiir 2` has, read in an `oxiir 1` file.
+    fn v2_only<T>(&self, what: &str) -> R<T> {
+        self.err(format!("{what} needs `oxiir 2` (this file says `oxiir 1`)"))
+    }
+
+    fn fact_operand(&mut self, names: &HashMap<String, ValueId>) -> R<FactOperand> {
+        if let Tok::Int(v) = self.peek().clone() {
+            self.bump();
+            return Ok(FactOperand::Int(v));
+        }
+        Ok(FactOperand::Val(self.value(names)?))
+    }
+
+    /// `{lt(%n), ge(0), inbounds(%a), nonnull}` (the `!` has been consumed).
+    fn facts(&mut self) -> R<FactSet> {
+        let Some(names) = self.names.clone() else {
+            return self.err("facts (`T!{..}`) can only appear inside a function");
+        };
+        self.expect_p("{")?;
+        let mut out = Vec::new();
+        while !self.eat_p("}") {
+            let k = self.ident()?;
+            let fact = match k.as_str() {
+                "nonnull" => Fact::NonNull,
+                "lt" | "le" | "ge" | "gt" | "ne" | "inbounds" => {
+                    self.expect_p("(")?;
+                    let f = if k == "inbounds" {
+                        Fact::InBounds(self.value(&names)?)
+                    } else {
+                        let o = self.fact_operand(&names)?;
+                        match k.as_str() {
+                            "lt" => Fact::Lt(o),
+                            "le" => Fact::Le(o),
+                            "ge" => Fact::Ge(o),
+                            "gt" => Fact::Gt(o),
+                            _ => Fact::Ne(o),
+                        }
+                    };
+                    self.expect_p(")")?;
+                    f
+                }
+                other => return self.err(format!("unknown fact `{other}`")),
+            };
+            out.push(fact);
+            if !self.eat_p(",") {
+                self.expect_p("}")?;
+                break;
+            }
+        }
+        if out.is_empty() {
+            return self.err("an empty fact set; write the plain type");
+        }
+        Ok(FactSet(out))
+    }
+
     fn ty(&mut self) -> R<Ty> {
-        let atom = self.ty_atom()?;
+        let mut atom = self.ty_atom()?;
         if self.is_p("?") {
             if !matches!(atom, Ty::Str | Ty::Ref(_) | Ty::Array(_) | Ty::Fn(_)) {
                 return self.err("only managed reference types can be nullable");
             }
             self.bump();
-            return Ok(Ty::Opt(Box::new(atom)));
+            atom = Ty::Opt(Box::new(atom));
+        }
+        if self.is_p("!") {
+            if self.version < 2 {
+                return self.v2_only("a refined type");
+            }
+            self.bump();
+            let facts = self.facts()?;
+            atom = Ty::Refined(Box::new(atom), facts);
         }
         Ok(atom)
     }
@@ -621,6 +698,12 @@ impl Parser {
             "ptr" => Ty::Ptr,
             "str" => Ty::Str,
             "ref" => Ty::Ref(self.ident()?),
+            "cap" => {
+                if self.version < 2 {
+                    return self.v2_only("the `cap` type");
+                }
+                Ty::Cap(self.string()?)
+            }
             "fn" => {
                 let sig = self.sig()?;
                 if sig.rets.len() > 1 {
@@ -765,6 +848,7 @@ impl Parser {
             blocks: vec![],
         };
         let names = self.prescan()?;
+        self.names = Some(names.clone());
         f.values = (0..names.len())
             .map(|_| ValueInfo {
                 name: String::new(),
@@ -878,9 +962,11 @@ impl Parser {
                     }
                     fix(default);
                 }
+                Terminator::Await { resume, .. } => fix(resume),
                 _ => {}
             }
         }
+        self.names = None;
         Ok(f)
     }
 
@@ -1062,6 +1148,51 @@ impl Parser {
                     }
                 }
                 Terminator::Ret(vs)
+            }
+            "await" => {
+                if self.version < 2 {
+                    return self.v2_only("the `await` terminator");
+                }
+                self.bump();
+                let site = self.value(names)?;
+                self.expect_p("[")?;
+                let mut awaited = Vec::new();
+                while !self.eat_p("]") {
+                    let k = self.ident()?;
+                    awaited.push(match k.as_str() {
+                        "pend" => {
+                            let ty = self.ident()?;
+                            AwaitedOp::Pend { ty, pending: self.value(names)? }
+                        }
+                        "task" => AwaitedOp::Task { cell: self.value(names)? },
+                        "hostop" => {
+                            let cancel = self.sym()?;
+                            let cap = self.value(names)?;
+                            self.expect_p(",")?;
+                            AwaitedOp::HostOp { cancel, cap, op: self.value(names)? }
+                        }
+                        other => return self.err(format!("unknown awaited kind `{other}` (pend, task, hostop)")),
+                    });
+                    if !self.eat_p(",") {
+                        self.expect_p("]")?;
+                        break;
+                    }
+                }
+                self.expect_kw("scopes")?;
+                self.expect_p("[")?;
+                let mut scopes = Vec::new();
+                while !self.eat_p("]") {
+                    let t = self.ident()?;
+                    scopes.push((t, self.value(names)?));
+                    if !self.eat_p(",") {
+                        self.expect_p("]")?;
+                        break;
+                    }
+                }
+                self.expect_p(",")?;
+                self.expect_kw("resume")?;
+                let resume = self.target(names, ids, order)?;
+                Terminator::Await { site, awaited, scopes, resume }
             }
             "trap" => {
                 self.bump();
@@ -1335,6 +1466,24 @@ impl Parser {
             "release" => Op::Release {
                 val: self.value(names)?,
             },
+            "refine" | "assert.fact" => {
+                if self.version < 2 {
+                    return self.v2_only(&format!("`{base}`"));
+                }
+                let val = self.value(names)?;
+                let facts = self.facts()?;
+                if base == "refine" {
+                    Op::Refine { val, facts }
+                } else {
+                    Op::AssertFact { val, facts }
+                }
+            }
+            "cap.none" => {
+                if self.version < 2 {
+                    return self.v2_only("`cap.none`");
+                }
+                Op::CapNone
+            }
             "global.get" => Op::GlobalGet { name: self.sym()? },
             "global.set" => {
                 let name = self.sym()?;
