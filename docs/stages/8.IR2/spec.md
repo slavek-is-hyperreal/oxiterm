@@ -46,6 +46,7 @@ Every requirement has an identifier, a measure, the test that checks it and the 
 | PG-8 | Compile time stays linear | v2 pipeline (lower + verify + passes + codegen) `<= 1.15x` v1 wall time on the corpus and on the generated large-function suite (12 000 statements, 3000 cases, 300 awaits); every new analysis states its bound: linear or `O(n log n)` in instructions, or `O(n x L)` where `L` is the live set, itself bounded by the frame cap `MAX_FRAME_VALUES` = 2048 (`OXS-E0434`); the existing caps that fixed BA-P2c-01 stay (`SCC_REFRESH_MAX` = 64, `MAX_GRAPH_NODES` = 8192, `MAX_SUMMARY_WORDS` = 2^21 [R `opt.rs`, `type_graph.rs`]); no fixpoint without a stated bound | OxiPerf compile rows on one machine, interpreter included (D-65 gate), **in the gate of every slice S1-S7** [M] | P-10, BA-P2c-01, BA-P2d-03 |
 | PG-9 | 8.Direct gets the facts | for the AWFY loops and `matmul`: count of `array.get`/`array.set`/`str.byte` whose bounds check is removed by a verified fact [M] (loop versioning and `restrict` belong to 8.Direct, 6.8); the 8.Direct gate (measured win over w2c2) stays with 8.Direct | fact report, S7 | 8.Direct, D-65 |
 
+> **Amendment (owner decision [D-67](../../roadmap/oxiscript.md#d-67), 2026-12-16):** the 1.15x limit of PG-8 applies to `opt 0` and `opt 1`. A future `opt 2` level may exceed it only for optimisations whose OxiPerf run-time gain is measured and reported next to their compile-time cost.
 ### 1.2 Safety
 
 | Id | Requirement | Measure | Checked by | From |
