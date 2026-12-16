@@ -437,6 +437,16 @@ export class WebTerminal {
         wasm.webterminal_set_char_dimensions(this.__wbg_ptr, w, h);
     }
     /**
+     * Records the face ids registered from `/oxiui/fonts.json` (or `local_fonts_json`) so bold
+     * and italic runs pick the real styled face when available instead of synthesising.
+     * @param {string} ids_csv
+     */
+    set_loaded_faces(ids_csv) {
+        const ptr0 = passStringToWasm0(ids_csv, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.webterminal_set_loaded_faces(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
      * Updates or clears a stream's clip rectangle in logical cell units.
      * @param {number} stream_id
      * @param {boolean} has_clip
@@ -532,7 +542,7 @@ function __wbg_get_imports() {
         __wbg_drawImage_2543f7ff238f9f80: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5) {
             arg0.drawImage(arg1, arg2, arg3, arg4, arg5);
         }, arguments); },
-        __wbg_error_012da604c81705d7: function(arg0, arg1) {
+        __wbg_error_42166345ac3646a1: function(arg0, arg1) {
             console.error(getStringFromWasm0(arg0, arg1));
         },
         __wbg_fillRect_e1f0b9915220348b: function(arg0, arg1, arg2, arg3, arg4) {

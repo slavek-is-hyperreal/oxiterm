@@ -213,6 +213,16 @@ export class WebTerminal {
         wasm.webterminal_set_char_dimensions(this.__wbg_ptr, w, h);
     }
     /**
+     * Records the face ids registered from `/oxiui/fonts.json` (or `local_fonts_json`) so bold
+     * and italic runs pick the real styled face when available instead of synthesising.
+     * @param {string} ids_csv
+     */
+    set_loaded_faces(ids_csv) {
+        const ptr0 = passStringToWasm0(ids_csv, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.webterminal_set_loaded_faces(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
      * Updates or clears a stream's clip rectangle in logical cell units.
      * @param {number} stream_id
      * @param {boolean} has_clip

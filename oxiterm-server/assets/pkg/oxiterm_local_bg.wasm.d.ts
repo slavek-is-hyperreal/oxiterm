@@ -33,6 +33,7 @@ export const webterminal_new: (a: any, b: number, c: number, d: number) => [numb
 export const webterminal_open_stream: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
 export const webterminal_repaint_streams: (a: number) => void;
 export const webterminal_set_char_dimensions: (a: number, b: number, c: number) => void;
+export const webterminal_set_loaded_faces: (a: number, b: number, c: number) => void;
 export const webterminal_set_stream_clip: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
 export const webterminal_set_stream_frame: (a: number, b: number, c: any) => void;
 export const webterminal_update_stream_rect: (a: number, b: number, c: number, d: number, e: number, f: number) => void;

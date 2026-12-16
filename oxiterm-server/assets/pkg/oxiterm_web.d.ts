@@ -86,6 +86,11 @@ export class WebTerminal {
      */
     set_char_dimensions(w: number, h: number): void;
     /**
+     * Records the face ids registered from `/oxiui/fonts.json` (or `local_fonts_json`) so bold
+     * and italic runs pick the real styled face when available instead of synthesising.
+     */
+    set_loaded_faces(ids_csv: string): void;
+    /**
      * Updates or clears a stream's clip rectangle in logical cell units.
      */
     set_stream_clip(stream_id: number, has_clip: boolean, cx: number, cy: number, cw: number, ch: number): void;
@@ -118,6 +123,7 @@ export interface InitOutput {
     readonly webterminal_open_stream: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly webterminal_repaint_streams: (a: number) => void;
     readonly webterminal_set_char_dimensions: (a: number, b: number, c: number) => void;
+    readonly webterminal_set_loaded_faces: (a: number, b: number, c: number) => void;
     readonly webterminal_set_stream_clip: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly webterminal_set_stream_frame: (a: number, b: number, c: any) => void;
     readonly webterminal_update_stream_rect: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
