@@ -100,7 +100,11 @@ To repeat the gate: `git worktree add --detach <dir> 6fb3aed`; in both trees `OX
 
 ## 9. Test results
 
-TEST_RESULTS
+* `scripts/oxiscript-gate.sh quick` on the final tree: **GREEN** (version check; tests of `oxiscript-syntax`, `-abi`, `-canvas`, `-hostio`, `-ir`, `-rc`, `-runtime`, `-check`, `-wasm`, `-lower` (898 s), `-cli`, `-playground`; `oxiscript-runtime --features bench-unmetered`; `oxiscript-perf`; the `targets-web` run of `oxiscript-wasm` and `oxiscript-lower` with `OXI_TARGET=web`; clippy `-D warnings` over all twelve crates with all targets). Also `cargo clippy -p oxiscript-wasm -p oxiscript-lower --features oxiscript-wasm/ir2-diff --all-targets -- -D warnings` (the recorder is not in the gate's clippy step) and `cargo check --manifest-path fuzz/Cargo.toml --bins` (the two new fuzz targets compile; `fuzz/Cargo.lock` updated).
+* Native differential with w2c2 (`OXI_W2C2_SRC`, `OXI_REQUIRE_W2C2=1`, `oxiscript-native-host` built `--release`, `OXI_NATIVE_HOST_LIB`): `cargo test -p oxiscript-native`: 132 passed, 0 failed (includes `differential.rs`, which compiles hand-written `oxiir 1` modules through the changed `compile_with_stats`, and the OxiPerf workload differential).
+* The corpus driver was run once more on the final tree (after the last code change, the C-1 allow-list): 1164 of 1164 identical to the base manifest.
+* The recorder comparison (section 2.2) was made on the tree before the C-1 allow-list and the clippy-only edits; the later changes cannot change output (C-1 only rejects, the rest is lint style and tests), and the final-tree corpus run above confirms it for the corpus.
+* `node scripts/check-docs.mjs`: ok.
 
 ## 10. What S2 must know
 
