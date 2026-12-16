@@ -220,6 +220,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.Perf | in-progress | slice 1 merged 2026-11-30, 32aff7a; slice 2 in progress (8.Perf.2a native build flags) | RC elision and allocation fast path |
 | 8.Lab | todo | — | Speedup Lab |
 | 8.Mig | todo | — | `oxi migrate`: AI-assisted TS → OxiScript |
+| 8.TS | todo | — | `oxi export ts`: OxiScript → TypeScript with an operator library, and `.d.ts` for the Wasm build |
 | 8.Fix | done | 2026-11-27, 74bf3aa (release 0.0.3) | Language and compiler leftovers |
 | 8.Widen | done | 2026-11-30, e240781 | Implicit lossless numeric widening |
 | 8.Spec | done | 2026-11-27, 74bf3aa (release 0.0.3) | Specification and agent-doc repair |
@@ -492,6 +493,15 @@ Named in the old plan four times but never scheduled. It measures; it does not r
 - Prior art to study first (owner 2026-11-27): **Rust Anything** (github.com/erkamyaman/rust-anything, MIT OR Apache-2.0): an agent-driven tool that rewrites an app into Rust piece by piece, keeps the old app calling the new pieces through FFI (PyO3, napi), and checks every step against the original with a "gate". The OxiScript version fits naturally: an OxiScript function compiles to a Wasm module that a JS/TS app can call directly, so a TS app can be ported function by function, each step checked differentially against the TS original (our D-38 pipeline does the translation, the gate the checking). Licence allows reusing ideas and code.
 - Gate: a corpus of real TS files (permissive licences) migrates to zero `oxi check` errors; tokens per 1000 lines measured against a pure-agent migration of the same corpus (target: a large reduction, reported, not promised); the AI never receives a whole file; every deterministic rule has a test; BAD ACTOR on hostile TS input (parser bombs, prompt injection inside TS comments/strings sent to the AI hook).
 - Depends on: 8.D1 (MCP tools, tree-sitter grammar useful), 8.S5 for the rule data (skeleton may start before). Status: todo.
+
+<a id="s-8-ts"></a>
+#### 8.TS `oxi export ts`: OxiScript → TypeScript with an operator library, and `.d.ts` for the Wasm build (todo; owner proposal 2026-12-16)
+
+- Why: two needs, neither of them a second execution engine. (1) Calling OxiScript from TypeScript without translating anything: the Wasm build already runs in browsers and Node; what is missing is a generated `.d.ts` for the exports (and the host interfaces a program takes), so TS code calls it as a typed library with the same semantics and full speed. (2) An exit door: readable TypeScript from an OxiScript program, so nobody fears being locked into a niche language; the reverse direction is [8.Mig](#s-8-mig).
+- Shape (owner's idea): the typed checker knows the type of every operator, so the transpiler is mechanical: it maps each operation to a function of a small runtime library **`@oxiscript/rt`** that behaves exactly like OxiScript: integer operators per width with traps (`addI32`, `divI64` on `BigInt`, `wrapAddU8` for `+%`, `satAddU8` for `+|`), `f32` via `Math.fround`, value-struct copies, structural `equals`/`hash` for `implements Eq`/`Hash`, UTF-8 string helpers (`byteLength`, `chars`), `Result`/`?` lowered to early returns, a small deterministic scheduler for `async`/`scope`/`defer`/cancellation. Plain `a + b` is emitted where the semantics already agree (`f64`). Capabilities become TS interfaces passed to `main`.
+- Honest limits, marked in the output instead of silently changed: `deinit` at a deterministic moment (JS garbage collection gives no guarantee), fuel and the other limits (optional counting in the library, off by default, slow), speed of `i64`/`u64` (`BigInt`).
+- Gate: the library first, with a differential test per operator against the interpreter (wasmi) on generated inputs including edge cases (MIN/MAX, overflow, NaN, -0.0, multi-byte UTF-8), using the existing `law`/`oxi test` generators; then the transpiler on the corpus (the `oxiscript-lower` test programs, the OxiPerf workloads, std): identical results and log lines against wasmi, every unsupported construct reported, never miscompiled. `.d.ts` generation can ship on its own earlier.
+- Prior art (to check): AssemblyScript's portable mode, Scala.js, Kotlin/JS, GopherJS (semantics of their numbers kept by a runtime library). Depends on: nothing hard; after [8.IR2](#s-8-ir2) slices that touch the front end. Status: todo (owner proposal, priority to be set).
 
 <a id="s-8-widen"></a>
 #### 8.Widen Implicit lossless numeric widening (done 2026-11-30, e240781)
