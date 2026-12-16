@@ -1053,6 +1053,24 @@ impl<'a> Verifier<'a> {
         let ty = |v: &ValueId| f.ty(*v).clone();
         let res = &inst.results;
         let tt = crate::print::ty_text;
+        // C-1: a capability value is defined only by a call that returns it, a field, global or array element of
+        // capability type, `select` of two caps or `cap.none` (parameters and block parameters are not instructions).
+        // A list of what may produce one, so that an operation added later cannot leak a handle.
+        if res.iter().any(|r| matches!(ty(r), Ty::Cap(_)))
+            && !matches!(
+                inst.op,
+                Op::Call { .. }
+                    | Op::CallClosure { .. }
+                    | Op::GetField { .. }
+                    | Op::GlobalGet { .. }
+                    | Op::ArrayGet { .. }
+                    | Op::ArrayPop { .. }
+                    | Op::Select { .. }
+                    | Op::CapNone
+            )
+        {
+            self.e(format!("{ctx}: C-1: this instruction cannot produce a capability handle"));
+        }
         macro_rules! want_results {
             ($n:expr) => {
                 if res.len() != $n {

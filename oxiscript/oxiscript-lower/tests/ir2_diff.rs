@@ -6,7 +6,7 @@
 //! `tests/ir2/`) at opt 0 and opt 1, for the targets device, web and server, plain and metered, and writes one line
 //! per compilation: `name|opt|target|fuel <TAB> length:hash <TAB> roundtrip`.
 //!
-//! * `OXI_IR2_DIFF_OUT=<file>`: write the manifest there (otherwise the test only checks that every module
+//! * `OXI_IR2_DIFF_OUT=<file>`: write the manifest there, with the full matrix (otherwise a reduced matrix runs, opt 0 and 1 on the device target, and the test only checks that every module
 //!   round-trips through the text form, SG-8, and that nothing panics).
 //! * `OXI_IR2_DIFF_BASE=<file>`: compare against a manifest written by the compiler before the change; every line
 //!   must be identical.
@@ -139,6 +139,7 @@ fn all_interfaces() -> Vec<oxiscript_abi::idl::Interface> {
 fn ir2_diff_corpus() {
     let ifaces = all_interfaces();
     let targets = [("device", Target::Device), ("web", Target::Web), ("server", Target::Server)];
+    let full = std::env::var("OXI_IR2_DIFF_OUT").is_ok() || std::env::var("OXI_IR2_DIFF_BASE").is_ok();
     let mut out = String::new();
     let (mut n_prog, mut n_compiled, mut n_err, mut n_roundtrip_fail, mut n_caps, mut n_merged) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
     let mut failures = String::new();
@@ -156,6 +157,11 @@ fn ir2_diff_corpus() {
         for opt in [0u8, 1] {
             for (tn, target) in targets {
                 for fuel in [false, true] {
+                    // the full matrix is for the gate runs (a manifest is written or compared); a plain `cargo test`
+                    // keeps opt 0 and 1 on the device target, unmetered, which still covers the round trip and erasure
+                    if !full && (tn != "device" || fuel) {
+                        continue;
+                    }
                     let o = Options { runtime: RuntimeMode::Linked, lower_all, opt_level: opt, target, instrument_fuel: fuel, ..Options::default() };
                     let key = format!("{name}|{opt}|{tn}|{}", if fuel { "metered" } else { "plain" });
                     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compile_program("main", &src, &mut loader(), &ifaces, &o)));

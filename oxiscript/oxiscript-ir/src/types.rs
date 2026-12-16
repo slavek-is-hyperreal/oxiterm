@@ -230,6 +230,7 @@ impl Ty {
     /// The type with every capability as `i32` and every refinement dropped: what the code generator sees (spec 8.IR2
     /// 3.2). Analyses that compare or key types (the type graph, the cursor rules of the optimiser) use it so that a
     /// program decides exactly as it did when handles were plain `i32` (PG-1).
+    #[must_use]
     pub fn erased(&self) -> Ty {
         match self {
             Ty::Cap(_) => Ty::I32,

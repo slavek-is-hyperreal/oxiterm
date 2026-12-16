@@ -60,10 +60,10 @@ fn canonical_text_is_a_fixed_point() {
 fn version_2_copies_match_version_1_goldens() {
     for ((name, t1), (_, t2)) in PROGRAMS.iter().zip(PROGRAMS_V2) {
         let (m1, m2) = (parse_module(t1).unwrap(), parse_module(t2).unwrap());
-        if *name != "host" {
-            assert_eq!(m1, m2, "{name}");
-        } else {
+        if *name == "host" {
             assert!(m2.uses_caps() && !m1.uses_caps());
+        } else {
+            assert_eq!(m1, m2, "{name}");
         }
     }
 }

@@ -692,6 +692,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxiscript-ir"
+version = "0.0.8"
+dependencies = [
+ "oxiscript-abi",
+]
+
+[[package]]
 name = "oxiscript-syntax"
 version = "0.0.8"
 
@@ -702,6 +709,7 @@ dependencies = [
  "libfuzzer-sys",
  "oxiscript-abi",
  "oxiscript-check",
+ "oxiscript-ir",
  "oxiscript-syntax",
  "oxiterm-proto",
  "oxiterm-renderer",

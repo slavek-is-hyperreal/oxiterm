@@ -1,3 +1,4 @@
+#![allow(clippy::pedantic, clippy::nursery)]
 //! Stage 8.IR2 S1 (SG-8): reading `oxiir 1` gives the same module as before the slice.
 //!
 //! `OXI_IR2_GOLDEN_OUT=<file>` writes, for every `.oxir` golden of the repository, a hash of `{:?}` of the parsed

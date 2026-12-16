@@ -1,4 +1,4 @@
-#![allow(clippy::doc_markdown)]
+#![allow(clippy::doc_markdown, clippy::pedantic, clippy::nursery)]
 //! Stage 8.IR2 slice S1: capability types, fact types and the new operations (text form, verifier rules, mutation
 //! tests). Every verifier rule of the slice has a test here that applies one mutation to a valid module and checks
 //! that the verifier rejects it with the rule's id.
@@ -55,7 +55,7 @@ fn a_valid_capability_module_verifies_and_round_trips() {
     assert_eq!(errs(&src), Vec::<String>::new());
     let m = parse_module(&src).unwrap();
     assert!(m.uses_caps());
-    assert_eq!(print_module(&m), src.trim_start_matches('\n').replacen("\n\n", "\n\n", 1));
+    assert_eq!(print_module(&m), src.trim_start_matches('\n'));
     assert_eq!(parse_module(&print_module(&m)).unwrap(), m);
 }
 
@@ -128,6 +128,29 @@ fn c2_a_capability_is_never_forged() {
     rejected(&other, "argument 1 has type");
     // a handle cannot be nullable
     assert!(parse_module(&valid().replace("log: cap \"host:log@1\" }", "log: cap \"host:log@1\"? }")).is_err());
+}
+
+#[test]
+fn c1_only_the_listed_instructions_produce_a_capability() {
+    // array.const of a blob as `[cap]`: the element type is not a scalar
+    let m = valid().replace("data @s = \"x\"", "data @s = \"x\"\nblob @b = \"01000000\"").replace("%arr: [cap \"host:log@1\"] = array.new %n", "%arr: [cap \"host:log@1\"] = array.const @b");
+    rejected(&m, "array.const");
+    // load of a capability from raw memory (trusted module, so that `load` is allowed at all)
+    let raw = format!("{HDR}\nfunc @f(%p: ptr) -> void {{\nentry:\n  %c: cap \"host:log@1\" = load %p, 0\n  ret\n}}\n");
+    let m = parse_module(&raw).unwrap();
+    let e = verify_with(&m, VerifyOptions { allow_raw_memory: true, allow_user_bridge: false });
+    assert!(e.iter().any(|x| x.msg.contains("C-1")), "{e:?}");
+    // an integer-to-capability conversion, a bitcast and `opt`/`unopt`/`is_null` on a capability
+    rejected(&format!("{HDR}\nfunc @f(%n: i32) -> void {{\nentry:\n  %c: cap \"host:log@1\" = bitcast %n\n  ret\n}}\n"), "C-1");
+    rejected(&format!("{HDR}\nfunc @f(%n: i32) -> void {{\nentry:\n  %c: cap \"host:log@1\" = conv %n\n  ret\n}}\n"), "C-1");
+    rejected(&format!("{HDR}\nfunc @f(%c: cap \"host:log@1\") -> void {{\nentry:\n  %b: bool = is_null %c\n  ret\n}}\n"), "needs a nullable");
+}
+
+#[test]
+fn c3_a_capability_is_never_converted_into_a_number() {
+    for body in ["%n: i32 = conv %c", "%n: i32 = bitcast %c", "%n: i32 = add %c, %c", "%n: u32 = clz %c"] {
+        rejected(&format!("{HDR}\nfunc @f(%c: cap \"host:log@1\") -> void {{\nentry:\n  {body}\n  ret\n}}\n"), "");
+    }
 }
 
 #[test]

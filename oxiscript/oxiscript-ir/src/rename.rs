@@ -43,7 +43,9 @@ impl Module {
             ty_name(&mut d.name);
             match &mut d.kind {
                 TypeKind::Struct { fields } | TypeKind::Closure { captures: fields } => {
-                    fields.iter_mut().for_each(|f| f.ty.map_ref_names(&mut ty_name));
+                    for f in fields.iter_mut() {
+                        f.ty.map_ref_names(&mut ty_name);
+                    }
                 }
                 TypeKind::Union { variants } => {
                     for f in variants.iter_mut().flat_map(|v| v.fields.iter_mut()) {
@@ -62,8 +64,12 @@ impl Module {
             if let Some(x) = funcs.get(f.name.as_str()) {
                 f.name.clone_from(x);
             }
-            f.values.iter_mut().for_each(|v| v.ty.map_ref_names(&mut ty_name));
-            f.rets.iter_mut().for_each(|t| t.map_ref_names(&mut ty_name));
+            for v in &mut f.values {
+                v.ty.map_ref_names(&mut ty_name);
+            }
+            for t in &mut f.rets {
+                t.map_ref_names(&mut ty_name);
+            }
             for b in &mut f.blocks {
                 for i in &mut b.insts {
                     match &mut i.op {
