@@ -3,11 +3,12 @@
 
 use crate::inspect;
 use oxiscript_native_host::{describe_trap, format_value, log_line, Caps};
-use oxiscript_runtime::{Error, Grants, Host, HostOptions, Limits, LimitsPolicy, PolicyMode, Value};
+use oxiscript_runtime::caps::timer::VirtualClock;
+use oxiscript_runtime::{Error, Grants, Host, HostOptions, Limits, LimitsPolicy, PolicyMode, Runtime, Value};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// `ty` 0 i32, 1 i64, 2 f32, 3 f64; `bits` as in the transcript (floats as bit patterns).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +91,10 @@ pub struct Script {
     pub timeout_scale: u64,
     /// Optional module byte size limit (`None` = disabled for local operator scripts).
     pub max_module_bytes: Option<usize>,
+    /// Use deterministic [`VirtualClock`] for `host:timer@1` and pump scheduling.
+    pub virtual_clock: bool,
+    /// Maximum pump turns after init/call (`None` -> `100_000`, `Some(0)` -> unlimited).
+    pub max_pump_turns: Option<usize>,
 }
 
 /// Largest accepted `timeout_scale` (QEMU user mode is 5-30x slower than the board).
@@ -131,6 +136,8 @@ impl Default for Script {
             runner: None,
             timeout_scale: 1,
             max_module_bytes: None,
+            virtual_clock: false,
+            max_pump_turns: None,
         }
     }
 }
@@ -172,6 +179,7 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
         max_memory_pages: script.max_pages,
         unlimited_fuel: script.unlimited_fuel,
         call_wall_micros,
+        pump_wall_micros: if script.virtual_clock && !script.unlimited_fuel { 0 } else { def.pump_wall_micros },
         max_module_bytes: script.max_module_bytes,
         ..def
     };
@@ -198,9 +206,14 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
             ..HostOptions::default()
         },
     );
-    let caps = Caps::new();
+    let caps = if script.virtual_clock {
+        Caps::with_virtual_clock(VirtualClock::new(0))
+    } else {
+        Caps::new()
+    };
     host.register(caps.log.clone()).map_err(|e| e.to_string())?;
     host.register(caps.state.clone()).map_err(|e| e.to_string())?;
+    host.register(caps.timer.clone()).map_err(|e| e.to_string())?;
     let mut out: Vec<String> = Vec::new();
     let drain = |out: &mut Vec<String>| {
         for l in caps.sink.take() {
@@ -214,6 +227,137 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
             other => format!("error {}", other.code()),
         }
     };
+    let pump_after_turn = |rt: &mut Runtime, out: &mut Vec<String>, wall_deadline: Option<Instant>| -> Result<bool, String> {
+        let max_turns = script.max_pump_turns.unwrap_or(100_000);
+        let mut turns = 0usize;
+        loop {
+            if max_turns > 0 && turns >= max_turns {
+                drain(out);
+                out.push("error OXS-E0427".into());
+                return Ok(true);
+            }
+            if wall_deadline.is_some_and(|d| Instant::now() >= d) {
+                drain(out);
+                out.push("trap OXS-E0428 host_failure".into());
+                return Ok(false);
+            }
+            let now = caps.timer_ctrl.now_ms();
+            let stats = match rt.pump() {
+                Ok(st) => {
+                    drain(out);
+                    st
+                }
+                Err(e @ Error::Trap(_)) => {
+                    drain(out);
+                    out.push(trap_line(&e));
+                    return Ok(false);
+                }
+                Err(e) => return Err(format!("pump: {e}")),
+            };
+            let next_tick = match rt.tick(i64::try_from(now).unwrap_or(i64::MAX)) {
+                Ok(next) => {
+                    drain(out);
+                    next
+                }
+                Err(e @ Error::Trap(_)) => {
+                    drain(out);
+                    out.push(trap_line(&e));
+                    return Ok(false);
+                }
+                Err(e) => return Err(format!("tick: {e}")),
+            };
+            turns += 1;
+            let tick_ready_now = next_tick >= 0 && (next_tick as u64) <= now;
+            if stats.released > 0
+                || stats.delivered > 0
+                || stats.pending_releases > 0
+                || stats.pending_events > 0
+                || tick_ready_now
+                || caps.timer_ctrl.has_due()
+            {
+                continue;
+            }
+            // BA-NP-05: `rt.tick()` may have queued capability events (e.g. `host:state` watchers)
+            // or closure releases on a turn where `rt.pump()` did 0 work. When still within
+            // `max_turns`, probe `rt.pump()` before declaring idle or advancing the clock.
+            if max_turns == 0 || turns < max_turns {
+                let probe = match rt.pump() {
+                    Ok(st) => {
+                        drain(out);
+                        st
+                    }
+                    Err(e @ Error::Trap(_)) => {
+                        drain(out);
+                        out.push(trap_line(&e));
+                        return Ok(false);
+                    }
+                    Err(e) => return Err(format!("pump: {e}")),
+                };
+                if probe.released > 0
+                    || probe.delivered > 0
+                    || probe.pending_releases > 0
+                    || probe.pending_events > 0
+                {
+                    let now2 = caps.timer_ctrl.now_ms();
+                    let next2 = match rt.tick(i64::try_from(now2).unwrap_or(i64::MAX)) {
+                        Ok(next) => {
+                            drain(out);
+                            next
+                        }
+                        Err(e @ Error::Trap(_)) => {
+                            drain(out);
+                            out.push(trap_line(&e));
+                            return Ok(false);
+                        }
+                        Err(e) => return Err(format!("tick: {e}")),
+                    };
+                    turns += 1;
+                    let _ = next2;
+                    continue;
+                }
+            }
+            let timer_next = caps.timer_ctrl.next_deadline_ms();
+            let tick_next = if next_tick >= 0 { Some(next_tick as u64) } else { None };
+            let next_wakeup = match (timer_next, tick_next) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            };
+            match next_wakeup {
+                None => return Ok(true),
+                Some(target_ms) => {
+                    if caps.timer_ctrl.advance_virtual_to(target_ms) {
+                        continue;
+                    }
+                    // BA-NP-06: sleep in bounded 50 ms chunks until `target_ms` (or a timer
+                    // becomes due), without burning `max_turns` or calling spurious `rt.tick()`.
+                    loop {
+                        let now_inst = Instant::now();
+                        if wall_deadline.is_some_and(|d| now_inst >= d) {
+                            drain(out);
+                            out.push("trap OXS-E0428 host_failure".into());
+                            return Ok(false);
+                        }
+                        let cur_ms = caps.timer_ctrl.now_ms();
+                        if cur_ms >= target_ms || caps.timer_ctrl.has_due() {
+                            break;
+                        }
+                        let wait_ms = target_ms.saturating_sub(cur_ms).min(50);
+                        let mut dur = Duration::from_millis(wait_ms);
+                        if let Some(d) = wall_deadline {
+                            dur = dur.min(d.saturating_duration_since(now_inst));
+                        }
+                        if dur.is_zero() {
+                            break;
+                        }
+                        std::thread::sleep(dur);
+                    }
+                }
+            }
+        }
+    };
+    let wall_deadline = (script.timeout_ms > 0).then(|| Instant::now() + Duration::from_millis(script.timeout_ms));
     let mut rt = match host.instantiate(wasm, Grants::all()) {
         Ok(rt) => rt,
         Err(e) => {
@@ -231,6 +375,9 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
     if script.report_fuel {
         out.push(format!("fuel init {}", rt.last_fuel_used()));
     }
+    if !pump_after_turn(&mut rt, &mut out, wall_deadline)? {
+        return Ok(out);
+    }
     for c in &script.calls {
         let args: Vec<Value> = c.args.iter().map(to_value).collect();
         match rt.call_export(&c.name, &args) {
@@ -243,6 +390,9 @@ pub fn run_reference(wasm: &[u8], script: &Script) -> Result<Vec<String>, String
                 }
                 if script.report_fuel {
                     out.push(format!("fuel {} {}", c.name, rt.last_fuel_used()));
+                }
+                if !pump_after_turn(&mut rt, &mut out, wall_deadline)? {
+                    return Ok(out);
                 }
             }
             Err(e @ Error::Trap(_)) => {
@@ -355,6 +505,12 @@ pub fn run_native(exe: &Path, script: &Script) -> Result<NativeRun, String> {
     }
     if script.deinit {
         cmd.arg("--deinit");
+    }
+    if script.virtual_clock {
+        cmd.arg("--virtual-clock");
+    }
+    if let Some(mt) = script.max_pump_turns {
+        cmd.args(["--max-pump-turns", &mt.to_string()]);
     }
     let deadline = (timeout_ms > 0).then(|| std::time::Duration::from_millis(timeout_ms + PARENT_DEADLINE_MARGIN_MS));
     let (stdout, stderr, code, signal) = output_until(&mut cmd, deadline).map_err(|e| format!("{}: {e}", exe.display()))?;

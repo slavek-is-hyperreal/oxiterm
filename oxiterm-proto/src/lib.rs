@@ -14,6 +14,7 @@ pub mod style;
 pub mod input;
 pub mod pathsafe;
 pub mod riv;
+pub mod stream;
 
 pub use dom::{Node, NodeId, NodeTag, NodeAttributes};
 pub use style::{

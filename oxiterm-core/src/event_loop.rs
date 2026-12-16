@@ -11,7 +11,7 @@ use std::sync::Arc;
 use tracing::{info, warn};
 
 use crate::loop_io::{EventPush, EventSource, LoopHandles, LoopHost, WaitResult};
-use crate::session_state::{MediaClip, MediaRenderInfo, SessionState};
+use crate::session_state::{MediaClip, MediaRenderInfo, SessionState, StreamRenderInfo};
 use oxiterm_proto::dom::NodeId;
 use oxiterm_proto::input::InputEvent;
 use oxiterm_renderer::document::THTMLDocument;
@@ -194,6 +194,7 @@ fn collect_active_media(
     state_guard: &crate::state::StateManager,
     password_keys: &std::collections::HashSet<String>,
     strict_motion: bool,
+    skip_video: bool,
 ) -> Vec<MediaRenderInfo> {
     use oxiterm_proto::style::Position;
     use oxiterm_renderer::layout::types::to_cells;
@@ -210,7 +211,9 @@ fn collect_active_media(
     let mut stack = vec![doc.root];
     while let Some(node_id) = stack.pop() {
         let Some(node) = doc.arena.get(node_id) else { continue };
-        if node.tag == oxiterm_proto::dom::NodeTag::Img || node.tag == oxiterm_proto::dom::NodeTag::Video {
+        if node.tag == oxiterm_proto::dom::NodeTag::Img
+            || (!skip_video && node.tag == oxiterm_proto::dom::NodeTag::Video)
+        {
             if let Some(layout_rect) = layout.nodes.get(&node_id) {
             let is_fixed = node.style.position == Position::Fixed
                 && !(static_draggable && node.attrs.draggable.unwrap_or(false));
@@ -330,6 +333,121 @@ fn collect_active_media(
         }
     }
     active
+}
+
+/// Collects visible `<video>` nodes with their content rectangle (fractional in GUI mode,
+/// whole-cell in TUI mode) and optional scroll/viewport clip for Stream Media Packet output.
+fn collect_active_streams(
+    doc: &THTMLDocument,
+    layout: &oxiterm_renderer::layout::types::LayoutResult,
+    dims: crate::session_state::PtyDimensions,
+    viewport_h: u16,
+    scroll_offset: f32,
+    static_draggable: bool,
+    mode: oxiterm_proto::style::RenderMode,
+) -> Vec<StreamRenderInfo> {
+    use oxiterm_proto::style::{Position, RenderMode};
+    use oxiterm_renderer::layout::types::to_cells;
+
+    let (offset_x, offset_y) = layout.get_centering_offset(doc, dims.cols, dims.rows);
+    let start_x = i32::from(offset_x);
+    // GUI keeps the fractional scroll (U.Text sub-cell scroll); TUI scrolls whole cells
+    let scroll_offset = if scroll_offset.is_finite() { scroll_offset.max(0.0) } else { 0.0 };
+    let start_y = i32::from(offset_y) - scroll_offset.round().clamp(0.0, f32::from(u16::MAX)) as i32;
+    let start_y_gui = f32::from(offset_y) - scroll_offset;
+
+    let mut streams = Vec::new();
+    let mut stack = vec![doc.root];
+    while let Some(node_id) = stack.pop() {
+        let Some(node) = doc.arena.get(node_id) else { continue };
+        if node.tag == oxiterm_proto::dom::NodeTag::Video {
+            if let Some(layout_rect) = layout.nodes.get(&node_id) {
+                let is_fixed = node.style.position == Position::Fixed
+                    && !(static_draggable && node.attrs.draggable.unwrap_or(false));
+                let (origin_x, origin_y, origin_y_gui) = if is_fixed {
+                    (i32::from(offset_x), i32::from(offset_y), f32::from(offset_y))
+                } else {
+                    (start_x, start_y, start_y_gui)
+                };
+                let (abs_x, abs_y, rw, rh) = match mode {
+                    RenderMode::Tui => (
+                        (origin_x + layout_rect.x.round().clamp(-1.0e6, 1.0e6) as i32) as f32,
+                        (origin_y + layout_rect.y.round().clamp(-1.0e6, 1.0e6) as i32) as f32,
+                        f32::from(to_cells(layout_rect.width)),
+                        f32::from(to_cells(layout_rect.height)),
+                    ),
+                    RenderMode::Gui => (
+                        origin_x as f32 + layout_rect.x,
+                        origin_y_gui + layout_rect.y,
+                        layout_rect.width.max(0.0),
+                        layout_rect.height.max(0.0),
+                    ),
+                };
+                let has_border = node.style.border.is_some();
+                let (cx, cy, cw, ch) = if has_border {
+                    (abs_x + 1.0, abs_y + 1.0, (rw - 2.0).max(0.0), (rh - 2.0).max(0.0))
+                } else {
+                    (abs_x, abs_y, rw, rh)
+                };
+                if cw > 0.0 && ch > 0.0 {
+                    if let Some(src) = node.attrs.src.as_ref().filter(|s| s.as_str() != oxiterm_proto::dom::CANVAS_SRC) {
+                        let mut clip_x0 = 0.0f32;
+                        let mut clip_y0 = 0.0f32;
+                        let mut clip_x1 = f32::from(dims.cols);
+                        let mut clip_y1 = f32::from(viewport_h);
+                        if let Some(c) = layout.clips.get(&node_id) {
+                            let (kx0, ky0, kw, kh) = match mode {
+                                RenderMode::Tui => (
+                                    (origin_x as f32 + c.x).round(),
+                                    (origin_y as f32 + c.y).round(),
+                                    c.width.round().max(0.0),
+                                    c.height.round().max(0.0),
+                                ),
+                                RenderMode::Gui => (
+                                    origin_x as f32 + c.x,
+                                    origin_y_gui + c.y,
+                                    c.width.max(0.0),
+                                    c.height.max(0.0),
+                                ),
+                            };
+                            clip_x0 = clip_x0.max(kx0);
+                            clip_y0 = clip_y0.max(ky0);
+                            clip_x1 = clip_x1.min(kx0 + kw);
+                            clip_y1 = clip_y1.min(ky0 + kh);
+                        }
+                        if cx.max(clip_x0) < (cx + cw).min(clip_x1)
+                            && cy.max(clip_y0) < (cy + ch).min(clip_y1)
+                        {
+                            let full_screen = clip_x0 <= 0.0
+                                && clip_y0 <= 0.0
+                                && clip_x1 >= f32::from(dims.cols)
+                                && clip_y1 >= f32::from(dims.rows);
+                            let clip = (!full_screen).then_some((
+                                clip_x0,
+                                clip_y0,
+                                (clip_x1 - clip_x0).max(0.0),
+                                (clip_y1 - clip_y0).max(0.0),
+                            ));
+                            streams.push(StreamRenderInfo {
+                                node_id: node_id.0,
+                                path: src.clone(),
+                                x: cx,
+                                y: cy,
+                                width: cw,
+                                height: ch,
+                                clip,
+                                alt: node.attrs.alt.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        for &child in &node.children {
+            stack.push(child);
+        }
+    }
+    streams
 }
 
 /// Where a state patch came from; selects the transport policy in `EventLoop::apply_app_patch`.
@@ -2785,6 +2903,7 @@ impl EventLoop {
             let rive_base_dir = self.source_path.as_ref().and_then(|p| p.parent());
             let rive_app_base = self.session.app_base_dir.read().clone();
             let strict_motion = self.session.strict_motion.load(std::sync::atomic::Ordering::SeqCst);
+            let skip_video = self.session.stream_video_pipe.load(std::sync::atomic::Ordering::SeqCst);
             let active = collect_active_media(
                 &self.doc,
                 &layout,
@@ -2798,8 +2917,19 @@ impl EventLoop {
                 &state_guard,
                 &self.password_keys,
                 strict_motion,
+                skip_video,
             );
             *self.session.active_media.write() = active;
+            let streams = collect_active_streams(
+                &self.doc,
+                &layout,
+                dims,
+                viewport_h,
+                self.scroll_offset,
+                !archaic_level.allows_mouse(),
+                self.layout_engine.mode(),
+            );
+            *self.session.active_streams.write() = streams;
         }
 
         if let Some(ref mut bridge) = self.dbus_bridge {
@@ -2822,6 +2952,7 @@ impl EventLoop {
         profile.is_web = self.session.is_web_client.load(std::sync::atomic::Ordering::SeqCst);
         profile.playback_scope = self.session.id as u64;
         profile.rive_overlay = self.session.display_list_client.load(std::sync::atomic::Ordering::SeqCst);
+        profile.stream_video_fallback = self.session.stream_video_fallback.load(std::sync::atomic::Ordering::SeqCst);
         let base_dir = self.source_path.as_ref().and_then(|p| p.parent());
         let app_base_dir = self.session.app_base_dir.read().clone();
         self.buffer.back.clear();
@@ -7390,5 +7521,63 @@ mod tests {
         let r_scroll = oxiterm_renderer::layout::types::Rect { x: 2.0, y: 1.4, width: 6.0, height: 1.0 };
         assert_eq!(focus_ring_row(&r_scroll) - 0.6_f32.round() as i32, 0);
         assert_eq!(focus_ring_row_scrolled(&r_scroll, 0, 0.6), 1);
+    }
+
+    /// REL08-01 (release BAD ACTOR 0.0.8): a page taller than 65,535 rows. Before U.Text the
+    /// layout capped `total_height` at `u16::MAX`; with the f32 extent the painted rows follow the
+    /// full scroll while the cell hit test (`cell_event_to_layout`) and the media overlays still
+    /// clamp the scroll to `u16::MAX`, so a click lands on another row than the one painted.
+    #[test]
+    fn rel08_01_page_taller_than_u16_max_keeps_paint_hit_and_media_on_one_scroll() {
+        // 80,005 rows (above the cap) and 65,405 rows (just under it: the click at the very end works).
+        for second in [40000u32, 25400] {
+            let src = format!(r#"<box style="width: 80; flex-direction: column;">
+                <box style="height: 40000; flex-shrink: 0;"><text>tall</text></box>
+                <box style="height: {second}; flex-shrink: 0;"><text>taller</text></box>
+                <img src="bell.json" style="width: 16; height: 4;" />
+                <button event-htmx="set:hit=bottom">Bottom</button>
+            </box>"#);
+            let session = test_session();
+            *session.dims.write() = PtyDimensions { cols: 80, rows: 24 };
+            session.display_list_client.store(true, std::sync::atomic::Ordering::SeqCst);
+            *session.app_base_dir.write() = Some(std::path::PathBuf::new());
+            let doc = oxiterm_renderer::parser::THTMLParser::parse(&src).unwrap();
+            let mut el = new_el(&session, Arc::new(crate::events::EventBus::new()), doc);
+            el.render_frame();
+            el.scroll_offset = 1.0e9; // End of the page: render_frame clamps to max_scroll.
+            el.render_frame();
+            let layout = el.layout_engine.last_layout.clone().unwrap();
+            let btn = el.doc.arena.iter().find(|(_, n)| n.attrs.event_htmx.as_deref() == Some("set:hit=bottom")).unwrap().0;
+            let r = layout.nodes[&btn];
+            let scroll = el.scroll_offset;
+            // Where the painted button is on screen (TUI: whole cells).
+            let screen_row = (r.y - scroll.round()).round();
+            // The scroll extent stays within what the cell hit test and the media overlays address.
+            assert!(el.total_height <= f32::from(u16::MAX), "total_height {}", el.total_height);
+            if second == 25400 {
+                assert!((0.0..23.0).contains(&screen_row), "the end of a page under the cap is reachable: row {screen_row}");
+                assert_eq!(session.active_media.read().len(), 1, "the image above the button is on screen");
+            }
+            if (0.0..23.0).contains(&screen_row) {
+                el.handle_mouse_event(oxiterm_proto::input::MouseInput {
+                    col: (r.x as u16) + 2,
+                    row: screen_row as u16 + 1,
+                    button: oxiterm_proto::input::MouseButton::Left,
+                    action: oxiterm_proto::input::MouseAction::Press,
+                    modifiers: Default::default(),
+                });
+                assert_eq!(
+                    el.session.state.read().get("hit"),
+                    Some(&crate::state::StateValue::Str("bottom".to_string())),
+                    "a click on the painted button must hit it (scroll {scroll}, button y {})", r.y
+                );
+            }
+            // Media overlays use the same scroll as the paint.
+            for m in session.active_media.read().iter() {
+                let img = el.doc.arena.iter().find(|(_, n)| n.attrs.src.as_deref() == Some("bell.json")).unwrap().0;
+                let want = (layout.nodes[&img].y.round() - scroll.round()) as i16;
+                assert_eq!(m.y, want, "media overlay row must match the painted row");
+            }
+        }
     }
 }

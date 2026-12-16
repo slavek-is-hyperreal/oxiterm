@@ -48,11 +48,13 @@ fn workload_sizes(w: &workloads::Workload) -> Vec<i32> {
 
 pub fn corpus(only: &[String]) -> Vec<Entry> {
     let mut out = Vec::new();
-    for w in workloads::WORKLOADS {
+    // Async workloads are left out: they are not part of the D-48 fit series and the native calibration has no scheduler pump.
+    for w in workloads::WORKLOADS.iter().filter(|w| !w.asynch()) {
         let class = match w.origin {
             Origin::Awfy => "awfy",
             Origin::Own => "own",
             Origin::Lib => "lib",
+            Origin::Async => unreachable!("async workloads are not calibrated"),
         };
         out.push(Entry { id: w.id.into(), class: class.into(), sizes: workload_sizes(w), kernel: false });
     }
@@ -304,7 +306,7 @@ mod tests {
     #[test]
     fn corpus_has_every_workload_and_every_kernel_with_increasing_sizes() {
         let c = corpus(&[]);
-        assert_eq!(c.len(), workloads::WORKLOADS.len() + KERNELS.len());
+        assert_eq!(c.len(), workloads::WORKLOADS.iter().filter(|w| !w.asynch()).count() + KERNELS.len());
         for e in &c {
             assert!(!e.sizes.is_empty() && e.sizes.windows(2).all(|p| p[0] < p[1]), "{}: {:?}", e.id, e.sizes);
         }

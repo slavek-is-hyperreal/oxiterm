@@ -1,0 +1,8 @@
+// BAD ACTOR (memory): @limits(memory: 8) = 128 pages, just above ESP32-S3's 8 MB PSRAM
+// largest contiguous free block (~126 pages); must reject cleanly with OXS-E0432 on board.
+import { Log } from "host:log";
+
+@limits(memory: 8)
+export function main(log: Log): void {
+  log.write(2, "ran on pc");
+}

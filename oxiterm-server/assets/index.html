@@ -566,6 +566,229 @@
             }
         }
         let activeMedia = [];
+        const activeStreams = new Map(); // streamId -> { streamId, target, codec, rect, clip, lastSeq, decoding, pending }
+
+        // ── Stream Media Packet (SMP, 0x40..0x44) helpers ──────────────────────
+        const MAX_STREAM_PACKET_BYTES = 4 * 1024 * 1024;
+        const MAX_STREAM_PARAMS = 32;
+        const MAX_STREAM_RECT_COORD = 1e5;
+        const MAX_ACTIVE_STREAMS = 8;
+        const STREAM_UTF8_DEC = new TextDecoder('utf-8', { fatal: true });
+        const STREAM_NAME_RE = /^[a-z0-9/._+-]+$/;
+        function decodeUtf8Strict(sub) {
+            try { return STREAM_UTF8_DEC.decode(sub); } catch { return null; }
+        }
+        function isValidStreamName(s) {
+            return typeof s === 'string' && s.length > 0 && s.length <= 255 && STREAM_NAME_RE.test(s);
+        }
+        function encodeStreamCaps() {
+            const kind = new TextEncoder().encode('video');
+            const codec = new TextEncoder().encode('image/jpeg');
+            const buf = new ArrayBuffer(1 + 2 + 1 + (1 + kind.length + 4 + 4 + 2 + 4 + 1 + 1 + codec.length));
+            const u8 = new Uint8Array(buf);
+            const dv = new DataView(buf);
+            let o = 0;
+            u8[o++] = 0x40;
+            dv.setUint16(o, 8, true); o += 2; // max_streams
+            u8[o++] = 1; // entries
+            u8[o++] = kind.length; u8.set(kind, o); o += kind.length;
+            dv.setUint32(o, 1920, true); o += 4;
+            dv.setUint32(o, 1080, true); o += 4;
+            dv.setUint16(o, 30, true); o += 2;
+            dv.setUint32(o, 2 * 1024 * 1024, true); o += 4;
+            u8[o++] = 1; // codecs
+            u8[o++] = codec.length; u8.set(codec, o);
+            return u8;
+        }
+        function encodeStreamCtrlRequestKey(streamId) {
+            const buf = new Uint8Array(7);
+            const dv = new DataView(buf.buffer);
+            buf[0] = 0x43;
+            dv.setUint32(1, streamId >>> 0, true);
+            buf[5] = 2; // RequestKey
+            buf[6] = 0; // 0 TLVs
+            return buf;
+        }
+        function readStreamRect(dv, o) {
+            const x = dv.getFloat32(o, true), y = dv.getFloat32(o + 4, true);
+            const w = dv.getFloat32(o + 8, true), h = dv.getFloat32(o + 12, true);
+            if (![x, y, w, h].every(Number.isFinite) || w < 0 || h < 0) return null;
+            if (Math.abs(x) > MAX_STREAM_RECT_COORD || Math.abs(y) > MAX_STREAM_RECT_COORD
+                || w > MAX_STREAM_RECT_COORD || h > MAX_STREAM_RECT_COORD) return null;
+            return { x, y, w, h };
+        }
+        function parseStreamTlv(bytes, dv, o, count) {
+            if (count > MAX_STREAM_PARAMS) return null;
+            const out = { width: 0, height: 0, fps: 0, sampleRate: 0, label: null, rect: null, clip: null,
+                          hasWidth: false, hasHeight: false, hasFps: false, hasSampleRate: false, hasCredits: false, hasReject: false, hasSeek: false };
+            let seen = 0;
+            for (let i = 0; i < count; i++) {
+                if (o + 3 > bytes.length) return null;
+                const tag = bytes[o++];
+                const len = dv.getUint16(o, true); o += 2;
+                if (o + len > bytes.length) return null;
+                if (tag >= 1 && tag <= 11) {
+                    const bit = 1 << tag;
+                    if (seen & bit) return null;
+                    seen |= bit;
+                }
+                if (tag === 1) {
+                    if (len !== 4) return null;
+                    out.width = dv.getUint32(o, true); out.hasWidth = true;
+                } else if (tag === 2) {
+                    if (len !== 4) return null;
+                    out.height = dv.getUint32(o, true); out.hasHeight = true;
+                } else if (tag === 3) {
+                    if (len !== 2) return null;
+                    out.fps = dv.getUint16(o, true); out.hasFps = true;
+                } else if (tag === 4) {
+                    if (len !== 4) return null;
+                    out.sampleRate = dv.getUint32(o, true); out.hasSampleRate = true;
+                } else if (tag === 6) {
+                    if (len > 255) return null;
+                    const s = decodeUtf8Strict(bytes.subarray(o, o + len));
+                    if (s === null) return null;
+                    out.label = s;
+                } else if (tag === 7) {
+                    if (len !== 16) return null;
+                    const r = readStreamRect(dv, o);
+                    if (!r) return null;
+                    out.clip = r;
+                } else if (tag === 8) {
+                    if (len !== 16) return null;
+                    const r = readStreamRect(dv, o);
+                    if (!r) return null;
+                    out.rect = r;
+                } else if (tag === 9) {
+                    if (len !== 4) return null;
+                    out.hasCredits = true;
+                } else if (tag === 10) {
+                    if (len !== 1) return null;
+                    out.hasReject = true;
+                } else if (tag === 11) {
+                    if (len !== 8) return null;
+                    out.hasSeek = true;
+                }
+                o += len;
+            }
+            return o === bytes.length ? out : null;
+        }
+        function parseStreamPacket(bytes) {
+            if (!bytes || bytes.length < 5 || bytes.length > MAX_STREAM_PACKET_BYTES) return null;
+            const op = bytes[0];
+            const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+            if (op === 0x41) {
+                let o = 1;
+                const streamId = dv.getUint32(o, true); o += 4;
+                if (streamId === 0 || o >= bytes.length) return null;
+                const kLen = bytes[o++]; if (o + kLen > bytes.length) return null;
+                const kind = decodeUtf8Strict(bytes.subarray(o, o + kLen)); o += kLen;
+                if (!isValidStreamName(kind) || o >= bytes.length) return null;
+                const cLen = bytes[o++]; if (o + cLen + 22 > bytes.length) return null;
+                const codec = decodeUtf8Strict(bytes.subarray(o, o + cLen)); o += cLen;
+                if (!isValidStreamName(codec)) return null;
+                const target = dv.getUint32(o, true); o += 4;
+                const rect = readStreamRect(dv, o); o += 16;
+                if (!rect) return null;
+                const flags = bytes[o++];
+                if ((flags & ~0x07) !== 0) return null;
+                const nParams = bytes[o++];
+                const params = parseStreamTlv(bytes, dv, o, nParams);
+                if (!params) return null;
+                if ((params.hasWidth && params.width === 0) || (params.hasHeight && params.height === 0) || (params.hasFps && params.fps === 0) || (params.hasSampleRate && params.sampleRate === 0)) return null;
+                return { op, streamId, kind, codec, target, rect, flags, params };
+            }
+            if (op === 0x42) {
+                if (bytes.length < 22) return null;
+                const streamId = dv.getUint32(1, true);
+                if (streamId === 0) return null;
+                const seq = dv.getUint32(5, true);
+                const flags = bytes[17];
+                if ((flags & ~0x0f) !== 0) return null;
+                const isFrag = (flags & 0x04) !== 0;
+                const isEnd = (flags & 0x02) !== 0;
+                if (!isFrag && !isEnd) return null;
+                const len = dv.getUint32(18, true);
+                if (isFrag && len === 0) return null;
+                if (22 + len !== bytes.length) return null;
+                return { op, streamId, seq, flags, payload: bytes.subarray(22) };
+            }
+            if (op === 0x43) {
+                if (bytes.length < 7) return null;
+                const streamId = dv.getUint32(1, true);
+                if (streamId === 0) return null;
+                const ctrlOp = bytes[5];
+                if (ctrlOp < 1 || ctrlOp > 8) return null;
+                const nParams = bytes[6];
+                const params = parseStreamTlv(bytes, dv, 7, nParams);
+                if (!params) return null;
+                if (ctrlOp === 1 && !params.hasCredits) return null;
+                if (ctrlOp === 6 && !params.hasReject) return null;
+                if (ctrlOp === 7 && !params.hasSeek) return null;
+                if (ctrlOp === 8 && !params.rect) return null;
+                return { op, streamId, ctrlOp, params };
+            }
+            if (op === 0x44) {
+                if (bytes.length < 7) return null;
+                const streamId = dv.getUint32(1, true);
+                if (streamId === 0) return null;
+                const reason = bytes[5];
+                if (reason > 6) return null;
+                const tLen = bytes[6];
+                if (7 + tLen !== bytes.length) return null;
+                const text = decodeUtf8Strict(bytes.subarray(7));
+                if (text === null) return null;
+                return { op, streamId, reason, text };
+            }
+            return null;
+        }
+        function resetAllStreams() {
+            for (const entry of activeStreams.values()) {
+                entry.pending = null;
+            }
+            activeStreams.clear();
+            if (term && typeof term.clear_streams === 'function') term.clear_streams();
+        }
+        function scheduleStreamDecode(entry, payloadBytes, sock) {
+            if (entry.decoding) {
+                entry.pending = payloadBytes.slice();
+                return;
+            }
+            entry.decoding = true;
+            const blob = new Blob([payloadBytes], { type: entry.codec || 'image/jpeg' });
+            createImageBitmap(blob).then((bmp) => {
+                if (sock !== currentSocket || activeStreams.get(entry.streamId) !== entry) {
+                    if (typeof bmp.close === 'function') bmp.close();
+                    return;
+                }
+                if (term && typeof term.set_stream_frame === 'function') {
+                    try {
+                        term.set_stream_frame(entry.streamId, bmp);
+                    } catch (e) {
+                        if (typeof bmp.close === 'function') bmp.close();
+                        throw e;
+                    }
+                    if (guiMode) {
+                        dlChain = dlChain
+                            .then(() => { if (sock === currentSocket && typeof term.repaint_streams === 'function') term.repaint_streams(); })
+                            .catch((e) => console.warn('stream repaint failed', e));
+                    } else if (typeof term.repaint_streams === 'function') {
+                        term.repaint_streams();
+                    }
+                } else if (typeof bmp.close === 'function') {
+                    bmp.close();
+                }
+            }).catch(() => {}).finally(() => {
+                entry.decoding = false;
+                if (entry.pending && sock === currentSocket && activeStreams.get(entry.streamId) === entry) {
+                    const next = entry.pending;
+                    entry.pending = null;
+                    scheduleStreamDecode(entry, next, sock);
+                } else {
+                    entry.pending = null;
+                }
+            });
+        }
 
         let reconnectDelay = 500;
         let reconnectPending = false; // 2.5/R3: single-scheduler guard
@@ -1103,6 +1326,31 @@
                 : {};
         }
 
+        // Ids of the faces registered with the page so far. The painter synthesises bold/italic for
+        // every face that is not in this set, so a styled face that is still downloading (or failed)
+        // keeps the synthetic look until it arrives; then the canvas is repainted with the real face.
+        function noteFaceLoaded(id) {
+            const set = (globalThis.oxiLoadedFaces = globalThis.oxiLoadedFaces || new Set());
+            set.add(id);
+            if (typeof term !== 'undefined' && term && typeof term.set_loaded_faces === 'function') {
+                term.set_loaded_faces([...set].join(','));
+                if (typeof term.repaint_streams === 'function') term.repaint_streams();
+            }
+        }
+
+        // The two faces the cell and the shaper are measured with; every other listed face is optional.
+        function isBaseFace(f) { return f.id === 'oxi-mono' || f.id === 'oxi-sans'; }
+        function loadOptionalFaces(faces, source) {
+            for (const f of faces.filter((x) => !isBaseFace(x))) {
+                try {
+                    const face = new FontFace(f.id, source(f), fontFaceDescriptor(f.id));
+                    face.load().then(() => { document.fonts.add(face); noteFaceLoaded(f.id); },
+                        (e) => console.warn('OxiUI: optional face unavailable:', f.id, e));
+                } catch (e) {
+                    console.warn('OxiUI: optional face unavailable:', f.id, e);
+                }
+            }
+        }
         async function loadGuiFonts() {
             try {
                 const res = await fetch('/oxiui/fonts.json');
@@ -1111,13 +1359,17 @@
                 if (!(m.cell_w_px > 0 && m.cell_h_px > 0 && m.font_size_px > 0 && Array.isArray(m.faces))) {
                     throw new Error('fonts.json: bad metrics');
                 }
-                await Promise.all(m.faces.map(async (f) => {
-                    // Mono glyphs are painted one char at a time and must not ligate. The sans faces
-                    // are painted as the server shaped them (clusters such as "ffi" are one glyph
-                    // there), so they keep their ligatures.
+                // The styled faces (U.Text: bold, italic, ...) are optional: they load in the background
+                // and a failure costs only the synthetic bold/italic, never the server cell (REL08-04).
+                loadOptionalFaces(m.faces, (f) => `url(${f.url_path})`);
+                await Promise.all(m.faces.filter(isBaseFace).map(async (f) => {
+                    // Mono glyphs are painted one char at a time and must not ligate. The sans face is painted
+                    // as the server shaped it (clusters such as "ffi" are one glyph there), so it keeps
+                    // its ligatures.
                     const face = new FontFace(f.id, `url(${f.url_path})`, fontFaceDescriptor(f.id));
                     await face.load();
                     document.fonts.add(face);
+                    noteFaceLoaded(f.id);
                 }));
                 return m;
             } catch (e) {
@@ -1148,10 +1400,12 @@
                 if (!(m.cell_w_px > 0 && m.cell_h_px > 0 && m.font_size_px > 0 && Array.isArray(m.faces))) {
                     throw new Error('bad embedded font metrics');
                 }
-                await Promise.all(m.faces.map(async (f) => {
+                loadOptionalFaces(m.faces, (f) => oxi.local_font_bytes(f.id));
+                await Promise.all(m.faces.filter(isBaseFace).map(async (f) => {
                     const face = new FontFace(f.id, oxi.local_font_bytes(f.id), fontFaceDescriptor(f.id));
                     await face.load();
                     document.fonts.add(face);
+                    noteFaceLoaded(f.id);
                 }));
                 return m;
             } catch (e) {
@@ -1322,8 +1576,8 @@
                 // 0x10 dims. Any failure falls back to measuring the browser monospace.
                 const gf = localMode ? await loadLocalFonts() : guiMode ? await loadGuiFonts() : null;
                 term = new WebTerminal(canvas, gf ? `${gf.font_size_px}px "oxi-mono"` : "16px monospace", 20.0);
-                if (gf && typeof term.set_loaded_faces === 'function') {
-                    term.set_loaded_faces(gf.faces.map((f) => f.id).join(','));
+                if (gf && typeof term.set_loaded_faces === 'function' && globalThis.oxiLoadedFaces) {
+                    term.set_loaded_faces([...globalThis.oxiLoadedFaces].join(','));
                 }
                 [charWidth, charHeight] = term.get_char_dimensions();
                 if (gf) { charWidth = gf.cell_w_px; charHeight = gf.cell_h_px; }
@@ -1373,6 +1627,7 @@
                 // that first frame arrives wiped the overlays (a race that hid media about half the time).
                 clearMediaLayer(false);
                 resetMediaCache();
+                resetAllStreams();
                 setUiState('CONNECTED', 'Connected');
                 canvas.focus();
 
@@ -1386,6 +1641,9 @@
                 // list and no cell frame is painted first.
                 if (guiMode) ws.send(new Uint8Array([0x12, 0x0b]));  // bit 0 display list, bit 1 wire v3, bit 3 text commit (0x04)
                 else ws.send(new Uint8Array([0x12, 0x0c]));          // bit 2 0x38 text fields, bit 3 text commit (0x04)
+                // Announce the video codec only when the loaded WASM bundle can paint streams; an older
+                // bundle then gets the server-drawn text fallback instead of an empty slot.
+                if (term && typeof term.open_stream === 'function') ws.send(encodeStreamCaps());
 
                 // Send initial resize (0x10) to complete the handshake
                 resizeTerminal(true);
@@ -1422,6 +1680,7 @@
                 // OR if no current socket exists (failed connect attempt while reconnecting).
                 if (ws === currentSocket) {
                     currentSocket = null;
+                    resetAllStreams();
                     onClose();
                 } else if (currentSocket === null) {
                     // Failed attempt during reconnect backoff — no current socket exists.
@@ -1474,6 +1733,7 @@
 
             // ── 0xFF termination (reason byte) ────────────────────────────────
             if (bytes[0] === 0xFF) {
+                resetAllStreams();
                 const reason = bytes.length >= 2 ? bytes[1] : 0; // missing byte → 0 (backward compat)
                 if (reason === 0) {
                     // Takeover: terminal state
@@ -1516,6 +1776,82 @@
             if (bytes[0] === 0x34) {
                 const msg = new TextDecoder().decode(bytes.subarray(1));
                 showTransientNotice(msg);
+                return;
+            }
+
+            // ── 0x41..0x44 Stream Media Packets (O-26 / U.Stream) ──────────────
+            if (bytes[0] >= 0x41 && bytes[0] <= 0x44) {
+                const pkt = parseStreamPacket(bytes);
+                if (!pkt) return;
+                if (pkt.op === 0x41) {
+                    if (pkt.kind !== 'video' || pkt.codec !== 'image/jpeg') return;
+                    if (!(term && typeof term.open_stream === 'function')) return;
+                    const prev = activeStreams.get(pkt.streamId);
+                    if (prev) {
+                        prev.pending = null;
+                    } else if (activeStreams.size >= MAX_ACTIVE_STREAMS) {
+                        return;
+                    }
+                    const entry = {
+                        streamId: pkt.streamId,
+                        target: pkt.target,
+                        codec: pkt.codec,
+                        rect: pkt.rect,
+                        clip: pkt.params.clip || null,
+                        lastSeq: null,
+                        lastKeyReqMs: 0,
+                        decoding: false,
+                        pending: null,
+                    };
+                    activeStreams.set(pkt.streamId, entry);
+                    term.open_stream(pkt.streamId, pkt.target, pkt.rect.x, pkt.rect.y, pkt.rect.w, pkt.rect.h);
+                    if (entry.clip && typeof term.set_stream_clip === 'function') {
+                        term.set_stream_clip(pkt.streamId, true, entry.clip.x, entry.clip.y, entry.clip.w, entry.clip.h);
+                    }
+                } else if (pkt.op === 0x42) {
+                    const entry = activeStreams.get(pkt.streamId);
+                    if (!entry) return;
+                    // Part 1 JPEG stream expects complete single-packet units (END_OF_UNIT, no FRAGMENT).
+                    if ((pkt.flags & 0x04) !== 0 || (pkt.flags & 0x02) === 0) return;
+                    if (entry.lastSeq !== null) {
+                        const diff = (pkt.seq - entry.lastSeq) | 0;
+                        if (diff <= 0) return;
+                        if (diff > 1 && currentSocket && currentSocket.readyState === WebSocket.OPEN) {
+                            const nowMs = Date.now();
+                            if (nowMs - entry.lastKeyReqMs >= 250) {
+                                entry.lastKeyReqMs = nowMs;
+                                currentSocket.send(encodeStreamCtrlRequestKey(pkt.streamId));
+                            }
+                        }
+                    }
+                    entry.lastSeq = pkt.seq;
+                    scheduleStreamDecode(entry, pkt.payload, currentSocket);
+                } else if (pkt.op === 0x43) {
+                    const entry = activeStreams.get(pkt.streamId);
+                    if (!entry) return;
+                    if (pkt.ctrlOp === 8) {
+                        if (pkt.params.rect) {
+                            entry.rect = pkt.params.rect;
+                            if (term && typeof term.update_stream_rect === 'function') {
+                                term.update_stream_rect(pkt.streamId, entry.rect.x, entry.rect.y, entry.rect.w, entry.rect.h);
+                            }
+                        }
+                        entry.clip = pkt.params.clip || null;
+                        if (term && typeof term.set_stream_clip === 'function') {
+                            if (entry.clip) term.set_stream_clip(pkt.streamId, true, entry.clip.x, entry.clip.y, entry.clip.w, entry.clip.h);
+                            else term.set_stream_clip(pkt.streamId, false, 0, 0, 0, 0);
+                        }
+                        if (term && typeof term.repaint_streams === 'function') term.repaint_streams();
+                    }
+                } else if (pkt.op === 0x44) {
+                    const prev = activeStreams.get(pkt.streamId);
+                    if (prev) prev.pending = null;
+                    activeStreams.delete(pkt.streamId);
+                    if (term && typeof term.close_stream === 'function') {
+                        term.close_stream(pkt.streamId);
+                        if (typeof term.repaint_streams === 'function') term.repaint_streams();
+                    }
+                }
                 return;
             }
 

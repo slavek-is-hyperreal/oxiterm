@@ -352,6 +352,10 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
         let t = times.clone();
         let steady = median_f(&mut t[1..].to_vec());
         for e in [Engine::Wasmi, Engine::WasmiNoFuel, Engine::Wasmtime] {
+            if let Some(why) = w.skip_reason(e.id()) {
+                emit(json!({ "kind": "skip", "benchmark": w.id, "engine": e.id(), "reason": why }))?;
+                continue;
+            }
             emit(json!({ "kind": "artifact", "benchmark": w.id, "engine": e.id(), "artifact": "wasm", "artifact_bytes": wasm.len(), "compile_ms_first": times[0], "compile_ms_median": steady, "compile_note": "oxiscript compile_source in-process (check+lower+codegen+validate), first call and median of the rest" }))?;
         }
         let mut c_bin = None;
@@ -367,6 +371,10 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
             let mut wasm_fuel: Option<Vec<u8>> = None;
             for (k, e) in [Engine::W2c2, Engine::W2c2Fuel, Engine::W2c2Unchecked].into_iter().enumerate() {
                 if !engines.contains(&e) {
+                    continue;
+                }
+                if let Some(why) = w.skip_reason(e.id()) {
+                    emit(json!({ "kind": "skip", "benchmark": w.id, "engine": e.id(), "reason": why }))?;
                     continue;
                 }
                 let o = oxiscript_native::BuildOptions {
@@ -451,7 +459,7 @@ pub fn run(cfg: &Config) -> Result<usize, String> {
     let mut plan_cells: Vec<Value> = vec![];
     for (wi, (w, art)) in arts.iter().enumerate() {
         for (ei, e) in engines.iter().enumerate() {
-            if (*e == Engine::C && art.c_bin.is_none()) || (*e == Engine::Native && !w.has_rust) || (*e == Engine::W2c2 && art.w2c2_bin.is_none()) || (*e == Engine::W2c2Unchecked && art.w2c2_unchecked_bin.is_none()) {
+            if w.skip_reason(e.id()).is_some() || (*e == Engine::C && art.c_bin.is_none()) || (*e == Engine::Native && !w.has_rust) || (*e == Engine::W2c2 && art.w2c2_bin.is_none()) || (*e == Engine::W2c2Unchecked && art.w2c2_unchecked_bin.is_none()) {
                 continue;
             }
             let cell = if let Some((inv, it)) = cfg.fixed { (inv, it) } else {

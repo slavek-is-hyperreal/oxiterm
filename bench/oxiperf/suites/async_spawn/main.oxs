@@ -1,0 +1,56 @@
+// OxiPerf async_spawn (async group, own): the scheduler under many tasks at once. One scope per round; the round's
+// task tree is complete and binary, 8 levels below the root: 511 tasks, all alive at the same time (a parent holds
+// its two children until they finish), and every leaf yields once (a scope + spawn + await) so that the scheduler has
+// to run them in turns. The checksum uses sums and counts only (commutative), never the order of completion. The
+// scheduler holds at most 1024 tasks per instance, hence 511 per round and `n` rounds one after the other.
+
+let total: u32 = 0u32;
+
+class Acc {
+  count: i32 = 0;
+}
+
+// `depth` is always 0: the recursive await keeps this a real async function (an `async` body without `await` is OXS-W0800).
+async function nop(depth: i32): void {
+  if (depth > 0) {
+    await nop(depth - 1);
+  }
+}
+
+async function pause(): void {
+  await scope(async (s: Scope): void => {
+    const t = s.spawn(nop(0));
+    await t;
+  });
+}
+
+async function node(s: Scope, a: Acc, depth: i32, id: u32): u32 {
+  a.count = a.count + 1;
+  if (depth === 0) {
+    await pause();
+    return id *% 2654435761u32;
+  }
+  const t1 = s.spawn(node(s, a, depth - 1, id *% 2u32));
+  const t2 = s.spawn(node(s, a, depth - 1, (id *% 2u32) +% 1u32));
+  const l = await t1;
+  const r = await t2;
+  return l +% r +% id;
+}
+
+@host export async function run(n: i32): void {
+  const a = new Acc();
+  let h: u32 = 0u32;
+  for (let i = 0; i < n; i++) {
+    const r = await scope(async (s: Scope): u32 => {
+      return await node(s, a, 8, 1u32 +% (i as u32));
+    });
+    h = (h *% 31u32) +% r;
+  }
+  total = h +% (a.count as u32);
+}
+
+@host export function result(): u32 {
+  return total;
+}
+
+export function main(): void {}

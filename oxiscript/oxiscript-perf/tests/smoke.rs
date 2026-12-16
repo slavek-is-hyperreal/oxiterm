@@ -42,6 +42,27 @@ fn tiny_workload_on_wasmi_runs_end_to_end_within_ten_seconds() {
 }
 
 #[test]
+fn async_workload_agrees_across_wasmi_rust_and_node_and_records_the_skip() {
+    let dir = std::env::temp_dir().join(format!("oxiperf-smoke-async-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let o = oxiperf(&["run", "--quick", "--workloads", "async_cancel", "--engines", "oxiscript-wasmi,oxiscript-wasmi-nofuel,rust-native,js-node,oxiscript-wasmtime", "--iters", "3", "--out", dir.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let summary: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(summary["digests_ok"], true, "checksums must agree");
+    let rows = summary["rows"].as_array().unwrap();
+    let wasmi = rows.iter().find(|r| r["engine"] == "oxiscript-wasmi").expect("wasmi row");
+    assert!(wasmi["fuel"].as_u64().unwrap() > 0, "fuel counts run plus every scheduler turn");
+    for e in ["oxiscript-wasmi-nofuel", "rust-native"] {
+        let r = rows.iter().find(|r| r["engine"] == e).unwrap_or_else(|| panic!("{e} row"));
+        assert_eq!(wasmi["checksum"], r["checksum"], "{e}");
+    }
+    let raw = std::fs::read_to_string(dir.join("raw.jsonl")).unwrap();
+    assert!(raw.lines().any(|l| l.contains("\"kind\":\"skip\"") && l.contains("oxiscript-wasmtime")), "the engine without a scheduler pump is recorded as skipped");
+    assert!(!rows.iter().any(|r| r["engine"] == "oxiscript-wasmtime"), "no numbers for it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn unknown_engine_and_missing_args_fail_cleanly() {
     let o = oxiperf(&["exec", "--engine", "nope", "--workload", "sort"]);
     assert_eq!(o.status.code(), Some(2));
@@ -58,5 +79,28 @@ fn manifest_records_w2c2_fuel_modes_and_report_renders_native_metering_table() {
     let engines = manifest["engines"].as_array().unwrap();
     assert!(engines.iter().any(|e| e["id"] == "oxiscript-w2c2"), "missing oxiscript-w2c2 in manifest engines: {engines:?}");
     assert!(engines.iter().any(|e| e["id"] == "oxiscript-w2c2-fuel"), "missing oxiscript-w2c2-fuel in manifest engines: {engines:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn async_workload_runs_on_the_unmetered_native_engines_when_the_toolchain_exists() {
+    if let Err(e) = oxiscript_native::Toolchain::discover() {
+        assert!(std::env::var("OXI_REQUIRE_W2C2").is_err(), "OXI_REQUIRE_W2C2 is set but the toolchain is missing: {e}");
+        eprintln!("SKIPPED (not evidence): w2c2 toolchain unavailable: {e}");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("oxiperf-smoke-async-native-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let o = oxiperf(&["run", "--quick", "--workloads", "async_chain", "--engines", "oxiscript-wasmi,rust-native,oxiscript-w2c2,oxiscript-w2c2-unchecked,oxiscript-w2c2-fuel", "--iters", "3", "--out", dir.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let summary: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(summary["digests_ok"], true, "checksums must agree");
+    let rows = summary["rows"].as_array().unwrap();
+    let wasmi = rows.iter().find(|r| r["engine"] == "oxiscript-wasmi").expect("wasmi row");
+    for e in ["oxiscript-w2c2", "oxiscript-w2c2-unchecked"] {
+        let r = rows.iter().find(|r| r["engine"] == e).unwrap_or_else(|| panic!("{e} row"));
+        assert_eq!(wasmi["checksum"], r["checksum"], "{e}");
+    }
+    assert!(!rows.iter().any(|r| r["engine"] == "oxiscript-w2c2-fuel"), "the fuel build is skipped for async");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -338,21 +338,18 @@ fn text_item(
 
             let words = line.split_whitespace();
             for word in words {
-                let word_w = word
-                    .chars()
-                    .map(|c| UnicodeWidthCache::get().width(c) as u16)
-                    .sum::<u16>();
+                let word_w = UnicodeWidthCache::get().str_width(word);
 
                 if !line_has_words {
                     current_line = word.to_string();
                     current_line_width = word_w;
                     line_has_words = true;
                 } else {
-                    let space_w = 1;
-                    if current_line_width + space_w + word_w <= inner_w {
+                    let joined = u32::from(current_line_width) + 1 + u32::from(word_w);
+                    if joined <= u32::from(inner_w) {
                         current_line.push(' ');
                         current_line.push_str(word);
-                        current_line_width += space_w + word_w;
+                        current_line_width = joined as u16; // <= the u16 width, checked above
                     } else {
                         result.push(current_line);
                         current_line = word.to_string();
@@ -372,17 +369,20 @@ fn text_item(
     };
 
     let mut glyphs = Vec::new();
-    let mut cy = 0;
+    // Positions in u32: a line wider than 65,535 columns or a text of more lines must not wrap a
+    // u16 back into the box and paint its tail over its head (REL08-02).
+    let (inner_w32, inner_h32) = (u32::from(inner_w), u32::from(inner_h));
+    let mut cy: u32 = 0;
     for line in lines_to_draw {
-        let mut cx = 0;
+        let mut cx: u32 = 0;
         for ch in line.chars() {
-            let char_w = UnicodeWidthCache::get().width(ch) as u16;
+            let char_w = u32::from(UnicodeWidthCache::get().width(ch));
             if char_w > 0 {
-                if char_w > 1 && cx + char_w > inner_w && char_w <= inner_w {
+                if char_w > 1 && cx + char_w > inner_w32 && char_w <= inner_w32 {
                     cx = 0;
                     cy += 1;
                 }
-                if cx < inner_w && cy < inner_h {
+                if cx < inner_w32 && cy < inner_h32 {
                     glyphs.push(Glyph { x: cx as f32, y: cy as f32, ch, advance: char_w as f32 });
                 }
                 cx += char_w;

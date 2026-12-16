@@ -62,7 +62,7 @@ if [ "${1:-}" = "--owner-release" ]; then
 fi
 [ $# -eq 0 ] || { echo "usage: $0 [--check | --owner-release \"<reason>\"]" >&2; exit 2; }
 
-TAG=$(git tag -l 'oxiscript-v*' --sort=-v:refname | head -n1)
+TAG=$(git tag -l 'oxiscript-v*' --sort=-creatordate | head -n1)
 if [ -z "$TAG" ]; then
   echo "0.0.1"
   echo "initial release (no oxiscript-v* tag yet): tag message must contain carry=0" >&2

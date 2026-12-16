@@ -67,3 +67,10 @@ path = "fuzz_targets/thtml_parse.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "stream_wire"
+path = "fuzz_targets/stream_wire.rs"
+test = false
+doc = false
+bench = false

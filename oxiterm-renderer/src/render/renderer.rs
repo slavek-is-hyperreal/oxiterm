@@ -562,6 +562,39 @@ impl Renderer {
         }
     }
 
+    fn draw_stream_fallback(
+        abs_x: i32,
+        abs_y: i32,
+        width: u16,
+        height: u16,
+        label: &str,
+        buffer: &mut CellBuffer,
+    ) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        let clean: String = label
+            .chars()
+            .map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' })
+            .take(usize::from(width))
+            .collect();
+        let len = clean.chars().count() as i32;
+        let start_x = abs_x + ((i32::from(width) - len) / 2).max(0);
+        let start_y = abs_y + i32::from(height) / 2;
+        for (i, ch) in clean.chars().enumerate() {
+            Self::safe_set(
+                buffer,
+                start_x + i as i32,
+                start_y,
+                Cell {
+                    ch,
+                    fg: oxiterm_proto::style::AnsiColor::Color256(245),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
     fn render_img(
         node: &oxiterm_proto::dom::Node,
         abs_x: i32,
@@ -910,6 +943,16 @@ impl Renderer {
             }
 
             if profile.is_web {
+                if profile.stream_video_fallback {
+                    let fallback = node
+                        .attrs
+                        .alt
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("stream unsupported: video");
+                    Self::draw_stream_fallback(abs_x, abs_y, width, height, fallback, buffer);
+                }
                 return;
             }
 

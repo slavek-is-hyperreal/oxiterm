@@ -43,6 +43,14 @@ export class WebTerminal {
      */
     clear(cols: number, rows: number): void;
     /**
+     * Closes all active streams (e.g. on WebSocket reconnect).
+     */
+    clear_streams(): void;
+    /**
+     * Closes a stream and releases its `ImageBitmap` immediately.
+     */
+    close_stream(stream_id: number): void;
+    /**
      * Renders incoming binary ANSI commands directly to the 2D canvas context.
      */
     draw_commands(bytes: Uint8Array | number[]): void;
@@ -62,12 +70,33 @@ export class WebTerminal {
      */
     constructor(canvas: HTMLCanvasElement, font: string, line_height: number);
     /**
+     * Registers or replaces an open stream slot targeting `target_node` at `(x, y, w, h)` cells.
+     */
+    open_stream(stream_id: number, target_node: number, x: number, y: number, w: number, h: number): void;
+    /**
+     * Repaints the active GUI display list (including streams in exact z-order), or paints
+     * active stream rects onto the cell canvas when in cell mode.
+     */
+    repaint_streams(): void;
+    /**
      * Updates the CSS-pixel cell dimensions used for coordinate mapping.
      *
      * Called after a backing-resize to inform WASM of the new cell size
      * (which may differ from the initial measurement when DPR changes).
      */
     set_char_dimensions(w: number, h: number): void;
+    /**
+     * Updates or clears a stream's clip rectangle in logical cell units.
+     */
+    set_stream_clip(stream_id: number, has_clip: boolean, cx: number, cy: number, cw: number, ch: number): void;
+    /**
+     * Stores the latest decoded `ImageBitmap` for `stream_id`, closing any previous bitmap.
+     */
+    set_stream_frame(stream_id: number, bitmap: ImageBitmap): void;
+    /**
+     * Updates a stream node's rectangle in logical cell units.
+     */
+    update_stream_rect(stream_id: number, x: number, y: number, w: number, h: number): void;
 }
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -80,11 +109,18 @@ export interface InitOutput {
     readonly playground_render: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly webterminal_apply_dpr_scale: (a: number, b: number) => void;
     readonly webterminal_clear: (a: number, b: number, c: number) => void;
+    readonly webterminal_clear_streams: (a: number) => void;
+    readonly webterminal_close_stream: (a: number, b: number) => void;
     readonly webterminal_draw_commands: (a: number, b: number, c: number) => [number, number];
     readonly webterminal_draw_display_list: (a: number, b: number, c: number) => [number, number];
     readonly webterminal_get_char_dimensions: (a: number) => [number, number];
     readonly webterminal_new: (a: any, b: number, c: number, d: number) => [number, number, number];
+    readonly webterminal_open_stream: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly webterminal_repaint_streams: (a: number) => void;
     readonly webterminal_set_char_dimensions: (a: number, b: number, c: number) => void;
+    readonly webterminal_set_stream_clip: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly webterminal_set_stream_frame: (a: number, b: number, c: any) => void;
+    readonly webterminal_update_stream_rect: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;

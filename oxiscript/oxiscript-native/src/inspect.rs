@@ -26,8 +26,12 @@ pub struct ModuleInfo {
     pub exports_depth: bool,
     pub exports_unlimited: bool,
     pub exports_memory: bool,
+    pub exports_scratch_ptr: bool,
+    pub exports_scratch_cap: bool,
     /// Initial size of the (single) memory in pages.
     pub initial_pages: u32,
+    /// Sum of initial table element counts (used by `--target micro` pre-flight heap sizing).
+    pub initial_table_elements: u64,
 }
 
 fn conv(t: wasmparser::ValType) -> Result<WasmTy, String> {
@@ -52,8 +56,17 @@ pub fn inspect(wasm: &[u8]) -> Result<ModuleInfo, String> {
     let mut func_types: Vec<u32> = Vec::new(); // all functions, imports first
     let mut imports_raw: Vec<(String, String, u32)> = Vec::new();
     let mut exports_raw: Vec<(String, u32)> = Vec::new();
-    let (mut exports_trap_kind, mut exports_budget, mut exports_depth, mut exports_unlimited, mut exports_memory) = (false, false, false, false, false);
+    let (
+        mut exports_trap_kind,
+        mut exports_budget,
+        mut exports_depth,
+        mut exports_unlimited,
+        mut exports_memory,
+        mut exports_scratch_ptr,
+        mut exports_scratch_cap,
+    ) = (false, false, false, false, false, false, false);
     let mut initial_pages = 0u32;
+    let mut initial_table_elements = 0u64;
     let mut memories = 0u32;
     for payload in Parser::new(0).parse_all(wasm) {
         match payload.map_err(|e| e.to_string())? {
@@ -114,6 +127,7 @@ pub fn inspect(wasm: &[u8]) -> Result<ModuleInfo, String> {
                     if t.ty.initial > u64::from(oxiscript_runtime::Limits::default().max_table_elements) {
                         return Err(format!("OXS-E0409: a table of {} elements is above the limit of {}", t.ty.initial, oxiscript_runtime::Limits::default().max_table_elements));
                     }
+                    initial_table_elements = initial_table_elements.saturating_add(t.ty.initial);
                 }
             }
             Payload::ExportSection(r) => {
@@ -125,6 +139,8 @@ pub fn inspect(wasm: &[u8]) -> Result<ModuleInfo, String> {
                         ExternalKind::Global if e.name == oxiscript_abi::exports::BUDGET => exports_budget = true,
                         ExternalKind::Global if e.name == oxiscript_abi::exports::DEPTH => exports_depth = true,
                         ExternalKind::Global if e.name == oxiscript_abi::exports::UNLIMITED => exports_unlimited = true,
+                        ExternalKind::Global if e.name == oxiscript_abi::exports::SCRATCH_PTR => exports_scratch_ptr = true,
+                        ExternalKind::Global if e.name == oxiscript_abi::exports::SCRATCH_CAP => exports_scratch_cap = true,
                         ExternalKind::Memory if e.name == oxiscript_abi::exports::MEMORY => exports_memory = true,
                         _ => {}
                     }
@@ -152,16 +168,38 @@ pub fn inspect(wasm: &[u8]) -> Result<ModuleInfo, String> {
             exports.push((n, s));
         }
     }
-    Ok(ModuleInfo { manifest, imports, exports, exports_trap_kind, exports_budget, exports_depth, exports_unlimited, exports_memory, initial_pages })
+    Ok(ModuleInfo {
+        manifest,
+        imports,
+        exports,
+        exports_trap_kind,
+        exports_budget,
+        exports_depth,
+        exports_unlimited,
+        exports_memory,
+        exports_scratch_ptr,
+        exports_scratch_cap,
+        initial_pages,
+        initial_table_elements,
+    })
 }
 
 fn is_ident(s: &str) -> bool {
     !s.is_empty() && s.len() <= 96 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-/// Fail-closed: refuse everything the slice-1 host does not provide, with a message that says what.
+/// Fail-closed: refuse everything the native host does not provide, with a message that says what.
 /// `provided`: the interfaces the host library implements.
 pub fn check_supported(info: &ModuleInfo, provided: &[Interface]) -> Result<(), String> {
+    check_supported_for(info, provided, "the native host (host:log, host:state, host:timer)")
+}
+
+/// Fail-closed check for `--target micro`: refuses any host interface other than `host:log@1` and `host:state@1`.
+pub fn check_supported_micro(info: &ModuleInfo, provided: &[Interface]) -> Result<(), String> {
+    check_supported_for(info, provided, "`--target micro` (supported: host:log@1, host:state@1)")
+}
+
+fn check_supported_for(info: &ModuleInfo, provided: &[Interface], target_desc: &str) -> Result<(), String> {
     if !info.manifest.features.is_empty() {
         return Err(format!("manifest declares Wasm features ({}); the native path builds the device base only", info.manifest.features.iter().map(|f| f.name()).collect::<Vec<_>>().join(" ")));
     }
@@ -174,22 +212,24 @@ pub fn check_supported(info: &ModuleInfo, provided: &[Interface]) -> Result<(), 
     for n in &info.manifest.needs {
         let key = format!("{}@{}", n.module, n.version);
         if !provided.iter().any(|i| i.import_module() == key) {
-            let why = if n.module == "host:timer" {
-                "; timers and awaitable operations need the scheduler pump (`oxi_tick`), which `oxi-native` does not have yet"
+            // the native host has the scheduler pump; the micro target's C host does not (yet)
+            let why = if n.module == "host:timer" && target_desc.starts_with("`--target micro`") {
+                "; timers and awaitable operations need the scheduler pump (`oxi_tick`), which the micro target does not have yet"
             } else {
                 ""
             };
-            return Err(format!("needs `{key}`, which the native host does not provide (slice 1: host:log, host:state){why}"));
+            return Err(format!("needs `{key}`, which {target_desc} does not provide{why}"));
         }
     }
     for (m, n, sig) in &info.imports {
-        let itf = provided.iter().find(|i| i.import_module() == *m).ok_or_else(|| format!("import from `{m}`: the native host does not provide it"))?;
+        let itf = provided.iter().find(|i| i.import_module() == *m).ok_or_else(|| format!("import from `{m}`: {target_desc} does not provide it"))?;
         if !info.manifest.needs.iter().any(|x| format!("{}@{}", x.module, x.version) == *m) {
             return Err(format!("import from `{m}` is not in the manifest's needs"));
         }
         let f = itf.fns.iter().find(|f| f.name == *n).ok_or_else(|| format!("`{m}`.`{n}` is not a function of the interface"))?;
-        if f.params.iter().any(|p| matches!(p.ty, oxiscript_abi::idl::IdlTy::Callback(_))) {
-            return Err(format!("`{m}`.`{n}` takes a callback; callbacks need the pump (slice 2)"));
+        // the native host delivers callbacks through the scheduler pump; the micro target's C host has no pump yet
+        if target_desc.starts_with("`--target micro`") && f.params.iter().any(|p| matches!(p.ty, oxiscript_abi::idl::IdlTy::Callback(_))) {
+            return Err(format!("`{m}`.`{n}` takes a callback; {target_desc} has no scheduler pump for callbacks yet"));
         }
         let w = itf.wasm_imports().into_iter().find(|w| w.name == *n).expect("fn of the interface");
         if w.params != sig.params || w.results != sig.results {
@@ -199,8 +239,27 @@ pub fn check_supported(info: &ModuleInfo, provided: &[Interface]) -> Result<(), 
             return Err("odd import name".into());
         }
     }
-    if let Some((n, _)) = info.exports.iter().find(|(n, _)| !is_ident(n)) {
-        return Err(format!("export name `{}` is not a plain identifier", n.escape_debug()));
+    let expected_cbs: Vec<_> = info
+        .manifest
+        .needs
+        .iter()
+        .filter_map(|n| {
+            let key = format!("{}@{}", n.module, n.version);
+            provided.iter().find(|i| i.import_module() == key)
+        })
+        .flat_map(Interface::wasm_callback_exports)
+        .collect();
+    for (n, sig) in &info.exports {
+        if n.starts_with(oxiscript_abi::exports::CALLBACK_PREFIX) {
+            let Some(cb) = expected_cbs.iter().find(|c| c.name == *n) else {
+                return Err(format!("export `{}` is not a callback of a needed interface", n.escape_debug()));
+            };
+            if cb.params != sig.params || cb.results != sig.results {
+                return Err(format!("callback export `{}`: signature differs from IDL", n.escape_debug()));
+            }
+        } else if !is_ident(n) {
+            return Err(format!("export name `{}` is not a plain identifier", n.escape_debug()));
+        }
     }
     let init = info.exports.iter().find(|(n, _)| n == oxiscript_abi::exports::INIT).ok_or("no `oxi_init` export")?;
     if init.1.params.len() != info.manifest.needs.len() || init.1.params.iter().any(|t| *t != WasmTy::I32) || !init.1.results.is_empty() {

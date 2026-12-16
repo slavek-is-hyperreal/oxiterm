@@ -1,0 +1,7 @@
+// Memory request fitting PC default (16 MiB) but exceeding ESP32-S3 8 MB PSRAM (must reject OXS-E0432 on board).
+import { Log } from "host:log";
+
+@limits(memory: 16)
+export function main(log: Log): void {
+  log.write(2, "ran on pc");
+}

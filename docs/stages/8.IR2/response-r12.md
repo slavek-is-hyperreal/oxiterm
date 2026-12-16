@@ -1,0 +1,11 @@
+# 8.IR2 spec: response to review round 12
+
+Review: `neon/review-r12.md` (3 P1, 2 P2), against spec r12. Result: **5 accepted, 0 rejected**. The three P1s showed that my rewritten 5.3 described today's split inaccurately (the `Retain` in `store_home`, cancel releasing values that the park had already surrendered, the starter and pre-homed parameters in `async_fn.rs`, how the `defers` local would be identified). Following the lead's direction, the spec no longer describes the algorithm.
+
+| Id | Sev | Verdict | Change |
+|---|---|---|---|
+| R12-01..03 | P1 | Accepted | 5.3 is now: what the pass is (a port of `async_split.rs`, plus the parts of `async_fn.rs` it relies on, into an IR pass), its inputs, its outputs (the same frames, poll and cancel bodies as v1), the invariants the verifier can check, and a pointer to the code, which is normative. S6's gate: **identical printed IR** on every async program of the corpus (goldens such as `async_a3_twice.oxir` unchanged), byte-identical Wasm, and the existing leak and differential tests. To make an output-identical port possible, the pre-split form is now **today's intermediate form**: the `@__park` marker becomes an `await` terminator carrying the marker's operands and the `Site` data, and the `AsyncBody` data becomes the `#async_body` attribute (5.2). Explicit cancel paths, `cancelled`, `@f__body`/`async.new`, and verifying or optimising async bodies before the split are deferred with the async follow-up (5.6), together with PG-4. |
+| R12-04 | P2 | Accepted | SG-3, SG-6, 3.7 and Q-IR2-3/8 now exempt split-generated poll/cancel bodies from the Ownership verifier and say how they are checked instead (identity with v1, leak and differential tests). The verifier is a check, not an optimiser policy: the optimiser's decisions stay v1's throughout 8.IR2. |
+| R12-05 | P2 | Accepted | 14.1 shows the pre-split body as v1's with the `await` terminator and the `#async_body` attribute, and states that the split output is identical to v1's; 4.4 no longer lists the split as a slot client; section 0 items 3 and 4 updated; the A rules are reduced to A-1..A-4 (structure only), so the old A-8 and A-10 references are gone. PG-7 is now implied by the identity gate. |
+
+Spec status: r13.

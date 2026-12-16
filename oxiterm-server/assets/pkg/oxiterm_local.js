@@ -339,6 +339,19 @@ export class WebTerminal {
         wasm.webterminal_clear(this.__wbg_ptr, cols, rows);
     }
     /**
+     * Closes all active streams (e.g. on WebSocket reconnect).
+     */
+    clear_streams() {
+        wasm.webterminal_clear_streams(this.__wbg_ptr);
+    }
+    /**
+     * Closes a stream and releases its `ImageBitmap` immediately.
+     * @param {number} stream_id
+     */
+    close_stream(stream_id) {
+        wasm.webterminal_close_stream(this.__wbg_ptr, stream_id);
+    }
+    /**
      * Renders incoming binary ANSI commands directly to the 2D canvas context.
      * @param {Uint8Array | number[]} bytes
      */
@@ -394,6 +407,25 @@ export class WebTerminal {
         return this;
     }
     /**
+     * Registers or replaces an open stream slot targeting `target_node` at `(x, y, w, h)` cells.
+     * @param {number} stream_id
+     * @param {number} target_node
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     */
+    open_stream(stream_id, target_node, x, y, w, h) {
+        wasm.webterminal_open_stream(this.__wbg_ptr, stream_id, target_node, x, y, w, h);
+    }
+    /**
+     * Repaints the active GUI display list (including streams in exact z-order), or paints
+     * active stream rects onto the cell canvas when in cell mode.
+     */
+    repaint_streams() {
+        wasm.webterminal_repaint_streams(this.__wbg_ptr);
+    }
+    /**
      * Updates the CSS-pixel cell dimensions used for coordinate mapping.
      *
      * Called after a backing-resize to inform WASM of the new cell size
@@ -403,6 +435,37 @@ export class WebTerminal {
      */
     set_char_dimensions(w, h) {
         wasm.webterminal_set_char_dimensions(this.__wbg_ptr, w, h);
+    }
+    /**
+     * Updates or clears a stream's clip rectangle in logical cell units.
+     * @param {number} stream_id
+     * @param {boolean} has_clip
+     * @param {number} cx
+     * @param {number} cy
+     * @param {number} cw
+     * @param {number} ch
+     */
+    set_stream_clip(stream_id, has_clip, cx, cy, cw, ch) {
+        wasm.webterminal_set_stream_clip(this.__wbg_ptr, stream_id, has_clip, cx, cy, cw, ch);
+    }
+    /**
+     * Stores the latest decoded `ImageBitmap` for `stream_id`, closing any previous bitmap.
+     * @param {number} stream_id
+     * @param {ImageBitmap} bitmap
+     */
+    set_stream_frame(stream_id, bitmap) {
+        wasm.webterminal_set_stream_frame(this.__wbg_ptr, stream_id, bitmap);
+    }
+    /**
+     * Updates a stream node's rectangle in logical cell units.
+     * @param {number} stream_id
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     */
+    update_stream_rect(stream_id, x, y, w, h) {
+        wasm.webterminal_update_stream_rect(this.__wbg_ptr, stream_id, x, y, w, h);
     }
 }
 if (Symbol.dispose) WebTerminal.prototype[Symbol.dispose] = WebTerminal.prototype.free;
@@ -463,7 +526,13 @@ function __wbg_get_imports() {
         __wbg_closePath_e9e11e034c5d75a3: function(arg0) {
             arg0.closePath();
         },
-        __wbg_error_1df669d2cdfead48: function(arg0, arg1) {
+        __wbg_close_b4ebb04d70c95184: function(arg0) {
+            arg0.close();
+        },
+        __wbg_drawImage_2543f7ff238f9f80: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5) {
+            arg0.drawImage(arg1, arg2, arg3, arg4, arg5);
+        }, arguments); },
+        __wbg_error_012da604c81705d7: function(arg0, arg1) {
             console.error(getStringFromWasm0(arg0, arg1));
         },
         __wbg_fillRect_e1f0b9915220348b: function(arg0, arg1, arg2, arg3, arg4) {
@@ -486,6 +555,10 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
         }, arguments); },
+        __wbg_height_a587c99454238459: function(arg0) {
+            const ret = arg0.height;
+            return ret;
+        },
         __wbg_instanceof_CanvasRenderingContext2d_72a60be8aaadecab: function(arg0) {
             let result;
             try {
@@ -593,6 +666,10 @@ function __wbg_get_imports() {
             arg0.stroke();
         },
         __wbg_width_28f5533f1b3b5abc: function(arg0) {
+            const ret = arg0.width;
+            return ret;
+        },
+        __wbg_width_f84552448726a9a9: function(arg0) {
             const ret = arg0.width;
             return ret;
         },

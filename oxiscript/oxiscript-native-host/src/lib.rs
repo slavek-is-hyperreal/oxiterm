@@ -11,24 +11,25 @@
     clippy::too_many_lines,
     clippy::too_many_arguments
 )]
-//! Host side of OxiScript native executables (stage 8.2b, w2c2 path).
+//! Host side of OxiScript native executables (stage 8.2b / 8.4 native pump, w2c2 path).
 //!
 //! A module translated by w2c2 imports plain C functions. The generated C glue (see
 //! `oxiscript-native`) turns every import into one call of [`oxih_call`], which is the trampoline of
 //! `oxiscript-runtime/src/host.rs` (`make_import`) without the engine: the same checks in the same
 //! order (capability handle, canonical narrow integers, payload cap, reserved low memory, UTF-8,
 //! out-buffer protocol, status results), then the very same capability objects
-//! (`LogProvider`, `StateProvider`) are called. A trap is never raised from here: `oxih_call`
-//! returns 1 and the C side performs the `longjmp`, so no unwinding or `longjmp` crosses a Rust
-//! frame. Every `extern "C"` function catches panics.
+//! (`LogProvider`, `StateProvider`, `TimerProvider`) are called. A trap is never raised from here:
+//! `oxih_call` returns 1 and the C side performs the `longjmp`, so no unwinding or `longjmp` crosses a
+//! Rust frame. Every `extern "C"` function catches panics.
 //!
 //! This crate also owns the **transcript**, the text both sides of the differential test print
 //! (`log`, `ret`, `trap`, `deinit` lines), so the wasmi reference runner and the native executable
 //! cannot disagree on formatting.
 //!
-//! Not supported in slice 1 (the build refuses them): callbacks (`host:state.watch`), `oxi_tick`,
-//! `pump`, hot reload, driving the cycle collector between calls.
+//! Supports `host:log`, `host:state`, `host:timer`, capability callbacks (`cb:...`), `oxi_tick`,
+//! `oxi_release` draining on `deinit`, and the bounded async scheduler pump.
 
+use oxiscript_abi::exports::{self, HOST_PAYLOAD_MAX};
 use oxiscript_abi::idl::{
     self, IdlFn, IdlRet, IdlTy, Interface, STATUS_BUFFER_TOO_SMALL, STATUS_DENIED, STATUS_HOST_ERROR_BASE, STATUS_OK,
 };
@@ -39,15 +40,18 @@ use oxiscript_abi::trap::TrapKind;
 use oxiscript_abi::WasmTy;
 use oxiscript_runtime::caps::log::{sanitize, LogLimits, LogLine};
 use oxiscript_runtime::caps::state::{StateLimits, StateProvider, StateStore};
-use oxiscript_runtime::capability::InstanceCtx;
+use oxiscript_runtime::caps::timer::{TimerControl, TimerProvider, VirtualClock};
+use oxiscript_runtime::capability::{CallbackEvent, InstanceCtx};
 use oxiscript_runtime::{
     decide, Capability, CapabilityProvider, HandleTable, HkOp, HostError, Housekeeping, Limits, LimitsPolicy, PolicyMode, TrapCause, Value,
 };
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::ffi::{c_char, c_int, CStr};
 use std::io::Write;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 // ---------------------------------------------------------------- transcript (shared)
 
@@ -189,12 +193,15 @@ impl Capability for StreamLogCap {
     }
 }
 
-/// The capability setup both runners use: default log and state limits.
+/// The capability setup both runners use: default log, state, and timer limits.
 pub struct Caps {
     pub sink: Arc<StreamSink>,
     pub store: StateStore,
     pub log: Arc<StreamLogProvider>,
     pub state: Arc<StateProvider>,
+    pub timer: Arc<TimerProvider>,
+    pub timer_ctrl: TimerControl,
+    pub virtual_clock: Option<VirtualClock>,
 }
 
 impl Caps {
@@ -203,7 +210,19 @@ impl Caps {
         let store = StateStore::new(StateLimits::default());
         let log = Arc::new(StreamLogProvider::new(Arc::clone(&sink), LogLimits::default()));
         let state = Arc::new(StateProvider::new(store.clone()));
-        Caps { sink, store, log, state }
+        let timer = Arc::new(TimerProvider::real_clock());
+        let timer_ctrl = timer.control();
+        Caps { sink, store, log, state, timer, timer_ctrl, virtual_clock: None }
+    }
+
+    pub fn with_virtual_clock(clock: VirtualClock) -> Caps {
+        let sink = Arc::new(StreamSink::default());
+        let store = StateStore::new(StateLimits::default());
+        let log = Arc::new(StreamLogProvider::new(Arc::clone(&sink), LogLimits::default()));
+        let state = Arc::new(StateProvider::new(store.clone()));
+        let timer = Arc::new(TimerProvider::virtual_clock(clock.clone()));
+        let timer_ctrl = timer.control();
+        Caps { sink, store, log, state, timer, timer_ctrl, virtual_clock: Some(clock) }
     }
 }
 
@@ -225,6 +244,25 @@ struct Imp {
     fi: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingPumpOp {
+    Release,
+    Call,
+}
+
+struct PumpTurn {
+    t0: Instant,
+    spent: u64,
+    first: bool,
+    turn_release: bool,
+    rel_n: usize,
+    ev_n: usize,
+    delivered: usize,
+    released: usize,
+    in_flight: Option<PendingPumpOp>,
+}
+
+#[allow(clippy::struct_excessive_bools)]
 struct HostState {
     limits: Limits,
     caps: Vec<CapSlot>,
@@ -245,9 +283,39 @@ struct HostState {
     depth_ptr: *mut i32,
     unlimited_ptr: *mut i32,
     unlimited_active: bool,
+    pending_releases: VecDeque<u32>,
+    pending_events: VecDeque<(usize, CallbackEvent)>,
+    cb_exports: Option<Vec<String>>,
+    pump_turn: Option<PumpTurn>,
+    pump_cb_name: Option<std::ffi::CString>,
+    last_pump_did_work: bool,
+    timer_ctrl: TimerControl,
+    use_pump_wall: bool,
+    dropped_events: u64,
     // keeps the providers alive (the state store lives behind them)
     _providers: Vec<Arc<dyn CapabilityProvider>>,
 }
+
+/// C ABI value tag/bits pair matching `struct OxiArg` in `oxihost.h`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct OxiArg {
+    pub ty: u8,
+    pub bits: u64,
+}
+
+pub const OXI_I32: u8 = 0;
+pub const OXI_I64: u8 = 1;
+pub const OXI_F32: u8 = 2;
+pub const OXI_F64: u8 = 3;
+
+pub const OXI_PUMP_DONE: c_int = 0;
+pub const OXI_PUMP_RELEASE: c_int = 1;
+pub const OXI_PUMP_CALL: c_int = 2;
+
+pub const OXI_TURN_DONE: c_int = 0;
+pub const OXI_TURN_CONTINUE: c_int = 1;
+pub const OXI_TURN_SLEEP: c_int = 2;
 
 thread_local! {
     static ST: RefCell<Option<HostState>> = const { RefCell::new(None) };
@@ -272,9 +340,10 @@ fn cstr(p: *const c_char) -> Option<String> {
 /// Create the capability objects. `needs`: the manifest's `needs` as `host:name@N`, in order (the
 /// order of the `oxi_init` parameters). `imp_mod[k]`/`imp_name[k]`: the module's imports; their ids
 /// are written to `imp_ids[k]`. The capability handle of need `i` is written to `handles[i]`.
+/// When `virtual_clock != 0`, `host:timer@1` uses a deterministic [`VirtualClock`].
 /// Returns 0, or a non-zero code (the module needs something this host does not provide).
 #[no_mangle]
-pub unsafe extern "C" fn oxih_open(
+pub unsafe extern "C" fn oxih_open_clock(
     needs: *const *const c_char,
     n_needs: u32,
     imp_mod: *const *const c_char,
@@ -282,37 +351,47 @@ pub unsafe extern "C" fn oxih_open(
     n_imps: u32,
     handles: *mut u32,
     imp_ids: *mut u32,
+    virtual_clock: c_int,
 ) -> c_int {
     guard(100, || {
-        let caps = Caps::new();
-        let providers: Vec<Arc<dyn CapabilityProvider>> = vec![caps.log.clone(), caps.state.clone()];
-        let limits = Limits::default();
+        if (n_needs as usize) > MAX_NEEDS {
+            return 6;
+        }
+        if n_needs > 0 && (needs.is_null() || handles.is_null()) {
+            return 7;
+        }
+        if n_imps > 0 && (imp_mod.is_null() || imp_name.is_null() || imp_ids.is_null()) {
+            return 8;
+        }
+        let caps = if virtual_clock != 0 { Caps::with_virtual_clock(VirtualClock::new(0)) } else { Caps::new() };
+        let providers: Vec<Arc<dyn CapabilityProvider>> = vec![caps.log.clone(), caps.state.clone(), caps.timer.clone()];
+        let mut limits = Limits::default();
+        if virtual_clock != 0 {
+            limits.pump_wall_micros = 0;
+        }
         // Same seeding as `Instance::build` without host entropy: deterministic handle values.
         let seed: u64 = 0x5EED_5EED;
         let mut table: HandleTable<usize> = HandleTable::new(MAX_NEEDS, seed);
         let mut slots = Vec::new();
         let ctx = oxiscript_runtime::capability::InstanceCtx { namespace: "native".into(), seed };
         for i in 0..n_needs as usize {
-            // SAFETY: arrays of n_needs C strings from the glue.
+            // SAFETY: validated `needs` non-null and `n_needs <= MAX_NEEDS`.
             let Some(m) = cstr(unsafe { *needs.add(i) }) else { return 1 };
             let Some(p) = providers.iter().find(|p| p.interface().import_module() == m) else { return 2 };
-            let h = table.insert(i).expect("MAX_NEEDS entries fit");
+            let Some(h) = table.insert(i) else { return 6 };
             slots.push(CapSlot { itf: Arc::new(p.interface().clone()), imp: Some(p.instantiate(&ctx)) });
-            // SAFETY: `handles` has n_needs entries.
+            // SAFETY: validated `handles` non-null with `n_needs` entries.
             unsafe { *handles.add(i) = h };
         }
         let mut imps = Vec::new();
         for k in 0..n_imps as usize {
-            // SAFETY: arrays of n_imps C strings from the glue.
+            // SAFETY: validated `imp_mod`/`imp_name` non-null with `n_imps` entries.
             let (Some(m), Some(n)) = (cstr(unsafe { *imp_mod.add(k) }), cstr(unsafe { *imp_name.add(k) })) else { return 3 };
             let Some(ci) = slots.iter().position(|s| s.itf.import_module() == m) else { return 4 };
             let Some(fi) = slots[ci].itf.fns.iter().position(|f| f.name == n) else { return 5 };
-            let f = &slots[ci].itf.fns[fi];
-            if f.params.iter().any(|p| matches!(p.ty, IdlTy::Callback(_))) {
-                return 6; // callbacks need pump/events: not in slice 1
-            }
+            let _ = &slots[ci].itf.fns[fi];
             imps.push(Imp { ci, fi });
-            // SAFETY: `imp_ids` has n_imps entries.
+            // SAFETY: validated `imp_ids` non-null with `n_imps` entries.
             unsafe { *imp_ids.add(k) = k as u32 };
         }
         ST.with(|s| {
@@ -333,11 +412,34 @@ pub unsafe extern "C" fn oxih_open(
                 depth_ptr: std::ptr::null_mut(),
                 unlimited_ptr: std::ptr::null_mut(),
                 unlimited_active: false,
+                pending_releases: VecDeque::new(),
+                pending_events: VecDeque::new(),
+                cb_exports: None,
+                pump_turn: None,
+                pump_cb_name: None,
+                last_pump_did_work: false,
+                timer_ctrl: caps.timer_ctrl,
+                use_pump_wall: virtual_clock == 0,
+                dropped_events: 0,
                 _providers: providers,
             });
         });
         0
     })
+}
+
+/// Real-clock entrypoint kept for ABI parity with existing tests.
+#[no_mangle]
+pub unsafe extern "C" fn oxih_open(
+    needs: *const *const c_char,
+    n_needs: u32,
+    imp_mod: *const *const c_char,
+    imp_name: *const *const c_char,
+    n_imps: u32,
+    handles: *mut u32,
+    imp_ids: *mut u32,
+) -> c_int {
+    unsafe { oxih_open_clock(needs, n_needs, imp_mod, imp_name, n_imps, handles, imp_ids, 0) }
 }
 
 /// A new guest entry: per-turn budgets of the capabilities reset (as `Instance::invoke` does).
@@ -610,6 +712,7 @@ fn trampoline(st: &mut HostState, imp_id: u32, mem: &mut [u8], params: &[u64], r
             if len > max_payload {
                 return Err(host_fail(format!("{}: result of {len} bytes exceeds the payload limit", f.name)));
             }
+            charge(st, u64::from(len) / st.limits.bytes_per_fuel.max(1))?;
             if len > oc {
                 res[0] = u64::from(STATUS_BUFFER_TOO_SMALL as u32);
                 res[1] = u64::from(len);
@@ -636,7 +739,12 @@ fn trampoline(st: &mut HostState, imp_id: u32, mem: &mut [u8], params: &[u64], r
 pub unsafe extern "C" fn oxih_call(imp_id: u32, mem: *mut u8, mem_len: u64, args: *const u64, nargs: u32, res: *mut u64, nres: u32) -> c_int {
     guard(1, || {
         // SAFETY: the glue passes its own stack arrays and the live linear memory.
-        let mem_slice: &mut [u8] = if mem_len == 0 || mem.is_null() { &mut [] } else { unsafe { std::slice::from_raw_parts_mut(mem, mem_len as usize) } };
+        let mem_slice: &mut [u8] = if mem_len == 0 || mem.is_null() {
+            &mut []
+        } else {
+            let Ok(len) = usize::try_from(mem_len) else { return 1 };
+            unsafe { std::slice::from_raw_parts_mut(mem, len) }
+        };
         let params = if nargs == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, nargs as usize) } };
         let results = if nres == 0 { &mut [][..] } else { unsafe { std::slice::from_raw_parts_mut(res, nres as usize) } };
         let r = with_state(|st| match trampoline(st, imp_id, mem_slice, params, results) {
@@ -705,6 +813,8 @@ pub extern "C" fn oxih_t_trap(kind: i32, guest_raw: u32) {
             }
             // like `trap_info`: `oxi_trap_kind` is believed only after `unreachable`
             let raw = if cause == TrapCause::Unreachable { guest_raw } else { 0 };
+            st.pump_turn = None;
+            st.pump_cb_name = None;
             emit(st, format!("trap {}", describe_trap(&cause, raw)));
         });
     });
@@ -865,6 +975,29 @@ fn encode_hk_op(op: Option<HkOp>, out_arg: *mut i32, out_fuel: *mut u64) -> c_in
             OXI_HK_STEP
         }
     }
+}
+
+/// The limits the OxiPerf harness gives wasmi (`oxiscript-perf` `child::Wasmi::with_metering`): the large per-call fuel and
+/// `max_pages` of memory, everything else default. Native `bench` mode uses exactly these for the housekeeping policy
+/// (memory-pressure trigger, collector step cap), so both engines make the same collector decisions (D-63).
+#[must_use]
+pub fn bench_limits(max_pages: u32) -> Limits {
+    Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: max_pages, ..Limits::default() }
+}
+
+/// Bench mode: install [`bench_limits`] as the limits of the housekeeping policy (it never runs `oxih_resolve_limits`).
+#[no_mangle]
+pub extern "C" fn oxih_set_bench_limits(max_pages: u32) {
+    guard((), || {
+        with_state(|st| {
+            st.limits = bench_limits(max_pages);
+        });
+    });
+}
+
+/// The limits currently in force (for tests of this crate).
+pub fn current_limits() -> Option<Limits> {
+    with_state(|st| st.limits.clone())
 }
 
 /// Initialize per-instance housekeeping state (`BA-2b2-09`) with the pre-init memory page count.
@@ -1049,7 +1182,11 @@ pub unsafe extern "C" fn oxih_resolve_limits(
             }
         };
         if let Ok(dec) = decide(&policy, &base, req.as_ref(), has_timeout != 0) {
-            let eff = dec.effective;
+            let mut eff = dec.effective;
+            let disable_wall = with_state(|st| !st.use_pump_wall && !eff.unlimited_fuel && fuel_enabled != 0).unwrap_or(false);
+            if disable_wall {
+                eff.pump_wall_micros = 0;
+            }
             if !out_fuel.is_null() {
                 unsafe { *out_fuel = eff.fuel_per_call };
             }
@@ -1070,6 +1207,483 @@ pub unsafe extern "C" fn oxih_resolve_limits(
             with_state(|st| emit(st, "reject OXS-E0432".into()));
             1
         }
+    })
+}
+
+/// Record a host limit/scheduler error line (`error CODE`) in the transcript.
+#[no_mangle]
+pub unsafe extern "C" fn oxih_t_error(code: *const c_char) {
+    guard((), || {
+        let c = cstr(code).unwrap_or_default();
+        with_state(|st| emit(st, format!("error {c}")));
+    });
+}
+
+/// Register the module's exported `cb:...` callback names so `oxih_pump_begin` / `oxih_pump_step_rc`
+/// can drop events for non-existent exports before touching guest scratch memory or entering a turn.
+#[no_mangle]
+pub unsafe extern "C" fn oxih_set_cb_exports(names: *const *const c_char, n_cbs: u32) {
+    guard((), || {
+        let mut list = Vec::with_capacity(n_cbs as usize);
+        if n_cbs > 0 && !names.is_null() {
+            for i in 0..n_cbs as usize {
+                // SAFETY: `names` has `n_cbs` NUL-terminated C strings from `oxi_glue.c`.
+                if let Some(s) = cstr(unsafe { *names.add(i) }) {
+                    list.push(s);
+                }
+            }
+        }
+        with_state(|st| {
+            st.cb_exports = Some(list);
+        });
+    });
+}
+
+fn validate_scratch(mem: *mut u8, mem_len: u64, scratch_ptr: u32, scratch_cap: u32) -> bool {
+    if mem.is_null() || scratch_ptr < RESERVED_LOW_BYTES || !scratch_ptr.is_multiple_of(8) {
+        return false;
+    }
+    if scratch_cap < exports::SCRATCH_MIN_CAP {
+        return false;
+    }
+    let Some(end) = u64::from(scratch_ptr).checked_add(u64::from(scratch_cap)) else {
+        return false;
+    };
+    let max_wasm32 = 1u64 << 32;
+    let max_addr = mem_len.min(max_wasm32).min(usize::MAX as u64);
+    end <= max_addr
+}
+
+struct PreparedCb<'a> {
+    cname: std::ffi::CString,
+    args: Vec<OxiArg>,
+    payload: Option<&'a [u8]>,
+}
+
+/// Validate a callback event and prepare its C ABI arguments WITHOUT mutating guest memory.
+/// Returns [`PreparedCb`] only when every argument, scratch bound, and output buffer constraint
+/// is valid; the caller writes `payload` into guest scratch only after all checks succeed.
+fn prepare_cb_delivery<'a>(
+    itf: &Interface,
+    ev: &'a CallbackEvent,
+    cb_exports: Option<&[String]>,
+    mem: *mut u8,
+    mem_len: u64,
+    scratch_ptr: u32,
+    scratch_cap: u32,
+    out_args_non_null: bool,
+    max_args: u32,
+) -> Option<PreparedCb<'a>> {
+    if !out_args_non_null {
+        return None;
+    }
+    let cb = itf.callbacks.iter().find(|c| c.name == ev.callback)?;
+    let name = exports::callback_export_name(&itf.module, itf.version, &itf.name, &cb.name);
+    if let Some(exported) = cb_exports {
+        if !exported.iter().any(|e| e == &name) {
+            return None;
+        }
+    }
+    if ev.args.len() != cb.params.len() {
+        return None;
+    }
+    let cname = std::ffi::CString::new(name).ok()?;
+    let mut vals = Vec::with_capacity(1 + cb.params.len() + 1);
+    vals.push(OxiArg { ty: OXI_I32, bits: u64::from(ev.closure) });
+    let mut payload: Option<&'a [u8]> = None;
+    for (p, a) in cb.params.iter().zip(&ev.args) {
+        match (&p.ty, a) {
+            (IdlTy::Str, Value::Str(_)) | (IdlTy::Bytes, Value::Bytes(_)) if payload.is_none() => {
+                let bytes = match a {
+                    Value::Str(s) => s.as_bytes(),
+                    Value::Bytes(b) => b.as_slice(),
+                    _ => return None,
+                };
+                if bytes.len() > HOST_PAYLOAD_MAX as usize
+                    || bytes.len() > scratch_cap as usize
+                    || !validate_scratch(mem, mem_len, scratch_ptr, scratch_cap)
+                {
+                    return None;
+                }
+                vals.push(OxiArg { ty: OXI_I32, bits: u64::from(scratch_ptr) });
+                vals.push(OxiArg { ty: OXI_I32, bits: bytes.len() as u64 });
+                payload = Some(bytes);
+            }
+            (IdlTy::Prim(pr), Value::I32(x)) if matches!(pr.wasm(), WasmTy::I32) => {
+                vals.push(OxiArg { ty: OXI_I32, bits: u64::from(*x as u32) });
+            }
+            (IdlTy::Prim(pr), Value::I64(x)) if matches!(pr.wasm(), WasmTy::I64) => {
+                vals.push(OxiArg { ty: OXI_I64, bits: *x as u64 });
+            }
+            (IdlTy::Prim(pr), Value::F32(x)) if matches!(pr.wasm(), WasmTy::F32) => {
+                vals.push(OxiArg { ty: OXI_F32, bits: u64::from(x.to_bits()) });
+            }
+            (IdlTy::Prim(pr), Value::F64(x)) if matches!(pr.wasm(), WasmTy::F64) => {
+                vals.push(OxiArg { ty: OXI_F64, bits: x.to_bits() });
+            }
+            (IdlTy::Handle(_), Value::I32(x)) => {
+                vals.push(OxiArg { ty: OXI_I32, bits: u64::from(*x as u32) });
+            }
+            _ => return None,
+        }
+    }
+    if vals.len() > max_args as usize {
+        return None;
+    }
+    Some(PreparedCb { cname, args: vals, payload })
+}
+
+fn refill_queues(st: &mut HostState) {
+    let max_pending_releases = st.limits.max_pending_releases;
+    let max_events_per_pump = st.limits.max_events_per_pump;
+    let ncaps = st.caps.len();
+    for ci in 0..ncaps {
+        let room = max_pending_releases.saturating_sub(st.pending_releases.len());
+        if room == 0 {
+            break;
+        }
+        if let Some(imp) = st.caps[ci].imp.as_mut() {
+            st.pending_releases.extend(imp.take_releases(room));
+        }
+    }
+    for ci in 0..ncaps {
+        let room = max_events_per_pump.saturating_sub(st.pending_events.len());
+        if room == 0 {
+            break;
+        }
+        if let Some(imp) = st.caps[ci].imp.as_mut() {
+            let evs = imp.take_events(room);
+            st.pending_events.extend(evs.into_iter().take(room).map(|e| (ci, e)));
+        }
+    }
+}
+
+unsafe fn pump_advance(
+    st: &mut HostState,
+    mem: *mut u8,
+    mem_len: u64,
+    scratch_ptr: u32,
+    scratch_cap: u32,
+    out_ptr: *mut u32,
+    out_cb_name: *mut *const c_char,
+    out_args: *mut OxiArg,
+    max_args: u32,
+    out_nargs: *mut u32,
+) -> c_int {
+    let lim = st.limits.clone();
+    loop {
+        let Some(pt) = st.pump_turn.as_mut() else {
+            return OXI_PUMP_DONE;
+        };
+        if !pt.first {
+            if pt.spent >= lim.pump_fuel {
+                break;
+            }
+            if lim.pump_wall_micros > 0 && (pt.t0.elapsed().as_micros() as u64) >= lim.pump_wall_micros {
+                break;
+            }
+        }
+        let can_rel = pt.rel_n < lim.max_events_per_pump && !st.pending_releases.is_empty();
+        let can_ev = pt.ev_n < lim.max_events_per_pump && !st.pending_events.is_empty();
+        let do_release = match (can_rel, can_ev) {
+            (false, false) => break,
+            (true, false) => true,
+            (false, true) => false,
+            (true, true) => pt.turn_release,
+        };
+        pt.turn_release = !pt.turn_release;
+        pt.first = false;
+        if do_release {
+            let ptr = st.pending_releases.pop_front().expect("checked non-empty");
+            pt.rel_n += 1;
+            pt.in_flight = Some(PendingPumpOp::Release);
+            if !out_ptr.is_null() {
+                unsafe { *out_ptr = ptr };
+            }
+            return OXI_PUMP_RELEASE;
+        }
+        let (ci, ev) = st.pending_events.pop_front().expect("checked non-empty");
+        let valid = st
+            .caps
+            .get_mut(ci)
+            .and_then(|c| c.imp.as_mut())
+            .is_some_and(|imp| imp.is_event_valid(&ev));
+        if !valid {
+            continue;
+        }
+        st.pump_turn.as_mut().expect("active").ev_n += 1;
+        let itf = Arc::clone(&st.caps[ci].itf);
+        if let Some(PreparedCb { cname, args, payload }) = prepare_cb_delivery(
+            &itf,
+            &ev,
+            st.cb_exports.as_deref(),
+            mem,
+            mem_len,
+            scratch_ptr,
+            scratch_cap,
+            !out_args.is_null(),
+            max_args,
+        ) {
+            if let Some(bytes) = payload {
+                if !bytes.is_empty() {
+                    // SAFETY: `validate_scratch` verified `scratch_ptr..scratch_ptr+bytes.len()`
+                    // lies within `mem[0..mem_len]` and `mem` is non-null.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(bytes.as_ptr(), mem.add(scratch_ptr as usize), bytes.len());
+                    }
+                }
+            }
+            st.pump_turn.as_mut().expect("active").in_flight = Some(PendingPumpOp::Call);
+            if !out_nargs.is_null() {
+                unsafe { *out_nargs = args.len() as u32 };
+            }
+            for (idx, a) in args.iter().enumerate() {
+                unsafe { *out_args.add(idx) = *a };
+            }
+            st.pump_cb_name = Some(cname);
+            if !out_cb_name.is_null() {
+                let p = st.pump_cb_name.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
+                unsafe { *out_cb_name = p };
+            }
+            return OXI_PUMP_CALL;
+        }
+        st.dropped_events = st.dropped_events.saturating_add(1);
+    }
+    let pt = st.pump_turn.take().expect("active");
+    st.last_pump_did_work = pt.released > 0 || pt.delivered > 0;
+    st.pump_cb_name = None;
+    OXI_PUMP_DONE
+}
+
+/// Begin one scheduler `pump()` turn (same refill order and caps as `Runtime::pump`).
+#[no_mangle]
+pub unsafe extern "C" fn oxih_pump_begin(
+    mem: *mut u8,
+    mem_len: u64,
+    scratch_ptr: u32,
+    scratch_cap: u32,
+    out_ptr: *mut u32,
+    out_cb_name: *mut *const c_char,
+    out_args: *mut OxiArg,
+    max_args: u32,
+    out_nargs: *mut u32,
+) -> c_int {
+    guard(OXI_PUMP_DONE, || {
+        with_state(|st| {
+            refill_queues(st);
+            st.last_pump_did_work = false;
+            st.pump_turn = Some(PumpTurn {
+                t0: Instant::now(),
+                spent: 0,
+                first: true,
+                turn_release: true,
+                rel_n: 0,
+                ev_n: 0,
+                delivered: 0,
+                released: 0,
+                in_flight: None,
+            });
+            unsafe {
+                pump_advance(
+                    st,
+                    mem,
+                    mem_len,
+                    scratch_ptr,
+                    scratch_cap,
+                    out_ptr,
+                    out_cb_name,
+                    out_args,
+                    max_args,
+                    out_nargs,
+                )
+            }
+        })
+        .unwrap_or(OXI_PUMP_DONE)
+    })
+}
+
+/// Continue the active pump turn after executing the previous release or callback (`last_fuel_used`),
+/// with `last_rc == 0` when the guest entry ran and non-zero when the export was missing/mismatched.
+#[no_mangle]
+pub unsafe extern "C" fn oxih_pump_step_rc(
+    last_fuel_used: u64,
+    last_rc: c_int,
+    mem: *mut u8,
+    mem_len: u64,
+    scratch_ptr: u32,
+    scratch_cap: u32,
+    out_ptr: *mut u32,
+    out_cb_name: *mut *const c_char,
+    out_args: *mut OxiArg,
+    max_args: u32,
+    out_nargs: *mut u32,
+) -> c_int {
+    guard(OXI_PUMP_DONE, || {
+        with_state(|st| {
+            if let Some(pt) = st.pump_turn.as_mut() {
+                match pt.in_flight.take() {
+                    Some(PendingPumpOp::Release) => {
+                        if last_rc == 0 {
+                            pt.released += 1;
+                            pt.spent = pt.spent.saturating_add(last_fuel_used);
+                        }
+                    }
+                    Some(PendingPumpOp::Call) => {
+                        if last_rc == 0 {
+                            pt.delivered += 1;
+                            pt.spent = pt.spent.saturating_add(last_fuel_used);
+                        } else {
+                            st.dropped_events = st.dropped_events.saturating_add(1);
+                        }
+                    }
+                    None => {}
+                }
+            }
+            unsafe {
+                pump_advance(
+                    st,
+                    mem,
+                    mem_len,
+                    scratch_ptr,
+                    scratch_cap,
+                    out_ptr,
+                    out_cb_name,
+                    out_args,
+                    max_args,
+                    out_nargs,
+                )
+            }
+        })
+        .unwrap_or(OXI_PUMP_DONE)
+    })
+}
+
+/// Continue the active pump turn (ABI wrapper assuming `last_rc == 0`).
+#[no_mangle]
+pub unsafe extern "C" fn oxih_pump_step(
+    last_fuel_used: u64,
+    mem: *mut u8,
+    mem_len: u64,
+    scratch_ptr: u32,
+    scratch_cap: u32,
+    out_ptr: *mut u32,
+    out_cb_name: *mut *const c_char,
+    out_args: *mut OxiArg,
+    max_args: u32,
+    out_nargs: *mut u32,
+) -> c_int {
+    unsafe {
+        oxih_pump_step_rc(
+            last_fuel_used,
+            0,
+            mem,
+            mem_len,
+            scratch_ptr,
+            scratch_cap,
+            out_ptr,
+            out_cb_name,
+            out_args,
+            max_args,
+            out_nargs,
+        )
+    }
+}
+
+/// Number of callback events dropped by the native host so far (for tests).
+pub fn dropped_events() -> u64 {
+    with_state(|st| st.dropped_events).unwrap_or(0)
+}
+
+/// Whether the just-finished pump turn released at least one closure or delivered at least one callback.
+#[no_mangle]
+pub extern "C" fn oxih_pump_did_work() -> c_int {
+    guard(0, || with_state(|st| c_int::from(st.last_pump_did_work)).unwrap_or(0))
+}
+
+/// Yield the next closure pointer to pass to `oxi_release` during `Runtime::deinit`, or 0 when empty.
+#[no_mangle]
+pub unsafe extern "C" fn oxih_deinit_next_release(out_ptr: *mut u32) -> c_int {
+    guard(0, || {
+        with_state(|st| {
+            loop {
+                if let Some(ptr) = st.pending_releases.pop_front() {
+                    if !out_ptr.is_null() {
+                        unsafe { *out_ptr = ptr };
+                    }
+                    return 1;
+                }
+                let mut drained = false;
+                for c in &mut st.caps {
+                    if let Some(imp) = c.imp.as_mut() {
+                        let rel = imp.take_releases(usize::MAX);
+                        if !rel.is_empty() {
+                            drained = true;
+                            st.pending_releases.extend(rel);
+                        }
+                    }
+                }
+                if !drained {
+                    return 0;
+                }
+            }
+        })
+        .unwrap_or(0)
+    })
+}
+
+/// Current clock time in milliseconds for `oxi_tick(now_ms)`.
+#[no_mangle]
+pub extern "C" fn oxih_timer_now_ms() -> i64 {
+    guard(0, || {
+        with_state(|st| i64::try_from(st.timer_ctrl.now_ms()).unwrap_or(i64::MAX)).unwrap_or(0)
+    })
+}
+
+/// Decide the next scheduler turn action after `(pump, oxi_tick(now_ms) -> next_tick)`:
+/// `0` done (idle), `1` continue immediately (also advances `VirtualClock` when idle with future wakeup),
+/// `2` sleep up to `*out_wait_ms` milliseconds (chunked at 50 ms on real clock).
+#[no_mangle]
+pub unsafe extern "C" fn oxih_timer_after_turn(now_ms: i64, next_tick: i64, out_wait_ms: *mut u64) -> c_int {
+    guard(OXI_TURN_DONE, || {
+        with_state(|st| {
+            let now = u64::try_from(now_ms).unwrap_or(0);
+            let tick_ready_now = next_tick >= 0 && (next_tick as u64) <= now;
+            if st.last_pump_did_work
+                || !st.pending_releases.is_empty()
+                || !st.pending_events.is_empty()
+                || tick_ready_now
+                || st.timer_ctrl.has_due()
+            {
+                return OXI_TURN_CONTINUE;
+            }
+            // BA-NP-05: `oxi_tick` may have queued capability events (e.g. `host:state` watchers)
+            // or closure releases on a turn where `pump()` did 0 work. Refill before exiting or
+            // advancing the virtual clock so those events/releases run at the current timestamp.
+            refill_queues(st);
+            if !st.pending_releases.is_empty() || !st.pending_events.is_empty() {
+                return OXI_TURN_CONTINUE;
+            }
+            let timer_next = st.timer_ctrl.next_deadline_ms();
+            let tick_next = if next_tick >= 0 { Some(next_tick as u64) } else { None };
+            let next_wakeup = match (timer_next, tick_next) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            };
+            let Some(target_ms) = next_wakeup else {
+                return OXI_TURN_DONE;
+            };
+            if st.timer_ctrl.advance_virtual_to(target_ms) {
+                return OXI_TURN_CONTINUE;
+            }
+            let wait_ms = target_ms.saturating_sub(st.timer_ctrl.now_ms()).min(50);
+            if !out_wait_ms.is_null() {
+                unsafe { *out_wait_ms = wait_ms };
+            }
+            OXI_TURN_SLEEP
+        })
+        .unwrap_or(OXI_TURN_DONE)
     })
 }
 
@@ -1100,5 +1714,6 @@ pub extern "C" fn oxih_t_print() {
 pub fn provided_interfaces() -> Vec<Interface> {
     let mut v = idl::parse(idl::EXAMPLE_LOG_IDL).expect("log idl");
     v.extend(idl::parse(idl::EXAMPLE_STATE_IDL).expect("state idl"));
+    v.extend(idl::parse(idl::TIMER_IDL).expect("timer idl"));
     v
 }

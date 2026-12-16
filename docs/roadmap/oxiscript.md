@@ -245,7 +245,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.3e | todo | — | Low-level `host:gpu`, `std/tensor`, AI demo |
 | 8.3f | todo | — | `std/json` with a GPU path |
 | 8.Direct | todo | — | Native code straight from OxiIR |
-| 8.S3 | todo | — | First board: ESP32 |
+| 8.S3 | in-progress (simulators and micro target merged; real board pending) | 2026-12-13, 9a9eaab | First board: ESP32 |
 | 8.S3w | todo | — | Web flasher |
 | 8.Mem | todo | — | Small-memory measurements and positioning |
 | 8.S5 | in-progress | — | Shakedown and preview std |
@@ -264,7 +264,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.OB | todo (blocked on the owner) | — | OxiBench: agent usability benchmark |
 | 8.4a | done | 2026-12-09, 5c07cdb | Async specification |
 | 8.4 | todo | — | Concurrency and ecosystem |
-| 8.IR2 | todo | — | OxiIR v2: liveness, suspension points and facts for native code |
+| 8.IR2 | in-progress | — | OxiIR v2: liveness, suspension points and facts for native code |
 | 8.Capsule | in-progress | — | OxiCapsule: code in any language in a sealed capsule |
 | 8.5 | todo | — | Safety profile |
 | 8.6 | idea | — | Wasm exception handling |
@@ -666,11 +666,11 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 ### 5.6 Boards, memory, ecosystem and content
 
 <a id="s-8-s3"></a>
-#### 8.S3 First board: ESP32 (todo; hardware after 2026-12-10)
+#### 8.S3 First board: ESP32 (in-progress: simulators and micro target merged 2026-12-13; real board pending)
 
 - Scope: `oxi flash` in one command to an ESP32-S3 4.3" 800x480 touch board (N16R8), fast reflash over USB per edit (no on-device interpreter, [D-27](#d-27)) and instant iteration in the browser simulator; Xtensa toolchain (`espup`, not installed); on-device engine w2c2 + the ESP-IDF C compiler ([D-27](#d-27)), budget checks from [8.2b](#s-8-2b) instead of fuel; real flash and heap numbers for [8.0](#s-8-0) part 0b; SIMD default for the board stays scalar until benchmarked ([Q-SIMD-9](#q-simd)); simulator panel for GPIO/sensors; the OxiScreens thin client (cell-diff decoder) is [U.Screens](oxiui.md#s-u-screens) [R2-64, R3-107, R3-239, R4-08].
 - Simulation ([D-36](#d-36)): Wokwi support (firmware runs in Wokwi's ESP32 simulator; `wokwi.toml` + `diagram.json` per board template); our own simple browser simulator of the host capabilities only after first light on the real board.
-- Gate: a toy demo on the real board; flash size and edit-to-visible latency measured. Depends on: [8.S1](#s-8-s1), hardware. Status: todo (waiting for the purchase).
+- Gate: a toy demo on the real board; flash size and edit-to-visible latency measured. Depends on: [8.S1](#s-8-s1), hardware. Status: in-progress. Simulator part merged 2026-12-09 (72e1b3e, [notes](../stages/8.S3/simulators.md)): an ARMv6 (Raspberry Pi 1) differential suite and an ESP32-S3 in Espressif's QEMU run OxiScript programs (`host:log` only; `oxi-native emit-c` writes the C that ESP-IDF compiles); `oxi flash`, an OxiUI screen on the board and any real-board measurement are open. Micro target merged 2026-12-13 (9a9eaab, [notes](../stages/8.S3/micro-target.md), [BAD ACTOR](../stages/8.S3/bad-actor-micro.md)): `oxi-native build --target micro` generates an ESP-IDF application with a C host for `host:log` and `host:state`, a wall-clock timeout, a stack guard and a PSRAM check before start; on QEMU 19 of 20 runs match the PC (the one difference is the board's smaller memory). Not yet: drawing OxiUI screens on the board, callbacks/timers on the board, the real board.
 
 <a id="s-8-s3w"></a>
 #### 8.S3w Web flasher (todo)
@@ -803,11 +803,11 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Gate: parallel results identical to sequential on the corpus; BAD ACTOR on isolate escape. Depends on: [8.2b](#s-8-2b), [8.4a](#s-8-4a) (owner 2026-12-09: the dependency on 8.3b, the auto-vectoriser, is removed: isolates and channels do not need vectorisation). Status: todo.
 
 <a id="s-8-ir2"></a>
-#### 8.IR2 OxiIR v2: liveness, suspension points and facts for native code (todo; owner 2026-12-12, D-65)
+#### 8.IR2 OxiIR v2: liveness, suspension points and facts for native code (in-progress: spec accepted 2026-12-13; owner 2026-12-12, D-65)
 
 - Why: the 8.4 async wave (steps A3, F1, F2) worked around what OxiIR v1 cannot say. Local reuse by liveness runs on finished Wasm bytes after the peephole and rests on "a definition comes before its uses in code order"; async is lowered to frame structs and poll/cancel functions, so optimisations and bug shapes over OxiIR ([8.S4c](#s-8-s4)) do not see where a program suspends; [8.Direct](#s-8-direct) needs facts that are lost on the way to Wasm.
 - Scope: (1) value liveness and slot allocation in the IR, replacing the Wasm-byte pass of F1 (`oxiscript-wasm/src/localalloc.rs`) and usable by every backend; (2) suspension and resumption as explicit IR operations (the `Terminator::Await` slot kept by [8.4a](#s-8-4a)), lowered to the same frames as today; (3) annotations for facts: arrays that cannot overlap, bounds proven in range, exact types; (4) text form `oxiir 2`, the parser still reads `oxiir 1`; verifier rules for every new construct. Proposed for the same wave: fuel cost table v3 with region-entry charging (fuel calibration study of [8.2b](#s-8-2b), section 5b), so units agree between engines without calibration.
-- Gate: identical results and fuel on the whole corpus against v1 (differential test, interpreter and native), frame sizes not larger than F1's, golden files reblessed with a written reason; OxiPerf before/after on one machine, interpreter included; one Opus BAD ACTOR round. Order: spec (Opus) first, then implementation (Gemini when it has quota). Depends on: the async release of [8.4](#s-8-4). Status: todo.
+- Gate: identical results and fuel on the whole corpus against v1 (differential test, interpreter and native), frame sizes not larger than F1's, golden files reblessed with a written reason; OxiPerf before/after on one machine, interpreter included; one Opus BAD ACTOR round. Order: spec (Opus) first, then implementation (Gemini when it has quota). Depends on: the async release of [8.4](#s-8-4). Status: spec accepted 2026-12-13 after 14 independent review rounds ([spec](../stages/8.IR2/spec.md): slices S1..S7 plus an optional S8, each with its own gate; the async split is ported with output identical to today's; cost table v3 not in this wave); implementation after release 0.0.8.
 
 <a id="s-8-capsule"></a>
 #### 8.Capsule OxiCapsule: code in any language in a sealed capsule (in-progress, owner 2026-12-09)

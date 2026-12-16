@@ -117,7 +117,7 @@ Stages: U.CI, U.Sites, U.Blog, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 | U.Term | Terminal edge cases | Written decisions for the remaining terminal details, such as character widths and image handling. |
 | U.A11y | Accessibility beyond the web | Decide how screen reader users on SSH and native windows get a structured view instead of plain text only. |
 | U.Media | Media safety follow-ups | Safer handling of animations and diagrams, with size limits and sandboxing for untrusted files. |
-| U.Stream | One stream for video, cameras and 3D | An idea in planning: the server turns video, cameras and server-drawn 3D scenes into frames every screen can show, from a browser to a cheap wall panel, and programs can control them. |
+| U.Stream | One stream for video, cameras and 3D | The server turns video, cameras and server-drawn 3D scenes into frames every screen can show, from a browser to a cheap wall panel. Video files already reach the browser this way; cameras, 3D scenes and other screens come next. |
 | U.Mode | GUI by default in the browser | Planned: the browser opens pages in the graphical mode by default; the server decides which modes it offers. |
 | U.Polyglot | OxiUI for every language | Planned: apps in any language talk to OxiUI through a documented protocol with small libraries for Python and TypeScript first, and page scripts may be written in any language that compiles to WebAssembly, under the same sandbox. OxiScript stays the default language; the OxiUI core no longer depends on it. Done together with the repository split. |
 | U.Text | Better text | Real bold and italic fonts, proportional text in inputs and cursors, and finer scrolling. |
