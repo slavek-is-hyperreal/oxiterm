@@ -45,7 +45,7 @@ struct Prog {
     need: Vec<bool>,
 }
 
-fn comparable(e: &E) -> bool {
+fn comparable(e: E) -> bool {
     !matches!(e, E::Const | E::Drop | E::Other)
 }
 
@@ -169,7 +169,7 @@ fn attempt<'a>(
     for v in own..nvirt {
         let mut refs = plan.stream.iter().enumerate().filter(|(_, e)| matches!(e, E::Get(x) | E::Set(x, _) | E::Tee(x, _) if *x as usize == v)).map(|(i, _)| i as u32);
         if let Some(first) = refs.next() {
-            let last = refs.last().unwrap_or(first);
+            let last = refs.next_back().unwrap_or(first);
             lr.ranges[v] = vec![(first, last + 2)];
         }
     }
@@ -205,7 +205,7 @@ fn attempt<'a>(
     for c in 0..CLASSES {
         base[c] = total;
         total += map.counts[c];
-        locals.extend(std::iter::repeat(CLASS_TYPES[c]).take(map.counts[c] as usize));
+        locals.extend(std::iter::repeat_n(CLASS_TYPES[c], map.counts[c] as usize));
     }
     let mut wmap = vec![u32::MAX; nvirt];
     for (i, p) in f.params.iter().enumerate() {
@@ -223,8 +223,8 @@ fn attempt<'a>(
         cx.fallback_reason = format!("the emitting pass could not carry out a decision ({})", body.why_broken);
         return Ok(None);
     }
-    let want: Vec<&E> = plan.stream.iter().filter(|e| comparable(e)).collect();
-    let got: Vec<&E> = body.events().iter().filter(|e| comparable(e)).collect();
+    let want: Vec<&E> = plan.stream.iter().filter(|e| comparable(**e)).collect();
+    let got: Vec<&E> = body.events().iter().filter(|e| comparable(**e)).collect();
     if want != got {
         let at = want.iter().zip(&got).position(|(a, b)| a != b).unwrap_or(want.len().min(got.len()));
         cx.fallback_reason = format!(
@@ -265,7 +265,7 @@ pub(crate) fn gen_v2<'a>(cx: &mut Cx<'a>, f: &'a Func, lay: &Layout) -> R<(Funct
         stream: events.clone(),
         rounds: 0,
         frozen: 0,
-        tee_sites: Default::default(),
+        tee_sites: std::collections::HashSet::default(),
     };
     if cx.opts.opt >= 1 {
         let plan = crate::place::plan(&events, &fixed, nvirt);

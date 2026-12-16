@@ -163,12 +163,11 @@ fn colour_with_holes(lr: &LiveRanges, need: &[bool], class: &[SlotClass], hints:
             .filter_map(|h| map.slot[*h as usize])
             .find(|s| (*s as usize) < taken[c].len() && free(&taken[c][*s as usize]));
         let unwanted = || (0..taken[c].len()).find(|&k| free(&taken[c][k]) && !(keep && wanted(lr, v as u32, &mut waiting[c], k as u32, &map.slot)));
-        let k = match hinted.map(|s| s as usize).or_else(unwanted) {
-            Some(k) => k,
-            None => {
-                taken[c].push(BTreeMap::new());
-                taken[c].len() - 1
-            }
+        let k = if let Some(k) = hinted.map(|s| s as usize).or_else(unwanted) {
+            k
+        } else {
+            taken[c].push(BTreeMap::new());
+            taken[c].len() - 1
         };
         for &(a, b) in rs {
             taken[c][k].insert(a, b);
@@ -214,15 +213,12 @@ fn colour_hulls(lr: &LiveRanges, need: &[bool], class: &[SlotClass], hints: &[Ve
         // without a hint: the lowest free slot that no overlapping later value is waiting for (a block parameter whose
         // argument sits there); if there is none, a new slot (the waiting value takes the old one, so the count is the same)
         let unwanted = || free[c].iter().copied().find(|s| !(keep && wanted(lr, v, &mut waiting[c], *s, &map.slot)));
-        let sl = match preferred.or_else(unwanted) {
-            Some(s) => {
-                free[c].remove(&s);
-                s
-            }
-            None => {
-                map.counts[c] += 1;
-                map.counts[c] - 1
-            }
+        let sl = if let Some(s) = preferred.or_else(unwanted) {
+            free[c].remove(&s);
+            s
+        } else {
+            map.counts[c] += 1;
+            map.counts[c] - 1
         };
         active[c].push(Reverse((b, sl)));
         map.slot[v as usize] = Some(sl);

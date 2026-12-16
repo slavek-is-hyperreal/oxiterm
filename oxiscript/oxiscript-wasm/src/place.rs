@@ -390,7 +390,7 @@ mod tests {
         }
         ev.push(E::Get(40));
         ev.push(E::Other);
-        let p = plan(&ev, &vec![false; 41], 41);
+        let p = plan(&ev, &[false; 41], 41);
         assert_eq!(p.stream, vec![E::Other, E::Other], "everything left is the instruction that made x1 and the one that reads it");
         assert_eq!(p.frozen, 0);
     }

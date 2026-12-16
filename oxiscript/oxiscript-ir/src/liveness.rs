@@ -474,7 +474,7 @@ mod tests {
         assert_eq!(l.live_in[2], vec![0, 1], "v0 is live around the back edge, v1 comes from the header");
         assert_eq!(l.live_out[2], vec![0]);
         let r = live_ranges(&p, &l);
-        assert!(!r.ranges[0].is_empty());
+        assert_ne!(r.ranges[0].len(), 0);
         // v0 is live in blocks 0..=3 (it is used in the last one), as one interval from its definition
         assert_eq!(r.ranges[0].first().map(|x| x.0), Some(1));
     }

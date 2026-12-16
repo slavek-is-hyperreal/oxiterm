@@ -68,7 +68,7 @@ Debug build (so with `slotcheck` and the `layout::order` assertion on every func
 
 ### 2.6 Native (w2c2) and wasmi, each against itself
 
-`oxiscript-native/tests/s3_pipelines.rs`: nine OxiPerf workloads (AWFY mandelbrot, sieve, bounce, list, permute, queens, towers; sort; map_set) at opt 0 and 1, v1 and v2, on wasmi and on native w2c2 with `fuel: on`: identical transcripts, fuel never higher on either engine, and the v2 native build against its own wasmi reference with `compare` (the D-48 suite's check). Result: NATIVE_RESULT.
+`oxiscript-native/tests/s3_pipelines.rs`: nine OxiPerf workloads (AWFY mandelbrot, sieve, bounce, list, permute, queens, towers; sort; map_set) at opt 0 and 1, v1 and v2, on wasmi and on native w2c2 with `fuel: on`: identical transcripts, fuel never higher on either engine, and the v2 native build against its own wasmi reference with `compare` (the D-48 suite's check). Result (release, w2c2 built from the pinned source, `OXI_REQUIRE_W2C2=1`): 18 workload runs, identical transcripts, fuel never higher on either engine (7 runs cheaper under v2 on wasmi, 7 on native), the v2 native build agrees with its wasmi reference in all 18.
 
 ### 2.7 slotcheck
 
@@ -77,6 +77,23 @@ Runs in every debug-built test of every package, in the harness (all 94 944 func
 ### 2.8 v1 pipeline unchanged
 
 `OXI_IR2_DIFF_PIPELINE=v1`: the manifest of the final tree compiled with `Pipeline::V1` equals the manifest the S2 head writes, **2328 of 2328 compilations identical** (so the reference the harness compares with is the old compiler byte for byte).
+
+### 2.9 The re-recorded cost table of `fuel_cost_t7` (PG-2)
+
+`oxiscript-native/tests/fuel_cost_t7.rs::RECORDED` (D-48 units of the native meter, per workload and opt level) was re-recorded; the check is that no number went up and that each decrease has a cause. Compared with the table before S3, 9 of 22 entries changed, all by decreases:
+
+| Entry | Before | After | Cause |
+|---|---|---|---|
+| awfy_deltablue 0 | 66697 / 523045 | 66689 / 522937 | fewer declared locals (locals-entry term); same instruction counts in the changed functions |
+| awfy_deltablue 1 | 42482 / 361566 | 42466 / 361548 | same |
+| awfy_mandelbrot 0 | 802 / 3121183 | 802 / 3121182 | locals-entry term (one unit) |
+| awfy_mandelbrot 1 | 802 / 2800393 | 802 / 2142493 | **not only the entry term**: `run.1` (the hot loop) is 449 -> 397 instructions and 26 -> 20 locals; v1's four-round limit was bound there, so v1 kept `set t; get t` pairs in the loop. This is the accepted round-limit exception (2.4), checked functionally |
+| awfy_list 1 | 930 / 2030817 | 930 / 2022389 | locals-entry term in `f1`, `f7`; `isShorterThan.8` 49 -> 47 instructions (round limit bound) |
+| awfy_bounce 1 | 1073 / 3631196 | 1073 / 3631193 | locals-entry term (`f1`, `f3`) |
+| sort 1 | 873 / 488072 | 873 / 487474 | locals-entry term (`f1`); `mergeSort.4` and `f4` two instructions shorter (round limit bound) |
+| map_set 1 | 1567 / 744237 (opt 0) and 526572 (opt 1) | 743876 and 526570 | locals-entry term plus a few round-limit functions 2 to 4 instructions shorter |
+
+The per-function causes were read off the two pipelines' modules (declared locals and operator counts per function, and the `alpha` report with the round-limit flag). The init units (first number) are unchanged except deltablue's (-8 and -16). No value rose. The mandelbrot opt 1 figure (-23%) is the one large change and it is entirely the round-limit residue of one function; v1's remaining instructions there are the pairs its byte peephole did not get to in four rounds, and the alpha oracle shows the data flow of the rest identical. The other 13 entries (richards, towers, permute, queens, sieve, the opt 0 rows of list, bounce and sort) did not change.
 
 ## 3. How it works
 
@@ -112,9 +129,9 @@ All per package, `CARGO_BUILD_JOBS=2`, `ulimit -c 0`, `TMPDIR` and `CARGO_TARGET
 | v1 pipeline against the S2 manifest | `OXI_IR2_DIFF_PIPELINE=v1 OXI_IR2_DIFF_BASE=<S2 manifest> cargo test -p oxiscript-lower --test ir2_diff` | 0 differences |
 | PG-2, PG-3 on generated programs (release) | `cargo test --release -p oxiscript-wasm --test s3_gate --test s2_placement --test f1_frames -- --nocapture` | 2.2, 2.3 |
 | corpus differential v1/v2, PG-2 exact, PG-3 | `cargo test -p oxiscript-lower --test perf_8perf v1_and_v2 -- --nocapture` | 2.2, 2.3 |
-| native, w2c2 | `cargo test --release -p oxiscript-native` | NATIVE_SUITE |
-| package suites | `cargo test -p oxiscript-ir -p oxiscript-lower -p oxiscript-wasm -p oxiscript-runtime -p oxiscript-cli`, `scripts/oxiscript-gate.sh quick` | GATE_RESULT |
-| clippy, docs | `cargo clippy -p oxiscript-ir -p oxiscript-wasm -p oxiscript-lower -p oxiscript-native --all-targets -- -D warnings`, `node scripts/check-docs.mjs` | CLIPPY_RESULT |
+| native, w2c2 | `cargo test --release -p oxiscript-native` | `oxiscript-native` complete: 133 passed, 0 failed, 4 ignored (the ignored ones are measurements); `fuel_cost_t7` passes with the re-recorded table (2.9) |
+| package suites | `cargo test -p oxiscript-ir -p oxiscript-lower -p oxiscript-wasm -p oxiscript-runtime -p oxiscript-cli`, `scripts/oxiscript-gate.sh quick` | `scripts/oxiscript-gate.sh quick`: every step ok (all crate suites, the bench-unmetered and perf suites, the web-target run of wasm and lower) except `clippy`, which failed on four pedantic items; fixed without behaviour change, clippy then clean, and `ir`, `wasm`, `runtime` (483 tests), `lower` (`ir2_diff`, `perf_8perf` with `OXI_S3_STRICT=1`) and `cli` (280 tests) re-run green on the final tree |
+| clippy, docs | `cargo clippy -p oxiscript-ir -p oxiscript-wasm -p oxiscript-lower -p oxiscript-native --all-targets -- -D warnings`, `node scripts/check-docs.mjs` | clean with `-D warnings` (clippy 1.100, all gate packages plus `oxiscript-native`); `check-docs: ok` |
 
 Test changes that are not additions: `bad_actor_8g_cfg.rs` (section 0.7), `s2_placement.rs` (rewritten, 4.), `golden/structs.wat` re-blessed (reason: fewer locals and `tee`s in the generated bodies, spec 4.5), `ir2_diff.rs` and `perf_8perf.rs` extended, `oxiscript-lower/Cargo.toml` gets `wasm-encoder` and `wasmparser` as dev-dependencies (the test that re-encodes a module to give v1's locals back; the versions `oxiscript-wasm` uses).
 
