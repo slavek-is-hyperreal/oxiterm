@@ -987,3 +987,62 @@ fn node_texture_registry_validation_rejects_foreign_stale_and_overflow() {
         assert!(matches!(err, Err(GpuError::InvalidTarget(_))));
     }
 }
+
+#[test]
+fn styled_sans_and_mono_runs_render_distinctly_on_gpu() {
+    let ctx = require_gpu!();
+    let mut sink = GpuSink::new(ctx, 1.0);
+    let render_sans = |sink: &mut GpuSink, mods: Modifiers| {
+        let list = DisplayList {
+            items: vec![text(
+                (0.0, 0.0),
+                RectF::new(0.0, 0.0, 6.0, 3.0),
+                vec![glyph('A', 0.5, 0.0, 1.2)],
+                mods,
+                Some(shaped_run(FACE_SANS, 24.0)),
+            )],
+        };
+        sink.render_cells(&list, 6, 3).unwrap()
+    };
+    let reg = render_sans(&mut sink, Modifiers::default());
+    let bold = render_sans(&mut sink, Modifiers { bold: true, ..Default::default() });
+    let ital = render_sans(&mut sink, Modifiers { italic: true, ..Default::default() });
+    let bi = render_sans(&mut sink, Modifiers { bold: true, italic: true, ..Default::default() });
+    assert_ne!(reg.rgba(), bold.rgba());
+    assert_ne!(reg.rgba(), ital.rgba());
+    assert_ne!(bold.rgba(), bi.rgba());
+    assert_ne!(ital.rgba(), bi.rgba());
+
+    // Mono italic still synthesizes slant (distinct from Regular).
+    let mono_reg = sink
+        .render_cells(
+            &DisplayList {
+                items: vec![text(
+                    (0.0, 0.0),
+                    RectF::new(0.0, 0.0, 3.0, 1.0),
+                    vec![glyph('l', 0.0, 0.0, 1.0)],
+                    Modifiers::default(),
+                    None,
+                )],
+            },
+            3,
+            1,
+        )
+        .unwrap();
+    let mono_ital = sink
+        .render_cells(
+            &DisplayList {
+                items: vec![text(
+                    (0.0, 0.0),
+                    RectF::new(0.0, 0.0, 3.0, 1.0),
+                    vec![glyph('l', 0.0, 0.0, 1.0)],
+                    Modifiers { italic: true, ..Default::default() },
+                    None,
+                )],
+            },
+            3,
+            1,
+        )
+        .unwrap();
+    assert_ne!(mono_reg.rgba(), mono_ital.rgba());
+}

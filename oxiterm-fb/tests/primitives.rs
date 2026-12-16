@@ -431,3 +431,60 @@ fn scale_two_doubles_the_geometry() {
     r.render(&DisplayList { items: vec![fill(RectF::new(1.0, 0.0, 1.0, 1.0), 0.0, RED)] }, &mut s);
     assert_eq!(ink_bbox(&s, (0, 0, 77, 80), DEFAULT_BG), Some((19, 0, 38, 40)));
 }
+
+#[test]
+fn styled_sans_and_mono_runs_render_with_real_faces_and_synthetic_mono_italic() {
+    let mut cache = oxiterm_fb::glyphs::GlyphCache::new();
+    // Sans bold + italic + bold-italic resolve to real styled slots with zero synthesis.
+    for (bold, italic, want_id) in [
+        (true, false, "oxi-sans-bold"),
+        (false, true, "oxi-sans-italic"),
+        (true, true, "oxi-sans-bold-italic"),
+    ] {
+        let mods = Modifiers { bold, underline: false, italic };
+        let run = shaped_run(FACE_SANS, 24.0);
+        let (_, rendered) = paint(
+            vec![text((0.0, 0.0), RectF::new(0.0, 0.0, 6.0, 3.0), vec![glyph('A', 0.5, 0.0, 1.2)], mods, Some(run))],
+            6,
+            3,
+        );
+        let (slot, gid, sb, si) = cache.char_glyph_styled(FACE_SANS, 'A', bold, italic).unwrap();
+        assert!(!sb && !si);
+        assert_eq!(oxiterm_renderer::text::bundle::FontBundle::bundled_faces()[slot as usize].id, want_id);
+        let _ = cache.mask(slot, gid, 24.0, sb, si, 0).unwrap();
+
+        // Synthetic on Regular differs from the real styled render.
+        let mut synth_r = Rasterizer::new(1.0);
+        let mut synth_s = synth_r.surface_for(6, 3).unwrap();
+        let (r_slot, r_gid, _, _) = cache.char_glyph_styled(FACE_SANS, 'A', false, false).unwrap();
+        let real_m = cache.mask(slot, gid, 24.0, false, false, 0).unwrap();
+        let synth_m = cache.mask(r_slot, r_gid, 24.0, bold, italic, 0).unwrap();
+        assert_ne!(real_m.data, synth_m.data);
+        synth_r.render(
+            &DisplayList {
+                items: vec![text(
+                    (0.0, 0.0),
+                    RectF::new(0.0, 0.0, 6.0, 3.0),
+                    vec![glyph('A', 0.5, 0.0, 1.2)],
+                    Modifiers::default(),
+                    Some(shaped_run(FACE_SANS, 24.0)),
+                )],
+            },
+            &mut synth_s,
+        );
+        assert_ne!(rendered.rgba(), synth_s.rgba());
+    }
+
+    // Mono italic uses synthetic slant on Regular, while mono bold uses real NotoSansMono-Bold.
+    let (_, mono_reg) = paint(
+        vec![text((0.0, 0.0), RectF::new(0.0, 0.0, 3.0, 1.0), vec![glyph('l', 0.0, 0.0, 1.0)], Modifiers::default(), None)],
+        3,
+        1,
+    );
+    let (_, mono_ital) = paint(
+        vec![text((0.0, 0.0), RectF::new(0.0, 0.0, 3.0, 1.0), vec![glyph('l', 0.0, 0.0, 1.0)], Modifiers { italic: true, ..Default::default() }, None)],
+        3,
+        1,
+    );
+    assert_ne!(mono_reg.rgba(), mono_ital.rgba());
+}

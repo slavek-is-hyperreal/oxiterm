@@ -63,6 +63,8 @@ pub struct ClusterGlyph {
     pub gid: u16,
     /// Offset from the cluster origin in px (at the size the cluster was shaped with).
     pub dx: f32,
+    pub synth_bold: bool,
+    pub synth_italic: bool,
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -76,11 +78,11 @@ struct MaskKey {
 }
 
 pub struct GlyphCache {
-    fonts: [FontRef<'static>; 2],
+    fonts: Vec<FontRef<'static>>,
     ctx: ScaleContext,
     shaper: Shaper,
     masks: HashMap<MaskKey, Option<Rc<GlyphImage>>>,
-    clusters: HashMap<(u8, Box<str>, u32), Rc<[ClusterGlyph]>>,
+    clusters: HashMap<(u8, bool, bool, Box<str>, u32), Rc<[ClusterGlyph]>>,
     /// Baseline below the top of a 20 px line for the mono face at 16 px (what the shaper uses).
     mono_baseline_px: f32,
     bytes: usize,
@@ -88,25 +90,26 @@ pub struct GlyphCache {
     pub(crate) mask_misses: u64,
 }
 
-fn load(id: &str) -> FontRef<'static> {
-    let bytes = FontBundle::font_bytes(id).expect("bundled face");
-    FontRef::from_index(bytes, 0).expect("bundled face parses")
+fn base_id(face: u8) -> &'static str {
+    if face == FACE_SANS { SANS_ID } else { MONO_ID }
 }
 
 impl GlyphCache {
     pub fn new() -> Self {
-        let mono = FontBundle::font_bytes(MONO_ID).expect("mono face");
-        let sans = FontBundle::font_bytes(SANS_ID).expect("sans face");
-        let mut shaper = Shaper::new(&[mono, sans]).expect("bundled faces shape");
+        let mut shaper = Shaper::new(FontBundle::shaper_bytes()).expect("bundled faces shape");
         let mono_baseline_px = shaper
-            .shape_paragraphs(FACE_MONO as usize, "M", 16.0, 20.0, false)
+            .shape_paragraphs(FACE_MONO as usize, "M", 16.0, 20.0, false, false)
             .into_iter()
             .next()
             .flatten()
             .map(|p| p.baseline_off)
             .expect("mono baseline");
+        let fonts = FontBundle::bundled_faces()
+            .iter()
+            .map(|f| FontRef::from_index(f.bytes, 0).expect("bundled face parses"))
+            .collect();
         Self {
-            fonts: [load(MONO_ID), load(SANS_ID)],
+            fonts,
             ctx: ScaleContext::new(),
             shaper,
             masks: HashMap::new(),
@@ -148,34 +151,73 @@ impl GlyphCache {
         self.bytes += n;
     }
 
-    fn lookup(&self, face: u8, ch: char) -> u16 {
-        self.fonts[(face as usize).min(1)].charmap().map(ch)
+    fn lookup(&self, slot: usize, ch: char) -> u16 {
+        self.fonts.get(slot).map_or(0, |f| f.charmap().map(ch))
     }
 
-    /// Glyph of one char: the requested face, else the other bundled face. `None` when neither
-    /// has it (the glyph is not painted).
-    pub fn char_glyph(&self, face: u8, ch: char) -> Option<(u8, u16)> {
+    /// Glyph of one char for `(face, bold, italic)`: returns `(font_slot, gid, synth_bold,
+    /// synth_italic)`, checking the resolved styled slot of `face`, then `face`'s Regular slot,
+    /// then the other bundled family. `None` when neither has it.
+    pub fn char_glyph_styled(
+        &self,
+        face: u8,
+        ch: char,
+        bold: bool,
+        italic: bool,
+    ) -> Option<(u8, u16, bool, bool)> {
         let face = face.min(FACE_SANS);
-        let g = self.lookup(face, ch);
+        let r = FontBundle::resolve_face(base_id(face), bold, italic);
+        let g = self.lookup(r.index, ch);
         if g != 0 {
-            return Some((face, g));
+            return Some((r.index as u8, g, r.synth_bold, r.synth_italic));
+        }
+        if r.index != face as usize {
+            let g = self.lookup(face as usize, ch);
+            if g != 0 {
+                return Some((face, g, bold, italic));
+            }
         }
         let other = 1 - face;
-        let g = self.lookup(other, ch);
-        (g != 0).then_some((other, g))
+        let ro = FontBundle::resolve_face(base_id(other), bold, italic);
+        let g = self.lookup(ro.index, ch);
+        if g != 0 {
+            return Some((ro.index as u8, g, ro.synth_bold, ro.synth_italic));
+        }
+        if ro.index != other as usize {
+            let g = self.lookup(other as usize, ch);
+            if g != 0 {
+                return Some((other, g, bold, italic));
+            }
+        }
+        None
     }
 
-    /// Glyphs of a multi-char cluster at `size_px`, shaped in `face`.
-    pub fn cluster_glyphs(&mut self, face: u8, text: &str, size_px: f32) -> Rc<[ClusterGlyph]> {
+    /// Glyph of one char in Regular style: the requested face, else the other bundled face. `None`
+    /// when neither has it (the glyph is not painted).
+    pub fn char_glyph(&self, face: u8, ch: char) -> Option<(u8, u16)> {
+        self.char_glyph_styled(face, ch, false, false).map(|(f, g, _, _)| (f, g))
+    }
+
+    /// Glyphs of a multi-char cluster at `size_px`, shaped in `(face, bold, italic)`.
+    pub fn cluster_glyphs_styled(
+        &mut self,
+        face: u8,
+        text: &str,
+        size_px: f32,
+        bold: bool,
+        italic: bool,
+    ) -> Rc<[ClusterGlyph]> {
         let face = face.min(FACE_SANS);
         if !size_ok(size_px) || text.is_empty() || text.chars().nth(MAX_CLUSTER_CHARS).is_some() {
             return Rc::from([]);
         }
-        let key = (face, Box::<str>::from(text), size_px.to_bits());
+        let key = (face, bold, italic, Box::<str>::from(text), size_px.to_bits());
         if let Some(c) = self.clusters.get(&key) {
             return c.clone();
         }
-        let paras = self.shaper.shape_paragraphs(face as usize, text, size_px, size_px * 1.25, false);
+        let resolved = FontBundle::resolve_face(base_id(face), bold, italic);
+        let paras = self.shaper.shape_paragraphs(resolved.index, text, size_px, size_px * 1.25, bold, italic);
+        let bundled = FontBundle::bundled_faces();
         let glyphs: Vec<ClusterGlyph> = paras
             .into_iter()
             .next()
@@ -184,10 +226,16 @@ impl GlyphCache {
                 p.glyphs
                     .iter()
                     .filter(|g| g.glyph_id != 0)
-                    .map(|g| ClusterGlyph {
-                        face: if g.font <= 1 { g.font as u8 } else { face },
-                        gid: g.glyph_id,
-                        dx: g.x,
+                    .map(|g| {
+                        let slot = if g.font < self.fonts.len() { g.font } else { resolved.index };
+                        let bf = &bundled[slot];
+                        ClusterGlyph {
+                            face: slot as u8,
+                            gid: g.glyph_id,
+                            dx: g.x,
+                            synth_bold: bold && !bf.bold,
+                            synth_italic: italic && !bf.italic,
+                        }
                     })
                     .collect()
             })
@@ -198,12 +246,20 @@ impl GlyphCache {
         rc
     }
 
+    /// Glyphs of a multi-char cluster at `size_px`, shaped in `face` (Regular style).
+    pub fn cluster_glyphs(&mut self, face: u8, text: &str, size_px: f32) -> Rc<[ClusterGlyph]> {
+        self.cluster_glyphs_styled(face, text, size_px, false, false)
+    }
+
     /// Coverage mask of a glyph, `sub` quarter pixels right of the pixel origin.
+    /// `face` is a bundled font slot (`0..bundled_faces().len()`); `bold`/`italic` enable
+    /// synthetic emboldening/slant when the slot itself does not already carry that axis.
     pub fn mask(&mut self, face: u8, gid: u16, size_px: f32, bold: bool, italic: bool, sub: u8) -> Option<Rc<GlyphImage>> {
         if !size_ok(size_px) {
             return None;
         }
-        let face = face.min(FACE_SANS);
+        let max_face = self.fonts.len().saturating_sub(1) as u8;
+        let face = face.min(max_face);
         let key = MaskKey { face, gid, size_bits: size_px.to_bits(), bold, italic, sub };
         if let Some(m) = self.masks.get(&key) {
             self.mask_hits += 1;
@@ -217,7 +273,7 @@ impl GlyphCache {
     }
 
     fn render(&mut self, key: &MaskKey) -> Option<Rc<GlyphImage>> {
-        let font = self.fonts[(key.face as usize).min(1)];
+        let font = self.fonts[key.face as usize];
         let size = f32::from_bits(key.size_bits);
         let mut scaler = self.ctx.builder(font).size(size).hint(false).build();
         let offset = Vector::new(f32::from(key.sub) / f32::from(SUBPIXEL_STEPS), 0.0);
@@ -440,9 +496,58 @@ mod tests {
         let mut cache = GlyphCache::new();
         for face in [FACE_MONO, FACE_SANS] {
             for ch in ['i', 'l'] {
-                let (f, gid) = cache.char_glyph(face, ch).expect("glyph");
-                assert!(mask_alpha_sum(&cache.mask(f, gid, 16.0, true, true, 0)) > 0);
+                let (f, gid, sb, si) = cache.char_glyph_styled(face, ch, true, true).expect("glyph");
+                assert!(mask_alpha_sum(&cache.mask(f, gid, 16.0, sb, si, 0)) > 0);
             }
         }
+    }
+
+    #[test]
+    fn styled_faces_use_real_fonts_and_mono_italic_uses_synthetic_slant() {
+        let mut cache = GlyphCache::new();
+        // Sans bold, italic, bold-italic all pick real styled slots without synthetic flags.
+        for (bold, italic, want_id) in [
+            (true, false, "oxi-sans-bold"),
+            (false, true, "oxi-sans-italic"),
+            (true, true, "oxi-sans-bold-italic"),
+        ] {
+            let (slot, gid, sb, si) = cache.char_glyph_styled(FACE_SANS, 'A', bold, italic).unwrap();
+            assert!(!sb && !si, "sans ({bold}, {italic}) must not synthesize");
+            assert_eq!(FontBundle::bundled_faces()[slot as usize].id, want_id);
+            let styled = cache.mask(slot, gid, 16.0, sb, si, 0).unwrap();
+            let (r_slot, r_gid, _, _) = cache.char_glyph_styled(FACE_SANS, 'A', false, false).unwrap();
+            let synth = cache.mask(r_slot, r_gid, 16.0, bold, italic, 0).unwrap();
+            assert_ne!(styled.data, synth.data, "real {want_id} differs from synthetic ({bold},{italic})");
+        }
+
+        // Mono bold uses oxi-mono-bold with no synthesis.
+        let (mr_slot, mr_gid, _, _) = cache.char_glyph_styled(FACE_MONO, 'A', false, false).unwrap();
+        let (mb_slot, mb_gid, mb_sb, mb_si) = cache.char_glyph_styled(FACE_MONO, 'A', true, false).unwrap();
+        assert_eq!(FontBundle::bundled_faces()[mb_slot as usize].id, "oxi-mono-bold");
+        assert!(!mb_sb && !mb_si);
+        assert_ne!(
+            cache.mask(mb_slot, mb_gid, 16.0, mb_sb, mb_si, 0).unwrap().data,
+            cache.mask(mr_slot, mr_gid, 16.0, false, false, 0).unwrap().data
+        );
+
+        // Mono italic has no upstream face -> Regular slot + synthetic slant.
+        let (mi_slot, mi_gid, mi_sb, mi_si) = cache.char_glyph_styled(FACE_MONO, 'l', false, true).unwrap();
+        assert_eq!(mi_slot, FACE_MONO);
+        assert!(!mi_sb && mi_si);
+        let reg = cache.mask(FACE_MONO, mi_gid, 16.0, false, false, 0).unwrap();
+        let synth_ital = cache.mask(mi_slot, mi_gid, 16.0, mi_sb, mi_si, 0).unwrap();
+        assert_ne!(reg.data, synth_ital.data);
+
+        // Mono bold-italic -> oxi-mono-bold + synthetic slant.
+        let (mbi_slot, _, mbi_sb, mbi_si) = cache.char_glyph_styled(FACE_MONO, 'l', true, true).unwrap();
+        assert_eq!(FontBundle::bundled_faces()[mbi_slot as usize].id, "oxi-mono-bold");
+        assert!(!mbi_sb && mbi_si);
+
+        // Clusters distinguish styled variants in cache and resolve to the styled face slot.
+        let c_reg = cache.cluster_glyphs_styled(FACE_SANS, "fi", 16.0, false, false);
+        let c_bold = cache.cluster_glyphs_styled(FACE_SANS, "fi", 16.0, true, false);
+        assert_eq!(c_reg[0].face, FACE_SANS);
+        assert_eq!(FontBundle::bundled_faces()[c_bold[0].face as usize].id, "oxi-sans-bold");
+        assert!(!c_bold[0].synth_bold && !c_bold[0].synth_italic);
     }
 }

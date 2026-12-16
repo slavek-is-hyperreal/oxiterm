@@ -32,6 +32,7 @@ pub struct WebTerminal {
     underline: bool,
     italic: bool,
     base_font: String,
+    loaded_faces: paint::LoadedFaces,
     /// Device pixel ratio last applied via `apply_dpr_scale` (used for crisp vector lines).
     dpr: f64,
     cols: u16,
@@ -66,6 +67,7 @@ impl WebTerminal {
             underline: false,
             italic: false,
             base_font: font.to_string(),
+            loaded_faces: paint::LoadedFaces::default(),
             dpr: 1.0,
             cols: 80,
             rows: 24,
@@ -180,6 +182,13 @@ impl WebTerminal {
         self.char_height = h;
     }
 
+    /// Records the face ids registered from `/oxiui/fonts.json` (or `local_fonts_json`) so bold
+    /// and italic runs pick the real styled face when available instead of synthesising.
+    #[wasm_bindgen]
+    pub fn set_loaded_faces(&mut self, ids_csv: &str) {
+        self.loaded_faces = paint::LoadedFaces::from_csv(ids_csv);
+    }
+
     /// Re-applies the device-pixel-ratio scale transform and font after a
     /// canvas backing resize.
     ///
@@ -223,7 +232,7 @@ impl WebTerminal {
             dpr: self.dpr,
             base_font: self.base_font.clone(),
         };
-        let ops = paint::plan(list, &m);
+        let ops = paint::plan_with_faces(list, &m, self.loaded_faces);
         self.ctx.set_text_baseline("top");
         for op in &ops {
             match op {
@@ -284,12 +293,15 @@ impl WebTerminal {
             return;
         }
 
-        // 2. Set Font styling (bold, italic) using base_font
-        let font_style = format!(
-            "{}{}{}",
-            if self.bold { "bold " } else { "" },
-            if self.italic { "italic " } else { "" },
-            self.base_font
+        // 2. Set Font styling (bold, italic) using base_font and any loaded styled faces
+        let font_style = paint::font_for_faces(
+            &self.base_font,
+            self.loaded_faces,
+            oxiterm_renderer::render::display_list::Modifiers {
+                bold: self.bold,
+                underline: false,
+                italic: self.italic,
+            },
         );
         self.ctx.set_font(&font_style);
 

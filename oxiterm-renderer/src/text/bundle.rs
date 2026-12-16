@@ -76,9 +76,82 @@ pub struct FontMetrics {
     pub faces: Vec<FaceInfo>,
 }
 
+/// One embedded font face in the bundle (index `0` = `oxi-mono`, `1` = `oxi-sans`, `2..` = styled).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BundledFace {
+    pub id: &'static str,
+    pub base: &'static str,
+    pub bold: bool,
+    pub italic: bool,
+    pub bytes: &'static [u8],
+}
+
+/// Face selected for a `(base, bold, italic)` request and which style axes still need synthesis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedBundledFace {
+    /// Index in [`FontBundle::bundled_faces`] (and in a [`Shaper`] built from [`FontBundle::shaper_bytes`]).
+    pub index: usize,
+    pub id: &'static str,
+    pub base: &'static str,
+    pub bytes: &'static [u8],
+    /// `true` when `bold` was requested and the selected face is not a real bold weight.
+    pub synth_bold: bool,
+    /// `true` when `italic` was requested and the selected face is not a real italic style.
+    pub synth_italic: bool,
+}
+
 pub struct FontBundle;
 
 impl FontBundle {
+    /// All bundled faces in canonical order (`0` = mono regular, `1` = sans regular, then every
+    /// populated slot from [`STYLED_FACES`]).
+    pub fn bundled_faces() -> &'static [BundledFace] {
+        static FACES: OnceLock<Vec<BundledFace>> = OnceLock::new();
+        FACES.get_or_init(|| {
+            let mut out = vec![
+                BundledFace { id: MONO_ID, base: MONO_ID, bold: false, italic: false, bytes: MONO_TTF },
+                BundledFace { id: SANS_ID, base: SANS_ID, bold: false, italic: false, bytes: SANS_TTF },
+            ];
+            for &(base, bold, italic, bytes) in STYLED_FACES {
+                if let Some(bytes) = bytes {
+                    let id: &'static str = Box::leak(styled_id(base, bold, italic).into_boxed_str());
+                    out.push(BundledFace { id, base, bold, italic, bytes });
+                }
+            }
+            out
+        })
+    }
+
+    /// Embedded TTF slices in [`FontBundle::bundled_faces`] order, for [`Shaper::new`].
+    pub fn shaper_bytes() -> &'static [&'static [u8]] {
+        static BYTES: OnceLock<Vec<&'static [u8]>> = OnceLock::new();
+        BYTES.get_or_init(|| Self::bundled_faces().iter().map(|f| f.bytes).collect())
+    }
+
+    /// Resolves `(base, bold, italic)` to the closest bundled face. When the exact `(bold, italic)`
+    /// slot is absent (e.g. mono italic), picks a partial match on the bold/italic axis if
+    /// available (e.g. mono bold + synthetic italic for mono bold-italic) or falls back to Regular
+    /// with synthesis flags set for every uncovered axis.
+    pub fn resolve_face(base: &str, bold: bool, italic: bool) -> ResolvedBundledFace {
+        let faces = Self::bundled_faces();
+        let base = if base == SANS_ID { SANS_ID } else { MONO_ID };
+        let find = |bo: bool, it: bool| {
+            faces.iter().enumerate().find(|(_, f)| f.base == base && f.bold == bo && f.italic == it)
+        };
+        let (index, face) = find(bold, italic)
+            .or_else(|| (bold && italic).then(|| find(true, false)).flatten())
+            .or_else(|| (bold && italic).then(|| find(false, true)).flatten())
+            .unwrap_or_else(|| find(false, false).expect("regular face is bundled"));
+        ResolvedBundledFace {
+            index,
+            id: face.id,
+            base,
+            bytes: face.bytes,
+            synth_bold: bold && !face.bold,
+            synth_italic: italic && !face.italic,
+        }
+    }
+
     /// Bytes of the file served for `id`, or `None` for an unknown id.
     pub fn font_bytes(id: &str) -> Option<&'static [u8]> {
         if let Some(&(_, _, _, bytes)) = STYLED_FACES.iter().find(|(b, bo, it, _)| styled_id(b, *bo, *it) == id) {
@@ -122,15 +195,13 @@ impl FontBundle {
                 url_path: format!("/oxiui/fonts/{id}.ttf"),
                 license_path: format!("/oxiui/fonts/LICENSE-{id}.txt"),
             };
-            let mut faces = vec![face(MONO_ID, "Noto Sans Mono"), face(SANS_ID, "Noto Sans")];
-            // Real styled faces are advertised only when their files are bundled.
-            for &(base, bold, italic, bytes) in STYLED_FACES {
-                if bytes.is_some() {
-                    let id: &'static str = Box::leak(styled_id(base, bold, italic).into_boxed_str());
-                    let fam = if base == MONO_ID { "Noto Sans Mono" } else { "Noto Sans" };
-                    faces.push(face(id, fam));
-                }
-            }
+            let faces = Self::bundled_faces()
+                .iter()
+                .map(|f| {
+                    let fam = if f.base == MONO_ID { "Noto Sans Mono" } else { "Noto Sans" };
+                    face(f.id, fam)
+                })
+                .collect();
             FontMetrics {
                 cell_w_px,
                 cell_h_px: size * LINE_HEIGHT_FACTOR,
@@ -202,5 +273,41 @@ mod tests {
         // With no styled file bundled the metrics list exactly the two Regular faces.
         let styled = STYLED_FACES.iter().filter(|f| f.3.is_some()).count();
         assert_eq!(FontBundle::metrics().faces.len(), 2 + styled);
+    }
+
+    #[test]
+    fn resolve_face_picks_styled_or_marks_synthetic_axes() {
+        let m_reg = FontBundle::resolve_face(MONO_ID, false, false);
+        assert_eq!((m_reg.index, m_reg.id, m_reg.synth_bold, m_reg.synth_italic), (0, MONO_ID, false, false));
+
+        let m_bold = FontBundle::resolve_face(MONO_ID, true, false);
+        assert_eq!((m_bold.id, m_bold.synth_bold, m_bold.synth_italic), ("oxi-mono-bold", false, false));
+
+        let m_ital = FontBundle::resolve_face(MONO_ID, false, true);
+        assert_eq!((m_ital.id, m_ital.synth_bold, m_ital.synth_italic), (MONO_ID, false, true));
+
+        let m_bi = FontBundle::resolve_face(MONO_ID, true, true);
+        assert_eq!((m_bi.id, m_bi.synth_bold, m_bi.synth_italic), ("oxi-mono-bold", false, true));
+
+        for (bold, italic, want_id) in [
+            (false, false, SANS_ID),
+            (true, false, "oxi-sans-bold"),
+            (false, true, "oxi-sans-italic"),
+            (true, true, "oxi-sans-bold-italic"),
+        ] {
+            let r = FontBundle::resolve_face(SANS_ID, bold, italic);
+            assert_eq!((r.id, r.synth_bold, r.synth_italic), (want_id, false, false));
+        }
+    }
+
+    #[test]
+    fn mono_bold_has_identical_cell_advance() {
+        let bytes = FontBundle::font_bytes("oxi-mono-bold").unwrap();
+        let mut s = Shaper::new(&[bytes]).unwrap();
+        let w = FontBundle::metrics().cell_w_px;
+        for ch in ["i", "W", "m", ".", "0", "M"] {
+            let g = &s.shape(ch, 16.0, None, true)[0].glyphs[0];
+            assert!((g.advance - w).abs() < 1e-4, "mono bold {ch}: {} vs {w}", g.advance);
+        }
     }
 }

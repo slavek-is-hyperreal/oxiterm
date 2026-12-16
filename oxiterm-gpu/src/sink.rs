@@ -2397,7 +2397,7 @@ impl GpuSink {
     ) {
         match cluster {
             Some(text) if text.chars().nth(MAX_CLUSTER_CHARS).is_none() => {
-                let shaped_glyphs = self.atlas.cluster_glyphs(face, text, px);
+                let shaped_glyphs = self.atlas.cluster_glyphs_styled(face, text, px, mods.bold, mods.italic);
                 for glyph in shaped_glyphs.iter() {
                     self.draw_glyph(
                         glyph.face,
@@ -2406,14 +2406,27 @@ impl GpuSink {
                         x_px + f64::from(glyph.dx),
                         base_y,
                         rgb,
-                        mods,
+                        glyph.synth_bold,
+                        glyph.synth_italic,
                         frame,
                     );
                 }
             }
             _ => {
-                if let Some((resolved_face, gid)) = self.atlas.char_glyph(face, ch) {
-                    self.draw_glyph(resolved_face, gid, px, x_px, base_y, rgb, mods, frame);
+                if let Some((resolved_face, gid, synth_bold, synth_italic)) =
+                    self.atlas.char_glyph_styled(face, ch, mods.bold, mods.italic)
+                {
+                    self.draw_glyph(
+                        resolved_face,
+                        gid,
+                        px,
+                        x_px,
+                        base_y,
+                        rgb,
+                        synth_bold,
+                        synth_italic,
+                        frame,
+                    );
                 }
             }
         }
@@ -2428,7 +2441,8 @@ impl GpuSink {
         x_px: f64,
         base_y: f64,
         rgb: Rgb,
-        mods: Modifiers,
+        synth_bold: bool,
+        synth_italic: bool,
         frame: &mut FrameTarget<'_>,
     ) {
         if !x_px.is_finite() || !base_y.is_finite() || frame.scissor().is_none() {
@@ -2449,8 +2463,8 @@ impl GpuSink {
             face,
             gid,
             px,
-            mods.bold,
-            mods.italic,
+            synth_bold,
+            synth_italic,
             sub,
         ) {
             AtlasLookup::Hit(entry) => entry,
@@ -2469,8 +2483,8 @@ impl GpuSink {
                     face,
                     gid,
                     px,
-                    mods.bold,
-                    mods.italic,
+                    synth_bold,
+                    synth_italic,
                     sub,
                 ) {
                     AtlasLookup::Hit(entry) => entry,

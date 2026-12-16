@@ -1036,3 +1036,26 @@ fn gpu_matches_cpu_on_path_hostile_edge_cases() {
     };
     assert_gpu_matches_cpu("paths_hostile_edge_cases", &list, 20, 10, 1.0);
 }
+
+#[test]
+fn gpu_matches_cpu_on_styled_sans_and_mono_runs() {
+    let page_src = r#"<style>
+.sb { font-family: sans-serif; font-weight: bold; font-size: 20px; }
+.si { font-family: sans-serif; font-style: italic; font-size: 20px; }
+.sbi { font-family: sans-serif; font-weight: bold; font-style: italic; font-size: 20px; }
+.mb { font-weight: bold; }
+.mi { font-style: italic; }
+.mbi { font-weight: bold; font-style: italic; }
+</style>
+<screen style="width: 40; height: 12; flex-direction: column;">
+<text class="sb">Office waffle bold</text>
+<text class="si">Office waffle italic</text>
+<text class="sbi">Office waffle bold italic</text>
+<text class="mb">Mono bold 0123</text>
+<text class="mi">Mono italic 0123</text>
+<text class="mbi">Mono bold italic 0123</text>
+</screen>"#;
+    let list = page::display_list(page_src, None, None, 40, 12).unwrap();
+    assert_gpu_matches_cpu("styled_faces@1.0x", &list, 40, 12, 1.0);
+    assert_gpu_matches_cpu("styled_faces@2.0x", &list, 40, 12, 2.0);
+}

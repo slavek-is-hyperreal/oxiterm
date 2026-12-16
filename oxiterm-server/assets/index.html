@@ -1089,13 +1089,20 @@
             if (guiMode && lastA11y) renderA11y(lastA11y, false);
         }
 
-        // ── GUI fonts (Phase 6.1): the server defines the cell ────────────────
+        // ── GUI fonts (Phase 6.1 / U.Text): the server defines the cell & faces ─
         // Fetches /oxiui/fonts.json and registers each face under its id as the CSS family
-        // ("oxi-mono", "oxi-sans"). Returns the metrics document, or null (with a console
+        // ("oxi-mono", "oxi-mono-bold", "oxi-sans", "oxi-sans-bold", "oxi-sans-italic",
+        // "oxi-sans-bold-italic"). Returns the metrics document, or null (with a console
         // warning) if anything fails; the caller then keeps the browser-measured monospace.
-        // Ligatures: glyphs are painted one character at a time (never shaped as a run), so a
-        // ligature cannot form and shift the grid; featureSettings also switches liga/calt off
+        // Ligatures: mono glyphs are painted one character at a time (never shaped as a run), so
+        // a ligature cannot form and shift the grid; featureSettings also switches liga/calt off
         // for browsers that honour it on the FontFace descriptor.
+        function fontFaceDescriptor(id) {
+            return (id === 'oxi-mono' || id.startsWith('oxi-mono-'))
+                ? { featureSettings: '"liga" 0, "calt" 0' }
+                : {};
+        }
+
         async function loadGuiFonts() {
             try {
                 const res = await fetch('/oxiui/fonts.json');
@@ -1105,11 +1112,10 @@
                     throw new Error('fonts.json: bad metrics');
                 }
                 await Promise.all(m.faces.map(async (f) => {
-                    // Mono glyphs are painted one char at a time and must not ligate. The sans face is painted
-                    // as the server shaped it (clusters such as "ffi" are one glyph there), so it keeps
-                    // its ligatures.
-                    const desc = f.id === 'oxi-mono' ? { featureSettings: '"liga" 0, "calt" 0' } : {};
-                    const face = new FontFace(f.id, `url(${f.url_path})`, desc);
+                    // Mono glyphs are painted one char at a time and must not ligate. The sans faces
+                    // are painted as the server shaped them (clusters such as "ffi" are one glyph
+                    // there), so they keep their ligatures.
+                    const face = new FontFace(f.id, `url(${f.url_path})`, fontFaceDescriptor(f.id));
                     await face.load();
                     document.fonts.add(face);
                 }));
@@ -1143,8 +1149,7 @@
                     throw new Error('bad embedded font metrics');
                 }
                 await Promise.all(m.faces.map(async (f) => {
-                    const desc = f.id === 'oxi-mono' ? { featureSettings: '"liga" 0, "calt" 0' } : {};
-                    const face = new FontFace(f.id, oxi.local_font_bytes(f.id), desc);
+                    const face = new FontFace(f.id, oxi.local_font_bytes(f.id), fontFaceDescriptor(f.id));
                     await face.load();
                     document.fonts.add(face);
                 }));
@@ -1317,6 +1322,9 @@
                 // 0x10 dims. Any failure falls back to measuring the browser monospace.
                 const gf = localMode ? await loadLocalFonts() : guiMode ? await loadGuiFonts() : null;
                 term = new WebTerminal(canvas, gf ? `${gf.font_size_px}px "oxi-mono"` : "16px monospace", 20.0);
+                if (gf && typeof term.set_loaded_faces === 'function') {
+                    term.set_loaded_faces(gf.faces.map((f) => f.id).join(','));
+                }
                 [charWidth, charHeight] = term.get_char_dimensions();
                 if (gf) { charWidth = gf.cell_w_px; charHeight = gf.cell_h_px; }
             }

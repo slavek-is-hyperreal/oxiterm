@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use cosmic_text::{
-    fontdb, Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight, Wrap,
+    fontdb, Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap,
 };
 
 /// One positioned glyph of a [`ShapedLine`].
@@ -103,6 +103,7 @@ impl Shaper {
         size_px: f32,
         line_height_px: f32,
         bold: bool,
+        italic: bool,
     ) -> Vec<Option<RawParagraph>> {
         let family = self.families.get(font).unwrap_or(&self.family).clone();
         let metrics = Metrics::new(size_px, line_height_px);
@@ -110,7 +111,8 @@ impl Shaper {
         buf.set_wrap(Wrap::None);
         buf.set_size(None, None);
         let weight = if bold { Weight::BOLD } else { Weight::NORMAL };
-        let attrs = Attrs::new().family(Family::Name(&family)).weight(weight);
+        let style = if italic { Style::Italic } else { Style::Normal };
+        let attrs = Attrs::new().family(Family::Name(&family)).weight(weight).style(style);
         buf.set_text(text, &attrs, Shaping::Advanced, None);
         buf.shape_until_scroll(&mut self.fs, false);
         let ids = &self.ids;

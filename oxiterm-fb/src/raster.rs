@@ -675,22 +675,22 @@ impl Canvas<'_> {
     fn text_at(&mut self, face: u8, ch: char, cluster: Option<&str>, px: f32, x: f64, base_y: f64, c: Rgb, mods: Modifiers) {
         match cluster {
             Some(t) if t.chars().nth(crate::glyphs::MAX_CLUSTER_CHARS).is_none() => {
-                let gl = self.cache.cluster_glyphs(face, t, px);
+                let gl = self.cache.cluster_glyphs_styled(face, t, px, mods.bold, mods.italic);
                 for g in gl.iter() {
-                    self.draw_glyph(g.face, g.gid, px, x + f64::from(g.dx), base_y, c, mods);
+                    self.draw_glyph(g.face, g.gid, px, x + f64::from(g.dx), base_y, c, g.synth_bold, g.synth_italic);
                 }
             }
             // no cluster, or one too long to re-shape: the glyph's own char
             _ => {
-                if let Some((f, gid)) = self.cache.char_glyph(face, ch) {
-                    self.draw_glyph(f, gid, px, x, base_y, c, mods);
+                if let Some((f, gid, synth_bold, synth_italic)) = self.cache.char_glyph_styled(face, ch, mods.bold, mods.italic) {
+                    self.draw_glyph(f, gid, px, x, base_y, c, synth_bold, synth_italic);
                 }
             }
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_glyph(&mut self, face: u8, gid: u16, px: f32, x: f64, base_y: f64, c: Rgb, mods: Modifiers) {
+    fn draw_glyph(&mut self, face: u8, gid: u16, px: f32, x: f64, base_y: f64, c: Rgb, synth_bold: bool, synth_italic: bool) {
         if !x.is_finite() || !base_y.is_finite() {
             return;
         }
@@ -703,7 +703,7 @@ impl Canvas<'_> {
             sub = 0;
         }
         let by = base_y.round() as i64;
-        let Some(m) = self.cache.mask(face, gid, px, mods.bold, mods.italic, sub) else { return };
+        let Some(m) = self.cache.mask(face, gid, px, synth_bold, synth_italic, sub) else { return };
         let dx = ix + i64::from(m.left);
         let dy = by - i64::from(m.top);
         let clip = self.clip();

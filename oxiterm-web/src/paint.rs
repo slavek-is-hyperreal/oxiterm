@@ -85,13 +85,102 @@ fn border_style(c: &BorderChars, w: f32, h: f32) -> BorderStyle {
     }
 }
 
-fn font_for(m: &Metrics, mods: Modifiers) -> String {
+fn font_for(m: &Metrics, faces: LoadedFaces, mods: Modifiers) -> String {
+    font_for_faces(&m.base_font, faces, mods)
+}
+
+/// CSS font for a cell-grid or unshaped monospace run using `base_font` and `faces`.
+pub fn font_for_faces(base_font: &str, faces: LoadedFaces, mods: Modifiers) -> String {
+    if base_font.contains("oxi-mono") {
+        let (id, sb, si) = faces.resolve(true, mods.bold, mods.italic);
+        let family_replaced = if id == "oxi-mono" {
+            std::borrow::Cow::Borrowed(base_font)
+        } else {
+            std::borrow::Cow::Owned(base_font.replacen("oxi-mono", id, 1))
+        };
+        return format!(
+            "{}{}{}",
+            if sb { "bold " } else { "" },
+            if si { "italic " } else { "" },
+            family_replaced
+        );
+    }
     format!(
         "{}{}{}",
         if mods.bold { "bold " } else { "" },
         if mods.italic { "italic " } else { "" },
-        m.base_font
+        base_font
     )
+}
+
+/// Styled font faces loaded from `/oxiui/fonts.json` (or `local_fonts_json`). When a styled face
+/// is absent (e.g. `oxi-mono-italic`), Canvas2D receives the CSS `bold` / `italic` keyword so
+/// it synthesises that axis; when present, the exact face family is named without synthesis.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LoadedFaces {
+    pub mono_bold: bool,
+    pub mono_italic: bool,
+    pub mono_bold_italic: bool,
+    pub sans_bold: bool,
+    pub sans_italic: bool,
+    pub sans_bold_italic: bool,
+}
+
+impl LoadedFaces {
+    /// Builds a [`LoadedFaces`] set from the face `id` strings advertised in `fonts.json`.
+    pub fn from_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut out = Self::default();
+        for id in ids {
+            match id.trim() {
+                "oxi-mono-bold" => out.mono_bold = true,
+                "oxi-mono-italic" => out.mono_italic = true,
+                "oxi-mono-bold-italic" => out.mono_bold_italic = true,
+                "oxi-sans-bold" => out.sans_bold = true,
+                "oxi-sans-italic" => out.sans_italic = true,
+                "oxi-sans-bold-italic" => out.sans_bold_italic = true,
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Parses a comma-separated list of loaded face ids (used across the wasm-bindgen boundary).
+    pub fn from_csv(ids_csv: &str) -> Self {
+        Self::from_ids(ids_csv.split(','))
+    }
+
+    /// Resolves `(is_mono, bold, italic)` to `(css_family_id, synth_bold, synth_italic)`.
+    pub fn resolve(&self, is_mono: bool, bold: bool, italic: bool) -> (&'static str, bool, bool) {
+        let (has_b, has_i, has_bi, base, b_id, i_id, bi_id) = if is_mono {
+            (
+                self.mono_bold,
+                self.mono_italic,
+                self.mono_bold_italic,
+                "oxi-mono",
+                "oxi-mono-bold",
+                "oxi-mono-italic",
+                "oxi-mono-bold-italic",
+            )
+        } else {
+            (
+                self.sans_bold,
+                self.sans_italic,
+                self.sans_bold_italic,
+                "oxi-sans",
+                "oxi-sans-bold",
+                "oxi-sans-italic",
+                "oxi-sans-bold-italic",
+            )
+        };
+        match (bold, italic) {
+            (true, true) if has_bi => (bi_id, false, false),
+            (true, true) if has_b => (b_id, false, true),
+            (true, true) if has_i => (i_id, true, false),
+            (true, false) if has_b => (b_id, false, false),
+            (false, true) if has_i => (i_id, false, false),
+            _ => (base, bold, italic),
+        }
+    }
 }
 
 impl Metrics {
@@ -111,15 +200,20 @@ impl Metrics {
 
 /// CSS font of a shaped glyph: `[bold ][italic ]<size * scale>px "<face>", <generic>`. Without
 /// the bundled faces only the generic family is used.
-fn run_font(m: &Metrics, mods: Modifiers, face: u8, size_px: f32) -> String {
+fn run_font(m: &Metrics, faces: LoadedFaces, mods: Modifiers, face: u8, size_px: f32) -> String {
     let px = (f64::from(size_px) * m.scale() * 100.0).round() / 100.0;
-    let family = match (m.bundled_fonts(), face == FACE_MONO) {
-        (true, true) => "\"oxi-mono\", monospace",
-        (true, false) => "\"oxi-sans\", sans-serif",
-        (false, true) => "monospace",
-        (false, false) => "sans-serif",
-    };
-    format!("{}{}{px}px {family}", if mods.bold { "bold " } else { "" }, if mods.italic { "italic " } else { "" })
+    if m.bundled_fonts() {
+        let is_mono = face == FACE_MONO;
+        let (id, sb, si) = faces.resolve(is_mono, mods.bold, mods.italic);
+        let generic = if is_mono { "monospace" } else { "sans-serif" };
+        return format!(
+            "{}{}{px}px \"{id}\", {generic}",
+            if sb { "bold " } else { "" },
+            if si { "italic " } else { "" },
+        );
+    }
+    let generic = if face == FACE_MONO { "monospace" } else { "sans-serif" };
+    format!("{}{}{px}px {generic}", if mods.bold { "bold " } else { "" }, if mods.italic { "italic " } else { "" })
 }
 
 /// Plans one shaped text run (inside the item's clip): a background box per line when the
@@ -129,6 +223,7 @@ fn run_font(m: &Metrics, mods: Modifiers, face: u8, size_px: f32) -> String {
 fn plan_shaped(
     ops: &mut Vec<PaintOp>,
     m: &Metrics,
+    faces: LoadedFaces,
     origin: PointF,
     glyphs: &[oxiterm_renderer::render::display_list::Glyph],
     run: &ShapedRun,
@@ -164,7 +259,7 @@ fn plan_shaped(
                 text,
                 x: (origin.x + g.x) as f64 * m.cw,
                 y: base_y,
-                font: run_font(m, mods, run.face_of(i + k), run.size_px),
+                font: run_font(m, faces, mods, run.face_of(i + k), run.size_px),
                 color: color.clone(),
             });
         }
@@ -279,6 +374,7 @@ fn plan_path(
 fn push_glyph_cell(
     ops: &mut Vec<PaintOp>,
     m: &Metrics,
+    faces: LoadedFaces,
     cx: f32,
     cy: f32,
     advance: f32,
@@ -293,7 +389,7 @@ fn push_glyph_cell(
     }
     let (x, y, w, _) = cell_rect(m, cx, cy, advance, 1.0);
     let color = get_color_str(fg, true);
-    ops.push(PaintOp::Text { ch, x, y, font: font_for(m, mods), color: color.clone() });
+    ops.push(PaintOp::Text { ch, x, y, font: font_for(m, faces, mods), color: color.clone() });
     if mods.underline {
         ops.push(PaintOp::Fill { x, y: y + m.ch - 2.0, w, h: 2.0, color });
     }
@@ -410,7 +506,7 @@ fn plan_border(
     if style == BorderStyle::Glyphs {
         // Same cell order as the cell sink; each frame cell drawn once.
         let g = |ops: &mut Vec<PaintOp>, cx: f32, cy: f32, ch: char| {
-            push_glyph_cell(ops, m, cx, cy, 1.0, ch, fg, bg, Modifiers::default());
+            push_glyph_cell(ops, m, LoadedFaces::default(), cx, cy, 1.0, ch, fg, bg, Modifiers::default());
         };
         g(ops, x, y, chars.top_left);
         if w > 1.0 {
@@ -475,7 +571,7 @@ fn plan_border(
     }
 }
 
-fn plan_grid(ops: &mut Vec<PaintOp>, m: &Metrics, rect: RectF, cells: &[GridCell]) {
+fn plan_grid(ops: &mut Vec<PaintOp>, m: &Metrics, faces: LoadedFaces, rect: RectF, cells: &[GridCell]) {
     let w = rect.w.max(0.0) as usize;
     if w == 0 {
         return;
@@ -489,12 +585,17 @@ fn plan_grid(ops: &mut Vec<PaintOp>, m: &Metrics, rect: RectF, cells: &[GridCell
         let row = (i / w) as f32;
         let adv = UnicodeWidthCache::get().width(c.ch);
         let adv = if adv == 0 { 1 } else { adv } as f32;
-        push_glyph_cell(ops, m, rect.x + col, rect.y + row, adv, c.ch, &c.fg, &c.bg, c.mods);
+        push_glyph_cell(ops, m, faces, rect.x + col, rect.y + row, adv, c.ch, &c.fg, &c.bg, c.mods);
     }
 }
 
-/// Maps a display list to paint operations. Balanced: every `Save` has a `Restore`.
+/// Maps a display list to paint operations (no styled faces assumed). Balanced: every `Save` has a `Restore`.
 pub fn plan(list: &DisplayList, m: &Metrics) -> Vec<PaintOp> {
+    plan_with_faces(list, m, LoadedFaces::default())
+}
+
+/// Maps a display list to paint operations using the styled faces registered from `fonts.json`.
+pub fn plan_with_faces(list: &DisplayList, m: &Metrics, faces: LoadedFaces) -> Vec<PaintOp> {
     let mut ops = Vec::new();
     let mut clip_depth = 0usize;
     for (i, item) in list.items.iter().enumerate() {
@@ -529,11 +630,11 @@ pub fn plan(list: &DisplayList, m: &Metrics) -> Vec<PaintOp> {
                 ops.push(PaintOp::Save);
                 ops.push(PaintOp::ClipRect { x: cx, y: cy, w: cw, h: ch });
                 match shaped {
-                    Some(run) => plan_shaped(&mut ops, m, *origin, glyphs, run, fg, bg, *mods),
+                    Some(run) => plan_shaped(&mut ops, m, faces, *origin, glyphs, run, fg, bg, *mods),
                     None => {
                         for g in glyphs {
                             push_glyph_cell(
-                                &mut ops, m, origin.x + g.x, origin.y + g.y, g.advance, g.ch, fg, bg, *mods,
+                                &mut ops, m, faces, origin.x + g.x, origin.y + g.y, g.advance, g.ch, fg, bg, *mods,
                             );
                         }
                     }
@@ -542,7 +643,7 @@ pub fn plan(list: &DisplayList, m: &Metrics) -> Vec<PaintOp> {
             }
             // Never sent by the server (replaced by CellGrid); nothing to paint.
             DisplayItem::Legacy { .. } => {}
-            DisplayItem::CellGrid { rect, cells } => plan_grid(&mut ops, m, *rect, cells),
+            DisplayItem::CellGrid { rect, cells } => plan_grid(&mut ops, m, faces, *rect, cells),
             DisplayItem::PushClip { rect } => {
                 let (x, y, w, h) = cell_rect(m, rect.x, rect.y, rect.w, rect.h);
                 ops.push(PaintOp::Save);
@@ -1052,5 +1153,71 @@ mod tests {
             panic!()
         };
         assert_eq!(ax + aw, *bx);
+    }
+
+    #[test]
+    fn loaded_styled_faces_drop_synthesis_and_mono_italic_keeps_slant() {
+        let faces = LoadedFaces::from_csv(
+            "oxi-mono,oxi-sans,oxi-mono-bold,oxi-sans-bold,oxi-sans-italic,oxi-sans-bold-italic",
+        );
+        let m = bundled(9.6);
+
+        // Sans bold, italic, bold-italic pick the exact styled family with NO CSS bold/italic keyword.
+        for (bold, italic, want_sans) in [
+            (false, false, "24px \"oxi-sans\", sans-serif"),
+            (true, false, "24px \"oxi-sans-bold\", sans-serif"),
+            (false, true, "24px \"oxi-sans-italic\", sans-serif"),
+            (true, true, "24px \"oxi-sans-bold-italic\", sans-serif"),
+        ] {
+            let ops = plan_with_faces(
+                &shaped_list(AnsiColor::Reset, Modifiers { bold, underline: false, italic }),
+                &m,
+                faces,
+            );
+            let r = runs(&ops);
+            assert_eq!(r[0].3, want_sans, "sans ({bold},{italic})");
+        }
+
+        // Mono fallback inside shaped run + unshaped mono Text + CellGrid:
+        // - mono bold -> real oxi-mono-bold (no "bold " prefix)
+        // - mono italic -> synthetic "italic " on oxi-mono
+        // - mono bold+italic -> real oxi-mono-bold + synthetic "italic "
+        for (bold, italic, want_mono_shaped, want_mono_cell) in [
+            (true, false, "24px \"oxi-mono-bold\", monospace", "16px \"oxi-mono-bold\""),
+            (false, true, "italic 24px \"oxi-mono\", monospace", "italic 16px \"oxi-mono\""),
+            (true, true, "italic 24px \"oxi-mono-bold\", monospace", "italic 16px \"oxi-mono-bold\""),
+        ] {
+            let mods = Modifiers { bold, underline: false, italic };
+            let shaped_ops = plan_with_faces(&shaped_list(AnsiColor::Reset, mods), &m, faces);
+            assert_eq!(runs(&shaped_ops)[2].3, want_mono_shaped, "mono shaped ({bold},{italic})");
+
+            let mono_text = DisplayList {
+                items: vec![DisplayItem::Text {
+                    node: NodeId(1),
+                    origin: PointF { x: 0.0, y: 0.0 },
+                    clip: RectF::new(0.0, 0.0, 4.0, 1.0),
+                    glyphs: vec![Glyph { x: 0.0, y: 0.0, ch: 'A', advance: 1.0 }],
+                    fg: AnsiColor::Reset,
+                    bg: AnsiColor::Reset,
+                    mods,
+                    shaped: None,
+                }],
+            };
+            let cell_ops = plan_with_faces(&mono_text, &m, faces);
+            let font = cell_ops
+                .iter()
+                .find_map(|o| if let PaintOp::Text { font, .. } = o { Some(font.as_str()) } else { None })
+                .unwrap();
+            assert_eq!(font, want_mono_cell, "mono unshaped ({bold},{italic})");
+        }
+    }
+
+    #[cfg(feature = "local")]
+    #[test]
+    fn loaded_faces_driven_by_bundle_metrics_matches_bundled_slots() {
+        let metrics = oxiterm_renderer::text::bundle::FontBundle::metrics();
+        let faces = LoadedFaces::from_ids(metrics.faces.iter().map(|f| f.id));
+        assert!(faces.mono_bold && faces.sans_bold && faces.sans_italic && faces.sans_bold_italic);
+        assert!(!faces.mono_italic && !faces.mono_bold_italic);
     }
 }

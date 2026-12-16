@@ -43,7 +43,7 @@ use std::sync::{Arc, OnceLock};
 use oxiterm_proto::style::FontFace;
 use parking_lot::Mutex;
 
-use super::bundle::{MONO_TTF, SANS_TTF};
+use super::bundle::{FontBundle, MONO_ID, SANS_ID};
 use super::shaping::{RawParagraph, Shaper};
 use crate::font::{ResolvedFont, CELL_H_PX, CELL_W_PX, DEFAULT_FONT_SIZE_PX};
 
@@ -135,12 +135,14 @@ impl TextLayout {
 
 static SHAPER: OnceLock<Option<Mutex<Shaper>>> = OnceLock::new();
 
-/// Runs `f` on the process-wide shaper, building it on first use (the bundled mono face is font
-/// 0, the sans face font 1). `None` if the bundled faces fail to parse. One `FontSystem` serves
-/// every session: its state is only font tables and per-call buffers, and shaping is a pure
+/// Runs `f` on the process-wide shaper, building it on first use from all bundled faces in
+/// [`FontBundle::shaper_bytes`]. `None` if the bundled faces fail to parse. One `FontSystem`
+/// serves every session: its state is only font tables and per-call buffers, and shaping is a pure
 /// function of its arguments, so sharing cannot change a result.
 pub fn with_shaper<R>(f: impl FnOnce(&mut Shaper) -> R) -> Option<R> {
-    let m = SHAPER.get_or_init(|| Shaper::new(&[MONO_TTF, SANS_TTF]).map(Mutex::new)).as_ref()?;
+    let m = SHAPER
+        .get_or_init(|| Shaper::new(FontBundle::shaper_bytes()).map(Mutex::new))
+        .as_ref()?;
     Some(f(&mut m.lock()))
 }
 
@@ -149,10 +151,22 @@ pub fn shaper_built() -> bool {
     SHAPER.get().is_some()
 }
 
-fn font_index(face: FontFace) -> usize {
+fn base_id(face: FontFace) -> &'static str {
     match face {
-        FontFace::Mono => 0,
-        FontFace::Sans => 1,
+        FontFace::Mono => MONO_ID,
+        FontFace::Sans => SANS_ID,
+    }
+}
+
+fn font_index(face: FontFace, bold: bool, italic: bool) -> usize {
+    FontBundle::resolve_face(base_id(face), bold, italic).index
+}
+
+fn face_from_index(idx: usize, fallback: FontFace) -> FontFace {
+    match FontBundle::bundled_faces().get(idx).map(|f| f.base) {
+        Some(id) if id == MONO_ID => FontFace::Mono,
+        Some(id) if id == SANS_ID => FontFace::Sans,
+        _ => fallback,
     }
 }
 
@@ -181,7 +195,14 @@ fn notdef_advance(cluster: &str, size_px: f32) -> f32 {
 /// Builds the unwrapped layout (one line per paragraph).
 fn build_base(text: Arc<str>, font: ResolvedFont) -> Option<TextLayout> {
     let raws: Vec<Option<RawParagraph>> = with_shaper(|s| {
-        s.shape_paragraphs(font_index(font.face), &text, font.size_px, font.line_height_px, font.bold)
+        s.shape_paragraphs(
+            font_index(font.face, font.bold, font.italic),
+            &text,
+            font.size_px,
+            font.line_height_px,
+            font.bold,
+            font.italic,
+        )
     })?;
     let lh = font.line_height_px;
     // Paragraphs the library gave no line for (empty ones) borrow the baseline of any other.
@@ -203,11 +224,7 @@ fn build_base(text: Arc<str>, font: ResolvedFont) -> Option<TextLayout> {
                     x: g.x + delta,
                     advance,
                     glyph_id: g.glyph_id,
-                    face: match g.font {
-                        0 => FontFace::Mono,
-                        1 => FontFace::Sans,
-                        _ => font.face,
-                    },
+                    face: face_from_index(g.font, font.face),
                     start: (off + g.start) as u32,
                     end: (off + g.end) as u32,
                     is_space: is_space_cluster(cluster),
@@ -319,7 +336,7 @@ fn wrap(base: &TextLayout, max_px: f32) -> TextLayout {
 fn hash_key(text: &str, f: &ResolvedFont, w: Option<f32>) -> u64 {
     let mut h = DefaultHasher::new();
     text.hash(&mut h);
-    (font_index(f.face) as u8).hash(&mut h);
+    (font_index(f.face, f.bold, f.italic) as u8).hash(&mut h);
     f.size_px.to_bits().hash(&mut h);
     f.line_height_px.to_bits().hash(&mut h);
     f.bold.hash(&mut h);
@@ -612,5 +629,57 @@ mod tests {
         let b = c.base("abcd", &f).unwrap();
         assert!((b.max_content - 4.0 * 14.4).abs() < 1e-3);
         assert_eq!(b.height_cells(), 1.5);
+    }
+
+    #[test]
+    fn styled_faces_select_real_fonts_and_keep_mono_cell_width() {
+        let mut c = TextCache::new();
+        let sample = "MMMMiiiiWWWWwwww";
+        let reg = c.base(sample, &sans(16.0)).unwrap();
+        let bold = c.base(sample, &ResolvedFont { bold: true, ..sans(16.0) }).unwrap();
+        let ital = c.base(sample, &ResolvedFont { italic: true, ..sans(16.0) }).unwrap();
+        let bi = c.base(sample, &ResolvedFont { bold: true, italic: true, ..sans(16.0) }).unwrap();
+
+        // Bold and BoldItalic proportional faces have genuinely wider advances than Regular.
+        assert!(bold.max_content > reg.max_content, "bold {} vs reg {}", bold.max_content, reg.max_content);
+        assert!(bi.max_content > ital.max_content, "bi {} vs ital {}", bi.max_content, ital.max_content);
+
+        // Verify Shaper directly picked the distinct styled font slots for Sans and Mono.
+        with_shaper(|s| {
+            let probe = "a";
+            let g_reg = s.shape_paragraphs(font_index(FontFace::Sans, false, false), probe, 16.0, 20.0, false, false)[0].as_ref().unwrap().glyphs[0];
+            let g_bold = s.shape_paragraphs(font_index(FontFace::Sans, true, false), probe, 16.0, 20.0, true, false)[0].as_ref().unwrap().glyphs[0];
+            let g_ital = s.shape_paragraphs(font_index(FontFace::Sans, false, true), probe, 16.0, 20.0, false, true)[0].as_ref().unwrap().glyphs[0];
+            let g_bi = s.shape_paragraphs(font_index(FontFace::Sans, true, true), probe, 16.0, 20.0, true, true)[0].as_ref().unwrap().glyphs[0];
+            assert_eq!(g_reg.font, font_index(FontFace::Sans, false, false));
+            assert_eq!(g_bold.font, font_index(FontFace::Sans, true, false));
+            assert_eq!(g_ital.font, font_index(FontFace::Sans, false, true));
+            assert_eq!(g_bi.font, font_index(FontFace::Sans, true, true));
+
+            // Mono: bold selects NotoSansMono-Bold; italic (absent) stays on NotoSansMono-Regular;
+            // bold+italic selects NotoSansMono-Bold (never jumping to NotoSans-Italic).
+            let m_reg = s.shape_paragraphs(font_index(FontFace::Mono, false, false), probe, 16.0, 20.0, false, false)[0].as_ref().unwrap().glyphs[0];
+            let m_bold = s.shape_paragraphs(font_index(FontFace::Mono, true, false), probe, 16.0, 20.0, true, false)[0].as_ref().unwrap().glyphs[0];
+            let m_ital = s.shape_paragraphs(font_index(FontFace::Mono, false, true), probe, 16.0, 20.0, false, true)[0].as_ref().unwrap().glyphs[0];
+            let m_bi = s.shape_paragraphs(font_index(FontFace::Mono, true, true), probe, 16.0, 20.0, true, true)[0].as_ref().unwrap().glyphs[0];
+            assert_eq!(m_reg.font, 0);
+            assert_eq!(m_bold.font, font_index(FontFace::Mono, true, false));
+            assert_eq!(m_ital.font, 0, "mono italic must stay on mono regular (synthetic slant)");
+            assert_eq!(m_bi.font, font_index(FontFace::Mono, true, false));
+        }).unwrap();
+
+        // Mono bold keeps the exact same cell width as mono regular (both 16 px and 24 px).
+        for size in [16.0f32, 24.0] {
+            let m_reg = c.base(sample, &ResolvedFont { face: FontFace::Mono, size_px: size, line_height_px: size * 1.25, bold: false, italic: false }).unwrap();
+            let m_bold = c.base(sample, &ResolvedFont { face: FontFace::Mono, size_px: size, line_height_px: size * 1.25, bold: true, italic: false }).unwrap();
+            let m_ital = c.base(sample, &ResolvedFont { face: FontFace::Mono, size_px: size, line_height_px: size * 1.25, bold: false, italic: true }).unwrap();
+            assert!((m_bold.max_content - m_reg.max_content).abs() < 1e-3, "mono bold width @ {size}");
+            assert!((m_ital.max_content - m_reg.max_content).abs() < 1e-3, "mono italic width @ {size}");
+        }
+
+        // Box-drawing fallback inside bold Sans still maps back to FontFace::Mono.
+        let fb = c.base("a\u{2500}b", &ResolvedFont { bold: true, ..sans(16.0) }).unwrap();
+        let g = &fb.lines[0].glyphs;
+        assert_eq!((g[0].face, g[1].face, g[2].face), (FontFace::Sans, FontFace::Mono, FontFace::Sans));
     }
 }

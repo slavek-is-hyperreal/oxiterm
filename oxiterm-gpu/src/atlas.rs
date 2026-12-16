@@ -1,9 +1,9 @@
 //! CPU-rasterized glyph atlas packed with `etagere` into an `R8Unorm` GPU texture.
 //!
-//! Uses the exact same bundled fonts (`NotoSansMono-Regular.ttf`, `NotoSans-Regular.ttf`),
-//! `swash` outline rasterizer (quarter-pixel horizontal subpixel phases, synthetic bold/italic),
-//! and `oxiterm-renderer` cluster `Shaper` as `oxiterm-fb` so GPU text matches CPU reference
-//! rendering pixel-for-pixel.
+//! Uses the exact same bundled fonts (`FontBundle::bundled_faces()`),
+//! `swash` outline rasterizer (quarter-pixel horizontal subpixel phases, synthetic bold/italic
+//! only when a style slot is absent), and `oxiterm-renderer` cluster `Shaper` as `oxiterm-fb` so
+//! GPU text matches CPU reference rendering pixel-for-pixel.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -64,6 +64,8 @@ pub struct ClusterGlyph {
     pub gid: u16,
     /// Horizontal offset from the cluster origin in px.
     pub dx: f32,
+    pub synth_bold: bool,
+    pub synth_italic: bool,
 }
 
 /// Placement and atlas pixel coordinates of a cached glyph mask.
@@ -104,14 +106,13 @@ struct MaskKey {
     sub: u8,
 }
 
-fn load_font(id: &str) -> FontRef<'static> {
-    let bytes = FontBundle::font_bytes(id).expect("bundled face exists");
-    FontRef::from_index(bytes, 0).expect("bundled face parses")
+fn base_id(face: u8) -> &'static str {
+    if face == FACE_SANS { SANS_ID } else { MONO_ID }
 }
 
 /// Dynamic GPU glyph atlas backed by `etagere`, `swash`, and an `R8Unorm` `wgpu::Texture`.
 pub struct GlyphAtlas {
-    fonts: [FontRef<'static>; 2],
+    fonts: Vec<FontRef<'static>>,
     scale_ctx: ScaleContext,
     shaper: Shaper,
     mono_baseline_px: f32,
@@ -126,7 +127,7 @@ pub struct GlyphAtlas {
     entries: HashMap<MaskKey, AtlasEntry>,
     entry_bytes: usize,
     empty_glyphs: HashSet<MaskKey>,
-    clusters: HashMap<(u8, Box<str>, u32), Arc<[ClusterGlyph]>>,
+    clusters: HashMap<(u8, bool, bool, Box<str>, u32), Arc<[ClusterGlyph]>>,
     cluster_bytes: usize,
 
     hits: u64,
@@ -138,16 +139,18 @@ pub struct GlyphAtlas {
 impl GlyphAtlas {
     /// Creates a new glyph atlas texture and bind group on `device`.
     pub fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> Self {
-        let mono = FontBundle::font_bytes(MONO_ID).expect("mono face");
-        let sans = FontBundle::font_bytes(SANS_ID).expect("sans face");
-        let mut shaper = Shaper::new(&[mono, sans]).expect("bundled faces shape");
+        let mut shaper = Shaper::new(FontBundle::shaper_bytes()).expect("bundled faces shape");
         let mono_baseline_px = shaper
-            .shape_paragraphs(FACE_MONO as usize, "M", 16.0, 20.0, false)
+            .shape_paragraphs(FACE_MONO as usize, "M", 16.0, 20.0, false, false)
             .into_iter()
             .next()
             .flatten()
             .map(|p| p.baseline_off)
             .expect("mono baseline");
+        let fonts = FontBundle::bundled_faces()
+            .iter()
+            .map(|f| FontRef::from_index(f.bytes, 0).expect("bundled face parses"))
+            .collect();
 
         let max_dim = device.limits().max_texture_dimension_2d;
         let max_atlas_size = MAX_ATLAS_SIZE.min(max_dim).max(256);
@@ -169,7 +172,7 @@ impl GlyphAtlas {
         let allocator = AtlasAllocator::new(size2(atlas_size.cast_signed(), atlas_size.cast_signed()));
 
         Self {
-            fonts: [load_font(MONO_ID), load_font(SANS_ID)],
+            fonts,
             scale_ctx: ScaleContext::new(),
             shaper,
             mono_baseline_px,
@@ -272,42 +275,88 @@ impl GlyphAtlas {
         self.resets += 1;
     }
 
-    fn lookup_cmap(&self, face: u8, ch: char) -> u16 {
-        self.fonts[(face as usize).min(1)].charmap().map(ch)
+    fn lookup_cmap(&self, slot: usize, ch: char) -> u16 {
+        self.fonts.get(slot).map_or(0, |f| f.charmap().map(ch))
     }
 
-    /// Maps one character to `(face, glyph_id)` using the requested face then the other bundled
-    /// face. Returns `None` when neither face contains the character (`.notdef` is never drawn).
-    pub fn char_glyph(&self, face: u8, ch: char) -> Option<(u8, u16)> {
+    /// Maps one character for `(face, bold, italic)` to `(font_slot, glyph_id, synth_bold,
+    /// synth_italic)`, checking the resolved styled slot, then the base family Regular slot, then
+    /// the other bundled family. Returns `None` when neither family contains the character.
+    pub fn char_glyph_styled(
+        &self,
+        face: u8,
+        ch: char,
+        bold: bool,
+        italic: bool,
+    ) -> Option<(u8, u16, bool, bool)> {
         let face = face.min(FACE_SANS);
-        let g = self.lookup_cmap(face, ch);
+        let r = FontBundle::resolve_face(base_id(face), bold, italic);
+        let g = self.lookup_cmap(r.index, ch);
         if g != 0 {
-            return Some((face, g));
+            return Some((r.index as u8, g, r.synth_bold, r.synth_italic));
+        }
+        if r.index != face as usize {
+            let g = self.lookup_cmap(face as usize, ch);
+            if g != 0 {
+                return Some((face, g, bold, italic));
+            }
         }
         let other = 1 - face;
-        let g = self.lookup_cmap(other, ch);
-        (g != 0).then_some((other, g))
+        let ro = FontBundle::resolve_face(base_id(other), bold, italic);
+        let g = self.lookup_cmap(ro.index, ch);
+        if g != 0 {
+            return Some((ro.index as u8, g, ro.synth_bold, ro.synth_italic));
+        }
+        if ro.index != other as usize {
+            let g = self.lookup_cmap(other as usize, ch);
+            if g != 0 {
+                return Some((other, g, bold, italic));
+            }
+        }
+        None
     }
 
-    /// Shapes a multi-character cluster (e.g. ligature or combining mark) at `size_px`.
-    pub fn cluster_glyphs(&mut self, face: u8, text: &str, size_px: f32) -> Arc<[ClusterGlyph]> {
+    /// Maps one character to `(face, glyph_id)` in Regular style using the requested face then the
+    /// other bundled face. Returns `None` when neither face contains the character.
+    pub fn char_glyph(&self, face: u8, ch: char) -> Option<(u8, u16)> {
+        self.char_glyph_styled(face, ch, false, false).map(|(f, g, _, _)| (f, g))
+    }
+
+    /// Shapes a multi-character cluster (e.g. ligature or combining mark) at `size_px` for
+    /// `(face, bold, italic)`.
+    pub fn cluster_glyphs_styled(
+        &mut self,
+        face: u8,
+        text: &str,
+        size_px: f32,
+        bold: bool,
+        italic: bool,
+    ) -> Arc<[ClusterGlyph]> {
         let face = face.min(FACE_SANS);
         if !size_ok(size_px) || text.is_empty() || text.chars().nth(MAX_CLUSTER_CHARS).is_some() {
             return Arc::from([]);
         }
-        let key = (face, Box::<str>::from(text), size_px.to_bits());
+        let key = (face, bold, italic, Box::<str>::from(text), size_px.to_bits());
         if let Some(c) = self.clusters.get(&key) {
             return c.clone();
         }
-        let paras = self.shaper.shape_paragraphs(face as usize, text, size_px, size_px * 1.25, false);
+        let resolved = FontBundle::resolve_face(base_id(face), bold, italic);
+        let paras = self.shaper.shape_paragraphs(resolved.index, text, size_px, size_px * 1.25, bold, italic);
+        let bundled = FontBundle::bundled_faces();
         let glyphs: Vec<ClusterGlyph> = paras.into_iter().next().flatten().map_or_default(|p| {
             p.glyphs
                 .iter()
                 .filter(|g| g.glyph_id != 0)
-                .map(|g| ClusterGlyph {
-                    face: if g.font <= 1 { g.font as u8 } else { face },
-                    gid: g.glyph_id,
-                    dx: g.x,
+                .map(|g| {
+                    let slot = if g.font < self.fonts.len() { g.font } else { resolved.index };
+                    let bf = &bundled[slot];
+                    ClusterGlyph {
+                        face: slot as u8,
+                        gid: g.glyph_id,
+                        dx: g.x,
+                        synth_bold: bold && !bf.bold,
+                        synth_italic: italic && !bf.italic,
+                    }
                 })
                 .collect()
         });
@@ -320,6 +369,11 @@ impl GlyphAtlas {
         self.cluster_bytes += cost;
         self.clusters.insert(key, arc.clone());
         arc
+    }
+
+    /// Shapes a multi-character cluster at `size_px` in Regular style.
+    pub fn cluster_glyphs(&mut self, face: u8, text: &str, size_px: f32) -> Arc<[ClusterGlyph]> {
+        self.cluster_glyphs_styled(face, text, size_px, false, false)
     }
 
     fn remember_empty(&mut self, key: MaskKey) {
@@ -347,7 +401,8 @@ impl GlyphAtlas {
             }
             return AtlasLookup::Empty;
         }
-        let face = face.min(FACE_SANS);
+        let max_face = self.fonts.len().saturating_sub(1) as u8;
+        let face = face.min(max_face);
         let key = MaskKey { face, gid, size_bits: size_px.to_bits(), bold, italic, sub };
         if let Some(entry) = self.entries.get(&key) {
             self.hits += 1;
@@ -636,4 +691,122 @@ fn create_atlas_texture(
         ],
     });
     (texture, bind_group)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::{GpuContext, GpuError};
+
+    fn test_ctx() -> Option<GpuContext> {
+        match GpuContext::new_headless() {
+            Ok(c) => Some(c),
+            Err(GpuError::NoAdapter(msg)) => {
+                eprintln!("SKIP atlas unit test: {msg}");
+                None
+            }
+            Err(other) => panic!("GPU context init failed unexpectedly: {other}"),
+        }
+    }
+
+    fn atlas_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("test-atlas-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                    count: None,
+                },
+            ],
+        })
+    }
+
+    #[test]
+    fn styled_faces_resolve_correctly_and_key_separately_in_atlas() {
+        let Some(ctx) = test_ctx() else { return };
+        let bgl = atlas_layout(ctx.device());
+        let mut atlas = GlyphAtlas::new(ctx.device(), &bgl);
+
+        // Sans bold, italic, bold-italic pick real styled slots with no synthetic flags.
+        let (reg_slot, reg_gid, reg_sb, reg_si) =
+            atlas.char_glyph_styled(FACE_SANS, 'A', false, false).unwrap();
+        assert_eq!((reg_slot, reg_sb, reg_si), (FACE_SANS, false, false));
+
+        for (bold, italic, want_id) in [
+            (true, false, "oxi-sans-bold"),
+            (false, true, "oxi-sans-italic"),
+            (true, true, "oxi-sans-bold-italic"),
+        ] {
+            let (slot, gid, sb, si) = atlas.char_glyph_styled(FACE_SANS, 'A', bold, italic).unwrap();
+            assert!(!sb && !si, "sans ({bold}, {italic}) must not synthesize");
+            assert_eq!(FontBundle::bundled_faces()[slot as usize].id, want_id);
+            assert!(matches!(
+                atlas.get_or_insert(ctx.queue(), slot, gid, 16.0, sb, si, 0),
+                AtlasLookup::Hit(_)
+            ));
+        }
+
+        // Mono bold uses oxi-mono-bold without synthetic emboldening.
+        let (mb_slot, mb_gid, mb_sb, mb_si) =
+            atlas.char_glyph_styled(FACE_MONO, 'A', true, false).unwrap();
+        assert_eq!(FontBundle::bundled_faces()[mb_slot as usize].id, "oxi-mono-bold");
+        assert!(!mb_sb && !mb_si);
+        assert!(matches!(
+            atlas.get_or_insert(ctx.queue(), mb_slot, mb_gid, 16.0, mb_sb, mb_si, 0),
+            AtlasLookup::Hit(_)
+        ));
+
+        // Mono italic lacks an upstream file -> Regular slot + synthetic slant.
+        let (mi_slot, mi_gid, mi_sb, mi_si) =
+            atlas.char_glyph_styled(FACE_MONO, 'A', false, true).unwrap();
+        assert_eq!((mi_slot, mi_sb, mi_si), (FACE_MONO, false, true));
+        assert!(matches!(
+            atlas.get_or_insert(ctx.queue(), mi_slot, mi_gid, 16.0, mi_sb, mi_si, 0),
+            AtlasLookup::Hit(_)
+        ));
+
+        // Mono bold+italic -> oxi-mono-bold + synthetic slant.
+        let (mbi_slot, mbi_gid, mbi_sb, mbi_si) =
+            atlas.char_glyph_styled(FACE_MONO, 'A', true, true).unwrap();
+        assert_eq!(FontBundle::bundled_faces()[mbi_slot as usize].id, "oxi-mono-bold");
+        assert!(!mbi_sb && mbi_si);
+        assert!(matches!(
+            atlas.get_or_insert(ctx.queue(), mbi_slot, mbi_gid, 16.0, mbi_sb, mbi_si, 0),
+            AtlasLookup::Hit(_)
+        ));
+
+        // Regular sans too -> all 7 distinct (face_slot, synth_flags) entries live together.
+        assert!(matches!(
+            atlas.get_or_insert(ctx.queue(), reg_slot, reg_gid, 16.0, reg_sb, reg_si, 0),
+            AtlasLookup::Hit(_)
+        ));
+        assert_eq!(atlas.glyph_count(), 7);
+        assert_eq!(atlas.misses(), 7);
+
+        // Second lookup is a cache hit (no new atlas entry).
+        assert!(matches!(
+            atlas.get_or_insert(ctx.queue(), mb_slot, mb_gid, 16.0, mb_sb, mb_si, 0),
+            AtlasLookup::Hit(_)
+        ));
+        assert_eq!(atlas.hits(), 1);
+
+        // Cluster cache distinguishes Regular vs Bold Sans clusters.
+        let c_reg = atlas.cluster_glyphs_styled(FACE_SANS, "fi", 16.0, false, false);
+        let c_bold = atlas.cluster_glyphs_styled(FACE_SANS, "fi", 16.0, true, false);
+        assert_eq!(c_reg[0].face, FACE_SANS);
+        assert_eq!(FontBundle::bundled_faces()[c_bold[0].face as usize].id, "oxi-sans-bold");
+        assert!(!c_bold[0].synth_bold && !c_bold[0].synth_italic);
+    }
 }
