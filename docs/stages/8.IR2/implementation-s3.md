@@ -52,7 +52,7 @@ Instructions in total: v1 14 017 272, v2 13 934 352. Declared locals: v1 1 385 5
 * **13 198 calls** in modules with a function the round limit made shorter: the difference is at least the entry term (never below it), every such function listed by name (all three are generated functions with v1's round limit bound).
 * wasmi fuel over all compared calls: v1 27 314 143, v2 27 090 291.
 
-On the corpus (`oxiscript-lower/tests/perf_8perf.rs::v1_and_v2_pipelines_agree_on_the_corpus`, debug runtime, opt 0 and 1, plain and metered, 576 program runs): identical results, trap kinds, log lines and leak counts in all; **486 calls** compared, fuel v1 264 891 481, v2 262 937 916, **0 calls dearer**, 143 cheaper. The *exact* form on the corpus: 239 program runs whose functions are all alpha-equal, run on a v2 module padded with the locals v2 saved: **194 calls with exactly v1's fuel**.
+On the corpus (`oxiscript-lower/tests/perf_8perf.rs::v1_and_v2_pipelines_agree_on_the_corpus`, debug runtime, opt 0 and 1, plain and metered, 576 program runs): identical results, trap kinds, log lines and leak counts in all; **486 calls** compared, fuel v1 264 891 481, v2 262 938 544, **0 calls dearer**, 143 cheaper. The *exact* form on the corpus: 239 program runs whose functions are all alpha-equal, run on a v2 module padded with the locals v2 saved: **194 calls with exactly v1's fuel**.
 
 ### 2.3 PG-3, frames
 
@@ -60,11 +60,11 @@ Per function, `frame::frame_values` of the finished module (meter included for t
 
 ### 2.4 The round-limit functions (lead decision 2)
 
-1164 of 94 944 function bodies (1.2%; they were 5.7% in S2's count at opt 1 only) are shorter than v1's because v1's byte peephole stopped after four rounds with `set t; get t` or `get x; drop` pairs undone. v2's rules run to their fixpoint, so these have fewer instructions; checked functionally: results, traps, log lines and leak counts identical on the corpus and the generated programs, on wasmi and native (2.6), fuel never higher (0 dearer calls in 486 corpus calls and 60 000 generated calls), every function named in the `s3_gate` output.
+1164 of 94 944 function bodies (1.2%; they were 5.7% in S2's count at opt 1 only) are shorter than v1's because v1's byte peephole stopped after four rounds with `set t; get t` or `get x; drop` pairs undone. v2's rules run to their fixpoint, so these have fewer instructions; checked functionally: results, traps, log lines and leak counts identical on the corpus and the generated programs on wasmi, and on the nine OxiPerf workloads on native w2c2 (2.6; generated modules were not run on native, a gap for the lead), fuel never higher (0 dearer calls in 486 corpus calls and 60 000 generated calls), every function named in the `s3_gate` output.
 
 ### 2.5 Compile time (PG-8)
 
-Debug build (so with `slotcheck` and the `layout::order` assertion on every function), pinned to one core, base worktree of the S2 head and the final tree alternating, five runs each, medians: **corpus driver** 33.2 s base, 37.3 s new, ratio **1.12**; **`f1_frames`** (the 12 000-statement, 3000-case and 300-await shapes) 29.5 s base, 32.5 s new, ratio **1.10**. Limit 1.15. Two things made the first versions slower and are worth knowing for S4: a per-slot occupant scan in the copy-hint code was quadratic in the values of one slot (1.66 on `f1_frames`), and a function-wide temporary given its exact ranges had thousands of intervals; temporaries now get their hull as one interval and the hint code keeps a lazily cleaned waiting list per slot. The candidate colourings stop at the first that reaches the bound (the most values live together), which is almost always the first.
+Debug build (so with `slotcheck` and the `layout::order` assertion on every function), pinned to one core, base worktree of the S2 head and the final tree alternating, five runs each, medians: **corpus driver** 33.1 s base, 37.6 s new, ratio **1.13**; **`f1_frames`** (the 12 000-statement, 3000-case and 300-await shapes) 29.3 s base, 32.2 s new, ratio **1.10** (measured on the final tree; an earlier run on the tree before the last hint changes gave 1.12 and 1.10). Without `slotcheck` the ratios are lower still; the margin on the corpus is thin (1.13 against 1.15) and the measurement noise of a shared machine is of that size. Limit 1.15. Two things made the first versions slower and are worth knowing for S4: a per-slot occupant scan in the copy-hint code was quadratic in the values of one slot (1.66 on `f1_frames`), and a function-wide temporary given its exact ranges had thousands of intervals; temporaries now get their hull as one interval and the hint code keeps a lazily cleaned waiting list per slot. The candidate colourings stop at the first that reaches the bound (the most values live together), which is almost always the first.
 
 ### 2.6 Native (w2c2) and wasmi, each against itself
 
@@ -86,14 +86,15 @@ Runs in every debug-built test of every package, in the harness (all 94 944 func
 |---|---|---|---|
 | awfy_deltablue 0 | 66697 / 523045 | 66689 / 522937 | fewer declared locals (locals-entry term); same instruction counts in the changed functions |
 | awfy_deltablue 1 | 42482 / 361566 | 42466 / 361548 | same |
-| awfy_mandelbrot 0 | 802 / 3121183 | 802 / 3121182 | locals-entry term (one unit) |
+| awfy_mandelbrot 0 | 802 / 3121183 | 802 / 3121182 | locals-entry term (`f1` 28 -> 24 locals, same instructions) |
 | awfy_mandelbrot 1 | 802 / 2800393 | 802 / 2142493 | **not only the entry term**: `run.1` (the hot loop) is 449 -> 397 instructions and 26 -> 20 locals; v1's four-round limit was bound there, so v1 kept `set t; get t` pairs in the loop. This is the accepted round-limit exception (2.4), checked functionally |
 | awfy_list 1 | 930 / 2030817 | 930 / 2022389 | locals-entry term in `f1`, `f7`; `isShorterThan.8` 49 -> 47 instructions (round limit bound) |
 | awfy_bounce 1 | 1073 / 3631196 | 1073 / 3631193 | locals-entry term (`f1`, `f3`) |
 | sort 1 | 873 / 488072 | 873 / 487474 | locals-entry term (`f1`); `mergeSort.4` and `f4` two instructions shorter (round limit bound) |
-| map_set 1 | 1567 / 744237 (opt 0) and 526572 (opt 1) | 743876 and 526570 | locals-entry term plus a few round-limit functions 2 to 4 instructions shorter |
+| map_set 0 | 1567 / 744237 | 1567 / 743876 | locals-entry term only (opt 0 places nothing; only the declared locals differ) |
+| map_set 1 | 1567 / 526572 | 1567 / 526570 | locals-entry term plus `run.1`, `Map_set.8`, `Set_add.9`, `Map_findBucket.21` 2 to 4 instructions shorter (round limit bound) |
 
-The per-function causes were read off the two pipelines' modules (declared locals and operator counts per function, and the `alpha` report with the round-limit flag). The init units (first number) are unchanged except deltablue's (-8 and -16). No value rose. The mandelbrot opt 1 figure (-23%) is the one large change and it is entirely the round-limit residue of one function; v1's remaining instructions there are the pairs its byte peephole did not get to in four rounds, and the alpha oracle shows the data flow of the rest identical. The other 13 entries (richards, towers, permute, queens, sieve, the opt 0 rows of list, bounce and sort) did not change.
+The per-function causes were read off the two pipelines' modules (declared locals and operator counts per function, and the `alpha` report with the round-limit flag). The init units (first number) are unchanged except deltablue's (-8 and -16). No value rose. The mandelbrot opt 1 figure (-23%) is the one large change and it is entirely the round-limit residue of one function; a diff of the two bodies of `run.1` (857 -> 805 instructions incl. the metering) shows removed only `local.set` (33), `local.get` (27) and the meter's charge constants (they follow the shorter blocks), added only `drop` (6), `local.tee` (2) and charge constants: local traffic and meter constants, no arithmetic. The alpha reaching-definitions check is made for `Equal` bodies only, so it did not run on this function; the evidence for it is this diff and the identical transcripts. **Decision for the lead:** accept this entry under decision 2 (round-limit function), not under the locals-entry term. The other 13 entries (richards, towers, permute, queens, sieve, the opt 0 rows of list, bounce and sort) did not change.
 
 ## 3. How it works
 
@@ -149,4 +150,4 @@ Test changes that are not additions: `bad_actor_8g_cfg.rs` (section 0.7), `s2_pl
 * Temporaries are function-wide, outside the liveness program, hull intervals (0.3). A per-instruction pseudo-value version needs a fuel review first.
 * `liveness`/`live_ranges` take a `LiveProg` and are reusable by the async split (`LiveProg::from_func`).
 * Lowering and the CLI do not set `pipeline`; `oxiscript_lower::Options::pipeline` exists for the harness.
-* The base worktree and extra target directories of this slice are removed after the gate.
+* The base checkout of the S2 head and the extra cargo target directories this slice used live in the scratch area, outside the repository; the lead removes them after the merge.
