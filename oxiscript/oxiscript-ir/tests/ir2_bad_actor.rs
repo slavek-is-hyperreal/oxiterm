@@ -169,3 +169,41 @@ fn ba_ir2_01_resize_summaries_follow_long_call_chains_in_linear_time() {
     assert!(e.iter().any(|x| x.to_string().contains("F-6")));
     assert!(t.elapsed() < std::time::Duration::from_secs(20), "verify took {:?}", t.elapsed());
 }
+
+/// `k` loops `for (i = 0; i < a.length; i++) a[i]` one after the other, after `pad` constants in the entry block.
+fn many_loops(k: usize, pad: usize) -> String {
+    let mut s = String::from("func @loops(%p0: [i32]) -> void {\nentry:\n");
+    for j in 0..pad {
+        s.push_str(&format!("  %pad{j}: i32 = const {j}\n"));
+    }
+    s.push_str("  %z0: i32 = const 0\n  br h0(%z0)\n");
+    for j in 0..k {
+        s.push_str(&format!(
+            "h{j}(%i{j}: i32):\n  %n{j}: i32 = array.len %p0\n  %c{j}: bool = lt %i{j}, %n{j}\n  br_if %c{j}, b{j}(), x{j}()\nb{j}:\n  %g{j}: i32 = array.get %p0, %i{j}\n  %o{j}: i32 = const 1\n  %a{j}: i32 = add %i{j}, %o{j}\n  br h{j}(%a{j})\nx{j}:\n"
+        ));
+        if j + 1 == k {
+            s.push_str("  ret\n");
+        } else {
+            s.push_str(&format!("  %z{}: i32 = const 0\n  br h{}(%z{})\n", j + 1, j + 1, j + 1));
+        }
+    }
+    s.push_str("}\n");
+    f(&s)
+}
+
+#[test]
+fn ba_ir2_03_the_bounds_producer_has_a_work_budget_per_function() {
+    use oxiscript_ir::facts::{produce, FactOptions, BOUNDS_WORK_BUDGET};
+    // a small function keeps every candidate (the batch verifies)
+    let mut m = parse_module(&many_loops(64, 0)).unwrap();
+    assert!(verify(&m).is_empty());
+    let st = produce(&mut m, FactOptions::PRODUCTION);
+    assert_eq!((st.bounds_candidates, st.bounds_kept), (64, 64), "{st:?}");
+    assert!(verify(&m).is_empty(), "{:#?}", verify(&m));
+    // a function far above the budget: at most budget / size candidates, each costing work linear in the function
+    let mut m = parse_module(&many_loops(64, 40_000)).unwrap();
+    let size: usize = m.funcs[0].blocks.iter().map(|b| b.insts.len() + 1).sum();
+    let st = produce(&mut m, FactOptions::PRODUCTION);
+    assert!(st.bounds_candidates >= 1 && st.bounds_candidates <= (BOUNDS_WORK_BUDGET / size).max(1), "{st:?} size {size}");
+    assert!(verify(&m).is_empty(), "{:#?}", verify(&m));
+}

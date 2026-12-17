@@ -762,6 +762,10 @@ fn apply_bounds_cand(f: &mut Func, cfg: &Cfg, c: &BoundsCand, o: FactOptions, st
     renumber(f);
 }
 
+/// Candidates times instructions (blocks counted as one each) that [`bounds_func`] may spend on one function: 64
+/// candidates in a function of up to 4096, fewer in a larger one, at least one (BA-IR2-03).
+pub const BOUNDS_WORK_BUDGET: usize = 64 * 4096;
+
 /// Slice S7: give the loops of `f` bounds facts, one loop at a time, each change verified before it is kept (a change the
 /// verifier refuses is rolled back and counted: a producer bug shows as a number, never as a broken build). Returns
 /// whether `f` changed.
@@ -777,9 +781,41 @@ fn bounds_func(m: &Module, f: &mut Func, o: FactOptions, st: &mut FactStats, cal
     if !(access && len) || f.blocks.len() < 3 || f.has_attr("async_poll") {
         return false;
     }
+    // BA-IR2-03: every candidate costs work linear in the whole function (finding it, applying it, verifying it), up
+    // to 64 times, which made a large function with many loops 14x slower to compile. Two bounds: the number of
+    // candidates is limited so that candidates x instructions stays within `BOUNDS_WORK_BUDGET` (functions of up to
+    // 4096 instructions keep all 64; a larger one gets fewer, at least one), and every candidate the loop below would
+    // try is first applied and verified once together: when that verifies, the loop would have kept every candidate
+    // and reached the same function. Only when it does not, the candidates are verified one by one.
+    let size = f.blocks.iter().map(|b| b.insts.len() + 1).sum::<usize>().max(1);
+    let max_c = (BOUNDS_WORK_BUDGET / size).clamp(1, 64);
+    {
+        let mut g = f.clone();
+        let mut gs = FactStats::default();
+        let mut tried: HashSet<(String, String)> = HashSet::new();
+        let mut n = 0usize;
+        for _ in 0..max_c {
+            let single = single_edges(&g);
+            let Ok(cfg) = layout::analyze(&g) else { break };
+            let Some(c) = find_bounds_cand(&g, &cfg, &single, &tried) else { break };
+            tried.insert((g.blocks[c.blk].label.clone(), g.value(c.idx).name.clone()));
+            apply_bounds_cand(&mut g, &cfg, &c, o, &mut gs);
+            n += 1;
+        }
+        if n == 0 {
+            return false;
+        }
+        if crate::verify::verify_func(m, &g, calls).is_empty() {
+            *f = g;
+            st.add(&gs);
+            st.bounds_candidates += n;
+            st.bounds_kept += n;
+            return true;
+        }
+    }
     let mut tried: HashSet<(String, String)> = HashSet::new();
     let mut changed = false;
-    for _ in 0..64 {
+    for _ in 0..max_c {
         let single = single_edges(f);
         let Ok(cfg) = layout::analyze(f) else { return changed };
         let Some(c) = find_bounds_cand(f, &cfg, &single, &tried) else { break };
