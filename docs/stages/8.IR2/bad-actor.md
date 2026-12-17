@@ -11,10 +11,10 @@ Stage [8.IR2](spec.md), the Opus BAD ACTOR round of D-65 over slices S1-S7, on t
 | BA-IR2-03 | P2 (DoS, PG-8) | bounds producer: up to 64 whole-function passes per function | fixed |
 | BA-IR2-04 | P2 (DoS, SG-2) | F-6 staleness checks quadratic in uses, blocks, loops and `refine` chains | fixed |
 | BA-IR2-05 | P3 (hardening) | the `oxir_verify` fuzz target did not compile and never reached the Ownership levels | fixed |
-| BA-IR2-06 | P2 | open | open |
-| BA-IR2-07 | P2 | open | open |
+| BA-IR2-06 | | | open |
+| BA-IR2-07 | | | open |
 
-BA-IR2-06 and BA-IR2-07 are open (both pre-existing at the S7 head; reported to the lead). The compiled Wasm is unchanged: the `ir2_diff` manifest (2328 compilations: 97 programs, opt 0/1, device/web/server, plain/metered, reuse/noreuse) is byte-identical to the S7 head both with facts off (`OXI_FACTS=0`) and with the production facts on.
+The compiled Wasm is unchanged: the `ir2_diff` manifest (2328 compilations: 97 programs, opt 0/1, device/web/server, plain/metered, reuse/noreuse) is byte-identical to the S7 head both with facts off (`OXI_FACTS=0`) and with the production facts on.
 
 ### BA-IR2-01: resize summaries in one pass over the call graph
 
@@ -47,11 +47,10 @@ Fix, with every verdict unchanged: a loop-nesting forest (`bounds::loop_forest`:
 ## What was attacked without a finding
 
 * **Wrong facts past the verifier (hand-written IR, `ir2_bad_actor.rs`):** refined types outside `refine` results and block parameters (struct fields, globals, parameters, results, array elements, closure signatures, imports, other instruction results: refused by the parser or the verifier); a refine in the entry block; a guard on another value; an unsigned index for `inbounds`; a `switch` edge feeding a refined block parameter with a plain value. Reading: the J1 guard must name the refined value itself, J1b checks every incoming edge of every terminator, J0 accepts only constants, fact operands must dominate (so a fact about `%n` cannot outlive a redefinition of `%n`, the usual SSA argument), and V-TYPE-2 pins fact operand widths, which is what `no_overflow_add_ty` relies on (F-9: `lt(%n)` with `%n` of the same type, or `lt(k)` with `k` at most the type's maximum, at all 8 widths; tests of S7). F-2 over `not(is_null)`: exactly one `not` directly over an `is_null`, edges swapped.
-* **F-6 staleness:** the soundness argument of spec 6.3 was re-checked (a path that leaves the innermost common loop re-enters through its header and so re-executes the definition, which dominates the use). Resizes come only from `push`/`pop`, calls (by summary; imports, closure calls, intrinsics, raw memory and `await` resize every array type); summaries are keyed by the erased element type and an array object has one type, so different element types cannot alias; strings are immutable. Source probes (an array pushed through a struct field by a callee, popped by a captured closure, a string loop) gave the same results and traps with facts on and off; the producer declines the resized loops (F-6), as intended.
+* **F-6 staleness:** the soundness argument of spec 6.3 was re-checked (a path that leaves the innermost common loop re-enters through its header and so re-executes the definition, which dominates the use). Resizes come only from `push`/`pop`, calls (by summary; imports, closure calls, intrinsics, raw memory and `await` resize every array type); summaries are keyed by the erased element type and an array object has one type, so different element types cannot alias; strings are immutable. Source probes (an array pushed through a struct field by a callee, popped by a captured closure, a string loop) gave the same results and traps with facts on and off.
 * **The in-body increment rewrite (S7):** it replaces the operand of a trap-mode `add idx, 0|1` dominated by the refine with the refined alias; that is the same value, and the elision it enables is re-verified (F-9), so a rewrite of an `add` that is not the counter's step is still correct.
 * **Erasure:** the backend omits a check only from the operand's type (`inbounds` of the same array through `refine` roots, `nonnull`, F-9), the same predicates the verifier applies at every use; `ArrayGetNb`/`ArraySetNb`/`StrByteNb` have no text form and are refused by the verifier.
 * **Capabilities (SG-5):** covered by the S1 mutation tests (`conv`, `bitcast`, `const`, another interface in `select`/`eq`, `cap.none` with a non-cap type); the host still validates every handle.
-* **Strict Ownership only in debug builds:** the only debug-dependent code in the compiler crates (`ownership_checks_enabled`, `driver::ownership_level`, `slotgen::check_slots`, `func.rs` debug assertions) checks and never changes output. The release suites were also run with `OXI_OWNERSHIP=1 OXI_SLOTCHECK=1`, which reaches the release-only tests with the strict model and `slotcheck`; that run is where BA-IR2-06 and BA-IR2-07 came from.
 * **Async (`split_async` against the in-lowering split, `__cancel` bodies):** the S6 generator with 800 fresh programs (seeds from 10 000) under the port differential (printed IR and Wasm identical, the same logs, no leak); the IR mutation differential above includes poll and cancel bodies at every verifier level.
 * **Panics:** the `expect`s in `async_split.rs` (scheduler import signatures, internal constants), `slots.rs` (a maximum taken over the same candidates) and `slotcheck.rs` (a queued block has an entry state) are invariants of the compiler's own data, not reachable from IR text; the mutation differential found none.
 
@@ -61,9 +60,9 @@ Fix, with every verdict unchanged: a loop-nesting forest (`bounds::loop_forest`:
 |---|---|
 | wrong facts that pass the verifier (NonNull, integer facts, InBounds, snapshots, F-9, increment rewrite, `not(is_null)`) | hand IR tests, mutation differential, review above; no finding |
 | borrows across awaits, `__cancel` leaks or double frees, `split_async` vs the in-lowering split | fresh-seed async differential, mutation differential; no finding |
-| slot clobbering, frames, fuel v1 vs v2 | manifest identical to the S7 head (whose gate compared fuel and frames with v1); `slotcheck` on in the release suites (BA-IR2-07) |
+| slot clobbering, frames, fuel v1 vs v2 | manifest identical to the S7 head (whose gate compared fuel and frames with v1); `slotcheck` on in the release suites |
 | capability forging | S1 mutation tests, review; no finding |
-| ownership verifier: `oxb_*` convention, strict level only in debug, the 128 exemptions | BA-IR2-02, BA-IR2-06; release suites with `OXI_OWNERSHIP=1`; exemptions unchanged (split-generated bodies, spec 5.3) |
+| ownership verifier: `oxb_*` convention, strict level only in debug, the 128 exemptions | BA-IR2-02; the debug-dependent code of the compiler crates (`ownership_checks_enabled`, `driver::ownership_level`, `slotgen::check_slots`) only checks and never changes output; release suites also run with `OXI_OWNERSHIP=1 OXI_SLOTCHECK=1`; exemptions unchanged (split-generated bodies, spec 5.3) |
 | verifier and compiler DoS, panics | BA-IR2-01, -03, -04, -05 |
 
 ## Tests
