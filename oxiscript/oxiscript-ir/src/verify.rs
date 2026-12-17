@@ -12,14 +12,17 @@ use std::fmt;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifyError {
     pub func: Option<String>,
+    /// The stable rule id of the spec (`O-1`, `V-ATTR-2`, ...), empty for the v1 checks that have none.
+    pub rule: &'static str,
     pub msg: String,
 }
 
 impl fmt::Display for VerifyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let rule = if self.rule.is_empty() { String::new() } else { format!("[{}] ", self.rule) };
         match &self.func {
-            Some(n) => write!(f, "@{n}: {}", self.msg),
-            None => write!(f, "{}", self.msg),
+            Some(n) => write!(f, "@{n}: {rule}{}", self.msg),
+            None => write!(f, "{rule}{}", self.msg),
         }
     }
 }
@@ -37,6 +40,24 @@ pub struct VerifyOptions {
     /// Permit custom 8.N user-bridge `oxi:rt` imports (`oxb_u_*` and
     /// `oxb_take_{i32,i64,f32,f64}`) linked from local/inline Rust crates.
     pub allow_user_bridge: bool,
+    /// How much to verify (stage 8.IR2 S4, spec 3.7).
+    pub level: VerifyLevel,
+}
+
+/// The depth of verification (spec 3.7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VerifyLevel {
+    /// Types, SSA, symbols, capabilities, facts, attributes (V-ATTR-2): every v1 check and the v2 rules.
+    #[default]
+    Core,
+    /// `Core` plus the static owned-count model of `ir.md` section 4 (today's `opt::check_func`), run on every
+    /// function except the exempt ones (split-generated poll and cancel bodies, pre-split and fact forms). Its
+    /// violations are errors. The extended checks (O-1 on every use, O-2, O-4/O-4b, V-ATTR-3) are only reported
+    /// by [`crate::ownership_ext::ownership_report`] at this level (stage 8.IR2 S4; spec 11).
+    Ownership,
+    /// `Ownership` where the extended checks are errors too (the mode S6 makes mandatory; used by the
+    /// mutation tests of S4).
+    OwnershipStrict,
 }
 
 /// Verify with default (untrusted) options.
@@ -58,6 +79,14 @@ pub fn verify_with(m: &Module, opts: VerifyOptions) -> Vec<VerifyError> {
         return v.errs; // later checks index by id
     }
     v.module();
+    v.effects_attrs();
+    if v.errs.is_empty() && opts.level != VerifyLevel::Core {
+        let rep = crate::ownership_ext::ownership_report(m);
+        v.errs.extend(rep.errors);
+        if opts.level == VerifyLevel::OwnershipStrict {
+            v.errs.extend(rep.extended);
+        }
+    }
     v.errs
 }
 
@@ -112,8 +141,33 @@ impl<'a> Verifier<'a> {
     fn e(&mut self, msg: impl Into<String>) {
         self.errs.push(VerifyError {
             func: self.func.clone(),
+            rule: "",
             msg: msg.into(),
         });
+    }
+
+    /// V-ATTR-2: a function's `#effects(...)` attribute, when present, names at least every computed effect
+    /// (`alloc`, `panic`, `host:<name>`, `loops`, `recursion`); an absent attribute means "unknown" and is not
+    /// checked. The computation runs only when an attribute is present.
+    fn effects_attrs(&mut self) {
+        let m = self.m;
+        if !m.funcs.iter().any(|f| f.attrs.iter().any(|a| a.name == "effects")) {
+            return;
+        }
+        let tg = crate::type_graph::TypeGraph::build(m);
+        let sums = crate::effects::summarize_funcs(m, &tg);
+        for (f, fe) in m.funcs.iter().zip(&sums) {
+            let Some(a) = f.attrs.iter().find(|a| a.name == "effects") else { continue };
+            for need in crate::effects::required_effect_names(fe) {
+                if !a.args.contains(&need) {
+                    self.errs.push(VerifyError {
+                        func: Some(f.name.clone()),
+                        rule: "V-ATTR-2",
+                        msg: format!("#effects does not list `{need}`, which the function can do (directly or through a call)"),
+                    });
+                }
+            }
+        }
     }
 
     fn unique<'b>(&mut self, what: &str, names: impl Iterator<Item = &'b str>) {

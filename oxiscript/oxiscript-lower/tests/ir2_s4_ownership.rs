@@ -1,0 +1,57 @@
+#![allow(clippy::pedantic, clippy::nursery)]
+//! Stage 8.IR2 slice S4: the Ownership level on lowered programs. The v1 model must accept every non-exempt function
+//! of the compiler's output at opt 0 and opt 1 (SG-3), and the extended checks (O-1 on every use, O-2, O-4, V-ATTR-3)
+//! are reported: this test lists what they say about the lowering shapes the spec names (L-1 and the two patterns fixed
+//! beforehand) so that the S4 report is reproducible.
+mod common;
+use oxiscript_ir::ownership_ext::ownership_report;
+use oxiscript_lower::{compile_source_output, Options};
+
+fn report(name: &str, src: &str) -> (usize, Vec<String>) {
+    let mut ext = Vec::new();
+    let mut model = 0;
+    for opt in [0u8, 1] {
+        let o = Options { opt_level: opt, ..Options::default() };
+        let out = compile_source_output(src, &[], &o).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let rep = ownership_report(&out.module);
+        assert!(rep.errors.is_empty(), "{name} opt{opt}: the model rejects the output: {:#?}", rep.errors);
+        model += rep.checked;
+        ext.extend(rep.extended.iter().map(|e| format!("opt{opt} {e}")));
+    }
+    (model, ext)
+}
+
+const SHAPES: &[(&str, &str)] = &[
+    (
+        "recursive_nested_write",
+        "struct N { c: N | null; v: i32; }\nstruct B { n: N; }\nexport function f(b: B): void { if (b.n.c !== null) { b.n.c.v = 1; } }\nexport function main(): void { const b: B = { n: { c: null, v: 0 } }; f(b); }\n",
+    ),
+    (
+        "index_of_call_result",
+        "struct S { xs: i32[]; }\nfunction make(): S { return { xs: [1, 2, 3] }; }\nexport function g(): i32 { const arr: i32[] = [1, 2, 3]; return make().xs[arr.length - 1]; }\nexport function main(): void { const r = g(); }\n",
+    ),
+    (
+        "derived_equals",
+        "struct P implements Eq { name: string; xs: i32[]; }\nexport function g(): bool { const a: P = { name: \"a\", xs: [1] }; const b: P = { name: \"a\", xs: [1] }; return a === b; }\nexport function main(): void { const r = g(); }\n",
+    ),
+    (
+        "class_chain",
+        "class A { n: string; constructor(n: string) { this.n = n; } }\nclass B { a: A; constructor(a: A) { this.a = a; } }\nexport function g(): i32 { const b = new B(new A(\"x\")); return b.a.n.byteLength; }\nexport function main(): void { const r = g(); }\n",
+    ),
+];
+
+#[test]
+fn lowering_shapes_under_the_ownership_level() {
+    for (name, src) in SHAPES {
+        let (checked, ext) = report(name, src);
+        assert!(checked > 0);
+        if *name == "recursive_nested_write" {
+            // L-1 (spec 11): the copy-on-write reload of a recursive field is the one shape the extended checks reject
+            // until S6's lowering change; it is O-2 (a loaded value used after a store that can free its type), in
+            // the function `f` only
+            assert!(!ext.is_empty() && ext.iter().all(|e| e.contains("[O-2]") && e.contains("@f.")), "{ext:#?}");
+        } else {
+            assert!(ext.is_empty(), "{name}: {ext:#?}");
+        }
+    }
+}

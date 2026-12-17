@@ -154,6 +154,12 @@ fn ir2_diff_corpus() {
     let pipeline = if std::env::var("OXI_IR2_DIFF_PIPELINE").is_ok_and(|v| v == "v1") { oxiscript_wasm::Pipeline::V1 } else { oxiscript_wasm::Pipeline::V2 };
     let (mut alpha_n, mut alpha_instrs, mut alpha_locals, mut alpha_more_locals) = ([0usize; 5], [0usize; 2], [0usize; 2], 0usize);
     let mut alpha_lines = String::new();
+    // slice S4: the Ownership level on every module (device, plain rows), the effect table against v1's predicates
+    let own_out = std::env::var("OXI_IR2_OWN_OUT").ok();
+    let (mut own_mods, mut own_checked, mut own_exempt, mut own_answers) = (0usize, 0usize, 0usize, 0u64);
+    let mut own_errors = [0usize; 2];
+    let mut own_ext: std::collections::BTreeMap<String, [usize; 2]> = std::collections::BTreeMap::new();
+    let mut own_lines = String::new();
     for (name, src, lower_all) in corpus() {
         if only.as_ref().is_some_and(|o| !name.contains(o.as_str())) {
             continue;
@@ -225,6 +231,27 @@ fn ir2_diff_corpus() {
                                     }
                                 }
                             }
+                            if own_out.is_some() && tn == "device" && !fuel && reuse {
+                                own_mods += 1;
+                                let (n, bad) = oxiscript_ir::ownership::v1_oracle::compare(&c.module);
+                                own_answers += n;
+                                for b in bad {
+                                    failures.push_str(&format!("{key}: effect table differs from v1: {b}\n"));
+                                }
+                                let rep = oxiscript_ir::ownership_ext::ownership_report(&c.module);
+                                own_checked += rep.checked;
+                                own_exempt += rep.exempt;
+                                own_errors[opt as usize] += rep.errors.len();
+                                for e in &rep.errors {
+                                    let _ = writeln!(own_lines, "{key}\tMODEL\t{e}");
+                                    // SG-3: the compiler's output (opt 0: the lowering, opt 1: after the optimiser) is accepted by the model
+                                    failures.push_str(&format!("{key}: ownership: {e}\n"));
+                                }
+                                for e in &rep.extended {
+                                    own_ext.entry(e.rule.to_string()).or_default()[opt as usize] += 1;
+                                    let _ = writeln!(own_lines, "{key}\t{}\t{e}", e.rule);
+                                }
+                            }
                             // SG-8: the text form of every generated module round-trips
                             let text = oxiscript_ir::print_module(&c.module);
                             let rt = match oxiscript_ir::parse_module(&text) {
@@ -244,6 +271,13 @@ fn ir2_diff_corpus() {
         }
     }
     eprintln!("ir2_diff: {n_prog} programs, {n_compiled} compilations ok, {n_err} refused (check or compile), {n_roundtrip_fail} text round-trip failures, {n_caps} modules with capability types, {n_merged} where erasure merged duplicates");
+    if let Some(p) = &own_out {
+        eprintln!(
+            "ir2_diff ownership: {own_mods} modules, {own_checked} functions checked, {own_exempt} exempt; v1-model errors opt0 {} opt1 {}; extended reports (rule: opt0, opt1) {own_ext:?}; table answers compared with v1: {own_answers}",
+            own_errors[0], own_errors[1]
+        );
+        std::fs::write(p, &own_lines).expect("write ownership report");
+    }
     if let Some(p) = &alpha_out {
         eprintln!(
             "ir2_diff alpha: {} function bodies: equal {}, shorter (v1 round limit) {}, shorter (no round limit) {}, longer {}, different {}; instructions v1 {} v2 {}; declared locals v1 {} v2 {}; functions with more locals {alpha_more_locals}",

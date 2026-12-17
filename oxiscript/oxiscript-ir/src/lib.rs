@@ -26,10 +26,13 @@
 
 pub mod async_rt;
 pub mod build;
+pub mod effects;
 pub mod host;
 pub mod layout;
 pub mod liveness;
 pub mod opt;
+pub mod ownership;
+pub mod ownership_ext;
 pub mod parse;
 pub mod place;
 pub mod print;
@@ -44,4 +47,4 @@ pub mod verify;
 pub use parse::{parse_module, ParseError};
 pub use print::print_module;
 pub use types::*;
-pub use verify::{verify, verify_ok, verify_ok_with, verify_with, VerifyError, VerifyOptions};
+pub use verify::{verify, verify_ok, verify_ok_with, verify_with, VerifyError, VerifyLevel, VerifyOptions};

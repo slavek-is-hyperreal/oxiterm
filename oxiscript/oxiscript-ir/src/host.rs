@@ -110,7 +110,7 @@ pub fn flatten(t: &Ty, out: &mut Vec<WasmTy>) {
 pub fn verify_imports(m: &Module, interfaces: &[Interface]) -> Vec<VerifyError> {
     let mut errs = Vec::new();
     let legacy = !m.uses_caps();
-    let mut e = |msg: String| errs.push(VerifyError { func: None, msg });
+    let mut e = |msg: String| errs.push(VerifyError { func: None, rule: "", msg });
     // V-TYPE-1: a `cap` type names an interface the host granted
     for c in m.cap_interfaces() {
         if !interfaces.iter().any(|i| i.import_module() == c) {

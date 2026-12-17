@@ -138,7 +138,7 @@ fn c1_only_the_listed_instructions_produce_a_capability() {
     // load of a capability from raw memory (trusted module, so that `load` is allowed at all)
     let raw = format!("{HDR}\nfunc @f(%p: ptr) -> void {{\nentry:\n  %c: cap \"host:log@1\" = load %p, 0\n  ret\n}}\n");
     let m = parse_module(&raw).unwrap();
-    let e = verify_with(&m, VerifyOptions { allow_raw_memory: true, allow_user_bridge: false });
+    let e = verify_with(&m, VerifyOptions { allow_raw_memory: true, allow_user_bridge: false, ..VerifyOptions::default() });
     assert!(e.iter().any(|x| x.msg.contains("C-1")), "{e:?}");
     // an integer-to-capability conversion, a bitcast and `opt`/`unopt`/`is_null` on a capability
     rejected(&format!("{HDR}\nfunc @f(%n: i32) -> void {{\nentry:\n  %c: cap \"host:log@1\" = bitcast %n\n  ret\n}}\n"), "C-1");
@@ -330,7 +330,7 @@ fn mutated_goldens_never_panic_and_accepted_text_round_trips() {
             let Ok(m) = parse_module(&t) else { continue };
             parsed += 1;
             let _ = verify_with(&m, VerifyOptions::default());
-            let _ = verify_with(&m, VerifyOptions { allow_raw_memory: true, allow_user_bridge: true });
+            let _ = verify_with(&m, VerifyOptions { allow_raw_memory: true, allow_user_bridge: true, ..VerifyOptions::default() });
             let text = print_module(&m);
             assert_eq!(parse_module(&text).as_ref(), Ok(&m), "parse(print(m)) != m for\n{t}");
         }
