@@ -55,6 +55,12 @@ fn lowering_shapes_under_the_ownership_level() {
 /// refuses the program (`OXS-E0702`). This is what S6's lowering change repairs.
 #[test]
 fn recursive_nested_write_without_l1_is_the_o2_shape() {
+    // The strict level is on in debug builds, tests of debug builds and with OXI_OWNERSHIP; a release build without the
+    // variable compiles at the Core level (S6 lead decision 2), so there is nothing to refuse there.
+    if oxiscript_lower::ownership_level() != oxiscript_ir::VerifyLevel::OwnershipStrict {
+        eprintln!("skipped: Ownership level is not strict in this build (release without OXI_OWNERSHIP)");
+        return;
+    }
     let (_, src) = SHAPES[0];
     let o = Options { flags: oxiscript_lower::LowerFlags { l1: false, ..Default::default() }, ..Options::default() };
     let e = compile_source_output(src, &[], &o).err().expect("the pre-S6 lowering is refused by the mandatory Ownership verifier").to_string();
