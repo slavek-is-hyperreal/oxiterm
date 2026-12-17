@@ -174,3 +174,13 @@ Test changes that are not additions, each with its reason:
 3. **Opt 0 gets no facts** (it is "exactly what the lowering emitted", the reference of every differential).
 4. **The producers run in the driver, not inside `opt::optimize`**, so the 40 existing tests of the optimiser keep their meaning; the cost is one more call in `compile_checked`.
 5. **The remote builder volume** (section 3.9): the VPS root filled twice while I used `rb.sh` (my target volume reached 45 GB; the gate quick of 12 crates plus clippy rebuilds everything); I removed my own volume each time. `rb.sh` should print the volume size and stop at 20 GB, or the gate should be run locally.
+
+## 8. Lead decisions (2026-12-17)
+
+1. **`x !== null` guards (199 sites): option (a), in S7.** F-2 is widened to accept a branch on `not(is_null x)` with the edges swapped, together with the J3 work, with its own mutation tests (a `not` over a different value, a double `not`). Option (b) changes opt 0 bytes and is not taken.
+2. **Integer facts in production only from S7: accepted.** They have no consumer before S7; `#check_facts` keeps exercising them.
+3. **No facts at opt 0: accepted.** Opt 0 is the fast-compile level (D-67); it keeps v1 bytes.
+4. **Producer in the driver after `opt::optimize`: accepted.** The optimiser's own tests keep their meaning; the SG-3 recheck covers the producer's output.
+5. **Remote builder volume:** the lead caps the per-worktree target volume (it is recreated when it exceeds the cap) and keeps one remote run at a time; `gate quick` stays local.
+
+Run-time effect as measured: fuel -0.44 % on the corpus, -0.10 % on the OxiPerf workloads (awfy_list -6.0 %), wall time within noise. This is the expected size for S5: most of 8.IR2's speed-up is in S7 (bounds facts) and in 8.Perf.
