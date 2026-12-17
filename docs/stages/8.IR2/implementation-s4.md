@@ -112,3 +112,12 @@ To repeat the gate: `git worktree add --detach <dir> <S3 head>`; in both trees r
 1. **O-4b only in the verifier's model.** The optimiser's model is unchanged (PG-1). If S6 wants the optimiser to use `#final` chains too, that is an 8.Perf change with its own differential.
 2. **`#final` has no printed form** (section 0.3). S6 can add one (a type attribute `#final(...)`, checked by V-ATTR-3 as built here) if a producer needs it.
 3. **The remote half of the local/remote race** did not run as a simultaneous race (section 2.6).
+
+## 7. Lead decisions (2026-12-17)
+
+1. **O-4b only in the verifier's model: accepted.** The optimiser keeps the v1 model so S4 stays byte-identical (PG-1). Letting the optimiser use `#final` chains is an 8.Perf item with its own differential and fuel gate.
+2. **No printed form of `#final`: accepted.** It is recomputed from the module, which V-ATTR-3 needs anyway. A printed attribute is added only when a producer needs it (S6 or later), together with a printer/parser round-trip test and a recorder key note.
+3. **`place.rs` stays on Wasm events: accepted.** The S4 row names `opt` and cursor inference only.
+4. **Extended checks report-only until S6: as specified.** S6 makes `OwnershipStrict` the default for non-exempt functions after fixing L-1; any new shape it rejects goes to the lead.
+5. **Exemptions** (`#async_poll`, `*__cancel`, functions with `await`/`refine`/`assert.fact`): accepted for S4. S5 must extend `Model` for `refine` aliasing (O-6) before it removes the `refine`/`assert.fact` exemption; S6 removes the async exemptions. The BAD ACTOR round checks that no exemption survives past S7 without a written reason.
+6. **Local/remote timing:** not a simultaneous race; the numbers in 2.6 are kept as indicative only (remote about 2x on test time). S5 runs the race properly (same commit, warm targets on both sides).
