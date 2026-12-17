@@ -81,18 +81,22 @@ pub fn module_resz(m: &Module) -> HashMap<String, Resz> {
         edges[i].sort_unstable();
         edges[i].dedup();
     }
-    loop {
-        let mut changed = false;
-        for i in 0..n {
+    // what a function may resize is what it or any function it reaches resizes: one pass over the strongly connected
+    // components, callees first (Tarjan emits them in that order), so the cost is linear in calls times array types
+    // (a round-robin fixpoint was quadratic in the length of a call chain: BA-IR2-01)
+    let (comp, members) = crate::effects::CallSummaries::compute_sccs(&edges);
+    for ms in &members {
+        let mut s = Resz::default();
+        for &i in ms {
+            s.union(&sums[i]);
             for &c in &edges[i] {
-                if c != i {
-                    let s = sums[c].clone();
-                    changed |= sums[i].union(&s);
+                if comp[c] != comp[i] {
+                    s.union(&sums[c]);
                 }
             }
         }
-        if !changed {
-            break;
+        for &i in ms {
+            sums[i] = s.clone();
         }
     }
     m.funcs.iter().zip(sums).map(|(f, s)| (f.name.clone(), s)).collect()

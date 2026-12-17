@@ -700,7 +700,7 @@ impl<'a> CallSummaries<'a> {
 
     /// Strongly connected components (iterative Tarjan, deterministic: roots and edges in index
     /// order). Returns the component of every node and the sorted members of every component.
-    fn compute_sccs(edges: &[Vec<usize>]) -> (Vec<usize>, Vec<Vec<usize>>) {
+    pub(crate) fn compute_sccs(edges: &[Vec<usize>]) -> (Vec<usize>, Vec<Vec<usize>>) {
         const UNSEEN: usize = usize::MAX;
         let n = edges.len();
         let mut index = vec![UNSEEN; n];
