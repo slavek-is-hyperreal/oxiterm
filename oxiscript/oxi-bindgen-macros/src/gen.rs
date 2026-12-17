@@ -533,9 +533,13 @@ fn emit_param_marshal(
         }
         OxiTy::Callback { .. } => {
             let p_in = format_ident!("__p_{idx}");
+            let scope = format_ident!("__p_{idx}_scope");
             ffi_params.push(quote! { #p_in: u32 });
+            // the handle borrows a local of this wrapper: a bridge function that asks for `OxiFn<'static, ..>` does
+            // not compile, so safe code cannot keep a closure beyond the call (BA-IR2-02)
             pre_stmts.push(quote! {
-                let #out_var = unsafe { oxi_bindgen::OxiFn::from_raw(#p_in) };
+                let #scope = ();
+                let #out_var = unsafe { oxi_bindgen::OxiFn::from_raw_scoped(&#scope, #p_in) };
             });
         }
         OxiTy::Unit | OxiTy::Result(_) => {}

@@ -38,6 +38,49 @@ impl<'a, Args, Ret> OxiFn<'a, Args, Ret> {
         }
     }
 
+    /// [`from_raw`](Self::from_raw) with the lifetime tied to a borrow of a local of the generated wrapper, so the
+    /// handle cannot outlive the bridge call (BA-IR2-02: with `from_raw` alone, a bridge function written with
+    /// `OxiFn<'static, ..>` got a `'static` handle in safe code, could keep it in a `static`, and call the closure
+    /// after OxiScript had freed it; the IR's ownership model treats an `oxb_*` callback argument as borrowed).
+    ///
+    /// A bridge function that asks for a `'static` callback does not compile:
+    ///
+    /// ```compile_fail,E0597
+    /// #[oxi_bindgen::module(name = "keep")]
+    /// mod keep {
+    ///     use oxi_bindgen::{Oxi, OxiFn};
+    ///     use std::sync::Mutex;
+    ///     static KEPT: Mutex<Option<OxiFn<'static, (i32,), i32>>> = Mutex::new(None);
+    ///     #[oxi_bindgen::export]
+    ///     pub fn keep(_oxi: &mut Oxi<'_>, cb: OxiFn<'static, (i32,), i32>) -> i32 {
+    ///         *KEPT.lock().unwrap() = Some(cb);
+    ///         0
+    ///     }
+    /// }
+    /// fn main() {}
+    /// ```
+    ///
+    /// The same function with the call's own lifetime compiles:
+    ///
+    /// ```
+    /// #[oxi_bindgen::module(name = "keep")]
+    /// mod keep {
+    ///     use oxi_bindgen::{Oxi, OxiFn};
+    ///     #[oxi_bindgen::export]
+    ///     pub fn keep(_oxi: &mut Oxi<'_>, cb: OxiFn<'_, (i32,), i32>) -> i32 {
+    ///         i32::try_from(cb.closure_ptr()).unwrap_or(0)
+    ///     }
+    /// }
+    /// fn main() {}
+    /// ```
+    ///
+    /// # Safety
+    /// As [`from_raw`](Self::from_raw).
+    #[inline]
+    pub unsafe fn from_raw_scoped(_scope: &'a (), closure_ptr: u32) -> Self {
+        unsafe { Self::from_raw(closure_ptr) }
+    }
+
     /// Raw OxiScript closure pointer (for diagnostics / FFI debugging).
     #[inline]
     pub fn closure_ptr(&self) -> u32 {
