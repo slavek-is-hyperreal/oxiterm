@@ -163,7 +163,7 @@ pub fn natural_loops(succs: &[Vec<usize>], reach: &[bool], dominates: &dyn Fn(us
 }
 
 /// F-9: a trap-mode `add a, b` cannot overflow when `b` is the constant 0 or 1 and `a` carries `lt(n)` (`a < n`, and `n`
-/// is a value of the same type, so `a + 1 <= MAX`). Read off the operand's type at the instruction (F-7).
+/// is a value of the same type, or a constant not above the type's maximum, so `a + 1 <= MAX`). Read off the operand's type at the instruction (F-7).
 pub fn no_overflow_add(f: &Func, a: ValueId, b: ValueId, konst: &dyn Fn(ValueId) -> Option<i128>) -> bool {
     no_overflow_add_ty(f.ty(a), b, konst)
 }
@@ -173,7 +173,15 @@ pub fn no_overflow_add_ty(ta: &Ty, b: ValueId, konst: &dyn Fn(ValueId) -> Option
     if !ta.base().is_int() || !matches!(konst(b), Some(0 | 1)) {
         return false;
     }
-    matches!(ta, Ty::Refined(_, fs) if fs.0.iter().any(|x| matches!(x, Fact::Lt(_))))
+    let base = ta.base();
+    let bits = base.bits().unwrap_or(0);
+    // the largest value of the type: `x < k` with `k` above it says nothing about `x`
+    let max: i128 = if base.is_signed_int() { (1i128 << (bits - 1)) - 1 } else { (1i128 << bits) - 1 };
+    matches!(ta, Ty::Refined(_, fs) if fs.0.iter().any(|x| match x {
+        Fact::Lt(FactOperand::Val(_)) => true,
+        Fact::Lt(FactOperand::Int(k)) => *k <= max,
+        _ => false,
+    }))
 }
 
 /// Does the type carry a lower bound `>= 0`?

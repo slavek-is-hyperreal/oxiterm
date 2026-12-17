@@ -541,7 +541,7 @@ fn int_consts(f: &Func) -> HashMap<ValueId, i128> {
 }
 
 /// A cheap pre-test of the producer (the verifier decides): every value that reaches the counter's block parameter is a
-/// constant >= 0, the counter itself, a trap-mode `x + 0|1` or a value the counter's block already carries `ge(0)` for.
+/// constant >= 0, the counter itself, a trap-mode `x + 0|1` or a value that already carries `ge(0)` (or is unsigned).
 /// A loop that starts at a parameter or steps by an unknown amount is not worth a candidate (it would be rolled back).
 fn counter_starts_nonneg(f: &Func, idx: ValueId, consts: &HashMap<ValueId, i128>, def: &HashMap<ValueId, &Op>) -> bool {
     let Some(h) = (1..f.blocks.len()).find(|&b| f.blocks[b].params.contains(&idx)) else { return false };
@@ -560,7 +560,6 @@ fn counter_starts_nonneg(f: &Func, idx: ValueId, consts: &HashMap<ValueId, i128>
                     a == idx
                         || matches!(def.get(&a), Some(Op::Bin { op: BinOp::Add, ovf: Ovf::Trap, b, .. }) if matches!(consts.get(b), Some(0 | 1)))
                         || crate::bounds::carries_nonneg(f.ty(a))
-                        || f.blocks.iter().any(|bb| bb.params.contains(&a))
                 }
             };
             if !ok {
@@ -788,9 +787,6 @@ fn bounds_func(m: &Module, f: &mut Func, o: FactOptions, st: &mut FactStats, cal
         let mut gs = FactStats::default();
         apply_bounds_cand(&mut g, &cfg, &c, o, &mut gs);
         let errs = crate::verify::verify_func(m, &g, calls);
-        if std::env::var("OXI_DBG_BOUNDS").is_ok() && !errs.is_empty() {
-            eprintln!("ROLLBACK {:#?}\n{:?}", errs, g.blocks.iter().map(|b| b.insts.len()).collect::<Vec<_>>());
-        }
         if errs.is_empty() {
             *f = g;
             st.add(&gs);

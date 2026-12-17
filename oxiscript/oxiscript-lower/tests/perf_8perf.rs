@@ -606,6 +606,32 @@ fn fact_report_on_the_corpus() {
     assert!(tot.unopt_nonnull > 0, "the producers found no null test to remove on the whole corpus");
 }
 
+/// The bounds report (spec 11, S7 gate, PG-9): what the Wasm backend leaves out on the corpus (`OXI_FACT_REPORT_VERBOSE`
+/// lists the OxiPerf workloads one by one).
+#[test]
+fn bounds_report_on_the_corpus() {
+    use oxiscript_wasm::erase::{erasure_counts, ErasureCounts};
+    let (mut tot, mut perf, mut progs) = (ErasureCounts::default(), ErasureCounts::default(), 0);
+    let (mut bounds, mut perf_bounds) = (oxiscript_ir::facts::FactStats::default(), oxiscript_ir::facts::FactStats::default());
+    for (group, name, src) in corpus() {
+        let o = Options { facts: Some(oxiscript_ir::facts::FactOptions::PRODUCTION), ..opts(1, false) };
+        let Ok(Ok(out)) = std::panic::catch_unwind(|| compile_program("main", &src, &mut loader(), &interfaces(), &o)) else { continue };
+        let c = erasure_counts(&out.module);
+        progs += 1;
+        tot.add(&c);
+        bounds.add(&out.opt_stats.facts);
+        if group == "oxiperf-suites" {
+            perf.add(&c);
+            perf_bounds.add(&out.opt_stats.facts);
+            if std::env::var_os("OXI_FACT_REPORT_VERBOSE").is_some() {
+                eprintln!("bounds {name}: accesses {}/{} unchecked, adds {}/{} unchecked, candidates {} kept {}", c.gets_unchecked + c.sets_unchecked + c.str_bytes_unchecked, c.gets + c.sets + c.str_bytes, c.adds_unchecked, c.adds, out.opt_stats.facts.bounds_candidates, out.opt_stats.facts.bounds_kept);
+            }
+        }
+    }
+    eprintln!("bounds report (corpus, {progs} programs, opt 1): {tot:?}\n  candidates {} kept {} rolled back {}", bounds.bounds_candidates, bounds.bounds_kept, bounds.bounds_rolled_back);
+    eprintln!("bounds report (OxiPerf suites): {perf:?}\n  candidates {} kept {} rolled back {}", perf_bounds.bounds_candidates, perf_bounds.bounds_kept, perf_bounds.bounds_rolled_back);
+}
+
 #[test]
 fn opt_differential_linked() {
     differential(false);

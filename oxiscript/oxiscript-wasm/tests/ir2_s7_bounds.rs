@@ -162,3 +162,30 @@ fn the_other_array_keeps_its_check_and_traps_the_same() {
         assert_eq!(a.0.is_err(), k < 4, "k = {k}: {:?}", a.0);
     }
 }
+
+/// F-9 mutation: `x < k` with `k` above the largest value of the type says nothing about `x`, so `x + 1` keeps its test
+/// (an `i8` 127 carrying `lt(1000)` still overflows); with `k` inside the range the test goes.
+#[test]
+fn a_bound_above_the_type_maximum_does_not_remove_the_overflow_test() {
+    let src = |k: &str| {
+        format!(
+            "export func @f(%k: i32) -> i32 {{
+entry0:
+  %x: i8 = const 127
+  %r: i8!{{lt({k})}} = refine %x {{lt({k})}}
+  %one: i8 = const 1
+  %y: i8 = add %r, %one
+  %z: i32 = const 0
+  ret %z
+}}
+"
+        )
+    };
+    let too_big = parse_module(&format!("{HDR}{}", src("1000"))).unwrap_or_else(|e| panic!("{e}"));
+    if oxiscript_ir::verify(&too_big).is_empty() {
+        assert_eq!(erasure_counts(&too_big).adds_unchecked, 0);
+        assert!(run(&too_big, 0).0.is_err(), "127 + 1 overflows an i8");
+    }
+    // 100 is not a fact of the constant 127: the verifier refuses it, so there is no module to compile
+    assert!(!oxiscript_ir::verify(&parse_module(&format!("{HDR}{}", src("100"))).unwrap()).is_empty());
+}
