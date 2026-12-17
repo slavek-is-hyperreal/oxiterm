@@ -19,7 +19,7 @@ use crate::async_fn::{block_has_defer, Bind, Body, PField};
 use crate::fb::{tgt, Fb};
 use crate::fx::{strip, Fx, Join, Key, Opnd, Slot};
 use oxiscript_check::{Builtin, DefKind, LocalId, Res, Ty, TyKind};
-use oxiscript_ir::{BinOp as IrBin, CmpOp, Field, FieldRef, Op, Ovf, Terminator, Ty as It, TypeRef, ValueId};
+use oxiscript_ir::{self as ir, BinOp as IrBin, CmpOp, Field, FieldRef, Op, Ovf, Terminator, Ty as It, TypeRef, ValueId};
 use oxiscript_syntax::visit::{walk_expr, Visitor};
 use oxiscript_syntax::{ArrowBody, ArrowFn, Block, Expr, ExprKind, SelectStmt};
 
@@ -154,18 +154,38 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
 
     // ------------------------------------------------------------------ suspension points
 
-    /// Put a park marker in the current block: `call @__park(site, awaited..., scopes...)`.
-    fn park_marker(&mut self, awaited: Vec<Awaited>, ops: Vec<ValueId>) {
-        let marker = self.lw.park_marker();
+    /// End the current block in a suspension point (the `park` block, which resumes at the re-check block `check`). In
+    /// the reference arm of the S6 port differential this is today's marker `call @__park(site, awaited..., scopes...)`
+    /// followed by `br check`; otherwise it is the `await` terminator carrying the same operands (spec 5.2).
+    fn park_marker(&mut self, awaited: Vec<Awaited>, ops: Vec<ValueId>, check: ir::BlockId) {
         let (k, scope_objs, scope_tys): (i32, Vec<ValueId>, Vec<String>) = {
             let a = self.asy();
             (a.sites.len() as i32 + 1, a.scopes.iter().rev().map(|s| s.obj).collect(), a.scopes.iter().rev().map(|s| s.ty.clone()).collect())
         };
         let kv = kint(&mut self.fb, It::I32, i128::from(k));
-        let mut args = vec![kv];
-        args.extend(ops);
-        args.extend(scope_objs);
-        self.fb.emit0(Op::Call { callee: marker, args });
+        if self.lw.flags.async_split == crate::AsyncSplit::Lowering {
+            let marker = self.lw.park_marker();
+            let mut args = vec![kv];
+            args.extend(ops);
+            args.extend(scope_objs);
+            self.fb.emit0(Op::Call { callee: marker, args });
+            self.fb.term(Terminator::Br(tgt(check, &[])));
+        } else {
+            let mut next = ops.into_iter();
+            let mut take = || next.next().expect("an operand for every awaited thing");
+            let aw: Vec<ir::AwaitedOp> = awaited
+                .iter()
+                .map(|a| match a {
+                    Awaited::Pend(ty) => ir::AwaitedOp::Pend { ty: ty.clone(), pending: take() },
+                    Awaited::Task => ir::AwaitedOp::Task { cell: take() },
+                    Awaited::HostOp(sym) => {
+                        let cap = take();
+                        ir::AwaitedOp::HostOp { cancel: sym.clone(), cap, op: take() }
+                    }
+                })
+                .collect();
+            self.fb.term(Terminator::Await { site: kv, awaited: aw, scopes: scope_tys.iter().cloned().zip(scope_objs).collect(), resume: tgt(check, &[]) });
+        }
         self.asy().sites.push(Site { k, awaited, scope_tys });
     }
 
@@ -319,8 +339,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         self.fb.term(Terminator::BrIf { cond: done, then: tgt(ready, &[]), els: tgt(park, &[]) });
         self.start_block(park);
         self.register_waker(None);
-        self.park_marker(vec![Awaited::Pend(pty.to_string())], vec![pend]);
-        self.fb.term(Terminator::Br(tgt(check, &[])));
+        self.park_marker(vec![Awaited::Pend(pty.to_string())], vec![pend], check);
         self.start_block(ready);
         let tk = getf(&mut self.fb, pty, "take", pend, fn_ty(vec![], rr.iter().cloned().collect()));
         let res = match &rr {
@@ -347,8 +366,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         self.fb.term(Terminator::BrIf { cond: d, then: tgt(ready, &[]), els: tgt(park, &[]) });
         self.start_block(park);
         self.register_waker(Some((tc, tty)));
-        self.park_marker(vec![Awaited::Task], vec![tc]);
-        self.fb.term(Terminator::Br(tgt(check, &[])));
+        self.park_marker(vec![Awaited::Task], vec![tc], check);
         self.start_block(ready);
         let res = match &rr {
             Some(t) => {
@@ -717,8 +735,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 None => marker_ops.push(a.v),
             }
         }
-        self.park_marker(awaited, marker_ops);
-        self.fb.term(Terminator::Br(tgt(check, &[])));
+        self.park_marker(awaited, marker_ops, check);
         // the arms
         let assigned: Vec<Key> = {
             let arms_ast = &sel.arms;
@@ -956,8 +973,7 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         self.fb.term(Terminator::BrIf { cond: d, then: tgt(ready, &[]), els: tgt(park, &[]) });
         self.start_block(park);
         self.register_waker(Some((h.cell, "OpCell")));
-        self.park_marker(vec![Awaited::HostOp(h.cancel_sym.clone())], vec![h.hv, h.op]);
-        self.fb.term(Terminator::Br(tgt(check, &[])));
+        self.park_marker(vec![Awaited::HostOp(h.cancel_sym.clone())], vec![h.hv, h.op], check);
         self.start_block(ready);
         let r = self.host_finish(&h);
         self.release(h.cell);

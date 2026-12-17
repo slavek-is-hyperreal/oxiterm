@@ -78,6 +78,8 @@ pub(crate) struct Lw<'c, 'a> {
     /// Async poll bodies waiting for the state-machine transform.
     pub async_bodies: Vec<crate::async_split::AsyncBody>,
     pub async_park_import: bool,
+    /// The 8.IR2 S6 switches (the async split, lowering change L-1).
+    pub flags: crate::driver::LowerFlags,
 }
 
 pub(crate) fn sanitize(s: &str) -> String {
@@ -183,6 +185,7 @@ impl<'c, 'a> Lw<'c, 'a> {
             async_names: HashMap::new(),
             async_bodies: Vec::new(),
             async_park_import: false,
+            flags: crate::driver::LowerFlags::default(),
         }
     }
 

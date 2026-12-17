@@ -135,6 +135,37 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
         }
     }
 
+    /// Can a value of IR type `from` reach (through fields, elements, captures) an object of the type named `to`? A `fn`
+    /// reaches everything (as in the effect table's type graph).
+    fn type_reaches(&self, from: &It, to: &str) -> bool {
+        let types = &self.lw.out.types;
+        let mut stack: Vec<&It> = vec![from];
+        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        while let Some(t) = stack.pop() {
+            match t {
+                It::Fn(_) => return true,
+                It::Array(e) => stack.push(e),
+                It::Opt(i) => stack.push(i),
+                It::Ref(n) => {
+                    if n == to {
+                        return true;
+                    }
+                    if !seen.insert(n.as_str()) {
+                        continue;
+                    }
+                    match types.iter().find(|d| &d.name == n).map(|d| &d.kind) {
+                        Some(oxiscript_ir::TypeKind::Struct { fields }) => stack.extend(fields.iter().map(|f| &f.ty)),
+                        Some(oxiscript_ir::TypeKind::Closure { .. }) => return true,
+                        Some(oxiscript_ir::TypeKind::Union { variants }) => stack.extend(variants.iter().flat_map(|v| v.fields.iter().map(|f| &f.ty))),
+                        None => return true,
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn parent_write(&mut self, p: &Parent) -> Option<ValueId> {
         match p {
             Parent::Obj(v) => Some(*v),
@@ -373,7 +404,21 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
                 self.cow_with(cur, |fx| fx.place_borrow(p), |fx, c| fx.place_store_raw(p, c))
             }
             Place::Field { parent, ir_ty, variant, field, fty } => {
+                // L-1 (stage 8.IR2 S6, spec 11): the parent of this hop is a value loaded from its own parent (not a
+                // local that `place_unique` made unique and owned), and the field's type can reach the parent's type
+                // (a recursive struct, or a `fn`/class that can): the copy branch's `setfield` may free the parent's
+                // type, so the reload through `pv` is not provably alive. The write holds its own count of `pv` until
+                // `finish_place`, which runs after `place_write` has finished with the reloaded value.
+                let borrowed_parent = self.lw.flags.l1
+                    && match parent {
+                        Parent::Val(inner) => !matches!(&**inner, Place::Var(k) if matches!(self.env.get(k), Some(Slot::Ssa { .. }))),
+                        Parent::Obj(_) => false,
+                    };
                 let pv = self.parent_write(parent)?;
+                if borrowed_parent && self.type_reaches(fty, ir_ty) {
+                    self.retain(pv);
+                    self.held.push(pv);
+                }
                 let fr = FieldRef {
                     ty: ir_ty.clone(),
                     variant: variant.clone(),

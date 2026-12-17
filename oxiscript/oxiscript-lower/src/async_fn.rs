@@ -155,6 +155,13 @@ impl<'c, 'a> Lw<'c, 'a> {
         }
         self.push_type(ir::TypeDecl { name: frame.clone(), attrs: Vec::new(), kind: ir::TypeKind::Struct { fields } });
         let (poll_fn, sites) = self.build_poll(&poll_name, m, map, def, r_lang, &frame, pfields, body);
+        let mut poll_fn = poll_fn;
+        if self.flags.async_split != crate::AsyncSplit::Lowering {
+            // the per-body data of the split, as the attribute of the poll function (spec 5.2)
+            let mut args = vec![cancel_name.clone(), frame.clone(), if has_defers { "1" } else { "0" }.to_string()];
+            args.extend(pfields.iter().map(|p| p.field.clone()));
+            poll_fn.attrs.push(ir::Attr { name: ir::async_split::ASYNC_BODY_ATTR.into(), args });
+        }
         self.out.funcs.push(poll_fn);
         self.async_bodies.push(AsyncBody {
             poll: poll_name.clone(),

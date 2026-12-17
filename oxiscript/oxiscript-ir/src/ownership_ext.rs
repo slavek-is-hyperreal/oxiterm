@@ -10,8 +10,11 @@
 //!   `setfield.init` per field and object, all of them before any other use). They are reported, never enforced,
 //!   before S6, because the lowering still has shapes they reject (spec 11: L-1 and two pre-existing patterns).
 //!
-//! Split-generated `#async_poll` and `__cancel` bodies are exempt (spec SG-3, 5.3); so are functions that carry
-//! `await` (the model does not explain it, `Model::entry_states`; facts are modelled since S5, O-6).
+//! Split-generated `#async_poll` and `__cancel` bodies are exempt (spec SG-3, 5.3: their counts rest on the homing
+//! invariant, which the O-rules do not express; checking them is the deferred async follow-up, 5.6). A function that
+//! carries `await` is not exempt any more: the pre-split form never reaches the Ownership level (the Core verifier
+//! rejects it, V-ASYNC-1) and `Model` still refuses it, so a pre-split module fails loudly here (facts are modelled
+//! since S5, O-6).
 
 use crate::effects::{op_effects, CallSummaries};
 use crate::ownership::{Model, State};
@@ -32,11 +35,10 @@ pub struct OwnershipReport {
     pub exempt: usize,
 }
 
-/// Split-generated poll and cancel bodies, and the pre-split form the model does not explain (facts are modelled since S5: O-6).
+/// Split-generated poll and cancel bodies (their counts follow the homing invariant, spec 5.3). Nothing else is exempt:
+/// not the runtime thunks (`async.*_poll.N`, `__pollc`, `__drvpoll`, ... pass through O-4b), not a function with `await`.
 pub fn is_exempt(f: &Func) -> bool {
-    f.has_attr(crate::async_rt::ASYNC_POLL_ATTR)
-        || f.name.ends_with("__cancel")
-        || f.blocks.iter().any(|b| matches!(b.term, Terminator::Await { .. }))
+    f.has_attr(crate::async_rt::ASYNC_POLL_ATTR) || f.name.ends_with("__cancel")
 }
 
 fn field_key(r: &FieldRef) -> String {
@@ -82,12 +84,18 @@ pub fn final_fields(m: &Module) -> BTreeSet<String> {
 
 /// Run the Ownership level over a module (callers have already verified it at Core level).
 pub fn ownership_report(m: &Module) -> OwnershipReport {
+    ownership_report_with(m, true)
+}
+
+/// [`ownership_report`] with the choice of keeping the exemptions (`exempt`) or checking the split-generated poll and
+/// cancel bodies too: only for measuring what the deferred async follow-up (spec 5.6) would have to repair.
+pub fn ownership_report_with(m: &Module, exempt: bool) -> OwnershipReport {
     let tg = TypeGraph::build(m);
     let cs = CallSummaries::build(m, &tg);
     let finals = final_fields(m);
     let mut rep = OwnershipReport::default();
     for f in &m.funcs {
-        if is_exempt(f) {
+        if exempt && is_exempt(f) {
             rep.exempt += 1;
             continue;
         }

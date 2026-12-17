@@ -757,6 +757,20 @@ impl<'a> Verifier<'a> {
         if f.has_attr("async_body") {
             self.e("V-ASYNC-1: `#async_body` exists only in the pre-split form, which the split removes");
         }
+        // V-ASYNC-1: a poll function is `(ref AF_f) -> i32`
+        if f.has_attr("async_poll") && !(f.params.len() == 1 && matches!(f.ty(f.params[0].value), Ty::Ref(_)) && f.rets == [Ty::I32]) {
+            self.e("V-ASYNC-1: an `#async_poll` function has the signature `(ref AF_f) -> i32`");
+        }
+        // V-ASYNC-2: `#uncharged(...)` is preserved metadata: names of existing blocks of `#async_poll` functions
+        for a in f.attrs.iter().filter(|a| a.name == "uncharged") {
+            if !f.has_attr("async_poll") {
+                self.e("V-ASYNC-2: `#uncharged` belongs on an `#async_poll` function");
+            }
+            let labels: std::collections::HashSet<&str> = f.blocks.iter().map(|b| b.label.as_str()).collect();
+            if let Some(n) = a.args.iter().find(|n| !labels.contains(n.as_str())) {
+                self.e(format!("V-ASYNC-2: `#uncharged` names `{n}`, which is not a block of the function"));
+            }
+        }
 
         // definition sites (ids are canonical, checked by the pre-pass)
         let mut def: Vec<(usize, i64)> = vec![(0, -1); nvals];

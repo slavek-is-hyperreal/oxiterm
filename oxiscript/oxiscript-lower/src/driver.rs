@@ -71,6 +71,8 @@ pub struct Options {
     pub facts: Option<ir::facts::FactOptions>,
     /// Names from `oxi.toml` `[isolates]` (exported functions of the entry module that are isolate entries).
     pub isolates: Vec<String>,
+    /// The switches of the 8.IR2 differential harness (the async split, L-1); the defaults are production.
+    pub flags: LowerFlags,
 }
 
 impl Default for Options {
@@ -92,7 +94,43 @@ impl Default for Options {
             pipeline: oxiscript_wasm::Pipeline::V2,
             facts: default_facts(),
             isolates: Vec::new(),
+            flags: LowerFlags::default(),
         }
+    }
+}
+
+/// Where the async state-machine transform runs (stage 8.IR2 S6, spec 5.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AsyncSplit {
+    /// The lowering emits the `await` terminator and `oxiscript_ir::async_split::split_async` runs where `finish_async`
+    /// ran (the default).
+    Ir,
+    /// The in-lowering split of the A3 lowering with its `@__park` marker: the reference of the S6 port differential,
+    /// kept until the v1 path is deleted.
+    Lowering,
+    /// Stop before the split and return the pre-split module, marked `#form(presplit)` (tests of rules A-1..A-4 and,
+    /// later, bug shapes).
+    Presplit,
+}
+
+/// Switches of the lowering that exist for the differential harness of stage 8.IR2 (spec 10.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LowerFlags {
+    pub async_split: AsyncSplit,
+    /// Lowering change L-1 (spec 11): a recursive copy-on-write field write retains its borrowed parent for the
+    /// duration of the write. `false` is the pre-S6 lowering (the reference of the L-1 fuel count, Q-IR2-8).
+    pub l1: bool,
+}
+
+impl Default for LowerFlags {
+    /// `OXI_ASYNC_SPLIT=lowering|presplit` and `OXI_L1=0` select the other arms.
+    fn default() -> Self {
+        let async_split = match std::env::var("OXI_ASYNC_SPLIT").as_deref() {
+            Ok("lowering") => AsyncSplit::Lowering,
+            Ok("presplit") => AsyncSplit::Presplit,
+            _ => AsyncSplit::Ir,
+        };
+        LowerFlags { async_split, l1: std::env::var("OXI_L1").as_deref() != Ok("0") }
     }
 }
 
@@ -180,6 +218,17 @@ pub fn lower_with_budget(
     all: bool,
     max_instantiations: usize,
 ) -> Result<Lowered, Diagnostics> {
+    lower_with_flags(ck, interfaces, all, max_instantiations, LowerFlags::default())
+}
+
+/// [`lower_with_budget`] with explicit [`LowerFlags`].
+pub fn lower_with_flags(
+    ck: &mut Checked,
+    interfaces: &[Interface],
+    all: bool,
+    max_instantiations: usize,
+    flags: LowerFlags,
+) -> Result<Lowered, Diagnostics> {
     if !ck.ok() {
         return Err(check_diags(ck));
     }
@@ -192,10 +241,35 @@ pub fn lower_with_budget(
     let mut lw = Lw::new(ck, &asts, interfaces.to_vec(), "program");
     lw.lower_all = all;
     lw.max_instances = max_instantiations;
+    lw.flags = flags;
     lw.run()
 }
 
 impl<'c, 'a> Lw<'c, 'a> {
+    /// The state-machine transform as an IR pass (`oxiscript_ir::async_split`), at the point where `finish_async` runs
+    /// in the reference arm; afterwards the lowering's own tables learn what the pass created (strings, imports and
+    /// helper functions are deduplicated by name there).
+    fn split_with_ir(&mut self) {
+        let bodies = std::mem::take(&mut self.async_bodies);
+        let mut env = ir::async_split::SplitEnv { interned: self.data.len(), empty_str: self.data.get("").cloned() };
+        if let Err(e) = ir::async_split::split_async(&mut self.out, &mut env) {
+            let span = bodies.iter().find(|b| b.poll == e.func).and_then(|b| b.span);
+            self.err("OXS-E0700", e.to_string(), span);
+            return;
+        }
+        if let Some(n) = env.empty_str {
+            self.data.entry(String::new()).or_insert(n);
+        }
+        for i in &self.out.imports {
+            self.imports.entry((i.module.clone(), i.field.clone())).or_insert_with(|| i.name.clone());
+        }
+        for n in [ir::async_rt::CANCEL_CHILDREN_FUNC, ir::async_rt::RUN_DEFERS_FUNC] {
+            if self.out.func(n).is_some() {
+                self.helper_done.insert(n.to_string());
+            }
+        }
+    }
+
     /// Drain the queued function/method/constructor lowering worklist.
     pub(crate) fn drain_jobs(&mut self) {
         while let Some(job) = self.jobs.pop_front() {
@@ -248,7 +322,11 @@ impl<'c, 'a> Lw<'c, 'a> {
         // statics and classes without explicit constructors are lowered on demand; run the worklist
         self.drain_jobs();
         if self.diags.is_empty() {
-            self.finish_async();
+            match self.flags.async_split {
+                AsyncSplit::Lowering => self.finish_async(),
+                AsyncSplit::Ir => self.split_with_ir(),
+                AsyncSplit::Presplit => self.out.attrs.push(ir::Attr { name: ir::async_split::PRESPLIT_FORM_ATTR.into(), args: vec!["presplit".into()] }),
+            }
         }
         if !self.diags.is_empty() {
             return Err(Diagnostics(std::mem::take(&mut self.diags)));
@@ -953,6 +1031,44 @@ pub fn compile_program(
 ///
 /// `src` is the entry module's source (for `@limits`). A program with front-end errors is refused with them.
 pub fn compile_checked(ck: &mut Checked, src: &str, interfaces: &[Interface], opts: &Options) -> Result<CompileOutput, Diagnostics> {
+    // `OXI_ASYNC_SPLIT=both` (8.IR2 S6, the port differential on every program of whatever suite runs): compile with
+    // the in-lowering split and with `split_async` at the same commit and refuse to go on when the printed IR or the
+    // Wasm differs
+    if opts.flags.async_split == AsyncSplit::Ir && std::env::var("OXI_ASYNC_SPLIT").as_deref() == Ok("both") {
+        let mut a = opts.clone();
+        a.flags.async_split = AsyncSplit::Lowering;
+        let ra = compile_checked_one(ck, src, interfaces, &a);
+        let rb = compile_checked_one(ck, src, interfaces, opts);
+        match (&ra, &rb) {
+            (Ok(x), Ok(y)) => {
+                let (tx, ty) = (ir::print_module(&x.module), ir::print_module(&y.module));
+                if tx != ty {
+                    let at = tx.lines().zip(ty.lines()).position(|(p, q)| p != q).unwrap_or(0);
+                    panic!(
+                        "async split port differential: printed IR differs at line {at}\n  lowering: {}\n  split_async: {}",
+                        tx.lines().nth(at).unwrap_or("<end>"),
+                        ty.lines().nth(at).unwrap_or("<end>")
+                    );
+                }
+                assert!(x.wasm == y.wasm, "async split port differential: the Wasm differs ({} bytes against {})", x.wasm.len(), y.wasm.len());
+                if let Some(log) = std::env::var_os("OXI_ASYNC_SPLIT_LOG") {
+                    // one line per identical pair: `1` when the program has async bodies, else `0`
+                    use std::io::Write as _;
+                    let n_async = y.module.funcs.iter().filter(|f| f.has_attr(ir::async_rt::ASYNC_POLL_ATTR)).count();
+                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+                        let _ = writeln!(f, "{}", n_async);
+                    }
+                }
+            }
+            (Err(x), Err(y)) => assert!(x == y, "async split port differential: diagnostics differ\n{x}\n{y}"),
+            _ => panic!("async split port differential: one arm compiles, the other does not"),
+        }
+        return rb;
+    }
+    compile_checked_one(ck, src, interfaces, opts)
+}
+
+fn compile_checked_one(ck: &mut Checked, src: &str, interfaces: &[Interface], opts: &Options) -> Result<CompileOutput, Diagnostics> {
     if !ck.ok() {
         return Err(check_diags(ck));
     }
@@ -962,7 +1078,7 @@ pub fn compile_checked(ck: &mut Checked, src: &str, interfaces: &[Interface], op
         notes,
         instantiations,
         origins,
-    } = lower_with_budget(ck, interfaces, opts.lower_all, opts.max_instantiations)?;
+    } = lower_with_flags(ck, interfaces, opts.lower_all, opts.max_instantiations, opts.flags)?;
     let mut module = module;
     let mut opt_stats = ir::opt::optimize(&mut module, opts.opt_level);
     if let (Some(fo), true) = (&opts.facts, opts.opt_level >= 1) {
@@ -972,7 +1088,10 @@ pub fn compile_checked(ck: &mut Checked, src: &str, interfaces: &[Interface], op
         allow_user_bridge: opts.custom_runtime.is_some(),
         ..ir::VerifyOptions::default()
     };
-    let errs = ir::host::verify_with_interfaces(&module, vopts, interfaces);
+    // the Ownership verifier is mandatory on the compiler's own output (stage 8.IR2 S6, spec 11): the extended checks
+    // (O-1 on every use, O-2, O-4/O-4b, V-ATTR-3) are errors too, except in the split-generated poll and cancel bodies
+    // (spec 5.3). The code generator re-verifies at `Core` only, so the model runs once.
+    let errs = ir::host::verify_with_interfaces(&module, ir::VerifyOptions { level: ir::VerifyLevel::OwnershipStrict, ..vopts }, interfaces);
     if !errs.is_empty() {
         return Err(Diagnostics(
             errs.iter()

@@ -16,27 +16,8 @@ use crate::types::mangle;
 use oxiscript_check::Ty;
 use oxiscript_ir::{self as ir, BinOp, CmpOp, Const, Field, FieldRef, Op, Ovf, Terminator, Ty as It, TypeDecl, TypeKind, TypeRef, ValueId};
 
-/// Type of a frame or cell field that holds a value of IR type `t`: managed references are nullable there
-/// (a zeroed object holds null, and a field is cleared by writing null).
-pub(crate) fn field_ty(t: &It) -> It {
-    if t.is_managed() && !matches!(t, It::Opt(_)) {
-        It::Opt(Box::new(t.clone()))
-    } else {
-        t.clone()
-    }
-}
-
-pub(crate) fn getf(fb: &mut Fb, ty: &str, field: &str, obj: ValueId, fty: It) -> ValueId {
-    fb.emit1(Op::GetField { field: FieldRef { ty: ty.into(), variant: None, field: field.into() }, obj }, fty)
-}
-
-pub(crate) fn setf(fb: &mut Fb, ty: &str, field: &str, obj: ValueId, val: ValueId, init: bool) {
-    fb.emit0(Op::SetField { field: FieldRef { ty: ty.into(), variant: None, field: field.into() }, obj, val, init });
-}
-
-pub(crate) fn kint(fb: &mut Fb, t: It, n: i128) -> ValueId {
-    fb.emit1(Op::Const(Const::Int(n)), t)
-}
+// the small builders shared with `oxiscript_ir::async_split` (stage 8.IR2 S6)
+pub(crate) use ir::build::{field_ty, fn_ty, getf, kint, load_field, setf};
 
 pub(crate) fn kbool(fb: &mut Fb, b: bool) -> ValueId {
     fb.emit1(Op::Const(Const::Bool(b)), It::Bool)
@@ -46,27 +27,11 @@ pub(crate) fn alloc_obj(fb: &mut Fb, ty: &str) -> ValueId {
     fb.emit1(Op::Alloc(TypeRef { ty: ty.into(), variant: None }), It::Ref(ty.into()))
 }
 
-/// Read a field that holds a value of type `vty` (borrowed from `obj`): `unopt` after the load when the
-/// field is the nullable form of a managed type.
-pub(crate) fn load_field(fb: &mut Fb, ty: &str, field: &str, obj: ValueId, vty: &It) -> ValueId {
-    let fty = field_ty(vty);
-    let g = getf(fb, ty, field, obj, fty.clone());
-    if fty != *vty {
-        fb.emit1(Op::Unopt { val: g }, vty.clone())
-    } else {
-        g
-    }
-}
-
 /// Store an owned value of type `vty` (consumed) into a field.
 pub(crate) fn store_field(fb: &mut Fb, ty: &str, field: &str, obj: ValueId, v: ValueId, vty: &It, init: bool) {
     let fty = field_ty(vty);
     let w = if fty != *vty { fb.emit1(Op::Opt { val: v }, fty) } else { v };
     setf(fb, ty, field, obj, w, init);
-}
-
-pub(crate) fn fn_ty(params: Vec<It>, rets: Vec<It>) -> It {
-    It::Fn(Box::new(ir::Sig { params, rets }))
 }
 
 impl<'c, 'a> Lw<'c, 'a> {
@@ -188,34 +153,12 @@ impl<'c, 'a> Lw<'c, 'a> {
 
     /// `func @async.cancel_children(%a: [u64])`: cancel every packed task id of `a`, last spawned first.
     pub(crate) fn cancel_children_fn(&mut self) -> String {
-        let name = "async.cancel_children".to_string();
+        let name = ir::async_rt::CANCEL_CHILDREN_FUNC.to_string();
         if !self.helper_done.insert(name.clone()) {
             return name;
         }
         let cancel = self.sched("oxi_sched_cancel");
-        let arr = It::Array(Box::new(It::U64));
-        let mut fb = Fb::new(&name);
-        let a = fb.param("a", arr, false);
-        let head = fb.new_block("head");
-        let body = fb.new_block("body");
-        let out = fb.new_block("out");
-        fb.term(oxiscript_ir::Terminator::Br(tgt(head, &[])));
-        fb.cur = head;
-        let n = fb.emit1(Op::ArrayLen { arr: a }, It::I32);
-        let z = kint(&mut fb, It::I32, 0);
-        let empty = fb.emit1(Op::Cmp { op: CmpOp::Eq, a: n, b: z }, It::Bool);
-        fb.term(Terminator::BrIf { cond: empty, then: tgt(out, &[]), els: tgt(body, &[]) });
-        fb.cur = body;
-        let v = fb.emit1(Op::ArrayPop { arr: a }, It::U64);
-        let id = fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: v }, It::U32);
-        let sh = kint(&mut fb, It::U64, 32);
-        let hi = fb.emit1(Op::Bin { op: BinOp::Shr, ovf: Ovf::Trap, a: v, b: sh }, It::U64);
-        let gen = fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: hi }, It::U32);
-        fb.emit0(Op::Call { callee: cancel, args: vec![id, gen] });
-        fb.term(Terminator::Br(tgt(head, &[])));
-        fb.cur = out;
-        fb.term(Terminator::Ret(vec![]));
-        self.out.funcs.push(fb.finish());
+        self.out.funcs.push(ir::async_rt::cancel_children_func(&cancel));
         name
     }
 
@@ -316,30 +259,11 @@ impl<'c, 'a> Lw<'c, 'a> {
 
     /// `func @async.run_defers(%a: [fn() -> void])`: run and drop every registered `defer` closure, last first.
     pub(crate) fn run_defers_fn(&mut self) -> String {
-        let name = "async.run_defers".to_string();
+        let name = ir::async_rt::RUN_DEFERS_FUNC.to_string();
         if !self.helper_done.insert(name.clone()) {
             return name;
         }
-        let cl = fn_ty(vec![], vec![]);
-        let mut fb = Fb::new(&name);
-        let a = fb.param("a", It::Array(Box::new(cl.clone())), false);
-        let head = fb.new_block("head");
-        let body = fb.new_block("body");
-        let out = fb.new_block("out");
-        fb.term(Terminator::Br(tgt(head, &[])));
-        fb.cur = head;
-        let n = fb.emit1(Op::ArrayLen { arr: a }, It::I32);
-        let z = kint(&mut fb, It::I32, 0);
-        let empty = fb.emit1(Op::Cmp { op: CmpOp::Eq, a: n, b: z }, It::Bool);
-        fb.term(Terminator::BrIf { cond: empty, then: tgt(out, &[]), els: tgt(body, &[]) });
-        fb.cur = body;
-        let c = fb.emit1(Op::ArrayPop { arr: a }, cl);
-        fb.emit0(Op::CallClosure { callee: c, args: vec![] });
-        fb.emit0(Op::Release { val: c });
-        fb.term(Terminator::Br(tgt(head, &[])));
-        fb.cur = out;
-        fb.term(Terminator::Ret(vec![]));
-        self.out.funcs.push(fb.finish());
+        self.out.funcs.push(ir::async_rt::run_defers_func());
         name
     }
 

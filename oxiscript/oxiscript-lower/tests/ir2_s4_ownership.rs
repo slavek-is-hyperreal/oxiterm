@@ -7,11 +7,11 @@ mod common;
 use oxiscript_ir::ownership_ext::ownership_report;
 use oxiscript_lower::{compile_source_output, Options};
 
-fn report(name: &str, src: &str) -> (usize, Vec<String>) {
+fn report(name: &str, src: &str, l1: bool) -> (usize, Vec<String>) {
     let mut ext = Vec::new();
     let mut model = 0;
     for opt in [0u8, 1] {
-        let o = Options { opt_level: opt, ..Options::default() };
+        let o = Options { opt_level: opt, flags: oxiscript_lower::LowerFlags { l1, ..Default::default() }, ..Options::default() };
         let out = compile_source_output(src, &[], &o).unwrap_or_else(|e| panic!("{name}: {e}"));
         let rep = ownership_report(&out.module);
         assert!(rep.errors.is_empty(), "{name} opt{opt}: the model rejects the output: {:#?}", rep.errors);
@@ -43,15 +43,20 @@ const SHAPES: &[(&str, &str)] = &[
 #[test]
 fn lowering_shapes_under_the_ownership_level() {
     for (name, src) in SHAPES {
-        let (checked, ext) = report(name, src);
+        let (checked, ext) = report(name, src, true);
         assert!(checked > 0);
-        if *name == "recursive_nested_write" {
-            // L-1 (spec 11): the copy-on-write reload of a recursive field is the one shape the extended checks reject
-            // until S6's lowering change; it is O-2 (a loaded value used after a store that can free its type), in
-            // the function `f` only
-            assert!(!ext.is_empty() && ext.iter().all(|e| e.contains("[O-2]") && e.contains("@f.")), "{ext:#?}");
-        } else {
-            assert!(ext.is_empty(), "{name}: {ext:#?}");
-        }
+        // S6: with L-1 no shape is reported any more, the recursive nested write included
+        assert!(ext.is_empty(), "{name}: {ext:#?}");
     }
+}
+
+/// The reference arm of L-1 (`flags.l1 = false`, the pre-S6 lowering): the recursive nested write is the one shape the
+/// extended checks reject, O-2 in the function `f` only; the Ownership verifier is mandatory now, so the compiler
+/// refuses the program (`OXS-E0702`). This is what S6's lowering change repairs.
+#[test]
+fn recursive_nested_write_without_l1_is_the_o2_shape() {
+    let (_, src) = SHAPES[0];
+    let o = Options { flags: oxiscript_lower::LowerFlags { l1: false, ..Default::default() }, ..Options::default() };
+    let e = compile_source_output(src, &[], &o).err().expect("the pre-S6 lowering is refused by the mandatory Ownership verifier").to_string();
+    assert!(e.contains("OXS-E0702") && e.lines().all(|l| l.contains("[O-2]") && l.contains("@f.")), "{e}");
 }

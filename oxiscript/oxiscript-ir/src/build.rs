@@ -180,3 +180,164 @@ pub fn renumber(f: &mut Func) {
         }
     }
 }
+
+// ---- the function builder of the lowering (moved here in 8.IR2 S6: `split_async` builds `__cancel` bodies with it)
+
+use crate::types::Ty as It;
+
+/// A minimal IR function builder: values and blocks are created in any order (`renumber` makes the numbering
+/// canonical at the end), instructions carry a source location, and the current insertion block is part of the state.
+pub struct Fb {
+    pub f: Func,
+    pub cur: BlockId,
+    pub loc: Option<Loc>,
+}
+
+impl Fb {
+    pub fn new(name: &str) -> Fb {
+        let mut fb = Fb {
+            f: Func {
+                name: name.to_string(),
+                export: false,
+                attrs: Vec::new(),
+                params: Vec::new(),
+                rets: Vec::new(),
+                values: Vec::new(),
+                blocks: Vec::new(),
+            },
+            cur: BlockId(0),
+            loc: None,
+        };
+        fb.cur = fb.new_block("entry");
+        fb
+    }
+
+    fn value(&mut self, hint: &str, ty: It) -> ValueId {
+        let id = ValueId(self.f.values.len() as u32);
+        self.f.values.push(ValueInfo {
+            name: format!("{hint}{}", id.0),
+            ty,
+        });
+        id
+    }
+
+    pub fn param(&mut self, hint: &str, ty: It, own: bool) -> ValueId {
+        let value = self.value(hint, ty);
+        self.f.params.push(Param { value, own });
+        value
+    }
+
+    pub fn new_block(&mut self, hint: &str) -> BlockId {
+        let id = BlockId(self.f.blocks.len() as u32);
+        self.f.blocks.push(Block {
+            label: format!("{hint}{}", id.0),
+            params: Vec::new(),
+            borrowed: Vec::new(),
+            insts: Vec::new(),
+            term: Terminator::Trap(TrapKind::Unreachable),
+            term_loc: None,
+        });
+        id
+    }
+
+    pub fn block_param(&mut self, b: BlockId, hint: &str, ty: It) -> ValueId {
+        let v = self.value(hint, ty);
+        let blk = &mut self.f.blocks[b.0 as usize];
+        blk.params.push(v);
+        blk.borrowed.push(false);
+        v
+    }
+
+    pub fn emit(&mut self, op: Op, tys: &[It]) -> Vec<ValueId> {
+        let results: Vec<ValueId> = tys.iter().map(|t| self.value("v", t.clone())).collect();
+        let loc = self.loc;
+        self.f.blocks[self.cur.0 as usize].insts.push(Inst {
+            results: results.clone(),
+            op,
+            loc,
+        });
+        results
+    }
+
+    pub fn emit1(&mut self, op: Op, ty: It) -> ValueId {
+        self.emit(op, &[ty])[0]
+    }
+
+    pub fn emit0(&mut self, op: Op) {
+        self.emit(op, &[]);
+    }
+
+    pub fn term(&mut self, t: Terminator) {
+        let b = &mut self.f.blocks[self.cur.0 as usize];
+        b.term = t;
+        b.term_loc = self.loc;
+    }
+
+    pub fn ty(&self, v: ValueId) -> &It {
+        &self.f.values[v.0 as usize].ty
+    }
+
+    pub fn is_managed(&self, v: ValueId) -> bool {
+        self.ty(v).is_managed()
+    }
+
+    pub fn attr(&mut self, name: &str, args: &[&str]) {
+        self.f.attrs.push(Attr {
+            name: name.to_string(),
+            args: args.iter().map(ToString::to_string).collect(),
+        });
+    }
+
+    pub fn finish(mut self) -> Func {
+        renumber(&mut self.f);
+        self.f
+    }
+}
+
+pub fn tgt(block: BlockId, args: &[ValueId]) -> Target {
+    Target {
+        block,
+        args: args.to_vec(),
+    }
+}
+
+// ---- small helpers over `Fb` shared by the lowering and `async_split`
+
+/// Type of a frame or cell field that holds a value of IR type `t`: managed references are nullable there
+/// (a zeroed object holds null, and a field is cleared by writing null).
+pub fn field_ty(t: &It) -> It {
+    if t.is_managed() && !matches!(t, It::Opt(_)) {
+        It::Opt(Box::new(t.clone()))
+    } else {
+        t.clone()
+    }
+}
+
+pub fn getf(fb: &mut Fb, ty: &str, field: &str, obj: ValueId, fty: It) -> ValueId {
+    fb.emit1(Op::GetField { field: FieldRef { ty: ty.into(), variant: None, field: field.into() }, obj }, fty)
+}
+
+pub fn setf(fb: &mut Fb, ty: &str, field: &str, obj: ValueId, val: ValueId, init: bool) {
+    fb.emit0(Op::SetField { field: FieldRef { ty: ty.into(), variant: None, field: field.into() }, obj, val, init });
+}
+
+pub fn kint(fb: &mut Fb, t: It, n: i128) -> ValueId {
+    fb.emit1(Op::Const(Const::Int(n)), t)
+}
+
+/// Read a field that holds a value of type `vty` (borrowed from `obj`): `unopt` after the load when the
+/// field is the nullable form of a managed type.
+#[allow(clippy::if_not_else)]
+pub fn load_field(fb: &mut Fb, ty: &str, field: &str, obj: ValueId, vty: &It) -> ValueId {
+    let fty = field_ty(vty);
+    let g = getf(fb, ty, field, obj, fty.clone());
+    if fty != *vty {
+        fb.emit1(Op::Unopt { val: g }, vty.clone())
+    } else {
+        g
+    }
+}
+
+pub fn fn_ty(params: Vec<It>, rets: Vec<It>) -> It {
+    It::Fn(Box::new(Sig { params, rets }))
+}

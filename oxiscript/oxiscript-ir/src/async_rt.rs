@@ -37,6 +37,65 @@ pub const SCHED_IMPORT_NAMES: &[&str] = &[
     SCHED_DRAIN,
 ];
 
+pub const CANCEL_CHILDREN_FUNC: &str = "async.cancel_children";
+pub const RUN_DEFERS_FUNC: &str = "async.run_defers";
+
+/// `func @async.cancel_children(%a: [u64])`: cancel every packed task id of `a`, last spawned first. `cancel` is the
+/// name of the module's `oxi_sched_cancel` import.
+pub fn cancel_children_func(cancel: &str) -> Func {
+    use crate::build::{kint, tgt, Fb};
+    use crate::types::{BinOp, CmpOp, Ovf};
+    let arr = Ty::Array(Box::new(Ty::U64));
+    let mut fb = Fb::new(CANCEL_CHILDREN_FUNC);
+    let a = fb.param("a", arr, false);
+    let head = fb.new_block("head");
+    let body = fb.new_block("body");
+    let out = fb.new_block("out");
+    fb.term(Terminator::Br(tgt(head, &[])));
+    fb.cur = head;
+    let n = fb.emit1(Op::ArrayLen { arr: a }, Ty::I32);
+    let z = kint(&mut fb, Ty::I32, 0);
+    let empty = fb.emit1(Op::Cmp { op: CmpOp::Eq, a: n, b: z }, Ty::Bool);
+    fb.term(Terminator::BrIf { cond: empty, then: tgt(out, &[]), els: tgt(body, &[]) });
+    fb.cur = body;
+    let v = fb.emit1(Op::ArrayPop { arr: a }, Ty::U64);
+    let id = fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: v }, Ty::U32);
+    let sh = kint(&mut fb, Ty::U64, 32);
+    let hi = fb.emit1(Op::Bin { op: BinOp::Shr, ovf: Ovf::Trap, a: v, b: sh }, Ty::U64);
+    let gen = fb.emit1(Op::Conv { ovf: Ovf::Wrap, a: hi }, Ty::U32);
+    fb.emit0(Op::Call { callee: cancel.to_string(), args: vec![id, gen] });
+    fb.term(Terminator::Br(tgt(head, &[])));
+    fb.cur = out;
+    fb.term(Terminator::Ret(vec![]));
+    fb.finish()
+}
+
+/// `func @async.run_defers(%a: [fn() -> void])`: run and drop every registered `defer` closure, last first.
+pub fn run_defers_func() -> Func {
+    use crate::build::{fn_ty, kint, tgt, Fb};
+    use crate::types::CmpOp;
+    let cl = fn_ty(vec![], vec![]);
+    let mut fb = Fb::new(RUN_DEFERS_FUNC);
+    let a = fb.param("a", Ty::Array(Box::new(cl.clone())), false);
+    let head = fb.new_block("head");
+    let body = fb.new_block("body");
+    let out = fb.new_block("out");
+    fb.term(Terminator::Br(tgt(head, &[])));
+    fb.cur = head;
+    let n = fb.emit1(Op::ArrayLen { arr: a }, Ty::I32);
+    let z = kint(&mut fb, Ty::I32, 0);
+    let empty = fb.emit1(Op::Cmp { op: CmpOp::Eq, a: n, b: z }, Ty::Bool);
+    fb.term(Terminator::BrIf { cond: empty, then: tgt(out, &[]), els: tgt(body, &[]) });
+    fb.cur = body;
+    let c = fb.emit1(Op::ArrayPop { arr: a }, cl);
+    fb.emit0(Op::CallClosure { callee: c, args: vec![] });
+    fb.emit0(Op::Release { val: c });
+    fb.term(Terminator::Br(tgt(head, &[])));
+    fb.cur = out;
+    fb.term(Terminator::Ret(vec![]));
+    fb.finish()
+}
+
 /// `type OpCell #acyclic = struct { done: bool, status: i32, value: i32, wid: u32, wgen: u32 }`
 pub fn op_cell_decl() -> TypeDecl {
     TypeDecl {
@@ -250,10 +309,16 @@ mod tests {
         m.funcs.push(main_b.finish());
 
         // Also include an #async_poll #uncharged("entry", "park") stub function.
+        m.types.push(TypeDecl {
+            name: "AF_stub".into(),
+            attrs: Vec::new(),
+            kind: TypeKind::Struct { fields: vec![Field { name: "state".into(), ty: Ty::I32 }] },
+        });
         let mut poll_b = FuncBuilder::new("stub__poll")
             .attr(ASYNC_POLL_ATTR, &[])
-            .attr(UNCHARGED_ATTR, &["entry", "park"])
+            .attr(UNCHARGED_ATTR, &["entry"])
             .rets(vec![Ty::I32]);
+        poll_b.param("f", Ty::Ref("AF_stub".into()), false);
         let p_entry = poll_b.block("entry");
         let one = poll_b.inst1(p_entry, Op::Const(Const::Int(1)), "one", Ty::I32);
         poll_b.terminate(p_entry, Terminator::Ret(vec![one]));

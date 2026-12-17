@@ -158,6 +158,12 @@ fn ir2_diff_corpus() {
     let own_out = std::env::var("OXI_IR2_OWN_OUT").ok();
     let (mut own_mods, mut own_checked, mut own_exempt, mut own_answers) = (0usize, 0usize, 0usize, 0u64);
     let mut own_errors = [0usize; 2];
+    // S6: the exempt functions by kind, and the async runtime functions that are checked since O-4b
+    let (mut own_ex_poll, mut own_ex_cancel, mut own_thunks) = (0usize, 0usize, 0usize);
+    // what the exempt bodies would say if they were checked (the async follow-up of spec 5.6): functions with a model
+    // error, with an extended report, and the rules of the reports
+    let (mut own_un_fn_err, mut own_un_fn_ext, mut own_un_checked) = (0usize, 0usize, 0usize);
+    let mut own_un_rules: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     let mut own_ext: std::collections::BTreeMap<String, [usize; 2]> = std::collections::BTreeMap::new();
     let mut own_lines = String::new();
     for (name, src, lower_all) in corpus() {
@@ -241,6 +247,31 @@ fn ir2_diff_corpus() {
                                 let rep = oxiscript_ir::ownership_ext::ownership_report(&c.module);
                                 own_checked += rep.checked;
                                 own_exempt += rep.exempt;
+                                for f in &c.module.funcs {
+                                    if f.has_attr("async_poll") {
+                                        own_ex_poll += 1;
+                                    } else if f.name.ends_with("__cancel") {
+                                        own_ex_cancel += 1;
+                                    } else if f.name.starts_with("async.") || ["__pollc", "__drvpoll", "__drvcancel", "__cancelc", "__takec"].iter().any(|x| f.name.ends_with(x)) {
+                                        own_thunks += 1;
+                                    }
+                                }
+                                if c.module.funcs.iter().any(|f| f.has_attr("async_poll")) {
+                                    // the exempt bodies as the strict checks would see them (measurement only)
+                                    let un = oxiscript_ir::ownership_ext::ownership_report_with(&c.module, false);
+                                    let mut bad_fns = std::collections::BTreeSet::new();
+                                    for e in &un.errors {
+                                        bad_fns.insert(("model", e.func.clone()));
+                                        *own_un_rules.entry(format!("model {}", e.rule)).or_default() += 1;
+                                    }
+                                    for e in &un.extended {
+                                        bad_fns.insert(("ext", e.func.clone()));
+                                        *own_un_rules.entry(format!("ext {}", e.rule)).or_default() += 1;
+                                    }
+                                    own_un_fn_err += bad_fns.iter().filter(|(k, _)| *k == "model").count();
+                                    own_un_fn_ext += bad_fns.iter().filter(|(k, _)| *k == "ext").count();
+                                    own_un_checked += un.checked - rep.checked;
+                                }
                                 own_errors[opt as usize] += rep.errors.len();
                                 for e in &rep.errors {
                                     let _ = writeln!(own_lines, "{key}\tMODEL\t{e}");
@@ -250,6 +281,8 @@ fn ir2_diff_corpus() {
                                 for e in &rep.extended {
                                     own_ext.entry(e.rule.to_string()).or_default()[opt as usize] += 1;
                                     let _ = writeln!(own_lines, "{key}\t{}\t{e}", e.rule);
+                                    // S6: the extended checks are mandatory
+                                    failures.push_str(&format!("{key}: ownership (strict): {e}\n"));
                                 }
                             }
                             // SG-8: the text form of every generated module round-trips
@@ -273,7 +306,7 @@ fn ir2_diff_corpus() {
     eprintln!("ir2_diff: {n_prog} programs, {n_compiled} compilations ok, {n_err} refused (check or compile), {n_roundtrip_fail} text round-trip failures, {n_caps} modules with capability types, {n_merged} where erasure merged duplicates");
     if let Some(p) = &own_out {
         eprintln!(
-            "ir2_diff ownership: {own_mods} modules, {own_checked} functions checked, {own_exempt} exempt; v1-model errors opt0 {} opt1 {}; extended reports (rule: opt0, opt1) {own_ext:?}; table answers compared with v1: {own_answers}",
+            "ir2_diff ownership: {own_mods} modules, {own_checked} functions checked, {own_exempt} exempt ({own_ex_poll} split-generated poll bodies, {own_ex_cancel} generated cancel bodies; {own_thunks} async runtime functions checked through O-4b); v1-model errors opt0 {} opt1 {}; extended reports (rule: opt0, opt1) {own_ext:?}; table answers compared with v1: {own_answers}; the exempt bodies if they were checked: {own_un_checked} bodies, {own_un_fn_err} with a model error, {own_un_fn_ext} with an extended report, by rule {own_un_rules:?}",
             own_errors[0], own_errors[1]
         );
         std::fs::write(p, &own_lines).expect("write ownership report");

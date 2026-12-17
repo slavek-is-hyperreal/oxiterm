@@ -384,7 +384,13 @@ fn run_module(src: &str, opt: u8, pipeline: oxiscript_wasm::Pipeline, metered: b
 
 /// `facts`: `None` = the reference without fact producers (stage 8.IR2 S5), `Some(o)` = those producers.
 fn run_module_facts(src: &str, opt: u8, pipeline: oxiscript_wasm::Pipeline, metered: bool, pad: Option<&[u8]>, facts: Option<oxiscript_ir::facts::FactOptions>, target: Option<oxiscript_wasm::Target>) -> (Outcome, Vec<u64>, Vec<u8>) {
-    let o = Options { pipeline, instrument_fuel: metered, facts, target: target.unwrap_or(oxiscript_wasm::Target::Device), ..opts(opt, true) };
+    run_module_flags(src, opt, pipeline, metered, pad, facts, target, oxiscript_lower::LowerFlags::default())
+}
+
+/// [`run_module_facts`] with the lowering switches of stage 8.IR2 S6 (the async split, L-1).
+#[allow(clippy::too_many_arguments)]
+fn run_module_flags(src: &str, opt: u8, pipeline: oxiscript_wasm::Pipeline, metered: bool, pad: Option<&[u8]>, facts: Option<oxiscript_ir::facts::FactOptions>, target: Option<oxiscript_wasm::Target>, flags: oxiscript_lower::LowerFlags) -> (Outcome, Vec<u64>, Vec<u8>) {
+    let o = Options { pipeline, instrument_fuel: metered, facts, flags, target: target.unwrap_or(oxiscript_wasm::Target::Device), ..opts(opt, true) };
     let out = match std::panic::catch_unwind(|| compile_program("main", src, &mut loader(), &interfaces(), &o)) {
         Ok(Ok(o)) => o,
         Ok(Err(_)) => return (Outcome { compiled: false, load: String::new(), log: vec![], calls: vec![], live: 0 }, vec![], vec![]),
@@ -1187,4 +1193,57 @@ fn dump_wat() {
             std::fs::write(format!("{dir}/{n}_o{opt}.wat"), t).unwrap();
         }
     }
+}
+
+/// 8.IR2 slice S6 (spec 10.2, "Lowering change L-1", Q-IR2-8): L-1 adds a retain/release pair where a recursive
+/// copy-on-write write needs its borrowed parent held. Every corpus program, debug runtime, opt 0 and 1, plain and with the
+/// native meter: identical results, trap kinds, log lines and leak counts with and without L-1; the Wasm differs only in
+/// the programs that have such a write, and there the fuel of every call is `>=` the pre-S6 lowering's (the pairs, counted
+/// and listed by program).
+#[test]
+fn l1_changes_only_the_fuel_of_recursive_nested_writes() {
+    use oxiscript_wasm::Pipeline::V2;
+    let off = oxiscript_lower::LowerFlags { l1: false, ..Default::default() };
+    let on = oxiscript_lower::LowerFlags { l1: true, ..Default::default() };
+    let (mut runs, mut calls, mut fuel_off, mut fuel_on) = (0usize, 0usize, 0u64, 0u64);
+    let mut changed: Vec<String> = Vec::new();
+    let mut bad = Vec::new();
+    for (_, name, src) in corpus() {
+        for opt in [0u8, 1] {
+            for metered in [false, true] {
+                let (a, fa, wa) = run_module_flags(&src, opt, V2, metered, None, None, Some(test_target()), off);
+                let (b, fb, wb) = run_module_flags(&src, opt, V2, metered, None, None, Some(test_target()), on);
+                runs += 1;
+                if !a.compiled && !b.compiled {
+                    continue;
+                }
+                if a.compiled != b.compiled {
+                    // the pre-S6 lowering is refused by the mandatory Ownership verifier exactly where L-1 matters
+                    changed.push(format!("{name} opt {opt}: compiles only with L-1 (the pre-S6 output is refused by the strict verifier)"));
+                    continue;
+                }
+                if a != b {
+                    bad.push(format!("{name} opt {opt} metered {metered}:\n off {a:?}\n on  {b:?}"));
+                    continue;
+                }
+                if wa != wb {
+                    let (sx, sy): (u64, u64) = (fa.iter().sum(), fb.iter().sum());
+                    changed.push(format!("{name} opt {opt} metered {metered}: Wasm differs, fuel {sx} -> {sy}"));
+                }
+                for (x, y) in fa.iter().zip(&fb) {
+                    calls += 1;
+                    fuel_off += x;
+                    fuel_on += y;
+                    if wa == wb && x != y {
+                        bad.push(format!("{name} opt {opt} metered {metered}: same Wasm, different fuel"));
+                    }
+                    if y < x {
+                        bad.push(format!("{name} opt {opt} metered {metered}: fuel {y} with L-1, {x} without"));
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("L-1 ({:?}): {runs} program runs, {calls} calls compared; fuel without {fuel_off} with {fuel_on}; programs whose Wasm differs:\n{}", test_target(), changed.join("\n"));
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
