@@ -102,6 +102,11 @@ pub fn produce(m: &mut Module, o: FactOptions) -> FactStats {
         let tg = std::cell::OnceCell::new();
         let cg = std::cell::OnceCell::new();
         let mut calls: Option<std::rc::Rc<std::collections::HashMap<String, crate::bounds::Resz>>> = None;
+        // check mode: the candidates are verified one by one, and `assert.fact` needs the attribute while they are
+        let had_attr = m.has_attr("check_facts");
+        if o.check && o.bounds && !had_attr {
+            m.attrs.push(Attr { name: "check_facts".to_string(), args: Vec::new() });
+        }
         for fi in 0..m.funcs.len() {
             let mut before: Option<Func> = None;
             let n0 = st.funcs_changed;
@@ -128,6 +133,9 @@ pub fn produce(m: &mut Module, o: FactOptions) -> FactStats {
         }
         if o.check && st.funcs_changed > 0 && !m.has_attr("check_facts") {
             m.attrs.push(Attr { name: "check_facts".to_string(), args: Vec::new() });
+        }
+        if o.check && o.bounds && !had_attr && st.funcs_changed == 0 {
+            m.attrs.retain(|a| a.name != "check_facts");
         }
     }
     st
@@ -634,6 +642,11 @@ fn apply_bounds_cand(f: &mut Func, cfg: &Cfg, c: &BoundsCand, o: FactOptions, st
                     *idx = r;
                     Some(*s)
                 }
+                // an increment written in the body itself (no separate continue block): it reads the refined counter
+                Op::Bin { op: BinOp::Add, ovf: Ovf::Trap, a, b } if *a == c.idx && matches!(consts.get(b), Some(0 | 1)) => {
+                    *a = r;
+                    None
+                }
                 _ => None,
             };
             if let (Some(a), true) = (hit, o.check) {
@@ -739,7 +752,11 @@ fn bounds_func(m: &Module, f: &mut Func, o: FactOptions, st: &mut FactStats, cal
         let mut g = f.clone();
         let mut gs = FactStats::default();
         apply_bounds_cand(&mut g, &cfg, &c, o, &mut gs);
-        if crate::verify::verify_func(m, &g, calls).is_empty() {
+        let errs = crate::verify::verify_func(m, &g, calls);
+        if std::env::var("OXI_DBG_BOUNDS").is_ok() && !errs.is_empty() {
+            eprintln!("ROLLBACK {:#?}\n{:?}", errs, g.blocks.iter().map(|b| b.insts.len()).collect::<Vec<_>>());
+        }
+        if errs.is_empty() {
             *f = g;
             st.add(&gs);
             st.bounds_kept += 1;
