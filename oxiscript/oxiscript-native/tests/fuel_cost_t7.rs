@@ -53,16 +53,16 @@ fn units(lines: &[String], name: &str) -> u64 {
 /// `(init units, run units)` per workload and opt level, recorded with the call-site scheme that
 /// preceded T7 (cost table v2) re-recorded after F1 (local reuse), after 8.IR2 S3 (slot assignment on the IR, placement to its fixpoint instead of the byte peephole's four rounds) and after 8.IR2 S5 (fact producers: the null test of an `unopt` whose operand is known non-null is gone, opt 1 only; list -6.0%, towers -1.4%, richards -0.6%, `deltablue` and `map_set` under 0.1%, nothing at opt 0): the cost table is the same, but a function
 /// with fewer declared locals pays less at entry (`ceil(locals / 8)`), so every number is equal or lower, never higher
-/// (D-55: a newer compiler lowering units is accepted). Printed by `t7_print_units`.
+/// (D-55: a newer compiler lowering units is accepted). Re-recorded in 8.IR2 S7 (bounds and overflow facts, `not(is_null)` guards): richards, towers, deltablue, list and bounce at opt 1, all decreases. Printed by `t7_print_units`.
 const RECORDED: &[(&str, u8, u64, u64)] = &[
     ("awfy_richards", 0, 2393, 309171249),
-    ("awfy_richards", 1, 2372, 174749681),
+    ("awfy_richards", 1, 2372, 172794629),
     ("awfy_towers", 0, 1185, 18374085),
-    ("awfy_towers", 1, 1185, 10573438),
+    ("awfy_towers", 1, 1185, 10475830),
     ("awfy_permute", 0, 1001, 6207045),
     ("awfy_permute", 1, 1001, 2368333),
     ("awfy_deltablue", 0, 66689, 522937),
-    ("awfy_deltablue", 1, 42436, 361263),
+    ("awfy_deltablue", 1, 42250, 359052),
     ("awfy_mandelbrot", 0, 802, 3121182),
     ("awfy_mandelbrot", 1, 802, 2142493),
     ("awfy_queens", 0, 1168, 3746626),
@@ -70,9 +70,9 @@ const RECORDED: &[(&str, u8, u64, u64)] = &[
     ("awfy_sieve", 0, 873, 7660934),
     ("awfy_sieve", 1, 873, 6201770),
     ("awfy_list", 0, 930, 25942933),
-    ("awfy_list", 1, 930, 1901393),
+    ("awfy_list", 1, 930, 1793093),
     ("awfy_bounce", 0, 1073, 4209130),
-    ("awfy_bounce", 1, 1073, 3631193),
+    ("awfy_bounce", 1, 1073, 3406193),
     ("sort", 0, 873, 567008),
     ("sort", 1, 873, 487474),
     ("map_set", 0, 1567, 743876),
