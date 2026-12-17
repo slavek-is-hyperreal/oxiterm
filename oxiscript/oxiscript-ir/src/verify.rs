@@ -96,6 +96,7 @@ pub fn verify_with(m: &Module, opts: VerifyOptions) -> Vec<VerifyError> {
 /// Verify one function of `m` (core rules only) without building the module-wide tables again: what a producer needs
 /// to test a change before committing to it. `calls` caches the resize summaries across calls (F-6). The function
 /// must be numbered canonically (`build::renumber`) and may be a changed copy of one of `m`.
+#[allow(clippy::implicit_hasher)]
 pub fn verify_func(m: &Module, f: &Func, calls: &mut Option<std::rc::Rc<HashMap<String, Resz>>>) -> Vec<VerifyError> {
     let mut v = Verifier {
         m,
@@ -2108,6 +2109,7 @@ pub(crate) enum Guard {
 /// `n` as a length snapshot of the array or string `a_root`: `Some(None)` for a string (never stale), `Some(Some(def))`
 /// for an array (the definition to test for staleness), `None` when `n` is no snapshot of `a_root` (J3 b). `n` may be
 /// refined with `le(m)` for such a snapshot `m`.
+#[allow(clippy::option_option)]
 fn snapshot_of(f: &Func, n: ValueId, a_root: ValueId, def: &[(usize, i64)], env: &FactEnv) -> Option<Option<(usize, i64)>> {
     let direct = |m: ValueId| -> Option<Option<(usize, i64)>> {
         let (db, di) = *def.get(m.0 as usize)?;

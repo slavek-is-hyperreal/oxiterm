@@ -42,6 +42,7 @@ pub fn array_key(t: &Ty) -> String {
 
 /// What `op` may resize, with `calls` giving the summary of a function of the module (an unknown callee, an import,
 /// resizes everything).
+#[allow(clippy::implicit_hasher)]
 pub fn op_resz(f: &Func, op: &Op, calls: &HashMap<String, Resz>) -> Resz {
     match op {
         Op::ArrayPush { arr, .. } | Op::ArrayPop { arr } => Resz { all: false, tys: std::iter::once(array_key(f.ty(*arr))).collect() },
@@ -83,8 +84,7 @@ pub fn module_resz(m: &Module) -> HashMap<String, Resz> {
     loop {
         let mut changed = false;
         for i in 0..n {
-            for k in 0..edges[i].len() {
-                let c = edges[i][k];
+            for &c in &edges[i] {
                 if c != i {
                     let s = sums[c].clone();
                     changed |= sums[i].union(&s);
@@ -112,6 +112,7 @@ pub fn refine_map(f: &Func) -> HashMap<ValueId, ValueId> {
 }
 
 /// A value seen through its `refine`s (bounded: a refine result is defined after its operand).
+#[allow(clippy::implicit_hasher)]
 pub fn root(map: &HashMap<ValueId, ValueId>, mut v: ValueId) -> ValueId {
     for _ in 0..=map.len() {
         match map.get(&v) {

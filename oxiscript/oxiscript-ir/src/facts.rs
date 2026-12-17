@@ -25,6 +25,7 @@ use std::collections::{HashMap, HashSet};
 
 /// What to produce.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct FactOptions {
     /// `NonNull` facts on the non-null edge of a null test (J1) and refined block parameters of nullable values.
     pub nonnull: bool,
@@ -721,6 +722,7 @@ fn apply_bounds_cand(f: &mut Func, cfg: &Cfg, c: &BoundsCand, o: FactOptions, st
             let (true, Some(arg)) = (tb == h, arg) else { continue };
             let Some(&(ab, ai)) = adds.get(&arg) else { continue };
             let fs = FactSet(vec![Fact::Ge(FactOperand::Int(0))]);
+            #[allow(clippy::single_match_else)]
             let nv = match done.get(&arg) {
                 Some(v) => *v,
                 None => {
@@ -747,7 +749,7 @@ fn apply_bounds_cand(f: &mut Func, cfg: &Cfg, c: &BoundsCand, o: FactOptions, st
         let mut it = list.into_iter().peekable();
         for (ii, inst) in old.into_iter().enumerate() {
             while it.peek().is_some_and(|(pos, _, _)| *pos <= ii) {
-                out.push(it.next().map(|x| x.2).unwrap_or_else(|| unreachable!()));
+                out.push(it.next().unwrap_or_else(|| unreachable!()).2);
             }
             out.push(inst);
         }

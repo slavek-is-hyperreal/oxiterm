@@ -258,7 +258,7 @@ out:
 #[test]
 fn j3_d_the_increment_needs_lt_and_ge() {
     // `add j, 1` of a value that carries `ge(0)` but no `lt`: it can overflow, `ge(0)` is not derived
-    rejected(&f(&SUM.replace("join3(%j7: i32!{lt(%v9), ge(0)}, %j8: i32):", "join3(%j7: i32!{ge(0)}, %j8: i32):").replace("br join3(%j3n, %v12)", "br join3(%j3n, %v12)")), "not justified");
+    rejected(&f(&SUM.replace("join3(%j7: i32!{lt(%v9), ge(0)}, %j8: i32):", "join3(%j7: i32!{ge(0)}, %j8: i32):")), "not justified");
     // the constant 2 is not in 0..=1
     rejected(&f(&SUM.replace("%v13: i32 = const 1", "%v13: i32 = const 2")), "not justified");
     // a wrapping add is not trap mode: the derivation does not apply
@@ -496,7 +496,7 @@ fn check_mode_asserts_after_every_refine_and_at_every_use() {
         .join("\n");
     let mut m = parse_module(&f(&plain)).expect("parses");
     assert!(verify(&m).is_empty(), "{:#?}", verify(&m));
-    let st = produce(&mut m, FactOptions::CHECK);
+    let _st = produce(&mut m, FactOptions::CHECK);
     assert!(verify(&m).is_empty(), "{:#?}\n{}", verify(&m), print_module(&m));
     assert!(m.has_attr("check_facts"));
     let text = print_module(&m);
