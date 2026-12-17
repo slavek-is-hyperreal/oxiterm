@@ -59,6 +59,8 @@ pub struct OptStats {
     pub array_literals: usize,
     /// Block parameters marked `borrow` (cursors) by cursor inference.
     pub borrowed_block_params: usize,
+    /// Fact producers (stage 8.IR2 S5), filled by the driver after `optimize` ([`crate::facts::produce`]).
+    pub facts: crate::facts::FactStats,
 }
 
 impl OptStats {
@@ -73,6 +75,7 @@ impl OptStats {
         self.params += o.params;
         self.array_literals += o.array_literals;
         self.borrowed_block_params += o.borrowed_block_params;
+        self.facts.add(&o.facts);
     }
     /// Percentage of retain+release instructions removed.
     pub fn removed_percent(&self) -> f64 {
@@ -142,7 +145,7 @@ pub fn count_rc(m: &Module) -> (usize, usize) {
 
 /// Debug builds, the test harnesses and `OXI_OWNERSHIP=1` re-check every function an optimiser pass changed
 /// (SG-3); release builds do not, as with `slotcheck`.
-fn ownership_checks_enabled() -> bool {
+pub(crate) fn ownership_checks_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| cfg!(debug_assertions) || std::env::var_os("OXI_OWNERSHIP").is_some_and(|v| v != "0"))
 }

@@ -10,7 +10,7 @@ use oxiscript_abi::layout;
 use oxiscript_abi::trap::TrapKind;
 use oxiscript_ir::layout::{self as irlayout, BrIfShape, Cfg, SwitchPlan};
 use oxiscript_ir::{
-    BinOp, CmpOp, Const, Func, Inst, Op, Ovf, Target, Terminator, Ty, UnOp, ValueId,
+    BinOp, CmpOp, Const, Fact, FactOperand, Func, Inst, Op, Ovf, Target, Terminator, Ty, UnOp, ValueId,
 };
 use wasm_encoder::{BlockType, Function, ValType};
 
@@ -986,6 +986,44 @@ impl<'c, 'a> FnGen<'c, 'a> {
             Op::Opt { val } => {
                 self.get(*val);
                 self.set(res[0]);
+            }
+            Op::AssertFact { val, facts } => {
+                // `#check_facts` (spec 8.IR2 6.4): every fact is checked at run time; a false one traps `assert`
+                let t = self.ty(*val);
+                for fact in &facts.0 {
+                    let (rel, o) = match fact {
+                        Fact::NonNull => {
+                            self.get(*val);
+                            self.b.s().i32_eqz();
+                            self.trap_if(TrapKind::Assert);
+                            continue;
+                        }
+                        Fact::Lt(o) => (CmpOp::Lt, o),
+                        Fact::Le(o) => (CmpOp::Le, o),
+                        Fact::Gt(o) => (CmpOp::Gt, o),
+                        Fact::Ge(o) => (CmpOp::Ge, o),
+                        Fact::Ne(o) => (CmpOp::Ne, o),
+                        _ => continue,
+                    };
+                    self.get(*val);
+                    match o {
+                        FactOperand::Val(v) => self.get(*v),
+                        FactOperand::Int(c) => {
+                            if vt(t) == ValType::I64 {
+                                self.b.i64c(*c as i64);
+                            } else {
+                                self.b.i32c(*c as i64 as i32);
+                            }
+                        }
+                    }
+                    self.cmp(rel, t);
+                    self.b.s().i32_eqz();
+                    self.trap_if(TrapKind::Assert);
+                }
+            }
+            Op::Refine { .. } => {
+                // erased before code generation (`erase::erase_caps`): a refinement has no code
+                return Err(Diagnostic::new(E_UNSUPPORTED, "refine reached the code generator", None));
             }
             Op::Unopt { val } => {
                 self.get(*val);

@@ -196,13 +196,16 @@ fn v_op_host_first_parameter_is_the_interface_capability() {
 #[test]
 fn v_type_2_facts_only_on_refine_results() {
     let ok_shape = format!("{HDR}\nfunc @f(%n: i32) -> void {{\nentry:\n  %a: i32!{{lt(5)}} = refine %n {{lt(5)}}\n  ret\n}}\n");
-    // the refine itself is not accepted before the justification rules exist (S5): the only error is F-1
+    // a refine with nothing that justifies its fact is not accepted: the only error is F-1
     let e = errs(&ok_shape);
     assert!(e.iter().all(|m| m.contains("F-1")) && !e.is_empty(), "{e:#?}");
     // a refined parameter, a refined constant, a refined block parameter: V-TYPE-2
     rejected(&format!("{HDR}\nfunc @f(%n: i32!{{lt(5)}}) -> void {{\nentry:\n  ret\n}}\n"), "V-TYPE-2");
     rejected(&format!("{HDR}\nfunc @f() -> void {{\nentry:\n  %a: i32!{{lt(5)}} = const 1\n  ret\n}}\n"), "V-TYPE-2");
-    rejected(&format!("{HDR}\nfunc @f() -> void {{\nentry:\n  %c: i32 = const 1\n  br b(%c)\nb(%p: i32!{{lt(5)}}):\n  ret\n}}\n"), "V-TYPE-2");
+    // a refined block parameter is justified by its incoming arguments since S5 (J1b): a constant that does not satisfy the
+    // fact is not accepted, one that does is
+    rejected(&format!("{HDR}\nfunc @f() -> void {{\nentry:\n  %c: i32 = const 9\n  br b(%c)\nb(%p: i32!{{lt(5)}}):\n  ret\n}}\n"), "V-TYPE-3");
+    assert_eq!(errs(&format!("{HDR}\nfunc @f() -> void {{\nentry:\n  %c: i32 = const 1\n  br b(%c)\nb(%p: i32!{{lt(5)}}):\n  ret\n}}\n")), Vec::<String>::new());
     // the result type must be the base type with exactly the facts (a refine never changes the base type)
     rejected(&format!("{HDR}\nfunc @f(%n: i32) -> void {{\nentry:\n  %a: i64!{{lt(5)}} = refine %n {{lt(5)}}\n  ret\n}}\n"), "V-OP-REFINE");
     // kinds fit the base type; constants fit the base type

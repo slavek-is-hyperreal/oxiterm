@@ -11,7 +11,7 @@
 //!   before S6, because the lowering still has shapes they reject (spec 11: L-1 and two pre-existing patterns).
 //!
 //! Split-generated `#async_poll` and `__cancel` bodies are exempt (spec SG-3, 5.3); so are functions that carry
-//! `await`, `refine` or `assert.fact` (the model does not explain them, `Model::entry_states`).
+//! `await` (the model does not explain it, `Model::entry_states`; facts are modelled since S5, O-6).
 
 use crate::effects::{op_effects, CallSummaries};
 use crate::ownership::{Model, State};
@@ -32,14 +32,11 @@ pub struct OwnershipReport {
     pub exempt: usize,
 }
 
-/// Split-generated poll and cancel bodies, and the pre-split / fact forms the model does not explain.
+/// Split-generated poll and cancel bodies, and the pre-split form the model does not explain (facts are modelled since S5: O-6).
 pub fn is_exempt(f: &Func) -> bool {
     f.has_attr(crate::async_rt::ASYNC_POLL_ATTR)
         || f.name.ends_with("__cancel")
-        || f.blocks.iter().any(|b| {
-            matches!(b.term, Terminator::Await { .. })
-                || b.insts.iter().any(|i| matches!(i.op, Op::Refine { .. } | Op::AssertFact { .. }))
-        })
+        || f.blocks.iter().any(|b| matches!(b.term, Terminator::Await { .. }))
 }
 
 fn field_key(r: &FieldRef) -> String {

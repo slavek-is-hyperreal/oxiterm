@@ -27,6 +27,7 @@
 pub mod async_rt;
 pub mod build;
 pub mod effects;
+pub mod facts;
 pub mod host;
 pub mod layout;
 pub mod liveness;

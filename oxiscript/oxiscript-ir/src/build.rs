@@ -163,10 +163,20 @@ pub fn renumber(f: &mut Func) {
             for o in i.op.operands_mut() {
                 m(o);
             }
+            // fact operands are not run-time operands (spec 6.1) but name values all the same (S5)
+            for o in i.op.fact_operands_mut() {
+                m(o);
+            }
         }
         for o in b.term.operands_mut() {
             m(o);
         }
     }
     f.values = vals;
+    // the facts inside the value types name values too; rewritten after the table is complete
+    for v in &mut f.values {
+        for o in v.ty.fact_operands_mut() {
+            m(o);
+        }
+    }
 }

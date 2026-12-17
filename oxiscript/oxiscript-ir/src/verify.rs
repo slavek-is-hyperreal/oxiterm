@@ -73,6 +73,7 @@ pub fn verify_with(m: &Module, opts: VerifyOptions) -> Vec<VerifyError> {
         errs: Vec::new(),
         func: None,
         field_ix: HashMap::new(),
+        consts: HashMap::new(),
     };
     v.ids_prepass();
     if !v.errs.is_empty() {
@@ -135,6 +136,9 @@ struct Verifier<'a> {
     func: Option<String>,
     /// Field slice address -> name index, built lazily (keeps field lookups O(1)).
     field_ix: HashMap<usize, HashMap<&'a str, &'a Field>>,
+    /// The integer constants of the function being verified (only filled for functions with refined values, S5):
+    /// what J0 and the constant arguments of refined block parameters (V-TYPE-3) look at.
+    consts: HashMap<ValueId, i128>,
 }
 
 impl<'a> Verifier<'a> {
@@ -142,6 +146,15 @@ impl<'a> Verifier<'a> {
         self.errs.push(VerifyError {
             func: self.func.clone(),
             rule: "",
+            msg: msg.into(),
+        });
+    }
+
+    /// An error carrying a rule id of the spec.
+    fn er(&mut self, rule: &'static str, msg: impl Into<String>) {
+        self.errs.push(VerifyError {
+            func: self.func.clone(),
+            rule,
             msg: msg.into(),
         });
     }
@@ -665,13 +678,20 @@ impl<'a> Verifier<'a> {
         for a in &f.attrs {
             self.attr_ok(a, "function");
         }
-        let refine_results: HashSet<ValueId> = f
-            .blocks
-            .iter()
-            .flat_map(|b| b.insts.iter())
-            .filter(|i| matches!(i.op, Op::Refine { .. }))
-            .flat_map(|i| i.results.iter().copied())
-            .collect();
+        let has_facts = f.values.iter().any(|v| matches!(v.ty, Ty::Refined(..)));
+        // the values whose type may carry facts: the result of a `refine` (F-1) and a block parameter of a block
+        // other than the entry (J1b, V-TYPE-2); nothing else
+        let mut refine_results: HashSet<ValueId> = HashSet::new();
+        if has_facts {
+            refine_results.extend(
+                f.blocks
+                    .iter()
+                    .flat_map(|b| b.insts.iter())
+                    .filter(|i| matches!(i.op, Op::Refine { .. }))
+                    .flat_map(|i| i.results.iter().copied()),
+            );
+            refine_results.extend(f.blocks.iter().skip(1).flat_map(|b| b.params.iter().copied()));
+        }
         for (vi, v) in f.values.iter().enumerate() {
             if !valid_name(&v.name) {
                 self.e(format!(
@@ -681,7 +701,7 @@ impl<'a> Verifier<'a> {
             }
             let ctx = format!("value %{}", v.name);
             match &v.ty {
-                // V-TYPE-2: the only value that may carry facts is a `refine` result
+                // V-TYPE-2: the only values that may carry facts are a `refine` result and a block parameter
                 Ty::Refined(base, facts) if refine_results.contains(&ValueId(vi as u32)) => {
                     self.ty_valid(base, &ctx);
                     self.refined_ok(f, base, facts, &ctx);
@@ -792,6 +812,17 @@ impl<'a> Verifier<'a> {
                 for v in read {
                     if uninit.contains(&v) {
                         self.e(format!("block `{}`: the `uninit` placeholder %{} is read", b.label, f.value(v).name));
+                    }
+                }
+            }
+        }
+
+        self.consts.clear();
+        if has_facts {
+            for blk in &f.blocks {
+                for i in &blk.insts {
+                    if let (Op::Const(Const::Int(c)), Some(r)) = (&i.op, i.results.first()) {
+                        self.consts.insert(*r, *c);
                     }
                 }
             }
@@ -918,6 +949,23 @@ impl<'a> Verifier<'a> {
             }
         }
 
+        if has_facts {
+            // J1b: the values a refined block parameter's facts name are defined strictly before its block
+            for (bi, b) in f.blocks.iter().enumerate().skip(1) {
+                for p in &b.params {
+                    let Ty::Refined(_, fs) = f.ty(*p) else { continue };
+                    if fs.0.iter().any(|x| matches!(x, Fact::InBounds(_))) {
+                        self.er("F-6", format!("block `{}`: an array fact on a block parameter needs the staleness check of slice S7", b.label));
+                    }
+                    for o in fs.fact_operands() {
+                        let (db, _) = def[o.0 as usize];
+                        if reach[bi] && (db == bi || !reach[db] || !dominates(db, bi)) {
+                            self.er("F-1", format!("block `{}`: fact operand %{} of a refined block parameter is not defined before the block", b.label, f.value(o).name));
+                        }
+                    }
+                }
+            }
+        }
         for (bi, b) in f.blocks.iter().enumerate() {
             let check_use = |this: &mut Self, v: ValueId, at: i64| {
                 let (db, di) = def[v.0 as usize];
@@ -944,6 +992,9 @@ impl<'a> Verifier<'a> {
                     check_use(self, o, ii as i64);
                 }
                 self.inst(f, b, inst);
+                if let Op::Refine { val, facts } = &inst.op {
+                    self.check_refine(f, bi, *val, facts, &def, &preds);
+                }
             }
             for o in b.term.operands() {
                 check_use(self, o, b.insts.len() as i64);
@@ -1042,6 +1093,54 @@ impl<'a> Verifier<'a> {
             .map(|i| (i.sig.clone(), vec![false; i.sig.params.len()]))
     }
 
+
+    /// F-1, F-2, F-4: every fact of a `refine` has one justification (spec 8.IR2 6.2). J0: the operand is an integer
+    /// constant that satisfies an integer fact with a constant operand. J1: the block has exactly one predecessor
+    /// edge, the `then` or `els` edge of a `br_if` on a `cmp` or `is_null` of the refined value, and the fact follows
+    /// from the comparison on that edge. J3 (a): the fact is one of the facts the operand's type already carries
+    /// (restated). The other derivations (`InBounds`, length snapshots, the transitivity rules) arrive with slice S7
+    /// and are refused until then. Integer facts and `NonNull` never become stale (F-6), so availability is the
+    /// dominance of the fact operands, checked with the other uses.
+    fn check_refine(&mut self, f: &Func, bi: usize, val: ValueId, facts: &FactSet, def: &[(usize, i64)], preds: &[Vec<usize>]) {
+        let carried: &[Fact] = match f.ty(val) {
+            Ty::Refined(_, h) => &h.0,
+            _ => &[],
+        };
+        let guard = edge_guard(f, bi, preds, def);
+        let konst = |v: ValueId| self.consts.get(&v).copied();
+        let mut bad: Vec<(&'static str, String)> = Vec::new();
+        for fact in &facts.0 {
+            if carried.contains(fact) {
+                continue;
+            }
+            if let Some(c) = konst(val) {
+                if const_satisfies(c, fact) {
+                    continue;
+                }
+            }
+            if let Some(g) = &guard {
+                if guard_gives(g, val, fact, &konst) {
+                    continue;
+                }
+            }
+            let text = crate::print::facts_text(&FactSet(vec![fact.clone()]), &|v| format!("%{}", f.value(v).name));
+            let rule = match fact {
+                Fact::InBounds(_) => "F-4",
+                _ if guard.is_none() && bi != 0 && preds.get(bi).is_some_and(|p| p.len() != 1) => "F-2",
+                _ => "F-1",
+            };
+            let why = match rule {
+                "F-4" => "array facts and derived facts arrive with slice S7".to_string(),
+                "F-2" => "the block of the `refine` must have exactly one predecessor edge, and that edge a `br_if` on the fact's comparison".to_string(),
+                _ => "no constant, edge guard or carried fact justifies it".to_string(),
+            };
+            bad.push((rule, format!("block `{}`: fact `{text}` of `refine %{}` is not justified: {why}", f.blocks[bi].label, f.value(val).name)));
+        }
+        for (r, m) in bad {
+            self.er(r, m);
+        }
+    }
+
     fn check_args(&mut self, f: &Func, ctx: &str, params: &[Ty], args: &[ValueId]) {
         if params.len() != args.len() {
             self.e(format!(
@@ -1052,14 +1151,32 @@ impl<'a> Verifier<'a> {
             return;
         }
         for (i, (p, a)) in params.iter().zip(args).enumerate() {
-            if f.ty(*a) != p {
-                self.e(format!(
-                    "{ctx}: argument {} has type `{}`, expected `{}`",
-                    i + 1,
-                    crate::print::ty_text(f.ty(*a)),
-                    crate::print::ty_text(p)
-                ));
+            // V-TYPE-3: `T!{F}` is accepted where `T` or a weaker `T!{G}` is required; a constant that satisfies the
+            // facts is accepted where a refined type is required (J0)
+            if f.ty(*a).is_subtype_of(p) {
+                continue;
             }
+            if let Ty::Refined(base, fs) = p {
+                let ok = f.ty(*a) == &**base && self.consts.get(a).is_some_and(|c| fs.0.iter().all(|x| const_satisfies(*c, x)));
+                if !ok {
+                    self.er(
+                        "V-TYPE-3",
+                        format!(
+                            "{ctx}: argument {} has type `{}`, which does not carry the facts of `{}` (a constant must satisfy them)",
+                            i + 1,
+                            crate::print::ty_text(f.ty(*a)),
+                            crate::print::ty_text(p)
+                        ),
+                    );
+                }
+                continue;
+            }
+            self.e(format!(
+                "{ctx}: argument {} has type `{}`, expected `{}`",
+                i + 1,
+                crate::print::ty_text(f.ty(*a)),
+                crate::print::ty_text(p)
+            ));
         }
     }
 
@@ -1121,7 +1238,9 @@ impl<'a> Verifier<'a> {
 
     fn inst(&mut self, f: &Func, b: &Block, inst: &Inst) {
         let ctx = format!("block `{}`", b.label);
-        let ty = |v: &ValueId| f.ty(*v).clone();
+        // the type an operation sees: facts are erased (a refined value is a value of its base type), except where the
+        // rules about facts look at the type itself (`refine`, `assert.fact`, V-TYPE-3)
+        let ty = |v: &ValueId| f.ty(*v).base().clone();
         let res = &inst.results;
         let tt = crate::print::ty_text;
         // C-1: a capability value is defined only by a call that returns it, a field, global or array element of
@@ -1315,23 +1434,21 @@ impl<'a> Verifier<'a> {
             }
             Op::Refine { val, facts } => {
                 want_results!(1);
-                let want = Ty::Refined(Box::new(ty(val).base().clone()), facts.clone());
-                if ty(&res[0]) != want {
+                let want = Ty::Refined(Box::new(ty(val)), facts.clone());
+                if *f.ty(res[0]) != want {
                     self.e(format!(
                         "{ctx}: V-OP-REFINE: the result type must be `{}` (the base type of the operand with exactly the new facts)",
                         crate::print::ty_text(&want)
                     ));
                 }
-                // F-1..F-4 (justification by constant, edge guard or derivation) are slice S5. Until they exist
-                // no fact can be justified, so none is accepted: a fact is never trusted.
-                self.e(format!("{ctx}: F-1: `refine` is not accepted yet: the justification rules arrive with slice S5"));
+                // the justification of every fact (F-1, F-2, F-4) is checked once the dominators exist (`check_refine`)
             }
             Op::AssertFact { val, facts } => {
                 want_results!(0);
                 if !self.m.has_attr("check_facts") {
                     self.e(format!("{ctx}: V-OP-ASSERT: `assert.fact` needs the module attribute `#check_facts`"));
                 }
-                match ty(val) {
+                match f.ty(*val) {
                     Ty::Refined(_, have) if facts.0.iter().all(|x| have.0.contains(x)) => {}
                     _ => self.e(format!("{ctx}: V-OP-ASSERT: the operand must be a refined value that carries these facts")),
                 }
@@ -1679,11 +1796,11 @@ impl<'a> Verifier<'a> {
                 }
                 match oxiscript_abi::exports::find(name) {
                     Some(spec) if matches!(spec.kind, oxiscript_abi::exports::ExportKind::Func) => {
-                        let got: Vec<WasmTy> = args.iter().map(|a| wasm_class(f.ty(*a))).collect();
+                        let got: Vec<WasmTy> = args.iter().map(|a| wasm_class(f.ty(*a).base())).collect();
                         if got != spec.params {
                             self.e(format!("{ctx}: intrinsic {name}: operand types do not match the ABI signature"));
                         }
-                        let got: Vec<WasmTy> = res.iter().map(|r| wasm_class(f.ty(*r))).collect();
+                        let got: Vec<WasmTy> = res.iter().map(|r| wasm_class(f.ty(*r).base())).collect();
                         if got != spec.results {
                             self.e(format!("{ctx}: intrinsic {name}: result types do not match the ABI signature"));
                         }
@@ -1766,7 +1883,7 @@ impl<'a> Verifier<'a> {
                 }
             }
             Terminator::Switch { value, cases, .. } => {
-                if !f.ty(*value).is_int() {
+                if !f.ty(*value).base().is_int() {
                     self.e(format!("{ctx}: switch value must be an integer"));
                 }
                 let mut seen = HashSet::new();
@@ -1774,7 +1891,7 @@ impl<'a> Verifier<'a> {
                     if !seen.insert(*k) {
                         self.e(format!("{ctx}: duplicate switch case {k}"));
                     }
-                    if !int_fits(f.ty(*value), i128::from(*k)) {
+                    if !int_fits(f.ty(*value).base(), i128::from(*k)) {
                         self.e(format!(
                             "{ctx}: switch case {k} does not fit the scrutinee type"
                         ));
@@ -1787,7 +1904,7 @@ impl<'a> Verifier<'a> {
             Terminator::Ret(vs) => {
                 let got: Vec<&Ty> = vs.iter().map(|v| f.ty(*v)).collect();
                 let want: Vec<&Ty> = f.rets.iter().collect();
-                if got != want {
+                if got.len() != want.len() || !got.iter().zip(&want).all(|(g, w)| g.is_subtype_of(w)) {
                     self.e(format!(
                         "{ctx}: ret does not match the function's result types"
                     ));
@@ -1810,6 +1927,93 @@ pub(crate) fn valid_interface(m: &str) -> bool {
                 && !v.starts_with('0')
                 && v.parse::<u32>().is_ok()
         })
+}
+
+/// Does the integer constant `c` satisfy an integer fact with a constant operand (J0)?
+pub(crate) fn const_satisfies(c: i128, fact: &Fact) -> bool {
+    match fact {
+        Fact::Lt(FactOperand::Int(k)) => c < *k,
+        Fact::Le(FactOperand::Int(k)) => c <= *k,
+        Fact::Gt(FactOperand::Int(k)) => c > *k,
+        Fact::Ge(FactOperand::Int(k)) => c >= *k,
+        Fact::Ne(FactOperand::Int(k)) => c != *k,
+        _ => false,
+    }
+}
+
+/// What the single predecessor edge of a block says (J1): a comparison of two integers, or a null test, true on the
+/// `then` edge (`taken`) or the `els` edge.
+pub(crate) enum Guard {
+    Cmp { op: CmpOp, a: ValueId, b: ValueId, taken: bool },
+    IsNull { val: ValueId, taken: bool },
+}
+
+/// The guard of block `bi`: the block has exactly one predecessor edge (a `br_if` with both targets in the block is two
+/// edges), and that edge is the `then` or `els` of a `br_if` whose condition is an `is_null` or an integer `cmp`.
+pub(crate) fn edge_guard(f: &Func, bi: usize, preds: &[Vec<usize>], def: &[(usize, i64)]) -> Option<Guard> {
+    if bi == 0 || preds.get(bi)?.len() != 1 {
+        return None;
+    }
+    let p = preds[bi][0];
+    let Terminator::BrIf { cond, then, .. } = &f.blocks.get(p)?.term else { return None };
+    let taken = then.block.0 as usize == bi;
+    let (db, di) = *def.get(cond.0 as usize)?;
+    let inst = f.blocks.get(db)?.insts.get(usize::try_from(di).ok()?)?;
+    match &inst.op {
+        Op::IsNull { val } => Some(Guard::IsNull { val: *val, taken }),
+        Op::Cmp { op, a, b } if f.ty(*a).base().is_int() => Some(Guard::Cmp { op: *op, a: *a, b: *b, taken }),
+        _ => None,
+    }
+}
+
+/// Does the edge guard give `fact` about `val` (F-2)? `konst` looks up an integer constant by value.
+pub(crate) fn guard_gives(g: &Guard, val: ValueId, fact: &Fact, konst: &dyn Fn(ValueId) -> Option<i128>) -> bool {
+    match g {
+        Guard::IsNull { val: x, taken } => *x == val && !*taken && matches!(fact, Fact::NonNull),
+        Guard::Cmp { op, a, b, taken } => {
+            // integers only (a negated comparison is not the opposite one for NaN)
+            let r = if *taken {
+                *op
+            } else {
+                match op {
+                    CmpOp::Eq => CmpOp::Ne,
+                    CmpOp::Ne => CmpOp::Eq,
+                    CmpOp::Lt => CmpOp::Ge,
+                    CmpOp::Le => CmpOp::Gt,
+                    CmpOp::Gt => CmpOp::Le,
+                    CmpOp::Ge => CmpOp::Lt,
+                }
+            };
+            let mirror = match r {
+                CmpOp::Lt => CmpOp::Gt,
+                CmpOp::Le => CmpOp::Ge,
+                CmpOp::Gt => CmpOp::Lt,
+                CmpOp::Ge => CmpOp::Le,
+                o => o,
+            };
+            let (kind, operand) = match fact {
+                Fact::Lt(o) => (CmpOp::Lt, o),
+                Fact::Le(o) => (CmpOp::Le, o),
+                Fact::Gt(o) => (CmpOp::Gt, o),
+                Fact::Ge(o) => (CmpOp::Ge, o),
+                Fact::Ne(o) => (CmpOp::Ne, o),
+                _ => return false,
+            };
+            // `rel` (a relation between `val` and `other`) implies the relation `kind`
+            let implies = |rel: CmpOp| match (rel, kind) {
+                (x, y) if x == y => true,
+                (CmpOp::Lt | CmpOp::Gt, CmpOp::Ne) => true,
+                (CmpOp::Lt | CmpOp::Eq, CmpOp::Le) => true,
+                (CmpOp::Gt | CmpOp::Eq, CmpOp::Ge) => true,
+                _ => false,
+            };
+            let names = |other: ValueId| match operand {
+                FactOperand::Val(v) => *v == other,
+                FactOperand::Int(k) => konst(other) == Some(*k),
+            };
+            (*a == val && implies(r) && names(*b)) || (*b == val && implies(mirror) && names(*a))
+        }
+    }
 }
 
 fn const_matches(c: &Const, t: &Ty) -> bool {

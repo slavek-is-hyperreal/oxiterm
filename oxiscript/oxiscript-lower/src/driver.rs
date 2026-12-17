@@ -63,6 +63,12 @@ pub struct Options {
     /// The code generation pipeline (`oxiscript_wasm::CompileOptions::pipeline`, default v2); v1 is the reference of the
     /// 8.IR2 differential harness.
     pub pipeline: oxiscript_wasm::Pipeline,
+    /// Fact producers of stage 8.IR2 S5 (`oxiscript_ir::facts`), run after the reference-count optimiser at
+    /// `opt_level >= 1`; `None` = none (the reference of the differential harness). The default is
+    /// [`FactOptions::PRODUCTION`](ir::facts::FactOptions::PRODUCTION), or what the environment variable `OXI_FACTS`
+    /// says: `0` = none, `check` = [`FactOptions::CHECK`](ir::facts::FactOptions::CHECK) (every fact kind, each
+    /// followed by a run-time `assert.fact`, module attribute `#check_facts`).
+    pub facts: Option<ir::facts::FactOptions>,
     /// Names from `oxi.toml` `[isolates]` (exported functions of the entry module that are isolate entries).
     pub isolates: Vec<String>,
 }
@@ -84,6 +90,7 @@ impl Default for Options {
             instrument_fuel: false,
             reuse_locals: true,
             pipeline: oxiscript_wasm::Pipeline::V2,
+            facts: default_facts(),
             isolates: Vec::new(),
         }
     }
@@ -100,6 +107,15 @@ pub struct CompileOutput {
     pub instantiations: usize,
     /// Static retain/release numbers of the optimiser (all zero effect at `opt_level` 0).
     pub opt_stats: ir::opt::OptStats,
+}
+
+/// The default of [`Options::facts`] (see there).
+pub fn default_facts() -> Option<ir::facts::FactOptions> {
+    match std::env::var("OXI_FACTS").as_deref() {
+        Ok("0") => None,
+        Ok("check") => Some(ir::facts::FactOptions::CHECK),
+        _ => Some(ir::facts::FactOptions::PRODUCTION),
+    }
 }
 
 /// Default optimisation level (see [`Options::opt_level`]).
@@ -948,7 +964,10 @@ pub fn compile_checked(ck: &mut Checked, src: &str, interfaces: &[Interface], op
         origins,
     } = lower_with_budget(ck, interfaces, opts.lower_all, opts.max_instantiations)?;
     let mut module = module;
-    let opt_stats = ir::opt::optimize(&mut module, opts.opt_level);
+    let mut opt_stats = ir::opt::optimize(&mut module, opts.opt_level);
+    if let (Some(fo), true) = (&opts.facts, opts.opt_level >= 1) {
+        opt_stats.facts = ir::facts::produce(&mut module, *fo);
+    }
     let vopts = ir::VerifyOptions {
         allow_user_bridge: opts.custom_runtime.is_some(),
         ..ir::VerifyOptions::default()

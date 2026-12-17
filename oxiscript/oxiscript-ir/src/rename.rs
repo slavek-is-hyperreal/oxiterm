@@ -11,7 +11,7 @@ impl Ty {
     pub fn map_ref_names(&mut self, f: &mut dyn FnMut(&mut String)) {
         match self {
             Ty::Ref(n) => f(n),
-            Ty::Array(e) | Ty::Opt(e) => e.map_ref_names(f),
+            Ty::Array(e) | Ty::Opt(e) | Ty::Refined(e, _) => e.map_ref_names(f),
             Ty::Fn(sig) => sig.map_ref_names(f),
             _ => {}
         }

@@ -379,7 +379,12 @@ fn run_pipeline_wasm(src: &str, opt: u8, pipeline: oxiscript_wasm::Pipeline, met
 
 /// With `pad`, the module run is the v2 module padded to the locals of this v1 module (plain only).
 fn run_module(src: &str, opt: u8, pipeline: oxiscript_wasm::Pipeline, metered: bool, pad: Option<&[u8]>) -> (Outcome, Vec<u64>, Vec<u8>) {
-    let o = Options { pipeline, instrument_fuel: metered, ..opts(opt, true) };
+    run_module_facts(src, opt, pipeline, metered, pad, None, None)
+}
+
+/// `facts`: `None` = the reference without fact producers (stage 8.IR2 S5), `Some(o)` = those producers.
+fn run_module_facts(src: &str, opt: u8, pipeline: oxiscript_wasm::Pipeline, metered: bool, pad: Option<&[u8]>, facts: Option<oxiscript_ir::facts::FactOptions>, target: Option<oxiscript_wasm::Target>) -> (Outcome, Vec<u64>, Vec<u8>) {
+    let o = Options { pipeline, instrument_fuel: metered, facts, target: target.unwrap_or(oxiscript_wasm::Target::Device), ..opts(opt, true) };
     let out = match std::panic::catch_unwind(|| compile_program("main", src, &mut loader(), &interfaces(), &o)) {
         Ok(Ok(o)) => o,
         Ok(Err(_)) => return (Outcome { compiled: false, load: String::new(), log: vec![], calls: vec![], live: 0 }, vec![], vec![]),
@@ -505,6 +510,94 @@ fn v1_and_v2_pipelines_agree_on_the_corpus() {
     eprintln!("PG-2 exact on the corpus: {padded_runs} programs with only equal bodies, {exact} calls with exactly v1's fuel once v1's locals are given back");
     eprintln!("v1/v2: {n} program runs, {calls} calls compared; fuel v1 {fuel1} v2 {fuel2}; {cheaper} calls cheaper with v2");
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// 8.IR2 slice S5 (10.1, behaviour): the fact producers change what runs (the null test of an `unopt` whose operand
+/// carries `NonNull` is gone), nothing else. Every corpus program, debug runtime, opt 1, both pipelines, plain and with
+/// the native meter: identical results, trap kinds, log lines and leak counts with and without facts, and the fuel of
+/// every call (the first included) never higher with facts. The `#check_facts` build (every fact kind, each followed by a
+/// run-time `assert.fact`) gives the same results and never traps `assert`.
+#[test]
+fn facts_on_and_off_agree_on_the_corpus() {
+    use oxiscript_ir::facts::FactOptions;
+    use oxiscript_wasm::Pipeline::{V1, V2};
+    let (mut n, mut calls, mut cheaper, mut fuel_off, mut fuel_on) = (0, 0, 0, 0u64, 0u64);
+    let (mut changed_modules, mut check_runs, mut check_oof) = (0, 0, 0);
+    let (mut frames, mut frames_smaller) = (0usize, 0usize);
+    let mut bad = Vec::new();
+    for (_, name, src) in corpus() {
+        for pipeline in [V1, V2] {
+            for metered in [false, true] {
+                let opt = 1;
+                let (a, fa, wa) = run_module_facts(&src, opt, pipeline, metered, None, None, Some(test_target()));
+                let (b, fb, wb) = run_module_facts(&src, opt, pipeline, metered, None, Some(FactOptions::PRODUCTION), Some(test_target()));
+                n += 1;
+                if a != b {
+                    bad.push(format!("{name} {pipeline:?} metered {metered}:\n off {a:?}\n on  {b:?}"));
+                    continue;
+                }
+                changed_modules += usize::from(wa != wb);
+                // PG-3: no function's frame is larger with facts
+                if !wa.is_empty() && !wb.is_empty() {
+                    let (xa, xb) = (oxiscript_wasm::frame::frame_values(&wa).unwrap(), oxiscript_wasm::frame::frame_values(&wb).unwrap());
+                    for (k, (x, y)) in xa.iter().zip(&xb).enumerate() {
+                        frames += 1;
+                        frames_smaller += usize::from(y < x);
+                        if y > x {
+                            bad.push(format!("{name} {pipeline:?} metered {metered}: function {k} has frame {y} with facts, {x} without"));
+                        }
+                    }
+                }
+                for (i, (x, y)) in fa.iter().zip(&fb).enumerate() {
+                    if a.calls.get(i).is_some_and(|c| c.contains(OUT_OF_FUEL)) {
+                        continue;
+                    }
+                    calls += 1;
+                    fuel_off += x;
+                    fuel_on += y;
+                    cheaper += usize::from(y < x);
+                    if y > x {
+                        bad.push(format!("{name} {pipeline:?} metered {metered}: fuel {y} with facts, {x} without"));
+                    }
+                }
+                if pipeline == V2 && !metered {
+                    let (c, _, _) = run_module_facts(&src, opt, pipeline, metered, None, Some(FactOptions::CHECK), Some(test_target()));
+                    check_runs += 1;
+                    // the run-time checks cost fuel: a call that runs out of fuel only in the check build ends the
+                    // comparison there (the calls before it must agree; nothing else may differ)
+                    let upto = c.calls.iter().position(|x| x.contains(OUT_OF_FUEL)).unwrap_or(c.calls.len());
+                    let same_prefix = a.calls.iter().zip(&c.calls).take(upto).all(|(x, y)| x == y) && a.calls.len() >= upto;
+                    let rest_same = upto < c.calls.len() || (a.calls == c.calls && a.live == c.live);
+                    if !(same_prefix && rest_same && (a.compiled, &a.load, &a.log) == (c.compiled, &c.load, &c.log)) {
+                        bad.push(format!("{name}: the #check_facts build behaves differently:\n off {a:?}\n chk {c:?}"));
+                    }
+                    check_oof += usize::from(upto < c.calls.len());
+                }
+            }
+        }
+    }
+    eprintln!("facts ({:?}): {n} program runs, {changed_modules} with different Wasm, {calls} calls compared; fuel without {fuel_off} with {fuel_on}; {cheaper} calls cheaper; {frames} function frames compared, {frames_smaller} smaller; {check_runs} #check_facts runs ({check_oof} ran out of fuel in the check build only)", test_target());
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The fact report (spec 11, S5 gate): how many null tests the producers remove on the corpus.
+#[test]
+fn fact_report_on_the_corpus() {
+    use oxiscript_ir::facts::FactStats;
+    let (mut tot, mut progs, mut with) = (FactStats::default(), 0, 0);
+    for (_, name, src) in corpus() {
+        let o = Options { facts: Some(oxiscript_ir::facts::FactOptions::PRODUCTION), ..opts(1, false) };
+        let Ok(Ok(out)) = std::panic::catch_unwind(|| compile_program("main", &src, &mut loader(), &interfaces(), &o)) else { continue };
+        let f = &out.opt_stats.facts;
+        progs += 1;
+        with += usize::from(f.unopt_nonnull > 0);
+        if std::env::var_os("OXI_FACT_REPORT_VERBOSE").is_some() && f.unopt_total > 0 {
+            eprintln!("{name}: {f:?}");
+        }
+        tot.add(f);
+    }
+    eprintln!("fact report: {progs} programs, {with} with a removed null test; {tot:?}");
+    assert!(tot.unopt_nonnull > 0, "the producers found no null test to remove on the whole corpus");
 }
 
 #[test]

@@ -53,7 +53,8 @@ impl<'a> Model<'a> {
         for b in &f.blocks {
             for i in &b.insts {
                 match &i.op {
-                    Op::Opt { val } | Op::Unopt { val } => {
+                    // O-6: a `refine` is an alias of its operand, like `opt` and `unopt` (it has no run-time effect)
+                    Op::Opt { val } | Op::Unopt { val } | Op::Refine { val, .. } => {
                         if let Some(r) = i.results.first() {
                             parent[r.0 as usize] = val.0;
                         }
@@ -201,7 +202,7 @@ impl<'a> Model<'a> {
                     }
                 } else if self.m.import(callee).is_some() {
                     for a in args {
-                        if matches!(self.f.ty(*a), Ty::Fn(_)) {
+                        if matches!(self.f.ty(*a).base(), Ty::Fn(_)) {
                             v.push(*a);
                         }
                     }
@@ -432,12 +433,10 @@ impl<'a> Model<'a> {
         collect_all: bool,
     ) -> Result<Vec<Option<State>>, (Vec<String>, BTreeSet<u32>)> {
         let f = self.f;
-        // facts and suspension points are not RC-modelled in 8.IR2 (`refine` aliases its operand's count; spec 3.7 /
-        // 5.3): such a function is left as the producer wrote it
-        if f.blocks.iter().any(|b| {
-            matches!(b.term, Terminator::Await { .. }) || b.insts.iter().any(|i| matches!(i.op, Op::Refine { .. } | Op::AssertFact { .. }))
-        }) {
-            return Err((vec![format!("{}: facts or suspension points are not RC-modelled", f.name)], BTreeSet::new()));
+        // suspension points are not RC-modelled (spec 5.3, slice S6): such a function is left as the producer wrote it.
+        // Facts are: a `refine` aliases its operand's count (O-6, slice S5) and `assert.fact` borrows its operand
+        if f.blocks.iter().any(|b| matches!(b.term, Terminator::Await { .. })) {
+            return Err((vec![format!("{}: suspension points are not RC-modelled", f.name)], BTreeSet::new()));
         }
         let nb = f.blocks.len();
         let mut entry: Vec<Option<State>> = vec![None; nb];

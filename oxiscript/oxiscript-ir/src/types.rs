@@ -1157,6 +1157,17 @@ impl Terminator {
         }
     }
 
+    /// Mutable access to the block targets (for passes that rewrite branch arguments).
+    pub fn targets_mut(&mut self) -> Vec<&mut Target> {
+        match self {
+            Terminator::Br(t) => vec![t],
+            Terminator::BrIf { then, els, .. } => vec![then, els],
+            Terminator::Switch { cases, default, .. } => cases.iter_mut().map(|(_, t)| t).chain(std::iter::once(default)).collect(),
+            Terminator::Await { resume, .. } => vec![resume],
+            _ => vec![],
+        }
+    }
+
     pub fn targets(&self) -> Vec<&Target> {
         match self {
             Terminator::Br(t) => vec![t],
